@@ -6,6 +6,7 @@ import { ExecutionDevicesCard } from "../../settings/ExecutionDevicesCard";
 import { GetTheApp } from "./GetTheApp";
 import { useAuthSessionState } from "@/global/auth/hooks/use-auth-session-state";
 import { useT } from "@/shared/i18n";
+import { noteSignInFrom } from "@/global/auth/sign-in-from";
 
 interface ConnectDialogProps {
   open: boolean;
@@ -19,6 +20,7 @@ export const ConnectDialog = ({ open, onOpenChange }: ConnectDialogProps) => {
   const { hasConnectedAccount } = useAuthSessionState();
 
   const handleSignIn = useCallback(() => {
+    noteSignInFrom("connect");
     void navigate({
       to: ".",
       search: (prev: Record<string, unknown> | undefined) => ({

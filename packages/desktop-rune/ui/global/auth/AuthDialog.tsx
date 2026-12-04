@@ -13,6 +13,7 @@ import { startBrowserGoogleSignIn } from "@/global/auth/services/account-connect
 import { refreshAuthSession } from "@/global/auth/services/auth-session";
 import { useT } from "@/shared/i18n";
 import { BrowserSignIn, resetBrowserSignInAutoStart } from "./BrowserSignIn";
+import type { SignInFrom } from "@stella/contracts/telemetry/anonymous-counts";
 
 interface AuthDialogProps {
   open: boolean;
@@ -89,8 +90,8 @@ function SignInChoices({ onDismiss }: { onDismiss: () => void }) {
  * opens it right away, for a dialog someone opened by pressing "Sign in"); the web chat offers
  * Google, a passkey and an emailed link in the page.
  */
-export function AuthMethods({ autoStart = false }: { autoStart?: boolean } = {}) {
-  if (window.desktop) return <BrowserSignIn autoStart={autoStart} />;
+export function AuthMethods({ autoStart = false, from }: { autoStart?: boolean; from?: SignInFrom } = {}) {
+  if (window.desktop) return <BrowserSignIn autoStart={autoStart} from={from} />;
   return <WebAuthMethods />;
 }
 

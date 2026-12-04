@@ -3,6 +3,7 @@ import { dismissComposerNotice, presentComposerNotice } from "@/features/chat/co
 import { openConnectPlan } from "@/features/chat/connect-plan/connect-plan";
 import { translateNow } from "@/shared/i18n/active-translator";
 import { detectLlmRouteFailureKind } from "@stella/contracts/llm-route-failure";
+import { openSignInDialogFrom } from "@/global/auth/sign-in-from";
 
 const HELD_SEND_NOTICE_ID = "held-send";
 
@@ -159,14 +160,7 @@ export const retryHeldSend = async ({ attempts = 1, spacingMs = 1500 } = {}): Pr
   }
 };
 
-export const openSignInDialog = (): void => {
-  void import("@/router").then(({ router }) => {
-    void router.navigate({
-      to: ".",
-      search: (prev: { dialog?: "auth" | "connect" }) => ({ ...prev, dialog: "auth" as const }),
-    });
-  });
-};
+export const openSignInDialog = (): void => openSignInDialogFrom("trial_used");
 
 const openEnginePicker = (conversationId: string | null) => {
   openConnectPlan({

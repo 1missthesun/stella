@@ -73,6 +73,21 @@ const MAGIC_LINK_LANDING_PATH = "/link/open";
 const OTT_PATTERN = /^[A-Za-z0-9._~-]{8,2048}$/;
 const FORM_MEDIA_TYPE = "application/x-www-form-urlencoded";
 
+/**
+ * The steps of a desktop sign-in through the browser that `auth_attempt_daily` counts: the app
+ * started one, the website approved it (signed in as the person), the app claimed the session, or
+ * where it stopped instead (the page opened in another browser, the request ran out or was already
+ * used, the app's claim was refused).
+ */
+type AppSignInStep =
+  | "started"
+  | "approved"
+  | "claimed"
+  | "refused_other_browser"
+  | "refused_expired"
+  | "refused_used"
+  | "claim_refused";
+
 type LinkRow = {
   request_id: string;
   email: string;
@@ -373,6 +388,31 @@ export const stellaHandoff = (config: HandoffConfig) => {
 
   const linkRow = (requestId: string) =>
     db().prepare("SELECT * FROM auth_link_requests WHERE request_id = ?").bind(requestId).first<LinkRow>();
+
+  /**
+   * One more desktop sign-in through the browser at `step`, in the day's totals (UTC), which stay
+   * after the requests themselves are swept: no request ID, account or email goes with it. A count
+   * that can't be written never holds the sign-in up.
+   */
+  const countAppSignIn = async (step: AppSignInStep) => {
+    try {
+      await db()
+        .prepare(
+          `INSERT INTO auth_attempt_daily (day, flow, step, attempts) VALUES (?, 'app_browser', ?, 1)
+           ON CONFLICT (day, flow, step) DO UPDATE SET attempts = attempts + 1`,
+        )
+        .bind(new Date().toISOString().slice(0, 10), step)
+        .run();
+    } catch (error) {
+      console.error(
+        JSON.stringify({
+          event: "auth_attempt_count_failed",
+          step,
+          message: error instanceof Error ? error.message : String(error),
+        }),
+      );
+    }
+  };
 
   const issuedFor = async (kind: IssuedKind, credential: string, row: LinkRow): Promise<IssuedBinding | null> =>
     await db()
@@ -741,6 +781,7 @@ export const stellaHandoff = (config: HandoffConfig) => {
         const attempts = row.claim_attempts + 1;
         if (attempts > MAX_CLAIM_ATTEMPTS) {
           await db().prepare("DELETE FROM auth_link_requests WHERE request_id = ?").bind(requestId).run();
+          if (isAppBrowserRequest(row)) await countAppSignIn("claim_refused");
           return fail(400, "Unable to claim sign-in");
         }
         const now = Date.now();
@@ -759,6 +800,7 @@ export const stellaHandoff = (config: HandoffConfig) => {
             .prepare("UPDATE auth_link_requests SET claim_attempts = ? WHERE request_id = ?")
             .bind(attempts, requestId)
             .run();
+          if (isAppBrowserRequest(row)) await countAppSignIn("claim_refused");
           return fail(400, "Unable to claim sign-in");
         }
         // The session was made when the browser confirmed; a claim only hands it over. The same
@@ -767,10 +809,11 @@ export const stellaHandoff = (config: HandoffConfig) => {
         if (row.status === "claimed") {
           console.log(JSON.stringify({ event: "auth_link_claim_repeat" }));
         } else {
-          await db()
+          const claimed = await db()
             .prepare("UPDATE auth_link_requests SET status = 'claimed' WHERE request_id = ? AND status = 'completed'")
             .bind(requestId)
             .run();
+          if ((claimed.meta.changes ?? 0) > 0 && isAppBrowserRequest(row)) await countAppSignIn("claimed");
         }
         try {
           const token = await symmetricDecrypt({ key: config.cipherKey, data: row.token_enc });
@@ -819,6 +862,7 @@ export const stellaHandoff = (config: HandoffConfig) => {
         if (!attemptId) return fail(400, "A valid attemptId is required");
         const request = await startLinkRequest({ attemptId, email: `${APP_BROWSER_PREFIX}${launchHash}`, claimHash });
         if (!request) return reply({ error: "attempt_conflict" }, 409);
+        if (!request.repeat) await countAppSignIn("started");
         const { requestId, expiresAt } = request;
         const signInURL = new URL(APP_SIGN_IN_PAGE_PATH, config.websiteUrl);
         signInURL.searchParams.set(APP_SIGN_IN_REQUEST_PARAM, requestId);
@@ -841,13 +885,22 @@ export const stellaHandoff = (config: HandoffConfig) => {
           }
           const row = await linkRow(requestId);
           const now = Date.now();
-          if (!row || !isAppBrowserRequest(row) || row.expires_at <= now) return reply({ error: "expired" }, 410);
-          if (row.status !== "pending") return reply({ error: "already_used" }, 409);
+          if (!row || !isAppBrowserRequest(row) || row.expires_at <= now) {
+            await countAppSignIn("refused_expired");
+            return reply({ error: "expired" }, 410);
+          }
+          if (row.status !== "pending") {
+            await countAppSignIn("refused_used");
+            return reply({ error: "already_used" }, 409);
+          }
           // Only the browser the app opened holds the launch secret (in the page's fragment).
           const marker = APP_SIGN_IN_LAUNCH_PATTERN.test(launch)
             ? `${APP_BROWSER_PREFIX}${await sha256Base64Url(launch)}`
             : null;
-          if (!marker || !hashesMatch(row.email, marker)) return reply({ error: "other_browser" }, 403);
+          if (!marker || !hashesMatch(row.email, marker)) {
+            await countAppSignIn("refused_other_browser");
+            return reply({ error: "other_browser" }, 403);
+          }
           const userAgent = ctx.request?.headers.get("user-agent")?.slice(0, 400);
           const ipAddress = ctx.request?.headers.get("cf-connecting-ip") ?? undefined;
           const session = (await ctx.context.internalAdapter.createSession(user.id, false, {
@@ -882,8 +935,10 @@ export const stellaHandoff = (config: HandoffConfig) => {
             .run();
           if ((stored.meta.changes ?? 0) === 0) {
             await revokeIssued(issued);
+            await countAppSignIn("refused_used");
             return reply({ error: "already_used" }, 409);
           }
+          await countAppSignIn("approved");
           return reply({ code, expiresInMs: Math.max(0, row.expires_at - now) });
         },
       ),

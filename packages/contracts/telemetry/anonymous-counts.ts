@@ -282,6 +282,30 @@ export const PLAN_STARTED_SEEN = ["started", "at_sign_in"] as const;
 export type PlanStartedSeen = (typeof PLAN_STARTED_SEEN)[number];
 
 /**
+ * Where a desktop sign-in to a Stella account was started: the onboarding
+ * chat's sign-in card, the top bar's Sign in, the full-window sign-in screen,
+ * the notice when the signed-out trial ran out, an error toast asking to sign
+ * in, a feature that needs an account, Plans & billing, the engine picker's
+ * Stella row, the Connect dialog, or somewhere else.
+ */
+export const SIGN_IN_FROM = [
+  "onboarding",
+  "top_bar",
+  "sign_in_screen",
+  "trial_used",
+  "error_toast",
+  "capability",
+  "billing",
+  "connect_plan",
+  "connect",
+  "other",
+] as const;
+export type SignInFrom = (typeof SIGN_IN_FROM)[number];
+
+export const isSignInFrom = (value: unknown): value is SignInFrom =>
+  typeof value === "string" && (SIGN_IN_FROM as readonly string[]).includes(value);
+
+/**
  * Subscription states that pay, as the backend's billing `isPaying` reads them
  * (workers/cloud-builder/src/owner-store/domains/billing.ts).
  */
@@ -335,6 +359,12 @@ export type AnonymousCountEvent =
    * trial), once: no account, email or user ID goes with it.
    */
   | { type: "signed_in" }
+  /**
+   * A new install opened the browser to sign in to a Stella account before
+   * its first sign-in, once per place it started from: with `signed_in`, it
+   * tells fewer people trying from tries that didn't finish.
+   */
+  | { type: "signin_started"; from: SignInFrom }
   /** How a launcher's setup stage ended and how long it ran (launchers send it, not the app). */
   | {
       type: "setup_outcome";
@@ -369,6 +399,7 @@ export const ANONYMOUS_COUNT_LATER_EVENTS: ReadonlySet<AnonymousCountEvent["type
   "signed_in",
   "update_outcome",
   "plan_started",
+  "signin_started",
 ]);
 
 /**
@@ -394,6 +425,7 @@ export type AnonymousCountRequest =
   | { type: "message_sent" }
   | { type: "turn_error"; kind: TurnErrorKind; cause?: string }
   | { type: "plan_connected"; plan: InstallSourcePlan }
+  | { type: "signin_started"; from: SignInFrom }
   /**
    * The signed-in account's billing as the app last read it: `account` is a
    * one-way hash of its ID made on this computer, kept here only to tell
@@ -548,6 +580,8 @@ const isEvent = (value: unknown): value is AnonymousCountEvent => {
       return hasOnlyKeys(value, ["type", "plan"]) && isInstallSourcePlan(value.plan);
     case "signed_in":
       return hasOnlyKeys(value, ["type"]);
+    case "signin_started":
+      return hasOnlyKeys(value, ["type", "from"]) && isSignInFrom(value.from);
     case "setup_outcome":
       return (
         hasOnlyKeys(value, ["type", "stage", "outcome", "step", "cause", "seconds", "startup", "attempt"]) &&
@@ -682,6 +716,8 @@ export const anonymousCountOnceKey = (event: AnonymousCountEvent): string | null
       return `setup_step:${event.step}`;
     case "plan_connected":
       return `plan_connected:${event.plan}`;
+    case "signin_started":
+      return `signin_started:${event.from}`;
     case "day1_message":
       return `day1_message:${event.n}`;
     case "update_outcome":
@@ -716,6 +752,8 @@ export const anonymousCountDetail = (event: AnonymousCountEvent): string => {
       return event.plan;
     case "signed_in":
       return "";
+    case "signin_started":
+      return event.from;
     case "setup_outcome":
       return [event.stage, event.outcome, event.step, event.cause].filter(Boolean).join(":");
     case "plan_started":

@@ -24,6 +24,7 @@ import {
   isUpdateOutcomeEvent,
   isBillingAccountHash,
   isPlanStartedPlan,
+  isSignInFrom,
   anonymousCountOnceKey,
   isAnonymousCountsAck,
   type AnonymousCountEngine,
@@ -37,6 +38,7 @@ import {
   type TurnErrorKind,
   type UpdateOutcomeEvent,
   type PlanStartedPlan,
+  type SignInFrom,
   type LinuxDesktop,
   type LinuxSessionType,
 } from "@stella/contracts/telemetry/anonymous-counts";
@@ -768,6 +770,19 @@ export class AnonymousCounts {
     return this.wanted("signed_in", { kind: "new-install-once", event: { type: "signed_in" } });
   }
 
+  /**
+   * A new install opening the browser to sign in, once per place it started
+   * from, and only until its first sign-in (`signed_in`) is counted.
+   */
+  private signInStartedIntents(from: SignInFrom): Intent[] {
+    if (this.state && this.state.firstRunAtMs === undefined && this.state.recorded.first_run) return [];
+    if (this.state?.recorded.signed_in) return [];
+    return this.wanted(`signin_started:${from}`, {
+      kind: "new-install-once",
+      event: { type: "signin_started", from },
+    });
+  }
+
   private async engine(): Promise<AnonymousCountEngine> {
     return classifyAnonymousCountEngine(
       this.options.stellaDataDirPath,
@@ -788,6 +803,8 @@ export class AnonymousCounts {
           : [];
       case "plan_connected":
         return isInstallSourcePlan(request.plan) ? this.planIntents(request.plan) : [];
+      case "signin_started":
+        return isSignInFrom(request.from) ? this.signInStartedIntents(request.from) : [];
       case "billing_seen": {
         if (!isBillingAccountHash(request.account)) return [];
         const plan = isPlanStartedPlan(request.plan) ? request.plan : null;

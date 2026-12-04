@@ -3,6 +3,9 @@ import { useAuthDialog } from "./AuthDialog.styles";
 import { useCallback, useEffect, useState } from "react";
 import type { BrowserSignInFailure, BrowserSignInResult } from "@stella/contracts/desktop/browser-sign-in";
 import { useT } from "@/shared/i18n";
+import type { SignInFrom } from "@stella/contracts/telemetry/anonymous-counts";
+import { recordAnonymousCount } from "@/features/anonymous-counts/record-anonymous-count";
+import { takeSignInFrom } from "./sign-in-from";
 
 type Phase = "idle" | "opening" | "waiting" | "finishing";
 
@@ -27,8 +30,13 @@ export const resetBrowserSignInAutoStart = () => {
  * Desktop sign-in: the person signs in on stella.sh in their own browser, which hands the session
  * back on `stella://sign-in`; the code it shows is typed here when that link doesn't reach the app.
  */
-export function BrowserSignIn({ autoStart = false }: { autoStart?: boolean }) {
+export function BrowserSignIn({ autoStart = false, from: shownFrom }: { autoStart?: boolean; from?: SignInFrom }) {
   const s = useAuthDialog();
+  // Where this sign-in was asked for, read once per showing (anonymous `signin_started`).
+  const [from] = useState<SignInFrom>(() => {
+    const noted = takeSignInFrom();
+    return shownFrom ?? noted;
+  });
   const t = useT();
   const [phase, setPhase] = useState<Phase>(() => (autoStart && !autoStarted ? "opening" : "idle"));
   const [failure, setFailure] = useState<BrowserSignInFailure | null>(null);
@@ -53,6 +61,7 @@ export function BrowserSignIn({ autoStart = false }: { autoStart?: boolean }) {
     if (phase !== "opening") return;
     autoStarted = true;
     let current = true;
+    recordAnonymousCount({ type: "signin_started", from });
     void window.desktop!.system.startBrowserSignIn()
       .catch((): BrowserSignInResult => ({ ok: false, reason: "start_failed" }))
       .then((result) => {
@@ -63,7 +72,7 @@ export function BrowserSignIn({ autoStart = false }: { autoStart?: boolean }) {
     return () => {
       current = false;
     };
-  }, [phase, settle]);
+  }, [from, phase, settle]);
 
   // The link from the browser lands in the app directly; this shows how it went. Optional
   // call, as in BackendAuthProvider: an older host mid-update doesn't have it.

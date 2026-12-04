@@ -46,6 +46,7 @@ import {
   adoptJournalCheckpoint,
   checkpointToPublish,
   importJournal,
+  isSummaryMarker,
   journalImportAfter,
   noteCheckpointPublished,
   journalSeqOf,
@@ -59,7 +60,7 @@ import {
   type MirrorTurn,
   type JournalSyncState,
 } from "../stella/journal-sync.ts";
-import { NO_MESSAGE_ID, recordMessageId } from "../stella/message-ids.ts";
+import { NO_MESSAGE_ID, notifyMessageIds, recordMessageIdsInTx } from "../stella/message-ids.ts";
 import { stopStella } from "../stella/stop.ts";
 import { appendedEntries, onConversationChange, runEnded, toolFinished } from "../stella/conversation-events.ts";
 
@@ -81,6 +82,9 @@ const AGENT_OPERATION = /^pia:/;
 
 /** How long after another computer's turns its context checkpoint may still be published (a compaction's summary). */
 const CHECKPOINT_PUBLISH_LAG_MS = 10 * 60_000;
+/** Minimum gap between repeat checkpoint polls when no new remote turns arrived since the last look. */
+const CHECKPOINT_RECHECK_MS = 60_000;
+const OPEN_TURN_CACHE_LIMIT = 256;
 
 export type DesktopJournal = {
   deviceId: string;
@@ -204,7 +208,7 @@ const relayedMessage = (clientMsgId: string, message: PiUserMessage): RelayedMes
 const RELAY_DELAYS_MS = [0, 2_000, 5_000, 10_000, 20_000, 30_000, 60_000, 60_000, 60_000];
 
 export type JournalMirror = {
-  importNow(): Promise<void>;
+  importNow(options?: { force?: boolean }): Promise<void>;
   remoteTurns(): PiRemoteTurn[];
   turnOpen(): boolean;
   /**
@@ -430,16 +434,20 @@ export async function journalMirror(args: {
   const apply = async (
     events: ReadonlyArray<readonly [string, MirrorEvent]>,
     patch?: (state: JournalSyncState) => void,
+    messageIds?: ReadonlyArray<readonly [clientMsgId: string, seq: number]>,
   ): Promise<void> => {
-    const { before, after } = await harness.commit(async (tx) => {
+    const { before, after, recordedIds } = await harness.commit(async (tx) => {
       const state = await tx.doc(JournalSyncDoc, root.id);
       const prior = JSON.parse(JSON.stringify(mirrorTurnsOf(state))) as MirrorTurn[];
       const next = applyMirrorEvents(prior, events);
       state.turns = JSON.parse(JSON.stringify(next)) as MirrorTurn[];
       delete state.open;
       patch?.(state);
-      return { before: new Map(prior.map((turn) => [turn.localTurnId, turn.s])), after: next };
+      const recordedIds =
+        messageIds && messageIds.length > 0 ? await recordMessageIdsInTx(tx, root.id, messageIds) : [];
+      return { before: new Map(prior.map((turn) => [turn.localTurnId, turn.s])), after: next, recordedIds };
     }, context);
+    if (recordedIds.length > 0) notifyMessageIds(recordedIds);
     remember(after);
     const unsynced = after.some(
       (turn) =>
@@ -479,9 +487,13 @@ export async function journalMirror(args: {
 
   // Another computer's turns came in since this one last looked: it may have handed its context on, and its checkpoint
   // is what keeps this computer's context as short as its own. That checkpoint can land a while after its turns (it is
-  // published once its summary is written), so a look that finds none soon after an import looks again on the next
-  // turn, until one comes far enough after the import that it would be in. Starts at 0, so a chat opened here looks once.
-  let importedAt: number | undefined = 0;
+  // published once its summary is written), so a look that finds none soon after an import looks again on a later
+  // turn (throttled to CHECKPOINT_RECHECK_MS when no new remote turns arrived), until one comes far enough after the
+  // import that it would be in. Starts at 0 for shared journals so a chat opened here looks once; sole-writer chats
+  // never have another computer's checkpoint.
+  let importedAt: number | undefined = journal.soleWriter ? undefined : 0;
+  let lastCheckpointLookAt = -1;
+  let lastImportedSeen = -1;
   const noteImported = () => {
     importedAt = Date.now();
   };
@@ -489,24 +501,44 @@ export async function journalMirror(args: {
     const since = importedAt;
     if (since === undefined) return false;
     const lookedAt = Date.now();
+    if (lastImportedSeen === since && lastCheckpointLookAt >= 0 && lookedAt - lastCheckpointLookAt < CHECKPOINT_RECHECK_MS) {
+      return false;
+    }
     const { checkpoint } = await journal.start();
     const adopted = checkpoint ? await adoptJournalCheckpoint(harness, root, checkpoint, context) : false;
+    lastCheckpointLookAt = lookedAt;
+    lastImportedSeen = since;
     if (importedAt === since && (adopted || lookedAt - since >= CHECKPOINT_PUBLISH_LAG_MS)) importedAt = undefined;
     return adopted;
   };
 
-  const importNow = async () => {
+  let importing: Promise<void> | undefined;
+  let importAgain = false;
+
+  const importOnce = async () => {
     await rebuildHolds();
     const synced = await doc();
     remember(mirrorTurnsOf(synced));
     for (const id of synced.relayed ?? []) relayed.add(id);
     const start = await journalImportAfter(synced, journal.start);
+    if (start.seed !== undefined) {
+      // Cold seed just called journal.start(); avoid an immediate duplicate start() call in adoptCheckpoint.
+      lastCheckpointLookAt = Date.now();
+      if (start.seed.checkpoint) {
+        importedAt = undefined;
+      } else {
+        lastImportedSeen = importedAt ?? 0;
+      }
+    }
     let after: number = start.after;
     let atPrompt = start.seed === undefined || start.seed.checkpoint !== undefined;
     let stoppedElsewhere = false;
+    let seed = start.seed;
     for (;;) {
+      if (stopped) return;
       const page = await journal.read(after);
       let messages: JournalMessage[] = [];
+      let pendingMsgIds: Array<[string, number]> = [];
       for (const record of page.records) {
         const safeguard = safeguardEventOfRecord({
           kind: record.kind,
@@ -517,8 +549,10 @@ export async function journalMirror(args: {
         });
         if (safeguard) {
           if (safeguard.e === "card") {
-            if ((await importJournal(harness, root, messages, record.seq - 1, context, start.seed)) > 0) noteImported();
+            if ((await importJournal(harness, root, messages, record.seq - 1, context, seed, pendingMsgIds)) > 0) noteImported();
+            seed = undefined;
             messages = [];
+            pendingMsgIds = [];
             await args.onSafeguardCard?.(safeguard.card, {
               seq: record.seq,
               ownPrompts: safeguard.card.state === "removed" ? ownPromptsOf(safeguard.card.turnIds) : [],
@@ -569,7 +603,7 @@ export async function journalMirror(args: {
         }
         if (journal.ownTurn(record.turnId)) {
           if (record.kind === "message" && record.role === "user" && record.clientMsgId && !record.hidden) {
-            await recordMessageId(harness, root.id, record.clientMsgId, record.seq, context);
+            pendingMsgIds.push([record.clientMsgId, record.seq]);
           }
           const open = [...known.values()].find(
             (turn) => turn.s === "held" && record.turnId.endsWith(`:${turn.localTurnId}`),
@@ -589,7 +623,7 @@ export async function journalMirror(args: {
           prompts.set(record.turnId, record.clientMsgId);
           if (prompts.size > PAGE) prompts.delete(prompts.keys().next().value!);
           if (relayed.has(record.clientMsgId)) {
-            if (!record.hidden) await recordMessageId(harness, root.id, record.clientMsgId, record.seq, context);
+            if (!record.hidden) pendingMsgIds.push([record.clientMsgId, record.seq]);
             atPrompt = true;
             continue;
           }
@@ -602,7 +636,10 @@ export async function journalMirror(args: {
         messages.push(message);
       }
       const through: number = page.records.at(-1)?.seq ?? after;
-      if ((await importJournal(harness, root, messages, through, context, start.seed)) > 0) noteImported();
+      if (messages.length > 0 || pendingMsgIds.length > 0 || seed?.checkpoint || through > after) {
+        if ((await importJournal(harness, root, messages, through, context, seed, pendingMsgIds)) > 0) noteImported();
+      }
+      seed = undefined;
       if (page.complete || through <= after) break;
       after = through;
     }
@@ -613,6 +650,22 @@ export async function journalMirror(args: {
       remoteSeen = seen;
       args.onRemoteTurns?.(turns);
     }
+  };
+
+  const importNow = (importOptions?: { force?: boolean }): Promise<void> => {
+    if (importing) {
+      if (importOptions?.force) importAgain = true;
+      return importing;
+    }
+    importing = (async () => {
+      do {
+        importAgain = false;
+        await importOnce();
+      } while (importAgain && !stopped);
+    })().finally(() => {
+      importing = undefined;
+    });
+    return importing;
   };
 
   const ownPromptsOf = (turnIds: readonly string[]): EntryId[] =>
@@ -634,14 +687,37 @@ export async function journalMirror(args: {
     }, delay);
   };
 
+  const openTurnEntries = new Map<number, EntryRecord>();
+  let checkpointDirty = true;
+
   /** Writes a held turn's answer and end to the journal; false while that couldn't happen yet. */
   const finishTurn = async (localTurnId: string): Promise<boolean> => {
     const open = known.get(localTurnId);
     if (open?.s !== "held" || open.holder !== holder) return true;
     try {
+      const missingIds = open.entries.filter((id) => !openTurnEntries.has(id));
+      const fetched = new Map<number, EntryRecord>();
+      if (missingIds.length > 0) {
+        const minEntryId = Math.min(...missingIds) as EntryId;
+        const maxEntryId = Math.max(...missingIds) as EntryId;
+        const wanted = new Set(missingIds);
+        let cursor: Parameters<typeof root.entries>[2];
+        do {
+          const page = await root.entries(
+            { minEntryId, maxEntryId, order: "ascending" },
+            PAGE,
+            cursor,
+            context,
+          );
+          for (const entry of page.items) {
+            if (wanted.has(entry.id)) fetched.set(entry.id, entry);
+          }
+          cursor = page.next;
+        } while (cursor !== undefined && fetched.size < wanted.size);
+      }
       const entries: EntryRecord[] = [];
       for (const id of open.entries) {
-        const entry = await harness.commit(async (tx) => tx.entry(id as EntryId), context);
+        const entry = openTurnEntries.get(id) ?? fetched.get(id);
         if (entry?.model?.[0]) entries.push(entry);
       }
       if (known.get(localTurnId)?.s !== "held") return true;
@@ -665,6 +741,7 @@ export async function journalMirror(args: {
         ...(safeguard ? { safeguard } : {}),
         onDeliveryFailure: () => sync(),
       });
+      openTurnEntries.clear();
       await apply([[open.localTurnId, { e: "ending" }]]);
       finishRetries = 0;
       return true;
@@ -677,6 +754,7 @@ export async function journalMirror(args: {
         retryFinish();
         return false;
       }
+      openTurnEntries.clear();
       await apply([[open.localTurnId, { e: "finish_failed", reason: `${FINISH_FAILED}rejected` }]]).catch(report);
       return true;
     }
@@ -809,11 +887,14 @@ export async function journalMirror(args: {
   };
 
   const mirror = async () => {
+    if (stopped) return;
     const state = await doc();
     remember(mirrorTurnsOf(state));
     await settleEnding();
     const syncId = state.syncId ?? randomUUID();
     let mirrored = state.mirrored ?? 0;
+    let persistedSyncId = state.syncId;
+    let persistedMirrored = state.mirrored ?? 0;
     let open = heldTurn();
     if (open && open.holder !== holder) {
       const adopted = await adoptHeld(open);
@@ -826,14 +907,15 @@ export async function journalMirror(args: {
     const idleNow = async () => !(await harness.snapshot(LiveDoc, root.id, context))?.run;
     let idle = await idleNow();
     for (;;) {
+      if (stopped) return;
       const openedBefore = open?.localTurnId;
       for (;;) {
-        const page = await harness.commit(
-          async (tx) => (await tx.scanEntries({ conversationId: root.id, minEntryId: (mirrored + 1) as EntryId, order: "ascending" }, PAGE)).items,
-          context,
-        );
+        const page = (
+          await root.entries({ minEntryId: (mirrored + 1) as EntryId, order: "ascending" }, PAGE, undefined, context)
+        ).items;
         const events: Array<[string, MirrorEvent]> = [];
         for (const entry of page) {
+          if (isSummaryMarker(entry)) checkpointDirty = true;
           const message = entry.model?.[0];
           const localOnly = (entry.data as { localOnly?: unknown } | undefined)?.localOnly === true;
           if (message && !localOnly && journalSeqOf(entry) === undefined) {
@@ -848,16 +930,21 @@ export async function journalMirror(args: {
               });
             } else if (startsJournalTurn(entry)) {
               if (open) {
-                await apply(events.splice(0));
+                if (events.length > 0) await apply(events.splice(0));
                 // The turn before goes into the journal whole before the next one starts after it.
                 if (!(await finishTurn(open.localTurnId))) {
-                  await apply([], (current) => {
-                    current.syncId = syncId;
-                    current.mirrored = mirrored;
-                  });
+                  if (persistedSyncId !== syncId || persistedMirrored !== mirrored) {
+                    await apply([], (current) => {
+                      current.syncId = syncId;
+                      current.mirrored = mirrored;
+                    });
+                    persistedSyncId = syncId;
+                    persistedMirrored = mirrored;
+                  }
                   return;
                 }
               }
+              openTurnEntries.clear();
               const journaled = piJournalUserMessage(message as PiUserMessage);
               const localTurnId = `pi:${syncId}:${entry.id}`;
               const relayId = journaled.clientMsgId && CLIENT_MSG_ID_PATTERN.test(journaled.clientMsgId)
@@ -909,6 +996,8 @@ export async function journalMirror(args: {
                   current.syncId = syncId;
                   current.mirrored = mirrored;
                 });
+                persistedSyncId = syncId;
+                persistedMirrored = mirrored;
                 retryUnsent(localTurnId, unreachable);
                 return;
               }
@@ -916,14 +1005,29 @@ export async function journalMirror(args: {
               if (ack) {
                 events.push([localTurnId, { e: "begun", leaseToken: ack.leaseToken, ownerGeneration: ack.ownerGeneration, holder }]);
               }
-              if (journaled.clientMsgId && !journaled.hidden) {
-                await recordMessageId(harness, root.id, journaled.clientMsgId, ack?.promptSeq ?? NO_MESSAGE_ID, context);
+              mirrored = entry.id;
+              const msgIds: Array<[string, number]> =
+                journaled.clientMsgId && !journaled.hidden
+                  ? [[journaled.clientMsgId, ack?.promptSeq ?? NO_MESSAGE_ID]]
+                  : [];
+              if (msgIds.length > 0) {
+                await apply(
+                  events.splice(0),
+                  (current) => {
+                    current.syncId = syncId;
+                    current.mirrored = mirrored;
+                  },
+                  msgIds,
+                );
+                persistedSyncId = syncId;
+                persistedMirrored = mirrored;
               }
               open = ack
                 ? { s: "held", localTurnId, leaseToken: ack.leaseToken, ownerGeneration: ack.ownerGeneration, entries: [], holder }
                 : undefined;
             } else if (open && (entry.kind === "pi.assistant" || entry.kind === "pi.tool-result")) {
               open = { ...open, entries: [...open.entries, entry.id] };
+              if (openTurnEntries.size < OPEN_TURN_CACHE_LIMIT) openTurnEntries.set(entry.id, entry);
               events.push([open.localTurnId, { e: "entry", entryId: entry.id }]);
               const tools = toolsOf(message);
               if (tools.length > 0 && known.get(open.localTurnId)?.s === "held") {
@@ -933,11 +1037,18 @@ export async function journalMirror(args: {
           }
           mirrored = entry.id;
         }
-        await apply(events, (current) => {
-          current.syncId = syncId;
-          current.mirrored = mirrored;
-        });
-        if (open && known.get(open.localTurnId)?.s !== "held") open = undefined;
+        if (events.length > 0 || persistedSyncId !== syncId || persistedMirrored !== mirrored) {
+          await apply(events, (current) => {
+            current.syncId = syncId;
+            current.mirrored = mirrored;
+          });
+          persistedSyncId = syncId;
+          persistedMirrored = mirrored;
+        }
+        if (open && known.get(open.localTurnId)?.s !== "held") {
+          open = undefined;
+          openTurnEntries.clear();
+        }
         if (page.length < PAGE) break;
       }
       if (!open || !idle) break;
@@ -948,7 +1059,12 @@ export async function journalMirror(args: {
       }
       idle = await idleNow();
     }
-    await publishCheckpoint(syncId).catch(report);
+    if (checkpointDirty && !stopped) {
+      checkpointDirty = false;
+      await publishCheckpoint(syncId).catch((error: unknown) => {
+        if (!stopped) report(error);
+      });
+    }
   };
 
   const publishCheckpoint = async (syncId: string) => {
@@ -999,9 +1115,14 @@ export async function journalMirror(args: {
       })
     : Promise.resolve(true);
 
-  const stream = await onConversationChange(root, context, (before, after) => {
-    if (appendedEntries(before, after).length > 0 || toolFinished(before, after) || runEnded(before, after)) sync();
-  });
+  const stream = await onConversationChange(
+    root,
+    context,
+    (before, after) => {
+      if (appendedEntries(before, after).length > 0 || toolFinished(before, after) || runEnded(before, after)) sync();
+    },
+    { min: 1, max: 2 },
+  );
   sync();
 
   return {

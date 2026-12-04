@@ -1260,8 +1260,16 @@ const withdrawFromComputer = async (entry: PendingPrompt): Promise<void> => {
     drop();
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    // A computer from before it could be asked, or one no longer paired: nothing there can settle it.
-    if (/Unknown request|isn't paired/i.test(message)) drop();
+    // An older computer may know how to stop the message but not how to withdraw it. Only a
+    // definite "unknown request" uses that fallback, and it stays on the same computer and chat.
+    if (/^Unknown request\.?$/i.test(message) && link.cancelTurn) {
+      try {
+        await link.cancelTurn(target, { clientMsgId });
+        drop();
+      } catch {
+        again = true;
+      }
+    } else if (/^Unknown request\.?$|isn't paired/i.test(message)) drop();
     else again = true;
   } finally {
     remoteWithdrawals.delete(clientMsgId);

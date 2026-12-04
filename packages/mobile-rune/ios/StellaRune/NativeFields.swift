@@ -22,6 +22,7 @@ final class NativeFields: NSObject, UITextViewDelegate, UITextFieldDelegate {
     var look: [String: Any] = [:]
     var placeholder = UILabel()
     var lastHeight: CGFloat = -1
+    var lastEmittedSelection: NSRange?
     var applying = false
     init(n: UInt32, view: UIView) { self.n = n; self.view = view }
     var textView: UITextView? { view as? UITextView }
@@ -87,11 +88,13 @@ final class NativeFields: NSObject, UITextViewDelegate, UITextFieldDelegate {
         f.applying = true
         f.text = v
         f.applying = false
+        f.lastEmittedSelection = nil
         refreshPlaceholder(f)
         reportHeight(f)
       }
     case "select":
       guard let f = fields[n] else { return }
+      f.lastEmittedSelection = nil
       let a = (m["start"] as? NSNumber)?.intValue ?? 0
       let b = (m["end"] as? NSNumber)?.intValue ?? a
       select(f, a, b)
@@ -200,7 +203,7 @@ final class NativeFields: NSObject, UITextViewDelegate, UITextFieldDelegate {
     let tint = color(m["caret"]) ?? container?.tintColor
     if let tv = field.textView {
       tv.typingAttributes = attrs
-      if !tv.text.isEmpty {
+      if !tv.text.isEmpty && tv.markedTextRange == nil {
         let sel = tv.selectedRange
         field.applying = true
         tv.attributedText = NSAttributedString(string: tv.text, attributes: attrs)
@@ -288,17 +291,47 @@ final class NativeFields: NSObject, UITextViewDelegate, UITextFieldDelegate {
     f.placeholder.isHidden = !f.text.isEmpty
   }
 
+  /// Conservative upper bound on a single printable-ASCII line's width so single-line typing skips
+  /// synchronous CoreText `boundingRect` on every keystroke; any non-ASCII or near-wrap text falls
+  /// through to exact `NSAttributedString.boundingRect`.
+  private static func asciiSingleLineUpperWidth(_ text: String, fontSize: CGFloat, tracking: CGFloat) -> CGFloat? {
+    var units: CGFloat = 0
+    var count = 0
+    for b in text.utf8 {
+      if b < 32 || b > 126 { return nil }
+      count += 1
+      switch b {
+      case 77, 87, 109, 119, 64, 37, 35, 38, 81, 71, 79, 68, 72, 78, 85: units += 1.2
+      case 65...90: units += 0.95
+      default: units += 0.85
+      }
+    }
+    return units * fontSize + CGFloat(count) * abs(tracking)
+  }
+
   /// A growing field's box follows its text: the text height (without the box's padding).
   private func reportHeight(_ f: Field) {
     guard let tv = f.textView else { return }
     let w = tv.bounds.width > 0 ? tv.bounds.width : 300
     let inner = w - tv.textContainerInset.left - tv.textContainerInset.right
-    let size = tv.attributedText.length > 0
-      ? tv.attributedText.boundingRect(with: CGSize(width: inner, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil).size
-      : .zero
     let lh = CGFloat((f.look["lineHeight"] as? NSNumber)?.doubleValue ?? 20)
-    var h = max(lh, ceil(size.height))
-    if tv.text.hasSuffix("\n") { h += lh }
+    let raw = tv.text ?? ""
+    var h: CGFloat
+    if raw.isEmpty {
+      h = lh
+    } else if let upper = Self.asciiSingleLineUpperWidth(
+      raw,
+      fontSize: tv.font?.pointSize ?? 16,
+      tracking: CGFloat((f.look["tracking"] as? NSNumber)?.doubleValue ?? 0)
+    ), upper < inner {
+      h = lh
+    } else {
+      let size = tv.attributedText.length > 0
+        ? tv.attributedText.boundingRect(with: CGSize(width: inner, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil).size
+        : .zero
+      h = max(lh, ceil(size.height))
+      if raw.hasSuffix("\n") { h += lh }
+    }
     if abs(h - f.lastHeight) > 0.25 {
       f.lastHeight = h
       send(f.n, ["e": "height", "height": h])
@@ -325,8 +358,9 @@ final class NativeFields: NSObject, UITextViewDelegate, UITextFieldDelegate {
     guard !f.applying else { return }
     var start = 0, end = 0
     if let tv = f.textView {
-      start = tv.selectedRange.location
-      end = start + tv.selectedRange.length
+      let r = tv.selectedRange
+      start = r.location
+      end = start + r.length
     } else if let tf = f.textField, let r = tf.selectedTextRange {
       start = tf.offset(from: tf.beginningOfDocument, to: r.start)
       end = tf.offset(from: tf.beginningOfDocument, to: r.end)
@@ -358,12 +392,18 @@ final class NativeFields: NSObject, UITextViewDelegate, UITextFieldDelegate {
 
   func textViewDidChangeSelection(_ tv: UITextView) {
     guard let f = field(for: tv), !f.applying else { return }
-    let a = tv.selectedRange.location
-    send(f.n, ["e": "selection", "start": a, "end": a + tv.selectedRange.length])
+    let r = tv.selectedRange
+    if f.lastEmittedSelection == r { return }
+    f.lastEmittedSelection = r
+    let a = r.location
+    send(f.n, ["e": "selection", "start": a, "end": a + r.length])
   }
 
   func textViewDidBeginEditing(_ tv: UITextView) {
-    if let f = field(for: tv) { send(f.n, ["e": "focus", "focused": true]) }
+    if let f = field(for: tv) {
+      f.lastEmittedSelection = nil
+      send(f.n, ["e": "focus", "focused": true])
+    }
   }
 
   func textViewDidEndEditing(_ tv: UITextView) {

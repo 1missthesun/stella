@@ -255,14 +255,52 @@ export function phoneConversationCache() {
       let kept: { seq: number }[] = [];
       if (input.retainedRange) {
         const { fromSeq, toSeq } = input.retainedRange;
-        kept = current && current.epoch === input.epoch ? current.records.filter((r) => r.seq >= fromSeq && r.seq <= toSeq) : [];
+        if (current && current.epoch === input.epoch && current.records.length > 0) {
+          const cur = current.records;
+          const first = cur[0]!.seq;
+          const last = cur[cur.length - 1]!.seq;
+          if (fromSeq <= first && toSeq >= last) {
+            kept = cur;
+          } else {
+            let lo = 0, hi = cur.length;
+            while (lo < hi) {
+              const mid = (lo + hi) >>> 1;
+              if (cur[mid]!.seq < fromSeq) lo = mid + 1;
+              else hi = mid;
+            }
+            let end = lo;
+            hi = cur.length;
+            while (end < hi) {
+              const mid = (end + hi) >>> 1;
+              if (cur[mid]!.seq <= toSeq) end = mid + 1;
+              else hi = mid;
+            }
+            kept = cur.slice(lo, end);
+          }
+        }
         if (kept.length !== toSeq - fromSeq + 1) {
           drop(key);
           saveIndex();
           return { status: "conflict", current: null };
         }
       }
-      const records = [...kept, ...(input.records as { seq: number }[])].sort((a, b) => a.seq - b.seq);
+      const incoming = input.records as { seq: number }[];
+      let incomingSorted = true;
+      for (let i = 1; i < incoming.length; i += 1) {
+        if (incoming[i]!.seq < incoming[i - 1]!.seq) { incomingSorted = false; break; }
+      }
+      let records: { seq: number }[];
+      if (incomingSorted && kept.length > 0 && incoming.length > 0 && incoming[0]!.seq > kept[kept.length - 1]!.seq) {
+        records = kept.concat(incoming);
+      } else if (incomingSorted && kept.length > 0 && incoming.length > 0 && incoming[incoming.length - 1]!.seq < kept[0]!.seq) {
+        records = incoming.concat(kept);
+      } else if (incomingSorted && kept.length === 0) {
+        records = [...incoming];
+      } else if (incoming.length === 0) {
+        records = [...kept];
+      } else {
+        records = [...kept, ...incoming].sort((a, b) => a.seq - b.seq);
+      }
       const revision = (version?.revision ?? 0) + 1;
       const cachedAtMs = Date.now();
       const entry: Entry = {

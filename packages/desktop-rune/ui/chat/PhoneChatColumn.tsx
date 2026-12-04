@@ -330,6 +330,14 @@ const PhoneScrollIndicator = memo(function PhoneScrollIndicator({ scrollId, bott
  * the full-bleed viewer's composer, saved-logins cards, a bounded history at the end, the engine's
  * scroll indicator and press-through-coast controls. `ChatColumn` (./ChatColumn) hands the phone here.
  */
+const PAUSED_BANNER_ABS = { left: 0, top: SHELL_TOPBAR_HEIGHT, right: 0 } as const;
+const PHONE_HIDDEN_MOTION = { dur: 0 } as const;
+const PHONE_COMPOSER_ABS = { left: 0, right: 0, bottom: 0 } as const;
+const DESKTOP_COMPOSER_ABS = { left: 0, right: 0, bottom: COMPOSER_BOTTOM } as const;
+const OVER_VIEWER_RAISE = { order: PHONE_VIEWER_COMPOSER_RAISE } as const;
+const PHONE_SCROLL_BTN_PLACE = { overTop: 0 } as const;
+const COMPOSER_ENTER_ANIM = { opacity: 0, y: 12, dur: 0.6, bounce: 0 } as const;
+
 export const PhoneChatColumn = memo(function PhoneChatColumn({ conversation, composer, scroll, composerEntering, conversationId }: ChatColumnProps) {
   useStaticHomeLook(useTokens());
   const focus = useConversationFocus(conversationId);
@@ -541,10 +549,10 @@ export const PhoneChatColumn = memo(function PhoneChatColumn({ conversation, com
     <row w="full" h="full" grow={1} minW={0} minH={0} align="stretch">
       <row grow={1} minW={0} minH={0} align="stretch">
         <col grow={1} minW={0} minH={0} {...dropHandlers}>
-          <col absolute={{ left: 0, top: SHELL_TOPBAR_HEIGHT, right: 0 }} raise={2}>
+          <col absolute={PAUSED_BANNER_ABS} raise={2}>
             <SessionPausedBanner />
           </col>
-          <box grow={1} minH={0} w="full" clip={0} hidden={timelineAway} motion={onPhone() ? { dur: 0 } : undefined} textScale={READING_TEXT_SCALE} onLayout={reportColumn}>
+          <box grow={1} minH={0} w="full" clip={0} hidden={timelineAway} motion={onPhone() ? PHONE_HIDDEN_MOTION : undefined} textScale={READING_TEXT_SCALE} onLayout={reportColumn}>
             <box w="full" h="full" hidden={scroll.isOpeningScroll} inert={Boolean(focus)}>
               <MessageReplyContext.Provider value={handleReplyToMessage}>
                 <UnderGlassContext.Provider value>
@@ -582,10 +590,10 @@ export const PhoneChatColumn = memo(function PhoneChatColumn({ conversation, com
               dictation in it) starting over. The page under it pads for the keyboard there
               (PhoneRoot), which carries it up with the viewer's row. */}
           <col
-            absolute={{ left: 0, right: 0, bottom: composerBottom }}
+            absolute={onPhone() ? PHONE_COMPOSER_ABS : DESKTOP_COMPOSER_ABS}
             h={onPhone() ? 0 : undefined}
             justify={onPhone() ? "end" : undefined}
-            raise={overViewer ? { order: PHONE_VIEWER_COMPOSER_RAISE } : 2}
+            raise={overViewer ? OVER_VIEWER_RAISE : 2}
             motion={onPhone() ? undefined : CHAT_GLIDE}
             onLayout={onPhone() ? undefined : onComposerStackLayout}
           >
@@ -607,12 +615,12 @@ export const PhoneChatColumn = memo(function PhoneChatColumn({ conversation, com
             onLayout={onPhone() ? onComposerStackLayout : undefined}
           >
             {onPhone() && !overViewer ? <ChatTapShield scrollId={chatScrollId} /> : null}
-            {onPhone() ? <ScrollToBottomSlot flags={flags} hidden={scrollButtonHidden} place={{ overTop: 0 }} onPress={jumpToBottom} shield={overViewer ? undefined : chatScrollId} /> : null}
+            {onPhone() ? <ScrollToBottomSlot flags={flags} hidden={scrollButtonHidden} place={PHONE_SCROLL_BTN_PLACE} onPress={jumpToBottom} shield={overViewer ? undefined : chatScrollId} /> : null}
             <col id={onPhone() ? PHONE_COMPOSER_ABOVE_ID : undefined} w="full" onLayout={composerArea.chatAbove}>
               <ComposerStackPeek replyPeek={chatReplyPeek} />
               <AboveComposerCards conversationId={conversationId} flags={flags} />
             </col>
-            <col w="full" onLayout={composerArea.chatComposer} enter={composerEntering ? { opacity: 0, y: 12, dur: 0.6, bounce: 0 } : undefined}>
+            <col w="full" onLayout={composerArea.chatComposer} enter={composerEntering ? COMPOSER_ENTER_ANIM : undefined}>
               {renderComposer(null)}
             </col>
           </col>

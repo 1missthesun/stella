@@ -104,6 +104,12 @@ final class JSRuntime: NSObject, URLSessionDataDelegate, URLSessionWebSocketDele
 
   /// Set once `stop()` has ended this runtime: nothing more reaches its JS.
   private var stopped = false
+  /// Cached hot JS entrypoints (`__runeEvent`, `__timerFire`, `__rafFire`, etc.) on the JS thread.
+  private var cachedCallbacks: [String: JSValue] = [:]
+  /// FIFO queue coalescing bursts of engine→JS event lines into one runloop wakeup.
+  private let pendingLinesLock = NSLock()
+  private var pendingLines: [String] = []
+  private var deliverScheduled = false
 
   /// Fires display-link-synced `requestAnimationFrame` callbacks on the JS thread with the target
   /// presentation timestamp (`CACurrentMediaTime() * 1000`).
@@ -118,6 +124,11 @@ final class JSRuntime: NSObject, URLSessionDataDelegate, URLSessionWebSocketDele
     perform { [weak self] in
       guard let self else { return }
       self.stopped = true
+      self.cachedCallbacks.removeAll()
+      self.pendingLinesLock.lock()
+      self.pendingLines.removeAll()
+      self.deliverScheduled = false
+      self.pendingLinesLock.unlock()
       for t in self.timers.values { t.invalidate() }
       self.timers.removeAll()
       self.repeating.removeAll()
@@ -135,13 +146,13 @@ final class JSRuntime: NSObject, URLSessionDataDelegate, URLSessionWebSocketDele
     if oneShotCount == 0 { return }
     var budget = 64
     while budget > 0 && oneShotCount > 0 {
-      let now = Date()
+      let now = CFAbsoluteTimeGetCurrent()
       var bestId: Int? = nil
       var bestTimer: Timer? = nil
       var bestDate = now
       for (id, t) in timers {
         if repeating.contains(id) || !t.isValid { continue }
-        let fd = t.fireDate
+        let fd = t.fireDate.timeIntervalSinceReferenceDate
         if fd <= bestDate {
           bestDate = fd
           bestId = id
@@ -150,7 +161,7 @@ final class JSRuntime: NSObject, URLSessionDataDelegate, URLSessionWebSocketDele
       }
       guard let id = bestId, let t = bestTimer else { return }
       #if STELLA_DEV
-      stallMs = max(stallMs, -bestDate.timeIntervalSinceNow * 1000)
+      stallMs = max(stallMs, (now - bestDate) * 1000)
       #endif
       t.invalidate()
       if timers.removeValue(forKey: id) != nil { oneShotCount = max(0, oneShotCount - 1) }
@@ -261,7 +272,16 @@ final class JSRuntime: NSObject, URLSessionDataDelegate, URLSessionWebSocketDele
 
   private func call(_ name: String, _ args: [Any]) {
     // A bundle that threw before it defined its handlers (an OTA being rolled back) gets nothing.
-    guard !stopped, let f = context.globalObject.objectForKeyedSubscript(name), f.isObject else { return }
+    guard !stopped else { return }
+    let f: JSValue
+    if let cached = cachedCallbacks[name] {
+      f = cached
+    } else {
+      guard let looked = context.globalObject.objectForKeyedSubscript(name), looked.isObject else { return }
+      // Only cache once bundle evaluation is done so dev wrappers (jsperf/trace/lag) are captured.
+      if !evaluating { cachedCallbacks[name] = looked }
+      f = looked
+    }
     #if STELLA_DEV
     let t0 = CACurrentMediaTime()
     f.call(withArguments: args)
@@ -491,9 +511,46 @@ final class JSRuntime: NSObject, URLSessionDataDelegate, URLSessionWebSocketDele
     ctx.setObject(n, forKeyedSubscript: "__native" as NSString)
   }
 
-  /// Engine → TS: a JSON line from the engine, delivered on the JS thread.
+  /// Engine → TS: a JSON line from the engine, delivered on the JS thread in strict FIFO order.
+  /// Coalesces bursts from one engine flush into a single runloop wakeup without reordering.
   func deliver(line: String) {
-    perform { [weak self] in self?.call("__runeEvent", [line]) }
+    pendingLinesLock.lock()
+    pendingLines.append(line)
+    let shouldSchedule = !deliverScheduled
+    if shouldSchedule { deliverScheduled = true }
+    pendingLinesLock.unlock()
+    if shouldSchedule {
+      perform { [weak self] in self?.drainPendingLines() }
+    }
+  }
+
+  private func drainPendingLines() {
+    var budget = 16
+    while !stopped && budget > 0 {
+      pendingLinesLock.lock()
+      if pendingLines.isEmpty {
+        deliverScheduled = false
+        pendingLinesLock.unlock()
+        return
+      }
+      let take = min(budget, pendingLines.count)
+      let batch = Array(pendingLines.prefix(take))
+      pendingLines.removeFirst(take)
+      let more = !pendingLines.isEmpty
+      if !more { deliverScheduled = false }
+      pendingLinesLock.unlock()
+      for line in batch {
+        if stopped { return }
+        // Preserve the timer boundary between engine events so React's scheduler/effects flush.
+        fireDueTimers()
+        call("__runeEvent", [line])
+        budget -= 1
+      }
+      if more && budget <= 0 {
+        perform { [weak self] in self?.drainPendingLines() }
+        return
+      }
+    }
   }
 
   // MARK: fetch

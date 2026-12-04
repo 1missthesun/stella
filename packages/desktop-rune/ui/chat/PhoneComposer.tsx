@@ -63,9 +63,14 @@ const SHELL_SPRING = CHAT_GLIDE;
 const LINE = fontSize.md * 1.5;
 /** packages/mobile's composer TextInput: Manrope 16, -0.2 tracking, a 22 pt line in the pill and 24 once expanded. */
 const PHONE_TEXT = { size: 16, tracking: -0.2, pillLine: 22, expandedLine: 24 } as const;
+const PHONE_PILL_TEXT = { size: PHONE_TEXT.size, lineHeight: PHONE_TEXT.pillLine, tracking: PHONE_TEXT.tracking } as const;
+const DESKTOP_PILL_TEXT = { size: fontSize.md, lineHeight: LINE, tracking: APP_TRACKING } as const;
+const PHONE_EXPANDED_TEXT = { size: PHONE_TEXT.size, lineHeight: PHONE_TEXT.expandedLine, tracking: PHONE_TEXT.tracking } as const;
 /** The field's text in the pill: the desktop's 14/1.5, or the phone's 16/22. */
-const pillText = () =>
-  onPhone() ? { size: PHONE_TEXT.size, lineHeight: PHONE_TEXT.pillLine, tracking: PHONE_TEXT.tracking } : { size: fontSize.md, lineHeight: LINE, tracking: APP_TRACKING };
+const pillText = () => (onPhone() ? PHONE_PILL_TEXT : DESKTOP_PILL_TEXT);
+const MEASURE_ABS = { left: 0, top: 0 } as const;
+const DICTATION_BORDER_SIDES: [number, number, number, number] = [1, 0, 0, 0];
+const EMPTY_MARKS: { start: number; end: number; color: string; bg: string; radius: number; pad: number; vpad: number }[] = [];
 const PILL_INPUT_PAD_X = 4;
 /** How long after a dictation send's dictation ends its draft stays hidden if the send never clears it. */
 const DICTATION_SEND_HOLD_MS = 1_500;
@@ -93,10 +98,52 @@ const NO_KEYS: string[] = [];
 const INPUT_MAX_H = 200;
 const PASTE_AS_ATTACHMENT = { minChars: PASTE_AS_ATTACHMENT_MIN_CHARS, minLines: PASTE_AS_ATTACHMENT_MIN_LINES };
 
+/**
+ * Conservative upper bound on the drawn width of a single line of printable ASCII (0x20–0x7E) in
+ * the default UI sans font (ported from D14 Composer). Returns `null` for non-ASCII glyphs, tabs,
+ * or control chars so they fall back to native engine `<text>` measurement.
+ */
+function upperBoundPrintableAsciiLineWidth(text: string, size: number, tracking: number, start = 0, end = text.length): number | null {
+  let units = 0;
+  for (let i = start; i < end; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code < 32 || code > 126) return null;
+    if (
+      code === 77 || // M
+      code === 87 || // W
+      code === 109 || // m
+      code === 119 || // w
+      code === 64 || // @
+      code === 37 || // %
+      code === 35 || // #
+      code === 38 || // &
+      code === 81 || // Q
+      code === 71 || // G
+      code === 79 || // O
+      code === 68 || // D
+      code === 72 || // H
+      code === 78 || // N
+      code === 85 // U
+    ) {
+      units += 1.2;
+    } else if (code >= 65 && code <= 90) {
+      units += 0.95;
+    } else {
+      units += 0.85;
+    }
+  }
+  return units * size + (end - start) * Math.abs(tracking);
+}
+
 /** `.model-mention-inline` in the field: primary text on a 14% primary wash over the font's content area, 3pt corners. */
 const useMentionMarks = (message: string, tokens: ReturnType<typeof useTokens>) => {
   const look = derive(tokens, "model-mention-inline", (k) => ({ color: k.c.primary, bg: mixOklch(k.c.primary, 14, "transparent") }));
-  return findDelegatedModelMentions(message).map((mention) => ({ start: mention.start, end: mention.end, color: look.color, bg: look.bg, radius: 3, pad: 0, vpad: 0 }));
+  return useMemo(() => {
+    if (!message || !message.includes("@")) return EMPTY_MARKS;
+    const mentions = findDelegatedModelMentions(message);
+    if (mentions.length === 0) return EMPTY_MARKS;
+    return mentions.map((mention) => ({ start: mention.start, end: mention.end, color: look.color, bg: look.bg, radius: 3, pad: 0, vpad: 0 }));
+  }, [look.bg, look.color, message]);
 };
 
 type ComposerProps = {
@@ -155,26 +202,32 @@ const composerShellLook = (t: ReturnType<typeof useTokens>) =>
  */
 const PILL_EXPAND_EARLY_EM = 2;
 
-function usePillExpansion(message: string) {
+function usePillExpansion(message: string, forceExpanded: boolean) {
   // The field's width matters only while there is text to measure: an empty composer keeps it
   // aside, so a window resize doesn't render the composer on every step.
   const fieldW = useRef(0);
   const [pillFieldW, setPillFieldW] = useState(0);
   const [pillTextH, setPillTextH] = useState(0);
   const typing = message.length > 0;
+  const typingRef = useRef(typing);
+  typingRef.current = typing;
   if (typing && pillFieldW !== fieldW.current) setPillFieldW(fieldW.current);
+  const text = pillText();
+  const maxTextSize = onPhone() ? text.size * PHONE_TEXT_SCALE : text.size;
+  const measureW = Math.max(1, pillFieldW - PILL_INPUT_PAD_X * 2 - text.size * PILL_EXPAND_EARLY_EM);
+  const hasNewline = typing && message.includes("\n");
+  const plainlyMultiline = typing && (hasNewline || (pillFieldW > 0 && estimateTextWidth(message, text.size) > measureW * 1.25));
+  const asciiUpperW = typing && !hasNewline && pillFieldW > 0 ? upperBoundPrintableAsciiLineWidth(message, maxTextSize, text.tracking) : null;
+  const plainlyShort = asciiUpperW !== null && asciiUpperW < measureW;
   // The hidden copy goes with the text, and its last height with it: kept from a long draft that
   // was sent or cleared, it expanded the composer on the next draft's first keystroke and shut it
   // again a frame later, when the copy measured the one letter.
-  if (!typing && pillTextH !== 0) setPillTextH(0);
-  const notePillFieldW = (w: number) => {
+  if ((!typing || plainlyShort) && pillTextH !== 0) setPillTextH(0);
+  const notePillFieldW = useCallback((w: number) => {
     fieldW.current = w;
-    if (typing) setPillFieldW(w);
-  };
-  const text = pillText();
-  const measureW = Math.max(1, pillFieldW - PILL_INPUT_PAD_X * 2 - text.size * PILL_EXPAND_EARLY_EM);
-  const plainlyMultiline = message.includes("\n") || estimateTextWidth(message, text.size) > measureW * 1.25;
-  const overflows = message.length > 0 && pillFieldW > 0 && (plainlyMultiline || pillTextH > text.lineHeight + 0.5);
+    if (typingRef.current) setPillFieldW((prev) => (Math.abs(prev - w) < 0.5 ? prev : w));
+  }, []);
+  const overflows = typing && pillFieldW > 0 && (plainlyMultiline || (!plainlyShort && pillTextH > text.lineHeight + 0.5));
   // packages/mobile's composer, once expanded, stays expanded until its draft is empty
   // (`useEffect(() => { if (expanded && draftEmpty) setExpanded(false) })`), so deleting back
   // to one line doesn't fold it back into the pill mid-edit.
@@ -187,12 +240,13 @@ function usePillExpansion(message: string) {
     else if (empty) setHeld(false);
   }, [phone, overflows, empty]);
   const expanded = phone ? !empty && (overflows || held) : overflows;
-  const measure =
-    pillFieldW > 0 && message.length > 0 ? (
-      <text absolute={{ left: 0, top: 0 }} w={measureW} size={text.size} lineHeight={text.lineHeight} tracking={text.tracking} hidden inert onSize={(r) => setPillTextH(r.h)}>
-        {message.endsWith("\n") ? `${message} ` : message}
-      </text>
-    ) : null;
+  const needsMeasure = !forceExpanded && !(phone && held) && pillFieldW > 0 && typing && !plainlyMultiline && !plainlyShort;
+  const onMeasureSize = useCallback((r: { h: number }) => setPillTextH((prev) => (Math.abs(prev - r.h) < 0.5 ? prev : r.h)), []);
+  const measure = needsMeasure ? (
+    <text absolute={MEASURE_ABS} w={measureW} size={text.size} lineHeight={text.lineHeight} tracking={text.tracking} hidden inert onSize={onMeasureSize}>
+      {message.endsWith("\n") ? `${message} ` : message}
+    </text>
+  ) : null;
   return { expanded, measure, notePillFieldW };
 }
 
@@ -204,8 +258,38 @@ const FIELD_PAD_TOP = 10;
 const FIELD_PAD_BOTTOM = 2;
 const FIELD_MIN_H = 36;
 /** The expanded field's text: the desktop's 14/1.5, or the phone's 16/24. */
-const expandedText = () =>
-  onPhone() ? { size: PHONE_TEXT.size, lineHeight: PHONE_TEXT.expandedLine, tracking: PHONE_TEXT.tracking } : { size: fontSize.md, lineHeight: LINE, tracking: APP_TRACKING };
+const expandedText = () => (onPhone() ? PHONE_EXPANDED_TEXT : DESKTOP_PILL_TEXT);
+
+/**
+ * Inspects explicit lines in `message` without allocating a split array (ported from D14 Composer).
+ */
+function analyzeExpandedLines(
+  message: string,
+  textW: number,
+  maxLines: number,
+  size: number,
+  tracking: number,
+): { lineCount: number; mightWrap: boolean } {
+  let lineCount = 1;
+  let lineStart = 0;
+  let mightWrap = false;
+  const wrapAheadW = upperBoundPrintableAsciiLineWidth(WRAP_AHEAD, size, tracking)!;
+  for (let i = 0; i < message.length; i += 1) {
+    if (message.charCodeAt(i) !== 10) continue;
+    if (!mightWrap) {
+      const w = upperBoundPrintableAsciiLineWidth(message, size, tracking, lineStart, i);
+      if (w === null || w >= textW) mightWrap = true;
+    }
+    lineCount += 1;
+    lineStart = i + 1;
+    if (lineCount >= maxLines) return { lineCount: maxLines, mightWrap: false };
+  }
+  if (!mightWrap) {
+    const w = upperBoundPrintableAsciiLineWidth(message, size, tracking, lineStart, message.length);
+    if (w === null || w + wrapAheadW >= textW) mightWrap = true;
+  }
+  return { lineCount, mightWrap };
+}
 
 /**
  * The expanded field's height, a line ahead of its text. The composer's bottom edge stays put, so
@@ -218,22 +302,32 @@ const expandedText = () =>
  */
 function useWrapReserve(message: string, expanded: boolean) {
   const [fieldW, setFieldW] = useState(0);
-  const [aheadH, setAheadH] = useState(0);
+  const [measuredLines, setMeasuredLines] = useState(1);
   const active = expanded && message.length > 0;
-  if (!active && aheadH !== 0) setAheadH(0);
   const textW = fieldW - FIELD_PAD_X * 2;
   const text = expandedText();
+  const maxTextSize = onPhone() ? text.size * PHONE_TEXT_SCALE : text.size;
   const maxLines = Math.floor((INPUT_MAX_H - FIELD_PAD_TOP - FIELD_PAD_BOTTOM) / text.lineHeight);
-  const measure =
-    active && textW > 0 ? (
-      <text absolute={{ left: 0, top: 0 }} w={textW} size={text.size} lineHeight={text.lineHeight} tracking={text.tracking} hidden inert onSize={(r) => setAheadH(r.h)}>
-        {`${message}${WRAP_AHEAD}`}
-      </text>
-    ) : null;
+  const analysis = active && textW > 0 ? analyzeExpandedLines(message, textW, maxLines, maxTextSize, text.tracking) : null;
+  const needsMeasure = Boolean(analysis && analysis.lineCount < maxLines && analysis.mightWrap);
+  if (!needsMeasure && measuredLines !== 1) setMeasuredLines(1);
+  const onMeasureSize = useCallback(
+    (r: { h: number }) => {
+      const clamped = Math.max(1, Math.min(maxLines, Math.round(r.h / text.lineHeight)));
+      setMeasuredLines((prev) => (prev === clamped ? prev : clamped));
+    },
+    [maxLines, text.lineHeight],
+  );
+  const noteFieldW = useCallback((w: number) => setFieldW((prev) => (Math.abs(prev - w) < 0.5 ? prev : w)), []);
+  const measure = needsMeasure ? (
+    <text absolute={MEASURE_ABS} w={textW} size={text.size} lineHeight={text.lineHeight} tracking={text.tracking} hidden inert onSize={onMeasureSize}>
+      {`${message}${WRAP_AHEAD}`}
+    </text>
+  ) : null;
   // Lines, not a height: the field's own viewport has to hold the open line too, or the wrapped
   // word is drawn into a viewport still one line tall and wiped in as that viewport opens.
-  const minLines = active && aheadH > 0 ? Math.max(1, Math.min(maxLines, Math.round(aheadH / text.lineHeight))) : 1;
-  return { measure, minLines, noteFieldW: (w: number) => setFieldW((prev) => (Math.abs(prev - w) < 0.5 ? prev : w)) };
+  const minLines = analysis ? (needsMeasure ? Math.max(analysis.lineCount, measuredLines) : analysis.lineCount) : 1;
+  return { measure, minLines, noteFieldW };
 }
 
 function ComposerImpl({
@@ -277,7 +371,7 @@ function ComposerImpl({
   valueRef.current = message;
   const { canStop, requestStop } = useOptimisticStop(isStreaming, onStop);
   const { screenshot: previewScreenshot, previewIndex: previewScreenshotIndex, setPreviewIndex: setPreviewScreenshotIndex } = useScreenshotPreview(chatContext);
-  const pill = usePillExpansion(message);
+  const modelPinned = useComposerModelPinned() && !sidebar;
 
   const onSendRef = useRef(onSend);
   onSendRef.current = onSend;
@@ -312,15 +406,16 @@ function ComposerImpl({
 
   const sendDictation = useMemo(() => keepKeyboard(dictation.commitAndSend), [keepKeyboard, dictation.commitAndSend]);
 
-  const submitComposer = () => {
+  const submitComposer = useCallback(() => {
     if (!canSubmit && !dictation.isRecording && !dictation.isTranscribing) return;
     if (onPhone()) notePhoneMoment("send", 1.5);
     if (dictation.isRecording || dictation.isTranscribing) {
       dictation.commitAndSend();
       return;
     }
-    onSend();
-  };
+    onSendRef.current();
+  }, [canSubmit, dictation.commitAndSend, dictation.isRecording, dictation.isTranscribing]);
+  const submitPress = useMemo(() => (onPhone() ? keepKeyboard(submitComposer) : submitComposer), [keepKeyboard, submitComposer]);
 
   const composerState = deriveComposerState({ message, chatContext, selectedText, conversationId, requireConversationId: !sidebar });
   // The phone says what packages/mobile's chat does ("Message Stella") where the desktop says "Do anything".
@@ -353,7 +448,7 @@ function ComposerImpl({
   const hasText = message.trim().length > 0;
   const dictationBelow = dictation.isRecordingVisible && !sentFromDictation;
   const dictationOwnsControls = dictationBelow && dictation.showControls;
-  const modelPinned = useComposerModelPinned() && !sidebar;
+  const pill = usePillExpansion(message, dictationBelow || transcribingShown || modelPinned);
   // Another computer's chat shows the model that computer runs, once it has said which.
   const computerChat = useComputerModelKnown(conversationId) && !sidebar;
   // Transcribing keeps the dictation's expanded shape until the text lands, so a long transcript
@@ -403,12 +498,15 @@ function ComposerImpl({
   const showRealtimeVoice = voiceVisible && Boolean(conversationId) && !hasText && !hasAttachedChips && !dictationShown;
   const realtimeVoice = useRealtimeVoiceToggle(conversationId);
 
-  const onKey = (event: InputKeyEvent) => {
+  const onKeyRef = useRef<(event: InputKeyEvent) => void>(() => {});
+  onKeyRef.current = (event: InputKeyEvent) => {
     if (modelMentionTrigger && modelMentionMenuRef.current?.handleKeyDown({ key: event.key, preventDefault: () => {} } as never) === true) return;
     if (event.key === "Escape" && canStop && !modelMentionTrigger && !dictationInFlight) requestStop();
   };
+  const onKey = useCallback((event: InputKeyEvent) => onKeyRef.current(event), []);
 
-  const onPaste = (paste: { files: string[]; image: string | null; text: string }) => {
+  const onPasteRef = useRef<(paste: { files: string[]; image: string | null; text: string }) => void>(() => {});
+  onPasteRef.current = (paste: { files: string[]; image: string | null; text: string }) => {
     const paths = [...paste.files, ...(paste.image ? [paste.image] : [])];
     if (paths.length > 0) {
       void attachPathsToContext(paths, setChatContext, { inline: paste.image ? [paste.image] : [], conversationId });
@@ -416,6 +514,54 @@ function ComposerImpl({
     }
     if (paste.text && shouldAttachPastedText(paste.text)) attachPastedText(paste.text, setChatContext);
   };
+  const onPaste = useCallback((paste: { files: string[]; image: string | null; text: string }) => onPasteRef.current(paste), []);
+
+  const onInput = useCallback(
+    (value: string) => {
+      valueRef.current = value;
+      setMessage(value);
+      refreshModelMentionTrigger(value, caretRef.current ?? value.length);
+    },
+    [refreshModelMentionTrigger, setMessage],
+  );
+  const onSelection = useCallback(
+    (sel: { start: number; end: number }) => {
+      caretRef.current = sel.start;
+      refreshModelMentionTrigger(valueRef.current, sel.start);
+    },
+    [refreshModelMentionTrigger],
+  );
+  const onSubmitRef = useRef<() => void>(() => {});
+  onSubmitRef.current = () => {
+    if (modelMentionTrigger) return;
+    submitComposer();
+  };
+  const onSubmit = useCallback(() => onSubmitRef.current(), []);
+  const onFieldFocus = useCallback(
+    (isFocused: boolean) => {
+      fieldFocus.current = { focused: isFocused, blurredAt: isFocused ? 0 : Date.now() };
+      if (isFocused) dictation.prewarm();
+      else setModelMentionTrigger(null);
+    },
+    [dictation.prewarm],
+  );
+  const onMicHover = useCallback((inside: boolean) => {
+    if (inside) dictation.prewarm();
+  }, [dictation.prewarm]);
+  const onMicFocus = useCallback((isFocused: boolean) => {
+    if (isFocused) dictation.prewarm();
+  }, [dictation.prewarm]);
+  const onFieldSize = useCallback(
+    (r: { w: number }) => {
+      if (isExpanded) wrap.noteFieldW(r.w);
+      else pill.notePillFieldW(r.w);
+    },
+    [isExpanded, pill.notePillFieldW, wrap.noteFieldW],
+  );
+  const onOuterSize = useCallback((r: { w: number }) => {
+    const next = r.w > 0 && r.w < COMPOSER_NARROW_W;
+    setNarrow((prev) => (prev === next ? prev : next));
+  }, []);
 
   const look = composerShellLook(tokens);
   const mentionMarks = useMentionMarks(message, tokens);
@@ -435,8 +581,18 @@ function ComposerImpl({
   const insetGlassAdd = !sidebar && !viewer && !phone;
   const addMenu = <ComposerAddMenu title={t("app.chat.composer.add")} setChatContext={setChatContext} conversationId={conversationId} insetGlass={insetGlassAdd} />;
   const hiddenFileInput = <ComposerAddMenu setChatContext={setChatContext} conversationId={conversationId} buttonHidden />;
+  const inboxHitPad = useMemo(
+    () => (phone ? { left: column.px, top: INBOX_HIT_TOP, right: 8, bottom: (pillH - PHONE_COMPOSER_INBOX_SIZE) / 2 + column.pb } : undefined),
+    [column.pb, column.px, phone, pillH],
+  );
+  const onPillSize = useCallback(
+    (r: { h: number }) => {
+      notePhoneComposerPill(r.h + column.pb);
+    },
+    [column.pb],
+  );
   const field = (
-    <box key="field" grow={1} minW={0} w={isExpanded ? "full" : undefined} selfAlign={isExpanded ? "stretch" : "center"} onSize={(r) => (isExpanded ? wrap.noteFieldW(r.w) : pill.notePillFieldW(r.w))}>
+    <box key="field" grow={1} minW={0} w={isExpanded ? "full" : undefined} selfAlign={isExpanded ? "stretch" : "center"} onSize={onFieldSize}>
       {pill.measure}
       {wrap.measure}
       {inputHidden ? null : (
@@ -445,7 +601,7 @@ function ComposerImpl({
           value={sentFromDictation ? "" : message}
           placeholder={placeholder}
           disabled={!conversationId && !platformCapabilities.website}
-          text={phone ? (isExpanded ? { size: PHONE_TEXT.size, lineHeight: PHONE_TEXT.expandedLine, tracking: PHONE_TEXT.tracking } : pillText()) : undefined}
+          text={phone ? (isExpanded ? PHONE_EXPANDED_TEXT : PHONE_PILL_TEXT) : undefined}
           minH={isExpanded ? FIELD_MIN_H : sidebar ? 26 : 28}
           minLines={isExpanded ? wrap.minLines : undefined}
           pt={isExpanded ? FIELD_PAD_TOP : sidebar ? 2 : phone ? 3 : 3.5}
@@ -456,25 +612,11 @@ function ComposerImpl({
           pasteAsEvent={PASTE_AS_ATTACHMENT}
           keys={modelMentionTrigger ? MENU_KEYS : canStop && !dictationInFlight ? STOP_KEYS : NO_KEYS}
           onKey={onKey}
-          onInput={(value) => {
-            valueRef.current = value;
-            setMessage(value);
-            refreshModelMentionTrigger(value, caretRef.current ?? value.length);
-          }}
-          onSelection={(sel) => {
-            caretRef.current = sel.start;
-            refreshModelMentionTrigger(valueRef.current, sel.start);
-          }}
-          onSubmit={() => {
-            if (modelMentionTrigger) return;
-            submitComposer();
-          }}
+          onInput={onInput}
+          onSelection={onSelection}
+          onSubmit={onSubmit}
           onPaste={onPaste}
-          onFocus={(isFocused) => {
-            fieldFocus.current = { focused: isFocused, blurredAt: isFocused ? 0 : Date.now() };
-            if (isFocused) dictation.prewarm();
-            else setModelMentionTrigger(null);
-          }}
+          onFocus={onFieldFocus}
         />
       )}
     </box>
@@ -498,22 +640,22 @@ function ComposerImpl({
                 disabled={transcribingShown}
                 onPress={toggleDictation}
                 keepsKeyboard={phone}
-                onHover={(inside) => inside && dictation.prewarm()}
-                onFocus={(isFocused) => isFocused && dictation.prewarm()}
+                onHover={onMicHover}
+                onFocus={onMicFocus}
                 title={dictation.error ? t("app.chat.composer.dictationError", { error: dictation.error }) : undefined}
               />
             ) : null}
             {showRealtimeVoice ? <ComposerRealtimeVoiceButton active={realtimeVoice.active} onPress={realtimeVoice.toggle} /> : null}
           </row>
           {/* packages/mobile's pill composer shows its send button only once there is something to send. */}
-          {showRealtimeVoice || (onPhone() && !isExpanded && !canSubmitWithDictation) ? null : <MemoComposerSubmitButton disabled={!canSubmitWithDictation} animated onPress={phone ? keepKeyboard(submitComposer) : submitComposer} keepsKeyboard={phone} />}
+          {showRealtimeVoice || (onPhone() && !isExpanded && !canSubmitWithDictation) ? null : <MemoComposerSubmitButton disabled={!canSubmitWithDictation} animated onPress={submitPress} keepsKeyboard={phone} />}
         </>
       )}
     </row>
   );
 
   return (
-    <col w="full" shrink={false} align="center" justify="end" {...column} textScale={PHONE_TEXT_SCALE} onSize={(r) => setNarrow(r.w > 0 && r.w < COMPOSER_NARROW_W)}>
+    <col w="full" shrink={false} align="center" justify="end" {...column} textScale={PHONE_TEXT_SCALE} onSize={onOuterSize}>
       <ComposerLeadRow replyPeek={replyPeek} maxW={shellMaxW} />
       {/* The chat's composer has its Inbox outside the pill's left edge (desktop master's layout),
           bottom-aligned with the pill as it grows; the + stays inside the pill. */}
@@ -522,9 +664,7 @@ function ComposerImpl({
         <box key="outer-inbox" shrink={false} pb={(pillH - (phone ? PHONE_COMPOSER_INBOX_SIZE : COMPOSER_INBOX_SIZE)) / 2}>
           {/* On the phone the Inbox answers over the room around it: out to the screen's edge, across
               the gap to the pill, a little above it and down to the composer's bottom edge. */}
-          <ComposerInboxButton
-            hitPad={phone ? { left: column.px, top: INBOX_HIT_TOP, right: 8, bottom: (pillH - PHONE_COMPOSER_INBOX_SIZE) / 2 + column.pb } : undefined}
-          />
+          <ComposerInboxButton hitPad={inboxHitPad} />
         </box>
       ) : null}
       <col
@@ -545,7 +685,7 @@ function ComposerImpl({
         // rises over it.
         motion={SHELL_SPRING}
         layout={SHELL_SPRING.dur}
-        onSize={phone && variant === "full" ? (r) => notePhoneComposerPill(r.h + column.pb) : undefined}
+        onSize={phone && variant === "full" ? onPillSize : undefined}
         // On the phone a tap anywhere on the pill (its padding above and below the text, the room
         // between its controls) puts the caret in the field, as Messages' does; while dictation
         // holds the pill it only keeps the tap from reaching the chat under the glass.
@@ -593,7 +733,7 @@ function ComposerImpl({
           {isExpanded && dictationBelow ? (
             // `exit="none"`: fading out, the bar kept its room while the shell shrank, so it drew
             // below the glass and the shell snapped shut when it went.
-            <row w="full" align="center" gap={8} pt={6 + 1} px={12} pb={8} borderSides={[1, 0, 0, 0]} border={look.dictationRule} exit="none">
+            <row w="full" align="center" gap={8} pt={6 + 1} px={12} pb={8} borderSides={DICTATION_BORDER_SIDES} border={look.dictationRule} exit="none">
               <DictationRecordingBar
                 readLevel={dictation.readLevel}
                 elapsedMs={dictation.elapsedMs}

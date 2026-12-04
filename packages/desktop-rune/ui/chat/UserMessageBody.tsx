@@ -177,7 +177,7 @@ export const UserMessageBody = memo(function UserMessageBody({ text, ghost = fal
   const showToggle = shouldShowUserMessageToggle({ overflowing: expanded ? wasOverflowing : overflowing, expanded });
   const runs = useMemo(() => modelMentionRuns(text, c.mention, USER_MENTION_BOX), [c.mention, text]);
   const look = useMemo(
-    () => ({ ...surfaceText, color: tokens.c.chatUserBubbleText, features: BUBBLE_FEATURES }),
+    () => ({ ...surfaceText, color: tokens.c.chatUserBubbleText, features: BUBBLE_FEATURES, wrapAnywhere: true }),
     [surfaceText, tokens.c.chatUserBubbleText],
   );
   return (
@@ -230,7 +230,7 @@ export function UserMessageMeasure({ text, onMeasure }: { text: string; onMeasur
     if (clamped && fullH > 0) report.current({ w: clamped.w, h: clamped.h, overflows: isUserMessageOverflowing({ scrollHeight: fullH, clientHeight: clamped.h }) });
   }, [clamped, fullH]);
   const runs = modelMentionRuns(text, c.mention, USER_MENTION_BOX);
-  const look = { ...useChatSurfaceLook().text, features: BUBBLE_FEATURES };
+  const look = { ...useChatSurfaceLook().text, features: BUBBLE_FEATURES, wrapAnywhere: true };
   return (
     <col w="fit" minW={0} hidden inert>
       <text {...look} spans={runs} maxLines={CLAMP_LINES} truncate="end" onSize={(r) => setClamped({ w: r.w, h: r.h })} />

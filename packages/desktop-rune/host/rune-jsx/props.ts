@@ -308,6 +308,8 @@ export type TextProps = BoxProps & {
   maxLines?: number; truncate?: boolean | "end" | "middle" | "head" | "fade"; nowrap?: boolean;
   /** CSS `text-wrap: balance` (Chromium's): 2 to 6 wrapped lines break at the narrowest width that keeps their count; they still align in the element's width. */
   balance?: boolean;
+  /** CSS `overflow-wrap: anywhere`: a word wider than the line (a URL, hash or token) breaks inside itself instead of running past the edge. Wrapping text only. */
+  wrapAnywhere?: boolean;
   textAlign?: "start" | "center" | "end"; textCase?: "upper" | "lower";
   onLink?: (href: string) => void;
 };
@@ -399,6 +401,8 @@ export type TableAction = {
 
 export type MarkdownProps = BoxProps & {
   src: string; streaming?: boolean; selectable?: boolean;
+  /** CSS `overflow-wrap: anywhere` for its prose, headings, table cells and wrapped code: a word wider than the line (a URL, hash or token) breaks inside itself. */
+  wrapAnywhere?: boolean;
   /** MarkdownStyle builders by camelCase name, plus `codeFrame` and `tableFrame` (host/ELEMENTS.md). */
   mdStyle?: Record<string, unknown>;
   onLink?: (href: string) => void;

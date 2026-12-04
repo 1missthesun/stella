@@ -774,6 +774,9 @@ pub struct Props {
     pub truncate: Option<TruncateP>,
     pub nowrap: bool,
     pub balance: bool,
+    /// `<text>` and `<markdown>`: CSS `overflow-wrap: anywhere`, so a word wider than the line (a
+    /// URL, hash or token) breaks inside itself instead of running past the element's edge.
+    pub wrap_anywhere: bool,
     pub text_align: Option<String>,
     pub text_case: Option<String>,
 

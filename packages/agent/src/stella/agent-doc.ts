@@ -1,5 +1,6 @@
 import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
 import { defineDoc, type ModelRef } from "@earendil-works/pi-durable";
+import type { AgentWorkspaceSize } from "@stella/contracts/turn-plane/turn-start";
 import { boundedReplay } from "./doc-checkpoint.ts";
 
 export type StellaAgentRole = {
@@ -21,7 +22,7 @@ export type StellaAgentRole = {
   notes?: StellaPendingNote[];
   stellaReplied?: { tool: string; at: number };
   askingStella?: { key: string; reply?: string };
-  workspace?: "large";
+  workspace?: AgentWorkspaceSize;
   /** Tool calls (newest last) whose starter was already told they ran past `LONG_TOOL_CALL_MS`. */
   longCallsTold?: string[];
 };

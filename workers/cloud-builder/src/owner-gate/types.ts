@@ -3,6 +3,7 @@ import type { CloudSkillCatalogSnapshot } from "../cloud-home-store.js";
 import type { OwnerHomeContext } from "../owner-home-context.js";
 import type { ResolvedTurnState } from "../turn-state-registry.js";
 import type { OwnerSnapshot } from "@stella/contracts/turn-plane/owner-snapshot";
+import type { AgentWorkspaceSize } from "@stella/contracts/turn-plane/turn-start";
 import type {
   DispatchState,
   DevicesResponse,
@@ -248,7 +249,7 @@ export type OwnerGateAdmitAgentStartInput = {
   allowSpareThreadId?: boolean;
   claimSpare?: boolean;
   spareEligibleWorld?: boolean;
-  workspace?: "large";
+  workspace?: AgentWorkspaceSize;
   leaseId?: string;
   now?: number;
 };

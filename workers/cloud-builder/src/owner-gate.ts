@@ -2059,7 +2059,7 @@ export class OwnerGate extends OwnerGateCloudDispatch {
       const spareEligible = Boolean(
         input.claimSpare &&
           input.spareEligibleWorld &&
-          input.workspace !== "large" &&
+          input.workspace === undefined &&
           this.env.AGENT_SPARES === "1",
       );
       const claimed = spareEligible

@@ -1,4 +1,5 @@
 import type { CloudExecutionSelection } from "@stella/contracts/agent-engine";
+import type { AgentWorkspaceSize } from "@stella/contracts/turn-plane/turn-start";
 import type { VerifiedToken } from "../../auth-jwt.js";
 import type { CloudOrchestratorCliTurnSpec } from "@stella/contracts/cloud-orchestrator-cli";
 import type { ManagedModelAudience } from "@stella/contracts/gateway/capability";
@@ -33,7 +34,7 @@ export type TurnRequest = {
   orchestratorCliDigest?: string;
   originDeviceId?: string;
   originConversationId?: string;
-  workspace?: "large";
+  workspace?: AgentWorkspaceSize;
   preflightDelayMs?: number;
   watchdogMs?: number;
   conversationId?: string;

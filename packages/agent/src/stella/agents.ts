@@ -1,7 +1,7 @@
 import { modelUnavailableText } from "@stella/contracts/gateway/model-unavailable";
 import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
 import type { AssistantMessage, ModelThinkingLevel, TextContent } from "@earendil-works/pi-ai";
-import { bool, lit, obj, opt, str } from "@earendil-works/pi-schema";
+import { bool, obj, oneOf, opt, str } from "@earendil-works/pi-schema";
 import { AgentDoc, AssistantEntry, configure, defineDoc, defineExtension, defineTask, defineTool, hook, InboxDoc, LiveDoc, ToolTask, type ConversationHandle, type ConversationId, type EntryId, type Harness, type Tx, type LiveState, type ModelRef, type TaskRuntime, type ToolExecutionApi, type RunFailureReason, type SettledSubmissionRecord, type SubmissionId } from "@earendil-works/pi-durable";
 import {
   AGENT_MESSAGE_MAX_CHARS,
@@ -28,7 +28,7 @@ import {
   type AgentStopMiss,
   type AgentStopResult,
 } from "@stella/contracts/backend/agent-threads";
-import type { AgentWorkspaceSize } from "@stella/contracts/turn-plane/turn-start";
+import { AGENT_WORKSPACE_SIZES, type AgentWorkspaceSize } from "@stella/contracts/turn-plane/turn-start";
 import {
   AGENT_STOPPED_REASON,
   isAgentAttemptOutcome,
@@ -2068,9 +2068,9 @@ export function stellaAgents(host: StellaAgentsHost) {
         }),
       ),
       workspace: opt(
-        lit("large", {
+        oneOf(AGENT_WORKSPACE_SIZES, {
           description:
-            'Cloud agents only. A cloud agent\'s container has 4 GiB of memory and a 12 GB disk; "large" gives it a 20 GB disk, for installing or building a big repository (several GB of dependencies, like a monorepo). An agent whose container runs out of memory or disk gets a larger one for its next run.',
+            'Cloud agents only: the size of its container. Omitted, it has 1 vCPU, 4 GiB of memory and a 12 GB disk, enough for most work. "large" (2 vCPU, 8 GiB, 20 GB disk) for installing or building a big repository (several GB of dependencies, like a monorepo); "xl" (4 vCPU, 12 GiB, 20 GB disk, the largest) for heavy builds, compiles, tests or data work that need the CPU and memory. Larger ones cost more while they run. An agent whose container runs out of memory or disk gets a larger one for its next run.',
         }),
       ),
     }),
@@ -2128,7 +2128,7 @@ export function stellaAgents(host: StellaAgentsHost) {
             prompt: args.prompt,
             ...(requested ? { model: requested } : {}),
             ...(!orchestrator && caller.threadId ? { parentThreadId: caller.threadId } : {}),
-            ...(args.workspace === "large" ? { workspace: "large" as const } : {}),
+            ...(args.workspace ? { workspace: args.workspace } : {}),
           },
           placement: { kind: placement.kind, ...(placement.kind === "device" ? { deviceId: placement.deviceId } : {}) },
           ...(engine ? { engine } : {}),
@@ -2216,7 +2216,7 @@ export function stellaAgents(host: StellaAgentsHost) {
             placement,
             ...(directory ? { cwd: directory } : {}),
             startedBy,
-            ...(args.workspace === "large" ? { workspace: "large" as const } : {}),
+            ...(args.workspace ? { workspace: args.workspace } : {}),
           });
         },
         context,

@@ -133,7 +133,16 @@ export type CloudAgentTurnSource =
   | "agent-thread"
   | "orchestrator";
 
-export type AgentWorkspaceSize = "large";
+/**
+ * A cloud agent's container size, chosen when it is started (omitted: the standard 1 vCPU / 4 GiB / 12 GB one).
+ * "large" is 2 vCPU / 8 GiB / 20 GB; "xl" is 4 vCPU / 12 GiB / 20 GB, Cloudflare's largest container.
+ */
+export const AGENT_WORKSPACE_SIZES = ["large", "xl"] as const;
+
+export type AgentWorkspaceSize = (typeof AGENT_WORKSPACE_SIZES)[number];
+
+export const isAgentWorkspaceSize = (value: unknown): value is AgentWorkspaceSize =>
+  value === "large" || value === "xl";
 
 export type CloudAgentTurnStartRequest = {
   protocol: typeof TURN_PLANE_PROTOCOL;

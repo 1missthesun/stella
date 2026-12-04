@@ -24,6 +24,7 @@ import {
   type CloudTurnStartError,
   type CloudTurnStartErrorCode,
   type CloudTurnStartRequest,
+  isAgentWorkspaceSize,
 } from "@stella/contracts/turn-plane/turn-start";
 import { AGENT_MESSAGE_FRAMED_MAX_CHARS } from "./agent-messaging.js";
 
@@ -477,8 +478,8 @@ export const parseCloudAgentTurnStartRequest = (
     request.originConversationId = originConversationId;
   }
   if (value.workspace !== undefined) {
-    if (value.workspace !== "large") return fail("workspace is malformed.");
-    request.workspace = "large";
+    if (!isAgentWorkspaceSize(value.workspace)) return fail("workspace is malformed.");
+    request.workspace = value.workspace;
   }
   if (!orchestratorRole) {
     if (request.source === "orchestrator") {

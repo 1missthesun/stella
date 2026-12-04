@@ -85,6 +85,7 @@ import {
 import {
   pullWorldProjection,
   pushWorldProjection,
+  notSavedNotice,
   renewableWorldAccess,
   type WorldSyncAccess,
 } from "./world-sync.js";
@@ -851,12 +852,15 @@ export const runAgentTurn = (
         if (unconfirmed.size > 0) await sendReceipts();
       });
       markTurnStep("worldPushStarted");
+      // Files left out of the save for their size, named in the task's result so its starter sees them.
+      const unsaved = new Set<string>();
       const executorBoundaryPushFailure = yield* Effect.promise(async () => {
         try {
-          await pushWorldProjection({
+          const pushed = await pushWorldProjection({
             root: workspaceRoot,
             access: await world.fresh(),
           });
+          for (const file of pushed.notSaved ?? []) unsaved.add(file);
           return undefined;
         } catch (error) {
           return asError(error);
@@ -1001,15 +1005,17 @@ export const runAgentTurn = (
         const results = await Promise.allSettled([
           toolHost.shutdown(),
           claudeToolMcpHost?.close() ?? Promise.resolve(),
-          world.fresh().then((access) =>
-            pushWorldProjection({ root: workspaceRoot, access }),
-          ),
+          world.fresh().then(async (access) => {
+            const pushed = await pushWorldProjection({ root: workspaceRoot, access });
+            for (const file of pushed.notSaved ?? []) unsaved.add(file);
+          }),
         ]);
         return results.flatMap((result) =>
           result.status === "rejected" ? [asError(result.reason)] : [],
         );
       });
 
+      const savedNotice = (): string => (unsaved.size > 0 ? `\n\n${notSavedNotice([...unsaved])}` : "");
       const ending = (): { finalText: string; waitingFor?: string; wakers?: string[]; finished?: true } =>
         execution.errorMessage
           ? { finalText: execution.finalText }
@@ -1029,7 +1035,7 @@ export const runAgentTurn = (
           "The executor could not prove that every workspace writer stopped.";
         return receipted(createBuilderFallbackAgentTurnResult({
           finalText: execution.finalText,
-          notice: outputs.notice,
+          notice: `${outputs.notice}${savedNotice()}`,
           error,
           usage: { inputTokens, outputTokens, llmCalls },
           historyCursor,
@@ -1080,7 +1086,7 @@ export const runAgentTurn = (
         if ("error" in checkpointAttempt) {
           return receipted(createBuilderFallbackAgentTurnResult({
             ...ending(),
-            notice: outputs.notice,
+            notice: `${outputs.notice}${savedNotice()}`,
             ...(execution.errorMessage
               ? { error: execution.errorMessage }
               : {}),
@@ -1099,7 +1105,7 @@ export const runAgentTurn = (
       const ended = ending();
       return receipted({
         ok: !error,
-        finalText: `${ended.finalText}${ended.waitingFor || ended.finished ? "" : outputs.notice}`.trim(),
+        finalText: `${ended.finalText}${ended.waitingFor || ended.finished ? "" : outputs.notice}${savedNotice()}`.trim(),
         ...(error ? { error } : {}),
         ...(ended.waitingFor ? { waitingFor: ended.waitingFor } : {}),
         ...(ended.waitingFor && ended.wakers?.length && ended.wakers.length <= WAKERS_MAX && input.resultFields?.includes("wakers") === true ? { wakers: ended.wakers } : {}),

@@ -35,6 +35,8 @@ type entry struct {
 	Mtime  int64  `json:"mtime"`
 	Size   int64  `json:"size"`
 	Target string `json:"target,omitempty"`
+	// Sha names a file's content: an open file reads that version only, so a copy never mixes two saves.
+	Sha string `json:"sha,omitempty"`
 }
 
 type listing struct {
@@ -50,8 +52,15 @@ var (
 )
 
 type block struct {
+	sha    string
 	offset int64
 	bytes  []byte
+}
+
+// handle is one open file, pinned to the version it was opened at.
+type handle struct {
+	sha  string
+	size int64
 }
 
 type node struct {
@@ -85,6 +94,9 @@ func join(dir, name string) string {
 func errnoFor(status int) syscall.Errno {
 	if status == http.StatusNotFound {
 		return syscall.ENOENT
+	}
+	if status == http.StatusConflict {
+		return syscall.ESTALE
 	}
 	return syscall.EIO
 }
@@ -254,18 +266,19 @@ func (n *node) Open(ctx context.Context, flags uint32) (fs.FileHandle, uint32, s
 	if flags&(syscall.O_WRONLY|syscall.O_RDWR|syscall.O_TRUNC|syscall.O_APPEND) != 0 {
 		return nil, 0, syscall.EROFS
 	}
-	if n.current().Kind != "file" {
+	e := n.current()
+	if e.Kind != "file" {
 		return nil, 0, syscall.EISDIR
 	}
-	return nil, 0, 0
+	return &handle{sha: e.Sha, size: e.Size}, 0, 0
 }
 
-func (n *node) fetch(offset, size int64) ([]byte, syscall.Errno) {
+func (n *node) fetch(sha string, offset, size int64) ([]byte, syscall.Errno) {
 	end := offset + blockSize
 	if end > size {
 		end = size
 	}
-	request, err := http.NewRequest(http.MethodGet, base+"/_/read?"+url.Values{"path": {n.rel}}.Encode(), nil)
+	request, err := http.NewRequest(http.MethodGet, base+"/_/read?"+url.Values{"path": {n.rel}, "sha": {sha}}.Encode(), nil)
 	if err != nil {
 		return nil, syscall.EIO
 	}
@@ -287,7 +300,12 @@ func (n *node) fetch(offset, size int64) ([]byte, syscall.Errno) {
 }
 
 func (n *node) Read(ctx context.Context, fh fs.FileHandle, dest []byte, off int64) (fuse.ReadResult, syscall.Errno) {
-	size := n.current().Size
+	pinned, ok := fh.(*handle)
+	if !ok {
+		e := n.current()
+		pinned = &handle{sha: e.Sha, size: e.Size}
+	}
+	size := pinned.size
 	if off >= size {
 		return fuse.ReadResultData(nil), 0
 	}
@@ -302,20 +320,20 @@ func (n *node) Read(ctx context.Context, fh fs.FileHandle, dest []byte, off int6
 		n.mu.Lock()
 		var found []byte
 		for _, b := range n.blocks {
-			if b.offset == start {
+			if b.sha == pinned.sha && b.offset == start {
 				found = b.bytes
 				break
 			}
 		}
 		n.mu.Unlock()
 		if found == nil {
-			fetched, errno := n.fetch(start, size)
+			fetched, errno := n.fetch(pinned.sha, start, size)
 			if errno != 0 {
 				return nil, errno
 			}
 			found = fetched
 			n.mu.Lock()
-			n.blocks = append([]block{{offset: start, bytes: fetched}}, n.blocks...)
+			n.blocks = append([]block{{sha: pinned.sha, offset: start, bytes: fetched}}, n.blocks...)
 			if len(n.blocks) > 2 {
 				n.blocks = n.blocks[:2]
 			}
@@ -348,6 +366,8 @@ func main() {
 		AttrTimeout:  &ttl,
 		UID:          uid,
 		GID:          gid,
+		// A saved mode of 000 stays 000 instead of becoming 0644 or 0755.
+		NullPermissions: true,
 		MountOptions: fuse.MountOptions{
 			AllowOther:   true,
 			FsName:       "stella-saves",

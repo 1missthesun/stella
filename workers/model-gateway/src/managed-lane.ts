@@ -34,6 +34,10 @@ import {
 } from "@stella/contracts/gateway/capability";
 import { validateManagedCloudBinding } from "@stella/model-catalog/cloud-binding";
 import {
+  parseReasoningEffortLevel,
+  REASONING_EFFORT_MIN_OUTPUT_TOKENS,
+} from "@stella/contracts/reasoning-effort";
+import {
   getManagedReasoningEffort,
   MANAGED_MODEL_FALLBACKS,
   MANAGED_MODEL_OPENROUTER_ROUTING,
@@ -43,7 +47,6 @@ import {
 import {
   isStellaPickedModel,
   managedModelDisplayName,
-  STELLA_DEFAULT_MODEL,
 } from "@stella/model-catalog/aliases";
 import {
   MODEL_UNAVAILABLE_CODE,
@@ -151,6 +154,18 @@ const FIRST_DATA_HEDGE_MS_PER_INPUT_TOKEN = 0.015;
 /** A candidate still without reply data after this long is dropped as dead. */
 const FIRST_DATA_GIVE_UP_BASE_MS = 60_000;
 const FIRST_DATA_GIVE_UP_MS_PER_INPUT_TOKEN = 0.3;
+/**
+ * Providers whose streams carry nothing while the model reasons: Meta's own API keeps reasoning
+ * private, so its first `data:` frame is the answer itself (on dev 2026-12-04, Muse Spark 1.3 at
+ * high sent nothing for 1-40 s while OpenRouter's endpoints stream reasoning at once). Waiting the
+ * usual 1.5 s raced every call against OpenRouter, and the racer's first reasoning frame won, so
+ * the direct route almost never served and each call was paid twice. These get a reasoning-sized
+ * wait before another starts beside them, and long enough before they count as dead for a
+ * high-effort answer to finish thinking.
+ */
+const SILENT_WHILE_REASONING_PROVIDERS: ReadonlySet<ManagedGatewayProvider> = new Set(["meta"]);
+const SILENT_REASONING_HEDGE_BASE_MS = 45_000;
+const SILENT_REASONING_GIVE_UP_BASE_MS = 600_000;
 /** At most this many candidates in flight for one request at once; past it the longest-waiting one is dropped. */
 const MAX_LIVE_UPSTREAM_ATTEMPTS = 3;
 /** The `fail=<host>:hang` test fault: a candidate that accepts the call and never answers. */
@@ -509,6 +524,20 @@ const outputTokenCap = (args: {
   return ceilings.length > 0 ? Math.floor(Math.min(...ceilings)) : null;
 };
 
+/** The request without the client's own output caps, so the catalog's ceiling fills in. */
+const withoutOutputCaps = (requestJson: Record<string, unknown>): Record<string, unknown> => {
+  const body = { ...requestJson };
+  delete body.max_tokens;
+  delete body.max_output_tokens;
+  delete body.max_completion_tokens;
+  if (body.generationConfig && typeof body.generationConfig === "object" && !Array.isArray(body.generationConfig)) {
+    const generationConfig = { ...(body.generationConfig as Record<string, unknown>) };
+    delete generationConfig.maxOutputTokens;
+    body.generationConfig = generationConfig;
+  }
+  return body;
+};
+
 export const clampOutputTokens = (args: {
   requestJson: Record<string, unknown>;
   protocol: GatewayProtocol;
@@ -632,7 +661,8 @@ export const shapeUpstreamRequest = (args: {
       upstreamModel: args.route.upstreamModel,
       serviceTier: args.route.config.serviceTier,
       managedReasoningEffort: getManagedReasoningEffort(args.route.config),
-      planEffort: args.route.requestedModel === STELLA_DEFAULT_MODEL,
+      // Stella picked the model (stella/default or a mode): its catalog effort, not the client's.
+      planEffort: isStellaPickedModel(args.route.requestedModel),
       ...(args.route.config.openRouterRouting
         ? { openRouterRouting: args.route.config.openRouterRouting }
         : {}),
@@ -1158,8 +1188,12 @@ export const handleManagedRelay = async (args: ManagedRelayArgs): Promise<Respon
       );
     }
     const modelCeiling = route.config.maxOutputTokens;
+    const stellaPicked = isStellaPickedModel(route.requestedModel);
     const cappedRequestJson = clampOutputTokens({
-      requestJson,
+      // When Stella picked the model, its catalog sets the reply's room: a desktop without the
+      // model's descriptor asks a flat 16,384, below what the catalog effort (Muse Spark high:
+      // 24,576) needs, which would quietly run it lower. The hold below still caps it.
+      requestJson: stellaPicked && modelCeiling !== undefined ? withoutOutputCaps(requestJson) : requestJson,
       protocol,
       audience: claims.audience,
       modelCeiling,
@@ -1186,6 +1220,15 @@ export const handleManagedRelay = async (args: ManagedRelayArgs): Promise<Respon
     const costWithOutput = (outputTokens: number): number =>
       Math.ceil(inputEstimateMicroCents + outputTokens * outputMicroCentsPerToken);
     const maxCostMicroCents = costWithOutput(maxOutputTokens);
+    // A usable reply for a model Stella picked has room for its catalog effort (Muse Spark at high
+    // needs 24,576), so a request with the capability to itself isn't quietly run at lower effort.
+    const catalogEffort = stellaPicked
+      ? parseReasoningEffortLevel(getManagedReasoningEffort(route.config))
+      : undefined;
+    const usableReplyOutputTokens = Math.max(
+      USABLE_REPLY_OUTPUT_TOKENS,
+      catalogEffort ? REASONING_EFFORT_MIN_OUTPUT_TOKENS[catalogEffort] : 0,
+    );
     if (!(maxCostMicroCents > 0)) {
       throw new GatewayError(
         500,
@@ -1228,9 +1271,7 @@ export const handleManagedRelay = async (args: ManagedRelayArgs): Promise<Respon
             minimumMicroCents: costWithOutput(
               Math.min(maxOutputTokens, MIN_AFFORDABLE_OUTPUT_TOKENS),
             ),
-            usableMicroCents: costWithOutput(
-              Math.min(maxOutputTokens, USABLE_REPLY_OUTPUT_TOKENS),
-            ),
+            usableMicroCents: costWithOutput(Math.min(maxOutputTokens, usableReplyOutputTokens)),
           }),
       );
       switch (reservation.kind) {
@@ -1798,7 +1839,12 @@ export const handleManagedRelay = async (args: ManagedRelayArgs): Promise<Respon
       } catch (error) {
         return { kind: "failed", error };
       }
-      if (!response.ok) return refusedForNow(response) ? { kind: "refused", response } : { kind: "open", response };
+      if (!response.ok) {
+        // Our own key or model access refused (401/403/404) is this host's problem, not the
+        // request's: move on while another host is left; the last one answers as it is.
+        const hostRefused = !retries && [401, 403, 404].includes(response.status);
+        return refusedForNow(response) || hostRefused ? { kind: "refused", response } : { kind: "open", response };
+      }
       const contentType = response.headers.get("content-type") ?? "";
       if (!response.body || !/text\/event-stream/iu.test(contentType)) return { kind: "open", response };
       const reader = response.body.getReader();
@@ -1843,12 +1889,20 @@ export const handleManagedRelay = async (args: ManagedRelayArgs): Promise<Respon
       };
     };
 
-    const hedgeAfterMs = Math.round(
-      FIRST_DATA_HEDGE_BASE_MS + estimate.inputTokens * FIRST_DATA_HEDGE_MS_PER_INPUT_TOKEN,
-    );
-    const giveUpAfterMs = Math.round(
-      FIRST_DATA_GIVE_UP_BASE_MS + estimate.inputTokens * FIRST_DATA_GIVE_UP_MS_PER_INPUT_TOKEN,
-    );
+    /** How long `candidate` may send nothing before another starts beside it, and before it is dropped. */
+    const firstDataWaits = (candidate: ManagedUpstream): { hedgeAfterMs: number; giveUpAfterMs: number } => {
+      const silent = SILENT_WHILE_REASONING_PROVIDERS.has(candidate.provider);
+      return {
+        hedgeAfterMs: Math.round(
+          (silent ? SILENT_REASONING_HEDGE_BASE_MS : FIRST_DATA_HEDGE_BASE_MS) +
+            estimate.inputTokens * FIRST_DATA_HEDGE_MS_PER_INPUT_TOKEN,
+        ),
+        giveUpAfterMs: Math.round(
+          (silent ? SILENT_REASONING_GIVE_UP_BASE_MS : FIRST_DATA_GIVE_UP_BASE_MS) +
+            estimate.inputTokens * FIRST_DATA_GIVE_UP_MS_PER_INPUT_TOKEN,
+        ),
+      };
+    };
     const entryIsOwnModel = (candidate: ManagedUpstream): boolean =>
       candidate.route.resolvedModel === route.resolvedModel;
     const failureProvider = (candidate: ManagedUpstream): string =>
@@ -1873,7 +1927,7 @@ export const handleManagedRelay = async (args: ManagedRelayArgs): Promise<Respon
     let attemptAbort: AbortController | null = null;
     /**
      * Opens the next candidates until one has reply data: each in order, the next started at once
-     * when one refuses or fails, or beside it when it has sent nothing for `hedgeAfterMs`. The
+     * when one refuses or fails, or beside it when it has sent nothing for its `hedgeAfterMs`. The
      * first with data wins and the rest are ended. With none left, the last refusal (or failure).
      */
     const openNext = async (): Promise<
@@ -1889,6 +1943,7 @@ export const handleManagedRelay = async (args: ManagedRelayArgs): Promise<Respon
       };
       const live = new Set<Live>();
       let newestStartedAt = 0;
+      let newestHedgeAfterMs = 0;
       const start = (): void => {
         const candidate = pending.shift()!;
         const abort = new AbortController();
@@ -1903,7 +1958,7 @@ export const handleManagedRelay = async (args: ManagedRelayArgs): Promise<Respon
         const entry: Live = {
           candidate,
           abort,
-          giveUp: setTimeout(() => abort.abort("first_data_timeout"), giveUpAfterMs),
+          giveUp: setTimeout(() => abort.abort("first_data_timeout"), firstDataWaits(candidate).giveUpAfterMs),
           startedAt: deps.now(),
           done: undefined as unknown as Live["done"],
         };
@@ -1912,6 +1967,7 @@ export const handleManagedRelay = async (args: ManagedRelayArgs): Promise<Respon
         );
         live.add(entry);
         newestStartedAt = deps.now();
+        newestHedgeAfterMs = firstDataWaits(candidate).hedgeAfterMs;
       };
       const end = (entry: Live, reason: string): void => {
         clearTimeout(entry.giveUp);
@@ -1928,7 +1984,7 @@ export const handleManagedRelay = async (args: ManagedRelayArgs): Promise<Respon
           ? new Promise<"hedge">((resolve) => {
               hedgeTimer = setTimeout(
                 () => resolve("hedge"),
-                Math.max(0, newestStartedAt + hedgeAfterMs - deps.now()),
+                Math.max(0, newestStartedAt + newestHedgeAfterMs - deps.now()),
               );
             })
           : null;
@@ -1939,7 +1995,7 @@ export const handleManagedRelay = async (args: ManagedRelayArgs): Promise<Respon
         if (hedgeTimer !== undefined) clearTimeout(hedgeTimer);
         if (next === "hedge") {
           console.warn(
-            `[model-gateway] trace=${traceId} upstream=${[...live].map((entry) => upstreamLabel(entry.candidate)).join(",")} no_data_ms=${hedgeAfterMs} hedge=${upstreamLabel(pending[0]!)}`,
+            `[model-gateway] trace=${traceId} upstream=${[...live].map((entry) => upstreamLabel(entry.candidate)).join(",")} no_data_ms=${newestHedgeAfterMs} hedge=${upstreamLabel(pending[0]!)}`,
           );
           hedged += 1;
           // At the cap, the one waiting longest (several waits without a byte) makes room.
@@ -2004,7 +2060,7 @@ export const handleManagedRelay = async (args: ManagedRelayArgs): Promise<Respon
         if (
           pending.length > 0 &&
           live.size < MAX_LIVE_UPSTREAM_ATTEMPTS &&
-          [...live].every((other) => now - other.startedAt >= hedgeAfterMs)
+          [...live].every((other) => now - other.startedAt >= firstDataWaits(other.candidate).hedgeAfterMs)
         ) {
           start();
         }

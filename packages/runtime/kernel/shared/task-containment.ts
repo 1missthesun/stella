@@ -121,7 +121,6 @@ type LinuxScopeHost = {
   runtimeDir: string;
   slice: string;
   sliceCgroup: string;
-  selfCgroup: string;
   memoryMax: number;
   swapMax: number | null;
 };
@@ -191,7 +190,6 @@ const detectLinuxScopeHost = (): LinuxScopeHost | null => {
     runtimeDir,
     slice,
     sliceCgroup,
-    selfCgroup: cgroup,
     memoryMax: byteOverride(MEMORY_MAX_ENV) ?? Math.floor(totalMemory * MEMORY_MAX_SHARE),
     swapMax: byteOverride(SWAP_MAX_ENV) ?? (swapTotal && swapTotal > 0 ? Math.floor(swapTotal * SWAP_MAX_SHARE) : null),
   };
@@ -739,7 +737,7 @@ export const adoptContainedProcess = (containment: TaskContainment, pid: number 
   }
   if (containment.kind === "linux-scope" && containment.holder) {
     raiseOomScore(pid);
-    containment.moved = settleClaimedScope(containment, pid, containment.host.selfCgroup).catch(() => false);
+    containment.moved = settleClaimedScope(containment, pid, readCgroup("self")).catch(() => false);
     return;
   }
   if (containment.kind === "linux-scope") {
@@ -753,7 +751,7 @@ export const adoptContainedProcess = (containment: TaskContainment, pid: number 
       openGate(gate);
     };
     const cancelReleaseTimer = gate ? forkDelayed(GATE_RELEASE_MS, release) : undefined;
-    containment.moved = moveIntoScope(containment, pid, containment.host.selfCgroup, release).catch(() => {
+    containment.moved = moveIntoScope(containment, pid, readCgroup("self"), release).catch(() => {
       release();
       return false;
     });

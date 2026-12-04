@@ -284,8 +284,9 @@ const seekSequence = (
   if (patLen === 0) return start;
   if (patLen > lines.length) return -1;
 
-  const searchStart = eof ? lines.length - patLen : start;
   const upper = lines.length - patLen;
+  if (start > upper) return -1;
+  const searchStart = eof ? upper : start;
   const firstExact = pattern[0];
 
   for (let i = searchStart; i <= upper; i++) {
@@ -523,12 +524,22 @@ const computeReplacements = (
     }
 
     if (found === -1) {
+      if (hunk.isEndOfFile === true && fileLines.length - pattern.length < cursor) {
+        throw new Error(
+          `apply_patch: end-of-file hunk in ${filePath} overlaps an earlier hunk (starts at line ${fileLines.length - pattern.length + 1}, but prior hunks already consumed through line ${cursor}).`,
+        );
+      }
       if (isAlreadyAppliedHunk(fileLines, pattern, replacementLines)) {
         alreadyAppliedHunks += 1;
         continue;
       }
       throw new Error(
         `apply_patch: failed to find expected lines in ${filePath}:\n${oldLines.join("\n")}\n\n${buildPatchMissHint(fileLines, oldLines)}`,
+      );
+    }
+    if (found < cursor) {
+      throw new Error(
+        `apply_patch: hunk in ${filePath} overlaps an earlier hunk (starts at line ${found + 1}, but prior hunks already consumed through line ${cursor}).`,
       );
     }
     replacements.push({
@@ -545,6 +556,7 @@ const computeReplacements = (
 const applyReplacements = (
   fileLines: string[],
   replacements: Replacement[],
+  filePath?: string,
 ): string[] => {
   if (replacements.length === 0) return fileLines;
   const sorted = [...replacements].sort((a, b) => a.startIdx - b.startIdx);
@@ -552,6 +564,11 @@ const applyReplacements = (
   let cursor = 0;
   for (let r = 0; r < sorted.length; r++) {
     const { startIdx, oldLen, newLines } = sorted[r]!;
+    if (startIdx < cursor) {
+      throw new Error(
+        `apply_patch: overlapping hunks${filePath ? ` in ${filePath}` : ""} (line ${startIdx + 1} overlaps prior hunk ending at line ${cursor}).`,
+      );
+    }
     for (let i = cursor; i < startIdx; i++) {
       out.push(fileLines[i]!);
     }
@@ -661,7 +678,7 @@ const applyUpdate = async (
         note: `Patch already applied to ${op.path}; no write was needed.`,
       };
     }
-    fileLines = applyReplacements(fileLines, plan.replacements);
+    fileLines = applyReplacements(fileLines, plan.replacements, op.path);
 
     let newContent = fileLines.join("\n");
     if (trailingNewline) newContent += "\n";

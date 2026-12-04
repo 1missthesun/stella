@@ -909,12 +909,13 @@ export class Sandbox extends DurableObject<Env> {
     let savesMountMs: number | undefined;
     if (boot.workload === "world" && boot.world) {
       const mountStartedAt = Date.now();
-      const mounted = await Promise.race([
-        this.#run(["timeout", "20", "bash", "-c", MOUNT_SAVES_SCRIPT]),
-        new Promise<never>((_, reject) =>
-          setTimeout(() => reject(new Error("The saves mount did not answer within 25 s.")), 25_000),
-        ),
-      ]).catch((error: unknown) => ({
+      const mounted = await raceWithDeadline(
+        () => this.#run(["timeout", "20", "bash", "-c", MOUNT_SAVES_SCRIPT]),
+        25_000,
+        () => {
+          throw new Error("The saves mount did not answer within 25 s.");
+        },
+      ).catch((error: unknown) => ({
         success: false,
         exitCode: -1,
         stdout: "",

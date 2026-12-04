@@ -24,11 +24,11 @@ import { getDeviceIdOrNull } from "@/platform/desktop/device";
 import { useUiState } from "@/context/ui-state";
 import { useT } from "@/shared/i18n";
 import { Switch, type IconData } from "../kit";
-import { fontSize, look, mix, useTokens } from "../theme";
+import { fontSize, look, useTokens } from "../theme";
 import { lazyScreen, useLazyReady } from "../kit/lazy";
 import { BrandIcon } from "../kit/compat";
 import { GroupIcon, Panel, TopbarButton } from "./topbar/chrome";
-import { ExecutionTargetSection } from "./GlobalExecutionTargetControl";
+import { ExecutionTargetFooter } from "./GlobalExecutionTargetControl";
 import { useViewport } from "../kit/viewport";
 import { useChatComputer } from "../global/devices/use-devices";
 import {
@@ -109,7 +109,8 @@ const BADGE_SIZE = 9;
 /**
  * The top-right pill's single AI segment: the active device mark (monitor or cloud) + "AI" with the active provider's
  * logo in its brand colours as a tiny corner badge, and "model · place" in its tooltip. It opens one glass
- * popover with "Where Stella works" on top and the Models picker right below.
+ * popover: a "Models" header with the "Show in composer" switch, the Models picker, and a sticky
+ * "Where Stella works" footer whose device menu opens upward.
  */
 export function GlobalModelsControl({ visible = true }: { visible?: boolean; placement?: "footer" | "topbar" }) {
   const t = useTokens();
@@ -299,17 +300,19 @@ export function GlobalModelsControl({ visible = true }: { visible?: boolean; pla
       </TopbarButton>
       <Panel id="models-popover" anchor="work-models-button" open={open && ready} onClose={close} w={panelW} h={panelH} label={ENGINE_LABEL}>
         <col grow={1} minH={0} pad={12}>
-          <ExecutionTargetSection active={open} onClose={close} />
-          <box w="full" h={1} my={8} fill={mix(t.c.foreground, 8, "transparent")} />
-          <col grow={1} minH={0} minW={0} clip={0}>
-            <AgentModelPicker active={open} focusSection={focus} />
-          </col>
-          <row pt={8} gap={8} align="center" justify="end">
-            <text {...look(fontSize.sm, 400, { lh: 1.67 })} color={t.c.textWeak} onPress={() => composerModelPin.toggle()}>
+          <row w="full" pl={4} pb={10} gap={8} align="center">
+            <text {...look(fontSize.sm, 600, { lh: 1.4 })} color={t.c.textStrong} grow={1} shrink minW={0} truncate>
+              {tr("shell.models.title")}
+            </text>
+            <text {...look(fontSize.sm, 400, { lh: 1.4 })} color={t.c.textWeak} nowrap onPress={() => composerModelPin.toggle()}>
               {tr("shell.models.showInComposer")}
             </text>
             <Switch id="work-models-pin-switch" label={tr("shell.models.showInComposer")} hideLabel checked={modelPinned} onCheckedChange={() => composerModelPin.toggle()} />
           </row>
+          <col grow={1} minH={0} minW={0} clip={0}>
+            <AgentModelPicker active={open} focusSection={focus} />
+          </col>
+          <ExecutionTargetFooter active={open} onClose={close} />
         </col>
       </Panel>
     </>

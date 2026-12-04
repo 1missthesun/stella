@@ -203,20 +203,18 @@ const decodeBase64 = (trimmed: string): Uint8Array | null => {
   }
 };
 
+const CLEAN_BASE64_RE = /^[A-Za-z0-9+/]+={0,2}$/;
+
 const fastValidateCleanBase64Image = (
   clean: string,
 ): SupportedImageMediaType | null => {
   const len = clean.length;
   if (len < 16 || (len & 3) !== 0) return null;
-  // Bail to exact full decode if any whitespace is present (e.g. line-wrapped base64).
-  if (
-    clean.indexOf("\n") !== -1 ||
-    clean.indexOf("\r") !== -1 ||
-    clean.indexOf(" ") !== -1 ||
-    clean.indexOf("\t") !== -1
-  ) {
-    return null;
-  }
+  // Confirm every character before trailing '=' padding (at most 2 chars at the
+  // very end) is strictly in the base64 alphabet using the engine's native regex
+  // scan (0 allocation). Any mid-stream '=' padding, whitespace, or non-alphabet
+  // character bails out to exact full decode.
+  if (!CLEAN_BASE64_RE.test(clean)) return null;
   const head = Buffer.from(clean.slice(0, 16), "base64");
   const detected = detectImageMediaType(head);
   if (!detected || detected === "image/webp") return null;

@@ -24,6 +24,133 @@ export const asTrimmedString = (value: unknown): string =>
 
 const HTTP_URL_RE = /^https?:\/\//i;
 const IMAGE_MATERIALIZE_CONCURRENCY = 4;
+const MAX_IMAGE_MATERIALIZE_BYTES = 50 * 1024 * 1024;
+const MAX_INFLIGHT_IMAGE_BYTES = 32 * 1024 * 1024;
+
+type ByteBudget = {
+  acquire: (bytes: number) => Promise<void>;
+  accountExtra: (bytes: number) => void;
+  release: (bytes: number) => void;
+};
+
+const createImageByteBudget = (limitBytes: number): ByteBudget => {
+  let inFlight = 0;
+  const waiters: Array<() => void> = [];
+  const wake = () => {
+    while (waiters.length > 0) {
+      const next = waiters.shift();
+      next?.();
+    }
+  };
+  return {
+    acquire: async (bytes: number): Promise<void> => {
+      const cost = Math.max(0, bytes);
+      while (inFlight > 0 && inFlight + cost > limitBytes) {
+        await new Promise<void>((resolve) => waiters.push(resolve));
+      }
+      inFlight += cost;
+    },
+    accountExtra: (bytes: number): void => {
+      inFlight += Math.max(0, bytes);
+    },
+    release: (bytes: number): void => {
+      inFlight = Math.max(0, inFlight - Math.max(0, bytes));
+      wake();
+    },
+  };
+};
+
+const readLocalImageBounded = async (
+  filePath: string,
+  maxBytes: number,
+  budget: ByteBudget,
+): Promise<{ data: Buffer; reserved: number }> => {
+  const handle = await fsPromises.open(filePath, "r");
+  let reserved = 0;
+  try {
+    const stat = await handle.stat();
+    if (!stat.isFile()) {
+      throw new Error("Image attachment is not a regular file");
+    }
+    if (stat.size <= 0 || stat.size > maxBytes) {
+      throw new Error(`Image attachment exceeds ${maxBytes} bytes`);
+    }
+    reserved = stat.size;
+    await budget.acquire(reserved);
+    const buffer = Buffer.allocUnsafe(stat.size);
+    let offset = 0;
+    while (offset < stat.size) {
+      const { bytesRead } = await handle.read(
+        buffer,
+        offset,
+        stat.size - offset,
+        offset,
+      );
+      if (bytesRead === 0) break;
+      offset += bytesRead;
+    }
+    return { data: offset === stat.size ? buffer : buffer.subarray(0, offset), reserved };
+  } catch (error) {
+    if (reserved > 0) budget.release(reserved);
+    throw error;
+  } finally {
+    await handle.close();
+  }
+};
+
+const readHttpImageBounded = async (
+  response: Response,
+  maxBytes: number,
+  budget: ByteBudget,
+): Promise<{ data: Buffer; reserved: number }> => {
+  const declared = Number(response.headers.get("content-length"));
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    await response.body?.cancel().catch(() => {});
+    throw new Error(`Image attachment exceeds ${maxBytes} bytes`);
+  }
+  const initialReserve =
+    Number.isFinite(declared) && declared > 0 ? declared : 1024 * 1024;
+  let reserved = initialReserve;
+  await budget.acquire(reserved);
+  if (!response.body) {
+    return { data: Buffer.alloc(0), reserved };
+  }
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {});
+        throw new Error(`Image attachment exceeds ${maxBytes} bytes`);
+      }
+      if (total > reserved) {
+        const extra = total - reserved;
+        budget.accountExtra(extra);
+        reserved += extra;
+      }
+      chunks.push(value);
+    }
+    const data =
+      chunks.length === 0
+        ? Buffer.alloc(0)
+        : chunks.length === 1
+          ? Buffer.isBuffer(chunks[0])
+            ? chunks[0]
+            : Buffer.from(chunks[0]!.buffer, chunks[0]!.byteOffset, chunks[0]!.byteLength)
+          : Buffer.concat(chunks, total);
+    return { data, reserved };
+  } catch (error) {
+    await reader.cancel().catch(() => {});
+    budget.release(reserved);
+    throw error;
+  } finally {
+    reader.releaseLock();
+  }
+};
 
 export type MaterializedImageAttachment = {
   index: number;
@@ -87,26 +214,35 @@ const isLocalFileAttachmentUrl = (url: string): boolean =>
 
 const materializeLocalFileImage = async (
   url: string,
-  caps?: ImageCaps,
+  caps: ImageCaps | undefined,
+  budget: ByteBudget,
 ): Promise<RuntimeAttachmentRef | null> => {
   const filePath = FILE_URL_RE.test(url) ? fileURLToPath(url) : url;
-  const data = await fsPromises.readFile(filePath);
-  const mimeType =
-    detectImageMimeTypeFromBytes(data) ?? imageMimeTypeFromPath(filePath);
-  if (!mimeType) {
-    return null;
-  }
-  const resized = await resizeImage(data, mimeType, caps);
-  if (resized) {
+  const { data, reserved } = await readLocalImageBounded(
+    filePath,
+    MAX_IMAGE_MATERIALIZE_BYTES,
+    budget,
+  );
+  try {
+    const mimeType =
+      detectImageMimeTypeFromBytes(data) ?? imageMimeTypeFromPath(filePath);
+    if (!mimeType) {
+      return null;
+    }
+    const resized = await resizeImage(data, mimeType, caps);
+    if (resized) {
+      return {
+        url: `data:${resized.mimeType};base64,${resized.data}`,
+        mimeType: resized.mimeType,
+      };
+    }
     return {
-      url: `data:${resized.mimeType};base64,${resized.data}`,
-      mimeType: resized.mimeType,
+      url: `data:${mimeType};base64,${data.toString("base64")}`,
+      mimeType,
     };
+  } finally {
+    budget.release(reserved);
   }
-  return {
-    url: `data:${mimeType};base64,${data.toString("base64")}`,
-    mimeType,
-  };
 };
 
 export const materializeImageAttachments = async (
@@ -119,6 +255,7 @@ export const materializeImageAttachments = async (
     ...(target ?? {}),
     imageCount: list.length,
   });
+  const imageBudget = createImageByteBudget(MAX_INFLIGHT_IMAGE_BYTES);
 
   const processOne = async (
     index: number,
@@ -140,7 +277,7 @@ export const materializeImageAttachments = async (
 
     if (isLocalFileAttachmentUrl(url)) {
       try {
-        const localImage = await materializeLocalFileImage(url, caps);
+        const localImage = await materializeLocalFileImage(url, caps, imageBudget);
         if (localImage) {
           return { index, attachment: { ...identity, ...localImage } };
         }
@@ -161,20 +298,33 @@ export const materializeImageAttachments = async (
       if (!isImageMimeType(mimeType)) {
         return null;
       }
-      const resized = await resizeImageDataUrl(
-        url,
-        parsedDataUrl.base64Start,
-        mimeType,
-        caps,
-      );
-      return {
-        index,
-        attachment: {
-          ...identity,
-          url: resized.url,
-          mimeType: resized.mimeType,
-        },
-      };
+      const approxBytes = Math.floor((parsedDataUrl.base64Length * 3) / 4);
+      if (approxBytes > MAX_IMAGE_MATERIALIZE_BYTES) {
+        logger.warn("startChat.attachment-materialize-failed", {
+          url: `data:${mimeType};base64,...`,
+          error: `Image attachment exceeds ${MAX_IMAGE_MATERIALIZE_BYTES} bytes`,
+        });
+        return null;
+      }
+      await imageBudget.acquire(approxBytes);
+      try {
+        const resized = await resizeImageDataUrl(
+          url,
+          parsedDataUrl.base64Start,
+          mimeType,
+          caps,
+        );
+        return {
+          index,
+          attachment: {
+            ...identity,
+            url: resized.url,
+            mimeType: resized.mimeType,
+          },
+        };
+      } finally {
+        imageBudget.release(approxBytes);
+      }
     }
 
     if (!HTTP_URL_RE.test(url)) {
@@ -190,6 +340,7 @@ export const materializeImageAttachments = async (
         idleMs: REQUEST_BUDGET_MS.transferIdle,
       });
       if (!response.ok) {
+        await response.body?.cancel().catch(() => {});
         logger.warn("startChat.attachment-materialize-failed", {
           url,
           status: response.status,
@@ -203,19 +354,28 @@ export const materializeImageAttachments = async (
       );
       const mimeType = responseMimeType || hintedMimeType;
       if (!isImageMimeType(mimeType)) {
+        await response.body?.cancel().catch(() => {});
         return null;
       }
 
-      const rawBytes = Buffer.from(await response.arrayBuffer());
-      const resized = await materializeImageBytes(rawBytes, mimeType, caps);
-      return {
-        index,
-        attachment: {
-          ...identity,
-          url: resized.url,
-          mimeType: resized.mimeType,
-        },
-      };
+      const { data: rawBytes, reserved } = await readHttpImageBounded(
+        response,
+        MAX_IMAGE_MATERIALIZE_BYTES,
+        imageBudget,
+      );
+      try {
+        const resized = await materializeImageBytes(rawBytes, mimeType, caps);
+        return {
+          index,
+          attachment: {
+            ...identity,
+            url: resized.url,
+            mimeType: resized.mimeType,
+          },
+        };
+      } finally {
+        imageBudget.release(reserved);
+      }
     } catch (error) {
       logger.warn("startChat.attachment-materialize-failed", {
         url,
@@ -242,6 +402,24 @@ export const materializeImageAttachments = async (
     if (item) materialized.push(item);
   }
   return materialized;
+};
+
+const writeAllToHandle = async (
+  handle: fsPromises.FileHandle,
+  chunk: Uint8Array,
+): Promise<void> => {
+  let offset = 0;
+  while (offset < chunk.byteLength) {
+    const { bytesWritten } = await handle.write(
+      chunk,
+      offset,
+      chunk.byteLength - offset,
+    );
+    if (bytesWritten <= 0) {
+      throw new Error("Short write while saving attachment");
+    }
+    offset += bytesWritten;
+  }
 };
 
 export const MAX_FILE_ATTACHMENT_BYTES = 50 * 1024 * 1024;
@@ -318,7 +496,13 @@ export const materializeFileAttachments = async (args: {
               if (done) break;
               bytes += value.byteLength;
               if (bytes > MAX_FILE_ATTACHMENT_BYTES) throw new Error("Attachment exceeds 50 MiB");
-              await handle.write(value);
+              await writeAllToHandle(handle, value);
+            }
+            const writtenStat = await handle.stat();
+            if (!writtenStat.isFile() || writtenStat.size !== bytes) {
+              throw new Error(
+                `Attachment write truncated (expected ${bytes} bytes, wrote ${writtenStat.size})`,
+              );
             }
             await handle.close();
             await fsPromises.rename(tempPath, sourcePath);

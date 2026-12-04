@@ -353,6 +353,9 @@ func (n *node) Read(ctx context.Context, fh fs.FileHandle, dest []byte, off int6
 }
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == restoreProbeFlag {
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == "restore" {
 		runRestore(os.Args[2:])
 		return

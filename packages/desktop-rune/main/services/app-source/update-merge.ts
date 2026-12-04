@@ -446,18 +446,52 @@ const typecheck = async (dir: string, signal?: AbortSignal, projects: string[][]
   return { errors, output, failedProjects };
 };
 
+const REGULAR_FILE = /^100(644|755)$/;
+
+/**
+ * The conflicted files rerere can replay a resolution into: a regular file on
+ * both sides (stages 2 and 3; stage 1 may be missing, as in add/add) that git
+ * left with readable conflict markers. A conflict with no markers (one side
+ * deleted or renamed it, a `merge=binary` or binary file, a symlink or a
+ * submodule) is never one: git left one side's file in place, and staging it
+ * would silently undo the other side's change.
+ */
+const markedConflicts = async (scratch: Scratch) => {
+  const stages = new Map<string, Map<string, string>>();
+  for (const entry of (await scratch.g(["ls-files", "-u", "-z"])).split("\0")) {
+    const match = /^(\d+) [0-9a-f]+ ([123])\t(.+)$/s.exec(entry);
+    if (!match) continue;
+    const [, mode, stage, file] = match;
+    if (!stages.has(file!)) stages.set(file!, new Map());
+    stages.get(file!)!.set(stage!, mode!);
+  }
+  const marked = new Set<string>();
+  for (const [file, modes] of stages) {
+    if (!REGULAR_FILE.test(modes.get("2") ?? "") || !REGULAR_FILE.test(modes.get("3") ?? "")) continue;
+    const buffer = await fs.readFile(path.join(scratch.dir, file)).catch(() => null);
+    if (!buffer || buffer.includes(0)) continue;
+    if ((conflictHunks(buffer.toString("utf8").split("\n"))?.length ?? 0) > 0) marked.add(file);
+  }
+  return marked;
+};
+
 /**
  * Lets rerere record what is resolved and apply its earlier resolutions without
  * staging them, then stages each applied one only if it keeps the file's shape.
  * One that doesn't is forgotten and its conflict put back, so the model (or the
- * merge task) resolves it afresh.
+ * merge task) resolves it afresh. Only a file rerere actually rewrote counts as
+ * replayed: it had conflict markers before rerere ran and has none after. A
+ * conflict git left without markers stays unresolved for the model or the
+ * merge task.
  */
 const stageReplayed = async (scratch: Scratch, head: string, tip: string, log: Log) => {
+  const marked = await markedConflicts(scratch);
   await scratch.raw(["-c", "rerere.autoUpdate=false", "rerere"]);
   const conflicted = (await scratch.g(["diff", "--name-only", "--diff-filter=U"])).split("\n").filter(Boolean);
   const toStage: string[] = [];
   const forgotten: string[] = [];
   for (const file of conflicted) {
+    if (!marked.has(file)) continue;
     const buffer = await fs.readFile(path.join(scratch.dir, file)).catch(() => null);
     if (!buffer || buffer.includes(0)) continue;
     const text = buffer.toString("utf8");

@@ -1,12 +1,15 @@
 import type { RpcResponse } from "@stella/contracts/backend/protocol";
-import type { CodeWakeRequest, CodeWakeResponse } from "@stella/executor-cloud/code-wake-protocol";
+import {
+  CODE_WAKE_TEXT_MAX_CHARS,
+  type CodeWakeRequest,
+  type CodeWakeResponse,
+} from "@stella/executor-cloud/code-wake-protocol";
 import { verifyCodeWakeCapability } from "../code-wake-capability.js";
 import { ownerGateStub, releasingStub } from "../rpc-release.js";
 import { builderServiceSecrets } from "../secret-rotation.js";
 import type { Env } from "./shared/env.js";
 
-const EVENT_ID = /^(?:background-exit|restart-shells):[A-Za-z0-9:_-]{1,200}$/u;
-const TEXT_MAX_CHARS = 64_000;
+const EVENT_ID = /^(?:background-exit|background-idle|restart-shells):[A-Za-z0-9:_-]{1,200}$/u;
 
 const reply = (body: CodeWakeResponse, status = 200) =>
   Response.json(body, { status, headers: { "cache-control": "no-store" } });
@@ -30,21 +33,27 @@ export const serveCodeWake = async (request: Request, env: Env): Promise<Respons
     !EVENT_ID.test(body.eventId) ||
     typeof body.text !== "string" ||
     !body.text.trim() ||
-    !Number.isSafeInteger(body.running) ||
-    Number(body.running) < 0
+    !Number.isSafeInteger(body.remaining) ||
+    Number(body.remaining) < 0 ||
+    typeof body.incarnation !== "string" ||
+    !/^[A-Za-z0-9-]{1,64}$/u.test(body.incarnation) ||
+    !Number.isSafeInteger(body.revision) ||
+    Number(body.revision) < 0
   ) {
     return reply({ ok: false, error: "Bad request." }, 400);
   }
-  const text = body.text.length > TEXT_MAX_CHARS ? `${body.text.slice(0, TEXT_MAX_CHARS)}\n…` : body.text;
+  const text = body.text.length > CODE_WAKE_TEXT_MAX_CHARS ? `${body.text.slice(0, CODE_WAKE_TEXT_MAX_CHARS - 2)}\n…` : body.text;
   const response = (await ownerGateStub(env.OWNER_GATES, claims.o).ownerInternal({
     name: "agentThreads.backgroundWake",
     args: { ownerGeneration: claims.g, threadId: claims.t, eventId: body.eventId, text },
     ownerGeneration: claims.g,
   })) as RpcResponse<unknown>;
   const gone = !response.ok && (response.error.code === "NOT_FOUND" || response.error.code === "CONFLICT");
-  if (body.running === 0 || gone) {
+  // Only a wake the owner store accepted (or a task that is gone) can let the container go, and only for the hold of
+  // the work it describes (the keeper's run and revision).
+  if ((response.ok && body.remaining === 0) || gone) {
     await releasingStub(env.Sandbox.getByName(claims.s.toLowerCase()))
-      .settleBackgroundHold(claims.t)
+      .settleBackgroundHold(claims.t, { incarnation: body.incarnation!, revision: body.revision! })
       .catch(() => undefined);
   }
   console.log(
@@ -53,7 +62,7 @@ export const serveCodeWake = async (request: Request, env: Env): Promise<Respons
       event: "code_wake",
       threadId: claims.t,
       eventId: body.eventId,
-      running: body.running,
+      remaining: body.remaining,
       ...(response.ok ? {} : { code: response.error.code, message: response.error.message }),
     }),
   );

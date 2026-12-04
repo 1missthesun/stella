@@ -8,17 +8,24 @@ export type CodeWakeAccess = Readonly<{ url: string; capability: string }>;
 
 export type CodeWakeRequest = {
   threadId: string;
-  /** `background-exit:<digest>` or `restart-shells:<digest>`: the same event is delivered once. */
+  /** `background-exit:`, `background-idle:` or `restart-shells:<digest>`: the same event is delivered once. */
   eventId: string;
   text: string;
-  /** Background work of this thread still running after this event. */
-  running: number;
+  /** Background work still outstanding once this event is told (running, or ended and not yet acknowledged). */
+  remaining: number;
+  /** The keeper's run and its background-work revision when it sent this: a hold settles only on a current pair. */
+  incarnation: string;
+  revision: number;
 };
+
+/** What fences a container hold: the keeper's run and the revision of its background work. */
+export type BackgroundWorkFence = { incarnation: string; revision: number };
 
 export type CodeWakeResponse = { ok: true } | { ok: false; error: string; gone?: true };
 
 /** A turn that ended with background work still running (its container is held for it until that work ends). */
-export type AgentBackgroundWork = {
+export type AgentBackgroundWork = BackgroundWorkFence & {
+  /** Outstanding: running, or ended and not yet acknowledged by the task. */
   running: number;
   /** What runs (commands and code cells, shortened), for the notice if the container stops under it. */
   commands: string[];
@@ -27,6 +34,8 @@ export type AgentBackgroundWork = {
 };
 
 export const BACKGROUND_WORK_COMMANDS_MAX = 8;
+/** The owner store's limit for a message's text. */
+export const CODE_WAKE_TEXT_MAX_CHARS = 16_000;
 export const BACKGROUND_WORK_COMMAND_CHARS = 200;
 
 /** The notice for background work a stopped container took with it, when nothing more about it is known. */

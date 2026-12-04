@@ -39,8 +39,18 @@ export const WORKER_CODE_DESCRIPTION =
   "A failed cell names its kind and line (ParseError, ExecutionFailure, ToolFailure, InvalidToolInput, UnknownTool); tool calls that finished before the failure keep their results in `lastCalls`, so reuse them instead of calling again. " +
   "Long work: a cell still running after 2.5 minutes, like a command after its timeout, carries on in the background, and you are notified automatically with its output when it finishes. Do not poll for it, even if you need its result to continue: repeatedly sleeping and reading or searching its output is polling, not useful work. One look at its output is fine if it lets you do useful work now. Keep working on anything that does not depend on it (a new code call runs at once, in a fresh session if a cell is still running); if you have nothing else to do, end your response and you will be resumed when it finishes.";
 
-/** Agent tools a worker reaches from inside `code` as `tools.<name>`, run as nested calls of that code call. */
-export const CODE_AGENT_TOOLS: readonly string[] = ["spawn_agent", "agent_status", "stop_agent", "switch_to", "send_message"];
+/**
+ * Agent tools a worker reaches from inside `code` as `tools.<name>`, run as nested calls of that code call. `handoff`
+ * is the cloud's context handoff (a host that offers it lists it in the worker's tools).
+ */
+export const CODE_AGENT_TOOLS: readonly string[] = [
+  "spawn_agent",
+  "agent_status",
+  "stop_agent",
+  "switch_to",
+  "send_message",
+  "handoff",
+];
 
 export type CodeAgentToolBridge = (name: string, args: Record<string, unknown>) => Promise<{ text: string; isError: boolean }>;
 

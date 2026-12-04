@@ -60,7 +60,13 @@ const validBackgroundWork = (value: unknown): boolean => {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const work = value as Record<string, unknown>;
   return (
-    Object.keys(work).every((key) => key === "running" || key === "commands" || key === "restartEventId") &&
+    Object.keys(work).every((key) =>
+      ["running", "commands", "restartEventId", "incarnation", "revision"].includes(key),
+    ) &&
+    typeof work.incarnation === "string" &&
+    /^[A-Za-z0-9-]{1,64}$/u.test(work.incarnation) &&
+    Number.isSafeInteger(work.revision) &&
+    Number(work.revision) >= 0 &&
     Number.isSafeInteger(work.running) &&
     Number(work.running) > 0 &&
     typeof work.restartEventId === "string" &&

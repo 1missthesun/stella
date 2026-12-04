@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { StringDecoder } from "node:string_decoder";
 import path from "node:path";
 import {
   TOOL_RESULT_AUTHORIZED_IMAGES,
@@ -17,8 +18,11 @@ import type { CodeWakeAccess } from "./code-wake-protocol.js";
  */
 export const CODE_KEEPER_DIRECTORY = path.join(CLOUD_HOST_STATE, "code-keeper");
 
-/** Full outputs of background work too long for a wake, readable by the agent's tools. */
-export const CODE_KEEPER_EXIT_LOGS = "/tmp/stella-background-exits";
+/**
+ * Full outputs of background work too long for a wake: a root-owned spool the agent's tools can read but not write,
+ * under a parent they can't write either (`/run`), so nothing they do can redirect the keeper's writes.
+ */
+export const CODE_KEEPER_EXIT_LOGS = "/run/stella-background-exits";
 
 export {
   CODE_WAKE_PATH,
@@ -47,7 +51,11 @@ export type KeeperBackgroundItem = { sessionId: string; command: string; started
 /** The thread's background work: still running, and ended but not yet told to it. */
 export type KeeperBackground = {
   running: KeeperBackgroundItem[];
+  /** Ended and not yet acknowledged by its task (including one whose wake is on its way). */
   ended: KeeperBackgroundItem[];
+  /** This keeper's run and the revision of its background work: what a container hold is fenced by. */
+  incarnation?: string;
+  revision?: number;
   /** The id a restart notice for this work would carry (`AgentBackgroundWork.restartEventId`). */
   restartEventId?: string;
 };
@@ -144,8 +152,10 @@ export const deserializeKeeperResult = (result: SerializedKeeperResult): ToolRes
 /** Newline-delimited JSON frames on a socket. */
 export const frameReader = (onFrame: (frame: unknown) => void): ((chunk: Buffer) => void) => {
   let buffered = "";
+  // A character split across two reads is held until its last byte arrives.
+  const decoder = new StringDecoder("utf8");
   return (chunk) => {
-    buffered += chunk.toString("utf8");
+    buffered += decoder.write(chunk);
     let at = buffered.indexOf("\n");
     while (at >= 0) {
       const line = buffered.slice(0, at);

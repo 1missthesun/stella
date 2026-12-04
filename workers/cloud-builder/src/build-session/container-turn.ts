@@ -1164,13 +1164,15 @@ const completeAgentTurn = async (
   // Background work this turn left running (a code job, a background command) keeps its container until it ends and
   // wakes the task, as it keeps running on a computer between turns.
   const background =
-    result.backgroundWork && !pressure?.resizedTo && turn.agentRole !== "orchestrator" && turn.threadId
+    result.backgroundWork && turn.agentRole !== "orchestrator" && turn.threadId
       ? {
           ownerId: turn.ownerId,
           ownerGeneration: turn.ownerGeneration,
           threadId: turn.threadId,
           commands: result.backgroundWork.commands,
           restartEventId: result.backgroundWork.restartEventId,
+          incarnation: result.backgroundWork.incarnation,
+          revision: result.backgroundWork.revision,
         }
       : undefined;
   await host

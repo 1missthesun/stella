@@ -442,6 +442,7 @@ export const runAgentTurn = (
                 text: typeof result.result === "string" ? result.result : JSON.stringify(result.result ?? ""),
                 isError: false,
               };
+        if (rpc.name === CONTEXT_HANDOFF_TOOL) return replyOf(handoff.run(rpc.args));
         if (handoff.pending()) {
           return { text: "You handed off, so nothing more runs in this context; end this turn now with no reply.", isError: true };
         }
@@ -913,13 +914,25 @@ export const runAgentTurn = (
       const shutdownFailures = yield* Effect.promise(async () => {
         const results = await Promise.allSettled([
           keeper.detach().then((work) => {
-            if (work.running.length === 0 || !work.restartEventId) return;
+            // Outstanding work holds the container: still running, or ended with its wake not yet accepted.
+            const outstanding = [...work.running, ...work.ended];
+            if (
+              outstanding.length === 0 ||
+              !work.restartEventId ||
+              work.incarnation === undefined ||
+              work.revision === undefined
+            ) {
+              return;
+            }
             backgroundWork = {
-              running: work.running.length,
+              running: outstanding.length,
+              // Already redacted by the keeper.
               commands: work.running
                 .slice(0, BACKGROUND_WORK_COMMANDS_MAX)
                 .map((item) => item.command.replace(/\s+/gu, " ").trim().slice(0, BACKGROUND_WORK_COMMAND_CHARS)),
               restartEventId: work.restartEventId,
+              incarnation: work.incarnation,
+              revision: work.revision,
             };
           }),
           claudeToolMcpHost?.close() ?? Promise.resolve(),

@@ -142,12 +142,22 @@ export type SandboxBackgroundHold = {
   ownerId: string;
   ownerGeneration: string;
   threadId: string;
+  /** This container's name and the owner-slot holder the released turn had: the hold keeps that slot until it ends. */
+  sandboxId: string;
+  holder: string;
+  /** Redacted by the keeper. */
   commands: string[];
   /** The id of the notice for this work if the container stops under it (the keeper's restart notice uses it too). */
   restartEventId: string;
+  /** The keeper's run and its background-work revision at release: only a wake at least this new settles the hold. */
+  incarnation: string;
+  revision: number;
 };
 
 type StoredBackgroundHold = SandboxBackgroundHold & { since: number; until: number; checkAt: number };
+
+/** A last wake that arrived before its turn's release registered the hold it settles. */
+type BackgroundSettlement = { threadId: string; incarnation: string; revision: number };
 
 export type SandboxPrepareFilesRequest = {
   removePaths?: string[];
@@ -283,6 +293,7 @@ const WARM_WINDOW_MS = 45_000;
 // the hold checks that the task still wants it (a stopped task's work is stopped) and that the container is still
 // there (one that went away is told to the task, since its work never will be).
 const BACKGROUND_HOLD_KEY = "backgroundHold";
+const BACKGROUND_SETTLED_KEY = "backgroundSettled";
 const BACKGROUND_HOLD_MAX_MS = 6 * 60 * 60_000;
 const BACKGROUND_HOLD_CHECK_MS = 5 * 60_000;
 const BACKGROUND_HOLD_RETRY_MS = 60_000;
@@ -1671,18 +1682,24 @@ export class Sandbox extends DurableObject<Env> {
       kv.delete(key);
       if (this.#newerSession(generation)) return;
     }
+    const work = options.background;
+    // Background work whose container stops now (already gone, or released cold for a resize) never reports: the task
+    // is told now, durably, under the id the keeper's own restart notice would use.
+    if (work && (options.warm === false || !this.ctx.container?.running)) {
+      await this.#tellBackgroundStopped(work, "restart").catch(() => false);
+      await this.#gate(work.ownerId)
+        .releaseAgentContainer({ sandboxId: work.sandboxId, holder: work.holder })
+        .catch(() => undefined);
+    }
     if (!this.ctx.container?.running) return;
-    const held = options.warm !== false ? options.background : undefined;
     const now = Date.now();
-    if (held) {
-      kv.put(BACKGROUND_HOLD_KEY, {
-        ...held,
-        since: now,
-        until: now + BACKGROUND_HOLD_MAX_MS,
-        checkAt: now + BACKGROUND_HOLD_CHECK_MS,
-      } satisfies StoredBackgroundHold);
-    } else {
-      kv.delete(BACKGROUND_HOLD_KEY);
+    const previous = kv.get<StoredBackgroundHold>(BACKGROUND_HOLD_KEY);
+    if (previous) await this.#endBackgroundHold(previous);
+    const held = work && options.warm !== false ? this.#registerBackgroundHold(work, now) : false;
+    if (work && options.warm !== false && !held) {
+      await this.#gate(work.ownerId)
+        .releaseAgentContainer({ sandboxId: work.sandboxId, holder: work.holder })
+        .catch(() => undefined);
     }
     const warmMs =
       options.warm === false
@@ -1715,17 +1732,77 @@ export class Sandbox extends DurableObject<Env> {
     return hold !== undefined && hold.until > Date.now() && Boolean(this.ctx.container?.running);
   }
 
+  // The hold still in storage is this one (nothing replaced or settled it while a check awaited).
+  #holdIsCurrent(hold: StoredBackgroundHold): boolean {
+    const current = this.ctx.storage.kv.get<StoredBackgroundHold>(BACKGROUND_HOLD_KEY);
+    return (
+      current !== undefined &&
+      current.since === hold.since &&
+      current.incarnation === hold.incarnation &&
+      current.revision === hold.revision
+    );
+  }
+
   /**
-   * The task's background work ended (its last wake said nothing more runs): the container goes the way a released one
-   * does, saved first, since that work may have changed files after the turn's own save.
+   * Registers a released turn's background work as this container's hold, unless that work already settled (its last
+   * wake can arrive before the turn's release does). Returns whether the container is now held.
    */
-  async settleBackgroundHold(threadId: string): Promise<void> {
+  #registerBackgroundHold(work: SandboxBackgroundHold, now: number): boolean {
+    const kv = this.ctx.storage.kv;
+    const settled = kv.get<BackgroundSettlement>(BACKGROUND_SETTLED_KEY);
+    if (
+      settled &&
+      settled.threadId === work.threadId &&
+      settled.incarnation === work.incarnation &&
+      settled.revision >= work.revision
+    ) {
+      kv.delete(BACKGROUND_SETTLED_KEY);
+      return false;
+    }
+    kv.delete(BACKGROUND_SETTLED_KEY);
+    kv.put(BACKGROUND_HOLD_KEY, {
+      ...work,
+      since: now,
+      until: now + BACKGROUND_HOLD_MAX_MS,
+      checkAt: now + BACKGROUND_HOLD_CHECK_MS,
+    } satisfies StoredBackgroundHold);
+    return true;
+  }
+
+  // A hold that ends gives back the owner's container slot it kept (the slot keeps a held container findable, e.g. for
+  // an account purge, while it runs).
+  async #endBackgroundHold(hold: StoredBackgroundHold): Promise<void> {
+    if (this.#holdIsCurrent(hold)) this.ctx.storage.kv.delete(BACKGROUND_HOLD_KEY);
+    await this.#gate(hold.ownerId)
+      .releaseAgentContainer({ sandboxId: hold.sandboxId, holder: hold.holder })
+      .catch(() => undefined);
+  }
+
+  /**
+   * The task's background work all ended and its last wake was accepted: the container goes the way a released one
+   * does, saved first, since that work may have changed files after the turn's own save. Only the hold for that work
+   * (same keeper run, revision at least the hold's) settles; a wake that arrives before its hold is kept for it.
+   */
+  async settleBackgroundHold(threadId: string, fence: { incarnation: string; revision: number }): Promise<void> {
     const kv = this.ctx.storage.kv;
     const hold = kv.get<StoredBackgroundHold>(BACKGROUND_HOLD_KEY);
-    if (!hold || hold.threadId !== threadId) return;
-    kv.delete(BACKGROUND_HOLD_KEY);
-    this.#releaseAfterBackground();
-    await this.#armAlarm();
+    if (hold && hold.threadId === threadId && hold.incarnation === fence.incarnation) {
+      if (fence.revision < hold.revision) return;
+      await this.#endBackgroundHold(hold);
+      this.#releaseAfterBackground();
+      await this.#armAlarm();
+      return;
+    }
+    const settled = kv.get<BackgroundSettlement>(BACKGROUND_SETTLED_KEY);
+    if (
+      settled &&
+      settled.threadId === threadId &&
+      settled.incarnation === fence.incarnation &&
+      settled.revision >= fence.revision
+    ) {
+      return;
+    }
+    kv.put(BACKGROUND_SETTLED_KEY, { threadId, ...fence } satisfies BackgroundSettlement);
   }
 
   // Only while the container is still released (no newer turn took it back): save it, then stop it after the warm window.
@@ -1739,45 +1816,51 @@ export class Sandbox extends DurableObject<Env> {
     kv.put(STOP_DUE_KEY, snapshotDue + WARM_WINDOW_MS);
   }
 
+  /** Tells the task its background work was stopped (durably, in the owner store, once per keeper run). */
+  async #tellBackgroundStopped(work: SandboxBackgroundHold, reason: "restart" | "limit"): Promise<boolean> {
+    const response = (await this.#gate(work.ownerId).ownerInternal({
+      name: "agentThreads.backgroundWake",
+      args: {
+        ownerGeneration: work.ownerGeneration,
+        threadId: work.threadId,
+        eventId: work.restartEventId,
+        text: stoppedBackgroundWorkText(work.commands, reason),
+      },
+      ownerGeneration: work.ownerGeneration,
+    })) as RpcResponse<unknown>;
+    // A task that is gone has nothing left to tell.
+    return response.ok || response.error.code === "NOT_FOUND";
+  }
+
   async #checkBackgroundHold(hold: StoredBackgroundHold): Promise<void> {
     const kv = this.ctx.storage.kv;
-    const now = Date.now();
     const log = (event: string, fields: Record<string, unknown> = {}) =>
       console.log(
         JSON.stringify({ level: "info", event, sandbox: this.ctx.id.toString().slice(0, 12), threadId: hold.threadId, ...fields }),
       );
-    const tell = async (reason: "restart" | "limit"): Promise<boolean> => {
-      const response = (await this.#gate(hold.ownerId).ownerInternal({
-        name: "agentThreads.backgroundWake",
-        args: {
-          ownerGeneration: hold.ownerGeneration,
-          threadId: hold.threadId,
-          eventId: hold.restartEventId,
-          text: stoppedBackgroundWorkText(hold.commands, reason),
-        },
-        ownerGeneration: hold.ownerGeneration,
-      })) as RpcResponse<unknown>;
-      // A task that is gone has nothing left to tell.
-      return response.ok || response.error.code === "NOT_FOUND";
+    const retry = () => {
+      if (this.#holdIsCurrent(hold)) kv.put(BACKGROUND_HOLD_KEY, { ...hold, checkAt: Date.now() + BACKGROUND_HOLD_RETRY_MS });
     };
     // The container went away under its work (an update, a restart, a budget stop): the work never reports, so this does.
     if (!this.ctx.container?.running) {
-      if (await tell("restart")) {
-        kv.delete(BACKGROUND_HOLD_KEY);
+      if (await this.#tellBackgroundStopped(hold, "restart")) {
+        await this.#endBackgroundHold(hold);
         log("background_hold_container_gone");
       } else {
-        kv.put(BACKGROUND_HOLD_KEY, { ...hold, checkAt: now + BACKGROUND_HOLD_RETRY_MS });
+        retry();
       }
       return;
     }
-    if (now >= hold.until) {
+    if (Date.now() >= hold.until) {
       await this.#stopKeeperWork(hold.threadId);
-      if (await tell("limit")) {
-        kv.delete(BACKGROUND_HOLD_KEY);
+      if (!this.#holdIsCurrent(hold)) return;
+      if (await this.#tellBackgroundStopped(hold, "limit")) {
+        if (!this.#holdIsCurrent(hold)) return;
+        await this.#endBackgroundHold(hold);
         this.#releaseAfterBackground();
         log("background_hold_limit");
       } else {
-        kv.put(BACKGROUND_HOLD_KEY, { ...hold, checkAt: now + BACKGROUND_HOLD_RETRY_MS });
+        retry();
       }
       return;
     }
@@ -1787,17 +1870,19 @@ export class Sandbox extends DurableObject<Env> {
       args: { ownerGeneration: hold.ownerGeneration, threadIds: [hold.threadId] },
       ownerGeneration: hold.ownerGeneration,
     })) as RpcResponse<Array<{ threadId?: string; status?: string }>>;
+    if (!this.#holdIsCurrent(hold)) return;
     const gone = statuses.ok
       ? !statuses.value.some((row) => row.status !== undefined && row.status !== "canceled")
       : statuses.error.code === "NOT_FOUND" || statuses.error.code === "CONFLICT";
     if (gone) {
       await this.#stopKeeperWork(hold.threadId);
-      kv.delete(BACKGROUND_HOLD_KEY);
+      if (!this.#holdIsCurrent(hold)) return;
+      await this.#endBackgroundHold(hold);
       this.#releaseAfterBackground();
       log("background_hold_task_stopped");
       return;
     }
-    kv.put(BACKGROUND_HOLD_KEY, { ...hold, checkAt: now + BACKGROUND_HOLD_CHECK_MS });
+    kv.put(BACKGROUND_HOLD_KEY, { ...hold, checkAt: Date.now() + BACKGROUND_HOLD_CHECK_MS });
   }
 
   async #stopKeeperWork(threadId: string): Promise<void> {
@@ -2396,7 +2481,8 @@ export class Sandbox extends DurableObject<Env> {
     } else {
       kv.put(METER_KEY, current);
     }
-    const idleDue = this.#inflight === 0 ? lastActive + idleMs + 1_000 : Number.POSITIVE_INFINITY;
+    const idleDue =
+      this.#inflight === 0 && !this.#heldForBackground() ? lastActive + idleMs + 1_000 : Number.POSITIVE_INFINITY;
     kv.put(METER_DUE_KEY, Math.max(now + 5_000, Math.min(now + METER_TICK_MS, idleDue)));
   }
 
@@ -2852,8 +2938,9 @@ export class Sandbox extends DurableObject<Env> {
     kv.put(SESSION_GENERATION_KEY, generation);
     kv.put(`${SESSION_PREFIX}${config.id}`, { ...config, generation });
     if (kv.get<boolean>(STOP_PENDING_KEY)) this.#clearPendingStop();
-    // A new turn has the container now; its own end decides whether background work holds it.
-    kv.delete(BACKGROUND_HOLD_KEY);
+    // A new turn has the container now (and its own slot); its end decides whether background work holds it.
+    const hold = kv.get<StoredBackgroundHold>(BACKGROUND_HOLD_KEY);
+    if (hold) await this.#endBackgroundHold(hold);
   }
 
   async getSession(id: string): Promise<SandboxSessionConfig | null> {

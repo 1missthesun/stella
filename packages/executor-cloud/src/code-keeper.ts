@@ -4,6 +4,16 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Schedule from "effect/Schedule";
 import { createHash, randomUUID } from "node:crypto";
+import {
+  closeSync,
+  constants as fsConstants,
+  lstatSync,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  unlinkSync,
+  writeSync,
+} from "node:fs";
 import { chmod, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import net from "node:net";
 import path from "node:path";
@@ -14,7 +24,6 @@ import type { ReplConnectClient } from "@stella/runtime/kernel/connectors/connec
 import {
   createBackgroundExitWake,
   truncateMiddle,
-  writeBackgroundExitLog,
 } from "@stella/runtime/kernel/runner/background-exit-wake.js";
 import { redactSecureValuesInText } from "@stella/runtime/kernel/shared/secure-value-redaction.js";
 import { createToolHost, type ToolHost } from "@stella/runtime/kernel/tools/host.js";
@@ -54,6 +63,7 @@ import {
   type PostReply,
   restartEventIdFor,
 } from "./code-keeper-protocol.js";
+import { CODE_WAKE_TEXT_MAX_CHARS } from "./code-wake-protocol.js";
 import { resolveOfficeBinPath } from "./cloud-tool-workspace.js";
 import { ensureFingerprints, storeFingerprints } from "./secure-value-fingerprints.js";
 import { WORLD_ROOT } from "./workspace-paths.js";
@@ -269,20 +279,54 @@ const createHost = (): ToolHost => {
 // ---------------------------------------------------------------------------------------------------------------------
 // Background work: what runs and ended, the wakes it owes, and the ledger a restart reports from.
 
-const background = (): KeeperBackground => {
-  if (!host || !threadId) return { running: [], ended: [] };
+// This keeper's run: a ledger it leaves names it, so a restart notice about that ledger has one id wherever it is sent
+// from (here, after the restart, or the builder, when the container stops while the thread waits on that work).
+const epoch = `${Date.now().toString(36)}-${process.pid}-${randomUUID().slice(0, 8)}`;
+
+// Moves on every change to the thread's background work (started, ended, claimed, told): with `epoch` it fences the
+// container hold the builder keeps for that work, so a wake about older work never releases a hold for newer work.
+let revision = 0;
+const bumpRevision = () => {
+  revision += 1;
+};
+
+// Commands and paths leave this process only redacted: wakers, the restart ledger, a hold's notice, logs.
+const redacted = async (text: string): Promise<string> => await redactSecureValuesInText(text);
+
+/** Outstanding work of the thread: running, or ended and not yet acknowledged (its wake may be on its way). */
+const outstanding = (): string[] => {
+  if (!host || !threadId) return [];
   const own = threadId;
-  return {
-    restartEventId: restartEventIdFor(own, epoch),
-    running: host
-      .listRunningTaskShells()
-      .filter((shell) => shell.agentId === own)
-      .map((shell) => ({ sessionId: shell.sessionId, command: shell.command, startedAt: shell.startedAt })),
-    ended: host
-      .listUntoldTaskShells(own)
-      .filter((shell) => shell.ended)
-      .map((shell) => ({ sessionId: shell.sessionId, command: shell.command, startedAt: shell.startedAt })),
-  };
+  const running = host
+    .listRunningTaskShells()
+    .filter((shell) => shell.agentId === own)
+    .map((shell) => shell.sessionId);
+  const ended = host
+    .listUntoldTaskExits()
+    .filter((exit) => exit.owner?.agentId === own && !exit.stoppedWithTask && !running.includes(exit.sessionId))
+    .map((exit) => exit.sessionId);
+  return [...running, ...ended];
+};
+
+const background = async (): Promise<KeeperBackground> => {
+  if (!host || !threadId) return { running: [], ended: [], incarnation: epoch, revision };
+  const own = threadId;
+  const fence = { incarnation: epoch, revision };
+  const item = async (sessionId: string, command: string, startedAt: number) => ({
+    sessionId,
+    command: await redacted(command),
+    startedAt,
+  });
+  const live = host.listRunningTaskShells().filter((shell) => shell.agentId === own);
+  const running = await Promise.all(live.map((shell) => item(shell.sessionId, shell.command, shell.startedAt)));
+  const ended = await Promise.all(
+    host
+      .listUntoldTaskExits()
+      .filter((exit) => exit.owner?.agentId === own && !exit.stoppedWithTask)
+      .filter((exit) => !live.some((shell) => shell.sessionId === exit.sessionId))
+      .map((exit) => item(exit.sessionId, exit.command, exit.startedAt)),
+  );
+  return { restartEventId: restartEventIdFor(own, epoch), running, ended, ...fence };
 };
 
 const postWake = async (request: CodeWakeRequest): Promise<boolean> => {
@@ -292,7 +336,7 @@ const postWake = async (request: CodeWakeRequest): Promise<boolean> => {
     const response = await fetch(access.url, {
       method: "POST",
       headers: { authorization: `Bearer ${access.capability}`, "content-type": "application/json" },
-      body: JSON.stringify(request),
+      body: JSON.stringify({ ...request, text: request.text.slice(0, CODE_WAKE_TEXT_MAX_CHARS) }),
       signal: AbortSignal.timeout(30_000),
     });
     const body = (await response.json().catch(() => null)) as CodeWakeResponse | null;
@@ -307,19 +351,102 @@ const postWake = async (request: CodeWakeRequest): Promise<boolean> => {
   }
 };
 
-const runningCount = () => background().running.length;
+/** Outstanding work once the given sessions are told. */
+const remainingAfter = (told: readonly string[]): number => outstanding().filter((id) => !told.includes(id)).length;
+
+// The full output of background work too long for its wake, in the spool (CODE_KEEPER_EXIT_LOGS). Root writes only into
+// a directory it verified it owns, under a parent it verified too, creates each file exclusively and never follows a link.
+const EXIT_LOG_TTL_MS = 24 * 60 * 60_000;
+const SESSION_FILE = /^[A-Za-z0-9._-]{1,128}$/u;
+const trustedDirectory = (directory: string): boolean => {
+  try {
+    const stat = lstatSync(directory);
+    return stat.isDirectory() && stat.uid === 0 && (stat.mode & 0o022) === 0;
+  } catch {
+    return false;
+  }
+};
+const ensureExitSpool = (): boolean => {
+  if (!trustedDirectory(path.dirname(CODE_KEEPER_EXIT_LOGS))) return false;
+  try {
+    mkdirSync(CODE_KEEPER_EXIT_LOGS, { mode: 0o755 });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") return false;
+  }
+  return trustedDirectory(CODE_KEEPER_EXIT_LOGS);
+};
+const ownFile = (file: string): boolean => {
+  try {
+    const stat = lstatSync(file);
+    return stat.isFile() && stat.uid === 0;
+  } catch {
+    return false;
+  }
+};
+const writeExitLog = (sessionId: string, contents: string): string | null => {
+  if (!SESSION_FILE.test(sessionId) || !ensureExitSpool()) {
+    log("exit_spool_untrusted", {});
+    return null;
+  }
+  const cutoff = Date.now() - EXIT_LOG_TTL_MS;
+  for (const name of readdirSync(CODE_KEEPER_EXIT_LOGS)) {
+    const stale = path.join(CODE_KEEPER_EXIT_LOGS, name);
+    try {
+      if (ownFile(stale) && lstatSync(stale).mtimeMs < cutoff) unlinkSync(stale);
+    } catch {}
+  }
+  const file = path.join(CODE_KEEPER_EXIT_LOGS, `${sessionId}.log`);
+  const flags = fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | fsConstants.O_NOFOLLOW;
+  let fd: number | undefined;
+  try {
+    try {
+      fd = openSync(file, flags, 0o644);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST" || !ownFile(file)) return null;
+      unlinkSync(file);
+      fd = openSync(file, flags, 0o644);
+    }
+    writeSync(fd, contents);
+    return file;
+  } catch {
+    return null;
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+};
+
+const sessionOfWake = (wakeConversation: string): string => wakeConversation.split("\u0000")[1] ?? "";
 
 const exitWake = createBackgroundExitWake({
   watchShellExit: (sessionId, listener) => host!.watchShellExit(sessionId, listener),
-  claimShellExit: (sessionId) => host!.claimShellExit(sessionId),
-  releaseShellExit: (sessionId) => host!.releaseShellExit(sessionId),
-  ackShellExit: (sessionId) => host!.ackShellExit(sessionId),
-  writeExitLog: (sessionId, contents) => {
-    const logPath = writeBackgroundExitLog(CODE_KEEPER_EXIT_LOGS, sessionId, contents);
-    return logPath;
+  claimShellExit: (sessionId) => {
+    const claimed = host!.claimShellExit(sessionId);
+    bumpRevision();
+    return claimed;
   },
-  deliver: async ({ agentId, eventId, text }) => {
-    const delivered = await postWake({ threadId: agentId, eventId, text, running: runningCount() });
+  releaseShellExit: (sessionId) => {
+    host!.releaseShellExit(sessionId);
+    bumpRevision();
+  },
+  ackShellExit: (sessionId) => {
+    host!.ackShellExit(sessionId);
+    bumpRevision();
+    void recordLedger();
+  },
+  // A command that has printed nothing for a while wakes its task too, as on a computer.
+  watchShellIdle: (sessionId, onIdle) => host!.watchShellIdle(sessionId, onIdle),
+  readRunningShell: (sessionId) => host!.readRunningShell(sessionId),
+  writeExitLog,
+  deliver: async ({ conversationId: wakeConversation, agentId, eventId, text }) => {
+    const told = eventId.startsWith("background-idle:") ? [] : [sessionOfWake(wakeConversation)];
+    const delivered = await postWake({
+      threadId: agentId,
+      eventId,
+      text: await redacted(text),
+      remaining: remainingAfter(told),
+      incarnation: epoch,
+      revision,
+    });
     if (delivered) log("wake_delivered", { eventId });
     return delivered;
   },
@@ -352,9 +479,6 @@ type LedgerEntry = {
 };
 type Ledger = { at: number; threadId: string; running: LedgerEntry[]; ended: LedgerEntry[]; eventId?: string };
 
-// This keeper's run: a ledger it leaves names it, so a restart notice about that ledger has one id wherever it is sent
-// from (here, after the restart, or the builder, when the container stops while the thread waits on that work).
-const epoch = `${Date.now().toString(36)}-${process.pid}-${randomUUID().slice(0, 8)}`;
 
 const endedEntry = (exit: ShellExitSnapshot): LedgerEntry => ({
   sessionId: exit.sessionId,
@@ -369,18 +493,26 @@ const endedEntry = (exit: ShellExitSnapshot): LedgerEntry => ({
 const currentLedger = async (): Promise<Ledger | undefined> => {
   if (!host || !threadId) return undefined;
   const own = threadId;
-  const running = host
-    .listRunningTaskShells()
-    .filter((shell) => shell.agentId === own)
-    .map((shell) => ({ sessionId: shell.sessionId, command: shell.command, cwd: shell.cwd, startedAt: shell.startedAt }));
+  const running = await Promise.all(
+    host
+      .listRunningTaskShells()
+      .filter((shell) => shell.agentId === own)
+      .map(async (shell) => ({
+        sessionId: shell.sessionId,
+        command: await redacted(shell.command),
+        cwd: await redacted(shell.cwd),
+        startedAt: shell.startedAt,
+      })),
+  );
   const ended: LedgerEntry[] = [];
   for (const exit of host.listUntoldTaskExits()) {
     if (exit.owner?.agentId !== own || exit.stoppedWithTask) continue;
     const entry = endedEntry(exit);
     ended.push({
       ...entry,
-      command: await redactSecureValuesInText(entry.command),
-      output: await redactSecureValuesInText(entry.output ?? ""),
+      command: await redacted(entry.command),
+      cwd: await redacted(entry.cwd),
+      output: await redacted(entry.output ?? ""),
     });
   }
   if (running.length === 0 && ended.length === 0) return undefined;
@@ -411,6 +543,7 @@ const recordLedger = (): Promise<void> => {
 
 const onBackgroundChanged = () => {
   lastActive = Date.now();
+  bumpRevision();
   armBackground();
   void recordLedger();
 };
@@ -495,7 +628,16 @@ const tellRestart = (): void => {
       ledger.eventId ??
       `restart-shells:${createHash("sha256").update(JSON.stringify([ledger.threadId, ledger.at])).digest("hex").slice(0, 48)}`;
     const text = await redactSecureValuesInText(restartText(ledger));
-    if (await postWake({ threadId: ledger.threadId, eventId, text, running: runningCount() })) {
+    if (
+      await postWake({
+        threadId: ledger.threadId,
+        eventId,
+        text,
+        remaining: remainingAfter([]),
+        incarnation: epoch,
+        revision,
+      })
+    ) {
       log("restart_told", { eventId, ended: ledger.ended.length, stopped: ledger.running.length });
       if (restart === ledger) restart = undefined;
       if (paths) await rm(paths.restart, { force: true });
@@ -622,13 +764,13 @@ const detach = async (turn: Attached): Promise<void> => {
     .cancelOpenAsks("This agent stopped before you answered, so the question was withdrawn.")
     .catch(() => undefined);
   await recordLedger();
-  send(turn.socket, { t: "detached", background: background() });
+  send(turn.socket, { t: "detached", background: await background() });
   endTurn(turn, "This turn has ended.");
 };
 
 const stopBackground = async (): Promise<void> => {
   if (!host || !threadId) return;
-  for (const item of background().running) {
+  for (const item of (await background()).running) {
     await Promise.resolve(host.stopTaskShell(item.sessionId)).catch((error: unknown) =>
       log("stop_failed", { sessionId: item.sessionId, message: errorText(error) }),
     );
@@ -667,11 +809,11 @@ const onRequest = (socket: net.Socket, request: CodeKeeperRequest): void => {
       return;
     }
     case "status":
-      send(socket, { t: "status", background: background() });
+      void background().then((work) => send(socket, { t: "status", background: work }));
       return;
     case "detach":
       if (turn) void detach(turn);
-      else send(socket, { t: "detached", background: background() });
+      else void background().then((work) => send(socket, { t: "detached", background: work }));
       return;
     case "stop":
       void stopBackground().then(() => send(socket, { t: "stopped" }));
@@ -709,7 +851,7 @@ const shutdown = async (reason: string): Promise<never> => {
 
 await mkdir(path.dirname(socketPath), { recursive: true, mode: 0o700 });
 await chmod(path.dirname(socketPath), 0o700);
-await mkdir(CODE_KEEPER_EXIT_LOGS, { recursive: true, mode: 0o755 });
+if (!ensureExitSpool()) log("exit_spool_untrusted", { path: CODE_KEEPER_EXIT_LOGS });
 await removeStaleSocket();
 const server = net.createServer((socket) => {
   socket.on(
@@ -731,8 +873,7 @@ server.listen(socketPath, () => {
 Effect.runFork(
   Effect.sync(() => {
     if (attached) return;
-    const work = background();
-    if (work.running.length > 0 || work.ended.length > 0 || restart) {
+    if (outstanding().length > 0 || restart) {
       lastActive = Date.now();
       tellRestart();
       return;

@@ -1,3 +1,4 @@
+import { CONTEXT_HANDOFF_TOOL } from "@stella/contracts/context-handoff";
 import { WORKER_CODE_DESCRIPTION } from "@stella/contracts/worker-code-mode";
 import { resolveClaudeCodeToolSet } from "@stella/runtime/kernel/integrations/claude-code-native-tools.js";
 import { buildDemotedCodeSuffix, fitCodeDescriptionForClaudeCode } from "@stella/runtime/kernel/tools/code-catalog.js";
@@ -73,6 +74,9 @@ const forCloud = (tool: ToolMetadata): ToolMetadata =>
  * built-ins, and every other tool is `tools.<name>` inside `code`. The part of `code`'s description Claude Code would
  * cut off goes into the system prompt (`codePrompt`, appended to it by the caller).
  */
+/** The agent tools a cloud worker's cells reach (`tools.<name>`), run by its turn's executor. */
+const CLOUD_CODE_AGENT_TOOLS = ["send_message", "switch_to", CONTEXT_HANDOFF_TOOL] as const;
+
 export const resolveCloudAgentToolCatalog = (toolHost: Pick<ToolHost, "getToolCatalog">) => {
   const byName = new Map(
     toolHost.getToolCatalog("general", { agentEngine: "claude_code_local" }).map((tool) => [tool.name, tool]),
@@ -81,7 +85,9 @@ export const resolveCloudAgentToolCatalog = (toolHost: Pick<ToolHost, "getToolCa
     .filter((name) => name !== "code")
     .map((name) => byName.get(name))
     .filter((tool): tool is ToolMetadata => Boolean(tool))
-    .map(forCloud);
+    .map(forCloud)
+    // The cloud's context handoff, reached like the rest as `tools.handoff({ notes })`.
+    .concat(cloudAgentHandoffTool);
   const code = byName.get("code");
   if (!code) throw new Error("The cloud tool catalog has no code tool.");
   const codeTool: ToolMetadata = {
@@ -89,16 +95,13 @@ export const resolveCloudAgentToolCatalog = (toolHost: Pick<ToolHost, "getToolCa
     description: `${WORKER_CODE_DESCRIPTION} ${CLOUD_CODE_NOTE}${buildDemotedCodeSuffix(inCode)}`,
   };
   const claudeToolSet = resolveClaudeCodeToolSet({ role: "worker", catalog: [codeTool], builtinsOff: true });
-  // `handoff` stays a model tool here: the cloud's context handoff asks the model for its notes by name.
-  const fitted = fitCodeDescriptionForClaudeCode(
-    [...claudeToolSet.tools, cloudAgentMessageTool, cloudAgentHandoffTool],
-    "",
-  );
+  // The model's two tools, as on a computer: `code` and `send_message`.
+  const fitted = fitCodeDescriptionForClaudeCode([...claudeToolSet.tools, cloudAgentMessageTool], "");
   return {
     claudeToolSet,
     cloudToolMetadata: fitted.tools,
     /** Every tool a cell may call as `tools.<name>`; the agent tools among them run in the executor. */
-    codeToolNames: cloudGeneralToolNames(),
+    codeToolNames: [...cloudGeneralToolNames(), ...CLOUD_CODE_AGENT_TOOLS],
     codePrompt: fitted.systemPrompt.trim(),
   };
 };

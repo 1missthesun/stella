@@ -295,7 +295,8 @@ export const releaseAgentContainer = async (args: {
           : undefined,
       );
   await Promise.all([
-    args.ownerId
+    // Background work that holds the container keeps its slot (the hold gives it back when it ends).
+    args.ownerId && !args.release.background
       ? releaseAgentContainerSlot(args.env, args.ownerId, args.sandboxId, args.holder)
       : Promise.resolve(),
     teardown,

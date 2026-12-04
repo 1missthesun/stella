@@ -1152,7 +1152,7 @@ export const releaseAgentSessionResources = async (
     sessionId: string;
     daemonDirectory: string;
     warm?: boolean;
-    background?: SandboxBackgroundHold;
+    background?: Omit<SandboxBackgroundHold, "sandboxId" | "holder">;
   },
 ): Promise<void> => {
   const turn = await host.ctx.storage.get<TurnRequest>("turn");
@@ -1186,7 +1186,9 @@ export const releaseAgentSessionResources = async (
         ? { warmMs: orchestratorSleepAfterMs(host.env), snapshot: false }
         : {
             warm: target.warm !== false,
-            ...(target.warm !== false && target.background ? { background: target.background } : {}),
+            ...(target.background
+              ? { background: { ...target.background, sandboxId: target.sandboxId, holder: target.sessionId } }
+              : {}),
           },
     log,
   });

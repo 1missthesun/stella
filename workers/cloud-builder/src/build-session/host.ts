@@ -317,7 +317,7 @@ export interface BuildSessionInternals {
     sessionId: string;
     daemonDirectory: string;
     warm?: boolean;
-    background?: SandboxBackgroundHold;
+    background?: Omit<SandboxBackgroundHold, "sandboxId" | "holder">;
   }): Promise<void>;
   ownsExactTurn(turn: TurnRequest): Promise<boolean>;
   mutateExactTurn(

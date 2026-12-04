@@ -41,6 +41,8 @@ export function holdSharedExe(): void {
   if (!exe) return;
   const marker = path.join(DIR, `.held-${path.basename(exe.exePath)}-${process.pid}`);
   try { writeFileSync(marker, ""); } catch {}
+  // Markers of hosts that ended without their exit handler (a kill) go now, not at the next build.
+  void import("@stella/node-shared/shared/shared-exe").then((shared) => shared.heldRuntimeAotExecutables(DIR)).catch(() => {});
   process.once("exit", (code) => {
     try { rmSync(marker, { force: true }); } catch {}
     // Quitting on purpose before the UI rendered (a second launch handing its request to the

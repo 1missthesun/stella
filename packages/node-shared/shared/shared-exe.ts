@@ -2,6 +2,8 @@
 // (packages/runtime/kernel/shared/runtime-aot.ts has the design): the host's part of a build, the
 // file a host process runs, and the markers that keep that file in place. Node built-ins only.
 
+import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { readdirSync, readFileSync, readlinkSync, rmSync, statSync } from "node:fs";
 import path from "node:path";
 
@@ -50,8 +52,11 @@ export const currentHostBootFiles = (stellaRoot: string): Record<string, string>
     let folder: string;
     let names: string[];
     try {
-      const manifest = JSON.parse(readFileSync(path.join(cache, "current.json"), "utf8")) as { file?: unknown };
+      const manifest = JSON.parse(readFileSync(path.join(cache, "current.json"), "utf8")) as { file?: unknown; stamps?: unknown };
       if (typeof manifest.file !== "string" || !manifest.file) return null;
+      // Only a bundle of the tree as it is now: one built from other sources would send the host
+      // on to Bun at every start until it is rebuilt.
+      if (!sourcesMatch(stellaRoot, manifest.stamps)) return null;
       folder = path.dirname(path.resolve(cache, manifest.file));
       names = readdirSync(folder);
     } catch {
@@ -65,6 +70,28 @@ export const currentHostBootFiles = (stellaRoot: string): Record<string, string>
     }
   }
   return Object.keys(files).length > 0 ? files : null;
+};
+
+// The boot bundle caches' own currency check (desktop-rune host/services/source-stamps.ts
+// `currentBuild`): each recorded stamp, a file's mtime and size or a folder's sorted names, holds.
+const UNSTAMPED_ENTRIES = new Set(["node_modules", ".git", ".cache", "out", "dist", "dist-electron"]);
+const sourceStamp = (file: string): string | null => {
+  try {
+    const s = statSync(file);
+    if (!s.isDirectory()) return `${s.mtimeMs}:${s.size}`;
+    const names = readdirSync(file).filter((name) => !UNSTAMPED_ENTRIES.has(name)).sort();
+    return `d:${createHash("sha256").update(names.join("\0")).digest("hex").slice(0, 32)}`;
+  } catch {
+    return null;
+  }
+};
+const sourcesMatch = (stellaRoot: string, stamps: unknown): boolean => {
+  if (!stamps || typeof stamps !== "object" || Array.isArray(stamps)) return false;
+  const entries = Object.entries(stamps as Record<string, unknown>);
+  return (
+    entries.length > 0 &&
+    entries.every(([key, want]) => typeof want === "string" && sourceStamp(path.isAbsolute(key) ? key : path.join(stellaRoot, key)) === want)
+  );
 };
 
 /** The published build's record (`current.json`), as far as the host part goes. */
@@ -88,7 +115,11 @@ export const hostPartCurrent = (stellaRoot: string, build: { host?: RuntimeAotHo
 
 const HELD = /^\.held-(worker-[0-9a-f]{16}(?:\.exe)?)-(\d+)$/;
 
-/** Whether process `pid` runs `file`: on Linux its image says so (a crashed host's pid may be reused), elsewhere it is alive. */
+/**
+ * Whether process `pid` runs `file`, by its image (a crashed host's pid may be reused): Linux reads
+ * /proc, macOS and Windows ask `ps` and `tasklist` (markers are few and read only by builds and
+ * worker starts). When the image can't be read, a live pid counts.
+ */
 const pidRuns = (pid: number, file: string): boolean => {
   if (process.platform === "linux") {
     try {
@@ -97,6 +128,19 @@ const pidRuns = (pid: number, file: string): boolean => {
       return false; // gone, or another user's (EACCES): not this user's host
     }
   }
+  const image =
+    process.platform === "darwin"
+      ? spawnSync("/bin/ps", ["-o", "comm=", "-p", String(pid)], { encoding: "utf8", timeout: 5000 })
+      : process.platform === "win32"
+        ? spawnSync("tasklist", ["/FI", `PID eq ${pid}`, "/FO", "CSV", "/NH"], { encoding: "utf8", timeout: 5000, windowsHide: true })
+        : null;
+  if (image && !image.error && image.status === 0) {
+    const out = image.stdout.trim();
+    if (process.platform === "darwin") return out !== "" && path.basename(out) === file;
+    const name = /^"([^"]+)"/.exec(out)?.[1];
+    return name !== undefined && name.toLowerCase() === file.toLowerCase();
+  }
+  if (image && !image.error && process.platform === "darwin") return false; // ps exits 1 for no such process
   try {
     process.kill(pid, 0);
     return true;

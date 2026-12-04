@@ -4350,6 +4350,196 @@ static void forget_deps_if_lock_moved(void) {
     free(actual);
 }
 
+/* ---- Packages a put-back still owes ----
+ * <checkout's own git dir>/stella-deps-repair.json (app-source-service.ts DEPS_REPAIR_FILE; the
+ * Kernel's rollback writes it too) says node_modules may not hold what HEAD's manifests ask for: an
+ * apply arms it before it installs anything, and it stays until the move is kept on those packages
+ * or a full install at HEAD succeeds. bun.lock need not move for that (a put-back to the same
+ * version, an install cut short), so the lock hash the state remembers says nothing about it:
+ * while the record is there, the launcher installs before Stella starts, and Stella's own settle
+ * never gets the chance when a package its start needs is the one missing. Per worktree
+ * (--absolute-git-dir, never the common dir): node_modules belongs to one checkout. */
+#define DEPS_REPAIR_FILE "stella-deps-repair.json"
+
+typedef struct {
+    int owed;
+    char *path;   /* NULL: where it is couldn't be told, so it is owed and never cleared here */
+    char *record; /* its bytes as read; NULL when it couldn't be read */
+    size_t len;
+    char *why;
+} DepsDebt;
+
+static void deps_debt_free(DepsDebt *d) {
+    free(d->path);
+    free(d->record);
+    free(d->why);
+    memset(d, 0, sizeof(*d));
+}
+
+/* 1 with its bytes, 0 when there is no such file, -1 when it is there but can't be read (errno):
+ * a read error is never taken for the end of the file. */
+static int read_record(const char *path, char **out, size_t *len_out) {
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    size_t len = 0, cap = 4096;
+    char *buf;
+    *out = NULL;
+    *len_out = 0;
+    if (fd < 0) return errno == ENOENT ? 0 : -1;
+    buf = malloc(cap + 1);
+    if (!buf) abort();
+    for (;;) {
+        ssize_t n;
+        if (len == cap) {
+            cap *= 2;
+            buf = realloc(buf, cap + 1);
+            if (!buf) abort();
+        }
+        n = read(fd, buf + len, cap - len);
+        if (n < 0 && errno == EINTR) continue;
+        if (n < 0) {
+            int saved = errno;
+            close(fd);
+            free(buf);
+            errno = saved;
+            return -1;
+        }
+        if (n == 0) break;
+        len += (size_t)n;
+    }
+    close(fd);
+    buf[len] = 0;
+    *out = buf;
+    *len_out = len;
+    return 1;
+}
+
+/* A record a launcher took aside to judge it (deps_debt_discharge) and stopped before it removed or
+ * put it back: owed until judged again, so it goes back first (never over a record at the path). */
+static int deps_debt_recover_claims(const char *dir) {
+    DIR *dh = opendir(dir);
+    struct dirent *e;
+    size_t n = strlen(DEPS_REPAIR_FILE ".launcher-");
+    int stuck = 0;
+    if (!dh) return 0;
+    while ((e = readdir(dh))) {
+        char *claimed, *path;
+        if (strncmp(e->d_name, DEPS_REPAIR_FILE ".launcher-", n) != 0) continue;
+        claimed = xasprintf("%s/%s", dir, e->d_name);
+        path = xasprintf("%s/%s", dir, DEPS_REPAIR_FILE);
+        if (link(claimed, path) == 0 || errno == EEXIST) {
+            unlink(claimed);
+            LOG("prepare: put back the packages owed record an earlier start left aside");
+        } else if (rename(claimed, path) == 0) {
+            LOG("prepare: put back the packages owed record an earlier start left aside");
+        } else {
+            LOG("prepare: could not put %s back: %s", claimed, strerror(errno));
+            stuck = 1;
+        }
+        free(claimed);
+        free(path);
+    }
+    closedir(dh);
+    return stuck;
+}
+
+/* Reads the record. Anything but a record known to be absent counts as owed. */
+static void deps_debt_read(DepsDebt *d) {
+    char *dotgit = xasprintf("%s/.git", P.app), *dir;
+    int got;
+    memset(d, 0, sizeof(*d));
+    if (!file_exists(dotgit)) {
+        /* Not a checkout yet (hydration places .git last): nothing an apply could owe. */
+        free(dotgit);
+        return;
+    }
+    free(dotgit);
+    dir = GIT("rev-parse", "--absolute-git-dir");
+    if (!dir || dir[0] != '/') {
+        free(dir);
+        d->owed = 1;
+        d->why = xstrdup("its git dir can't be found");
+        return;
+    }
+    if (deps_debt_recover_claims(dir)) {
+        /* Still aside: owed, and nothing here may clear it. */
+        free(dir);
+        d->owed = 1;
+        d->why = xstrdup("a record left aside can't be put back");
+        return;
+    }
+    d->path = xasprintf("%s/%s", dir, DEPS_REPAIR_FILE);
+    free(dir);
+    got = read_record(d->path, &d->record, &d->len);
+    if (got == 0) return;
+    d->owed = 1;
+    if (got < 0) {
+        d->why = xasprintf("its record can't be read: %s", strerror(errno));
+        return;
+    }
+    {
+        mj_value *json = mj_parse(d->record, d->len);
+        const char *why = json ? mj_get_string(json, "why") : NULL;
+        /* Half a record is still a record: what it owes is the same install. */
+        d->why = xstrdup(why && *why ? why : "unknown");
+        mj_free(json);
+    }
+}
+
+/* After an install at `head` that succeeded. 0: the record went, or stays for Stella's settle (it
+ * couldn't be told what it holds now; the packages are in either way). -1: HEAD moved or the
+ * record was written again during the install, so what was installed is not what this HEAD owes
+ * now: nothing may start on it.
+ * The record is taken aside (an atomic rename) before it is judged, so a record written meanwhile
+ * either lands after that, at its own path, and stays, or is the one taken aside, read and put back.
+ * The put-back never replaces a record at the path: one there is newer still. */
+static int deps_debt_discharge(DepsDebt *d, const char *head) {
+    char *now_head, *claimed, *now = NULL;
+    size_t now_len = 0;
+    int got, same, rc = 0;
+    if (!d->owed) return 0;
+    if (!d->path || !d->record || !head) {
+        LOG("prepare: installed, but the packages owed stay recorded for Stella (%s)", d->why);
+        return 0;
+    }
+    now_head = GIT("rev-parse", "HEAD");
+    if (!now_head) {
+        LOG("prepare: HEAD can't be read after the install; the packages owed stay recorded");
+        return 0;
+    }
+    if (strcmp(now_head, head) != 0) {
+        LOG("prepare: HEAD moved from %.12s to %.12s during the install", head, now_head);
+        free(now_head);
+        return -1;
+    }
+    free(now_head);
+    claimed = xasprintf("%s.launcher-%d", d->path, (int)getpid());
+    if (rename(d->path, claimed) != 0) {
+        if (errno != ENOENT) LOG("prepare: could not take up %s: %s; Stella installs again", d->path, strerror(errno));
+        free(claimed);
+        return 0;
+    }
+    got = read_record(claimed, &now, &now_len);
+    same = got > 0 && now_len == d->len && memcmp(now, d->record, now_len) == 0;
+    if (same) {
+        if (unlink(claimed) != 0) LOG("prepare: could not remove %s: %s", claimed, strerror(errno));
+        LOG("prepare: the packages owed (%s) are in at %.12s", d->why, head);
+    } else {
+        /* Put back unless a newer one is already at the path. */
+        if (link(claimed, d->path) == 0 || errno == EEXIST) unlink(claimed);
+        else if (rename(claimed, d->path) != 0)
+            LOG("prepare: could not put %s back: %s", d->path, strerror(errno));
+        if (got > 0) {
+            LOG("prepare: the packages owed were recorded again during the install");
+            rc = -1;
+        } else {
+            LOG("prepare: the packages owed record can't be read again; it stays for Stella");
+        }
+    }
+    free(now);
+    free(claimed);
+    return rc;
+}
+
 /* Returns Electron's binary. With rune set (the Rune engine starts instead)
  * Electron is neither fetched nor needed, and this returns "". */
 /* `quiet` is hydration's run (a thread, Stella already open from its app
@@ -4360,14 +4550,23 @@ static int prepare_packages(int rune, int quiet) {
     char *lock_hash = sha256_file(lock);
     char *electron_pkg = xasprintf("%s/node_modules/electron/package.json", P.app);
     char *git_dir = xasprintf("%s/.git", P.app);
+    char *head = NULL;
+    DepsDebt debt = {0};
     int rc = -1, wanted;
     free(lock);
     if (!lock_hash) goto out;
+    /* Hydration (quiet) runs beside a Stella that is already up: what it owes is its own to settle. */
+    if (!quiet) deps_debt_read(&debt);
     pthread_mutex_lock(&state_lock);
     /* Rune installs leave Electron out (install-deps.mjs), so only Electron's
      * own runs reinstall for a missing Electron package: switching back to it. */
-    wanted = !S.bun_lock_hash || strcmp(S.bun_lock_hash, lock_hash) != 0 || (!rune && !file_exists(electron_pkg));
+    wanted = !S.bun_lock_hash || strcmp(S.bun_lock_hash, lock_hash) != 0 || (!rune && !file_exists(electron_pkg)) ||
+             debt.owed;
     pthread_mutex_unlock(&state_lock);
+    if (debt.owed) {
+        LOG("prepare: packages are owed (%s); installing them before Stella starts", debt.why);
+        head = GIT("rev-parse", "HEAD");
+    }
     if (wanted) {
         StrList env = base_environment();
         /* install-deps.mjs (newer app sources) starts bun's cache from a
@@ -4432,9 +4631,19 @@ static int prepare_packages(int rune, int quiet) {
         S.bun_lock_hash = xstrdup(lock_hash);
         pthread_mutex_unlock(&state_lock);
         state_save();
+        /* A full install at HEAD: what was owed is in. A failed one (above) keeps the record
+         * and HEAD for the next start, Stella's settle, or Return. One another writer overtook
+         * starts nothing on packages from before it: the next start installs again. */
+        if (deps_debt_discharge(&debt, head) != 0) {
+            forget_deps();
+            set_error("Stella's files changed while it was setting up. Start it again to finish.");
+            goto out;
+        }
     }
     rc = 0;
 out:
+    deps_debt_free(&debt);
+    free(head);
     free(lock_hash);
     free(electron_pkg);
     free(git_dir);

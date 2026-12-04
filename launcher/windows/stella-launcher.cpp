@@ -5602,6 +5602,161 @@ static void forgetDepsIfLockMoved() {
     forgetDeps();
 }
 
+// <checkout's own git dir>\stella-deps-repair.json (app-source-service.ts DEPS_REPAIR_FILE; the Kernel's
+// rollback writes it too) says node_modules may not hold what HEAD's manifests ask for: an apply arms it before
+// it installs anything, and it stays until the move is kept on those packages or a full install at HEAD
+// succeeds. bun.lock need not move for that (a put-back to the same version, an install cut short), so the lock
+// hash the state remembers says nothing about it: while the record is there, the launcher installs before
+// Stella starts, and Stella's own settle never gets the chance when a package its start needs is the one
+// missing. Per worktree (--absolute-git-dir, never the common dir): node_modules belongs to one checkout.
+struct DepsDebt {
+    bool owed = false;
+    wstring path;       // empty: where it is couldn't be told, so it is owed and never cleared here
+    bool read = false;  // record holds its bytes as read
+    string record;
+    string why;
+};
+
+static bool missingFileError(DWORD error) { return error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND; }
+
+// 1 with its bytes, 0 when there is no such file, -1 when it is there but can't be read (error): a failed
+// ReadFile is never taken for the end of the file.
+static int readRecord(const wstring &path, string &out, DWORD &error) {
+    out.clear();
+    error = 0;
+    HANDLE h = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                           OPEN_EXISTING, 0, nullptr);
+    if (h == INVALID_HANDLE_VALUE) {
+        error = GetLastError();
+        return missingFileError(error) ? 0 : -1;
+    }
+    char buf[65536];
+    for (;;) {
+        DWORD n = 0;
+        if (!ReadFile(h, buf, sizeof(buf), &n, nullptr)) {
+            error = GetLastError();
+            CloseHandle(h);
+            out.clear();
+            return -1;
+        }
+        if (n == 0) break;
+        out.append(buf, n);
+    }
+    CloseHandle(h);
+    return 1;
+}
+
+// A record a launcher took aside to judge it (dischargeDepsDebt) and stopped before it removed or put it
+// back: owed until judged again, so it goes back first (never over a record at the path). True when one
+// is still aside.
+static bool recoverDepsClaims(const wstring &dir) {
+    bool stuck = false;
+    WIN32_FIND_DATAW found;
+    HANDLE find = FindFirstFileW((dir + L"\\stella-deps-repair.json.launcher-*").c_str(), &found);
+    if (find == INVALID_HANDLE_VALUE) return false;
+    do {
+        wstring claimed = dir + L"\\" + found.cFileName, path = dir + L"\\stella-deps-repair.json";
+        if (MoveFileExW(claimed.c_str(), path.c_str(), 0)) {
+            LOG("prepare: put back the packages owed record an earlier start left aside");
+        } else if (GetLastError() == ERROR_ALREADY_EXISTS || GetLastError() == ERROR_FILE_EXISTS) {
+            DeleteFileW(claimed.c_str());
+            LOG("prepare: put back the packages owed record an earlier start left aside");
+        } else {
+            LOG("prepare: could not put %s back (error %lu)", utf8(claimed).c_str(), GetLastError());
+            stuck = true;
+        }
+    } while (FindNextFileW(find, &found));
+    FindClose(find);
+    return stuck;
+}
+
+// Anything but a record known to be absent counts as owed.
+static DepsDebt readDepsDebt() {
+    DepsDebt d;
+    wstring app = P.app();
+    // Not a checkout yet (hydration places .git last): nothing an apply could owe.
+    if (!exists(app + L"\\.git")) return d;
+    CmdResult dir = gGit->raw({"rev-parse", "--absolute-git-dir"}, app);
+    if (dir.code != 0 || trim(dir.out).empty()) {
+        d.owed = true;
+        d.why = "its git dir can't be found";
+        return d;
+    }
+    wstring gitDir = gitPathHere(trim(dir.out));
+    if (recoverDepsClaims(gitDir)) {
+        // Still aside: owed, and nothing here may clear it.
+        d.owed = true;
+        d.why = "a record left aside can't be put back";
+        return d;
+    }
+    d.path = gitDir + L"\\stella-deps-repair.json";
+    DWORD error = 0;
+    int got = readRecord(d.path, d.record, error);
+    if (got == 0) return d;
+    d.owed = true;
+    if (got < 0) {
+        d.why = format("its record can't be read (error %lu)", error);
+        return d;
+    }
+    d.read = true;
+    // Half a record is still a record: what it owes is the same install.
+    mj_value *json = mj_parse(d.record.data(), d.record.size());
+    const char *why = json ? mj_get_string(json, "why") : nullptr;
+    d.why = why && *why ? why : "unknown";
+    mj_free(json);
+    return d;
+}
+
+// After an install at head that succeeded. True: the record went, or stays for Stella's settle (it couldn't
+// be told what it holds now; the packages are in either way). False: HEAD moved or the record was written
+// again during the install, so what was installed is not what this HEAD owes now: nothing may start on it.
+// The record is taken aside (an atomic move) before it is judged, so a record written meanwhile either lands
+// after that, at its own path, and stays, or is the one taken aside, read and put back. The put-back never
+// replaces a record at the path: one there is newer still.
+static bool dischargeDepsDebt(const DepsDebt &d, const string &head) {
+    if (!d.owed) return true;
+    if (d.path.empty() || !d.read || head.empty()) {
+        LOG("prepare: installed, but the packages owed stay recorded for Stella (%s)", d.why.c_str());
+        return true;
+    }
+    CmdResult now = gGit->raw({"rev-parse", "HEAD"}, P.app());
+    if (now.code != 0 || trim(now.out).empty()) {
+        LOG("prepare: HEAD can't be read after the install; the packages owed stay recorded");
+        return true;
+    }
+    if (trim(now.out) != head) {
+        LOG("prepare: HEAD moved from %s to %s during the install", short12(head).c_str(), short12(trim(now.out)).c_str());
+        return false;
+    }
+    wstring claimed = d.path + wide(format(".launcher-%lu", GetCurrentProcessId()));
+    if (!MoveFileExW(d.path.c_str(), claimed.c_str(), 0)) {
+        DWORD error = GetLastError();
+        if (!missingFileError(error))
+            LOG("prepare: could not take up %s (error %lu); Stella installs again", utf8(d.path).c_str(), error);
+        return true;
+    }
+    string record;
+    DWORD error = 0;
+    int got = readRecord(claimed, record, error);
+    if (got > 0 && record == d.record) {
+        if (!DeleteFileW(claimed.c_str())) LOG("prepare: could not remove %s (error %lu)", utf8(claimed).c_str(), GetLastError());
+        LOG("prepare: the packages owed (%s) are in at %s", d.why.c_str(), short12(head).c_str());
+        return true;
+    }
+    // Put back unless a newer one is already at the path.
+    if (!MoveFileExW(claimed.c_str(), d.path.c_str(), 0)) {
+        DWORD moveError = GetLastError();
+        if (moveError == ERROR_ALREADY_EXISTS || moveError == ERROR_FILE_EXISTS) DeleteFileW(claimed.c_str());
+        else LOG("prepare: could not put %s back (error %lu)", utf8(d.path).c_str(), moveError);
+    }
+    if (got > 0) {
+        LOG("prepare: the packages owed were recorded again during the install");
+        return false;
+    }
+    LOG("prepare: the packages owed record can't be read again (error %lu); it stays for Stella", error);
+    return true;
+}
+
 // The packages for bun.lock (install-deps.mjs), unless the state says they are
 // in. baseEnv is the environment to start from, when another thread took it.
 static void preparePackages(bool rune, bool quiet, const Env *baseEnv = nullptr) {
@@ -5612,9 +5767,17 @@ static void preparePackages(bool rune, bool quiet, const Env *baseEnv = nullptr)
         std::lock_guard<std::recursive_mutex> lock(gStateLock);
         knownLock = S.bunLockHash;
     }
+    // Hydration (quiet) runs beside a Stella that is already up: what it owes is its own to settle.
+    DepsDebt debt = quiet ? DepsDebt() : readDepsDebt();
+    string head;
+    if (debt.owed) {
+        LOG("prepare: packages are owed (%s); installing them before Stella starts", debt.why.c_str());
+        CmdResult r = gGit->raw({"rev-parse", "HEAD"}, app);
+        if (r.code == 0) head = trim(r.out);
+    }
     // Rune installs leave Electron out (install-deps.mjs), so only Electron's
     // own runs reinstall for a missing Electron package: switching back to it.
-    if (knownLock != lockHash || (!rune && !exists(app + L"\\node_modules\\electron\\package.json"))) {
+    if (knownLock != lockHash || (!rune && !exists(app + L"\\node_modules\\electron\\package.json")) || debt.owed) {
         if (!quiet) progress("Setting things up…", 0.40, 0.82);
         // install-deps.mjs (newer app sources) starts bun's cache from a
         // per-platform seed and fetches Electron and the prepare-install
@@ -5652,9 +5815,18 @@ static void preparePackages(bool rune, bool quiet, const Env *baseEnv = nullptr)
             }
         });
         LOG("prepare: bun install finished in %ds", (int)((GetTickCount64() - started) / 1000));
-        std::lock_guard<std::recursive_mutex> lock(gStateLock);
-        S.bunLockHash = lockHash;
-        S.save();
+        {
+            std::lock_guard<std::recursive_mutex> lock(gStateLock);
+            S.bunLockHash = lockHash;
+            S.save();
+        }
+        // A full install at HEAD: what was owed is in. A failed one (above) keeps the record and HEAD for the
+        // next start, Stella's settle, or Return. One another writer overtook starts nothing on packages from
+        // before it: the next start installs again.
+        if (!dischargeDepsDebt(debt, head)) {
+            forgetDeps();
+            fail("Stella's files changed while it was setting up. Start it again to finish.");
+        }
     }
 }
 

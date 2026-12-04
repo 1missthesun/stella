@@ -293,6 +293,7 @@ export function BrowserSection() {
   const tabWidths = useRef(new Map<string, number>());
   const [frozenWidths, setFrozenWidths] = useState<Map<string, number> | null>(null);
   const shownRef = useRef(false);
+  const initializedRef = useRef(false);
   const lastKeyRef = useRef("");
   const mountedRef = useRef(true);
   const scopedOwnerId = useMemo(() => conversationOwnerId(chat.conversation.conversationId), [chat.conversation.conversationId]);
@@ -303,6 +304,14 @@ export function BrowserSection() {
   useEffect(() => {
     setAddress(activeTab?.url ?? "");
   }, [activeTab?.id, activeTab?.url]);
+
+  useEffect(() => {
+    if (tabWidths.current.size === 0) return;
+    const liveIds = new Set(state.tabs.map((tab) => tab.id));
+    for (const id of tabWidths.current.keys()) {
+      if (!liveIds.has(id)) tabWidths.current.delete(id);
+    }
+  }, [state.tabs]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -318,33 +327,12 @@ export function BrowserSection() {
       setState(next);
       setLocalError(null);
     });
-    void api
-      .getState()
-      .then((next) => {
-        if (mountedRef.current) setState(next);
-      })
-      .catch((error: unknown) => {
-        if (mountedRef.current) setLocalError(error instanceof Error ? error.message : "Couldn’t check the browser.");
-      });
     return () => {
       mountedRef.current = false;
       unsubscribe();
       if (shownRef.current) void api.hide();
       shownRef.current = false;
     };
-  }, []);
-
-  useEffect(() => {
-    const api = browserViewApi();
-    if (!api) return;
-    void api
-      .setOwnerScope({})
-      .then((next) => {
-        if (mountedRef.current && isBrowserViewState(next)) setState(next);
-      })
-      .catch((error: unknown) => {
-        if (mountedRef.current) setLocalError(error instanceof Error ? error.message : "Couldn’t select this chat’s browser tabs.");
-      });
   }, []);
 
   const connect = useCallback(async (reconnect = false) => {
@@ -360,7 +348,29 @@ export function BrowserSection() {
   }, []);
 
   useEffect(() => {
-    if (visible) void connect();
+    if (!visible) return;
+    const api = browserViewApi();
+    if (!api) return;
+    if (!initializedRef.current) {
+      initializedRef.current = true;
+      void api
+        .setOwnerScope({})
+        .then((next) => {
+          if (mountedRef.current && isBrowserViewState(next)) setState(next);
+        })
+        .catch((error: unknown) => {
+          if (mountedRef.current) setLocalError(error instanceof Error ? error.message : "Couldn’t select this chat’s browser tabs.");
+        });
+      void api
+        .getState()
+        .then((next) => {
+          if (mountedRef.current) setState(next);
+        })
+        .catch((error: unknown) => {
+          if (mountedRef.current) setLocalError(error instanceof Error ? error.message : "Couldn’t check the browser.");
+        });
+    }
+    void connect();
   }, [connect, visible]);
 
   const shouldShow = visible && Boolean(activeTabId) && !state.error && !localError;

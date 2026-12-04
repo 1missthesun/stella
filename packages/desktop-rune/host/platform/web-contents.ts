@@ -218,15 +218,26 @@ export class WebContents extends EventEmitter {
     if (this.page) return this.page;
     const opening = (async () => {
       const target = await chromiumTargetFor(this.session);
-      const page = await ChromiumPage.open({ ...target, targetId: this.adoptTarget });
+      const initialViewport = this.viewport ? { ...this.viewport } : undefined;
+      const page = await ChromiumPage.open({
+        ...target,
+        targetId: this.adoptTarget,
+        viewport: initialViewport,
+        userAgent: () => (this.userAgentSet ? this.userAgent : this.session.getUserAgent()),
+      });
       if (this.destroyed) {
         void page.close();
         throw new Error("WebContents was destroyed");
       }
       this.bindPage(page);
-      await page.serveSchemes(this.schemeServer()).catch(() => {});
-      if (this.viewport) await page.setViewport(this.viewport.width, this.viewport.height).catch(() => {});
-      await page.setUserAgent(this.userAgentSet ? this.userAgent : this.session.getUserAgent()).catch(() => {});
+      // Apply any viewport or UA changes that arrived while the page was opening.
+      const latestUa = this.userAgentSet ? this.userAgent : this.session.getUserAgent();
+      const followUps: Promise<unknown>[] = [];
+      if (this.viewport && (this.viewport.width !== page.size.width || this.viewport.height !== page.size.height)) {
+        followUps.push(page.setViewport(this.viewport.width, this.viewport.height).catch(() => {}));
+      }
+      followUps.push(page.setUserAgent(latestUa).catch(() => {}));
+      await Promise.all(followUps);
       return page;
     })();
     this.page = opening;
@@ -437,7 +448,10 @@ export class WebContents extends EventEmitter {
   private async loadInChromium(url: string) {
     const page = await this.chromiumPage();
     const scheme = url.slice(0, Math.max(0, url.indexOf(":"))).toLowerCase();
-    if (!BROWSER_SCHEMES.has(scheme) && !page.servesScheme(scheme) && this.schemeServer().schemes.includes(scheme)) await page.serveSchemes(this.schemeServer());
+    if (!BROWSER_SCHEMES.has(scheme) && !page.servesScheme(scheme)) {
+      const server = this.schemeServer();
+      if (server.schemes.includes(scheme)) await page.serveSchemes(server);
+    }
     const event = { url, isMainFrame: true, isSameDocument: false, frame: this.mainFrame, preventDefault() {} };
     this.emit("did-start-navigation", event, url, false, true);
     await new Promise<void>((resolve, reject) => {
@@ -527,6 +541,9 @@ export class WebContents extends EventEmitter {
   destroy() {
     if (this.destroyed) return;
     this.destroyed = true;
+    if (this.debugger.isAttached()) {
+      try { this.debugger.detach(); } catch {}
+    }
     const page = this.livePage;
     this.livePage = null;
     this.page = null;

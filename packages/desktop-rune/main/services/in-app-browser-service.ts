@@ -4,7 +4,6 @@ import {
   BrowserWindow,
   dialog,
   session,
-  View,
   WebContentsView,
   type Rectangle,
   type Session,
@@ -43,6 +42,7 @@ import {
   type ManagedTab,
 } from "./in-app-browser/tab-registry.js";
 import { OffscreenTabs } from "../../host/services/offscreen-tabs.ts";
+import { disposePageSnapshots } from "./page-snapshot.js";
 
 export type InAppBrowserPreview = {
   view: WebContentsView;
@@ -151,6 +151,9 @@ const normalizeBounds = (bounds: Rectangle): Rectangle => ({
   ),
 });
 
+const sameBounds = (a: Rectangle | undefined, b: Rectangle | undefined): boolean =>
+  Boolean(a && b && a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height);
+
 const clampBoundsToWindow = (
   bounds: Rectangle,
   window: BrowserWindow,
@@ -201,14 +204,17 @@ export class InAppBrowserService {
   private layout: BrowserViewLayout | null = null;
   private attachedView: WebContentsView | null = null;
   private attachedWindow: BrowserWindow | null = null;
-  private visibilityNudge: View | null = null;
   private disposed = false;
   private connectionError: string | undefined;
   private connectionUnavailableReason: BrowserViewUnavailableReason | undefined;
   private browserUserAgent = buildInAppBrowserUserAgent(undefined);
+  private customUserAgent: string | null = null;
 
   constructor(options: InAppBrowserServiceOptions) {
     this.options = options;
+    // Default to all-owner scope so BottomDock discovers background agent tabs immediately,
+    // even before the Browser panel is opened for the first time.
+    this.tabs.scopedOwnerId = null;
     this.profilePath =
       options.profilePath ??
       path.join(options.stellaDataDir, "browser", "profile-v1");
@@ -439,7 +445,15 @@ export class InAppBrowserService {
 
   setOwnerScope(ownerId?: string): BrowserViewState {
     const normalizedOwnerId = ownerId?.trim();
-    this.tabs.scopedOwnerId = normalizedOwnerId || null;
+    const nextScopedOwnerId = normalizedOwnerId || null;
+    const nextVisibleOwnerId = normalizedOwnerId || this.tabs.visibleOwnerId;
+    if (
+      this.tabs.scopedOwnerId === nextScopedOwnerId &&
+      this.tabs.visibleOwnerId === nextVisibleOwnerId
+    ) {
+      return this.snapshot();
+    }
+    this.tabs.scopedOwnerId = nextScopedOwnerId;
     if (normalizedOwnerId) {
       this.tabs.visibleOwnerId = normalizedOwnerId;
     }
@@ -484,9 +498,11 @@ export class InAppBrowserService {
         // A page's alert/confirm is answered by the page itself (chromium-page.ts).
         webPreferences: { ...offscreen, session: browserSession },
       });
-    try {
-      view.webContents.setUserAgent(this.browserUserAgent);
-    } catch {}
+    if (this.customUserAgent) {
+      try {
+        view.webContents.setUserAgent(this.customUserAgent);
+      } catch {}
+    }
     const tab = this.addTab({
       id,
       view,
@@ -860,12 +876,16 @@ export class InAppBrowserService {
     if (!tabIds) return;
     const wasVisibleOwner = this.tabs.visibleOwnerId === resolvedOwnerId;
     if (wasVisibleOwner) this.tabs.visibleOwnerId = MANUAL_OWNER_ID;
+    let closedAny = false;
     for (const tabId of tabIds) {
-      if (this.tabs.has(tabId)) this.closeTabInternal(tabId, resolvedOwnerId);
+      if (this.tabs.has(tabId)) {
+        this.closeTabInternal(tabId, resolvedOwnerId, { silent: true });
+        closedAny = true;
+      }
     }
     this.tabs.deleteOwner(resolvedOwnerId);
     this.errorsByOwner.delete(resolvedOwnerId);
-    if (wasVisibleOwner) {
+    if (closedAny || wasVisibleOwner) {
       this.syncState();
       this.attachActiveView();
     }
@@ -884,6 +904,11 @@ export class InAppBrowserService {
   }
 
   getDebuggerUserAgent(): string {
+    if (this.customUserAgent) return this.customUserAgent;
+    const runtimeUa = this.browserSession?.getUserAgent?.();
+    if (runtimeUa) {
+      this.browserUserAgent = buildInAppBrowserUserAgent(runtimeUa);
+    }
     return this.browserUserAgent;
   }
 
@@ -895,11 +920,12 @@ export class InAppBrowserService {
     this.releaseSessionCookies = null;
     this.detachAttachedView();
     for (const tab of this.tabs.all()) {
-      this.closeTabInternal(tab.id, tab.ownerId);
+      this.closeTabInternal(tab.id, tab.ownerId, { silent: true });
     }
     this.debuggerProxy.dispose();
     this.offscreenTabs?.dispose();
     this.tabs.clearOwners();
+    disposePageSnapshots();
   }
 
   private async ensureSessionInitialized() {
@@ -909,10 +935,13 @@ export class InAppBrowserService {
       this.browserSession = (this.options.sessionFromPath ?? session.fromPath)(
         this.profilePath,
       );
-      const runtimeUserAgent =
-        this.options.runtimeUserAgent ?? this.browserSession.getUserAgent?.();
-      this.browserUserAgent = buildInAppBrowserUserAgent(runtimeUserAgent);
-      this.browserSession.setUserAgent(this.browserUserAgent);
+      if (this.options.runtimeUserAgent) {
+        this.customUserAgent = buildInAppBrowserUserAgent(
+          this.options.runtimeUserAgent,
+        );
+        this.browserUserAgent = this.customUserAgent;
+        this.browserSession.setUserAgent(this.customUserAgent);
+      }
       this.releaseSessionCookies = keepSessionCookies(this.browserSession);
       void trimInAppBrowserStorage(this.browserSession);
     })().finally(() => {
@@ -1070,7 +1099,11 @@ export class InAppBrowserService {
     this.debuggerProxy.forwardEvents(tab);
   }
 
-  private closeTabInternal(tabId: string, ownerId: string) {
+  private closeTabInternal(
+    tabId: string,
+    ownerId: string,
+    options: { silent?: boolean } = {},
+  ) {
     const tab = this.tabs.require(tabId, ownerId);
     clearTimeout(tab.agentIdleTimer);
     if (
@@ -1085,8 +1118,10 @@ export class InAppBrowserService {
     const tabDebugger = tab.view.webContents.debugger;
     if (tabDebugger.isAttached()) tabDebugger.detach();
     tab.view.webContents.close();
-    this.syncState();
-    this.attachActiveView();
+    if (!options.silent) {
+      this.syncState();
+      this.attachActiveView();
+    }
   }
 
   private syncState() {
@@ -1100,12 +1135,17 @@ export class InAppBrowserService {
   }
 
   private updateConnection(connection: BrowserViewConnection, error?: string) {
+    const unchanged =
+      this.state.connection === connection &&
+      this.connectionError === error &&
+      this.connectionUnavailableReason === undefined &&
+      this.state.unavailableReason === undefined;
     this.state.connection = connection;
     this.connectionError = error;
     this.connectionUnavailableReason = undefined;
     delete this.state.unavailableReason;
     this.syncErrorState();
-    this.emitState();
+    if (!unchanged) this.emitState();
   }
 
   private readSetupRequirement(
@@ -1146,15 +1186,21 @@ export class InAppBrowserService {
     reason: BrowserViewUnavailableReason;
     error?: string;
   }) {
-    this.state.connection = "disconnected";
-    this.connectionError = this.describeConnectionFailure(
+    const nextError = this.describeConnectionFailure(
       failure.reason,
       failure.error,
     );
+    const unchanged =
+      this.state.connection === "disconnected" &&
+      this.connectionError === nextError &&
+      this.connectionUnavailableReason === failure.reason &&
+      this.state.unavailableReason === failure.reason;
+    this.state.connection = "disconnected";
+    this.connectionError = nextError;
     this.connectionUnavailableReason = failure.reason;
     this.state.unavailableReason = failure.reason;
     this.syncErrorState();
-    this.emitState();
+    if (!unchanged) this.emitState();
   }
 
   private setError(error: string, ownerId = this.tabs.visibleOwnerId) {
@@ -1218,14 +1264,21 @@ export class InAppBrowserService {
   }
 
   private setLayoutInternal(layout: BrowserViewLayout) {
-    this.layout = {
-      pageBounds: normalizeBounds(layout.pageBounds),
-      surfaceBounds: normalizeBounds(layout.surfaceBounds),
-    };
-    if (this.attachedView && this.attachedWindow && this.layout) {
-      this.attachedView.setBounds(
-        clampBoundsToWindow(this.layout.pageBounds, this.attachedWindow),
-      );
+    const pageBounds = normalizeBounds(layout.pageBounds);
+    const surfaceBounds = normalizeBounds(layout.surfaceBounds);
+    if (
+      this.layout &&
+      sameBounds(this.layout.pageBounds, pageBounds) &&
+      sameBounds(this.layout.surfaceBounds, surfaceBounds)
+    ) {
+      return;
+    }
+    this.layout = { pageBounds, surfaceBounds };
+    if (this.attachedView && this.attachedWindow) {
+      const clamped = clampBoundsToWindow(pageBounds, this.attachedWindow);
+      if (!sameBounds(this.attachedView.getBounds(), clamped)) {
+        this.attachedView.setBounds(clamped);
+      }
     }
     this.debuggerProxy.resizeHiddenMounts();
     this.offscreenTabs?.resize();
@@ -1256,31 +1309,16 @@ export class InAppBrowserService {
       tab.offscreen && this.offscreenTabs
         ? this.offscreenTabs.mirrorFor(tab)
         : tab.view;
-    let attached = false;
+    const clamped = clampBoundsToWindow(this.layout.pageBounds, window);
     if (this.attachedView !== view || this.attachedWindow !== window) {
       this.detachAttachedView({ keepMirror: view !== tab.view });
+      if (!sameBounds(view.getBounds(), clamped)) view.setBounds(clamped);
       window.contentView.addChildView(view);
       this.attachedView = view;
       this.attachedWindow = window;
-      attached = true;
+    } else if (!sameBounds(view.getBounds(), clamped)) {
+      view.setBounds(clamped);
     }
-    view.setBounds(clampBoundsToWindow(this.layout.pageBounds, window));
-    if (attached) this.refreshAttachedVisibility(window);
-  }
-
-  /**
-   * Chromium keeps a view that went hidden (inside the unmapped agent host, or
-   * detached while covered) marked hidden after it is re-added to the window,
-   * so the page paints nothing until the window's focus changes. Adding and
-   * removing any child view makes it recompute which views are visible.
-   */
-  private refreshAttachedVisibility(window: BrowserWindow) {
-    this.visibilityNudge ??= new View();
-    try {
-      window.contentView.addChildView(this.visibilityNudge);
-      this.visibilityNudge.setBounds({ x: 0, y: 0, width: 1, height: 1 });
-      window.contentView.removeChildView(this.visibilityNudge);
-    } catch {}
   }
 
   private detachAttachedView(options: { keepMirror?: boolean } = {}) {

@@ -547,6 +547,12 @@ export class DebuggerTargetProxy {
 
   forgetTab(tabId: string) {
     this.forgetPageGuard(tabId);
+    this.screenshotsInFlight.delete(tabId);
+    this.pumpCaptures.delete(tabId);
+    const prefix = `${tabId}:`;
+    for (const key of this.explicitAttaches.keys()) {
+      if (key.startsWith(prefix)) this.explicitAttaches.delete(key);
+    }
     const lease = this.drawableLeases.get(tabId);
     if (lease) {
       clearTimeout(lease.expiryTimer);

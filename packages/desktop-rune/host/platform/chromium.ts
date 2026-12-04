@@ -46,7 +46,7 @@ export async function ensureChromium(): Promise<string> {
   const configured = process.env.STELLA_RUNE_CHROMIUM?.trim();
   if (configured && configured !== "managed") throw new Error(`STELLA_RUNE_CHROMIUM is ${configured}, which doesn't exist.`);
   const installed = await installManagedChrome();
-  majorVersion = undefined;
+  registry.majorVersion = undefined;
   return installed;
 }
 
@@ -69,26 +69,64 @@ function stellaBrowserChrome(): string | null {
   return null;
 }
 
-let majorVersion: string | null | undefined;
+type ChromiumRegistry = {
+  processes: Map<string, ChromiumProcess>;
+  starting: Map<string, Promise<ChromiumProcess>>;
+  stoppingByProfile: Map<string, Promise<void>>;
+  liveProcesses: Set<ChromiumProcess>;
+  exitHooked: boolean;
+  majorVersion: string | null | undefined;
+};
+
+const REGISTRY_KEY = Symbol.for("stella.rune.chromium.registry");
+const registry: ChromiumRegistry = (() => {
+  const g = globalThis as Record<symbol, ChromiumRegistry | undefined>;
+  let existing = g[REGISTRY_KEY];
+  if (!existing) {
+    existing = {
+      processes: new Map(),
+      starting: new Map(),
+      stoppingByProfile: new Map(),
+      liveProcesses: new Set(),
+      exitHooked: false,
+      majorVersion: undefined,
+    };
+    g[REGISTRY_KEY] = existing;
+  } else if (!existing.stoppingByProfile) {
+    existing.stoppingByProfile = new Map();
+  }
+  return existing;
+})();
 
 /** The major version of the Chromium pages run in, read from the install without starting it. */
 export function chromiumMajorVersion(): string | null {
-  if (majorVersion !== undefined) return majorVersion;
-  majorVersion = null;
+  if (registry.majorVersion !== undefined) return registry.majorVersion;
+  registry.majorVersion = null;
   const binary = resolveChromium();
   if (!binary) return null;
+  const fromPath = binary.match(/\bchrome-(\d+)\.\d+/i)?.[1];
+  if (fromPath) {
+    registry.majorVersion = fromPath;
+    return registry.majorVersion;
+  }
   try {
     if (process.platform === "darwin") {
       const plist = readFileSync(path.resolve(binary, "../../Info.plist"), "utf8");
-      majorVersion = plist.match(/<key>CFBundleShortVersionString<\/key>\s*<string>(\d+)/)?.[1] ?? null;
+      registry.majorVersion = plist.match(/<key>CFBundleShortVersionString<\/key>\s*<string>(\d+)/)?.[1] ?? null;
     } else if (process.platform === "win32") {
-      majorVersion = readdirSync(path.dirname(binary)).map((d) => d.match(/^(\d+)\.\d+\.\d+\.\d+$/)?.[1]).find(Boolean) ?? null;
+      registry.majorVersion = readdirSync(path.dirname(binary)).map((d) => d.match(/^(\d+)\.\d+\.\d+\.\d+$/)?.[1]).find(Boolean) ?? null;
     } else {
       const out = spawnSync(binary, ["--version"], { encoding: "utf8", timeout: 5000 }).stdout ?? "";
-      majorVersion = out.match(/(\d+)\.\d+\.\d+/)?.[1] ?? null;
+      registry.majorVersion = out.match(/(\d+)\.\d+\.\d+/)?.[1] ?? null;
     }
   } catch {}
-  return majorVersion;
+  return registry.majorVersion;
+}
+
+function cacheMajorFromProduct(product: unknown) {
+  if (typeof product !== "string") return;
+  const match = product.match(/(?:Chrome|Chromium)\/(\d+)\./i)?.[1];
+  if (match) registry.majorVersion = match;
 }
 
 const PLATFORM = process.platform === "darwin"
@@ -138,11 +176,33 @@ export class ChromiumProcess extends EventEmitter {
   private pages = 0;
   private idleTimer: ReturnType<typeof setTimeout> | null = null;
   private stderr = "";
+  private initialTargetId: string | null = null;
+  private stopping = false;
   exited = false;
+  readonly exitedPromise: Promise<void>;
+  private resolveExited!: () => void;
+
+  get isActive() {
+    return !this.exited && !this.stopping;
+  }
+
+  setInitialTarget(targetId: string | null) {
+    this.initialTargetId = targetId;
+  }
+
+  /** Claims the initial `about:blank` tab Chromium launched with, avoiding a second renderer. */
+  claimInitialTarget(): string | null {
+    const id = this.initialTargetId;
+    this.initialTargetId = null;
+    return id;
+  }
 
   constructor(readonly profileDir: string, binary: string, private readonly onGone: (exit: string) => void, extraArgs: string[] = []) {
     super();
     this.setMaxListeners(0);
+    this.exitedPromise = new Promise<void>((resolve) => {
+      this.resolveExited = resolve;
+    });
     mkdirSync(profileDir, { recursive: true });
     this.child = spawn(binary, [
       "--headless=new",
@@ -170,9 +230,18 @@ export class ChromiumProcess extends EventEmitter {
       let start = 0;
       for (let end = chunk.indexOf(0); end >= 0; end = chunk.indexOf(0, start)) {
         const tail = chunk.subarray(start, end);
-        const message = parts.length ? Buffer.concat([...parts, tail], partBytes + tail.length) : tail;
-        parts.length = 0;
-        partBytes = 0;
+        let message: Buffer;
+        if (parts.length) {
+          if (tail.length) {
+            parts.push(tail);
+            partBytes += tail.length;
+          }
+          message = Buffer.concat(parts, partBytes);
+          parts.length = 0;
+          partBytes = 0;
+        } else {
+          message = tail;
+        }
         start = end + 1;
         try { this.dispatch(JSON.parse(message.toString("utf8"))); } catch (error) { console.error("[chromium] bad message", error); }
       }
@@ -186,10 +255,15 @@ export class ChromiumProcess extends EventEmitter {
     });
     this.child.once("exit", (code, signal) => {
       this.exited = true;
+      this.stopping = true;
+      this.initialTargetId = null;
+      if (this.idleTimer) { clearTimeout(this.idleTimer); this.idleTimer = null; }
       for (const w of this.waiting.values()) w.reject(new Error(`Chromium exited (${code ?? signal})`));
       this.waiting.clear();
-      this.emit("exit");
+      this.sessions.clear();
       onGone(String(code ?? signal));
+      this.resolveExited();
+      this.emit("exit");
     });
     console.error(`[chromium] started pid ${this.child.pid} (${path.basename(binary)}, profile ${profileDir})`);
   }
@@ -208,7 +282,13 @@ export class ChromiumProcess extends EventEmitter {
       else w.resolve(m.result ?? {});
       return;
     }
-    if (m.sessionId) this.sessions.get(m.sessionId)?.(m);
+    if (m.sessionId) {
+      this.sessions.get(m.sessionId)?.(m);
+      return;
+    }
+    if (m.method === "Target.targetDestroyed" && (m.params as { targetId?: string } | undefined)?.targetId === this.initialTargetId) {
+      this.initialTargetId = null;
+    }
     this.emit("event", m);
   }
 
@@ -234,51 +314,128 @@ export class ChromiumProcess extends EventEmitter {
 
   releasePage() {
     this.pages = Math.max(0, this.pages - 1);
-    if (this.pages > 0 || this.idleTimer) return;
+    if (this.pages > 0) return;
+    const unused = this.claimInitialTarget();
+    if (unused && this.isActive) {
+      void this.send("Target.closeTarget", { targetId: unused }).catch(() => {});
+    }
+    if (this.idleTimer || this.stopping) return;
     this.idleTimer = setTimeout(() => this.stop(), IDLE_STOP_MS);
     this.idleTimer.unref();
   }
 
   stop() {
-    if (this.exited) return;
+    if (this.exited || this.stopping) return;
+    this.stopping = true;
+    if (this.idleTimer) { clearTimeout(this.idleTimer); this.idleTimer = null; }
+    if (processes.get(this.profileDir) === this) processes.delete(this.profileDir);
+    const waitExit = this.exitedPromise;
+    stoppingByProfile.set(this.profileDir, waitExit);
+    void waitExit.finally(() => {
+      if (stoppingByProfile.get(this.profileDir) === waitExit) stoppingByProfile.delete(this.profileDir);
+    });
     void this.send("Browser.close").catch(() => {});
     const killTimer = setTimeout(() => { if (!this.exited) this.child.kill("SIGKILL"); }, 3000);
     killTimer.unref();
   }
 }
 
-const processes = new Map<string, ChromiumProcess>();
-let exitHooked = false;
+const { processes, starting, stoppingByProfile, liveProcesses } = registry;
 
 export function chromiumAvailable() {
   return resolveChromium() !== null || managedChromeAvailable();
 }
 
-/** The Chromium for `profileDir`, started if it isn't running. */
-export async function chromiumFor(profileDir: string): Promise<ChromiumProcess> {
-  const existing = processes.get(profileDir);
-  if (existing && !existing.exited) return existing;
-  const binary = await ensureChromium();
-  if (!exitHooked) {
-    exitHooked = true;
-    process.once("exit", () => { for (const p of processes.values()) if (!p.exited) p.child.kill("SIGKILL"); });
+/** True while any Chromium process is running, starting, or stopping on `profileDir`. */
+export function hasProfileProcess(profileDir: string): boolean {
+  if (processes.has(profileDir) || starting.has(profileDir) || stoppingByProfile.has(profileDir)) {
+    return true;
   }
-  const created = new ChromiumProcess(profileDir, binary, () => { if (processes.get(profileDir) === created) processes.delete(profileDir); });
-  processes.set(profileDir, created);
-  await created.send("Browser.getVersion");
-  await created.send("Target.setDiscoverTargets", { discover: true });
-  return created;
+  for (const proc of liveProcesses) {
+    if (proc.profileDir === profileDir && !proc.exited) return true;
+  }
+  return false;
+}
+
+/** An already-running, active Chromium (preferring `preferredProfileDir`), or null. */
+export function runningChromium(preferredProfileDir?: string): ChromiumProcess | null {
+  if (preferredProfileDir) {
+    const preferred = processes.get(preferredProfileDir);
+    if (preferred?.isActive) return preferred;
+  }
+  for (const proc of processes.values()) {
+    if (proc.isActive) return proc;
+  }
+  return null;
+}
+
+/** The Chromium for `profileDir`, started if it isn't running. Serializes stop → exit → relaunch per profile. */
+export function chromiumFor(profileDir: string): Promise<ChromiumProcess> {
+  const inflight = starting.get(profileDir);
+  if (inflight) return inflight;
+  const existing = processes.get(profileDir);
+  if (existing?.isActive) return Promise.resolve(existing);
+  const launch = (async () => {
+    // Wait for any prior Chromium process on this profileDir to exit completely before relaunching,
+    // preventing profile lock collisions on --user-data-dir.
+    while (stoppingByProfile.has(profileDir)) {
+      await stoppingByProfile.get(profileDir);
+    }
+    const binary = await ensureChromium();
+    while (stoppingByProfile.has(profileDir)) {
+      await stoppingByProfile.get(profileDir);
+    }
+    const again = processes.get(profileDir);
+    if (again?.isActive) return again;
+    if (!registry.exitHooked) {
+      registry.exitHooked = true;
+      process.once("exit", () => { for (const p of liveProcesses) if (!p.exited) p.child.kill("SIGKILL"); });
+    }
+    const created = new ChromiumProcess(profileDir, binary, () => {
+      liveProcesses.delete(created);
+      if (processes.get(profileDir) === created) processes.delete(profileDir);
+    });
+    liveProcesses.add(created);
+    try {
+      const [version, , targets] = await Promise.all([
+        created.send<{ product?: string }>("Browser.getVersion"),
+        created.send("Target.setDiscoverTargets", { discover: true }),
+        created.send<{ targetInfos?: Array<{ targetId: string; type: string; url?: string }> }>("Target.getTargets"),
+      ]);
+      cacheMajorFromProduct(version?.product);
+      const initialPages = (targets?.targetInfos ?? []).filter((t) => t.type === "page");
+      if (initialPages.length === 1 && initialPages[0]!.url === "about:blank") {
+        created.setInitialTarget(initialPages[0]!.targetId);
+      }
+      if (!created.isActive) throw new Error("Chromium exited during startup");
+      processes.set(profileDir, created);
+      return created;
+    } catch (error) {
+      if (processes.get(profileDir) === created) processes.delete(profileDir);
+      created.stop();
+      throw error;
+    }
+  })().finally(() => {
+    if (starting.get(profileDir) === launch) starting.delete(profileDir);
+  });
+  starting.set(profileDir, launch);
+  return launch;
 }
 
 /** Ends the Chromium running `profileDir`, if any, once it has exited. */
 export async function stopChromiumFor(profileDir: string) {
+  const inflight = starting.get(profileDir);
+  if (inflight) await inflight.catch(() => {});
   const running = processes.get(profileDir);
-  if (!running || running.exited) return;
-  const gone = new Promise<void>((resolve) => running.once("exit", () => resolve()));
-  running.stop();
-  await gone;
+  if (running && !running.exited) {
+    running.stop();
+    await running.exitedPromise;
+    return;
+  }
+  const stopping = stoppingByProfile.get(profileDir);
+  if (stopping) await stopping;
 }
 
 export function stopAllChromium() {
-  for (const p of processes.values()) p.stop();
+  for (const p of liveProcesses) p.stop();
 }

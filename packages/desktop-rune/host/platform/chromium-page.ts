@@ -36,7 +36,7 @@ type ElectronInput = {
   deltaX?: number; deltaY?: number; keyCode?: string; modifiers?: string[]; text?: string;
 };
 
-const TITLE_POLL_MS = 1500;
+const TITLE_POLL_MS = 4000;
 
 /** Answers a request to one of the host's custom schemes (`protocol.handle`), or null. */
 export type SchemeServer = { schemes: readonly string[]; fetch(request: Request): Promise<Response | null> };
@@ -114,51 +114,99 @@ export class ChromiumPage extends EventEmitter {
   private closed = false;
   private readonly offSession: () => void;
   private readonly onBrowserEvent: (m: CdpMessage) => void;
+  private readonly onProcExit: () => void;
   private screencastListener: ((frame: ScreencastFrame) => void) | null = null;
   /** The screencast asked for, and whether Chromium took it: a page that hasn't committed its first document yet refuses one ("Not attached to an active page"), so it starts again on the main frame's next commit. */
   private screencast: { params: Record<string, unknown>; running: boolean } | null = null;
   private viewport = { width: 1280, height: 720 };
+  private appliedUserAgent = "";
   private titlePoll: ReturnType<typeof setInterval> | null = null;
   private schemes: SchemeServer | null = null;
 
-  static async open(options: { profileDir: string; url?: string; targetId?: string; browserContextId?: string }): Promise<ChromiumPage> {
-    const proc = await chromiumFor(options.profileDir);
-    const targetId = options.targetId ?? (await proc.send<{ targetId: string }>("Target.createTarget", {
-      url: "about:blank",
-      ...(options.browserContextId ? { browserContextId: options.browserContextId } : {}),
-    })).targetId;
-    const { sessionId } = await proc.send<{ sessionId: string }>("Target.attachToTarget", { targetId, flatten: true });
-    const page = new ChromiumPage(proc, targetId, sessionId);
-    await page.init();
-    if (options.url && options.url !== "about:blank") await page.navigate(options.url);
-    return page;
+  static async open(options: {
+    profileDir: string;
+    proc?: ChromiumProcess;
+    url?: string;
+    targetId?: string;
+    browserContextId?: string;
+    viewport?: { width: number; height: number };
+    userAgent?: string | (() => string);
+  }): Promise<ChromiumPage> {
+    const proc = options.proc?.isActive ? options.proc : await chromiumFor(options.profileDir);
+    proc.retainPage();
+    let adopted = false;
+    let createdTargetId: string | null = null;
+    try {
+      let targetId = options.targetId;
+      if (!targetId && !options.browserContextId) {
+        targetId = proc.claimInitialTarget() ?? undefined;
+      }
+      if (!targetId) {
+        const created = await proc.send<{ targetId: string }>("Target.createTarget", {
+          url: "about:blank",
+          ...(options.browserContextId ? { browserContextId: options.browserContextId } : {}),
+        });
+        targetId = created.targetId;
+        createdTargetId = targetId;
+      }
+      const { sessionId } = await proc.send<{ sessionId: string }>("Target.attachToTarget", { targetId, flatten: true });
+      const page = new ChromiumPage(proc, targetId, sessionId, options.viewport);
+      adopted = true;
+      try {
+        const resolvedUa = typeof options.userAgent === "function" ? options.userAgent() : options.userAgent;
+        await page.init(resolvedUa);
+        if (options.url && options.url !== "about:blank") await page.navigate(options.url);
+        return page;
+      } catch (error) {
+        await page.close().catch(() => {});
+        throw error;
+      }
+    } catch (error) {
+      if (!adopted) {
+        if (createdTargetId && proc.isActive) {
+          void proc.send("Target.closeTarget", { targetId: createdTargetId }).catch(() => {});
+        }
+        proc.releasePage();
+      }
+      throw error;
+    }
   }
 
-  private constructor(proc: ChromiumProcess, targetId: string, sessionId: string) {
+  private constructor(proc: ChromiumProcess, targetId: string, sessionId: string, viewport?: { width: number; height: number }) {
     super();
     this.setMaxListeners(0);
     this.proc = proc;
     this.targetId = targetId;
     this.sessionId = sessionId;
-    proc.retainPage();
+    if (viewport && viewport.width >= 1 && viewport.height >= 1) {
+      this.viewport = { width: Math.round(viewport.width), height: Math.round(viewport.height) };
+    }
     this.offSession = proc.onSession(sessionId, (m) => this.onPageEvent(m));
     this.onBrowserEvent = (m) => this.onBrowser(m);
+    this.onProcExit = () => this.markClosed();
     proc.on("event", this.onBrowserEvent);
-    proc.once("exit", () => this.markClosed());
+    proc.once("exit", this.onProcExit);
   }
 
   private send<T = any>(method: string, params: Record<string, unknown> = {}) {
     return this.proc.send<T>(method, params, this.sessionId);
   }
 
-  private async init() {
-    const [{ frameTree }] = await Promise.all([
-      this.send<{ frameTree: { frame: { id: string } } }>("Page.getFrameTree"),
+  private async init(userAgent?: string) {
+    const frameTreePromise = this.send<{ frameTree: { frame: { id: string } } }>("Page.getFrameTree");
+    const ops: Array<Promise<unknown>> = [
+      frameTreePromise,
       this.send("Page.enable"),
       this.send("Page.setLifecycleEventsEnabled", { enabled: true }),
       this.send("Inspector.enable").catch(() => {}),
       this.send("Emulation.setDeviceMetricsOverride", { width: this.viewport.width, height: this.viewport.height, deviceScaleFactor: 1, mobile: false }),
-    ]);
+    ];
+    if (userAgent) {
+      this.appliedUserAgent = userAgent;
+      ops.push(this.send("Emulation.setUserAgentOverride", { userAgent, userAgentMetadata: userAgentMetadataFor(userAgent) }).catch(() => {}));
+    }
+    await Promise.all(ops);
+    const { frameTree } = await frameTreePromise;
     this.mainFrameId = frameTree.frame.id;
   }
 
@@ -212,14 +260,17 @@ export class ChromiumPage extends EventEmitter {
         }, 250);
         break;
       case "Page.screencastFrame": {
+        const listener = this.screencastListener;
+        if (listener) {
+          const meta = p.metadata ?? {};
+          listener({
+            jpeg: Buffer.from(p.data as string, "base64"),
+            width: Math.round((meta.deviceWidth ?? this.viewport.width) * (meta.pageScaleFactor ?? 1)),
+            height: Math.round((meta.deviceHeight ?? this.viewport.height) * (meta.pageScaleFactor ?? 1)),
+            scale: meta.pageScaleFactor ?? 1,
+          });
+        }
         void this.send("Page.screencastFrameAck", { sessionId: p.sessionId }).catch(() => {});
-        const meta = p.metadata ?? {};
-        this.screencastListener?.({
-          jpeg: Buffer.from(p.data as string, "base64"),
-          width: Math.round((meta.deviceWidth ?? this.viewport.width) * (meta.pageScaleFactor ?? 1)),
-          height: Math.round((meta.deviceHeight ?? this.viewport.height) * (meta.pageScaleFactor ?? 1)),
-          scale: meta.pageScaleFactor ?? 1,
-        });
         break;
       }
     }
@@ -257,8 +308,13 @@ export class ChromiumPage extends EventEmitter {
     if (this.titlePoll) { clearInterval(this.titlePoll); this.titlePoll = null; }
     this.offSession();
     this.proc.off("event", this.onBrowserEvent);
+    this.proc.off("exit", this.onProcExit);
+    this.screencastListener = null;
+    this.screencast = null;
+    this.schemes = null;
     this.proc.releasePage();
     this.emit("closed");
+    this.removeAllListeners();
   }
 
   get isClosed() { return this.closed; }
@@ -397,6 +453,8 @@ export class ChromiumPage extends EventEmitter {
     });
   }
   setUserAgent(userAgent: string) {
+    if (userAgent === this.appliedUserAgent) return Promise.resolve();
+    this.appliedUserAgent = userAgent;
     return this.send("Emulation.setUserAgentOverride", { userAgent, userAgentMetadata: userAgentMetadataFor(userAgent) });
   }
   focus() { return this.send("Emulation.setFocusEmulationEnabled", { enabled: true }).catch(() => {}); }
@@ -473,14 +531,18 @@ export class ChromiumPage extends EventEmitter {
     };
     this.proc.on("event", onDetached);
     let done = false;
+    const onClosed = () => finish("target closed");
     const finish = (reason: string) => {
       if (done) return;
       done = true;
+      this.off("closed", onClosed);
       this.proc.off("event", onDetached);
       for (const off of offs.values()) off();
+      offs.clear();
+      children.clear();
       onDetach(reason);
     };
-    this.once("closed", () => finish("target closed"));
+    this.once("closed", onClosed);
     return {
       send: (method: string, params?: Record<string, unknown>, child?: string) => {
         if (done) return Promise.reject(new CdpError(method, -32001, "Debugger is not attached"));

@@ -1512,7 +1512,16 @@ export const isStellaBrowserBridgeBinaryInstalled = (): boolean => {
   }
 };
 
+const EXTENSION_INSTALLED_CACHE_TRUE_MS = 30_000;
+const EXTENSION_INSTALLED_CACHE_FALSE_MS = 5_000;
+let extensionInstalledCache: { value: boolean; expiresAt: number } | null = null;
+
 export const isStellaExtensionInstalled = (): boolean => {
+  const now = performance.now();
+  if (extensionInstalledCache && now < extensionInstalledCache.expiresAt) {
+    return extensionInstalledCache.value;
+  }
+  let installed = false;
   for (const root of chromiumUserDataRoots()) {
     let entries;
     try {
@@ -1533,12 +1542,22 @@ export const isStellaExtensionInstalled = (): boolean => {
             ),
           )
         ) {
-          return true;
+          installed = true;
+          break;
         }
       } catch {}
     }
+    if (installed) break;
   }
-  return false;
+  extensionInstalledCache = {
+    value: installed,
+    expiresAt:
+      now +
+      (installed
+        ? EXTENSION_INSTALLED_CACHE_TRUE_MS
+        : EXTENSION_INSTALLED_CACHE_FALSE_MS),
+  };
+  return installed;
 };
 
 export const isBrowserBridgeEagerStartWorthwhile = (): boolean => {

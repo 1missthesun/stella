@@ -414,6 +414,7 @@ export class InAppBrowserCdpAdapter {
       }),
     );
     this.clients.clear();
+    this.cursorOverlayScales.clear();
     this.ownerRoutes.clear();
     this.webSocketServer?.close();
     this.webSocketServer = null;
@@ -602,6 +603,8 @@ export class InAppBrowserCdpAdapter {
           if (binding.tabId === targetId)
             client.childSessions.delete(sessionId);
         }
+        client.cursorTabs.delete(targetId);
+        this.cursorOverlayScales.delete(targetId);
         return { success };
       }
       default:
@@ -807,6 +810,7 @@ export class InAppBrowserCdpAdapter {
       }
     }
     if (event.kind === "gone") {
+      this.cursorOverlayScales.delete(event.tabId);
       this.broadcastTargetEvent(
         "Target.targetDestroyed",
         { targetId: event.tabId },
@@ -870,16 +874,18 @@ export class InAppBrowserCdpAdapter {
         client.ownerId,
       );
     const enable = async () => {
-      await this.controller.sendDebuggerCommand(tabId, "DOM.enable", {}, client.ownerId);
-      await this.controller.sendDebuggerCommand(tabId, "Overlay.enable", {}, client.ownerId);
-      const metrics = await Promise.resolve(
-        this.controller.sendDebuggerCommand(
-          tabId,
-          "Page.getLayoutMetrics",
-          {},
-          client.ownerId,
-        ),
-      ).catch(() => null);
+      const [, , metrics] = await Promise.all([
+        this.controller.sendDebuggerCommand(tabId, "DOM.enable", {}, client.ownerId),
+        this.controller.sendDebuggerCommand(tabId, "Overlay.enable", {}, client.ownerId),
+        Promise.resolve(
+          this.controller.sendDebuggerCommand(
+            tabId,
+            "Page.getLayoutMetrics",
+            {},
+            client.ownerId,
+          ),
+        ).catch(() => null),
+      ]);
       this.cursorOverlayScales.set(
         tabId,
         overlayScaleFromLayoutMetrics(metrics),

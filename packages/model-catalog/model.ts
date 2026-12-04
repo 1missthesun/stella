@@ -160,48 +160,70 @@ const MUSE_EMBER_MODEL_CONFIG: ModeConfig = {
   providerOptions: { openai: { reasoningEffort: "max" } },
 };
 
-export const MUSE_SPARK_1_3_MODEL = "meta/muse-spark-1.3";
-/**
- * Holds a request's reply against the allowance at $4.25/M output: 65,536 holds ~$0.28 and still
- * fits high effort (24,576) with room for the answer. Meta serves far more.
- */
-export const MUSE_SPARK_1_3_MAX_OUTPUT_TOKENS = 65_536;
+export const MUSE_SPARK_1_3_CONTRIBUTOR_MODEL = "meta/muse-spark-1.3-contributor";
+/** Room for high effort and a long answer; at $0.20/M output a full hold is ~1.3 cents. */
+export const MUSE_SPARK_1_3_CONTRIBUTOR_MAX_OUTPUT_TOKENS = 65_536;
 
 /**
- * OpenRouter's endpoints for Muse Spark 1.3, behind Meta's own API: Google Vertex first (other
- * infrastructure than Meta's, so a Meta outage doesn't take both), then OpenRouter's Meta
- * endpoint. Same $1.25 input, $0.15 cached input, $4.25 output per million everywhere.
+ * OpenRouter serves the Contributor model only from Meta's endpoint (on OpenRouter's own Meta
+ * account, so its own rate limit), at the same $0.10 input, $0.002 cached input, $0.20 output.
  */
-export const MUSE_SPARK_1_3_OPENROUTER_PROVIDERS = ["google-vertex/global", "meta"] as const;
+export const MUSE_SPARK_1_3_CONTRIBUTOR_OPENROUTER_PROVIDERS = ["meta"] as const;
 
 /**
- * Stella's own model (Starter AI, Free, and every plan's tasks) since 2026-12-04, at high effort,
- * on Meta's Model API directly (Standard mode: Meta doesn't train on it). Fallbacks, in order:
+ * Stella's own model since 2026-12-04, at high effort, on Meta's Model API directly. The gateway
+ * runs it only for signed-out trials (`MODELS_THAT_TRAIN`); signed-in accounts get
+ * `STELLA_NON_TRAINING_MODEL_CONFIG`. Contributor mode (Rahul, 2026-12-04): Meta may train on what is
+ * sent, in exchange for ~12x lower prices than Standard ($1.25/$4.25), which made an App cost a
+ * user $0.50-1.30; the privacy policy says so. Meta's team limit for it is 150 requests and 3M
+ * tokens a minute (Standard: 3,000 / 4M); past it the fallbacks answer. Fallbacks, in order:
  * the same model through OpenRouter (`MANAGED_MODEL_FALLBACKS`), then Muse Ember, then GPT-6 Luna
  * (`STELLA_PICKED_MODEL_FALLBACKS`).
  */
-const MUSE_SPARK_1_3_MODEL_CONFIG: ModeConfig = {
-  model: MUSE_SPARK_1_3_MODEL,
+const MUSE_SPARK_1_3_CONTRIBUTOR_MODEL_CONFIG: ModeConfig = {
+  model: MUSE_SPARK_1_3_CONTRIBUTOR_MODEL,
   managedGatewayProvider: "meta",
   api: "openai-completions",
-  maxOutputTokens: MUSE_SPARK_1_3_MAX_OUTPUT_TOKENS,
+  maxOutputTokens: MUSE_SPARK_1_3_CONTRIBUTOR_MAX_OUTPUT_TOKENS,
   providerOptions: { openai: { reasoningEffort: "high" } },
 };
 
 /**
  * Output room each effort needs on Muse Spark 1.3, in place of the general table (which assumes
  * thinking may fill 24,576 at high). On Stella's steps Spark reasons a few hundred to ~2,000
- * tokens at high (dev 2026-12-04, charges of $0.004-0.02 a call), and Free's capability (a quarter
- * of what is left, $0.05-0.125) buys only ~8,000-20,000 output tokens, which the general table
- * would run at low or medium. A reply that does run out of room is retried at low by the client.
+ * tokens at high (dev 2026-12-04), so a small capability near the end of an allowance still runs
+ * it at high. A reply that does run out of room is retried at low by the client. Contributor
+ * offers up to xhigh (no max).
  */
-export const MUSE_SPARK_1_3_EFFORT_MIN_OUTPUT_TOKENS = {
+export const MUSE_SPARK_1_3_CONTRIBUTOR_EFFORT_MIN_OUTPUT_TOKENS = {
   low: 0,
   medium: 2_048,
   high: 6_144,
   xhigh: 24_576,
   max: 49_152,
 } as const;
+
+/** Muse Spark 1.3 in Standard mode (Meta doesn't train on it), $1.25/$0.15 cached/$4.25. */
+export const MUSE_SPARK_1_3_MODEL = "meta/muse-spark-1.3";
+/** Google Vertex first (other infrastructure than Meta's), then OpenRouter's Meta endpoint. */
+export const MUSE_SPARK_1_3_OPENROUTER_PROVIDERS = ["google-vertex/global", "meta"] as const;
+const MUSE_SPARK_1_3_MODEL_CONFIG: ModeConfig = {
+  model: MUSE_SPARK_1_3_MODEL,
+  managedGatewayProvider: "meta",
+  api: "openai-completions",
+  maxOutputTokens: MUSE_SPARK_1_3_CONTRIBUTOR_MAX_OUTPUT_TOKENS,
+  providerOptions: { openai: { reasoningEffort: "high" } },
+};
+
+/** Models whose provider may train on what is sent. Only signed-out trials are routed to them. */
+export const MODELS_THAT_TRAIN: ReadonlySet<string> = new Set([MUSE_SPARK_1_3_CONTRIBUTOR_MODEL]);
+
+/**
+ * What a signed-in account gets where Stella would pick a model that trains: Muse Ember (Vertex
+ * first; Meta's Ember endpoint is Standard mode), then Standard Spark, then GPT-6 Luna. An account
+ * may have Google data connected, which Google's Limited Use rules keep out of model training.
+ */
+export const STELLA_NON_TRAINING_MODEL_CONFIG: ModelConfig = structuredClone(MUSE_EMBER_MODEL_CONFIG);
 
 export const GPT_6_1_TERRA_MODEL = "openai/gpt-6.1-terra";
 export const GPT_6_1_TERRA_MAX_OUTPUT_TOKENS = 128_000;
@@ -247,6 +269,7 @@ const pinnedOpenRouterEndpoints = (
 export const MANAGED_MODEL_OPENROUTER_ROUTING: Readonly<Record<string, OpenRouterProviderRouting>> = {
   [DEEPSEEK_V4_1_FLASH_MODEL]: pinnedOpenRouterEndpoints(DEEPSEEK_V4_1_FLASH_OPENROUTER_PROVIDERS),
   [MUSE_EMBER_MODEL]: pinnedOpenRouterEndpoints(MUSE_EMBER_OPENROUTER_PROVIDERS),
+  [MUSE_SPARK_1_3_CONTRIBUTOR_MODEL]: pinnedOpenRouterEndpoints(MUSE_SPARK_1_3_CONTRIBUTOR_OPENROUTER_PROVIDERS),
   [MUSE_SPARK_1_3_MODEL]: pinnedOpenRouterEndpoints(MUSE_SPARK_1_3_OPENROUTER_PROVIDERS),
   [GPT_6_1_TERRA_MODEL]: pinnedOpenRouterEndpoints(GPT_6_1_TERRA_OPENROUTER_PROVIDERS),
 };
@@ -265,6 +288,7 @@ export type ManagedModelFallback = {
 /** The model's id on Meta's own Model API, which names versions where OpenRouter doesn't. */
 export const META_NATIVE_MODEL_IDS: Readonly<Record<string, string>> = {
   [MUSE_EMBER_MODEL]: "muse-ember-1.0",
+  [MUSE_SPARK_1_3_CONTRIBUTOR_MODEL]: "muse-spark-1.3-contributor",
   [MUSE_SPARK_1_3_MODEL]: "muse-spark-1.3",
 };
 
@@ -280,6 +304,7 @@ export const MANAGED_MODEL_FALLBACKS: Readonly<Record<string, readonly ManagedMo
     { provider: "meta", longContext: { aboveInputTokens: 200_000, multiplier: 3 } },
   ],
   // Meta's own API first (the config's provider); OpenRouter's endpoints when it still refuses.
+  [MUSE_SPARK_1_3_CONTRIBUTOR_MODEL]: [{ provider: "openrouter" }],
   [MUSE_SPARK_1_3_MODEL]: [{ provider: "openrouter" }],
 };
 
@@ -289,9 +314,10 @@ export const MANAGED_MODEL_FALLBACKS: Readonly<Record<string, readonly ManagedMo
  * charged at the picked model's tariff, so an outage never costs the user more.
  */
 export const STELLA_PICKED_MODEL_FALLBACKS: Readonly<Record<string, readonly ModelConfig[]>> = {
+  [MUSE_SPARK_1_3_CONTRIBUTOR_MODEL]: [MUSE_EMBER_MODEL_CONFIG, GPT_6_LUNA_MODEL_CONFIG],
+  [MUSE_EMBER_MODEL]: [MUSE_SPARK_1_3_MODEL_CONFIG, GPT_6_LUNA_MODEL_CONFIG],
   [MUSE_SPARK_1_3_MODEL]: [MUSE_EMBER_MODEL_CONFIG, GPT_6_LUNA_MODEL_CONFIG],
-  [MUSE_EMBER_MODEL]: [GPT_6_LUNA_MODEL_CONFIG],
-  [GPT_6_1_TERRA_MODEL]: [MUSE_SPARK_1_3_MODEL_CONFIG, MUSE_EMBER_MODEL_CONFIG, GPT_6_LUNA_MODEL_CONFIG],
+  [GPT_6_1_TERRA_MODEL]: [MUSE_EMBER_MODEL_CONFIG, MUSE_SPARK_1_3_MODEL_CONFIG, GPT_6_LUNA_MODEL_CONFIG],
   [GPT_6_LUNA_MODEL]: [MUSE_EMBER_MODEL_CONFIG],
 };
 
@@ -301,6 +327,7 @@ export const MANAGED_MODEL_GATEWAY_OVERRIDES: Readonly<
   [DEEPSEEK_V4_1_FLASH_MODEL]: "openrouter",
   [GPT_6_LUNA_MODEL]: "openrouter",
   [MUSE_EMBER_MODEL]: "openrouter",
+  [MUSE_SPARK_1_3_CONTRIBUTOR_MODEL]: "meta",
   [MUSE_SPARK_1_3_MODEL]: "meta",
   [GPT_6_1_TERRA_MODEL]: "openrouter",
 };
@@ -311,6 +338,7 @@ export const MANAGED_MODEL_API_OVERRIDES: Readonly<
   [DEEPSEEK_V4_1_FLASH_MODEL]: "openai-completions",
   [GPT_6_LUNA_MODEL]: "openai-completions",
   [MUSE_EMBER_MODEL]: "openai-completions",
+  [MUSE_SPARK_1_3_CONTRIBUTOR_MODEL]: "openai-completions",
   [MUSE_SPARK_1_3_MODEL]: "openai-completions",
   [GPT_6_1_TERRA_MODEL]: "openai-completions",
 };
@@ -350,6 +378,7 @@ const GEMINI_3_8_FLASH_OFFLINE_RESPONDER_CONFIG: ModelConfig = {
 export const MANAGED_MODEL_CONTEXT_WINDOWS: Readonly<Record<string, number>> = {
   [MUSE_EMBER_MODEL]: effectiveContextWindow(MUSE_EMBER_MODEL, 1_048_576),
   // No long-context premium on Muse Spark (Meta bills every size alike).
+  [MUSE_SPARK_1_3_CONTRIBUTOR_MODEL]: effectiveContextWindow(MUSE_SPARK_1_3_CONTRIBUTOR_MODEL, 1_048_576),
   [MUSE_SPARK_1_3_MODEL]: effectiveContextWindow(MUSE_SPARK_1_3_MODEL, 1_048_576),
   [GPT_6_LUNA_MODEL]: effectiveContextWindow(GPT_6_LUNA_MODEL, 1_050_000),
   [GPT_6_1_TERRA_MODEL]: effectiveContextWindow(GPT_6_1_TERRA_MODEL, 1_050_000),
@@ -368,6 +397,7 @@ export const MANAGED_MODEL_PROVIDER_OPTIONS: Readonly<
   [DEEPSEEK_V4_1_FLASH_MODEL]: DEEPSEEK_V4_FLASH_MODEL_CONFIG.providerOptions!,
   [GPT_6_1_TERRA_MODEL]: GPT_6_1_TERRA_MODEL_CONFIG.providerOptions!,
   [MUSE_EMBER_MODEL]: MUSE_EMBER_MODEL_CONFIG.providerOptions!,
+  [MUSE_SPARK_1_3_CONTRIBUTOR_MODEL]: MUSE_SPARK_1_3_CONTRIBUTOR_MODEL_CONFIG.providerOptions!,
   [MUSE_SPARK_1_3_MODEL]: MUSE_SPARK_1_3_MODEL_CONFIG.providerOptions!,
   [GPT_6_LUNA_MODEL]: GPT_6_LUNA_MODEL_CONFIG.providerOptions!,
 };
@@ -376,12 +406,14 @@ export const MANAGED_MODEL_PROVIDER_OPTIONS: Readonly<
 export const MANAGED_MODEL_EFFORT_MIN_OUTPUT_TOKENS: Readonly<
   Record<string, Readonly<Record<"low" | "medium" | "high" | "xhigh" | "max", number>>>
 > = {
-  [MUSE_SPARK_1_3_MODEL]: MUSE_SPARK_1_3_EFFORT_MIN_OUTPUT_TOKENS,
+  [MUSE_SPARK_1_3_CONTRIBUTOR_MODEL]: MUSE_SPARK_1_3_CONTRIBUTOR_EFFORT_MIN_OUTPUT_TOKENS,
+  [MUSE_SPARK_1_3_MODEL]: MUSE_SPARK_1_3_CONTRIBUTOR_EFFORT_MIN_OUTPUT_TOKENS,
 };
 
 export const MANAGED_MODEL_MAX_OUTPUT_TOKENS: Readonly<Record<string, number>> = {
   [MUSE_EMBER_MODEL]: MUSE_EMBER_MAX_OUTPUT_TOKENS,
-  [MUSE_SPARK_1_3_MODEL]: MUSE_SPARK_1_3_MAX_OUTPUT_TOKENS,
+  [MUSE_SPARK_1_3_CONTRIBUTOR_MODEL]: MUSE_SPARK_1_3_CONTRIBUTOR_MAX_OUTPUT_TOKENS,
+  [MUSE_SPARK_1_3_MODEL]: MUSE_SPARK_1_3_CONTRIBUTOR_MAX_OUTPUT_TOKENS,
   [GPT_6_LUNA_MODEL]: GPT_6_LUNA_MAX_OUTPUT_TOKENS,
   [GPT_6_1_TERRA_MODEL]: GPT_6_1_TERRA_MAX_OUTPUT_TOKENS,
   [DEEPSEEK_V4_1_FLASH_MODEL]: DEEPSEEK_V4_1_FLASH_MAX_OUTPUT_TOKENS,
@@ -397,13 +429,13 @@ type InternalModelConfigKey = keyof typeof INTERNAL_MODEL_CONFIGS;
 type TaskModelSelection = ModelMode | InternalModelConfigKey;
 
 const BASE_MODE_CONFIGS: Record<ModelMode, ModeConfig> = {
-  standard: MUSE_SPARK_1_3_MODEL_CONFIG,
-  priority: MUSE_SPARK_1_3_MODEL_CONFIG,
-  light: MUSE_SPARK_1_3_MODEL_CONFIG,
-  builder: MUSE_SPARK_1_3_MODEL_CONFIG,
-  designer: MUSE_SPARK_1_3_MODEL_CONFIG,
-  vision: MUSE_SPARK_1_3_MODEL_CONFIG,
-  max: MUSE_SPARK_1_3_MODEL_CONFIG,
+  standard: MUSE_SPARK_1_3_CONTRIBUTOR_MODEL_CONFIG,
+  priority: MUSE_SPARK_1_3_CONTRIBUTOR_MODEL_CONFIG,
+  light: MUSE_SPARK_1_3_CONTRIBUTOR_MODEL_CONFIG,
+  builder: MUSE_SPARK_1_3_CONTRIBUTOR_MODEL_CONFIG,
+  designer: MUSE_SPARK_1_3_CONTRIBUTOR_MODEL_CONFIG,
+  vision: MUSE_SPARK_1_3_CONTRIBUTOR_MODEL_CONFIG,
+  max: MUSE_SPARK_1_3_CONTRIBUTOR_MODEL_CONFIG,
 };
 
 /**
@@ -640,6 +672,7 @@ export function isModelMode(value: string): value is ModelMode {
 export const ADDITIONAL_MANAGED_MODEL_IDS = [
   GPT_6_1_TERRA_MODEL,
   MUSE_EMBER_MODEL,
+  MUSE_SPARK_1_3_MODEL,
   DEEPSEEK_V4_1_FLASH_MODEL,
 ] as const;
 

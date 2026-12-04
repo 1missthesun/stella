@@ -1173,7 +1173,7 @@ export const handleManagedRelay = async (args: ManagedRelayArgs): Promise<Respon
     }
 
     let route = resolveManagedRoute({ claims, agentType, requestedModel });
-    const lighter = probe ? null : lighterManagedRoute(route, claims.audience);
+    const lighter = probe ? null : lighterManagedRoute(route, claims);
     if (lighter) {
       // One model per conversation: the client's descriptor stays the plan's
       // model, and the swap to the lighter one happens only here.

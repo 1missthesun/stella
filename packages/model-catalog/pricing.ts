@@ -165,6 +165,19 @@ export const STATIC_MANAGED_MODEL_PRICE_OVERRIDES: Record<
     modalitiesInput: ["text", "image"],
     modalitiesOutput: ["text"],
   },
+  // Contributor mode (Meta may train on it): Stella's own model since 2026-12-04. Meta's API and
+  // OpenRouter list the same rates.
+  "meta/muse-spark-1.3-contributor": {
+    sourceProvider: "meta",
+    sourceModelId: "muse-spark-1.3-contributor",
+    inputPerMillionUsd: 0.1,
+    outputPerMillionUsd: 0.2,
+    cacheReadPerMillionUsd: 0.002,
+    cacheWritePerMillionUsd: 0,
+    reasoningPerMillionUsd: 0.2,
+    modalitiesInput: ["text", "image", "video", "pdf"],
+    modalitiesOutput: ["text"],
+  },
   // Standard mode (Meta doesn't train on it); Meta's API and OpenRouter list the same rates.
   "meta/muse-spark-1.3": {
     sourceProvider: "meta",

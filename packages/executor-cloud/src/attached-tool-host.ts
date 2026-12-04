@@ -1,7 +1,7 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { createServer as createHttpServer, type Server as HttpServer } from "node:http";
 import { connect, createServer, type Server, type Socket } from "node:net";
-import { lstat, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, open, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -408,12 +408,40 @@ export const createAttachedToolDispatcher = (args: {
       if (info && info.mtimeMs < cutoff) await rm(file, { force: true }).catch(() => undefined);
     }
   })();
+  // Only a missing record reads as "never ran"; a record that can't be read is an error, never permission to run again.
   const readLedger = async (key: string): Promise<CallLedgerEntry | null> => {
+    let text: string;
     try {
-      return JSON.parse(await readFile(ledgerPath(key), "utf8")) as CallLedgerEntry;
-    } catch {
-      return null;
+      text = await readFile(ledgerPath(key), "utf8");
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+      throw error;
     }
+    return JSON.parse(text) as CallLedgerEntry;
+  };
+  // The claim to run a call: an exclusive create, so of two deliveries of one call only one runs it.
+  const claimLedger = async (key: string): Promise<boolean> => {
+    await mkdir(CALL_LEDGER_DIR, { recursive: true, mode: 0o700 });
+    try {
+      const file = await open(ledgerPath(key), "wx", 0o600);
+      try {
+        await file.writeFile(JSON.stringify({ state: "running", pid: process.pid } satisfies CallLedgerEntry));
+      } finally {
+        await file.close();
+      }
+      return true;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "EEXIST") return false;
+      throw error;
+    }
+  };
+  const answerLedgered = (
+    ledgered: CallLedgerEntry,
+    toolName: string,
+  ): { status: "completed"; result: SerializedAgentToolResult } | { status: "failed"; error: string } | { status: "pending" } => {
+    if (ledgered.state === "done") return { status: "completed", result: ledgered.result };
+    if (ledgered.state === "lost") return { status: "failed", error: ledgered.error };
+    return processAlive(ledgered.pid) ? { status: "pending" } : { status: "failed", error: interruptedCall(toolName, "stopped") };
   };
 
   const belongsToTurn = (request: {
@@ -437,7 +465,8 @@ export const createAttachedToolDispatcher = (args: {
         error: "This request does not belong to the attached turn.",
       };
     }
-    const key = `${request.toolCallId}:${request.fingerprint}`;
+    // The turn is part of the key, so a later run that reuses a call id never gets an earlier run's answer.
+    const key = `${request.turnId}:${request.toolCallId}:${request.fingerprint}`;
     const known = args.calls.get(key);
     if (known?.kind === "done") {
       return { ...envelope, status: "completed", result: known.result };
@@ -450,19 +479,24 @@ export const createAttachedToolDispatcher = (args: {
       // Another daemon in this container (an earlier attempt of this turn, before the agent's side restarted) may
       // have run it: its record answers, and a call is never run twice.
       const ledgered = await readLedger(key);
-      if (ledgered?.state === "done") return { ...envelope, status: "completed", result: ledgered.result };
-      if (ledgered?.state === "lost") return { ...envelope, status: "failed", error: ledgered.error };
-      if (ledgered?.state === "running") {
-        return processAlive(ledgered.pid)
-          ? { ...envelope, status: "pending" }
-          : { ...envelope, status: "failed", error: interruptedCall(request.toolName, "stopped") };
-      }
+      if (ledgered) return { ...envelope, ...answerLedgered(ledgered, request.toolName) };
       if (request.resume) {
         return { ...envelope, status: "failed", error: interruptedCall(request.toolName, "replaced") };
       }
     }
     if (closing) return { ...envelope, status: "failed", error: CLOSING };
-    await writeLedger(key, { state: "running", pid: process.pid }).catch(() => undefined);
+    if (!known && !(await claimLedger(key))) {
+      // Another delivery of this call claimed it first: answer from its record.
+      const ledgered = await readLedger(key);
+      if (!ledgered) throw new Error("A claimed call's record disappeared.");
+      return { ...envelope, ...answerLedgered(ledgered, request.toolName) };
+    }
+    if (args.calls.has(key)) {
+      const again = args.calls.get(key)!;
+      if (again.kind === "done") return { ...envelope, status: "completed", result: again.result };
+      if (again.kind === "lost") return { ...envelope, status: "failed", error: again.error };
+      return { ...envelope, status: "pending" };
+    }
     const run = args.execute(
       key,
       request.toolCallId,
@@ -470,10 +504,11 @@ export const createAttachedToolDispatcher = (args: {
       { ...request.params },
       admission,
     );
-    void run.then(
+    // The outcome is on record before it is answered, so a delivery after a restart always finds it.
+    const recorded = run.then(
       (result) => writeLedger(key, { state: "done", result }),
-      (error: unknown) => writeLedger(key, { state: "lost", error: asError(error).message }),
-    ).catch(() => undefined);
+      (error: unknown) => writeLedger(key, { state: "lost", error: asError(error).message.slice(0, 8_000) }),
+    );
     const tracked = run.then(
       () => undefined,
       () => undefined,
@@ -481,12 +516,16 @@ export const createAttachedToolDispatcher = (args: {
     admitted.add(tracked);
     void tracked.then(() => admitted.delete(tracked));
     try {
+      const result = await run;
+      // A record that couldn't be written loses only the answer to a later redelivery, never this one.
+      await recorded.catch(() => undefined);
       return {
         ...envelope,
         status: "completed",
-        result: await run,
+        result,
       };
     } catch (error) {
+      await recorded.catch(() => undefined);
       return {
         ...envelope,
         status: "failed",

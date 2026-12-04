@@ -197,6 +197,17 @@ import { initialInstanceSize } from "./instance-size.js";
 
 /** A container tool call this object has sent and not yet seen answered (`#attachedTool`). */
 const ATTACHED_CALL_SENT_KEY = "attachedCallSent:";
+/** An earlier attempt's container lease kept running after a restart because a call was still running in it. */
+const PARKED_COMPUTE_KEY = "piComputeParked:";
+// How long a parked lease waits for its call to be collected: a call's longest run plus a margin.
+const PARKED_COMPUTE_MAX_MS = 20 * 60_000;
+// Markers outlive their call until the lease that sent it ends; ones left by a vanished run go after this.
+const ATTACHED_CALL_SENT_KEEP_MS = 6 * 60 * 60_000;
+
+type AttachedCallSent = { at: number; turnId: string; attemptGeneration: number; settled: boolean };
+type ParkedPiCompute = PiComputeRecord & { parkedAt: number };
+
+const attachedCallSentPrefix = (agentConversationId: number): string => `${ATTACHED_CALL_SENT_KEY}${agentConversationId}:`;
 const BINDING_WAIT_MS = 120_000;
 const CAPABILITY_RENEW_MS = 60_000;
 const BROWSER_BUDGET_CHECK_MS = 60_000;
@@ -1501,11 +1512,19 @@ export class PiConversationRuntime {
       const leaseReadyAt = Date.now();
       const leaseWaitMs = Math.round(performance.now() - leaseStart);
       const callStart = performance.now();
-      // Kept until the call answers: one found here again means this object restarted mid-call and pi-durable is
-      // running it again, which the container then answers from its record instead of running it twice.
-      const sentKey = `${ATTACHED_CALL_SENT_KEY}${call.callId}`;
-      const resume = (await this.#options.storage.get<number>(sentKey)) !== undefined;
-      if (!resume) await this.#options.storage.put(sentKey, Date.now());
+      // Kept until the lease that sent it ends: one found here again means this object restarted after sending it and
+      // pi-durable is running it again, which the container answers from its record instead of running it twice. While
+      // unsettled it also keeps the sending attempt's container from being torn down on restart (see #sweepLeases).
+      const { record } = held.lease;
+      const sentKey = `${attachedCallSentPrefix(agentConversationId)}${record.turnId}:${call.callId}`;
+      const resume = (await this.#options.storage.get<AttachedCallSent>(sentKey)) !== undefined;
+      const sent: AttachedCallSent = {
+        at: Date.now(),
+        turnId: record.turnId,
+        attemptGeneration: record.attemptGeneration,
+        settled: false,
+      };
+      await this.#options.storage.put(sentKey, sent);
       let result: SerializedAgentToolResult;
       try {
         result = await held.lease.call({
@@ -1515,7 +1534,10 @@ export class PiConversationRuntime {
           ...(resume ? { resume: true } : {}),
         });
       } finally {
-        await this.#options.storage.delete(sentKey);
+        await this.#options.storage.put(sentKey, { ...sent, settled: true });
+        if (resume) {
+          void this.#releaseParked(agentConversationId, false).catch((error: unknown) => this.#options.report(error));
+        }
       }
       if (isFirstTool) {
         this.#options.log("pi_agent_first_tool_timing", {
@@ -1802,17 +1824,86 @@ export class PiConversationRuntime {
     await forgetPiCompute(this.#computeHost(), piComputeKey(agentConversationId), record).catch((error: unknown) =>
       this.#options.report(error),
     );
+    await this.#releaseParked(agentConversationId, true).catch((error: unknown) => this.#options.report(error));
+    const sent = await this.#options.storage.list<AttachedCallSent>({ prefix: attachedCallSentPrefix(agentConversationId) });
+    const done = [...sent].filter(([, marker]) => marker.settled).map(([key]) => key);
+    if (done.length > 0) await this.#options.storage.delete(done);
+  }
+
+  /** Whether an attempt still has a call it sent and never heard back from (this object restarted mid-call). */
+  async #callInFlight(agentConversationId: number, record: PiComputeRecord, now: number): Promise<boolean> {
+    const sent = await this.#options.storage.list<AttachedCallSent>({ prefix: attachedCallSentPrefix(agentConversationId) });
+    return [...sent.values()].some(
+      (marker) =>
+        !marker.settled &&
+        marker.turnId === record.turnId &&
+        marker.attemptGeneration === record.attemptGeneration &&
+        now - marker.at < PARKED_COMPUTE_MAX_MS,
+    );
+  }
+
+  /**
+   * Releases a conversation's parked leases once the resumed run collected their calls, or all of them (`all`) when the
+   * run's own lease ends. A parked lease's container is the thread's, so releasing it stops only its daemon.
+   */
+  async #releaseParked(agentConversationId: number, all: boolean): Promise<void> {
+    const parked = await this.#options.storage.list<ParkedPiCompute>({ prefix: `${PARKED_COMPUTE_KEY}${agentConversationId}:` });
+    const now = Date.now();
+    for (const [key, record] of parked) {
+      if (!all && now - record.parkedAt < PARKED_COMPUTE_MAX_MS && (await this.#callInFlight(agentConversationId, record, now))) {
+        continue;
+      }
+      await this.#options.storage.delete(key);
+      await releasePiCompute(this.#computeHost(), record).catch((error: unknown) => this.#options.report(error));
+      await forgetPiCompute(this.#computeHost(), key, record).catch(() => undefined);
+      this.#options.log("pi_agent_parked_lease_released", {
+        turnId: record.turnId,
+        attemptGeneration: record.attemptGeneration,
+        parkedMs: now - record.parkedAt,
+      });
+    }
   }
 
   async #sweepLeases(): Promise<void> {
+    const now = Date.now();
     const left = await this.#options.storage.list<PiComputeRecord>({ prefix: "piCompute:" });
     for (const [key, record] of left) {
-      if (this.#leases.has(Number(key.slice("piCompute:".length))) || record?.version !== 1) continue;
+      const agentConversationId = Number(key.slice("piCompute:".length));
+      if (this.#leases.has(agentConversationId) || record?.version !== 1) continue;
+      // A call still running in this lease's daemon survives the restart: the daemon keeps running it, and the resumed
+      // run collects its answer from the container's record. Tearing the daemon down here would kill the call.
+      if (await this.#callInFlight(agentConversationId, record, now)) {
+        const parked: ParkedPiCompute = { ...record, parkedAt: now };
+        await this.#options.storage.put(
+          `${PARKED_COMPUTE_KEY}${agentConversationId}:${record.turnId}:${record.attemptGeneration}`,
+          parked,
+        );
+        await this.#options.storage.delete(key);
+        this.#options.log("pi_agent_lease_parked", { turnId: record.turnId, attemptGeneration: record.attemptGeneration });
+        continue;
+      }
       const released = releasePiCompute(this.#computeHost(), record).catch((error: unknown) => this.#options.report(error));
       await Promise.race([released, scheduler.wait(20_000)]);
       await forgetPiCompute(this.#computeHost(), key, record).catch(() => undefined);
       this.#options.log("pi_agent_lease_swept", { turnId: record.turnId, attemptGeneration: record.attemptGeneration });
     }
+    // Parked leases whose run never came back for them, and markers a vanished run left.
+    const parked = await this.#options.storage.list<ParkedPiCompute>({ prefix: PARKED_COMPUTE_KEY });
+    for (const [key, record] of parked) {
+      if (now - record.parkedAt < PARKED_COMPUTE_MAX_MS) continue;
+      await this.#options.storage.delete(key);
+      const released = releasePiCompute(this.#computeHost(), record).catch((error: unknown) => this.#options.report(error));
+      await Promise.race([released, scheduler.wait(20_000)]);
+      await forgetPiCompute(this.#computeHost(), key, record).catch(() => undefined);
+      this.#options.log("pi_agent_parked_lease_released", {
+        turnId: record.turnId,
+        attemptGeneration: record.attemptGeneration,
+        parkedMs: now - record.parkedAt,
+      });
+    }
+    const sent = await this.#options.storage.list<AttachedCallSent>({ prefix: ATTACHED_CALL_SENT_KEY });
+    const stale = [...sent].filter(([, marker]) => now - marker.at > ATTACHED_CALL_SENT_KEEP_MS).map(([key]) => key);
+    for (let index = 0; index < stale.length; index += 128) await this.#options.storage.delete(stale.slice(index, index + 128));
   }
 
   async handleBroker(request: Request): Promise<Response> {

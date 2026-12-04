@@ -62,18 +62,33 @@ export function normalizeChatContext(
 }
 
 export function useCapturedChatContext(options?: UseCapturedChatContextOptions) {
-  const onContextUpdate = options?.onContextUpdate
+  const onContextUpdateRef = useRef(options?.onContextUpdate)
+  onContextUpdateRef.current = options?.onContextUpdate
   const [chatContextState, setChatContextState] = useState<ChatContext | null>(null)
   const [selectedTextState, setSelectedTextState] = useState<string | null>(null)
   const chatContextRef = useRef<ChatContext | null>(null)
   const selectedTextRef = useRef<string | null>(null)
+  /** True once the capture service's state is known (initial read, live event, or local commit). */
+  const serviceSyncedRef = useRef(false)
+  /** Monotonic counter bumped on every local commit so an older in-flight `getContext()` cannot overwrite a clear. */
+  const localVersionRef = useRef(0)
 
   const commitContext = useCallback((nextContext: ChatContext | null) => {
+    localVersionRef.current += 1
     const normalizedContext = normalizeChatContext(nextContext)
+    const nextSelectedText = normalizedContext?.selectedText ?? null
+    if (
+      serviceSyncedRef.current &&
+      Object.is(normalizedContext, chatContextRef.current) &&
+      Object.is(nextSelectedText, selectedTextRef.current)
+    ) {
+      return
+    }
+    serviceSyncedRef.current = true
     chatContextRef.current = normalizedContext
-    selectedTextRef.current = normalizedContext?.selectedText ?? null
+    selectedTextRef.current = nextSelectedText
     setChatContextState(normalizedContext)
-    setSelectedTextState(normalizedContext?.selectedText ?? null)
+    setSelectedTextState(nextSelectedText)
     getDesktopApi()?.capture.setContext(normalizedContext)
   }, [])
 
@@ -105,6 +120,10 @@ export function useCapturedChatContext(options?: UseCapturedChatContextOptions) 
           ? value(selectedTextRef.current)
           : value
 
+      if (serviceSyncedRef.current && Object.is(nextSelectedText, selectedTextRef.current)) {
+        return
+      }
+
       const baseContext = chatContextRef.current
       const nextContext = nextSelectedText
         ? {
@@ -130,22 +149,25 @@ export function useCapturedChatContext(options?: UseCapturedChatContextOptions) 
 
     let disposed = false
     let receivedLiveUpdate = false
+    const readVersion = localVersionRef.current
     const unsubscribe = desktopApi.capture.onContext((payload) => {
       if (disposed) return
       receivedLiveUpdate = true
+      serviceSyncedRef.current = true
       const update = (payload as ChatContextUpdate | null) ?? null
       const context = normalizeChatContext(update?.context ?? null)
       chatContextRef.current = context
       selectedTextRef.current = context?.selectedText ?? null
       setChatContextState(context)
       setSelectedTextState(context?.selectedText ?? null)
-      onContextUpdate?.(update, desktopApi)
+      onContextUpdateRef.current?.(update, desktopApi)
     })
 
     desktopApi.capture
       .getContext()
       .then((context) => {
-        if (disposed || receivedLiveUpdate) return
+        if (disposed || receivedLiveUpdate || localVersionRef.current !== readVersion) return
+        serviceSyncedRef.current = true
         const normalizedContext = normalizeChatContext(context)
         chatContextRef.current = normalizedContext
         selectedTextRef.current = normalizedContext?.selectedText ?? null
@@ -160,7 +182,7 @@ export function useCapturedChatContext(options?: UseCapturedChatContextOptions) 
       disposed = true
       unsubscribe?.()
     }
-  }, [onContextUpdate])
+  }, [])
 
   return {
     chatContext: chatContextState,

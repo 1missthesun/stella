@@ -93,18 +93,20 @@ export const resolveComposerContextState = (
   const hasRecordingContext = Boolean(chatContext?.showCaptures?.length);
   const hasFileContext = Boolean(chatContext?.files?.length);
   const hasPastedTextContext = Boolean(chatContext?.pastedTexts?.length);
-  const hasAppSelectionContext = getComposerAppSelections(chatContext).some(
-    (selection) =>
-      Boolean(selection.snapshot) &&
-      selection.surface !== VIEWER_SELECTION_SURFACE &&
-      selection.surface !== EMAIL_SELECTION_SURFACE,
-  );
-  const hasEmailContext = getComposerAppSelections(chatContext).some(
-    (selection) => selection.surface === EMAIL_SELECTION_SURFACE,
-  );
-  const hasViewerContext = getComposerAppSelections(chatContext).some(
-    (selection) => selection.surface === VIEWER_SELECTION_SURFACE,
-  );
+  const appSelections = getComposerAppSelections(chatContext);
+  let hasAppSelectionContext = false;
+  let hasEmailContext = false;
+  let hasViewerContext = false;
+  for (let i = 0; i < appSelections.length; i += 1) {
+    const selection = appSelections[i]!;
+    if (selection.surface === EMAIL_SELECTION_SURFACE) {
+      hasEmailContext = true;
+    } else if (selection.surface === VIEWER_SELECTION_SURFACE) {
+      hasViewerContext = true;
+    } else if (selection.snapshot) {
+      hasAppSelectionContext = true;
+    }
+  }
   const hasActivityContext = Boolean(chatContext?.activity?.id);
   const hasWindowContext = windowContextEnabled;
   const hasSelectedTextContext = Boolean(selectedText);
@@ -174,7 +176,7 @@ export const deriveComposerState = ({
   requireConversationId = false,
 }: DeriveComposerStateOptions) => {
   const contextState = resolveComposerContextState(chatContext, selectedText);
-  const trimmedMessage = message?.trim() ?? "";
+  const trimmedMessage = hasMessageOption === undefined ? (message?.trim() ?? "") : "";
   const hasMessage = hasMessageOption ?? Boolean(trimmedMessage);
   const hasConversation = !requireConversationId || Boolean(conversationId);
   const canSubmit = Boolean(

@@ -19,7 +19,25 @@ import {
 } from "@stella/contracts/schedule-triggers";
 
 import { stopConnectorBridgeProcess } from "./connectors/process-registry.js";
-import { forkTimeoutFiber } from "./connectors/timers.js";
+
+/** Synchronous Effect timeout helper using the already-loaded Effect runtime (no lazy-import microtask hop). */
+const startTimeout = (ms: number, fn: () => void): (() => void) => {
+  let canceled = false;
+  const fiber = Effect.runFork(
+    Effect.sleep(Math.max(0, ms)).pipe(
+      Effect.andThen(
+        Effect.sync(() => {
+          if (!canceled) fn();
+        }),
+      ),
+    ),
+  );
+  return () => {
+    if (canceled) return;
+    canceled = true;
+    Effect.runFork(Fiber.interrupt(fiber));
+  };
+};
 
 export type EventSourceHandlers = {
   /** One event. Never throws back into the source. */
@@ -119,7 +137,7 @@ export const sleep = (ms: number, signal: AbortSignal): Promise<void> =>
       signal.removeEventListener("abort", done);
       resolve();
     };
-    const cancel = forkTimeoutFiber(ms, done);
+    const cancel = startTimeout(ms, done);
     signal.addEventListener("abort", done, { once: true });
   });
 
@@ -341,14 +359,15 @@ const runCommandSource = async (source: CommandEventSource, health: SourceHealth
         const run = { pid: child.pid, exited: false };
         current = run;
         const decoder = new StringDecoder("utf8");
+        const cancelReady = startTimeout(COMMAND_READY_AFTER_MS, () => {
+          if (!run.exited) health.ok();
+        });
         const lines = createLineSplitter((line) => {
           if (!line.trim()) return;
+          cancelReady();
           health.ok();
           health.event(makeWatchEvent("command", parseEventData(line)));
         }, COMMAND_LINE_MAX_CHARS);
-        const cancelReady = forkTimeoutFiber(COMMAND_READY_AFTER_MS, () => {
-          if (!run.exited) health.ok();
-        });
         let cancelCloseFallback: (() => void) | undefined;
         const finish = (spawnError?: Error) => {
           if (settled) return;
@@ -373,7 +392,7 @@ const runCommandSource = async (source: CommandEventSource, health: SourceHealth
           exitSignal = exitedBy;
           run.exited = true;
           killGroupRemnants(child.pid);
-          cancelCloseFallback = forkTimeoutFiber(2_000, () => {
+          cancelCloseFallback = startTimeout(2_000, () => {
             child.stdout.destroy();
             child.stderr.destroy();
             finish();
@@ -421,6 +440,112 @@ const isDirectorySync = (target: string): boolean => {
 
 type FileChange = { type: "change" | "rename"; file: string; exists: boolean };
 
+type DirChangeListener = (type: "change" | "rename", relative: string) => void;
+type SharedDirWatcher = {
+  key: string;
+  watcher: FSWatcher;
+  dirListeners: Set<DirChangeListener>;
+  fileListeners: Map<string, Set<DirChangeListener>>;
+  errorListeners: Set<(error: unknown) => void>;
+  closed: boolean;
+};
+
+const sharedDirWatchers = new Map<string, SharedDirWatcher>();
+
+const closeSharedDirWatcher = (entry: SharedDirWatcher) => {
+  if (entry.closed) return;
+  entry.closed = true;
+  if (sharedDirWatchers.get(entry.key) === entry) {
+    sharedDirWatchers.delete(entry.key);
+  }
+  try {
+    entry.watcher.close();
+  } catch {
+  }
+};
+
+const acquireSharedDirWatcher = (
+  root: string,
+  recursive: boolean,
+  fileName: string | null,
+  onChange: DirChangeListener,
+  onError: (error: unknown) => void,
+): (() => void) => {
+  const key = `${recursive ? "R:" : "F:"}${root}`;
+  let entry = sharedDirWatchers.get(key);
+  if (!entry || entry.closed) {
+    let watcher: FSWatcher;
+    try {
+      watcher = watch(root, { recursive, persistent: true });
+    } catch (error) {
+      if (!recursive || (error as NodeJS.ErrnoException).code !== "ERR_FEATURE_UNAVAILABLE_ON_PLATFORM") throw error;
+      watcher = watch(root, { persistent: true });
+    }
+    entry = {
+      key,
+      watcher,
+      dirListeners: new Set(),
+      fileListeners: new Map(),
+      errorListeners: new Set(),
+      closed: false,
+    };
+    const owned = entry;
+    watcher.on("error", (error) => {
+      const listeners = [...owned.errorListeners];
+      owned.dirListeners.clear();
+      owned.fileListeners.clear();
+      owned.errorListeners.clear();
+      closeSharedDirWatcher(owned);
+      for (const listener of listeners) listener(error);
+    });
+    watcher.on("change", (type, filename) => {
+      const relative = filename === null || filename === undefined ? "" : String(filename);
+      const changeType = type as "change" | "rename";
+      if (owned.dirListeners.size > 0) {
+        for (const listener of owned.dirListeners) listener(changeType, relative);
+      }
+      if (relative && owned.fileListeners.size > 0) {
+        const matched = owned.fileListeners.get(relative);
+        if (matched) {
+          for (const listener of matched) listener(changeType, relative);
+        }
+      }
+    });
+    sharedDirWatchers.set(key, entry);
+  }
+  const bound = entry;
+  bound.errorListeners.add(onError);
+  if (fileName === null) {
+    bound.dirListeners.add(onChange);
+  } else {
+    let bucket = bound.fileListeners.get(fileName);
+    if (!bucket) {
+      bucket = new Set();
+      bound.fileListeners.set(fileName, bucket);
+    }
+    bucket.add(onChange);
+  }
+
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    bound.errorListeners.delete(onError);
+    if (fileName === null) {
+      bound.dirListeners.delete(onChange);
+    } else {
+      const bucket = bound.fileListeners.get(fileName);
+      if (bucket) {
+        bucket.delete(onChange);
+        if (bucket.size === 0) bound.fileListeners.delete(fileName);
+      }
+    }
+    if (bound.dirListeners.size === 0 && bound.fileListeners.size === 0) {
+      closeSharedDirWatcher(bound);
+    }
+  };
+};
+
 const startFileSource = (source: FileEventSource, health: SourceHealth): RunningEventSource =>
   holdOpen((signal) => runFileSource(source, health, signal));
 
@@ -435,15 +560,17 @@ const runFileSource = async (source: FileEventSource, health: SourceHealth, sign
       const pending = new Map<string, "change" | "rename">();
       let cancelFlush: (() => void) | undefined;
       let firstPendingAt = 0;
-      let watcher: FSWatcher;
+      let releaseWatcher: (() => void) | undefined;
       let finished = false;
 
       const finish = (outcome: { failure?: string; rewatch?: boolean }) => {
         if (finished) return;
         finished = true;
         cancelFlush?.();
+        cancelFlush = undefined;
         signal.removeEventListener("abort", onAbort);
-        watcher?.close();
+        releaseWatcher?.();
+        releaseWatcher = undefined;
         resolve(outcome);
       };
       const onAbort = () => finish({});
@@ -463,13 +590,26 @@ const runFileSource = async (source: FileEventSource, health: SourceHealth, sign
         else if (!isDirectory && isDirectorySync(target)) finish({ rewatch: true });
       };
 
-      try {
-        try {
-          watcher = watch(root, { recursive: isDirectory, persistent: true });
-        } catch (error) {
-          if (!isDirectory || (error as NodeJS.ErrnoException).code !== "ERR_FEATURE_UNAVAILABLE_ON_PLATFORM") throw error;
-          watcher = watch(root, { persistent: true });
+      const onChange: DirChangeListener = (type, relative) => {
+        if (finished) return;
+        const file = isDirectory ? path.join(root, relative) : target;
+        pending.set(file, pending.get(file) === "rename" ? "rename" : type);
+        const now = Date.now();
+        if (cancelFlush === undefined) firstPendingAt = now;
+        cancelFlush?.();
+        if (now - firstPendingAt >= FILE_COALESCE_MAX_MS) {
+          flush();
+          return;
         }
+        cancelFlush = startTimeout(FILE_COALESCE_MS, flush);
+      };
+
+      const onError = (error: unknown) => {
+        finish({ failure: `Watching ${target} failed: ${errorMessage(error)}` });
+      };
+
+      try {
+        releaseWatcher = acquireSharedDirWatcher(root, isDirectory, isDirectory ? null : name, onChange, onError);
       } catch (error) {
         resolve({ failure: `Can't watch ${target}: ${errorMessage(error)}` });
         return;
@@ -477,17 +617,6 @@ const runFileSource = async (source: FileEventSource, health: SourceHealth, sign
       signal.addEventListener("abort", onAbort, { once: true });
       health.ok();
       backoff.reset();
-      watcher.on("error", (error) => finish({ failure: `Watching ${target} failed: ${errorMessage(error)}` }));
-      watcher.on("change", (type, filename) => {
-        const relative = filename === null || filename === undefined ? "" : String(filename);
-        if (!isDirectory && relative !== name) return;
-        const file = isDirectory ? path.join(root, relative) : target;
-        pending.set(file, pending.get(file) === "rename" ? "rename" : (type as "change" | "rename"));
-        const now = Date.now();
-        if (cancelFlush === undefined) firstPendingAt = now;
-        cancelFlush?.();
-        cancelFlush = forkTimeoutFiber(now - firstPendingAt >= FILE_COALESCE_MAX_MS ? 0 : FILE_COALESCE_MS, flush);
-      });
     });
 
   while (!signal.aborted) {
@@ -526,8 +655,9 @@ const runHttpStreamSource = async (
   let lastEventId = options.cursor;
   let retryMs = RETRY_MIN_MS;
 
-  const connectOnce = async (): Promise<{ connected: boolean; error?: string }> => {
+  const connectOnce = async (): Promise<{ connected: boolean; connectedMs: number; error?: string }> => {
     let connected = false;
+    let connectedAt = 0;
     try {
       const response = await fetch(source.url, {
         headers: {
@@ -542,10 +672,12 @@ const runHttpStreamSource = async (
         const body = await response.text().catch(() => "");
         return {
           connected,
+          connectedMs: 0,
           error: `${source.url} answered ${response.status}${response.statusText ? ` ${response.statusText}` : ""}${body.trim() ? `: ${tailText(body, 200)}` : ""}`,
         };
       }
       connected = true;
+      connectedAt = Date.now();
       health.ok();
       const isSse = (response.headers.get("content-type") ?? "").toLowerCase().includes("text/event-stream");
       const onLine = isSse
@@ -587,15 +719,20 @@ const runHttpStreamSource = async (
       } finally {
         reader.releaseLock();
       }
-      return { connected };
+      return { connected, connectedMs: connectedAt > 0 ? Date.now() - connectedAt : 0 };
     } catch (error) {
-      return { connected, ...(signal.aborted ? {} : { error: `${source.url}: ${errorMessage(error)}` }) };
+      return {
+        connected,
+        connectedMs: connectedAt > 0 ? Date.now() - connectedAt : 0,
+        ...(signal.aborted ? {} : { error: `${source.url}: ${errorMessage(error)}` }),
+      };
     }
   };
 
   while (!signal.aborted) {
     const result = await connectOnce();
     if (signal.aborted) break;
+    if (result.connected && result.connectedMs >= COMMAND_STABLE_AFTER_MS) backoff.reset();
     if (!result.connected && result.error) health.fail(result.error);
     await sleep(result.connected ? Math.max(retryMs, backoff.next()) : backoff.next(), signal);
   }
@@ -610,12 +747,13 @@ const runWebSocketSource = async (source: StreamEventSource, health: SourceHealt
   const backoff = createBackoff();
 
   const connectOnce = () =>
-    new Promise<{ opened: boolean; error?: string }>((resolve) => {
+    new Promise<{ opened: boolean; openedMs: number; error?: string }>((resolve) => {
       if (typeof WebSocket === "undefined") {
-        resolve({ opened: false, error: "This runtime has no WebSocket client (needs Node 22+ or Bun)." });
+        resolve({ opened: false, openedMs: 0, error: "This runtime has no WebSocket client (needs Node 22+ or Bun)." });
         return;
       }
       let opened = false;
+      let openedAt = 0;
       let socket: WebSocket;
       try {
         // Bun and Node (undici) both accept a non-standard `{ headers }` init for the upgrade request; a runtime
@@ -623,7 +761,7 @@ const runWebSocketSource = async (source: StreamEventSource, health: SourceHealt
         const headers = source.headers && Object.keys(source.headers).length > 0 ? source.headers : undefined;
         socket = new (WebSocket as unknown as WebSocketWithInit)(source.url, headers ? { headers } : undefined);
       } catch (error) {
-        resolve({ opened, error: `${source.url}: ${errorMessage(error)}` });
+        resolve({ opened, openedMs: 0, error: `${source.url}: ${errorMessage(error)}` });
         return;
       }
       socket.binaryType = "arraybuffer";
@@ -632,6 +770,7 @@ const runWebSocketSource = async (source: StreamEventSource, health: SourceHealt
       signal.addEventListener("abort", onAbort, { once: true });
       socket.onopen = () => {
         opened = true;
+        openedAt = Date.now();
         health.ok();
       };
       socket.onmessage = (message: MessageEvent) => {
@@ -652,6 +791,7 @@ const runWebSocketSource = async (source: StreamEventSource, health: SourceHealt
         signal.removeEventListener("abort", onAbort);
         resolve({
           opened,
+          openedMs: openedAt > 0 ? Date.now() - openedAt : 0,
           ...(opened || signal.aborted
             ? {}
             : { error: `${source.url} refused the connection${event.code && event.code !== 1006 ? ` (${event.code}${event.reason ? ` ${event.reason}` : ""})` : ""}.` }),
@@ -662,9 +802,33 @@ const runWebSocketSource = async (source: StreamEventSource, health: SourceHealt
   while (!signal.aborted) {
     const result = await connectOnce();
     if (signal.aborted) break;
+    if (result.opened && result.openedMs >= COMMAND_STABLE_AFTER_MS) backoff.reset();
     if (result.error) health.fail(result.error);
     await sleep(backoff.next(), signal);
   }
+};
+
+const MCP_CONNECTOR_LIST_CACHE_MS = 1_000;
+const mcpConnectorListCache = new Map<
+  string,
+  { expiresAt: number; promise: Promise<Awaited<ReturnType<(typeof import("./connectors/state.js"))["listConfiguredConnectorCommands"]>>> }
+>();
+
+const loadConfiguredConnectorsShared = async (stellaAppDir: string) => {
+  const now = Date.now();
+  const cached = mcpConnectorListCache.get(stellaAppDir);
+  if (cached && cached.expiresAt > now) {
+    return await cached.promise;
+  }
+  const { listConfiguredConnectorCommands } = await import("./connectors/state.js");
+  const promise = listConfiguredConnectorCommands(stellaAppDir).catch((error) => {
+    if (mcpConnectorListCache.get(stellaAppDir)?.promise === promise) {
+      mcpConnectorListCache.delete(stellaAppDir);
+    }
+    throw error;
+  });
+  mcpConnectorListCache.set(stellaAppDir, { expiresAt: now + MCP_CONNECTOR_LIST_CACHE_MS, promise });
+  return await promise;
 };
 
 const startMcpSource = (
@@ -690,13 +854,11 @@ const runMcpSource = async (
   while (!signal.aborted) {
     let running: RunningEventSource | undefined;
     try {
-      const [{ listConfiguredConnectorCommands }, { startMcpEventSource }] = await Promise.all([
-        import("./connectors/state.js"),
+      const [servers, { startMcpEventSource }] = await Promise.all([
+        loadConfiguredConnectorsShared(options.stellaAppDir),
         import("./connectors/mcp-events.js"),
       ]);
-      const server = (await listConfiguredConnectorCommands(options.stellaAppDir)).find(
-        (entry) => entry.id === source.server,
-      );
+      const server = servers.find((entry) => entry.id === source.server);
       if (signal.aborted) break;
       if (server) running = startMcpEventSource(server, source, handlers, options);
       else health.fail(`No connected MCP server with the id "${source.server}".`);

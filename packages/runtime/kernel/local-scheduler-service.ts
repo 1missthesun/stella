@@ -28,6 +28,7 @@ import {
   runScheduleScript,
   scheduleScriptsDir,
   scriptAttemptsDir,
+  stagedBaselineUnchanged,
   stagedScriptPath,
   stageScheduleScript,
   sweepScriptAttempts,
@@ -50,7 +51,7 @@ import {
 } from '@stella/contracts/schedule-triggers'
 import type { StellaHostRunnerTarget } from '@stella/node-shared/lifecycle-targets.js'
 import type { RuntimeAutomationTurnResult } from '@stella/contracts/protocol'
-import { savedAgeMs } from '@stella/contracts/server-clock'
+import { onServerClockMove, savedAgeMs } from '@stella/contracts/server-clock'
 import { SCHEDULES_MAX } from '@stella/contracts/backend/schedules'
 import {
   SCHEDULE_THREAD_ID_MAX_CHARS,
@@ -81,7 +82,8 @@ const DUPLICATE_SUPPRESSION_MS = 24 * 60 * 60 * 1000
 const MIN_HEARTBEAT_INTERVAL_MS = 60_000
 const MAX_PREVIEW_CHARS = 800
 const MAX_GENERATED_EVENTS_PER_CONVERSATION = 500
-const MAX_TIMER_DELAY_MS = 60_000
+const MAX_TIMER_DELAY_MS = 24 * 60 * 60_000
+const WATCH_CHECK_CONCURRENCY = 4
 const ACTIVE_HOURS_TIME_PATTERN = /^([01]\d|2[0-3]|24):([0-5]\d)$/
 const STATE_VERSION = 1
 const TURN_REPLIES_IN_CONVERSATION_SINCE_MS = Date.UTC(2026, 9, 11, 5)
@@ -805,6 +807,42 @@ const isWithinActiveHours = (
   return currentMin >= startMin || currentMin < endMin
 }
 
+const nextActiveHoursStartMs = (
+  active: LocalHeartbeatActiveHours | undefined,
+  nowMs: number,
+  fallbackIntervalMs: number,
+): number => {
+  const fallback = nowMs + fallbackIntervalMs
+  if (!active) return fallback
+  const startMin = parseActiveHoursTime({ allow24: false }, active.start)
+  const endMin = parseActiveHoursTime({ allow24: true }, active.end)
+  if (startMin === null || endMin === null || startMin === endMin) return fallback
+  const tz = resolveActiveHoursTimezone(active.timezone)
+  const wall = wallClockOf(nowMs, tz)
+  const startHour = Math.floor(startMin / 60)
+  const startMinute = startMin % 60
+  const baseUtcDay = Date.UTC(wall.year, wall.month, wall.day)
+  for (let dayOffset = 0; dayOffset <= 2; dayOffset += 1) {
+    const day = new Date(baseUtcDay + dayOffset * 24 * 60 * 60_000)
+    const candidate = instantOfWallClock(
+      {
+        year: day.getUTCFullYear(),
+        month: day.getUTCMonth(),
+        day: day.getUTCDate(),
+        hour: startHour,
+        minute: startMinute,
+        second: 0,
+        millisecond: 0,
+      },
+      tz,
+    )
+    if (candidate > nowMs && isWithinActiveHours(active, candidate)) {
+      return Math.max(fallback, candidate)
+    }
+  }
+  return fallback
+}
+
 const sortByUpdatedDesc = <T extends { updatedAt: number; createdAt: number }>(
   rows: T[],
 ) =>
@@ -933,9 +971,13 @@ export class LocalSchedulerService {
   private state = createEmptyState()
   private serviceScope: Scope.Closeable | null = null
   private timerFiber: Fiber.Fiber<void, unknown> | null = null
+  private notifyTimerFiber: Fiber.Fiber<void, unknown> | null = null
   private tickFiber: Fiber.Fiber<void, unknown> | null = null
   private started = false
   private tickInFlight = false
+  private recheckAfterTick = false
+  private dirEnsured = false
+  private unsubscribeClockMove: (() => void) | null = null
   private readonly heartbeatRetries = new Map<string, { attempts: number; retryAtMs: number }>()
   private scriptsNamedInFile: Set<string> | null = null
   private readonly eventSources = new Map<string, LocalEventSource>()
@@ -972,16 +1014,44 @@ export class LocalSchedulerService {
     this.reportDamage()
     this.collectOrphanScripts()
     this.syncEventSources()
-    this.scheduleNextTick(250)
+    const now = Date.now()
+    this.followZoneChange(now)
+    this.rescheduleAfterClockChange(now)
+    this.unsubscribeClockMove = onServerClockMove(() => {
+      this.wake()
+    })
+    const dueAt = this.getNextDueAt()
+    if (dueAt !== null) {
+      // Preserve a 250ms boot settle window for items already due at startup, while sleeping
+      // directly to the exact deadline when the next due item is further out (0 wakeups when empty).
+      const remaining = dueAt - Date.now()
+      this.scheduleNextTick(remaining < 250 ? 250 : Math.min(remaining, MAX_TIMER_DELAY_MS))
+    }
+  }
+
+  /** Re-checks timezone/clock changes and fires any overdue items immediately (e.g. after suspend/resume). */
+  wake() {
+    if (!this.started) return
+    if (this.tickInFlight) {
+      this.recheckAfterTick = true
+      this.drainDueNotifications(Date.now())
+      this.scheduleNextNotifyWhileBusy()
+      return
+    }
+    this.scheduleNextTick(0)
   }
 
   stop() {
     this.started = false
+    this.recheckAfterTick = false
+    this.unsubscribeClockMove?.()
+    this.unsubscribeClockMove = null
     this.syncEventSources()
     this.cursorSaveFiber = null
     const scope = this.serviceScope
     this.serviceScope = null
     this.timerFiber = null
+    this.notifyTimerFiber = null
     const inFlightTick = this.tickFiber
     if (!scope) {
       return
@@ -1212,7 +1282,7 @@ export class LocalSchedulerService {
       job.nextRunAtMs = now
     }
     job.updatedAt = now
-    this.afterMutation(250)
+    this.afterMutation(0)
     return shownCronJob(job)
   }
 
@@ -1312,7 +1382,7 @@ export class LocalSchedulerService {
     config.nextRunAtMs = Date.now()
     config.updatedAt = Date.now()
     this.heartbeatRetries.delete(config.id)
-    this.afterMutation(250)
+    this.afterMutation(0)
     return cloneHeartbeat(config)
   }
 
@@ -1637,15 +1707,29 @@ export class LocalSchedulerService {
   }
 
   private persistState() {
-    const dir = path.dirname(this.statePath)
-    if (!fs.existsSync(dir)) {
-      ensurePrivateDirSync(dir)
+    if (!this.dirEnsured) {
+      const dir = path.dirname(this.statePath)
+      if (!fs.existsSync(dir)) {
+        ensurePrivateDirSync(dir)
+      }
+      this.dirEnsured = true
     }
-    writePrivateFileSync(this.statePath, JSON.stringify(this.state))
+    try {
+      writePrivateFileSync(this.statePath, JSON.stringify(this.state))
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') {
+        ensurePrivateDirSync(path.dirname(this.statePath))
+        writePrivateFileSync(this.statePath, JSON.stringify(this.state))
+        return
+      }
+      throw error
+    }
   }
 
-  private emitChange() {
-    this.syncEventSources()
+  private emitChange(options?: { syncSources?: boolean }) {
+    if (options?.syncSources) {
+      this.syncEventSources()
+    }
     for (const listener of this.listeners) {
       listener()
     }
@@ -1724,7 +1808,6 @@ export class LocalSchedulerService {
     if (source.queue.length > EVENT_QUEUE_MAX) source.queue.splice(0, source.queue.length - EVENT_QUEUE_MAX)
     if (job.runningAtMs !== undefined || job.occurrence || !isEventIdle(job.nextRunAtMs)) return
     job.nextRunAtMs = Date.now()
-    this.persistState()
     this.scheduleNextTick(0)
   }
 
@@ -1803,7 +1886,7 @@ export class LocalSchedulerService {
 
   private afterMutation(overrideDelayMs?: number) {
     this.persistState()
-    this.emitChange()
+    this.emitChange({ syncSources: true })
     this.scheduleNextTick(overrideDelayMs)
   }
 
@@ -1833,6 +1916,10 @@ export class LocalSchedulerService {
     if (!this.started || !this.serviceScope) {
       return
     }
+    if (this.tickInFlight) {
+      this.scheduleNextNotifyWhileBusy()
+      return
+    }
 
     let delayMs = overrideDelayMs
     if (delayMs === undefined) {
@@ -1840,7 +1927,7 @@ export class LocalSchedulerService {
       if (dueAt === null) {
         return
       }
-      delayMs = Math.max(250, Math.min(dueAt - Date.now(), MAX_TIMER_DELAY_MS))
+      delayMs = Math.max(0, Math.min(dueAt - Date.now(), MAX_TIMER_DELAY_MS))
     }
 
     const fiber: Fiber.Fiber<void, unknown> = schedulerRuntime.runSync(
@@ -1870,6 +1957,85 @@ export class LocalSchedulerService {
       ),
     )
     this.timerFiber = fiber
+  }
+
+  private cancelNotifyTimer() {
+    const previous = this.notifyTimerFiber
+    this.notifyTimerFiber = null
+    if (previous) {
+      schedulerRuntime.runFork(Fiber.interrupt(previous))
+    }
+  }
+
+  private getNextNotifyDueAt(): number | null {
+    let nextDueAt: number | null = null
+    for (const job of this.state.cronJobs) {
+      if (!job.enabled || job.runningAtMs !== undefined || job.payload.kind !== 'notify') {
+        continue
+      }
+      const dueAt = cronDueAt(job)
+      if (nextDueAt === null || dueAt < nextDueAt) {
+        nextDueAt = dueAt
+      }
+    }
+    return nextDueAt
+  }
+
+  private getNextRunnerFreeDueAt(): number | null {
+    let nextDueAt: number | null = null
+    for (const job of this.state.cronJobs) {
+      if (!job.enabled || job.runningAtMs !== undefined || this.cronRequiresRunner(job)) {
+        continue
+      }
+      const dueAt = cronDueAt(job)
+      if (isEventIdle(dueAt)) continue
+      if (nextDueAt === null || dueAt < nextDueAt) {
+        nextDueAt = dueAt
+      }
+    }
+    return nextDueAt
+  }
+
+  private runnerBackoffDelayMs(): number {
+    const now = Date.now()
+    const nextRunnerFree = this.getNextRunnerFreeDueAt()
+    if (nextRunnerFree !== null && nextRunnerFree < now + 5_000) {
+      return Math.max(0, nextRunnerFree - now)
+    }
+    return 5_000
+  }
+
+  /**
+   * While an async task, watch script, or heartbeat is in flight, keep one lightweight timer for
+   * synchronous `notify` reminders so single reminders never stall behind slow concurrent work.
+   * Canceled as soon as the tick finishes, so idle state always has at most one timer.
+   */
+  private scheduleNextNotifyWhileBusy() {
+    this.cancelNotifyTimer()
+    if (!this.started || !this.serviceScope || !this.tickInFlight) {
+      return
+    }
+    const dueAt = this.getNextNotifyDueAt()
+    if (dueAt === null) return
+    const delayMs = Math.max(0, Math.min(dueAt - Date.now(), MAX_TIMER_DELAY_MS))
+    const fiber: Fiber.Fiber<void, unknown> = schedulerRuntime.runSync(
+      Effect.forkIn(
+        Effect.sleep(delayMs).pipe(
+          Effect.andThen(
+            Effect.sync(() => {
+              if (this.notifyTimerFiber !== fiber) return
+              this.notifyTimerFiber = null
+              if (!this.started || !this.tickInFlight) return
+              this.drainDueNotifications(Date.now())
+              this.scheduleNextNotifyWhileBusy()
+            }),
+          ),
+        ),
+        this.serviceScope,
+        { startImmediately: true },
+      ),
+    )
+    this.notifyTimerFiber = fiber
   }
 
   private getNextDueAt(): number | null {
@@ -1912,6 +2078,14 @@ export class LocalSchedulerService {
    * kinds keep their instant.
    */
   private followZoneChange(now: number) {
+    let hasFloatingCron = false
+    for (const job of this.state.cronJobs) {
+      if (job.schedule.kind === 'cron' && !job.schedule.tz?.trim()) {
+        hasFloatingCron = true
+        break
+      }
+    }
+    if (!hasFloatingCron) return
     const zone = deviceTimeZone()
     if (!zone) return
     let moved = false
@@ -1935,78 +2109,179 @@ export class LocalSchedulerService {
   }
 
   private rescheduleAfterClockChange(now: number) {
+    let changed = false
     for (const job of this.state.cronJobs) {
       const retryAtMs = job.occurrence?.retryAtMs
       if (retryAtMs !== undefined && retryAtMs > now + OCCURRENCE_RETRY_MAX_MS) {
         job.occurrence!.retryAtMs = now
+        changed = true
+      }
+      if (
+        job.enabled &&
+        job.runningAtMs === undefined &&
+        job.nextRunAtMs > now &&
+        !isEventIdle(job.nextRunAtMs) &&
+        !Number.isFinite(savedAgeMs(job.updatedAt, now))
+      ) {
+        planNextRun(job, now)
+        job.updatedAt = now
+        changed = true
       }
     }
-    const planned = (record: { enabled: boolean; runningAtMs?: number; nextRunAtMs: number; updatedAt: number }) =>
-      record.enabled &&
-      record.runningAtMs === undefined &&
-      record.nextRunAtMs > now &&
-      !Number.isFinite(savedAgeMs(record.updatedAt, now))
-    const jobs = this.state.cronJobs.filter(planned)
-    const heartbeats = this.state.heartbeats.filter(planned)
-    for (const job of jobs) {
-      planNextRun(job, now)
-      job.updatedAt = now
+    for (const config of this.state.heartbeats) {
+      if (
+        config.enabled &&
+        config.runningAtMs === undefined &&
+        config.nextRunAtMs > now &&
+        !Number.isFinite(savedAgeMs(config.updatedAt, now))
+      ) {
+        config.nextRunAtMs = now + normalizeIntervalMs(config.intervalMs)
+        config.updatedAt = now
+        changed = true
+      }
     }
-    for (const config of heartbeats) {
-      config.nextRunAtMs = now + normalizeIntervalMs(config.intervalMs)
-      config.updatedAt = now
-    }
-    if (jobs.length + heartbeats.length === 0) return
+    if (!changed) return
     this.persistState()
     this.emitChange()
   }
 
   private getNextDueItem(
     now: number,
+    allowRunnerItems = true,
   ):
     | { kind: 'cron'; record: LocalCronJobRecord }
     | { kind: 'heartbeat'; record: LocalHeartbeatConfigRecord }
     | null {
-    const cronCandidate = this.state.cronJobs
-      .filter(
-        (job) =>
-          job.enabled &&
-          job.runningAtMs === undefined &&
-          cronDueAt(job) <= now,
-      )
-      .sort((a, b) => cronDueAt(a) - cronDueAt(b))[0]
-    const heartbeatCandidate = this.state.heartbeats
-      .filter(
-        (config) =>
-          config.enabled &&
-          config.runningAtMs === undefined &&
-          this.heartbeatDueAt(config) <= now,
-      )
-      .sort((a, b) => this.heartbeatDueAt(a) - this.heartbeatDueAt(b))[0]
+    let bestCron: LocalCronJobRecord | null = null
+    let bestCronDue = Infinity
+    for (const job of this.state.cronJobs) {
+      if (!job.enabled || job.runningAtMs !== undefined) continue
+      const dueAt = cronDueAt(job)
+      if (dueAt > now) continue
+      if (!allowRunnerItems && this.cronRequiresRunner(job)) continue
+      if (dueAt < bestCronDue) {
+        bestCron = job
+        bestCronDue = dueAt
+      }
+    }
 
-    if (!cronCandidate && !heartbeatCandidate) {
-      return null
+    let bestHeartbeat: LocalHeartbeatConfigRecord | null = null
+    let bestHeartbeatDue = Infinity
+    if (allowRunnerItems) {
+      for (const config of this.state.heartbeats) {
+        if (!config.enabled || config.runningAtMs !== undefined) continue
+        const dueAt = this.heartbeatDueAt(config)
+        if (dueAt > now) continue
+        if (dueAt < bestHeartbeatDue) {
+          bestHeartbeat = config
+          bestHeartbeatDue = dueAt
+        }
+      }
     }
-    if (!heartbeatCandidate) {
-      return { kind: 'cron', record: cronCandidate! }
-    }
-    if (!cronCandidate) {
-      return { kind: 'heartbeat', record: heartbeatCandidate }
-    }
-    return cronDueAt(cronCandidate) <= this.heartbeatDueAt(heartbeatCandidate)
-      ? { kind: 'cron', record: cronCandidate }
-      : { kind: 'heartbeat', record: heartbeatCandidate }
+
+    if (!bestCron && !bestHeartbeat) return null
+    if (!bestHeartbeat) return { kind: 'cron', record: bestCron! }
+    if (!bestCron) return { kind: 'heartbeat', record: bestHeartbeat }
+    return bestCronDue <= bestHeartbeatDue
+      ? { kind: 'cron', record: bestCron }
+      : { kind: 'heartbeat', record: bestHeartbeat }
+  }
+
+  private cronRequiresRunner(job: LocalCronJobRecord): boolean {
+    return (
+      job.payload.kind === 'agent' ||
+      job.payload.kind === 'task' ||
+      job.payload.kind === 'watch'
+    )
   }
 
   private requiresRunner(
     item: NonNullable<ReturnType<LocalSchedulerService['getNextDueItem']>>,
   ): boolean {
     if (item.kind === 'heartbeat') return true
-    return (
-      item.record.payload.kind === 'agent' ||
-      item.record.payload.kind === 'task' ||
-      item.record.payload.kind === 'watch'
-    )
+    return this.cronRequiresRunner(item.record)
+  }
+
+  /**
+   * Drains all immediately-due synchronous `notify` reminders in due-time order with a single atomic
+   * state write, so single reminders fire with sub-ms lag and are never delayed behind slow tasks,
+   * watch scripts, or an unavailable runner.
+   */
+  private drainDueNotifications(now: number): boolean {
+    const due: LocalCronJobRecord[] = []
+    for (const job of this.state.cronJobs) {
+      if (
+        job.enabled &&
+        job.runningAtMs === undefined &&
+        job.payload.kind === 'notify' &&
+        cronDueAt(job) <= now
+      ) {
+        due.push(job)
+      }
+    }
+    if (due.length === 0) return false
+    if (due.length > 1) {
+      due.sort((a, b) => cronDueAt(a) - cronDueAt(b))
+    }
+    let sourcesChanged = false
+    for (const active of due) {
+      if (active.payload.kind !== 'notify') continue
+      const startedAt = Date.now()
+      this.claimOccurrence(active)
+      const text = active.payload.text.trim()
+      const deliver = active.deliver !== false
+      active.runningAtMs = undefined
+      active.lastRunAtMs = startedAt
+      active.lastDurationMs = 0
+      active.lastStatus = text ? 'ok' : 'no-response'
+      active.lastError = undefined
+      active.lastOutputPreview = text ? truncatePreview(text) : undefined
+      active.updatedAt = startedAt
+
+      if (deliver && text) {
+        this.appendGeneratedAssistantMessage(active.conversationId, {
+          text,
+          source: 'cron',
+          cronJobId: active.id,
+          cronJobName: active.name,
+        })
+        this.fireOsNotification({
+          title: active.name?.trim() || 'Stella',
+          body: text,
+          conversationId: active.conversationId,
+          source: 'cron',
+          refId: active.id,
+        })
+      }
+
+      const kept = this.advanceCronAfterRun(active, startedAt, false)
+      if (!kept || !active.enabled) sourcesChanged = true
+    }
+    this.persistState()
+    this.emitChange({ syncSources: sourcesChanged })
+    return true
+  }
+
+  /** Collects up to WATCH_CHECK_CONCURRENCY due polling watches that can stage and check concurrently. */
+  private collectDuePollingWatches(now: number, first: LocalCronJobRecord): LocalCronJobRecord[] {
+    const batch: LocalCronJobRecord[] = [first]
+    for (const job of this.state.cronJobs) {
+      if (batch.length >= WATCH_CHECK_CONCURRENCY) break
+      if (job === first || !job.enabled || job.runningAtMs !== undefined) continue
+      if (
+        job.payload.kind === 'watch' &&
+        job.payload.scriptPath &&
+        !eventSourceOf(job) &&
+        !job.pendingEscalation &&
+        cronDueAt(job) <= now
+      ) {
+        batch.push(job)
+      }
+    }
+    if (batch.length > 1) {
+      batch.sort((a, b) => cronDueAt(a) - cronDueAt(b))
+    }
+    return batch
   }
 
   private runDueItemsEffect(): Effect.Effect<void, unknown> {
@@ -2016,15 +2291,26 @@ export class LocalSchedulerService {
       }
       this.tickInFlight = true
       let nextDelayOverride: number | undefined
+      let lastClockCheckAt = 0
 
       const drainLoop: Effect.Effect<void, unknown> = Effect.suspend(() => {
         if (!this.started) {
           return Effect.void
         }
         const now = Date.now()
-        this.followZoneChange(now)
-        this.rescheduleAfterClockChange(now)
-        const dueItem = this.getNextDueItem(now)
+        if (lastClockCheckAt === 0 || this.recheckAfterTick || Math.abs(now - lastClockCheckAt) >= 1_000) {
+          this.recheckAfterTick = false
+          lastClockCheckAt = now
+          this.followZoneChange(now)
+          this.rescheduleAfterClockChange(now)
+        }
+
+        // Always deliver due synchronous notify reminders first, batched into one persist.
+        if (this.drainDueNotifications(now)) {
+          return drainLoop
+        }
+
+        const dueItem = this.getNextDueItem(now, true)
         if (!dueItem) {
           return Effect.void
         }
@@ -2034,8 +2320,43 @@ export class LocalSchedulerService {
           ? this.options.runnerTarget.getRunner()
           : null
         if (needsRunner && !runner) {
-          nextDelayOverride = 5_000
+          // Still drain any runner-free items (e.g. scripts) before backing off for the runner.
+          const runnerFree = this.getNextDueItem(now, false)
+          if (runnerFree) {
+            return Effect.tryPromise({
+              try: () => this.executeDueItem(runnerFree, null),
+              catch: (error) => error,
+            }).pipe(Effect.flatMap(() => drainLoop))
+          }
+          nextDelayOverride = this.runnerBackoffDelayMs()
           return Effect.void
+        }
+
+        // Arm non-blocking notify timer while an async item is in flight so due reminders never stall.
+        this.scheduleNextNotifyWhileBusy()
+
+        // Batch independent due scheduled polling watch checks with bounded concurrency.
+        if (
+          dueItem.kind === 'cron' &&
+          runner &&
+          dueItem.record.payload.kind === 'watch' &&
+          dueItem.record.payload.scriptPath &&
+          !eventSourceOf(dueItem.record) &&
+          !dueItem.record.pendingEscalation
+        ) {
+          const watchBatch = this.collectDuePollingWatches(now, dueItem.record)
+          return Effect.tryPromise({
+            try: () => this.executePollingWatchBatch(watchBatch, runner),
+            catch: (error) => error,
+          }).pipe(
+            Effect.flatMap((result) => {
+              if (result === 'busy') {
+                nextDelayOverride = this.runnerBackoffDelayMs()
+                return Effect.void
+              }
+              return drainLoop
+            }),
+          )
         }
 
         return Effect.tryPromise({
@@ -2044,7 +2365,7 @@ export class LocalSchedulerService {
         }).pipe(
           Effect.flatMap((result) => {
             if (result === 'busy') {
-              nextDelayOverride = 5_000
+              nextDelayOverride = this.runnerBackoffDelayMs()
               return Effect.void
             }
             return drainLoop
@@ -2055,8 +2376,14 @@ export class LocalSchedulerService {
       return drainLoop.pipe(
         Effect.onExit(() =>
           Effect.sync(() => {
+            this.cancelNotifyTimer()
             this.tickInFlight = false
-            this.scheduleNextTick(nextDelayOverride)
+            if (this.recheckAfterTick) {
+              this.recheckAfterTick = false
+              this.scheduleNextTick(0)
+            } else {
+              this.scheduleNextTick(nextDelayOverride)
+            }
           }),
         ),
       )
@@ -2176,6 +2503,215 @@ export class LocalSchedulerService {
     return true
   }
 
+  private async executePollingWatchBatch(
+    batch: LocalCronJobRecord[],
+    runner: NonNullable<LocalSchedulerRunner>,
+  ): Promise<'done' | 'busy'> {
+    type StagedEntry = {
+      active: LocalCronJobRecord
+      scriptPath: string
+      startedAt: number
+      occurrence: LocalCronOccurrence
+      check: LocalWatchCheck
+    }
+    const staged: StagedEntry[] = []
+    for (const candidate of batch) {
+      const active = this.state.cronJobs.find((entry) => entry.id === candidate.id)
+      if (!active || !active.enabled || active.runningAtMs !== undefined) continue
+      if (active.payload.kind !== 'watch' || !active.payload.scriptPath || eventSourceOf(active) || active.pendingEscalation) {
+        continue
+      }
+      const scriptPath = active.payload.scriptPath
+      const startedAt = Date.now()
+      const occurrence = this.claimOccurrence(active)
+      active.runningAtMs = startedAt
+      active.lastError = undefined
+      active.updatedAt = startedAt
+      try {
+        // Settle any leftover attempt from before; if clean, no disk write happens here.
+        if (active.watchCheck) this.settleWatchCheck(active)
+        const check: LocalWatchCheck = {
+          id: crypto.randomUUID(),
+          scriptPath,
+          startedAtMs: startedAt,
+          baseline: null,
+        }
+        try {
+          check.baseline = stageScheduleScript(
+            scriptPath,
+            this.scriptsDir,
+            this.watchCheckDir(active.id, check),
+            'check',
+          ).baseline
+          active.watchCheck = check
+        } catch (error) {
+          if (active.watchCheck === check) active.watchCheck = undefined
+          this.removeWatchCheckDir(active.id, check)
+          throw new Error(`Could not prepare this check's copy of the watch: ${errorText(error)}`)
+        }
+        staged.push({ active, scriptPath, startedAt, occurrence, check })
+      } catch (error) {
+        this.retryAfterNoAnswer(active, runner, startedAt, occurrence, error)
+      }
+    }
+
+    if (staged.length === 0) return 'done'
+
+    // Single atomic persist for the whole batch's claims + staged watchCheck markers before spawning.
+    try {
+      this.persistState()
+    } catch (error) {
+      for (const entry of staged) {
+        if (entry.active.watchCheck === entry.check) entry.active.watchCheck = undefined
+        this.removeWatchCheckDir(entry.active.id, entry.check)
+        this.retryAfterNoAnswer(entry.active, runner, entry.startedAt, entry.occurrence, error)
+      }
+      return 'done'
+    }
+    this.emitChange()
+
+    const authEnv = await resolveScriptAuthEnv(this.options.getScriptAuthEnv)
+    const runs = await Promise.all(
+      staged.map(async (entry) => {
+        try {
+          const runResult = await runScheduleScript(this.watchCheckScriptPath(entry.active.id, entry.check), {
+            ...(authEnv ? { env: authEnv } : {}),
+            cwd: path.dirname(entry.scriptPath),
+          })
+          return { entry, runResult }
+        } catch (error) {
+          return {
+            entry,
+            runResult: {
+              exitCode: -1,
+              stdout: '',
+              stderr: (error as Error).message,
+              durationMs: Date.now() - entry.startedAt,
+              timedOut: false,
+            },
+          }
+        }
+      }),
+    )
+
+    const unchangedDirsToRemove: Array<{ jobId: string; check: LocalWatchCheck }> = []
+    let unchangedCount = 0
+    let sourcesChanged = false
+    const needsIndividualHandling: Array<{
+      entry: StagedEntry
+      runResult: (typeof runs)[number]['runResult']
+      checkedAt: number
+    }> = []
+
+    for (const { entry, runResult } of runs) {
+      const { active, scriptPath, startedAt, check } = entry
+      if (!this.state.cronJobs.includes(active) || active.watchCheck !== check) {
+        this.removeWatchCheckDir(active.id, check)
+        continue
+      }
+      const checkedAt = Date.now()
+      const text = runResult.exitCode === 0 ? runResult.stdout.trim() : ''
+      if (
+        runResult.exitCode === 0 &&
+        !text &&
+        stagedBaselineUnchanged(scriptPath, this.scriptsDir, this.watchCheckDir(active.id, check), check.baseline)
+      ) {
+        // Unchanged baseline + no finding: no two-phase promotion needed, batch into one persist!
+        active.lastRunAtMs = checkedAt
+        active.lastDurationMs = checkedAt - startedAt
+        active.runningAtMs = undefined
+        active.lastStatus = 'no-change'
+        active.lastError = undefined
+        active.lastOutputPreview = undefined
+        active.watchCheck = undefined
+        active.updatedAt = checkedAt
+        const kept = this.advanceCronAfterRun(active, checkedAt, false)
+        if (!kept || !active.enabled) sourcesChanged = true
+        unchangedDirsToRemove.push({ jobId: active.id, check })
+        unchangedCount += 1
+        continue
+      }
+      needsIndividualHandling.push({ entry, runResult, checkedAt })
+    }
+
+    if (unchangedCount > 0) {
+      this.persistState()
+      for (const { jobId, check } of unchangedDirsToRemove) {
+        this.removeWatchCheckDir(jobId, check)
+      }
+      this.emitChange({ syncSources: sourcesChanged })
+    }
+
+    let overall: 'done' | 'busy' = 'done'
+    for (const { entry, runResult, checkedAt } of needsIndividualHandling) {
+      const { active, scriptPath, startedAt, occurrence, check } = entry
+      if (!this.state.cronJobs.includes(active)) {
+        this.removeWatchCheckDir(active.id, check)
+        continue
+      }
+      try {
+        active.lastRunAtMs = checkedAt
+        active.lastDurationMs = checkedAt - startedAt
+        if (runResult.exitCode === 0) {
+          const text = runResult.stdout.trim()
+          if (!text) {
+            // Baseline changed during a no-change check: preserve exact two-phase commit + promote.
+            active.runningAtMs = undefined
+            active.lastStatus = 'no-change'
+            active.lastError = undefined
+            active.lastOutputPreview = undefined
+            const kept = this.advanceCronAfterRun(active, checkedAt, false)
+            this.commitWatchCheck(check)
+            this.settleWatchCheckQuietly(active)
+            this.emitChange({ syncSources: !kept || !active.enabled })
+            continue
+          }
+          const escalation: NonNullable<LocalCronJobRecord['pendingEscalation']> = {
+            reason: 'change',
+            summary: text,
+            atMs: checkedAt,
+          }
+          active.pendingEscalation = escalation
+          active.updatedAt = Date.now()
+          if (
+            stagedBaselineUnchanged(scriptPath, this.scriptsDir, this.watchCheckDir(active.id, check), check.baseline)
+          ) {
+            active.watchCheck = undefined
+            this.persistState()
+            this.removeWatchCheckDir(active.id, check)
+          } else {
+            this.commitWatchCheck(check, () => {
+              active.pendingEscalation = undefined
+            })
+            this.settleWatchCheckQuietly(active)
+            if (!active.watchCheck) this.removeWatchCheckDir(active.id, check)
+          }
+          this.emitChange()
+          const delivered = await this.deliverWatchEscalation(active, runner, startedAt, occurrence, escalation)
+          if (delivered === 'busy') overall = 'busy'
+        } else {
+          const escalation: NonNullable<LocalCronJobRecord['pendingEscalation']> = {
+            reason: 'sensor-error',
+            summary: scriptFailureText(runResult),
+            atMs: checkedAt,
+          }
+          active.pendingEscalation = escalation
+          active.updatedAt = Date.now()
+          active.watchCheck = undefined
+          this.persistState()
+          this.removeWatchCheckDir(active.id, check)
+          this.emitChange()
+          const delivered = await this.deliverWatchEscalation(active, runner, startedAt, occurrence, escalation)
+          if (delivered === 'busy') overall = 'busy'
+        }
+      } catch (error) {
+        this.retryAfterNoAnswer(active, runner, startedAt, occurrence, error)
+      }
+    }
+
+    return overall
+  }
+
   private async executeCronJob(
     job: LocalCronJobRecord,
     runner: LocalSchedulerRunner,
@@ -2190,8 +2726,15 @@ export class LocalSchedulerService {
     active.runningAtMs = startedAt
     active.lastError = undefined
     active.updatedAt = startedAt
-    this.persistState()
-    this.emitChange()
+    // An event watch checking its in-memory queue does not need a disk fsync before a finding is
+    // produced: if the host crashes mid-check, the queue is rebuilt from the saved eventCursor,
+    // and any real finding persists occurrence + pendingEscalation atomically before delivery.
+    const deferPreRunPersist =
+      active.payload.kind === 'watch' && eventSourceOf(active) !== null && !active.pendingEscalation
+    if (!deferPreRunPersist) {
+      this.persistState()
+      this.emitChange()
+    }
 
     try {
       return await this.executeClaimedCronJob(active, runner, startedAt, occurrence)
@@ -2273,7 +2816,7 @@ export class LocalSchedulerService {
       this.tellRunFailed(active, runner, active.lastError, occurrence, what)
     }
     this.persistState()
-    this.emitChange()
+    this.emitChange({ syncSources: !active.enabled })
     return 'done'
   }
 
@@ -2669,11 +3212,19 @@ export class LocalSchedulerService {
           active.lastStatus = 'no-change'
           active.lastError = undefined
           active.lastOutputPreview = undefined
-          this.advanceCronAfterRun(active, checkedAt, false)
-          // The commit: the job moves on in the same write that keeps this check's baseline.
-          this.commitWatchCheck(check)
-          this.settleWatchCheckQuietly(active)
-          this.emitChange()
+          const kept = this.advanceCronAfterRun(active, checkedAt, false)
+          if (
+            stagedBaselineUnchanged(scriptPath, this.scriptsDir, this.watchCheckDir(active.id, check), check.baseline)
+          ) {
+            active.watchCheck = undefined
+            this.persistState()
+            this.removeWatchCheckDir(active.id, check)
+          } else {
+            // The commit: the job moves on in the same write that keeps this check's baseline.
+            this.commitWatchCheck(check)
+            this.settleWatchCheckQuietly(active)
+          }
+          this.emitChange({ syncSources: !kept || !active.enabled })
           return 'done'
         }
         escalation = { reason: 'change', summary: text, atMs: checkedAt }
@@ -2689,22 +3240,44 @@ export class LocalSchedulerService {
       active.pendingEscalation = escalation
       active.updatedAt = Date.now()
       if (escalation.reason === 'change') {
-        // The commit: the finding is saved with its occurrence in the same write that keeps the check's new
-        // baseline, so the two stand or fall together; delivery is retried from this record.
-        this.commitWatchCheck(check, () => {
-          active.pendingEscalation = undefined
-        })
+        if (
+          stagedBaselineUnchanged(scriptPath, this.scriptsDir, this.watchCheckDir(active.id, check), check.baseline)
+        ) {
+          active.watchCheck = undefined
+          this.persistState()
+          this.removeWatchCheckDir(active.id, check)
+        } else {
+          // The commit: the finding is saved with its occurrence in the same write that keeps the check's new
+          // baseline, so the two stand or fall together; delivery is retried from this record.
+          this.commitWatchCheck(check, () => {
+            active.pendingEscalation = undefined
+          })
+          this.settleWatchCheckQuietly(active)
+          if (!active.watchCheck) this.removeWatchCheckDir(active.id, check)
+        }
       } else {
         active.watchCheck = undefined
         this.persistState()
+        this.removeWatchCheckDir(active.id, check)
       }
-      this.settleWatchCheckQuietly(active)
-      if (!active.watchCheck) this.removeWatchCheckDir(active.id, check)
       this.emitChange()
     }
     if (!escalation) return 'done'
+    return await this.deliverWatchEscalation(active, runner, startedAt, occurrence, escalation)
+  }
+
+  private async deliverWatchEscalation(
+    active: LocalCronJobRecord,
+    runner: NonNullable<LocalSchedulerRunner>,
+    startedAt: number,
+    occurrence: LocalCronOccurrence,
+    escalation: NonNullable<LocalCronJobRecord['pendingEscalation']>,
+  ): Promise<'done' | 'busy'> {
+    if (active.payload.kind !== 'watch') return 'done'
+    const watch = active.payload
+    const on = eventSourceOf(active)
     // Only a watch with a script has a check that can fail.
-    const scriptRef = scriptPath ?? ''
+    const scriptRef = watch.scriptPath ?? ''
 
     const delivered = await this.deliverToThread(
       active,
@@ -2726,17 +3299,26 @@ export class LocalSchedulerService {
           },
     )
     if (delivered.status === 'delivered') {
+      const finishedAt = Date.now()
       active.pendingEscalation = undefined
-      this.finishThreadDelivery(active, startedAt, delivered.outcome)
+      active.runningAtMs = undefined
+      active.lastRunAtMs = finishedAt
+      active.lastDurationMs = finishedAt - startedAt
+      active.updatedAt = finishedAt
+      active.lastStatus = `thread-${delivered.outcome}`
+      active.lastError = undefined
+      const kept = this.advanceCronAfterRun(active, finishedAt, false)
+      let disabledNow = !kept || !active.enabled
       if (escalation.reason === 'change' && watch.once === true) {
         active.enabled = false
         active.lastStatus = 'done'
+        disabledNow = true
       } else if (escalation.reason === 'sensor-error') {
         active.lastStatus = 'sensor-error'
         active.lastError = escalation.summary
       }
       this.persistState()
-      this.emitChange()
+      this.emitChange({ syncSources: disabledNow })
       return 'done'
     }
     const fallbackNote =
@@ -2797,7 +3379,7 @@ export class LocalSchedulerService {
       active.lastStatus = 'error'
       active.lastError = turnResult.error
       active.lastOutputPreview = undefined
-      this.advanceCronAfterRun(active, finishedAt, true)
+      const kept = this.advanceCronAfterRun(active, finishedAt, true)
       this.tellRunFailed(
         active,
         runner,
@@ -2808,7 +3390,7 @@ export class LocalSchedulerService {
           : `Its check failed: ${escalation.summary}\n\nIts check script: ${scriptRef}`,
       )
       this.persistState()
-      this.emitChange()
+      this.emitChange({ syncSources: !kept || !active.enabled })
       return 'done'
     }
 
@@ -2824,13 +3406,15 @@ export class LocalSchedulerService {
     active.failureToldAtMs = undefined
     active.lastOutputPreview = finalText ? truncatePreview(finalText) : undefined
 
-    this.advanceCronAfterRun(active, finishedAt, false)
+    const kept = this.advanceCronAfterRun(active, finishedAt, false)
+    let disabledNow = !kept || !active.enabled
     if (escalation.reason === 'change' && watch.once === true) {
       active.enabled = false
       active.lastStatus = 'done'
+      disabledNow = true
     }
     this.persistState()
-    this.emitChange()
+    this.emitChange({ syncSources: disabledNow })
     return 'done'
   }
 
@@ -2856,7 +3440,8 @@ export class LocalSchedulerService {
         active.occurrence = undefined
         active.nextRunAtMs = nextRunAtMs
       }
-      this.persistState()
+      // Ignored event: advanceCronAfterRun already schedules a debounced cursor write when
+      // eventCursor actually advanced, so avoid synchronous fsync churn per ignored event.
       this.emitChange()
       return null
     }
@@ -2990,6 +3575,37 @@ export class LocalSchedulerService {
     }
 
     const startedAt = Date.now()
+    const intervalMs = normalizeIntervalMs(active.intervalMs)
+
+    // Evaluate quiet hours and empty checklists before persisting a running claim, and sleep
+    // straight through quiet hours until the next active window opens instead of waking every interval.
+    if (!isWithinActiveHours(active.activeHours, startedAt)) {
+      active.runningAtMs = undefined
+      active.lastRunAtMs = startedAt
+      active.lastStatus = 'skipped:quiet-hours'
+      active.nextRunAtMs = nextActiveHoursStartMs(active.activeHours, startedAt, intervalMs)
+      active.updatedAt = startedAt
+      this.heartbeatRetries.delete(active.id)
+      this.persistState()
+      this.emitChange()
+      return 'done'
+    }
+
+    if (
+      active.checklist &&
+      isHeartbeatContentEffectivelyEmpty(active.checklist)
+    ) {
+      active.runningAtMs = undefined
+      active.lastRunAtMs = startedAt
+      active.lastStatus = 'skipped:empty-checklist'
+      active.nextRunAtMs = startedAt + intervalMs
+      active.updatedAt = startedAt
+      this.heartbeatRetries.delete(active.id)
+      this.persistState()
+      this.emitChange()
+      return 'done'
+    }
+
     // Named from the check-in it is for, which only moves on at its outcome, so a retry or a restart joins it.
     const requestId = `heartbeat:${active.id}:${Math.floor(active.nextRunAtMs)}`
     active.runningAtMs = startedAt
@@ -3011,7 +3627,6 @@ export class LocalSchedulerService {
       active.lastStatus = 'failed'
       active.lastError = truncatePreview(errorText(error))
       active.updatedAt = now
-      const intervalMs = normalizeIntervalMs(active.intervalMs)
       if (attempts < OCCURRENCE_MAX_ATTEMPTS && retryDelayMs(attempts) < intervalMs) {
         this.heartbeatRetries.set(active.id, { attempts, retryAtMs: now + retryDelayMs(attempts) })
       } else {
@@ -3031,31 +3646,6 @@ export class LocalSchedulerService {
     startedAt: number,
     requestId: string,
   ): Promise<'done' | 'busy'> {
-    if (!isWithinActiveHours(active.activeHours, startedAt)) {
-      active.runningAtMs = undefined
-      active.lastRunAtMs = startedAt
-      active.lastStatus = 'skipped:quiet-hours'
-      active.nextRunAtMs = startedAt + normalizeIntervalMs(active.intervalMs)
-      active.updatedAt = startedAt
-      this.persistState()
-      this.emitChange()
-      return 'done'
-    }
-
-    if (
-      active.checklist &&
-      isHeartbeatContentEffectivelyEmpty(active.checklist)
-    ) {
-      active.runningAtMs = undefined
-      active.lastRunAtMs = startedAt
-      active.lastStatus = 'skipped:empty-checklist'
-      active.nextRunAtMs = startedAt + normalizeIntervalMs(active.intervalMs)
-      active.updatedAt = startedAt
-      this.persistState()
-      this.emitChange()
-      return 'done'
-    }
-
     const runResult = await runner.runAutomationTurn({
       conversationId: active.conversationId,
       userPrompt: resolveHeartbeatPrompt({

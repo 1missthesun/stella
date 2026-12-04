@@ -7,11 +7,13 @@ import { showSibling, useViewerSiblings } from "@/shell/workspace-stage/viewer-s
 import { removeGeneratedMediaItem } from "@/shell/display/payload-to-tab-spec";
 import type { MediaTabItem } from "@/shell/display/media-tab/media-item";
 import { useDisplayFileBlobs } from "@/shared/hooks/use-display-file-data";
-import { DisplayFileSourceContext } from "@/shared/hooks/display-file-source";
 import { useMediaStream } from "@/shared/hooks/use-media-stream-url";
+import { DisplayFileSourceContext } from "@/shared/hooks/display-file-source";
+import { canSaveDriveFile, saveDriveFileAs } from "@/features/cloud/drive-save";
 import { copyImageBlob } from "@/shell/media-clipboard";
 import { copyTextToClipboard } from "@/shared/lib/clipboard";
 import { useT } from "@/shared/i18n";
+import { revealInFolder, revealLabel } from "@/shared/lib/reveal-in-folder";
 import { ViewerItemContext, useRegisterViewerActions } from "@/shell/workspace-stage/viewer-item-context";
 import { Button, EmptyState, useImageZoom, ZOOM_GLIDE, useRetainedSurfaceActive } from "../../../kit";
 import { look, useTokens } from "../../../theme";
@@ -59,11 +61,11 @@ function ImageView({ filePaths, prompt, onSwipe }: { filePaths: string[]; prompt
   const phoneViewer = onPhone();
   const { files, error, missing, missingMessages } = useDisplayFileBlobs(filePaths, "Media preview requires the Electron host runtime.");
   // The viewer shows one image per item; a set's images are separate items it steps through.
-  const zoom = useImageZoom(0);
-  const zoomed = zoom.view.scale > 1;
-  const handleDoublePress = useCallback((at: { x: number; y: number }) => zoom.toggle(at), [zoom]);
   const active = files[0];
   const path = filePaths[0] ?? "";
+  const zoom = useImageZoom(path);
+  const zoomed = zoom.view.scale > 1;
+  const handleDoublePress = useCallback((at: { x: number; y: number }) => zoom.toggle(at), [zoom]);
   const stageTop = phoneViewer ? insets.safeTop + 6 : 0;
   const stageBottom = phoneViewer ? insets.mediaBottom : 0;
   return (
@@ -89,6 +91,7 @@ function ImageView({ filePaths, prompt, onSwipe }: { filePaths: string[]; prompt
           }}
         >
           <image
+            key={active.url}
             src={active.url}
             fit="contain"
             w={phoneViewer ? "full" : undefined}
@@ -143,7 +146,17 @@ function VideoView({ filePath }: { filePath: string }) {
   const id = `media-video-${filePath}`;
   usePauseWhenHidden(id);
   const remote = url && !url.startsWith("stella-media:") ? url : null;
-  const saveAs = window.electronAPI?.system?.saveFileAs;
+  // A Drive video (opened through CloudFileSource) is saved from the Drive; a computer's is copied.
+  const source = useContext(DisplayFileSourceContext);
+  const drivePath = source?.drivePath ?? null;
+  const copyAs = window.desktop?.system?.saveFileAs;
+  const saveAs = drivePath
+    ? canSaveDriveFile()
+      ? () => void saveDriveFileAs(drivePath, source?.driveOwner, filenameOf(filePath)).catch(() => undefined)
+      : undefined
+    : copyAs
+      ? () => void copyAs(filePath, filenameOf(filePath))
+      : undefined;
   const stageTop = phoneViewer ? insets.safeTop + 6 : 0;
   const stageBottom = phoneViewer ? insets.mediaBottom : 0;
   return (
@@ -156,7 +169,7 @@ function VideoView({ filePath }: { filePath: string }) {
           src={remote ?? filePath}
           frame={phoneViewer ? { grow: 1, minH: 0, w: "full" } : undefined}
           onFullSize={() => fileViewer.expand()}
-          onMore={saveAs ? () => void saveAs(filePath, filenameOf(filePath)) : undefined}
+          onMore={saveAs}
           onError={onError}
         />
       )}
@@ -188,10 +201,8 @@ function AudioView({ filePath }: { filePath: string }) {
  * it is, and a file on this computer can be shown in its folder. A Drive file's path isn't on this computer.
  */
 function DownloadView({ filePath, label, variant }: { filePath: string; label: string; variant: "model3d" | "download" }) {
-  const t = useT();
   const tk = useTokens();
-  const reveal = window.electronAPI?.system?.showItemInFolder;
-  const onComputer = !useContext(DisplayFileSourceContext)?.drivePath && Boolean(reveal);
+  const onComputer = !useContext(DisplayFileSourceContext)?.drivePath;
   return (
     <row gap={12} py={14} px={4} align="center">
       <box w={48} h={48} radius={12} center fill={tk.c.surfaceBase} border={tk.c.borderWeak}>
@@ -207,8 +218,8 @@ function DownloadView({ filePath, label, variant }: { filePath: string; label: s
         ) : null}
         {onComputer ? (
           <row>
-            <Button size="small" variant="secondary" onPress={() => reveal?.(filePath)}>
-              {t("shell.display.media.revealInFinder")}
+            <Button size="small" variant="secondary" onPress={() => revealInFolder(filePath)}>
+              {revealLabel()}
             </Button>
           </row>
         ) : null}
@@ -297,10 +308,10 @@ export const MediaTabContent = ({ item }: { item: MediaTabItem }) => {
   const edgeToEdge = onPhone() && item.asset.kind === "image";
   return (
     <col id={`media-tab-${item.id}`} grow={1} minH={0} w="full">
-      <col grow={1} minH={0} pt={edgeToEdge ? 0 : 4} pr={edgeToEdge ? 0 : 10} pb={edgeToEdge ? 0 : 8} pl={edgeToEdge ? 0 : 10} align="center" justify="center">
+      <col grow={1} minH={0} pt={4} pr={10} pb={8} pl={10} align="center" justify="center">
         <MediaPreview asset={item.asset} prompt={item.prompt} onSwipe={step} />
       </col>
-      {item.prompt && !edgeToEdge ? (
+      {item.prompt ? (
         <col maxW={72 * 7} selfAlign="center" px={16} pb={8}>
           <HeroPrompt text={item.prompt} />
         </col>

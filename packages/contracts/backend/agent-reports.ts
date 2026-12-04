@@ -31,6 +31,12 @@ export const agentReportReceipt = (reportId: string): string =>
     ? reportId
     : `report:${fnv1a64(reportId)}:${reportId.length}`;
 
+/** A note about a report (`kind` a short prefix such as "note:late"), as an id that fits a receipt and never reads as a report's. */
+export const agentReportNoteId = (kind: string, reportId: string): string => {
+  const plain = `${kind}:${reportId}`;
+  return plain.length <= AGENT_REPORT_RECEIPT_MAX_CHARS ? plain : `${kind}:${fnv1a64(reportId)}:${reportId.length}`;
+};
+
 export const parseAgentReportId = (
   value: string,
 ): { threadId: string; attemptGeneration: number } | null => {

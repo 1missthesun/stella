@@ -32,6 +32,11 @@
         "reasoningEffortLabel": "Глубина рассуждений",
         "triggerLabel": "Модель: {model}",
         "updateFailedTitle": "Не удалось обновить настройки моделей"
+      },
+      "emotes": {
+        "report": "Пожаловаться на эмоут",
+        "reportFailed": "Не удалось отправить жалобу на эмоут.",
+        "reported": "Жалоба на {name} отправлена"
       }
     }
   },
@@ -85,7 +90,6 @@
         }
       },
       "plan": {
-        "lede": "Одна и та же Stella в каждом плане. Старшие планы дают больше использования.",
         "heading": "Выберите план",
         "recommended": "Рекомендуем",
         "currentPlan": "Текущий план",
@@ -95,16 +99,16 @@
         "noCard": "Карта не нужна"
       },
       "includes": {
-        "media": "Изображения, видео, музыка и 3D",
         "voice": "Диктовка и чтение вслух",
         "byok": "Свои модели и ключи",
-        "freeReach": "~45 replies or ~10 min live voice (one-time)",
-        "plusReach": "~500 replies or ~300 min live voice a month",
-        "proReach": "~450 smarter replies or ~800 min live voice a month",
-        "maxReach": "~950 smarter replies or ~1,700 min live voice a month",
-        "smarterChat": "Smarter model in chat",
-        "smarterEverywhere": "Smarter model in chat and every task",
-        "manyTasks": "Run many tasks at once"
+        "models": "Модели Stella включены",
+        "liveVoice": "Живой голос включён",
+        "mediaIncluded": "Изображения, видео, музыка и 3D включены",
+        "cloud": "Облако включено: задачи продолжают работать при выключенном компьютере",
+        "proUsage": "Лимит в 2,5 раза больше, чем в Plus",
+        "maxUsage": "Лимит в 5 раз больше, чем в Plus",
+        "manyTasks": "Запускайте много задач одновременно",
+        "pooled": "Один бюджет на всё, в любом сочетании. Pro и Max умножают весь бюджет."
       },
       "mobile": {
         "usageRow": "Этот месяц",
@@ -133,6 +137,10 @@
       "sheetTitle": "Добавить в чат",
       "tooManyBody": "За один раз можно прикрепить не более {count} файлов.",
       "tooManyTitle": "Слишком много файлов"
+    },
+    "heldSend": {
+      "title": "Войдите, чтобы продолжить бесплатно",
+      "description": "Подписка на ИИ не нужна. Сообщение отправится, как только вы войдёте."
     },
     "turnHold": {
       "signIn": "Ожидаем, когда вы войдёте в {provider} на {computer}",
@@ -695,6 +703,11 @@
       "connectButton": "Подключить",
       "connectOwn": "Подключить свой сервер",
       "connectOwnHint": "Запускаете Stella в своём аккаунте Cloudflare? Свяжите с ним этот телефон.",
+      "entry": "Свой хостинг",
+      "pairTitle": "Связать с компьютером (P2P)",
+      "pairBody": "Подключитесь напрямую к Stella на компьютере через вашу сеть или прямое соединение. Без облачного аккаунта.",
+      "serverTitle": "Собственный сервер",
+      "serverBody": "Подключитесь к своему серверу Stella по коду или ссылке для связывания.",
       "connecting": "Подключение…",
       "errorAttempts": "Слишком много попыток с этим кодом. Создайте новый на сервере.",
       "errorExpired": "Срок действия кода истёк или он уже использован. Создайте новый на сервере.",
@@ -805,31 +818,6 @@
       "useBackgroundColorLabel": "Использовать цвет фона {name}",
       "useBackgroundLabel": "Использовать фон {name}",
       "useThemeLabel": "Использовать тему {name}",
-      "userAsk": {
-        "ceiling": "Насколько громко можно",
-        "ceilingSub": "Самый высокий уровень, до которого может дойти вопрос.",
-        "level": {
-          "alert": "Оповещение",
-          "breakthrough": "Прорваться",
-          "chat": "Чат",
-          "notify": "Уведомить"
-        },
-        "quietCeiling": "Предел в тихие часы",
-        "quietEnd": "Окончание",
-        "quietHours": "Тихие часы",
-        "quietHoursSub": "С {start} до {end}",
-        "quietStart": "Начало",
-        "rateLimit": "Прерывания",
-        "rateLimitSub": "Не больше такого числа вопросов в час.",
-        "rateLimitValue": "{count}/ч",
-        "saveFailed": "Не удалось сохранить. Попробуйте снова.",
-        "section": "Когда Stella ждёт вас",
-        "sound": "Звук",
-        "soundSub": "Воспроизводить звук при появлении вопроса.",
-        "stepDown": "Уменьшить {label}",
-        "stepUp": "Увеличить {label}",
-        "unavailable": "Эти настройки пока недоступны."
-      },
       "voiceSection": "Голос"
     },
     "sidebar": {
@@ -1006,12 +994,18 @@
       "description": "Использовать сохранённые воспоминания в ответах. Выключение их не удаляет.",
       "title": "Память"
     },
+    "askNotifications": {
+      "title": "Уведомлять, когда я нужен Stella"
+    },
     "reasoningEffort": {
       "high": "Высокая",
       "low": "Низкая",
       "max": "Максимум",
       "medium": "Средняя",
       "xhigh": "Экстра"
+    },
+    "tabs": {
+      "ai": "Тарифы ИИ"
     },
     "voiceAgent": {
       "description": "Показывать кнопки голоса и звонков. Диктовка работает в любом случае.",
@@ -1022,6 +1016,10 @@
     },
     "secureValues": {
       "added": "Добавлено {added}"
+    },
+    "emotes": {
+      "description": "Stella использует анимированные эмоуты вместо эмодзи в сообщениях и реакциях. Эмоуты из 7TV и BetterTTV.",
+      "title": "Эмоуты"
     }
   },
   "shell": {
@@ -1282,6 +1280,9 @@
         "showLess": "Свернуть"
       }
     }
+  },
+  "contextMenu": {
+    "copyLink": "Копировать ссылку"
   },
   "email": {
     "title": "Почта",

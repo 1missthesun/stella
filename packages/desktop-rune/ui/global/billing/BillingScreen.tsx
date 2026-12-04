@@ -18,7 +18,7 @@ import { backendClient } from "@/platform/backend/backend-client";
 import { useBackendValue } from "@/platform/backend/use-backend-view";
 import { useLocale, useT } from "@/shared/i18n";
 import { useAuthSessionState } from "@/global/auth/hooks/use-auth-session-state";
-import { openExternalUrl } from "@/platform/electron/open-external";
+import { openExternalUrl } from "@/platform/desktop/open-external";
 import { planUsageDialog } from "@/global/billing/plan-usage-dialog-store";
 import { storeCheckoutFields } from "./store-checkout";
 import { useTopInset } from "../../shell/top-inset";
@@ -29,6 +29,7 @@ import {
   connectPlanOfferEnabled,
   openConnectPlan,
 } from "@/features/chat/connect-plan/connect-plan";
+import { getCachedDateTimeFormat, getCachedNumberFormat } from "@/app/usage/format";
 import { router } from "../../app/route-store";
 
 type Translate = ReturnType<typeof useT>;
@@ -36,23 +37,34 @@ type Busy = "checkout" | "portal" | "credit" | null;
 
 const HOUR = 60 * 60 * 1000;
 
+const USD_OPTS: Intl.NumberFormatOptions = { style: "currency", currency: "USD", minimumFractionDigits: 2 };
+const WHOLE_USD_OPTS: Intl.NumberFormatOptions = { style: "currency", currency: "USD", maximumFractionDigits: 0 };
+const TIME_OPTS: Intl.DateTimeFormatOptions = { hour: "numeric", minute: "2-digit" };
+const WEEKDAY_OPTS: Intl.DateTimeFormatOptions = { weekday: "long", hour: "numeric", minute: "2-digit" };
+const DAY_OPTS: Intl.DateTimeFormatOptions = { month: "short", day: "numeric" };
+const PERCENT_OPTS: Intl.NumberFormatOptions = { style: "percent", maximumFractionDigits: 0 };
+
 const useFormatters = (locale: string) =>
-  useMemo(() => {
-    const usd = new Intl.NumberFormat(locale, { style: "currency", currency: "USD", minimumFractionDigits: 2 });
-    const whole = new Intl.NumberFormat(locale, { style: "currency", currency: "USD", maximumFractionDigits: 0 });
-    const time = new Intl.DateTimeFormat(locale, { hour: "numeric", minute: "2-digit" });
-    const weekday = new Intl.DateTimeFormat(locale, { weekday: "long", hour: "numeric", minute: "2-digit" });
-    const day = new Intl.DateTimeFormat(locale, { month: "short", day: "numeric" });
-    const percent = new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 0 });
-    return {
-      percent: (used: number, limit: number) => percent.format(usedShare(used, limit) / 100),
-      usd: (value: number) => usd.format(value),
-      amount: (value: number) => (Number.isInteger(value) ? whole.format(value) : usd.format(value)),
-      day: (ms: number) => day.format(ms),
+  useMemo(
+    () => ({
+      percent: (used: number, limit: number) =>
+        getCachedNumberFormat(locale, "billing:pct", PERCENT_OPTS).format(usedShare(used, limit) / 100),
+      usd: (value: number) => getCachedNumberFormat(locale, "billing:usd", USD_OPTS).format(value),
+      amount: (value: number) =>
+        (Number.isInteger(value)
+          ? getCachedNumberFormat(locale, "billing:whole", WHOLE_USD_OPTS)
+          : getCachedNumberFormat(locale, "billing:usd", USD_OPTS)
+        ).format(value),
+      day: (ms: number) => getCachedDateTimeFormat(locale, "billing:day", DAY_OPTS).format(ms),
       when: (ms: number, now: number) =>
-        ms - now < 24 * HOUR ? time.format(ms) : ms - now < 7 * 24 * HOUR ? weekday.format(ms) : day.format(ms),
-    };
-  }, [locale]);
+        ms - now < 24 * HOUR
+          ? getCachedDateTimeFormat(locale, "billing:time", TIME_OPTS).format(ms)
+          : ms - now < 7 * 24 * HOUR
+            ? getCachedDateTimeFormat(locale, "billing:weekday", WEEKDAY_OPTS).format(ms)
+            : getCachedDateTimeFormat(locale, "billing:day", DAY_OPTS).format(ms),
+    }),
+    [locale],
+  );
 
 type Formatters = ReturnType<typeof useFormatters>;
 
@@ -71,7 +83,7 @@ const errorText = (error: unknown, fallback: string) =>
 const getBillingReturnUrl = async (): Promise<string> => {
   let baseUrl = (import.meta.env.VITE_STELLA_WEB_URL as string | undefined)?.trim() || "https://stella.sh";
   try {
-    const resolved = await window.electronAPI?.website?.getBaseUrl?.();
+    const resolved = await window.desktop?.website?.getBaseUrl?.();
     if (resolved) baseUrl = resolved;
   } catch {}
   return new URL("/billing", baseUrl).toString();
@@ -89,21 +101,23 @@ export const planIncludesLines = (plan: BillingPlan, t: Translate): string[] => 
   const def = PLAN_CATALOG[plan];
   const drive = t("billing.v3.includes.drive", { size: formatStorageSize(def.limits.driveBytes) });
   if (plan === "free") {
-    return [t("billing.v3.includes.freeReach"), t("billing.v3.includes.voice"), t("billing.v3.includes.byok"), drive];
+    return [t("billing.v3.includes.voice"), t("billing.v3.includes.byok")];
   }
+  // Everything on a paid plan draws on its one budget, so the lines name no
+  // per-feature allowance; Pro and Max are multiples of Plus's whole budget.
+  const included = [
+    t("billing.v3.includes.models"),
+    t("billing.v3.includes.liveVoice"),
+    t("billing.v3.includes.mediaIncluded"),
+    t("billing.v3.includes.cloud"),
+  ];
   if (plan === "plus") {
-    return [t("billing.v3.includes.plusReach"), t("billing.v3.includes.smarterChat"), t("billing.v3.includes.media"), drive];
+    return [...included, drive];
   }
   if (plan === "pro") {
-    return [
-      t("billing.v3.includes.proReach"),
-      t("billing.v3.includes.smarterEverywhere"),
-      t("billing.v3.includes.manyTasks"),
-      t("billing.v3.includes.media"),
-      drive,
-    ];
+    return [t("billing.v3.includes.proUsage"), t("billing.v3.includes.manyTasks"), ...included, drive];
   }
-  return [t("billing.v3.includes.maxReach"), t("billing.v3.includes.smarterEverywhere"), t("billing.v3.includes.media"), drive];
+  return [t("billing.v3.includes.maxUsage"), ...included, drive];
 };
 
 type Layout = { narrow: boolean };
@@ -227,12 +241,13 @@ export function BillingPanel() {
   const [width, setWidth] = useState(0);
   const layout: Layout = { narrow: width > 0 && width <= 640 };
 
+  const hasAccount = Boolean(hasConnectedAccount && status?.authenticated && !status.isAnonymous);
+
   useEffect(() => {
+    if (!hasAccount) return;
     const id = window.setInterval(() => setNow(Date.now()), 60_000);
     return () => window.clearInterval(id);
-  }, []);
-
-  const hasAccount = Boolean(hasConnectedAccount && status?.authenticated && !status.isAnonymous);
+  }, [hasAccount]);
 
   const loaded = status !== undefined;
   useEffect(() => {
@@ -460,13 +475,10 @@ function UsageSection({
       ) : null}
 
       {oneTime ? null : (
-        <>
-          <row {...s.billingWindows} {...(layout.narrow ? s.billingWindowsNarrow : null)} columns={layout.narrow ? 1 : 2}>
-            <UsageWindow label={rollingLabel} used={usage.rollingUsedUsd} limit={usage.rollingLimitUsd} resetsAt={usage.rollingResetsAt} f={f} t={t} resets={resets} />
-            <UsageWindow label={t("billing.v3.usage.weekly")} used={usage.weeklyUsedUsd} limit={usage.weeklyLimitUsd} resetsAt={usage.weeklyResetsAt} f={f} t={t} resets={resets} />
-          </row>
-          <T {...s.billingPlansNote}>{t("billing.v3.usage.pacingNote")}</T>
-        </>
+        <row {...s.billingWindows} {...(layout.narrow ? s.billingWindowsNarrow : null)} columns={layout.narrow ? 1 : 2}>
+          <UsageWindow label={rollingLabel} used={usage.rollingUsedUsd} limit={usage.rollingLimitUsd} resetsAt={usage.rollingResetsAt} f={f} t={t} resets={resets} />
+          <UsageWindow label={t("billing.v3.usage.weekly")} used={usage.weeklyUsedUsd} limit={usage.weeklyLimitUsd} resetsAt={usage.weeklyResetsAt} f={f} t={t} resets={resets} />
+        </row>
       )}
     </col>
   );
@@ -516,7 +528,7 @@ function PlanSection({
   };
 
   return (
-    <Section id="billing-plans" first={first} title={t("billing.v3.plan.heading")} lede={t("billing.v3.plan.lede")}>
+    <Section id="billing-plans" first={first} title={t("billing.v3.plan.heading")} lede={t("billing.v3.includes.pooled")}>
       <row {...s.billingPlans} columns={cols} role="list">
         {PLAN_ORDER.map((id, index) => {
           const def = PLAN_CATALOG[id];
@@ -567,13 +579,9 @@ function PlanSection({
           );
         })}
       </row>
-      <T {...s.billingPlansNote}>
-        {busy === "checkout" || busy === "portal"
-          ? t("billing.v3.opening")
-          : isPaid
-            ? t("billing.v3.plan.changeHint")
-            : t("billing.v3.plan.checkoutHint")}
-      </T>
+      {busy === "checkout" || busy === "portal" ? (
+        <T {...s.billingPlansNote}>{t("billing.v3.opening")}</T>
+      ) : null}
       {isPaid ? (
         <col {...s.billingRows}>
           <Row
@@ -696,7 +704,6 @@ function CreditSection({
             </BillingButton>
           </row>
           {inputError ? <T {...s.billingFieldError}>{inputError}</T> : null}
-          <T {...s.billingCreditHint}>{t("billing.v3.credit.addHint")}</T>
         </col>
       </row>
     </Section>

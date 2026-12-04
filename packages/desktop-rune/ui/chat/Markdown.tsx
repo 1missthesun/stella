@@ -1,12 +1,11 @@
 import { memo, useCallback, useMemo, useState } from "react";
-import { cloudWorldDriveName, isCloudWorkspacePath } from "@stella/contracts/cloud-world-paths";
-import { driveLinkPath } from "@stella/contracts/cloud-world-paths";
+import { isCloudWorkspacePath } from "@stella/contracts/cloud-world-paths";
 import { openCloudAppPanel } from "@/features/cloud/open-cloud-app-panel";
 import { maybeHandleCanvasShareUrl } from "@/features/canvas-share/open-shared-canvas";
 import { normalizedHttpUrl, openUrlInStellaBrowser } from "@/features/chat/lib/stella-web-links";
 import { openLocalPath, showOpenPathError } from "@/features/chat/lib/open-local-path";
 import { useOpenConversationFile } from "@/features/cloud/use-cloud-drive-open";
-import { cloudDriveEntry } from "@/features/workspace-display/derive-conversation-files";
+import { driveLinkEntry } from "@/features/workspace-display/derive-conversation-files";
 import { shouldUseBoundedMarkdownPlaintext } from "@/features/chat/streaming/markdown-chunks";
 import { translateNow } from "@/shared/i18n";
 import { derive, useTokens } from "../theme";
@@ -15,6 +14,8 @@ import { fetchedImageSources, prepareChatMarkdown, stellaAppSlug, stellaFilePath
 import { BUBBLE_FEATURES, CHAT_TABLE_HEADER_WEIGHT, useChatSurfaceLook } from "./chat-text";
 import { rune } from "./engine";
 import { onPhone } from "../shell/phone";
+import { plainEmoteText } from "@stella/contracts/emotes";
+import { useEmoteLookup, useEmoteSources } from "@/features/emotes/emotes-store";
 
 interface MarkdownProps {
   text: string;
@@ -33,17 +34,17 @@ interface MarkdownProps {
   driveOwner?: string | null;
 }
 
-/** Opens a chat web link as a reply's links do: a Safari sheet on a phone, Stella's browser (or the system one) on a computer. */
+/** Opens a chat web link as a reply's links open: a Safari sheet on a phone, else in Stella's browser, or the system browser without one. */
 export const openChatWebLink = (url: string) => {
   if (maybeHandleCanvasShareUrl(url)) return;
   // A phone opens a reply's web link in a Safari sheet, as packages/mobile's `openWebLink` does.
   if (onPhone()) return void rune().shell.openExternal(url, { inApp: true });
-  const api = window.electronAPI?.browserView;
+  const api = window.desktop?.browserView;
   if (!api) {
-    void window.electronAPI?.system?.openExternal(url);
+    void window.desktop?.system?.openExternal(url);
     return;
   }
-  void openUrlInStellaBrowser(url, api).catch(() => window.electronAPI?.system?.openExternal(url));
+  void openUrlInStellaBrowser(url, api).catch(() => window.desktop?.system?.openExternal(url));
 };
 
 const openLocal = (filePath: string) => {
@@ -80,9 +81,11 @@ export const Markdown = memo(function Markdown({ text, cacheKey, hideHorizontalR
   }, [t, style, tables.withFrame, code.withCopied, joinSelection, textWidth]);
   const linkStyles = derive(t, "chat-markdown-links", (t) => [{ prefix: "stella-file:", color: t.c.textInteractive, underline: t.c.textInteractive }]);
   const hiddenKey = hiddenFilePaths?.join("\0") ?? "";
+  const emoteLookup = useEmoteLookup();
+  const emotes = useEmoteSources();
   const source = useMemo(
-    () => prepareChatMarkdown(text, { hideHorizontalRules, hiddenFilePaths: hiddenKey ? hiddenKey.split("\0") : [] }),
-    [hiddenKey, hideHorizontalRules, text],
+    () => plainEmoteText(prepareChatMarkdown(text, { hideHorizontalRules, hiddenFilePaths: hiddenKey ? hiddenKey.split("\0") : [] }), emoteLookup),
+    [hiddenKey, hideHorizontalRules, text, emoteLookup],
   );
   const images = useMemo(() => fetchedImageSources(source), [source]);
   const onLink = useCallback(
@@ -91,9 +94,9 @@ export const Markdown = memo(function Markdown({ text, cacheKey, hideHorizontalR
       if (slug) return openCloudAppPanel({ appId: slug });
       const filePath = stellaFilePath(href);
       if (filePath !== null) {
-        const drivePath = driveLinkPath(filePath);
-        if (drivePath) {
-          void openFile(cloudDriveEntry({ path: drivePath, name: cloudWorldDriveName(drivePath), sizeBytes: 0, contentType: "application/octet-stream", kind: "link" }, Date.now(), driveOwner));
+        const driveEntry = driveLinkEntry(filePath, Date.now(), driveOwner);
+        if (driveEntry) {
+          void openFile(driveEntry);
           return;
         }
         return openLocal(filePath);
@@ -107,13 +110,13 @@ export const Markdown = memo(function Markdown({ text, cacheKey, hideHorizontalR
   if (plainTextFrom === undefined ? shouldUseBoundedMarkdownPlaintext(text.length) : text.length >= plainTextFrom) {
     return (
       <text {...surface.text} color={t.c.chatAssistantBubbleText} features={BUBBLE_FEATURES} wrapAnywhere selectable onContextMenu={onContextMenu}>
-        {text}
+        {plainEmoteText(text, emoteLookup)}
       </text>
     );
   }
   return (
     <>
-      <markdown id={`md:${cacheKey ?? anonKey}`} src={source} selectable wrapAnywhere mdStyle={mdStyle} linkStyles={linkStyles} images={images} imageRadius={6} onLink={onLink} onCodeAction={code.onCodeAction} onTableAction={tables.onTableAction} onContextMenu={onContextMenu} w="fit" maxW="full" />
+      <markdown id={`md:${cacheKey ?? anonKey}`} src={source} selectable wrapAnywhere mdStyle={mdStyle} linkStyles={linkStyles} images={images} emotes={emotes} imageRadius={6} onLink={onLink} onCodeAction={code.onCodeAction} onTableAction={tables.onTableAction} onContextMenu={onContextMenu} w="fit" maxW="full" />
       {tables.overlay}
     </>
   );

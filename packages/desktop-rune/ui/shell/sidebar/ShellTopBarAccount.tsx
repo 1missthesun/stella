@@ -35,7 +35,7 @@ export function SettingsMenuItems({ destinations, withPlan }: { destinations: Se
           </MenuItem>
           {index === 0 && withPlan ? (
             <MenuItem id="settings-menu-plan" icon={Icons.stella.CreditCard} onSelect={() => planUsageDialog.open()}>
-              Plan &amp; usage
+              {"Plan & usage"}
             </MenuItem>
           ) : null}
         </Fragment>

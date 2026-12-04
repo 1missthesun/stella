@@ -1,4 +1,4 @@
-import { stellaUsageLimitOf } from "@stella/contracts/stella-usage-limit";
+import { stellaUsageLimitOf, stripStellaUsageLimitMark } from "@stella/contracts/stella-usage-limit";
 import { browserAttachmentUploads, useBrowserAttachmentUploads } from "@/features/cloud/browser-chat-attachments";
 import { removeNotSent, retryNotSent } from "@/features/chat/not-sent-recovery";
 import { APP_TRACKING } from "../kit/compat";
@@ -53,7 +53,7 @@ function LinkButton({ label, onPress }: { label: string; onPress: () => void }) 
 export function SendFailedMark({ clientMsgId, reason }: { clientMsgId: string; reason: string }) {
   const t = useTokens();
   return (
-    <row justify="end" align="center" gap={6} mt={4} title={reason}>
+    <row justify="end" align="center" gap={6} mt={4} title={stripStellaUsageLimitMark(reason)}>
       {stellaUsageLimitOf(reason) ? (
         <box w={6} h={6} radius={radius.full} fill={t.c.textMuted} opacity={0.6} />
       ) : (

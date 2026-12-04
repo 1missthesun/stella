@@ -119,7 +119,7 @@ function Controls() {
             <TextField id="tf-1" label="Name" placeholder="Your name" />
           </col>
           <col w={300}>
-            <TextField id="tf-2" label="Email" value="rahul@stella.sh" description="We'll send a sign-in link." />
+            <TextField id="tf-2" label="Email" value="you@stella.sh" description="We'll send a sign-in link." />
           </col>
           <col w={300}>
             <TextField id="tf-3" label="Code" value="12" error="Enter the 6-digit code." />
@@ -136,7 +136,7 @@ function Controls() {
           <Keybind keys={["⌘", "K"]} />
           <Keybind keys={["Ctrl", "Shift", "P"]} />
           <Avatar fallback="Stella" size="small" />
-          <Avatar fallback="Rahul" />
+          <Avatar fallback="Stella" />
           <Avatar fallback="omarchy" size="large" />
           <WorkingDots />
           <StellaMark size={16} />

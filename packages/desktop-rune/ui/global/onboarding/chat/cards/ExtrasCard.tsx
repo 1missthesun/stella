@@ -1,10 +1,10 @@
 import { AppWindowMac, Button, Check, Eye, Globe, LoaderCircle, T } from "../../../../kit/compat";
-import extensionIcon from "../../../../../../desktop-ui/public/stella-extension-icon-128.png";
+import extensionIcon from "../../../../../public/stella-extension-icon-128.png";
 import { useOnboardingChat } from "../onboarding-chat.styles";
 import { usePrimitives } from "../../../shared/primitives.styles";
 import { useCallback, useEffect, useState } from "react";
-import { openExternalUrl } from "@/platform/electron/open-external";
-import { getPlatform } from "@/platform/electron/platform";
+import { openExternalUrl } from "@/platform/desktop/open-external";
+import { getPlatform } from "@/platform/desktop/platform";
 import { useT } from "@/shared/i18n";
 import {
   useDesktopPermissions,
@@ -55,7 +55,7 @@ function useGmailConnect(enabled: boolean) {
 
   useEffect(() => {
     if (!enabled) return;
-    const api = window.electronAPI?.nativeIntegrations;
+    const api = window.desktop?.nativeIntegrations;
     if (!api?.list) return;
     let cancelled = false;
     void api
@@ -73,7 +73,7 @@ function useGmailConnect(enabled: boolean) {
   }, [enabled]);
 
   const connect = useCallback(async () => {
-    const api = window.electronAPI?.nativeIntegrations;
+    const api = window.desktop?.nativeIntegrations;
     if (!api?.enable) {
       setPhase("error");
       return;
@@ -247,7 +247,7 @@ export function ExtrasCard({ active, answered, canConnectGmail, onAnswer }: Extr
       ) : null}
 
       <row {...s.obcActions}>
-        <Button variant="primary" disabled={!active} onClick={() => onAnswer("done")}>
+        <Button variant="primary" size="large" disabled={!active} onClick={() => onAnswer("done")}>
           {t("onboarding.chat.extras.start")}
         </Button>
         <row {...s.obcActionsSpacer} />

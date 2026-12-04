@@ -32,6 +32,11 @@
         "reasoningEffortLabel": "Míra uvažování",
         "triggerLabel": "Model: {model}",
         "updateFailedTitle": "Nepodařilo se aktualizovat nastavení modelů"
+      },
+      "emotes": {
+        "report": "Nahlásit emote",
+        "reportFailed": "Emote se nepodařilo nahlásit.",
+        "reported": "{name} nahlášen"
       }
     }
   },
@@ -85,7 +90,6 @@
         }
       },
       "plan": {
-        "lede": "Stejná Stella v každém tarifu. Větší tarify dávají více využití.",
         "heading": "Vyberte si tarif",
         "recommended": "Doporučeno",
         "currentPlan": "Aktuální tarif",
@@ -95,16 +99,16 @@
         "noCard": "Bez platební karty"
       },
       "includes": {
-        "media": "Obrázky, video, hudba a 3D",
         "voice": "Diktování a předčítání",
         "byok": "Vlastní modely a klíče",
-        "freeReach": "~45 replies or ~10 min live voice (one-time)",
-        "plusReach": "~500 replies or ~300 min live voice a month",
-        "proReach": "~450 smarter replies or ~800 min live voice a month",
-        "maxReach": "~950 smarter replies or ~1,700 min live voice a month",
-        "smarterChat": "Smarter model in chat",
-        "smarterEverywhere": "Smarter model in chat and every task",
-        "manyTasks": "Run many tasks at once"
+        "models": "Modely Stella v ceně",
+        "liveVoice": "Živý hlas v ceně",
+        "mediaIncluded": "Obrázky, video, hudba a 3D v ceně",
+        "cloud": "Cloud v ceně, takže úkoly běží dál i s vypnutým počítačem",
+        "proUsage": "2,5× víc využití než Plus",
+        "maxUsage": "5× víc využití než Plus",
+        "manyTasks": "Spouštějte mnoho úkolů najednou",
+        "pooled": "Jeden rozpočet na všechno, v libovolném poměru. Pro a Max násobí celý rozpočet."
       },
       "mobile": {
         "usageRow": "Tento měsíc",
@@ -133,6 +137,10 @@
       "sheetTitle": "Přidat do chatu",
       "tooManyBody": "Najednou můžete přiložit nejvýše {count} souborů.",
       "tooManyTitle": "Příliš mnoho souborů"
+    },
+    "heldSend": {
+      "title": "Přihlaste se a pokračujte zdarma",
+      "description": "Nepotřebujete žádné předplatné AI. Zpráva se odešle, jakmile se přihlásíte."
     },
     "turnHold": {
       "signIn": "Čeká se, až se přihlásíte k {provider} na počítači {computer}",
@@ -695,6 +703,11 @@
       "connectButton": "Připojit",
       "connectOwn": "Připojit vlastní server",
       "connectOwnHint": "Provozujete Stellu na vlastním účtu Cloudflare? Spárujte s ním tento telefon.",
+      "entry": "Vlastní hosting",
+      "pairTitle": "Spárovat s počítačem (P2P)",
+      "pairBody": "Připojte se přímo ke Stelle na svém počítači přes síť nebo přímé spojení. Bez cloudového účtu.",
+      "serverTitle": "Vlastní server",
+      "serverBody": "Připojte se ke svému serveru Stella pomocí párovacího kódu nebo odkazu.",
       "connecting": "Připojuji…",
       "errorAttempts": "Příliš mnoho pokusů s tímto kódem. Vytvořte na serveru nový.",
       "errorExpired": "Platnost párovacího kódu vypršela nebo už byl použit. Vytvořte na serveru nový.",
@@ -805,31 +818,6 @@
       "useBackgroundColorLabel": "Použít barvu pozadí {name}",
       "useBackgroundLabel": "Použít pozadí {name}",
       "useThemeLabel": "Použít motiv {name}",
-      "userAsk": {
-        "ceiling": "Jak daleko může zajít",
-        "ceilingSub": "Nejvýš, kam se otázka smí dostat.",
-        "level": {
-          "alert": "Výstraha",
-          "breakthrough": "Prorazit",
-          "chat": "Chat",
-          "notify": "Oznámení"
-        },
-        "quietCeiling": "Limit během ticha",
-        "quietEnd": "Konec",
-        "quietHours": "Tiché hodiny",
-        "quietHoursSub": "{start} až {end}",
-        "quietStart": "Začátek",
-        "rateLimit": "Přerušení",
-        "rateLimitSub": "Nejvýš tolik otázek za hodinu.",
-        "rateLimitValue": "{count}/h",
-        "saveFailed": "Uložení se nepodařilo. Zkus to znovu.",
-        "section": "Když tě Stella potřebuje",
-        "sound": "Zvuk",
-        "soundSub": "Přehrát zvuk, když přijde otázka.",
-        "stepDown": "Snížit {label}",
-        "stepUp": "Zvýšit {label}",
-        "unavailable": "Tato nastavení ještě nejsou dostupná."
-      },
       "voiceSection": "Hlas"
     },
     "sidebar": {
@@ -1006,12 +994,18 @@
       "description": "Používat uložené vzpomínky v odpovědích. Vypnutí je nesmaže.",
       "title": "Paměť"
     },
+    "askNotifications": {
+      "title": "Upozornit mě, když mě Stella potřebuje"
+    },
     "reasoningEffort": {
       "high": "Vysoká",
       "low": "Nízká",
       "max": "Maximální",
       "medium": "Střední",
       "xhigh": "Extra"
+    },
+    "tabs": {
+      "ai": "Tarify AI"
     },
     "voiceAgent": {
       "description": "Zobrazí ovládání hlasu a hovorů. Diktování funguje tak jako tak.",
@@ -1022,6 +1016,10 @@
     },
     "secureValues": {
       "added": "Přidáno {added}"
+    },
+    "emotes": {
+      "description": "Stella používá ve zprávách a reakcích místo emoji animované emoty. Emoty ze 7TV a BetterTTV.",
+      "title": "Emoty"
     }
   },
   "shell": {
@@ -1282,6 +1280,9 @@
         "showLess": "Zobrazit méně"
       }
     }
+  },
+  "contextMenu": {
+    "copyLink": "Kopírovat odkaz"
   },
   "email": {
     "title": "E-mail",

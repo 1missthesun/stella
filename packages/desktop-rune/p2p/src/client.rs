@@ -10,21 +10,82 @@ use iroh::EndpointId;
 use iroh::endpoint::{Connection, ConnectionError};
 use serde_json::{Value, json};
 use tokio::sync::{Notify, watch};
+use tokio_stream::StreamExt;
 
 use crate::pairing::{self, Code};
 use crate::store::{Computer, now_ms};
 use crate::{ALPN, CLOSE_NOT_PAIRED, CLOSE_REPLACED, CLOSE_REVOKED, ComputerLink, Inner, PAIR_ALPN, lock, wire};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
-const MAX_BACKOFF: Duration = Duration::from_secs(5);
+/// Head-start for direct LAN IPs before opening a relay fallback attempt in parallel.
+/// Same-LAN peers connect in ~5-20 ms with zero relay server round trips; cross-network peers
+/// seamlessly engage the relay after this brief window (or immediately if direct fails early).
+const DIRECT_HEAD_START: Duration = Duration::from_millis(150);
+const FAST_MAX_BACKOFF: Duration = Duration::from_secs(5);
+const IDLE_MAX_BACKOFF: Duration = Duration::from_secs(20);
+const SUSTAINED_OFFLINE_AFTER: Duration = Duration::from_secs(30);
 /// A live link hears from its computer at least every keep-alive (2 s); this long with nothing
 /// means the computer is gone. QUIC's own idle timeout can't be trusted for this: it is at least
 /// three probe timeouts of the slowest path, so one slow relay path stretches it to tens of seconds.
 const SILENT_AFTER: Duration = Duration::from_secs(5);
-const WATCH_EVERY: Duration = Duration::from_millis(500);
+/// Silence check cadence: 2 s matches keep-alive (4× fewer wakeups than 500 ms) while path
+/// transitions arrive immediately through `conn.paths_stream()`.
+const WATCH_EVERY: Duration = Duration::from_secs(2);
+const SUSPEND_GAP: Duration = Duration::from_secs(5);
 
 fn parse_id(id: &str) -> Result<EndpointId, String> {
     id.parse().map_err(|_| format!("{id} isn't a device id"))
+}
+
+/// Connects to `host`, preferring known direct LAN addresses before engaging a relay server.
+/// When both direct IPs and a relay URL are known, dials direct-only at t=0 and starts the
+/// full (relay-assisted) dial only if direct hasn't succeeded within `DIRECT_HEAD_START` (or
+/// errors early). Whichever completes first wins and cancels the other.
+async fn connect_prefer_direct(
+    inner: &Inner,
+    host: EndpointId,
+    relay: Option<&str>,
+    addrs: &[String],
+    alpn: &[u8],
+    timeout: Duration,
+) -> Result<Connection, String> {
+    let full = pairing::endpoint_addr(host, relay, addrs);
+    let has_ip = full.ip_addrs().next().is_some();
+    let has_relay = inner.relay_enabled && full.relay_urls().next().is_some();
+    if !has_ip || !has_relay {
+        return tokio::time::timeout(timeout, inner.endpoint.connect(full, alpn))
+            .await
+            .map_err(|_| "unreachable".to_owned())?
+            .map_err(|e| e.to_string());
+    }
+    let direct_addr = pairing::endpoint_addr(host, None, addrs);
+    let race = async {
+        let direct = inner.endpoint.connect(direct_addr, alpn);
+        tokio::pin!(direct);
+        tokio::select! {
+            res = &mut direct => match res {
+                Ok(conn) => return Ok(conn),
+                Err(_) => {}
+            },
+            _ = tokio::time::sleep(DIRECT_HEAD_START) => {
+                let fallback = inner.endpoint.connect(full, alpn);
+                tokio::pin!(fallback);
+                tokio::select! {
+                    res = &mut direct => match res {
+                        Ok(conn) => return Ok(conn),
+                        Err(_) => return fallback.await.map_err(|e| e.to_string()),
+                    },
+                    res = &mut fallback => match res {
+                        Ok(conn) => return Ok(conn),
+                        Err(e) => return direct.await.map_err(|_| e.to_string()),
+                    },
+                }
+            }
+        }
+        // Direct failed before the head-start elapsed: fall back to relay immediately.
+        inner.endpoint.connect(full, alpn).await.map_err(|e| e.to_string())
+    };
+    tokio::time::timeout(timeout, race).await.map_err(|_| "unreachable".to_owned())?
 }
 
 pub async fn pair(inner: &Arc<Inner>, code: &str) -> Result<Value, String> {
@@ -32,11 +93,15 @@ pub async fn pair(inner: &Arc<Inner>, code: &str) -> Result<Value, String> {
     if code.host == inner.endpoint.id() {
         return Err("That's this device's own pairing code. Open it on the other device.".into());
     }
-    let addr = pairing::endpoint_addr(code.host, code.relay.as_deref(), &code.addrs);
-    let conn = tokio::time::timeout(Duration::from_secs(20), inner.endpoint.connect(addr, PAIR_ALPN))
+    let conn = connect_prefer_direct(inner, code.host, code.relay.as_deref(), &code.addrs, PAIR_ALPN, Duration::from_secs(20))
         .await
-        .map_err(|_| "Couldn't reach that computer. Check that Stella is open on it and try again.".to_owned())?
-        .map_err(|e| format!("Couldn't reach that computer: {e}"))?;
+        .map_err(|e| {
+            if e == "unreachable" {
+                "Couldn't reach that computer. Check that Stella is open on it and try again.".to_owned()
+            } else {
+                format!("Couldn't reach that computer: {e}")
+            }
+        })?;
     let (mut send, mut recv) = conn.open_bi().await.map_err(|e| e.to_string())?;
     let name = lock(&inner.name).clone();
     wire::write(&mut send, &json!({ "v": 1, "secret": BASE64URL_NOPAD.encode(&code.secret), "name": name, "platform": inner.platform })).await?;
@@ -59,9 +124,10 @@ pub async fn preview(inner: &Arc<Inner>, code: &str) -> Result<Value, String> {
     if code.host == inner.endpoint.id() {
         return Err("That's this device's own pairing code. Open it on the other device.".into());
     }
-    let addr = pairing::endpoint_addr(code.host, code.relay.as_deref(), &code.addrs);
     let reach = || "Couldn't reach that computer. Check that Stella is open on it and try again.".to_owned();
-    let conn = tokio::time::timeout(Duration::from_secs(20), inner.endpoint.connect(addr, PAIR_ALPN)).await.map_err(|_| reach())?.map_err(|_| reach())?;
+    let conn = connect_prefer_direct(inner, code.host, code.relay.as_deref(), &code.addrs, PAIR_ALPN, Duration::from_secs(20))
+        .await
+        .map_err(|_| reach())?;
     let ask = async {
         let (mut send, mut recv) = conn.open_bi().await.map_err(|e| e.to_string())?;
         wire::write(&mut send, &json!({ "v": 1, "mode": "info" })).await?;
@@ -170,9 +236,9 @@ pub async fn request(inner: &Inner, id: &str, body: Value, timeout: Duration) ->
         let _ = send.finish();
         wire::read(&mut recv).await?.ok_or_else(|| "the computer closed the request".to_owned())
     };
-    let reply = tokio::time::timeout(timeout, exchange).await.map_err(|_| "the computer didn't answer in time".to_owned())??;
+    let mut reply = tokio::time::timeout(timeout, exchange).await.map_err(|_| "the computer didn't answer in time".to_owned())??;
     if reply.get("ok").and_then(|o| o.as_bool()) == Some(true) {
-        Ok(reply.get("body").cloned().unwrap_or(Value::Null))
+        Ok(reply.as_object_mut().and_then(|o| o.remove("body")).unwrap_or(Value::Null))
     } else {
         Err(reply.get("error").and_then(|e| e.as_str()).unwrap_or("the computer couldn't answer").to_owned())
     }
@@ -227,15 +293,15 @@ fn ending(error: &ConnectionError) -> Option<&'static str> {
 async fn link(inner: Arc<Inner>, host: EndpointId, generation: u64, mut stopped: watch::Receiver<bool>, retry: Arc<Notify>) {
     let id = host.to_string();
     let mut backoff = Duration::from_millis(500);
+    let mut offline_since: Option<Instant> = None;
     while !*stopped.borrow() && current(&inner, &id, generation) {
         let Some(computer) = lock(&inner.store).computer(&id).cloned() else { break };
         let offline = lock(&inner.computers).get(&id).is_some_and(|l| l.state.get("state").and_then(|s| s.as_str()) == Some("offline"));
         if !offline {
             set_state(&inner, &id, generation, json!({ "state": "connecting" }), None);
         }
-        let addr = pairing::endpoint_addr(host, computer.relay.as_deref(), &computer.addrs);
         let attempt = async {
-            let conn = tokio::time::timeout(CONNECT_TIMEOUT, inner.endpoint.connect(addr, ALPN)).await.map_err(|_| "unreachable".to_owned())?.map_err(|e| e.to_string())?;
+            let conn = connect_prefer_direct(&inner, host, computer.relay.as_deref(), &computer.addrs, ALPN, CONNECT_TIMEOUT).await?;
             let hello = async {
                 let (mut send, mut recv) = conn.open_bi().await.map_err(|e| e.to_string())?;
                 let name = lock(&inner.name).clone();
@@ -266,38 +332,68 @@ async fn link(inner: Arc<Inner>, host: EndpointId, generation: u64, mut stopped:
         match outcome {
             Ok((conn, _send, mut recv, hello)) => {
                 backoff = Duration::from_millis(500);
-                {
+                offline_since = None;
+                let needs_save = {
                     let mut store = lock(&inner.store);
                     if let Some(mut computer) = store.computer(&id).cloned().filter(|_| current(&inner, &id, generation)) {
-                        if let Some(name) = hello.get("name").and_then(|n| n.as_str()).filter(|n| !n.is_empty()) {
+                        let mut changed = false;
+                        if let Some(name) = hello.get("name").and_then(|n| n.as_str()).filter(|n| !n.is_empty())
+                            && computer.name != name
+                        {
                             computer.name = name.to_owned();
+                            changed = true;
                         }
                         if let Some(addrs) = hello.get("addrs").and_then(|a| a.as_array()) {
                             let addrs: Vec<String> = addrs.iter().filter_map(|a| a.as_str().map(str::to_owned)).collect();
-                            if !addrs.is_empty() {
+                            if !addrs.is_empty() && computer.addrs != addrs {
                                 computer.addrs = addrs;
+                                changed = true;
                             }
                         }
-                        if let Some(relay) = hello.get("relay").and_then(|r| r.as_str()) {
+                        if let Some(relay) = hello.get("relay").and_then(|r| r.as_str())
+                            && computer.relay.as_deref() != Some(relay)
+                        {
                             computer.relay = Some(relay.to_owned());
+                            changed = true;
                         }
-                        computer.last_seen_at = Some(now_ms());
+                        let now = now_ms();
+                        if computer.last_seen_at.is_none_or(|t| now.saturating_sub(t) >= 60_000) {
+                            changed = true;
+                        }
+                        computer.last_seen_at = Some(now);
                         store.put_computer(computer);
-                        let _ = store.save();
+                        changed
+                    } else {
+                        false
                     }
-                }
+                };
                 let name = hello.get("name").cloned().unwrap_or(Value::Null);
-                set_state(&inner, &id, generation, json!({ "state": "online", "name": name, "path": crate::host::path_of(&conn) }), Some(Some(conn.clone())));
+                let mut last_path = crate::host::path_is_relay(&conn);
+                set_state(&inner, &id, generation, json!({ "state": "online", "name": name, "path": crate::host::path_value(last_path) }), Some(Some(conn.clone())));
+                if needs_save {
+                    let save_inner = inner.clone();
+                    tokio::task::spawn_blocking(move || {
+                        let store = lock(&save_inner.store);
+                        if save_inner.stopped.load(Ordering::Acquire) {
+                            return;
+                        }
+                        let _ = store.save();
+                    });
+                }
                 let mut watch = tokio::time::interval(WATCH_EVERY);
+                watch.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+                watch.reset();
+                let mut paths_stream = conn.paths_stream();
                 let mut heard = (conn.stats().udp_rx.datagrams, Instant::now());
                 let mut last_watch = Instant::now();
                 // One reader for the link's whole life, polled across the watchdog's ticks: a frame
                 // read is never dropped part way (`wire::read` isn't cancel-safe: a tick between a
                 // frame's length and its body would lose the length and misread the body as one).
                 let events = async {
-                    while let Ok(Some(frame)) = wire::read(&mut recv).await {
+                    while let Ok(Some(mut frame)) = wire::read(&mut recv).await {
                         if frame.get("t").and_then(|t| t.as_str()) == Some("event") && current(&inner, &id, generation) {
-                            (inner.emit)(json!({ "kind": "event", "from": id, "body": frame.get("body").cloned().unwrap_or(Value::Null) }));
+                            let body = frame.as_object_mut().and_then(|o| o.remove("body")).unwrap_or(Value::Null);
+                            (inner.emit)(json!({ "kind": "event", "from": id, "body": body }));
                         }
                     }
                 };
@@ -305,18 +401,24 @@ async fn link(inner: Arc<Inner>, host: EndpointId, generation: u64, mut stopped:
                 let ended = loop {
                     tokio::select! {
                         () = &mut events => break conn.close_reason(),
+                        Some(list) = paths_stream.next() => {
+                            let next_path = list.iter().find(|p| p.is_selected()).map(|p| p.is_relay());
+                            if next_path != last_path {
+                                last_path = next_path;
+                                set_state(&inner, &id, generation, json!({ "state": "online", "name": name, "path": crate::host::path_value(last_path) }), None);
+                            }
+                        }
                         _ = watch.tick() => {
                             let received = conn.stats().udp_rx.datagrams;
                             // A watch that itself ran late (this device asleep or suspended) heard
                             // nothing because it wasn't listening: the silence counts from now.
-                            if received != heard.0 || last_watch.elapsed() > 4 * WATCH_EVERY {
+                            if received != heard.0 || last_watch.elapsed() > SUSPEND_GAP {
                                 heard = (received, Instant::now());
                             } else if heard.1.elapsed() >= SILENT_AFTER {
                                 conn.close(0u32.into(), b"silent");
                                 break None;
                             }
                             last_watch = Instant::now();
-                            set_state(&inner, &id, generation, json!({ "state": "online", "name": name, "path": crate::host::path_of(&conn) }), None);
                         }
                         error = conn.closed() => break Some(error),
                         _ = stopped.changed() => {
@@ -342,11 +444,19 @@ async fn link(inner: Arc<Inner>, host: EndpointId, generation: u64, mut stopped:
                 set_state(&inner, &id, generation, json!({ "state": "offline", "since": since, "reason": reason }), Some(None));
             }
         }
+        let first_offline = *offline_since.get_or_insert_with(Instant::now);
+        let max_backoff = if first_offline.elapsed() >= SUSTAINED_OFFLINE_AFTER { IDLE_MAX_BACKOFF } else { FAST_MAX_BACKOFF };
+        let mut nudged = false;
         tokio::select! {
             _ = tokio::time::sleep(backoff) => {}
-            _ = retry.notified() => {}
+            _ = retry.notified() => { nudged = true; }
             _ = stopped.changed() => break,
         }
-        backoff = (backoff * 2).min(MAX_BACKOFF);
+        if nudged {
+            backoff = Duration::from_millis(500);
+            offline_since = Some(Instant::now());
+        } else {
+            backoff = (backoff * 2).min(max_backoff);
+        }
     }
 }

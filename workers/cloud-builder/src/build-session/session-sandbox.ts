@@ -1,3 +1,4 @@
+import { newAgentThreadId } from "@stella/contracts/backend/agent-threads";
 import { attachedToolPaths } from "@stella/executor-cloud/attached-tool-protocol";
 import {
   advanceSandboxDestroyDebt,
@@ -17,12 +18,30 @@ import {
   AgentContainerRefusedError,
   agentContainerRunning,
   agentContainerSize,
+  agentContainerState,
+  type AgentContainerState,
+  materializeAgentWorld,
+  openAgentSession,
   releaseAgentContainer,
 } from "../agent-container.js";
+import { CloudHomeStore, gateHomeControl } from "../cloud-home-store.js";
+import {
+  materializeCloudSkillSnapshot,
+  mirrorCloudSkillsIntoHome,
+  skillsCatalogDigest,
+} from "../cloud-skill-materializer.js";
+import { executorSessionEnvironment } from "../executor-session-env.js";
 import { sandboxClient } from "../sandbox-client.js";
-import { SANDBOX_PAGE_CACHE_WARM_COMMAND } from "../sandbox-code.js";
+import {
+  SANDBOX_EXECUTOR,
+  SANDBOX_PAGE_CACHE_WARM_COMMAND,
+  SANDBOX_PAGE_CACHE_WARM_SYNC_COMMAND,
+} from "../sandbox-code.js";
+import { agentRulesSection } from "./agent-rules.js";
+import { buildCloudGeneralAgentSystemPrompt } from "./container-turn.js";
+import { builderServiceSecret } from "../secret-rotation.js";
 import { snapshotAllowsCloudSandbox } from "../owner-gate.js";
-import { agentSandboxId, agentTurnSessionId, worldName } from "../workspace.js";
+import { agentSandboxId, agentTurnSessionId, WORLD_ROOT, worldName } from "../workspace.js";
 import { initialInstanceSize, isInstanceSize } from "../instance-size.js";
 import type { InstanceSize } from "../instance-size.js";
 import type {
@@ -38,13 +57,22 @@ import {
   AGENT_THREAD_SANDBOX_KEY,
   agentExecutionMarkerKey,
   BUILD_SESSION_CONTAINER_SIZE_KEYS,
+  errorMessage,
   exactTurnIdentityMatches,
   json,
   log,
+  normalizeToolWorkspaceRootLines,
   withInfrastructureDeadline,
 } from "./shared/keys.js";
 import type { AgentExecutionMarker, TurnRequest } from "./shared/types.js";
 import { ownerGateStub } from "../rpc-release.js";
+import type {
+  AgentSpareClaim,
+  AgentSpareClaudePrewarm,
+  AgentSpareReturnDisposition,
+} from "../owner-gate/types.js";
+import { containerCapsEnabled } from "../container-cap.js";
+import { cloudAgentCaps } from "../selfhost/owner-mode.js";
 import { conversationWorldName } from "../slack/scope.js";
 
 export type SessionSandboxHost = Pick<
@@ -212,29 +240,31 @@ const turnWorkIsSpareWorld = async (
   }
 };
 
-/**
- * Sources that come from a real turn (a task or orchestrator turn starting). The rest come from a composer while the
- * user types, which alone may keep a spare awake only for a while after the owner's last real turn.
- */
-const TURN_AGENT_SPARE_SOURCES: readonly AgentSpareSource[] = ["claim", "orchestrator_claim", "pi_turn", "pi_claim"];
+type ReservedAgentSpare = {
+  sandboxId: string;
+  threadId?: string;
+  ownerGeneration: string;
+  existing: boolean;
+  ready: boolean;
+  claudePrewarm?: AgentSpareClaudePrewarm;
+};
+
+const AGENT_SPARE_BOOT_DEADLINE_MS = 25_000;
 
 /**
  * Names the owner's spare: null while spares are off, or for an owner whose plan has no cloud containers or who has
- * not run a cloud agent lately (the owner gate decides).
+ * not started a cloud task lately (the owner gate decides; chat turns and typing alone never qualify).
  */
-const reserveAgentSpare = async (
-  env: Env,
-  ownerId: string,
-  source: AgentSpareSource,
-): Promise<string | null> => {
+const reserveAgentSpare = async (env: Env, ownerId: string): Promise<ReservedAgentSpare | null> => {
   if (env.AGENT_SPARES !== "1") return null;
+  if (containerCapsEnabled(env) && cloudAgentCaps(env).maxConcurrent === 1) return null;
   const reserved = await ownerGateStub(env.OWNER_GATES, ownerId)
     .reserveAgentSpare({
       candidate: await agentSandboxId(ownerId, `spare:${crypto.randomUUID()}`),
-      turn: TURN_AGENT_SPARE_SOURCES.includes(source),
+      threadId: newAgentThreadId(),
     })
     .catch(() => null);
-  return reserved?.sandboxId ?? null;
+  return reserved ?? null;
 };
 
 /**
@@ -244,34 +274,301 @@ const reserveAgentSpare = async (
 const bootAgentSpare = async (
   env: Env,
   ownerId: string,
-  sandboxId: string,
+  reserved: ReservedAgentSpare,
   source: AgentSpareSource,
 ): Promise<void> => {
+  const { sandboxId, threadId } = reserved;
+  // Another boot is already in flight for this exact spare within the unready TTL window.
+  if (reserved.existing && !reserved.ready) return;
+  const ownerWorld = await worldName(ownerId);
   const spare = sandboxClient(env.Sandbox, sandboxId, {
     size: initialInstanceSize({}),
     workload: "world",
     idleTimeoutMs: agentSpareSleepAfterMs(env),
-    world: await worldName(ownerId),
+    world: ownerWorld,
     owner: ownerId,
     spare: true,
   });
   const started = performance.now();
-  const alreadyRunning = (await spare.getState().catch(() => null))?.status === "running";
+  const warmBuildSession = threadId
+    ? env.BUILD_SESSIONS.getByName(threadId)
+        .fetch("https://build-session/warm", { method: "POST" })
+        .then((response) => response.body?.cancel())
+        .catch(() => undefined)
+    : Promise.resolve();
+
+  if (reserved.existing && reserved.ready) {
+    try {
+      await Promise.all([
+        withInfrastructureDeadline(
+          spare.exec("true"),
+          AGENT_SPARE_BOOT_DEADLINE_MS,
+          "The spare agent container keepalive did not settle.",
+        ),
+        warmBuildSession,
+      ]);
+    } catch (error) {
+      const cleared = await ownerGateStub(env.OWNER_GATES, ownerId)
+        .clearAgentSpare({ sandboxId })
+        .catch(() => false);
+      if (cleared) {
+        await spare.destroy().catch(() => undefined);
+      }
+      log("error", "agent_spare_prepare_failed", {
+        sandbox: sandboxId.slice(0, 16),
+        source,
+        retired: cleared,
+        ...sandboxLifecycleFailureFields(error),
+      });
+      return;
+    }
+    log("info", "agent_spare_prepared", {
+      sandbox: sandboxId.slice(0, 16),
+      ownerId,
+      source,
+      alreadyRunning: true,
+      startMs: Math.round(performance.now() - started),
+    });
+    return;
+  }
+
+  const skillHome = env.AGENT_HOME
+    ? new CloudHomeStore(env.AGENT_HOME, {
+        ownerId,
+        ownerGeneration: reserved.ownerGeneration,
+        control: gateHomeControl(env.OWNER_GATES, ownerId),
+      })
+    : undefined;
+  const skillCatalogPromise = skillHome
+    ? skillHome.loadSkillCatalog("general").catch(() => undefined)
+    : Promise.resolve(undefined);
+  const warmSessionId = `spare-warm-${crypto.randomUUID().slice(0, 8)}`;
+  let session: Awaited<ReturnType<typeof openAgentSession>>;
   try {
-    await withInfrastructureDeadline(spare.exec("true"), 120_000, "The spare agent container did not start.");
+    session = await withInfrastructureDeadline(
+      openAgentSession(spare, {
+        id: warmSessionId,
+        cwd: "/opt/stella",
+        commandTimeoutMs: AGENT_SPARE_BOOT_DEADLINE_MS,
+        env: executorSessionEnvironment(),
+        normalize: {
+          root: WORLD_ROOT,
+          command: ["set -eux", ...normalizeToolWorkspaceRootLines(WORLD_ROOT)].join("; "),
+        },
+      }),
+      AGENT_SPARE_BOOT_DEADLINE_MS,
+      "The spare agent container did not start.",
+    );
   } catch (error) {
+    const cleared = await ownerGateStub(env.OWNER_GATES, ownerId)
+      .clearAgentSpare({ sandboxId })
+      .catch(() => false);
+    if (cleared) {
+      await spare.destroy().catch(() => undefined);
+    }
     log("error", "agent_spare_prepare_failed", {
       sandbox: sandboxId.slice(0, 16),
       source,
+      retired: cleared,
       ...sandboxLifecycleFailureFields(error),
     });
     return;
   }
-  if (!alreadyRunning) await spare.exec(SANDBOX_PAGE_CACHE_WARM_COMMAND).catch(() => undefined);
+
+  // Renew the unready reservation after container boot (which can approach the 30 s unready TTL)
+  // and immediately destroy if already superseded (unready spares can never be claimed).
+  const stillMineAfterBoot = await ownerGateStub(env.OWNER_GATES, ownerId)
+    .renewAgentSpare({ sandboxId })
+    .catch(() => "unknown" as const);
+  if (stillMineAfterBoot === false) {
+    await spare.deleteSession(warmSessionId).catch(() => undefined);
+    await spare.destroy().catch(() => undefined);
+    log("info", "agent_spare_superseded", {
+      sandbox: sandboxId.slice(0, 16),
+      source,
+      phase: "post_boot",
+      startMs: Math.round(performance.now() - started),
+    });
+    return;
+  }
+
+  let worldMaterialized = false;
+  let skillsMaterialized = false;
+  let materializedSkills:
+    | Awaited<ReturnType<typeof materializeCloudSkillSnapshot>>
+    | undefined;
+  const pageCacheWarm = reserved.claudePrewarm
+    ? Promise.resolve()
+    : withInfrastructureDeadline(
+        spare.exec(SANDBOX_PAGE_CACHE_WARM_SYNC_COMMAND),
+        15_000,
+        "Spare page-cache warm did not settle.",
+      ).catch(() => undefined);
+  const rulesSectionPromise = reserved.claudePrewarm
+    ? agentRulesSection(
+        env,
+        { ownerId, ownerGeneration: reserved.ownerGeneration },
+        {
+          memoryEnabled: reserved.claudePrewarm.memoryEnabled,
+          worldMemoryEmpty: reserved.claudePrewarm.worldMemoryEmpty,
+        },
+      ).catch(() => undefined)
+    : Promise.resolve(undefined);
+
+  const worldAndSkills = (async () => {
+    const publicOrigin = (env.CLOUD_BUILDER_PUBLIC_URL ?? "").trim();
+    if (publicOrigin) {
+      const materialized = await materializeAgentWorld(session, {
+        secret: builderServiceSecret(env),
+        origin: publicOrigin,
+        worldRoot: WORLD_ROOT,
+        worldName: ownerWorld,
+        turnId: warmSessionId,
+        attemptGeneration: 1,
+        ttlMs: 60_000,
+        timeoutMs: 20_000,
+        view: "",
+      }).catch(() => ({ ok: false as const }));
+      if (materialized.ok) {
+        worldMaterialized = true;
+        await session.markWorldMaterialized?.(ownerWorld).catch(() => undefined);
+      }
+    }
+    const catalog = await skillCatalogPromise;
+    if (skillHome && catalog && catalog.entries.length > 0) {
+      try {
+        const materialized = await materializeCloudSkillSnapshot({
+          home: skillHome,
+          snapshot: catalog,
+          session,
+          assertActive: () => undefined,
+        });
+        await mirrorCloudSkillsIntoHome({ session, catalog: materialized });
+        await session
+          .markSkillsMaterialized?.(skillsCatalogDigest(catalog))
+          .catch(() => undefined);
+        materializedSkills = materialized;
+        skillsMaterialized = true;
+      } catch {
+      }
+    }
+  })();
+
+  const [, , , rulesSection] = await Promise.all([
+    pageCacheWarm,
+    worldAndSkills,
+    warmBuildSession,
+    rulesSectionPromise,
+  ]);
+  let keeperWarmed = false;
+  let accountEmptyVerified = false;
+  let worldIndexReady = false;
+  let keeperReason: string | undefined;
+  let warmSpareMs = 0;
+  if (worldMaterialized || (threadId && reserved.claudePrewarm)) {
+    const stillMineBeforeWarm = await ownerGateStub(env.OWNER_GATES, ownerId)
+      .renewAgentSpare({ sandboxId })
+      .catch(() => "unknown" as const);
+    if (stillMineBeforeWarm === false) {
+      await spare.deleteSession(warmSessionId).catch(() => undefined);
+      await spare.destroy().catch(() => undefined);
+      log("info", "agent_spare_superseded", {
+        sandbox: sandboxId.slice(0, 16),
+        source,
+        phase: "pre_warm",
+        startMs: Math.round(performance.now() - started),
+      });
+      return;
+    }
+    const warmSpareStarted = performance.now();
+    try {
+      const warmInputPath = "/home/stella-host-state/claude-keepers/prewarm-input.json";
+      const warmInput = {
+        worldIndex: worldMaterialized,
+        ...(threadId && reserved.claudePrewarm
+          ? {
+              claude: {
+                threadId,
+                accountKey: reserved.claudePrewarm.accountKey,
+                model: reserved.claudePrewarm.model,
+                reasoningEffort: reserved.claudePrewarm.reasoningEffort,
+                systemPrompt: buildCloudGeneralAgentSystemPrompt({
+                  rulesSection,
+                }),
+                ...(materializedSkills ? { skills: materializedSkills } : {}),
+              },
+            }
+          : {}),
+      };
+      await session.prepareFiles({
+        dirs: [{ path: "/home/stella-host-state/claude-keepers", mode: "700" }],
+        files: [
+          {
+            path: warmInputPath,
+            content: JSON.stringify(warmInput),
+            mode: "600",
+          },
+        ],
+      });
+      const warmed = await withInfrastructureDeadline(
+        session.exec(`${SANDBOX_EXECUTOR} --warm-spare ${warmInputPath}`, {
+          timeout: 20_000,
+        }),
+        20_000,
+        "Spare executor prewarm did not settle.",
+      );
+      if (warmed.success) {
+        const lastLine = warmed.stdout.trim().split("\n").at(-1) ?? "";
+        const parsed = JSON.parse(lastLine) as {
+          worldIndexReady?: boolean;
+          keeperWarmed?: boolean;
+          accountEmptyVerified?: boolean;
+          reason?: string;
+        };
+        worldIndexReady = parsed.worldIndexReady === true;
+        keeperWarmed = parsed.keeperWarmed === true;
+        accountEmptyVerified = parsed.accountEmptyVerified === true;
+        keeperReason = parsed.reason;
+        if (keeperWarmed && threadId) {
+          await session.markClaudeKeeperWarmed?.(threadId).catch(() => undefined);
+        }
+      } else {
+        keeperReason = `exit_${warmed.exitCode}:${warmed.stderr.trim().slice(-160)}`;
+      }
+    } catch (error) {
+      keeperReason = errorMessage(error).slice(0, 160);
+    }
+    warmSpareMs = Math.round(performance.now() - warmSpareStarted);
+  }
+  await spare.deleteSession(warmSessionId).catch(() => undefined);
+  const marked = await ownerGateStub(env.OWNER_GATES, ownerId)
+    .markAgentSpareReady({ sandboxId })
+    .catch(() => "unknown" as const);
+  if (marked === false) {
+    // An unready spare can never be claimed, so an explicit false means this reservation was
+    // superseded or cleared; destroy immediately instead of leaving a paid unclaimable container.
+    await spare.destroy().catch(() => undefined);
+    log("info", "agent_spare_superseded", {
+      sandbox: sandboxId.slice(0, 16),
+      source,
+      phase: "mark_ready",
+      startMs: Math.round(performance.now() - started),
+    });
+    return;
+  }
   log("info", "agent_spare_prepared", {
     sandbox: sandboxId.slice(0, 16),
+    ownerId,
     source,
-    alreadyRunning,
+    alreadyRunning: false,
+    worldMaterialized,
+    worldIndexReady,
+    skillsMaterialized,
+    keeperWarmed,
+    ...(accountEmptyVerified ? { accountEmptyVerified: true } : {}),
+    ...(keeperReason ? { keeperReason } : {}),
+    warmSpareMs,
+    threadWarmed: Boolean(threadId),
     startMs: Math.round(performance.now() - started),
   });
 };
@@ -282,21 +579,23 @@ export const prepareAgentSpare = async (
   ownerId: string,
   source: AgentSpareSource,
 ): Promise<void> => {
-  const sandboxId = await reserveAgentSpare(env, ownerId, source);
-  if (sandboxId) await bootAgentSpare(env, ownerId, sandboxId, source);
+  const reserved = await reserveAgentSpare(env, ownerId);
+  if (reserved) await bootAgentSpare(env, ownerId, reserved, source);
 };
 
 /**
  * An orchestrator whose own container isn't running takes the owner's spare, instead of waiting for Cloudflare to
  * place, pull and boot one (often 10-25 s on a machine without the owner's snapshot). Its state lives in its turn
  * checkpoints, not the container, so any warm container of the owner's world serves it. The caller pins the thread to
- * the spare it got; the next spare starts booting either way, for the task the orchestrator is likely to start.
+ * the spare it got; for an owner who started a cloud task lately, the next spare starts booting either way, for the
+ * task the orchestrator is likely to start.
  */
 export const claimOrchestratorSpare = async (
   host: Pick<SessionSandboxHost, "ctx" | "env">,
   turn: Pick<TurnRequest, "ownerId" | "threadId" | "conversationId" | "originConversationId"> & { turnId?: string },
   current: string,
-): Promise<string | null> => {
+  options: { mayBeRunning?: boolean; bootNext?: boolean } = {},
+): Promise<AgentSpareClaim | null> => {
   if (host.env.AGENT_SPARES !== "1") return null;
   if (!(await turnWorkIsSpareWorld(host.env, turn))) {
     log("info", "orchestrator_spare_skipped", { threadId: turn.threadId, reason: "other_world" });
@@ -308,35 +607,60 @@ export const claimOrchestratorSpare = async (
     initialInstanceSize({}),
   );
   if (size !== initialInstanceSize({})) return null;
+  const sessionKey = host.ctx.id.toString();
+  const cachedRunning = orchestratorConfirmedRunning.get(sessionKey);
+  const recentlyRunning =
+    options.mayBeRunning !== false &&
+    cachedRunning !== undefined &&
+    cachedRunning.sandboxId === current &&
+    Date.now() - cachedRunning.at < ORCHESTRATOR_RUNNING_CACHE_MS;
   const checked = performance.now();
-  const running = await agentContainerRunning(
-    sandboxClient(host.env.Sandbox, current, { size, workload: "world" }),
-    log,
-  );
+  const running =
+    options.mayBeRunning === false
+      ? false
+      : recentlyRunning
+        ? true
+        : await agentContainerRunning(
+            sandboxClient(host.env.Sandbox, current, { size, workload: "world" }),
+            log,
+          );
   const checkMs = Math.round(performance.now() - checked);
-  if (running) return null;
+  if (running) {
+    if (!recentlyRunning) {
+      orchestratorConfirmedRunning.set(sessionKey, { sandboxId: current, at: Date.now() });
+    }
+    return null;
+  }
+  orchestratorConfirmedRunning.delete(sessionKey);
   const claimed = await ownerGateStub(host.env.OWNER_GATES, turn.ownerId)
-    .claimAgentSpare()
+    .claimAgentSpareLease({ requireReady: true })
     .catch(() => null);
-  // Only a real turn (one with a turn id) counts as owner activity; a composer prewarm that woke an asleep
-  // orchestrator must not keep the next spare going on its own.
-  host.ctx.waitUntil(
-    prepareAgentSpare(
-      host.env,
-      turn.ownerId,
-      turn.turnId ? "orchestrator_claim" : "orchestrator_prewarm",
-    ).catch(() => undefined),
-  );
+  // Only the prewarm of the user's own message asks for the next one (admission of that same turn, and of a wake or
+  // scheduled turn, does not), and the owner gate boots it only for an owner who started a cloud task lately. On
+  // capped servers, defer booting a speculative spare when the foreground orchestrator still has to cold-start its own
+  // container.
+  if (options.bootNext === true && (!containerCapsEnabled(host.env) || claimed !== null)) {
+    host.ctx.waitUntil(
+      prepareAgentSpare(
+        host.env,
+        turn.ownerId,
+        turn.turnId ? "orchestrator_claim" : "orchestrator_prewarm",
+      ).catch(() => undefined),
+    );
+  }
   log("info", claimed ? "orchestrator_spare_claimed" : "orchestrator_spare_missing", {
     ...(turn.turnId ? { turnId: turn.turnId } : {}),
     threadId: turn.threadId,
     checkMs,
-    ...(claimed ? { sandbox: claimed.slice(0, 16) } : {}),
+    ...(claimed ? { sandbox: claimed.sandboxId.slice(0, 16) } : {}),
   });
   return claimed;
 };
 
 const orchestratorContainerClaims = new Map<string, Promise<string>>();
+const orchestratorPrewarming = new Map<string, string>();
+const orchestratorConfirmedRunning = new Map<string, { sandboxId: string; at: number }>();
+const ORCHESTRATOR_RUNNING_CACHE_MS = 30_000;
 
 /**
  * The container an orchestrator's next turn runs in: its pinned (or default) one when that is running, else the
@@ -349,15 +673,31 @@ export const orchestratorContainer = (
     threadId: string;
     turnId?: string;
   },
+  options: { bootNextSpare?: boolean } = {},
 ): Promise<string> => {
   const key = host.ctx.id.toString();
   const pending = orchestratorContainerClaims.get(key);
   if (pending) return pending;
+  const prewarming = orchestratorPrewarming.get(key);
+  if (prewarming) return Promise.resolve(prewarming);
   const claim = (async () => {
-    const pinned = await host.ctx.storage.get<string>(AGENT_THREAD_SANDBOX_KEY);
+    const [pinned, existingTurn] = await Promise.all([
+      host.ctx.storage.get<string>(AGENT_THREAD_SANDBOX_KEY),
+      host.ctx.storage.get("turn"),
+    ]);
     const current = pinned ?? (await agentSandboxId(turn.ownerId, turn.threadId));
-    const spare = await claimOrchestratorSpare(host, turn, current);
-    if (spare && (await pinThreadToSpare(host.ctx.storage, pinned, spare))) return spare;
+    const spare = await claimOrchestratorSpare(host, turn, current, {
+      mayBeRunning: Boolean(pinned || existingTurn),
+      ...(options.bootNextSpare ? { bootNext: true } : {}),
+    });
+    if (spare && (await pinThreadToSpare(host.ctx.storage, pinned, spare.sandboxId))) {
+      host.ctx.waitUntil(
+        ownerGateStub(host.env.OWNER_GATES, turn.ownerId)
+          .confirmAgentSpareClaim(spare)
+          .catch(() => undefined),
+      );
+      return spare.sandboxId;
+    }
     if (spare) await returnAgentSpare(host.env, turn.ownerId, spare);
     return (await host.ctx.storage.get<string>(AGENT_THREAD_SANDBOX_KEY)) ?? current;
   })().finally(() => orchestratorContainerClaims.delete(key));
@@ -378,13 +718,13 @@ export const pinThreadToSpare = async (
   });
 
 /**
- * The owner's spare for a new agent thread's first turn, when one fits it. The caller settles the claim with
- * `settleAgentSpareClaim` once admission decides where the turn runs.
+ * The owner's spare for a new agent thread's first turn, when one fits it. Admission confirms the claim once the turn
+ * runs in it, or returns it.
  */
 export const claimAgentSpare = async (
   host: Pick<SessionSandboxHost, "ctx" | "env">,
   turn: TurnRequest,
-): Promise<string | null> => {
+): Promise<AgentSpareClaim | null> => {
   if (
     host.env.AGENT_SPARES !== "1" ||
     !turn.threadId ||
@@ -405,49 +745,49 @@ export const claimAgentSpare = async (
     return null;
   }
   // A thread that already ran (before threads were pinned on their first turn) keeps its own warm container.
-  const own = await agentSandboxId(turn.ownerId, turn.threadId);
-  if (await agentContainerRunning(sandboxClient(host.env.Sandbox, own, { size, workload: "world" }), log)) {
-    return null;
+  // A brand-new first attempt has never booted a container of its own, so skip probing a cold Sandbox DO.
+  if ((turn.attemptGeneration ?? 1) > 1) {
+    const own = await agentSandboxId(turn.ownerId, turn.threadId);
+    if (await agentContainerRunning(sandboxClient(host.env.Sandbox, own, { size, workload: "world" }), log)) {
+      return null;
+    }
   }
   const claimed = await ownerGateStub(host.env.OWNER_GATES, turn.ownerId)
-    .claimAgentSpare()
+    .claimAgentSpareLease({ requireReady: true })
     .catch(() => null);
   if (claimed) {
     log("info", "agent_spare_claimed", {
       turnId: turn.turnId,
       threadId: turn.threadId,
-      sandbox: claimed.slice(0, 16),
+      sandbox: claimed.sandboxId.slice(0, 16),
     });
   }
   return claimed;
 };
 
-/**
- * Settles an agent thread's spare claim after admission: a used spare (or none to claim) starts the next one booting;
- * a claimed spare the turn did not use goes back to the owner.
- */
-export const settleAgentSpareClaim = (
-  host: Pick<SessionSandboxHost, "ctx" | "env">,
-  ownerId: string,
-  claimed: string | null,
-  used: boolean,
-): void => {
-  host.ctx.waitUntil(
-    (claimed && !used
-      ? returnAgentSpare(host.env, ownerId, claimed)
-      : prepareAgentSpare(host.env, ownerId, "claim")
-    ).catch(() => undefined),
-  );
-};
+const AGENT_SPARE_RETURN_ATTEMPTS = 4;
+const AGENT_SPARE_RETURN_RETRY_MS = 1_000;
 
-/** Hands an unused claimed spare back to the owner, or stops it when a newer spare took its place. */
-export const returnAgentSpare = async (env: Env, ownerId: string, sandboxId: string): Promise<void> => {
-  const kept = await ownerGateStub(env.OWNER_GATES, ownerId)
-    .returnAgentSpare({ sandboxId })
-    .catch(() => false);
-  log("info", "agent_spare_returned", { sandbox: sandboxId.slice(0, 16), kept });
-  if (kept) return;
-  await sandboxClient(env.Sandbox, sandboxId, { size: initialInstanceSize({}), workload: "world" })
+/**
+ * Hands an unused claimed spare back to the owner, or stops it when a newer spare took its place. Only the gate's
+ * answer can stop it: a return whose answer was lost may already have made it the owner's spare, which another
+ * thread can be running in, so an unanswered return leaves the container to sleep on its idle timeout.
+ */
+export const returnAgentSpare = async (env: Env, ownerId: string, spare: AgentSpareClaim): Promise<void> => {
+  const sandbox = spare.sandboxId.slice(0, 16);
+  let disposition: AgentSpareReturnDisposition | undefined;
+  for (let attempt = 1; attempt <= AGENT_SPARE_RETURN_ATTEMPTS && !disposition; attempt += 1) {
+    if (attempt > 1) await scheduler.wait(AGENT_SPARE_RETURN_RETRY_MS * 2 ** (attempt - 2));
+    disposition = await ownerGateStub(env.OWNER_GATES, ownerId)
+      .returnAgentSpareLease(spare)
+      .catch((error: unknown) => {
+        log("error", "agent_spare_return_failed", { sandbox, attempt, message: errorMessage(error) });
+        return undefined;
+      });
+  }
+  log(disposition ? "info" : "error", "agent_spare_returned", { sandbox, disposition: disposition ?? "unanswered" });
+  if (disposition !== "displaced") return;
+  await sandboxClient(env.Sandbox, spare.sandboxId, { size: initialInstanceSize({}), workload: "world" })
     .destroy({ keepSnapshot: true })
     .catch(() => undefined);
 };
@@ -505,10 +845,10 @@ export const prepareOwnerAgentSpare = async (
   if (owner instanceof Response) return owner;
   const source =
     PI_AGENT_SPARE_SOURCES.find((candidate) => candidate === owner.raw?.source) ?? "pi_turn";
-  const sandboxId = await reserveAgentSpare(host.env, owner.ownerId, source);
-  if (!sandboxId) return json({ preparing: false, eligible: false });
+  const reserved = await reserveAgentSpare(host.env, owner.ownerId);
+  if (!reserved) return json({ preparing: false, eligible: false });
   host.ctx.waitUntil(
-    bootAgentSpare(host.env, owner.ownerId, sandboxId, source).catch(() => undefined),
+    bootAgentSpare(host.env, owner.ownerId, reserved, source).catch(() => undefined),
   );
   return json({ preparing: true, eligible: true }, 202);
 };
@@ -522,57 +862,85 @@ export const prewarmOrchestratorContainer = async (
   const { ownerId, threadId, conversationId } = owner;
   const turnWorld = await conversationWorldName(host.env, ownerId, conversationId, worldName).catch(() => null);
   if (!turnWorld) return json({ prewarmed: false, reason: "world_unavailable" }, 503);
-  if (turnWorld === (await worldName(ownerId))) {
+  const forTurn = owner.raw?.turn === true;
+  const spareWorldMatches = turnWorld === (await worldName(ownerId)) && owner.raw?.noSpare !== true;
+  const spareSource: AgentSpareSource = forTurn ? "orchestrator_claim" : "orchestrator_prewarm";
+  const capped = containerCapsEnabled(host.env);
+  if (spareWorldMatches && !capped) {
     host.ctx.waitUntil(
-      prepareAgentSpare(host.env, ownerId, "orchestrator_prewarm").catch(() => undefined),
+      prepareAgentSpare(host.env, ownerId, spareSource).catch(() => undefined),
     );
   }
   const sandboxId = await orchestratorContainer(host, {
     ownerId,
     threadId,
     ...(conversationId ? { conversationId } : {}),
-  });
-  const size = await agentContainerSize(
-    host.ctx.storage,
-    BUILD_SESSION_CONTAINER_SIZE_KEYS,
-    initialInstanceSize({}),
-  );
-  const handle = sandboxHandle(
-    host.env,
-    {
-      sandboxId,
-      size,
-      workload: "world",
-    },
-    sandboxPrewarmSleepAfterMs(host.env),
-    turnWorld,
-    ownerId,
-  );
-  if (await host.sandboxContainerRunning(handle)) {
-    return json({ prewarmed: true, alreadyRunning: true });
+    ...(forTurn ? { turnId: "prewarm-turn" } : {}),
+  }, { bootNextSpare: spareWorldMatches });
+  // Record the sandbox we are about to boot so a racing or later claim knows this container may be running.
+  if (!(await host.ctx.storage.get<string>(AGENT_THREAD_SANDBOX_KEY))) {
+    await host.ctx.storage.put(AGENT_THREAD_SANDBOX_KEY, sandboxId);
   }
-  const started = performance.now();
+  const sessionKey = host.ctx.id.toString();
+  orchestratorPrewarming.set(sessionKey, sandboxId);
   try {
-    await withInfrastructureDeadline(
-      handle.exec("true"),
-      120_000,
-      "Orchestrator container prewarm did not settle.",
+    const size = await agentContainerSize(
+      host.ctx.storage,
+      BUILD_SESSION_CONTAINER_SIZE_KEYS,
+      initialInstanceSize({}),
     );
-  } catch (error) {
-    log("error", "orchestrator_container_prewarm_failed", {
-      ...sandboxLifecycleFailureFields(error),
+    const handle = sandboxHandle(
+      host.env,
+      {
+        sandboxId,
+        size,
+        workload: "world",
+      },
+      sandboxPrewarmSleepAfterMs(host.env),
+      turnWorld,
+      ownerId,
+    );
+    if (await host.sandboxContainerRunning(handle)) {
+      orchestratorConfirmedRunning.set(sessionKey, { sandboxId, at: Date.now() });
+      if (spareWorldMatches && capped) {
+        host.ctx.waitUntil(
+          prepareAgentSpare(host.env, ownerId, spareSource).catch(() => undefined),
+        );
+      }
+      return json({ prewarmed: true, alreadyRunning: true });
+    }
+    const started = performance.now();
+    try {
+      await withInfrastructureDeadline(
+        handle.exec("true"),
+        120_000,
+        "Orchestrator container prewarm did not settle.",
+      );
+    } catch (error) {
+      log("error", "orchestrator_container_prewarm_failed", {
+        ...sandboxLifecycleFailureFields(error),
+      });
+      return json({ prewarmed: false, reason: "start_failed" }, 502);
+    }
+    if (spareWorldMatches && capped) {
+      host.ctx.waitUntil(
+        prepareAgentSpare(host.env, ownerId, spareSource).catch(() => undefined),
+      );
+    }
+    const startMs = Math.round(performance.now() - started);
+    await handle
+      .exec(SANDBOX_PAGE_CACHE_WARM_COMMAND)
+      .catch(() => undefined);
+    log("info", "orchestrator_container_prewarmed", {
+      instanceSize: size,
+      startMs,
     });
-    return json({ prewarmed: false, reason: "start_failed" }, 502);
+    return json({ prewarmed: true, alreadyRunning: false, startMs });
+  } finally {
+    if (orchestratorPrewarming.get(sessionKey) === sandboxId) {
+      orchestratorPrewarming.delete(sessionKey);
+    }
   }
-  const startMs = Math.round(performance.now() - started);
-  await handle
-    .exec(SANDBOX_PAGE_CACHE_WARM_COMMAND)
-    .catch(() => undefined);
-  log("info", "orchestrator_container_prewarmed", {
-    instanceSize: size,
-    startMs,
-  });
-  return json({ prewarmed: true, alreadyRunning: false, startMs });
 };
 
 export const acquireAgentContainerSlot = async (
@@ -587,6 +955,7 @@ export const acquireAgentContainerSlot = async (
     host.env,
     turn.ownerId,
     sandboxId,
+    agentTurnSessionId(turn.turnId),
   ).catch((error: unknown) => {
     throw error instanceof AgentContainerRefusedError
       ? new AgentTurnError(error.message)
@@ -621,17 +990,25 @@ export const sandboxContainerRunning = async (
   sandbox: ReturnType<BuildSessionInternals["sandbox"]>,
 ): Promise<boolean> => await agentContainerRunning(sandbox, log);
 
+export const sandboxContainerState = async (
+  _host: SessionSandboxHost,
+  sandbox: ReturnType<BuildSessionInternals["sandbox"]>,
+): Promise<AgentContainerState> => await agentContainerState(sandbox, log);
+
 export const destroySandboxDurably = async (
   host: SessionSandboxHost,
   target: SandboxTarget,
   event: string,
+  keepSnapshot: boolean,
 ): Promise<void> => {
   const now = Date.now();
   let debt!: SandboxDestroyDebt;
   await host.ctx.storage.transaction(async (txn) => {
-    debt =
-      (await readSandboxDestroyDebt(txn, target)) ??
-      createSandboxDestroyDebt(target, now);
+    const pending = await readSandboxDestroyDebt(txn, target);
+    // A pending destroy's disposition never turns from keeping the checkpoint to forgetting it.
+    debt = pending
+      ? { ...pending, keepSnapshot: pending.keepSnapshot || keepSnapshot }
+      : createSandboxDestroyDebt(target, now, keepSnapshot);
     const debtKey = sandboxDestroyDebtKey(target);
     await txn.put(debtKey, debt);
     const existingAlarm = await txn.getAlarm();
@@ -644,7 +1021,7 @@ export const destroySandboxDurably = async (
   const sandbox = host.sandbox(target.sandboxId, target.size, target.workload);
   try {
     await withInfrastructureDeadline(
-      sandbox.destroy({ keepSnapshot: event === "agent_oom_resize" }),
+      sandbox.destroy({ keepSnapshot: debt.keepSnapshot }),
       30_000,
       "Sandbox destruction did not settle.",
     );
@@ -678,7 +1055,7 @@ export const retryDueSandboxDestroyDebts = async (
   for (const debt of debts) {
     if (!isSandboxDestroyDue(debt, now)) continue;
     await host
-      .destroySandboxDurably(debt.target, "alarm_retry")
+      .destroySandboxDurably(debt.target, "alarm_retry", debt.keepSnapshot)
       .catch(() => undefined);
   }
 };
@@ -777,6 +1154,17 @@ export const releaseAgentSessionResources = async (
   },
 ): Promise<void> => {
   const turn = await host.ctx.storage.get<TurnRequest>("turn");
+  if (turn?.agentRole === "orchestrator") {
+    const sessionKey = host.ctx.id.toString();
+    if (target.warm === false) {
+      orchestratorConfirmedRunning.delete(sessionKey);
+    } else {
+      orchestratorConfirmedRunning.set(sessionKey, {
+        sandboxId: target.sandboxId,
+        at: Date.now(),
+      });
+    }
+  }
   await releaseAgentContainer({
     env: host.env,
     ...(turn?.ownerId ? { ownerId: turn.ownerId } : {}),
@@ -789,6 +1177,7 @@ export const releaseAgentSessionResources = async (
     ),
     sandboxId: target.sandboxId,
     sessionId: target.sessionId,
+    holder: target.sessionId,
     daemonDirectory: target.daemonDirectory,
     release:
       turn?.agentRole === "orchestrator"

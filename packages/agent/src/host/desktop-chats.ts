@@ -1,4 +1,5 @@
 import { serverNow, steadyNow } from "@stella/contracts/server-clock";
+import { BackendRequestError } from "@stella/contracts/backend/client";
 import {
   applyUsageLimitCard,
   dropStaleUsageLimitPauses,
@@ -16,7 +17,7 @@ import path from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { AssistantMessage, Message, ModelThinkingLevel, TextContent } from "@earendil-works/pi-ai";
 import { createModels } from "@earendil-works/pi-ai/models";
-import { ConversationBusy, defineDoc, InboxDoc, LiveDoc, type Agent, type Conversation, type ConversationId, type Cursor, type EntryId, type EntryRecord, type Harness, type ModelRef, type Submission, type TaskId, type UserInput } from "@earendil-works/pi-durable";
+import { AgentDoc, ConversationBusy, defineDoc, InboxDoc, LiveDoc, type Agent, type CommitPublication, type Conversation, type ConversationId, type ConversationWindow, type Cursor, type EntryId, type EntryRecord, type Harness, type ModelRef, type Submission, type SubmissionRecord, type TaskId, type UserInput } from "@earendil-works/pi-durable";
 import {
   formatAgentMessage,
   type AgentDirectoryAgentRow,
@@ -24,18 +25,18 @@ import {
   type AgentMessageSender,
 } from "@stella/contracts/agent-directory";
 import { DEFAULT_CODEX_MODEL } from "@stella/contracts/agent-engine";
+import { fitChatGptModel } from "@stella/contracts/engine-model-catalog";
 import type { LocalAgentPause } from "@stella/contracts/agent-pause";
 import type { TurnHold } from "@stella/contracts/turn-hold";
 import type { AgentAttemptOutcome } from "@stella/contracts/agent-status";
 import { PLACED_AGENT_STOPPED, PLACED_CALL_PREFIX } from "../stella/agents.ts";
-import type { AgentMessageDelivery, AgentStopResult } from "@stella/contracts/backend/agent-threads";
+import { agentStopMissText, type AgentMessageDelivery, type AgentStopResult } from "@stella/contracts/backend/agent-threads";
 import { agentReportReceipt, parseAgentReportId } from "@stella/contracts/backend/agent-reports";
 import { agentInputAction, agentInputSender, isAutomaticInputId, isOwnWakeId, type AgentInputSender } from "@stella/contracts/agent-rules";
 import { deviceEngineSignIns, deviceModelRefusal, type ExecutionContextSnapshot, type ExecutionDestination } from "@stella/contracts/execution-context";
 import { extractLocalFileLinkPaths } from "@stella/contracts/local-file-links";
 import { splitMessageReplyRefs } from "@stella/contracts/reply-refs";
 import {
-  isPiAgentInput,
   isPiAgentText,
   mergePiEntries,
   piEntriesForClients,
@@ -61,6 +62,7 @@ import {
   type PiUserMessage,
 } from "@stella/contracts/pi-chat";
 import type { AgentReportEnvelope } from "@stella/contracts/agent-wake-prompt";
+import type { P2pTurnWithdrawn } from "@stella/contracts/p2p";
 import { isWelcomeAssistantMessage, WELCOME_VERSION, welcomeAssistantMessage } from "@stella/contracts/welcome-message";
 import { parseInstallGuide } from "@stella/contracts/install-source";
 import type { DeviceSigner } from "@stella/node-shared/home/device";
@@ -73,6 +75,7 @@ import {
   stellaModelRef,
 } from "../harness.ts";
 import { fitForHandover } from "../stella/handover.ts";
+import { clockStamp } from "../stella/clock-stamp.ts";
 import {
   isOpusModel,
   isSafeguardBlock,
@@ -94,15 +97,19 @@ import {
   noteSafeguardEvents,
   readSafeguardFold,
   removeFromContext,
+  SAFEGUARD_ENTRY_KIND,
+  type SafeguardEntryData,
 } from "../stella/safeguard.ts";
 import { recordEngineCompaction } from "../stella/journal-sync.ts";
 import {
   agentRunOutcome,
   noteRemoteReport,
   remoteAgentHome,
+  STELLA_AGENTS_DOC_KIND,
   StellaAgentsDoc,
   type AgentDirectoryHost,
   type AgentModelChoice,
+  type AgentSubtreeStop,
   type RemoteAgentHost,
   type RunsOn,
   unansweredText,
@@ -135,17 +142,21 @@ import type { StellaPlacement } from "../stella/placement.ts";
 import { desktopAgentsHost, desktopEnvironments } from "./desktop-agents.ts";
 import { desktopExecution, type DesktopBrain, type DesktopDevices, type DesktopExecution } from "./desktop-execution.ts";
 import type { DeviceDestination } from "@stella/contracts/turn-plane/placement";
-import { PI_BRAIN_ELSEWHERE_CODE, piBrainPreferredDevice, piBrainReturnsTo, type PiBrainRecord } from "@stella/contracts/turn-plane/pi-brain";
+import {
+  PI_BRAIN_ELSEWHERE_CODE,
+  piBrainPreferredDevice,
+  piBrainReturnsTo,
+  rankFallbackDevices,
+  type PiBrainRecord,
+} from "@stella/contracts/turn-plane/pi-brain";
 import type { LiveProviderModel } from "@stella/contracts/provider-live-models";
 import { journalMirror, journalTurnGate, placedTaskGate, type DesktopJournal, type JournalMirror } from "./desktop-journal.ts";
 import { StellaAgentDoc } from "../stella/agent-doc.ts";
 import { localLogMirror, type DesktopLocalLog, type LocalLogMirror } from "./desktop-local-log.ts";
 import { desktopGatewayAccess, resolveStellaModels } from "./desktop-gateway.ts";
 import { desktopContextSources, desktopBoardSource } from "./desktop-sources.ts";
-import { afterStop, stopStella } from "../stella/stop.ts";
+import { afterStop, stopPromptTurn, stopStella, stopTurn } from "../stella/stop.ts";
 import {
-  appendedEntries,
-  onConversationChange,
   watchConversationEvents,
   type ConversationEvents,
 } from "../stella/conversation-events.ts";
@@ -191,6 +202,10 @@ const PROMPT_SCAN_PAGE = 200;
 const IMPORT_BATCH_ROWS = 200;
 const IMPORT_BATCH_BYTES = 3 * 1024 * 1024;
 const IMPORT_RECORD_MAX_BYTES = 1024 * 1024;
+/** How long a healthy CLI engine auth check is reused on warm turns before re-probing. */
+const ENGINE_OK_TTL_MS = 10_000;
+/** Max unwatched idle chats kept resident in memory before closing the least-recently-used one. */
+const MAX_IDLE_RESIDENT_CHATS = 8;
 
 export type ResumedTask = { threadId: string; description: string; startedBy?: AgentMessageSender };
 export type ResumedChat = { conversationId: string; agents: ResumedTask[] };
@@ -278,13 +293,6 @@ export type DesktopChatsOptions = {
   claudeCodeProblem?(): Promise<string | undefined>;
   antigravityCliEngine?: ClaudeCodeEngine;
   antigravityCliProblem?(): Promise<string | undefined>;
-  userReminders?(input: {
-    conversationId: string;
-    text: string;
-    sentAt: number;
-    previousUserAt?: number;
-    timezone?: string;
-  }): Promise<string[]>;
   cloudThreads?(conversationId: string): DesktopEngineAgents | undefined;
   deviceAgents?(conversationId: string): DesktopDeviceAgents | undefined;
   devices?(conversationId: string): DesktopDevices | undefined;
@@ -295,6 +303,9 @@ export type DesktopChatsOptions = {
   agentHandoff?(
     args: Omit<AgentThreadCalls["agentThreads.handoff"]["args"], "ownerGeneration" | "fromDeviceId">,
   ): Promise<{ where: string }>;
+  agentSettleMove?(
+    args: Omit<AgentThreadCalls["agentThreads.settleMove"]["args"], "ownerGeneration">,
+  ): Promise<AgentThreadCalls["agentThreads.settleMove"]["result"]>;
   flushClaudeSessions?(): Promise<void>;
   brain?(conversationId: string): DesktopBrain | undefined;
   localSessions?(): Array<{ conversationId: string; title: string; updatedAt: number }>;
@@ -309,6 +320,9 @@ export type DesktopChatsOptions = {
     move?(
       args: Omit<AgentThreadCalls["agentThreads.move"]["args"], "ownerGeneration" | "execution">,
     ): Promise<AgentThreadCalls["agentThreads.move"]["result"]>;
+    settleMove?(
+      args: Omit<AgentThreadCalls["agentThreads.settleMove"]["args"], "ownerGeneration">,
+    ): Promise<AgentThreadCalls["agentThreads.settleMove"]["result"]>;
   };
   agentStarted?(agent: {
     conversationId: string;
@@ -414,6 +428,8 @@ export type DesktopEngineAgents = {
 
 type DeliveredReport = { requestId: string; text: string; agentReport?: AgentReportEnvelope; untilPlaced?: true };
 
+type VoiceHistoryItem = { role: "user" | "assistant"; content: string; timestamp: number };
+
 type Chat = {
   harness: Harness;
   root: Conversation;
@@ -427,6 +443,7 @@ type Chat = {
   runPlacedAgent: OpenStellaHarness["runPlacedAgent"];
   steerPlacedAgent: OpenStellaHarness["steerPlacedAgent"];
   mirror?: JournalMirror;
+  agentLog?: ReturnType<typeof agentLogSync>;
   /** Other devices write this chat's journal too, so a turn first takes in what they wrote. */
   sharedJournal: boolean;
   modelsReady: Promise<void>;
@@ -436,18 +453,24 @@ type Chat = {
   stream?: ConversationEvents;
   safeguardStream: { stop(): Promise<unknown> };
   watchers: number;
+  /** Ref-counted pin held by in-flight admissions/operations so LRU eviction never closes an active handle. */
+  admissionPins: number;
+  /** Set once the board has asked for this chat's agents: its commits then tell the board when to ask again. */
+  agentsObserved?: boolean;
   idleCheck: ReturnType<typeof setInterval>;
   followCheck: ReturnType<typeof setInterval>;
-  reminderContext?: ReminderContext;
-};
-
-type ReminderContext = {
-  tail: EntryId;
-  previousUserAt?: number;
-  shown: Set<string>;
+  locale?: string;
+  lastUsedAt: number;
+  promptIds: Set<string>;
+  promptIndexReady: boolean;
+  promptIndexLoading?: Promise<void>;
+  voiceHistoryCache?: { throughId: number; window: Array<{ id: number; item?: VoiceHistoryItem }> };
 };
 
 const context = BACKGROUND_CONTEXT;
+
+/** How long the board's `agents_changed` waits to take in the commits after the first. */
+const AGENTS_CHANGED_MS = 250;
 
 const CLOUD_THREAD_ENGINE = "cloud-thread";
 
@@ -496,6 +519,11 @@ const workLeftBehind = async (cwd: string): Promise<string | undefined> => {
 
 export function desktopChats(options: DesktopChatsOptions) {
   const chats = new Map<string, Promise<Chat>>();
+  /**
+   * A chat's generation that failed (its pi session, or its setup) and is still letting go of its store: the next
+   * generation opens once it has, rather than waiting out the store's writer lock or reusing the failed one.
+   */
+  const retiringChats = new Map<string, Promise<void>>();
   let executionContextRead: { snapshot?: ExecutionContextSnapshot; at: number; pending?: Promise<void> } = { at: 0 };
   const sharedExecutionContext = async (): Promise<ExecutionContextSnapshot | undefined> => {
     const loadOnce = () =>
@@ -622,6 +650,37 @@ export function desktopChats(options: DesktopChatsOptions) {
       : preferred.deviceId === options.deviceId;
     return runsThere ? undefined : { deviceId: preferred.deviceId, ...(preferred.label ? { label: preferred.label } : {}) };
   };
+  /**
+   * Where the chat runs while the computer it's on (`awayId`) is away: the computer the user picked most recently that
+   * is online, then this one (null), then any other online one; the cloud only when none is (undefined).
+   */
+  const fallbackHost = (
+    record: PiBrainRecord | null,
+    awayId: string,
+    listed: readonly DeviceDestination[],
+  ): PiBrainRecord | null | undefined => {
+    const [next] = rankFallbackDevices(
+      listed.filter(
+        (device) =>
+          device.deviceId !== awayId &&
+          (device.deviceId === options.deviceId ||
+            (device.online &&
+              device.remoteExecutionEnabled &&
+              device.availability?.ready === true &&
+              device.availability.capabilities.includes("chat-failover"))),
+      ),
+      options.deviceId,
+    );
+    if (!next) return undefined;
+    if (next.deviceId === options.deviceId) return null;
+    return {
+      host: "device",
+      deviceId: next.deviceId,
+      ...(next.label ? { label: next.label } : {}),
+      epoch: record?.epoch ?? 0,
+      updatedAt: record?.updatedAt ?? 0,
+    };
+  };
   const hostOfRecord = async (
     conversationId: string,
     record: PiBrainRecord | null,
@@ -645,8 +704,16 @@ export function desktopChats(options: DesktopChatsOptions) {
     } else if (host?.host === "device") {
       const { deviceId } = host;
       const device = listed?.find((entry) => entry.deviceId === deviceId);
-      if (listed && !device?.online) host = null;
+      if (listed && !device?.online) host = fallbackHost(record, deviceId, listed) ?? null;
       else if (!host.label && device?.label) host = { ...host, label: device.label };
+    } else if (host?.host === "cloud" && record?.failedOver && listed) {
+      // The cloud took it only because no computer was online: a computer that is online now comes first.
+      const fallback = fallbackHost(record, record.failedOver.deviceId, listed);
+      if (fallback !== undefined) host = fallback;
+    } else if (!record && listed) {
+      // No place yet while the computer the user picked is away: their most recent online pick, else this one.
+      const picked = piBrainPreferredDevice(record, listed);
+      if (picked && picked.deviceId !== options.deviceId) host = fallbackHost(record, picked.deviceId, listed) ?? null;
     }
     const away = awayOf(record, host, listed);
     return { host, ...(away ? { away } : {}) };
@@ -743,9 +810,10 @@ export function desktopChats(options: DesktopChatsOptions) {
       paused,
     };
   };
-  const emitUsageLimit = (conversationId: string, ended?: { text: string; resumed: boolean }) => {
+  const emitUsageLimit = (conversationId: string, ended?: { text: string; resumed: boolean }, here?: true) => {
+    const held = usageLimitEvent(conversationId);
     const event: PiChatEvent | undefined =
-      usageLimitEvent(conversationId) ??
+      (held && here && held.type === "engine_status" && held.state === "usage-limit" ? { ...held, here } : held) ??
       (ended ? { type: "engine_status", state: "usage-limit-end", text: ended.text, resumed: ended.resumed } : undefined);
     if (event) options.emit({ conversationId, events: [event] });
     publishReplyHold(conversationId);
@@ -778,15 +846,27 @@ export function desktopChats(options: DesktopChatsOptions) {
   };
   const subagentThreads = new Set<string>();
   const heldThreads = new Set<string>();
+  // The replies this computer's engines are holding right now. Only these make a running reply
+  // show as paused: a hold from the cloud or another computer is that reply's own notice, not this one.
+  const heldRepliesHere = new Map<string, { until?: number; monthly?: true }>();
   const noteUsageLimit = (
     conversationId: string,
     threadId: string | undefined,
     status: Extract<ClaudeCodeStatus, { state: "usage-limit" | "usage-limit-end" }>,
   ) => {
+    // A new pause by this computer's own engine, not the same one reported again.
+    const fresh = status.state === "usage-limit" && !(threadId ? heldThreads.has(threadId) : heldRepliesHere.has(conversationId));
     if (threadId) {
       if (status.state === "usage-limit") heldThreads.add(threadId);
       else heldThreads.delete(threadId);
       if (subagentThreads.has(threadId)) return;
+    } else if (status.state === "usage-limit") {
+      heldRepliesHere.set(conversationId, {
+        ...(status.until !== undefined ? { until: status.until } : {}),
+        ...(status.monthly ? { monthly: true as const } : {}),
+      });
+    } else if (heldRepliesHere.delete(conversationId)) {
+      publishReplyHold(conversationId);
     }
     const pauses = pausesOf(conversationId);
     const key = threadId ?? "";
@@ -809,7 +889,7 @@ export function desktopChats(options: DesktopChatsOptions) {
         ...(status.until !== undefined ? { until: status.until } : {}),
         ...(status.monthly ? { monthly: true as const } : {}),
       });
-      emitUsageLimit(conversationId);
+      emitUsageLimit(conversationId, undefined, fresh ? true : undefined);
       return;
     }
     if (!pauses.held.has(key)) return;
@@ -949,6 +1029,7 @@ export function desktopChats(options: DesktopChatsOptions) {
     let holds = loginHolds.get(conversationId);
     let held = loginHeldSince.get(conversationId);
     if (status.state === "login-required") {
+      engineOkAt.delete(CLAUDE_CODE_PROVIDER_ID);
       if (!holds) loginHolds.set(conversationId, (holds = new Map()));
       holds.set(key, {
         text: status.text,
@@ -1014,9 +1095,9 @@ export function desktopChats(options: DesktopChatsOptions) {
     const computer = options.computerName?.trim() ? { computer: options.computerName.trim() } : {};
     const signIn = [...(loginHolds.get(conversationId)?.values() ?? [])].find((hold) => hold.reply);
     if (signIn) return { reason: "sign-in", provider: "claude", ...computer, ...(signIn.cause ? { cause: signIn.cause } : {}) };
-    const paused = replyHeldHere.has(conversationId) ? usageLimitPauses.get(conversationId)?.held.get("") : undefined;
+    const paused = heldRepliesHere.get(conversationId);
     // Past its reset time a pause holds nothing: the reply is running again, or about to.
-    if (paused && (!paused.deviceId || paused.deviceId === options.deviceId) && (paused.until === undefined || paused.until > serverNow())) {
+    if (paused) {
       return {
         reason: "usage-limit",
         ...(paused.until !== undefined ? { until: paused.until } : {}),
@@ -1052,6 +1133,7 @@ export function desktopChats(options: DesktopChatsOptions) {
   const cliEngines: ClaudeCodeEngine[] = [claudeCodeEngine, antigravityCliEngine].filter(
     (engine): engine is ClaudeCodeEngine => engine !== undefined,
   );
+  const engineOkAt = new Map<string, number>();
   const cliEngineOf = (provider: string | undefined): ClaudeCodeEngine | undefined =>
     provider === CLAUDE_CODE_PROVIDER_ID ? claudeCodeEngine : provider === ANTIGRAVITY_CLI_PROVIDER_ID ? antigravityCliEngine : undefined;
   for (const [engineName, cliEngine] of [
@@ -1060,7 +1142,10 @@ export function desktopChats(options: DesktopChatsOptions) {
   ] as const) {
     if (!cliEngine) continue;
     models.setProvider(cliEngine.provider());
-    cliEngine.onProviderChange((provider) => models.setProvider(provider));
+    cliEngine.onProviderChange((provider) => {
+      engineOkAt.delete(provider.id);
+      models.setProvider(provider);
+    });
     cliEngine.onStatus((session, status) => {
       if (status.state === "usage-limit" || status.state === "usage-limit-end") {
         if (!session.threadId) {
@@ -1169,6 +1254,36 @@ export function desktopChats(options: DesktopChatsOptions) {
     return route.credentialless === true || Boolean((await route.getApiKey())?.trim());
   };
 
+  /**
+   * The ChatGPT model a turn runs on: the picked one when the signed-in account lists it, else one it does. ChatGPT's
+   * plans offer different models (Free and Go get GPT-6 Luna only), and a model the account lacks fails every turn.
+   * The account's list is read once per access token (it rotates hourly), and nothing changes when it can't be read.
+   */
+  let chatGptListed: { token: string; models: Promise<readonly { id: string }[]> } | undefined;
+  const chatGptModelFor = async (modelId: string): Promise<string> => {
+    const token = (await options.credentials?.oauthToken(CHATGPT_PROVIDER_ID).catch(() => null))?.trim();
+    if (!token) return modelId;
+    if (chatGptListed?.token !== token) {
+      chatGptListed = {
+        token,
+        models: import("@stella/contracts/chatgpt-siwc-flows")
+          .then(({ listChatGptModels }) => listChatGptModels(token, { signal: AbortSignal.timeout(10_000) }))
+          .catch((error: unknown) => {
+            console.warn("[pi-chat] Couldn't read the ChatGPT account's models.", error instanceof Error ? error.message : error);
+            return [];
+          }),
+      };
+    }
+    const fitted = fitChatGptModel(modelId, await chatGptListed.models);
+    if (fitted !== modelId) {
+      console.info("[pi-chat] The picked ChatGPT model isn't on this account's plan; another one answers.", {
+        picked: modelId,
+        fitted,
+      });
+    }
+    return fitted;
+  };
+
   let accountByokModule: Promise<typeof import("../provider/account-byok.ts")> | undefined;
   const loadAccountByok = () => (accountByokModule ??= import("../provider/account-byok.ts"));
   const accountModels = new Map<string, Model<Api>[]>();
@@ -1209,20 +1324,29 @@ export function desktopChats(options: DesktopChatsOptions) {
     if (pick.kind === "direct" && isAccountProviderId(pick.provider) && !(await hasOwnKey(pick.provider, pick.modelId))) {
       return await ensureAccountModel(pick.provider, pick.modelId);
     }
-    const ref = await byok.ensure(pick);
+    const ref = await byok.ensure(
+      pick.kind === "direct" && pick.provider === CHATGPT_PROVIDER_ID
+        ? { ...pick, modelId: await chatGptModelFor(pick.modelId) }
+        : pick,
+    );
     if ("error" in ref) throw new Error(ref.error);
     return ref;
   };
 
   const engineProblem = async (engine: string): Promise<string | undefined> => {
     if (!cliEngineOf(engine)) return `${engine} doesn't run on this computer.`;
+    const okAt = engineOkAt.get(engine);
+    if (okAt !== undefined && steadyNow() - okAt < ENGINE_OK_TTL_MS) return undefined;
     const check =
       engine === ANTIGRAVITY_CLI_PROVIDER_ID
         ? options.antigravityCliProblem
         : engine === CLAUDE_CODE_PROVIDER_ID
           ? options.claudeCodeProblem
           : undefined;
-    return await check?.().catch(() => undefined);
+    const problem = await check?.().catch(() => undefined);
+    if (problem === undefined) engineOkAt.set(engine, steadyNow());
+    else engineOkAt.delete(engine);
+    return problem;
   };
 
   const pickProblem = async (pick: ModelPick | undefined): Promise<string | undefined> => {
@@ -1501,13 +1625,16 @@ export function desktopChats(options: DesktopChatsOptions) {
     return Promise.race([
       work,
       new Promise<never>((_resolve, reject) => {
-        timer = setTimeout(() => reject(new Error(message)), ms);
+        // Unanswered is not refused: the request may still have been carried out.
+        timer = setTimeout(() => reject(new BackendRequestError({ code: "UNAVAILABLE", message, retryable: true, reason: "timeout" })), ms);
       }),
     ]).finally(() => clearTimeout(timer));
   };
 
   const directoryFor = (conversationId: string): AgentDirectoryHost => {
     const cloud = conversationId.startsWith("local_") ? undefined : options.agentThreads;
+    const outsideMoveId = (key: string) =>
+      `pi-move:${createHash("sha256").update(`${options.deviceId ?? ""}\0${conversationId}\0${key}`).digest("hex").slice(0, 48)}`;
     const localSessions = (): AgentDirectorySessionRow[] =>
       (options.localSessions?.() ?? []).map((row) => ({
         ...row,
@@ -1564,7 +1691,10 @@ export function desktopChats(options: DesktopChatsOptions) {
             const chat = await ready(to);
             await followPickedModel(chat);
             const note: TextContent & { stella: { hidden: true } } = { type: "text", text: framed, stella: { hidden: true } };
-            await chat.root.submit({ type: "input", content: [note], whenBusy: "followUp", onAbort: "keep", requestId: `agent-note:${id}` }, context);
+            await chat.root.submit(
+              { type: "input", content: await withClockStamp(chat.root, [note]), whenBusy: "followUp", onAbort: "keep", requestId: `agent-note:${id}` },
+              context,
+            );
             return { outcome: "queued", threadId: to };
           }
           const home = (await threadIndex())[to];
@@ -1587,9 +1717,7 @@ export function desktopChats(options: DesktopChatsOptions) {
       stop: async ({ key, threadId, requesterThreadId, elsewhere }) => {
         if (!requesterThreadId && !elsewhere) {
           const here = await stopLocalAgent(threadId);
-          if (here !== "not_found") {
-            return { threadId, outcome: "stopped", where: "on this computer", ...(here.elsewhere.length ? { descendants: here.elsewhere } : {}) };
-          }
+          if (here !== "not_found") return localStopReceipt(threadId, here);
         }
         if (!cloud) {
           throw new Error(
@@ -1605,15 +1733,24 @@ export function desktopChats(options: DesktopChatsOptions) {
           "Stella's cloud did not answer, so the stop may not have reached the agent. Check agent_status.",
         );
       },
+      ...(cloud?.settleMove
+        ? {
+            settleMove: async ({ key, threadId }) =>
+              await within(
+                cloud.settleMove!({ moveId: outsideMoveId(key), threadId }),
+                AGENT_MOVE_TIMEOUT_MS,
+                "Stella's cloud did not answer, so the move is still unsettled.",
+              ),
+          }
+        : {}),
       ...(cloud?.move
         ? {
             move: async ({ key, threadId, to, message, requesterThreadId, model }) => {
-              const id = createHash("sha256").update(`${options.deviceId ?? ""}\0${conversationId}\0${key}`).digest("hex").slice(0, 48);
               return await within(
                 cloud.move!({
                   conversationId,
                   threadId,
-                  moveId: `pi-move:${id}`,
+                  moveId: outsideMoveId(key),
                   targetDeviceId: to,
                   prompt: message,
                   ...(requesterThreadId ? { requesterThreadId } : {}),
@@ -1640,14 +1777,35 @@ export function desktopChats(options: DesktopChatsOptions) {
     return undefined;
   };
 
-  const stopLocalAgent = async (threadId: string): Promise<{ elsewhere: AgentStopResult[] } | "not_found"> => {
+  const stopLocalAgent = async (
+    threadId: string,
+    stopKey?: string,
+  ): Promise<Pick<AgentSubtreeStop, "root" | "local" | "elsewhere" | "missed"> | "not_found"> => {
     const conversationId = await chatOfTask(threadId);
     if (!conversationId) return "not_found";
     const chat = await ready(conversationId);
-    const stopped = await chat.stopAgent(threadId, context);
+    const stopped = await chat.stopAgent(threadId, context, stopKey);
     if (!stopped) return "not_found";
     for (const local of stopped.local) for (const engine of cliEngines) engine.stop(conversationId, local);
-    return { elsewhere: stopped.elsewhere };
+    return { root: stopped.root, local: stopped.local, elsewhere: stopped.elsewhere, missed: stopped.missed };
+  };
+
+  /**
+   * The receipt of a stop of an agent indexed here, from its own root: "stopped on this computer" only when it ran
+   * here; the answer of where it runs now when it had moved; and no receipt at all (an error naming what is not known
+   * to have stopped) when that answer never came.
+   */
+  const localStopReceipt = (threadId: string, stopped: Pick<AgentSubtreeStop, "root" | "elsewhere" | "missed">): AgentStopResult => {
+    const { root } = stopped;
+    if ("miss" in root) throw new Error(agentStopMissText([root.miss, ...stopped.missed.filter((miss) => miss !== root.miss)]));
+    const own = "receipt" in root ? root.receipt : undefined;
+    const below = stopped.elsewhere.filter((result) => result !== own);
+    const missed = [...(own?.missed ?? []), ...stopped.missed.filter((miss) => !own?.missed?.includes(miss))];
+    return {
+      ...(own ?? { threadId, outcome: "stopped" as const, where: "on this computer" }),
+      ...(below.length || own?.descendants?.length ? { descendants: [...(own?.descendants ?? []), ...below] } : {}),
+      ...(missed.length ? { missed } : {}),
+    };
   };
 
   const appendHiddenNote = async (chat: Chat, conversationId: string, appendId: string, text: string, at: number) => {
@@ -1724,13 +1882,35 @@ export function desktopChats(options: DesktopChatsOptions) {
     let chat = chats.get(conversationId);
     if (!chat) {
       let opened: Chat | undefined;
+      let generation: Promise<Chat> | undefined;
+      let storageRef: Awaited<ReturnType<typeof openBunSqliteStorage>> | undefined;
+      let harnessRef: Harness | undefined;
+      // What this generation has started, ended in reverse when its setup fails.
+      const undo: Array<() => unknown> = [];
+      let retired = false;
+      let letGo!: () => void;
+      const released = new Promise<void>((resolve) => {
+        letGo = resolve;
+      });
+      /** Take this generation out of use at once (it failed); the next use opens a new one once this one has let go. */
+      const retire = () => {
+        if (retired) return;
+        retired = true;
+        if (generation && chats.get(conversationId) === generation) chats.delete(conversationId);
+        retiringChats.set(conversationId, released);
+        void released.then(() => {
+          if (retiringChats.get(conversationId) === released) retiringChats.delete(conversationId);
+        });
+      };
+      const previous = retiringChats.get(conversationId);
       chat = (async () => {
+        await previous;
         await mkdir(directory, { recursive: true });
         const file = path.join(directory, fileName(conversationId));
         const storage = await openBunSqliteStorage(file);
+        storageRef = storage;
         const devices = options.devices?.(conversationId);
         const brain = options.brain?.(conversationId);
-        let harnessRef: Harness | undefined;
         const agentLogs = options.agentLogs;
         const agentLogTransport: AgentLogTransport | undefined =
           !conversationId.startsWith("local_") && agentLogs && options.deviceId
@@ -1753,7 +1933,10 @@ export function desktopChats(options: DesktopChatsOptions) {
               context,
             })
           : undefined;
+        if (agentLog) undo.push(() => agentLog.stop());
         const handoff = options.agentHandoff;
+        const handoffIdOf = (move: Pick<AgentMove, "threadId" | "key">) =>
+          `move:${createHash("sha256").update(`${conversationId}\0${move.threadId}\0${move.key}`).digest("hex").slice(0, 40)}`;
         const moveAgent =
           agentLog && handoff
             ? async (move: AgentMove): Promise<{ where: string } | { error: string }> => {
@@ -1771,7 +1954,7 @@ export function desktopChats(options: DesktopChatsOptions) {
                 const model = move.pick ?? agentMoveModel(move.model, move.thinkingLevel);
                 if (move.inPlace && (!options.deviceId || !model)) return { error: "this computer can't record your new model in Stella's cloud." };
                 const moved = await handoff({
-                  handoffId: `move:${createHash("sha256").update(`${conversationId}\0${move.threadId}\0${move.key}`).digest("hex").slice(0, 40)}`,
+                  handoffId: handoffIdOf(move),
                   threadId: move.threadId,
                   conversationId,
                   targetDeviceId: move.inPlace ? options.deviceId! : move.deviceId,
@@ -1781,6 +1964,11 @@ export function desktopChats(options: DesktopChatsOptions) {
                 });
                 return { where: moved.where };
               }
+            : undefined;
+        const settleHandoff = options.agentSettleMove;
+        const settleMove =
+          moveAgent && settleHandoff
+            ? async (move: Pick<AgentMove, "threadId" | "key">) => await settleHandoff({ moveId: handoffIdOf(move), threadId: move.threadId })
             : undefined;
         const turnEnded = async () => {
           const deadline = performance.now() + BRAIN_HANDOFF_WAIT_MS;
@@ -1803,7 +1991,7 @@ export function desktopChats(options: DesktopChatsOptions) {
           return { label };
         };
         const execution = desktopExecution({
-          ...(moveAgent ? { moveAgent, leftBehind: workLeftBehind } : {}),
+          ...(moveAgent ? { moveAgent, leftBehind: workLeftBehind, ...(settleMove ? { settleMove } : {}) } : {}),
           switchBrainModel: (requested, brief, _context, callKey) => switchBrainModel(requested, brief, callKey),
           ...(options.deviceId ? { deviceId: options.deviceId } : {}),
           localOnly: conversationId.startsWith("local_"),
@@ -1846,6 +2034,7 @@ export function desktopChats(options: DesktopChatsOptions) {
             sources: desktopContextSources({
               stellaHome: options.dataDir,
               backendUrl: options.siteAuth()?.baseUrl,
+              signedIn: () => options.siteAuth() !== null,
               ...(options.memoryEnabled ? { memoryEnabled: options.memoryEnabled } : {}),
               destination,
               ...(options.executionContext ? { executionContext: sharedExecutionContext } : {}),
@@ -1899,7 +2088,7 @@ export function desktopChats(options: DesktopChatsOptions) {
                   const into = harnessRef;
                   const conversation = into ? await into.conversation(agentConversationId, runContext) : undefined;
                   if (!into || !conversation) return;
-                  const window = handoverWindowOf(model);
+                  const window = handoverWindowOf(model, "worker");
                   const fit = await fitForHandover({ harness: into, conversation, window, context: runContext, report: options.report });
                   if (fit.fit !== "fits") console.info("[stella-handover] task", { agentConversationId, to: model, ...fit });
                 },
@@ -1992,7 +2181,13 @@ export function desktopChats(options: DesktopChatsOptions) {
                   if (!root) return;
                   if (opened && root.id === opened.root.id) await followPickedModel(opened);
                   await root.submit(
-                    { type: "input", content: report.text, whenBusy: "followUp", onAbort: "keep", requestId: report.requestId },
+                    {
+                      type: "input",
+                      content: await withClockStamp(root, report.text),
+                      whenBusy: "followUp",
+                      onAbort: "keep",
+                      requestId: report.requestId,
+                    },
                     context,
                   );
                 },
@@ -2010,7 +2205,10 @@ export function desktopChats(options: DesktopChatsOptions) {
                   if (!root) throw new Error("Stella is not reachable from here.");
                   if (opened && root.id === opened.root.id) await followPickedModel(opened);
                   const hidden: TextContent & { stella: { hidden: true } } = { type: "text", text: note.text, stella: { hidden: true } };
-                  await root.submit({ type: "input", content: [hidden], whenBusy: "followUp", onAbort: "keep", requestId: note.requestId }, context);
+                  await root.submit(
+                    { type: "input", content: await withClockStamp(root, [hidden]), whenBusy: "followUp", onAbort: "keep", requestId: note.requestId },
+                    context,
+                  );
                 },
                 ...(agentReported
                   ? {
@@ -2054,44 +2252,83 @@ export function desktopChats(options: DesktopChatsOptions) {
             ],
             env: environments.env,
             turnLimits: { engines: cliEngines },
-            onReport: options.report,
+            onReport: (report: unknown) => {
+              // The session failed (pi-durable reports it before its close drains): nothing more is asked of it.
+              if ((report as { kind?: unknown } | null)?.kind === "storage_failed") retire();
+              options.report(report);
+            },
           },
           context,
         );
         harnessRef = harness;
-        const orchestrator = orchestratorAgent(stellaModelRef("orchestrator"));
+        const initialPick = parseModelPick(options.stellaModel?.());
+        const initialEngine = initialPick?.kind === "engine" ? cliEngineOf(initialPick.engine) : undefined;
+        const initialModel = initialEngine ? initialEngine.ensureModel(initialPick!.kind === "engine" ? initialPick!.modelId : "default") : stellaModelRef("orchestrator");
+        const orchestrator = orchestratorAgent(initialModel);
         const root = await harness.root(context, { agent: orchestrator });
         rootConversations.set(root, conversationId);
         turnLimits.bind(harness, root);
-        if (offersAgentTools(await root.agent(context))) await root.configure(orchestrator, context);
+        let rootAgent = await root.agent(context);
+        if (offersAgentTools(rootAgent)) {
+          await root.configure(orchestrator, context);
+          rootAgent = await root.agent(context);
+        }
         resumedRun = (await harness.snapshot(LiveDoc, root.id, context))?.run?.taskId;
         const resumed = resumedRun !== undefined;
         const log = options.localLog?.(conversationId);
         const localLog = log ? await localLogMirror({ harness, root, log, report: options.report, context }) : undefined;
-        const rootAgent = await root.agent(context);
+        if (localLog) undo.push(() => localLog.stop());
         const rootModel = rootAgent.model;
         if (rootModel && lacksAntigravityEngine(rootAgent)) {
           await root.configure({ extensions: orchestratorAgent(rootModel).extensions }, context);
         }
         const aliases = new Set<string>();
         const accountRefs: ModelRef[] = [];
-        for (const agent of Object.values((await harness.snapshot(StellaAgentsDoc, root.id, context))?.agents ?? {})) {
-          if (agent.remote) continue;
-          const conversation = await harness.conversation(agent.conversationId as ConversationId, context);
-          const settings = await conversation?.agent(context);
-          const model = settings?.model;
-          if (conversation && settings && lacksAntigravityEngine(settings)) {
-            await conversation.configure({ extensions: { ...agentToolSelection, ...engineExtensionChange(model) } }, context);
-          }
-          if (model && accountProviderOfRegistryId(model.provider)) accountRefs.push(model);
-          else if (model && model.provider !== STELLA_PROVIDER_ID) await restoreOwnModel(model);
-          else if (model && (await harness.snapshot(LiveDoc, agent.conversationId as ConversationId, context))?.run) {
-            aliases.add(aliasOf(model));
-          }
+        const seenAccount = new Set<string>();
+        const seenOwn = new Set<string>();
+        const localAgents = Object.values((await harness.snapshot(StellaAgentsDoc, root.id, context))?.agents ?? {}).filter(
+          (agent) => !agent.remote && agent.conversationId >= 0,
+        );
+        const ownModelsToRestore: ModelRef[] = [];
+        await Promise.all(
+          localAgents.map(async (agent) => {
+            const agentConvId = agent.conversationId as ConversationId;
+            const agentDoc = await harness.snapshot(AgentDoc, agentConvId, context);
+            const model = agentDoc?.model;
+            if (!model) return;
+            if (antigravityCliEngine !== undefined && onAntigravityCli(model)) {
+              const conversation = await harness.conversation(agentConvId, context);
+              const settings = await conversation?.agent(context);
+              if (conversation && settings && lacksAntigravityEngine(settings)) {
+                await conversation.configure({ extensions: { ...agentToolSelection, ...engineExtensionChange(model) } }, context);
+              }
+            }
+            const modelKey = `${model.provider}\0${model.modelId}`;
+            if (accountProviderOfRegistryId(model.provider)) {
+              if (!seenAccount.has(modelKey)) {
+                seenAccount.add(modelKey);
+                accountRefs.push(model);
+              }
+            } else if (model.provider !== STELLA_PROVIDER_ID) {
+              if (!seenOwn.has(modelKey)) {
+                seenOwn.add(modelKey);
+                ownModelsToRestore.push(model);
+              }
+            } else if ((await harness.snapshot(LiveDoc, agentConvId, context))?.run) {
+              aliases.add(aliasOf(model));
+            }
+          }),
+        );
+        for (const model of ownModelsToRestore) await restoreOwnModel(model);
+        if (rootModel && accountProviderOfRegistryId(rootModel.provider)) {
+          const modelKey = `${rootModel.provider}\0${rootModel.modelId}`;
+          if (!seenAccount.has(modelKey)) accountRefs.push(rootModel);
+        } else if (rootModel && rootModel.provider !== STELLA_PROVIDER_ID) {
+          const modelKey = `${rootModel.provider}\0${rootModel.modelId}`;
+          if (!seenOwn.has(modelKey)) await restoreOwnModel(rootModel);
+        } else {
+          aliases.add(aliasOf(rootModel));
         }
-        if (rootModel && accountProviderOfRegistryId(rootModel.provider)) accountRefs.push(rootModel);
-        else if (rootModel && rootModel.provider !== STELLA_PROVIDER_ID) await restoreOwnModel(rootModel);
-        else aliases.add(aliasOf(rootModel));
         const modelsReady: Promise<void> =
           aliases.size === 0 && accountRefs.length === 0
             ? Promise.resolve()
@@ -2141,8 +2378,9 @@ export function desktopChats(options: DesktopChatsOptions) {
               context,
             })
           : undefined;
+        if (ungatedMirror) undo.push(() => ungatedMirror.stop());
         const mirror: JournalMirror | undefined = ungatedMirror
-          ? { ...ungatedMirror, importNow: () => modelsReady.then(() => ungatedMirror.importNow()) }
+          ? { ...ungatedMirror, importNow: (importOptions) => modelsReady.then(() => ungatedMirror.importNow(importOptions)) }
           : undefined;
         void (mirror ? mirror.standing : Promise.resolve(true)).then(settleStanding);
         // A chat whose journal only this computer writes (one kept here) has nothing to take in from it.
@@ -2160,7 +2398,7 @@ export function desktopChats(options: DesktopChatsOptions) {
               void (async () => {
                 do {
                   pullAgain = false;
-                  await shared.importNow();
+                  await shared.importNow({ force: true });
                 } while (pullAgain);
               })()
                 .catch((error: unknown) => options.report(error))
@@ -2172,9 +2410,16 @@ export function desktopChats(options: DesktopChatsOptions) {
         const idleCheck = setInterval(() => {
           void (async () => {
             const inspection = await harness.inspect(context);
-            const awaitingCloud = shared
-              ? (await agentRecords(context)).some((agent) => agent.placement.kind === "cloud" && agent.status === "running")
-              : false;
+            let awaitingCloud = false;
+            if (shared) {
+              const agentsDoc = await harness.snapshot(StellaAgentsDoc, root.id, context);
+              const hasRemote = Object.values(agentsDoc?.agents ?? {}).some((agent) => agent.remote);
+              if (hasRemote) {
+                awaitingCloud = (await agentRecords(context)).some(
+                  (agent) => agent.placement.kind === "cloud" && agent.status === "running",
+                );
+              }
+            }
             await markActive(
               conversationId,
               inspection.tasks.length > 0 || inspection.submissions.length > 0 || awaitingCloud,
@@ -2186,6 +2431,7 @@ export function desktopChats(options: DesktopChatsOptions) {
           })().catch((error: unknown) => options.report(error));
         }, IDLE_CHECK_MS);
         idleCheck.unref?.();
+        undo.push(() => clearInterval(idleCheck));
         let following = false;
         let brainReadAt = 0;
         const followCheck = setInterval(() => {
@@ -2204,28 +2450,68 @@ export function desktopChats(options: DesktopChatsOptions) {
             });
         }, FOLLOW_MS);
         followCheck.unref?.();
-        const safeguardStream = await onConversationChange(root, context, async (before, after) => {
-          const noted: SafeguardEvent[] = [];
-          for (const entry of appendedEntries(before, after)) {
-            if (entry.kind !== "pi.assistant") continue;
-            const message = entry.model?.[0] as AssistantMessage | undefined;
-            if (!message) continue;
-            if (isSafeguardBlock(message)) {
-              noted.push({ e: "blocked", turnId: `entry:${entry.id}`, info: safeguardInfoOf(message) });
-            } else if (message.stopReason === "stop") {
-              noted.push({ e: "replied" });
+        undo.push(() => clearInterval(followCheck));
+        const promptIds = new Set<string>();
+        const initiallyEmpty = (await root.entries({}, 1, undefined, context)).items.length === 0;
+        let safeguardChain: Promise<void> = Promise.resolve();
+        const rootCommitObserver = harness.observeCommits({
+          advance: (publication) => {
+            const noted: SafeguardEvent[] = [];
+            for (const change of publication.changes) {
+              if (change.type !== "entry" || change.value.conversationId !== root.id) continue;
+              const entry = change.value;
+              if (
+                opened &&
+                (entry.kind === SAFEGUARD_ENTRY_KIND ||
+                  (entry.data as { safeguardCleared?: unknown } | undefined)?.safeguardCleared === true ||
+                  entry.edits?.some((edit) => edit.action === "omit"))
+              ) {
+                opened.voiceHistoryCache = undefined;
+              }
+              if (entry.kind === "pi.user") {
+                const content = (entry.model?.[0] as { content?: unknown } | undefined)?.content;
+                if (Array.isArray(content)) {
+                  for (const part of content) {
+                    const id = (part as { stella?: { clientMsgId?: unknown } } | null)?.stella?.clientMsgId;
+                    if (typeof id === "string" && id) promptIds.add(id);
+                  }
+                }
+              } else if (entry.kind === "pi.assistant") {
+                const message = entry.model?.[0] as AssistantMessage | undefined;
+                if (!message) continue;
+                if (isSafeguardBlock(message)) {
+                  noted.push({ e: "blocked", turnId: `entry:${entry.id}`, info: safeguardInfoOf(message) });
+                } else if (message.stopReason === "stop") {
+                  noted.push({ e: "replied" });
+                }
+              }
             }
-          }
-          if (noted.length > 0) await noteSafeguard(conversationId, { harness, root }, noted).catch(options.report);
+            if (noted.length > 0) {
+              safeguardChain = safeguardChain
+                .then(() => noteSafeguard(conversationId, { harness, root }, noted))
+                .catch(options.report);
+            }
+          },
+          end: () => undefined,
         });
+        const safeguardStream = {
+          stop: async () => {
+            rootCommitObserver.detach();
+            await safeguardChain;
+          },
+        };
+        undo.push(() => safeguardStream.stop());
         // A storage error fails the pi session for good (pi-durable 1.2): drop this chat so the next use opens it
-        const self = chats.get(conversationId);
         void harness.closed.then(async (end) => {
-          if (end.kind !== "failed" || chats.get(conversationId) !== self) return;
-          chats.delete(conversationId);
+          if (end.kind === "failed") retire();
+          // The store is closed and its writer lock let go: a new generation may open it.
+          letGo();
+          // Only the generation in use (`retire` took it out of use): one that was closed on purpose isn't reopened.
+          if (end.kind !== "failed") return;
           options.report(new Error(`The pi session of ${conversationId} failed; it opens again.`, { cause: end.error }));
           clearInterval(idleCheck);
           clearInterval(followCheck);
+          agentLog?.stop();
           const watchers = opened?.watchers ?? 0;
           await Promise.allSettled([mirror?.stop(), safeguardStream.stop(), localLog?.stop(), opened?.stream?.stop()]);
           if (watchers === 0) return;
@@ -2249,22 +2535,117 @@ export function desktopChats(options: DesktopChatsOptions) {
           runPlacedAgent,
           steerPlacedAgent,
           ...(mirror ? { mirror } : {}),
+          ...(agentLog ? { agentLog } : {}),
           sharedJournal: Boolean(shared),
           ...(journalAdvanced ? { journalAdvanced } : {}),
           ...(localLog ? { localLog } : {}),
           execution,
           watchers: 0,
+          admissionPins: 0,
           idleCheck,
           followCheck,
+          lastUsedAt: steadyNow(),
+          promptIds,
+          promptIndexReady: initiallyEmpty,
         };
         return opened;
-      })().catch((error: unknown) => {
-        chats.delete(conversationId);
+      })().catch(async (error: unknown) => {
+        retire();
+        // Let go of what this attempt took, the store's writer lock above all, so the next use can open it at once.
+        for (const step of undo.reverse()) {
+          try {
+            await step();
+          } catch {}
+        }
+        if (harnessRef) await harnessRef.close(context).catch(() => undefined);
+        else await storageRef?.close(context).catch(() => undefined);
+        letGo();
         throw error;
       });
+      generation = chat;
       chats.set(conversationId, chat);
+      void evictIdleChats(conversationId);
+    } else {
+      void chat.then((opened) => {
+        opened.lastUsedAt = steadyNow();
+      }, () => undefined);
     }
     return chat;
+  };
+
+  const canEvictChat = (conversationId: string, chat: Chat): boolean =>
+    chat.watchers === 0 &&
+    chat.admissionPins === 0 &&
+    !activeNow.has(conversationId) &&
+    !heldRepliesHere.has(conversationId) &&
+    !loginHolds.has(conversationId) &&
+    !chat.mirror?.turnOpen() &&
+    !chat.mirror?.hasPendingWork() &&
+    (chat.mirror?.remoteTurns().length ?? 0) === 0 &&
+    !chat.agentLog?.hasPendingWork();
+
+  const pinChat = async <T>(chat: Chat, fn: () => Promise<T>): Promise<T> => {
+    chat.admissionPins += 1;
+    chat.lastUsedAt = steadyNow();
+    try {
+      return await fn();
+    } finally {
+      chat.admissionPins = Math.max(0, chat.admissionPins - 1);
+    }
+  };
+
+  let evicting = false;
+  const closeIdleChat = async (conversationId: string, pending: Promise<Chat>, chat: Chat): Promise<void> => {
+    if (chats.get(conversationId) !== pending || !canEvictChat(conversationId, chat)) return;
+    chats.delete(conversationId);
+    let release!: () => void;
+    const retiring = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    retiringChats.set(conversationId, retiring);
+    try {
+      clearInterval(chat.idleCheck);
+      clearInterval(chat.followCheck);
+      chat.agentLog?.stop();
+      await Promise.allSettled([
+        chat.mirror?.stop(),
+        chat.safeguardStream.stop(),
+        chat.localLog?.stop(),
+        chat.stream?.stop(),
+      ]);
+      await chat.harness.close(context).catch(() => undefined);
+    } finally {
+      release();
+      if (retiringChats.get(conversationId) === retiring) retiringChats.delete(conversationId);
+    }
+  };
+
+  const evictIdleChats = async (keepConversationId?: string): Promise<void> => {
+    if (evicting || chats.size <= MAX_IDLE_RESIDENT_CHATS) return;
+    evicting = true;
+    try {
+      const candidates: Array<{ id: string; pending: Promise<Chat>; chat: Chat }> = [];
+      for (const [id, pending] of chats) {
+        if (id === keepConversationId || activeNow.has(id) || heldRepliesHere.has(id) || loginHolds.has(id)) continue;
+        const chat = await pending.catch(() => undefined);
+        if (!chat || !canEvictChat(id, chat)) continue;
+        candidates.push({ id, pending, chat });
+      }
+      if (candidates.length <= MAX_IDLE_RESIDENT_CHATS) return;
+      candidates.sort((a, b) => a.chat.lastUsedAt - b.chat.lastUsedAt);
+      let excess = candidates.length - MAX_IDLE_RESIDENT_CHATS;
+      for (const candidate of candidates) {
+        if (excess <= 0) break;
+        if (!canEvictChat(candidate.id, candidate.chat)) continue;
+        const inspection = await candidate.chat.harness.inspect(context).catch(() => undefined);
+        if (!inspection || inspection.tasks.length > 0 || inspection.submissions.length > 0) continue;
+        if (!canEvictChat(candidate.id, candidate.chat)) continue;
+        await closeIdleChat(candidate.id, candidate.pending, candidate.chat);
+        excess -= 1;
+      }
+    } finally {
+      evicting = false;
+    }
   };
 
   const history = async (chat: Chat, beforeEntryId?: number): Promise<{ entries: PiEntry[]; hasOlder: boolean }> => {
@@ -2285,9 +2666,9 @@ export function desktopChats(options: DesktopChatsOptions) {
       ),
     );
 
-  const attach = async (conversationId: string, chat: Chat): Promise<ConversationEvents> => {
+  const attach = async (conversationId: string, chat: Chat, window?: ConversationWindow): Promise<ConversationEvents> => {
     const previous = chat.stream;
-    const stream = await watchConversationEvents(chat.harness, chat.root, context);
+    const stream = await watchConversationEvents(chat.harness, chat.root, context, window);
     chat.stream = stream;
     stream.start(async (events) => {
       if (chat.stream !== stream) return;
@@ -2302,9 +2683,10 @@ export function desktopChats(options: DesktopChatsOptions) {
 
   const watch = async (conversationId: string): Promise<PiChatWatchResult> => {
     const chat = await open(conversationId);
+    chat.lastUsedAt = steadyNow();
     await chat.localLog?.importNow().catch((error: unknown) => options.report(error));
     chat.watchers += 1;
-    const stream = await attach(conversationId, chat);
+    const stream = await attach(conversationId, chat, { min: 8, max: 24 });
     const { entries, hasOlder } = await history(chat);
     const [snapshot] = eventsForClients([stream.snapshot]) as [PiChatWatchResult["snapshot"]];
     const held = usageLimitEvent(conversationId);
@@ -2426,26 +2808,38 @@ export function desktopChats(options: DesktopChatsOptions) {
     const stream = chat.stream;
     chat.stream = undefined;
     await stream?.stop().catch(() => undefined);
+    void evictIdleChats();
   };
 
-  const transcriptHasPrompt = (chat: Chat, clientMsgId: string): Promise<boolean> =>
-    chat.harness.commit(async (tx) => {
-      let cursor: Parameters<typeof tx.scanEntries>[2];
+  const ensurePromptIndex = (chat: Chat): Promise<void> => {
+    if (chat.promptIndexReady) return Promise.resolve();
+    return (chat.promptIndexLoading ??= (async () => {
+      let cursor: Cursor | undefined;
       do {
-        const page = await tx.scanEntries({ conversationId: chat.root.id, order: "descending" }, PROMPT_SCAN_PAGE, cursor);
-        const found = page.items.some((entry) => {
-          if (entry.kind !== "pi.user") return false;
+        const page = await chat.root.entries({ order: "ascending" }, PROMPT_SCAN_PAGE, cursor, context);
+        for (const entry of page.items) {
+          if (entry.kind !== "pi.user") continue;
           const content = (entry.model?.[0] as { content?: unknown } | undefined)?.content;
-          return (
-            Array.isArray(content) &&
-            content.some((part) => (part as { stella?: { clientMsgId?: unknown } } | null)?.stella?.clientMsgId === clientMsgId)
-          );
-        });
-        if (found) return true;
+          if (!Array.isArray(content)) continue;
+          for (const part of content) {
+            const id = (part as { stella?: { clientMsgId?: unknown } } | null)?.stella?.clientMsgId;
+            if (typeof id === "string" && id) chat.promptIds.add(id);
+          }
+        }
         cursor = page.next;
       } while (cursor !== undefined);
-      return false;
-    }, context);
+      chat.promptIndexReady = true;
+    })().finally(() => {
+      chat.promptIndexLoading = undefined;
+    }));
+  };
+
+  const transcriptHasPrompt = async (chat: Chat, clientMsgId: string): Promise<boolean> => {
+    if (chat.promptIds.has(clientMsgId)) return true;
+    if (chat.promptIndexReady) return false;
+    await ensurePromptIndex(chat);
+    return chat.promptIds.has(clientMsgId);
+  };
   const caughtUp = async (chat: Chat): Promise<void> => {
     await chat.localLog?.importNow().catch((error: unknown) => options.report(error));
     if (!chat.mirror || !chat.sharedJournal) return;
@@ -2464,9 +2858,10 @@ export function desktopChats(options: DesktopChatsOptions) {
    * Stella's reply leaves it queued. An idle conversation with such input starts a run for it, as it would have for
    * the same input arriving just after the stop.
    */
-  const answerKept = async (chat: Pick<Chat, "harness" | "root">): Promise<void> => {
+  /** Answers input still queued once a stop ended the run: what a stop keeps, or with `all`, everything a turn's stop left queued. */
+  const answerKept = async (chat: Pick<Chat, "harness" | "root">, all = false): Promise<void> => {
     const inbox = await chat.harness.snapshot(InboxDoc, chat.root.id, context);
-    if (!inbox?.items.some((item) => item.mode !== "write" && item.onAbort === "keep")) return;
+    if (!inbox?.items.some((item) => item.mode !== "write" && (all || item.onAbort === "keep"))) return;
     if ((await chat.harness.snapshot(LiveDoc, chat.root.id, context))?.run) return;
     await followPickedModel(chat);
     await chat.root.submit({ type: "continue" }, context).catch((error: unknown) => {
@@ -2512,68 +2907,87 @@ export function desktopChats(options: DesktopChatsOptions) {
       await failOverHere(conversationId);
     }
     const chat = await open(conversationId);
-    await followPickedModel(chat);
-    chat.refreshTools();
-    const locale = sent.locale;
-    if (locale && (await chat.harness.snapshot(LocaleDoc, chat.root.id, context))?.locale !== locale) {
-      await chat.harness.commit(async (tx) => {
-        (await tx.doc(LocaleDoc, chat.root.id)).locale = locale;
-        return undefined;
-      }, context);
-    }
-    await markActive(conversationId, true);
-    await caughtUp(chat);
-    if (sent.followSender && (await transcriptHasPrompt(chat, requestId))) {
-      return { submissionId: null, alreadyAnswered: true };
-    }
-    await afterStop(chat.harness, chat.root, context);
-    const input = await withQueuedPlace(chat, await withReminders(conversationId, chat, content, sent));
-    const submission = await chat.root.submit(
-      { type: "input", content: input, requestId, whenBusy: "steer" },
-      context,
-    );
-    return { submissionId: submission.id };
+    return await pinChat(chat, async () => {
+      await followPickedModel(chat);
+      chat.refreshTools();
+      const locale = sent.locale;
+      if (locale && chat.locale !== locale) {
+        const storedLocale = (await chat.harness.snapshot(LocaleDoc, chat.root.id, context))?.locale;
+        if (storedLocale !== locale) {
+          await chat.harness.commit(async (tx) => {
+            (await tx.doc(LocaleDoc, chat.root.id)).locale = locale;
+            return undefined;
+          }, context);
+        }
+        chat.locale = locale;
+      }
+      await markActive(conversationId, true);
+      await caughtUp(chat);
+      if (sent.followSender && (await transcriptHasPrompt(chat, requestId))) {
+        return { submissionId: null, alreadyAnswered: true };
+      }
+      await afterStop(chat.harness, chat.root, context);
+      const known = await submissionOf(chat, requestId);
+      if (known?.type === "input" && withdrawnInput(known)) return { submissionId: null, withdrawn: true as const };
+      if (known) return { submissionId: known.id, replayed: true as const };
+      const input = await withQueuedPlace(chat, await withClockStamp(chat.root, content, sent.timezone));
+      const submission = await chat.root.submit(
+        { type: "input", content: input, requestId, whenBusy: "steer" },
+        context,
+      );
+      return { submissionId: submission.id };
+    });
   };
 
-  const noteUserMessages = (messages: readonly Message[], into: ReminderContext): void => {
-    for (const message of messages) {
-      if (message.role !== "user") continue;
-      const user = message as unknown as PiUserMessage;
-      if (typeof user.content !== "string") {
-        for (const part of user.content) if (part.type === "text" && part.stella?.hidden) into.shown.add(part.text);
-      }
-      if (piUserView(user).text.trim() && !isPiAgentInput(user)) into.previousUserAt = user.timestamp;
-    }
+  const submissionOf = (chat: Chat, requestId: string): Promise<SubmissionRecord | undefined> =>
+    chat.harness.commit((tx) => tx.submissionByRequest(chat.root.id, requestId), context);
+
+  /** Taken back before it reached the transcript: by `withdraw`, or by a stop that cleared the queue. */
+  const withdrawnInput = (record: SubmissionRecord): boolean => record.status === "unanswered" && record.entry === undefined;
+
+  const interruptRootTurns = (conversationId: string) => () => {
+    const interrupts = cliEngines.map((engine) => engine.rootTurns(conversationId));
+    return () => {
+      for (const interrupt of interrupts) interrupt();
+    };
   };
 
-  const reminderContextOf = async (chat: Chat): Promise<Pick<ReminderContext, "previousUserAt" | "shown">> => {
-    const latest = (await chat.root.entries({}, 1, undefined, context)).items[0];
-    if (!latest) return { shown: new Set() };
-    const known = chat.reminderContext;
-    if (known && known.tail <= latest.id) {
-      const added: EntryRecord[] = [];
-      let cursor: Cursor | undefined;
-      do {
-        const page = await chat.root.entries(
-          { minEntryId: (known.tail + 1) as EntryId, maxEntryId: latest.id, order: "ascending" },
-          HISTORY_PAGE,
-          cursor,
-          context,
-        );
-        added.push(...page.items);
-        cursor = page.next;
-      } while (cursor !== undefined);
-      if (added.every((entry) => entry.head === undefined && entry.edits === undefined)) {
-        for (const entry of added) noteUserMessages(entry.model ?? [], known);
-        known.tail = latest.id;
-        return known;
+  /**
+   * A message sent with `requestId` taken back, exactly it and nothing else of the chat's: still queued, that one
+   * submission is withdrawn; placed, the turn its prompt opened is stopped while it is still the chat's newest; one
+   * never admitted gets a settled record under its id, so a later offer of it is refused rather than run.
+   */
+  const withdraw = async (conversationId: string, requestId: string): Promise<P2pTurnWithdrawn> => {
+    const chat = await open(conversationId);
+    return await pinChat(chat, async () => {
+      await caughtUp(chat);
+      for (;;) {
+        const record = await submissionOf(chat, requestId);
+        if (!record) {
+          if (await transcriptHasPrompt(chat, requestId)) return { state: "finished" };
+          const refused = await chat.harness.commit(async (tx) => {
+            if (await tx.submissionByRequest(chat.root.id, requestId)) return false;
+            await tx.createSubmission({ type: "input", status: "unanswered", conversationId: chat.root.id, requestId, reason: "withdrawn" });
+            return true;
+          }, context);
+          if (refused) return { state: "withdrawn" };
+          continue;
+        }
+        if (record.type !== "input") return { state: "finished" };
+        if (record.status === "queued") {
+          if ((await chat.harness.abortSubmission(record.id, context, chat.root.id)) === "aborted") return { state: "withdrawn" };
+          continue;
+        }
+        if (record.status === "placed") {
+          await modelsSettled(chat);
+          const stopped = await stopPromptTurn(chat.harness, chat.root, record.entry, context, interruptRootTurns(conversationId));
+          if (!stopped) return { state: "finished" };
+          if ((await brainHost(conversationId)) === null) await answerKept(chat, true);
+          return { state: "stopped" };
+        }
+        return { state: withdrawnInput(record) ? "withdrawn" : "finished" };
       }
-    }
-    const view = await chat.root.context(context, { at: latest.id });
-    const fresh: ReminderContext = { tail: latest.id, shown: new Set() };
-    noteUserMessages(view.messages, fresh);
-    chat.reminderContext = fresh;
-    return fresh;
+    });
   };
 
   const withQueuedPlace = async (chat: Chat, input: UserInput): Promise<UserInput> => {
@@ -2582,38 +2996,15 @@ export function desktopChats(options: DesktopChatsOptions) {
     return latest ? (withSentAfterEntry(input as Parameters<typeof withSentAfterEntry>[0], latest.id) as UserInput) : input;
   };
 
-  const withReminders = async (
-    conversationId: string,
-    chat: Chat,
-    content: UserInput,
-    sent: { timezone?: string } = {},
-  ): Promise<UserInput> => {
-    if (!options.userReminders) return content;
-    const text = typeof content === "string" ? content : piUserView({ role: "user", content, timestamp: 0 } as PiUserMessage).text;
-    if (!text.trim()) return content;
-    const { previousUserAt, shown } = await reminderContextOf(chat);
-    const reminders = (
-      await options
-        .userReminders({
-          conversationId,
-          text,
-          sentAt: Date.now(),
-          ...(previousUserAt !== undefined ? { previousUserAt } : {}),
-          ...(sent.timezone ? { timezone: sent.timezone } : {}),
-        })
-        .catch((error: unknown) => {
-          options.report(error);
-          return [];
-        })
-    ).filter((reminder) => !shown.has(reminder));
-    if (reminders.length === 0) return content;
-    const parts = typeof content === "string" ? [{ type: "text" as const, text: content }] : [...content];
-    const hidden = reminders.map((reminder): TextContent & { stella: { hidden: true } } => ({
-      type: "text",
-      text: reminder,
-      stella: { hidden: true },
-    }));
-    return [...parts, ...hidden];
+  /** `content` with the hidden date-and-time line added when the last one Stella saw is five or more minutes old. */
+  const withClockStamp = async (root: Conversation, content: UserInput, timezone?: string): Promise<UserInput> => {
+    const stamp = await clockStamp(root, Date.now(), timezone, context).catch((error: unknown) => {
+      options.report(error);
+      return undefined;
+    });
+    if (!stamp) return content;
+    const hidden: TextContent & { stella: { hidden: true } } = { type: "text", text: stamp, stella: { hidden: true } };
+    return typeof content === "string" ? [{ type: "text", text: content }, hidden] : [...content, hidden];
   };
 
   const safeguardInfoOf = (blocked: AssistantMessage): SafeguardBlockInfo => {
@@ -2726,12 +3117,12 @@ export function desktopChats(options: DesktopChatsOptions) {
   };
 
   /**
-   * The window a conversation's context must fit before it moves onto `model`: 0 for an engine that starts from a
-   * bounded rebuilt prompt (Antigravity), so that move never waits on a compaction.
+   * The window a conversation's context must fit before it moves onto `model` in `role`: 0 for an engine that starts
+   * from a bounded rebuilt prompt (Antigravity), so that move never waits on a compaction.
    */
-  const handoverWindowOf = (model: ModelRef): number =>
+  const handoverWindowOf = (model: ModelRef, role: "orchestrator" | "worker"): number =>
     onCliEngine(model)
-      ? (cliEngineOf(model.provider)?.handoverWindow(model.modelId) ?? 0)
+      ? (cliEngineOf(model.provider)?.handoverWindow(model.modelId, role) ?? 0)
       : (models.getModel(model.provider, model.modelId)?.contextWindow ?? 0);
 
   type Following = Pick<Chat, "harness" | "root"> & Partial<Pick<Chat, "mirror">>;
@@ -2764,17 +3155,17 @@ export function desktopChats(options: DesktopChatsOptions) {
     });
     if (adopted) console.info("[pi-chat] took another computer's context checkpoint", { conversationId: chat.root.id });
     const model = await pickedModel();
-    const agent = await chat.root.agent(context);
+    const agentDoc = await chat.harness.snapshot(AgentDoc, chat.root.id, context);
     const thinkingLevel = options.thinkingLevel?.() ?? "off";
-    const moved = agent.model?.provider !== model.provider || agent.model?.modelId !== model.modelId;
+    const moved = agentDoc?.model?.provider !== model.provider || agentDoc?.model?.modelId !== model.modelId;
     if (moved) {
-      const window = handoverWindowOf(model);
+      const window = handoverWindowOf(model, "orchestrator");
       const fit = await fitForHandover({ harness: chat.harness, conversation: chat.root, window, context, report: options.report }).catch(
         (error: unknown) => options.report(error),
       );
-      if (fit) console.info("[stella-handover]", { from: agent.model, to: model, ...fit });
+      if (fit) console.info("[stella-handover]", { from: agentDoc?.model, to: model, ...fit });
     }
-    if (moved || agent.thinkingLevel !== thinkingLevel) {
+    if (moved || (agentDoc?.thinkingLevel ?? "off") !== thinkingLevel) {
       await chat.root.configure(
         { model, thinkingLevel, ...(moved ? { extensions: orchestratorAgent(model).extensions } : {}) },
         context,
@@ -2835,22 +3226,29 @@ export function desktopChats(options: DesktopChatsOptions) {
     const placement: Placement = {};
     if (placementRunId) placements.set(placementRunId, placement);
     try {
-      const chat = await ready(conversationId);
-      placement.chat = chat;
-      const unswitched = turn.model
-        ? await pickStellaModel(conversationId, turn.model).then(
-            () => undefined,
-            (error: unknown) =>
-              `[Your switch to "${turn.model}" didn't take here (${error instanceof Error ? error.message : String(error)}), so you carry on on this computer's current model. Tell the user if it matters.]`,
-          )
-        : undefined;
-      const observer = observe ? await watchConversationEvents(chat.harness, chat.root, context) : undefined;
-      observer?.start(async (events) => observe?.(events));
-      try {
-        return await automationTurn(conversationId, chat, unswitched ? withHiddenNote(turn, unswitched) : turn);
-      } finally {
-        await observer?.stop().catch(() => undefined);
-      }
+      const chat = await open(conversationId);
+      return await pinChat(chat, async () => {
+        await modelsSettled(chat);
+        chat.refreshTools();
+        await markActive(conversationId, true);
+        placement.chat = chat;
+        const unswitched = turn.model
+          ? await pickStellaModel(conversationId, turn.model).then(
+              () => undefined,
+              (error: unknown) =>
+                `[Your switch to "${turn.model}" didn't take here (${error instanceof Error ? error.message : String(error)}), so you carry on on this computer's current model. Tell the user if it matters.]`,
+            )
+          : undefined;
+        const observer = observe
+          ? await watchConversationEvents(chat.harness, chat.root, context, { min: 4, max: 16 })
+          : undefined;
+        observer?.start(async (events) => observe?.(events));
+        try {
+          return await automationTurn(conversationId, chat, unswitched ? withHiddenNote(turn, unswitched) : turn);
+        } finally {
+          await observer?.stop().catch(() => undefined);
+        }
+      });
     } finally {
       if (placementRunId && placements.get(placementRunId) === placement) placements.delete(placementRunId);
     }
@@ -2903,7 +3301,7 @@ export function desktopChats(options: DesktopChatsOptions) {
       submission = await chat.root.submit(
         {
           type: "input",
-          content: turn.visible ? await withReminders(conversationId, chat, content) : content,
+          content: await withClockStamp(chat.root, content),
           requestId: turn.requestId,
           whenBusy: turn.rejectIfBusy ? "reject" : turn.steers ? "steer" : "followUp",
         },
@@ -2977,40 +3375,114 @@ export function desktopChats(options: DesktopChatsOptions) {
             ...marks,
             ...(said.hidden ? { stella: { hidden: true } } : {}),
           } as AssistantMessage);
-    await chat.root.submit(
-      {
-        type: "write",
-        ...(said.eventId ? { requestId: `voice-said:${said.eventId}` } : {}),
-        entry: { kind: said.role === "user" ? "pi.user" : "pi.assistant", model: [message as Message] },
-      },
-      context,
+    await pinChat(chat, () =>
+      chat.root.submit(
+        {
+          type: "write",
+          ...(said.eventId ? { requestId: `voice-said:${said.eventId}` } : {}),
+          entry: { kind: said.role === "user" ? "pi.user" : "pi.assistant", model: [message as Message] },
+        },
+        context,
+      ),
     );
   };
 
-  const voiceHistory = async (
-    conversationId: string,
-  ): Promise<Array<{ role: "user" | "assistant"; content: string; timestamp: number }>> => {
-    const chat = await open(conversationId);
-    const page = await chat.root.entries({}, VOICE_HISTORY_ENTRIES, undefined, context);
-    const items: Array<{ role: "user" | "assistant"; content: string; timestamp: number }> = [];
-    for (const entry of [...page.items].reverse() as unknown as PiEntry[]) {
-      const message = entry.model?.[0];
-      if (entry.kind === "pi.user" && message?.role === "user") {
-        const text = piUserView(message).text || ((message as PiUserMessage).source === "voice" ? piMessageText(message) : "");
-        if (text.trim() && !isPiAgentText(text)) {
-          items.push({ role: "user", content: text, timestamp: message.timestamp });
-        }
-      } else if (entry.kind === "pi.assistant" && message?.role === "assistant") {
-        const text = splitMessageReplyRefs(message).text.trim();
-        if (text.trim()) items.push({ role: "assistant", content: text, timestamp: message.timestamp });
+  const voiceHistoryItemOf = (entry: PiEntry): VoiceHistoryItem | undefined => {
+    const message = entry.model?.[0];
+    if (entry.kind === "pi.user" && message?.role === "user") {
+      const text = piUserView(message).text || ((message as PiUserMessage).source === "voice" ? piMessageText(message) : "");
+      if (text.trim() && !isPiAgentText(text)) {
+        return { role: "user", content: text, timestamp: message.timestamp };
+      }
+    } else if (entry.kind === "pi.assistant" && message?.role === "assistant") {
+      const text = splitMessageReplyRefs(message).text.trim();
+      if (text.trim()) return { role: "assistant", content: text, timestamp: message.timestamp };
+    }
+    return undefined;
+  };
+
+  const isSafeguardClearEntry = (entry: EntryRecord): boolean => {
+    const data = entry.data as (Partial<SafeguardEntryData> & { safeguardCleared?: unknown }) | undefined;
+    return data?.safeguardCleared === true || (entry.kind === SAFEGUARD_ENTRY_KIND && data?.state === "cleared");
+  };
+
+  const omittedIdsOfEntry = (entry: EntryRecord): number[] => {
+    const ids: number[] = [];
+    if (entry.edits) {
+      for (const edit of entry.edits) {
+        if (edit.action === "omit") ids.push(edit.target);
       }
     }
-    return items;
+    if (entry.kind === SAFEGUARD_ENTRY_KIND) {
+      const data = entry.data as Partial<SafeguardEntryData> | undefined;
+      if (data?.state === "removed" && Array.isArray(data.targets)) {
+        for (const target of data.targets) {
+          if (typeof target === "number") ids.push(target);
+        }
+      }
+    }
+    return ids;
+  };
+
+  const applyVoiceEntries = (
+    window: Array<{ id: number; item?: VoiceHistoryItem }>,
+    entries: readonly EntryRecord[],
+  ): number => {
+    let throughId = window.at(-1)?.id ?? 0;
+    for (const entry of entries) {
+      if (entry.id > throughId) throughId = entry.id;
+      if (isSafeguardClearEntry(entry)) {
+        window.length = 0;
+        continue;
+      }
+      const omitted = omittedIdsOfEntry(entry);
+      if (omitted.length > 0) {
+        const drop = new Set(omitted);
+        for (let i = window.length - 1; i >= 0; i -= 1) {
+          if (drop.has(window[i]!.id)) window.splice(i, 1);
+        }
+      }
+      const item = voiceHistoryItemOf(entry as unknown as PiEntry);
+      window.push(item ? { id: entry.id, item } : { id: entry.id });
+    }
+    if (window.length > VOICE_HISTORY_ENTRIES) {
+      window.splice(0, window.length - VOICE_HISTORY_ENTRIES);
+    }
+    return throughId;
+  };
+
+  const voiceHistory = async (conversationId: string): Promise<VoiceHistoryItem[]> => {
+    const chat = await open(conversationId);
+    return await pinChat(chat, async () => {
+      const cached = chat.voiceHistoryCache;
+      if (cached) {
+        let cursor: Cursor | undefined;
+        do {
+          const page = await chat.root.entries(
+            { minEntryId: (cached.throughId + 1) as EntryId, order: "ascending" },
+            VOICE_HISTORY_ENTRIES,
+            cursor,
+            context,
+          );
+          if (page.items.length > 0) {
+            cached.throughId = Math.max(cached.throughId, applyVoiceEntries(cached.window, page.items));
+          }
+          cursor = page.next;
+        } while (cursor !== undefined);
+        return cached.window.flatMap((slot) => (slot.item ? [slot.item] : []));
+      }
+      const page = await chat.root.entries({}, VOICE_HISTORY_ENTRIES, undefined, context);
+      const ordered = [...page.items].reverse();
+      const window: Array<{ id: number; item?: VoiceHistoryItem }> = [];
+      const throughId = applyVoiceEntries(window, ordered);
+      chat.voiceHistoryCache = { throughId, window };
+      return window.flatMap((slot) => (slot.item ? [slot.item] : []));
+    });
   };
 
   const startAgent = async (
     conversationId: string,
-    agent: { key: string; description: string; prompt: string; ownPlan?: true },
+    agent: { key: string; threadId?: string; description: string; prompt: string; ownPlan?: true },
   ): Promise<{ threadId: string }> => {
     const { ownPlan, ...start } = agent;
     const plan = ownPlan ? await ownPlanModel() : undefined;
@@ -3025,11 +3497,52 @@ export function desktopChats(options: DesktopChatsOptions) {
     return "refused" in plan ? plan.refused : undefined;
   };
 
+  /**
+   * Tells the board when this chat's agents changed, so it asks again only then (it used to ask
+   * every 2 s while one ran). Each chat has its own store, so any commit that writes an agent's
+   * transcript, run state or tasks, or the chat's list of agents, is one; the chat's own entries
+   * already reach the board as chat events. Coalesced to one `agents_changed` per
+   * `AGENTS_CHANGED_MS`.
+   */
+  const observeAgents = (conversationId: string, chat: Chat): void => {
+    if (chat.agentsObserved) return;
+    chat.agentsObserved = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const rootId = chat.root.id;
+    const concernsAgents = (change: CommitPublication["changes"][number]): boolean => {
+      if (change.type === "document") return change.conversationId !== rootId || change.record.kind === STELLA_AGENTS_DOC_KIND;
+      if (change.type === "document.copy") return change.conversationId !== rootId;
+      if (change.type === "entry") return change.value.conversationId !== rootId;
+      if (change.type === "conversation") return change.value.id !== rootId;
+      return change.type === "task";
+    };
+    try {
+      chat.harness.observeCommits({
+        advance: (publication) => {
+          if (timer !== undefined || !publication.changes.some(concernsAgents)) return;
+          timer = setTimeout(() => {
+            timer = undefined;
+            options.emit({ conversationId, events: [{ type: "agents_changed" }] });
+          }, AGENTS_CHANGED_MS);
+        },
+        end: () => {
+          clearTimeout(timer);
+          timer = undefined;
+          chat.agentsObserved = false;
+        },
+      });
+    } catch (error) {
+      chat.agentsObserved = false;
+      options.report(error);
+    }
+  };
+
   const agents = async (conversationId: string): Promise<PiChatAgentsResult> => {
     if (!chats.has(conversationId) && !(await stat(path.join(directory, fileName(conversationId))).catch(() => undefined))) {
       return { agents: [] };
     }
     const chat = await open(conversationId);
+    observeAgents(conversationId, chat);
     const records = await chat.agentRecords(context);
     const pausedBy = (threadId: string): LocalAgentPause | undefined =>
       usageLimitPaused(conversationId, threadId)
@@ -3211,6 +3724,7 @@ export function desktopChats(options: DesktopChatsOptions) {
 
   return {
     submit,
+    withdraw,
     automation,
     resumeUsageLimit,
     startAgent,
@@ -3291,9 +3805,10 @@ export function desktopChats(options: DesktopChatsOptions) {
           ...(report.agentReport ? { agentReport: report.agentReport } : {}),
         },
       };
+      const content = await withClockStamp(chat.root, [hidden]);
       if (!report.untilPlaced) {
         await chat.root.submit(
-          { type: "input", content: [hidden], whenBusy: "followUp", onAbort: "keep", requestId: report.requestId },
+          { type: "input", content, whenBusy: "followUp", onAbort: "keep", requestId: report.requestId },
           context,
         );
         return;
@@ -3304,7 +3819,7 @@ export function desktopChats(options: DesktopChatsOptions) {
         const submission = await chat.root.submit(
           {
             type: "input",
-            content: [hidden],
+            content,
             whenBusy: "followUp",
             onAbort: "keep",
             requestId: round === 0 ? report.requestId : `${report.requestId}:again:${round}`,
@@ -3327,6 +3842,7 @@ export function desktopChats(options: DesktopChatsOptions) {
           attempt: number;
           lastText?: string;
           waitingFor?: string;
+          error?: string;
         }
       | undefined
     > {
@@ -3346,6 +3862,7 @@ export function desktopChats(options: DesktopChatsOptions) {
         attempt: record.attempt,
         ...(record.lastText ? { lastText: record.lastText } : {}),
         ...(record.waitingFor ? { waitingFor: record.waitingFor } : {}),
+        ...(record.error ? { error: record.error } : {}),
       };
     },
     busy(): boolean {
@@ -3430,6 +3947,11 @@ export function desktopChats(options: DesktopChatsOptions) {
         case "abort": {
           const chat = await open(request.conversationId);
           await modelsSettled(chat);
+          if (request.localTurnId !== undefined) {
+            const stopped = await stopTurn(chat.harness, chat.root, request.localTurnId, context, interruptRootTurns(request.conversationId));
+            if (stopped && (await brainHost(request.conversationId)) === null) await answerKept(chat, true);
+            return { ok: stopped };
+          }
           for (const engine of cliEngines) engine.abort(request.conversationId);
           await stopStella(chat.harness, chat.root, context, { byUser: true });
           if ((await brainHost(request.conversationId)) === null) await answerKept(chat);
@@ -3499,12 +4021,16 @@ export function desktopChats(options: DesktopChatsOptions) {
         if (!chat) continue;
         clearInterval(chat.idleCheck);
         clearInterval(chat.followCheck);
+        chat.agentLog?.stop();
         await chat.mirror?.stop().catch(() => undefined);
         await chat.safeguardStream.stop().catch(() => undefined);
         await chat.localLog?.stop().catch(() => undefined);
         await chat.stream?.stop().catch(() => undefined);
       }
       await Promise.all(sealed);
+      if (retiringChats.size > 0) {
+        await Promise.allSettled([...retiringChats.values()]);
+      }
       await environments.cleanup(context);
     },
   };

@@ -29,6 +29,11 @@
         "reasoningEffortLabel": "推論の強度",
         "triggerLabel": "モデル: {model}",
         "updateFailedTitle": "モデル設定を更新できませんでした"
+      },
+      "emotes": {
+        "report": "エモートを報告",
+        "reportFailed": "エモートを報告できませんでした。",
+        "reported": "{name} を報告しました"
       }
     }
   },
@@ -82,7 +87,6 @@
         }
       },
       "plan": {
-        "lede": "どのプランでも同じ Stella。上位プランほど利用量が増えます。",
         "heading": "プランを選択",
         "recommended": "おすすめ",
         "currentPlan": "現在のプラン",
@@ -92,16 +96,16 @@
         "noCard": "カード不要"
       },
       "includes": {
-        "media": "画像・動画・音楽・3D",
         "voice": "音声入力と読み上げ",
         "byok": "自分のモデルとキーを使用",
-        "freeReach": "~45 replies or ~10 min live voice (one-time)",
-        "plusReach": "~500 replies or ~300 min live voice a month",
-        "proReach": "~450 smarter replies or ~800 min live voice a month",
-        "maxReach": "~950 smarter replies or ~1,700 min live voice a month",
-        "smarterChat": "Smarter model in chat",
-        "smarterEverywhere": "Smarter model in chat and every task",
-        "manyTasks": "Run many tasks at once"
+        "models": "Stella のモデル込み",
+        "liveVoice": "ライブ音声込み",
+        "mediaIncluded": "画像・動画・音楽・3D 込み",
+        "cloud": "クラウド込み。パソコンの電源を切ってもタスクが続きます",
+        "proUsage": "Plus の 2.5 倍の利用量",
+        "maxUsage": "Plus の 5 倍の利用量",
+        "manyTasks": "多くのタスクを同時に実行",
+        "pooled": "すべてに使える 1 つの予算で、組み合わせは自由。Pro と Max では予算全体が何倍にもなります。"
       },
       "mobile": {
         "usageRow": "今月",
@@ -130,6 +134,10 @@
       "sheetTitle": "チャットに追加",
       "tooManyBody": "一度に添付できるファイルは {count} 件までです。",
       "tooManyTitle": "ファイルが多すぎます"
+    },
+    "heldSend": {
+      "title": "サインインして無料で続ける",
+      "description": "AI のサブスクリプションは不要です。サインインするとすぐにメッセージが送信されます。"
     },
     "turnHold": {
       "signIn": "{computer} で {provider} へのサインインを待っています",
@@ -692,6 +700,11 @@
       "connectButton": "接続",
       "connectOwn": "自分のサーバーに接続",
       "connectOwnHint": "自分のCloudflareアカウントでStellaを動かしていますか？ このスマートフォンをペアリングしましょう。",
+      "entry": "セルフホスト",
+      "pairTitle": "パソコンとペアリング（P2P）",
+      "pairBody": "ネットワークまたは直接リンクで、パソコンのStellaに直接接続します。クラウドアカウントは不要です。",
+      "serverTitle": "セルフホストサーバー",
+      "serverBody": "ペアリングコードまたはリンクで、自分のStellaサーバーに接続します。",
       "connecting": "接続中…",
       "errorAttempts": "このコードでの試行回数が多すぎます。サーバーで新しいコードを作成してください。",
       "errorExpired": "このペアリングコードは期限切れか、すでに使用されています。サーバーで新しいコードを作成してください。",
@@ -802,31 +815,6 @@
       "useBackgroundColorLabel": "{name} の背景色を使う",
       "useBackgroundLabel": "{name} の背景を使う",
       "useThemeLabel": "{name} のテーマを使う",
-      "userAsk": {
-        "ceiling": "どこまで強められるか",
-        "ceilingSub": "質問が到達できる上限です。",
-        "level": {
-          "alert": "警告",
-          "breakthrough": "割り込み",
-          "chat": "チャット",
-          "notify": "通知"
-        },
-        "quietCeiling": "静かな時間の上限",
-        "quietEnd": "終了",
-        "quietHours": "静かな時間",
-        "quietHoursSub": "{start}〜{end}",
-        "quietStart": "開始",
-        "rateLimit": "割り込みの回数",
-        "rateLimitSub": "1 時間あたりの質問の上限です。",
-        "rateLimitValue": "{count}/時",
-        "saveFailed": "保存できませんでした。もう一度お試しください。",
-        "section": "Stella があなたを必要とするとき",
-        "sound": "サウンド",
-        "soundSub": "質問が届いたら音を鳴らします。",
-        "stepDown": "{label} を減らす",
-        "stepUp": "{label} を増やす",
-        "unavailable": "この設定はまだ利用できません。"
-      },
       "voiceSection": "音声"
     },
     "sidebar": {
@@ -1003,12 +991,18 @@
       "description": "保存したメモリを返答に使います。オフにしても削除されません。",
       "title": "メモリ"
     },
+    "askNotifications": {
+      "title": "Stella が私を必要とするときに通知"
+    },
     "reasoningEffort": {
       "high": "高",
       "low": "低",
       "max": "最大",
       "medium": "中",
       "xhigh": "特大"
+    },
+    "tabs": {
+      "ai": "AI プラン"
     },
     "voiceAgent": {
       "description": "音声と通話のコントロールを表示します。音声入力はどちらでも使えます。",
@@ -1019,6 +1013,10 @@
     },
     "secureValues": {
       "added": "{added} に追加"
+    },
+    "emotes": {
+      "description": "Stella がメッセージやリアクションで絵文字の代わりにアニメーションエモートを使います。エモートは 7TV と BetterTTV から。",
+      "title": "エモート"
     }
   },
   "shell": {
@@ -1234,6 +1232,9 @@
         "showLess": "閉じる"
       }
     }
+  },
+  "contextMenu": {
+    "copyLink": "リンクをコピー"
   },
   "email": {
     "title": "メール",

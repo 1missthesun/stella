@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { activityIndicatorTransition, selectActivityIndicatorLabel, ACTIVITY_INDICATOR_SPAWN_BEAT_MS, type ActivityIndicatorPhase } from "@stella/contracts/activity-indicator";
 import { useChatRuntime } from "@/context/use-chat-runtime";
-import { countPausedActivityRows, deriveRunningActivityIndicatorEntries } from "@/features/chat/lib/event-transforms";
+import { countPausedActivityRows } from "@/features/chat/lib/event-transforms";
 import { pickWorkingIndicatorToolPose } from "@/features/chat/working-indicator-state";
 import { useWindowFocus } from "@/shared/hooks/use-window-focus";
 import { useT, useTPlural } from "@/shared/i18n";
@@ -9,14 +9,14 @@ import { StellaCharacter } from "../kit/StellaCharacter";
 import { fontSize, look, useTokens } from "../theme";
 import { BODY_TEXT, TextScope } from "../kit/compat";
 import { useViewport } from "../kit/viewport";
-import { mounted, Nothing } from "../app/mount";
+import { useMenuTriggerPress } from "../kit/menu-switch";
 import { Panel } from "./topbar/chrome";
 import { CHAT_ACTIVITY_SHIMMER_GROUP, TextShimmer } from "../chat/TextShimmer";
 import { useUiState } from "@/context/ui-state";
 import { useActivityBoard } from "./workspace/ActivityBoard";
 import { ACTIVITY_SCALE, ActivityScaleScope, activityMenuSize } from "./workspace/activity-rows";
+import { ActivityOverview } from "./sidebar-sections/HomeSection";
 
-const ActivityOverview = mounted<{ onNavigate: () => void }>(import.meta.glob("./sidebar-sections/HomeSection.tsx", { eager: true }), "ActivityOverview", Nothing);
 
 const MARK_SIZE_PX = 22;
 const LABEL = look(fontSize.sm, 500, { lh: 1.3 });
@@ -31,12 +31,13 @@ export const ShellTopBarActivity = memo(function ShellTopBarActivity({ width, on
   const tasks = chat.conversation.tasks;
   const windowFocused = useWindowFocus();
 
-  const running = useMemo(() => deriveRunningActivityIndicatorEntries(tasks), [tasks]);
-  const count = running.length;
-  const label = selectActivityIndicatorLabel(running, (total) => tPlural("app.chat.activityPill.tasksInProgress", total));
   const pausedCount = useMemo(() => countPausedActivityRows(tasks), [tasks]);
   const conversationId = useUiState().state.conversationId;
   const board = useActivityBoard(conversationId, tasks);
+  // The pill counts what spins under Working in its menu, so its number and the list always agree.
+  const running = board.workingEntries;
+  const count = running.length;
+  const label = selectActivityIndicatorLabel(running, (total) => tPlural("app.chat.activityPill.tasksInProgress", total));
   const needsYouCount = board.board.needsYou.length;
   const [phase, setPhase] = useState<ActivityIndicatorPhase>(count > 0 ? "working" : "idle");
   const [pop, setPop] = useState(0);
@@ -63,6 +64,13 @@ export const ShellTopBarActivity = memo(function ShellTopBarActivity({ width, on
   const markState = busy && phase === "working" ? pickWorkingIndicatorToolPose(running[0]?.id ?? "stella") : "idle";
 
   const [open, setOpen] = useState(false);
+  const handleTriggerSize = useCallback(
+    (r: { w: number }) => onTriggerWidth?.((w) => (Math.abs(w - r.w) < 0.5 ? w : r.w)),
+    [onTriggerWidth],
+  );
+  const toggleMenu = useCallback(() => setOpen((prev) => !prev), []);
+  const openMenu = useCallback(() => setOpen(true), []);
+  useMenuTriggerPress("shell-topbar-activity-trigger", hasActivity ? openMenu : undefined);
   const menuW = useViewport((w, h) => activityMenuSize(ACTIVITY_SCALE.desktop, w, h).w, open);
   const menuMaxH = useViewport((w, h) => activityMenuSize(ACTIVITY_SCALE.desktop, w, h).maxH, open);
   const closeMenu = useCallback(() => {
@@ -90,7 +98,7 @@ export const ShellTopBarActivity = memo(function ShellTopBarActivity({ width, on
         disabled={!hasActivity}
         focusable={hasActivity}
         hidden={width <= 34}
-        onSize={onTriggerWidth ? (r) => onTriggerWidth((w) => (Math.abs(w - r.w) < 0.5 ? w : r.w)) : undefined}
+        onSize={onTriggerWidth ? handleTriggerSize : undefined}
         noWindowDrag
         maxW="100%"
         minW={0}
@@ -98,17 +106,12 @@ export const ShellTopBarActivity = memo(function ShellTopBarActivity({ width, on
         px={6}
         gap={7}
         align="center"
+        justify="center"
         radius={8}
         hoverGroup
         layout={0.35}
         focusRing={{ width: 2, offset: -2, color: tk.c.ring, radius: 8 }}
-        onPress={
-          hasActivity
-            ? () => {
-                setOpen((prev) => !prev);
-              }
-            : undefined
-        }
+        onPress={hasActivity ? toggleMenu : undefined}
       >
         <box key={`pop-${pop}`} shrink={false} enter={pop > 0 ? { scale: 1.18, dur: 0.38, bounce: 0.35 } : undefined}>
           <StellaCharacter size={MARK_SIZE_PX} state={markState} eyeColor={tk.c.surfaceBase} paused={!windowFocused} />

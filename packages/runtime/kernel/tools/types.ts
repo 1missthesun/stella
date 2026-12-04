@@ -23,6 +23,8 @@ export type AuthorizedToolImage = {
   data: Uint8Array;
   mimeType: "image/png" | "image/jpeg" | "image/gif" | "image/webp";
   sourcePath: string;
+  /** What the picture shows, as text, for a model that can't see pictures (it gets this instead). */
+  alt?: string;
 };
 
 export const TOOL_RESULT_AUTHORIZED_IMAGES = Symbol(
@@ -65,12 +67,19 @@ export type ToolContext = {
   };
 };
 
+/**
+ * On a Read result that showed a whole memory file: called with the text the model was finally given, it grants
+ * whole-file rewrite authority only when that text still holds every line (no clipping or redaction on the way).
+ */
+export const TOOL_RESULT_MEMORY_READ = Symbol("stella.tool-result.memory-read");
+
 export type ToolResult = {
   result?: unknown;
   details?: unknown;
   error?: string;
   modelOutputTokens?: number;
   [TOOL_RESULT_AUTHORIZED_IMAGES]?: readonly AuthorizedToolImage[];
+  [TOOL_RESULT_MEMORY_READ]?: (deliveredText: string) => void;
 };
 
 export type ToolUpdateCallback = (update: ToolResult) => void;
@@ -174,6 +183,8 @@ export type ToolHostOptions = {
   setViewData?: import("./defs/view.js").ViewDataSetter;
   /** Where the host can't read a view's newest version from the account through a Stella Cloud session (the cloud sandbox). */
   lookupView?: import("./defs/view.js").ViewLookup;
+  /** Where the host draws no views, a picture of one from elsewhere (the cloud sandbox: its turn broker's cloud browser). */
+  shootView?: import("./defs/view.js").ViewShooter;
   /** The chat a cloud task's views belong to (its tools otherwise name its own thread). */
   viewConversationId?: string;
   /** Where the host can't write a task's steps or the board through a Stella Cloud session (the cloud sandbox). */
@@ -197,7 +208,8 @@ export type ToolHostOptions = {
 };
 
 export type ScheduleToolApi = {
-  listCronJobs: () => Promise<LocalCronJobRecord[]>;
+  /** `jobId`: a cloud schedule that already ran is included too, for a lookup by id. */
+  listCronJobs: (options?: { jobId?: string }) => Promise<LocalCronJobRecord[]>;
   listHeartbeats: () => Promise<LocalHeartbeatConfigRecord[]>;
   addCronJob: (input: LocalCronJobCreateInput) => Promise<LocalCronJobRecord>;
   updateCronJob: (

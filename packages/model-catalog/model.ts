@@ -74,13 +74,47 @@ export const DEEPSEEK_V4_FLASH_FIREWORKS_MODEL =
   "accounts/fireworks/models/deepseek-v4-flash-0731";
 export const DEEPSEEK_V4_FLASH_DIRECT_MODEL = "deepseek/deepseek-v4-flash";
 export const DEEPSEEK_V4_1_FLASH_MODEL = "deepseek/deepseek-v4.1-flash";
-export const DEEPSEEK_V4_1_FLASH_MAX_OUTPUT_TOKENS = 393_216;
+/** Same ceiling as Muse Ember, so a request's hold against the allowance stays as small. */
+export const DEEPSEEK_V4_1_FLASH_MAX_OUTPUT_TOKENS = 131_072;
+
+/**
+ * DeepSeek V4.1 Flash's 2026-10-17 release, which OpenRouter lists apart from the
+ * original V4.1 Flash. Stella keeps one id for DeepSeek (`deepseek/deepseek-v4.1-flash`,
+ * the one saved in settings and conversations) and sends this one upstream.
+ */
+export const DEEPSEEK_V4_1_FLASH_1017_MODEL = "deepseek/deepseek-v4.1-flash-1017";
+
+/**
+ * FP8 1017 endpoints only (FP4 hosts drift from the reference), tried in order
+ * and never beyond, so one host's 429s or outage moves the request to the next
+ * instead of failing it. Prompt caching is per endpoint, so a conversation leaves
+ * the first only when it refuses. Per million input/output/cached (2026-12-03):
+ * DeepInfra $0.098/$0.294/$0.00294 first (on dev's cached Stella turns as quick as
+ * inference.net and under half its cost), inference.net $0.08/$0.635/$0.008,
+ * Morph $0.059/$0.52/$0.005, then DeepSeek's own full-precision API
+ * ($0.15/$0.60/$0.003) as the last resort.
+ */
+export const DEEPSEEK_V4_1_FLASH_OPENROUTER_PROVIDERS = [
+  "deepinfra/fp8",
+  "inference-net/fp8",
+  "morph/fp8",
+  "deepseek",
+] as const;
 
 export const DEEPSEEK_V4_1_FLASH_PROVIDER_OPTIONS = {
-  openai: { reasoningEffort: "xhigh" },
-  gateway: { only: ["inference-net"], allow_fallbacks: false },
+  openai: { reasoningEffort: "low" },
+  gateway: {
+    order: [...DEEPSEEK_V4_1_FLASH_OPENROUTER_PROVIDERS],
+    only: [...DEEPSEEK_V4_1_FLASH_OPENROUTER_PROVIDERS],
+    allow_fallbacks: false,
+  },
 };
 
+/**
+ * Stella's own model on Free's chat and every plan's tasks, at low effort:
+ * building the same App (2026-12-03) took 45 min and $0.18 at low against
+ * 83 min and $0.44 at high, graded 8.5 and 9 of 10. DeepSeek runs medium as high.
+ */
 const DEEPSEEK_V4_FLASH_MODEL_CONFIG: ModeConfig = {
   model: DEEPSEEK_V4_1_FLASH_MODEL,
   managedGatewayProvider: "openrouter",
@@ -112,9 +146,10 @@ export const MUSE_EMBER_MAX_OUTPUT_TOKENS = 131_072;
 export const MUSE_EMBER_OPENROUTER_PROVIDERS = ["google-vertex/global", "meta"] as const;
 
 /**
- * Max is Muse Ember's top effort (Artificial Analysis Intelligence Index 36.1 at
- * max, 34.2 at xhigh). On Stella's short, heavily cached steps it reasons
- * ~100-250 tokens a call, so max costs ~18% more per call than medium.
+ * Muse Ember, still selectable and served to conversations already on it. Max is its
+ * top effort (Artificial Analysis Intelligence Index 36.1 at max, 34.2 at
+ * xhigh). On Stella's short, heavily cached steps it reasons ~100-250 tokens a
+ * call, so max costs ~18% more per call than medium.
  */
 const MUSE_EMBER_MODEL_CONFIG: ModeConfig = {
   model: MUSE_EMBER_MODEL,
@@ -134,23 +169,12 @@ export const GPT_6_1_TERRA_MAX_OUTPUT_TOKENS = 128_000;
 export const GPT_6_1_TERRA_OPENROUTER_PROVIDERS = ["openai", "azure"] as const;
 
 /**
- * High: Intelligence Index 42.5 vs 38.1 at medium and Terminal-Bench 0.43 vs
- * 0.32, while on Stella's steps Terra reasons only 4-56 tokens a call, so the
- * cost over medium is ~1% (dev measurements 2026-11-30).
+ * Low, the plans' chosen trade: on dev's main-chat set (2026-11-30) a Terra
+ * turn cost ~0.8¢ at low vs ~1.2¢ at medium or high, reasoning ~9 tokens a call
+ * instead of 40-90, and answered faster (median 2.7 s a call vs 3.6-4.1 s);
+ * graded answers were a little weaker on the hardest asks (3.8 of 5 vs 4.2-4.6).
  */
-export const GPT_6_1_TERRA_PROVIDER_OPTIONS = { openai: { reasoningEffort: "high" } };
-
-/** OpenAI's half-price flex tier: same model, slower to start. */
-export const GPT_6_1_TERRA_FLEX_ROUTING: OpenRouterProviderRouting = {
-  order: ["openai/flex"],
-  allow_fallbacks: false,
-};
-
-/**
- * Pro and Max tasks (not the main chat) on Terra's flex tier. Off: the plans
- * that pay most get standard start times until this trade is chosen.
- */
-export const PAID_TASKS_ON_TERRA_FLEX = false;
+export const GPT_6_1_TERRA_PROVIDER_OPTIONS = { openai: { reasoningEffort: "low" } };
 
 const GPT_6_1_TERRA_MODEL_CONFIG: ModeConfig = {
   model: GPT_6_1_TERRA_MODEL,
@@ -160,21 +184,26 @@ const GPT_6_1_TERRA_MODEL_CONFIG: ModeConfig = {
   providerOptions: GPT_6_1_TERRA_PROVIDER_OPTIONS,
 };
 
-const GPT_6_1_TERRA_TASK_CONFIG: ModeConfig = PAID_TASKS_ON_TERRA_FLEX
-  ? { ...GPT_6_1_TERRA_MODEL_CONFIG, openRouterRouting: GPT_6_1_TERRA_FLEX_ROUTING }
-  : GPT_6_1_TERRA_MODEL_CONFIG;
-
 export type OpenRouterProviderRouting = {
   order?: readonly string[];
   only?: readonly string[];
   allow_fallbacks: boolean;
 };
 
+/**
+ * Exactly these endpoints, in this order. `order` with fallbacks off still lets
+ * OpenRouter reach the account's unlisted private endpoints once the list is
+ * spent; `only` closes that.
+ */
+const pinnedOpenRouterEndpoints = (
+  endpoints: readonly string[],
+): OpenRouterProviderRouting => ({ order: endpoints, only: endpoints, allow_fallbacks: false });
+
 /** OpenRouter's `provider` routing object, sent with every managed request for these models. */
 export const MANAGED_MODEL_OPENROUTER_ROUTING: Readonly<Record<string, OpenRouterProviderRouting>> = {
-  [DEEPSEEK_V4_1_FLASH_MODEL]: { only: ["inference-net"], allow_fallbacks: false },
-  [MUSE_EMBER_MODEL]: { order: MUSE_EMBER_OPENROUTER_PROVIDERS, allow_fallbacks: false },
-  [GPT_6_1_TERRA_MODEL]: { order: GPT_6_1_TERRA_OPENROUTER_PROVIDERS, allow_fallbacks: false },
+  [DEEPSEEK_V4_1_FLASH_MODEL]: pinnedOpenRouterEndpoints(DEEPSEEK_V4_1_FLASH_OPENROUTER_PROVIDERS),
+  [MUSE_EMBER_MODEL]: pinnedOpenRouterEndpoints(MUSE_EMBER_OPENROUTER_PROVIDERS),
+  [GPT_6_1_TERRA_MODEL]: pinnedOpenRouterEndpoints(GPT_6_1_TERRA_OPENROUTER_PROVIDERS),
 };
 
 /**
@@ -193,12 +222,29 @@ export const META_NATIVE_MODEL_IDS: Readonly<Record<string, string>> = {
   [MUSE_EMBER_MODEL]: "muse-ember-1.0",
 };
 
+/** The model OpenRouter is asked for, where it differs from Stella's id for it. */
+export const OPENROUTER_NATIVE_MODEL_IDS: Readonly<Record<string, string>> = {
+  [DEEPSEEK_V4_1_FLASH_MODEL]: DEEPSEEK_V4_1_FLASH_1017_MODEL,
+};
+
 export const MANAGED_MODEL_FALLBACKS: Readonly<Record<string, readonly ManagedModelFallback[]>> = {
   // Meta's Model API: $0.10 input, $0.004 cached input, $0.50 output per million, no
   // cache-write charge, 3x for a request over 200K input. Its own team rate limit.
   [MUSE_EMBER_MODEL]: [
     { provider: "meta", longContext: { aboveInputTokens: 200_000, multiplier: 3 } },
   ],
+};
+
+/**
+ * When Stella picked the model (stella/default or a mode, never a model the user chose), these
+ * answer in order, silently, once every host of the picked model refused or failed. Each is
+ * charged at the picked model's tariff, so an outage never costs the user more.
+ */
+export const STELLA_PICKED_MODEL_FALLBACKS: Readonly<Record<string, readonly ModelConfig[]>> = {
+  [DEEPSEEK_V4_1_FLASH_MODEL]: [MUSE_EMBER_MODEL_CONFIG],
+  [MUSE_EMBER_MODEL]: [DEEPSEEK_V4_FLASH_MODEL_CONFIG],
+  [GPT_6_1_TERRA_MODEL]: [DEEPSEEK_V4_FLASH_MODEL_CONFIG, MUSE_EMBER_MODEL_CONFIG],
+  [GPT_6_LUNA_MODEL]: [DEEPSEEK_V4_FLASH_MODEL_CONFIG, MUSE_EMBER_MODEL_CONFIG],
 };
 
 export const MANAGED_MODEL_GATEWAY_OVERRIDES: Readonly<
@@ -243,8 +289,8 @@ const GEMINI_3_8_FLASH_OFFLINE_RESPONDER_CONFIG: ModelConfig = {
 };
 
 /**
- * DeepSeek is pinned to OpenRouter's inference-net endpoint, which serves
- * 1,040,000 of the model's 1,048,576. GPT-6 Luna serves 1,050,000, but OpenAI
+ * DeepSeek's endpoints serve at least 1,040,000 of the model's 1,048,576
+ * (inference.net's limit). GPT-6 Luna serves 1,050,000, but OpenAI
  * bills prompts above 272K at a higher tier; Muse Ember serves 1,048,576 and
  * bills above 200K at 3x. pi compacts before any request whose estimated input
  * passes the window less its 16,384-token reserve, so orchestrators and tasks
@@ -258,6 +304,18 @@ export const MANAGED_MODEL_CONTEXT_WINDOWS: Readonly<Record<string, number>> = {
   [DEEPSEEK_V4_1_FLASH_MODEL]: 1_040_000,
   [GEMINI_3_8_FLASH_OFFLINE_RESPONDER_MODEL]: 1_048_576,
   [GEMINI_3_1_FLASH_LITE_MODEL]: 1_048_576,
+};
+
+/**
+ * Provider options a model keeps when picked explicitly, so a picked model runs
+ * at its own configured effort instead of the role default's model's.
+ */
+export const MANAGED_MODEL_PROVIDER_OPTIONS: Readonly<
+  Record<string, NonNullable<ModeConfig["providerOptions"]>>
+> = {
+  [DEEPSEEK_V4_1_FLASH_MODEL]: DEEPSEEK_V4_FLASH_MODEL_CONFIG.providerOptions!,
+  [GPT_6_1_TERRA_MODEL]: GPT_6_1_TERRA_MODEL_CONFIG.providerOptions!,
+  [MUSE_EMBER_MODEL]: MUSE_EMBER_MODEL_CONFIG.providerOptions!,
 };
 
 export const MANAGED_MODEL_MAX_OUTPUT_TOKENS: Readonly<Record<string, number>> = {
@@ -277,23 +335,22 @@ type InternalModelConfigKey = keyof typeof INTERNAL_MODEL_CONFIGS;
 type TaskModelSelection = ModelMode | InternalModelConfigKey;
 
 const BASE_MODE_CONFIGS: Record<ModelMode, ModeConfig> = {
-  standard: MUSE_EMBER_MODEL_CONFIG,
-  priority: MUSE_EMBER_MODEL_CONFIG,
-  light: MUSE_EMBER_MODEL_CONFIG,
-  builder: MUSE_EMBER_MODEL_CONFIG,
-  designer: MUSE_EMBER_MODEL_CONFIG,
-  vision: MUSE_EMBER_MODEL_CONFIG,
-  max: MUSE_EMBER_MODEL_CONFIG,
+  standard: DEEPSEEK_V4_FLASH_MODEL_CONFIG,
+  priority: DEEPSEEK_V4_FLASH_MODEL_CONFIG,
+  light: DEEPSEEK_V4_FLASH_MODEL_CONFIG,
+  builder: DEEPSEEK_V4_FLASH_MODEL_CONFIG,
+  designer: DEEPSEEK_V4_FLASH_MODEL_CONFIG,
+  vision: DEEPSEEK_V4_FLASH_MODEL_CONFIG,
+  max: DEEPSEEK_V4_FLASH_MODEL_CONFIG,
 };
 
 /**
- * Paid plans' smarter model is the "standard" mode; "builder" is the same model
- * for tasks (where the flex tier can apply). "light" stays Muse Ember everywhere:
- * Free runs on it, and paid plans start new conversations on it near a limit.
+ * Paid plans' smarter model is the "standard" mode. "light" stays DeepSeek
+ * everywhere: Free runs on it, every plan's tasks run on it, and paid plans
+ * start new conversations on it near a limit.
  */
 const PAID_MODE_OVERRIDES: Partial<Record<ModelMode, ModeConfig>> = {
   standard: GPT_6_1_TERRA_MODEL_CONFIG,
-  builder: GPT_6_1_TERRA_TASK_CONFIG,
 };
 
 const AUDIENCE_MODE_OVERRIDES: Record<
@@ -307,16 +364,17 @@ const AUDIENCE_MODE_OVERRIDES: Record<
 };
 
 /**
- * The main chat and the tasks it starts, per plan: Free on Muse Ember; Plus
- * with a Terra main chat over Ember tasks; Pro and Max on Terra for both.
+ * The main chat and the tasks it starts, per plan: Free on DeepSeek for both;
+ * Plus, Pro and Max with a Terra main chat over DeepSeek tasks, the plans
+ * differing only in how much use they include.
  */
 const AUDIENCE_AGENT_MODE_OVERRIDES: Partial<
   Record<ManagedModelAudience, Partial<Record<string, TaskModelSelection>>>
 > = {
   free: { [AGENT_IDS.ORCHESTRATOR]: "light", [AGENT_IDS.GENERAL]: "light" },
   plus: { [AGENT_IDS.ORCHESTRATOR]: "standard", [AGENT_IDS.GENERAL]: "light" },
-  pro: { [AGENT_IDS.ORCHESTRATOR]: "standard", [AGENT_IDS.GENERAL]: "builder" },
-  max: { [AGENT_IDS.ORCHESTRATOR]: "standard", [AGENT_IDS.GENERAL]: "builder" },
+  pro: { [AGENT_IDS.ORCHESTRATOR]: "standard", [AGENT_IDS.GENERAL]: "light" },
+  max: { [AGENT_IDS.ORCHESTRATOR]: "standard", [AGENT_IDS.GENERAL]: "light" },
 };
 
 /** The model a plan's conversation falls back to near a limit (and Free's). */
@@ -340,6 +398,7 @@ const PRO_ALLOWED_STELLA_MODEL_IDS: ReadonlySet<string> = new Set<string>([
   "stella/light",
   `stella/${DEEPSEEK_V4_FLASH_FIREWORKS_MODEL}`,
   `stella/${DEEPSEEK_V4_FLASH_DIRECT_MODEL}`,
+  `stella/${DEEPSEEK_V4_1_FLASH_1017_MODEL}`,
   `stella/${DEEPSEEK_V4_1_FLASH_MODEL}`,
   `stella/${GPT_6_LUNA_MODEL}`,
   `stella/${MUSE_EMBER_MODEL}`,
@@ -348,7 +407,8 @@ const PRO_ALLOWED_STELLA_MODEL_IDS: ReadonlySet<string> = new Set<string>([
 
 export const resolveManagedModelRouteAlias = (model: string): string =>
   model === DEEPSEEK_V4_FLASH_FIREWORKS_MODEL ||
-  model === DEEPSEEK_V4_FLASH_DIRECT_MODEL
+  model === DEEPSEEK_V4_FLASH_DIRECT_MODEL ||
+  model === DEEPSEEK_V4_1_FLASH_1017_MODEL
     ? DEEPSEEK_V4_FLASH_MODEL_CONFIG.model
     : model;
 
@@ -388,6 +448,8 @@ export const TASK_MODEL_SELECTIONS: Record<string, TaskModelSelection> = {
   chronicle: "light",
   image_description: "image_description",
   html_finish: "light",
+  // Ask Stella on stella.sh: requests name Muse Ember (contracts/site-guide.ts); this is the fallback mode.
+  site_guide: "light",
 };
 
 const buildResolvedModeConfig = (
@@ -511,7 +573,7 @@ export function isModelMode(value: string): value is ModelMode {
   return Object.prototype.hasOwnProperty.call(BASE_MODE_CONFIGS, value);
 }
 
-export const ADDITIONAL_MANAGED_MODEL_IDS = [GPT_6_1_TERRA_MODEL] as const;
+export const ADDITIONAL_MANAGED_MODEL_IDS = [GPT_6_1_TERRA_MODEL, MUSE_EMBER_MODEL] as const;
 
 export function listManagedModelIds(): string[] {
   const modelIds = new Set<string>();

@@ -7,7 +7,8 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import type { JSONRPCMessage } from "@stella/mcp-server";
-import { antigravityModelBase, antigravityModelInUse, antigravityModelName, antigravityModelRemoved, antigravityModelsOf } from "@stella/contracts/engine-model-catalog";
+import { antigravityModelBase, antigravityModelInUse, antigravityModelLevels, antigravityModelName, antigravityModelRemoved, antigravityModelsOf } from "@stella/contracts/engine-model-catalog";
+import { parseReasoningEffortLevel, reasoningEffortRunsAt, type ReasoningEffortLevel } from "@stella/contracts/reasoning-effort";
 import type { ImageContent, ModelThinkingLevel } from "@earendil-works/pi-ai";
 import {
   createClaudeCodeToolMcpHost,
@@ -28,6 +29,7 @@ import {
   claimAntigravityRemovalNotice,
   currentAntigravitySignIn,
   isAntigravityAuthRequired,
+  isAntigravityUsageLimit,
   noteAntigravityModels,
   noteAntigravitySignIn,
   refreshAntigravitySignIn,
@@ -76,6 +78,8 @@ const CLI_RESTARTED =
   "[Stella] The Antigravity CLI process behind this conversation restarted, so a notice after this message may say your subagents and background tasks were stopped due to a server restart. That notice is about the CLI's own internal tasks, which Stella doesn't use. It says nothing about Stella's agents, shells or schedules: agent_status shows what is running.";
 
 export const ANTIGRAVITY_LOGIN_REQUIRED = "ANTIGRAVITY_CLI_LOGIN_REQUIRED";
+/** The Google account's Gemini quota or AI credits ran out (`isAntigravityUsageLimit`); the message is Google's own. */
+export const ANTIGRAVITY_USAGE_LIMIT = "ANTIGRAVITY_CLI_USAGE_LIMIT";
 export const ANTIGRAVITY_SIGN_IN_NEEDED =
   "This computer isn't signed in to Gemini. Sign in with Google in Settings › AI plans.";
 
@@ -200,20 +204,8 @@ type Proc = {
   context?: { used: number; size: number };
 };
 
-const thinkingTier = (level: ModelThinkingLevel): string => {
-  switch (level) {
-    case "off":
-    case "minimal":
-    case "low":
-      return "low";
-    case "medium":
-      return "medium";
-    case "high":
-      return "high";
-    default:
-      return "xhigh";
-  }
-};
+/** Stella's level for a turn; off and minimal take Antigravity's lowest tier. */
+const thinkingTier = (level: ModelThinkingLevel): ReasoningEffortLevel => parseReasoningEffortLevel(level) ?? "low";
 
 const resolveModel = (available: readonly string[], model: string, level: ModelThinkingLevel): { wire?: string; replaced?: string } => {
   if (!model || model === "default") {
@@ -227,14 +219,15 @@ const resolveModel = (available: readonly string[], model: string, level: ModelT
   return listed ? { wire: antigravityWireModel(available, listed, level), replaced: listed } : {};
 };
 
+/** The id `agy` runs `model` at `level` under: the tier nearest the level, the same one Stella's pickers show. */
 export const antigravityWireModel = (available: readonly string[], model: string, level: ModelThinkingLevel): string | undefined => {
   if (!model || model === "default") return undefined;
   if (available.includes(model)) return model;
-  const order = ["xhigh", "high", "medium", "low"];
-  const wanted = thinkingTier(level);
-  for (const tier of [wanted, ...order.slice(order.indexOf(wanted) + 1), ...order]) {
-    const candidate = `${model}-${tier}`;
-    if (available.includes(candidate)) return candidate;
+  const tiers = antigravityModelLevels(available, model);
+  if (tiers && tiers.length > 0) {
+    const tier = reasoningEffortRunsAt(thinkingTier(level), tiers);
+    const candidate = [`${model}-${tier}`, ...(tier === "low" ? [`${model}-minimal`] : [])].find((id) => available.includes(id));
+    if (candidate) return candidate;
   }
   return available.find((id) => id.startsWith(model));
 };
@@ -637,7 +630,11 @@ export const createAntigravityCliRuntime = (config: AntigravityCliConfig) => {
           if (!waiting) continue;
           pending.delete(message.id);
           if (message.error) {
-            waiting.reject(errorWith(String(message.error.code ?? "ACP_ERROR"), String(message.error.message ?? "Gemini failed.")));
+            waiting.reject(
+              Object.assign(errorWith(String(message.error.code ?? "ACP_ERROR"), String(message.error.message ?? "Gemini failed.")), {
+                ...(message.error.data !== undefined ? { data: message.error.data } : {}),
+              }),
+            );
           } else waiting.resolve(message.result);
         } else if (message.method === "session/update") {
           onUpdate(proc, message.params?.update ?? {});
@@ -950,6 +947,9 @@ export const createAntigravityCliRuntime = (config: AntigravityCliConfig) => {
         kill(live, "Signed out.");
         await refreshAntigravitySignIn(config.home(), antigravityCliExecutable);
         throw errorWith(ANTIGRAVITY_LOGIN_REQUIRED, ANTIGRAVITY_SIGN_IN_NEEDED);
+      }
+      if (isAntigravityUsageLimit(error)) {
+        throw errorWith(ANTIGRAVITY_USAGE_LIMIT, error instanceof Error ? error.message : String(error));
       }
       throw error;
     } finally {

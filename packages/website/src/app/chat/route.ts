@@ -1,5 +1,7 @@
+import fs from "node:fs";
+import path from "node:path";
 import { getSiteUrl } from "@/lib/site-url";
-import { CHAT_FRAME_BOOT_SCRIPT, CHAT_FRAME_ID } from "./chat-frame-source";
+import { buildChatFrameBootScript, CHAT_FRAME_ID } from "./chat-frame-source";
 
 export const dynamic = "force-static";
 
@@ -9,6 +11,36 @@ const DESCRIPTION =
 const OG_IMAGE_ALT =
   "Stella — your personal AI assistant in your browser, on desktop, and on mobile.";
 const GOOGLE_ADS_ID = process.env.NEXT_PUBLIC_GOOGLE_ADS_ID?.trim() || "";
+
+type ChatAppHints = {
+  preconnect: string | null;
+  styles: string[];
+  scripts: string[];
+};
+
+const readChatAppHints = (): ChatAppHints => {
+  try {
+    const html = fs.readFileSync(
+      path.join(process.cwd(), "public", "chat-app", "index.html"),
+      "utf8",
+    );
+    const preconnect =
+      /<link\s+rel="preconnect"\s+href="([^"]+)"/i.exec(html)?.[1] ?? null;
+    const toChatAppPath = (ref: string) =>
+      ref.startsWith("./") ? `/chat-app/${ref.slice(2)}` : ref;
+    const styles = [
+      ...html.matchAll(/<link\s+rel="stylesheet"\s+href="(\.\/assets\/[^"]+\.css)"/gi),
+    ].map((match) => toChatAppPath(match[1]!));
+    const scripts = [
+      ...html.matchAll(
+        /<link\s+rel="modulepreload"\s+crossorigin\s+href="(\.\/assets\/[^"]+\.js)"/gi,
+      ),
+    ].map((match) => toChatAppPath(match[1]!));
+    return { preconnect, styles, scripts };
+  } catch {
+    return { preconnect: null, styles: [], scripts: [] };
+  }
+};
 
 const escapeHtml = (value: string) =>
   value
@@ -61,6 +93,8 @@ const renderChatShell = () => {
   const site = getSiteUrl();
   const canonical = new URL("/chat", site).href;
   const ogImage = new URL("/og.png", site).href;
+  const hints = readChatAppHints();
+  const bootScript = buildChatFrameBootScript(hints.styles, hints.scripts);
   const meta = (attribute: "name" | "property", key: string, content: string) =>
     `<meta ${attribute}="${key}" content="${escapeHtml(content)}">`;
   return [
@@ -74,6 +108,9 @@ const renderChatShell = () => {
     meta("name", "application-name", "Stella"),
     meta("name", "robots", "index, follow"),
     `<link rel="canonical" href="${canonical}">`,
+    ...(hints.preconnect
+      ? [`<link rel="preconnect" href="${escapeHtml(hints.preconnect)}" crossorigin="anonymous">`]
+      : []),
     meta("property", "og:title", TITLE),
     meta("property", "og:description", DESCRIPTION),
     meta("property", "og:url", canonical),
@@ -98,7 +135,7 @@ const renderChatShell = () => {
     "</head>",
     "<body>",
     `<iframe id="${CHAT_FRAME_ID}" title="Stella chat" allow="microphone; clipboard-read; clipboard-write; geolocation; web-share"></iframe>`,
-    `<script>${CHAT_FRAME_BOOT_SCRIPT}</script>`,
+    `<script>${bootScript}</script>`,
     ...(GOOGLE_ADS_ID ? [`<script>${googleAdsScript(GOOGLE_ADS_ID)}</script>`] : []),
     "</body>",
     "</html>",

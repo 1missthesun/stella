@@ -17,6 +17,7 @@ import { ViewShareBar } from "../shell/display/canvas-tab/CanvasShareBar";
 import { useCanvasShare } from "@/features/canvas-share/canvas-share-context";
 import { ViewRoot } from "./ViewRenderer";
 import { onPhone, useViewerInsets } from "../shell/phone";
+import { noteViewScreen } from "./ViewPreviewCard";
 import { useViewFront } from "./view-front";
 
 const PROBLEM = look(fontSize.sm, 400, { lh: 1.5, em: 0, family: font.mono });
@@ -52,7 +53,11 @@ function ViewSurface({ filePath, shareable = true }: { filePath: string; shareab
   const previewHold = useRef<ViewRelease | null>(null);
   useEffect(() => {
     if (!views) return;
-    const hold = views.subscribe(filePath, themeRef.current, setLive);
+    // A full surface: a local desktop App's helper runs while one is open (host/views/view-helpers.ts).
+    const hold = views.subscribe(filePath, themeRef.current, (snapshot) => {
+      setLive(snapshot);
+      if (snapshot.tree) noteViewScreen(filePath, themeRef.current.dark, snapshot.tree);
+    }, { app: true, shown: shownRef.current.live });
     if (!shownRef.current.live) hold.setShown?.(false);
     liveHold.current = hold;
     return () => {

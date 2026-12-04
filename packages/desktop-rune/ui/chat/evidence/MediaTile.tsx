@@ -1,3 +1,4 @@
+import { memo } from "react";
 import { EVIDENCE_TILE_WIDTH, type EvidenceCard } from "@stella/contracts/chat-evidence";
 import { evidenceSourceKind, humanTitleFor } from "@stella/contracts/chat-evidence-naming";
 import { cloudWorldDriveName, driveLinkPath } from "@stella/contracts/cloud-world-paths";
@@ -33,7 +34,7 @@ const openCardSource = (card: EvidenceCard, driveOwner?: string | null) => {
   if (target) openEvidenceSource(target, driveOwner);
 };
 
-export const MediaTile = ({ card, driveOwner }: { card: EvidenceCard; driveOwner?: string | null }) => {
+export const MediaTile = memo(function MediaTile({ card, driveOwner }: { card: EvidenceCard; driveOwner?: string | null }) {
   const tokens = useTokens();
   const look = derive(tokens, "media-tile", (k) => ({ hover: mixOklch(k.c.foreground, 6, "transparent") }));
   const peaks = card.kind === "audio" ? card.peaks : undefined;
@@ -88,13 +89,13 @@ export const MediaTile = ({ card, driveOwner }: { card: EvidenceCard; driveOwner
       )}
     </col>
   );
-};
+});
 
 /**
  * The place a Drive file's card takes while it is read (its link, size and still): the same size
  * as the card, so a reply lands with its row already laid out and each card fills its own place.
  */
-export const PendingMediaTile = ({ drivePath }: { drivePath: string }) => {
+export const PendingMediaTile = memo(function PendingMediaTile({ drivePath }: { drivePath: string }) {
   const tokens = useTokens();
   const kind = pendingCardKind(drivePath);
   return (
@@ -107,7 +108,7 @@ export const PendingMediaTile = ({ drivePath }: { drivePath: string }) => {
       )}
     </col>
   );
-};
+});
 
 export const pendingTileWidth = (drivePath: string): number => EVIDENCE_TILE_WIDTH[pendingCardKind(drivePath)];
 

@@ -4,10 +4,10 @@ import type { BillingStatus } from "@stella/contracts/backend/billing";
 import { getBackendClient, isBackendConfigured, useBackendValue } from "@/lib/backend";
 import { useCallback, useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import Link from "next/link";
-import { openSignInDialog } from "@/components/auth/sign-in-dialog";
+import { openSignInDialog } from "@/components/auth/sign-in-dialog-events";
 import { authClient } from "@/lib/auth-client";
 import { signOut } from "@/lib/sign-out";
-import { useDesktopBridgeAuthUser } from "@/lib/desktop-bridge-auth";
+import { useAuthKey, useDesktopBridgeAuthUser } from "@/lib/desktop-bridge-auth";
 import {
   PLAN_CATALOG,
   PLAN_ORDER,
@@ -20,7 +20,25 @@ import {
   type PaidBillingPlan,
 } from "@/lib/plans";
 import { LIGHTER_MODEL_AT_USED_SHARE, limitingUsageLimit } from "@stella/contracts/billing-plans";
-import { billingMockStatus, readBillingMockMode, type BillingMockMode } from "./billing-mock";
+import type { BillingMockMode } from "./billing-mock";
+
+const DEV_BILLING_MOCK_MODES: readonly BillingMockMode[] = [
+  "free",
+  "free-spent",
+  "plus",
+  "plus-near",
+  "plus-out",
+  "pro",
+  "pro-limit",
+  "max-cancel",
+  "signed-out",
+];
+
+const readDevBillingMockMode = (): BillingMockMode | null => {
+  if (process.env.NODE_ENV !== "development" || typeof window === "undefined") return null;
+  const mode = new URL(window.location.href).searchParams.get("mock");
+  return (DEV_BILLING_MOCK_MODES as readonly (string | null)[]).includes(mode) ? (mode as BillingMockMode) : null;
+};
 
 const usd = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", minimumFractionDigits: 2 });
 const dateFormat = new Intl.DateTimeFormat("en-US", { month: "long", day: "numeric" });
@@ -74,7 +92,7 @@ const readBoot = (): Boot => {
     const params = new URL(window.location.href).searchParams;
     const plan = params.get("plan");
     bootSnapshot = {
-      mock: readBillingMockMode(),
+      mock: readDevBillingMockMode(),
       checkout: params.get("checkout"),
       plan: plan ? normalizeBillingPlan(plan) : null,
     };
@@ -85,6 +103,7 @@ const subscribeNever = () => () => {};
 
 export function BillingClient() {
   const boot = useSyncExternalStore(subscribeNever, readBoot, () => null);
+  const authKey = useAuthKey();
 
   useEffect(() => {
     const url = new URL(window.location.href);
@@ -94,7 +113,7 @@ export function BillingClient() {
   }, []);
 
   if (boot === null) return <Shell />;
-  if (boot.mock) return <MockAccount boot={boot} mode={boot.mock} />;
+  if (process.env.NODE_ENV === "development" && boot.mock) return <MockAccount boot={boot} mode={boot.mock} />;
   if (!isBackendConfigured()) {
     return (
       <Shell>
@@ -102,13 +121,24 @@ export function BillingClient() {
       </Shell>
     );
   }
-  return <LiveAccount boot={boot} />;
+  if (authKey < 0) return <SignedOut />;
+  return <LiveAccount key={authKey} boot={boot} />;
 }
 
 type AccountUser = { email?: string; name?: string; isAnonymous?: boolean | null };
 
 function MockAccount({ boot, mode }: { boot: Boot; mode: BillingMockMode }) {
-  const status = billingMockStatus(mode);
+  const [status, setStatus] = useState<BillingStatus | null | undefined>(undefined);
+  useEffect(() => {
+    let cancelled = false;
+    void import("./billing-mock").then(({ billingMockStatus }) => {
+      if (!cancelled) setStatus(billingMockStatus(mode));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [mode]);
+  if (status === undefined) return <Shell />;
   if (!status) return <SignedOut />;
   return <Account boot={boot} status={status} user={{ email: "you@example.com", name: "Alex Rivera" }} />;
 }
@@ -272,13 +302,22 @@ function Account({ boot, status, user }: { boot: Boot; status: BillingStatus; us
 
   const plan = normalizeBillingPlan(status.plan);
   const isPaid = isPaidBillingPlan(plan);
+  // A returned checkout reads "confirming" until the account itself shows no
+  // checkout still waiting on Stripe (billing.status is live).
+  const confirming = (status.checkouts?.confirming ?? 0) > 0;
   const [notice, setNotice] = useState<string | null>(() =>
     boot.checkout === "success"
-      ? "Payment received. Your plan updates here in a moment."
+      ? "checkout-success"
       : boot.checkout === "cancel"
         ? "Checkout cancelled. Nothing changed."
         : null,
   );
+  const shownNotice =
+    notice === "checkout-success"
+      ? confirming
+        ? "Confirming your payment. Your plan and credit update here once Stripe confirms it."
+        : "Payment confirmed."
+      : notice;
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<"checkout" | "portal" | "credit" | null>(null);
 
@@ -322,9 +361,9 @@ function Account({ boot, status, user }: { boot: Boot; status: BillingStatus; us
           {error}
         </p>
       ) : null}
-      {notice ? (
+      {shownNotice ? (
         <p className="billing-banner" role="status">
-          {notice}
+          {shownNotice}
         </p>
       ) : null}
       <div className="billing-layout">

@@ -1,5 +1,6 @@
-import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import {
+  BOARD_AGING,
   boardTaskFinished,
   currentStepText,
   mergeBoardTaskStatus,
@@ -8,6 +9,7 @@ import {
   settleFinishedSteps,
   stepOutcomeShown,
   type ActivitySnapshot,
+  type BoardItem,
   type BoardTaskStatus,
   type PresentedBoard,
   type PresentedBoardItem,
@@ -24,12 +26,358 @@ import { alpha, mixOklch, useTokens } from "../../theme";
 import { stripLook, useActivityScale, useActivityText } from "./activity-rows";
 import { boardItemLeaving, hiddenTaskIds, settleLeaving, useBoardDismissals } from "./board-dismissals";
 import { ROW_GLYPHS, STATUS_GLYPHS } from "./status-glyphs";
-import { usePanelOpening } from "../topbar/chrome";
 
 const EMPTY_SNAPSHOT: ActivitySnapshot = { items: [], steps: {}, tasks: {} };
-const NOW_TICK_MS = 60_000;
+const EMPTY_STEPS_RECORD: Readonly<Record<string, readonly TaskStep[]>> = {};
+const EMPTY_STRING_SET: ReadonlySet<string> = new Set();
+const EMPTY_WORKING_ENTRIES: readonly ActivityIndicatorEntry[] = [];
+const EMPTY_TASKS: readonly TaskItem[] = [];
+const EMPTY_MESSAGES: readonly MessageRecord[] = [];
+const MAX_TIMEOUT_MS = 2_147_483_647;
 const ROW_ENTER = { opacity: 0, dur: 0.28 } as const;
 const ROW_EXIT = { opacity: 0, dur: 0.14 } as const;
+
+export type BoardChecklistEntry = { id: string; steps: readonly TaskStep[] };
+export type BoardFocusTarget = { kind: "message"; id: string } | { kind: "agent"; threadId: string };
+
+const sameStringArray = (a: readonly string[] | undefined, b: readonly string[] | undefined): boolean => {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+};
+
+const sameTaskSteps = (a: readonly TaskStep[] | undefined, b: readonly TaskStep[] | undefined): boolean => {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    const sa = a[i]!;
+    const sb = b[i]!;
+    if (sa === sb) continue;
+    if (sa.key !== sb.key || sa.subject !== sb.subject || sa.activeForm !== sb.activeForm || sa.status !== sb.status || sa.outcome !== sb.outcome) {
+      return false;
+    }
+  }
+  return true;
+};
+
+const samePresentedItem = (a: PresentedBoardItem, b: PresentedBoardItem): boolean =>
+  a === b ||
+  (a.id === b.id &&
+    a.title === b.title &&
+    a.state === b.state &&
+    a.note === b.note &&
+    a.seq === b.seq &&
+    a.createdAt === b.createdAt &&
+    a.updatedAt === b.updatedAt &&
+    a.workingSince === b.workingSince &&
+    a.rev === b.rev &&
+    a.shownState === b.shownState &&
+    a.shownNote === b.shownNote &&
+    a.waitingSinceMs === b.waitingSinceMs &&
+    a.older === b.older &&
+    sameStringArray(a.tasks, b.tasks));
+
+const reconcilePresentedList = (
+  prevList: readonly PresentedBoardItem[],
+  prevById: ReadonlyMap<string, PresentedBoardItem>,
+  nextList: PresentedBoardItem[],
+): PresentedBoardItem[] => {
+  let allSame = prevList.length === nextList.length;
+  const out = new Array<PresentedBoardItem>(nextList.length);
+  for (let i = 0; i < nextList.length; i += 1) {
+    const incoming = nextList[i]!;
+    const existing = prevById.get(incoming.id);
+    const chosen = existing && samePresentedItem(existing, incoming) ? existing : incoming;
+    out[i] = chosen;
+    if (allSame && prevList[i] !== chosen) allSame = false;
+  }
+  return allSame ? (prevList as PresentedBoardItem[]) : out;
+};
+
+const sameStringSet = (a: ReadonlySet<string>, b: ReadonlySet<string>): boolean => {
+  if (a === b) return true;
+  if (a.size !== b.size) return false;
+  for (const v of a) if (!b.has(v)) return false;
+  return true;
+};
+
+const sameWorkingEntries = (a: readonly ActivityIndicatorEntry[], b: readonly ActivityIndicatorEntry[]): boolean => {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i]!.id !== b[i]!.id || a[i]!.title !== b[i]!.title) return false;
+  }
+  return true;
+};
+
+/**
+ * Sleeps until wall-clock `deadlineMs` (`Date.now() >= deadlineMs`), rearming if a long delay was
+ * clamped to `MAX_TIMEOUT_MS` or if a backward clock jump woke the timer early, and revalidating
+ * immediately on window focus or visibility resume.
+ */
+export const scheduleWallDeadline = (deadlineMs: number, onDue: () => void): (() => void) => {
+  let disposed = false;
+  let timerId: number | null = null;
+
+  const clear = () => {
+    if (timerId !== null) {
+      window.clearTimeout(timerId);
+      timerId = null;
+    }
+  };
+
+  const arm = () => {
+    if (disposed) return;
+    clear();
+    const remaining = deadlineMs - Date.now();
+    if (remaining <= 0) {
+      onDue();
+      return;
+    }
+    const delayMs = Math.min(MAX_TIMEOUT_MS, remaining);
+    timerId = window.setTimeout(() => {
+      timerId = null;
+      arm();
+    }, delayMs);
+  };
+
+  const handleResume = () => {
+    if (disposed || document.visibilityState === "hidden") return;
+    arm();
+  };
+
+  window.addEventListener("focus", handleResume);
+  document.addEventListener("visibilitychange", handleResume);
+  arm();
+
+  return () => {
+    disposed = true;
+    clear();
+    window.removeEventListener("focus", handleResume);
+    document.removeEventListener("visibilitychange", handleResume);
+  };
+};
+
+/**
+ * Earliest future timestamp at which `presentBoard` can change its output for these items due to
+ * wall-clock aging alone (working-unbacked timeout, done visibility/archive, needs_you sink,
+ * parked older/archive). All thresholds in `activity.ts` use `>` / `<=` comparisons, so inclusive
+ * boundaries flip at `base + threshold + 1`. Returns `null` when no item has a future deadline.
+ */
+const nextBoardAgingDeadlineMs = (
+  items: readonly BoardItem[],
+  board: PresentedBoard,
+  now: number,
+): number | null => {
+  if (items.length === 0) return null;
+  let earliest = Number.POSITIVE_INFINITY;
+  const consider = (at: number) => {
+    if (at > now && at < earliest) earliest = at;
+  };
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i]!;
+    if (item.state === "working") {
+      consider((item.workingSince ?? item.updatedAt) + BOARD_AGING.workingUnbackedMs + 1);
+    } else if (item.state === "parked") {
+      consider(item.updatedAt + BOARD_AGING.parkedArchiveMs + 1);
+    } else if (item.state === "done") {
+      consider(item.updatedAt + BOARD_AGING.doneArchiveMs + 1);
+    }
+  }
+  for (let i = 0; i < board.needsYou.length; i += 1) {
+    consider(board.needsYou[i]!.updatedAt + BOARD_AGING.needsYouSinkMs + 1);
+  }
+  for (let i = 0; i < board.parked.length; i += 1) {
+    consider(board.parked[i]!.updatedAt + BOARD_AGING.parkedOlderMs + 1);
+  }
+  for (let i = 0; i < board.done.length; i += 1) {
+    consider(board.done[i]!.updatedAt + BOARD_AGING.doneVisibleMs + 1);
+  }
+  return Number.isFinite(earliest) ? earliest : null;
+};
+
+type CachedBoardEntry = {
+  snapshot: ActivitySnapshot;
+  tasks: readonly TaskItem[];
+  conversationId: string | null | undefined;
+  boardConversationId: string | null;
+  dismissals: number;
+  model: ActivityBoardModel;
+  nextDeadlineMs: number | null;
+  itemsById: Map<string, PresentedBoardItem>;
+};
+
+// Shared across all `useActivityBoard` callers (top bar pill, composer row, open popover) so a
+// single React commit computes `presentBoard` once instead of 2–3x, and preserves object identity
+// of unchanged items, checklists, and working entries across updates.
+const boardCacheByConv = new Map<string, CachedBoardEntry>();
+const MAX_BOARD_CACHE_CONVS = 6;
+
+const computeActivityBoard = (
+  snapshot: ActivitySnapshot,
+  tasks: readonly TaskItem[],
+  conversationId: string | null | undefined,
+  boardConversationId: string | null,
+  dismissals: number,
+): { model: ActivityBoardModel; nextDeadlineMs: number | null } => {
+  const now = Date.now();
+  const cacheKey = conversationId ?? "__none__";
+  const prev = boardCacheByConv.get(cacheKey);
+  if (
+    prev &&
+    prev.snapshot === snapshot &&
+    prev.tasks === tasks &&
+    prev.conversationId === conversationId &&
+    prev.boardConversationId === boardConversationId &&
+    prev.dismissals === dismissals &&
+    (prev.nextDeadlineMs === null || now < prev.nextDeadlineMs)
+  ) {
+    return { model: prev.model, nextDeadlineMs: prev.nextDeadlineMs };
+  }
+
+  const known: Record<string, BoardTaskStatus> = { ...snapshot.tasks };
+  for (let i = 0; i < tasks.length; i += 1) {
+    const task = tasks[i]!;
+    known[task.id] = mergeBoardTaskStatus(snapshot.tasks[task.id], boardTaskStatus(task));
+  }
+  const items = boardConversationId ? snapshot.items.filter((item) => !boardItemLeaving(boardConversationId, item)) : snapshot.items;
+  const rawBoard = presentBoard(items, known, now, snapshot.steps);
+  const prevBoard = prev?.model.board;
+  const prevItemsById = prev?.itemsById ?? new Map<string, PresentedBoardItem>();
+
+  const needsYou = prevBoard ? reconcilePresentedList(prevBoard.needsYou, prevItemsById, rawBoard.needsYou) : rawBoard.needsYou;
+  const working = prevBoard ? reconcilePresentedList(prevBoard.working, prevItemsById, rawBoard.working) : rawBoard.working;
+  const parked = prevBoard ? reconcilePresentedList(prevBoard.parked, prevItemsById, rawBoard.parked) : rawBoard.parked;
+  const parkedOlder = prevBoard ? reconcilePresentedList(prevBoard.parkedOlder, prevItemsById, rawBoard.parkedOlder) : rawBoard.parkedOlder;
+  const done = prevBoard ? reconcilePresentedList(prevBoard.done, prevItemsById, rawBoard.done) : rawBoard.done;
+  const earlierDone = prevBoard ? reconcilePresentedList(prevBoard.earlierDone, prevItemsById, rawBoard.earlierDone) : rawBoard.earlierDone;
+  const board: PresentedBoard =
+    prevBoard &&
+    needsYou === prevBoard.needsYou &&
+    working === prevBoard.working &&
+    parked === prevBoard.parked &&
+    parkedOlder === prevBoard.parkedOlder &&
+    done === prevBoard.done &&
+    earlierDone === prevBoard.earlierDone
+      ? prevBoard
+      : { needsYou, working, parked, parkedOlder, done, earlierDone };
+
+  const prevSteps = prev?.model.steps ?? EMPTY_STEPS_RECORD;
+  let stepsChanged = false;
+  const nextSteps: Record<string, readonly TaskStep[]> = {};
+  let nextStepKeyCount = 0;
+  // A finished task's checklist never spins on a step it left marked running.
+  for (const [id, entry] of Object.entries(snapshot.steps)) {
+    if (entry.steps.length === 0) continue;
+    nextStepKeyCount += 1;
+    const settled = boardTaskFinished(known[id]) ? settleFinishedSteps(entry.steps) : entry.steps;
+    const prevForId = prevSteps[id];
+    if (prevForId && sameTaskSteps(prevForId, settled)) {
+      nextSteps[id] = prevForId;
+    } else {
+      nextSteps[id] = settled;
+      stepsChanged = true;
+    }
+  }
+  const steps: Readonly<Record<string, readonly TaskStep[]>> =
+    !stepsChanged && nextStepKeyCount === Object.keys(prevSteps).length
+      ? prevSteps
+      : nextStepKeyCount === 0
+        ? EMPTY_STEPS_RECORD
+        : nextSteps;
+
+  const rawLinkedTaskIds = new Set<string>();
+  const addLinked = (list: readonly PresentedBoardItem[]) => {
+    for (let i = 0; i < list.length; i += 1) {
+      const ids = list[i]!.tasks;
+      if (!ids) continue;
+      for (let j = 0; j < ids.length; j += 1) rawLinkedTaskIds.add(ids[j]!);
+    }
+  };
+  addLinked(board.needsYou);
+  addLinked(board.working);
+  addLinked(board.done);
+  const linkedTaskIds: ReadonlySet<string> =
+    prev && sameStringSet(prev.model.linkedTaskIds, rawLinkedTaskIds)
+      ? prev.model.linkedTaskIds
+      : rawLinkedTaskIds.size === 0
+        ? EMPTY_STRING_SET
+        : rawLinkedTaskIds;
+
+  const itemCount = board.needsYou.length + board.working.length + board.done.length + board.parked.length + board.parkedOlder.length;
+  const hidden = conversationId ? hiddenTaskIds(conversationId) : EMPTY_STRING_SET;
+  const excludeIds = linkedTaskIds.size === 0 ? hidden : hidden.size === 0 ? linkedTaskIds : new Set([...linkedTaskIds, ...hidden]);
+  const rawWorkingEntries: ActivityIndicatorEntry[] = [
+    ...board.working.map((item) => ({ id: `board:${item.id}`, title: item.title })),
+    ...deriveRunningActivityIndicatorEntries(tasks, excludeIds),
+  ];
+  const workingEntries: readonly ActivityIndicatorEntry[] =
+    prev && sameWorkingEntries(prev.model.workingEntries, rawWorkingEntries)
+      ? prev.model.workingEntries
+      : rawWorkingEntries.length === 0
+        ? EMPTY_WORKING_ENTRIES
+        : rawWorkingEntries;
+
+  const rawTaskLineItems = new Set<string>();
+  const lineTasks = new Set<string>();
+  // Newest first, so the topic most recently handed to a task carries its line.
+  for (let i = 0; i < board.working.length; i += 1) {
+    const item = board.working[i]!;
+    const task = item.tasks?.[0];
+    if (task === undefined || lineTasks.has(task)) continue;
+    lineTasks.add(task);
+    rawTaskLineItems.add(item.id);
+  }
+  const taskLineItems: ReadonlySet<string> =
+    prev && sameStringSet(prev.model.taskLineItems, rawTaskLineItems)
+      ? prev.model.taskLineItems
+      : rawTaskLineItems.size === 0
+        ? EMPTY_STRING_SET
+        : rawTaskLineItems;
+
+  const model: ActivityBoardModel =
+    prev &&
+    prev.model.board === board &&
+    prev.model.steps === steps &&
+    prev.model.linkedTaskIds === linkedTaskIds &&
+    prev.model.itemCount === itemCount &&
+    prev.model.workingEntries === workingEntries &&
+    prev.model.taskLineItems === taskLineItems &&
+    prev.model.conversationId === boardConversationId
+      ? prev.model
+      : { board, steps, linkedTaskIds, itemCount, workingEntries, taskLineItems, conversationId: boardConversationId };
+
+  const itemsById = new Map<string, PresentedBoardItem>();
+  for (const list of [board.needsYou, board.working, board.parked, board.parkedOlder, board.done, board.earlierDone]) {
+    for (let i = 0; i < list.length; i += 1) {
+      const item = list[i]!;
+      itemsById.set(item.id, item);
+    }
+  }
+  const nextDeadlineMs = nextBoardAgingDeadlineMs(items, board, now);
+
+  boardCacheByConv.delete(cacheKey);
+  boardCacheByConv.set(cacheKey, {
+    snapshot,
+    tasks,
+    conversationId,
+    boardConversationId,
+    dismissals,
+    model,
+    nextDeadlineMs,
+    itemsById,
+  });
+  while (boardCacheByConv.size > MAX_BOARD_CACHE_CONVS) {
+    const oldest = boardCacheByConv.keys().next().value;
+    if (typeof oldest !== "string") break;
+    boardCacheByConv.delete(oldest);
+  }
+
+  return { model, nextDeadlineMs };
+};
 
 const boardTaskStatus = (task: TaskItem): BoardTaskStatus => ({
   status:
@@ -84,66 +432,37 @@ export function useActivityBoard(conversationId: string | null | undefined, task
   const boardConversationId =
     conversationId && view.value !== undefined && (view.valueFor === undefined || view.valueFor === stableStringify({ conversationId })) ? conversationId : null;
   const dismissals = useBoardDismissals();
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const id = window.setInterval(() => setNow(Date.now()), NOW_TICK_MS);
-    return () => window.clearInterval(id);
-  }, []);
+  const [, setAgingVersion] = useState(0);
   // Once the board itself no longer holds a cleared item, it needs no hiding here.
   useEffect(() => {
     if (boardConversationId && view.status === "ready") settleLeaving(boardConversationId, snapshot.items);
   }, [boardConversationId, snapshot.items, view.status]);
-  return useMemo(() => {
-    const known: Record<string, BoardTaskStatus> = { ...snapshot.tasks };
-    for (const task of tasks) known[task.id] = mergeBoardTaskStatus(snapshot.tasks[task.id], boardTaskStatus(task));
-    const items = boardConversationId ? snapshot.items.filter((item) => !boardItemLeaving(boardConversationId, item)) : snapshot.items;
-    const board = presentBoard(items, known, Math.max(now, Date.now()), snapshot.steps);
-    const steps: Record<string, readonly TaskStep[]> = {};
-    // A finished task's checklist never spins on a step it left marked running.
-    for (const [id, entry] of Object.entries(snapshot.steps))
-      if (entry.steps.length > 0) steps[id] = boardTaskFinished(known[id]) ? settleFinishedSteps(entry.steps) : entry.steps;
-    const linkedTaskIds = new Set<string>();
-    const shown = [...board.needsYou, ...board.working, ...board.done];
-    for (const item of shown) for (const id of item.tasks ?? []) linkedTaskIds.add(id);
-    const itemCount = shown.length + board.parked.length + board.parkedOlder.length;
-    const hidden = conversationId ? hiddenTaskIds(conversationId) : new Set<string>();
-    const workingEntries = [
-      ...board.working.map((item) => ({ id: `board:${item.id}`, title: item.title })),
-      ...deriveRunningActivityIndicatorEntries(tasks, new Set([...linkedTaskIds, ...hidden])),
-    ];
-    const taskLineItems = new Set<string>();
-    const lineTasks = new Set<string>();
-    // Newest first, so the topic most recently handed to a task carries its line.
-    for (const item of board.working) {
-      const task = item.tasks?.[0];
-      if (task === undefined || lineTasks.has(task)) continue;
-      lineTasks.add(task);
-      taskLineItems.add(item.id);
-    }
-    return { board, steps, linkedTaskIds, itemCount, workingEntries, taskLineItems, conversationId: boardConversationId };
-    // `dismissals` changes when an item starts leaving the board.
-  }, [snapshot, tasks, now, conversationId, boardConversationId, dismissals]);
+  const { model, nextDeadlineMs } = computeActivityBoard(snapshot, tasks, conversationId, boardConversationId, dismissals);
+  // Schedule a wall-deadline timer only when an item actually has a future aging transition (0 timers while idle).
+  useEffect(() => {
+    if (nextDeadlineMs === null) return;
+    return scheduleWallDeadline(nextDeadlineMs, () => setAgingVersion((n) => n + 1));
+  }, [nextDeadlineMs]);
+  return model;
 }
 
 /** The loaded message the item came up in, for opening it in focus. */
 const messageForSeq = (messages: readonly MessageRecord[], seq: number | undefined): MessageRecord | undefined =>
   seq === undefined ? undefined : messages.find((message) => message.sequence === seq);
 
-/**
- * Where an item opens in the focus overlay: its task, where the work and its report are, else the
- * message it came up in. Never a scroll of the chat.
- */
+/** A grouped topic opens its originating message, not an arbitrary member task. */
 export const focusTargetFor = (
   item: PresentedBoardItem,
   messages: readonly MessageRecord[],
 ): { kind: "message"; id: string } | { kind: "agent"; threadId: string } | undefined => {
-  const task = item.tasks?.[0];
-  if (task) return { kind: "agent", threadId: task };
+  const tasks = item.tasks ?? [];
+  if (tasks.length === 1) return { kind: "agent", threadId: tasks[0]! };
   const message = messageForSeq(messages, item.seq);
-  return message ? { kind: "message", id: message._id } : undefined;
+  if (message) return { kind: "message", id: message._id };
+  return tasks[0] ? { kind: "agent", threadId: tasks[0] } : undefined;
 };
 
-export function BoardSectionHead({ label, first, action }: { label: string; first?: boolean; action?: { label: string; onPress: () => void } }) {
+export const BoardSectionHead = memo(function BoardSectionHead({ label, first, action }: { label: string; first?: boolean; action?: { label: string; onPress: () => void } }) {
   const t = useTokens();
   const l = stripLook(t);
   const s = useActivityScale();
@@ -154,15 +473,15 @@ export function BoardSectionHead({ label, first, action }: { label: string; firs
         {label}
       </text>
       {action ? (
-        <box role="button" focusable label={action.label} px={6} py={1} mr={-6} my={-2} radius={s.radius - 3} hoverFill={s.hoverControls ? l.hover : undefined} motion={{ dur: 0.12 }} hoverGroup={s.hoverControls} shrink={false} onPress={action.onPress}>
-          <text {...text.label} color={t.c.textWeak} hoverColor={s.hoverControls ? t.c.textStrong : undefined} nowrap>
+        <box role="button" focusable label={action.label} px={6} py={1} mr={-6} my={-2} radius={s.radius - 3} hoverFill={l.hover} motion={{ dur: 0.12 }} hoverGroup shrink={false} onPress={action.onPress}>
+          <text {...text.label} color={t.c.textWeak} hoverColor={t.c.textStrong} nowrap>
             {action.label}
           </text>
         </box>
       ) : null}
     </row>
   );
-}
+});
 
 const STEP_ICON: Record<TaskStep["status"], IconData> = {
   done: STATUS_GLYPHS.done,
@@ -177,7 +496,7 @@ const REVEAL_S = 0.24;
  * Content that slides open and shut under its row: its height rides `layout` from 0 to its own,
  * and it stays mounted once opened so closing animates too.
  */
-export function Reveal({ open, children }: { open: boolean; children?: ReactNode }) {
+export const Reveal = memo(function Reveal({ open, children }: { open: boolean; children?: ReactNode }) {
   const [mounted, setMounted] = useState(open);
   // Only animate height/opacity after the open state actually changes post-mount: a row that
   // mounts already open inside an opening panel must not spawn a per-row isolated opacity layer.
@@ -203,7 +522,7 @@ export function Reveal({ open, children }: { open: boolean; children?: ReactNode
       ) : null}
     </col>
   );
-}
+});
 
 /** A task's step checklist: what's done, what runs now, what's left. An outcome shows only when it adds to its step. */
 export const StepChecklist = memo(function StepChecklist({ steps }: { steps: readonly TaskStep[] }) {
@@ -261,30 +580,34 @@ export const openLabelFor = (target: { kind: "message" } | { kind: "agent" } | u
 export const BoardItemRow = memo(function BoardItemRow({
   item,
   conversationId,
-  messages,
-  steps,
-  tasks,
+  messages = EMPTY_MESSAGES,
+  steps = EMPTY_STEPS_RECORD,
+  tasks = EMPTY_TASKS,
+  primaryTask,
+  resolvedChecklists,
+  resolvedTarget,
   expanded,
   onToggle,
   onDismiss,
   dot = false,
   taskLine = true,
-  animateEnter = true,
   onNavigate,
 }: {
   item: PresentedBoardItem;
   conversationId: string;
-  messages: readonly MessageRecord[];
-  steps: Readonly<Record<string, readonly TaskStep[]>>;
-  tasks: readonly TaskItem[];
+  messages?: readonly MessageRecord[];
+  steps?: Readonly<Record<string, readonly TaskStep[]>>;
+  tasks?: readonly TaskItem[];
+  /** Narrow per-item props: passing these avoids re-rendering unrelated rows when other tasks/messages change. */
+  primaryTask?: TaskItem;
+  resolvedChecklists?: readonly BoardChecklistEntry[];
+  resolvedTarget?: BoardFocusTarget | null;
   expanded: boolean;
   onToggle: (id: string, next: boolean) => void;
   onDismiss?: (item: PresentedBoardItem) => void;
   dot?: boolean;
   /** Whether a working row shows its task's live line (another topic on the same task may carry it). */
   taskLine?: boolean;
-  /** Skip per-row opacity fade on initial panel mount (the panel morph already reveals its rows). */
-  animateEnter?: boolean;
   onNavigate?: () => void;
 }) {
   const t = useTokens();
@@ -298,15 +621,18 @@ export const BoardItemRow = memo(function BoardItemRow({
   const linked = item.tasks ?? [];
   const working = item.shownState === "working";
   const finished = item.shownState === "done";
-  const checklists = linked
-    // A topic that's done doesn't show the checklist of a task that reported on it and went on to other work.
-    .filter((id) => !finished || tasks.find((entry) => entry.id === id)?.status !== "running")
-    .map((id) => ({ id, steps: steps[id] }))
-    .filter((entry): entry is { id: string; steps: readonly TaskStep[] } => Boolean(entry.steps?.length))
-    // A topic that's done never spins on a step its task left marked running.
-    .map((entry) => (finished ? { ...entry, steps: settleFinishedSteps(entry.steps) } : entry));
+  const checklists = useMemo(() => {
+    if (resolvedChecklists !== undefined) return resolvedChecklists;
+    return linked
+      // A topic that's done doesn't show the checklist of a task that reported on it and went on to other work.
+      .filter((id) => !finished || tasks.find((entry) => entry.id === id)?.status !== "running")
+      .map((id) => ({ id, steps: steps[id] }))
+      .filter((entry): entry is { id: string; steps: readonly TaskStep[] } => Boolean(entry.steps?.length))
+      // A topic that's done never spins on a step its task left marked running.
+      .map((entry) => (finished ? { ...entry, steps: settleFinishedSteps(entry.steps) } : entry));
+  }, [finished, linked, resolvedChecklists, steps, tasks]);
   const expandable = checklists.length > 0;
-  const task = linked.length > 0 ? tasks.find((entry) => entry.id === linked[0]) : undefined;
+  const task = primaryTask !== undefined ? primaryTask : linked.length > 0 ? tasks.find((entry) => entry.id === linked[0]) : undefined;
   // A task's status that only names the task (or the topic) says nothing under the topic's title.
   const status = task?.statusText ? plainLine(task.statusText) : "";
   const liveStatus = status && status !== plainLine(task?.description ?? "") && status !== item.title ? status : undefined;
@@ -318,26 +644,30 @@ export const BoardItemRow = memo(function BoardItemRow({
     : item.shownNote;
   // Open, the checklist says what the line said.
   const lineShown = Boolean(line) && !(expanded && line && inChecklists(line, checklists));
-  const target = focusTargetFor(item, messages);
-  const openFocus = target
-    ? () => {
-        openConversationFocus({ conversationId, root: target, title: item.title });
-        onNavigate?.();
-      }
-    : undefined;
-  const toggle = () => onToggle(item.id, !expanded);
+  const target = resolvedTarget !== undefined ? (resolvedTarget ?? undefined) : focusTargetFor(item, messages);
+  const openFocus = useMemo(
+    () =>
+      target
+        ? () => {
+            openConversationFocus({ conversationId, root: target, title: item.title });
+            onNavigate?.();
+          }
+        : undefined,
+    [conversationId, item.title, onNavigate, target],
+  );
+  const toggle = useCallback(() => onToggle(item.id, !expanded), [expanded, item.id, onToggle]);
+  const handleDismiss = useMemo(() => (onDismiss ? () => onDismiss(item) : undefined), [item, onDismiss]);
   // A row with a checklist unfolds in place; one without opens where it came from.
   const primary = expandable ? toggle : openFocus;
-  // Lit by the pointer (desktop only), or by focus only when it's visible (the keyboard's): the menu
-  // focuses its first row when it opens, which must not look picked. On touch screens (`!s.hoverControls`),
-  // skipping `onHover` avoids firing React state commits on every row crossed while scrolling.
-  const lit = (s.hoverControls && hovered) || focused;
-  const keyboardFocus = (on: boolean, visible: boolean) => setFocused(on && visible);
+  // Lit by the pointer, or by focus only when it's visible (the keyboard's): the menu focuses its first
+  // row when it opens, which must not look picked.
+  const lit = hovered || focused;
+  const keyboardFocus = useCallback((on: boolean, visible: boolean) => setFocused(on && visible), []);
   const active = working || dot;
   const icon: ReactNode = working ? (
-    <Icon icon={STATUS_GLYPHS.working} size={s.icon} color={t.c.textStrong} spin={opening ? undefined : 1.4} />
+    <Icon icon={STATUS_GLYPHS.working} size={s.icon} color={t.c.textStrong} spin={1.4} />
   ) : finished ? (
-    <Icon icon={STATUS_GLYPHS.done} size={s.icon} color={alpha(t.c.textWeak, 0.8)} />
+    <Icon icon={STATUS_GLYPHS.done} size={s.icon} color={t.c.textWeak} opacity={0.8} />
   ) : dot ? (
     <box w={s.dot} h={s.dot} radius={s.dot / 2} fill={t.c.interactive} />
   ) : (
@@ -351,7 +681,7 @@ export const BoardItemRow = memo(function BoardItemRow({
     expandable,
     expanded,
     onToggle: toggle,
-    onDismiss: onDismiss ? () => onDismiss(item) : undefined,
+    onDismiss: handleDismiss,
     onFocus: keyboardFocus,
     top: Math.max(2, Math.round(s.rowPy + lineH / 2 - s.chevron / 2)),
   });
@@ -412,29 +742,23 @@ export const BoardItemRow = memo(function BoardItemRow({
 });
 
 /** The Open line under an unfolded row: where its work and report are, in focus. */
-export function OpenAction({ label, onPress }: { label: string; onPress: () => void }) {
+export const OpenAction = memo(function OpenAction({ label, onPress }: { label: string; onPress: () => void }) {
   const t = useTokens();
   const l = stripLook(t);
   const s = useActivityScale();
   const text = useActivityText();
   return (
-    <row role="button" focusable label={label} align="center" gap={5} selfAlign="start" py={3} pl={5} pr={8} ml={-5} radius={s.radius - 2} hoverFill={s.hoverControls ? l.hover : undefined} motion={{ dur: 0.12 }} hoverGroup={s.hoverControls} onPress={onPress}>
-      <Icon icon={ROW_GLYPHS.open} size={s.chevronIcon} color={t.c.textWeak} hoverColor={s.hoverControls ? t.c.textStrong : undefined} />
-      <text {...text.meta} weight={500} color={t.c.textWeak} hoverColor={s.hoverControls ? t.c.textStrong : undefined} nowrap>
+    <row role="button" focusable label={label} align="center" gap={5} selfAlign="start" py={3} pl={5} pr={8} ml={-5} radius={s.radius - 2} hoverFill={l.hover} motion={{ dur: 0.12 }} hoverGroup onPress={onPress}>
+      <Icon icon={ROW_GLYPHS.open} size={s.chevronIcon} color={t.c.textWeak} hoverColor={t.c.textStrong} />
+      <text {...text.meta} weight={500} color={t.c.textWeak} hoverColor={t.c.textStrong} nowrap>
         {label}
       </text>
     </row>
   );
-}
-
-const CHEVRON_UP: IconData = {
-  name: "stella/ChevronUp",
-  view: 24,
-  body: `<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6.5 14.75 5.5-5.5 5.5 5.5"/></g>`,
-};
+});
 
 /** One of a row's square controls at its end. */
-function RowControl({
+const RowControl = memo(function RowControl({
   label,
   icon,
   iconSize,
@@ -456,21 +780,7 @@ function RowControl({
   const t = useTokens();
   const l = stripLook(t);
   const s = useActivityScale();
-  // A non-zero `<box rotate>` allocates an isolated offscreen layer every frame; when a chevron
-  // starts expanded (e.g. Working with 1–3 tasks), draw the unrotated upward glyph until toggled.
-  const initialRotate = useRef(rotate);
-  const [rotated, setRotated] = useState(false);
-  useEffect(() => {
-    if (rotate !== initialRotate.current) setRotated(true);
-  }, [rotate]);
-  const useRotationBox = rotate !== undefined && (rotated || rotate !== initialRotate.current || (rotate !== 0 && icon !== Icons.stella.ChevronDown));
-  const shownIcon = !useRotationBox && rotate !== undefined && rotate !== 0 && icon === Icons.stella.ChevronDown ? CHEVRON_UP : icon;
-  // Fold partial opacity into the icon tint instead of putting `opacity < 1` on the `<box>`,
-  // which would allocate an isolated offscreen render pass per button on every visible row.
-  const hidden = opacity <= 0;
-  const tint = hidden ? t.c.textWeak : opacity < 1 ? alpha(t.c.textWeak, opacity) : t.c.textWeak;
-  const hoverTint = hidden ? t.c.textStrong : opacity < 1 ? alpha(t.c.textStrong, opacity) : t.c.textStrong;
-  const glyph = <Icon icon={shownIcon} size={iconSize} strokeWidth={1.5} color={tint} hoverColor={s.hoverControls ? hoverTint : undefined} />;
+  const glyph = <Icon icon={icon} size={iconSize} strokeWidth={1.5} color={t.c.textWeak} hoverColor={t.c.textStrong} />;
   return (
     <box
       role="button"
@@ -482,17 +792,17 @@ function RowControl({
       shrink={false}
       radius={s.radius - 1}
       center
-      opacity={hidden ? 0 : undefined}
-      hoverFill={s.hoverControls ? l.hover : undefined}
-      hoverGroup={s.hoverControls}
-      motion={s.hoverControls ? { dur: 0.12 } : undefined}
+      opacity={opacity}
+      hoverFill={l.hover}
+      hoverGroup
+      motion={{ dur: 0.12 }}
       onFocus={onFocus}
       onPress={onPress}
     >
-      {!useRotationBox ? glyph : <box rotate={rotate} motion={{ dur: REVEAL_S }}>{glyph}</box>}
+      {rotate === undefined ? glyph : <box rotate={rotate} motion={{ dur: REVEAL_S }}>{glyph}</box>}
     </box>
   );
-}
+});
 
 /**
  * A row's controls at its end, centred on its title's line, each in a slot of its own that the row
@@ -549,7 +859,7 @@ export function useRowControls({
 }
 
 /** A fold that counts what it holds ("Older · 3"), sliding open in place. */
-export function BoardFold({ label, open, onToggle, children }: { label: string; open: boolean; onToggle: () => void; children?: ReactNode }) {
+export const BoardFold = memo(function BoardFold({ label, open, onToggle, children }: { label: string; open: boolean; onToggle: () => void; children?: ReactNode }) {
   const t = useTokens();
   const l = stripLook(t);
   const s = useActivityScale();
@@ -571,4 +881,4 @@ export function BoardFold({ label, open, onToggle, children }: { label: string; 
       </Reveal>
     </col>
   );
-}
+});

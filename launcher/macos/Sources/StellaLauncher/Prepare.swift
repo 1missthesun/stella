@@ -80,15 +80,37 @@ enum Prepare {
             installEnv["GIT_CEILING_DIRECTORIES"] = app.deletingLastPathComponent().path
         }
         state.forgetDeps(paths)
+        let logBefore = fileSize(paths.installLog)
         let result = try Shell.run(bunBin.path,
                                    seeded ? [installDeps.path] : ["install", "--frozen-lockfile"],
                                    cwd: app, env: installEnv, outputFile: paths.installLog,
                                    timeout: 30 * 60)
         guard result.code == 0 else {
-            throw LauncherError("bun install failed (exit \(result.code)):\n\(lastLines(result.stderr, 20))")
+            let message = "bun install failed (exit \(result.code)):\n\(lastLines(result.stderr, 20))"
+            // The packages come from the network too: one the connection cut off is waited out
+            // like a download. Read from this run's own output only; the log keeps earlier runs'.
+            if Net.outputTransient(ownOutput(paths.installLog, since: logBefore)) {
+                throw RetryableError(kind: .network, description: message)
+            }
+            throw LauncherError(message)
         }
         log("prepare: bun install finished in \(Int(Date().timeIntervalSince(started)))s")
         state.update(paths) { $0.bunLockHash = lockHash }
+    }
+
+    private static func fileSize(_ url: URL) -> UInt64 {
+        ((try? FileManager.default.attributesOfItem(atPath: url.path)[.size]) as? NSNumber)?.uint64Value ?? 0
+    }
+
+    /// What was written to log after its first `since` bytes, at most its last 64 KB. A log trimmed
+    /// meanwhile (shorter than before) gives nothing rather than another run's lines.
+    private static func ownOutput(_ log: URL, since: UInt64) -> String {
+        let size = fileSize(log)
+        guard size > since, let handle = try? FileHandle(forReadingFrom: log) else { return "" }
+        defer { try? handle.close() }
+        let from = max(since, size > 65_536 ? size - 65_536 : 0)
+        guard (try? handle.seek(toOffset: from)) != nil, let data = try? handle.readToEnd() else { return "" }
+        return String(decoding: data, as: UTF8.self)
     }
 
     static func lastLines(_ text: String, _ count: Int) -> String {

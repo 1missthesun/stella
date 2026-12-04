@@ -3,6 +3,7 @@ import { Button, T } from "../../kit/compat";
 import { useSettings } from "../settings.styles";
 import { SettingsCardTitle } from "../settings-card-targets";
 import { useCallback, useState, useSyncExternalStore } from "react";
+import { getCachedDateTimeFormat } from "@/app/usage/format";
 import { useLocale, useT } from "@/shared/i18n";
 import type { MemorySyncStatus } from "@stella/contracts/desktop/memory-sync";
 import {
@@ -43,12 +44,14 @@ const memorySyncSummary = (
   }
 };
 
+const SYNC_TIME_OPTS: Intl.DateTimeFormatOptions = { timeStyle: "short" };
+const SYNC_DATE_TIME_OPTS: Intl.DateTimeFormatOptions = { dateStyle: "medium", timeStyle: "short" };
+
 const syncedAtLabel = (locale: string, at: number): string => {
   const sameDay = new Date(at).toDateString() === new Date().toDateString();
-  return new Intl.DateTimeFormat(
-    locale,
-    sameDay ? { timeStyle: "short" } : { dateStyle: "medium", timeStyle: "short" },
-  ).format(at);
+  return sameDay
+    ? getCachedDateTimeFormat(locale, "sync:time", SYNC_TIME_OPTS).format(at)
+    : getCachedDateTimeFormat(locale, "sync:dateTime", SYNC_DATE_TIME_OPTS).format(at);
 };
 
 export function CloudSyncCard() {
@@ -84,7 +87,7 @@ export function CloudSyncCard() {
       setIsConfirmingCloudHome(true);
       try {
         const confirmed =
-          await window.electronAPI?.cloudHome.confirmImportOwnership(
+          await window.desktop?.cloudHome.confirmImportOwnership(
             accountScope,
           );
         if (!confirmed) return;
@@ -101,7 +104,7 @@ export function CloudSyncCard() {
       ? t("settings.account.cloudHome.summary.current", {
           skillCount: cloudHomeStatus.skillsUploaded,
         })
-      : cloudHomeStatus.phase === "attention"
+      : cloudHomeStatus.phase === "attention" && !cloudHomeNeedsConfirmation
         ? t("settings.account.cloudHome.summary.attention")
         : cloudHomeStatus.phase === "unavailable"
           ? t("settings.account.cloudHome.summary.unavailable")
@@ -160,12 +163,16 @@ export function CloudSyncCard() {
           <T w="full" {...s.settingsRowSublabel} role="status">
             {cloudHomeSummary}
           </T>
-          {cloudHomeStatus.issues.slice(0, 4).map((issue, index) => (
-            <T w="full" {...s.settingsRowSublabel} role="alert" key={`${issue.code}:${issue.item ?? "general"}:${index}`}>
-              {issue.item ? `${issue.item}: ` : ""}
-              {issue.message}
-            </T>
-          ))}
+          {cloudHomeStatus.issues
+            // Waiting for the person to pick this account is what the Import button says; nothing differs yet.
+            .filter((issue) => issue.code !== "import_confirmation_required")
+            .slice(0, 4)
+            .map((issue, index) => (
+              <T w="full" {...s.settingsRowSublabel} role="alert" key={`${issue.code}:${issue.item ?? "general"}:${index}`}>
+                {issue.item ? `${issue.item}: ` : ""}
+                {issue.message}
+              </T>
+            ))}
           {cloudHomeStatus.warnings.slice(0, 3).map((warning, index) => (
             <T w="full" {...s.settingsRowSublabel} key={`${warning.code}:${warning.path}:${index}`}>
               {warning.path}: {warning.message}

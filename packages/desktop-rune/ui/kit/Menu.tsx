@@ -1,5 +1,7 @@
-import { createContext, isValidElement, useContext, useState, type ReactNode } from "react";
+import { Surface } from "../looks/seams";
+import { createContext, isValidElement, useCallback, useContext, useRef, useState, type ReactNode } from "react";
 import { DismissLayer } from "./dismiss-layer";
+import { MenuSwitchTargets, useMenuAnchor, useMenuTriggerPress } from "./menu-switch";
 import { AppModeScope, derive, font, fontSize, layer, look, mix, radius, type Tokens, useTokens } from "../theme";
 import { MENU_GLASS_RADIUS, menuGlass, POPOVER_GLASS_RADIUS } from "./menu-glass";
 import { Icon, Icons, type IconData } from "./icons";
@@ -14,11 +16,18 @@ const MenuClose = createContext<() => void>(() => {});
 /** Closes the menu the caller sits in (an item that opens a dialog, say). */
 export const useMenuClose = () => useContext(MenuClose);
 
+const MOTION_120 = { dur: 0.12 } as const;
+const POPOVER_MODAL = { clickOutside: true, livePages: true } as const;
+const MENU_LABEL_TEXT = look(fontSize["2xs"], 600, { em: 0.08 });
+const SELECT_TEXT = look(fontSize.sm, font.emphasisWeight, { lh: 1.5 });
+
 /** desktop-ui's dropdown chrome (`[data-component="dropdown-menu-content"]`) as Liquid Glass (`menuGlass`). */
 export function menuSurface(t: Tokens, replace = false) {
-  const g = menuGlass(t);
-  const fx = replace ? g.morphReplace : g.morph;
-  return { radius: MENU_GLASS_RADIUS, border: g.border, fx, fill: g.fill, shadows: g.shadows, enter: fx ? undefined : g.enter } as const;
+  return derive(t, replace ? "menu-surface:1" : "menu-surface:0", (t) => {
+    const g = menuGlass(t);
+    const fx = replace ? g.morphReplace : g.morph;
+    return { radius: MENU_GLASS_RADIUS, border: g.border, fx, fill: g.fill, shadows: g.shadows, enter: fx ? undefined : g.enter } as const;
+  });
 }
 
 /**
@@ -57,10 +66,18 @@ export type DropdownMenuProps = {
 /** desktop-ui's `DropdownMenu` (Radix): a trigger and an anchored, modal menu that closes on choice, Escape or outside click. Radix lays menu content left to right unless a DirectionProvider says otherwise, and desktop-ui has none. */
 export function DropdownMenu({ id, open, onOpenChange, trigger, side = "bottom", align = "start", sideOffset = 4, minW = 180, maxW, maxH, matchTriggerWidth, returnFocus, anchorTo, livePages, replace, children }: DropdownMenuProps) {
   const triggerId = `${id}-trigger`;
-  const close = () => onOpenChange(false);
+  const onOpenChangeRef = useRef(onOpenChange);
+  onOpenChangeRef.current = onOpenChange;
+  const openRef = useRef(open);
+  openRef.current = open;
+  const close = useCallback(() => onOpenChangeRef.current(false), []);
+  const openMenu = useCallback(() => onOpenChangeRef.current(true), []);
+  const toggle = useCallback(() => onOpenChangeRef.current(!openRef.current), []);
+  useMenuAnchor(triggerId);
+  useMenuTriggerPress(triggerId, openMenu);
   return (
     <>
-      {trigger({ id: triggerId, open, toggle: () => onOpenChange(!open) })}
+      {trigger({ id: triggerId, open, toggle })}
       {open ? (
         <MenuClose.Provider value={close}>
           <MenuPanel id={id} triggerId={anchorTo ?? triggerId} side={side} align={align} sideOffset={sideOffset} minW={minW} maxW={maxW} maxH={maxH} matchTriggerWidth={matchTriggerWidth} returnFocus={returnFocus} livePages={livePages} replace={replace} close={close}>
@@ -86,7 +103,7 @@ function MenuPanelGlass({ id, triggerId, side, align, sideOffset, minW, maxW, ma
   const t = useTokens();
   const entry = useMenuEntryFocus();
   return (
-    <col
+    <Surface slot="menu" as="col"
       id={`${id}-content`}
       role="menu"
       dir="ltr"
@@ -102,10 +119,11 @@ function MenuPanelGlass({ id, triggerId, side, align, sideOffset, minW, maxW, ma
       pad={6 + 1}
       {...menuSurface(t, replace)}
     >
+      <MenuSwitchTargets self={triggerId} close={close} />
       <col w="full" minH={0} shrink scrollY>
         <DismissLayer.Provider value={close}>{children}</DismissLayer.Provider>
       </col>
-    </col>
+    </Surface>
   );
 }
 
@@ -130,18 +148,19 @@ const ITEM_RADIUS = MENU_GLASS_RADIUS - 7;
 
 const ITEM_TEXT = look(fontSize.base, 500, { lh: 1.3 });
 
-type ItemBase = { id?: string; disabled?: boolean; keepOpen?: boolean; trailing?: ReactNode; centered?: boolean; strong?: boolean; children: ReactNode };
+type ItemBase = { id?: string; label?: string; disabled?: boolean; keepOpen?: boolean; trailing?: ReactNode; centered?: boolean; strong?: boolean; children: ReactNode };
 
 const isLayoutNode = (node: ReactNode) => isValidElement(node) && typeof node.type === "string" && node.type !== "text";
 
-function ItemRow({ id, disabled, destructive = false, lead, trailing, role, checked, onSelect, keepOpen, centered, strong, children }: ItemBase & { destructive?: boolean; lead?: ReactNode; role: string; checked?: boolean; onSelect?: () => void }) {
+function ItemRow({ id, label, disabled, destructive = false, lead, trailing, role, checked, onSelect, keepOpen, centered, strong, children }: ItemBase & { destructive?: boolean; lead?: ReactNode; role: string; checked?: boolean; onSelect?: () => void }) {
   const t = useTokens();
   const close = useMenuClose();
   const l = derive(t, `menu-item:${destructive}`, (t) => itemLook(t, destructive));
   return (
-    <row
+    <Surface slot="menu.item" as="row" variant={destructive ? "destructive" : "default"}
       id={id}
       role={role}
+      label={label ?? (typeof children === "string" ? children : undefined)}
       checked={checked}
       disabled={disabled}
       focusable={!disabled}
@@ -155,7 +174,7 @@ function ItemRow({ id, disabled, destructive = false, lead, trailing, role, chec
       hover={disabled ? undefined : l.hi}
       hoverColor={disabled ? undefined : l.hiText}
       opacity={disabled ? 0.55 : undefined}
-      motion={{ dur: 0.12 }}
+      motion={MOTION_120}
       onPress={
         disabled
           ? undefined
@@ -176,7 +195,7 @@ function ItemRow({ id, disabled, destructive = false, lead, trailing, role, chec
         </text>
       )}
       {trailing}
-    </row>
+    </Surface>
   );
 }
 
@@ -227,7 +246,7 @@ export function MenuSeparator() {
 export function MenuLabel({ children }: { children: ReactNode }) {
   const t = useTokens();
   return (
-    <text {...look(fontSize["2xs"], 600, { em: 0.08 })} textCase="upper" color={t.c.textWeaker} px={10} pt={6} pb={4}>
+    <text {...MENU_LABEL_TEXT} textCase="upper" color={t.c.textWeaker} px={10} pt={6} pb={4}>
       {children}
     </text>
   );
@@ -258,13 +277,16 @@ export type SelectProps<T extends string = string> = {
 export function Select<T extends string = string>({ id, value, onValueChange, options, open = false, onOpenChange, disabled = false, placeholder, label, hideLabel, w = "full", minW, maxW, radius: triggerRadius = radius.md, trigger: triggerStyle }: SelectProps<T>) {
   const t = useTokens();
   const c = t.c;
-  const sel = derive(t, "select", (t) => ({ hover: mix(t.c.foreground, 7, t.c.background), open: mix(t.c.foreground, 9, t.c.background) }));
+  const sel = derive(t, "select", (t) => ({
+    hover: mix(t.c.foreground, 7, t.c.background),
+    open: mix(t.c.foreground, 9, t.c.background),
+    focusRing: { width: 2, offset: 2, color: t.c.ring },
+  }));
   const selected = options.find((o) => o.value === value);
-  const text = look(fontSize.sm, font.emphasisWeight, { lh: 1.5 });
   return (
     <col w={w} minW={minW} maxW={maxW} gap={4}>
       {label && !hideLabel ? (
-        <text {...text} color={c.mutedForeground}>
+        <text {...SELECT_TEXT} color={c.mutedForeground}>
           {label}
         </text>
       ) : null}
@@ -283,7 +305,7 @@ export function Select<T extends string = string>({ id, value, onValueChange, op
             expanded={trig.open}
             disabled={disabled}
             focusable={!disabled}
-            focusRing={{ width: 2, offset: 2, color: c.ring }}
+            focusRing={sel.focusRing}
             w={w === "fit" ? "fit" : "full"}
             minW={w === "fit" ? minW : undefined}
             maxW={w === "fit" ? maxW : undefined}
@@ -300,10 +322,10 @@ export function Select<T extends string = string>({ id, value, onValueChange, op
             hoverColor={disabled ? undefined : triggerStyle?.hoverColor}
             hover={disabled ? undefined : (triggerStyle?.hover ?? sel.hover)}
             opacity={disabled ? 0.5 : undefined}
-            motion={{ dur: 0.12 }}
+            motion={MOTION_120}
             onPress={disabled ? undefined : trig.toggle}
           >
-            <text {...text} {...(triggerStyle?.size !== undefined ? { size: triggerStyle.size, lineHeight: Math.round(triggerStyle.size * 1.5) } : null)} {...(triggerStyle?.weight !== undefined ? { weight: triggerStyle.weight } : null)} {...(triggerStyle?.tracking !== undefined ? { tracking: triggerStyle.tracking } : null)} color={triggerStyle?.color ?? c.foreground} grow={1} shrink={w !== "fit"} truncate={w !== "fit"} nowrap>
+            <text {...SELECT_TEXT} {...(triggerStyle?.size !== undefined ? { size: triggerStyle.size, lineHeight: Math.round(triggerStyle.size * 1.5) } : null)} {...(triggerStyle?.weight !== undefined ? { weight: triggerStyle.weight } : null)} {...(triggerStyle?.tracking !== undefined ? { tracking: triggerStyle.tracking } : null)} color={triggerStyle?.color ?? c.foreground} grow={1} shrink={w !== "fit"} truncate={w !== "fit"} nowrap>
               {selected?.label ?? placeholder ?? ""}
             </text>
             <Icon icon={Icons.stella.ChevronDown} size={14} color={c.mutedForeground} />
@@ -336,10 +358,18 @@ export type PopoverProps = {
 /** desktop-ui's `Popover`: an anchored overlay-surface panel (200–320pt, or `width`), `padded` = `Popover.Body`. */
 export function Popover({ id, open, onOpenChange, trigger, side = "bottom", align = "center", sideOffset = 4, width, padded = true, children }: PopoverProps) {
   const triggerId = `${id}-trigger`;
-  const close = () => onOpenChange(false);
+  const onOpenChangeRef = useRef(onOpenChange);
+  onOpenChangeRef.current = onOpenChange;
+  const openRef = useRef(open);
+  openRef.current = open;
+  const close = useCallback(() => onOpenChangeRef.current(false), []);
+  const openPopover = useCallback(() => onOpenChangeRef.current(true), []);
+  const toggle = useCallback(() => onOpenChangeRef.current(!openRef.current), []);
+  useMenuAnchor(triggerId);
+  useMenuTriggerPress(triggerId, openPopover);
   return (
     <>
-      {trigger({ id: triggerId, open, toggle: () => onOpenChange(!open) })}
+      {trigger({ id: triggerId, open, toggle })}
       {open ? (
         <MenuClose.Provider value={close}>
           <AppModeScope>
@@ -356,12 +386,12 @@ export function Popover({ id, open, onOpenChange, trigger, side = "bottom", alig
 function PopoverGlass({ id, triggerId, side, align, sideOffset, width, padded, close, children }: { id: string; triggerId: string; side: Side; align: Align; sideOffset: number; width?: number; padded: boolean; close: () => void; children: ReactNode }) {
   const g = menuGlass(useTokens());
   return (
-    <col
+    <Surface slot="popover" as="col"
       id={`${id}-content`}
       role="dialog"
       anchor={{ to: triggerId, side, align, gap: sideOffset }}
       raise={layer.popover}
-      modal={{ clickOutside: true, livePages: true }}
+      modal={POPOVER_MODAL}
       onDismiss={close}
       w={width}
       minW={width ?? 200}
@@ -374,7 +404,8 @@ function PopoverGlass({ id, triggerId, side, align, sideOffset, width, padded, c
       shadows={g.shadows}
       pad={padded ? 12 + 1 : 1}
     >
+      <MenuSwitchTargets self={triggerId} close={close} />
       <DismissLayer.Provider value={close}>{children}</DismissLayer.Provider>
-    </col>
+    </Surface>
   );
 }

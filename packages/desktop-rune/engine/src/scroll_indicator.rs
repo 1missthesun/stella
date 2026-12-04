@@ -63,10 +63,14 @@ struct Indicator {
     opacity: Live<f32>,
     track: Cell<Option<Track>>,
     at: Cell<Option<At>>,
+    /// Last rect published to `self.rect`, avoiding atomic 128-bit swaps when geometry is unchanged.
+    last_rect: Cell<Option<[f32; 4]>>,
+    /// Whether `opacity` was pulsed since the last explicit zero-hide, avoiding redundant `KIND_SET`
+    /// wakeups on repeated non-scrollable layout updates.
+    shown: Cell<bool>,
     /// The scroll's last move of its own (content shifting it taken out), and when it was.
     moved: Cell<Option<(Instant, f32)>>,
     rising_until: Cell<Option<Instant>>,
-    shown_at: Cell<Option<Instant>>,
 }
 
 thread_local! {
@@ -76,19 +80,29 @@ thread_local! {
 
 /// Builds the indicator box `e` (node `node`): it fades as the scroll shows it, and holds the bar.
 pub fn attach(e: El, node: u32, p: &ScrollIndicatorP) -> El {
-    let track = Track { top: p.top, bottom: p.bottom, width: p.width, min: p.min, squeezed: p.squeezed, hold: Duration::from_secs_f32(p.hold.max(0.0)) };
+    let hold_secs = if p.hold.is_finite() { p.hold.clamp(0.0, 3600.0) } else { 0.0 };
+    let track = Track {
+        top: p.top,
+        bottom: p.bottom,
+        width: p.width,
+        min: p.min,
+        squeezed: p.squeezed,
+        hold: Duration::from_secs_f32(hold_secs),
+    };
     let ind = INDICATORS.with_borrow_mut(|m| {
         m.entry(p.of.clone())
             .or_insert_with(|| {
+                let init = [0.0, track.top, track.width, track.min];
                 Rc::new(Indicator {
                     node: Cell::new(node),
-                    rect: Live::new([0.0, track.top, track.width, track.min]),
+                    rect: Live::new(init),
                     opacity: Live::new(0.0),
                     track: Cell::new(None),
                     at: Cell::new(None),
+                    last_rect: Cell::new(Some(init)),
+                    shown: Cell::new(false),
                     moved: Cell::new(None),
                     rising_until: Cell::new(None),
-                    shown_at: Cell::new(None),
                 })
             })
             .clone()
@@ -122,7 +136,10 @@ pub fn scrolled(key: &str, pos: &rune::ScrollPos, follow: bool) {
 
 impl Indicator {
     fn scrolled(&self, next: At, source: rune::ScrollSource, follow: bool) {
-        let Some(prev) = self.at.replace(Some(next)) else { return self.place() };
+        let Some(prev) = self.at.replace(Some(next)) else {
+            self.place();
+            return;
+        };
         if prev == next {
             return;
         }
@@ -143,24 +160,25 @@ impl Indicator {
         let moved = if shifted != 0.0 && (raw - shifted - expected).abs() < (raw - expected).abs() { raw - shifted } else { raw };
         self.moved.set(Some((now, moved)));
         if raw == 0.0 && shifted == 0.0 {
-            return self.place();
+            self.place();
+            return;
         }
         let by_content = moved.abs() < 0.5 && shifted != 0.0;
-        self.update(now, !(by_content || rising));
+        self.update(!(by_content || rising));
     }
 
     /// `show`: this move brings the bar up; one that doesn't only moves a bar already showing.
-    fn update(&self, now: Instant, show: bool) {
+    fn update(&self, show: bool) {
         let (Some(m), Some(track)) = (self.at.get(), self.track.get()) else { return };
         if m.max_y <= 0.0 || m.viewport <= 0.0 {
-            if self.shown_at.take().is_some() {
+            if self.shown.replace(false) {
                 self.opacity.set(0.0);
             }
             return;
         }
         self.place();
         if show {
-            self.shown_at.set(Some(now));
+            self.shown.set(true);
             self.opacity.pulse(1.0, 0.0, track.hold);
         }
     }
@@ -177,6 +195,10 @@ impl Indicator {
             len = t.squeezed.max(len - (m.y - m.max_y));
             at = track - len;
         }
-        self.rect.set([0.0, t.top + at, t.width, len]);
+        let next = [0.0, t.top + at, t.width, len];
+        if self.last_rect.get() != Some(next) {
+            self.last_rect.set(Some(next));
+            self.rect.set(next);
+        }
     }
 }

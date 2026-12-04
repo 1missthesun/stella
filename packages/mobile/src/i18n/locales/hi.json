@@ -30,6 +30,11 @@
         "reasoningEffortLabel": "तर्क प्रयास",
         "triggerLabel": "मॉडल: {model}",
         "updateFailedTitle": "मॉडल सेटिंग्स अपडेट नहीं हो सकीं"
+      },
+      "emotes": {
+        "report": "इमोट की रिपोर्ट करें",
+        "reportFailed": "इमोट की रिपोर्ट नहीं हो सकी।",
+        "reported": "{name} की रिपोर्ट की गई"
       }
     }
   },
@@ -83,7 +88,6 @@
         }
       },
       "plan": {
-        "lede": "हर प्लान में वही Stella। बड़े प्लान ज़्यादा उपयोग देते हैं।",
         "heading": "अपना प्लान चुनें",
         "recommended": "सुझाया गया",
         "currentPlan": "मौजूदा प्लान",
@@ -93,16 +97,16 @@
         "noCard": "कार्ड की ज़रूरत नहीं"
       },
       "includes": {
-        "media": "इमेज, वीडियो, संगीत और 3D",
         "voice": "डिक्टेशन और पढ़कर सुनाना",
         "byok": "अपने मॉडल और कुंजियाँ इस्तेमाल करें",
-        "freeReach": "~45 replies or ~10 min live voice (one-time)",
-        "plusReach": "~500 replies or ~300 min live voice a month",
-        "proReach": "~450 smarter replies or ~800 min live voice a month",
-        "maxReach": "~950 smarter replies or ~1,700 min live voice a month",
-        "smarterChat": "Smarter model in chat",
-        "smarterEverywhere": "Smarter model in chat and every task",
-        "manyTasks": "Run many tasks at once"
+        "models": "Stella के मॉडल शामिल",
+        "liveVoice": "लाइव वॉइस शामिल",
+        "mediaIncluded": "इमेज, वीडियो, संगीत और 3D शामिल",
+        "cloud": "क्लाउड शामिल, ताकि कंप्यूटर बंद होने पर भी काम चलते रहें",
+        "proUsage": "Plus से 2.5 गुना इस्तेमाल",
+        "maxUsage": "Plus से 5 गुना इस्तेमाल",
+        "manyTasks": "एक साथ कई काम चलाएँ",
+        "pooled": "हर चीज़ के लिए एक ही बजट, किसी भी मिश्रण में। Pro और Max पूरे बजट को कई गुना करते हैं।"
       },
       "mobile": {
         "usageRow": "इस महीने",
@@ -131,6 +135,10 @@
       "sheetTitle": "चैट में जोड़ें",
       "tooManyBody": "आप एक बार में {count} फ़ाइलें तक अटैच कर सकते हैं.",
       "tooManyTitle": "बहुत ज़्यादा फ़ाइलें"
+    },
+    "heldSend": {
+      "title": "मुफ़्त में जारी रखने के लिए साइन इन करें",
+      "description": "किसी AI सदस्यता की ज़रूरत नहीं। साइन इन करते ही आपका संदेश भेज दिया जाएगा।"
     },
     "turnHold": {
       "signIn": "{computer} पर आपके {provider} में साइन इन करने की प्रतीक्षा है",
@@ -693,6 +701,11 @@
       "connectButton": "कनेक्ट करें",
       "connectOwn": "अपना सर्वर कनेक्ट करें",
       "connectOwnHint": "क्या आप Stella अपने Cloudflare खाते पर चलाते हैं? इस फ़ोन को उससे पेयर करें।",
+      "entry": "सेल्फ़-होस्ट",
+      "pairTitle": "डेस्कटॉप से पेयर करें (P2P)",
+      "pairBody": "अपने नेटवर्क या सीधे लिंक से अपने कंप्यूटर की Stella से सीधे जुड़ें। कोई क्लाउड खाता नहीं।",
+      "serverTitle": "सेल्फ़-होस्टेड सर्वर",
+      "serverBody": "अपने Stella सर्वर से उसके पेयरिंग कोड या लिंक से जुड़ें।",
       "connecting": "कनेक्ट हो रहा है…",
       "errorAttempts": "इस कोड से बहुत ज़्यादा कोशिशें हुईं। अपने सर्वर पर नया कोड बनाएँ।",
       "errorExpired": "इस पेयरिंग कोड की समय-सीमा खत्म हो गई है या यह पहले ही इस्तेमाल हो चुका है। अपने सर्वर पर नया कोड बनाएँ।",
@@ -803,31 +816,6 @@
       "useBackgroundColorLabel": "{name} बैकग्राउंड रंग इस्तेमाल करें",
       "useBackgroundLabel": "{name} बैकग्राउंड इस्तेमाल करें",
       "useThemeLabel": "{name} थीम इस्तेमाल करें",
-      "userAsk": {
-        "ceiling": "यह कहाँ तक जा सकती है",
-        "ceilingSub": "किसी सवाल को अधिकतम कितना ऊँचा जाने दिया जाए।",
-        "level": {
-          "alert": "अलर्ट",
-          "breakthrough": "बीच में टोकें",
-          "chat": "चैट",
-          "notify": "सूचित करें"
-        },
-        "quietCeiling": "शांत घंटों में सीमा",
-        "quietEnd": "समाप्त",
-        "quietHours": "शांत घंटे",
-        "quietHoursSub": "{start} से {end}",
-        "quietStart": "शुरू",
-        "rateLimit": "व्यवधान",
-        "rateLimitSub": "प्रति घंटे अधिकतम इतने सवाल।",
-        "rateLimitValue": "{count}/घंटा",
-        "saveFailed": "सहेजा नहीं जा सका। फिर कोशिश करें।",
-        "section": "जब Stella को आपकी ज़रूरत हो",
-        "sound": "ध्वनि",
-        "soundSub": "सवाल आने पर ध्वनि बजाएं।",
-        "stepDown": "{label} घटाएं",
-        "stepUp": "{label} बढ़ाएं",
-        "unavailable": "ये सेटिंग्स अभी उपलब्ध नहीं हैं।"
-      },
       "voiceSection": "आवाज़"
     },
     "sidebar": {
@@ -1004,12 +992,18 @@
       "description": "जवाबों में सहेजी गई यादें इस्तेमाल करें। बंद करने से वे मिटती नहीं।",
       "title": "मेमोरी"
     },
+    "askNotifications": {
+      "title": "जब Stella को मेरी ज़रूरत हो, मुझे सूचित करें"
+    },
     "reasoningEffort": {
       "high": "अधिक",
       "low": "कम",
       "max": "अधिकतम",
       "medium": "मध्यम",
       "xhigh": "अतिरिक्त"
+    },
+    "tabs": {
+      "ai": "AI प्लान"
     },
     "voiceAgent": {
       "description": "वॉइस और कॉल कंट्रोल दिखाएँ। डिक्टेशन दोनों तरह काम करता है।",
@@ -1020,6 +1014,10 @@
     },
     "secureValues": {
       "added": "{added} को जोड़ा गया"
+    },
+    "emotes": {
+      "description": "Stella अपने संदेशों और प्रतिक्रियाओं में इमोजी की जगह एनिमेटेड इमोट्स इस्तेमाल करती है। इमोट्स 7TV और BetterTTV से।",
+      "title": "इमोट्स"
     }
   },
   "shell": {
@@ -1250,6 +1248,9 @@
         "showLess": "कम दिखाएँ"
       }
     }
+  },
+  "contextMenu": {
+    "copyLink": "लिंक कॉपी करें"
   },
   "email": {
     "title": "ईमेल",

@@ -1,5 +1,5 @@
 {
-  "minimumLauncher": 159,
+  "minimumLauncher": 180,
   "bun": {
     "version": "1.4.4",
     "assets": {
@@ -46,37 +46,72 @@
     }
   },
   "stellaEngine": {
-    "version": "0965e2ba11d6",
+    "version": "24059482cc1c",
     "assets": {
       "linux-x64": {
-        "url": "https://dl.stella.sh/runtimes/stella-engine/0965e2ba11d6/stella-engine-linux-x64.zip",
-        "sha256": "b58396db3ba2e54208e48980ff24e8370057ff89dc5d6e366b45174bb8de5e0b",
+        "url": "https://dl.stella.sh/runtimes/stella-engine/24059482cc1c/stella-engine-linux-x64.zip",
+        "sha256": "f66b88983ebdef99b2aed7c60562fae730d2c11b2c0c516aa5cb4a7538ae8288",
         "member": "stella-engine"
       },
       "linux-arm64": {
-        "url": "https://dl.stella.sh/runtimes/stella-engine/0965e2ba11d6/stella-engine-linux-arm64.zip",
-        "sha256": "c57c4aec4e3be8a7cd4c4d333343a7b998275484fe9845ef7561be7619b3b284",
+        "url": "https://dl.stella.sh/runtimes/stella-engine/24059482cc1c/stella-engine-linux-arm64.zip",
+        "sha256": "f665d76e9f983be6244b3a5abf8633effb794a1cee56792911f5d3c729e15470",
         "member": "stella-engine"
       },
       "darwin-arm64": {
-        "url": "https://dl.stella.sh/runtimes/stella-engine/0965e2ba11d6/stella-engine-darwin-arm64.zip",
-        "sha256": "b0a45d20a30b36d857d81fca6d9f8a4c2a05647fef263c2a6d8300bb49296bf3",
+        "url": "https://dl.stella.sh/runtimes/stella-engine/24059482cc1c/stella-engine-darwin-arm64.zip",
+        "sha256": "a2b231774d92361ec3eb6653835d942ebecc9d1b767d70f0ae96cab8dcf6f0a0",
         "app": "Stella.app"
       },
       "darwin-x64": {
-        "url": "https://dl.stella.sh/runtimes/stella-engine/0965e2ba11d6/stella-engine-darwin-x64.zip",
-        "sha256": "9bd4c82216808e35227275cee80abab5acb30caccd67ffc1b05ca202fd03bab5",
+        "url": "https://dl.stella.sh/runtimes/stella-engine/24059482cc1c/stella-engine-darwin-x64.zip",
+        "sha256": "299b02d4358059b5396ef6413a7481bca2c16596492e55291ba90700babcc80b",
         "app": "Stella.app"
       },
       "win-x64": {
-        "url": "https://dl.stella.sh/runtimes/stella-engine/0965e2ba11d6/stella-engine-win-x64.zip",
-        "sha256": "29a4bd867eb2499501470734fab2808588570098ac26ca16a751857f1054cda4",
+        "url": "https://dl.stella.sh/runtimes/stella-engine/24059482cc1c/stella-engine-win-x64.zip",
+        "sha256": "8b64226f415fd2b1f919c7b5d2f459961f6d838a681f306e2adcbda105bcd7a8",
         "member": "stella-engine.exe"
       },
       "win-arm64": {
-        "url": "https://dl.stella.sh/runtimes/stella-engine/0965e2ba11d6/stella-engine-win-arm64.zip",
-        "sha256": "28b57b64e8c6f8f8038d2789a04b0554fd303dec01cccdaee31c34875653f9d5",
+        "url": "https://dl.stella.sh/runtimes/stella-engine/24059482cc1c/stella-engine-win-arm64.zip",
+        "sha256": "7f67d998e8b4c2bcbef22da512a5eb0fa5774b84c6b9660f0775ffdfb4f5fbbc",
         "member": "stella-engine.exe"
+      }
+    }
+  },
+  "bunAot": {
+    "version": "1.4.6-canary.1",
+    "assets": {
+      "darwin-arm64": {
+        "url": "https://dl.stella.sh/runtimes/bun/1.4.6-canary.1/bun-darwin-aarch64.zip",
+        "sha256": "70876f382f09c1e37c56c3af517956a9b1e31262f08fa45f5a243bab197f8461",
+        "member": "bun-darwin-aarch64/bun"
+      },
+      "darwin-x64": {
+        "url": "https://dl.stella.sh/runtimes/bun/1.4.6-canary.1/bun-darwin-x64.zip",
+        "sha256": "173e50d516b8b8c2ea040c126117258cf2eb3d8c0d9b1c98cd02181ece7ab1de",
+        "member": "bun-darwin-x64/bun"
+      },
+      "linux-x64": {
+        "url": "https://dl.stella.sh/runtimes/bun/1.4.6-canary.1/bun-linux-x64.zip",
+        "sha256": "b577331df6125f0c18fee339cafb5acf877b6e82c599f9a1b51fd5c46217d608",
+        "member": "bun-linux-x64/bun"
+      },
+      "linux-arm64": {
+        "url": "https://dl.stella.sh/runtimes/bun/1.4.6-canary.1/bun-linux-aarch64.zip",
+        "sha256": "68e2666982f28702d445157f031a7fcaebca568ddb35ce7418732461baf070e9",
+        "member": "bun-linux-aarch64/bun"
+      },
+      "win-x64": {
+        "url": "https://dl.stella.sh/runtimes/bun/1.4.6-canary.1/bun-windows-x64.zip",
+        "sha256": "703418a663ed38f559ef9477729cb5ab5e41bac313b1ec3681a735534c077de0",
+        "member": "bun-windows-x64/bun.exe"
+      },
+      "win-arm64": {
+        "url": "https://dl.stella.sh/runtimes/bun/1.4.6-canary.1/bun-windows-aarch64.zip",
+        "sha256": "2ef0f53285bafbc4137e2b1c7a61cf3c0055d0d1dfa4a30ed4ec2fed42a6926f",
+        "member": "bun-windows-aarch64/bun.exe"
       }
     }
   }

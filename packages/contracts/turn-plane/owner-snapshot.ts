@@ -53,6 +53,8 @@ export type OwnerSnapshot = {
       | "declined";
     remoteExecutionAskedAt?: number;
     brainHome?: true;
+    /** When the user last picked it for Stella. */
+    selectedAt?: number;
     label?: string;
     capabilities?: ExecutionCapability[];
   }>;

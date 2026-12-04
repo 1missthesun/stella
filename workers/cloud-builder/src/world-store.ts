@@ -1,9 +1,13 @@
 import { DurableObject } from "cloudflare:workers";
 import { NEW_APPS_RETIRED, WorkspaceApps } from "./workspace-apps.js";
 import { WorldSqlStore } from "./world/store.js";
-import type { StoredDependencyBackup } from "./sandbox-dependencies.js";
+import { dependencyBackupPrefix, type StoredDependencyBackup } from "./sandbox-dependencies.js";
 import type { DiskClass } from "./instance-size.js";
 import type { WorldListingEntry, WorldToolCall } from "./world/types.js";
+import { saveExpiryMs, type WorldView } from "./world/view.js";
+
+const SAVES_SWEEP_KEY = "savesSweptAt";
+const SAVES_SWEEP_EVERY_MS = 6 * 3_600_000;
 
 export type ContainerSnapshot = {
   id: string;
@@ -15,10 +19,11 @@ export type ContainerSnapshot = {
 
 const CONTAINER_SNAPSHOT_KEY = "containerSnapshot";
 const DEPENDENCY_BACKUP_KEY = "dependencyBackup";
-const DISK_CLASSES: readonly DiskClass[] = ["standard", "large"];
 
 const slotKey = (key: string, slot: DiskClass): string =>
   slot === "standard" ? key : `${key}:${slot}`;
+
+const sandboxKey = (key: string, slot: DiskClass, sandbox: string): string => `${slotKey(key, slot)}@${sandbox}`;
 
 export class WorldStore extends DurableObject<Env> {
   private readonly world: WorldSqlStore;
@@ -26,12 +31,51 @@ export class WorldStore extends DurableObject<Env> {
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
-    this.world = new WorldSqlStore(ctx.storage.sql, env.WORLDS_BUCKET);
+    this.world = new WorldSqlStore(
+      ctx.storage.sql,
+      env.WORLDS_BUCKET,
+      Date.now,
+      ctx.id.toString(),
+    );
     this.apps = new WorkspaceApps(this.world, ctx, env);
     void ctx.blockConcurrencyWhile(() => {
       this.world.initialize();
       return Promise.resolve();
     });
+  }
+
+  #legacyMoved = false;
+
+  /** Runs before anything reads or writes through a view, so a view never sees the workspace from before saves. */
+  async #viewReady(view: WorldView | undefined): Promise<void> {
+    if (!view || this.#legacyMoved) return;
+    await this.ctx.blockConcurrencyWhile(async () => {
+      await this.world.moveLegacyWorkspaceToSave();
+    });
+    this.#legacyMoved = true;
+    await this.scheduleGcAlarm(Date.now() + SAVES_SWEEP_EVERY_MS);
+  }
+
+  /** The tasks' saves, newest use first. */
+  async saves() {
+    await this.#viewReady({ key: "" });
+    return this.world.saves().sort((left, right) => right.accessedAt - left.accessedAt);
+  }
+
+  touchSave(key: string): void {
+    this.world.touchSave(key);
+  }
+
+  children(path: string) {
+    return this.world.children(path);
+  }
+
+  private async scheduleGcAlarm(at: number | null): Promise<void> {
+    if (at === null) return;
+    const current = await this.ctx.storage.getAlarm();
+    if (current === null || at < current) {
+      await this.ctx.storage.setAlarm(at);
+    }
   }
 
   stat(path: string) {
@@ -52,25 +96,33 @@ export class WorldStore extends DurableObject<Env> {
     return this.world.readFile(path, options);
   }
 
+  async readFiles(paths: string[]): Promise<Array<Uint8Array | null>> {
+    return await Promise.all(paths.map((path) => this.world.readFile(path)));
+  }
+
   writeFile(
     path: string,
     bytes: Uint8Array,
-    options: { mode?: number; mtime?: number } = {},
+    options: { mode?: number; mtime?: number; baseRevision?: number } = {},
   ) {
     return this.ctx.blockConcurrencyWhile(() =>
       this.world.writeFile(path, bytes, options),
     );
   }
 
-  putBlobs(stream: ReadableStream<Uint8Array>) {
-    return this.world.putBlobs(stream);
+  async putBlobs(stream: ReadableStream<Uint8Array>) {
+    const outcomes = await this.world.putBlobs(stream);
+    await this.scheduleGcAlarm(this.world.nextGcAlarmAt());
+    return outcomes;
   }
 
-  putBlob(
+  async putBlob(
     stream: ReadableStream<Uint8Array>,
     input: { sha256: string; size: number },
   ) {
-    return this.world.putBlob(stream, input);
+    const outcome = await this.world.putBlob(stream, input);
+    await this.scheduleGcAlarm(this.world.nextGcAlarmAt());
+    return outcome;
   }
 
   mkdir(path: string, options: { mode?: number } = {}) {
@@ -140,7 +192,7 @@ export class WorldStore extends DurableObject<Env> {
     const result = await this.ctx.blockConcurrencyWhile(() =>
       this.world.checkpoint(options),
     );
-    await this.ctx.storage.setAlarm(Date.now() + 1_000);
+    await this.scheduleGcAlarm(this.world.nextGcAlarmAt());
     return result;
   }
 
@@ -148,7 +200,7 @@ export class WorldStore extends DurableObject<Env> {
     const removed = await this.ctx.blockConcurrencyWhile(() =>
       this.world.erasePaths(paths),
     );
-    await this.ctx.storage.setAlarm(Date.now() + 1_000);
+    await this.scheduleGcAlarm(this.world.nextGcAlarmAt() ?? Date.now() + 1_000);
     return removed;
   }
 
@@ -156,7 +208,7 @@ export class WorldStore extends DurableObject<Env> {
     const dropped = await this.ctx.blockConcurrencyWhile(() =>
       Promise.resolve(this.world.purgeHistory(paths)),
     );
-    await this.ctx.storage.setAlarm(Date.now() + 1_000);
+    await this.scheduleGcAlarm(this.world.nextGcAlarmAt() ?? Date.now() + 1_000);
     return dropped;
   }
 
@@ -171,72 +223,85 @@ export class WorldStore extends DurableObject<Env> {
     return this.world.head();
   }
 
-  containerSnapshot(slot: DiskClass = "standard"): ContainerSnapshot | null {
-    return (
-      this.ctx.storage.kv.get<ContainerSnapshot>(
-        slotKey(CONTAINER_SNAPSHOT_KEY, slot),
-      ) ?? null
-    );
+  /**
+   * Container snapshots and installed-dependency backups belong to the sandbox that took them, which is one task's
+   * (an agent thread keeps its sandbox) or the orchestrator's own: a new task boots clean from the image instead of
+   * from another task's disk. Keys from before this (no sandbox) are never restored and expire with the rest.
+   */
+  containerSnapshot(slot: DiskClass, sandbox: string): ContainerSnapshot | null {
+    return this.ctx.storage.kv.get<ContainerSnapshot>(sandboxKey(CONTAINER_SNAPSHOT_KEY, slot, sandbox)) ?? null;
   }
 
-  recordContainerSnapshot(
-    snapshot: ContainerSnapshot,
-    slot: DiskClass = "standard",
-  ): void {
-    this.ctx.storage.kv.put(slotKey(CONTAINER_SNAPSHOT_KEY, slot), snapshot);
+  recordContainerSnapshot(snapshot: ContainerSnapshot, slot: DiskClass): void {
+    this.ctx.storage.kv.put(sandboxKey(CONTAINER_SNAPSHOT_KEY, slot, snapshot.sandbox), snapshot);
   }
 
   forgetContainerSnapshot(match: { id?: string; sandbox?: string }): void {
-    for (const slot of DISK_CLASSES) {
-      const current = this.containerSnapshot(slot);
+    for (const key of this.#containerStateKeys()) {
+      if (!key.startsWith(CONTAINER_SNAPSHOT_KEY)) continue;
+      const current = this.ctx.storage.kv.get<ContainerSnapshot>(key);
       if (
         current &&
         ((match.id !== undefined && current.id === match.id) ||
           (match.sandbox !== undefined && current.sandbox === match.sandbox))
       ) {
-        this.ctx.storage.kv.delete(slotKey(CONTAINER_SNAPSHOT_KEY, slot));
+        this.ctx.storage.kv.delete(key);
       }
     }
   }
 
-  dependencyBackup(slot: DiskClass = "standard"): StoredDependencyBackup | null {
+  // A 20 GB container restores the 12 GB one's backup (it fits) until it has saved one of its own.
+  dependencyBackup(slot: DiskClass, sandbox: string): StoredDependencyBackup | null {
     return (
-      this.ctx.storage.kv.get<StoredDependencyBackup>(
-        slotKey(DEPENDENCY_BACKUP_KEY, slot),
-      ) ?? null
+      this.#dependencyBackupIn(slot, sandbox) ??
+      (slot === "large" ? this.#dependencyBackupIn("standard", sandbox) : null)
     );
+  }
+
+  #dependencyBackupIn(slot: DiskClass, sandbox: string): StoredDependencyBackup | null {
+    return this.ctx.storage.kv.get<StoredDependencyBackup>(sandboxKey(DEPENDENCY_BACKUP_KEY, slot, sandbox)) ?? null;
   }
 
   replaceDependencyBackup(
     next: StoredDependencyBackup,
-    slot: DiskClass = "standard",
+    slot: DiskClass,
+    sandbox: string,
   ): StoredDependencyBackup | null {
-    const previous = this.dependencyBackup(slot);
-    this.ctx.storage.kv.put(slotKey(DEPENDENCY_BACKUP_KEY, slot), next);
+    const previous = this.#dependencyBackupIn(slot, sandbox);
+    this.ctx.storage.kv.put(sandboxKey(DEPENDENCY_BACKUP_KEY, slot, sandbox), next);
     return previous;
   }
 
   forgetDependencyBackup(recordId: string): void {
-    for (const slot of DISK_CLASSES) {
-      if (this.dependencyBackup(slot)?.record.id === recordId) {
-        this.ctx.storage.kv.delete(slotKey(DEPENDENCY_BACKUP_KEY, slot));
+    for (const key of this.#containerStateKeys()) {
+      if (!key.startsWith(DEPENDENCY_BACKUP_KEY)) continue;
+      if (this.ctx.storage.kv.get<StoredDependencyBackup>(key)?.record.id === recordId) {
+        this.ctx.storage.kv.delete(key);
       }
     }
   }
 
   forgetContainerState(): void {
-    for (const slot of DISK_CLASSES) {
-      this.ctx.storage.kv.delete(slotKey(CONTAINER_SNAPSHOT_KEY, slot));
-      this.ctx.storage.kv.delete(slotKey(DEPENDENCY_BACKUP_KEY, slot));
-    }
+    for (const key of this.#containerStateKeys()) this.ctx.storage.kv.delete(key);
   }
 
-  async pushChanges(input: {
-    entries: WorldListingEntry[];
-    deleted: string[];
-  }) {
+  async #deleteDependencyBackup(backup: StoredDependencyBackup): Promise<void> {
+    const name = this.ctx.id.name;
+    if (!name) return;
+    await this.env.BACKUP_BUCKET.delete(`${dependencyBackupPrefix(name)}${backup.record.id}.tar.zst`);
+  }
+
+  async pushChanges(
+    input: {
+      entries: WorldListingEntry[];
+      deleted: string[];
+      baseRevision?: number;
+    },
+    view?: WorldView,
+  ) {
+    await this.#viewReady(view);
     const result = await this.ctx.blockConcurrencyWhile(() =>
-      this.world.pushChanges(input),
+      this.world.pushChanges(input, view),
     );
     if (
       result.revision !== result.previousRevision &&
@@ -252,6 +317,7 @@ export class WorldStore extends DurableObject<Env> {
   async pushDiff(input: {
     entries: WorldListingEntry[];
     deleted: string[];
+    baseRevision?: number;
   }) {
     const result = await this.ctx.blockConcurrencyWhile(() =>
       this.world.pushDiff(input),
@@ -281,21 +347,63 @@ export class WorldStore extends DurableObject<Env> {
     return result;
   }
 
-  changesSince(revision: number) {
-    return this.world.changesSince(revision);
+  async changesSince(revision: number, view?: WorldView) {
+    await this.#viewReady(view);
+    return await this.world.changesSince(revision, view);
   }
 
   exportBlob(sha256: string) {
     return this.world.exportBlob(sha256);
   }
 
-  exportTar(manifestId?: string) {
-    return this.world.exportTar(manifestId);
+  async exportTar(manifestId?: string, view?: WorldView) {
+    await this.#viewReady(view);
+    return this.world.exportTar(manifestId, view);
   }
 
   async alarm(): Promise<void> {
-    if (await this.world.collectGarbage(100)) {
-      await this.ctx.storage.setAlarm(Date.now() + 1_000);
+    const now = Date.now();
+    const swept = this.ctx.storage.kv.get<number>(SAVES_SWEEP_KEY) ?? 0;
+    if (now - swept >= SAVES_SWEEP_EVERY_MS) {
+      this.ctx.storage.kv.put(SAVES_SWEEP_KEY, now);
+      await this.#sweepSaves(now);
     }
+    await this.world.collectGarbage(100);
+    await this.scheduleGcAlarm(this.world.nextGcAlarmAt());
+    if (this.world.saves().length > 0 || this.#containerStateKeys().length > 0) {
+      await this.scheduleGcAlarm(now + SAVES_SWEEP_EVERY_MS);
+    }
+  }
+
+  /** Expired saves go, and with them the container snapshots and installed-dependency backups no task used since. */
+  async #sweepSaves(now: number): Promise<void> {
+    const maxAgeMs = saveExpiryMs(this.env.WORKSPACE_SAVE_EXPIRY_DAYS);
+    const expired = await this.ctx.blockConcurrencyWhile(() => this.world.expireSaves(maxAgeMs));
+    const stale: StoredDependencyBackup[] = [];
+    for (const key of this.#containerStateKeys()) {
+      const value = this.ctx.storage.kv.get<ContainerSnapshot | StoredDependencyBackup>(key);
+      if (!value || now - value.takenAt < maxAgeMs) continue;
+      if ("record" in value) stale.push(value);
+      this.ctx.storage.kv.delete(key);
+    }
+    for (const backup of stale) {
+      await this.#deleteDependencyBackup(backup).catch(() => undefined);
+    }
+    if (expired.length > 0 || stale.length > 0) {
+      console.log(
+        JSON.stringify({
+          level: "info",
+          event: "world_saves_expired",
+          saves: expired.length,
+          dependencyBackups: stale.length,
+        }),
+      );
+    }
+  }
+
+  #containerStateKeys(): string[] {
+    return [CONTAINER_SNAPSHOT_KEY, DEPENDENCY_BACKUP_KEY].flatMap((prefix) =>
+      [...this.ctx.storage.kv.list({ prefix })].map(([key]) => key),
+    );
   }
 }

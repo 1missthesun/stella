@@ -1,5 +1,5 @@
 import { useCallback, useState } from "react";
-import type { ChatContext } from "@/shared/types/electron";
+import type { ChatContext } from "@/shared/types/desktop";
 import { useT } from "@/shared/i18n";
 import { layer, radius, useTokens } from "../theme";
 

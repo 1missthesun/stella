@@ -7,12 +7,13 @@ import { useMicrophoneRecovery } from "@/global/permissions/use-microphone-recov
 import { useT } from "@/shared/i18n";
 import {
   loadRealtimeVoiceVisible,
+  useRealtimeVoiceOffered,
   useRealtimeVoiceVisible,
 } from "@/shared/lib/realtime-voice-visibility";
 
 export async function darwinMicrophoneIsDenied(): Promise<boolean> {
-  if (window.electronAPI?.platform !== "darwin") return false;
-  const status = await window.electronAPI.system.getPermissionStatus?.();
+  if (window.desktop?.platform !== "darwin") return false;
+  const status = await window.desktop.system.getPermissionStatus?.();
   return status?.microphoneStatus === "denied";
 }
 
@@ -41,7 +42,7 @@ type MicrophonePermissionStatus =
   | "unknown";
 
 export function NativeMicrophoneRecoveryRow() {
-  if (window.electronAPI?.platform !== "darwin") return null;
+  if (window.desktop?.platform !== "darwin") return null;
   return <MacMicrophoneRecoveryRow />;
 }
 
@@ -55,7 +56,7 @@ function MacMicrophoneRecoveryRow() {
 
   useEffect(() => {
     let cancelled = false;
-    void window.electronAPI?.system.getPermissionStatus?.().then((result) => {
+    void window.desktop?.system.getPermissionStatus?.().then((result) => {
       if (!cancelled && result) setMicrophoneStatus(result.microphoneStatus);
     });
     return () => {
@@ -97,6 +98,7 @@ export function NativeWakeWordRow({ micEnabled }: { micEnabled: boolean }) {
   const s = useSettings();
   const t = useT();
   const voiceVisible = useRealtimeVoiceVisible();
+  const voiceOffered = useRealtimeVoiceOffered();
   const [wakeWordEnabled, setWakeWordEnabled] = useState(false);
 
   useEffect(() => {
@@ -105,9 +107,9 @@ export function NativeWakeWordRow({ micEnabled }: { micEnabled: boolean }) {
     void loadRealtimeVoiceVisible()
       .then(async (visible) => {
         if (cancelled || visible) return;
-        const enabled = await window.electronAPI?.system?.getWakeWordEnabled?.();
+        const enabled = await window.desktop?.system?.getWakeWordEnabled?.();
         if (cancelled || !enabled) return;
-        await window.electronAPI?.system?.setWakeWordEnabled?.(false);
+        await window.desktop?.system?.setWakeWordEnabled?.(false);
       })
       .catch(() => undefined);
     return () => {
@@ -117,14 +119,14 @@ export function NativeWakeWordRow({ micEnabled }: { micEnabled: boolean }) {
 
   useEffect(() => {
     let cancelled = false;
-    void window.electronAPI?.system
+    void window.desktop?.system
       ?.getWakeWordEnabled?.()
       .then((enabled) => {
         if (cancelled) return;
         const nextEnabled = micEnabled && enabled;
         setWakeWordEnabled(nextEnabled);
         if (enabled && !nextEnabled) {
-          void window.electronAPI?.system?.setWakeWordEnabled?.(false);
+          void window.desktop?.system?.setWakeWordEnabled?.(false);
         }
       })
       .catch(() => undefined);
@@ -136,17 +138,17 @@ export function NativeWakeWordRow({ micEnabled }: { micEnabled: boolean }) {
   useEffect(() => {
     if (micEnabled || !wakeWordEnabled) return;
     setWakeWordEnabled(false);
-    void window.electronAPI?.system?.setWakeWordEnabled?.(false);
+    void window.desktop?.system?.setWakeWordEnabled?.(false);
   }, [micEnabled, wakeWordEnabled]);
 
   const handleWakeWordToggle = useCallback((checked: boolean) => {
     setWakeWordEnabled(checked);
-    void window.electronAPI?.system?.setWakeWordEnabled?.(checked).catch(() => {
+    void window.desktop?.system?.setWakeWordEnabled?.(checked).catch(() => {
       setWakeWordEnabled(!checked);
     });
   }, []);
 
-  if (!micEnabled || !voiceVisible) return null;
+  if (!micEnabled || !voiceOffered) return null;
 
   return (
     <SettingsRow>
@@ -174,7 +176,7 @@ export function NativeDictationSoundsRow() {
 
   useEffect(() => {
     let cancelled = false;
-    void window.electronAPI?.dictation
+    void window.desktop?.dictation
       ?.getSoundEffectsEnabled?.()
       .then((enabled) => {
         if (!cancelled) setDictationSoundEffects(enabled !== false);
@@ -190,7 +192,7 @@ export function NativeDictationSoundsRow() {
       const previous = dictationSoundEffects;
       setDictationSoundEffects(checked);
       setSavingDictationSoundEffects(true);
-      void window.electronAPI?.dictation
+      void window.desktop?.dictation
         ?.setSoundEffectsEnabled?.(checked)
         .then((result) => {
           setDictationSoundEffects(result.enabled);
@@ -218,7 +220,7 @@ export function NativeDictationSoundsRow() {
       <row {...s.settingsRowControl}>
         <Switch checked={dictationSoundEffects} disabled={savingDictationSoundEffects} onCheckedChange={(checked) =>
             handleDictationSoundEffectsToggle(Boolean(checked))
-          } hideLabel />
+          } label={t("settings.audio.dictationSounds.label")} hideLabel />
       </row>
     </SettingsRow>
   );

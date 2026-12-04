@@ -673,8 +673,10 @@ const serve = async (root: string): Promise<void> => {
   }
 };
 
-if (import.meta.main) {
-  const [operation, root] = process.argv.slice(2);
+export const runWorldTreeCli = async (
+  argv: readonly string[] = process.argv,
+): Promise<never> => {
+  const [operation, root] = argv.slice(2);
   try {
     if (operation !== "serve" || !root || !path.isAbsolute(root)) {
       throw new Error("World tree usage: serve <absolute world root>");
@@ -686,4 +688,8 @@ if (import.meta.main) {
     await send("E", Buffer.from(message.slice(0, 16_000))).catch(() => undefined);
     process.exit(1);
   }
+};
+
+if (import.meta.main) {
+  await runWorldTreeCli(process.argv);
 }

@@ -195,9 +195,7 @@ export const journalTerminalNotice = (
   for (const record of turnRecords) {
     if (record.kind === "turn" && record.phase !== "started") terminal = record;
   }
-  if (!terminal || terminal.phase === "completed" || !terminal.notice) {
-    return null;
-  }
+  if (!terminal?.notice) return null;
   const notice = terminal.notice;
   const alreadyReplied = turnRecords.some(
     (record) =>

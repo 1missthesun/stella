@@ -1,7 +1,7 @@
 import { useCallback, useState, type ReactNode } from "react";
 import { respondToConnectorConnect, useConnectorConnectRequest } from "@/features/chat/connector-connect-store";
 import { useCloudConnectRequestActions, useCurrentConversationConnectRequest } from "@/features/cloud/use-cloud-connector-connect";
-import { openExternalUrl } from "@/platform/electron/open-external";
+import { openExternalUrl } from "@/platform/desktop/open-external";
 import { showToast } from "@/ui/toast";
 import { useT } from "@/shared/i18n";
 import { APP_TRACKING, Button } from "../kit/compat";
@@ -71,7 +71,7 @@ export function ConnectorCardFrame({
           lineHeight={(compact ? 12.5 : 13) * 1.45}
           tracking={APP_TRACKING}
           color={t.c.textStrong}
-          loop={phase === "connecting" ? { kind: "sequence", period: 1.6, frames: [{ at: 0, opacity: 1 }, { at: 0.5, opacity: 0.55 }, { at: 1, opacity: 1 }] } : undefined}
+          loop={phase === "connecting" ? { kind: "sequence", essential: true, period: 1.6, frames: [{ at: 0, opacity: 1 }, { at: 0.5, opacity: 0.55 }, { at: 1, opacity: 1 }] } : undefined}
         >
           {title}
         </text>

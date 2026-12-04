@@ -63,9 +63,24 @@ const subscribe = (listener: () => void) => {
   };
 };
 
-export function publishActivityHub(next: ActivityHubData | null): void {
-  if (state.activity === next) return;
-  state = { ...state, activity: next };
+/**
+ * Each open chat's hub, oldest first; the newest one shows. A paired computer's chat opened over the
+ * account's covers it, and closing it brings the account's back instead of clearing it.
+ */
+const hubs: { owner: string; data: ActivityHubData }[] = [];
+
+export function publishActivityHub(next: ActivityHubData | null, owner = "account"): void {
+  const index = hubs.findIndex((hub) => hub.owner === owner);
+  if (next === null) {
+    if (index >= 0) hubs.splice(index, 1);
+  } else if (index >= 0) {
+    hubs[index] = { owner, data: next };
+  } else {
+    hubs.push({ owner, data: next });
+  }
+  const shown = hubs.at(-1)?.data ?? null;
+  if (state.activity === shown) return;
+  state = { ...state, activity: shown };
   emit();
 }
 

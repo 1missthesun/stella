@@ -8,6 +8,7 @@ import {
   listAccountSessions,
   revokeAccountSession,
 } from "@/global/auth/services/auth";
+import { getCachedDateTimeFormat } from "@/app/usage/format";
 import { useT } from "@/shared/i18n";
 
 const deviceLabel = (session: AccountSessionSummary): string => {
@@ -96,7 +97,10 @@ export function SessionsCard() {
               {[
                 session.ipAddress,
                 session.updatedAt
-                  ? new Date(session.updatedAt).toLocaleString()
+                  ? getCachedDateTimeFormat(undefined, "sessions:dateTime", {
+                      dateStyle: "short",
+                      timeStyle: "medium",
+                    }).format(new Date(session.updatedAt))
                   : null,
               ]
                 .filter(Boolean)

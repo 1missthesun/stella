@@ -30,6 +30,11 @@
         "reasoningEffortLabel": "Redeneerinspanning",
         "triggerLabel": "Model: {model}",
         "updateFailedTitle": "Kon modelinstellingen niet bijwerken"
+      },
+      "emotes": {
+        "report": "Emote melden",
+        "reportFailed": "Kan de emote niet melden.",
+        "reported": "{name} gemeld"
       }
     }
   },
@@ -83,7 +88,6 @@
         }
       },
       "plan": {
-        "lede": "Dezelfde Stella in elk abonnement. Grotere abonnementen geven meer gebruik.",
         "heading": "Kies je abonnement",
         "recommended": "Aanbevolen",
         "currentPlan": "Huidig abonnement",
@@ -93,16 +97,16 @@
         "noCard": "Geen kaart nodig"
       },
       "includes": {
-        "media": "Afbeelding, video, muziek en 3D",
         "voice": "Dicteren en voorlezen",
         "byok": "Gebruik je eigen modellen en sleutels",
-        "freeReach": "~45 replies or ~10 min live voice (one-time)",
-        "plusReach": "~500 replies or ~300 min live voice a month",
-        "proReach": "~450 smarter replies or ~800 min live voice a month",
-        "maxReach": "~950 smarter replies or ~1,700 min live voice a month",
-        "smarterChat": "Smarter model in chat",
-        "smarterEverywhere": "Smarter model in chat and every task",
-        "manyTasks": "Run many tasks at once"
+        "models": "Stella's modellen inbegrepen",
+        "liveVoice": "Live spraak inbegrepen",
+        "mediaIncluded": "Beeld, video, muziek en 3D inbegrepen",
+        "cloud": "Cloud inbegrepen, zodat taken doorlopen als je computer uit staat",
+        "proUsage": "2,5x het gebruik van Plus",
+        "maxUsage": "5x het gebruik van Plus",
+        "manyTasks": "Veel taken tegelijk uitvoeren",
+        "pooled": "Eén budget voor alles, in elke mix. Pro en Max vermenigvuldigen het hele budget."
       },
       "mobile": {
         "usageRow": "Deze maand",
@@ -131,6 +135,10 @@
       "sheetTitle": "Toevoegen aan chat",
       "tooManyBody": "Je kunt maximaal {count} bestanden per keer toevoegen.",
       "tooManyTitle": "Te veel bestanden"
+    },
+    "heldSend": {
+      "title": "Log in om gratis door te gaan",
+      "description": "Geen AI-abonnement nodig. Je bericht wordt verstuurd zodra je bent ingelogd."
     },
     "turnHold": {
       "signIn": "Wachten tot je inlogt bij {provider} op {computer}",
@@ -693,6 +701,11 @@
       "connectButton": "Verbinden",
       "connectOwn": "Je eigen server verbinden",
       "connectOwnHint": "Draai je Stella op je eigen Cloudflare-account? Koppel deze telefoon eraan.",
+      "entry": "Zelf hosten",
+      "pairTitle": "Koppelen met computer (P2P)",
+      "pairBody": "Maak direct verbinding met Stella op je computer via je netwerk of een directe verbinding. Geen cloudaccount.",
+      "serverTitle": "Eigen server",
+      "serverBody": "Maak verbinding met je eigen Stella-server met de koppelcode of link.",
       "connecting": "Verbinden…",
       "errorAttempts": "Te veel pogingen met deze code. Maak een nieuwe op je server.",
       "errorExpired": "Deze koppelcode is verlopen of al gebruikt. Maak een nieuwe op je server.",
@@ -803,31 +816,6 @@
       "useBackgroundColorLabel": "Achtergrondkleur {name} gebruiken",
       "useBackgroundLabel": "Achtergrond {name} gebruiken",
       "useThemeLabel": "Thema {name} gebruiken",
-      "userAsk": {
-        "ceiling": "Hoe ver het mag gaan",
-        "ceilingSub": "Het hoogste niveau dat een vraag mag halen.",
-        "level": {
-          "alert": "Alarm",
-          "breakthrough": "Doorbreken",
-          "chat": "Chat",
-          "notify": "Melden"
-        },
-        "quietCeiling": "Limiet in stille uren",
-        "quietEnd": "Eindigt",
-        "quietHours": "Stille uren",
-        "quietHoursSub": "{start} tot {end}",
-        "quietStart": "Begint",
-        "rateLimit": "Onderbrekingen",
-        "rateLimitSub": "Maximaal dit aantal vragen per uur.",
-        "rateLimitValue": "{count}/uur",
-        "saveFailed": "Opslaan mislukt. Probeer opnieuw.",
-        "section": "Als Stella je nodig heeft",
-        "sound": "Geluid",
-        "soundSub": "Een geluid spelen als er een vraag komt.",
-        "stepDown": "{label} verlagen",
-        "stepUp": "{label} verhogen",
-        "unavailable": "Deze instellingen zijn nog niet beschikbaar."
-      },
       "voiceSection": "Stem"
     },
     "sidebar": {
@@ -1004,12 +992,18 @@
       "description": "Gebruik opgeslagen herinneringen in antwoorden. Uitzetten verwijdert ze niet.",
       "title": "Geheugen"
     },
+    "askNotifications": {
+      "title": "Meld het als Stella me nodig heeft"
+    },
     "reasoningEffort": {
       "high": "Hoog",
       "low": "Laag",
       "max": "Max",
       "medium": "Gemiddeld",
       "xhigh": "Extra"
+    },
+    "tabs": {
+      "ai": "AI-abonnementen"
     },
     "voiceAgent": {
       "description": "Toon spraak- en belknoppen. Dicteren werkt hoe dan ook.",
@@ -1020,6 +1014,10 @@
     },
     "secureValues": {
       "added": "Toegevoegd op {added}"
+    },
+    "emotes": {
+      "description": "Stella gebruikt geanimeerde emotes in plaats van emoji, in berichten en reacties. Emotes van 7TV en BetterTTV.",
+      "title": "Emotes"
     }
   },
   "shell": {
@@ -1250,6 +1248,9 @@
         "showLess": "Minder tonen"
       }
     }
+  },
+  "contextMenu": {
+    "copyLink": "Link kopiëren"
   },
   "email": {
     "title": "E-mail",

@@ -1,27 +1,25 @@
 import { useSyncExternalStore } from "react";
 import type { Appearance } from "../../host/bridge";
-import { isLowMemoryWindowsDevice } from "@stella/node-shared/shared/resource-profile";
 import { GLASS_MATERIAL, type MaterialPrefs } from "./tokens";
 
 /**
- * Weak hardware draws the solid material, as under Reduce Transparency: the signal Electron's
- * windows get as `lowPower=1` (Windows with 8 GB of RAM or less; `STELLA_LOW_MEMORY_WINDOWS`
- * overrides it on any platform). On the LG Gram glass cost ~21 points of iGPU and ~1 W over solid,
- * and trimming its knobs didn't pay. The web build has no `process`, so it keeps glass.
+ * Liquid Glass stays enabled on all desktop hardware (including 8 GB Windows laptops),
+ * respecting OS Reduce Transparency / Transparency Effects / Increase Contrast / Forced Colors.
+ * Explicit `STELLA_LOW_MEMORY_WINDOWS=1` still forces solid material for benchmarking/diagnostics.
  */
-const LOW_POWER = (() => {
+const FORCE_SOLID = (() => {
   try {
-    return typeof process !== "undefined" && isLowMemoryWindowsDevice();
+    return typeof process !== "undefined" && process.env?.STELLA_LOW_MEMORY_WINDOWS === "1";
   } catch {
     return false;
   }
 })();
-const BASE: MaterialPrefs = LOW_POWER ? { solid: true, contrast: false } : GLASS_MATERIAL;
+const BASE: MaterialPrefs = FORCE_SOLID ? { solid: true, contrast: false } : GLASS_MATERIAL;
 
 /** Apple turns Reduce Transparency on with Increase Contrast; a contrast theme flattens materials too. */
 const fromAppearance = (a: Appearance): MaterialPrefs => {
   const contrast = Boolean(a.increaseContrast || a.forcedColors);
-  return { solid: LOW_POWER || contrast || Boolean(a.reduceTransparency), contrast };
+  return { solid: FORCE_SOLID || contrast || Boolean(a.reduceTransparency), contrast };
 };
 
 let prefs: MaterialPrefs = BASE;

@@ -9,6 +9,9 @@
 
 #include <ctype.h>
 #include <string.h>
+#ifndef _WIN32
+#include <signal.h>
+#endif
 
 static int setup_report_has(const char *lower, const char *needle) { return strstr(lower, needle) != NULL; }
 
@@ -51,6 +54,11 @@ static const char *setup_failure_cause(const char *message) {
     return "other";
 }
 
+/* What marks an install's `started` in a queued line: it is sent in a batch of
+ * its own, since an older telemetry worker refuses it and a refused batch is
+ * not sent again. */
+#define SETUP_STARTED_MARK "\"outcome\":\"started\""
+
 /* A step name from SETUP_OUTCOME_STEPS, or "other". */
 static const char *setup_step_name(const char *step) {
     static const char *const known[] = {"bootstrap", "bundle", "bun",      "engine", "git",
@@ -59,6 +67,169 @@ static const char *setup_step_name(const char *step) {
     for (i = 0; step && known[i]; i++)
         if (!strcmp(step, known[i])) return known[i];
     return "other";
+}
+
+
+/* Startup dimension values in packages/contracts/telemetry/anonymous-counts.ts.
+ * Only the main supervisor thread mutates this; hydration never reads it. */
+typedef struct {
+    char app_release[13];
+    char engine_version[13];
+    const char *termination;
+    const char *phase;
+} SetupStartup;
+
+static void setup_startup_revision(char out[13], const char *revision, int app) {
+    size_t n = revision ? strlen(revision) : 0;
+    if ((!app && n == 12) || (app && (n == 40 || n == 64))) {
+        if (strspn(revision, "0123456789abcdef") == n) {
+            memcpy(out, revision, 12);
+            out[12] = 0;
+            return;
+        }
+    }
+    strcpy(out, "other");
+}
+
+static void setup_startup_begin(SetupStartup *startup, const char *app_release, const char *engine_version) {
+    setup_startup_revision(startup->app_release, app_release, 1);
+    if (engine_version) setup_startup_revision(startup->engine_version, engine_version, 0);
+    else strcpy(startup->engine_version, "electron");
+    startup->termination = "other";
+    startup->phase = "launching";
+}
+
+static void setup_startup_progress(SetupStartup *startup, const char *phase) {
+    if (!startup->phase || !phase) return;
+    if (!strcmp(phase, "window-painted")) startup->phase = "window-painted";
+    else if (!strcmp(phase, "host-connected") && !strcmp(startup->phase, "spawned")) startup->phase = "host-connected";
+}
+
+static const char *setup_startup_exit_code(unsigned long code) {
+    switch (code) {
+    case 0: return "exit-0";
+    case 1: return "exit-1";
+    case 126: return "exit-126";
+    case 127: return "exit-127";
+#ifdef _WIN32
+    case 0xC0000005UL: return "windows-access-violation";
+    case 0xC000001DUL: return "windows-illegal-instruction";
+    case 0xC0000135UL: return "windows-dll-not-found";
+    case 0xC0000142UL: return "windows-dll-init";
+    case 0xC00000FDUL: return "windows-stack-overflow";
+    case 0xC0000409UL: return "windows-fast-fail";
+    case 0xC000013AUL: return "windows-control-c";
+    default: return (code & 0xC0000000UL) == 0xC0000000UL ? "windows-other-exception" : "exit-other";
+#else
+    default: return "exit-other";
+#endif
+    }
+}
+
+#ifndef _WIN32
+static const char *setup_startup_signal(int signal_number) {
+    switch (signal_number) {
+    case SIGABRT: return "signal-abort";
+    case SIGSEGV: return "signal-segv";
+    case SIGBUS: return "signal-bus";
+    case SIGILL: return "signal-ill";
+    case SIGKILL: return "signal-kill";
+    case SIGTERM: return "signal-term";
+    case SIGTRAP: return "signal-trap";
+    default: return "signal-other";
+    }
+}
+#endif
+
+#define SETUP_STARTUP_MARK ",\"startup\":{"
+#define SETUP_STARTUP_FORMAT SETUP_STARTUP_MARK "\"appRelease\":\"%s\",\"engineVersion\":\"%s\"," \
+                             "\"termination\":\"%s\",\"phase\":\"%s\"}"
+
+/* Generated startup objects contain only the values above, not escaped strings or nested objects.
+ * Drop just the optional object on a legacy worker's 400; keep the old event and its dedupe ID. */
+static int setup_strip_startup(char *json) {
+    int stripped = 0;
+    char *start = json;
+    while ((start = strstr(start, SETUP_STARTUP_MARK))) {
+        char *end = strchr(start, '}');
+        if (!end) break;
+        memmove(start, end + 1, strlen(end + 1) + 1);
+        stripped = 1;
+    }
+    return stripped;
+}
+
+/* ---- The install id and setup attempts ----
+ *
+ * The anonymous counts' install id is a random v4 UUID, nothing derived from the
+ * computer or the person, in <data>/telemetry/install-id ("<id>\n"). The app
+ * (packages/desktop-rune/main/observability/install-identity.ts) and the three
+ * launchers keep the same rules:
+ * - Written once, never rewritten: published only by an exclusive create (a
+ *   finished temporary file hard-linked, or moved without replacing, into place),
+ *   so the first writer wins and every reader sees a whole id.
+ * - Made only when the file is not there. Any other read failure (an antivirus
+ *   or indexer holding it, a permission hiccup) is "can't tell right now": the
+ *   queued counts wait, and no id is made. So a retry, a relaunch, an update or a
+ *   reinstall in the same data folder keeps the id.
+ * - With no install-id yet, the id an older install counted under
+ *   (anonymous-counts.json's installId) is carried over; while that file can't be
+ *   read either, nothing is decided.
+ * - A file with no id in it, left that way for SETUP_ID_SETTLE_MS, is damaged:
+ *   it is moved aside and replaced (by the older id when there is one).
+ * - anonymous-counts.json mirrors the id for apps and launchers from before
+ *   install-id; a launcher creates it only when it is not there.
+ * Each install:started also claims the next attempt number, after the id is
+ * resolved: the lowest n in 1..SETUP_ATTEMPTS_MAX whose
+ * <data>/telemetry/setup-attempts/<id>/<n> this process creates exclusively,
+ * SETUP_ATTEMPTS_MAX once all are taken. Numbered per id, so an id replaced after
+ * damage starts again at 1. None (the started count goes without it) when there
+ * is no id right now or the folder can't be written. Only while the counts are on. */
+
+#define SETUP_ID_SETTLE_MS 30000LL
+#define SETUP_ATTEMPTS_MAX 99
+#define SETUP_ATTEMPT_MARK ",\"attempt\":"
+
+/* A lowercase v4 UUID, as the telemetry worker takes (isAnonymousCountsInstallId). */
+static int setup_is_install_id(const char *id) {
+    static const char *const shape = "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx";
+    size_t i;
+    if (!id || strlen(id) != 36) return 0;
+    for (i = 0; i < 36; i++) {
+        char c = id[i], want = shape[i];
+        int hex = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
+        if (want == '-' ? c != '-' : want == '4' ? c != '4' : want == 'y' ? !(c == '8' || c == '9' || c == 'a' || c == 'b') : !hex)
+            return 0;
+    }
+    return 1;
+}
+
+/* The id in an install-id file's text (trailing whitespace allowed), into out[37]; 0 if none. */
+static int setup_install_id_text(const char *text, size_t len, char out[37]) {
+    while (len && (text[len - 1] == '\n' || text[len - 1] == '\r' || text[len - 1] == ' ' || text[len - 1] == '\t')) len--;
+    if (len != 36) return 0;
+    memcpy(out, text, 36);
+    out[36] = 0;
+    return setup_is_install_id(out);
+}
+
+/* Drops the attempt number from generated lines (digits only) for a legacy worker's 400. */
+static int setup_strip_attempt(char *json) {
+    int stripped = 0;
+    char *start = json;
+    while ((start = strstr(start, SETUP_ATTEMPT_MARK))) {
+        char *end = start + strlen(SETUP_ATTEMPT_MARK);
+        while (*end >= '0' && *end <= '9') end++;
+        memmove(start, end, strlen(end) + 1);
+        stripped = 1;
+    }
+    return stripped;
+}
+
+/* Everything a legacy worker refuses: the startup object and the attempt number. */
+static int setup_strip_newer(char *json) {
+    int startup = setup_strip_startup(json);
+    return setup_strip_attempt(json) | startup;
 }
 
 #endif

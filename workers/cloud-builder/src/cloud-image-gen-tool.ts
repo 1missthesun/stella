@@ -1,6 +1,6 @@
 import type { TSchema } from "@sinclair/typebox";
 import { generatedImageFileName } from "@stella/contracts/generated-image-name";
-import { stellaImageRequest } from "@stella/contracts/media-models";
+import { primaryOutputFiles, stellaImageRequest } from "@stella/contracts/media-models";
 import type { MediaJob } from "@stella/contracts/backend/media";
 import { asNonEmptyString, type CloudMediaArtifact, type CloudMediaFailure, type CloudMediaToolContext, downloadArtifact, generatedDrivePath, runCloudMediaJob, saveGeneratedFiles, savedFilesText, throwIfAborted } from "./cloud-media-job.js";
 import type { ReplayableAgentTool } from "./tool-replay.js";
@@ -132,22 +132,11 @@ const validateSize = (value: unknown): { width: number; height: number } | null 
   return { width, height };
 };
 
-const extractRemoteImages = (output: unknown): RemoteImage[] => {
-  if (!output || typeof output !== "object") return [];
-  const images = (output as Record<string, unknown>).images;
-  if (!Array.isArray(images)) return [];
-  return images
-    .map((entry): RemoteImage | null => {
-      if (typeof entry === "string") return { url: entry };
-      if (!entry || typeof entry !== "object") return null;
-      const record = entry as Record<string, unknown>;
-      const url = asNonEmptyString(record.url);
-      if (!url) return null;
-      const mimeType = asNonEmptyString(record.mimeType) ?? asNonEmptyString(record.content_type) ?? undefined;
-      return { url, ...(mimeType ? { mimeType } : {}) };
-    })
-    .filter((entry): entry is RemoteImage => entry !== null);
-};
+const extractRemoteImages = (output: unknown): RemoteImage[] =>
+  primaryOutputFiles("image", output).map((file) => {
+    const mimeType = asNonEmptyString(file.mimeType) ?? asNonEmptyString(file.content_type) ?? undefined;
+    return { url: file.url, ...(mimeType ? { mimeType } : {}) };
+  });
 
 const sniffImageMimeType = (bytes: Uint8Array): string | null => {
   if (bytes.length >= 8 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) {
@@ -239,6 +228,14 @@ export const createCloudImageGenTool = (
         : [];
     const imageUrls = [...referenceUrls, ...driveReferenceUrls];
     const request = stellaImageRequest({ prompt, aspectRatio, size: requestedSize, quality, imageUrls });
+    // Drive references by path: their signed URLs change every signing bucket.
+    const requestIdentity = stellaImageRequest({
+      prompt,
+      aspectRatio,
+      size: requestedSize,
+      quality,
+      imageUrls: [...referenceUrls, ...referenceDrivePaths.map((path) => `drive:${path}`)],
+    });
     const fetchImpl = context.fetchImpl ?? fetch;
 
     return await runCloudMediaJob({
@@ -248,6 +245,7 @@ export const createCloudImageGenTool = (
       keyNamespace: "stella-cloud-image-gen-v1",
       toolCallId,
       prompt,
+      requestIdentity,
       request,
       ...(signal ? { signal } : {}),
       ...(onUpdate ? { onUpdate } : {}),
@@ -270,7 +268,7 @@ export const createCloudImageGenTool = (
           if (!mimeType) throw new Error("Image artifact was partial or had an unsupported MIME type.");
           const extension = extensionForMime(mimeType);
           files.push({
-            path: generatedDrivePath(context.driveRoot ? `${context.driveRoot}/${DRIVE_OUTPUT_PREFIX}` : DRIVE_OUTPUT_PREFIX, job.jobId, index, extension, now()),
+            path: generatedDrivePath(context.driveRoot ? `${context.driveRoot}/${DRIVE_OUTPUT_PREFIX}` : DRIVE_OUTPUT_PREFIX, job.jobId, index, extension, job.createdAt ?? now()),
             name: generatedImageFileName({ prompt, index, count: images.length, extension }),
             contentType: mimeType,
             bytes,

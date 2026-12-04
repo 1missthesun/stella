@@ -3,10 +3,11 @@ import { parseHandoffTokens } from "@stella/contracts/context-handoff";
 import { REQUEST_BUDGET_MS } from "@stella/contracts/request-deadline";
 import { AGENT_REPORT_MAX_CHARS } from "@stella/contracts/backend/agent-reports";
 import { AGENT_STOPPED_REASON, isAgentStopReason } from "@stella/contracts/agent-status";
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { PiChatAgent, PiChatRequest, PiChatUsageRequest, PiJournalRequest } from "@stella/contracts/pi-chat";
+import type { P2pTurnWithdrawn } from "@stella/contracts/p2p";
 import {
   METHOD_NAMES,
   NOTIFICATION_NAMES,
@@ -34,7 +35,7 @@ import type { PiReportDelivery, RunnerPublicApi } from "../../kernel/runner/type
 import type { LocalCronJobRecord } from "@stella/contracts/scheduling";
 import { forkDelayed, sleepMs } from "../effect-runtime.js";
 import { scheduleWaker, UNLISTED_SCHEDULES_WAKER } from "@stella/contracts/agent-waiting";
-import { pidIsAlive, readProcessIdentity } from "@stella/node-shared/shared/process-identity.js";
+import { pidIsAlive, readProcessCommand, readProcessIdentity } from "@stella/node-shared/shared/process-identity.js";
 import { terminateProcessTree } from "@stella/node-shared/shared/process-tree.js";
 import { prepareStoredLocalChatPayload } from "../../kernel/storage/local-chat-payload.js";
 import { prepareChatInput } from "./chat-input.js";
@@ -49,7 +50,6 @@ import {
   type StoppedClaudeCodeBackground,
 } from "./claude-code-background.js";
 import { clearClaudeCodeQuitting, markClaudeCodeQuitting } from "../../kernel/integrations/claude-code-quitting.js";
-import { piUserReminders } from "./pi-reminders.js";
 import { piModelUsage } from "./pi-usage.js";
 import {
   createRemoteDeviceSigner,
@@ -289,9 +289,41 @@ export const closePiChats = async (session: OpenSession): Promise<void> => {
 const pausedShellsFile = (session: OpenSession) =>
   path.join(session.config.get().stellaDataDirPath, "agent", "stopped-shells.json");
 
-const taskShellsFile = (session: OpenSession) =>
+/** Where a worker from before per-worker ledgers recorded its commands: one file for every worker. */
+const legacyTaskShellsFile = (session: OpenSession) =>
   path.join(session.config.get().stellaDataDirPath, "agent", "task-shells.json");
+/** Each worker's own record of its running task commands, so runtimes sharing a data folder never touch another's. */
+const taskShellsDir = (session: OpenSession) =>
+  path.join(session.config.get().stellaDataDirPath, "agent", "task-shells");
 const SHELLS_WORKER = `${process.pid}:${Date.now()}`;
+const ownTaskShellsFile = (session: OpenSession) =>
+  path.join(taskShellsDir(session), `${SHELLS_WORKER.replace(":", "-")}.json`);
+/** This worker's process start identity, so another runtime can tell it is still alive (`shellsOwner`). */
+let shellsWorkerIdentity: string | null | undefined;
+const SHELLS_WORKER_IDENTITY = () => (shellsWorkerIdentity ??= readProcessIdentity(process.pid));
+
+type ShellsLedger = { worker?: string; workerIdentity?: string | null; at?: number; shells?: unknown[] };
+
+/** What a runtime worker's command line looks like: the bundled worker binary or the worker entry run by Bun. */
+const RUNTIME_WORKER_COMMAND = /runtime-aot[\\/]worker-|runtime[\\/]worker[\\/]entry\.ts/;
+
+/**
+ * Who a commands ledger belongs to. `dead`: its worker is gone (a crash), so its commands are this worker's to end and
+ * tell their tasks of. `live`: another runtime sharing this data folder still runs them. `unknown`: its pid is alive but
+ * can't be proven to be that worker or someone else (Windows has no start identity; a ledger from before identities
+ * were recorded): nothing is ended, removed or announced, as the commands may still report to a live worker.
+ */
+const shellsOwner = (ledger: ShellsLedger): "self" | "live" | "unknown" | "dead" => {
+  if (ledger.worker === SHELLS_WORKER) return "self";
+  const pid = Number(ledger.worker?.split(":")[0]);
+  // No owner can be running: a ledger with no worker, or one of an earlier worker whose pid this worker now has.
+  if (!Number.isInteger(pid) || pid <= 0 || pid === process.pid || !pidIsAlive(pid)) return "dead";
+  const identity = ledger.workerIdentity ? readProcessIdentity(pid) : null;
+  if (ledger.workerIdentity && identity) return identity === ledger.workerIdentity ? "live" : "dead";
+  const command = readProcessCommand(pid);
+  if (command !== null && !RUNTIME_WORKER_COMMAND.test(command)) return "dead";
+  return "unknown";
+};
 const quittingSessions = new WeakSet<OpenSession>();
 
 type CrashedShell = { sessionId?: string; pid?: number; identity?: string; command?: string };
@@ -336,33 +368,66 @@ const endCrashedShells = async (shells: readonly CrashedShell[]): Promise<Set<st
   return left;
 };
 
+/**
+ * Add stopped commands to the list their tasks are told of at the next resume, keeping what is listed already (another
+ * runtime's, or an earlier stop's not told yet) and its earliest stop time.
+ */
+const addPausedShells = (session: OpenSession, stoppedAt: number, shells: readonly unknown[]): void => {
+  const paused = pausedShellsFile(session);
+  const earlier = existsSync(paused)
+    ? (JSON.parse(readFileSync(paused, "utf8")) as { stoppedAt?: number; shells?: unknown[] })
+    : undefined;
+  mkdirSync(path.dirname(paused), { recursive: true });
+  const tmp = `${paused}.${process.pid}.tmp`;
+  const listed = new Set((earlier?.shells ?? []).map((shell) => (shell as { sessionId?: string }).sessionId));
+  const added = shells.filter((shell) => !listed.has((shell as { sessionId?: string }).sessionId));
+  writeFileSync(tmp, JSON.stringify({ stoppedAt: earlier?.stoppedAt ?? stoppedAt, shells: [...(earlier?.shells ?? []), ...added] }));
+  renameSync(tmp, paused);
+};
+
 export const trackTaskShells = (
   session: OpenSession,
   runner: Pick<RunnerPublicApi, "runningTaskShells" | "onTaskShellsChanged">,
 ): void => {
-  const file = taskShellsFile(session);
+  const own = ownTaskShellsFile(session);
+  const ledgers: string[] = [legacyTaskShellsFile(session)];
   try {
-    const left = existsSync(file)
-      ? (JSON.parse(readFileSync(file, "utf8")) as { worker?: string; at?: number; shells?: unknown[] })
-      : undefined;
-    if (left && left.worker !== SHELLS_WORKER && Array.isArray(left.shells) && left.shells.length > 0) {
-      crashEndings.set(session, endCrashedShells(left.shells as CrashedShell[]));
-      const paused = pausedShellsFile(session);
-      const earlier = existsSync(paused)
-        ? (JSON.parse(readFileSync(paused, "utf8")) as { stoppedAt?: number; shells?: unknown[] })
-        : undefined;
-      mkdirSync(path.dirname(paused), { recursive: true });
-      writeFileSync(
-        paused,
-        JSON.stringify({
-          stoppedAt: earlier?.stoppedAt ?? left.at ?? Date.now(),
-          shells: [...(earlier?.shells ?? []), ...left.shells],
-        }),
-      );
+    for (const name of readdirSync(taskShellsDir(session))) {
+      if (name.endsWith(".json")) ledgers.push(path.join(taskShellsDir(session), name));
     }
-    if (left && left.worker !== SHELLS_WORKER) rmSync(file, { force: true });
-  } catch (error) {
-    console.warn("[pi-chat] reading the commands a crash stopped failed", error);
+  } catch {}
+  const crashed: CrashedShell[] = [];
+  let crashedAt: number | undefined;
+  for (const file of ledgers) {
+    try {
+      if (file === own || !existsSync(file)) continue;
+      const left = JSON.parse(readFileSync(file, "utf8")) as ShellsLedger;
+      const owner = shellsOwner(left);
+      if (owner === "live" || owner === "unknown" || owner === "self") {
+        if (owner !== "self") {
+          console.warn("[pi-chat] another Stella runtime may be running on this data folder; its background commands are left alone", {
+            worker: left.worker,
+            owner,
+          });
+        }
+        continue;
+      }
+      if (Array.isArray(left.shells) && left.shells.length > 0) {
+        crashed.push(...(left.shells as CrashedShell[]));
+        crashedAt = Math.min(crashedAt ?? Infinity, left.at ?? Date.now());
+      }
+      rmSync(file, { force: true });
+    } catch (error) {
+      console.warn("[pi-chat] reading the commands a crash stopped failed", error);
+    }
+  }
+  if (crashed.length > 0) {
+    try {
+      crashEndings.set(session, endCrashedShells(crashed));
+      addPausedShells(session, crashedAt ?? Date.now(), crashed);
+    } catch (error) {
+      console.warn("[pi-chat] recording the commands a crash stopped failed", error);
+    }
   }
   const identities = new Map<string, string | null>();
   runner.onTaskShellsChanged(() => {
@@ -378,13 +443,13 @@ export const trackTaskShells = (
       const live = new Set(shells.map((shell) => shell.sessionId));
       for (const id of identities.keys()) if (!live.has(id)) identities.delete(id);
       if (shells.length === 0) {
-        rmSync(file, { force: true });
+        rmSync(own, { force: true });
         return;
       }
-      mkdirSync(path.dirname(file), { recursive: true });
-      const tmp = `${file}.${process.pid}.tmp`;
-      writeFileSync(tmp, JSON.stringify({ worker: SHELLS_WORKER, at: Date.now(), shells }));
-      renameSync(tmp, file);
+      mkdirSync(path.dirname(own), { recursive: true });
+      const tmp = `${own}.tmp`;
+      writeFileSync(tmp, JSON.stringify({ worker: SHELLS_WORKER, workerIdentity: SHELLS_WORKER_IDENTITY(), at: Date.now(), shells }));
+      renameSync(tmp, own);
     } catch (error) {
       console.warn("[pi-chat] recording task commands failed", error);
     }
@@ -396,11 +461,9 @@ export const quitPiChats = async (session: OpenSession, stop: () => Promise<unkn
   quittingSessions.add(session);
   try {
     const shells = session.runnerCell.get()?.runningTaskShells() ?? [];
-    if (shells.length > 0) {
-      mkdirSync(path.dirname(pausedShellsFile(session)), { recursive: true });
-      writeFileSync(pausedShellsFile(session), JSON.stringify({ stoppedAt: Date.now(), shells }));
-    }
-    rmSync(taskShellsFile(session), { force: true });
+    if (shells.length > 0) addPausedShells(session, Date.now(), shells);
+    // Only this worker's own record: another runtime on this data folder keeps its own.
+    rmSync(ownTaskShellsFile(session), { force: true });
   } catch (error) {
     console.warn("[pi-chat] remembering stopped background commands failed", error);
   }
@@ -445,11 +508,18 @@ const computerCleanupAfter = (
       dataDir: session.config.get().stellaDataDirPath,
       now: () => Date.now(),
       ownPlanProblem: async () => await (await piChatsFor(session, hostBus)).ownPlanProblem(),
-      taskStatuses: async () => {
-        const { agents } = await (await piChatsFor(session, hostBus)).agents(agent.conversationId);
-        return new Map(
+      taskStatuses: async (threadIds) => {
+        const chats = await piChatsFor(session, hostBus);
+        const { agents } = await chats.agents(agent.conversationId);
+        const statuses = new Map<string, TaskStatusHere>(
           agents.map((task) => [task.threadId, task.waitingFor ? "waiting" : UPKEEP_STATUS[task.status]] as const),
         );
+        for (const threadId of threadIds) {
+          if (statuses.has(threadId)) continue;
+          const here = await chats.agentStatus(threadId).catch(() => undefined);
+          if (here) statuses.set(threadId, here.status === "running" || here.status === "waiting" ? here.status : "finished");
+        }
+        return statuses;
       },
       start: async (brief) =>
         await (await piChatsFor(session, hostBus)).startAgent(agent.conversationId, {
@@ -503,13 +573,6 @@ export const piChatsFor = (
       antigravityCliEngine: antigravity.engine,
       antigravityCliProblem: async () => antigravity.module.antigravityCliProblemFor(session),
       shellEnv: (target) => session.runnerCell.get()?.piTools.shellEnvironment(target),
-      userReminders: ({ text, sentAt, previousUserAt, timezone }) =>
-        piUserReminders(session.config.get().stellaDataDirPath, {
-          text,
-          sentAt,
-          ...(previousUserAt !== undefined ? { previousUserAt } : {}),
-          ...(timezone ? { timezone } : {}),
-        }),
       credentials: {
         apiKey: (provider) => getAccessibleLocalLlmApiKey(session.config.get().stellaDataDirPath, provider),
         oauthToken: (provider) => getAccessibleLocalLlmOAuthApiKey(session.config.get().stellaDataDirPath, provider),
@@ -594,6 +657,11 @@ export const piChatsFor = (
           if (!runner?.getStellaSiteAuth()) throw new Error("Sign in to Stella to move agents to the cloud or your other computers.");
           return await runner.agentThreads.move(args);
         },
+        settleMove: async (args) => {
+          const runner = session.runnerCell.get();
+          if (!runner?.getStellaSiteAuth()) throw new Error("Sign in to Stella to settle an agent's move.");
+          return await runner.agentThreads.settleMove(args);
+        },
       },
       usageLimits: {
         note: async (args) => {
@@ -623,7 +691,7 @@ export const piChatsFor = (
       },
       setStellaModel: (pick) => {
         const dataDir = session.config.get().stellaDataDirPath;
-        updateLocalModelPreferences(dataDir, conversationModelPatch(loadLocalPreferences(dataDir), pick));
+        updateLocalModelPreferences(dataDir, (current) => conversationModelPatch(current, pick));
       },
       agentLogs: {
         append: async (args) => {
@@ -641,6 +709,11 @@ export const piChatsFor = (
         const runner = session.runnerCell.get();
         if (!runner?.getStellaSiteAuth()) throw new Error("Sign in to Stella to move agents to your other computers.");
         return await runner.agentThreads.handoff(args);
+      },
+      agentSettleMove: async (args) => {
+        const runner = session.runnerCell.get();
+        if (!runner?.getStellaSiteAuth()) throw new Error("Sign in to Stella to settle an agent's move.");
+        return await runner.agentThreads.settleMove(args);
       },
       flushClaudeSessions: async () => {
         await session.runnerCell.get()?.flushClaudeSessionSync(15_000);
@@ -913,7 +986,15 @@ const tellTasksOfStoppedShells = async (
     ].join("\n");
     await chats
       .deliverAgentMessage(agentId, text, `restart-shells:${saved.stoppedAt ?? 0}:${agentId}`)
-      .catch((error: unknown) => console.warn("[pi-chat] telling a task of its stopped commands failed", error));
+      .catch((error: unknown) => {
+        console.warn("[pi-chat] telling a task of its stopped commands failed", error);
+        // Kept for the next resume (the same delivery id, so a task is told once), whoever runs it.
+        try {
+          addPausedShells(session, saved.stoppedAt ?? Date.now(), shells);
+        } catch (keepError) {
+          console.warn("[pi-chat] keeping a task's stopped commands for later failed", keepError);
+        }
+      });
   }
 };
 const WAKE_SOURCE_LIST_MS = 15_000;
@@ -1057,25 +1138,24 @@ const piAgentStanding = async (
   session: OpenSession,
   hostBus: HostBus.Interface,
   threadId: string,
-): Promise<import("../../kernel/runner/computer-agent-reconcile.js").ComputerAgentStanding | undefined> => {
+): Promise<import("../../kernel/runner/computer-agent-reconcile.js").ComputerAgentStanding | "missing" | undefined> => {
   const file = path.join(session.config.get().stellaDataDirPath, "agent", "threads.json");
-  if (!existsSync(file)) return undefined;
+  if (!existsSync(file)) return "missing";
   try {
     const index = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
-    if (typeof index[threadId] !== "string") return undefined;
+    if (typeof index[threadId] !== "string") return "missing";
   } catch {
     return undefined;
   }
   const status = await (await piChatsFor(session, hostBus)).agentStatus(threadId);
-  return (
-    status && {
-      status: status.status,
-      attempt: status.attempt,
-      ...(status.status === "canceled" ? { error: AGENT_STOPPED_REASON } : {}),
-      ...(status.lastText ? { lastText: status.lastText } : {}),
-      ...(status.waitingFor ? { waitingFor: status.waitingFor } : {}),
-    }
-  );
+  if (!status) return "missing";
+  return {
+    status: status.status,
+    attempt: status.attempt,
+    ...(status.status === "canceled" ? { error: AGENT_STOPPED_REASON } : status.status === "error" && status.error ? { error: status.error } : {}),
+    ...(status.lastText ? { lastText: status.lastText } : {}),
+    ...(status.waitingFor ? { waitingFor: status.waitingFor } : {}),
+  };
 };
 
 const reconciling = new WeakMap<OpenSession, Promise<void>>();
@@ -1157,6 +1237,34 @@ const placedContent = async (
   return content;
 };
 
+/**
+ * Paired devices' messages being taken now, per session, by chat and message id, and those a device
+ * withdrew while this runtime ran: an offer still being taken checks it last, right before submitting.
+ */
+type DeviceTurns = { admitting: Map<string, Promise<unknown>>; withdrawn: Set<string> };
+const deviceTurnsBySession = new WeakMap<OpenSession, DeviceTurns>();
+/** How many withdrawn ids are remembered: a withdrawal races an offer within moments, not days. */
+const DEVICE_TURN_MEMORY = 2_000;
+
+const deviceTurnsOf = (session: OpenSession): DeviceTurns => {
+  let known = deviceTurnsBySession.get(session);
+  if (!known) deviceTurnsBySession.set(session, (known = { admitting: new Map(), withdrawn: new Set() }));
+  return known;
+};
+
+const deviceTurnKey = (conversationId: string, clientMsgId: string) => `${conversationId}\0${clientMsgId}`;
+
+const rememberDeviceTurn = (set: Set<string>, key: string): void => {
+  set.delete(key);
+  set.add(key);
+  for (const oldest of set) {
+    if (set.size <= DEVICE_TURN_MEMORY) break;
+    set.delete(oldest);
+  }
+};
+
+const WITHDRAWN_TURN = "This message was withdrawn on the device that sent it.";
+
 /** A paired device's message into one of this computer's own chats: it runs here, as a cloud-placed one does. */
 export const piJournalTurn = async (
   session: OpenSession,
@@ -1165,23 +1273,60 @@ export const piJournalTurn = async (
 ) => {
   if (!turn.conversationId.startsWith("local_")) throw new Error("Only a chat kept on this computer takes messages over the device link.");
   if (!CLIENT_MSG_ID_PATTERN.test(turn.clientMsgId)) throw new Error("Bad message id.");
+  const turns = deviceTurnsOf(session);
+  const key = deviceTurnKey(turn.conversationId, turn.clientMsgId);
+  // One admission of a message at a time: an offer that comes again while the first is still being
+  // taken waits for it, then finds it taken, rather than both checking before either submits.
+  const earlier = turns.admitting.get(key);
+  const admission = (async () => {
+    await earlier?.catch(() => undefined);
+    const chats = await piChatsFor(session, hostBus);
+    const journaled = (await chats.request({ op: "journaled", conversationId: turn.conversationId, requestId: turn.clientMsgId })) as {
+      journaled?: boolean;
+    };
+    if (journaled.journaled) return { accepted: true as const, replayed: true };
+    const content = await placedContent(session, {
+      conversationId: turn.conversationId,
+      userPrompt: turn.prompt,
+      requestId: turn.clientMsgId,
+      ...(turn.attachments?.length ? { attachments: turn.attachments } : {}),
+      ...(turn.context ? { context: turn.context } : {}),
+    });
+    // Checked last, right before it's taken: a withdrawal that came in meanwhile wins.
+    if (turns.withdrawn.has(key)) throw new Error(WITHDRAWN_TURN);
+    const submitted = await chats.submit(turn.conversationId, turn.clientMsgId, content, {
+      ...(turn.locale ? { locale: turn.locale } : {}),
+      ...(turn.timezone ? { timezone: turn.timezone } : {}),
+    });
+    if ("withdrawn" in submitted) throw new Error(WITHDRAWN_TURN);
+    return { accepted: true as const, replayed: "replayed" in submitted };
+  })();
+  turns.admitting.set(key, admission);
+  try {
+    return await admission;
+  } finally {
+    if (turns.admitting.get(key) === admission) turns.admitting.delete(key);
+  }
+};
+
+/**
+ * A paired device stopped a message it offered without hearing back. Once any offer of it still being
+ * taken settles, the chat's own record of that message answers, and acts on exactly it: never taken
+ * (and now never will be), withdrawn from the queue, its turn stopped, or that turn had already ended.
+ */
+export const piJournalWithdraw = async (
+  session: OpenSession,
+  hostBus: HostBus.Interface,
+  request: Extract<PiJournalRequest, { op: "journal.withdraw" }>,
+): Promise<P2pTurnWithdrawn> => {
+  if (!request.conversationId.startsWith("local_")) throw new Error("Only a chat kept on this computer takes messages over the device link.");
+  if (!CLIENT_MSG_ID_PATTERN.test(request.clientMsgId)) throw new Error("Bad message id.");
+  const turns = deviceTurnsOf(session);
+  const key = deviceTurnKey(request.conversationId, request.clientMsgId);
+  rememberDeviceTurn(turns.withdrawn, key);
+  await turns.admitting.get(key)?.catch(() => undefined);
   const chats = await piChatsFor(session, hostBus);
-  const journaled = (await chats.request({ op: "journaled", conversationId: turn.conversationId, requestId: turn.clientMsgId })) as {
-    journaled?: boolean;
-  };
-  if (journaled.journaled) return { accepted: true, replayed: true };
-  const content = await placedContent(session, {
-    conversationId: turn.conversationId,
-    userPrompt: turn.prompt,
-    requestId: turn.clientMsgId,
-    ...(turn.attachments?.length ? { attachments: turn.attachments } : {}),
-    ...(turn.context ? { context: turn.context } : {}),
-  });
-  await chats.submit(turn.conversationId, turn.clientMsgId, content, {
-    ...(turn.locale ? { locale: turn.locale } : {}),
-    ...(turn.timezone ? { timezone: turn.timezone } : {}),
-  });
-  return { accepted: true, replayed: false };
+  return await chats.withdraw(request.conversationId, request.clientMsgId);
 };
 
 export const piPlacedChat = async (
@@ -1224,8 +1369,8 @@ export const piDeliverAgentMessage = async (
 ) =>
   (await piChatsFor(session, hostBus)).deliverAgentMessage(message.threadId, message.text, message.messageId, message.sender);
 
-export const piStopAgent = async (session: OpenSession, hostBus: HostBus.Interface, threadId: string) =>
-  await (await piChatsFor(session, hostBus)).stopAgent(threadId);
+export const piStopAgent = async (session: OpenSession, hostBus: HostBus.Interface, threadId: string, stopKey?: string) =>
+  await (await piChatsFor(session, hostBus)).stopAgent(threadId, stopKey);
 
 export const piAgentHistory = async (
   session: OpenSession,
@@ -1276,6 +1421,9 @@ export const cancelPiPlacedAgent = async (
   return true;
 };
 
+let p2pContractsModule: Promise<typeof import("@stella/contracts/p2p")> | undefined;
+const loadP2pContracts = () => (p2pContractsModule ??= import("@stella/contracts/p2p"));
+
 export const piChatRequest = async (
   session: OpenSession,
   hostBus: HostBus.Interface,
@@ -1284,6 +1432,7 @@ export const piChatRequest = async (
   if (request.op === "usage") return await piModelUsage(session.config.get().stellaDataDirPath, request);
   const chats = await piChatsFor(session, hostBus);
   if (request.op === "journal.turn") return await piJournalTurn(session, hostBus, request);
+  if (request.op === "journal.withdraw") return await piJournalWithdraw(session, hostBus, request);
   if (
     request.op === "journal.head" ||
     request.op === "journal.range" ||
@@ -1296,7 +1445,7 @@ export const piChatRequest = async (
   // A paired computer's chat (`local_p2p-…`) is only ever that computer's: one its device can no
   // longer reach (forgotten, say) must not start running here under its id instead.
   // Loaded here rather than at boot: the device link's contracts stay off the runtime's start path.
-  const { isRemoteConversationId } = await import("@stella/contracts/p2p");
+  const { isRemoteConversationId } = await loadP2pContracts();
   if (isRemoteConversationId(request.conversationId)) {
     throw new Error("That chat is on another computer; it can't run on this one.");
   }

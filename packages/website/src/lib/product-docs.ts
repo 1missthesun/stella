@@ -27,13 +27,13 @@ const MODELS = (): string => `Stella is the app; the thinking comes from a model
 ## Use an AI plan you already pay for
 Stella adds no charge and no limit of its own on these; use counts against that plan. Sign in under Settings › AI plans.
 - **ChatGPT** (Plus, Pro and other ChatGPT plans): Sign in with ChatGPT, then turn on "Enable ChatGPT plan use" for the account. Works on your computers and in the cloud.
-- **Claude** (Pro or Max): through Claude Code, Anthropic's own tool. Stella installs it in one click if it's missing, keeps it updated and repairs a broken install. Sign in on each computer or in the cloud; connect several Claude accounts and choose which one each computer uses.
-- **Gemini** (Google AI Pro or Ultra): Sign in with Google in the same tab. Gemini runs on the computer you signed in on and shows in the model picker on that computer and on your phone.
+- **Claude** (Pro, Max, Ultra, or a Team or Enterprise seat): through Claude Code, Anthropic's own tool. Stella installs it in one click if it's missing, keeps it updated and repairs a broken install. Sign in on each computer or in the cloud; connect several Claude accounts and choose which one each computer uses.
+- **Gemini** (a personal Google account; Google AI Pro and Ultra give the most use): Sign in with Google in the same tab. Gemini runs on the computer you signed in on and shows in the model picker on that computer and on your phone.
 
 When a plan hits its own usage limit, a card in the chat shows what paused, with a Resume button.
 
 ## Stella's own models
-With a Stella account, Stella's hosted models work with nothing to set up. Free includes a one-time trial (~45 replies or ~10 min live voice) on Muse Ember. Plus (${planPriceLabel("plus")}) gives you a smarter Stella (GPT-6.1 Terra in main chat, Muse Ember in tasks; ~500 replies or ~300 min live voice a month). Pro (${planPriceLabel("pro")}) and Max (${planPriceLabel("max")}) run GPT-6.1 Terra everywhere — in chat and every task — with more usage (~450 smarter replies or ~800 min live voice on Pro; ~950 smarter replies or ~1,700 min live voice on Max). See ${docUrl("plans-privacy-and-self-hosting")}.
+With a Stella account, Stella's hosted models work with nothing to set up. Free includes a one-time trial on DeepSeek V4.1 Flash, for chat and tasks; live voice comes with the paid plans. Plus (${planPriceLabel("plus")}), Pro (${planPriceLabel("pro")}) and Max (${planPriceLabel("max")}) give you a smarter Stella: GPT-6.1 Terra in the main chat, DeepSeek V4.1 Flash in tasks. Each includes live voice, image, video, music and 3D, and the cloud. They differ in how much use they include: Pro gives 2.5 times Plus's usage and Max 5 times, from one shared budget. See ${docUrl("plans-privacy-and-self-hosting")}.
 
 ## Your own API keys
 Add a key from the model picker: Anthropic, OpenAI, Google, xAI, OpenRouter, Vercel AI Gateway, Cerebras, Hugging Face, Kimi (Moonshot), MiniMax, Z.AI, OpenCode, and GitHub Copilot by sign-in. A key added while signed in is saved to your Stella account, so it also works on your phone and in the cloud; signed out, it stays on that computer. Stella never bills use on your own key. New models from your providers appear in the picker as soon as they are released, and any unlisted model id can be typed in.
@@ -98,7 +98,7 @@ Signed in: conversations (Settings › Privacy › Save chat history in the clou
 `;
 
 const BROWSER_AND_COMPUTER = (): string => `## In your own browser: Stella for Chrome
-- The Stella for Chrome extension (Chrome, Arc, Brave and Edge) lets Stella work in your browser, signed in as you, in a tab group of her own so your tabs stay yours.
+- The Stella for Chrome extension (Chrome, Arc, Brave and Edge) lets Stella work in your browser, signed in as you, in tabs of her own that close when she is done.
 - Tabs Stella opened for a task close a few minutes after it ends and come back if it resumes; tabs you took over stay open.
 - Settings › General › Stella for Chrome chooses which browser Stella uses when several have the extension.
 
@@ -238,14 +238,11 @@ MIT licence: https://github.com/1missthesun/stella.
 
 const planLine = (id: (typeof PLAN_ORDER)[number]): string => {
   const plan = PLAN_CATALOG[id];
-  const extras = [
-    ...plan.includes,
-    plan.cloudContainers ? "tasks in the cloud" : "tasks on your own computers",
-  ];
+  const extras = plan.cloudContainers ? plan.includes : [...plan.includes, "tasks on your own computers"];
   const what = id === "free"
     ? "the full app on your own ChatGPT, Claude or Gemini plan, API keys or local models, plus a one-time free trial of Stella's models"
     : plan.tagline.toLowerCase();
-  return `- **${plan.label}** — ${planPriceLabel(id)}: ${what}; ${extras.join(", ")}.`;
+  return `- **${plan.label}** — ${planPriceLabel(id)}: ${what}; ${extras.join("; ")}.`;
 };
 
 const PLANS_PRIVACY_SELF_HOST = (): string => `## Plans
@@ -257,7 +254,7 @@ Every plan includes: ${sentenceList(INCLUDED_IN_EVERY_PLAN)}.
 On your own ChatGPT, Claude or Gemini plan, Stella costs nothing on top and sets no limit of its own. Free needs no credit card. Live voice conversation comes with every paid plan; dictation, read-aloud and "Hey Stella" are on every plan.
 
 ## The usage budget
-One budget pays for everything Stella runs on her side: ${sentenceList(BUDGET_COVERS)}. Replies and live voice share the same budget. 5-hour and weekly limits pace your usage across the month so one busy stretch can't use it all up. Near a limit, new chats and tasks start on a lighter model until it resets while conversations already running keep their model. If you hit 100%, that use pauses until it resets; extra credit keeps it going. Work on your own plan, API keys or local models doesn't touch it. See usage and change plans in Plan & usage.
+One budget pays for everything Stella runs on her side: ${sentenceList(BUDGET_COVERS)}. Replies, tasks, live voice, media and the cloud all share it, in any mix: Pro gives 2.5 times Plus's budget and Max 5 times, so the multiple holds whatever you use. Spent only on live voice, it lasts about 400 minutes a month on Plus, 1,000 on Pro and 2,000 on Max. 5-hour and weekly limits pace your usage across the month so one busy stretch can't use it all up. Near a limit, new chats and tasks start on a lighter model until it resets while conversations already running keep their model. If you hit 100%, that use pauses until it resets; extra credit keeps it going. Work on your own plan, API keys or local models doesn't touch it. See usage and change plans in Plan & usage.
 
 ## Without an account
 The desktop app works signed out, on your own ChatGPT, Claude or Gemini plan, API keys or local models. Conversations, memory and files stay on your computer and nothing about your conversations goes to Stella's servers. Sign in later and choose whether to add them to your account.

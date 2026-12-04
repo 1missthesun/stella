@@ -124,6 +124,12 @@ export type PlanDefinition = {
     modelRequestsAtOnce: number;
     modelRequestsPerMinute: number;
     modelBudgetChunkUsd: number;
+    /**
+     * The least a session capability gets while the plan has that much left:
+     * one long request on the plan's main-chat model must fit in it, so a
+     * capability sized at a quarter of what's left can't refuse it near a limit.
+     */
+    modelHoldFloorUsd: number;
     /** Drive is limited by total size only; there is no per-plan file count. */
     driveBytes: number;
     driveFileBytes: number;
@@ -165,8 +171,21 @@ const DRIVE_BYTES = {
 const driveLine = (plan: keyof typeof DRIVE_BYTES): string =>
   `${formatStorageSize(DRIVE_BYTES[plan])} of Drive storage`;
 
+/**
+ * What every paid plan gives. All of it draws on the plan's one budget, so the
+ * cards name no per-feature allowance (no voice minutes): Pro and Max are
+ * stated as multiples of Plus's budget, which hold for any mix of use.
+ */
+const PAID_PLAN_INCLUDES = [
+  "Stella's models included",
+  "Live voice included",
+  "Image, video, music and 3D included",
+  "Cloud included, so tasks keep running with your computer off",
+] as const;
+
+/** Every paid plan: a quarter of its monthly allowance per 5 hours, half per week. */
 const paidBudget = (monthlyUsd: number): PlanBudget => ({
-  rollingUsd: Math.round(monthlyUsd * 0.2 * 100) / 100,
+  rollingUsd: Math.round(monthlyUsd * 0.25 * 100) / 100,
   rollingWindowHours: 5,
   weeklyUsd: Math.round(monthlyUsd * 0.5 * 100) / 100,
   monthlyUsd,
@@ -193,6 +212,8 @@ export const PLAN_CATALOG: Readonly<Record<BillingPlan, PlanDefinition>> = {
       modelRequestsAtOnce: MODEL_REQUESTS_AT_ONCE.free,
       modelRequestsPerMinute: 360,
       modelBudgetChunkUsd: 0.25,
+      // DeepSeek V4.1 Flash 1017 on DeepInfra: ~200K tokens of uncached input.
+      modelHoldFloorUsd: 0.02,
       driveBytes: DRIVE_BYTES.free,
       driveFileBytes: 25 * MB,
       crewPreviewBytes: 250 * MB,
@@ -201,7 +222,7 @@ export const PLAN_CATALOG: Readonly<Record<BillingPlan, PlanDefinition>> = {
     },
     tagline: "Try Stella",
     includes: [
-      "~45 replies or ~10 min live voice (one-time)",
+      "One-time trial of Stella's models",
       "Dictation and read-aloud",
       "Bring your own models and keys",
       driveLine("free"),
@@ -213,13 +234,15 @@ export const PLAN_CATALOG: Readonly<Record<BillingPlan, PlanDefinition>> = {
     monthlyPriceCents: 2_000,
     currency: "usd",
     interval: "month",
-    budget: paidBudget(15),
+    budget: paidBudget(20),
     cloudContainers: true,
     mediaGeneration: true,
     limits: {
       modelRequestsAtOnce: MODEL_REQUESTS_AT_ONCE.paid,
       modelRequestsPerMinute: 600,
       modelBudgetChunkUsd: 1,
+      // Terra: ~200K tokens of uncached input with a 16K-token reply.
+      modelHoldFloorUsd: 0.3,
       driveBytes: DRIVE_BYTES.plus,
       driveFileBytes: 100 * MB,
       crewPreviewBytes: 1 * GB,
@@ -227,12 +250,7 @@ export const PLAN_CATALOG: Readonly<Record<BillingPlan, PlanDefinition>> = {
       readAloudCharsPerDay: 300_000,
     },
     tagline: "Smarter Stella",
-    includes: [
-      "~500 replies or ~300 min live voice a month",
-      "Smarter model in chat",
-      "Image, video, music and 3D generation",
-      driveLine("plus"),
-    ],
+    includes: [...PAID_PLAN_INCLUDES, driveLine("plus")],
   },
   pro: {
     id: "pro",
@@ -240,27 +258,22 @@ export const PLAN_CATALOG: Readonly<Record<BillingPlan, PlanDefinition>> = {
     monthlyPriceCents: 5_000,
     currency: "usd",
     interval: "month",
-    budget: paidBudget(40),
+    budget: paidBudget(50),
     cloudContainers: true,
     mediaGeneration: true,
     limits: {
       modelRequestsAtOnce: MODEL_REQUESTS_AT_ONCE.paid,
       modelRequestsPerMinute: 1_000,
       modelBudgetChunkUsd: 2,
+      modelHoldFloorUsd: 0.3,
       driveBytes: DRIVE_BYTES.pro,
       driveFileBytes: 250 * MB,
       crewPreviewBytes: 5 * GB,
       scheduleFiresPerDay: 120,
       readAloudCharsPerDay: 1_000_000,
     },
-    tagline: "Smarter everywhere, more use",
-    includes: [
-      "~450 smarter replies or ~800 min live voice a month",
-      "Smarter model in chat and every task",
-      "Run many tasks at once",
-      "Image, video, music and 3D generation",
-      driveLine("pro"),
-    ],
+    tagline: "Smarter Stella, more use",
+    includes: ["2.5x the usage of Plus", "Run many tasks at once", ...PAID_PLAN_INCLUDES, driveLine("pro")],
   },
   max: {
     id: "max",
@@ -268,26 +281,22 @@ export const PLAN_CATALOG: Readonly<Record<BillingPlan, PlanDefinition>> = {
     monthlyPriceCents: 10_000,
     currency: "usd",
     interval: "month",
-    budget: paidBudget(85),
+    budget: paidBudget(100),
     cloudContainers: true,
     mediaGeneration: true,
     limits: {
       modelRequestsAtOnce: MODEL_REQUESTS_AT_ONCE.paid,
       modelRequestsPerMinute: 1_500,
       modelBudgetChunkUsd: 4,
+      modelHoldFloorUsd: 0.3,
       driveBytes: DRIVE_BYTES.max,
       driveFileBytes: 500 * MB,
       crewPreviewBytes: 10 * GB,
       scheduleFiresPerDay: 240,
       readAloudCharsPerDay: 2_000_000,
     },
-    tagline: "Smarter everywhere, highest use",
-    includes: [
-      "~950 smarter replies or ~1,700 min live voice a month",
-      "Smarter model in chat and every task",
-      "Image, video, music and 3D generation",
-      driveLine("max"),
-    ],
+    tagline: "Smarter Stella, highest use",
+    includes: ["5x the usage of Plus", ...PAID_PLAN_INCLUDES, driveLine("max")],
   },
 };
 

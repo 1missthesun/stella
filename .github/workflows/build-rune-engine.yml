@@ -27,32 +27,41 @@ env:
   PROFILE: ${{ inputs.profile || 'dist' }}
 
 jobs:
+  # Pushes skip macOS: Stella's darwin engines are built on the Mac, and hosted macOS runners are often
+  # unavailable ("not acquired"), which turned every push run red. Run the workflow by hand for all six.
+  # The lists are picked here because a matrix `exclude` on an include-only matrix drops every job.
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      engines: ${{ steps.pick.outputs.engines }}
+      launchers: ${{ steps.pick.outputs.launchers }}
+    steps:
+      - id: pick
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          engines='[
+            {"platform":"linux-x64","runner":"ubuntu-24.04","target":"x86_64-unknown-linux-gnu"},
+            {"platform":"linux-arm64","runner":"ubuntu-24.04-arm","target":"aarch64-unknown-linux-gnu"},
+            {"platform":"darwin-arm64","runner":"macos-15","target":"aarch64-apple-darwin"},
+            {"platform":"darwin-x64","runner":"macos-15","target":"x86_64-apple-darwin"},
+            {"platform":"win-x64","runner":"windows-2025","target":"x86_64-pc-windows-msvc","exe":".exe"},
+            {"platform":"win-arm64","runner":"windows-11-arm","target":"aarch64-pc-windows-msvc","exe":".exe"}]'
+          launchers='[{"os":"linux","runner":"ubuntu-24.04"},{"os":"windows","runner":"ubuntu-24.04"},{"os":"macos","runner":"macos-15"}]'
+          if [ "$EVENT" = push ]; then
+            engines=$(jq -c 'map(select(.runner | startswith("macos") | not))' <<<"$engines")
+            launchers=$(jq -c 'map(select(.runner | startswith("macos") | not))' <<<"$launchers")
+          fi
+          echo "engines=$(jq -c . <<<"$engines")" >> "$GITHUB_OUTPUT"
+          echo "launchers=$(jq -c . <<<"$launchers")" >> "$GITHUB_OUTPUT"
+
   engine:
     name: engine (${{ matrix.platform }})
+    needs: plan
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - platform: linux-x64
-            runner: ubuntu-24.04
-            target: x86_64-unknown-linux-gnu
-          - platform: linux-arm64
-            runner: ubuntu-24.04-arm
-            target: aarch64-unknown-linux-gnu
-          - platform: darwin-arm64
-            runner: macos-15
-            target: aarch64-apple-darwin
-          - platform: darwin-x64
-            runner: macos-15
-            target: x86_64-apple-darwin
-          - platform: win-x64
-            runner: windows-2025
-            target: x86_64-pc-windows-msvc
-            exe: .exe
-          - platform: win-arm64
-            runner: windows-11-arm
-            target: aarch64-pc-windows-msvc
-            exe: .exe
+        include: ${{ fromJSON(needs.plan.outputs.engines) }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     defaults:
@@ -142,6 +151,9 @@ jobs:
   linux-launch:
     name: launch (linux-x64, headless sway + lavapipe)
     needs: engine
+    # Runs on its own platform's engine even when another platform's build failed or lost its runner;
+    # a missing engine fails the download step.
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -174,7 +186,7 @@ jobs:
           unzip -q "$RUNNER_TEMP/bun.zip" -d "$RUNNER_TEMP"
           echo "BUN=$RUNNER_TEMP/bun-linux-x64/bun" >> "$GITHUB_ENV"
           ELECTRON_SKIP_BINARY_DOWNLOAD=1 "$RUNNER_TEMP/bun-linux-x64/bun" install --frozen-lockfile \
-            --filter ./ --filter @stella/desktop --filter @stella/desktop-ui --filter @stella/desktop-rune --filter @stella/runtime
+            --filter ./ --filter @stella/desktop --filter @stella/desktop-rune --filter @stella/runtime
 
       - name: Launch and screenshot
         env:
@@ -226,9 +238,9 @@ jobs:
           run_dir="$("$BUN" scripts/session.ts dir)"
           trap '"$BUN" scripts/session.ts stop --keep-data || true; cp "$run_dir/host.log" "$out/services-host.log" 2>/dev/null || true' EXIT
           # The copy plays and records through the runner's Pulse (null sink, ci_mic = its monitor): the
-          # harness's muting and stand-in microphone protect a developer's machine, and would leave the
-          # voice loop below nothing to hear.
-          "$BUN" scripts/session.ts start --account signed-out --audible --mic real | tail -n 5
+          # harness's muting, private per-run sink and stand-in microphone protect a developer's machine,
+          # and would leave the voice loop below nothing to hear. --speakers: this runner has no speakers.
+          "$BUN" scripts/session.ts start --account signed-out --audible --mic real --speakers | tail -n 5
           audio='const a = new Audio("/sounds/message-chime.mp3"); a.volume = 0.5; const t0 = performance.now();
             const ended = new Promise((resolve, reject) => { a.onended = () => resolve(performance.now() - t0); a.onerror = () => reject(new Error(a.error?.message ?? "error")); setTimeout(() => reject(new Error("no ended in 15 s")), 15000); });
             await a.play(); const playingMs = performance.now() - t0; const endedMs = await ended;
@@ -281,6 +293,9 @@ jobs:
   windows-launch:
     name: launch (win-x64, WebView2)
     needs: engine
+    # Runs on its own platform's engine even when another platform's build failed or lost its runner;
+    # a missing engine fails the download step.
+    if: ${{ !cancelled() }}
     runs-on: windows-2025
     timeout-minutes: 45
     defaults:
@@ -305,7 +320,7 @@ jobs:
           bun=$(find "$RUNNER_TEMP/bun" -name bun.exe | head -n1)
           echo "BUN=$bun" >> "$GITHUB_ENV"
           ELECTRON_SKIP_BINARY_DOWNLOAD=1 "$bun" install --frozen-lockfile \
-            --filter ./ --filter @stella/desktop --filter @stella/desktop-ui --filter @stella/desktop-rune --filter @stella/runtime
+            --filter ./ --filter @stella/desktop --filter @stella/desktop-rune --filter @stella/runtime
 
       - name: Native helpers (meeting_capture, stella_show)
         shell: pwsh
@@ -378,16 +393,11 @@ jobs:
 
   launchers:
     name: launcher compiles (${{ matrix.os }})
+    needs: plan
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: linux
-            runner: ubuntu-24.04
-          - os: windows
-            runner: ubuntu-24.04
-          - os: macos
-            runner: macos-15
+        include: ${{ fromJSON(needs.plan.outputs.launchers) }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     steps:

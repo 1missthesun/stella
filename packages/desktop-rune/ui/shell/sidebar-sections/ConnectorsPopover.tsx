@@ -1,12 +1,21 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
-import type { ElectronNativeIntegration } from "@/shared/types/electron";
+import type { NativeIntegration } from "@/shared/types/desktop";
 import { useT } from "@/shared/i18n";
 import { EmptyState, Icon, Icons } from "../../kit";
 import { Popover, PopoverBody, PopoverContent } from "../../kit/compat";
-import { fontSize, look, mix, mixOklch, radius, useTokens, weight } from "../../theme";
+import { fontSize, look, mix, mixOklch, radius, useTokens, weight, derive, type Tokens } from "../../theme";
+
+const connectorsLook = (t: Tokens) =>
+  derive(t, "connectors-popover", (k) => ({
+    rowHover: mixOklch(k.c.foreground, 5, "transparent"),
+    iconFallbackFill: mixOklch(k.c.foreground, 10, "transparent"),
+    enabledBorder: mix(k.c.accent, 55, k.c.border),
+    enabledFill: mix(k.c.accent, 12, "transparent"),
+    primaryBadgeFill: mix(k.c.accent, 14, "transparent"),
+  }));
 
 type Phase = "idle" | "loading" | "ready" | "error";
-type NativeIntegrationsApi = NonNullable<typeof window.electronAPI>["nativeIntegrations"];
+type NativeIntegrationsApi = NonNullable<typeof window.desktop>["nativeIntegrations"];
 
 const SM = look(fontSize.sm, weight.regular);
 const META = look(11, weight.regular);
@@ -31,14 +40,14 @@ export function ConnectorsPopover({
   const t = useT();
   const tk = useTokens();
   const [phase, setPhase] = useState<Phase>("idle");
-  const [connectors, setConnectors] = useState<ElectronNativeIntegration[]>([]);
+  const [connectors, setConnectors] = useState<NativeIntegration[]>([]);
   const [busyIds, setBusyIds] = useState<ReadonlySet<string>>(new Set());
   const [accountErrors, setAccountErrors] = useState<Readonly<Record<string, string>>>({});
   const [query, setQuery] = useState("");
   const [searchFocused, setSearchFocused] = useState(false);
 
   const load = useCallback(async () => {
-    const api = window.electronAPI?.nativeIntegrations;
+    const api = window.desktop?.nativeIntegrations;
     if (!api?.list) {
       setPhase("error");
       return;
@@ -58,11 +67,20 @@ export function ConnectorsPopover({
     else setQuery("");
   }, [load, open]);
 
+  const searchIndex = useMemo(
+    () =>
+      connectors.map((connector) => ({
+        connector,
+        haystack: `${connector.name} ${connector.category} ${connector.description}`.toLowerCase(),
+      })),
+    [connectors],
+  );
+
   const visibleConnectors = useMemo(() => {
     const trimmed = query.trim().toLowerCase();
     if (!trimmed) return connectors;
-    return connectors.filter((connector) => `${connector.name} ${connector.category} ${connector.description}`.toLowerCase().includes(trimmed));
-  }, [connectors, query]);
+    return searchIndex.filter((entry) => entry.haystack.includes(trimmed)).map((entry) => entry.connector);
+  }, [connectors, searchIndex, query]);
 
   const markBusy = (key: string, busy: boolean) =>
     setBusyIds((current) => {
@@ -72,8 +90,8 @@ export function ConnectorsPopover({
       return next;
     });
 
-  const toggle = useCallback(async (connector: ElectronNativeIntegration) => {
-    const api = window.electronAPI?.nativeIntegrations;
+  const toggle = useCallback(async (connector: NativeIntegration) => {
+    const api = window.desktop?.nativeIntegrations;
     if (!api) return;
     markBusy(connector.id, true);
     try {
@@ -85,8 +103,8 @@ export function ConnectorsPopover({
     }
   }, []);
 
-  const changeAccounts = useCallback(async (connector: ElectronNativeIntegration, busyKey: string, run: (api: NativeIntegrationsApi) => Promise<ElectronNativeIntegration>) => {
-    const api = window.electronAPI?.nativeIntegrations;
+  const changeAccounts = useCallback(async (connector: NativeIntegration, busyKey: string, run: (api: NativeIntegrationsApi) => Promise<NativeIntegration>) => {
+    const api = window.desktop?.nativeIntegrations;
     if (!api) return;
     markBusy(busyKey, true);
     setAccountErrors((current) => {
@@ -121,7 +139,8 @@ export function ConnectorsPopover({
       {text}
     </text>
   );
-  const enabledPill = { border: mix(tk.c.accent, 55, tk.c.border), fill: mix(tk.c.accent, 12, "transparent"), color: tk.c.textStrong };
+  const l = connectorsLook(tk);
+  const enabledPill = { border: l.enabledBorder, fill: l.enabledFill, color: tk.c.textStrong };
   const pill = (enabled: boolean) => ({
     h: 24,
     px: 10 + 1,
@@ -183,9 +202,9 @@ export function ConnectorsPopover({
           ) : phase === "error" ? (
             status(statusText(t("shell.connectors.desktopRequired")), "alert")
           ) : connectors.length === 0 ? (
-            status(statusText(t("shell.connectors.empty")))
+            <EmptyState id="connectors-popover-empty" motif="apps" size="compact" title={t("shell.connectors.empty")} />
           ) : visibleConnectors.length === 0 ? (
-            <EmptyState id="connectors-popover-no-matches" motif="search" size="compact" title={t("shell.connectors.noMatchesTitle")} body={t("shell.connectors.noMatchesBody")} />
+            <EmptyState id="connectors-popover-no-matches" motif="search" size="compact" title={t("shell.connectors.noMatchesTitle")} detail={`“${query.trim()}”`} />
           ) : (
             <col id="connectors-popover-list" role="list" gap={1} maxH={LIST_MAX_H} scrollY>
               {visibleConnectors.map((connector) => {
@@ -196,13 +215,13 @@ export function ConnectorsPopover({
                 const addBusy = busyIds.has(addKey);
                 return (
                   <col key={connector.id} role="listitem">
-                    <row align="center" gap={10} minH={40} py={5} px={6} radius={radius.md} hoverFill={mixOklch(tk.c.foreground, 5, "transparent")}>
+                    <row align="center" gap={10} minH={40} py={5} px={6} radius={radius.md} hoverFill={l.rowHover}>
                       {connector.iconUrl ? (
                         <box w={22} h={22} shrink={false} radius={6} clip={6}>
                           <image src={connector.iconUrl} w={22} h={22} fit="contain" />
                         </box>
                       ) : (
-                        <box w={22} h={22} shrink={false} center radius={6} fill={mixOklch(tk.c.foreground, 10, "transparent")} inert>
+                        <box w={22} h={22} shrink={false} center radius={6} fill={l.iconFallbackFill} inert>
                           <text {...look(11, weight.semibold)} color={tk.c.textWeak}>
                             {connector.name.slice(0, 1).toUpperCase()}
                           </text>
@@ -249,7 +268,7 @@ export function ConnectorsPopover({
                                 {account.email ?? account.label}
                               </text>
                               {account.primary ? (
-                                <box shrink={false} py={1} px={7} radius={radius.full} fill={mix(tk.c.accent, 14, "transparent")}>
+                                <box shrink={false} py={1} px={7} radius={radius.full} fill={l.primaryBadgeFill}>
                                   <text {...look(10.5, weight.medium)} color={tk.c.textStrong}>
                                     {t("shell.connectors.primary")}
                                   </text>

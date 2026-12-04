@@ -1,3 +1,4 @@
+import type { EmoteAccess } from "@stella/contracts/emotes";
 import type { SafeguardBlockInfo } from "@stella/contracts/safeguard-block";
 import { reportStatusOf, type AgentAttemptOutcome } from "@stella/contracts/agent-status";
 import type { DevicesResponse } from "@stella/contracts/turn-plane/placement";
@@ -84,6 +85,14 @@ export class CliTurnFailedError extends Error {
   }
 }
 
+/** The pi run failed because no provider would serve its Stella model; `notice` is what the chat shows. */
+export class ModelUnavailableTurnError extends Error {
+  constructor(readonly notice: string) {
+    super("Stella could not answer this turn (model_unavailable).");
+    this.name = "ModelUnavailableTurnError";
+  }
+}
+
 export class SafeguardBlockedError extends Error {
   constructor(readonly info: SafeguardBlockInfo) {
     super("The model's safety system stopped the reply.");
@@ -95,12 +104,14 @@ export const cloudExecutionContext = (
   turn: Pick<ChatTurnRequest, "audience">,
   destinations: DevicesResponse | null,
   emailAccounts?: string[] | null,
+  emotes?: EmoteAccess | null,
 ): ExecutionContextSnapshot =>
   createExecutionContextSnapshot({
     devices: destinations?.devices ?? null,
     destination: { kind: "cloud" },
     media: { stella: mediaAccessForAudience(turn.audience) },
     ...(emailAccounts?.length ? { email: { accounts: emailAccounts } } : {}),
+    ...(emotes ? { emotes } : {}),
   });
 
 export const piModelSpec = (

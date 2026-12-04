@@ -1,13 +1,14 @@
 import { useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 import { copyTextToClipboard } from "@/shared/lib/clipboard";
 import { showToast } from "@/ui/toast";
-import { canvasLinkKey, useCanvasLink, useCanvasShare, useSharedCanvasLinks, useViewLink, type CanvasLinkVisibility, type SharedCanvasLink } from "@/features/canvas-share/canvas-share-context";
+import { useCanvasShare, useDocumentLink, useSharedCanvasLinks, useViewLink, type CanvasLinkVisibility, type SharedCanvasLink } from "@/features/canvas-share/canvas-share-context";
+import { useCanvasShareDocument } from "./canvas-share-document";
 import type { CanvasHtmlItem } from "@/shell/display/canvas-tab/canvas-items";
 import { useT } from "@/shared/i18n";
 import { deviceFileMissingMessage } from "@stella/contracts/device-files";
 import { SHARE_MAX_HTML_BYTES } from "@stella/contracts/backend/shares";
 import { DisplayFileSourceContext, type DisplayFileSource } from "@/shared/hooks/display-file-source";
-import { Icon, Icons, Popover, withStroke, type IconData } from "../../../kit";
+import { Icon, Icons, Popover, Spinning, withStroke, type IconData } from "../../../kit";
 import { derive, fontSize, look, mixOklch, radius, useTokens, type Tokens } from "../../../theme";
 import { onPhone } from "../../phone";
 import type { ViewerShareTarget } from "../../workspace-stage/viewer-share";
@@ -16,7 +17,7 @@ const decoder = new TextDecoder("utf-8");
 
 const readCanvasHtml = async (filePath: string, source: DisplayFileSource | null): Promise<string> => {
   if (source) return decoder.decode((await source.read(filePath)).bytes);
-  const readFile = window.electronAPI?.display?.readFile;
+  const readFile = window.desktop?.display?.readFile;
   if (typeof readFile !== "function") throw new Error("Canvas file access requires the Stella desktop app.");
   const result = await readFile(filePath);
   if (result.missing) throw new Error(deviceFileMissingMessage(result.reason, filePath));
@@ -43,13 +44,15 @@ const publishFailureReason = (error: unknown): string | null => {
   return (code === "BAD_REQUEST" || code === "NOT_FOUND") && error instanceof Error ? error.message : null;
 };
 
+/** The account Drive page to publish by path (with the files beside it); any other page is shared by its HTML. */
 const drivePathOf = (item: CanvasHtmlItem, source: DisplayFileSource | null): string | null => {
+  if (source?.driveOwner || item.driveOwner) return null;
   const path = item.cloudDrivePath ?? source?.drivePath ?? (item.driveBacked ? item.filePath.replace(/^\/+/u, "") : null);
   return path && /\.html?$/iu.test(path) ? path : null;
 };
 
 const openInSystemBrowser = (url: string): void => {
-  window.electronAPI?.system.openExternal?.(url);
+  window.desktop?.system.openExternal?.(url);
 };
 
 const formatDate = (ms: number): string => {
@@ -61,15 +64,6 @@ const formatDate = (ms: number): string => {
 };
 
 const isPublicLink = (link: SharedCanvasLink): boolean => link.visibility !== "private";
-
-const canvasKeyOf = (item: CanvasHtmlItem): string | null =>
-  canvasLinkKey(
-    item.slug ??
-      item.filePath
-        .split(/[\\/]/)
-        .pop()
-        ?.replace(/\.html?$/i, ""),
-  );
 
 const shareLook = (t: Tokens) =>
   derive(t, "canvas-share", (t) => ({
@@ -111,7 +105,11 @@ const useCopyLink = () => {
 
 function GlyphIcon({ icon, size, strokeWidth, color, hoverColor, spin }: { icon: IconData; size: number; strokeWidth: number; color: string; hoverColor: string; spin?: number }) {
   const data = withStroke(icon, strokeWidth);
-  return <icon svg={data.body} name={data.name} view={data.view} size={size} color={color} hoverColor={hoverColor} spin={spin} />;
+  return (
+    <Spinning spin={spin} size={size}>
+      <icon svg={data.body} name={data.name} view={data.view} size={size} color={color} hoverColor={hoverColor} />
+    </Spinning>
+  );
 }
 
 /** `.canvas-share__btn`: a frosted pill; `--primary` tints the border, `--icon` is a 28pt circle. */
@@ -206,10 +204,10 @@ function CanvasLinkPanel({ item }: { item: CanvasHtmlItem }) {
   const tk = useTokens();
   const share = useCanvasShare();
   const fileSource = useContext(DisplayFileSourceContext);
-  const canvas = canvasKeyOf(item);
-  const linkView = useCanvasLink(share ? canvas : null);
-  const [published, setPublished] = useState<SharedCanvasLink | null>(null);
-  const link = canvas ? linkView.value : published;
+  // The link is this page's own (whose it is and its full path), never one found by its file's name.
+  const document = useCanvasShareDocument(item, fileSource);
+  const linkView = useDocumentLink(share ? document : null);
+  const link = linkView.value;
   const [pending, setPending] = useState<Pending>(null);
   const [failed, setFailed] = useState<{ reason: string | null } | null>(null);
   const drivePath = drivePathOf(item, fileSource);
@@ -217,20 +215,16 @@ function CanvasLinkPanel({ item }: { item: CanvasHtmlItem }) {
 
   const setVisibility = useCallback(
     async (visibility: CanvasLinkVisibility) => {
-      if (!share) return;
+      if (!share || !document) return;
       setPending(visibility);
       setFailed(null);
       try {
         if (link) {
-          const saved = await share.setVisibility({ slug: link.slug, visibility });
-          if (!canvas) setPublished({ ...link, visibility: saved.visibility });
-        } else if (canvas && drivePath) {
-          await share.saveDriveDocument({ canvas, path: drivePath, title: item.title, visibility });
-        } else if (canvas) {
-          await share.save({ canvas, html: await readShareableHtml(item.filePath, fileSource), title: item.title, visibility });
+          await share.setVisibility({ slug: link.slug, visibility, document });
+        } else if (drivePath) {
+          await share.saveDriveDocument({ document, path: drivePath, title: item.title, visibility });
         } else {
-          const result = await share.publish({ html: await readShareableHtml(item.filePath, fileSource), title: item.title });
-          setPublished({ ...result, title: item.title, createdAt: Date.now(), visibility: "public", canvas: null });
+          await share.save({ document, html: await readShareableHtml(item.filePath, fileSource), title: item.title, visibility });
         }
         showToast(t(visibility === "public" ? "shell.display.canvasShare.toasts.madePublic" : "shell.display.canvasShare.toasts.madePrivate"));
       } catch (error) {
@@ -240,7 +234,7 @@ function CanvasLinkPanel({ item }: { item: CanvasHtmlItem }) {
         setPending(null);
       }
     },
-    [share, link, canvas, drivePath, fileSource, item.filePath, item.title, t],
+    [share, link, document, drivePath, fileSource, item.filePath, item.title, t],
   );
 
   const onOpen = useCallback(async () => {
@@ -255,7 +249,9 @@ function CanvasLinkPanel({ item }: { item: CanvasHtmlItem }) {
     }
   }, [share, link, t]);
 
-  if (canvas && link === undefined && linkView.status !== "error") return <State>{t("common.loading")}</State>;
+  if (document === undefined || (document && link === undefined && linkView.status !== "error")) return <State>{t("common.loading")}</State>;
+  // A paired computer's page whose computer isn't known here can't be named, so it isn't shared.
+  if (document === null) return <State error>{t("shell.display.canvasShare.publishFailed")}</State>;
 
   if (!link) {
     return (
@@ -351,15 +347,15 @@ export function SharedLinksPanel() {
       if (!share) return;
       setBusy(link.slug);
       try {
-        if (link.canvas || link.view) {
-          await share.setVisibility({ slug: link.slug, visibility: "private" });
+        if (link.view || link.document) {
+          await share.setVisibility({ slug: link.slug, visibility: "private", ...(link.document ? { document: link.document } : {}) });
           showToast(t("shell.display.canvasShare.toasts.madePrivate"));
         } else {
           await share.revoke({ slug: link.slug });
           showToast(t("shell.display.canvasShare.toasts.revoked"));
         }
       } catch {
-        showToast(t(link.canvas || link.view ? "shell.display.canvasShare.toasts.visibilityFailed" : "shell.display.canvasShare.toasts.revokeFailed"));
+        showToast(t(link.view || link.document ? "shell.display.canvasShare.toasts.visibilityFailed" : "shell.display.canvasShare.toasts.revokeFailed"));
       } finally {
         setBusy(null);
       }
@@ -383,7 +379,8 @@ export function SharedLinksPanel() {
       ) : (
         <col role="list" gap={4} maxH={320} scrollY>
           {links.map((link) => {
-            const keeps = Boolean(link.canvas || link.view);
+            // A page's or view's link is made private and kept; one saved before links carried their page is taken down.
+            const keeps = Boolean(link.view || link.document);
             const takeDown = t(keeps ? "shell.display.canvasShare.makePrivate" : "shell.display.canvasShare.revoke");
             return (
               <row key={link.slug} role="listitem" align="center" gap={8} pad={8} radius={radius.md} hover={l.rowHover}>
@@ -417,8 +414,9 @@ export function SharedLinksPanel() {
 export const CanvasShareBar = ({ item }: { item: CanvasHtmlItem }) => {
   const t = useT();
   const share = useCanvasShare();
-  const canvas = canvasKeyOf(item);
-  const link = useCanvasLink(share ? canvas : null).value;
+  const fileSource = useContext(DisplayFileSourceContext);
+  const document = useCanvasShareDocument(item, fileSource);
+  const link = useDocumentLink(share ? document : null).value;
   const [shareOpen, setShareOpen] = useState(false);
   const [linksOpen, setLinksOpen] = useState(false);
 
@@ -512,7 +510,7 @@ export function ViewLinkPanel({ viewId }: { viewId: string | null }) {
     setPending("open");
     try {
       const url = await share.viewLink({ slug: link.slug });
-      if (window.electronAPI?.system.openExternal) openInSystemBrowser(url);
+      if (window.desktop?.system.openExternal) openInSystemBrowser(url);
       else window.open(url, "_blank", "noopener,noreferrer");
     } catch {
       showToast(t("shell.display.canvasShare.toasts.openFailed"));
@@ -606,7 +604,8 @@ function SharePopover({ id, open, onOpenChange, renderTrigger, isPublic, childre
 
 function CanvasSharePopover({ item, source, ...props }: SharePopoverProps & { item: CanvasHtmlItem; source: DisplayFileSource | null }) {
   const share = useCanvasShare();
-  const link = useCanvasLink(share ? canvasKeyOf(item) : null).value;
+  const document = useCanvasShareDocument(item, source);
+  const link = useDocumentLink(share ? document : null).value;
   if (!share) return null;
   return (
     <SharePopover {...props} isPublic={link ? isPublicLink(link) : false}>

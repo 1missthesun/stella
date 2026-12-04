@@ -13,6 +13,7 @@ import { createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { parseSharedViewPayload, VIEW_SHARE_PAYLOAD_ELEMENT_ID } from "@stella/contracts/view-share";
 import { installSheet } from "../dom/sheet";
+import { loadMarkdownParser } from "../dom/markdown";
 import { pressedByKeys } from "../dom/host";
 import { modalOpen } from "../dom/overlay";
 import { onEngineEvent, webEngine } from "../engine";
@@ -29,6 +30,7 @@ preloadViews();
 installSheet();
 
 const views = createWebViewsHost({
+  keepSpare: false,
   capabilities: (browser) => ({
     ...browser,
     ask: ONLY_IN_STELLA("stella.ask"),
@@ -61,6 +63,7 @@ try {
 if (!payload) {
   root.textContent = "This shared view couldn't be read.";
 } else {
+  if (payload.source.includes("Markdown")) void loadMarkdownParser();
   const slug = /^\/c\/([^/]+)/u.exec(location.pathname)?.[1] ?? "view";
   // Its own file per link, so each shared view keeps its own storage in this browser.
   const filePath = `shared/${slug}.view.tsx`;

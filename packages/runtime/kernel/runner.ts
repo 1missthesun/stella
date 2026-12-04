@@ -1,4 +1,5 @@
 import { computerOnlyProviderOf } from "@stella/contracts/backend/providers";
+import { BackendRequestError } from "@stella/contracts/backend/client";
 import { readAgentMessageDelivery, readAgentStopResult } from "@stella/contracts/backend/agent-threads";
 import { takeEndedCommands, writeBackgroundExitLog } from "./runner/background-exit-wake.js";
 import {
@@ -12,6 +13,7 @@ import { trialWebSearch } from "./trial-web-search.js";
 import { forkDelayedCall, raceWithTimeoutError } from "./runner/cloud-effect-runtime.js";
 import { scheduleRemotePromptRevalidation } from "./prompts/remote-prompts.js";
 import { createRunnerPiTools } from "./runner/pi-tools.js";
+import { isExtensionSource, loadToolCatalogGeneration, planToolHotSwap } from "./tools/hot-swap.js";
 import { pushedDevices } from "./runner/execution-context.js";
 import { createRuntimeInitialization } from "./runner/runtime-initialization.js";
 import { createAgentReportInbox } from "./runner/agent-report-inbox.js";
@@ -46,7 +48,11 @@ import type {
 const AGENT_CONTROL_TIMEOUT_MS = 20_000;
 
 const withinAgentControlTimeout = <A>(call: Promise<A>, message: string): Promise<A> =>
-  raceWithTimeoutError(call, AGENT_CONTROL_TIMEOUT_MS, () => new Error(message));
+  raceWithTimeoutError(
+    call,
+    AGENT_CONTROL_TIMEOUT_MS,
+    () => new BackendRequestError({ code: "UNAVAILABLE", message, retryable: true, reason: "timeout" }),
+  );
 
 export type { StellaHostRunnerOptions } from "./runner/types.js";
 
@@ -413,6 +419,40 @@ export const createStellaHostRunner = (
     onTaskShellsChanged: (listener) => context.toolHost.onTaskShellsChanged(listener),
     piTools: createRunnerPiTools(context),
     agentHealthCheck,
+    hotSwapTools: async (changedPaths) => {
+      const startedAt = performance.now();
+      // Extensions load from disk and reload in place already (their watcher);
+      // an update that changes them reloads them now rather than restarting.
+      const extensionFiles = changedPaths.filter((file) => isExtensionSource(file));
+      const toolFiles = changedPaths.filter((file) => !isExtensionSource(file));
+      const plan = toolFiles.length > 0 ? planToolHotSwap(context.stellaAppDir, toolFiles) : null;
+      if (plan && !plan.swappable) return { swapped: false, reason: plan.reason };
+      try {
+        let tools = context.toolHost.getToolCatalog().length;
+        if (plan) {
+          const { catalog } = await loadToolCatalogGeneration<typeof import("./tools/defs/index.js")>(plan);
+          if (typeof catalog.buildBuiltinTools !== "function") {
+            return { swapped: false, reason: "the new tool catalog has no buildBuiltinTools" };
+          }
+          tools = context.toolHost.replaceBuiltinTools(catalog.buildBuiltinTools).tools;
+        }
+        // A restart would load the same files, so an extension that fails to
+        // load (or a reload put off while a turn runs, which the watcher
+        // retries) never restarts the worker; the reload logs what happened.
+        if (extensionFiles.length > 0) await runtimeInitialization.reloadUserExtensions();
+        return {
+          swapped: true,
+          tools,
+          reloaded: (plan?.reload.length ?? 0) + extensionFiles.length,
+          ms: Math.round((performance.now() - startedAt) * 10) / 10,
+        };
+      } catch (error) {
+        return {
+          swapped: false,
+          reason: `the edited tools failed to load: ${error instanceof Error ? error.message : String(error)}`,
+        };
+      }
+    },
     warmModelCatalog,
     resolveImageTarget: async (agentType = AGENT_IDS.ORCHESTRATOR) => {
       try {
@@ -571,13 +611,24 @@ export const createStellaHostRunner = (
           args.targetDeviceId === "cloud"
             ? await context.piCloudAgentThreads.execution(computerOnlyProviderOf(args.model) ? undefined : args.model)
             : undefined;
-        return await context.backend.require().call("agentThreads.handoff", {
-          ...args,
-          ...(execution ? { execution } : {}),
-          fromDeviceId: context.deviceId,
-          ownerGeneration: await context.cloudOwnerGeneration(),
-        });
+        // One copy per call: a lost answer is the mover's to settle (agentThreads.settleMove), so a refusal it sees is
+        // the cloud's answer to the only copy it sent, never one that follows a copy lost on the way.
+        return await context.backend.require().call(
+          "agentThreads.handoff",
+          {
+            ...args,
+            ...(execution ? { execution } : {}),
+            fromDeviceId: context.deviceId,
+            ownerGeneration: await context.cloudOwnerGeneration(),
+          },
+          { idempotent: false },
+        );
       },
+      settleMove: async (args) =>
+        await context.backend.require().call("agentThreads.settleMove", {
+          ...args,
+          ownerGeneration: await context.cloudOwnerGeneration(),
+        }),
     },
     agentLogs: {
       append: async (args) => await context.backend.require().call("agentLogs.append", args),

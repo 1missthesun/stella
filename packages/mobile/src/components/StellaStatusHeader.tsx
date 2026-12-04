@@ -40,11 +40,6 @@ import {
   STATUS_PILL_INSET,
   STATUS_PILL_SPRING,
 } from "./StatusPill.types";
-import { runningActivityIndicatorEntries } from "../lib/activity-hub-model";
-import {
-  useActivityHubSelector,
-  type ActivityHubData,
-} from "../lib/main-shell-store";
 import { useColors } from "../theme/theme-context";
 import { fonts } from "../theme/fonts";
 import { useTPlural } from "../i18n";
@@ -56,18 +51,6 @@ const LABEL_TRAILING = 16;
 const SIDE_CLEARANCE = 10 + 44 + 8;
 const SLOT_SETTLE_MS = 560;
 
-const NO_RUNNING_AGENTS: ActivityIndicatorEntry[] = [];
-
-const selectRunning = (hub: ActivityHubData | null): ActivityIndicatorEntry[] =>
-  hub?.tasks ? runningActivityIndicatorEntries(hub.tasks) : NO_RUNNING_AGENTS;
-
-const sameRunning = (
-  a: readonly ActivityIndicatorEntry[],
-  b: readonly ActivityIndicatorEntry[],
-): boolean =>
-  a.length === b.length &&
-  a.every((entry, index) => entry.id === b[index]!.id && entry.title === b[index]!.title);
-
 export function StellaStatusHeader({
   onPress,
 }: {
@@ -75,8 +58,10 @@ export function StellaStatusHeader({
 }) {
   const tPlural = useTPlural();
   const colors = useColors();
-  const running = useActivityHubSelector(selectRunning, sameRunning);
-  const boardCount = useActivityBoard().itemCount;
+  const board = useActivityBoard();
+  const boardCount = board.itemCount;
+  // Counts what spins under Working in the activity menu, so the number and the list agree.
+  const running = board.workingEntries;
   const count = running.length;
   const label = selectActivityIndicatorLabel(running, (total) =>
     tPlural("app.chat.activityPill.tasksInProgress", total),

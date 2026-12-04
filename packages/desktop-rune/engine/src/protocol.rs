@@ -369,6 +369,8 @@ fn decode(frame: &[u8]) -> Vec<Op> {
 /// Largest frame the host sends (blobs included); anything bigger is a corrupted stream.
 const MAX_FRAME: usize = 256 << 20;
 
+// The phone's engine (mobile-rune ffi.rs) reads with this; the desktop takes the views' commands on the way.
+#[allow(dead_code)]
 pub fn read_loop(out: impl Read, tx: mpsc::Sender<Msg>, waker: Arc<Mutex<Option<Waker>>>) {
     read_loop_with(out, tx, waker, |_| {});
 }

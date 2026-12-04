@@ -1,7 +1,7 @@
 import { ChevronDown, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Press, T, tx } from "../kit/compat";
 import { useSettings } from "./settings.styles";
 import { AiryDotItem } from "./AiryControls";
-import { useLayoutEffect, useRef, useState } from "react";
+import { memo, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useT } from "@/shared/i18n";
 import {
   SETTINGS_TAB_GROUPS,
@@ -24,7 +24,7 @@ const tabButtonProps = (tab: SettingsTab, isActive: boolean) => ({
   tabIndex: isActive ? 0 : -1,
 });
 
-export function SettingsRailNav({
+export const SettingsRailNav = memo(function SettingsRailNav({
   tabs,
   activeTab,
   onSelect,
@@ -32,41 +32,44 @@ export function SettingsRailNav({
 }: SettingsNavProps) {
   const s = useSettings();
   const t = useT();
+  const grouped = useMemo(() => {
+    const tabsByKey = new Map(tabs.map((tab) => [tab.key, tab]));
+    return SETTINGS_TAB_GROUPS.map((group) => ({
+      labelKey: group.labelKey,
+      tabs: group.tabs
+        .map((key) => tabsByKey.get(key))
+        .filter((tab): tab is SettingsTabDef => tab !== undefined),
+    })).filter((group) => group.tabs.length > 0);
+  }, [tabs]);
   return (
     <col {...s.settingsRailNav} role="tablist" label={label}>
-      {SETTINGS_TAB_GROUPS.map((group) => {
-        const groupTabs = group.tabs
-          .map((key) => tabs.find((tab) => tab.key === key))
-          .filter((tab): tab is SettingsTabDef => tab !== undefined);
-        if (groupTabs.length === 0) return null;
-        return (
-          <col {...s.settingsRailGroup} key={group.labelKey}>
-            <T w="full" {...s.settingsRailGroupLabel}>
-              {t(group.labelKey)}
-            </T>
-            {groupTabs.map(({ key, labelKey, Icon }) => {
-              const isActive = activeTab === key;
-              return (
-                <Press {...s.settingsRailItem} key={key} {...tabButtonProps(key, isActive)} label={t(labelKey)} hoverGroup onPress={() => onSelect(key)} {...(isActive ? s.settingsRailItemActive : null)}>
-                  <box {...s.settingsRailItemIcon} {...(isActive ? { opacity: 1, hoverOpacity: undefined } : null)}>
-                    <Icon size={16} strokeWidth={1.75} />
-                  </box>
-                  <T {...tx(s.settingsRailItem)} {...(isActive ? tx(s.settingsRailItemActive) : null)} {...s.settingsRailItemLabel}>{t(labelKey)}</T>
-                  {isActive ? <box {...s.settingsRailDot} /> : null}
-                </Press>
-              );
-            })}
-          </col>
-        );
-      })}
+      {grouped.map((group) => (
+        <col {...s.settingsRailGroup} key={group.labelKey}>
+          <T w="full" {...s.settingsRailGroupLabel}>
+            {t(group.labelKey)}
+          </T>
+          {group.tabs.map(({ key, labelKey, Icon }) => {
+            const isActive = activeTab === key;
+            return (
+              <Press {...s.settingsRailItem} key={key} {...tabButtonProps(key, isActive)} label={t(labelKey)} hoverGroup onPress={() => onSelect(key)} {...(isActive ? s.settingsRailItemActive : null)}>
+                <box {...s.settingsRailItemIcon} {...(isActive ? { opacity: 1, hoverOpacity: undefined } : null)}>
+                  <Icon size={16} strokeWidth={1.75} />
+                </box>
+                <T {...tx(s.settingsRailItem)} {...(isActive ? tx(s.settingsRailItemActive) : null)} {...s.settingsRailItemLabel}>{t(labelKey)}</T>
+                {isActive ? <box {...s.settingsRailDot} /> : null}
+              </Press>
+            );
+          })}
+        </col>
+      ))}
     </col>
   );
-}
+});
 
 const BAR_GAP = 18;
 const MORE_KEY = "__more";
 
-export function SettingsBarNav({
+export const SettingsBarNav = memo(function SettingsBarNav({
   tabs,
   activeTab,
   onSelect,
@@ -146,4 +149,4 @@ export function SettingsBarNav({
       </row>
     </col>
   );
-}
+});

@@ -2,14 +2,18 @@ import { Dialog, DialogBody, DialogCloseButton, DialogContent, DialogHeader, Dia
 import { usePlanUsageDialog } from "./plan-usage-dialog.styles";
 import { useBillingScreen } from "./BillingScreen.styles";
 import { preloadUsageSurface } from "../../usage/usage-cache";
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { lazyScreen, useLazyReady } from "../../kit/lazy";
+import { CloudBoundary } from "@/features/cloud/CloudBoundary";
+import { SettingsTabContent } from "../../settings/parts";
 
 const BillingPanel = lazyScreen(() => import("./BillingScreen"), (module) => module.BillingPanel);
+const ProviderAccountsCard = lazyScreen(() => import("../cloud/ProviderAccountsCard"), (module) => module.ProviderAccountsCard);
 const UsagePanel = lazyScreen(() => import("../../usage/App"), (module) => module.UsagePanel);
 
 const TABS = [
   { key: "plan", label: "Plan" },
+  { key: "ai", label: "AI plans" },
   { key: "usage", label: "Usage" },
 ] as const;
 
@@ -24,18 +28,12 @@ export function PlanUsageDialog({ open, onOpenChange }: PlanUsageDialogProps) {
   const s = usePlanUsageDialog();
   const b = useBillingScreen();
   const [tab, setTab] = useState<PlanUsageTab>("plan");
-  const Panel = tab === "plan" ? BillingPanel : UsagePanel;
+  const Panel = tab === "plan" ? BillingPanel : tab === "ai" ? ProviderAccountsCard : UsagePanel;
   const ready = useLazyReady(open, Panel);
   // The dialog first appears with its panel drawn; a later tab switch shows the loading panel meanwhile.
   const shown = useRef(false);
   if (!open) shown.current = false;
   else if (ready) shown.current = true;
-
-  useEffect(() => {
-    if (!open) return;
-    const timer = window.setTimeout(() => preloadUsageSurface("7d"), 120);
-    return () => window.clearTimeout(timer);
-  }, [open]);
 
   return (
     <Dialog open={shown.current} onOpenChange={onOpenChange}>
@@ -69,7 +67,21 @@ export function PlanUsageDialog({ open, onOpenChange }: PlanUsageDialogProps) {
           <DialogCloseButton />
         </DialogHeader>
         <DialogBody {...s.planUsageDialogBody} role="tabpanel" id={`plan-usage-panel-${tab}`} aria-labelledby={`plan-usage-tab-${tab}`}>
-          {ready ? <Panel /> : <col {...b.billingPanel} {...b.billingPanelLoading} aria-busy="true" />}
+          {ready ? (
+            tab === "ai" ? (
+              <col w="full" py={16}>
+                <SettingsTabContent>
+                  <CloudBoundary>
+                    <ProviderAccountsCard />
+                  </CloudBoundary>
+                </SettingsTabContent>
+              </col>
+            ) : (
+              <Panel />
+            )
+          ) : (
+            <col {...b.billingPanel} {...b.billingPanelLoading} aria-busy="true" />
+          )}
         </DialogBody>
       </DialogContent>
     </Dialog>

@@ -1,3 +1,4 @@
+import type { CostPlatform } from "@stella/contracts/billing-tariffs";
 import { Effect } from "effect";
 import { CloudHomeStore, isHomeControlOp, type HomeControlOp } from "./cloud-home-store.js";
 import { builtinViewsSkill } from "./builtin-views-skill.js";
@@ -19,6 +20,7 @@ import type {
   OwnerPurgeMode,
 } from "./owner-store/registry.js";
 import { createGateHost } from "./owner-store/gate-host.js";
+import { ownerClient } from "./owner-store/writer-floor.js";
 import { isUnknownOperation, RpcError, toBackendError } from "./owner-store/errors.js";
 import { crewRefusal } from "./owner-store/crew-scope.js";
 import type { OwnerCrewScope } from "./owner-store/registry.js";
@@ -85,6 +87,7 @@ import {
   cloudSandboxAccess,
   recordBillingIdentity,
   releaseSpend,
+  cancelSpend,
   openHolderGrants,
   reserveSessionGrant,
   type ReplacedGrant,
@@ -123,6 +126,7 @@ import {
   type UserAskRouteInput,
 } from "./owner-store/domains/user-asks.js";
 import {
+  claudeCloudAccount,
   ensureTestClaudeCloudAccount,
   snapshotEngines,
 } from "./owner-store/domains/engines.js";
@@ -134,6 +138,7 @@ import { capabilitySigningKey } from "./capability-signer.js";
 import {
   type AgentMessageDeviceOutcome,
   type AgentStopDeviceOutcome,
+  type AgentStopDeviceReceipt,
   CLOUD_CAPABILITIES,
   DEVICE_PRESENCE_CLOSE,
   DEVICE_PRESENCE_MAX_FRAME_BYTES,
@@ -174,15 +179,21 @@ import type {
   MemoryPolicy,
   MemoryPolicyChange,
 } from "@stella/contracts/turn-plane/memory-policy";
-import type {
-  OwnerFenceAssertInput,
-  OwnerFenceAssertResult,
-  OwnerFenceBeginInput,
-  OwnerFenceLeaseInput,
-  OwnerFenceRegisterResult,
-  OwnerFenceUnregisterInput,
-  OwnerFenceUnregisterResult,
+import {
+  OWNER_FENCE_LEASE_TTL_MS,
+  type OwnerFenceAssertInput,
+  type OwnerFenceAssertResult,
+  type OwnerFenceBeginInput,
+  type OwnerFenceLeaseInput,
+  type OwnerFenceRegisterResult,
+  type OwnerFenceUnregisterInput,
+  type OwnerFenceUnregisterResult,
 } from "./owner-fence.js";
+import type { AgentLogCalls } from "@stella/contracts/backend/agent-logs";
+import { readMemoryPolicy } from "./owner-store/domains/home.js";
+import { EMPTY_NATIVE_HISTORY_CURSOR } from "./native-state-checkpoint.js";
+import type { ResolvedTurnState } from "./turn-state-registry.js";
+import { agentSandboxId, agentTurnSessionId } from "./workspace.js";
 import type {
   TurnStateOwnerOp,
   TurnStateOwnerResult,
@@ -191,13 +202,20 @@ import type {
   OwnerGateAdmitInput,
   OwnerGateAdmission,
   OwnerGateAdmissionWithLease,
+  OwnerGateAdmitAgentStartInput,
+  OwnerGateAdmitAgentStartResult,
   OwnerGateFenceLeaseRequest,
   OwnerGateSnapshotWithLease,
+  PreclaimedAgentStart,
   DispatchRow,
   OwnerGateSubmitInput,
   OwnerGateCancelInput,
+  OwnerGateWithdrawKeyInput,
   OwnerGateDispatchResult,
   OwnerGateStatusResult,
+  AgentSpareClaim,
+  AgentSpareClaudePrewarm,
+  AgentSpareReturnDisposition,
 } from "./owner-gate/types.js";
 import {
   HEADER_PRESENCE_DEVICE_ID,
@@ -207,10 +225,16 @@ import {
   HOSTING_DAY_KEY,
   CODE_RESTART_KEY,
   AGENT_SPARE_KEY,
+  AGENT_SPARE_UNREADY_TTL_MS,
+  AGENT_SPARE_CLAIM_PREFIX,
+  AGENT_SPARE_CLAIM_RETENTION_MS,
+  AGENT_START_PREFIX,
+  AGENT_START_RETENTION_MS,
   AGENT_CONTAINER_USED_KEY,
   AGENT_SPARE_RECENT_USE_MS,
-  AGENT_SPARE_PREWARM_WINDOW_MS,
-  AGENT_SPARE_TURN_AT_KEY,
+  AGENT_SPARE_CLAUDE_CHILD_KEY,
+  AGENT_SPARE_CLAUDE_CHILD_TTL_MS,
+  AGENT_KV_PRUNE_INTERVAL_MS,
   CODE_RESTART_EVERY_MS,
   OWNER_GATE_RUNNING_GRACE_MS,
   SNAPSHOT_TTL_MS,
@@ -227,7 +251,9 @@ import {
   OwnerGateSnapshotError,
   log,
   isRecord,
+  executionUnavailableMessage,
   snapshotAllowsCloudSandbox,
+  snapshotAllowsExecution,
   snapshotAdmissionRefusal,
   refuse,
   dispatchSummary,
@@ -236,15 +262,22 @@ import {
 } from "./owner-gate/support.js";
 import { OwnerGateCloudDispatch } from "./owner-gate/cloud-dispatch.js";
 
+/** Marks a canceled record that only holds a withdrawn send's idempotency key. */
+const WITHDRAWN_KEY_FINGERPRINT = "withdrawn-key";
+
 export type {
   OwnerGateAdmitInput,
   OwnerGateRefusalCode,
   OwnerGateAdmission,
   OwnerGateAdmissionWithLease,
+  OwnerGateAdmitAgentStartInput,
+  OwnerGateAdmitAgentStartResult,
   OwnerGateFenceLeaseRequest,
   OwnerGateSnapshotWithLease,
+  PreclaimedAgentStart,
   OwnerGateSubmitInput,
   OwnerGateCancelInput,
+  OwnerGateWithdrawKeyInput,
   OwnerGateDispatchResult,
   OwnerGateStatusResult,
 } from "./owner-gate/types.js";
@@ -267,7 +300,38 @@ const turnGrantId = (turnId: string): string => `turn:${turnId}`;
 
 const CONVERSATION_SOCKET_REVOKE_TIMEOUT_MS = 5_000;
 
-type AgentSpare = { sandboxId: string; reservedAt: number };
+type AgentSpare = {
+  sandboxId: string;
+  reservedAt: number;
+  threadId?: string;
+  readyAt?: number;
+};
+type AgentSpareClaudeChild = {
+  model: string;
+  reasoningEffort: AgentSpareClaudePrewarm["reasoningEffort"];
+  at: number;
+};
+type AgentSpareClaimRecord = {
+  sandboxId: string;
+  claimedAt: number;
+  threadId?: string;
+  readyAt?: number;
+  disposition?: AgentSpareReturnDisposition;
+};
+type AgentStartAllocation = {
+  turnId: string;
+  ownerGeneration: string;
+  conversationId: string;
+  attemptGeneration: number;
+  threadId: string;
+  slotHolder: string;
+  spareAttemptedByCaller: boolean;
+  spareClaim?: AgentSpareClaim;
+  acquiredSandboxId?: string;
+  lease?: PreclaimedAgentStart["lease"];
+  worldMemoryEmpty: boolean;
+  createdAt: number;
+};
 
 /** How long a mint waits for the gateway to close the device's previous capability. */
 const CLOSE_CAPABILITY_TIMEOUT_MS = 2_000;
@@ -275,6 +339,8 @@ const CLOSE_CAPABILITY_TIMEOUT_MS = 2_000;
 export class OwnerGate extends OwnerGateCloudDispatch {
   private testClaudeChecked = false;
   private readonly holderTurns = new Map<string, Promise<unknown>>();
+  private lastAgentStartPrunedAt = 0;
+  private lastAgentSpareClaimPrunedAt = 0;
 
   /** Runs `work` after any earlier work for the same holder in this object has finished. */
   private async serialByHolder<T>(holder: string, work: () => Promise<T>): Promise<T> {
@@ -379,7 +445,9 @@ export class OwnerGate extends OwnerGateCloudDispatch {
     const store = this.ownerStore();
     const effects = applyOwnerEventsToStore(store.context(null), current);
     store.flush();
-    await this.scheduleAlarm(Date.now());
+    if (store.consumeDeadlinesDirty()) {
+      await this.scheduleAlarm(Date.now());
+    }
     for (const event of current) {
       if (event.kind !== "turn.event" || !event.terminal) continue;
       const outcome = event.terminalStatus;
@@ -405,6 +473,10 @@ export class OwnerGate extends OwnerGateCloudDispatch {
     name: string;
     args: unknown;
     caller: OwnerCaller;
+    /** The HTTP client's `x-stella-capabilities`; absent when another part of the cloud calls on the owner's behalf. */
+    capabilities?: string[];
+    /** Which kind of app made the request (`requestPlatform`), for usage records. */
+    platform?: CostPlatform;
   }): Promise<RpcResponse> {
     await this.ensureTestClaude();
     const store = this.ownerStore();
@@ -421,7 +493,15 @@ export class OwnerGate extends OwnerGateCloudDispatch {
       };
     }
     noteCallerIdentity(db, input.caller);
-    const response = await store.call(input.name, input.args, input.caller);
+    const response = await store.call(
+      input.name,
+      input.args,
+      input.caller,
+      input.capabilities ? ownerClient(input.capabilities, input.platform) : undefined,
+    );
+    if (response.ok && input.name === "memory.files.write") {
+      this.clearWorldMemoryEmpty();
+    }
     if (store.consumeDeadlinesDirty()) {
       await this.scheduleAlarm(Date.now());
     }
@@ -662,7 +742,9 @@ export class OwnerGate extends OwnerGateCloudDispatch {
     }
     const response = await run();
     if (!response.ok && isUnknownOperation(response.error)) await this.#restartOnNewerCode(name);
-    await this.scheduleAlarm(Date.now());
+    // The alarm just set stays as the fallback: it is never less than a second away, and an event is worth less
+    // the longer it waits.
+    await this.flushScheduledJobs(name, Date.now());
     return response;
   }
 
@@ -695,11 +777,24 @@ export class OwnerGate extends OwnerGateCloudDispatch {
         error: toBackendError(new RpcError("NOT_FOUND", `Unknown home operation ${String(input.op)}.`)),
       };
     }
-    return await this.ownerInternal({
+    const response = await this.ownerInternal({
       name: input.op,
       args: input.body,
       ownerGeneration: input.body.ownerGeneration,
     });
+    if (
+      response.ok &&
+      input.op === "memory.legacyImport" &&
+      typeof (response.value as { imported?: unknown } | undefined)?.imported === "number" &&
+      ((response.value as { imported: number }).imported > 0)
+    ) {
+      this.clearWorldMemoryEmpty();
+    }
+    return response;
+  }
+
+  async markWorldMemoryWritten(): Promise<void> {
+    this.clearWorldMemoryEmpty();
   }
 
   async purgeOwnerData(input: {
@@ -710,6 +805,9 @@ export class OwnerGate extends OwnerGateCloudDispatch {
       const result = await this.billingWrite((ctx) => purge(ctx, input.mode));
       if (result.pending) pending.push(domain);
     }
+    this.invalidatePresenceCache();
+    this.invalidateDispatchDeadlines();
+    this.invalidateAlarmAndPendingCaches();
     return { pending };
   }
 
@@ -753,7 +851,13 @@ export class OwnerGate extends OwnerGateCloudDispatch {
       const replaced = await this.closeReplacedCapabilities(holder, ownerGeneration, now);
       return await this.billingWrite((ctx) => {
         recordBillingIdentity(ctx, { identityLevel });
-        return reserveSessionGrant(ctx, { jti, expiresAt, holder, replaced });
+        return reserveSessionGrant(ctx, {
+          jti,
+          expiresAt,
+          holder,
+          replaced,
+          ...(request.minimumMicroCents !== undefined ? { minimumMicroCents: request.minimumMicroCents } : {}),
+        });
       });
     });
     const signed = await signCapability(
@@ -907,6 +1011,10 @@ export class OwnerGate extends OwnerGateCloudDispatch {
     await this.billingWrite((ctx) => releaseSpend(ctx, id));
   }
 
+  async cancelSpend(id: string): Promise<void> {
+    await this.billingWrite((ctx) => cancelSpend(ctx, id));
+  }
+
   async settleHosting(input: {
     receiptId: string;
     sku: "dynamic-worker" | "static-site";
@@ -1026,7 +1134,7 @@ export class OwnerGate extends OwnerGateCloudDispatch {
   async closeOwner(): Promise<{ pending: string[] }> {
     await this.billingWrite((ctx) => beginOwnerPurge(ctx, "delete"));
     await this.closeBilling();
-    await this.ownerStore().runDueJobs();
+    await this.drainDueJobsSerialized(() => this.ownerStore().runDueJobs());
     const store = this.ownerStore();
     const { purge } = readOwnerState(store.context(null).db);
     store.flush();
@@ -1037,7 +1145,7 @@ export class OwnerGate extends OwnerGateCloudDispatch {
     ownerGeneration: string,
     fenceGeneration: string,
   ): Promise<OwnerHomeContext> {
-    return await this.homeContextCache().load({
+    const context = await this.homeContextCache().load({
       ownerGeneration,
       builtins: (await builtinViewsSkill()).versionId,
       assertPolicy: (policy) =>
@@ -1057,6 +1165,9 @@ export class OwnerGate extends OwnerGateCloudDispatch {
         return { memory, skills };
       },
     });
+    return this.isWorldMemoryEmpty()
+      ? { ...context, worldMemoryEmpty: true }
+      : context;
   }
 
   async registerConversationReader(args: {
@@ -1178,6 +1289,8 @@ export class OwnerGate extends OwnerGateCloudDispatch {
             ? error.message
             : "MEMORY_POLICY_UNAVAILABLE",
       };
+    } finally {
+      this.invalidateAlarmAndPendingCaches();
     }
   }
 
@@ -1350,11 +1463,17 @@ export class OwnerGate extends OwnerGateCloudDispatch {
         ),
         this.devices().catch(() => undefined),
       ]);
+      const readySpare = this.ctx.storage.kv.get<AgentSpare>(AGENT_SPARE_KEY);
+      const spareThreadId =
+        readySpare?.readyAt !== undefined && readySpare.threadId
+          ? readySpare.threadId
+          : undefined;
       return {
         admission,
         lease,
         ...(homeContext ? { homeContext } : {}),
         ...(destinations ? { destinations } : {}),
+        ...(spareThreadId ? { spareThreadId } : {}),
       };
     }
     return { admission, lease };
@@ -1475,6 +1594,7 @@ export class OwnerGate extends OwnerGateCloudDispatch {
     const turnId = input.turnId?.trim() ?? "";
     if (!turnId) return;
     this.ctx.storage.sql.exec(`DELETE FROM running WHERE turn_id = ?`, turnId);
+    this.ctx.storage.kv.delete(AGENT_START_PREFIX + turnId);
     await this.billingWrite((ctx) => releaseSpend(ctx, turnGrantId(turnId)));
   }
 
@@ -1494,10 +1614,10 @@ export class OwnerGate extends OwnerGateCloudDispatch {
       `DELETE FROM agent_containers WHERE acquired_at < ?`,
       now - (this.turnTimeoutMs() + OWNER_GATE_RUNNING_GRACE_MS),
     );
-    const held =
-      sql
-        .exec(`SELECT 1 FROM agent_containers WHERE sandbox_id = ?`, sandboxId)
-        .toArray().length > 0;
+    const heldBy = sql
+      .exec<{ holder: string | null }>(`SELECT holder FROM agent_containers WHERE sandbox_id = ?`, sandboxId)
+      .toArray()[0];
+    const held = heldBy !== undefined;
     const running = sql
       .exec<{ count: number }>(`SELECT COUNT(*) AS count FROM agent_containers`)
       .one().count;
@@ -1513,7 +1633,12 @@ export class OwnerGate extends OwnerGateCloudDispatch {
       now,
       input.holder?.trim() || null,
     );
-    this.ctx.storage.kv.put(AGENT_CONTAINER_USED_KEY, now);
+    // A task starting (a new hold, or a new attempt taking one over) is recent task use; a renewal of the same hold
+    // while a long task runs is not.
+    if (!held || (heldBy.holder ?? null) !== (input.holder?.trim() || null)) {
+      this.ctx.storage.kv.put(AGENT_CONTAINER_USED_KEY, now);
+    }
+    this.clearWorldMemoryEmpty();
     return {
       ok: true,
       running: held ? running : running + 1,
@@ -1530,18 +1655,15 @@ export class OwnerGate extends OwnerGateCloudDispatch {
     const sandboxId = input.sandboxId?.trim() ?? "";
     if (!sandboxId) return;
     const holder = input.holder?.trim();
-    if (holder) {
-      this.ctx.storage.sql.exec(
-        `DELETE FROM agent_containers WHERE sandbox_id = ? AND (holder IS NULL OR holder = ?)`,
-        sandboxId,
-        holder,
-      );
-      return;
-    }
-    this.ctx.storage.sql.exec(
-      `DELETE FROM agent_containers WHERE sandbox_id = ?`,
-      sandboxId,
-    );
+    const released = holder
+      ? this.ctx.storage.sql.exec(
+          `DELETE FROM agent_containers WHERE sandbox_id = ? AND (holder IS NULL OR holder = ?)`,
+          sandboxId,
+          holder,
+        ).rowsWritten
+      : this.ctx.storage.sql.exec(`DELETE FROM agent_containers WHERE sandbox_id = ?`, sandboxId).rowsWritten;
+    // A task ending counts as recent task use too, so a long task's owner keeps a spare for the follow-up it prompts.
+    if (released > 0) this.ctx.storage.kv.put(AGENT_CONTAINER_USED_KEY, Date.now());
   }
 
   async agentContainers(): Promise<string[]> {
@@ -1556,17 +1678,21 @@ export class OwnerGate extends OwnerGateCloudDispatch {
 
   /**
    * Names the owner's one spare agent container, booted ahead of its next agent thread: the one already named, else
-   * `candidate`. Null for an owner whose plan has no cloud containers or who has not run one lately.
-   */
-  /**
-   * Names the owner's spare for a caller about to boot or keep it awake. `turn` says a real turn asked; without it
-   * (a composer prewarm) the spare is kept only within AGENT_SPARE_PREWARM_WINDOW_MS of the owner's last real turn.
+   * `candidate`. Null for an owner whose plan has no cloud containers or whose last cloud task is older than
+   * AGENT_SPARE_RECENT_USE_MS: chat turns, typing and the chat's own container never make an owner eligible.
    */
   async reserveAgentSpare(input: {
     candidate: string;
-    turn?: boolean;
+    threadId?: string;
     now?: number;
-  }): Promise<{ sandboxId: string } | null> {
+  }): Promise<{
+    sandboxId: string;
+    threadId?: string;
+    ownerGeneration: string;
+    existing: boolean;
+    ready: boolean;
+    claudePrewarm?: AgentSpareClaudePrewarm;
+  } | null> {
     this.ensureSchema();
     const now = input.now ?? Date.now();
     const candidate = input.candidate?.trim() ?? "";
@@ -1574,40 +1700,543 @@ export class OwnerGate extends OwnerGateCloudDispatch {
     const kv = this.ctx.storage.kv;
     const usedAt = kv.get<number>(AGENT_CONTAINER_USED_KEY);
     if (usedAt === undefined || now - usedAt > AGENT_SPARE_RECENT_USE_MS) return null;
-    if (!PLAN_CATALOG[billingPlan(this.ownerStore().context(null, now)).plan].cloudContainers) return null;
-    if (input.turn === true) kv.put(AGENT_SPARE_TURN_AT_KEY, now);
-    else if (now - Math.max(usedAt, kv.get<number>(AGENT_SPARE_TURN_AT_KEY) ?? 0) > AGENT_SPARE_PREWARM_WINDOW_MS) {
-      return null;
-    }
+    await this.ensureTestClaude();
+    const storeCtx = this.ownerStore().context(null, now);
+    if (!PLAN_CATALOG[billingPlan(storeCtx).plan].cloudContainers) return null;
+    const ownerGeneration = readOwnerState(storeCtx.db).generation;
     const current = kv.get<AgentSpare>(AGENT_SPARE_KEY);
-    if (current) return { sandboxId: current.sandboxId };
-    kv.put(AGENT_SPARE_KEY, { sandboxId: candidate, reservedAt: now } satisfies AgentSpare);
-    return { sandboxId: candidate };
+    if (
+      current &&
+      (current.readyAt !== undefined || now - current.reservedAt <= AGENT_SPARE_UNREADY_TTL_MS)
+    ) {
+      return {
+        sandboxId: current.sandboxId,
+        ...(current.threadId ? { threadId: current.threadId } : {}),
+        ownerGeneration,
+        existing: true,
+        ready: current.readyAt !== undefined,
+      };
+    }
+    let claudePrewarm: AgentSpareClaudePrewarm | undefined;
+    try {
+      const engines = snapshotEngines(storeCtx.db, {
+        cloudSandbox: true,
+        ownerMode: ownerModeEnabled(this.env),
+      });
+      const recentClaudeChild = kv.get<AgentSpareClaudeChild>(AGENT_SPARE_CLAUDE_CHILD_KEY);
+      const claudeChildChoice =
+        recentClaudeChild && now - recentClaudeChild.at <= AGENT_SPARE_CLAUDE_CHILD_TTL_MS
+          ? recentClaudeChild
+          : undefined;
+      const prewarmTarget =
+        engines.execution.engine === "anthropic"
+          ? {
+              model: engines.execution.model,
+              reasoningEffort: engines.execution.reasoningEffort,
+            }
+          : claudeChildChoice
+            ? {
+                model: claudeChildChoice.model,
+                reasoningEffort: claudeChildChoice.reasoningEffort,
+              }
+            : undefined;
+      if (prewarmTarget && !engines.cloudClaudeLoginEnded) {
+        const acct = await claudeCloudAccount(storeCtx);
+        if ("key" in acct) {
+          let memoryEnabled = true;
+          try {
+            memoryEnabled = readMemoryPolicy(storeCtx.db, ownerGeneration).memoryEnabled;
+          } catch {}
+          claudePrewarm = {
+            accountKey: acct.key,
+            model: prewarmTarget.model,
+            reasoningEffort: prewarmTarget.reasoningEffort,
+            memoryEnabled,
+            worldMemoryEmpty: this.isWorldMemoryEmpty(),
+          };
+        }
+      }
+    } catch {}
+    // Re-check AGENT_SPARE_KEY synchronously after awaits so a concurrent reserve/ready
+    // cannot be overwritten by a slower caller.
+    const writeNow = input.now ?? Date.now();
+    const latest = kv.get<AgentSpare>(AGENT_SPARE_KEY);
+    if (
+      latest &&
+      (latest.readyAt !== undefined || writeNow - latest.reservedAt <= AGENT_SPARE_UNREADY_TTL_MS)
+    ) {
+      return {
+        sandboxId: latest.sandboxId,
+        ...(latest.threadId ? { threadId: latest.threadId } : {}),
+        ownerGeneration,
+        existing: true,
+        ready: latest.readyAt !== undefined,
+      };
+    }
+    const threadId = input.threadId?.trim() || undefined;
+    kv.put(AGENT_SPARE_KEY, {
+      sandboxId: candidate,
+      reservedAt: writeNow,
+      ...(threadId ? { threadId } : {}),
+    } satisfies AgentSpare);
+    return {
+      sandboxId: candidate,
+      ...(threadId ? { threadId } : {}),
+      ownerGeneration,
+      existing: false,
+      ready: false,
+      ...(claudePrewarm ? { claudePrewarm } : {}),
+    };
   }
 
-  /** Takes the owner's spare for a new agent thread; the caller boots the next one. */
-  async claimAgentSpare(): Promise<string | null> {
+  async renewAgentSpare(input: { sandboxId: string; now?: number }): Promise<boolean> {
     this.ensureSchema();
+    const sandboxId = input.sandboxId?.trim() ?? "";
+    if (!sandboxId) return false;
     const kv = this.ctx.storage.kv;
     const current = kv.get<AgentSpare>(AGENT_SPARE_KEY);
-    if (!current) return null;
+    if (!current || current.sandboxId !== sandboxId || current.readyAt !== undefined) return false;
+    kv.put(AGENT_SPARE_KEY, {
+      ...current,
+      reservedAt: input.now ?? Date.now(),
+    } satisfies AgentSpare);
+    return true;
+  }
+
+  async markAgentSpareReady(input: { sandboxId: string; now?: number }): Promise<boolean> {
+    this.ensureSchema();
+    const sandboxId = input.sandboxId?.trim() ?? "";
+    if (!sandboxId) return false;
+    const kv = this.ctx.storage.kv;
+    const current = kv.get<AgentSpare>(AGENT_SPARE_KEY);
+    if (!current || current.sandboxId !== sandboxId) return false;
+    kv.put(AGENT_SPARE_KEY, {
+      ...current,
+      readyAt: input.now ?? Date.now(),
+    } satisfies AgentSpare);
+    return true;
+  }
+
+  async clearAgentSpare(input: { sandboxId: string }): Promise<boolean> {
+    this.ensureSchema();
+    const sandboxId = input.sandboxId?.trim() ?? "";
+    if (!sandboxId) return false;
+    const kv = this.ctx.storage.kv;
+    const current = kv.get<AgentSpare>(AGENT_SPARE_KEY);
+    if (!current || current.sandboxId !== sandboxId) return false;
     kv.delete(AGENT_SPARE_KEY);
-    return current.sandboxId;
+    return true;
+  }
+
+  /**
+   * Takes the owner's spare for a new agent thread; the caller boots the next one. The claim names this one handout,
+   * so only its claimer can give the spare back, and a replayed return answers as the first did.
+   */
+  async claimAgentSpareLease(
+    input: { now?: number; requireReady?: boolean; acquireHolder?: string } = {},
+  ): Promise<AgentSpareClaim | null> {
+    this.ensureSchema();
+    const now = input.now ?? Date.now();
+    const kv = this.ctx.storage.kv;
+    this.pruneAgentSpareClaims(now);
+    const current = kv.get<AgentSpare>(AGENT_SPARE_KEY);
+    if (!current) return null;
+    if (current.readyAt === undefined && now - current.reservedAt > AGENT_SPARE_UNREADY_TTL_MS) {
+      kv.delete(AGENT_SPARE_KEY);
+      return null;
+    }
+    if (input.requireReady && current.readyAt === undefined) return null;
+    let slotAcquired = false;
+    if (input.acquireHolder) {
+      kv.delete(AGENT_SPARE_CLAUDE_CHILD_KEY);
+      const slot = await this.acquireAgentContainer({
+        sandboxId: current.sandboxId,
+        holder: input.acquireHolder,
+        now,
+      });
+      if (!slot.ok) return null;
+      slotAcquired = true;
+    }
+    const claim = crypto.randomUUID();
+    kv.delete(AGENT_SPARE_KEY);
+    kv.put(AGENT_SPARE_CLAIM_PREFIX + claim, {
+      sandboxId: current.sandboxId,
+      claimedAt: now,
+      ...(current.threadId ? { threadId: current.threadId } : {}),
+      ...(current.readyAt !== undefined ? { readyAt: current.readyAt } : {}),
+      ...(slotAcquired ? { disposition: "consumed" as const } : {}),
+    } satisfies AgentSpareClaimRecord);
+    return {
+      sandboxId: current.sandboxId,
+      claim,
+      ...(current.threadId ? { threadId: current.threadId } : {}),
+      ...(slotAcquired ? { slotAcquired: true } : {}),
+    };
   }
 
   /**
    * Gives back a claimed spare its claimer did not use. It is the owner's spare again unless a newer one was reserved
-   * meanwhile; then the caller stops it (false).
+   * meanwhile; then nobody holds it and the claimer stops it ("displaced"). A claim this gate doesn't know is
+   * "unrecognized": its container may be in use, so it is never stopped.
    */
-  async returnAgentSpare(input: { sandboxId: string; now?: number }): Promise<boolean> {
+  async returnAgentSpareLease(input: AgentSpareClaim & { now?: number }): Promise<AgentSpareReturnDisposition> {
     this.ensureSchema();
     const sandboxId = input.sandboxId?.trim() ?? "";
-    if (!sandboxId) throw new TypeError("returnAgentSpare needs a sandbox id.");
+    const claim = input.claim?.trim() ?? "";
+    if (!sandboxId || !claim) throw new TypeError("returnAgentSpareLease needs a sandbox id and its claim.");
+    const now = input.now ?? Date.now();
     const kv = this.ctx.storage.kv;
+    const key = AGENT_SPARE_CLAIM_PREFIX + claim;
+    const record = kv.get<AgentSpareClaimRecord>(key);
+    if (!record || record.sandboxId !== sandboxId) return "unrecognized";
+    if (record.disposition) return record.disposition;
     const current = kv.get<AgentSpare>(AGENT_SPARE_KEY);
-    if (current) return current.sandboxId === sandboxId;
-    kv.put(AGENT_SPARE_KEY, { sandboxId, reservedAt: input.now ?? Date.now() } satisfies AgentSpare);
+    let disposition: AgentSpareReturnDisposition;
+    if (!current) {
+      kv.put(AGENT_SPARE_KEY, {
+        sandboxId,
+        reservedAt: now,
+        ...(record.threadId ? { threadId: record.threadId } : {}),
+        ...(record.readyAt !== undefined ? { readyAt: record.readyAt } : {}),
+      } satisfies AgentSpare);
+      disposition = "kept";
+    } else {
+      disposition = current.sandboxId === sandboxId ? "kept" : "displaced";
+    }
+    kv.put(key, { ...record, disposition } satisfies AgentSpareClaimRecord);
+    return disposition;
+  }
+
+  /**
+   * Marks a claimed spare as durably adopted by a live thread/turn so no late or ambiguous
+   * rollback can ever re-advertise it in AGENT_SPARE_KEY or return "displaced" to destroy it.
+   */
+  async confirmAgentSpareClaim(input: AgentSpareClaim): Promise<boolean> {
+    this.ensureSchema();
+    const sandboxId = input.sandboxId?.trim() ?? "";
+    const claim = input.claim?.trim() ?? "";
+    if (!sandboxId || !claim) return false;
+    const kv = this.ctx.storage.kv;
+    const key = AGENT_SPARE_CLAIM_PREFIX + claim;
+    const record = kv.get<AgentSpareClaimRecord>(key);
+    if (!record || record.sandboxId !== sandboxId) return false;
+    if (record.disposition && record.disposition !== "consumed") return false;
+    kv.put(key, {
+      ...record,
+      disposition: "consumed",
+    } satisfies AgentSpareClaimRecord);
     return true;
+  }
+
+  /**
+   * Single-RPC fast path for starting a child agent turn: combines OwnerGate admission,
+   * ready-spare claim (with optional pre-warmed BuildSession threadId), container slot
+   * acquisition, fence lease registration, and in-process child context reads.
+   *
+   * Persists the first allocation by exact turn identity so retries reuse the same thread,
+   * spare, container slot, and fence lease without allocating or leaking new resources.
+   */
+  async admitAgentStart(
+    input: OwnerGateAdmitAgentStartInput,
+  ): Promise<OwnerGateAdmitAgentStartResult> {
+    const turnId = input.turnId?.trim() ?? "";
+    return await this.serialByHolder(
+      turnId ? `agentStart:${turnId}` : "",
+      async () => await this.admitAgentStartInner(input),
+    );
+  }
+
+  private async admitAgentStartInner(
+    input: OwnerGateAdmitAgentStartInput,
+  ): Promise<OwnerGateAdmitAgentStartResult> {
+    this.ensureSchema();
+    const now = input.now ?? Date.now();
+    const turnId = input.turnId?.trim() ?? "";
+    const attemptGeneration = input.attemptGeneration ?? 1;
+    const admission = await this.admit({
+      lane: "agent",
+      turnId: input.turnId,
+      conversationId: input.conversationId,
+      expectedGeneration: input.expectedGeneration,
+      deferCloudSandboxCheck: true,
+      now,
+    });
+    if (!admission.ok) {
+      return { ok: false, refusal: admission };
+    }
+    const snapshot = admission.snapshot;
+    if (!snapshotAllowsExecution(snapshot, input.execution)) {
+      if (!admission.replayed) await this.release({ turnId: input.turnId });
+      return {
+        ok: false,
+        executionUnavailable: executionUnavailableMessage(input.execution),
+      };
+    }
+    if (input.execution.engine !== "anthropic") {
+      return {
+        ok: true,
+        snapshot,
+        replayed: admission.replayed,
+        threadId: input.fallbackThreadId,
+      };
+    }
+    if (!snapshotAllowsCloudSandbox(snapshot)) {
+      if (!admission.replayed) await this.release({ turnId: input.turnId });
+      return {
+        ok: false,
+        refusal: refuse(
+          "subscription_required",
+          CLOUD_SANDBOX_SUBSCRIPTION_REQUIRED_MESSAGE,
+          false,
+        ),
+      };
+    }
+    this.pruneAgentStartAllocations(now);
+    if (input.execution.engine === "anthropic") {
+      this.ctx.storage.kv.put(AGENT_SPARE_CLAUDE_CHILD_KEY, {
+        model: input.execution.model,
+        reasoningEffort: input.execution.reasoningEffort,
+        at: now,
+      } satisfies AgentSpareClaudeChild);
+    }
+    const allocKey = AGENT_START_PREFIX + turnId;
+    let threadId: string;
+    let slotHolder: string;
+    let spareAttemptedByCaller: boolean;
+    let spareClaim: AgentSpareClaim | undefined;
+    let acquiredSandboxId: string | undefined;
+    let leaseInfo: PreclaimedAgentStart["lease"];
+    let worldMemoryEmpty: boolean;
+    let sessionId: string | undefined;
+
+    if (admission.replayed) {
+      const existing = this.ctx.storage.kv.get<AgentStartAllocation>(allocKey);
+      if (
+        !existing ||
+        existing.turnId !== turnId ||
+        existing.ownerGeneration !== snapshot.ownerGeneration ||
+        existing.conversationId !== input.conversationId ||
+        existing.attemptGeneration !== attemptGeneration
+      ) {
+        // Never allocate a second spare, container slot, or fence lease on a replayed admission.
+        return {
+          ok: true,
+          snapshot,
+          replayed: true,
+          threadId: input.fallbackThreadId,
+        };
+      }
+      threadId = existing.threadId;
+      slotHolder = existing.slotHolder;
+      spareAttemptedByCaller = existing.spareAttemptedByCaller;
+      spareClaim = existing.spareClaim;
+      acquiredSandboxId = existing.acquiredSandboxId;
+      leaseInfo = existing.lease;
+      worldMemoryEmpty = existing.worldMemoryEmpty;
+      sessionId = this.env.BUILD_SESSIONS
+        ? this.env.BUILD_SESSIONS.idFromName(threadId).toString()
+        : undefined;
+    } else {
+      worldMemoryEmpty = this.isWorldMemoryEmpty();
+      slotHolder = agentTurnSessionId(turnId);
+      spareAttemptedByCaller = Boolean(input.claimSpare);
+      const spareEligible = Boolean(
+        input.claimSpare &&
+          input.spareEligibleWorld &&
+          input.workspace === undefined &&
+          this.env.AGENT_SPARES === "1",
+      );
+      const claimed = spareEligible
+        ? await this.claimAgentSpareLease({ requireReady: true, now })
+        : null;
+      spareClaim = claimed ?? undefined;
+      threadId =
+        input.allowSpareThreadId && spareClaim?.threadId
+          ? spareClaim.threadId
+          : input.fallbackThreadId;
+      if (input.claimSpare) {
+        const candidateSandboxId =
+          spareClaim?.sandboxId ?? (await agentSandboxId(this.ownerId(), threadId));
+        const slot = await this.acquireAgentContainer({
+          sandboxId: candidateSandboxId,
+          holder: slotHolder,
+          now,
+        });
+        if (!slot.ok) {
+          if (spareClaim) await this.returnAgentSpareLease({ ...spareClaim, now });
+          await this.release({ turnId: input.turnId });
+          return {
+            ok: false,
+            refusal: refuse(
+              "subscription_required",
+              CLOUD_SANDBOX_SUBSCRIPTION_REQUIRED_MESSAGE,
+              false,
+            ),
+          };
+        }
+        acquiredSandboxId = candidateSandboxId;
+      }
+      sessionId = this.env.BUILD_SESSIONS
+        ? this.env.BUILD_SESSIONS.idFromName(threadId).toString()
+        : undefined;
+      if (sessionId && input.leaseId) {
+        const leaseOutcome = await this.registerFenceLease({
+          leaseId: input.leaseId,
+          sessionId,
+          turnId: input.turnId,
+          ownerGeneration: snapshot.ownerGeneration,
+          namespace: "build",
+          role: "run",
+          expiresAt: now + OWNER_FENCE_LEASE_TTL_MS,
+        });
+        if (leaseOutcome.status !== "registered") {
+          if (acquiredSandboxId) {
+            await this.releaseAgentContainer({
+              sandboxId: acquiredSandboxId,
+              holder: slotHolder,
+            });
+          }
+          if (spareClaim) await this.returnAgentSpareLease({ ...spareClaim, now });
+          await this.release({ turnId: input.turnId });
+          return { ok: false, fenceRefused: leaseOutcome };
+        }
+        leaseInfo = {
+          leaseId: input.leaseId,
+          generation: leaseOutcome.generation,
+          expiresAt: leaseOutcome.expiresAt,
+        };
+      }
+      this.ctx.storage.kv.put(allocKey, {
+        turnId,
+        ownerGeneration: snapshot.ownerGeneration,
+        conversationId: input.conversationId,
+        attemptGeneration,
+        threadId,
+        slotHolder,
+        spareAttemptedByCaller,
+        ...(spareClaim ? { spareClaim } : {}),
+        ...(acquiredSandboxId ? { acquiredSandboxId } : {}),
+        ...(leaseInfo ? { lease: leaseInfo } : {}),
+        worldMemoryEmpty,
+        createdAt: now,
+      } satisfies AgentStartAllocation);
+    }
+    const store = this.ownerStore();
+    const [claudeAccountResp, generalSkills, agentLogResp, resolvedTurnStateResp] =
+      await Promise.all([
+        store.internalCall("engines.claudeCloudAccount", {}).catch(() => null),
+        this.env.AGENT_HOME
+          ? new CloudHomeStore(this.env.AGENT_HOME, {
+              ownerId: this.ownerId(),
+              ownerGeneration: snapshot.ownerGeneration,
+              control: (op, body) => this.homeControl({ op, body }),
+            })
+              .loadSkillCatalog("general")
+              .catch(() => undefined)
+          : Promise.resolve(undefined),
+        spareAttemptedByCaller
+          ? store
+              .internalCall("agentLogs.cloudRead", { threadId, afterSeq: -1 })
+              .catch(() => null)
+          : Promise.resolve(null),
+        spareAttemptedByCaller && leaseInfo && sessionId
+          ? this.runTurnStateOperation("resolve", {
+              schemaVersion: 1,
+              ownerId: this.ownerId(),
+              ownerGeneration: snapshot.ownerGeneration,
+              generation: leaseInfo.generation,
+              leaseId: leaseInfo.leaseId,
+              sessionId,
+              turnId: input.turnId,
+              threadId,
+              canonicalHistoryCursor: EMPTY_NATIVE_HISTORY_CURSOR,
+              requireNative: true,
+            }).catch(() => null)
+          : Promise.resolve(null),
+      ]);
+    const claudeAccount =
+      claudeAccountResp?.ok && claudeAccountResp.value
+        ? (claudeAccountResp.value as PreclaimedAgentStart["claudeAccount"])
+        : undefined;
+    const devices = this.devicesFromSnapshot(snapshot, now);
+    let memoryEnabled: boolean | undefined;
+    let driveEmpty: boolean | undefined;
+    try {
+      const db = store.context(null, now).db;
+      try {
+        memoryEnabled = readMemoryPolicy(db, snapshot.ownerGeneration).memoryEnabled;
+      } catch {
+        memoryEnabled = undefined;
+      }
+      try {
+        driveEmpty = db.one<{ present: number }>("SELECT 1 AS present FROM drive_files LIMIT 1") === null;
+      } catch {
+        driveEmpty = undefined;
+      }
+    } catch {
+      memoryEnabled = undefined;
+      driveEmpty = undefined;
+    }
+    let agentLogEmpty: boolean | undefined;
+    if (agentLogResp?.ok && agentLogResp.value) {
+      const logRead = agentLogResp.value as AgentLogCalls["agentLogs.read"]["result"];
+      if (logRead.complete && logRead.records.length === 0 && !logRead.checkpoint) {
+        agentLogEmpty = true;
+      }
+    }
+    const emptyHistoryTurnState =
+      resolvedTurnStateResp?.ok
+        ? (resolvedTurnStateResp.value as ResolvedTurnState)
+        : undefined;
+    return {
+      ok: true,
+      snapshot,
+      replayed: admission.replayed,
+      threadId,
+      preclaimed: {
+        ...(leaseInfo ? { lease: leaseInfo } : {}),
+        ...(spareAttemptedByCaller ? { spareAttemptedByCaller: true } : {}),
+        ...(spareClaim ? { spareClaim } : {}),
+        ...(acquiredSandboxId ? { acquiredSandboxId } : {}),
+        slotHolder,
+        ...(claudeAccount ? { claudeAccount } : {}),
+        devices,
+        ...(generalSkills ? { generalSkills } : {}),
+        ...(memoryEnabled !== undefined ? { memoryEnabled } : {}),
+        ...(worldMemoryEmpty ? { worldMemoryEmpty: true } : {}),
+        ...(driveEmpty ? { driveEmpty: true } : {}),
+        ...(agentLogEmpty ? { agentLogEmpty: true } : {}),
+        ...(emptyHistoryTurnState ? { emptyHistoryTurnState } : {}),
+      },
+    };
+  }
+
+  private pruneAgentStartAllocations(now: number): void {
+    if (
+      this.lastAgentStartPrunedAt > 0 &&
+      now - this.lastAgentStartPrunedAt < AGENT_KV_PRUNE_INTERVAL_MS
+    ) {
+      return;
+    }
+    this.lastAgentStartPrunedAt = now;
+    const kv = this.ctx.storage.kv;
+    for (const [key, record] of kv.list<AgentStartAllocation>({ prefix: AGENT_START_PREFIX })) {
+      if (now - record.createdAt > AGENT_START_RETENTION_MS) kv.delete(key);
+    }
+  }
+
+  private pruneAgentSpareClaims(now: number): void {
+    if (
+      this.lastAgentSpareClaimPrunedAt > 0 &&
+      now - this.lastAgentSpareClaimPrunedAt < AGENT_KV_PRUNE_INTERVAL_MS
+    ) {
+      return;
+    }
+    this.lastAgentSpareClaimPrunedAt = now;
+    const kv = this.ctx.storage.kv;
+    for (const [key, record] of kv.list<AgentSpareClaimRecord>({ prefix: AGENT_SPARE_CLAIM_PREFIX })) {
+      if (now - record.claimedAt > AGENT_SPARE_CLAIM_RETENTION_MS) kv.delete(key);
+    }
   }
 
   async status(now = Date.now()): Promise<{
@@ -1674,8 +2303,13 @@ export class OwnerGate extends OwnerGateCloudDispatch {
         });
       }
       noteCallerIdentity(db, caller);
+      const now = Date.now();
+      this.ensureSchema();
+      if (this.sockets().length > 0) {
+        await this.expirePresence(now);
+      }
       const response = store.acceptLive(caller);
-      await this.scheduleAlarm(Date.now());
+      await this.scheduleAlarm(now);
       return response;
     }
     if (url.pathname === "/device-request") {
@@ -1796,6 +2430,10 @@ export class OwnerGate extends OwnerGateCloudDispatch {
     }
     this.ensureSchema();
     const now = Date.now();
+    if (parsed.type === "auth") {
+      await this.reauthenticatePresence(socket, attachment, parsed.token);
+      return;
+    }
     if (attachment.authExpiresAtMs <= now) {
       await this.dropSocket(
         socket,
@@ -1825,15 +2463,72 @@ export class OwnerGate extends OwnerGateCloudDispatch {
     }
   }
 
+  /**
+   * A computer refreshes its sign-in on its open presence connection, so the 15-minute token never makes it hang up
+   * and redial (which showed it offline for a moment every quarter hour). A rejected token closes the connection,
+   * and the computer reconnects with a fresh ticket as before.
+   */
+  private async reauthenticatePresence(
+    socket: WebSocket,
+    attachment: PresenceAttachment,
+    token: unknown,
+  ): Promise<void> {
+    if (attachment.phase !== "connected" || typeof token !== "string" || !token) {
+      this.closeSocket(socket, DEVICE_PRESENCE_CLOSE.unauthorized, "unauthorized");
+      return;
+    }
+    const verified = await verifyUserToken(
+      token,
+      this.env as unknown as Cloudflare.Env,
+      () => this.sessionRevocations(),
+    );
+    const current = this.attachment(socket);
+    if (!current || current.connectionId !== attachment.connectionId || current.closedAtMs !== undefined) return;
+    if (!verified.ok) {
+      log("info", "device_presence_reauth_rejected", {
+        ownerId: this.ownerId(),
+        deviceId: current.deviceId,
+        reason: verified.reason,
+      });
+      if (verified.retryable) {
+        this.send(socket, {
+          type: "error",
+          code: "reauth_unavailable",
+          message: "Stella couldn't refresh this connection's sign-in.",
+          retryable: true,
+        });
+        return;
+      }
+      this.closeSocket(socket, DEVICE_PRESENCE_CLOSE.unauthorized, "token_rejected");
+      return;
+    }
+    if (verified.token.ownerId !== this.ownerId()) {
+      this.closeSocket(socket, DEVICE_PRESENCE_CLOSE.unauthorized, "token_rejected");
+      return;
+    }
+    const now = Date.now();
+    if (verified.token.expiresAtMs > current.authExpiresAtMs) {
+      current.authExpiresAtMs = verified.token.expiresAtMs;
+      if (verified.token.sessionId) current.sessionId = verified.token.sessionId;
+      current.issuedAtMs = verified.token.issuedAtMs;
+    }
+    current.lastSeenAtMs = now;
+    this.lastSeenMemory.set(socket, now);
+    socket.serializeAttachment(current);
+    this.send(socket, { type: "auth.ok", authExpiresAtMs: current.authExpiresAtMs });
+    await this.scheduleAlarm(now);
+  }
+
   async webSocketClose(socket: WebSocket, code: number): Promise<void> {
+    const now = Date.now();
     if (this.ownerStore().isLiveSocket(socket)) {
       this.ownerStore().onLiveClose(socket);
+      await this.scheduleAlarm(now);
       return;
     }
     const attachment = this.attachment(socket);
-    const now = Date.now();
     if (attachment?.phase === "connected") {
-      this.markDisconnected(attachment, now);
+      await this.markDisconnected(socket, attachment, now);
     }
     if (attachment) {
       this.deviceRequestRelay().onDeviceGone(attachment.deviceId, socket);
@@ -1843,38 +2538,41 @@ export class OwnerGate extends OwnerGateCloudDispatch {
   }
 
   async webSocketError(socket: WebSocket): Promise<void> {
+    const now = Date.now();
     if (this.ownerStore().isLiveSocket(socket)) {
       this.ownerStore().onLiveClose(socket);
+      await this.scheduleAlarm(now);
       return;
     }
     const attachment = this.attachment(socket);
-    const now = Date.now();
     if (attachment?.phase === "connected") {
-      this.markDisconnected(attachment, now);
+      await this.markDisconnected(socket, attachment, now);
     }
     if (attachment) {
       this.deviceRequestRelay().onDeviceGone(attachment.deviceId, socket);
     }
     this.closeSocket(socket, 1011, "socket_error");
+    await this.scheduleAlarm(now);
   }
 
-  async devices(now = Date.now()): Promise<DevicesResponse> {
-    this.ensureSchema();
-    const snapshot = await this.snapshot({ now });
+  private devicesFromSnapshot(snapshot: OwnerSnapshot, now: number): DevicesResponse {
     const devices: DeviceDestination[] = [];
     for (const device of snapshot.devices ?? []) {
-      const presence = this.presenceRow(device.deviceId);
-      const online = Boolean(
-        presence?.connected &&
-          presence.lastSeenAt + DEVICE_PRESENCE_STALE_AFTER_MS > now,
+      devices.push(
+        deviceDestination(device, this.presenceRow(device.deviceId), now),
       );
-      devices.push(deviceDestination(device, presence, online));
     }
     return {
       protocol: PLACEMENT_PROTOCOL,
       devices,
       cloud: { capabilities: [...CLOUD_CAPABILITIES] },
     };
+  }
+
+  async devices(now = Date.now()): Promise<DevicesResponse> {
+    this.ensureSchema();
+    const snapshot = await this.snapshot({ now });
+    return this.devicesFromSnapshot(snapshot, now);
   }
 
   async submit(input: OwnerGateSubmitInput): Promise<OwnerGateDispatchResult> {
@@ -1921,6 +2619,16 @@ export class OwnerGate extends OwnerGateCloudDispatch {
         request.idempotencyKey,
       )
       .toArray()[0];
+    if (existing?.routing_fingerprint === WITHDRAWN_KEY_FINGERPRINT) {
+      return {
+        ok: true,
+        response: {
+          protocol: PLACEMENT_PROTOCOL,
+          dispatch: dispatchSummary(existing),
+          replayed: true,
+        },
+      };
+    }
     if (existing) {
       const legacyJson = legacyDispatchPayloadJson(request.payload);
       const legacy = legacyJson ? fingerprintOf(await sha256Hex(legacyJson)) : undefined;
@@ -2191,55 +2899,72 @@ export class OwnerGate extends OwnerGateCloudDispatch {
       );
     }
 
+    const withdrawn = this.ctx.storage.sql
+      .exec<DispatchRow>(
+        `SELECT * FROM dispatches WHERE idempotency_key = ? AND routing_fingerprint = ?`,
+        request.idempotencyKey,
+        WITHDRAWN_KEY_FINGERPRINT,
+      )
+      .toArray()[0];
+    if (withdrawn) {
+      if (gateHeld) await this.release({ turnId: dispatchId });
+      return {
+        ok: true,
+        response: { protocol: PLACEMENT_PROTOCOL, dispatch: dispatchSummary(withdrawn), replayed: true },
+      };
+    }
     const terminal = state === "blocked";
     const keepsPayload = !terminal && state !== "computer_accepted";
-    this.ctx.storage.sql.exec(
-      `INSERT INTO dispatches (
-         dispatch_id, idempotency_key, owner_generation, kind, ingress, subject,
-         requested_target_mode, requested_executor_device_id, conversation_id,
-         parent_turn_id, thread_id, requesting_device_id, pair_grant_device_id,
-         required_capabilities, routing_fingerprint, state, placement,
-         executor_device_id, executor_presence_session_id,
-         on_no_eligible_computer, revision, fallback_reason, cancel_request_id,
-         cancel_reason, error_code, error_message, cloud_turn_id,
-         cloud_thread_id, payload_json, payload_hash, payload_expires_at,
-         offer_deadline_at, lease_expires_at, started_at, gate_held,
-         created_at, updated_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-                 1, ?, NULL, NULL, ?, ?, NULL, NULL, ?, ?, ?, ?, ?, NULL, ?, ?, ?)`,
-      dispatchId,
-      request.idempotencyKey,
-      snapshot.ownerGeneration,
-      request.kind,
-      request.ingress,
-      request.subject,
-      targetMode,
-      request.targetDeviceId ?? null,
-      request.conversationId,
-      request.parentTurnId ?? null,
-      request.threadId ?? null,
-      requestingDeviceId ?? null,
-      pairGrantDeviceId ?? null,
-      JSON.stringify(requiredCapabilities),
-      fingerprint,
-      state,
-      placement,
-      executorDeviceId,
-      executorSessionId,
-      onNoEligibleComputer,
-      fallbackReason,
-      errorCode,
-      errorMessage,
-      keepsPayload ? payloadJson : null,
-      payloadHash,
-      keepsPayload ? now + DISPATCH_PAYLOAD_TTL_MS : null,
-      offerDeadlineAt,
-      leaseExpiresAt,
-      gateHeld && !terminal ? 1 : 0,
-      now,
-      now,
-    );
-    let row = this.dispatchRow(dispatchId)!;
+    let row = this.ctx.storage.sql
+      .exec<DispatchRow>(
+        `INSERT INTO dispatches (
+           dispatch_id, idempotency_key, owner_generation, kind, ingress, subject,
+           requested_target_mode, requested_executor_device_id, conversation_id,
+           parent_turn_id, thread_id, requesting_device_id, pair_grant_device_id,
+           required_capabilities, routing_fingerprint, state, placement,
+           executor_device_id, executor_presence_session_id,
+           on_no_eligible_computer, revision, fallback_reason, cancel_request_id,
+           cancel_reason, error_code, error_message, cloud_turn_id,
+           cloud_thread_id, payload_json, payload_hash, payload_expires_at,
+           offer_deadline_at, lease_expires_at, started_at, gate_held,
+           created_at, updated_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                   1, ?, NULL, NULL, ?, ?, NULL, NULL, ?, ?, ?, ?, ?, NULL, ?, ?, ?)
+         RETURNING *`,
+        dispatchId,
+        request.idempotencyKey,
+        snapshot.ownerGeneration,
+        request.kind,
+        request.ingress,
+        request.subject,
+        targetMode,
+        request.targetDeviceId ?? null,
+        request.conversationId,
+        request.parentTurnId ?? null,
+        request.threadId ?? null,
+        requestingDeviceId ?? null,
+        pairGrantDeviceId ?? null,
+        JSON.stringify(requiredCapabilities),
+        fingerprint,
+        state,
+        placement,
+        executorDeviceId,
+        executorSessionId,
+        onNoEligibleComputer,
+        fallbackReason,
+        errorCode,
+        errorMessage,
+        keepsPayload ? payloadJson : null,
+        payloadHash,
+        keepsPayload ? now + DISPATCH_PAYLOAD_TTL_MS : null,
+        offerDeadlineAt,
+        leaseExpiresAt,
+        gateHeld && !terminal ? 1 : 0,
+        now,
+        now,
+      )
+      .one();
+    this.invalidateDispatchDeadlines();
     if (terminal) {
       if (gateHeld) await this.release({ turnId: dispatchId });
     } else if (state === "computer_accepted" && executorDeviceId) {
@@ -2447,22 +3172,23 @@ export class OwnerGate extends OwnerGateCloudDispatch {
     commandId: string;
   }): Promise<{
     outcome: AgentStopDeviceOutcome | "unreachable" | "timeout";
+    receipt?: AgentStopDeviceReceipt;
   }> {
     const socket = this.liveSocket(input.deviceId);
     if (!socket) return { outcome: "unreachable" };
     const key = `${input.deviceId}:${input.commandId}`;
     const acknowledged = withTimeout(
-      new Promise<AgentStopDeviceOutcome>((resolve) => {
-        this.localAgentStopAcks.set(key, (outcome) => {
+      new Promise<{ outcome: AgentStopDeviceOutcome; receipt?: AgentStopDeviceReceipt }>((resolve) => {
+        this.localAgentStopAcks.set(key, (outcome, receipt) => {
           this.localAgentStopAcks.delete(key);
-          resolve(outcome);
+          resolve({ outcome, ...(receipt ? { receipt } : {}) });
         });
       }),
       LOCAL_AGENT_MESSAGE_ACK_TIMEOUT_MS,
       "agent stop acknowledgement timed out",
     ).catch(() => {
       this.localAgentStopAcks.delete(key);
-      return "timeout" as const;
+      return { outcome: "timeout" as const };
     });
     this.send(socket, {
       type: "agent-pause",
@@ -2470,7 +3196,64 @@ export class OwnerGate extends OwnerGateCloudDispatch {
       threadId: input.threadId,
       ownerGeneration: input.ownerGeneration,
     });
-    return { outcome: await acknowledged };
+    return await acknowledged;
+  }
+
+  /**
+   * The dispatch stored under a send's idempotency key, or, when none is, a canceled record holding the key so a
+   * submit that arrives later replays as canceled instead of running.
+   */
+  async withdrawDispatchKey(
+    input: OwnerGateWithdrawKeyInput,
+  ): Promise<OwnerGateStatusResult> {
+    this.ensureSchema();
+    const now = input.now ?? Date.now();
+    const idempotencyKey = input.idempotencyKey.trim();
+    const conversationId = input.conversationId.trim();
+    if (!idempotencyKey || idempotencyKey.length > 128 || !conversationId || conversationId.length > 512) {
+      return fail("bad_request", "idempotencyKey and conversationId are required.", false);
+    }
+    const stored = () =>
+      this.ctx.storage.sql
+        .exec<DispatchRow>(`SELECT * FROM dispatches WHERE idempotency_key = ?`, idempotencyKey)
+        .toArray()[0];
+    const found = stored();
+    if (found) {
+      return { ok: true, response: { protocol: PLACEMENT_PROTOCOL, dispatch: dispatchSummary(found) } };
+    }
+    const resolved = await this.submitSnapshot(undefined, now);
+    if (!resolved.ok) return resolved;
+    const raced = stored();
+    if (raced) {
+      return { ok: true, response: { protocol: PLACEMENT_PROTOCOL, dispatch: dispatchSummary(raced) } };
+    }
+    const dispatchId = `dsp:${crypto.randomUUID()}`;
+    const inserted = this.ctx.storage.sql
+      .exec<DispatchRow>(
+        `INSERT INTO dispatches (
+           dispatch_id, idempotency_key, owner_generation, kind, ingress, subject,
+           conversation_id, required_capabilities, routing_fingerprint, state,
+           on_no_eligible_computer, revision, cancel_request_id, cancel_reason,
+           payload_hash, gate_held, created_at, updated_at
+         ) VALUES (?, ?, ?, 'chat', 'browser', 'cloud', ?, '[]', ?, 'canceled',
+                   'blocked', 1, ?, ?, '', 0, ?, ?)
+         RETURNING *`,
+        dispatchId,
+        idempotencyKey,
+        resolved.snapshot.ownerGeneration,
+        conversationId,
+        WITHDRAWN_KEY_FINGERPRINT,
+        `withdraw:${idempotencyKey}`,
+        "Canceled by the user before Stella answered the send.",
+        now,
+        now,
+      )
+      .one();
+    this.invalidateDispatchDeadlines();
+    return {
+      ok: true,
+      response: { protocol: PLACEMENT_PROTOCOL, dispatch: dispatchSummary(inserted) },
+    };
   }
 
   async cancelDispatch(
@@ -2570,6 +3353,7 @@ export class OwnerGate extends OwnerGateCloudDispatch {
     const now = Date.now();
     try {
       const pendingFence = await this.modelGrants().pendingFenceBarrier();
+      this.pendingFenceBarrierCache = Boolean(pendingFence);
       if (pendingFence?.path === "begin") {
         await this.beginOwnerFence(
           pendingFence.body as OwnerFenceBeginInput,
@@ -2584,23 +3368,27 @@ export class OwnerGate extends OwnerGateCloudDispatch {
       }
       await this.expirePresence(now);
       await this.expireDispatches(now);
-      await this.ownerStore().onAlarm(now);
-      await this.memoryPolicy()
-        .retry()
-        .catch((error: unknown) => {
-          log("error", "memory_policy_retry_pending", {
-            message:
-              error instanceof Error
-                ? error.message
-                : "Memory policy retry failed.",
+      await this.drainDueJobsSerialized(() => this.ownerStore().onAlarm(now));
+      const pendingPolicy = await this.memoryPolicy().pending();
+      this.pendingMemoryPolicyCache = pendingPolicy;
+      if (pendingPolicy) {
+        await this.memoryPolicy()
+          .retry()
+          .catch((error: unknown) => {
+            log("error", "memory_policy_retry_pending", {
+              message:
+                error instanceof Error
+                  ? error.message
+                  : "Memory policy retry failed.",
+            });
           });
-        });
+        this.pendingMemoryPolicyCache = undefined;
+      }
     } finally {
       await this.scheduleAlarm(now, {
         preserveExisting: false,
         afterAlarm: true,
       });
-      this.ioProbe.report();
     }
   }
 }

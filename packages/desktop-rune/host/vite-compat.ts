@@ -1,4 +1,4 @@
-// Lets the UI bundle import desktop-ui's modules as Vite builds them: the `@/` alias,
+// Builds the UI's modules with the conventions they were written for: the `@/` alias (ui/),
 // `import.meta.glob`, `import.meta.env`, CSS side-effect imports and asset imports.
 
 import type { BunPlugin } from "bun";
@@ -7,7 +7,7 @@ import { dirname, join, relative, resolve, sep } from "node:path";
 import { atAppRoot, fromRoot, MODULE_PATHS, relocateModulePaths } from "../../../scripts/lib/module-paths.mjs";
 import { uiBuildMode } from "./services/ui-mode";
 
-const DESKTOP_UI_SRC = resolve(import.meta.dir, "../../desktop-ui/src");
+export const UI_SRC = resolve(import.meta.dir, "../ui");
 const REPO_ROOT = resolve(import.meta.dir, "../../..");
 // Files the UI names by path (assets, lazy JSON, a module's own location) are expressions on the
 // app folder it runs from, not this build's folder: the boot bundle a first install opens from
@@ -81,7 +81,6 @@ function lazyProseStub(filePath: string, src: string, eager: readonly string[]):
     `for (const _k of ${JSON.stringify(lazy)}) Object.defineProperty(exports, _k, { enumerable: true, get: () => _l()[_k] });`,
   ].join("\n");
 }
-const REPLACE_DIR = resolve(import.meta.dir, "../ui/replace");
 const EXTENSIONS = [".ts", ".tsx", ".js", ".jsx", ".mjs", ".json"];
 const ASSET = /\.(png|jpe?g|gif|webp|avif|svg|ico|bmp|woff2?|ttf|otf|mp3|wav|ogg|m4a|mp4|webm|mov|wasm|pdf|txt|md|html)$/i;
 const SOURCE = /\.(m?[jt]sx?)$/;
@@ -97,18 +96,9 @@ function resolveFile(base: string): string | undefined {
 }
 
 export function resolveSpecifier(spec: string, importer: string): string | undefined {
-  if (spec.startsWith("@/")) return resolveFile(join(DESKTOP_UI_SRC, spec.slice(2)));
+  if (spec.startsWith("@/")) return resolveFile(join(UI_SRC, spec.slice(2)));
   if (spec.startsWith("./") || spec.startsWith("../")) return resolveFile(resolve(dirname(importer), spec));
   if (spec.startsWith("/")) return resolveFile(spec);
-  return undefined;
-}
-
-/** `ui/replace/<path>` stands in for desktop-ui's `src/<path>`, whatever either's extension, except to itself. */
-export function replacementFor(path: string, importer: string): string | undefined {
-  if (!path.startsWith(DESKTOP_UI_SRC + sep)) return undefined;
-  const base = join(REPLACE_DIR, relative(DESKTOP_UI_SRC, path)).replace(SOURCE, "");
-  if (importer.replace(SOURCE, "") === base) return undefined;
-  for (const ext of EXTENSIONS) if (existsSync(base + ext)) return base + ext;
   return undefined;
 }
 
@@ -117,6 +107,17 @@ function viteEnv(): Record<string, unknown> {
   const env: Record<string, unknown> = { MODE: mode, DEV: mode === "development", PROD: mode === "production", SSR: false, BASE_URL: process.env.STELLA_UI_BASE_URL ?? "/" };
   for (const [k, v] of Object.entries(process.env)) if (k.startsWith("VITE_")) env[k] = v;
   return env;
+}
+
+/**
+ * What `import.meta.env` becomes: the build's env as a literal, or, when STELLA_RUNE_ENV_GLOBAL
+ * names a global, that global once the app has set it (the phone sets it as its bundle starts,
+ * from the server the person picked: mobile-rune js/launch-server.ts), else the literal.
+ */
+function envExpression(): string {
+  const literal = JSON.stringify(viteEnv());
+  const global = process.env.STELLA_RUNE_ENV_GLOBAL;
+  return global ? `(globalThis.${global} ?? ${literal})` : `(${literal})`;
 }
 
 /**
@@ -162,7 +163,7 @@ function expandGlob(file: string, patterns: string[]): Map<string, string> {
   const include = patterns.filter((p) => !p.startsWith("!"));
   const exclude = patterns.filter((p) => p.startsWith("!")).map((p) => new Bun.Glob(p.slice(1)));
   for (const pattern of include) {
-    const absolute = slashed(pattern.startsWith("/") ? join(DESKTOP_UI_SRC, "..", pattern) : resolve(dir, pattern.startsWith("@/") ? join(DESKTOP_UI_SRC, pattern.slice(2)) : pattern));
+    const absolute = slashed(pattern.startsWith("/") ? join(UI_SRC, "..", pattern) : resolve(dir, pattern.startsWith("@/") ? join(UI_SRC, pattern.slice(2)) : pattern));
     const wildcard = absolute.search(/[*{[?]/);
     const root = (wildcard < 0 ? absolute : absolute.slice(0, wildcard)).replace(/[^/]*$/, "");
     if (!existsSync(root)) continue;
@@ -171,7 +172,7 @@ function expandGlob(file: string, patterns: string[]): Map<string, string> {
       const match = slashed(found);
       const path = root + match;
       const fromDir = slashed(relative(dir, path));
-      const key = pattern.startsWith("./") || pattern.startsWith("../") ? (fromDir.startsWith(".") ? fromDir : `./${fromDir}`) : pattern.startsWith("@/") ? `@/${slashed(relative(DESKTOP_UI_SRC, path))}` : `/${slashed(relative(join(DESKTOP_UI_SRC, ".."), path))}`;
+      const key = pattern.startsWith("./") || pattern.startsWith("../") ? (fromDir.startsWith(".") ? fromDir : `./${fromDir}`) : pattern.startsWith("@/") ? `@/${slashed(relative(UI_SRC, path))}` : `/${slashed(relative(join(UI_SRC, ".."), path))}`;
       if (exclude.some((g) => g.match(key) || g.match(match))) continue;
       out.set(key, path);
     }
@@ -254,68 +255,73 @@ function readyImports(src: string): string {
 }
 
 /**
- * The Bun plugin for building desktop-ui's modules as Vite would. `readyImports` (the desktop
+ * The Bun plugin for building the UI's modules as Vite would. `readyImports` (the desktop
  * UI bundle, which holds every module) settles `import()` of the UI's own modules at once.
  * `appPaths: false` (the web page) leaves a module's own location (`import.meta.url`,
  * `__dirname`) to the browser, where it is the chunk's URL, instead of the app folder's files.
  */
-export function viteCompatPlugin(options: { readyImports?: boolean; appPaths?: boolean; lazyProse?: boolean } = {}): BunPlugin {
+export function viteCompatPlugin(options: { readyImports?: boolean; appPaths?: boolean; lazyProse?: boolean; getSource?: (file: string) => string | undefined } = {}): BunPlugin {
   const appPaths = options.appPaths ?? true;
-  const lazyProseOn = options.lazyProse ?? appPaths;
+  const getSource = options.getSource;
+  let cachedEnvExpr: string | null = null;
+  const currentEnvExpr = () => (cachedEnvExpr ??= envExpression());
   return {
-    name: "stella-vite-compat",
-    setup(build) {
-      build.onResolve({ filter: /^@\// }, (args) => {
-        const path = resolveSpecifier(args.path, args.importer);
-        return path ? { path: replacementFor(path, args.importer) ?? path } : undefined;
-      });
+  name: "stella-vite-compat",
+  setup(build) {
+    build.onStart(() => {
+      cachedEnvExpr = null;
+    });
 
-      build.onResolve({ filter: /^\.\.?\// }, (args) => {
-        if (!args.importer.startsWith(DESKTOP_UI_SRC + sep)) return undefined;
-        const path = resolveSpecifier(args.path, args.importer);
-        const replacement = path && replacementFor(path, args.importer);
-        return replacement ? { path: replacement } : undefined;
-      });
+    build.onResolve({ filter: /^@\// }, (args) => {
+      const path = resolveSpecifier(args.path, args.importer);
+      return path ? { path } : undefined;
+    });
 
-      build.onResolve({ filter: /\?(url|raw|inline|worker|worker&url)$/ }, (args) => {
-        const [spec, query] = args.path.split("?");
-        const path = resolveSpecifier(spec, args.importer) ?? (spec.startsWith("/") ? spec : undefined);
-        return path ? { path, namespace: "vite-asset", pluginData: { query } } : undefined;
-      });
+    build.onResolve({ filter: /\?(url|raw|inline|worker|worker&url)$/ }, (args) => {
+      const [spec, query] = args.path.split("?");
+      const path = resolveSpecifier(spec, args.importer) ?? (spec.startsWith("/") ? spec : undefined);
+      return path ? { path, namespace: "vite-asset", pluginData: { query } } : undefined;
+    });
 
-      build.onLoad({ filter: /.*/, namespace: "vite-asset" }, (args) => {
-        const query = (args as { pluginData?: { query?: string } }).pluginData?.query ?? "url";
-        if (query === "raw") return { contents: `export default ${JSON.stringify(readFileSync(args.path, "utf8"))};`, loader: "js" };
-        return { contents: assetUrl(args.path), loader: "js" };
-      });
+    build.onLoad({ filter: /.*/, namespace: "vite-asset" }, (args) => {
+      const query = (args as { pluginData?: { query?: string } }).pluginData?.query ?? "url";
+      if (query === "raw") return { contents: `export default ${JSON.stringify(readFileSync(args.path, "utf8"))};`, loader: "js" };
+      return { contents: assetUrl(args.path), loader: "js" };
+    });
 
-      build.onLoad({ filter: /\.css$/ }, () => ({ contents: "export default {};", loader: "js" }));
+    build.onLoad({ filter: /\.css$/ }, () => ({ contents: "export default {};", loader: "js" }));
 
-      build.onLoad({ filter: ASSET }, (args) => {
-        if (args.path.includes("/node_modules/") && !/\.(png|jpe?g|gif|webp|svg)$/i.test(args.path)) return undefined;
-        return { contents: assetUrl(args.path), loader: "js" };
-      });
+    build.onLoad({ filter: ASSET }, (args) => {
+      if (args.path.includes("/node_modules/") && !/\.(png|jpe?g|gif|webp|svg)$/i.test(args.path)) return undefined;
+      return { contents: assetUrl(args.path), loader: "js" };
+    });
 
-      build.onLoad({ filter: SOURCE }, (args) => {
-        const src = readFileSync(args.path, "utf8");
-        const lazyProse = lazyProseOn ? LAZY_PROSE_CONTRACTS[fromRoot(REPO_ROOT, args.path)] : undefined;
-        const stub = lazyProse ? lazyProseStub(args.path, src, lazyProse.eager ?? []) : null;
-        if (stub !== null) return { contents: stub, loader: "js" };
-        const ownPaths = appPaths && MODULE_PATHS.test(src);
-        if (/[\\/]node_modules[\\/]/.test(args.path) && !ownPaths) return undefined;
-        const glob = src.includes("import.meta.glob");
-        const env = src.includes("import.meta.env");
-        const ready = !!options.readyImports && src.includes("import(");
-        if (!glob && !env && !ownPaths && !ready) return undefined;
-        let contents = glob ? rewriteGlobs(src, args.path, appPaths) : src;
-        if (ready) contents = readyImports(contents);
-        if (env) contents = contents.replace(/\bimport\.meta\.env\b/g, envExpression());
-        if (ownPaths) contents = relocateModulePaths(contents, args.path, REPO_ROOT, AT_APP);
+    build.onLoad({ filter: SOURCE }, (args) => {
+      const isNodeModule = /[\\/]node_modules[\\/]/.test(args.path);
+      if (isNodeModule && !appPaths) return undefined;
+      const src = getSource?.(args.path) ?? readFileSync(args.path, "utf8");
+      if (isNodeModule) {
+        if (!MODULE_PATHS.test(src)) return undefined;
         const ext = args.path.match(SOURCE)![1];
-        return { contents, loader: (ext === "mjs" ? "js" : ext) as "ts" | "tsx" | "js" | "jsx" };
-      });
-    },
-  };
+        return { contents: relocateModulePaths(src, args.path, REPO_ROOT, AT_APP), loader: (ext === "mjs" ? "js" : ext) as "ts" | "tsx" | "js" | "jsx" };
+      }
+      const lazyProse = appPaths ? LAZY_PROSE_CONTRACTS[fromRoot(REPO_ROOT, args.path)] : undefined;
+      const stub = lazyProse ? lazyProseStub(args.path, src, lazyProse.eager ?? []) : null;
+      if (stub !== null) return { contents: stub, loader: "js" };
+      const ownPaths = appPaths && MODULE_PATHS.test(src);
+      const glob = src.includes("import.meta.glob");
+      const env = src.includes("import.meta.env");
+      const ready = !!options.readyImports && src.includes("import(");
+      if (!glob && !env && !ownPaths && !ready) return undefined;
+      let contents = glob ? rewriteGlobs(src, args.path, appPaths) : src;
+      if (ready) contents = readyImports(contents);
+      if (env) contents = contents.replace(/\bimport\.meta\.env\b/g, currentEnvExpr());
+      if (ownPaths) contents = relocateModulePaths(contents, args.path, REPO_ROOT, AT_APP);
+      const ext = args.path.match(SOURCE)![1];
+      return { contents, loader: (ext === "mjs" ? "js" : ext) as "ts" | "tsx" | "js" | "jsx" };
+    });
+  },
+};
 }
 
 export const viteCompat: BunPlugin = viteCompatPlugin();

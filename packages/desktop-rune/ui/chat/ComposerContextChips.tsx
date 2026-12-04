@@ -1,11 +1,11 @@
-import { createContext, useContext, useEffect, useId, useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
+import { createContext, memo, useCallback, useContext, useEffect, useId, useMemo, useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
 import { fileDisplayName } from "@stella/contracts/file-display-name";
 import type { ShowCaptureAttachment } from "@stella/contracts";
-import type { ChatContext, ChatContextFile } from "@/shared/types/electron";
+import type { ChatContext, ChatContextFile } from "@/shared/types/desktop";
 import { translateNow, useT } from "@/shared/i18n";
 import { showInViewer } from "@/features/workspace-display/open-payload";
 import { EMAIL_CHIP_REMOVED_EVENT, EMAIL_SELECTION_SURFACE, VIEWER_SELECTION_SURFACE } from "@/features/workspace-display/file-viewer-store";
-import { getElectronApi } from "@/platform/electron/electron";
+import { getDesktopApi } from "@/platform/desktop/api";
 import { viewAtom } from "@/platform/view-state/view-state";
 import { describePastedText, PASTED_TEXT_PREVIEW_MAX_CHARS, toPastedTextDescriptor } from "@/features/chat/lib/paste-context";
 import {
@@ -154,7 +154,7 @@ export function WindowContextChip({ chatWindow, chatWindowScreenshot, capturePen
   const preview = useHoverPreview();
   const [previewOpen, setPreviewOpen] = useState(false);
   const c = pillColors(tokens);
-  const pulse = capturePending ? { kind: "sequence" as const, period: 1.4, frames: [{ at: 0, opacity: 1 }, { at: 0.5, opacity: 0.7 }, { at: 1, opacity: 1 }] } : undefined;
+  const pulse = capturePending ? { kind: "sequence" as const, essential: true, period: 1.4, frames: [{ at: 0, opacity: 1 }, { at: 0.5, opacity: 0.7 }, { at: 1, opacity: 1 }] } : undefined;
   return (
     <ChipShell id={`window-chip:${id}`} removeLabel={t("app.chat.contextChips.removeWindow", { app: chatWindow.app })} onRemove={() => clearComposerWindowContext(setChatContext)} onHover={preview.onHover}>
       {shot ? (
@@ -261,7 +261,7 @@ export function PendingCaptureChip({ w = 56, h = 42 }: { w?: number; h?: number 
   const c = derive(t, "pending-capture", (k) => ({ lo: mixOklch(k.c.foreground, 8, "transparent"), hi: mixOklch(k.c.foreground, 16, "transparent") }));
   return (
     <box pad={2 + 1} radius={radius.full} border={t.c.borderStrong} fill={t.c.muted} inert>
-      <box w={w} h={h} radius={6} fill={c.lo} loop={{ kind: "opacity", period: 1.2, low: 0.6, high: 1 }} />
+      <box w={w} h={h} radius={6} fill={c.lo} loop={{ kind: "opacity", essential: true, period: 1.2, low: 0.6, high: 1 }} />
     </box>
   );
 }
@@ -272,15 +272,29 @@ export function PendingCaptureTile() {
   const lo = derive(t, "pending-capture-tile", (k) => mixOklch(k.c.foreground, 8, "transparent"));
   return (
     <box w={TILE_SIZE} h={TILE_SIZE} radius={12} clip={12} border={t.c.border} fill={t.c.muted} inert>
-      <box w="full" h="full" fill={lo} loop={{ kind: "opacity", period: 1.2, low: 0.6, high: 1 }} />
+      <box w="full" h="full" fill={lo} loop={{ kind: "opacity", essential: true, period: 1.2, low: 0.6, high: 1 }} />
     </box>
   );
 }
 
-type ImageAttachmentChipProps = { thumbnailUrl: string; fullImageUrl: string; alt: string; title?: string; removeLabel?: string; onRemove?: () => void; children?: ReactNode };
+type ImageAttachmentChipProps = {
+  thumbnailUrl: string;
+  fullImageUrl: string;
+  alt: string;
+  title?: string;
+  /** The image's size when it is known up front (a composer attachment): the tile takes its width from it at once. */
+  natural?: { width: number; height: number };
+  removeLabel?: string;
+  onRemove?: () => void;
+  children?: ReactNode;
+};
 
 const IMAGE_TILE_MAX_W = 180;
 const IMAGE_TILE_RADIUS = 12;
+
+/** The thumbnail's drawn width for an image of `natural` size at the tile's height, within the tile's bounds. */
+const imageTileWidth = (natural: { width: number; height: number } | undefined): number | undefined =>
+  natural && natural.width > 0 && natural.height > 0 ? Math.min(IMAGE_TILE_MAX_W, Math.max(40, Math.round((TILE_SIZE * natural.width) / natural.height))) : undefined;
 
 /**
  * An attached image as just its rounded thumbnail (64pt tall, as wide as the picture up to 180pt),
@@ -288,7 +302,7 @@ const IMAGE_TILE_RADIUS = 12;
  * size: that's for files without a picture. `children` are marks laid over the picture (upload
  * failed, play).
  */
-export function ImageAttachmentChip({ thumbnailUrl, fullImageUrl, alt, title, removeLabel, onRemove, children }: ImageAttachmentChipProps) {
+export function ImageAttachmentChip({ thumbnailUrl, fullImageUrl, alt, title, natural, removeLabel, onRemove, children }: ImageAttachmentChipProps) {
   const t = useTokens();
   const id = useId();
   const [previewOpen, setPreviewOpen] = useState(false);
@@ -315,7 +329,7 @@ export function ImageAttachmentChip({ thumbnailUrl, fullImageUrl, alt, title, re
       )}
     >
       <box role="button" focusable label={alt} title={title} h={TILE_SIZE} minW={40} maxW={IMAGE_TILE_MAX_W} radius={IMAGE_TILE_RADIUS} clip={IMAGE_TILE_RADIUS} fill={look.fill} center pressScale={0.97} onPress={() => setPreviewOpen(true)}>
-        <image src={thumbnailUrl} h={TILE_SIZE} maxW={IMAGE_TILE_MAX_W} fit="contain" />
+        <image src={thumbnailUrl} w={imageTileWidth(natural)} h={TILE_SIZE} maxW={IMAGE_TILE_MAX_W} fit="contain" />
         <box absolute={{ left: 0, top: 0, right: 0, bottom: 0 }} radius={IMAGE_TILE_RADIUS} border={edge} inert />
         {children}
       </box>
@@ -324,19 +338,21 @@ export function ImageAttachmentChip({ thumbnailUrl, fullImageUrl, alt, title, re
   );
 }
 
-export function ScreenshotContextChip({ screenshot, index, setChatContext }: { screenshot: NonNullable<ChatContext["regionScreenshots"]>[number]; index: number; setChatContext: SetChatContext }) {
+export const ScreenshotContextChip = memo(function ScreenshotContextChip({ screenshot, index, setChatContext }: { screenshot: NonNullable<ChatContext["regionScreenshots"]>[number]; index: number; setChatContext: SetChatContext }) {
   const t = useT();
+  const onRemove = useCallback(() => removeComposerScreenshotContext(index, setChatContext), [index, setChatContext]);
   return (
     <ImageAttachmentChip
       thumbnailUrl={screenshot.previewUrl ?? screenshot.dataUrl}
       fullImageUrl={screenshot.dataUrl}
+      natural={screenshot}
       alt={t("app.chat.contextChips.screenshotAlt", { index: index + 1 })}
       title={t("app.chat.contextChips.screenshotEnlargeTitle")}
       removeLabel={t("app.chat.contextChips.removeScreenshot", { index: index + 1 })}
-      onRemove={() => removeComposerScreenshotContext(index, setChatContext)}
+      onRemove={onRemove}
     />
   );
-}
+});
 
 type FileCategory = "pdf" | "document" | "spreadsheet" | "code" | "archive" | "audio" | "video" | "file";
 
@@ -397,13 +413,13 @@ export function FileAttachmentChip({ name, mimeType, path, onOpen, removeLabel, 
   const tokens = useTokens();
   const look = tileLook(tokens);
   const category = resolveFileCategory(mimeType ?? "", name);
-  const open = path ? () => void getElectronApi()?.system?.openPath?.(path) : onOpen;
+  const open = path ? () => void getDesktopApi()?.system?.openPath?.(path) : onOpen;
   return (
     <ChipShell
       removeLabel={removeLabel}
       onRemove={onRemove}
       onContextMenu={contextMenu(async () => [
-        ...(path ? await fileMenu(path, { open: () => void getElectronApi()?.system?.openPath?.(path), addToChat: null })() : []),
+        ...(path ? await fileMenu(path, { open: () => void getDesktopApi()?.system?.openPath?.(path), addToChat: null })() : []),
         ...(!path && onOpen ? [[{ label: translateNow("contextMenu.open"), run: onOpen }]] : []),
         ...(onRemove ? [[{ label: translateNow("contextMenu.remove"), run: onRemove }]] : []),
       ])}
@@ -435,8 +451,9 @@ export function FileAttachmentChip({ name, mimeType, path, onOpen, removeLabel, 
   );
 }
 
-export function FileContextChip({ file, index, setChatContext }: { file: ChatContextFile; index: number; setChatContext: SetChatContext }) {
+export const FileContextChip = memo(function FileContextChip({ file, index, setChatContext }: { file: ChatContextFile; index: number; setChatContext: SetChatContext }) {
   const t = useT();
+  const onRemove = useCallback(() => removeComposerFileContext(index, setChatContext), [index, setChatContext]);
   return (
     <FileAttachmentChip
       name={file.name}
@@ -444,25 +461,31 @@ export function FileContextChip({ file, index, setChatContext }: { file: ChatCon
       mimeType={file.mimeType}
       path={file.path}
       removeLabel={t("app.chat.contextChips.removeFile", { name: file.name })}
-      onRemove={() => removeComposerFileContext(index, setChatContext)}
+      onRemove={onRemove}
     />
   );
-}
+});
 
-export function PastedTextChip({ text, index, setChatContext }: { text: string; index: number; setChatContext: SetChatContext }) {
+export const PastedTextChip = memo(function PastedTextChip({ text, index, setChatContext }: { text: string; index: number; setChatContext: SetChatContext }) {
   const t = useT();
-  const stats = describePastedText(toPastedTextDescriptor(text));
-  const preview = text.length > PASTED_TEXT_PREVIEW_MAX_CHARS ? `${text.slice(0, PASTED_TEXT_PREVIEW_MAX_CHARS)}…` : text;
+  const { stats, preview } = useMemo(
+    () => ({
+      stats: describePastedText(toPastedTextDescriptor(text)),
+      preview: text.length > PASTED_TEXT_PREVIEW_MAX_CHARS ? `${text.slice(0, PASTED_TEXT_PREVIEW_MAX_CHARS)}…` : text,
+    }),
+    [text],
+  );
+  const onRemove = useCallback(() => removeComposerPastedTextContext(index, setChatContext), [index, setChatContext]);
   return (
     <PastedTextTile
       text={text}
       preview={preview}
       label={t("app.chat.contextChips.pastedTextTitle", { stats })}
       removeLabel={t("app.chat.contextChips.removePastedText")}
-      onRemove={() => removeComposerPastedTextContext(index, setChatContext)}
+      onRemove={onRemove}
     />
   );
-}
+});
 
 const openShowCapture = viewAtom("showStella.openCapture", "");
 

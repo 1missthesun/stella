@@ -116,6 +116,8 @@ export const VIEW_CALL_METHODS = [
   "sound.play",
   "ask", "send",
   "location",
+  // A local desktop App's own (desktop only): its helper's URL and a folder the user picks.
+  "helper.url", "pickFolder",
 ] as const;
 export type ViewCallMethod = (typeof VIEW_CALL_METHODS)[number];
 

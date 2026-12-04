@@ -253,6 +253,9 @@ pub fn paint(mut e: El, p: &Props) -> El {
     if let Some(b) = p.backdrop_blur {
         e = e.backdrop_blur(b);
     }
+    if p.cache {
+        e = e.cache();
+    }
     e
 }
 
@@ -413,7 +416,7 @@ pub fn motion(mut e: El, p: &Props) -> El {
             if let Some([x, y]) = l.origin {
                 e = e.origin(x, y);
             }
-            return e;
+            return essential(e, l);
         }
         let spec = match l.kind.as_str() {
             "rotation" => LoopSpec::rotation(period),
@@ -424,6 +427,7 @@ pub fn motion(mut e: El, p: &Props) -> El {
         if let Some(n) = l.times {
             e = e.loop_times(n);
         }
+        e = essential(e, l);
     }
     if p.instant {
         e = e.instant_changes();
@@ -447,6 +451,12 @@ thread_local! {
 /// A keyframed loop. `at` is a fraction of `period` (0..1), or seconds when any exceeds 1.
 /// It repeats unless `times` is 1.
 /// Rune scales uniformly: `scale`, else the mean of `scaleX`/`scaleY`.
+/// A status indicator's loop keeps playing under the system's reduced motion, unless Stella's own
+/// Reduce motion is On (`motion.rs`).
+fn essential(e: El, l: &crate::props::LoopP) -> El {
+    if l.essential && crate::motion::essential_loops() { e.loop_essential() } else { e }
+}
+
 fn sequence(e: El, l: &crate::props::LoopP) -> El {
     if l.frames.len() < 2 {
         return e;
@@ -502,6 +512,9 @@ fn sequence(e: El, l: &crate::props::LoopP) -> El {
     }
     if let Some(d) = l.delay {
         seq = seq.delay(d as f64);
+    }
+    if let Some(b) = l.beat {
+        seq = seq.on_beat(f64::from(b));
     }
     e.sequence(seq)
 }

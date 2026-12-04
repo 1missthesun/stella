@@ -33,7 +33,7 @@ export function ConnectDeviceDialog({ onClose }: { onClose: () => void }) {
   const pendingId = useRef<string | null>(null);
 
   const start = useCallback(async () => {
-    const api = window.electronAPI?.selfHost;
+    const api = window.desktop?.selfHost;
     if (!api) return;
     setState({ kind: "starting" });
     const result = await api.startPairing();
@@ -57,7 +57,7 @@ export function ConnectDeviceDialog({ onClose }: { onClose: () => void }) {
     return () => {
       const id = pendingId.current;
       pendingId.current = null;
-      if (id) void window.electronAPI?.selfHost?.cancelPairing(id);
+      if (id) void window.desktop?.selfHost?.cancelPairing(id);
     };
   }, [start]);
 
@@ -69,7 +69,7 @@ export function ConnectDeviceDialog({ onClose }: { onClose: () => void }) {
     const tick = window.setInterval(() => setNow(serverNow()), 1_000);
     const poll = async () => {
       if (stopped) return;
-      const status = await window.electronAPI?.selfHost?.pairingStatus(pairingId);
+      const status = await window.desktop?.selfHost?.pairingStatus(pairingId);
       if (stopped || !status) return;
       if (status.ok && status.status === "claimed") {
         pendingId.current = null;

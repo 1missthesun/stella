@@ -1,3 +1,4 @@
+import { Surface } from "../looks/seams";
 import type { ReactNode } from "react";
 import { derive, font, fontSize, look, mix, radius, type Tokens, useTokens } from "../theme";
 import { Icon, type IconData } from "./icons";
@@ -45,20 +46,25 @@ function looks(t: Tokens, variant: ButtonVariant, disabled: boolean): Look {
   }
 }
 
+const MOTION_150 = { dur: 0.15 } as const;
+const PILL_TEXT_LG = look(fontSize.sm, 500, { em: 0 });
+const PILL_TEXT_SM = look(fontSize.xs, 500, { em: 0 });
+const focusRingFor = (t: Tokens) => derive(t, "focus-ring:2:2", (tk) => ({ width: 2, offset: 2, color: tk.c.ring }));
+
 /** desktop-ui's `Button` (`[data-component="button"]`): primary, secondary (default) and ghost; small, normal, large. */
 export function Button({ id, variant = "secondary", size = "normal", disabled = false, icon, iconRight, title, label, w, onPress, children }: ButtonProps) {
   const t = useTokens();
   const s = SIZES[size];
   const l = derive(t, `button:${variant}:${disabled}`, (t) => looks(t, variant, disabled));
   return (
-    <row
+    <Surface slot="button" as="row" variant={variant}
       id={id}
       role="button"
       label={label ?? (typeof children === "string" ? children : title)}
       title={title}
       focusable={!disabled}
       disabled={disabled}
-      focusRing={{ width: 2, offset: 2, color: t.c.ring }}
+      focusRing={focusRingFor(t)}
       h={s.h}
       w={w}
       px={s.px + 1}
@@ -73,7 +79,7 @@ export function Button({ id, variant = "secondary", size = "normal", disabled = 
       shadows={l.shadows}
       pressScale={l.pressScale}
       opacity={l.opacity}
-      motion={{ dur: 0.15 }}
+      motion={MOTION_150}
       onPress={disabled ? undefined : onPress}
     >
       {icon ? <Icon icon={icon} size={s.icon} color={l.text} /> : null}
@@ -83,7 +89,7 @@ export function Button({ id, variant = "secondary", size = "normal", disabled = 
         </text>
       ) : null}
       {iconRight ? <Icon icon={iconRight} size={s.icon} color={l.text} /> : null}
-    </row>
+    </Surface>
   );
 }
 
@@ -112,7 +118,7 @@ export function IconButton({ id, icon, label, size = 24, iconSize = 16, round = 
       title={label}
       focusable={!disabled}
       disabled={disabled}
-      focusRing={{ width: 2, offset: 2, color: c.ring }}
+      focusRing={focusRingFor(t)}
       w={size}
       h={size}
       center
@@ -157,16 +163,16 @@ export function Pill({ id, large = false, active = false, tone = "default", disa
     if (tone === "danger") return { border: c.border, text: c.textWeak, hover: mix(c.destructive, 8, "transparent"), hoverText: c.destructive, press: c.ghostPress, hoverBorder: c.destructive };
     return { border: c.border, text: c.textWeak, hover: c.ghostHover, hoverText: c.textBase, press: c.ghostPress, hoverBorder: c.border };
   });
-  const text = look(large ? fontSize.sm : fontSize.xs, 500, { em: 0 });
+  const text = large ? PILL_TEXT_LG : PILL_TEXT_SM;
   return (
-    <row
+    <Surface slot="pill" as="row" variant={active ? "active" : tone}
       id={id}
       role="button"
       title={title}
       focusable={!disabled}
       disabled={disabled}
       selected={active}
-      focusRing={{ width: 2, offset: 2, color: c.ring }}
+      focusRing={focusRingFor(t)}
       minH={large ? 32 : 24}
       px={(large ? 16 : 12) + 1}
       py={(large ? 6 : 5) + 1}
@@ -181,7 +187,7 @@ export function Pill({ id, large = false, active = false, tone = "default", disa
       hoverBorder={disabled ? undefined : p.hoverBorder}
       hoverColor={disabled ? undefined : p.hoverText}
       opacity={disabled ? 0.45 : undefined}
-      motion={{ dur: 0.15 }}
+      motion={MOTION_150}
       onPress={disabled ? undefined : onPress}
     >
       {icon ? <Icon icon={icon} size={14} color={iconColor ?? p.text} /> : null}
@@ -190,6 +196,6 @@ export function Pill({ id, large = false, active = false, tone = "default", disa
           {children}
         </text>
       ) : null}
-    </row>
+    </Surface>
   );
 }

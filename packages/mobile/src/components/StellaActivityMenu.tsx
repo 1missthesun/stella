@@ -4,7 +4,7 @@ import Animated, { Easing, runOnJS, useAnimatedStyle, useSharedValue, withTiming
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { activityIndicatorMenuEntries } from "@stella/contracts/activity-indicator";
 import type { ActivityIndicatorEntry } from "@stella/contracts/activity-indicator";
-import { currentStepText, plainLine, stepOutcomeShown, type PresentedBoardItem, type TaskStep } from "@stella/contracts/backend/activity";
+import { currentStepText, plainLine, settleFinishedSteps, stepOutcomeShown, type PresentedBoardItem, type TaskStep } from "@stella/contracts/backend/activity";
 import { AgentActivityRow } from "./AgentActivityRow";
 import { BoardStatusGlyph, type BoardGlyphKind } from "./BoardStatusGlyph";
 import { Icon } from "./Icon";
@@ -239,7 +239,9 @@ function BoardRow({
   const working = item.shownState === "working";
   const checklists = linked
     .map((id) => ({ id, steps: data.steps[id] }))
-    .filter((entry): entry is { id: string; steps: readonly TaskStep[] } => Boolean(entry.steps?.length));
+    .filter((entry): entry is { id: string; steps: readonly TaskStep[] } => Boolean(entry.steps?.length))
+    // A topic that's done never spins on a step its task left marked running.
+    .map((entry) => (item.shownState === "done" ? { ...entry, steps: settleFinishedSteps(entry.steps) } : entry));
   const task = linked.length > 0 ? data.tasks.find((entry) => entry.id === linked[0]) : undefined;
   const line = working
     ? checklists.length > 0

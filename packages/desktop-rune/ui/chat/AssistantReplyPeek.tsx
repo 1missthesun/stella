@@ -44,6 +44,7 @@ export function AssistantReplyPeek({ text, onJumpToBottom, onDismiss, lift = 0 }
       <GlassSheen radius={r} />
       <row
         role="button"
+        label={t("app.chat.replyPeek.jumpToLatest")}
         focusable
         grow={1}
         minW={0}

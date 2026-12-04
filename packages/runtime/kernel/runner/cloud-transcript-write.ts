@@ -518,7 +518,7 @@ export const createCloudTranscriptWriter = (
         body: JSON.stringify({
           op: "sql",
           query:
-            "SELECT MIN(seq) AS seq FROM journal WHERE kind = 'message' AND role = 'user' AND turn_id = (SELECT turn_id FROM journal WHERE kind = 'message' AND role = 'user' AND seq <= ? ORDER BY seq DESC LIMIT 1)",
+            "SELECT MIN(seq) AS seq FROM journal WHERE +kind = 'message' AND role = 'user' AND turn_id = (SELECT turn_id FROM journal WHERE +kind = 'message' AND role = 'user' AND seq <= ? ORDER BY seq DESC LIMIT 1)",
           params: [throughSeq],
         }),
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),

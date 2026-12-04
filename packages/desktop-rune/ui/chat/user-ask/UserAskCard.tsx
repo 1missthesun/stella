@@ -1,4 +1,4 @@
-import { useCallback, useState, type ReactNode } from "react";
+import { memo, useCallback, useState, type ReactNode } from "react";
 import type { UserAsk, UserAskAnswerFieldValue, UserAskField, UserAskSecureInputDetail } from "@stella/contracts/user-ask";
 import { USER_ASK_MAX_NOTE, userAskFieldInputKind, userAskOffersRemember } from "@stella/contracts/user-ask";
 import { userAskSecureRecord } from "@stella/contracts/user-ask-deck";
@@ -29,7 +29,7 @@ export const useUserAskLook = () => {
   }));
 };
 
-/** `.user-ask`: the panel-surface card centred over the composer at min(50rem, 100% − 96px). */
+/** `.user-ask`: the card centred over the composer at min(50rem, 100% − 96px), in legible glass so the chat behind never reads through. */
 export function UserAskFrame({ label, gap = 12, onLayoutNarrow, keys, onKey, children }: { label?: string; gap?: number; onLayoutNarrow?: (narrow: boolean) => void; keys?: string[]; onKey?: (k: { key: string; chord: string }) => void; children: ReactNode }) {
   const t = useTokens();
   const surface = floatingCard(t);
@@ -60,7 +60,6 @@ export function UserAskFrame({ label, gap = 12, onLayoutNarrow, keys, onKey, chi
         radius={22}
         fx={surface.fx}
         fill={surface.fill}
-        gradient={surface.gradient}
         border={surface.border}
         shadows={surface.shadows}
         focusable={Boolean(keys)}
@@ -122,10 +121,9 @@ const inputPropsForField = (field: UserAskField): FieldInput => {
   }
 };
 
-function UserAskHeader({ ask, title, detail, narrow }: { ask: UserAsk; title: string; detail?: string; narrow: boolean }) {
+const UserAskHeaderTiming = memo(function UserAskHeaderTiming({ ask, narrow }: { ask: UserAsk; narrow: boolean }) {
   const t = useT();
   const tokens = useTokens();
-  const look = useUserAskLook();
   const remainingMs = useUserAskRemainingMs(ask.blocking ? undefined : ask.deadlineAt);
   const timing = ask.blocking
     ? t("userAsk.blocking")
@@ -134,15 +132,21 @@ function UserAskHeader({ ask, title, detail, narrow }: { ask: UserAsk; title: st
       : remainingMs === 0
         ? t("userAsk.deadline.closing")
         : t("userAsk.deadline.closes", { time: formatRemaining(remainingMs) });
-  const timingEl =
-    timing && !(narrow && ask.blocking) ? (
-      <row align="center" gap={5} shrink={false} w={narrow ? "full" : undefined}>
-        {ask.blocking ? null : <Icon icon={Icons.stella.Clock} size={13} color={tokens.c.textWeak} />}
-        <text size={fontSize.base} color={ask.blocking ? tokens.c.textStrong : tokens.c.textWeak} nowrap features="'tnum' 1">
-          {timing}
-        </text>
-      </row>
-    ) : null;
+  if (!timing || (narrow && ask.blocking)) return null;
+  return (
+    <row align="center" gap={5} shrink={false} w={narrow ? "full" : undefined}>
+      {ask.blocking ? null : <Icon icon={Icons.stella.Clock} size={13} color={tokens.c.textWeak} />}
+      <text size={fontSize.base} color={ask.blocking ? tokens.c.textStrong : tokens.c.textWeak} nowrap features="'tnum' 1">
+        {timing}
+      </text>
+    </row>
+  );
+});
+
+const UserAskHeader = memo(function UserAskHeader({ ask, title, detail, narrow }: { ask: UserAsk; title: string; detail?: string; narrow: boolean }) {
+  const t = useT();
+  const tokens = useTokens();
+  const look = useUserAskLook();
   return (
     <row w="full" align="start" wrap gap={12} rowGap={6}>
       <box w={32} h={32} radius={10} fill={look.iconFill} center shrink={false}>
@@ -161,10 +165,10 @@ function UserAskHeader({ ask, title, detail, narrow }: { ask: UserAsk; title: st
           </text>
         ) : null}
       </col>
-      {timingEl}
+      <UserAskHeaderTiming ask={ask} narrow={narrow} />
     </row>
   );
-}
+});
 
 function PrivacyBadge({ sensitive, relayed }: { sensitive: boolean; relayed: boolean }) {
   const t = useT();

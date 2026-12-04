@@ -1,5 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
-import { FOUND_VIA_ANSWERS, type FoundViaChoice } from "@stella/contracts/telemetry/anonymous-counts";
+import { memo, useEffect, useState, type ReactNode } from "react";
 import { useT } from "@/shared/i18n";
 import {
   dismissComposerNotice,
@@ -19,9 +18,6 @@ import { AntigravitySignInPrompt } from "@/features/antigravity/AntigravitySignI
 import { ClaudeLoginPrompt } from "@/features/claude/ClaudeLoginPrompt";
 import { ClaudeCliInstallStatus } from "@/features/claude/ClaudeCliInstallStatus";
 import { EngineConnectPrompt } from "@/features/cloud/EngineConnectPrompt";
-import { uiState } from "@/platform/ui-state";
-import { recordAnonymousCount } from "@/features/anonymous-counts/record-anonymous-count";
-import { FOUND_VIA_CHOICE_KEY, finishNudge } from "@/features/nudges/usage-nudges-store";
 import { APP_TRACKING, BrandIcon, Button } from "../kit/compat";
 import { Icon, Icons, type IconData } from "../kit";
 import { derive, mixOklch, radius, useTokens } from "../theme";
@@ -29,8 +25,9 @@ import { derive, mixOklch, radius, useTokens } from "../theme";
 const KIND_ICON: Record<ComposerNoticeKind, IconData> = {
   "sign-in": Icons.stella.LogIn,
   upgrade: Icons.stella.Sparkles,
-  limit: Icons.stella.AlertCircle,
+  limit: Icons.stella.Clock,
   provider: Icons.stella.KeyRound,
+  setup: Icons.stella.Download,
 };
 
 const NARROW_W = 600;
@@ -42,9 +39,13 @@ function useNoticeLook() {
     dismissHover: mixOklch(k.c.foreground, 8, "transparent"),
     planFill: mixOklch(k.c.foreground, 3, "transparent"),
     planHover: mixOklch(k.c.foreground, 8, "transparent"),
-    pill: mixOklch(k.c.foreground, 12, "transparent"),
-    pillHover: mixOklch(k.c.foreground, 24, "transparent"),
-    pillHoverFill: mixOklch(k.c.foreground, 4, "transparent"),
+    primaryHover: mixOklch(k.c.primary, 88, k.c.foreground),
+    primarySoft: mixOklch(k.c.primary, 10, "transparent"),
+    primarySoftHover: mixOklch(k.c.primary, 16, "transparent"),
+    pill: mixOklch(k.c.foreground, k.dark ? 9 : 10, "transparent"),
+    pillFill: mixOklch(k.c.foreground, k.dark ? 2.5 : 1.5, "transparent"),
+    pillHover: mixOklch(k.c.foreground, k.dark ? 18 : 20, "transparent"),
+    pillHoverFill: mixOklch(k.c.foreground, k.dark ? 6.5 : 4.5, "transparent"),
   }));
 }
 
@@ -92,7 +93,7 @@ function NoticeFrame({
           {children}
         </col>
       ) : (
-        <row w="full" align={alignStart ? "start" : "center"} gap={compact ? 9 : 12} wrap={compact && !alignStart}>
+        <row w="full" align={alignStart ? "start" : "center"} gap={compact ? 9 : 12} rowGap={10} wrap={(compact || narrow) && !alignStart}>
           {children}
         </row>
       )}
@@ -155,9 +156,8 @@ const PILL_STYLE = { h: 28 } as const;
  * behind the composer's stack, so away from the chat's end the line would sit on the text passing
  * under it. It keeps its room, so the stack and the list's end don't move as it goes.
  */
-export const ComposerNotice = ({ compact = false, conversationId, quietHidden = false }: { compact?: boolean; conversationId?: string | null; quietHidden?: boolean }) => {
+export const ComposerNotice = memo(function ComposerNotice({ compact = false, conversationId, quietHidden = false, spacious = false, quietHidden = false }: { compact?: boolean; conversationId?: string | null; quietHidden?: boolean; spacious?: boolean }) {
   const t = useT();
-  const tokens = useTokens();
   const notice = useComposerNotice(conversationId);
 
   useEffect(() => registerComposerNoticeSurface(), []);
@@ -165,20 +165,18 @@ export const ComposerNotice = ({ compact = false, conversationId, quietHidden = 
   useClaudeLoginHeadsUp();
 
   if (!notice) {
-    return compact ? null : <ComposerQuietLine conversationId={conversationId ?? null} hidden={quietHidden} />;
+    return compact ? null : <ComposerQuietLine conversationId={conversationId ?? null} spacious={spacious} hidden={quietHidden} />;
   }
   if (notice.connectPlan) return <ConnectPlanNotice key={notice.id} notice={notice} compact={compact} onDismiss={() => dismissComposerNotice(notice.id)} />;
-  if (notice.foundVia) return <FoundViaNotice key={notice.id} compact={compact} onClose={() => dismissComposerNotice(notice.id)} />;
   if (notice.claudeSignIn) return <ClaudeSignInNotice key={notice.id} notice={notice} compact={compact} onDismiss={() => dismissComposerNotice(notice.id)} />;
 
   const run = (action: ComposerNoticeAction) => {
     dismissComposerNotice(notice.id);
     action.onClick();
   };
-  const inline = notice.kind === "limit";
   const actions =
     notice.action || notice.secondaryAction ? (
-      <NoticeActions compact={compact} wide={!inline}>
+      <NoticeActions compact={compact} wide>
         {notice.secondaryAction ? (
           <Button variant="ghost" className="pill-btn composer-notice__secondary" {...PILL_STYLE} onClick={() => run(notice.secondaryAction!)}>
             {notice.secondaryAction.label}
@@ -195,76 +193,29 @@ export const ComposerNotice = ({ compact = false, conversationId, quietHidden = 
   return (
     <NoticeFrame
       compact={compact}
-      alignStart={inline}
-      pad={inline ? { y: 9, compactY: 7 } : undefined}
       label={notice.title}
-      dismiss={{ label: t("common.close"), onPress: () => dismissComposerNotice(notice.id), inset: inline ? (compact ? 4 : 6) : compact ? 6 : 8 }}
+      dismiss={{
+        label: t("common.close"),
+        onPress: () => {
+          dismissComposerNotice(notice.id);
+          notice.onClose?.();
+        },
+        inset: compact ? 6 : 8,
+      }}
     >
-      <NoticeTile icon={KIND_ICON[notice.kind]} compact={compact} color={inline ? tokens.colors.warning : undefined} />
-      <col grow={1} minW={0}>
-        <NoticeTitle compact={compact} lineHeight={inline ? (compact ? 17 : 18) : undefined}>
+      <NoticeTile icon={KIND_ICON[notice.kind]} compact={compact} />
+      <col grow={1} basis={180} minW={0}>
+        <NoticeTitle compact={compact}>
           {notice.title}
         </NoticeTitle>
-        {inline ? (
-          <row align="center" gap={10} mt={compact ? 6 : 8} mr={compact ? -23 : -29}>
-            <NoticeSub compact={compact} mt={0} grow>
-              {notice.description ?? ""}
-            </NoticeSub>
-            {actions}
-          </row>
-        ) : notice.description ? (
+        {notice.description ? (
           <NoticeSub compact={compact}>{notice.description}</NoticeSub>
         ) : null}
       </col>
-      {inline ? null : actions}
+      {actions}
     </NoticeFrame>
   );
-};
-
-const answerFoundVia = (choice: FoundViaChoice, close: () => void) => {
-  uiState.setItem(FOUND_VIA_CHOICE_KEY, choice);
-  recordAnonymousCount({ type: "found_via", answer: choice });
-  finishNudge("foundVia");
-  close();
-};
-
-export function FoundViaNotice({ compact, onClose }: { compact: boolean; onClose: () => void }) {
-  const t = useT();
-  const tokens = useTokens();
-  const l = useNoticeLook();
-  return (
-    <NoticeFrame compact={compact} alignStart role="group" label={t("nudges.foundVia.title")} dismiss={{ label: t("nudges.foundVia.skip"), onPress: () => answerFoundVia("skipped", onClose), inset: compact ? 6 : 8 }}>
-      <NoticeTile icon={Icons.stella.Search} compact={compact} />
-      <col grow={1} minW={0}>
-        <NoticeTitle compact={compact}>{t("nudges.foundVia.title")}</NoticeTitle>
-        <NoticeSub compact={compact}>{t("nudges.foundVia.body")}</NoticeSub>
-        <row wrap gap={6} mt={10}>
-          {FOUND_VIA_ANSWERS.map((choice) => (
-            <box
-              key={choice}
-              role="button"
-              focusable
-              focusRing={{ width: 2, offset: 0, color: tokens.c.ring }}
-              py={5 + 1}
-              px={11 + 1}
-              radius={radius.full}
-              border={l.pill}
-              hoverBorder={l.pillHover}
-              hoverFill={l.pillHoverFill}
-              pressScale={0.97}
-              motion={{ dur: 0.16, bounce: 0 }}
-              onPress={() => answerFoundVia(choice, onClose)}
-            >
-              <text size={12.5} lineHeight={15} tracking={APP_TRACKING} color={tokens.c.textBase}>
-                {t(`nudges.foundVia.answers.${choice}`)}
-              </text>
-            </box>
-          ))}
-        </row>
-      </col>
-    </NoticeFrame>
-  );
-}
+});
 
 export function ConnectPlanNotice({ notice, compact, onDismiss }: { notice: ComposerNoticeRecord; compact: boolean; onDismiss: () => void }) {
   const tokens = useTokens();
@@ -308,6 +259,33 @@ export function ConnectPlanNotice({ notice, compact, onDismiss }: { notice: Comp
           </text>
         </row>
       ))}
+      {plan.stella && !plan.plus ? (
+        <row
+          role="button"
+          focusable
+          label={plan.stella.label}
+          grow={1}
+          basis={0}
+          minW={0}
+          h={compact ? 36 : 40}
+          px={12}
+          align="center"
+          justify="center"
+          gap={8}
+          radius={radius.lg}
+          border={tokens.c.primary}
+          fill={tokens.c.primary}
+          hoverFill={l.primaryHover}
+          focusFill={l.primaryHover}
+          cursor="pointer"
+          onPress={plan.stella.open}
+        >
+          <BrandIcon brand="stella" size={18} />
+          <text size={compact ? 12.5 : 13} weight={600} color={tokens.c.primaryForeground} maxLines={1} truncate>
+            {plan.stella.label}
+          </text>
+        </row>
+      ) : null}
     </row>
   );
 
@@ -338,10 +316,10 @@ export function ConnectPlanNotice({ notice, compact, onDismiss }: { notice: Comp
               gap={3}
               align="stretch"
               radius={radius.lg}
-              border={tokens.c.border}
-              fill={l.planFill}
-              hoverFill={tier.disabled ? undefined : l.planHover}
-              focusFill={l.planHover}
+              border={tier.recommended ? tokens.c.primary : tokens.c.border}
+              fill={tier.recommended ? l.primarySoft : l.planFill}
+              hoverFill={tier.disabled ? undefined : tier.recommended ? l.primarySoftHover : l.planHover}
+              focusFill={tier.recommended ? l.primarySoftHover : l.planHover}
               opacity={tier.disabled ? 0.55 : 1}
               cursor={tier.disabled || tier.pending ? undefined : "pointer"}
               onPress={tier.disabled || tier.pending ? undefined : tier.start}
@@ -459,7 +437,7 @@ export function ConnectPlanNotice({ notice, compact, onDismiss }: { notice: Comp
               <text size={12.5} color={tokens.c.textWeak}>
                 {plan.plus.lead}
               </text>
-              <Button variant="ghost" className="pill-btn composer-notice__secondary" {...PILL_STYLE} disabled={plan.plus.busy} onClick={plan.plus.start}>
+              <Button variant="primary" className="pill-btn pill-btn--primary composer-notice__primary" {...PILL_STYLE} disabled={plan.plus.busy} onClick={plan.plus.start}>
                 {plan.plus.label}
               </Button>
             </row>
@@ -479,43 +457,64 @@ export function ConnectPlanNotice({ notice, compact, onDismiss }: { notice: Comp
 
 const QUIET_FADE = { dur: 0.15, bounce: 0 };
 
-function ComposerQuietLine({ conversationId, hidden }: { conversationId: string | null; hidden: boolean }) {
+function ComposerQuietLine({ conversationId, hidden, spacious, hidden }: { conversationId: string | null; hidden: boolean; spacious: boolean }) {
   const tokens = useTokens();
   const lighterText = useLighterModelNotice();
   const [narrow, setNarrow] = useState(false);
+  const mb = spacious ? 12 : 8;
   if (lighterText) {
     return (
-      <row w="full" justify="center" px={narrow ? 8 : 48} mb={8} opacity={hidden ? 0 : 1} motion={QUIET_FADE} inert={hidden} onSize={(r) => setNarrow(r.w < NARROW_W)}>
+      <row w="full" justify="center" px={narrow ? 8 : 48} mb={mb} opacity={hidden ? 0 : 1} motion={{ dur: 0.14 }} inert={hidden} onSize={(r) => setNarrow(r.w < NARROW_W)}>
         <text role="status" maxW={800} size={12.5} lineHeight={17} tracking={APP_TRACKING} color={tokens.c.textWeak} align="center">
           {lighterText}
         </text>
       </row>
     );
   }
-  return <ConnectPlanPill conversationId={conversationId} hidden={hidden} />;
+  return <ConnectPlanPill conversationId={conversationId} spacious={spacious} hidden={hidden} />;
 }
 
 /** `.connect-plan-pill`: one quiet line over the composer while the chat runs on Stella's own AI. */
-function ConnectPlanPill({ conversationId, hidden }: { conversationId: string | null; hidden: boolean }) {
+function ConnectPlanPill({ conversationId, hidden, spacious, hidden }: { conversationId: string | null; hidden: boolean; spacious: boolean }) {
   const tokens = useTokens();
   const l = useNoticeLook();
   const pill = useConnectPlanPill(conversationId);
   const [narrow, setNarrow] = useState(false);
   if (!pill) return null;
   return (
-    <row w="full" justify="center" px={narrow ? 8 : 48} mb={8} opacity={hidden ? 0 : 1} motion={QUIET_FADE} inert={hidden} onSize={(r) => setNarrow(r.w < NARROW_W)}>
-      <row role="note" maxW={800} align="center" justify="center" wrap gap={6} enter={{ opacity: 0, y: 6, dur: 0.2, bounce: 0 }}>
-        <text size={12.5} lineHeight={17} tracking={APP_TRACKING} color={tokens.c.textWeaker}>
+    <row opacity={hidden ? 0 : 1} motion={{ dur: 0.14 }} inert={hidden} w="full" justify="center" px={narrow ? 8 : 48} mb={spacious ? 12 : 8} onSize={(r) => setNarrow(r.w < NARROW_W)}>
+      <row id="connect-plan-note" role="note" w="full" maxW={800} minW={0} align="center" justify="center" wrap gap={6} enter={{ opacity: 0, y: 6, dur: 0.2, bounce: 0 }}>
+        <text minW={0} size={12.5} lineHeight={17} tracking={APP_TRACKING} color={tokens.c.textWeaker} align="center">
           {pill.lead}
         </text>
-        <box role="button" focusable hoverGroup cursor="pointer" focusRing={{ width: 2, offset: 0, color: tokens.c.ring }} onPress={pill.open}>
-          <text size={12.5} lineHeight={17} weight={500} tracking={APP_TRACKING} color={tokens.c.textStrong} hoverColor={tokens.c.primary}>
-            {pill.action}
-          </text>
-        </box>
-        <box w={18} h={18} ml={2} center radius={radius.full} hoverFill={l.dismissHover} hoverGroup role="button" focusable cursor="pointer" label={pill.dismissLabel} onPress={pill.dismiss}>
-          <icon svg={Icons.stella.X.body} name={Icons.stella.X.name} view={Icons.stella.X.view} size={12} color={tokens.c.textWeaker} hoverColor={tokens.c.textStrong} />
-        </box>
+        <row align="center" gap={6}>
+          <row
+            role="button"
+            focusable
+            hoverGroup
+            cursor="pointer"
+            label={pill.action}
+            focusRing={{ width: 2, offset: 0, color: tokens.c.ring }}
+            h={26}
+            px={10}
+            align="center"
+            gap={5}
+            radius={radius.full}
+            border={l.pill}
+            fill={l.pillFill}
+            hoverBorder={l.pillHover}
+            hoverFill={l.pillHoverFill}
+            onPress={pill.open}
+          >
+            <Icon icon={Icons.stella.Plug} size={12} color={tokens.c.textWeak} hoverColor={tokens.c.textStrong} />
+            <text size={12} lineHeight={16} weight={500} tracking={APP_TRACKING} color={tokens.c.textBase} hoverColor={tokens.c.textStrong}>
+              {pill.action}
+            </text>
+          </row>
+          <box w={18} h={18} ml={2} center radius={radius.full} hoverFill={l.dismissHover} hoverGroup role="button" focusable cursor="pointer" label={pill.dismissLabel} onPress={pill.dismiss}>
+            <icon svg={Icons.stella.X.body} name={Icons.stella.X.name} view={Icons.stella.X.view} size={12} color={tokens.c.textWeaker} hoverColor={tokens.c.textStrong} />
+          </box>
+        </row>
       </row>
     </row>
   );

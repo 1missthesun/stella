@@ -26,6 +26,8 @@ const STALLED_MS = 15_000;
 const NOTE = look(fontSize.sm, 400, { lh: 1.45 });
 /** How many inline views' last trees the chat keeps, to draw one at once when it scrolls back in. */
 const LAST_TREES_MAX = 64;
+/** An inline view loads nothing from outside its own tree (@stella/views/call-policy). */
+const SEALED = { sealed: true } as const;
 
 /** Each inline view's last drawn tree: a row the chat let go draws it again while its run restarts. */
 const lastTrees = new Map<string, ViewChild>();
@@ -65,23 +67,29 @@ function InlineViewRun({ filePath, title, source }: { filePath: string; title: s
   const bodyText = useMemo<ViewBodyText>(() => ({ ...surface.text, features: BUBBLE_FEATURES, color: bubbleText }), [surface.text, bubbleText]);
 
   // Out of sight (scrolled away, under the expanded viewer, in a hidden tab), its frames wait.
+  // An inline view that mounts already offscreen defers starting its VM until it enters view once.
   const inViewport = useChatRowVisible();
   const shown = useRetainedSurfaceActive() && !useSurfaceCovered() && inViewport;
+  const [activated, setActivated] = useState(() => shown || views.snapshot(filePath) !== null);
+  useEffect(() => {
+    if (shown && !activated) setActivated(true);
+  }, [shown, activated]);
   const shownRef = useRef(shown);
   shownRef.current = shown;
   const hold = useRef<ViewRelease | null>(null);
   useEffect(() => {
+    if (!activated) return;
     const release = views.subscribe(filePath, themeRef.current, (next) => {
       if (next.tree) rememberTree(filePath, next.tree);
       setSnapshot(next);
-    });
+    }, { shown: shownRef.current });
     if (!shownRef.current) release.setShown?.(false);
     hold.current = release;
     return () => {
       hold.current = null;
       release();
     };
-  }, [views, filePath]);
+  }, [views, filePath, activated]);
   useEffect(() => {
     hold.current?.setShown?.(shown);
   }, [shown]);
@@ -118,7 +126,7 @@ function InlineViewRun({ filePath, title, source }: { filePath: string; title: s
   const keys = live && snapshot!.keys.length ? { focusable: true, keys: [...snapshot!.keys], onKey: (e: { chord: string }) => views.key(filePath, e.chord) } : {};
   return (
     <col id={scope} w="full" py={4} gap={6} onHover={onHover} {...keys}>
-      <ViewRoot tree={tree} dispatch={dispatch} scope={scope} onSize={onSize} front={front} subscribeCanvas={subscribeCanvas} maxHeight={INLINE_MAX_H} bodyText={bodyText} />
+      <ViewRoot tree={tree} dispatch={dispatch} scope={scope} onSize={onSize} front={front} subscribeCanvas={subscribeCanvas} maxHeight={INLINE_MAX_H} bodyText={bodyText} mode={SEALED} />
       {problem ? <InlineViewNote text={t("app.chat.inlineView.failed")} detail={problem.message} onRetry={restart} scope={scope} /> : null}
     </col>
   );

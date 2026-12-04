@@ -37,6 +37,9 @@ export const PLAN_NAMES: Record<InstallSourcePlan, string> = {
 export const welcomeText = (mark?: WelcomeMark | null): string => {
   const guide = mark?.guide;
   if (!guide) return WELCOME_TEXT;
+  if (guide.ask) {
+    return "Hey, I'm Stella. Here's what you asked me on stella.sh. Tap it and I'll get started, or tell me more first.";
+  }
   const opening = `Hey, I'm Stella. You came from the “${guide.title}” guide, and I can take care of that for you right here on your computer.`;
   if (!guide.needsTopModel) {
     return [opening, "Tap below to start, or tell me what you want in your own words."].join("\n\n");

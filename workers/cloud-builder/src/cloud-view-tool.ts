@@ -1,8 +1,9 @@
 // The orchestrator's `view` tool in the cloud (a phone-only or web-only user, or no computer of
-// theirs holding the chat). Nothing renders a view here: the user's devices run it themselves,
-// each reading the newest source of every view from this call's arguments in the conversation
-// (@stella/views/conversation). So the tool checks the source with the same compiler and lint the
-// devices use, keeps a copy in the user's Drive, and says honestly where it shows.
+// theirs holding the chat). The user's devices run the view themselves, each reading the newest
+// source of every view from this call's arguments in the conversation (@stella/views/conversation).
+// So the tool checks the source with the same compiler and lint the devices use, has the cloud
+// browser draw its first screen (cloud-view-shot.ts) so the model sees what it made, keeps a copy in
+// the user's Drive, and says honestly where it shows.
 import type { TSchema } from "@sinclair/typebox";
 import { indexedViewKind, isViewKind, viewIndexId, type IndexedViewSource, type ViewIndexSetDataResult } from "@stella/contracts/backend/view-index";
 import { SHOWN_ARGS_KEY } from "@stella/contracts/code-nested-tools";
@@ -19,6 +20,9 @@ import {
 import type { CloudCodeSourceAgentTool } from "./cloud-code-tool.js";
 import type { DriveTurnFilesResult } from "./owner-store/domains/drive.js";
 import type { OwnerInternalCall } from "./owner-store/registry.js";
+import { driveBatchKey } from "@stella/contracts/backend/drive";
+import { viewShotNote } from "@stella/views/shot";
+import type { CloudViewShotOutcome } from "./cloud-view-shot.js";
 
 export const CLOUD_VIEW_DRIVE_DIR = "outputs/views";
 const SOURCE_CONTENT_TYPE = "text/plain; charset=utf-8";
@@ -32,6 +36,8 @@ export type CloudViewToolContext = Readonly<{
   /** Each chat keeps its views in a folder of its own, so the same slug in two chats is two views; with its slug, the view's name in the account's view index. */
   conversationId: string;
   ownerInternal: OwnerInternalCall;
+  /** Draws the view's first screen in the cloud browser; absent where there is none. */
+  shoot?: (view: { title: string; source: string; data?: unknown }) => Promise<CloudViewShotOutcome>;
 }>;
 
 const failure = (message: string) => ({
@@ -100,7 +106,7 @@ async function updateCloudViewData(context: CloudViewToolContext, toolCallId: st
       turnId: context.turnId,
       hydratesDrive: false,
       source: "view",
-      batchKey: `${toolCallId}:data`,
+      batchKey: driveBatchKey(`${toolCallId}:data`),
       files: [{ path: dataPath, name: viewFileName(dataPath), sizeBytes: dataBytes.byteLength, contentType: DATA_CONTENT_TYPE, contentBase64: encodeBase64(dataBytes) }],
     });
   } catch {
@@ -130,6 +136,8 @@ export const createCloudViewTool = (context: CloudViewToolContext): CloudCodeSou
     const slugArg = typeof args.slug === "string" ? args.slug.trim() : "";
     if (args.kind !== undefined && !isViewKind(args.kind)) return failure('kind is "app" or "view".');
     const kind = isViewKind(args.kind) ? args.kind : undefined;
+    // A local helper runs on the user's computer, beside an App a task made there.
+    if (args.helper !== undefined && args.helper !== null) return failure("A helper runs only in a desktop App on the user's computer: make it from a task on that computer.");
     let moved = "";
     // Surgical edits to a view that exists: its newest source (the account's view index has it,
     // whichever device wrote it) with each edit applied, then checked and saved as a whole file is.
@@ -149,6 +157,9 @@ export const createCloudViewTool = (context: CloudViewToolContext): CloudCodeSou
     }
     const editsArg = args.edits ?? args.patch;
     let edited: { counts: number[]; snippets: string[] } | null = null;
+    // The data the view already has: a save without data keeps it (viewIndex keeps it on a source-only
+    // save), so the picture draws with it too. Undefined while not read yet.
+    let savedData: { data?: unknown } | undefined;
     if (editsArg !== undefined) {
       if (source.trim()) return failure("Give either source (the whole file) or edits, not both.");
       if (!slugArg) return failure("slug is required with edits: it names the view to change.");
@@ -169,6 +180,7 @@ export const createCloudViewTool = (context: CloudViewToolContext): CloudCodeSou
         throw error;
       }
       title ||= current.title || wanted;
+      savedData = current.data !== undefined ? { data: current.data } : {};
       const { edits: _edits, patch: _patch, ...rest } = args;
       args = { ...rest, slug: wanted, title, source };
     }
@@ -225,6 +237,44 @@ export const createCloudViewTool = (context: CloudViewToolContext): CloudCodeSou
       );
     }
 
+    // Its first screen as the user will see it, so the model sees what it made (and fixes what only
+    // shows on screen). A view that shows an error when it draws isn't saved, as on the desktop.
+    // (One shown by its slug is already made: no picture.) It draws with the data the saved view will
+    // have: the new data, or else what the view already has, which the save keeps (and doesn't rewrite).
+    if (!hasData && !shown && context.shoot && savedData === undefined) {
+      try {
+        const existing = (await context.ownerInternal("viewIndex.get", { id: viewIndexId(context.conversationId, slug) })) as IndexedViewSource | null;
+        savedData = existing?.data !== undefined ? { data: existing.data } : {};
+      } catch {
+        savedData = {};
+      }
+    }
+    const drawnData = hasData ? { data: args.data } : (savedData ?? {});
+    const pictured: CloudViewShotOutcome | null =
+      shown || !context.shoot
+        ? null
+        : await context
+            .shoot({ title, source, ...drawnData })
+            .catch((error: unknown) => ({ missing: `the cloud couldn't draw it (${error instanceof Error ? error.message : String(error)})` }));
+    signal?.throwIfAborted();
+    const shot = pictured && "shot" in pictured ? pictured.shot : null;
+    const picture = shot ? [{ type: "image" as const, data: shot.image, mimeType: shot.mimeType }] : [];
+    if (shot?.problem) {
+      const line = shot.problem.line ? source.split("\n")[shot.problem.line - 1]?.trim() : "";
+      const where = line ? `\n    ${shot.problem.line} | ${line.length > 160 ? `${line.slice(0, 160)}…` : line}` : "";
+      return {
+        content: [
+          {
+            type: "text" as const,
+            text: `View "${title}" wasn't saved: ${edited ? "with these edits it" : "it"} showed an error when it drew.\n${shot.problem.phase}: ${shot.problem.message}${where}\n${edited ? "None of the edits were applied; the view is as it was. " : ""}Fix it and call view again; the user's devices keep its last good version until then. The picture attached is what the user would have seen.`,
+          },
+          ...picture,
+        ],
+        details: null,
+        isError: true,
+      };
+    }
+
     // The Drive copy lets the user keep, download or move it; the devices run it from the conversation.
     const files = [
       {
@@ -253,7 +303,7 @@ export const createCloudViewTool = (context: CloudViewToolContext): CloudCodeSou
         turnId: context.turnId,
         hydratesDrive: false,
         source: "view",
-        batchKey: toolCallId,
+        batchKey: driveBatchKey(toolCallId),
         files,
       })) as DriveTurnFilesResult;
       saved = result.files.some((file) => file.path === filePath && file.stored);
@@ -282,9 +332,16 @@ export const createCloudViewTool = (context: CloudViewToolContext): CloudCodeSou
       }
     }
     const where = saved ? ` A copy is in their Drive at ${filePath}${hasData ? ` (data in ${slug}.data.json)` : ""}.` : "";
-    const text = `View "${title}" compiled${misused.length ? "" : " cleanly"} and is sent to the user's devices: it runs live on their phone, in the web chat and in Stella's desktop app, as a card in this reply that opens full size.${where} Nothing renders in the cloud, so there is no on-screen check here; a runtime error shows on the card. To change it, call view again with slug "${slug}" and edits, or the whole new file: open copies swap to it and keep their state.${moved}${edited ? viewEditsSummary(edited) : ""}${notice}`;
+    const drawn = shot
+      ? ` The cloud browser drew it as the web chat does.`
+      : pictured && "missing" in pictured
+        ? ` (No picture of it this time: ${pictured.missing}; a runtime error shows on the card.)`
+        : shown
+          ? ""
+          : " Nothing draws it in the cloud here, so there is no on-screen check; a runtime error shows on the card.";
+    const text = `View "${title}" compiled${misused.length ? "" : " cleanly"} and is sent to the user's devices: it runs live on their phone, in the web chat and in Stella's desktop app, as a card in this reply that opens full size.${where}${drawn} To change it, call view again with slug "${slug}" and edits, or the whole new file: open copies swap to it and keep their state.${moved}${edited ? viewEditsSummary(edited) : ""}${notice}${shot ? `\n${viewShotNote(shot).trim()}` : ""}`;
     return {
-      content: [{ type: "text", text }],
+      content: [{ type: "text", text }, ...picture],
       details: {
         filePath,
         slug,

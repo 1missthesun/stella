@@ -30,6 +30,11 @@
         "reasoningEffortLabel": "Resonneringsnivå",
         "triggerLabel": "Modell: {model}",
         "updateFailedTitle": "Kunne ikke oppdatere modellinnstillingene"
+      },
+      "emotes": {
+        "report": "Rapporter emote",
+        "reportFailed": "Kunne ikke rapportere emoten.",
+        "reported": "{name} rapportert"
       }
     }
   },
@@ -83,7 +88,6 @@
         }
       },
       "plan": {
-        "lede": "Samme Stella i alle abonnementer. Større abonnementer gir mer bruk.",
         "heading": "Velg abonnement",
         "recommended": "Anbefalt",
         "currentPlan": "Nåværende abonnement",
@@ -93,16 +97,16 @@
         "noCard": "Ingen kort nødvendig"
       },
       "includes": {
-        "media": "Bilde, video, musikk og 3D",
         "voice": "Diktering og opplesing",
         "byok": "Bruk egne modeller og nøkler",
-        "freeReach": "~45 replies or ~10 min live voice (one-time)",
-        "plusReach": "~500 replies or ~300 min live voice a month",
-        "proReach": "~450 smarter replies or ~800 min live voice a month",
-        "maxReach": "~950 smarter replies or ~1,700 min live voice a month",
-        "smarterChat": "Smarter model in chat",
-        "smarterEverywhere": "Smarter model in chat and every task",
-        "manyTasks": "Run many tasks at once"
+        "models": "Stellas modeller inkludert",
+        "liveVoice": "Live-stemme inkludert",
+        "mediaIncluded": "Bilde, video, musikk og 3D inkludert",
+        "cloud": "Sky inkludert, så oppgaver fortsetter med datamaskinen av",
+        "proUsage": "2,5x bruken i Plus",
+        "maxUsage": "5x bruken i Plus",
+        "manyTasks": "Kjør mange oppgaver samtidig",
+        "pooled": "Ett budsjett for alt, i hvilken som helst blanding. Pro og Max ganger hele budsjettet."
       },
       "mobile": {
         "usageRow": "Denne måneden",
@@ -131,6 +135,10 @@
       "sheetTitle": "Legg til i chat",
       "tooManyBody": "Du kan legge ved opptil {count} filer om gangen.",
       "tooManyTitle": "For mange filer"
+    },
+    "heldSend": {
+      "title": "Logg inn for å fortsette gratis",
+      "description": "Du trenger ikke et KI-abonnement. Meldingen sendes så snart du er logget inn."
     },
     "turnHold": {
       "signIn": "Venter på at du logger på {provider} på {computer}",
@@ -693,6 +701,11 @@
       "connectButton": "Koble til",
       "connectOwn": "Koble til din egen server",
       "connectOwnHint": "Kjører du Stella på din egen Cloudflare-konto? Koble denne telefonen til den.",
+      "entry": "Egen drift",
+      "pairTitle": "Par med datamaskin (P2P)",
+      "pairBody": "Koble direkte til Stella på datamaskinen din via nettverket eller en direkte kobling. Ingen skykonto.",
+      "serverTitle": "Egen server",
+      "serverBody": "Koble til din egen Stella-server med paringskoden eller lenken.",
       "connecting": "Kobler til …",
       "errorAttempts": "For mange forsøk med denne koden. Lag en ny på serveren.",
       "errorExpired": "Sammenkoblingskoden er utløpt eller allerede brukt. Lag en ny på serveren.",
@@ -803,31 +816,6 @@
       "useBackgroundColorLabel": "Bruk bakgrunnsfargen {name}",
       "useBackgroundLabel": "Bruk bakgrunnen {name}",
       "useThemeLabel": "Bruk temaet {name}",
-      "userAsk": {
-        "ceiling": "Hvor langt den kan gå",
-        "ceilingSub": "Det høyeste et spørsmål får nå.",
-        "level": {
-          "alert": "Alarm",
-          "breakthrough": "Bryt inn",
-          "chat": "Chat",
-          "notify": "Varsle"
-        },
-        "quietCeiling": "Grense i stille timer",
-        "quietEnd": "Slutter",
-        "quietHours": "Stille timer",
-        "quietHoursSub": "{start} til {end}",
-        "quietStart": "Starter",
-        "rateLimit": "Avbrudd",
-        "rateLimitSub": "Maksimalt så mange spørsmål i timen.",
-        "rateLimitValue": "{count}/t",
-        "saveFailed": "Kunne ikke lagre. Prøv igjen.",
-        "section": "Når Stella trenger deg",
-        "sound": "Lyd",
-        "soundSub": "Spill en lyd når et spørsmål kommer.",
-        "stepDown": "Reduser {label}",
-        "stepUp": "Øk {label}",
-        "unavailable": "Disse innstillingene er ikke tilgjengelige ennå."
-      },
       "voiceSection": "Stemme"
     },
     "sidebar": {
@@ -1004,12 +992,18 @@
       "description": "Bruk lagrede minner i svar. Å slå av sletter dem ikke.",
       "title": "Minne"
     },
+    "askNotifications": {
+      "title": "Varsle meg når Stella trenger meg"
+    },
     "reasoningEffort": {
       "high": "Høy",
       "low": "Lav",
       "max": "Maks",
       "medium": "Middels",
       "xhigh": "Ekstra"
+    },
+    "tabs": {
+      "ai": "AI-abonnementer"
     },
     "voiceAgent": {
       "description": "Vis stemme- og samtalekontroller. Diktering fungerer uansett.",
@@ -1020,6 +1014,10 @@
     },
     "secureValues": {
       "added": "Lagt til {added}"
+    },
+    "emotes": {
+      "description": "Stella bruker animerte emotes i stedet for emoji, i meldinger og reaksjoner. Emotes fra 7TV og BetterTTV.",
+      "title": "Emotes"
     }
   },
   "shell": {
@@ -1250,6 +1248,9 @@
         "showLess": "Vis færre"
       }
     }
+  },
+  "contextMenu": {
+    "copyLink": "Kopier lenke"
   },
   "email": {
     "title": "E-post",

@@ -6,7 +6,7 @@ import { SettingsTabHeader } from "../AiryControls";
 import { useCallback, useEffect, useState } from "react";
 import { useT } from "@/shared/i18n";
 import { getSettingsErrorMessage } from "@/global/settings/tabs/shared";
-import { useRealtimeVoiceVisible } from "@/shared/lib/realtime-voice-visibility";
+import { useRealtimeVoiceOffered } from "@/shared/lib/realtime-voice-visibility";
 import { shortcutRecorderProps } from "../../shell/shortcut-recorder";
 
 function formatShortcutForDisplay(shortcut: string, offLabel: string): string[] {
@@ -17,15 +17,15 @@ function formatShortcutForDisplay(shortcut: string, offLabel: string): string[] 
     .map((part) => {
       switch (part) {
         case "CommandOrControl":
-          return window.electronAPI?.platform === "darwin" ? "⌘" : "Ctrl";
+          return window.desktop?.platform === "darwin" ? "⌘" : "Ctrl";
         case "Command":
         case "Meta":
-          return window.electronAPI?.platform === "darwin" ? "⌘" : "Meta";
+          return window.desktop?.platform === "darwin" ? "⌘" : "Meta";
         case "Control":
         case "Ctrl":
           return "Ctrl";
         case "Alt":
-          return window.electronAPI?.platform === "darwin" ? "⌥" : "Alt";
+          return window.desktop?.platform === "darwin" ? "⌥" : "Alt";
         case "Shift":
           return "Shift";
         case "Space":
@@ -42,7 +42,7 @@ export function ShortcutsTab() {
   const s = useSettings();
   const sPill = usePill();
   const t = useT();
-  const voiceVisible = useRealtimeVoiceVisible();
+  const voiceVisible = useRealtimeVoiceOffered();
   const actionLabel = useCallback(
     (action: ShortcutAction) => t(`settings.shortcuts.actions.${action}`),
     [t],
@@ -64,9 +64,9 @@ export function ShortcutsTab() {
     const load = async () => {
       try {
         const [dictationShortcut, voiceShortcut] = await Promise.all([
-          window.electronAPI?.dictation?.getShortcut?.() ??
+          window.desktop?.dictation?.getShortcut?.() ??
             Promise.resolve("Alt"),
-          window.electronAPI?.voice?.getRtcShortcut?.() ??
+          window.desktop?.voice?.getRtcShortcut?.() ??
             Promise.resolve("CommandOrControl+Shift+D"),
         ]);
         if (cancelled) return;
@@ -95,8 +95,8 @@ export function ShortcutsTab() {
     async (action: ShortcutAction, shortcut: string) => {
       const setShortcut =
         action === "dictation"
-          ? window.electronAPI?.dictation?.setShortcut
-          : window.electronAPI?.voice?.setRtcShortcut;
+          ? window.desktop?.dictation?.setShortcut
+          : window.desktop?.voice?.setRtcShortcut;
       if (!setShortcut) {
         setShortcutError(t("settings.shortcuts.errors.unavailable"));
         return;
@@ -162,7 +162,7 @@ export function ShortcutsTab() {
 
   const setShortcutCaptureSuspended = useCallback(
     (suspended: boolean) =>
-      window.electronAPI?.system?.setGlobalShortcutsSuspended?.(suspended) ??
+      window.desktop?.system?.setGlobalShortcutsSuspended?.(suspended) ??
       Promise.resolve({ supported: false, suspended: false }),
     [],
   );
@@ -199,7 +199,7 @@ export function ShortcutsTab() {
         {capturingShortcut === action ? (
           <row {...shortcutRecorderProps(recordShortcut, () => setCapturingShortcut(null), {
             // A lone ⌥ tap is dictation's default on macOS; elsewhere the host turns it into Ctrl+M.
-            modifierTap: action === "dictation" && window.electronAPI?.platform === "darwin" ? "Alt" : undefined,
+            modifierTap: action === "dictation" && window.desktop?.platform === "darwin" ? "Alt" : undefined,
           })}>
             <Button variant="ghost" className="pill-btn" disabled>
               {t("settings.shortcuts.capturing")}

@@ -31,7 +31,7 @@ export const STEPS_TOOL_PARAMETERS: Record<string, unknown> = {
 };
 
 export const BOARD_TOOL_DESCRIPTION =
-  "Your board of this conversation's topics, shown to the user and kept in your context. One batched call per turn, alongside your reply, only when topics changed. Add with `{add, state, note?, tasks?, seq?}`; change with `{id, state?, title?, note?, tasks?}`; remove with `{id, drop: true}`. States: needs_you (a question or proposal waiting on the user), working (a task is on it; put its thread_id in `tasks`, and it shows done when they finish), parked (discussed, nothing running), done (note the outcome). `seq` is the message # it came up in.";
+  "Your board of this conversation's topics, shown to the user and kept in your context. One batched call per turn, alongside your reply, only when topics changed. Add with `{add, state, note?, tasks?, seq?}`; change with `{id, state?, title?, note?, tasks?}`; remove with `{id, drop: true}`. States: needs_you (a question or proposal waiting on the user), working (a task is on it; put its thread_id in `tasks`, and it shows done once they finish or report; set it working again when you send that task more work on it), parked (discussed, nothing running), done (note the outcome). `seq` is the message # it came up in.";
 
 export const BOARD_TOOL_PARAMETERS: Record<string, unknown> = {
   type: "object",

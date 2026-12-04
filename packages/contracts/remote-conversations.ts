@@ -4,6 +4,7 @@
 
 import type { BackendClient } from "./backend/client.js";
 import { isRemoteConversationId, type P2pTurnCanceled, type P2pTurnStop } from "./p2p.js";
+import { isRemoteConversationId } from "./p2p.js";
 import type { ConversationChannelOpener } from "./conversation-channel.js";
 import type { CloudTurnContext } from "./turn-plane/turn-start.js";
 
@@ -27,16 +28,23 @@ export type RemoteConversations = {
   channel(conversationId: string): ConversationChannelOpener;
   /**
    * Waits while the computer is away; `signal` withdraws a send that hasn't reached it yet.
-   * `offered` fires each time the message goes out to the computer (from then on it may hold it).
+   * `onOffer` runs right before the request leaves: from then on the computer may hold it.
    */
   startTurn(
+  conversationId: string,
+  turn: RemoteTurn,
+  signal?: AbortSignal,
+    onOffer?: () => void,): Promise<{ accepted: true; replayed: boolean }>;
+  /**
+   * Withdraws a send startTurn offered whose answer never came: `withdrawn`, the computer never took
+   * it and never will; `stopped`, it took it and stopped it; `finished`, it had already run. Waits
+   * while the computer is away. Absent where the link can't ask.
+   */
+  withdrawTurn?(
     conversationId: string,
-    turn: RemoteTurn,
+    clientMsgId: string,
     signal?: AbortSignal,
-    offered?: () => void,
-  ): Promise<{ accepted: true; replayed: boolean }>;
-  /** Stops a turn on the computer once it can be reached; `gone` once that computer isn't paired anymore. */
-  cancelTurn?(conversationId: string, stop: P2pTurnStop, signal?: AbortSignal): Promise<P2pTurnCanceled | { gone: true }>;
+  ): Promise<{ state: "withdrawn" | "stopped" | "finished" }>;
   /** A copy on this device of a file the other computer's chat links to, or null. */
   localCopy?(conversationId: string, path: string): Promise<string | null>;
   /** The computer holding this chat is away (asleep, offline or not yet reached): sends wait for it. */

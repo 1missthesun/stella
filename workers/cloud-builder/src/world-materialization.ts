@@ -1,6 +1,7 @@
 import { dependencyAdoptionLines } from "./sandbox-dependencies.js";
 import { worldSyncMarkerPath } from "@stella/contracts/cloud-tool-home";
 import { IN_TOOL_TREE, WORLD_ROOT } from "./workspace.js";
+import { normalizeToolWorkspaceRootLines } from "./build-session/shared/keys.js";
 
 const shellQuote = (value: string): string => {
   if (value.includes("\0")) throw new TypeError("Shell value contains NUL.");
@@ -23,12 +24,15 @@ export const worldMaterializationCommand = (args: {
   worldRoot: string;
   exportUrl: string;
   capability: string;
+  /** The save the container sees beside the core; a marker left by another view materializes again. */
+  view?: string;
 }): string => {
   if (!args.worldRoot.startsWith("/")) {
     throw new TypeError("World materialization target must be exact.");
   }
   const marker = worldSyncMarkerPath(args.worldRoot);
   const index = `${args.worldRoot.slice(0, args.worldRoot.lastIndexOf("/"))}/.stella-world-index.json`;
+  const normalizeLines = normalizeToolWorkspaceRootLines(args.worldRoot);
   return [
     "set -euo pipefail",
     "umask 077",
@@ -38,7 +42,10 @@ export const worldMaterializationCommand = (args: {
     `root=${shellQuote(args.worldRoot)}`,
     `marker=${shellQuote(marker)}`,
     ...legacyMarkerLines,
-    'if [ ! -f "$marker" ]; then',
+    args.view === undefined
+      ? 'if [ ! -f "$marker" ]; then'
+      : `if [ ! -f "$marker" ] || ! grep -qF ${shellQuote(`"view":${JSON.stringify(args.view)}`)} "$marker"; then`,
+    ...normalizeLines,
     "headers=/workspace/.world-export-headers",
     "trap 'rm -f -- \"$headers\"' EXIT",
     `in_world_root() { ${IN_TOOL_TREE} /usr/bin/find "$root" -mindepth 1 -maxdepth 1 -exec "$@" -- {} +; }`,
@@ -49,17 +56,20 @@ export const worldMaterializationCommand = (args: {
     'case "$manifest" in ""|*[!A-Za-z0-9:_-]*) { echo "The world export named no manifest."; } >&2; exit 1;; esac',
     `revision="$(tr -d '\\r' <"$headers" | awk -F': *' 'tolower($1) == "x-stella-world-revision" { print $2 }' | tail -1)"`,
     'case "$revision" in ""|*[!0-9]*) { echo "The world export named no revision. Its response headers:"; cut -d: -f1 "$headers"; } >&2; exit 1;; esac',
-    `printf '{"manifestId":"%s","revision":%s}\\n' "$manifest" "$revision" > "$marker.tmp"`,
+    args.view === undefined
+      ? `printf '{"manifestId":"%s","revision":%s}\\n' "$manifest" "$revision" > "$marker.tmp"`
+      : `printf '{"manifestId":"%s","revision":%s,"view":"%s"}\\n' "$manifest" "$revision" ${shellQuote(args.view)} > "$marker.tmp"`,
     'mv -f -- "$marker.tmp" "$marker"',
     ...(args.worldRoot === WORLD_ROOT ? dependencyAdoptionLines(index) : []),
     "fi",
+    ...normalizeLines,
   ].join("\n");
 };
 
 export const worldMaterializationFailure = (result: { stderr: string; exitCode?: number }): string => {
   const detail = result.stderr.trim().split("\n").at(-1)?.trim().slice(0, 300) ?? "";
   if (/no space left on device/iu.test(result.stderr)) {
-    return "Stella could not bring this world into the agent's workspace: the workspace's disk is full. Remove large files from the world, or start the agent with a large workspace.";
+    return "Stella could not bring this world into the agent's workspace: the workspace's disk is full. Remove large files from the world.";
   }
   return `Stella could not bring this world into the agent's workspace${detail ? `: ${detail}` : ` (exit ${result.exitCode ?? "unknown"})`}.`;
 };

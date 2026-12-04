@@ -1,3 +1,4 @@
+import { useLook } from "../looks/seams";
 import { memo, useCallback, useState } from "react";
 import { useViewport } from "../kit/viewport";
 import { onPhone, usePhoneViewerRowTop } from "../shell/phone";
@@ -34,6 +35,8 @@ const VIEWER_ROW_GAP = 8;
  */
 export const ComposerStackPeek = memo(function ComposerStackPeek({ replyPeek }: { replyPeek: AssistantReplyPeekProps | null }) {
   const narrow = useViewport((w) => w < COMPOSER_NARROW_W);
+  const chat = useLook()?.layout?.chat;
+  const maxW = chat?.composerMaxW ?? COMPOSER_MAX_W;
   // Over the phone's full-bleed viewer its bottom row (close, title, turn) sits between the
   // composer and where the pill floats: the pill goes above that row, VIEWER_ROW_GAP clear of it,
   // instead of covering its controls.
@@ -43,8 +46,8 @@ export const ComposerStackPeek = memo(function ComposerStackPeek({ replyPeek }: 
   const lift = onPhone() && viewerRowTop !== null && anchorY !== null ? Math.max(0, anchorY - PEEK_REST - viewerRowTop + VIEWER_ROW_GAP) : 0;
   if (!replyPeek) return null;
   return (
-    <row w="full" h={0} px={narrow ? 8 : COMPOSER_CAPPED_PAD_X} justify="center" onLayout={onPhone() ? onAnchor : undefined}>
-      <ComposerLeadRow replyPeek={replyPeek} maxW={narrow ? undefined : COMPOSER_MAX_W} lift={lift} />
+    <row w="full" h={0} px={narrow ? 8 : (chat?.composerPadX ?? COMPOSER_CAPPED_PAD_X)} justify="center" onLayout={onPhone() ? onAnchor : undefined}>
+      <ComposerLeadRow replyPeek={replyPeek} maxW={narrow ? undefined : maxW} lift={lift} />
     </row>
   );
 });

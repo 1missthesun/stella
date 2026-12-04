@@ -159,7 +159,7 @@ export const writePrivateFile = async (
 
 export const writePrivateFileSync = (
   filePath: string,
-  content: string,
+  content: string | Uint8Array,
 ) => {
   const dir = path.dirname(filePath);
   ensurePrivateDirSync(dir);

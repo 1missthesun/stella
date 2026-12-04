@@ -1,3 +1,7 @@
+import {
+  isStellaUsageLimitReason,
+  type StellaUsageLimitReason,
+} from "@stella/contracts/stella-usage-limit";
 import type { OwnerKeks } from "./secret-rotation.js";
 import type { AgentMessage } from "@stella/runtime/kernel/agent-core/types.js";
 import { formatMessageRefTag } from "@stella/contracts/reply-refs";
@@ -39,6 +43,7 @@ import {
   TranscriptSearchIndex,
   collapseWhitespace,
   extractMessageText,
+  extractSearchText,
   isContentlessSearchTable,
   openSideText,
   sealSideText,
@@ -61,6 +66,7 @@ import {
   type HistorySearchOptions,
 } from "@stella/contracts/history-search";
 import { redactToolResultJson } from "@stella/contracts/sensitive-data";
+import { journalPastedTexts } from "@stella/contracts/pasted-text";
 
 const isAgentActivityPayload = (
   payload: unknown,
@@ -114,6 +120,8 @@ const DDL = [
   `CREATE UNIQUE INDEX IF NOT EXISTS journal_writer_key ON journal(writer_key)`,
   `CREATE INDEX IF NOT EXISTS journal_turn ON journal(turn_id, seq)`,
   `CREATE INDEX IF NOT EXISTS journal_context ON journal(kind, model_skip, seq)`,
+  `CREATE INDEX IF NOT EXISTS journal_client_user ON journal(client_msg_id) WHERE kind = 'message' AND role = 'user'`,
+  `CREATE INDEX IF NOT EXISTS journal_preview ON journal(kind, hidden, seq) WHERE role IN ('user', 'assistant')`,
   transcriptSearchDdl(undefined, { contentless: true }),
   transcriptSearchTextDdl(),
   `CREATE TABLE IF NOT EXISTS turns (
@@ -208,6 +216,8 @@ const CURRENT_SCHEMA_OBJECT_NAMES = [
   "journal_writer_key",
   "journal_turn",
   "journal_context",
+  "journal_client_user",
+  "journal_preview",
   "journal_fts",
   "journal_fts_text",
   "turns",
@@ -232,6 +242,7 @@ const MIGRATIONS: Array<{
   encryptJournalPayloads?: boolean;
   fullArchivedReindex?: boolean;
   contentlessSearch?: boolean;
+  pastedTextSearch?: boolean;
 }> = [
   {
     to: 2,
@@ -338,6 +349,12 @@ const MIGRATIONS: Array<{
        )`,
     ],
   },
+  {
+    to: 14,
+    statements: [],
+    reindexArchivedSearch: true,
+    pastedTextSearch: true,
+  },
 ];
 
 const SEARCH_REINDEX_KEY = "searchReindex";
@@ -345,6 +362,8 @@ type SearchReindex = {
   ceilingSeq: number;
   reindexedThrough: number;
   full?: boolean;
+  /** Re-index the user messages that kept pasted text, which search once left out. */
+  pasted?: boolean;
 };
 
 const EPOCH_WITNESS_KEY = "conversationEpoch";
@@ -427,6 +446,8 @@ export type AppendTurnInput = {
   promptSeq?: number;
   wallClockMs?: number;
   safeguard?: SafeguardBlockInfo;
+  /** A turn Stella's own plan refused (see JournalTurnRecord.stellaLimit). */
+  stellaLimit?: StellaUsageLimitReason;
   createdAt?: number;
 };
 
@@ -716,6 +737,7 @@ export class Journal {
     if (meta.schema_version !== JOURNAL_SCHEMA_VERSION) {
       let reindexArchived = false;
       let fullArchivedReindex = false;
+      let pastedTextReindex = false;
       for (const migration of MIGRATIONS) {
         if (meta.schema_version >= migration.to) continue;
         for (const statement of migration.statements) this.sql.exec(statement);
@@ -728,6 +750,10 @@ export class Journal {
         if (migration.contentlessSearch) {
           this.migrateToContentlessSearch();
         }
+        if (migration.pastedTextSearch) {
+          this.backfillPastedTextSearch();
+          pastedTextReindex = true;
+        }
         if (migration.reindexArchivedSearch) reindexArchived = true;
         if (migration.fullArchivedReindex) fullArchivedReindex = true;
       }
@@ -736,6 +762,7 @@ export class Journal {
           ceilingSeq: meta.hot_min_seq,
           reindexedThrough: -1,
           ...(fullArchivedReindex ? { full: true } : {}),
+          ...(pastedTextReindex && !fullArchivedReindex ? { pasted: true } : {}),
         });
       }
       this.sql.exec(
@@ -919,6 +946,20 @@ export class Journal {
     for (const row of rows) this.indexStoredMessage(row);
   }
 
+  private backfillPastedTextSearch(): void {
+    const rows = this.sql
+      .exec<
+        Pick<JournalRow, "seq" | "turn_id" | "role" | "created_at" | "hidden" | "payload_json" | "spill_key">
+      >(
+        `SELECT seq, turn_id, role, created_at, hidden, payload_json, spill_key
+           FROM journal
+          WHERE kind = 'message' AND role = 'user'
+          ORDER BY seq ASC`,
+      )
+      .toArray();
+    for (const row of rows) this.indexStoredMessage(row, { onlyPasted: true });
+  }
+
   async searchReindexPending(): Promise<SegmentRow[]> {
     const state = await this.ctx.storage.get<SearchReindex>(SEARCH_REINDEX_KEY);
     if (!state) return [];
@@ -942,8 +983,8 @@ export class Journal {
       for (const row of rows) {
         if (row.kind !== "message") continue;
         const unindexed = state.full === true || (row.role === "user" && row.hidden === 1) || ((row.role === "user" || row.role === "assistant") && row.spill_key !== null);
-        if (!unindexed) continue;
-        this.indexStoredMessage(row);
+        if (unindexed) this.indexStoredMessage(row);
+        else if (state.pasted === true && row.role === "user") this.indexStoredMessage(row, { onlyPasted: true });
       }
     });
     await this.ctx.storage.put<SearchReindex>(SEARCH_REINDEX_KEY, {
@@ -963,6 +1004,7 @@ export class Journal {
       | "payload_json"
       | "spill_key"
     >,
+    options: { onlyPasted?: boolean } = {},
   ): void {
     if (this.isRemoved(row.seq)) return;
     let payload: unknown;
@@ -971,6 +1013,7 @@ export class Journal {
     } catch {
       return;
     }
+    if (options.onlyPasted && journalPastedTexts(payload).length === 0) return;
     this.transcriptSearch.index({
       seq: row.seq,
       turnId: row.turn_id,
@@ -1067,7 +1110,7 @@ export class Journal {
       if (!row) return "";
       try {
         text = collapseWhitespace(
-          extractMessageText(JSON.parse(this.decodePayload(row.payload_json))),
+          extractSearchText(JSON.parse(this.decodePayload(row.payload_json))),
         );
       } catch {
         return "";
@@ -1422,6 +1465,7 @@ export class Journal {
     if (input.promptSeq !== undefined) detail.promptSeq = input.promptSeq;
     if (input.wallClockMs !== undefined) detail.wallClockMs = input.wallClockMs;
     if (input.safeguard && input.phase === "failed") detail.safeguard = input.safeguard;
+    if (input.stellaLimit && input.phase === "failed") detail.stellaLimit = input.stellaLimit;
     const payloadJson = JSON.stringify(detail);
     const { seq, inserted } = this.insert(
       {
@@ -1467,6 +1511,7 @@ export class Journal {
           ? { wallClockMs: input.wallClockMs }
           : {}),
         ...(detail.safeguard ? { safeguard: input.safeguard } : {}),
+        ...(detail.stellaLimit ? { stellaLimit: input.stellaLimit } : {}),
       },
     };
   }
@@ -1740,7 +1785,7 @@ export class Journal {
     const rows = this.sql
       .exec<WindowRow>(
         `SELECT seq, role, hidden, tool_call_id, payload_json, spill_key FROM journal
-          WHERE turn_id = ? AND kind = 'message' AND model_skip = 0
+          WHERE turn_id = ? AND +kind = 'message' AND model_skip = 0
           ORDER BY seq ASC`,
         turnId,
       )
@@ -1829,7 +1874,7 @@ export class Journal {
     let max = -1;
     for (const row of this.sql
       .exec<{ writer_key: string }>(
-        `SELECT writer_key FROM journal WHERE turn_id = ? AND kind = 'message'`,
+        `SELECT writer_key FROM journal WHERE turn_id = ? AND +kind = 'message'`,
         turnId,
       )
       .toArray()) {
@@ -2006,7 +2051,7 @@ export class Journal {
     const turnIds = this.sql
       .exec<{ turn_id: string }>(
         `SELECT turn_id, MIN(seq) AS first FROM journal
-          WHERE kind = 'message' AND seq >= ? AND seq <= ?
+          WHERE +kind = 'message' AND seq >= ? AND seq <= ?
           GROUP BY turn_id ORDER BY first DESC LIMIT ?`,
         fromSeq,
         toSeq,
@@ -2017,13 +2062,13 @@ export class Journal {
       .reverse();
     const seqs = this.sql
       .exec<{ seq: number }>(
-        `SELECT seq FROM journal WHERE kind = 'message' AND seq >= ? AND seq <= ?`,
+        `SELECT seq FROM journal WHERE +kind = 'message' AND seq >= ? AND seq <= ?`,
         fromSeq,
         toSeq,
       )
       .toArray();
     this.sql.exec(
-      `UPDATE journal SET model_skip = 1 WHERE kind = 'message' AND seq >= ? AND seq <= ?`,
+      `UPDATE journal SET model_skip = 1 WHERE +kind = 'message' AND seq >= ? AND seq <= ?`,
       fromSeq,
       toSeq,
     );
@@ -2084,9 +2129,14 @@ export class Journal {
         promptSeq?: number;
         wallClockMs?: number;
         safeguard?: unknown;
+        stellaLimit?: unknown;
       };
       const safeguard =
         row.phase === "failed" ? parseSafeguardBlockInfo(detail.safeguard) : null;
+      const stellaLimit =
+        row.phase === "failed" && isStellaUsageLimitReason(detail.stellaLimit)
+          ? detail.stellaLimit
+          : null;
       return {
         seq: row.seq,
         kind: "turn",
@@ -2103,6 +2153,7 @@ export class Journal {
           ? { wallClockMs: detail.wallClockMs }
           : {}),
         ...(safeguard ? { safeguard } : {}),
+        ...(stellaLimit ? { stellaLimit } : {}),
       };
     }
     if (row.kind === "card") {

@@ -29,6 +29,7 @@ export type MemoryWorld = Readonly<{
     options: { limit: number },
   ): Promise<{ entries: WorldEntry[]; cursor?: string }>;
   readFile(path: string): Promise<Uint8Array | null>;
+  readFiles?(paths: readonly string[]): Promise<Array<Uint8Array | null>>;
   putBlob(
     stream: ReadableStream<Uint8Array>,
     input: { sha256: string; size: number },
@@ -53,6 +54,17 @@ export const ownerMemoryWorld = async (
     stat: (path) => stub.stat(path),
     list: (prefix, options) => stub.list(prefix, options),
     readFile: (path) => stub.readFile(path),
+    readFiles: async (paths) => {
+      try {
+        return await stub.readFiles([...paths]);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        if (!/does not have method|not a function|method .* not found/iu.test(message)) {
+          throw error;
+        }
+        return await Promise.all(paths.map((path) => stub.readFile(path)));
+      }
+    },
     putBlob: (stream, input) => stub.putBlob(stream, input),
     commitShell: (input) => stub.commitShell(input),
     erasePaths: (paths) => stub.erasePaths(paths),
@@ -70,6 +82,17 @@ export const readWorldStellaText = async (
 ): Promise<string | null> => {
   const bytes = await world.readFile(worldStellaPath(relative));
   return bytes === null ? null : decoder.decode(bytes);
+};
+
+export const readWorldStellaTexts = async (
+  world: MemoryWorld,
+  relatives: readonly string[],
+): Promise<Array<string | null>> => {
+  const paths = relatives.map(worldStellaPath);
+  const results = world.readFiles
+    ? await world.readFiles(paths)
+    : await Promise.all(paths.map((path) => world.readFile(path)));
+  return results.map((bytes) => (bytes === null ? null : decoder.decode(bytes)));
 };
 
 const COMMIT_ATTEMPTS = 3;
@@ -111,12 +134,14 @@ const removeIfUnchanged = async (
 const createWorldMemoryStore = (
   world: () => Promise<MemoryWorld>,
   fence?: MemoryEpochFence,
+  turnEpoch?: string,
+  onWrite?: () => Promise<void> | void,
 ): MemoryFileStore => ({
   read: async (relative) => (await world()).readFile(worldStellaPath(relative)),
   write: async (relative, bytes, sha, expectSha) => {
     const store = await world();
     const path = worldStellaPath(relative);
-    let epoch: string | undefined;
+    let epoch = turnEpoch;
     for (let attempt = 0; attempt < COMMIT_ATTEMPTS; attempt += 1) {
       const { revision } = await store.head();
       if (fence) {
@@ -156,7 +181,10 @@ const createWorldMemoryStore = (
         ],
         deleted: [],
       });
-      if (committed.status === "committed") return { ok: true };
+      if (committed.status === "committed") {
+        await onWrite?.();
+        return { ok: true };
+      }
       if (committed.status === "missing_blobs") {
         throw new Error(
           `memory: the workspace did not keep the content for ${relative}; nothing was written. Try again.`,
@@ -196,10 +224,17 @@ const listWorldMemoryFiles = async (
   };
 };
 
+/**
+ * `turnEpoch` is the memory epoch the turn started in: every write must still find it open, so a turn that
+ * began before an erase can never write what it read before it into the new, empty memory.
+ */
 export const createWorldMemory = (
   world: () => Promise<MemoryWorld>,
   fence?: MemoryEpochFence,
-): MemoryClient => createMemoryClient(createWorldMemoryStore(world, fence));
+  turnEpoch?: string,
+  onWrite?: () => Promise<void> | void,
+): MemoryClient =>
+  createMemoryClient(createWorldMemoryStore(world, fence, turnEpoch, onWrite));
 
 export const createWorldMemoryFile = async (
   world: () => Promise<MemoryWorld>,

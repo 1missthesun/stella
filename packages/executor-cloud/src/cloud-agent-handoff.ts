@@ -4,9 +4,7 @@ import {
   CONTEXT_HANDOFF_NOTES_DESCRIPTION,
   CONTEXT_HANDOFF_NOTES_MAX_CHARS,
   CONTEXT_HANDOFF_TOOL,
-  CONTEXT_HANDOFFS_PER_TURN,
   contextHandoffNudge,
-  contextHandoffOffered,
   contextHandoffTaskOf,
   contextHandoffText,
   contextHandoffThreshold,
@@ -46,7 +44,6 @@ export const createCloudAgentHandoff = (args: { model: string; atTokens?: string
   let tokens = 0;
   let background: readonly string[] = [];
   let notes: string | undefined;
-  let count = 0;
   let nudgedAt = -1;
   const nudges = new Set<string>();
   const threshold = (): number | undefined =>
@@ -63,7 +60,7 @@ export const createCloudAgentHandoff = (args: { model: string; atTokens?: string
     },
     nudge() {
       const at = threshold();
-      if (at === undefined || notes !== undefined || count >= CONTEXT_HANDOFFS_PER_TURN || tokens < at) return undefined;
+      if (at === undefined || notes !== undefined || tokens < at) return undefined;
       const step = Math.max(1, Math.floor(at * 0.05));
       const bucket = Math.floor(tokens / step);
       if (bucket <= nudgedAt) return undefined;
@@ -90,13 +87,6 @@ export const createCloudAgentHandoff = (args: { model: string; atTokens?: string
         };
       }
       if (notes !== undefined) return { error: "You already handed off; end this turn now with no reply." };
-      if (count >= CONTEXT_HANDOFFS_PER_TURN) {
-        return { error: `You already handed off ${CONTEXT_HANDOFFS_PER_TURN} times in this turn; carry on without another one.` };
-      }
-      const at = threshold();
-      if (at === undefined || !contextHandoffOffered(tokens, at)) {
-        return { error: `Your context is only about ${Math.round(tokens / 1000)}k tokens, so no handoff is needed yet; carry on.` };
-      }
       if (background.length > 0) {
         return {
           error: `Your own background work is still running (${background.slice(0, 5).join("; ")}), and it can't follow you into a fresh context. Wait for it to finish, or stop what you no longer need with TaskStop, then call ${CONTEXT_HANDOFF_TOOL} again.`,
@@ -113,7 +103,6 @@ export const createCloudAgentHandoff = (args: { model: string; atTokens?: string
       if (notes === undefined) return undefined;
       const text = contextHandoffText({ notes, ...(context.task ? { task: context.task } : {}), turn: context.turn, running: [] });
       notes = undefined;
-      count += 1;
       tokens = 0;
       nudgedAt = -1;
       return text;

@@ -23,6 +23,13 @@ fn rid_of(v: &Value) -> Option<u64> {
     v.get("rid").and_then(|r| r.as_u64())
 }
 
+/// The blob a `webview.*` command names (`blob`), taken out of the engine before the command runs.
+#[cfg(feature = "webview")]
+fn webview_blob(v: &Value) -> Option<std::sync::Arc<[u8]>> {
+    let id = v.get("blob").and_then(Value::as_u64)? as u32;
+    engine::read(|e| e.blobs.get(&id).cloned())
+}
+
 /// The node a command names: `target` (an element `id` prop, in the `window` it names) or `n` (a
 /// node number).
 pub fn target(v: &Value) -> Option<u32> {
@@ -66,17 +73,29 @@ pub fn route(v: Value) {
     match cmd.as_str() {
         "fonts" => reply(rid, fonts(&v)),
         #[cfg(feature = "webview")]
-        "webview.respond" => reply(rid, engine::read(|e| crate::webview::command(&cmd, 0, &v, &e.blobs))),
+        "webview.respond" => reply(rid, crate::webview::command(&cmd, 0, &v, webview_blob(&v))),
         #[cfg(feature = "webview")]
         "webview.menuPicked" => reply(rid, crate::webview::menu_picked(&v)),
         #[cfg(feature = "webview")]
         "webview.dataDir" => {
-            crate::webview::set_data_dir(s(&v, "dir"));
-            reply(rid, Ok(Value::Null));
+            let prewarm = v.get("prewarm").and_then(Value::as_bool).unwrap_or(true);
+            reply(rid, crate::webview::set_data_dir(s(&v, "dir"), prewarm).map(|()| Value::Null));
         }
         #[cfg(feature = "webview")]
         "webview.colorScheme" => {
             crate::webview_look::set_color_scheme(v.get("dark").and_then(|d| d.as_bool()).unwrap_or(false));
+            reply(rid, Ok(Value::Null));
+        }
+        // Stella's Reduce motion setting: "system", "on" or "off" (motion.rs).
+        "motion.reduce" => {
+            if crate::motion::set(s(&v, "pref")) {
+                engine::with(|e| {
+                    for slot in e.windows.values_mut() {
+                        slot.dirty = true;
+                    }
+                });
+                windows::wake_all();
+            }
             reply(rid, Ok(Value::Null));
         }
         "colorMotion" => {
@@ -84,7 +103,7 @@ pub fn route(v: Value) {
             reply(rid, Ok(Value::Null));
         }
         "recStart" => {
-            crate::metrics::METRICS.lock().unwrap_or_else(|e| e.into_inner()).rec_start(v.get("label").and_then(|l| l.as_str()).unwrap_or("run"));
+            crate::metrics::METRICS.lock().unwrap_or_else(|e| e.into_inner()).rec_start(v.get("label").and_then(|l| l.as_str()).unwrap_or("run"), v.get("gpuLog").and_then(|l| l.as_bool()).unwrap_or(false));
             reply(rid, Ok(Value::Null));
         }
         "recStop" => {
@@ -92,14 +111,25 @@ pub fn route(v: Value) {
             engine::send(json!({ "t": "rec", "result": out }));
             reply(rid, Ok(out));
         }
+        // The textures the engine holds now, largest first, and the bytes of its textures and
+        // buffers (`wgpu::hal::work`).
+        "gpuMemory" => {
+            let textures: Vec<Value> = wgpu::hal::work::textures().into_iter().map(|(what, bytes)| json!([what, bytes])).collect();
+            reply(rid, Ok(json!({
+                "texture_mb": wgpu::hal::work::texture_bytes() as f64 / 1048576.0,
+                "buffer_mb": wgpu::hal::work::buffer_bytes() as f64 / 1048576.0,
+                "textures": textures,
+            })));
+        }
         "mark" => {
             crate::metrics::METRICS.lock().unwrap_or_else(|e| e.into_inner()).log(json!({ "mark": v.get("name"), "at": crate::metrics::epoch_ms() }));
         }
         "screen.displays" => reply(rid, Ok(displays())),
         "capture.sources" | "capture.start" | "capture.stop" => crate::capture::command(&cmd, rid, &v),
         "inputhook.start" | "inputhook.stop" => crate::inputhook::command(&cmd, rid, &v),
-        "audio.play" | "audio.control" | "audio.devices" => crate::audio::command(&cmd, rid, &v),
-        "mic.start" | "mic.stop" => crate::mic::command(&cmd, rid, &v),
+        "audio.play" | "audio.feed" | "audio.control" | "audio.devices" => crate::audio::command(&cmd, rid, &v),
+        "mic.start" | "mic.stop" | "mic.prepare" => crate::mic::command(&cmd, rid, &v),
+        c if c.starts_with("dictation.") => crate::dictation::command(c, rid, &v),
         "media.probe" => crate::media::probe(rid, &v),
         "views.start" | "views.deliver" | "views.stop" | "views.pause" | "views.resume" => crate::views::command(&cmd, rid, &v),
         "location.get" => crate::location::command(rid, &v),
@@ -127,6 +157,7 @@ pub fn route(v: Value) {
         "screen.cursorPoint" => reply(rid, Err("screen.cursorPoint: Rune doesn't report the pointer outside its windows".into())),
         "notify" => reply(rid, crate::services::notify(&v)),
         "app.setAppUserModelId" => reply(rid, crate::services::set_app_user_model_id(&v)),
+        "power.block" | "power.unblock" => crate::sleep_block::command(rid, &cmd, &v),
         "app.setBadge" => reply(rid, crate::services::badge(&v)),
         "tray.create" | "tray.setMenu" | "tray.setTooltip" | "tray.setIcon" | "tray.destroy" => reply(rid, crate::services::tray(&cmd, &v)),
         "shortcut.register" | "shortcut.unregister" | "shortcut.unregisterAll" => reply(rid, crate::services::shortcut(&cmd, &v)),
@@ -155,6 +186,52 @@ pub fn route(v: Value) {
             }
         }
     }
+}
+
+/// The host's process ended (or closed the bridge) without asking to quit: a crash, or an exit
+/// before its "quit" reached the engine. Nothing can draw or answer any more, so the engine ends
+/// with the host's own exit status, which is how a launcher tells a Stella that failed to start
+/// from a person quitting. Keeping the last frame on screen instead left a window that never
+/// answered, and a launcher that saw exit 0 or waited out its ready timeout.
+pub fn host_gone() {
+    let Some(mut c) = engine::with(|e| e.child.take()) else { return };
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    let status = loop {
+        match c.try_wait() {
+            Ok(Some(status)) => break Some(status),
+            Ok(None) if std::time::Instant::now() < until => std::thread::sleep(std::time::Duration::from_millis(10)),
+            _ => break None,
+        }
+    };
+    let code = match status {
+        Some(status) => exit_code(status),
+        None => {
+            // Its end of the bridge is closed but it still runs: it can't be reached any more.
+            eprintln!("stella-engine: the TS host closed the bridge but is still running; ending it");
+            crate::end_host(c);
+            1
+        }
+    };
+    eprintln!("stella-engine: the TS host ended without quitting ({code}); exiting with its status");
+    crate::p2p::close();
+    #[cfg(unix)]
+    crate::end_host_group();
+    std::process::exit(code);
+}
+
+/// A process's exit status as a shell reports it: its code, or 128 + the signal that ended it.
+fn exit_code(status: std::process::ExitStatus) -> i32 {
+    if let Some(code) = status.code() {
+        return code;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt;
+        if let Some(sig) = status.signal() {
+            return 128 + sig;
+        }
+    }
+    1
 }
 
 pub fn quit(code: i32) {
@@ -223,20 +300,31 @@ pub(crate) fn display_id(name: &str, at: (i32, i32)) -> u32 {
     h.finish() as u32
 }
 
+/// A display's rect in Electron's DIP space from Rune's `(position, size)`. Rune's sizes are
+/// physical pixels everywhere, but its origins differ: Wayland gives the compositor's logical
+/// layout (already DIP: a 1.5x monitor right of a 1920-wide one starts at x=1920), while Windows,
+/// X11 and macOS give physical desktop pixels, which one monitor's scale turns into DIP. Dividing
+/// a Wayland origin by its scale put that monitor at x=1280, inside the first one.
+fn dip_rect(logical_origin: bool, k: f64, (x, y): (i32, i32), (w, h): (u32, u32)) -> Value {
+    let pt = |v: f64| (v / k).round();
+    let origin = |v: i32| if logical_origin { f64::from(v) } else { pt(f64::from(v)) };
+    json!({ "x": origin(x), "y": origin(y), "width": pt(f64::from(w)), "height": pt(f64::from(h)) })
+}
+
 fn displays() -> Value {
     let list: Vec<Value> = rune::displays()
         .into_iter()
         .map(|d| {
-            let ((wx, wy), (ww, wh)) = d.work_area();
+            let (work_at, work_size) = d.work_area();
             let k = if d.scale > 0.0 { d.scale } else { 1.0 };
-            let pt = |v: f64| (v / k).round();
+            let logical_origin = matches!(d.native_id(), Some(rune::NativeDisplayId::Wayland(_)));
             json!({
                 "id": display_id(d.name.as_deref().unwrap_or(""), d.position),
                 "label": d.name,
                 "primary": d.primary,
                 "scaleFactor": d.scale,
-                "bounds": { "x": pt(d.position.0 as f64), "y": pt(d.position.1 as f64), "width": pt(d.size.0 as f64), "height": pt(d.size.1 as f64) },
-                "workArea": { "x": pt(wx as f64), "y": pt(wy as f64), "width": pt(ww as f64), "height": pt(wh as f64) },
+                "bounds": dip_rect(logical_origin, k, d.position, d.size),
+                "workArea": dip_rect(logical_origin, k, work_at, work_size),
                 "physical": { "x": d.position.0, "y": d.position.1, "width": d.size.0, "height": d.size.1 },
             })
         })
@@ -399,6 +487,7 @@ pub fn run(st: &mut Win, tx: &mut Tx, rid: Option<u64>, v: Value) {
             "window.setFullScreen" => tx.set_full_screen(v.get("on").and_then(|x| x.as_bool()).unwrap_or(true)),
             "window.center" => tx.center_window(),
             "window.focus" => handle(st).ok_or("window not open")?.focus(),
+            "window.activate" => handle(st).ok_or("window not open")?.activate(s(&v, "token").to_owned()),
             "window.show" => handle(st).ok_or("window not open")?.show(),
             "window.restore" => {
                 let h = handle(st).ok_or("window not open")?;
@@ -537,7 +626,7 @@ pub fn run(st: &mut Win, tx: &mut Tx, rid: Option<u64>, v: Value) {
                 #[cfg(feature = "webview")]
                 {
                     let n = target(&v).ok_or("no target")?;
-                    return engine::read(|e| crate::webview::command(c, n, &v, &e.blobs));
+                    return crate::webview::command(c, n, &v, webview_blob(&v));
                 }
                 #[cfg(not(feature = "webview"))]
                 return Err("built without webviews".into());

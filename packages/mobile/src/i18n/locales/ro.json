@@ -31,6 +31,11 @@
         "reasoningEffortLabel": "Efort de raționare",
         "triggerLabel": "Model: {model}",
         "updateFailedTitle": "Nu s-au putut actualiza setările de model"
+      },
+      "emotes": {
+        "report": "Raportează emote",
+        "reportFailed": "Emote-ul nu a putut fi raportat.",
+        "reported": "{name} raportat"
       }
     }
   },
@@ -84,7 +89,6 @@
         }
       },
       "plan": {
-        "lede": "Aceeași Stella în fiecare plan. Planurile mai mari oferă mai multă utilizare.",
         "heading": "Alege-ți planul",
         "recommended": "Recomandat",
         "currentPlan": "Planul actual",
@@ -94,16 +98,16 @@
         "noCard": "Fără card"
       },
       "includes": {
-        "media": "Imagine, video, muzică și 3D",
         "voice": "Dictare și citire cu voce tare",
         "byok": "Folosește propriile modele și chei",
-        "freeReach": "~45 replies or ~10 min live voice (one-time)",
-        "plusReach": "~500 replies or ~300 min live voice a month",
-        "proReach": "~450 smarter replies or ~800 min live voice a month",
-        "maxReach": "~950 smarter replies or ~1,700 min live voice a month",
-        "smarterChat": "Smarter model in chat",
-        "smarterEverywhere": "Smarter model in chat and every task",
-        "manyTasks": "Run many tasks at once"
+        "models": "Modelele Stella incluse",
+        "liveVoice": "Voce live inclusă",
+        "mediaIncluded": "Imagine, video, muzică și 3D incluse",
+        "cloud": "Cloud inclus, ca sarcinile să continue cu calculatorul oprit",
+        "proUsage": "De 2,5 ori utilizarea din Plus",
+        "maxUsage": "De 5 ori utilizarea din Plus",
+        "manyTasks": "Rulează multe sarcini deodată",
+        "pooled": "Un singur buget pentru tot, în orice combinație. Pro și Max înmulțesc întregul buget."
       },
       "mobile": {
         "usageRow": "Luna aceasta",
@@ -132,6 +136,10 @@
       "sheetTitle": "Adaugă în chat",
       "tooManyBody": "Poți atașa cel mult {count} fișiere odată.",
       "tooManyTitle": "Prea multe fișiere"
+    },
+    "heldSend": {
+      "title": "Conectează-te ca să continui gratuit",
+      "description": "Nu ai nevoie de niciun abonament AI. Mesajul tău pleacă imediat ce te conectezi."
     },
     "turnHold": {
       "signIn": "Se așteaptă să te conectezi la {provider} pe {computer}",
@@ -694,6 +702,11 @@
       "connectButton": "Conectează",
       "connectOwn": "Conectează propriul server",
       "connectOwnHint": "Rulezi Stella în propriul cont Cloudflare? Asociază acest telefon cu el.",
+      "entry": "Găzduire proprie",
+      "pairTitle": "Asociază cu computerul (P2P)",
+      "pairBody": "Conectează-te direct la Stella de pe computer prin rețea sau o legătură directă. Fără cont în cloud.",
+      "serverTitle": "Server propriu",
+      "serverBody": "Conectează-te la propriul server Stella cu codul sau linkul de asociere.",
       "connecting": "Se conectează…",
       "errorAttempts": "Prea multe încercări cu acest cod. Creează unul nou pe server.",
       "errorExpired": "Codul de asociere a expirat sau a fost deja folosit. Creează unul nou pe server.",
@@ -804,31 +817,6 @@
       "useBackgroundColorLabel": "Folosește culoarea de fundal {name}",
       "useBackgroundLabel": "Folosește fundalul {name}",
       "useThemeLabel": "Folosește tema {name}",
-      "userAsk": {
-        "ceiling": "Cât de departe poate merge",
-        "ceilingSub": "Cel mai înalt nivel la care poate ajunge o întrebare.",
-        "level": {
-          "alert": "Alertă",
-          "breakthrough": "Întrerupe",
-          "chat": "Chat",
-          "notify": "Notifică"
-        },
-        "quietCeiling": "Limită în orele liniștite",
-        "quietEnd": "Se termină",
-        "quietHours": "Ore liniștite",
-        "quietHoursSub": "{start} până la {end}",
-        "quietStart": "Începe",
-        "rateLimit": "Întreruperi",
-        "rateLimitSub": "Cel mult atâtea întrebări pe oră.",
-        "rateLimitValue": "{count}/h",
-        "saveFailed": "Nu s-a putut salva. Încearcă din nou.",
-        "section": "Când Stella are nevoie de tine",
-        "sound": "Sunet",
-        "soundSub": "Redă un sunet când sosește o întrebare.",
-        "stepDown": "Scade {label}",
-        "stepUp": "Crește {label}",
-        "unavailable": "Aceste setări nu sunt încă disponibile."
-      },
       "voiceSection": "Voce"
     },
     "sidebar": {
@@ -1005,12 +993,18 @@
       "description": "Folosește amintirile salvate în răspunsuri. Dezactivarea nu le șterge.",
       "title": "Memorie"
     },
+    "askNotifications": {
+      "title": "Anunță-mă când Stella are nevoie de mine"
+    },
     "reasoningEffort": {
       "high": "Ridicat",
       "low": "Scăzut",
       "max": "Maxim",
       "medium": "Mediu",
       "xhigh": "Extra"
+    },
+    "tabs": {
+      "ai": "Abonamente AI"
     },
     "voiceAgent": {
       "description": "Afișează comenzile de voce și apel. Dictarea funcționează oricum.",
@@ -1021,6 +1015,10 @@
     },
     "secureValues": {
       "added": "Adăugat pe {added}"
+    },
+    "emotes": {
+      "description": "Stella folosește emotes animate în loc de emoji, în mesaje și reacții. Emotes de la 7TV și BetterTTV.",
+      "title": "Emotes"
     }
   },
   "shell": {
@@ -1266,6 +1264,9 @@
         "showLess": "Arată mai puțin"
       }
     }
+  },
+  "contextMenu": {
+    "copyLink": "Copiază linkul"
   },
   "email": {
     "title": "E-mail",

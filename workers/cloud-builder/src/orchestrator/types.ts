@@ -40,6 +40,8 @@ export type Env = Pick<
       | "CAPABILITY_SIGNING_KID"
       | "DB"
       | "IMAGES"
+      | "BROWSER_GATEWAY"
+      | "CANVAS_SHARE_BASE_URL"
     >
   >;
 

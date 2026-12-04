@@ -1,8 +1,9 @@
+import { Surface } from "../../looks/seams";
 import { SettingsScreenScope } from "../../global/shared/pill.styles";
-import { Children, cloneElement, createContext, isValidElement, useContext, useId, useState, type ReactElement, type ReactNode } from "react";
+import { Children, cloneElement, createContext, isValidElement, useCallback, useContext, useId, useMemo, useRef, useState, type ReactElement, type ReactNode } from "react";
 import { Scrim } from "../Dialog";
 import { menuSurface, useMenuEntryFocus } from "../Menu";
-import { AppModeScope, font, fontSize, layer, look, mix, radius, useTokens, type Style } from "../../theme";
+import { AppModeScope, derive, font, fontSize, layer, look, mix, radius, useTokens, type Style } from "../../theme";
 import { dialogGlass } from "../legible-glass";
 import { menuGlass, POPOVER_GLASS_RADIUS } from "../menu-glass";
 import { useT } from "../../i18n";
@@ -10,7 +11,16 @@ import { Icon, Icons } from "../icons";
 import { Press, type DomEvent } from "./press";
 import { BODY_TEXT, TextScope } from "./scope";
 import { DismissLayer } from "../dismiss-layer";
+import { MenuSwitchTargets, useMenuAnchor, useMenuTriggerPress } from "../menu-switch";
 import { Ink, T } from "./text";
+
+const DIALOG_ENTER = { opacity: 0, scale: 0.96, dur: 0.3 } as const;
+const DIALOG_EXIT = { opacity: 0, scale: 0.96, dur: 0.15 } as const;
+const MODAL_NO_OUTSIDE = { clickOutside: false } as const;
+const MODAL_OUTSIDE = { clickOutside: true } as const;
+const MODAL_POPOVER = { clickOutside: true, livePages: true } as const;
+const MOTION_120 = { dur: 0.12 } as const;
+const NOOP = () => {};
 
 type OpenState = { open: boolean; setOpen: (open: boolean) => void; id: string };
 
@@ -18,14 +28,15 @@ function useOpenState(open: boolean | undefined, onOpenChange: ((open: boolean) 
   const id = useId().replace(/[^a-zA-Z0-9]/g, "");
   const [own, setOwn] = useState(defaultOpen);
   const value = open ?? own;
-  return {
-    id,
-    open: value,
-    setOpen: (next) => {
-      if (open === undefined) setOwn(next);
-      onOpenChange?.(next);
-    },
-  };
+  const openRef = useRef(open);
+  openRef.current = open;
+  const onOpenChangeRef = useRef(onOpenChange);
+  onOpenChangeRef.current = onOpenChange;
+  const setOpen = useCallback((next: boolean) => {
+    if (openRef.current === undefined) setOwn(next);
+    onOpenChangeRef.current?.(next);
+  }, []);
+  return useMemo(() => ({ id, open: value, setOpen }), [id, value, setOpen]);
 }
 
 // ---------------------------------------------------------------- dialog
@@ -76,9 +87,9 @@ export function DialogContent({ size = "md", fit = false, frame, focusSelf = fal
   return (
     <>
       <Scrim id={`dlg${id}-scrim`} color={t.c.scrim} />
-      <col id={`dlg${id}-layer`} fixed inset={0} raise={layer.dialog + 1} center pad={8} modal={{ clickOutside: false }} onDismiss={() => dismiss(false)} onPress={() => dismiss(true)}>
+      <col id={`dlg${id}-layer`} fixed inset={0} raise={layer.dialog + 1} center pad={8} modal={MODAL_NO_OUTSIDE} onDismiss={() => dismiss(false)} onPress={() => dismiss(true)}>
         <col w={s.w} maxW="100%" h={fit ? undefined : s.h} maxH="100%" align="start" justify="start">
-          <col
+          <Surface slot="dialog" as="col" variant={sized}
             id={`dlg${id}`}
             role="dialog"
             label={label}
@@ -97,9 +108,9 @@ export function DialogContent({ size = "md", fit = false, frame, focusSelf = fal
             shadows={g.shadows}
             clip={radius["2xl"]}
             pad={1}
-            enter={g.enter}
-            exit={g.exit}
-            onPress={() => {}}
+            enter={DIALOG_ENTER}
+            exit={DIALOG_EXIT}
+            onPress={NOOP}
             {...panel}
           >
             <DismissLayer.Provider value={() => dismiss(false)}>
@@ -107,7 +118,7 @@ export function DialogContent({ size = "md", fit = false, frame, focusSelf = fal
                 <TextScope base={BODY_TEXT}>{children}</TextScope>
               </SettingsScreenScope.Provider>
             </DismissLayer.Provider>
-          </col>
+          </Surface>
         </col>
       </col>
     </>
@@ -174,12 +185,14 @@ const useFloating = () => useContext(FloatingState);
 
 export function DropdownMenu({ open, onOpenChange, defaultOpen, children }: { open?: boolean; onOpenChange?: (open: boolean) => void; defaultOpen?: boolean; modal?: boolean; children?: ReactNode }) {
   const state = useOpenState(open, onOpenChange, defaultOpen);
-  return <FloatingState.Provider value={{ ...state, kind: "menu" }}>{children}</FloatingState.Provider>;
+  const value = useMemo<Floating>(() => ({ ...state, kind: "menu" }), [state]);
+  return <FloatingState.Provider value={value}>{children}</FloatingState.Provider>;
 }
 
 export function Popover({ open, onOpenChange, defaultOpen, children }: { open?: boolean; onOpenChange?: (open: boolean) => void; defaultOpen?: boolean; modal?: boolean; children?: ReactNode }) {
   const state = useOpenState(open, onOpenChange, defaultOpen);
-  return <FloatingState.Provider value={{ ...state, kind: "popover" }}>{children}</FloatingState.Provider>;
+  const value = useMemo<Floating>(() => ({ ...state, kind: "popover" }), [state]);
+  return <FloatingState.Provider value={value}>{children}</FloatingState.Provider>;
 }
 
 type TriggerChild = ReactElement<{ id?: string; onPress?: (e: DomEvent) => void; onClick?: (e: DomEvent) => void; expanded?: boolean; "aria-expanded"?: boolean }>;
@@ -192,6 +205,8 @@ export function FloatingTrigger({ asChild, children, disabled, className: _c, ..
     if (!disabled) setOpen(!open);
     return e;
   };
+  useMenuAnchor(anchor);
+  useMenuTriggerPress(anchor, disabled ? undefined : () => setOpen(true));
   const only = Children.toArray(children)[0];
   if (asChild && isValidElement(only)) {
     const child = only as TriggerChild;
@@ -248,15 +263,16 @@ function FloatingMenu({ side, align, sideOffset, label, style, children }: { sid
   const t = useTokens();
   const { setOpen, id } = useFloating();
   const entry = useMenuEntryFocus();
+  const close = useCallback(() => setOpen(false), [setOpen]);
   return (
-    <col
+    <Surface slot="menu" as="col"
       id={`fl${id}-content`}
       role="menu"
       label={label}
       anchor={{ to: `fl${id}-trigger`, side, align, gap: sideOffset }}
       raise={layer.menu}
-      modal={{ clickOutside: true }}
-      onDismiss={() => setOpen(false)}
+      modal={MODAL_OUTSIDE}
+      onDismiss={close}
       focusGroup
       {...entry}
       minW={180}
@@ -264,12 +280,13 @@ function FloatingMenu({ side, align, sideOffset, label, style, children }: { sid
       {...menuSurface(t)}
       {...style}
     >
+      <MenuSwitchTargets self={`fl${id}-trigger`} close={close} />
       <col w="full" minH={0} shrink scrollY>
-        <DismissLayer.Provider value={() => setOpen(false)}>
+        <DismissLayer.Provider value={close}>
           <TextScope base={BODY_TEXT}>{children}</TextScope>
         </DismissLayer.Provider>
       </col>
-    </col>
+    </Surface>
   );
 }
 
@@ -287,15 +304,16 @@ export function PopoverContent(props: FloatingContentProps) {
 function PopoverGlass({ side = "bottom", align = "center", sideOffset = 4, anchorTo, children, className: _c, collisionPadding: _p, forceMount: _f, onOpenAutoFocus: _o, onCloseAutoFocus: _cl, onEscapeKeyDown: _e, onInteractOutside: _i, avoidCollisions: _a, "aria-label": label, ...style }: FloatingContentProps) {
   const g = menuGlass(useTokens());
   const { setOpen, id } = useFloating();
+  const close = useCallback(() => setOpen(false), [setOpen]);
   return (
-    <col
+    <Surface slot="popover" as="col"
       id={`fl${id}-content`}
       role="dialog"
       label={label}
       anchor={{ to: anchorTo ?? `fl${id}-trigger`, side, align, gap: sideOffset }}
       raise={layer.popover}
-      modal={{ clickOutside: true, livePages: true }}
-      onDismiss={() => setOpen(false)}
+      modal={MODAL_POPOVER}
+      onDismiss={close}
       minW={200}
       maxW={320}
       radius={POPOVER_GLASS_RADIUS}
@@ -307,12 +325,13 @@ function PopoverGlass({ side = "bottom", align = "center", sideOffset = 4, ancho
       pad={1}
       {...style}
     >
-      <DismissLayer.Provider value={() => setOpen(false)}>
+      <MenuSwitchTargets self={anchorTo ? [anchorTo, `fl${id}-trigger`] : `fl${id}-trigger`} close={close} />
+      <DismissLayer.Provider value={close}>
         <SettingsScreenScope.Provider value={false}>
           <TextScope base={BODY_TEXT}>{children}</TextScope>
         </SettingsScreenScope.Provider>
       </DismissLayer.Provider>
-    </col>
+    </Surface>
   );
 }
 
@@ -340,18 +359,37 @@ type ItemProps = Omit<Style, "onPress"> & {
   [data: `data-${string}`]: unknown;
 };
 
-function MenuRow({ onSelect, onClick, disabled, variant, children, lead, role = "menuitem", checked, className: _c, textValue: _tv, ...rest }: ItemProps & { lead?: ReactNode; role?: string; checked?: boolean }) {
+const ROW_TEXT_500 = { ...look(fontSize.base, 500, { lh: 1.3 }), family: "sans" as const };
+const ROW_TEXT_600 = { ...look(fontSize.base, 600, { lh: 1.3 }), family: "sans" as const };
+
+function MenuRow({ onSelect, onClick, disabled, variant, children, lead, role = "menuitem", checked, label, className: _c, textValue, ...rest }: ItemProps & { lead?: ReactNode; role?: string; checked?: boolean }) {
   const t = useTokens();
   const c = t.c;
   const { setOpen } = useFloating();
   const destructive = variant === "destructive";
   const active = rest["data-active"] === "true";
-  const style: Style = {};
-  for (const [k, v] of Object.entries(rest)) if (!k.startsWith("data-")) (style as Record<string, unknown>)[k] = v;
-  const text = destructive ? c.textBase : active ? c.textStrong : c.textBase;
+  const rowLook = derive(t, `compat-menu-row:${destructive ? 1 : 0}:${active ? 1 : 0}`, (tk) => {
+    const tc = tk.c;
+    const textCol = destructive ? tc.textBase : active ? tc.textStrong : tc.textBase;
+    return {
+      hover: destructive ? mix(tc.destructive, 14, "transparent") : mix(tc.foreground, 7, "transparent"),
+      hoverColor: destructive ? mix(tc.textStrong, 30, tc.destructive) : tc.textStrong,
+      color: destructive ? mix(tc.textWeak, 60, tc.destructive) : tc.textWeak,
+      textColor: textCol,
+      text: { ...(active ? ROW_TEXT_600 : ROW_TEXT_500), color: textCol },
+    };
+  });
+  let style: Style | undefined;
+  for (const k in rest) {
+    if (!k.startsWith("data-")) {
+      style ??= {};
+      (style as Record<string, unknown>)[k] = rest[k as keyof typeof rest];
+    }
+  }
   return (
     <Press
       role={role}
+      label={label ?? textValue ?? (typeof children === "string" ? children : undefined)}
       checked={checked}
       disabled={disabled}
       w="full"
@@ -359,12 +397,12 @@ function MenuRow({ onSelect, onClick, disabled, variant, children, lead, role = 
       px={10}
       py={8}
       radius={radius.sm}
-      hover={disabled ? undefined : destructive ? mix(c.destructive, 14, "transparent") : mix(c.foreground, 7, "transparent")}
-      hoverColor={disabled ? undefined : destructive ? mix(c.textStrong, 30, c.destructive) : c.textStrong}
+      hover={disabled ? undefined : rowLook.hover}
+      hoverColor={disabled ? undefined : rowLook.hoverColor}
       opacity={disabled ? 0.55 : undefined}
-      motion={{ dur: 0.12 }}
-      color={destructive ? mix(c.textWeak, 60, c.destructive) : c.textWeak}
-      text={{ ...look(fontSize.base, active ? 600 : 500, { lh: 1.3 }), family: "sans", color: text }}
+      motion={MOTION_120}
+      color={rowLook.color}
+      text={rowLook.text}
       {...style}
       onPress={(e) => {
         onClick?.(e);
@@ -373,7 +411,7 @@ function MenuRow({ onSelect, onClick, disabled, variant, children, lead, role = 
       }}
     >
       {lead}
-      <MenuItemText color={disabled ? c.mutedForeground : text} weight={active ? 600 : 500}>
+      <MenuItemText color={disabled ? c.mutedForeground : rowLook.textColor} weight={active ? 600 : 500}>
         {children}
       </MenuItemText>
     </Press>
@@ -421,7 +459,8 @@ export function DropdownMenuCheckboxItem({ checked, onCheckedChange, ...rest }: 
 const RadioGroup = createContext<{ value?: string; onValueChange?: (v: string) => void }>({});
 
 export function DropdownMenuRadioGroup({ value, onValueChange, children }: { value?: string; onValueChange?: (v: string) => void; children?: ReactNode; className?: string }) {
-  return <RadioGroup.Provider value={{ value, onValueChange }}>{children}</RadioGroup.Provider>;
+  const ctx = useMemo(() => ({ value, onValueChange }), [value, onValueChange]);
+  return <RadioGroup.Provider value={ctx}>{children}</RadioGroup.Provider>;
 }
 
 export function DropdownMenuRadioItem({ value, ...rest }: ItemProps & { value: string }) {

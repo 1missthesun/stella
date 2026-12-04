@@ -59,8 +59,6 @@ export const useSettings = sheet((c, t) => ({
   airyWordPickerDot: { absolute: { bottom: 0 }, selfAlign: "center", w: 5, h: 5, radius: 999, fill: c.primary },
   settingsPillBtn: { py: 5, px: 9, mx: -9, my: -5, h: 28, radius: 7, fill: "#00000000", border: "#00000000", color: c.interactive, size: 14.5, weight: 600, em: -0.012, hover: mixOklch(c.foreground, 6, "transparent"), hoverColor: c.interactive },
   settingsPillBtnDanger: { color: c.destructive, hover: mixOklch(c.destructive, 9, "transparent"), hoverColor: c.destructive },
-  settingsEscalationWindow: { gap: 12 },
-  settingsEscalationTime: { w: 116, pl: 2, pr: 0, border: mixOklch(c.foreground, 13, "transparent"), borderSides: [0, 0, 1, 0], radius: 0, fill: "#00000000" },
   settingsInlineInput: { mt: 8, py: 6, px: 2, w: "full", border: mixOklch(c.foreground, 13, "transparent"), borderSides: [0, 0, 1, 0], color: c.textStrong, size: 14, focusBorder: c.primary },
   settingsRowControl_select: { w: "fit", minW: 100, maxW: 240 },
   settingsRuntimeSelect: { w: "fit", minW: 100, maxW: 240, radius: 8 },

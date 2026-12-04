@@ -26,6 +26,10 @@ export type Loop = {
   low?: number; high?: number; from?: number | [number, number]; to?: number | [number, number]; frames?: Frame[]; origin?: [number, number];
   /** Each `sequence` segment's timing, like CSS `animation-timing-function`; `easeInOut` by default. `linear` for frames sampled from a curve; `step` holds each frame's values until the next frame (CSS `step-end`), for flip-books. */
   ease?: "linear" | "ease" | "easeIn" | "easeOut" | "easeInOut" | "step";
+  /** A status indicator (working dots, a spinner, a progress bar, Stella's mark): keeps playing when the system asks for reduced motion, as the system's own spinners do. Only Stella's Reduce motion set to On stills it. */
+  essential?: boolean;
+  /** `sequence`: starts on the animation clock's next multiple of this many seconds, so sequences on the same beat change on the same frames (one frame for all, not one each). */
+  beat?: number;
 };
 export type Cursor =
   | "default" | "pointer" | "text" | "grab" | "grabbing" | "notAllowed" | "move"
@@ -69,6 +73,8 @@ export type Glass = {
   merge?: { x: number; y: number; w: number; h: number; radius?: number }; unionK?: number; morph?: number;
   /** Glass elements with the same `group` in a window draw as one surface (Apple's `GlassEffectContainer`): shapes within `spacing` points (`unionK`, 22) bridge into each other and pinch apart as they separate. The first member's glass settings apply to all. */
   group?: string; spacing?: number;
+  /** Disjoint sibling glass surfaces on the same floating `plane` share one backdrop pass split instead of splitting the frame pass for each other. */
+  plane?: string;
   /** Grows out of the element with this `id` (`true`: the `anchor`'s) when it mounts, and goes back into it when removed. `morphUnified` forces or disables unified single-view morphing (default: automatic for standalone glass triggers). `morphMotion` is the spring. */
   morphFrom?: string | true; morphMotion?: { dur?: number; bounce?: number }; morphUnified?: boolean;
   /** Interactive pointer-press jelly ripple (Apple `.interactive()`): tactile specular highlight bloom + elastic swell centered on the press point. Default: enabled automatically on elements with `onPress` or `onDrag`. */
@@ -107,6 +113,8 @@ export type Lit = { raised?: number; floating?: [number, number]; bevel?: [numbe
 export type BoxProps = {
   /** Stable identity: Rune key, memo id, anchor target and command target. */
   id?: string;
+  /** Drawn as written under any look: the look's element styler (`ui/looks`) skips it. Not inherited by children. */
+  noLook?: boolean;
   children?: React.ReactNode;
   // Layout
   w?: Size; h?: Size; minW?: Size; maxW?: Size; minH?: Size; maxH?: Size;
@@ -167,6 +175,8 @@ export type BoxProps = {
   hidden?: boolean;
   /** Text inside follows the system's text size (iOS Dynamic Type, Android font scale), up to this factor. Phone only. */
   textScale?: number;
+  /** Cache this settled subtree as a GPU bitmap tile across scrolls and repaints. */
+  cache?: boolean;
   // Transform and motion
   x?: number; y?: number; scale?: number; origin?: [number, number];
   /** Radians, clockwise; `Frame.rotate` too. */
@@ -271,6 +281,8 @@ export type BoxProps = {
   modal?: { clickOutside?: boolean; wheelOutside?: boolean; /** `false`: closing leaves nothing focused (a Radix `onCloseAutoFocus` that prevents the return). */ returnFocus?: boolean; /** Native pages under it stay live and take their own presses, as under a non-modal Radix popover. */ livePages?: boolean };
   // Events
   onPress?: () => void;
+  /** A menu trigger: the mouse's primary button presses it as it goes down, not on release (as native menus and Radix/Kobalte triggers open). Keys, touch and assistive tech still press on the click. Set for you on every element a menu registers as its trigger (`useMenuTriggerPress`). */
+  pressOnDown?: boolean;
   /** Where the second press landed, in the element's own points (NaN when a press has no point). */
   onDoublePress?: (at: { x: number; y: number }) => void;
   onContextMenu?: (at: { x: number; y: number }) => void;
@@ -349,8 +361,16 @@ export type ImageProps = BoxProps & {
   /** A path, file:// URL, blob:<id>, data: URL or http(s) URL. SVG works too. */
   src: string;
   fit?: "cover" | "contain" | "stretch";
+  /** Longest displayed side, with zoom, in points. Bounds static JPEG/PNG blob decoding without changing layout or the source. */
+  maxRasterPt?: number;
+  /** For square local-file filmstrip cells only: its file identity for a device-pixel cover thumb. */
+  localThumbnailRevision?: string;
   tint?: Color;
   /** `"none"`: fetched with no Referer, for media a site hotlinks (web; the desktop engine never sends one). */ referrer?: "none";
+  /** Once its source has loaded: the size it draws at (0 × 0 when its header doesn't say). */
+  onLoad?: (e: { src: string; w: number; h: number }) => void;
+  /** Loads and decodes the source without drawing it, so an `<image>` given it later draws it at once. Give it `w={0} h={0}`. */
+  preload?: boolean;
 };
 
 /** One SVG path of a `<vector>`. Transforms and gradients aren't drawn: bake transforms into `d`. */
@@ -413,6 +433,8 @@ export type MarkdownProps = BoxProps & {
   linkStyles?: LinkStyle[];
   /** Image sources as written → what to load (path, `file://`, `blob:N`). Sources not listed load as written. */
   images?: Record<string, string>;
+  /** `:name:` shortcodes in prose drawn as pictures one line tall (custom emoji): name → image URL. Others stay text. */
+  emotes?: Record<string, string>;
   imageRadius?: number;
   /** A shown image was pressed. */
   onImage?: (e: { src: string; alt: string }) => void;
@@ -454,6 +476,14 @@ export type WebviewProps = BoxProps & {
   onRequest?: (r: WebviewRequest) => void;
   onReady?: () => void;
   onError?: (error: string) => void;
+  /**
+   * The page stopped: its web process ended (`crashed`, `memory`, `killed`, `ended`), or on Linux
+   * the web host holding it ended or stopped answering (`host`). The app goes on; the element
+   * shows that the page stopped, with a Reload button (`engine.webview.reload` does the same).
+   */
+  onCrashed?: (e: { reason: string }) => void;
+  /** The page's web process stopped or started answering again (Linux). */
+  onResponsive?: (e: { responsive: boolean }) => void;
 };
 
 export type WindowProps = {
@@ -477,6 +507,8 @@ export type WindowProps = {
   bg?: Color; fill?: Color; gradient?: Gradient;
   /** Custom titlebar height: the app draws it, the window keeps its controls over it. */
   titlebar?: number;
+  /** Whether the OS draws its own caption controls (traffic lights on macOS, caption buttons on Windows). */
+  titlebarControls?: boolean;
   trafficLights?: [number, number];
   /** Native chrome colour scheme; unset follows the system. */
   dark?: boolean;

@@ -1,5 +1,9 @@
+import type { AgentModelReasoningEffort, CloudExecutionSelection } from "@stella/contracts/agent-engine";
+import type { CloudSkillCatalogSnapshot } from "../cloud-home-store.js";
 import type { OwnerHomeContext } from "../owner-home-context.js";
+import type { ResolvedTurnState } from "../turn-state-registry.js";
 import type { OwnerSnapshot } from "@stella/contracts/turn-plane/owner-snapshot";
+import type { AgentWorkspaceSize } from "@stella/contracts/turn-plane/turn-start";
 import type {
   DispatchState,
   DevicesResponse,
@@ -21,6 +25,7 @@ export type OwnerGateEnv = Pick<
     Pick<
       Cloudflare.Env,
       | "AGENT_HOME"
+      | "AGENT_SPARES"
       | "TURN_TIMEOUT_MS"
       | "ORCHESTRATOR_SESSIONS"
       | "BUILD_SESSIONS"
@@ -67,6 +72,8 @@ export type OwnerGateAdmissionWithLease =
       admission: Extract<OwnerGateAdmission, { ok: true }>;
       homeContext?: OwnerHomeContext;
       destinations?: DevicesResponse;
+      /** Ready spare's pre-assigned thread id so OrchestratorSession can re-wake its BuildSession DO in parallel. */
+      spareThreadId?: string;
       lease: OwnerGateFenceLeaseOutcome;
     }
   | {
@@ -178,6 +185,12 @@ export type OwnerGateCancelInput = {
   now?: number;
 };
 
+export type OwnerGateWithdrawKeyInput = {
+  idempotencyKey: string;
+  conversationId: string;
+  now?: number;
+};
+
 export type OwnerGateDispatchResult =
   | { ok: true; response: DispatchSubmitResponse }
   | { ok: false; error: DispatchError["error"] };
@@ -185,3 +198,73 @@ export type OwnerGateDispatchResult =
 export type OwnerGateStatusResult =
   | { ok: true; response: DispatchStatusResponse }
   | { ok: false; error: DispatchError["error"] };
+
+/** One handout of the owner's spare agent container; only its claimer can give it back. */
+export type AgentSpareClaim = {
+  sandboxId: string;
+  claim: string;
+  threadId?: string;
+  slotAcquired?: boolean;
+};
+
+export type AgentSpareReturnDisposition = "kept" | "displaced" | "consumed" | "unrecognized";
+
+export type AgentSpareClaudePrewarm = {
+  accountKey: string;
+  model: string;
+  reasoningEffort: AgentModelReasoningEffort;
+  memoryEnabled: boolean;
+  worldMemoryEmpty: boolean;
+};
+
+export type PreclaimedAgentStart = {
+  lease?: {
+    leaseId: string;
+    generation: string;
+    expiresAt: number;
+  };
+  spareAttemptedByCaller?: boolean;
+  spareClaim?: AgentSpareClaim;
+  /** Present when OwnerGate already acquired the agent_containers slot for this sandboxId. */
+  acquiredSandboxId?: string;
+  /** Holder recorded on the agent_containers slot so every release is holder-scoped. */
+  slotHolder?: string;
+  claudeAccount?: { key: string; email: string } | { missing: true; email?: string };
+  devices?: DevicesResponse;
+  generalSkills?: CloudSkillCatalogSnapshot;
+  memoryEnabled?: boolean;
+  worldMemoryEmpty?: boolean;
+  driveEmpty?: boolean;
+  agentLogEmpty?: boolean;
+  emptyHistoryTurnState?: ResolvedTurnState;
+};
+
+export type OwnerGateAdmitAgentStartInput = {
+  turnId: string;
+  conversationId: string;
+  expectedGeneration: string;
+  attemptGeneration?: number;
+  execution: CloudExecutionSelection;
+  fallbackThreadId: string;
+  allowSpareThreadId?: boolean;
+  claimSpare?: boolean;
+  spareEligibleWorld?: boolean;
+  workspace?: AgentWorkspaceSize;
+  leaseId?: string;
+  now?: number;
+};
+
+export type OwnerGateAdmitAgentStartResult =
+  | {
+      ok: true;
+      snapshot: OwnerSnapshot;
+      replayed: boolean;
+      threadId: string;
+      preclaimed?: PreclaimedAgentStart;
+    }
+  | {
+      ok: false;
+      refusal?: OwnerGateRefusal;
+      executionUnavailable?: string;
+      fenceRefused?: Exclude<OwnerGateFenceLeaseOutcome, { status: "registered" }>;
+    };

@@ -1,4 +1,5 @@
 import type { DriveSyncResult } from "./drive-sync.js";
+import { CLOUD_SAVES_ROOT } from "@stella/contracts/cloud-tool-home";
 import { WORLD_ROOT } from "./workspace-paths.js";
 
 export type GeneralAgentPromptSkills = {
@@ -15,34 +16,10 @@ export type GeneralAgentPromptSkills = {
   }>;
 };
 
-type GeneralAgentPromptWorkspace =
-  | {
-      workspace: "materialized";
-      drive?: DriveSyncResult;
-    }
-  | {
-      workspace: "lazy";
-    };
-
 export type GeneralAgentPromptOptions = {
   threadId?: string;
-  executionContext?: string;
   skills?: GeneralAgentPromptSkills;
-} & GeneralAgentPromptWorkspace;
-
-const lazyWorkspaceSentence = (workspaceRoot: string) => `No sandbox is \
-running yet. \`Read\`, \`Write\`, \`Edit\`, \`Grep\` and \`apply_patch\` work on \
-${workspaceRoot} directly. \`Bash\` first tries a lightweight shell over \
-the same files: ordinary text and file commands (cat, ls, find, grep, rg, sed, \
-awk, head, tail, sort, uniq, wc, cut, tr, jq, yq, diff, tar, xargs) with pipes, \
-redirects, quoting, globs, loops and functions. A command that needs anything \
-else (node, bun, git, a package install or build, the network, a background \
-job, tty, the user's drive, or any path outside ${workspaceRoot} such as /tmp) \
-runs whole in a full Linux sandbox instead. The sandbox starts on first use, \
-restores this world, synchronizes the user's drive into it, and runs every \
-later \`Bash\` of the turn. The switch is automatic and no command runs \
-in both, so never repeat a command because of where it ran. Call a workspace \
-tool before you reason about what a path contains.`;
+};
 
 const driveSection = (
   drive: DriveSyncResult | undefined,
@@ -135,15 +112,19 @@ const skillSection = (skills: GeneralAgentPromptSkills | undefined): string => {
 };
 
 const worldSection = (workspaceRoot: string): string => `${workspaceRoot} is \
-the user's whole world, your home (\`~\`), and your current working \
-directory. Everything you write inside it persists across turns, except tool \
-caches (\`~/.cache\`, \`~/.npm\`, \`~/.bun\`) and \`~/.stella/skills\`, which \
-belong to the sandbox; installed \`node_modules\` and tool caches come back \
-after a cold start, and anything outside the world is discarded when the \
-sandbox stops. It holds \`drive/\` (the user's files: whatever you create, \
-change or delete there is saved to their drive when you finish), \
-\`projects/<slug>/\` (repository checkouts), \`apps/<slug>/\` (hosted app \
-sources). Put new work where it belongs among those; deliverables the user \
+your home (\`~\`) and current working directory. It starts with the user's \
+memory (\`~/.stella/memories\`), the user's hosted apps (\`apps/\`, shared \
+by every task) and \`drive/\` (the user's files: whatever you create, change \
+or delete there is saved to their drive when you finish). \
+Everything else you write in it belongs to this task: it is saved when each \
+turn ends and comes back on this task's later turns, installed \
+\`node_modules\` included, but no other task starts with it. Tool caches \
+(\`~/.cache\`, \`~/.npm\`, \`~/.bun\`), \`~/.stella/skills\` and anything \
+outside the world are discarded when the sandbox stops. Earlier tasks' saved \
+workspaces are read-only under \`${CLOUD_SAVES_ROOT}/<task>/\` (newest first \
+with \`ls -t\`); search them and copy what you need into your home. Saves are \
+deleted once unused for a while, so what the user should keep belongs in \
+\`drive/\`. Put repositories in \`projects/<slug>/\`; deliverables the user \
 should receive go in \`drive/\` under the name they should see — up to 25 of \
 them per turn, so bundle a larger set into one archive. Link every file the \
 user should receive as a markdown link whose target is the file's absolute \
@@ -154,17 +135,15 @@ which files appear on the card your report carries.`;
 export const generalAgentWorldGuidance = (workspaceRoot: string = WORLD_ROOT): string =>
   worldSection(workspaceRoot);
 
+/**
+ * Only what holds for the whole thread goes here: the CLI's launch arguments
+ * carry it, so anything that changes between turns (the drive's files, which
+ * computers are online) would stop a warm Claude process being reused. Those
+ * travel with each turn's input instead.
+ */
 export const buildGeneralAgentPrompt = (
   body: string,
   options: GeneralAgentPromptOptions,
-): string => {
-  const workspaceRoot = WORLD_ROOT;
-  const workspaceLines =
-    options.workspace === "lazy"
-      ? `\n\n${lazyWorkspaceSentence(workspaceRoot)}`
-      : driveSection(options.drive, workspaceRoot);
-  return `${body.trim()}
+): string => `${body.trim()}
 
-${worldSection(workspaceRoot)}${workspaceLines}${skillSection(options.skills)}${options.executionContext ? `\n\n${options.executionContext}` : ""}${options.threadId ? `\n\nThread ID: ${options.threadId}` : ""}`;
-};
-
+${worldSection(WORLD_ROOT)}${skillSection(options.skills)}${options.threadId ? `\n\nThread ID: ${options.threadId}` : ""}`;

@@ -1,3 +1,4 @@
+import { Surface } from "../looks/seams";
 import { createContext, useContext, useState, useSyncExternalStore } from "react";
 import { fontSize, look, mix, radius, useTokens, derive } from "../theme";
 import { useT } from "../i18n";
@@ -77,11 +78,11 @@ export function ToastRegion({ top = 48 }: { top?: number }) {
   const placed = useContext(ToastPlacementContext);
   if (list.length === 0) return null;
   return (
-    <col id="toast-region" fixed absolute={placed ?? { top, right: 16 }} raise={1000} {...(placed ? {} : { w: 400 })} maxW="100%" gap={8}>
+    <Surface slot="toast.region" as="col" id="toast-region" fixed absolute={placed ?? { top, right: 16 }} raise={1000} {...(placed ? {} : { w: 400 })} maxW="100%" gap={8}>
       {list.map((t) => (
         <ToastItem key={t.id} toast={t} onClose={() => dismissToast(t.id)} />
       ))}
-    </col>
+    </Surface>
   );
 }
 
@@ -98,7 +99,7 @@ export function ToastItem({ toast, onClose }: { toast: Toast; onClose: () => voi
   const g = derive(t, "toast-glass", (t) => legibleGlass(t, t.shadow.overlay));
   const hasActions = toast.action || toast.secondaryAction;
   return (
-    <row
+    <Surface slot="toast" as="row" variant={toast.variant ?? "default"} about={{ id: toast.id, name: toast.title, detail: toast.description }}
       id={`toast-${toast.id}`}
       role="status"
       w="full"
@@ -116,7 +117,7 @@ export function ToastItem({ toast, onClose }: { toast: Toast; onClose: () => voi
       exit={{ scale: 0.96, dur: 0.12 }}
       layout={0.15}
     >
-      {rail ? <box absolute={{ left: 0, top: 8, bottom: 8 }} w={3} radius={3} fill={rail} /> : null}
+      {rail ? <box id="toast-status-rail" absolute={{ left: 0, top: 8, bottom: 8 }} w={3} radius={3} fill={rail} /> : null}
       <col grow={1} shrink minW={0} gap={2} pr={!toast.title && hasActions ? 28 : 0}>
         {toast.title ? (
           <text {...TITLE} color={c.textStrong} pr={22}>
@@ -204,6 +205,6 @@ export function ToastItem({ toast, onClose }: { toast: Toast; onClose: () => voi
       >
         <Icon icon={Icons.stella.X} size={16} color={c.textWeak} />
       </box>
-    </row>
+    </Surface>
   );
 }

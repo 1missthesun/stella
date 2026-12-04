@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The PsychoScript VM Stella Views run on (anomalyco/psychoscript, crate psychoscript-mobile, pinned to
+# The PsychoScript VM Stella Views run on (PsychoScript, crate psychoscript-mobile, pinned to
 # the rev the Rune desktop engine uses), built for this module into ios/vendor/ and android/vendor/ (gitignored):
 #
 #   scripts/psychoscript.sh ios        ios/vendor/PsychoScriptFFI.xcframework + ios/vendor/PsychoScript.swift
@@ -8,10 +8,14 @@
 # Builds are cached per rev in ~/Library/Caches/stella-psychoscript (XDG_CACHE_HOME on Linux), so stages
 # and worktrees reuse them. Needs rustup; the crate's rust-toolchain.toml picks the toolchain. Android
 # needs an NDK (ANDROID_NDK_HOME, or the newest under ANDROID_HOME/ndk) and cargo-ndk.
-# Views need neither the widget encoder nor GPU canvases: built with --no-default-features.
+# Views need neither the widget encoder nor GPU canvases: built with --no-default-features, plus `locale` (ICU
+# toLocale*String and localeCompare, optional since upstream #153).
 set -euo pipefail
 
-REV=9952eede6a9b199629099d064aed600dc7123ad8
+# 1missthesun/psychoscript stella-views-perf: anomalyco dev 24d94bc merged onto our six perf commits from
+# upstream's opencode-carrier branch (the rev desktop-rune/engine/Cargo.toml pins).
+REPO=https://github.com/1missthesun/psychoscript
+REV=1c8ec30197ecfec2692b6fe253cb244b8eeea466
 platform="${1:?usage: psychoscript.sh ios|android}"
 module="$(cd "$(dirname "$0")/.." && pwd)"
 export PATH="$HOME/.cargo/bin:$PATH"
@@ -27,8 +31,9 @@ if [ -f "$vendor/REVISION" ] && [ "$(cat "$vendor/REVISION")" = "$KEY" ]; then e
 
 checkout() {
   if [ ! -d "$src/.git" ]; then
-    git clone --filter=blob:none -q https://github.com/anomalyco/psychoscript "$src"
+    git clone --filter=blob:none -q "$REPO" "$src"
   fi
+  git -C "$src" remote set-url origin "$REPO"
   if [ "$(git -C "$src" rev-parse HEAD 2>/dev/null)" != "$REV" ]; then
     git -C "$src" fetch -q origin "$REV" 2>/dev/null || git -C "$src" fetch -q origin
     git -C "$src" checkout -q --detach "$REV"
@@ -44,7 +49,7 @@ build_ios() {
   rustup target add "$device" "${sims[@]}" >/dev/null
   export IPHONEOS_DEPLOYMENT_TARGET=15.1
   for triple in "$device" "${sims[@]}"; do
-    cargo rustc -q -p psychoscript-mobile --lib --release --target "$triple" --crate-type staticlib --no-default-features
+    cargo rustc -q -p psychoscript-mobile --lib --release --target "$triple" --crate-type staticlib --no-default-features --features locale
   done
   local gen="$cache/ios-gen"
   rm -rf "$gen" "$out"
@@ -88,7 +93,7 @@ build_android() {
   export RUSTFLAGS="${RUSTFLAGS:-} -C link-arg=-Wl,-z,max-page-size=16384"
   for abi in "${abis[@]}"; do
     local name="${abi%%:*}" triple="${abi#*:}"
-    cargo ndk -t "$name" -P 24 rustc -q -p psychoscript-mobile --lib --release --crate-type cdylib --no-default-features
+    cargo ndk -t "$name" -P 24 rustc -q -p psychoscript-mobile --lib --release --crate-type cdylib --no-default-features --features locale
     mkdir -p "$out/jniLibs/$name"
     cp "target/$triple/release/libpsychoscript_mobile.so" "$out/jniLibs/$name/"
   done

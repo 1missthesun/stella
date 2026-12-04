@@ -1,10 +1,12 @@
-import { createContext, useContext, useEffect, useLayoutEffect, useState, type ReactNode } from "react";
-import { AppModeScope, layer, mixOklch, radius, derive, type Tokens, useTokens } from "../../theme";
+import { createContext, useContext, useEffect, useLayoutEffect, useState, memo, type ReactNode } from "react";
+import { AppModeScope, layer, mixOklch, derive, type Tokens, useTokens } from "../../theme";
 import { menuGlass, POPOVER_GLASS_RADIUS } from "../../kit/menu-glass";
 import { MenuCloseProvider } from "./menu-close";
 import { notePhoneMoment } from "../phone";
 import { DismissLayer } from "../../kit/dismiss-layer";
+import { MenuSwitchTargets, useMenuAnchor, useMenuTriggerPress } from "../../kit/menu-switch";
 import { withStroke, type IconData } from "../../kit";
+import { Surface } from "../../looks/seams";
 
 /** Colours of top-bar capsule controls: muted at rest, concentric pill fills on hover/active. */
 export function topbarLook(t: Tokens) {
@@ -24,6 +26,11 @@ type TopbarButtonProps = {
   active?: boolean;
   icon?: boolean;
   roomy?: boolean;
+  /** Overrides the button's width (icon buttons) and right padding (labelled buttons) for tight segments inside a shared capsule. */
+  w?: number;
+  pr?: number;
+  /** Deepens the fill and shrinks a touch while pressed. */
+  pressFeedback?: boolean;
   disabled?: boolean;
   onPress?: () => void;
   onHover?: (inside: boolean) => void;
@@ -31,11 +38,12 @@ type TopbarButtonProps = {
 };
 
 /** Concentric pill button inside the 32pt (`radius: 16`) top-bar capsules: 26pt tall, 3pt inset, `radius: 13`. */
-export function TopbarButton({ id, label, title, active = false, icon = true, roomy = false, disabled, onPress, onHover, children }: TopbarButtonProps) {
+export const TopbarButton = memo(function TopbarButton({ id, label, title, active = false, icon = true, roomy = false, w, pr, pressFeedback = false, disabled, onPress, onHover, children }: TopbarButtonProps) {
   const t = useTokens();
   const l = topbarLook(t);
+  useMenuTriggerPress(id, disabled ? undefined : onPress);
   return (
-    <row
+    <Surface slot="topbar.button" as="row" about={{ id }}
       id={id}
       role="button"
       label={label}
@@ -45,14 +53,17 @@ export function TopbarButton({ id, label, title, active = false, icon = true, ro
       disabled={disabled}
       noWindowDrag
       h={26}
-      w={icon ? (roomy ? 34 : 26) : undefined}
+      w={icon ? (w ?? (roomy ? 34 : 26)) : undefined}
       px={icon ? 0 : 10}
+      pr={icon || pr === undefined ? undefined : pr}
       gap={6}
       align="center"
       justify="center"
       radius={13}
       fill={active ? l.open : undefined}
       hover={active ? l.open : l.hover}
+      press={pressFeedback ? l.open : undefined}
+      pressScale={pressFeedback ? 0.92 : undefined}
       hoverGroup
       focusRing={{ width: 2, offset: 0, color: t.c.ring, radius: 13 }}
       motion={{ dur: 0.12 }}
@@ -60,9 +71,9 @@ export function TopbarButton({ id, label, title, active = false, icon = true, ro
       onHover={onHover}
     >
       {children(active ? l.strong : l.rest)}
-    </row>
+    </Surface>
   );
-}
+});
 
 export type PanelProps = {
   id: string;
@@ -83,6 +94,8 @@ export type PanelProps = {
   /** Unified replace-morph (`morphUnified: true`): standalone single button transforms in place into the panel. */
   replace?: boolean;
   radius?: number;
+  /** Laid first in the panel, outside its clip and under its switch targets and content: stand-ins (`absolute` from the panel's origin) for parts of the window its modal makes inert. */
+  behind?: ReactNode;
   children: ReactNode;
 };
 
@@ -91,19 +104,45 @@ const PanelOpeningContext = createContext(false);
 export const usePanelOpening = (): boolean => useContext(PanelOpeningContext);
 
 /** desktop-ui's `PopoverContent` as Liquid Glass (`menuGlass`), in the app's own mode even when its trigger's capsule took the other; grows out of its anchor and back into it. */
-export function Panel(props: PanelProps) {
-  if (!props.open) return null;
-  return (
-    <AppModeScope>
-      <PanelGlass {...props} />
-    </AppModeScope>
-  );
-}
+export const Panel = memo(
+  function Panel(props: PanelProps) {
+    useMenuAnchor(props.anchor);
+    if (!props.open) return null;
+    return (
+      <AppModeScope>
+        <PanelGlass {...props} />
+      </AppModeScope>
+    );
+  },
+  (prev, next) => {
+    // A closed panel only registers its anchor and renders null: skip re-renders while closed.
+    if (!prev.open && !next.open) return prev.anchor === next.anchor;
+    if (prev.open !== next.open) return false;
+    return (
+      prev.id === next.id &&
+      prev.anchor === next.anchor &&
+      prev.onClose === next.onClose &&
+      prev.side === next.side &&
+      prev.align === next.align &&
+      prev.gap === next.gap &&
+      prev.w === next.w &&
+      prev.h === next.h &&
+      prev.maxH === next.maxH &&
+      prev.label === next.label &&
+      prev.onHover === next.onHover &&
+      prev.modal === next.modal &&
+      prev.focusSelf === next.focusSelf &&
+      prev.replace === next.replace &&
+      prev.radius === next.radius &&
+      prev.children === next.children
+    );
+  },
+);
 
 /** How long a panel's opening morph runs before its content switches from its cached raster to live drawing. */
 const PANEL_MORPH_CACHE_MS = 420;
 
-function PanelGlass({ id, anchor, onClose, side = "bottom", align = "end", gap = 8, w, h, maxH, label, onHover, modal = true, focusSelf = false, replace = false, radius: r = POPOVER_GLASS_RADIUS, children }: PanelProps) {
+function PanelGlass({ id, anchor, onClose, side = "bottom", align = "end", gap = 8, w, h, maxH, label, onHover, modal = true, focusSelf = false, replace = false, radius: r = POPOVER_GLASS_RADIUS, behind, children }: PanelProps) {
   const g = menuGlass(useTokens());
   const fx = replace ? g.morphReplace : g.morph;
   // While the glass morphs open, rasterizing the panel's contents once into a node cache turns
@@ -122,7 +161,7 @@ function PanelGlass({ id, anchor, onClose, side = "bottom", align = "end", gap =
   }, []);
   return (
     <MenuCloseProvider value={onClose}>
-      <col
+      <Surface slot="popover" as="col"
         id={id}
         role="dialog"
         label={label}
@@ -148,18 +187,20 @@ function PanelGlass({ id, anchor, onClose, side = "bottom", align = "end", gap =
         shadows={g.shadows}
         pad={1}
       >
+        {behind}
+        {modal ? <MenuSwitchTargets self={anchor} close={onClose} /> : null}
         <col w="full" grow={1} minH={0} shrink clip={0}>
           <PanelOpeningContext.Provider value={opening}>
             <DismissLayer.Provider value={onClose}>{children}</DismissLayer.Provider>
           </PanelOpeningContext.Provider>
         </col>
-      </col>
+      </Surface>
     </MenuCloseProvider>
   );
 }
 
 /** A catalog icon whose colour follows its hover group (`:hover svg { color }`). */
-export function GroupIcon({ icon, size, strokeWidth, color, hoverColor, opacity }: { icon: IconData; size: number; strokeWidth?: number; color: string; hoverColor?: string; opacity?: number }) {
+export const GroupIcon = memo(function GroupIcon({ icon, size, strokeWidth, color, hoverColor, opacity }: { icon: IconData; size: number; strokeWidth?: number; color: string; hoverColor?: string; opacity?: number }) {
   const data = strokeWidth === undefined ? icon : withStroke(icon, strokeWidth);
   return <icon svg={data.body} name={data.name} view={data.view} size={size} color={color} hoverColor={hoverColor} opacity={opacity} motion={{ dur: 0.12 }} />;
-}
+});

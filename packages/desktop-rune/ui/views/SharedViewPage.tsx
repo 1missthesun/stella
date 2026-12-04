@@ -85,7 +85,8 @@ function SharedView({ filePath }: { filePath: string }) {
             <IconButton id="shared-view-restart" icon={Icons.stella.RotateCcw} label={t("common.tryAgain")} size={22} onPress={() => views?.restart(filePath)} />
           </row>
         ) : null}
-        <row shrink={false} w="full" justify="center" py={14}>
+        {/* The page's own footer (the cloud's picture of a view leaves it out: workers/browser-gateway/src/view-capture.ts). */}
+        <row role="contentinfo" shrink={false} w="full" justify="center" py={14}>
           <text
             {...FOOTER}
             color={tk.c.mutedForeground}

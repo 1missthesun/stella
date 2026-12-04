@@ -20,11 +20,12 @@ import { useColors } from "../theme/theme-context";
 import type { Colors } from "../theme/colors";
 import { fonts } from "../theme/fonts";
 import { Icon, type IconName } from "./Icon";
+import { ProviderMark } from "./chat-settings/ProviderMark";
 
 const KIND_ICON: Record<ComposerNoticeKind, IconName> = {
   "sign-in": "user",
   upgrade: "arrow-up-circle",
-  limit: "alert-circle",
+  limit: "clock",
   provider: "alert-circle",
   server: "refresh-cw",
   "send-failed": "alert-circle",
@@ -127,6 +128,7 @@ export function ComposerNotice({
     notice.connectPlan && features.billing
       ? {
           label: CONNECT_PLAN_COPY.connectChatGpt,
+          brand: "chatgpt",
           onPress: () => {
             dismiss();
             startConnectPlan(notice.conversationId);
@@ -148,12 +150,13 @@ export function ComposerNotice({
       <Text style={styles.primaryText}>{action.label}</Text>
     </Pressable>
   );
-  const secondaryButton = (action: { label: string; onPress: () => void }) => (
+  const secondaryButton = (action: { label: string; onPress: () => void; brand?: string }) => (
     <Pressable
       accessibilityRole="button"
       onPress={action.onPress}
       style={({ pressed }) => [styles.secondaryButton, pressed && styles.secondaryButtonPressed]}
     >
+      {action.brand ? <ProviderMark provider={action.brand} size={15} /> : null}
       <Text style={styles.secondaryText}>{action.label}</Text>
     </Pressable>
   );
@@ -260,16 +263,19 @@ const makeStyles = (colors: Colors) =>
     },
     secondaryButton: {
       alignItems: "center",
+      backgroundColor: colors.muted,
       borderColor: colors.border,
       borderRadius: 999,
       borderWidth: StyleSheet.hairlineWidth,
+      flexDirection: "row",
+      gap: 6,
       paddingHorizontal: 14,
       paddingVertical: 8,
     },
-    secondaryButtonPressed: { backgroundColor: colors.muted },
+    secondaryButtonPressed: { opacity: 0.75 },
     secondaryText: {
       color: colors.text,
-      fontFamily: fonts.sans.medium,
+      fontFamily: fonts.sans.semiBold,
       fontSize: 13,
     },
     primaryButton: {

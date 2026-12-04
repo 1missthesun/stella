@@ -75,7 +75,6 @@ export function EngineAccountHeader({
 }
 
 export function EngineAccountRowView({
-  id,
   title,
   initials,
   subtitle,

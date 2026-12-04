@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { PLAN_CATALOG, PLAN_ORDER } from "@/lib/plans";
 import { IBM_Plex_Mono, Manrope, Mona_Sans } from "next/font/google";
 import { getSiteUrl } from "@/lib/site-url";
+import { AskStella } from "@/components/ask-stella/ask-stella";
 import { SignInDialogHost } from "@/components/auth/sign-in-dialog-host";
 import { EmbeddedInitScript } from "@/components/embedded/embedded-init-script";
 import { EmbeddedThemeBridge } from "@/components/embedded/embedded-theme-bridge";
@@ -13,7 +14,7 @@ import "./globals.css";
 
 const siteUrl = getSiteUrl();
 const description =
-  "Stella is a personal AI assistant that uses your computer, browses the web, works with your files and makes images and video, all from one chat. For Mac, Windows, Linux, iPhone, Android and the web. Free with the ChatGPT, Claude or Gemini plan you already have. Open source.";
+  "Stella is the easiest way to use ChatGPT, Claude or Gemini on your computer: sign in with your plan, and it uses your computer, browses the web and works with your files, all from one chat. For Mac, Windows, Linux, iPhone, Android and the web. Free with the plan you already have. Open source.";
 const sans = Manrope({
   variable: "--font-sans",
   subsets: ["latin"],
@@ -43,7 +44,7 @@ const mono = IBM_Plex_Mono({
 export const metadata: Metadata = {
   metadataBase: siteUrl,
   title: {
-    default: "Stella — The AI assistant that uses your computer. Free.",
+    default: "Stella — Use ChatGPT, Claude or Gemini on your computer. Free.",
     template: "%s | Stella",
   },
   description,
@@ -149,7 +150,7 @@ const jsonLd = {
       isAccessibleForFree: true,
       publisher: { "@id": `${siteUrl.origin}/#organization` },
       featureList: [
-        "Uses your computer: sees the screen, clicks and types in your apps (macOS, Windows)",
+        "Uses your computer: sees the screen, clicks and types in your apps (macOS, Windows, and Linux on Hyprland desktops such as Omarchy)",
         "Browses the web and fills in forms",
         "Creates and edits documents, spreadsheets, presentations and PDFs",
         "One ongoing chat with tasks running in the background",
@@ -197,6 +198,7 @@ export default function RootLayout({
         />
         {children}
         <SignInDialogHost />
+        <AskStella />
         <EmbeddedThemeBridge />
         <SmoothScroll />
       </body>

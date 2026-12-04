@@ -1,4 +1,4 @@
-import { memo, useState } from "react";
+import { memo, useCallback, useState } from "react";
 import { useAppSourceState, versionOffer } from "@/features/app-source/app-source-store";
 import { whatsNewDialog } from "@/features/whats-new/whats-new-store";
 import { Icons } from "../../kit";
@@ -25,6 +25,8 @@ export const TopBarUpdatesControl = memo(function TopBarUpdatesControl({
   const hasOffer = Boolean(state && versionOffer(state));
   const panelW = useViewport((w) => Math.min(368, w - 24), open);
   const panelMaxH = useViewport((_, h) => Math.min(460, h - 84), open);
+  const toggle = useCallback(() => setOpen((v) => !v), []);
+  const close = useCallback(() => setOpen(false), []);
   const hover = mixOklch(tk.c.foreground, 6, "transparent");
 
   return (
@@ -35,7 +37,7 @@ export const TopBarUpdatesControl = memo(function TopBarUpdatesControl({
         title="Updates"
         active={open}
         roomy={roomy}
-        onPress={() => setOpen((v) => !v)}
+        onPress={toggle}
       >
         {(color) => (
           <>
@@ -50,7 +52,7 @@ export const TopBarUpdatesControl = memo(function TopBarUpdatesControl({
         id="topbar-updates-panel"
         anchor="topbar-updates-button"
         open={open}
-        onClose={() => setOpen(false)}
+        onClose={close}
         side="bottom"
         align={align}
         w={panelW}
@@ -82,7 +84,7 @@ export const TopBarUpdatesControl = memo(function TopBarUpdatesControl({
         </row>
         <box w="full" h={1} fill={tk.c.borderWeak} shrink={false} />
         <col w="full" minH={160} maxH={panelMaxH - 44} grow={1} clip={0}>
-          <UpdatesSection />
+          <UpdatesSection compact />
         </col>
       </Panel>
     </>
@@ -100,6 +102,8 @@ export const TopBarScheduleControl = memo(function TopBarScheduleControl({
   const [open, setOpen] = useState(false);
   const panelW = useViewport((w) => Math.min(392, w - 24), open);
   const panelMaxH = useViewport((_, h) => Math.min(480, h - 84), open);
+  const toggle = useCallback(() => setOpen((v) => !v), []);
+  const close = useCallback(() => setOpen(false), []);
   const hover = mixOklch(tk.c.foreground, 6, "transparent");
 
   return (
@@ -110,7 +114,7 @@ export const TopBarScheduleControl = memo(function TopBarScheduleControl({
         title="Schedule"
         active={open}
         roomy={roomy}
-        onPress={() => setOpen((v) => !v)}
+        onPress={toggle}
       >
         {(color) => (
           <GroupIcon icon={Icons.stella.Clock} size={17} strokeWidth={1.6} color={color} hoverColor={tk.c.textStrong} />
@@ -120,7 +124,7 @@ export const TopBarScheduleControl = memo(function TopBarScheduleControl({
         id="topbar-schedule-panel"
         anchor="topbar-schedule-button"
         open={open}
-        onClose={() => setOpen(false)}
+        onClose={close}
         side="bottom"
         align={align}
         w={panelW}
@@ -151,7 +155,7 @@ export const TopBarScheduleControl = memo(function TopBarScheduleControl({
         </row>
         <box w="full" h={1} fill={tk.c.borderWeak} shrink={false} />
         <col w="full" minH={180} maxH={panelMaxH - 44} grow={1} clip={0}>
-          <ScheduleSection active={open} />
+          <ScheduleSection active={open} compact />
         </col>
       </Panel>
     </>

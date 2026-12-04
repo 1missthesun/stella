@@ -32,6 +32,8 @@ import {
 } from "@stella/contracts/map-artifact";
 import {
   nestedToolCallId,
+  TOOL_RESULT_AUTHORIZED_IMAGES,
+  type AuthorizedToolImage,
   type CloudBrowserBridge,
   type ToolContext,
   type ToolProcessIdentity,
@@ -68,6 +70,17 @@ import {
   type SkyClient,
 } from "./client.js";
 import { createNodeReplWorkerSource } from "./kernel-worker.js";
+import {
+  CODE_POSITIONAL_ARG_KEY,
+  codeRuntimeErrorHint,
+  directCodeToolMessage,
+  logCodeWrongCall,
+  repairCodeToolArgs,
+  resolveCodeToolName,
+  teachArgumentError,
+  unknownCodeToolMessage,
+} from "../tools/code-call-guide.js";
+import { cellDeclarationsAsVar } from "../tools/code-cell-source.js";
 import { ensureBrowserWorkerApiSource } from "../browser-use/worker-api-source.js";
 import {
   TASK_TABS_FIRST_SWEEP_DELAY_MS,
@@ -124,6 +137,7 @@ import { resolveToolFallbackCwd } from "../tools/cwd.js";
 import { AGENT_IDS } from "@stella/contracts/agent-runtime";
 import { CHAT_SHOWN_TOOLS, type CodeShownCall } from "@stella/contracts/code-nested-tools";
 import { codeShownCall } from "../tools/tool-result-format.js";
+import { sanitizeToolVisibleText } from "../tools/safety.js";
 
 /** The owner's browser download folder: Stella's browser and the user's own
  * (through the extension) both save there and list it in its ledger. */
@@ -175,6 +189,8 @@ export type NodeReplCellObservation = Readonly<{
   error?: string;
   mapArtifacts?: readonly MapRouteArtifact[];
   shownCalls?: readonly CodeShownCall[];
+  /** Pictures nested tools returned since the last observation, delivered once. */
+  pictures?: readonly AuthorizedToolImage[];
   responseMeta?: BrowserUseResponseMeta;
 }>;
 
@@ -214,6 +230,10 @@ export type NodeReplKernelManagerOptions = {
     context: ToolContext,
     cursor?: number,
   ) => Promise<unknown> | unknown;
+  /** A tool's input schema, for fitting guessed arguments to it and teaching its shape. */
+  toolParameters?: (name: string) => Record<string, unknown> | undefined;
+  /** Where wrong or guessed calls inside `code` are logged (JSON lines). */
+  wrongCallLogPath?: string;
   queryHistory?: (
     args: Record<string, unknown>,
     context: ToolContext,
@@ -249,6 +269,7 @@ export type EvaluateOptions = {
   onResponseMeta?: (meta: BrowserUseResponseMeta) => void;
   onContent?: (item: NodeReplContentItem, cursor: number) => void;
   onShownCall?: (call: CodeShownCall) => void;
+  onPicture?: (image: AuthorizedToolImage) => void;
 };
 
 class KernelTerminatedError extends Error {
@@ -279,6 +300,35 @@ const CONNECT_METHODS = new Set<ConnectMethod>([
 ]);
 
 const CONNECTOR_TOOL_NAMES_TIMEOUT_MS = 10_000;
+const mentionsTools = (code: string): boolean => /\btools\b|\bALL_TOOLS\b/u.test(code);
+const TOOLS_REF_RE = /\btools\b/gu;
+const DIRECT_KNOWN_TOOL_ACCESS_RE = /^\s*\.\s*([A-Za-z_$][A-Za-z0-9_$]*)/;
+
+/**
+ * True only when the cell may enumerate `tools`, access `ALL_TOOLS`, call `$list`/`$search`/`$describe`,
+ * or reference a tool name not already in `allowedSet`. Cells that only invoke known built-in/allowed tools
+ * (e.g. `tools.Read(...)`, `tools.Bash(...)`, `tools.view(...)`) skip eager connector loading; any unknown
+ * dynamic tool call still loads connectors lazily in `handleToolCall`.
+ */
+const needsEagerConnectorNames = (
+  code: string,
+  allowedSet: ReadonlySet<string>,
+): boolean => {
+  if (!mentionsTools(code)) return false;
+  if (/\bALL_TOOLS\b/u.test(code)) return true;
+  TOOLS_REF_RE.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = TOOLS_REF_RE.exec(code)) !== null) {
+    const before = match.index > 0 ? code[match.index - 1] : "";
+    if (before === ".") continue;
+    const after = code.slice(match.index + 5);
+    const prop = DIRECT_KNOWN_TOOL_ACCESS_RE.exec(after);
+    if (!prop) return true;
+    const name = prop[1]!;
+    if (name.startsWith("$") || !allowedSet.has(name)) return true;
+  }
+  return false;
+};
 
 const SKY_METHODS = new Set<SkyMethod>([
   "list_apps",
@@ -309,6 +359,97 @@ const serializedSize = (value: unknown): number => {
   } catch {
     return Number.POSITIVE_INFINITY;
   }
+};
+
+const exceedsSerializedSize = (value: unknown, maxBytes: number): boolean => {
+  if (typeof value === "string") {
+    if (value.length * 6 + 2 <= maxBytes) return false;
+    return serializedSize(value) > maxBytes;
+  }
+  if (
+    value === null ||
+    value === undefined ||
+    typeof value === "boolean" ||
+    typeof value === "number"
+  ) {
+    return maxBytes < 5;
+  }
+  if (typeof value === "bigint") return true;
+  let total = 0;
+  let needsExact = false;
+  const seen = new Set<object>();
+  const walk = (v: unknown): boolean => {
+    if (v === null || v === undefined) {
+      total += 4;
+      return total <= maxBytes;
+    }
+    const t = typeof v;
+    if (t === "string") {
+      total += (v as string).length * 6 + 2;
+      return total <= maxBytes;
+    }
+    if (t === "boolean") {
+      total += 5;
+      return total <= maxBytes;
+    }
+    if (t === "number") {
+      total += 24;
+      return total <= maxBytes;
+    }
+    if (t === "bigint") return false;
+    if (t !== "object") return true;
+    const obj = v as Record<string, unknown>;
+    if (typeof obj.toJSON === "function") {
+      needsExact = true;
+      return false;
+    }
+    if (seen.has(obj)) return false;
+    seen.add(obj);
+    if (Array.isArray(obj)) {
+      total += 2;
+      for (let i = 0; i < obj.length; i++) {
+        total += 1;
+        if (!walk(obj[i])) {
+          seen.delete(obj);
+          return false;
+        }
+      }
+      seen.delete(obj);
+      return total <= maxBytes;
+    }
+    total += 2;
+    for (const key in obj) {
+      if (!Object.hasOwn(obj, key)) continue;
+      total += key.length * 6 + 4;
+      if (total > maxBytes || !walk(obj[key])) {
+        seen.delete(obj);
+        return false;
+      }
+    }
+    seen.delete(obj);
+    return total <= maxBytes;
+  };
+  if (walk(value)) return false;
+  if (needsExact || total > maxBytes) {
+    return serializedSize(value) > maxBytes;
+  }
+  return true;
+};
+
+const contentItemUpperBoundBytes = (item: NodeReplContentItem): number => {
+  if (item.type === "text") return item.text.length * 6 + 32;
+  return serializedSize(item) + 2;
+};
+
+const sameStringArray = (
+  left: readonly string[],
+  right: readonly string[],
+): boolean => {
+  if (left.length !== right.length) return false;
+  for (let i = 0; i < left.length; i++) {
+    if (left[i] !== right[i]) return false;
+  }
+  return true;
 };
 
 const sanitizedBrowserUrl = (rawUrl: string): string | undefined => {
@@ -357,6 +498,8 @@ const deserializeError = (error: SerializedError): Error => {
 
 type ActiveEvaluation = {
   id: number;
+  /** The cell's source, for hints about errors it raised on its own. */
+  code: string;
   controller: AbortController;
   cancelTimeout: () => void;
   timeoutMs: number;
@@ -368,7 +511,11 @@ type ActiveEvaluation = {
   resolve: (result: NodeReplEvaluationResult) => void;
   reject: (error: Error) => void;
   context: ToolContext;
-  connectorToolNames: ReadonlySet<string>;
+  /** Precomputed set of allowed tool names for this evaluation (excluding NODE_REPL_EXCLUDED_TOOL_NAMES). */
+  allowedToolNameSet: ReadonlySet<string>;
+  connectorToolNames: Set<string>;
+  /** Set once this evaluation has the current connector names; until then they are the last known ones. */
+  connectorsLoaded?: Promise<void>;
   onToolResult?: (result: ToolResult) => void;
   onToolUpdate?: ToolUpdateCallback;
   onResponseMeta?: (meta: BrowserUseResponseMeta) => void;
@@ -377,9 +524,12 @@ type ActiveEvaluation = {
   nestedCalls: Map<string, number>;
   responseMeta?: BrowserUseResponseMeta;
   content: NodeReplContentItem[];
+  contentBytesUpperBound: number;
   nextContentCursor: number;
   onContent?: (item: NodeReplContentItem, cursor: number) => void;
   onShownCall?: (call: CodeShownCall) => void;
+  /** A picture a nested tool returned (the view tool's first screen), its bytes kept for the code result. */
+  onPicture?: (image: AuthorizedToolImage) => void;
   browserActivity: {
     callCount: number;
     mutated: boolean;
@@ -718,9 +868,11 @@ const createNodeReplTransport = (
 
 class NodeReplKernel {
   private readonly worker: NodeReplTransport;
-  private readonly sky: SkyClient;
-  private readonly browser: BrowserSessionClient;
-  private readonly browserSecrets: BrowserSecretVault;
+  private skyInstance?: SkyClient;
+  private browserInstance?: BrowserSessionClient;
+  private browserSecretsInstance?: BrowserSecretVault;
+  private readonly createSky: () => SkyClient;
+  private readonly createBrowser: () => BrowserSessionClient;
   readonly browserSessionId: string;
   private browserBackend: BrowserBackend = "in-app";
   private readonly requestBrowserExtensionConnect?: BrowserExtensionConnectRequester;
@@ -729,10 +881,14 @@ class NodeReplKernel {
   private readonly heldListeners = new Set<() => void>();
   private readonly searchTools?: NodeReplKernelManagerOptions["searchTools"];
   private readonly describeTool?: NodeReplKernelManagerOptions["describeTool"];
+  private readonly toolParameters?: NodeReplKernelManagerOptions["toolParameters"];
+  private readonly wrongCallLogPath?: string;
   private readonly queryHistory?: NodeReplKernelManagerOptions["queryHistory"];
   private readonly memory?: NodeReplMemoryHost;
   private readonly deviceControl: boolean;
   private readonly connectClient?: ReplConnectClient;
+  private knownConnectorToolNames: readonly string[] = [];
+  private lastSentToolNames: readonly string[];
   private readonly cloudBrowser?: CloudBrowserBridge;
   private readonly onTerminated: (kernel: NodeReplKernel) => void;
   private tail: Promise<void> = Promise.resolve();
@@ -747,6 +903,20 @@ class NodeReplKernel {
   private closePromise?: Promise<void>;
   private readonly workingDirectory: string;
   readonly generationStartedAt = Date.now();
+
+  private get sky(): SkyClient {
+    return (this.skyInstance ??= this.createSky());
+  }
+
+  private get browser(): BrowserSessionClient {
+    return (this.browserInstance ??= this.createBrowser());
+  }
+
+  private get browserSecrets(): BrowserSecretVault {
+    return (this.browserSecretsInstance ??= browserSecretVault(
+      this.browserSessionId,
+    ));
+  }
 
   constructor(
     readonly id: string,
@@ -772,6 +942,8 @@ class NodeReplKernel {
       toolHoldsCell?: NodeReplKernelManagerOptions["toolHoldsCell"];
       searchTools?: NodeReplKernelManagerOptions["searchTools"];
       describeTool?: NodeReplKernelManagerOptions["describeTool"];
+      toolParameters?: NodeReplKernelManagerOptions["toolParameters"];
+      wrongCallLogPath?: string;
       queryHistory?: NodeReplKernelManagerOptions["queryHistory"];
       memory?: NodeReplMemoryHost;
       deviceControl: boolean;
@@ -796,39 +968,44 @@ class NodeReplKernel {
     this.toolHoldsCell = options.toolHoldsCell;
     this.searchTools = options.searchTools;
     this.describeTool = options.describeTool;
+    this.toolParameters = options.toolParameters;
+    this.wrongCallLogPath = options.wrongCallLogPath;
     this.queryHistory = options.queryHistory;
     this.memory = options.memory;
     this.deviceControl = options.deviceControl;
     this.connectClient = options.connectClient;
     this.cloudBrowser = options.deviceControl ? undefined : options.cloudBrowser;
     this.browserSessionId = options.browserSessionId;
-    this.browserSecrets = browserSecretVault(options.browserSessionId);
     this.workingDirectory = cwd;
+    this.lastSentToolNames = options.toolNames;
     const getSignal = () => this.active?.controller.signal;
-    const session = options.sessionFactory({
-      sessionId: id,
-      cwd,
-      getSignal,
-      timeoutMs: options.commandTimeoutMs,
-    });
-    this.sky = createSkyClient({
-      sessionId: id,
-      session,
-      getSignal,
-      authorizeApp: options.authorizeApp,
-    });
-    this.browser = options.browserSessionFactory({
-      ...(options.browserBinPath ? { binaryPath: options.browserBinPath } : {}),
-      sessionId: options.browserSessionId,
-      cwd,
-      commandTimeoutMs: options.commandTimeoutMs,
-      ownerLeaseId: options.ownerLeaseId,
-      ownerLeaseIssuedAt: options.ownerLeaseIssuedAt,
-      ...(options.taskTabs ? { taskTabs: options.taskTabs } : {}),
-      ...(options.browserDownloadDir
-        ? { downloadDir: options.browserDownloadDir }
-        : {}),
-    });
+    this.createSky = () => {
+      const session = options.sessionFactory({
+        sessionId: id,
+        cwd,
+        getSignal,
+        timeoutMs: options.commandTimeoutMs,
+      });
+      return createSkyClient({
+        sessionId: id,
+        session,
+        getSignal,
+        authorizeApp: options.authorizeApp,
+      });
+    };
+    this.createBrowser = () =>
+      options.browserSessionFactory({
+        ...(options.browserBinPath ? { binaryPath: options.browserBinPath } : {}),
+        sessionId: options.browserSessionId,
+        cwd,
+        commandTimeoutMs: options.commandTimeoutMs,
+        ownerLeaseId: options.ownerLeaseId,
+        ownerLeaseIssuedAt: options.ownerLeaseIssuedAt,
+        ...(options.taskTabs ? { taskTabs: options.taskTabs } : {}),
+        ...(options.browserDownloadDir
+          ? { downloadDir: options.browserDownloadDir }
+          : {}),
+      });
     const workerData: NodeReplWorkerData = {
       cwd,
       generation: options.generation,
@@ -850,7 +1027,7 @@ class NodeReplKernel {
         : {}),
     };
     this.worker = createNodeReplTransport(
-      createNodeReplWorkerSource(),
+      createNodeReplWorkerSource(options.deviceControl),
       workerData,
       `stella-node-repl-${id.slice(0, 48)}`,
       options.processIdentity
@@ -897,15 +1074,16 @@ class NodeReplKernel {
     }
     this.closePromise = Promise.allSettled([
       this.worker.terminate(),
-      this.browser.dispose(),
+      ...(this.browserInstance ? [this.browserInstance.dispose()] : []),
     ]).then(() => undefined);
     return this.closePromise;
   }
 
   async retireBrowserTabs(
     backends: readonly BrowserBackend[],
+    idleEpoch: number,
   ): Promise<readonly BrowserBackend[]> {
-    return (await this.browser.retireTabs?.(backends)) ?? [];
+    return (await this.browser.retireTabs?.(backends, idleEpoch)) ?? [];
   }
 
   async fillSecureField(
@@ -1041,7 +1219,13 @@ class NodeReplKernel {
       if (this.closed) {
         throw new KernelTerminatedError("Kernel closed.", "closed");
       }
-      const connectorToolNames = await this.loadConnectorToolNames();
+      const allowedToolNameSet = new Set(replToolNamesForContext(context));
+      // A cell that never names `tools`, or only invokes already-known allowed tools directly, runs at once on the
+      // last known connector names; a nested call to a name it doesn't know waits for the current list then (handleToolCall).
+      const current = needsEagerConnectorNames(code, allowedToolNameSet);
+      const connectorToolNames = current
+        ? await this.loadConnectorToolNames()
+        : this.knownConnectorToolNames;
       return await this.evaluate(
         code,
         context,
@@ -1052,7 +1236,10 @@ class NodeReplKernel {
         options.onResponseMeta,
         options.onContent,
         options.onShownCall,
+        options.onPicture,
         connectorToolNames,
+        current,
+        allowedToolNameSet,
       );
     };
     const task = this.tail.then(run, run);
@@ -1088,7 +1275,10 @@ class NodeReplKernel {
     onResponseMeta?: (meta: BrowserUseResponseMeta) => void,
     onContent?: (item: NodeReplContentItem, cursor: number) => void,
     onShownCall?: (call: CodeShownCall) => void,
+    onPicture?: (image: AuthorizedToolImage) => void,
     connectorToolNames: readonly string[] = [],
+    connectorsCurrent = true,
+    precomputedAllowedSet?: ReadonlySet<string>,
   ): Promise<NodeReplEvaluationResult> {
     if (signal?.aborted) {
       return Promise.reject(
@@ -1103,11 +1293,15 @@ class NodeReplKernel {
       );
     }
 
+    const allowedToolNameSet =
+      precomputedAllowedSet ?? new Set(replToolNamesForContext(context));
+
     return new Promise<NodeReplEvaluationResult>((resolve, reject) => {
       const id = this.nextEvaluationId++;
       const controller = new AbortController();
       const active: ActiveEvaluation = {
         id,
+        code,
         controller,
         cancelTimeout: () => {},
         timeoutMs,
@@ -1118,13 +1312,17 @@ class NodeReplKernel {
         resolve,
         reject,
         context,
+        allowedToolNameSet,
         connectorToolNames: new Set(connectorToolNames),
+        ...(connectorsCurrent ? { connectorsLoaded: Promise.resolve() } : {}),
         onToolResult,
         onToolUpdate,
         onResponseMeta,
         onContent,
         onShownCall,
+        onPicture,
         content: [],
+        contentBytesUpperBound: 2,
         nextContentCursor: 1,
         mapArtifacts: [],
         nestedCalls: new Map(),
@@ -1150,16 +1348,23 @@ class NodeReplKernel {
         }
       }
       try {
+        const nextToolNames =
+          connectorToolNames.length === 0
+            ? [...allowedToolNameSet]
+            : [...new Set([...allowedToolNameSet, ...connectorToolNames])];
+        const sendToolNames = !sameStringArray(
+          nextToolNames,
+          this.lastSentToolNames,
+        );
+        if (sendToolNames) {
+          this.lastSentToolNames = nextToolNames;
+        }
         this.post({
           type: "evaluate",
           evaluationId: id,
-          code,
-          toolNames: [
-            ...new Set([
-              ...replToolNamesForContext(context),
-              ...connectorToolNames,
-            ]),
-          ],
+          // Models write each cell as a fresh program; its top-level const/let may name what an earlier cell did.
+          code: cellDeclarationsAsVar(code),
+          ...(sendToolNames ? { toolNames: nextToolNames } : {}),
         });
       } catch (error) {
         this.terminateActive(
@@ -1270,7 +1475,9 @@ class NodeReplKernel {
       return;
     }
     if (typed.type === "tool-call") {
-      void this.handleToolCall(typed);
+      void this.handleToolCall(typed).catch((error) => {
+        if (!this.closed) this.postToolError(typed.callId, error);
+      });
       return;
     }
 
@@ -1280,7 +1487,7 @@ class NodeReplKernel {
       if (
         typed.cursor !== active.nextContentCursor ||
         !isNodeReplContentItem(typed.item) ||
-        serializedSize(typed.item) > MAX_NODE_REPL_OUTPUT_BYTES
+        exceedsSerializedSize(typed.item, MAX_NODE_REPL_OUTPUT_BYTES)
       ) {
         this.terminateActive(
           new KernelTerminatedError(
@@ -1291,6 +1498,7 @@ class NodeReplKernel {
         return;
       }
       active.content.push(typed.item);
+      active.contentBytesUpperBound += contentItemUpperBoundBytes(typed.item) + 1;
       active.nextContentCursor += 1;
       try {
         active.onContent?.(typed.item, typed.cursor);
@@ -1300,7 +1508,8 @@ class NodeReplKernel {
     if (typed.type === "evaluation-result") {
       if (
         typed.finalCursor !== active.content.length ||
-        serializedSize(active.content) > MAX_NODE_REPL_OUTPUT_BYTES
+        (active.contentBytesUpperBound > MAX_NODE_REPL_OUTPUT_BYTES &&
+          serializedSize(active.content) > MAX_NODE_REPL_OUTPUT_BYTES)
       ) {
         this.terminateActive(
           new KernelTerminatedError(
@@ -1333,6 +1542,26 @@ class NodeReplKernel {
         return;
       }
       const error = deserializeError(typed.error);
+      // The REPL's and the worker's own stack frames bury the message; the cell's own frames (stella-code) stay.
+      error.message = error.message
+        .split("\n")
+        .filter((line) => !/^\s+at /.test(line) || /\bstella-code\b/.test(line))
+        .join("\n");
+      // A bare ReferenceError/TypeError otherwise gets a blind retry: say what fixes it.
+      const hint = codeRuntimeErrorHint(
+        error.message,
+        new Set([...(active.context.allowedToolNames ?? []), ...active.connectorToolNames]),
+        active.code,
+      );
+      if (hint) {
+        void logCodeWrongCall(this.wrongCallLogPath, {
+          kind: "runtime_error",
+          called: sanitizeToolVisibleText(error.message).slice(0, 200),
+          detail: hint,
+          agentType: active.context.agentType,
+        });
+        error.message = `${error.message}\n${hint}`;
+      }
       if (active.resetRequestedAt !== undefined) {
         const receipt = resetReceipt(
           this.generation,
@@ -1375,7 +1604,7 @@ class NodeReplKernel {
       message.evaluationId !== active.id ||
       !SKY_METHODS.has(message.method) ||
       !Array.isArray(message.args) ||
-      serializedSize(message.args) > MAX_NODE_REPL_PROTOCOL_MESSAGE_BYTES
+      exceedsSerializedSize(message.args, MAX_NODE_REPL_PROTOCOL_MESSAGE_BYTES)
     ) {
       this.postSkyError(
         message.callId,
@@ -1389,7 +1618,7 @@ class NodeReplKernel {
         ...args: unknown[]
       ) => Promise<unknown>;
       const value = await method(...message.args);
-      if (serializedSize(value) > MAX_NODE_REPL_PROTOCOL_MESSAGE_BYTES) {
+      if (exceedsSerializedSize(value, MAX_NODE_REPL_PROTOCOL_MESSAGE_BYTES)) {
         throw new Error("sky result exceeds the protocol limit.");
       }
       if (!this.closed && this.active === active) {
@@ -1407,7 +1636,7 @@ class NodeReplKernel {
     }
   }
 
-  private async loadConnectorToolNames(): Promise<string[]> {
+  private async loadConnectorToolNames(): Promise<readonly string[]> {
     const client = this.connectClient;
     if (!client) return [];
     try {
@@ -1422,10 +1651,23 @@ class NodeReplKernel {
           ),
         ),
       );
-      return entries.map((entry) => entry.name);
+      this.knownConnectorToolNames = entries.map((entry) => entry.name);
+      return this.knownConnectorToolNames;
     } catch {
       return [];
     }
+  }
+
+  private connectorsFor(active: ActiveEvaluation, toolName: string): Promise<void> | undefined {
+    if (active.connectorsLoaded) return active.connectorsLoaded;
+    const known =
+      !toolName.startsWith("$") &&
+      (active.allowedToolNameSet.has(toolName) || active.connectorToolNames.has(toolName));
+    if (known) return undefined;
+    active.connectorsLoaded = this.loadConnectorToolNames().then((names) => {
+      for (const name of names) active.connectorToolNames.add(name);
+    });
+    return active.connectorsLoaded;
   }
 
   private connectClientFor(active: ActiveEvaluation): ReplConnectClient {
@@ -1457,7 +1699,7 @@ class NodeReplKernel {
         message.toolName,
         message.args,
       );
-      if (serializedSize(value) > MAX_NODE_REPL_PROTOCOL_MESSAGE_BYTES) {
+      if (exceedsSerializedSize(value, MAX_NODE_REPL_PROTOCOL_MESSAGE_BYTES)) {
         throw new Error("Tool result exceeds the code-runtime protocol limit.");
       }
       if (!this.closed && this.active === active) {
@@ -1498,7 +1740,7 @@ class NodeReplKernel {
       message.evaluationId !== active.id ||
       !bridge.methods.includes(message.method) ||
       !Array.isArray(message.args) ||
-      serializedSize(message.args) > MAX_NODE_REPL_PROTOCOL_MESSAGE_BYTES
+      exceedsSerializedSize(message.args, MAX_NODE_REPL_PROTOCOL_MESSAGE_BYTES)
     ) {
       fail(new Error("Invalid browser protocol request."));
       return;
@@ -1541,7 +1783,7 @@ class NodeReplKernel {
           height: image.height,
         };
       }
-      if (serializedSize(value) > MAX_NODE_REPL_PROTOCOL_MESSAGE_BYTES) {
+      if (exceedsSerializedSize(value, MAX_NODE_REPL_PROTOCOL_MESSAGE_BYTES)) {
         throw new Error("browser result exceeds the protocol limit.");
       }
       if (!this.closed && this.active === active) {
@@ -1566,7 +1808,7 @@ class NodeReplKernel {
       message.evaluationId !== active.id ||
       !CONNECT_METHODS.has(message.method) ||
       !Array.isArray(message.args) ||
-      serializedSize(message.args) > MAX_NODE_REPL_PROTOCOL_MESSAGE_BYTES
+      exceedsSerializedSize(message.args, MAX_NODE_REPL_PROTOCOL_MESSAGE_BYTES)
     ) {
       this.postConnectError(
         message.callId,
@@ -1582,7 +1824,7 @@ class NodeReplKernel {
         message.method,
         message.args,
       );
-      if (serializedSize(value) > MAX_NODE_REPL_PROTOCOL_MESSAGE_BYTES) {
+      if (exceedsSerializedSize(value, MAX_NODE_REPL_PROTOCOL_MESSAGE_BYTES)) {
         throw new Error("connect result exceeds the protocol limit.");
       }
       if (!this.closed && this.active === active) {
@@ -1665,7 +1907,7 @@ class NodeReplKernel {
       message.evaluationId !== active.id ||
       !BROWSER_METHODS.has(message.method) ||
       !Array.isArray(message.args) ||
-      serializedSize(message.args) > MAX_NODE_REPL_PROTOCOL_MESSAGE_BYTES
+      exceedsSerializedSize(message.args, MAX_NODE_REPL_PROTOCOL_MESSAGE_BYTES)
     ) {
       this.postBrowserError(
         message.callId,
@@ -1741,7 +1983,7 @@ class NodeReplKernel {
         savePaths,
       );
       value = await this.maskBrowserResult(forwarded, value, inserted);
-      if (serializedSize(value) > MAX_NODE_REPL_PROTOCOL_MESSAGE_BYTES) {
+      if (exceedsSerializedSize(value, MAX_NODE_REPL_PROTOCOL_MESSAGE_BYTES)) {
         throw new Error("browser result exceeds the protocol limit.");
       }
       this.recordBrowserActivity(active, forwarded, value);
@@ -2313,16 +2555,27 @@ class NodeReplKernel {
   }
 
   private async handleToolCall(
-    message: Extract<WorkerToNodeReplParentMessage, { type: "tool-call" }>,
+    requested: Extract<WorkerToNodeReplParentMessage, { type: "tool-call" }>,
   ) {
     const active = this.active;
+    let message: Extract<WorkerToNodeReplParentMessage, { type: "tool-call" }> | undefined;
+    try {
+      if (active) await this.connectorsFor(active, requested.toolName);
+      message = active ? this.fitToolCall(active, requested) : requested;
+    } catch (error) {
+      if (!this.closed && this.active === active) {
+        this.postToolError(requested.callId, error);
+      }
+      return;
+    }
+    if (!message) return;
     if (
       !active ||
       message.evaluationId !== active.id ||
       !message.args ||
       typeof message.args !== "object" ||
       Array.isArray(message.args) ||
-      serializedSize(message.args) > MAX_NODE_REPL_PROTOCOL_MESSAGE_BYTES
+      exceedsSerializedSize(message.args, MAX_NODE_REPL_PROTOCOL_MESSAGE_BYTES)
     ) {
       this.postToolError(
         message.callId,
@@ -2351,7 +2604,7 @@ class NodeReplKernel {
         const results = enrichToolSearchResults(
           await this.searchTools(query, active.context, limit),
         );
-        if (serializedSize(results) > MAX_NODE_REPL_PROTOCOL_MESSAGE_BYTES) {
+        if (exceedsSerializedSize(results, MAX_NODE_REPL_PROTOCOL_MESSAGE_BYTES)) {
           throw new Error(
             "Tool search result exceeds the code-runtime protocol limit.",
           );
@@ -2394,12 +2647,25 @@ class NodeReplKernel {
             "tools.$describe cursor must be a non-negative safe integer.",
           );
         }
+        // Models pass the access expression ("tools.email", "functions.Read") or another harness's name: describe
+        // the tool they mean.
+        const callable = new Set([...(active.context.allowedToolNames ?? []), ...active.connectorToolNames]);
+        const bare = name.trim().replace(/^(?:tools|functions|default_api)\s*(?:\.|\[\s*["'])/, "").replace(/["']\s*\]$/, "");
+        const meant = callable.has(bare) ? bare : (resolveCodeToolName(bare, callable)?.name ?? name);
+        if (meant !== name) {
+          void logCodeWrongCall(this.wrongCallLogPath, {
+            kind: "alias",
+            called: `$describe(${name})`,
+            resolved: meant,
+            agentType: active.context.agentType,
+          });
+        }
         const result = await this.describeTool(
-          name,
+          meant,
           active.context,
           rawCursor as number | undefined,
         );
-        if (serializedSize(result) > MAX_NODE_REPL_PROTOCOL_MESSAGE_BYTES) {
+        if (exceedsSerializedSize(result, MAX_NODE_REPL_PROTOCOL_MESSAGE_BYTES)) {
           throw new Error(
             "Tool description exceeds the code-runtime protocol limit. The host must provide deterministic paged retrieval.",
           );
@@ -2426,7 +2692,7 @@ class NodeReplKernel {
           throw new Error("history is unavailable in this session.");
         }
         const result = await this.queryHistory(message.args, active.context);
-        if (serializedSize(result) > MAX_NODE_REPL_PROTOCOL_MESSAGE_BYTES) {
+        if (exceedsSerializedSize(result, MAX_NODE_REPL_PROTOCOL_MESSAGE_BYTES)) {
           throw new Error(
             "history result exceeds the code-runtime protocol limit; add a LIMIT or select fewer columns.",
           );
@@ -2453,7 +2719,7 @@ class NodeReplKernel {
           throw new Error("memory is unavailable in this session.");
         }
         const result = await this.memory.call(message.args, active.context);
-        if (serializedSize(result) > MAX_NODE_REPL_PROTOCOL_MESSAGE_BYTES) {
+        if (exceedsSerializedSize(result, MAX_NODE_REPL_PROTOCOL_MESSAGE_BYTES)) {
           throw new Error(
             "memory result exceeds the code-runtime protocol limit.",
           );
@@ -2474,10 +2740,9 @@ class NodeReplKernel {
       return;
     }
 
-    const allowedToolNames = new Set(active.context.allowedToolNames ?? []);
     if (
       active.connectorToolNames.has(message.toolName) &&
-      !allowedToolNames.has(message.toolName)
+      !active.allowedToolNameSet.has(message.toolName)
     ) {
       await this.handleConnectorToolCall(active, message);
       return;
@@ -2485,7 +2750,7 @@ class NodeReplKernel {
     if (
       !this.executeTool ||
       NODE_REPL_EXCLUDED_TOOL_NAMES.has(message.toolName) ||
-      !allowedToolNames.has(message.toolName)
+      !active.allowedToolNameSet.has(message.toolName)
     ) {
       this.postToolError(
         message.callId,
@@ -2537,10 +2802,29 @@ class NodeReplKernel {
           );
         }
         active.onToolResult?.(result);
+        // A picture the tool returned (the view tool's first screen, or the error it drew) comes back
+        // with the cell as the tool's own bytes, whether the call succeeded or failed: every engine
+        // reads them from the code result, a sandboxed one included, with no file reopened by path.
+        for (const image of result[TOOL_RESULT_AUTHORIZED_IMAGES] ?? []) active.onPicture?.(image);
       }
-      if (result.error) throw new Error(result.error);
+      if (result.error) {
+        const taught = teachArgumentError(
+          message.toolName,
+          this.toolParameters?.(message.toolName),
+          result.error,
+        );
+        if (taught !== result.error) {
+          void logCodeWrongCall(this.wrongCallLogPath, {
+            kind: "args_invalid",
+            called: message.toolName,
+            detail: result.error.slice(0, 300),
+            agentType: active.context.agentType,
+          });
+        }
+        throw new Error(taught);
+      }
       if (
-        serializedSize(result.result) > MAX_NODE_REPL_PROTOCOL_MESSAGE_BYTES
+        exceedsSerializedSize(result.result, MAX_NODE_REPL_PROTOCOL_MESSAGE_BYTES)
       ) {
         throw new Error("Tool result exceeds the code-runtime protocol limit.");
       }
@@ -2559,14 +2843,91 @@ class NodeReplKernel {
     }
   }
 
+  /**
+   * The call as the runtime runs it: a name another harness uses runs as the tool it means, and arguments are
+   * fitted to the tool's schema when their intent is unambiguous. An unknown name fails here with the nearest
+   * real tools and their signatures. Every guess is logged.
+   */
+  private fitToolCall(
+    active: ActiveEvaluation,
+    message: Extract<WorkerToNodeReplParentMessage, { type: "tool-call" }>,
+  ): Extract<WorkerToNodeReplParentMessage, { type: "tool-call" }> | undefined {
+    if (message.toolName.startsWith("$") || !message.args || typeof message.args !== "object") {
+      return message;
+    }
+    let toolName: string;
+    const agentType = active.context.agentType;
+    // Fast path: exact match against already-known allowed or connector tool names (no Set/array rebuild).
+    if (
+      active.allowedToolNameSet.has(message.toolName) ||
+      active.connectorToolNames.has(message.toolName)
+    ) {
+      toolName = message.toolName;
+    } else {
+      const callableSet =
+        active.connectorToolNames.size === 0
+          ? active.allowedToolNameSet
+          : new Set([...active.allowedToolNameSet, ...active.connectorToolNames]);
+      const resolved = resolveCodeToolName(message.toolName, callableSet);
+      if (!resolved) {
+        const direct = directCodeToolMessage(message.toolName, callableSet);
+        const text =
+          direct ??
+          unknownCodeToolMessage(message.toolName, [...callableSet], (name) =>
+            this.toolParameters?.(name),
+          );
+        void logCodeWrongCall(this.wrongCallLogPath, {
+          kind: direct ? "direct_tool" : "unknown_tool",
+          called: message.toolName,
+          agentType,
+        });
+        this.postToolError(message.callId, new TypeError(text));
+        return undefined;
+      }
+      toolName = resolved.name;
+      if (resolved.via !== "exact") {
+        void logCodeWrongCall(this.wrongCallLogPath, {
+          kind: "alias",
+          called: message.toolName,
+          resolved: toolName,
+          agentType,
+        });
+      }
+    }
+    let args = message.args;
+    if (toolName === NODE_REPL_TOOL_SEARCH_NAME) {
+      const positional = args[CODE_POSITIONAL_ARG_KEY];
+      return {
+        ...message,
+        toolName,
+        args: typeof positional === "string" ? { query: positional } : args,
+      };
+    }
+    const { args: fitted, repairs } = repairCodeToolArgs(this.toolParameters?.(toolName), args);
+    if (repairs.length > 0) {
+      void logCodeWrongCall(this.wrongCallLogPath, {
+        kind: "args_repaired",
+        called: message.toolName,
+        resolved: toolName,
+        detail: repairs.join(", "),
+        agentType,
+      });
+      args = fitted;
+    }
+    return toolName === message.toolName && args === message.args ? message : { ...message, toolName, args };
+  }
+
   private postToolError(callId: number, error: unknown) {
     if (this.closed) return;
+    // A tool's failure reaches the cell as its name and message: the kernel's stack frames mean nothing to the code
+    // and bury the message the model needs.
+    const serialized = serializeError(error);
     try {
       this.post({
         type: "tool-result",
         callId,
         ok: false,
-        error: serializeError(error),
+        error: { ...serialized, stack: `${serialized.name}: ${serialized.message}` },
       });
     } catch (postError) {
       this.handleWorkerFailure(
@@ -3008,6 +3369,8 @@ type NodeReplCellRecord = {
   settled: Promise<void>;
   shownCalls: CodeShownCall[];
   shownCallsDelivered: number;
+  pictures: AuthorizedToolImage[];
+  picturesDelivered: number;
 };
 
 const notifyCellObservers = (cell: NodeReplCellRecord): void => {
@@ -3081,10 +3444,13 @@ export class NodeReplKernelRegistry {
   private readonly disposedKernels = new WeakSet<NodeReplKernel>();
   private readonly cells = new Map<string, NodeReplCellRecord>();
   private cellCounter = 0;
+  // Cell ids outlive this registry in a model's context; this keeps an old id from naming a cell of a later one.
+  private readonly cellIncarnation = randomUUID().replaceAll("-", "").slice(0, 16);
   private readonly runningCellByOwner = new Map<string, string>();
   private readonly nativeUseEpochs = new Map<string, number>();
   private readonly sessionIdsByAgent = new Map<string, Set<string>>();
   private cancelCellCleanup?: () => void;
+  private scheduledCellCleanupAt?: number;
   private cellCleanupEpoch = 0;
   private readonly evalTimeoutMs: number;
   private readonly commandTimeoutMs: number;
@@ -3150,8 +3516,9 @@ export class NodeReplKernelRegistry {
     if (!taskTabs || this.sweeping) return;
     this.sweeping = true;
     try {
-      for (const owner of taskTabs.due(now)) {
-        await this.retireOwnerTabs(owner, taskTabs.backends(owner)).catch(
+      for (const { owner, epoch } of taskTabs.due(now)) {
+        if (!taskTabs.idleSince(owner, epoch)) continue;
+        await this.retireOwnerTabs(owner, taskTabs.backends(owner), epoch).catch(
           () => undefined,
         );
       }
@@ -3163,13 +3530,14 @@ export class NodeReplKernelRegistry {
   private async retireOwnerTabs(
     owner: string,
     backends: readonly BrowserBackend[],
+    idleEpoch: number,
   ): Promise<void> {
     const taskTabs = this.options.taskTabs!;
     const kernels = [...this.kernels.values()].filter(
       (kernel) => kernel.browserSessionId === owner,
     );
     if (kernels.length > 0) {
-      for (const kernel of kernels) await kernel.retireBrowserTabs(backends);
+      for (const kernel of kernels) await kernel.retireBrowserTabs(backends, idleEpoch);
       return;
     }
     const session = this.browserSessionFactory({
@@ -3182,7 +3550,7 @@ export class NodeReplKernelRegistry {
       taskTabs,
     });
     try {
-      await session.retireTabs?.(backends);
+      await session.retireTabs?.(backends, idleEpoch);
     } finally {
       await session.dispose().catch(() => undefined);
     }
@@ -3221,7 +3589,7 @@ export class NodeReplKernelRegistry {
         `Code already has a running cell for this session: ${existingCellId}. Wait for or terminate that cell before starting another.`,
       );
     }
-    const cellId = `c${++this.cellCounter}${randomUUID().slice(0, 4)}`;
+    const cellId = `c${++this.cellCounter}-${this.cellIncarnation}`;
     const cell: NodeReplCellRecord = {
       cellId,
       ownerId: id,
@@ -3236,6 +3604,8 @@ export class NodeReplKernelRegistry {
       settled: Promise.resolve(),
       shownCalls: [],
       shownCallsDelivered: 0,
+      pictures: [],
+      picturesDelivered: 0,
     };
     const callerOnContent = options.onContent;
     const evaluation = this.runKernelEvaluation(id, kernel, code, context, {
@@ -3251,6 +3621,9 @@ export class NodeReplKernelRegistry {
       },
       onShownCall: (call) => {
         cell.shownCalls.push(call);
+      },
+      onPicture: (image) => {
+        cell.pictures.push(image);
       },
     });
     cell.settled = evaluation.then(
@@ -3335,6 +3708,11 @@ export class NodeReplKernelRegistry {
     if (!id) {
       throw new Error("code requires a stable Stella agent/session identity.");
     }
+    if (!cellId.endsWith(`-${this.cellIncarnation}`)) {
+      throw new Error(
+        `Code cell ${cellId} belongs to an earlier code session and is no longer running.`,
+      );
+    }
     const cell = this.cells.get(cellId);
     if (!cell || cell.ownerId !== id) {
       throw new Error(`Unknown or stale code cell id: ${cellId}.`);
@@ -3367,8 +3745,11 @@ export class NodeReplKernelRegistry {
       ids.add(id);
       this.sessionIdsByAgent.set(context.agentId, ids);
     }
+    const deviceControl =
+      context.agentType !== AGENT_IDS.ORCHESTRATOR &&
+      context.executionHost !== "sandbox";
     let kernel = this.kernels.get(id);
-    if (!kernel) {
+    if (!kernel && deviceControl) {
       await ensureBrowserWorkerApiSource();
       kernel = this.kernels.get(id);
     }
@@ -3408,13 +3789,13 @@ export class NodeReplKernelRegistry {
         toolHoldsCell: this.options.toolHoldsCell,
         searchTools: this.options.searchTools,
         describeTool: this.options.describeTool,
+        toolParameters: this.options.toolParameters,
+        ...(this.options.wrongCallLogPath ? { wrongCallLogPath: this.options.wrongCallLogPath } : {}),
         queryHistory: this.options.queryHistory,
         ...(this.options.memory?.available(context)
           ? { memory: this.options.memory }
           : {}),
-        deviceControl:
-          context.agentType !== AGENT_IDS.ORCHESTRATOR &&
-          context.executionHost !== "sandbox",
+        deviceControl,
         connectClient: this.options.connectClient,
         ...(context.executionHost === "sandbox" && this.options.cloudBrowser
           ? { cloudBrowser: this.options.cloudBrowser }
@@ -3533,7 +3914,12 @@ export class NodeReplKernelRegistry {
     cell.deliveredCursor = Math.max(cell.deliveredCursor, cursor);
     const shownCalls = cell.shownCalls.slice(cell.shownCallsDelivered);
     cell.shownCallsDelivered = cell.shownCalls.length;
-    const shown = shownCalls.length > 0 ? { shownCalls } : {};
+    const pictures = cell.pictures.slice(cell.picturesDelivered);
+    cell.picturesDelivered = cell.pictures.length;
+    const shown = {
+      ...(shownCalls.length > 0 ? { shownCalls } : {}),
+      ...(pictures.length > 0 ? { pictures } : {}),
+    };
     cell.lastObservedAt = steadyNow();
     const elapsedMs = steadyNow() - cell.startedAt;
     if (!cell.outcome) {
@@ -3592,55 +3978,71 @@ export class NodeReplKernelRegistry {
   }
 
   private pruneCells(now = steadyNow()): void {
+    const completed: NodeReplCellRecord[] = [];
+    let nextExpiry = Number.POSITIVE_INFINITY;
     for (const [cellId, cell] of this.cells) {
-      if (
-        cell.completedAt !== undefined &&
-        now - cell.completedAt >= this.cellRetentionMs
-      ) {
+      if (cell.completedAt === undefined) continue;
+      const expiresAt = cell.completedAt + this.cellRetentionMs;
+      if (expiresAt <= now) {
         this.cells.delete(cellId);
+        continue;
+      }
+      completed.push(cell);
+      if (expiresAt < nextExpiry) nextExpiry = expiresAt;
+    }
+    if (completed.length > this.maxRetainedCells) {
+      completed.sort(
+        (left, right) =>
+          left.lastObservedAt - right.lastObservedAt ||
+          (left.completedAt ?? 0) - (right.completedAt ?? 0),
+      );
+      const dropCount = completed.length - this.maxRetainedCells;
+      for (let i = 0; i < dropCount; i++) {
+        this.cells.delete(completed[i]!.cellId);
+      }
+      nextExpiry = Number.POSITIVE_INFINITY;
+      for (let i = dropCount; i < completed.length; i++) {
+        const expiresAt = completed[i]!.completedAt! + this.cellRetentionMs;
+        if (expiresAt < nextExpiry) nextExpiry = expiresAt;
       }
     }
-    const completed = [...this.cells.values()].filter(
-      (cell) => cell.completedAt !== undefined,
-    );
-    if (completed.length > this.maxRetainedCells) {
-      completed
-        .sort(
-          (left, right) =>
-            left.lastObservedAt - right.lastObservedAt ||
-            (left.completedAt ?? 0) - (right.completedAt ?? 0),
-        )
-        .slice(0, completed.length - this.maxRetainedCells)
-        .forEach((cell) => this.cells.delete(cell.cellId));
+    if (!Number.isFinite(nextExpiry)) {
+      if (this.cancelCellCleanup) {
+        this.cellCleanupEpoch += 1;
+        this.cancelCellCleanup();
+        this.cancelCellCleanup = undefined;
+        this.scheduledCellCleanupAt = undefined;
+      }
+      return;
+    }
+    if (
+      this.cancelCellCleanup &&
+      this.scheduledCellCleanupAt !== undefined &&
+      this.scheduledCellCleanupAt <= nextExpiry
+    ) {
+      return;
     }
     this.cellCleanupEpoch += 1;
     this.cancelCellCleanup?.();
     this.cancelCellCleanup = undefined;
-    const nextExpiry = Math.min(
-      ...[...this.cells.values()]
-        .filter(
-          (cell): cell is NodeReplCellRecord & { completedAt: number } =>
-            cell.completedAt !== undefined,
-        )
-        .map((cell) => cell.completedAt + this.cellRetentionMs),
+    const cleanupEpoch = this.cellCleanupEpoch;
+    this.scheduledCellCleanupAt = nextExpiry;
+    this.cancelCellCleanup = forkCancelableTimeout(
+      Math.max(1, nextExpiry - now),
+      () => {
+        if (this.cellCleanupEpoch !== cleanupEpoch) return;
+        this.cancelCellCleanup = undefined;
+        this.scheduledCellCleanupAt = undefined;
+        this.pruneCells();
+      },
     );
-    if (Number.isFinite(nextExpiry)) {
-      const cleanupEpoch = this.cellCleanupEpoch;
-      this.cancelCellCleanup = forkCancelableTimeout(
-        Math.max(1, nextExpiry - now),
-        () => {
-          if (this.cellCleanupEpoch !== cleanupEpoch) return;
-          this.cancelCellCleanup = undefined;
-          this.pruneCells();
-        },
-      );
-    }
   }
 
   async dispose(): Promise<void> {
     this.cellCleanupEpoch += 1;
     this.cancelCellCleanup?.();
     this.cancelCellCleanup = undefined;
+    this.scheduledCellCleanupAt = undefined;
     this.taskTabSweepStopped = true;
     this.cancelTaskTabSweep?.();
     this.cancelTaskTabSweep = undefined;

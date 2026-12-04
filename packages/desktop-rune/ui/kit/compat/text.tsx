@@ -1,4 +1,4 @@
-import { Children, Fragment, cloneElement, createContext, isValidElement, useContext, type ReactElement, type ReactNode } from "react";
+import { Children, Fragment, cloneElement, createContext, isValidElement, useContext, useMemo, type ReactElement, type ReactNode } from "react";
 import type { Run, TextProps } from "../../rune";
 import { useTokens, type Style } from "../../theme";
 import { TextScope, useTextBase } from "./scope";
@@ -84,6 +84,23 @@ export function T({ size, weight, lh, em, lineHeight: lhPx, tracking, color, fam
     shrink,
     ...rest,
   };
+  if (typeof children === "string") {
+    return (
+      <text {...base} onPress={onPress}>
+        {children}
+      </text>
+    );
+  }
+  if (typeof children === "number") {
+    return (
+      <text {...base} onPress={onPress}>
+        {String(children)}
+      </text>
+    );
+  }
+  if (children === null || children === undefined || typeof children === "boolean") {
+    return <text {...base} onPress={onPress}>{""}</text>;
+  }
   if (isPlain(children)) {
     const text = Children.toArray(children).join("");
     return (
@@ -126,13 +143,21 @@ export function Flow({ vertical, children, ...style }: Style & { vertical?: bool
   const inherited = useTextBase();
   const outerInk = useInk();
   const text = tx(style);
-  const base = {
-    size: text.size ?? inherited.size,
-    weight: text.weight ?? inherited.weight,
-    lh: text.lh ?? inherited.lh,
-    em: text.em ?? inherited.em,
-    family: text.family ?? inherited.family,
-  };
+  const nextSize = text.size ?? inherited.size;
+  const nextWeight = text.weight ?? inherited.weight;
+  const nextLh = text.lh ?? inherited.lh;
+  const nextEm = text.em ?? inherited.em;
+  const nextFamily = text.family ?? inherited.family;
+  const base = useMemo(
+    () => ({
+      size: nextSize,
+      weight: nextWeight,
+      lh: nextLh,
+      em: nextEm,
+      family: nextFamily,
+    }),
+    [nextSize, nextWeight, nextLh, nextEm, nextFamily],
+  );
   const items = flowChildren(children, text);
   const Box = vertical ? "col" : "row";
   return (

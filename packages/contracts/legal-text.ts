@@ -16,7 +16,7 @@ Anonymous usage counts. Unless you turn off "Send anonymous usage counts" in Set
 
 export const LEGAL_TITLES: Record<LegalDocument, string> = { terms: "Terms of Service", privacy: "Privacy Policy" };
 export const LEGAL_LAST_UPDATED = "November 22, 2026";
-export const PRIVACY_LAST_UPDATED = LEGAL_LAST_UPDATED;
+export const PRIVACY_LAST_UPDATED = "December 3, 2026";
 
 export const TERMS_OF_SERVICE = `Stella — FROMYOU, LLC
 Last updated: November 30, 2026
@@ -85,7 +85,7 @@ Usage limits can operate over more than one time window. We may restrict managed
 
 You can cancel through the available billing-management controls. Cancellation generally stops the next renewal, and access to paid features continues until the end of the paid period. Uninstalling an app does not cancel a subscription. A recorded in-app account-deletion request turns off hosted Stripe subscription renewal, with failed billing updates retried hourly; the customer record and any remaining subscription are closed when final deletion runs after the recovery period. Signing in to cancel deletion does not automatically turn renewal back on. Check that any separately store-billed subscription is also canceled.
 
-Except where required by law, by the applicable store, or expressly offered by us, fees are nonrefundable and we do not provide refunds for a partly used billing period or unused allowance. This does not limit mandatory cooling-off, withdrawal, refund, or other consumer rights. Contact contact@fromyou.ai about a billing error or refund request.
+Except where required by law, by the applicable store, or expressly offered by us, fees are nonrefundable and we do not provide refunds for a partly used billing period or unused allowance. This does not limit mandatory cooling-off, withdrawal, refund, or other consumer rights. Contact contact@stella.sh about a billing error or refund request.
 
 We will give reasonable advance notice of material changes to subscription prices or paid-plan terms, obtain consent where required, and allow you to cancel before a change affects a renewal. Price changes do not retroactively increase a period already paid for.
 
@@ -131,7 +131,7 @@ When you run Stella on your own server, you operate it and control its data; FRO
 
 13. Account deletion and ending use
 
-You may stop using the Service at any time and request deletion through Settings → Account → Delete account. Once the in-app request is recorded, your hosted account is disabled and signed out on all devices, subscription renewal is turned off, and we send a confirmation email. You have a seven-day recovery period: signing in during it cancels deletion and re-enables the account, but does not automatically resume subscription renewal. After seven days, a background process deletes eligible hosted account data and sends a completion email, usually within a day after the recovery period ends. The Privacy Policy and https://stella.sh/delete-account explain the process and limited retained records. You may also email contact@fromyou.ai for a manually handled deletion request or assistance. Export wanted data before requesting deletion; copies held by your devices, recipients, organizations, and third-party services are separate.
+You may stop using the Service at any time and request deletion through Settings → Account → Delete account. Once the in-app request is recorded, your hosted account is disabled and signed out on all devices, subscription renewal is turned off, and we send a confirmation email. You have a seven-day recovery period: signing in during it cancels deletion and re-enables the account, but does not automatically resume subscription renewal. After seven days, a background process deletes eligible hosted account data and sends a completion email, usually within a day after the recovery period ends. The Privacy Policy and https://stella.sh/delete-account explain the process and limited retained records. You may also email contact@stella.sh for a manually handled deletion request or assistance. Export wanted data before requesting deletion; copies held by your devices, recipients, organizations, and third-party services are separate.
 
 We may suspend or terminate access for a material breach of these Terms, nonpayment, a security or abuse risk, a legal requirement, or discontinuation of the Service. Where reasonable and lawful, we will give notice and an opportunity to address the issue. We may act without advance notice when needed to protect users, security, or comply with law. Mandatory notice and refund rights still apply.
 
@@ -347,6 +347,8 @@ Optional telemetry records metadata such as event types, timing, tokens and cost
 
 Our apps and websites use cookies or local storage for sign-in, sessions, preferences, and necessary operation. Google Ads measurement is separate from assistant content and Google connected-account data.
 
+Website chat. The "Ask Stella" chat on stella.sh answers questions about Stella without an account. We keep what you type there and Stella's answers, under a random conversation identifier created in your browser, together with the page it was opened on, to answer you and to learn what people want Stella to do; the questions are kept until deleted. The conversation is also saved in your browser's storage until you start a new chat or clear it. To limit abuse we store a keyed hash of your IP address with each question and clear it after two days. The chat does not use cookies or your Stella account. Its questions and answers are sent to an AI model provider to produce the replies. If you download Stella from the chat, the request it offered to do is added to the download address, which your browser records with the downloaded file, so the app can open with that request ready on its first run. Don't type personal details into it.
+
 The production website configures a Google Ads tag for advertising measurement. The tag can load for visitors generally, not only people who arrive through an ad. Google may receive page and device information ordinarily sent by your browser, identifiers or cookies associated with the tag, ad-click identifiers when present (such as GCLID, GBRAID, or WBRAID), and download or signup conversion events. Stella's signup-conversion deduplication flag in browser local storage has no application-set expiry and remains until cleared.
 
 We use this measurement for advertising measurement and campaign optimization, not to serve advertising based on your conversations or Google connected-account data. We do not use enhanced conversions or intentionally send customer-provided email addresses to Google for this measurement. We do not configure this measurement for remarketing or targeted advertising. Google processes received information under its own privacy policy and terms. You can limit measurement by blocking advertising scripts or cookies and clearing this site's local storage and cookies. Where applicable law requires consent for the tag or related storage, that legal requirement applies; this policy itself is not consent.
@@ -386,11 +388,11 @@ You have seven days to recover the account. Signing in during that period cancel
 
 After the seven-day period, an hourly background job processes deletion, survives service restarts, and retries failures. It removes eligible hosted account content, including conversations, memory, agents and tasks, schedules, Drive and R2 files, hosted workspaces, connector and provider credentials, devices and pairings, owner-store content, and sign-in records such as sessions, linked logins, and passkeys. It also deletes the Stripe customer record, which cancels any remaining subscription. Some storage cleanup finishes asynchronously and is retried.
 
-We send a completion email when that process is complete, usually within a day of the recovery period ending. This is the usual processing time, not a guarantee that every failure, third-party copy, or delivery issue is resolved within a day. If an expected email does not arrive or you need the status of a request, contact contact@fromyou.ai. Applicable statutory response and deletion requirements still apply.
+We send a completion email when that process is complete, usually within a day of the recovery period ending. This is the usual processing time, not a guarantee that every failure, third-party copy, or delivery issue is resolved within a day. If an expected email does not arrive or you need the status of a request, contact contact@stella.sh. Applicable statutory response and deletion requirements still apply.
 
 After completion, we retain a minimal deletion record containing the account identifier and request/processing/completion timestamps, a minimal billing-account record and accounting information retained as required, and hashed abuse or fraud-prevention signals. The deletion record's email address is cleared after completion-email processing; delivery failures are retried before attempts end. Stripe retains its required billing/accounting records under its own policies and applicable law. These limited records do not include retained conversation, memory, or Drive content.
 
-Email-only requests to contact@fromyou.ai are handled manually after any necessary identity verification. Deletion cannot recall information already sent to third parties or copied by recipients; local files, organizational records, and separately held third-party copies follow the applicable controls and policies. Store subscriptions, if offered, must also be managed with the store. Contact us if content you expect to be removed is still hosted by FROMYOU.
+Email-only requests to contact@stella.sh are handled manually after any necessary identity verification. Deletion cannot recall information already sent to third parties or copied by recipients; local files, organizational records, and separately held third-party copies follow the applicable controls and policies. Store subscriptions, if offered, must also be managed with the store. Contact us if content you expect to be removed is still hosted by FROMYOU.
 
 12. Your controls and privacy rights
 
@@ -425,7 +427,7 @@ For privacy questions, rights requests, deletion help, or security concerns:
 FROMYOU, LLC  
 131 Continental Drive, Suite 305  
 Newark, DE 19713, United States  
-contact@fromyou.ai`;
+contact@stella.sh`;
 
 export const ACCOUNT_DELETION = `Stella — FROMYOU, LLC
 Last updated: October 14, 2026
@@ -444,13 +446,13 @@ You have seven days to change your mind. Signing in during that period cancels d
 
 After seven days, an hourly background job processes deletion. The job survives restarts and retries failures. It removes eligible hosted account information, conversations, memory, agents and tasks, schedules, Drive/R2 files, hosted workspaces, connector and provider credentials, devices and pairings, owner-store content, and sign-in records including sessions, linked logins, and passkeys. The Stripe customer is deleted, canceling any remaining subscription. Some storage cleanup completes asynchronously and is retried.
 
-We send a completion email when the process is finished, usually within a day of the recovery period ending. Failures or delivery issues can take longer; contact contact@fromyou.ai if you need status or have not received an expected email. Applicable statutory requirements still apply.
+We send a completion email when the process is finished, usually within a day of the recovery period ending. Failures or delivery issues can take longer; contact contact@stella.sh if you need status or have not received an expected email. Applicable statutory requirements still apply.
 
 After completion, we keep a minimal deletion record with the account identifier and request/processing/completion timestamps, a minimal billing-account record and required accounting information, and hashed abuse/fraud-prevention signals. The deletion record's email address is cleared after completion-email processing; delivery failures are retried before attempts end. Stripe retains required billing/accounting records under its policies and applicable law. These limited records do not include retained conversations, memory, or Drive files.
 
 4. Request deletion without the app
 
-Email contact@fromyou.ai with the subject "Delete my Stella account" and identify the account's email address. If possible, send the request from that address. You do not need to reinstall Stella. Do not send a password, API key, or payment-card number.
+Email contact@stella.sh with the subject "Delete my Stella account" and identify the account's email address. If possible, send the request from that address. You do not need to reinstall Stella. Do not send a password, API key, or payment-card number.
 
 Email requests are handled manually. We may ask you to verify account control, and will provide information about your request and completion as applicable. If you are acting for someone else, explain your authority. The same email address can be used for deletion assistance or a narrower privacy request.
 
@@ -465,7 +467,7 @@ To cancel renewal without deleting your account, use billing management. Uninsta
 FROMYOU, LLC  
 131 Continental Drive, Suite 305  
 Newark, DE 19713, United States  
-contact@fromyou.ai`;
+contact@stella.sh`;
 
 export const COPYRIGHT_POLICY = `Stella — FROMYOU, LLC
 Last updated: November 30, 2026
@@ -521,7 +523,7 @@ We terminate, in appropriate circumstances, the accounts of users who are repeat
 
 6. Other concerns
 
-This policy covers copyright. For other questions about content or your account, email contact@fromyou.ai. Our Terms of Service are at https://stella.sh/terms.`;
+This policy covers copyright. For other questions about content or your account, email contact@stella.sh. Our Terms of Service are at https://stella.sh/terms.`;
 
 export const AI_DATA_SHARING = {
   "intro": "Stella uses third-party AI services to respond and carry out tasks. By choosing \"I Understand & Agree,\" you allow the AI data sharing described below for the features you use. You can choose \"Don't Agree\" and avoid AI use. This is not consent to advertising or model training on your conversation content.",

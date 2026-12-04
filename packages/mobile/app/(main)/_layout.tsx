@@ -11,14 +11,18 @@ import {
 import { PersistentAppsHost } from "../../src/components/PersistentAppsHost";
 import { AiConsentModal } from "../../src/components/AiConsentModal";
 import {
+  aiConsentAskedRoute,
   declineAiConsent,
   grantAiConsent,
   hasAiConsent,
+  loadAiConsent,
   subscribeAiConsentRequested,
+  type AiConsentRoute,
 } from "../../src/lib/ai-consent";
 import { authClient } from "../../src/lib/auth-client";
+import { observeCloudConversationIdentity } from "../../src/lib/cloud-conversation-auth";
+import { useEmotesPreference } from "../../src/lib/emotes";
 import { warmRememberedViews } from "../../src/lib/backend";
-import { tearDownPushNotifications } from "../../src/lib/notifications";
 import { useReportTimeZone } from "../../src/lib/schedule-zone";
 import {
   SafeAreaView,
@@ -124,6 +128,7 @@ export default function MainLayout() {
     readonly ActivityIndicatorEntry[] | null
   >(null);
   const [consentVisible, setConsentVisible] = useState(false);
+  const [consentRoute, setConsentRoute] = useState<AiConsentRoute>("cloud");
   const colors = useColors();
   const t = useT();
   const { isDark } = useTheme();
@@ -131,16 +136,20 @@ export default function MainLayout() {
   const session = authClient.useSession();
   const ownerId = session.data?.user.id;
   useReportTimeZone(Boolean(ownerId));
+  useEmotesPreference(observeCloudConversationIdentity(session.data ?? null));
   useEffect(() => {
     if (ownerId) void warmRememberedViews(ownerId);
   }, [ownerId]);
 
   useEffect(() => {
-    if (!hasAiConsent()) {
-      setConsentVisible(true);
-    }
+    void loadAiConsent().then((agreed) => {
+      if (!agreed) setConsentVisible(true);
+    });
     return subscribeAiConsentRequested(() => {
-      if (!hasAiConsent()) setConsentVisible(true);
+      if (!hasAiConsent()) {
+        setConsentRoute(aiConsentAskedRoute());
+        setConsentVisible(true);
+      }
     });
   }, []);
 
@@ -148,17 +157,11 @@ export default function MainLayout() {
     void grantAiConsent().then(() => setConsentVisible(false));
   }, []);
 
+  // "Not now" only drops what was waiting on consent (the send or dictation); the next one asks again.
   const onConsentDecline = useCallback(() => {
     declineAiConsent();
     setConsentVisible(false);
-    void (async () => {
-      try {
-        await tearDownPushNotifications();
-        await authClient.signOut();
-      } catch {}
-      router.replace("/login");
-    })();
-  }, [router]);
+  }, []);
 
   const activeTab = readMainTabFromPath(pathname);
   const onChatSurface = pathname === "/chat";
@@ -490,6 +493,7 @@ export default function MainLayout() {
       />
       <AiConsentModal
         visible={consentVisible}
+        route={consentRoute}
         onAccept={onConsentAccept}
         onDecline={onConsentDecline}
       />

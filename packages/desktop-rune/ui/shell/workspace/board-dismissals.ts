@@ -19,9 +19,16 @@ const MAX_TASKS = 200;
 
 type HiddenTasks = Record<string, { ids: string[]; at: number }>;
 
-const readHiddenTasks = (): HiddenTasks => {
+const EMPTY_HIDDEN_SET: ReadonlySet<string> = new Set();
+
+let cachedHiddenRaw: string | null | undefined = undefined;
+let cachedHiddenMap: HiddenTasks = {};
+let cachedHiddenSets = new Map<string, ReadonlySet<string>>();
+
+const parseHiddenTasks = (raw: string | null): HiddenTasks => {
+  if (!raw) return {};
   try {
-    const parsed = JSON.parse(uiState.getItem(TASKS_KEY) ?? "{}") as unknown;
+    const parsed = JSON.parse(raw) as unknown;
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
     const out: HiddenTasks = {};
     for (const [id, entry] of Object.entries(parsed as Record<string, unknown>)) {
@@ -34,6 +41,33 @@ const readHiddenTasks = (): HiddenTasks => {
   }
 };
 
+const getCachedHiddenTasks = (): HiddenTasks => {
+  const raw = uiState.getItem(TASKS_KEY);
+  if (raw !== cachedHiddenRaw) {
+    cachedHiddenRaw = raw;
+    cachedHiddenMap = parseHiddenTasks(raw);
+    cachedHiddenSets = new Map();
+  }
+  return cachedHiddenMap;
+};
+
+const readHiddenTasks = (): HiddenTasks => {
+  const cached = getCachedHiddenTasks();
+  const copy: HiddenTasks = {};
+  for (const [id, entry] of Object.entries(cached)) {
+    copy[id] = { ids: entry.ids.slice(), at: entry.at };
+  }
+  return copy;
+};
+
+const writeHiddenTasks = (map: HiddenTasks): void => {
+  const raw = JSON.stringify(map);
+  uiState.setItem(TASKS_KEY, raw);
+  cachedHiddenRaw = raw;
+  cachedHiddenMap = map;
+  cachedHiddenSets = new Map();
+};
+
 /** Board items on their way off the board: `${conversationId}\n${itemId}\n${createdAt}`. */
 const leaving = new Set<string>();
 const leavingKey = (conversationId: string, item: Pick<BoardItem, "id" | "createdAt">) => `${conversationId}\n${item.id}\n${item.createdAt}`;
@@ -44,7 +78,21 @@ const changed = () => {
   version += 1;
   for (const listener of listeners) listener();
 };
+let externalSyncRegistered = false;
+const ensureExternalSync = () => {
+  if (externalSyncRegistered) return;
+  externalSyncRegistered = true;
+  uiState.onExternalChange((key, value) => {
+    if (key !== TASKS_KEY) return;
+    if (value === cachedHiddenRaw) return;
+    cachedHiddenRaw = value;
+    cachedHiddenMap = parseHiddenTasks(value);
+    cachedHiddenSets = new Map();
+    changed();
+  });
+};
 const subscribe = (listener: () => void) => {
+  ensureExternalSync();
   listeners.add(listener);
   return () => listeners.delete(listener);
 };
@@ -55,7 +103,17 @@ export const useBoardDismissals = (): number => useSyncExternalStore(subscribe, 
 export const boardItemLeaving = (conversationId: string, item: Pick<BoardItem, "id" | "createdAt">): boolean => leaving.has(leavingKey(conversationId, item));
 
 /** Task ids this computer hid in a conversation. */
-export const hiddenTaskIds = (conversationId: string): ReadonlySet<string> => new Set(readHiddenTasks()[conversationId]?.ids ?? []);
+export const hiddenTaskIds = (conversationId: string): ReadonlySet<string> => {
+  const map = getCachedHiddenTasks();
+  const entry = map[conversationId];
+  if (!entry || entry.ids.length === 0) return EMPTY_HIDDEN_SET;
+  let set = cachedHiddenSets.get(conversationId);
+  if (!set) {
+    set = new Set(entry.ids);
+    cachedHiddenSets.set(conversationId, set);
+  }
+  return set;
+};
 
 /** Hides task rows; returns the ids that weren't hidden before (what undoing this shows again). */
 const hideTasks = (conversationId: string, ids: readonly string[]): string[] => {
@@ -71,7 +129,7 @@ const hideTasks = (conversationId: string, ids: readonly string[]): string[] => 
       .sort((a, b) => map[b]!.at - map[a]!.at)
       .slice(MAX_CONVERSATIONS)
       .forEach((key) => delete map[key]);
-  uiState.setItem(TASKS_KEY, JSON.stringify(map));
+  writeHiddenTasks(map);
   return added;
 };
 
@@ -82,7 +140,7 @@ const unhideTasks = (conversationId: string, ids: readonly string[]) => {
   if (!entry) return;
   const gone = new Set(ids);
   map[conversationId] = { ...entry, ids: entry.ids.filter((id) => !gone.has(id)) };
-  uiState.setItem(TASKS_KEY, JSON.stringify(map));
+  writeHiddenTasks(map);
 };
 
 type ShownBoardItem = Pick<BoardItem, "id" | "createdAt" | "state" | "tasks" | "rev">;

@@ -9,11 +9,11 @@ import {
   type CompanionLayout,
 } from "@stella/contracts/desktop/companion";
 import { useUiState } from "@/context/ui-state";
-import type { ChatContext } from "@/shared/types/electron";
+import type { ChatContext } from "@/shared/types/desktop";
 import { useComposerMessage, useComposerMessageStore } from "@/features/chat/hooks/use-composer-message-state";
 import { useDictation } from "@/features/dictation/hooks/use-dictation";
 import { setReadAloudEnabled } from "@/features/voice/services/read-aloud/read-aloud-pref";
-import { useRealtimeVoiceVisible } from "@/shared/lib/realtime-voice-visibility";
+import { useRealtimeVoiceOffered } from "@/shared/lib/realtime-voice-visibility";
 import { useT } from "@/shared/i18n";
 import { useCompanionBubbles } from "@/shell/companion/use-companion-bubbles";
 import { Icon, Icons, WorkingDots, type IconData } from "../../kit";
@@ -96,7 +96,7 @@ function ArcButton({ index, edgeH, edgeV, visible, icon, label, pressed, live, d
       onDrag={onPressStart ? (d) => d.phase === "start" && onPressStart() : undefined}
       onPress={disabled ? undefined : onPress}
     >
-      {live ? <box absolute={{ left: -1, top: -1, right: -1, bottom: -1 }} radius={ARC_BUTTON / 2} border={mixOklch(tokens.c.primary, 45, "transparent")} borderWidth={2} inert loop={{ kind: "opacity", period: 1.6, low: 0, high: 1 }} /> : null}
+      {live ? <box absolute={{ left: -1, top: -1, right: -1, bottom: -1 }} radius={ARC_BUTTON / 2} border={mixOklch(tokens.c.primary, 45, "transparent")} borderWidth={2} inert loop={{ kind: "opacity", essential: true, period: 1.6, low: 0, high: 1 }} /> : null}
       <Icon icon={icon} size={17} strokeWidth={1.75} color={pressed ? tokens.c.primaryForeground : hovered ? tokens.c.textStrong : tokens.c.textBase} />
     </box>
   );
@@ -147,7 +147,7 @@ export function CompanionPanelRoot() {
   }, [api, messageStore, setMessage]);
 
   // The panel is its own window: its shortcut toggles and recording state are its own, not the
-  // full window's (desktop-ui ran it in its own renderer).
+  // full window's.
   useDictationToggleBridge({ api: api?.dictation, scope: snapshot.id });
   const dictation = useDictation({ setMessage, commitOnShortcutStop: true, onCommit: sendCurrent, scope: snapshot.id, api: api?.dictation });
   const dictationActive = dictation.isRecording || dictation.isTranscribing;
@@ -219,7 +219,7 @@ export function CompanionPanelRoot() {
   const { dragging, onDrag, onContextMenu } = useMarkPress();
 
   const arcVisible = hovered || expanded;
-  const showVoice = useRealtimeVoiceVisible();
+  const showVoice = useRealtimeVoiceOffered();
   const toggleVoice = useCallback(() => {
     api?.voice?.toggleRtc?.();
   }, [api]);

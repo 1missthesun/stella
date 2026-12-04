@@ -6,7 +6,7 @@ import { useWhatsNew } from "./whats-new.styles";
 
 const ReleaseHistory = lazyScreen(() => import("./ReleaseHistory"), (module) => module.ReleaseHistory);
 
-/** desktop-ui's `WhatsNewDialogHost`: the release history (rail of releases, the chosen release's notes). */
+/** desktop-ui's `WhatsNewDialogHost`: the release history (a rail of days, the chosen day's releases together). */
 export const WhatsNewDialogHost = memo(function WhatsNewDialogHost() {
   const s = useWhatsNew();
   const open = useWhatsNewOpen();
@@ -14,7 +14,7 @@ export const WhatsNewDialogHost = memo(function WhatsNewDialogHost() {
   if (!open || !ready) return null;
   return (
     <Dialog open onOpenChange={(next) => whatsNewDialog.setOpen(next)}>
-      <DialogContent size="xl" {...s.whatsNewDialog} aria-describedby={undefined}>
+      <DialogContent size="page" {...s.whatsNewDialog} aria-describedby={undefined}>
         <DialogCloseButton {...s.whatsNewDialogClose} />
         <ReleaseHistory />
       </DialogContent>

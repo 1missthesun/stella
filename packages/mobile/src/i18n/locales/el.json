@@ -30,6 +30,11 @@
         "reasoningEffortLabel": "Προσπάθεια συλλογισμού",
         "triggerLabel": "Μοντέλο: {model}",
         "updateFailedTitle": "Δεν ήταν δυνατή η ενημέρωση των ρυθμίσεων μοντέλου"
+      },
+      "emotes": {
+        "report": "Αναφορά emote",
+        "reportFailed": "Δεν ήταν δυνατή η αναφορά του emote.",
+        "reported": "Το {name} αναφέρθηκε"
       }
     }
   },
@@ -83,7 +88,6 @@
         }
       },
       "plan": {
-        "lede": "Η ίδια Stella σε κάθε πρόγραμμα. Τα μεγαλύτερα προγράμματα δίνουν περισσότερη χρήση.",
         "heading": "Επιλέξτε πρόγραμμα",
         "recommended": "Προτείνεται",
         "currentPlan": "Τρέχον πρόγραμμα",
@@ -93,16 +97,16 @@
         "noCard": "Χωρίς κάρτα"
       },
       "includes": {
-        "media": "Εικόνα, βίντεο, μουσική και 3D",
         "voice": "Υπαγόρευση και ανάγνωση",
         "byok": "Φέρτε τα δικά σας μοντέλα και κλειδιά",
-        "freeReach": "~45 replies or ~10 min live voice (one-time)",
-        "plusReach": "~500 replies or ~300 min live voice a month",
-        "proReach": "~450 smarter replies or ~800 min live voice a month",
-        "maxReach": "~950 smarter replies or ~1,700 min live voice a month",
-        "smarterChat": "Smarter model in chat",
-        "smarterEverywhere": "Smarter model in chat and every task",
-        "manyTasks": "Run many tasks at once"
+        "models": "Τα μοντέλα της Stella περιλαμβάνονται",
+        "liveVoice": "Η ζωντανή φωνή περιλαμβάνεται",
+        "mediaIncluded": "Εικόνα, βίντεο, μουσική και 3D περιλαμβάνονται",
+        "cloud": "Το cloud περιλαμβάνεται, ώστε οι εργασίες να συνεχίζουν με τον υπολογιστή κλειστό",
+        "proUsage": "2,5x η χρήση του Plus",
+        "maxUsage": "5x η χρήση του Plus",
+        "manyTasks": "Εκτελέστε πολλές εργασίες ταυτόχρονα",
+        "pooled": "Ένας προϋπολογισμός για όλα, σε οποιονδήποτε συνδυασμό. Τα Pro και Max πολλαπλασιάζουν ολόκληρο τον προϋπολογισμό."
       },
       "mobile": {
         "usageRow": "Αυτόν τον μήνα",
@@ -131,6 +135,10 @@
       "sheetTitle": "Προσθήκη στη συνομιλία",
       "tooManyBody": "Μπορείτε να επισυνάψετε έως {count} αρχεία κάθε φορά.",
       "tooManyTitle": "Πάρα πολλά αρχεία"
+    },
+    "heldSend": {
+      "title": "Συνδεθείτε για να συνεχίσετε δωρεάν",
+      "description": "Δεν χρειάζεστε συνδρομή σε AI. Το μήνυμά σας θα σταλεί μόλις συνδεθείτε."
     },
     "turnHold": {
       "signIn": "Αναμονή για τη σύνδεσή σας στο {provider} στο {computer}",
@@ -693,6 +701,11 @@
       "connectButton": "Σύνδεση",
       "connectOwn": "Σύνδεση του δικού σου διακομιστή",
       "connectOwnHint": "Τρέχεις τη Stella στον δικό σου λογαριασμό Cloudflare; Σύζευξε αυτό το τηλέφωνο μαζί του.",
+      "entry": "Αυτοφιλοξενία",
+      "pairTitle": "Σύζευξη με υπολογιστή (P2P)",
+      "pairBody": "Σύνδεση απευθείας με τη Stella στον υπολογιστή σου μέσω του δικτύου σου ή άμεσης σύνδεσης. Χωρίς λογαριασμό cloud.",
+      "serverTitle": "Δικός σου διακομιστής",
+      "serverBody": "Σύνδεση με τον δικό σου διακομιστή Stella με τον κωδικό σύζευξης ή τον σύνδεσμό του.",
       "connecting": "Σύνδεση…",
       "errorAttempts": "Πάρα πολλές προσπάθειες με αυτόν τον κωδικό. Δημιούργησε νέο στον διακομιστή σου.",
       "errorExpired": "Ο κωδικός σύζευξης έληξε ή έχει ήδη χρησιμοποιηθεί. Δημιούργησε νέο στον διακομιστή σου.",
@@ -803,31 +816,6 @@
       "useBackgroundColorLabel": "Χρήση χρώματος φόντου {name}",
       "useBackgroundLabel": "Χρήση φόντου {name}",
       "useThemeLabel": "Χρήση θέματος {name}",
-      "userAsk": {
-        "ceiling": "Πόσο μακριά μπορεί να φτάσει",
-        "ceilingSub": "Το ανώτατο επίπεδο που επιτρέπεται σε μια ερώτηση.",
-        "level": {
-          "alert": "Συναγερμός",
-          "breakthrough": "Διακοπή",
-          "chat": "Συνομιλία",
-          "notify": "Ειδοποίηση"
-        },
-        "quietCeiling": "Όριο στην ησυχία",
-        "quietEnd": "Λήξη",
-        "quietHours": "Ώρες ησυχίας",
-        "quietHoursSub": "{start} έως {end}",
-        "quietStart": "Έναρξη",
-        "rateLimit": "Διακοπές",
-        "rateLimitSub": "Το πολύ τόσες ερωτήσεις την ώρα.",
-        "rateLimitValue": "{count}/ώρα",
-        "saveFailed": "Δεν αποθηκεύτηκε. Δοκίμασε ξανά.",
-        "section": "Όταν σε χρειάζεται η Stella",
-        "sound": "Ήχος",
-        "soundSub": "Αναπαραγωγή ήχου όταν φτάνει ερώτηση.",
-        "stepDown": "Μείωση {label}",
-        "stepUp": "Αύξηση {label}",
-        "unavailable": "Αυτές οι ρυθμίσεις δεν είναι διαθέσιμες ακόμη."
-      },
       "voiceSection": "Φωνή"
     },
     "sidebar": {
@@ -1004,12 +992,18 @@
       "description": "Χρήση αποθηκευμένων αναμνήσεων στις απαντήσεις. Η απενεργοποίηση δεν τις διαγράφει.",
       "title": "Μνήμη"
     },
+    "askNotifications": {
+      "title": "Ειδοποίησέ με όταν η Stella με χρειάζεται"
+    },
     "reasoningEffort": {
       "high": "Υψηλή",
       "low": "Χαμηλή",
       "max": "Μέγιστη",
       "medium": "Μεσαία",
       "xhigh": "Επιπλέον"
+    },
+    "tabs": {
+      "ai": "Προγράμματα AI"
     },
     "voiceAgent": {
       "description": "Εμφάνιση στοιχείων φωνής και κλήσεων. Η υπαγόρευση λειτουργεί έτσι κι αλλιώς.",
@@ -1020,6 +1014,10 @@
     },
     "secureValues": {
       "added": "Προστέθηκε {added}"
+    },
+    "emotes": {
+      "description": "Η Stella χρησιμοποιεί κινούμενα emotes αντί για emoji, στα μηνύματα και στις αντιδράσεις. Emotes από 7TV και BetterTTV.",
+      "title": "Emotes"
     }
   },
   "shell": {
@@ -1250,6 +1248,9 @@
         "showLess": "Λιγότερα"
       }
     }
+  },
+  "contextMenu": {
+    "copyLink": "Αντιγραφή συνδέσμου"
   },
   "email": {
     "title": "Email",

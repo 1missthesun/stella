@@ -5,9 +5,11 @@ import { useAgentModelPicker } from "./AgentModelPicker.styles";
 import { InAgentModelPicker } from "./model-picker-scope";
 import { useEnginePlace } from "../global/execution-placement/engine-place.styles";
 import {
+  Fragment,
   memo,
   useCallback,
   useContext,
+  useDeferredValue,
   useEffect,
   useMemo,
   useId,
@@ -28,7 +30,7 @@ import {
   isApiKeyOnlyPlaceholder,
   type LlmProviderEntry,
 } from "@/global/settings/lib/llm-providers";
-import { findApiKey, findOauthCredential, findOauthProvider, useLlmCredentials, } from "@/global/settings/hooks/use-llm-credentials";
+import { findApiKey, findOauthCredential, useLlmCredentials, } from "@/global/settings/hooks/use-llm-credentials";
 import { useAuthState } from "@/global/auth/BackendAuthProvider";
 import { useAccountProviders } from "@/features/cloud/cloud-engines-api";
 import { backendClient } from "@/platform/backend/backend-client";
@@ -49,6 +51,7 @@ const STELLA_PROVIDER_KEY = "stella";
 const LOCAL_PROVIDER_KEY = "local";
 const DEFAULT_TARGET = "__default__";
 const DEFAULT_LOCAL_BASE_URL = DEFAULT_LOCAL_MODEL_BASE_URL;
+const SEARCH_MODELS_PER_SECTION = 15;
 /** The model's own name in a stored local model id (`<encoded server URL>/<name>` or just `<name>`). */
 const localModelName = (stored: string): string => {
     const slash = stored.indexOf("/");
@@ -120,6 +123,10 @@ export interface ProviderModelPanelProps {
   focusSection?: { section: string; seq: number } | null;
   extraSections?: readonly ProviderModelExtraSection[];
   sectionOrder?: readonly string[] | null;
+  /** A plain word after Stella's own group label (its tier, e.g. "Starter"). */
+  stellaNote?: string | null;
+  /** One quiet line over the first plan section (Claude Code, ChatGPT, Gemini) while nothing is searched. */
+  plansLead?: string | null;
   onExtraSectionExpanded?: (sectionKey: string, open: boolean) => void;
   onRefresh?: () => void;
   refreshing?: boolean;
@@ -190,7 +197,7 @@ export function buildProviderTabs(groups: readonly ProviderGroup[], visibleProvi
     }
     return Array.from(tabs.values()).sort((a, b) => compareProviderRailOrder(a.key, b.key, a.label, b.label));
 }
-export function ProviderModelPanel({ value, defaultLabel, currentLabel, groups, onSelect, disabled = false, reasoningEffort, onSelectReasoning, restrictStellaPicks = false, restrictedPlanLabel, ariaLabel, hideDefaultRow = false, selectedHeaderKicker, hideSelectedTitle = false, hideSearch = false, hideSelectionCheck = false, disableNonStellaProviders = false, disabledProviderReason, hideProviderLabel = false, visibleProviders, hiddenProviders, favoriteScope, hideGroupHead = false, headerActionsTarget, authOpenRequest = 0, onRequestSearchClose, collapsibleGroups = false, activeSectionKey = null, focusSection = null, extraSections = [], sectionOrder = null, onExtraSectionExpanded, onRefresh, refreshing = false, catalogError = null, selectedRowExtra = null, destination, }: ProviderModelPanelProps) {
+export function ProviderModelPanel({ value, defaultLabel, currentLabel, groups, onSelect, disabled = false, reasoningEffort, onSelectReasoning, restrictStellaPicks = false, restrictedPlanLabel, ariaLabel, hideDefaultRow = false, selectedHeaderKicker, hideSelectedTitle = false, hideSearch = false, hideSelectionCheck = false, disableNonStellaProviders = false, disabledProviderReason, hideProviderLabel = false, visibleProviders, hiddenProviders, favoriteScope, hideGroupHead = false, headerActionsTarget, authOpenRequest = 0, onRequestSearchClose, collapsibleGroups = false, activeSectionKey = null, focusSection = null, extraSections = [], sectionOrder = null, stellaNote = null, plansLead = null, onExtraSectionExpanded, onRefresh, refreshing = false, catalogError = null, selectedRowExtra = null, destination, }: ProviderModelPanelProps) {
   const s = useProviderModelPicker();
   const sAgent = useAgentModelPicker();
   const inAgentPicker = useContext(InAgentModelPicker);
@@ -216,12 +223,45 @@ export function ProviderModelPanel({ value, defaultLabel, currentLabel, groups, 
         : visibleProviders), [linkedProviders, visibleProviders]);
     const tabs = useMemo(() => buildProviderTabs(groups, shownProviders, hiddenProviders), [groups, hiddenProviders, shownProviders]);
     const [favorites, setFavorites] = useState<string[]>(() => favoriteScope ? readEngineModelFavorites(favoriteScope) : []);
+    const favoritesSet = useMemo(() => new Set(favorites), [favorites]);
+    const apiKeysByProvider = useMemo(() => {
+        const map = new Map<string, (typeof credentials.apiKeys)[number]>();
+        for (const entry of credentials.apiKeys) {
+            if (entry.status === "active" && !map.has(entry.provider))
+                map.set(entry.provider, entry);
+        }
+        return map;
+    }, [credentials.apiKeys]);
+    const oauthCredsByProvider = useMemo(() => {
+        const map = new Map<string, (typeof credentials.oauthCredentials)[number]>();
+        for (const entry of credentials.oauthCredentials) {
+            if (entry.status === "active" && !map.has(entry.provider))
+                map.set(entry.provider, entry);
+        }
+        return map;
+    }, [credentials.oauthCredentials]);
+    const oauthProvidersByProvider = useMemo(() => {
+        const map = new Map<string, (typeof credentials.oauthProviders)[number]>();
+        for (const entry of credentials.oauthProviders) {
+            if (!map.has(entry.provider))
+                map.set(entry.provider, entry);
+        }
+        return map;
+    }, [credentials.oauthProviders]);
     const disabledProviderSet = useMemo(() => new Set(disableNonStellaProviders
         ? tabs
             .map((tab) => tab.key)
             .filter((key) => key !== STELLA_PROVIDER_KEY)
         : []), [disableNonStellaProviders, tabs]);
     const [query, setQuery] = useState("");
+    const deferredQuery = useDeferredValue(query);
+    const [expandedSearchSections, setExpandedSearchSections] = useState<Set<string>>(() => new Set());
+    const [prevDeferredQuery, setPrevDeferredQuery] = useState(deferredQuery);
+    if (prevDeferredQuery !== deferredQuery) {
+        setPrevDeferredQuery(deferredQuery);
+        if (expandedSearchSections.size > 0)
+            setExpandedSearchSections(new Set());
+    }
     const searchInputId = `model-picker-search-${useId()}`;
     const searchVisible = !hideSearch;
     useEffect(() => {
@@ -238,7 +278,8 @@ export function ProviderModelPanel({ value, defaultLabel, currentLabel, groups, 
     const [localBaseUrl, setLocalBaseUrl] = useState(DEFAULT_LOCAL_BASE_URL);
     const [localModelId, setLocalModelId] = useState("");
     const sections = useMemo(() => {
-        const trimmed = hideSearch ? "" : query.trim();
+        const trimmed = hideSearch ? "" : deferredQuery.trim();
+        const trimmedLower = trimmed.toLowerCase();
         const result: Array<{ tab: ProviderTab; models: CatalogModel[] }> = [];
         for (const tab of tabs) {
             const searched = trimmed
@@ -254,7 +295,7 @@ export function ProviderModelPanel({ value, defaultLabel, currentLabel, groups, 
                 value.startsWith(`${tab.key}/`) &&
                 !tab.models.some((model) => model.id === value) &&
                 (!trimmed ||
-                    value.toLowerCase().includes(trimmed.toLowerCase()))) {
+                    value.toLowerCase().includes(trimmedLower))) {
                 const customSlug = value.slice(tab.key.length + 1);
                 const customModel: CatalogModel = {
                     id: value,
@@ -271,7 +312,7 @@ export function ProviderModelPanel({ value, defaultLabel, currentLabel, groups, 
             result.push({ tab, models: visibleModels });
         }
         return result;
-    }, [tabs, favoriteScope, favorites, hideSearch, query, value]);
+    }, [tabs, favoriteScope, favorites, hideSearch, deferredQuery, value]);
     const toggleFavorite = useCallback((modelId: string) => {
         if (!favoriteScope)
             return;
@@ -474,7 +515,16 @@ export function ProviderModelPanel({ value, defaultLabel, currentLabel, groups, 
             : modelId;
         onSelect(`${LOCAL_PROVIDER_KEY}/${storedLocalModelId(baseUrl, name)}`);
     }, [localBaseUrl, localModelId, onSelect]);
-    const trimmedQuery = query.trim();
+    const expandedProviderRef = useRef(expandedProvider);
+    expandedProviderRef.current = expandedProvider;
+    const handleModelRowPick = useCallback((modelId: string, providerKey: string, requiresAuth: boolean, anchor?: HTMLElement) => {
+        if (requiresAuth) {
+            toggleExpanded(expandedProviderRef.current === providerKey ? null : providerKey);
+            return;
+        }
+        handlePick(modelId, anchor);
+    }, [handlePick, toggleExpanded]);
+    const trimmedQuery = deferredQuery.trim();
     const isDefaultSelected = !value;
     const inlineProviderActions = searchVisible && hideSelectedTitle && hideProviderLabel && tabs.length === 1;
     const renderSearchBar = () => (<row {...s.modelPickerSearch} {...(inlineProviderActions || onRefresh ? s.modelPickerSearchRow_modelPickerSearch : null)}>
@@ -496,9 +546,9 @@ export function ProviderModelPanel({ value, defaultLabel, currentLabel, groups, 
         const isStella = tab.key === STELLA_PROVIDER_KEY;
         const isLocal = tab.key === LOCAL_PROVIDER_KEY;
         const isOpenRouter = tab.key === "openrouter";
-        const apiKey = findApiKey(credentials.apiKeys, tab.key);
-        const oauthCred = findOauthCredential(credentials.oauthCredentials, tab.key);
-        const oauthEntry = findOauthProvider(credentials.oauthProviders, tab.key);
+        const apiKey = apiKeysByProvider.get(tab.key);
+        const oauthCred = oauthCredsByProvider.get(tab.key);
+        const oauthEntry = oauthProvidersByProvider.get(tab.key);
         const llmEntry = tab.llmEntry ??
             (!isStella
                 ? {
@@ -660,9 +710,6 @@ export function ProviderModelPanel({ value, defaultLabel, currentLabel, groups, 
                     visibleProviders?.length === 1 &&
                     visibleProviders[0] === STELLA_PROVIDER_KEY));
         const showDefaultRow = !resolveDefaultToModel && isStella && !trimmedQuery;
-        const handleRowPick = requiresAuth
-            ? () => toggleExpanded(expanded ? null : tab.key)
-            : handlePick;
         const showGroupHead = collapsibleGroups ||
             (!hideGroupHead &&
                 !inlineProviderActions &&
@@ -672,6 +719,17 @@ export function ProviderModelPanel({ value, defaultLabel, currentLabel, groups, 
         const sectionHoldsSelection = isStella
             ? isDefaultSelected || (value ?? "").startsWith("stella/")
             : models.some((model) => model.id === value);
+        const searchCap = Boolean(trimmedQuery) && !expandedSearchSections.has(tab.key) && models.length > SEARCH_MODELS_PER_SECTION;
+        let renderedModels = models;
+        if (searchCap) {
+            const sliced = models.slice(0, SEARCH_MODELS_PER_SECTION);
+            if (!isDefaultSelected && value && !sliced.some((m) => m.id === value)) {
+                const match = models.find((m) => m.id === value);
+                if (match) sliced.push(match);
+            }
+            renderedModels = sliced;
+        }
+        const hiddenSearchCount = models.length - renderedModels.length;
         return (<col {...s.modelPickerGroup} key={tab.key} role="group" label={tab.label}>
         {showGroupHead ? (<row w="full" {...s.modelPickerGroupHead} title={disabledProviderSet.has(tab.key)
                 ? disabledProviderReason
@@ -693,7 +751,7 @@ export function ProviderModelPanel({ value, defaultLabel, currentLabel, groups, 
                   {t("settings.modelPicker.accountKey")}
                 </T>) : section.onlyHere ? (<T {...tx(s.modelPickerGroupToggle)} {...s.modelPickerGroupNote}>
                   {t("settings.engineAccounts.whereComputer")}
-                </T>) : null}
+                </T>) : isStella && stellaNote ? (<T {...tx(s.modelPickerGroupToggle)} {...s.modelPickerGroupNote}>{stellaNote}</T>) : null}
               {!open && sectionHoldsSelection ? (<Check size={12} strokeWidth={2} {...s.modelPickerGroupCheck} color={s.modelPickerGroupCheck.color} />) : null}
               <col grow={1} />
               <box shrink={false} rotate={open ? Math.PI : 0} motion={s.modelPickerGroupChevron.motion}>
@@ -708,7 +766,7 @@ export function ProviderModelPanel({ value, defaultLabel, currentLabel, groups, 
                   {t("settings.modelPicker.accountKey")}
                 </T>) : section.onlyHere ? (<T {...s.modelPickerGroupNote}>
                   {t("settings.engineAccounts.whereComputer")}
-                </T>) : null}
+                </T>) : isStella && stellaNote ? (<T {...s.modelPickerGroupNote}>{stellaNote}</T>) : null}
             </>)}
           {/* Overlay, not a column: the actions are absolutely positioned
               over the row's right end, so the toggle keeps the full width
@@ -802,7 +860,7 @@ export function ProviderModelPanel({ value, defaultLabel, currentLabel, groups, 
                 {!hideSelectionCheck && isDefaultSelected ? (<Check size={13} {...s.modelPickerModelCheck} color={s.modelPickerModelCheck.color} />) : null}
               </Press>) : null}
             {showDefaultRow && isDefaultSelected && selectedRowExtra ? (<row w="full" {...s.modelPickerSelectedExtra}>{selectedRowExtra}</row>) : null}
-            {models.map((model) => {
+            {renderedModels.map((model) => {
                 const selected = isDefaultSelected
                     ? resolveDefaultToModel && modelMatchesDefault(model, currentLabel)
                     : model.id === value;
@@ -811,12 +869,17 @@ export function ProviderModelPanel({ value, defaultLabel, currentLabel, groups, 
                     !selected &&
                     model.allowedForAudience === false;
                 return (<col key={model.id}>
-                    <ModelRow model={model} selected={selected} rowRestricted={rowRestricted} restrictedPlanLabel={restrictedPlanLabel ?? null} restrictedReason={rowRestricted && !restrictedPlanLabel
+                    <ModelRow model={model} providerKey={tab.key} requiresAuth={requiresAuth} selected={selected} rowRestricted={rowRestricted} restrictedPlanLabel={restrictedPlanLabel ?? null} restrictedReason={rowRestricted && !restrictedPlanLabel
                         ? (disabledProviderReason ?? null)
-                        : null} onPick={handleRowPick} disabled={sectionDisabled} favorite={favorites.includes(model.id)} showFavorite={Boolean(favoriteScope)} onToggleFavorite={toggleFavorite} reasoningEffort={reasoningEffort} onSelectReasoning={onSelectReasoning} hideSelectionCheck={hideSelectionCheck} />
+                        : null} onPick={handleModelRowPick} disabled={sectionDisabled} favorite={favoritesSet.has(model.id)} showFavorite={Boolean(favoriteScope)} onToggleFavorite={toggleFavorite} reasoningEffort={reasoningEffort} onSelectReasoning={onSelectReasoning} hideSelectionCheck={hideSelectionCheck} />
                     {selected && selectedRowExtra ? (<row w="full" {...s.modelPickerSelectedExtra}>{selectedRowExtra}</row>) : null}
                   </col>);
             })}
+            {hiddenSearchCount > 0 ? (<Press {...s.modelPickerModel} onPress={() => setExpandedSearchSections((current) => new Set(current).add(tab.key))}>
+                <col {...s.modelPickerModelText}>
+                  <T {...tx(s.modelPickerModel)} {...s.modelPickerModelName}>{`${t("settings.nav.more")} (${hiddenSearchCount})`}</T>
+                </col>
+              </Press>) : null}
           </col>
         </>}
       </col>);
@@ -899,20 +962,32 @@ export function ProviderModelPanel({ value, defaultLabel, currentLabel, groups, 
               {tabs.length === 0
                 ? t("settings.modelPicker.empty.none")
                 : t("settings.modelPicker.empty.noMatch")}
-            </T>) : (orderedSections.map((entry) => entry.kind === "extra"
-                ? renderExtraSection(entry.extra)
-                : renderSection(entry.tab, entry.models)))}
+            </T>) : (() => {
+                const firstExtraIdx = plansLead ? orderedSections.findIndex((other) => other.kind === "extra") : -1;
+                return orderedSections.map((entry, index) => {
+                    const section = entry.kind === "extra"
+                        ? renderExtraSection(entry.extra)
+                        : renderSection(entry.tab, entry.models);
+                    const firstPlan = firstExtraIdx >= 0 && firstExtraIdx === index;
+                    return firstPlan ? (<Fragment key={`lead:${entry.key}`}>
+                        <T w="full" {...s.modelPickerPlansLead}>{plansLead}</T>
+                        {section}
+                      </Fragment>) : section;
+                });
+            })()}
         </col>
       </col>
     </col>);
 }
 type ModelRowProps = {
     model: CatalogModel;
+    providerKey: string;
+    requiresAuth: boolean;
     selected: boolean;
     rowRestricted: boolean;
     restrictedPlanLabel: string | null;
     restrictedReason: string | null;
-    onPick: (modelId: string, anchor?: HTMLElement) => void;
+    onPick: (modelId: string, providerKey: string, requiresAuth: boolean, anchor?: HTMLElement) => void;
     disabled: boolean;
     favorite: boolean;
     showFavorite: boolean;
@@ -922,7 +997,7 @@ type ModelRowProps = {
     hideSelectionCheck: boolean;
 };
 
-const ModelRow = memo(function ModelRow({ model, selected, rowRestricted, restrictedPlanLabel, restrictedReason, onPick, disabled, favorite, showFavorite, onToggleFavorite, reasoningEffort, onSelectReasoning, hideSelectionCheck, }: ModelRowProps) {
+const ModelRow = memo(function ModelRow({ model, providerKey, requiresAuth, selected, rowRestricted, restrictedPlanLabel, restrictedReason, onPick, disabled, favorite, showFavorite, onToggleFavorite, reasoningEffort, onSelectReasoning, hideSelectionCheck, }: ModelRowProps) {
   const s = useProviderModelPicker();
     const t = useT();
     const [reasoningOpen, setReasoningOpen] = useState(false);
@@ -937,7 +1012,7 @@ const ModelRow = memo(function ModelRow({ model, selected, rowRestricted, restri
             ? t("settings.modelPicker.restrictedPlan", { plan: restrictedPlanLabel })
             : rowRestricted
                 ? (restrictedReason ?? undefined)
-                : undefined} onPress={() => onPick(model.id)} disabled={disabled || rowRestricted} {...((selected || undefined) ? s.modelPickerModelSelected : null)} {...((rowRestricted || undefined) ? s.modelPickerModelRestricted : null)}>
+                : undefined} onPress={() => onPick(model.id, providerKey, requiresAuth)} disabled={disabled || rowRestricted} {...((selected || undefined) ? s.modelPickerModelSelected : null)} {...((rowRestricted || undefined) ? s.modelPickerModelRestricted : null)}>
         <col {...s.modelPickerModelText}>
           <T {...tx(selected ? { ...s.modelPickerModel, ...s.modelPickerModelSelected } : s.modelPickerModel)} {...s.modelPickerModelName}>{displayName}</T>
         </col>

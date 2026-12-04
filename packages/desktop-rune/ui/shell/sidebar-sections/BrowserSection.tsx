@@ -2,16 +2,16 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { BrowserViewBounds, BrowserViewLayout, BrowserViewState } from "@stella/contracts/desktop/browser-view";
 import { useFileViewerStageOpen } from "@/features/workspace-display/file-viewer-store";
 import { uiState } from "@/platform/ui-state";
-import type { ElectronBrowserViewApi } from "@/shared/types/electron";
+import type { DesktopBrowserViewApi } from "@/shared/types/desktop";
 import { useChatRuntime } from "@/context/use-chat-runtime";
 import { translateNow, useT } from "@/shared/i18n";
 import { useActiveSidebarSection } from "@/features/workspace-display/sidebar-sections";
 import { useDisplayPanelOpen } from "@/features/workspace-display/tab-store";
 import { copyText } from "@/platform/context-menu";
 import { normalizedHttpUrl } from "@/features/chat/lib/stella-web-links";
-import agentCursor from "../../../../desktop-ui/public/stella-agent-cursor.png";
+import agentCursor from "../../../public/stella-agent-cursor.png";
 import { contextMenu } from "../../chat/context-menu";
-import { Icon, Icons, MANROPE_CH, type IconData } from "../../kit";
+import { EmptyState, Icon, Icons, MANROPE_CH, type IconData } from "../../kit";
 import { Button } from "../../kit/compat";
 import { fontSize, look, mixOklch, radius, useTokens } from "../../theme";
 
@@ -27,7 +27,7 @@ const EMPTY_STATE: BrowserViewState = {
 
 type Rect = { x: number; y: number; w: number; h: number };
 
-const browserViewApi = (): ElectronBrowserViewApi | null => window.electronAPI?.browserView ?? null;
+const browserViewApi = (): DesktopBrowserViewApi | null => window.desktop?.browserView ?? null;
 
 const toBounds = (rect: Rect): BrowserViewBounds => ({ x: Math.round(rect.x), y: Math.round(rect.y), width: Math.max(0, Math.round(rect.w)), height: Math.max(0, Math.round(rect.h)) });
 
@@ -157,19 +157,25 @@ function BrowserEmptyState({ state, error, busy, onCreateTab, onConnect, onRecon
   const t = useT();
   const action = loginActionFor(state);
   const body = error ? error : state.connection === "connected" ? t("shell.browser.emptyBodyConnected") : t("shell.browser.emptyBody");
+  const secondaryAction =
+    action && !error
+      ? {
+          label: busy ? t("shell.browser.connecting") : action === "install" ? t("shell.browser.useMyLogins") : t("shell.browser.reconnectExtension"),
+          icon: Icons.stella.Globe,
+          onClick: () => {
+            if (!busy) (action === "install" ? onConnect : onReconnect)();
+          },
+        }
+      : undefined;
   return (
-    <StatusBlock role={error ? "alert" : "status"} icon={error ? Icons.stella.AlertCircle : Icons.stella.Globe} boxedIcon title={error ? t("shell.browser.openErrorTitle") : t("shell.browser.emptyTitle")} body={body}>
-      <box mt={2}>
-        <Button className="pill-btn pill-btn--primary" minW={118} onClick={onCreateTab}>
-          {t("shell.browser.newTab")}
-        </Button>
-      </box>
-      {action && !error ? (
-        <box mt={-2}>
-          <TextLink id="browser-section-status-link" weak title={state.connectionError} label={busy ? t("shell.browser.connecting") : action === "install" ? t("shell.browser.useMyLogins") : t("shell.browser.reconnectExtension")} disabled={busy} onPress={action === "install" ? onConnect : onReconnect} />
-        </box>
-      ) : null}
-    </StatusBlock>
+    <EmptyState
+      id="browser-empty"
+      motif={error ? "unavailable" : "browser"}
+      title={error ? t("shell.browser.openErrorTitle") : t("shell.browser.emptyTitle")}
+      body={body}
+      action={{ label: t("shell.browser.newTab"), icon: Icons.stella.Plus, onClick: onCreateTab }}
+      secondaryAction={secondaryAction}
+    />
   );
 }
 
@@ -216,7 +222,7 @@ function BrowserTabShell({ tab, active, frozenWidth, others, onLayout, onClose }
           ...(url
             ? [
                 [
-                  { label: translateNow("contextMenu.openInYourBrowser"), run: () => window.electronAPI?.system?.openExternal?.(url) },
+                  { label: translateNow("contextMenu.openInYourBrowser"), run: () => window.desktop?.system?.openExternal?.(url) },
                   { label: translateNow("contextMenu.copyLink"), run: () => copyText(url) },
                 ],
               ]
@@ -264,7 +270,6 @@ const LOADING_BAR = 0.38;
 
 /** desktop-ui's `BrowserSection`: Stella's browser tabs for this chat, with the page drawn by the host's browser view. */
 export function BrowserSection() {
-  const t = useT();
   const tk = useTokens();
   const chat = useChatRuntime();
   const activeSection = useActiveSidebarSection();
@@ -288,6 +293,7 @@ export function BrowserSection() {
   const tabWidths = useRef(new Map<string, number>());
   const [frozenWidths, setFrozenWidths] = useState<Map<string, number> | null>(null);
   const shownRef = useRef(false);
+  const initializedRef = useRef(false);
   const lastKeyRef = useRef("");
   const mountedRef = useRef(true);
   const scopedOwnerId = useMemo(() => conversationOwnerId(chat.conversation.conversationId), [chat.conversation.conversationId]);
@@ -298,6 +304,14 @@ export function BrowserSection() {
   useEffect(() => {
     setAddress(activeTab?.url ?? "");
   }, [activeTab?.id, activeTab?.url]);
+
+  useEffect(() => {
+    if (tabWidths.current.size === 0) return;
+    const liveIds = new Set(state.tabs.map((tab) => tab.id));
+    for (const id of tabWidths.current.keys()) {
+      if (!liveIds.has(id)) tabWidths.current.delete(id);
+    }
+  }, [state.tabs]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -313,33 +327,12 @@ export function BrowserSection() {
       setState(next);
       setLocalError(null);
     });
-    void api
-      .getState()
-      .then((next) => {
-        if (mountedRef.current) setState(next);
-      })
-      .catch((error: unknown) => {
-        if (mountedRef.current) setLocalError(error instanceof Error ? error.message : "Couldn’t check the browser.");
-      });
     return () => {
       mountedRef.current = false;
       unsubscribe();
       if (shownRef.current) void api.hide();
       shownRef.current = false;
     };
-  }, []);
-
-  useEffect(() => {
-    const api = browserViewApi();
-    if (!api) return;
-    void api
-      .setOwnerScope({})
-      .then((next) => {
-        if (mountedRef.current && isBrowserViewState(next)) setState(next);
-      })
-      .catch((error: unknown) => {
-        if (mountedRef.current) setLocalError(error instanceof Error ? error.message : "Couldn’t select this chat’s browser tabs.");
-      });
   }, []);
 
   const connect = useCallback(async (reconnect = false) => {
@@ -355,7 +348,29 @@ export function BrowserSection() {
   }, []);
 
   useEffect(() => {
-    if (visible) void connect();
+    if (!visible) return;
+    const api = browserViewApi();
+    if (!api) return;
+    if (!initializedRef.current) {
+      initializedRef.current = true;
+      void api
+        .setOwnerScope({})
+        .then((next) => {
+          if (mountedRef.current && isBrowserViewState(next)) setState(next);
+        })
+        .catch((error: unknown) => {
+          if (mountedRef.current) setLocalError(error instanceof Error ? error.message : "Couldn’t select this chat’s browser tabs.");
+        });
+      void api
+        .getState()
+        .then((next) => {
+          if (mountedRef.current) setState(next);
+        })
+        .catch((error: unknown) => {
+          if (mountedRef.current) setLocalError(error instanceof Error ? error.message : "Couldn’t check the browser.");
+        });
+    }
+    void connect();
   }, [connect, visible]);
 
   const shouldShow = visible && Boolean(activeTabId) && !state.error && !localError;
@@ -406,7 +421,7 @@ export function BrowserSection() {
   }, [connect, connectingExtension]);
 
   const runTabAction = useCallback(
-    (action: (api: ElectronBrowserViewApi, tabId: string, ownerId: string) => Promise<unknown>) => {
+    (action: (api: DesktopBrowserViewApi, tabId: string, ownerId: string) => Promise<unknown>) => {
       if (!activeTab) return;
       const api = browserViewApi();
       if (!api) return;
@@ -501,7 +516,7 @@ export function BrowserSection() {
             </row>
             {activeTab.loading && barWidth > 0 ? (
               <box absolute={{ left: 0, right: 0, bottom: -1 }} h={2} clip={0} inert>
-                <box w={barWidth} h="full" radius={999} fill={tk.c.primary} loop={{ kind: "slide", period: 1.15, from: [-1.1 * barWidth, 0], to: [3.65 * barWidth, 0] }} />
+                <box w={barWidth} h="full" radius={999} fill={tk.c.primary} loop={{ kind: "slide", essential: true, period: 1.15, from: [-1.1 * barWidth, 0], to: [3.65 * barWidth, 0] }} />
               </box>
             ) : null}
           </col>

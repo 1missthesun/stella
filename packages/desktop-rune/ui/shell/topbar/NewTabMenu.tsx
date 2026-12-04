@@ -10,6 +10,7 @@ import { derive, fontSize, look, mixOklch, useTokens } from "../../theme";
 import { GroupIcon, Panel } from "./chrome";
 import { WorkList } from "../sidebar-sections/FilesSection";
 import { useViewport } from "../../kit/viewport";
+import { useMenuTriggerPress } from "../../kit/menu-switch";
 
 const PLACE_ICON: Record<string, IconData> = {
   files: Icons.stella.Folder,
@@ -37,7 +38,7 @@ function PlaceTiles({ onPick }: { onPick: () => void }) {
       ...(section === "email" && emailUnseen > 0 ? { count: emailUnseen } : {}),
     })),
     // Trash lists what the desktop moved aside; a build without it (the web page) has no tile.
-    ...(window.electronAPI?.display?.listTrash ? [{ key: "trash", label: "Trash", open: openTrashDisplayTab }] : []),
+    ...(window.desktop?.display?.listTrash ? [{ key: "trash", label: "Trash", open: openTrashDisplayTab }] : []),
   ];
   return (
     <box id="new-tab-menu-places" w="full" pad={8} columns={4} gap={2} rowGap={2}>
@@ -84,6 +85,7 @@ export const NewTabMenu = memo(function NewTabMenu({ open, onOpenChange, anchorF
   const t = useTokens();
   const panelW = useViewport((w) => Math.min(360, w - 24), open);
   const listMaxH = useViewport((_, h) => Math.min(480, h - 96), open);
+  useMenuTriggerPress("topbar-tabs-new", () => onOpenChange(true));
   return (
     <>
       <box

@@ -1,3 +1,4 @@
+import { journalPromptMetadata } from "@stella/contracts/pasted-text";
 import type { ExecutionContextSnapshot } from "@stella/contracts/execution-context";
 import { formatTurnClock } from "@stella/contracts/schedule-zone";
 import {
@@ -49,14 +50,6 @@ const COMPOSER_PREWARM_RECHECK_MS = 5_000;
 
 export abstract class OrchestratorCliTurn extends OrchestratorTools {
   #claudeCode?: CloudClaudeCodeTransport;
-
-  protected abstract usageLimitHolds(): Array<{
-    threadId?: string;
-    until?: number;
-    deviceId?: string;
-    monthly?: true;
-    createdAtMs: number;
-  }>;
 
   protected claudeCodeTransport(): CloudClaudeCodeTransport {
     this.#claudeCode ??= createCloudClaudeCodeTransport({
@@ -140,10 +133,10 @@ export abstract class OrchestratorCliTurn extends OrchestratorTools {
     const prior = this.ctx.storage.sql
       .exec<{ seq: number | null }>(
         `SELECT MIN(seq) AS seq FROM journal
-          WHERE kind = 'message' AND role = 'user'
+          WHERE +kind = 'message' AND role = 'user'
             AND turn_id = (
               SELECT turn_id FROM journal
-               WHERE kind = 'message' AND role = 'user' AND seq < ?
+               WHERE +kind = 'message' AND role = 'user' AND seq < ?
                ORDER BY seq DESC LIMIT 1
             )`,
         promptSeq,
@@ -175,7 +168,12 @@ export abstract class OrchestratorCliTurn extends OrchestratorTools {
     };
   }
 
-  protected prewarmCliContainer(ownerId: string, conversationId: string): void {
+  protected prewarmCliContainer(
+    ownerId: string,
+    conversationId: string,
+    forTurn = false,
+    options: { noSpare?: boolean } = {},
+  ): void {
     if (!conversationId) return;
     const startedAt = performance.now();
     this.ctx.waitUntil(
@@ -183,6 +181,8 @@ export abstract class OrchestratorCliTurn extends OrchestratorTools {
         env: this.env,
         ownerId,
         conversationId,
+        ...(forTurn ? { forTurn: true } : {}),
+        ...(options.noSpare ? { noSpare: true } : {}),
       }).then((result) => {
         log("info", "orchestrator_cli_prewarm", {
           conversationId,
@@ -305,9 +305,7 @@ export abstract class OrchestratorCliTurn extends OrchestratorTools {
           : {}),
       },
       ...(turn.source ? { source: turn.source } : {}),
-      ...(turn.context?.display
-        ? { metadata: { context: turn.context.display } }
-        : {}),
+      ...journalPromptMetadata(turn.context),
       ...(turn.sentAfterSeq !== undefined
         ? { sentAfterSeq: turn.sentAfterSeq }
         : {}),

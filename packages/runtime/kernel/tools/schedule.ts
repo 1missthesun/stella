@@ -1,14 +1,22 @@
 import {
   getCronTriggerKind,
+  isSpentOneShot,
   type LocalCronJobRecord,
   type LocalCronPayload,
   type LocalCronSchedule,
   type LocalHeartbeatConfigRecord,
   type ScheduleToolDetails,
 } from "@stella/contracts/scheduling";
+import { isCloudEventSource, type ScheduleEventSource } from "@stella/contracts/schedule-triggers";
 import type { ScheduleToolApi, ToolContext, ToolResult } from "./types.js";
 import {
+  eventSourceArg,
+  eventSourceNote,
+  sampleCheckNote,
+  eventSourceWhen,
   formatScheduleList,
+  scheduleListArgsOf,
+  shownNextRun,
   resolveScheduleTarget,
   scheduleTargetLabel,
   type ScheduleListRow,
@@ -127,15 +135,29 @@ const describeSchedule = (schedule: LocalCronSchedule): string => {
   return `cron "${schedule.expr}"${schedule.tz ? ` (${schedule.tz})` : ""}`;
 };
 
+const eventSourceOfRecord = (record: LocalCronJobRecord): ScheduleEventSource | undefined =>
+  record.payload.kind === "watch" ? record.payload.on : undefined;
+
+/** When it fires, for a tool's answer: its event source, or its schedule and next time. */
+const whenNote = (record: LocalCronJobRecord): string => {
+  const on = eventSourceOfRecord(record);
+  if (on) return eventSourceWhen(on);
+  return `${describeSchedule(record.schedule)}; next fire ${new Date(record.nextRunAtMs).toISOString()}`;
+};
+
 const summarizeJob = (record: LocalCronJobRecord): ScheduleListRow => {
   const payload = record.payload;
+  const on = eventSourceOfRecord(record);
+  const next = shownNextRun(record.nextRunAtMs);
   return {
     jobId: record.id,
     name: record.name,
     kind: getCronTriggerKind(payload),
-    when: describeSchedule(record.schedule),
+    ...(record.description ? { description: record.description } : {}),
+    when: on ? eventSourceWhen(on) : describeSchedule(record.schedule),
+    ...(on ? { on } : {}),
     enabled: record.enabled,
-    next: new Date(record.nextRunAtMs).toISOString(),
+    ...(next !== undefined ? { next: new Date(next).toISOString() } : {}),
     ...(payload.kind === "notify" ? { message: payload.text } : {}),
     ...(payload.kind === "task" || payload.kind === "agent"
       ? { prompt: payload.prompt }
@@ -203,6 +225,23 @@ const buildPayloadForAdd = (
     if (target?.kind === "agent" && !instructions) {
       throw new Error('deliverTo="agent" needs prompt: the action the user approved.');
     }
+    const on = eventSourceArg(args.on);
+    if (on) {
+      if (args.schedule !== undefined) throw new Error("A watch has one trigger: schedule or on, not both.");
+      const scriptPath = asTrimmedString(args.scriptPath);
+      const script = typeof args.script === "string" ? args.script.trim() : "";
+      // The source decides where it runs: the cloud receives webhooks and mail, a computer holds the rest open.
+      if (isCloudEventSource(on)) {
+        if (args.runsOn === "computer" || scriptPath) {
+          throw new Error(`A watch on ${on.source === "gmail" ? "new mail" : "a webhook"} runs in the cloud: give it script, not scriptPath.`);
+        }
+        return { kind: "watch", on, ...(script ? { script } : {}), ...watchOptions };
+      }
+      if (args.runsOn === "cloud" || script) {
+        throw new Error(`A watch on a ${on.source} runs on this computer: give it a ScriptDraft scriptPath, not script.`);
+      }
+      return { kind: "watch", on, ...(scriptPath ? { scriptPath } : {}), ...watchOptions };
+    }
     if (args.runsOn === "computer") {
       const scriptPath = asTrimmedString(args.scriptPath);
       if (!scriptPath) {
@@ -245,15 +284,23 @@ const buildPayloadPatch = (
     current.kind === "task" || current.kind === "watch"
       ? resolveScheduleTarget(args, { threadId: callerThreadId(context) }, "update")
       : undefined;
+  const on = eventSourceArg(args.on);
+  if (on && current.kind !== "watch") throw new Error("on only applies to a watch that runs on events.");
   if (current.kind === "watch") {
     const once = typeof args.once === "boolean" ? args.once : undefined;
-    if (!prompt && !scriptPath && !script && target === undefined && once === undefined) return null;
-    if (scriptPath && !current.scriptPath) throw new Error("This watch runs in the cloud: replace its script, not a scriptPath.");
-    if (script && current.scriptPath) throw new Error("This watch runs on this computer: replace its scriptPath, not a script.");
+    if (!prompt && !scriptPath && !script && !on && target === undefined && once === undefined) return null;
+    if (on && !current.on) throw new Error("This watch runs on a schedule: remove it and add one with on to run it on events.");
+    if (on && current.on && isCloudEventSource(on) !== isCloudEventSource(current.on)) {
+      throw new Error("A watch stays where it runs: remove it and add a new one to move it between the cloud and this computer.");
+    }
+    const inCloud = current.on ? isCloudEventSource(current.on) : !current.scriptPath;
+    if (scriptPath && inCloud) throw new Error("This watch runs in the cloud: replace its script, not a scriptPath.");
+    if (script && !inCloud) throw new Error("This watch runs on this computer: replace its scriptPath, not a script.");
     const next = {
       ...current,
       ...(scriptPath ? { scriptPath } : {}),
       ...(script ? { script } : {}),
+      ...(on ? { on } : {}),
       ...(prompt ? { instructions: prompt } : {}),
       ...(once !== undefined ? { once } : {}),
     };
@@ -285,6 +332,21 @@ const buildPayloadPatch = (
   );
 };
 
+const secretGivenIn = (payload: LocalCronPayload): boolean =>
+  payload.kind === "watch" && payload.on?.source === "webhook" && Boolean(payload.on.verify?.secret);
+
+/** A sample event tries a cloud event watch's script; a computer one is tried with ScriptDraft. */
+const testEventOf = (args: Record<string, unknown>, payload: LocalCronPayload): { testEvent?: unknown } => {
+  if (args.testEvent === undefined || args.testEvent === null) return {};
+  const on = payload.kind === "watch" ? payload.on : undefined;
+  if (!on || !isCloudEventSource(on)) {
+    throw new Error(
+      "testEvent tries the script of a cloud watch that runs on events (on: webhook or gmail). Dry-run a computer watch's script with ScriptDraft's event.",
+    );
+  }
+  return { testEvent: args.testEvent };
+};
+
 export const handleScheduleAdd = async (
   scheduleApi: ScheduleToolApi | undefined,
   args: Record<string, unknown>,
@@ -292,9 +354,18 @@ export const handleScheduleAdd = async (
 ): Promise<ToolResult> => {
   const api = requireScheduleApi(scheduleApi);
   const payload = buildPayloadForAdd(args, context);
+  const onEvents = payload.kind === "watch" && payload.on !== undefined;
+  if (!onEvents && (args.schedule === undefined || args.schedule === null)) {
+    throw new Error(
+      payload.kind === "watch"
+        ? "A watch needs schedule (when to check) or on (the event that sets it off)."
+        : "schedule is required: when to fire.",
+    );
+  }
   const record = await api.addCronJob({
     name: asTrimmedString(args.name),
-    schedule: args.schedule as LocalCronSchedule,
+    // An event watch's record keeps a time nothing fires by.
+    schedule: onEvents ? { kind: "at", atMs: Date.now() } : (args.schedule as LocalCronSchedule),
     payload,
     conversationId: getConversationId(args, context),
     ...(asTrimmedString(args.description)
@@ -305,9 +376,10 @@ export const handleScheduleAdd = async (
       ? { deleteAfterRun: args.deleteAfterRun }
       : {}),
     ...(callerThreadId(context) ? { createdByThreadId: callerThreadId(context) } : {}),
+    ...testEventOf(args, payload),
   });
   return {
-    result: `Added ${getCronTriggerKind(record.payload)} "${record.name}" (${record.id}), ${describeSchedule(record.schedule)}; next fire ${new Date(record.nextRunAtMs).toISOString()}.${targetNote(record, context)}${watchCheckNote(record)}${whereNote(record)}`,
+    result: `Added ${getCronTriggerKind(record.payload)} "${record.name}" (${record.id}), ${whenNote(record)}.${eventSourceNote(eventSourceOfRecord(record), record.secret, secretGivenIn(payload))}${targetNote(record, context)}${watchCheckNote(record)}${sampleCheckNote(record.sampleFound)}${whereNote(record)}`,
     details: cronDetails("added", record),
   };
 };
@@ -318,6 +390,10 @@ const targetNote = (record: LocalCronJobRecord, context: ToolContext): string =>
     : "";
 
 const whereNote = (record: LocalCronJobRecord): string => {
+  const on = eventSourceOfRecord(record);
+  if (on && !isCloudEventSource(on)) {
+    return " It listens while Stella is open on this computer; what happens while Stella is closed is missed unless the source keeps it (an MCP event cursor, a stream's Last-Event-ID).";
+  }
   if (record.id.startsWith("cron:")) {
     return " It lives only on this computer and runs while Stella is open here; a run missed while Stella was closed happens once when it's back.";
   }
@@ -328,7 +404,7 @@ const whereNote = (record: LocalCronJobRecord): string => {
 };
 
 const watchCheckNote = (record: LocalCronJobRecord): string => {
-  if (record.payload.kind !== "watch" || record.payload.scriptPath) return "";
+  if (record.payload.kind !== "watch" || record.payload.scriptPath || record.payload.on) return "";
   return record.lastOutputPreview
     ? ` Its first check already finds: ${record.lastOutputPreview} (not handed over; tell the user if it matters now).`
     : " Its first check ran clean and found nothing yet.";
@@ -336,17 +412,43 @@ const watchCheckNote = (record: LocalCronJobRecord): string => {
 
 export const handleScheduleList = async (
   scheduleApi: ScheduleToolApi | undefined,
+  args: Record<string, unknown>,
   _context: ToolContext,
 ): Promise<ToolResult> => {
   const api = requireScheduleApi(scheduleApi);
+  const listArgs = scheduleListArgsOf(args);
   const [jobs, heartbeats] = await Promise.all([
-    api.listCronJobs(),
+    api.listCronJobs(listArgs.jobId ? { jobId: listArgs.jobId } : undefined),
     api.listHeartbeats().catch(() => []),
   ]);
+  if (listArgs.jobId) {
+    const matchedJob = jobs.find((job) => job.id === listArgs.jobId);
+    if (matchedJob) {
+      const row = summarizeJob(matchedJob);
+      const spent = isSpentOneShot(matchedJob);
+      return {
+        result: formatScheduleList(spent ? [] : [row], [], listArgs, spent ? [row] : []),
+        details: { action: "list", count: jobs.length + heartbeats.length },
+      };
+    }
+    const matchedHeartbeat = heartbeats.find((hb) => hb.id === listArgs.jobId);
+    return {
+      result: formatScheduleList([], matchedHeartbeat ? [summarizeHeartbeat(matchedHeartbeat)] : [], listArgs, []),
+      details: { action: "list", count: jobs.length + heartbeats.length },
+    };
+  }
+  const liveRows: ScheduleListRow[] = [];
+  const spentRows: ScheduleListRow[] = [];
+  for (const job of jobs) {
+    if (isSpentOneShot(job)) spentRows.push(summarizeJob(job));
+    else liveRows.push(summarizeJob(job));
+  }
   return {
     result: formatScheduleList(
-      jobs.map(summarizeJob),
+      liveRows,
       heartbeats.map(summarizeHeartbeat),
+      listArgs,
+      spentRows,
     ),
     details: { action: "list", count: jobs.length + heartbeats.length },
   };
@@ -400,7 +502,7 @@ export const handleScheduleUpdate = async (
   if (!jobId) {
     throw new Error("jobId is required.");
   }
-  const existing = (await api.listCronJobs()).find((job) => job.id === jobId);
+  const existing = (await api.listCronJobs({ jobId })).find((job) => job.id === jobId);
   if (!existing) {
     const heartbeat = await findHeartbeat(api, jobId);
     if (heartbeat) {
@@ -422,12 +524,13 @@ export const handleScheduleUpdate = async (
     ...(typeof args.deleteAfterRun === "boolean"
       ? { deleteAfterRun: args.deleteAfterRun }
       : {}),
+    ...testEventOf(args, payloadPatch ?? existing.payload),
   });
   if (!record) {
     return { error: `No schedule entry found with jobId ${jobId}.` };
   }
   return {
-    result: `Updated ${getCronTriggerKind(record.payload)} "${record.name}" (${record.id}), ${describeSchedule(record.schedule)}; next fire ${new Date(record.nextRunAtMs).toISOString()}.${payloadPatch ? targetNote(record, context) : ""}${payloadPatch?.kind === "watch" && payloadPatch.script ? watchCheckNote(record) : ""}`,
+    result: `Updated ${getCronTriggerKind(record.payload)} "${record.name}" (${record.id}), ${whenNote(record)}.${args.on !== undefined ? eventSourceNote(eventSourceOfRecord(record), record.secret) : ""}${payloadPatch ? targetNote(record, context) : ""}${payloadPatch?.kind === "watch" && payloadPatch.script ? watchCheckNote(record) : ""}${sampleCheckNote(record.sampleFound)}`,
     details: cronDetails("updated", record),
   };
 };

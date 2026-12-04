@@ -20,7 +20,7 @@ import {
   type AgentContainerPressure,
 } from "./agent-container.js";
 import { executorSessionEnvironment } from "./executor-session-env.js";
-import { normalizeToolWorkspaceRoot, turnBrokerCredentialsPath } from "./build-session/shared/keys.js";
+import { turnBrokerCredentialsPath } from "./build-session/shared/keys.js";
 import type { ExecutionSession, SandboxHandle } from "./sandbox-client.js";
 import {
   issueTurnBrokerCredential,
@@ -37,7 +37,7 @@ import { conversationWorldName } from "./slack/scope.js";
 import { startTurnExecution } from "./turn-cancellation.js";
 import { initialInstanceSize, type InstanceSize } from "./instance-size.js";
 import { issueWorldCapability } from "./world-capability.js";
-import { agentSandboxId, WORLD_ROOT, worldName } from "./workspace.js";
+import { agentSandboxId, turnSaveKey, WORLD_ROOT, worldName } from "./workspace.js";
 
 export type PiComputeEnv = Pick<
   Cloudflare.Env,
@@ -52,7 +52,13 @@ export type PiComputeHost = {
   storage: DurableObjectStorage;
   log(event: string, fields: Record<string, unknown>): void;
   /** Takes the owner's running spare agent container for a new agent thread, and starts booting the next one. */
-  claimAgentSpare?(owner: PiComputeOwner, threadId: string): Promise<string | null>;
+  claimAgentSpare?(
+    owner: PiComputeOwner,
+    threadId: string,
+    holder?: string,
+  ): Promise<{ sandboxId: string; slotAcquired?: boolean } | string | null>;
+  /** Called once a cold agent container slot is acquired: the owner just started a task. */
+  afterContainerSlotAcquired?(owner: PiComputeOwner, threadId: string): void;
 };
 
 export type PiComputeRecord = {
@@ -73,7 +79,8 @@ export type PiComputeLease = {
   readonly record: PiComputeRecord;
   readonly ready: Promise<void>;
   call(call: PiWorkspaceCall): Promise<SerializedAgentToolResult>;
-  quiesce(linkedPaths: readonly string[]): Promise<{ deliveredFiles: readonly string[] }>;
+  /** `settled: false` means calls may still be changing the workspace; release then discards it. */
+  quiesce(linkedPaths: readonly string[]): Promise<{ deliveredFiles: readonly string[]; settled: boolean }>;
   probePressure(): Promise<AgentContainerPressure | undefined>;
   release(options?: { warm?: boolean }): Promise<void>;
   readonly expiresAt: number;
@@ -88,6 +95,10 @@ export const piComputeKey = (agentConversationId: number) => `piCompute:${agentC
 
 const CREDENTIAL_TTL_MS = Math.min(TURN_BROKER_MAX_TTL_MS, 30 * 60_000);
 const COMMAND_TIMEOUT_MS = 15 * 60_000;
+// A duplicate delivery joins the original call for at most as long as that
+// call may run, polling its stored outcome.
+const PENDING_JOIN_MS = COMMAND_TIMEOUT_MS + 60_000;
+const PENDING_POLL_MS = 1_000;
 
 const hex = async (value: string): Promise<string> =>
   [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value)))]
@@ -122,7 +133,7 @@ const piWorldName = async (host: PiComputeHost, owner: PiComputeOwner): Promise<
 export const releasePiCompute = async (
   host: PiComputeHost,
   record: PiComputeRecord,
-  options: { warm?: boolean } = {},
+  options: { warm?: boolean; snapshot?: boolean } = {},
 ) => {
   await releaseAgentContainer({
     env: host.env,
@@ -136,7 +147,7 @@ export const releasePiCompute = async (
     sandboxId: record.sandboxId,
     sessionId: record.sessionId,
     daemonDirectory: record.daemonDirectory,
-    release: { warm: options.warm === true },
+    release: { warm: options.warm === true, ...(options.snapshot === false ? { snapshot: false } : {}) },
     holder: record.sessionId,
     log: piLog(host),
   });
@@ -152,18 +163,29 @@ export const releasePiCompute = async (
  */
 const piAgentSandboxId = async (
   host: PiComputeHost,
-  args: { owner: PiComputeOwner; threadId: string; attemptGeneration: number; size: InstanceSize },
-): Promise<{ sandboxId: string; spare: boolean }> => {
+  args: {
+    owner: PiComputeOwner;
+    threadId: string;
+    attemptGeneration: number;
+    size: InstanceSize;
+    holder: string;
+  },
+): Promise<{ sandboxId: string; spare: boolean; slotAcquired?: boolean }> => {
   const { owner, threadId } = args;
   const slack = isSlackConversationId(owner.conversationId);
   const pinnedKey = piAgentThreadSandboxKey(threadId);
   const pinned = await host.storage.get<string>(pinnedKey);
   if (pinned) return { sandboxId: pinned, spare: false };
   if (host.claimAgentSpare && !slack && args.attemptGeneration === 1 && args.size === initialInstanceSize({})) {
-    const spare = await host.claimAgentSpare(owner, threadId).catch(() => null);
+    const claimed = await host.claimAgentSpare(owner, threadId, args.holder).catch(() => null);
+    const spare = typeof claimed === "string" ? claimed : claimed?.sandboxId ?? null;
     if (spare) {
       await host.storage.put(pinnedKey, spare);
-      return { sandboxId: spare, spare: true };
+      return {
+        sandboxId: spare,
+        spare: true,
+        slotAcquired: typeof claimed === "object" && claimed !== null ? Boolean(claimed.slotAcquired) : false,
+      };
     }
   }
   return {
@@ -184,10 +206,17 @@ export const openPiComputeLease = async (
   await host.storage.put(generationKey(agentConversationId), attemptGeneration);
   const identity = { turnId, attemptGeneration };
   const hash = (await hex(`${turnId}:${attemptGeneration}`)).slice(0, 32);
+  const sessionId = `pi-agent-${hash}`;
   const sizeKeys = piAgentContainerSizeKeys(threadId);
   const size = await agentContainerSize(host.storage, sizeKeys, "small");
   const leaseOpened = Date.now();
-  const container = await piAgentSandboxId(host, { owner, threadId, attemptGeneration, size });
+  const container = await piAgentSandboxId(host, {
+    owner,
+    threadId,
+    attemptGeneration,
+    size,
+    holder: sessionId,
+  });
   const record: PiComputeRecord = {
     version: 1,
     owner,
@@ -196,7 +225,7 @@ export const openPiComputeLease = async (
     size,
     threadId,
     sandboxId: container.sandboxId,
-    sessionId: `pi-agent-${hash}`,
+    sessionId,
     daemonDirectory: attachedToolPathsForDirectory(`/workspace/attached/pi-${hash}-${attemptGeneration}`).directory,
   };
   await host.storage.put(piComputeKey(agentConversationId), record);
@@ -217,13 +246,19 @@ export const openPiComputeLease = async (
   const expiresAt = Date.now() + CREDENTIAL_TTL_MS;
   let sandbox: SandboxHandle | undefined;
   let releaseWarm = false;
+  let unsettled = false;
   let workspaceEnv: Record<string, string> = {};
   let environmentNotice: string | undefined;
 
   const attachWorld = async (target: { sandboxId: string; sessionId: string }) => {
     const started = Date.now();
     // Held as this attempt's (its session), so an earlier attempt's late release leaves this one's hold in place.
-    await acquireAgentContainerSlot(host.env, owner.ownerId, target.sandboxId, target.sessionId);
+    const slotStarted = performance.now();
+    if (!container.slotAcquired) {
+      await acquireAgentContainerSlot(host.env, owner.ownerId, target.sandboxId, target.sessionId);
+      if (!container.spare) host.afterContainerSlotAcquired?.(owner, threadId);
+    }
+    const slotMs = Math.round(performance.now() - slotStarted);
     sandbox = sandboxFor(host, { sandboxId: target.sandboxId, size, world, owner: owner.ownerId });
     if (isSlackConversationId(owner.conversationId) && slackEnvironmentsEnabled(host.env)) {
       const egress = await egressForConversation(host.env as Cloudflare.Env, owner.conversationId);
@@ -236,31 +271,41 @@ export const openPiComputeLease = async (
       commandTimeoutMs: COMMAND_TIMEOUT_MS,
       env: executorSessionEnvironment(),
     };
+    const openSessionStarted = performance.now();
     const session: ExecutionSession = await openAgentSession(sandbox, options);
+    const openSessionMs = Math.round(performance.now() - openSessionStarted);
     context.assertActive();
     const coldContainerStartMs = Date.now() - started;
     const restoring = Date.now();
-    await normalizeToolWorkspaceRoot(session, WORLD_ROOT);
-    const materialized = await materializeAgentWorld(session, {
-      secret: builderServiceSecret(host.env),
-      origin: publicOrigin(host),
-      worldRoot: WORLD_ROOT,
-      worldName: world,
-      turnId,
-      attemptGeneration,
-      ttlMs: CREDENTIAL_TTL_MS,
-      timeoutMs: COMMAND_TIMEOUT_MS,
-    });
-    if (!materialized.ok) {
-      host.log("pi_agent_world_materialize_failed", {
-        threadId,
+    // normalizeToolWorkspaceRootLines runs inside worldMaterializationCommand
+    // (or was already executed during spare pre-materialization).
+    const normalizeMs = 0;
+    const materializeStarted = performance.now();
+    if (!session.sessionHints?.worldMaterialized) {
+      const materialized = await materializeAgentWorld(session, {
+        secret: builderServiceSecret(host.env),
+        origin: publicOrigin(host),
+        worldRoot: WORLD_ROOT,
+        worldName: world,
         turnId,
-        exitCode: materialized.result.exitCode,
-        stderr: materialized.result.stderr.trim().slice(-1500),
-        stdout: materialized.result.stdout.trim().slice(-500),
+        attemptGeneration,
+        ttlMs: CREDENTIAL_TTL_MS,
+        timeoutMs: COMMAND_TIMEOUT_MS,
+        view: turnSaveKey({ threadId }),
       });
-      throw new Error(materialized.message);
+      if (!materialized.ok) {
+        host.log("pi_agent_world_materialize_failed", {
+          threadId,
+          turnId,
+          exitCode: materialized.result.exitCode,
+          stderr: materialized.result.stderr.trim().slice(-1500),
+          stdout: materialized.result.stdout.trim().slice(-500),
+        });
+        throw new Error(materialized.message);
+      }
+      await session.markWorldMaterialized?.(world);
     }
+    const materializeMs = Math.round(performance.now() - materializeStarted);
     const repoDir = await prepareSlackRepo(host.env, session, owner.conversationId, publicOrigin(host), host.log, expiresAt);
     await prepareSlackPreviews(host.env, session, owner.conversationId, publicOrigin(host), host.log);
     if (isSlackConversationId(owner.conversationId) && slackEnvironmentsEnabled(host.env)) {
@@ -276,10 +321,16 @@ export const openPiComputeLease = async (
     }
     context.assertActive();
     host.log("pi_agent_world_attached", {
+      conversationId: owner.conversationId,
       threadId,
       turnId,
       attemptGeneration,
+      sandbox: target.sandboxId.slice(0, 16),
       instanceSize: size,
+      slotMs,
+      openSessionMs,
+      normalizeMs,
+      materializeMs,
       containerWaitMs: coldContainerStartMs,
       ...(container.spare ? { spare: true } : {}),
       ms: Date.now() - started,
@@ -287,7 +338,7 @@ export const openPiComputeLease = async (
     return { session, coldContainerStartMs, restoreMs: Date.now() - restoring };
   };
 
-  const prepareBrokerHandoff = async ({ session }: { session: ExecutionSession }) => {
+  const prepareBrokerHandoff = async () => {
     const brokerIdentity = {
       sessionId: piBrokerSessionId(owner.conversationId),
       ownerId: owner.ownerId,
@@ -296,35 +347,42 @@ export const openPiComputeLease = async (
       attemptGeneration,
     };
     const origin = publicOrigin(host);
-    const issued = await issueTurnBrokerCredential({
-      identity: brokerIdentity,
-      endpoint: `${origin}/sessions/${encodeURIComponent(brokerIdentity.sessionId)}/turn-broker`,
-      now: Date.now(),
-      ttlMs: Math.max(1, expiresAt - Date.now()),
-    });
+    const [issued, capability] = await Promise.all([
+      issueTurnBrokerCredential({
+        identity: brokerIdentity,
+        endpoint: `${origin}/sessions/${encodeURIComponent(brokerIdentity.sessionId)}/turn-broker`,
+        now: Date.now(),
+        ttlMs: Math.max(1, expiresAt - Date.now()),
+      }),
+      issueWorldCapability({
+        secret: builderServiceSecret(host.env),
+        worldName: world,
+        turnId,
+        attemptGeneration,
+        now: Date.now(),
+        ttlMs: Math.max(1, expiresAt - Date.now()),
+        view: turnSaveKey({ threadId }),
+      }),
+    ]);
     await host.storage.put(turnBrokerStorageKey(brokerIdentity), issued.record);
     const credentialsPath = turnBrokerCredentialsPath("/workspace");
-    await session.writeFile(credentialsPath, JSON.stringify(issued.handoff));
-    const protectedHandoff = await session.exec(`chmod 600 ${credentialsPath}`);
-    if (!protectedHandoff.success) throw new Error("Turn broker handoff could not be protected.");
     return {
-      turnId,
-      attemptGeneration,
-      threadId,
-      prompt: "",
-      workspaceRestored: true,
-      turnBroker: { credentialsPath },
-      world: {
-        origin,
-        name: world,
-        capability: await issueWorldCapability({
-          secret: builderServiceSecret(host.env),
-          worldName: world,
-          turnId,
-          attemptGeneration,
-          now: Date.now(),
-          ttlMs: Math.max(1, expiresAt - Date.now()),
-        }),
+      handoff: {
+        turnId,
+        attemptGeneration,
+        threadId,
+        prompt: "",
+        workspaceRestored: true,
+        turnBroker: { credentialsPath },
+        world: {
+          origin,
+          name: world,
+          capability,
+        },
+      },
+      credentialsFile: {
+        path: credentialsPath,
+        content: JSON.stringify(issued.handoff),
       },
     };
   };
@@ -342,7 +400,10 @@ export const openPiComputeLease = async (
         processId: options.processId,
       });
     },
-    release: async () => await releasePiCompute(host, record, { warm: releaseWarm }),
+    // An unsettled workspace is neither kept warm nor snapshotted: the container stops and the next lease starts
+    // from the world's last clean sync.
+    release: async () =>
+      await releasePiCompute(host, record, unsettled ? { warm: false, snapshot: false } : { warm: releaseWarm }),
     destroy: async (target) => {
       await releaseAgentContainerSlot(host.env, owner.ownerId, target.sandboxId);
       await sandboxFor(host, { sandboxId: target.sandboxId, size, world, owner: owner.ownerId })
@@ -362,22 +423,29 @@ export const openPiComputeLease = async (
   const ready = (async () => {
     const booted = await attachment.boot(target);
     host.log("pi_agent_workspace_ready", {
+      conversationId: owner.conversationId,
       threadId,
       turnId,
       attemptGeneration,
+      sandbox: record.sandboxId.slice(0, 16),
       containerWaitMs: booted.coldStartMs,
+      restoreMs: booted.restoreMs,
+      dirMs: booted.dirMs ?? 0,
+      brokerMs: booted.brokerMs ?? 0,
+      inputMs: booted.inputMs ?? 0,
+      daemonStartMs: booted.daemonStartMs ?? 0,
+      daemonWaitMs: booted.daemonWaitMs ?? 0,
+      daemonWaitAttempts: booted.daemonWaitAttempts ?? 0,
+      httpBridge: Boolean(booted.httpBridge),
+      bootReportMs: 0,
       ...(container.spare ? { spare: true } : {}),
+      readyAt: Date.now(),
       readyMs: Date.now() - leaseOpened,
     });
-    const report = await attachment.control({ sandboxId: record.sandboxId, control: "boot_report", ...identity });
-    const notices = [
-      ...(environmentNotice ? [environmentNotice] : []),
-      ...(report.status === "boot_report" ? report.notices : []),
-    ];
-    if (notices.length > 0) bootNotice = notices.join(" ");
+    if (environmentNotice) bootNotice = environmentNotice;
   })();
   ready.catch(() => undefined);
-  let quiesced: Promise<{ deliveredFiles: readonly string[] }> | undefined;
+  let quiesced: Promise<{ deliveredFiles: readonly string[]; settled: boolean }> | undefined;
   let releasing: Promise<void> | undefined;
 
   const failure = (message: string): SerializedAgentToolResult => ({
@@ -394,19 +462,29 @@ export const openPiComputeLease = async (
       if (!isAttachedToolName(toolName)) return failure(`${toolName} is not a tool the workspace can run.`);
       await ready;
       context.assertActive();
-      const response = await attachment.callTool({
-        sandboxId: record.sandboxId,
-        request: {
-          version: ATTACHED_TOOL_PROTOCOL_VERSION,
-          ...identity,
-          toolCallId,
-          fingerprint: await attachedToolFingerprint({ toolName, params }),
-          toolName,
-          params,
-        },
-      });
-      if (response.status === "pending") {
-        return failure("That command is still running in the workspace. Wait for it before trying again.");
+      const request = {
+        version: ATTACHED_TOOL_PROTOCOL_VERSION,
+        ...identity,
+        toolCallId,
+        fingerprint: await attachedToolFingerprint({ toolName, params }),
+        toolName,
+        params,
+      } as const;
+      let response = await attachment.callTool({ sandboxId: record.sandboxId, request });
+      // "pending" means this exact call (same id and fingerprint) was already
+      // delivered and is still running. Join it: asking again with the same key
+      // never starts it twice; the daemon answers pending until it finishes,
+      // then the stored result.
+      const joinUntil = Date.now() + PENDING_JOIN_MS;
+      while (response.status === "pending") {
+        if (Date.now() >= joinUntil) {
+          return failure(
+            "That call is still running in the workspace from an earlier delivery and its result did not arrive in time. It was not run again; check its effects before repeating it.",
+          );
+        }
+        await context.cancellation.sleep(PENDING_POLL_MS);
+        context.assertActive();
+        response = await attachment.callTool({ sandboxId: record.sandboxId, request });
       }
       if (response.status !== "completed") return failure(response.error);
       const result = response.result;
@@ -423,7 +501,11 @@ export const openPiComputeLease = async (
           linkedPaths: [...linkedPaths],
           ...identity,
         });
-        return { deliveredFiles: response.status === "quiesced" ? response.deliveredFiles : [] };
+        if (response.status === "unsettled") unsettled = true;
+        return {
+          deliveredFiles: response.status === "quiesced" ? response.deliveredFiles : [],
+          settled: response.status !== "unsettled",
+        };
       })()),
     probePressure: async () => {
       if (!sandbox) return undefined;

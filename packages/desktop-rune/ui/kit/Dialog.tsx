@@ -1,4 +1,5 @@
-import { useContext, type ReactNode } from "react";
+import { Surface } from "../looks/seams";
+import { useContext, useCallback, useRef, type ReactNode } from "react";
 import { font, fontSize, look, radius, useTokens } from "../theme";
 import { useT } from "../i18n";
 import { IconButton } from "./Button";
@@ -9,6 +10,16 @@ import { onPhone } from "../shell/phone";
 import { PhonePhotoViewer, PhotoGallery } from "./PhonePhotoViewer";
 
 const SIZES = { md: { w: 480, h: 512 }, lg: { w: 720, h: 512 }, xl: { w: 860, h: 640 }, page: { w: 1120, h: 820 } } as const;
+const SCRIM_ENTER = { opacity: 0, dur: 0.25 } as const;
+const SCRIM_EXIT = { opacity: 0, dur: 0.15 } as const;
+const DIALOG_ENTER = { opacity: 0, scale: 0.96, dur: 0.3 } as const;
+const DIALOG_EXIT = { opacity: 0, scale: 0.96, dur: 0.15 } as const;
+const DIALOG_TITLE_TEXT = look(fontSize["2xl"], 600, { lh: 1.2, em: -0.03, family: font.display });
+const DIALOG_DESC_TEXT = look(fontSize.md, font.sansWeight, { lh: 1.43 });
+const MODAL_CLICK_OUTSIDE = { clickOutside: true } as const;
+const MODAL_NO_OUTSIDE = { clickOutside: false } as const;
+const LIGHTBOX_CLOSE_ABS = { top: -14, right: -14 } as const;
+const NOOP = () => {};
 
 export type DialogSize = keyof typeof SIZES;
 
@@ -25,7 +36,7 @@ export type DialogProps = {
 
 /** A window-covering scrim that fades in (desktop-ui's dialog and lightbox overlays). */
 export function Scrim({ id, color, onPress }: { id: string; color: string; onPress?: () => void }) {
-  return <box id={id} fixed inset={0} raise={50} fill={color} enter={{ opacity: 0, dur: 0.25 }} exit={{ opacity: 0, dur: 0.15 }} onPress={onPress} />;
+  return <box id={id} fixed inset={0} raise={50} fill={color} enter={SCRIM_ENTER} exit={SCRIM_EXIT} onPress={onPress} />;
 }
 
 /**
@@ -35,20 +46,21 @@ export function Scrim({ id, color, onPress }: { id: string; color: string; onPre
  */
 export function Dialog({ id, open, onOpenChange, size = "md", fit = false, label, closeOnBackdrop = true, children }: DialogProps) {
   const t = useTokens();
-  const g = dialogGlass(t);
+  const onOpenChangeRef = useRef(onOpenChange);
+  onOpenChangeRef.current = onOpenChange;
+  const close = useCallback(() => onOpenChangeRef.current(false), []);
   if (!open) return null;
   const s = SIZES[size];
-  const close = () => onOpenChange(false);
   return (
     <>
       <Scrim id={`${id}-scrim`} color={t.c.scrim} />
       <col id={`${id}-layer`} fixed inset={0} raise={51} center pad={8} onPress={closeOnBackdrop ? close : undefined}>
         <col id={`${id}-container`} w={s.w} maxW="100%" h={fit ? undefined : s.h} maxH="100%" align="center" justify="start">
-          <col
+          <Surface slot="dialog" as="col" variant={size}
             id={id}
             role="dialog"
             label={label}
-            modal={{ clickOutside: closeOnBackdrop }}
+            modal={closeOnBackdrop ? MODAL_CLICK_OUTSIDE : MODAL_NO_OUTSIDE}
             onDismiss={close}
             w="full"
             h={size === "page" ? "full" : undefined}
@@ -62,12 +74,12 @@ export function Dialog({ id, open, onOpenChange, size = "md", fit = false, label
             shadows={g.shadows}
             clip={radius["2xl"]}
             pad={1}
-            enter={g.enter}
-            exit={g.exit}
-            onPress={() => {}}
+            enter={DIALOG_ENTER}
+            exit={DIALOG_EXIT}
+            onPress={NOOP}
           >
             <DismissLayer.Provider value={close}>{children}</DismissLayer.Provider>
-          </col>
+          </Surface>
         </col>
       </col>
     </>
@@ -85,7 +97,7 @@ export function DialogHeader({ children }: { children: ReactNode }) {
 export function DialogTitle({ children }: { children: ReactNode }) {
   const t = useTokens();
   return (
-    <text {...look(fontSize["2xl"], 600, { lh: 1.2, em: -0.03, family: font.display })} color={t.c.textStrong} role="heading" grow={1} shrink>
+    <text {...DIALOG_TITLE_TEXT} color={t.c.textStrong} role="heading" grow={1} shrink>
       {children}
     </text>
   );
@@ -94,7 +106,7 @@ export function DialogTitle({ children }: { children: ReactNode }) {
 export function DialogDescription({ children }: { children: ReactNode }) {
   const t = useTokens();
   return (
-    <text {...look(fontSize.md, font.sansWeight, { lh: 1.43 })} color={t.c.mutedForeground} w="full" pt={0} pr={16} pb={16} pl={24} mt={-8}>
+    <text {...DIALOG_DESC_TEXT} color={t.c.mutedForeground} w="full" pt={0} pr={16} pb={16} pl={24} mt={-8}>
       {children}
     </text>
   );
@@ -122,7 +134,9 @@ export type ImageLightboxProps = { id: string; open: boolean; onOpenChange: (ope
 export function ImageLightbox({ id, open, onOpenChange, src, alt, referrer }: ImageLightboxProps) {
   const tk = useTokens();
   const t = useT();
-  const gallery = useContext(PhotoGallery);
+  const onOpenChangeRef = useRef(onOpenChange);
+  onOpenChangeRef.current = onOpenChange;
+  const close = useCallback(() => onOpenChangeRef.current(false), []);
   if (!open) return null;
   const close = () => onOpenChange(false);
   if (onPhone()) {
@@ -138,13 +152,13 @@ export function ImageLightbox({ id, open, onOpenChange, src, alt, referrer }: Im
           id={id}
           role="dialog"
           label={alt || t("ui.imageLightbox.title")}
-          modal={{ clickOutside: true }}
+          modal={MODAL_CLICK_OUTSIDE}
           onDismiss={close}
           maxW="100%"
           maxH="100%"
-          enter={{ opacity: 0, scale: 0.96, dur: 0.3 }}
-          exit={{ opacity: 0, scale: 0.96, dur: 0.15 }}
-          onPress={() => {}}
+          enter={DIALOG_ENTER}
+          exit={DIALOG_EXIT}
+          onPress={NOOP}
         >
           <image id={`${id}-image`} src={src} {...(referrer ? { referrer } : {})} fit="contain" radius={radius["2xl"]} border={tk.c.borderWeak} shadows={tk.shadow.xl} />
           <box
@@ -153,7 +167,7 @@ export function ImageLightbox({ id, open, onOpenChange, src, alt, referrer }: Im
             label={t("ui.imageLightbox.close")}
             title={t("ui.imageLightbox.close")}
             focusable
-            absolute={{ top: -14, right: -14 }}
+            absolute={LIGHTBOX_CLOSE_ABS}
             w={32}
             h={32}
             radius={16}

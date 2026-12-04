@@ -581,6 +581,8 @@ export const materializeDriveFiles = async (options: {
   workspaceRoot: string;
   owner: WorkspaceOwner;
   workspaceRestored: boolean;
+  /** Set when OwnerGate already observed zero files in the owner's Drive during admission. */
+  driveEmpty?: boolean;
   stateDir: string;
   post: (route: string, body: unknown) => Promise<Response>;
   onProgress?: (message: string) => void;
@@ -612,6 +614,18 @@ export const materializeDriveFiles = async (options: {
   const ledgerPath = path.join(stateDir, LEDGER_FILE);
   const ledgerRead = await readLedger(ledgerPath, workspaceRoot, options.owner);
   const { ledger } = ledgerRead;
+
+  if (
+    options.driveEmpty === true &&
+    ledger.files.size === 0 &&
+    drivePathsInPrompt(options.prompt).length === 0
+  ) {
+    const tree = await listDriveTree(workspaceRoot, stateRelative);
+    if (tree.complete && tree.paths.length === 0) {
+      markTurnStep("driveSyncSkippedEmpty");
+      return emptyDriveSync();
+    }
+  }
 
   const asked = presenceWindow(ledger);
   const syncStartedAt = Date.now();

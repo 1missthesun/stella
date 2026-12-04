@@ -1,7 +1,9 @@
 import type {
+  AgentModelReasoningEffort,
   CloudExecutionSelection,
   LegacyCloudExecutionSelection,
 } from "../agent-engine.js";
+import { NEEDS_ACCOUNT } from "./protocol.js";
 
 export const ENGINE_PROVIDERS = ["anthropic", "chatgpt"] as const;
 export type EngineProvider = (typeof ENGINE_PROVIDERS)[number];
@@ -66,7 +68,13 @@ export type ChatGptSharedRegistration = {
 export type EngineSettings = {
   execution: LegacyCloudExecutionSelection;
   selection?: CloudExecutionSelection;
+  /** When the account's pick was saved; null only when the account has none. */
   selectedAt: number | null;
+  /**
+   * The account has a pick this server can't read (a newer server saved it): `selection` is only a
+   * stand-in, so a device keeps its own model and never writes over the pick. Older servers leave it out.
+   */
+  selectionUnreadable?: true;
   connections: EngineConnection[];
   chatGptRegistrations: ChatGptSharedRegistration[];
   claude?: ClaudeOverview;
@@ -76,6 +84,25 @@ export const isEngineConnectionUsable = (connection: EngineConnection): boolean 
   connection.provider === "anthropic"
     ? (connection.places ?? []).some((place) => place.kind === "cloud")
     : !connection.status && connection.planUsage !== false;
+
+/** The account's pick after a conditional write; `selection` is null when the stored pick is unreadable. */
+export type EngineSelectionWrite = {
+  applied: boolean;
+  selection: CloudExecutionSelection | null;
+  selectedAt: number | null;
+};
+
+/**
+ * Whether a store refused an engine call only because it predates it: the cloud answers
+ * "Unknown function", and a computer's own store asks for an account.
+ */
+export const isUnsupportedEngineCall = (error: unknown): boolean => {
+  const { code, message, reason } = (error ?? {}) as { code?: unknown; message?: unknown; reason?: unknown };
+  return (
+    (code === "NOT_FOUND" && typeof message === "string" && message.startsWith("Unknown function")) ||
+    (code === "FORBIDDEN" && reason === NEEDS_ACCOUNT)
+  );
+};
 
 export type ClaudeLocalLogin = { email: string; plan?: string; isDefault?: boolean };
 
@@ -154,6 +181,19 @@ export type EngineCalls = {
   "engines.setExecution": {
     args: { execution: CloudExecutionSelection };
     result: null;
+  };
+  /** Saves `execution` only if the account has no pick at all; an automatic default, never a user's pick. */
+  "engines.setExecutionIfUnpicked": {
+    args: { execution: CloudExecutionSelection };
+    result: EngineSelectionWrite;
+  };
+  /**
+   * Changes only the effort of the pick the store holds when it runs. CONFLICT when that pick can't
+   * be read or take an effort: callers keep it, never replace it with a whole pick of their own.
+   */
+  "engines.setReasoningEffort": {
+    args: { reasoningEffort: AgentModelReasoningEffort };
+    result: { selection: CloudExecutionSelection };
   };
   /** The models an engine offers: the account's ChatGPT plan, or (from a computer's own store) that computer's ChatGPT or Claude Code. */
   "engines.listModels": {

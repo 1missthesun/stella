@@ -98,6 +98,8 @@ or calls `engine.window.close(id)`. Inside, `windowDrag` / `noWindowDrag` mark d
 | `list` | virtualized column (only rows near the viewport are built); inside a `scrollY` box |
 | `webview` | lazy OS webview (wry) in this element's rect |
 
+On an `image`, `maxRasterPt` optionally caps a static JPEG or PNG blob to the longest needed side (in points, including visual zoom). It does not change the original aspect ratio or layout, and leaves animations untouched.
+
 Containers also take GPU effects (`fx`, `light`, `lit`): see Effects below.
 
 ### Common props (every element)
@@ -364,7 +366,11 @@ Text inside is lit with the surface it sits on.
   SVG's own size) once it has decoded, like `<img>`. It shrinks with the ratio kept to fit the
   room its parent gives it and its own `maxW`/`maxH`, never grows past that size, and isn't
   stretched across a row. With one side set, the other follows the image's ratio. Markdown
-  images also lay out again once they decode.
+  images also lay out again once they decode. Given a new `src`, it keeps drawing the old picture
+  until the new one has loaded and decoded, as `<img>` does. `onLoad({src, w, h})` fires once a
+  source's bytes are in, with the size its header gives (0 × 0 when it can't be read). `preload`
+  (with `w={0} h={0}`) loads and decodes a source without drawing it. Sources the host fetched stay
+  cached (64 MB of the least recently shown) after their last element goes.
 - `icon`: `svg` (the inner body of an `<svg>`, `currentColor` allowed), `view` (viewBox size,
   default 24), `size`, `color`, `spin` (period in seconds). Each distinct body is cached for the
   life of the process, so use `vector` for anything that changes per frame.
@@ -511,10 +517,22 @@ Only rows near the viewport are built. The list must sit inside a `scrollY` box.
   response) and Windows (NavigationStarting). On macOS `mainFrame` is absent and frame
   navigations can arrive too.
 - `onTitle(title)`, `onLoad({phase, url})`, `onReady()`, `onError(error)`.
+- `onCrashed({reason})`: the page stopped (its web process ended: `crashed`, `memory`, `killed`,
+  `ended`; on Linux the web host holding every page ended or stopped answering: `host`). Nothing
+  else stops: the element shows "This page stopped" with a Reload button in place of the page,
+  and `engine.webview.reload(id)` (or the button) loads a new page from the element's props.
+- `onResponsive({responsive})`: the page's web process stopped or started answering (Linux).
 
 **Commands.** `engine.webview.post(id, data)` delivers a `MessageEvent` to the page (as
 `window.postMessage` would). The rest: `eval load loadHtml reload back forward focus blur zoom
 url`.
+
+**Isolation.** Nothing a page or its embedding does can end the app. Every OS runs page content in
+its own web process. On Linux the WebKitGTK views themselves run in one web host process (the
+engine binary run as `stella-engine --web-host`, one for all pages, like Electron's browser
+process) on a Wayland display the engine serves it (`engine/src/nest`): a validating proxy that
+passes the host's surfaces, buffers, input, clipboard and drags through to the real compositor
+and answers any protocol violation by ending the host's connection, never the engine's.
 
 The view is created on first layout, follows the element's rect and visibility, and is destroyed
 on unmount. A `<window>` remounted in the same batch (a hot swap) keeps its webviews: each moves to

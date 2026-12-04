@@ -1,4 +1,5 @@
 import { rpcErrorStatus, type RpcResponse } from "@stella/contracts/backend/protocol";
+import { CLIENT_CAPABILITIES_HEADER, parseClientCapabilities } from "@stella/contracts/backend/client-capabilities";
 import { sha256Hex } from "../hash.js";
 import { readBodyText } from "../http/body.js";
 import { requireCaller } from "../http/caller.js";
@@ -48,8 +49,19 @@ const authenticate = async (
   };
 };
 
-const rpc = async (env: RouteEnv, caller: OwnerCaller, name: string, args: unknown): Promise<RpcResponse> =>
-  await ownerGateStub(env.OWNER_GATES, caller.ownerId).ownerRpc({ name, args, caller });
+const rpc = async (
+  env: RouteEnv,
+  caller: OwnerCaller,
+  name: string,
+  args: unknown,
+  request: Request,
+): Promise<RpcResponse> =>
+  await ownerGateStub(env.OWNER_GATES, caller.ownerId).ownerRpc({
+    name,
+    args,
+    caller,
+    capabilities: parseClientCapabilities(request.headers.get(CLIENT_CAPABILITIES_HEADER)),
+  });
 
 const internal = async (env: RouteEnv, ownerId: string, name: string, args: unknown): Promise<RpcResponse> => {
   const gate = ownerGateStub(env.OWNER_GATES, ownerId);
@@ -76,7 +88,7 @@ const generate = async (request: Request, env: RouteEnv): Promise<Response> => {
   const response = await rpc(env, auth.caller, "media.generate", {
     ...(body as Record<string, unknown>),
     ...(clientRequestKey ? { clientRequestKey, requestHash: await sha256Hex(raw) } : {}),
-  });
+  }, request);
   return response.ok ? json(response.value, 202) : failRpc(response);
 };
 
@@ -86,7 +98,7 @@ const job = async (request: Request, env: RouteEnv): Promise<Response> => {
   if (request.method === "DELETE") {
     const clientRequestKey = request.headers.get("idempotency-key")?.trim();
     if (!clientRequestKey) return fail(400, "Idempotency-Key is required to cancel a media request.");
-    const response = await rpc(env, auth.caller, "media.cancel", { clientRequestKey });
+    const response = await rpc(env, auth.caller, "media.cancel", { clientRequestKey }, request);
     return response.ok ? json(response.value) : failRpc(response);
   }
   const url = new URL(request.url);

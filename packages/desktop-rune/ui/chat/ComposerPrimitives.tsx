@@ -1,3 +1,4 @@
+import { Surface } from "../looks/seams";
 import type { ReactNode } from "react";
 import { useT } from "@/shared/i18n";
 import type { InputKeyEvent } from "../../host/rune-jsx/props";
@@ -73,7 +74,7 @@ function IconButton({ id, title, label, disabled, onPress, onHover, onFocus, kee
     );
   }
   return (
-    <box
+    <Surface slot="composer.control" as="box" variant="tool"
       id={id}
       role="button"
       focusable={!disabled}
@@ -100,25 +101,32 @@ function IconButton({ id, title, label, disabled, onPress, onHover, onFocus, kee
       <box hoverColor={disabled ? undefined : hoverColor} center>
         {children}
       </box>
-    </box>
+    </Surface>
   );
 }
 
-/** Concentric 34×34 r17 raised Liquid Glass bead nested 6px inside the 46px r23 composer pill. */
+/** Standalone circular Liquid Glass + button sitting outside to the left of the composer pill. */
+export const COMPOSER_OUTER_ADD_SIZE = 40;
+/** Legacy alias kept for call sites that reference inset size. */
 export const COMPOSER_INSET_ADD_SIZE = 34;
 
-export function ComposerAddButton({ children, insetGlass = false, ...props }: ButtonBase & { insetGlass?: boolean }) {
+export function ComposerAddButton({
+  children,
+  insetGlass = false,
+  outerGlass = false,
+  ...props
+}: ButtonBase & { insetGlass?: boolean; outerGlass?: boolean }) {
   const tokens = useTokens();
   const look = primitiveLook(tokens);
   const t = useT();
   const label = props.label ?? props.title ?? t("app.chat.composer.add");
   const disabled = props.disabled ?? !props.onPress;
-  if (insetGlass) {
-    const m = chromeGlass(tokens).composerInset;
-    const size = COMPOSER_INSET_ADD_SIZE;
+  if (outerGlass || insetGlass) {
+    const m = outerGlass ? chromeGlass(tokens).controls : chromeGlass(tokens).composerInset;
+    const size = outerGlass ? COMPOSER_OUTER_ADD_SIZE : COMPOSER_INSET_ADD_SIZE;
     const r = size / 2;
     return (
-      <box
+      <Surface slot="composer.control" as="box" variant="add"
         id={props.id}
         role="button"
         focusable={!disabled}
@@ -146,7 +154,7 @@ export function ComposerAddButton({ children, insetGlass = false, ...props }: Bu
         <box hoverColor={disabled ? undefined : tokens.c.textStrong} center>
           {children ?? <Icon icon={withStroke(Icons.stella.Plus, 1.75)} size={16} color={tokens.c.textBase} />}
         </box>
-      </box>
+      </Surface>
     );
   }
   return (
@@ -210,7 +218,7 @@ export function ComposerSubmitButton({ animated = false, disabled, children, id,
     );
   }
   return (
-    <box
+    <Surface slot="composer.control" as="box" variant="send"
       id={id}
       role="button"
       focusable={canSubmit}
@@ -234,7 +242,7 @@ export function ComposerSubmitButton({ animated = false, disabled, children, id,
       onPress={canSubmit ? onPress : undefined}
     >
       {children ?? <Icon icon={withStroke(Icons.stella.ArrowUp, phoneIcons().sendStroke)} size={phoneIcons().send} color={tokens.c.primaryForeground} />}
-    </box>
+    </Surface>
   );
 }
 

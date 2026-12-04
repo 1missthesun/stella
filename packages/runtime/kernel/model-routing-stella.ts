@@ -1,8 +1,10 @@
+import { markStellaGatewayRefusal } from "@stella/contracts/stella-usage-limit";
 import { steadyNow } from "@stella/contracts/server-clock";
 import { fetchWithInactivity, REQUEST_BUDGET_MS } from "@stella/contracts/request-deadline";
 import {
   STELLA_DEEPSEEK_V4_FLASH_UPSTREAM_MODEL,
   STELLA_DEFAULT_UPSTREAM_MODEL,
+  STELLA_MUSE_EMBER_UPSTREAM_MODEL,
 } from "@stella/contracts/stella-api";
 import { Buffer } from "node:buffer";
 import * as Effect from "effect/Effect";
@@ -25,6 +27,7 @@ import {
   GATEWAY_REQUEST_ID_HEADER,
   gatewayRelayBaseUrl,
   type GatewayProtocol,
+  budgetRequiredMicroCents,
 } from "@stella/contracts/gateway/api";
 import { readConfiguredBackendUrl } from "@stella/contracts/stella-api";
 import {
@@ -80,7 +83,8 @@ export const inferManagedGatewayProviderFromModel = (
 ): ManagedGatewayProvider => {
   if (
     model === STELLA_DEEPSEEK_V4_FLASH_UPSTREAM_MODEL ||
-    model === STELLA_DEFAULT_UPSTREAM_MODEL
+    model === STELLA_DEFAULT_UPSTREAM_MODEL ||
+    model === STELLA_MUSE_EMBER_UPSTREAM_MODEL
   ) {
     return "openrouter";
   }
@@ -373,6 +377,19 @@ const errorCodeOf = async (response: Response): Promise<unknown> => {
  */
 const BUDGET_RETRY_DELAYS_MS = [750, 2_000, 4_000] as const;
 
+/** What a budget_exhausted request said it needs held, so the re-mint can fit it. */
+const requiredMicroCentsOf = async (response: Response): Promise<number | undefined> => {
+  if (response.status !== 402) return undefined;
+  try {
+    return budgetRequiredMicroCents(await response.clone().json());
+  } catch {
+    return undefined;
+  }
+};
+
+const mintFor = (required: number | undefined): { minimumMicroCents?: number } =>
+  required === undefined ? {} : { minimumMicroCents: required };
+
 const capabilityBudgetShort = async (response: Response): Promise<boolean> =>
   response.status === 402 && (await errorCodeOf(response)) === "budget_exhausted";
 
@@ -476,7 +493,9 @@ const sessionCapabilityFetch = (
       if (response.status !== 401 && !(await capabilityExhausted(response))) {
         return response;
       }
-      capability = (await session.refreshCapability(firstCapability))?.trim();
+      capability = (
+        await session.refreshCapability(firstCapability, mintFor(await requiredMicroCentsOf(response)))
+      )?.trim();
       if (!capability) return response;
     }
     const retryBody =
@@ -504,14 +523,21 @@ const sessionCapabilityFetch = (
     for (const delayMs of BUDGET_RETRY_DELAYS_MS) {
       if (!(await capabilityBudgetShort(retried))) break;
       await waitFor(delayMs, callerSignal);
-      const next: string | undefined = (await session.refreshCapability(current))?.trim();
+      const next: string | undefined = (
+        await session.refreshCapability(current, mintFor(await requiredMicroCentsOf(retried)))
+      )?.trim();
       if (!next) break;
       current = next;
       retried = await resend(current);
     }
     return retried;
   };
-  return relayFetch;
+  // Stella's own plan refusals carry its mark from here on (see markStellaGatewayRefusal).
+  return async (input, init) =>
+    markStellaGatewayRefusal(
+      await relayFetch(input, init),
+      typeof input === "string" || input instanceof URL ? input.toString() : input.url,
+    );
 };
 
 const STELLA_PROTOCOLS = new Set<string>([

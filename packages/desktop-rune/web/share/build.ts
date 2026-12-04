@@ -34,8 +34,14 @@ const page = await Bun.build({
   minify,
   sourcemap: "none",
   naming: "[name]-[hash].[ext]",
-  define: { "process.env.NODE_ENV": JSON.stringify("production"), "import.meta.hot": "undefined", __STELLA_VIEW_WORKER__: JSON.stringify(viewWorkerFile) },
+  define: {
+    "process.env.NODE_ENV": JSON.stringify("production"),
+    "import.meta.hot": "undefined",
+    "import.meta.env.VITE_STELLA_WEB_BUILD": JSON.stringify("1"),
+    __STELLA_VIEW_WORKER__: JSON.stringify(viewWorkerFile),
+  },
   plugins: [webPlugin, viteCompat],
+  metafile: true,
   throw: false,
 });
 const entry = page.outputs.find((o) => o.kind === "entry-point");
@@ -45,8 +51,32 @@ if (!page.success || !entry) {
 }
 const { css: fontCss } = await buildFonts(outDir, ".");
 const at = (file: string) => `${VIEW_SHARE_ASSET_PREFIX}${path.relative(outDir, file).split(path.sep).join("/").replace(/^\.\//u, "")}`;
-// The sans faces show on first paint; the mono ones load when a view uses them.
-const fontFiles = fs.readdirSync(outDir).filter((f) => /\.(woff2?|ttf|otf)$/u.test(f) && !f.includes("mono"));
+// Only preload the primary UI sans face (Manrope); specialty/mono faces stay in fonts.css and load on demand.
+const fontFiles = fs.readdirSync(outDir).filter((f) => /^manrope-.*\.woff2$/iu.test(f));
+const wasmFile = fs.readdirSync(outDir).find((f) => /^psychoscript_web_bg-.*\.wasm$/iu.test(f));
+
+// Preload every static JS chunk the entry imports plus the view worker so they download in parallel with the WASM.
+const outputs = page.metafile?.outputs ?? {};
+const entryKey = Object.keys(outputs).find((k) => path.resolve(outDir, k) === entry.path);
+const preloadChunks = new Set<string>();
+const visitChunk = (key: string) => {
+  for (const dep of outputs[key]?.imports ?? []) {
+    if (dep.kind !== "import-statement" || !(dep.path in outputs)) continue;
+    const relPath = path.relative(outDir, path.resolve(outDir, dep.path)).split(path.sep).join("/");
+    if (!preloadChunks.has(relPath)) {
+      preloadChunks.add(relPath);
+      visitChunk(dep.path);
+    }
+  }
+};
+if (entryKey) visitChunk(entryKey);
+
+const headPreloads = [
+  ...fontFiles.map((f) => `    <link rel="preload" as="font" type="font/${path.extname(f).slice(1)}" crossorigin href="${VIEW_SHARE_ASSET_PREFIX}${f}" />`),
+  ...(wasmFile ? [`    <link rel="preload" as="fetch" crossorigin href="${VIEW_SHARE_ASSET_PREFIX}${wasmFile}" />`] : []),
+  `    <link rel="modulepreload" crossorigin href="${VIEW_SHARE_ASSET_PREFIX}${viewWorkerFile}" />`,
+  ...[...preloadChunks].map((f) => `    <link rel="modulepreload" crossorigin href="${VIEW_SHARE_ASSET_PREFIX}${f}" />`),
+].join("\n");
 
 const html = `<!doctype html>
 <html lang="en">
@@ -57,7 +87,7 @@ const html = `<!doctype html>
     <meta name="color-scheme" content="light dark" />
     <title>${VIEW_SHARE_TITLE_MARKER}</title>
     <link rel="icon" type="image/svg+xml" href="${VIEW_SHARE_ASSET_PREFIX}stella-logo.svg" />
-${fontFiles.map((f) => `    <link rel="preload" as="font" type="font/${path.extname(f).slice(1)}" crossorigin href="${VIEW_SHARE_ASSET_PREFIX}${f}" />`).join("\n")}
+${headPreloads}
     <link rel="stylesheet" href="${at(path.join(outDir, fontCss))}" />
     <style>:root{--rune-sans:"${font.sans}","Manrope Fallback",system-ui,-apple-system,sans-serif;--rune-mono:"${font.mono}",ui-monospace,SFMono-Regular,Menlo,monospace}html,body{margin:0;height:100%}body{background:#fff}@media (prefers-color-scheme:dark){body{background:#111}}#root{height:100%;display:flex}</style>
     ${VIEW_SHARE_PAYLOAD_MARKER}
@@ -69,7 +99,7 @@ ${fontFiles.map((f) => `    <link rel="preload" as="font" type="font/${path.extn
 </html>
 `;
 fs.writeFileSync(path.join(outRoot, VIEW_SHARE_PAGE_PATH.replace(/^\//u, "")), html);
-fs.copyFileSync(path.join(REPO, "packages", "desktop-ui", "public", "stella-logo.svg"), path.join(outDir, "stella-logo.svg"));
+fs.copyFileSync(path.join(REPO, "packages", "desktop-rune", "public", "stella-logo.svg"), path.join(outDir, "stella-logo.svg"));
 // Every file but the page is named by its content: cache it for good.
 fs.writeFileSync(path.join(outRoot, "_headers"), `${VIEW_SHARE_ASSET_PREFIX}*\n  Cache-Control: public, max-age=31536000, immutable\n  X-Content-Type-Options: nosniff\n${VIEW_SHARE_PAGE_PATH}\n  Cache-Control: no-cache\n`);
 

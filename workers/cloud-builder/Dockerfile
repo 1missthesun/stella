@@ -29,6 +29,7 @@ WORKDIR /opt/stella
 #                      their fonts
 #   squashfs-tools     deterministic Stella-addressed native state archives
 #   tini               PID 1: reaps the daemons that `setsid --fork` orphans
+#   fuse3 rclone       mount earlier tasks' saves read-only at /workspace/saves
 # Deliberately excluded: LibreOffice (+501 MB) so there is no Office-to-PDF
 # conversion, ffmpeg (+294 MB) so there is no transcoding or frame extraction,
 # ghostscript (+53 MB) and tesseract OCR (+25 MB) so scanned PDFs stay opaque.
@@ -44,6 +45,8 @@ RUN DEBIAN_FRONTEND=noninteractive apt-get update \
     util-linux \
     squashfs-tools \
     tini \
+    fuse3 \
+    rclone \
   && update-ca-certificates \
   && rm -rf /var/lib/apt/lists/*
 

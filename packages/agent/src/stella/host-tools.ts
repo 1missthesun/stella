@@ -9,6 +9,7 @@ import {
   needsProviderToolSchemaNormalization,
   normalizeProviderToolInputSchema,
 } from "@stella/runtime/kernel/tools/provider-tool-schema";
+import { getToolArgumentPreparer } from "@stella/runtime/kernel/tools/argument-preparers";
 import { toolCallHoldDetails, type ToolCallHold } from "@stella/contracts/long-tool-call";
 import { watchToolCallAbandonment } from "../engine/abandoned-calls.ts";
 import { StellaAgentDoc } from "./agent-doc.ts";
@@ -81,10 +82,54 @@ export interface StellaToolHost {
   run(call: StellaToolCall, context: Context, onHeld?: (held: boolean) => void): Promise<StellaToolOutcome>;
 }
 
+const cloneJsonValue = (
+  value: unknown,
+  seen?: Set<object>,
+): JsonValue | undefined => {
+  if (value === null || typeof value === "string" || typeof value === "boolean") {
+    return value;
+  }
+  if (typeof value === "number") {
+    return Number.isFinite(value) ? value : null;
+  }
+  if (typeof value === "bigint") {
+    throw new TypeError("BigInt cannot be serialized as JSON");
+  }
+  if (typeof value !== "object") return undefined;
+  if (typeof (value as { toJSON?: unknown }).toJSON === "function") {
+    const serialized = JSON.stringify(value);
+    return serialized === undefined ? undefined : (JSON.parse(serialized) as JsonValue);
+  }
+  const active = seen ?? new Set<object>();
+  if (active.has(value)) {
+    throw new TypeError("Circular structure");
+  }
+  active.add(value);
+  try {
+    if (Array.isArray(value)) {
+      const out: JsonValue[] = new Array(value.length);
+      for (let i = 0; i < value.length; i++) {
+        const entry = cloneJsonValue(value[i], active);
+        out[i] = entry === undefined ? null : entry;
+      }
+      return out;
+    }
+    const out: Record<string, JsonValue> = {};
+    for (const key in value) {
+      if (!Object.hasOwn(value, key)) continue;
+      const entry = cloneJsonValue((value as Record<string, unknown>)[key], active);
+      if (entry !== undefined) out[key] = entry;
+    }
+    return out;
+  } finally {
+    active.delete(value);
+  }
+};
+
 const jsonDetails = (details: unknown): JsonValue | undefined => {
   if (details === undefined) return undefined;
   try {
-    return JSON.parse(JSON.stringify(details)) as JsonValue;
+    return cloneJsonValue(details);
   } catch {
     return undefined;
   }
@@ -102,14 +147,20 @@ type ToolSchema = ToolRegistration["parameters"];
 const providerSchema = (
   spec: StellaToolSpec,
 ): Pick<ToolRegistration, "parameters" | "prepareArguments"> => {
+  // The tool's own repair of arguments models commonly get wrong (Bash's `command` for `cmd`),
+  // run before the call is checked against its schema.
+  const repair = getToolArgumentPreparer(spec.name);
   if (!needsProviderToolSchemaNormalization(spec.parameters)) {
-    return { parameters: spec.parameters as unknown as ToolSchema };
+    return {
+      parameters: spec.parameters as unknown as ToolSchema,
+      ...(repair ? { prepareArguments: (args: unknown) => repair(args) as never } : {}),
+    };
   }
   const original = { name: spec.name, description: spec.description, parameters: spec.parameters as unknown as ToolSchema };
   return {
     parameters: normalizeProviderToolInputSchema(spec.parameters) as unknown as ToolSchema,
     prepareArguments: (args) =>
-      validateToolArguments(original, { type: "toolCall", id: "", name: spec.name, arguments: (args ?? {}) as Parameters<typeof validateToolArguments>[1]["arguments"] }),
+      validateToolArguments(original, { type: "toolCall", id: "", name: spec.name, arguments: ((repair ? repair(args) : args) ?? {}) as Parameters<typeof validateToolArguments>[1]["arguments"] }),
   };
 };
 

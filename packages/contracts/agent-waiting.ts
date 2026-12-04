@@ -2,6 +2,30 @@ import { STELLA_MESSAGE_TARGET } from "./agent-directory.js";
 
 export const WAITING_FOR_MAX_CHARS = 200;
 
+export const WAKERS_MAX = 20;
+
+/**
+ * Longest waker every producer here stays within and every reader accepts: display text is clipped to fit, and the
+ * thread id a teammate waker names (up to 256 characters) never is.
+ */
+export const WAKER_MAX_CHARS = 512;
+
+const clipLine = (text: string, max: number): string => {
+  const line = text.replace(/\s+/g, " ").trim();
+  return line.length <= max ? line : `${line.slice(0, max - 1).trimEnd()}…`;
+};
+
+/**
+ * Wakers as a reader accepts them: at most WAKERS_MAX non-empty strings within WAKER_MAX_CHARS. Any other list is
+ * none, since part of one could misstate what can wake the task.
+ */
+export const validWakers = (wakers: unknown): string[] | undefined =>
+  Array.isArray(wakers) &&
+  wakers.length <= WAKERS_MAX &&
+  wakers.every((waker) => typeof waker === "string" && waker.trim() !== "" && waker.length <= WAKER_MAX_CHARS)
+    ? (wakers as string[])
+    : undefined;
+
 const SCHEDULE_GONE_MARK = "[wake: the schedule \"";
 
 export const isScheduleGoneText = (text: string): boolean => text.trimStart().startsWith(SCHEDULE_GONE_MARK);
@@ -20,7 +44,6 @@ export const isUnlistedWaker = (waker: string): boolean => waker === UNLISTED_SC
 export const waitingResultJson = (finalText: string, waitingFor: string, reply?: string, wakers?: readonly string[]): string =>
   JSON.stringify({ finalText, waitingFor, ...(reply ? { reply } : {}), ...(wakers ? { wakers: wakers.slice(0, WAKERS_MAX) } : {}) });
 
-export const WAKERS_MAX = 20;
 
 export const resultWakers = (resultJson: string | null | undefined): string[] | undefined => {
   if (!resultJson?.trim()) return undefined;
@@ -111,7 +134,9 @@ export const scheduleWaker = (name: string, nextRunAtMs: number): string =>
 /** A helper of the task's own, as one of its wakers: at work, or itself waiting on something live. */
 export const helperWaker = (description: string, waitingFor?: string): string => {
   const name = `"${description.replace(/\s+/g, " ").trim().slice(0, 80)}"`;
-  return waitingFor === undefined ? `your helper ${name} at work` : `your helper ${name}, itself waiting for ${waitingFor}`;
+  return waitingFor === undefined
+    ? `your helper ${name} at work`
+    : `your helper ${name}, itself waiting for ${clipLine(waitingFor, WAITING_FOR_MAX_CHARS)}`;
 };
 
 const TEAMMATE_WAKER_PREFIX = "a reply from \"";

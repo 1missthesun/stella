@@ -429,6 +429,30 @@ const claudeCloudLoginsRoute = async (request: Request, env: AdminEnv): Promise<
   return response instanceof Response ? response : json(response);
 };
 
+/**
+ * Dev test accounts only: make the model gateway fail or reorder this owner's managed upstreams
+ * (`value` in the gateway's `x-stella-test-upstreams` form, e.g. `fail=openrouter:429` or
+ * `or=bogus/fp8,deepinfra/fp8`) for `ttlMs`, desktop and cloud turns alike. Empty `value` clears it.
+ */
+const upstreamFaultsRoute = async (request: Request, env: AdminEnv): Promise<Response> => {
+  const { testAccountsEnabled } = await import("../auth/auth.js");
+  if (!testAccountsEnabled(env)) return fail(404, "Test accounts disabled.", { env: "STELLA_TEST_ACCOUNTS" });
+  const body = await readBody(request);
+  const ownerId = ownerIdOf(body?.ownerId);
+  const value = typeof body?.value === "string" ? body.value.trim() : "";
+  const ttlMs = typeof body?.ttlMs === "number" ? body.ttlMs : 10 * 60_000;
+  if (!ownerId) return fail(400, "Need ownerId, value (x-stella-test-upstreams form; empty clears) and optional ttlMs.");
+  const row = await (env as unknown as Cloudflare.Env).DB?.prepare('SELECT "email" FROM "user" WHERE "id" = ?')
+    .bind(ownerId)
+    .first<{ email: string | null }>();
+  if (!row?.email?.toLowerCase().endsWith("@test.stella.local")) return fail(403, "Test accounts only.");
+  const control = (env as unknown as Cloudflare.Env).MODEL_GATEWAY_CONTROL as unknown as
+    | { setTestUpstreams(args: { ownerId: string; value: string; ttlMs: number }): Promise<{ expiresAt: number | null }> }
+    | undefined;
+  if (!control) return fail(503, "MODEL_GATEWAY_CONTROL is not bound.");
+  return json(await control.setTestUpstreams({ ownerId, value, ttlMs }));
+};
+
 const conversationRestart = async (request: Request, env: AdminEnv): Promise<Response> => {
   const { testAccountsEnabled } = await import("../auth/auth.js");
   if (!testAccountsEnabled(env)) return fail(404, "Test accounts disabled.", { env: "STELLA_TEST_ACCOUNTS" });
@@ -523,6 +547,11 @@ const ROUTES: Record<string, { method: "GET" | "POST"; run: (request: Request, u
     run: async (_request, _url, env) =>
       json(await (await import("../billing/anon-trial.js")).anonTrialStatus(env as unknown as Cloudflare.Env)),
   },
+  "/api/admin/site-guide": {
+    method: "GET",
+    run: async (_request, url, env) =>
+      (await import("../site-guide/route.js")).siteGuideReport(env as unknown as Cloudflare.Env, url),
+  },
   "/api/admin/owners/costs": { method: "GET", run: (_request, url, env) => ownerCosts(url, env) },
   "/api/admin/owners/costs/export": { method: "POST", run: (request, _url, env) => ownerCostsExport(request, env) },
   "/api/admin/costs": {
@@ -544,12 +573,12 @@ const ROUTES: Record<string, { method: "GET" | "POST"; run: (request: Request, u
     run: async (request, _url, env) => {
       const { testAccountsEnabled } = await import("../auth/auth.js");
       if (!testAccountsEnabled(env)) return fail(404, "Test accounts disabled.", { env: "STELLA_TEST_ACCOUNTS" });
-      const body = (await request.json().catch(() => null)) as { now?: unknown } | null;
       const ran = await (await import("../auth/account-deletion.js")).runAccountDeletions(
         env as unknown as Cloudflare.Env,
-        typeof body?.now === "number" && Number.isSafeInteger(body.now) ? body.now : Date.now(),
       );
-      const db = (env as unknown as Cloudflare.Env).DB;
+      const rows = await (env as unknown as Cloudflare.Env).DB?.prepare(
+      "SELECT user_id, email, status, requested_at, due_at, confirmation_sent_at, started_at, owner_closed_at, completed_at, attempts, last_error, notice_state, notice_attempts FROM account_deletions WHERE email IS NULL OR email LIKE '%@test.stella.local' ORDER BY requested_at DESC LIMIT 20",
+    ).all();
       const rows = await db?.prepare(
         "SELECT user_id, email, status, requested_at, due_at, confirmation_sent_at, started_at, owner_closed_at, completed_at, attempts, last_error, notice_state, notice_attempts, apple_manual FROM account_deletions WHERE email IS NULL OR email LIKE '%@test.stella.local' ORDER BY requested_at DESC LIMIT 20",
       ).all<{ user_id: string }>();
@@ -562,6 +591,10 @@ const ROUTES: Record<string, { method: "GET" | "POST"; run: (request: Request, u
       return json({ ran, rows: rows?.results ?? [], appleGrants: grants?.results ?? [] });
     },
   },
+  "/api/admin/test-accounts/upstream-faults": {
+    method: "POST",
+    run: (request, _url, env) => upstreamFaultsRoute(request, env),
+  },
   "/api/admin/test-accounts/conversation-restart": {
     method: "POST",
     run: (request, _url, env) => conversationRestart(request, env),
@@ -569,6 +602,16 @@ const ROUTES: Record<string, { method: "GET" | "POST"; run: (request: Request, u
   "/api/admin/test-accounts/email-probe": {
     method: "POST",
     run: (request, _url, env) => emailProbeRoute(request, env),
+  },
+  "/api/admin/emotes": {
+    method: "POST",
+    run: async (request, _url, env) => {
+      const body = await readBody(request);
+      if (!body) return fail(400, "Expected a JSON body.");
+      const { setEmoteOverride } = await import("../emotes/route.js");
+      const result = await setEmoteOverride(db(env), body, Date.now());
+      return result.ok ? json(result.list) : fail(400, result.error);
+    },
   },
   "/api/admin/secret-rotation/status": {
     method: "GET",

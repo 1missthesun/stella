@@ -4,6 +4,7 @@ import { useSettings } from "../settings.styles";
 import { SettingsCardTitle } from "../settings-card-targets";
 import { useCallback, useEffect, useState } from "react";
 import { authClient } from "@/global/auth/lib/auth-client";
+import { getCachedDateTimeFormat } from "@/app/usage/format";
 import { useT } from "@/shared/i18n";
 
 type PasskeyRow = {
@@ -76,7 +77,7 @@ export function PasskeysCard() {
     [load, t],
   );
 
-  if (window.electronAPI) return null;
+  if (window.desktop) return null;
 
   return (
     <SettingsCard>
@@ -97,7 +98,9 @@ export function PasskeysCard() {
             </T>
             <T w="full" {...s.settingsRowSublabel}>
               {passkey.createdAt
-                ? new Date(passkey.createdAt).toLocaleDateString()
+                ? getCachedDateTimeFormat(undefined, "passkeys:date", {
+                    dateStyle: "short",
+                  }).format(new Date(passkey.createdAt))
                 : ""}
             </T>
           </col>

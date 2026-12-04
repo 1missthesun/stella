@@ -209,6 +209,7 @@ export class ConversationSocket {
   private headSeq = -1;
   private windowStartSeq = 0;
   private floorSeq = 0;
+  private openingResetHandled = false;
   private readonly ahead = new Map<number, JournalRecord>();
   private gapPending = false;
   private noProgressBackfills = 0;
@@ -543,6 +544,7 @@ export class ConversationSocket {
   }
 
   private attach(socket: ConversationChannel): void {
+    this.openingResetHandled = false;
     this.socket = socket;
     this.options.onReadiness?.("socket-created");
     this.lastFrameAtMs = steadyNow();
@@ -675,6 +677,8 @@ export class ConversationSocket {
   }
 
   private handleFrame(frame: ServerFrame): void {
+    const openingResetHandled = this.openingResetHandled;
+    this.openingResetHandled = false;
     switch (frame.type) {
       case "ready":
         this.handleReady(frame);
@@ -697,7 +701,9 @@ export class ConversationSocket {
         });
         return;
       case "reset":
-        this.resetStream(frame.reason);
+        // The opening reset immediately follows ready. If ready already invalidated
+        // the cursor, clearing again discards the newly adopted journal metadata.
+        if (!openingResetHandled) this.resetStream(frame.reason);
         return;
       case "tool":
       case "agents":
@@ -740,11 +746,13 @@ export class ConversationSocket {
     }
 
     const epochChanged = this.epoch !== null && this.epoch !== ready.epoch;
+    const rewound = this.lastSeq > ready.headSeq;
     const unbridgeable =
       this.lastSeq >= 0 && ready.windowStartSeq > this.lastSeq + 1;
     this.epoch = ready.epoch;
-    if (epochChanged || unbridgeable) {
-      this.resetStream(epochChanged ? "epoch" : "window");
+    if (epochChanged || rewound || unbridgeable) {
+      this.resetStream(epochChanged || rewound ? "epoch" : "window");
+      this.openingResetHandled = true;
     }
 
     if (
@@ -814,7 +822,11 @@ export class ConversationSocket {
           : Math.max(this.floorSeq, this.headSeq - INITIAL_WINDOW_RECORDS + 1);
       const toSeq = Math.min(this.headSeq, fromSeq + MAX_RESUME_RECORDS - 1);
       if (toSeq < fromSeq) return;
-      if (!this.budget.take(0)) return;
+      // Out of budget: asked again once it refills, rather than never.
+      if (!this.budget.take(0)) {
+        this.armResumeGrace();
+        return;
+      }
       this.gapPending = true;
       this.send({
         type: "backfill",
@@ -901,6 +913,7 @@ export class ConversationSocket {
     const unresolved = this.lastSeq < throughSeq;
     if (!unresolved) {
       this.noProgressBackfills = 0;
+      this.continueToHead();
       return;
     }
 
@@ -916,6 +929,27 @@ export class ConversationSocket {
     if (!this.gapPending && !this.requestGap(throughSeq)) {
       this.failGapRecovery();
     }
+  }
+
+  /**
+   * After a gap page settles (even one that brought only records already held), the stream is
+   * checked against what it holds: records still buffered past a hole ask for the earliest hole at
+   * once; otherwise, still behind the head the server announced with nothing asked for and no resume
+   * timer due, the next page is asked for from the records actually held. Otherwise a gap that opened
+   * while this page was pending, a resume timer that fired meanwhile, and a page of duplicates would
+   * each leave the rest unasked for until another record or reconnect.
+   */
+  private continueToHead(): void {
+    if (this.gapPending) return;
+    if (this.ahead.size) {
+      if (!this.requestEarliestGap()) this.armResumeGrace();
+      return;
+    }
+    if (this.resumeTimer) return;
+    if (this.headSeq < 0 || this.lastSeq < 0 || this.lastSeq >= this.headSeq) return;
+    if (this.requestGap(this.headSeq)) return;
+    // Out of backfill budget for now: the resume timer asks again.
+    this.armResumeGrace();
   }
 
   private failGapRecovery(): void {
@@ -958,6 +992,7 @@ export class ConversationSocket {
         return;
       }
       this.ahead.set(record.seq, record);
+      this.headSeq = Math.max(this.headSeq, record.seq);
       this.requestGap(record.seq - 1);
       return;
     }
@@ -985,6 +1020,7 @@ export class ConversationSocket {
       return;
     }
     this.options.onEvent({ type: "records", records: applied });
+    this.requestEarliestGap();
     this.armResumeGrace();
   }
 
@@ -1034,6 +1070,12 @@ export class ConversationSocket {
     if (this.catchUpTimer) clearTimeout(this.catchUpTimer);
     this.catchUpTimer = null;
     this.catchUpRecords = [];
+  }
+
+  /** The hole before the earliest record still buffered, asked for unless a page is already on its way. */
+  private requestEarliestGap(): boolean {
+    if (!this.ahead.size) return true;
+    return this.requestGap(Math.min(...this.ahead.keys()) - 1);
   }
 
   private requestGap(throughSeq: number): boolean {

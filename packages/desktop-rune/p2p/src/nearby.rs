@@ -337,11 +337,20 @@ fn track(inner: Arc<Inner>, mut events: impl tokio_stream::Stream<Item = Discove
                         continue;
                     }
                     let addr = endpoint_info.into_endpoint_addr();
+                    let id_str = id.to_string();
                     let watching = {
                         let mut nearby = lock(&inner.nearby);
-                        nearby.addrs.insert(id.to_string(), addr.clone());
+                        nearby.addrs.insert(id_str.clone(), addr.clone());
                         nearby.watching
                     };
+                    // If a paired computer just appeared on the local network while offline, nudge
+                    // its link to reconnect immediately instead of waiting out the backoff timer.
+                    let should_nudge = lock(&inner.computers)
+                        .get(&id_str)
+                        .is_some_and(|l| l.conn.is_none() && !matches!(l.state.get("state").and_then(|s| s.as_str()), Some("revoked" | "not_paired")));
+                    if should_nudge {
+                        client::retry(&inner, Some(&id_str));
+                    }
                     if watching {
                         spawn_probe(&inner, addr);
                     }

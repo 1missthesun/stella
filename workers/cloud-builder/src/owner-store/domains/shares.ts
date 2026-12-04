@@ -1,5 +1,8 @@
 import {
+  parseShareDocument,
   SHARE_CANVAS_PATTERN,
+  SHARE_DOCUMENT_MAX_CHARS,
+  shareDocumentId,
   SHARE_MAX_DRIVE_ASSET_BYTES,
   SHARE_MAX_DRIVE_HTML_BYTES,
   SHARE_MAX_HTML_BYTES,
@@ -8,6 +11,7 @@ import {
   type SavedCanvasShare,
   type SavedDriveDocumentShare,
   type SharedFileLink,
+  type ShareDocument,
   type ShareLink,
   type ShareVisibility,
 } from "@stella/contracts/backend/shares";
@@ -86,6 +90,25 @@ export const SHARES_VIEWS_MIGRATION = {
   ],
 };
 
+/**
+ * A canvas link is kept for the page it shares (`shareDocumentId`), not a file's name: two pages
+ * with one name (two folders', the account's and a paired computer's) each have their own link.
+ * Rows from before have no `document` and are never bound to a page later: a name, or the same HTML,
+ * can be another page's, so a page saved without a bound row gets its own new link and an older
+ * link keeps its audience until its owner revokes it.
+ * `canvas` stays only as older clients' lookup key: on a page's row it is the html tool canvas's
+ * slug, and null on every other page's. An older worker would look links up and change them by name
+ * again, so it must refuse the owner once this is applied (writer floor 1).
+ */
+export const SHARES_DOCUMENT_MIGRATION = {
+  id: "shares.6-document-identity",
+  writerFloor: 1,
+  statements: [
+    "ALTER TABLE shares ADD COLUMN document TEXT",
+    "CREATE UNIQUE INDEX shares_by_document ON shares (document) WHERE document IS NOT NULL",
+  ],
+};
+
 const SHARE_FILE_MAX_BYTES = 500 * 1024 * 1024;
 const MAX_DOCUMENT_ASSETS = 200;
 const ASSET_COPY_CONCURRENCY = 4;
@@ -102,6 +125,7 @@ type ShareRow = {
   file_source_key: string | null;
   asset_count: number;
   view_id: string | null;
+  document: string | null;
 };
 
 const unavailable = () =>
@@ -220,7 +244,36 @@ const toLink = (base: string, row: ShareRow): ShareLink => ({
   canvas: row.canvas,
   file: row.file_path,
   view: row.view_id,
+  document: row.document,
 });
+
+type ShareIdentity = { id: string; document: ShareDocument };
+
+/** A page's identity as links are kept by: an account Drive path in its one normal form. */
+const identityOf = (raw: string): ShareIdentity => {
+  const parsed = parseShareDocument(raw);
+  if (!parsed) throw new RpcError("BAD_REQUEST", "This page can't be shared by link.");
+  const document: ShareDocument =
+    parsed.kind === "drive" ? { kind: "drive", path: normalizeDrivePath(parsed.path) } : parsed;
+  return { id: shareDocumentId(document), document };
+};
+
+/** An older Stella changing a page's link without naming the page: it can't show the link is that page's. */
+const documentRequired = () =>
+  new RpcError("BAD_REQUEST", "Update Stella to change this page's link.", {
+    reason: "share_document_required",
+  });
+
+/** The link saved for this page; a link from before links carried their page is never one. */
+const rowForPage = (db: OwnerDbReader, identity: ShareIdentity): ShareRow | null =>
+  db.one<ShareRow>("SELECT * FROM shares WHERE document = ?", identity.id);
+
+/** Older clients look links up by `canvas`: only the html tool canvas's own row carries it. */
+const canvasAliasFor = (db: OwnerDbReader, identity: ShareIdentity): string | null =>
+  identity.document.kind === "canvas" &&
+  !db.one<{ slug: string }>("SELECT slug FROM shares WHERE canvas = ?", identity.document.slug)
+    ? identity.document.slug
+    : null;
 
 const generateSlug = (): string => {
   const bytes = crypto.getRandomValues(new Uint8Array(16));
@@ -255,8 +308,23 @@ const readCanvasShare = (
   canvas: string,
 ): ShareLink | null => {
   const row = db.one<ShareRow>(
-    "SELECT * FROM shares WHERE canvas = ? AND expires_at > ?",
+    "SELECT * FROM shares WHERE canvas = ? AND expires_at > ? AND (document IS NULL OR document = ?)",
     canvas,
+    now,
+    shareDocumentId({ kind: "canvas", slug: canvas }),
+  );
+  return row ? toLink(baseUrlOf(env), row) : null;
+};
+
+const readDocumentShare = (
+  db: OwnerDbReader,
+  env: Cloudflare.Env,
+  now: number,
+  document: string,
+): ShareLink | null => {
+  const row = db.one<ShareRow>(
+    "SELECT * FROM shares WHERE document = ? AND expires_at > ?",
+    identityOf(document).id,
     now,
   );
   return row ? toLink(baseUrlOf(env), row) : null;
@@ -315,13 +383,28 @@ const forgetFailedPut = async (
   }
 };
 
-const save = async (
-  ctx: OwnerContext,
-  args: { canvas: string; html: string; title?: string; visibility?: ShareVisibility },
-): Promise<SavedCanvasShare> => {
+type SaveArgs = {
+  canvas?: string;
+  document?: string;
+  html: string;
+  title?: string;
+  visibility?: ShareVisibility;
+};
+
+/**
+ * Without a `document`, a save names only a canvas slug: the html tool saving the canvas it made.
+ * Older share buttons call it the same way for any page by its file's name, so a nameless save
+ * never makes a link public or private.
+ */
+const save = async (ctx: OwnerContext, args: SaveArgs): Promise<SavedCanvasShare> => {
   bucketOf(ctx.env);
   const base = baseUrlOf(ctx.env);
   const { bytes, title } = validateDocument(args.html, args.title);
+  if (args.document === undefined && args.visibility !== undefined) throw documentRequired();
+  if (args.document === undefined && args.canvas === undefined) {
+    throw new RpcError("BAD_REQUEST", "Say which page this link is for.");
+  }
+  const identity = identityOf(args.document ?? shareDocumentId({ kind: "canvas", slug: args.canvas! }));
   enforceOwnerRateLimit(
     ctx.db,
     ctx.now,
@@ -330,7 +413,7 @@ const save = async (
     "Too many canvases saved. Please wait a moment.",
   );
   const expiresAt = ctx.now + SHARE_TTL_MS;
-  const existing = ctx.db.one<ShareRow>("SELECT * FROM shares WHERE canvas = ?", args.canvas);
+  const existing = rowForPage(ctx.db, identity);
 
   if (existing) {
     const visibility = args.visibility ?? visibilityOf(existing);
@@ -364,15 +447,16 @@ const save = async (
   const slug = generateSlug();
   const key = keyForSlug(slug);
   ctx.db.run(
-    `INSERT INTO shares (slug, title, r2_key, created_at, expires_at, canvas, visibility)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO shares (slug, title, r2_key, created_at, expires_at, canvas, visibility, document)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
     slug,
     title,
     key,
     ctx.now,
     expiresAt,
-    args.canvas,
+    canvasAliasFor(ctx.db, identity),
     visibility,
+    identity.id,
   );
   ctx.jobs.schedule(EXPIRE_JOB, expiresAt, { slug }, { id: expireJobId(slug) });
   try {
@@ -386,7 +470,7 @@ const save = async (
 
 const setVisibility = async (
   ctx: OwnerContext,
-  args: { slug: string; visibility: ShareVisibility },
+  args: { slug: string; visibility: ShareVisibility; document?: string },
 ): Promise<SavedCanvasShare> => {
   const base = baseUrlOf(ctx.env);
   const bucket = bucketOf(ctx.env);
@@ -405,6 +489,14 @@ const setVisibility = async (
   if (!row) throw new RpcError("NOT_FOUND", "Share not found.");
   if (row.file_path) {
     throw new RpcError("BAD_REQUEST", "A shared file's link is always public. Revoke it to stop sharing.");
+  }
+  // A page's link (or one kept by a file's name before links carried their page) changes only for
+  // the page it was saved for; a view's link and an unnamed published one are their slug's alone.
+  if (row.document !== null || row.canvas !== null) {
+    if (args.document === undefined) throw documentRequired();
+    if (row.document === null || row.document !== identityOf(args.document).id) {
+      throw new RpcError("NOT_FOUND", "This link belongs to another page.");
+    }
   }
   const result = (visibility: ShareVisibility): SavedCanvasShare => ({
     url: buildCanvasShareUrl(base, row.slug),
@@ -610,7 +702,7 @@ const documentAssetPaths = (html: string, documentPath: string): string[] => {
 
 const saveDriveDocument = async (
   ctx: OwnerContext,
-  args: { canvas: string; path: string; title?: string; visibility?: ShareVisibility },
+  args: { canvas?: string; document?: string; path: string; title?: string; visibility?: ShareVisibility },
 ): Promise<SavedDriveDocumentShare> => {
   const bucket = bucketOf(ctx.env);
   const base = baseUrlOf(ctx.env);
@@ -619,6 +711,11 @@ const saveDriveDocument = async (
   const path = normalizeDrivePath(args.path);
   if (!/\.html?$/iu.test(path)) {
     throw new RpcError("BAD_REQUEST", "Only HTML pages can be published this way.");
+  }
+  // The page is the account Drive file at `path`; older clients' `canvas` names only a former lookup key.
+  const identity = identityOf(shareDocumentId({ kind: "drive", path }));
+  if (args.document !== undefined && identityOf(args.document).id !== identity.id) {
+    throw new RpcError("BAD_REQUEST", "This link is for another page.");
   }
   const file = getFile(ctx.db, PERSONAL_DRIVE_SPACE, path);
   if (!file) throw new RpcError("NOT_FOUND", "That file is not in your drive.");
@@ -671,7 +768,7 @@ const saveDriveDocument = async (
   }
 
   const expiresAt = ctx.now + SHARE_TTL_MS;
-  const existing = ctx.db.one<ShareRow>("SELECT * FROM shares WHERE canvas = ?", args.canvas);
+  const existing = rowForPage(ctx.db, identity);
   const visibility = args.visibility ?? (existing ? visibilityOf(existing) : "private");
   const slug = existing?.slug ?? generateSlug();
   const key = existing?.r2_key ?? keyForSlug(slug);
@@ -684,15 +781,16 @@ const saveDriveDocument = async (
     );
   } else {
     ctx.db.run(
-      `INSERT INTO shares (slug, title, r2_key, created_at, expires_at, canvas, visibility)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO shares (slug, title, r2_key, created_at, expires_at, canvas, visibility, document)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
       slug,
       title,
       key,
       ctx.now,
       expiresAt,
-      args.canvas,
+      null,
       visibility,
+      identity.id,
     );
   }
   ctx.jobs.schedule(EXPIRE_JOB, expiresAt, { slug }, { id: expireJobId(slug) });
@@ -883,8 +981,11 @@ const readViewShare = (
   return row ? toLink(baseUrlOf(env), row) : null;
 };
 
+const documentArg = () => string({ min: 7, max: SHARE_DOCUMENT_MAX_CHARS });
+
 const saveArgs = object({
-  canvas: string({ min: 1, max: 64, pattern: SHARE_CANVAS_PATTERN }),
+  canvas: optional(string({ min: 1, max: 64, pattern: SHARE_CANVAS_PATTERN })),
+  document: optional(documentArg()),
   html: string({ max: SHARE_MAX_HTML_BYTES }),
   title: optional(string({ max: SHARE_MAX_TITLE_CHARS * 4 })),
   visibility: optional(literal("private", "public")),
@@ -940,6 +1041,7 @@ export const sharesDomain = {
     SHARES_FILE_MIGRATION,
     SHARES_ASSETS_MIGRATION,
     SHARES_VIEWS_MIGRATION,
+    SHARES_DOCUMENT_MIGRATION,
   ],
   calls: {
     "shares.publish": {
@@ -960,7 +1062,8 @@ export const sharesDomain = {
     "shares.saveDriveDocument": {
       scope: "owner",
       parse: object({
-        canvas: string({ min: 1, max: 64, pattern: SHARE_CANVAS_PATTERN }),
+        canvas: optional(string({ min: 1, max: 64, pattern: SHARE_CANVAS_PATTERN })),
+        document: optional(documentArg()),
         path: string({ min: 1, max: 4_000 }),
         title: optional(string({ max: SHARE_MAX_TITLE_CHARS * 4 })),
         visibility: optional(literal("private", "public")),
@@ -972,6 +1075,7 @@ export const sharesDomain = {
       parse: object({
         slug: string({ min: 1, max: 128 }),
         visibility: literal("private", "public"),
+        document: optional(documentArg()),
       }),
       handler: setVisibility,
     },
@@ -1007,6 +1111,10 @@ export const sharesDomain = {
     "shares.canvas": {
       parse: object({ canvas: string({ min: 1, max: 64, pattern: SHARE_CANVAS_PATTERN }) }),
       read: (ctx, args) => readCanvasShare(ctx.db, ctx.env, ctx.now, args.canvas),
+    },
+    "shares.document": {
+      parse: object({ document: documentArg() }),
+      read: (ctx, args) => readDocumentShare(ctx.db, ctx.env, ctx.now, args.document),
     },
     "shares.view": {
       parse: object({ viewId: string({ min: 3, max: 300, pattern: VIEW_INDEX_ID_PATTERN }) }),

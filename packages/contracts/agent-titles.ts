@@ -282,6 +282,92 @@ const readAgentFacts = (record: AgentTitleRecord): readonly AgentFact[] => {
   return facts;
 };
 
+export const journalAgents = (
+  records: readonly AgentTitleRecord[],
+): Map<string, JournalAgent> => {
+  const agents = new Map<string, JournalAgent>();
+  const hinted = new Map<string, string>();
+  const spawnDescriptions = new Map<string, string>();
+  const messageTargets = new Map<string, string>();
+  const followUps = new Map<string, Set<string>>();
+  const agentFor = (threadId: string): JournalAgent => {
+    let agent = agents.get(threadId);
+    if (!agent) {
+      agent = {};
+      agents.set(threadId, agent);
+    }
+  | { kind: "wake"; threadId: string; title?: string; status: TaskLifecycleStatus }
+  | { kind: "note"; threadId: string; title: string };
+
+const NO_FACTS: readonly AgentFact[] = [];
+const recordFacts = new WeakMap<AgentTitleRecord, readonly AgentFact[]>();
+
+const agentFacts = (record: AgentTitleRecord): readonly AgentFact[] => {
+  if (!touchesAgents(record)) return NO_FACTS;
+  let facts = recordFacts.get(record);
+  if (!facts) {
+    facts = readAgentFacts(record);
+    recordFacts.set(record, facts);
+  }
+  return facts;
+};
+
+const readAgentFacts = (record: AgentTitleRecord): readonly AgentFact[] => {
+  if (record.kind === "card") {
+    const card = lifecycleCard(record.card);
+    return card ? [{ kind: "named", ...card }] : NO_FACTS;
+  }
+  if (record.kind !== "message" || !record.payload) return NO_FACTS;
+  const payload = record.payload;
+  const facts: AgentFact[] = [];
+  if (record.role === "assistant") {
+    if (!Array.isArray(payload.content)) return NO_FACTS;
+    for (const block of payload.content) {
+      const entry = asRecord(block);
+      if (entry?.type !== "toolCall") continue;
+      const callId = nonEmpty(entry.id);
+      if (!callId) continue;
+      const args = asRecord(entry.arguments);
+      if (entry.name === "spawn_agent") {
+        const description = nonEmpty(args?.description);
+        if (description) facts.push({ kind: "spawn-call", callId, description });
+      } else if (entry.name === "send_message") {
+        const target = nonEmpty(args?.thread_id);
+        if (!target) continue;
+        const message = nonEmpty(args?.message);
+        facts.push({ kind: "message-call", callId, target, ...(message ? { followUp: followUpLabel(message) } : {}) });
+      }
+    }
+    return facts;
+  }
+  if (record.role === "toolResult") {
+    const json = resultJson(record, payload);
+    const callId = nonEmpty(payload.toolCallId);
+    const spawn = payload.toolName === "spawn_agent";
+    const send = payload.toolName === "send_message";
+    const threadId = resultThreadId(payload, json, undefined);
+    const description = nonEmpty(asRecord(payload.details)?.description);
+    const status = resultStatus(payload, json);
+    return [
+      {
+        kind: "result",
+        ...(threadId ? { threadId } : {}),
+        ...(send && callId ? { targetCallId: callId } : {}),
+        ...(description ? { description } : {}),
+        ...(spawn && callId ? { spawnCallId: callId } : {}),
+        ...(status ? { status } : {}),
+      },
+    ];
+  }
+  if (record.role === "user") {
+    const wake = wakeAgent(record);
+    if (wake) facts.push({ kind: "wake", ...wake });
+    const note = agentNoteSender(payloadText(payload));
+    if (note) facts.push({ kind: "note", ...note });
+  }
+  return facts;
+};
+
 type JournalAgentsFold = {
   agents: Map<string, JournalAgent>;
   hinted: Map<string, string>;
@@ -318,42 +404,44 @@ const foldAgentRecord = (fold: JournalAgentsFold, record: AgentTitleRecord): voi
   const settle = (threadId: string, status: TaskLifecycleStatus | undefined) => {
     if (status) agentIn(agents, threadId).status = status;
   };
-  for (const fact of agentFacts(record)) {
-    switch (fact.kind) {
-      case "named":
-        name(fact.threadId, fact.title);
-        settle(fact.threadId, fact.status);
-        break;
-      case "spawn-call":
-        spawnDescriptions.set(fact.callId, fact.description);
-        break;
-      case "message-call": {
-        messageTargets.set(fact.callId, fact.target);
-        if (fact.followUp === undefined) break;
-        const labels = followUps.get(fact.target) ?? new Set<string>();
-        labels.add(fact.followUp);
-        followUps.set(fact.target, labels);
-        break;
+  for (const record of records) {
+    for (const fact of agentFacts(record)) {
+      switch (fact.kind) {
+        case "named":
+          name(fact.threadId, fact.title);
+          settle(fact.threadId, fact.status);
+          break;
+        case "spawn-call":
+          spawnDescriptions.set(fact.callId, fact.description);
+          break;
+        case "message-call": {
+          messageTargets.set(fact.callId, fact.target);
+          if (fact.followUp === undefined) break;
+          const labels = followUps.get(fact.target) ?? new Set<string>();
+          labels.add(fact.followUp);
+          followUps.set(fact.target, labels);
+          break;
+        }
+        case "result": {
+          const threadId =
+            fact.threadId ?? (fact.targetCallId ? messageTargets.get(fact.targetCallId) : undefined);
+          if (!threadId) break;
+          name(
+            threadId,
+            fact.description ?? (fact.spawnCallId ? spawnDescriptions.get(fact.spawnCallId) : undefined),
+          );
+          settle(threadId, fact.status);
+          break;
+        }
+        case "wake":
+          if (!followUps.get(fact.threadId)?.has(fact.title ?? "")) hint(fact.threadId, fact.title);
+          settle(fact.threadId, fact.status);
+          break;
+        case "note":
+          hint(fact.threadId, fact.title);
+          settle(fact.threadId, "running");
+          break;
       }
-      case "result": {
-        const threadId =
-          fact.threadId ?? (fact.targetCallId ? messageTargets.get(fact.targetCallId) : undefined);
-        if (!threadId) break;
-        name(
-          threadId,
-          fact.description ?? (fact.spawnCallId ? spawnDescriptions.get(fact.spawnCallId) : undefined),
-        );
-        settle(threadId, fact.status);
-        break;
-      }
-      case "wake":
-        if (!followUps.get(fact.threadId)?.has(fact.title ?? "")) hint(fact.threadId, fact.title);
-        settle(fact.threadId, fact.status);
-        break;
-      case "note":
-        hint(fact.threadId, fact.title);
-        settle(fact.threadId, "running");
-        break;
     }
   }
 };

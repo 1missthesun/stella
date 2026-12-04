@@ -4,7 +4,14 @@
 // an upload lands at the URL `drive.prepareUpload` hands out, `drive.finalizeUpload` makes it the
 // file's content, and `drive.fileUrl` signs a short-lived URL to read it. Paired devices reach the
 // same rows and bytes over the device link.
-import type { DriveFile, DriveFileRecord, DriveFileUrl, DriveFileVersions, DrivePagePreview } from "@stella/contracts/backend/drive";
+import type {
+  DriveFile,
+  DriveFileRecord,
+  DriveFileUrl,
+  DriveFileVersions,
+  DriveFinalizeResult,
+  DrivePagePreview,
+} from "@stella/contracts/backend/drive";
 import { DRIVE_VERSIONS_MAX_PATHS } from "@stella/contracts/backend/drive";
 import {
   isHtmlPagePath,
@@ -13,6 +20,8 @@ import {
   PAGE_PREVIEW_SOURCE_MAX_BYTES,
   type PagePreviewShape,
 } from "@stella/contracts/page-preview";
+import { listingHidesInternalFiles, NOT_HIDDEN_DRIVE_PATH_SQL } from "@stella/contracts/drive-hidden-paths";
+import { driveListRange, driveListRangeSql } from "@stella/contracts/drive-list-range";
 import { array, boolean, literal, number, object, optional, string } from "../args.js";
 import { RpcError } from "../errors.js";
 import { enforceOwnerRateLimit } from "../rate-limit.js";
@@ -77,9 +86,81 @@ export const LOCAL_DRIVE_MIGRATION = {
   ],
 };
 
+/**
+ * Each file's creation (`file_id`): kept through new versions of its content, new when a path is used
+ * again after its file was deleted. Which account took a file (`local_owner_imports`, the localImports
+ * domain, which every store with this Drive runs first) follows it and goes when it is deleted.
+ * Claims earlier versions made by path move to the file at that path, unless that file was made after
+ * the claim, when it is another file.
+ */
+export const LOCAL_DRIVE_FILE_IDENTITY_MIGRATION = {
+  id: "localDrive.2-file-identity",
+  statements: [
+    "ALTER TABLE local_drive_files ADD COLUMN file_id TEXT",
+    "UPDATE local_drive_files SET file_id = lower(hex(randomblob(16))) WHERE file_id IS NULL",
+    "CREATE UNIQUE INDEX local_drive_files_file_id ON local_drive_files (file_id)",
+    `INSERT OR IGNORE INTO local_owner_imports (item, subject, mark, updated_at)
+       SELECT 'file:' || f.file_id, c.subject,
+              CASE WHEN c.mark = CAST(f.updated_at AS TEXT) THEN f.blob ELSE c.mark END,
+              c.updated_at
+         FROM local_owner_imports c JOIN local_drive_files f ON c.item = 'drive:' || f.path
+        WHERE f.created_at <= c.updated_at`,
+    "DELETE FROM local_owner_imports WHERE substr(item, 1, 6) = 'drive:'",
+    `CREATE TRIGGER local_drive_files_deleted AFTER DELETE ON local_drive_files
+     BEGIN
+       DELETE FROM local_owner_imports WHERE item = 'file:' || OLD.file_id;
+     END`,
+  ],
+};
+
+/** Which upload installed each file's current content, so a late finalize can tell its own from another's. */
+export const LOCAL_DRIVE_UPLOAD_RECEIPT_MIGRATION = {
+  id: "localDrive.3-upload-receipt",
+  statements: ["ALTER TABLE local_drive_files ADD COLUMN upload_id TEXT"],
+};
+
+/**
+ * A receipt names the content its upload installed (`upload_blob`, a blob name never used for any
+ * other content), not just the upload: it holds only while the file's content is still that blob.
+ * Any write that changes the content or the upload without naming the same blob as the receipt's
+ * (an older version of this app writing after a downgrade, which knows nothing of receipts or
+ * keeps the column as it was) drops the receipt, by trigger, so no later finalize can take bytes
+ * it didn't install as its own. Receipts written before this one can't be told apart from such
+ * stale ones and go too: a late retry of one of those uploads is asked to upload again.
+ *
+ * Uploads also record whether they create (`create_only`), as the account's Drive does: one asked
+ * to at prepare, or prepared while its path was empty, keeps a file that appeared there since.
+ */
+export const LOCAL_DRIVE_RECEIPT_BLOB_MIGRATION = {
+  id: "localDrive.4-receipt-blob",
+  statements: [
+    "ALTER TABLE local_drive_files ADD COLUMN upload_blob TEXT",
+    "ALTER TABLE local_drive_uploads ADD COLUMN create_only INTEGER NOT NULL DEFAULT 0",
+    "UPDATE local_drive_files SET upload_id = NULL WHERE upload_id IS NOT NULL",
+    `CREATE TRIGGER local_drive_files_receipt_insert AFTER INSERT ON local_drive_files
+     WHEN NEW.upload_id IS NOT NULL AND NEW.upload_blob IS NOT NEW.blob
+     BEGIN
+       UPDATE local_drive_files SET upload_id = NULL, upload_blob = NULL WHERE path = NEW.path;
+     END`,
+    `CREATE TRIGGER local_drive_files_receipt_update AFTER UPDATE OF blob, upload_id, upload_blob ON local_drive_files
+     WHEN NEW.upload_id IS NOT NULL AND NEW.upload_blob IS NOT NEW.blob
+     BEGIN
+       UPDATE local_drive_files SET upload_id = NULL, upload_blob = NULL WHERE path = NEW.path;
+     END`,
+  ],
+};
+
+/** Whether any file still names a blob is one lookup, not a pass over every file. */
+export const LOCAL_DRIVE_BLOB_INDEX_MIGRATION = {
+  id: "localDrive.5-blob-index",
+  statements: ["CREATE INDEX IF NOT EXISTS local_drive_files_blob ON local_drive_files (blob)"],
+};
+
 type FileRow = {
   path: string;
   blob: string;
+  upload_id: string | null;
+  upload_blob: string | null;
   name: string;
   size_bytes: number;
   content_type: string;
@@ -88,7 +169,14 @@ type FileRow = {
   updated_at: number;
 };
 
-type UploadRow = { upload_id: string; path: string; content_type: string; claimed_bytes: number; expires_at: number };
+type UploadRow = {
+  upload_id: string;
+  path: string;
+  content_type: string;
+  claimed_bytes: number;
+  expires_at: number;
+  create_only: number;
+};
 
 const invalid = (message: string) => new RpcError("BAD_REQUEST", message);
 
@@ -140,18 +228,25 @@ const recordOf = (row: FileRow): DriveFileRecord => ({
   updatedAt: row.updated_at,
 });
 
-const listFiles = (db: OwnerDbReader, args: { prefix?: string; limit?: number }): DriveFile[] => {
+/** A page of the Drive's files: under `prefix` in path order, past `after` when given (a path, or a folder ending in `/` to skip); without a prefix, the newest first. */
+const listFiles = (db: OwnerDbReader, args: { prefix?: string; limit?: number; after?: string }): DriveFile[] => listPage(db, args, 0).files;
+
+const listPage = (db: OwnerDbReader, args: { prefix?: string; limit?: number; after?: string }, extra: 0 | 1): { files: DriveFile[]; more: boolean } => {
   const prefix = normalizePrefix(args.prefix);
-  const limit = Math.min(MAX_LIST_LIMIT, Math.max(1, Math.floor(args.limit ?? DEFAULT_LIST_LIMIT)));
+  const pageLimit = Math.min(MAX_LIST_LIMIT, Math.max(1, Math.floor(args.limit ?? DEFAULT_LIST_LIMIT)));
+  const limit = pageLimit + extra;
+  const range = driveListRangeSql(driveListRange(prefix, args.after));
+  // Stella's own dot-folder files are left out before the limit unless the listing asks for them (drive-hidden-paths).
+  const hideInternal = listingHidesInternalFiles(prefix);
+  const hidden = hideInternal ? ` AND ${NOT_HIDDEN_DRIVE_PATH_SQL}` : "";
   const rows = prefix
     ? db.all<FileRow>(
-        "SELECT * FROM local_drive_files WHERE path >= ? AND path < ? ORDER BY path LIMIT ?",
-        prefix,
-        `${prefix}\uffff`,
+        `SELECT * FROM local_drive_files WHERE ${range.sql}${hidden} ORDER BY path LIMIT ?`,
+        ...range.values,
         limit,
       )
-    : db.all<FileRow>("SELECT * FROM local_drive_files ORDER BY updated_at DESC, path LIMIT ?", limit);
-  return rows.map(fileOf);
+    : db.all<FileRow>(`SELECT * FROM local_drive_files${hideInternal ? ` WHERE ${NOT_HIDDEN_DRIVE_PATH_SQL}` : ""} ORDER BY updated_at DESC, path LIMIT ?`, limit);
+  return { files: rows.slice(0, pageLimit).map(fileOf), more: rows.length > pageLimit };
 };
 
 const fileVersions = (db: OwnerDbReader, paths: string[]): DriveFileVersions => {
@@ -177,15 +272,35 @@ const sweepUploads = (ctx: OwnerCoreContext, blobs: LocalDriveBlobs): void => {
   }
 };
 
+/** Removes content once no file names it; decided under the writer lock, so no other connection is mid-way to naming it. */
 const releaseBlob = (ctx: OwnerCoreContext, blobs: LocalDriveBlobs, blob: string): void => {
-  if (!ctx.db.one("SELECT 1 AS found FROM local_drive_files WHERE blob = ?", blob)) blobs.remove(blob);
+  const release = () => {
+    if (!ctx.db.one("SELECT 1 AS found FROM local_drive_files WHERE blob = ?", blob)) blobs.remove(blob);
+  };
+  if (ctx.db.transaction) ctx.db.transaction(release);
+  else release();
 };
+
+/** Whether a file's current content is what `uploadId` installed: its receipt, and the blob it names still the file's. */
+const hasReceipt = (row: FileRow, uploadId: string): boolean =>
+  row.upload_id === uploadId && row.upload_blob !== null && row.upload_blob === row.blob;
+
+type FinalizeOutcome =
+  | { kind: "done"; record: DriveFinalizeResult; replaced: string | null }
+  | { kind: "kept"; record: DriveFinalizeResult; uploadId: string }
+  | { kind: "refused"; uploadId: string; error: RpcError };
 
 const pathArg = string({ min: 1, max: MAX_PATH_LENGTH * 4 });
 
 export const createLocalDrive = (blobs: LocalDriveBlobs): CoreDomain => ({
   name: "localDrive",
-  migrations: [LOCAL_DRIVE_MIGRATION],
+  migrations: [
+    LOCAL_DRIVE_MIGRATION,
+    LOCAL_DRIVE_FILE_IDENTITY_MIGRATION,
+    LOCAL_DRIVE_UPLOAD_RECEIPT_MIGRATION,
+    LOCAL_DRIVE_RECEIPT_BLOB_MIGRATION,
+    LOCAL_DRIVE_BLOB_INDEX_MIGRATION,
+  ],
   calls: {
     "drive.prepareUpload": {
       scope: "owner",
@@ -194,6 +309,7 @@ export const createLocalDrive = (blobs: LocalDriveBlobs): CoreDomain => ({
         sizeBytes: number({ min: 0 }),
         contentType: optional(string({ max: 1_000 })),
         sendWithoutSavingIfFull: optional(boolean()),
+        ifAbsent: optional(boolean()),
       }),
       handler: (ctx, args) => {
         enforceOwnerRateLimit(ctx.db, ctx.now, "drive.upload", { count: 120, windowMs: 60_000 }, "Too many drive uploads. Wait a moment and try again.");
@@ -204,13 +320,15 @@ export const createLocalDrive = (blobs: LocalDriveBlobs): CoreDomain => ({
         const contentType = normalizeContentType(args.contentType);
         const uploadId = crypto.randomUUID();
         const expiresAt = ctx.now + UPLOAD_TTL_MS;
+        const createOnly = args.ifAbsent === true || !ctx.db.one("SELECT 1 AS found FROM local_drive_files WHERE path = ?", path);
         ctx.db.run(
-          "INSERT INTO local_drive_uploads (upload_id, path, content_type, claimed_bytes, expires_at) VALUES (?, ?, ?, ?, ?)",
+          "INSERT INTO local_drive_uploads (upload_id, path, content_type, claimed_bytes, expires_at, create_only) VALUES (?, ?, ?, ?, ?, ?)",
           uploadId,
           path,
           contentType,
           sizeBytes,
           expiresAt,
+          createOnly ? 1 : 0,
         );
         return { path, uploadId, uploadUrl: blobs.uploadUrl(uploadId, expiresAt), contentType };
       },
@@ -222,65 +340,94 @@ export const createLocalDrive = (blobs: LocalDriveBlobs): CoreDomain => ({
         uploadId: string({ min: 1, max: 200 }),
         contentType: optional(string({ max: 1_000 })),
         source: optional(string({ max: 200 })),
+        ifAbsent: optional(boolean()),
       }),
-      handler: (ctx, args) => {
+      handler: (ctx, args): DriveFinalizeResult => {
         const path = normalizeLocalDrivePath(args.path);
-        const pending = ctx.db.one<UploadRow>("SELECT * FROM local_drive_uploads WHERE upload_id = ?", args.uploadId.trim());
-        if (!pending) {
-          const installed = ctx.db.one<FileRow>("SELECT * FROM local_drive_files WHERE path = ?", path);
-          if (installed) return recordOf(installed);
-          throw new RpcError("NOT_FOUND", "That upload is no longer pending. Start the upload again.", { reason: "upload_not_found" });
-        }
-        if (pending.path !== path) throw invalid("Upload id does not belong to that drive path.");
-        const staged = blobs.staged(pending.upload_id);
-        if (staged === null) throw new RpcError("NOT_FOUND", "That upload did not reach storage. Try uploading again.", { reason: "upload_not_found" });
-        if (staged !== pending.claimed_bytes) {
-          // Larger than it said, or cut short (a send that broke off): either way not the file it named.
-          ctx.db.run("DELETE FROM local_drive_uploads WHERE upload_id = ?", pending.upload_id);
-          blobs.discard(pending.upload_id);
-          throw invalid(
-            staged > pending.claimed_bytes
-              ? "The upload is larger than it said it would be."
-              : "The upload didn't arrive whole. Start the upload again.",
-          );
-        }
-        const contentType = args.contentType ? normalizeContentType(args.contentType) : pending.content_type;
-        // The rows change and the bytes become the file's in one transaction. The bytes move last:
+        const uploadId = args.uploadId.trim();
+        if (!ctx.db.transaction) throw new RpcError("UNAVAILABLE", "This store can't finalize uploads.");
+        // Everything finalize decides on (the pending upload, the receipt, the file it replaces)
+        // is read, and its answer returned, inside one write transaction, so another connection to
+        // this file can't change the rows between the check and the answer. The bytes move last:
         // a failure before that leaves the upload pending; the commit failing after it removes
-        // them, so no bytes are left that no file names.
-        const blob = blobs.name();
-        let moved = false;
-        const inTransaction = ctx.db.transaction ?? (<T,>(fn: () => T): T => fn());
-        let previous: FileRow | null;
+        // them, so no bytes are left that no file names. An upload refused for its size leaves
+        // its pending row in the transaction and its bytes after it commits.
+        let moved: string | null = null;
+        let outcome: FinalizeOutcome;
         try {
-          previous = inTransaction(() => {
-            const replaced = ctx.db.one<FileRow>("SELECT * FROM local_drive_files WHERE path = ?", path);
+          outcome = ctx.db.transaction((): FinalizeOutcome => {
+            moved = null;
+            const installed = ctx.db.one<FileRow>("SELECT * FROM local_drive_files WHERE path = ?", path);
+            const pending = ctx.db.one<UploadRow>("SELECT * FROM local_drive_uploads WHERE upload_id = ?", uploadId);
+            if (!pending) {
+              if (installed && hasReceipt(installed, uploadId)) return { kind: "done", record: recordOf(installed), replaced: null };
+              if (args.ifAbsent && installed) return { kind: "done", record: { ...recordOf(installed), keptExisting: true }, replaced: null };
+              throw new RpcError("NOT_FOUND", "That upload is no longer pending. Start the upload again.", { reason: "upload_not_found" });
+            }
+            if (pending.path !== path) throw invalid("Upload id does not belong to that drive path.");
+            if ((args.ifAbsent || pending.create_only === 1) && installed) {
+              ctx.db.run("DELETE FROM local_drive_uploads WHERE upload_id = ?", pending.upload_id);
+              return { kind: "kept", record: { ...recordOf(installed), keptExisting: true }, uploadId: pending.upload_id };
+            }
+            const staged = blobs.staged(pending.upload_id);
+            if (staged === null) throw new RpcError("NOT_FOUND", "That upload did not reach storage. Try uploading again.", { reason: "upload_not_found" });
+            if (staged !== pending.claimed_bytes) {
+              // Larger than it said, or cut short (a send that broke off): either way not the file it named.
+              ctx.db.run("DELETE FROM local_drive_uploads WHERE upload_id = ?", pending.upload_id);
+              return {
+                kind: "refused",
+                uploadId: pending.upload_id,
+                error: invalid(
+                  staged > pending.claimed_bytes
+                    ? "The upload is larger than it said it would be."
+                    : "The upload didn't arrive whole. Start the upload again.",
+                ),
+              };
+            }
+            const contentType = args.contentType ? normalizeContentType(args.contentType) : pending.content_type;
+            const blob = blobs.name();
             const now = Date.now();
             ctx.db.run("DELETE FROM local_drive_uploads WHERE upload_id = ?", pending.upload_id);
             ctx.db.run(
-              `INSERT INTO local_drive_files (path, blob, name, size_bytes, content_type, source, created_at, updated_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-               ON CONFLICT(path) DO UPDATE SET blob = excluded.blob, name = excluded.name, size_bytes = excluded.size_bytes,
-                 content_type = excluded.content_type, source = excluded.source, updated_at = excluded.updated_at`,
+              `INSERT INTO local_drive_files (path, file_id, blob, upload_id, upload_blob, name, size_bytes, content_type, source, created_at, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+               ON CONFLICT(path) DO UPDATE SET blob = excluded.blob, upload_id = excluded.upload_id, upload_blob = excluded.upload_blob,
+                 name = excluded.name, size_bytes = excluded.size_bytes, content_type = excluded.content_type,
+                 source = excluded.source, updated_at = excluded.updated_at`,
               path,
+              crypto.randomUUID(),
+              blob,
+              pending.upload_id,
               blob,
               nameOf(path),
               staged,
               contentType,
               args.source?.trim() || "upload",
-              replaced?.created_at ?? now,
+              installed?.created_at ?? now,
               now,
             );
+            const written = ctx.db.one<FileRow>("SELECT * FROM local_drive_files WHERE path = ?", path);
+            if (!written || written.blob !== blob || !hasReceipt(written, pending.upload_id)) {
+              throw new RpcError("INTERNAL", "The upload couldn't be recorded as this file's content.");
+            }
             blobs.commit(pending.upload_id, blob);
-            moved = true;
-            return replaced;
+            moved = blob;
+            return { kind: "done", record: recordOf(written), replaced: installed && installed.blob !== blob ? installed.blob : null };
           });
         } catch (error) {
-          if (moved) blobs.remove(blob);
+          if (moved) blobs.remove(moved);
           throw error;
         }
-        if (previous && previous.blob !== blob) releaseBlob(ctx, blobs, previous.blob);
-        return recordOf(ctx.db.one<FileRow>("SELECT * FROM local_drive_files WHERE path = ?", path)!);
+        if (outcome.kind === "refused") {
+          blobs.discard(outcome.uploadId);
+          throw outcome.error;
+        }
+        if (outcome.kind === "kept") {
+          blobs.discard(outcome.uploadId);
+          return outcome.record;
+        }
+        if (outcome.replaced) releaseBlob(ctx, blobs, outcome.replaced);
+        return outcome.record;
       },
     },
     "drive.fileUrl": {
@@ -337,8 +484,8 @@ export const createLocalDrive = (blobs: LocalDriveBlobs): CoreDomain => ({
     },
     "drive.list": {
       scope: "owner",
-      parse: object({ prefix: optional(string({ max: 4_000 })), limit: optional(number({ min: 1, max: MAX_LIST_LIMIT })) }),
-      handler: (ctx, args) => ({ files: listFiles(ctx.db, args) }),
+      parse: object({ prefix: optional(string({ max: 4_000 })), limit: optional(number({ min: 1, max: MAX_LIST_LIMIT })), after: optional(string({ max: 4_000 })) }),
+      handler: (ctx, args) => listPage(ctx.db, args, 1),
     },
   },
   views: {

@@ -31,8 +31,9 @@ import {
   type Harness,
   type SettledSubmissionRecord,
 } from "@earendil-works/pi-durable";
+import { CURRENT_SQLITE_SCHEMA_VERSION } from "@earendil-works/pi-durable/storage/sqlite";
 import { openDurableObjectSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/cloudflare";
-import { dropPiTableSnapshot, keepPiTableSnapshots, snapshotPiTablesBeforeUpgrade } from "./pi-table-snapshot.js";
+import { dropPiTableSnapshot, keepPiTableSnapshots, snapshotPiTablesBeforeUpgrade, stepBackPiTables } from "./pi-table-snapshot.js";
 import {
   appendedEntries,
   onConversationChange,
@@ -274,6 +275,8 @@ export type PiAgentLedgerEvent = {
   depth: number;
   turnId: string;
   authority: PiAuthority;
+  /** The container size the agent was started with (its role's `workspace`), sent when a run starts. */
+  workspace?: import("@stella/contracts/turn-plane/turn-start").AgentWorkspaceSize;
   ended?: {
     outcome: import("@stella/contracts/agent-status").AgentAttemptOutcome;
     text?: string;
@@ -390,6 +393,7 @@ export type PiRuntimeOptions = {
   agentStarted?(event: PiAgentInfo & { threadId: string; turnId: string }): void;
   /** Takes the owner's spare agent container for a new agent thread (see `PiComputeHost`). */
   claimAgentSpare?: PiComputeHost["claimAgentSpare"];
+  afterContainerSlotAcquired?: PiComputeHost["afterContainerSlotAcquired"];
   agentStopped?(event: PiAgentInfo & { threadId: string; turnId: string }): void;
   agentWaiting?(event: PiAgentInfo & { threadId: string; turnId: string; waitingFor: string }): void;
   wakeSources?(threadId: string, authority: PiAuthority): Promise<string[]>;
@@ -883,6 +887,7 @@ export class PiConversationRuntime {
       executionContext: async () =>
         this.#binding?.sources.executionContext ?? (await this.#agentState()).executionContext,
       locale: async () => (this.#binding ? this.#binding.sources.locale : (await this.#agentState()).locale),
+      account: async () => "signed_in",
       codeHistory: async (agentType) => {
         if (agentType !== "orchestrator") return true;
         const sources = await turn();
@@ -1170,7 +1175,12 @@ export class PiConversationRuntime {
         this.#runStarted(run.threadId);
         this.#notify(active.sessionId);
         this.#options.heartbeat();
-        this.#options.log("pi_agent_run_started", { threadId: run.threadId, turnId });
+        this.#options.log("pi_agent_run_started", {
+          conversationId: authority.conversationId,
+          threadId: run.threadId,
+          turnId,
+          startedAt: active.startedAt,
+        });
         void this.#lease(run.agentConversationId as ConversationId, active, context).catch((error: unknown) =>
           this.#options.report(error),
         );
@@ -1411,6 +1421,9 @@ export class PiConversationRuntime {
         return;
       }
     }
+    const workspace = ended
+      ? undefined
+      : (await (await this.open()).harness.snapshot(StellaAgentDoc, run.agentConversationId, context))?.workspace;
     this.#options.agentLedger({
       threadId: run.threadId,
       attempt: run.attempt,
@@ -1419,6 +1432,7 @@ export class PiConversationRuntime {
       depth: run.depth,
       turnId,
       authority,
+      ...(workspace ? { workspace } : {}),
       ...(ended ? { ended } : {}),
     });
   }
@@ -1453,18 +1467,25 @@ export class PiConversationRuntime {
       storage: this.#options.storage,
       log: this.#options.log,
       ...(this.#options.claimAgentSpare ? { claimAgentSpare: this.#options.claimAgentSpare } : {}),
+      ...(this.#options.afterContainerSlotAcquired
+        ? { afterContainerSlotAcquired: this.#options.afterContainerSlotAcquired }
+        : {}),
     };
   }
 
   async #attachedTool(call: PiAttachedToolCall, context: Context): Promise<SerializedAgentToolResult> {
+    const toolRequestedAt = Date.now();
+    const toolT0 = performance.now();
     const { harness } = await this.open();
     const agentConversationId = call.conversationId as ConversationId;
     const sessionId = await this.#providerSession(harness, agentConversationId, context);
     const active = await this.#agentRun(sessionId, context.abortSignal);
+    const leaseStart = performance.now();
     const held = await this.#lease(agentConversationId, active, context).catch((error: unknown) => {
       const budget = containerBudgetMessage(error);
       throw budget ? new Error(budget) : error;
     });
+    const isFirstTool = !held.used;
     held.inFlight += 1;
     const signal = context.abortSignal;
     const stop = () => {
@@ -1474,7 +1495,26 @@ export class PiConversationRuntime {
     try {
       signal?.throwIfAborted();
       held.used = true;
-      return await held.lease.call({ toolCallId: call.callId, toolName: call.toolName, params: call.params });
+      await held.lease.ready;
+      const leaseReadyAt = Date.now();
+      const leaseWaitMs = Math.round(performance.now() - leaseStart);
+      const callStart = performance.now();
+      const result = await held.lease.call({ toolCallId: call.callId, toolName: call.toolName, params: call.params });
+      if (isFirstTool) {
+        this.#options.log("pi_agent_first_tool_timing", {
+          conversationId: active.authority.conversationId,
+          threadId: active.run.threadId,
+          turnId: active.turnId,
+          toolName: call.toolName,
+          requestedAt: toolRequestedAt,
+          leaseReadyAt,
+          finishedAt: Date.now(),
+          leaseWaitMs,
+          callMs: Math.round(performance.now() - callStart),
+          totalMs: Math.round(performance.now() - toolT0),
+        });
+      }
+      return result;
     } catch (error) {
       void this.#dropLease(agentConversationId, held).catch((dropError: unknown) => this.#options.report(dropError));
       const budget = containerBudgetMessage(error);
@@ -1512,6 +1552,14 @@ export class PiConversationRuntime {
         return { deviceId: device.deviceId, name };
       },
       moveAgent: async (move) => await this.#moveAgent(move),
+      settleMove: async (move) => {
+        const { authority } = await this.#agentState();
+        return await this.#ownerCallSent<AgentThreadCalls["agentThreads.settleMove"]["result"]>(authority, "agentThreads.cloudSettleMove", {
+          ownerGeneration: authority.ownerGeneration,
+          moveId: await this.#handoffId(authority, move),
+          threadId: move.threadId,
+        });
+      },
       standing: async (deviceId) => {
         const { authority } = await this.#agentState();
         const listed = await this.#gate(authority)
@@ -1564,8 +1612,20 @@ export class PiConversationRuntime {
       args,
       ownerGeneration: authority.ownerGeneration,
     })) as RpcResponse<T>;
-    if (!response.ok) throw Object.assign(new Error(response.error.message), { reason: response.error.reason });
+    if (!response.ok) {
+      throw Object.assign(new Error(response.error.message), { code: response.error.code, reason: response.error.reason });
+    }
     return response.value;
+  }
+
+  /** An owner call whose request may have reached the owner store: a failure with no answer from it is of unknown fate. */
+  async #ownerCallSent<T>(authority: PiAuthority, name: string, args: unknown): Promise<T> {
+    try {
+      return await this.#ownerCall<T>(authority, name, args);
+    } catch (error) {
+      if (typeof (error as { code?: unknown } | null)?.code === "string") throw error;
+      throw Object.assign(new Error(error instanceof Error ? error.message : String(error)), { code: "UNAVAILABLE" });
+    }
   }
 
   #agentLogTransport(): AgentLogTransport | undefined {
@@ -1584,6 +1644,10 @@ export class PiConversationRuntime {
     };
   }
 
+  async #handoffId(authority: PiAuthority, move: Pick<AgentMove, "threadId" | "key">): Promise<string> {
+    return `move:${(await sha256Hex(`${authority.conversationId}\0${move.threadId}\0${move.key}`)).slice(0, 40)}`;
+  }
+
   async #moveAgent(move: AgentMove): Promise<{ where: string } | { error: string }> {
     if (move.deviceId === AGENT_MOVE_CLOUD) return { error: "You already run in the cloud." };
     try {
@@ -1594,8 +1658,8 @@ export class PiConversationRuntime {
     const { authority } = await this.#agentState();
     const brief = move.brief.length > 6_000 ? `${move.brief.slice(0, 6_000)}\n[brief cut]` : move.brief;
     const model = agentMoveModel(move.model, move.thinkingLevel);
-    const handoffId = `move:${(await sha256Hex(`${authority.conversationId}\0${move.threadId}\0${move.key}`)).slice(0, 40)}`;
-    const moved = await this.#ownerCall<AgentThreadCalls["agentThreads.handoff"]["result"]>(authority, "agentThreads.cloudHandoff", {
+    const handoffId = await this.#handoffId(authority, move);
+    const moved = await this.#ownerCallSent<AgentThreadCalls["agentThreads.handoff"]["result"]>(authority, "agentThreads.cloudHandoff", {
       ownerGeneration: authority.ownerGeneration,
       handoffId,
       threadId: move.threadId,
@@ -1704,8 +1768,11 @@ export class PiConversationRuntime {
     if (up) {
       try {
         const linked = [...new Set([...held.linked, ...answerLinkedPaths(end.answer ?? "")])];
-        const { deliveredFiles } = await lease.quiesce(linked);
-        this.#options.log("pi_agent_quiesced", { threadId: held.threadId, delivered: deliveredFiles.length });
+        const { deliveredFiles, settled } = await lease.quiesce(linked);
+        this.#options.log(settled ? "pi_agent_quiesced" : "pi_agent_quiesce_unsettled", {
+          threadId: held.threadId,
+          delivered: deliveredFiles.length,
+        });
       } catch (error) {
         this.#options.report(error);
       }
@@ -1865,6 +1932,7 @@ export class PiConversationRuntime {
       } else if (snapshotPiTablesBeforeUpgrade(this.#options.storage) === "taken") {
         this.#options.log("pi_tables_kept_before_upgrade", {});
       }
+      if (stepBackPiTables(this.#options.storage, CURRENT_SQLITE_SCHEMA_VERSION) === "stepped-back") this.#options.log("pi_tables_stepped_back", {});
       const storage = await openDurableObjectSqliteStorage(this.#options.storage);
       const handoffAt = parseHandoffTokens(this.#options.env.STELLA_HANDOFF_AT_TOKENS);
       let rootId: ConversationId | undefined;
@@ -1964,7 +2032,7 @@ export class PiConversationRuntime {
     if (agent.model && (agent.model.provider !== model.provider || agent.model.modelId !== model.modelId)) {
       const window =
         model.provider === CLAUDE_CODE_PROVIDER_ID
-          ? (this.#claudeCode?.contextWindow(model.modelId) ?? 0)
+          ? (this.#claudeCode?.handoverWindow(model.modelId, "orchestrator") ?? 0)
           : (this.#models.getModel(model.provider, model.modelId)?.contextWindow ?? 0);
       const handover = { from: `${agent.model.provider}/${agent.model.modelId}`, to: `${model.provider}/${model.modelId}` };
       const fit = await fitForHandover({

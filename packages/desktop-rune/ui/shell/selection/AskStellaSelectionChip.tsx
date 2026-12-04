@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { dispatchComposeText } from "@/shared/lib/stella-orb-chat";
-import type { Layout } from "../../../host/rune-jsx/props";
 import { Icon, Icons, StellaMark } from "../../kit";
 import { engine } from "../../kit/engine";
 import { parseColorOr } from "@stella/theme";
@@ -20,21 +19,7 @@ const MAIN_WINDOW = "main";
 type Rect = { x: number; y: number; w: number; h: number };
 type ChipState = { n: number | null; text: string; rect: Rect; left: number; top: number; clearCanvas?: () => void };
 
-const hideZones = new Map<string, Layout>();
 let pointerOnChip = false;
-
-/** desktop-ui's `SELECTION_HIDE_SELECTORS`: a selection centred inside a registered surface (the chat tab, the top bar) gets no chip. */
-export function setSelectionHideZone(id: string, rect: Layout | null): void {
-  if (rect) hideZones.set(id, rect);
-  else hideZones.delete(id);
-}
-
-const insideHideZone = (r: Rect) => {
-  const cx = r.x + r.w / 2;
-  const cy = r.y + r.h / 2;
-  for (const z of hideZones.values()) if (cx >= z.x && cx <= z.x + z.w && cy >= z.y && cy <= z.y + z.h) return true;
-  return false;
-};
 
 type CanvasSelection = { text: string; rect: Rect; clear: () => void } | null;
 const canvasListeners = new Set<(s: CanvasSelection) => void>();
@@ -54,7 +39,7 @@ const computePillPosition = (r: Rect) => {
 };
 
 const chipState = (n: number | null, text: string, rect: Rect | undefined, clearCanvas?: () => void): ChipState | null => {
-  if (!rect || text.trim().length < MIN_CHARS || (rect.w === 0 && rect.h === 0) || (n !== null && insideHideZone(rect))) return null;
+  if (!rect || text.trim().length < MIN_CHARS || (rect.w === 0 && rect.h === 0)) return null;
   return { n, text, rect, ...computePillPosition(rect), clearCanvas };
 };
 
@@ -179,7 +164,7 @@ export function AskStellaSelectionChip() {
     if (current.n === null) current.clearCanvas?.();
     else void stella.engine.blur(MAIN_WINDOW).catch(() => {});
     const chatContext = { window: null, browserUrl: null, selectedText: text, regionScreenshots: [] };
-    window.electronAPI?.capture?.setContext?.(chatContext);
+    window.desktop?.capture?.setContext?.(chatContext);
     dispatchComposeText({ text: "", chatContext, selectedText: text });
   }, []);
 

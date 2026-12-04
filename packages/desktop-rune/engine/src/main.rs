@@ -16,6 +16,7 @@ mod commands;
 mod control;
 #[cfg(target_os = "linux")]
 mod desktop_fonts;
+mod dictation;
 mod display_watch;
 mod engine;
 mod fx;
@@ -30,11 +31,13 @@ mod markdown;
 mod media;
 mod metrics;
 mod mic;
+mod motion;
 mod props;
 mod protocol;
 mod pump;
 mod scroll_indicator;
 mod services;
+mod sleep_block;
 mod style;
 mod surface;
 mod swap_view;
@@ -55,7 +58,9 @@ mod webview_input;
 #[cfg(all(target_os = "linux", feature = "webview"))]
 mod webview_popups;
 #[cfg(all(target_os = "linux", feature = "webview"))]
-mod webview_wayland;
+mod nest;
+#[cfg(all(target_os = "linux", feature = "webview"))]
+mod webhost;
 mod windows;
 
 use std::process::{Child, Command, Stdio};
@@ -241,6 +246,17 @@ fn pinned_bun(root: &str) -> Option<String> {
     bin.is_file().then(|| bin.to_string_lossy().into_owned())
 }
 
+/// `layer-pages`: a webview in a raised layer (a dialog) shows, over what that layer and the ones
+/// below it draw.
+/// `mic-prepare`: `mic.prepare` opens the dictation microphone ahead of its `mic.start`, and the
+/// capture reports `signal` (mic.rs).
+/// `audio-stream`: `audio.play {stream: true}` plays bytes as `audio.feed` hands them over (audio.rs).
+/// `local-dictation`: `dictation.*` local Phonon-2.5 speech-to-text engine on Windows and Linux (dictation.rs). Space-separated.
+#[cfg(not(target_os = "macos"))]
+const ENGINE_FEATURES: &str = "layer-pages mic-prepare webview-sync-safe audio-stream local-dictation";
+#[cfg(target_os = "macos")]
+const ENGINE_FEATURES: &str = "layer-pages mic-prepare webview-sync-safe audio-stream";
+
 fn spawn_ts() -> Boot {
     let root = std::env::var("STELLA_RUNE_ROOT").unwrap_or_else(|_| {
         let exe = std::env::current_exe().ok();
@@ -250,6 +266,8 @@ fn spawn_ts() -> Boot {
     let host = format!("{root}/host/main.tsx");
     let mut cmd = Command::new(&bun);
     cmd.arg(&host).args(std::env::args_os().skip(1)).current_dir(&root).stderr(Stdio::inherit());
+    // What the UI may rely on that an older engine lacks, for source run on an older pinned engine.
+    cmd.env("STELLA_RUNE_ENGINE_FEATURES", ENGINE_FEATURES);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -277,25 +295,36 @@ fn spawn_ts() -> Boot {
 
 /// The main window comes on screen with the host's first content, which shows it
 /// (`apply_window_props`), not with the empty frame before it; or a second after launch when
-/// the host has sent none.
-#[cfg(target_os = "macos")]
+/// the host has sent none. On Windows Rune keeps a shown window cloaked until that frame lands,
+/// so it appears with the launch screen instead of the engine's empty dark frame. Linux windows
+/// map with their first buffer, which is the host's when it is ready in time. That first show is
+/// the launch's open, so it takes the focus as a window opened visible would.
+#[cfg(any(target_os = "macos", windows))]
 fn hidden_until_content(mut options: rune::WindowOptions, p: &props::Props) -> rune::WindowOptions {
     if p.visible.is_some() {
         return options;
     }
     options.visible = false;
+    windows::OPENS_ON_CONTENT.store(true, std::sync::atomic::Ordering::Release);
     std::thread::spawn(|| {
         std::thread::sleep(std::time::Duration::from_secs(1));
         if !windows::MAIN_BOUND.load(std::sync::atomic::Ordering::Acquire)
+            && windows::OPENS_ON_CONTENT.swap(false, std::sync::atomic::Ordering::AcqRel)
             && let Some(app) = services::APP.get()
         {
-            app.show();
+            if windows::opens_inactive() { app.show() } else { app.open() }
         }
     });
     options
 }
 
 fn main() {
+    // The web host: the same binary, run as a child that owns every web frame on Linux, so a page,
+    // WebKit or display fault ends that process and never the app (see webhost/mod.rs).
+    #[cfg(all(target_os = "linux", feature = "webview"))]
+    if std::env::args().nth(1).as_deref() == Some("--web-host") {
+        std::process::exit(webhost::host::run());
+    }
     #[cfg(target_os = "macos")]
     if let Some(code) = keychain::run_from_args() {
         std::process::exit(code);
@@ -303,6 +332,15 @@ fn main() {
     trim::init();
     #[cfg(unix)]
     block_quit_signals();
+    // DXBC for the engine's own WGSL pipelines (light blit, swap effects), so DX12 doesn't compile
+    // them with FXC on the window thread; Rune's own come with Rune.
+    #[cfg(windows)]
+    {
+        mod dxbc {
+            include!("dxbc/wgpu_dxbc_table.rs");
+        }
+        rune::render::add_precompiled_dxbc(dxbc::SPANS, include_bytes!("dxbc/wgpu_dxbc.bin"));
+    }
     metrics::mark_process_start();
     #[cfg(target_os = "linux")]
     let desktop_fonts = desktop_fonts::start();
@@ -380,7 +418,7 @@ fn main() {
         options.position = Some(at);
         options.logical_position = None;
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     let options = hidden_until_content(options, &p);
     let app = windows::decorate_main(app, &p).window_options(options);
     #[cfg(target_os = "linux")]
@@ -397,6 +435,19 @@ fn main() {
     let schemes = std::env::var("STELLA_RUNE_URL_SCHEMES").unwrap_or_else(|_| "stella".into());
     rune::url_schemes(schemes.split(',').map(str::trim).filter(|s| !s.is_empty()));
     let app = app.on_open_url(|_s: &mut Win, url: &str, _tx| engine::send(serde_json::json!({ "t": "open-url", "url": url })));
+    // A reopen (macOS: the Dock icon, or opening Stella again while it runs) goes to the host,
+    // which owns the primary window: after ⌘W main destroyed its window object, so Rune's default
+    // (unhide the native window hidden last) would bring back a window with nothing bound to it,
+    // and a visible viewer would stop it from bringing back anything. Without a host, the default.
+    let app = app.on_reopen(|s: &mut Win, visible, _tx| {
+        if !s.main || engine::read(|e| e.child.is_none()) {
+            return false;
+        }
+        engine::send(serde_json::json!({ "t": "reopen", "visible": visible }));
+        true
+    });
+    #[cfg(not(windows))]
+    let app = app.on_displays(display_watch::changed);
     let _ = services::APP.set(app.handle());
     // Electron opens the full window centred in the primary work area (full-window.js) when no
     // place is given; the system's default would cascade it. Windows made it there already.

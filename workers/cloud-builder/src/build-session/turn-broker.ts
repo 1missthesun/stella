@@ -41,7 +41,7 @@ import type {
   TurnStateCandidate,
   TurnStateWorkspaceHead,
 } from "../turn-state-registry.js";
-import { worldName } from "../workspace.js";
+import { turnSaveKey, worldName } from "../workspace.js";
 import {
   issueWorldCapability,
   WORLD_CAPABILITY_TTL_MS,
@@ -721,6 +721,10 @@ export const serveTurnSearchRequest = async (
   return driveJson(response.value);
 };
 
+export const userAskTurnAttempt = (
+  turn: Pick<TurnRequest, "turnId" | "attemptGeneration">,
+): string => `${turn.turnId}:${turn.attemptGeneration ?? 1}`;
+
 export const serveTurnUserAskRequest = async (
   env: Pick<Cloudflare.Env, "OWNER_GATES">,
   turn: Pick<
@@ -731,6 +735,8 @@ export const serveTurnUserAskRequest = async (
     | "originConversationId"
     | "threadId"
     | "description"
+    | "turnId"
+    | "attemptGeneration"
   >,
   body: Record<string, unknown>,
 ): Promise<Response> => {
@@ -738,6 +744,7 @@ export const serveTurnUserAskRequest = async (
   if (
     operation !== "register" &&
     operation !== "answer" &&
+    operation !== "resolve" &&
     operation !== "cancel" &&
     operation !== "release"
   ) {
@@ -785,7 +792,9 @@ export const serveTurnUserAskRequest = async (
       ? "userAsks.turnRegister"
       : operation === "answer"
         ? "userAsks.turnAnswer"
-        : "userAsks.turnCancel";
+        : operation === "resolve"
+          ? "userAsks.turnResolve"
+          : "userAsks.turnCancel";
   const args =
     operation === "register"
       ? {
@@ -797,7 +806,6 @@ export const serveTurnUserAskRequest = async (
           ...(turn.description
             ? { agentLabel: turn.description.slice(0, 96) }
             : {}),
-          urgency: body.urgency,
           blocking: body.blocking,
           ...(body.timeoutMs === undefined || body.timeoutMs === null
             ? {}
@@ -806,6 +814,7 @@ export const serveTurnUserAskRequest = async (
           ...(body.recipientKey === undefined || body.recipientKey === null
             ? {}
             : { recipientKey: body.recipientKey }),
+          turnAttempt: userAskTurnAttempt(turn),
         }
       : { askId: body.askId };
   const response = (await ownerGateStub(env.OWNER_GATES, turn.ownerId).ownerInternal({
@@ -864,8 +873,36 @@ const forwardOrchestratorBrokerRequest = async (
     ) {
       return brokerFailure(400);
     }
+    let eventsBatch: CloudCliTurnToolForward["eventsBatch"];
+    if (body.eventsBatch !== undefined) {
+      if (
+        !isRecord(body.eventsBatch) ||
+        typeof body.eventsBatch.batchSeq !== "number" ||
+        !Number.isSafeInteger(body.eventsBatch.batchSeq) ||
+        body.eventsBatch.batchSeq < 1 ||
+        !Array.isArray(body.eventsBatch.events)
+      ) {
+        return brokerFailure(400);
+      }
+      const seq = body.eventsBatch.batchSeq;
+      const acknowledged =
+        (await host.ctx.storage.get<number>(orchestratorEventBatchSeqKey(turn))) ??
+        0;
+      if (seq > acknowledged + 1) return brokerFailure(409);
+      batchSeq = seq;
+      eventsBatch = {
+        batchSeq: seq,
+        events: body.eventsBatch.events as CloudCliTurnEventsForward["events"],
+      };
+    }
     path = CLOUD_CLI_TURN_DO_PATHS.tool;
-    forwarded = { ...identity, toolCallId, name, args };
+    forwarded = {
+      ...identity,
+      toolCallId,
+      name,
+      args,
+      ...(eventsBatch ? { eventsBatch } : {}),
+    };
   } else {
     const seq = body.batchSeq;
     if (
@@ -924,20 +961,20 @@ const forwardOrchestratorBrokerRequest = async (
     });
     return brokerFailure(410);
   }
-  if (target.kind === "orchestrator-tool") {
-    if (!isRecord(decoded) || typeof decoded.ok !== "boolean") {
-      return orchestratorUnavailable();
-    }
-    return Response.json(decoded, {
-      headers: { "cache-control": "no-store" },
-    });
-  }
   if (batchSeq !== undefined) {
     const key = orchestratorEventBatchSeqKey(turn);
     await host.ctx.storage.transaction(async (txn) => {
       if ((((await txn.get<number>(key)) ?? 0) as number) < batchSeq!) {
         await txn.put(key, batchSeq!);
       }
+    });
+  }
+  if (target.kind === "orchestrator-tool") {
+    if (!isRecord(decoded) || typeof decoded.ok !== "boolean") {
+      return orchestratorUnavailable();
+    }
+    return Response.json(decoded, {
+      headers: { "cache-control": "no-store" },
     });
   }
   return Response.json(isRecord(decoded) ? decoded : { ok: true }, {
@@ -1064,6 +1101,7 @@ const handleBrokerLocalRequest = async (
           attemptGeneration: turn.attemptGeneration!,
           now: Date.now(),
           ttlMs: WORLD_CAPABILITY_TTL_MS,
+          view: turnSaveKey(turn),
         }),
       } satisfies CloudWorldCapabilityResponse);
     }

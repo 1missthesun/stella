@@ -92,6 +92,7 @@ export const METHOD_NAMES = {
   INTERNAL_WORKER_CONFIGURE: "internal.worker.configure",
   INTERNAL_WORKER_HEALTH: "internal.worker.health",
   INTERNAL_WORKER_LIST_MODELS: "internal.worker.listModels",
+  INTERNAL_WORKER_HOT_SWAP_TOOLS: "internal.worker.hotSwapTools",
   INTERNAL_WORKER_RUN_AUTOMATION: "internal.worker.runAutomation",
   INTERNAL_WORKER_CANCEL_PLACEMENT_AUTOMATION:
     "internal.worker.cancelPlacementAutomation",
@@ -419,6 +420,8 @@ export type RuntimeLocalAgentMessageRequest = {
 export type RuntimeLocalAgentStopRequest = {
   threadId: string;
   ownerGeneration: string;
+  /** The cloud's id for this stop: the stops it sends on are named from it. */
+  commandId?: string;
 };
 
 export type RuntimeLocalAgentCancellationRequest = {

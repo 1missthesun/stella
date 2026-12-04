@@ -1,5 +1,6 @@
 import type { Effect, FxLayer } from "../../host/rune-jsx/props";
-import { alpha, derive, mix, type Shadow, type Tokens } from "../theme";
+import { lookMaterial } from "../looks/seams";
+import { derive, mix, type Shadow, type Tokens } from "../theme";
 
 /** A surface's material: Liquid Glass (`fx`), or the opaque `fill` it falls back to under Reduce Transparency, with its edge and shadows. */
 export type Material = { fx?: FxLayer; fill?: string; border?: string; shadows?: Shadow[] };
@@ -18,6 +19,10 @@ export function solidEdge(t: Tokens) {
  * colour, opaque, with a stronger edge.
  */
 export function legibleGlass(t: Tokens, shadows: Material["shadows"], veil = t.dark ? 0.74 : 0.7): Material {
+  return lookMaterial(t, "legible", standardLegibleGlass(t, shadows, veil));
+}
+
+function standardLegibleGlass(t: Tokens, shadows: Material["shadows"], veil: number): Material {
   // Fitted to an iOS 26.2 menu over the same backdrop (blur, saturation, veil and tint): Apple keeps
   // what is behind vivid and dims its luminance under a dark, near-background veil, rather than
   // greying it under a lighter one, which reads frosted.
@@ -55,6 +60,6 @@ export const GLASS_ENTER = { scale: 0.96, dur: 0.18 } satisfies Effect;
 export function dialogGlass(t: Tokens) {
   return derive(t, "dialog-glass", (t) => {
     const m = legibleGlass(t, t.shadow.xl, t.dark ? 0.86 : 0.88);
-    return { ...m, enter: { scale: 0.96, dur: 0.24 } satisfies Effect, exit: { scale: 0.97, dur: 0.12 } satisfies Effect };
+    return lookMaterial(t, "dialog", { ...m, enter: { scale: 0.96, dur: 0.24 } as Effect, exit: { scale: 0.97, dur: 0.12 } as Effect });
   });
 }

@@ -29,6 +29,11 @@
         "reasoningEffortLabel": "推理強度",
         "triggerLabel": "模型：{model}",
         "updateFailedTitle": "無法更新模型設定"
+      },
+      "emotes": {
+        "report": "檢舉表情貼圖",
+        "reportFailed": "無法檢舉該表情貼圖。",
+        "reported": "已檢舉 {name}"
       }
     }
   },
@@ -82,7 +87,6 @@
         }
       },
       "plan": {
-        "lede": "每個方案都是同一個 Stella。更高的方案提供更多用量。",
         "heading": "選擇你的方案",
         "recommended": "推薦",
         "currentPlan": "目前方案",
@@ -92,16 +96,16 @@
         "noCard": "無需信用卡"
       },
       "includes": {
-        "media": "圖片、影片、音樂與 3D",
         "voice": "聽寫和朗讀",
         "byok": "使用你自己的模型和金鑰",
-        "freeReach": "~45 replies or ~10 min live voice (one-time)",
-        "plusReach": "~500 replies or ~300 min live voice a month",
-        "proReach": "~450 smarter replies or ~800 min live voice a month",
-        "maxReach": "~950 smarter replies or ~1,700 min live voice a month",
-        "smarterChat": "Smarter model in chat",
-        "smarterEverywhere": "Smarter model in chat and every task",
-        "manyTasks": "Run many tasks at once"
+        "models": "包含 Stella 的模型",
+        "liveVoice": "包含即時語音",
+        "mediaIncluded": "包含圖片、影片、音樂和 3D",
+        "cloud": "包含雲端，電腦關機時任務也能繼續執行",
+        "proUsage": "Plus 的 2.5 倍用量",
+        "maxUsage": "Plus 的 5 倍用量",
+        "manyTasks": "同時執行多個任務",
+        "pooled": "一份預算涵蓋一切，可任意搭配。Pro 和 Max 按倍數增加整份預算。"
       },
       "mobile": {
         "usageRow": "本月",
@@ -130,6 +134,10 @@
       "sheetTitle": "新增至聊天",
       "tooManyBody": "每次最多可附加 {count} 個檔案。",
       "tooManyTitle": "檔案過多"
+    },
+    "heldSend": {
+      "title": "登入即可繼續免費使用",
+      "description": "不需要任何 AI 訂閱。登入後你的訊息會立即送出。"
     },
     "turnHold": {
       "signIn": "正在等待你在 {computer} 上登入 {provider}",
@@ -692,6 +700,11 @@
       "connectButton": "連接",
       "connectOwn": "連接你自己的伺服器",
       "connectOwnHint": "在自己的 Cloudflare 帳戶上執行 Stella？將這支手機與它配對。",
+      "entry": "自行託管",
+      "pairTitle": "與電腦配對（P2P）",
+      "pairBody": "透過你的網路或直接連線，直接連到電腦上的 Stella。不需要雲端帳號。",
+      "serverTitle": "自行託管伺服器",
+      "serverBody": "使用配對碼或連結，連到你自己的 Stella 伺服器。",
       "connecting": "正在連接…",
       "errorAttempts": "此配對碼嘗試次數過多。請在伺服器上產生新的配對碼。",
       "errorExpired": "此配對碼已過期或已被使用。請在伺服器上產生新的配對碼。",
@@ -802,31 +815,6 @@
       "useBackgroundColorLabel": "使用{name}背景色",
       "useBackgroundLabel": "使用{name}背景",
       "useThemeLabel": "使用{name}主題",
-      "userAsk": {
-        "ceiling": "最多可以多強",
-        "ceilingSub": "一個問題能達到的最高層級。",
-        "level": {
-          "alert": "警示",
-          "breakthrough": "強行插入",
-          "chat": "聊天",
-          "notify": "通知"
-        },
-        "quietCeiling": "安靜時段上限",
-        "quietEnd": "結束",
-        "quietHours": "安靜時段",
-        "quietHoursSub": "{start} 至 {end}",
-        "quietStart": "開始",
-        "rateLimit": "插入次數",
-        "rateLimitSub": "每小時最多這麼多問題。",
-        "rateLimitValue": "{count}/小時",
-        "saveFailed": "儲存失敗，請再試一次。",
-        "section": "當 Stella 需要你時",
-        "sound": "聲音",
-        "soundSub": "有問題抵達時播放聲音。",
-        "stepDown": "減少{label}",
-        "stepUp": "增加{label}",
-        "unavailable": "這些設定暫時無法使用。"
-      },
       "voiceSection": "語音"
     },
     "sidebar": {
@@ -1003,12 +991,18 @@
       "description": "在回覆中使用已儲存的記憶。關閉不會刪除它們。",
       "title": "記憶"
     },
+    "askNotifications": {
+      "title": "Stella 需要我時通知我"
+    },
     "reasoningEffort": {
       "high": "高",
       "low": "低",
       "max": "最高",
       "medium": "中",
       "xhigh": "超高"
+    },
+    "tabs": {
+      "ai": "AI 方案"
     },
     "voiceAgent": {
       "description": "顯示語音和通話控制項。聽寫不受影響。",
@@ -1019,6 +1013,10 @@
     },
     "secureValues": {
       "added": "新增於 {added}"
+    },
+    "emotes": {
+      "description": "Stella 在訊息和回應中使用動態表情貼圖取代表情符號。表情貼圖來自 7TV 和 BetterTTV。",
+      "title": "表情貼圖"
     }
   },
   "shell": {
@@ -1234,6 +1232,9 @@
         "showLess": "收合"
       }
     }
+  },
+  "contextMenu": {
+    "copyLink": "複製連結"
   },
   "email": {
     "title": "郵件",

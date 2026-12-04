@@ -1,14 +1,18 @@
+import { timingSafeEqual } from "node:crypto";
+import { createServer as createHttpServer, type Server as HttpServer } from "node:http";
 import { connect, createServer, type Server, type Socket } from "node:net";
 import { lstat, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { Deferred, Effect } from "effect";
-import { createToolHost } from "@stella/runtime/kernel/tools/host.js";
-import type {
-  ToolContext,
-  ToolHost,
-} from "@stella/runtime/kernel/tools/host.js";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import {
+  createAttachedToolHost,
+  type AttachedWorkspaceToolHost,
+} from "@stella/runtime/kernel/tools/attached-host.js";
 import {
   TOOL_RESULT_AUTHORIZED_IMAGES,
+  TOOL_RESULT_MEMORY_READ,
+  type ToolContext,
   type ToolResult,
 } from "@stella/runtime/kernel/tools/types.js";
 import type { TurnBrokerInput } from "@stella/contracts/turn-credential-broker";
@@ -35,7 +39,7 @@ import {
   hydrateDriveForAgentTurn,
   prepareCloudToolFilesystem,
   resolveOfficeBinPath,
-} from "./agent-turn.js";
+} from "./cloud-tool-workspace.js";
 import { toDriveFile } from "./produced-files.js";
 import { snapshotDriveTree, writeBackDrive } from "./drive-writeback.js";
 import {
@@ -59,6 +63,7 @@ import {
   pushWorldProjection,
   takeWorldSyncTiming,
   worldBaseEstablished,
+  worldHoldsView,
 } from "./world-sync.js";
 
 export type AttachedToolHostInput = Readonly<{
@@ -73,7 +78,13 @@ export type AttachedToolHostInput = Readonly<{
     name: string;
     capability: string;
   }>;
+  httpPort?: number;
+  httpToken?: string;
 }>;
+
+// How long quiesce waits, after canceling the running tools, for every
+// admitted call to settle before it gives up and reports "unsettled".
+const QUIESCE_SETTLE_MS = 30_000;
 
 const asError = (error: unknown): Error =>
   error instanceof Error ? error : new Error(String(error));
@@ -153,6 +164,14 @@ export const parseAttachedToolHostInput = (
   ) {
     throw new Error("Attached tool host input is invalid.");
   }
+  const httpPort =
+    typeof row.httpPort === "number" &&
+    Number.isSafeInteger(row.httpPort) &&
+    row.httpPort >= 1024 &&
+    row.httpPort <= 65535
+      ? row.httpPort
+      : undefined;
+  const httpToken = boundedText(row.httpToken, 256) ? row.httpToken : undefined;
   return {
     turnId: row.turnId,
     attemptGeneration: Number(row.attemptGeneration),
@@ -165,6 +184,7 @@ export const parseAttachedToolHostInput = (
       name: world.name,
       capability: world.capability,
     },
+    ...(httpPort !== undefined && httpToken ? { httpPort, httpToken } : {}),
   };
 };
 
@@ -288,18 +308,59 @@ export type AttachedToolDispatcher = Readonly<{
   ): Promise<AttachedToolResponse | AttachedToolControlResponse>;
 }>;
 
+/** Whether quiesce still admits work; a call checks it again right before its tool runs. */
+export type AttachedToolAdmission = Readonly<{ open(): boolean }>;
+
+const CLOSING =
+  "This agent's workspace is closing, so that call did not run.";
+
+/**
+ * Answers tool calls and controls for one attached turn. Quiesce closes
+ * admission, cancels what is running, and waits (bounded) for every admitted
+ * call to settle, including its own world push, before `reconcile` syncs the
+ * workspace back. When calls are still unsettled at the bound it answers
+ * "unsettled" and syncs nothing, so a clean quiesce always means no admitted
+ * call can still change the workspace.
+ */
 export const createAttachedToolDispatcher = (args: {
   identity: Readonly<{ turnId: string; attemptGeneration: number }>;
-  bootNotices: readonly string[];
+  bootNotices: readonly string[] | (() => Promise<readonly string[]>);
   calls: Map<string, CallState>;
   execute: (
     key: string,
     toolCallId: string,
     toolName: string,
     params: Record<string, unknown>,
+    admission: AttachedToolAdmission,
   ) => Promise<SerializedAgentToolResult>;
-  quiesce: (linkedPaths: readonly string[]) => Promise<AttachedToolHostReport>;
+  cancel: () => Promise<void>;
+  reconcile: (
+    linkedPaths: readonly string[],
+  ) => Promise<AttachedToolHostReport>;
+  settleMs: number;
 }): AttachedToolDispatcher => {
+  let closing = false;
+  const admission: AttachedToolAdmission = { open: () => !closing };
+  const admitted = new Set<Promise<unknown>>();
+  let quiescing:
+    | Promise<
+        | Readonly<{ settled: true; report: AttachedToolHostReport }>
+        | Readonly<{ settled: false; running: number }>
+      >
+    | undefined;
+
+  const settle = async (): Promise<number> => {
+    if (admitted.size > 0) {
+      await Effect.runPromise(
+        Effect.raceFirst(
+          Effect.promise(() => Promise.allSettled([...admitted])),
+          Effect.sleep(args.settleMs),
+        ),
+      );
+    }
+    return admitted.size;
+  };
+
   const belongsToTurn = (request: {
     turnId: string;
     attemptGeneration: number;
@@ -330,13 +391,25 @@ export const createAttachedToolDispatcher = (args: {
     if (known?.kind === "lost") {
       return { ...envelope, status: "failed", error: known.error };
     }
+    if (closing) return { ...envelope, status: "failed", error: CLOSING };
+    const run = args.execute(
+      key,
+      request.toolCallId,
+      request.toolName,
+      { ...request.params },
+      admission,
+    );
+    const tracked = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    admitted.add(tracked);
+    void tracked.then(() => admitted.delete(tracked));
     try {
       return {
         ...envelope,
         status: "completed",
-        result: await args.execute(key, request.toolCallId, request.toolName, {
-          ...request.params,
-        }),
+        result: await run,
       };
     } catch (error) {
       return {
@@ -362,14 +435,36 @@ export const createAttachedToolDispatcher = (args: {
       return {
         version: ATTACHED_TOOL_PROTOCOL_VERSION,
         status: "boot_report",
-        notices: args.bootNotices,
+        notices:
+          typeof args.bootNotices === "function"
+            ? await args.bootNotices()
+            : args.bootNotices,
       };
     }
-    const report = await args.quiesce(request.linkedPaths);
+    closing = true;
+    const outcome = await (quiescing ??= (async () => {
+      await args.cancel().catch((error: unknown) => {
+        console.error(`quiesce cancel failed: ${asError(error).message}`);
+      });
+      const running = await settle();
+      if (running > 0) return { settled: false, running } as const;
+      return {
+        settled: true,
+        report: await args.reconcile(request.linkedPaths),
+      } as const;
+    })());
+    if (!outcome.settled) {
+      return {
+        version: ATTACHED_TOOL_PROTOCOL_VERSION,
+        status: "unsettled",
+        running: outcome.running,
+        error: `${outcome.running} workspace call${outcome.running === 1 ? " was" : "s were"} still running after being stopped, so this workspace was not synced back.`,
+      };
+    }
     return {
       version: ATTACHED_TOOL_PROTOCOL_VERSION,
       status: "quiesced",
-      deliveredFiles: report.deliveredFiles,
+      deliveredFiles: outcome.report.deliveredFiles,
       worldSync: takeWorldSyncTiming(),
     };
   };
@@ -408,41 +503,48 @@ export const runAttachedToolHost = (
       const workspaceRoot = WORLD_ROOT;
       const workspaceStateDir = toolStateDir(workspaceRoot);
       const driveWorkspace = worldDriveWorkspace(workspaceRoot);
-      yield* Effect.tryPromise({
-        try: () =>
-          prepareCloudToolFilesystem({
-            workspaceRoot,
-            workspaceStateDir,
-            driveStateDir: driveWorkspace.stateDir,
-            toolHome: CLOUD_TOOL_HOME,
-          }),
-        catch: asError,
-      });
+      let bootNoticesDelivered = false;
+      const driveReady = (async () => {
+        await prepareCloudToolFilesystem({
+          workspaceRoot,
+          workspaceStateDir,
+          driveStateDir: driveWorkspace.stateDir,
+          toolHome: CLOUD_TOOL_HOME,
+        });
+        const driveSync = await hydrateDriveForAgentTurn({
+          turnId: input.turnId,
+          prompt: input.prompt,
+          workspaceRoot: driveWorkspace.root,
+          workspaceRestored: input.workspaceRestored,
+          stateDir: driveWorkspace.stateDir,
+          owner: CLOUD_TOOL_PROCESS_IDENTITY,
+          post: postJson,
+        });
+        const driveBefore = await snapshotDriveTree(driveWorkspace.root).catch(
+          () => new Map(),
+        );
+        const notice = driveHydrationNotice(driveSync, workspaceRoot);
+        return {
+          driveSync,
+          driveBefore,
+          bootNotices: notice ? [notice] : ([] as string[]),
+        };
+      })();
+      driveReady.catch(() => undefined);
 
-      const driveSync = yield* Effect.tryPromise({
-        try: () =>
-          hydrateDriveForAgentTurn({
-            turnId: input.turnId,
-            prompt: input.prompt,
-            workspaceRoot: driveWorkspace.root,
-            workspaceRestored: input.workspaceRestored,
-            stateDir: driveWorkspace.stateDir,
-            owner: CLOUD_TOOL_PROCESS_IDENTITY,
-            post: postJson,
-          }),
-        catch: asError,
-      });
-      const driveBefore = yield* Effect.promise(() =>
-        snapshotDriveTree(driveWorkspace.root).catch(() => new Map()),
-      );
+      const takeBootNotices = async (): Promise<readonly string[]> => {
+        const { bootNotices } = await driveReady;
+        if (bootNoticesDelivered) return [];
+        bootNoticesDelivered = true;
+        return bootNotices;
+      };
 
       const officeBinPath = resolveOfficeBinPath();
-      const toolHost: ToolHost = yield* Effect.acquireRelease(
+      const toolHost: AttachedWorkspaceToolHost = yield* Effect.acquireRelease(
         Effect.sync(() =>
-          createToolHost({
+          createAttachedToolHost({
             stellaAppDir: workspaceRoot,
             stellaDataDir: CLOUD_HOST_STATE,
-            recoverStaleSecrets: false,
             enableShellShims: false,
             shellsEndWithTurn: true,
             ...(officeBinPath ? { stellaOfficeBinPath: officeBinPath } : {}),
@@ -455,6 +557,23 @@ export const runAttachedToolHost = (
           }).pipe(Effect.orDie),
       );
 
+      // Start initial world pull alongside drive hydration so the world-tree
+      // helper and initial revision check are already done before the first
+      // workspace tool call arrives.
+      let initialWorldPull: Promise<string | null> | undefined =
+        pullWorldProjection({
+          root: workspaceRoot,
+          access: input.world,
+        }).then(
+          () => null,
+          (error: unknown) => {
+            const message = asError(error).message;
+            console.error(`world pull failed: ${message}`);
+            return `pull failed: ${message}`;
+          },
+        );
+      void initialWorldPull.catch(() => undefined);
+
       const context: ToolContext = cloudAgentToolContext({
         threadId: input.threadId,
         workspaceRoot,
@@ -463,14 +582,13 @@ export const runAttachedToolHost = (
       });
 
       const calls = new Map<string, CallState>();
-      const notice = driveHydrationNotice(driveSync, workspaceRoot);
-      const bootNotices = notice ? [notice] : [];
 
       const execute = async (
         key: string,
         toolCallId: string,
         toolName: string,
         params: Record<string, unknown>,
+        admission: AttachedToolAdmission,
       ): Promise<SerializedAgentToolResult> => {
         calls.set(key, { kind: "running" });
         const syncAtBoundary =
@@ -483,21 +601,42 @@ export const runAttachedToolHost = (
           toolName === "apply_patch";
         const syncNotices: string[] = [];
         if (syncAtBoundary) {
-          await pullWorldProjection({
-            root: workspaceRoot,
-            access: input.world,
-          }).catch((error) => {
-            const message = asError(error).message;
-            console.error(`world pull failed: ${message}`);
-            syncNotices.push(`pull failed: ${message}`);
-          });
-          if (!(await worldBaseEstablished(workspaceRoot))) {
+          const pendingPull = initialWorldPull;
+          initialWorldPull = undefined;
+          const pullPromise = pendingPull
+            ? pendingPull.then((notice) => {
+                if (notice) syncNotices.push(notice);
+              })
+            : pullWorldProjection({
+                root: workspaceRoot,
+                access: input.world,
+              }).catch((error) => {
+                const message = asError(error).message;
+                console.error(`world pull failed: ${message}`);
+                syncNotices.push(`pull failed: ${message}`);
+              });
+          await Promise.all([driveReady, pullPromise]);
+          if (
+            !(await worldBaseEstablished(workspaceRoot)) ||
+            !(await worldHoldsView(workspaceRoot, input.world.capability))
+          ) {
             const error = new Error(
               `The workspace could not sync with the world, so ${toolName} did not run. ${syncNotices.join(" ")}`.trim(),
             );
             calls.set(key, { kind: "lost", error: error.message });
             throw error;
           }
+        } else {
+          await driveReady;
+        }
+        // Quiesce may have closed and canceled the running tools while this
+        // call was still pulling; starting it now would outlive the sync.
+        if (!admission.open()) {
+          const error = new Error(
+            `This agent's workspace is closing, so ${toolName} did not run.`,
+          );
+          calls.set(key, { kind: "lost", error: error.message });
+          throw error;
         }
         let result: ToolResult;
         try {
@@ -531,18 +670,22 @@ export const runAttachedToolHost = (
             syncNotices.push(`push failed: ${message}`);
           });
         }
-        const serialized = appendSyncNotices(
-          serializeToolResult(result),
-          syncNotices,
-        );
+        const pendingNotices =
+          !result.error && !bootNoticesDelivered ? await takeBootNotices() : [];
+        const serialized = appendSyncNotices(serializeToolResult(result), [
+          ...pendingNotices,
+          ...syncNotices,
+        ]);
+        if (serialized.outcome.kind === "ok") {
+          result[TOOL_RESULT_MEMORY_READ]?.(serialized.outcome.text);
+        }
         calls.set(key, { kind: "done", result: serialized });
         return serialized;
       };
 
-      const quiesce = async (
+      const reconcile = async (
         linkedPaths: readonly string[],
       ): Promise<AttachedToolHostReport> => {
-        await toolHost.shutdown();
         await pullWorldProjection({
           root: workspaceRoot,
           access: input.world,
@@ -564,6 +707,7 @@ export const runAttachedToolHost = (
       const deliverDrive = async (
         linkedPaths: readonly string[],
       ): Promise<AttachedToolHostReport> => {
+        const { driveSync, driveBefore, bootNotices } = await driveReady;
         const writeBack = await writeBackDrive({
           turnId: input.turnId,
           driveRoot: driveWorkspace.root,
@@ -664,14 +808,16 @@ export const runAttachedToolHost = (
           turnId: input.turnId,
           attemptGeneration: input.attemptGeneration,
         },
-        bootNotices,
+        bootNotices: takeBootNotices,
         calls,
         execute,
-        quiesce: async (linkedPaths) => {
-          const report = await quiesce(linkedPaths);
+        cancel: () => toolHost.shutdown(),
+        reconcile: async (linkedPaths) => {
+          const report = await reconcile(linkedPaths);
           await Effect.runPromise(Deferred.succeed(done, report));
           return report;
         },
+        settleMs: QUIESCE_SETTLE_MS,
       });
 
       const serve = async (socket: Socket): Promise<void> => {
@@ -696,6 +842,100 @@ export const runAttachedToolHost = (
           socket.end();
         }
       };
+
+      if (input.httpPort !== undefined && input.httpToken) {
+        const expectedToken = Buffer.from(input.httpToken, "utf8");
+        const tokenMatches = (presented: string | string[] | undefined): boolean => {
+          if (typeof presented !== "string") return false;
+          const actual = Buffer.from(presented, "utf8");
+          return actual.length === expectedToken.length && timingSafeEqual(actual, expectedToken);
+        };
+        const httpServer: HttpServer = yield* Effect.acquireRelease(
+          Effect.tryPromise({
+            try: async () => {
+              const listener = createHttpServer((req, res) => {
+                if (!tokenMatches(req.headers["x-stella-attached-token"])) {
+                  res.writeHead(401, { "content-type": "application/json" });
+                  res.end('{"error":"unauthorized"}\n');
+                  return;
+                }
+                if (req.method === "GET" && req.url === "/healthz") {
+                  res.writeHead(200, { "content-type": "application/json" });
+                  res.end('{"ok":true}\n');
+                  return;
+                }
+                if (req.method !== "POST" || req.url !== "/rpc") {
+                  res.writeHead(404, { "content-type": "application/json" });
+                  res.end('{"error":"not_found"}\n');
+                  return;
+                }
+                const chunks: Buffer[] = [];
+                let totalBytes = 0;
+                let tooLarge = false;
+                req.on("data", (chunk: Buffer) => {
+                  totalBytes += chunk.byteLength;
+                  if (totalBytes > ATTACHED_TOOL_REQUEST_MAX_BYTES) {
+                    tooLarge = true;
+                    req.destroy();
+                    res.writeHead(413, { "content-type": "application/json" });
+                    res.end('{"error":"request_too_large"}\n');
+                    return;
+                  }
+                  chunks.push(chunk);
+                });
+                req.on("end", () => {
+                  if (tooLarge) return;
+                  void (async () => {
+                    let frame: unknown;
+                    try {
+                      frame = decodeAttachedToolFrame(
+                        Buffer.concat(chunks).toString("utf8"),
+                        ATTACHED_TOOL_REQUEST_MAX_BYTES,
+                      );
+                    } catch (error) {
+                      res.writeHead(400, { "content-type": "application/json" });
+                      res.end(
+                        `${encodeAttachedToolFrame(
+                          attachedToolAnswerFailure({}, asError(error).message),
+                        )}\n`,
+                      );
+                      return;
+                    }
+                    try {
+                      const answer = await dispatcher.answer(frame);
+                      res.writeHead(200, { "content-type": "application/json" });
+                      res.end(`${encodeAttachedToolFrame(answer)}\n`);
+                    } catch (error) {
+                      const message = asError(error).message;
+                      console.error(`attached tool http call failed: ${message}`);
+                      res.writeHead(200, { "content-type": "application/json" });
+                      res.end(
+                        `${encodeAttachedToolFrame(
+                          attachedToolAnswerFailure(frame, message),
+                        )}\n`,
+                      );
+                    }
+                  })();
+                });
+              });
+              await new Promise<void>((resolve, reject) => {
+                listener.once("error", reject);
+                listener.listen(input.httpPort, "0.0.0.0", () => resolve());
+              });
+              return listener;
+            },
+            catch: asError,
+          }),
+          (listener) =>
+            Effect.promise(
+              () =>
+                new Promise<void>((resolve) => listener.close(() => resolve())),
+            ),
+        );
+        httpServer.on("error", (error) => {
+          console.error(`attached tool http failed: ${error.message}`);
+        });
+      }
 
       const server: Server = yield* Effect.acquireRelease(
         Effect.tryPromise({

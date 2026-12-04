@@ -30,6 +30,11 @@
         "reasoningEffortLabel": "Gondolkodási erőfeszítés",
         "triggerLabel": "Modell: {model}",
         "updateFailedTitle": "Nem sikerült frissíteni a modellbeállításokat"
+      },
+      "emotes": {
+        "report": "Emote jelentése",
+        "reportFailed": "Nem sikerült jelenteni az emote-ot.",
+        "reported": "{name} jelentve"
       }
     }
   },
@@ -83,7 +88,6 @@
         }
       },
       "plan": {
-        "lede": "Ugyanaz a Stella minden csomagban. A nagyobb csomagok több használatot adnak.",
         "heading": "Válassz csomagot",
         "recommended": "Ajánlott",
         "currentPlan": "Jelenlegi csomag",
@@ -93,16 +97,16 @@
         "noCard": "Nem kell kártya"
       },
       "includes": {
-        "media": "Kép, videó, zene és 3D",
         "voice": "Diktálás és felolvasás",
         "byok": "Saját modellek és kulcsok",
-        "freeReach": "~45 replies or ~10 min live voice (one-time)",
-        "plusReach": "~500 replies or ~300 min live voice a month",
-        "proReach": "~450 smarter replies or ~800 min live voice a month",
-        "maxReach": "~950 smarter replies or ~1,700 min live voice a month",
-        "smarterChat": "Smarter model in chat",
-        "smarterEverywhere": "Smarter model in chat and every task",
-        "manyTasks": "Run many tasks at once"
+        "models": "Stella modelljei benne vannak",
+        "liveVoice": "Élő hang benne van",
+        "mediaIncluded": "Kép, videó, zene és 3D benne van",
+        "cloud": "Felhő benne van, így a feladatok kikapcsolt géppel is futnak tovább",
+        "proUsage": "A Plus használatának 2,5-szöröse",
+        "maxUsage": "A Plus használatának 5-szöröse",
+        "manyTasks": "Sok feladat futtatása egyszerre",
+        "pooled": "Egy keret mindenre, bármilyen arányban. A Pro és a Max a teljes keretet sokszorozza."
       },
       "mobile": {
         "usageRow": "Ebben a hónapban",
@@ -131,6 +135,10 @@
       "sheetTitle": "Hozzáadás a csevegéshez",
       "tooManyBody": "Egyszerre legfeljebb {count} fájlt csatolhatsz.",
       "tooManyTitle": "Túl sok fájl"
+    },
+    "heldSend": {
+      "title": "Jelentkezz be, és folytasd ingyen",
+      "description": "Nincs szükség MI-előfizetésre. Az üzeneted elmegy, amint bejelentkeztél."
     },
     "turnHold": {
       "signIn": "Várakozás a(z) {provider}-bejelentkezésedre ezen: {computer}",
@@ -693,6 +701,11 @@
       "connectButton": "Csatlakozás",
       "connectOwn": "Saját szerver csatlakoztatása",
       "connectOwnHint": "A saját Cloudflare-fiókodon futtatod a Stellát? Párosítsd vele ezt a telefont.",
+      "entry": "Saját üzemeltetés",
+      "pairTitle": "Párosítás számítógéppel (P2P)",
+      "pairBody": "Csatlakozz közvetlenül a számítógépeden futó Stellához a hálózaton vagy közvetlen kapcsolaton át. Felhőfiók nélkül.",
+      "serverTitle": "Saját szerver",
+      "serverBody": "Csatlakozz a saját Stella-szerveredhez a párosítókódjával vagy linkjével.",
       "connecting": "Csatlakozás…",
       "errorAttempts": "Túl sok próbálkozás ezzel a kóddal. Készíts újat a szervereden.",
       "errorExpired": "Ez a párosítókód lejárt vagy már felhasználták. Készíts újat a szervereden.",
@@ -803,31 +816,6 @@
       "useBackgroundColorLabel": "Háttérszín használata: {name}",
       "useBackgroundLabel": "Háttér használata: {name}",
       "useThemeLabel": "Téma használata: {name}",
-      "userAsk": {
-        "ceiling": "Meddig mehet el",
-        "ceilingSub": "A legmagasabb szint, ameddig egy kérdés eljuthat.",
-        "level": {
-          "alert": "Figyelmeztetés",
-          "breakthrough": "Áttörés",
-          "chat": "Csevegés",
-          "notify": "Értesítés"
-        },
-        "quietCeiling": "Korlát csendes órákban",
-        "quietEnd": "Vége",
-        "quietHours": "Csendes órák",
-        "quietHoursSub": "{start}–{end}",
-        "quietStart": "Kezdés",
-        "rateLimit": "Megszakítások",
-        "rateLimitSub": "Legfeljebb ennyi kérdés óránként.",
-        "rateLimitValue": "{count}/óra",
-        "saveFailed": "Nem sikerült mentani. Próbáld újra.",
-        "section": "Amikor Stellának kellesz",
-        "sound": "Hang",
-        "soundSub": "Hang lejátszása, amikor kérdés érkezik.",
-        "stepDown": "{label} csökkentése",
-        "stepUp": "{label} növelése",
-        "unavailable": "Ezek a beállítások még nem elérhetők."
-      },
       "voiceSection": "Hang"
     },
     "sidebar": {
@@ -1004,12 +992,18 @@
       "description": "Mentett emlékek használata a válaszokban. A kikapcsolás nem törli őket.",
       "title": "Memória"
     },
+    "askNotifications": {
+      "title": "Értesítsen, ha Stellának szüksége van rám"
+    },
     "reasoningEffort": {
       "high": "Magas",
       "low": "Alacsony",
       "max": "Max",
       "medium": "Közepes",
       "xhigh": "Extra"
+    },
+    "tabs": {
+      "ai": "AI-csomagok"
     },
     "voiceAgent": {
       "description": "Hang- és hívásvezérlők megjelenítése. A diktálás mindenképp működik.",
@@ -1020,6 +1014,10 @@
     },
     "secureValues": {
       "added": "Hozzáadva: {added}"
+    },
+    "emotes": {
+      "description": "Stella emojik helyett animált emote-okat használ az üzeneteiben és reakcióiban. Emote-ok a 7TV-ről és a BetterTTV-ről.",
+      "title": "Emote-ok"
     }
   },
   "shell": {
@@ -1250,6 +1248,9 @@
         "showLess": "Kevesebb"
       }
     }
+  },
+  "contextMenu": {
+    "copyLink": "Hivatkozás másolása"
   },
   "email": {
     "title": "E-mail",

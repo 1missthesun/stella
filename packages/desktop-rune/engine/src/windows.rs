@@ -25,21 +25,30 @@ pub struct Win {
     pub bg: Option<rune::Color>,
 }
 
-/// Every window's waker, for work that lands off the UI thread (images, tray, notifications).
-pub static WAKERS: Mutex<Vec<Waker>> = Mutex::new(Vec::new());
+/// Every live window's waker keyed by window node (0 for the launch main window), for work that
+/// lands off the UI thread (images, tray, notifications). Secondary window entries are removed on close.
+pub static WAKERS: Mutex<Vec<(u32, Waker)>> = Mutex::new(Vec::new());
 /// Events produced off the UI thread, written by the next poll.
 pub static OUTBOX: Mutex<Vec<serde_json::Value>> = Mutex::new(Vec::new());
 
 pub fn wake_all() {
-    for w in WAKERS.lock().unwrap_or_else(|e| e.into_inner()).iter() {
+    let wakers: Vec<Waker> = WAKERS.lock().unwrap_or_else(|e| e.into_inner()).iter().map(|(_, w)| w.clone()).collect();
+    for w in wakers {
         w();
     }
 }
 
-/// Queues an event from any thread and wakes the windows to write it.
+fn wake_one() {
+    let waker = WAKERS.lock().unwrap_or_else(|e| e.into_inner()).first().map(|(_, w)| w.clone());
+    if let Some(w) = waker {
+        w();
+    }
+}
+
+/// Queues an event from any thread and wakes a window to write it.
 pub fn send_any_thread(v: serde_json::Value) {
     OUTBOX.lock().unwrap_or_else(|e| e.into_inner()).push(v);
-    wake_all();
+    wake_one();
     crate::pump::note_waiting();
 }
 
@@ -53,7 +62,13 @@ fn bg(eng: &Engine, node: u32) -> rune::Color {
 
 pub fn view(s: &Win, cx: &mut Cx<Win>) -> El {
     let dark = cx.system_dark();
-    let accent = cx.accent().hex();
+    let reduced = cx.system_reduced_motion();
+    match crate::motion::pref() {
+        crate::motion::Pref::On => cx.reduced_motion(true),
+        crate::motion::Pref::Off => cx.reduced_motion(false),
+        crate::motion::Pref::System => {}
+    }
+    let accent = cx.accent();
     let a11y = A11y { reduce_transparency: cx.system_reduced_transparency(), increase_contrast: cx.system_increased_contrast(), forced_colors: cx.system_contrast().is_some() };
     let maximized = cx.is_maximized();
     let full = cx.is_full_screen();
@@ -67,7 +82,7 @@ pub fn view(s: &Win, cx: &mut Cx<Win>) -> El {
                 cx.zoom(k);
             }
             if let Some(h) = n.props.titlebar {
-                let mut t = titlebar(h);
+                let mut t = titlebar(h, n.props.titlebar_controls);
                 if let Some([x, y]) = n.props.traffic_lights {
                     t = t.traffic_lights(x, y);
                 }
@@ -112,7 +127,7 @@ pub fn view(s: &Win, cx: &mut Cx<Win>) -> El {
         Some(slot) => root.child(slot),
         None => root,
     };
-    note_state(node, dark, maximized, full, accent, a11y);
+    note_state(node, dark, reduced, maximized, full, accent, a11y);
     settle_rect(node, cx);
     // As in CSS, a change lands at once unless its element asks for motion (`motion`, `layout`).
     let root = root.motion(rune::Spring::NONE);
@@ -148,7 +163,12 @@ pub fn view(s: &Win, cx: &mut Cx<Win>) -> El {
 thread_local! {
     static SEEN: std::cell::RefCell<HashMap<u32, (bool, bool, bool)>> = std::cell::RefCell::new(HashMap::new());
     static MINIMIZED: std::cell::RefCell<HashMap<u32, bool>> = std::cell::RefCell::new(HashMap::new());
+    static CHORD_CACHE: std::cell::RefCell<HashMap<u32, (Vec<String>, crate::keys::Chords)>> = std::cell::RefCell::new(HashMap::new());
+    #[cfg(all(feature = "webview", target_os = "windows"))]
+    static FORWARD_POINTER: std::cell::RefCell<HashMap<u32, bool>> = std::cell::RefCell::new(HashMap::new());
     static SYSTEM_DARK: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+    static SYSTEM_REDUCED_MOTION: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+    static ACCENT_COLOR: std::cell::Cell<Option<rune::Color>> = const { std::cell::Cell::new(None) };
     static ACCENT: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
     static A11Y: std::cell::Cell<A11y> = const { std::cell::Cell::new(A11y { reduce_transparency: false, increase_contrast: false, forced_colors: false }) };
 }
@@ -168,26 +188,37 @@ pub fn system_dark() -> Option<bool> {
 /// What `appearance.get` answers and `appearance` events carry.
 pub fn appearance() -> serde_json::Value {
     let accent = ACCENT.with(|a| a.borrow().clone());
+    let reduced = SYSTEM_REDUCED_MOTION.with(|r| r.get()).unwrap_or(false);
     let a = A11Y.with(|a| a.get());
     json!({
         "dark": system_dark().unwrap_or(false),
         "accentColor": (!accent.is_empty()).then_some(accent),
+        "reducedMotion": reduced,
         "reduceTransparency": a.reduce_transparency,
         "increaseContrast": a.increase_contrast,
         "forcedColors": a.forced_colors,
     })
 }
 
-fn note_state(node: u32, dark: bool, maximized: bool, full: bool, accent: String, a11y: A11y) {
-    let accent_changed = ACCENT.with(|a| {
-        let changed = *a.borrow() != accent;
-        if changed {
-            *a.borrow_mut() = accent;
-        }
-        changed
-    });
+/// `reduced`: the system's own reduced-motion preference (Windows' Animation effects, macOS's
+/// Reduce motion), before Stella's setting applies (`motion.rs`).
+fn note_state(node: u32, dark: bool, reduced: bool, maximized: bool, full: bool, accent: rune::Color, a11y: A11y) {
+    let accent_changed = if ACCENT_COLOR.with(|c| c.get()) != Some(accent) {
+        ACCENT_COLOR.with(|c| c.set(Some(accent)));
+        let hex = accent.hex();
+        ACCENT.with(|a| {
+            let changed = *a.borrow() != hex;
+            if changed {
+                *a.borrow_mut() = hex;
+            }
+            changed
+        })
+    } else {
+        false
+    };
+    let reduced_changed = SYSTEM_REDUCED_MOTION.with(|r| r.replace(Some(reduced))) != Some(reduced);
     let a11y_changed = A11Y.with(|a| a.replace(a11y)) != a11y;
-    if SYSTEM_DARK.with(|d| d.replace(Some(dark))) != Some(dark) || accent_changed || a11y_changed {
+    if SYSTEM_DARK.with(|d| d.replace(Some(dark))) != Some(dark) || accent_changed || reduced_changed || a11y_changed {
         let mut ev = appearance();
         ev["t"] = json!("appearance");
         engine::send(ev);
@@ -210,11 +241,23 @@ pub fn on_key(s: &mut Win, ev: &rune::KeyEvent, tx: &mut Tx) -> bool {
     if crate::look_up::is_shortcut(ev) && (crate::look_up::show(s.node) || crate::look_up::show_field(s, tx)) {
         return true;
     }
-    let keys = engine::read(|e| e.tree.get(s.node).map(|n| n.props.keys.clone()).unwrap_or_default());
-    if keys.is_empty() {
-        return false;
-    }
-    crate::keys::Chords::new(&keys).take(s.node, ev, tx)
+    let node = s.node;
+    CHORD_CACHE.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        let entry = cache.entry(node).or_default();
+        let updated = engine::read(|e| {
+            let keys = e.tree.get(node).map(|n| n.props.keys.as_slice()).unwrap_or(&[]);
+            (keys != entry.0.as_slice()).then(|| keys.to_vec())
+        });
+        if let Some(keys) = updated {
+            entry.1 = crate::keys::Chords::new(&keys);
+            entry.0 = keys;
+        }
+        if entry.0.is_empty() {
+            return false;
+        }
+        entry.1.take(node, ev, tx)
+    })
 }
 
 fn close_request(s: &mut Win, _tx: &mut Tx) -> CloseResponse {
@@ -228,7 +271,16 @@ fn close_request(s: &mut Win, _tx: &mut Tx) -> CloseResponse {
 pub fn setup(s: &mut Win, waker: Waker) {
     crate::look_up::install();
     crate::text_services::install();
-    WAKERS.lock().unwrap_or_else(|e| e.into_inner()).push(waker.clone());
+    let key = if s.main { 0 } else { s.node };
+    {
+        let mut wakers = WAKERS.lock().unwrap_or_else(|e| e.into_inner());
+        wakers.retain(|(id, _)| *id != key);
+        if s.main {
+            wakers.insert(0, (0, waker.clone()));
+        } else {
+            wakers.push((key, waker.clone()));
+        }
+    }
     if s.main {
         let slot = engine::read(|e| e.main_waker.clone());
         *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(waker.clone());
@@ -240,8 +292,39 @@ pub fn setup(s: &mut Win, waker: Waker) {
     }
 }
 
-fn leak(s: &str) -> &'static str {
-    Box::leak(s.to_owned().into_boxed_str())
+fn intern_title(s: &str) -> (&'static str, bool) {
+    if s == "Stella" {
+        return ("Stella", true);
+    }
+    static INTERNED: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
+    let mut pool = INTERNED.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(&existing) = pool.iter().find(|&&item| item == s) {
+        return (existing, true);
+    }
+    if pool.len() < 128 {
+        let leaked: &'static str = Box::leak(s.to_owned().into_boxed_str());
+        pool.push(leaked);
+        return (leaked, true);
+    }
+    // Pool full: open with static fallback and let `apply_window_props` apply the owned title
+    // via `tx.set_title` on the first turn without leaking unbounded memory.
+    ("Stella", false)
+}
+
+fn forget_window_locals(node: u32) {
+    SEEN.with(|m| m.borrow_mut().remove(&node));
+    MINIMIZED.with(|m| m.borrow_mut().remove(&node));
+    CHORD_CACHE.with(|m| m.borrow_mut().remove(&node));
+    SELECTIONS.with(|m| m.borrow_mut().remove(&node));
+    SETTLES.with(|m| m.borrow_mut().remove(&node));
+    #[cfg(all(feature = "webview", target_os = "windows"))]
+    FORWARD_POINTER.with(|m| m.borrow_mut().remove(&node));
+}
+
+fn cancel_pending_cmds(cmds: Vec<WinCmd>) {
+    for WinCmd::Req(rid, _) in cmds {
+        engine::reply(rid, Err("window closed".into()));
+    }
 }
 
 fn size_of(p: &Props) -> (f32, f32) {
@@ -259,6 +342,14 @@ fn size_of(p: &Props) -> (f32, f32) {
 
 /// Whether the host's tree has a main window yet.
 pub static MAIN_BOUND: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// The main window opened hidden and waits for the host's first content to come on screen
+/// (`hidden_until_content`); cleared by the show that opens it.
+pub static OPENS_ON_CONTENT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// A tool's launch (`RUNE_OPEN_INACTIVE`, `RUNE_UNSEEN`) leaves the user's focus where it is.
+pub fn opens_inactive() -> bool {
+    std::env::var_os("RUNE_OPEN_INACTIVE").is_some() || std::env::var_os("RUNE_UNSEEN").is_some()
+}
 
 pub fn options(p: &Props) -> WindowOptions {
     let overlay = p.kind.as_deref() == Some("overlay");
@@ -331,7 +422,8 @@ fn background_window(app: rune::App<Win>, unseen: bool) -> rune::App<Win> {
 }
 
 pub fn app_spec(p: &Props) -> AppSpec<Win> {
-    let mut spec = AppSpec::new(leak(p.title.as_deref().unwrap_or("Stella")), size_of(p), Win::default, view);
+    let (title, _) = intern_title(p.title.as_deref().unwrap_or("Stella"));
+    let mut spec = AppSpec::new(title, size_of(p), Win::default, view);
     spec.min_size = Some(p.min_size.filter(|_| !is_background(p)).map_or((0.0, 0.0), |[w, h]| (w, h)));
     spec.setup = Some(setup);
     spec.poll = Some(poll);
@@ -346,7 +438,7 @@ const DEFAULT_BAND: f32 = if cfg!(target_os = "macos") { 28.0 } else { 32.0 };
 pub fn decorate_main(app: rune::App<Win>, p: &Props) -> rune::App<Win> {
     let app = decorate(app, p, None);
     if p.titlebar.is_none() && !p.frameless && p.kind.as_deref() != Some("overlay") {
-        app.titlebar(titlebar(DEFAULT_BAND))
+        app.titlebar(titlebar(DEFAULT_BAND, p.titlebar_controls))
     } else {
         app
     }
@@ -354,8 +446,9 @@ pub fn decorate_main(app: rune::App<Win>, p: &Props) -> rune::App<Win> {
 
 /// On Windows Stella's windows are frameless in Electron (`frame: false`) and draw their own
 /// window controls, so the band keeps its drag, snap and resize edges but shows no caption buttons.
-fn titlebar(height: f32) -> rune::Titlebar {
-    rune::Titlebar::new(height).controls(!cfg!(windows))
+/// Passing `titlebarControls: false` also hides macOS traffic lights when the app draws its own control.
+fn titlebar(height: f32, controls: Option<bool>) -> rune::Titlebar {
+    rune::Titlebar::new(height).controls(controls.unwrap_or(!cfg!(windows)))
 }
 
 /// Electron's `minimize` and `restore` events, for a minimize or restore the window's own
@@ -486,7 +579,7 @@ fn default_band(s: &Win, cx: &Cx<Win>) -> Option<f32> {
 pub fn decorate(app: rune::App<Win>, p: &Props, node: Option<u32>) -> rune::App<Win> {
     let mut app = app.on_close_request(close_request).on_visibility(visibility).on_moved(move |h| moved(node, h)).compositor(crate::fx::Comp::new(node));
     if let Some(h) = p.titlebar {
-        app = app.titlebar(titlebar(h));
+        app = app.titlebar(titlebar(h, p.titlebar_controls));
     }
     if let Some([x, y]) = p.traffic_lights {
         app = app.chrome(rune::Chrome { traffic_lights: Some((x, y)), ..rune::Chrome::DEFAULT });
@@ -519,12 +612,13 @@ fn open(node: u32, p: &Props) {
 /// a window without an `id`, which is never taken over.
 fn baked(p: &Props) -> Option<String> {
     let id = p.id.as_deref()?;
-    Some(format!("{id}|{:?}|{}|{}|{}|{:?}|{:?}|{:?}", p.kind, p.transparent, p.frameless, p.content_protection, p.visible == Some(false), p.titlebar, p.traffic_lights))
+    Some(format!("{id}|{:?}|{}|{}|{}|{:?}|{:?}|{:?}|{:?}", p.kind, p.transparent, p.frameless, p.content_protection, p.visible == Some(false), p.titlebar, p.titlebar_controls, p.traffic_lights))
 }
 
 fn applied_at_open(p: &Props) -> Applied {
+    let (_, exact_title) = intern_title(p.title.as_deref().unwrap_or("Stella"));
     Applied {
-        title: p.title.clone(),
+        title: if exact_title { p.title.clone() } else { Some("Stella".into()) },
         size: Some(size_of(p)),
         visible: Some(opens(p)),
         on_top: Some(p.always_on_top),
@@ -570,7 +664,7 @@ fn windows_changed(added: Vec<u32>, removed: Vec<u32>) {
             slot.dirty = true;
             slot.committed = false;
             slot.size = None;
-            slot.cmds.clear();
+            let dropped_cmds = std::mem::take(&mut slot.cmds);
             let (focused, waker) = (slot.focused, slot.waker.clone());
             engine::with(|e| {
                 if slot.is_main {
@@ -580,9 +674,16 @@ fn windows_changed(added: Vec<u32>, removed: Vec<u32>) {
                         *now = node;
                     }
                     e.rebound.insert(old, node);
+                    for (id, _) in WAKERS.lock().unwrap_or_else(|x| x.into_inner()).iter_mut() {
+                        if *id == old {
+                            *id = node;
+                        }
+                    }
                 }
                 e.windows.insert(node, slot);
             });
+            forget_window_locals(old);
+            cancel_pending_cmds(dropped_cmds);
             if focused {
                 window_event(node, "focus", json!({}));
             }
@@ -618,6 +719,11 @@ fn windows_changed(added: Vec<u32>, removed: Vec<u32>) {
     let had_closed = !freed.is_empty();
     for (node, slot) in freed {
         engine::with(|e| e.rebound.retain(|_, now| *now != node));
+        if !slot.is_main {
+            WAKERS.lock().unwrap_or_else(|e| e.into_inner()).retain(|(id, _)| *id != node);
+        }
+        forget_window_locals(node);
+        cancel_pending_cmds(slot.cmds);
         #[cfg(feature = "webview")]
         crate::webview::close_window(node);
         if let Some(h) = slot.handle {
@@ -636,6 +742,8 @@ fn windows_changed(added: Vec<u32>, removed: Vec<u32>) {
 thread_local! {
     /// Bridge batches held back until a swap's before is kept (`swapfx::hold_commit`).
     static HELD: std::cell::Cell<Vec<Msg>> = const { std::cell::Cell::new(Vec::new()) };
+    /// The host's end of the bridge has closed (`drain`).
+    static BRIDGE_CLOSED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// How long after a hot swap lands its follow-up commits (layout-driven reveals) skip motion.
@@ -649,8 +757,16 @@ const SWAP_SETTLE: std::time::Duration = std::time::Duration::from_millis(600);
 pub const RESIZE_ECHO: std::time::Duration = std::time::Duration::from_millis(250);
 
 /// Drains the bridge: applies ops, runs global commands, queues window commands, and wakes the
-/// windows it dirtied.
+/// windows it dirtied. A host that went away without asking to quit ends the engine with its exit
+/// status, once whatever it sent before going is applied (its last frame may be a quit).
 fn drain(polling: u32) {
+    if drain_bridge(polling) {
+        crate::commands::host_gone();
+    }
+}
+
+/// `drain`'s work; true when this call is the one that found the host's end of the bridge closed.
+fn drain_bridge(polling: u32) -> bool {
     let mut batches = Vec::new();
     let disconnected = engine::with(|e| {
         let Some(rx) = e.rx.as_ref() else { return false };
@@ -662,13 +778,15 @@ fn drain(polling: u32) {
             }
         }
     });
-    if disconnected && !engine::read(|e| e.ts_dead) {
+    // Once: a failed write to the host (`engine::send`) may have set ts_dead first.
+    let host_left = disconnected && !BRIDGE_CLOSED.replace(true);
+    if host_left {
         engine::with(|e| e.ts_dead = true);
-        eprintln!("stella-engine: TS host disconnected; keeping the last tree on screen");
+        eprintln!("stella-engine: TS host disconnected");
     }
     let mut held = HELD.take();
     if held.is_empty() && batches.is_empty() {
-        return;
+        return host_left;
     }
     held.extend(batches);
     let mut cmds: Vec<serde_json::Value> = Vec::new();
@@ -766,6 +884,7 @@ fn drain(polling: u32) {
         crate::commands::route(v);
     }
     wake_dirty(polling);
+    host_left
 }
 
 /// Marks the windows holding changed nodes dirty and wakes them, except `polling`, which reads
@@ -807,7 +926,36 @@ fn apply_window_props(node: u32, tx: &mut Tx) {
     let Some((p, applied, handle)) = engine::read(|e| {
         let n = e.tree.get(node)?;
         let slot = e.windows.get(&node)?;
-        Some(((*n.props).clone(), slot.applied.clone(), slot.handle.clone()))
+        let p = &*n.props;
+        let a = &slot.applied;
+        let size = matches!((&p.w, &p.h), (Some(crate::props::Size::Pt(_)), Some(crate::props::Size::Pt(_)))).then(|| size_of(p));
+        let mut dirty = p.title != a.title
+            || (size.is_some() && size != a.size)
+            || Some(p.dark) != a.dark;
+        #[cfg(target_os = "macos")]
+        {
+            dirty |= a.font_smoothing.as_ref() != Some(&p.font_smoothing);
+        }
+        if !dirty && slot.handle.is_some() {
+            let bg = is_background(p);
+            let click_through = p.click_through || bg;
+            let protect = p.content_protection || bg;
+            dirty = Some(opens(p)) != a.visible
+                || Some(p.always_on_top) != a.on_top
+                || (placed(p).is_some() && p.position != a.position)
+                || Some(click_through) != a.click_through
+                || (!bg && Some((p.min_size, p.max_size)) != a.size_limits)
+                || Some(protect) != a.content_protection;
+            #[cfg(all(feature = "webview", target_os = "windows"))]
+            if !dirty {
+                let forward = click_through && p.forward_mouse;
+                dirty = FORWARD_POINTER.with(|m| m.borrow().get(&node).copied() != Some(forward));
+            }
+        }
+        if !dirty {
+            return None;
+        }
+        Some((p.clone(), a.clone(), slot.handle.clone()))
     }) else {
         return;
     };
@@ -826,7 +974,15 @@ fn apply_window_props(node: u32, tx: &mut Tx) {
     if let Some(h) = &handle {
         let visible = Some(opens(&p));
         if visible != applied.visible {
-            h.set_visible(visible == Some(true));
+            let opening = visible == Some(true)
+                && engine::read(|e| e.main_node == Some(node))
+                && OPENS_ON_CONTENT.swap(false, std::sync::atomic::Ordering::AcqRel);
+            if opening && !opens_inactive() {
+                // The launch's open, held for the first content: show and take the focus.
+                h.open();
+            } else {
+                h.set_visible(visible == Some(true));
+            }
             if visible == Some(true) && applied.visible.is_some() && !is_background(&p) {
                 h.focus();
             }
@@ -852,7 +1008,12 @@ fn apply_window_props(node: u32, tx: &mut Tx) {
             next.click_through = Some(click_through);
         }
         #[cfg(all(feature = "webview", target_os = "windows"))]
-        crate::webview::forward_pointer(node, click_through && p.forward_mouse);
+        {
+            let forward = click_through && p.forward_mouse;
+            if FORWARD_POINTER.with(|m| m.borrow_mut().insert(node, forward)) != Some(forward) {
+                crate::webview::forward_pointer(node, forward);
+            }
+        }
         let limits = Some((p.min_size, p.max_size));
         if limits != applied.size_limits && !is_background(&p) {
             // `None` removes Rune's floor: the main window keeps the minimum it opened with
@@ -948,18 +1109,29 @@ fn apply_fonts(node: u32, tx: &mut Tx) {
 
 fn sync_inputs(s: &mut Win) {
     let node = s.node;
-    let fields: Vec<(u32, Option<String>)> = engine::read(|e| {
+    let fields: Vec<(u32, Option<Option<String>>)> = engine::read(|e| {
         e.tree
             .nodes
             .iter()
             .filter(|(_, n)| n.kind == Kind::Input)
             .filter(|(id, _)| e.tree.window_of(**id) == Some(node))
-            .map(|(id, n)| (*id, n.props.value.clone()))
+            .map(|(id, n)| {
+                let value = match s.inputs.get(id) {
+                    Some(st) if n.props.value.as_deref() == st.last_prop.as_deref() => None,
+                    _ => Some(n.props.value.clone()),
+                };
+                (*id, value)
+            })
             .collect()
     });
-    let live: std::collections::HashSet<u32> = fields.iter().map(|(id, _)| *id).collect();
-    s.inputs.retain(|id, _| live.contains(id));
+    if fields.len() <= 8 {
+        s.inputs.retain(|id, _| fields.iter().any(|(f, _)| f == id));
+    } else {
+        let live: std::collections::HashSet<u32> = fields.iter().map(|(id, _)| *id).collect();
+        s.inputs.retain(|id, _| live.contains(id));
+    }
     for (id, value) in fields {
+        let Some(value) = value else { continue };
         match s.inputs.get_mut(&id) {
             Some(st) => st.control(value.as_deref()),
             None => {
@@ -1086,7 +1258,7 @@ pub fn poll(s: &mut Win, _now: f64, tx: &mut Tx) -> bool {
     if crate::webview::active() {
         crate::webview::retry_waiting();
         crate::webview::refresh_all();
-        crate::webview::pump();
+        crate::webview::pump(s, tx);
         if let Some(every) = crate::webview::tick_every() {
             tx.wake_after(every);
         }
@@ -1268,15 +1440,18 @@ pub fn keyboard_live() -> f32 {
     0.0
 }
 
-/// Limits an effect slot's backdrop copy to its neighbourhood on the phone (whose Rune has
-/// `El::effect_backdrop_reach`); desktops copy the whole target.
-pub fn backdrop_reach(e: rune::El, _pt: f32) -> rune::El {
-    e
+/// Limits an effect slot's backdrop copy to its rect grown by `pt` points: a lens reads only
+/// its neighbourhood, and a whole-window copy per glass element is most of a frame's GPU work.
+pub fn backdrop_reach(e: rune::El, pt: f32) -> rune::El {
+    e.effect_backdrop_reach(pt)
 }
 
-/// What the compositor's effect slots read below them this frame, on the phone; desktops copy
-/// the whole target for each.
-pub fn backdrop_reads(_ui: &mut rune::render::Renderer, _reads: impl IntoIterator<Item = (u32, Option<[f32; 4]>)>) {}
+/// What the compositor's effect slots read below them this frame (`Renderer::set_backdrop_reads`):
+/// a glass group's lead copies around the whole union it draws and the members it draws none,
+/// so the group's glass shares one split with the bars'.
+pub fn backdrop_reads(ui: &mut rune::render::Renderer, reads: impl IntoIterator<Item = (u32, Option<[f32; 4]>)>) {
+    ui.set_backdrop_reads(reads);
+}
 
 /// A finger's long-press time on this element: touch holds keep Rune's own on desktops.
 pub fn touch_hold_after(e: rune::El, _secs: f32) -> rune::El {

@@ -10,7 +10,7 @@ export const useAppsSection = sheet((c, t) => {
   appsSectionBody: { grow: 1, shrink: true, minW: 0, minH: 0 },
   appsSectionLibrary: { absolute: { left: 0, top: 0, right: 0, bottom: 0 }, clip: 0, minH: 0 },
   appsSectionScroll: { grow: 1, shrink: true, minH: 0, clip: 0 },
-  appsShelfTabsWrap: { shrink: false, pt: 10, pb: 2, px: 10 },
+  appsShelfTabsWrap: { shrink: false, pt: 12, pb: 4, px: 10, justify: "center" },
   appsShelfTabs: { w: "full", maxW: 320, pad: 2, gap: 2, radius: 8, fill: mixOklch(c.foreground, 6, c.background) },
   appsShelfTab: { grow: 1, h: 26, px: 10, center: true, radius: 6, hoverFill: mixOklch(c.foreground, 5, "transparent") },
   appsShelfTab_on: { fill: c.background, shadows: t.shadow.xsBorder, hoverFill: undefined },

@@ -2,9 +2,36 @@
 //! mutation bumps versions up to the root and marks the owning window dirty.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::hash::{BuildHasherDefault, Hasher};
 
 use crate::props::{Kind, Props};
 use crate::protocol::Op;
+
+/// Fast non-cryptographic hasher for internal monotonic `u32` node IDs.
+#[derive(Default)]
+pub struct FxU32Hasher(u64);
+
+impl Hasher for FxU32Hasher {
+    #[inline(always)]
+    fn finish(&self) -> u64 {
+        self.0
+    }
+    #[inline(always)]
+    fn write(&mut self, bytes: &[u8]) {
+        let mut h = self.0;
+        for &b in bytes {
+            h = (h.rotate_left(5) ^ (b as u64)).wrapping_mul(0x517c_c1b7_2722_0a95);
+        }
+        self.0 = h;
+    }
+    #[inline(always)]
+    fn write_u32(&mut self, i: u32) {
+        self.0 = (self.0.rotate_left(5) ^ (i as u64)).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+}
+
+pub type IdMap<V> = HashMap<u32, V, BuildHasherDefault<FxU32Hasher>>;
+pub type IdSet = HashSet<u32, BuildHasherDefault<FxU32Hasher>>;
 
 #[derive(Default)]
 pub struct Node {
@@ -18,40 +45,40 @@ pub struct Node {
 
 #[derive(Default)]
 pub struct Tree {
-    pub nodes: HashMap<u32, Node>,
+    pub nodes: IdMap<Node>,
     clock: u64,
     /// Windows (root children) whose subtree changed since the last take.
-    pub dirty: HashSet<u32>,
+    pub dirty: IdSet,
     /// Nodes removed since the last take (webviews and inputs drop their native state).
     pub removed: Vec<u32>,
     /// Nodes built at their window's root (fixed layers, anchored overlays), in creation order.
     pub lifted: BTreeSet<u32>,
     /// Nodes whose element carries state the window keeps (inputs, media, webviews).
-    pub live: HashSet<u32>,
+    pub live: IdSet,
     /// Ancestors of live nodes: never memoized, since a cached subtree would hold stale state.
-    pub live_above: HashSet<u32>,
+    pub live_above: IdSet,
     /// Each webview's scrolling or clipping ancestors, nearest first, which its native view must
     /// stay inside.
-    pub clip_of: HashMap<u32, Vec<u32>>,
-    pub clippers: HashSet<u32>,
+    pub clip_of: IdMap<Vec<u32>>,
+    pub clippers: IdSet,
     /// Ancestors of webviews, up to their window: where siblings drawn over a native view are found.
-    pub web_above: HashSet<u32>,
+    pub web_above: IdSet,
     /// Nodes with effect props (`fx`, `light`, `lit`): their windows draw through `fx::Comp`.
-    pub fx: HashSet<u32>,
+    pub fx: IdSet,
     /// Removed `morphFrom` glass elements kept (childless, inert) while their glass morphs back
     /// into its source, since when; `fx::Comp` reports when to let them go.
-    pub closing: HashMap<u32, std::time::Instant>,
+    pub closing: IdMap<std::time::Instant>,
     /// Standalone glass triggers currently absorbed by a unified `morphFrom` menu/popover:
     /// their own glass is hidden by `fx::Comp` and their children fade/scale out in `view`.
-    pub morph_absorbed: HashSet<u32>,
+    pub morph_absorbed: IdSet,
     /// Recently released unified triggers whose children are springing back in (`opacity 0 -> 1`).
-    pub morph_releasing: HashMap<u32, std::time::Instant>,
+    pub morph_releasing: IdMap<std::time::Instant>,
     /// Nodes created since the last `settle`: only a menu that has just mounted is absorbed
     /// there, ahead of `fx::Comp` seeing it drawn.
     fresh: Vec<u32>,
     /// Triggers `settle` absorbed for menus mounted in the latest commit, which `fx::Comp` hasn't
     /// drawn yet: a sync it worked out before they mounted mustn't release them.
-    just_absorbed: HashSet<u32>,
+    just_absorbed: IdSet,
     live_moved: bool,
 }
 
@@ -334,7 +361,7 @@ impl Tree {
                     n.props = props;
                     return;
                 }
-                if self.live_above.contains(&id) {
+                if self.web_above.contains(&id) {
                     self.live_moved = true;
                 }
                 if crate::fx::has_fx(&props) {

@@ -1,16 +1,13 @@
 import {
   AGENT_MODELS,
-  DEEPSEEK_V4_1_FLASH_MODEL,
-  DEEPSEEK_V4_1_FLASH_PROVIDER_OPTIONS,
   getModeConfig,
-  GPT_6_1_TERRA_MODEL,
-  GPT_6_1_TERRA_PROVIDER_OPTIONS,
   getModelConfig,
   isModelMode,
   isStellaModelAllowedForAudience,
   listManagedModelIds,
   LOCKED_AGENT_TYPES,
   MANAGED_MODEL_API_OVERRIDES,
+  MANAGED_MODEL_PROVIDER_OPTIONS,
   MANAGED_MODEL_GATEWAY_OVERRIDES,
   MANAGED_MODEL_MAX_OUTPUT_TOKENS,
   resolveManagedModelRouteAlias,
@@ -61,7 +58,8 @@ const titleCase = (value: string): string =>
     .map((part) => part.slice(0, 1).toUpperCase() + part.slice(1))
     .join(" ");
 
-const deriveDisplayName = (upstreamModel: string): string => {
+/** A managed model's name as users see it ("DeepSeek V4.1 Flash"), from its upstream id. */
+export const managedModelDisplayName = (upstreamModel: string): string => {
   const mapped = DISPLAY_NAMES[upstreamModel];
   if (mapped) return mapped;
 
@@ -88,7 +86,7 @@ const listUpstreamManagedModels = (): string[] => {
     .filter((model) =>
       isStellaModelAllowedForAudience(toStellaModelId(model), "pro"),
     )
-    .sort((a, b) => deriveDisplayName(a).localeCompare(deriveDisplayName(b)));
+    .sort((a, b) => managedModelDisplayName(a).localeCompare(managedModelDisplayName(b)));
 };
 
 const catalogApiForModel = (upstreamModel: string): ManagedProtocol => {
@@ -142,6 +140,12 @@ export const parseStellaModelSelection = (
   return { kind: "upstream", model: aliasOrUpstreamModel };
 };
 
+/** Stella picked the model (stella/default or a mode), not the user from the model list. */
+export const isStellaPickedModel = (selection: string | null | undefined): boolean => {
+  const parsed = parseStellaModelSelection(selection);
+  return parsed?.kind === "default" || parsed?.kind === "mode";
+};
+
 export const isListedStellaModel = (selection: string): boolean => {
   const parsed = parseStellaModelSelection(selection);
   if (!parsed) return false;
@@ -175,13 +179,9 @@ export const resolveStellaModelConfigForSelection = (
       config: {
         ...getModelConfig(agentType, audience),
         model,
-        ...(model === DEEPSEEK_V4_1_FLASH_MODEL
-          ? {
-              providerOptions: structuredClone(DEEPSEEK_V4_1_FLASH_PROVIDER_OPTIONS),
-            }
-          : model === GPT_6_1_TERRA_MODEL
-            ? { providerOptions: structuredClone(GPT_6_1_TERRA_PROVIDER_OPTIONS) }
-            : {}),
+        ...(MANAGED_MODEL_PROVIDER_OPTIONS[model]
+          ? { providerOptions: structuredClone(MANAGED_MODEL_PROVIDER_OPTIONS[model]) }
+          : {}),
         managedGatewayProvider:
           MANAGED_MODEL_GATEWAY_OVERRIDES[model] ??
           inferManagedGatewayProviderFromModel(model),
@@ -199,7 +199,7 @@ export const listStellaCatalogModels = (
 ): StellaCatalogModel[] => [
   ...listUpstreamManagedModels().map<StellaCatalogModel>((upstreamModel) => ({
     id: toStellaModelId(upstreamModel),
-    name: deriveDisplayName(upstreamModel),
+    name: managedModelDisplayName(upstreamModel),
     provider: STELLA_PROVIDER,
     upstreamModel,
     api: catalogApiForModel(upstreamModel),

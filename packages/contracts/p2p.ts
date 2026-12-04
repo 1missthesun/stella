@@ -50,6 +50,11 @@ export type P2pTurnStart = {
 };
 
 export type P2pTurnStarted = { accepted: true; replayed: boolean };
+/**
+ * What became of a message a device withdrew: `withdrawn`, the computer never took it and now never
+ * will; `stopped`, it took it and stopped the turn holding it; `finished`, that turn had already ended.
+ */
+export type P2pTurnWithdrawn = { state: "withdrawn" | "stopped" | "finished" };
 
 /**
  * A stop for one turn of a computer's chat: the turn by its id, or by the message that started it
@@ -76,12 +81,16 @@ export type P2pRequest =
   | { m: "conv.send"; ch: string; data: string }
   | { m: "conv.close"; ch: string }
   | { m: "turn.start"; conversationId: string; turn: P2pTurnStart }
-  // Only to computers whose hello says `stops`; it is answered once the stop is in effect there.
-  | ({ m: "turn.cancel"; conversationId: string } & P2pTurnStop)
+  // A message offered with turn.start whose answer the device never heard, stopped by the person.
+  | { m: "turn.withdraw"; conversationId: string; clientMsgId: string }
   | { m: "file.read"; path: string; offset: number; length: number }
   // A file in the computer's own Drive (while no one is signed in there), by its Drive path; with
   // `preview`, the picture of that web page in that shape instead (what `drive.pagePreview` names).
-  | { m: "file.read"; drive: string; preview?: PagePreviewShape; offset: number; length: number }
+  // `version` (what `drive.fileUrl` / `drive.pagePreview` returned) pins the read to that version: a
+  // path that holds another one by now is refused, and every chunk echoes it, so one transfer never
+  // mixes two versions. Computers refuse a Drive read without it (devices from before it was sent);
+  // devices refuse a chunk without the echo (computers from before it was echoed).
+  | { m: "file.read"; drive: string; preview?: PagePreviewShape; version?: string; offset: number; length: number }
   | { m: "file.put"; upload: string; name: string; mimeType?: string; offset: number; data: string; done: boolean }
   // The computer's own store, while no one is signed in there: the account backend's calls and live
   // views (`@stella/contracts/backend`), answered as its `/api/rpc` and live socket would.
@@ -102,7 +111,8 @@ export type P2pHello = {
   stops?: boolean;
 };
 
-export type P2pFileChunk = { data: string; size: number; offset: number; done: boolean; mimeType?: string };
+/** `version`: the Drive version a `drive` read came from (absent only from computers from before it was echoed, whose Drive reads devices refuse). */
+export type P2pFileChunk = { data: string; size: number; offset: number; done: boolean; mimeType?: string; version?: string };
 export type P2pFilePut = { path: string } | { received: number };
 
 /** What a computer pushes to a device: a frame of a conversation it opened, or that conversation's end. */
@@ -225,16 +235,11 @@ export type P2pApi = {
 export type P2pConversations = {
   owns(conversationId: string | null | undefined): boolean;
   channel(conversationId: string): ConversationChannelOpener;
-  /**
-   * Waits while the computer is away; `signal` withdraws a send that hasn't reached it yet.
-   * `offered` fires each time the message goes out to the computer (from then on it may hold it).
-   */
-  startTurn(conversationId: string, turn: ComputerTurn, signal?: AbortSignal, offered?: () => void): Promise<P2pTurnStarted>;
-  /**
-   * Stops a turn there, waiting while the computer is away; settles once the computer took the
-   * stop, or with `gone` once the computer isn't paired anymore (nothing there can be stopped).
-   */
-  cancelTurn(conversationId: string, stop: P2pTurnStop, signal?: AbortSignal): Promise<P2pTurnCanceled | { gone: true }>;
+  /** Waits while the computer is away; `signal` withdraws a send that hasn't reached it yet. */
+  /** `onOffer` runs right before each turn.start leaves for the computer. */
+  startTurn(conversationId: string, turn: ComputerTurn, signal?: AbortSignal, onOffer?: () => void): Promise<P2pTurnStarted>;
+  /** Withdraws a message startTurn offered whose answer never came: what became of it, once the computer says. */
+  withdrawTurn(conversationId: string, clientMsgId: string, signal?: AbortSignal): Promise<P2pTurnWithdrawn>;
   /** A copy on this device of a file the computer's chat links to (an image it made), or null. */
   localCopy(conversationId: string, path: string): Promise<string | null>;
   /** The store of the computer a chat is on (its views' data and saved values), and the chat's id there. */

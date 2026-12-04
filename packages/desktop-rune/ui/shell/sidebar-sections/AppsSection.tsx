@@ -31,12 +31,11 @@ export function AppsSection() {
   // Signed out, this computer's own store keeps the views it made.
   const owned = cloudApps.signedIn || local;
   const [shelf, setShelf] = useState<Shelf>("apps");
-  const hasAny = owned && ((views.value?.length ?? 0) > 0 || cloudApps.apps.length > 0);
   return (
     <col id="apps-section" {...s.appsSectionBody}>
-      {hasAny ? <ShelfTabs shelf={shelf} onChange={setShelf} /> : null}
+      {owned ? <ShelfTabs shelf={shelf} onChange={setShelf} /> : null}
       <col {...s.appsSectionScroll} scrollY>
-        <AppsLibraryBody state={cloudApps} owned={owned} views={views.value} viewsFailed={views.status === "error"} shelf={hasAny ? shelf : "apps"} />
+        <AppsLibraryBody state={cloudApps} owned={owned} views={views.value} viewsFailed={views.status === "error"} shelf={shelf} />
       </col>
       <CloudAppsSync state={cloudApps} />
     </col>
@@ -103,7 +102,7 @@ function AppsLibraryBody({ state, owned, views, viewsFailed, shelf }: { state: C
     const listed = (views ?? []).filter((view) => (viewKindOf(view) === "app") === (shelf === "apps"));
     // Cloud Apps (from before views) are apps.
     const cloudApps = shelf === "apps" ? state.apps : [];
-    if (listed.length === 0 && cloudApps.length === 0) return shelf === "apps" ? <AppsEmpty hasViews /> : <EmptyState motif="apps" title={t("app.apps.viewsEmptyTitle")} body={t("app.apps.viewsEmptyBody")} />;
+    if (listed.length === 0 && cloudApps.length === 0) return shelf === "apps" ? <AppsEmpty hasViews /> : <EmptyState id="apps-views-empty" motif="views" title={t("app.apps.viewsEmptyTitle")} body={t("app.apps.viewsEmptyBody")} />;
     return (
       <>
         <ViewsLibrary views={listed} />
@@ -122,7 +121,13 @@ function AppsLibraryBody({ state, owned, views, viewsFailed, shelf }: { state: C
   if (!loading && viewsFailed) {
     return <EmptyState motif="apps" title={t("app.apps.loadErrorTitle")} body={t("app.apps.loadErrorBody")} action={{ label: t("app.apps.retry"), icon: Icons.stella.RefreshCw, onClick: state.retry }} />;
   }
-  if (!loading) return <AppsEmpty />;
+  if (!loading) {
+    return shelf === "views" ? (
+      <EmptyState id="apps-views-empty" motif="views" title={t("app.apps.viewsEmptyTitle")} body={t("app.apps.viewsEmptyBody")} />
+    ) : (
+      <AppsEmpty />
+    );
+  }
   return (
     <row {...s.appsSectionLoading} role="status" opacity={showLoading ? 1 : 0} motion={{ dur: 0.2 }}>
       <Icon icon={Icons.stella.LoaderCircle} size={15} strokeWidth={2} color={s.appsSectionLoading.color} spin={1.1} />

@@ -13,9 +13,15 @@ import {
   View,
 } from "react-native";
 import { Text } from "./Text";
+import * as Clipboard from "expo-clipboard";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { describeScheduleTiming, summarizeRunError } from "@stella/contracts/schedule-format";
 import { scheduleTimingText } from "@stella/contracts/schedule-notice";
+import {
+  describeEventSource,
+  describeWebhookVerify,
+  isEventIdle,
+} from "@stella/contracts/schedule-triggers";
 import { useLocale, useT, useTPlural } from "../i18n";
 import {
   scheduleCadence,
@@ -26,7 +32,7 @@ import {
   type MobileScheduleAction,
 } from "../lib/schedules";
 import { parseStoredSchedule } from "../lib/schedule-format";
-import { tapLight } from "../lib/haptics";
+import { notifySuccess, tapLight } from "../lib/haptics";
 import { timeOfDay, upcomingSection } from "../lib/list-sections";
 import { CONTENT_MAX_FONT_SCALE } from "../lib/font-scale";
 import { authClient } from "../lib/auth-client";
@@ -119,6 +125,12 @@ export function SchedulePage() {
   const whenOf = useCallback(
     (schedule: MobileSchedule): string => {
       if (schedule.waitingSinceMs !== undefined) return t("schedule.waiting");
+      if (schedule.on) {
+        const trigger = describeEventSource(schedule.on);
+        return schedule.enabled && !isEventIdle(schedule.nextRunAtMs)
+          ? `${timeOfDay(schedule.nextRunAtMs)} · ${trigger}`
+          : trigger;
+      }
       const stored = schedule.scheduleJson
         ? parseStoredSchedule(schedule.scheduleJson)
         : null;
@@ -147,6 +159,16 @@ export function SchedulePage() {
     const out: ListItem[] = [];
     let previous: string | null = null;
     for (const schedule of active) {
+      if (!schedule.on || !isEventIdle(schedule.nextRunAtMs)) continue;
+      out.push({
+        kind: "schedule",
+        key: `${schedule.kind}:${schedule.id}`,
+        schedule,
+        when: whenOf(schedule),
+      });
+    }
+    for (const schedule of active) {
+      if (schedule.on && isEventIdle(schedule.nextRunAtMs)) continue;
       const section = upcomingSection(schedule.nextRunAtMs, nowMs, t);
       if (section.key !== previous) {
         out.push({
@@ -224,6 +246,7 @@ export function SchedulePage() {
         scheduleCadence(schedule) ||
         t("mobile.activityHub.schedule.customCadence");
       const badge = scheduleRowBadge(schedule, nowMs);
+      const webhook = schedule.on?.source === "webhook" ? schedule.on : null;
       const message = [
         [
           cadence,
@@ -231,8 +254,13 @@ export function SchedulePage() {
             ? t("mobile.activityHub.schedule.paused")
             : schedule.waitingSinceMs !== undefined
               ? t("schedule.waiting")
-              : t("mobile.activityHub.schedule.next", { when: badge.label }),
-        ].join(" · "),
+              : badge.label
+                ? t("mobile.activityHub.schedule.next", { when: badge.label })
+                : null,
+        ]
+          .filter(Boolean)
+          .join(" · "),
+        webhook?.verify ? describeWebhookVerify(webhook.verify) : null,
         schedule.lastError
           ? t("mobile.activityHub.schedule.lastRunFailed", {
               error: summarizeRunError(schedule.lastError),
@@ -251,29 +279,44 @@ export function SchedulePage() {
         : t("mobile.activityHub.schedule.resumeSchedule");
       const editLabel = t("schedule.edit.title");
       const deleteLabel = t("mobile.activityHub.schedule.deleteSchedule");
+      const hookUrl = webhook?.url;
+      const copyLink = hookUrl
+        ? {
+            label: t("contextMenu.copyLink"),
+            run: () =>
+              void Clipboard.setStringAsync(hookUrl).then((ok) => {
+                if (ok) notifySuccess();
+              }),
+          }
+        : null;
       if (Platform.OS === "ios") {
+        const actions = [
+          ...(copyLink ? [copyLink] : []),
+          { label: toggleLabel, run: () => onAction(schedule, toggle) },
+          { label: editLabel, run: () => editSchedule(schedule) },
+          { label: deleteLabel, run: () => onAction(schedule, "remove") },
+        ];
         ActionSheetIOS.showActionSheetWithOptions(
           {
             title: schedule.title,
             message,
-            options: [toggleLabel, editLabel, deleteLabel, t("mobile.common.cancel")],
-            destructiveButtonIndex: 2,
-            cancelButtonIndex: 3,
+            options: [...actions.map((action) => action.label), t("mobile.common.cancel")],
+            destructiveButtonIndex: actions.length - 1,
+            cancelButtonIndex: actions.length,
           },
-          (index) => {
-            if (index === 0) onAction(schedule, toggle);
-            if (index === 1) editSchedule(schedule);
-            if (index === 2) onAction(schedule, "remove");
-          },
+          (index) => actions[index]?.run(),
         );
         return;
       }
+      // An Android alert holds three buttons: a webhook's link takes the place of Edit, which only opens a chat.
       Alert.alert(
         schedule.title,
         message,
         [
           { text: toggleLabel, onPress: () => onAction(schedule, toggle) },
-          { text: editLabel, onPress: () => editSchedule(schedule) },
+          copyLink
+            ? { text: copyLink.label, onPress: copyLink.run }
+            : { text: editLabel, onPress: () => editSchedule(schedule) },
           {
             text: deleteLabel,
             style: "destructive",

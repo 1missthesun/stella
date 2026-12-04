@@ -13,6 +13,7 @@ export const useScheduleDetailsDialog = sheet((c) => ({
   scheduleDetailsDialogRowName: { size: 14, weight: 500, color: c.textStrong, lh: 1.35, truncate: true, maxLines: 2 },
   scheduleDetailsDialogRowMeta: { align: "center", gap: 6, size: 12, color: c.textWeak },
   scheduleDetailsDialogRowMetaSep: { opacity: 0.6 },
+  scheduleDetailsDialogRowUrl: { align: "center", gap: 8, minW: 0, mt: 3 },
   scheduleDetailsDialogRowActions: { align: "center", gap: 6, wrap: true },
   scheduleDetailsDialogRowError: { size: 12, color: c.destructive },
 }));

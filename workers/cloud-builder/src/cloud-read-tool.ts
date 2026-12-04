@@ -1,3 +1,4 @@
+import { CLOUD_SAVES_ROOT, WORLD_SAVES_DIR } from "@stella/contracts/cloud-tool-home";
 import { Buffer } from "node:buffer";
 import type { TSchema } from "@sinclair/typebox";
 import { Effect } from "effect";
@@ -52,6 +53,8 @@ export type CloudReadToolOptions = Readonly<{
       path: string,
       options?: { offset?: number; length?: number },
     ): Promise<Uint8Array | null>;
+    /** Marks an earlier task's save as used, which restarts its expiry. */
+    touchSave?(key: string): Promise<void>;
   };
 }>;
 
@@ -168,6 +171,51 @@ const readImage = async (
   };
 };
 
+const startsLikeImage = async (
+  world: NonNullable<CloudReadToolOptions["world"]>,
+  worldPath: string,
+): Promise<boolean> => {
+  try {
+    const head = await world.readFile!(worldPath, { offset: 0, length: 16 });
+    return head !== null && detectImageMimeTypeFromBytes(head) !== null;
+  } catch {
+    return false;
+  }
+};
+
+/** The image at a path, or undefined when nothing is there to read as one (the text read answers). */
+const readImageWithin = async (
+  world: NonNullable<CloudReadToolOptions["world"]>,
+  images: ImagesBinding | undefined,
+  worldPath: string,
+) => {
+  try {
+    return await runToolEffect(
+      Effect.raceFirst(
+        Effect.tryPromise({
+          try: async () => {
+            const entry = await world.stat!(worldPath).catch(() => null);
+            if (!entry || entry.kind !== "file") return undefined;
+            return await readImage(world, images, worldPath, entry.size);
+          },
+          catch: (error) => error,
+        }),
+        Effect.sleep(IMAGE_READ_DEADLINE_MS).pipe(
+          Effect.map(() =>
+            failure(
+              `Reading that image took longer than ${IMAGE_READ_DEADLINE_MS / 1000} seconds; try again: ${worldPath}`,
+            ),
+          ),
+        ),
+      ),
+    );
+  } catch (error) {
+    return failure(
+      `That image could not be read${error instanceof Error && error.message ? ` (${error.message})` : ""}: ${worldPath}`,
+    );
+  }
+};
+
 export const createCloudReadTool = (
   options: CloudReadToolOptions,
 ): CloudCodeSourceAgentTool => ({
@@ -240,10 +288,15 @@ export const createCloudReadTool = (
 
     if (!options.world) {
       return failure(
-        `File not found: ${filePath}. Only ${WORLD_ROOT}/... (the user's cloud drive, projects, and apps) and ~/.stella/skills/... exist in this session.`,
+        `File not found: ${filePath}. Only ${WORLD_ROOT}/... (the user's cloud drive, projects, and apps), earlier tasks' saves under ${CLOUD_SAVES_ROOT}/... and ~/.stella/skills/... exist in this session.`,
       );
     }
-    const worldPath = expandWorldHome(filePath);
+    // Earlier tasks' saves are where a task container mounts them; in the world they are under `.saves/`.
+    const expanded = expandWorldHome(filePath);
+    const saved = expanded.startsWith(`${CLOUD_SAVES_ROOT}/`) ? expanded.slice(CLOUD_SAVES_ROOT.length + 1) : null;
+    const worldPath = saved !== null ? `${WORLD_ROOT}/${WORLD_SAVES_DIR}/${saved}` : expanded;
+    const saveKey = saved?.split("/")[0];
+    if (saveKey) void Promise.resolve(options.world.touchSave?.(saveKey)).catch(() => undefined);
     if (!worldPath.startsWith("/")) {
       return failure(
         `File tool paths must be absolute. Received relative path '${filePath}'. The user's cloud files live under ${WORLD_ROOT}/ (drive/, projects/<name>/, apps/<name>/).`,
@@ -251,33 +304,10 @@ export const createCloudReadTool = (
     }
 
     const world = options.world;
-    if (imageMimeTypeFromPath(worldPath) && world.stat && world.readFile) {
-      try {
-        const image = await runToolEffect(
-          Effect.raceFirst(
-            Effect.tryPromise({
-              try: async () => {
-                const entry = await world.stat!(worldPath).catch(() => null);
-                if (!entry || entry.kind !== "file") return undefined;
-                return await readImage(world, options.images, worldPath, entry.size);
-              },
-              catch: (error) => error,
-            }),
-            Effect.sleep(IMAGE_READ_DEADLINE_MS).pipe(
-              Effect.map(() =>
-                failure(
-                  `Reading that image took longer than ${IMAGE_READ_DEADLINE_MS / 1000} seconds; try again: ${worldPath}`,
-                ),
-              ),
-            ),
-          ),
-        );
-        if (image) return image;
-      } catch (error) {
-        return failure(
-          `That image could not be read${error instanceof Error && error.message ? ` (${error.message})` : ""}: ${worldPath}`,
-        );
-      }
+    const namedImage = imageMimeTypeFromPath(worldPath) !== null;
+    if (namedImage && world.stat && world.readFile) {
+      const image = await readImageWithin(world, options.images, worldPath);
+      if (image) return image;
     }
 
     const result = await options.world.tool({
@@ -288,6 +318,19 @@ export const createCloudReadTool = (
         ...(args.limit !== undefined ? { limit: args.limit } : {}),
       },
     });
+    // A file whose name doesn't say it is an image (a chat attachment saved as `01`) is still
+    // read as one when its bytes are: the text read refuses it as binary or too large first, so a
+    // text file never pays for the extra look.
+    if (
+      !result.ok &&
+      !namedImage &&
+      world.stat &&
+      world.readFile &&
+      (await startsLikeImage(world, worldPath))
+    ) {
+      const image = await readImageWithin(world, options.images, worldPath);
+      if (image) return image;
+    }
     return {
       content: [{ type: "text", text: result.output || "(no output)" }],
       details: { path: worldPath },

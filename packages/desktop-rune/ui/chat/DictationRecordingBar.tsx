@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { useT } from "@/shared/i18n";
 import {
   DICTATION_WAVEFORM_BAR_WIDTH,
@@ -11,6 +11,7 @@ import {
 } from "@stella/contracts/dictation-waveform";
 import { Icon, Icons, withStroke, type IconData } from "../kit";
 import { derive, mixOklch, useTokens } from "../theme";
+import type { HostElement } from "../../host/reconciler";
 import type { VectorPath } from "../../host/rune-jsx/props";
 import type { HostElement } from "../../host/reconciler";
 import { onPhone } from "../shell/phone";
@@ -54,8 +55,10 @@ type DictationRecordingBarProps = {
   onSend?: () => void;
 };
 
+const SEND_ARROW_ICON = withStroke(Icons.stella.ArrowUp, 2.5);
+
 /** desktop-ui's `DictationRecordingBar`: the live waveform, the timer, and cancel / transcribe / send. */
-export function DictationRecordingBar({ readLevel, elapsedMs, onCancel, onConfirm, showControls = true, onSend }: DictationRecordingBarProps) {
+export const DictationRecordingBar = memo(function DictationRecordingBar({ readLevel, elapsedMs, onCancel, onConfirm, showControls = true, onSend }: DictationRecordingBarProps) {
   const t = useT();
   const c = useTokens().c;
   const look = useDictationLook();
@@ -93,24 +96,24 @@ export function DictationRecordingBar({ readLevel, elapsedMs, onCancel, onConfir
             <DictationCancelButton onClick={onCancel} />
             <DictationControl icon={Icons.stella.Check} iconSize={18} color={c.textStrong} hoverColor={c.primary} title={t("features.dictation.stopAndTranscribe")} label={t("features.dictation.stopAndTranscribeLabel")} onPress={onConfirm} />
             {onSend ? (
-              <DictationControl icon={withStroke(Icons.stella.ArrowUp, 2.5)} iconSize={16} color={c.textStrong} hoverColor={c.primary} title={t("features.dictation.stopTranscribeSend")} label={t("features.dictation.stopTranscribeSendLabel")} onPress={onSend} />
+              <DictationControl icon={SEND_ARROW_ICON} iconSize={16} color={c.textStrong} hoverColor={c.primary} title={t("features.dictation.stopTranscribeSend")} label={t("features.dictation.stopTranscribeSendLabel")} onPress={onSend} />
             ) : null}
           </>
         ) : null}
       </row>
     </col>
   );
-}
+});
 
-export function DictationCancelButton({ onClick }: { className?: string; onClick?: () => void }) {
+export const DictationCancelButton = memo(function DictationCancelButton({ onClick }: { className?: string; onClick?: () => void }) {
   const t = useT();
   const c = useTokens().c;
   const look = useDictationLook();
   const phone = onPhone();
   return <DictationControl icon={phone ? withStroke(Icons.stella.X, PHONE.stroke) : Icons.stella.X} iconSize={phone ? PHONE.x : 16} color={look.controlIcon} hoverColor={c.textStrong} title={t("features.dictation.cancel")} label={t("features.dictation.cancel")} onPress={onClick} keepsKeyboard />;
-}
+});
 
-function DictationControl({ icon, iconSize, color, hoverColor, fill, title, label, onPress, keepsKeyboard }: { icon: IconData; iconSize: number; color: string; hoverColor: string; fill?: string; title: string; label: string; onPress?: () => void; keepsKeyboard?: boolean }) {
+const DictationControl = memo(function DictationControl({ icon, iconSize, color, hoverColor, fill, title, label, onPress, keepsKeyboard }: { icon: IconData; iconSize: number; color: string; hoverColor: string; fill?: string; title: string; label: string; onPress?: () => void; keepsKeyboard?: boolean }) {
   const tokens = useTokens();
   const look = useDictationLook();
   const size = onPhone() ? PHONE.control : CONTROL;
@@ -119,60 +122,49 @@ function DictationControl({ icon, iconSize, color, hoverColor, fill, title, labe
       <Icon icon={icon} size={iconSize} color={color} />
     </box>
   );
-}
+});
 
-const EMPTY_PATHS: VectorPath[] = [];
-const round2 = (n: number): number => Math.round(n * 100) / 100;
-
-/**
- * One vertical capsule bar as a single rounded-cap line segment (`strokeWidth = BAR_WIDTH`,
- * `cap = "round"`): Rune draws each segment as one analytic SDF GPU instance instead of
- * parsing 4 elliptical arcs and triangulating polygons on CPU every frame.
- */
-const barSegment = (cx: number, midY: number, h: number): string => {
-  const rx = round2(cx);
-  const halfSpan = (h - DICTATION_WAVEFORM_BAR_WIDTH) / 2;
-  if (halfSpan <= 0.05) {
-    return `M${rx} ${round2(midY - 0.05)}v0.1`;
-  }
-  return `M${rx} ${round2(midY - halfSpan)}V${round2(midY + halfSpan)}`;
+// All bars are three points wide and at least that tall. Two semicircles and
+// two straight sides describe the same capsule (a circle on silent samples).
+const barPath = (x: number, height: number): string => {
+  const w = DICTATION_WAVEFORM_BAR_WIDTH;
+  const r = w / 2;
+  const side = height - w;
+  return `M${x} ${(WAVEFORM_H - height) / 2 + r}a${r} ${r} 0 0 1 ${w} 0v${side}a${r} ${r} 0 0 1 ${-w} 0z`;
 };
 
-function DictationWaveform({ readLevel, color }: { readLevel: () => number; color: string }) {
+const DictationWaveform = memo(function DictationWaveform({ readLevel, color }: { readLevel: () => number; color: string }) {
   const readLevelRef = useRef(readLevel);
   readLevelRef.current = readLevel;
   const vectorEl = useRef<HostElement | null>(null);
   const [width, setWidth] = useState(0);
+  const vector = useRef<HostElement | null>(null);
 
   useEffect(() => {
     if (width === 0) return;
     const wave = createDictationWaveformState();
-    const midY = WAVEFORM_H / 2;
     const maxHeight = WAVEFORM_H * WAVEFORM_FILL;
-    const halfBar = DICTATION_WAVEFORM_BAR_WIDTH / 2;
+    const count = dictationWaveformBarCount(width);
     let frame = 0;
     const draw = (now: number) => {
       frame = requestAnimationFrame(draw);
       stepDictationWaveform(wave, now, readLevelRef.current());
       const next: VectorPath[] = [];
       let solid = "";
-      const count = dictationWaveformBarCount(width);
       for (let age = 0; age < count; age += 1) {
         const offset = dictationWaveformOffset(wave, age);
         const x = width - offset - DICTATION_WAVEFORM_BAR_WIDTH;
         if (x + DICTATION_WAVEFORM_BAR_WIDTH <= 0) break;
         const bar = dictationWaveformBarLook(dictationWaveformLevel(wave, age) ?? 0, offset, width, maxHeight);
         if (bar.height <= 0 || bar.opacity <= 0) continue;
-        const d = barSegment(x + halfBar, midY, bar.height);
-        if (bar.opacity >= 0.995) {
-          solid += d;
-        } else {
-          next.push({ d, stroke: color, strokeWidth: DICTATION_WAVEFORM_BAR_WIDTH, cap: "round", opacity: Math.round(bar.opacity * 100) / 100 });
-        }
+        const d = barPath(x, bar.height);
+        // Unfaded bars share a fill and never overlap; one compound path draws
+        // them without a separate shape for each bar on every display frame.
+        if (bar.opacity === 1) solid += d;
+        else next.push({ d, fill: color, opacity: bar.opacity });
       }
-      if (solid) next.push({ d: solid, stroke: color, strokeWidth: DICTATION_WAVEFORM_BAR_WIDTH, cap: "round" });
-      // Direct host update avoids React commits and hits the engine's live-shape redraw path.
-      vectorEl.current?.set({ paths: next });
+      if (solid) next.push({ d: solid, fill: color });
+      vector.current?.set({ paths: next });
     };
     frame = requestAnimationFrame(draw);
     return () => cancelAnimationFrame(frame);
@@ -180,7 +172,7 @@ function DictationWaveform({ readLevel, color }: { readLevel: () => number; colo
 
   return (
     <box grow={1} minW={0} h={WAVEFORM_H} clip={0} inert onSize={(r) => setWidth(Math.round(r.w))}>
-      {width > 0 ? <vector ref={vectorEl} w={width} h={WAVEFORM_H} viewBox={[width, WAVEFORM_H]} paths={EMPTY_PATHS} /> : null}
+      {width > 0 ? <vector ref={vector} w={width} h={WAVEFORM_H} viewBox={[width, WAVEFORM_H]} /> : null}
     </box>
   );
-}
+});

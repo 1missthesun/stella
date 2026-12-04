@@ -19,7 +19,7 @@ import type { EngineCalls, EngineViews } from "./engines.js";
 import type { ProviderCalls, ProviderViews } from "./providers.js";
 import type { ProjectCalls, ProjectViews } from "./projects.js";
 import type { BrowserCalls, BrowserViews } from "./browser.js";
-import type { UserAskCalls, UserAskViews } from "./user-asks.js";
+import type { UserAskViews } from "./user-asks.js";
 import type { ClaudeSessionCalls } from "./claude-sessions.js";
 import type { AgentLogCalls } from "./agent-logs.js";
 import type { EmailCalls, EmailViews } from "./email.js";
@@ -55,7 +55,6 @@ export type BackendCalls = SystemCalls &
   ProviderCalls &
   ProjectCalls &
   BrowserCalls &
-  UserAskCalls &
   ClaudeSessionCalls &
   AgentLogCalls &
   EmailCalls &

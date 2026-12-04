@@ -2,7 +2,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { redactSecureValuesInText } from "../shared/secure-value-redaction.js";
-import type { ShellExitSnapshot, UntoldTaskShell } from "../tools/shell.js";
+import type { RunningShellSnapshot, ShellExitSnapshot, UntoldTaskShell } from "../tools/shell.js";
+import { commandIdleWakeLines, type CommandIdleNotice } from "../shared/command-idle-watch.js";
 
 type WriteExitLog = (
   sessionId: string,
@@ -13,6 +14,7 @@ type WakeIdentity = WakeOwner | string;
 type WakeBatch = { exits: ShellExitSnapshot[]; eventId: string };
 type WakeEntry = WakeOwner & {
   disposers: Map<string, () => void>;
+  idle: Map<string, () => void>;
   collected: string[];
   timer: ReturnType<typeof setTimeout> | null;
   firstExitAt: number | null;
@@ -24,6 +26,8 @@ export type BackgroundExitWakeDeps = {
   watchShellExit: (sessionId: string, listener: () => void) => () => void;
   claimShellExit: (sessionId: string) => ShellExitSnapshot | null;
   releaseShellExit: (sessionId: string) => void;
+  watchShellIdle?: (sessionId: string, onIdle: (notice: CommandIdleNotice) => void) => () => void;
+  readRunningShell?: (sessionId: string) => RunningShellSnapshot | null;
   getThreadStatus?: (
     agentId: string,
     conversationId: string,
@@ -137,6 +141,22 @@ export const takeEndedCommands = async (
   if (exits.length === 0) return undefined;
   return `While you worked, ${finishedLine(exits)}\n\n${await describeExits(exits, writeExitLog)}`;
 };
+const buildIdleWakeText = async (shell: RunningShellSnapshot, notice: CommandIdleNotice, now: number) =>
+  await redactSecureValuesInText(
+    [
+      "[wake: a command you left running in the background looks stuck.]",
+      "",
+      `$ ${shell.command}`,
+      `  running for ${formatDuration(now - shell.startedAt)} (cwd: ${shell.cwd}, session_id: ${shell.sessionId})`,
+      ...commandIdleWakeLines(notice, `end it with write_stdin (session_id ${shell.sessionId}, operation "terminate")`).map(
+        (line) => `  ${line}`,
+      ),
+      "",
+      shell.tail.trim() ? `Last output:\n${shell.tail}` : "It has printed nothing.",
+      "",
+      "You were resumed for this. Decide whether to wait, stop it, or work around it, then carry on.",
+    ].join("\n"),
+  );
 const buildWakeEventId = (entry: WakeOwner, exits: ShellExitSnapshot[]) => {
   const completionIdentity = exits
     .map((exit) => [exit.sessionId, exit.completedAt, exit.exitCode])
@@ -192,6 +212,8 @@ export const createBackgroundExitWake = (deps: BackgroundExitWakeDeps) => {
     if (armed.get(key) !== entry) return;
     for (const dispose of entry.disposers.values()) dispose();
     entry.disposers.clear();
+    for (const dispose of entry.idle.values()) dispose();
+    entry.idle.clear();
     if (entry.timer) clearTimeout(entry.timer);
     entry.timer = null;
     armed.delete(key);
@@ -316,6 +338,31 @@ export const createBackgroundExitWake = (deps: BackgroundExitWakeDeps) => {
       );
     }
   };
+  const deliverIdle = async (key: string, entry: WakeEntry, sessionId: string, notice: CommandIdleNotice): Promise<void> => {
+    const isCurrent = () => !disposed && armed.get(key) === entry && entry.idle.has(sessionId);
+    if (!isCurrent()) return;
+    const shell = deps.readRunningShell?.(sessionId);
+    if (!shell) return;
+    if (deps.getThreadStatus) {
+      const status = await deps.getThreadStatus(entry.agentId, entry.conversationId).catch(() => undefined);
+      if (status === "canceled" || !isCurrent()) return;
+    }
+    const text = await buildIdleWakeText(shell, notice, now());
+    if (!isCurrent()) return;
+    const eventId = `background-idle:${createHash("sha256")
+      .update(JSON.stringify([entry.conversationId, entry.agentId, sessionId, shell.startedAt, notice.quietSince, notice.wake]))
+      .digest("hex")}`;
+    try {
+      if (await deps.deliver({ conversationId: entry.conversationId, agentId: entry.agentId, eventId, isCurrent, text })) {
+        console.info(`[background-wake] woke ${entry.agentId} about a stuck background command ${sessionId}`);
+      }
+    } catch (error) {
+      console.warn(
+        `[background-wake] failed to deliver an idle wake to ${entry.agentId}:`,
+        error instanceof Error ? error.message : String(error),
+      );
+    }
+  };
   const flush = (key: string): Promise<void> => {
     const entry = armed.get(key);
     if (!entry) return Promise.resolve();
@@ -357,6 +404,7 @@ export const createBackgroundExitWake = (deps: BackgroundExitWakeDeps) => {
         conversationId: args.conversationId,
         agentId,
         disposers: new Map(),
+        idle: new Map(),
         collected: [],
         timer: null,
         firstExitAt: null,
@@ -370,11 +418,19 @@ export const createBackgroundExitWake = (deps: BackgroundExitWakeDeps) => {
           const dispose = deps.watchShellExit(sessionId, () => {
             const live = armed.get(key);
             if (live !== entry) return;
+            entry.idle.get(sessionId)?.();
+            entry.idle.delete(sessionId);
             entry.disposers.delete(sessionId);
             entry.collected.push(sessionId);
             scheduleFlush(key);
           });
           entry.disposers.set(sessionId, dispose);
+          if (deps.watchShellIdle && deps.readRunningShell?.(sessionId)) {
+            entry.idle.set(
+              sessionId,
+              deps.watchShellIdle(sessionId, (notice) => void deliverIdle(key, entry, sessionId, notice)),
+            );
+          }
         } catch {
         }
       }

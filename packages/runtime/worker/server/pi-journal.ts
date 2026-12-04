@@ -1,4 +1,8 @@
-import { withAttachmentPreamble } from "@stella/contracts/chat-attachments";
+import {
+  ATTACHED_FILES_ONLY_PROMPT,
+  withAttachmentPreamble,
+  withAttachmentsOnlyDisplay,
+} from "@stella/contracts/chat-attachments";
 import { PASTED_TEXT_ONLY_PROMPT } from "@stella/contracts/pasted-text";
 import { putSignedUpload } from "@stella/contracts/request-deadline";
 import { noteServerDate } from "@stella/contracts/server-clock";
@@ -83,25 +87,29 @@ const uploadRelayed = async (auth: () => SiteAuth | null, message: RelayedMessag
       if (item.bytes.byteLength <= 0 || item.bytes.byteLength > RELAY_ATTACHMENT_MAX_BYTES) {
         throw new Error(`${item.name} is too large to send on to where Stella runs.`);
       }
-      const prepared = await client.call("drive.prepareUpload", {
-        path: `Chat Attachments/relayed/${message.clientMsgId}/${String(index + 1).padStart(2, "0")}-${safeName(item.name)}`,
-        sizeBytes: item.bytes.byteLength,
-        contentType: item.contentType,
-        sendWithoutSavingIfFull: true,
-      });
-      const response = await putSignedUpload({
-        url: prepared.uploadUrl,
-        contentType: prepared.contentType,
-        body: item.bytes,
-        label: `Uploading ${item.name}`,
-      });
-      if (!response.ok) throw new Error(`Uploading ${item.name} failed (${response.status}).`);
-      const record = await client.call("drive.finalizeUpload", {
-        path: prepared.path,
-        uploadId: prepared.uploadId,
-        contentType: prepared.contentType,
-        source: "desktop-relay",
-      });
+      // The path is this message's attachment slot: a retry of the message publishes it again there.
+      // Loaded on the first relayed attachment, not at runtime boot.
+      const { uploadDriveFile } = await import("@stella/contracts/backend/drive-upload");
+      const record = await uploadDriveFile(
+        client,
+        {
+          path: `Chat Attachments/relayed/${message.clientMsgId}/${String(index + 1).padStart(2, "0")}-${safeName(item.name)}`,
+          sizeBytes: item.bytes.byteLength,
+          contentType: item.contentType,
+          sendWithoutSavingIfFull: true,
+          source: "desktop-relay",
+        },
+        async (prepared) => {
+          const response = await putSignedUpload({
+            url: prepared.uploadUrl,
+            contentType: prepared.contentType,
+            body: item.bytes,
+            label: `Uploading ${item.name}`,
+          });
+          if (!response.ok) throw new Error(`Uploading ${item.name} failed (${response.status}).`);
+        },
+        "replace",
+      );
       uploaded.push({ path: record.path, contentType: record.contentType });
     }
     return uploaded;
@@ -296,11 +304,13 @@ export const cloudJournalFor = (
       const prompt = listed.length
         ? withAttachmentPreamble(message.prompt, listed.map((upload) => upload.path))
         : message.prompt;
-      const context = relayContext(message.context);
+      const relayed = relayContext(message.context);
+      const attachmentsOnly = !prompt && !relayed?.text;
+      const context = attachmentsOnly ? withAttachmentsOnlyDisplay(relayed) : relayed;
       const body: CloudTurnStartRequest = {
         protocol: TURN_PLANE_PROTOCOL,
         clientMsgId,
-        prompt: prompt || (context?.text ? PASTED_TEXT_ONLY_PROMPT : "(Attached files)"),
+        prompt: prompt || (attachmentsOnly ? ATTACHED_FILES_ONLY_PROMPT : PASTED_TEXT_ONLY_PROMPT),
         ...(attachments.length ? { attachments } : {}),
         ...(context ? { context } : {}),
         lane: "chat",

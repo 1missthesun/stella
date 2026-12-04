@@ -574,7 +574,49 @@ type ActionSpec = {
   readOnly: boolean;
   destructive?: boolean;
   schema: JsonObject;
-  run: (ctx: { get: Fetcher; input: JsonObject }) => Promise<unknown>;
+  /** `marker` is unique to the request that runs this action; actions that can carry it mark what they create with it. */
+  run: (ctx: { get: Fetcher; input: JsonObject; marker?: string }) => Promise<unknown>;
+  /**
+   * Looks for what an earlier try of this request (identified by its marker) left behind, so an outcome that was
+   * lost in transit can be settled. `null` when nothing is found: a missing or deleted copy proves nothing about
+   * what the provider accepted, so it never licenses sending again.
+   */
+  reconcile?: (ctx: { get: Fetcher; marker: string; sinceMs: number }) => Promise<Reconciled>;
+};
+
+export type Reconciled = { found: true; result: unknown } | null;
+
+/** Gmail keeps custom headers on what it sends and stores (it may replace Message-ID), so the marker rides in its own header. */
+const MARKER_HEADER = "X-Stella-Request";
+const RECONCILE_SCAN = 50;
+
+const markerHeaders = (marker: string | undefined): Record<string, string> =>
+  marker ? { [MARKER_HEADER]: marker } : {};
+
+/** Messages in `query` since `sinceMs` carrying `marker`; null when more arrived than one scan reads. */
+const markedMessages = async (get: Fetcher, query: string, marker: string, sinceMs: number): Promise<JsonObject[] | null> => {
+  const after = Math.max(0, Math.floor(sinceMs / 1000) - 60);
+  const page = (await get(
+    `${GMAIL}/messages${qs({ q: `${query} after:${after}`, maxResults: RECONCILE_SCAN, includeSpamTrash: true })}`,
+  )) as JsonObject;
+  if (typeof page.nextPageToken === "string" && page.nextPageToken) return null;
+  const found: JsonObject[] = [];
+  for (const entry of Array.isArray(page.messages) ? page.messages : []) {
+    if (!isRecord(entry) || typeof entry.id !== "string") continue;
+    const message = (await get(
+      `${GMAIL}/messages/${enc(entry.id)}?format=metadata&metadataHeaders=${enc(MARKER_HEADER)}`,
+    )) as JsonObject;
+    const headers = isRecord(message.payload) && Array.isArray(message.payload.headers) ? message.payload.headers : [];
+    const marked = headers.some(
+      (header) =>
+        isRecord(header) &&
+        typeof header.name === "string" &&
+        header.name.toLowerCase() === MARKER_HEADER.toLowerCase() &&
+        header.value === marker,
+    );
+    if (marked) found.push(message);
+  }
+  return found;
 };
 
 const obj = (properties: JsonObject, required: string[] = []): JsonObject => ({
@@ -720,12 +762,21 @@ const ACTIONS: Record<string, ActionSpec[]> = {
         },
         ["to", "body"],
       ),
-      run: async ({ get, input }) => {
+      run: async ({ get, input, marker }) => {
         const reply = await replyHeaders(get, input);
         return await get(`${GMAIL}/messages/send`, {
           method: "POST",
-          body: { raw: base64UrlEncode(buildMime(input, reply.headers)), ...(reply.threadId ? { threadId: reply.threadId } : {}) },
+          body: {
+            raw: base64UrlEncode(buildMime(input, { ...reply.headers, ...markerHeaders(marker) })),
+            ...(reply.threadId ? { threadId: reply.threadId } : {}),
+          },
         });
+      },
+      reconcile: async ({ get, marker, sinceMs }) => {
+        const sent = await markedMessages(get, "in:sent", marker, sinceMs);
+        if (sent === null) return null;
+        const message = sent[0];
+        return message ? { found: true, result: { id: message.id, threadId: message.threadId, labelIds: message.labelIds } } : null;
       },
     },
     {
@@ -745,17 +796,40 @@ const ACTIONS: Record<string, ActionSpec[]> = {
         },
         ["to", "body"],
       ),
-      run: async ({ get, input }) => {
+      run: async ({ get, input, marker }) => {
         const reply = await replyHeaders(get, input);
         return await get(`${GMAIL}/drafts`, {
           method: "POST",
           body: {
             message: {
-              raw: base64UrlEncode(buildMime(input, reply.headers)),
+              raw: base64UrlEncode(buildMime(input, { ...reply.headers, ...markerHeaders(marker) })),
               ...(reply.threadId ? { threadId: reply.threadId } : {}),
             },
           },
         });
+      },
+      reconcile: async ({ get, marker, sinceMs }) => {
+        const drafts = await markedMessages(get, "in:drafts", marker, sinceMs);
+        if (drafts === null) return null;
+        const message = drafts[0];
+        if (!message) {
+          // The draft may have been sent since; that still means this request created it.
+          const sent = await markedMessages(get, "in:sent", marker, sinceMs);
+          if (sent === null) return null;
+          return sent[0]
+            ? { found: true, result: { message: { id: sent[0].id, threadId: sent[0].threadId, labelIds: sent[0].labelIds } } }
+            : null;
+        }
+        const list = (await get(`${GMAIL}/drafts${qs({ maxResults: 100 })}`)) as JsonObject;
+        const draft = (Array.isArray(list.drafts) ? list.drafts : []).find(
+          (entry) => isRecord(entry) && isRecord(entry.message) && entry.message.id === message.id,
+        );
+        return {
+          found: true,
+          result: isRecord(draft)
+            ? draft
+            : { message: { id: message.id, threadId: message.threadId, labelIds: message.labelIds } },
+        };
       },
     },
     {
@@ -1346,10 +1420,31 @@ export const runGoogleAction = async (
   id: string,
   name: string,
   input: JsonObject,
+  options: { marker?: string } = {},
 ): Promise<unknown> => {
   const spec = ACTIONS[id]?.find((action) => action.name === name);
   if (!spec) throw new GoogleApiError(400, "This Google action is not available.");
-  return await spec.run({ get: typeof access === "string" ? fetcherFor(access) : access, input });
+  return await spec.run({
+    get: typeof access === "string" ? fetcherFor(access) : access,
+    input,
+    ...(options.marker ? { marker: options.marker } : {}),
+  });
+};
+
+export const googleActionReconcilable = (id: string, name: string): boolean =>
+  Boolean(ACTIONS[id]?.find((action) => action.name === name)?.reconcile);
+
+/** Settles what an earlier try of the request marked `marker` did; null when the action can't tell. */
+export const reconcileGoogleAction = async (
+  access: string | Fetcher,
+  id: string,
+  name: string,
+  marker: string,
+  sinceMs: number,
+): Promise<Reconciled> => {
+  const reconcile = ACTIONS[id]?.find((action) => action.name === name)?.reconcile;
+  if (!reconcile) return null;
+  return await reconcile({ get: typeof access === "string" ? fetcherFor(access) : access, marker, sinceMs });
 };
 
 export const gmailFetcher = (accessToken: string): Fetcher => fetcherFor(accessToken);

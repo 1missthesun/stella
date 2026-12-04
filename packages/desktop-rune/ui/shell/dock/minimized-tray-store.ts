@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { isViewPath } from "@stella/views/paths";
-import { fileViewer } from "@/features/workspace-display/file-viewer-store";
+import { DOCKED, fileViewer } from "@/features/workspace-display/file-viewer-store";
 import { displayTabs } from "@/features/workspace-display/tab-store";
 import { sidebarSections, type SidebarSection } from "@/features/workspace-display/sidebar-sections";
 import { SIDEBAR_SECTION_META } from "@/shell/sidebar-sections/section-meta";
@@ -187,6 +187,7 @@ const ensureSubscribed = () => {
   displayTabs.subscribeLayout(syncFromStores);
   displayTabs.subscribeTabList(syncFromStores);
   sidebarSections.subscribe(syncFromStores);
+  syncFromStores();
 };
 
 const activateTarget = (target: TrayItem) => {
@@ -253,6 +254,31 @@ export const minimizedTray = {
       } else {
         emit({ ...state, activeId: null });
       }
+    } finally {
+      suppressingAutoSync = false;
+    }
+  },
+
+  /** The docked viewer steps from the item it shows to a sibling (its strip, arrows or keys). The sibling
+   * takes that item's slot rather than leaving it behind as minimized: a Stella View stepped away from
+   * lets go like a closed one, and a local App's helper stops with it. */
+  stepViewer(fromId: string, toId: string): void {
+    ensureSubscribed();
+    const tab = findDisplayTab(toId);
+    if (!tab) {
+      fileViewer.show(DOCKED, toId);
+      return;
+    }
+    const entry = displayTabToItem(tab);
+    suppressingAutoSync = true;
+    try {
+      fileViewer.show(DOCKED, toId);
+      const at = state.items.findIndex((item) => item.id === fromId);
+      const items =
+        at < 0
+          ? ensureInTray(state.items, entry)
+          : state.items.flatMap((item) => (item.id === fromId ? [entry] : item.id === toId ? [] : [item]));
+      emit({ items, activeId: entry.id, lastActive: entry });
     } finally {
       suppressingAutoSync = false;
     }
@@ -336,17 +362,15 @@ export const minimizedTray = {
   /** Closes an item completely (closes its viewer/stage if open AND removes it from the tray). */
   closeItem(id: string): void {
     ensureSubscribed();
-    const found = state.items.find((entry) => entry.id === id);
-    const isActive = state.activeId === id;
+    // What is on screen decides, not `activeId`: a stage stays open under a viewer and shows again when the
+    // viewer closes, while `activeId` still names the viewer or nothing.
+    const openSection = activeSectionTab();
+    const showingViewer = fileViewer.getSnapshot().fileId === id;
+    const showingSection = openSection !== null && sectionItemId(openSection.section) === id;
     suppressingAutoSync = true;
     try {
-      if (isActive) {
-        if (found?.kind === "section" || id.startsWith("section:")) {
-          displayTabs.setPanelOpen(false);
-        } else {
-          fileViewer.close();
-        }
-      }
+      if (showingViewer) fileViewer.close();
+      else if (showingSection) displayTabs.setPanelOpen(false);
       const nextItems = state.items.filter((entry) => entry.id !== id);
       const nextLast =
         state.lastActive?.id === id
@@ -354,12 +378,14 @@ export const minimizedTray = {
           : state.lastActive;
       emit({
         items: nextItems,
-        activeId: isActive ? null : state.activeId,
+        activeId: state.activeId === id ? null : state.activeId,
         lastActive: nextLast,
       });
     } finally {
       suppressingAutoSync = false;
     }
+    // What shows now (the stage a closed viewer sat over) is the active item.
+    syncFromStores();
   },
 
   /** Alias for closeItem. */

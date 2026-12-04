@@ -34,6 +34,11 @@
         "reasoningEffortLabel": "مستوى التفكير",
         "triggerLabel": "النموذج: {model}",
         "updateFailedTitle": "تعذّر تحديث إعدادات النموذج"
+      },
+      "emotes": {
+        "report": "الإبلاغ عن الإيموت",
+        "reportFailed": "تعذّر الإبلاغ عن الإيموت.",
+        "reported": "تم الإبلاغ عن {name}"
       }
     }
   },
@@ -87,7 +92,6 @@
         }
       },
       "plan": {
-        "lede": "Stella نفسه في كل خطة. الخطط الأكبر تمنحك استخدامًا أكثر.",
         "heading": "اختر خطتك",
         "recommended": "موصى بها",
         "currentPlan": "خطتك الحالية",
@@ -97,16 +101,16 @@
         "noCard": "لا حاجة إلى بطاقة"
       },
       "includes": {
-        "media": "صور وفيديو وموسيقى وثلاثي الأبعاد",
         "voice": "الإملاء والقراءة بصوت عالٍ",
         "byok": "استخدم نماذجك ومفاتيحك الخاصة",
-        "freeReach": "~45 replies or ~10 min live voice (one-time)",
-        "plusReach": "~500 replies or ~300 min live voice a month",
-        "proReach": "~450 smarter replies or ~800 min live voice a month",
-        "maxReach": "~950 smarter replies or ~1,700 min live voice a month",
-        "smarterChat": "Smarter model in chat",
-        "smarterEverywhere": "Smarter model in chat and every task",
-        "manyTasks": "Run many tasks at once"
+        "models": "نماذج Stella مشمولة",
+        "liveVoice": "المحادثة الصوتية المباشرة مشمولة",
+        "mediaIncluded": "الصور والفيديو والموسيقى وثلاثي الأبعاد مشمولة",
+        "cloud": "السحابة مشمولة، فتستمر المهام في العمل وجهازك مطفأ",
+        "proUsage": "استخدام أكثر بـ2.5 مرة من Plus",
+        "maxUsage": "استخدام أكثر بـ5 مرات من Plus",
+        "manyTasks": "شغّل مهام كثيرة في آن واحد",
+        "pooled": "ميزانية واحدة لكل شيء، بأي مزيج. ميزانية Pro كلها 2.5 ضعف ميزانية Plus، وميزانية Max خمسة أضعافها."
       },
       "mobile": {
         "usageRow": "هذا الشهر",
@@ -135,6 +139,10 @@
       "sheetTitle": "إضافة إلى المحادثة",
       "tooManyBody": "يمكنك إرفاق {count} ملفات كحد أقصى في المرة الواحدة.",
       "tooManyTitle": "عدد الملفات كبير جدًا"
+    },
+    "heldSend": {
+      "title": "سجّل الدخول لتواصل مجانًا",
+      "description": "لا حاجة إلى اشتراك في أي ذكاء اصطناعي. ستُرسل رسالتك فور تسجيل دخولك."
     },
     "turnHold": {
       "signIn": "في انتظار تسجيل دخولك إلى {provider} على {computer}",
@@ -697,6 +705,11 @@
       "connectButton": "اتصال",
       "connectOwn": "ربط خادمك الخاص",
       "connectOwnHint": "هل تشغّل Stella على حسابك في Cloudflare؟ اقرن هذا الهاتف به.",
+      "entry": "استضافة ذاتية",
+      "pairTitle": "الاقتران بالكمبيوتر (P2P)",
+      "pairBody": "اتصل مباشرةً بـ Stella على كمبيوترك عبر شبكتك أو رابط مباشر. دون حساب سحابي.",
+      "serverTitle": "خادم مستضاف ذاتيًا",
+      "serverBody": "اتصل بخادم Stella الخاص بك باستخدام رمز الاقتران أو رابطه.",
       "connecting": "جارٍ الاتصال…",
       "errorAttempts": "محاولات كثيرة جدًا بهذا الرمز. أنشئ رمزًا جديدًا على خادمك.",
       "errorExpired": "انتهت صلاحية رمز الإقران أو تم استخدامه. أنشئ رمزًا جديدًا على خادمك.",
@@ -807,31 +820,6 @@
       "useBackgroundColorLabel": "استخدام لون خلفية {name}",
       "useBackgroundLabel": "استخدام خلفية {name}",
       "useThemeLabel": "استخدام سِمة {name}",
-      "userAsk": {
-        "ceiling": "إلى أي حد يمكن أن تصل",
-        "ceilingSub": "أعلى مستوى مسموح به للسؤال.",
-        "level": {
-          "alert": "تنبيه",
-          "breakthrough": "مقاطعة",
-          "chat": "محادثة",
-          "notify": "إشعار"
-        },
-        "quietCeiling": "الحد أثناء الهدوء",
-        "quietEnd": "تنتهي",
-        "quietHours": "ساعات الهدوء",
-        "quietHoursSub": "من {start} إلى {end}",
-        "quietStart": "تبدأ",
-        "rateLimit": "المقاطعات",
-        "rateLimitSub": "هذا العدد من الأسئلة كحد أقصى في الساعة.",
-        "rateLimitValue": "{count}/ساعة",
-        "saveFailed": "تعذّر الحفظ. حاول مرة أخرى.",
-        "section": "عندما تحتاجك ستella",
-        "sound": "الصوت",
-        "soundSub": "تشغيل صوت عند وصول سؤال.",
-        "stepDown": "إنقاص {label}",
-        "stepUp": "زيادة {label}",
-        "unavailable": "هذه الإعدادات غير متاحة بعد."
-      },
       "voiceSection": "الصوت"
     },
     "sidebar": {
@@ -1008,12 +996,18 @@
       "description": "استخدم الذكريات المحفوظة في الردود. الإيقاف لا يحذفها.",
       "title": "الذاكرة"
     },
+    "askNotifications": {
+      "title": "أعلمني عندما تحتاجني Stella"
+    },
     "reasoningEffort": {
       "high": "مرتفع",
       "low": "منخفض",
       "max": "أقصى",
       "medium": "متوسط",
       "xhigh": "إضافي"
+    },
+    "tabs": {
+      "ai": "خطط الذكاء الاصطناعي"
     },
     "voiceAgent": {
       "description": "إظهار عناصر التحكم بالصوت والمكالمات. الإملاء يعمل في الحالتين.",
@@ -1024,6 +1018,10 @@
     },
     "secureValues": {
       "added": "أُضيف في {added}"
+    },
+    "emotes": {
+      "description": "تستخدم Stella إيموتات متحركة بدلًا من الرموز التعبيرية في رسائلها وتفاعلاتها. الإيموتات من 7TV وBetterTTV.",
+      "title": "الإيموتات"
     }
   },
   "shell": {
@@ -1314,6 +1312,9 @@
         "showLess": "عرض أقل"
       }
     }
+  },
+  "contextMenu": {
+    "copyLink": "نسخ الرابط"
   },
   "email": {
     "title": "البريد",

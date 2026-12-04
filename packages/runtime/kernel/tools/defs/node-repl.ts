@@ -1,10 +1,10 @@
-import {
+import type {
   NodeReplKernelRegistry,
-  type NodeReplCellObservation,
-  type NodeReplKernelManagerOptions,
+  NodeReplCellObservation,
+  NodeReplKernelManagerOptions,
 } from "../../computer-use/kernel.js";
 import { AGENT_IDS } from "@stella/contracts/agent-runtime";
-import type { ToolDefinition } from "../types.js";
+import { TOOL_RESULT_AUTHORIZED_IMAGES, type ToolDefinition } from "../types.js";
 import { CODE_TOOL_NAME } from "../code-tool.js";
 import { browserApiHint } from "../../browser-use/api-hints.js";
 import {
@@ -16,6 +16,7 @@ import {
 
 export type CodeToolOptions = NodeReplKernelManagerOptions & {
   registry?: NodeReplKernelRegistry;
+  getRegistry?: () => Promise<NodeReplKernelRegistry>;
 };
 
 const FAILED_OUTPUT_MAX_CHARS = 1_900;
@@ -35,7 +36,15 @@ const cleanCodeError = (raw: string): string => {
 };
 
 export const createCodeTool = (options: CodeToolOptions): ToolDefinition => {
-  const registry = options.registry ?? new NodeReplKernelRegistry(options);
+  let fallbackRegistryPromise: Promise<NodeReplKernelRegistry> | null = null;
+  const resolveRegistry = async (): Promise<NodeReplKernelRegistry> => {
+    if (options.registry) return options.registry;
+    if (options.getRegistry) return await options.getRegistry();
+    fallbackRegistryPromise ??= import("../../computer-use/kernel.js").then(
+      ({ NodeReplKernelRegistry }) => new NodeReplKernelRegistry(options),
+    );
+    return await fallbackRegistryPromise;
+  };
   const observationDetails = (observation: NodeReplCellObservation) => {
     const media = observation.content?.filter((item) => item.type !== "text");
     return {
@@ -56,7 +65,12 @@ export const createCodeTool = (options: CodeToolOptions): ToolDefinition => {
     observation: NodeReplCellObservation,
   ) => {
     const details = observationDetails(observation);
-    return Object.keys(details).length > 0 ? { ...result, details } : result;
+    const withDetail = Object.keys(details).length > 0 ? { ...result, details } : result;
+    // Pictures nested tools returned (the view tool's) ride on the code result as their own bytes, which
+    // every engine reads: the native one, Claude Code through its tool bridge, a sandboxed cloud task.
+    return observation.pictures?.length
+      ? Object.assign(withDetail, { [TOOL_RESULT_AUTHORIZED_IMAGES]: [...observation.pictures] })
+      : withDetail;
   };
   const modelText = (observation: NodeReplCellObservation): string =>
     (observation.content ?? [])
@@ -153,6 +167,7 @@ export const createCodeTool = (options: CodeToolOptions): ToolDefinition => {
           ? args.cursor
           : undefined;
       try {
+        const registry = await resolveRegistry();
         const observation = hasCode
           ? await registry.startCell(args.code as string, context, {
               ...(timeoutMs !== undefined ? { timeoutMs } : {}),

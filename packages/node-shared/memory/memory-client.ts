@@ -12,6 +12,8 @@ import {
 
 export const MEMORY_FILE_MAX_CHARS = 32_000;
 export const MEMORY_SYNC_MAX_BYTES = 512 * 1024;
+/** Every agent memory sync starts to merge a conflict has a thread id starting with this. */
+export const MEMORY_MERGE_AGENT_PREFIX = "memory-merge-";
 export const MEMORY_LIST_MAX_FILES = 500;
 
 const MAX_PATH_CHARS = 240;
@@ -64,7 +66,18 @@ const visibleSha = (sha: string): string => sha.slice(0, MEMORY_SHA_CHARS);
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
-const codePoints = (text: string): number => Array.from(text).length;
+const codePoints = (text: string): number => {
+  let count = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdbff && i + 1 < text.length) {
+      const next = text.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) i += 1;
+    }
+    count += 1;
+  }
+  return count;
+};
 
 export const memorySha = async (bytes: Uint8Array): Promise<string> => {
   const digest = new Uint8Array(
@@ -159,6 +172,23 @@ const expectShaOption = (options: unknown): string | null | undefined => {
 
 const shortSha = (sha: string | null): string =>
   sha ? visibleSha(sha) : "no file";
+
+/**
+ * The memory API's size limit for a write made some other way (a file tool): it refuses growing a capped file
+ * past its limit, and lets a file that is already over it shrink, so curation never needs one rewrite.
+ */
+export const memoryFileLimitError = (
+  path: string,
+  before: string | null,
+  after: string,
+): string | undefined => {
+  if (path === MAIN_MEMORY_RELATIVE_PATH || !isMemoryPath(path)) return undefined;
+  const maxChars = memoryFileMaxChars(path);
+  const chars = codePoints(redactMemoryText(after));
+  if (chars <= maxChars) return undefined;
+  if (before !== null && chars <= codePoints(redactMemoryText(before))) return undefined;
+  return `${path} would be ${chars.toLocaleString("en-US")} characters; its limit is ${maxChars.toLocaleString("en-US")}, and past it the rest is cut from context. Nothing was written. Curate it down (rewrite stale lines, or move area detail into its area file under memories/areas/) and write again.`;
+};
 
 export const prepareMemoryWrite = async (
   path: string,

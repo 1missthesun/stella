@@ -1,6 +1,6 @@
 import { Button, Dialog, T, tx } from "../../kit/compat";
 import { useScheduleDetailsDialog } from "./schedule-details-dialog.styles";
-import { useEffect, useMemo, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import type {
   LocalCronJobRecord,
   LocalHeartbeatConfigRecord,
@@ -10,9 +10,38 @@ import {
   formatNextRun,
   summarizeSchedule,
 } from "@stella/contracts/schedule-format";
+import {
+  describeEventSource,
+  describeWebhookVerify,
+  type ScheduleEventSource,
+} from "@stella/contracts/schedule-triggers";
+import { copyTextToClipboard } from "@/shared/lib/clipboard";
 import { useT, useTPlural } from "@/shared/i18n";
+import { Icons, Pill } from "../../kit";
 
-const NEXT_RUN_TICK_MS = 30_000;
+const MINUTE_MS = 60_000;
+const HOUR_MS = 60 * MINUTE_MS;
+const MAX_TICK_DELAY_MS = 30 * MINUTE_MS;
+
+const nextDialogTickDelayMs = (rows: readonly DialogRow[], nowMs: number): number | null => {
+  let minDelay = Number.POSITIVE_INFINITY;
+  for (const row of rows) {
+    if (!row.enabled || !Number.isFinite(row.nextRunAtMs) || row.nextRunAtMs <= 0) continue;
+    const delta = row.nextRunAtMs - nowMs;
+    if (delta <= -MINUTE_MS) continue;
+    if (delta < MINUTE_MS) {
+      minDelay = Math.min(minDelay, Math.max(1_000, delta + MINUTE_MS + 250));
+    } else if (delta < 6 * HOUR_MS) {
+      const rem = ((delta - 30_000) % MINUTE_MS + MINUTE_MS) % MINUTE_MS;
+      minDelay = Math.min(minDelay, Math.max(1_000, (rem === 0 ? MINUTE_MS : rem) + 250));
+    } else {
+      const d = new Date(nowMs);
+      const nextMidnight = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1).getTime();
+      minDelay = Math.min(minDelay, Math.max(1_000, Math.min(delta - 6 * HOUR_MS + 500, nextMidnight - nowMs + 1_000)));
+    }
+  }
+  return Number.isFinite(minDelay) ? Math.min(minDelay, MAX_TICK_DELAY_MS) : null;
+};
 
 type DialogRow = {
   kind: "cron" | "heartbeat";
@@ -21,25 +50,32 @@ type DialogRow = {
   enabled: boolean;
   nextRunAtMs: number;
   recurrence: string;
+  on?: ScheduleEventSource;
   conversationId?: string;
 };
 
 type Translate = ReturnType<typeof useT>;
 
-const cronToRow = (record: LocalCronJobRecord, t: Translate): DialogRow => ({
-  kind: "cron",
-  id: record.id,
-  name: record.name?.trim() || t("global.schedule.untitledTask"),
-  enabled: record.enabled,
-  nextRunAtMs: record.nextRunAtMs,
-  recurrence: summarizeSchedule(
-    record.schedule,
-    undefined,
-    record.nextRunAtMs,
-    record.zone,
-  ),
-  conversationId: record.conversationId,
-});
+const cronToRow = (record: LocalCronJobRecord, t: Translate): DialogRow => {
+  const on = record.payload.kind === "watch" ? record.payload.on : undefined;
+  return {
+    kind: "cron",
+    id: record.id,
+    name: record.name?.trim() || t("global.schedule.untitledTask"),
+    enabled: record.enabled,
+    nextRunAtMs: record.nextRunAtMs,
+    recurrence: on
+      ? describeEventSource(on)
+      : summarizeSchedule(
+          record.schedule,
+          undefined,
+          record.nextRunAtMs,
+          record.zone,
+        ),
+    ...(on ? { on } : {}),
+    conversationId: record.conversationId,
+  };
+};
 
 const heartbeatToRow = (
   record: LocalHeartbeatConfigRecord,
@@ -67,11 +103,11 @@ function useResolvedRows(
   const [refreshTick, setRefreshTick] = useState(0);
 
   useEffect(() => {
-    if (!open || affectedRefs.length === 0 || !window.electronAPI?.schedule) {
+    if (!open || affectedRefs.length === 0 || !window.desktop?.schedule) {
       setRows([]);
       return;
     }
-    const api = window.electronAPI.schedule;
+    const api = window.desktop.schedule;
     let cancelled = false;
     const run = async () => {
       try {
@@ -110,17 +146,54 @@ function useResolvedRows(
     };
   }, [open, affectedRefs, refreshTick, t]);
 
-  const bumpRefresh = () => setRefreshTick((tick) => tick + 1);
+  const bumpRefresh = useCallback(() => setRefreshTick((tick) => tick + 1), []);
   return { rows, refreshTick, bumpRefresh };
 }
 
-function useNowTick(active: boolean): number {
+function useNowTick(active: boolean, rows: readonly DialogRow[]): number {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     if (!active) return;
-    const id = window.setInterval(() => setNow(Date.now()), NEXT_RUN_TICK_MS);
-    return () => window.clearInterval(id);
-  }, [active]);
+    let timer: number | null = null;
+    const isVisible = () => typeof document === "undefined" || document.visibilityState === "visible";
+    const schedule = (current: number) => {
+      if (timer !== null) {
+        window.clearTimeout(timer);
+        timer = null;
+      }
+      if (!isVisible()) return;
+      const delay = nextDialogTickDelayMs(rows, current);
+      if (delay === null) return;
+      timer = window.setTimeout(() => {
+        timer = null;
+        const next = Date.now();
+        setNow(next);
+        schedule(next);
+      }, delay);
+    };
+    const start = Date.now();
+    setNow(start);
+    schedule(start);
+    const onWake = () => {
+      if (!isVisible()) {
+        if (timer !== null) {
+          window.clearTimeout(timer);
+          timer = null;
+        }
+        return;
+      }
+      const next = Date.now();
+      setNow(next);
+      schedule(next);
+    };
+    document.addEventListener("visibilitychange", onWake);
+    window.addEventListener("focus", onWake);
+    return () => {
+      if (timer !== null) window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onWake);
+      window.removeEventListener("focus", onWake);
+    };
+  }, [active, rows]);
   return now;
 }
 
@@ -131,7 +204,7 @@ type RowActionsState = {
 
 const initialActionState: RowActionsState = { busy: "none" };
 
-function ScheduleDialogRow({
+const ScheduleDialogRow = memo(function ScheduleDialogRow({
   row,
   nowMs,
   onMutation,
@@ -143,7 +216,7 @@ function ScheduleDialogRow({
   const s = useScheduleDetailsDialog();
   const t = useT();
   const [state, setState] = useState<RowActionsState>(initialActionState);
-  const api = window.electronAPI?.schedule;
+  const api = window.desktop?.schedule;
 
   const callMutation = async (
     busy: RowActionsState["busy"],
@@ -201,6 +274,7 @@ function ScheduleDialogRow({
   const badge = row.enabled
     ? formatNextRun(row.nextRunAtMs, nowMs)
     : t("global.schedule.paused");
+  const webhook = row.on?.source === "webhook" ? row.on : null;
 
   return (
     <col {...s.scheduleDetailsDialogRow} {...(row.enabled ? null : s.scheduleDetailsDialogRowEnabledFalse)}>
@@ -210,18 +284,22 @@ function ScheduleDialogRow({
           {row.recurrence ? (
             <>
               <T {...tx(s.scheduleDetailsDialogRowMeta)}>{row.recurrence}</T>
-              <T {...tx(s.scheduleDetailsDialogRowMeta)} {...s.scheduleDetailsDialogRowMetaSep}>·</T>
+              {badge ? <T {...tx(s.scheduleDetailsDialogRowMeta)} {...s.scheduleDetailsDialogRowMetaSep}>·</T> : null}
             </>
           ) : null}
-          <T {...tx(s.scheduleDetailsDialogRowMeta)}>{badge}</T>
+          {badge ? <T {...tx(s.scheduleDetailsDialogRowMeta)}>{badge}</T> : null}
         </row>
+        {webhook?.url ? <WebhookUrl url={webhook.url} /> : null}
+        {webhook?.verify ? <T {...tx(s.scheduleDetailsDialogRowMeta)}>{describeWebhookVerify(webhook.verify)}</T> : null}
       </col>
       <row {...s.scheduleDetailsDialogRowActions}>
-        <Button className="pill-btn" disabled={state.busy !== "none" || !row.enabled} onClick={onRunNow}>
-          {state.busy === "run"
-            ? t("global.schedule.running")
-            : t("global.schedule.runNow")}
-        </Button>
+        {row.on ? null : (
+          <Button className="pill-btn" disabled={state.busy !== "none" || !row.enabled} onClick={onRunNow}>
+            {state.busy === "run"
+              ? t("global.schedule.running")
+              : t("global.schedule.runNow")}
+          </Button>
+        )}
         <Button className="pill-btn" disabled={state.busy !== "none"} onClick={onTogglePause}>
           {state.busy === "pause"
             ? t("global.schedule.pausing")
@@ -246,6 +324,22 @@ function ScheduleDialogRow({
       )}
     </col>
   );
+});
+
+function WebhookUrl({ url }: { url: string }) {
+  const s = useScheduleDetailsDialog();
+  const t = useT();
+  const [copied, setCopied] = useState(false);
+  return (
+    <row {...s.scheduleDetailsDialogRowUrl}>
+      <T {...tx(s.scheduleDetailsDialogRowMeta)} mono selectable nowrap truncate grow={1} minW={0} title={url}>
+        {url}
+      </T>
+      <Pill icon={copied ? Icons.stella.Check : Icons.stella.Copy} gap={5} onPress={() => void copyTextToClipboard(url).then(setCopied)}>
+        {t("common.copy")}
+      </Pill>
+    </row>
+  );
 }
 
 export type ScheduleDetailsDialogProps = {
@@ -265,7 +359,7 @@ export function ScheduleDetailsDialog({
   const t = useT();
   const tPlural = useTPlural();
   const { rows, bumpRefresh } = useResolvedRows(affected, open);
-  const nowMs = useNowTick(open && rows.length > 0);
+  const nowMs = useNowTick(open && rows.length > 0, rows);
 
   const title = useMemo(() => {
     if (rows.length === 0) return t("global.schedule.dialogTitle");

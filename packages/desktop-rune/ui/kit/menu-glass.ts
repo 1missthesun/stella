@@ -1,5 +1,6 @@
 import type { FxLayer, Glass } from "../../host/rune-jsx/props";
 import { derive, mixOklch, type Tokens } from "../theme";
+import { lookMaterial } from "../looks/seams";
 import { GLASS_ENTER, legibleGlass } from "./legible-glass";
 
 /** Corner radius of a glass menu; its items are pills inset by the menu's padding. */
@@ -20,15 +21,15 @@ export function menuGlass(t: Tokens) {
   return derive(t, "menu-glass", (t) => {
     const m = legibleGlass(t, t.dark ? [{ x: 0, y: 12, blur: 36, spread: -6, color: "rgba(0,0,0,0.5)" }] : [{ x: 0, y: 10, blur: 30, spread: -6, color: "rgba(0,0,0,0.14)" }]);
     const glass = m.fx ? (m.fx as { glass: Glass }).glass : undefined;
-    return {
+    return lookMaterial(t, "menu", {
       ...m,
       /** `fx` growing out of the element's anchor without hiding the trigger: for grouped multi-button capsules. */
-      morph: glass ? ({ glass: { ...glass, morphFrom: true, morphUnified: false } } satisfies FxLayer) : undefined,
+      morph: glass ? ({ glass: { ...glass, morphFrom: true, morphUnified: false } } as FxLayer) : undefined,
       /** Apple in-place replace-morph (`morphUnified: true`): for standalone single buttons anchored on their own spot. */
-      morphReplace: glass ? ({ glass: { ...glass, morphFrom: true, morphUnified: true } } satisfies FxLayer) : undefined,
+      morphReplace: glass ? ({ glass: { ...glass, morphFrom: true, morphUnified: true } } as FxLayer) : undefined,
       enter: GLASS_ENTER,
       /** The hover and selection pill, as the top bar's shown tab. */
       pill: mixOklch(t.c.foreground, t.dark ? 12 : 8, "transparent"),
-    };
+    });
   });
 }

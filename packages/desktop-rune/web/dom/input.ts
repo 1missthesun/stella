@@ -55,7 +55,7 @@ export function Input(raw: InputProps) {
 
   useImperativeHandle((p as { ref?: React.Ref<unknown> }).ref, () => ({ set() {} }), []);
 
-  const grown = useRef("");
+  const grown = useRef({ key: "", value: "", min: -1, max: -1, height: -1, scrolling: false });
   const grow = (force = false) => {
     const f = field.current;
     if (!f || !(f instanceof HTMLTextAreaElement)) return;
@@ -64,14 +64,48 @@ export function Input(raw: InputProps) {
     const maxByLines = q.maxLines ? q.maxLines * lh : Infinity;
     const maxH = typeof q.maxH === "number" ? q.maxH - (q.pt ?? q.py ?? q.pad ?? 0) - (q.pb ?? q.py ?? q.pad ?? 0) : Infinity;
     const max = Math.min(maxByLines, maxH);
-    const inputs = `${f.value}\0${min}\0${max}`;
-    if (!force && inputs === grown.current) return;
-    grown.current = inputs;
-    f.style.height = "0px";
-    const content = f.scrollHeight;
+    const val = f.value;
+    const inputs = `${val}\0${min}\0${max}`;
+    const g = grown.current;
+    if (!force && inputs === g.key) return;
+    g.key = inputs;
+
+    let content: number;
+    let collapsed = false;
+    if (val.length === 0) {
+      content = min;
+    } else if (
+      !force &&
+      g.height > 0 &&
+      min === g.min &&
+      max === g.max &&
+      g.height >= min &&
+      g.height <= max &&
+      val.length > g.value.length &&
+      val.startsWith(g.value)
+    ) {
+      // Strictly longer prefix-preserving append with unchanged min/max bounds: content height can
+      // only stay the same or grow, so scrollHeight expands without collapsing height to "0px".
+      const sh = f.scrollHeight;
+      content = sh > g.height + 1 ? sh : g.height;
+    } else {
+      f.style.height = "0px";
+      collapsed = true;
+      content = f.scrollHeight;
+    }
+    g.value = val;
+    g.min = min;
+    g.max = max;
     const height = Math.max(min, Math.min(content, max));
-    f.style.height = `${height}px`;
-    f.classList.toggle("scroll", content > max + 1);
+    if (collapsed || height !== g.height) {
+      g.height = height;
+      f.style.height = `${height}px`;
+    }
+    const wantScroll = content > max + 1;
+    if (wantScroll !== g.scrolling) {
+      g.scrolling = wantScroll;
+      f.classList.toggle("scroll", wantScroll);
+    }
     const count = Math.max(1, Math.round(content / lh));
     const key = `${count}:${height}`;
     if (key !== lines.current) {
@@ -82,8 +116,9 @@ export function Input(raw: InputProps) {
 
   const syncMarks = () => {
     const f = field.current;
-    if (!f) return;
-    for (const m of [under.current, over.current]) if (m) m.scrollTop = f.scrollTop;
+    if (!f || (!under.current && !over.current)) return;
+    if (under.current) under.current.scrollTop = f.scrollTop;
+    if (over.current) over.current.scrollTop = f.scrollTop;
   };
 
   useLayoutEffect(() => {
@@ -97,8 +132,8 @@ export function Input(raw: InputProps) {
     }
     reported.current = null;
     grow();
-    syncMarks();
-  });
+    if (p.marks?.length) syncMarks();
+  }, [p.value, p.minLines, p.maxLines, p.maxH, p.pt, p.pb, p.py, p.pad, lh, p.marks]);
 
   useLayoutEffect(() => {
     const f = field.current;

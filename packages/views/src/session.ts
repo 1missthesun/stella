@@ -62,33 +62,63 @@ const GESTURE_EVENTS: ReadonlySet<string> = new Set(["onPress", "onDoublePress",
 /** Inputs whose `onChange` is a click or tap (a toggle, a choice), so a gesture too; typing and dragging aren't. */
 const GESTURE_CHANGES: ReadonlySet<string> = new Set(["Checkbox", "Switch", "Select", "Segmented", "Tabs", "DatePicker"]);
 
-/** Each handler id in a tree that is a gesture (`h: { onPress: 3 }` on any node, `onChange` on a Switch…), wherever the node sits (children, List rows, Table cells). */
-const gestureHandlers = (tree: ViewChild | null): Set<number> => {
-  const ids = new Set<number>();
-  const stack: unknown[] = tree ? [tree] : [];
-  while (stack.length) {
-    const value = stack.pop();
-    if (value === null || typeof value !== "object") continue;
-    if (Array.isArray(value)) {
-      if (typeof value[0] !== "number") stack.push(...value);
-      continue;
-    }
-    const node = value as Partial<ViewNode>;
-    if (typeof node.t !== "string") continue;
-    if (node.h) {
-      for (const [name, id] of Object.entries(node.h)) {
-        if (GESTURE_EVENTS.has(name) || (name === "onChange" && GESTURE_CHANGES.has(node.t))) ids.add(id);
+const gestureNodeCache = new WeakMap<ViewNode, number[]>();
+
+const EMPTY_IDS: number[] = [];
+
+function collectNodeGestures(node: ViewChild | null): number[] {
+  if (node === null || typeof node === "string") return EMPTY_IDS;
+  const cached = gestureNodeCache.get(node);
+  if (cached !== undefined) return cached;
+  let ids: number[] | null = null;
+  if (node.h) {
+    for (const name in node.h) {
+      if (GESTURE_EVENTS.has(name) || (name === "onChange" && GESTURE_CHANGES.has(node.t))) {
+        (ids ??= []).push(node.h[name]!);
       }
     }
-    if (node.c) stack.push(node.c);
-    const p = node.p;
-    if (p) {
-      if (Array.isArray(p.rows)) stack.push(p.rows);
-      if (Array.isArray(p.cells)) stack.push(p.cells);
+  }
+  const append = (child: ViewChild | null) => {
+    const sub = collectNodeGestures(child);
+    if (sub.length > 0) {
+      const target = (ids ??= []);
+      for (let i = 0; i < sub.length; i++) target.push(sub[i]!);
+    }
+  };
+  if (node.c) {
+    for (let i = 0; i < node.c.length; i++) append(node.c[i]!);
+  }
+  const p = node.p;
+  if (p) {
+    // Only `List` stores ViewChild[][] in `p.rows` (`Table` stores plain row data objects).
+    if (node.t === "List" && Array.isArray(p.rows)) {
+      const rows = p.rows as ViewChild[][];
+      for (let r = 0; r < rows.length; r++) {
+        const row = rows[r];
+        if (!Array.isArray(row)) continue;
+        for (let i = 0; i < row.length; i++) append(row[i]!);
+      }
+    }
+    if (Array.isArray(p.cells)) {
+      const cells = p.cells as Array<Array<ViewChild[] | null>>;
+      for (let r = 0; r < cells.length; r++) {
+        const row = cells[r];
+        if (!Array.isArray(row)) continue;
+        for (let c = 0; c < row.length; c++) {
+          const slot = row[c];
+          if (!Array.isArray(slot)) continue;
+          for (let i = 0; i < slot.length; i++) append(slot[i]!);
+        }
+      }
     }
   }
-  return ids;
-};
+  const out = ids ?? EMPTY_IDS;
+  gestureNodeCache.set(node, out);
+  return out;
+}
+
+/** Each handler id in a tree that is a gesture (`h: { onPress: 3 }` on any node, `onChange` on a Switch…), wherever the node sits (children, List rows, Table cells). */
+const gestureHandlers = (tree: ViewChild | null): Set<number> => new Set(collectNodeGestures(tree));
 export type ViewCapability = (args: unknown[], context: ViewCallContext) => Promise<unknown>;
 export type ViewCapabilities = Partial<Record<ViewCallMethod, ViewCapability>>;
 
@@ -138,7 +168,7 @@ function resolveNodeRefs(node: ViewChild | null, refMap: Map<number, ViewNode>):
   }
   const p = node.p;
   if (p) {
-    if (Array.isArray(p.rows)) {
+    if (node.t === "List" && Array.isArray(p.rows)) {
       const rows = p.rows as ViewChild[][];
       for (let r = 0; r < rows.length; r++) {
         const row = rows[r];
@@ -193,7 +223,7 @@ function indexCanvases(node: ViewChild | null, out: Map<number, ViewNode>): bool
   }
   const p = node.p;
   if (p) {
-    if (Array.isArray(p.rows)) {
+    if (node.t === "List" && Array.isArray(p.rows)) {
       for (const row of p.rows as ViewChild[][]) {
         if (!Array.isArray(row)) continue;
         for (const child of row) if (indexCanvases(child, out)) found = true;
@@ -368,6 +398,11 @@ export class ViewSession {
   private unsubscribeStorageProblems: (() => void) | null = null;
   /** Storage changes heard while no run was there to take them (one is starting), newest per key. */
   private storageWhileStarting = new Map<string, unknown>();
+  /**
+   * Replies (and progress) for calls the starting run made before `vm.start` handed it over: its first render
+   * and effects run inside the start, and a call answered at once (a refusal) would otherwise find no run.
+   */
+  private repliesWhileStarting: ViewMessage[] = [];
   /** The run started from the last one's state, and should start fresh instead if that state breaks it. */
   private freshIfStateBreaks = false;
   /** When the user last pressed, submitted or keyed in the view (null before their first). */
@@ -482,7 +517,11 @@ export class ViewSession {
    */
   async load(source: string, fileName = this.fileName, options: { freshIfStateBreaks?: boolean } = {}): Promise<void> {
     if (this.disposed) return;
-    if (source === this.source && fileName === this.fileName && this.run) return;
+    if (source === this.source && fileName === this.fileName && this.run) {
+      // The file is back as it was (a folder moved back, a save rolled back): its "gone" problem goes.
+      if (this.snapshot.problem?.phase === "file") this.publish({ problem: null });
+      return;
+    }
     this.loadStartedAt = this.options.now();
     this.source = source;
     this.fileName = fileName;
@@ -522,6 +561,7 @@ export class ViewSession {
     const previous = this.run;
     this.run = null;
     previous?.stop();
+    this.repliesWhileStarting = [];
     this.frameWanted = false;
     this.frameParked = false;
     this.lastFrame = null;
@@ -573,6 +613,12 @@ export class ViewSession {
       if (this.storageWhileStarting.size > 0) {
         run.deliver([...this.storageWhileStarting].map(([key, value]) => ({ t: "storage", key, value }) as const));
         this.storageWhileStarting.clear();
+      }
+      // And the answers to calls it made while starting.
+      if (this.repliesWhileStarting.length > 0) {
+        const replies = this.repliesWhileStarting;
+        this.repliesWhileStarting = [];
+        run.deliver(replies);
       }
       // Likewise its data: live data that came while it was starting had no run to reach.
       if (this.data !== input.data) run.deliver([{ t: "data", data: this.data }]);
@@ -718,14 +764,18 @@ export class ViewSession {
   }
 
   private async answer(id: number, method: ViewCallMethod, args: unknown[]) {
-    // Progress reaches only the run that made the call: a swapped-in run has calls of its own.
-    const run = this.run;
+    // The reply and progress reach only the run that made the call (a swapped-in run has calls of its own),
+    // even one still starting: calls come from its first render and effects, before `start` has it.
+    const token = this.runToken;
+    const toCaller = (message: ViewMessage) => {
+      if (token !== this.runToken) return;
+      if (this.run) this.run.deliver([message]);
+      else this.repliesWhileStarting.push(message);
+    };
     const context: ViewCallContext = {
       viewId: this.id,
       title: this.options.title,
-      progress: (v) => {
-        if (this.run === run) this.deliver({ t: "progress", id, v: v === undefined ? null : v });
-      },
+      progress: (v) => toCaller({ t: "progress", id, v: v === undefined ? null : v }),
     };
     try {
       let value: unknown;
@@ -747,9 +797,9 @@ export class ViewSession {
         this.takeGesture(method);
         value = await capability(args, context);
       }
-      this.deliver({ t: "reply", id, ok: true, v: value === undefined ? null : value });
+      toCaller({ t: "reply", id, ok: true, v: value === undefined ? null : value });
     } catch (caught) {
-      this.deliver({ t: "reply", id, ok: false, e: caught instanceof Error ? caught.message : String(caught) });
+      toCaller({ t: "reply", id, ok: false, e: caught instanceof Error ? caught.message : String(caught) });
     }
   }
 

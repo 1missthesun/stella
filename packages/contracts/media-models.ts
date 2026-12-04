@@ -240,23 +240,6 @@ export const MEDIA_MODELS: readonly MediaModel[] = [
 export const mediaModel = (id: string): MediaModel | null =>
   MEDIA_MODELS.find((model) => model.id === id) ?? null;
 
-/** Models no longer offered, kept so jobs already made with them still read and settle as before. */
-const RETIRED_MEDIA_MODELS: readonly MediaModel[] = [
-  {
-    id: "google/lyria-3.5",
-    name: "Lyria 3.5",
-    kind: "music",
-    does: "Generate a song or instrumental from a text prompt.",
-    docsUrl: falDocs("google/lyria-3.5"),
-    plan: "audio_generation",
-    price: () => 0.1,
-  },
-];
-
-/** The model a stored job was made with, retired ones included; new requests use `mediaModel`. */
-export const storedMediaModel = (id: string): MediaModel | null =>
-  mediaModel(id) ?? RETIRED_MEDIA_MODELS.find((model) => model.id === id) ?? null;
-
 /** A file a model's result names: `url` plus whatever the provider says about it. */
 export type MediaOutputFile = Record<string, unknown> & { url: string };
 

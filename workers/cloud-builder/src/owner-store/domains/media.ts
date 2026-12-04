@@ -8,7 +8,7 @@ import type {
 } from "@stella/contracts/backend/media";
 import { buildCapabilityDenial, hasCapability, toCapabilityAudience } from "@stella/contracts/capabilities";
 import { TARIFF_VERSION, type CostOutcome } from "@stella/contracts/billing-tariffs";
-import { MEDIA_MODELS, mediaModel, primaryOutputFiles, storedMediaModel, type MediaModel, type MediaModelKind } from "@stella/contracts/media-models";
+import { MEDIA_MODELS, mediaModel, primaryOutputFiles, type MediaModel, type MediaModelKind } from "@stella/contracts/media-models";
 import { sha256Hex } from "../../hash.js";
 import { constantTimeEqual, mintWebhookToken } from "../../media/fal.js";
 import { bluemetalOutcome } from "../../media/bluemetal.js";
@@ -212,7 +212,7 @@ const toJob = (row: JobRow, output?: unknown): MediaJob => {
   return {
     jobId: row.job_id,
     model: row.model,
-    kind: storedMediaModel(row.model)?.kind ?? "image",
+    kind: mediaModel(row.model)?.kind ?? "image",
     status: publicStatus(row.status),
     input: request?.input ?? {},
     ...(stored !== undefined ? { output: stored } : {}),
@@ -485,7 +485,7 @@ const errorOf = (error: unknown, fallback: string): MediaJobError => ({
 const microCents = (usd: number): number => Math.max(0, Math.round(usd * MICRO_CENTS_PER_USD));
 
 const jobCost = (row: JobRow, payload: unknown): number | null => {
-  const model = storedMediaModel(row.model);
+  const model = mediaModel(row.model);
   const input = parseJson<StoredRequest>(row.request_json)?.input ?? {};
   const usd = model ? model.price(input, payload) : null;
   return usd === null ? null : microCents(usd);
@@ -575,7 +575,7 @@ const settleLater = (ctx: OwnerContext, jobId: string, delayMs = 30_000): void =
   ctx.jobs.schedule(MEDIA_SETTLE_JOB, Date.now() + delayMs, { jobId, check: 0 }, { id: settleJobId(jobId) });
 };
 
-const kindOf = (row: Pick<JobRow, "model">): MediaModelKind => storedMediaModel(row.model)?.kind ?? "image";
+const kindOf = (row: Pick<JobRow, "model">): MediaModelKind => mediaModel(row.model)?.kind ?? "image";
 
 const KIND_NOUN: Record<MediaModelKind, string> = {
   image: "an image",
@@ -633,7 +633,7 @@ const completeJob = async (ctx: OwnerContext, row: JobRow, payload: unknown): Pr
   if (!delivered) {
     failJob(ctx, row.job_id, {
       code: ARTIFACT_MISSING,
-      message: `${storedMediaModel(current.model)?.name ?? current.model} finished without producing ${KIND_NOUN[kind]}.`,
+      message: `${mediaModel(current.model)?.name ?? current.model} finished without producing ${KIND_NOUN[kind]}.`,
       details: { savedFiles: stored.saved.length },
     });
     settleJob(ctx, row.job_id, {
@@ -915,9 +915,7 @@ const recoverSubmit = async (ctx: OwnerContext, provider: MediaProvider, row: Jo
       env: ctx.env,
     });
     ctx.db.run(
-      `UPDATE media_jobs SET provider_request_id = ?,
-         status = CASE WHEN status = 'submitting' THEN 'running' ELSE status END, updated_at = ?
-       WHERE job_id = ? AND provider_request_id IS NULL`,
+      "UPDATE media_jobs SET provider_request_id = ?, updated_at = ? WHERE job_id = ? AND provider_request_id IS NULL",
       submitted.requestId,
       Date.now(),
       row.job_id,
@@ -954,9 +952,8 @@ const runPoll = async (ctx: OwnerContext, raw: unknown): Promise<void> => {
   if (!row.provider_request_id) {
     if (inFlight.has(row.job_id)) {
       later();
-    } else if ((row.status === "running" || row.status === "submitting") && provider.idempotentSubmit) {
-      // The submit's answer was lost, or the worker stopped mid-submit: sending it again under the
-      // job's id returns the same request (or makes it now), never a second one.
+    } else if (row.status === "running" && provider.idempotentSubmit) {
+      // The submit's answer was lost: sending it again under the job's id returns the same request.
       await recoverSubmit(ctx, provider, row);
       later();
     } else if (row.status === "submitting") {

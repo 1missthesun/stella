@@ -6,7 +6,7 @@ import { useWhatsNew } from "./whats-new.styles";
 
 const ReleaseHistory = lazyScreen(() => import("./ReleaseHistory"), (module) => module.ReleaseHistory);
 
-/** desktop-ui's `WhatsNewDialogHost`: the release history (every release in one scroll, grouped by day). */
+/** desktop-ui's `WhatsNewDialogHost`: the release history (a rail of days, the chosen day's releases together). */
 export const WhatsNewDialogHost = memo(function WhatsNewDialogHost() {
   const s = useWhatsNew();
   const open = useWhatsNewOpen();

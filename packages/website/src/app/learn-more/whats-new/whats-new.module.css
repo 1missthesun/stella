@@ -43,9 +43,7 @@
 
 .releases {
   display: grid;
-  /* Releases under one day are told apart by their time and title; no rule between them, as the
-     "More in this release" row already draws one. */
-  gap: clamp(44px, 6svh, 64px);
+  gap: clamp(30px, 4svh, 44px);
   min-width: 0;
   margin: 0;
   padding: 0;
@@ -57,6 +55,16 @@
 .entry {
   min-width: 0;
   scroll-margin-top: 96px;
+}
+
+/* A short, light hairline between a day's releases: they read apart without a full-width rule. */
+.entry + .entry::before {
+  content: "";
+  display: block;
+  width: 72px;
+  height: 1px;
+  margin-bottom: clamp(30px, 4svh, 44px);
+  background: rgba(10, 10, 13, 0.16);
 }
 
 .entryHead {

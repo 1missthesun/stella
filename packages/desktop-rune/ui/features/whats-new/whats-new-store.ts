@@ -8,6 +8,10 @@ export const whatsNewDialog = {
     selected.set(releaseKey ?? null);
     open.set(true);
   },
+  /** A day's key (from the rail) or a release's. */
+  select(key: string) {
+    selected.set(key);
+  },
   setOpen(next: boolean) {
     open.set(next);
   },

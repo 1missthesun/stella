@@ -2,6 +2,7 @@ import { whatsNewDialog } from "@/features/whats-new/whats-new-store";
 import { sidebarSections } from "@/features/workspace-display/sidebar-sections";
 import { planUsageDialog } from "@/global/billing/plan-usage-dialog-store";
 import { openModelPickerAt } from "@/global/billing/byok-action";
+import { openConnectPlan } from "@/features/chat/connect-plan/connect-plan";
 import type { NotificationOpener } from "./notification-store";
 
 export const openNotificationTarget = (opens: NotificationOpener): void => {
@@ -17,6 +18,9 @@ export const openNotificationTarget = (opens: NotificationOpener): void => {
       return;
     case "models":
       openModelPickerAt();
+      return;
+    case "connect-plan":
+      openConnectPlan({ conversationId: null, reason: "allowance-near" });
       return;
   }
 };

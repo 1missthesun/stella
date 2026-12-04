@@ -15,7 +15,8 @@ export type NotificationOpener =
   | { open: "whats-new"; release?: string }
   | { open: "email" }
   | { open: "plans" }
-  | { open: "models" };
+  | { open: "models" }
+  | { open: "connect-plan" };
 
 export type NotificationAction = {
   label: string;
@@ -68,7 +69,7 @@ const REMOVED_CAP = 300;
 const DETAIL_CHARS = 400;
 const LEGACY_MEMORY_KEY = "stella.notifications";
 
-type StoredLink = { label: string; opens: NotificationOpener };
+type StoredLink = { label: string; opens: NotificationOpener; primary?: true };
 
 type StoredEntry = {
   id: string;
@@ -99,6 +100,7 @@ const OPENERS: ReadonlySet<string> = new Set<NotificationOpener["open"]>([
   "email",
   "plans",
   "models",
+  "connect-plan",
 ]);
 
 const historyKey = (scope: string) => `${HISTORY_PREFIX}${encodeURIComponent(scope)}`;
@@ -113,9 +115,12 @@ const parseOpener = (value: unknown): NotificationOpener | null => {
 
 const parseLink = (value: unknown): StoredLink | null => {
   if (typeof value !== "object" || value === null) return null;
-  const { label, opens } = value as { label?: unknown; opens?: unknown };
+  const { label, opens, primary } = value as { label?: unknown; opens?: unknown; primary?: unknown };
   const opener = parseOpener(opens);
-  return typeof label === "string" && opener ? { label, opens: opener } : null;
+  if (typeof label !== "string" || !opener) return null;
+  // Links stored before they kept `primary`: the main one was the email's Open or the plans offer.
+  const main = primary === true || (primary === undefined && (opener.open === "email" || opener.open === "plans"));
+  return { label, opens: opener, ...(main ? { primary: true as const } : {}) };
 };
 
 const parseEntry = (value: unknown): StoredEntry | null => {
@@ -273,7 +278,9 @@ const clip = (text: string | undefined) =>
 
 const toEntry = (input: NotificationInput, at: number, read: boolean): StoredEntry => {
   const links = (input.actions ?? []).flatMap((action) =>
-    action.lasting ? [{ label: action.label, opens: action.lasting }] : [],
+    action.lasting
+      ? [{ label: action.label, opens: action.lasting, ...(action.primary ? { primary: true as const } : {}) }]
+      : [],
   );
   const detail = clip(input.detail);
   return {
@@ -300,7 +307,7 @@ const sameStoredOpener = (a: NotificationOpener | undefined, b: NotificationOpen
 const sameStoredLink = (a: StoredLink | undefined, b: StoredLink | undefined): boolean => {
   if (a === b) return true;
   if (!a || !b) return false;
-  return a.label === b.label && sameOpener(a.opens, b.opens);
+  return a.label === b.label && a.primary === b.primary && sameOpener(a.opens, b.opens);
 };
 
 const sameEntry = (a: StoredEntry, b: StoredEntry): boolean => {
@@ -647,7 +654,12 @@ const derive = (from: State): AppNotification[] =>
         ...(entry.detail ? { detail: entry.detail } : {}),
         ...(entry.open ? { open: toTarget(entry.open) } : {}),
         createdAt: entry.at,
-        actions: (entry.links ?? []).map((link) => ({ label: link.label, ...toTarget(link.opens), keep: true })),
+        actions: (entry.links ?? []).map((link) => ({
+          label: link.label,
+          ...(link.primary ? { primary: true } : {}),
+          ...toTarget(link.opens),
+          keep: true,
+        })),
         live: false,
         unread,
         source: null,

@@ -45,6 +45,7 @@ export function useConnectPlanHeadsUp(conversationId: string | null): void {
         {
           label: translateNow("chat.connectPlan.plans"),
           primary: true,
+          lasting: { open: "connect-plan" },
           run: () => openConnectPlan({ conversationId, reason: "allowance-near" }),
         },
       ],

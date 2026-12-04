@@ -520,6 +520,35 @@ const macHomeJail = (runDir: string, { writable, readable, overlays }: { writabl
   return { prefix: [sandboxExec, "-f", file], status: "on", shared };
 };
 
+/** The browsers host/platform/chromium.ts looks for on macOS when STELLA_RUNE_CHROMIUM doesn't name one. */
+const MAC_CHROMIUM = [
+  "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+  "/Applications/Chromium.app/Contents/MacOS/Chromium",
+  "/Applications/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing",
+];
+
+/** The browser a macOS test copy runs (STELLA_RUNE_CHROMIUM's path, else the first one installed) and its .app bundle. */
+const macChromium = (configured: string | undefined): { binary?: string; bundle?: string } => {
+  const binary = configured && configured !== "managed" ? (existsSync(configured) ? configured : undefined) : configured === "managed" ? undefined : MAC_CHROMIUM.find((candidate) => existsSync(candidate));
+  return binary ? { binary, bundle: binary.match(/^(.*\.app)\/Contents\/MacOS\/[^/]+$/)?.[1] } : {};
+};
+
+/**
+ * A process under Seatbelt can't apply a profile of its own (sandbox_apply: Operation not permitted), and Chromium's
+ * helpers (renderer, GPU, network service) each apply one at start: inside the home jail they all die and the browser
+ * exits with SIGTRAP, over and over. The jail already confines everything the run starts, so the run's Chromium goes
+ * without its own sandbox: STELLA_RUNE_CHROMIUM names a launcher in the run folder that execs the browser the host
+ * would have picked with --no-sandbox. Its folder is chrome-<version>, where the host reads the version from.
+ */
+const macUnsandboxedChromium = (runDir: string, binary: string): string => {
+  const version = (() => { try { return readFileSync(path.resolve(binary, "../../Info.plist"), "utf8").match(/<key>CFBundleShortVersionString<\/key>\s*<string>(\d+\.\d+)/)?.[1]; } catch { return undefined; } })();
+  const dir = path.join(runDir, "chromium", version ? `chrome-${version}` : "chrome");
+  mkdirSync(dir, { recursive: true });
+  const launcher = path.join(dir, "chromium");
+  writeFileSync(launcher, `#!/bin/sh\nexec ${shellQuote(binary)} --no-sandbox "$@"\n`, { mode: 0o755 });
+  return launcher;
+};
+
 /** Every node_modules tree in the checkout (the root's and each workspace's), not the ones nested inside them. */
 const nodeModulesTrees = (root: string): string[] => {
   const found: string[] = [];
@@ -806,8 +835,9 @@ async function start() {
   const gitCommon = (() => { const dir = git("rev-parse", "--path-format=absolute", "--git-common-dir"); return dir && !dir.startsWith(REPO + path.sep) ? dir : ""; })();
   // The engine's own folder (on macOS the folder holding its .app bundle).
   const engineFolder = engineChoice ? (engineChoice.path.match(/^(.*)\/[^/]+\.app\/Contents\/MacOS\//)?.[1] ?? path.dirname(engineChoice.path)) : "";
+  const chromium = MAC ? macChromium(env.STELLA_RUNE_CHROMIUM) : {};
   const tools = WIN ? { shared: [], refused: [] } : homeToolFolders(realUserHome(), env.PATH ?? "", [
-    engineFolder, BUN, gitCommon, ...(process.env.XCURSOR_PATH ?? "").split(path.delimiter),
+    engineFolder, BUN, gitCommon, chromium.bundle ?? "", ...(process.env.XCURSOR_PATH ?? "").split(path.delimiter),
   ]);
   const jailPaths = {
     writable: [REPO, evidenceDir],
@@ -819,6 +849,10 @@ async function start() {
   const jailPrefix = jail.prefix ?? [];
   // The jail's command, to run anything else exactly where the copy runs: `jq -r '.[]' <run>/home-jail.json`.
   if (jailPrefix.length) writeFileSync(path.join(RUN_DIR, "home-jail.json"), JSON.stringify(jailPrefix));
+  if (MAC && jailPrefix.length && chromium.binary) env.STELLA_RUNE_CHROMIUM = macUnsandboxedChromium(RUN_DIR, chromium.binary);
+  const chromiumNote = MAC && jailPrefix.length && !chromium.binary
+    ? `The copy's browser won't start: Chrome's own sandbox can't run inside the home jail, and with ${env.STELLA_RUNE_CHROMIUM ? `STELLA_RUNE_CHROMIUM=${env.STELLA_RUNE_CHROMIUM}` : "no Chrome or Chromium in /Applications"} it would download one that starts sandboxed. Install Google Chrome or set STELLA_RUNE_CHROMIUM to a browser's path.`
+    : undefined;
   // Inside the jail /tmp is the run's own; a TMPDIR from this shell (often inside the real home) isn't there.
   if (jailPrefix.length && !MAC) env.TMPDIR = "/tmp";
   // --open-url <stella://…>: start Stella the way the system does for a link (its launch argument).
@@ -949,6 +983,7 @@ async function start() {
     ...(engineChoice?.note ? [engineChoice.note] : []),
     ...(!WIN && !jail.status.startsWith("on") ? [`Agents in the test copy can still read your personal files and write the real home (~/.stella included) by absolute path: home jail ${jail.status}`] : []),
     ...(tools.refused.length ? [`Not shared into the run (personal folders): ${tools.refused.join(", ")}`] : []),
+    ...(chromiumNote ? [chromiumNote] : []),
   ];
   console.log(JSON.stringify({ ...run, ready, log: path.join(RUN_DIR, "host.log"), ...(sweptRuns.length ? { sweptRuns } : {}), ...(warnings.length ? { warnings } : {}) }, null, 1));
   if (!ready) {

@@ -58,6 +58,7 @@ export type SqliteStatement = {
   run(...params: unknown[]): unknown;
   all(...params: unknown[]): unknown[];
   get(...params: unknown[]): unknown;
+  iterate?(...params: unknown[]): IterableIterator<unknown>;
 };
 
 export type SqliteDatabase = {
@@ -108,6 +109,14 @@ const requireBoundParams = (
       check(params);
       return statement.all(...params);
     },
+    ...(typeof statement.iterate === "function"
+      ? {
+          iterate: (...params: unknown[]) => {
+            check(params);
+            return statement.iterate!(...params);
+          },
+        }
+      : {}),
   };
 };
 

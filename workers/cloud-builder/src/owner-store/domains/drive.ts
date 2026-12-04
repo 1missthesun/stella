@@ -660,9 +660,12 @@ const rememberPagePreview = (key: string): void => {
   knownPagePreviews.add(key);
 };
 
+const isSealedUnsavedKey = (r2Key: string): boolean => /\/unsaved\/[^/]+\/[^/]+$/.test(r2Key);
+
 const MAX_UNSAVED_META_CACHE = 512;
 const unsavedMetaCache = new Map<string, { sizeBytes: number; contentType: string }>();
 const rememberUnsavedMeta = (r2Key: string, meta: { sizeBytes: number; contentType: string }): void => {
+  if (!isSealedUnsavedKey(r2Key)) return;
   if (unsavedMetaCache.size >= MAX_UNSAVED_META_CACHE && !unsavedMetaCache.has(r2Key)) {
     const oldest = unsavedMetaCache.keys().next().value;
     if (oldest !== undefined) unsavedMetaCache.delete(oldest);
@@ -988,8 +991,7 @@ const prepareUpload = async (
   const path = normalizeDrivePath(args.path);
   const sizeBytes = normalizeSize(args.sizeBytes);
   const contentType = normalizeContentType(args.contentType);
-  const fileCache = new Map<string, FileRow | null>();
-  const verdict = partitionWrite(ctx, [{ path, sizeBytes }], fileCache);
+  const verdict = partitionWrite(ctx, [{ path, sizeBytes }]);
   const refused = verdict.skipped[0];
   if (refused) {
     if (refused.full && args.sendWithoutSavingIfFull && sendableWithoutSaving(contentType, sizeBytes)) {
@@ -1010,7 +1012,9 @@ const prepareUpload = async (
   // finalize keeps a file that appeared there meanwhile, whatever that finalize asks. A signing-in
   // import only uploads to paths the account lacks, so even an import from a version that never
   // says `ifAbsent` can't replace a file another device saved there mid-import.
-  const createOnly = args.ifAbsent === true || cachedGetFile(ctx.db, spaceOf(ctx), path, fileCache) === null;
+  // Read path existence synchronously after async signing (no intervening await) so a concurrent
+  // delete cannot leave a reservation on an empty path marked overwrite-capable.
+  const createOnly = args.ifAbsent === true || getFile(ctx.db, spaceOf(ctx), path) === null;
   ctx.db.run(
     `INSERT INTO drive_uploads (upload_id, space, path, r2_key, status, claimed_bytes, created_at, expires_at, create_only)
      VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?)`,
@@ -1078,23 +1082,36 @@ const finalizeUnsavedUpload = async (
   ctx: OwnerContext,
   args: { path: string; uploadId: string; contentType?: string },
 ): Promise<DriveFileRecord> => {
-  const row = ctx.db.one<UploadRow>("SELECT * FROM drive_uploads WHERE upload_id = ?", args.uploadId);
-  if (!row || row.path !== args.path || row.space !== spaceOf(ctx) || (row.status !== "pending" && row.status !== "unsaved")) {
+  const space = spaceOf(ctx);
+  const currentRow = (): UploadRow | null =>
+    ctx.db.one<UploadRow>("SELECT * FROM drive_uploads WHERE upload_id = ?", args.uploadId);
+  const row = currentRow();
+  if (!row || row.path !== args.path || row.space !== space || (row.status !== "pending" && row.status !== "unsaved")) {
     throw new RpcError("NOT_FOUND", "That upload is no longer pending. Start the upload again.", {
       reason: "upload_not_found",
     });
   }
   const bucket = bucketOf(ctx);
+  if (row.status === "unsaved") {
+    const cached = isSealedUnsavedKey(row.r2_key) ? unsavedMetaCache.get(row.r2_key) : undefined;
+    if (cached) return unsavedRecord({ ...row, claimed_bytes: cached.sizeBytes }, cached.contentType);
+    const existing = await bucket.head(row.r2_key);
+    const contentType = normalizeContentType(existing?.httpMetadata?.contentType ?? args.contentType);
+    if (existing && isSealedUnsavedKey(row.r2_key)) {
+      rememberUnsavedMeta(row.r2_key, { sizeBytes: existing.size, contentType });
+    }
+    return unsavedRecord({ ...row, claimed_bytes: existing?.size ?? row.claimed_bytes }, contentType);
+  }
   const staged = await bucket.head(row.r2_key);
   const contentType = normalizeContentType(args.contentType ?? staged?.httpMetadata?.contentType);
-  if (row.status === "unsaved") return unsavedRecord(row, contentType);
   if (!staged) {
     throw new RpcError("NOT_FOUND", "That upload did not reach storage. Try uploading again.", {
       reason: "upload_not_found",
     });
   }
   const refuse = (error: RpcError): never => {
-    retirePendingUpload(ctx, row, Date.now());
+    const latest = currentRow();
+    if (latest?.status === "pending") retirePendingUpload(ctx, latest, Date.now());
     throw error;
   };
   if (staged.size > row.claimed_bytes || !sendableWithoutSaving(contentType, staged.size)) {
@@ -1102,28 +1119,114 @@ const finalizeUnsavedUpload = async (
       reason: "upload_size_mismatch",
     }));
   }
+  // Seal validated bytes under a server-only unique key (never handed out as a presigned PUT URL)
+  // with canonical R2 content-type metadata, pinned to the staged ETag so a racing PUT cannot swap bytes.
+  const sealedKey = `${await driveOwnerPrefix(ctx.ownerId)}unsaved/${row.upload_id}/${crypto.randomUUID()}`;
+  const debtId = queueCleanup(ctx, { path: row.path, r2Key: sealedKey, notBefore: ctx.now + WRITE_DEBT_GRACE_MS });
+  const releaseSealed = (at: number) => {
+    ctx.db.run("UPDATE drive_uploads SET expires_at = ? WHERE upload_id = ?", at, debtId);
+    armJob(ctx, DRIVE_CLEANUP_JOB, at);
+  };
+  const sourceEtag = staged.httpEtag;
+  try {
+    await copyR2Object(signerOf(ctx), {
+      from: row.r2_key,
+      to: sealedKey,
+      contentType,
+      ...(sourceEtag ? { ifSourceEtagMatches: sourceEtag } : {}),
+    });
+  } catch (error) {
+    releaseSealed(Date.now());
+    if (error instanceof R2CopyPreconditionError) {
+      throw new RpcError("UNAVAILABLE", "Storage changed while the upload was being finalized. Retry it.");
+    }
+    throw unavailable();
+  }
+  if (!sourceEtag) {
+    const copied = await bucket.head(sealedKey);
+    if (!copied || copied.size !== staged.size) {
+      releaseSealed(Date.now());
+      throw new RpcError("UNAVAILABLE", "Storage changed while the upload was being finalized. Retry it.");
+    }
+  }
   const prepared = await prepareAttachmentImage(ctx.env, {
     ownerId: ctx.ownerId,
-    driveKey: row.r2_key,
+    driveKey: sealedKey,
     contentType,
     sizeBytes: staged.size,
+    assumeMissing: true,
   }).catch(() => null);
   if (!prepared) {
+    releaseSealed(Date.now());
     refuse(quotaExceeded(
       "Your Drive is full, and this image couldn't be sent without saving it. Delete files or upgrade to send it.",
     ));
   }
-  const now = Date.now();
-  ctx.db.run(
-    `UPDATE drive_uploads SET status = 'unsaved', claimed_bytes = ?, expires_at = ?, lease_id = NULL, lease_expires_at = NULL
-     WHERE upload_id = ? AND status = 'pending'`,
-    staged.size,
-    now + UNSAVED_TTL_MS,
-    row.upload_id,
+  const outcome = atomically(
+    ctx,
+    (): { kind: "sealed"; record: DriveFileRecord } | { kind: "replay"; row: UploadRow } | { kind: "refused"; error: RpcError } => {
+      const finishedAt = Date.now();
+      const latest = currentRow();
+      if (!latest || latest.path !== args.path || latest.space !== space) {
+        releaseSealed(finishedAt);
+        return {
+          kind: "refused",
+          error: new RpcError("NOT_FOUND", "That upload is no longer pending. Start the upload again.", {
+            reason: "upload_not_found",
+          }),
+        };
+      }
+      if (latest.status === "unsaved") {
+        releaseSealed(finishedAt);
+        return { kind: "replay", row: latest };
+      }
+      if (latest.status !== "pending") {
+        releaseSealed(finishedAt);
+        return {
+          kind: "refused",
+          error: new RpcError("NOT_FOUND", "That upload is no longer pending. Start the upload again.", {
+            reason: "upload_not_found",
+          }),
+        };
+      }
+      if (!ownsWriteDebt(ctx.db, debtId)) {
+        return {
+          kind: "refused",
+          error: new RpcError("UNAVAILABLE", "Storage changed while the upload was being finalized. Retry it."),
+        };
+      }
+      ctx.db.run(
+        `UPDATE drive_uploads SET r2_key = ?, status = 'unsaved', claimed_bytes = ?, expires_at = ?, lease_id = NULL, lease_expires_at = NULL
+         WHERE upload_id = ? AND status = 'pending'`,
+        sealedKey,
+        staged.size,
+        finishedAt + UNSAVED_TTL_MS,
+        latest.upload_id,
+      );
+      ctx.db.run("DELETE FROM drive_uploads WHERE upload_id = ?", debtId);
+      // Retire the mutable staging key after its presigned PUT expires so cleanup removes it.
+      queueCleanup(ctx, { path: latest.path, r2Key: latest.r2_key, notBefore: Math.max(latest.expires_at, finishedAt) });
+      armJob(ctx, DRIVE_CLEANUP_JOB, finishedAt + UNSAVED_TTL_MS);
+      return {
+        kind: "sealed",
+        record: unsavedRecord({ ...latest, r2_key: sealedKey, claimed_bytes: staged.size }, contentType),
+      };
+    },
   );
-  rememberUnsavedMeta(row.r2_key, { sizeBytes: staged.size, contentType });
-  armJob(ctx, DRIVE_CLEANUP_JOB, now + UNSAVED_TTL_MS);
-  return unsavedRecord({ ...row, claimed_bytes: staged.size }, contentType);
+  if (outcome.kind === "refused") throw outcome.error;
+  if (outcome.kind === "replay") {
+    const replayRow = outcome.row;
+    const cached = isSealedUnsavedKey(replayRow.r2_key) ? unsavedMetaCache.get(replayRow.r2_key) : undefined;
+    if (cached) return unsavedRecord({ ...replayRow, claimed_bytes: cached.sizeBytes }, cached.contentType);
+    const existing = await bucket.head(replayRow.r2_key);
+    const existingType = normalizeContentType(existing?.httpMetadata?.contentType ?? contentType);
+    if (existing && isSealedUnsavedKey(replayRow.r2_key)) {
+      rememberUnsavedMeta(replayRow.r2_key, { sizeBytes: existing.size, contentType: existingType });
+    }
+    return unsavedRecord({ ...replayRow, claimed_bytes: existing?.size ?? replayRow.claimed_bytes }, existingType);
+  }
+  rememberUnsavedMeta(sealedKey, { sizeBytes: staged.size, contentType });
+  return outcome.record;
 };
 
 const unsavedUploadIdFromPath = (path: string): string | null => {
@@ -1156,7 +1259,8 @@ const readableFile = async (
   }
   const row = getUnsaved(ctx, path);
   if (!row) return null;
-  const cached = unsavedMetaCache.get(row.r2_key);
+  const sealed = isSealedUnsavedKey(row.r2_key);
+  const cached = sealed ? unsavedMetaCache.get(row.r2_key) : undefined;
   if (cached) {
     return {
       name: fileNameFromPath(path),
@@ -1171,7 +1275,7 @@ const readableFile = async (
     sizeBytes: head.size,
     contentType: normalizeContentType(head.httpMetadata?.contentType),
   };
-  rememberUnsavedMeta(row.r2_key, meta);
+  if (sealed) rememberUnsavedMeta(row.r2_key, meta);
   return {
     name: fileNameFromPath(path),
     sizeBytes: meta.sizeBytes,
@@ -2441,9 +2545,10 @@ const turnList = (
     MAX_LIST_LIMIT,
     Math.max(1, Math.floor(finiteNumber(input.limit) ?? DEFAULT_LIST_LIMIT)),
   );
+  const filter = listingHidesInternalFiles(prefix) ? NOT_HIDDEN_DRIVE_PATH_SQL : NOT_THUMBNAIL;
   const rows = prefix
     ? db.all<Pick<FileRow, "path" | "size_bytes" | "content_type" | "origin" | "updated_at">>(
-        `SELECT path, size_bytes, content_type, origin, updated_at FROM drive_files WHERE space = ? AND path > ? AND path >= ? AND path < ? AND ${NOT_THUMBNAIL} ORDER BY path LIMIT ?`,
+        `SELECT path, size_bytes, content_type, origin, updated_at FROM drive_files WHERE space = ? AND path > ? AND path >= ? AND path < ? AND ${filter} ORDER BY path LIMIT ?`,
         space,
         after,
         prefix,
@@ -2451,7 +2556,7 @@ const turnList = (
         limit + 1,
       )
     : db.all<Pick<FileRow, "path" | "size_bytes" | "content_type" | "origin" | "updated_at">>(
-        `SELECT path, size_bytes, content_type, origin, updated_at FROM drive_files WHERE space = ? AND path > ? AND ${NOT_THUMBNAIL} ORDER BY path LIMIT ?`,
+        `SELECT path, size_bytes, content_type, origin, updated_at FROM drive_files WHERE space = ? AND path > ? AND ${filter} ORDER BY path LIMIT ?`,
         space,
         after,
         limit + 1,
@@ -2555,7 +2660,7 @@ const turnSync = async (ctx: OwnerContext, raw: unknown): Promise<DriveSyncManif
   }
   const byPath = new Map<string, SyncFileRow>();
   for (const row of ctx.db.all<SyncFileRow>(
-    `SELECT path, r2_key, name, size_bytes, content_type, source, origin, updated_at FROM drive_files WHERE space = ? AND ${NOT_THUMBNAIL} ORDER BY updated_at DESC LIMIT ?`,
+    `SELECT path, r2_key, name, size_bytes, content_type, source, origin, updated_at FROM drive_files WHERE space = ? AND ${NOT_HIDDEN_DRIVE_PATH_SQL} ORDER BY updated_at DESC LIMIT ?`,
     space,
     MAX_LIST_LIMIT,
   )) {

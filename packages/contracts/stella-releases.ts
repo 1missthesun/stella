@@ -201,6 +201,22 @@ export const releaseTimeLabel = (
 export const stellaReleases: readonly StellaRelease[] = [
   {
     date: "2026-12-04",
+    release: 85,
+    title: "Faster copies between your computers, and a lighter desktop",
+    summary: "Files move between your computers on the same network much faster, glass effects and hidden windows use less of your computer, and big files in cloud tasks save in seconds.",
+    tags: ["Improvements"],
+    highlights: [
+      "Opening Drive files and copying files from another of your computers on the same network uses several streams at once, so big files arrive much faster.",
+      "Stella's glass effects redraw only what changed, and a hidden Stella window gives back the memory it kept for them.",
+      "Big files in cloud tasks save in seconds, and a task that picks up again can start before every large file has come back.",
+    ],
+    more: [
+      "Stella's engine includes the latest Rune and PsychoScript improvements.",
+      "stella.sh lists Ubuntu 22.04 and Debian 12 as the Linux minimums.",
+    ],
+  },
+  {
+    date: "2026-12-04",
     release: 84,
     at: "2026-12-04T12:45:24.570Z",
     title: "Helpers that keep working, and Recently deleted in Drive",

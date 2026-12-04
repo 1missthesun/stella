@@ -2084,19 +2084,18 @@ export class PiConversationRuntime {
     try {
       if (target.kind === "agent-tool") return await this.#serveAgentTool(held, payload, request.signal);
       if (target.kind === "thread-history") return await this.#serveOwnHistory(held.threadId, payload);
-      if (target.kind === "view") return await serveAgentViewRequest(this.#options.env, turn, payload);
       if (target.kind === "activity") return await serveAgentActivityRequest(this.#options.env, turn, payload);
       if (target.kind === "code-connect") return await serveAgentCodeConnectRequest(this.#options.env, turn, payload);
       if (target.kind === "cloud-browser") {
         return await serveAgentBrowserRequest(this.#options.env, undefined, turn, payload, request.signal);
       }
-      if (target.kind === "user-ask") {
+      if (target.kind === "view" || target.kind === "user-ask") {
+        // A task's views and questions carry its title.
         const info = await this.#agentInfo(held.threadId, BACKGROUND_CONTEXT).catch(() => undefined);
-        return await serveTurnUserAskRequest(
-          this.#options.env,
-          { ...turn, ...(info?.description ? { description: info.description } : {}) },
-          payload,
-        );
+        const described = { ...turn, ...(info?.description ? { description: info.description } : {}) };
+        return target.kind === "view"
+          ? await serveAgentViewRequest(this.#options.env, described, payload)
+          : await serveTurnUserAskRequest(this.#options.env, described, payload);
       }
       if (target.kind === "drive") {
         return await serveTurnDriveRequest(

@@ -12,7 +12,7 @@
 //!   stella-p2p --data <dir> pair-nearby <id>            ask a nearby computer, read its six digits from stdin
 //!   stella-p2p --data <dir> request <id> '<json body>'  one request to a paired computer
 //!   stella-p2p --data <dir> fetch <id> <path> <dest|-> [times]   a `stella/bulk/1` read of a file on
-//!       the computer (a `serve` grants a ticket for a request `{"bulk": <path>}`), into dest or
+//!       the computer (a `serve --share <path>` grants a ticket for that one file), into dest or
 //!       streamed in order and dropped (`-`), timed (STELLA_BULK_CONNS / STELLA_BULK_STREAMS tune it)
 //!   stella-p2p --data <dir> impostor <code>             connect to the code's computer WITHOUT
 //!       pairing (as a device that was never shown the code, or was unpaired): prints how the
@@ -44,6 +44,8 @@ fn main() {
         None => Relay::Default,
     };
     let rendezvous = take("--rendezvous");
+    // `serve --share <file>`: the one file a paired device may `fetch` over `stella/bulk/1`.
+    let share = take("--share");
     let short = args.iter().position(|a| a == "--short").map(|i| args.remove(i)).is_some();
     let local = args.iter().position(|a| a == "--local").map(|i| args.remove(i)).is_some();
     let start = |data: &str, name: &str, relay: Relay, emit: stella_p2p::Emit| start(data, name, relay, rendezvous.clone(), local, emit);
@@ -91,6 +93,10 @@ fn main() {
             {
                 // `{"bulk": <path>}` grants the asking device a `stella/bulk/1` ticket for that file.
                 if let Some(path) = e["body"].get("bulk").and_then(|p| p.as_str()) {
+                    if share.as_deref() != Some(path) {
+                        node.command("respond", json!({ "req": e["req"], "ok": false, "error": "That file isn't shared (serve --share <file>)." }), |_| {});
+                        return;
+                    }
                     let req = e["req"].clone();
                     let answering = answering.clone();
                     node.command("bulk.grant", json!({ "device": e["from"], "path": path }), move |reply| {

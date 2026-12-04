@@ -68,6 +68,13 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const HEAD_TIMEOUT: Duration = Duration::from_secs(10);
 /// How often one stripe resumes on a fresh connection before the fetch fails.
 const STRIPE_ATTEMPTS: u32 = 3;
+/// A stripe that moves no byte for this long is broken: it resumes elsewhere (or the fetch fails).
+const STALL: Duration = Duration::from_secs(15);
+/// What one paired device may hold open on this computer at once.
+const MAX_CONNS_PER_DEVICE: usize = 16;
+const MAX_STRIPES_PER_DEVICE: usize = 64;
+/// How long a dial that failed beside a live direct link keeps bulk off for that computer.
+const UNSUPPORTED_FOR: Duration = Duration::from_secs(60);
 
 pub const ERR_RELAY: &str = "bulk: relay";
 pub const ERR_UNSUPPORTED: &str = "bulk: unsupported";
@@ -112,7 +119,7 @@ struct Pool {
     /// The control connection this pool was opened beside: a new link starts a new pool.
     control: usize,
     conns: Vec<Option<Connection>>,
-    unsupported: bool,
+    unsupported: Option<Instant>,
 }
 
 #[derive(Default)]
@@ -124,6 +131,10 @@ pub(crate) struct Bulk {
     pools: HashMap<String, Pool>,
     /// Fetches running per computer, and when one last began or ended: its pool closes once idle.
     active: HashMap<String, (usize, Instant)>,
+    /// Stripes being served per device (bounded by MAX_STRIPES_PER_DEVICE).
+    stripes: HashMap<String, usize>,
+    /// Whether a task is expiring idle tickets (their open files go with them).
+    sweeping: bool,
 }
 
 /// What went over bulk since the node started (`bulk.stats`): which path a transfer took, in proof.
@@ -151,7 +162,7 @@ fn hex(bytes: &[u8]) -> String {
 
 fn parse_ticket(text: &str) -> Result<[u8; 16], String> {
     let text = text.trim();
-    if text.len() != 32 {
+    if text.len() != 32 || !text.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err("ticket is required".into());
     }
     let mut out = [0u8; 16];
@@ -209,13 +220,15 @@ fn read_block(file: &File, offset: u64, len: usize) -> std::io::Result<Bytes> {
 // ---- The computer's side -------------------------------------------------------------------
 
 /// A ticket for `device` to read the file at `path` (already allowed by the embedder).
-pub(crate) fn grant(inner: &Inner, device: &str, path: &str) -> Result<Value, String> {
+pub(crate) fn grant(inner: &Arc<Inner>, device: &str, path: &str) -> Result<Value, String> {
     if lock(&inner.store).device(device).is_none() {
         return Err("not paired".into());
     }
     if !lock(&inner.devices).contains_key(device) {
         return Err("That device isn't connected.".into());
     }
+    // Expired tickets close their files before this one opens another.
+    drop(expire(inner));
     let file = File::open(Path::new(path)).map_err(|e| format!("can't open that file: {e}"))?;
     let meta = file.metadata().map_err(|e| e.to_string())?;
     if !meta.is_file() {
@@ -225,7 +238,23 @@ pub(crate) fn grant(inner: &Inner, device: &str, path: &str) -> Result<Value, St
     let ticket = crate::pairing::random_secret();
     let mut bulk = lock(&inner.bulk);
     let now = Instant::now();
-    bulk.tickets.retain(|_, t| now.duration_since(t.used) < TICKET_TTL);
+    if !bulk.sweeping
+        && let Ok(handle) = tokio::runtime::Handle::try_current()
+    {
+        bulk.sweeping = true;
+        let inner = Arc::downgrade(inner);
+        handle.spawn(async move {
+            loop {
+                tokio::time::sleep(TICKET_TTL / 4).await;
+                let Some(inner) = inner.upgrade() else { return };
+                let mut bulk = expire(&inner);
+                if bulk.tickets.is_empty() {
+                    bulk.sweeping = false;
+                    return;
+                }
+            }
+        });
+    }
     let evict = |bulk: &mut Bulk, only: Option<&str>| {
         let oldest = bulk.tickets.iter().filter(|(_, t)| only.is_none_or(|d| t.device == d)).min_by_key(|(_, t)| t.used).map(|(k, _)| *k);
         if let Some(k) = oldest {
@@ -241,6 +270,13 @@ pub(crate) fn grant(inner: &Inner, device: &str, path: &str) -> Result<Value, St
     GRANTS.fetch_add(1, Ordering::Relaxed);
     bulk.tickets.insert(ticket, Ticket { device: device.to_owned(), file: Arc::new(file), size, modified, used: now });
     Ok(json!({ "ticket": hex(&ticket), "size": size }))
+}
+
+/// Drops tickets unused for TICKET_TTL (closing their files).
+fn expire(inner: &Inner) -> std::sync::MutexGuard<'_, Bulk> {
+    let mut bulk = lock(&inner.bulk);
+    bulk.tickets.retain(|_, t| t.used.elapsed() < TICKET_TTL);
+    bulk
 }
 
 /// Withdraws one ticket, every ticket of one device, or all (`bulk.revoke {ticket}` / `{device}` / `{all: true}`).
@@ -278,8 +314,22 @@ pub(crate) async fn incoming(inner: Arc<Inner>, conn: Connection) {
         conn.close(CLOSE_NOT_PAIRED.into(), b"not paired");
         return;
     }
+    if crate::host::path_is_relay(&conn) == Some(true) {
+        conn.close(400u32.into(), b"bulk is direct only");
+        return;
+    }
     let stable = conn.stable_id();
-    lock(&inner.bulk).served.entry(device.clone()).or_default().push(conn.clone());
+    {
+        let mut bulk = lock(&inner.bulk);
+        let list = bulk.served.entry(device.clone()).or_default();
+        list.retain(|c| c.close_reason().is_none());
+        if list.len() >= MAX_CONNS_PER_DEVICE {
+            drop(bulk);
+            conn.close(429u32.into(), b"too many bulk connections");
+            return;
+        }
+        list.push(conn.clone());
+    }
     loop {
         tokio::select! {
             accepted = conn.accept_bi() => match accepted {
@@ -331,7 +381,36 @@ fn unchanged(file: &File, size: u64, modified: Option<SystemTime>) -> bool {
     file.metadata().map(|m| stamp(&m) == (size, modified)).unwrap_or(false)
 }
 
+/// Counts one stripe against its device's budget while it lives.
+struct StripeSlot {
+    inner: Arc<Inner>,
+    device: String,
+}
+
+impl Drop for StripeSlot {
+    fn drop(&mut self) {
+        let mut bulk = lock(&self.inner.bulk);
+        if let Some(n) = bulk.stripes.get_mut(&self.device) {
+            *n = n.saturating_sub(1);
+            if *n == 0 {
+                bulk.stripes.remove(&self.device);
+            }
+        }
+    }
+}
+
 async fn serve_stripe(inner: Arc<Inner>, device: String, mut send: SendStream, mut recv: RecvStream) {
+    let admitted = {
+        let mut bulk = lock(&inner.bulk);
+        let n = bulk.stripes.entry(device.clone()).or_default();
+        (*n < MAX_STRIPES_PER_DEVICE).then(|| {
+            *n += 1;
+            StripeSlot { inner: inner.clone(), device: device.clone() }
+        })
+    };
+    let Some(_slot) = admitted else {
+        return refuse(send, STATUS_BAD, "Too many reads at once.").await;
+    };
     let mut head = [0u8; REQUEST_LEN];
     match tokio::time::timeout(HEAD_TIMEOUT, recv.read_exact(&mut head)).await {
         Ok(Ok(())) => {}
@@ -383,24 +462,33 @@ async fn serve_stripe(inner: Arc<Inner>, device: String, mut send: SendStream, m
         pos += block.len() as u64;
         if pos < end {
             next = Some(read(pos));
+        } else {
+            // The range's last bytes leave only once the file is still the one the ticket opened:
+            // a reader can never hold the whole range of a file that changed under it.
+            let check = file.clone();
+            if !tokio::task::spawn_blocking(move || unchanged(&check, size, modified)).await.unwrap_or(false) {
+                let _ = send.reset(RESET_CHANGED.into());
+                return;
+            }
         }
         if !ticket_live(&inner, &ticket) {
             let _ = send.reset(RESET_REVOKED.into());
             return;
         }
         let n = block.len() as u64;
-        if send.write_chunk(block).await.is_err() {
-            return;
+        match tokio::time::timeout(STALL, send.write_chunk(block)).await {
+            Ok(Ok(())) => {}
+            Ok(Err(_)) => return,
+            Err(_) => {
+                // The device stopped taking bytes: let the stripe (its file and buffer) go.
+                let _ = send.reset(RESET_IO.into());
+                return;
+            }
         }
         SERVED_BYTES.fetch_add(n, Ordering::Relaxed);
     }
-    let check = file.clone();
-    if !tokio::task::spawn_blocking(move || unchanged(&check, size, modified)).await.unwrap_or(false) {
-        let _ = send.reset(RESET_CHANGED.into());
-        return;
-    }
     let _ = send.finish();
-    let _ = send.stopped().await;
+    let _ = tokio::time::timeout(STALL, send.stopped()).await;
 }
 
 // ---- The device's side ---------------------------------------------------------------------
@@ -412,6 +500,8 @@ pub struct Fetch {
     pub ticket: [u8; 16],
     pub offset: u64,
     pub length: u64,
+    /// The size the ticket was granted at (`file.open`), when the caller knows it.
+    pub size: Option<u64>,
 }
 
 impl Fetch {
@@ -421,6 +511,7 @@ impl Fetch {
             ticket: parse_ticket(args.get("ticket").and_then(|t| t.as_str()).unwrap_or(""))?,
             offset: args.get("offset").and_then(|x| x.as_u64()).unwrap_or(0),
             length: args.get("length").and_then(|x| x.as_u64()).unwrap_or(u64::MAX),
+            size: args.get("size").and_then(|x| x.as_u64()),
         })
     }
 }
@@ -452,21 +543,25 @@ async fn connection(inner: &Arc<Inner>, computer: &str, slot: usize, slots: usiz
     }
     {
         let mut bulk = lock(&inner.bulk);
-        let pool = bulk.pools.entry(computer.to_owned()).or_insert_with(|| Pool { control: control.stable_id(), conns: Vec::new(), unsupported: false });
+        let pool = bulk.pools.entry(computer.to_owned()).or_insert_with(|| Pool { control: control.stable_id(), conns: Vec::new(), unsupported: None });
         if pool.control != control.stable_id() {
             for conn in pool.conns.drain(..).flatten() {
                 conn.close(0u32.into(), b"new link");
             }
             pool.control = control.stable_id();
-            pool.unsupported = false;
+            pool.unsupported = None;
         }
-        if pool.unsupported {
+        if pool.unsupported.is_some_and(|at| at.elapsed() < UNSUPPORTED_FOR) {
             return Err(StripeError::Fatal(ERR_UNSUPPORTED.into()));
         }
         if pool.conns.len() < slots {
             pool.conns.resize(slots, None);
         }
         if let Some(conn) = pool.conns[slot].as_ref().filter(|c| c.close_reason().is_none()) {
+            // The bulk connection's own path, not just the link's: one that moved to a relay stops.
+            if !path_is_direct(conn) {
+                return Err(StripeError::Fatal(ERR_RELAY.into()));
+            }
             return Ok(conn.clone());
         }
     }
@@ -482,7 +577,7 @@ async fn connection(inner: &Arc<Inner>, computer: &str, slot: usize, slots: usiz
             // doesn't speak it (an ALPN it never offered): remember that for this link.
             if control.close_reason().is_none() {
                 if let Some(pool) = lock(&inner.bulk).pools.get_mut(computer).filter(|p| p.control == control.stable_id()) {
-                    pool.unsupported = true;
+                    pool.unsupported = Some(Instant::now());
                 }
                 return Err(StripeError::Fatal(format!("{ERR_UNSUPPORTED} ({e})")));
             }
@@ -490,6 +585,10 @@ async fn connection(inner: &Arc<Inner>, computer: &str, slot: usize, slots: usiz
         }
         Err(_) => return Err(StripeError::Retry("bulk connect timed out".into())),
     };
+    if !path_is_direct(&conn) {
+        conn.close(0u32.into(), b"relay");
+        return Err(StripeError::Fatal(ERR_RELAY.into()));
+    }
     let mut bulk = lock(&inner.bulk);
     let Some(pool) = bulk.pools.get_mut(computer).filter(|p| p.control == control.stable_id()) else {
         conn.close(0u32.into(), b"new link");
@@ -562,17 +661,20 @@ async fn open_stripe(conn: &Connection, ticket: &[u8; 16], offset: u64, length: 
         .map_err(|e| StripeError::Retry(e.to_string()))?;
     if status[0] != STATUS_OK {
         let mut len = [0u8; 2];
-        let message = match recv.read_exact(&mut len).await {
+        let message = match tokio::time::timeout(HEAD_TIMEOUT, recv.read_exact(&mut len)).await.unwrap_or(Err(iroh::endpoint::ReadExactError::FinishedEarly(0))) {
             Ok(()) => {
                 let mut msg = vec![0u8; u16::from_be_bytes(len) as usize];
-                recv.read_exact(&mut msg).await.ok().map(|_| String::from_utf8_lossy(&msg).into_owned())
+                tokio::time::timeout(HEAD_TIMEOUT, recv.read_exact(&mut msg)).await.ok().and_then(Result::ok).map(|_| String::from_utf8_lossy(&msg).into_owned())
             }
             Err(_) => None,
         };
         return Err(StripeError::Fatal(message.unwrap_or_else(|| "The computer refused the read.".into())));
     }
     let mut sizes = [0u8; 16];
-    recv.read_exact(&mut sizes).await.map_err(|e| StripeError::Retry(e.to_string()))?;
+    tokio::time::timeout(HEAD_TIMEOUT, recv.read_exact(&mut sizes))
+        .await
+        .map_err(|_| StripeError::Retry("the computer didn't answer".into()))?
+        .map_err(|e| StripeError::Retry(e.to_string()))?;
     let size = u64::from_be_bytes(sizes[..8].try_into().expect("8 bytes"));
     let coming = u64::from_be_bytes(sizes[8..].try_into().expect("8 bytes"));
     Ok((recv, size, coming))
@@ -587,18 +689,32 @@ fn read_error(e: ReadError) -> StripeError {
     }
 }
 
-/// The stripes of `[offset, offset+length)`: about two per stream in flight, 1–16 MiB each.
-fn stripes(offset: u64, length: u64, max_stripe: u64) -> VecDeque<(u64, u64)> {
-    let per = (length / (stripes_in_flight() as u64 * 2)).clamp(1024 * 1024, max_stripe);
-    let mut out = VecDeque::new();
-    let mut at = offset;
-    let end = offset + length;
-    while at < end {
-        let len = per.min(end - at);
-        out.push_back((at, len));
-        at += len;
+/// The stripes of `[offset, offset+length)`, made as they are taken: about two per stream in
+/// flight, 1–16 MiB each.
+struct Stripes {
+    at: u64,
+    end: u64,
+    per: u64,
+}
+
+impl Stripes {
+    fn new(offset: u64, length: u64, max_stripe: u64) -> Stripes {
+        let per = (length / (stripes_in_flight() as u64 * 2)).clamp(1024 * 1024, max_stripe);
+        Stripes { at: offset, end: offset.saturating_add(length), per }
     }
-    out
+
+    fn pop_front(&mut self) -> Option<(u64, u64)> {
+        (self.at < self.end).then(|| {
+            let len = self.per.min(self.end - self.at);
+            let stripe = (self.at, len);
+            self.at += len;
+            stripe
+        })
+    }
+
+    fn len(&self) -> usize {
+        usize::try_from((self.end - self.at).div_ceil(self.per)).unwrap_or(usize::MAX)
+    }
 }
 
 /// Asks the computer for the ticket's file size (and validates the ticket) with an empty read.
@@ -614,6 +730,7 @@ async fn probe(inner: &Arc<Inner>, fetch: &Fetch, slots: usize) -> Result<u64, S
             }
         };
         match open_stripe(&conn, &fetch.ticket, 0, 0).await {
+            Ok((_, size, _)) if fetch.size.is_some_and(|s| s != size) => return Err("That file changed on the computer while it was being read.".into()),
             Ok((_, size, _)) => return Ok(size),
             Err(StripeError::Fatal(e)) => return Err(e),
             Err(StripeError::Retry(e)) => last = e,
@@ -640,12 +757,25 @@ fn writer(file: File, mut rx: mpsc::Receiver<(u64, Vec<u8>)>) -> std::io::Result
 async fn fill(recv: &mut RecvStream, buf: &mut [u8]) -> Result<usize, StripeError> {
     let mut filled = 0;
     while filled < buf.len() {
-        match recv.read(&mut buf[filled..]).await.map_err(read_error)? {
+        let read = tokio::time::timeout(STALL, recv.read(&mut buf[filled..])).await.map_err(|_| StripeError::Retry("the transfer stalled".into()))?;
+        match read.map_err(read_error)? {
             Some(n) => filled += n,
             None => break,
         }
     }
     Ok(filled)
+}
+
+/// The stripe's clean end (FIN) after its last byte: a reset there is the computer's refusal, and
+/// bytes past the range are a broken peer. Either way the stripe didn't come whole.
+async fn finished(recv: &mut RecvStream) -> Result<(), StripeError> {
+    let mut extra = [0u8; 1];
+    let read = tokio::time::timeout(STALL, recv.read(&mut extra)).await.map_err(|_| StripeError::Retry("the transfer stalled".into()))?;
+    match read.map_err(read_error)? {
+        None => Ok(()),
+        Some(0) => Ok(()),
+        Some(_) => Err(StripeError::Fatal("The computer sent more than the file.".into())),
+    }
 }
 
 /// One stripe into the writer's queue at `base`-relative offsets, resuming after what was queued
@@ -680,7 +810,8 @@ async fn stripe_to_file(inner: &Arc<Inner>, fetch: &Fetch, out: &WriteQueue, bas
             if done != len {
                 return Err(StripeError::Retry("the stripe ended early".into()));
             }
-            Ok(())
+            // Only a stripe the computer finished counts (the fetch fails, and nothing is published, otherwise).
+            finished(&mut recv).await
         }
         .await;
         match outcome {
@@ -739,7 +870,7 @@ pub(crate) async fn fetch_to_file(inner: Arc<Inner>, args: Value) -> Result<Valu
         // 8 batches of 4 MiB at most wait for the disk.
         let (out, rx) = mpsc::channel(8);
         let written = tokio::task::spawn_blocking(move || writer(file, rx));
-        let queue = Arc::new(std::sync::Mutex::new(stripes(start, length, 16 * 1024 * 1024)));
+        let queue = Arc::new(std::sync::Mutex::new(Stripes::new(start, length, 16 * 1024 * 1024)));
         let workers = stripes_in_flight().min(queue.lock().map(|q| q.len()).unwrap_or(1)).max(1);
         let mut tasks = tokio::task::JoinSet::new();
         for w in 0..workers {
@@ -818,7 +949,7 @@ async fn stream_inner(inner: &Arc<Inner>, fetch: &Fetch, out: &mpsc::Sender<Piec
     }
     // 4 MiB stripes at most here: each one in flight may sit whole in memory while an earlier one
     // is still being read out.
-    let mut queue = stripes(start, length, 4 * 1024 * 1024);
+    let mut queue = Stripes::new(start, length, 4 * 1024 * 1024);
     let in_flight = stripes_in_flight();
     let mut running: VecDeque<(mpsc::UnboundedReceiver<Result<Bytes, String>>, tokio::task::JoinHandle<()>)> = VecDeque::new();
     let next_slot = AtomicU64::new(0);
@@ -887,6 +1018,10 @@ async fn stripe_to_channel(inner: &Arc<Inner>, fetch: &Fetch, (start, len): (u64
                     break;
                 }
                 piece.truncate(n);
+                if done + n as u64 == len {
+                    // The last bytes go on only after the computer finished the stripe cleanly.
+                    finished(&mut recv).await?;
+                }
                 done += n as u64;
                 FETCHED_BYTES.fetch_add(n as u64, Ordering::Relaxed);
                 if tx.send(Ok(Bytes::from(piece))).is_err() {

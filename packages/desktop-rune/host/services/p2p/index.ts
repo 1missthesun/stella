@@ -161,12 +161,15 @@ const localCopy = (link: ComputerLink, conversationId: string, path: string): Pr
     if (directLink(store?.get().computers.find((c) => c.id === computerId))) {
       const ticket = await openBulk(computerId, { path });
       if (ticket) {
+        // A path of its own: a bulk read the engine is still finishing after this side gave up on
+        // it can never write into the chunked attempt's file.
+        const bulkPartial = `${partial}.bulk`;
         try {
-          await bulkToFile(computerId, ticket, partial);
-          await rename(partial, copy);
+          await bulkToFile(computerId, ticket, bulkPartial);
+          await rename(bulkPartial, copy);
           return copy;
         } catch {
-          await rm(partial, { force: true }).catch(() => undefined);
+          await rm(bulkPartial, { force: true }).catch(() => undefined);
         }
       }
     }

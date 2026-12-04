@@ -408,7 +408,10 @@ mod fast {
                 }
             }
         });
-        if let Some(ready) = encode_frame(&json!({ "t": "ready" })) {
+        // `bulk`: this engine reads `stella/bulk/1` into sockets of their own (bulk_reader); a host
+        // never opens one to an engine that doesn't say so (an older one would take it for a new
+        // command client and drop the live one).
+        if let Some(ready) = encode_frame(&json!({ "t": "ready", "bulk": 1 })) {
             let _ = tx.try_send(ready);
         }
         while !stopped.load(Ordering::Acquire) {

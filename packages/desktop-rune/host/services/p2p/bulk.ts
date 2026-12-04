@@ -36,7 +36,7 @@ export const openBulk = async (computerId: string, target: BulkTarget): Promise<
       body: { m: "file.open", ...target },
       timeoutMs: 15_000,
     });
-    if (!ticket || typeof ticket.ticket !== "string" || ticket.ticket.length !== 32 || !Number.isSafeInteger(ticket.size)) return null;
+    if (!ticket || typeof ticket.ticket !== "string" || !/^[0-9a-f]{32}$/.test(ticket.ticket) || !Number.isSafeInteger(ticket.size) || ticket.size < 0) return null;
     // A Drive read is pinned to one version: a ticket for any other is no use.
     if ("drive" in target && ticket.version !== target.version) return null;
     return ticket;
@@ -55,6 +55,7 @@ export const bulkToFile = async (computerId: string, ticket: BulkTicket, dest: s
   const done = await engineTransport.command<{ bytes: number; size: number }>("bulk.fetch", {
     id: computerId,
     ticket: ticket.ticket,
+    size: ticket.size,
     dest,
   });
   if (done.size !== ticket.size || done.bytes !== ticket.size) throw new Error("That file changed on the computer while it was being read.");

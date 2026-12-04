@@ -84,6 +84,8 @@ const ensureEngineEventPump = () => {
 // Events always stay on the single FIFO fd5 stream (`to_host::push`), avoiding handoff reordering/loss.
 let fastSocket: Socket | null = null;
 let fastReady = false;
+/** The engine said its socket also takes bulk reads (`ready {bulk: 1}`); older engines don't. */
+let fastBulk = false;
 let fastNextRid = 1;
 const fastPending = new Map<number, FastPending>();
 
@@ -145,6 +147,7 @@ const openFastChannel = (port: number, token: string, epoch: number): Promise<bo
       if (msg.t === "ready") {
         if (fastSocket === sock && !retired && epoch === linkEpoch) {
           fastReady = true;
+          fastBulk = msg.bulk === 1;
           finish(true);
         } else {
           sock.destroy();
@@ -215,6 +218,7 @@ const openFastChannel = (port: number, token: string, epoch: number): Promise<bo
       if (fastSocket === sock) {
         fastSocket = null;
         fastReady = false;
+  fastBulk = false;
         rejectAllFastPending("The device link channel closed.");
       }
       finish(false);
@@ -227,6 +231,7 @@ const disposeFastSocket = (reason: string) => {
   const sock = fastSocket;
   fastSocket = null;
   fastReady = false;
+  fastBulk = false;
   if (sock) {
     try { sock.destroy(); } catch {}
   }
@@ -273,7 +278,7 @@ const fastCommand = <T>(name: string, args: Record<string, unknown>, epoch: numb
 
 /** The engine's loopback socket and its token, while the link runs: what a bulk read (./bulk.ts) connects with. */
 export const fastCredentials = (): { port: number; token: string } | null =>
-  linkReady && !retired && fastReady ? readIpcCredentials() : null;
+  linkReady && !retired && fastReady && fastBulk ? readIpcCredentials() : null;
 
 /** Whether the link is running (or starting); nothing starts it but pairing, a paired peer or the setting. */
 export const linkStarted = () => started !== null && !retired;

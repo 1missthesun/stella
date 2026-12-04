@@ -168,10 +168,17 @@ export function serveDevices(transport: P2pTransport, deps: ComputerDeps) {
     }
   };
 
+  /** Devices holding bulk tickets granted by this generation (`file.open`); only those are revoked. */
+  const ticketed = new Set<string>();
   const evictDeviceCaches = (device?: string) => {
     bumpGrantGen(device);
-    // Bulk tickets (`file.open`) were granted under the old generation: they go with it.
-    void transport.command("bulk.revoke", device === undefined ? { all: true } : { device }).catch(() => undefined);
+    // Bulk tickets were granted under the old generation: they go with it. Asked only when some
+    // were granted (so the link, and the engine, were already up: this never starts them).
+    if (device === undefined ? ticketed.size > 0 : ticketed.has(device)) {
+      void transport.command("bulk.revoke", device === undefined ? { all: true } : { device }).catch(() => undefined);
+      if (device === undefined) ticketed.clear();
+      else ticketed.delete(device);
+    }
     for (const entry of [...readHandles.values()]) {
       if (device === undefined || entry.device === device) closeReadHandle(entry);
     }
@@ -690,8 +697,10 @@ export function serveDevices(transport: P2pTransport, deps: ComputerDeps) {
         const readGen = grantGenOf(device);
         const { path, mimeType, version } = await resolveRead(device, { ...body, preview: undefined }, readGen);
         const granted = await transport.command<{ ticket: string; size: number }>("bulk.grant", { device, path });
-        // Revoked while the engine opened it: the ticket goes with the grant.
-        if (stopped || grantGenOf(device) !== readGen) {
+        ticketed.add(device);
+        // Revoked while the engine opened it (or the Drive closed to devices: someone signed in):
+        // the ticket goes with the grant.
+        if (stopped || grantGenOf(device) !== readGen || ("drive" in body && !ownerOpen())) {
           void transport.command("bulk.revoke", { ticket: granted.ticket }).catch(() => undefined);
           throw new Error("That file isn't shared with this device.");
         }
@@ -872,6 +881,8 @@ export function serveDevices(transport: P2pTransport, deps: ComputerDeps) {
     }),
     deps.onAccountChange(() => {
       if (!ownerOpen()) closeOwnerLives();
+      // Drive reads (and their bulk tickets) were allowed while no one was signed in here.
+      evictDeviceCaches();
     }),
     deps.onPiChatEvents((payload) => {
       const targets = channelsByConv.get(payload.conversationId);

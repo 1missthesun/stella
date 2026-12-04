@@ -212,6 +212,9 @@ async fn device_incoming(inner: Arc<Inner>, conn: Connection) {
     };
     if let Some(previous) = previous {
         previous.conn.close(CLOSE_REPLACED.into(), b"replaced by a newer connection");
+        // The old link's bulk tickets and connections end with it (its teardown no longer can:
+        // the device's entry is the new link's by then).
+        crate::bulk::forget_device(&inner, &device_id);
     }
     let (relay, addrs) = crate::reachable(&inner);
     let name = lock(&inner.name).clone();

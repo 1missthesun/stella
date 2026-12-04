@@ -6,5 +6,5 @@ import { useUiState } from "@/context/ui-state";
 
 export function useRealtimeVoiceToggle(_conversationId: string | null): { active: boolean; toggle: () => void } {
   const { state } = useUiState();
-  return { active: Boolean(state.isVoiceRtcActive), toggle: () => window.electronAPI?.voice?.toggleRtc?.() };
+  return { active: Boolean(state.isVoiceRtcActive), toggle: () => window.desktop?.voice?.toggleRtc?.() };
 }

@@ -1,10 +1,11 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps } from "react";
+import { Surface, useLook } from "../looks/seams";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps } from "react";
+import { onPhone } from "../shell/phone";
+import { PhoneChatColumn } from "./PhoneChatColumn";
 import { ConnectorConnectCard } from "@/app/chat/ConnectorConnectCard";
-import { UsageLimitChatCard } from "@/features/chat/UsageLimitChatCard";
 import { SafeguardChatCard } from "@/features/chat/SafeguardChatCard";
-import { ComposerNotice } from "./ComposerNotice";
+import { ComposerNotice } from "@/app/chat/ComposerNotice";
 import { ComputerLinkNotice } from "./ComputerLinkNotice";
-import { SavedLoginsChatCards } from "./SavedLoginsChatCards";
 import { CloudBrowserInterventionCard } from "@/features/cloud/CloudBrowserInterventionCard";
 import { CloudConnectorConnectCard } from "@/features/cloud/CloudConnectorConnectCard";
 import { UserAskList } from "@/features/user-ask/UserAskList";
@@ -18,7 +19,6 @@ import { buildInlineWorkingIndicatorProps } from "@/features/chat/working-indica
 import { useReadAloud } from "@/features/voice/services/read-aloud/use-read-aloud";
 import { canSubmitDraft, type ChatColumnProps, type ComposerSubmittable } from "@/features/chat/chat-column-types";
 import { useOverdueStop } from "@/features/chat/hooks/use-overdue-stop";
-import { useOptimisticStop } from "@/features/chat/hooks/use-optimistic-stop";
 import { useAssistantReplyPeek } from "@/features/chat/hooks/use-assistant-reply-peek";
 import { useDeferredChatMessages } from "@/features/chat/hooks/use-deferred-chat-messages";
 import { useChatScrollFlag, type ChatScrollFlagStore } from "@/features/chat/chat-scroll-flags";
@@ -26,40 +26,45 @@ import { useComposerMessage, type ComposerMessageStore } from "@/features/chat/h
 import { useT } from "@/shared/i18n";
 import { SessionPausedBanner } from "@/global/local-mode/SessionPausedBanner";
 import { WaitingMessages } from "@/global/local-mode/WaitingMessages";
+import { STARTER_CHIPS_AVAILABLE, StarterChips } from "@/features/welcome/StarterChips";
+import { useLookState } from "../looks/store";
+import { TryOnRow } from "../looks/TryOnPill";
 import { Icon, Icons, withStroke } from "../kit";
 import { derive, mix, useTokens } from "../theme";
 import { TimelineEndClearanceContext, UnderGlassContext, type LegendContentStyle } from "./ChatTimeline";
 import { CHAT_GLIDE } from "./glide";
-import { CHAT_TOP_PAD, PHONE_TOPBAR_H, SHELL_TOPBAR_HEIGHT } from "../shell/metrics";
-import { isChatCovered, onPhone, PHONE_VIEWER_COMPOSER_RAISE, subscribeChatCovered, notePhoneChatScroll, notePhoneComposerAbove, notePhoneComposerStack, PHONE_COMPOSER_ABOVE_ID, usePhoneSafeTop, usePhoneViewerCovers } from "../shell/phone";
-import { useFileViewer } from "@/features/workspace-display/file-viewer-store";
+import { SHELL_TOPBAR_HEIGHT } from "../shell/metrics";
 import { chromeGlass, composerGroupGlass, GlassSheen } from "../shell/glass";
 import { useFileDrop } from "./use-file-drop";
-import { usePhoneHistoryBound } from "./use-phone-history-bound";
 import { COMPOSER_GAP, COMPOSER_NARROW_W, COMPOSER_PAD_TOP, composerShellMaxW } from "./Composer";
 import { reportComposerArea } from "../shell/workspace-stage/viewer-geometry";
 import { reportChatColumnEdges } from "../shell/chat-column-edges";
 import type { Layout } from "../../host/rune-jsx/props";
 import type { HostElement } from "../../host/reconciler";
-import type { ChatListBinding as RuneChatListBinding, ChatScrollThumb, ChatScrollThumbHandle } from "./use-chat-scroll-management";
+import type { ChatScrollThumb, ChatScrollThumbHandle } from "./use-chat-scroll-management";
 import { useStaticHomeLook } from "./static-home";
-import { ComposerActivityRow } from "./ComposerActivityRow";
 import { ComposerStackPeek } from "./ComposerLeadRow";
-import { DockActionButtons } from "../shell/dock/BottomDock";
+import { LeftGlassRail } from "../shell/dock/BottomDock";
 
 export type { ChatColumnProps };
 
 const CONTENT_PAD_BOTTOM = 28;
-
 const CHAT_COLUMN_MAX_W = 16 * 50;
+
+// Declared before the content style that reads it: read earlier, it is undefined and the column
+// loses its right padding (bubbles touch the window's right edge).
+const CHAT_PAD_X = 24;
+// The floating left glass rail (16 pt margin + 44 pt collapsed) plus a breathing gap: on narrow
+// windows the column's left padding grows so its content never slides under the rail.
+const LEFT_RAIL_CLEARANCE = 16 + 44 + 16;
 
 const FULL_CHAT_CONTENT_STYLE: LegendContentStyle = {
   maxWidth: "min(50rem, 100%)",
   marginLeft: "auto",
   marginRight: "auto",
-  paddingLeft: 24,
-  paddingRight: 24,
-  paddingTop: CHAT_TOP_PAD,
+  paddingLeft: CHAT_PAD_X,
+  paddingRight: CHAT_PAD_X,
+  paddingTop: SHELL_TOPBAR_HEIGHT + 112,
   paddingBottom: CONTENT_PAD_BOTTOM,
 };
 
@@ -68,58 +73,46 @@ const reportColumn = (r: Layout) => {
   const left = r.x + (r.w - w) / 2;
   reportChatColumnEdges({ left, right: left + w });
 };
+
+/** Left padding that keeps the column's content clear of the left rail; the plain 24 pt once
+ *  the centered column's own margin already clears it. */
+const railSafePadLeft = (r: Layout) => {
+  const w = Math.min(CHAT_COLUMN_MAX_W, r.w);
+  const left = r.x + (r.w - w) / 2;
+  return Math.max(CHAT_PAD_X, Math.ceil(LEFT_RAIL_CLEARANCE - left));
+};
 const COMPOSER_OVERLAP = 12;
-/** A press that lands on nothing: the phone composer stack's tap shield over the chat. */
-const SHIELD_PRESS = () => {};
-/**
- * The phone's tap shield over the chat, as the top bar's: a layer under a piece of floating chrome
- * that a tap in its gaps lands on (nothing happens) and a drag from them scrolls the chat
- * (`wheelScrolls`). It sits beside the controls, never around them: a touch lands on what a
- * shield holds as on the chat itself, so while the chat coasts from a flick, a finger on a button
- * inside one would only catch the coast and never press it (Rune's `touch_scroll_coasting`).
- */
-function ChatTapShield({ scrollId }: { scrollId: string }) {
-  return <box absolute={{ left: 0, right: 0, top: 0, bottom: 0 }} onPress={SHIELD_PRESS} wheelScrolls={scrollId} />;
-}
-/** How far the phone's replies follow a larger system text size. */
-const READING_TEXT_SCALE = 2;
-/** How close to its end the chat counts as showing its latest message when the composer grows. */
-const KEEP_END_PX = 24;
+const COMPOSER_GROUND_RISE = 8;
 const COMPOSER_BOTTOM = 10;
 const SCROLL_BUTTON_SIZE = 32;
 const SCROLL_BUTTON_BOTTOM = 28;
-/** The phone's jump button answers a thumb that lands this far around its glass (invisible): 64×56
- *  around the 32 pt circle. Below, it stops 4 pt short of the composer stack (the button floats 16
- *  above it); beside and above it there's only the chat, which a finger that close meant to skip. */
-const SCROLL_BUTTON_HIT_X = 16;
-const SCROLL_BUTTON_HIT_Y = 12;
 const SCROLLBAR_W = 10;
 
-/** `inputHidden` is the Rune composer's own (desktop-ui's, which the types follow, has none). */
-type StoreBackedComposerProps = Omit<ComponentProps<typeof Composer>, "message" | "canSubmit"> & { messageStore: ComposerMessageStore; submittable: ComposerSubmittable; inputHidden?: boolean };
+type StoreBackedComposerProps = Omit<ComponentProps<typeof Composer>, "message" | "canSubmit"> & { messageStore: ComposerMessageStore; submittable: ComposerSubmittable };
 
 const StoreBackedComposer = memo(function StoreBackedComposer({ messageStore, submittable, ...props }: StoreBackedComposerProps) {
   const message = useComposerMessage(messageStore);
-  return (
-    <Composer {...props} message={message} canSubmit={canSubmitDraft(submittable, message)} />
-  );
+  return <Composer {...props} message={message} canSubmit={canSubmitDraft(submittable, message)} />;
 });
 
-const AboveComposerCards = memo(function AboveComposerCards({ conversationId, flags }: { conversationId: string | null; flags: ChatScrollFlagStore }) {
-  // The phone's chat scrolls behind this stack: its quiet line shows only at the chat's end. Over
-  // the full-bleed viewer no chat shows behind it, so the line stays (its room is kept either way,
-  // and an empty band would open between the viewer's row and the composer).
-  const overViewer = Boolean(useFileViewer().fileId);
-  const away = useChatScrollFlag(flags, "showScrollButton") && onPhone() && !overViewer;
+const AboveComposerCards = memo(function AboveComposerCards({ conversationId, starters }: { conversationId: string | null; starters: boolean }) {
+  const { tryOn, keptAt } = useLookState();
+  // Trying looks on takes the starters' place: the pill is what the "Change how Stella looks" chip became.
+  const tryingOn = tryOn !== null || keptAt !== null;
+  const [lookMenuOpen, setLookMenuOpen] = useState(false);
+  // A try-on that ends elsewhere (another window) unmounts the menu without closing it: the next one starts closed.
+  useEffect(() => {
+    if (!tryOn) setLookMenuOpen(false);
+  }, [tryOn]);
   return (
     <col w="full">
       <ComputerLinkNotice conversationId={conversationId} />
-      <SavedLoginsChatCards conversationId={conversationId} />
       <ConnectorConnectCard conversationId={conversationId} />
       <CloudConnectorConnectCard conversationId={conversationId} />
       <CloudBrowserInterventionCard conversationId={conversationId} />
       <UserAskList conversationId={conversationId} />
-      <ComposerNotice conversationId={conversationId} quietHidden={away} />
+      <ComposerNotice conversationId={conversationId} spacious={starters || tryingOn} quietHidden={tryingOn && lookMenuOpen} />
+      {tryingOn ? <TryOnRow menuOpen={lookMenuOpen} setMenuOpen={setLookMenuOpen} /> : starters ? <StarterChips conversationId={conversationId} /> : null}
     </col>
   );
 });
@@ -128,12 +121,14 @@ type ComposerAreaParts = { above: Layout | null; composer: Layout | null };
 
 function useComposerAreaReport() {
   const parts = useRef<ComposerAreaParts>({ above: null, composer: null });
+  const lookChat = useRef<{ composerMaxW?: number; composerPadX?: number } | undefined>(undefined);
+  lookChat.current = useLook()?.layout?.chat;
   const report = useCallback(() => {
     const area = parts.current;
     const composer = area.composer;
     if (!composer || composer.w <= 0) return reportComposerArea(null);
     const narrow = composer.w < COMPOSER_NARROW_W;
-    const width = narrow ? composer.w - 16 : composerShellMaxW(composer.w);
+    const width = narrow ? composer.w - 16 : composerShellMaxW(composer.w, lookChat.current?.composerMaxW, lookChat.current?.composerPadX);
     const shellTop = composer.y + COMPOSER_PAD_TOP + COMPOSER_GAP;
     const top = area.above && area.above.h > 0 ? Math.min(area.above.y, shellTop) : shellTop;
     reportComposerArea({ top, left: composer.x + (composer.w - width) / 2, width });
@@ -141,7 +136,6 @@ function useComposerAreaReport() {
   useEffect(() => () => reportComposerArea(null), []);
   return useMemo(() => {
     const on = (part: keyof ComposerAreaParts) => (r: Layout) => {
-      if (part === "above" && onPhone()) notePhoneComposerAbove(r.h);
       parts.current[part] = r;
       report();
     };
@@ -150,13 +144,9 @@ function useComposerAreaReport() {
 }
 
 /** The jump button while the list is away from its end: only this renders as that flips during a scroll. */
-/** Where the button sits: `bottom` points over the chat column's bottom edge, or (`overTop`, the
- *  phone's, inside the composer stack) this far above the stack's top edge, so it rides the stack's
- *  glide frame for frame instead of following its measured height a commit later. */
-type ScrollButtonPlace = { bottom: number } | { overTop: number };
-const ScrollToBottomSlot = memo(function ScrollToBottomSlot({ flags, hidden, place, onPress, shield }: { flags: ChatScrollFlagStore; hidden: boolean; place: ScrollButtonPlace; onPress: () => void; shield?: string }) {
+const ScrollToBottomSlot = memo(function ScrollToBottomSlot({ flags, hidden, bottom, measure, onPress }: { flags: ChatScrollFlagStore; hidden: boolean; bottom: number; measure?: number; onPress: () => void }) {
   const show = useChatScrollFlag(flags, "showScrollButton");
-  return <ScrollToBottomButton shown={show && !hidden} place={place} onPress={onPress} shield={shield} />;
+  return <ScrollToBottomButton shown={show && !hidden} bottom={bottom} measure={measure} onPress={onPress} />;
 });
 
 /**
@@ -164,84 +154,52 @@ const ScrollToBottomSlot = memo(function ScrollToBottomSlot({ flags, hidden, pla
  * off it, and sinks back into it (one glass group, `composerGroupGlass`); under Reduce Transparency
  * it's a solid button that fades. Its holder stays mounted so the button can morph back as it goes.
  */
-function ScrollToBottomButton({ shown, onPress, place, shield }: { shown: boolean; onPress: () => void; place: ScrollButtonPlace; shield?: string }) {
+function ScrollToBottomButton({ shown, onPress, bottom, measure }: { shown: boolean; onPress: () => void; bottom: number; measure?: number }) {
   const t = useT();
   const tokens = useTokens();
   const glass = composerGroupGlass(tokens, true);
-  const chrome = chromeGlass(tokens);
-  const solid = chrome.controls;
-  // Over the phone's plain chat background the bare glass all but vanishes; packages/mobile rings it, lifts it and tints the chevron.
-  const phone = onPhone();
-  // The holder grows by the hit margin above and below; the glass stays where it was.
-  const hitX = phone ? SCROLL_BUTTON_HIT_X : 0;
-  const hitY = phone ? SCROLL_BUTTON_HIT_Y : 0;
-  // With a hit margin, the whole target is the one button (press, label, focus) and the glass only
-  // shows it: a glass pressable of its own would keep a touch that went down on it and lifted just
-  // past its edge, and that tap would land nowhere.
-  const padded = hitX + hitY > 0;
-  const press = {
-    role: "button",
-    focusable: true,
-    label: t("app.chat.column.scrollToBottom"),
-    pressScale: 0.95,
-    onPress,
-  } as const;
-  const button = shown ? (
-    <box
-      {...(padded ? { inert: true } : press)}
-      w={SCROLL_BUTTON_SIZE}
-      h={SCROLL_BUTTON_SIZE}
-      center
-      radius={SCROLL_BUTTON_SIZE / 2}
-      fx={glass}
-      fill={glass ? undefined : solid.fill}
-      border={glass ? (phone ? chrome.hairline : undefined) : solid.border}
-      shadow={phone ? [2, 6, tokens.dark ? "#00000059" : "#0000001f"] : undefined}
-      hoverGroup
-      focusRing={padded ? undefined : { color: tokens.c.ring, width: 2, offset: 0 }}
-      enter={glass ? undefined : "fade"}
-      exit={glass ? undefined : "fade"}
-    >
-      <GlassSheen radius={SCROLL_BUTTON_SIZE / 2} />
-      <box hoverColor={tokens.c.textStrong}>
-        <Icon icon={withStroke(Icons.stella.ChevronDown, 2.5)} size={16} color={phone ? tokens.c.primary : tokens.c.textWeak} />
-      </box>
-    </box>
-  ) : null;
+  const solid = chromeGlass(tokens).controls;
   return (
-    <box
-      absolute={
-        "bottom" in place
-          ? { bottom: place.bottom + SCROLL_BUTTON_BOTTOM - COMPOSER_OVERLAP - hitY, left: 0, right: 0 }
-          : { top: -(place.overTop + SCROLL_BUTTON_BOTTOM - COMPOSER_OVERLAP + SCROLL_BUTTON_SIZE + hitY), left: 0, right: 0 }
-      }
-      raise={2}
-      h={SCROLL_BUTTON_SIZE + hitY * 2}
-      center
-      inert={!shown}
-    >
-      {/* The shield keeps the button's own band, as before: the hit margin answers only near the button. */}
-      {shown && shield ? (
-        <box absolute={{ left: 0, right: 0, top: hitY, bottom: hitY }}>
-          <ChatTapShield scrollId={shield} />
-        </box>
+    <box absolute={{ bottom: bottom + SCROLL_BUTTON_BOTTOM - COMPOSER_OVERLAP, left: 0, right: measure === undefined ? 0 : undefined }} w={measure === undefined ? undefined : "full"} maxW={measure} raise={2} h={SCROLL_BUTTON_SIZE} center inert={!shown}>
+      {shown ? (
+        <Surface slot="composer.control" as="box" variant="scroll"
+          role="button"
+          focusable
+          label={t("app.chat.column.scrollToBottom")}
+          w={SCROLL_BUTTON_SIZE}
+          h={SCROLL_BUTTON_SIZE}
+          center
+          radius={SCROLL_BUTTON_SIZE / 2}
+          fx={glass}
+          fill={glass ? undefined : solid.fill}
+          border={glass ? undefined : solid.border}
+          pressScale={0.95}
+          hoverGroup
+          focusRing={{ color: tokens.c.ring, width: 2, offset: 0 }}
+          onPress={onPress}
+          enter={glass ? undefined : "fade"}
+          exit={glass ? undefined : "fade"}
+        >
+          <GlassSheen radius={SCROLL_BUTTON_SIZE / 2} />
+          <box hoverColor={tokens.c.textStrong}>
+            <Icon icon={withStroke(Icons.stella.ChevronDown, 2.5)} size={16} color={tokens.c.textWeak} />
+          </box>
+        </Surface>
       ) : null}
-      {button && padded ? (
-        // Over the shield, like the button, so it presses while the chat still coasts.
-        <box {...press} w={SCROLL_BUTTON_SIZE + hitX * 2} h={SCROLL_BUTTON_SIZE + hitY * 2} center>
-          {button}
-        </box>
-      ) : (
-        button
-      )}
     </box>
   );
 }
 
+const PAUSED_BANNER_ABS = { left: 0, top: SHELL_TOPBAR_HEIGHT, right: 0 } as const;
+const COMPOSER_STACK_ABS_FULL = { left: 0, right: 0, bottom: COMPOSER_BOTTOM } as const;
+const COMPOSER_STACK_ABS_START = { left: 0, right: undefined, bottom: COMPOSER_BOTTOM } as const;
+const SCROLLBAR_TRACK_ABS = { top: 0, right: 0, bottom: 0 } as const;
+const SCROLLBAR_MOTION = { dur: 0.2, bounce: 0 } as const;
+
 /** `.chat-scrollbar`: the overlay thumb the scroll hook drives, draggable, at the layer's right edge.
  *  The thumb follows the scroll through direct updates (`ref.set`), so scrolling costs no commits;
  *  React renders only when it first appears and when hover or drag changes its look. */
-function ChatScrollbar({ bind, onDrag }: { bind: (handle: ChatScrollThumbHandle | null) => void; onDrag: (dy: number, phase: "start" | "move" | "end") => void }) {
+const ChatScrollbar = memo(function ChatScrollbar({ bind, onDrag }: { bind: (handle: ChatScrollThumbHandle | null) => void; onDrag: (dy: number, phase: "start" | "move" | "end") => void }) {
   const tokens = useTokens();
   const [shown, setShown] = useState(false);
   const [hovered, setHovered] = useState(false);
@@ -275,7 +233,7 @@ function ChatScrollbar({ bind, onDrag }: { bind: (handle: ChatScrollThumbHandle 
   useLayoutEffect(place, [place, wide, shown]);
   const t = thumb.current;
   return (
-    <box absolute={{ top: 0, right: 0, bottom: 0 }} w={SCROLLBAR_W} raise={15} onHover={setHovered}>
+    <box absolute={SCROLLBAR_TRACK_ABS} w={SCROLLBAR_W} raise={15} onHover={setHovered}>
       {shown ? (
         <box
           ref={thumbEl}
@@ -285,7 +243,7 @@ function ChatScrollbar({ bind, onDrag }: { bind: (handle: ChatScrollThumbHandle 
           radius={999}
           fill={dragging ? look.active : look.rest}
           opacity={t.visible || wide ? 1 : 0}
-          motion={{ dur: 0.2, bounce: 0 }}
+          motion={SCROLLBAR_MOTION}
           cursor={dragging ? "grabbing" : "grab"}
           onDrag={(d) => {
             if (d.phase === "start") setDragging(true);
@@ -296,48 +254,13 @@ function ChatScrollbar({ bind, onDrag }: { bind: (handle: ChatScrollThumbHandle 
       ) : null}
     </box>
   );
-}
-
-/** UIScrollView's indicator, sized as UIKit sizes it. */
-const PHONE_THUMB_W = 3;
-const PHONE_THUMB_INSET = 3;
-const PHONE_THUMB_MIN = 36;
-/** How short a pull past an end squeezes it. */
-const PHONE_THUMB_SQUEEZED = 7;
-/** It goes soon after the scroll rests, as UIScrollView's does. */
-const PHONE_THUMB_HOLD_S = 0.5;
-const PHONE_THUMB_FADE = { dur: 0.25, bounce: 0 };
-
-/** A phone's scroll indicator, as UIScrollView's: a thin bar between the top bar and the composer
- *  while the chat scrolls by hand, gone half a second after it rests, squeezed against the end a
- *  pull past it reaches by as much as it overshoots. The engine moves it from the scroll box
- *  itself (`scrollIndicator`), so scrolling sends this nothing; never touched. */
-const PhoneScrollIndicator = memo(function PhoneScrollIndicator({ scrollId, bottomInset }: { scrollId: string; bottomInset: number }) {
-  const tokens = useTokens();
-  const top = usePhoneSafeTop() + PHONE_TOPBAR_H + 4;
-  const fill = derive(tokens, "phone-scroll-indicator", (k) => mix(k.c.foreground, 35, "transparent"));
-  return (
-    <box
-      absolute={{ top: 0, right: 0, bottom: 0 }}
-      w={PHONE_THUMB_W + PHONE_THUMB_INSET}
-      raise={15}
-      inert
-      scrollIndicator={{ of: scrollId, top, bottom: bottomInset, width: PHONE_THUMB_W, min: PHONE_THUMB_MIN, squeezed: PHONE_THUMB_SQUEEZED, hold: PHONE_THUMB_HOLD_S, fade: PHONE_THUMB_FADE, fill }}
-    />
-  );
 });
 
-export const ChatColumn = memo(function ChatColumn({ conversation, composer, scroll, composerEntering, conversationId }: ChatColumnProps) {
+const DesktopChatColumn = memo(function DesktopChatColumn({ conversation, composer, scroll, composerEntering, conversationId }: ChatColumnProps) {
   useStaticHomeLook(useTokens());
   const focus = useConversationFocus(conversationId);
   // The scroll flags (`scroll.flags`) are read only where they draw something, so scrolling doesn't render this column.
   const { noteManualScroll, scrollToBottom, list, flags } = scroll;
-  const chatScrollId = (list as unknown as RuneChatListBinding).scrollId;
-  useEffect(() => {
-    if (!onPhone()) return undefined;
-    notePhoneChatScroll(chatScrollId);
-    return () => notePhoneChatScroll(undefined);
-  }, [chatScrollId]);
   const bindThumb = scroll.thumbRef as unknown as (handle: ChatScrollThumbHandle | null) => void;
 
   const dragStartRef = useRef<number | null>(null);
@@ -363,110 +286,96 @@ export const ChatColumn = memo(function ChatColumn({ conversation, composer, scr
   // Back at the latest message, the chat lets go of what it read back past its usual window (the
   // store keeps what an open focus view still holds). Read imperatively, so scrolling doesn't render
   // this column.
+  // A release the store refused while an older page was loading is asked again whenever that can
+  // have changed with the reader still at the end: when this column opens there, when the load ends
+  // (its page landing, or timing out), and when new messages arrive; not only on a scroll flag's edge.
   const releaseOlder = conversation.history.releaseOlder;
   useEffect(() => {
     if (!releaseOlder) return;
+    if (flags.get().isAtBottom) releaseOlder();
     return flags.subscribe(() => {
       if (flags.get().isAtBottom) releaseOlder();
     });
   }, [flags, releaseOlder]);
+
   const liveMessages = useChatMessages();
-  usePhoneHistoryBound({
-    bound: conversation.history.bound,
-    flags,
-    list,
-    streaming: Boolean(conversation.streaming.isStreaming),
-    loadingOlder: conversation.history.isLoadingOlder,
-    shown: liveMessages,
-  });
+  const loadingOlder = conversation.history.isLoadingOlder;
+  useEffect(() => {
+    if (!releaseOlder || loadingOlder) return;
+    if (flags.get().isAtBottom) releaseOlder();
+  }, [flags, releaseOlder, loadingOlder, liveMessages]);
   // The conversation names its views (their storage syncs as `<conversationId>/<slug>`), and where a
   // view's file isn't on this device (the web, a view made in the cloud or elsewhere) it carries its source.
   useEffect(() => {
     globalThis.stella.views?.offerMessages?.(liveMessages, conversationId);
   }, [liveMessages, conversationId]);
-  // A wheel's scroll keeps the rows it has until it rests. A phone's doesn't wait: its list holds
-  // what it shows where it is under a finger and through a fling (earlier messages land above it),
-  // as packages/mobile's does.
-  const deferredMessages = useDeferredChatMessages(liveMessages, flags, conversationId);
-  const messages = onPhone() ? liveMessages : deferredMessages;
+  const messages = useDeferredChatMessages(liveMessages, flags, conversationId);
   const assistantReplyPeek = useAssistantReplyPeek({ messages, flags });
 
   useReadAloud(messages);
 
-  const chatReady = messages.length > 0 && !conversation.history.isInitialLoading && !scroll.isOpeningScroll;
-  useEffect(() => {
-    if (chatReady) (globalThis as { __stellaTrace?: { mark(name: string): void } }).__stellaTrace?.mark("chat.ready");
-  }, [chatReady]);
-
-  // The desktop stops a turn with Escape from its first moment and adds the square beside the working
-  // mark only once a reply runs late. A phone has no Escape: that square is its only Stop, so it's
-  // there for as long as the turn runs (a cloud chat's or a paired computer's alike), and steps
-  // aside once pressed while the stop is on its way.
-  const working = Boolean(conversation.streaming.isStreaming);
-  const overdueStop = useOverdueStop({ working, messageId: conversation.streaming.pendingUserMessageId, stop: composer.onStop });
-  const phoneStop = useOptimisticStop(working, composer.onStop);
-  const turnStop = onPhone() ? (phoneStop.canStop ? phoneStop.requestStop : undefined) : overdueStop;
+  const overdueStop = useOverdueStop({ working: Boolean(conversation.streaming.isStreaming), messageId: conversation.streaming.pendingUserMessageId, stop: composer.onStop });
   const indicatorProps = useMemo(
     () =>
       buildInlineWorkingIndicatorProps({
         isStreaming: Boolean(conversation.streaming.isStreaming),
         isToolActive: Boolean(conversation.streaming.isToolActive),
         answerLanded: Boolean(conversation.streaming.answerLanded),
+        turnAfterReply: Boolean(conversation.streaming.turnAfterReply),
         activeToolName: conversation.streaming.activeToolName,
         activeToolCallId: conversation.streaming.activeToolCallId,
         runtimeStatusText: conversation.streaming.runtimeStatusText,
         heldStatusText: conversation.streaming.heldStatusText,
         isCompacting: Boolean(conversation.streaming.isCompacting),
-        onStop: turnStop,
+        onStop: overdueStop,
       }),
     [
       conversation.streaming.isStreaming,
       conversation.streaming.isToolActive,
       conversation.streaming.answerLanded,
+      conversation.streaming.turnAfterReply,
       conversation.streaming.activeToolName,
       conversation.streaming.activeToolCallId,
       conversation.streaming.runtimeStatusText,
       conversation.streaming.heldStatusText,
       conversation.streaming.isCompacting,
-      turnStop,
+      overdueStop,
     ],
   );
   const composerArea = useComposerAreaReport();
-  const [composerStackH, setComposerStackH] = useState(onPhone() ? 0 : 64);
-  // The desktop's composer stack floats this far over the window's bottom edge; the phone's sits on its bar.
-  const composerBottom = onPhone() ? 0 : COMPOSER_BOTTOM;
-  // The composer growing (more lines, the dictation bar, a card above it) while the chat shows its
-  // latest message keeps that message above it, as the keyboard rising does: packages/mobile's
-  // list pads by the footer's height and stays on its end.
-  const stackHRef = useRef(0);
-  const keepEndRef = useRef(false);
-  const onComposerStackLayout = useCallback(
+  const [padLeft, setPadLeft] = useState(CHAT_PAD_X);
+  const lookLayout = useLook()?.layout;
+  const lookChat = lookLayout?.chat;
+  const lookChatMaxW = lookChat?.maxW;
+  const atStart = lookChat?.align === "start";
+  const composerGround = lookChat?.composerGround;
+  const railCleared = atStart || lookChat?.railClearance === false;
+  const onColumnLayout = useCallback(
     (r: Layout) => {
-      if (onPhone()) notePhoneComposerStack(r);
-      const before = stackHRef.current;
-      if (Math.abs(before - r.h) < 0.5) return;
-      stackHRef.current = r.h;
-      const state = list.ref.current?.getState();
-      // A list following its end rides the end-clearance row as it glides (ChatTimeline); one
-      // resting just short of it is put there.
-      if (before > 0 && r.h > before && state && !flags.get().isFollowingLatest && state.contentLength - state.scrollLength - state.scroll <= KEEP_END_PX) keepEndRef.current = true;
-      setComposerStackH(r.h);
+      reportColumn(r);
+      const next = railCleared ? CHAT_PAD_X : railSafePadLeft(r);
+      setPadLeft((p) => (p === next ? p : next));
     },
-    [list.ref, flags],
+    [railCleared],
   );
-  useEffect(() => {
-    if (!keepEndRef.current) return;
-    keepEndRef.current = false;
-    scrollToBottom("instant");
-  }, [composerStackH, scrollToBottom]);
-  // packages/mobile's chat list sits 12 pt from the screen's sides (CHAT_HORIZONTAL_INSET).
-  const contentStyle = useMemo<LegendContentStyle>(() => (onPhone() ? { ...FULL_CHAT_CONTENT_STYLE, paddingLeft: 12, paddingRight: 12 } : FULL_CHAT_CONTENT_STYLE), []);
-  // The composer stack's room at the list's end rides the list as its last row and glides on the
-  // composer shell's spring (TimelineEndClearanceContext), so as the composer grows or shrinks
-  // (more lines, dictation, a card above it) the messages move with its top edge; only the fixed
-  // part stays as viewport padding.
-  const endClearance = composerStackH + composerBottom - COMPOSER_OVERLAP;
-  const { isDragOver, dropHandlers } = useFileDrop({ setChatContext: composer.setChatContext, conversationId });
+  // The rail's clearance is for the floating rail: a look that hides it or draws the places itself has none to clear.
+  const startPad = lookLayout?.places || lookLayout?.rail === "hidden" ? CHAT_PAD_X : padLeft;
+  const contentStyle = useMemo<LegendContentStyle>(
+    () =>
+      startPad === CHAT_PAD_X && lookChatMaxW === undefined && !atStart
+        ? FULL_CHAT_CONTENT_STYLE
+        : { ...FULL_CHAT_CONTENT_STYLE, paddingLeft: startPad, ...(lookChatMaxW === undefined ? null : { maxWidth: lookChatMaxW }), ...(atStart ? { marginLeft: 0 } : null) },
+    [atStart, lookChatMaxW, startPad],
+  );
+  const startMeasure = atStart ? (lookChatMaxW ?? CHAT_COLUMN_MAX_W) : undefined;
+  const [composerStackH, setComposerStackH] = useState(64);
+  const onComposerStackLayout = useCallback((r: Layout) => {
+    setComposerStackH((h) => (Math.abs(h - r.h) < 0.5 ? h : r.h));
+  }, []);
+  // The composer stack's room at the list's end glides with it (see TimelineEndClearanceContext);
+  // only the fixed part stays as viewport padding.
+  const endClearance = composerStackH + COMPOSER_BOTTOM + (composerGround ? COMPOSER_GROUND_RISE : -COMPOSER_OVERLAP);
+  const { isDragOver, dropHandlers } = useFileDrop({ setChatContext: composer.setChatContext });
 
   const replyComposerRef = useRef(composer);
   replyComposerRef.current = composer;
@@ -478,16 +387,6 @@ export const ChatColumn = memo(function ChatColumn({ conversation, composer, scr
     current.requestFocus?.();
   }, []);
 
-  // The phone has one composer, this one: over a file or view (PhoneFullscreenViewer) it paints
-  // above the viewer, so a draft, its attachments and a dictation in progress are the same there.
-  // The viewer is a window layer (`fixed`), so the composer is raised over the window's layers
-  // where it rests, above the tab bar, keeping its place in the tree.
-  const overViewer = onPhone() && Boolean(useFileViewer().fileId);
-  // Over a viewer opened from another tab only the composer is drawn, not this chat's messages.
-  // Nor are they once a viewer opened from the chat has landed and covers them: drawn under it,
-  // they cost every frame of a scroll inside the viewer what they cost on their own.
-  const tabCovers = useSyncExternalStore(subscribeChatCovered, isChatCovered, isChatCovered);
-  const timelineAway = (usePhoneViewerCovers() || tabCovers) && overViewer;
   const renderComposer = (replyPeek: ComponentProps<typeof Composer>["replyPeek"]) => {
     return (
       <StoreBackedComposer
@@ -511,8 +410,9 @@ export const ChatColumn = memo(function ChatColumn({ conversation, composer, scr
   };
 
   const jumpToBottom = useCallback(() => scrollToBottom("smooth"), [scrollToBottom]);
+  // A look that docks the places beside the chat takes the floating rail away.
+  const railHidden = useLook()?.layout?.rail === "hidden";
   const { visible: replyPeekVisible, previewText: replyPeekText, dismiss: dismissReplyPeek } = assistantReplyPeek;
-  const scrollButtonHidden = assistantReplyPeek.visible || timelineAway || scroll.isOpeningScroll || Boolean(focus);
   const chatReplyPeek = useMemo(
     () => (replyPeekVisible ? { text: replyPeekText, onJumpToBottom: jumpToBottom, onDismiss: dismissReplyPeek } : null),
     [dismissReplyPeek, jumpToBottom, replyPeekText, replyPeekVisible],
@@ -520,11 +420,19 @@ export const ChatColumn = memo(function ChatColumn({ conversation, composer, scr
 
   const extraTail = conversation.extraTail;
   const replying = Boolean(conversation.streaming.isStreaming);
+  // The starters stay until the user has said something: history fully read, nothing of theirs in it, nothing on its way.
+  const userHasWritten = useMemo(() => liveMessages.some((message) => message.type === "user_message"), [liveMessages]);
+  const showStarters =
+    STARTER_CHIPS_AVAILABLE &&
+    !conversation.history.isInitialLoading &&
+    !conversation.history.hasOlderMessages &&
+    !userHasWritten &&
+    !replying &&
+    !conversation.streaming.pendingUserMessageId;
   const chatTail = useMemo(
     () => (
       <>
         {extraTail}
-        <UsageLimitChatCard conversationId={conversationId} />
         <SafeguardChatCard conversationId={conversationId} replying={replying} />
         <WaitingMessages conversationId={conversationId} />
       </>
@@ -536,93 +444,63 @@ export const ChatColumn = memo(function ChatColumn({ conversation, composer, scr
     <row w="full" h="full" grow={1} minW={0} minH={0} align="stretch">
       <row grow={1} minW={0} minH={0} align="stretch">
         <col grow={1} minW={0} minH={0} {...dropHandlers}>
-          <col absolute={{ left: 0, top: SHELL_TOPBAR_HEIGHT, right: 0 }} raise={2}>
+          <col absolute={PAUSED_BANNER_ABS} raise={2}>
             <SessionPausedBanner />
           </col>
-          <box grow={1} minH={0} w="full" clip={0} hidden={timelineAway} motion={onPhone() ? { dur: 0 } : undefined} textScale={READING_TEXT_SCALE} onLayout={reportColumn}>
+          <box grow={1} minH={0} w="full" clip={0} onLayout={onColumnLayout}>
             <box w="full" h="full" hidden={scroll.isOpeningScroll} inert={Boolean(focus)}>
               <MessageReplyContext.Provider value={handleReplyToMessage}>
                 <UnderGlassContext.Provider value>
                   <TimelineEndClearanceContext.Provider value={endClearance}>
-                  <ConversationEvents
-                    messages={messages}
-                    conversationId={conversationId}
-                    pendingUserMessageId={conversation.streaming.pendingUserMessageId}
-                    indicator={onPhone() ? indicatorProps : undefined}
-                    hasOlderMessages={conversation.history.hasOlderMessages}
-                    isLoadingOlder={conversation.history.isLoadingOlder}
-                    isLoadingHistory={conversation.history.isInitialLoading}
-                    historyNotice={conversation.history.notice}
-                    list={list}
-                    className="session-content"
-                    contentContainerStyle={contentStyle}
-                    estimatedItemSize={140}
-                    extraTail={chatTail}
-                  />
+                    <ConversationEvents
+                      messages={messages}
+                      conversationId={conversationId}
+                      pendingUserMessageId={conversation.streaming.pendingUserMessageId}
+                      indicator={indicatorProps}
+                      hasOlderMessages={conversation.history.hasOlderMessages}
+                      hasNewerMessages={conversation.history.hasNewerMessages}
+                      isLoadingOlder={conversation.history.isLoadingOlder}
+                      isLoadingHistory={conversation.history.isInitialLoading}
+                      historyNotice={conversation.history.notice}
+                      list={list}
+                      className="session-content"
+                      contentContainerStyle={contentStyle}
+                      estimatedItemSize={140}
+                      extraTail={chatTail}
+                    />
                   </TimelineEndClearanceContext.Provider>
                 </UnderGlassContext.Provider>
               </MessageReplyContext.Provider>
             </box>
-            <ConversationFocusOverlay conversationId={conversationId} />
+            <ConversationFocusOverlay conversationId={conversationId} bottomClearance={composerStackH + COMPOSER_BOTTOM} />
           </box>
-          {/* Two layers. The outer takes no spring on the phone: on an element with `motion`
-              every prop change eases on it, the keyboard's per-frame lift too, and the composer
-              trailed the keyboard. On the desktop it resizes on the timeline's growth spring, so
-              the cards above the composer and the end-clearance row move with its glass in
-              lockstep (the phone's shell glides on its own). Over a file or view the stack stays
-              where it is in the tree and is raised above the viewer's window layer in place:
-              lifting it to the window (`fixed`) would rebuild it on every open and close, its
-              glass re-forming, the quiet line fading back in and the native field (and any
-              dictation in it) starting over. The page under it pads for the keyboard there
-              (PhoneRoot), which carries it up with the viewer's row. */}
-          <col
-            absolute={{ left: 0, right: 0, bottom: composerBottom }}
-            h={onPhone() ? 0 : undefined}
-            justify={onPhone() ? "end" : undefined}
-            raise={overViewer ? { order: PHONE_VIEWER_COMPOSER_RAISE } : 2}
-            motion={onPhone() ? undefined : CHAT_GLIDE}
-            onLayout={onPhone() ? undefined : onComposerStackLayout}
-          >
-          {/* On the phone the outer layer is a zero-height line on the keyboard and the stack
-              stands on it, gliding: a frame springs against its parent's top, and a
-              content-sized parent pinned by its bottom moves its top the instant the stack
-              grows, so the glass's height eased down from a top that had already risen and its
-              bottom edge bounced. Against a parent that doesn't move, the stack's top and height
-              ease together and its bottom stays on the keyboard. */}
-          {/* On the phone a tap shield lies under the stack (`ChatTapShield`): a tap in the gaps
-              around the Inbox, the pill and the cards (beside them, under the pill) is almost
-              always a finger that missed them, so it lands on nothing, while a drag from there
-              still scrolls the chat. Its controls lie over it, not in it, so they press even
-              while the chat coasts. Not over a file or view, whose own drags the gaps keep. */}
-          <col
-            w="full"
-            shrink={false}
-            motion={onPhone() ? CHAT_GLIDE : undefined}
-            onLayout={onPhone() ? onComposerStackLayout : undefined}
-          >
-            {onPhone() && !overViewer ? <ChatTapShield scrollId={chatScrollId} /> : null}
-            {onPhone() ? <ScrollToBottomSlot flags={flags} hidden={scrollButtonHidden} place={{ overTop: 0 }} onPress={jumpToBottom} shield={overViewer ? undefined : chatScrollId} /> : null}
-            <col id={onPhone() ? PHONE_COMPOSER_ABOVE_ID : undefined} w="full" onLayout={composerArea.chatAbove}>
+          {/* The composer stack (cards, peek, composer) resizes on the timeline's growth spring, so what sits above the composer and the end-clearance row move with its glass in lockstep. */}
+          {composerGround ? <box inert absolute={{ left: 0, right: 0, bottom: 0 }} h={composerStackH + COMPOSER_BOTTOM + COMPOSER_GROUND_RISE} raise={2} {...composerGround} /> : null}
+          <col absolute={atStart ? COMPOSER_STACK_ABS_START : COMPOSER_STACK_ABS_FULL} w={atStart ? "full" : undefined} maxW={startMeasure} raise={2} motion={CHAT_GLIDE} onLayout={onComposerStackLayout}>
+            <col w="full" onLayout={composerArea.chatAbove}>
               <ComposerStackPeek replyPeek={chatReplyPeek} />
-              <AboveComposerCards conversationId={conversationId} flags={flags} />
-              {onPhone() ? null : (
-                <ComposerActivityRow
-                  indicator={indicatorProps}
-                  surface="glass"
-                  align="start"
-                  trailing={<DockActionButtons popoverAlign="end" />}
-                />
-              )}
+              <AboveComposerCards conversationId={conversationId} starters={showStarters} />
             </col>
             <col w="full" onLayout={composerArea.chatComposer} enter={composerEntering ? { opacity: 0, y: 12, dur: 0.6, bounce: 0 } : undefined}>
               {renderComposer(null)}
             </col>
           </col>
-          </col>
-          {onPhone() ? null : <ScrollToBottomSlot flags={flags} hidden={scrollButtonHidden} place={{ bottom: composerStackH + composerBottom }} onPress={jumpToBottom} />}
+          <ScrollToBottomSlot
+            flags={flags}
+            hidden={assistantReplyPeek.visible || scroll.isOpeningScroll || Boolean(focus)}
+            bottom={composerStackH + COMPOSER_BOTTOM}
+            measure={startMeasure}
+            onPress={jumpToBottom}
+          />
         </col>
-        {onPhone() ? <PhoneScrollIndicator scrollId={(list as unknown as RuneChatListBinding).scrollId} bottomInset={composerStackH} /> : <ChatScrollbar bind={bindThumb} onDrag={handleThumbDrag} />}
+        <ChatScrollbar bind={bindThumb} onDrag={handleThumbDrag} />
       </row>
+      {railHidden ? null : <LeftGlassRail />}
     </row>
   );
+});
+
+/** The chat column: master's on the desktop, the phone's own (`PhoneChatColumn`) on a phone. */
+export const ChatColumn = memo(function ChatColumn(props: ChatColumnProps) {
+  return onPhone() ? <PhoneChatColumn {...props} /> : <DesktopChatColumn {...props} />;
 });

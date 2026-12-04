@@ -13,10 +13,13 @@ import { Icon, Icons, withStroke, type IconData } from "../kit";
 import { derive, mixOklch, useTokens } from "../theme";
 import type { HostElement } from "../../host/reconciler";
 import type { VectorPath } from "../../host/rune-jsx/props";
-import type { HostElement } from "../../host/reconciler";
 import { onPhone } from "../shell/phone";
 
 const CONTROL = 32;
+const WAVEFORM_H = 32;
+const WAVEFORM_FILL = 0.94;
+const TNUM = "'tnum' 1";
+
 /**
  * packages/mobile's DictationRecordingBar: 38 pt controls in one 44 pt row, cancel first and the
  * send button filled with the accent; its SF Symbols (x 17, check 18, arrow-up 17) drawn as large
@@ -29,9 +32,8 @@ const PHONE_CHECK: IconData = {
   view: 24,
   body: '<g fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 13 10 17.5 18.5 5"/></g>',
 };
-const WAVEFORM_H = 32;
-const WAVEFORM_FILL = 0.94;
-const TNUM = "'tnum' 1";
+const PHONE_SEND_ICON = withStroke(Icons.stella.ArrowUp, PHONE.sendStroke);
+const PHONE_X_ICON = withStroke(Icons.stella.X, PHONE.stroke);
 
 const useDictationLook = () =>
   derive(useTokens(), "chat:dictation-bar", (k) => ({
@@ -76,7 +78,7 @@ export const DictationRecordingBar = memo(function DictationRecordingBar({ readL
               {/* Stopping and sending leave the keyboard as it was. */}
               <DictationControl icon={PHONE_CHECK} iconSize={PHONE.check} color={c.textStrong} hoverColor={c.primary} title={t("features.dictation.stopAndTranscribe")} label={t("features.dictation.stopAndTranscribeLabel")} onPress={onConfirm} keepsKeyboard />
               {onSend ? (
-                <DictationControl icon={withStroke(Icons.stella.ArrowUp, PHONE.sendStroke)} iconSize={PHONE.send} color={c.primaryForeground} hoverColor={c.primaryForeground} fill={c.primary} title={t("features.dictation.stopTranscribeSend")} label={t("features.dictation.stopTranscribeSendLabel")} onPress={onSend} keepsKeyboard />
+                <DictationControl icon={PHONE_SEND_ICON} iconSize={PHONE.send} color={c.primaryForeground} hoverColor={c.primaryForeground} fill={c.primary} title={t("features.dictation.stopTranscribeSend")} label={t("features.dictation.stopTranscribeSendLabel")} onPress={onSend} keepsKeyboard />
               ) : null}
             </>
           ) : null}
@@ -110,7 +112,7 @@ export const DictationCancelButton = memo(function DictationCancelButton({ onCli
   const c = useTokens().c;
   const look = useDictationLook();
   const phone = onPhone();
-  return <DictationControl icon={phone ? withStroke(Icons.stella.X, PHONE.stroke) : Icons.stella.X} iconSize={phone ? PHONE.x : 16} color={look.controlIcon} hoverColor={c.textStrong} title={t("features.dictation.cancel")} label={t("features.dictation.cancel")} onPress={onClick} keepsKeyboard />;
+  return <DictationControl icon={phone ? PHONE_X_ICON : Icons.stella.X} iconSize={phone ? PHONE.x : 16} color={look.controlIcon} hoverColor={c.textStrong} title={t("features.dictation.cancel")} label={t("features.dictation.cancel")} onPress={onClick} keepsKeyboard />;
 });
 
 const DictationControl = memo(function DictationControl({ icon, iconSize, color, hoverColor, fill, title, label, onPress, keepsKeyboard }: { icon: IconData; iconSize: number; color: string; hoverColor: string; fill?: string; title: string; label: string; onPress?: () => void; keepsKeyboard?: boolean }) {
@@ -124,26 +126,33 @@ const DictationControl = memo(function DictationControl({ icon, iconSize, color,
   );
 });
 
-// All bars are three points wide and at least that tall. Two semicircles and
-// two straight sides describe the same capsule (a circle on silent samples).
-const barPath = (x: number, height: number): string => {
-  const w = DICTATION_WAVEFORM_BAR_WIDTH;
-  const r = w / 2;
-  const side = height - w;
-  return `M${x} ${(WAVEFORM_H - height) / 2 + r}a${r} ${r} 0 0 1 ${w} 0v${side}a${r} ${r} 0 0 1 ${-w} 0z`;
+const round2 = (n: number): number => Math.round(n * 100) / 100;
+
+/**
+ * One vertical capsule bar as a single rounded-cap line segment (`strokeWidth = BAR_WIDTH`,
+ * `cap = "round"`): Rune draws each segment as one analytic SDF GPU instance instead of
+ * parsing 4 elliptical arcs and triangulating polygons on CPU every frame (the phone's 120 Hz
+ * waveform). A silent sample is a dot: a 0.1 pt segment under round caps.
+ */
+const barSegment = (cx: number, midY: number, h: number): string => {
+  const rx = round2(cx);
+  const halfSpan = (h - DICTATION_WAVEFORM_BAR_WIDTH) / 2;
+  if (halfSpan <= 0.05) return `M${rx} ${round2(midY - 0.05)}v0.1`;
+  return `M${rx} ${round2(midY - halfSpan)}V${round2(midY + halfSpan)}`;
 };
 
 const DictationWaveform = memo(function DictationWaveform({ readLevel, color }: { readLevel: () => number; color: string }) {
   const readLevelRef = useRef(readLevel);
   readLevelRef.current = readLevel;
-  const vectorEl = useRef<HostElement | null>(null);
   const [width, setWidth] = useState(0);
   const vector = useRef<HostElement | null>(null);
 
   useEffect(() => {
     if (width === 0) return;
     const wave = createDictationWaveformState();
+    const midY = WAVEFORM_H / 2;
     const maxHeight = WAVEFORM_H * WAVEFORM_FILL;
+    const halfBar = DICTATION_WAVEFORM_BAR_WIDTH / 2;
     const count = dictationWaveformBarCount(width);
     let frame = 0;
     const draw = (now: number) => {
@@ -157,13 +166,14 @@ const DictationWaveform = memo(function DictationWaveform({ readLevel, color }: 
         if (x + DICTATION_WAVEFORM_BAR_WIDTH <= 0) break;
         const bar = dictationWaveformBarLook(dictationWaveformLevel(wave, age) ?? 0, offset, width, maxHeight);
         if (bar.height <= 0 || bar.opacity <= 0) continue;
-        const d = barPath(x, bar.height);
-        // Unfaded bars share a fill and never overlap; one compound path draws
+        const d = barSegment(x + halfBar, midY, bar.height);
+        // Unfaded bars share a stroke and never overlap; one compound path draws
         // them without a separate shape for each bar on every display frame.
-        if (bar.opacity === 1) solid += d;
-        else next.push({ d, fill: color, opacity: bar.opacity });
+        if (bar.opacity >= 0.995) solid += d;
+        else next.push({ d, stroke: color, strokeWidth: DICTATION_WAVEFORM_BAR_WIDTH, cap: "round", opacity: Math.round(bar.opacity * 100) / 100 });
       }
-      if (solid) next.push({ d: solid, fill: color });
+      if (solid) next.push({ d: solid, stroke: color, strokeWidth: DICTATION_WAVEFORM_BAR_WIDTH, cap: "round" });
+      // Direct host update: no React commit per frame, straight to the engine's live-shape redraw.
       vector.current?.set({ paths: next });
     };
     frame = requestAnimationFrame(draw);

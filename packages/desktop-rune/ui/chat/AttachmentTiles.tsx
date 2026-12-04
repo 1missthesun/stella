@@ -1,4 +1,4 @@
-import { createContext, Fragment, useEffect, useId, useState, useSyncExternalStore, type ReactNode } from "react";
+import { createContext, Fragment, memo, useCallback, useEffect, useId, useState, useSyncExternalStore, type ReactNode } from "react";
 import { fileViewer } from "@/features/workspace-display/file-viewer-store";
 import { useT } from "@/shared/i18n";
 import { derive, fontSize, layer, mixOklch, useTokens, type Tokens } from "../theme";

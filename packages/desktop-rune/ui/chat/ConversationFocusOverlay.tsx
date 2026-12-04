@@ -93,7 +93,7 @@ export function FocusTimeline({ conversationId, focus, contentStyle }: { convers
   );
 }
 
-function FocusPanel({ conversationId, root, title }: { conversationId: string; root: FocusRoot; title?: string }) {
+function FocusPanel({ conversationId, root, title, bottomClearance }: { conversationId: string; root: FocusRoot; title?: string; bottomClearance: number }) {
   const t = useT();
   const c = useTokens().c;
   const focus = useFocusLineage(conversationId, root, title);
@@ -123,9 +123,9 @@ function FocusPanel({ conversationId, root, title }: { conversationId: string; r
         pb={Math.max(0, Math.round(bottomClearance))}
       >
         <BubblePressGuardContext.Provider value>
-        <col grow={1} minH={0} align="stretch">
-          <FocusTimeline conversationId={conversationId} focus={focus} contentStyle={FOCUS_CONTENT_STYLE} />
-        </col>
+          <col grow={1} minH={0} align="stretch">
+            <FocusTimeline conversationId={conversationId} focus={focus} contentStyle={FOCUS_CONTENT_STYLE} />
+          </col>
         </BubblePressGuardContext.Provider>
         <row justify="center" pt={8} px={24} pb={12} shrink={false}>
           <box

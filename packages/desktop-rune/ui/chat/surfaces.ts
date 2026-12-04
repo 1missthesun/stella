@@ -1,10 +1,7 @@
-
-import type { Effect } from "../../host/rune-jsx/props";
-import { legibleGlass, type Material } from "../kit/legible-glass";
-import { onPhone } from "../shell/phone";
 import { lookMaterial } from "../looks/seams";
+import type { Effect } from "../../host/rune-jsx/props";
 import { legibleGlass } from "../kit/legible-glass";
-import { derive, mixOklch, type Gradient, type Shadow, type Tokens } from "../theme";
+import { derive, mixOklch, type Shadow, type Tokens } from "../theme";
 
 const highlight = (t: Tokens): Shadow => ({ x: 0, y: 1, blur: 0, spread: 0, color: t.c.panelSurfaceHighlight, inset: true });
 

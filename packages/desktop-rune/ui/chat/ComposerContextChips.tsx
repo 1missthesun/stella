@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useId, useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
+import { createContext, memo, useCallback, useContext, useEffect, useId, useMemo, useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
 import { fileDisplayName } from "@stella/contracts/file-display-name";
 import type { ShowCaptureAttachment } from "@stella/contracts";
 import type { ChatContext, ChatContextFile } from "@/shared/types/desktop";
@@ -413,13 +413,13 @@ export function FileAttachmentChip({ name, mimeType, path, onOpen, removeLabel, 
   const tokens = useTokens();
   const look = tileLook(tokens);
   const category = resolveFileCategory(mimeType ?? "", name);
-  const open = path ? () => void getElectronApi()?.system?.openPath?.(path) : onOpen;
+  const open = path ? () => void getDesktopApi()?.system?.openPath?.(path) : onOpen;
   return (
     <ChipShell
       removeLabel={removeLabel}
       onRemove={onRemove}
       onContextMenu={contextMenu(async () => [
-        ...(path ? await fileMenu(path, { open: () => void getElectronApi()?.system?.openPath?.(path), addToChat: null })() : []),
+        ...(path ? await fileMenu(path, { open: () => void getDesktopApi()?.system?.openPath?.(path), addToChat: null })() : []),
         ...(!path && onOpen ? [[{ label: translateNow("contextMenu.open"), run: onOpen }]] : []),
         ...(onRemove ? [[{ label: translateNow("contextMenu.remove"), run: onRemove }]] : []),
       ])}

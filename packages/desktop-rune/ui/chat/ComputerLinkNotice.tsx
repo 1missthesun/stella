@@ -44,6 +44,9 @@ export function ComputerLinkNotice({ conversationId }: { conversationId: string 
                 : t("devices.chat.connecting", { name: computer.name })
             : t("devices.computerChat", { name: computer.name });
   const emphasized = away || stop !== null;
+  // Away or stopping, it is an opaque notice; otherwise legible glass, so the chat scrolling behind never reads through.
+  const glass = floatingCard(tokens);
+  const surface = emphasized ? { border: tokens.c.border, fill: tokens.c.surfaceInset } : { fx: glass.fx, fill: glass.fill, border: glass.border, shadows: glass.shadows };
 
   return (
     <row w="full" justify="center" px={48} mb={10}>
@@ -57,8 +60,7 @@ export function ComputerLinkNotice({ conversationId }: { conversationId: string 
         pl={14}
         pr={8}
         radius={radius["2xl"]}
-        border={tokens.c.border}
-        fill={emphasized ? tokens.c.surfaceInset : undefined}
+        {...surface}
       >
         <Icon icon={Icons.stella.Monitor} size={15} color={tokens.c.textWeak} />
         <text grow={1} shrink minW={0} size={12.5} lineHeight={18} tracking={APP_TRACKING} color={emphasized ? tokens.c.textStrong : tokens.c.textWeak} maxLines={2} truncate>

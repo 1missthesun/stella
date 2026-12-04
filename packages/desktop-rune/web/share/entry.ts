@@ -61,6 +61,7 @@ try {
   payload = null;
 }
 if (!payload) {
+  document.getElementById("boot")?.remove();
   root.textContent = "This shared view couldn't be read.";
 } else {
   if (payload.source.includes("Markdown")) void loadMarkdownParser();
@@ -78,5 +79,5 @@ if (!payload) {
       ],
     },
   ]);
-  createRoot(root).render(createElement(LocalI18nProvider, null, createElement(SharedViewPage, { filePath })));
+  createRoot(root).render(createElement(LocalI18nProvider, null, createElement(SharedViewPage, { filePath, title: payload.title })));
 }

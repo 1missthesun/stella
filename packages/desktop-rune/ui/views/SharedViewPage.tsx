@@ -5,13 +5,30 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ViewSnapshot } from "@stella/views/session";
 import { useT } from "@/shared/i18n";
-import { IconButton, Icons } from "../kit";
+import { Button, IconButton, Icons, StellaMark } from "../kit";
 import { font, fontSize, look, mix, ThemeScope, useTokens } from "../theme";
 import { ViewRoot } from "./ViewRenderer";
 
 const FOOTER = look(fontSize.xs, 400);
 const PROBLEM = look(fontSize.sm, 400, { lh: 1.5, em: 0, family: font.mono });
 const STELLA_URL = "https://stella.sh";
+/** The longest title a "Make your own" request quotes; the whole request must fit stella.sh's 300 characters. */
+const ASK_TITLE_MAX = 90;
+
+/**
+ * Where "Make your own" goes: stella.sh's download page carrying a request to copy this view, which
+ * the download hands to Stella's first run (or the visitor's Stella, from the page's own link).
+ */
+function makeYourOwnUrl(request: string): string {
+  const url = new URL("/download", STELLA_URL);
+  url.searchParams.set("ask", request);
+  return url.toString();
+}
+
+/** The loading screen the page's HTML shows until the view first draws (web/share/build.ts). */
+function dismissBoot() {
+  document.getElementById("boot")?.remove();
+}
 
 const darkQuery = () => (typeof matchMedia === "function" ? matchMedia("(prefers-color-scheme: dark)") : null);
 
@@ -27,18 +44,18 @@ function useSystemMode(): "light" | "dark" {
   return dark ? "dark" : "light";
 }
 
-export function SharedViewPage({ filePath }: { filePath: string }) {
+export function SharedViewPage({ filePath, title }: { filePath: string; title: string }) {
   const mode = useSystemMode();
   return (
     <window id="main">
       <ThemeScope themeId="custom" mode={mode}>
-        <SharedView filePath={filePath} />
+        <SharedView filePath={filePath} title={title} />
       </ThemeScope>
     </window>
   );
 }
 
-function SharedView({ filePath }: { filePath: string }) {
+function SharedView({ filePath, title }: { filePath: string; title: string }) {
   const t = useT();
   const tk = useTokens();
   const views = globalThis.stella.views;
@@ -56,7 +73,11 @@ function SharedView({ filePath }: { filePath: string }) {
     document.body.style.background = tk.c.background;
   }, [tk]);
   useEffect(() => {
+    if (snapshot?.problem) dismissBoot();
+  }, [snapshot?.problem]);
+  useEffect(() => {
     if (!snapshot?.tree || document.documentElement.dataset.viewReady) return;
+    dismissBoot();
     document.documentElement.dataset.viewReady = "true";
     // How long the link took to show the view, for anyone measuring it.
     performance.mark("stella-view-first-render");
@@ -69,6 +90,11 @@ function SharedView({ filePath }: { filePath: string }) {
     [views, filePath],
   );
   const problem = snapshot?.problem ?? null;
+  const makeYourOwn = useCallback(() => {
+    const name = title.trim().length > ASK_TITLE_MAX ? `${title.trim().slice(0, ASK_TITLE_MAX - 1).trimEnd()}…` : title.trim();
+    const page = `${location.origin}${location.pathname}`;
+    window.open(makeYourOwnUrl(t("shell.display.viewShare.makeYourOwnAsk", { title: name || "Stella View", url: page })), "_blank", "noopener,noreferrer");
+  }, [t, title]);
   const keys = snapshot?.keys.length ? { focusable: true, autoFocus: true, keys: [...snapshot.keys], onKey: (e: { chord: string }) => views?.key(filePath, e.chord) } : {};
 
   return (
@@ -86,13 +112,22 @@ function SharedView({ filePath }: { filePath: string }) {
           </row>
         ) : null}
         {/* The page's own footer (the cloud's picture of a view leaves it out: workers/browser-gateway/src/view-capture.ts). */}
-        <row role="contentinfo" shrink={false} w="full" justify="center" py={14}>
-          <text
-            {...FOOTER}
-            color={tk.c.mutedForeground}
-            spans={[{ t: t("shell.display.viewShare.madeWithStella"), href: STELLA_URL }]}
-            onLink={(href: string) => window.open(href, "_blank", "noopener,noreferrer")}
-          />
+        {/* For a visitor without Stella: where it came from, and a way to have one of their own. */}
+        <row role="contentinfo" shrink={false} w="full" align="center" gap={12} px={20} py={12}>
+          <row grow={1} minW={0} align="center" gap={6}>
+            <StellaMark size={14} />
+            <text
+              {...FOOTER}
+              color={tk.c.mutedForeground}
+              nowrap
+              truncate
+              spans={[{ t: t("shell.display.viewShare.madeWithStella"), href: STELLA_URL }]}
+              onLink={(href: string) => window.open(href, "_blank", "noopener,noreferrer")}
+            />
+          </row>
+          <Button id="shared-view-make-your-own" variant="primary" size="large" onPress={makeYourOwn}>
+            {t("shell.display.viewShare.makeYourOwn")}
+          </Button>
         </row>
       </col>
     </col>

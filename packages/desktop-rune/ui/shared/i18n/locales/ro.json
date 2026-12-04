@@ -3156,6 +3156,8 @@
         "noLink": "Distribuie un link care rulează această vizualizare în orice browser. Ce salvează vizitatorii rămâne în propriul lor browser.",
         "makePrivateLink": "Link privat",
         "madeWithStella": "Creat cu Stella",
+        "makeYourOwn": "Creează-ți propria",
+        "makeYourOwnAsk": "Fă-mi propria copie a „{title}”: {url}",
         "live": "Vizualizarea este publică",
         "publicLink": "Link public al vizualizării"
       }

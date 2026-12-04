@@ -3172,6 +3172,8 @@
         "noLink": "Sdílejte odkaz, který toto zobrazení spustí v jakémkoli prohlížeči. Co návštěvníci uloží, zůstane v jejich prohlížeči.",
         "makePrivateLink": "Soukromý odkaz",
         "madeWithStella": "Vytvořeno se Stellou",
+        "makeYourOwn": "Vytvořte si vlastní",
+        "makeYourOwnAsk": "Vytvoř mi vlastní kopii „{title}“: {url}",
         "live": "Zobrazení je dostupné",
         "publicLink": "Veřejný odkaz na zobrazení"
       }

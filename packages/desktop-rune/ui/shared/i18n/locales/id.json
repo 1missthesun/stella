@@ -3122,6 +3122,8 @@
         "noLink": "Bagikan tautan yang menjalankan tampilan ini di browser mana pun. Apa yang disimpan pengunjung tetap ada di browser mereka sendiri.",
         "makePrivateLink": "Tautan pribadi",
         "madeWithStella": "Dibuat dengan Stella",
+        "makeYourOwn": "Buat milikmu",
+        "makeYourOwnAsk": "Buatkan salinan saya sendiri dari “{title}”: {url}",
         "live": "Tampilan sudah aktif",
         "publicLink": "Tautan publik tampilan"
       }

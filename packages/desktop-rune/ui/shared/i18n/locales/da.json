@@ -3140,6 +3140,8 @@
         "noLink": "Del et link, der kører denne visning i enhver browser. Det, besøgende gemmer, bliver i deres egen browser.",
         "makePrivateLink": "Privat link",
         "madeWithStella": "Lavet med Stella",
+        "makeYourOwn": "Lav din egen",
+        "makeYourOwnAsk": "Lav min egen kopi af “{title}”: {url}",
         "live": "Visningen er live",
         "publicLink": "Offentligt link til visning"
       }

@@ -3140,6 +3140,8 @@
         "noLink": "Dela en länk som kör den här vyn i vilken webbläsare som helst. Det besökare sparar stannar i deras egen webbläsare.",
         "makePrivateLink": "Privat länk",
         "madeWithStella": "Skapad med Stella",
+        "makeYourOwn": "Gör din egen",
+        "makeYourOwnAsk": "Gör en egen kopia av ”{title}” åt mig: {url}",
         "live": "Vyn är publicerad",
         "publicLink": "Offentlig länk till vyn"
       }

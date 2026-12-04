@@ -3140,6 +3140,8 @@
         "noLink": "Ossz meg egy linket, amely bármely böngészőben futtatja ezt a nézetet. Amit a látogatók mentenek, az a saját böngészőjükben marad.",
         "makePrivateLink": "Privát link",
         "madeWithStella": "Stellával készült",
+        "makeYourOwn": "Készítsd el a sajátod",
+        "makeYourOwnAsk": "Készíts nekem saját másolatot erről: „{title}” {url}",
         "live": "A nézet elérhető",
         "publicLink": "Nézet nyilvános linkje"
       }

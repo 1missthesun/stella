@@ -3172,6 +3172,8 @@
         "noLink": "Udostępnij link, który uruchamia ten widok w dowolnej przeglądarce. To, co zapiszą odwiedzający, zostaje w ich własnej przeglądarce.",
         "makePrivateLink": "Link prywatny",
         "madeWithStella": "Stworzone w Stelli",
+        "makeYourOwn": "Stwórz własny",
+        "makeYourOwnAsk": "Zrób mi własną kopię „{title}”: {url}",
         "live": "Widok jest dostępny",
         "publicLink": "Publiczny link do widoku"
       }

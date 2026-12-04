@@ -59,7 +59,7 @@ export const renderCloudViewShot = async (
   if (!page) return { missing: "the cloud couldn't load the page that draws views" };
   const payload: SharedViewPayload = { v: 1, title: view.title, source: view.source, createdAt: Date.now(), ...(view.data !== undefined ? { data: view.data } : {}) };
   const html = page
-    .replace(VIEW_SHARE_TITLE_MARKER, () => escapeHtml(view.title || "Stella View"))
+    .replaceAll(VIEW_SHARE_TITLE_MARKER, () => escapeHtml(view.title || "Stella View"))
     .replace(VIEW_SHARE_PAYLOAD_MARKER, () => sharedViewPayloadScript(JSON.stringify(payload)));
   if (html.length > MAX_PAGE_BYTES) return { missing: "the view and its data are too big to draw in the cloud" };
   let metered: Awaited<ReturnType<typeof meteredCapture>>;

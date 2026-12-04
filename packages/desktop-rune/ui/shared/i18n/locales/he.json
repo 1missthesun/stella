@@ -3156,6 +3156,8 @@
         "noLink": "שתפו קישור שמריץ את התצוגה הזו בכל דפדפן. מה שמבקרים שומרים נשאר בדפדפן שלהם.",
         "makePrivateLink": "קישור פרטי",
         "madeWithStella": "נוצר עם Stella",
+        "makeYourOwn": "צרו משלכם",
+        "makeYourOwnAsk": "צור לי עותק משלי של „{title}”: {url}",
         "live": "התצוגה זמינה",
         "publicLink": "קישור ציבורי לתצוגה"
       }

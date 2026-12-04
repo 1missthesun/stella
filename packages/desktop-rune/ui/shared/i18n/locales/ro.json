@@ -554,10 +554,8 @@
       },
       "title": "Aspecte",
       "tryingOn": "Probarea aspectelor",
-      "previous": "Aspectul anterior",
-      "next": "Aspectul următor",
       "keep": "Păstrează",
-      "undo": "Anulează",
+      "default": "Implicit",
       "kept": "Păstrat. Cere-i Stellei să schimbe orice altceva."
     }
   },

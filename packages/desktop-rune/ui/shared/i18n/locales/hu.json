@@ -548,10 +548,8 @@
       },
       "title": "Megjelenések",
       "tryingOn": "Megjelenések kipróbálása",
-      "previous": "Előző megjelenés",
-      "next": "Következő megjelenés",
       "keep": "Megtartás",
-      "undo": "Visszavonás",
+      "default": "Alapértelmezett",
       "kept": "Megtartva. Kérd meg Stellát, hogy bármi mást megváltoztasson."
     }
   },

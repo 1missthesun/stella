@@ -1,18 +1,27 @@
 import { memo, useEffect, useRef, useState } from "react";
 import { useT } from "@/shared/i18n";
-import { Icon, Icons } from "../kit";
+import { DropdownMenu, Icon, Icons, MenuCheckboxItem } from "../kit";
+import type { IconData } from "../kit/icons";
 import type { KeyEvent } from "../rune";
 import { chromeGlass } from "../shell/glass";
 import { derive, mixOklch, useOwnTokens, type Tokens } from "../theme";
-import { lookEntry } from "./registry";
-import { dismissKeptNotice, keepLook, stepTryOn, undoTryOn, useLookState } from "./store";
+import { LOOKS, lookEntry } from "./registry";
+import { dismissKeptNotice, keepLook, setKeptLook, undoTryOn, useLookState, wearTryOn } from "./store";
 
 /** The id the "Change how Stella looks" chip and this pill share, so one grows out of the other. */
 export const TRY_ON_MATCH = "look-try-on";
 
 const H = 42;
-const STEP = 30;
-const NAME_W = 132;
+const BUTTON_H = 30;
+/** The menu's trigger fits the look's name, from here up. */
+const NAME_MIN_W = 112;
+
+/** Points at the menu, which opens upward. */
+const CHEVRON_UP: IconData = {
+  name: "look-try-on/chevron-up",
+  view: 24,
+  body: '<path d="m6.5 14.75 5.5-5.5 5.5 5.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>',
+};
 
 /** Matches the starter chips' row, which this pill takes the place of. */
 const NARROW_W = 600;
@@ -31,11 +40,11 @@ const pillLook = (t: Tokens) =>
 export const lookNameKey = (id: string | null) => lookEntry(id)?.nameKey ?? "app.looks.names.original";
 
 /**
- * Trying looks on, like watch faces: step with the arrows, then keep the one being worn or undo
- * back to how Stella was. It sits where the starter chips were and stays Stella's own glass under
+ * Trying looks on: pick one from the menu that opens upward from the pill, then keep the one being
+ * worn or go back to Stella's default look. It sits where the starter chips were and stays Stella's own glass under
  * every look, so the control that changes everything is the one thing that doesn't change.
  */
-const TryOnPill = memo(function TryOnPill({ narrow }: { narrow: boolean }) {
+const TryOnPill = memo(function TryOnPill({ narrow, menuOpen, setMenuOpen }: { narrow: boolean } & TryOnMenu) {
   const t = useT();
   const tokens = useOwnTokens();
   const { worn, tryOn, keptAt } = useLookState();
@@ -85,34 +94,9 @@ const TryOnPill = memo(function TryOnPill({ narrow }: { narrow: boolean }) {
 
   const name = t(lookNameKey(worn));
   const onKey = (e: KeyEvent) => {
-    if (e.key === "ArrowLeft") void stepTryOn(-1);
-    else if (e.key === "ArrowRight") void stepTryOn(1);
-    else if (e.key === "Escape") void undoTryOn();
+    if (e.key === "Escape") void undoTryOn();
     else if (e.key === "Enter" && focused.current) void keepLook();
   };
-
-  const step = (by: 1 | -1) => (
-    <box
-      id={by === 1 ? "look-next" : "look-previous"}
-      noLook
-      role="button"
-      focusable
-      cursor="pointer"
-      label={t(by === 1 ? "app.looks.next" : "app.looks.previous")}
-      w={STEP}
-      h={STEP}
-      center
-      radius={STEP / 2}
-      hoverFill={c.hover}
-      pressFill={c.press}
-      focusFill={c.hover}
-      pressScale={0.9}
-      focusRing={{ width: 2, offset: 0, color: tokens.c.ring }}
-      onPress={() => void stepTryOn(by)}
-    >
-      <Icon icon={by === 1 ? Icons.stella.ChevronRight : Icons.stella.ChevronLeft} size={17} strokeWidth={2} color={tokens.c.textStrong} />
-    </box>
-  );
 
   return (
     <>
@@ -129,17 +113,58 @@ const TryOnPill = memo(function TryOnPill({ narrow }: { narrow: boolean }) {
         radius={H / 2}
         {...frame}
         enter={{ scale: 0.96, dur: 0.2 }}
-        keys={["ArrowLeft", "ArrowRight", "Escape"]}
+        keys={["Escape"]}
         onKey={onKey}
         onFocusWithin={(within) => (focused.current = within)}
       >
-        {step(-1)}
-        <box noLook w={narrow ? 104 : NAME_W} h={H} center clip={0}>
-          <text key={worn ?? "original"} noLook size={13.5} lineHeight={18} weight={600} color={tokens.c.textStrong} family="Manrope" nowrap truncate enter={{ opacity: 0, y: 4, dur: 0.22, bounce: 0 }}>
-            {name}
-          </text>
-        </box>
-        {step(1)}
+        <DropdownMenu
+          id="look-menu"
+          open={menuOpen}
+          onOpenChange={setMenuOpen}
+          side="top"
+          align="start"
+          sideOffset={(H - BUTTON_H) / 2 + 8}
+          minW={200}
+          trigger={(trigger) => (
+            <row
+              id={trigger.id}
+              noLook
+              role="button"
+              focusable
+              cursor="pointer"
+              label={t("app.looks.title")}
+              expanded={trigger.open}
+              minW={NAME_MIN_W}
+              maxW={narrow ? 150 : 220}
+              h={BUTTON_H}
+              pl={14}
+              pr={10}
+              gap={6}
+              align="center"
+              radius={BUTTON_H / 2}
+              fill={trigger.open ? c.hover : undefined}
+              hoverFill={c.hover}
+              pressFill={c.press}
+              focusFill={c.hover}
+              pressScale={0.97}
+              focusRing={{ width: 2, offset: 0, color: tokens.c.ring }}
+              onPress={trigger.toggle}
+            >
+              <row noLook grow={1} minW={0} h={BUTTON_H} align="center" clip={0}>
+                <text key={worn ?? "original"} noLook size={13.5} lineHeight={18} weight={600} color={tokens.c.textStrong} family="Manrope" nowrap truncate enter={{ opacity: 0, y: 4, dur: 0.22, bounce: 0 }}>
+                  {name}
+                </text>
+              </row>
+              <Icon icon={CHEVRON_UP} size={15} strokeWidth={2} color={tokens.c.textBase} />
+            </row>
+          )}
+        >
+          {LOOKS.map((look) => (
+            <MenuCheckboxItem key={look.id} id={`look-option-${look.id}`} checked={worn === look.id} onCheckedChange={() => void wearTryOn(look.id)}>
+              {t(look.nameKey)}
+            </MenuCheckboxItem>
+          ))}
+        </DropdownMenu>
         <box noLook w={1} h={18} mx={8} fill={c.rule} />
         <row
           id="look-keep"
@@ -148,10 +173,10 @@ const TryOnPill = memo(function TryOnPill({ narrow }: { narrow: boolean }) {
           focusable
           cursor="pointer"
           label={t("app.looks.keep")}
-          h={STEP}
+          h={BUTTON_H}
           px={14}
           center
-          radius={STEP / 2}
+          radius={BUTTON_H / 2}
           fill={c.keep}
           hoverFill={c.keepHover}
           pressScale={0.96}
@@ -163,25 +188,25 @@ const TryOnPill = memo(function TryOnPill({ narrow }: { narrow: boolean }) {
           </text>
         </row>
         <row
-          id="look-undo"
+          id="look-default"
           noLook
           role="button"
           focusable
           cursor="pointer"
-          label={t("app.looks.undo")}
-          h={STEP}
+          label={t("app.looks.default")}
+          h={BUTTON_H}
           px={12}
           center
-          radius={STEP / 2}
+          radius={BUTTON_H / 2}
           hoverFill={c.hover}
           pressFill={c.press}
           focusFill={c.hover}
           pressScale={0.96}
           focusRing={{ width: 2, offset: 0, color: tokens.c.ring }}
-          onPress={() => void undoTryOn()}
+          onPress={() => void setKeptLook(null)}
         >
           <text noLook size={13} lineHeight={18} weight={500} color={tokens.c.textBase} family="Manrope" nowrap>
-            {t("app.looks.undo")}
+            {t("app.looks.default")}
           </text>
         </row>
       </row>
@@ -189,12 +214,15 @@ const TryOnPill = memo(function TryOnPill({ narrow }: { narrow: boolean }) {
   );
 });
 
+/** Whether the pill's look menu is open, held by the stack so the line above can step aside for it. */
+export type TryOnMenu = { menuOpen: boolean; setMenuOpen: (open: boolean) => void };
+
 /** The pill in the above-composer stack, at the starter chips' own margins. */
-export function TryOnRow() {
+export function TryOnRow(menu: TryOnMenu) {
   const [narrow, setNarrow] = useState(false);
   return (
     <row id="look-try-on-row" w="full" justify="center" px={narrow ? 8 : 48} mb={10} onSize={(r) => setNarrow(r.w < NARROW_W)}>
-      <TryOnPill narrow={narrow} />
+      <TryOnPill narrow={narrow} {...menu} />
     </row>
   );
 }

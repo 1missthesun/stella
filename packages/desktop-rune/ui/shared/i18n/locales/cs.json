@@ -560,10 +560,8 @@
       },
       "title": "Vzhledy",
       "tryingOn": "Zkoušení vzhledů",
-      "previous": "Předchozí vzhled",
-      "next": "Další vzhled",
       "keep": "Ponechat",
-      "undo": "Zpět",
+      "default": "Výchozí",
       "kept": "Ponecháno. Požádejte Stellu o jakoukoli další změnu."
     }
   },

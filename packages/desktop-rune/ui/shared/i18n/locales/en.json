@@ -548,10 +548,8 @@
       },
       "title": "Looks",
       "tryingOn": "Trying on looks",
-      "previous": "Previous look",
-      "next": "Next look",
       "keep": "Keep",
-      "undo": "Undo",
+      "default": "Default",
       "kept": "Kept. Ask Stella to change anything else."
     }
   },

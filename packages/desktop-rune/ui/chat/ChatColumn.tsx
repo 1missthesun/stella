@@ -97,6 +97,11 @@ const AboveComposerCards = memo(function AboveComposerCards({ conversationId, st
   const { tryOn, keptAt } = useLookState();
   // Trying looks on takes the starters' place: the pill is what the "Change how Stella looks" chip became.
   const tryingOn = tryOn !== null || keptAt !== null;
+  const [lookMenuOpen, setLookMenuOpen] = useState(false);
+  // A try-on that ends elsewhere (another window) unmounts the menu without closing it: the next one starts closed.
+  useEffect(() => {
+    if (!tryOn) setLookMenuOpen(false);
+  }, [tryOn]);
   return (
     <col w="full">
       <ComputerLinkNotice conversationId={conversationId} />
@@ -104,8 +109,8 @@ const AboveComposerCards = memo(function AboveComposerCards({ conversationId, st
       <CloudConnectorConnectCard conversationId={conversationId} />
       <CloudBrowserInterventionCard conversationId={conversationId} />
       <UserAskList conversationId={conversationId} />
-      <ComposerNotice conversationId={conversationId} spacious={starters || tryingOn} />
-      {tryingOn ? <TryOnRow /> : starters ? <StarterChips conversationId={conversationId} /> : null}
+      <ComposerNotice conversationId={conversationId} spacious={starters || tryingOn} quietHidden={tryingOn && lookMenuOpen} />
+      {tryingOn ? <TryOnRow menuOpen={lookMenuOpen} setMenuOpen={setLookMenuOpen} /> : starters ? <StarterChips conversationId={conversationId} /> : null}
     </col>
   );
 });

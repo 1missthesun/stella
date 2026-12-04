@@ -554,10 +554,8 @@
       },
       "title": "Aspectos",
       "tryingOn": "Probando aspectos",
-      "previous": "Aspecto anterior",
-      "next": "Aspecto siguiente",
       "keep": "Conservar",
-      "undo": "Deshacer",
+      "default": "Predeterminado",
       "kept": "Conservado. Pídele a Stella que cambie cualquier otra cosa."
     }
   },

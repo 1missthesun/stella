@@ -554,10 +554,8 @@
       },
       "title": "Looks",
       "tryingOn": "Essai des looks",
-      "previous": "Look précédent",
-      "next": "Look suivant",
       "keep": "Garder",
-      "undo": "Annuler",
+      "default": "Par défaut",
       "kept": "Gardé. Demandez à Stella de changer quoi que ce soit d’autre."
     }
   },

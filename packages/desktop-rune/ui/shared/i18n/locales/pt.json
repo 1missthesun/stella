@@ -554,10 +554,8 @@
       },
       "title": "Visuais",
       "tryingOn": "Experimentando visuais",
-      "previous": "Visual anterior",
-      "next": "Próximo visual",
       "keep": "Manter",
-      "undo": "Desfazer",
+      "default": "Padrão",
       "kept": "Mantido. Peça à Stella para mudar qualquer outra coisa."
     }
   },

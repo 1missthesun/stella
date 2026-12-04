@@ -548,10 +548,8 @@
       },
       "title": "Udseender",
       "tryingOn": "Prøver udseender",
-      "previous": "Forrige udseende",
-      "next": "Næste udseende",
       "keep": "Behold",
-      "undo": "Fortryd",
+      "default": "Standard",
       "kept": "Beholdt. Bed Stella om at ændre hvad som helst andet."
     }
   },

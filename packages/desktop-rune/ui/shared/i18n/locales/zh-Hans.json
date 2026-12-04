@@ -542,10 +542,8 @@
       },
       "title": "外观",
       "tryingOn": "正在试穿外观",
-      "previous": "上一个外观",
-      "next": "下一个外观",
       "keep": "保留",
-      "undo": "撤销",
+      "default": "默认",
       "kept": "已保留。还想改什么，尽管告诉 Stella。"
     }
   },

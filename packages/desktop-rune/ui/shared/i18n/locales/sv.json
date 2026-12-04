@@ -548,10 +548,8 @@
       },
       "title": "Utseenden",
       "tryingOn": "Provar utseenden",
-      "previous": "Föregående utseende",
-      "next": "Nästa utseende",
       "keep": "Behåll",
-      "undo": "Ångra",
+      "default": "Standard",
       "kept": "Behållet. Be Stella ändra vad som helst annat."
     }
   },

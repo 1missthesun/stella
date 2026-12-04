@@ -7,8 +7,9 @@ import type { LookDefinition, LookId } from "./types";
 /**
  * Which look Stella wears. The kept look is a preference like the theme (`stella-look` in uiState):
  * it holds across restarts and app updates, because looks ship with the app and the choice is only
- * their id. A try-on is a session over it: stepping changes what is worn, Keep makes it the kept
- * look, Undo goes back to what was kept when the try-on began. A try-on survives a restart or a hot
+ * their id. A try-on is a session over it: picking from the pill's menu changes what is worn, Keep
+ * makes it the kept look, Default goes back to Stella's own look, Escape to what was kept when the
+ * try-on began. A try-on survives a restart or a hot
  * swap too (`stella-look-tryon`), so the pill is still there to decide with.
  */
 const KEPT_KEY = "stella-look";
@@ -18,7 +19,7 @@ const TRY_ON_KEY = "stella-look-tryon";
 export const KEPT_NOTICE_MS = 6000;
 
 export type TryOn = {
-  /** What was kept when the try-on began; Undo returns to it. */
+  /** What was kept when the try-on began; Escape returns to it. */
   origin: LookId | null;
 };
 
@@ -143,7 +144,7 @@ export function lookDefinition(id: LookId | null): LookDefinition | null | undef
   return definitions.get(id!);
 }
 
-/** The looks a try-on steps through: every look, and Stella's own when a look is already kept. */
+/** The looks a try-on offers: every look, and Stella's own when a look is already kept. */
 export function tryOnRing(origin: LookId | null): (LookId | null)[] {
   const ids: (LookId | null)[] = LOOKS.map((look) => look.id);
   return origin ? [...ids, null] : ids;
@@ -181,20 +182,12 @@ export function startTryOn(first?: LookId): Promise<void> {
   });
 }
 
-let owed = 0;
-/** Steps the try-on to the next (1) or previous (-1) look. Presses made during a transition add up, and the next one goes straight to where they lead. */
-export function stepTryOn(by: 1 | -1): Promise<void> {
+/** Wears `id` (null for Stella's own) for the try-on under way, picked from the pill's menu. */
+export function wearTryOn(id: LookId | null): Promise<void> {
   if (!state.tryOn) return stepping;
-  owed += by;
   return queue(async () => {
-    const tryOn = state.tryOn;
-    const steps = owed;
-    owed = 0;
-    if (!tryOn || steps === 0) return;
-    const ring = tryOnRing(tryOn.origin);
-    const at = Math.max(0, ring.indexOf(state.worn));
-    const id = ring[(((at + steps) % ring.length) + ring.length) % ring.length]!;
-    if (id !== state.worn) await put(id, {});
+    const wanted = lookEntry(id) ? id : null;
+    if (state.tryOn && wanted !== state.worn) await put(wanted, {});
   });
 }
 

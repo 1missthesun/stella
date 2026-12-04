@@ -542,10 +542,8 @@
       },
       "title": "Tampilan",
       "tryingOn": "Mencoba tampilan",
-      "previous": "Tampilan sebelumnya",
-      "next": "Tampilan berikutnya",
       "keep": "Simpan",
-      "undo": "Urungkan",
+      "default": "Default",
       "kept": "Disimpan. Minta Stella mengubah apa pun lainnya."
     }
   },

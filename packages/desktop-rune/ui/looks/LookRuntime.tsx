@@ -108,7 +108,7 @@ export function LookRuntime() {
     host()?.setElementStyler?.(styler);
   }, [look, tokens]);
 
-  // While trying looks on, the others are a step away: their modules load now and the transition is warm.
+  // While trying looks on, the others are a click away: their modules load now and the transition is warm.
   const trying = tryOn !== null;
   useEffect(() => {
     if (!trying) return;

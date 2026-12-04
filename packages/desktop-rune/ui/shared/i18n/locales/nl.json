@@ -548,10 +548,8 @@
       },
       "title": "Looks",
       "tryingOn": "Looks passen",
-      "previous": "Vorige look",
-      "next": "Volgende look",
       "keep": "Houden",
-      "undo": "Ongedaan maken",
+      "default": "Standaard",
       "kept": "Gehouden. Vraag Stella om wat dan ook nog te veranderen."
     }
   },

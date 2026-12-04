@@ -560,10 +560,8 @@
       },
       "title": "Wyglądy",
       "tryingOn": "Przymierzanie wyglądów",
-      "previous": "Poprzedni wygląd",
-      "next": "Następny wygląd",
       "keep": "Zachowaj",
-      "undo": "Cofnij",
+      "default": "Domyślny",
       "kept": "Zachowano. Poproś Stellę o zmianę czegokolwiek innego."
     }
   },

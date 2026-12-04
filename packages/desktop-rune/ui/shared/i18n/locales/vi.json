@@ -542,10 +542,8 @@
       },
       "title": "Giao diện",
       "tryingOn": "Đang thử giao diện",
-      "previous": "Giao diện trước",
-      "next": "Giao diện tiếp theo",
       "keep": "Giữ",
-      "undo": "Hoàn tác",
+      "default": "Mặc định",
       "kept": "Đã giữ. Hãy nhờ Stella thay đổi bất cứ điều gì khác."
     }
   },

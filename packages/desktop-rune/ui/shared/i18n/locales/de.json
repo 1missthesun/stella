@@ -548,10 +548,8 @@
       },
       "title": "Looks",
       "tryingOn": "Looks anprobieren",
-      "previous": "Vorheriger Look",
-      "next": "Nächster Look",
       "keep": "Behalten",
-      "undo": "Rückgängig",
+      "default": "Standard",
       "kept": "Behalten. Bitte Stella, alles Weitere zu ändern."
     }
   },

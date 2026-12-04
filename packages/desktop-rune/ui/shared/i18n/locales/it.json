@@ -554,10 +554,8 @@
       },
       "title": "Aspetti",
       "tryingOn": "Prova degli aspetti",
-      "previous": "Aspetto precedente",
-      "next": "Aspetto successivo",
       "keep": "Tieni",
-      "undo": "Annulla",
+      "default": "Predefinito",
       "kept": "Tenuto. Chiedi a Stella di cambiare qualsiasi altra cosa."
     }
   },

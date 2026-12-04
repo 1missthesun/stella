@@ -548,10 +548,8 @@
       },
       "title": "Ulkoasut",
       "tryingOn": "Ulkoasujen kokeilu",
-      "previous": "Edellinen ulkoasu",
-      "next": "Seuraava ulkoasu",
       "keep": "Säilytä",
-      "undo": "Kumoa",
+      "default": "Oletus",
       "kept": "Säilytetty. Pyydä Stellaa muuttamaan mitä tahansa muuta."
     }
   },

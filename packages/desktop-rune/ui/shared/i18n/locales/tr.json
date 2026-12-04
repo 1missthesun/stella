@@ -548,10 +548,8 @@
       },
       "title": "Görünümler",
       "tryingOn": "Görünümler deneniyor",
-      "previous": "Önceki görünüm",
-      "next": "Sonraki görünüm",
       "keep": "Kalsın",
-      "undo": "Geri al",
+      "default": "Varsayılan",
       "kept": "Kaldı. Başka her şeyi değiştirmesini Stella'dan isteyin."
     }
   },

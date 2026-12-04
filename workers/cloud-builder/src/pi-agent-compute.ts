@@ -51,14 +51,14 @@ export type PiComputeHost = {
   env: PiComputeEnv;
   storage: DurableObjectStorage;
   log(event: string, fields: Record<string, unknown>): void;
-  /** Takes the owner's running spare agent container for a new agent thread. */
+  /** Takes the owner's running spare agent container for a new agent thread, and starts booting the next one. */
   claimAgentSpare?(
     owner: PiComputeOwner,
     threadId: string,
     holder?: string,
   ): Promise<{ sandboxId: string; slotAcquired?: boolean } | string | null>;
-  /** Called once a cold agent container slot is acquired, marking the owner eligible to prewarm a spare. */
-  afterContainerSlotAcquired?(owner: PiComputeOwner): void;
+  /** Called once a cold agent container slot is acquired: the owner just started a task. */
+  afterContainerSlotAcquired?(owner: PiComputeOwner, threadId: string): void;
 };
 
 export type PiComputeRecord = {
@@ -256,7 +256,7 @@ export const openPiComputeLease = async (
     const slotStarted = performance.now();
     if (!container.slotAcquired) {
       await acquireAgentContainerSlot(host.env, owner.ownerId, target.sandboxId, target.sessionId);
-      if (!container.spare) host.afterContainerSlotAcquired?.(owner);
+      if (!container.spare) host.afterContainerSlotAcquired?.(owner, threadId);
     }
     const slotMs = Math.round(performance.now() - slotStarted);
     sandbox = sandboxFor(host, { sandboxId: target.sandboxId, size, world, owner: owner.ownerId });

@@ -169,11 +169,26 @@ export abstract class OrchestratorPi extends OrchestratorCloudAgents {
   /** Bumped by each ask and each task start, so an older ask's answer never overrides a newer state. */
   private agentSpareGeneration = 0;
 
-  /** A task just started (in this chat): the next message may ask for a spare again (none boots now). */
-  protected resetAgentSpareThrottle(): void {
+  /** Scheduled agents' threads (and when they started): nobody waits on their next task, so they boot no spare. */
+  protected readonly scheduledAgentThreads = new Map<string, number>();
+
+  protected noteScheduledAgentThread(threadId: string): void {
+    const now = Date.now();
+    for (const [id, at] of this.scheduledAgentThreads) if (now - at > 60 * 60_000) this.scheduledAgentThreads.delete(id);
+    this.scheduledAgentThreads.set(threadId, now);
+  }
+
+  /**
+   * A task just started in this chat. One the user started boots the owner's next spare now: booting a new one takes
+   * 7-20 s, longer than the model takes to start a task, so a spare first booted at the user's next message would come
+   * too late for it, while waking this one later takes about a second. A scheduled agent boots none.
+   */
+  private afterTaskStarted(owner: { ownerId: string; conversationId: string }, threadId: string): void {
     this.agentSpareGeneration += 1;
     this.agentSpareIneligibleUntil = 0;
     this.agentSparePreparedAt = 0;
+    if (this.scheduledAgentThreads.has(threadId)) return;
+    this.prepareAgentSpareFor(owner.ownerId, owner.conversationId, "pi_claim");
   }
 
   /** False while the owner's last ask showed they may not have a spare agent container (plan, or no recent task). */
@@ -191,7 +206,7 @@ export abstract class OrchestratorPi extends OrchestratorCloudAgents {
   protected prepareAgentSpareFor(
     ownerId: string,
     conversationId: string,
-    source: "pi_composer" | "pi_turn",
+    source: "pi_composer" | "pi_turn" | "pi_claim",
   ): void {
     const now = Date.now();
     if (!conversationId) return;
@@ -202,7 +217,7 @@ export abstract class OrchestratorPi extends OrchestratorCloudAgents {
     const startedAt = performance.now();
     this.ctx.waitUntil(
       prepareOrchestratorAgentSpare({ env: this.env, ownerId, conversationId, source }).then((result) => {
-        // A task that started meanwhile (resetAgentSpareThrottle) outranks this older answer.
+        // A task that started meanwhile (afterTaskStarted) outranks this older answer.
         const current = generation === this.agentSpareGeneration;
         if (current && (result.eligible === false || result.status === 403 || result.status === 409)) {
           this.agentSpareIneligibleUntil = Date.now() + AGENT_SPARE_INELIGIBLE_RECHECK_MS;
@@ -224,8 +239,7 @@ export abstract class OrchestratorPi extends OrchestratorCloudAgents {
 
   /**
    * A new pi agent thread's first container: the owner's spare when one is reserved (the owner gate hands it out
-   * once). No replacement boots now: the owner's next turn boots one, so a spare never waits in a chat that starts no
-   * more tasks.
+   * once), and the next one starts booting unless a scheduled agent took it.
    */
   protected async claimPiAgentSpare(
     owner: import("../pi-agent-compute.js").PiComputeOwner,
@@ -240,7 +254,7 @@ export abstract class OrchestratorPi extends OrchestratorCloudAgents {
       })
       .catch(() => null);
     if (claimed) {
-      this.resetAgentSpareThrottle();
+      this.afterTaskStarted(owner, threadId);
       log("info", "agent_spare_claimed", {
         conversationId: owner.conversationId,
         threadId,
@@ -427,7 +441,7 @@ export abstract class OrchestratorPi extends OrchestratorCloudAgents {
           },
           claimAgentSpare: (owner, threadId, holder) =>
             this.claimPiAgentSpare(owner, threadId, holder),
-          afterContainerSlotAcquired: () => this.resetAgentSpareThrottle(),
+          afterContainerSlotAcquired: (owner, threadId) => this.afterTaskStarted(owner, threadId),
           agentStarted: (event) =>
             this.publishAgentLifecycleCard(event.turnId, Date.now(), {
               type: "agent-lifecycle",

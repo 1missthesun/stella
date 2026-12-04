@@ -23,7 +23,7 @@ type RuntimeVoiceState = {
   outputLevel: number;
 };
 
-const LEVEL_SAMPLE_MS = 24;
+const LEVEL_SAMPLE_MS = 33;
 const DEFAULT_RUNTIME_STATE: RuntimeVoiceState = {
   sessionState: "idle",
   isConnected: false,
@@ -211,11 +211,45 @@ export function VoiceRuntimeRoot() {
     [],
   );
 
-  const stopRuntimeSession = () => {
+  const stopLevelSampling = () => {
     if (levelTimerRef.current) {
       clearInterval(levelTimerRef.current);
       levelTimerRef.current = null;
     }
+  };
+
+  const syncLevelSampling = () => {
+    const shouldSample =
+      managerRef.current !== null &&
+      sessionStateRef.current === "connected" &&
+      inputActiveRef.current;
+    if (!shouldSample) {
+      stopLevelSampling();
+      return;
+    }
+    if (levelTimerRef.current) return;
+    levelTimerRef.current = setInterval(() => {
+      const manager = managerRef.current;
+      if (!manager || sessionStateRef.current !== "connected" || !inputActiveRef.current) {
+        stopLevelSampling();
+        return;
+      }
+      analyserRef.current = manager.getAnalyser();
+      outputAnalyserRef.current = manager.getOutputAnalyser();
+
+      publishRuntimeState({
+        sessionState: sessionStateRef.current,
+        isConnected: true,
+        isSpeaking: speakingRef.current,
+        isUserSpeaking: userSpeakingRef.current,
+        micLevel: computeEnergy(analyserRef.current),
+        outputLevel: computeEnergy(outputAnalyserRef.current),
+      });
+    }, LEVEL_SAMPLE_MS);
+  };
+
+  const stopRuntimeSession = () => {
+    stopLevelSampling();
     managerRef.current?.stop();
     managerRef.current = null;
     speakingRef.current = false;
@@ -269,14 +303,15 @@ export function VoiceRuntimeRoot() {
           sessionState,
           isConnected: sessionState === "connected",
           micLevel:
-            sessionState === "connected"
+            sessionState === "connected" && inputActiveRef.current
               ? publishedStateRef.current.micLevel
               : 0,
           outputLevel:
-            sessionState === "connected"
+            sessionState === "connected" && inputActiveRef.current
               ? publishedStateRef.current.outputLevel
               : 0,
         });
+        syncLevelSampling();
       },
       onSpeakingChange: (isSpeaking) => {
         speakingRef.current = isSpeaking;
@@ -296,20 +331,7 @@ export function VoiceRuntimeRoot() {
     managerRef.current = manager;
     managerRouteRevisionRef.current = voiceRouteRevision;
     manager.start();
-
-    levelTimerRef.current = setInterval(() => {
-      analyserRef.current = manager.getAnalyser();
-      outputAnalyserRef.current = manager.getOutputAnalyser();
-
-      publishRuntimeState({
-        sessionState: sessionStateRef.current,
-        isConnected: sessionStateRef.current === "connected",
-        isSpeaking: speakingRef.current,
-        isUserSpeaking: userSpeakingRef.current,
-        micLevel: computeEnergy(analyserRef.current),
-        outputLevel: computeEnergy(outputAnalyserRef.current),
-      });
-    }, LEVEL_SAMPLE_MS);
+    syncLevelSampling();
   }, [resolvedConversationId, sessionShouldRun]);
 
   useEffect(() => {
@@ -336,6 +358,10 @@ export function VoiceRuntimeRoot() {
       resolvedConversationId,
       state.isVoiceRtcActive,
     );
+    syncLevelSampling();
+    if (!state.isVoiceRtcActive) {
+      publishRuntimeState({ micLevel: 0, outputLevel: 0 });
+    }
   }, [resolvedConversationId, state.isVoiceRtcActive]);
 
   return null;

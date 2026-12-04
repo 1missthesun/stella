@@ -159,7 +159,10 @@ export class MicrophoneCapture {
   }
 
   private onAudio(capture: Capture, payload: Buffer): void {
-    const pcm = new Uint8Array(payload).buffer;
+    const pcm =
+      payload.byteOffset === 0 && payload.byteLength === payload.buffer.byteLength
+        ? (payload.buffer as ArrayBuffer)
+        : (payload.buffer.slice(payload.byteOffset, payload.byteOffset + payload.byteLength) as ArrayBuffer);
     if (capture.sink) {
       capture.sink.audio(pcm);
       return;

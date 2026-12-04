@@ -1,6 +1,6 @@
 const SAMPLE_RATE = 16_000;
 const HEADER_BYTES = 44;
-const INITIAL_SECONDS = 30;
+const INITIAL_SECONDS = 4;
 const WINDOW_SAMPLES = SAMPLE_RATE / 50;
 const SPEECH_MIN_LEVEL = 200;
 const SPEECH_OVER_FLOOR = 3;
@@ -12,12 +12,10 @@ const transferBuffer = (buffer: ArrayBuffer, length: number): ArrayBuffer =>
 export const DICTATION_MAX_SAMPLES = 15 * 60 * SAMPLE_RATE;
 
 export class PcmRecording {
-  private buffer: ArrayBuffer;
+  private buffer: ArrayBuffer | null = null;
   private samples = 0;
 
-  constructor(private readonly maxSamples = DICTATION_MAX_SAMPLES) {
-    this.buffer = new ArrayBuffer(HEADER_BYTES + INITIAL_SECONDS * SAMPLE_RATE * 2);
-  }
+  constructor(private readonly maxSamples = DICTATION_MAX_SAMPLES) {}
 
   get sampleCount(): number {
     return this.samples;
@@ -31,7 +29,13 @@ export class PcmRecording {
     const take = Math.min(pcm.length, this.maxSamples - this.samples);
     if (take <= 0) return;
     const needed = HEADER_BYTES + (this.samples + take) * 2;
-    if (needed > this.buffer.byteLength) {
+    if (!this.buffer) {
+      const initial = Math.min(
+        HEADER_BYTES + this.maxSamples * 2,
+        Math.max(needed, HEADER_BYTES + INITIAL_SECONDS * SAMPLE_RATE * 2),
+      );
+      this.buffer = new ArrayBuffer(initial);
+    } else if (needed > this.buffer.byteLength) {
       const grown = Math.min(
         HEADER_BYTES + this.maxSamples * 2,
         Math.max(needed, HEADER_BYTES + (this.buffer.byteLength - HEADER_BYTES) * 2),
@@ -45,6 +49,7 @@ export class PcmRecording {
   }
 
   hasSpeech(): boolean {
+    if (!this.buffer || this.samples < WINDOW_SAMPLES) return false;
     const pcm = new Int16Array(this.buffer, HEADER_BYTES, this.samples);
     const levels: number[] = [];
     for (let start = 0; start + WINDOW_SAMPLES <= pcm.length; start += WINDOW_SAMPLES) {
@@ -60,8 +65,10 @@ export class PcmRecording {
 
   toWav(): ArrayBuffer {
     const dataBytes = this.samples * 2;
-    const wav = transferBuffer(this.buffer, HEADER_BYTES + dataBytes);
-    this.buffer = new ArrayBuffer(HEADER_BYTES);
+    const wav = this.buffer
+      ? transferBuffer(this.buffer, HEADER_BYTES + dataBytes)
+      : new ArrayBuffer(HEADER_BYTES);
+    this.buffer = null;
     this.samples = 0;
     const view = new DataView(wav);
     const write = (offset: number, text: string) => {

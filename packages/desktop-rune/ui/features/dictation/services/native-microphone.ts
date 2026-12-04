@@ -33,14 +33,19 @@ const subscribe = (): boolean => {
 export const nativeMicrophoneSupported = (): boolean => true;
 
 let nativeReady = false;
+let nativeProbeSettled = false;
 
 export const nativeMicrophoneReady = (): boolean => nativeReady;
+
+/** True only after `reportDictationReady` confirmed native capture is unavailable (e.g. non-default mic selected). */
+export const nativeMicrophoneUnavailable = (): boolean => nativeProbeSettled && !nativeReady;
 
 export const reportDictationReady = async (ready: boolean): Promise<void> => {
   const answer = await api()
     ?.captureReady?.({ ready })
     .catch(() => null);
   nativeReady = answer?.native === true && subscribe();
+  if (ready) nativeProbeSettled = true;
 };
 
 export const armNativeMicrophone = (captureId: string): void =>

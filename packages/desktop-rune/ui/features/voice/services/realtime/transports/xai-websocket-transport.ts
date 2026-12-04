@@ -286,7 +286,7 @@ export class XaiWebSocketTransport implements RealtimeTransport {
     await this.mic.dispose();
     await this.player.dispose();
 
-    this.releaseMicrophoneCapture();
+    this.releaseMicrophoneCapture(true);
   }
 
   private sendRaw(event: Record<string, unknown>): void {
@@ -429,17 +429,17 @@ export class XaiWebSocketTransport implements RealtimeTransport {
       return;
     }
     this.sendRaw({ type: "input_audio_buffer.clear" });
-    this.releaseMicrophoneCapture();
+    this.releaseMicrophoneCapture(true);
   }
 
-  private releaseMicrophoneCapture(): void {
+  private releaseMicrophoneCapture(immediate = false): void {
     this.mic.detach();
     if (this.micStream) {
       this.micStream.getTracks().forEach((track) => track.stop());
       this.micStream = null;
     }
     if (this.micLease) {
-      this.micLease.release();
+      this.micLease.release(immediate ? { immediate: true } : undefined);
       this.micLease = null;
     }
   }

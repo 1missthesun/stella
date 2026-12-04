@@ -4,6 +4,7 @@ import { createSpeechTracker, estimateSpoken, type SpokenEstimate } from "@stell
 import { uiState } from "@/platform/ui-state";
 import {
   acquireSharedMicrophone,
+  isMicrophoneEnabled,
   setSharedMicrophoneKeepWarm,
   type SharedMicrophoneLease,
 } from "@/features/voice/services/shared-microphone";
@@ -17,6 +18,7 @@ import {
   NativeCapture,
   nativeMicrophoneReady,
   nativeMicrophoneSupported,
+  nativeMicrophoneUnavailable,
   warmNativeMicrophone,
 } from "./native-microphone";
 import { onDeviceDictationAvailable, OnDeviceDictationStream } from "./on-device-dictation";
@@ -73,11 +75,21 @@ type CaptureHandle = {
 const wait = (ms: number): Promise<void> =>
   new Promise((resolve) => setTimeout(resolve, ms));
 
-const rmsOf = (pcm: Int16Array): number => {
+const analyzePcm = (pcm: Int16Array): { rms: number; nonZero: boolean } => {
   let sum = 0;
-  for (let i = 0; i < pcm.length; i += 1) sum += pcm[i]! * pcm[i]!;
-  return pcm.length === 0 ? 0 : Math.sqrt(sum / pcm.length) / 0x8000;
+  let nonZero = false;
+  for (let i = 0; i < pcm.length; i += 1) {
+    const sample = pcm[i]!;
+    if (sample !== 0) nonZero = true;
+    sum += sample * sample;
+  }
+  return {
+    rms: pcm.length === 0 ? 0 : Math.sqrt(sum / pcm.length) / 0x8000,
+    nonZero,
+  };
 };
+
+const rmsOf = (pcm: Int16Array): number => analyzePcm(pcm).rms;
 
 const NATIVE_ROOM_RMS = 0.02;
 
@@ -353,8 +365,9 @@ export async function ensureDictationSuperFastWarm(): Promise<void> {
 
 /** `microphone`: the pointer or focus is on the microphone button, so a press is likely next. */
 export function warmDictationAudio(intent: { microphone?: boolean } = {}): void {
-  if (!nativeMicrophoneReady()) warmCapture.warmForIntent();
-  else if (intent.microphone) warmNativeMicrophone();
+  if (!intent.microphone) return;
+  if (nativeMicrophoneReady()) warmNativeMicrophone();
+  else if (nativeMicrophoneUnavailable() && isMicrophoneEnabled()) warmCapture.warmForIntent();
 }
 
 export function armBrowserMicrophone(): void {
@@ -389,6 +402,7 @@ export class DictationSession {
   private streamFailure: Error | null = null;
   private ingress: DictationIngressQueue | null = null;
   private durationLimitTimer: ReturnType<typeof setTimeout> | null = null;
+  private wakeVoiceTail: (() => void) | null = null;
   private cancelled = false;
   private stopRequested = false;
   private readonly meter = createDictationLevelMeter();
@@ -460,7 +474,17 @@ export class DictationSession {
     }
 
     try {
-      await Promise.race([this.live, wait(LIVE_TIMEOUT_MS)]);
+      let liveTimer: ReturnType<typeof setTimeout> | null = null;
+      try {
+        await Promise.race([
+          this.live,
+          new Promise<void>((resolve) => {
+            liveTimer = setTimeout(resolve, LIVE_TIMEOUT_MS);
+          }),
+        ]);
+      } finally {
+        if (liveTimer) clearTimeout(liveTimer);
+      }
       if (this.cancelled || this.needsKey) {
         await this.cleanup();
         this.settleCancelled();
@@ -563,6 +587,7 @@ export class DictationSession {
 
   async cancel(): Promise<void> {
     this.cancelled = true;
+    this.wakeVoiceTail?.();
     this.stream?.cancel();
     this.onDevice?.cancel();
     if (this.state === "transcribing") {
@@ -620,7 +645,8 @@ export class DictationSession {
       let native: NativeCapture | null = null;
       native = await NativeCapture.open(captureId, {
         onAudio: (pcm) => {
-          this.onFrame({ pcm, rms: aboveRoomNoise(rmsOf(pcm)) }, true);
+          const { rms, nonZero } = analyzePcm(pcm);
+          this.onFrame({ pcm, rms: aboveRoomNoise(rms) }, true, nonZero);
           if (native && !this.heard && this.silentSamples >= NATIVE_SILENT_SAMPLES) {
             native.discard();
             void this.onNativeFailed("It delivered only silence.");
@@ -694,7 +720,7 @@ export class DictationSession {
     for (const pcm of held) this.forward(pcm);
   }
 
-  private onFrame(frame: WorkletFrame, native = false): void {
+  private onFrame(frame: WorkletFrame, native = false, nonZero?: boolean): void {
     if (import.meta.env.DEV && this.marks.firstFrame === undefined) {
       this.marks.firstFrame = performance.now() - this.pressedAt;
       const marks = this.marks;
@@ -709,9 +735,11 @@ export class DictationSession {
     this.record(frame.pcm);
     if (!this.heard) {
       this.silentSamples += frame.pcm.length;
-      this.heard =
-        (!native && this.silentSamples >= SILENT_LIVE_SAMPLES) ||
-        frame.pcm.some((sample) => sample !== 0);
+      const hasSample =
+        nonZero !== undefined
+          ? nonZero
+          : frame.rms > 0 || frame.pcm.some((sample) => sample !== 0);
+      this.heard = (!native && this.silentSamples >= SILENT_LIVE_SAMPLES) || hasSample;
       if (this.heard) this.markLive();
     }
     if (this.recording.full && this.state === "listening") {
@@ -733,12 +761,24 @@ export class DictationSession {
 
   private async voiceTail(): Promise<void> {
     const deadline = performance.now() + VOICE_TAIL_MAX_MS;
-    while (
-      performance.now() < deadline &&
-      performance.now() - this.lastVoiceAt < VOICE_TAIL_QUIET_MS &&
-      !this.cancelled
-    ) {
-      await wait(10);
+    while (!this.cancelled) {
+      const now = performance.now();
+      const untilDeadline = deadline - now;
+      const untilQuiet = VOICE_TAIL_QUIET_MS - (now - this.lastVoiceAt);
+      const waitMs = Math.min(untilDeadline, untilQuiet);
+      if (waitMs <= 0) break;
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(() => {
+          if (this.wakeVoiceTail === wake) this.wakeVoiceTail = null;
+          resolve();
+        }, Math.ceil(waitMs));
+        const wake = () => {
+          clearTimeout(timer);
+          if (this.wakeVoiceTail === wake) this.wakeVoiceTail = null;
+          resolve();
+        };
+        this.wakeVoiceTail = wake;
+      });
     }
   }
 

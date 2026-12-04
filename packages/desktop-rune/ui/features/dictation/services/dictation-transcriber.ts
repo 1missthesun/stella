@@ -143,15 +143,20 @@ const transcribeWithOwnKey = async (wav: ArrayBuffer, signal?: AbortSignal): Pro
   }
   signal?.throwIfAborted();
   const requestId = crypto.randomUUID();
-  const onAbort = () => api.cancelOpenRouter?.({ requestId });
+  let rejectAborted: ((reason?: unknown) => void) | null = null;
+  const onAbort = () => {
+    api.cancelOpenRouter?.({ requestId });
+    rejectAborted?.(signal?.reason);
+  };
   signal?.addEventListener("abort", onAbort, { once: true });
   try {
     const aborted = new Promise<never>((_, reject) => {
-      signal?.addEventListener("abort", () => reject(signal.reason), { once: true });
+      rejectAborted = reject;
     });
     const { text } = await Promise.race([api.transcribeWithOpenRouter({ requestId, wav }), aborted]);
     return text.trim();
   } finally {
+    rejectAborted = null;
     signal?.removeEventListener("abort", onAbort);
   }
 };

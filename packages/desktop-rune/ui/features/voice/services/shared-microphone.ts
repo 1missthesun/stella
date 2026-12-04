@@ -38,7 +38,13 @@ export async function setSharedMicrophoneKeepWarm(keepWarm: boolean): Promise<vo
   if (keepWarm && !warmRelease) {
     const { media, release } = await useMediaPage();
     warmRelease = release;
-    await media.invoke("setSharedMicrophoneKeepWarm", [true]);
+    try {
+      await media.invoke("setSharedMicrophoneKeepWarm", [true]);
+    } catch (error) {
+      if (warmRelease === release) warmRelease = null;
+      release();
+      throw error;
+    }
     return;
   }
   if (!keepWarm && warmRelease) {

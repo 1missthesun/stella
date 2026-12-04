@@ -165,7 +165,7 @@ export class WebRTCMediaSession {
       this.pc = null;
     }
 
-    this.releaseMicrophoneCapture();
+    this.releaseMicrophoneCapture(true);
     this.sender = null;
 
     if (this.audioElement) {
@@ -391,7 +391,7 @@ export class WebRTCMediaSession {
     }
   }
 
-  private releaseMicrophoneCapture(): void {
+  private releaseMicrophoneCapture(immediate = false): void {
     if (this.inputSourceNode) {
       try {
         this.inputSourceNode.disconnect();
@@ -403,7 +403,7 @@ export class WebRTCMediaSession {
       this.localStream = null;
     }
     if (this.micLease) {
-      this.micLease.release();
+      this.micLease.release(immediate ? { immediate: true } : undefined);
       this.micLease = null;
     }
     this.inputTrack = null;

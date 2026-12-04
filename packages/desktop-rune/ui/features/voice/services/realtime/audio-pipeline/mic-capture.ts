@@ -18,12 +18,27 @@ export class MicCapture {
     const { onChunk, ...rest } = options;
     this.ready = useMediaPage()
       .then(async ({ media, release }) => {
-        this.release = release;
-        const object = await media.create("MicCapture", [rest], (name, args) => {
-          if (name === "chunk" && !this.disposed) onChunk(String(args[0]));
-        });
-        this.object = object;
-        return object;
+        if (this.disposed) {
+          release();
+          return null;
+        }
+        try {
+          const object = await media.create("MicCapture", [rest], (name, args) => {
+            if (name === "chunk" && !this.disposed) onChunk(String(args[0]));
+          });
+          if (this.disposed) {
+            await object.call("dispose").catch(() => undefined);
+            object.drop();
+            release();
+            return null;
+          }
+          this.release = release;
+          this.object = object;
+          return object;
+        } catch (error) {
+          release();
+          throw error;
+        }
       })
       .catch((error: Error) => {
         console.debug("[mic-capture] media page unavailable:", error.message);

@@ -48,22 +48,27 @@ export class WebRTCMediaSession {
       this.throwIfCanceled(signal);
     }
     this.release = release;
-    this.object = await media.create(
-      "WebRTCMediaSession",
-      [{ dataChannelLabel: this.options.dataChannelLabel, logPrefix: this.options.logPrefix }],
-      (name, args) => this.onEvent(name, args),
-      (name, args) => {
-        if (name !== "sdpFetch") throw new Error(`Unknown callback ${name}`);
-        return this.options.sdpFetch(String(args[0] ?? ""), this.openSignal ?? signal);
-      },
-    );
-    if (this.closed) {
-      await this.dispose();
+    try {
+      this.object = await media.create(
+        "WebRTCMediaSession",
+        [{ dataChannelLabel: this.options.dataChannelLabel, logPrefix: this.options.logPrefix }],
+        (name, args) => this.onEvent(name, args),
+        (name, args) => {
+          if (name !== "sdpFetch") throw new Error(`Unknown callback ${name}`);
+          return this.options.sdpFetch(String(args[0] ?? ""), this.openSignal ?? signal);
+        },
+      );
+      if (this.closed) {
+        await this.dispose();
+        this.throwIfCanceled(signal);
+      }
+      if (this.micEnabled) await this.object.call("setMicEnabled", [true]);
+      await this.object.call("open", [], signal);
       this.throwIfCanceled(signal);
+    } catch (error) {
+      await this.dispose();
+      throw error;
     }
-    if (this.micEnabled) await this.object.call("setMicEnabled", [true]);
-    await this.object.call("open", [], signal);
-    this.throwIfCanceled(signal);
   }
 
   private onEvent(name: string, args: unknown[]) {

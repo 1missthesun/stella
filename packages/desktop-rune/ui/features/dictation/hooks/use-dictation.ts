@@ -201,10 +201,18 @@ export const useDictation = ({
   useEffect(() => {
     if (state !== "listening") return;
     const startedAt = performance.now();
-    const id = setInterval(() => {
-      setElapsedMs(performance.now() - startedAt);
-    }, 250);
-    return () => clearInterval(id);
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const schedule = () => {
+      const elapsed = performance.now() - startedAt;
+      const wholeSec = Math.floor(elapsed / 1000);
+      setElapsedMs((prev) => (prev === wholeSec * 1000 ? prev : wholeSec * 1000));
+      const nextTickMs = Math.max(50, (wholeSec + 1) * 1000 - elapsed);
+      timer = setTimeout(schedule, nextTickMs);
+    };
+    timer = setTimeout(schedule, 1000);
+    return () => {
+      if (timer) clearTimeout(timer);
+    };
   }, [state]);
 
   const stop = useCallback(async () => {

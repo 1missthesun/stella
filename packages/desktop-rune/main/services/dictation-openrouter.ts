@@ -53,16 +53,24 @@ export const transcribeWithOpenRouter = async (
 ): Promise<{ text: string }> => {
   const apiKey = stellaDataDir ? getLocalLlmCredential(stellaDataDir, OPENROUTER_PROVIDER) : null;
   if (!apiKey) throw new Error("Add an OpenRouter API key to use dictation.");
-  const bytes = Buffer.from(wav instanceof Uint8Array ? wav : new Uint8Array(wav));
+  const bytes =
+    wav instanceof Uint8Array
+      ? Buffer.from(wav.buffer, wav.byteOffset, wav.byteLength)
+      : Buffer.from(wav);
   if (bytes.byteLength > MAX_BYTES) throw new Error("That recording is longer than 15 minutes.");
   if (bytes.byteLength <= WAV_HEADER_BYTES || bytes.toString("ascii", 0, 4) !== "RIFF") {
     throw new Error("Dictation audio was empty.");
   }
   const pcm = bytes.subarray(WAV_HEADER_BYTES);
+  const singleSegment = pcm.byteLength <= SEGMENT_BYTES;
   const parts: string[] = [];
   for (let offset = 0; offset < pcm.byteLength; offset += SEGMENT_BYTES) {
     signal.throwIfAborted();
     const segment = pcm.subarray(offset, offset + SEGMENT_BYTES);
+    const wavData =
+      singleSegment && offset === 0
+        ? bytes.toString("base64")
+        : Buffer.concat([wavHeader(segment.byteLength), segment]).toString("base64");
     const response = await fetch(TRANSCRIPTIONS_URL, {
       method: "POST",
       headers: {
@@ -74,7 +82,7 @@ export const transcribeWithOpenRouter = async (
       body: JSON.stringify({
         model: MODEL,
         input_audio: {
-          data: Buffer.concat([wavHeader(segment.byteLength), segment]).toString("base64"),
+          data: wavData,
           format: "wav",
         },
       }),

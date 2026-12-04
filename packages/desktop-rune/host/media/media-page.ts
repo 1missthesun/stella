@@ -13,13 +13,13 @@ import type { AnalyserFrame, FromPage, HandleRef, MediaPageCaps, ToPage } from "
 const ELEMENT_ID = "stella-media-page";
 const SCHEME = "stella-media";
 const PAGE_URL = `${SCHEME}://page/index.html`;
-const LINGER_MS = 60_000;
+const LINGER_MS = 15_000;
 const READY_TIMEOUT_MS = 30_000;
 const SAMPLE_INTERVAL_MS = 33;
 const SAMPLE_IDLE_MS = 500;
 const BUILD_SCRIPT = path.join(import.meta.dir, "build.ts");
 
-type Waiter = { resolve(value: unknown): void; reject(error: Error): void };
+type Waiter = { resolve(value: unknown): void; reject(error: Error): void; cleanup?: () => void };
 type EventSink = (name: string, args: unknown[]) => void;
 type CallbackHandler = (name: string, args: unknown[]) => unknown;
 
@@ -80,6 +80,7 @@ class MediaPage {
   private frames = new Map<string, AnalyserFrame | null>();
   private sampleTimer: ReturnType<typeof setInterval> | null = null;
   private lastSampleWanted = 0;
+  private wantTime = false;
   private chromium: ChromiumMediaHost | null = null;
   /** Restarts the pending page's start window (a second Chromium launch). */
   private armReadyTimer: (() => void) | null = null;
@@ -182,7 +183,10 @@ class MediaPage {
 
   /** Everything the page held is gone: its objects, pending calls, streams and frames. */
   private dropPageState(reason: string) {
-    for (const waiter of this.pending.values()) waiter.reject(new Error(`Media page closed (${reason}).`));
+    for (const waiter of this.pending.values()) {
+      waiter.cleanup?.();
+      waiter.reject(new Error(`Media page closed (${reason}).`));
+    }
     this.pending.clear();
     for (const sink of this.sinks.values()) sink("pageClosed", [reason]);
     this.sinks.clear();
@@ -190,6 +194,7 @@ class MediaPage {
     for (const reader of this.streams.values()) void reader.cancel().catch(() => {});
     this.streams.clear();
     this.frames.clear();
+    this.wantTime = false;
     this.stopSampling();
   }
 
@@ -259,6 +264,7 @@ class MediaPage {
       if (message.t !== "call" && message.t !== "new") return;
       const waiter = this.pending.get(message.id);
       this.pending.delete(message.id);
+      waiter?.cleanup?.();
       waiter?.reject(error);
     });
   }
@@ -282,6 +288,7 @@ class MediaPage {
         const waiter = this.pending.get(message.id);
         this.pending.delete(message.id);
         if (!waiter) return;
+        waiter.cleanup?.();
         if (message.ok) waiter.resolve(message.value);
         else {
           const error = new Error(message.error ?? "Media call failed");
@@ -318,16 +325,21 @@ class MediaPage {
   private call<T>(handle: number, method: string, args: unknown[], signal?: AbortSignal): Promise<T> {
     const id = this.nextId++;
     return new Promise<T>((resolve, reject) => {
-      this.pending.set(id, { resolve: resolve as (value: unknown) => void, reject });
+      let cleanup: (() => void) | undefined;
       if (signal) {
         const abort = () => this.running && this.post({ t: "abort", id });
         if (signal.aborted) abort();
-        else signal.addEventListener("abort", abort, { once: true });
+        else {
+          signal.addEventListener("abort", abort, { once: true });
+          cleanup = () => signal.removeEventListener("abort", abort);
+        }
       }
+      this.pending.set(id, { resolve: resolve as (value: unknown) => void, reject, cleanup });
       try {
         this.post({ t: "call", id, handle, method, args });
       } catch (error) {
         this.pending.delete(id);
+        cleanup?.();
         reject(error);
       }
     });
@@ -412,7 +424,11 @@ class MediaPage {
           this.streams.delete(stream);
           this.post({ t: "chunk", stream, done: true });
         } else {
-          this.post({ t: "chunk", stream, data: value ? Buffer.from(value).toString("base64") : "" });
+          this.post({
+            t: "chunk",
+            stream,
+            data: value ? Buffer.from(value.buffer, value.byteOffset, value.byteLength).toString("base64") : "",
+          });
         }
       },
       (error: Error) => {
@@ -429,18 +445,30 @@ class MediaPage {
     return this.frames.get(`${handle}:${name}`);
   }
 
+  /** Requests time-domain data in subsequent analyser samples (omitted by default to cut IPC overhead). */
+  requestTimeSamples() {
+    if (this.wantTime) return;
+    this.wantTime = true;
+    if (this.running) this.post({ t: "sample", time: true });
+  }
+
+  private sampleMessage(): ToPage {
+    return this.wantTime ? { t: "sample", time: true } : { t: "sample" };
+  }
+
   private startSampling() {
     if (this.sampleTimer || !this.running) return;
     this.sampleTimer = setInterval(() => {
       if (!this.running || Date.now() - this.lastSampleWanted > SAMPLE_IDLE_MS) return this.stopSampling();
-      this.post({ t: "sample" });
+      this.post(this.sampleMessage());
     }, SAMPLE_INTERVAL_MS);
-    this.post({ t: "sample" });
+    this.post(this.sampleMessage());
   }
 
   private stopSampling() {
     if (this.sampleTimer) clearInterval(this.sampleTimer);
     this.sampleTimer = null;
+    this.wantTime = false;
   }
 
   /** Whether any live media/voice session currently holds this page open. */
@@ -478,6 +506,10 @@ export class PageObject {
 
   frame(name: string) {
     return this.page.frame(this.handle, name);
+  }
+
+  requestTimeSamples() {
+    this.page.requestTimeSamples();
   }
 
   get ref(): HandleRef {

@@ -6,6 +6,7 @@
 
 import type { PlayOptions } from "../../../../../host/media/page/dom/features/voice/services/read-aloud/read-aloud-player";
 import type { AudioStreamPlayback } from "../../../../../host/platform/audio-player";
+import { uiState } from "@/platform/ui-state";
 import { mediaPage, useMediaPage } from "../../../../host/media-client";
 import { bytesToBase64 } from "../../../../host/base64";
 
@@ -113,7 +114,23 @@ const start = async (options: PlayOptions, g: number) => {
 };
 
 export async function playReadAloud(encoded: ArrayBuffer, options: PlayOptions = {}): Promise<void> {
-  await playOnPage(encoded, options, claim());
+  const g = claim();
+  if (enginePlaysStreams()) {
+    const preferredSpeaker = uiState.getItem("stella-preferred-speaker-id") || null;
+    const makeBody = () =>
+      new ReadableStream<Uint8Array>({
+        start(controller) {
+          if (encoded.byteLength > 0) controller.enqueue(new Uint8Array(encoded));
+          controller.close();
+        },
+      });
+    let outcome = await playOnEngine(makeBody(), options, g, preferredSpeaker);
+    if (outcome === "failed" && preferredSpeaker && owns(g)) {
+      outcome = await playOnEngine(makeBody(), options, g, null);
+    }
+    if (outcome !== "failed" || !owns(g)) return;
+  }
+  await playOnPage(encoded, options, g);
 }
 
 async function playOnPage(encoded: ArrayBuffer, options: PlayOptions, g: number): Promise<void> {
@@ -143,8 +160,17 @@ export function canStreamReadAloud(): boolean {
  * playback or a stop replaced it first ("stopped"), or "failed" when this engine can't stream or the
  * bytes didn't start playing (nothing is left playing then).
  */
-async function playOnEngine(body: ReadableStream<Uint8Array>, options: PlayOptions): Promise<"playing" | "stopped" | "failed"> {
-  const playback = globalThis.stella?.host?.playAudioStream({ volume: 1, deviceId: null, format: "mp3" }) ?? null;
+async function playOnEngine(
+  body: ReadableStream<Uint8Array>,
+  options: PlayOptions,
+  g: number,
+  deviceId: string | null = uiState.getItem("stella-preferred-speaker-id") || null,
+): Promise<"playing" | "stopped" | "failed"> {
+  if (!owns(g)) {
+    void body.cancel().catch(() => undefined);
+    return "stopped";
+  }
+  const playback = globalThis.stella?.host?.playAudioStream({ volume: 1, deviceId, format: "mp3" }) ?? null;
   if (!playback) {
     void body.cancel().catch(() => undefined);
     return "failed";
@@ -189,10 +215,17 @@ async function playOnEngine(body: ReadableStream<Uint8Array>, options: PlayOptio
     engineStream = null;
     publish();
     // Only a playback that started has ended; one that never started falls back below instead.
-    if (started && end !== "stopped") options.onEnded?.();
+    if (started && end !== "stopped" && owns(g)) options.onEnded?.();
   });
-  if (await playback.playing) return "playing";
-  if (stopped) return "stopped";
+  if (await playback.playing) {
+    if (!owns(g) || stopped) {
+      if (engineStream === stream) stopEngineStream();
+      else stream.stop();
+      return "stopped";
+    }
+    return "playing";
+  }
+  if (stopped || !owns(g)) return "stopped";
   if (engineStream === stream) stopEngineStream();
   else stream.stop();
   return "failed";
@@ -258,7 +291,7 @@ export async function playReadAloudStream(response: Response, options: PlayOptio
   const [live, kept] = body.tee();
   const dropKeptCopy = () => void kept.cancel().catch(() => undefined);
   if (enginePlaysStreams()) {
-    const outcome = await playOnEngine(live, options);
+    const outcome = await playOnEngine(live, options, g);
     if (outcome !== "failed" || !owns(g)) {
       dropKeptCopy();
       return;

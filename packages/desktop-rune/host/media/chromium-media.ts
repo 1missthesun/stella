@@ -92,7 +92,7 @@ export class ChromiumMediaHost {
     }
     if (this.stopped) return;
     try {
-      await this.launch(binary && UNSANDBOXED.has(binary) ? ["--no-sandbox"] : []);
+      await this.launch(binary, binary && UNSANDBOXED.has(binary) ? ["--no-sandbox"] : []);
     } catch (error) {
       if (this.stopped) return;
       if (UNSANDBOXED.has(binary) || !NO_USABLE_SANDBOX.test(this.lastStderr)) return this.fail(error as Error);
@@ -100,7 +100,7 @@ export class ChromiumMediaHost {
       UNSANDBOXED.add(binary);
       this.callbacks.relaunching?.();
       try {
-        await this.launch(["--no-sandbox"]);
+        await this.launch(binary, ["--no-sandbox"]);
       } catch (retryError) {
         if (!this.stopped) this.fail(retryError as Error);
       }
@@ -112,10 +112,10 @@ export class ChromiumMediaHost {
     this.stop();
   }
 
-  private async launch(extraArgs: string[]) {
+  private async launch(binary: string, extraArgs: string[]) {
+    if (this.stopped) return;
     this.stage = "starting";
     this.launching = true;
-    const binary = await ensureChromium();
     this.profileDir = mkdtempSync(path.join(os.tmpdir(), "stella-media-"));
     const profileDir = this.profileDir;
     const proc = new ChromiumProcess(profileDir, binary, (exit) => {
@@ -133,14 +133,17 @@ export class ChromiumMediaHost {
     process.once("exit", killOnExit);
     proc.once("exit", () => process.off("exit", killOnExit));
     this.stage = "connecting";
-    await proc.send("Browser.getVersion");
+    const [, { targetInfos }] = await Promise.all([
+      proc.send("Browser.grantPermissions", { origin: ORIGIN, permissions: ["audioCapture"] }),
+      proc.send<{ targetInfos: { targetId: string; type: string }[] }>("Target.getTargets"),
+    ]);
     if (this.stopped) return;
-    await proc.send("Browser.grantPermissions", { origin: ORIGIN, permissions: ["audioCapture"] });
     this.stage = "attaching";
-    const { targetInfos } = await proc.send<{ targetInfos: { targetId: string; type: string }[] }>("Target.getTargets");
     const targetId = targetInfos.find((t) => t.type === "page")?.targetId
       ?? (await proc.send<{ targetId: string }>("Target.createTarget", { url: "about:blank" })).targetId;
+    if (this.stopped) return;
     const { sessionId } = await proc.send<{ sessionId: string }>("Target.attachToTarget", { targetId, flatten: true });
+    if (this.stopped) return;
     this.sessionId = sessionId;
     proc.onSession(sessionId, (m) => this.onEvent(m));
     this.launchedAt = performance.now();
@@ -209,7 +212,7 @@ export class ChromiumMediaHost {
     const proc = this.proc;
     const sessionId = this.sessionId;
     if (!proc || !sessionId || this.stopped) throw new Error("The media page is not running.");
-    void proc.send("Runtime.evaluate", { expression: `window.__stellaBridge.receive(${JSON.stringify(message)})` }, sessionId)
+    void proc.send("Runtime.evaluate", { expression: `window.__stellaBridge.receive(${JSON.stringify(message)})`, silent: true }, sessionId)
       .catch((error: Error) => console.error("[media] post failed:", error.message));
   }
 

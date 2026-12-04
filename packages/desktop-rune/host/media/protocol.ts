@@ -5,7 +5,7 @@
 
 export type HandleRef = { $h: number };
 
-export type AnalyserFrame = { freq: string; time: string };
+export type AnalyserFrame = { freq: string; time?: string };
 
 export type ToPage =
   | { t: "state"; values: Record<string, string | null> }
@@ -15,7 +15,7 @@ export type ToPage =
   | { t: "drop"; handle: number }
   | { t: "cbret"; id: number; ok: boolean; value?: unknown; error?: string }
   | { t: "chunk"; stream: number; data?: string; done?: boolean; error?: string }
-  | { t: "sample" };
+  | { t: "sample"; time?: boolean };
 
 export type FromPage =
   | { t: "hello"; caps: MediaPageCaps }

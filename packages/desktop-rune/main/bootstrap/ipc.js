@@ -65,6 +65,7 @@ import { t } from "../services/i18n-service.js";
 import { buildAndUploadWebRenderer } from "../services/app-source/web-renderer.js";
 import { assertHeadSigned, signCommit, signHead } from "../launcher-client.js";
 import { getMainLogger } from "../observability/main-logger.js";
+import { startupAppPainted } from "../observability/app-paint.js";
 import { buildBrowserExtensionClientsState, readBrowserExtensionRouting, saveBrowserExtensionRouting, } from "../services/browser-extension-routing-store.js";
 import { openDraftPreview } from "../../host/services/draft-preview.ts";
 import { isInstalledProduct } from "../app-identity.js";
@@ -160,33 +161,45 @@ export const registerBootstrapIpcHandlers = (context, resetFlows) => {
         if (!isStellaBrowserBridgeBinaryInstalled()) {
             throw new Error(BROWSER_BRIDGE_MISSING_ERROR);
         }
+        await state.startInAppBrowserBootstrapServer?.();
         startStellaBrowserBridge(context);
         return await ensureInAppBrowserAgentRouting(capability);
     };
-    if (!state.inAppBrowserBootstrapServer) {
-        state.inAppBrowserBootstrapServer = new InAppBrowserBootstrapServer({
-            token: randomUUID(),
-            ensureReady: ensureInAppBrowserReady,
-            log: (event, fields) => getMainLogger()?.warn(event, fields),
-            getExtensionStatus: async () => {
-                if (!isStellaBrowserBridgeBinaryInstalled())
-                    return false;
-                const resource = state.stellaBrowserBridgeService;
-                if (!resource || resource.getStatus?.().state !== "connected") {
-                    extensionStatusSettlesAt = performance.now() + EXTENSION_STATUS_SETTLE_MS;
-                    startStellaBrowserBridge(context);
-                    return null;
-                }
-                const connected = await resource.getExtensionStatus();
-                if (!connected && performance.now() < extensionStatusSettlesAt)
-                    return null;
-                return connected;
-            },
-        });
-        void state.inAppBrowserBootstrapServer.start().catch((error) => {
+    let inAppBrowserBootstrapStartPromise = null;
+    state.startInAppBrowserBootstrapServer = () => {
+        if (state.isQuitting || state.processRuntime.isShuttingDown()) {
+            return Promise.resolve();
+        }
+        if (inAppBrowserBootstrapStartPromise) {
+            return inAppBrowserBootstrapStartPromise;
+        }
+        if (!state.inAppBrowserBootstrapServer) {
+            state.inAppBrowserBootstrapServer = new InAppBrowserBootstrapServer({
+                token: randomUUID(),
+                ensureReady: ensureInAppBrowserReady,
+                log: (event, fields) => getMainLogger()?.warn(event, fields),
+                getExtensionStatus: async () => {
+                    if (!isStellaBrowserBridgeBinaryInstalled())
+                        return false;
+                    const resource = state.stellaBrowserBridgeService;
+                    if (!resource || resource.getStatus?.().state !== "connected") {
+                        extensionStatusSettlesAt = performance.now() + EXTENSION_STATUS_SETTLE_MS;
+                        startStellaBrowserBridge(context);
+                        return null;
+                    }
+                    const connected = await resource.getExtensionStatus();
+                    if (!connected && performance.now() < extensionStatusSettlesAt)
+                        return null;
+                    return connected;
+                },
+            });
+        }
+        inAppBrowserBootstrapStartPromise = state.inAppBrowserBootstrapServer.start().catch((error) => {
+            inAppBrowserBootstrapStartPromise = null;
             console.error("[in-app-browser] Failed to start lazy initialization server:", error);
         });
-    }
+        return inAppBrowserBootstrapStartPromise;
+    };
     const inAppBrowser = createInAppBrowserApi({
         service: state.inAppBrowserService,
         ensureAgentRouting: ensureInAppBrowserAgentRouting,
@@ -227,6 +240,26 @@ export const registerBootstrapIpcHandlers = (context, resetFlows) => {
             }
         }, POST_READY_NATIVE_DELAY_MS);
     };
+    let wakewordEnabledForRuntime = false;
+    let voiceRuntimeOverlayClaimed = false;
+    const syncVoiceRuntimeOverlay = () => {
+        if (state.isQuitting || state.processRuntime.isShuttingDown()) {
+            return;
+        }
+        const needed = wakewordEnabledForRuntime || services.uiStateService.state.isVoiceRtcActive;
+        if (needed) {
+            voiceRuntimeOverlayClaimed = true;
+            // warmForStartup() mounts VoiceRuntimeRoot and immediately conceals the overlay on
+            // Windows/Linux so no transparent screen-spanning window stays shown.
+            void state.overlayController?.warmForStartup();
+        }
+        else if (voiceRuntimeOverlayClaimed) {
+            voiceRuntimeOverlayClaimed = false;
+            if (state.overlayController?.getWindow()) {
+                state.overlayController.scheduleIdleDestroy();
+            }
+        }
+    };
     const uiApi = createUiApi({
         uiState: services.uiStateService.state,
         windowManager: state.windowManager,
@@ -239,6 +272,9 @@ export const registerBootstrapIpcHandlers = (context, resetFlows) => {
                 scheduleGlobalInputHooksAfterAppReady(context);
                 schedulePostReadyNativeServices();
             }
+        },
+        onVoiceActivated: () => {
+            syncVoiceRuntimeOverlay();
         },
         deactivateVoiceModes: () => services.uiStateService.deactivateVoiceModes(),
     });
@@ -561,14 +597,40 @@ export const registerBootstrapIpcHandlers = (context, resetFlows) => {
         getService: () => state.appSourceService ?? null,
         appPartition: config.sessionPartition,
     });
-    const toggleRealtimeVoiceImpl = () => toggleRealtimeVoice({
-        uiStateService: services.uiStateService,
-    });
+    const toggleRealtimeVoiceImpl = () => {
+        // toggleRealtimeVoice validates selectedCloudConversationId before activating;
+        // onVoiceActiveChanged runs syncVoiceRuntimeOverlay() only after validation succeeds.
+        toggleRealtimeVoice({
+            uiStateService: services.uiStateService,
+        });
+    };
     let wakeword = null;
+    let wakewordDisposed = false;
     let wakewordPausedForVoice = services.uiStateService.state.isVoiceRtcActive;
     let wakewordPausedForDictation = false;
     const syncWakewordPause = () => {
         wakeword?.setPaused(wakewordPausedForVoice || wakewordPausedForDictation);
+    };
+    const ensureWakeword = (threshold) => {
+        if (wakewordDisposed) {
+            return null;
+        }
+        if (!wakeword) {
+            const effectiveThreshold = typeof threshold === "number"
+                ? threshold
+                : (lifecycle.getStellaDataDir() ? loadLocalPreferences(lifecycle.getStellaDataDir()).wakeWordThreshold : 0.6);
+            wakeword = new WakewordService({
+                threshold: effectiveThreshold,
+                onWake: (event) => {
+                    if (services.uiStateService.state.isVoiceRtcActive)
+                        return;
+                    console.log(`[wakeword] detected "${event.model}" (score=${event.score.toFixed(3)})`);
+                    toggleRealtimeVoiceImpl();
+                },
+            });
+            syncWakewordPause();
+        }
+        return wakeword;
     };
     const voice = createVoiceApi({
         uiState: services.uiStateService.state,
@@ -618,28 +680,30 @@ export const registerBootstrapIpcHandlers = (context, resetFlows) => {
     services.uiStateService.onVoiceActiveChanged((active) => {
         wakewordPausedForVoice = active;
         syncWakewordPause();
+        syncVoiceRuntimeOverlay();
     });
     syncWakewordPause();
-    state.processRuntime.setManagedTimeout(() => {
+    void startupAppPainted.then(() => {
+        if (wakewordDisposed || state.isQuitting || state.processRuntime.isShuttingDown()) {
+            return;
+        }
         const stellaDataDir = lifecycle.getStellaDataDir();
-        const wakePrefs = stellaDataDir
-            ? loadLocalPreferences(stellaDataDir)
-            : { wakeWordEnabled: false, wakeWordThreshold: 0.6 };
-        wakeword = new WakewordService({
-            threshold: wakePrefs.wakeWordThreshold,
-            onWake: (event) => {
-                if (services.uiStateService.state.isVoiceRtcActive)
-                    return;
-                console.log(`[wakeword] detected "${event.model}" (score=${event.score.toFixed(3)})`);
-                toggleRealtimeVoiceImpl();
-            },
-        });
-        syncWakewordPause();
-        wakeword.setEnabled(wakePrefs.wakeWordEnabled);
-    }, 0);
+        if (!stellaDataDir) {
+            return;
+        }
+        const wakePrefs = loadLocalPreferences(stellaDataDir);
+        if (wakePrefs.wakeWordEnabled) {
+            wakewordEnabledForRuntime = true;
+            ensureWakeword(wakePrefs.wakeWordThreshold)?.setEnabled(true);
+            syncVoiceRuntimeOverlay();
+        }
+    });
     const restartWakewordAfterResume = () => wakeword?.restart();
     powerMonitor.on("resume", restartWakewordAfterResume);
     const disposeWakeword = () => {
+        wakewordDisposed = true;
+        wakewordEnabledForRuntime = false;
+        voiceRuntimeOverlayClaimed = false;
         powerMonitor.removeListener("resume", restartWakewordAfterResume);
         wakeword?.dispose();
         wakeword = null;
@@ -698,7 +762,16 @@ export const registerBootstrapIpcHandlers = (context, resetFlows) => {
         voice: voice.api,
         wakeWord: createWakeWordApi({
             getStellaDataDir: lifecycle.getStellaDataDir,
-            setListening: (enabled) => wakeword?.setEnabled(enabled),
+            setListening: (enabled) => {
+                wakewordEnabledForRuntime = Boolean(enabled);
+                if (enabled) {
+                    ensureWakeword()?.setEnabled(true);
+                }
+                else {
+                    wakeword?.setEnabled(false);
+                }
+                syncVoiceRuntimeOverlay();
+            },
         }),
         website: websiteApi,
     }));

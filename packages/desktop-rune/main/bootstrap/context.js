@@ -78,6 +78,7 @@ export const createBaseBootstrapContext = (config) => {
         inAppBrowserService: null,
         inAppBrowserCdpAdapter: null,
         inAppBrowserBootstrapServer: null,
+        startInAppBrowserBootstrapServer: null,
         inAppBrowserHandlersDispose: null,
         officePreviewBridgeStop: null,
         deviceRequestHandlers: null,

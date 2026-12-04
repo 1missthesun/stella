@@ -139,11 +139,13 @@ export const createBootstrapServices = (options) => {
     });
     anonymousCounts.start();
     authService.onAccountChange(() => void anonymousCounts.accountChanged());
+    // Capture new-install eligibility before UI interaction can complete onboarding.
+    const isNewInstallAtBoot = !getOnboardingCompleted(config.stellaDataDirPath);
     // The stella.sh guide a new install was downloaded from, read once at its
     // first run (before setup finishes) for the welcome and the counts.
     const installSource = new InstallSource({
         stellaDataDirPath: config.stellaDataDirPath,
-        isNewInstall: () => !getOnboardingCompleted(config.stellaDataDirPath),
+        isNewInstall: () => isNewInstallAtBoot,
         downloadsFolder: () => {
             try {
                 return app.getPath("downloads");
@@ -182,8 +184,6 @@ export const createBootstrapServices = (options) => {
         },
         onCliFound: () => claudeCliUpdater.noteCliFound(),
     });
-    claudeCliUpdater.start();
-    antigravityCliUpdater.start();
     const memorySync = new MemorySyncService({
         stellaDataDir: config.stellaDataDirPath,
         getBackendUrl: () => authService.getBackendUrl(),

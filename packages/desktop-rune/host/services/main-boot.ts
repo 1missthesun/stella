@@ -11,7 +11,7 @@ import { nativeTheme } from "../platform/native";
 import { applyUiEnv } from "./ui-env";
 import { applyRuneProcessEnv } from "./process-env";
 import { bootMark } from "./boot-trace";
-import { resetBootstrapReady, waitBootstrapReady } from "./main-context";
+import { resetBootstrapReady, waitMainEntryReady } from "./main-context";
 import { currentHostScope, runInHostScope } from "../kernel/host-scope";
 import type { HostHandover } from "../kernel/handover";
 
@@ -39,23 +39,57 @@ export async function bootMain(options: MainBootOptions): Promise<void> {
   if (!isSwap) {
     installFdSockets();
     bootMark("main-env");
+  }
 
+  let engineSettled: Promise<boolean> | null = null;
+  if (!isSwap) {
     const live = engine();
     if (live) {
-      const settled = Promise.all([
-        refreshDisplays(),
-        live.appearance.get().then((a) => nativeTheme.setSystemAppearance(a)).catch(() => {}),
-      ]);
-      const timedOut = await Promise.race([settled.then(() => false), Bun.sleep(3000).then(() => true)]);
-      if (timedOut) console.error("[host] the engine did not answer displays/appearance within 3 s; booting with defaults");
+      const g = globalThis as Record<symbol, unknown>;
+      const appearanceSymbol = Symbol.for("stella.rune.launchAppearance");
+      const appearanceRevSymbol = Symbol.for("stella.rune.appearanceRev");
+      const cached = g[appearanceSymbol] as
+        | { appearance: { dark: boolean; reducedMotion: boolean }; rev: number }
+        | undefined;
+      delete g[appearanceSymbol];
+      const currentRev = Number(g[appearanceRevSymbol] ?? 0);
+      const useCached = Boolean(cached && cached.rev === currentRev);
+      if (useCached && cached) {
+        nativeTheme.setSystemAppearance(cached.appearance);
+      }
+      const settled = useCached
+        ? refreshDisplays()
+        : Promise.all([
+            refreshDisplays(),
+            live.appearance
+              .get()
+              .then((a) => {
+                if (Number(g[appearanceRevSymbol] ?? 0) === currentRev) {
+                  nativeTheme.setSystemAppearance(a);
+                }
+              })
+              .catch(() => {}),
+          ]);
+      engineSettled = Promise.race([settled.then(() => false), Bun.sleep(3000).then(() => true)]);
     }
-    bootMark("engine-settled");
   }
 
   const ready = resetBootstrapReady(options.handover ?? null);
   await runInHostScope(bootScope, () => import("../../main/main.ts"));
   if (!isSwap) bootMark("main-entry-imported");
-  await new Promise((resolve) => setImmediate(resolve));
+
+  if (engineSettled) {
+    const timedOut = await engineSettled;
+    if (timedOut) console.error("[host] the engine did not answer displays/appearance within 3 s; booting with defaults");
+    bootMark("engine-settled");
+  }
+
+  const entryReady = waitMainEntryReady();
+  if (entryReady) {
+    await entryReady;
+  } else {
+    await new Promise((resolve) => setImmediate(resolve));
+  }
   await runInHostScope(bootScope, async () => {
     if (!app.isReady()) app.markReady();
     await ready;

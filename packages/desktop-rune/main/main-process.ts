@@ -1,5 +1,5 @@
 import { app } from "../host/platform/index.ts";
-import { failBootstrapReady, peekPendingHandover } from "../host/services/main-context.ts";
+import { failBootstrapReady, peekPendingHandover, setMainEntryReady } from "../host/services/main-context.ts";
 import { configureDevHarnessProtectedStorage } from "./bootstrap/dev-harness-protected-storage.js";
 import { registerRendererScheme } from "./source/renderer-protocol.js";
 import { configureBrowserBridgeNamespace } from "./services/stella-browser-bridge-namespace.js";
@@ -18,7 +18,7 @@ const main = async () => {
   bootstrapMainProcess();
 };
 
-void main().catch(async (error) => {
+setMainEntryReady(main().catch(async (error) => {
   console.error(error);
   if (isHotSwap) {
     failBootstrapReady(error);
@@ -30,4 +30,4 @@ void main().catch(async (error) => {
     await reportStartupFailure(message.split("\n")[0] || "Stella hit an error while starting.");
   } catch {}
   app.exit(1);
-});
+}));

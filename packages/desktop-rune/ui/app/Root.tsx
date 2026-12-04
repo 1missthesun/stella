@@ -9,8 +9,13 @@ import { useWindowDarkMode } from "../theme";
 import { useNativeFontSmoothingEnabled } from "@/shared/lib/native-font-smoothing";
 import { useInterfacePreferences } from "@/shared/lib/interface-preferences";
 import { engine } from "../kit/engine";
+import { lazyScreen } from "../kit/lazy";
 import { FullWindow } from "./FullWindow";
-import { AuxWindow } from "./AuxWindow";
+
+const AuxWindow = lazyScreen(
+  () => import("./AuxWindow"),
+  (module) => module.AuxWindow,
+);
 
 const renderApp = (w: WindowSnapshot) => (w.mode === "full" ? <FullWindow /> : <AuxWindow snapshot={w} />);
 

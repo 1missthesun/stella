@@ -35,14 +35,22 @@ const resolveDark = (state: Record<string, string>, systemDark: boolean): boolea
 const within = <T>(promise: Promise<T>, fallback: T): Promise<T> =>
   Promise.race([promise.catch(() => fallback), new Promise<T>((resolve) => setTimeout(() => resolve(fallback), SETTLE_MS))]);
 
+const LAUNCH_APPEARANCE_SYMBOL = Symbol.for("stella.rune.launchAppearance");
+const APPEARANCE_REV_SYMBOL = Symbol.for("stella.rune.appearanceRev");
+
 /** The `<window id="main">` showing the launch screen in the theme the app will open in. */
 export async function launchFrame(engine: typeof hostEngine): Promise<ReactNode> {
-  const [state, systemDark] = await Promise.all([
+  const g = globalThis as Record<symbol, unknown>;
+  const revBefore = Number(g[APPEARANCE_REV_SYMBOL] ?? 0);
+  const [state, appearance] = await Promise.all([
     within(readUiState(), {}),
-    within(engine.appearance.get().then((a) => a.dark), true),
+    within(engine.appearance.get(), null),
     within(engine.fonts({ files: [MONA_SANS] }), null),
   ]);
-  const dark = resolveDark(state, systemDark);
+  if (appearance && Number(g[APPEARANCE_REV_SYMBOL] ?? 0) === revBefore) {
+    g[LAUNCH_APPEARANCE_SYMBOL] = { appearance, rev: revBefore };
+  }
+  const dark = resolveDark(state, appearance?.dark ?? true);
   const c = dark ? LAUNCH_COLORS.dark : LAUNCH_COLORS.light;
   return h(
     "window",

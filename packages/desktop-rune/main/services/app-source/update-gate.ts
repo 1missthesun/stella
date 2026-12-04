@@ -18,7 +18,36 @@ const RUNE_HOST_BUILD = path.join("packages", "desktop-rune", ".cache", "host", 
 
 type ScratchOptions = { background?: boolean; signal?: AbortSignal };
 
-/** The commit's whole tree: the host reads most of it. */
+// Strictly non-host trees (other apps, Rust engine, website, CI, docs) never read by host-bundle-build.ts.
+// Their `packages/*/package.json` manifests are still checked out so workspace discovery sees every package.
+const SCRATCH_SKIP_PREFIXES = [
+  "packages/website/",
+  "packages/stella-office/",
+  "packages/mobile/",
+  "packages/mobile-screenshots/",
+  "packages/desktop-rune/engine/",
+  "packages/desktop-rune/web/",
+  "packages/desktop-rune/demo/",
+  "packages/executor-cloud/",
+  "workers/",
+  "launcher/",
+  "infra/",
+  "packaging/",
+  ".github/",
+  ".agents/",
+];
+
+const keepInHostScratch = (file: string): boolean => {
+  if (!file) return false;
+  for (const prefix of SCRATCH_SKIP_PREFIXES) {
+    if (file.startsWith(prefix)) {
+      return file === `${prefix}package.json`;
+    }
+  }
+  return true;
+};
+
+/** The commit's desktop-host build tree: skips unrelated apps/assets to cut scratch disk & checkout time. */
 const writeTree = async (cwd: string, commit: string, scratch: string, options: ScratchOptions) => {
   await removeScratchDir(scratch);
   await fs.mkdir(scratch, { recursive: true });
@@ -27,7 +56,15 @@ const writeTree = async (cwd: string, commit: string, scratch: string, options: 
   const gitOptions = { env, ...options };
   try {
     await git(cwd, ["read-tree", commit], gitOptions);
-    await git(cwd, ["checkout-index", "-a", "-f", `--prefix=${scratch}${path.sep}`], gitOptions);
+    const files = (await git(cwd, ["ls-files", "-z"], gitOptions))
+      .split("\0")
+      .filter(keepInHostScratch);
+    if (files.length > 0) {
+      await git(cwd, ["checkout-index", "-f", "-z", "--stdin", `--prefix=${scratch}${path.sep}`], {
+        ...gitOptions,
+        input: `${files.join("\0")}\0`,
+      });
+    }
   } finally {
     await fs.rm(index, { force: true });
   }
@@ -58,16 +95,18 @@ const writeManifests = async (cwd: string, commit: string, scratch: string, sign
 };
 
 export const linkNodeModules = async (cwd: string, scratch: string) => {
-  await linkDirectory(path.join(cwd, "node_modules"), path.join(scratch, "node_modules"));
-  const packages = await fs
-    .readdir(path.join(scratch, "packages"), { withFileTypes: true })
-    .catch(() => []);
-  for (const entry of packages) {
-    if (!entry.isDirectory()) continue;
-    const from = path.join(cwd, "packages", entry.name, "node_modules");
-    if (!(await fs.stat(from).catch(() => null))) continue;
-    await linkDirectory(from, path.join(scratch, "packages", entry.name, "node_modules"));
-  }
+  const [, packages] = await Promise.all([
+    linkDirectory(path.join(cwd, "node_modules"), path.join(scratch, "node_modules")),
+    fs.readdir(path.join(scratch, "packages"), { withFileTypes: true }).catch(() => []),
+  ]);
+  await Promise.all(
+    packages.map(async (entry) => {
+      if (!entry.isDirectory()) return;
+      const from = path.join(cwd, "packages", entry.name, "node_modules");
+      if (!(await fs.stat(from).catch(() => null))) return;
+      await linkDirectory(from, path.join(scratch, "packages", entry.name, "node_modules"));
+    }),
+  );
 };
 
 export const linkFailureOutput = (error: DirectoryLinkError) =>
@@ -80,22 +119,37 @@ export const linkFailureOutput = (error: DirectoryLinkError) =>
 export const copyEnvFiles = async (cwd: string, scratch: string) => {
   const dir = path.join("packages", "desktop-rune");
   const names = await fs.readdir(path.join(cwd, dir)).catch(() => [] as string[]);
-  for (const name of names) {
-    if (!name.startsWith(".env")) continue;
-    const target = path.join(scratch, dir, name);
-    if (await fs.stat(target).catch(() => null)) continue;
-    await fs.mkdir(path.dirname(target), { recursive: true });
-    await fs.copyFile(path.join(cwd, dir, name), target).catch(() => undefined);
-  }
+  const envNames = names.filter((name) => name.startsWith(".env"));
+  if (envNames.length === 0) return;
+  await fs.mkdir(path.join(scratch, dir), { recursive: true });
+  await Promise.all(
+    envNames.map(async (name) => {
+      const target = path.join(scratch, dir, name);
+      if (await fs.stat(target).catch(() => null)) return;
+      await fs.copyFile(path.join(cwd, dir, name), target).catch(() => undefined);
+    }),
+  );
 };
+
+let cachedHostInputs: { file: string; mtimeMs: number; size: number; inputs: Set<string> } | null = null;
 
 /**
  * The files the Rune host's last bundle read: source-stamps.ts keys them by their path in the repo
  * (absolute only outside it, and bun.lock for anything in node_modules).
  */
 const recordedHostInputs = async (cwd: string) => {
+  const file = path.join(cwd, RUNE_HOST_BUILD);
   try {
-    const parsed = JSON.parse(await fs.readFile(path.join(cwd, RUNE_HOST_BUILD), "utf8")) as {
+    const stat = await fs.stat(file);
+    if (
+      cachedHostInputs &&
+      cachedHostInputs.file === file &&
+      cachedHostInputs.mtimeMs === stat.mtimeMs &&
+      cachedHostInputs.size === stat.size
+    ) {
+      return cachedHostInputs.inputs;
+    }
+    const parsed = JSON.parse(await fs.readFile(file, "utf8")) as {
       stamps?: Record<string, unknown>;
     };
     const inputs = new Set<string>();
@@ -105,6 +159,7 @@ const recordedHostInputs = async (cwd: string) => {
         inputs.add(relative.split(path.sep).join("/"));
       }
     }
+    cachedHostInputs = { file, mtimeMs: stat.mtimeMs, size: stat.size, inputs };
     return inputs;
   } catch {
     return new Set<string>();
@@ -251,9 +306,9 @@ export const checkMergedUpdate = async (
   commit: string,
   scratch: string,
   log: Log,
-  options: { background?: boolean; signal?: AbortSignal; nodeModulesSource?: string } = {},
+  options: { background?: boolean; signal?: AbortSignal; nodeModulesSource?: string; files?: string[] } = {},
 ): Promise<GateResult> => {
-  const files = await changedFiles(cwd, "HEAD", commit);
+  const files = options.files ?? (await changedFiles(cwd, "HEAD", commit));
   if (files && !(await touchesBundleInputs(cwd, files))) {
     log("app-source.update-gate", { code: 0, ms: 0, skipped: "no build inputs changed" });
     return { ok: true };
@@ -344,8 +399,10 @@ export const warmDependencies = async (args: {
   const lock = async (commit: string) =>
     (await gitRaw(cwd, ["show", `${commit}:bun.lock`], { signal })).stdout;
   try {
-    const before = lockedPackages(await lock(from));
-    const added = [...lockedPackages(await lock(to))].filter((spec) => !before.has(spec));
+    const [beforeRaw, afterRaw] = await Promise.all([lock(from), lock(to)]);
+    if (beforeRaw === afterRaw) return;
+    const before = lockedPackages(beforeRaw);
+    const added = [...lockedPackages(afterRaw)].filter((spec) => !before.has(spec));
     if (added.length === 0) return;
     const bun = process.env.STELLA_BUN_PATH?.trim() || "bun";
     // Only what the install will fetch (packages/desktop/scripts/lib/install-set.mjs): the

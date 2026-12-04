@@ -104,11 +104,13 @@ const parsesAsJson = (text: string) => {
 };
 
 /** A TOML or INI file (`[package]`, `[[bin]]`, `[core]`): its table headers start it with `[`, but it is no JSON. */
-const looksLikeTomlOrIni = (text: string) =>
-  text
-    .split("\n")
-    .some((line) => /^\s*\[\[?\s*[\w.\-"' ]+\s*\]\]?\s*([#;].*)?$/.test(line)) &&
-  text.split("\n").some((line) => /^\s*[\w.\-"']+\s*=/.test(line));
+const looksLikeTomlOrIni = (text: string) => {
+  const lines = text.split("\n");
+  return (
+    lines.some((line) => /^\s*\[\[?\s*[\w.\-"' ]+\s*\]\]?\s*([#;].*)?$/.test(line)) &&
+    lines.some((line) => /^\s*[\w.\-"']+\s*=/.test(line))
+  );
+};
 
 /**
  * Whether a recorded resolution (rerere keeps no path for it) is a JSON document that doesn't parse: shaped like one
@@ -148,18 +150,30 @@ const keepsShape = async (
 export const dropBrokenResolutions = async (commonDir: string, log: Log) => {
   const cache = path.join(commonDir, "rr-cache");
   const entries = await fs.readdir(cache).catch(() => [] as string[]);
+  if (entries.length === 0) return 0;
   let dropped = 0;
-  for (const entry of entries) {
+  let cursor = 0;
+  const checkEntry = async (entry: string) => {
     const dir = path.join(cache, entry);
     const files = await fs.readdir(dir).catch(() => [] as string[]);
-    for (const name of files.filter((file) => /^postimage(\.\d+)?$/.test(file))) {
+    for (const name of files) {
+      if (!/^postimage(\.\d+)?$/.test(name)) continue;
       const text = await fs.readFile(path.join(dir, name), "utf8").catch(() => "");
       if (!brokenJsonDocument(text)) continue;
       await fs.rm(dir, { recursive: true, force: true }).catch(() => undefined);
       dropped += 1;
       break;
     }
-  }
+  };
+  const workers = Math.min(16, entries.length);
+  await Promise.all(
+    Array.from({ length: workers }, async () => {
+      while (cursor < entries.length) {
+        const idx = cursor++;
+        await checkEntry(entries[idx]!);
+      }
+    }),
+  );
   if (dropped > 0) log("app-source.rerere-dropped-broken", { entries: dropped });
   return dropped;
 };
@@ -200,8 +214,7 @@ const closeScratch = async (cwd: string, dir: string) => {
   await gitRaw(cwd, ["worktree", "prune"]).catch(() => undefined);
 };
 
-const trainRerere = async (cwd: string, scratch: Scratch, head: string, log: Log) => {
-  const common = await git(cwd, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
+const trainRerere = async (common: string, scratch: Scratch, head: string, log: Log): Promise<boolean> => {
   const file = path.join(common, TRAINED_FILE);
   const trained = new Set(
     (await fs.readFile(file, "utf8").catch(() => "")).split("\n").filter(Boolean),
@@ -210,12 +223,14 @@ const trainRerere = async (cwd: string, scratch: Scratch, head: string, log: Log
     .split("\n")
     .filter((sha) => sha && !trained.has(sha));
   let learned = 0;
+  let movedHead = false;
   for (const merge of merges) {
     const parents = (await scratch.g(["rev-list", "--parents", "-n1", merge])).split(" ").slice(1);
     if (parents.length !== 2) {
       trained.add(merge);
       continue;
     }
+    movedHead = true;
     await scratch.raw(["checkout", "-q", "--detach", "-f", parents[0]!]);
     const merged = await scratch.raw(["merge", "--no-ff", "--no-commit", "-q", parents[1]!]);
     if (merged.code !== 0) {
@@ -240,8 +255,11 @@ const trainRerere = async (cwd: string, scratch: Scratch, head: string, log: Log
     await scratch.raw(["reset", "-q", "--hard"]);
     trained.add(merge);
   }
-  await fs.writeFile(file, `${[...trained].slice(-200).join("\n")}\n`).catch(() => undefined);
-  if (merges.length > 0) log("app-source.rerere-trained", { merges: merges.length, learned });
+  if (merges.length > 0) {
+    await fs.writeFile(file, `${[...trained].slice(-200).join("\n")}\n`).catch(() => undefined);
+    log("app-source.rerere-trained", { merges: merges.length, learned });
+  }
+  return movedHead;
 };
 
 type Hunk = { start: number; end: number };
@@ -305,9 +323,13 @@ const resolveFile = async (args: {
   if (!hunks || hunks.length === 0 || hunks.length > MAX_HUNKS) {
     return { ok: false, why: "conflict markers it can't read" };
   }
+  let nextHunk = 0;
   const numbered = lines.map((line, index) => {
-    const at = hunks.findIndex((hunk) => hunk.start === index);
-    return at >= 0 ? `<<<<<<< ours (conflict ${at + 1})` : line;
+    if (nextHunk < hunks.length && hunks[nextHunk]!.start === index) {
+      nextHunk += 1;
+      return `<<<<<<< ours (conflict ${nextHunk})`;
+    }
+    return line;
   });
   const [ours, theirs, subjects] = await Promise.all([
     scratch.raw(["diff", base, head, "--", file]),
@@ -386,18 +408,26 @@ ${numbered.join("\n")}
 
 const TSC_ERROR = /^(.+?)\(\d+,\d+\): error (TS\d+): (.*)$/;
 
-const typecheck = async (dir: string, signal?: AbortSignal) => {
+const typecheck = async (dir: string, signal?: AbortSignal, projects: string[][] = TYPECHECKS) => {
   const errors = new Set<string>();
   const output: string[] = [];
+  const failedProjects: string[][] = [];
   const tsc = path.join(dir, "node_modules", "typescript-7", "bin", "tsc");
-  for (const project of TYPECHECKS) {
-    const result = await run(process.execPath, [tsc, ...project, "--pretty", "false"], {
-      cwd: dir,
-      timeoutMs: TYPECHECK_TIMEOUT_MS,
-      background: true,
-      signal,
-    });
+  const results = await Promise.all(
+    projects.map((project) =>
+      run(process.execPath, [tsc, ...project, "--pretty", "false"], {
+        cwd: dir,
+        timeoutMs: TYPECHECK_TIMEOUT_MS,
+        background: true,
+        signal,
+      }),
+    ),
+  );
+  for (let i = 0; i < projects.length; i++) {
+    const project = projects[i]!;
+    const result = results[i]!;
     if (result.code === 0) continue;
+    failedProjects.push(project);
     const text = `${result.stdout}\n${result.stderr}`;
     let found = false;
     for (const line of text.split("\n")) {
@@ -412,7 +442,7 @@ const typecheck = async (dir: string, signal?: AbortSignal) => {
       output.push(text.trim().slice(0, 400));
     }
   }
-  return { errors, output };
+  return { errors, output, failedProjects };
 };
 
 /**
@@ -424,6 +454,7 @@ const typecheck = async (dir: string, signal?: AbortSignal) => {
 const stageReplayed = async (scratch: Scratch, head: string, tip: string, log: Log) => {
   await scratch.raw(["-c", "rerere.autoUpdate=false", "rerere"]);
   const conflicted = (await scratch.g(["diff", "--name-only", "--diff-filter=U"])).split("\n").filter(Boolean);
+  const toStage: string[] = [];
   const forgotten: string[] = [];
   for (const file of conflicted) {
     const buffer = await fs.readFile(path.join(scratch.dir, file)).catch(() => null);
@@ -431,12 +462,15 @@ const stageReplayed = async (scratch: Scratch, head: string, tip: string, log: L
     const text = buffer.toString("utf8");
     if (conflictHunks(text.split("\n"))?.length !== 0) continue;
     if (await keepsShape(scratch.raw, file, text, [head, tip])) {
-      await scratch.g(["add", "--", file]);
+      toStage.push(file);
       continue;
     }
     await scratch.raw(["rerere", "forget", "--", file]);
     await scratch.g(["checkout", "-m", "--", file]);
     forgotten.push(file);
+  }
+  if (toStage.length > 0) {
+    await scratch.g(["add", "--", ...toStage]);
   }
   if (forgotten.length > 0) {
     log("app-source.rerere-forgot-broken", { files: forgotten.length, first: forgotten[0] });
@@ -463,15 +497,21 @@ export const mergeInBackground = async (args: {
   const startedAt = Date.now();
   let scratch: Scratch | null = null;
   try {
-    scratch = await openScratch(cwd, dir, head, identityEnv, signal);
-    await dropBrokenResolutions(
-      await git(cwd, ["rev-parse", "--path-format=absolute", "--git-common-dir"]),
-      log,
-    ).catch((error: unknown) => log("app-source.rerere-scan-failed", { message: errorText(error) }));
-    await trainRerere(cwd, scratch, head, log).catch((error: unknown) =>
-      log("app-source.rerere-train-failed", { message: errorText(error) }),
+    const [opened, commonDir] = await Promise.all([
+      openScratch(cwd, dir, head, identityEnv, signal),
+      git(cwd, ["rev-parse", "--path-format=absolute", "--git-common-dir"]),
+    ]);
+    scratch = opened;
+    await dropBrokenResolutions(commonDir, log).catch((error: unknown) =>
+      log("app-source.rerere-scan-failed", { message: errorText(error) }),
     );
-    await scratch.g(["checkout", "-q", "--detach", "-f", head]);
+    const movedHead = await trainRerere(commonDir, scratch, head, log).catch((error: unknown) => {
+      log("app-source.rerere-train-failed", { message: errorText(error) });
+      return true;
+    });
+    if (movedHead) {
+      await scratch.g(["checkout", "-q", "--detach", "-f", head]);
+    }
     const base = await scratch.g(["merge-base", head, tip]);
     await replayResolutions(scratch, head, tip, log);
     const remaining = (await scratch.g(["diff", "--name-only", "--diff-filter=U"]))
@@ -509,7 +549,7 @@ export const mergeInBackground = async (args: {
     const merged = await typecheck(dir, signal);
     if (merged.errors.size > 0) {
       await scratch.g(["checkout", "-q", "--detach", "-f", tip]);
-      const published = await typecheck(dir, signal);
+      const published = await typecheck(dir, signal, merged.failedProjects);
       const added = [...merged.errors].filter((error) => !published.errors.has(error));
       if (added.length > 0) {
         log("app-source.merge-typecheck-failed", { errors: added.length, first: added[0]?.slice(0, 300) });

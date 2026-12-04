@@ -26,17 +26,17 @@ const RENDERER = {
 // Where a checkout recorded its last desktop-ui web build, before the web renderer was the Rune UI's.
 const DESKTOP_UI_UPLOADED_REF = "refs/stella/web-renderer";
 
-const verifiedRef = async (cwd: string, ref: string) => {
-  const result = await gitRaw(cwd, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`]);
-  return result.code === 0 ? result.stdout.trim() : null;
-};
-
 export const tarDirectory = (root: string): Buffer => {
   const blocks: Buffer[] = [];
-  const names = (fs.readdirSync(root, { recursive: true }) as string[])
-    .map((name) => name.replace(/\\/g, "/"))
-    .filter((name) => fs.statSync(path.join(root, name)).isFile())
-    .sort();
+  const entries = fs.readdirSync(root, { recursive: true, withFileTypes: true });
+  const names: string[] = [];
+  for (const entry of entries) {
+    if (!entry.isFile()) continue;
+    const parent = entry.parentPath ?? root;
+    const rel = path.relative(root, path.join(parent, entry.name)).replace(/\\/g, "/");
+    names.push(rel);
+  }
+  names.sort();
   for (const name of names) {
     const body = fs.readFileSync(path.join(root, name));
     const header = Buffer.alloc(512);
@@ -67,13 +67,31 @@ export const tarDirectory = (root: string): Buffer => {
 
 const uploadOnce = async (cwd: string, deps: WebRendererDeps) => {
   const kind = RENDERER;
-  const head = await git(cwd, ["rev-parse", "HEAD"]);
   const otherRef = DESKTOP_UI_UPLOADED_REF;
-  const lastKind =
-    (await gitRaw(cwd, ["config", "--get", LAST_KIND_KEY])).stdout.trim() || ((await verifiedRef(cwd, otherRef)) ? otherRef : null);
+  const [head, cfgRes, refsRes] = await Promise.all([
+    git(cwd, ["rev-parse", "HEAD"]),
+    gitRaw(cwd, ["config", "--get", LAST_KIND_KEY]),
+    gitRaw(cwd, [
+      "for-each-ref",
+      "--format=%(refname)%00%(objectname)",
+      kind.uploadedRef,
+      otherRef,
+      UPSTREAM_REF,
+    ]),
+  ]);
+  const refMap = new Map<string, string>();
+  if (refsRes.code === 0) {
+    for (const line of refsRes.stdout.split("\n")) {
+      if (!line) continue;
+      const [refname = "", oid = ""] = line.split("\0");
+      if (refname && oid) refMap.set(refname, oid);
+    }
+  }
+  const lastKind = cfgRes.stdout.trim() || (refMap.has(otherRef) ? otherRef : null);
   const switched = lastKind !== null && lastKind !== kind.uploadedRef;
-  const base = (await verifiedRef(cwd, kind.uploadedRef)) ?? (await verifiedRef(cwd, UPSTREAM_REF));
+  const base = refMap.get(kind.uploadedRef) ?? refMap.get(UPSTREAM_REF) ?? null;
   if (base && !switched) {
+    if (base === head) return;
     const changed = await git(cwd, ["diff", "--name-only", base, head, "--", ...kind.inputs]);
     if (!changed) return;
   }

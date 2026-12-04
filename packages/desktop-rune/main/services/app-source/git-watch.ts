@@ -55,9 +55,20 @@ export function watchGitState(
   };
 
   // refs/ is a small tree (heads/draft/*, remotes/*, stella/*, notes/*): one watcher per directory,
-  // and a directory event looks for subdirectories that appeared since.
+  // and a directory event looks for subdirectories that appeared since. Transient `refs/stella/incoming`
+  // scratch fetches are ignored so no-op fetches don't trigger a redundant post-sync refresh.
+  const stellaRefs = path.join(refs, "stella");
   const addRefs = (dir: string) => {
-    add(dir, () => true, () => scanRefs(dir));
+    const isStellaRefs = dir === stellaRefs;
+    add(
+      dir,
+      (name) => !(isStellaRefs && name === "incoming"),
+      (name) => {
+        if (isStellaRefs && name === "incoming") return;
+        if (name && watchers.has(path.join(dir, name))) return;
+        scanRefs(dir);
+      },
+    );
     scanRefs(dir);
   };
   const scanRefs = (dir: string) => {

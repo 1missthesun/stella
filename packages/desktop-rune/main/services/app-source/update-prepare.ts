@@ -154,19 +154,21 @@ export class UpdatePreparer {
         ),
       );
       const names = await fs.readdir(this.root).catch(() => [] as string[]);
-      for (const name of names) {
-        const dir = path.join(this.root, name);
-        try {
-          const record = JSON.parse(
-            await fs.readFile(path.join(dir, RECORD), "utf8"),
-          ) as PreparedUpdate;
-          if (record.dir !== dir) throw new Error("moved");
-          if (!record.plan) throw new Error("never prepared");
-          this.records.set(prepareKey(record.head, record.tip), record);
-        } catch {
-          await fs.rm(dir, { recursive: true, force: true }).catch(() => undefined);
-        }
-      }
+      await Promise.all(
+        names.map(async (name) => {
+          const dir = path.join(this.root, name);
+          try {
+            const record = JSON.parse(
+              await fs.readFile(path.join(dir, RECORD), "utf8"),
+            ) as PreparedUpdate;
+            if (record.dir !== dir) throw new Error("moved");
+            if (!record.plan) throw new Error("never prepared");
+            this.records.set(prepareKey(record.head, record.tip), record);
+          } catch {
+            await fs.rm(dir, { recursive: true, force: true }).catch(() => undefined);
+          }
+        }),
+      );
     })();
     return this.loading;
   }
@@ -190,12 +192,17 @@ export class UpdatePreparer {
     const keys = new Set(jobs.map((job) => prepareKey(job.head, job.tip)));
     this.wanted = jobs;
     for (const key of this.failed.keys()) if (!keys.has(key)) this.failed.delete(key);
+    const removals: Promise<void>[] = [];
     for (const [key, record] of this.records) {
       if (keys.has(key)) continue;
       this.records.delete(key);
-      await fs.rm(record.dir, { recursive: true, force: true }).catch(() => undefined);
-      this.log("app-source.prepare-dropped", { tip: record.tip.slice(0, 12) });
+      removals.push(
+        fs.rm(record.dir, { recursive: true, force: true }).catch(() => undefined).then(() => {
+          this.log("app-source.prepare-dropped", { tip: record.tip.slice(0, 12) });
+        }),
+      );
     }
+    if (removals.length > 0) await Promise.all(removals);
     if (this.running && !keys.has(this.running.key)) this.running.abort.abort();
     this.next();
   }

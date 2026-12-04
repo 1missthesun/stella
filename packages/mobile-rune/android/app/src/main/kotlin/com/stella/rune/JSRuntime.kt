@@ -261,13 +261,14 @@ class JSRuntime(private val context: Context) {
   }
 
   /** Ask V8 to compact and return unused heap pages when backgrounded or under memory pressure. */
-  fun onMemoryPressure() {
+  fun onMemoryPressure(onDone: (() -> Unit)? = null) {
     if (stopped) return
     handler.post {
       if (stopped || !::v8.isInitialized) return@post
       try {
         v8.lowMemoryNotification()
       } catch (_: Throwable) {}
+      onDone?.let { mainHandler.post(it) }
     }
   }
 

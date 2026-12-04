@@ -58,6 +58,15 @@ class RuneView(context: Context, private val dark: () -> Boolean) : SurfaceView(
 
   /** True while Android's `WindowInsetsAnimation` is sliding the IME up or down. */
   @Volatile var keyboardMoving = false
+  /** True between `onStart` and `onEnd` of an IME `WindowInsetsAnimation`, when `onProgress` drives frames. */
+  @Volatile var keyboardAnimating = false
+  private val keyboardWatchdog = Runnable {
+    if (keyboardAnimating) {
+      keyboardAnimating = false
+      wake()
+    }
+  }
+  private var cachedPeakRate = 60f
 
   /** True when JS requested a Choreographer-synced `requestAnimationFrame` callback. */
   private var rafWanted = false
@@ -115,19 +124,23 @@ class RuneView(context: Context, private val dark: () -> Boolean) : SurfaceView(
     return pm.currentThermalStatus >= PowerManager.THERMAL_STATUS_SEVERE
   }
 
-  private fun peakRefreshRate(): Float {
-    val d = display ?: return 60f
+  private fun refreshPeakRate(): Float {
+    val d = display ?: return cachedPeakRate
     var maxRate = d.mode?.refreshRate ?: 60f
     for (m in d.supportedModes) {
       if (m.physicalWidth == d.mode.physicalWidth && m.physicalHeight == d.mode.physicalHeight && m.refreshRate > maxRate) {
         maxRate = m.refreshRate
       }
     }
-    return maxRate.coerceAtLeast(60f)
+    cachedPeakRate = maxRate.coerceAtLeast(60f)
+    return cachedPeakRate
   }
+
+  private fun peakRefreshRate(): Float = cachedPeakRate
 
   override fun onAttachedToWindow() {
     super.onAttachedToWindow()
+    refreshPeakRate()
     val pm = context.getSystemService(PowerManager::class.java) ?: return
     val l = PowerManager.OnThermalStatusChangedListener { status ->
       main.post { onThermalStatus(status) }
@@ -146,7 +159,11 @@ class RuneView(context: Context, private val dark: () -> Boolean) : SurfaceView(
       } catch (_: Throwable) {}
     }
     thermalListener = null
+    accessibility.detach()
     cancelScheduled()
+    keyboardAnimating = false
+    keyboardMoving = false
+    main.removeCallbacks(keyboardWatchdog)
     main.removeCallbacks(wakeLater)
     main.removeCallbacks(restTask)
     restPending = false
@@ -238,7 +255,7 @@ class RuneView(context: Context, private val dark: () -> Boolean) : SurfaceView(
     lastH = height
     lastScale = s
     askedRate = 0f
-    applyFrameRate(peakRefreshRate())
+    applyFrameRate(refreshPeakRate())
     wake()
   }
 
@@ -250,6 +267,9 @@ class RuneView(context: Context, private val dark: () -> Boolean) : SurfaceView(
     }
     hasSurface = false
     askedRate = 0f
+    keyboardAnimating = false
+    keyboardMoving = false
+    main.removeCallbacks(keyboardWatchdog)
     cancelScheduled()
     main.removeCallbacks(wakeLater)
   }
@@ -266,9 +286,17 @@ class RuneView(context: Context, private val dark: () -> Boolean) : SurfaceView(
     fingers.clear()
     downAt.clear()
     keyboardMoving = false
+    keyboardAnimating = false
+    main.removeCallbacks(keyboardWatchdog)
     rafWanted = false
     if (host != 0L) Engine.nativeRest(host, true)
     rested = true
+  }
+
+  /** Re-runs background rest/purge after V8 finishes compacting so freed native heap pages return to the OS. */
+  fun purgeBackgroundHeap() {
+    if (!backgrounded || host == 0L) return
+    Engine.nativeRest(host, true)
   }
 
   fun enterForeground() {
@@ -312,6 +340,12 @@ class RuneView(context: Context, private val dark: () -> Boolean) : SurfaceView(
 
   private fun postNextFrame() {
     if (scheduled || backgrounded || host == 0L || !drawing) return
+    if (keyboardAnimating) {
+      // `WindowInsetsAnimation.Callback.onProgress` already steps one frame per vsync; scheduling
+      // a separate VsyncCallback would draw twice in the same vsync and stall vkAcquireNextImageKHR.
+      armKeyboardWatchdog()
+      return
+    }
     scheduled = true
     val ch = Choreographer.getInstance()
     if (Build.VERSION.SDK_INT >= 33 && vsyncCallback != null) {
@@ -319,6 +353,21 @@ class RuneView(context: Context, private val dark: () -> Boolean) : SurfaceView(
     } else {
       ch.postFrameCallback(frameCallback)
     }
+  }
+
+  private fun armKeyboardWatchdog() {
+    main.removeCallbacks(keyboardWatchdog)
+    main.postDelayed(keyboardWatchdog, KEYBOARD_WATCHDOG_MS)
+  }
+
+  fun cancelForKeyboard() {
+    cancelScheduled()
+    main.removeCallbacks(wakeLater)
+    armKeyboardWatchdog()
+  }
+
+  fun clearKeyboardWatchdog() {
+    main.removeCallbacks(keyboardWatchdog)
   }
 
   private fun cancelScheduled() {
@@ -361,6 +410,7 @@ class RuneView(context: Context, private val dark: () -> Boolean) : SurfaceView(
   fun stepKeyboardFrame() {
     if (host == 0L || !drawing || backgrounded || inFrame) return
     cancelScheduled()
+    if (keyboardAnimating) armKeyboardWatchdog()
     val nowNs = System.nanoTime()
     val periodNs = (1e9 / peakRefreshRate()).toLong()
     stepFrame(nowNs, nowNs + periodNs)
@@ -422,12 +472,12 @@ class RuneView(context: Context, private val dark: () -> Boolean) : SurfaceView(
       App.js?.fireAnimationFrame((expectedPresentationNanos + periodNs) / 1e6)
     }
 
-    val keepGoing = animating || wakeInFrame || fingers.isNotEmpty() || keyboardMoving || rafFired || rafWanted
+    val keepGoing = animating || wakeInFrame || fingers.isNotEmpty() || rafWanted
     inFrame = false
     wakeInFrame = false
     if (keepGoing) {
       postNextFrame()
-    } else if (wakeAfter >= 0) {
+    } else if (wakeAfter >= 0 && !keyboardAnimating) {
       main.postDelayed(wakeLater, maxOf(1L, (wakeAfter * 1000).toLong()))
     }
   }
@@ -515,5 +565,6 @@ class RuneView(context: Context, private val dark: () -> Boolean) : SurfaceView(
   companion object {
     private const val REST_AFTER_MS = 10_000L
     private const val FAST_TAIL_MS = 750L
+    private const val KEYBOARD_WATCHDOG_MS = 50L
   }
 }

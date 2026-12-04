@@ -498,6 +498,8 @@ class MainActivity : ComponentActivity() {
 
       override fun onStart(animation: WindowInsetsAnimation, bounds: WindowInsetsAnimation.Bounds): WindowInsetsAnimation.Bounds {
         if ((animation.typeMask and WindowInsets.Type.ime()) != 0) {
+          rune.keyboardAnimating = true
+          rune.cancelForKeyboard()
           val d = resources.displayMetrics.density
           val visible = root.rootWindowInsets?.isVisible(WindowInsets.Type.ime()) ?: (bounds.upperBound.bottom > 0)
           val target = if (visible) bounds.upperBound.bottom / d else 0f
@@ -505,7 +507,6 @@ class MainActivity : ComponentActivity() {
           val h = rune.host
           if (h != 0L && App.surfaceView === rune) {
             Engine.nativeKeyboardTarget(h, target)
-            rune.wake()
           }
         }
         return bounds
@@ -533,7 +534,9 @@ class MainActivity : ComponentActivity() {
 
       override fun onEnd(animation: WindowInsetsAnimation) {
         if ((animation.typeMask and WindowInsets.Type.ime()) != 0) {
+          rune.keyboardAnimating = false
           rune.keyboardMoving = false
+          rune.clearKeyboardWatchdog()
           val d = resources.displayMetrics.density
           val settled = (root.rootWindowInsets?.getInsets(WindowInsets.Type.ime())?.bottom ?: 0) / d
           App.keyboard = settled
@@ -609,7 +612,7 @@ class MainActivity : ComponentActivity() {
       WebSession.appLeft()
       rune.enterBackground()
       App.setVisible(false)
-      App.js?.onMemoryPressure()
+      App.js?.onMemoryPressure { rune.purgeBackgroundHeap() }
     }
     super.onStop()
   }

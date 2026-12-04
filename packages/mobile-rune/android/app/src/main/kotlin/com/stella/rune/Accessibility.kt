@@ -43,10 +43,22 @@ class RuneAccessibility(private val view: RuneView) : ExploreByTouchHelper(view)
   private var refreshing = false
   private val refresh = Runnable { refreshing = false; read() }
   private val density get() = view.resources.displayMetrics.density
+  private val stateListener = AccessibilityManager.AccessibilityStateChangeListener { sync() }
+  private val touchListener = AccessibilityManager.TouchExplorationStateChangeListener { sync() }
+  private val lastFieldAfter = HashMap<Int, Int>()
 
   init {
-    manager?.addAccessibilityStateChangeListener { sync() }
-    manager?.addTouchExplorationStateChangeListener { sync() }
+    manager?.addAccessibilityStateChangeListener(stateListener)
+    manager?.addTouchExplorationStateChangeListener(touchListener)
+  }
+
+  /** Unregisters system listeners when the view detaches so recreated activities never leak. */
+  fun detach() {
+    manager?.removeAccessibilityStateChangeListener(stateListener)
+    manager?.removeTouchExplorationStateChangeListener(touchListener)
+    view.removeCallbacks(refresh)
+    refreshing = false
+    lastFieldAfter.clear()
   }
 
   /** Starts or stops the engine's tree with the system's accessibility services. */
@@ -63,7 +75,7 @@ class RuneAccessibility(private val view: RuneView) : ExploreByTouchHelper(view)
   /** The engine's tree changed (`a11yDirty`): read it again, a few frames at most behind. */
   fun dirty() {
     if (!active) sync()
-    if (refreshing) return
+    if (!active || refreshing) return
     refreshing = true
     view.postDelayed(refresh, 50)
   }
@@ -99,20 +111,27 @@ class RuneAccessibility(private val view: RuneView) : ExploreByTouchHelper(view)
   /** Each native field read where it sits: after the element before it. */
   private fun orderFields() {
     var before = HOST_ID
+    val seenFields = HashSet<Int>()
     for (item in items) {
       if (item.kind == "field") {
-        val field = NativeFields.view(item.json.optInt("native")) ?: continue
+        val nativeId = item.json.optInt("native")
+        val field = NativeFields.view(nativeId) ?: continue
+        seenFields.add(nativeId)
         val after = before
-        ViewCompat.setAccessibilityDelegate(field, object : androidx.core.view.AccessibilityDelegateCompat() {
-          override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfoCompat) {
-            super.onInitializeAccessibilityNodeInfo(host, info)
-            if (after != HOST_ID) info.unwrap().setTraversalAfter(view, after)
-          }
-        })
+        if (lastFieldAfter[nativeId] != after) {
+          lastFieldAfter[nativeId] = after
+          ViewCompat.setAccessibilityDelegate(field, object : androidx.core.view.AccessibilityDelegateCompat() {
+            override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfoCompat) {
+              super.onInitializeAccessibilityNodeInfo(host, info)
+              if (after != HOST_ID) info.unwrap().setTraversalAfter(view, after)
+            }
+          })
+        }
       } else {
         before = item.vid
       }
     }
+    lastFieldAfter.keys.retainAll(seenFields)
   }
 
   /** The click TalkBack's double tap sends, on the element labelled `label` (dev builds' DebugDriver). */

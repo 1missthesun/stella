@@ -61,6 +61,8 @@ object NativeFields {
     var multiline = false
     var secure = false
     var placed = FloatArray(4) { -1f }
+    var lastCursorTint = 0
+    var lastCursorH = -1
     var text: String
       get() = view.text?.toString() ?: ""
       set(v) {
@@ -403,9 +405,14 @@ object NativeFields {
     et.setPadding(Math.round(pad[3] * d), Math.round(pad[0] * d), Math.round(pad[1] * d), Math.round(pad[2] * d))
     val tint = color(m.opt("caret")) ?: App.accent
     if (Build.VERSION.SDK_INT >= 29) {
-      et.textCursorDrawable = GradientDrawable().apply {
-        setColor(tint)
-        setSize(Math.round(2 * d), Math.round(size * 1.2f * d))
+      val cursorH = Math.round(size * 1.2f * d)
+      if (field.lastCursorTint != tint || field.lastCursorH != cursorH) {
+        field.lastCursorTint = tint
+        field.lastCursorH = cursorH
+        et.textCursorDrawable = GradientDrawable().apply {
+          setColor(tint)
+          setSize(Math.round(2 * d), cursorH)
+        }
       }
     }
     et.highlightColor = (tint and 0x00ffffff) or 0x55000000

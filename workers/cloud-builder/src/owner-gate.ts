@@ -1,7 +1,7 @@
 import type { CostPlatform } from "@stella/contracts/billing-tariffs";
 import { Effect } from "effect";
 import { CloudHomeStore, isHomeControlOp, type HomeControlOp } from "./cloud-home-store.js";
-import { builtinViewsSkill } from "./builtin-views-skill.js";
+import { builtinSkillsVersion } from "./builtin-skills.js";
 import type { OwnerHomeContext } from "./owner-home-context.js";
 import {
   type CloudChatHandoff,
@@ -1147,7 +1147,7 @@ export class OwnerGate extends OwnerGateCloudDispatch {
   ): Promise<OwnerHomeContext> {
     const context = await this.homeContextCache().load({
       ownerGeneration,
-      builtins: (await builtinViewsSkill()).versionId,
+      builtins: await builtinSkillsVersion(),
       assertPolicy: (policy) =>
         this.memoryPolicy().assert(policy, fenceGeneration),
       fetch: async () => {

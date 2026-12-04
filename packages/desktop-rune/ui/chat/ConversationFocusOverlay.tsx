@@ -93,7 +93,7 @@ export function FocusTimeline({ conversationId, focus, contentStyle }: { convers
   );
 }
 
-function FocusPanel({ conversationId, root, title, bottomClearance }: { conversationId: string; root: FocusRoot; title?: string; bottomClearance: number }) {
+function FocusPanel({ conversationId, root, title }: { conversationId: string; root: FocusRoot; title?: string }) {
   const t = useT();
   const c = useTokens().c;
   const focus = useFocusLineage(conversationId, root, title);

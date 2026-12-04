@@ -13,10 +13,10 @@ import { publicDriveLink, publicFileLink, publicPeerDriveLink } from "@/features
 import { copyTextToClipboard } from "@/shared/lib/clipboard";
 import { translateNow, useLocale, useT } from "@/shared/i18n";
 import { fileMenu, linkMenu, type MenuBuilder, type MenuSection } from "@/platform/context-menu";
-import { openExternalUrl } from "@/platform/electron/open-external";
+import { openExternalUrl } from "@/platform/desktop/open-external";
 import { ViewerItemContext, ViewerSurfaceContext } from "@/shell/workspace-stage/viewer-item-context";
 import { showSibling, useViewerSiblings, type StripSet } from "@/shell/workspace-stage/viewer-siblings";
-import { useGeometry } from "../../replace/shell/workspace-stage/viewer-geometry";
+import { useGeometry } from "./viewer-geometry";
 import { DisplayTabIcon } from "../../features/workspace-display/icons";
 import { Icon, Icons, RetainedSurface, withStroke, type IconData } from "../../kit";
 import { setViewKind, useIndexedView, viewKindOf } from "../../apps/view-kind";

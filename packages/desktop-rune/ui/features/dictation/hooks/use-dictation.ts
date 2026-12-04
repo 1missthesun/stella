@@ -22,13 +22,13 @@ import {
   openMicrophoneSettings,
 } from "@/features/dictation/services/native-microphone";
 import { prewarmDictationSocket } from "@/features/dictation/services/dictation-stream";
+import { warmOnDeviceDictation } from "@/features/dictation/services/on-device-dictation";
+import { followLocalDictationSetup } from "@/features/dictation/services/local-dictation-setup";
 import type { SpokenEstimate } from "@stella/contracts/dictation-estimate";
 import {
   joinTranscriptOntoBase,
   type VoiceSendTarget,
 } from "@/features/dictation/services/voice-sends";
-import { warmOnDeviceDictation } from "@/features/dictation/services/on-device-dictation";
-import { followLocalDictationSetup } from "@/features/dictation/services/local-dictation-setup";
 import {
   DICTATION_KEY_SAVED_EVENT,
   requestDictationKey,
@@ -205,18 +205,15 @@ export const useDictation = ({
   useEffect(() => {
     if (state !== "listening") return;
     const startedAt = performance.now();
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    const schedule = () => {
-      const elapsed = performance.now() - startedAt;
-      const wholeSec = Math.floor(elapsed / 1000);
-      setElapsedMs((prev) => (prev === wholeSec * 1000 ? prev : wholeSec * 1000));
-      const nextTickMs = Math.max(50, (wholeSec + 1) * 1000 - elapsed);
-      timer = setTimeout(schedule, nextTickMs);
-    };
-    timer = setTimeout(schedule, 1000);
-    return () => {
-      if (timer) clearTimeout(timer);
-    };
+    let lastSec = 0;
+    const id = setInterval(() => {
+      const sec = Math.floor((performance.now() - startedAt) / 1000);
+      if (sec !== lastSec) {
+        lastSec = sec;
+        setElapsedMs(sec * 1000);
+      }
+    }, 250);
+    return () => clearInterval(id);
   }, [state]);
 
   const stop = useCallback(async () => {

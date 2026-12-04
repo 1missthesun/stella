@@ -22,7 +22,6 @@ import { isWebShell } from "./cloud-composer-store";
 import { journalUserMessageId, rememberSentMessageId } from "./sent-message-ids";
 import { sentPlaces } from "@/features/chat/lib/sent-places";
 import { requestRemoteStop } from "./remote-turn-stops";
-import { pendingStops } from "./pending-stops";
 
 export type CloudConversationOutboxAuthority = {
   accountScope: string;
@@ -1243,9 +1242,10 @@ export const remoteSendStops = new Map<string, AbortController>();
 export const remoteSendsOffered = new Set<string>();
 
 /**
- * Stops a send to a paired computer: one never offered goes at once; one on its way or offered is
- * marked stopped, and the computer is asked to withdraw it (stopping it if it took it already). It
- * stays until the computer answers: an unknown outcome is not "never sent".
+ * Withdraws a send to a paired computer: one still queued goes at once, one waiting for the
+ * computer is stopped and goes when its wait ends. One the computer may already hold (offered, or
+ * taken) is also withdrawn there: a saved stop by its message id reaches the computer whenever it
+ * can, so the message never runs, or its turn stops.
  */
 export const withdrawRemoteSend = (clientMsgId: string): boolean => {
   const entry = remotePendingPrompts.find(REMOTE_OUTBOX_AUTHORITY, clientMsgId);

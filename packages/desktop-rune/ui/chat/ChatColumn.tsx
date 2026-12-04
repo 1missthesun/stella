@@ -37,7 +37,7 @@ import { chromeGlass, composerGroupGlass, GlassSheen } from "../shell/glass";
 import { useFileDrop } from "./use-file-drop";
 import { usePhoneHistoryBound } from "./use-phone-history-bound";
 import { COMPOSER_GAP, COMPOSER_NARROW_W, COMPOSER_PAD_TOP, composerShellMaxW } from "./Composer";
-import { reportComposerArea } from "../replace/shell/workspace-stage/viewer-geometry";
+import { reportComposerArea } from "../shell/workspace-stage/viewer-geometry";
 import { reportChatColumnEdges } from "../shell/chat-column-edges";
 import type { Layout } from "../../host/rune-jsx/props";
 import type { HostElement } from "../../host/reconciler";

@@ -332,7 +332,7 @@ const fileNameOf = (path: string) => path.slice(path.lastIndexOf("/") + 1);
  * whose id ends the stored name's prefix (`browserAttachmentDrivePath`), or the same file name.
  */
 const sentMatches = (preview: Attachment, path: string): boolean => {
-  if (preview.id === path || preview.path === path || drivePathOf(preview) === path) return true;
+  if (preview.id === path || preview.path === path || driveAttachmentPath(preview.id) === path) return true;
   const name = fileNameOf(path);
   if (preview.id?.startsWith("upload-") && name.startsWith(`${preview.id.slice(-8)}-`)) return true;
   return Boolean(preview.name) && (name === preview.name || name.endsWith(`-${preview.name}`));
@@ -368,16 +368,18 @@ const presentAttachments = (
 ) => {
   const sent = sentFor(state, message);
   if (sent) {
-    // The tile the bubble drew from its first frame stays: its id keys it and its picture is
-    // already decoded, so the stored message changes nothing on screen while Drive is asked.
+    // The tile the bubble drew from its first frame stays (its id keys it, its URL is already
+    // decoded); it only learns where the file now sits in the Drive, so a tap opens it from there.
     const { pairs, unpaired } = pairSent(sent, attachments);
     return [
       ...attachments.flatMap((entry) => {
         const preview = pairs.get(entry);
-        if (preview) return [preview];
-        if (!drivePathOf(entry)) return [entry];
-        const shown = presentDrive(state, entry);
-        return shown ? [shown] : [];
+        if (!preview) {
+          if (!drivePathOf(entry)) return [entry];
+          const shown = presentDrive(state, entry);
+          return shown ? [shown] : [];
+        }
+        return [preview.path ? preview : { ...preview, path: drivePathOf(entry)! }];
       }),
       ...unpaired,
     ];

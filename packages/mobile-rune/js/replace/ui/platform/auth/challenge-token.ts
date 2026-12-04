@@ -15,8 +15,8 @@ import {
   AUTH_CHALLENGE_STATE_PARAM,
   AUTH_CHALLENGE_TOKEN_PARAM,
 } from "@stella/contracts/auth-challenge";
-import { phoneRequest, PhoneRequestError } from "../../../../ui/native/app";
-import { appIntegrityHeaders, forgetAppAttestKey, integrityErrorOf } from "../../../../ui/native/app-integrity";
+import { phoneRequest, PhoneRequestError } from "../../../../../ui/native/app";
+import { appIntegrityHeaders, forgetAppAttestKey, integrityErrorOf } from "../../../../../ui/native/app-integrity";
 
 /** The scheme the phone app answers for its web sessions (iOS registers it with the session, Android in its manifest). */
 const SCHEME = "stella-mobile";

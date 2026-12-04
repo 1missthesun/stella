@@ -46,16 +46,6 @@ import {
   type VoiceSendTarget,
 } from "@/features/dictation/services/voice-sends";
 import { localSentMessageShown, type SendPreview } from "@/features/chat/lib/sent-message-content";
-import { platformCapabilities } from "@/platform/capabilities";
-import {
-  cancelHeldSend,
-  dismissHeldSendNotice,
-  heldSendDraftChanged,
-  holdSend,
-  presentHeldSendNotice,
-  retryHeldSend,
-  takeStagedSend,
-} from "@/features/chat/held-send";
 import { usePiChat } from "@/features/chat/pi/use-pi-chat";
 import { useDesktopSendOutbox } from "@/features/chat/pi/use-desktop-send-outbox";
 import { remoteTurnRunning } from "@/features/chat/pi/remote-turn-running";
@@ -513,88 +503,35 @@ export function useFullShellChat({
     },
     [accountScope, activeConversationId, remoteChat, t],
   );
-  const sendWhenSignedIn = cloudSelectionUnconfirmed
-    ? keepDraft
-    : cloudChat.sendsThroughJournal ? cloudChat.sendMessage : localSendMessage;
-  const sendWhenSignedInRef = useRef(sendWhenSignedIn);
-  sendWhenSignedInRef.current = sendWhenSignedIn;
+  const sendWhenSignedIn = cloudChat.sendsThroughJournal
+    ? cloudChat.sendMessage
+    : localSendMessage;
   // What the bubble of a message sent by `sendWhenSignedIn` shows: a dictation's bubble shows it too.
   const localSendPreview = useCallback<SendPreview>(
-    (sent) => localSentMessageShown(sent.chatContext, sent.selectedText, undefined, isLocalStorage),
-    [isLocalStorage],
+    (sent) => localSentMessageShown(sent.chatContext, sent.selectedText),
+    [],
   );
   const sendPreview = cloudChat.sendsThroughJournal ? cloudChat.previewSend : localSendPreview;
-  const signedOutWebsite =
-    platformCapabilities.website && !cloudFeaturesEnabled && !cloudChatPaused && !isAccountScope(accountScope);
-  // A message sent once someone signs in, from wherever the composer is by then (the account's chat):
-  // the composer empties only if it still holds that message, and gets it back if it didn't go.
-  const sendAfterSignIn = useCallback(
-    async (message: { text: string; selectedText: string | null; chatContext: SendMessageArgs["chatContext"] }) =>
-      await sendWhenSignedInRef.current({
-        ...message,
-        onClear: () => {
-          if (composerMessageStore.getSnapshot().trim() !== message.text.trim()) return;
-          setMessage("");
-          setSelectedText(null);
-          setChatContext(null);
-        },
-        onRestore: () => {
-          if (!composerMessageStore.getSnapshot().trim()) setMessage(message.text);
-        },
-      }),
-    [composerMessageStore, setChatContext, setMessage, setSelectedText],
+  const sendWithConsent = useCallback(
+    async (args: SendMessageArgs) =>
+      (await requestAiConsent({ route: remoteChat ? "computer" : "cloud" })) ? sendWhenSignedIn(args) : false,
+    [sendWhenSignedIn, remoteChat],
   );
-  const holdSignedOutWebsiteSend = useCallback(
-    async (args: SendMessageArgs) => {
-      const message = { text: args.text, selectedText: args.selectedText, chatContext: args.chatContext };
-      holdSend({
-        conversationId: null,
-        draft: args.text,
-        message: { text: args.text, selectedText: args.selectedText },
-        retry: async () => await sendAfterSignIn(message),
-      });
-      presentHeldSendNotice(null);
-      return false;
-    },
-    [sendAfterSignIn],
-  );
-  // A held message is the draft as it was sent: editing or clearing the draft lets it go.
-  useEffect(
-    () =>
-      composerMessageStore.subscribe(() => {
-        if (heldSendDraftChanged(activeConversationIdRef.current, composerMessageStore.getSnapshot())) cancelHeldSend();
-      }),
-    [composerMessageStore],
-  );
-  const sendMessage = cloudSelectionUnconfirmed
-    ? keepDraft
-    : cloudChatPaused
-      ? queueWhilePaused
-      : signedOutWebsite ? holdSignedOutWebsiteSend : sendWhenSignedIn;
-  useEffect(() => {
-    if (!platformCapabilities.website || !cloudFeaturesEnabled || cloudSelectionUnconfirmed || !activeConversationId) return;
-    dismissHeldSendNotice();
-    // Back from a sign-in that left the page (Google): the message it held was staged for this tab.
-    const staged = takeStagedSend();
-    if (staged) {
-      void sendAfterSignIn({ ...staged, chatContext: null });
-      return;
-    }
-    void retryHeldSend();
-  }, [activeConversationId, cloudFeaturesEnabled, cloudSelectionUnconfirmed, sendAfterSignIn]);
-  // Back signed out (the sign-in was left unfinished): the staged message goes back in the composer
-  // to send again, never waiting unseen for a later sign-in.
-  useEffect(() => {
-    if (!signedOutWebsite || sessionIsLoading) return;
-    const staged = takeStagedSend();
-    if (staged && !composerMessageStore.getSnapshot().trim()) setMessage(staged.text);
-  }, [composerMessageStore, sessionIsLoading, setMessage, signedOutWebsite]);
+  const sendMessage = cloudChatPaused ? queueWhilePaused : sendWithConsent;
   const waitingMessages = useWaitingMessages(accountScope);
   const flushingWaitingRef = useRef<string | null>(null);
   const flushedWaitingCountRef = useRef(0);
+  const stalledWaitingRef = useRef<string | null>(null);
+  const outboxReady = cloudChat.conversation.outboxReady;
   useEffect(() => {
-    if (!cloudFeaturesEnabled || cloudChatPaused || cloudSelectionUnconfirmed || !activeConversationId) return;
-    const next = waitingMessages[0];
+    if (!cloudFeaturesEnabled || cloudChatPaused || !activeConversationId) return;
+    if (!hasAiConsent()) return;
+    if (cloudChat.sendsThroughJournal && !outboxReady) return;
+    const next = waitingMessages.find(
+      (message) =>
+        message.conversationId === null ||
+        message.conversationId === activeConversationId,
+    );
     if (!next) {
       if (flushedWaitingCountRef.current > 0) {
         showToast({
@@ -904,99 +841,6 @@ export function useFullShellChat({
   // message. Only where a send goes straight out: a held, queued or signed-out send waits for the
   // transcript in the composer as before, and so does one with browser uploads still in its tray.
   const voiceSendsHere = sendMessage === sendWithConsent;
-  const handleSendVoice = useCallback((spoken: SpokenEstimate): VoiceSendTarget | null => {
-    const conversationId = activeConversationId;
-    if (!voiceSendsHere || !conversationId || hasUnsentBrowserAttachments()) return null;
-    const shouldFollowSend = welcomeOnlyRef.current || getShouldFollowSend();
-    const { target } = voiceSends.begin(
-      conversationId,
-      { text: composerMessageStore.getSnapshot(), selectedText, chatContext },
-      spoken,
-      sendPreview,
-    );
-    setMessage("");
-    setSelectedText(null);
-    setChatContext(null);
-    if (shouldFollowSend) followAfterSend();
-    else if (!isStreamingRef.current) releaseFollow();
-    return target;
-  }, [
-    activeConversationId,
-    chatContext,
-    composerMessageStore,
-    followAfterSend,
-    getShouldFollowSend,
-    releaseFollow,
-    selectedText,
-    sendPreview,
-    setChatContext,
-    setMessage,
-    setSelectedText,
-    voiceSendsHere,
-  ]);
-  const composerDraftRef = useRef({ chatContext, selectedText });
-  composerDraftRef.current = { chatContext, selectedText };
-  // A sent dictation whose transcript is in goes out from its own chat, under the bubble's id, so
-  // the bubble grows into the message in place. One that doesn't go returns to the composer.
-  useEffect(() => {
-    for (const entry of voiceEntries) {
-      if (entry.status !== "ready" || entry.conversationId !== activeConversationId) continue;
-      voiceSends.sending(entry.id);
-      const id = entry.id;
-      // A send that didn't go, before or after its message showed (which lets the entry go): back
-      // in the composer when it's free, else kept in its place as not sent, with Retry. Never lost,
-      // and never over a newer draft.
-      let settled = false;
-      const putBack = () => {
-        if (settled) return;
-        settled = true;
-        const draft = composerDraftRef.current;
-        const composerFree =
-          activeConversationIdRef.current === entry.conversationId &&
-          !composerMessageStore.getSnapshot().trim() &&
-          !draft.chatContext &&
-          !draft.selectedText;
-        if (!composerFree) {
-          voiceSends.unsend(entry, "This message wasn't sent.");
-          return;
-        }
-        voiceSends.remove(id);
-        setMessage(entry.text);
-        setSelectedText(entry.draft.selectedText);
-        setChatContext(entry.draft.chatContext);
-      };
-      void sendMessage({
-        text: entry.text,
-        selectedText: entry.draft.selectedText,
-        chatContext: entry.sentContext,
-        clientMessageId: id,
-        sentAt: entry.timestamp,
-        // Its tray files were bound at Send: none (a dictation with files in the tray waits in the
-        // composer), so files picked for the next message since then stay with that one.
-        uploadIds: [],
-        onClear: () => undefined,
-        onRestore: putBack,
-      }).then(
-        (sent) => {
-          if (!sent) putBack();
-        },
-        putBack,
-      );
-    }
-  }, [
-    activeConversationId,
-    composerMessageStore,
-    sendMessage,
-    setChatContext,
-    setMessage,
-    setSelectedText,
-    voiceEntries,
-  ]);
-  // Send pressed on a dictation: the draft leaves the composer now, as a sent bubble that shows a
-  // waveform until the transcript is in (`voiceSends`), and the composer is ready for the next
-  // message. Only where a send goes straight out: a held, queued or signed-out send waits for the
-  // transcript in the composer as before, and so does one with browser uploads still in its tray.
-  const voiceSendsHere = sendMessage === sendWhenSignedIn && sendMessage !== keepDraft;
   const handleSendVoice = useCallback((spoken: SpokenEstimate): VoiceSendTarget | null => {
     const conversationId = activeConversationId;
     if (!voiceSendsHere || !conversationId || hasUnsentBrowserAttachments()) return null;

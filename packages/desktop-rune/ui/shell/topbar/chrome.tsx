@@ -1,5 +1,5 @@
-import { createContext, useContext, useEffect, useLayoutEffect, useState, memo, type ReactNode } from "react";
-import { AppModeScope, layer, mixOklch, derive, type Tokens, useTokens } from "../../theme";
+import { createContext, useContext, useEffect, useLayoutEffect, useState, type ReactNode } from "react";
+import { AppModeScope, layer, mixOklch, radius, derive, type Tokens, useTokens } from "../../theme";
 import { menuGlass, POPOVER_GLASS_RADIUS } from "../../kit/menu-glass";
 import { MenuCloseProvider } from "./menu-close";
 import { notePhoneMoment } from "../phone";
@@ -142,7 +142,7 @@ export const Panel = memo(
 /** How long a panel's opening morph runs before its content switches from its cached raster to live drawing. */
 const PANEL_MORPH_CACHE_MS = 420;
 
-function PanelGlass({ id, anchor, onClose, side = "bottom", align = "end", gap = 8, w, h, maxH, label, onHover, modal = true, focusSelf = false, replace = false, radius: r = POPOVER_GLASS_RADIUS, behind, children }: PanelProps) {
+function PanelGlass({ id, anchor, onClose, side = "bottom", align = "end", gap = 8, w, h, maxH, label, onHover, modal = true, focusSelf = false, replace = false, radius: r = POPOVER_GLASS_RADIUS, children }: PanelProps) {
   const g = menuGlass(useTokens());
   const fx = replace ? g.morphReplace : g.morph;
   // While the glass morphs open, rasterizing the panel's contents once into a node cache turns
@@ -187,8 +187,6 @@ function PanelGlass({ id, anchor, onClose, side = "bottom", align = "end", gap =
         shadows={g.shadows}
         pad={1}
       >
-        {behind}
-        {modal ? <MenuSwitchTargets self={anchor} close={onClose} /> : null}
         <col w="full" grow={1} minH={0} shrink clip={0}>
           <PanelOpeningContext.Provider value={opening}>
             <DismissLayer.Provider value={onClose}>{children}</DismissLayer.Provider>

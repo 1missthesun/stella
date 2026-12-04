@@ -123,29 +123,23 @@ function useMagicLinkAuthState(): MagicLinkAuthState {
       const backendUrl = requireBackendUrl();
       const sendRequest = buildMagicLinkSendRequest(targetEmail);
       const claimSecret = generateClaimSecret();
-      const attemptId = createSignInAttemptId();
-      const claimHash = await hashClaimSecret(claimSecret);
-      // Watched from before the request goes out: if the reply is lost, the email may still
-      // arrive and its link still finishes here.
-      attempt = {
-        requestId: attemptId,
-        claimSecret,
-        deadline: signInAttemptDeadline({}, steadyNow()),
-        unconfirmed: true,
-      };
-      trackAttempt(attempt);
+      claimSecretRef.current = claimSecret;
+      const body = JSON.stringify({
+        ...sendRequest.body,
+        claimHash: await hashClaimSecret(claimSecret),
+      });
       const response = await sendWithAuthProof((proofHeaders) =>
-      fetchWithDeadline(
-        fetch,
-        `${backendUrl}/api/auth/link/send`,
-        {
-          method: "POST",
-          headers: { ...sendRequest.headers, ...proofHeaders },
-          body,
-        },
-        { label: "sign-in link", timeoutMs: REQUEST_BUDGET_MS.call },
-      ),
-    );
+        fetchWithDeadline(
+          fetch,
+          `${backendUrl}/api/auth/link/send`,
+          {
+            method: "POST",
+            headers: { ...sendRequest.headers, ...proofHeaders },
+            body,
+          },
+          { label: "sign-in link", timeoutMs: REQUEST_BUDGET_MS.call },
+        ),
+      );
 
       if (response.status === 429) {
         dropAttempt(attemptId);

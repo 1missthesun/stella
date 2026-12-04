@@ -66,44 +66,28 @@ export const useNotificationToastSpace = (): number =>
     () => toastSpace,
   );
 
-const PANEL_WINDOW_THRESHOLD = 24;
-const PANEL_OVERSCAN_PX = 380;
-const PANEL_MARGIN_PX = 120;
-const EST_NOTIF_ROW_H = 82;
-const EST_EARLIER_HEAD_H = 32;
-const MINUTE_MS = 60_000;
-const HOUR_MS = 60 * MINUTE_MS;
-const MAX_CLOCK_DELAY_MS = 30 * MINUTE_MS;
-
-const currentTzKey = (now: number): string => {
-  let tz = "";
-  try {
-    tz = Intl.DateTimeFormat().resolvedOptions().timeZone ?? "";
-  } catch {}
-  return `${tz}|${new Date(now).getTimezoneOffset()}`;
-};
-
-type NotifFormatters = {
-  relative: Intl.RelativeTimeFormat;
-  sameYear: Intl.DateTimeFormat;
-  otherYear: Intl.DateTimeFormat;
-  full: Intl.DateTimeFormat;
-};
-
-let cachedFormatterKey = "";
-let cachedFormatters: NotifFormatters | null = null;
-
-const getFormatters = (locale: string, tzKey: string): NotifFormatters => {
-  const key = `${locale}|${tzKey}`;
-  if (cachedFormatters && cachedFormatterKey === key) return cachedFormatters;
-  cachedFormatterKey = key;
-  cachedFormatters = {
-    relative: new Intl.RelativeTimeFormat(locale, { numeric: "auto" }),
-    sameYear: new Intl.DateTimeFormat(locale, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }),
-    otherYear: new Intl.DateTimeFormat(locale, { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" }),
-    full: new Intl.DateTimeFormat(locale, { dateStyle: "full", timeStyle: "short" }),
+// One clock for every reader: a list with a hundred rows keeps one timer, not a hundred, and
+// none at all while nothing reads it.
+const HALF_MINUTE_MS = 30_000;
+const nowListeners = new Set<() => void>();
+let sharedNow = Date.now();
+let nowTimer: ReturnType<typeof setInterval> | null = null;
+const subscribeNow = (listener: () => void) => {
+  nowListeners.add(listener);
+  if (nowTimer === null) {
+    sharedNow = Date.now();
+    nowTimer = setInterval(() => {
+      sharedNow = Date.now();
+      for (const l of [...nowListeners]) l();
+    }, HALF_MINUTE_MS);
+  }
+  return () => {
+    nowListeners.delete(listener);
+    if (!nowListeners.size && nowTimer !== null) {
+      clearInterval(nowTimer);
+      nowTimer = null;
+    }
   };
-  return cachedFormatters;
 };
 const readNow = () => sharedNow;
 const useMinuteNow = () => useSyncExternalStore(subscribeNow, readNow, readNow);

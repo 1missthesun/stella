@@ -81,6 +81,8 @@ export type P2pRequest =
   | { m: "conv.send"; ch: string; data: string }
   | { m: "conv.close"; ch: string }
   | { m: "turn.start"; conversationId: string; turn: P2pTurnStart }
+  // Only to computers whose hello says `stops`; it is answered once the stop is in effect there.
+  | ({ m: "turn.cancel"; conversationId: string } & P2pTurnStop)
   // A message offered with turn.start whose answer the device never heard, stopped by the person.
   | { m: "turn.withdraw"; conversationId: string; clientMsgId: string }
   | { m: "file.read"; path: string; offset: number; length: number }
@@ -235,9 +237,16 @@ export type P2pApi = {
 export type P2pConversations = {
   owns(conversationId: string | null | undefined): boolean;
   channel(conversationId: string): ConversationChannelOpener;
-  /** Waits while the computer is away; `signal` withdraws a send that hasn't reached it yet. */
-  /** `onOffer` runs right before each turn.start leaves for the computer. */
-  startTurn(conversationId: string, turn: ComputerTurn, signal?: AbortSignal, onOffer?: () => void): Promise<P2pTurnStarted>;
+  /**
+   * Waits while the computer is away; `signal` withdraws a send that hasn't reached it yet.
+   * `offered` fires each time the message goes out to the computer (from then on it may hold it).
+   */
+  startTurn(conversationId: string, turn: ComputerTurn, signal?: AbortSignal, offered?: () => void): Promise<P2pTurnStarted>;
+  /**
+   * Stops a turn there, waiting while the computer is away; settles once the computer took the
+   * stop, or with `gone` once the computer isn't paired anymore (nothing there can be stopped).
+   */
+  cancelTurn(conversationId: string, stop: P2pTurnStop, signal?: AbortSignal): Promise<P2pTurnCanceled | { gone: true }>;
   /** Withdraws a message startTurn offered whose answer never came: what became of it, once the computer says. */
   withdrawTurn(conversationId: string, clientMsgId: string, signal?: AbortSignal): Promise<P2pTurnWithdrawn>;
   /** A copy on this device of a file the computer's chat links to (an image it made), or null. */

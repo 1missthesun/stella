@@ -3,7 +3,7 @@ import { SettingsScreenScope } from "../../global/shared/pill.styles";
 import { Children, cloneElement, createContext, isValidElement, useCallback, useContext, useId, useMemo, useRef, useState, type ReactElement, type ReactNode } from "react";
 import { Scrim } from "../Dialog";
 import { menuSurface, useMenuEntryFocus } from "../Menu";
-import { AppModeScope, derive, font, fontSize, layer, look, mix, radius, useTokens, type Style } from "../../theme";
+import { AppModeScope, font, fontSize, layer, look, mix, radius, useTokens, type Style } from "../../theme";
 import { dialogGlass } from "../legible-glass";
 import { menuGlass, POPOVER_GLASS_RADIUS } from "../menu-glass";
 import { useT } from "../../i18n";
@@ -108,9 +108,9 @@ export function DialogContent({ size = "md", fit = false, frame, focusSelf = fal
             shadows={g.shadows}
             clip={radius["2xl"]}
             pad={1}
-            enter={DIALOG_ENTER}
-            exit={DIALOG_EXIT}
-            onPress={NOOP}
+            enter={g.enter}
+            exit={g.exit}
+            onPress={() => {}}
             {...panel}
           >
             <DismissLayer.Provider value={() => dismiss(false)}>

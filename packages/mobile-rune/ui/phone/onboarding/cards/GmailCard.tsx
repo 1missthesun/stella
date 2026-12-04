@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useT } from "@/shared/i18n";
 import { backendClient } from "@/platform/backend/backend-client";
-import { openExternalUrl } from "@/platform/electron/open-external";
+import { openExternalUrl } from "@/platform/desktop/open-external";
 import { Icon } from "../../../../../desktop-rune/ui/kit";
 import { glyph } from "../../icons";
 import { rt } from "../../rn";

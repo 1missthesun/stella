@@ -473,12 +473,12 @@ function ItemIconButton({ id, label, icon, disabled, confirm = false, confirmLab
  * A failed run reads as one line under the schedule's name. The raw error (exit status, stderr, a code
  * frame or stack trace) is for a terminal, so it waits behind a press, in a bounded box that scrolls.
  */
-function FailedRun({ id, error, open, onToggle }: { id: string; error: string; open: boolean; onToggle: () => void }) {
+function FailedRun({ id, error }: { id: string; error: string }) {
   const t = useT();
   const tk = useTokens();
-  const l = scheduleLook(tk);
-  const summary = useMemo(() => (open ? summarizeRunError(error) : ""), [open, error]);
-  const raw = useMemo(() => (open ? error.trim() : ""), [open, error]);
+  const [open, setOpen] = useState(false);
+  const summary = summarizeRunError(error);
+  const raw = error.trim();
   return (
     <col ml={40} pt={2} minW={0} align="start">
       <row
@@ -494,7 +494,7 @@ function FailedRun({ id, error, open, onToggle }: { id: string; error: string; o
         maxW="full"
         radius={4}
         focusRing={{ width: 2, offset: 1, color: tk.c.ring, radius: 4 }}
-        onPress={onToggle}
+        onPress={() => setOpen((value) => !value)}
       >
         <text {...XS} color={tk.c.destructive} nowrap truncate>
           {t("schedule.lastFailed")}
@@ -508,7 +508,7 @@ function FailedRun({ id, error, open, onToggle }: { id: string; error: string; o
               {summary}
             </text>
           ) : null}
-          <col w="full" maxH={160} scrollY minW={0} px={10} py={8} radius={8} fill={l.failedBoxFill}>
+          <col w="full" maxH={160} scrollY minW={0} px={10} py={8} radius={8} fill={mixOklch(tk.c.foreground, 5, "transparent")}>
             <text family="mono" size={11} lineHeight={16} color={tk.c.textWeak} selectable>
               {raw}
             </text>
@@ -686,13 +686,13 @@ const ScheduleItem = memo(function ScheduleItem({
           />
         </row>
       </row>
-      {job.lastError ? <FailedRun id={`schedule-failed-${job.id}`} error={job.lastError} open={failedOpen} onToggle={() => onToggleFailed(job.id)} /> : null}
+      {job.lastError ? <FailedRun id={`schedule-failed-${job.id}`} error={job.lastError} /> : null}
       {error ? (
         <text {...XS} pt={2} ml={40} color={tk.c.destructive} nowrap truncate title={error}>
           {error}
         </text>
       ) : null}
-      {editing ? <ScheduleEditor job={job} initialDraft={editorDraft} onDraftChange={onEditorDraftChange} onDone={onEditDone} /> : null}
+      {editing ? <ScheduleEditor job={job} onDone={onEditDone} /> : null}
     </col>
   );
 });
@@ -735,7 +735,7 @@ export function ScheduleSection({ active, compact = false }: { active: boolean; 
   });
 
   const { running, paused } = useMemo(() => {
-    const list = (jobs ?? []).filter((job) => !(job.schedule.kind === "at" && !(job.payload.kind === "watch" && job.payload.on) && !job.enabled && job.lastRunAtMs !== undefined && job.lastRunAtMs >= job.schedule.atMs && job.lastStatus !== "error" && !job.lastError));
+    const list = (jobs ?? []).filter((job) => !(job.schedule.kind === "at" && !job.enabled && job.lastRunAtMs !== undefined && job.lastRunAtMs >= job.schedule.atMs && job.lastStatus !== "error" && !job.lastError));
     return {
       running: list.filter((job) => job.enabled).sort((a, b) => a.nextRunAtMs - b.nextRunAtMs),
       paused: list.filter((job) => !job.enabled).sort((a, b) => b.updatedAt - a.updatedAt),

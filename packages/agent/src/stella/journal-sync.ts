@@ -18,7 +18,6 @@ import { isContextHandoffText } from "@stella/contracts/context-handoff";
 import type { JournalCheckpoint, JournalCheckpointFirstKept } from "@stella/contracts/journal-checkpoint";
 import { boundedReplay } from "./doc-checkpoint.ts";
 import { stoppedTurnEntry } from "./stopped-turn.ts";
-import { notifyMessageIds, recordMessageIds, recordMessageIdsInTx } from "./message-ids.ts";
 
 export type JournalMessage = {
   seq: number;
@@ -554,7 +553,11 @@ export async function importJournal(
       {
         type: "write",
         requestId: requestId(record.seq),
-        entry: journalEntryDraft(record),
+        entry: record.stopped
+          ? stoppedTurnEntry(record.message.timestamp, record.seq)
+          : record.role === "user" && isContextHandoffText(messageText(record.message))
+            ? { kind: ResetEntry.kind, head: "self", model: [asWritten(record)], data: { journalSeq: record.seq } }
+            : { kind: ENTRY_KIND[record.role], model: [asWritten(record)], data: { journalSeq: record.seq } },
       },
       context,
     );

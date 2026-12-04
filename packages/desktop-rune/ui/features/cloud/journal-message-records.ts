@@ -1,5 +1,5 @@
 import { journalLifecycleEvent } from "./journal-activity-files";
-import { sentMessageIdsVersion, userMessageEventId } from "./sent-message-ids";
+import { userMessageEventId } from "./sent-message-ids";
 import type {
   Attachment,
   EventRecord,
@@ -17,9 +17,11 @@ import {
   withoutSafeguardRemoved,
 } from "@stella/contracts/safeguard-block";
 import {
-  journalAgentTitles,
-  journalRecordTouchesAgents,
+  createJournalAgentsFold,
+  journalAgents,
+  type JournalAgent,
 } from "@stella/contracts/agent-titles";
+import { appendedFrom } from "@stella/contracts/journal-append";
 import { withCodeShownCalls } from "@stella/contracts/code-nested-tools";
 import {
   agentToolResultThreadId,
@@ -39,7 +41,6 @@ import {
 } from "@stella/contracts/conversation-protocol";
 import {
   journalMessageTimestamp,
-  journalRecordReactions,
   journalTerminalNotice,
   journalMirroredWake,
   journalTurnSeq,
@@ -51,7 +52,6 @@ import {
   type MessageReaction,
   type ReplyRef,
 } from "@stella/contracts/reply-refs";
-import { stellaLimitNoticeOfTurn } from "@stella/contracts/stella-usage-limit";
 import { freeAllowanceNoticeText } from "@/features/chat/connect-plan/free-allowance-notice-text";
 
 const userEventId = userMessageEventId;
@@ -255,168 +255,44 @@ const textPayload = (
   };
 };
 
-type ActiveUsersIncrementalState = {
-  prevInput: readonly JournalRecord[];
-  len: number;
-  first: JournalRecord | undefined;
-  last: JournalRecord | undefined;
-  sentIdsVersion: number;
-  turns: Map<string, { phase: string | null; userMessageId: string | null }>;
-  activeIds: Set<string>;
-};
-
-const ACTIVE_USERS_LRU_LIMIT = 8;
-const activeUsersExactCache = new WeakMap<
-  readonly JournalRecord[],
-  {
-    len: number;
-    first: JournalRecord | undefined;
-    last: JournalRecord | undefined;
-    sentIdsVersion: number;
-    result: Set<string>;
-  }
->();
-const activeUsersLru: ActiveUsersIncrementalState[] = [];
-
-const sharesPrefix = (
+/**
+ * The user messages whose turns are still running, for a window that mostly grows at its end: each
+ * call reads only the records added since the last one, and starts over when anything before them
+ * changed. The set is the same object while it holds the same messages.
+ */
+export const createActiveCloudUserMessageIds = (): ((
   records: readonly JournalRecord[],
-  prev: readonly JournalRecord[],
-  prevLen: number,
-  prevFirst: JournalRecord | undefined,
-  prevLast: JournalRecord | undefined,
-): boolean => {
-  if (prevLen === 0 || records.length <= prevLen) return false;
-  if (records[0] !== prevFirst || records[prevLen - 1] !== prevLast) return false;
-  for (let i = 1; i < prevLen - 1; i += 1) {
-    if (records[i] !== prev[i]) return false;
-  }
-  return true;
-};
-
-export const activeCloudUserMessageIds = (
-  records: readonly JournalRecord[],
-): Set<string> => {
-  if (!Array.isArray(records)) return new Set();
-  const len = records.length;
-  const first = records[0];
-  const last = len > 0 ? records[len - 1] : undefined;
-  const sentIdsVer = sentMessageIdsVersion();
-  const exact = activeUsersExactCache.get(records);
-  if (
-    exact &&
-    exact.len === len &&
-    exact.first === first &&
-    exact.last === last &&
-    exact.sentIdsVersion === sentIdsVer
-  ) {
-    return exact.result;
-  }
-
-  for (let idx = activeUsersLru.length - 1; idx >= 0; idx -= 1) {
-    const state = activeUsersLru[idx]!;
-    if (
-      state.sentIdsVersion !== sentIdsVer ||
-      !sharesPrefix(records, state.prevInput, state.len, state.first, state.last)
-    ) {
-      continue;
+) => ReadonlySet<string>) => {
+  let turns = new Map<string, { phase: string | null; userMessageId: string | null }>();
+  let active = new Map<string, string>();
+  let seen: readonly JournalRecord[] = [];
+  let ids: ReadonlySet<string> | null = null;
+  return (records) => {
+    let from = appendedFrom(records, seen);
+    if (from === null) {
+      turns = new Map();
+      active = new Map();
+      from = 0;
+      ids = null;
     }
-    let activeChanged = false;
-    let nextActive = state.activeIds;
-    const ensureMutableActive = () => {
-      if (!activeChanged) {
-        nextActive = new Set(state.activeIds);
-        activeChanged = true;
-      }
-      return nextActive;
-    };
-    for (let i = state.len; i < len; i += 1) {
-      const record = records[i]!;
-      if (record.kind !== "turn" && !(record.kind === "message" && record.role === "user")) {
-        continue;
-      }
-      let turn = state.turns.get(record.turnId);
-      const wasActive =
-        turn !== undefined && turn.phase === "started" && turn.userMessageId !== null;
-      const oldUserId = turn?.userMessageId ?? null;
+    for (let index = from; index < records.length; index += 1) {
+      const record = records[index]!;
+      let turn = turns.get(record.turnId);
       if (!turn) {
         turn = { phase: null, userMessageId: null };
-        state.turns.set(record.turnId, turn);
+        turns.set(record.turnId, turn);
       }
       if (record.kind === "turn") turn.phase = record.phase;
-      else if (record.kind === "message" && record.role === "user") {
-        turn.userMessageId = userEventId(record);
-      }
-      const isActive = turn.phase === "started" && turn.userMessageId !== null;
-      if (wasActive && (!isActive || oldUserId !== turn.userMessageId)) {
-        if (oldUserId !== null) ensureMutableActive().delete(oldUserId);
-      }
-      if (isActive && turn.userMessageId !== null && (!wasActive || oldUserId !== turn.userMessageId)) {
-        ensureMutableActive().add(turn.userMessageId);
-      }
+      if (record.kind === "message" && record.role === "user") turn.userMessageId = userEventId(record);
+      const userMessageId = turn.phase === "started" ? turn.userMessageId : null;
+      if (userMessageId === (active.get(record.turnId) ?? null)) continue;
+      if (userMessageId === null) active.delete(record.turnId);
+      else active.set(record.turnId, userMessageId);
+      ids = null;
     }
-    state.prevInput = records;
-    state.len = len;
-    state.last = last;
-    state.activeIds = nextActive;
-    if (idx !== activeUsersLru.length - 1) {
-      activeUsersLru.splice(idx, 1);
-      activeUsersLru.push(state);
-    }
-    activeUsersExactCache.set(records, {
-      len,
-      first,
-      last,
-      sentIdsVersion: sentIdsVer,
-      result: nextActive,
-    });
-    return nextActive;
-  }
-
-  const turns = new Map<
-    string,
-    { phase: string | null; userMessageId: string | null }
-  >();
-  for (let i = 0; i < len; i += 1) {
-    const record = records[i]!;
-    if (record.kind !== "turn" && !(record.kind === "message" && record.role === "user")) {
-      continue;
-    }
-    let turn = turns.get(record.turnId);
-    if (!turn) {
-      turn = { phase: null, userMessageId: null };
-      turns.set(record.turnId, turn);
-    }
-    if (record.kind === "turn") turn.phase = record.phase;
-    else if (record.kind === "message" && record.role === "user") {
-      turn.userMessageId = userEventId(record);
-    }
-  }
-  const activeIds = new Set<string>();
-  for (const turn of turns.values()) {
-    if (turn.phase === "started" && turn.userMessageId !== null) {
-      activeIds.add(turn.userMessageId);
-    }
-  }
-  activeUsersExactCache.set(records, {
-    len,
-    first,
-    last,
-    sentIdsVersion: sentIdsVer,
-    result: activeIds,
-  });
-  if (len > 0) {
-    activeUsersLru.push({
-      prevInput: records,
-      len,
-      first,
-      last,
-      sentIdsVersion: sentIdsVer,
-      turns,
-      activeIds,
-    });
-    if (activeUsersLru.length > ACTIVE_USERS_LRU_LIMIT) activeUsersLru.shift();
-  }
-  return activeIds;
+    seen = records;
+    return (ids ??= new Set(active.values()));
+  };
 };
 
 const terminalNoticeEvent = (
@@ -427,7 +303,6 @@ const terminalNoticeEvent = (
 ): EventRecord | null => {
   const terminal = journalTerminalNotice(turnRecords);
   if (!terminal) return null;
-  if (stellaLimitNoticeOfTurn(terminal)) return null;
   return {
     _id: `cloud:${turnId}:notice:${terminal.seq}`,
     timestamp: terminal.createdAtMs,
@@ -776,60 +651,116 @@ type ProjectedJournalTurn = {
   messages: readonly MessageRecord[];
 };
 
-const PROJECTION_LRU_LIMIT = 8;
-
-const currentNoticeKey = (): string =>
-  freeAllowanceNoticeText("[stella/free_allowance]");
-
-type IncrementalProjectionState = {
-  prevInput: readonly JournalRecord[];
-  len: number;
-  first: JournalRecord | undefined;
-  last: JournalRecord | undefined;
-  sentIdsVersion: number;
-  noticeKey: string;
-  byTurn: Map<string, JournalRecord[]>;
-  recordsBySeq: Map<number, JournalMessageRecord>;
-  turnOrder: string[];
-  turnSeqById: Map<string, number>;
-  turnOffsetById: Map<string, number>;
-  projected: Map<string, ProjectedJournalTurn>;
-  messages: MessageRecord[];
-  startCarded: ReadonlySet<string> | undefined;
-  reactions: ReadonlyMap<number, MessageReaction> | undefined;
-  agentTitles: ReadonlyMap<string, string> | undefined;
-  hasGlobalCodeShownOrSafeguard: boolean;
+/**
+ * What the chat knew from history it has let go of (`ConversationStore.releaseBefore`): the agents it
+ * had met and the agents whose start it had carded. A window that no longer holds their records
+ * still reads them, so neither its kept turns nor the turns that arrive later read anything else.
+ */
+export type ReleasedJournalFacts = {
+  agents: ReadonlyMap<string, JournalAgent>;
+  startCarded: ReadonlySet<string>;
 };
 
-const mayTriggerGlobalPrepassOrCrossTurnRead = (record: JournalRecord): boolean => {
-  if (record.kind === "card") {
-    return (
-      record.card.type === "safeguard" ||
-      record.card.type === "agent-lifecycle"
+/**
+ * `agents` with what `released` knew of each: its follow-up labels, its title when it has none, and
+ * every agent the window no longer holds.
+ */
+export const withReleasedAgents = (
+  agents: ReadonlyMap<string, JournalAgent>,
+  released: ReadonlyMap<string, JournalAgent> | undefined,
+): Map<string, JournalAgent> => {
+  const merged = new Map(agents);
+  if (!released) return merged;
+  for (const [threadId, before] of released) {
+    const agent = merged.get(threadId);
+    if (!agent) {
+      merged.set(threadId, before);
+      continue;
+    }
+    const known = agent.followUpTitles ?? [];
+    const followUpTitles = known.concat(
+      (before.followUpTitles ?? []).filter((label) => !known.includes(label)),
     );
+    const title = agent.title ?? before.title;
+    const { title: _title, followUpTitles: _labels, ...rest } = agent;
+    merged.set(threadId, {
+      ...rest,
+      ...(title && !followUpTitles.includes(title) ? { title } : {}),
+      ...(followUpTitles.length > 0 ? { followUpTitles } : {}),
+    });
   }
-  if (record.kind === "turn") {
-    return record.safeguard !== undefined;
+  return merged;
+};
+
+type JournalTurnWindow = {
+  turnsInOrder: [string, JournalRecord[]][];
+  context: JournalTurnContext;
+  startCarded: () => ReadonlySet<string>;
+  agents: () => ReadonlyMap<string, JournalAgent>;
+};
+
+/** The window's turns in order, and what they may read from one another. */
+const journalTurnWindow = (
+  journaled: readonly JournalRecord[],
+  released: ReleasedJournalFacts | undefined,
+  agentsOf: (records: readonly JournalRecord[]) => ReadonlyMap<string, JournalAgent> = journalAgents,
+): JournalTurnWindow => {
+  const records = withCodeShownCalls(withoutSafeguardRemoved(journaled));
+  const byTurn = new Map<string, JournalRecord[]>();
+  const recordsBySeq = new Map<number, JournalMessageRecord>();
+  for (const record of records) {
+    const turn = byTurn.get(record.turnId);
+    if (turn) turn.push(record);
+    else byTurn.set(record.turnId, [record]);
+    if (record.kind === "message") recordsBySeq.set(record.seq, record);
   }
-  if (record.kind !== "message") return false;
-  if (journalRecordTouchesAgents(record)) return true;
-  if (record.role === "toolResult") {
-    const toolName = record.payload.toolName;
-    if (toolName === "code" || toolName === "node_repl") {
-      const details = asRecord(record.payload.details);
-      if (Array.isArray(details?.shownCalls) && details.shownCalls.length > 0) {
-        return true;
-      }
-    }
-    if (typeof toolName === "string" && bareToolName(toolName) === "spawn_agent") {
-      return true;
-    }
-    return false;
-  }
-  if (record.role === "user") {
-    return record.hidden;
-  }
-  return !record.hidden && journalRecordReactions(record).length > 0;
+  let startCarded: Set<string> | undefined;
+  let reactions: ReadonlyMap<number, MessageReaction> | undefined;
+  let agents: ReadonlyMap<string, JournalAgent> | undefined;
+  const windowStartCarded = () => {
+    if (startCarded) return startCarded;
+    startCarded = startCardedAgentIds(byTurn);
+    for (const agentId of released?.startCarded ?? []) startCarded.add(agentId);
+    return startCarded;
+  };
+  const windowAgents = () => (agents ??= withReleasedAgents(agentsOf(records), released?.agents));
+  const context: JournalTurnContext = {
+    userMessageId: userEventId,
+    startCarded: (agentId) => windowStartCarded().has(agentId),
+    reaction: (seq) => (reactions ??= journalUserReactions(records)).get(seq),
+    recordsBySeq,
+    agentTitles: { get: (threadId) => windowAgents().get(threadId)?.title },
+    noticeText: freeAllowanceNoticeText,
+  };
+  const turnsInOrder = [...byTurn].sort(
+    ([, left], [, right]) => journalTurnSeq(left) - journalTurnSeq(right),
+  );
+  return { turnsInOrder, context, startCarded: windowStartCarded, agents: windowAgents };
+};
+
+export type JournalMessageProjection = ((
+  journaled: readonly JournalRecord[],
+  released?: ReleasedJournalFacts,
+) => MessageRecord[]) & {
+  /**
+   * Whether projecting `journaled` would keep the messages of every one of its turns but `except` as
+   * they are now (the same records, and every fact they read from the rest of the conversation
+   * unchanged). Nothing is projected or kept.
+   */
+  keepsEveryTurn: (
+    journaled: readonly JournalRecord[],
+    except: ReadonlySet<string>,
+    released: ReleasedJournalFacts | undefined,
+  ) => boolean;
+};
+
+/** What `journaled` and what was released before it know, to read on once `journaled` is let go of. */
+export const releasedJournalFacts = (
+  journaled: readonly JournalRecord[],
+  released: ReleasedJournalFacts | undefined,
+): ReleasedJournalFacts => {
+  const window = journalTurnWindow(journaled, released);
+  return { agents: window.agents(), startCarded: window.startCarded() };
 };
 
 /**
@@ -837,291 +768,29 @@ const mayTriggerGlobalPrepassOrCrossTurnRead = (record: JournalRecord): boolean 
  * while the turn's records and everything it read from the rest of the conversation stay the same, so a new
  * record costs the turns it changes rather than the whole conversation.
  */
-export const createJournalMessageProjection = (): ((
-  journaled: readonly JournalRecord[],
-) => MessageRecord[]) => {
-  const exactCache = new WeakMap<
-    readonly JournalRecord[],
-    {
-      len: number;
-      first: JournalRecord | undefined;
-      last: JournalRecord | undefined;
-      sentIdsVersion: number;
-      noticeKey: string;
-      messages: MessageRecord[];
-    }
-  >();
-  const lruStates: IncrementalProjectionState[] = [];
-
-  const touchLru = (state: IncrementalProjectionState): void => {
-    const idx = lruStates.indexOf(state);
-    if (idx >= 0) {
-      if (idx !== lruStates.length - 1) {
-        lruStates.splice(idx, 1);
-        lruStates.push(state);
-      }
-      return;
-    }
-    lruStates.push(state);
-    if (lruStates.length > PROJECTION_LRU_LIMIT) lruStates.shift();
+export const createJournalMessageProjection = (): JournalMessageProjection => {
+  let projected = new Map<string, ProjectedJournalTurn>();
+  const agentsOf = createJournalAgentsFold();
+  const kept = (
+    turnId: string,
+    turnRecords: readonly JournalRecord[],
+    context: JournalTurnContext,
+  ): ProjectedJournalTurn | undefined => {
+    const prior = projected.get(turnId);
+    return prior && sameRecords(prior.records, turnRecords) && readsHold(prior.reads, context)
+      ? prior
+      : undefined;
   };
-
-  return (journaled) => {
-    if (!Array.isArray(journaled)) return [];
-    const len = journaled.length;
-    const first = journaled[0];
-    const last = len > 0 ? journaled[len - 1] : undefined;
-    const sentIdsVer = sentMessageIdsVersion();
-    const noticeKey = currentNoticeKey();
-
-    const exact = exactCache.get(journaled);
-    if (
-      exact &&
-      exact.len === len &&
-      exact.first === first &&
-      exact.last === last &&
-      exact.sentIdsVersion === sentIdsVer &&
-      exact.noticeKey === noticeKey
-    ) {
-      return exact.messages;
-    }
-
-    // Fast path: incremental tail append on an existing cached conversation state.
-    let matchedPrefixState: IncrementalProjectionState | undefined;
-    for (let idx = lruStates.length - 1; idx >= 0; idx -= 1) {
-      const candidate = lruStates[idx]!;
-      if (
-        sharesPrefix(
-          journaled,
-          candidate.prevInput,
-          candidate.len,
-          candidate.first,
-          candidate.last,
-        )
-      ) {
-        matchedPrefixState = candidate;
-        break;
-      }
-    }
-
-    if (
-      matchedPrefixState &&
-      !matchedPrefixState.hasGlobalCodeShownOrSafeguard &&
-      matchedPrefixState.sentIdsVersion === sentIdsVer &&
-      matchedPrefixState.noticeKey === noticeKey
-    ) {
-      const state = matchedPrefixState;
-      const lastTurnId =
-        state.turnOrder.length > 0
-          ? state.turnOrder[state.turnOrder.length - 1]!
-          : null;
-      const prevSecondLastSeq =
-        state.turnOrder.length >= 2
-          ? (state.turnSeqById.get(state.turnOrder[state.turnOrder.length - 2]!) ?? -1)
-          : -1;
-      const lastTurnSeq =
-        lastTurnId !== null ? (state.turnSeqById.get(lastTurnId) ?? -1) : -1;
-
-      // Validate the entire delta before mutating state:
-      // - no cross-turn reads/prepass triggers
-      // - no revisit of any earlier turn (neither pre-existing nor interleaved within delta)
-      // - new turns stay strictly monotonic in journalTurnSeq order
-      let canApplyIncrementally = true;
-      let activeTailTurnId = lastTurnId;
-      const deltaNewTurns = new Map<string, JournalRecord[]>();
-      const deltaTouchedOrder: string[] = [];
-      let touchesLastTurn = false;
-
-      for (let i = state.len; i < len; i += 1) {
-        const rec = journaled[i]!;
-        if (mayTriggerGlobalPrepassOrCrossTurnRead(rec)) {
-          canApplyIncrementally = false;
-          break;
-        }
-        if (rec.turnId === lastTurnId) {
-          // Returning to lastTurnId after another turn started in delta would interleave turns.
-          if (activeTailTurnId !== lastTurnId) {
-            canApplyIncrementally = false;
-            break;
-          }
-          touchesLastTurn = true;
-          continue;
-        }
-        if (state.byTurn.has(rec.turnId)) {
-          canApplyIncrementally = false;
-          break;
-        }
-        const existingNew = deltaNewTurns.get(rec.turnId);
-        if (existingNew) {
-          if (activeTailTurnId !== rec.turnId) {
-            canApplyIncrementally = false;
-            break;
-          }
-          existingNew.push(rec);
-        } else {
-          deltaNewTurns.set(rec.turnId, [rec]);
-          deltaTouchedOrder.push(rec.turnId);
-          activeTailTurnId = rec.turnId;
-        }
-      }
-
-      if (canApplyIncrementally) {
-        // Compute projected journalTurnSeq for every touched turn and verify strict monotonicity
-        // BEFORE mutating `state`.
-        const nextLastTurnRecords =
-          touchesLastTurn && lastTurnId !== null
-            ? [
-                ...state.byTurn.get(lastTurnId)!,
-                ...journaled.slice(state.len).filter((r) => r.turnId === lastTurnId),
-              ]
-            : null;
-        const nextLastTurnSeq = nextLastTurnRecords
-          ? journalTurnSeq(nextLastTurnRecords)
-          : lastTurnSeq;
-        if (nextLastTurnRecords && nextLastTurnSeq < prevSecondLastSeq) {
-          canApplyIncrementally = false;
-        }
-        let cursorSeq = nextLastTurnSeq;
-        const newTurnSeqs = new Map<string, number>();
-        if (canApplyIncrementally) {
-          for (const newTurnId of deltaTouchedOrder) {
-            const seq = journalTurnSeq(deltaNewTurns.get(newTurnId)!);
-            if (seq < cursorSeq) {
-              canApplyIncrementally = false;
-              break;
-            }
-            newTurnSeqs.set(newTurnId, seq);
-            cursorSeq = seq;
-          }
-        }
-
-        if (canApplyIncrementally) {
-          const orderedDirtyTurns: string[] = [];
-          let dirtyOffset = state.messages.length;
-
-          if (touchesLastTurn && lastTurnId !== null && nextLastTurnRecords) {
-            state.byTurn.set(lastTurnId, nextLastTurnRecords);
-            state.turnSeqById.set(lastTurnId, nextLastTurnSeq);
-            dirtyOffset = state.turnOffsetById.get(lastTurnId) ?? state.messages.length;
-            orderedDirtyTurns.push(lastTurnId);
-          }
-          for (const newTurnId of deltaTouchedOrder) {
-            const recs = deltaNewTurns.get(newTurnId)!;
-            state.byTurn.set(newTurnId, recs);
-            state.turnOrder.push(newTurnId);
-            state.turnSeqById.set(newTurnId, newTurnSeqs.get(newTurnId)!);
-            orderedDirtyTurns.push(newTurnId);
-          }
-          for (let i = state.len; i < len; i += 1) {
-            const rec = journaled[i]!;
-            if (rec.kind === "message") {
-              state.recordsBySeq.set(rec.seq, rec);
-            }
-          }
-
-          const context: JournalTurnContext = {
-            userMessageId: userEventId,
-            startCarded: (agentId) =>
-              (state.startCarded ??= startCardedAgentIds(state.byTurn)).has(agentId),
-            reaction: (seq) =>
-              (state.reactions ??= journalUserReactions(journaled)).get(seq),
-            recordsBySeq: state.recordsBySeq,
-            agentTitles: {
-              get: (threadId) =>
-                (state.agentTitles ??= journalAgentTitles(journaled)).get(threadId),
-            },
-            noticeText: freeAllowanceNoticeText,
-          };
-
-          const messages = state.messages.slice(0, dirtyOffset);
-          for (const turnId of orderedDirtyTurns) {
-            const turnRecords = state.byTurn.get(turnId)!;
-            state.turnOffsetById.set(turnId, messages.length);
-            const reads: JournalTurnRead[] = [];
-            const turn: ProjectedJournalTurn = {
-              records: turnRecords.slice(),
-              reads,
-              messages: projectJournalTurn(
-                turnId,
-                turnRecords,
-                recordingContext(context, reads),
-              ),
-            };
-            state.projected.set(turnId, turn);
-            for (const message of turn.messages) messages.push(message);
-          }
-          state.prevInput = journaled;
-          state.len = len;
-          state.last = last;
-          state.messages = messages;
-          touchLru(state);
-          exactCache.set(journaled, {
-            len,
-            first,
-            last,
-            sentIdsVersion: sentIdsVer,
-            noticeKey,
-            messages,
-          });
-          return messages;
-        }
-      }
-    }
-
-    // Full turn-by-turn projection (still reuses unchanged turns from matched state when available).
-    const priorProjected = matchedPrefixState?.projected;
-    const withoutSafeguard = withoutSafeguardRemoved(journaled);
-    const records = withCodeShownCalls(withoutSafeguard);
-    const hasGlobalCodeShownOrSafeguard =
-      withoutSafeguard.length !== len || records.length !== len;
-
-    const byTurn = new Map<string, JournalRecord[]>();
-    const recordsBySeq = new Map<number, JournalMessageRecord>();
-    for (let i = 0; i < records.length; i += 1) {
-      const record = records[i]!;
-      const turn = byTurn.get(record.turnId);
-      if (turn) turn.push(record);
-      else byTurn.set(record.turnId, [record]);
-      if (record.kind === "message") recordsBySeq.set(record.seq, record);
-    }
-    let startCarded: ReadonlySet<string> | undefined;
-    let reactions: ReadonlyMap<number, MessageReaction> | undefined;
-    let agentTitles: ReadonlyMap<string, string> | undefined;
-    const context: JournalTurnContext = {
-      userMessageId: userEventId,
-      startCarded: (agentId) => (startCarded ??= startCardedAgentIds(byTurn)).has(agentId),
-      reaction: (seq) => (reactions ??= journalUserReactions(records)).get(seq),
-      recordsBySeq,
-      agentTitles: { get: (threadId) => (agentTitles ??= journalAgentTitles(records)).get(threadId) },
-      noticeText: freeAllowanceNoticeText,
-    };
-
-    const turnSeqById = new Map<string, number>();
-    const turnEntries: Array<[string, JournalRecord[], number]> = [];
-    for (const [turnId, turnRecords] of byTurn) {
-      const seq = journalTurnSeq(turnRecords);
-      turnSeqById.set(turnId, seq);
-      turnEntries.push([turnId, turnRecords, seq]);
-    }
-    turnEntries.sort((a, b) => a[2] - b[2]);
-
+  const project = (journaled: readonly JournalRecord[], released?: ReleasedJournalFacts): MessageRecord[] => {
+    const { turnsInOrder, context } = journalTurnWindow(journaled, released, agentsOf);
     const messages: MessageRecord[] = [];
     const next = new Map<string, ProjectedJournalTurn>();
-    const turnOrder: string[] = [];
-    const turnOffsetById = new Map<string, number>();
-    for (let i = 0; i < turnEntries.length; i += 1) {
-      const [turnId, turnRecords] = turnEntries[i]!;
-      turnOrder.push(turnId);
-      turnOffsetById.set(turnId, messages.length);
-      const prior = priorProjected?.get(turnId);
-      let turn =
-        prior && sameRecords(prior.records, turnRecords) && readsHold(prior.reads, context)
-          ? prior
-          : undefined;
+    for (const [turnId, turnRecords] of turnsInOrder) {
+      let turn = kept(turnId, turnRecords, context);
       if (!turn) {
         const reads: JournalTurnRead[] = [];
         turn = {
-          records: turnRecords.slice(),
+          records: turnRecords,
           reads,
           messages: projectJournalTurn(turnId, turnRecords, recordingContext(context, reads)),
         };
@@ -1129,41 +798,21 @@ export const createJournalMessageProjection = (): ((
       next.set(turnId, turn);
       for (const message of turn.messages) messages.push(message);
     }
-
-    const newState: IncrementalProjectionState = {
-      prevInput: journaled,
-      len,
-      first,
-      last,
-      sentIdsVersion: sentIdsVer,
-      noticeKey,
-      byTurn,
-      recordsBySeq,
-      turnOrder,
-      turnSeqById,
-      turnOffsetById,
-      projected: next,
-      messages,
-      startCarded,
-      reactions,
-      agentTitles,
-      hasGlobalCodeShownOrSafeguard,
-    };
-    if (matchedPrefixState) {
-      const idx = lruStates.indexOf(matchedPrefixState);
-      if (idx >= 0) lruStates.splice(idx, 1);
-    }
-    if (len > 0) touchLru(newState);
-    exactCache.set(journaled, {
-      len,
-      first,
-      last,
-      sentIdsVersion: sentIdsVer,
-      noticeKey,
-      messages,
-    });
+    projected = next;
     return messages;
   };
+  return Object.assign(project, {
+    keepsEveryTurn: (
+      journaled: readonly JournalRecord[],
+      except: ReadonlySet<string>,
+      released: ReleasedJournalFacts | undefined,
+    ) => {
+      const { turnsInOrder, context } = journalTurnWindow(journaled, released);
+      return turnsInOrder.every(
+        ([turnId, turnRecords]) => except.has(turnId) || kept(turnId, turnRecords, context) !== undefined,
+      );
+    },
+  });
 };
 
 export const journalRecordsToMessageRecords = (
@@ -1180,7 +829,7 @@ export const mergeCanonicalMessagesWithLocalCache = (
   local: readonly MessageRecord[],
   activeUserMessageIds: ReadonlySet<string> = new Set(),
 ): MessageRecord[] => {
-  if (local.length === 0) return canonical as MessageRecord[];
+  if (local.length === 0) return [...canonical];
 
   const canonicalIds = new Set(canonical.map((message) => message._id));
   const canonicalAssistantCounts = new Map<string, number>();

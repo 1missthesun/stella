@@ -394,6 +394,14 @@ const buildOptions = (env: AuthEnv, api: () => HandoffApi, ingress?: MailIngress
   const authKeys = betterAuthKeys(env);
   if (!authKeys) throw new Error("Missing required auth secret: BETTER_AUTH_SECRET");
   const googleClientSecret = configured(env, "GOOGLE_CLIENT_SECRET");
+  const keepAppleGrant = (account: Record<string, unknown>) =>
+    keepBrowserAppleGrant(env, account).catch((error: unknown) =>
+      console.error(JSON.stringify({
+        event: "apple_grant_keep_failed",
+        message: error instanceof Error ? error.message.slice(0, 300) : String(error),
+      })),
+    );
+
   // Better Auth's in-process handoff calls have no HTTP request. Keep the outer
   // decision on this request's auth instance, never on a client-forwarded header.
   let mailProof: ReturnType<typeof verifyAuthRequestProof> | undefined;
@@ -409,190 +417,190 @@ const buildOptions = (env: AuthEnv, api: () => HandoffApi, ingress?: MailIngress
   };
 
   return {
-  appName: "Stella",
-  secret: authKeys.previous ?? authKeys.current,
-  ...(authKeys.versioned ? { secrets: [{ version: 2, value: authKeys.current }] } : {}),
-  baseURL: authUrl(env),
-  basePath: "/api/auth",
-  database: env.DB,
-  trustedOrigins: trustedOrigins(env),
-  telemetry: { enabled: false },
-  session: { expiresIn: SESSION_EXPIRES_IN_SECONDS, updateAge: SESSION_UPDATE_AGE_SECONDS },
-  rateLimit: {
-    enabled: true,
-    storage: "database",
-    customRules: {
-      "/link/send": { window: 60 * 60, max: 10 },
-      "/link/status": { window: 60, max: 60 },
-      "/link/claim": { window: 60, max: 10 },
-      "/desktop-social/start": { window: 60, max: 3 },
-      "/app-sign-in/start": { window: 60, max: 10 },
-      "/app-sign-in/approve": { window: 60, max: 10 },
-      "/browser-social/start": { window: 60, max: 3 },
-      "/integrity/challenge": { window: 60, max: 30 },
-    },
-  },
-  advanced: {
-    ipAddress: { ipAddressHeaders: ["cf-connecting-ip"] },
-    database: { validateSchema: false },
-  },
-  user: {
-    additionalFields: {
-      isAnonymous: { type: "boolean", required: false, defaultValue: false, input: false },
-      identityLevel: { type: "number", required: false, defaultValue: 0, input: false },
-    },
-    deleteUser: { enabled: false },
-  },
-  account: {
-    // Desktop starts Google in the app and finishes in the system browser,
-    // and the website sends no cookies, so Better Auth's state cookie never
-    // comes back. State is checked against the verification table, and
-    // oauthStateBinding() binds it to the browser with its own cookie.
-    storeStateStrategy: "database",
-    skipStateCookieCheck: true,
-    accountLinking: { enabled: true, allowDifferentEmails: true },
-  },
-  hooks: {
-    before: createAuthMiddleware(async (ctx) => {
-      if (ownerModeRefusesAuthPath(env, ctx.path)) {
-        throw new APIError("FORBIDDEN", {
-          code: "owner_mode",
-          message: "This Stella server connects devices by pairing. Ask its owner for a pairing code.",
-        });
-      }
-      const purpose = integrityPurposeForPath(ctx.path);
-      if (!purpose || !ctx.request) return;
-      await deliveryFor(ctx.path === "/link/send");
-    }),
-  },
-  databaseHooks: {
-    user: {
-      create: {
-        before: async (user, ctx) => {
-          const social = ctx?.path?.startsWith("/callback") === true;
-          return { data: { ...user, isAnonymous: false, identityLevel: social ? 2 : 1 } };
-        },
+    appName: "Stella",
+    secret: authKeys.previous ?? authKeys.current,
+    ...(authKeys.versioned ? { secrets: [{ version: 2, value: authKeys.current }] } : {}),
+    baseURL: authUrl(env),
+    basePath: "/api/auth",
+    database: env.DB,
+    trustedOrigins: trustedOrigins(env),
+    telemetry: { enabled: false },
+    session: { expiresIn: SESSION_EXPIRES_IN_SECONDS, updateAge: SESSION_UPDATE_AGE_SECONDS },
+    rateLimit: {
+      enabled: true,
+      storage: "database",
+      customRules: {
+        "/link/send": { window: 60 * 60, max: 10 },
+        "/link/status": { window: 60, max: 60 },
+        "/link/claim": { window: 60, max: 10 },
+        "/desktop-social/start": { window: 60, max: 3 },
+        "/app-sign-in/start": { window: 60, max: 10 },
+        "/app-sign-in/approve": { window: 60, max: 10 },
+        "/browser-social/start": { window: 60, max: 3 },
+        "/integrity/challenge": { window: 60, max: 30 },
       },
+    },
+    advanced: {
+      ipAddress: { ipAddressHeaders: ["cf-connecting-ip"] },
+      database: { validateSchema: false },
+    },
+    user: {
+      additionalFields: {
+        isAnonymous: { type: "boolean", required: false, defaultValue: false, input: false },
+        identityLevel: { type: "number", required: false, defaultValue: 0, input: false },
+      },
+      deleteUser: { enabled: false },
     },
     account: {
-      create: {
-        after: async (account, ctx) => {
-          if (account.providerId !== "google" && account.providerId !== "apple") return;
-          await ctx?.context.internalAdapter.updateUser(account.userId, { identityLevel: 2 });
-          await keepAppleGrant(account);
+      // Desktop starts Google in the app and finishes in the system browser,
+      // and the website sends no cookies, so Better Auth's state cookie never
+      // comes back. State is checked against the verification table, and
+      // oauthStateBinding() binds it to the browser with its own cookie.
+      storeStateStrategy: "database",
+      skipStateCookieCheck: true,
+      accountLinking: { enabled: true, allowDifferentEmails: true },
+    },
+    hooks: {
+      before: createAuthMiddleware(async (ctx) => {
+        if (ownerModeRefusesAuthPath(env, ctx.path)) {
+          throw new APIError("FORBIDDEN", {
+            code: "owner_mode",
+            message: "This Stella server connects devices by pairing. Ask its owner for a pairing code.",
+          });
+        }
+        const purpose = integrityPurposeForPath(ctx.path);
+        if (!purpose || !ctx.request) return;
+        await deliveryFor(ctx.path === "/link/send");
+      }),
+    },
+    databaseHooks: {
+      user: {
+        create: {
+          before: async (user, ctx) => {
+            const social = ctx?.path?.startsWith("/callback") === true;
+            return { data: { ...user, isAnonymous: false, identityLevel: social ? 2 : 1 } };
+          },
         },
       },
-      update: {
-        after: async (account) => {
-          await keepAppleGrant(account);
+      account: {
+        create: {
+          after: async (account, ctx) => {
+            if (account.providerId !== "google" && account.providerId !== "apple") return;
+            await ctx?.context.internalAdapter.updateUser(account.userId, { identityLevel: 2 });
+            await keepAppleGrant(account);
+          },
+        },
+        update: {
+          after: async (account) => {
+            await keepAppleGrant(account);
+          },
+        },
+      },
+      session: {
+        create: {
+          after: async (session, ctx) => {
+            try {
+              const { cancelAccountDeletion } = await import("./account-deletion.js");
+              await cancelAccountDeletion(env, session.userId);
+            } catch (error) {
+              console.error(JSON.stringify({
+                event: "account_deletion_cancel_failed",
+                message: error instanceof Error ? error.message.slice(0, 300) : String(error),
+              }));
+            }
+            try {
+              const adapter = ctx?.context.internalAdapter as
+                | {
+                    listSessions(userId: string): Promise<Array<{ id: string; userAgent?: string | null }>>;
+                    findUserById(userId: string): Promise<{ email?: string; isAnonymous?: boolean } | null>;
+                  }
+                | undefined;
+              if (!adapter) return;
+              const user = await adapter.findUserById(session.userId).catch(() => null);
+              const email = typeof user?.email === "string" ? user.email : "";
+              if (!email || user?.isAnonymous || email.endsWith(".stella.local")) return;
+              if (testAccountsEnabled(env) && email.endsWith(TEST_ACCOUNT_EMAIL_SUFFIX)) return;
+              const sessions = await adapter.listSessions(session.userId).catch(() => []);
+              const prior = sessions.filter((candidate) => candidate.id !== session.id);
+              if (prior.length === 0) return;
+              const userAgent =
+                typeof session.userAgent === "string" ? session.userAgent : null;
+              if (userAgent && prior.some((candidate) => candidate.userAgent === userAgent)) return;
+              const ipAddress =
+                typeof session.ipAddress === "string" ? session.ipAddress : null;
+              await sendNewSignInAlertEmail(env, email, userAgent, ipAddress);
+            } catch {
+            }
+          },
         },
       },
     },
-    session: {
-      create: {
-        after: async (session, ctx) => {
-          try {
-            const { cancelAccountDeletion } = await import("./account-deletion.js");
-            await cancelAccountDeletion(env, session.userId);
-          } catch (error) {
-            console.error(JSON.stringify({
-              event: "account_deletion_cancel_failed",
-              message: error instanceof Error ? error.message.slice(0, 300) : String(error),
-            }));
+    socialProviders: {
+      google: {
+        clientId: configured(env, "GOOGLE_CLIENT_ID") ?? "",
+        clientSecret: googleClientSecret ?? "",
+        enabled: Boolean(googleClientSecret),
+      },
+      apple: () => appleProvider(env),
+    },
+    plugins: [
+      expoOAuthProxy(),
+      oauthStateBinding(),
+      bearer({ requireSignature: true }),
+      signOutEverywhereEndpoint(env),
+      appleGrantEndpoint(env),
+      revokedSessionTeardown(env),
+      signedInDevices(env),
+      pushSignOutTeardown(env),
+      oneTimeToken({ storeToken: "hashed", expiresIn: 3, disableClientRequest: true, setOttHeaderOnNewSession: true }),
+      nativeOttRedirect(env),
+      magicLink({
+        storeToken: "hashed",
+        sendMagicLink: async ({ email, url, token }) => {
+          const delivery = await deliveryFor(false);
+          const landing = magicLinkLandingUrl(url);
+          const deferred = delivery === "deferred";
+          const link = deferred ? await wrapLegacyConfirmationUrl(env, landing) : landing;
+          if (!ingress || !env.DB || !await reserveAuthMail(env.DB, authKeys.current, ingress.request, email, deferred)) {
+            throw new APIError("TOO_MANY_REQUESTS", { code: "mail_rate_limited", message: "Too many sign-in emails. Use an email you already requested or try again later." });
           }
+          await bindMagicLinkToRequest(env.DB, authUrl(env), { email, url, token });
+          await sendMagicLinkEmail(env, email, link);
+        },
+      }),
+      jwt({
+        jwks: { keyPairConfig: { alg: "RS256", modulusLength: 2048 } },
+        jwt: {
+          issuer: backend,
+          audience: STELLA_JWT_AUDIENCE,
+          expirationTime: `${STELLA_JWT_TTL_SECONDS}s`,
+          definePayload: ({ user, session }) => stellaJwtClaims(env, user, session),
+        },
+      }),
+      // Passkeys bind to the auth domain.
+      passkey({
+        rpID: (() => {
           try {
-            const adapter = ctx?.context.internalAdapter as
-              | {
-                  listSessions(userId: string): Promise<Array<{ id: string; userAgent?: string | null }>>;
-                  findUserById(userId: string): Promise<{ email?: string; isAnonymous?: boolean } | null>;
-                }
-              | undefined;
-            if (!adapter) return;
-            const user = await adapter.findUserById(session.userId).catch(() => null);
-            const email = typeof user?.email === "string" ? user.email : "";
-            if (!email || user?.isAnonymous || email.endsWith(".stella.local")) return;
-            if (testAccountsEnabled(env) && email.endsWith(TEST_ACCOUNT_EMAIL_SUFFIX)) return;
-            const sessions = await adapter.listSessions(session.userId).catch(() => []);
-            const prior = sessions.filter((candidate) => candidate.id !== session.id);
-            if (prior.length === 0) return;
-            const userAgent =
-              typeof session.userAgent === "string" ? session.userAgent : null;
-            if (userAgent && prior.some((candidate) => candidate.userAgent === userAgent)) return;
-            const ipAddress =
-              typeof session.ipAddress === "string" ? session.ipAddress : null;
-            await sendNewSignInAlertEmail(env, email, userAgent, ipAddress);
+            return new URL(authUrl(env)).hostname;
           } catch {
+            return "localhost";
           }
-        },
-      },
-    },
-  },
-  socialProviders: {
-    google: {
-      clientId: configured(env, "GOOGLE_CLIENT_ID") ?? "",
-      clientSecret: googleClientSecret ?? "",
-      enabled: Boolean(googleClientSecret),
-    },
-    apple: () => appleProvider(env),
-  },
-  plugins: [
-    expoOAuthProxy(),
-    oauthStateBinding(),
-    bearer({ requireSignature: true }),
-    signOutEverywhereEndpoint(env),
-    appleGrantEndpoint(env),
-    revokedSessionTeardown(env),
-    signedInDevices(env),
-    pushSignOutTeardown(env),
-    oneTimeToken({ storeToken: "hashed", expiresIn: 3, disableClientRequest: true, setOttHeaderOnNewSession: true }),
-    nativeOttRedirect(env),
-    magicLink({
-      storeToken: "hashed",
-      sendMagicLink: async ({ email, url, token }) => {
-        const delivery = await deliveryFor(false);
-        const landing = magicLinkLandingUrl(url);
-        const deferred = delivery === "deferred";
-        const link = deferred ? await wrapLegacyConfirmationUrl(env, landing) : landing;
-        if (!ingress || !env.DB || !await reserveAuthMail(env.DB, authKeys.current, ingress.request, email, deferred)) {
-          throw new APIError("TOO_MANY_REQUESTS", { code: "mail_rate_limited", message: "Too many sign-in emails. Use an email you already requested or try again later." });
-        }
-        await bindMagicLinkToRequest(env.DB, authUrl(env), { email, url, token });
-        await sendMagicLinkEmail(env, email, link);
-      },
-    }),
-    jwt({
-      jwks: { keyPairConfig: { alg: "RS256", modulusLength: 2048 } },
-      jwt: {
-        issuer: backend,
-        audience: STELLA_JWT_AUDIENCE,
-        expirationTime: `${STELLA_JWT_TTL_SECONDS}s`,
-        definePayload: ({ user, session }) => stellaJwtClaims(env, user, session),
-      },
-    }),
-    // Passkeys bind to the auth domain.
-    passkey({
-      rpID: (() => {
-        try {
-          return new URL(authUrl(env)).hostname;
-        } catch {
-          return "localhost";
-        }
-      })(),
-      rpName: "Stella",
-      origin: Array.from(
-        new Set([authUrl(env), backend, websiteUrl(env)]),
-      ),
-    }),
-    stellaHandoff({
-      env,
-      backendUrl: authUrl(env),
-      websiteUrl: websiteUrl(env),
-      cipherKey: betterAuthCipherKey(authKeys),
-      browserClientOrigins: browserClientOrigins(env),
-      api,
-    }),
-  ],
-} satisfies BetterAuthOptions;
+        })(),
+        rpName: "Stella",
+        origin: Array.from(
+          new Set([authUrl(env), backend, websiteUrl(env)]),
+        ),
+      }),
+      stellaHandoff({
+        env,
+        backendUrl: authUrl(env),
+        websiteUrl: websiteUrl(env),
+        cipherKey: betterAuthCipherKey(authKeys),
+        browserClientOrigins: browserClientOrigins(env),
+        api,
+      }),
+    ],
+  } satisfies BetterAuthOptions;
 };
 
 const makeAuth = (env: AuthEnv, ingress?: MailIngress) => {

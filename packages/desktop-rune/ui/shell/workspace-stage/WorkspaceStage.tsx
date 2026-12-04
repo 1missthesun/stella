@@ -4,7 +4,7 @@ import { type DisplayTabPayload, normalizeDisplayPayload } from "@stella/contrac
 import { driveLinkTarget } from "@stella/contracts/cloud-world-paths";
 import { isViewPath } from "@stella/views/paths";
 import { ViewKindMenuItem } from "../../apps/ViewKindMenuItem";
-import type { ChatContext } from "@/shared/types/electron";
+import type { ChatContext } from "@/shared/types/desktop";
 import { useChatComposer } from "@/context/use-chat-runtime";
 import { getComposerAppSelections } from "@/features/chat/composer-context";
 import { detachedWindows } from "../../features/workspace-display/detached-windows";
@@ -16,6 +16,7 @@ import { sidebarSections, useSidebarActiveTabId, useSidebarOpenTabs, type Sideba
 import { displayTabs, useDisplayPanelOpen, useDisplayTabList, useHasDisplayTabs } from "@/features/workspace-display/tab-store";
 import type { DisplayTab } from "@/features/workspace-display/types";
 import { publicDriveLink, publicFileLink, publicPeerDriveLink } from "@/features/cloud/file-share-link";
+import { canSaveDriveFile, saveDriveFileAs } from "@/features/cloud/drive-save";
 import { copyTextToClipboard } from "@/shared/lib/clipboard";
 import { translateNow, useI18n, useT } from "@/shared/i18n";
 import { fileMenu, linkMenu, type MenuBuilder, type MenuSection } from "@/platform/context-menu";
@@ -32,9 +33,8 @@ import { useViewerShare } from "./viewer-share";
 import { DropdownMenu, Icon, Icons, ManualCopyField, MenuItem, MenuSeparator, RetainedSurface, withStroke, type IconData } from "../../kit";
 import { look, mixOklch, useTokens, derive, type Tokens } from "../../theme";
 import { useHostWindows, HostWindow } from "../../host/HostWindows";
+import { SHELL_TOPBAR_HEIGHT } from "../metrics";
 import { onPhone } from "../phone";
-import type { ChatContext } from "@/shared/types/desktop";
-import { canSaveDriveFile, saveDriveFileAs } from "@/features/cloud/drive-save";
 import { TopInsetContext } from "../top-inset";
 import { useWindowKeys } from "../window-keys";
 import { addContextMenu } from "../../platform/context-menu/context-menu";
@@ -700,7 +700,7 @@ function ViewerHeader({ item, placement, narrow, onDrag, onMinimize, onDetach, o
         {!phone && !detached && onDetach && !narrow ? (
           <HeaderButton id={`${idBase}-detach-btn`} label={t("contextMenu.detachViewer")} onPress={onDetach} icon={PopOutIcon} />
         ) : null}
-        {phone || (detached && window.desktop?.platform === "darwin") ? null : (
+        {phone || (detached && window.electronAPI?.platform === "darwin") ? null : (
           <HeaderButton id={`${idBase}-close`} label="Close" {...(detached ? {} : { shortcut: "Esc" })} onPress={onClose} icon={withStroke(Icons.stella.X, 1.75)} size={16} />
         )}
       </row>
@@ -1191,7 +1191,7 @@ function Viewers({ hiddenForExclusiveTab }: { hiddenForExclusiveTab: boolean }) 
 
   return (
     <>
-        {hasDocked ? onPhone() ? <PhoneFullscreenViewer item={item} bodies={bodies} onContextMenu={(id, at) => itemMenu(id, at)} /> : <DockedViewer item={item} carried={carried} bodies={dockedBodies} hiddenForExclusiveTab={hiddenForExclusiveTab} /> : null}
+        {hasDocked ? onPhone() ? <PhoneFullscreenViewer item={item} bodies={bodies} onContextMenu={(id, at) => itemMenu(id, at)} /> : <DockedViewer item={item} carried={carried} bodies={bodies} hiddenForExclusiveTab={hiddenForExclusiveTab} /> : null}
         {detached.map(({ name, fileId: id }) => {
           const shown = tabById.get(id);
           const winBodies = detachedBodiesByName.get(name);
@@ -1234,6 +1234,7 @@ function useViewerChatAttachment(item: DisplayTab): { added: boolean; toggle: ()
     );
     composer.requestFocus?.();
   }, [added, composer, detail, item, setChatContext]);
+  if (item.kind === "chat" || item.kind === "home") return null;
   return { added, toggle };
 }
 

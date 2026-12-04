@@ -1,6 +1,6 @@
 import { memo } from "react";
 import { gmailThreadUrl, type EmailPageItem } from "@stella/contracts/email-page";
-import { openExternalUrl } from "@/platform/electron/open-external";
+import { openExternalUrl } from "@/platform/desktop/open-external";
 import { useLocale, useT, useTPlural } from "@/shared/i18n";
 import { Icon } from "../../../../../desktop-rune/ui/kit";
 import { glyph } from "../../icons";

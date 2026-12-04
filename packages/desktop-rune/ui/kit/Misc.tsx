@@ -150,13 +150,13 @@ const RetainedActive = createContext(true);
 
 export const useRetainedSurfaceActive = () => useContext(RetainedActive);
 
-const LAYERED_ABS = { left: 0, top: 0, right: 0, bottom: 0 } as const;
+const RETAINED_INSTANT = { dur: 0 } as const;
 
 /** desktop-ui's `RetainedSurface`: stays mounted while hidden (not drawn, not hit, not announced), so returning to it is instant. `layered` stacks it over its siblings instead of beside them. */
 export function RetainedSurface({ id, active, children, grow, layered, instant }: { id?: string; active: boolean; children: ReactNode; grow?: number; layered?: boolean; instant?: boolean }) {
   const shown = useRetainedSurfaceActive() && active;
   return (
-    <col id={id} hidden={!active} motion={RETAINED_INSTANT} enter={instant ? "none" : undefined} exit="none" instant={instant} grow={grow} w="full" minH={0} absolute={layered ? LAYERED_ABS : undefined}>
+    <col id={id} hidden={!active} motion={RETAINED_INSTANT} enter="none" exit="none" grow={grow} w="full" minH={0} absolute={layered ? { left: 0, top: 0, right: 0, bottom: 0 } : undefined}>
       <RetainedActive.Provider value={shown}>{children}</RetainedActive.Provider>
     </col>
   );

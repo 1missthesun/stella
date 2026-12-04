@@ -71,6 +71,10 @@ export type ComputerDeps = {
 const CLOSE_RESTART = 1012;
 const MAX_CHANNELS_PER_DEVICE = 16;
 const MAX_LIVE_PER_DEVICE = 256;
+/** Messages devices withdrew, remembered so a copy of one still on its way never runs. */
+const MAX_WITHDRAWN = 1_024;
+/** How far back a stop by message looks for the turn that message started. */
+const STOP_LOOKBACK_RECORDS = 500;
 const MAX_READ_HANDLES = 8;
 const READ_HANDLE_IDLE_MS = 5_000;
 const READABLE_CACHE_TTL_MS = 2_000;
@@ -450,70 +454,6 @@ export function serveDevices(transport: P2pTransport, deps: ComputerDeps) {
     for (const [uploadKey, upload] of [...uploads]) {
       if (upload.device !== device) continue;
       uploads.delete(uploadKey);
-      removeFile(upload.staging);
-    }
-    const unclaimed = [...owed].filter(([, entry]) => entry.device === device && entry.state === "arrived").map(([path]) => path);
-    void release(unclaimed, true);
-  };
-
-  /** A turn offered with these files: kept if the chat holds the message, else collected. */
-  const settleClaim = async (paths: string[], conversationId: string, clientMsgId: string) => {
-    const kept = (await deps.piChat({ op: "journaled", conversationId, requestId: clientMsgId })) as { journaled?: boolean };
-    // The admission settling these holds them itself; another one naming them too (the same message
-    // sent again) still may take them, so those stay claimed until it is done (startTurn).
-    await release(paths.filter((path) => (admitting.get(path) ?? 0) <= 1), !kept.journaled);
-  };
-
-  /**
-   * What the ledger says no turn took before this computer last stopped: files that only arrived
-   * are collected (the device sends them again with its message), files offered to a turn stay
-   * if that chat holds the message. Inbox files the ledger doesn't name are never touched.
-   */
-  const reconcile = async () => {
-    const claims = new Map<string, string[]>();
-    for (const [path, entry] of owed) {
-      if (entry.state !== "claiming" || admitting.has(path)) continue;
-      const claim = `${entry.conversationId}\0${entry.clientMsgId}`;
-      claims.set(claim, [...(claims.get(claim) ?? []), path]);
-    }
-    for (const [claim, paths] of claims) {
-      const [conversationId, clientMsgId] = claim.split("\0") as [string, string];
-      // The runtime may not be up yet: these stay until it can say (onRuntimeReady tries again).
-      const kept = (await deps
-        .piChat({ op: "journaled", conversationId, requestId: clientMsgId })
-        .catch(() => null)) as { journaled?: boolean } | null;
-      if (!kept) continue;
-      // Only claims still this message's and not taken up by an admission meanwhile (a device
-      // sending the same message again names the same files) are settled from that answer.
-      const settled = paths.filter((path) => {
-        const entry = owed.get(path);
-        return !admitting.has(path) && entry?.state === "claiming" && entry.conversationId === conversationId && entry.clientMsgId === clientMsgId;
-      });
-      await release(settled, !kept.journaled).catch(() => undefined);
-    }
-  };
-
-  /** Uploads and turns wait for this: what the last run left owed is known first. */
-  const ledgerReady = readFile(deps.ledgerFile, "utf8")
-    .then((text) => JSON.parse(text) as { files?: Record<string, Owed> })
-    .catch(() => ({ files: {} as Record<string, Owed> }))
-    .then(async (saved) => {
-      const stale: string[] = [];
-      for (const [path, entry] of Object.entries(saved.files ?? {})) {
-        if (!entry || typeof entry.device !== "string" || !path.startsWith(deps.inboxDir + sep)) continue;
-        owed.set(path, entry);
-        if (entry.state === "arrived") stale.push(path);
-      }
-      await release(stale, true);
-    });
-  void ledgerReady.then(reconcile).catch(() => undefined);
-
-  /** What a device was sending when it went away, and what it sent that no turn took, goes: it sends again when it's back. */
-  const dropUploads = (device: string) => {
-    attempts.set(device, attemptOf(device) + 1);
-    for (const [uploadKey, upload] of [...uploads]) {
-      if (upload.device !== device) continue;
-      uploads.delete(uploadKey);
       void closeUploadHandle(upload).finally(() => removeFile(upload.staging));
     }
     const prefix = `${device}:`;
@@ -618,6 +558,7 @@ export function serveDevices(transport: P2pTransport, deps: ComputerDeps) {
   const admit = async (device: string, body: Extract<P2pRequest, { m: "turn.start" }>): Promise<P2pTurnStarted> => {
     const turn = body.turn;
     const conversationId = body.conversationId;
+    if (withdrawn.has(withdrawnKey(conversationId, turn.clientMsgId))) throw new Error("That message was withdrawn.");
     // The files this turn takes are the chat's once it holds the message (it reads them where
     // they are). Until it says, they're claimed by this message, on disk: a restart in between
     // asks the chat rather than guessing.
@@ -674,6 +615,8 @@ export function serveDevices(transport: P2pTransport, deps: ComputerDeps) {
     // time, so these copies go. Otherwise the chat holds them now.
     // A copy another admission of the same message names too stays claimed for recovery to settle.
     await release(taken.filter((path) => (admitting.get(path) ?? 0) <= 1), Boolean(started.replayed));
+    // Withdrawn while the chat was taking it: the turn it started stops.
+    if (withdrawn.has(withdrawnKey(conversationId, turn.clientMsgId))) await stopMessage(conversationId, turn.clientMsgId);
     return started;
   };
 
@@ -753,6 +696,8 @@ export function serveDevices(transport: P2pTransport, deps: ComputerDeps) {
       }
       case "turn.start":
         return await startTurn(device, body);
+      case "turn.cancel":
+        return await cancelTurn(body);
       case "turn.withdraw": {
         if (!reachable(body.conversationId)) throw new Error("Only this computer's private chats are reachable.");
         if (typeof body.clientMsgId !== "string" || !body.clientMsgId) throw new Error("Bad message id.");
@@ -917,6 +862,51 @@ export function serveDevices(transport: P2pTransport, deps: ComputerDeps) {
         } finally {
           if (uploadChains.get(uploadKey) === next) uploadChains.delete(uploadKey);
         }
+        if (abandoned()) {
+          removeFile(current.staging);
+          throw new Error("That upload ended.");
+        }
+        current.size += data.length;
+        if (!body.done) return { received: current.size };
+        // Published under a folder of its own, made here and now (an existing one fails, never
+        // replaced): two files of the same name never share a path, and a path a turn holds
+        // always reads the bytes it held. The name the person gave it stays its name.
+        await mkdir(inboxOf(device), { recursive: true, mode: 0o700 });
+        let folder = "";
+        for (let tries = 0; !folder; tries += 1) {
+          const candidate = join(inboxOf(device), randomUUID());
+          try {
+            await mkdir(candidate, { mode: 0o700 });
+            folder = candidate;
+          } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== "EEXIST" || tries >= 8) throw error;
+          }
+        }
+        current.path = join(folder, safeName(body.name));
+        // On the ledger before it's in the inbox: a restart from here on finds it and collects it.
+        owed.set(current.path, { device, state: "arrived" });
+        await saveLedger();
+        if (abandoned()) {
+          await release([current.path], true);
+          removeFile(current.staging);
+          throw new Error("That upload ended.");
+        }
+        uploads.delete(uploadKey);
+        try {
+          await rename(current.staging, current.path);
+        } catch (error) {
+          removeFile(current.staging);
+          await release([current.path], true);
+          throw error;
+        }
+        // The link may have ended during the move (and let go of the file before it was there):
+        // its device sends the file again.
+        if (current.attempt !== attemptOf(device)) {
+          await release([current.path], true);
+          await removeInboxFile(current.path);
+          throw new Error("That upload ended.");
+        }
+        return { path: current.path };
       }
       case "rpc": {
         if (typeof body.name !== "string" || !body.name) throw new Error("Bad call.");

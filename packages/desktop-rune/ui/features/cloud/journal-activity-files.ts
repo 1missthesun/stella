@@ -34,6 +34,28 @@ const agentThreadIdFromWakePrompt = (record: JournalMessage): string | null => {
   return threadId;
 };
 
+const agentThreadIdsByTurn = (
+  records: readonly JournalRecord[],
+): ReadonlyMap<string, string> => {
+  const result = new Map<string, string>();
+  for (const record of records) {
+    if (record.kind === "card") {
+      if (
+        record.card.type === "agent-lifecycle" &&
+        record.card.event.type === "agent-started" &&
+        !result.has(record.turnId)
+      ) {
+        result.set(record.turnId, record.card.event.payload.agentId);
+      }
+      continue;
+    }
+    if (record.kind !== "message") continue;
+    const threadId = agentThreadIdFromWakePrompt(record);
+    if (threadId) result.set(record.turnId, threadId);
+  }
+  return result;
+};
+
 const copyStructuredActivityFields = (
   payload: Record<string, unknown>,
 ): Record<string, unknown> => {
@@ -141,208 +163,21 @@ const readActivityEvent = (
   };
 };
 
-type ActivityProjectionState = {
-  prevInput: readonly JournalRecord[];
-  len: number;
-  first: JournalRecord | undefined;
-  last: JournalRecord | undefined;
-  threadIds: Map<string, string>;
-  filesCardTurns: Set<string>;
-  activities: EventRecord[];
-  files: EventRecord[];
-};
-
-const ACTIVITY_LRU_LIMIT = 8;
-const activityExactCache = new WeakMap<
-  readonly JournalRecord[],
-  {
-    len: number;
-    first: JournalRecord | undefined;
-    last: JournalRecord | undefined;
-    activities: EventRecord[];
-    files: EventRecord[];
-  }
->();
-const activityLru: ActivityProjectionState[] = [];
-
-const sharesActivityPrefix = (
-  records: readonly JournalRecord[],
-  state: ActivityProjectionState,
-): boolean => {
-  if (state.len === 0 || records.length <= state.len) return false;
-  if (records[0] !== state.first || records[state.len - 1] !== state.last) {
-    return false;
-  }
-  for (let i = 1; i < state.len - 1; i += 1) {
-    if (records[i] !== state.prevInput[i]) return false;
-  }
-  return true;
-};
-
-const projectActivityAndFiles = (
-  records: readonly JournalRecord[],
-): { activities: EventRecord[]; files: EventRecord[] } => {
-  const len = records.length;
-  const first = records[0];
-  const last = len > 0 ? records[len - 1] : undefined;
-  const exact = activityExactCache.get(records);
-  if (exact && exact.len === len && exact.first === first && exact.last === last) {
-    return exact;
-  }
-
-  for (let idx = activityLru.length - 1; idx >= 0; idx -= 1) {
-    const state = activityLru[idx]!;
-    if (!sharesActivityPrefix(records, state)) continue;
-
-    // Check if any newly appended record changes threadIds for a turn that already emitted a files card.
-    let invalidatesPriorFilesCard = false;
-    for (let i = state.len; i < len; i += 1) {
-      const record = records[i]!;
-      let nextThreadId: string | null = null;
-      if (
-        record.kind === "card" &&
-        record.card.type === "agent-lifecycle" &&
-        record.card.event.type === "agent-started" &&
-        !state.threadIds.has(record.turnId)
-      ) {
-        nextThreadId = record.card.event.payload.agentId;
-      } else if (record.kind === "message") {
-        nextThreadId = agentThreadIdFromWakePrompt(record);
-      }
-      if (
-        nextThreadId !== null &&
-        state.filesCardTurns.has(record.turnId) &&
-        state.threadIds.get(record.turnId) !== nextThreadId
-      ) {
-        invalidatesPriorFilesCard = true;
-        break;
-      }
-    }
-
-    if (!invalidatesPriorFilesCard) {
-      // First pass on delta: update threadIds for new turns
-      for (let i = state.len; i < len; i += 1) {
-        const record = records[i]!;
-        if (
-          record.kind === "card" &&
-          record.card.type === "agent-lifecycle" &&
-          record.card.event.type === "agent-started" &&
-          !state.threadIds.has(record.turnId)
-        ) {
-          state.threadIds.set(record.turnId, record.card.event.payload.agentId);
-        } else if (record.kind === "message") {
-          const threadId = agentThreadIdFromWakePrompt(record);
-          if (threadId) state.threadIds.set(record.turnId, threadId);
-        }
-      }
-
-      let nextActivities = state.activities;
-      let nextFiles = state.files;
-      let copiedActivities = false;
-      let copiedFiles = false;
-      for (let i = state.len; i < len; i += 1) {
-        const record = records[i]!;
-        if (record.kind === "card" && record.card.type === "files") {
-          state.filesCardTurns.add(record.turnId);
-        }
-        const event = activityEventOf(record, state.threadIds);
-        if (!event) continue;
-        if (!copiedActivities) {
-          nextActivities = state.activities.slice();
-          copiedActivities = true;
-        }
-        nextActivities.push(event);
-        if (event.type === "cloud_files" && eventContributesFiles(event)) {
-          if (!copiedFiles) {
-            nextFiles = state.files.slice();
-            copiedFiles = true;
-          }
-          nextFiles.push(event);
-        }
-      }
-
-      state.prevInput = records;
-      state.len = len;
-      state.last = last;
-      state.activities = nextActivities;
-      state.files = nextFiles;
-      if (idx !== activityLru.length - 1) {
-        activityLru.splice(idx, 1);
-        activityLru.push(state);
-      }
-      const entry = {
-        len,
-        first,
-        last,
-        activities: nextActivities,
-        files: nextFiles,
-      };
-      activityExactCache.set(records, entry);
-      return entry;
-    }
-
-    // Prior files card invalidated — remove stale entry and fall through to full build
-    activityLru.splice(idx, 1);
-    break;
-  }
-
-  const threadIds = new Map<string, string>();
-  for (let i = 0; i < len; i += 1) {
-    const record = records[i]!;
-    if (record.kind === "card") {
-      if (
-        record.card.type === "agent-lifecycle" &&
-        record.card.event.type === "agent-started" &&
-        !threadIds.has(record.turnId)
-      ) {
-        threadIds.set(record.turnId, record.card.event.payload.agentId);
-      }
-      continue;
-    }
-    if (record.kind !== "message") continue;
-    const threadId = agentThreadIdFromWakePrompt(record);
-    if (threadId) threadIds.set(record.turnId, threadId);
-  }
-  const filesCardTurns = new Set<string>();
-  const activities: EventRecord[] = [];
-  const files: EventRecord[] = [];
-  for (let i = 0; i < len; i += 1) {
-    const record = records[i]!;
-    if (record.kind === "card" && record.card.type === "files") {
-      filesCardTurns.add(record.turnId);
-    }
-    const event = activityEventOf(record, threadIds);
-    if (!event) continue;
-    activities.push(event);
-    if (event.type === "cloud_files" && eventContributesFiles(event)) {
-      files.push(event);
-    }
-  }
-  const entry = { len, first, last, activities, files };
-  activityExactCache.set(records, entry);
-  if (len > 0) {
-    activityLru.push({
-      prevInput: records,
-      len,
-      first,
-      last,
-      threadIds,
-      filesCardTurns,
-      activities,
-      files,
-    });
-    if (activityLru.length > ACTIVITY_LRU_LIMIT) activityLru.shift();
-  }
-  return entry;
-};
-
 export const journalRecordsToCloudActivityEvents = (
   records: readonly JournalRecord[],
-): EventRecord[] => projectActivityAndFiles(records).activities;
+): EventRecord[] => {
+  const threadIds = agentThreadIdsByTurn(records);
+  const events: EventRecord[] = [];
+  for (const record of records) {
+    const event = activityEventOf(record, threadIds);
+    if (event) events.push(event);
+  }
+  return events;
+};
 
-export const journalRecordsToCloudFileEvents = (
-  records: readonly JournalRecord[],
-): EventRecord[] => projectActivityAndFiles(records).files;
+/** The file events among a conversation's activity events (`journalRecordsToCloudActivityEvents`). */
+export const cloudFileEvents = (activities: readonly EventRecord[]): EventRecord[] =>
+  activities.filter((event) => event.type === "cloud_files" && eventContributesFiles(event));
 
 const logicalEventKey = (event: EventRecord): string | null =>
   event.requestId ? `${event.type}\u001f${event.requestId}` : null;
@@ -383,7 +218,7 @@ export const mergeCanonicalCloudEventsWithLocalOverlay = (
   local: readonly EventRecord[],
   options: LocalCloudEventOverlayOptions = {},
 ): EventRecord[] => {
-  if (local.length === 0) return canonical as EventRecord[];
+  if (local.length === 0) return [...canonical];
   const nowMs = options.nowMs ?? Date.now();
   const maxAgeMs = Math.max(
     0,

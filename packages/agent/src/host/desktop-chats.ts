@@ -1095,9 +1095,9 @@ export function desktopChats(options: DesktopChatsOptions) {
     const computer = options.computerName?.trim() ? { computer: options.computerName.trim() } : {};
     const signIn = [...(loginHolds.get(conversationId)?.values() ?? [])].find((hold) => hold.reply);
     if (signIn) return { reason: "sign-in", provider: "claude", ...computer, ...(signIn.cause ? { cause: signIn.cause } : {}) };
-    const paused = heldRepliesHere.get(conversationId);
+    const paused = replyHeldHere.has(conversationId) ? usageLimitPauses.get(conversationId)?.held.get("") : undefined;
     // Past its reset time a pause holds nothing: the reply is running again, or about to.
-    if (paused) {
+    if (paused && (!paused.deviceId || paused.deviceId === options.deviceId) && (paused.until === undefined || paused.until > serverNow())) {
       return {
         reason: "usage-limit",
         ...(paused.until !== undefined ? { until: paused.until } : {}),

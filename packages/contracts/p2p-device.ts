@@ -18,6 +18,7 @@ import type { JournalRecord } from "./conversation-protocol.js";
 import {
   P2P_FILE_CHUNK,
   P2P_PROTOCOL_VERSION,
+  isMessageRecordOf,
   parseRemoteConversationId,
   peerTag,
   remoteConversationId,
@@ -33,6 +34,7 @@ import {
   type P2pTurnCanceled,
   type P2pTurnStart,
   type P2pTurnStarted,
+  type P2pTurnStop,
   type P2pTurnWithdrawn,
 } from "./p2p.js";
 
@@ -158,6 +160,8 @@ export const createPeerStore = (transport: P2pTransport) => {
     loaded: () => loaded,
     /** Nothing is paired and the link isn't running: the empty list is the real one. */
     noneToLoad: () => markLoaded(),
+    /** What subscribers derive from the peers changed without the peers changing (a computer answered on this link's version). */
+    changed: () => emit(),
     /** Marks (or clears) a computer as being on another version of the device link. */
     setUpdate(id: string, update: P2pComputer["update"] | null) {
       if ((updates.get(id) ?? null) === (update ?? null)) return;
@@ -251,7 +255,7 @@ export function createComputerLink(transport: P2pTransport, store: PeerStore, op
       for (const [computerId, conversationId] of Object.entries(saved)) if (!chats.has(computerId)) chats.set(computerId, conversationId);
     })
     .catch(() => undefined);
-  const onlineWaiters = new Map<string, Set<{ resolve(): void; reject(err: Error): void }>>();
+  const onlineWaiters = new Map<string, Set<{ done(): void; fail(error: Error): void }>>();
   /** Open streams, by computer and channel. */
   const streams = new Map<
     string,
@@ -265,25 +269,37 @@ export function createComputerLink(transport: P2pTransport, store: PeerStore, op
   const computer = (id: string) => store.get().computers.find((c) => c.id === id) ?? null;
   /** Computers that said hello on this device link's version since they came online. */
   const compatible = new Set<string>();
+  /** Of those, the ones that take `turn.cancel` (their hello says `stops`). */
+  const takesStops = new Set<string>();
+  let peersLoaded = false;
+  void store.loaded().then(() => {
+    peersLoaded = true;
+    settleUnpaired();
+  });
+  /** Paired no more: unpaired by the computer, or forgotten here (once the list is read). */
+  const gone = (id: string) => {
+    const known = computer(id);
+    return known ? unpaired(known) : peersLoaded;
+  };
   /** On the link and on the same version of it: what sends, streams and calls wait for. */
   const online = (id: string) => computer(id)?.link.state === "online" && compatible.has(id);
 
+  /** Settles once the computer can take requests; fails when `signal` stops it or the computer is paired no more. */
   const untilOnline = (id: string, signal?: AbortSignal): Promise<void> => {
-    if (disposed) {
-      return Promise.reject(disposeReason === "swap" ? linkSwappedError() : new Error("The device link stopped."));
-    }
+    if (disposed) return Promise.reject(disposeReason === "swap" ? linkSwappedError() : new Error("The device link stopped."));
     if (online(id)) return Promise.resolve();
     return new Promise<void>((done, fail) => {
+      if (gone(id)) return fail(new Error(NOT_PAIRED));
       let waiters = onlineWaiters.get(id);
       if (!waiters) onlineWaiters.set(id, (waiters = new Set()));
       const waiter = {
-        resolve() {
+        done() {
           signal?.removeEventListener("abort", stop);
           done();
         },
-        reject(err: Error) {
+        fail(error: Error) {
           signal?.removeEventListener("abort", stop);
-          fail(err);
+          fail(error);
         },
       };
       const stop = () => {
@@ -294,6 +310,15 @@ export function createComputerLink(transport: P2pTransport, store: PeerStore, op
       waiters.add(waiter);
       signal?.addEventListener("abort", stop, { once: true });
     });
+  };
+
+  /** Waits for computers that unpaired this device (or were forgotten) end: they never come back. */
+  const settleUnpaired = () => {
+    for (const [id, waiters] of [...onlineWaiters]) {
+      if (!gone(id)) continue;
+      onlineWaiters.delete(id);
+      for (const waiter of waiters) waiter.fail(new Error(NOT_PAIRED));
+    }
   };
 
   const request = <T>(computerId: string, body: P2pRequest, timeoutMs = 60_000) =>
@@ -311,17 +336,20 @@ export function createComputerLink(transport: P2pTransport, store: PeerStore, op
   const usable = (id: string) => {
     if (compatible.has(id)) return;
     compatible.add(id);
+    store.changed();
     // A computer back on the link takes this device's live views again; their values stay meanwhile.
     for (const live of lives.values()) if (live.computerId === id) subscribeLive(live);
     const waiters = onlineWaiters.get(id);
     onlineWaiters.delete(id);
-    for (const waiter of waiters ?? []) waiter.resolve();
+    for (const waiter of waiters ?? []) waiter.done();
   };
 
   const hello = async (target: P2pComputer): Promise<P2pHello> => {
     const result = await request<P2pHello>(target.id, { m: "hello", v: P2P_PROTOCOL_VERSION }, 15_000);
     // Computers from before versions were compared still say which they speak (1 at first).
     const version = typeof result.v === "number" ? result.v : 1;
+    if (result.stops === true) takesStops.add(target.id);
+    else takesStops.delete(target.id);
     if (version === P2P_PROTOCOL_VERSION) {
       store.setUpdate(target.id, null);
       if (computer(target.id)?.link.state === "online") usable(target.id);
@@ -503,7 +531,7 @@ export function createComputerLink(transport: P2pTransport, store: PeerStore, op
     conversationId: string,
     turn: ComputerTurn,
     signal?: AbortSignal,
-    onOffer?: () => void,
+    offered?: () => void,
   ): Promise<P2pTurnStarted> => {
     // At launch a saved message can go before the paired computers were read: it waits for them,
     // rather than finding none and being turned away as if its computer had been forgotten.
@@ -516,8 +544,11 @@ export function createComputerLink(transport: P2pTransport, store: PeerStore, op
       activeWireTransfers += 1;
       try {
         stoppedSend(signal);
-        const attachments = await Promise.all(
-          (turn.files ?? []).map(async (file) => ({
+        // One file at a time: each streams from disk a chunk at a time, and several large videos
+        // sent together would hold that many chunks and reads in flight at once.
+        const attachments: { path: string; name: string; mimeType?: string }[] = [];
+        for (const file of turn.files ?? []) {
+          attachments.push({
             path: await upload(target.computer.id, file, signal),
             name: file.name,
             ...(file.mimeType ? { mimeType: file.mimeType } : {}),
@@ -525,7 +556,7 @@ export function createComputerLink(transport: P2pTransport, store: PeerStore, op
         }
         const { files: _files, ...fields } = turn;
         stoppedSend(signal);
-        onOffer?.();
+        offered?.();
         return await request<P2pTurnStarted>(
           target.computer.id,
           { m: "turn.start", conversationId: target.conversationId, turn: { ...fields, ...(attachments.length ? { attachments } : {}) } },
@@ -563,6 +594,93 @@ export function createComputerLink(transport: P2pTransport, store: PeerStore, op
         if (disposed || signal?.aborted || online(target.computer.id)) throw error;
       } finally {
         activeWireTransfers = Math.max(0, activeWireTransfers - 1);
+      }
+    }
+  };
+
+  /**
+   * The stop for a computer from before `turn.cancel`: sent on a stream of the chat of its own, whose
+   * `conv.send` is answered once the computer ran the stop. A stop by message finds that message's
+   * turn among the chat's newest records first; none there means it never started.
+   */
+  const legacyCancel = async (computerId: string, conversationId: string, stop: P2pTurnStop): Promise<void> => {
+    const ch = channelId();
+    let lookup: ((turnId: string | null) => void) | null = null;
+    let headSeq: number | null = null;
+    const found = new Promise<string | null>((done) => {
+      lookup = done;
+      setTimeout(() => done(null), LEGACY_LOOKUP_MS);
+    });
+    streams.set(streamKey(computerId, ch), {
+      computerId,
+      deliver(body) {
+        if (body.t !== "conv" || !stop.clientMsgId) return;
+        let frame: { type?: string; headSeq?: number } & Partial<JournalRecord>;
+        try {
+          frame = JSON.parse(body.frame) as typeof frame;
+        } catch {
+          return;
+        }
+        if (frame.type === "ready") {
+          headSeq = typeof frame.headSeq === "number" ? frame.headSeq : null;
+          if (headSeq !== null && headSeq < 0) lookup?.(null);
+        } else if (frame.type === "record" && typeof frame.turnId === "string" && typeof frame.kind === "string") {
+          if (isMessageRecordOf(frame as { kind: string; turnId: string }, stop.clientMsgId)) lookup?.(frame.turnId);
+          else if (headSeq !== null && typeof frame.seq === "number" && frame.seq >= headSeq) lookup?.(null);
+        }
+      },
+      drop: () => lookup?.(null),
+    });
+    try {
+      await request(computerId, { m: "conv.open", ch, conversationId, since: null, epoch: null }, OPEN_TIMEOUT_MS);
+      const turnId = stop.turnId ?? (await found);
+      if (!turnId) return;
+      await request(computerId, { m: "conv.send", ch, data: JSON.stringify({ type: "cancel", turnId }) }, 30_000);
+    } finally {
+      streams.delete(streamKey(computerId, ch));
+      void request(computerId, { m: "conv.close", ch }, 10_000).catch(() => undefined);
+    }
+  };
+
+  /**
+   * Stops a turn in a computer's chat. A computer that is away gets the stop when it's back; it
+   * settles only once the computer took it (or the computer is paired no more), and the computer
+   * takes the same stop any number of times.
+   */
+  const cancelTurn = async (
+    conversationId: string,
+    stop: P2pTurnStop,
+    signal?: AbortSignal,
+  ): Promise<P2pTurnCanceled | { gone: true }> => {
+    await Promise.race([
+      store.loaded(),
+      new Promise<void>((_done, fail) => {
+        if (signal?.aborted) fail(new Error("Stopped."));
+        signal?.addEventListener("abort", () => fail(new Error("Stopped.")), { once: true });
+      }),
+    ]);
+    for (let attempt = 0; ; attempt += 1) {
+      const target = resolve(conversationId);
+      if (!target || gone(target.computer.id)) return { gone: true };
+      const computerId = target.computer.id;
+      try {
+        await untilOnline(computerId, signal);
+      } catch (error) {
+        if (signal?.aborted) throw error;
+        return { gone: true };
+      }
+      try {
+        if (takesStops.has(computerId)) {
+          await request(computerId, { m: "turn.cancel", conversationId: target.conversationId, ...stop }, 30_000);
+        } else {
+          await legacyCancel(computerId, target.conversationId, stop);
+        }
+        return { stopped: true };
+      } catch (error) {
+        if (signal?.aborted) throw error;
+        // Answered with an error while still there: it's asked again a little later. A link that
+        // dropped waits for the computer to be back instead.
+        if (online(computerId)) await pause(Math.min(30_000, 1_000 * 2 ** attempt), signal);
       }
     }
   };
@@ -712,6 +830,7 @@ export function createComputerLink(transport: P2pTransport, store: PeerStore, op
       } else if (!isOnline && wasOnline.has(known.id)) {
         wasOnline.delete(known.id);
         compatible.delete(known.id);
+        takesStops.delete(known.id);
         // Updating restarts it: the next time it's back, it's asked again.
         store.setUpdate(known.id, null);
         for (const stream of [...streams.values()]) if (stream.computerId === known.id) stream.drop();
@@ -748,7 +867,7 @@ export function createComputerLink(transport: P2pTransport, store: PeerStore, op
     streams.clear();
     const err = disposeReason === "swap" ? linkSwappedError() : new Error("The device link stopped.");
     for (const waiters of onlineWaiters.values()) {
-      for (const waiter of [...waiters]) waiter.reject(err);
+      for (const waiter of [...waiters]) waiter.fail(err);
     }
     onlineWaiters.clear();
     for (const client of owners.values()) {
@@ -775,6 +894,7 @@ export function createComputerLink(transport: P2pTransport, store: PeerStore, op
     },
     channel,
     startTurn,
+    cancelTurn,
     withdrawTurn,
     download,
     readDrive,

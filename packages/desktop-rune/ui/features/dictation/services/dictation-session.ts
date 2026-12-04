@@ -1,5 +1,9 @@
 import { DictationIngressQueue } from "@stella/contracts/dictation-ingress";
-import { createDictationLevelMeter } from "@stella/contracts/dictation-waveform";
+import {
+  DICTATION_LEVEL_WINDOW_MS,
+  createDictationLevelMeter,
+  dictationLevelFromRms,
+} from "@stella/contracts/dictation-waveform";
 import { createSpeechTracker, estimateSpoken, type SpokenEstimate } from "@stella/contracts/dictation-estimate";
 import { uiState } from "@/platform/ui-state";
 import {
@@ -75,6 +79,17 @@ type CaptureHandle = {
 const wait = (ms: number): Promise<void> =>
   new Promise((resolve) => setTimeout(resolve, ms));
 
+const rmsOfRange = (pcm: Int16Array, start: number, end: number): number => {
+  const len = end - start;
+  if (len <= 0) return 0;
+  let sum = 0;
+  for (let i = start; i < end; i += 1) sum += pcm[i]! * pcm[i]!;
+  return Math.sqrt(sum / len) / 0x8000;
+};
+
+const rmsOf = (pcm: Int16Array): number => rmsOfRange(pcm, 0, pcm.length);
+
+/** A frame's level and whether any sample is non-zero (a muted or absent microphone delivers only zeros). */
 const analyzePcm = (pcm: Int16Array): { rms: number; nonZero: boolean } => {
   let sum = 0;
   let nonZero = false;
@@ -89,7 +104,26 @@ const analyzePcm = (pcm: Int16Array): { rms: number; nonZero: boolean } => {
   };
 };
 
-const rmsOf = (pcm: Int16Array): number => analyzePcm(pcm).rms;
+/** 20 ms worth of 16 kHz samples: matches RN's per-window level playback for ~40–100 ms native batches. */
+const LEVEL_WINDOW_SAMPLES = Math.round(
+  (TARGET_SAMPLE_RATE * DICTATION_LEVEL_WINDOW_MS) / 1000,
+);
+
+type NativeLevelPlayback = {
+  active: boolean;
+  levels: number[];
+  startedAt: number;
+  played: number;
+  level: number;
+};
+
+const createNativeLevelPlayback = (): NativeLevelPlayback => ({
+  active: false,
+  levels: [],
+  startedAt: 0,
+  played: 0,
+  level: 0,
+});
 
 const NATIVE_ROOM_RMS = 0.02;
 
@@ -652,32 +686,6 @@ export class DictationSession {
       return;
     }
     await this.stop();
-  }
-
-  /**
-   * From here on the session's outcome goes to `callbacks` instead of the composer that started
-   * it: a dictation sent before its transcript is in (`voiceSends`) finishes on its own while the
-   * composer is free for the next message.
-   */
-  handOff(callbacks: DictationCallbacks): void {
-    this.callbacks = callbacks;
-  }
-
-  /**
-   * How long the transcript of what was said so far should be: the relay's words heard so far plus
-   * the speech after them at the speaker's pace, or speech time alone without a relay.
-   */
-  spoken(): SpokenEstimate {
-    return estimateSpoken(this.speech, this.stream?.progress ?? null, this.ingress?.sentMs);
-  }
-
-  /** Transcribes the recording whose transcription failed again; null when none was kept. */
-  retranscriber(): (() => Promise<string>) | null {
-    const wav = this.failedWav;
-    if (!wav) return null;
-    return async () => {
-      return await transcribeRecording(wav, new AbortController().signal);
-    };
   }
 
   /**

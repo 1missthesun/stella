@@ -88,7 +88,6 @@ export function useStreamingChatCore({
   const reconcileAcceptedUserMessage = useCallback(
     (conversationId: string, optimisticId: string, acceptedId: string) => {
       if (optimisticId === acceptedId) return;
-      carryMessageArrival(optimisticId, acceptedId);
       aliasSentMessageId(acceptedId, optimisticId);
       const sentAfterSequence = sentAfterByIdRef.current.get(optimisticId);
       if (sentAfterSequence !== undefined && !sentPlaces.of(conversationId)?.has(optimisticId)) {
@@ -233,7 +232,7 @@ export function useStreamingChatCore({
       pendingSendRef.current = sendAttempt;
       setIsSending(true);
 
-      const { attachments, metadata: messageMetadata } = sentMessageContent(
+      const { attachments: pickedAttachments, metadata: messageMetadata } = sentMessageContent(
         options.chatContext,
         options.selectedText,
         options.metadata,

@@ -179,9 +179,8 @@ const LIFECYCLE_ICON: Record<TaskLifecycleStatus, IconData> = {
 };
 
 /** desktop-ui's `AgentLifecycleStatusIcon`. */
-export const AgentLifecycleStatusIcon = memo(function AgentLifecycleStatusIcon({ status, size, strokeWidth, color, opacity, paused = false }: { status: TaskLifecycleStatus; size: number; strokeWidth?: number; color: string; opacity?: number; paused?: boolean }) {
-  const tint = opacity !== undefined && opacity < 1 ? alpha(color, opacity) : color;
-  return <Icon icon={LIFECYCLE_ICON[status]} size={size} strokeWidth={strokeWidth} color={tint} spin={status === "running" && !paused ? 1.4 : undefined} />;
+export const AgentLifecycleStatusIcon = memo(function AgentLifecycleStatusIcon({ status, size, strokeWidth, color, opacity }: { status: TaskLifecycleStatus; size: number; strokeWidth?: number; color: string; opacity?: number }) {
+  return <Icon icon={LIFECYCLE_ICON[status]} size={size} strokeWidth={strokeWidth} color={color} opacity={opacity} spin={status === "running" ? 1.4 : undefined} />;
 });
 
 /** `.chat-workspace-strip__task-icon` in its row: paused, waiting, or the task's lifecycle. */
@@ -197,7 +196,7 @@ export const TaskStatusIcon = memo(function TaskStatusIcon({ status, waiting, pa
   if (paused) return box(<Icon icon={STATUS_GLYPHS.paused} size={s.icon} color={t.c.textWeak} />);
   if (waiting) return box(<Icon icon={STATUS_GLYPHS.waiting} size={s.icon} color={t.c.textBase} />);
   const color = status === "running" ? t.c.textStrong : status === "completed" ? t.c.textWeak : status === "error" ? t.c.destructive : t.c.textWeak;
-  return box(<AgentLifecycleStatusIcon status={status} size={s.icon} color={color} opacity={status === "canceled" ? 0.5 : status === "completed" ? 0.8 : undefined} paused={opening} />);
+  return box(<AgentLifecycleStatusIcon status={status} size={s.icon} color={color} opacity={status === "canceled" ? 0.5 : status === "completed" ? 0.8 : undefined} />);
 });
 
 /** desktop-ui's `ActivityTaskShimmer`: a top-level task still working shimmers its label. */

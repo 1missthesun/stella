@@ -375,7 +375,7 @@ const TaskRow = memo(function TaskRow({
     </>
   );
   return (
-    <col minW={0} title={title} enter={ROW_ENTER} exit={ROW_EXIT}>
+    <col minW={0} title={title} enter={animateEnter ? ROW_ENTER : undefined} exit={ROW_EXIT}>
       <row align="start" minW={0} mx={-s.rowPx} radius={s.radius - 2} fill={lit ? l.hover : undefined} motion={{ dur: 0.12 }} onHover={setHovered}>
         <row
           role="button"
@@ -700,6 +700,7 @@ export const WorkspaceSections = memo(function WorkspaceSections({
   renderEmpty,
   onNavigate,
   focus,
+  firstFill,
 }: {
   query?: string;
   variant?: "strip" | "overview";
@@ -708,6 +709,8 @@ export const WorkspaceSections = memo(function WorkspaceSections({
   onNavigate?: () => void;
   /** Dock popovers: `inbox` shows only `Needs you` (with the connected Email page's `Needs you` items); `progress` only `Working` and `Done`. */
   focus?: "inbox" | "progress";
+  /** Mount only the rows that fill this height at first, and the rest `restAfterMs` later. */
+  firstFill?: { height: number; restAfterMs: number };
 } = {}) {
   const inboxEmails = focus === "inbox";
   const emailItems = useInboxEmailItems();
@@ -802,6 +805,7 @@ export const WorkspaceSections = memo(function WorkspaceSections({
   // Task rows the user cleared off the board on this computer.
   const hiddenTasks = useMemo(() => (conversationId ? hiddenTaskIds(conversationId) : EMPTY_STRING_SET), [conversationId, dismissals]);
   const groupedRows = useMemo(() => {
+    if (!needActivity) return [] as ActivityRow[];
     const rows = groupActivityTasks(deriveTopLevelActivityTasks(allTasks)).filter(
       (row) => !hiddenTasks.has(row.kind === "task" ? row.task.id : row.hierarchy.owner.id),
     );
@@ -1144,6 +1148,10 @@ export const WorkspaceSections = memo(function WorkspaceSections({
     const showNeeds = focus !== "progress";
     const showProgress = focus !== "inbox";
     const showParked = focus === undefined && hasParked;
+    // Working's number is the top pill's: what is actually working (`isActivityRowWorking`), so a
+    // paused or waiting task is listed here but not counted. Counting every running row, then its
+    // pause groups on top, put a paused task in twice and the panel's number over the pill's.
+    const workingCount = showProgress ? boardWorking.length + runningRows.filter(isActivityRowWorking).length : 0;
     // The section still shows while only paused or waiting tasks remain, under their own labels.
     const hasWorking = showProgress && (boardWorking.length > 0 || runningRows.length > 0);
     const emailCount = inboxEmails ? emailItems.length : 0;
@@ -1151,6 +1159,12 @@ export const WorkspaceSections = memo(function WorkspaceSections({
     const doneCount = showProgress ? boardDone.length + visibleActivity.done.length : 0;
     const hasDone = doneCount > 0 || (showProgress && boardEarlierDone.length > 0);
     const showSchedule = focus === undefined && hasSchedule;
+    // The Progress popover folds its sections so a long run of tasks doesn't scroll forever.
+    const foldProgress = focus === "progress";
+    // In the Progress popover each running item shows its steps while 1–3 run; with 4+ they start
+    // folded to their one line. Either way the user's own unfold or fold sticks.
+    const stepsOpenByDefault = foldProgress && workingCount <= 3;
+    const isWorkingTaskExpanded = (task: TaskItem): boolean => expandOverrides.get(task.id) ?? stepsOpenByDefault;
     // Progress always shows its calm "nothing running" line, even with nothing done yet; the other focuses fall back to their empty state.
     if (focus !== undefined && !foldProgress && needsCount === 0 && !hasWorking && !hasDone) return renderEmpty ? <>{renderEmpty()}</> : null;
     // A section's label earns its line only beside another section; alone, the row icons say it.

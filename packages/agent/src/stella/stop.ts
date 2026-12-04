@@ -4,9 +4,8 @@
  */
 import type { Context } from "@earendil-works/chord/context";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
-import { AssistantEntry, LiveDoc, type Conversation, type EntryId, type Harness, type Tx } from "@earendil-works/pi-durable";
+import { AssistantEntry, LiveDoc, type Conversation, type Harness } from "@earendil-works/pi-durable";
 import { endsStopped, stoppedTurnEntry } from "./stopped-turn.ts";
-import { JournalSyncDoc, startsJournalTurn } from "./journal-sync.ts";
 
 export async function afterStop(harness: Harness, root: Conversation, context: Context): Promise<void> {
   for (;;) {
@@ -15,17 +14,6 @@ export async function afterStop(harness: Harness, root: Conversation, context: C
     await harness.waitForTask(taskId, context);
   }
 }
-
-const stoppedReply = (model: { provider?: string; modelId?: string } | undefined): AssistantMessage => ({
-  role: "assistant",
-  content: [],
-  api: "stella-stop",
-  provider: model?.provider ?? "stella",
-  model: model?.modelId ?? "stopped",
-  usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
-  stopReason: "aborted",
-  timestamp: Date.now(),
-});
 
 /**
  * Stops Stella's turn. `byUser` (the user's Stop here, on a paired device or on another of their devices) also notes
@@ -36,8 +24,25 @@ export async function stopStella(harness: Harness, root: Conversation, context: 
   const { model } = await root.agent(context);
   await harness.commit(async (tx) => {
     const live = await tx.doc(LiveDoc, root.id);
-    if (!live.run || live.generation?.message) return undefined;
-    await tx.appendEntry(root.id, { kind: AssistantEntry.kind, model: [stoppedReply(model)] });
+    if (!live.run) return undefined;
+    // Every read comes before the first write (pi-durable refuses reads after one).
+    const note = options.byUser === true && !(await endsStopped(tx, root.id));
+    if (live.generation?.message) {
+      if (note) await tx.appendEntry(root.id, stoppedTurnEntry(Date.now()));
+      return undefined;
+    }
+    const stopped: AssistantMessage = {
+      role: "assistant",
+      content: [],
+      api: "stella-stop",
+      provider: model?.provider ?? "stella",
+      model: model?.modelId ?? "stopped",
+      usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+      stopReason: "aborted",
+      timestamp: Date.now(),
+    };
+    await tx.appendEntry(root.id, { kind: AssistantEntry.kind, model: [stopped] });
+    if (note) await tx.appendEntry(root.id, stoppedTurnEntry(Date.now()));
     return undefined;
   }, context);
   await root.abort(context);

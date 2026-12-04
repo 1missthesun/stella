@@ -344,24 +344,6 @@ const assistantTextOf = (
   return read;
 };
 
-const assistantTexts = new WeakMap<
-  MessageRecord,
-  { text: string; linkedFiles: ConversationFileEntry[] }
->();
-
-/** An assistant message's shown text and the files it links, read once per message. */
-const assistantTextOf = (
-  message: MessageRecord,
-): { text: string; linkedFiles: ConversationFileEntry[] } => {
-  let read = assistantTexts.get(message);
-  if (!read) {
-    const text = getDisplayMessageText(message);
-    read = { text, linkedFiles: deriveLinkedFiles(text, message.timestamp) };
-    assistantTexts.set(message, read);
-  }
-  return read;
-};
-
 export const deriveLinkedFiles = (
   text: string,
   timestamp: number,
@@ -480,54 +462,6 @@ const moveConnectPlanToTurnEnd = (rows: EventRowViewModel[]): EventRowViewModel[
     out[target] = { ...end, connectPlan };
   });
   return out ?? rows;
-};
-
-/**
- * What a turn made (views, images, the file or document it produced) sits under the turn's last
- * reply, as when the reply comes after the tools. A turn that says something first ("On it…")
- * and makes it after would otherwise show it under that line, above the reply that presents it.
- * Rows left with nothing to show are dropped. The same rule holds live and when the chat is
- * reopened, since both build their rows here.
- */
-const moveTurnCardsToReply = (rows: EventRowViewModel[]): EventRowViewModel[] => {
-  const lastOfTurn = new Map<string, number>();
-  rows.forEach((row, index) => {
-    if (row.kind === "assistant" && row.replyToUserMessageId && row.text.trim() && !row.reminder && !row.welcome) {
-      lastOfTurn.set(row.replyToUserMessageId, index);
-    }
-  });
-  if (lastOfTurn.size === 0) return rows;
-  let out: EventRowViewModel[] | null = null;
-  const emptied = new Set<number>();
-  rows.forEach((row, index) => {
-    if (row.kind !== "assistant" || !row.replyToUserMessageId) return;
-    const target = lastOfTurn.get(row.replyToUserMessageId);
-    if (target === undefined || target <= index) return;
-    const end = (out ?? rows)[target] as AssistantRowViewModel;
-    const views = row.viewPayloads ?? [];
-    const images = row.inlineImagePayloads ?? [];
-    const resource = row.resourcePayload && !end.resourcePayload ? row.resourcePayload : undefined;
-    const office = row.officePreviewRef && !end.officePreviewRef ? row.officePreviewRef : undefined;
-    if (views.length === 0 && images.length === 0 && !resource && !office) return;
-    out ??= [...rows];
-    const { viewPayloads: _views, inlineImagePayloads: _images, ...kept } = row;
-    const left: AssistantRowViewModel = { ...kept };
-    if (resource) delete left.resourcePayload;
-    if (office) delete left.officePreviewRef;
-    out[index] = left;
-    if (!eventRowRendersContent(left)) emptied.add(index);
-    // Made earlier in the turn than the reply's own, so they come first.
-    out[target] = {
-      ...end,
-      ...(views.length > 0 ? { viewPayloads: [...views, ...(end.viewPayloads ?? [])] } : {}),
-      ...(images.length > 0 ? { inlineImagePayloads: [...images, ...(end.inlineImagePayloads ?? [])] } : {}),
-      ...(resource ? { resourcePayload: resource } : {}),
-      ...(office ? { officePreviewRef: office } : {}),
-    };
-  });
-  if (!out) return rows;
-  const moved: EventRowViewModel[] = out;
-  return emptied.size > 0 ? moved.filter((_, index) => !emptied.has(index)) : moved;
 };
 
 /**

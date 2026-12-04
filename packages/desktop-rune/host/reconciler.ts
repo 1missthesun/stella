@@ -1144,15 +1144,6 @@ export function elementPortal(children: ReactNode, host: HostElement, key?: stri
   return reconciler.createPortal(children, host, null, key ?? null) as unknown as ReactNode;
 }
 
-/**
- * Renders `children` inside the host element `host` (a ref's current) from anywhere in the tree,
- * keeping context: for content that must sit outside an ancestor's transform or clip (the phone's
- * drawers beside its sliding page). `host` renders no React children of its own.
- */
-export function elementPortal(children: ReactNode, host: HostElement, key?: string | null): ReactNode {
-  return reconciler.createPortal(children, host, null, key ?? null) as unknown as ReactNode;
-}
-
 const prefixed = (prefix: string, id: unknown) => {
   const own = typeof id === "string" ? id : "";
   return own.startsWith(prefix) ? own : `${prefix}${own}`;

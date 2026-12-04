@@ -456,9 +456,8 @@ export function p2pApi(): P2pApi {
     conversations: {
       owns: (conversationId) => chats?.owns(conversationId) ?? false,
       channel: (conversationId) => live().chats.channel(conversationId),
-      startTurn: (conversationId, turn, signal, onOffer) => live().chats.startTurn(conversationId, turn, signal, onOffer),
+      startTurn: (conversationId, turn, signal, offered) => live().chats.startTurn(conversationId, turn, signal, offered),
       cancelTurn: (conversationId, stop, signal) => live().chats.cancelTurn(conversationId, stop, signal),
-      withdrawTurn: (conversationId, clientMsgId, signal) => live().chats.withdrawTurn(conversationId, clientMsgId, signal),
       localCopy: (conversationId, path) => (chats ? localCopy(chats, conversationId, path) : Promise.resolve(null)),
       owner: (conversationId) => chats?.ownerFor(conversationId) ?? null,
       away: (conversationId) => chats?.away(conversationId) ?? false,

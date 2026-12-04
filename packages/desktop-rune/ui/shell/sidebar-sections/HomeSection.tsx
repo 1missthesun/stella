@@ -11,18 +11,13 @@ function EmptyActivityOverview({ label = "No active tasks", motif = "working" }:
  * Each level shrinks to what holds it (Rune columns keep their content's height unless told to), so a
  * long list stops at the popover's height and scrolls inside `#workspace-sections` instead of being cut off.
  */
-export const ActivityOverview = memo(function ActivityOverview({
-  onNavigate,
-  firstFill,
-  focus,
-focus,
-}: { onNavigate?: () => void; firstFill?: { height: number; restAfterMs: number }; focus?: "inbox" | "progress" } = {}) {
+export const ActivityOverview = memo(function ActivityOverview({ onNavigate, focus }: { onNavigate?: () => void; focus?: "inbox" | "progress" } = {}) {
   const renderEmpty = useCallback(
     () => (
       <EmptyActivityOverview
-      motif={focus === "inbox" ? "inbox" : "working"}
-      label={focus === "inbox" ? "Nothing needs you" : focus === "progress" ? NOTHING_IN_PROGRESS : undefined}
-    />
+        motif={focus === "inbox" ? "inbox" : "working"}
+        label={focus === "inbox" ? "Nothing needs you" : focus === "progress" ? NOTHING_IN_PROGRESS : undefined}
+      />
     ),
     [focus],
   );

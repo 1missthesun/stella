@@ -120,17 +120,6 @@ function envExpression(): string {
   return global ? `(globalThis.${global} ?? ${literal})` : `(${literal})`;
 }
 
-/**
- * What `import.meta.env` becomes: the build's env as a literal, or, when STELLA_RUNE_ENV_GLOBAL
- * names a global, that global once the app has set it (the phone sets it as its bundle starts,
- * from the server the person picked: mobile-rune js/launch-server.ts), else the literal.
- */
-function envExpression(): string {
-  const literal = JSON.stringify(viteEnv());
-  const global = process.env.STELLA_RUNE_ENV_GLOBAL;
-  return global ? `(globalThis.${global} ?? ${literal})` : `(${literal})`;
-}
-
 /** Finds the end of a balanced bracket run starting at `open` (an index of `(` or `<`). */
 function closeOf(src: string, open: number): number {
   const pairs: Record<string, string> = { "(": ")", "<": ">", "[": "]", "{": "}" };
@@ -262,66 +251,67 @@ function readyImports(src: string): string {
  */
 export function viteCompatPlugin(options: { readyImports?: boolean; appPaths?: boolean; lazyProse?: boolean; getSource?: (file: string) => string | undefined } = {}): BunPlugin {
   const appPaths = options.appPaths ?? true;
+  const lazyProseOn = options.lazyProse ?? appPaths;
   const getSource = options.getSource;
   let cachedEnvExpr: string | null = null;
   const currentEnvExpr = () => (cachedEnvExpr ??= envExpression());
   return {
-  name: "stella-vite-compat",
-  setup(build) {
-    build.onStart(() => {
-      cachedEnvExpr = null;
-    });
+    name: "stella-vite-compat",
+    setup(build) {
+      build.onStart(() => {
+        cachedEnvExpr = null;
+      });
 
-    build.onResolve({ filter: /^@\// }, (args) => {
-      const path = resolveSpecifier(args.path, args.importer);
-      return path ? { path } : undefined;
-    });
+      build.onResolve({ filter: /^@\// }, (args) => {
+        const path = resolveSpecifier(args.path, args.importer);
+        return path ? { path } : undefined;
+      });
 
-    build.onResolve({ filter: /\?(url|raw|inline|worker|worker&url)$/ }, (args) => {
-      const [spec, query] = args.path.split("?");
-      const path = resolveSpecifier(spec, args.importer) ?? (spec.startsWith("/") ? spec : undefined);
-      return path ? { path, namespace: "vite-asset", pluginData: { query } } : undefined;
-    });
+      build.onResolve({ filter: /\?(url|raw|inline|worker|worker&url)$/ }, (args) => {
+        const [spec, query] = args.path.split("?");
+        const path = resolveSpecifier(spec, args.importer) ?? (spec.startsWith("/") ? spec : undefined);
+        return path ? { path, namespace: "vite-asset", pluginData: { query } } : undefined;
+      });
 
-    build.onLoad({ filter: /.*/, namespace: "vite-asset" }, (args) => {
-      const query = (args as { pluginData?: { query?: string } }).pluginData?.query ?? "url";
-      if (query === "raw") return { contents: `export default ${JSON.stringify(readFileSync(args.path, "utf8"))};`, loader: "js" };
-      return { contents: assetUrl(args.path), loader: "js" };
-    });
+      build.onLoad({ filter: /.*/, namespace: "vite-asset" }, (args) => {
+        const query = (args as { pluginData?: { query?: string } }).pluginData?.query ?? "url";
+        if (query === "raw") return { contents: `export default ${JSON.stringify(readFileSync(args.path, "utf8"))};`, loader: "js" };
+        return { contents: assetUrl(args.path), loader: "js" };
+      });
 
-    build.onLoad({ filter: /\.css$/ }, () => ({ contents: "export default {};", loader: "js" }));
+      build.onLoad({ filter: /\.css$/ }, () => ({ contents: "export default {};", loader: "js" }));
 
-    build.onLoad({ filter: ASSET }, (args) => {
-      if (args.path.includes("/node_modules/") && !/\.(png|jpe?g|gif|webp|svg)$/i.test(args.path)) return undefined;
-      return { contents: assetUrl(args.path), loader: "js" };
-    });
+      build.onLoad({ filter: ASSET }, (args) => {
+        if (args.path.includes("/node_modules/") && !/\.(png|jpe?g|gif|webp|svg)$/i.test(args.path)) return undefined;
+        return { contents: assetUrl(args.path), loader: "js" };
+      });
 
-    build.onLoad({ filter: SOURCE }, (args) => {
-      const isNodeModule = /[\\/]node_modules[\\/]/.test(args.path);
-      if (isNodeModule && !appPaths) return undefined;
-      const src = getSource?.(args.path) ?? readFileSync(args.path, "utf8");
-      if (isNodeModule) {
-        if (!MODULE_PATHS.test(src)) return undefined;
+      build.onLoad({ filter: SOURCE }, (args) => {
+        const isNodeModule = /[\\/]node_modules[\\/]/.test(args.path);
+        if (isNodeModule && !appPaths) return undefined;
+        const src = getSource?.(args.path) ?? readFileSync(args.path, "utf8");
+        if (isNodeModule) {
+          if (!MODULE_PATHS.test(src)) return undefined;
+          const ext = args.path.match(SOURCE)![1];
+          return { contents: relocateModulePaths(src, args.path, REPO_ROOT, AT_APP), loader: (ext === "mjs" ? "js" : ext) as "ts" | "tsx" | "js" | "jsx" };
+        }
+        const lazyProse = lazyProseOn ? LAZY_PROSE_CONTRACTS[fromRoot(REPO_ROOT, args.path)] : undefined;
+        const stub = lazyProse ? lazyProseStub(args.path, src, lazyProse.eager ?? []) : null;
+        if (stub !== null) return { contents: stub, loader: "js" };
+        const ownPaths = appPaths && MODULE_PATHS.test(src);
+        const glob = src.includes("import.meta.glob");
+        const env = src.includes("import.meta.env");
+        const ready = !!options.readyImports && src.includes("import(");
+        if (!glob && !env && !ownPaths && !ready) return undefined;
+        let contents = glob ? rewriteGlobs(src, args.path, appPaths) : src;
+        if (ready) contents = readyImports(contents);
+        if (env) contents = contents.replace(/\bimport\.meta\.env\b/g, currentEnvExpr());
+        if (ownPaths) contents = relocateModulePaths(contents, args.path, REPO_ROOT, AT_APP);
         const ext = args.path.match(SOURCE)![1];
-        return { contents: relocateModulePaths(src, args.path, REPO_ROOT, AT_APP), loader: (ext === "mjs" ? "js" : ext) as "ts" | "tsx" | "js" | "jsx" };
-      }
-      const lazyProse = appPaths ? LAZY_PROSE_CONTRACTS[fromRoot(REPO_ROOT, args.path)] : undefined;
-      const stub = lazyProse ? lazyProseStub(args.path, src, lazyProse.eager ?? []) : null;
-      if (stub !== null) return { contents: stub, loader: "js" };
-      const ownPaths = appPaths && MODULE_PATHS.test(src);
-      const glob = src.includes("import.meta.glob");
-      const env = src.includes("import.meta.env");
-      const ready = !!options.readyImports && src.includes("import(");
-      if (!glob && !env && !ownPaths && !ready) return undefined;
-      let contents = glob ? rewriteGlobs(src, args.path, appPaths) : src;
-      if (ready) contents = readyImports(contents);
-      if (env) contents = contents.replace(/\bimport\.meta\.env\b/g, currentEnvExpr());
-      if (ownPaths) contents = relocateModulePaths(contents, args.path, REPO_ROOT, AT_APP);
-      const ext = args.path.match(SOURCE)![1];
-      return { contents, loader: (ext === "mjs" ? "js" : ext) as "ts" | "tsx" | "js" | "jsx" };
-    });
-  },
-};
+        return { contents, loader: (ext === "mjs" ? "js" : ext) as "ts" | "tsx" | "js" | "jsx" };
+      });
+    },
+  };
 }
 
 export const viteCompat: BunPlugin = viteCompatPlugin();

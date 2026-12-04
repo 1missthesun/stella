@@ -202,8 +202,8 @@ export const cancelAccountDeletion = async (
     await d1(env)
       .prepare(
         `INSERT INTO account_deletions
-           (user_id, request_id, email, status, requested_at, due_at, confirmation_sent_at, attempts)
-         VALUES (?, ?, ?, 'pending', ?, ?, ?, ?) ON CONFLICT (user_id) DO NOTHING`,
+           (user_id, request_id, email, status, requested_at, due_at, confirmation_sent_at, attempts, apple_manual)
+         VALUES (?, ?, ?, 'pending', ?, ?, ?, ?, ?) ON CONFLICT (user_id) DO NOTHING`,
       )
       .bind(row.user_id, row.request_id, row.email, row.requested_at, row.due_at, row.confirmation_sent_at, row.attempts, row.apple_manual ?? 0)
       .run()
@@ -275,6 +275,10 @@ const advancePending = async (env: Cloudflare.Env, row: DeletionRow, now: number
 const advanceDeleting = async (env: Cloudflare.Env, row: DeletionRow, now: number): Promise<void> => {
   const gate = ownerGateStub(env.OWNER_GATES, row.user_id);
   if (row.owner_closed_at === null) {
+    // Apple's tokens live on the account rows deleted below: keep them first, and revoke
+    // while the record still exists. A revoke Apple refuses is retried from apple_grants.
+    await noteAppleGrants(env, row.user_id, row);
+    await revokeAppleGrants(env, row.user_id, now);
     // Each batch opens with the request it purges for, still deleting and not yet closed; every
     // other statement runs only while that holds, so nothing is removed for another request.
     const db = d1(env);
@@ -285,6 +289,7 @@ const advanceDeleting = async (env: Cloudflare.Env, row: DeletionRow, now: numbe
     const [held] = await db.batch([
       anchor,
       db.prepare(`DELETE FROM "session" WHERE "userId" = ? AND ${ours}`).bind(row.user_id, ...sameRequest(row)),
+      db.prepare(`DELETE FROM "account" WHERE "userId" = ? AND ${ours}`).bind(row.user_id, ...sameRequest(row)),
       db.prepare(`DELETE FROM "user" WHERE "id" = ? AND ${ours}`).bind(row.user_id, ...sameRequest(row)),
     ]);
     if ((held?.meta.changes ?? 0) === 0) return;
@@ -308,6 +313,9 @@ const advanceDeleting = async (env: Cloudflare.Env, row: DeletionRow, now: numbe
     }
     return;
   }
+  const apple = await revokeAppleGrants(env, row.user_id, now);
+  if (apple.abandoned) await markAppleManual(env, row.user_id, row);
+  if (apple.pending) return;
   // Done and the completion notice owed, in one write: a sweep that stops after this can't
   // purge again, and the notice is delivered from the record (deliverCompletionNotice).
   const finished = await d1(env)
@@ -390,6 +398,29 @@ const deliverCompletionNotice = async (env: Cloudflare.Env, row: DeletionRow, no
     await sendAccountEmailVia(
       env,
       row.email,
+      (logo) => buildAccountDeletionEmail("completed", logo, dueLabel(row.due_at), { appleManual: row.apple_manual === 1 }),
+      "account_deletion_email_completed",
+      transport,
+      await noticeKey(row, "completed"),
+    );
+  } catch (error) {
+    const unknown = error instanceof EmailOutcomeUnknownError ? (unknownAt ?? now) : unknownAt;
+    await recordNoticeFailure(env, { ...row, notice_state: "sending", notice_transport: transport }, now, unknown, error);
+    return;
+  }
+  const claimed = await d1(env)
+    .prepare(
+      `UPDATE account_deletions SET notice_state = 'sending', notice_transport = ?, notice_claimed_at = ?,
+         notice_unknown_at = ?
+       WHERE ${SAME_REQUEST} AND notice_state = ? AND notice_claimed_at IS ?`,
+    )
+    .bind(transport, now, unknownAt, ...sameRequest(row), row.notice_state ?? null, row.notice_claimed_at ?? null)
+    .run();
+  if ((claimed.meta.changes ?? 0) === 0) return;
+  try {
+    await sendAccountEmailVia(
+      env,
+      row.email,
       (logo) => buildAccountDeletionEmail("completed", logo, dueLabel(row.due_at)),
       "account_deletion_email_completed",
       transport,
@@ -439,6 +470,24 @@ const claimSweep = async (env: Cloudflare.Env, owner: string): Promise<{ cursor:
       `UPDATE account_deletion_sweep SET lease_owner = ?, lease_until = ?
        WHERE id = 1 AND (lease_until IS NULL OR lease_until <= ?)
        RETURNING cursor_due_at, cursor_user_id`,
+    )
+    .bind(owner, clock + SWEEP_LEASE_MS, clock)
+    .first<{ cursor_due_at: number | null; cursor_user_id: string | null }>();
+  if (!row) return null;
+  return {
+    cursor:
+      row.cursor_due_at !== null && row.cursor_user_id !== null
+        ? { dueAt: row.cursor_due_at, userId: row.cursor_user_id }
+        : null,
+  };
+};
+
+/** Moves the cursor past `row`, only while this sweep still holds the lease. */
+const advanceCursor = async (env: Cloudflare.Env, owner: string, row: DeletionRow): Promise<boolean> => {
+  const moved = await d1(env)
+    .prepare(
+      `UPDATE account_deletion_sweep SET cursor_due_at = ?, cursor_user_id = ?, lease_until = ?
+       WHERE id = 1 AND lease_owner = ?`,
     )
     .bind(owner, clock + SWEEP_LEASE_MS, clock)
     .first<{ cursor_due_at: number | null; cursor_user_id: string | null }>();

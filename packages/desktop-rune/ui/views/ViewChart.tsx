@@ -2,7 +2,7 @@
 // paths sized to the space it has, with axis labels as text and a legend for several series.
 // Pointing at the plot (or dragging across it) shows the exact values at that point. Also the
 // axis-free `<Sparkline>`.
-import { useRef, memo, useCallback, useMemo, useState, type ReactNode } from "react";
+import { memo, useCallback, useMemo, useState, type ReactNode } from "react";
 import { chartAxis, chartKind, nearestIndex, sparkShapes, sparkValues } from "@stella/views/chart";
 import { estimateTextWidth, formatAxis, formatValue } from "@stella/views/format";
 import { fontSize, look, mix, radius as radii, useTokens, type Tokens } from "../theme";
@@ -393,7 +393,7 @@ export function ViewChart({ p, paint }: { p: Record<string, unknown>; paint: Pai
     return frame(
       120,
       <row gap={16} align="center">
-        <vector w={cx * 2} h={height} viewBox={[cx * 2, height]} paths={paths} cache={still} />
+        <vector w={cx * 2} h={height} viewBox={[cx * 2, height]} paths={paths} />
         <col gap={6} grow={1}>
           {data.map((row, i) => (
             <row key={i} gap={8} align="center">
@@ -449,8 +449,10 @@ export function ViewChart({ p, paint }: { p: Record<string, unknown>; paint: Pai
         })()
       : null;
 
-  const onPointer = (e: SurfacePointer) =>
-    scrub.handle(e, (ev) => (type === "bar" ? Math.max(0, Math.min(data.length - 1, Math.floor((ev.x - left) / band))) : nearestIndex(drawX, ev.x)));
+  const onPointer = (e: SurfacePointer) => {
+    if (e.kind === "leave") return scrub.setAt(null);
+    scrub.setAt(type === "bar" ? Math.max(0, Math.min(data.length - 1, Math.floor((e.x - left) / band))) : nearestIndex(drawX, e.x));
+  };
 
   return frame(
     160,

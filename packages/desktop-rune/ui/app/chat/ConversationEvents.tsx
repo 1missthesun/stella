@@ -39,19 +39,52 @@ type Props = {
   alignItemsAtEnd?: boolean;
 };
 
-const EMPTY_TITLES: ReadonlyMap<string, string> = new Map();
+const isMessageRow = (row: EventRowViewModel): boolean =>
+  row.kind === "user" || row.kind === "assistant";
+
+/**
+ * Whether rows that showed up together are a sync rather than something happening now: any of
+ * them came in a catch-up (a reconnect's replay, a backfill, what arrived while the app was away),
+ * or they span more than one journal record (a live record comes alone, in its own commit).
+ */
+const landsSettled = (
+  fresh: readonly EventRowViewModel[],
+  sequenceById: ReadonlyMap<string, number>,
+  conversationId: string | null | undefined,
+): boolean => {
+  const caughtUp = caughtUpThroughSeq(conversationId);
+  const seqs = new Set<number>();
+  for (const row of fresh) {
+    const seq =
+      sequenceById.get(row.id) ??
+      (row.kind === "assistant" && row.sourceMessageId
+        ? sequenceById.get(row.sourceMessageId)
+        : undefined);
+    if (seq === undefined) continue;
+    if (seq <= caughtUp) return true;
+    seqs.add(seq);
+  }
+  return seqs.size > 1;
+};
 
 function useMessageArrivals(
   rows: readonly EventRowViewModel[],
   messages: readonly MessageRecord[],
   conversationId: string | null | undefined,
   pendingUserMessageId: string | null | undefined,
-  hasNewerMessages = false,
-): number {
-  const [version, bump] = useReducer((current: number) => current + 1, 0);
+): void {
   const seededConversationRef = useRef<string | null | undefined>(undefined);
-  const prevRowIdsRef = useRef<Set<string>>(new Set());
-  const prevHasNewerRef = useRef(false);
+  const shownRef = useRef<{
+    conversationId: string | null | undefined;
+    rowIds: ReadonlySet<string>;
+  } | null>(null);
+  const sequenceById = useMemo(() => {
+    const byId = new Map<string, number>();
+    for (const message of messages) {
+      if (message.sequence !== undefined) byId.set(message._id, message.sequence);
+    }
+    return byId;
+  }, [messages]);
   const tailAssistantId = useMemo(() => {
     for (let index = rows.length - 1; index >= 0; index -= 1) {
       const row = rows[index];
@@ -60,13 +93,29 @@ function useMessageArrivals(
     return null;
   }, [rows]);
 
-  useLayoutEffect(() => {
-    let changed = false;
-    const prevRowIds = prevRowIdsRef.current;
-    const prevHasNewer = prevHasNewerRef.current;
-    if (seededConversationRef.current !== conversationId) {
+  // Recorded while rendering, so a message's first frame already carries its entrance rather
+  // than gaining it a commit later. The writes are idempotent. A conversation is seeded once its
+  // rows exist, so what it opens with (a welcome included) is present, not arriving. Rows that
+  // land settled (a reopen's catch-up, a reconnect's sync) are present too: only a message seen
+  // arriving live, while the chat was open and caught up, plays its entrance.
+  if (seededConversationRef.current !== conversationId) {
+    if (rows.length > 0) {
       seededConversationRef.current = conversationId;
       if (tailAssistantId) recordPresentMessage(tailAssistantId);
+    } else if (tailAssistantId) {
+      // Scrolling up past the retained window trims newer rows off the bottom (hasNewerMessages
+      // becomes true and/or the newly exposed tail was already present earlier in the window),
+      // and jumping back from an older window (prevHasNewer) lands on existing history rather than
+      // a live arrival. Never gate on wall-clock timestamps.
+      const isHistoricalExposure =
+        hasNewerMessages ||
+        prevHasNewer ||
+        prevRowIds.has(tailAssistantId);
+      if (isHistoricalExposure) {
+        recordPresentMessage(tailAssistantId);
+      } else {
+        changed = recordMessageArrival(tailAssistantId);
+      }
     }
   } else {
     const last = shownRef.current;
@@ -84,32 +133,16 @@ function useMessageArrivals(
       for (const row of fresh) recordPresentMessage(row.id);
       recordSettledLanding(conversationId);
     } else if (tailAssistantId) {
-      // Scrolling up past the retained window trims newer rows off the bottom (hasNewerMessages
-      // becomes true and/or the newly exposed tail was already present earlier in the window),
-      // and jumping back from an older window (prevHasNewer) lands on existing history rather than
-      // a live arrival. Never gate on wall-clock timestamps.
-      const isHistoricalExposure =
-        hasNewerMessages ||
-        prevHasNewer ||
-        prevRowIds.has(tailAssistantId);
-      if (isHistoricalExposure) {
-        recordPresentMessage(tailAssistantId);
-      } else {
-        changed = recordMessageArrival(tailAssistantId);
-      }
+      recordMessageArrival(tailAssistantId);
     }
-    if (pendingUserMessageId) {
-      changed = recordMessageArrival(pendingUserMessageId) || changed;
-    }
-    const nextRowIds = new Set<string>();
-    for (let i = 0; i < rows.length; i += 1) {
-      nextRowIds.add(rows[i]!.id);
-    }
-    prevRowIdsRef.current = nextRowIds;
-    prevHasNewerRef.current = hasNewerMessages;
-    if (changed) bump();
-  }, [conversationId, hasNewerMessages, pendingUserMessageId, rows, tailAssistantId]);
-  return version;
+  }
+  if (pendingUserMessageId) recordMessageArrival(pendingUserMessageId);
+  if (rows.length > 0) {
+    shownRef.current = {
+      conversationId,
+      rowIds: new Set(rows.filter(isMessageRow).map((row) => row.id)),
+    };
+  }
 }
 
 const arrivalRowCache = new WeakMap<EventRowViewModel, { arrivedAt: number; row: EventRowViewModel }>();

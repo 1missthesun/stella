@@ -1445,7 +1445,7 @@ export const piChatRequest = async (
   // A paired computer's chat (`local_p2p-…`) is only ever that computer's: one its device can no
   // longer reach (forgotten, say) must not start running here under its id instead.
   // Loaded here rather than at boot: the device link's contracts stay off the runtime's start path.
-  const { isRemoteConversationId } = await loadP2pContracts();
+  const { isRemoteConversationId } = await import("@stella/contracts/p2p");
   if (isRemoteConversationId(request.conversationId)) {
     throw new Error("That chat is on another computer; it can't run on this one.");
   }

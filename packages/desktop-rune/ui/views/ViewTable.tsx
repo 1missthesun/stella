@@ -135,7 +135,7 @@ export function ViewTable({ id, node, paint, onRowPress, renderSlot }: { id: str
   const scrollsX = room > 0 && totalW > room;
   const scrollsY = p.maxHeight !== undefined;
   const header = (
-    <row {...(scrollsY ? { sticky: "top" as const, fill: headFill, corners: [8, 8, 0, 0] as [number, number, number, number] } : {})} borderSides={BORDER_BOTTOM} border={t.c.border} w="full" minW="fit">
+    <row {...(p.maxHeight !== undefined ? { sticky: "top" as const, fill: headFill } : {})} borderSides={BORDER_BOTTOM} border={t.c.border} w="full" minW="fit">
       {columns.map((column, c) => {
         const active = sort?.key === column.key;
         const press = column.sortable

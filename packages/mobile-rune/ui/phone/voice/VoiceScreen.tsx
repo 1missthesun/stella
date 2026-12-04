@@ -8,7 +8,7 @@ import { useEffect, useRef, useState } from "react";
 import type { TaskItem } from "@/features/chat/lib/event-transforms";
 import { useChatMessages } from "@/context/use-chat-messages";
 import { useChatRuntime } from "@/context/use-chat-runtime";
-import { openExternalUrl } from "@/platform/electron/open-external";
+import { openExternalUrl } from "@/platform/desktop/open-external";
 import { useAuthSessionState } from "@/global/auth/hooks/use-auth-session-state";
 import { SIGN_IN_TOAST_ACTION } from "@/shared/lib/auth-cta";
 import { STELLA_SEND_MESSAGE_EVENT, type StellaSendMessageDetail } from "@/shared/lib/stella-send-message";

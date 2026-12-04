@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { AccountProvider, ProviderAuthMethod, ProviderOAuthFlow } from "@stella/contracts/backend/providers";
 import { backendClient } from "@/platform/backend/backend-client";
-import { openExternalUrl } from "@/platform/electron/open-external";
+import { openExternalUrl } from "@/platform/desktop/open-external";
 import { engine } from "../../../../desktop-rune/ui/kit/engine";
 import { phoneAlert } from "../ask";
 import { glyph } from "../icons";

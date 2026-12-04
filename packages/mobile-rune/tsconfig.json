@@ -6,7 +6,7 @@
         "../desktop-rune/host/rune-jsx/*"
       ],
       "@/*": [
-        "../desktop-ui/src/*"
+        "../desktop-rune/ui/*"
       ],
       "@stella/views/*": [
         "../views/src/*"
@@ -29,8 +29,8 @@
     ]
   },
   "files": [
-    "../desktop-rune/host/vite-env.d.ts",
-    "../desktop-ui/src/shared/types/electron.d.ts",
+    "../desktop-rune/host/build-env.d.ts",
+    "../desktop-rune/ui/shared/types/desktop.d.ts",
     "js/natives.d.ts",
     "../desktop-rune/ui/rune.d.ts"
   ],

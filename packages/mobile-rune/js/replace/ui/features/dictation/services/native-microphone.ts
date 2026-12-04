@@ -3,8 +3,8 @@
 // frames it gets from the desktop's helper, and never reaches for the browser pipeline
 // (AudioContext and worklets don't exist in JavaScriptCore).
 
-import { openExternalUrl } from "@/platform/electron/open-external";
-import { onPhoneEvent, phonePost, phoneRequest, PhoneRequestError } from "../../../../../../../ui/native/app";
+import { openExternalUrl } from "@/platform/desktop/open-external";
+import { onPhoneEvent, phonePost, phoneRequest, PhoneRequestError } from "../../../../../../ui/native/app";
 
 const DRAIN_TIMEOUT_MS = 500;
 
@@ -37,6 +37,12 @@ export const nativeMicrophoneSupported = (): boolean => __native.env.platform ==
 
 /** The app's microphone is always the one dictation uses, so nothing warms a browser pipeline. */
 export const nativeMicrophoneReady = (): boolean => true;
+
+/** The phone's microphone is the app's own (Mic.swift / Mic.kt): it is never missing the way a desktop's native capture can be. */
+export const nativeMicrophoneUnavailable = (): boolean => false;
+
+/** Nothing to warm ahead of a press: the app opens its audio session when a capture starts. */
+export const warmNativeMicrophone = (): void => {};
 
 export const reportDictationReady = async (_ready: boolean): Promise<void> => {};
 

@@ -1,5 +1,5 @@
-// tsc over this package. Importing desktop-ui's hooks pulls DOM components into Rune's JSX
-// namespace, where they can't check; desktop-ui's own typecheck covers those files, so only
+// tsc over this package. Importing the UI's hooks (desktop-rune/ui) pulls DOM components into Rune's JSX
+// namespace, where they can't check; desktop-rune's own typecheck covers those files, so only
 // diagnostics in this package count here.
 
 import path from "node:path";

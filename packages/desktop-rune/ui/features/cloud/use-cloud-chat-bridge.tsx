@@ -40,7 +40,7 @@ import {
   type CloudAttachment,
 } from "./cloud-composer-store";
 import {
-  activeCloudUserMessageIds,
+  createActiveCloudUserMessageIds,
   createJournalMessageProjection,
   mergeCanonicalMessagesWithLocalCache,
   withReleasedAgents,
@@ -67,6 +67,7 @@ import {
   type CloudConversationView,
 } from "./use-conversation";
 import { CloudConversationStatusTail } from "../../chat/CloudConversationStatusTail";
+import { useChatComputer } from "../../global/devices/use-devices";
 import { isRemoteConversation, type RemoteTurnFile } from "@stella/contracts/remote-conversations";
 import { remoteTurnFiles } from "./remote-turn-files";
 import { useRemoteAway } from "./use-remote-away";
@@ -78,6 +79,7 @@ import {
 } from "./browser-chat-attachments";
 import { provideCloudSendRecovery } from "./cloud-send-recovery";
 import { rememberSentAttachmentPreviews } from "./drive-attachment-previews";
+import { boundedHistoryRelease, type HistoryBound } from "./history-bound";
 import {
   prepareSentContext,
   type SendPreview,
@@ -138,8 +140,17 @@ const pendingAttachments = (
 const pairedSendPreviews = new Map<string, SentMessageShown["attachments"]>();
 const MAX_PAIRED_SEND_PREVIEWS = 40;
 
+// The files that go with it (`remoteTurnFiles`): those kept on disk.
 const pairedSendAttachments = (chatContext: SendMessageArgs["chatContext"]): SentMessageShown["attachments"] =>
-  toDisplayAttachments(buildAllLocalAttachments(chatContext));
+  chatContext
+    ? toDisplayAttachments(
+        buildAllLocalAttachments({
+          ...chatContext,
+          files: (chatContext.files ?? []).filter((file) => file.path),
+          regionScreenshots: (chatContext.regionScreenshots ?? []).filter((shot) => shot.filePath),
+        }),
+      )
+    : [];
 
 export const cloudPendingPromptsToEvents = (
   pending: readonly PendingPrompt[],
@@ -227,22 +238,6 @@ export const cloudSendFromSendArgs = (
           ? "Help me with the attached context."
           : "");
   return { prompt, ...(context ? { context } : {}) };
-};
-
-/**
- * What this route's bubble shows for a message (`cloudPendingPromptsToEvents`): a paired computer's
- * chat shows the files going with it; the website's tray files show from the tray itself.
- */
-export const journalSentMessageShown = (
-  sent: Parameters<SendPreview>[0],
-  remote: boolean,
-): SentMessageShown => {
-  const chatContext = prepareSentContext(sent.chatContext);
-  const display = cloudSendFromSendArgs({ ...sent, chatContext, onClear: () => undefined }).context?.display;
-  return {
-    attachments: remote ? pairedSendAttachments(chatContext) : [],
-    ...(display ? { metadata: { context: display } as MessageMetadata } : {}),
-  };
 };
 
 /**
@@ -419,20 +414,25 @@ export function useCloudChatBridge({
     [conversation.state.hasOlder, conversation.state.records],
   );
   const [projectMessages] = useState(createJournalMessageProjection);
+  const releasedHistory = useRef<ReleasedHistory | null>(null);
+  const released = releasedFactsOf(releasedHistory.current, conversation.state);
   const canonicalMessages = useMemo(
-    () => projectMessages(completeRecords),
-    [completeRecords, projectMessages],
+    () => projectMessages(completeRecords, released),
+    [completeRecords, projectMessages, released],
   );
   const journalConversationId = conversation.state.conversationId;
   const [journalAgentsOf] = useState(createJournalAgentsFold);
   useEffect(() => {
     if (!enabled || !journalConversationId) return;
-    publishJournalAgents(journalConversationId, journalAgents(completeRecords));
-    if (remote) noteJournalRecords(completeRecords);
+    publishJournalAgents(
+      journalConversationId,
+      withReleasedAgents(journalAgentsOf(completeRecords), released?.agents),
+    );
     presentLatestTurnUsageLimit(journalConversationId, completeRecords);
     if (webShell) presentUsageLimitPauses(journalConversationId, completeRecords);
     if (webShell) presentSafeguardBlocks(journalConversationId, completeRecords);
-  }, [completeRecords, enabled, journalConversationId, remote, webShell]);
+  }, [completeRecords, enabled, journalAgentsOf, journalConversationId, released, webShell]);
+  const [activeUserIdsOf] = useState(createActiveCloudUserMessageIds);
   const activeUserIds = useMemo(
     () => activeUserIdsOf(completeRecords),
     [activeUserIdsOf, completeRecords],
@@ -631,7 +631,7 @@ export function useCloudChatBridge({
           }
         }
       }
-      void send(prompt, context, files, clientMsgId, args.sentAt, args.uploadIds);
+      void send(prompt, context, files, args.onQueued, clientMsgId, args.sentAt, args.uploadIds);
       args.onClear();
       args.onOptimisticStart?.();
       return true;
@@ -666,6 +666,35 @@ export function useCloudChatBridge({
     });
   }, [enabled]);
 
+  const boundRetryAt = useRef(0);
+  const boundHistory = useCallback(
+    (bound: HistoryBound) => {
+      const { state, releaseBefore } = latestConversation.current;
+      const held = state.records.length;
+      if (!state.conversationId || held <= bound.above || held < boundRetryAt.current) return;
+      const release = boundedHistoryRelease(
+        state.records,
+        state.hasOlder,
+        bound,
+        projectMessages,
+        releasedFactsOf(releasedHistory.current, state),
+      );
+      if (!release) {
+        boundRetryAt.current = held + HISTORY_BOUND_RETRY_RECORDS;
+        return;
+      }
+      const before = releasedHistory.current;
+      releasedHistory.current = {
+        conversationId: state.conversationId,
+        epoch: state.epoch,
+        facts: release.released,
+      };
+      if (releaseBefore(release.fromSeq)) boundRetryAt.current = 0;
+      else releasedHistory.current = before;
+    },
+    [projectMessages],
+  );
+
   useEffect(() => {
     if (!enabled || !conversationId) return;
     provideLineageSource(conversationId, {
@@ -694,9 +723,11 @@ export function useCloudChatBridge({
 
   const { status, statusMessage, statusRetryable } = conversation.state;
   const { retryConnection } = conversation;
+  // Another computer's chat says where its link stands in ComputerLinkNotice; a cloud "Reconnecting…" would contradict it.
+  const computerChat = useChatComputer(conversationId) !== null;
   const extraTail = useMemo<ReactNode>(
     () =>
-      enabled ? (
+      enabled && !computerChat ? (
         <CloudConversationStatusTail
           status={status}
           statusMessage={statusMessage}
@@ -704,7 +735,7 @@ export function useCloudChatBridge({
           retryConnection={retryConnection}
         />
       ) : null,
-    [enabled, retryConnection, status, statusMessage, statusRetryable],
+    [enabled, computerChat, retryConnection, status, statusMessage, statusRetryable],
   );
   const pendingUserMessageId = latestInFlightCloudUserMessageId(
     conversation.pending,

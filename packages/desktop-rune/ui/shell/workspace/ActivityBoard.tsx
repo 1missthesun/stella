@@ -26,6 +26,7 @@ import { alpha, mixOklch, useTokens } from "../../theme";
 import { stripLook, useActivityScale, useActivityText } from "./activity-rows";
 import { boardItemLeaving, hiddenTaskIds, settleLeaving, useBoardDismissals } from "./board-dismissals";
 import { ROW_GLYPHS, STATUS_GLYPHS } from "./status-glyphs";
+import { usePanelOpening } from "../topbar/chrome";
 
 const EMPTY_SNAPSHOT: ActivitySnapshot = { items: [], steps: {}, tasks: {} };
 const EMPTY_STEPS_RECORD: Readonly<Record<string, readonly TaskStep[]>> = {};
@@ -591,6 +592,7 @@ export const BoardItemRow = memo(function BoardItemRow({
   onDismiss,
   dot = false,
   taskLine = true,
+  animateEnter = true,
   onNavigate,
 }: {
   item: PresentedBoardItem;
@@ -608,6 +610,8 @@ export const BoardItemRow = memo(function BoardItemRow({
   dot?: boolean;
   /** Whether a working row shows its task's live line (another topic on the same task may carry it). */
   taskLine?: boolean;
+  /** Skip per-row opacity fade on initial panel mount (the panel morph already reveals its rows). */
+  animateEnter?: boolean;
   onNavigate?: () => void;
 }) {
   const t = useTokens();
@@ -665,9 +669,9 @@ export const BoardItemRow = memo(function BoardItemRow({
   const keyboardFocus = useCallback((on: boolean, visible: boolean) => setFocused(on && visible), []);
   const active = working || dot;
   const icon: ReactNode = working ? (
-    <Icon icon={STATUS_GLYPHS.working} size={s.icon} color={t.c.textStrong} spin={1.4} />
+    <Icon icon={STATUS_GLYPHS.working} size={s.icon} color={t.c.textStrong} spin={opening ? undefined : 1.4} />
   ) : finished ? (
-    <Icon icon={STATUS_GLYPHS.done} size={s.icon} color={t.c.textWeak} opacity={0.8} />
+    <Icon icon={STATUS_GLYPHS.done} size={s.icon} color={alpha(t.c.textWeak, 0.8)} />
   ) : dot ? (
     <box w={s.dot} h={s.dot} radius={s.dot / 2} fill={t.c.interactive} />
   ) : (
@@ -803,6 +807,60 @@ const RowControl = memo(function RowControl({
     </box>
   );
 });
+
+/**
+ * A row's controls at its end, centred on its title's line, each in a slot of its own that the row
+ * always keeps: × (to clear it off the board) fades in under the pointer (always shown on a touch
+ * screen) and the unfold chevron always shows. Nothing moves on hover: `room` is the padding the
+ * row keeps for the slots, so its title truncates at the same place either way, and the slots sit
+ * inside the row's highlight.
+ */
+export function useRowControls({
+  title,
+  lit,
+  expandable,
+  expanded,
+  onToggle,
+  onDismiss,
+  onFocus,
+  top,
+}: {
+  title: string;
+  lit: boolean;
+  expandable: boolean;
+  expanded: boolean;
+  onToggle: () => void;
+  onDismiss?: () => void;
+  onFocus?: (focused: boolean, visible: boolean) => void;
+  top: number;
+}): { node: ReactNode; room: number } {
+  const s = useActivityScale();
+  const slots = (onDismiss ? 1 : 0) + (expandable ? 1 : 0);
+  if (slots === 0) return { node: null, room: s.rowPx + 2 };
+  const dismissOpacity = lit ? 0.95 : s.hoverControls ? 0 : 0.45;
+  return {
+    room: slots * s.chevron + 8,
+    node: (
+      <row absolute={{ right: 4, top }} align="center">
+        {onDismiss ? (
+          <RowControl label={`Dismiss ${title}`} icon={ROW_GLYPHS.dismiss} iconSize={s.chevronIcon + 1} opacity={dismissOpacity} onPress={onDismiss} onFocus={onFocus} />
+        ) : null}
+        {expandable ? (
+          <RowControl
+            label={`${title} — ${expanded ? "collapse" : "expand"}`}
+            icon={Icons.stella.ChevronDown}
+            iconSize={s.chevronIcon}
+            opacity={lit || expanded ? 0.95 : 0.45}
+            expanded={expanded}
+            rotate={expanded ? Math.PI : 0}
+            onPress={onToggle}
+            onFocus={onFocus}
+          />
+        ) : null}
+      </row>
+    ),
+  };
+}
 
 /**
  * A row's controls at its end, centred on its title's line, each in a slot of its own that the row

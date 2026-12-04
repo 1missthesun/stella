@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useT } from "@/shared/i18n";
-import { openExternalUrl } from "@/platform/electron/open-external";
+import { openExternalUrl } from "@/platform/desktop/open-external";
 import { Icon, Icons } from "../../../../../desktop-rune/ui/kit";
 import { alpha } from "../../../../../desktop-rune/ui/theme";
 import type { Frame, Loop } from "../../../../../desktop-rune/host/rune-jsx/props";

@@ -7,7 +7,7 @@
 import { useContext, useEffect } from "react";
 import type { MessageRecord } from "@stella/contracts/local-chat";
 import { ChatRuntimeContext } from "@/context/chat-runtime-context";
-import { chatFeed } from "../../../../../../ui/carplay/chat-feed";
+import { chatFeed } from "../../../../../../../ui/carplay/chat-feed";
 
 export function useReadAloud(messages: readonly MessageRecord[]): void {
   const conversation = useContext(ChatRuntimeContext)?.conversation;

@@ -3,7 +3,7 @@ import { markEmailSeen } from "@/features/email/email-unseen";
 import { useAuthSessionState } from "@/global/auth/hooks/use-auth-session-state";
 import { backendClient } from "@/platform/backend/backend-client";
 import { useBackendView } from "@/platform/backend/use-backend-view";
-import { openExternalUrl } from "@/platform/electron/open-external";
+import { openExternalUrl } from "@/platform/desktop/open-external";
 import { useT } from "@/shared/i18n";
 import { GUTTER } from "../../rn";
 import { EmptyState } from "../EmptyState";

@@ -917,7 +917,6 @@ export const AssistantMessageRow = memo(
       [hasText, text],
     );
     if (!assistantRowHasVisibleContent(row)) return null;
-    const menu = contextMenu(messageMenu({ text: hasBody ? copyText : "", messageKey: row.id, renderedText: () => (!hasBody ? null : shouldUseBoundedMarkdownPlaintext(prose.length) ? prose : markdownPlainText(prose)), onReply: row.isIntraTurn ? null : reply, readAloud: !row.isIntraTurn }));
     const phone = onPhone();
     return (
       <col w="full" hoverGroup>

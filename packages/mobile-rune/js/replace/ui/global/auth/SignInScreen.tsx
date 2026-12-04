@@ -6,18 +6,18 @@
 import { lazy, Suspense, useCallback, useState } from "react";
 import { useT } from "@/shared/i18n";
 import type { LegalDocument } from "@/global/legal/legal-text";
-import { useViewport } from "../../../../../../../desktop-rune/ui/kit/viewport";
-import { T } from "../../../../../../../desktop-rune/ui/kit/compat";
-import { MagicLinkAuthFlow } from "../../../../../../../desktop-rune/ui/global/auth/MagicLinkAuthFlow";
-import { nativeSignIn, type NativeSignInResult } from "../../../../../../../desktop-rune/ui/global/auth/native-sign-in";
-import { alpha, font, look, sheet, useTokens } from "../../../../../../../desktop-rune/ui/theme";
-import { usePhoneInsets } from "../../../../../../ui/phone/insets";
-import { SignedOutOfServer } from "../../../../../../ui/servers/ConnectServer";
-import { SelfHostEntry } from "../../../../../../ui/servers/SelfHostEntry";
-import { launchServer } from "../../../../../../js/servers";
-import { signInAgainAfterUpdate } from "../../../../../../js/migration";
+import { useViewport } from "../../../../../../desktop-rune/ui/kit/viewport";
+import { T } from "../../../../../../desktop-rune/ui/kit/compat";
+import { MagicLinkAuthFlow } from "../../../../../../desktop-rune/ui/global/auth/MagicLinkAuthFlow";
+import { nativeSignIn, type NativeSignInResult } from "../../../../../../desktop-rune/ui/global/auth/native-sign-in";
+import { alpha, font, look, sheet, useTokens } from "../../../../../../desktop-rune/ui/theme";
+import { usePhoneInsets } from "../../../../../ui/phone/insets";
+import { SignedOutOfServer } from "../../../../../ui/servers/ConnectServer";
+import { SelfHostEntry } from "../../../../../ui/servers/SelfHostEntry";
+import { launchServer } from "../../../../servers";
+import { signInAgainAfterUpdate } from "../../../../migration";
 
-const LegalDialog = lazy(() => import("../../../../../../../desktop-rune/ui/global/legal/LegalDialog").then((m) => ({ default: m.LegalDialog })));
+const LegalDialog = lazy(() => import("../../../../../../desktop-rune/ui/global/legal/LegalDialog").then((m) => ({ default: m.LegalDialog })));
 
 const SIDE = 28;
 /** How far the screen's text follows a larger system text size. */

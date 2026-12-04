@@ -6,8 +6,8 @@ import { viewerItems } from "@/features/workspace-display/viewer-items";
 import { addAgentDisplayPayload, openDisplayPayloadTab } from "@/features/workspace-display/open-payload";
 import { displayTabs, useDisplayTabList } from "@/features/workspace-display/tab-store";
 import type { DisplayTab } from "@/features/workspace-display/types";
-import { useGeometryTracking } from "../../../../../../desktop-rune/ui/replace/shell/workspace-stage/viewer-geometry";
-import { addContextMenu } from "../../../../../../desktop-rune/ui/replace/platform/context-menu/context-menu";
+import { useGeometryTracking } from "../../../../../../desktop-rune/ui/shell/workspace-stage/viewer-geometry";
+import { addContextMenu } from "../../../../../../desktop-rune/ui/platform/context-menu/context-menu";
 import { PhoneFullscreenViewer, type PhoneViewerPlacedBody } from "../../../../../../desktop-rune/ui/shell/workspace-stage/PhoneFullscreenViewer";
 
 // Phone stand-in for `desktop-rune/ui/shell/workspace-stage/WorkspaceStage.tsx`.

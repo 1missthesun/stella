@@ -1,4 +1,3 @@
-import type { BoxProps } from "../../../host/rune-jsx/props";
 import type { ReactNode } from "react";
 import type { Loop } from "../../../host/rune-jsx/props";
 import { STATUS_STEP_MS, steppedLoop } from "../stella-mark/tracks";
@@ -31,6 +30,9 @@ export type IconProps = {
   opacity?: number;
   /** Its colour while its nearest hover group is hovered. */
   hoverColor?: string;
+  absolute?: BoxProps["absolute"];
+  stage?: BoxProps["stage"];
+  motion?: BoxProps["motion"];
 };
 
 const spinCache = new Map<number, Loop | null>();
@@ -64,7 +66,7 @@ export function Spinning({ spin, size, children }: { spin?: number; size: number
 }
 
 /** A catalog icon drawn by the engine, tinted with `color` (currentColor) unless it names its own colours. */
-export function Icon({ icon, size = 16, color, strokeWidth, spin, id, title, opacity, hoverColor, absolute, stage, motion, hoverColor }: IconProps) {
+export function Icon({ icon, size = 16, color, strokeWidth, spin, id, title, opacity, hoverColor }: IconProps) {
   const data = strokeWidth === undefined ? icon : withStroke(icon, strokeWidth);
   return (
     <Spinning spin={spin} size={size}>

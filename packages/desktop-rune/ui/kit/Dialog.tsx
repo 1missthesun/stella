@@ -138,7 +138,6 @@ export function ImageLightbox({ id, open, onOpenChange, src, alt, referrer }: Im
   onOpenChangeRef.current = onOpenChange;
   const close = useCallback(() => onOpenChangeRef.current(false), []);
   if (!open) return null;
-  const close = () => onOpenChange(false);
   if (onPhone()) {
     const at = gallery ? gallery.indexOf(src) : -1;
     const photos = at >= 0 && gallery ? gallery.map((url) => ({ src: url, ...(url === src && alt ? { alt } : {}), ...(referrer ? { referrer } : {}) })) : [{ src, ...(alt ? { alt } : {}), ...(referrer ? { referrer } : {}) }];

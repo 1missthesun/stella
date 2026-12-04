@@ -2,9 +2,8 @@
 // beside it: a still of the view's first screen with its title under it, opening the whole view.
 // The still is the view's own tree, laid out at a narrow card's size and scaled down: the tile runs
 // the view only until its first screen settles, keeps that tree, and lets the run go, so a chat
-// full of views costs what a chat full of pictures does. While the view is open, its panel hands
-// each new screen here (noteViewScreen), so the tile shows what the user left it at rather than its
-// first screen. Views written inside a reply (```view blocks, InlineView.tsx) stay live in the bubble.
+// full of views costs what a chat full of pictures does. Views written inside a reply (```view
+// blocks, InlineView.tsx) stay live in the bubble.
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ViewChild } from "@stella/views/protocol";
 import type { ViewRelease } from "@stella/views/session";
@@ -64,8 +63,8 @@ export const ViewPreviewCard = memo(function ViewPreviewCard({ filePath, title, 
   const t = useT();
   const tk = useTokens();
   const views = globalThis.stella.views;
-  const key = stillKey(filePath, tk.dark);
-  const [still, setStill] = useState<ViewChild | null>(() => current(stills.get(key), version) ?? stills.get(key)?.tree ?? null);
+  const key = `${filePath}\n${version}\n${tk.dark ? "dark" : "light"}`;
+  const [still, setStill] = useState<ViewChild | null>(() => stills.get(key) ?? null);
   const [settled, setSettled] = useState(() => stills.has(key));
   const [failed, setFailed] = useState(false);
   const theme = useMemo(() => ({ dark: tk.dark, accent: tk.c.interactive, platform: "desktop" as const }), [tk]);
@@ -78,7 +77,7 @@ export const ViewPreviewCard = memo(function ViewPreviewCard({ filePath, title, 
   const onScreen = active && !covered && inViewport;
   const kept = current(stills.get(key), version);
   useEffect(() => {
-    const next = current(stills.get(key), version) ?? stills.get(key)?.tree ?? null;
+    const next = stills.get(key) ?? null;
     setStill(next);
     setSettled(next !== null);
     setFailed(false);
@@ -109,7 +108,7 @@ export const ViewPreviewCard = memo(function ViewPreviewCard({ filePath, title, 
     const finish = () => {
       timer = null;
       if (last) {
-        keepStill(key, last, version);
+        keepStill(key, last);
         setSettled(true);
       }
       release?.();
@@ -147,7 +146,7 @@ export const ViewPreviewCard = memo(function ViewPreviewCard({ filePath, title, 
           // multiple View cards composites one quad per card instead of hundreds of scaled instances.
           <box absolute={{ left: 0, top: 0, right: 0, bottom: 0 }} clip={radius.lg} cache={settled} inert>
             <col absolute={{ left: 0, top: 0 }} w={DESIGN_W} h={DESIGN_H} pad={DESIGN_PAD} scale={SCALE} origin={[0, 0]} inert enter={{ opacity: 0, dur: 0.2, bounce: 0 }}>
-              <ViewRoot tree={still} dispatch={NOOP} scope={scope} maxHeight={DESIGN_H - DESIGN_PAD * 2} front={false} mode={STILL} />
+              <ViewRoot tree={still} dispatch={NOOP} scope={scope} maxHeight={DESIGN_H - DESIGN_PAD * 2} />
             </col>
           </box>
         ) : (

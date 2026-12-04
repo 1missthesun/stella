@@ -1,22 +1,21 @@
 // The phone's JS bundle: one classic script (app.js) the iOS app evaluates in JavaScriptCore.
 // It holds the desktop host's bridge and React reconciler (packages/desktop-rune/host), the
-// DOM stand-ins desktop-ui's logic needs (host/dom), the web polyfills (js/polyfills.ts) and
+// DOM stand-ins the UI's logic needs (host/dom), the web polyfills (js/polyfills.ts) and
 // the app: the phone shell (packages/mobile-rune/ui) over the Rune UI kit, chat and theme
-// (packages/desktop-rune/ui) and desktop-ui's stores, in its web build (cloud execution).
+// (packages/desktop-rune/ui) with its stores, in its web build (cloud execution).
 //   bun packages/mobile-rune/js/build.ts [--out DIR] [--no-minify] [--backend dev|prod|URL]
 
 import type { BunPlugin } from "bun";
 import fs from "node:fs";
 import path from "node:path";
 import ts from "typescript";
-import { webBuildEnv } from "../../desktop/electron/source/build-web";
-import { replacementFor, resolveSpecifier, viteCompatPlugin } from "../../desktop-rune/host/vite-compat";
+import { webBuildEnv } from "../../desktop-rune/web/build-env";
+import { resolveSpecifier, UI_SRC, viteCompatPlugin } from "../../desktop-rune/host/vite-compat";
 import { bundleDigest, bundleFiles, type BundleInfo, nativeAbi, PLATFORMS } from "../scripts/native-abi";
 
 const MOBILE = path.resolve(import.meta.dir, "..");
 const REPO = path.resolve(MOBILE, "../..");
 const RUNE = path.join(REPO, "packages", "desktop-rune");
-const UI_ROOT = path.join(REPO, "packages", "desktop-ui");
 const JS = path.join(MOBILE, "js");
 const REPLACE = path.join(JS, "replace");
 const ASSET = /\.(png|jpe?g|gif|webp|avif|svg|ico|bmp|woff2?|ttf|otf|mp3|wav|ogg|m4a|mp4|webm|mov|wasm|pdf|txt|md|html)$/i;
@@ -36,7 +35,7 @@ const BACKENDS: Record<string, string> = {
 };
 const backend = flag("--backend");
 if (backend) process.env.VITE_STELLA_BACKEND_URL = BACKENDS[backend] ?? backend;
-const env = webBuildEnv(UI_ROOT);
+const env = webBuildEnv(RUNE);
 for (const [k, v] of Object.entries(env)) if (k.startsWith("VITE_") && typeof v === "string") process.env[k] = v;
 process.env.VITE_STELLA_WEB_BUILD = "1";
 process.env.VITE_STELLA_MOBILE_RUNE = "1";
@@ -80,17 +79,8 @@ function resolveRelative(spec: string, importer: string): string | undefined {
   return undefined;
 }
 
-const DESKTOP_UI_SRC = path.join(UI_ROOT, "src");
-
-/** `js/ui-replace/<path>` stands in for desktop-ui's `src/<path>` on the phone, where it has no desktop-rune stand-in to replace. */
-const UI_REPLACE = path.join(JS, "ui-replace");
-function phoneUiReplacement(file: string): string | undefined {
-  if (!file.startsWith(DESKTOP_UI_SRC + path.sep)) return undefined;
-  const candidate = path.join(UI_REPLACE, path.relative(DESKTOP_UI_SRC, file));
-  if (!fs.existsSync(candidate)) return undefined;
-  if (replacementFor(file, "")) throw new Error(`${candidate}: desktop-rune replaces this file too; replace its stand-in (js/replace) instead`);
-  return candidate;
-}
+/** The UI's sources (desktop-rune/ui), which the `@/` alias names. */
+const UI = UI_SRC;
 
 // Bun's bundler drops namespace bindings (`import * as ns`, `export * as ns`, e.g. zod's `util`,
 // the kit's `Icons`) whenever any plugin has an onResolve hook on relative paths, even one that
@@ -119,12 +109,12 @@ const namespaceFix: BunPlugin = {
   },
 };
 // The chat layer's private-chat path (chat storage "local") reaches the desktop's chats through
-// `window.electronAPI`. On the phone those files read `globalThis.__stellaComputerChats` instead:
+// `window.desktop`. On the phone those files read `globalThis.__stellaComputerChats` instead:
 // a computer's chats over the direct device link while the phone uses that computer
 // (ui/computer/computer-mode.ts), otherwise nothing. The rest of the app never sees a desktop
 // API, so it stays the phone's. The cloud chat bridge stands aside for that path meanwhile, as it
 // does on a computer, so the composer sends through it.
-const toComputerChats = (text: string) => text.replace(/\bwindow\.electronAPI\b/g, "globalThis.__stellaComputerChats");
+const toComputerChats = (text: string) => text.replace(/\bwindow\.desktop\b/g, "globalThis.__stellaComputerChats");
 const COMPUTER_CHAT_FILES = new Map<string, (text: string) => string>([
   ...[
     "context/chat-store.tsx",
@@ -137,10 +127,10 @@ const COMPUTER_CHAT_FILES = new Map<string, (text: string) => string>([
     "features/chat/services/local-message-timeline-store.ts",
     "features/chat/services/thread-activity-store.ts",
     "features/chat/streaming/use-local-agent-stream.ts",
-  ].map((file) => [path.join(DESKTOP_UI_SRC, file), toComputerChats] as const),
+  ].map((file) => [path.join(UI, file), toComputerChats] as const),
   [
     // A send names the device it came from; the computer sets its own, so the phone's link id does.
-    path.join(DESKTOP_UI_SRC, "platform/electron/device-id.ts"),
+    path.join(UI, "platform/desktop/device-id.ts"),
     (text) => {
       const start = "export const getOrCreateDeviceId = async () => {";
       if (!text.includes(start)) throw new Error("computer chats: device-id.ts no longer starts getOrCreateDeviceId as before");
@@ -153,20 +143,20 @@ const COMPUTER_CHAT_FILES = new Map<string, (text: string) => string>([
   [
     // Not a computer's chats either: the cards a reply's Drive pictures, videos and pages get,
     // which the phone makes itself (js/chat-evidence.ts) as Electron does on a computer.
-    path.join(DESKTOP_UI_SRC, "features/chat/hooks/use-drive-evidence-cards.ts"),
+    path.join(UI, "features/chat/hooks/use-drive-evidence-cards.ts"),
     (text) => {
-      const read = "window.electronAPI?.chatEvidence";
-      if (text.split(read).length !== 3) throw new Error("drive evidence: use-drive-evidence-cards.ts no longer reads window.electronAPI?.chatEvidence twice as before");
+      const read = "window.desktop?.chatEvidence";
+      if (text.split(read).length !== 3) throw new Error("drive evidence: use-drive-evidence-cards.ts no longer reads window.desktop?.chatEvidence twice as before");
       return text.replaceAll(read, "(globalThis as { __stellaChatEvidence?: { driveCards?: (files: unknown[]) => Promise<EvidenceCard[]> } }).__stellaChatEvidence");
     },
   ],
   [
     // Not a computer's chats: the chat store's cache of the last session, which the phone keeps
     // itself (js/conversation-cache.ts) rather than through a desktop API.
-    path.join(DESKTOP_UI_SRC, "features/cloud/cloud-conversation-cache-client.ts"),
+    path.join(UI, "features/cloud/cloud-conversation-cache-client.ts"),
     (text) => {
-      const read = "return window.electronAPI?.cloudConversationCache ?? null;";
-      if (!text.includes(read)) throw new Error("conversation cache: cloud-conversation-cache-client.ts no longer reads window.electronAPI as before");
+      const read = "return window.desktop?.cloudConversationCache ?? null;";
+      if (!text.includes(read)) throw new Error("conversation cache: cloud-conversation-cache-client.ts no longer reads window.desktop as before");
       return text.replace(read, "return (globalThis as { __stellaConversationCache?: CloudConversationCacheRendererApi }).__stellaConversationCache ?? null;");
     },
   ],
@@ -174,10 +164,10 @@ const COMPUTER_CHAT_FILES = new Map<string, (text: string) => string>([
     // Not a computer's chats: a finished media job's file, which Electron saves on a computer and
     // the phone saves into its own Documents (js/media-outputs.ts). Without it a card whose
     // picture was made in the cloud stayed on "Generating image…".
-    path.join(DESKTOP_UI_SRC, "app/media/media-output.ts"),
+    path.join(UI, "app/media/media-output.ts"),
     (text) => {
-      const read = "const saveApi = window.electronAPI?.media?.saveOutput;";
-      if (text.split(read).length !== 2) throw new Error("media outputs: media-output.ts no longer reads window.electronAPI?.media?.saveOutput once as before");
+      const read = "const saveApi = window.desktop?.media?.saveOutput;";
+      if (text.split(read).length !== 2) throw new Error("media outputs: media-output.ts no longer reads window.desktop?.media?.saveOutput once as before");
       return text.replace(
         read,
         "const saveApi = (globalThis as { __stellaMediaOutputs?: { saveOutput: (url: string, fileName: string) => Promise<{ ok: boolean; path?: string; error?: string }> } }).__stellaMediaOutputs?.saveOutput;",
@@ -186,7 +176,7 @@ const COMPUTER_CHAT_FILES = new Map<string, (text: string) => string>([
   ],
   [
     // The other half: a card reads the file it saved there, where any other path is read from the Drive.
-    path.join(DESKTOP_UI_SRC, "shared/hooks/use-display-file-data.ts"),
+    path.join(UI, "shared/hooks/use-display-file-data.ts"),
     (text) => {
       const read = "    const copy = await readDeviceFileCopy(filePath, maxBytes);";
       if (text.split(read).length !== 2) throw new Error("media outputs: use-display-file-data.ts no longer reads readDeviceFileCopy once as before");
@@ -197,7 +187,7 @@ const COMPUTER_CHAT_FILES = new Map<string, (text: string) => string>([
     },
   ],
   [
-    path.join(DESKTOP_UI_SRC, "features/cloud/use-cloud-chat-bridge.tsx"),
+    path.join(UI, "features/cloud/use-cloud-chat-bridge.tsx"),
     (text) => {
       const webShell = "const webShell = isWebShell();";
       if (!text.includes(webShell)) throw new Error("computer chats: use-cloud-chat-bridge.tsx no longer reads isWebShell() as before");
@@ -221,21 +211,18 @@ const computerChats: BunPlugin = {
 const mobilePlugin: BunPlugin = {
   name: "stella-rune-mobile",
   setup(build) {
-    build.onResolve({ filter: /^(@\/|\.\.?\/)/ }, (a) => {
-      if (!a.path.startsWith("@/") && !a.importer.startsWith(DESKTOP_UI_SRC + path.sep)) return undefined;
+    // The UI's `@/` alias (desktop-rune/ui) gets the phone's stand-ins (js/replace/ui/…).
+    build.onResolve({ filter: /^@\// }, (a) => {
       const file = resolveSpecifier(a.path, a.importer);
-      const phone = file && phoneUiReplacement(file);
-      if (phone) return { path: phone };
-      const replacement = file && replacementFor(file, a.importer);
-      // desktop-rune's own stand-ins (ui/replace/…) can have a phone one in turn.
-      return replacement ? { path: replacementOf(replacement) ?? replacement } : undefined;
+      const replacement = file && replacementOf(file);
+      return replacement && replacement !== a.importer ? { path: replacement } : undefined;
     });
     // Rune elements are the engine's own host elements: `rune-jsx` is React's JSX runtime, as the desktop host's tsconfig.build.json makes it.
-    build.onResolve({ filter: /^rune-jsx\/jsx-(dev-)?runtime$/ }, (a) => ({ path: resolveFrom(a.path.replace(/^rune-jsx/, "react"), UI_ROOT) }));
-    // One React for everything (desktop-ui's), and the reconciler next to it.
+    build.onResolve({ filter: /^rune-jsx\/jsx-(dev-)?runtime$/ }, (a) => ({ path: resolveFrom(a.path.replace(/^rune-jsx/, "react"), RUNE) }));
+    // One React for everything (desktop-rune's), and the reconciler next to it.
     // STELLA_JS_PROFILE=1 builds React's profiling reconciler, which times each component (js/trace.ts reports it).
     if (process.env.STELLA_JS_PROFILE === "1") build.onResolve({ filter: /^react-reconciler$/ }, () => ({ path: resolveFrom("react-reconciler/cjs/react-reconciler.profiling.js", RUNE) }));
-    build.onResolve({ filter: /^(react|react-dom|react-reconciler)(\/.*)?$/ }, (a) => ({ path: resolveFrom(a.path, a.path.startsWith("react-reconciler") ? RUNE : UI_ROOT) }));
+    build.onResolve({ filter: /^(react|react-dom|react-reconciler)(\/.*)?$/ }, (a) => ({ path: resolveFrom(a.path, RUNE) }));
     // The phone's own files use the desktop's workspace packages (`@stella/views`, `@stella/contracts`), linked under desktop-rune.
     build.onResolve({ filter: /^@stella\// }, (a) => (a.importer.startsWith(MOBILE + path.sep) ? { path: resolveFrom(a.path, RUNE) } : undefined));
     // The saved logins' crypto (ui/saved-values), at the versions packages/mobile uses.
@@ -253,8 +240,8 @@ const mobilePlugin: BunPlugin = {
       const replacement = file && replacementOf(file);
       return replacement && replacement !== a.importer ? { path: replacement } : undefined;
     });
-    // desktop-rune's `import.meta.glob` stand-ins (vite-compat makes them absolute paths) get the phone's replacements as well.
-    build.onResolve({ filter: new RegExp(`^${RUNE.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}[\\/]ui[\\/]replace[\\/]`) }, (a) => {
+    // desktop-rune's `import.meta.glob` modules (vite-compat makes them absolute paths) get the phone's replacements as well.
+    build.onResolve({ filter: new RegExp(`^${RUNE.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}[\\/]`) }, (a) => {
       const replacement = replacementOf(a.path);
       return replacement && replacement !== a.importer ? { path: replacement } : undefined;
     });
@@ -292,7 +279,7 @@ const result = await Bun.build({
   throw: false,
 });
 if (!result.success) {
-  for (const log of result.logs) console.error(String(log));
+  for (const log of result.logs) console.error(log.position ? `${log.position.file}:${log.position.line}: ${log.message}` : String(log));
   throw new Error("The phone bundle failed.");
 }
 const entry = result.outputs.find((o) => o.kind === "entry-point")!;

@@ -8,7 +8,7 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "
 import { parsePairingLink, type PairingLink, type ServerCompatibility, type ServerDiscovery } from "@stella/contracts/self-host";
 import { useT } from "@/shared/i18n";
 import { I18nProviderBase } from "@/shared/i18n/I18nProvider";
-import { openExternalUrl } from "@/platform/electron/open-external";
+import { openExternalUrl } from "@/platform/desktop/open-external";
 import { Form, TextField } from "../../../desktop-rune/ui/kit/compat";
 import { Icon, Icons } from "../../../desktop-rune/ui/kit";
 import { alpha, font, look, sheet, ThemeProvider, useTokens } from "../../../desktop-rune/ui/theme";

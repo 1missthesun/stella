@@ -3,7 +3,7 @@
 // which follows the App Store storefront (ui/phone/account/SubscriptionPage.tsx).
 import { useEffect } from "react";
 import { planUsageDialog, usePlanUsageDialogOpen } from "@/global/billing/plan-usage-dialog-store";
-import { openAccountPage } from "../../../../../ui/phone/nav";
+import { openAccountPage } from "../../../../ui/phone/nav";
 
 export function PlanUsageDialogHost() {
   const open = usePlanUsageDialogOpen();

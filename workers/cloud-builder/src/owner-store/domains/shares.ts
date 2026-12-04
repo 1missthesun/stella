@@ -285,6 +285,24 @@ const generateSlug = (): string => {
 
 const expireJobId = (slug: string): string => `${EXPIRE_JOB}:${slug}`;
 
+/**
+ * A publish reads its Drive file across awaits; the file can be deleted meanwhile (and its links
+ * ended). Checked after the read and after the copy, so a deleted file never gets, or keeps, a link.
+ */
+const stillInDrive = (ctx: OwnerContext, path: string): boolean =>
+  Boolean(getFile(ctx.db, PERSONAL_DRIVE_SPACE, path));
+
+const fileGone = () => new RpcError("NOT_FOUND", "That file is not in your drive.");
+
+/** The file went while its copy was being made: the copy and its link go too. */
+const withdrawPublish = async (ctx: OwnerContext, slug: string, key: string): Promise<never> => {
+  const bucket = bucketOf(ctx.env);
+  await bucket.delete(key).catch(() => {});
+  await deleteAssets(bucket, slug).catch(() => {});
+  dropRow(ctx, slug);
+  throw fileGone();
+};
+
 const dropRow = (ctx: OwnerContext, slug: string): void => {
   ctx.db.run("DELETE FROM shares WHERE slug = ?", slug);
   ctx.jobs.cancel(expireJobId(slug));
@@ -594,6 +612,7 @@ const shareFile = async (
   if (!drive) throw unavailable();
   const source = await drive.get(file.r2_key);
   if (!source) throw new RpcError("NOT_FOUND", "That file is not in your drive.");
+  if (!stillInDrive(ctx, path)) throw fileGone();
 
   const stale = ctx.db.one<ShareRow>("SELECT * FROM shares WHERE file_path = ?", path);
   const slug = stale?.slug ?? generateSlug();
@@ -644,7 +663,11 @@ const shareFile = async (
     }
     throw unavailable();
   }
-  ctx.db.run("UPDATE shares SET file_source_key = ? WHERE slug = ?", file.r2_key, slug);
+  if (!stillInDrive(ctx, path)) return withdrawPublish(ctx, slug, key);
+  // Edited meanwhile: the copy is of the old bytes, so the next share copies again.
+  if (getFile(ctx.db, PERSONAL_DRIVE_SPACE, path)?.r2_key === file.r2_key) {
+    ctx.db.run("UPDATE shares SET file_source_key = ? WHERE slug = ?", file.r2_key, slug);
+  }
   return { url: buildFileShareUrl(base, slug, file.name), slug, expiresAt };
 };
 
@@ -740,6 +763,7 @@ const saveDriveDocument = async (
   const source = await drive.get(file.r2_key);
   if (!source) throw new RpcError("NOT_FOUND", "That file is not in your drive.");
   const html = new Uint8Array(await source.arrayBuffer());
+  if (!stillInDrive(ctx, path)) throw fileGone();
 
   const documentPath = `/${path}`;
   const folderLength = documentPath.lastIndexOf("/") + 1;
@@ -828,6 +852,7 @@ const saveDriveDocument = async (
     }
     throw unavailable();
   }
+  if (!stillInDrive(ctx, path)) return withdrawPublish(ctx, slug, key);
   ctx.db.run(
     "UPDATE shares SET asset_count = ?, visibility = ? WHERE slug = ?",
     kept.size,

@@ -18,8 +18,10 @@ import type { Migration } from "./registry.js";
  *    its file's name.
  * 2: Stella #64 final review (Gmail sends keyed by their approval): older code keys a send by the
  *    call's wording and would send a saved draft again that this code recorded as sent.
+ * 3: Drive's Recently deleted (drive.10-trash): older code hard-deletes the files this code keeps
+ *    restorable, and drops the job that empties Recently deleted when it's due.
  */
-export const OWNER_WRITER_GENERATION = 2;
+export const OWNER_WRITER_GENERATION = 3;
 
 /**
  * Migrations that shipped before `Migration.writerFloor` existed, with the generation their semantics

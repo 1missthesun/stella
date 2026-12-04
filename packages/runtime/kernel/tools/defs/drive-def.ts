@@ -15,7 +15,7 @@ export const DRIVE_TOOL_PARAMETERS: Record<string, unknown> = {
     path: {
       type: "string",
       description:
-        "fetch: the file's drive path, relative to the drive root and never absolute (`uploads/2026-08-29/photo.jpg`). delete: a file's or folder's drive path (a folder deletes everything under it).",
+        "fetch: the file's drive path, relative to the drive root and never absolute (`uploads/2026-08-29/photo.jpg`). delete: a file's or folder's drive path (a folder deletes everything under it; end it with `/` to mean only the folder when a file has the same name).",
     },
     paths: {
       type: "array",
@@ -36,4 +36,5 @@ export const DRIVE_TOOL_PARAMETERS: Record<string, unknown> = {
   required: ["action"],
 };
 
-export const DRIVE_TOOL_REPLAY = "safe" as const;
+// Deletes and restores change the Drive: a retried call after a lost reply could take a file put back or made since.
+export const DRIVE_TOOL_REPLAY = "unsafe" as const;

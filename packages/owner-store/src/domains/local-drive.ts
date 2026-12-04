@@ -194,6 +194,14 @@ export const LOCAL_DRIVE_TRASH_MIGRATION = {
        PRIMARY KEY (entry, path)
      )`,
     "CREATE INDEX local_drive_trash_blob ON local_drive_trash (blob)",
+    // A file's account import claim, held while it's in Recently deleted (the live row's delete
+    // trigger drops it): put back on restore, so a restored file stays its account's.
+    `CREATE TABLE local_drive_trash_claims (
+       item TEXT PRIMARY KEY,
+       subject TEXT NOT NULL,
+       mark TEXT NOT NULL,
+       updated_at INTEGER NOT NULL
+     )`,
   ],
 };
 
@@ -373,9 +381,11 @@ const inTransaction = <T>(ctx: OwnerCoreContext, fn: () => T): T => (ctx.db.tran
  * Moves what `path` names (a file, else a folder: every file under `path/`) into a new Recently
  * deleted entry. Null when it names nothing.
  */
-const trashPath = (ctx: OwnerCoreContext, path: string, now: number): DriveTrashEntry | null =>
+const trashPath = (ctx: OwnerCoreContext, path: string, now: number, kind: "file" | "folder" | "any"): DriveTrashEntry | null =>
   inTransaction(ctx, () => {
-    const file = ctx.db.one<FileRow>("SELECT * FROM local_drive_files WHERE path = ?", path);
+    // A path can name a file and a folder at once (`a` and `a/b`): a delete that says which never takes the other.
+    const file = kind === "folder" ? null : ctx.db.one<FileRow>("SELECT * FROM local_drive_files WHERE path = ?", path);
+    if (kind === "file" && !file) return null;
     const range = driveListRangeSql(driveListRange(`${path}/`));
     const rows = file ? { sql: "path = ?", values: [path] } : range;
     if (!file && !ctx.db.one(`SELECT 1 AS found FROM local_drive_files WHERE ${range.sql} LIMIT 1`, ...range.values)) return null;
@@ -384,6 +394,12 @@ const trashPath = (ctx: OwnerCoreContext, path: string, now: number): DriveTrash
       `INSERT INTO local_drive_trash (entry, ${TRASH_COLUMNS}) SELECT ?, ${TRASH_COLUMNS} FROM local_drive_files WHERE ${rows.sql}`,
       id,
       ...rows.values,
+    );
+    ctx.db.run(
+      `INSERT OR REPLACE INTO local_drive_trash_claims (item, subject, mark, updated_at)
+       SELECT c.item, c.subject, c.mark, c.updated_at FROM local_owner_imports c
+         JOIN local_drive_trash t ON c.item = 'file:' || t.file_id WHERE t.entry = ?`,
+      id,
     );
     ctx.db.run(`DELETE FROM local_drive_files WHERE ${rows.sql}`, ...rows.values);
     const totals = ctx.db.one<{ files: number; bytes: number | null }>(
@@ -421,6 +437,10 @@ const purgeTrashEntry = (ctx: OwnerCoreContext, blobs: LocalDriveBlobs, id: stri
   const gone = inTransaction(ctx, () => {
     if (!ctx.db.one("SELECT 1 AS found FROM local_drive_trash_entries WHERE id = ?", id)) return null;
     const names = ctx.db.all<{ blob: string }>("SELECT DISTINCT blob FROM local_drive_trash WHERE entry = ?", id).map((row) => row.blob);
+    ctx.db.run(
+      "DELETE FROM local_drive_trash_claims WHERE item IN (SELECT 'file:' || file_id FROM local_drive_trash WHERE entry = ? AND file_id IS NOT NULL)",
+      id,
+    );
     ctx.db.run("DELETE FROM local_drive_trash WHERE entry = ?", id);
     ctx.db.run("DELETE FROM local_drive_trash_entries WHERE id = ?", id);
     return names;
@@ -437,7 +457,13 @@ const sweepTrash = (ctx: OwnerCoreContext, blobs: LocalDriveBlobs): void => {
   }
 };
 
-const moveToTrash = (ctx: OwnerCoreContext, blobs: LocalDriveBlobs, rawPaths: readonly string[]): { entries: DriveTrashEntry[]; missing: string[] } => {
+/** `exact`: as the account Drive's: a path is its file, or its folder when it ends in `/`; without it, a file else a folder. */
+const moveToTrash = (
+  ctx: OwnerCoreContext,
+  blobs: LocalDriveBlobs,
+  rawPaths: readonly string[],
+  exact = false,
+): { entries: DriveTrashEntry[]; missing: string[] } => {
   sweepTrash(ctx, blobs);
   const now = Math.max(Date.now(), ctx.now);
   const entries: DriveTrashEntry[] = [];
@@ -451,14 +477,17 @@ const moveToTrash = (ctx: OwnerCoreContext, blobs: LocalDriveBlobs, rawPaths: re
       missing.push(raw);
       continue;
     }
-    if (seen.has(path)) continue;
-    seen.add(path);
-    const entry = trashPath(ctx, path, now);
+    const kind = /[\\/]\s*$/.test(raw) ? "folder" : exact ? "file" : "any";
+    if (seen.has(`${kind}:${path}`)) continue;
+    seen.add(`${kind}:${path}`);
+    const entry = trashPath(ctx, path, now, kind);
     if (entry) entries.push(entry);
     else missing.push(raw);
   }
   return { entries, missing };
 };
+
+class RestoreBlocked extends Error {}
 
 const freeSiblingPath = (db: OwnerDbReader, path: string): string | null => {
   const slash = path.lastIndexOf("/");
@@ -469,7 +498,7 @@ const freeSiblingPath = (db: OwnerDbReader, path: string): string | null => {
   const extension = dot > 0 ? name.slice(dot) : "";
   for (let n = 1; n <= TRASH_RENAME_TRIES; n += 1) {
     const candidate = `${folder}${stem} (${n})${extension}`;
-    if (candidate.length > MAX_PATH_LENGTH) return null;
+    if (candidate.length > MAX_PATH_LENGTH || `${stem} (${n})${extension}`.length > MAX_SEGMENT_LENGTH) return null;
     if (!db.one("SELECT 1 AS found FROM local_drive_files WHERE path = ?", candidate)) return candidate;
   }
   return null;
@@ -479,8 +508,9 @@ const restoreEntries = (ctx: OwnerCoreContext, blobs: LocalDriveBlobs, ids: read
   sweepTrash(ctx, blobs);
   const result: DriveRestoreResult = { restored: [], failed: [] };
   for (const id of new Set(ids)) {
-    const lost: string[] = [];
-    const restored = inTransaction(ctx, () => {
+    let restored: DriveRestoreResult["restored"][number] | null;
+    try {
+      restored = inTransaction(ctx, () => {
       const entry = ctx.db.one<TrashEntryRow>("SELECT * FROM local_drive_trash_entries WHERE id = ?", id);
       if (!entry) return null;
       const taken = (path: string) => ctx.db.one("SELECT 1 AS found FROM local_drive_files WHERE path = ?", path) !== null;
@@ -492,10 +522,7 @@ const restoreEntries = (ctx: OwnerCoreContext, blobs: LocalDriveBlobs, ids: read
         let name = row.name;
         if (taken(path)) {
           const sibling = freeSiblingPath(ctx.db, path);
-          if (!sibling) {
-            lost.push(row.blob);
-            continue;
-          }
+          if (!sibling) throw new RestoreBlocked(`${entry.name} couldn't be restored: ${row.name} has no free name beside the file now at ${path}.`);
           path = sibling;
           name = nameOf(sibling);
           renamed += 1;
@@ -514,11 +541,26 @@ const restoreEntries = (ctx: OwnerCoreContext, blobs: LocalDriveBlobs, ids: read
           Math.max(now, row.updated_at + 1),
         );
       }
+      ctx.db.run(
+        `INSERT OR IGNORE INTO local_owner_imports (item, subject, mark, updated_at)
+         SELECT c.item, c.subject, c.mark, c.updated_at FROM local_drive_trash_claims c
+           JOIN local_drive_trash t ON c.item = 'file:' || t.file_id WHERE t.entry = ?`,
+        id,
+      );
+      ctx.db.run(
+        "DELETE FROM local_drive_trash_claims WHERE item IN (SELECT 'file:' || file_id FROM local_drive_trash WHERE entry = ? AND file_id IS NOT NULL)",
+        id,
+      );
       ctx.db.run("DELETE FROM local_drive_trash WHERE entry = ?", id);
       ctx.db.run("DELETE FROM local_drive_trash_entries WHERE id = ?", id);
       return { id, path: root, files: entry.files, renamed };
-    });
-    for (const blob of lost) releaseBlob(ctx, blobs, blob);
+      });
+    } catch (error) {
+      // The whole entry stays in Recently deleted: nothing of it is put back, nothing is lost.
+      if (!(error instanceof RestoreBlocked)) throw error;
+      result.failed.push({ id, reason: error.message });
+      continue;
+    }
     if (restored) result.restored.push(restored);
     else result.failed.push({ id, reason: "That is no longer in Recently deleted." });
   }
@@ -736,7 +778,7 @@ export const createLocalDrive = (blobs: LocalDriveBlobs): CoreDomain => ({
         const row = ctx.db.one<FileRow>("SELECT * FROM local_drive_files WHERE path = ?", path);
         if (!row) return { deleted: false };
         // The user's files go to Recently deleted; Stella's own hidden state goes outright.
-        if (!isHiddenDrivePath(path)) return { deleted: moveToTrash(ctx, blobs, [path]).entries.length > 0 };
+        if (!isHiddenDrivePath(path)) return { deleted: moveToTrash(ctx, blobs, [path], true).entries.length > 0 };
         ctx.db.run("DELETE FROM local_drive_files WHERE path = ?", path);
         releaseBlob(ctx, blobs, row.blob);
         return { deleted: true };
@@ -744,8 +786,8 @@ export const createLocalDrive = (blobs: LocalDriveBlobs): CoreDomain => ({
     },
     "drive.moveToTrash": {
       scope: "owner",
-      parse: object({ paths: array(pathArg, { max: DRIVE_TRASH_MAX_ITEMS }) }),
-      handler: (ctx, args) => moveToTrash(ctx, blobs, args.paths),
+      parse: object({ paths: array(pathArg, { max: DRIVE_TRASH_MAX_ITEMS }), exact: optional(boolean()) }),
+      handler: (ctx, args) => moveToTrash(ctx, blobs, args.paths, args.exact === true),
     },
     "drive.restore": {
       scope: "owner",

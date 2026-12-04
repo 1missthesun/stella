@@ -13,6 +13,8 @@ import { forgetDrivePathKinds } from "./drive-folder";
  */
 
 export const DRIVE_TRASH_TAB_ID = "drive-trash";
+/** Long enough to read the toast and reach Undo. */
+const UNDO_TOAST_MS = 8_000;
 
 const listeners = new Set<() => void>();
 
@@ -32,7 +34,11 @@ const changed = (): void => {
 const errorText = (error: unknown, fallback: string): string =>
   error instanceof Error && error.message ? error.message : fallback;
 
-const drivePathOf = (path: string): string => path.trim().replace(/^\/+/, "").replace(/\/+$/, "");
+/** A Drive path as the store takes it; a folder keeps one trailing `/`, so it's never taken for a file of its name. */
+const drivePathOf = (path: string): string => {
+  const clean = path.trim().replace(/^\/+/, "");
+  return clean.endsWith("/") ? `${clean.replace(/\/+$/, "")}/` : clean;
+};
 
 /** Open viewer tabs of what went (a file, or anything under a deleted folder) close: their file is gone. */
 const closeTabsOf = (entries: readonly DriveTrashEntry[]): void => {
@@ -50,7 +56,7 @@ const whatWent = (entries: readonly DriveTrashEntry[]): string =>
 /** Moves files or folders (their Drive paths) to Recently deleted, with an Undo toast. True when something went. */
 export const deleteFromDrive = async (paths: readonly string[]): Promise<boolean> => {
   try {
-    const { entries } = await backendClient.call("drive.moveToTrash", { paths: paths.map(drivePathOf) });
+    const { entries } = await backendClient.call("drive.moveToTrash", { paths: paths.map(drivePathOf), exact: true });
     changed();
     if (entries.length === 0) {
       showToast({ title: "Already deleted" });
@@ -59,6 +65,7 @@ export const deleteFromDrive = async (paths: readonly string[]): Promise<boolean
     closeTabsOf(entries);
     showToast({
       title: `Deleted ${whatWent(entries)}`,
+      duration: UNDO_TOAST_MS,
       action: { label: "Undo", onClick: () => void restoreToDrive(entries.map((entry) => entry.id)) },
     });
     return true;
@@ -78,7 +85,6 @@ export const restoreToDrive = async (ids: readonly string[]): Promise<boolean> =
       showToast({
         title: restored.length === 1 ? `Restored to ${restored[0]!.path}` : `Restored ${restored.length} items`,
         ...(renamed > 0 ? { description: `${renamed} file${renamed === 1 ? " was" : "s were"} put back under a new name, beside the file that took its place.` } : {}),
-        variant: "success",
       });
     }
     if (failed.length > 0) showToast({ title: "Couldn't restore", description: failed[0]!.reason, variant: "error" });

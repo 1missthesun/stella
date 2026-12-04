@@ -110,7 +110,7 @@ export const FolderTabContent = ({ folderPath, drive }: { folderPath: string; dr
   useEffect(() => (inDrive ? onDriveTrashChange(() => setAttempt((value) => value + 1)) : undefined), [inDrive]);
 
   const deleteEntry = useCallback((entry: FolderEntry) => {
-    void deleteFromDrive([entry.path]);
+    void deleteFromDrive([entry.kind === "directory" ? `${entry.path}/` : entry.path]);
   }, []);
   const onDelete = canDelete ? deleteEntry : undefined;
 

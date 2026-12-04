@@ -157,7 +157,11 @@ export type DriveCalls = {
    * Recently deleted. `missing` names paths that held nothing.
    */
   "drive.moveToTrash": {
-    args: { paths: string[] };
+    /**
+     * A path ending in `/` is a folder (everything under it). Otherwise, with `exact` the path is
+     * a file only; without it, a file, else a folder of that name.
+     */
+    args: { paths: string[]; exact?: boolean };
     result: { entries: DriveTrashEntry[]; missing: string[] };
   };
   /** Puts Recently deleted entries back where they were. */

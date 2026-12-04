@@ -123,9 +123,16 @@ const inlineMs = (ctx: OwnerContext): number => {
   return Number.isFinite(override) && override > 0 ? override : AGENT_LOG_INLINE_MS;
 };
 
+const ARCHIVE_SCHEDULED_CACHE_KEY = "agentLogs.archiveScheduled";
+
 const scheduleArchive = (ctx: OwnerContext, at: number): void => {
-  if (ctx.db.one("SELECT 1 AS queued FROM owner_jobs WHERE id = ?", AGENT_LOG_ARCHIVE_JOB_ID)) return;
+  if (ctx.db.memory?.get(ARCHIVE_SCHEDULED_CACHE_KEY) === true) return;
+  if (ctx.db.one("SELECT 1 AS queued FROM owner_jobs WHERE id = ?", AGENT_LOG_ARCHIVE_JOB_ID)) {
+    ctx.db.memory?.set(ARCHIVE_SCHEDULED_CACHE_KEY, true);
+    return;
+  }
   ctx.jobs.schedule(AGENT_LOG_ARCHIVE_JOB, at, {}, { id: AGENT_LOG_ARCHIVE_JOB_ID });
+  ctx.db.memory?.set(ARCHIVE_SCHEDULED_CACHE_KEY, true);
 };
 
 const nextInlineCreatedAt = (db: OwnerDbReader, threadId: string): number | null =>
@@ -147,7 +154,10 @@ const archiveColdRecords = async (ctx: OwnerContext): Promise<void> => {
         ORDER BY archive_after LIMIT 1`,
       cutoff,
     );
-    if (!oldest) return;
+    if (!oldest) {
+      ctx.db.memory?.delete(ARCHIVE_SCHEDULED_CACHE_KEY);
+      return;
+    }
     const rows = ctx.db.all<{ seq: number; payload_json: string }>(
       `SELECT seq, payload_json FROM agent_log_records
         WHERE thread_id = ? AND segment IS NULL AND role <> 'checkpoint' AND created_at < ?
@@ -292,17 +302,20 @@ const readHolder = (db: OwnerDbReader, threadId: string): HolderRow | null =>
 
 export const setAgentLogHolder = (
   db: OwnerDb,
-  args: { threadId: string; conversationId: string; holder: string; cwd?: string | null; now: number },
+  args: { threadId: string; conversationId: string; holder: string; cwd?: string | null; archiveAfter?: number | null; now: number },
 ): void => {
   db.run(
-    `INSERT INTO agent_log_holders (thread_id, conversation_id, holder, cwd, updated_at) VALUES (?, ?, ?, ?, ?)
+    `INSERT INTO agent_log_holders (thread_id, conversation_id, holder, cwd, updated_at, archive_after) VALUES (?, ?, ?, ?, ?, ?)
      ON CONFLICT (thread_id) DO UPDATE SET holder = excluded.holder,
-       cwd = COALESCE(excluded.cwd, agent_log_holders.cwd), updated_at = excluded.updated_at`,
+       cwd = COALESCE(excluded.cwd, agent_log_holders.cwd),
+       updated_at = excluded.updated_at,
+       archive_after = COALESCE(agent_log_holders.archive_after, excluded.archive_after)`,
     args.threadId,
     args.conversationId,
     args.holder,
     args.cwd ?? null,
     args.now,
+    args.archiveAfter ?? null,
   );
 };
 
@@ -383,19 +396,34 @@ const commitAppend = (
       const plan = plannedSeqs(ctx.db, args.threadId, args.records);
       if (plan.some((seq, index) => seq !== staged.plan[index])) return undefined;
     }
-    if (!held) setAgentLogHolder(ctx.db, { threadId: args.threadId, conversationId: args.conversationId, holder: args.holder, now: ctx.now });
     let seq = lastSeq(ctx.db, args.threadId);
     const seqs: number[] = [];
+    const seenKeys = new Map<string, number>();
     let insertedInline = false;
+    let holderInserted = held !== null;
+    let holderArchiveSet = held !== null && held.archive_after !== null;
     for (const [index, record] of args.records.entries()) {
-      const known = seqOfKey(ctx.db, args.threadId, record.key);
+      const known = seenKeys.get(record.key) ?? seqOfKey(ctx.db, args.threadId, record.key);
       if (known !== undefined) {
+        seenKeys.set(record.key, known);
         seqs.push(known);
         continue;
       }
       seq += 1;
       const segment = staged?.keys.get(index);
       if (isLarge(record) && segment === undefined) throw new RpcError("INTERNAL", "A large record wasn't stored first.");
+      const isInline = record.role !== "checkpoint" && segment === undefined;
+      if (!holderInserted) {
+        setAgentLogHolder(ctx.db, {
+          threadId: args.threadId,
+          conversationId: args.conversationId,
+          holder: args.holder,
+          archiveAfter: isInline ? ctx.now : null,
+          now: ctx.now,
+        });
+        holderInserted = true;
+        if (isInline) holderArchiveSet = true;
+      }
       ctx.db.run(
         `INSERT INTO agent_log_records (thread_id, seq, record_key, conversation_id, role, payload_json, holder, created_at, segment)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -413,10 +441,18 @@ const commitAppend = (
         ctx.now,
         segment ?? null,
       );
-      if (record.role !== "checkpoint" && segment === undefined) insertedInline = true;
+      seenKeys.set(record.key, seq);
+      if (isInline) insertedInline = true;
       seqs.push(seq);
     }
-    if (insertedInline && (!held || held.archive_after === null)) {
+    if (!holderInserted) {
+      setAgentLogHolder(ctx.db, {
+        threadId: args.threadId,
+        conversationId: args.conversationId,
+        holder: args.holder,
+        now: ctx.now,
+      });
+    } else if (insertedInline && !holderArchiveSet) {
       ctx.db.run(
         "UPDATE agent_log_holders SET archive_after = ? WHERE thread_id = ? AND archive_after IS NULL",
         ctx.now,
@@ -662,6 +698,7 @@ export const agentLogsDomain = {
   purge: async (ctx) => {
     ctx.db.run("DELETE FROM agent_log_records");
     ctx.db.run("DELETE FROM agent_log_holders");
+    ctx.db.memory?.delete(ARCHIVE_SCHEDULED_CACHE_KEY);
     const bucket = ctx.env.CONVERSATION_ARCHIVE;
     if (!bucket) return { pending: false };
     const listed = await bucket.list({ prefix: await agentLogsPrefix(ctx.ownerId), limit: 1_000 });

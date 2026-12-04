@@ -131,6 +131,9 @@ const setSupportAccess = (ctx: OwnerContext, grant: boolean): Preferences => {
   return readPreferences(ctx.db, emotesAvailableFor(ctx.env, ctx.ownerId));
 };
 
+const readPreferenceValue = (db: OwnerDbReader, key: string): string | undefined =>
+  db.one<{ value: string }>("SELECT value FROM preferences WHERE key = ?", key)?.value;
+
 const setPreferences = (
   ctx: OwnerContext,
   args: PreferenceCalls["preferences.set"]["args"],
@@ -142,6 +145,8 @@ const setPreferences = (
     { count: 60, windowMs: 60_000 },
     "Too many settings changes. Please wait a moment.",
   );
+  const emotesAvailable = emotesAvailableFor(ctx.env, ctx.ownerId);
+  const current = readPreferences(ctx.db, emotesAvailable);
   const write = (key: string, value: string) =>
     ctx.db.run(
       `INSERT INTO preferences (key, value, updated_at) VALUES (?, ?, ?)
@@ -150,13 +155,42 @@ const setPreferences = (
       value,
       ctx.now,
     );
-  if (args.locale !== undefined) write(LOCALE_KEY, args.locale);
-  if (args.preferredBrowser !== undefined) write(PREFERRED_BROWSER_KEY, args.preferredBrowser);
-  if (args.telemetryEnabled !== undefined)
+  let changed = false;
+  let locale = current.locale;
+  let preferredBrowser = current.preferredBrowser;
+  let telemetryEnabled = current.telemetryEnabled;
+  let telemetrySet = current.telemetrySet;
+  let emotesEnabled = current.emotesEnabled;
+  if (args.locale !== undefined && args.locale !== current.locale) {
+    write(LOCALE_KEY, args.locale);
+    locale = args.locale;
+    changed = true;
+  }
+  if (args.preferredBrowser !== undefined && args.preferredBrowser !== current.preferredBrowser) {
+    write(PREFERRED_BROWSER_KEY, args.preferredBrowser);
+    preferredBrowser = args.preferredBrowser;
+    changed = true;
+  }
+  if (args.telemetryEnabled !== undefined && (!current.telemetrySet || args.telemetryEnabled !== current.telemetryEnabled)) {
     write(TELEMETRY_ENABLED_KEY, args.telemetryEnabled ? "1" : "0");
-  if (args.emotesEnabled !== undefined && emotesAvailableFor(ctx.env, ctx.ownerId))
+    telemetryEnabled = args.telemetryEnabled;
+    telemetrySet = true;
+    changed = true;
+  }
+  if (args.emotesEnabled !== undefined && emotesAvailable && args.emotesEnabled !== current.emotesEnabled) {
     write(EMOTES_ENABLED_KEY, args.emotesEnabled ? "1" : "0");
-  return readPreferences(ctx.db, emotesAvailableFor(ctx.env, ctx.ownerId));
+    emotesEnabled = args.emotesEnabled;
+    changed = true;
+  }
+  if (!changed) return current;
+  return {
+    ...current,
+    locale,
+    preferredBrowser,
+    telemetryEnabled,
+    telemetrySet,
+    emotesEnabled,
+  };
 };
 
 export const preferencesDomain = {
@@ -165,6 +199,7 @@ export const preferencesDomain = {
   views: {
     "preferences.get": {
       parse: empty(),
+      tables: ["preferences"],
       read: (ctx) => readPreferences(ctx.db, emotesAvailableFor(ctx.env, ctx.ownerId)),
     },
   },
@@ -192,10 +227,9 @@ export const preferencesDomain = {
     },
   },
   internal: {
-    "preferences.telemetryEnabled": (ctx) =>
-      readPreferences(ctx.db, emotesAvailableFor(ctx.env, ctx.ownerId)).telemetryEnabled,
+    "preferences.telemetryEnabled": (ctx) => readPreferenceValue(ctx.db, TELEMETRY_ENABLED_KEY) !== "0",
     "preferences.emotesEnabled": (ctx) =>
-      readPreferences(ctx.db, emotesAvailableFor(ctx.env, ctx.ownerId)).emotesEnabled,
+      emotesAvailableFor(ctx.env, ctx.ownerId) && readPreferenceValue(ctx.db, EMOTES_ENABLED_KEY) === "1",
     "support.recordAccess": (ctx, args) => {
       const tool =
         typeof (args as { tool?: unknown } | null)?.tool === "string"

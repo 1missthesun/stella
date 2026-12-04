@@ -1320,6 +1320,9 @@ export const agentReportsDomain = {
   views: {
     "agentReports.forDevice": {
       parse: object({ deviceId: id(), ownerGeneration: id(512) }),
+      key: "reportId",
+      tables: ["agent_report_outbox", "device_successors", "agent_events"],
+      scopes: () => [{ table: "agent_events", key: "views_told" }],
       read: (ctx, args) => deviceReports(ctx.db, args),
     },
   },

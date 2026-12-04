@@ -1971,14 +1971,15 @@ const agentDirectory = async (
 ): Promise<DirectoryResult> => {
   const rows = new Map<string, ThreadRow>();
   const asked = [...new Set(args.threadIds ?? [])];
-  for (let at = 0; at < asked.length; at += DIRECTORY_THREAD_IDS_PER_QUERY) {
-    const chunk = asked.slice(at, at + DIRECTORY_THREAD_IDS_PER_QUERY);
-    for (const row of ctx.db.all<ThreadRow>(
-      `SELECT * FROM agent_threads WHERE thread_id IN (${chunk.map(() => "?").join(", ")})`,
-      ...chunk,
-    )) {
-      if (!crossesSlackBoundary(ctx, args.conversationId, row.thread_id)) rows.set(row.thread_id, row);
-    }
+  const callerIsSlack = isSlackConversationId(args.conversationId);
+  for (const threadId of asked) {
+    const row = readThread(ctx.db, threadId);
+    if (!row) continue;
+    const crossesSlack =
+      callerIsSlack || isSlackConversationId(row.conversation_id)
+        ? args.conversationId !== row.conversation_id
+        : false;
+    if (!crossesSlack) rows.set(row.thread_id, row);
   }
   for (const column of ["conversation_id", "origin_conversation_id"] as const) {
     for (const row of [
@@ -1999,9 +2000,18 @@ const agentDirectory = async (
   const devices = [...rows.values()].some((row) => threadDeviceId(row) !== null)
     ? await devicePresence(ctx)
     : new Map<string, DeviceDestination>();
+  const resolvedDeviceIds = new Map<string, string>();
+  const resolveDevice = (id: string): string => {
+    let resolved = resolvedDeviceIds.get(id);
+    if (resolved === undefined) {
+      resolved = resolveCurrentDeviceId(ctx.db, id);
+      resolvedDeviceIds.set(id, resolved);
+    }
+    return resolved;
+  };
   const agents = [...rows.values()].map((row): AgentDirectoryAgentRow => {
     const deviceId = threadDeviceId(row);
-    const device = deviceId ? devices.get(resolveCurrentDeviceId(ctx.db, deviceId)) : undefined;
+    const device = deviceId ? devices.get(resolveDevice(deviceId)) : undefined;
     const waitingFor = endedWaiting(row) ? resultWaitingFor(row.result_json) : undefined;
     const wakers = waitingFor !== undefined ? resultWakers(row.result_json) : undefined;
     const status = waitingFor !== undefined ? "waiting" : normalizeAgentDirectoryStatus(row.status);
@@ -6289,11 +6299,24 @@ const conversationThreadRows = (
     .slice(0, limit);
 };
 
-const presentedSummary = (db: OwnerDbReader, row: ThreadRow, ownerId: string): AgentThreadSummary => {
+const presentedSummary = (
+  db: OwnerDbReader,
+  row: ThreadRow,
+  ownerId: string,
+  resolvedDevices?: Map<string, string>,
+): AgentThreadSummary => {
   const deviceId = threadDeviceId(row);
+  let runsOnDeviceId: string | undefined;
+  if (deviceId) {
+    runsOnDeviceId = resolvedDevices?.get(deviceId);
+    if (runsOnDeviceId === undefined) {
+      runsOnDeviceId = resolveCurrentDeviceId(db, deviceId);
+      resolvedDevices?.set(deviceId, runsOnDeviceId);
+    }
+  }
   const presented = {
     ...summary(row, ownerId),
-    ...(deviceId ? { runsOnDeviceId: resolveCurrentDeviceId(db, deviceId) } : {}),
+    ...(runsOnDeviceId ? { runsOnDeviceId } : {}),
   };
   return endedWaiting(row) ? { ...presented, status: "waiting" } : presented;
 };
@@ -6305,7 +6328,8 @@ const runningThreads = (db: OwnerDbReader, ownerId: string, conversationId: stri
     ` AND status IN ${LIVE_STATUSES_SQL}`,
     RUNNING_AGENT_THREADS_LIMIT,
   );
-  return live.map((row) => presentedSummary(db, row, ownerId));
+  const resolvedDevices = new Map<string, string>();
+  return live.map((row) => presentedSummary(db, row, ownerId, resolvedDevices));
 };
 
 const deviceThreads = (
@@ -6836,6 +6860,9 @@ export const agentThreadsDomain = {
   views: {
     "agentThreads.running": {
       parse: object({ conversationId: id() }),
+      key: "threadId",
+      tables: ["agent_threads", "device_successors"],
+      scopes: (args) => [{ table: "agent_threads", key: `conv:${args.conversationId}` }],
       read: (ctx, args) => runningThreads(ctx.db, ctx.ownerId, args.conversationId),
     },
     "agentThreads.forConversation": {
@@ -6843,17 +6870,22 @@ export const agentThreadsDomain = {
         conversationId: id(),
         limit: optional(number({ int: true, min: 1, max: CONVERSATION_AGENT_THREADS_MAX })),
       }),
+      tables: ["agent_threads", "device_successors"],
+      scopes: (args) => [{ table: "agent_threads", key: `conv:${args.conversationId}` }],
       read: (ctx, args) => {
         const limit = args.limit ?? 30;
         const rows = conversationThreadRows(ctx.db, args.conversationId, "", limit + 1);
+        const resolvedDevices = new Map<string, string>();
         return {
-          threads: rows.slice(0, limit).map((row) => presentedSummary(ctx.db, row, ctx.ownerId)),
+          threads: rows.slice(0, limit).map((row) => presentedSummary(ctx.db, row, ctx.ownerId, resolvedDevices)),
           hasMore: rows.length > limit,
         };
       },
     },
     "agentThreads.get": {
       parse: object({ conversationId: id(), threadId: id() }),
+      tables: ["agent_threads", "device_successors"],
+      scopes: (args) => [{ table: "agent_threads", key: `conv:${args.conversationId}` }],
       read: (ctx, args) => {
         const row = readConversationThread(ctx.db, args.conversationId, args.threadId);
         return row &&
@@ -6868,6 +6900,9 @@ export const agentThreadsDomain = {
         ownerGeneration: generation,
         limit: optional(number({ int: true, min: 1, max: 100 })),
       }),
+      key: "threadId",
+      tables: ["agent_threads"],
+      scopes: (args) => [{ table: "agent_threads", key: `device:${args.originDeviceId}` }],
       read: (ctx, args) => deviceThreads(ctx.db, ctx.ownerId, args),
     },
   },
@@ -6931,8 +6966,20 @@ export const agentThreadsDomain = {
         threadIds: array(id(256), { max: RUNNING_AGENT_THREADS_LIMIT }),
       })(raw);
       await assertGeneration(ctx, args.ownerGeneration);
+      // Narrow PK point lookups skip large result_json blobs and avoid SQLite IN-list ephemeral rowsRead doubling.
+      const seen = new Map<
+        string,
+        { status: string; attempt_generation: number; error_message: string | null } | null
+      >();
       return args.threadIds.flatMap((threadId) => {
-        const row = readThread(ctx.db, threadId);
+        let row = seen.get(threadId);
+        if (row === undefined) {
+          row = ctx.db.one<{ status: string; attempt_generation: number; error_message: string | null }>(
+            "SELECT status, attempt_generation, error_message FROM agent_threads WHERE thread_id = ?",
+            threadId,
+          );
+          seen.set(threadId, row);
+        }
         return row
           ? [
               {

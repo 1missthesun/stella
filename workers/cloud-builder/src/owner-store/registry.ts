@@ -291,10 +291,26 @@ export type PublicCallDef<K extends CallName> = {
 
 export type CallDef<K extends CallName> = OwnerCallDef<K> | GlobalCallDef<K> | PublicCallDef<K>;
 
+export type ViewScope = { table: string; key: string };
+
 export type ViewDef<K extends ViewName> = {
   parse: Parser<ViewArgs<K>>;
   /** For a view whose value is a list of rows: the field naming each row, so changes go out as patches. */
   key?: string;
+  /**
+   * Complete set of SQLite tables this view may read, used on a cold wake (before the view has run
+   * in this isolate) to avoid re-evaluating unrelated views. `trackingReader` still records every
+   * table read at runtime and replaces this set once evaluated.
+   */
+  tables?: readonly string[];
+  /** True when the view's output depends on wall clock (`ctx.now`) and must refresh on clock ticks. */
+  clock?: boolean;
+  /**
+   * Optional fine-grained invalidation scopes for tables that support scoped writes: when a flush
+   * knows the exact scope keys written for a table, a view whose scope keys do not intersect can be
+   * skipped safely. Any unscoped write to that table falls back to invalidating all views on it.
+   */
+  scopes?: (args: ViewArgs<K>) => readonly ViewScope[];
   read: (ctx: OwnerViewContext, args: ViewArgs<K>) => ViewResult<K>;
 };
 

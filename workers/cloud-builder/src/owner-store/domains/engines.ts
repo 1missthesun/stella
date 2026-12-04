@@ -562,10 +562,31 @@ const activeAccountOf = (
   return servable.find((row) => row.account_id === settings?.active_account_id) ?? servable[0];
 };
 
+const ACCOUNT_META_COLUMNS =
+  "account_id, provider, '' AS payload, label, identity, email, plan, status, name, plan_usage, created_at, updated_at";
+
+const accountMetasOf = (db: OwnerDbReader, provider: EngineProvider): AccountRow[] =>
+  db.all<AccountRow>(
+    `SELECT ${ACCOUNT_META_COLUMNS} FROM engine_accounts WHERE provider = ? ORDER BY created_at, rowid`,
+    provider,
+  );
+
 const readConnections = (db: OwnerDbReader): EngineConnection[] => {
   const claudeActive = claudeActiveByPlace(db);
+  const allPlaces = db.all<PlaceRow>(
+    `SELECT ${PLACE_COLUMNS} FROM engine_claude_places ORDER BY account_id, place`,
+  );
+  const placesByAccount = new Map<string, PlaceRow[]>();
+  for (const row of allPlaces) {
+    let list = placesByAccount.get(row.account_id);
+    if (!list) {
+      list = [];
+      placesByAccount.set(row.account_id, list);
+    }
+    list.push(row);
+  }
   return ENGINE_PROVIDERS.flatMap((provider) => {
-    const accounts = accountsOf(db, provider);
+    const accounts = accountMetasOf(db, provider);
     const activeId =
       provider === "anthropic"
         ? claudeActive.get(CLOUD_PLACE)
@@ -585,7 +606,7 @@ const readConnections = (db: OwnerDbReader): EngineConnection[] => {
             planUsage: row.plan_usage !== 0,
             ...(row.identity ? { clientId: row.identity } : {}),
           }
-        : { places: placesOf(db, row.account_id, claudeActive) }),
+        : { places: formatPlaces(placesByAccount.get(row.account_id) ?? [], row.account_id, claudeActive) }),
       active: row.account_id === activeId,
       updatedAt: row.updated_at,
     }));
@@ -995,33 +1016,28 @@ const readClaudeOverview = (db: OwnerDbReader): ClaudeOverview => {
   return { chosenAccountId: chosen, places };
 };
 
-const placesOf = (
-  db: OwnerDbReader,
+const formatPlaces = (
+  rows: readonly PlaceRow[],
   accountId: string,
   active: ReadonlyMap<string, string>,
 ): ClaudeLoginPlace[] =>
-  db
-    .all<PlaceRow>(
-      `SELECT ${PLACE_COLUMNS} FROM engine_claude_places WHERE account_id = ? ORDER BY place`,
-      accountId,
-    )
-    .map((row): ClaudeLoginPlace =>
-      row.place === CLOUD_PLACE
-        ? {
-            kind: "cloud",
-            active: active.get(row.place) === accountId,
-            ...loginEndOf(row),
-            updatedAt: row.updated_at,
-          }
-        : {
-            kind: "device",
-            deviceId: row.place.slice("device:".length),
-            ...(row.device_name ? { deviceName: row.device_name } : {}),
-            ...(row.is_default ? { isDefault: true } : {}),
-            active: active.get(row.place) === accountId,
-            updatedAt: row.updated_at,
-          },
-    );
+  rows.map((row): ClaudeLoginPlace =>
+    row.place === CLOUD_PLACE
+      ? {
+          kind: "cloud",
+          active: active.get(row.place) === accountId,
+          ...loginEndOf(row),
+          updatedAt: row.updated_at,
+        }
+      : {
+          kind: "device",
+          deviceId: row.place.slice("device:".length),
+          ...(row.device_name ? { deviceName: row.device_name } : {}),
+          ...(row.is_default ? { isDefault: true } : {}),
+          active: active.get(row.place) === accountId,
+          updatedAt: row.updated_at,
+        },
+  );
 
 const reportClaudeLogins = (
   ctx: OwnerContext,
@@ -1903,6 +1919,17 @@ export const enginesDomain = {
   views: {
     "engines.get": {
       parse: empty(),
+      tables: [
+        "engine_settings",
+        "engine_accounts",
+        "engine_provider_settings",
+        "engine_claude_places",
+        "engine_claude_choices",
+        "engine_claude_devices",
+        "engine_claude_logins",
+        "engine_chatgpt_registrations",
+        "engine_plan_picks",
+      ],
       read: (ctx) => readSettings(ctx.db),
     },
   },

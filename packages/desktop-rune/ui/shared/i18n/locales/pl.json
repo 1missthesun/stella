@@ -27,12 +27,7 @@
       "moveFailed": "Nie udało się przenieść tego widoku.",
       "viewsEmptyTitle": "Brak widoków",
       "viewsEmptyBody": "Tu są przechowywane raporty, porównania i inne widoki tworzone przez Stellę.",
-      "emptyBodyWithViews": "Poproś Stellę o aplikację albo dodaj jeden ze swoich widoków do aplikacji.",
-      "builtIn": {
-        "heading": "Wbudowane",
-        "email": "E-mail",
-        "music": "Muzyka"
-      }
+      "emptyBodyWithViews": "Poproś Stellę o aplikację albo dodaj jeden ze swoich widoków do aplikacji."
     },
     "chat": {
       "activityPill": {
@@ -4282,41 +4277,6 @@
       "pairingUnfinished": "Parowanie nie zostało ukończone.",
       "saveFailed": "Nie udało się tego zapisać na tym urządzeniu. Spróbuj ponownie.",
       "readFailed": "Nie udało się odczytać parowań tego urządzenia. Spróbuj ponownie."
-    }
-  },
-  "music": {
-    "title": "Muzyka",
-    "genresHeading": "Gatunki",
-    "pickGenre": "Wybierz gatunek, a muzyka będzie grać dalej.",
-    "makingFirst": "Tworzę twój pierwszy utwór…",
-    "makingNext": "Tworzę kolejny utwór…",
-    "play": "Odtwórz",
-    "pause": "Pauza",
-    "skip": "Następny utwór",
-    "steerLabel": "Pokieruj",
-    "steerPlaceholder": "Deszczowa noc, więcej pianina, bez wokalu…",
-    "recent": "Odtworzone",
-    "problem": {
-      "signIn": "Zaloguj się, aby włączyć muzykę. Stella tworzy każdy utwór dla ciebie.",
-      "plan": "Muzyka jest dostępna w płatnym planie.",
-      "limit": "Na razie osiągnięto limit użycia.",
-      "seePlans": "Zobacz plany",
-      "failed": "Kolejny utwór nie dotarł.",
-      "retry": "Spróbuj ponownie"
-    },
-    "genres": {
-      "lofi": "Lo-fi",
-      "ambient": "Ambient",
-      "jazz": "Jazz",
-      "electronic": "Elektronika",
-      "hiphop": "Hip-hop",
-      "pop": "Pop",
-      "rock": "Rock",
-      "rnb": "R&B",
-      "classical": "Klasyczna",
-      "synthwave": "Synthwave",
-      "acoustic": "Akustyczna",
-      "cinematic": "Filmowa"
     }
   }
 }

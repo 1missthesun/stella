@@ -27,12 +27,7 @@
       "moveFailed": "无法移动此视图。",
       "viewsEmptyTitle": "还没有视图",
       "viewsEmptyBody": "Stella 制作的报告、对比和其他视图都保存在这里。",
-      "emptyBodyWithViews": "让 Stella 为你做一个应用，或把你的某个视图添加到应用。",
-      "builtIn": {
-        "heading": "内置",
-        "email": "邮件",
-        "music": "音乐"
-      }
+      "emptyBodyWithViews": "让 Stella 为你做一个应用，或把你的某个视图添加到应用。"
     },
     "chat": {
       "activityPill": {
@@ -4103,41 +4098,6 @@
       "pairingUnfinished": "配对未完成。",
       "saveFailed": "无法在此设备上保存。请重试。",
       "readFailed": "无法读取此设备的配对。请重试。"
-    }
-  },
-  "music": {
-    "title": "音乐",
-    "genresHeading": "风格",
-    "pickGenre": "选一个风格，音乐就会一直播放。",
-    "makingFirst": "正在制作你的第一首歌…",
-    "makingNext": "正在制作下一首歌…",
-    "play": "播放",
-    "pause": "暂停",
-    "skip": "下一首",
-    "steerLabel": "引导",
-    "steerPlaceholder": "雨夜，多点钢琴，不要人声…",
-    "recent": "已播放",
-    "problem": {
-      "signIn": "登录即可开始播放音乐。Stella 为你创作每一首歌。",
-      "plan": "音乐功能包含在付费方案中。",
-      "limit": "你暂时已达到使用上限。",
-      "seePlans": "查看方案",
-      "failed": "下一首歌没有送达。",
-      "retry": "重试"
-    },
-    "genres": {
-      "lofi": "低保真",
-      "ambient": "氛围",
-      "jazz": "爵士",
-      "electronic": "电子",
-      "hiphop": "嘻哈",
-      "pop": "流行",
-      "rock": "摇滚",
-      "rnb": "R&B",
-      "classical": "古典",
-      "synthwave": "合成器浪潮",
-      "acoustic": "原声",
-      "cinematic": "电影配乐"
     }
   }
 }

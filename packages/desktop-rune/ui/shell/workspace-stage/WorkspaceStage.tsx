@@ -97,7 +97,6 @@ const STAGE_SECTION_ICONS: Record<string, IconData> = {
   schedule: Icons.stella.Clock,
   updates: Icons.stella.RotateCcw,
   email: Icons.stella.Mail,
-  music: Icons.stella.Music,
   takeover: Icons.stella.Lock,
 };
 

@@ -27,12 +27,7 @@
       "moveFailed": "Tätä näkymää ei voitu siirtää.",
       "viewsEmptyTitle": "Ei vielä näkymiä",
       "viewsEmptyBody": "Stellan tekemät raportit, vertailut ja muut näkymät säilytetään täällä.",
-      "emptyBodyWithViews": "Pyydä Stellaa tekemään sinulle sovellus tai lisää jokin näkymistäsi sovelluksiin.",
-      "builtIn": {
-        "heading": "Sisäänrakennetut",
-        "email": "Sähköposti",
-        "music": "Musiikki"
-      }
+      "emptyBodyWithViews": "Pyydä Stellaa tekemään sinulle sovellus tai lisää jokin näkymistäsi sovelluksiin."
     },
     "chat": {
       "activityPill": {
@@ -4164,41 +4159,6 @@
       "pairingUnfinished": "Pariliitos ei valmistunut.",
       "saveFailed": "Tallentaminen tälle laitteelle epäonnistui. Yritä uudelleen.",
       "readFailed": "Tämän laitteen paritusten lukeminen epäonnistui. Yritä uudelleen."
-    }
-  },
-  "music": {
-    "title": "Musiikki",
-    "genresHeading": "Tyylilajit",
-    "pickGenre": "Valitse tyylilaji, niin musiikki jatkuu.",
-    "makingFirst": "Teen ensimmäistä kappalettasi…",
-    "makingNext": "Teen seuraavaa kappaletta…",
-    "play": "Toista",
-    "pause": "Tauko",
-    "skip": "Seuraava kappale",
-    "steerLabel": "Ohjaa",
-    "steerPlaceholder": "Sateinen yö, enemmän pianoa, ei laulua…",
-    "recent": "Soitetut",
-    "problem": {
-      "signIn": "Kirjaudu sisään aloittaaksesi musiikin. Stella tekee jokaisen kappaleen sinulle.",
-      "plan": "Musiikki kuuluu maksullisiin tilauksiin.",
-      "limit": "Olet saavuttanut käyttörajasi toistaiseksi.",
-      "seePlans": "Katso tilaukset",
-      "failed": "Seuraava kappale ei tullut perille.",
-      "retry": "Yritä uudelleen"
-    },
-    "genres": {
-      "lofi": "Lo-fi",
-      "ambient": "Ambient",
-      "jazz": "Jazz",
-      "electronic": "Elektroninen",
-      "hiphop": "Hiphop",
-      "pop": "Pop",
-      "rock": "Rock",
-      "rnb": "R&B",
-      "classical": "Klassinen",
-      "synthwave": "Synthwave",
-      "acoustic": "Akustinen",
-      "cinematic": "Elokuvallinen"
     }
   }
 }

@@ -27,12 +27,7 @@
       "moveFailed": "このビューを移動できませんでした。",
       "viewsEmptyTitle": "ビューはまだありません",
       "viewsEmptyBody": "Stella が作ったレポートや比較などのビューはここに保存されます。",
-      "emptyBodyWithViews": "Stella にアプリを作ってもらうか、ビューをアプリに追加しましょう。",
-      "builtIn": {
-        "heading": "標準アプリ",
-        "email": "メール",
-        "music": "ミュージック"
-      }
+      "emptyBodyWithViews": "Stella にアプリを作ってもらうか、ビューをアプリに追加しましょう。"
     },
     "chat": {
       "activityPill": {
@@ -4103,41 +4098,6 @@
       "pairingUnfinished": "ペアリングが完了しませんでした。",
       "saveFailed": "このデバイスに保存できませんでした。もう一度お試しください。",
       "readFailed": "このデバイスのペアリングを読み込めませんでした。もう一度お試しください。"
-    }
-  },
-  "music": {
-    "title": "ミュージック",
-    "genresHeading": "ジャンル",
-    "pickGenre": "ジャンルを選ぶと音楽が流れ続けます。",
-    "makingFirst": "最初の曲を作っています…",
-    "makingNext": "次の曲を作っています…",
-    "play": "再生",
-    "pause": "一時停止",
-    "skip": "次の曲",
-    "steerLabel": "方向づけ",
-    "steerPlaceholder": "雨の夜、ピアノ多め、ボーカルなし…",
-    "recent": "再生済み",
-    "problem": {
-      "signIn": "サインインすると音楽が始まります。Stella があなたのために一曲ずつ作ります。",
-      "plan": "音楽は有料プランで使えます。",
-      "limit": "現在、利用上限に達しています。",
-      "seePlans": "プランを見る",
-      "failed": "次の曲が届きませんでした。",
-      "retry": "再試行"
-    },
-    "genres": {
-      "lofi": "ローファイ",
-      "ambient": "アンビエント",
-      "jazz": "ジャズ",
-      "electronic": "エレクトロニック",
-      "hiphop": "ヒップホップ",
-      "pop": "ポップ",
-      "rock": "ロック",
-      "rnb": "R&B",
-      "classical": "クラシック",
-      "synthwave": "シンセウェイブ",
-      "acoustic": "アコースティック",
-      "cinematic": "シネマティック"
     }
   }
 }

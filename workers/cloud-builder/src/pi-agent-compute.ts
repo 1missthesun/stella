@@ -287,6 +287,7 @@ export const openPiComputeLease = async (
     // (or was already executed during spare pre-materialization).
     const normalizeMs = 0;
     const materializeStarted = performance.now();
+    let materializeDetail: Record<string, number> = {};
     if (!session.sessionHints?.worldMaterialized) {
       const materialized = await materializeAgentWorld(session, {
         secret: builderServiceSecret(host.env),
@@ -310,6 +311,7 @@ export const openPiComputeLease = async (
         throw new Error(materialized.message);
       }
       await session.markWorldMaterialized?.(world);
+      materializeDetail = materialized.timing;
     }
     const materializeMs = Math.round(performance.now() - materializeStarted);
     const repoDir = await prepareSlackRepo(host.env, session, owner.conversationId, publicOrigin(host), host.log, expiresAt);
@@ -337,6 +339,7 @@ export const openPiComputeLease = async (
       openSessionMs,
       normalizeMs,
       materializeMs,
+      ...materializeDetail,
       containerWaitMs: coldContainerStartMs,
       ...(container.spare ? { spare: true } : {}),
       ms: Date.now() - started,

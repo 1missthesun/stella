@@ -68,7 +68,7 @@ const googleAdsScript = (id: string) => `(() => {
   function gtag() { dataLayer.push(arguments); }
   window.gtag = gtag;
   gtag("js", new Date());
-  gtag("config", ${JSON.stringify(id)});
+  gtag("config", ${JSON.stringify(id)}, { allow_ad_personalization_signals: false });
   var load = function () {
     if (document.getElementById("google-ads-tag")) return;
     var script = document.createElement("script");

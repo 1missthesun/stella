@@ -35,6 +35,20 @@ const resolveDark = (state: Record<string, string>, systemDark: boolean): boolea
 const within = <T>(promise: Promise<T>, fallback: T): Promise<T> =>
   Promise.race([promise.catch(() => fallback), new Promise<T>((resolve) => setTimeout(() => resolve(fallback), SETTLE_MS))]);
 
+/** How long the frame waits for the engine to say whether this start is a quiet relaunch. */
+const QUIET_WAIT_MS = 5_000;
+
+/**
+ * "hidden" (or another quiet relaunch) when this start is an update's relaunch of a Stella that wasn't
+ * in front; null otherwise, or when the engine doesn't know the request. Waited for longer than the
+ * look: showing a hidden Stella because the engine answered late is the wrong way to fail.
+ */
+const quietRelaunch = (engine: typeof hostEngine): Promise<string | null> =>
+  Promise.race([
+    engine.request<string | null>("launch.quiet").catch(() => null),
+    new Promise<null>((resolve) => setTimeout(() => resolve(null), QUIET_WAIT_MS)),
+  ]);
+
 const LAUNCH_APPEARANCE_SYMBOL = Symbol.for("stella.rune.launchAppearance");
 const APPEARANCE_REV_SYMBOL = Symbol.for("stella.rune.appearanceRev");
 
@@ -42,10 +56,14 @@ const APPEARANCE_REV_SYMBOL = Symbol.for("stella.rune.appearanceRev");
 export async function launchFrame(engine: typeof hostEngine): Promise<ReactNode> {
   const g = globalThis as Record<symbol, unknown>;
   const revBefore = Number(g[APPEARANCE_REV_SYMBOL] ?? 0);
-  const [state, appearance] = await Promise.all([
+  const [state, appearance, , quiet] = await Promise.all([
     within(readUiState(), {}),
     within(engine.appearance.get(), null),
     within(engine.fonts({ files: [MONA_SANS] }), null),
+    // An update's relaunch of a hidden Stella: the window stays hidden until main presents it so
+    // (a minimized one the engine minimizes once it has drawn; an engine without the request
+    // answers an error: shown as before).
+    quietRelaunch(engine),
   ]);
   if (appearance && Number(g[APPEARANCE_REV_SYMBOL] ?? 0) === revBefore) {
     g[LAUNCH_APPEARANCE_SYMBOL] = { appearance, rev: revBefore };
@@ -56,6 +74,7 @@ export async function launchFrame(engine: typeof hostEngine): Promise<ReactNode>
     "window",
     {
       id: "main",
+      ...(quiet === "hidden" ? { visible: false } : {}),
       dark,
       titlebar: SHELL_TOPBAR_HEIGHT,
       titlebarControls: false,

@@ -23,6 +23,8 @@ export type WindowSnapshot = {
   url: string;
   title: string;
   visible: boolean;
+  /** Its next show takes the focus (`show`), or leaves it where it is (`showInactive`). */
+  activate: boolean;
   focusable: boolean;
   alwaysOnTop: boolean;
   opacity: number;
@@ -87,6 +89,7 @@ const sameWindowSnapshot = (a: WindowSnapshot, b: WindowSnapshot) =>
   a.visible === b.visible &&
   a.focusable === b.focusable &&
   a.alwaysOnTop === b.alwaysOnTop &&
+  a.activate === b.activate &&
   a.opacity === b.opacity &&
   a.ignoreMouseEvents === b.ignoreMouseEvents &&
   a.forwardMouseEvents === b.forwardMouseEvents &&
@@ -301,6 +304,7 @@ export class BrowserWindow extends BaseWindow {
   private state: {
     title: string;
     visible: boolean;
+    activate: boolean;
     focused: boolean;
     focusable: boolean;
     alwaysOnTop: boolean;
@@ -373,6 +377,7 @@ export class BrowserWindow extends BaseWindow {
       },
       resizable: options.resizable ?? true,
       minimized: false,
+      activate: true,
       maximized: false,
       fullscreen: options.fullscreen ?? false,
       skipTaskbar: options.skipTaskbar ?? false,
@@ -429,6 +434,7 @@ export class BrowserWindow extends BaseWindow {
       visible: this.state.visible,
       focusable: this.state.focusable,
       alwaysOnTop: this.state.alwaysOnTop,
+      activate: this.state.activate,
       opacity: this.state.opacity,
       ignoreMouseEvents: this.state.ignoreMouseEvents,
       forwardMouseEvents: this.state.forwardMouseEvents,
@@ -558,7 +564,7 @@ export class BrowserWindow extends BaseWindow {
   show() {
     if (this.destroyed) return;
     const wasVisible = this.state.visible;
-    this.set({ visible: true, minimized: false });
+    this.set({ visible: true, minimized: false, activate: true });
     this.engineCall("show", (e, id) => e.window.show(id));
     if (this.state.focusable) this.focus();
     if (!wasVisible) this.emit("show");
@@ -566,7 +572,7 @@ export class BrowserWindow extends BaseWindow {
   showInactive() {
     if (this.destroyed) return;
     const wasVisible = this.state.visible;
-    this.set({ visible: true, minimized: false });
+    this.set({ visible: true, minimized: false, activate: false });
     if (!wasVisible) this.emit("show");
   }
   hide() {

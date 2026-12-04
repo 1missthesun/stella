@@ -350,9 +350,43 @@ pub static MAIN_BOUND: std::sync::atomic::AtomicBool = std::sync::atomic::Atomic
 /// (`hidden_until_content`); cleared by the show that opens it.
 pub static OPENS_ON_CONTENT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// A tool's launch (`RUNE_OPEN_INACTIVE`, `RUNE_UNSEEN`) leaves the user's focus where it is.
+/// A tool's launch (`RUNE_OPEN_INACTIVE`, `RUNE_UNSEEN`), or an update's relaunch of a Stella that
+/// wasn't in front (`quiet_relaunch`), leaves the user's focus where it is.
 pub fn opens_inactive() -> bool {
-    std::env::var_os("RUNE_OPEN_INACTIVE").is_some() || std::env::var_os("RUNE_UNSEEN").is_some()
+    std::env::var_os("RUNE_OPEN_INACTIVE").is_some() || std::env::var_os("RUNE_UNSEEN").is_some() || quiet_relaunch().is_some()
+}
+
+/// The main window has had its first show of a quiet relaunch (`apply_window_props`).
+static QUIET_SHOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The update relaunch record's copy in the app folder (main/services/app-source/update-transition.ts).
+const QUIET_RELAUNCH_RECORD: &str = ".cache/update-relaunch-quiet.json";
+/// How old a record may be and still be this start's.
+const QUIET_RELAUNCH_MAX_AGE_MS: u64 = 60_000;
+
+/// How an update relaunching Stella left its window when it wasn't in front ("minimized", "behind"
+/// or "hidden"): the outgoing version records it in the app folder, and this start takes it. The
+/// host presents the window that way, but the engine opens the main window by itself a second in
+/// when the host is slow, which took the focus (and showed a minimized or hidden Stella) first.
+pub fn quiet_relaunch() -> Option<&'static str> {
+    static QUIET: std::sync::OnceLock<Option<&'static str>> = std::sync::OnceLock::new();
+    *QUIET.get_or_init(|| {
+        let file = std::path::Path::new(&crate::rune_root()).join(QUIET_RELAUNCH_RECORD);
+        let text = std::fs::read_to_string(&file).ok()?;
+        let _ = std::fs::remove_file(&file);
+        let saved: serde_json::Value = serde_json::from_str(&text).ok()?;
+        let since = saved.get("since")?.as_u64()?;
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_millis() as u64;
+        if now.abs_diff(since) > QUIET_RELAUNCH_MAX_AGE_MS {
+            return None;
+        }
+        match saved.get("shown")?.as_str()? {
+            "minimized" => Some("minimized"),
+            "behind" => Some("behind"),
+            "hidden" => Some("hidden"),
+            _ => None,
+        }
+    })
 }
 
 pub fn options(p: &Props) -> WindowOptions {
@@ -457,8 +491,8 @@ fn titlebar(height: f32, controls: Option<bool>) -> rune::Titlebar {
 
 /// How long a minimize parked before the show it waits for is applied keeps waiting for it.
 const MINIMIZE_BEFORE_SHOW_MAX: std::time::Duration = std::time::Duration::from_secs(10);
-/// How long after the show is applied a parked minimize waits for the window to come on screen.
-const MINIMIZE_AFTER_SHOW_MAX: std::time::Duration = std::time::Duration::from_millis(500);
+/// How long after the show is applied a parked minimize waits for the window's first frame.
+const MINIMIZE_AFTER_SHOW_MAX: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// A minimize parked for the window's show (`park_minimize`): when it was asked, and when the show
 /// it waits for was applied.
@@ -472,11 +506,20 @@ struct ParkedMinimize {
 /// tree yet, or its show was applied a moment ago and isn't on screen yet. A shown window minimizes
 /// at once, covered or not.
 pub fn show_pending(node: u32, tx: &Tx) -> bool {
-    if tx.window_visible() || is_minimized(node) {
+    let (shown, drawn) = engine::read(|e| {
+        e.windows.get(&node).map(|w| (w.applied.visible == Some(true), w.handle.as_ref().is_some_and(|h| h.is_ready())))
+    })
+    .unwrap_or((false, false));
+    if !shown {
+        // Hidden (a minimized one too: hiding it keeps it minimized, and its show restores it).
+        return !tx.window_visible();
+    }
+    if is_minimized(node) {
         return false;
     }
-    let shown = engine::read(|e| e.windows.get(&node).map(|w| w.applied.visible == Some(true))).unwrap_or(false);
-    !shown || SHOWN_AT.with(|m| m.borrow().get(&node).is_some_and(|t| t.elapsed() < MINIMIZE_AFTER_SHOW_MAX))
+    // A show applied a moment ago: until the window has drawn its first frame (it stays cloaked
+    // until then on Windows, and a minimize before it held the window for seconds) or is on screen.
+    SHOWN_AT.with(|m| m.borrow().get(&node).is_some_and(|t| t.elapsed() < MINIMIZE_AFTER_SHOW_MAX)) && (!drawn || !tx.window_visible())
 }
 
 /// A minimize asked of a window whose show is still on its way (`window.minimize` right after the
@@ -496,6 +539,14 @@ pub fn park_minimize(node: u32) {
 /// The window commands that supersede a parked minimize asked before them.
 pub fn supersedes_minimize(cmd: &str) -> bool {
     matches!(cmd, "window.show" | "window.restore" | "window.focus" | "window.activate" | "window.hide" | "window.close")
+}
+
+/// Parks a minimize for the show being applied now; true.
+fn park_minimize_shown(node: u32) -> bool {
+    let now = std::time::Instant::now();
+    MINIMIZE_ON_SHOW.with(|m| m.borrow_mut().insert(node, ParkedMinimize { at: now, shown_at: Some(now) }));
+    engine::wake(node);
+    true
 }
 
 /// A show, restore, focus, activate, hide or close asked after a parked minimize supersedes it.
@@ -527,26 +578,59 @@ fn minimize_on_this_show(node: u32) -> bool {
     })
 }
 
-/// Carries out a parked minimize once its show is on screen (or a moment after it was applied).
+/// Carries out a parked minimize once its show is applied and the window has drawn its first frame
+/// (rune keeps a new window cloaked until then on Windows, and a minimize before it held the window
+/// for seconds and left it restored), once, so it minimizes before it comes on screen restored. Carried out anyway once `MINIMIZE_AFTER_SHOW_MAX`
+/// has passed since the show.
 fn minimize_when_shown(node: u32, tx: &mut Tx) {
     let Some(p) = MINIMIZE_ON_SHOW.with(|m| m.borrow().get(&node).copied()) else { return };
-    match p.shown_at {
-        Some(t) if tx.window_visible() || t.elapsed() >= MINIMIZE_AFTER_SHOW_MAX => {
+    let Some(shown_at) = p.shown_at else {
+        if p.at.elapsed() >= MINIMIZE_BEFORE_SHOW_MAX {
             cancel_minimize(node);
-            tx.minimize();
         }
-        Some(t) => tx.wake_after(MINIMIZE_AFTER_SHOW_MAX.saturating_sub(t.elapsed())),
-        None if p.at.elapsed() >= MINIMIZE_BEFORE_SHOW_MAX => cancel_minimize(node),
-        None => {}
+        return;
+    };
+    if is_minimized(node) {
+        cancel_minimize(node);
+        return;
     }
+    if shown_at.elapsed() >= MINIMIZE_AFTER_SHOW_MAX {
+        cancel_minimize(node);
+        tx.minimize();
+        return;
+    }
+    let drawn = engine::read(|e| e.windows.get(&node).and_then(|w| w.handle.as_ref()).is_some_and(|h| h.is_ready()));
+    if drawn {
+        cancel_minimize(node);
+        tx.minimize();
+        return;
+    }
+    tx.wake_after(std::time::Duration::from_millis(16));
 }
 /// Electron's `minimize` and `restore` events, for a minimize or restore the window's own
-/// controls, the taskbar or a shortcut made.
+/// controls, the taskbar, a shortcut or the host made, each sent once per change.
+fn note_minimized(node: u32, minimized: bool) {
+    if MINIMIZED.with(|m| m.borrow_mut().insert(node, minimized)).unwrap_or(false) != minimized {
+        window_event(node, if minimized { "minimize" } else { "restore" }, json!({}));
+    }
+}
+
+/// A window coming on screen is not minimized. One going off screen is when its placement says so
+/// by then; the placement it reports as it changes (`placement`) says it when that comes later,
+/// and on Wayland, which reports none, this is all there is.
 fn visibility(s: &mut Win, shown: bool, _tx: &mut Tx) {
     let minimized = !shown && engine::read(|e| e.windows.get(&s.node).and_then(|w| w.handle.as_ref()).and_then(|h| h.placement())).is_some_and(|p| p.minimized);
-    if MINIMIZED.with(|m| m.borrow_mut().insert(s.node, minimized)).unwrap_or(false) != minimized {
-        window_event(s.node, if minimized { "minimize" } else { "restore" }, json!({}));
+    if shown || minimized {
+        note_minimized(s.node, minimized);
     }
+}
+
+/// The window's placement as it enters or leaves minimized (also moves and resizes): a minimize the
+/// visibility change came before was missed there, and the host went on thinking the window was on
+/// screen, or minimized after it was restored (Windows), which `isUserAway` reads.
+fn placement(s: &mut Win, p: rune::WindowPlacement, _tx: &mut Tx) -> bool {
+    note_minimized(s.node, p.minimized);
+    false
 }
 
 /// Electron's `move` event, with the bounds `getBounds` answers after it.
@@ -666,7 +750,7 @@ fn default_band(s: &Win, cx: &Cx<Win>) -> Option<f32> {
 
 /// `node` is None for the main window, whose node the tree names later.
 pub fn decorate(app: rune::App<Win>, p: &Props, node: Option<u32>) -> rune::App<Win> {
-    let mut app = app.on_close_request(close_request).on_visibility(visibility).on_moved(move |h| moved(node, h)).compositor(crate::fx::Comp::new(node));
+    let mut app = app.on_close_request(close_request).on_visibility(visibility).on_placement(placement).on_moved(move |h| moved(node, h)).compositor(crate::fx::Comp::new(node));
     if let Some(h) = p.titlebar {
         app = app.titlebar(titlebar(h, p.titlebar_controls));
     }
@@ -1067,16 +1151,26 @@ fn apply_window_props(node: u32, tx: &mut Tx) {
                 && engine::read(|e| e.main_node == Some(node))
                 && OPENS_ON_CONTENT.swap(false, std::sync::atomic::Ordering::AcqRel);
             let minimizing = visible == Some(true) && minimize_on_this_show(node);
+            // The main window's first show in a quiet relaunch (after the open above or the one a
+            // second in) leaves the focus where it is.
+            let quiet = visible == Some(true)
+                && quiet_relaunch().is_some()
+                && engine::read(|e| e.main_node == Some(node))
+                && !QUIET_SHOWN.swap(true, std::sync::atomic::Ordering::AcqRel);
+            // A relaunch of a minimized Stella minimizes the main window as it first draws, before
+            // the host presents it (the launch screen came on screen restored until then).
+            let minimizing = minimizing || (quiet && quiet_relaunch() == Some("minimized") && park_minimize_shown(node));
             if visible == Some(true) {
                 SHOWN_AT.with(|m| m.borrow_mut().insert(node, std::time::Instant::now()));
             }
-            if opening && !opens_inactive() && !minimizing {
+            let inactive = p.activate == Some(false);
+            if opening && !opens_inactive() && !minimizing && !inactive {
                 // The launch's open, held for the first content: show and take the focus.
                 h.open();
             } else {
                 h.set_visible(visible == Some(true));
             }
-            if visible == Some(true) && applied.visible.is_some() && !is_background(&p) && !minimizing {
+            if visible == Some(true) && applied.visible.is_some() && !is_background(&p) && !minimizing && !quiet && !inactive && !(opening && opens_inactive()) {
                 h.focus();
             }
             next.visible = visible;

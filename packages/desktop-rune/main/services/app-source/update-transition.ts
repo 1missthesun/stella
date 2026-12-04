@@ -12,6 +12,9 @@ export { UpdateTransition, type CoveredWindow, type RelaunchHold, type UpdateHol
 const HOLD_MAX_AGE_MS = 60_000;
 const HOLD_RECORD = "update-hold.json";
 const RELAUNCH_WINDOW_RECORD = "update-relaunch-window.json";
+// The same for the engine, which opens the main window by itself when the host is slow
+// (engine/src/windows.rs `quiet_relaunch`): in the app folder, which it knows without the host.
+const QUIET_RELAUNCH_RECORD = path.resolve(import.meta.dir, "../../..", ".cache", "update-relaunch-quiet.json");
 
 export type PendingHold = { backgroundColor: string; image: string };
 
@@ -49,6 +52,14 @@ export const noteRelaunchWindow = (holdDir: string, win: BrowserWindow | null, f
   } catch {
     return;
   }
+  try {
+    if (shown === "focused") {
+      rmSync(QUIET_RELAUNCH_RECORD, { force: true });
+    } else {
+      mkdirSync(path.dirname(QUIET_RELAUNCH_RECORD), { recursive: true });
+      writeFileSync(QUIET_RELAUNCH_RECORD, JSON.stringify({ shown, since: Date.now() }));
+    }
+  } catch {}
 };
 
 export const takeRelaunchWindow = (holdDir: string): RelaunchWindow | null => {

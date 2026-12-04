@@ -915,6 +915,8 @@ pub struct Props {
     /// that names none never finds them (the draft preview's copy of the interface).
     pub isolated: bool,
     pub visible: Option<bool>,
+    /// Whether the window's show takes the focus; `false` leaves it where it is (`showInactive`).
+    pub activate: Option<bool>,
     pub bg: Option<C>,
     pub titlebar: Option<f32>,
     pub titlebar_controls: Option<bool>,

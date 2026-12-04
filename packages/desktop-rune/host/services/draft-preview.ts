@@ -144,6 +144,7 @@ class Preview {
       url,
       title: `Preview: ${name}`,
       visible: true,
+      activate: true,
       focusable: false,
       alwaysOnTop: false,
       opacity: 1,

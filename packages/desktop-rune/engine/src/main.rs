@@ -259,11 +259,16 @@ const ENGINE_FEATURES: &str = "layer-pages mic-prepare webview-sync-safe audio-s
 #[cfg(target_os = "macos")]
 const ENGINE_FEATURES: &str = "layer-pages mic-prepare webview-sync-safe audio-stream";
 
-fn spawn_ts() -> Boot {
-    let root = std::env::var("STELLA_RUNE_ROOT").unwrap_or_else(|_| {
+/// The Rune app folder (packages/desktop-rune) the host runs from.
+pub fn rune_root() -> String {
+    std::env::var("STELLA_RUNE_ROOT").unwrap_or_else(|_| {
         let exe = std::env::current_exe().ok();
         exe.and_then(|p| p.ancestors().nth(4).map(|p| p.to_string_lossy().into_owned())).unwrap_or_else(|| ".".into())
-    });
+    })
+}
+
+fn spawn_ts() -> Boot {
+    let root = rune_root();
     let bun = std::env::var("STELLA_RUNE_BUN").ok().filter(|b| !b.is_empty()).or_else(|| pinned_bun(&root)).unwrap_or_else(|| "bun".into());
     let host = format!("{root}/host/main.tsx");
     let mut cmd = Command::new(&bun);
@@ -314,7 +319,12 @@ fn hidden_until_content(mut options: rune::WindowOptions, p: &props::Props) -> r
             && windows::OPENS_ON_CONTENT.swap(false, std::sync::atomic::Ordering::AcqRel)
             && let Some(app) = services::APP.get()
         {
-            if windows::opens_inactive() { app.show() } else { app.open() }
+            // An update's relaunch of a minimized or hidden Stella shows nothing until the host does.
+            match windows::quiet_relaunch() {
+                Some("minimized" | "hidden") => {}
+                _ if windows::opens_inactive() => app.show(),
+                _ => app.open(),
+            }
         }
     });
     options
@@ -434,6 +444,15 @@ fn main() {
     }
     #[cfg(any(target_os = "macos", windows))]
     let options = hidden_until_content(options, &p);
+    // An update's relaunch of a minimized or hidden Stella: the window maps when the host shows it.
+    #[cfg(target_os = "linux")]
+    let options = {
+        let mut options = options;
+        if matches!(windows::quiet_relaunch(), Some("minimized" | "hidden")) {
+            options.visible = false;
+        }
+        options
+    };
     let app = windows::decorate_main(app, &p).window_options(options);
     #[cfg(target_os = "linux")]
     let app = {

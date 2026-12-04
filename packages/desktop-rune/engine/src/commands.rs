@@ -140,6 +140,9 @@ pub fn route(v: Value) {
             reply(rid, Ok(Value::Null));
         }
         "appearance.get" => reply(rid, Ok(windows::appearance())),
+        // How an update's relaunch left Stella when it wasn't in front ("minimized", "behind",
+        // "hidden"; null otherwise): the launch frame keeps the main window hidden for "hidden".
+        "launch.quiet" => reply(rid, Ok(windows::quiet_relaunch().map_or(Value::Null, |q| json!(q)))),
         // How long since Stella's windows last took a key, pointer, wheel or touch from the user
         // (milliseconds; null before any): the UI waits for a calm moment with it.
         "input.last" => reply(rid, Ok(rune::last_input().map_or(Value::Null, |at| json!(at.elapsed().as_millis() as u64)))),

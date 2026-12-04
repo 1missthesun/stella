@@ -482,6 +482,8 @@ export type WindowProps = {
   /** A click-through window still hears the pointer move over it (Electron's `setIgnoreMouseEvents(true, { forward: true })`). Windows only; macOS and Linux deliver no moves to it. */
   forwardMouse?: boolean;
   visible?: boolean;
+  /** Whether a show (`visible` turning true) takes the focus; false leaves it where it is (Electron's `showInactive`). Default true. */
+  activate?: boolean;
   /** Leaves the window out of screen captures and recordings (macOS sharingType none, Windows WDA_EXCLUDEFROMCAPTURE; Linux has none). */
   contentProtection?: boolean;
   /** The window's element keys are its own: a command that names a key without naming this window never reaches inside it, so another window (the draft preview's copy of the app) can hold the same keys. */

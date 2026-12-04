@@ -585,7 +585,7 @@ export function setElementStyler(styler: ElementStyler | null) {
 }
 
 /** Props where `false` differs from leaving them out. */
-const KEEPS_FALSE = new Set(["visible", "resizable", "spellcheck", "dark", "checked", "expanded", "selected", "growth"]);
+const KEEPS_FALSE = new Set(["visible", "activate", "resizable", "spellcheck", "dark", "checked", "expanded", "selected", "growth"]);
 
 function serialize(inst: Instance, reactProps: Record<string, any>): string {
   inst.react = reactProps;

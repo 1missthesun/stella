@@ -74,6 +74,7 @@ const sameButBounds = (a: WindowSnapshot, b: WindowSnapshot) =>
     a.visible === b.visible &&
     a.focusable === b.focusable &&
     a.alwaysOnTop === b.alwaysOnTop &&
+    a.activate === b.activate &&
     a.opacity === b.opacity &&
     a.ignoreMouseEvents === b.ignoreMouseEvents &&
     a.forwardMouseEvents === b.forwardMouseEvents &&
@@ -133,6 +134,7 @@ export function HostWindow({ window: w, chrome, children }: { window: WindowSnap
       clickThrough={w.ignoreMouseEvents}
       forwardMouse={w.forwardMouseEvents}
       visible={w.visible}
+      activate={w.activate}
       bg={w.transparent ? "#00000000" : w.backgroundColor}
       zoom={w.zoom === 1 ? undefined : w.zoom}
       {...chrome}

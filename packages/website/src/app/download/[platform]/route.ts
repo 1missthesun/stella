@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 
-import { INSTALL_GUIDE_PATTERN } from "@stella/contracts/install-source";
+import { cleanAskText, INSTALL_GUIDE_PATTERN } from "@stella/contracts/install-source";
 import { LATER_ASSETS, RELEASE_ASSETS } from "@/lib/downloads";
 
 const ASSETS: Record<string, string> = {
@@ -40,12 +40,15 @@ export async function GET(
     if (!published) return NextResponse.redirect(new URL("/download#linux", request.url), 302);
   }
 
-  // The guide the visitor was reading rides on the launcher's URL; the browser
-  // records that URL on the downloaded file, and the app reads it at first run.
-  const from = new URL(request.url).searchParams.get("from")?.trim().toLowerCase();
-  if (from && INSTALL_GUIDE_PATTERN.test(from)) {
+  // The guide the visitor was reading, and what they asked for in the Ask Stella chat, ride on the
+  // launcher's URL; the browser records that URL on the downloaded file, and the app reads it at first run.
+  const query = new URL(request.url).searchParams;
+  const from = query.get("from")?.trim().toLowerCase();
+  const ask = cleanAskText(query.get("ask"));
+  if ((from && INSTALL_GUIDE_PATTERN.test(from)) || ask) {
     const url = new URL(target);
-    url.searchParams.set("from", from);
+    if (from && INSTALL_GUIDE_PATTERN.test(from)) url.searchParams.set("from", from);
+    if (ask) url.searchParams.set("ask", ask);
     return NextResponse.redirect(url, 302);
   }
   return NextResponse.redirect(target, 302);

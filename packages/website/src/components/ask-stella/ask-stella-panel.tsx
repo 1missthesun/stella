@@ -74,7 +74,8 @@ function HandOff({ ask }: { ask: string }) {
   const download = useCallback(
     (event: MouseEvent<HTMLDivElement>) => {
       // On a phone the button copies a download link to send to a computer instead.
-      if (phone || !(event.target as HTMLElement).closest("a")) return;
+      const link = (event.target as HTMLElement).closest("a");
+      if (phone || !link || link.href.startsWith("stella:")) return;
       // Windows and Mac downloads carry the request into the first run; Linux installs may not.
       void keepRequest(ask).then((copied) =>
         setNote(
@@ -88,11 +89,11 @@ function HandOff({ ask }: { ask: string }) {
     },
     [ask, phone, platform],
   );
+  // The link itself opens Stella (the system hands stella:// to the app); this keeps a copy in case.
   const open = useCallback(() => {
     void keepRequest(ask).then((copied) =>
       setNote(copied ? "If I didn't open, paste it there as your first message. It's copied." : "If I didn't open, start me and ask again."),
     );
-    window.location.href = `stella://ask?text=${encodeURIComponent(ask)}`;
   }, [ask]);
   return (
     <div className={styles.handoff}>
@@ -101,9 +102,9 @@ function HandOff({ ask }: { ask: string }) {
       <div className={styles.handoffActions} onClickCapture={download}>
         <DownloadButton desktopOnly ask={ask} />
         {phone ? null : (
-          <button type="button" className={styles.openLink} onClick={open}>
+          <a className={styles.openLink} href={`stella://ask?text=${encodeURIComponent(ask)}`} onClick={open}>
             I have Stella
-          </button>
+          </a>
         )}
       </div>
       <p className={styles.handoffNote} aria-live="polite">

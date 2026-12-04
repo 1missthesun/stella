@@ -49,19 +49,27 @@ export async function phoneMenu(anchor: string, items: PhoneMenuItem[], cancel: 
     ...(item.separatorBefore ? [{ type: "separator" as const }] : []),
     { id: item.id, label: item.label, enabled: item.enabled, selected: item.selected, icon: item.icon, destructive: item.destructive },
   ]);
-  return engine.popupMenu(native, { rect });
+  const picked = await engine.popupMenu(native, { rect });
+  // A pick is answered as the menu starts to close, so the button is back from then on, whatever
+  // the native side says later.
+  if (menuSource === anchor) setSource(null);
+  return picked;
 }
 
 // The button a native menu is out of (`phone.menuAnchor`): from the moment the menu takes its
-// picture until it has gone back into it. A plain button hides itself meanwhile, so it disappears
-// into the menu and comes back out of it, as SwiftUI's `Menu` label does; a glass one stays.
+// picture until it starts going back into it. A plain button hides itself meanwhile, so it
+// disappears into the menu and comes back out of it, as SwiftUI's `Menu` label does; a glass one stays.
 let opening: string | null = null;
 let menuSource: string | null = null;
 const sourceListeners = new Set<() => void>();
-onPhoneEvent<{ open: boolean }>("menuAnchor", (e) => {
-  menuSource = e.open ? opening : null;
-  if (e.open) opening = null;
+function setSource(id: string | null) {
+  menuSource = id;
   for (const fn of sourceListeners) fn();
+}
+onPhoneEvent<{ open: boolean }>("menuAnchor", (e) => {
+  const id = e.open ? opening : null;
+  if (e.open) opening = null;
+  setSource(id);
 });
 const subscribeSource = (fn: () => void) => {
   sourceListeners.add(fn);

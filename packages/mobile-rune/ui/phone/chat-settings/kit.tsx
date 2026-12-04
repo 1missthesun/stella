@@ -158,10 +158,11 @@ export function Switcher({
 }) {
   const c = useRn();
   const off = disabled || busy;
-  // NativeMenu's label: gone into its menu while it's out, back as it closes.
+  // NativeMenu's label: gone into its menu while it's out, back at once as it closes (an eased
+  // return left a blank where the menu had just been).
   const out = usePhoneMenuSource(id);
   return (
-    <row id={id} hidden={out} role="button" label={label} focusable={!off} minH={SWITCHER_HEIGHT} w="full" align="center" gap={12} pressScale={0.98} onPress={off ? undefined : onPress}>
+    <row id={id} hidden={out} motion={out ? undefined : { dur: 0 }} role="button" label={label} focusable={!off} minH={SWITCHER_HEIGHT} w="full" align="center" gap={12} pressScale={0.98} onPress={off ? undefined : onPress}>
       <box w={30} h={30} center shrink={false}>
         {mark}
       </box>

@@ -39,6 +39,7 @@ import {
 } from "@stella/contracts/reasoning-effort";
 import {
   getManagedReasoningEffort,
+  MANAGED_MODEL_EFFORT_MIN_OUTPUT_TOKENS,
   MANAGED_MODEL_FALLBACKS,
   MANAGED_MODEL_OPENROUTER_ROUTING,
   STELLA_PICKED_MODEL_FALLBACKS,
@@ -1220,14 +1221,16 @@ export const handleManagedRelay = async (args: ManagedRelayArgs): Promise<Respon
     const costWithOutput = (outputTokens: number): number =>
       Math.ceil(inputEstimateMicroCents + outputTokens * outputMicroCentsPerToken);
     const maxCostMicroCents = costWithOutput(maxOutputTokens);
-    // A usable reply for a model Stella picked has room for its catalog effort (Muse Spark at high
-    // needs 24,576), so a request with the capability to itself isn't quietly run at lower effort.
+    // A usable reply for a model Stella picked has room for its catalog effort, so a request with
+    // the capability to itself isn't quietly run at lower effort.
     const catalogEffort = stellaPicked
       ? parseReasoningEffortLevel(getManagedReasoningEffort(route.config))
       : undefined;
     const usableReplyOutputTokens = Math.max(
       USABLE_REPLY_OUTPUT_TOKENS,
-      catalogEffort ? REASONING_EFFORT_MIN_OUTPUT_TOKENS[catalogEffort] : 0,
+      catalogEffort
+        ? (MANAGED_MODEL_EFFORT_MIN_OUTPUT_TOKENS[route.resolvedModel] ?? REASONING_EFFORT_MIN_OUTPUT_TOKENS)[catalogEffort]
+        : 0,
     );
     if (!(maxCostMicroCents > 0)) {
       throw new GatewayError(

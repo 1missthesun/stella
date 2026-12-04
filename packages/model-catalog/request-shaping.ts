@@ -5,6 +5,7 @@ import {
   type ManagedProtocol,
 } from "./managed-gateway";
 import {
+  MANAGED_MODEL_EFFORT_MIN_OUTPUT_TOKENS,
   MANAGED_MODEL_OPENROUTER_ROUTING,
   META_NATIVE_MODEL_IDS,
   OPENROUTER_NATIVE_MODEL_IDS,
@@ -508,7 +509,7 @@ const applyManagedReasoningEffort = (
   const requested =
     maxOutputTokens === undefined
       ? asked
-      : reasoningEffortForOutputCeiling(asked, maxOutputTokens);
+      : reasoningEffortForOutputCeiling(asked, maxOutputTokens, MANAGED_MODEL_EFFORT_MIN_OUTPUT_TOKENS[model]);
   if (provider === "deepseek") {
     body.reasoning_effort = requested;
     body.reasoning = { effort: requested };

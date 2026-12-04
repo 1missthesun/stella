@@ -15,10 +15,10 @@ path = "src/lib.rs"
 crate-type = ["staticlib", "rlib"]
 
 [dependencies]
-rune = { git = "https://github.com/1missthesun/rune", rev = "9680a4620a38a2b01847db994947f94f37ac83ce", features = ["tooling"] }
-rune-kit = { git = "https://github.com/1missthesun/rune", rev = "9680a4620a38a2b01847db994947f94f37ac83ce", features = ["markdown", "mermaid"] }
-rune-fx = { git = "https://github.com/1missthesun/rune", rev = "9680a4620a38a2b01847db994947f94f37ac83ce" }
-rune-light = { git = "https://github.com/1missthesun/rune", rev = "9680a4620a38a2b01847db994947f94f37ac83ce" }
+rune = { git = "https://github.com/1missthesun/rune", rev = "dc735b44c97d0b7bf29d4dbfed5fe7493c8240e7", features = ["tooling"] }
+rune-kit = { git = "https://github.com/1missthesun/rune", rev = "dc735b44c97d0b7bf29d4dbfed5fe7493c8240e7", features = ["markdown", "mermaid"] }
+rune-fx = { git = "https://github.com/1missthesun/rune", rev = "dc735b44c97d0b7bf29d4dbfed5fe7493c8240e7" }
+rune-light = { git = "https://github.com/1missthesun/rune", rev = "dc735b44c97d0b7bf29d4dbfed5fe7493c8240e7" }
 wgpu = { version = "~30.0.1", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -51,14 +51,14 @@ ndk-context = "0.1.1"
 winit = { version = "0.30.13", default-features = false, features = ["android-native-activity"] }
 
 [patch.crates-io]
-wgpu-hal = { git = "https://github.com/1missthesun/rune", rev = "9680a4620a38a2b01847db994947f94f37ac83ce" }
-naga = { git = "https://github.com/1missthesun/rune", rev = "9680a4620a38a2b01847db994947f94f37ac83ce" }
-winit = { git = "https://github.com/1missthesun/rune", rev = "9680a4620a38a2b01847db994947f94f37ac83ce" }
-sctk-adwaita = { git = "https://github.com/1missthesun/rune", rev = "9680a4620a38a2b01847db994947f94f37ac83ce" }
-parley_engine = { git = "https://github.com/1missthesun/rune", rev = "9680a4620a38a2b01847db994947f94f37ac83ce" }
-accesskit_windows = { git = "https://github.com/1missthesun/rune", rev = "9680a4620a38a2b01847db994947f94f37ac83ce" }
-accesskit_atspi_common = { git = "https://github.com/1missthesun/rune", rev = "9680a4620a38a2b01847db994947f94f37ac83ce" }
-accesskit_macos = { git = "https://github.com/1missthesun/rune", rev = "9680a4620a38a2b01847db994947f94f37ac83ce" }
+wgpu-hal = { git = "https://github.com/1missthesun/rune", rev = "dc735b44c97d0b7bf29d4dbfed5fe7493c8240e7" }
+naga = { git = "https://github.com/1missthesun/rune", rev = "dc735b44c97d0b7bf29d4dbfed5fe7493c8240e7" }
+winit = { git = "https://github.com/1missthesun/rune", rev = "dc735b44c97d0b7bf29d4dbfed5fe7493c8240e7" }
+sctk-adwaita = { git = "https://github.com/1missthesun/rune", rev = "dc735b44c97d0b7bf29d4dbfed5fe7493c8240e7" }
+parley_engine = { git = "https://github.com/1missthesun/rune", rev = "dc735b44c97d0b7bf29d4dbfed5fe7493c8240e7" }
+accesskit_windows = { git = "https://github.com/1missthesun/rune", rev = "dc735b44c97d0b7bf29d4dbfed5fe7493c8240e7" }
+accesskit_atspi_common = { git = "https://github.com/1missthesun/rune", rev = "dc735b44c97d0b7bf29d4dbfed5fe7493c8240e7" }
+accesskit_macos = { git = "https://github.com/1missthesun/rune", rev = "dc735b44c97d0b7bf29d4dbfed5fe7493c8240e7" }
 
 [profile.release]
 codegen-units = 16

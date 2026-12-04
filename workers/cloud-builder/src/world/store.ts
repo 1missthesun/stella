@@ -19,6 +19,7 @@ import {
   WORLD_CHUNK_BYTES,
   WORLD_CHANGE_LOG_MAX_ROWS,
   WORLD_FILE_LIMIT_BYTES,
+  WORLD_STAGED_FILE_LIMIT_BYTES,
   WORLD_QUOTA_BYTES,
   WORLD_R2_THRESHOLD_BYTES,
   WORLD_DEFERRED_LIST_PATH,
@@ -222,6 +223,19 @@ const direntParts = (path: string): { parent: string; name: string } => ({
   name: baseName(path),
 });
 
+/** A tar size field: octal up to 8 GiB, GNU base-256 (read by GNU tar and bsdtar) past it. */
+const tarSize = (value: number): Uint8Array => {
+  if (value < 8 ** 11) return tarOctal(value, 12);
+  const field = new Uint8Array(12);
+  let rest = BigInt(value);
+  for (let index = 11; index > 0; index -= 1) {
+    field[index] = Number(rest & 0xffn);
+    rest >>= 8n;
+  }
+  field[0] = 0x80;
+  return field;
+};
+
 const tarOctal = (value: number, length: number): Uint8Array =>
   encoder.encode(value.toString(8).padStart(length - 1, "0") + "\0");
 
@@ -324,7 +338,7 @@ const tarHeader = (
   header.set(tarOctal(0, 8), 108);
   header.set(tarOctal(0, 8), 116);
   header.set(
-    tarOctal(options.size ?? (entry.kind === "file" ? entry.size : 0), 12),
+    tarSize(options.size ?? (entry.kind === "file" ? entry.size : 0)),
     124,
   );
   header.set(tarOctal(Math.floor(entry.mtime / 1000), 12), 136);
@@ -1032,8 +1046,8 @@ export class WorldSqlStore implements WorldToolFileApi {
     bytes: Uint8Array,
     expectedSha?: string,
   ): Promise<string> {
-    if (bytes.byteLength > WORLD_FILE_LIMIT_BYTES)
-      throw new Error("File exceeds the 256 MiB world file limit.");
+    if (bytes.byteLength > WORLD_STAGED_FILE_LIMIT_BYTES)
+      throw new Error("File exceeds the 256 MiB limit for files written through the world.");
     const sha256 = sha256BytesHexSync(bytes);
     if (expectedSha && expectedSha !== sha256)
       throw new Error(
@@ -1586,7 +1600,7 @@ export class WorldSqlStore implements WorldToolFileApi {
     if (
       !Number.isSafeInteger(size) ||
       size < 0 ||
-      size > WORLD_FILE_LIMIT_BYTES
+      size > WORLD_STAGED_FILE_LIMIT_BYTES
     ) {
       throw new Error("World blob frame length is invalid.");
     }
@@ -1813,7 +1827,7 @@ export class WorldSqlStore implements WorldToolFileApi {
       !/^[0-9a-f]{64}$/u.test(sha256) ||
       !Number.isSafeInteger(size) ||
       size <= WORLD_R2_THRESHOLD_BYTES ||
-      size > WORLD_FILE_LIMIT_BYTES ||
+      size > WORLD_STAGED_FILE_LIMIT_BYTES ||
       !Number.isSafeInteger(offset) ||
       !Number.isSafeInteger(length) ||
       offset < 0 ||

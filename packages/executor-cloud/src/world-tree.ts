@@ -51,7 +51,8 @@ export type WorldTreeOperation =
   | { op: "times"; path: string; mtime: number };
 
 export const WORLD_PATH_LIMIT_BYTES = 1_024;
-export const WORLD_FILE_LIMIT_BYTES = 256 * 1024 * 1024;
+/** Largest single file a save holds (the world's own limit; about the sandbox's whole disk). */
+export const WORLD_FILE_LIMIT_BYTES = 20 * 1024 * 1024 * 1024;
 export const WORLD_ENTRY_LIMIT = 200_000;
 const STAGING = ".stella/sync-staging";
 
@@ -195,7 +196,7 @@ export const listWorldTree = async (
         const prior = previous[child];
         for (let attempt = 1; sha256 === undefined; attempt += 1) {
           if (stat.size > WORLD_FILE_LIMIT_BYTES) {
-            throw new Error(`World file grew past 256 MiB while it was read: ${child}`);
+            throw new Error(`World file grew past the 20 GiB file limit while it was read: ${child}`);
           }
           if (
             prior?.kind === "file" &&

@@ -1369,5 +1369,5 @@ export const pushWorldProjection = async (args: {
 /** What a task is told about files left out of its save for being over the per-file limit. */
 export const notSavedNotice = (paths: readonly string[]): string => {
   const named = paths.slice(0, 5).join(", ") + (paths.length > 5 ? ` and ${paths.length - 5} more` : "");
-  return `NOT SAVED: ${named} ${paths.length === 1 ? "is" : "are"} over the 256 MiB per-file limit, so ${paths.length === 1 ? "it exists" : "they exist"} only in this sandbox (everything else was saved). Split or compress ${paths.length === 1 ? "it" : "them"} to keep ${paths.length === 1 ? "it" : "them"}.`;
+  return `NOT SAVED: ${named} ${paths.length === 1 ? "is" : "are"} over the 20 GiB per-file limit, so ${paths.length === 1 ? "it exists" : "they exist"} only in this sandbox (everything else was saved). Split or compress ${paths.length === 1 ? "it" : "them"} to keep ${paths.length === 1 ? "it" : "them"}.`;
 };

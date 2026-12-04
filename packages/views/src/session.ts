@@ -5,6 +5,7 @@
 // from it, so the view keeps what the user did.
 import { compileView, describeError, withPosition, type CompiledView } from "./compile";
 import { shareTree } from "./share";
+import { viewSourceHash } from "./paths";
 import { GESTURE_MS, INLINE_VIEW_METHODS, VIEW_GESTURE_RULES, containCanvasCommands, containTree, gestureRefusal, inlineViewRefusal } from "./call-policy";
 import {
   VIEW_LIMITS,
@@ -142,6 +143,16 @@ export type ViewSnapshot = {
   firstRenderMs: number | null;
   /** Milliseconds from the latest source change to its first tree. */
   swapMs: number | null;
+  /** The content hash (`viewSourceHash`) of the source that drew `tree`; absent from hosts older than it. */
+  sourceHash?: string;
+};
+
+/** Each compiled view's source hash, taken once per compile rather than per frame. */
+const sourceHashes = new WeakMap<CompiledView, string>();
+const sourceHashOf = (view: CompiledView): string => {
+  let hash = sourceHashes.get(view);
+  if (hash === undefined) sourceHashes.set(view, (hash = viewSourceHash(view.source)));
+  return hash;
 };
 
 /**
@@ -654,7 +665,7 @@ export class ViewSession {
         this.canvasNodes.clear();
         indexCanvases(shared, this.canvasNodes);
         const elapsed = this.options.now() - this.loadStartedAt;
-        const next: Partial<ViewSnapshot> = { status: "running", tree: shared, rev: this.snapshot.rev + 1 };
+        const next: Partial<ViewSnapshot> = { status: "running", tree: shared, rev: this.snapshot.rev + 1, sourceHash: sourceHashOf(view) };
         if (firstTree) {
           next.problem = null;
           if (this.snapshot.firstRenderMs === null) next.firstRenderMs = elapsed;

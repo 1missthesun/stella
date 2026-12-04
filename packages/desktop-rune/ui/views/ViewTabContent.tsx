@@ -55,7 +55,7 @@ function ViewSurface({ filePath, shareable = true }: { filePath: string; shareab
     // A full surface: a local desktop App's helper runs while one is open (host/views/view-helpers.ts).
     const hold = views.subscribe(filePath, themeRef.current, (snapshot) => {
       setLive(snapshot);
-      if (snapshot.tree) noteViewScreen(filePath, themeRef.current.dark, snapshot.tree);
+      if (snapshot.tree) noteViewScreen(filePath, themeRef.current.dark, snapshot.tree, snapshot.sourceHash);
     }, { app: true, shown: shownRef.current.live });
     if (!shownRef.current.live) hold.setShown?.(false);
     liveHold.current = hold;

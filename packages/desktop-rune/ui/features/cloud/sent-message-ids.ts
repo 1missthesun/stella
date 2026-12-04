@@ -6,6 +6,9 @@ import type { JournalMessageRecord } from "@stella/contracts/conversation-protoc
 // plays its entrance again. When the echo acknowledges the pending send, the journal's id is
 // remembered here and the message keeps the client's id for the rest of the session.
 const clientIdByJournalId = new Map<string, string>();
+let sentMessageIdsRevision = 0;
+
+export const sentMessageIdsVersion = (): number => sentMessageIdsRevision;
 
 export const journalUserMessageId = (record: JournalMessageRecord): string =>
   record.clientMsgId ?? `cloud:${record.turnId}:message:${record.seq}`;
@@ -15,7 +18,10 @@ export const rememberSentMessageId = (
   clientMsgId: string,
 ): void => {
   const journalId = journalUserMessageId(record);
-  if (journalId !== clientMsgId) clientIdByJournalId.set(journalId, clientMsgId);
+  if (journalId !== clientMsgId && clientIdByJournalId.get(journalId) !== clientMsgId) {
+    clientIdByJournalId.set(journalId, clientMsgId);
+    sentMessageIdsRevision += 1;
+  }
 };
 
 /** The event id of a journal user message: the sending client's id when it was sent here. */

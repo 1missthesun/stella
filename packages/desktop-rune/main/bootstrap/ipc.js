@@ -322,6 +322,9 @@ export const registerBootstrapIpcHandlers = (context, resetFlows) => {
     });
     const externalOpenerApi = createExternalOpenerApi();
     const systemApi = createSystemApi({
+        // Moving off Stella's model, signed out, stops the anonymous counts at once (any writer of the choice).
+        onModelPreferencesChanged: () => void services.anonymousCounts?.modelChanged(),
+        discardTelemetry: () => services.telemetry?.discardQueued(),
         getDeviceId: () => state.deviceId,
         loadDeviceId: () => loadStellaDeviceId(context),
         authService: services.authService,
@@ -609,6 +612,7 @@ export const registerBootstrapIpcHandlers = (context, resetFlows) => {
                 stellaAppDir: state.stellaAppDir ?? config.stellaAppDir,
                 updateWait: () => appSourceService.updateWait(),
                 settled: () => appSourceService.updateSettled(),
+                allowed: () => services.anonymousCounts?.allowed() ?? false,
                 record: (event) => services.anonymousCounts?.recordUpdateOutcome(event) ?? Promise.resolve(),
                 log: (event, data) => getMainLogger()?.process(event, data),
             });

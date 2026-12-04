@@ -7438,6 +7438,11 @@ static int setup_counts_gen(char *out) {
  * (what it counts then is never sent: it can't be shown to be from after a turn-off). */
 static void setup_stage_gen(char *out) {
     int tries;
+    /* Started while counts may not go (off, or not sure): never counted, whatever comes later. */
+    if (setup_counts_state() != SETUP_COUNTS_ON) {
+        snprintf(out, SETUP_GEN_MAX + 1, "%s", SETUP_GEN_UNKNOWN);
+        return;
+    }
     for (tries = 0; tries < 4; tries++) {
         if (setup_counts_gen(out)) return;
         usleep(50000);
@@ -7797,7 +7802,8 @@ static long long setup_counts_round(void) {
                                         : "https://stella-v2-telemetry-dev.fromyou.workers.dev/v1/counts");
     status = setup_counts_post(endpoint, payload, &answer, &retry_after);
     /* A worker from before the attempt number or startup details: the same events without them. */
-    if (status == 400 && setup_strip_newer(payload)) {
+    if (status == 400 && setup_counts_state() == SETUP_COUNTS_ON && setup_counts_gen(gen_now) && !strcmp(gen, gen_now) &&
+        setup_strip_newer(payload)) {
         free(answer);
         stripped = 1;
         status = setup_counts_post(endpoint, payload, &answer, &retry_after);
@@ -7936,7 +7942,7 @@ static void setup_begin(int stage, const char *step) {
             }
             /* Counted as it starts, so an install that never says how it ended still shows:
              * the stage file holds the line until it is queued, all under the queue's lock. */
-            if (state != SETUP_COUNTS_OFF) {
+            if (state == SETUP_COUNTS_ON) {
                 char started_id[37];
                 setup_new_event_id(started_id);
                 line = setup_count_line(started_id, kSetupStageNames[SETUP_INSTALL], "started", NULL, NULL, 0, NULL, attempt);
@@ -7980,7 +7986,7 @@ static void setup_end(int stage, const char *outcome, const char *failure) {
     }
     g_setup[stage].active = 0;
     if (stage == SETUP_INSTALL && failed) g_install_failed = 1;
-    if (setup_counts_state() != SETUP_COUNTS_OFF)
+    if (setup_counts_state() == SETUP_COUNTS_ON)
         line = setup_count_line(g_setup[stage].event_id, kSetupStageNames[stage], outcome,
                                 strcmp(outcome, "done") ? g_setup[stage].step : NULL,
                                 failure ? setup_failure_cause(failure) : NULL, wall_ms() - g_setup[stage].started_ms,
@@ -8050,7 +8056,7 @@ static void setup_note_abandoned(void) {
     for (stage = 0; stage < SETUP_STAGES; stage++) {
         char *file = setup_stage_file(stage), *text = read_file(file, NULL);
         mj_value *json = text ? mj_parse(text, strlen(text)) : NULL;
-        if (json && state != SETUP_COUNTS_OFF) {
+        if (json && state == SETUP_COUNTS_ON) {
             const char *pending = mj_get_string(json, "pending"), *ended = mj_get_string(json, "eventId");
             const mj_value *named = mj_get(json, "gen");
             char event_id[37], *queued, gen[SETUP_GEN_MAX + 1];

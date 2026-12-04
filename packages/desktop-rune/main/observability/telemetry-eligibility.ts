@@ -1,9 +1,13 @@
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { ANONYMOUS_COUNTS_ALLOWED_FILE } from "@stella/contracts/telemetry/anonymous-counts";
 import { loadLocalPreferences } from "@stella/node-shared/preferences/local-preferences";
 
-/** Written while this install's last send went to Stella's model signed out; removed once it is on another AI. */
+/**
+ * Written when a message goes to Stella's model signed out, holding the model choice's revision then
+ * (preferences.json `modelRevision`, which goes up on every change of the model choice, by any writer). It
+ * stands only while the revision is unchanged: any switch, even away and back, needs a new message.
+ */
 const STELLA_MODEL_IN_USE_FILE = "stella-model-in-use";
 
 /**
@@ -43,23 +47,56 @@ export class TelemetryEligibility {
 
   eligible(): boolean {
     if (this.safeHasAccount()) return true;
-    if (!runsOnStellaModel(this.options.stellaDataDirPath)) {
+    const revision = this.stellaModelRevision();
+    if (revision === null) {
       this.forgetStellaModel();
       return false;
     }
-    return existsSync(this.inUseFile);
+    let noted: string;
+    try {
+      noted = readFileSync(this.inUseFile, "utf8").trim();
+    } catch {
+      return false;
+    }
+    if (noted === String(revision)) return true;
+    this.forgetStellaModel();
+    return false;
+  }
+
+  /**
+   * The model choice changed (any writer): a Stella-model use noted for an earlier choice no longer stands,
+   * signed in or not, so a later sign-out starts from nothing.
+   */
+  modelChanged(): void {
+    const revision = this.stellaModelRevision();
+    let noted: string | null = null;
+    try {
+      noted = readFileSync(this.inUseFile, "utf8").trim();
+    } catch {}
+    if (noted !== null && (revision === null || noted !== String(revision))) this.forgetStellaModel();
+  }
+
+  /** The model choice's revision while it is Stella's model, else null. */
+  private stellaModelRevision(): number | null {
+    try {
+      if (!runsOnStellaModel(this.options.stellaDataDirPath)) return null;
+      return loadLocalPreferences(this.options.stellaDataDirPath).modelRevision;
+    } catch {
+      return null;
+    }
   }
 
   /** A message was sent from this computer: signed out on Stella's model, that starts its use of it. */
   noteMessageSent(): void {
     if (this.safeHasAccount()) return;
-    if (!runsOnStellaModel(this.options.stellaDataDirPath)) {
+    const revision = this.stellaModelRevision();
+    if (revision === null) {
       this.forgetStellaModel();
       return;
     }
     try {
       mkdirSync(this.telemetryDir, { recursive: true, mode: 0o700 });
-      writeFileSync(this.inUseFile, "", { mode: 0o600 });
+      writeFileSync(this.inUseFile, String(revision), { mode: 0o600 });
     } catch {
       // Not written: this send isn't counted, nothing else changes.
     }

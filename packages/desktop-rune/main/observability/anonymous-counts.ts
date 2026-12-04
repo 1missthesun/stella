@@ -95,7 +95,12 @@ type Intent = {
 };
 type IntentRule =
   /** Once per install (first_run, engine_chosen, first_reply, setup_step, install_source). */
-  | { kind: "once"; event: AnonymousCountEvent }
+  | {
+      kind: "once";
+      event: AnonymousCountEvent;
+      /** first_run counted after its first start (once it could be): when Stella first started, for day one. */
+      startedAtMs?: number;
+    }
   /** Once per install, and only for an install whose first run was counted (plan_connected, signed_in). */
   | { kind: "new-install-once"; event: AnonymousCountEvent }
   | { kind: "day1"; engine: AnonymousCountEngine }
@@ -275,8 +280,9 @@ const SPOOL_DIR = "anonymous-counts-spool";
  */
 const CONSENT_FILE = "anonymous-counts-consent";
 /**
- * Written when Stella first starts on a computer before setup is done (local only, never sent): an install
- * that is first counted later, once it signs in or uses Stella's model, still counts as a new install.
+ * Written when Stella first starts on a computer before setup is done (local only, never sent), holding when
+ * (ms): an install that is first counted later, once it signs in or uses Stella's model, still counts as a new
+ * install, and its first day is still the day it was installed.
  */
 const NEW_INSTALL_FILE = "new-install";
 
@@ -357,7 +363,10 @@ const applyIntent = (state: CountsState, intent: Intent): boolean => {
         return false;
       }
       state.recorded[key] = true;
-      if (rule.event.type === "first_run" && !rule.event.existingInstall) state.firstRunAtMs = intent.atMs;
+      if (rule.event.type === "first_run" && !rule.event.existingInstall) {
+        const started = rule.kind === "once" && Number.isSafeInteger(rule.startedAtMs) ? rule.startedAtMs! : intent.atMs;
+        state.firstRunAtMs = Math.min(started, intent.atMs);
+      }
       push(intent.id, rule.event);
       return true;
     }
@@ -577,7 +586,10 @@ export class AnonymousCounts {
   /** Current counts generation when available and consent reads "on", else null (single consent + generation read). */
   private activeGeneration(): string | null {
     if (!this.available() || this.consent() !== "on") return null;
-    return this.generation();
+    const gen = this.generation();
+    // On again: the next turn-off (or loss of eligibility) makes a generation of its own.
+    if (gen !== null) this.offSeen = false;
+    return gen;
   }
 
   /**
@@ -633,8 +645,31 @@ export class AnonymousCounts {
     if (getOnboardingCompleted(this.options.stellaDataDirPath) || existsSync(this.statePath)) return;
     try {
       mkdirSync(path.dirname(this.newInstallPath), { recursive: true, mode: 0o700 });
-      writeFileSync(this.newInstallPath, "", { flag: "a", mode: 0o600 });
+      writeFileSync(this.newInstallPath, String(Date.now()), { flag: "wx", mode: 0o600 });
     } catch {}
+  }
+
+  /** When this install first started, from NEW_INSTALL_FILE (written once); undefined when not noted. */
+  private firstStartedAtMs(): number | undefined {
+    try {
+      const at = Number(readFileSync(this.newInstallPath, "utf8").trim());
+      return Number.isSafeInteger(at) && at > 0 ? at : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** Counts may be written down and sent now (setting on, this install eligible, generation known). */
+  allowed(): boolean {
+    return !this.stopped && this.active();
+  }
+
+  /** The model choice changed (any writer): a switch away from Stella's model, signed out, stops counts at once. */
+  async modelChanged(): Promise<void> {
+    if (this.stopped) return;
+    this.options.eligibility.modelChanged();
+    this.syncLauncherMarker();
+    if (this.activeGeneration() === null) await this.discardIfOff();
   }
 
   status(): AnonymousCountsStatus {
@@ -741,7 +776,8 @@ export class AnonymousCounts {
   /** The stella.sh guide this install was downloaded from, once. */
   async recordInstallSource(guide: string): Promise<void> {
     if (this.stopped || !isInstallGuideId(guide)) return;
-    this.installGuide = guide;
+    // Kept for this install's first count only, and never when counts are turned off.
+    if (readAnonymousCountsConsent(this.options.stellaDataDirPath) === "on") this.installGuide = guide;
     const gen = this.activeGeneration();
     if (gen === null) return;
     const queued = await this.note(() => [
@@ -799,10 +835,16 @@ export class AnonymousCounts {
   private firstRunIntents(): Intent[] {
     const existingInstall =
       getOnboardingCompleted(this.options.stellaDataDirPath) && !existsSync(this.newInstallPath);
+    const firstRun = this.wanted("first_run", {
+      kind: "once",
+      event: { type: "first_run", existingInstall },
+      ...(existingInstall ? {} : { startedAtMs: this.firstStartedAtMs() }),
+    });
     return [
-      ...this.wanted("first_run", { kind: "once", event: { type: "first_run", existingInstall } }),
-      // Found in this run before the counts could go (signed out on another AI then): counted now.
-      ...(this.installGuide
+      ...firstRun,
+      // The guide this install came from, found in this run before it could be counted: part of its first count
+      // only (it isn't kept for a count that comes later).
+      ...(this.installGuide && firstRun.length > 0
         ? this.wanted("install_source", { kind: "once", event: { type: "install_source", guide: this.installGuide } })
         : []),
     ];
@@ -894,10 +936,16 @@ export class AnonymousCounts {
   private async discardIfOff(): Promise<void> {
     if (!this.available() || this.consent() !== "off") return;
     if (!this.offSeen) {
-      // Turned off outside Settings (preferences.json edited), or off at start: a new
-      // generation as Settings makes, so nothing from before can go if it is turned on again.
+      // Turned off outside Settings (preferences.json edited), off at start, or no longer eligible (signed out,
+      // moved off Stella's model): a new generation as Settings makes, so nothing from before can go if it is
+      // turned on again, and nothing waiting or on its way leaves.
       this.offSeen = true;
       this.pendingGen ??= randomUUID();
+      this.spoolDrained = false;
+      this.inFlight?.abort();
+      this.unspooled = [];
+      if (this.retryTimer) clearTimeout(this.retryTimer);
+      this.retryTimer = null;
       await this.writeGeneration();
     }
     await this.merge().catch(() => false);

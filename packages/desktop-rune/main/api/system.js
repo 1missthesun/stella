@@ -325,7 +325,7 @@ const readModelPreferencesStamp = (stellaAppDir) => {
  * Tells every window when this computer's model choices change, whoever changed them: another
  * window, a paired device through this computer's store, or the runtime. Open pickers follow.
  */
-const watchLocalModelPreferences = (stellaAppDir) => {
+const watchLocalModelPreferences = (stellaAppDir, onChanged) => {
     let stamp = readModelPreferencesStamp(stellaAppDir);
     let timer = null;
     const check = () => {
@@ -334,6 +334,10 @@ const watchLocalModelPreferences = (stellaAppDir) => {
         if (next === null || next === stamp)
             return;
         stamp = next;
+        try {
+            onChanged?.();
+        }
+        catch {}
         preferencesLocalModelsChanged.broadcast(BrowserWindow.getAllWindows());
     };
     try {
@@ -357,7 +361,7 @@ export const createSystemApi = (options) => {
     const stellaAppDir = options.getStellaAppDir();
     if (stellaAppDir) {
         cleanupRetiredLocalLlmOAuthCredentials(stellaAppDir);
-        watchLocalModelPreferences(stellaAppDir);
+        watchLocalModelPreferences(stellaAppDir, options.onModelPreferencesChanged);
     }
 
 
@@ -933,6 +937,8 @@ export const createSystemApi = (options) => {
                     mirrorAccount: setOptions?.mirrorAccount === true,
                 });
                 if (!state.enabled) {
+                    // What this process holds goes too, so turning it on again soon can't send it.
+                    await Promise.resolve(options.discardTelemetry?.()).catch(() => undefined);
                     const telemetryDir = path.join(stellaAppDir, "telemetry");
                     const spoolNames = await readdir(telemetryDir).catch(() => []);
                     await Promise.all(spoolNames

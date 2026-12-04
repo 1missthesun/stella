@@ -60,6 +60,8 @@ type TrackerState = {
   /** When this install first saw a newer published version than `running` offered; null while it isn't behind. */
   behindSince: number | null;
   versions: SeenVersion[];
+  /** A launcher return-from noted while counts couldn't go: never counted. */
+  quietReturnedFrom?: string;
 };
 
 export type UpdateWait = { version: string; cause: UpdateWaitCause } | null;
@@ -74,6 +76,11 @@ type UpdateOutcomesOptions = {
    * still checked and put back if it fails, so a move of the published source isn't read as applied yet.
    */
   settled: () => boolean;
+  /**
+   * Counts may go now (AnonymousCounts.allowed: setting on, signed in or using Stella's model). While they may
+   * not, nothing is tracked: what happens then is never sent later, and tracking starts afresh from what runs.
+   */
+  allowed: () => boolean;
   record: (event: UpdateOutcomeEvent) => Promise<void>;
   log?: (event: string, data: Record<string, unknown>) => void;
 };
@@ -106,6 +113,9 @@ const parseState = (value: unknown): TrackerState => {
     running: typeof raw.running === "string" && SHA.test(raw.running) ? raw.running : null,
     behindSince: Number.isSafeInteger(raw.behindSince) ? (raw.behindSince as number) : null,
     versions,
+    ...(typeof raw.quietReturnedFrom === "string" && SHA.test(raw.quietReturnedFrom)
+      ? { quietReturnedFrom: raw.quietReturnedFrom }
+      : {}),
   };
 };
 
@@ -211,7 +221,7 @@ export class UpdateOutcomes {
    */
   private async launcherReturned(state: TrackerState, published: string, upstream: string, now: number): Promise<boolean> {
     const left = await this.git(["rev-parse", "--verify", "--quiet", `${RETURNED_FROM_REF}^{commit}`]);
-    if (!left || !SHA.test(left) || (await this.contains(published, left))) return false;
+    if (!left || !SHA.test(left) || left === state.quietReturnedFrom || (await this.contains(published, left))) return false;
     const version = await this.git(["merge-base", left, upstream]);
     if (!version || !SHA.test(version) || (await this.contains(published, version))) return false;
     const entry = this.track(state, version, now);
@@ -292,6 +302,19 @@ export class UpdateOutcomes {
       const settled = this.options.settled();
       if (!settled && !state.running) return;
       const published = settled ? head : state.running!;
+      if (!this.options.allowed()) {
+        // Counts can't go: what runs now is the baseline, with nothing seen, so nothing from now is sent later.
+        const left = await this.git(["rev-parse", "--verify", "--quiet", `${RETURNED_FROM_REF}^{commit}`]);
+        const quiet = left && SHA.test(left) ? left : state.quietReturnedFrom;
+        const baseline: TrackerState = {
+          running: published,
+          behindSince: null,
+          versions: [],
+          ...(quiet ? { quietReturnedFrom: quiet } : {}),
+        };
+        if (JSON.stringify(baseline) !== JSON.stringify(state)) await this.save(baseline);
+        return;
+      }
       if (state.running !== published) {
         changed = true;
         const forward = state.running !== null && (await this.contains(published, state.running));

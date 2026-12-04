@@ -7280,6 +7280,8 @@ static bool setupCountsGen(string &gen) {
 // The generation a stage starts in, read again a few times before it counts as unknown
 // (what it counts then is never sent: it can't be shown to be from after a turn-off).
 static string setupStageGen() {
+    // Started while counts may not go (off, or not sure): never counted, whatever comes later.
+    if (setupCountsState() != SetupCountsOn) return SETUP_GEN_UNKNOWN;
     string gen;
     for (int tries = 0; tries < 4; tries++) {
         if (setupCountsGen(gen)) return gen;
@@ -7582,7 +7584,8 @@ static long long setupCountsRound() {
     DWORD status = setupPost(endpoint, payload, &answer, &retryAfter);
     bool stripped = false;
     // A worker from before the attempt number or startup details: the same events without them.
-    if (status == 400 && setup_strip_newer(&payload[0])) {
+    if (status == 400 && setupCountsState() == SetupCountsOn && setupCountsGen(genNow) && genNow == gen &&
+        setup_strip_newer(&payload[0])) {
         payload.resize(strlen(payload.c_str()));
         stripped = true;
         status = setupPost(endpoint, payload, &answer, &retryAfter);
@@ -7684,7 +7687,7 @@ static void setupBegin(int stage, const char *step) {
             // Counted as it starts, so an install that never says how it ended still shows:
             // the stage file holds the line until it is queued, all under the queue's lock.
             string line;
-            if (state != SetupCountsOff)
+            if (state == SetupCountsOn)
                 line = setupCountLine(uuidV4(), kSetupStageNames[SetupInstall], "started", string(), nullptr, 0, nullptr, attempt);
             SetupQueueLock queue;
             if (!line.empty()) {
@@ -7722,7 +7725,7 @@ static void setupEnd(int stage, const char *outcome, const string &failure = str
         bool failed = !strcmp(outcome, "failed");
         if (stage == SetupInstall && failed) gInstallFailed = true;
         string line;
-        if (setupCountsState() != SetupCountsOff)
+        if (setupCountsState() == SetupCountsOn)
             line = setupCountLine(gSetup[stage].eventId, kSetupStageNames[stage], outcome,
                                   strcmp(outcome, "done") ? gSetup[stage].step : string(),
                                   failed ? setup_failure_cause(failure.c_str()) : nullptr, wallMs() - gSetup[stage].startedMs,
@@ -7745,7 +7748,7 @@ static void setupNoteAbandoned() {
             string text;
             if (!readFile(setupStageFile(stage), text)) continue;
             mj_value *json = mj_parse(text.data(), text.size());
-            if (json && state != SetupCountsOff) {
+            if (json && state == SetupCountsOn) {
                 const char *pending = mj_get_string(json, "pending"), *ended = mj_get_string(json, "eventId");
                 const mj_value *named = mj_get(json, "gen");
                 double started = 0, at = 0;

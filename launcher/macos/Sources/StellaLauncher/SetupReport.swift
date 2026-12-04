@@ -214,6 +214,8 @@ final class SetupReport {
     /// The generation a stage starts in, read again a few times before it counts as unknown (what it counts
     /// then is never sent: it can't be shown to be from after a turn-off).
     private func stageGen() -> String {
+        // Started while counts may not go (off, or not sure): never counted, whatever comes later.
+        guard countsState == .on else { return Self.genUnknown }
         for _ in 0..<4 {
             if let gen = countsGen { return gen }
             usleep(50_000)
@@ -425,7 +427,7 @@ final class SetupReport {
             if state == .on { attempt = claimAttempt(id: installId()) }
             // Counted as it starts, so an install that never says how it ended still shows: the stage
             // file holds the line until it is queued, all under the queue's lock.
-            let line = state == .off ? nil : countLine(UUID().uuidString.lowercased(), stage.rawValue, "started", step: nil,
+            let line = state != .on ? nil : countLine(UUID().uuidString.lowercased(), stage.rawValue, "started", step: nil,
                                                        cause: nil, ms: 0, attempt: attempt)
             withQueueLock {
                 if let line {
@@ -468,7 +470,7 @@ final class SetupReport {
             return
         }
         if stage == .install && outcome == "failed" { installFailed = true }
-        let line = countsState == .off ? nil : countLine(run.eventId, stage.rawValue, outcome,
+        let line = countsState != .on ? nil : countLine(run.eventId, stage.rawValue, outcome,
                                                          step: outcome == "done" ? nil : run.step,
                                                          cause: outcome == "failed" ? Self.cause(failure ?? "") : nil,
                                                          ms: Self.nowMs() - run.startedMs, startup: startup)
@@ -489,7 +491,7 @@ final class SetupReport {
             for stage in Stage.allCases {
                 let file = stageFile(stage)
                 guard let data = try? Data(contentsOf: file) else { continue }
-                if state != .off, let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
+                if state == .on, let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
                     let started = (json["startedAtMs"] as? NSNumber)?.int64Value ?? 0
                     let at = (json["atMs"] as? NSNumber)?.int64Value ?? started
                     // The generation it started in (none: a stage file from before them, the first); nothing is
@@ -801,7 +803,7 @@ final class SetupReport {
         }
         var result = post(batch), stripped = false
         // A worker from before the attempt number or startup details: the same events without them.
-        if result.status == 400, batch.contains(where: { $0.contains(SetupStartup.key) || $0.contains(",\"attempt\":") }) {
+        if result.status == 400, countsState == .on, countsGen == gen, batch.contains(where: { $0.contains(SetupStartup.key) || $0.contains(",\"attempt\":") }) {
             stripped = true
             result = post(batch.map { Self.withoutAttempt(SetupStartup.withoutDetails($0)) })
         }

@@ -6,6 +6,7 @@ import s from "./showcase-scenes.module.css";
 export type SceneProps = {
   time: number;
   paused: boolean;
+  playing?: boolean;
   reduced: boolean;
   onSeek: (nextTime: number) => void;
 };
@@ -1006,8 +1007,24 @@ function FlapWord({ text, amber = false }: { text: string; amber?: boolean }) {
   );
 }
 
+type StayCard = {
+  id: string;
+  name: string;
+  detail: string;
+  img: string;
+};
+
+const STAY_CARDS: readonly StayCard[] = [
+  { id: "casa-alfama", name: "Casa Alfama", detail: "River terrace · €184/night", img: "/landing/showcase/casa-alfama.webp" },
+  { id: "bairro-loft", name: "Bairro Loft", detail: "Three bedrooms · €152/night", img: "/landing/showcase/lisbon-tram.webp" },
+  { id: "principe-real", name: "Príncipe Real", detail: "Big kitchen · €171/night", img: "/landing/showcase/casa-alfama.webp" },
+  { id: "lx-rooftop", name: "LX Rooftop", detail: "Sunset views · €139/night", img: "/landing/showcase/lisbon-tram.webp" },
+];
+
 export function ChangesScene({ time }: SceneProps) {
-  const [manualSwipe, setManualSwipe] = useState(0);
+  const [cardIndex, setCardIndex] = useState(0);
+  const [savedIds, setSavedIds] = useState<Record<string, boolean>>({});
+  const [hasSwiped, setHasSwiped] = useState(false);
   const beat = time < 2.6 ? 0 : time < 5.6 ? 1 : time < 8.4 ? 2 : 3;
 
   // Brief hot-reload focus blur right as Stella rewrites herself
@@ -1031,8 +1048,28 @@ export function ChangesScene({ time }: SceneProps) {
     (time >= 5.7 && time < 7.0) ||
     (time >= 8.3 && time < 9.3);
 
-  const autoSwiped = time >= 4.2;
-  const savedCard = (manualSwipe + (autoSwiped ? 1 : 0)) % 2 === 1;
+  const frontCard = STAY_CARDS[cardIndex]!;
+  const backCard = STAY_CARDS[(cardIndex + 1) % STAY_CARDS.length]!;
+  const autoSavedFront = !hasSwiped && cardIndex === 0 && time >= 4.2;
+  const isFrontSaved = Boolean(savedIds[frontCard.id]) || autoSavedFront;
+  const savedCount = Object.values(savedIds).filter(Boolean).length + (!hasSwiped && autoSavedFront ? 1 : 0);
+
+  const handleSaveCard = () => {
+    setHasSwiped(true);
+    setSavedIds((prev) => ({ ...prev, [frontCard.id]: true }));
+    setCardIndex((idx) => (idx + 1) % STAY_CARDS.length);
+  };
+
+  const handleNextCard = () => {
+    setHasSwiped(true);
+    setSavedIds((prev) => {
+      if (!prev[frontCard.id]) return prev;
+      const next = { ...prev };
+      delete next[frontCard.id];
+      return next;
+    });
+    setCardIndex((idx) => (idx + 1) % STAY_CARDS.length);
+  };
 
   return (
     <div className={s.scene}>
@@ -1135,10 +1172,11 @@ export function ChangesScene({ time }: SceneProps) {
                     ) : (
                       <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
                         <div style={{ fontSize: 12, fontWeight: 540, color: "rgba(255,255,255,0.72)" }}>
-                          Found four that sleep six 😎
+                          Found four that sleep six 😎{savedCount > 0 ? ` · ${savedCount} saved` : ""}
                         </div>
                         <div className={s.swipeDeck} onClick={stopClick}>
                           <div
+                            key={`back-${backCard.id}`}
                             className={s.swipeCard}
                             style={{
                               transform: "translateX(-10px) rotate(-4deg) scale(0.95)",
@@ -1146,42 +1184,44 @@ export function ChangesScene({ time }: SceneProps) {
                             }}
                           >
                             {/* eslint-disable-next-line @next/next/no-img-element */}
-                            <img src="/landing/showcase/lisbon-tram.webp" alt="Bairro Loft" className={s.swipeCardImg} />
+                            <img src={backCard.img} alt={backCard.name} className={s.swipeCardImg} />
                             <div className={s.swipeCardOverlay}>
-                              <div style={{ fontSize: 13, fontWeight: 700, color: "#fff" }}>Bairro Loft</div>
-                              <div style={{ fontSize: 11, color: "rgba(255,255,255,0.72)" }}>Three bedrooms · €152</div>
+                              <div style={{ fontSize: 13, fontWeight: 700, color: "#fff" }}>{backCard.name}</div>
+                              <div style={{ fontSize: 11, color: "rgba(255,255,255,0.72)" }}>{backCard.detail}</div>
                             </div>
                           </div>
 
                           <div
+                            key={`front-${frontCard.id}`}
                             className={s.swipeCard}
+                            data-front-card={frontCard.id}
                             style={{
-                              transform: savedCard ? "translateX(14px) rotate(5deg)" : "translateX(0) rotate(0deg)",
+                              transform: isFrontSaved ? "translateX(8px) rotate(2.5deg)" : "translateX(0) rotate(0deg)",
                             }}
                           >
                             {/* eslint-disable-next-line @next/next/no-img-element */}
-                            <img src="/landing/showcase/casa-alfama.webp" alt="Casa Alfama" className={s.swipeCardImg} />
+                            <img src={frontCard.img} alt={frontCard.name} className={s.swipeCardImg} />
                             <div className={s.swipeCardOverlay}>
-                              {savedCard ? <span className={s.swipeSavedTag}>♥ Saved</span> : null}
-                              <div style={{ fontSize: 14, fontWeight: 700, color: "#fff" }}>Casa Alfama</div>
-                              <div style={{ fontSize: 11.5, color: "rgba(255,255,255,0.78)" }}>River terrace · €184/night</div>
+                              {isFrontSaved ? <span className={s.swipeSavedTag}>♥ Saved</span> : null}
+                              <div style={{ fontSize: 14, fontWeight: 700, color: "#fff" }}>{frontCard.name}</div>
+                              <div style={{ fontSize: 11.5, color: "rgba(255,255,255,0.78)" }}>{frontCard.detail}</div>
                             </div>
                           </div>
 
                           <div className={s.swipeControls}>
                             <button
                               type="button"
-                              aria-label="Save card"
+                              aria-label={`Save ${frontCard.name}`}
                               className={`${s.swipeActionBtn} ${s.swipeActionLike}`}
-                              onClick={() => setManualSwipe((n) => n + 1)}
+                              onClick={handleSaveCard}
                             >
                               ♥
                             </button>
                             <button
                               type="button"
-                              aria-label="Next card"
+                              aria-label={`Skip ${frontCard.name}`}
                               className={s.swipeActionBtn}
-                              onClick={() => setManualSwipe((n) => n + 1)}
+                              onClick={handleNextCard}
                             >
                               ✕
                             </button>

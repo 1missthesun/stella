@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ComponentType } from "react";
+import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type ComponentType, type MouseEvent } from "react";
 import { prefersReducedMotion } from "./motion";
 import {
   AgentsScene,
@@ -91,6 +91,7 @@ export function ProductShowcase() {
   const rootRef = useRef<HTMLDivElement>(null);
   const fillRef = useRef<HTMLSpanElement>(null);
   const elapsedRef = useRef(0);
+  const summaryId = useId();
 
   const reduced = useSyncExternalStore(
     subscribeReducedMotion,
@@ -101,12 +102,13 @@ export function ProductShowcase() {
   const [index, setIndex] = useState(0);
   const [sceneTime, setSceneTime] = useState(0);
   const [visible, setVisible] = useState(false);
+  const [focusWithin, setFocusWithin] = useState(false);
   const [userPaused, setUserPaused] = useState<boolean | null>(null);
 
   const chapter = CHAPTERS[index]!;
   const ActiveScene = chapter.Component;
   const paused = userPaused ?? reduced;
-  const displayTime = reduced && userPaused === null && sceneTime === 0 ? chapter.heroTime : sceneTime;
+  const displayTime = paused && userPaused === null && sceneTime === 0 ? chapter.heroTime : sceneTime;
 
   useEffect(() => {
     const el = rootRef.current;
@@ -121,7 +123,7 @@ export function ProductShowcase() {
     return () => seenIo.disconnect();
   }, []);
 
-  const shouldPlay = visible && !paused;
+  const shouldPlay = visible && !paused && !focusWithin;
 
   useEffect(() => {
     if (!shouldPlay) return;
@@ -174,42 +176,63 @@ export function ProductShowcase() {
   const selectChapter = useCallback(
     (nextIndex: number) => {
       const target = CHAPTERS[nextIndex]!;
-      const startAt = reduced ? target.heroTime : 0;
+      const isPaused = userPaused ?? reduced;
+      const startAt = isPaused ? target.heroTime : 0;
       elapsedRef.current = startAt;
       setSceneTime(startAt);
       if (fillRef.current) {
         fillRef.current.style.transform = `scaleX(${(startAt / target.duration).toFixed(4)})`;
       }
-      if (!reduced) setUserPaused(false);
       if (nextIndex !== index) {
         setIndex(nextIndex);
       }
     },
-    [index, reduced],
+    [index, reduced, userPaused],
   );
 
   const togglePlay = useCallback(() => {
     setUserPaused((p) => !(p ?? reduced));
   }, [reduced]);
 
+  const handleFrameClick = useCallback(
+    (e: MouseEvent<HTMLDivElement>) => {
+      const target = e.target as HTMLElement | null;
+      if (target?.closest("button, a, input, select, textarea, [role='button']")) return;
+      togglePlay();
+    },
+    [togglePlay],
+  );
+
   return (
     <div ref={rootRef} className={s.showcase} aria-label="Stella in action">
       <div className={s.stage}>
+        <p id={summaryId} className={s.srOnly}>
+          {chapter.summary}
+        </p>
         <div
           className={s.frame}
           data-chapter={chapter.id}
-          role="button"
-          tabIndex={0}
-          aria-label={paused ? `Play ${chapter.label}` : `Pause ${chapter.label}`}
-          onClick={togglePlay}
-          onKeyDown={(e) => {
-            if (e.key === " " || e.key === "Enter") {
-              e.preventDefault();
-              togglePlay();
+          data-playing={shouldPlay ? "1" : "0"}
+          role="region"
+          aria-roledescription="interactive demo"
+          aria-label={chapter.label}
+          aria-describedby={summaryId}
+          onClick={handleFrameClick}
+          onFocusCapture={() => setFocusWithin(true)}
+          onBlurCapture={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+              setFocusWithin(false);
             }
           }}
         >
-          <ActiveScene key={chapter.id} time={displayTime} paused={paused} reduced={reduced} onSeek={handleSeek} />
+          <ActiveScene
+            key={chapter.id}
+            time={displayTime}
+            paused={paused}
+            playing={shouldPlay}
+            reduced={reduced}
+            onSeek={handleSeek}
+          />
 
           {paused && reduced ? (
             <span className={s.playOverlay} aria-hidden="true">

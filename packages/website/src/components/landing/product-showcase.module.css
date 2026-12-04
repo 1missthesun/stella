@@ -11,6 +11,18 @@
   gap: clamp(16px, 2.2svh, 24px);
 }
 
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
 .frame {
   position: relative;
   width: 100%;
@@ -21,12 +33,12 @@
   box-shadow:
     0 0 0 1px rgba(255, 255, 255, 0.1),
     0 50px 120px -30px rgba(0, 0, 0, 0.85);
-  cursor: pointer;
 }
 
-.frame:focus-visible {
-  outline: 2px solid rgba(255, 255, 255, 0.7);
-  outline-offset: 4px;
+.frame[data-playing="0"] *,
+.frame[data-playing="0"] *::before,
+.frame[data-playing="0"] *::after {
+  animation-play-state: paused !important;
 }
 
 .playOverlay {

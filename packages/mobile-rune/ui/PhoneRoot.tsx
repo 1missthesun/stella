@@ -17,6 +17,7 @@ import { AiConsentLayer } from "./phone/ai-consent/AiConsentLayer";
 import "./phone/attachment-files";
 import "./phone/save-file";
 import { ViewLocationLayer } from "./phone/view-location/ViewLocationLayer";
+import { CarPlayBridge } from "./carplay/CarPlayBridge";
 import { usePhoneOnboardingShown } from "./phone/onboarding/state";
 import { usePhoneFocusOpen } from "./phone/ConversationFocus";
 
@@ -109,6 +110,7 @@ export function PhoneRoot() {
       <LegacyUnsentLayer />
       <AiConsentLayer />
       <ViewLocationLayer />
+      <CarPlayBridge />
     </window>
   );
 }

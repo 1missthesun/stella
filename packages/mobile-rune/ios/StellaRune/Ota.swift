@@ -107,7 +107,7 @@ final class Ota {
     var info: [String: Any] = ["source": "baked", "jsVersion": base.jsVersion, "abi": base.abi, "channel": base.channel]
     guard enabled, base.channel != "none" else { return (baked, info) }
     // Coming back to the app looks again (at most every 30 min), once this run's UI is up.
-    NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+    PhoneScreen.observe(.active) { [weak self] in
       guard let self, App.shared.firstContentMs > 0, self.running == nil || self.trialOver else { return }
       self.check()
     }
@@ -135,8 +135,9 @@ final class Ota {
         try? fm.removeItem(at: dir)
         s.current = nil
       } else {
+        // On trial from when the phone's screen shows it (`started`): a launch for the car screen
+        // alone has no UI to judge it by.
         running = c
-        if UIApplication.shared.applicationState != .background { s.inFlight = id }
         save(s)
         collectGarbage(s)
         info["source"] = "ota"
@@ -152,13 +153,13 @@ final class Ota {
     return (baked, info)
   }
 
-  /// The JS has started: an OTA bundle's trial begins (main thread).
+  /// The JS has started (main thread, at launch, before any screen): an OTA bundle's trial runs
+  /// while the phone's screen shows the app, from its scene coming to the front.
   func started() {
     guard running != nil else { return }
-    let nc = NotificationCenter.default
-    nc.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in self?.paused() }
-    nc.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in self?.resumed() }
-    armWatchdog()
+    PhoneScreen.observe(.background) { [weak self] in self?.paused() }
+    PhoneScreen.observe(.foreground) { [weak self] in self?.resumed() }
+    if PhoneScreen.inFront { resumed() }
   }
 
   /// The bundle threw while it evaluated (JSRuntime, on the JS thread).

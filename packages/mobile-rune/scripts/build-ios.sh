@@ -91,7 +91,7 @@ xcrun --sdk "$sdk" swiftc -O ${swift_defines[@]+"${swift_defines[@]}"} -target "
   -Xlinker -dead_strip ${link_entitlements[@]+"${link_entitlements[@]}"} \
   -framework UIKit -framework Metal -framework QuartzCore -framework JavaScriptCore -framework CoreText \
   -framework CoreGraphics -framework CoreVideo -framework CoreMedia -framework AVFoundation -framework IOSurface \
-  -framework Security -framework SafariServices -framework PhotosUI -framework Photos -framework UniformTypeIdentifiers -framework UserNotifications -framework Network -framework AudioToolbox -framework AuthenticationServices -framework StoreKit -framework QuickLookThumbnailing -framework MetricKit \
+  -framework Security -framework SafariServices -framework PhotosUI -framework Photos -framework UniformTypeIdentifiers -framework UserNotifications -framework Network -framework AudioToolbox -framework AuthenticationServices -framework StoreKit -framework QuickLookThumbnailing -framework MetricKit -framework CarPlay \
   -framework CoreFoundation -framework Foundation -framework SystemConfiguration -lc++ -liconv -lresolv \
   -o "$app/StellaRune"
 cp "$here/ios/StellaRune/Info.plist" "$app/Info.plist"

@@ -27,18 +27,21 @@ final class App {
   private var reloads = 0
   /// The folder of the app.js this process runs: the app's resources, or an over-the-air bundle's (Ota.swift).
   private var bundleDir = Bundle.main.resourceURL!
+  /// The phone's window, once its scene has connected (Scenes.swift); nil while the app runs for
+  /// the car screen alone.
   var window: UIWindow?
+  /// The Rune view's controller, made at launch and put in the phone's window when it comes.
+  private let root = RootController()
+  /// The light or dark mode TS asked for (`colorScheme`), for a window that comes later.
+  private var style: UIUserInterfaceStyle = .unspecified
   var firstFrameMs: Double = 0
   var firstContentMs: Double = 0
 
-  func boot(in window: UIWindow) {
-    self.window = window
+  /// Starts the engine and the JS at launch, before any screen: the phone's window joins with
+  /// `attach`, and a launch from the car screen alone runs without one.
+  func start() {
     // The engine reports to stderr (`stella-engine: …`): Diagnostics keeps it in Documents/engine.log.
-    let vc = RootController()
-    window.backgroundColor = .systemBackground
-    window.rootViewController = vc
-    window.makeKeyAndVisible()
-    let rune = vc.rune
+    let rune = root.rune
     self.rune = rune
     NativeFields.shared.container = rune
     NativeWebViews.shared.container = rune
@@ -54,7 +57,7 @@ final class App {
       guard let m = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
       App.shared.native(m)
     }, me)
-    let dark = window.traitCollection.userInterfaceStyle == .dark
+    let dark = UIScreen.main.traitCollection.userInterfaceStyle == .dark
     rune.onContentVisible = { Ota.shared.contentVisible() }
     rune.onFirstFrame = { [weak self] in
       self?.firstFrameMs = (CACurrentMediaTime() - processStart) * 1000
@@ -90,8 +93,8 @@ final class App {
       "model": UIDevice.current.model,
       "deviceName": UIDevice.current.name,
       "scale": UIScreen.main.scale,
-      "width": window.bounds.width,
-      "height": window.bounds.height,
+      "width": UIScreen.main.bounds.width,
+      "height": UIScreen.main.bounds.height,
       "dark": dark,
       "processStartMs": processStart * 1000,
       "locale": Locale.preferredLanguages.first ?? "en",
@@ -128,6 +131,33 @@ final class App {
     #endif
   }
 
+  /// The phone's scene connected: the Rune view goes in its window.
+  func attach(_ window: UIWindow) {
+    self.window = window
+    window.backgroundColor = .systemBackground
+    window.overrideUserInterfaceStyle = style
+    window.rootViewController = root
+    window.makeKeyAndVisible()
+  }
+
+  /// The phone's scene went away (the app keeps running for the car screen); a later one attaches again.
+  func detach(_ window: UIWindow?) {
+    guard let window, window === self.window else { return }
+    window.rootViewController = nil
+    self.window = nil
+  }
+
+  /// A link the system opened the app with (its scene's URL contexts): the JS's `open-url`.
+  func open(url: URL) {
+    #if STELLA_DEV
+    if DebugDriver.handle(url) { return }
+    #endif
+    // The share extension bringing the app forward: the composer takes what was shared (ShareInbox.swift).
+    if ShareHandoff.isOpenURL(url) { ShareInbox.shared.nudge(); return }
+    let json = (try? JSONSerialization.data(withJSONObject: ["t": "open-url", "url": url.absoluteString])).flatMap { String(data: $0, encoding: .utf8) } ?? ""
+    js.deliver(line: json)
+  }
+
   /// Messages from the engine for the native side.
   func native(_ m: [String: Any]) {
     switch m["t"] as? String {
@@ -143,10 +173,11 @@ final class App {
       command(m)
     case "colorScheme":
       if let d = m["dark"] as? Bool {
-        window?.overrideUserInterfaceStyle = d ? .dark : .light
+        style = d ? .dark : .light
       } else {
-        window?.overrideUserInterfaceStyle = .unspecified
+        style = .unspecified
       }
+      window?.overrideUserInterfaceStyle = style
     case "selection":
       break
     default:
@@ -156,7 +187,7 @@ final class App {
 
   /// Commands from TS (through the engine's `native` commands or `__native.post`).
   func command(_ m: [String: Any]) {
-    if Pickers.shared.handle(m) || Menus.shared.handle(m) || Push.shared.handle(m) || Mic.shared.handle(m) || VoicePeer.shared.handle(m) || SignIn.shared.handle(m) || Store.shared.handle(m) || QRScanner.shared.handle(m) || VideoPoster.shared.handle(m) || PdfPages.shared.handle(m) || FileThumbs.shared.handle(m) || ShareInbox.shared.handle(m) || HomeWidget.shared.handle(m) { return }
+    if Pickers.shared.handle(m) || Menus.shared.handle(m) || Push.shared.handle(m) || Mic.shared.handle(m) || CarPlay.shared.handle(m) || Speech.shared.handle(m) || VoicePeer.shared.handle(m) || SignIn.shared.handle(m) || Store.shared.handle(m) || QRScanner.shared.handle(m) || VideoPoster.shared.handle(m) || PdfPages.shared.handle(m) || FileThumbs.shared.handle(m) || ShareInbox.shared.handle(m) || HomeWidget.shared.handle(m) { return }
     let cmd = (m["cmd"] as? String) ?? (m["t"] as? String) ?? ""
     switch cmd {
     case "clipboard.writeText", "clipboard.writeHTML":
@@ -255,6 +286,8 @@ final class App {
     NativeFields.shared.removeAll()
     NativeWebViews.shared.removeAll()
     _ = VoicePeer.shared.handle(["cmd": "voice.close"])
+    _ = Speech.shared.handle(["cmd": "tts.stop"])
+    CarPlay.shared.jsGone()
     let next = JSRuntime()
     next.onAppCommand = { [weak self] m in self?.command(m) }
     js = next
@@ -271,7 +304,7 @@ final class App {
       env["bundle"] = bootEnv["bundle"]
       env["ota"] = info
     }
-    env["dark"] = window?.traitCollection.userInterfaceStyle == .dark
+    env["dark"] = (window?.traitCollection ?? UIScreen.main.traitCollection).userInterfaceStyle == .dark
     // A dev sign-in's one-time token was spent by the first run.
     if var vars = env["env"] as? [String: String] {
       vars.removeValue(forKey: "STELLA_OTT")
@@ -319,7 +352,6 @@ final class RootController: UIViewController {
 
 @main
 final class AppDelegate: UIResponder, UIApplicationDelegate {
-  var window: UIWindow?
   func application(_ app: UIApplication, didFinishLaunchingWithOptions opts: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
     // First: it keeps the last run's log and catches crashes from here on.
     Diagnostics.shared.start()
@@ -331,9 +363,8 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
     Trace.mark("app.didFinishLaunching")
     #endif
     Push.shared.setUp()
-    let w = UIWindow(frame: UIScreen.main.bounds)
-    window = w
-    App.shared.boot(in: w)
+    // The phone's window comes with its scene (PhoneSceneDelegate); the car's list with its own (CarPlay.swift).
+    App.shared.start()
     Store.shared.start()
     // Dictation's microphone prepares itself whenever the app comes to the front.
     Mic.shared.setUp()
@@ -348,16 +379,8 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
     Push.shared.didFail(error)
   }
 
-  func application(_ app: UIApplication, open url: URL, options: [UIApplication.OpenURLOptionsKey: Any] = [:]) -> Bool {
-    #if STELLA_DEV
-    if DebugDriver.handle(url) { return true }
-    #endif
-    // The share extension bringing the app forward: the composer takes what was shared (ShareInbox.swift).
-    if ShareHandoff.isOpenURL(url) { ShareInbox.shared.nudge(); return true }
-    let json = (try? JSONSerialization.data(withJSONObject: ["t": "open-url", "url": url.absoluteString])).flatMap { String(data: $0, encoding: .utf8) } ?? ""
-    App.shared.js.deliver(line: json)
-    return true
-  }
+  // Links the app is opened with come to its scene (PhoneSceneDelegate), and which delegate a
+  // scene gets is in Info.plist's `UIApplicationSceneManifest`: the phone's window or the car screen.
 }
 
 enum Haptics {

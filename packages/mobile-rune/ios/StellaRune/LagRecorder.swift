@@ -100,12 +100,13 @@ final class LagRecorder {
     nc.addObserver(forName: .NSProcessInfoPowerStateDidChange, object: nil, queue: .main) { [weak self] _ in self?.stateChanged("lowPower") }
     nc.addObserver(forName: ProcessInfo.thermalStateDidChangeNotification, object: nil, queue: .main) { [weak self] _ in self?.stateChanged("thermal") }
     nc.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { [weak self] _ in self?.memoryWarnings += 1 }
-    nc.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in
+    // The phone's screen (Scenes.swift): the app can be in front for the car screen alone.
+    PhoneScreen.observe(.foreground) { [weak self] in
       self?.foregrounded = CACurrentMediaTime()
       self?.cappedLogged = false
       self?.lastContinued = false
     }
-    nc.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
+    PhoneScreen.observe(.background) { [weak self] in
       self?.close(now: CACurrentMediaTime())
       self?.closeJsStall(now: CACurrentMediaTime())
       self?.writeMoments()

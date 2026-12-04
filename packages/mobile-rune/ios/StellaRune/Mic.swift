@@ -49,6 +49,8 @@ final class Mic {
   private var observers: [NSObjectProtocol] = []
   /// A live voice call (VoicePeer) owns the microphone and the session meanwhile.
   private var heldForVoice = false
+  /// A reply is being read aloud (Speech.swift) on the playback session.
+  private var speaking = false
   /// Defer automatic `didBecomeActive` prewarm until after the first launch has settled (App.swift
   /// calls `prewarm()` 1.5 s after the first frame), so CoreAudio setup never contends with cold launch.
   private var launchSettled = false
@@ -86,7 +88,7 @@ final class Mic {
       self.prewarm()
     }
     nc.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
-      guard let self, !self.running else { return }
+      guard let self, !self.running, !self.speaking else { return }
       self.queue.async { self.release() }
     }
     // Another part of iOS reset or reconfigured the session: prepare again before the next tap.
@@ -142,7 +144,7 @@ final class Mic {
   /// microphone: that waits for the first tap).
   func prewarm() {
     launchSettled = true
-    guard !running, !heldForVoice, UIApplication.shared.applicationState == .active, AVAudioApplication.shared.recordPermission == .granted else { return }
+    guard !running, !heldForVoice, !speaking, UIApplication.shared.applicationState == .active, AVAudioApplication.shared.recordPermission == .granted else { return }
     queue.async { try? self.prepare() }
   }
 
@@ -176,8 +178,44 @@ final class Mic {
     }
   }
 
+  /// A reply read aloud (Speech.swift) takes the session for playback: spoken audio that ducks
+  /// other apps' sound (a car's music), on the speaker or the car rather than the earpiece. A
+  /// recording in progress keeps it (`done(false)`). Main thread in and out.
+  func forSpeech(_ done: @escaping (Bool) -> Void) {
+    guard !running, !heldForVoice else { return done(false) }
+    speaking = true
+    queue.async {
+      let session = AVAudioSession.sharedInstance()
+      if self.prepared { self.setTapGen(0); self.dropEngine(); self.prepared = false }
+      var ok = true
+      do {
+        try session.setCategory(.playback, mode: .spokenAudio, options: [.duckOthers, .interruptSpokenAudioAndMixWithOthers])
+        try session.setActive(true)
+      } catch {
+        ok = false
+        Mic.log("speech session: \(error.localizedDescription)")
+      }
+      DispatchQueue.main.async { done(ok) }
+    }
+  }
+
+  /// The reply stopped: other apps' sound comes back up, and the microphone is prepared again for
+  /// the next tap while the app is in front.
+  func speechDone() {
+    guard speaking else { return }
+    speaking = false
+    guard !running else { return }
+    queue.async {
+      try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+      try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
+    }
+    prewarm()
+  }
+
   private func start(_ m: [String: Any], gen: Int) {
     if running { finish(reason: "ended") }
+    // Talking over a reply read aloud stops it.
+    if speaking { _ = Speech.shared.handle(["cmd": "tts.stop"]) }
     self.gen = gen
     let begin = {
       self.queue.async {

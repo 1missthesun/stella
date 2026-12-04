@@ -171,12 +171,29 @@ final class RuneView: UIView {
     link.add(to: .main, forMode: .common)
     self.link = link
     allowDrawableTimeout()
+    // It starts at launch before any screen (App.start): out of sight, drawing nothing, until the
+    // phone's window holds it and its scene is in front. A frame asked of a layer on no screen
+    // would wait a second for a drawable that never comes.
+    if !onScreen { backgrounded = true; link.isPaused = true }
     let nc = NotificationCenter.default
-    nc.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in self?.enterBackground() }
-    nc.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in self?.enterForeground() }
+    // The phone's scene, not the app: with a car screen up the app is in front even while the phone is locked.
+    PhoneScreen.observe(.background) { [weak self] in self?.enterBackground() }
+    PhoneScreen.observe(.foreground) { [weak self] in self?.enterForeground() }
+    // Also on becoming active: the scene can start or come back without a willEnterForeground.
+    PhoneScreen.observe(.active) { [weak self] in self?.enterForeground() }
     nc.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { [weak self] _ in self?.memoryLow() }
-    // Also on becoming active: the app can start or come back without a willEnterForeground.
-    nc.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in self?.enterForeground() }
+  }
+
+  /// In a window whose scene is on the phone's screen.
+  private var onScreen: Bool {
+    guard let s = window?.windowScene else { return false }
+    return s.activationState == .foregroundActive || s.activationState == .foregroundInactive
+  }
+
+  override func didMoveToWindow() {
+    super.didMoveToWindow()
+    guard host != nil else { return }
+    if window == nil { enterBackground() } else if onScreen { enterForeground() }
   }
 
   func wake() {

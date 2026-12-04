@@ -219,7 +219,7 @@ final class Push: NSObject, UNUserNotificationCenterDelegate {
 
   func userNotificationCenter(_ c: UNUserNotificationCenter, willPresent n: UNNotification, withCompletionHandler done: @escaping (UNNotificationPresentationOptions) -> Void) {
     PhoneRequests.event("push", ["kind": "received", "notification": Push.describe(n)])
-    done(UIApplication.shared.applicationState == .active ? [] : [.banner, .list, .sound])
+    done(PhoneScreen.isActive ? [] : [.banner, .list, .sound])
   }
 
   func userNotificationCenter(_ c: UNUserNotificationCenter, didReceive r: UNNotificationResponse, withCompletionHandler done: @escaping () -> Void) {

@@ -23,6 +23,7 @@ import WebKit
 ///   menu?pick=n                  the open menu's, sheet's or alert's nth item (an alert past its last: Cancel)
 ///   perf?start=label | stop=label  frame recording (Documents/perf-<label>.json)
 ///   jsprof?start | stop=name       JavaScriptCore's sampling profiler (Documents/jsprof-<name>.json)
+///   carplay?row=<id> | voice=send|cancel   a tap on the car screen's list or its voice screen's buttons
 ///   mic?warm=0|1                 the prepared microphone let go, or prepared again
 ///   net?offline=1|0              requests and sockets fail as with no connection (also STELLA_OFFLINE=1)
 ///   mic?reconfigure=1 | stall=1  a recording's engine stopped as by a hardware change, or silently
@@ -240,6 +241,9 @@ enum DebugDriver {
       // offline=1|0: the app's requests and sockets fail as with no connection, or work again.
       let offline = q["offline"] == "1"
       App.shared.js.perform { App.shared.js.setSimulatedOffline(offline) }
+    case "/carplay":
+      // row=<id> | voice=send|cancel: the car screen's taps (CarPlay.swift).
+      CarPlay.shared.debug(q)
     case "/mic":
       // The prepared microphone let go (warm=0) or prepared again (warm=1), to weigh what holding it costs.
       // reconfigure=1 / stall=1: a recording's engine stopped as another app's sound makes iOS stop

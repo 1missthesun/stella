@@ -135,26 +135,40 @@ final class Diagnostics: NSObject, MXMetricManagerSubscriber {
     installCrashHandlers()
     MXMetricManager.shared.add(self)
     let nc = NotificationCenter.default
-    nc.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in self?.set(state: "background") }
-    nc.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in self?.set(state: "inactive") }
-    nc.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+    // On screen means the phone's: the app also runs for the car screen alone (Scenes.swift).
+    PhoneScreen.observe(.background) { [weak self] in self?.set(state: "background") }
+    PhoneScreen.observe(.inactive) { [weak self] in self?.set(state: "inactive") }
+    PhoneScreen.observe(.active) { [weak self] in
       guard let self else { return }
       self.set(state: self.run["contentAt"] == nil ? "launching" : "foreground")
     }
     nc.addObserver(forName: UIApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in self?.set(state: "background") }
-    // A UI that hasn't appeared 12 s after launch: keep this run's log now (the JS may never send it).
-    DispatchQueue.main.asyncAfter(deadline: .now() + 12) { [weak self] in
-      guard let self, self.run["contentAt"] == nil else { return }
-      AppLog.shared.write("error", "the app's UI hasn't appeared 12 s after launch")
-      self.snapshot(reason: "no-content")
+    // A UI that hasn't appeared 12 s after the phone's screen first showed the app: keep this run's
+    // log now (the JS may never send it).
+    var armed = false
+    PhoneScreen.observe(.foreground) { [weak self] in
+      guard !armed else { return }
+      armed = true
+      DispatchQueue.main.asyncAfter(deadline: .now() + 12) { [weak self] in
+        guard let self, self.run["contentAt"] == nil else { return }
+        AppLog.shared.write("error", "the app's UI hasn't appeared 12 s after launch")
+        self.snapshot(reason: "no-content")
+      }
     }
+  }
+
+  /// The car screen showed the app while the phone's doesn't: a run that ends before the phone
+  /// shows it ended out of sight, not while launching.
+  func carScreenShown() {
+    guard run["contentAt"] == nil, !PhoneScreen.inFront else { return }
+    set(state: "background")
   }
 
   /// The UI drew its first content (App `firstContent`).
   func contentShown() {
     guard run["contentAt"] == nil else { return }
     run["contentAt"] = Self.iso()
-    set(state: UIApplication.shared.applicationState == .active ? "foreground" : "inactive")
+    set(state: PhoneScreen.isActive ? "foreground" : PhoneScreen.inFront ? "inactive" : "background")
   }
 
   /// This run's log as a report now (the JS saw its UI fail: `diag.snapshot`).

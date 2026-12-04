@@ -3717,8 +3717,15 @@ export const driveDomain = {
     },
     // The cloud drive tool's delete, deleted and restore (cloud-drive-tool.ts).
     "drive.moveToTrash": async (ctx: OwnerContext, raw: unknown) => {
-      const paths = stringList(record(raw).paths).slice(0, DRIVE_TRASH_MAX_ITEMS);
+      const input = record(raw);
+      const paths = stringList(input.paths).slice(0, DRIVE_TRASH_MAX_ITEMS);
       if (paths.length === 0) throw invalid("A delete names at least one drive path.");
+      // The same compare-and-delete as the public call, so a guarded delete is never run unguarded.
+      if (input.expectedUpdatedAt !== undefined) {
+        const expected = finiteNumber(input.expectedUpdatedAt);
+        if (expected === undefined) throw invalid("expectedUpdatedAt must be a number.");
+        return moveToTrash(ctx, paths, true, expected);
+      }
       return moveToTrash(ctx, paths);
     },
     "drive.trash": (ctx: OwnerContext, raw: unknown) => {

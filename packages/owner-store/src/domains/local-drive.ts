@@ -205,6 +205,38 @@ export const LOCAL_DRIVE_TRASH_MIGRATION = {
   ],
 };
 
+/**
+ * One stamp floor for the whole local Drive: every write's `updated_at` is above every stamp before
+ * it (two uploads in one millisecond, a restore over a newer file, a path deleted and written
+ * again), so a path never shows the same `updatedAt` for two versions. That is what makes
+ * `drive.moveToTrash`'s `expectedUpdatedAt` a real version check.
+ */
+export const LOCAL_DRIVE_VERSION_FLOOR_MIGRATION = {
+  id: "localDrive.7-version-floor",
+  statements: [
+    `CREATE TABLE local_drive_version_floor (
+       id INTEGER PRIMARY KEY CHECK (id = 1),
+       stamp INTEGER NOT NULL
+     )`,
+    `INSERT INTO local_drive_version_floor (id, stamp)
+       SELECT 1, COALESCE(MAX(stamp), 0) FROM (
+         SELECT MAX(updated_at) AS stamp FROM local_drive_files
+         UNION ALL SELECT MAX(updated_at) FROM local_drive_trash
+       )`,
+  ],
+};
+
+/** The next write stamp: now, or just above the last one. Call inside the write's transaction. */
+const nextVersionStamp = (ctx: OwnerCoreContext): number => {
+  const floor = ctx.db.one<{ stamp: number }>("SELECT stamp FROM local_drive_version_floor WHERE id = 1")?.stamp ?? 0;
+  const stamp = Math.max(Date.now(), ctx.now, floor + 1);
+  ctx.db.run(
+    "INSERT INTO local_drive_version_floor (id, stamp) VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET stamp = excluded.stamp",
+    stamp,
+  );
+  return stamp;
+};
+
 const TRASH_RETENTION_MS = DRIVE_TRASH_RETENTION_DAYS * 24 * 60 * 60_000;
 const TRASH_LIST_DEFAULT = 100;
 const TRASH_LIST_MAX = 500;
@@ -525,7 +557,6 @@ const restoreEntries = (ctx: OwnerCoreContext, blobs: LocalDriveBlobs, ids: read
       if (!entry) return null;
       const taken = (path: string) => ctx.db.one("SELECT 1 AS found FROM local_drive_files WHERE path = ?", path) !== null;
       const root = entry.kind === "folder" && taken(entry.path) ? (freeSiblingPath(ctx.db, entry.path) ?? entry.path) : entry.path;
-      const now = Math.max(Date.now(), ctx.now);
       let renamed = 0;
       for (const row of ctx.db.all<TrashFileRow>("SELECT * FROM local_drive_trash WHERE entry = ? ORDER BY path", id)) {
         let path = root === entry.path || !row.path.startsWith(`${entry.path}/`) ? row.path : `${root}${row.path.slice(entry.path.length)}`;
@@ -548,7 +579,7 @@ const restoreEntries = (ctx: OwnerCoreContext, blobs: LocalDriveBlobs, ids: read
           row.content_type,
           row.source,
           row.created_at,
-          Math.max(now, row.updated_at + 1),
+          nextVersionStamp(ctx),
         );
       }
       ctx.db.run(
@@ -610,6 +641,7 @@ export const createLocalDrive = (blobs: LocalDriveBlobs): CoreDomain => ({
     LOCAL_DRIVE_RECEIPT_BLOB_MIGRATION,
     LOCAL_DRIVE_BLOB_INDEX_MIGRATION,
     LOCAL_DRIVE_TRASH_MIGRATION,
+    LOCAL_DRIVE_VERSION_FLOOR_MIGRATION,
   ],
   calls: {
     "drive.prepareUpload": {
@@ -696,7 +728,7 @@ export const createLocalDrive = (blobs: LocalDriveBlobs): CoreDomain => ({
             }
             const contentType = args.contentType ? normalizeContentType(args.contentType) : pending.content_type;
             const blob = blobs.name();
-            const now = Date.now();
+            const now = nextVersionStamp(ctx);
             ctx.db.run("DELETE FROM local_drive_uploads WHERE upload_id = ?", pending.upload_id);
             ctx.db.run(
               `INSERT INTO local_drive_files (path, file_id, blob, upload_id, upload_blob, name, size_bytes, content_type, source, created_at, updated_at)

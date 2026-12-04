@@ -44,7 +44,11 @@ export function Input(raw: InputProps) {
   const over = useRef<HTMLDivElement | null>(null);
   const latest = useRef(p);
   latest.current = p;
-  const reported = useRef<string | null>(null);
+  // What typing reported that the owner hasn't echoed back yet, oldest first. A view's owner runs in
+  // a worker, so its echo of "S" can arrive after "Su" was typed: an echo of anything still in here
+  // is the owner catching up, not a change, and writing it would drop what was typed since.
+  const reported = useRef<string[]>([]);
+  const lastValue = useRef<string | undefined>(undefined);
   const lines = useRef("");
   const h = useHost({ ...p, onKey: undefined, onPaste: undefined, keys: undefined, keysPass: undefined } as BoxProps, "rin");
   const s = h.props.style;
@@ -124,13 +128,22 @@ export function Input(raw: InputProps) {
   useLayoutEffect(() => {
     const f = field.current;
     if (!f) return;
-    if (p.value !== undefined && p.value !== f.value && p.value !== reported.current) {
-      const focused = document.activeElement === f;
-      const atEnd = f.selectionStart === f.value.length;
-      f.value = p.value;
-      if (focused && atEnd) f.setSelectionRange(p.value.length, p.value.length);
+    if (p.value !== undefined && p.value !== lastValue.current) {
+      lastValue.current = p.value;
+      const pending = reported.current;
+      const echo = pending.indexOf(p.value);
+      if (echo >= 0) {
+        pending.splice(0, echo + 1);
+      } else {
+        pending.length = 0;
+        if (p.value !== f.value) {
+          const focused = document.activeElement === f;
+          const atEnd = f.selectionStart === f.value.length;
+          f.value = p.value;
+          if (focused && atEnd) f.setSelectionRange(p.value.length, p.value.length);
+        }
+      }
     }
-    reported.current = null;
     grow();
     if (p.marks?.length) syncMarks();
   }, [p.value, p.minLines, p.maxLines, p.maxH, p.pt, p.pb, p.py, p.pad, lh, p.marks]);
@@ -173,7 +186,10 @@ export function Input(raw: InputProps) {
 
   const onInput = (e: React.FormEvent<Field>) => {
     const v = e.currentTarget.value;
-    reported.current = v;
+    const pending = reported.current;
+    pending.push(v);
+    // An owner that never echoes (an uncontrolled field) mustn't grow this forever.
+    if (pending.length > 64) pending.splice(0, pending.length - 64);
     grow();
     latest.current.onInput?.(v);
   };

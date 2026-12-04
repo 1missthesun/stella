@@ -32,6 +32,7 @@ type ServerSelection = {
 };
 
 const PENDING_PICK_RETRY_MS = 30_000;
+const PENDING_PICK_RETRY_MAX_MS = 10 * 60_000;
 
 const isStellaDefault = (execution: CloudExecutionSelection): boolean =>
   execution.engine === "stella" && execution.model === "stella/default";
@@ -69,6 +70,8 @@ const createSelectionController = (accountId: string) => {
   let queue: Promise<void> = Promise.resolve();
   let disposed = false;
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Failed pushes in a row: each try again waits twice as long (jittered), up to PENDING_PICK_RETRY_MAX_MS. */
+  let retryAttempts = 0;
 
   const readPending = (): PendingPick | null => {
     try {
@@ -109,13 +112,15 @@ const createSelectionController = (accountId: string) => {
 
   const scheduleRetry = () => {
     if (retryTimer !== null || disposed) return;
+    const ceiling = Math.min(PENDING_PICK_RETRY_MAX_MS, PENDING_PICK_RETRY_MS * 2 ** retryAttempts);
+    retryAttempts += 1;
     retryTimer = globalThis.setTimeout(() => {
       retryTimer = null;
       schedule(async () => {
         const local = await readLocal();
         if (local && readPending()) await pushLocal(local);
       });
-    }, PENDING_PICK_RETRY_MS);
+    }, ceiling / 2 + Math.random() * (ceiling / 2));
   };
 
   /**
@@ -214,6 +219,7 @@ const createSelectionController = (accountId: string) => {
       scheduleRetry();
       throw error;
     }
+    retryAttempts = 0;
     settle(accountHolds, local.modelRevision);
     const latest = readPending();
     if (latest && sameCloudExecution(latest.execution, derived)) {

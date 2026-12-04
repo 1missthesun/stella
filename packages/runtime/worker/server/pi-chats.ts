@@ -58,6 +58,7 @@ import {
 import type * as HostBus from "./host-bus.js";
 import { noteTaskStarted, type TaskStatusHere } from "../../kernel/upkeep/computer-cleanup.js";
 import type { OpenSession } from "./sessions.js";
+import { tokenSubject } from "../../kernel/runner/backend-session.js";
 
 type DesktopChats = import("@stella/agent/host/desktop-chats").DesktopChats;
 
@@ -770,6 +771,10 @@ export const piChatsFor = (
       },
       flushClaudeSessions: async () => {
         await session.runnerCell.get()?.flushClaudeSessionSync(15_000);
+      },
+      account: () => {
+        const auth = session.runnerCell.get()?.getStellaSiteAuth();
+        return auth ? tokenSubject(auth.authToken) : null;
       },
       journal: (conversationId) =>
         conversationId.startsWith("local_")

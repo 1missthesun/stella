@@ -1,4 +1,5 @@
 import { serverNow, steadyNow } from "@stella/contracts/server-clock";
+import { CONVERSATION_GONE_RECHECK_MS, isConversationGone } from "@stella/contracts/conversation-gone";
 import { BackendRequestError } from "@stella/contracts/backend/client";
 import {
   applyUsageLimitCard,
@@ -189,11 +190,17 @@ const CLAUDE_SIGN_IN_EPISODE_GRACE_MS = 45 * 60_000;
 const CLAUDE_SIGN_IN_BACK_AFTER_MS = 60_000;
 const CLAUDE_SIGN_IN_ALERT_AFTER_MS = 8 * 60_000;
 const FOLLOW_MS = 2_000;
+/** How long resuming a chat whose account is known waits for this computer's sign-in to be read. */
+const ACCOUNT_WAIT_MS = 20_000;
+/** Longest wait between follow imports while they keep failing (each failure doubles it from FOLLOW_MS). */
+const FOLLOW_BACKOFF_MAX_MS = 60_000;
+const GONE_RECHECK_MS = CONVERSATION_GONE_RECHECK_MS;
 const BRAIN_TTL_MS = 5_000;
 const BRAIN_WATCH_MS = 10_000;
 const BRAIN_HANDOFF_WAIT_MS = 5 * 60_000;
 const EXECUTION_CONTEXT_TTL_MS = 1_000;
 const PROVIDER_RETRY_MS = 5_000;
+const PROVIDER_RETRY_MAX_MS = 5 * 60_000;
 const DIRECTORY_TIMEOUT_MS = 5_000;
 const AGENT_MESSAGE_TIMEOUT_MS = 15_000;
 const AGENT_MOVE_TIMEOUT_MS = 25_000;
@@ -289,6 +296,8 @@ export type DesktopChatsOptions = {
   shellEnv?(target: { conversationId: string; agentId?: string; cwd: string }): Record<string, string> | undefined;
   tools?(conversationId: string): StellaToolHost;
   journal?(conversationId: string): DesktopJournal | undefined;
+  /** The Stella account signed in here (its owner id), or null signed out: a cloud chat is synced and resumed only for its own account. */
+  account?(): string | null;
   claudeCodeEngine?: ClaudeCodeEngine;
   claudeCodeProblem?(): Promise<string | undefined>;
   antigravityCliEngine?: ClaudeCodeEngine;
@@ -591,10 +600,41 @@ export function desktopChats(options: DesktopChatsOptions) {
     }).catch((error: unknown) => options.report(error));
     await saving;
   };
+  // Which account each cloud chat belongs to: `owner` once its journal answered for that account, `not` the accounts
+  // the cloud said it isn't in (404/410). Chats stay on disk across sign-ins; one of another account isn't synced or
+  // resumed under the account signed in now, and comes back when its own account signs in again.
+  const ownersFile = path.join(directory, "owners.json");
+  type ChatOwner = { owner?: string; not?: string[] };
+  let owners: Promise<Record<string, ChatOwner>> | undefined;
+  const ownerIndex = () =>
+    (owners ??= readFile(ownersFile, "utf8").then(
+      (text) => JSON.parse(text) as Record<string, ChatOwner>,
+      (): Record<string, ChatOwner> => ({}),
+    ));
+  const noteChatOwner = async (conversationId: string, next: (current: ChatOwner) => ChatOwner) => {
+    const index = await ownerIndex();
+    const before = JSON.stringify(index[conversationId] ?? {});
+    index[conversationId] = next(index[conversationId] ?? {});
+    if (JSON.stringify(index[conversationId]) === before) return;
+    const text = JSON.stringify(index);
+    saving = saving.then(async () => {
+      await mkdir(directory, { recursive: true });
+      await writeFile(`${ownersFile}.tmp`, text);
+      await rename(`${ownersFile}.tmp`, ownersFile);
+    }).catch((error: unknown) => options.report(error));
+    await saving;
+  };
+  /** A cloud chat known to belong to another account than the one signed in now. */
+  const otherAccountsChat = async (conversationId: string): Promise<boolean> => {
+    const account = options.account?.() ?? null;
+    if (!account || conversationId.startsWith("local_")) return false;
+    const known = (await ownerIndex())[conversationId];
+    return known?.owner !== undefined ? known.owner !== account : (known?.not?.includes(account) ?? false);
+  };
   const environments = desktopEnvironments(options.workspace, options.shellEnv);
   const brains = new Map<
     string,
-    { record: PiBrainRecord | null; host: PiBrainRecord | null; away?: PiChatBrainAway; at: number; failed?: true }
+    { record: PiBrainRecord | null; host: PiBrainRecord | null; away?: PiChatBrainAway; at: number; failed?: true; gone?: true }
   >();
   const otherHost = (record: PiBrainRecord | null) =>
     record && !(record.host === "device" && record.deviceId === options.deviceId) ? record : null;
@@ -613,7 +653,7 @@ export function desktopChats(options: DesktopChatsOptions) {
   };
   const rememberBrain = (
     conversationId: string,
-    entry: { record: PiBrainRecord | null; host: PiBrainRecord | null; away?: PiChatBrainAway; failed?: true },
+    entry: { record: PiBrainRecord | null; host: PiBrainRecord | null; away?: PiChatBrainAway; failed?: true; gone?: true },
     readAt = steadyNow(),
   ) => {
     const before = brains.get(conversationId);
@@ -630,8 +670,14 @@ export function desktopChats(options: DesktopChatsOptions) {
     let record: PiBrainRecord | null;
     try {
       record = await brain.read();
-    } catch {
-      rememberBrain(conversationId, { record: known?.record ?? null, host: null, failed: true });
+    } catch (error) {
+      // Not there for this account (404/410): it runs here, and asking again gets the same answer until GONE_RECHECK_MS.
+      rememberBrain(conversationId, {
+        record: known?.record ?? null,
+        host: null,
+        failed: true,
+        ...(isConversationGone(error) ? { gone: true as const } : {}),
+      });
       return null;
     }
     const { host, away } = await hostOfRecord(conversationId, record);
@@ -724,6 +770,7 @@ export function desktopChats(options: DesktopChatsOptions) {
   };
   const recheckBrainHost = async (conversationId: string): Promise<PiBrainRecord | null> => {
     const known = brains.get(conversationId);
+    if (known?.gone && steadyNow() - known.at < GONE_RECHECK_MS) return null;
     if (!known || known.failed) {
       expireBrain(conversationId);
       return await brainHost(conversationId);
@@ -1579,7 +1626,9 @@ export function desktopChats(options: DesktopChatsOptions) {
         // A finished trial: the resumed turn fails with the sign-in prompt instead of retrying.
         if (!options.siteAuth() && /sign_in_required/.test(String(error))) return;
         if (attempt === 0 && options.siteAuth()) options.report(error);
-        await new Promise((resolve) => setTimeout(resolve, PROVIDER_RETRY_MS));
+        // Twice as long after each failure, up to PROVIDER_RETRY_MAX_MS, so a model that won't resolve isn't asked every 5 s.
+        const delay = Math.min(PROVIDER_RETRY_MAX_MS, PROVIDER_RETRY_MS * 2 ** Math.min(attempt, 8));
+        await new Promise((resolve) => setTimeout(resolve, delay * (0.8 + Math.random() * 0.4)));
       }
     }
   };
@@ -2308,7 +2357,8 @@ export function desktopChats(options: DesktopChatsOptions) {
             })
             .catch((error: unknown) => options.report(error));
         }
-        const journal = options.journal?.(conversationId);
+        // Another account's chat isn't synced under this one: its journal would only say "not found".
+        const journal = (await otherAccountsChat(conversationId)) ? undefined : options.journal?.(conversationId);
         // A chat kept here from before it had a journal: its history goes in before anything new.
         if (journal?.appendHistory && journal.takeFresh?.()) {
           await historyRecords({ harness, root })
@@ -2329,6 +2379,17 @@ export function desktopChats(options: DesktopChatsOptions) {
                 }
               },
               onUsageLimit: (card, at) => noteCloudUsageLimit(conversationId, card, at),
+              onAccount: (inAccount) => {
+                const account = options.account?.() ?? null;
+                if (!account) return;
+                void noteChatOwner(conversationId, (current) =>
+                  inAccount
+                    ? { owner: account }
+                    : current.owner === account
+                      ? { not: [account] }
+                      : { ...current, not: [...(current.not ?? []).filter((id) => id !== account), account].slice(-8) },
+                ).catch((error: unknown) => options.report(error));
+              },
               // A view restored on any device lands in its file here (when it's here); Stella reads it in the conversation.
               onViewRestore: async (card) => {
                 await applyViewRestore(options.dataDir, { filePath: card.filePath, source: card.source, createdAt: card.createdAt, restoredFrom: card.restoredFrom ?? card.createdAt, told: "orchestrator" });
@@ -2396,6 +2457,8 @@ export function desktopChats(options: DesktopChatsOptions) {
         idleCheck.unref?.();
         undo.push(() => clearInterval(idleCheck));
         let following = false;
+        let followFailures = 0;
+        let followAfter = 0;
         let brainReadAt = 0;
         const followCheck = setInterval(() => {
           if (opened?.watchers && shared && steadyNow() - brainReadAt >= BRAIN_WATCH_MS) {
@@ -2404,10 +2467,20 @@ export function desktopChats(options: DesktopChatsOptions) {
           }
           if (!shared || following || !opened) return;
           if (opened.watchers > 0 || !shared.turnOpen()) return;
+          if (steadyNow() < followAfter) return;
           following = true;
           void shared
             .importNow()
-            .catch((error: unknown) => options.report(error))
+            .then(() => {
+              followFailures = 0;
+              followAfter = 0;
+            })
+            .catch((error: unknown) => {
+              // Each failure in a row waits twice as long, up to a minute, so a server that keeps refusing isn't asked every 2 s.
+              if (followFailures === 0) options.report(error);
+              followFailures += 1;
+              followAfter = steadyNow() + Math.min(FOLLOW_BACKOFF_MAX_MS, FOLLOW_MS * 2 ** followFailures) * (0.8 + Math.random() * 0.4);
+            })
             .finally(() => {
               following = false;
             });
@@ -3833,7 +3906,20 @@ export function desktopChats(options: DesktopChatsOptions) {
     },
     async resumeActive(): Promise<ResumedChat[]> {
       const resumed: ResumedChat[] = [];
-      for (const conversationId of await activeSet()) {
+      // A chat whose account is known waits for this computer's sign-in to be read (it lands a moment after start):
+      // another account's chat stays as it was, still listed as active, until its own account signs in here again.
+      const index = await ownerIndex().catch((): Record<string, ChatOwner> => ({}));
+      const ids = [...(await activeSet())];
+      const known = (id: string) => !id.startsWith("local_") && index[id] !== undefined;
+      let waitedForAccount = false;
+      for (const conversationId of [...ids.filter((id) => !known(id)), ...ids.filter(known)]) {
+        if (known(conversationId) && !waitedForAccount) {
+          waitedForAccount = true;
+          for (let waited = 0; !options.account?.() && waited < ACCOUNT_WAIT_MS; waited += 500) {
+            await new Promise((resolve) => setTimeout(resolve, 500));
+          }
+        }
+        if (await otherAccountsChat(conversationId).catch(() => false)) continue;
         const chat = await open(conversationId).catch((error: unknown) => {
           options.report(error);
           return undefined;

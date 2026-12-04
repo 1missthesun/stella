@@ -1688,7 +1688,7 @@ export class StellaRuntimeHost {
       }
       if (isCloudHandedOff(status)) finish();
     };
-    placed.subscription = bridge.watchDispatch(dispatch.dispatchId, onStatus);
+    placed.subscription = bridge.watchDispatch(dispatch.dispatchId, onStatus, dispatch);
     onStatus(dispatch);
     return { runId, userMessageId };
   }

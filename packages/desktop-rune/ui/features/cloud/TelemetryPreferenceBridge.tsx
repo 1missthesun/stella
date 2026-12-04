@@ -4,6 +4,7 @@ import { useBackendValue } from "@/platform/backend/use-backend-view";
 import { useCloudConversationSession } from "@/global/auth/hooks/use-cloud-conversation-session";
 
 const RETRY_MS = 30_000;
+const RETRY_MAX_MS = 10 * 60_000;
 const wakeListeners = new Set<() => void>();
 
 export const wakeTelemetryAccountSync = (): void => {
@@ -29,6 +30,7 @@ function AccountTelemetryBridge() {
     const system = window.desktop?.system;
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
+    let failures = 0;
     const apply = async () => {
       try {
         if (accountSet === false) {
@@ -48,7 +50,11 @@ function AccountTelemetryBridge() {
           telemetryEnabled: false,
         });
       } catch {
-        if (!cancelled) timer = setTimeout(() => void apply(), RETRY_MS);
+        if (cancelled) return;
+        // Each try again waits twice as long as the last (jittered), up to RETRY_MAX_MS.
+        const ceiling = Math.min(RETRY_MAX_MS, RETRY_MS * 2 ** failures);
+        failures += 1;
+        timer = setTimeout(() => void apply(), ceiling / 2 + Math.random() * (ceiling / 2));
       }
     };
     void apply();

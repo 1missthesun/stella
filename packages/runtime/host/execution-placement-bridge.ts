@@ -89,6 +89,15 @@ const DISPATCH_WATCH_POLL_MS = 750;
 // only re-reads it this often (in case a frame was lost) and once after each
 // reconnect; without pushes it polls every DISPATCH_WATCH_POLL_MS.
 const DISPATCH_WATCH_PUSHED_POLL_MS = 30_000;
+/** Failed reads back off from DISPATCH_WATCH_POLL_MS up to this. */
+const DISPATCH_WATCH_MAX_BACKOFF_MS = 60_000;
+/** A watch still open this long is given up on: no dispatch runs that long. */
+const DISPATCH_WATCH_MAX_AGE_MS = 24 * 3_600_000;
+/** Exponential backoff with jitter: the nth retry waits between half and all of base * 2^(n-1), capped. */
+const jitteredBackoffMs = (baseMs: number, capMs: number, attempt: number) => {
+  const ceiling = Math.min(capMs, baseMs * 2 ** Math.max(0, attempt - 1));
+  return Math.round(ceiling / 2 + Math.random() * (ceiling / 2));
+};
 const UNWATCHED_DISPATCHES_KEPT = 32;
 const DEVICE_PRESENCE_SILENCE_MS = 3 * DEVICE_PRESENCE_PING_INTERVAL_MS + 2_000;
 const DEVICE_PRESENCE_PROBE_MS = 5_000;
@@ -621,15 +630,19 @@ export class ExecutionPlacementBridge {
     return dispatch;
   }
 
+  /** `known` is the dispatch as last seen, the base of the failed status sent when the gate no longer has it. */
   watchDispatch(
     dispatchId: string,
     onStatus: (dispatch: DispatchSummary) => void,
+    known?: DispatchSummary,
   ): DispatchWatchHandle {
     let active = true;
+    let last: DispatchSummary | undefined;
     const listeners =
       this.dispatchWatchers.get(dispatchId) ??
       new Set<(dispatch: DispatchSummary) => void>();
     const listener = (dispatch: DispatchSummary) => {
+      last = dispatch;
       if (active) onStatus(dispatch);
     };
     listeners.add(listener);
@@ -639,30 +652,74 @@ export class ExecutionPlacementBridge {
       this.unwatchedDispatches.delete(dispatchId);
       queueMicrotask(() => listener(heard));
     }
-    let readAt = this.steady();
-    const poll = forkInterval(DISPATCH_WATCH_POLL_MS, () => {
+    const startedAt = this.steady();
+    let readAt = startedAt;
+    let failures = 0;
+    let poll: HostTimerHandle | null = null;
+    const schedule = () => {
+      if (!active) return;
+      poll = forkDelayed(
+        failures
+          ? jitteredBackoffMs(DISPATCH_WATCH_POLL_MS, DISPATCH_WATCH_MAX_BACKOFF_MS, failures)
+          : DISPATCH_WATCH_POLL_MS,
+        tick,
+      );
+    };
+    const tick = () => {
       if (!active) return;
       const now = this.steady();
+      if (now - startedAt > DISPATCH_WATCH_MAX_AGE_MS) {
+        this.log("warn", `Stopped watching dispatch ${dispatchId}: it has not ended after ${Math.round(DISPATCH_WATCH_MAX_AGE_MS / 3_600_000)} hours.`);
+        handle.unsubscribe();
+        return;
+      }
       const pushedSince = this.socketProven ? this.dispatchUpdatesAt : null;
       if (
         pushedSince !== null &&
         readAt >= pushedSince &&
         now - readAt < DISPATCH_WATCH_PUSHED_POLL_MS
       ) {
+        schedule();
         return;
       }
       readAt = now;
-      void this.getDispatchStatus(dispatchId)
-        .then((dispatch) => {
-          if (dispatch && isTerminalState(dispatch.state)) handle.unsubscribe();
-        })
-        .catch(() => undefined);
-    });
+      void this.getDispatchStatus(dispatchId).then(
+        (dispatch) => {
+          failures = 0;
+          if (dispatch) {
+            if (isTerminalState(dispatch.state)) handle.unsubscribe();
+            else schedule();
+            return;
+          }
+          // The gate has no such dispatch for this account (purged, or never committed): asking again gets the same
+          // answer, so end the watch and hand the caller the failed shape it already handles.
+          const base = last ?? known;
+          if (base && active) {
+            onStatus({
+              ...base,
+              state: "failed",
+              errorCode: "not_found",
+              errorMessage: "This request is no longer on Stella's servers.",
+            });
+          }
+          handle.unsubscribe();
+        },
+        (error: unknown) => {
+          if (error instanceof PlacementRouteError && !error.retryable) {
+            this.log("warn", `Stopped watching dispatch ${dispatchId}: the owner gate refused (${error.status} ${error.code}).`);
+            handle.unsubscribe();
+            return;
+          }
+          failures += 1;
+          schedule();
+        },
+      );
+    };
     const handle: DispatchWatchHandle = {
       unsubscribe: () => {
         if (!active) return;
         active = false;
-        poll.cancel();
+        poll?.cancel();
         const current = this.dispatchWatchers.get(dispatchId);
         current?.delete(listener);
         if (current && current.size === 0) {
@@ -670,6 +727,7 @@ export class ExecutionPlacementBridge {
         }
       },
     };
+    schedule();
     return handle;
   }
 

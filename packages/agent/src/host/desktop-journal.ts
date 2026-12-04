@@ -11,6 +11,11 @@ import {
   type SafeguardEvent,
 } from "@stella/contracts/safeguard-block";
 import { serverNow } from "@stella/contracts/server-clock";
+import {
+  CONVERSATION_GONE_RECHECK_MS,
+  CONVERSATION_GONE_REASONS,
+  isConversationGone,
+} from "@stella/contracts/conversation-gone";
 import { sameTurnHold, type TurnHold } from "@stella/contracts/turn-hold";
 import { randomUUID } from "node:crypto";
 import type { Context } from "@earendil-works/chord/context";
@@ -239,6 +244,7 @@ const CONFIRM_RETRY_MS = 10_000;
 const UNSENT_RETRY_MS = [1_000, 2_000, 4_000, 8_000, 15_000];
 
 const REFUSED_STOP_WAIT_MS = 30_000;
+const GONE_RECHECK_MS = CONVERSATION_GONE_RECHECK_MS;
 
 const abortOf = (signal: AbortSignal | undefined): Promise<void> =>
   new Promise((resolve) => {
@@ -290,6 +296,12 @@ export const placedTaskGate = (
   });
 };
 
+const beginningSyncId = (turns: readonly MirrorTurn[]): string | undefined => {
+  const beginning = turns.find((turn) => turn.s === "beginning");
+  const match = beginning ? /^pi:(.+):\d+$/.exec(beginning.localTurnId) : null;
+  return match?.[1];
+};
+
 const asJournalMessage = (record: JournalReadRecord): JournalMessage | undefined => {
   if (record.kind !== "message" || !record.role) return undefined;
   const message = record.payload as Message | { $spill?: true } | null;
@@ -315,6 +327,8 @@ export async function journalMirror(args: {
   report: (error: unknown) => void;
   onRemoteTurns?: (turns: PiRemoteTurn[]) => void;
   onUsageLimit?: (card: ClaudeUsageLimitCard, createdAtMs: number) => void;
+  /** The cloud answered for this chat under the account signed in now: true it has it, false it doesn't (404/410). */
+  onAccount?: (inAccount: boolean) => void;
   /** The user restored an earlier version of a view (on any device); Stella reads it in the conversation. */
   onViewRestore?: (card: ViewCard) => Promise<void>;
   safeguardInfo?: (blocked: AssistantMessage) => Promise<SafeguardBlockInfo> | SafeguardBlockInfo;
@@ -345,6 +359,21 @@ export async function journalMirror(args: {
   let activeRelays = 0;
   const unsent = new Map<string, { attempts: number; said: string }>();
   let unsentRetry: ReturnType<typeof setTimeout> | undefined;
+  /**
+   * When the server said this chat's conversation isn't there for the signed-in account (404/410): reads and turn
+   * begins stop asking until GONE_RECHECK_MS later (a sign-in to the account that has it makes the next look work),
+   * and new turns here stay on this computer.
+   */
+  let goneAt: number | undefined;
+  let answered = false;
+  const goneNow = () => goneAt !== undefined && performance.now() - goneAt < GONE_RECHECK_MS;
+  const noteGone = (error: unknown) => {
+    if (!goneNow()) report(error);
+    goneAt = performance.now();
+    answered = false;
+    args.onAccount?.(false);
+  };
+
 
   const retryUnsent = (localTurnId: string, error: unknown) => {
     const said = error instanceof Error ? error.message : String(error);
@@ -372,6 +401,7 @@ export async function journalMirror(args: {
         return true;
       } catch (error) {
         failure = error;
+        if (isConversationGone(error)) break;
       }
     }
     report(failure);
@@ -484,6 +514,7 @@ export async function journalMirror(args: {
       }
     } catch (error) {
       holdsRebuilt = false;
+      if (isConversationGone(error)) throw error;
       report(error);
     }
   };
@@ -656,6 +687,7 @@ export async function journalMirror(args: {
   };
 
   const importNow = (importOptions?: { force?: boolean }): Promise<void> => {
+    if (goneNow()) return Promise.resolve();
     if (importing) {
       if (importOptions?.force) importAgain = true;
       return importing;
@@ -663,7 +695,18 @@ export async function journalMirror(args: {
     importing = (async () => {
       do {
         importAgain = false;
-        await importOnce();
+        try {
+          await importOnce();
+          if (!answered) {
+            answered = true;
+            args.onAccount?.(true);
+          }
+        } catch (error) {
+          // The server's final word for this chat: nothing to take in, and asking again gets the same answer.
+          if (!isConversationGone(error)) throw error;
+          noteGone(error);
+          return;
+        }
       } while (importAgain && !stopped);
     })().finally(() => {
       importing = undefined;
@@ -834,6 +877,10 @@ export async function journalMirror(args: {
       return "refused";
     }
     const journaled = piJournalUserMessage(user as PiUserMessage);
+    if (goneNow()) {
+      await apply([[turn.localTurnId, { e: "refused", reason: "conversation_not_found" }]]);
+      return "refused";
+    }
     try {
       const ack = await journal.begin({
         localTurnId: turn.localTurnId,
@@ -847,9 +894,10 @@ export async function journalMirror(args: {
       await apply([[turn.localTurnId, { e: "begun", leaseToken: ack.leaseToken, ownerGeneration: turn.ownerGeneration, holder }]]);
       return known.get(turn.localTurnId)?.s === "held" ? "held" : "refused";
     } catch (error) {
-      report(error);
+      const reason = (error as { reason?: unknown } | null)?.reason;
+      if (typeof reason === "string" && CONVERSATION_GONE_REASONS.has(reason)) noteGone(error);
+      else report(error);
       if ((error as { refused?: unknown } | null)?.refused !== true) return "transient";
-      const reason = (error as { reason?: unknown }).reason;
       await apply([[turn.localTurnId, { e: "refused", reason: typeof reason === "string" ? reason : "refused" }]]);
       return "refused";
     }
@@ -881,6 +929,11 @@ export async function journalMirror(args: {
           record = await args.readBrain();
           break;
         } catch (error) {
+          // Not there for this account: no other computer holds it either, and the held turn's begin says so next.
+          if (isConversationGone(error)) {
+            noteGone(error);
+            break;
+          }
           report(error);
           await new Promise((resolve) => setTimeout(resolve, CONFIRM_RETRY_MS));
         }
@@ -918,7 +971,15 @@ export async function journalMirror(args: {
     const state = await doc();
     remember(mirrorTurnsOf(state));
     await settleEnding();
-    const syncId = state.syncId ?? randomUUID();
+    // A turn left beginning by an earlier run is begun again under its own id; before its id was kept, the id came
+    // from the turn itself, and one under another id is never begun again, so it ends here instead of staying open.
+    const syncId = state.syncId ?? beginningSyncId(mirrorTurnsOf(state)) ?? randomUUID();
+    const orphans = mirrorTurnsOf(state).filter(
+      (turn) => turn.s === "beginning" && !turn.localTurnId.startsWith(`pi:${syncId}:`),
+    );
+    if (orphans.length > 0) {
+      await apply(orphans.map((turn) => [turn.localTurnId, { e: "refused", reason: "begin_interrupted" }] as const));
+    }
     let mirrored = state.mirrored ?? 0;
     let persistedSyncId = state.syncId;
     let persistedMirrored = state.mirrored ?? 0;
@@ -978,9 +1039,15 @@ export async function journalMirror(args: {
                 ? journaled.clientMsgId
                 : localTurnId;
               const typed = journaled.hidden ? undefined : relayedMessage(relayId, message as PiUserMessage);
-              await apply([[localTurnId, { e: "begin" }]]);
+              await apply([[localTurnId, { e: "begin" }]], (current) => {
+                // The id this turn is begun under: one interrupted by a restart is begun again under the same id.
+                current.syncId = syncId;
+              });
+              persistedSyncId = syncId;
               let unreachable: unknown;
-              const ack = await journal
+              const ack = goneNow()
+                ? (events.push([localTurnId, { e: "refused", reason: "conversation_not_found" }]), undefined)
+                : await journal
                 .begin({
                   localTurnId,
                   clientMsgId:
@@ -996,7 +1063,9 @@ export async function journalMirror(args: {
                     unreachable = error;
                     return undefined;
                   }
-                  report(error);
+                  const refusedFor = (error as { reason?: unknown } | null)?.reason;
+                  if (typeof refusedFor === "string" && CONVERSATION_GONE_REASONS.has(refusedFor)) noteGone(error);
+                  else report(error);
                   if ((error as { code?: unknown } | null)?.code === PI_BRAIN_ELSEWHERE_CODE) {
                     if (typed && journal.relay) {
                       relayed.add(relayId);

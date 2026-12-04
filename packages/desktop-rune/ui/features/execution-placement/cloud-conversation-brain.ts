@@ -9,6 +9,12 @@ import {
   type PiBrainRecord,
   type PiBrainResponse,
 } from "@stella/contracts/turn-plane/pi-brain";
+import {
+  CONVERSATION_GONE_RECHECK_MS,
+  ConversationGoneError,
+  conversationGoneStatus,
+  isConversationGone,
+} from "@stella/contracts/conversation-gone";
 import { getAuthToken } from "@/global/auth/services/auth-token";
 import { backendClient } from "@/platform/backend/backend-client";
 import { useExecutionDeviceList } from "@/features/cloud/use-execution-device-list";
@@ -40,6 +46,8 @@ const brainRequest = async (
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
   });
   const body = (await response.json().catch(() => null)) as (PiBrainResponse & { error?: string }) | null;
+  const gone = conversationGoneStatus(response.status);
+  if (gone) throw new ConversationGoneError(body?.error ?? "This conversation isn't there for this account.", gone);
   if (!response.ok || !body) {
     throw new Error(body?.error ?? `Where Stella runs could not be read (${response.status}).`);
   }
@@ -72,6 +80,9 @@ export const effectiveBrainTarget = (
 
 /** The last place read for each chat this session, so reopening a chat targets it before the cloud answers. */
 const knownPlaces = new Map<string, DesktopExecutionTarget>();
+
+/** When the cloud last said a chat isn't there for this account: the timer and focus leave it alone for a while. */
+const goneAt = new Map<string, number>();
 
 /**
  * Keeps `executionTargetStore` on the open chat's place and moves it. `httpOrigin` is null where this app
@@ -151,17 +162,22 @@ export function useCloudConversationBrain(
     [settle],
   );
 
-  const read = useCallback(() => {
+  const read = useCallback((force = true) => {
     const origin = httpOriginRef.current;
     const id = current.current;
     if (!origin || !id) return;
+    const gone = goneAt.get(id);
+    if (!force && gone !== undefined && Date.now() - gone < CONVERSATION_GONE_RECHECK_MS) return;
     const started = generation.current;
     void brainRequest(origin, id)
       .then((record) => {
+        goneAt.delete(id);
         if (generation.current !== started || current.current !== id) return;
         settle(id, record);
       })
-      .catch(() => undefined);
+      .catch((error: unknown) => {
+        if (isConversationGone(error)) goneAt.set(id, Date.now());
+      });
   }, [settle]);
 
   // Switch the store to the chat that is open now, before anything can be sent in it.
@@ -179,9 +195,9 @@ export function useCloudConversationBrain(
 
   useEffect(() => {
     if (!conversationId || !httpOrigin) return;
-    read();
+    read(false);
     const refresh = () => {
-      if (document.visibilityState === "visible") read();
+      if (document.visibilityState === "visible") read(false);
     };
     const stopSignal = onConversationBrainChanged((changed) => {
       if (changed === conversationId) read();
@@ -218,5 +234,6 @@ export function useCloudConversationBrain(
     [post],
   );
 
-  return { moving, refresh: read, move };
+  const refresh = useCallback(() => read(), [read]);
+  return { moving, refresh, move };
 }

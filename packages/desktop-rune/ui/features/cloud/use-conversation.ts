@@ -334,12 +334,33 @@ const admissionOrder = (authorityKey: string) => {
 };
 
 const WITHDRAW_RETRY_MS = 5_000;
+const WITHDRAW_RETRY_MAX_MS = 5 * 60_000;
+
+/** The nth try again of a stop waits 5s doubling to 5min, jittered, and never less than the server asked. */
+const withdrawRetryMs = (attempt: number, error?: unknown): number => {
+  const ceiling = Math.min(WITHDRAW_RETRY_MAX_MS, WITHDRAW_RETRY_MS * 2 ** Math.max(0, attempt - 1));
+  const jittered = ceiling / 2 + Math.random() * (ceiling / 2);
+  const asked = error instanceof PlacementClientError ? (error.retryAfterMs ?? 0) : 0;
+  return Math.round(Math.max(jittered, asked));
+};
+
+/**
+ * The server's final word on a stop: the dispatch isn't there (nothing left to stop), isn't this account's, or the
+ * request is malformed. Asking again gets the same answer, so the stop is let go.
+ */
+const stopRefusedForGood = (error: unknown): boolean =>
+  error instanceof PlacementClientError &&
+  !error.retryable &&
+  (error.code === "not_found" || error.code === "forbidden" || error.code === "bad_request");
+
+/** Back-to-back failed withdrawals of a stopped send, by clientMsgId, so each pause is longer than the last. */
+const withdrawAttempts = new Map<string, number>();
 
 const stopsUnderWay = new Set<string>();
 
 /**
  * Carries out each Stop the server hasn't confirmed for this account, until the server reports its
- * dispatch canceled or ended; a failed attempt is tried again after a pause by the same loop.
+ * dispatch canceled or ended, or refuses it for good; a failed attempt is tried again after a growing pause.
  */
 const settlePendingStops = (
   authority: CloudConversationOutboxAuthority,
@@ -353,8 +374,10 @@ const settlePendingStops = (
     stopsUnderWay.add(key);
     void (async () => {
       let dispatchId = stop.dispatchId;
+      let attempt = 0;
       try {
         while (isCurrent()) {
+          let failure: unknown;
           try {
             if (!dispatchId) {
               const withdrawn = await withdrawDispatchKey({
@@ -375,8 +398,12 @@ const settlePendingStops = (
               ...browserExecutionCancelArgs(dispatchId),
             });
             if (TERMINAL_DISPATCH_STATES.includes(canceled.state)) break;
-          } catch {}
-          await new Promise((resolve) => setTimeout(resolve, WITHDRAW_RETRY_MS));
+          } catch (error) {
+            if (stopRefusedForGood(error)) break;
+            failure = error;
+          }
+          attempt += 1;
+          await new Promise((resolve) => setTimeout(resolve, withdrawRetryMs(attempt, failure)));
         }
         if (isCurrent()) pendingStops.remove(authority, stop.clientMsgId);
       } finally {
@@ -533,6 +560,7 @@ export const useConversation = (
         const send = pendingPrompts.find(sendAuthority, clientMsgId)?.send;
         return (send?.kind === "admitting" || send?.kind === "dispatched") && send.cancelRequested ? send : null;
       };
+      let withdrawAgain = false;
       try {
         if (!isCurrentAuthority()) return;
         const stoppedBefore = stoppingNow();
@@ -738,15 +766,19 @@ export const useConversation = (
         if (!isCurrentAuthority()) return;
         const failure = classifySendFailure(error);
         const stopped = stoppingNow();
-        if (stopped && !offeredIn(stopped)) {
+        if (stopped && (!offeredIn(stopped) || stopRefusedForGood(error))) {
+          withdrawAttempts.delete(clientMsgId);
           pendingPrompts.drop(sendAuthority, clientMsgId);
           return;
         }
         if (stopped) {
-          // It goes back to withdrawing (see transitionSend's failed): after a pause, so a server that
+          // It goes back to withdrawing (see transitionSend's failed): after a growing pause, so a server that
           // keeps failing isn't asked in a loop, and out of the way of later sends meanwhile.
           turnOrder.release();
-          await new Promise((resolve) => setTimeout(resolve, WITHDRAW_RETRY_MS));
+          const attempt = (withdrawAttempts.get(clientMsgId) ?? 0) + 1;
+          withdrawAttempts.set(clientMsgId, attempt);
+          withdrawAgain = true;
+          await new Promise((resolve) => setTimeout(resolve, withdrawRetryMs(attempt, error)));
           if (!isCurrentAuthority()) return;
           pendingPrompts.releaseDispatch(sendAuthority, clientMsgId);
         }
@@ -759,6 +791,7 @@ export const useConversation = (
           entry.conversationId ?? submission.requestedConversationId ?? null,
         );
       } finally {
+        if (!withdrawAgain) withdrawAttempts.delete(clientMsgId);
         turnOrder.release();
         pendingPrompts.releaseDispatch(sendAuthority, clientMsgId);
       }
@@ -957,19 +990,31 @@ export const useConversation = (
         });
         if (canceled.state === "canceled") pendingPrompts.drop(authority, clientMsgId);
       };
+      // Refused for good (no such dispatch, or not this account's): nothing is left to stop, so the send goes.
+      const refusedForGood = (error: unknown) => {
+        if (!stopRefusedForGood(error)) return false;
+        pendingPrompts.drop(authority, clientMsgId);
+        return true;
+      };
+      let failure: unknown;
       try {
         await cancelOnce();
         return true;
-      } catch {
+      } catch (error) {
+        if (refusedForGood(error)) return true;
         if (!stillStopping()) return false;
+        failure = error;
       }
       void (async () => {
-        while (stillStopping()) {
-          await new Promise((resolve) => setTimeout(resolve, WITHDRAW_RETRY_MS));
+        for (let attempt = 1; stillStopping(); attempt += 1) {
+          await new Promise((resolve) => setTimeout(resolve, withdrawRetryMs(attempt, failure)));
           try {
             if (stillStopping()) await cancelOnce();
             return;
-          } catch {}
+          } catch (error) {
+            if (refusedForGood(error)) return;
+            failure = error;
+          }
         }
       })();
       return true;

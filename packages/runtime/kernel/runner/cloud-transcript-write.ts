@@ -6,6 +6,7 @@ import type {
 import { forkDelayedCall, interruptibleCall } from "./cloud-effect-runtime.js";
 import { parseJournalCheckpoint, type JournalCheckpoint } from "@stella/contracts/journal-checkpoint";
 import { noteServerDate, serverNow } from "@stella/contracts/server-clock";
+import { ConversationGoneError, conversationGoneStatus } from "@stella/contracts/conversation-gone";
 import type { SafeguardBlockInfo } from "@stella/contracts/safeguard-block";
 import {
   parsePiBrainRecord,
@@ -184,6 +185,7 @@ export type CloudTranscriptWriter = {
 };
 
 const FINISH_LOST_REASONS = new Set([
+  "conversation_not_found",
   "turn_expired",
   "lease_mismatch",
   "idempotency_conflict",
@@ -246,6 +248,7 @@ type AttemptResult =
       kind: "terminal";
       reason:
         | "conversation_deleted"
+        | "conversation_not_found"
         | "lease_mismatch"
         | "turn_expired"
         | "turn_finished"
@@ -471,11 +474,14 @@ export const createCloudTranscriptWriter = (
       },
     );
     if (!response.ok) {
-      throw new Error(
-        response.status === 404
-          ? "Cloud conversation was not found."
-          : "Cloud conversation history could not be loaded.",
-      );
+      const gone = conversationGoneStatus(response.status);
+      if (gone) {
+        throw new ConversationGoneError(
+          gone === 404 ? "Cloud conversation was not found." : "Cloud conversation was deleted.",
+          gone,
+        );
+      }
+      throw new Error("Cloud conversation history could not be loaded.");
     }
     const body = (await response.json()) as Partial<CloudTranscriptHistory>;
     if (
@@ -745,6 +751,10 @@ export const createCloudTranscriptWriter = (
     if (response.status === 410) {
       return { kind: "terminal", reason: "conversation_deleted" };
     }
+    // Not there for this account (never made, or another account's): the same answer every time, so it ends here.
+    if (response.status === 404) {
+      return { kind: "terminal", reason: "conversation_not_found" };
+    }
     if (response.status === 413) {
       return {
         kind: "dead_letter",
@@ -840,6 +850,9 @@ export const createCloudTranscriptWriter = (
     }
     if (response.status === 410) {
       return { kind: "dead_letter", reason: "conversation_deleted" };
+    }
+    if (response.status === 404) {
+      return { kind: "dead_letter", reason: "conversation_not_found" };
     }
     return {
       kind: "retry",
@@ -1275,7 +1288,9 @@ export const createCloudTranscriptWriter = (
                   : new CloudTranscriptTurnRefusedError(
                     result.reason === "conversation_deleted"
                       ? "The cloud conversation was deleted before the local turn could start."
-                      : "The cloud local turn no longer owns the conversation.",
+                      : result.reason === "conversation_not_found"
+                        ? "The cloud conversation isn't in the account signed in on this computer."
+                        : "The cloud local turn no longer owns the conversation.",
                     result.reason,
                   );
             for (const waiter of waiters) {

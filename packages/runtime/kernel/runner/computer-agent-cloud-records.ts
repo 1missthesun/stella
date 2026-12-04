@@ -192,6 +192,12 @@ const outboxId = (
 const retryDelay = (attempts: number): number =>
   Math.min(MAX_RETRY_MS, BASE_RETRY_MS * 2 ** Math.min(attempts, 7));
 
+/** The backend's final refusal (forbidden or malformed), which no amount of retrying changes. */
+const isRefusedForGood = (error: unknown): boolean => {
+  const record = asRecord(error);
+  return record?.retryable === false && (record.code === "FORBIDDEN" || record.code === "BAD_REQUEST");
+};
+
 const errorMessage = (error: unknown): string =>
   error instanceof Error && error.message.trim()
     ? error.message.trim()
@@ -579,6 +585,20 @@ export const createComputerAgentCloudRecords = (
           continue;
         }
         if (entry.kind !== "start" && asRecord(error)?.code === "NOT_FOUND") {
+          unrecorded(entry);
+          options.store.deleteComputerAgentCloudOutbox(entry.id);
+          continue;
+        }
+        if (isRefusedForGood(error)) {
+          // Not this account's, or a record the cloud will never take: sending it again gets the same answer.
+          console.warn("[computer-agent-cloud-records] dropping a record the cloud refused for good", entry.kind, entry.threadId, errorMessage(error));
+          if (entry.kind === "start") {
+            settleStartAdmission(
+              entry.id,
+              "rejected",
+              admissionError({ code: "COMPUTER_AGENT_START_REJECTED", retryable: false, message: errorMessage(error) }),
+            );
+          }
           unrecorded(entry);
           options.store.deleteComputerAgentCloudOutbox(entry.id);
           continue;

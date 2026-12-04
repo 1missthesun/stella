@@ -3,6 +3,8 @@ import type {
   DeviceAgentReport,
 } from "@stella/contracts/backend/agent-reports";
 import type { AgentReportEnvelope } from "@stella/contracts/agent-wake-prompt";
+import { OWNER_GENERATION_STALE } from "@stella/contracts/backend/protocol";
+import { isConversationGone } from "@stella/contracts/conversation-gone";
 import { boundParentAgentReport } from "./agent-report-bounds.js";
 import { forkDelayedCall } from "./cloud-effect-runtime.js";
 
@@ -30,6 +32,22 @@ type AgentReportInboxOptions = {
 };
 
 const RETRY_MS = 5_000;
+const RETRY_MAX_MS = 10 * 60_000;
+/** Reports given up on are remembered so a watch re-sending them doesn't start over; past this many, the oldest go. */
+const SETTLED_KEPT = 1_000;
+
+/** The nth try again waits 5s doubling to 10min, jittered so devices don't retry in step. */
+const retryDelayMs = (attempt: number): number => {
+  const ceiling = Math.min(RETRY_MAX_MS, RETRY_MS * 2 ** Math.max(0, attempt - 1));
+  return Math.round(ceiling / 2 + Math.random() * (ceiling / 2));
+};
+
+/** The backend refused the acknowledgement for good: not this device's or account's, malformed, or an older owner generation. */
+const isRefusedForGood = (error: unknown): boolean => {
+  const record = error && typeof error === "object" ? (error as { code?: unknown; retryable?: unknown; reason?: unknown }) : null;
+  if (!record || record.retryable === true) return false;
+  return record.code === "FORBIDDEN" || record.code === "BAD_REQUEST" || record.reason === OWNER_GENERATION_STALE;
+};
 
 /** The backend no longer holds this report for this device (delivered or purged): nothing is left to acknowledge. */
 const isGoneError = (error: unknown): boolean =>
@@ -114,6 +132,15 @@ export const createAgentReportInbox = (options: AgentReportInboxOptions) => {
   let restartCancel: (() => void) | null = null;
   const inFlight = new Set<string>();
   const retries = new Map<string, () => void>();
+  const attempts = new Map<string, number>();
+  const settled = new Set<string>();
+  let restartAttempts = 0;
+
+  const giveUp = (reportId: string) => {
+    attempts.delete(reportId);
+    settled.add(reportId);
+    if (settled.size > SETTLED_KEPT) settled.delete(settled.values().next().value!);
+  };
 
   const clearRetries = () => {
     for (const cancel of retries.values()) cancel();
@@ -124,11 +151,11 @@ export const createAgentReportInbox = (options: AgentReportInboxOptions) => {
     report: DeviceAgentReport,
     startEpoch: number,
   ): Promise<void> => {
-    if (stopped || startEpoch !== epoch || inFlight.has(report.reportId))
+    if (stopped || startEpoch !== epoch || inFlight.has(report.reportId) || settled.has(report.reportId))
       return;
     inFlight.add(report.reportId);
     try {
-      await options.deliver(
+      const delivered = await options.deliver(
         report.kind === "note"
           ? { conversationId: report.conversationId, requestId: report.reportId, text: report.text, untilPlaced: true }
           : {
@@ -143,6 +170,15 @@ export const createAgentReportInbox = (options: AgentReportInboxOptions) => {
                 ...(report.description ? { description: report.description } : {}),
               },
             },
+      ).then(
+        () => true,
+        (error: unknown) => {
+          if (!isConversationGone(error)) throw error;
+          // The server says its chat isn't there for this account: no delivery can ever succeed, so it is dropped
+          // (acknowledged, so the backend lets it go too).
+          if (!attempts.has(report.reportId)) console.warn("[agent-report-inbox] report's conversation is gone for this account; dropping it", report.reportId);
+          return false;
+        },
       );
       try {
         await options.acknowledge({
@@ -150,15 +186,29 @@ export const createAgentReportInbox = (options: AgentReportInboxOptions) => {
           ownerGeneration: report.ownerGeneration,
           reportId: report.reportId,
         });
+        attempts.delete(report.reportId);
+        if (!delivered) giveUp(report.reportId);
       } catch (error) {
-        if (!isGoneError(error)) throw error;
-        // It is in Stella's transcript, and the backend's row is already settled or purged (a reset or another
-        // device took it): retrying would only fail again every few seconds, for good.
-        console.warn("[agent-report-inbox] report is no longer held for this device; not retrying", report.reportId);
+        if (isGoneError(error)) {
+          // It is in Stella's transcript, and the backend's row is already settled or purged (a reset or another
+          // device took it): retrying would only fail again, for good.
+          console.warn("[agent-report-inbox] report is no longer held for this device; not retrying", report.reportId);
+        } else if (isRefusedForGood(error)) {
+          // Asking again gets the same answer; the backend keeps the row until its owner data moves on.
+          console.warn(
+            "[agent-report-inbox] report acknowledgement refused; not retrying",
+            report.reportId,
+            error instanceof Error ? error.message : error,
+          );
+        } else throw error;
+        giveUp(report.reportId);
       }
     } catch (error) {
+      const attempt = (attempts.get(report.reportId) ?? 0) + 1;
+      attempts.set(report.reportId, attempt);
+      const delayMs = retryDelayMs(attempt);
       console.warn(
-        "[agent-report-inbox] delivery will retry",
+        `[agent-report-inbox] delivery will retry in ${Math.round(delayMs / 1000)}s`,
         report.reportId,
         error instanceof Error ? error.message : error,
       );
@@ -166,7 +216,7 @@ export const createAgentReportInbox = (options: AgentReportInboxOptions) => {
       if (!stopped && !retries.has(report.reportId)) {
         retries.set(
           report.reportId,
-          forkDelayedCall(RETRY_MS, () => {
+          forkDelayedCall(delayMs, () => {
             retries.delete(report.reportId);
             void deliver(report, epoch);
           }),
@@ -175,6 +225,16 @@ export const createAgentReportInbox = (options: AgentReportInboxOptions) => {
     } finally {
       inFlight.delete(report.reportId);
     }
+  };
+
+  /** A watch that failed, or couldn't begin, starts over after a pause that grows until one works. */
+  const restartLater = (startEpoch: number) => {
+    restartCancel?.();
+    restartAttempts += 1;
+    restartCancel = forkDelayedCall(retryDelayMs(restartAttempts), () => {
+      restartCancel = null;
+      if (startEpoch === epoch) start();
+    });
   };
 
   const start = () => {
@@ -194,6 +254,7 @@ export const createAgentReportInbox = (options: AgentReportInboxOptions) => {
           { deviceId: options.deviceId, ownerGeneration },
           (rows) => {
             if (stopped || startEpoch !== epoch || !Array.isArray(rows)) return;
+            restartAttempts = 0;
             for (const row of rows) {
               const report = parseReport(row);
               if (report?.ownerGeneration === ownerGeneration) {
@@ -205,20 +266,13 @@ export const createAgentReportInbox = (options: AgentReportInboxOptions) => {
             if (startEpoch !== epoch) return;
             unsubscribe?.();
             unsubscribe = null;
-            restartCancel?.();
-            restartCancel = forkDelayedCall(RETRY_MS, () => {
-              restartCancel = null;
-              if (startEpoch === epoch) start();
-            });
+            restartLater(startEpoch);
           },
         );
       })
       .catch(() => {
         if (startEpoch !== epoch) return;
-        restartCancel = forkDelayedCall(RETRY_MS, () => {
-          restartCancel = null;
-          if (startEpoch === epoch) start();
-        });
+        restartLater(startEpoch);
       });
   };
 

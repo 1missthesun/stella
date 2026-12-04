@@ -324,6 +324,16 @@ class ClaudeSessionSyncRepo {
       .run(row.dirty, row.tagDirty, error.slice(0, 2_000), now, row.threadId, row.sessionId);
   }
 
+  /** Stops retrying until the account's sync resumes (`resumeScope`), as many failures in a row would. */
+  markParked(row: SessionRow, error: string, now: number): void {
+    this.statement(
+        `UPDATE claude_session_sync_sessions
+            SET state = 'parked', last_error = ?, updated_at = ?
+          WHERE thread_id = ? AND session_id = ?`,
+      )
+      .run(error.slice(0, 2_000), now, row.threadId, row.sessionId);
+  }
+
   markDiverged(row: SessionRow, error: string, now: number): void {
     this.statement(
         `UPDATE claude_session_sync_sessions
@@ -801,6 +811,21 @@ export const createClaudeSessionSync = (options: {
           logger.warn("claude-session-sync.diverged", {
             threadId: row.threadId,
             sessionId: row.sessionId,
+            error: message,
+          });
+          continue;
+        }
+        if (
+          error instanceof BackendRequestError &&
+          !error.retryable &&
+          (error.code === "FORBIDDEN" || error.code === "BAD_REQUEST")
+        ) {
+          // The cloud refuses this session for good: asking again gets the same answer until the account changes.
+          repo.markParked(row, message, Date.now());
+          logger.warn("claude-session-sync.refused", {
+            threadId: row.threadId,
+            sessionId: row.sessionId,
+            code: error.code,
             error: message,
           });
           continue;

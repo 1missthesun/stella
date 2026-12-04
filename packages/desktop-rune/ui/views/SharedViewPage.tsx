@@ -44,18 +44,19 @@ function useSystemMode(): "light" | "dark" {
   return dark ? "dark" : "light";
 }
 
-export function SharedViewPage({ filePath, title }: { filePath: string; title: string }) {
+/** `isPrivate`: the owner opening their own private link; it has nothing a visitor could copy. */
+export function SharedViewPage({ filePath, title, isPrivate = false }: { filePath: string; title: string; isPrivate?: boolean }) {
   const mode = useSystemMode();
   return (
     <window id="main">
       <ThemeScope themeId="custom" mode={mode}>
-        <SharedView filePath={filePath} title={title} />
+        <SharedView filePath={filePath} title={title} isPrivate={isPrivate} />
       </ThemeScope>
     </window>
   );
 }
 
-function SharedView({ filePath, title }: { filePath: string; title: string }) {
+function SharedView({ filePath, title, isPrivate }: { filePath: string; title: string; isPrivate: boolean }) {
   const t = useT();
   const tk = useTokens();
   const views = globalThis.stella.views;
@@ -73,15 +74,17 @@ function SharedView({ filePath, title }: { filePath: string; title: string }) {
     document.body.style.background = tk.c.background;
   }, [tk]);
   useEffect(() => {
-    if (snapshot?.problem) dismissBoot();
-  }, [snapshot?.problem]);
+    if (snapshot?.problem || snapshot?.status === "failed") dismissBoot();
+  }, [snapshot?.problem, snapshot?.status]);
+  // Drawn once: a tree, or a first render that drew nothing (`return null` is a finished render too).
+  const drawn = !!snapshot?.tree || snapshot?.firstRenderMs != null;
   useEffect(() => {
-    if (!snapshot?.tree || document.documentElement.dataset.viewReady) return;
+    if (!drawn || document.documentElement.dataset.viewReady) return;
     dismissBoot();
     document.documentElement.dataset.viewReady = "true";
     // How long the link took to show the view, for anyone measuring it.
     performance.mark("stella-view-first-render");
-  }, [snapshot?.tree]);
+  }, [drawn]);
 
   const dispatch = useCallback((handler: number, value?: unknown) => views?.dispatch(filePath, handler, value), [views, filePath]);
   const onSize = useCallback((w: number, h: number) => views?.viewport(filePath, Math.round(w), Math.round(h)), [views, filePath]);
@@ -125,9 +128,11 @@ function SharedView({ filePath, title }: { filePath: string; title: string }) {
               onLink={(href: string) => window.open(href, "_blank", "noopener,noreferrer")}
             />
           </row>
+          {isPrivate ? null : (
           <Button id="shared-view-make-your-own" variant="primary" size="large" onPress={makeYourOwn}>
             {t("shell.display.viewShare.makeYourOwn")}
           </Button>
+          )}
         </row>
       </col>
     </col>

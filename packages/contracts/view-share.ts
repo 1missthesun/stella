@@ -66,11 +66,18 @@ const clip = (text: string, max: number): string => {
  */
 export const sharedViewSummary = (source: string, title: string): string | null => {
   const seen = title.trim().toLowerCase();
+  // Comments are notes to whoever edits the file, never shown: block comments, and line comments
+  // that start their line (a `//` mid-line may be inside a string, such as a URL).
+  const shown = source.replace(/\/\*[\s\S]*?\*\//gu, " ").replace(/^[ \t]*\/\/.*$/gmu, "");
   const candidates: Array<[number, string]> = [];
   // JSX text between tags, with no braces: `<Text>Six days of temples…</Text>`.
-  for (const match of source.matchAll(/>([^<>{}]{24,400})</gu)) candidates.push([match.index, match[1]!]);
-  // A Markdown body as one string: `<Markdown>{"Six days of **temples**…"}</Markdown>`.
-  for (const match of source.matchAll(/<Markdown[^>]*>\s*\{\s*(["'`])((?:(?!\1)[^\\]|\\.){24,600})\1/gu)) candidates.push([match.index, match[2]!.replace(/\\n/gu, " ")]);
+  for (const match of shown.matchAll(/>([^<>{}]{24,400})</gu)) candidates.push([match.index, match[1]!]);
+  // A Markdown body as one string: `<Markdown>{"Six days of **temples**…"}</Markdown>`; a template
+  // with `${…}` in it is computed, so it doesn't count.
+  for (const match of shown.matchAll(/<Markdown[^>]*>\s*\{\s*(["'`])((?:(?!\1)[^\\]|\\.){24,600})\1/gu)) {
+    if (match[1] === "`" && match[2]!.includes("${")) continue;
+    candidates.push([match.index, match[2]!.replace(/\\n/gu, " ")]);
+  }
   candidates.sort((a, b) => a[0] - b[0]);
   for (const [, raw] of candidates) {
     const text = raw
@@ -80,14 +87,22 @@ export const sharedViewSummary = (source: string, title: string): string | null 
       .trim();
     // A sentence: words with spaces between them, starting a line of its own, not code, a kicker
     // ("Research · December 2, 2026") or a shouted label.
-    if (text.length < 24 || text.split(" ").length < 4 || !/^[\p{Lu}\d"“‘'$€£]/u.test(text)) continue;
+    // Scripts written without spaces (Chinese, Japanese, Thai) count by length instead of words.
+    const spaced = /[\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Greek}]/u.test(text);
+    if (text.length < 24 || (spaced ? text.split(" ").length < 4 : text.length < 16)) continue;
+    // It starts a line of its own: not mid-sentence (lowercase) or after punctuation, bar an opening quote.
+    const first = text.charAt(0);
+    if (/\p{Ll}/u.test(first) || (/\p{P}/u.test(first) && !/["“‘'«„]/u.test(first))) continue;
     if (/[;=]|=>|\(\)| [·/|] /u.test(text) || text.toLowerCase() === seen) continue;
     const letters = text.replace(/[^\p{L}]/gu, "");
-    if (letters.length < 12 || letters.replace(/[^\p{Lu}]/gu, "").length > letters.length / 2) continue;
+    if (letters.length < 10 || letters.replace(/[^\p{Lu}]/gu, "").length > letters.length / 2) continue;
     return clip(text, 180);
   }
   return null;
 };
+
+/** Set by the share Worker on the page's payload when only the owner may open it (never stored). */
+export const isPrivateSharedViewPage = (raw: unknown): boolean => isRecord(raw) && raw.private === true;
 
 /**
  * The tags a link preview (iMessage, X, Slack, WhatsApp) reads for a shared view at `pageUrl`.

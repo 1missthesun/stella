@@ -93,6 +93,9 @@ const BOOT_CSS = [
   ".boot-bar::after{content:\"\";position:absolute;inset:0;width:40%;border-radius:1px;background:var(--run);animation:boot 1.1s cubic-bezier(.45,0,.55,1) infinite}",
   "@keyframes boot{from{transform:translateX(-100%)}to{transform:translateX(250%)}}",
   "@media (prefers-reduced-motion:reduce){.boot-bar::after{animation:none;width:100%;opacity:.5}}",
+  // If the page's script never arrives (a dropped connection, a blocked file), a way out after 20 s.
+  ".boot-slow{margin:20px 0 0;font:400 14px/1.4 var(--rune-sans);color:var(--fg);opacity:0;visibility:hidden;animation:boot-slow 0s 20s forwards}.boot-slow a{color:inherit}",
+  "@keyframes boot-slow{to{opacity:.6;visibility:visible}}",
 ].join("");
 
 const html = `<!doctype html>
@@ -113,7 +116,7 @@ ${headPreloads}
   </head>
   <body>
     <div id="root"></div>
-    <div id="boot" aria-hidden="true"><div class="boot-col"><div class="boot-title">${VIEW_SHARE_TITLE_MARKER}</div><div class="boot-bar"></div></div></div>
+    <div id="boot"><div class="boot-col"><div class="boot-title" aria-hidden="true">${VIEW_SHARE_TITLE_MARKER}</div><div class="boot-bar" aria-hidden="true"></div><p class="boot-slow">Still loading. <a href="">Reload</a></p></div></div>
   </body>
 </html>
 `;

@@ -90,26 +90,46 @@ const attemptKind = (dir: string): ScriptAttemptKind | null => {
   }
 }
 
+const ORPHANED_DIRNAME = '.orphaned'
+
 /**
  * Links what is in one folder of the mirror into the attempt's copy of it, but for the names in `skip`; best
  * effort, a file falls back to a hard link.
  */
 const linkFolderEntries = (sourceDir: string, mirrorDir: string, skip: Set<string>) => {
-  let names: string[]
+  let entries: fs.Dirent[]
   try {
-    names = fs.readdirSync(sourceDir)
+    entries = fs.readdirSync(sourceDir, { withFileTypes: true })
   } catch {
     return
   }
-  for (const name of names) {
-    if (skip.has(name) || name === WATCH_CHECKS_DIRNAME || name === ATTEMPT_MARKER) continue
+  for (const entry of entries) {
+    const name = entry.name
+    if (
+      skip.has(name) ||
+      name === WATCH_CHECKS_DIRNAME ||
+      name === ATTEMPT_MARKER ||
+      name === ORPHANED_DIRNAME
+    ) {
+      continue
+    }
     const target = path.join(sourceDir, name)
     const link = path.join(mirrorDir, name)
     let isDir = false
-    try {
-      isDir = fs.statSync(target).isDirectory()
-    } catch {
-      continue
+    if (entry.isDirectory()) {
+      isDir = true
+    } else if (entry.isSymbolicLink()) {
+      try {
+        isDir = fs.statSync(target).isDirectory()
+      } catch {
+        continue
+      }
+    } else if (!entry.isFile()) {
+      try {
+        isDir = fs.statSync(target).isDirectory()
+      } catch {
+        continue
+      }
     }
     try {
       // 'junction' is what Windows allows without extra rights; elsewhere the type is ignored.
@@ -142,6 +162,12 @@ const linkScriptNeighbours = (scriptPath: string, anchor: string, attemptDir: st
   }
 }
 
+const writeEphemeralPrivateFileSync = (filePath: string, content: string | Uint8Array) => {
+  const dir = path.dirname(filePath)
+  if (!isRealDir(dir)) ensurePrivateDirSync(dir)
+  fs.writeFileSync(filePath, content, { mode: 0o600 })
+}
+
 /**
  * Makes an attempt folder for a script: its marker first, then the copy of the script (at its path relative to
  * the anchor), the links around it, and the copy of its baseline. Returns the copy to run and the sha256 of the baseline it started
@@ -155,15 +181,17 @@ export const stageScheduleScript = (
 ): { stagedPath: string; baseline: string | null } => {
   try {
     ensurePrivateDirSync(attemptDir)
-    writePrivateFileSync(
+    // Attempt folders are ephemeral and only become durable once promoted via writePrivateFileSync,
+    // so writing directly into the 0700 attempt folder avoids 6 unnecessary fsyncs per check.
+    writeEphemeralPrivateFileSync(
       path.join(attemptDir, ATTEMPT_MARKER),
       JSON.stringify({ stella: 'watch-check', id: path.basename(attemptDir), kind }),
     )
     const stagedPath = stagedScriptPath(attemptDir, scriptPath, scriptsRoot)
-    writePrivateFileSync(stagedPath, fs.readFileSync(scriptPath))
+    writeEphemeralPrivateFileSync(stagedPath, fs.readFileSync(scriptPath))
     linkScriptNeighbours(scriptPath, scriptAnchor(scriptPath, scriptsRoot), attemptDir)
     const baseline = readFileIfPresent(scriptBaselinePath(scriptPath))
-    if (baseline) writePrivateFileSync(scriptBaselinePath(stagedPath), baseline)
+    if (baseline) writeEphemeralPrivateFileSync(scriptBaselinePath(stagedPath), baseline)
     return { stagedPath, baseline: baseline ? sha256Hex(baseline) : null }
   } catch (error) {
     try {
@@ -172,6 +200,20 @@ export const stageScheduleScript = (
     }
     throw error
   }
+}
+
+/**
+ * Returns true when the attempt's staged baseline copy has the exact same content (or absence)
+ * as `startedFrom`, meaning there is no baseline change to promote to disk.
+ */
+export const stagedBaselineUnchanged = (
+  scriptPath: string,
+  scriptsRoot: string,
+  attemptDir: string,
+  startedFrom: string | null,
+): boolean => {
+  const copy = readFileIfPresent(scriptBaselinePath(stagedScriptPath(attemptDir, scriptPath, scriptsRoot)))
+  return (copy ? sha256Hex(copy) : null) === startedFrom
 }
 
 /**
@@ -191,8 +233,9 @@ export const promoteStagedBaseline = (
   if ((current ? sha256Hex(current) : null) !== startedFrom) return 'kept-newer'
   const copy = readFileIfPresent(scriptBaselinePath(stagedScriptPath(attemptDir, scriptPath, scriptsRoot)))
   if (copy) {
+    if (current && current.equals(copy)) return 'promoted'
     writePrivateFileSync(baselinePath, copy)
-  } else {
+  } else if (current) {
     // The script removed its baseline.
     fs.rmSync(baselinePath, { force: true })
   }
@@ -215,14 +258,29 @@ const removeLink = (entry: string) => {
  */
 export const removeScriptAttempt = (attemptDir: string): boolean => {
   if (!attemptKind(attemptDir)) return false
-  const realAttempt = fs.realpathSync(attemptDir)
-  for (const name of fs.readdirSync(attemptDir)) {
+  let realAttempt: string | null = null
+  for (const dirent of fs.readdirSync(attemptDir, { withFileTypes: true })) {
+    const name = dirent.name
     if (name === ATTEMPT_MARKER) continue
     const entry = path.join(attemptDir, name)
-    const stat = fs.lstatSync(entry)
-    if (stat.isDirectory() && fs.realpathSync(entry) === path.join(realAttempt, name)) {
-      fs.rmSync(entry, { recursive: true, force: true })
+    if (dirent.isSymbolicLink() || dirent.isFile()) {
+      removeLink(entry)
+    } else if (dirent.isDirectory()) {
+      realAttempt ??= fs.realpathSync(attemptDir)
+      if (fs.realpathSync(entry) === path.join(realAttempt, name)) {
+        fs.rmSync(entry, { recursive: true, force: true })
+      } else {
+        removeLink(entry)
+      }
     } else {
+      const stat = fs.lstatSync(entry)
+      if (stat.isDirectory()) {
+        realAttempt ??= fs.realpathSync(attemptDir)
+        if (fs.realpathSync(entry) === path.join(realAttempt, name)) {
+          fs.rmSync(entry, { recursive: true, force: true })
+          continue
+        }
+      }
       removeLink(entry)
     }
   }

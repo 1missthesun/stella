@@ -421,12 +421,34 @@ export const handleScheduleList = async (
     api.listCronJobs(listArgs.jobId ? { jobId: listArgs.jobId } : undefined),
     api.listHeartbeats().catch(() => []),
   ]);
+  if (listArgs.jobId) {
+    const matchedJob = jobs.find((job) => job.id === listArgs.jobId);
+    if (matchedJob) {
+      const row = summarizeJob(matchedJob);
+      const spent = isSpentOneShot(matchedJob);
+      return {
+        result: formatScheduleList(spent ? [] : [row], [], listArgs, spent ? [row] : []),
+        details: { action: "list", count: jobs.length + heartbeats.length },
+      };
+    }
+    const matchedHeartbeat = heartbeats.find((hb) => hb.id === listArgs.jobId);
+    return {
+      result: formatScheduleList([], matchedHeartbeat ? [summarizeHeartbeat(matchedHeartbeat)] : [], listArgs, []),
+      details: { action: "list", count: jobs.length + heartbeats.length },
+    };
+  }
+  const liveRows: ScheduleListRow[] = [];
+  const spentRows: ScheduleListRow[] = [];
+  for (const job of jobs) {
+    if (isSpentOneShot(job)) spentRows.push(summarizeJob(job));
+    else liveRows.push(summarizeJob(job));
+  }
   return {
     result: formatScheduleList(
-      jobs.filter((job) => !isSpentOneShot(job)).map(summarizeJob),
+      liveRows,
       heartbeats.map(summarizeHeartbeat),
-      scheduleListArgsOf(args),
-      jobs.filter(isSpentOneShot).map(summarizeJob),
+      listArgs,
+      spentRows,
     ),
     details: { action: "list", count: jobs.length + heartbeats.length },
   };
@@ -480,7 +502,7 @@ export const handleScheduleUpdate = async (
   if (!jobId) {
     throw new Error("jobId is required.");
   }
-  const existing = (await api.listCronJobs()).find((job) => job.id === jobId);
+  const existing = (await api.listCronJobs({ jobId })).find((job) => job.id === jobId);
   if (!existing) {
     const heartbeat = await findHeartbeat(api, jobId);
     if (heartbeat) {

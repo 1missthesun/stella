@@ -214,7 +214,9 @@ import { initialInstanceSize } from "./instance-size.js";
 /** pi_tool_ran's error fields: a tool that answers with an error is a failure, named by a fixed token (never its text). */
 const toolResultErrorFields = (result: { isError?: boolean; details?: unknown }): { isError: boolean; errorClass?: string } => {
   if (result.isError !== true) return { isError: false };
-  const code = (result.details as { code?: unknown } | null | undefined)?.code;
+  // A flat `details.code` (Read, Drive) or the code tool's nested `details.code.code` (CloudCodeFailureCode).
+  const top = (result.details as { code?: unknown } | null | undefined)?.code;
+  const code = typeof top === "string" ? top : (top as { code?: unknown } | null | undefined)?.code;
   return { isError: true, errorClass: typeof code === "string" && /^[A-Za-z0-9_.:-]{1,48}$/.test(code) ? code : "tool_result_error" };
 };
 

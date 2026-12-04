@@ -65,7 +65,6 @@ export const createBaseBootstrapContext = (config) => {
         companionController: null,
         viewerWindows: null,
         meetingCaptureController: null,
-        meetingsService: null,
         showStella: null,
         processRuntime,
         scheduleUpdateUnsubscribe: null,

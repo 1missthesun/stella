@@ -4,7 +4,21 @@ export const DEVICE_FILE_COPY_LIMITS = {
   maxLocatePaths: 50,
 } as const;
 
+import { fileKinds } from "./file-categories.js";
+
 export const DEVICE_FILES_DRIVE_FOLDER = "Devices";
+
+/**
+ * Where the copy of a linked file a person wouldn't open goes (a log, code, data, an archive, a
+ * folder's manifest): a hidden dot folder, so it stays out of Files, Search and the phone on every
+ * device, while the reply's link still opens it from the Drive. Pictures, video, audio, documents,
+ * pages and 3D models stay under DEVICE_FILES_DRIVE_FOLDER, listed as the user's.
+ */
+export const HIDDEN_DEVICE_FILES_DRIVE_FOLDER = ".devices";
+
+/** True when a person opens this kind of file (the Files list's everyday kinds), by its name and content type. */
+export const isPersonFacingFile = (fileName: string, contentType?: string | null): boolean =>
+  fileKinds([{ name: fileName, folder: null, contentType: contentType ?? null }])[0]!.everyday;
 
 const MAX_SEGMENT_CHARS = 120;
 
@@ -36,19 +50,35 @@ export const deviceFileCopyDigestInput = (deviceId: string, sourcePath: string):
 export const deviceFileCopyDigestFolder = (sourceDigest: string): string =>
   driveSegment(sourceDigest.slice(0, DEVICE_FILE_COPY_DIGEST_CHARS), "file");
 
-/** The digest folder of a computer's Drive copy (`Devices/<computer>/<digest>/<name>`), or null for any other Drive path. */
+const isDeviceCopyFolder = (segment: string | undefined): boolean =>
+  segment === DEVICE_FILES_DRIVE_FOLDER || segment === HIDDEN_DEVICE_FILES_DRIVE_FOLDER;
+
+/** The digest folder of a computer's Drive copy (`Devices/<computer>/<digest>/<name>` or its hidden `.devices/…` twin), or null for any other Drive path. */
 export const deviceFileCopyDigestFolderOf = (drivePath: string): string | null => {
   const segments = drivePath.replace(/^\/+/, "").split("/");
-  return segments.length === 4 && segments[0] === DEVICE_FILES_DRIVE_FOLDER ? segments[2] || null : null;
+  return segments.length === 4 && isDeviceCopyFolder(segments[0]) ? segments[2] || null : null;
+};
+
+/**
+ * A listed copy (`Devices/…`) of a file a person wouldn't open, saved before such copies went to
+ * the hidden folder: its path there, else null. The owner store moves these once; listings also
+ * leave them out until it has.
+ */
+export const hiddenPathForListedDeviceCopy = (drivePath: string, contentType?: string | null): string | null => {
+  const segments = drivePath.replace(/^\/+/, "").split("/");
+  if (segments.length !== 4 || segments[0] !== DEVICE_FILES_DRIVE_FOLDER) return null;
+  if (isPersonFacingFile(segments[3]!, contentType)) return null;
+  return [HIDDEN_DEVICE_FILES_DRIVE_FOLDER, ...segments.slice(1)].join("/");
 };
 
 export const deviceFileCopyDrivePath = (args: {
   deviceName: string;
   sourceDigest: string;
   fileName: string;
+  contentType?: string | null;
 }): string =>
   [
-    DEVICE_FILES_DRIVE_FOLDER,
+    isPersonFacingFile(args.fileName, args.contentType) ? DEVICE_FILES_DRIVE_FOLDER : HIDDEN_DEVICE_FILES_DRIVE_FOLDER,
     driveSegment(friendlyDeviceName(args.deviceName), "computer"),
     deviceFileCopyDigestFolder(args.sourceDigest),
     driveSegment(args.fileName, "file"),

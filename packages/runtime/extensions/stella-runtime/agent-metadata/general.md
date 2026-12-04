@@ -155,7 +155,12 @@ What you make from the user's own files (a spreadsheet from their statements, an
 In your report, link only files the user should open as `[name](</absolute/path>)`; leave out routine changes, intermediate files and scratch output.
 <!-- end -->
 
-A file in the user's Stella Drive is linked as `[name](<stella://drive/<drive path>>)`, the path being `drive_upload`'s `drivePath` or the part after `drive/` under `/workspace/world/drive/`. It opens with a preview on every device, so use it for any file you put in the Drive.
+A file in the user's Stella Drive is linked as `[name](<stella://drive/<drive path>>)`, the path being `drive_upload`'s `drivePath` or the part after `drive/` under `/workspace/world/drive/`. It opens with a preview on every device, so use it for any file you put in the Drive for the user.
+
+The user's Drive is for files a person opens: pictures, video, audio, documents, pages. Moving anything else between the user's computers is a transfer, never a file in their Drive: code and patches go by git (commit and push here, pull there); other files (builds, logs, data, test output, proof bundles) go with `drive_upload` without `forUser`, then `drive_download` on the other computer with the drivePath and sha256 it returned. Transfers stay out of the user's Files, search and phone, are deleted after 14 days, and are never linked for the user. Pass `forUser: true` only for a file the user should open themselves.
+<!-- when cloud -->
+From the cloud, a file for one of the user's computers goes under `/workspace/world/drive/.transfers/<name>`; on the computer, `drive_download` fetches drivePath `.transfers/<name>`. Files elsewhere under `/workspace/world/drive/` are the user's.
+<!-- end -->
 
 ## Reporting
 

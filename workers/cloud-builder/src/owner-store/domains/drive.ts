@@ -24,7 +24,12 @@ import {
   type PagePreviewShape,
 } from "@stella/contracts/page-preview";
 import { renderDrivePagePreview } from "../../drive-page-preview.js";
-import { DEVICE_FILE_COPY_LIMITS } from "@stella/contracts/device-files";
+import {
+  DEVICE_FILE_COPY_LIMITS,
+  DEVICE_FILES_DRIVE_FOLDER,
+  HIDDEN_DEVICE_FILES_DRIVE_FOLDER,
+  hiddenPathForListedDeviceCopy,
+} from "@stella/contracts/device-files";
 import { driveListRange, driveListRangeSql } from "@stella/contracts/drive-list-range";
 import {
   chatAttachmentDisplayName,
@@ -37,7 +42,14 @@ import {
   evidenceThumbnailDrivePath,
   isEvidenceThumbnailDrivePath,
 } from "@stella/contracts/chat-evidence-thumbnails";
-import { isHiddenDrivePath, listingHidesInternalFiles, NOT_HIDDEN_DRIVE_PATH_SQL } from "@stella/contracts/drive-hidden-paths";
+import {
+  DRIVE_TRANSFER_RETENTION_MS,
+  DRIVE_TRANSFERS_ROOT,
+  isDriveTransferPath,
+  isHiddenDrivePath,
+  listingHidesInternalFiles,
+  NOT_HIDDEN_DRIVE_PATH_SQL,
+} from "@stella/contracts/drive-hidden-paths";
 import { copyR2Object, presignR2Url, R2CopyPreconditionError, r2Signer, type R2Signer } from "../../r2-presign.js";
 import { R2_PROXY_MAX_PUT_BYTES } from "../../r2-proxy.js";
 import { sha256BytesHex, sha256Hex } from "../../hash.js";
@@ -769,13 +781,14 @@ const armJob = (ctx: OwnerContext, kind: string, at: number): void => {
 const queueCleanup = (
   ctx: OwnerContext,
   entry: { path: string; r2Key: string; notBefore: number },
+  space: string = spaceOf(ctx),
 ): string => {
   const id = `cleanup-${crypto.randomUUID()}`;
   ctx.db.run(
     `INSERT INTO drive_uploads (upload_id, space, path, r2_key, status, claimed_bytes, created_at, expires_at)
      VALUES (?, ?, ?, ?, 'cleanup', 0, ?, ?)`,
     id,
-    spaceOf(ctx),
+    space,
     entry.path,
     entry.r2Key,
     ctx.now,
@@ -1135,6 +1148,138 @@ const runTrashPurge = (ctx: OwnerContext): void => {
   }
 };
 
+/**
+ * Transfers (`.transfers/…`, contracts drive-hidden-paths.ts) go for good DRIVE_TRANSFER_RETENTION_DAYS
+ * after their last write, in every space, without passing through Recently deleted (they were never
+ * the user's files). Each write of one arms this job for when it falls due; a run deletes what is
+ * due and arms it again for the next one.
+ */
+export const DRIVE_TRANSFERS_JOB = "drive.expireTransfers";
+const TRANSFER_EXPIRE_PER_RUN = 200;
+const TRANSFERS_RANGE = driveListRangeSql(driveListRange(`${DRIVE_TRANSFERS_ROOT}/`));
+
+const armTransferExpiry = (ctx: OwnerContext, writtenAt: number): void =>
+  armJob(ctx, DRIVE_TRANSFERS_JOB, writtenAt + DRIVE_TRANSFER_RETENTION_MS);
+
+/** Every space that has ever held a file (drive_usage keeps one row per space). */
+const driveSpaces = (db: OwnerDbReader): string[] =>
+  db.all<{ space: string }>("SELECT space FROM drive_usage").map((row) => row.space);
+
+/** Removes one row of Stella's own (never Recently deleted): tombstone for sync, its bytes to the cleanup queue, its evidence thumbnail too. */
+const dropHiddenRow = (ctx: OwnerContext, space: string, path: string, r2Key: string, now: number): void => {
+  ctx.db.run("DELETE FROM drive_files WHERE space = ? AND path = ?", space, path);
+  recordTombstone(ctx, space, path, now);
+  queueCleanup(ctx, { path, r2Key, notBefore: now + REPLACEMENT_GRACE_MS }, space);
+  const thumbnail = evidenceThumbnailDrivePath(path);
+  const thumbnailRow = thumbnail ? getFile(ctx.db, space, thumbnail) : null;
+  if (thumbnail && thumbnailRow) dropHiddenRow(ctx, space, thumbnail, thumbnailRow.r2_key, now);
+};
+
+const runTransferExpiry = (ctx: OwnerContext): void => {
+  const now = ctx.now;
+  const cutoff = now - DRIVE_TRANSFER_RETENTION_MS;
+  let expired = 0;
+  let next: number | null = null;
+  for (const space of driveSpaces(ctx.db)) {
+    if (expired < TRANSFER_EXPIRE_PER_RUN) {
+      const due = ctx.db.all<{ path: string; r2_key: string }>(
+        `SELECT path, r2_key FROM drive_files WHERE space = ? AND ${TRANSFERS_RANGE.sql} AND updated_at <= ? ORDER BY updated_at LIMIT ?`,
+        space,
+        ...TRANSFERS_RANGE.values,
+        cutoff,
+        TRANSFER_EXPIRE_PER_RUN - expired,
+      );
+      if (due.length > 0) {
+        atomically(ctx, () => {
+          for (const row of due) dropHiddenRow(ctx, space, row.path, row.r2_key, now);
+        });
+        expired += due.length;
+      }
+    }
+    const oldest = ctx.db.one<{ at: number | null }>(
+      `SELECT MIN(updated_at) AS at FROM drive_files WHERE space = ? AND ${TRANSFERS_RANGE.sql}`,
+      space,
+      ...TRANSFERS_RANGE.values,
+    )?.at;
+    if (typeof oldest === "number") next = Math.min(next ?? Infinity, oldest + DRIVE_TRANSFER_RETENTION_MS);
+  }
+  // From inside its own run the job's row still exists, so armJob would skip: schedule anew.
+  if (next !== null) {
+    ctx.jobs.schedule(DRIVE_TRANSFERS_JOB, Math.max(next, now + CLEANUP_CONTINUE_MS), null, { id: DRIVE_TRANSFERS_JOB });
+  }
+};
+
+/**
+ * Once per owner: copies of linked files a person wouldn't open (logs, code, data, archives,
+ * folder manifests) that were saved under `Devices/…` before such copies went to the hidden
+ * `.devices/…` folder move there, so they leave Files, Search and the phone. Their device-file
+ * records follow, so a reply's link still opens them. Personal space only: that is where device
+ * copies are kept.
+ */
+export const DRIVE_HIDE_DEVICE_COPIES_JOB = "drive.hideDeviceCopies";
+const HIDE_DEVICE_COPIES_PER_RUN = 300;
+
+export const DRIVE_HIDE_DEVICE_COPIES_MIGRATION = {
+  id: "drive.11-hide-device-copies",
+  // An older Worker drops this job and the transfers' expiry job as unknown kinds.
+  writerFloor: 4,
+  statements: [
+    `INSERT INTO owner_jobs (id, kind, run_at, payload, attempts)
+     VALUES ('${DRIVE_HIDE_DEVICE_COPIES_JOB}', '${DRIVE_HIDE_DEVICE_COPIES_JOB}', 0, '{}', 0)
+     ON CONFLICT (id) DO NOTHING`,
+  ],
+};
+
+const runHideDeviceCopies = (ctx: OwnerContext, payload: unknown): void => {
+  const space = PERSONAL_DRIVE_SPACE;
+  const after = typeof record(payload).after === "string" ? (record(payload).after as string) : undefined;
+  const range = driveListRangeSql(driveListRange(`${DEVICE_FILES_DRIVE_FOLDER}/`, after));
+  const rows = ctx.db.all<{ path: string; r2_key: string; content_type: string }>(
+    `SELECT path, r2_key, content_type FROM drive_files WHERE space = ? AND ${range.sql} ORDER BY path LIMIT ?`,
+    space,
+    ...range.values,
+    HIDE_DEVICE_COPIES_PER_RUN,
+  );
+  const moves = rows.flatMap((row) => {
+    const to = hiddenPathForListedDeviceCopy(row.path, row.content_type);
+    return to ? [{ ...row, to }] : [];
+  });
+  const now = ctx.now;
+  if (moves.length > 0) {
+    atomically(ctx, () => {
+      for (const move of moves) {
+        if (getFile(ctx.db, space, move.to)) {
+          // The computer already re-published it to the hidden folder: the listed copy is a stale twin.
+          dropHiddenRow(ctx, space, move.path, move.r2_key, now);
+        } else {
+          ctx.db.run(
+            "UPDATE drive_files SET path = ?, updated_at = ? WHERE space = ? AND path = ?",
+            move.to,
+            nextVersionStamp(ctx.db, space, move.to, now, null),
+            space,
+            move.path,
+          );
+          recordTombstone(ctx, space, move.path, now);
+        }
+      }
+      for (let index = 0; index < moves.length; index += DRIVE_VERSIONS_SQL_CHUNK) {
+        const chunk = moves.slice(index, index + DRIVE_VERSIONS_SQL_CHUNK);
+        // sql-binds: at most DRIVE_VERSIONS_SQL_CHUNK (90) paths, plus 1
+        ctx.db.run(
+          `UPDATE drive_device_files SET drive_path = ? || substr(drive_path, ?) WHERE drive_path IN (${chunk.map(() => "?").join(", ")})`,
+          `${HIDDEN_DEVICE_FILES_DRIVE_FOLDER}/`,
+          DEVICE_FILES_DRIVE_FOLDER.length + 2,
+          ...chunk.map((move) => move.path),
+        );
+      }
+    });
+  }
+  if (rows.length === HIDE_DEVICE_COPIES_PER_RUN) {
+    ctx.jobs.schedule(DRIVE_HIDE_DEVICE_COPIES_JOB, now + CLEANUP_CONTINUE_MS, { after: rows[rows.length - 1]!.path }, {
+      id: DRIVE_HIDE_DEVICE_COPIES_JOB,
+    });
+  }
+};
 /**
  * Deletes each path into Recently deleted, then ends the share links of what went (personal Drive
  * only: Crew spaces have no links). Returns the entries made and the paths that held nothing.
@@ -1926,6 +2071,7 @@ const finalizeUpload = async (
     }
     ctx.db.run("DELETE FROM drive_uploads WHERE upload_id = ?", debtId);
     retirePendingUpload(ctx, current, now);
+    if (isDriveTransferPath(path)) armTransferExpiry(ctx, now);
     return { result: { path, name, sizeBytes: stagedBytes, contentType, updatedAt: now }, installed: true };
   });
   if ("refused" in outcome) throw outcome.refused;
@@ -2739,6 +2885,7 @@ const commitTurnWritesIn = (
       );
       armJob(ctx, DRIVE_PRUNE_JOB, finishedAt + WRITE_RECEIPT_TTL_MS);
     }
+    if (isDriveTransferPath(entry.path)) armTransferExpiry(ctx, updatedAt);
     if (rename) renamed.push(rename);
     linked.add(entry.r2Key);
     written.push({
@@ -3545,6 +3692,8 @@ const purgeDrive = async (ctx: OwnerContext): Promise<{ pending: boolean }> => {
   ctx.jobs.cancel(DRIVE_CLEANUP_JOB);
   ctx.jobs.cancel(DRIVE_PRUNE_JOB);
   ctx.jobs.cancel(DRIVE_TRASH_JOB);
+  ctx.jobs.cancel(DRIVE_TRANSFERS_JOB);
+  ctx.jobs.cancel(DRIVE_HIDE_DEVICE_COPIES_JOB);
   const ownerPrefix = await driveOwnerPrefix(ctx.ownerId);
   for (const key of knownPagePreviews) {
     if (key.startsWith(ownerPrefix)) knownPagePreviews.delete(key);
@@ -3575,6 +3724,7 @@ export const driveDomain = {
     DRIVE_REVISION_FLOOR_MIGRATION,
     DRIVE_UPLOAD_ID_MIGRATION,
     DRIVE_TRASH_MIGRATION,
+    DRIVE_HIDE_DEVICE_COPIES_MIGRATION,
   ],
   calls: {
     "drive.prepareUpload": {
@@ -3766,6 +3916,8 @@ export const driveDomain = {
     [DRIVE_CLEANUP_JOB]: { run: (ctx: OwnerContext) => runCleanup(ctx) },
     [DRIVE_PRUNE_JOB]: { run: (ctx: OwnerContext) => pruneTombstones(ctx) },
     [DRIVE_TRASH_JOB]: { run: (ctx: OwnerContext) => runTrashPurge(ctx) },
+    [DRIVE_TRANSFERS_JOB]: { run: (ctx: OwnerContext) => runTransferExpiry(ctx) },
+    [DRIVE_HIDE_DEVICE_COPIES_JOB]: { run: (ctx: OwnerContext, payload: unknown) => runHideDeviceCopies(ctx, payload) },
   },
   purge: (ctx: OwnerContext) => purgeDrive(ctx),
 } satisfies OwnerDomain;

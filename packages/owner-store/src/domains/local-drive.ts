@@ -23,7 +23,13 @@ import {
   PAGE_PREVIEW_SOURCE_MAX_BYTES,
   type PagePreviewShape,
 } from "@stella/contracts/page-preview";
-import { isHiddenDrivePath, listingHidesInternalFiles, NOT_HIDDEN_DRIVE_PATH_SQL } from "@stella/contracts/drive-hidden-paths";
+import {
+  DRIVE_TRANSFER_RETENTION_MS,
+  DRIVE_TRANSFERS_ROOT,
+  isHiddenDrivePath,
+  listingHidesInternalFiles,
+  NOT_HIDDEN_DRIVE_PATH_SQL,
+} from "@stella/contracts/drive-hidden-paths";
 import { driveListRange, driveListRangeSql } from "@stella/contracts/drive-list-range";
 import { array, boolean, literal, number, object, optional, string } from "../args.js";
 import { RpcError } from "../errors.js";
@@ -491,8 +497,23 @@ const purgeTrashEntry = (ctx: OwnerCoreContext, blobs: LocalDriveBlobs, id: stri
   return true;
 };
 
-/** Entries past their time go for good; run by every Drive write, since this store has no jobs. */
+/** Transfers past their time (drive-hidden-paths.ts) go outright, never through Recently deleted. */
+const sweepTransfers = (ctx: OwnerCoreContext, blobs: LocalDriveBlobs): void => {
+  const range = driveListRangeSql(driveListRange(`${DRIVE_TRANSFERS_ROOT}/`));
+  const due = ctx.db.all<{ path: string; blob: string }>(
+    `SELECT path, blob FROM local_drive_files WHERE ${range.sql} AND updated_at <= ? LIMIT 200`,
+    ...range.values,
+    ctx.now - DRIVE_TRANSFER_RETENTION_MS,
+  );
+  for (const row of due) {
+    ctx.db.run("DELETE FROM local_drive_files WHERE path = ? AND blob = ?", row.path, row.blob);
+    releaseBlob(ctx, blobs, row.blob);
+  }
+};
+
+/** Entries past their time go for good, and so do expired transfers; run by every Drive write, since this store has no jobs. */
 const sweepTrash = (ctx: OwnerCoreContext, blobs: LocalDriveBlobs): void => {
+  sweepTransfers(ctx, blobs);
   for (const row of ctx.db.all<{ id: string }>("SELECT id FROM local_drive_trash_entries WHERE purge_at <= ? LIMIT 200", ctx.now)) {
     purgeTrashEntry(ctx, blobs, row.id);
   }
@@ -656,6 +677,7 @@ export const createLocalDrive = (blobs: LocalDriveBlobs): CoreDomain => ({
       handler: (ctx, args) => {
         enforceOwnerRateLimit(ctx.db, ctx.now, "drive.upload", { count: 120, windowMs: 60_000 }, "Too many drive uploads. Wait a moment and try again.");
         sweepUploads(ctx, blobs);
+        sweepTransfers(ctx, blobs);
         const path = normalizeLocalDrivePath(args.path);
         const sizeBytes = Math.floor(args.sizeBytes);
         if (sizeBytes > MAX_FILE_BYTES) throw invalid("That file is too large for one drive upload.");

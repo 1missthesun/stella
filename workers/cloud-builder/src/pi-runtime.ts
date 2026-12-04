@@ -2030,7 +2030,7 @@ export class PiConversationRuntime {
     if (agent.model && (agent.model.provider !== model.provider || agent.model.modelId !== model.modelId)) {
       const window =
         model.provider === CLAUDE_CODE_PROVIDER_ID
-          ? (this.#claudeCode?.contextWindow(model.modelId) ?? 0)
+          ? (this.#claudeCode?.handoverWindow(model.modelId, "orchestrator") ?? 0)
           : (this.#models.getModel(model.provider, model.modelId)?.contextWindow ?? 0);
       const handover = { from: `${agent.model.provider}/${agent.model.modelId}`, to: `${model.provider}/${model.modelId}` };
       const fit = await fitForHandover({

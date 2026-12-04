@@ -212,10 +212,8 @@ export const PLAN_CATALOG: Readonly<Record<BillingPlan, PlanDefinition>> = {
       modelRequestsAtOnce: MODEL_REQUESTS_AT_ONCE.free,
       modelRequestsPerMinute: 360,
       modelBudgetChunkUsd: 0.25,
-      // Smallest capability a device is handed (when that much is left): Muse Spark 1.3 at high
-      // with a ~12K-token Stella prompt needs ~$0.04 a call ($1.25/M in, $4.25/M out), and a $0.05
-      // chunk (a quarter of a $0.20 allowance) left the second call room for medium only.
-      modelHoldFloorUsd: 0.1,
+      // Muse Spark 1.3 Contributor: ~200K tokens of uncached input ($0.10/M).
+      modelHoldFloorUsd: 0.02,
       driveBytes: DRIVE_BYTES.free,
       driveFileBytes: 25 * MB,
       crewPreviewBytes: 250 * MB,

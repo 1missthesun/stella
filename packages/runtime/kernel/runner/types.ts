@@ -196,6 +196,7 @@ export type RunnerContext = {
       sessionId: string,
     ) => import("../tools/shell.js").ShellExitSnapshot | null;
     releaseShellExit: (sessionId: string) => void;
+    ackShellExit: (sessionId: string) => void;
     listRunningTaskShells: () => import("../tools/shell.js").RunningTaskShell[];
     listUntoldTaskExits: () => import("../tools/shell.js").ShellExitSnapshot[];
     onTaskShellsChanged: (listener: (() => void) | undefined) => void;
@@ -304,7 +305,7 @@ export type RunnerPublicApi = {
   killAllShells: () => Promise<void>;
   runningTaskShells: () => import("../tools/shell.js").RunningTaskShell[];
   /** Background commands and code jobs that ended without their task being told yet. */
-  untoldTaskExits: () => import("../tools/shell.js").ShellExitSnapshot[];
+  untoldTaskExits: () => Promise<import("../tools/shell.js").ShellExitSnapshot[]>;
   onTaskShellsChanged: (listener: (() => void) | undefined) => void;
   piTools: import("./pi-tools.js").RunnerPiTools;
   agentHealthCheck: () => AgentHealth;

@@ -1,4 +1,5 @@
 import { steadyNow } from "@stella/contracts/server-clock";
+import { slimWorkerHarness } from "@stella/contracts/worker-harness";
 import { parseHandoffTokens } from "@stella/contracts/context-handoff";
 import { REQUEST_BUDGET_MS } from "@stella/contracts/request-deadline";
 import { AGENT_REPORT_MAX_CHARS } from "@stella/contracts/backend/agent-reports";
@@ -307,9 +308,10 @@ type ShellsLedger = { worker?: string; workerIdentity?: string | null; at?: numb
 /** A background command or code job that ended before its task was told; a restart still reports how it ended. */
 type EndedUntold = { sessionId: string; command: string; cwd: string; exitCode: number | null; startedAt: number; completedAt: number; output: string; agentId: string };
 const ENDED_OUTPUT_CHARS = 1_500;
-const endedUntold = (runner: Pick<RunnerPublicApi, "untoldTaskExits">): EndedUntold[] =>
-  runner
-    .untoldTaskExits()
+const endedUntold = async (runner: Pick<RunnerPublicApi, "untoldTaskExits">): Promise<EndedUntold[]> =>
+  !slimWorkerHarness()
+    ? []
+    : (await runner.untoldTaskExits())
     .filter((exit) => exit.owner?.agentId && !exit.stoppedWithTask)
     .map((exit) => ({
       sessionId: exit.sessionId,
@@ -431,6 +433,7 @@ export const trackTaskShells = (
   } catch {}
   const crashed: CrashedShell[] = [];
   const endedBeforeCrash: unknown[] = [];
+  const consumed: string[] = [];
   let crashedAt: number | undefined;
   for (const file of ledgers) {
     try {
@@ -454,7 +457,7 @@ export const trackTaskShells = (
         endedBeforeCrash.push(...left.ended);
         crashedAt = Math.min(crashedAt ?? Infinity, left.at ?? Date.now());
       }
-      rmSync(file, { force: true });
+      consumed.push(file);
     } catch (error) {
       console.warn("[pi-chat] reading the commands a crash stopped failed", error);
     }
@@ -463,12 +466,17 @@ export const trackTaskShells = (
     try {
       if (crashed.length > 0) crashEndings.set(session, endCrashedShells(crashed));
       addPausedShells(session, crashedAt ?? Date.now(), crashed, endedBeforeCrash);
+      // Only now, with what they held recorded for the next resume, do the crashed runtimes' ledgers go.
+      for (const file of consumed) rmSync(file, { force: true });
     } catch (error) {
       console.warn("[pi-chat] recording the commands a crash stopped failed", error);
     }
+  } else {
+    for (const file of consumed) rmSync(file, { force: true });
   }
   const identities = new Map<string, string | null>();
-  runner.onTaskShellsChanged(() => {
+  let writing: Promise<void> = Promise.resolve();
+  const record = async () => {
     if (quittingSessions.has(session)) return;
     try {
       const shells = runner.runningTaskShells().map((shell) => {
@@ -480,7 +488,8 @@ export const trackTaskShells = (
       });
       const live = new Set(shells.map((shell) => shell.sessionId));
       for (const id of identities.keys()) if (!live.has(id)) identities.delete(id);
-      const ended = endedUntold(runner);
+      const ended = await endedUntold(runner);
+      if (quittingSessions.has(session)) return;
       if (shells.length === 0 && ended.length === 0) {
         rmSync(own, { force: true });
         return;
@@ -495,6 +504,10 @@ export const trackTaskShells = (
     } catch (error) {
       console.warn("[pi-chat] recording task commands failed", error);
     }
+  };
+  // One write at a time, in order, so an older snapshot never lands over a newer one.
+  runner.onTaskShellsChanged(() => {
+    writing = writing.then(record, record);
   });
 };
 
@@ -504,7 +517,7 @@ export const quitPiChats = async (session: OpenSession, stop: () => Promise<unkn
   try {
     const runner = session.runnerCell.get();
     const shells = runner?.runningTaskShells() ?? [];
-    addPausedShells(session, Date.now(), shells, runner ? endedUntold(runner) : []);
+    addPausedShells(session, Date.now(), shells, runner ? await endedUntold(runner) : []);
     // Only this worker's own record: another runtime on this data folder keeps its own.
     rmSync(ownTaskShellsFile(session), { force: true });
   } catch (error) {
@@ -1007,7 +1020,6 @@ const tellTasksOfStoppedShells = async (
     shells?: Array<{ sessionId: string; command: string; cwd: string; startedAt: number; agentId: string }>;
     ended?: EndedUntold[];
   };
-  rmSync(file, { force: true });
   const ending = crashEndings.get(session);
   crashEndings.delete(session);
   const stillRunning = (await ending?.catch(() => new Set<string>())) ?? new Set<string>();
@@ -1026,9 +1038,26 @@ const tellTasksOfStoppedShells = async (
       `- \`${exit.command}\` (cwd: ${exit.cwd}) ${exit.exitCode === 0 ? "succeeded" : exit.exitCode === null ? "ended without an exit code" : `failed with exit code ${exit.exitCode}`} before the restart.`,
       ...(exit.output.trim() ? ["", exit.output.trim(), ""] : []),
     ].join("\n");
+  const told = new Set<string>();
   for (const [agentId, shells] of byAgent) {
     const ended = endedByAgent.get(agentId) ?? [];
-    const text = [
+    const legacy = ended.length === 0 && !slimWorkerHarness();
+    const text = legacy
+      ? [
+          "[wake: Stella restarted on this computer (an update, restart, quit or crash), and that stopped background commands you had started before they finished, so they will not report.]",
+          "",
+          ...shells.map(
+            (shell) =>
+              `- \`${shell.command}\` (cwd: ${shell.cwd}, session ${shell.sessionId})${
+                stillRunning.has(shell.sessionId)
+                  ? ": Stella could not end it, so it may still be running, but its output and exit can no longer reach you"
+                  : ""
+              }`,
+          ),
+          "",
+          "If you were working, you have picked up where you were. If you were waiting on one of them, check directly whether what it was for has happened. Start again any you still need; their earlier sessions and output are gone.",
+        ].join("\n")
+      : [
       shells.length > 0
         ? "[wake: Stella restarted on this computer (an update, restart, quit or crash), and that stopped background work you had started before it finished, so it will not report.]"
         : "[wake: Stella restarted on this computer (an update, restart, quit or crash) before you were told how background work you had started ended.]",
@@ -1047,17 +1076,33 @@ const tellTasksOfStoppedShells = async (
         ? "If you were working, you have picked up where you were. If you were waiting on one of them, check directly whether what it was for has happened. Start again any you still need (a code cell's variables are gone too); their earlier sessions and output are gone."
         : "Carry on from these results.",
     ].join("\n");
-    await chats
-      .deliverAgentMessage(agentId, text, `restart-shells:${saved.stoppedAt ?? 0}:${agentId}`)
-      .catch((error: unknown) => {
-        console.warn("[pi-chat] telling a task of its stopped commands failed", error);
+    await chats.deliverAgentMessage(agentId, text, `restart-shells:${saved.stoppedAt ?? 0}:${agentId}`).then(
+      () => {
+        for (const shell of shells) told.add(shell.sessionId);
+        for (const exit of ended) told.add(exit.sessionId);
+      },
+      (error: unknown) => {
         // Kept for the next resume (the same delivery id, so a task is told once), whoever runs it.
-        try {
-          addPausedShells(session, saved.stoppedAt ?? Date.now(), shells, ended);
-        } catch (keepError) {
-          console.warn("[pi-chat] keeping a task's stopped commands for later failed", keepError);
-        }
-      });
+        console.warn("[pi-chat] telling a task of its stopped commands failed", error);
+      },
+    );
+  }
+  // Drop only what reached its task, re-reading the record so anything added meanwhile stays.
+  try {
+    const now = existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as typeof saved) : {};
+    const left = {
+      stoppedAt: now.stoppedAt ?? saved.stoppedAt,
+      shells: (now.shells ?? []).filter((shell) => !told.has(shell.sessionId)),
+      ended: (now.ended ?? []).filter((exit) => !told.has(exit.sessionId)),
+    };
+    if (left.shells.length === 0 && left.ended.length === 0) rmSync(file, { force: true });
+    else {
+      const tmp = `${file}.${process.pid}.tmp`;
+      writeFileSync(tmp, JSON.stringify(left));
+      renameSync(tmp, file);
+    }
+  } catch (error) {
+    console.warn("[pi-chat] updating the stopped commands record failed", error);
   }
 };
 const WAKE_SOURCE_LIST_MS = 15_000;

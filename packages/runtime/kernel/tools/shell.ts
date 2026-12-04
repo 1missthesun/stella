@@ -16,6 +16,7 @@ export {
   listUntoldTaskShells,
   listUntoldTaskExits,
   noteTaskShellsChanged,
+  ackShellExit,
   type RunningTaskShell,
   type UntoldTaskShell,
   releaseShellExit,

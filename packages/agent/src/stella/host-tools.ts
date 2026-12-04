@@ -171,7 +171,10 @@ const register = (role: StellaToolRole, spec: StellaToolSpec, host: StellaToolHo
         isError: true,
       };
     }
-    const withheld = provider ? WITHHELD_BY_PROVIDER[provider] : undefined;
+    // A code-mode worker on a CLI engine runs with no built-ins, so it has no native search: Stella's own `web` stands in.
+    const nativeOff =
+      role === "general" && slimWorkerHarness() && (provider === CLAUDE_CODE_PROVIDER_ID || provider === ANTIGRAVITY_CLI_PROVIDER_ID);
+    const withheld = provider && !nativeOff ? WITHHELD_BY_PROVIDER[provider] : undefined;
     // pi-durable cancels a call's context when the call ends. Work a tool
     // leaves running (a code cell that yielded) must outlive the call, so the
     // host's signal follows the context only while the call is in flight.

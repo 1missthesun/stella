@@ -3,7 +3,7 @@ import { SLIM_WORKER_MODEL_TOOLS, slimWorkerHarness } from "@stella/contracts/wo
 import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
 import type { AssistantMessage, ModelThinkingLevel, TextContent } from "@earendil-works/pi-ai";
 import { bool, lit, obj, opt, str } from "@earendil-works/pi-schema";
-import { AgentDoc, AssistantEntry, configure, defineDoc, defineExtension, defineTask, defineTool, hook, InboxDoc, LiveDoc, ToolTask, type ConversationHandle, type ConversationId, type EntryId, type Harness, type Tx, type LiveState, type ModelRef, type TaskRuntime, type ToolExecutionApi, type ToolRegistration, type RunFailureReason, type SettledSubmissionRecord, type SubmissionId } from "@earendil-works/pi-durable";
+import { AgentDoc, AssistantEntry, configure, defineDoc, defineExtension, defineTask, defineTool, GenerationTask, hook, InboxDoc, LiveDoc, ToolTask, type ConversationHandle, type ConversationId, type EntryId, type Harness, type Tx, type LiveState, type ModelRef, type TaskRuntime, type ToolExecutionApi, type ToolRegistration, type RunFailureReason, type SettledSubmissionRecord, type SubmissionId } from "@earendil-works/pi-durable";
 import {
   AGENT_MESSAGE_MAX_CHARS,
   agentDirectoryEntry,
@@ -2440,6 +2440,33 @@ export function stellaAgents(host: StellaAgentsHost) {
     longCallTimers.set(key, timer);
   };
 
+  const sameNames = (stored: readonly string[], wanted: readonly string[]) =>
+    stored.length === wanted.length && stored.every((name, index) => name === wanted[index]);
+  /**
+   * The code-mode switch is read per process, so a worker made under the other setting (before an update or a rollback)
+   * gets this one's tool list from its next request. The request in flight still works: both lists offer `code`.
+   */
+  const workerToolsHook = hook(GenerationTask, {
+    beforeRequest: async (_request, api, context) => {
+      const role = await api.snapshot(StellaAgentDoc, api.conversationId, context);
+      if (role?.agentType !== "general") return undefined;
+      const stored = (await api.snapshot(AgentDoc, api.conversationId, context))?.modelTools;
+      const slimList = Array.isArray(stored) && sameNames(stored, SLIM_WORKER_MODEL_TOOLS);
+      const slim = slimWorkerHarness();
+      // Off: only the list code mode set is cleared; any other filter is someone else's.
+      if (slim ? slimList : !slimList) return undefined;
+      await boundHarness
+        ?.commit(async (tx) => {
+          await configure(tx, api.conversationId, {
+            modelTools: slim ? SLIM_WORKER_MODEL_TOOLS.map((name) => ({ name }) as ToolRegistration) : null,
+          });
+          return undefined;
+        }, context)
+        .catch((error: unknown) => console.warn("[stella-agents] matching a task's tools to code mode failed", error));
+      return undefined;
+    },
+  });
+
   const longCallHook = hook(ToolTask, {
     beforeTool: async (call, api, context) => {
       if (call.parent || waitsForUser(call.name)) return undefined;
@@ -4788,7 +4815,7 @@ export function stellaAgents(host: StellaAgentsHost) {
   const extension = defineExtension({
     name: STELLA_AGENTS_EXTENSION,
     tasks: [Anchor, Reporter],
-    hooks: [endedCommandsHook, longCallHook],
+    hooks: [endedCommandsHook, longCallHook, workerToolsHook],
     wraps: stellaFirstWraps({ tellStella }),
     tools: [
       spawnAgent,

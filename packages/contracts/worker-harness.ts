@@ -6,8 +6,20 @@
  */
 export const SLIM_WORKER_MODEL_TOOLS: readonly string[] = ["code", "send_message"];
 
+const harnessHost = globalThis as { __stellaCodeModeHost?: boolean };
+
+/**
+ * Called by the one host that carries code mode end to end (the desktop runtime: code jobs, their wakes and the restart
+ * ledger). Anywhere else, such as the cloud executor, workers keep the full harness whatever the environment says.
+ */
+export const enableSlimWorkerHarnessHost = (): void => {
+  harnessHost.__stellaCodeModeHost = true;
+};
+
 export const slimWorkerHarness = (): boolean =>
-  typeof process !== "undefined" && process.env?.STELLA_WORKER_HARNESS?.trim() === "slim";
+  harnessHost.__stellaCodeModeHost === true &&
+  typeof process !== "undefined" &&
+  process.env?.STELLA_WORKER_HARNESS?.trim() === "slim";
 
 export const SLIM_WORKER_CODE_DESCRIPTION =
   "Your one workspace tool: JavaScript (top-level await) in a persistent runtime on the computer you run on; `var` bindings persist between calls. " +

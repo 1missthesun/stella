@@ -24,6 +24,7 @@ import {
 } from "./types.js";
 
 import { log, logError, recoverStaleSecretFiles } from "./utils.js";
+import { slimWorkerHarness } from "@stella/contracts/worker-harness";
 import {
   buildAgentShellEnvironment,
   createShellState,
@@ -33,6 +34,7 @@ import {
   listUntoldTaskExits,
   noteTaskShellsChanged,
   releaseShellExit,
+  ackShellExit,
   shutdownManagedShells,
   waitForShellExit,
   watchShellExit,
@@ -830,10 +832,16 @@ export const createToolHost = ({
       if (!shellState.shells.has(sessionId) && nodeReplRegistryReady?.hasJob(sessionId)) {
         return nodeReplRegistryReady.claimJobExit(sessionId);
       }
-      const exit = claimShellExit(shellState, sessionId);
-      // A told exit leaves the record a restart reports from.
-      if (exit) noteTaskShellsChanged(shellState);
-      return exit;
+      return claimShellExit(shellState, sessionId);
+    },
+    ackShellExit: (sessionId: string) => {
+      if (!shellState.shells.has(sessionId) && nodeReplRegistryReady?.hasJob(sessionId)) {
+        nodeReplRegistryReady.ackJobExit(sessionId);
+        return;
+      }
+      ackShellExit(shellState, sessionId);
+      // A told exit leaves the record a restart reports from (kept only in code mode).
+      if (slimWorkerHarness()) noteTaskShellsChanged(shellState);
     },
     listUntoldTaskExits: () => [
       ...listUntoldTaskExits(shellState),
@@ -845,7 +853,6 @@ export const createToolHost = ({
         return;
       }
       releaseShellExit(shellState, sessionId);
-      noteTaskShellsChanged(shellState);
     },
     releaseAgentComputerSessions: (agentId: string) =>
       nodeReplRegistryPromise

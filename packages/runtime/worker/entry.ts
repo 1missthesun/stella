@@ -38,6 +38,7 @@ import {
   startWorkerTransport,
 } from "./transport.js";
 import { WORKER_EXIT } from "./exit-codes.js";
+import { enableSlimWorkerHarnessHost } from "@stella/contracts/worker-harness";
 
 type ParsedArgs = {
   listenUrl: string;
@@ -75,6 +76,9 @@ const parseEntryArgs = (argv: string[]): ParsedArgs => {
 };
 
 const SHUTDOWN_DEADLINE_MS = 5_000;
+
+// This runtime runs code jobs, wakes them and keeps the restart ledger: workers here may run in code mode.
+enableSlimWorkerHarnessHost();
 
 const main = async () => {
   // Every shell, agent and CLI the worker starts inherits this: their Bun and Node keep bytecode on disk, not in /tmp.

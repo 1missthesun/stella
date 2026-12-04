@@ -72,6 +72,18 @@ export const sentMessageContent = (
 });
 
 /**
+ * The images and files a sent message's bubble shows: every one picked, whichever storage the chat
+ * uses. A cloud chat sends them up from its context rather than as attachment refs, but its bubble
+ * shows the picked previews from the first frame and keeps them once the stored message replaces it.
+ */
+export const shownSentAttachments = (
+  chatContext: ChatContext | null,
+): ReturnType<typeof toDisplayAttachments> =>
+  chatContext?.regionScreenshots?.length || chatContext?.files?.length
+    ? toDisplayAttachments(buildAllLocalAttachments(chatContext))
+    : [];
+
+/**
  * The context a message goes out with, prepared once at Send: a ready Show Stella capture becomes
  * its contact sheet and summary. Preparing it again changes nothing, so every route can.
  */
@@ -100,7 +112,7 @@ export const localSentMessageShown = (
 ): SentMessageShown => {
   const content = sentMessageContent(chatContext, selectedText, base, isLocalStorage);
   return {
-    attachments: toDisplayAttachments(content.attachments),
+    attachments: shownSentAttachments(chatContext),
     ...(content.metadata ? { metadata: content.metadata } : {}),
   };
 };

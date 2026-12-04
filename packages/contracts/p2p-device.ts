@@ -666,7 +666,10 @@ export function createComputerLink(transport: P2pTransport, store: PeerStore, op
       try {
         await untilOnline(computerId, signal);
       } catch (error) {
-        if (signal?.aborted) throw error;
+        // Settled only when the computer is paired no more. A link that stopped or restarted for an
+        // update (`P2P_LINK_SWAPPED`, which the host replays onto the next link) fails, so the saved
+        // stop stays and goes again.
+        if (signal?.aborted || disposed || !gone(computerId)) throw error;
         return { gone: true };
       }
       try {

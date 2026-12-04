@@ -967,6 +967,8 @@ export const createJournalMessageProjection = (): JournalMessageProjection => {
       noticeKey: string;
       released: ReleasedJournalFacts | undefined;
       messages: MessageRecord[];
+      /** The state that projected this array, while it still holds exactly it. */
+      state: IncrementalProjectionState;
     }
   >();
   const lruStates: IncrementalProjectionState[] = [];
@@ -1025,8 +1027,12 @@ export const createJournalMessageProjection = (): JournalMessageProjection => {
       exact.last === last &&
       exact.sentIdsVersion === sentIdsVer &&
       exact.noticeKey === noticeKey &&
-      exact.released === released
+      exact.released === released &&
+      exact.state.prevInput === journaled &&
+      lruStates.includes(exact.state)
     ) {
+      // The newest projection again, so what `keepsEveryTurn` compares against is this window's turns.
+      touchLru(exact.state);
       return exact.messages;
     }
 
@@ -1126,6 +1132,17 @@ export const createJournalMessageProjection = (): JournalMessageProjection => {
         if (nextLastTurnRecords && nextLastTurnSeq < prevSecondLastSeq) {
           canApplyIncrementally = false;
         }
+        // A turn holding an agent's start card cards that start only once it holds a message
+        // (`startCardedAgentIds`); its first message changes what earlier turns show, so they are checked again.
+        if (
+          nextLastTurnRecords &&
+          lastTurnId !== null &&
+          !state.byTurn.get(lastTurnId)!.some((record) => record.kind === "message") &&
+          nextLastTurnRecords.some((record) => record.kind === "message") &&
+          lifecycleAgentIdsOnTurn(nextLastTurnRecords).size > 0
+        ) {
+          canApplyIncrementally = false;
+        }
         let cursorSeq = nextLastTurnSeq;
         const newTurnSeqs = new Map<string, number>();
         if (canApplyIncrementally) {
@@ -1200,6 +1217,7 @@ export const createJournalMessageProjection = (): JournalMessageProjection => {
             noticeKey,
             released,
             messages,
+            state,
           });
           return messages;
         }
@@ -1285,6 +1303,7 @@ export const createJournalMessageProjection = (): JournalMessageProjection => {
       noticeKey,
       released,
       messages,
+      state: newState,
     });
     return messages;
   };

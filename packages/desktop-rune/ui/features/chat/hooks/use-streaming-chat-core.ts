@@ -10,11 +10,8 @@ import type { SendMessageArgs } from "../streaming/chat-types";
 import type { EventRecord } from "@/features/chat/lib/event-transforms";
 import type { MessageRecord } from "@stella/contracts/local-chat";
 import { resolveComposerContextState } from "../composer-context";
-import {
-  buildAllLocalAttachments,
-  toDisplayAttachments,
-} from "../streaming/message-context";
-import { prepareSentContext, sentMessageContent } from "../lib/sent-message-content";
+import { buildAllLocalAttachments } from "../streaming/message-context";
+import { prepareSentContext, sentMessageContent, shownSentAttachments } from "../lib/sent-message-content";
 import { rememberSentAttachmentPreviews } from "@/features/cloud/drive-attachment-previews";
 import { useLocalAgentStream } from "../streaming/use-local-agent-stream";
 import { acceptedUserMessageIds } from "../lib/accepted-user-message-ids";
@@ -248,6 +245,8 @@ export function useStreamingChatCore({
       const requestLocale = locale;
       const optimisticUserMessageId = options.clientMessageId ?? createLocalMessageId();
       const optimisticText = visibleUserMessageText(cleanedText);
+      // Only a local chat sends `attachments` as refs; either way the bubble shows every picked preview.
+      const shownAttachments = shownSentAttachments(options.chatContext);
 
       const messageTimestamp = options.sentAt ?? serverNow();
       // A dictation sent before its transcript keeps the place it had at Send (`voiceSends`).
@@ -266,13 +265,10 @@ export function useStreamingChatCore({
         timezone,
         locale: requestLocale,
         ...(messageMetadata ? { metadata: messageMetadata } : {}),
-        attachments: toDisplayAttachments(attachments),
+        attachments: shownAttachments,
       });
 
-      rememberSentAttachmentPreviews(
-        optimisticUserMessageId,
-        toDisplayAttachments(attachments),
-      );
+      rememberSentAttachmentPreviews(optimisticUserMessageId, shownAttachments);
       setOptimisticEvents((current) => [...current, optimisticEvent]);
       setPendingUserMessageId(optimisticUserMessageId);
       options.onClear();

@@ -15,6 +15,7 @@ export type SnapshotPointer = Readonly<{
   key: string;
   revision: number;
   objectSha256: string;
+  contentMac?: string;
 }>;
 
 export type ProfileState = Readonly<{
@@ -95,6 +96,7 @@ const DDL = [
     snapshot_key TEXT,
     snapshot_revision INTEGER,
     snapshot_object_sha256 TEXT,
+    snapshot_content_mac TEXT,
     active_interaction_id TEXT,
     updated_at INTEGER NOT NULL
   ) STRICT`,
@@ -150,6 +152,7 @@ type StateRow = {
   snapshot_key: string | null;
   snapshot_revision: number | null;
   snapshot_object_sha256: string | null;
+  snapshot_content_mac: string | null;
   active_interaction_id: string | null;
   updated_at: number;
 };
@@ -193,18 +196,40 @@ const parseJsonRecord = (
 };
 
 export class SqliteProfileStore implements ProfileStore {
+  private bootstrapped = false;
+  private cachedState: ProfileState | null | undefined = undefined;
+  private cachedPendingRemoteCloses: readonly string[] | undefined = undefined;
+  private lastSecretsPruneAt = 0;
+
   constructor(private readonly storage: DurableObjectStorage) {}
 
   bootstrap(): void {
+    if (this.bootstrapped) return;
     for (const statement of DDL) this.storage.sql.exec(statement);
+    const columns = new Set(
+      this.storage.sql
+        .exec<{ name: string }>("SELECT name FROM pragma_table_info('profile_state')")
+        .toArray()
+        .map((column) => column.name),
+    );
+    if (!columns.has("snapshot_content_mac")) {
+      this.storage.sql.exec(
+        "ALTER TABLE profile_state ADD COLUMN snapshot_content_mac TEXT",
+      );
+    }
+    this.bootstrapped = true;
   }
 
   getState(): ProfileState | null {
+    if (this.cachedState !== undefined) return this.cachedState;
     const rows = this.storage.sql
       .exec<StateRow>("SELECT * FROM profile_state WHERE id = 0")
       .toArray();
     const row = rows[0];
-    if (!row) return null;
+    if (!row) {
+      this.cachedState = null;
+      return null;
+    }
     let allowedOrigins: unknown;
     try {
       allowedOrigins = JSON.parse(row.allowed_origins_json);
@@ -220,9 +245,12 @@ export class SqliteProfileStore implements ProfileStore {
             key: row.snapshot_key,
             revision: row.snapshot_revision,
             objectSha256: row.snapshot_object_sha256,
+            ...(row.snapshot_content_mac
+              ? { contentMac: row.snapshot_content_mac }
+              : {}),
           }
         : undefined;
-    return {
+    const state: ProfileState = {
       ownerDigest: row.owner_digest,
       ownerGenerationDigest: row.owner_generation_digest,
       profileDigest: row.profile_digest,
@@ -243,6 +271,8 @@ export class SqliteProfileStore implements ProfileStore {
         : {}),
       updatedAt: row.updated_at,
     };
+    this.cachedState = state;
+    return state;
   }
 
   putState(state: ProfileState): void {
@@ -251,8 +281,8 @@ export class SqliteProfileStore implements ProfileStore {
         id, owner_digest, owner_generation_digest, profile_digest,
         profile_epoch, phase, allowed_origins_json, browser_session_id,
         browser_policy_digest, snapshot_key, snapshot_revision,
-        snapshot_object_sha256, active_interaction_id, updated_at
-      ) VALUES (0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        snapshot_object_sha256, snapshot_content_mac, active_interaction_id, updated_at
+      ) VALUES (0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET
         owner_digest = excluded.owner_digest,
         owner_generation_digest = excluded.owner_generation_digest,
@@ -265,6 +295,7 @@ export class SqliteProfileStore implements ProfileStore {
         snapshot_key = excluded.snapshot_key,
         snapshot_revision = excluded.snapshot_revision,
         snapshot_object_sha256 = excluded.snapshot_object_sha256,
+        snapshot_content_mac = excluded.snapshot_content_mac,
         active_interaction_id = excluded.active_interaction_id,
         updated_at = excluded.updated_at`,
       state.ownerDigest,
@@ -278,9 +309,11 @@ export class SqliteProfileStore implements ProfileStore {
       state.snapshot?.key ?? null,
       state.snapshot?.revision ?? null,
       state.snapshot?.objectSha256 ?? null,
+      state.snapshot?.contentMac ?? null,
       state.activeInteractionId ?? null,
       state.updatedAt,
     );
+    this.cachedState = state;
   }
 
   getInteraction(interactionId: string): InteractionRecord | null {
@@ -420,10 +453,13 @@ export class SqliteProfileStore implements ProfileStore {
       sealed,
       now,
     );
-    this.storage.sql.exec(
-      "DELETE FROM thread_secrets WHERE updated_at < ?",
-      now - THREAD_SECRETS_TTL_MS,
-    );
+    if (now - this.lastSecretsPruneAt >= 60_000) {
+      this.storage.sql.exec(
+        "DELETE FROM thread_secrets WHERE updated_at < ?",
+        now - THREAD_SECRETS_TTL_MS,
+      );
+      this.lastSecretsPruneAt = now;
+    }
   }
 
   deleteSecrets(): void {
@@ -435,12 +471,17 @@ export class SqliteProfileStore implements ProfileStore {
   }
 
   pendingRemoteCloses(): readonly string[] {
-    return this.storage.sql
+    if (this.cachedPendingRemoteCloses !== undefined) {
+      return this.cachedPendingRemoteCloses;
+    }
+    const pending = this.storage.sql
       .exec<{ session_id: string }>(
         "SELECT session_id FROM pending_remote_closes ORDER BY recorded_at",
       )
       .toArray()
       .map((row) => row.session_id);
+    this.cachedPendingRemoteCloses = pending;
+    return pending;
   }
 
   putPendingRemoteClose(sessionId: string, recordedAt: number): void {
@@ -450,16 +491,27 @@ export class SqliteProfileStore implements ProfileStore {
       sessionId,
       recordedAt,
     );
+    this.cachedPendingRemoteCloses = undefined;
   }
 
   deletePendingRemoteClose(sessionId: string): void {
+    if (
+      this.cachedPendingRemoteCloses !== undefined &&
+      !this.cachedPendingRemoteCloses.includes(sessionId)
+    ) {
+      return;
+    }
     this.storage.sql.exec(
       "DELETE FROM pending_remote_closes WHERE session_id = ?",
       sessionId,
     );
+    this.cachedPendingRemoteCloses = undefined;
   }
 
   async destroy(): Promise<void> {
+    this.cachedState = null;
+    this.cachedPendingRemoteCloses = [];
+    this.bootstrapped = false;
     await this.storage.deleteAll();
   }
 }

@@ -66,8 +66,8 @@ export class WorldStore extends DurableObject<Env> {
     this.world.touchSave(key);
   }
 
-  children(path: string) {
-    return this.world.children(path);
+  children(path: string, limit?: number, after?: string) {
+    return this.world.children(path, limit, after);
   }
 
   private async scheduleGcAlarm(at: number | null): Promise<void> {
@@ -122,6 +122,15 @@ export class WorldStore extends DurableObject<Env> {
   ) {
     const outcome = await this.world.putBlob(stream, input);
     await this.scheduleGcAlarm(this.world.nextGcAlarmAt());
+    return outcome;
+  }
+
+  async putBlobPart(
+    stream: ReadableStream<Uint8Array>,
+    input: { sha256: string; size: number; offset: number; length: number },
+  ) {
+    const outcome = await this.world.putBlobPart(stream, input);
+    if (outcome) await this.scheduleGcAlarm(this.world.nextGcAlarmAt());
     return outcome;
   }
 
@@ -379,6 +388,7 @@ export class WorldStore extends DurableObject<Env> {
   async #sweepSaves(now: number): Promise<void> {
     const maxAgeMs = saveExpiryMs(this.env.WORKSPACE_SAVE_EXPIRY_DAYS);
     const expired = await this.ctx.blockConcurrencyWhile(() => this.world.expireSaves(maxAgeMs));
+    this.world.dropStaleBlobParts();
     const stale: StoredDependencyBackup[] = [];
     for (const key of this.#containerStateKeys()) {
       const value = this.ctx.storage.kv.get<ContainerSnapshot | StoredDependencyBackup>(key);

@@ -480,6 +480,25 @@ export const handleWorldRoute = async (
   if (request.method !== "POST")
     return json({ error: "Method not allowed." }, 405);
   const blobSha = request.headers.get("x-stella-world-blob-sha256");
+  const partOffset = request.headers.get("x-stella-world-blob-offset");
+  if (blobSha && partOffset !== null) {
+    // A piece of a blob larger than one request may carry.
+    const size = Number(request.headers.get("x-stella-world-blob-size"));
+    const length = Number(request.headers.get("content-length"));
+    if (!request.body) return json({ error: "Malformed world blob part." }, 400);
+    try {
+      const outcome = await stub.putBlobPart(request.body, {
+        sha256: blobSha,
+        size,
+        offset: Number(partOffset),
+        length,
+      });
+      if (!outcome) return json({ received: true });
+      return json({ outcomes: [outcome] }, outcome.accepted ? 200 : 422);
+    } catch (error) {
+      return json({ error: errorMessage(error) }, 400);
+    }
+  }
   if (blobSha) {
     const size = Number(request.headers.get("content-length"));
     if (

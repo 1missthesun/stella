@@ -763,8 +763,13 @@ export class Sandbox extends DurableObject<Env> {
     await this.#container.setInactivityTimeout(next);
   }
 
+  /**
+   * Off everywhere since tasks save their own workspaces: a task's save and installed-dependency backup bring its
+   * workspace back, a fresh boot is as fast as a snapshot restore that works (p50 under 1 s), and about half of
+   * Cloudflare's restores stalled for 6-82 s before falling back to one.
+   */
   get #snapshotsEnabled(): boolean {
-    return this.env.SANDBOX_SNAPSHOTS === "1";
+    return (this.env.SANDBOX_SNAPSHOTS as string) === "1";
   }
 
   async #start(

@@ -1,12 +1,16 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type AnimationEvent, type KeyboardEvent, type MouseEvent, type RefObject } from "react";
 import { DownloadButton, usePlatform } from "@/components/download-button";
 import { isPhonePlatform } from "@/lib/platform";
 import { Rich, manrope } from "@/components/stella-demo/demo-view";
+import { APP_TIMING } from "@/components/stella-demo/app-timing.generated";
 import { StellaMark } from "@/components/stella-mark";
 import { readBackendUrl } from "@/lib/backend-url";
 import type { AskEngine, AskItem, AskState } from "./engine";
+import { InlineWorkingIndicator, useIndicatorPhase } from "./working-indicator";
+import { useFollowScroll } from "./use-follow-scroll";
+import { useComposerShell } from "./use-composer-shell";
 import styles from "./ask-stella.module.css";
 
 const SUGGESTIONS = ["Can you sort out my Downloads folder?", "Do you work with my ChatGPT plan?", "What do you cost?"];
@@ -114,11 +118,35 @@ function HandOff({ ask }: { ask: string }) {
   );
 }
 
-function Row({ item, previous }: { item: AskItem; previous: AskItem | undefined }) {
-  const gap = !previous ? 0 : item.kind === "user" && previous.kind === "user" ? 4 : 18;
+type Shown = AskItem & { key: string };
+
+/**
+ * Rows keyed so a bubble keeps its element from the moment it's sent: user rows by their place among the
+ * user's messages (the optimistic row and the stored one share it), replies by their entry. A changed key
+ * would remount the row and replay its entrance.
+ */
+const keyed = (items: readonly AskItem[]): Shown[] => {
+  let users = 0;
+  return items.map((item) => ({ ...item, key: item.kind === "user" ? `user-${users++}` : item.id }));
+};
+
+/** desktop-rune ChatTimeline's gaps: 8 between the user's own run, 6 between Stella's, 20 between turns. */
+const gapBefore = (previous: AskItem["kind"] | undefined, kind: AskItem["kind"]): number => {
+  if (!previous) return 0;
+  if (kind === "user") return previous === "user" ? APP_TIMING.userRunGap : APP_TIMING.rowGap;
+  return previous === "user" ? APP_TIMING.rowGap : APP_TIMING.assistantRunGap;
+};
+
+const Row = memo(function Row({ item, gap, fresh, onPopped }: { item: Shown; gap: number; fresh: boolean; onPopped: (key: string) => void }) {
+  const popped = useCallback(
+    (event: AnimationEvent<HTMLDivElement>) => {
+      if (event.animationName.endsWith("bubble-pop")) onPopped(item.key);
+    },
+    [item.key, onPopped],
+  );
   if (item.kind === "user") {
     return (
-      <div className="event-row event-row--user" style={{ marginTop: gap }}>
+      <div className={`event-row event-row--user${fresh ? " event-row--user--just-sent" : ""}`} style={{ marginTop: gap }} onAnimationEnd={fresh ? popped : undefined}>
         <div className="event-item user">
           <div className="event-user-body">
             <div className="event-body chat-bubble-text">{item.text}</div>
@@ -128,28 +156,74 @@ function Row({ item, previous }: { item: AskItem; previous: AskItem | undefined 
     );
   }
   return (
-    <div className="event-row event-row--assistant" style={{ marginTop: gap }}>
+    <div className={`event-row event-row--assistant${fresh ? " event-row--assistant--just-arrived" : ""}`} style={{ marginTop: gap }} onAnimationEnd={fresh ? popped : undefined}>
       <div className="event-item assistant">
         <div className="message-line message-line--assistant">
           <div className={`assistant-message-text chat-bubble-text ${item.kind === "error" ? styles.error : ""}`}>
-            <Rich text={item.text} />
+            <Rich text={item.text} links />
           </div>
         </div>
+        {item.kind === "assistant" && item.ask ? <HandOff ask={item.ask} /> : null}
       </div>
-      {item.kind === "assistant" && item.ask ? <HandOff ask={item.ask} /> : null}
     </div>
   );
+});
+
+const GREETING_ITEM: Shown = { kind: "assistant", id: "greeting", key: "greeting", text: GREETING };
+
+/** On a phone the sheet fits the visible viewport, so the keyboard never covers the composer. */
+function useVisualViewportFit(panel: RefObject<HTMLDivElement | null>) {
+  useEffect(() => {
+    const root = panel.current?.parentElement;
+    const vv = window.visualViewport;
+    if (!root || !vv) return;
+    const phone = matchMedia("(max-width: 600px)");
+    const fit = () => {
+      if (!phone.matches) {
+        root.style.removeProperty("top");
+        root.style.removeProperty("height");
+        root.style.removeProperty("bottom");
+        return;
+      }
+      root.style.top = `${vv.offsetTop}px`;
+      root.style.height = `${vv.height}px`;
+      root.style.bottom = "auto";
+    };
+    fit();
+    vv.addEventListener("resize", fit);
+    vv.addEventListener("scroll", fit);
+    phone.addEventListener("change", fit);
+    return () => {
+      vv.removeEventListener("resize", fit);
+      vv.removeEventListener("scroll", fit);
+      phone.removeEventListener("change", fit);
+      root.style.removeProperty("top");
+      root.style.removeProperty("height");
+      root.style.removeProperty("bottom");
+    };
+  }, [panel]);
 }
 
-export default function AskStellaPanel({ onClose }: { onClose: () => void }) {
+export default function AskStellaPanel({ onClose, closing = false }: { onClose: () => void; closing?: boolean }) {
   const { engine, state, failed } = useEngine();
   const [draft, setDraft] = useState("");
+  /** The message just sent, drawn at once, until the engine has it. */
+  const [pending, setPending] = useState<{ text: string; users: number } | null>(null);
+  const panel = useRef<HTMLDivElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
+  const column = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
+  const form = useRef<HTMLDivElement>(null);
+  const shell = useRef<HTMLDivElement>(null);
+  const shellContent = useRef<HTMLDivElement>(null);
   const shown = useRef(0);
+  const scroll = useFollowScroll(scroller, column);
+  const expanded = useComposerShell(field, form, shell, shellContent, draft);
+  useVisualViewportFit(panel);
 
   useEffect(() => {
-    field.current?.focus({ preventScroll: true });
+    // A phone's keyboard would cover half the sheet before the visitor has read it.
+    if (matchMedia("(pointer: fine)").matches) field.current?.focus({ preventScroll: true });
     const onKey = (event: globalThis.KeyboardEvent) => {
       if (event.key === "Escape") onClose();
     };
@@ -157,31 +231,70 @@ export default function AskStellaPanel({ onClose }: { onClose: () => void }) {
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
 
+  const engineUsers = useMemo(() => state.items.filter((item) => item.kind === "user").length, [state.items]);
+  const livePending = pending && engineUsers <= pending.users ? pending : null;
+  useEffect(() => {
+    if (pending && engineUsers > pending.users) setPending(null);
+  }, [pending, engineUsers]);
+
+  const rows = useMemo<Shown[]>(() => {
+    const list = keyed(state.items);
+    if (livePending) list.push({ kind: "user", id: "pending", key: `user-${livePending.users}`, text: livePending.text });
+    return list;
+  }, [state.items, livePending]);
+
+  // Rows already there when the chat opens (or loads back in) appear as they are; rows that arrive pop in.
+  const ready = engine !== null;
+  const initial = useRef<Set<string> | null>(null);
+  const popped = useRef(new Set<string>());
+  if (ready && initial.current === null) initial.current = new Set(rows.map((row) => row.key));
+  const onPopped = useCallback((key: string) => void popped.current.add(key), []);
+  const isFresh = (key: string) => initial.current !== null && !initial.current.has(key) && !popped.current.has(key);
+
+  // The chat opens at its end, with no glide.
+  useLayoutEffect(() => {
+    if (ready) scroll.snapToEnd();
+  }, [ready, scroll.snapToEnd]);
+
   // Measure the time to Stella's first words for each question.
   useEffect(() => {
     const answers = state.items.filter((item) => item.kind !== "user").length;
     if (answers > shown.current) {
-      const pending = window.__askStella?.find((entry) => entry.shownAt === undefined);
-      if (pending) pending.shownAt = performance.now();
+      const entry = window.__askStella?.find((timing) => timing.shownAt === undefined);
+      if (entry) entry.shownAt = performance.now();
     }
     shown.current = answers;
   }, [state.items]);
 
-  useLayoutEffect(() => {
-    const element = scroller.current;
-    if (element) element.scrollTop = element.scrollHeight;
-  }, [state.items.length, state.busy]);
+  const last = rows.at(-1);
+  const waiting = last?.kind === "user";
+  const phase = useIndicatorPhase((state.busy || livePending !== null) && waiting, !waiting);
 
   const send = useCallback(
     (text: string) => {
       const trimmed = text.trim();
       if (!trimmed || !engine) return;
       (window.__askStella ??= []).push({ sentAt: performance.now() });
+      scroll.noteSend();
       setDraft("");
-      void engine.send(trimmed);
+      setPending({ text: trimmed, users: engineUsers });
+      engine.send(trimmed).catch(() => {
+        setPending(null);
+        setDraft((current) => current || trimmed);
+      });
     },
-    [engine],
+    [engine, engineUsers, scroll],
   );
+
+  const reset = useCallback(() => {
+    if (!engine) return;
+    // A new chat: everything in it arrives fresh.
+    initial.current = new Set();
+    popped.current.clear();
+    setPending(null);
+    void engine.reset();
+    field.current?.focus({ preventScroll: true });
+  }, [engine]);
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
@@ -190,20 +303,14 @@ export default function AskStellaPanel({ onClose }: { onClose: () => void }) {
     }
   };
 
-  const empty = state.items.length === 0;
+  const empty = rows.length === 0;
+  const lastKind = last?.kind ?? "assistant";
   return (
-    <div className={styles.panel} role="dialog" aria-label="Ask Stella">
+    <div ref={panel} className={styles.panel} role="dialog" aria-label="Ask Stella" data-closing={closing ? "" : undefined}>
       <header className={styles.header}>
         <StellaMark size={22} />
         <span className={styles.title}>Stella</span>
-        <button
-          type="button"
-          className={styles.iconButton}
-          onClick={() => void engine?.reset()}
-          disabled={!engine || empty}
-          aria-label="New chat"
-          title="New chat"
-        >
+        <button type="button" className={styles.iconButton} onClick={reset} disabled={!engine || empty} aria-label="New chat" title="New chat">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <path d="M12 20h9" />
             <path d="M16.4 3.6a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
@@ -217,42 +324,60 @@ export default function AskStellaPanel({ onClose }: { onClose: () => void }) {
       </header>
 
       <div className={`sd ${manrope.variable} ${styles.chat}`} data-theme="light">
-        <div ref={scroller} className={styles.scroll}>
-          <div className={styles.column}>
-            <Row item={{ kind: "assistant", id: "greeting", text: GREETING }} previous={undefined} />
-            {empty ? (
-              <ul className={styles.suggestions}>
-                {SUGGESTIONS.map((text) => (
-                  <li key={text}>
-                    <button type="button" onClick={() => send(text)} disabled={!engine}>
-                      {text}
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            ) : null}
-            {state.items.map((item, i) => (
-              <Row key={item.id} item={item} previous={i === 0 ? { kind: "assistant", id: "greeting", text: "" } : state.items[i - 1]} />
-            ))}
-            {state.busy ? (
-              <p className={styles.working} aria-live="polite">
-                {state.activity === "reading" ? "Reading stella.sh" : "Thinking"}
-              </p>
-            ) : null}
-            {failed ? <p className={styles.working}>I can&apos;t answer here right now. Download me and ask me there.</p> : null}
+        <div className={`chat-viewport-region ${styles.region}`}>
+          <div ref={scroller} className={`session-content ${styles.scroll}`}>
+            <div ref={column} className={styles.column} aria-live="polite" aria-relevant="additions">
+              <Row item={GREETING_ITEM} gap={0} fresh={false} onPopped={onPopped} />
+              {empty ? (
+                <ul className={styles.suggestions}>
+                  {SUGGESTIONS.map((text) => (
+                    <li key={text}>
+                      <button type="button" onClick={() => send(text)} disabled={!engine}>
+                        {text}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+              {rows.map((row, i) => (
+                <Row key={row.key} item={row} gap={gapBefore(i === 0 ? "assistant" : rows[i - 1]!.kind, row.kind)} fresh={isFresh(row.key)} onPopped={onPopped} />
+              ))}
+              {failed ? (
+                <Row
+                  item={{ kind: "error", id: "failed", key: "failed", text: "I can't answer here right now. Download me and ask me there." }}
+                  gap={gapBefore(lastKind, "assistant")}
+                  fresh={false}
+                  onPopped={onPopped}
+                />
+              ) : null}
+              <InlineWorkingIndicator phase={phase} tool={state.tool} gap={APP_TIMING.rowGap} />
+            </div>
           </div>
+          <button
+            type="button"
+            className={styles.jump}
+            data-shown={scroll.showJump ? "" : undefined}
+            onClick={scroll.jumpToEnd}
+            tabIndex={scroll.showJump ? 0 : -1}
+            aria-hidden={!scroll.showJump}
+            aria-label="Jump to latest"
+          >
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M12 5v14M5 12l7 7 7-7" />
+            </svg>
+          </button>
         </div>
 
         <form
-          className="composer"
+          className={`composer ${styles.composer}`}
           onSubmit={(event) => {
             event.preventDefault();
             send(draft);
           }}
         >
-          <div className="composer-shell">
-            <div className="composer-shell-content">
-              <div className="composer-form">
+          <div ref={shell} className={`composer-shell ${styles.shell}`} data-expanded={expanded ? "" : undefined}>
+            <div ref={shellContent} className="composer-shell-content">
+              <div ref={form} className={`composer-form${expanded ? " expanded" : ""}`}>
                 <div className="composer-model-mention-field">
                   <textarea
                     ref={field}
@@ -264,13 +389,15 @@ export default function AskStellaPanel({ onClose }: { onClose: () => void }) {
                     onChange={(event) => setDraft(event.target.value)}
                     onKeyDown={onKeyDown}
                     aria-label="Message Stella"
+                    enterKeyHint="send"
                   />
                 </div>
                 <div className="composer-toolbar">
+                  <div className="composer-toolbar-left" />
                   <div className="composer-toolbar-right">
                     <button
                       type="submit"
-                      className="chat-composer-icon-button chat-composer-icon-button--submit composer-submit"
+                      className={`chat-composer-icon-button chat-composer-icon-button--submit composer-submit ${styles.submit}`}
                       disabled={!engine || !draft.trim()}
                       aria-label="Send"
                     >

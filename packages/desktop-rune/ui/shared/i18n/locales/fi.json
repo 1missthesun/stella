@@ -2782,7 +2782,7 @@
     },
     "anonymousCounts": {
       "title": "Lähetä anonyymejä käyttömääriä",
-      "description": "Auttaa meitä laskemaan asennukset ja päivittäisen käytön: että Stella asennettiin, minkä tekoälyn valitsit, että se vastasi ja että se avattiin tänään. Käyttää tällä tietokoneella luotua satunnaista tunnusta, ei koskaan viestejäsi, tiedostojasi tai tiliäsi. Pätee, olitpa kirjautunut tai et.",
+      "description": "Auttaa meitä laskemaan asennukset ja päivittäisen käytön: että Stella asennettiin, minkä tekoälyn valitsit, että se vastasi ja että se avattiin tänään. Käyttää tällä tietokoneella luotua satunnaista tunnusta, ei koskaan viestejäsi, tiedostojasi tai tiliäsi. Lähetetään vain, kun olet kirjautunut tai käytät Stellan tekoälyä.",
       "error": "Asetusta ei voitu muuttaa. Yritä uudelleen."
     },
     "thisComputerWork": {

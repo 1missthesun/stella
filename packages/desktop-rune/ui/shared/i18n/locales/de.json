@@ -2782,7 +2782,7 @@
     },
     "anonymousCounts": {
       "title": "Anonyme Nutzungszahlen senden",
-      "description": "Damit wir Installationen und tägliche Nutzung zählen können: dass Stella installiert wurde, welche Art von KI du gewählt hast, dass sie geantwortet hat und dass sie heute geöffnet wurde. Nutzt eine zufällige ID, die auf diesem Computer erzeugt wird, niemals deine Nachrichten, Dateien oder dein Konto. Gilt angemeldet wie abgemeldet.",
+      "description": "Damit wir Installationen und tägliche Nutzung zählen können: dass Stella installiert wurde, welche Art von KI du gewählt hast, dass sie geantwortet hat und dass sie heute geöffnet wurde. Nutzt eine zufällige ID, die auf diesem Computer erzeugt wird, niemals deine Nachrichten, Dateien oder dein Konto. Wird nur gesendet, solange du angemeldet bist oder Stellas KI nutzt.",
       "error": "Diese Einstellung konnte nicht geändert werden. Versuch es noch einmal."
     },
     "thisComputerWork": {

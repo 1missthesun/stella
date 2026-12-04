@@ -2792,7 +2792,7 @@
     },
     "anonymousCounts": {
       "title": "Trimite numărători anonime de utilizare",
-      "description": "Ne permite să numărăm instalările și utilizarea zilnică: că Stella a fost instalată, ce fel de AI ai ales, că a răspuns și că a fost deschisă azi. Folosește un ID aleatoriu creat pe acest computer, niciodată mesajele, fișierele sau contul tău. Se aplică fie că ești conectat, fie că nu.",
+      "description": "Ne permite să numărăm instalările și utilizarea zilnică: că Stella a fost instalată, ce fel de AI ai ales, că a răspuns și că a fost deschisă azi. Folosește un ID aleatoriu creat pe acest computer, niciodată mesajele, fișierele sau contul tău. Se trimite doar cât ești conectat sau folosești AI-ul Stella.",
       "error": "Setarea nu a putut fi schimbată. Încearcă din nou."
     },
     "thisComputerWork": {

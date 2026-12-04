@@ -2772,7 +2772,7 @@
     },
     "anonymousCounts": {
       "title": "Gửi số liệu sử dụng ẩn danh",
-      "description": "Giúp chúng tôi đếm lượt cài đặt và mức dùng hằng ngày: rằng Stella đã được cài, bạn chọn loại AI nào, rằng nó đã trả lời và được mở hôm nay. Dùng một ID ngẫu nhiên tạo trên máy tính này, không bao giờ dùng tin nhắn, tệp hay tài khoản của bạn. Áp dụng dù bạn có đăng nhập hay không.",
+      "description": "Giúp chúng tôi đếm lượt cài đặt và mức dùng hằng ngày: rằng Stella đã được cài, bạn chọn loại AI nào, rằng nó đã trả lời và được mở hôm nay. Dùng một ID ngẫu nhiên tạo trên máy tính này, không bao giờ dùng tin nhắn, tệp hay tài khoản của bạn. Chỉ gửi khi bạn đã đăng nhập hoặc đang dùng AI của Stella.",
       "error": "Không thể thay đổi cài đặt này. Hãy thử lại."
     },
     "thisComputerWork": {

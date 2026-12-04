@@ -2782,7 +2782,7 @@
     },
     "anonymousCounts": {
       "title": "Send anonymous usage counts",
-      "description": "Lets us count installs and daily use: that Stella was installed, which kind of AI you chose, that it replied, and that it was opened today. Uses a random ID made on this computer, never your messages, files or account. Applies whether or not you're signed in.",
+      "description": "Lets us count installs and daily use: that Stella was installed, which kind of AI you chose, that it replied, and that it was opened today. Uses a random ID made on this computer, never your messages, files or account. Only sent while you're signed in or using Stella's AI.",
       "error": "Couldn’t change this setting. Try again."
     },
     "thisComputerWork": {

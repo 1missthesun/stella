@@ -25,6 +25,7 @@ import { RENDERER_ORIGIN } from "@stella/node-shared/renderer/origin.js";
 import { getOnboardingCompleted } from "@stella/node-shared/preferences/local-preferences";
 import { startupAppPainted } from "../observability/app-paint.js";
 import { initMainProcessTelemetry } from "../observability/main-telemetry.js";
+import { TelemetryEligibility } from "../observability/telemetry-eligibility.js";
 import { AnonymousCounts } from "../observability/anonymous-counts.js";
 import { InstallSource } from "../services/install-source.js";
 import { getMainLogger } from "../observability/main-logger.js";
@@ -139,8 +140,14 @@ export const createBootstrapServices = (options) => {
         stellaDataDirPath: config.stellaDataDirPath,
         environment: config.telemetryEnvironment,
         getAuthToken: () => authService.getAuthToken(),
+        hasAccount: () => authService.hasStoredAccount(),
+    });
+    const telemetryEligibility = new TelemetryEligibility({
+        stellaDataDirPath: config.stellaDataDirPath,
+        hasAccount: () => authService.hasStoredAccount(),
     });
     const anonymousCounts = new AnonymousCounts({
+        eligibility: telemetryEligibility,
         stellaDataDirPath: config.stellaDataDirPath,
         environment: config.telemetryEnvironment,
         isSignedIn: async () => Boolean((await authService.getAuthToken())?.trim()),
@@ -149,7 +156,11 @@ export const createBootstrapServices = (options) => {
         getStellaAppDir: () => state.stellaAppDir ?? config.stellaAppDir,
     });
     anonymousCounts.start();
-    authService.onAccountChange(() => void anonymousCounts.accountChanged());
+    authService.onAccountChange(() => {
+        void anonymousCounts.accountChanged();
+        // Signed out: what waits to be sent is dropped now, not kept for a later sign-in.
+        void telemetry.flush();
+    });
     // Capture new-install eligibility before UI interaction can complete onboarding.
     const isNewInstallAtBoot = !getOnboardingCompleted(config.stellaDataDirPath);
     // The stella.sh guide a new install was downloaded from, read once at its

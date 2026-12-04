@@ -7235,12 +7235,18 @@ static int setupReadText(const wstring &path, string &out) {
 
 enum { SetupCountsOff = 0, SetupCountsOn = 1, SetupCountsUnsure = -1 };
 
-// Off when the user turned Stella's anonymous counts off, or for a self-hosted server.
+// Off when the user turned Stella's anonymous counts off, for a self-hosted server, and
+// while Stella hasn't left telemetry\counts-allowed (ANONYMOUS_COUNTS_ALLOWED_FILE): it is
+// there only while this computer is signed in to a Stella account or uses Stella's model,
+// so a new install, or one signed out on its own AI, counts and sends nothing.
 // Unsure while preferences.json is there but can't be read or parsed (being written,
 // held by an antivirus): nothing is sent or made then, and what waits is kept.
 static int setupCountsState() {
     if (gHasServer && !O.backendOverride) return SetupCountsOff;
     string text;
+    int allowed = setupReadText(setupDataDir() + L"\\telemetry\\counts-allowed", text);
+    if (allowed == SetupIdMissing) return SetupCountsOff;
+    if (allowed != SetupIdFound) return SetupCountsUnsure;
     int read = setupReadText(setupDataDir() + L"\\preferences.json", text);
     if (read == SetupIdMissing) return SetupCountsOn;
     if (read != SetupIdFound) return SetupCountsUnsure;

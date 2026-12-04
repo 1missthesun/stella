@@ -2782,7 +2782,7 @@
     },
     "anonymousCounts": {
       "title": "Anonieme gebruikstellingen versturen",
-      "description": "Hiermee tellen we installaties en dagelijks gebruik: dat Stella is geïnstalleerd, welk soort AI je koos, dat ze antwoordde en dat ze vandaag is geopend. Gebruikt een willekeurige ID die op deze computer is gemaakt, nooit je berichten, bestanden of account. Geldt of je nu bent ingelogd of niet.",
+      "description": "Hiermee tellen we installaties en dagelijks gebruik: dat Stella is geïnstalleerd, welk soort AI je koos, dat ze antwoordde en dat ze vandaag is geopend. Gebruikt een willekeurige ID die op deze computer is gemaakt, nooit je berichten, bestanden of account. Wordt alleen verstuurd als je bent ingelogd of de AI van Stella gebruikt.",
       "error": "Deze instelling kon niet worden gewijzigd. Probeer het opnieuw."
     },
     "thisComputerWork": {

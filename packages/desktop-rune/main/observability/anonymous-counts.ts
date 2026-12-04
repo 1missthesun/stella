@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { mkdir, open, readFile, readdir, rename, stat, unlink } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -52,6 +52,7 @@ import {
 import { gitRaw } from "@stella/node-shared/app-source/git.js";
 import { releaseLabel } from "./release-info.js";
 import { ensureInstallIdentity } from "./install-identity.js";
+import type { TelemetryEligibility } from "./telemetry-eligibility.js";
 
 type CountsState = {
   installId: string;
@@ -245,6 +246,8 @@ type AnonymousCountsOptions = {
   hasAccount: () => boolean;
   isSelfHosted: () => boolean;
   getStellaAppDir?: () => string | null | undefined;
+  /** Signed in, or using Stella's model: otherwise the counts read as off (see TelemetryEligibility). */
+  eligibility: TelemetryEligibility;
 };
 
 const MAX_QUEUE = 50;
@@ -271,6 +274,11 @@ const SPOOL_DIR = "anonymous-counts-spool";
  * waiting. No file: the first generation ("").
  */
 const CONSENT_FILE = "anonymous-counts-consent";
+/**
+ * Written when Stella first starts on a computer before setup is done (local only, never sent): an install
+ * that is first counted later, once it signs in or uses Stella's model, still counts as a new install.
+ */
+const NEW_INSTALL_FILE = "new-install";
 
 const errorCode = (error: unknown): string => (error as NodeJS.ErrnoException)?.code ?? "";
 
@@ -534,6 +542,9 @@ export class AnonymousCounts {
   private spoolDrained = false;
   private readonly spoolDir: string;
   private readonly consentPath: string;
+  private readonly newInstallPath: string;
+  /** The stella.sh guide this install came from, when found in this run: counted once the counts may go. */
+  private installGuide: string | null = null;
   /** Where counts go right now; re-read for every batch (see countsEnvironment). */
   private get environment(): AnonymousCountsOptions["environment"] {
     return countsEnvironment(this.options.environment);
@@ -547,6 +558,7 @@ export class AnonymousCounts {
     );
     this.spoolDir = path.join(options.stellaDataDirPath, "telemetry", SPOOL_DIR);
     this.consentPath = path.join(options.stellaDataDirPath, "telemetry", CONSENT_FILE);
+    this.newInstallPath = path.join(options.stellaDataDirPath, "telemetry", NEW_INSTALL_FILE);
   }
 
   private available(): boolean {
@@ -599,8 +611,30 @@ export class AnonymousCounts {
     }).catch(() => undefined);
   }
 
+  /**
+   * The setting, and off while this install may not send (signed out and not using Stella's model): then
+   * nothing is written down or sent, and what waits is dropped, as when the setting is turned off.
+   */
   private consent(): "on" | "off" | "unknown" {
-    return readAnonymousCountsConsent(this.options.stellaDataDirPath);
+    const setting = readAnonymousCountsConsent(this.options.stellaDataDirPath);
+    if (setting !== "on") return setting;
+    return this.options.eligibility.eligible() ? "on" : "off";
+  }
+
+  /** The launchers' marker follows: there while counts may go, gone once they may not (kept while unsure). */
+  private syncLauncherMarker(): void {
+    if (!this.available()) return this.options.eligibility.syncLauncherMarker(false);
+    if (this.active()) this.options.eligibility.syncLauncherMarker(true);
+    else if (this.consent() === "off") this.options.eligibility.syncLauncherMarker(false);
+  }
+
+  /** A first start before setup is done, noted on this computer only (see NEW_INSTALL_FILE). */
+  private noteNewInstall(): void {
+    if (getOnboardingCompleted(this.options.stellaDataDirPath) || existsSync(this.statePath)) return;
+    try {
+      mkdirSync(path.dirname(this.newInstallPath), { recursive: true, mode: 0o700 });
+      writeFileSync(this.newInstallPath, "", { flag: "a", mode: 0o600 });
+    } catch {}
   }
 
   status(): AnonymousCountsStatus {
@@ -611,6 +645,8 @@ export class AnonymousCounts {
   }
 
   start(): void {
+    if (!this.timer) this.noteNewInstall();
+    this.syncLauncherMarker();
     if (!this.available() || this.timer) return;
     this.stopped = false;
     // Check read-only whether first_run is already recorded on disk: on an existing install this
@@ -643,6 +679,7 @@ export class AnonymousCounts {
   }
 
   stop(): void {
+    this.syncLauncherMarker();
     this.stopped = true;
     if (this.startTimer) clearTimeout(this.startTimer);
     this.startTimer = null;
@@ -655,6 +692,7 @@ export class AnonymousCounts {
 
   async setEnabled(enabled: boolean): Promise<AnonymousCountsStatus> {
     setAnonymousCountsEnabled(this.options.stellaDataDirPath, enabled);
+    this.syncLauncherMarker();
     if (!enabled) {
       // Turned off: nothing more leaves, including what was waiting or on its way. A new
       // generation makes everything from before inert at once, even counts whose files
@@ -677,8 +715,11 @@ export class AnonymousCounts {
 
   async record(request: AnonymousCountRequest): Promise<void> {
     if (this.stopped) return;
+    // Signed out, a message sent to Stella's model is where its use starts: that message counts.
+    if (request?.type === "message_sent") this.options.eligibility.noteMessageSent();
+    this.syncLauncherMarker();
     const gen = this.activeGeneration();
-    if (gen === null) return;
+    if (gen === null) return void this.discardIfOff();
     const queued = await this.note(async () => [
       ...this.firstRunIntents(),
       ...this.planIntents(),
@@ -691,14 +732,16 @@ export class AnonymousCounts {
   /** The account changed: count a new install's first sign-in as it happens. */
   async accountChanged(): Promise<void> {
     if (this.stopped) return;
+    this.syncLauncherMarker();
     const gen = this.activeGeneration();
-    if (gen === null) return;
+    if (gen === null) return await this.discardIfOff();
     if (await this.note(() => [...this.firstRunIntents(), ...this.signedInIntents()], gen)) void this.flush();
   }
 
   /** The stella.sh guide this install was downloaded from, once. */
   async recordInstallSource(guide: string): Promise<void> {
     if (this.stopped || !isInstallGuideId(guide)) return;
+    this.installGuide = guide;
     const gen = this.activeGeneration();
     if (gen === null) return;
     const queued = await this.note(() => [
@@ -754,10 +797,15 @@ export class AnonymousCounts {
   }
 
   private firstRunIntents(): Intent[] {
-    return this.wanted("first_run", {
-      kind: "once",
-      event: { type: "first_run", existingInstall: getOnboardingCompleted(this.options.stellaDataDirPath) },
-    });
+    const existingInstall =
+      getOnboardingCompleted(this.options.stellaDataDirPath) && !existsSync(this.newInstallPath);
+    return [
+      ...this.wanted("first_run", { kind: "once", event: { type: "first_run", existingInstall } }),
+      // Found in this run before the counts could go (signed out on another AI then): counted now.
+      ...(this.installGuide
+        ? this.wanted("install_source", { kind: "once", event: { type: "install_source", guide: this.installGuide } })
+        : []),
+    ];
   }
 
   /** A new install's first Claude, ChatGPT or Gemini plan, however it was connected. */
@@ -858,6 +906,7 @@ export class AnonymousCounts {
   private async tick(): Promise<void> {
     if (this.stopped) return;
     if (this.pendingGen) await this.writeGeneration();
+    this.syncLauncherMarker();
     const gen = this.activeGeneration();
     if (gen === null) return await this.discardIfOff();
     this.offSeen = false;

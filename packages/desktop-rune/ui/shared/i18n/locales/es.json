@@ -2792,7 +2792,7 @@
     },
     "anonymousCounts": {
       "title": "Enviar recuentos de uso anónimos",
-      "description": "Nos permite contar instalaciones y uso diario: que Stella se instaló, qué tipo de IA elegiste, que respondió y que se abrió hoy. Usa un ID aleatorio creado en este ordenador, nunca tus mensajes, archivos ni tu cuenta. Se aplica tanto si has iniciado sesión como si no.",
+      "description": "Nos permite contar instalaciones y uso diario: que Stella se instaló, qué tipo de IA elegiste, que respondió y que se abrió hoy. Usa un ID aleatorio creado en este ordenador, nunca tus mensajes, archivos ni tu cuenta. Solo se envía mientras has iniciado sesión o usas la IA de Stella.",
       "error": "No se pudo cambiar este ajuste. Inténtalo de nuevo."
     },
     "thisComputerWork": {

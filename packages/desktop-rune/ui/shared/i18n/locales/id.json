@@ -2772,7 +2772,7 @@
     },
     "anonymousCounts": {
       "title": "Kirim hitungan penggunaan anonim",
-      "description": "Memungkinkan kami menghitung instalasi dan penggunaan harian: bahwa Stella dipasang, jenis AI yang kamu pilih, bahwa ia membalas, dan bahwa ia dibuka hari ini. Menggunakan ID acak yang dibuat di komputer ini, tidak pernah pesan, file, atau akunmu. Berlaku baik saat masuk maupun tidak.",
+      "description": "Memungkinkan kami menghitung instalasi dan penggunaan harian: bahwa Stella dipasang, jenis AI yang kamu pilih, bahwa ia membalas, dan bahwa ia dibuka hari ini. Menggunakan ID acak yang dibuat di komputer ini, tidak pernah pesan, file, atau akunmu. Hanya dikirim saat kamu masuk atau memakai AI Stella.",
       "error": "Pengaturan ini tidak dapat diubah. Coba lagi."
     },
     "thisComputerWork": {

@@ -2782,7 +2782,7 @@
     },
     "anonymousCounts": {
       "title": "Névtelen használati számok küldése",
-      "description": "Lehetővé teszi a telepítések és a napi használat számlálását: hogy a Stella telepítve lett, milyen MI-t választottál, hogy válaszolt, és hogy ma megnyitották. Egy ezen a gépen létrehozott véletlen azonosítót használ, soha nem az üzeneteidet, fájljaidat vagy fiókodat. Bejelentkezve és kijelentkezve is érvényes.",
+      "description": "Lehetővé teszi a telepítések és a napi használat számlálását: hogy a Stella telepítve lett, milyen MI-t választottál, hogy válaszolt, és hogy ma megnyitották. Egy ezen a gépen létrehozott véletlen azonosítót használ, soha nem az üzeneteidet, fájljaidat vagy fiókodat. Csak akkor küldjük, ha be vagy jelentkezve, vagy a Stella MI-jét használod.",
       "error": "Nem sikerült módosítani ezt a beállítást. Próbáld újra."
     },
     "thisComputerWork": {

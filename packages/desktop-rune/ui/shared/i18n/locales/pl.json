@@ -2802,7 +2802,7 @@
     },
     "anonymousCounts": {
       "title": "Wysyłaj anonimowe statystyki użycia",
-      "description": "Pozwala nam liczyć instalacje i codzienne użycie: że Stella została zainstalowana, jaki rodzaj AI wybrałeś, że odpowiedziała i że została dziś otwarta. Używa losowego identyfikatora utworzonego na tym komputerze, nigdy twoich wiadomości, plików ani konta. Działa niezależnie od tego, czy jesteś zalogowany.",
+      "description": "Pozwala nam liczyć instalacje i codzienne użycie: że Stella została zainstalowana, jaki rodzaj AI wybrałeś, że odpowiedziała i że została dziś otwarta. Używa losowego identyfikatora utworzonego na tym komputerze, nigdy twoich wiadomości, plików ani konta. Wysyłane tylko, gdy jesteś zalogowany lub używasz AI Stelli.",
       "error": "Nie udało się zmienić tego ustawienia. Spróbuj ponownie."
     },
     "thisComputerWork": {

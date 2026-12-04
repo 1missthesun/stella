@@ -7346,15 +7346,26 @@ static char *setup_read_small(const char *path, size_t *len, int *missing);
 
 enum { SETUP_COUNTS_OFF = 0, SETUP_COUNTS_ON = 1, SETUP_COUNTS_UNSURE = -1 };
 
-/* Off when the user turned Stella's anonymous counts off, or for a self-hosted server.
+/* Off when the user turned Stella's anonymous counts off, for a self-hosted server, and
+ * while Stella hasn't left telemetry/counts-allowed (ANONYMOUS_COUNTS_ALLOWED_FILE): it is
+ * there only while this computer is signed in to a Stella account or uses Stella's model,
+ * so a new install, or one signed out on its own AI, counts and sends nothing.
  * Unsure while preferences.json is there but can't be read or parsed (being written,
  * held by another program): nothing is sent or made then, and what waits is kept. */
 static int setup_counts_state(void) {
     char *dir, *path, *text;
     size_t len = 0;
     int missing = 0, state = SETUP_COUNTS_ON;
+    struct stat allowed;
     if (g_server && !O.backend) return SETUP_COUNTS_OFF;
     dir = setup_data_dir();
+    path = xasprintf("%s/telemetry/counts-allowed", dir);
+    if (stat(path, &allowed) != 0) {
+        state = errno == ENOENT || errno == ENOTDIR ? SETUP_COUNTS_OFF : SETUP_COUNTS_UNSURE;
+        free(path); free(dir);
+        return state;
+    }
+    free(path);
     path = xasprintf("%s/preferences.json", dir);
     text = setup_read_small(path, &len, &missing);
     if (!text) {

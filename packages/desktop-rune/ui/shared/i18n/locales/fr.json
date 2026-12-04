@@ -2792,7 +2792,7 @@
     },
     "anonymousCounts": {
       "title": "Envoyer des comptages d’utilisation anonymes",
-      "description": "Nous permet de compter les installations et l’usage quotidien : que Stella a été installée, quel type d’IA vous avez choisi, qu’elle a répondu et qu’elle a été ouverte aujourd’hui. Utilise un identifiant aléatoire créé sur cet ordinateur, jamais vos messages, fichiers ou compte. S’applique que vous soyez connecté ou non.",
+      "description": "Nous permet de compter les installations et l’usage quotidien : que Stella a été installée, quel type d’IA vous avez choisi, qu’elle a répondu et qu’elle a été ouverte aujourd’hui. Utilise un identifiant aléatoire créé sur cet ordinateur, jamais vos messages, fichiers ou compte. Envoyé uniquement lorsque vous êtes connecté ou utilisez l’IA de Stella.",
       "error": "Impossible de modifier ce réglage. Réessayez."
     },
     "thisComputerWork": {

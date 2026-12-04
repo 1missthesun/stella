@@ -9,6 +9,14 @@ export const ANONYMOUS_COUNTS_ENABLED: boolean = true;
 
 export const ANONYMOUS_COUNTS_SCHEMA_VERSION = 1 as const;
 
+/**
+ * In Stella's telemetry folder: there while this install may send counts (the user's switch is on and it is
+ * signed in to a Stella account or using Stella's model), written and removed by the app. Launchers run before
+ * the app and count or send setup outcomes only while it is there: a new install, or one signed out on its
+ * own AI, sends nothing.
+ */
+export const ANONYMOUS_COUNTS_ALLOWED_FILE = "counts-allowed";
+
 export const ANONYMOUS_COUNTS_ENDPOINTS = {
   development: "https://stella-v2-telemetry-dev.fromyou.workers.dev/v1/counts",
   production: "https://stella-v2-telemetry.fromyou.workers.dev/v1/counts",

@@ -48,6 +48,9 @@ export const registerBootstrapProcessCleanups = (context) => {
         }
         context.services.memorySync.dispose();
     });
+    processRuntime.registerCleanup("before-quit", "anonymous-counts", () => {
+        context.services.anonymousCounts.stop();
+    });
     processRuntime.registerCleanup("before-quit", "remote-telemetry", async () => {
         await context.services.telemetry.record({
             type: "app.lifecycle",

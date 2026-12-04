@@ -2782,7 +2782,7 @@
     },
     "anonymousCounts": {
       "title": "Anonim kullanım sayıları gönder",
-      "description": "Kurulumları ve günlük kullanımı saymamızı sağlar: Stella'nın kurulduğunu, hangi tür yapay zekâyı seçtiğini, yanıt verdiğini ve bugün açıldığını. Bu bilgisayarda oluşturulan rastgele bir kimlik kullanır; mesajların, dosyaların veya hesabın asla gönderilmez. Oturum açık olsun ya da olmasın geçerlidir.",
+      "description": "Kurulumları ve günlük kullanımı saymamızı sağlar: Stella'nın kurulduğunu, hangi tür yapay zekâyı seçtiğini, yanıt verdiğini ve bugün açıldığını. Bu bilgisayarda oluşturulan rastgele bir kimlik kullanır; mesajların, dosyaların veya hesabın asla gönderilmez. Yalnızca oturum açıkken veya Stella'nın yapay zekasını kullanırken gönderilir.",
       "error": "Bu ayar değiştirilemedi. Tekrar dene."
     },
     "thisComputerWork": {

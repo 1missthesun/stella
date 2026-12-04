@@ -74,7 +74,7 @@ function GoogleAdsTagLoader() {
           function gtag(){dataLayer.push(arguments);}
           window.gtag = gtag;
           gtag('js', new Date());
-          gtag('config', '${GOOGLE_ADS_ID}');
+          gtag('config', '${GOOGLE_ADS_ID}', { allow_ad_personalization_signals: false });
         `}
     </Script>
   );

@@ -168,11 +168,17 @@ final class SetupReport {
 
     private enum CountsState { case on, off, unsure }
 
-    /// Off when the user turned Stella's anonymous counts off, or for a self-hosted server. Unsure while
-    /// preferences.json is there but can't be read or parsed (being written, held by another program):
-    /// nothing is sent or made then, and what waits is kept.
+    /// Off when the user turned Stella's anonymous counts off, for a self-hosted server, and while Stella
+    /// hasn't left telemetry/counts-allowed (ANONYMOUS_COUNTS_ALLOWED_FILE): it is there only while this Mac
+    /// is signed in to a Stella account or uses Stella's model, so a new install, or one signed out on its
+    /// own AI, counts and sends nothing. Unsure while preferences.json is there but can't be read or parsed
+    /// (being written, held by another program): nothing is sent or made then, and what waits is kept.
     private var countsState: CountsState {
         if selfHosted() { return .off }
+        var allowed = stat()
+        if stat(dataDir.appendingPathComponent("telemetry/counts-allowed").path, &allowed) != 0 {
+            return errno == ENOENT || errno == ENOTDIR ? .off : .unsure
+        }
         var missing = false
         guard let data = Self.readBytes(dataDir.appendingPathComponent("preferences.json").path, missing: &missing) else {
             return missing ? .on : .unsure

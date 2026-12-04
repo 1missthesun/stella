@@ -2782,7 +2782,7 @@
     },
     "anonymousCounts": {
       "title": "Send anonyme brukstall",
-      "description": "Lar oss telle installasjoner og daglig bruk: at Stella ble installert, hvilken type KI du valgte, at den svarte, og at den ble åpnet i dag. Bruker en tilfeldig ID laget på denne datamaskinen, aldri meldingene, filene eller kontoen din. Gjelder enten du er logget inn eller ikke.",
+      "description": "Lar oss telle installasjoner og daglig bruk: at Stella ble installert, hvilken type KI du valgte, at den svarte, og at den ble åpnet i dag. Bruker en tilfeldig ID laget på denne datamaskinen, aldri meldingene, filene eller kontoen din. Sendes bare mens du er logget inn eller bruker Stellas KI.",
       "error": "Kunne ikke endre innstillingen. Prøv igjen."
     },
     "thisComputerWork": {

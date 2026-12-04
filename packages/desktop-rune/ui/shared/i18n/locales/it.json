@@ -2792,7 +2792,7 @@
     },
     "anonymousCounts": {
       "title": "Invia conteggi di utilizzo anonimi",
-      "description": "Ci permette di contare installazioni e uso quotidiano: che Stella è stata installata, quale tipo di IA hai scelto, che ha risposto e che è stata aperta oggi. Usa un ID casuale creato su questo computer, mai i tuoi messaggi, file o account. Vale sia con accesso sia senza.",
+      "description": "Ci permette di contare installazioni e uso quotidiano: che Stella è stata installata, quale tipo di IA hai scelto, che ha risposto e che è stata aperta oggi. Usa un ID casuale creato su questo computer, mai i tuoi messaggi, file o account. Inviato solo quando hai effettuato l’accesso o usi l’IA di Stella.",
       "error": "Impossibile modificare questa impostazione. Riprova."
     },
     "thisComputerWork": {

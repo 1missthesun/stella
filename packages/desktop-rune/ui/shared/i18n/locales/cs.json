@@ -2802,7 +2802,7 @@
     },
     "anonymousCounts": {
       "title": "Odesílat anonymní počty používání",
-      "description": "Umožňuje nám počítat instalace a denní používání: že byla Stella nainstalována, jaký druh AI jste zvolili, že odpověděla a že byla dnes otevřena. Používá náhodné ID vytvořené na tomto počítači, nikdy vaše zprávy, soubory ani účet. Platí bez ohledu na to, zda jste přihlášeni.",
+      "description": "Umožňuje nám počítat instalace a denní používání: že byla Stella nainstalována, jaký druh AI jste zvolili, že odpověděla a že byla dnes otevřena. Používá náhodné ID vytvořené na tomto počítači, nikdy vaše zprávy, soubory ani účet. Odesílá se jen, když jste přihlášeni nebo používáte AI od Stelly.",
       "error": "Toto nastavení se nepodařilo změnit. Zkuste to znovu."
     },
     "thisComputerWork": {

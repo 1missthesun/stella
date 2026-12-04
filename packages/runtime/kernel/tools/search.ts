@@ -1,6 +1,8 @@
 import { promises as fs } from "fs";
 import path from "path";
 import { spawn } from "child_process";
+import { StringDecoder } from "node:string_decoder";
+import { forkDelayed } from "@stella/node-shared/shared/effect-timers.js";
 import type { ToolContext, ToolResult } from "./types.js";
 import { invalidateRipgrepPathCache, resolveRipgrepPath } from "./ripgrep.js";
 import {
@@ -11,8 +13,28 @@ import {
   walkFiles,
   readFileSafe,
   truncate,
+  MAX_OUTPUT,
+  MAX_OUTPUT_LINES,
 } from "./utils.js";
 import { isBlockedPath } from "./command-safety.js";
+
+// Keep slightly more than truncate()'s display budget so truncate() still
+// observes overflow on clean line boundaries while bounding memory and stopping
+// broad ripgrep scans early.
+const RG_STDOUT_MAX_BYTES = MAX_OUTPUT + 4096;
+const RG_STDOUT_MAX_LINES = MAX_OUTPUT_LINES + 1;
+const RG_STDERR_MAX_BYTES = 8 * 1024;
+const RG_CAP_KILL_GRACE_MS = 250;
+
+const countNewlines = (buf: Buffer): number => {
+  let count = 0;
+  let pos = buf.indexOf(10, 0);
+  while (pos !== -1) {
+    count += 1;
+    pos = buf.indexOf(10, pos + 1);
+  }
+  return count;
+};
 
 const spawnRipgrepOnce = (
   ripgrepPath: string,
@@ -24,6 +46,7 @@ const spawnRipgrepOnce = (
     ok: boolean;
     matched: boolean;
     output: string;
+    truncated?: boolean;
     error?: string;
     enoent?: boolean;
   }>((resolve) => {
@@ -32,44 +55,106 @@ const spawnRipgrepOnce = (
       stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,
     });
-    const stdoutChunks: Buffer[] = [];
-    const stderrChunks: Buffer[] = [];
+    const stdoutDecoder = new StringDecoder("utf8");
+    const stderrDecoder = new StringDecoder("utf8");
+    const stdoutParts: string[] = [];
+    const stderrParts: string[] = [];
+    let stdoutBytes = 0;
+    let stdoutLines = 0;
+    let stderrBytes = 0;
+    let stdoutCapped = false;
+    let stdoutEnded = false;
+    let stderrEnded = false;
     let settled = false;
-    const decode = (chunks: Buffer[]) =>
-      chunks.length === 0
-        ? ""
-        : chunks.length === 1
-          ? chunks[0]!.toString("utf8")
-          : Buffer.concat(chunks).toString("utf8");
+    let cancelCapKill: (() => void) | null = null;
+
+    const flushStdout = (): string => {
+      if (!stdoutEnded) {
+        stdoutEnded = true;
+        const tail = stdoutDecoder.end();
+        if (tail) stdoutParts.push(tail);
+      }
+      return stdoutParts.join("");
+    };
+    const flushStderr = (): string => {
+      if (!stderrEnded) {
+        stderrEnded = true;
+        const tail = stderrDecoder.end();
+        if (tail) stderrParts.push(tail);
+      }
+      return stderrParts.join("");
+    };
     const finish = (result: {
       ok: boolean;
       matched: boolean;
       output: string;
+      truncated?: boolean;
       error?: string;
       enoent?: boolean;
     }) => {
       if (settled) return;
       settled = true;
       if (timer) clearTimeout(timer);
+      cancelCapKill?.();
+      cancelCapKill = null;
       resolve(result);
     };
     const timer = timeoutMs
       ? setTimeout(() => {
-          child.kill();
+          try {
+            child.kill();
+          } catch {}
           finish({
             ok: false,
             matched: false,
-            output: decode(stdoutChunks),
+            output: flushStdout(),
             error: `ripgrep probe timed out after ${timeoutMs}ms`,
           });
         }, timeoutMs)
       : null;
 
+    child.stdout.on("error", () => {});
+    child.stderr.on("error", () => {});
+
     child.stdout.on("data", (data: Buffer) => {
-      stdoutChunks.push(data);
+      if (stdoutCapped) return;
+      const remaining = RG_STDOUT_MAX_BYTES - stdoutBytes;
+      const accepted =
+        data.length <= remaining ? data : data.subarray(0, remaining);
+      if (accepted.length > 0) {
+        const text = stdoutDecoder.write(accepted);
+        if (text) stdoutParts.push(text);
+        stdoutBytes += accepted.length;
+        stdoutLines += countNewlines(accepted);
+      }
+      if (
+        data.length > remaining ||
+        stdoutBytes >= RG_STDOUT_MAX_BYTES ||
+        stdoutLines >= RG_STDOUT_MAX_LINES
+      ) {
+        stdoutCapped = true;
+        flushStdout();
+        child.stdout.destroy();
+        try {
+          child.kill();
+        } catch {}
+        cancelCapKill = forkDelayed(RG_CAP_KILL_GRACE_MS, () => {
+          try {
+            child.kill("SIGKILL");
+          } catch {}
+        });
+      }
     });
     child.stderr.on("data", (data: Buffer) => {
-      stderrChunks.push(data);
+      if (stderrBytes >= RG_STDERR_MAX_BYTES) return;
+      const remaining = RG_STDERR_MAX_BYTES - stderrBytes;
+      const accepted =
+        data.length <= remaining ? data : data.subarray(0, remaining);
+      if (accepted.length > 0) {
+        const text = stderrDecoder.write(accepted);
+        if (text) stderrParts.push(text);
+        stderrBytes += accepted.length;
+      }
     });
     child.on("error", (error: NodeJS.ErrnoException) => {
       finish({
@@ -81,16 +166,23 @@ const spawnRipgrepOnce = (
       });
     });
     child.on("close", (code) => {
-      if (code === 0) {
-        finish({ ok: true, matched: true, output: decode(stdoutChunks) });
+      if (stdoutCapped) {
+        finish({
+          ok: true,
+          matched: true,
+          output: flushStdout(),
+          truncated: true,
+        });
+      } else if (code === 0) {
+        finish({ ok: true, matched: true, output: flushStdout() });
       } else if (code === 1) {
         finish({ ok: true, matched: false, output: "" });
       } else {
         finish({
           ok: false,
           matched: false,
-          output: decode(stdoutChunks),
-          error: decode(stderrChunks) || `rg exited ${code}`,
+          output: flushStdout(),
+          error: flushStderr() || `rg exited ${code}`,
         });
       }
     });

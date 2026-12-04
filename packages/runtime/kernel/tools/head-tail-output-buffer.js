@@ -50,13 +50,45 @@ export const splitUtf8TextByBytes = (text, maxBytes) => {
   if (frameStart < length) frames.push(text.slice(frameStart));
   return frames;
 };
+const SLAB_SIZE = 16 * 1024;
+const INITIAL_SLAB_MIN = 256;
+
+const appendToSlabs = (slabs, lastUsed, budget, currentLength, chunk, start, length) => {
+  let offset = start;
+  let remaining = length;
+  let used = lastUsed;
+  let total = currentLength;
+  while (remaining > 0) {
+    let slab = slabs.length > 0 ? slabs[slabs.length - 1] : null;
+    if (slab === null || used >= slab.length) {
+      const budgetLeft = budget - total;
+      const slabSize =
+        slabs.length === 0
+          ? Math.min(SLAB_SIZE, Math.max(INITIAL_SLAB_MIN, remaining), budgetLeft)
+          : Math.min(SLAB_SIZE, budgetLeft);
+      slab = Buffer.allocUnsafe(slabSize);
+      slabs.push(slab);
+      used = 0;
+    }
+    const copyLen = Math.min(remaining, slab.length - used);
+    chunk.copy(slab, used, offset, offset + copyLen);
+    used += copyLen;
+    offset += copyLen;
+    remaining -= copyLen;
+    total += copyLen;
+  }
+  return used;
+};
+
 export class HeadTailOutputBuffer {
   #maxBytes;
   #headBudget;
   #tailBudget;
-  #headChunks = [];
+  #headSlabs = [];
+  #headLastUsed = 0;
   #headLength = 0;
-  #tailChunks = [];
+  #tailSlabs = [];
+  #tailLastUsed = 0;
   #tailLength = 0;
   #tailRing = null;
   #tailWritePos = 0;
@@ -79,7 +111,15 @@ export class HeadTailOutputBuffer {
     const remainingHead = this.#headBudget - this.#headLength;
     const headLength = Math.min(Math.max(0, remainingHead), chunk.length);
     if (headLength > 0) {
-      this.#headChunks.push(Buffer.from(chunk.subarray(0, headLength)));
+      this.#headLastUsed = appendToSlabs(
+        this.#headSlabs,
+        this.#headLastUsed,
+        this.#headBudget,
+        this.#headLength,
+        chunk,
+        0,
+        headLength,
+      );
       this.#headLength += headLength;
     }
     if (headLength < chunk.length) {
@@ -98,9 +138,12 @@ export class HeadTailOutputBuffer {
       };
     }
     if (this.#omittedBytes === 0 && this.#tailRing === null) {
-      const totalChunks = this.#headChunks.length + this.#tailChunks.length;
-      if (totalChunks === 1) {
-        const only = this.#headChunks[0] ?? this.#tailChunks[0];
+      const totalSlabs = this.#headSlabs.length + this.#tailSlabs.length;
+      if (totalSlabs === 1) {
+        const only =
+          this.#headSlabs.length === 1
+            ? this.#headSlabs[0].subarray(0, this.#headLastUsed)
+            : this.#tailSlabs[0].subarray(0, this.#tailLastUsed);
         return {
           text: only.toString("utf8"),
           retainedBytes,
@@ -110,8 +153,12 @@ export class HeadTailOutputBuffer {
       }
     }
     const parts = [];
-    for (let i = 0; i < this.#headChunks.length; i++) {
-      parts.push(this.#headChunks[i]);
+    const headLastIdx = this.#headSlabs.length - 1;
+    for (let i = 0; i < headLastIdx; i++) {
+      parts.push(this.#headSlabs[i]);
+    }
+    if (headLastIdx >= 0) {
+      parts.push(this.#headSlabs[headLastIdx].subarray(0, this.#headLastUsed));
     }
     if (this.#omittedBytes > 0) {
       parts.push(Buffer.from(`\n${omissionMarker(this.#omittedBytes)}\n`, "utf8"));
@@ -126,8 +173,12 @@ export class HeadTailOutputBuffer {
         );
       }
     } else {
-      for (let i = 0; i < this.#tailChunks.length; i++) {
-        parts.push(this.#tailChunks[i]);
+      const tailLastIdx = this.#tailSlabs.length - 1;
+      for (let i = 0; i < tailLastIdx; i++) {
+        parts.push(this.#tailSlabs[i]);
+      }
+      if (tailLastIdx >= 0) {
+        parts.push(this.#tailSlabs[tailLastIdx].subarray(0, this.#tailLastUsed));
       }
     }
     return {
@@ -139,9 +190,11 @@ export class HeadTailOutputBuffer {
   }
   drain() {
     const snapshot = this.snapshot();
-    this.#headChunks = [];
+    this.#headSlabs = [];
+    this.#headLastUsed = 0;
     this.#headLength = 0;
-    this.#tailChunks = [];
+    this.#tailSlabs = [];
+    this.#tailLastUsed = 0;
     this.#tailLength = 0;
     this.#tailRing = null;
     this.#tailWritePos = 0;
@@ -158,18 +211,27 @@ export class HeadTailOutputBuffer {
     if (len >= this.#tailBudget) {
       const keptStart = len - this.#tailBudget;
       this.#omittedBytes += this.#tailLength + keptStart;
-      if (this.#tailRing !== null) {
-        chunk.copy(this.#tailRing, 0, keptStart, len);
-        this.#tailWritePos = 0;
-      } else {
-        this.#tailChunks = [Buffer.from(chunk.subarray(keptStart))];
-        this.#tailLength = this.#tailBudget;
+      if (this.#tailRing === null) {
+        this.#tailRing = Buffer.allocUnsafe(this.#tailBudget);
+        this.#tailSlabs = [];
+        this.#tailLastUsed = 0;
       }
+      chunk.copy(this.#tailRing, 0, keptStart, len);
+      this.#tailWritePos = 0;
+      this.#tailLength = this.#tailBudget;
       return;
     }
     if (this.#tailRing === null) {
       if (this.#tailLength + len <= this.#tailBudget) {
-        this.#tailChunks.push(Buffer.from(chunk));
+        this.#tailLastUsed = appendToSlabs(
+          this.#tailSlabs,
+          this.#tailLastUsed,
+          this.#tailBudget,
+          this.#tailLength,
+          chunk,
+          0,
+          len,
+        );
         this.#tailLength += len;
         return;
       }
@@ -178,19 +240,22 @@ export class HeadTailOutputBuffer {
       const ring = Buffer.allocUnsafe(this.#tailBudget);
       let skip = excess;
       let pos = 0;
-      for (let i = 0; i < this.#tailChunks.length; i++) {
-        const existing = this.#tailChunks[i];
-        if (skip >= existing.length) {
-          skip -= existing.length;
+      const tailLastIdx = this.#tailSlabs.length - 1;
+      for (let i = 0; i <= tailLastIdx; i++) {
+        const slab = this.#tailSlabs[i];
+        const slabLen = i === tailLastIdx ? this.#tailLastUsed : slab.length;
+        if (skip >= slabLen) {
+          skip -= slabLen;
           continue;
         }
-        pos += existing.copy(ring, pos, skip);
+        pos += slab.copy(ring, pos, skip, slabLen);
         skip = 0;
       }
       pos += chunk.copy(ring, pos, skip);
       this.#tailRing = ring;
       this.#tailWritePos = pos % this.#tailBudget;
-      this.#tailChunks = [];
+      this.#tailSlabs = [];
+      this.#tailLastUsed = 0;
       this.#tailLength = this.#tailBudget;
       return;
     }

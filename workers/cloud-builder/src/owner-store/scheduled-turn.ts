@@ -94,6 +94,7 @@ const startInCloud = async (
   deps: GateHostDependencies,
   input: ScheduledTurnStart,
 ): Promise<ScheduledTurnStarted> => {
+  const agentThreadId = input.agent ? scheduledAgentThreadId(input.clientMsgId) : undefined;
   const request: CloudTurnStartRequest = {
     protocol: TURN_PLANE_PROTOCOL,
     clientMsgId: input.agent ? `pia:${input.clientMsgId}` : input.clientMsgId,
@@ -102,11 +103,11 @@ const startInCloud = async (
     source: "schedule",
     hiddenMessage: true,
     ...(input.title.trim() ? { title: input.title.trim().slice(0, TURN_TITLE_MAX_CHARS) } : {}),
-    ...(input.agent
+    ...(input.agent && agentThreadId
       ? {
           piAgent: {
             op: "start" as const,
-            threadId: scheduledAgentThreadId(input.clientMsgId),
+            threadId: agentThreadId,
             description: input.agent.description.slice(0, 1_000),
             ...(input.agent.ownPlan ? { ownPlan: true as const } : {}),
           },
@@ -132,7 +133,7 @@ const startInCloud = async (
     const cloudTurnId = typeof accepted?.turnId === "string" && accepted.turnId ? accepted.turnId : undefined;
     return {
       ...(cloudTurnId ? { cloudTurnId } : {}),
-      ...(input.agent ? { agentThreadId: scheduledAgentThreadId(input.clientMsgId) } : {}),
+      ...(agentThreadId ? { agentThreadId } : {}),
     };
   }
   const body = (await response.json().catch(() => null)) as {

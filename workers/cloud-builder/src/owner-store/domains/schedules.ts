@@ -61,6 +61,7 @@ import {
   senderMakesSecret,
   type CloudEventSource,
   type GmailEventData,
+  type GmailEventSource,
   type ScheduleEventSource,
   type WatchEvent,
 } from "@stella/contracts/schedule-triggers";
@@ -74,8 +75,8 @@ import {
   mintVerifySecret,
   normalizeEventSource,
   renderEvent,
+  serializeWebhookEvent,
   verifyHook,
-  webhookEvent,
   type StoredTrigger,
   type StoredWebhookVerify,
 } from "../schedule-events.js";
@@ -441,6 +442,86 @@ export const SCHEDULES_WATCH_WORKERS_MIGRATION = {
 };
 
 /**
+ * Purely additive indexes eliminating full-table scans on event pruning, open-run tracking,
+ * active event/Gmail watch lookups, offline-computer waiting wakeups, orphan reconciliation,
+ * snoozed reminder queries, and cold watch-bundle loads.
+ */
+export const SCHEDULES_PERF_INDEXES_MIGRATION = {
+  id: "schedules.20-perf-indexes",
+  statements: [
+    `CREATE INDEX IF NOT EXISTS schedule_events_received ON schedule_events (received_at)`,
+    `CREATE INDEX IF NOT EXISTS schedule_runs_open ON schedule_runs (fire_id) WHERE outcome IS NULL`,
+    `CREATE INDEX IF NOT EXISTS schedules_active_triggers ON schedules (status, schedule_id, trigger_json)
+       WHERE status = 'active' AND trigger_json IS NOT NULL`,
+    `CREATE INDEX IF NOT EXISTS schedules_waiting ON schedules (status, run_state, schedule_id, target_device_id, next_run_at, fire_started_at, trigger_json, active_fire_id)
+       WHERE status = 'active' AND waiting_since IS NOT NULL AND run_state = 'armed' AND active_fire_id IS NULL`,
+    `CREATE INDEX IF NOT EXISTS schedules_firing ON schedules (schedule_id)
+       WHERE run_state = 'firing' AND active_fire_id IS NOT NULL`,
+    `CREATE INDEX IF NOT EXISTS reminder_fires_snoozed ON reminder_fires (snoozed_until)
+       WHERE state = 'snoozed'`,
+    `CREATE INDEX IF NOT EXISTS schedules_watch_bundle ON schedules (status, kind, schedule_id, script_rev, script_alone_rev)
+       WHERE kind = 'watch' AND script IS NOT NULL AND status IN ('active', 'paused')`,
+  ],
+};
+
+const MEM_OPEN_RUNS = "schedules.openRuns";
+const MEM_MAIL_WATCHES = "schedules.mailWatches";
+const MEM_OWNER_ZONE = "schedules.ownerZone";
+const MEM_PRUNE_AT = "schedules.pruneAt";
+const MEM_RECONCILED_AT = "schedules.reconciledAt";
+const PRUNE_INTERVAL_MS = 15 * 60_000;
+const RECONCILE_INTERVAL_MS = 60 * 60_000;
+const PHONE_ZONE_REFRESH_MS = 6 * HOUR_MS;
+
+type CachedMailWatch = { schedule_id: string; trigger_json: string; trigger: GmailEventSource };
+
+const hasOpenRuns = (db: OwnerDbReader): boolean => {
+  const cached = db.memory?.get(MEM_OPEN_RUNS);
+  if (typeof cached === "boolean") return cached;
+  const open = Boolean(db.one("SELECT 1 AS present FROM schedule_runs WHERE outcome IS NULL LIMIT 1"));
+  db.memory?.set(MEM_OPEN_RUNS, open);
+  return open;
+};
+
+const markOpenRuns = (db: OwnerDbReader): void => {
+  db.memory?.set(MEM_OPEN_RUNS, true);
+};
+
+const invalidateOpenRuns = (db: OwnerDbReader): void => {
+  db.memory?.delete(MEM_OPEN_RUNS);
+};
+
+const invalidateMailWatches = (db: OwnerDbReader): void => {
+  db.memory?.delete(MEM_MAIL_WATCHES);
+};
+
+const invalidateOwnerZone = (db: OwnerDbReader): void => {
+  db.memory?.delete(MEM_OWNER_ZONE);
+};
+
+const maybePrune = (
+  db: OwnerDb,
+  now: number,
+  key: string,
+  checkSql: string,
+  checkParams: readonly (string | number | null)[],
+  deleteSql: string,
+  deleteParams: readonly (string | number | null)[],
+): void => {
+  let stamps = db.memory?.get(MEM_PRUNE_AT) as Map<string, number> | undefined;
+  if (stamps) {
+    const last = stamps.get(key);
+    if (last !== undefined && now >= last && now - last < PRUNE_INTERVAL_MS) return;
+  } else if (db.memory) {
+    stamps = new Map();
+    db.memory.set(MEM_PRUNE_AT, stamps);
+  }
+  stamps?.set(key, now);
+  if (!db.one(checkSql, ...checkParams)) return;
+  db.run(deleteSql, ...deleteParams);
+};
+
+/**
  * An event a watch script was given, before its answer is stored: an event found `running` later was cut off
  * mid-check (the store restarted), so it is never given to the script again.
  */
@@ -564,6 +645,12 @@ type TransitionFields = Partial<
     | "failure_told_at"
     | "retry_of"
     | "retry_attempt"
+    | "state_json"
+    | "last_check_at"
+    | "failing_since"
+    | "repair_sent_at"
+    | "pending_finding"
+    | "last_finding"
   >
 >;
 
@@ -581,9 +668,10 @@ const transitionRun = (
   from: RunState,
   to: RunState,
   requested: TransitionFields = {},
-): boolean => {
-  const current = readRow(ctx.db, scheduleId);
-  if (!current || !sameRun(runStateOf(current), from)) return false;
+  knownCurrent?: Row,
+): Row | null => {
+  const current = knownCurrent ?? readRow(ctx.db, scheduleId);
+  if (!current || !sameRun(runStateOf(current), from)) return null;
   const fields: Record<string, string | number | null> = {};
   const owns = from.kind !== "firing" || claimHolds(current, from.fireId);
   for (const [column, value] of Object.entries(requested) as [keyof TransitionFields, string | number | null][]) {
@@ -598,7 +686,7 @@ const transitionRun = (
       fields.claim_due_at = nextRunAt;
     }
   } else if (to.retryFireId !== null) {
-    if (!owns || from.kind !== "firing" || from.fireId !== to.retryFireId) return false;
+    if (!owns || from.kind !== "firing" || from.fireId !== to.retryFireId) return null;
     fields.claim_due_at = nextRunAt;
   } else {
     fields.claim_fire_id = null;
@@ -609,13 +697,15 @@ const transitionRun = (
     fields.claim_due_at = current.retry_of !== null && fields.retry_of !== null ? nextRunAt : null;
   }
   const entries = Object.entries(fields);
+  const nextActiveFireId = to.kind === "firing" ? to.fireId : to.retryFireId;
+  const nextFireStartedAt = to.kind === "firing" ? to.startedAt : null;
   ctx.db.run(
     `UPDATE schedules SET run_state = ?, active_fire_id = ?, fire_started_at = ?,
             ${entries.map(([column]) => `${column} = ?, `).join("")}updated_at = ?
       WHERE schedule_id = ? AND run_state = ? AND active_fire_id IS ? AND revision = ? AND next_run_at = ?`,
     to.kind,
-    to.kind === "firing" ? to.fireId : to.retryFireId,
-    to.kind === "firing" ? to.startedAt : null,
+    nextActiveFireId,
+    nextFireStartedAt,
     ...entries.map(([, value]) => value),
     ctx.now,
     scheduleId,
@@ -624,8 +714,17 @@ const transitionRun = (
     current.revision,
     current.next_run_at,
   );
-  arm(ctx, scheduleId);
-  return true;
+  const nextRow: Row = {
+    ...current,
+    ...(fields as Partial<Row>),
+    run_state: to.kind,
+    active_fire_id: nextActiveFireId,
+    fire_started_at: nextFireStartedAt,
+    updated_at: ctx.now,
+  };
+  if (nextRow.status !== current.status && isEventRow(current)) invalidateMailWatches(ctx.db);
+  arm(ctx, scheduleId, nextRow);
+  return nextRow;
 };
 
 const toScheduleKind = (value: string): ScheduleKind =>
@@ -633,34 +732,38 @@ const toScheduleKind = (value: string): ScheduleKind =>
 
 const toRoute = (value: string): ScheduleRoute => (value === "agent" ? "agent" : "orchestrator");
 
-const toScheduleRow = (row: ListedRow, ownerZone?: string, computerOnly = false, publicUrl?: string): ScheduleRow => ({
-  scheduleId: row.schedule_id,
-  kind: toScheduleKind(row.kind),
-  route: toRoute(row.route),
-  ...(row.target_thread_id ? { targetThreadId: row.target_thread_id } : {}),
-  ...(row.once ? { once: true } : {}),
-  ...(row.last_check_at !== null ? { lastCheckAt: row.last_check_at } : {}),
-  ...(row.last_finding ? { lastFinding: row.last_finding } : {}),
-  ...(row.conversation_id ? { conversationId: row.conversation_id } : {}),
-  ...(row.target_device_id ? { targetDeviceId: row.target_device_id } : {}),
-  prompt: row.prompt,
-  schedule: row.schedule_json,
-  ...(triggerOf(row) ? { on: shownTrigger(triggerOf(row)!, publicUrl) } : {}),
-  ...zoneField(row.schedule_json, ownerZone),
-  nextRunAt: row.next_run_at,
-  ...(row.last_run_at !== null ? { lastRunAt: row.last_run_at } : {}),
-  status: row.status as ScheduleStatus,
-  description: row.description,
-  ...(row.about ? { about: row.about } : {}),
-  ...(row.last_error ? { lastError: row.last_error } : {}),
-  ...(row.last_error_at !== null ? { lastErrorAt: row.last_error_at } : {}),
-  ...(computerOnly ? { computerOnly: true as const } : {}),
-  ...(row.waiting_since !== null ? { waitingSince: row.waiting_since } : {}),
-  createdAt: row.created_at,
-  updatedAt: row.updated_at,
-});
+const toScheduleRow = (row: ListedRow, ownerZone?: string, computerOnly = false, publicUrl?: string): ScheduleRow => {
+  const trigger = triggerOf(row);
+  return {
+    scheduleId: row.schedule_id,
+    kind: toScheduleKind(row.kind),
+    route: toRoute(row.route),
+    ...(row.target_thread_id ? { targetThreadId: row.target_thread_id } : {}),
+    ...(row.once ? { once: true } : {}),
+    ...(row.last_check_at !== null ? { lastCheckAt: row.last_check_at } : {}),
+    ...(row.last_finding ? { lastFinding: row.last_finding } : {}),
+    ...(row.conversation_id ? { conversationId: row.conversation_id } : {}),
+    ...(row.target_device_id ? { targetDeviceId: row.target_device_id } : {}),
+    prompt: row.prompt,
+    schedule: row.schedule_json,
+    ...(trigger ? { on: shownTrigger(trigger, publicUrl) } : {}),
+    ...zoneField(row.schedule_json, ownerZone),
+    nextRunAt: row.next_run_at,
+    ...(row.last_run_at !== null ? { lastRunAt: row.last_run_at } : {}),
+    status: row.status as ScheduleStatus,
+    description: row.description,
+    ...(row.about ? { about: row.about } : {}),
+    ...(row.last_error ? { lastError: row.last_error } : {}),
+    ...(row.last_error_at !== null ? { lastErrorAt: row.last_error_at } : {}),
+    ...(computerOnly ? { computerOnly: true as const } : {}),
+    ...(row.waiting_since !== null ? { waitingSince: row.waiting_since } : {}),
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+};
 
 const zoneField = (scheduleJson: string, ownerZone?: string): { zone?: string } => {
+  if (!scheduleJson.includes('"cron"')) return {};
   try {
     const parsed = JSON.parse(scheduleJson) as { kind?: unknown; tz?: unknown };
     if (parsed.kind !== "cron") return {};
@@ -673,6 +776,30 @@ const zoneField = (scheduleJson: string, ownerZone?: string): { zone?: string } 
 
 const readRow = (db: OwnerDbReader, scheduleId: string): Row | null =>
   db.one<Row>("SELECT * FROM schedules WHERE schedule_id = ?", scheduleId);
+
+type PostCheckRow = Omit<Row, "script" | "state_json"> & { script_same: number };
+const POST_CHECK_COLUMNS = [
+  "schedule_id", "kind", "route", "target_thread_id", "once", "script_rev", "script_alone_rev",
+  "pending_finding", "last_check_at", "last_finding", "failing_since", "repair_sent_at",
+  "waiting_since", "created_by_thread_id", "retry_of", "retry_attempt", "failure_told_at",
+  "conversation_id", "target_device_id", "prompt", "schedule_json", "next_run_at", "last_run_at",
+  "status", "description", "about", "last_error", "last_error_at", "failure_count", "active_fire_id",
+  "run_state", "fire_started_at", "revision", "fire_revision", "claim_fire_id", "claim_due_at",
+  "trigger_json", "created_at", "updated_at",
+].join(", ");
+
+const readPostCheckRow = (db: OwnerDbReader, scheduleId: string, expectedScript: string): PostCheckRow | null =>
+  db.one<PostCheckRow>(
+    `SELECT ${POST_CHECK_COLUMNS}, (script IS ?) AS script_same FROM schedules WHERE schedule_id = ?`,
+    expectedScript,
+    scheduleId,
+  );
+
+const postCheckAsRow = (row: PostCheckRow, script: string | null, stateJson: string | null): Row => ({
+  ...row,
+  script,
+  state_json: stateJson,
+});
 
 type WatchMember = { scheduleId: string; rev: string; alone: boolean };
 /** Each account's watch list as of a generation: a check reads one row, not every watch, while nothing changed. */
@@ -838,10 +965,11 @@ const listRows = (ctx: { db: OwnerDbReader; env: Cloudflare.Env; now: number }):
   const onComputer = computerOnly(ctx);
   // Every column the row shows and none it doesn't: a watch's script and state are up to 64 KB each, and this view
   // is read again after every write to the table (each watch check), so reading them would scale with the scripts.
+  // 'active' sorts before 'paused' in SQLite, so ORDER BY status, next_run_at streams straight from schedules_status_next.
   return db
     .all<ListedRow>(
       `SELECT ${LISTED_COLUMNS} FROM schedules WHERE status IN ('active', 'paused')
-        ORDER BY CASE status WHEN 'active' THEN 0 ELSE 1 END, next_run_at
+        ORDER BY status, next_run_at
         LIMIT ?`,
       SCHEDULES_MAX * 2,
     )
@@ -904,7 +1032,15 @@ const readZone = (db: OwnerDbReader): ScheduleZone => {
   };
 };
 
-export const ownerZone = (db: OwnerDbReader): string | undefined => readZone(db).zone;
+const readZoneCached = (db: OwnerDbReader): ScheduleZone => {
+  const cached = db.memory?.get(MEM_OWNER_ZONE) as ScheduleZone | undefined;
+  if (cached !== undefined) return cached;
+  const zone = readZone(db);
+  db.memory?.set(MEM_OWNER_ZONE, zone);
+  return zone;
+};
+
+export const ownerZone = (db: OwnerDbReader): string | undefined => readZoneCached(db).zone;
 
 export const snapshotTimeZone = (db: OwnerDbReader): { timeZone?: string } => {
   const zone = ownerZone(db);
@@ -913,7 +1049,7 @@ export const snapshotTimeZone = (db: OwnerDbReader): { timeZone?: string } => {
 
 const followingOwner = (db: OwnerDbReader, schedule: LocalCronSchedule): LocalCronSchedule => {
   if (schedule.kind !== "cron" || !schedule.tz) return schedule;
-  return schedule.tz === readZone(db).zone ? { kind: "cron", expr: schedule.expr } : schedule;
+  return schedule.tz === readZoneCached(db).zone ? { kind: "cron", expr: schedule.expr } : schedule;
 };
 
 const zoneArgs = object({
@@ -926,12 +1062,26 @@ const reportZone = (
   input: { timeZone: string; source: ScheduleZoneSource },
 ): ScheduleZone => {
   const timeZone = input.timeZone.trim();
-  if (!timeZone || !isUsableTimeZone(timeZone)) bad(`"${input.timeZone}" is not a time zone Stella knows.`);
-  const current = readZone(ctx.db);
+  if (!timeZone) bad(`"${input.timeZone}" is not a time zone Stella knows.`);
+  const current = readZoneCached(ctx.db);
+  if (timeZone !== current.zone && !isUsableTimeZone(timeZone)) {
+    bad(`"${input.timeZone}" is not a time zone Stella knows.`);
+  }
   const phoneReportedAt = input.source === "phone" ? ctx.now : (current.phoneReportedAt ?? null);
   const decides = zoneReportDecides(current, input.source, ctx.now);
   const zone = decides ? timeZone : (current.zone ?? timeZone);
   const source = decides ? input.source : (current.source ?? input.source);
+  const unchanged =
+    zone === current.zone &&
+    source === current.source &&
+    (input.source !== "phone" ||
+      (current.phoneReportedAt !== undefined &&
+        ctx.now >= current.phoneReportedAt &&
+        ctx.now - current.phoneReportedAt < PHONE_ZONE_REFRESH_MS));
+  if (unchanged) {
+    reconcileFireJobs(ctx);
+    return current;
+  }
   ctx.db.run(
     `INSERT INTO schedule_zone (id, zone, answered, source, phone_reported_at, updated_at) VALUES (1, ?, NULL, ?, ?, ?)
      ON CONFLICT(id) DO UPDATE SET zone = excluded.zone, source = excluded.source,
@@ -941,21 +1091,40 @@ const reportZone = (
     phoneReportedAt,
     ctx.now,
   );
-  if (zone !== current.zone) retimeFollowing(ctx, zone);
-  reconcileFireJobs(ctx);
-  return readZone(ctx.db);
+  const updated: ScheduleZone = {
+    zone,
+    source,
+    ...(phoneReportedAt !== null ? { phoneReportedAt } : {}),
+  };
+  ctx.db.memory?.set(MEM_OWNER_ZONE, updated);
+  if (zone !== current.zone) {
+    retimeFollowing(ctx, zone);
+    reconcileFireJobs(ctx, true);
+  } else {
+    reconcileFireJobs(ctx);
+  }
+  return updated;
 };
 
+type RetimeRow = Pick<
+  Row,
+  "schedule_id" | "schedule_json" | "active_fire_id" | "next_run_at" | "status" | "run_state" | "fire_started_at" | "trigger_json"
+>;
+
 const retimeFollowing = (ctx: OwnerContext, zone: string): void => {
-  const rows = ctx.db.all<Row>("SELECT * FROM schedules WHERE status = 'active'");
+  const rows = ctx.db.all<RetimeRow>(
+    `SELECT schedule_id, schedule_json, active_fire_id, next_run_at, status, run_state, fire_started_at, trigger_json
+       FROM schedules WHERE status = 'active' AND trigger_json IS NULL`,
+  );
   for (const row of rows) {
+    if (row.active_fire_id || row.next_run_at <= ctx.now || !row.schedule_json.includes('"cron"')) continue;
     let schedule: LocalCronSchedule;
     try {
       schedule = parseStored(row.schedule_json);
     } catch {
       continue;
     }
-    if (schedule.kind !== "cron" || schedule.tz || row.active_fire_id || row.next_run_at <= ctx.now) continue;
+    if (schedule.kind !== "cron" || schedule.tz) continue;
     let nextRunAt: number;
     try {
       nextRunAt = computeNextRunAt(schedule, ctx.now, zone);
@@ -969,13 +1138,26 @@ const retimeFollowing = (ctx: OwnerContext, zone: string): void => {
       ctx.now,
       row.schedule_id,
     );
-    arm(ctx, row.schedule_id);
+    arm(ctx, row.schedule_id, { ...row, next_run_at: nextRunAt });
   }
 };
 
+const CRON_CACHE_MAX = 128;
+const cronCache = new Map<string, Cron>();
+
 const buildCron = (schedule: { expr: string; tz?: string }, zone?: string): Cron => {
+  const timezone = schedule.tz?.trim() || zone || undefined;
+  const cacheKey = `${schedule.expr}\u0000${timezone ?? ""}`;
+  const cached = cronCache.get(cacheKey);
+  if (cached) return cached;
   try {
-    return new Cron(schedule.expr, { timezone: schedule.tz?.trim() || zone || undefined, catch: false });
+    const parsed = new Cron(schedule.expr, { timezone, catch: false });
+    if (cronCache.size >= CRON_CACHE_MAX) {
+      const oldest = cronCache.keys().next().value;
+      if (oldest !== undefined) cronCache.delete(oldest);
+    }
+    cronCache.set(cacheKey, parsed);
+    return parsed;
   } catch {
     return bad(`"${schedule.expr}" is not a cron expression Stella can read.`);
   }
@@ -1099,16 +1281,27 @@ const parseStored = (json: string): LocalCronSchedule => {
   }
 };
 
-const arm = (ctx: OwnerContext, scheduleId: string): void => {
-  const row = readRow(ctx.db, scheduleId);
+type ArmRow = Pick<
+  Row,
+  "schedule_id" | "status" | "run_state" | "active_fire_id" | "fire_started_at" | "next_run_at" | "trigger_json"
+>;
+
+const cancelJobIfPresent = (ctx: OwnerContext, jobId: string): void => {
+  if (ctx.db.one("SELECT 1 AS present FROM owner_jobs WHERE id = ?", jobId)) {
+    ctx.jobs.cancel(jobId);
+  }
+};
+
+const arm = (ctx: OwnerContext, scheduleId: string, knownRow?: ArmRow | null): void => {
+  const row = knownRow === undefined ? readRow(ctx.db, scheduleId) : knownRow;
   const run = row ? runStateOf(row) : null;
   if (!row || !run || (run.kind === "armed" && row.status !== "active")) {
-    ctx.jobs.cancel(scheduleJobId(scheduleId));
+    cancelJobIfPresent(ctx, scheduleJobId(scheduleId));
     return;
   }
   if (run.kind === "armed" && isEventRow(row) && isEventIdle(row.next_run_at)) {
     // Waiting for an event: nothing is due, so no fire job is kept.
-    ctx.jobs.cancel(scheduleJobId(scheduleId));
+    cancelJobIfPresent(ctx, scheduleJobId(scheduleId));
     return;
   }
   const fireId = run.kind === "firing" ? run.fireId : run.retryFireId;
@@ -1143,7 +1336,16 @@ const withReceipt = <T>(
     return { replayed: true, result: JSON.parse(existing.result_json) as T };
   }
   const result = write();
-  db.run("DELETE FROM schedule_receipts WHERE created_at < ?", now - RECEIPT_TTL_MS);
+  const cutoff = now - RECEIPT_TTL_MS;
+  maybePrune(
+    db,
+    now,
+    "schedule_receipts",
+    "SELECT 1 AS present FROM schedule_receipts WHERE created_at < ? LIMIT 1",
+    [cutoff],
+    "DELETE FROM schedule_receipts WHERE created_at < ?",
+    [cutoff],
+  );
   db.run(
     `INSERT INTO schedule_receipts (request_id, action, intent_json, result_json, created_at)
      VALUES (?, ?, ?, ?, ?)`,
@@ -1382,7 +1584,8 @@ const createSchedule = async (
         `INSERT INTO schedules (${columns.join(", ")}) VALUES (${columns.map(() => "?").join(", ")})`,
         ...columns.map((column) => row[column]),
       );
-      arm(ctx, row.schedule_id);
+      if (trigger) invalidateMailWatches(ctx.db);
+      arm(ctx, row.schedule_id, row);
       queueNotice(ctx, row, "created");
       return {
         ...toScheduleRow(row, ownerZone(ctx.db), computerOnly(ctx), ctx.env.CLOUD_BUILDER_PUBLIC_URL),
@@ -1621,11 +1824,12 @@ const updateSchedule = async (
         next.updated_at,
         next.schedule_id,
       );
+      if (isEventRow(row) || isEventRow(next)) invalidateMailWatches(ctx.db);
       const run = runStateOf(row);
       if (retimed && run.kind === "armed" && run.retryFireId !== null) {
-        transitionRun(ctx, next.schedule_id, run, { kind: "armed", retryFireId: null }, { failure_count: 0 });
+        transitionRun(ctx, next.schedule_id, run, { kind: "armed", retryFireId: null }, { failure_count: 0 }, next);
       } else if (next.status !== row.status || next.next_run_at !== row.next_run_at) {
-        arm(ctx, next.schedule_id);
+        arm(ctx, next.schedule_id, next);
       }
       const edited =
         next.prompt !== row.prompt ||
@@ -1665,11 +1869,18 @@ const removeSchedule = (ctx: OwnerContext, input: { requestId: string; scheduleI
     { scheduleId: input.scheduleId },
     (): { removed: boolean } => {
       const row = readRow(ctx.db, input.scheduleId);
-      ctx.jobs.cancel(scheduleJobId(input.scheduleId));
+      cancelJobIfPresent(ctx, scheduleJobId(input.scheduleId));
       if (!row) return { removed: false };
       ctx.db.run("DELETE FROM schedules WHERE schedule_id = ?", input.scheduleId);
-      ctx.db.run("DELETE FROM schedule_events WHERE schedule_id = ?", input.scheduleId);
-      ctx.db.run("DELETE FROM owner_rate_limits WHERE scope IN (?, ?)", eventWakeScope(input.scheduleId), eventIngestScope(input.scheduleId));
+      if (isEventRow(row)) {
+        invalidateMailWatches(ctx.db);
+        ctx.db.run("DELETE FROM schedule_events WHERE schedule_id = ?", input.scheduleId);
+        ctx.db.run(
+          "DELETE FROM owner_rate_limits WHERE scope IN (?, ?)",
+          eventWakeScope(input.scheduleId),
+          eventIngestScope(input.scheduleId),
+        );
+      }
       const trigger = triggerOf(row);
       if (trigger?.source === "webhook") queueHookGone(ctx, trigger.tokenHash);
       queueNotice(ctx, row, "removed");
@@ -1698,7 +1909,7 @@ const runNow = (ctx: OwnerContext, scheduleId: string): null => {
     ctx.now,
     scheduleId,
   );
-  arm(ctx, scheduleId);
+  arm(ctx, scheduleId, { ...row, next_run_at: ctx.now });
   return null;
 };
 
@@ -1716,28 +1927,78 @@ const rateWait = (ctx: OwnerContext, scope: string, count: number): number => {
   }
 };
 
+type WakeRow = Pick<
+  Row,
+  "schedule_id" | "status" | "trigger_json" | "run_state" | "active_fire_id" | "fire_started_at" | "retry_of" | "waiting_since" | "next_run_at"
+>;
+
+const WAKE_COLUMNS =
+  "schedule_id, status, trigger_json, run_state, active_fire_id, fire_started_at, retry_of, waiting_since, next_run_at";
+
+const readWakeRow = (db: OwnerDbReader, scheduleId: string): WakeRow | null =>
+  db.one<WakeRow>(`SELECT ${WAKE_COLUMNS} FROM schedules WHERE schedule_id = ?`, scheduleId);
+
+const isRestingEventRow = (row: WakeRow): boolean =>
+  row.status === "active" &&
+  row.run_state === "armed" &&
+  row.active_fire_id === null &&
+  row.retry_of === null &&
+  row.waiting_since === null &&
+  row.next_run_at >= EVENT_IDLE_AT_MS;
+
 /**
  * Keeps an event for its watch and, when the watch is resting, pulls its run to now. A run in progress, a
  * retry or a wait keeps its own deadline: the event is picked up when that run ends (see `eventDue`).
- * Returns false for an event already held (a sender's retry).
+ * Returns `{ accepted: false, woke: false }` for an event already held (a sender's retry).
  */
-const takeEvent = (ctx: OwnerContext, scheduleId: string, event: WatchEvent): boolean => {
-  ctx.db.run("DELETE FROM schedule_events WHERE received_at < ?", ctx.now - EVENT_KEEP_MS);
-  const known = ctx.db.one("SELECT 1 AS present FROM schedule_events WHERE schedule_id = ? AND event_id = ?", scheduleId, event.id);
-  if (known) return false;
-  ctx.db.run(
-    "INSERT INTO schedule_events (schedule_id, event_id, received_at, payload_json, state, attempts) VALUES (?, ?, ?, ?, 'pending', 0)",
+const takeEvent = (
+  ctx: OwnerContext,
+  scheduleId: string,
+  event: WatchEvent,
+  options?: { eventJson?: string; wakeRow?: WakeRow },
+): { accepted: boolean; woke: boolean } => {
+  const cutoff = ctx.now - EVENT_KEEP_MS;
+  const known = ctx.db.one<{ received_at: number }>(
+    "SELECT received_at FROM schedule_events WHERE schedule_id = ? AND event_id = ?",
     scheduleId,
     event.id,
-    ctx.now,
-    JSON.stringify(event),
   );
-  wakeResting(ctx, scheduleId);
-  return true;
+  if (known && known.received_at >= cutoff) return { accepted: false, woke: false };
+  const payloadJson = options?.eventJson ?? JSON.stringify(event);
+  if (known) {
+    ctx.db.run(
+      "UPDATE schedule_events SET received_at = ?, payload_json = ?, state = 'pending', attempts = 0 WHERE schedule_id = ? AND event_id = ?",
+      ctx.now,
+      payloadJson,
+      scheduleId,
+      event.id,
+    );
+  } else {
+    ctx.db.run(
+      "INSERT INTO schedule_events (schedule_id, event_id, received_at, payload_json, state, attempts) VALUES (?, ?, ?, ?, 'pending', 0)",
+      scheduleId,
+      event.id,
+      ctx.now,
+      payloadJson,
+    );
+  }
+  maybePrune(
+    ctx.db,
+    ctx.now,
+    "schedule_events",
+    "SELECT 1 AS present FROM schedule_events WHERE received_at < ? LIMIT 1",
+    [cutoff],
+    "DELETE FROM schedule_events WHERE received_at < ?",
+    [cutoff],
+  );
+  const woke = wakeResting(ctx, scheduleId, options?.wakeRow);
+  return { accepted: true, woke };
 };
 
 /** Pulls a resting event watch's run to now. One that is running, retrying or waiting keeps its deadline. */
-const wakeResting = (ctx: OwnerContext, scheduleId: string): void => {
+const wakeResting = (ctx: OwnerContext, scheduleId: string, knownRow?: WakeRow): boolean => {
+  const row = knownRow ?? readWakeRow(ctx.db, scheduleId);
+  if (!row || !isRestingEventRow(row)) return false;
   ctx.db.run(
     `UPDATE schedules SET next_run_at = ?, updated_at = ?
       WHERE schedule_id = ? AND status = 'active' AND run_state = 'armed' AND active_fire_id IS NULL
@@ -1747,7 +2008,8 @@ const wakeResting = (ctx: OwnerContext, scheduleId: string): void => {
     scheduleId,
     EVENT_IDLE_AT_MS,
   );
-  arm(ctx, scheduleId);
+  arm(ctx, scheduleId, { ...row, next_run_at: ctx.now });
+  return true;
 };
 
 const hookArgs = object({
@@ -1777,7 +2039,7 @@ const stringMap = (value: unknown): Record<string, string> =>
  */
 const hookEvent = async (ctx: OwnerContext, raw: unknown): Promise<HookOutcome> => {
   const args = hookArgs(raw);
-  const row = readRow(ctx.db, args.scheduleId);
+  const row = readWakeRow(ctx.db, args.scheduleId);
   const trigger = row ? triggerOf(row) : null;
   if (!row || trigger?.source !== "webhook" || trigger.tokenHash !== args.tokenHash) return { outcome: "gone", revoke: true };
   if (row.status === "done") return { outcome: "gone", revoke: false };
@@ -1787,7 +2049,7 @@ const hookEvent = async (ctx: OwnerContext, raw: unknown): Promise<HookOutcome> 
     log("info", "schedule_hook_rejected", { scheduleId: row.schedule_id });
     return { outcome: "unauthorized" };
   }
-  const event = webhookEvent({
+  const { event, json: eventJson } = serializeWebhookEvent({
     headers,
     query: stringMap(args.query),
     body: args.body,
@@ -1797,22 +2059,37 @@ const hookEvent = async (ctx: OwnerContext, raw: unknown): Promise<HookOutcome> 
   });
   const challenge = hookChallenge(event.data);
   if (challenge !== null) return { outcome: "challenge", challenge };
-  if (row.status !== "active") return { outcome: "dropped" };
-  const wait = rateWait(ctx, eventIngestScope(row.schedule_id), EVENT_INGEST_PER_HOUR);
+  // Re-read lightweight row only if verifyHook awaited async WebCrypto; avoids stale resting state.
+  const current = trigger.verify ? readWakeRow(ctx.db, args.scheduleId) : row;
+  if (!current || current.status !== "active") return { outcome: "dropped" };
+  const wait = rateWait(ctx, eventIngestScope(current.schedule_id), EVENT_INGEST_PER_HOUR);
   if (wait > 0) return { outcome: "busy", retryAfterMs: wait };
-  if (pendingEventCount(ctx.db, row.schedule_id) >= EVENT_PENDING_MAX) return { outcome: "busy", retryAfterMs: 60_000 };
-  if (!takeEvent(ctx, row.schedule_id, event)) return { outcome: "duplicate" };
-  ctx.jobs.soon();
+  if (pendingEventCount(ctx.db, current.schedule_id) >= EVENT_PENDING_MAX) return { outcome: "busy", retryAfterMs: 60_000 };
+  const taken = takeEvent(ctx, current.schedule_id, event, { eventJson, wakeRow: current });
+  if (!taken.accepted) return { outcome: "duplicate" };
+  if (taken.woke) ctx.jobs.soon();
   return { outcome: "accepted" };
 };
 
-/** Whether any watch is waiting on new mail, so the mail sync only does the matching work when one is. */
-export const hasMailWatches = (db: OwnerDbReader): boolean =>
-  Boolean(
-    db.one(
-      "SELECT 1 AS present FROM schedules WHERE status = 'active' AND trigger_json IS NOT NULL AND json_extract(trigger_json, '$.source') = 'gmail' LIMIT 1",
-    ),
+const activeMailWatches = (db: OwnerDbReader): readonly CachedMailWatch[] => {
+  const cached = db.memory?.get(MEM_MAIL_WATCHES) as CachedMailWatch[] | undefined;
+  if (cached !== undefined) return cached;
+  const rows = db.all<{ schedule_id: string; trigger_json: string }>(
+    "SELECT schedule_id, trigger_json FROM schedules WHERE status = 'active' AND trigger_json IS NOT NULL",
   );
+  const watches: CachedMailWatch[] = [];
+  for (const row of rows) {
+    const trigger = triggerOf(row);
+    if (trigger?.source === "gmail") {
+      watches.push({ schedule_id: row.schedule_id, trigger_json: row.trigger_json, trigger });
+    }
+  }
+  db.memory?.set(MEM_MAIL_WATCHES, watches);
+  return watches;
+};
+
+/** Whether any watch is waiting on new mail, so the mail sync only does the matching work when one is. */
+export const hasMailWatches = (db: OwnerDbReader): boolean => activeMailWatches(db).length > 0;
 
 /**
  * A new incoming message, offered to every Gmail watch. Sender and subject are matched here; a watch's Gmail
@@ -1823,32 +2100,34 @@ export const offerMailEvent = async (
   mail: GmailEventData,
   matchesQuery: (query: string) => Promise<boolean>,
 ): Promise<void> => {
-  const rows = ctx.db
-    .all<Row>("SELECT * FROM schedules WHERE status = 'active' AND trigger_json IS NOT NULL")
-    .filter((row) => triggerOf(row)?.source === "gmail");
+  const watches = activeMailWatches(ctx.db);
+  if (watches.length === 0) return;
   // Watches with the same Gmail search share one answer per mail, so many of them cost one search, not one each.
   const answers = new Map<string, Promise<boolean>>();
-  for (const row of rows) {
-    const trigger = triggerOf(row);
-    if (trigger?.source !== "gmail" || !gmailMatchesLocally(trigger, mail.account, mail)) continue;
-    if (trigger.query) {
-      let answer = answers.get(trigger.query);
+  let mailEvent: WatchEvent | undefined;
+  let mailEventJson: string | undefined;
+  for (const watch of watches) {
+    if (!gmailMatchesLocally(watch.trigger, mail.account, mail)) continue;
+    if (watch.trigger.query) {
+      let answer = answers.get(watch.trigger.query);
       if (!answer) {
-        answer = matchesQuery(trigger.query).catch((error: unknown) => {
+        answer = matchesQuery(watch.trigger.query).catch((error: unknown) => {
           log("error", "schedule_mail_query_failed", {
-            scheduleId: row.schedule_id,
+            scheduleId: watch.schedule_id,
             message: error instanceof Error ? error.message : String(error),
           });
           return false;
         });
-        answers.set(trigger.query, answer);
+        answers.set(watch.trigger.query, answer);
       }
       if (!(await answer)) continue;
     }
-    const current = readRow(ctx.db, row.schedule_id);
-    if (!current || current.status !== "active" || current.trigger_json !== row.trigger_json) continue;
-    if (pendingEventCount(ctx.db, row.schedule_id) >= EVENT_PENDING_MAX) continue;
-    takeEvent(ctx, row.schedule_id, gmailEvent(mail, ctx.now));
+    const current = readWakeRow(ctx.db, watch.schedule_id);
+    if (!current || current.status !== "active" || current.trigger_json !== watch.trigger_json) continue;
+    if (pendingEventCount(ctx.db, watch.schedule_id) >= EVENT_PENDING_MAX) continue;
+    mailEvent ??= gmailEvent(mail, ctx.now);
+    mailEventJson ??= JSON.stringify(mailEvent);
+    takeEvent(ctx, watch.schedule_id, mailEvent, { eventJson: mailEventJson, wakeRow: current });
   }
 };
 
@@ -1992,16 +2271,26 @@ const toReminderFire = (row: FireRow): ReminderFire => ({
 const readFire = (db: OwnerDbReader, fireId: string): FireRow | null =>
   db.one<FireRow>("SELECT * FROM reminder_fires WHERE fire_id = ?", fireId);
 
-const listFires = (db: OwnerDbReader, now: number): ReminderFire[] =>
-  db
-    .all<FireRow>(
-      `SELECT * FROM reminder_fires WHERE fired_at >= ? OR (state = 'snoozed' AND snoozed_until >= ?)
-        ORDER BY fired_at DESC LIMIT ?`,
-      now - REMINDER_LIST_MS,
-      now,
-      REMINDER_LIST_LIMIT,
-    )
+const listFires = (db: OwnerDbReader, now: number): ReminderFire[] => {
+  // Split OR into two indexed sub-queries (reminder_fires_fired + reminder_fires_snoozed) to avoid a full-table scan.
+  const recent = db.all<FireRow>(
+    "SELECT * FROM reminder_fires WHERE fired_at >= ? ORDER BY fired_at DESC LIMIT ?",
+    now - REMINDER_LIST_MS,
+    REMINDER_LIST_LIMIT,
+  );
+  const snoozed = db.all<FireRow>(
+    "SELECT * FROM reminder_fires WHERE state = 'snoozed' AND snoozed_until >= ?",
+    now,
+  );
+  if (snoozed.length === 0) return recent.map(toReminderFire);
+  const byId = new Map<string, FireRow>();
+  for (const row of recent) byId.set(row.fire_id, row);
+  for (const row of snoozed) byId.set(row.fire_id, row);
+  return [...byId.values()]
+    .sort((a, b) => b.fired_at - a.fired_at)
+    .slice(0, REMINDER_LIST_LIMIT)
     .map(toReminderFire);
+};
 
 const recordFire = (
   ctx: OwnerContext,
@@ -2020,17 +2309,32 @@ const recordFire = (
     dueAt,
     ctx.now,
   );
-  ctx.db.run(
-    "DELETE FROM reminder_fires WHERE fired_at < ? AND (state != 'snoozed' OR snoozed_until < ?)",
-    ctx.now - REMINDER_KEEP_MS,
+  const cutoff = ctx.now - REMINDER_KEEP_MS;
+  maybePrune(
+    ctx.db,
     ctx.now,
+    "reminder_fires",
+    "SELECT 1 AS present FROM reminder_fires WHERE fired_at < ? AND (state != 'snoozed' OR snoozed_until < ?) LIMIT 1",
+    [cutoff, ctx.now],
+    "DELETE FROM reminder_fires WHERE fired_at < ? AND (state != 'snoozed' OR snoozed_until < ?)",
+    [cutoff, ctx.now],
   );
-  ctx.db.run("DELETE FROM reminder_push_deliveries WHERE updated_at < ?", ctx.now - REMINDER_KEEP_MS);
+  maybePrune(
+    ctx.db,
+    ctx.now,
+    "reminder_push_deliveries",
+    "SELECT 1 AS present FROM reminder_push_deliveries WHERE updated_at < ? LIMIT 1",
+    [cutoff],
+    "DELETE FROM reminder_push_deliveries WHERE updated_at < ?",
+    [cutoff],
+  );
   return readFire(ctx.db, fire.fireId)!;
 };
 
-const reminderPushMessages = (ctx: OwnerContext, fire: FireRow) => {
-  const tokens = livePushTokens(ctx);
+const buildReminderPushMessages = (
+  fire: FireRow,
+  tokens: ReturnType<typeof livePushTokens>,
+) => {
   const data: ReminderPushData = {
     kind: REMINDER_PUSH_KIND,
     fireId: fire.fire_id,
@@ -2039,21 +2343,18 @@ const reminderPushMessages = (ctx: OwnerContext, fire: FireRow) => {
   };
   const collapse = `reminder:${fire.fire_id}`.slice(0, 64);
   const body = fire.text.length > 600 ? `${fire.text.slice(0, 599)}…` : fire.text;
-  return {
-    tokens,
-    messages: tokens.map((token) => ({
-      to: token.token,
-      title: REMINDER_PUSH_TITLE,
-      body,
-      data,
-      sound: "default",
-      priority: "high",
-      categoryId: REMINDER_PUSH_CATEGORY,
-      ...(token.platform === "android"
-        ? { tag: collapse }
-        : { threadId: REMINDER_PUSH_CATEGORY, collapseId: collapse, interruptionLevel: "time-sensitive" }),
-    })),
-  };
+  return tokens.map((token) => ({
+    to: token.token,
+    title: REMINDER_PUSH_TITLE,
+    body,
+    data,
+    sound: "default",
+    priority: "high",
+    categoryId: REMINDER_PUSH_CATEGORY,
+    ...(token.platform === "android"
+      ? { tag: collapse }
+      : { threadId: REMINDER_PUSH_CATEGORY, collapseId: collapse, interruptionLevel: "time-sensitive" }),
+  }));
 };
 
 const fireClosed = (ctx: OwnerContext, fireId: string): boolean => {
@@ -2067,6 +2368,7 @@ type ReminderPushDelivery = { token: string; outcome: string; unknown_sends: num
 const REMINDER_PUSH_FINAL = new Set<string>(["accepted", "rejected", "unregistered", "disabled"]);
 /** A batch whose reply was lost may have reached Expo: send it once more, since a duplicate collapses but a miss is silent. */
 const REMINDER_PUSH_UNKNOWN_SENDS = 2;
+const REMINDER_PUSH_BATCH_ROWS = 15; // 15 * 6 params = 90 < 100 DO SQLite bind cap
 
 const reminderPushSettled = (row: ReminderPushDelivery | undefined): boolean =>
   !!row &&
@@ -2086,46 +2388,66 @@ const reminderPushDeliveries = (ctx: OwnerContext, fireId: string): Map<string, 
  * Sends the reminder to each phone that has not settled yet and records each phone's outcome, so a retry never
  * re-sends to a phone that already took it. `pushed_at` is set once every live phone has settled.
  */
-const pushReminder = async (ctx: OwnerContext, fire: FireRow): Promise<boolean> => {
-  const { tokens, messages } = reminderPushMessages(ctx, fire);
+const pushReminder = async (ctx: OwnerContext, fire: FireRow): Promise<{ settled: boolean; awaited: boolean }> => {
+  const tokens = livePushTokens(ctx);
+  if (tokens.length === 0) {
+    ctx.db.run("UPDATE reminder_fires SET pushed_at = ? WHERE fire_id = ? AND pushed_at IS NULL", ctx.now, fire.fire_id);
+    return { settled: true, awaited: false };
+  }
   const before = reminderPushDeliveries(ctx, fire.fire_id);
-  const due = tokens.flatMap((entry, index) => (reminderPushSettled(before.get(entry.token)) ? [] : [index]));
-  if (due.length > 0) {
-    const sent = await sendPushTickets(
-      ctx,
-      due.map((index) => tokens[index]!),
-      due.map((index) => messages[index]!),
-    );
+  const dueTokens = tokens.filter((entry) => !reminderPushSettled(before.get(entry.token)));
+  let awaited = false;
+  if (dueTokens.length > 0) {
+    awaited = true;
+    const sent = await sendPushTickets(ctx, dueTokens, buildReminderPushMessages(fire, dueTokens));
     const at = ctx.now;
-    due.forEach((index, position) => {
-      const outcome = sent.replyLost ? "unknown" : (sent.outcomes[position] ?? "failed");
+    for (let offset = 0; offset < dueTokens.length; offset += REMINDER_PUSH_BATCH_ROWS) {
+      const slice = dueTokens.slice(offset, offset + REMINDER_PUSH_BATCH_ROWS);
+      const placeholders: string[] = [];
+      const params: (string | number)[] = [];
+      slice.forEach((entry, index) => {
+        const position = offset + index;
+        const outcome = sent.replyLost ? "unknown" : (sent.outcomes[position] ?? "failed");
+        const unknownInc = outcome === "unknown" ? 1 : 0;
+        placeholders.push("(?, ?, ?, 1, ?, ?)");
+        params.push(fire.fire_id, entry.token, outcome, unknownInc, at);
+        const prev = before.get(entry.token);
+        before.set(entry.token, {
+          token: entry.token,
+          outcome,
+          unknown_sends: (prev?.unknown_sends ?? 0) + unknownInc,
+        });
+      });
       ctx.db.run(
         `INSERT INTO reminder_push_deliveries (fire_id, token, outcome, attempts, unknown_sends, updated_at)
-         VALUES (?, ?, ?, 1, ?, ?)
+         VALUES ${placeholders.join(", ")}
          ON CONFLICT (fire_id, token) DO UPDATE SET outcome = excluded.outcome,
            attempts = reminder_push_deliveries.attempts + 1,
            unknown_sends = reminder_push_deliveries.unknown_sends + excluded.unknown_sends,
            updated_at = excluded.updated_at`,
-        fire.fire_id,
-        tokens[index]!.token,
-        outcome,
-        outcome === "unknown" ? 1 : 0,
-        at,
+        ...params,
       );
-    });
+    }
   }
-  const after = reminderPushDeliveries(ctx, fire.fire_id);
-  if (!livePushTokens(ctx).every((entry) => reminderPushSettled(after.get(entry.token)))) return false;
+  const currentTokens = awaited ? livePushTokens(ctx) : tokens;
+  if (!currentTokens.every((entry) => reminderPushSettled(before.get(entry.token)))) {
+    return { settled: false, awaited };
+  }
   ctx.db.run("UPDATE reminder_fires SET pushed_at = ? WHERE fire_id = ? AND pushed_at IS NULL", ctx.now, fire.fire_id);
-  return true;
+  return { settled: true, awaited };
 };
 
 const deliverReminder = async (ctx: OwnerContext, ownerGeneration: string, fire: FireRow): Promise<boolean> => {
-  if (fireClosed(ctx, fire.fire_id)) return true;
+  if (toFireState(fire.state) !== "open") return true;
   let delivered = true;
-  if (fire.pushed_at === null && !(await pushReminder(ctx, fire))) delivered = false;
+  let awaitedPush = false;
+  if (fire.pushed_at === null) {
+    const pushed = await pushReminder(ctx, fire);
+    awaitedPush = pushed.awaited;
+    if (!pushed.settled) delivered = false;
+  }
   const conversationId = fire.conversation_id;
-  if (conversationId && !conversationId.startsWith("local_") && !fireClosed(ctx, fire.fire_id)) {
+  if (conversationId && !conversationId.startsWith("local_") && (!awaitedPush || !fireClosed(ctx, fire.fire_id))) {
     const card: ReminderCard = {
       type: REMINDER_CARD_TYPE,
       fireId: fire.fire_id,
@@ -2241,7 +2563,16 @@ const applyReminderRequest = (
     writeReminderState(ctx, row.fire_id, next.state, snoozedUntil, tappedAt);
   }
   const result = toReminderFire(readFire(ctx.db, row.fire_id)!);
-  ctx.db.run("DELETE FROM reminder_action_receipts WHERE created_at < ?", ctx.now - REMINDER_RECEIPT_TTL_MS);
+  const receiptCutoff = ctx.now - REMINDER_RECEIPT_TTL_MS;
+  maybePrune(
+    ctx.db,
+    ctx.now,
+    "reminder_action_receipts",
+    "SELECT 1 AS present FROM reminder_action_receipts WHERE created_at < ? LIMIT 1",
+    [receiptCutoff],
+    "DELETE FROM reminder_action_receipts WHERE created_at < ?",
+    [receiptCutoff],
+  );
   ctx.db.run(
     `INSERT INTO reminder_action_receipts (request_id, fire_id, action, result_json, created_at)
      VALUES (?, ?, ?, ?, ?)`,
@@ -2334,14 +2665,26 @@ type FireOutcome = {
   tracked?: boolean;
   /** An event watch only: when it runs again, for what it still holds (its hourly wakes are used up). */
   nextAt?: number;
+  /** Extra watch fields merged into the settle UPDATE, avoiding a second write to `schedules`. */
+  watchFields?: Pick<
+    TransitionFields,
+    "state_json" | "last_check_at" | "failing_since" | "repair_sent_at" | "pending_finding" | "last_finding"
+  >;
 };
 
-const finishFire = (ctx: OwnerContext, scheduleId: string, fireId: string, outcome: FireOutcome): void => {
-  const row = readRow(ctx.db, scheduleId);
+const finishFire = (
+  ctx: OwnerContext,
+  scheduleId: string,
+  fireId: string,
+  outcome: FireOutcome,
+  knownRow?: Row,
+): void => {
+  const row = knownRow ?? readRow(ctx.db, scheduleId);
   if (!row) return;
   const run = runStateOf(row);
   if (run.kind !== "firing" || run.fireId !== fireId) return;
   const armed = (retryFireId: string | null): RunState => ({ kind: "armed", retryFireId });
+  const watchFields = outcome.watchFields ?? {};
   if (!claimHolds(row, fireId)) {
     // The user gave it a new time or state while this run was out: the run settles, and the edit stands.
     const moved = transitionRun(
@@ -2349,15 +2692,19 @@ const finishFire = (ctx: OwnerContext, scheduleId: string, fireId: string, outco
       scheduleId,
       run,
       armed(null),
-      outcome.error
-        ? { last_error: outcome.error.slice(0, MAX_ERROR_CHARS), last_error_at: ctx.now }
-        : { last_error: null, last_error_at: null, failure_count: 0 },
+      {
+        ...watchFields,
+        ...(outcome.error
+          ? { last_error: outcome.error.slice(0, MAX_ERROR_CHARS), last_error_at: ctx.now }
+          : { last_error: null, last_error_at: null, failure_count: 0 }),
+      },
+      row,
     );
     if (moved && outcome.error && !outcome.quiet) {
       tellRunFailed(ctx, scheduleId, { fireId, error: outcome.error, attempts: row.failure_count + 1, after: "continues" });
     }
     // An event that came in while this run was out is not left waiting for the next one.
-    if (moved && isEventRow(row) && !isEventIdle(eventDue(ctx, row))) wakeResting(ctx, scheduleId);
+    if (moved && isEventRow(moved) && !isEventIdle(eventDue(ctx, moved))) wakeResting(ctx, scheduleId, moved);
     return;
   }
   let upcoming = row.next_run_at;
@@ -2386,15 +2733,23 @@ const finishFire = (ctx: OwnerContext, scheduleId: string, fireId: string, outco
     pause = true;
   }
   if (!error) {
-    transitionRun(ctx, scheduleId, run, armed(null), {
-      status: last ? "done" : row.status,
-      next_run_at: upcoming,
-      last_error: null,
-      last_error_at: null,
-      failure_count: 0,
-      waiting_since: null,
-      ...(outcome.tracked ? {} : { failure_told_at: null }),
-    });
+    transitionRun(
+      ctx,
+      scheduleId,
+      run,
+      armed(null),
+      {
+        ...watchFields,
+        status: last ? "done" : row.status,
+        next_run_at: upcoming,
+        last_error: null,
+        last_error_at: null,
+        failure_count: 0,
+        waiting_since: null,
+        ...(outcome.tracked ? {} : { failure_told_at: null }),
+      },
+      row,
+    );
     return;
   }
   const failureCount = row.failure_count + 1;
@@ -2406,13 +2761,21 @@ const finishFire = (ctx: OwnerContext, scheduleId: string, fireId: string, outco
     (!sameFire || row.claim_fire_id === fireId) &&
     failureCount <= MAX_FIRE_RETRIES &&
     (last || retryAt < upcoming);
-  const moved = transitionRun(ctx, scheduleId, run, armed(retry && sameFire ? fireId : null), {
-    status: pause ? "paused" : retry || !last ? row.status : "done",
-    next_run_at: retry ? retryAt : upcoming,
-    last_error: error.slice(0, MAX_ERROR_CHARS),
-    last_error_at: ctx.now,
-    failure_count: failureCount,
-  });
+  const moved = transitionRun(
+    ctx,
+    scheduleId,
+    run,
+    armed(retry && sameFire ? fireId : null),
+    {
+      ...watchFields,
+      status: pause ? "paused" : retry || !last ? row.status : "done",
+      next_run_at: retry ? retryAt : upcoming,
+      last_error: error.slice(0, MAX_ERROR_CHARS),
+      last_error_at: ctx.now,
+      failure_count: failureCount,
+    },
+    row,
+  );
   if (moved && !retry && !outcome.quiet) {
     tellRunFailed(ctx, scheduleId, {
       fireId,
@@ -2455,10 +2818,17 @@ const readRun = (db: OwnerDbReader, fireId: string): RunRecord | null =>
   db.one<RunRecord>("SELECT * FROM schedule_runs WHERE fire_id = ?", fireId);
 
 const recordRun = (ctx: OwnerContext, row: Row, fireId: string): void => {
-  ctx.db.run(
-    "DELETE FROM schedule_runs WHERE (done_at IS NOT NULL AND created_at < ?) OR created_at < ?",
-    ctx.now - RUN_RECORD_TTL_MS,
-    ctx.now - RUN_RECORD_MAX_MS,
+  const doneCutoff = ctx.now - RUN_RECORD_TTL_MS;
+  const maxCutoff = ctx.now - RUN_RECORD_MAX_MS;
+  // Factor `created_at < doneCutoff` first so SQLite uses schedule_runs_created instead of a full scan.
+  maybePrune(
+    ctx.db,
+    ctx.now,
+    "schedule_runs",
+    "SELECT 1 AS present FROM schedule_runs WHERE created_at < ? AND (done_at IS NOT NULL OR created_at < ?) LIMIT 1",
+    [doneCutoff, maxCutoff],
+    "DELETE FROM schedule_runs WHERE created_at < ? AND (done_at IS NOT NULL OR created_at < ?)",
+    [doneCutoff, maxCutoff],
   );
   ctx.db.run(
     `INSERT INTO schedule_runs (fire_id, schedule_id, first_fire_id, attempt, due_at, handed, created_at, revision)
@@ -2471,6 +2841,7 @@ const recordRun = (ctx: OwnerContext, row: Row, fireId: string): void => {
     ctx.now,
     row.claim_fire_id === fireId ? row.fire_revision : null,
   );
+  markOpenRuns(ctx.db);
 };
 
 const runHandedOver = (ctx: OwnerContext, fireId: string, started: ScheduledTurnStarted): void => {
@@ -2496,6 +2867,7 @@ const checkRunJobId = (fireId: string): string => `schedule-check:${fireId}`;
 
 const runNotHandedOver = (ctx: OwnerContext, fireId: string): void => {
   ctx.db.run("DELETE FROM schedule_runs WHERE fire_id = ? AND handed = 0", fireId);
+  invalidateOpenRuns(ctx.db);
 };
 
 const runSettledArgs = object({
@@ -2536,6 +2908,7 @@ const runSettled = (ctx: OwnerContext, raw: unknown): { known: boolean } => {
     ctx.now,
     fireId,
   );
+  invalidateOpenRuns(ctx.db);
   const settled = readRun(ctx.db, fireId);
   if (settled?.handed) settleRun(ctx, settled);
   return { known: true };
@@ -2573,6 +2946,7 @@ const noteRunOutcome = (
     now,
     fireId,
   );
+  invalidateOpenRuns(db);
   queueSettle(db, fireId, now);
 };
 
@@ -2580,17 +2954,31 @@ export const followScheduledRuns = (
   ctx: Pick<OwnerContext, "db" | "now">,
   events: readonly OwnerEvent[],
 ): void => {
+  if (!hasOpenRuns(ctx.db)) return;
   for (const event of events) {
     if (event.kind === "turn.started") {
       const clientMsgId = event.clientMsgId ?? "";
+      if (!clientMsgId) continue;
       const fireId = SCHEDULE_TURN_KEY.exec(clientMsgId)?.[1] ?? "";
-      ctx.db.run(
-        `UPDATE schedule_runs SET cloud_turn_id = ?
-          WHERE (fire_id = ? OR dispatch_id = ?) AND cloud_turn_id IS NULL AND outcome IS NULL`,
-        event.turnId,
-        fireId,
-        clientMsgId,
-      );
+      // Probe read-only before UPDATE so ordinary chat turns never dirty OwnerStore's view tracker.
+      const matched =
+        (fireId
+          ? ctx.db.one<{ fire_id: string }>(
+              "SELECT fire_id FROM schedule_runs WHERE fire_id = ? AND cloud_turn_id IS NULL AND outcome IS NULL",
+              fireId,
+            )
+          : null) ??
+        ctx.db.one<{ fire_id: string }>(
+          "SELECT fire_id FROM schedule_runs WHERE dispatch_id = ? AND cloud_turn_id IS NULL AND outcome IS NULL",
+          clientMsgId,
+        );
+      if (matched) {
+        ctx.db.run(
+          "UPDATE schedule_runs SET cloud_turn_id = ? WHERE fire_id = ? AND cloud_turn_id IS NULL AND outcome IS NULL",
+          event.turnId,
+          matched.fire_id,
+        );
+      }
       continue;
     }
     if (event.kind !== "turn.event" || !event.terminal || !event.terminalStatus) continue;
@@ -2630,25 +3018,24 @@ export const followScheduledRuns = (
 
 const AGENT_ENDED = new Set(["completed", "failed", "canceled"]);
 
-agentChangeHooks.push((db, threadId, now) => {
+agentChangeHooks.push((db, threadId, now, applied) => {
+  const status = typeof applied.thread?.status === "string" ? applied.thread.status : null;
+  if (!status || !AGENT_ENDED.has(status)) return;
+  if (!hasOpenRuns(db)) return;
   const run = db.one<{ fire_id: string }>(
     "SELECT fire_id FROM schedule_runs WHERE cloud_thread_id = ? AND outcome IS NULL",
     threadId,
   );
   if (!run) return;
-  const thread = db.one<{ status: string; error_message: string | null }>(
-    "SELECT status, error_message FROM agent_threads WHERE thread_id = ?",
-    threadId,
-  );
-  if (!thread || !AGENT_ENDED.has(thread.status)) return;
+  const errorMessage = typeof applied.thread?.error_message === "string" ? applied.thread.error_message : null;
   noteRunOutcome(
     db,
     run.fire_id,
     {
-      outcome: thread.status,
+      outcome: status,
       started: true,
-      onPurpose: thread.status === "canceled" && isAgentStopReason(thread.error_message),
-      error: thread.error_message,
+      onPurpose: status === "canceled" && isAgentStopReason(errorMessage),
+      error: errorMessage,
     },
     now,
   );
@@ -2687,7 +3074,7 @@ const checkRun = (ctx: OwnerContext, payload: unknown): void => {
 const settleRun = (ctx: OwnerContext, run: RunRecord): void => {
   if (run.done_at !== null || run.outcome === null) return;
   ctx.db.run("UPDATE schedule_runs SET done_at = ? WHERE fire_id = ? AND done_at IS NULL", ctx.now, run.fire_id);
-  ctx.jobs.cancel(checkRunJobId(run.fire_id));
+  if (run.cloud_turn_id !== null) cancelJobIfPresent(ctx, checkRunJobId(run.fire_id));
   const row = readRow(ctx.db, run.schedule_id);
   if (run.outcome === "completed") {
     if (row?.failure_told_at !== null && row?.failure_told_at !== undefined) {
@@ -2765,7 +3152,7 @@ const retryRun = (ctx: OwnerContext, row: Row, run: RunRecord): boolean => {
     row.schedule_id,
     run.revision,
   );
-  arm(ctx, row.schedule_id);
+  arm(ctx, row.schedule_id, { ...row, status: "active", next_run_at: retryAt });
   log("info", "schedule_run_retry", {
     scheduleId: row.schedule_id,
     fireId: run.fire_id,
@@ -2904,26 +3291,27 @@ const claimRun = (
   ctx: OwnerContext,
   row: Row,
   payloadFireId: string | undefined,
-): { fireId: string; retrying: boolean } | null => {
+): { fireId: string; retrying: boolean; row: Row } | null => {
   const run = runStateOf(row);
   if (run.kind === "firing") {
     if (run.startedAt + FIRE_LEASE_MS > ctx.now) {
-      arm(ctx, row.schedule_id);
+      arm(ctx, row.schedule_id, row);
       return null;
     }
     log("error", "schedule_fire_interrupted", { scheduleId: row.schedule_id, fireId: run.fireId });
     // A cut-off fire whose timeline was edited meanwhile is settled, not resumed: the edit stands.
     if (!claimHolds(row, run.fireId) || row.failure_count + 1 > MAX_FIRE_RETRIES) {
-      finishFire(ctx, row.schedule_id, run.fireId, { error: INTERRUPTED_RUN });
+      finishFire(ctx, row.schedule_id, run.fireId, { error: INTERRUPTED_RUN }, row);
       return null;
     }
     const resumed: RunState = { kind: "firing", fireId: run.fireId, startedAt: ctx.now };
-    if (!transitionRun(ctx, row.schedule_id, run, resumed, { failure_count: row.failure_count + 1 })) return null;
-    return { fireId: run.fireId, retrying: true };
+    const updated = transitionRun(ctx, row.schedule_id, run, resumed, { failure_count: row.failure_count + 1 }, row);
+    if (!updated) return null;
+    return { fireId: run.fireId, retrying: true, row: updated };
   }
   if (row.status !== "active") return null;
   if (row.next_run_at > ctx.now) {
-    arm(ctx, row.schedule_id);
+    arm(ctx, row.schedule_id, row);
     return null;
   }
   const retrying =
@@ -2932,15 +3320,19 @@ const claimRun = (
   const firing: RunState = { kind: "firing", fireId, startedAt: ctx.now };
   // A run-level retry marker counts only for the deadline its retry armed; anything else is a fresh run.
   const staleRetry = !retrying && row.retry_of !== null && row.claim_due_at !== row.next_run_at;
-  if (
-    !transitionRun(ctx, row.schedule_id, run, firing, {
+  const updated = transitionRun(
+    ctx,
+    row.schedule_id,
+    run,
+    firing,
+    {
       last_run_at: ctx.now,
       ...(staleRetry ? { retry_of: null, retry_attempt: null } : {}),
-    })
-  ) {
-    return null;
-  }
-  return { fireId, retrying };
+    },
+    row,
+  );
+  if (!updated) return null;
+  return { fireId, retrying, row: updated };
 };
 
 const fire = async (ctx: OwnerContext, payload: unknown): Promise<void> => {
@@ -2948,11 +3340,37 @@ const fire = async (ctx: OwnerContext, payload: unknown): Promise<void> => {
   const snapshot = await ctx.host.snapshot();
   const row = readRow(ctx.db, scheduleId);
   if (!row) return;
+  // Already waiting for an offline computer: verify availability before churning firing/armed state and owner_jobs.
+  if (
+    row.waiting_since !== null &&
+    row.status === "active" &&
+    row.run_state === "armed" &&
+    row.active_fire_id === null &&
+    row.next_run_at <= ctx.now &&
+    !row.target_thread_id &&
+    toScheduleKind(row.kind) === "task" &&
+    snapshot.writable
+  ) {
+    const placement = await placementOf(ctx, row);
+    if (placement.away) {
+      const nextRunAt = nextWaitRecheckAt(ctx.now, row.waiting_since);
+      ctx.db.run(
+        `UPDATE schedules SET next_run_at = ?, updated_at = ?
+          WHERE schedule_id = ? AND status = 'active' AND run_state = 'armed' AND active_fire_id IS NULL
+            AND waiting_since IS NOT NULL AND next_run_at = ?`,
+        nextRunAt,
+        ctx.now,
+        scheduleId,
+        row.next_run_at,
+      );
+      const after = readWakeRow(ctx.db, scheduleId);
+      if (after) arm(ctx, scheduleId, after);
+      return;
+    }
+  }
   const claimed = claimRun(ctx, row, payloadFireId);
   if (!claimed) return;
-  const { fireId, retrying } = claimed;
-  const owned = readRow(ctx.db, scheduleId);
-  if (!owned) return;
+  const { fireId, retrying, row: owned } = claimed;
   try {
     await runFire(ctx, owned, fireId, retrying, snapshot);
   } catch (error) {
@@ -3050,7 +3468,20 @@ type Placement =
   | { computerOnly: false; away: false; device?: undefined }
   | { computerOnly: true; away: boolean; device?: DeviceDestination; ownDevice: boolean };
 
-const WAIT_RECHECK_MS = 30 * 60_000;
+/**
+ * Safety-net recheck while waiting for an offline computer (`schedules.computerBack` wakes immediately on
+ * reconnect). Exponentially backs off from 30m to 6h and aligns onto a coarse clock grid so multiple waiting
+ * schedules coalesce into one Durable Object alarm instead of waking separately every 15-30m.
+ */
+const WAIT_RECHECK_BASE_MS = 30 * 60_000;
+const WAIT_RECHECK_MAX_MS = 6 * HOUR_MS;
+
+const nextWaitRecheckAt = (now: number, dueAt: number): number => {
+  const elapsed = Math.max(0, now - dueAt);
+  const delay = Math.min(WAIT_RECHECK_MAX_MS, Math.max(WAIT_RECHECK_BASE_MS, elapsed));
+  const align = delay >= 2 * HOUR_MS ? HOUR_MS : WAIT_RECHECK_BASE_MS;
+  return Math.ceil((now + delay) / align) * align;
+};
 
 const placementOf = async (ctx: OwnerContext, row: Row): Promise<Placement> => {
   if (!computerOnly(ctx)) return { computerOnly: false, away: false };
@@ -3081,29 +3512,29 @@ const waitForComputer = async (
   if (run.kind !== "firing" || run.fireId !== fireId) return;
   if (!claimHolds(current, fireId)) {
     // Edited while this fire looked for a computer: the run ends here and the edited deadline stands.
-    transitionRun(ctx, row.schedule_id, run, { kind: "armed", retryFireId: null });
+    transitionRun(ctx, row.schedule_id, run, { kind: "armed", retryFireId: null }, {}, current);
     return;
   }
   const dueAt = row.waiting_since ?? row.next_run_at;
-  let nextRunAt = ctx.now + WAIT_RECHECK_MS;
-  try {
-    const schedule = parseStored(current.schedule_json);
-    if (schedule.kind !== "at") {
-      nextRunAt = Math.min(nextRunAt, computeNextRunAt(schedule, Math.max(settledAt(ctx), dueAt), ownerZone(ctx.db)));
-    }
-  } catch {
-  }
-  const waited = transitionRun(ctx, row.schedule_id, run, { kind: "armed", retryFireId: null }, {
-    waiting_since: dueAt,
-    next_run_at: nextRunAt,
-    last_error: null,
-    last_error_at: null,
-    failure_count: 0,
-  });
+  const nextRunAt = nextWaitRecheckAt(ctx.now, dueAt);
+  const waited = transitionRun(
+    ctx,
+    row.schedule_id,
+    run,
+    { kind: "armed", retryFireId: null },
+    {
+      waiting_since: dueAt,
+      next_run_at: nextRunAt,
+      last_error: null,
+      last_error_at: null,
+      failure_count: 0,
+    },
+    current,
+  );
   if (!waited || row.waiting_since !== null) return;
-  const waiting: Row = { ...current, next_run_at: nextRunAt, waiting_since: dueAt };
-  queueNotice(ctx, waiting, "waiting");
+  queueNotice(ctx, waited, "waiting");
   const tokens = livePushTokens(ctx);
+  if (tokens.length === 0) return;
   const computer = device?.label?.trim() || "your computer";
   const body = `"${row.description}" is due, but ${computer} is off or asleep. It runs as soon as ${computer} is back.`;
   await sendPushMessages(
@@ -3126,33 +3557,56 @@ const waitForComputer = async (
 const SCHEDULE_WAITING_PUSH_KIND = "schedule-waiting";
 
 /** Arms any active or firing schedule that has lost its fire job (a dropped job, an older worker's write). */
-const reconcileFireJobs = (ctx: OwnerContext): void => {
-  const orphans = ctx.db.all<{ schedule_id: string }>(
-    `SELECT s.schedule_id FROM schedules s
-      WHERE (s.status = 'active' OR (s.run_state = 'firing' AND s.active_fire_id IS NOT NULL))
+const reconcileFireJobs = (ctx: OwnerContext, force = false): void => {
+  if (!force) {
+    const last = ctx.db.memory?.get(MEM_RECONCILED_AT);
+    if (typeof last === "number" && ctx.now >= last && ctx.now - last < RECONCILE_INTERVAL_MS) return;
+  }
+  ctx.db.memory?.set(MEM_RECONCILED_AT, ctx.now);
+  // Split OR into two indexed queries (schedules_status_next + schedules_firing) to avoid full-table scans.
+  const activeOrphans = ctx.db.all<ArmRow>(
+    `SELECT s.schedule_id, s.status, s.run_state, s.active_fire_id, s.fire_started_at, s.next_run_at, s.trigger_json
+       FROM schedules s
+      WHERE s.status = 'active'
         AND NOT (s.trigger_json IS NOT NULL AND s.run_state = 'armed' AND s.next_run_at >= ${EVENT_IDLE_AT_MS})
         AND NOT EXISTS (SELECT 1 FROM owner_jobs j WHERE j.id = 'schedule:' || s.schedule_id)`,
   );
-  for (const { schedule_id } of orphans) {
-    log("error", "schedule_job_missing", { scheduleId: schedule_id });
-    arm(ctx, schedule_id);
+  const firingOrphans = ctx.db.all<ArmRow>(
+    `SELECT s.schedule_id, s.status, s.run_state, s.active_fire_id, s.fire_started_at, s.next_run_at, s.trigger_json
+       FROM schedules s
+      WHERE s.run_state = 'firing' AND s.active_fire_id IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM owner_jobs j WHERE j.id = 'schedule:' || s.schedule_id)`,
+  );
+  const seen = new Set<string>();
+  for (const row of [...activeOrphans, ...firingOrphans]) {
+    if (seen.has(row.schedule_id)) continue;
+    seen.add(row.schedule_id);
+    log("error", "schedule_job_missing", { scheduleId: row.schedule_id });
+    arm(ctx, row.schedule_id, row);
   }
 };
 
 const computerBack = (ctx: OwnerContext, raw: unknown): { woke: number } => {
   reconcileFireJobs(ctx);
   const { deviceId } = object({ deviceId: string({ max: 256 }) })(raw);
-  const rows = ctx.db.all<Row>(
-    `SELECT * FROM schedules WHERE status = 'active' AND waiting_since IS NOT NULL
-        AND run_state = 'armed' AND active_fire_id IS NULL AND (target_device_id = ? OR target_device_id IS NULL)`,
-    deviceId,
+  const rows = ctx.db.all<ArmRow & { target_device_id: string | null }>(
+    `SELECT schedule_id, status, run_state, active_fire_id, fire_started_at, next_run_at, trigger_json, target_device_id
+       FROM schedules
+      WHERE status = 'active' AND waiting_since IS NOT NULL
+        AND run_state = 'armed' AND active_fire_id IS NULL`,
   );
+  let woke = 0;
+  let armedNow = false;
   for (const row of rows) {
+    if (row.target_device_id !== null && row.target_device_id !== deviceId) continue;
+    woke += 1;
     if (row.next_run_at <= ctx.now) continue;
     ctx.db.run("UPDATE schedules SET next_run_at = ?, updated_at = ? WHERE schedule_id = ?", ctx.now, ctx.now, row.schedule_id);
-    arm(ctx, row.schedule_id);
+    arm(ctx, row.schedule_id, { ...row, next_run_at: ctx.now });
+    armedNow = true;
   }
-  return { woke: rows.length };
+  if (armedNow) ctx.jobs.soon();
+  return { woke };
 };
 
 const lateNote = (dueAt: number, now: number): string =>
@@ -3398,6 +3852,47 @@ const drainEvents = async (ctx: OwnerContext, row: Row, fireId: string): Promise
       eventId,
     );
   };
+  if (!row.script) {
+    // Scriptless event watch: process the entire batch synchronously and persist in one batched UPDATE each.
+    const doneIds: string[] = [];
+    let renderedAny = false;
+    for (const entry of events) {
+      let event: (WatchEvent & { truncated?: true }) | null = null;
+      try {
+        event = entry.payload_json ? (JSON.parse(entry.payload_json) as WatchEvent) : null;
+      } catch {
+        event = null;
+      }
+      doneIds.push(entry.event_id);
+      if (!event) continue;
+      renderedAny = true;
+      const part = renderEvent(event);
+      if (part) parts.push(part);
+    }
+    if (doneIds.length > 0) {
+      ctx.db.run(
+        `UPDATE schedule_events SET state = 'done', payload_json = NULL
+          WHERE schedule_id = ? AND event_id IN (${doneIds.map(() => "?").join(", ")})`,
+        scheduleId,
+        ...doneIds,
+      );
+    }
+    const found = clipFinding(parts.join("\n\n"));
+    if (renderedAny) {
+      if (found) {
+        ctx.db.run(
+          "UPDATE schedules SET last_check_at = ?, pending_finding = ?, last_finding = ? WHERE schedule_id = ?",
+          ctx.now,
+          found,
+          found,
+          scheduleId,
+        );
+      } else {
+        ctx.db.run("UPDATE schedules SET last_check_at = ? WHERE schedule_id = ?", ctx.now, scheduleId);
+      }
+    }
+    return { stop: false, found, failure };
+  }
   for (const entry of events) {
     let event: (WatchEvent & { truncated?: true }) | null = null;
     try {
@@ -3409,62 +3904,84 @@ const drainEvents = async (ctx: OwnerContext, row: Row, fireId: string): Promise
       done(entry.event_id);
       continue;
     }
-    let part = "";
-    if (row.script) {
-      // Stored before the script sees the event: whatever happens next, it is given to the script at most once.
-      // A fire taken over after its lease may still be checking: an event it already took is left to it.
-      const claimed = ctx.db.one<{ state: string }>(
-        "SELECT state FROM schedule_events WHERE schedule_id = ? AND event_id = ?",
-        scheduleId,
-        entry.event_id,
-      );
-      if (claimed?.state !== "pending") continue;
-      ctx.db.run(
-        "UPDATE schedule_events SET state = ?, attempts = attempts + 1 WHERE schedule_id = ? AND event_id = ?",
-        EVENT_RUNNING,
-        scheduleId,
-        entry.event_id,
-      );
-      const run = await runWatchCheck(ctx.env, {
-        ownerId: ctx.ownerId,
-        scheduleId,
-        script: row.script,
-        stateJson,
-        event,
-        bundle: watchBundle(ctx),
-      });
-      const current = readRow(ctx.db, scheduleId);
-      if (!current) return { stop: true };
-      if (current.script !== row.script) {
-        // Its script was replaced meanwhile: this event was handled by the old one, and the events it still holds
-        // go through the new one.
-        if (run.ok || !run.notRun) done(entry.event_id);
-        else ctx.db.run("UPDATE schedule_events SET state = 'pending' WHERE schedule_id = ? AND event_id = ?", scheduleId, entry.event_id);
-        if (run.ok && run.found) {
-          const found = clipFinding([...parts, run.found].join("\n\n"));
-          ctx.db.run("UPDATE schedules SET pending_finding = ?, last_finding = ? WHERE schedule_id = ?", found, found, scheduleId);
-        }
-        finishFire(ctx, scheduleId, fireId, {});
-        return { stop: true };
+    // Stored before the script sees the event: whatever happens next, it is given to the script at most once.
+    // A fire taken over after its lease may still be checking: an event it already took is left to it.
+    const claimed = ctx.db.one<{ state: string }>(
+      "SELECT state FROM schedule_events WHERE schedule_id = ? AND event_id = ?",
+      scheduleId,
+      entry.event_id,
+    );
+    if (claimed?.state !== "pending") continue;
+    ctx.db.run(
+      "UPDATE schedule_events SET state = ?, attempts = attempts + 1 WHERE schedule_id = ? AND event_id = ?",
+      EVENT_RUNNING,
+      scheduleId,
+      entry.event_id,
+    );
+    const run = await runWatchCheck(ctx.env, {
+      ownerId: ctx.ownerId,
+      scheduleId,
+      script: row.script,
+      stateJson,
+      event,
+      bundle: watchBundle(ctx),
+    });
+    const current = readPostCheckRow(ctx.db, scheduleId, row.script);
+    if (!current) return { stop: true };
+    if (current.script_same !== 1) {
+      // Its script was replaced meanwhile: this event was handled by the old one, and the events it still holds
+      // go through the new one.
+      if (run.ok || !run.notRun) done(entry.event_id);
+      else ctx.db.run("UPDATE schedule_events SET state = 'pending' WHERE schedule_id = ? AND event_id = ?", scheduleId, entry.event_id);
+      if (run.ok && run.found) {
+        const found = clipFinding([...parts, run.found].join("\n\n"));
+        ctx.db.run("UPDATE schedules SET pending_finding = ?, last_finding = ? WHERE schedule_id = ?", found, found, scheduleId);
       }
-      if (!run.ok) {
-        // Only a check that never reached the script is tried again; one that did may have acted on the event.
-        if (run.notRun && entry.attempts + 1 < EVENT_ATTEMPTS_MAX) {
-          ctx.db.run("UPDATE schedule_events SET state = 'pending' WHERE schedule_id = ? AND event_id = ?", scheduleId, entry.event_id);
-        } else {
-          done(entry.event_id);
-        }
+      finishFire(ctx, scheduleId, fireId, {}, postCheckAsRow(current, null, stateJson));
+      return { stop: true };
+    }
+    if (!run.ok) {
+      // Only a check that never reached the script is tried again; one that did may have acted on the event.
+      if (run.notRun && entry.attempts + 1 < EVENT_ATTEMPTS_MAX) {
+        ctx.db.run("UPDATE schedule_events SET state = 'pending' WHERE schedule_id = ? AND event_id = ?", scheduleId, entry.event_id);
+      } else {
+        done(entry.event_id);
+      }
+      ctx.db.run(
+        "UPDATE schedules SET last_check_at = ?, failing_since = COALESCE(failing_since, ?) WHERE schedule_id = ?",
+        ctx.now,
+        ctx.now,
+        scheduleId,
+      );
+      failure = run.error;
+      break;
+    }
+    const prevStateJson = stateJson;
+    stateJson = run.stateJson;
+    const part = run.found;
+    done(entry.event_id);
+    if (part) {
+      parts.push(part);
+      const found = clipFinding(parts.join("\n\n"));
+      if (stateJson !== prevStateJson) {
         ctx.db.run(
-          "UPDATE schedules SET last_check_at = ?, failing_since = COALESCE(failing_since, ?) WHERE schedule_id = ?",
+          "UPDATE schedules SET state_json = ?, last_check_at = ?, failing_since = NULL, repair_sent_at = NULL, pending_finding = ?, last_finding = ? WHERE schedule_id = ?",
+          stateJson,
           ctx.now,
-          ctx.now,
+          found,
+          found,
           scheduleId,
         );
-        failure = run.error;
-        break;
+      } else {
+        ctx.db.run(
+          "UPDATE schedules SET last_check_at = ?, failing_since = NULL, repair_sent_at = NULL, pending_finding = ?, last_finding = ? WHERE schedule_id = ?",
+          ctx.now,
+          found,
+          found,
+          scheduleId,
+        );
       }
-      stateJson = run.stateJson;
-      part = run.found;
+    } else if (stateJson !== prevStateJson) {
       ctx.db.run(
         "UPDATE schedules SET state_json = ?, last_check_at = ?, failing_since = NULL, repair_sent_at = NULL WHERE schedule_id = ?",
         stateJson,
@@ -3472,14 +3989,12 @@ const drainEvents = async (ctx: OwnerContext, row: Row, fireId: string): Promise
         scheduleId,
       );
     } else {
-      part = renderEvent(event);
-      ctx.db.run("UPDATE schedules SET last_check_at = ? WHERE schedule_id = ?", ctx.now, scheduleId);
+      ctx.db.run(
+        "UPDATE schedules SET last_check_at = ?, failing_since = NULL, repair_sent_at = NULL WHERE schedule_id = ?",
+        ctx.now,
+        scheduleId,
+      );
     }
-    done(entry.event_id);
-    if (!part) continue;
-    parts.push(part);
-    const found = clipFinding(parts.join("\n\n"));
-    ctx.db.run("UPDATE schedules SET pending_finding = ?, last_finding = ? WHERE schedule_id = ?", found, found, scheduleId);
   }
   return { stop: false, found: clipFinding(parts.join("\n\n")), failure };
 };
@@ -3531,39 +4046,78 @@ const fireWatch = async (
       stateJson: row.state_json,
       bundle: watchBundle(ctx),
     });
-    const current = readRow(ctx.db, scheduleId);
+    const current = readPostCheckRow(ctx.db, scheduleId, row.script);
     if (!current) return;
-    if (current.script !== row.script) {
-      finishFire(ctx, scheduleId, fireId, {});
+    if (current.script_same !== 1) {
+      finishFire(ctx, scheduleId, fireId, {}, postCheckAsRow(current, null, row.state_json));
       return;
     }
     if (run.ok) {
-      ctx.db.run(
-        `UPDATE schedules SET state_json = ?, last_check_at = ?, failing_since = NULL, repair_sent_at = NULL,
-                pending_finding = ?,
-                last_finding = COALESCE(?, last_finding) WHERE schedule_id = ?`,
-        run.stateJson,
-        ctx.now,
-        run.found || null,
-        run.found || null,
-        scheduleId,
-      );
+      const stateChanged = run.stateJson !== row.state_json;
       if (!run.found) {
-        finishFire(ctx, scheduleId, fireId, {});
+        // Quiet check (the common case): merge watch metadata into finishFire's single settle UPDATE.
+        finishFire(
+          ctx,
+          scheduleId,
+          fireId,
+          {
+            watchFields: {
+              ...(stateChanged ? { state_json: run.stateJson } : {}),
+              last_check_at: ctx.now,
+              failing_since: null,
+              repair_sent_at: null,
+              pending_finding: null,
+            },
+          },
+          postCheckAsRow(current, row.script, row.state_json),
+        );
         return;
+      }
+      if (stateChanged) {
+        ctx.db.run(
+          `UPDATE schedules SET state_json = ?, last_check_at = ?, failing_since = NULL, repair_sent_at = NULL,
+                  pending_finding = ?, last_finding = ? WHERE schedule_id = ?`,
+          run.stateJson,
+          ctx.now,
+          run.found,
+          run.found,
+          scheduleId,
+        );
+      } else {
+        ctx.db.run(
+          `UPDATE schedules SET last_check_at = ?, failing_since = NULL, repair_sent_at = NULL,
+                  pending_finding = ?, last_finding = ? WHERE schedule_id = ?`,
+          ctx.now,
+          run.found,
+          run.found,
+          scheduleId,
+        );
       }
       found = run.found;
     } else {
+      if (current.repair_sent_at !== null) {
+        finishFire(
+          ctx,
+          scheduleId,
+          fireId,
+          {
+            error: run.error,
+            quiet: true,
+            watchFields: {
+              last_check_at: ctx.now,
+              ...(current.failing_since === null ? { failing_since: ctx.now } : {}),
+            },
+          },
+          postCheckAsRow(current, row.script, row.state_json),
+        );
+        return;
+      }
       ctx.db.run(
         "UPDATE schedules SET last_check_at = ?, failing_since = COALESCE(failing_since, ?) WHERE schedule_id = ?",
         ctx.now,
         ctx.now,
         scheduleId,
       );
-      if (current.repair_sent_at !== null) {
-        finishFire(ctx, scheduleId, fireId, { error: run.error, quiet: true });
-        return;
-      }
       failure = run.error;
     }
   }
@@ -3732,6 +4286,7 @@ export const schedulesDomain = {
     SCHEDULES_ABOUT_MIGRATION,
     SCHEDULES_SCRIPT_REV_MIGRATION,
     SCHEDULES_WATCH_WORKERS_MIGRATION,
+    SCHEDULES_PERF_INDEXES_MIGRATION,
   ],
   views: {
     "schedules.list": {
@@ -3865,6 +4420,12 @@ export const schedulesDomain = {
     ctx.db.run("DELETE FROM reminder_action_receipts");
     ctx.db.run("DELETE FROM reminder_push_deliveries");
     ctx.db.run("DELETE FROM schedule_zone");
+    invalidateOpenRuns(ctx.db);
+    invalidateMailWatches(ctx.db);
+    invalidateOwnerZone(ctx.db);
+    ctx.db.memory?.delete(MEM_PRUNE_AT);
+    ctx.db.memory?.delete(MEM_RECONCILED_AT);
+    watchMembers.delete(ctx.ownerId);
     return { pending: false };
   },
 } satisfies OwnerDomain;

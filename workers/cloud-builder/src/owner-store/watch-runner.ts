@@ -174,12 +174,33 @@ const NOT_RUN_HARNESS = `export default {
 };
 `;
 
+const TEXT_ENCODER = new TextEncoder();
+const HEX_TABLE = Array.from({ length: 256 }, (_, byte) => byte.toString(16).padStart(2, "0"));
+
+const hexPrefix = (bytes: Uint8Array, byteCount: number): string => {
+  let out = "";
+  const end = Math.min(bytes.length, byteCount);
+  for (let index = 0; index < end; index += 1) out += HEX_TABLE[bytes[index]!]!;
+  return out;
+};
+
+/** Bounded exact-string memo for script revisions: an unchanged script skips UTF-8 encoding and SHA-256. */
+const SCRIPT_REV_CACHE_MAX_ENTRIES = 64;
+const SCRIPT_REV_CACHE_MAX_CHARS = 1_000_000;
+const scriptRevCache = new Map<string, string>();
+let scriptRevCacheChars = 0;
+
 /** The workers' own code and settings: a change to them names new workers, so none is loaded with an old copy. */
 let harnessRevisionMemo: Promise<string> | null = null;
-const harnessRevision = (): Promise<string> =>
+let harnessRevisionValue: string | null = null;
+const harnessRevision = (): Promise<string> | string =>
+  harnessRevisionValue ??
   (harnessRevisionMemo ??= sha256Hex(
     [SOLO_HARNESS, sharedHarness([["watch", "w"]], "t"), NOT_RUN_HARNESS, COMPATIBILITY_DATE, CPU_MS, SUBREQUESTS].join("\u0000"),
-  ).then((hash) => hash.slice(0, 8)));
+  ).then((hash) => {
+    harnessRevisionValue = hash.slice(0, 8);
+    return harnessRevisionValue;
+  }));
 
 export type WatchRun =
   | { ok: true; found: string; stateJson: string | null; durationMs: number }
@@ -208,8 +229,27 @@ const clip = (value: string, max: number): string =>
  * A script's revision, its hash and its size in UTF-8 bytes: what the shared worker is told apart by, and packed by.
  * Stored beside each saved script.
  */
-export const watchScriptRevision = async (script: string): Promise<string> =>
-  `${(await sha256Hex(script)).slice(0, 32)}-${new TextEncoder().encode(script).length}`;
+export const watchScriptRevision = async (script: string): Promise<string> => {
+  const cached = scriptRevCache.get(script);
+  if (cached !== undefined) return cached;
+  const bytes = TEXT_ENCODER.encode(script);
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+  const rev = `${hexPrefix(digest, 16)}-${bytes.byteLength}`;
+  if (script.length <= SCRIPT_REV_CACHE_MAX_CHARS) {
+    while (
+      scriptRevCache.size >= SCRIPT_REV_CACHE_MAX_ENTRIES ||
+      (scriptRevCache.size > 0 && scriptRevCacheChars + script.length > SCRIPT_REV_CACHE_MAX_CHARS)
+    ) {
+      const oldest = scriptRevCache.keys().next().value;
+      if (oldest === undefined) break;
+      scriptRevCache.delete(oldest);
+      scriptRevCacheChars -= oldest.length;
+    }
+    scriptRevCache.set(script, rev);
+    scriptRevCacheChars += script.length;
+  }
+  return rev;
+};
 
 const revisionSize = (rev: string): number => Number(rev.slice(rev.lastIndexOf("-") + 1)) || 0;
 
@@ -218,7 +258,9 @@ type Layout = {
   /** Each shared worker's watches, by id, together under `BUNDLE_MAX_BYTES`. */
   bins: Member[][];
   binOf: Map<string, number>;
+  memberOf: Map<string, Member>;
   keys: Map<number, Promise<string>>;
+  tokens: Map<string, Promise<string>>;
 };
 
 /**
@@ -229,6 +271,8 @@ const layouts = new WeakMap<readonly Member[], Layout>();
 const layoutOf = (all: readonly Member[]): Layout => {
   const known = layouts.get(all);
   if (known) return known;
+  const memberOf = new Map<string, Member>();
+  for (const member of all) memberOf.set(member.scheduleId, member);
   const sorted = all
     .filter((member) => !member.alone)
     .sort((a, b) => (a.scheduleId < b.scheduleId ? -1 : a.scheduleId > b.scheduleId ? 1 : 0));
@@ -245,7 +289,7 @@ const layoutOf = (all: readonly Member[]): Layout => {
     binOf.set(member.scheduleId, bins.length - 1);
     size += bytes;
   }
-  const layout: Layout = { bins, binOf, keys: new Map() };
+  const layout: Layout = { bins, binOf, memberOf, keys: new Map(), tokens: new Map() };
   layouts.set(all, layout);
   return layout;
 };
@@ -290,14 +334,14 @@ const sharedWorker = async (
   saving: boolean,
 ): Promise<{ worker: WorkerStub; token: string } | null> => {
   const all = await source.members();
-  const self = all.find((member) => member.scheduleId === scheduleId);
+  const layout = layoutOf(all);
+  const self = layout.memberOf.get(scheduleId);
   if (!self || self.rev !== rev) {
     // Its saved script has another revision than the one stored for it (an older writer saved it): store it again.
     if (self && !saving) source.stale(scheduleId);
     return null;
   }
   if (self.alone) return null;
-  const layout = layoutOf(all);
   const bin = layout.binOf.get(scheduleId);
   if (bin === undefined) return null;
   const mine = layout.bins[bin]!;
@@ -308,7 +352,13 @@ const sharedWorker = async (
   }
   const key = await keyed;
   const id = `watches:${ownerId}:${await harnessRevision()}:${key}`;
-  const token = await secretName(env, id, "token");
+  const tokenKey = `${id}\u0000${env.CAPABILITY_SIGNING_KEY ?? ""}`;
+  let tokenPromise = layout.tokens.get(tokenKey);
+  if (!tokenPromise) {
+    tokenPromise = secretName(env, id, "token");
+    layout.tokens.set(tokenKey, tokenPromise);
+  }
+  const token = await tokenPromise;
   const worker = env.LOADER.get(id, async () => {
     const scripts = source.scripts(mine.map((member) => member.scheduleId));
     const names: Array<[string, string]> = [];

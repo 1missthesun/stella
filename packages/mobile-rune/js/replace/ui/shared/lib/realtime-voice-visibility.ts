@@ -1,4 +1,4 @@
-/// <reference path="../../../natives.d.ts" />
+/// <reference path="../../../../natives.d.ts" />
 // The phone's "Voice conversations" setting (packages/mobile's voice-visibility.ts): off until the
 // person turns it on in Account, kept in the app's own storage. It shows the composer's live
 // voice button; dictation works either way. The desktop keeps its setting in its model
@@ -7,6 +7,9 @@
 // (ui/phone/voice; VoicePeer.swift / VoicePeer.kt).
 
 import { useSyncExternalStore } from "react";
+import { isPaidBillingPlan } from "@stella/contracts/billing-plans";
+import { useAuthState } from "@/global/auth/BackendAuthProvider";
+import { useBackendValue } from "@/platform/backend/use-backend-view";
 import { uiState } from "@/platform/ui-state";
 import { serverFeatureOn, useServerFeature } from "@/platform/backend/server-discovery";
 
@@ -50,3 +53,17 @@ export const useRealtimeVoiceVisible = (): boolean => {
 
 /** The setting itself, whether or not this phone can show it. */
 export const useRealtimeVoiceSetting = (): boolean => useSyncExternalStore(subscribe, read, read);
+
+/** Rune's phone voice peer uses the backend voice service, not a desktop provider key. */
+export function useStellaLiveVoicePlan(): boolean {
+  const { isAuthenticated } = useAuthState();
+  const available = useRealtimeVoiceAvailable();
+  const billing = useBackendValue("billing.status", isAuthenticated && available ? {} : "skip");
+  return Boolean(billing && isPaidBillingPlan(billing.plan));
+}
+
+export function useRealtimeVoiceOffered(): boolean {
+  const visible = useRealtimeVoiceVisible();
+  const paid = useStellaLiveVoicePlan();
+  return visible && paid;
+}

@@ -1,6 +1,6 @@
 import { memo, useCallback, useId, useState, type Dispatch, type SetStateAction } from "react";
 import { useT } from "@/shared/i18n";
-import type { ChatContext } from "@/shared/types/electron";
+import type { ChatContext } from "@/shared/types/desktop";
 import { Icon, Icons, withStroke, type IconData } from "../../../desktop-rune/ui/kit";
 import { alpha, useTokens } from "../../../desktop-rune/ui/theme";
 import { GlassSheen } from "../../../desktop-rune/ui/shell/glass";

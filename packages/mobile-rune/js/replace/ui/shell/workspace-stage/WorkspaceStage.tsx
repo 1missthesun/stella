@@ -33,8 +33,6 @@ const warmBucketOf = (tab: DisplayTab): "skip" | "frame" | "pdf" | "media" | "li
   if (isStellaView(tab)) return "skip";
   switch (tab.kind) {
     case "app":
-    case "chat":
-    case "home":
     case "trash":
       return "skip";
     case "canvas":

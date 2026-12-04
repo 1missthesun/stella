@@ -3,7 +3,7 @@
 // has no hidden file input to keep.
 import { memo, type Dispatch, type SetStateAction } from "react";
 import { useT } from "@/shared/i18n";
-import type { ChatContext } from "@/shared/types/electron";
+import type { ChatContext } from "@/shared/types/desktop";
 import { PhoneAddMenu } from "../../../../ui/phone/AddPanel";
 
 type ComposerAddMenuProps = {

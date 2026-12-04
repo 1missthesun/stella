@@ -263,7 +263,7 @@ function Card({ title, line, children }: { title: ReactNode; line?: ReactNode; c
   const inChat = useContext(SavedLoginsInChat);
   const surface = floatingCard(tokens);
   const look = inChat
-    ? { fx: surface.fx, fill: surface.fill, gradient: surface.gradient, border: surface.border, shadows: surface.shadows, enter: surface.enter, radius: 22 }
+    ? { ...surface, radius: 22 }
     : { fill: c.dark ? "rgba(255,255,255,0.05)" : "rgba(0,0,0,0.032)", border: c.border, radius: 13 };
   return (
     <col w="full" {...look} gap={12} pad={15}>

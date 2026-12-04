@@ -195,12 +195,17 @@ mod imp {
 
                 if let (Some(eng), Some(cur)) = (&st.engine, &st.model_path) {
                     if cur == path_str && threads.is_none_or(|t| t == eng.num_threads()) {
+                        let sinfo = eng.storage_info();
                         return Ok(json!({
                             "loaded": true,
                             "path": cur,
                             "tier": eng.tier().name(),
                             "threads": eng.num_threads(),
                             "loadMs": 0.0,
+                            "storageMode": sinfo.mode,
+                            "readMbps": sinfo.read_mb_s,
+                            "rotational": sinfo.rotational,
+                            "storageReason": sinfo.reason,
                         }));
                     }
                 }
@@ -215,6 +220,7 @@ mod imp {
                 let load_ms = t0.elapsed().as_secs_f64() * 1000.0;
                 let tier = eng.tier().name();
                 let n_threads = eng.num_threads();
+                let sinfo = eng.storage_info();
                 st.engine = Some(eng);
                 st.model_path = Some(path_str.to_string());
                 Ok(json!({
@@ -223,6 +229,10 @@ mod imp {
                     "tier": tier,
                     "threads": n_threads,
                     "loadMs": load_ms,
+                    "storageMode": sinfo.mode,
+                    "readMbps": sinfo.read_mb_s,
+                    "rotational": sinfo.rotational,
+                    "storageReason": sinfo.reason,
                 }))
             }
             "dictation.unload" => {

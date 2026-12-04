@@ -192,11 +192,14 @@ fn main() {
     let t0 = Instant::now();
     let engine = std::sync::Arc::new(PhononEngine::load(&model_path, threads).expect("load model"));
     let load_s = t0.elapsed().as_secs_f64();
+    let st = engine.storage_info();
     eprintln!(
-        "[stella-phonon] loaded in {:.3}s | tier={} | threads={}",
+        "[stella-phonon] loaded in {:.3}s | tier={} | threads={} | storage={} ({})",
         load_s,
         engine.tier().name(),
-        engine.num_threads()
+        engine.num_threads(),
+        st.mode,
+        st.reason
     );
 
     match cmd {
@@ -243,6 +246,16 @@ fn main() {
                         let blob = pass.wait_and_prefetch(l & 1, None).unwrap();
                         stella_phonon::infer::run_conformer_layer_streamed(m, &aux[l], &metas[l], blob, t_sub, &mut ws)
                             .expect("streamed layer failed");
+                        if l == 0 {
+                            write_f32("l0.bin", &ws.x);
+                        }
+                    }
+                    write_f32("enc.bin", &ws.x);
+                }
+                stella_phonon::model::EncoderWeights::ResidentSm2 { aux, metas, blobs } => {
+                    for l in 0..aux.len() {
+                        stella_phonon::infer::run_conformer_layer_streamed(m, &aux[l], &metas[l], &blobs[l], t_sub, &mut ws)
+                            .expect("resident-sm2 layer failed");
                         if l == 0 {
                             write_f32("l0.bin", &ws.x);
                         }

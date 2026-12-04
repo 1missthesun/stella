@@ -445,7 +445,20 @@ export class LocalDictation {
       .then((result) => {
         this.loaded = file;
         this.statusKnown = true;
-        console.error(`[local-dictation] model loaded in ${Date.now() - started} ms (${result.tier}, ${result.threads} threads)`);
+        const loadMs = Date.now() - started;
+        const storage = result.storageMode
+          ? `, storage=${result.storageMode}${result.readMbps != null ? ` ${Math.round(result.readMbps)} MiB/s` : ""}${result.storageReason ? ` (${result.storageReason})` : ""}`
+          : "";
+        getFileLogger()?.process("local-dictation.model-loaded", {
+          loadMs,
+          tier: result.tier,
+          threads: result.threads,
+          storageMode: result.storageMode ?? null,
+          readMbps: result.readMbps ?? null,
+          rotational: result.rotational ?? null,
+          storageReason: result.storageReason ?? null,
+        });
+        console.error(`[local-dictation] model loaded in ${loadMs} ms (${result.tier}, ${result.threads} threads${storage})`);
       })
       .finally(() => {
         if (this.loading === loading) {

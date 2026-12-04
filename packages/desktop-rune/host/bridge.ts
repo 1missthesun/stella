@@ -226,7 +226,7 @@ export function engineApi(request: <T = void>(cmd: string, args?: Record<string,
      * One FIFO worker in the engine runs them in order; audio is the `mic` events' base64 16 kHz mono s16le. */
     dictation: {
       status: () => request<{ supported: boolean; loaded: boolean; modelPath?: string | null; activeSession?: boolean; sessionGen?: number | null }>("dictation.status"),
-      load: (path: string) => request<{ loaded: true; path: string; tier: string; threads: number; loadMs: number }>("dictation.load", { path }),
+      load: (path: string) => request<{ loaded: true; path: string; tier: string; threads: number; loadMs: number; storageMode?: string; readMbps?: number | null; rotational?: boolean | null; storageReason?: string }>("dictation.load", { path }),
       unload: () => request<{ loaded: false }>("dictation.unload"),
       start: (gen: number) => request<{ started: true; gen: number }>("dictation.start", { gen }),
       /** Fire and forget: the worker keeps the order and drops audio for a stale `gen`. */

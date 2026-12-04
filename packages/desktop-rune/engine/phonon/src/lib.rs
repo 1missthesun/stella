@@ -18,7 +18,7 @@ pub mod stream;
 
 pub use infer::{Transcript, TranscriptWord, Workspace};
 pub use kernels::CpuTier;
-pub use model::PhononModel;
+pub use model::{PhononModel, StorageInfo};
 pub use stream::{PhononSession, SessionConfig};
 
 use std::io::Read;
@@ -88,6 +88,10 @@ impl PhononEngine {
 
     pub fn num_threads(&self) -> usize {
         self.model.pool.num_threads()
+    }
+
+    pub fn storage_info(&self) -> StorageInfo {
+        self.model.storage
     }
 
     /// Transcribe 16 kHz mono f32 PCM samples (`[-1.0, 1.0]`).

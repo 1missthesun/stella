@@ -19,20 +19,27 @@ use serde::{Deserialize, Serialize};
 
 use crate::fp16::{decode_f16_slice, f16_to_f32};
 use crate::kernels::{Int8Matrix, detect_cpu_tier};
+use crate::infer::validate_layer_payloads;
 use crate::layer_io::{
-    AlignedBuf, DirectFile, LayerSpan, LayerStreamer, SECTOR_ALIGN, align_up_4k, read_aligned_qd2,
+    AlignedBuf, DirectFile, LayerSpan, LayerStreamer, SECTOR_ALIGN, align_up_4k,
+    ResidentReadError, is_rotational_device, read_aligned_qd2_timed, read_all_layers_resident,
 };
 use crate::mel::MelFrontend;
 use crate::model::{
     CONV_KERNEL, ConformerLayerAux, DEC_HIDDEN, DURATIONS, DecoderWeights, EncoderWeights,
     HIDDEN_SIZE, INTERMEDIATE_SIZE, LayerNormWeights, NUM_LAYERS, PackedInt6Embedding, PhononModel,
-    SUB_CHANNELS, StreamedLayerMeta, SubsamplingWeights, VOCAB_SIZE, build_pos_cache,
+    SUB_CHANNELS, StorageInfo, StreamedLayerMeta, SubsamplingWeights, VOCAB_SIZE, build_pos_cache,
 };
 use crate::pool::{ThreadPool, default_thread_count};
 use crate::sm2::{Sm2Meta, pack_sm2_matrix};
 use crate::sphn::{RawSphnRecords, SPHN_MAGIC, extract_sphn1_raw_records};
 
 pub const SPHN_VERSION_2: u32 = 2;
+
+/// Minimum sustained uncached read throughput (MiB/s) required to stream ~151 MB/pass cleanly
+/// behind layer compute. Below this (HDDs, slow USB/SD, network shares), v2 keeps the 24 Sm2
+/// layer blobs (~151 MB) in memory instead.
+pub const MIN_STREAM_READ_MB_S: f64 = 400.0;
 
 const MAX_RESIDENT_BYTES: usize = 64 * 1024 * 1024;
 const MAX_LAYER_BYTES: usize = 16 * 1024 * 1024;
@@ -463,7 +470,9 @@ pub fn load_sphn2_file(path: &Path, num_threads: Option<usize>) -> Result<Phonon
     drop(hdr_buf);
 
     // 2. Read ~21.5 MB resident section via QD2 unbuffered direct I/O (~7 ms on NVMe!)
-    let res_buf = read_aligned_qd2(path, SECTOR_ALIGN as u64, res_aligned)?;
+    //    and use its real uncached throughput + OS rotational check to choose streamed vs resident-sm2.
+    let rotational = is_rotational_device(path);
+    let (res_buf, read_probe) = read_aligned_qd2_timed(path, SECTOR_ALIGN as u64, res_aligned)?;
     let res_all = res_buf.as_slice(res_raw);
     if res_all.len() < 4 {
         return Err(".sphn v2 resident section too short".into());
@@ -706,9 +715,90 @@ pub fn load_sphn2_file(path: &Path, num_threads: Option<usize>) -> Result<Phonon
         });
     }
 
-    // Free resident read buffer BEFORE allocating the 2 × ~6.5 MB aligned streaming slots!
+    // Free resident read buffer BEFORE allocating either the 2 × ~6.5 MB streaming slots or resident Sm2 blobs!
     drop(res_buf);
-    let streamer = Arc::new(LayerStreamer::open(path, spans, max_layer_aligned)?);
+
+    let too_slow = read_probe.bytes >= 4 * 1024 * 1024 && read_probe.mb_per_s < MIN_STREAM_READ_MB_S;
+    let is_rot = rotational == Some(true);
+    let buffered = !read_probe.direct_io;
+    let keep_in_memory = is_rot || too_slow || buffered;
+
+    let (encoder, storage) = if keep_in_memory {
+        let reason = match (is_rot, too_slow, buffered) {
+            (true, true, _) => "rotational+slow-read",
+            (true, false, true) => "rotational+buffered-io",
+            (true, false, false) => "rotational-disk",
+            (false, true, true) => "slow-read+buffered-io",
+            (false, true, false) => "slow-read",
+            (false, false, true) => "buffered-io",
+            (false, false, false) => unreachable!(),
+        };
+        match read_all_layers_resident(path, &spans) {
+            Ok(blobs) => {
+                for (l, (meta, blob)) in metas_vec.iter().zip(blobs.iter()).enumerate() {
+                    validate_layer_payloads(&pool, meta, blob)
+                        .map_err(|e| format!("resident-sm2 layer {l} validation failed: {e}"))?;
+                }
+                eprintln!(
+                    "[stella-phonon] sphn2 storage=resident-sm2 (read={:.0} MiB/s in {:.1} ms, rotational={:?}, direct={}, threshold={:.0} MiB/s, reason={reason})",
+                    read_probe.mb_per_s, read_probe.elapsed_ms, rotational, read_probe.direct_io, MIN_STREAM_READ_MB_S
+                );
+                (
+                    EncoderWeights::ResidentSm2 {
+                        aux: aux_vec,
+                        metas: metas_vec,
+                        blobs,
+                    },
+                    StorageInfo {
+                        mode: "resident-sm2",
+                        read_mb_s: Some((read_probe.mb_per_s * 10.0).round() / 10.0),
+                        rotational,
+                        reason,
+                    },
+                )
+            }
+            Err(ResidentReadError::OutOfMemory) => {
+                eprintln!(
+                    "[stella-phonon] sphn2 storage=streamed (resident-sm2 OOM fallback; read={:.0} MiB/s, rotational={:?}, direct={}, reason=oom-fallback)",
+                    read_probe.mb_per_s, rotational, read_probe.direct_io
+                );
+                let streamer = Arc::new(LayerStreamer::open(path, spans, max_layer_aligned)?);
+                (
+                    EncoderWeights::Streamed {
+                        aux: aux_vec,
+                        metas: metas_vec,
+                        streamer,
+                    },
+                    StorageInfo {
+                        mode: "streamed",
+                        read_mb_s: Some((read_probe.mb_per_s * 10.0).round() / 10.0),
+                        rotational,
+                        reason: "oom-fallback",
+                    },
+                )
+            }
+            Err(ResidentReadError::Io(e)) => return Err(e),
+        }
+    } else {
+        eprintln!(
+            "[stella-phonon] sphn2 storage=streamed (read={:.0} MiB/s in {:.1} ms, rotational={:?}, direct={}, threshold={:.0} MiB/s)",
+            read_probe.mb_per_s, read_probe.elapsed_ms, rotational, read_probe.direct_io, MIN_STREAM_READ_MB_S
+        );
+        let streamer = Arc::new(LayerStreamer::open(path, spans, max_layer_aligned)?);
+        (
+            EncoderWeights::Streamed {
+                aux: aux_vec,
+                metas: metas_vec,
+                streamer,
+            },
+            StorageInfo {
+                mode: "streamed",
+                read_mb_s: Some((read_probe.mb_per_s * 10.0).round() / 10.0),
+                rotational,
+                reason: "fast-ssd",
+            },
+        )
+    };
 
     let pos_max_t = 512usize;
     let (pos_u8, pos_xmin, pos_xscale) = build_pos_cache(&pool, pos_max_t);
@@ -723,11 +813,8 @@ pub fn load_sphn2_file(path: &Path, num_threads: Option<usize>) -> Result<Phonon
         pos_xmin,
         pos_xscale,
         subsampling,
-        encoder: EncoderWeights::Streamed {
-            aux: aux_vec,
-            metas: metas_vec,
-            streamer,
-        },
+        encoder,
+        storage,
         enc_proj,
         decoder: DecoderWeights {
             embedding,

@@ -50,6 +50,51 @@ export const driveBatchKey = (key: string): string => `r:${key}`;
 
 export const isReceiptBatchKey = (key: string): boolean => key.startsWith("r:");
 
+/** How long a deleted Drive file stays in Recently deleted before it is gone for good. */
+export const DRIVE_TRASH_RETENTION_DAYS = 30;
+/** The most files or folders one delete, restore or delete-forever names. */
+export const DRIVE_TRASH_MAX_ITEMS = 50;
+
+/**
+ * One thing the owner deleted from Drive, kept in Recently deleted until `purgeAt`: a file, or a
+ * folder with every file that was under it. It no longer counts toward the Drive's storage, and its
+ * share links stopped working when it was deleted.
+ */
+export type DriveTrashEntry = {
+  id: string;
+  /** Where it was: the file's path, or the folder's (no trailing slash). */
+  path: string;
+  name: string;
+  kind: "file" | "folder";
+  /** The files it holds (1 for a file). */
+  files: number;
+  sizeBytes: number;
+  /** A file's content type; null for a folder. */
+  contentType: string | null;
+  deletedAt: number;
+  purgeAt: number;
+};
+
+export type DriveTrashListing = {
+  entries: DriveTrashEntry[];
+  /** Everything in Recently deleted, past this page too. */
+  files: number;
+  sizeBytes: number;
+  more: boolean;
+};
+
+export type DriveRestoreResult = {
+  restored: Array<{
+    id: string;
+    /** Where it is again: its old path, unless a file had taken that place. */
+    path: string;
+    files: number;
+    /** Files put back under a new name because another file now holds their old path. */
+    renamed: number;
+  }>;
+  failed: Array<{ id: string; reason: string }>;
+};
+
 export type DeviceFileLocation = {
   sourcePath: string;
   deviceId: string;
@@ -102,9 +147,28 @@ export type DriveCalls = {
     args: { path: string; shape?: PagePreviewShape };
     result: DrivePagePreview;
   };
+  /** One file a view removes (`stella.removeFile`): to Recently deleted, like any other delete. */
   "drive.delete": {
     args: { path: string };
     result: { deleted: boolean };
+  };
+  /**
+   * Deletes files and folders (each path a file, or a folder: every file under `path/`) into
+   * Recently deleted. `missing` names paths that held nothing.
+   */
+  "drive.moveToTrash": {
+    args: { paths: string[] };
+    result: { entries: DriveTrashEntry[]; missing: string[] };
+  };
+  /** Puts Recently deleted entries back where they were. */
+  "drive.restore": {
+    args: { ids: string[] };
+    result: DriveRestoreResult;
+  };
+  /** Removes Recently deleted entries for good: the named ones, or everything with `all`. */
+  "drive.deleteForever": {
+    args: { ids?: string[]; all?: boolean };
+    result: { deleted: number };
   };
   "drive.list": {
     /** `after`: with a prefix, the paths past it: the last path of the page before, or a folder path ending in `/`, whose files it skips. */
@@ -130,5 +194,10 @@ export type DriveViews = {
   "drive.versions": {
     args: { paths: string[] };
     result: DriveFileVersions;
+  };
+  /** Recently deleted, newest first. */
+  "drive.trash": {
+    args: { limit?: number };
+    result: DriveTrashListing;
   };
 };

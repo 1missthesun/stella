@@ -15,6 +15,7 @@ import {
   DRIVE_TOOL_PARAMETERS,
   DRIVE_TOOL_REPLAY,
 } from "./drive-def.js";
+import { DRIVE_TRASH_ACTIONS, runDriveTrashAction } from "./drive-trash-actions.js";
 
 export type DriveToolOptions = {
   getCloudBackendAuth?: () => { baseUrl: string; authToken: string } | null;
@@ -207,8 +208,9 @@ export const createDriveTool = (
       );
     }
     const action = typeof input.action === "string" ? input.action.trim() : "";
-    if (action !== "list" && action !== "fetch") {
-      return failure("drive requires action to be either 'list' or 'fetch'.");
+    const trashAction = DRIVE_TRASH_ACTIONS.find((name) => name === action);
+    if (action !== "list" && action !== "fetch" && !trashAction) {
+      return failure("drive requires action to be 'list', 'fetch', 'delete', 'deleted' or 'restore'.");
     }
 
     const client = new BackendClient({
@@ -216,6 +218,15 @@ export const createDriveTool = (
       getToken: async () => auth.authToken,
     });
     try {
+      if (trashAction) {
+        const outcome = await runDriveTrashAction(trashAction, input as Record<string, unknown>, {
+          moveToTrash: (paths) => client.call("drive.moveToTrash", { paths }),
+          trash: (limit) =>
+            client.read("drive.trash", { limit }, { timeoutMs: 20_000, timeoutMessage: "Recently deleted did not load." }),
+          restore: (ids) => client.call("drive.restore", { ids }),
+        });
+        return outcome.ok ? { result: outcome.text, details: outcome.details } : failure(outcome.error);
+      }
       if (action === "list") {
         const prefix =
           typeof input.prefix === "string" && input.prefix.trim()

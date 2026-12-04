@@ -2,8 +2,13 @@ import { formatStorageSize, nextPlanUp, PLAN_CATALOG, planLabel, type BillingPla
 import { Buffer } from "node:buffer";
 import { createHash } from "node:crypto";
 import {
+  DRIVE_TRASH_MAX_ITEMS,
+  DRIVE_TRASH_RETENTION_DAYS,
   DRIVE_VERSIONS_MAX_PATHS,
   isReceiptBatchKey,
+  type DriveRestoreResult,
+  type DriveTrashEntry,
+  type DriveTrashListing,
   type DeviceFileLocation,
   type DriveFile,
   type DriveFileRecord,
@@ -32,7 +37,7 @@ import {
   evidenceThumbnailDrivePath,
   isEvidenceThumbnailDrivePath,
 } from "@stella/contracts/chat-evidence-thumbnails";
-import { listingHidesInternalFiles, NOT_HIDDEN_DRIVE_PATH_SQL } from "@stella/contracts/drive-hidden-paths";
+import { isHiddenDrivePath, listingHidesInternalFiles, NOT_HIDDEN_DRIVE_PATH_SQL } from "@stella/contracts/drive-hidden-paths";
 import { copyR2Object, presignR2Url, R2CopyPreconditionError, r2Signer, type R2Signer } from "../../r2-presign.js";
 import { R2_PROXY_MAX_PUT_BYTES } from "../../r2-proxy.js";
 import { sha256BytesHex, sha256Hex } from "../../hash.js";
@@ -43,6 +48,7 @@ import { RpcError } from "../errors.js";
 import { enforceOwnerRateLimit } from "../rate-limit.js";
 import type { OwnerContext, OwnerDbReader, OwnerDomain } from "../registry.js";
 import { billingPlan } from "./billing.js";
+import { endDriveFileShares, removeEndedShareCopies } from "./shares.js";
 
 const MB = 1024 * 1024;
 const GB = 1024 * MB;
@@ -873,6 +879,405 @@ const deleteFileRow = (
   const thumbnail = evidenceThumbnailDrivePath(path);
   if (thumbnail) deleteFileRow(ctx, thumbnail, now);
   return true;
+};
+
+/**
+ * Recently deleted. A delete moves a file's row, or every row under a folder, out of drive_files
+ * into drive_trash under one entry, so it leaves Files and the storage count at once (the usage
+ * triggers fire on the row's delete) while its bytes stay in R2 for DRIVE_TRASH_RETENTION_DAYS. A
+ * restore puts the rows back (renamed beside any file that has since taken a path); a purge, by the
+ * owner or when the entry is due, hands its keys to the cleanup queue, which deletes an object only
+ * once neither drive_files nor drive_trash names it. Recently deleted holds at most the plan's
+ * storage again: past that, the oldest entries go for good first.
+ */
+export const DRIVE_TRASH_MIGRATION = {
+  id: "drive.10-trash",
+  statements: [
+    `CREATE TABLE drive_trash_entries (
+       id TEXT PRIMARY KEY,
+       space TEXT NOT NULL,
+       path TEXT NOT NULL,
+       name TEXT NOT NULL,
+       kind TEXT NOT NULL,
+       files INTEGER NOT NULL,
+       bytes INTEGER NOT NULL,
+       content_type TEXT,
+       deleted_at INTEGER NOT NULL,
+       purge_at INTEGER NOT NULL
+     )`,
+    `CREATE INDEX drive_trash_entries_space ON drive_trash_entries (space, deleted_at)`,
+    `CREATE INDEX drive_trash_entries_purge ON drive_trash_entries (purge_at)`,
+    `CREATE TABLE drive_trash (
+       entry TEXT NOT NULL,
+       space TEXT NOT NULL,
+       path TEXT NOT NULL,
+       r2_key TEXT NOT NULL,
+       name TEXT NOT NULL,
+       size_bytes INTEGER NOT NULL,
+       content_type TEXT NOT NULL,
+       source TEXT NOT NULL,
+       origin TEXT NOT NULL,
+       created_at INTEGER NOT NULL,
+       updated_at INTEGER NOT NULL,
+       PRIMARY KEY (entry, path)
+     )`,
+    `CREATE INDEX drive_trash_r2_key ON drive_trash (r2_key)`,
+  ],
+};
+
+export const DRIVE_TRASH_JOB = "drive.purgeTrash";
+const TRASH_RETENTION_MS = DRIVE_TRASH_RETENTION_DAYS * 24 * 60 * 60_000;
+const TRASH_LIST_DEFAULT = 100;
+const TRASH_LIST_MAX = 500;
+const TRASH_PURGE_PER_RUN = 200;
+const TRASH_RENAME_TRIES = 1_000;
+const TRASH_COLUMNS = "space, path, r2_key, name, size_bytes, content_type, source, origin, created_at, updated_at";
+
+type TrashEntryRow = {
+  id: string;
+  space: string;
+  path: string;
+  name: string;
+  kind: "file" | "folder";
+  files: number;
+  bytes: number;
+  content_type: string | null;
+  deleted_at: number;
+  purge_at: number;
+};
+
+type TrashFileRow = Omit<FileRow, "write_key" | "upload_id"> & { entry: string; space: string };
+
+const trashEntryOf = (row: TrashEntryRow): DriveTrashEntry => ({
+  id: row.id,
+  path: row.path,
+  name: row.name,
+  kind: row.kind,
+  files: row.files,
+  sizeBytes: row.bytes,
+  contentType: row.content_type,
+  deletedAt: row.deleted_at,
+  purgeAt: row.purge_at,
+});
+
+/** The SQL condition for the rows one delete takes: the file and its evidence thumbnail, or everything under the folder and its thumbnails. */
+const trashRowsSql = (path: string, folder: boolean): { sql: string; values: string[] } => {
+  if (!folder) {
+    const thumbnail = evidenceThumbnailDrivePath(path);
+    return thumbnail ? { sql: "(path = ? OR path = ?)", values: [path, thumbnail] } : { sql: "path = ?", values: [path] };
+  }
+  const own = driveListRangeSql(driveListRange(`${path}/`));
+  const thumbnails = driveListRangeSql(driveListRange(`${EVIDENCE_THUMBNAIL_DRIVE_ROOT}/${path}/`));
+  return { sql: `((${own.sql}) OR (${thumbnails.sql}))`, values: [...own.values, ...thumbnails.values] };
+};
+
+const isThumbnailRow = (path: string): boolean => path.startsWith(`${EVIDENCE_THUMBNAIL_DRIVE_ROOT}/`);
+
+/**
+ * Moves what `path` names (a file, else a folder: every file under `path/`) into a new Recently
+ * deleted entry, in one write. Null when it names nothing.
+ */
+const trashPath = (ctx: OwnerContext, space: string, path: string, now: number): DriveTrashEntry | null => {
+  const file = getFile(ctx.db, space, path);
+  const folder = !file;
+  if (folder && isThumbnailRow(path)) return null;
+  const rows = trashRowsSql(path, folder);
+  if (folder) {
+    const any = ctx.db.one<{ found: number }>(
+      `SELECT 1 AS found FROM drive_files WHERE space = ? AND ${driveListRangeSql(driveListRange(`${path}/`)).sql} LIMIT 1`,
+      space,
+      ...driveListRangeSql(driveListRange(`${path}/`)).values,
+    );
+    if (!any) return null;
+  }
+  const id = `trash-${crypto.randomUUID()}`;
+  return atomically(ctx, () => {
+    ctx.db.run(
+      `INSERT INTO drive_trash (entry, ${TRASH_COLUMNS})
+       SELECT ?, ${TRASH_COLUMNS} FROM drive_files WHERE space = ? AND ${rows.sql}`,
+      id,
+      space,
+      ...rows.values,
+    );
+    ctx.db.run(
+      `INSERT INTO drive_deletions (space, path, deleted_at)
+       SELECT space, path, ? FROM drive_trash WHERE entry = ? AND true
+       ON CONFLICT (space, path) DO UPDATE SET deleted_at = excluded.deleted_at`,
+      now,
+      id,
+    );
+    ctx.db.run(`DELETE FROM drive_files WHERE space = ? AND ${rows.sql}`, space, ...rows.values);
+    const totals = ctx.db.one<{ files: number | null; bytes: number | null }>(
+      `SELECT COUNT(*) AS files, SUM(size_bytes) AS bytes FROM drive_trash
+       WHERE entry = ? AND path NOT LIKE '${EVIDENCE_THUMBNAIL_DRIVE_ROOT}/%'`,
+      id,
+    );
+    const entry: TrashEntryRow = {
+      id,
+      space,
+      path,
+      name: file?.name ?? fileNameFromPath(path),
+      kind: folder ? "folder" : "file",
+      files: totals?.files ?? 0,
+      bytes: totals?.bytes ?? 0,
+      content_type: file?.content_type ?? null,
+      deleted_at: now,
+      purge_at: now + TRASH_RETENTION_MS,
+    };
+    ctx.db.run(
+      `INSERT INTO drive_trash_entries (id, space, path, name, kind, files, bytes, content_type, deleted_at, purge_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      entry.id,
+      entry.space,
+      entry.path,
+      entry.name,
+      entry.kind,
+      entry.files,
+      entry.bytes,
+      entry.content_type,
+      entry.deleted_at,
+      entry.purge_at,
+    );
+    return trashEntryOf(entry);
+  });
+};
+
+/** An entry's files go for good: their keys join the cleanup queue, which keeps any key a file still names. */
+const purgeTrashEntry = (ctx: OwnerContext, id: string, now: number): boolean =>
+  atomically(ctx, () => {
+    if (!ctx.db.one<{ found: number }>("SELECT 1 AS found FROM drive_trash_entries WHERE id = ?", id)) return false;
+    ctx.db.run(
+      `INSERT INTO drive_uploads (upload_id, space, path, r2_key, status, claimed_bytes, created_at, expires_at)
+       SELECT 'cleanup-' || lower(hex(randomblob(16))), space, path, r2_key, 'cleanup', 0, ?, ?
+       FROM drive_trash WHERE entry = ?`,
+      now,
+      now,
+      id,
+    );
+    ctx.db.run("DELETE FROM drive_trash WHERE entry = ?", id);
+    ctx.db.run("DELETE FROM drive_trash_entries WHERE id = ?", id);
+    armJob(ctx, DRIVE_CLEANUP_JOB, now);
+    return true;
+  });
+
+const armTrashPurge = (ctx: OwnerContext): void => {
+  const next = ctx.db.one<{ at: number | null }>("SELECT MIN(purge_at) AS at FROM drive_trash_entries")?.at;
+  if (typeof next === "number") armJob(ctx, DRIVE_TRASH_JOB, next);
+};
+
+/** Recently deleted holds up to the plan's storage again; past it, the oldest entries go for good, never the newest. */
+const capTrash = (ctx: OwnerContext, space: string, now: number): void => {
+  const { plan, unlimited } = billingPlan(ctx);
+  const quota = unlimited ? UNLIMITED_QUOTA : planQuota(plan);
+  for (;;) {
+    const held = ctx.db.one<{ entries: number; files: number | null; bytes: number | null }>(
+      "SELECT COUNT(*) AS entries, SUM(files) AS files, SUM(bytes) AS bytes FROM drive_trash_entries WHERE space = ?",
+      space,
+    );
+    if (!held || held.entries <= 1) return;
+    if ((held.bytes ?? 0) <= quota.totalBytes && (held.files ?? 0) <= DRIVE_MAX_FILES) return;
+    const oldest = ctx.db.one<{ id: string }>(
+      "SELECT id FROM drive_trash_entries WHERE space = ? ORDER BY deleted_at, id LIMIT 1",
+      space,
+    );
+    if (!oldest) return;
+    purgeTrashEntry(ctx, oldest.id, now);
+  }
+};
+
+const runTrashPurge = (ctx: OwnerContext): void => {
+  const now = ctx.now;
+  const due = ctx.db.all<{ id: string }>(
+    "SELECT id FROM drive_trash_entries WHERE purge_at <= ? ORDER BY purge_at LIMIT ?",
+    now,
+    TRASH_PURGE_PER_RUN,
+  );
+  for (const row of due) purgeTrashEntry(ctx, row.id, now);
+  if (due.length === TRASH_PURGE_PER_RUN) armJob(ctx, DRIVE_TRASH_JOB, now + CLEANUP_CONTINUE_MS);
+  else armTrashPurge(ctx);
+};
+
+/**
+ * Deletes each path into Recently deleted, then ends the share links of what went (personal Drive
+ * only: Crew spaces have no links). Returns the entries made and the paths that held nothing.
+ */
+const moveToTrash = async (
+  ctx: OwnerContext,
+  rawPaths: readonly string[],
+): Promise<{ entries: DriveTrashEntry[]; missing: string[] }> => {
+  const space = spaceOf(ctx);
+  const now = Math.max(Date.now(), ctx.now);
+  const entries: DriveTrashEntry[] = [];
+  const missing: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of rawPaths) {
+    let path: string;
+    try {
+      path = normalizeDrivePath(raw);
+    } catch {
+      missing.push(raw);
+      continue;
+    }
+    if (seen.has(path)) continue;
+    seen.add(path);
+    const entry = trashPath(ctx, space, path, now);
+    if (entry) entries.push(entry);
+    else missing.push(raw);
+  }
+  if (entries.length === 0) return { entries, missing };
+  armJob(ctx, DRIVE_PRUNE_JOB, now + TOMBSTONE_TTL_MS);
+  armTrashPurge(ctx);
+  capTrash(ctx, space, now);
+  if (space === PERSONAL_DRIVE_SPACE) {
+    const ended = endDriveFileShares(
+      ctx,
+      entries.map((entry) => ({ path: entry.path, folder: entry.kind === "folder" })),
+    );
+    await removeEndedShareCopies(ctx, ended);
+  }
+  return { entries, missing };
+};
+
+/** A free path beside `path` for a restored file whose place was taken: `name (1).ext`, `name (2).ext`, … */
+const freeSiblingPath = (db: OwnerDbReader, space: string, path: string): string | null => {
+  const slash = path.lastIndexOf("/");
+  const folder = slash >= 0 ? path.slice(0, slash + 1) : "";
+  const name = path.slice(slash + 1);
+  const dot = name.lastIndexOf(".");
+  const stem = dot > 0 ? name.slice(0, dot) : name;
+  const extension = dot > 0 ? name.slice(dot) : "";
+  for (let n = 1; n <= TRASH_RENAME_TRIES; n += 1) {
+    const candidate = `${folder}${stem} (${n})${extension}`;
+    if (candidate.length > MAX_PATH_LENGTH) return null;
+    if (!getFile(db, space, candidate)) return candidate;
+  }
+  return null;
+};
+
+/** A restored folder whose place now holds a file can't come back as that folder: it comes back as `name (n)`. */
+const restoreRoot = (db: OwnerDbReader, space: string, entry: TrashEntryRow): string => {
+  if (entry.kind === "file" || !getFile(db, space, entry.path)) return entry.path;
+  return freeSiblingPath(db, space, entry.path) ?? entry.path;
+};
+
+const restoreEntries = (ctx: OwnerContext, ids: readonly string[]): DriveRestoreResult => {
+  const space = spaceOf(ctx);
+  const result: DriveRestoreResult = { restored: [], failed: [] };
+  const { plan, unlimited } = billingPlan(ctx);
+  const quota = unlimited ? UNLIMITED_QUOTA : planQuota(plan);
+  for (const id of new Set(ids)) {
+    const entry = ctx.db.one<TrashEntryRow>("SELECT * FROM drive_trash_entries WHERE id = ? AND space = ?", id, space);
+    if (!entry) {
+      result.failed.push({ id, reason: "That is no longer in Recently deleted." });
+      continue;
+    }
+    const held = ctx.db.one<{ files: number; bytes: number | null }>(
+      "SELECT COUNT(*) AS files, SUM(size_bytes) AS bytes FROM drive_trash WHERE entry = ?",
+      id,
+    );
+    const { fileCount, totalBytes } = usage(ctx.db);
+    if (totalBytes + (held?.bytes ?? 0) > quota.totalBytes || fileCount + (held?.files ?? 0) > DRIVE_MAX_FILES) {
+      result.failed.push({
+        id,
+        reason: `Your Drive doesn't have room to restore ${entry.name} (${formatStorageSize(entry.bytes)}). Delete files${
+          !unlimited && nextPlanUp(plan) ? " or upgrade" : ""
+        } to make room.`,
+      });
+      continue;
+    }
+    const now = Math.max(Date.now(), ctx.now);
+    const restored = atomically(ctx, () => {
+      const root = restoreRoot(ctx.db, space, entry);
+      const moved = (path: string): string => {
+        if (root === entry.path) return path;
+        if (path === entry.path) return root;
+        if (path.startsWith(`${entry.path}/`)) return `${root}${path.slice(entry.path.length)}`;
+        const thumbRoot = `${EVIDENCE_THUMBNAIL_DRIVE_ROOT}/${entry.path}/`;
+        return path.startsWith(thumbRoot) ? `${EVIDENCE_THUMBNAIL_DRIVE_ROOT}/${root}/${path.slice(thumbRoot.length)}` : path;
+      };
+      let renamed = 0;
+      const leftover: TrashFileRow[] = [];
+      for (const row of ctx.db.all<TrashFileRow>("SELECT * FROM drive_trash WHERE entry = ? ORDER BY path", id)) {
+        let path = moved(row.path);
+        let name = row.name;
+        if (getFile(ctx.db, space, path)) {
+          // A thumbnail whose place is taken is another file's: this one goes.
+          const sibling = isThumbnailRow(path) ? null : freeSiblingPath(ctx.db, space, path);
+          if (!sibling) {
+            leftover.push(row);
+            continue;
+          }
+          path = sibling;
+          name = fileNameFromPath(sibling);
+          renamed += 1;
+        }
+        ctx.db.run(
+          `INSERT INTO drive_files (space, path, r2_key, name, size_bytes, content_type, source, origin,
+             write_key, upload_id, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?)`,
+          space,
+          path,
+          row.r2_key,
+          name,
+          row.size_bytes,
+          row.content_type,
+          row.source,
+          row.origin,
+          row.created_at,
+          nextVersionStamp(ctx.db, space, path, now, null),
+        );
+      }
+      ctx.db.run("DELETE FROM drive_trash WHERE entry = ?", id);
+      ctx.db.run("DELETE FROM drive_trash_entries WHERE id = ?", id);
+      for (const row of leftover) queueCleanup(ctx, { path: row.path, r2Key: row.r2_key, notBefore: now });
+      return { id, path: root, files: entry.files, renamed };
+    });
+    result.restored.push(restored);
+  }
+  armTrashPurge(ctx);
+  return result;
+};
+
+const deleteForever = (ctx: OwnerContext, args: { ids?: string[]; all?: boolean }): { deleted: number } => {
+  const space = spaceOf(ctx);
+  const now = Math.max(Date.now(), ctx.now);
+  const ids = args.all
+    ? ctx.db.all<{ id: string }>("SELECT id FROM drive_trash_entries WHERE space = ?", space).map((row) => row.id)
+    : [...new Set(args.ids ?? [])].filter(
+        (id) => ctx.db.one<{ found: number }>("SELECT 1 AS found FROM drive_trash_entries WHERE id = ? AND space = ?", id, space) !== null,
+      );
+  let deleted = 0;
+  for (const id of ids) if (purgeTrashEntry(ctx, id, now)) deleted += 1;
+  armTrashPurge(ctx);
+  return { deleted };
+};
+
+/** Read without the clock, so the view doesn't refresh with it: the purge job removes entries when due. */
+const listTrash = (db: OwnerDbReader, space: string, args: { limit?: number }): DriveTrashListing => {
+  const limit = Math.min(TRASH_LIST_MAX, Math.max(1, Math.floor(args.limit ?? TRASH_LIST_DEFAULT)));
+  const rows = db.all<TrashEntryRow>(
+    "SELECT * FROM drive_trash_entries WHERE space = ? ORDER BY deleted_at DESC, id LIMIT ?",
+    space,
+    limit + 1,
+  );
+  const totals = db.one<{ files: number | null; bytes: number | null }>(
+    "SELECT SUM(files) AS files, SUM(bytes) AS bytes FROM drive_trash_entries WHERE space = ?",
+    space,
+  );
+  return {
+    entries: rows.slice(0, limit).map(trashEntryOf),
+    files: totals?.files ?? 0,
+    sizeBytes: totals?.bytes ?? 0,
+    more: rows.length > limit,
+  };
+};
+
+/** A path a user would call theirs goes to Recently deleted; Stella's own hidden state is deleted outright. */
+const deleteOrTrash = async (ctx: OwnerContext, path: string, now: number, expectedR2Key?: string): Promise<boolean> => {
+  if (isHiddenDrivePath(path)) return deleteFileRow(ctx, path, now, expectedR2Key);
+  const row = getFile(ctx.db, spaceOf(ctx), path);
+  if (!row || (expectedR2Key !== undefined && row.r2_key !== expectedR2Key)) return false;
+  return (await moveToTrash(ctx, [path])).entries.length > 0;
 };
 
 type WriteCandidate = { path: string; sizeBytes: number };
@@ -2459,10 +2864,11 @@ const turnStage = async (
   return { uploads, skipped: verdict.skipped };
 };
 
-const turnDelete = (
+/** A turn's deletes: the user's files go to Recently deleted, Stella's own hidden state outright. */
+const turnDelete = async (
   ctx: OwnerContext,
   raw: unknown,
-): { deleted: string[]; kept: DriveSkip[] } => {
+): Promise<{ deleted: string[]; kept: DriveSkip[] }> => {
   const input = record(raw);
   if (!optionalString(input.turnId, 512)?.trim()) throw invalid("turnId is required.");
   const files = Array.isArray(input.files) ? input.files : [];
@@ -2472,6 +2878,7 @@ const turnDelete = (
   const now = Date.now();
   const deleted: string[] = [];
   const kept: DriveSkip[] = [];
+  const toTrash: string[] = [];
   for (const entry of files) {
     const file = record(entry);
     if (typeof file.path !== "string") throw invalid("Every deleted file needs a path.");
@@ -2489,9 +2896,12 @@ const turnDelete = (
       });
       continue;
     }
-    deleteFileRow(ctx, path, now, row.r2_key);
+    if (isHiddenDrivePath(path)) deleteFileRow(ctx, path, now, row.r2_key);
+    else toTrash.push(path);
     deleted.push(path);
   }
+  // Checked and moved with no await between, so no other write lands in between.
+  if (toTrash.length > 0) await moveToTrash(ctx, toTrash);
   return { deleted, kept };
 };
 
@@ -2955,8 +3365,12 @@ const runCleanup = async (ctx: OwnerContext): Promise<void> => {
     const referenced = new Set<string>();
     for (let index = 0; index < uniqueKeys.length; index += DRIVE_VERSIONS_SQL_CHUNK) {
       const chunk = uniqueKeys.slice(index, index + DRIVE_VERSIONS_SQL_CHUNK);
+      const marks = chunk.map(() => "?").join(", ");
+      // Recently deleted still holds its files' bytes: a key either table names stays.
       const rows = ctx.db.all<{ r2_key: string }>(
-        `SELECT DISTINCT r2_key FROM drive_files WHERE r2_key IN (${chunk.map(() => "?").join(", ")})`,
+        `SELECT r2_key FROM drive_files WHERE r2_key IN (${marks})
+         UNION SELECT r2_key FROM drive_trash WHERE r2_key IN (${marks})`,
+        ...chunk,
         ...chunk,
       );
       for (const row of rows) referenced.add(row.r2_key);
@@ -3047,8 +3461,11 @@ const purgeDrive = async (ctx: OwnerContext): Promise<{ pending: boolean }> => {
   ctx.db.run("DELETE FROM drive_legacy_write_keys");
   ctx.db.run("DELETE FROM drive_version_floor");
   ctx.db.run("DELETE FROM drive_device_files");
+  ctx.db.run("DELETE FROM drive_trash");
+  ctx.db.run("DELETE FROM drive_trash_entries");
   ctx.jobs.cancel(DRIVE_CLEANUP_JOB);
   ctx.jobs.cancel(DRIVE_PRUNE_JOB);
+  ctx.jobs.cancel(DRIVE_TRASH_JOB);
   const ownerPrefix = await driveOwnerPrefix(ctx.ownerId);
   for (const key of knownPagePreviews) {
     if (key.startsWith(ownerPrefix)) knownPagePreviews.delete(key);
@@ -3078,6 +3495,7 @@ export const driveDomain = {
     DRIVE_WRITE_RECEIPTS_MIGRATION,
     DRIVE_REVISION_FLOOR_MIGRATION,
     DRIVE_UPLOAD_ID_MIGRATION,
+    DRIVE_TRASH_MIGRATION,
   ],
   calls: {
     "drive.prepareUpload": {
@@ -3107,13 +3525,34 @@ export const driveDomain = {
       parse: object({ path: pathArg }),
       handler: fileUrl,
     },
-    // One file the owner deletes (a view's `stella.removeFile`); false when it wasn't there.
+    // One file the owner deletes (a view's `stella.removeFile`), into Recently deleted; false when it wasn't there.
     "drive.delete": {
       scope: "owner",
       parse: object({ path: pathArg }),
-      handler: (ctx: OwnerContext, args: { path: string }) => ({
-        deleted: deleteFileRow(ctx, normalizeDrivePath(args.path), Date.now()),
+      handler: async (ctx: OwnerContext, args: { path: string }) => ({
+        deleted: await deleteOrTrash(ctx, normalizeDrivePath(args.path), Date.now()),
       }),
+    },
+    "drive.moveToTrash": {
+      scope: "owner",
+      parse: object({ paths: array(pathArg, { max: DRIVE_TRASH_MAX_ITEMS }) }),
+      handler: (ctx: OwnerContext, args: { paths: string[] }) => {
+        enforceOwnerRateLimit(ctx.db, ctx.now, "drive.trash", { count: 120, windowMs: 60_000 }, "Too many deletes at once. Wait a moment and try again.");
+        return moveToTrash(ctx, args.paths);
+      },
+    },
+    "drive.restore": {
+      scope: "owner",
+      parse: object({ ids: array(string({ min: 1, max: 200 }), { max: DRIVE_TRASH_MAX_ITEMS }) }),
+      handler: (ctx: OwnerContext, args: { ids: string[] }) => restoreEntries(ctx, args.ids),
+    },
+    "drive.deleteForever": {
+      scope: "owner",
+      parse: object({
+        ids: optional(array(string({ min: 1, max: 200 }), { max: DRIVE_TRASH_MAX_ITEMS })),
+        all: optional(boolean()),
+      }),
+      handler: (ctx: OwnerContext, args: { ids?: string[]; all?: boolean }) => deleteForever(ctx, args),
     },
     "drive.pagePreview": {
       scope: "owner",
@@ -3173,6 +3612,10 @@ export const driveDomain = {
       }),
       read: (ctx, args) => fileVersions(ctx.db, PERSONAL_DRIVE_SPACE, args.paths),
     },
+    "drive.trash": {
+      parse: object({ limit: optional(number({ min: 1, max: TRASH_LIST_MAX })) }),
+      read: (ctx, args) => listTrash(ctx.db, PERSONAL_DRIVE_SPACE, args),
+    },
   },
   internal: {
     "drive.usage": (ctx: OwnerContext) => {
@@ -3198,6 +3641,21 @@ export const driveDomain = {
       if (typeof input.path !== "string") throw invalid("A drive path is required.");
       return fileUrl(ctx, { path: input.path });
     },
+    // The cloud drive tool's delete, deleted and restore (cloud-drive-tool.ts).
+    "drive.moveToTrash": async (ctx: OwnerContext, raw: unknown) => {
+      const paths = stringList(record(raw).paths).slice(0, DRIVE_TRASH_MAX_ITEMS);
+      if (paths.length === 0) throw invalid("A delete names at least one drive path.");
+      return moveToTrash(ctx, paths);
+    },
+    "drive.trash": (ctx: OwnerContext, raw: unknown) => {
+      const limit = finiteNumber(record(raw).limit);
+      return listTrash(ctx.db, spaceOf(ctx), limit !== undefined ? { limit } : {});
+    },
+    "drive.restore": (ctx: OwnerContext, raw: unknown) => {
+      const ids = stringList(record(raw).ids).slice(0, DRIVE_TRASH_MAX_ITEMS);
+      if (ids.length === 0) throw invalid("A restore names at least one Recently deleted entry.");
+      return restoreEntries(ctx, ids);
+    },
     "drive.turnFiles": turnFiles,
     "drive.turnStage": turnStage,
     "drive.turnDelete": turnDelete,
@@ -3215,6 +3673,7 @@ export const driveDomain = {
   jobs: {
     [DRIVE_CLEANUP_JOB]: { run: (ctx: OwnerContext) => runCleanup(ctx) },
     [DRIVE_PRUNE_JOB]: { run: (ctx: OwnerContext) => pruneTombstones(ctx) },
+    [DRIVE_TRASH_JOB]: { run: (ctx: OwnerContext) => runTrashPurge(ctx) },
   },
   purge: (ctx: OwnerContext) => purgeDrive(ctx),
 } satisfies OwnerDomain;

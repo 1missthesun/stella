@@ -26,12 +26,25 @@ export class WorldStore extends DurableObject<Env> {
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
-    this.world = new WorldSqlStore(ctx.storage.sql, env.WORLDS_BUCKET);
+    this.world = new WorldSqlStore(
+      ctx.storage.sql,
+      env.WORLDS_BUCKET,
+      Date.now,
+      ctx.id.toString(),
+    );
     this.apps = new WorkspaceApps(this.world, ctx, env);
     void ctx.blockConcurrencyWhile(() => {
       this.world.initialize();
       return Promise.resolve();
     });
+  }
+
+  private async scheduleGcAlarm(at: number | null): Promise<void> {
+    if (at === null) return;
+    const current = await this.ctx.storage.getAlarm();
+    if (current === null || at < current) {
+      await this.ctx.storage.setAlarm(at);
+    }
   }
 
   stat(path: string) {
@@ -59,22 +72,26 @@ export class WorldStore extends DurableObject<Env> {
   writeFile(
     path: string,
     bytes: Uint8Array,
-    options: { mode?: number; mtime?: number } = {},
+    options: { mode?: number; mtime?: number; baseRevision?: number } = {},
   ) {
     return this.ctx.blockConcurrencyWhile(() =>
       this.world.writeFile(path, bytes, options),
     );
   }
 
-  putBlobs(stream: ReadableStream<Uint8Array>) {
-    return this.world.putBlobs(stream);
+  async putBlobs(stream: ReadableStream<Uint8Array>) {
+    const outcomes = await this.world.putBlobs(stream);
+    await this.scheduleGcAlarm(this.world.nextGcAlarmAt());
+    return outcomes;
   }
 
-  putBlob(
+  async putBlob(
     stream: ReadableStream<Uint8Array>,
     input: { sha256: string; size: number },
   ) {
-    return this.world.putBlob(stream, input);
+    const outcome = await this.world.putBlob(stream, input);
+    await this.scheduleGcAlarm(this.world.nextGcAlarmAt());
+    return outcome;
   }
 
   mkdir(path: string, options: { mode?: number } = {}) {
@@ -144,9 +161,7 @@ export class WorldStore extends DurableObject<Env> {
     const result = await this.ctx.blockConcurrencyWhile(() =>
       this.world.checkpoint(options),
     );
-    if (this.world.needsGc()) {
-      await this.ctx.storage.setAlarm(Date.now() + 1_000);
-    }
+    await this.scheduleGcAlarm(this.world.nextGcAlarmAt());
     return result;
   }
 
@@ -154,7 +169,7 @@ export class WorldStore extends DurableObject<Env> {
     const removed = await this.ctx.blockConcurrencyWhile(() =>
       this.world.erasePaths(paths),
     );
-    await this.ctx.storage.setAlarm(Date.now() + 1_000);
+    await this.scheduleGcAlarm(this.world.nextGcAlarmAt() ?? Date.now() + 1_000);
     return removed;
   }
 
@@ -162,7 +177,7 @@ export class WorldStore extends DurableObject<Env> {
     const dropped = await this.ctx.blockConcurrencyWhile(() =>
       Promise.resolve(this.world.purgeHistory(paths)),
     );
-    await this.ctx.storage.setAlarm(Date.now() + 1_000);
+    await this.scheduleGcAlarm(this.world.nextGcAlarmAt() ?? Date.now() + 1_000);
     return dropped;
   }
 
@@ -240,6 +255,7 @@ export class WorldStore extends DurableObject<Env> {
   async pushChanges(input: {
     entries: WorldListingEntry[];
     deleted: string[];
+    baseRevision?: number;
   }) {
     const result = await this.ctx.blockConcurrencyWhile(() =>
       this.world.pushChanges(input),
@@ -258,6 +274,7 @@ export class WorldStore extends DurableObject<Env> {
   async pushDiff(input: {
     entries: WorldListingEntry[];
     deleted: string[];
+    baseRevision?: number;
   }) {
     const result = await this.ctx.blockConcurrencyWhile(() =>
       this.world.pushDiff(input),
@@ -300,8 +317,7 @@ export class WorldStore extends DurableObject<Env> {
   }
 
   async alarm(): Promise<void> {
-    if (await this.world.collectGarbage(100)) {
-      await this.ctx.storage.setAlarm(Date.now() + 1_000);
-    }
+    await this.world.collectGarbage(100);
+    await this.scheduleGcAlarm(this.world.nextGcAlarmAt());
   }
 }

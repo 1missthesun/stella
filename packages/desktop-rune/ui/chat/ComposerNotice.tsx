@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { memo, useEffect, useState, type ReactNode } from "react";
 import { useT } from "@/shared/i18n";
 import {
   dismissComposerNotice,
@@ -150,7 +150,7 @@ function NoticeActions({ compact, children, wide }: { compact: boolean; children
 
 const PILL_STYLE = { h: 28 } as const;
 
-export const ComposerNotice = ({ compact = false, conversationId, spacious = false, quietHidden = false }: { compact?: boolean; conversationId?: string | null; spacious?: boolean; quietHidden?: boolean }) => {
+export const ComposerNotice = memo(function ComposerNotice({ compact = false, conversationId, spacious = false, quietHidden = false }: { compact?: boolean; conversationId?: string | null; spacious?: boolean; quietHidden?: boolean }) {
   const t = useT();
   const notice = useComposerNotice(conversationId);
 
@@ -209,7 +209,7 @@ export const ComposerNotice = ({ compact = false, conversationId, spacious = fal
       {actions}
     </NoticeFrame>
   );
-};
+});
 
 export function ConnectPlanNotice({ notice, compact, onDismiss }: { notice: ComposerNoticeRecord; compact: boolean; onDismiss: () => void }) {
   const tokens = useTokens();

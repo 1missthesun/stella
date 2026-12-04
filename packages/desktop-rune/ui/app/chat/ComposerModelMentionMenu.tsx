@@ -135,27 +135,61 @@ function compactSearchText(value: string): string {
   return normalizeSearchText(value).replace(/[^a-z0-9]+/g, "");
 }
 
-export function scoreComposerModelMentionMatch(
-  text: string,
-  query: string,
+type PreparedSearchTerm = {
+  normalized: string;
+  words: string[];
+  compact: string;
+};
+
+type PreparedOption = {
+  normalizedValue: string;
+  terms: PreparedSearchTerm[];
+};
+
+const preparedOptionCache = new WeakMap<ComposerModelMentionOption, PreparedOption>();
+
+function getPreparedOption(option: ComposerModelMentionOption): PreparedOption {
+  let prepared = preparedOptionCache.get(option);
+  if (prepared) return prepared;
+  const searchable = [option.label, option.value, ...option.searchTerms];
+  const terms: PreparedSearchTerm[] = [];
+  for (let i = 0; i < searchable.length; i += 1) {
+    const normalized = normalizeSearchText(searchable[i]!);
+    if (!normalized) continue;
+    terms.push({
+      normalized,
+      words: normalized.split(/[^a-z0-9]+/),
+      compact: normalized.replace(/[^a-z0-9]+/g, ""),
+    });
+  }
+  prepared = {
+    normalizedValue: option.value.toLowerCase(),
+    terms,
+  };
+  preparedOptionCache.set(option, prepared);
+  return prepared;
+}
+
+function scorePreparedMatch(
+  term: PreparedSearchTerm,
+  needle: string,
+  compactNeedle: string,
 ): number {
-  const haystack = normalizeSearchText(text);
-  const needle = normalizeSearchText(query);
+  const haystack = term.normalized;
   if (!haystack || !needle) return 0;
   if (haystack === needle) return 1_200;
   if (haystack.startsWith(needle)) return 1_050 - needle.length;
 
-  const wordIndex = haystack
-    .split(/[^a-z0-9]+/)
-    .findIndex((word) => word.startsWith(needle));
-  if (wordIndex >= 0) return 950 - wordIndex * 4;
+  const words = term.words;
+  for (let i = 0; i < words.length; i += 1) {
+    if (words[i]!.startsWith(needle)) return 950 - i * 4;
+  }
 
   const substringIndex = haystack.indexOf(needle);
   if (substringIndex >= 0) return 850 - Math.min(substringIndex, 120);
 
-  const compactHaystack = compactSearchText(haystack);
-  const compactNeedle = compactSearchText(needle);
   if (!compactNeedle) return 0;
+  const compactHaystack = term.compact;
   const compactIndex = compactHaystack.indexOf(compactNeedle);
   if (compactIndex >= 0) return 760 - Math.min(compactIndex, 120);
 
@@ -178,6 +212,24 @@ export function scoreComposerModelMentionMatch(
   return Math.max(1, 520 - gaps * 12 - firstMatch * 3);
 }
 
+export function scoreComposerModelMentionMatch(
+  text: string,
+  query: string,
+): number {
+  const normalized = normalizeSearchText(text);
+  const needle = normalizeSearchText(query);
+  if (!normalized || !needle) return 0;
+  return scorePreparedMatch(
+    {
+      normalized,
+      words: normalized.split(/[^a-z0-9]+/),
+      compact: normalized.replace(/[^a-z0-9]+/g, ""),
+    },
+    needle,
+    compactSearchText(needle),
+  );
+}
+
 type EngineMentionRankingSignals = {
   currentValue?: string | null;
   recentValues?: readonly string[];
@@ -189,6 +241,7 @@ export function filterComposerModelMentionOptions(
   signals: EngineMentionRankingSignals = {},
 ): RankedComposerModelMentionOption[] {
   const normalizedQuery = normalizeSearchText(query);
+  const compactQuery = normalizedQuery ? normalizedQuery.replace(/[^a-z0-9]+/g, "") : "";
   const normalizedCurrent = signals.currentValue?.toLowerCase() ?? null;
   const recentOrder = new Map(
     (signals.recentValues ?? []).map((value, index) => [
@@ -197,35 +250,46 @@ export function filterComposerModelMentionOptions(
     ]),
   );
 
-  return options
-    .map((option, index) => {
-      const normalizedValue = option.value.toLowerCase();
-      const current = normalizedValue === normalizedCurrent;
-      const recentIndex = recentOrder.get(normalizedValue);
-      const searchable = [option.label, option.value, ...option.searchTerms];
-      const matchScore = normalizedQuery
-        ? Math.max(
-            ...searchable.map((text) =>
-              scoreComposerModelMentionMatch(text, normalizedQuery),
-            ),
-          )
-        : 1;
-      const priority =
-        (current ? 10_000 : 0) +
-        (recentIndex !== undefined ? 8_000 - recentIndex * 20 : 0);
-      return {
-        ...option,
-        index,
-        matchScore,
-        priority,
-      };
-    })
-    .filter((option) => option.matchScore > 0)
-    .sort((a, b) => {
-      if (normalizedQuery && a.matchScore !== b.matchScore) {
-        return b.matchScore - a.matchScore;
+  const ranked: Array<
+    ComposerModelMentionOption & {
+      index: number;
+      matchScore: number;
+      priority: number;
+    }
+  > = [];
+
+  for (let index = 0; index < options.length; index += 1) {
+    const option = options[index]!;
+    const prepared = getPreparedOption(option);
+    let matchScore = 1;
+    if (normalizedQuery) {
+      matchScore = 0;
+      for (let t = 0; t < prepared.terms.length; t += 1) {
+        const s = scorePreparedMatch(prepared.terms[t]!, normalizedQuery, compactQuery);
+        if (s > matchScore) matchScore = s;
       }
-      if (a.priority !== b.priority) return b.priority - a.priority;
-      return a.index - b.index;
+      if (matchScore <= 0) continue;
+    }
+    const current = prepared.normalizedValue === normalizedCurrent;
+    const recentIndex = recentOrder.get(prepared.normalizedValue);
+    const priority =
+      (current ? 10_000 : 0) +
+      (recentIndex !== undefined ? 8_000 - recentIndex * 20 : 0);
+    ranked.push({
+      ...option,
+      index,
+      matchScore,
+      priority,
     });
+  }
+
+  ranked.sort((a, b) => {
+    if (normalizedQuery && a.matchScore !== b.matchScore) {
+      return b.matchScore - a.matchScore;
+    }
+    if (a.priority !== b.priority) return b.priority - a.priority;
+    return a.index - b.index;
+  });
+
+  return ranked;
 }

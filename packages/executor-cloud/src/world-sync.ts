@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { Readable } from "node:stream";
 import { setTimeout as delay } from "node:timers/promises";
@@ -1196,6 +1196,7 @@ const uploadBlobDirect = async (
   access: WorldSyncAccess,
   blob: WorldBlobUpload,
   partSlot: ReturnType<typeof createLimiter>,
+  listedAt: number,
 ): Promise<"stored" | "unsupported"> => {
   const partCount = Math.ceil(blob.size / WORLD_DIRECT_PART_BYTES);
   for (let round = 0; ; round += 1) {
@@ -1233,6 +1234,12 @@ const uploadBlobDirect = async (
           ),
         ),
       );
+      // The world takes the blob's hash on trust, as it takes the rest of this sandbox's push, so the bytes sent must be
+      // the ones hashed: a file written to since it was listed is left for the next save, which lists it again.
+      const settled = await stat(path.resolve(root, blob.path)).catch(() => null);
+      if (!settled || settled.size !== blob.size || settled.ctimeMs >= listedAt) {
+        throw new Error(`${blob.path} changed while it was being saved; the next save sends it.`);
+      }
       await withWorldRetry(async () => {
         const response = await fetch(uploadRouteUrl(access, blob.sha256, "step=complete"), {
           method: "POST",
@@ -1257,6 +1264,7 @@ const uploadMissingBlobs = async (
   access: WorldSyncAccess,
   uploads: readonly WorldBlobUpload[],
   directUploads: boolean,
+  listedAt: number,
 ): Promise<void> => {
   const direct =
     !directUploads || directUploadUnsupported.has(access.origin)
@@ -1274,7 +1282,7 @@ const uploadMissingBlobs = async (
             fallback.push(blob);
             return;
           }
-          if ((await uploadBlobDirect(root, access, blob, partSlot)) === "unsupported") {
+          if ((await uploadBlobDirect(root, access, blob, partSlot, listedAt)) === "unsupported") {
             directUploadUnsupported.add(access.origin);
             fallback.push(blob);
           }
@@ -1310,6 +1318,7 @@ export const pushWorldProjection = async (args: {
       );
     }
     const base = stored.entries;
+    const listedAt = Date.now();
     const projection = await listWorldProjection(args.root, base);
     const entries = projection.entries.filter(
       ({ path: entryPath, ...entry }) => !sameContent(base[entryPath], entry),
@@ -1343,7 +1352,7 @@ export const pushWorldProjection = async (args: {
           throw new Error(`World requested an unknown blob ${sha256}.`);
         return upload;
       });
-      await uploadMissingBlobs(args.root, args.access, uploads, pushed.directUploads);
+      await uploadMissingBlobs(args.root, args.access, uploads, pushed.directUploads, listedAt);
       pushed = await withWorldRetry(() => postChanges(args.access, { entries, deleted }));
     }
     const nextMarker =

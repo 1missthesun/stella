@@ -513,26 +513,24 @@ const handleWorldUpload = async (
         if (!etag) return json({ error: `World blob part ${partNumber} is missing.` }, 409);
         parts.push({ partNumber, etag });
       }
+      let completedSize: number;
       try {
-        await env.WORLDS_BUCKET.resumeMultipartUpload(target.r2Key, target.uploadId).complete(parts);
+        completedSize = (await env.WORLDS_BUCKET.resumeMultipartUpload(target.r2Key, target.uploadId).complete(parts)).size;
       } catch (error) {
         // An earlier attempt may have completed it before its answer was lost; the object then already exists.
         const head = await env.WORLDS_BUCKET.head(target.r2Key);
-        if (!head || head.size !== target.size) {
+        if (!head) {
           if (!isMissingMultipartUpload(error)) throw error;
           await stub.discardR2Upload({ sha256, uploadId: target.uploadId });
           return json({ error: "World blob upload is gone." }, 409);
         }
+        completedSize = head.size;
       }
-      const object = await env.WORLDS_BUCKET.get(target.r2Key);
-      const digest = new crypto.DigestStream("SHA-256");
-      if (object) await object.body.pipeTo(digest);
-      const received = object
-        ? [...new Uint8Array(await digest.digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("")
-        : null;
-      if (!object || object.size !== target.size || received !== sha256) {
+      // The hash is the sender's, trusted as the rest of its push to its own world is; the sender checks the file did
+      // not change while it was read. Reading the blob back to hash it here would cost a second pass at R2's speed.
+      if (completedSize !== target.size) {
         await stub.discardR2Upload({ sha256, uploadId: target.uploadId });
-        return json({ error: "World blob did not match its hash; the file changed while it was sent." }, 422);
+        return json({ error: "World blob size did not match; the file changed while it was sent." }, 422);
       }
       return (await stub.finishR2Upload({ sha256, uploadId: target.uploadId }))
         ? json({ stored: true })

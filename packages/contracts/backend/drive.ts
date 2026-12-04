@@ -161,7 +161,17 @@ export type DriveCalls = {
      * A path ending in `/` is a folder (everything under it). Otherwise, with `exact` the path is
      * a file only; without it, a file, else a folder of that name.
      */
-    args: { paths: string[]; exact?: boolean };
+    args: {
+      paths: string[];
+      exact?: boolean;
+      /**
+       * Compare-and-delete for one file (one path, no trailing `/`; implies `exact`): it goes only
+       * if its `updatedAt` is still this; otherwise CONFLICT (reason
+       * "drive_version_mismatch"; read `drive.files` again for the current one) and nothing moves. Servers before this field
+       * refuse the call (BAD_REQUEST "expectedUpdatedAt is not allowed."), never delete unchecked.
+       */
+      expectedUpdatedAt?: number;
+    };
     result: { entries: DriveTrashEntry[]; missing: string[] };
   };
   /** Puts Recently deleted entries back where they were. */

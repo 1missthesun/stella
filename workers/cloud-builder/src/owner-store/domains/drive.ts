@@ -991,10 +991,14 @@ const trashPath = (
   path: string,
   now: number,
   kind: "file" | "folder" | "any",
+  expectedUpdatedAt?: number,
 ): DriveTrashEntry | null => {
   // A path can name a file and a folder at once (`a` and `a/b`): a delete that says which never takes the other.
   const file = kind === "folder" ? null : getFile(ctx.db, space, path);
   if (kind === "file" && !file) return null;
+  if (file && expectedUpdatedAt !== undefined && file.updated_at !== expectedUpdatedAt) {
+    throw driveVersionMismatch();
+  }
   const folder = !file;
   if (folder && isThumbnailRow(path)) return null;
   const rows = trashRowsSql(path, folder);
@@ -1143,7 +1147,9 @@ const moveToTrash = async (
   ctx: OwnerContext,
   rawPaths: readonly string[],
   exact = false,
+  expectedUpdatedAt?: number,
 ): Promise<{ entries: DriveTrashEntry[]; missing: string[] }> => {
+  if (expectedUpdatedAt !== undefined) checkCompareAndDelete(rawPaths);
   const space = spaceOf(ctx);
   const now = Math.max(Date.now(), ctx.now);
   const entries: DriveTrashEntry[] = [];
@@ -1160,7 +1166,7 @@ const moveToTrash = async (
     const kind = /[\\/]\s*$/.test(raw) ? "folder" : exact ? "file" : "any";
     if (seen.has(`${kind}:${path}`)) continue;
     seen.add(`${kind}:${path}`);
-    const entry = trashPath(ctx, space, path, now, kind);
+    const entry = trashPath(ctx, space, path, now, kind, expectedUpdatedAt);
     if (entry) entries.push(entry);
     else missing.push(raw);
   }
@@ -1177,6 +1183,20 @@ const moveToTrash = async (
   }
   return { entries, missing };
 };
+
+/**
+ * `expectedUpdatedAt` (with one file path): compare-and-delete. The file goes only while it is still
+ * the version the caller saw (its `updatedAt`, stamped anew by every write to the path); otherwise
+ * CONFLICT and nothing moves. Checked in the same write as the move.
+ */
+const checkCompareAndDelete = (paths: readonly string[]): void => {
+  if (paths.length !== 1 || /[\\/]\s*$/.test(paths[0]!)) {
+    throw new RpcError("BAD_REQUEST", "expectedUpdatedAt needs exactly one file path.");
+  }
+};
+
+const driveVersionMismatch = (): RpcError =>
+  new RpcError("CONFLICT", "That file changed since it was shown, so it wasn't deleted. Look at it again first.", { reason: "drive_version_mismatch" });
 
 class RestoreBlocked extends Error {}
 
@@ -3585,10 +3605,14 @@ export const driveDomain = {
     },
     "drive.moveToTrash": {
       scope: "owner",
-      parse: object({ paths: array(pathArg, { max: DRIVE_TRASH_MAX_ITEMS }), exact: optional(boolean()) }),
-      handler: (ctx: OwnerContext, args: { paths: string[]; exact?: boolean }) => {
+      parse: object({
+        paths: array(pathArg, { max: DRIVE_TRASH_MAX_ITEMS }),
+        exact: optional(boolean()),
+        expectedUpdatedAt: optional(number()),
+      }),
+      handler: (ctx: OwnerContext, args: { paths: string[]; exact?: boolean; expectedUpdatedAt?: number }) => {
         enforceOwnerRateLimit(ctx.db, ctx.now, "drive.trash", { count: 120, windowMs: 60_000 }, "Too many deletes at once. Wait a moment and try again.");
-        return moveToTrash(ctx, args.paths, args.exact === true);
+        return moveToTrash(ctx, args.paths, args.exact === true || args.expectedUpdatedAt !== undefined, args.expectedUpdatedAt);
       },
     },
     "drive.restore": {

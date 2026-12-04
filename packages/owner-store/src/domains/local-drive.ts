@@ -381,11 +381,20 @@ const inTransaction = <T>(ctx: OwnerCoreContext, fn: () => T): T => (ctx.db.tran
  * Moves what `path` names (a file, else a folder: every file under `path/`) into a new Recently
  * deleted entry. Null when it names nothing.
  */
-const trashPath = (ctx: OwnerCoreContext, path: string, now: number, kind: "file" | "folder" | "any"): DriveTrashEntry | null =>
+const trashPath = (
+  ctx: OwnerCoreContext,
+  path: string,
+  now: number,
+  kind: "file" | "folder" | "any",
+  expectedUpdatedAt?: number,
+): DriveTrashEntry | null =>
   inTransaction(ctx, () => {
     // A path can name a file and a folder at once (`a` and `a/b`): a delete that says which never takes the other.
     const file = kind === "folder" ? null : ctx.db.one<FileRow>("SELECT * FROM local_drive_files WHERE path = ?", path);
     if (kind === "file" && !file) return null;
+    if (file && expectedUpdatedAt !== undefined && file.updated_at !== expectedUpdatedAt) {
+      throw new RpcError("CONFLICT", "That file changed since it was shown, so it wasn't deleted. Look at it again first.", { reason: "drive_version_mismatch" });
+    }
     const range = driveListRangeSql(driveListRange(`${path}/`));
     const rows = file ? { sql: "path = ?", values: [path] } : range;
     if (!file && !ctx.db.one(`SELECT 1 AS found FROM local_drive_files WHERE ${range.sql} LIMIT 1`, ...range.values)) return null;
@@ -463,6 +472,7 @@ const moveToTrash = (
   blobs: LocalDriveBlobs,
   rawPaths: readonly string[],
   exact = false,
+  expectedUpdatedAt?: number,
 ): { entries: DriveTrashEntry[]; missing: string[] } => {
   sweepTrash(ctx, blobs);
   const now = Math.max(Date.now(), ctx.now);
@@ -480,7 +490,7 @@ const moveToTrash = (
     const kind = /[\\/]\s*$/.test(raw) ? "folder" : exact ? "file" : "any";
     if (seen.has(`${kind}:${path}`)) continue;
     seen.add(`${kind}:${path}`);
-    const entry = trashPath(ctx, path, now, kind);
+    const entry = trashPath(ctx, path, now, kind, expectedUpdatedAt);
     if (entry) entries.push(entry);
     else missing.push(raw);
   }
@@ -786,8 +796,18 @@ export const createLocalDrive = (blobs: LocalDriveBlobs): CoreDomain => ({
     },
     "drive.moveToTrash": {
       scope: "owner",
-      parse: object({ paths: array(pathArg, { max: DRIVE_TRASH_MAX_ITEMS }), exact: optional(boolean()) }),
-      handler: (ctx, args) => moveToTrash(ctx, blobs, args.paths, args.exact === true),
+      parse: object({
+        paths: array(pathArg, { max: DRIVE_TRASH_MAX_ITEMS }),
+        exact: optional(boolean()),
+        expectedUpdatedAt: optional(number()),
+      }),
+      handler: (ctx, args) => {
+        // Compare-and-delete (see the account store): one file path, checked in the move's transaction.
+        if (args.expectedUpdatedAt !== undefined && (args.paths.length !== 1 || /[\\/]\s*$/.test(args.paths[0]!))) {
+          throw new RpcError("BAD_REQUEST", "expectedUpdatedAt needs exactly one file path.");
+        }
+        return moveToTrash(ctx, blobs, args.paths, args.exact === true || args.expectedUpdatedAt !== undefined, args.expectedUpdatedAt);
+      },
     },
     "drive.restore": {
       scope: "owner",

@@ -6,55 +6,37 @@ export type TextLink = { start: number; end: number; href: string };
 
 /** Where an address may start: `http://`, `https://` or a bare `www.` host. */
 const START = /https?:\/\/|www\./gi;
-/** What ends an address: whitespace, straight and curly quotes, guillemets, angle brackets and backticks. */
-const STOP = /[\s<>"`\u201c\u201d\u00ab\u00bb]/;
-/** Separators that end an address when another one starts right after them (`https://a.example/x,https://b.example/y`). */
-const LIST_SEPARATORS = new Set([",", ";", "|"]);
-/** A fresh address starting at `i`. */
-const FRESH = /https?:\/\/|www\./iy;
-/**
- * Sentence punctuation that follows an address rather than belonging to it. Unreserved characters an address
- * can end with (`_`, `~`, `-`) are never trimmed: they are often part of a token or signed link.
- */
-const TRAILING = new Set([".", ",", ";", ":", "!", "?", "'", "*", "\u2018", "\u2019", "\u2026", "\u3002", "\uff0c"]);
+/** What ends an address: whitespace, quotes, angle brackets and backticks. */
+const STOP = /[\s<>"`]/;
+/** Sentence punctuation that follows an address rather than belonging to it. */
+const TRAILING = new Set([".", ",", ";", ":", "!", "?", "'", "*", "_", "~", "…", "。", "，"]);
 const CLOSERS: Record<string, string> = { ")": "(", "]": "[", "}": "{" };
 /** A character before `http`/`www` that makes it part of a longer word (`xhttp://`, `a.www.b`, `me@www.`). */
 const GLUED = /[\p{L}\p{N}_.@/:\-]/u;
 
-/**
- * Drops trailing sentence punctuation, and closing brackets the address never opened (`(see https://x.com/a)`),
- * in one count and one reverse pass, so a long run of closers costs no more than reading it once.
- */
+const count = (s: string, ch: string) => {
+  let n = 0;
+  for (const c of s) if (c === ch) n += 1;
+  return n;
+};
+
+/** Drops trailing sentence punctuation, and a closing bracket the address never opened (`(see https://x.com/a)`). */
 const trimEnd = (url: string): string => {
-  const opened: Record<string, number> = { "(": 0, "[": 0, "{": 0 };
-  const closed: Record<string, number> = { ")": 0, "]": 0, "}": 0 };
-  for (let i = 0; i < url.length; i += 1) {
-    const ch = url[i]!;
-    if (ch in opened) opened[ch]! += 1;
-    else if (ch in closed) closed[ch]! += 1;
-  }
-  let end = url.length;
-  while (end > 0) {
-    const last = url[end - 1]!;
+  let u = url;
+  for (;;) {
+    const last = u[u.length - 1];
+    if (!last) return u;
     if (TRAILING.has(last)) {
-      end -= 1;
+      u = u.slice(0, -1);
       continue;
     }
     const opener = CLOSERS[last];
-    if (opener && closed[last]! > opened[opener]!) {
-      closed[last]! -= 1;
-      end -= 1;
+    if (opener && count(u, last) > count(u, opener)) {
+      u = u.slice(0, -1);
       continue;
     }
-    break;
+    return u;
   }
-  return url.slice(0, end);
-};
-
-/** Whether a fresh address starts at `i`. */
-const freshAt = (text: string, i: number): boolean => {
-  FRESH.lastIndex = i;
-  return FRESH.test(text);
 };
 
 /** The address's host has something in it (`https://` alone is not a link; a `www.` host needs a dot after it). */
@@ -67,8 +49,8 @@ const hasHost = (url: string, bare: boolean): boolean => {
 
 /**
  * Web addresses in plain text, as chat apps find them: `http(s)://…` and `www.…`, each running to the next
- * space or quote (straight or curly), or to a `,` `;` `|` with another address right after it, without the
- * punctuation that ends its sentence or an unopened closing bracket. A bare `www.` address opens over https.
+ * space or quote, without the punctuation that ends its sentence or an unopened closing bracket. A bare
+ * `www.` address opens over https.
  */
 export function findTextLinks(text: string): TextLink[] {
   const out: TextLink[] = [];
@@ -77,7 +59,7 @@ export function findTextLinks(text: string): TextLink[] {
     const start = m.index;
     const prev = start > 0 ? text[start - 1] : "";
     let end = start + m[0].length;
-    while (end < text.length && !STOP.test(text[end]!) && !(LIST_SEPARATORS.has(text[end]!) && freshAt(text, end + 1))) end += 1;
+    while (end < text.length && !STOP.test(text[end]!)) end += 1;
     START.lastIndex = end;
     if (prev && GLUED.test(prev)) continue;
     const url = trimEnd(text.slice(start, end));

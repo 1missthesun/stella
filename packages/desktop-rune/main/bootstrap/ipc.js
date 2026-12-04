@@ -569,10 +569,15 @@ export const registerBootstrapIpcHandlers = (context, resetFlows) => {
             },
             agentRunning: async ({ conversationId, threadId }) => {
                 const runner = lifecycle.getRunner();
-                if (!runner) return null;
-                const { agents } = await runner.piChat({ op: "agents", conversationId });
+                // A draft's task known only by its thread (no merge record names it) is looked for where Stella starts them.
+                const inConversation = conversationId || services.uiStateService.state.conversationId;
+                if (!runner || !inConversation) return null;
+                const { agents } = await runner.piChat({ op: "agents", conversationId: inConversation });
                 const agent = agents.find((entry) => entry.threadId === threadId);
-                return agent ? agent.status === "running" : null;
+                // A task waiting (on a background command, a reply, a usage limit) is still at work on its draft:
+                // only one that completed or failed has let go of it.
+                if (!agent) return null;
+                return agent.status === "running" || agent.status === "waiting";
             },
             hasConnectedAccount: () => services.authService.getHostHasConnectedAccount(),
             getBackendUrl: () => services.authService.getBackendUrl(),

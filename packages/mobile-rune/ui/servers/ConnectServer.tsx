@@ -359,15 +359,15 @@ export function SignedOutOfServer() {
   return <ConnectServerScreen initialLink={null} signedOutHost={launchServer.kind === "self-hosted" ? hostOf(launchServer.origin) : ""} />;
 }
 
-/** The sign-in screen's way onto a server of the person's own. */
+/** The sign-in screen's way onto a server of the person's own: a quiet link at its foot. */
 export function ConnectServerEntry() {
   const t = useT();
   const tokens = useTokens();
   return (
-    <row id="phone-connect-server-entry" role="button" label={t("mobile.selfHost.connectOwn")} w="full" h={44} center gap={8} radius={CONTROL_RADIUS} pressFill={alpha(tokens.c.foreground, 0.06)} onPress={() => connectServer.open()}>
-      <text {...look(16, 600, { em: -0.2 / 16 })} color={tokens.c.foreground}>
+    <box id="phone-connect-server-entry" role="link" label={t("mobile.selfHost.connectOwn")} selfAlign="center" minH={36} px={10} justify="center" pressScale={0.97} onPress={() => connectServer.open()}>
+      <text {...look(13, 500)} color={tokens.c.mutedForeground}>
         {t("mobile.selfHost.connectOwn")}
       </text>
-    </row>
+    </box>
   );
 }

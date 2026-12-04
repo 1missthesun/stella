@@ -1,87 +1,110 @@
 import { lazy, Suspense, useState } from "react";
-import { AI_DATA_SHARING } from "@stella/contracts/legal-text";
 import { useT } from "@/shared/i18n";
 import { I18nProviderBase } from "@/shared/i18n/I18nProvider";
-import { font, look, ThemeProvider, useTokens } from "../../../../desktop-rune/ui/theme";
+import { ThemeProvider } from "../../../../desktop-rune/ui/theme";
+import { isSelfHostedLaunch } from "../../../js/servers";
 import { usePhoneInsets } from "../insets";
-import { AI_CONSENT_RECIPIENTS, aiConsent, useAiConsentAsking } from "./ai-consent";
+import { rt, useRn } from "../rn";
+import { aiConsent, useAiConsentAsking } from "./ai-consent";
 
 const LegalDialog = lazy(() => import("../../../../desktop-rune/ui/global/legal/LegalDialog").then((m) => ({ default: m.LegalDialog })));
 
-const SIDE = 28;
+// The AI data-sharing ask (App Review 5.1.1(i)/5.1.2(i)) as a short sheet from the bottom: what is
+// sent, who receives it, the Privacy Policy, and an explicit Continue. "Not now" (or a tap outside)
+// sends nothing. The full disclosure lives in the Privacy Policy; ai-consent.ts keys the stored
+// answer to that text, so changing this sheet's wording never asks again.
 
-/** packages/mobile's AiConsentModal: full screen over everything while a request waits on consent. */
+const RAISE = 210;
+const SIDE = 24;
+const RADIUS = 22;
+
+const F = {
+  title: rt(20, 600, -0.45, 26),
+  body: rt(16, 400, -0.15, 23),
+  note: rt(14, 400, -0.05, 20),
+  link: rt(14, 500, -0.05, 20),
+  agree: rt(17, 600, -0.3),
+  decline: rt(15, 500),
+} as const;
+
 export function AiConsentLayer() {
   const asking = useAiConsentAsking();
   return asking ? (
     <I18nProviderBase>
       <ThemeProvider>
-        <AiConsentScreen />
+        <AiConsentSheet />
       </ThemeProvider>
     </I18nProviderBase>
   ) : null;
 }
 
-function AiConsentScreen() {
+function AiConsentSheet() {
   const t = useT();
-  const tokens = useTokens();
+  const c = useRn();
   const insets = usePhoneInsets();
   const [privacyOpen, setPrivacyOpen] = useState(false);
-  const c = tokens.c;
-  const title = look(27, 600, { lh: 36 / 27, em: -1.5 / 27, family: font.display });
-  const intro = look(16, 400, { lh: 23 / 16 });
-  const heading = look(15, 600, { em: -0.2 / 15 });
-  const body = look(15, 400, { lh: 22 / 15 });
-
-  const section = (key: string, label: string, text: string) => (
-    <col key={key} w="full" gap={6} mt={24}>
-      <text role="heading" {...heading} color={c.textStrong}>
-        {label}
-      </text>
-      <text {...body} color={c.foreground} selectable>
-        {text}
-      </text>
-    </col>
-  );
 
   return (
-    <col id="phone-ai-consent" role="dialog" label={t("mobile.aiConsent.title")} fixed inset={0} raise={210} fill={c.background} pt={insets.top} pb={insets.bottom} modal={{}} onDismiss={aiConsent.decline}>
-      <col w="full" grow={1} shrink minH={0} scrollY px={SIDE} pt={36} pb={20}>
-        <text role="heading" {...title} color={c.textStrong}>
+    <>
+      <box fixed absolute={{ left: 0, top: 0, right: 0, bottom: 0 }} raise={RAISE} fill="rgba(0,0,0,0.32)" inert enter={{ opacity: 0, dur: 0.28, bounce: 0 }} />
+      <col
+        id="phone-ai-consent"
+        role="dialog"
+        label={t("mobile.aiConsent.title")}
+        fixed
+        absolute={{ left: 0, right: 0, bottom: 0 }}
+        raise={RAISE + 1}
+        fill={c.background}
+        corners={[RADIUS, RADIUS, 0, 0]}
+        clip={RADIUS}
+        borderSides={[0.5, 0, 0, 0]}
+        border={c.border}
+        px={SIDE}
+        pt={28}
+        pb={Math.max(insets.bottom, 16) + 8}
+        modal={{}}
+        onDismiss={aiConsent.decline}
+        enter={{ y: 420, dur: 0.38, bounce: 0 }}
+      >
+        <text role="heading" {...F.title} color={c.text}>
           {t("mobile.aiConsent.title")}
         </text>
-        <text {...intro} color={c.mutedForeground} mt={14} selectable>
-          {AI_DATA_SHARING.intro}
+        <text {...F.body} color={c.text} mt={10} selectable>
+          {isSelfHostedLaunch ? t("mobile.aiConsent.bodySelfHosted") : t("mobile.aiConsent.body")}
         </text>
-        {section("data", t("mobile.aiConsent.data"), AI_DATA_SHARING.data)}
-        {section("recipients", t("mobile.aiConsent.recipients"), AI_CONSENT_RECIPIENTS)}
-        {section("handling", t("mobile.aiConsent.handling"), AI_DATA_SHARING.handling)}
-        <text id="phone-ai-consent-privacy" role="link" {...look(14, 400)} color={c.primary} underline mt={28} onPress={() => setPrivacyOpen(true)}>
-          {t("mobile.aiConsent.privacy")}
-        </text>
-      </col>
-      <col w="full" gap={10} px={SIDE} pt={16} pb={12} borderSides={[0.5, 0, 0, 0]} border={c.border} shrink={false}>
-        <box id="phone-ai-consent-agree" role="button" label={t("mobile.aiConsent.agree")} w="full" h={54} radius={14} fill={c.primary} center pressScale={0.98} onPress={aiConsent.agree}>
-          <text {...look(17, 600, { em: -0.3 / 17 })} color={c.primaryForeground}>
-            {t("mobile.aiConsent.agree")}
+        <row mt={10} gap={4} align="center" wrap>
+          {isSelfHostedLaunch ? null : (
+            <text {...F.note} color={c.textMuted}>
+              {t("mobile.aiConsent.selfHost")}
+            </text>
+          )}
+          <text id="phone-ai-consent-privacy" role="link" {...F.link} color={c.textMuted} underline onPress={() => setPrivacyOpen(true)}>
+            {t("mobile.aiConsent.privacy")}
           </text>
-        </box>
-        <box id="phone-ai-consent-decline" role="button" label={t("mobile.aiConsent.decline")} w="full" h={44} center onPress={aiConsent.decline}>
-          <text {...look(15, 500)} color={c.mutedForeground}>
-            {t("mobile.aiConsent.decline")}
-          </text>
-        </box>
+        </row>
+        <col w="full" gap={4} mt={24}>
+          <box id="phone-ai-consent-agree" role="button" label={t("mobile.aiConsent.agree")} w="full" h={52} radius={14} fill={c.accent} center pressScale={0.98} onPress={aiConsent.agree}>
+            <text {...F.agree} color={c.accentForeground}>
+              {t("mobile.aiConsent.agree")}
+            </text>
+          </box>
+          <box id="phone-ai-consent-decline" role="button" label={t("mobile.aiConsent.decline")} w="full" h={46} center onPress={aiConsent.decline}>
+            <text {...F.decline} color={c.textMuted}>
+              {t("mobile.aiConsent.decline")}
+            </text>
+          </box>
+        </col>
+        {privacyOpen ? (
+          <Suspense fallback={null}>
+            <LegalDialog
+              document="privacy"
+              onOpenChange={(open) => {
+                if (!open) setPrivacyOpen(false);
+              }}
+            />
+          </Suspense>
+        ) : null}
       </col>
-      {privacyOpen ? (
-        <Suspense fallback={null}>
-          <LegalDialog
-            document="privacy"
-            onOpenChange={(open) => {
-              if (!open) setPrivacyOpen(false);
-            }}
-          />
-        </Suspense>
-      ) : null}
-    </col>
+    </>
   );
 }

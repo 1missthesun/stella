@@ -147,7 +147,6 @@ function HostedSignIn() {
               styles={{ form: s.form, input: s.input, inputWrapper: s.inputWrapper, button: s.button, extras: s.extras, extrasOpen: s.extrasOpen, extrasInner: s.extrasInner, sent: s.sent, openInbox: s.openInbox, error: s.error }}
             />
             <UseComputerEntry />
-            <ConnectServerEntry />
             <T w="full" size={12} lh={17 / 12} textAlign="center" color={muted} mt={4}>
               {t("mobile.login.legalPrefix")}
               <T underline color={tokens.c.foreground} onPress={() => setLegal("terms")}>{t("mobile.login.legalTerms")}</T>
@@ -155,6 +154,7 @@ function HostedSignIn() {
               <T underline color={tokens.c.foreground} onPress={() => setLegal("privacy")}>{t("mobile.login.legalPrivacy")}</T>
               {t("mobile.login.legalSuffix")}
             </T>
+            <ConnectServerEntry />
           </col>
         </col>
       </col>

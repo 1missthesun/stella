@@ -202,6 +202,70 @@ export const stageScheduleScript = (
   }
 }
 
+const fsyncPathBestEffort = (targetPath: string, isDir: boolean) => {
+  if (isDir && process.platform === 'win32') return
+  let fd: number | undefined
+  try {
+    try {
+      fd = fs.openSync(targetPath, isDir ? 'r' : 'r+')
+    } catch (openErr) {
+      const code = (openErr as NodeJS.ErrnoException)?.code
+      if (!isDir && (code === 'EACCES' || code === 'EROFS' || code === 'EPERM')) {
+        fd = fs.openSync(targetPath, 'r')
+      } else {
+        throw openErr
+      }
+    }
+    fs.fsyncSync(fd)
+  } catch (error) {
+    if (!isDir) {
+      const code = (error as NodeJS.ErrnoException)?.code
+      if (code !== 'ENOENT') throw error
+    }
+  } finally {
+    if (fd !== undefined) {
+      try {
+        fs.closeSync(fd)
+      } catch {
+      }
+    }
+  }
+}
+
+/**
+ * Makes a staged attempt's marker, changed baseline copy, and parent directory chain durable on disk
+ * before the scheduler persists `committed: true`. Unchanged checks skip this completely so staging
+ * stays zero-fsync in the common case while power loss after `committed` can never lose the marker
+ * or changed baseline bytes.
+ */
+export const fsyncStagedAttempt = (
+  scriptPath: string,
+  scriptsRoot: string,
+  attemptDir: string,
+) => {
+  const markerPath = path.join(attemptDir, ATTEMPT_MARKER)
+  fsyncPathBestEffort(markerPath, false)
+  const stagedBaseline = scriptBaselinePath(stagedScriptPath(attemptDir, scriptPath, scriptsRoot))
+  fsyncPathBestEffort(stagedBaseline, false)
+
+  // Sync the directory chain from the staged baseline's folder up through `.watch-checks`.
+  const resolvedAttempt = path.resolve(attemptDir)
+  const checksDir = path.dirname(path.dirname(resolvedAttempt))
+  let dir = path.resolve(path.dirname(stagedBaseline))
+  const visited = new Set<string>()
+  while (!visited.has(dir)) {
+    visited.add(dir)
+    fsyncPathBestEffort(dir, true)
+    if (dir === checksDir) break
+    const parent = path.dirname(dir)
+    if (parent === dir) break
+    dir = parent
+  }
+  if (!visited.has(checksDir)) {
+    fsyncPathBestEffort(checksDir, true)
+  }
+}
+
 /**
  * Returns true when the attempt's staged baseline copy has the exact same content (or absence)
  * as `startedFrom`, meaning there is no baseline change to promote to disk.

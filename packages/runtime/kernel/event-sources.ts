@@ -608,10 +608,18 @@ const runFileSource = async (source: FileEventSource, health: SourceHealth, sign
         finish({ failure: `Watching ${target} failed: ${errorMessage(error)}` });
       };
 
+      if (signal.aborted) {
+        resolve({});
+        return;
+      }
       try {
         releaseWatcher = acquireSharedDirWatcher(root, isDirectory, isDirectory ? null : name, onChange, onError);
       } catch (error) {
         resolve({ failure: `Can't watch ${target}: ${errorMessage(error)}` });
+        return;
+      }
+      if (signal.aborted) {
+        finish({});
         return;
       }
       signal.addEventListener("abort", onAbort, { once: true });
@@ -624,6 +632,7 @@ const runFileSource = async (source: FileEventSource, health: SourceHealth, sign
     try {
       isDirectory = (await fsp.stat(target)).isDirectory();
     } catch (error) {
+      if (signal.aborted) break;
       const code = (error as NodeJS.ErrnoException).code;
       if (code !== "ENOENT" || !isDirectorySync(path.dirname(target))) {
         health.fail(code === "ENOENT" ? `${target} doesn't exist yet.` : `Can't read ${target}: ${errorMessage(error)}`);
@@ -631,6 +640,7 @@ const runFileSource = async (source: FileEventSource, health: SourceHealth, sign
         continue;
       }
     }
+    if (signal.aborted) break;
     const outcome = await watchOnce(isDirectory);
     if (signal.aborted) break;
     if (outcome.rewatch) continue;

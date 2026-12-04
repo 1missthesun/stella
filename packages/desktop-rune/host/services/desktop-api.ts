@@ -42,7 +42,15 @@ const toUiError = (error: unknown): Error => {
   return new Error(String(error));
 };
 
-const cloneArgs = (args: unknown[]) => args.map(clone);
+const EMPTY_ARGS: unknown[] = [];
+const cloneArgs = (args: unknown[]) => {
+  const n = args.length;
+  if (n === 0) return EMPTY_ARGS;
+  if (n === 1) return [clone(args[0])];
+  const out = new Array(n);
+  for (let i = 0; i < n; i++) out[i] = clone(args[i]);
+  return out;
+};
 
 const tagKind = <F extends Function>(fn: F, kind: "invoke" | "send" | "sync" | "event"): F => {
   (fn as unknown as { __stellaApiKind: string }).__stellaApiKind = kind;

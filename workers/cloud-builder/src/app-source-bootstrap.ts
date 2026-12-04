@@ -10,7 +10,23 @@ const MIN_REMAINING_MS = 10 * 60_000;
 const CACHE_NAME = "stella-app-source-bootstrap-v1";
 const cacheKey = (host: string) => `https://app-source-bootstrap.internal/${host}/upstream`;
 
-let memo: AppSourceRemote | null = null;
+type UpstreamCacheState = {
+  memo: AppSourceRemote | null;
+  inflight: Promise<AppSourceRemote> | null;
+};
+
+// Scoped per Artifacts binding so isolates sharing code (or tests/env swaps) never cross-talk, while
+// bootstrap requests and OwnerGate appSource.remotes/access calls share one cached read token.
+const stateByArtifacts = new WeakMap<Artifacts, UpstreamCacheState>();
+
+const stateFor = (artifacts: Artifacts): UpstreamCacheState => {
+  let state = stateByArtifacts.get(artifacts);
+  if (!state) {
+    state = { memo: null, inflight: null };
+    stateByArtifacts.set(artifacts, state);
+  }
+  return state;
+};
 
 const fresh = (value: AppSourceRemote | null, now = Date.now()) =>
   value !== null && value.expiresAt - MIN_REMAINING_MS > now;
@@ -52,29 +68,54 @@ const mint = async (artifacts: Artifacts): Promise<AppSourceRemote> => {
   }
 };
 
-const upstreamAccess = async (artifacts: Artifacts, host: string): Promise<AppSourceRemote> => {
-  if (fresh(memo)) return memo!;
-  const cache = await edgeCache();
-  const cached = await readEdge(cache, cacheKey(host));
-  if (fresh(cached)) {
-    memo = cached;
-    return cached!;
-  }
-  const minted = await mint(artifacts);
-  const maxAge = Math.max(
-    0,
-    Math.floor(Math.min(CACHE_TTL_MS, minted.expiresAt - MIN_REMAINING_MS - Date.now()) / 1000),
-  );
-  await cache
-    ?.put(
-      cacheKey(host),
-      new Response(JSON.stringify(minted), {
-        headers: { "content-type": "application/json", "cache-control": `max-age=${maxAge}` },
-      }),
-    )
-    .catch(() => {});
-  memo = minted;
-  return minted;
+/**
+ * Shared read-only upstream remote + token, cached in isolate memory and the edge Cache API with
+ * single-flight coalescing so concurrent boots and owner `appSource.remotes` calls fan out one mint.
+ */
+export const readUpstreamRemote = async (
+  artifacts: Artifacts,
+  host: string,
+  waitUntil?: (promise: Promise<unknown>) => void,
+): Promise<AppSourceRemote> => {
+  const state = stateFor(artifacts);
+  if (fresh(state.memo)) return state.memo!;
+  if (state.inflight) return state.inflight;
+
+  const key = cacheKey(host || "default");
+  const pending = (async (): Promise<AppSourceRemote> => {
+    const cache = await edgeCache();
+    const cached = await readEdge(cache, key);
+    if (fresh(cached)) {
+      state.memo = cached;
+      return cached!;
+    }
+    const minted = await mint(artifacts);
+    state.memo = minted;
+    if (cache) {
+      const maxAge = Math.max(
+        0,
+        Math.floor(Math.min(CACHE_TTL_MS, minted.expiresAt - MIN_REMAINING_MS - Date.now()) / 1000),
+      );
+      if (maxAge > 0) {
+        const write = cache
+          .put(
+            key,
+            new Response(JSON.stringify(minted), {
+              headers: { "content-type": "application/json", "cache-control": `max-age=${maxAge}` },
+            }),
+          )
+          .catch(() => {});
+        if (waitUntil) waitUntil(write);
+        else await write;
+      }
+    }
+    return minted;
+  })().finally(() => {
+    if (state.inflight === pending) state.inflight = null;
+  });
+
+  state.inflight = pending;
+  return pending;
 };
 
 // A first install opens Stella from a prebuilt app bundle when one is offered (the launcher's
@@ -95,6 +136,7 @@ const channelOffers = (runeManifest: string | undefined) => {
 export const handleAppSourceBootstrap = async (
   request: Request,
   env: { ARTIFACTS: Artifacts; APP_BUNDLE_MANIFEST_URL?: string; APP_BUNDLE_MANIFEST_URL_RUNE?: string },
+  ctx?: ExecutionContext,
 ): Promise<Response | null> => {
   const url = new URL(request.url);
   if (url.pathname !== APP_SOURCE_BOOTSTRAP_PATH) return null;
@@ -102,7 +144,11 @@ export const handleAppSourceBootstrap = async (
     return Response.json({ error: "Method not allowed" }, { status: 405, headers: { allow: "POST" } });
   }
   try {
-    const upstream = await upstreamAccess(env.ARTIFACTS, url.host);
+    const upstream = await readUpstreamRemote(
+      env.ARTIFACTS,
+      url.host,
+      ctx ? (promise) => ctx.waitUntil(promise) : undefined,
+    );
     return Response.json(
       { upstream, ...bundleOffer(env.APP_BUNDLE_MANIFEST_URL), ...channelOffers(env.APP_BUNDLE_MANIFEST_URL_RUNE) },
       { headers: { "cache-control": "no-store" } },

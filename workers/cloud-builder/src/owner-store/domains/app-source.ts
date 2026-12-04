@@ -8,6 +8,7 @@ import {
   type AppSourceUpdateRequest,
   type AppSourceViews,
 } from "@stella/contracts/backend/app-source";
+import { readUpstreamRemote } from "../../app-source-bootstrap.js";
 import { log } from "../../build-session/shared/keys.js";
 import { array, boolean, empty, nullable, object, optional, string } from "../args.js";
 import { RpcError } from "../errors.js";
@@ -16,6 +17,7 @@ import type { OwnerContext, OwnerDbReader, OwnerDomain } from "../registry.js";
 
 const UPSTREAM_REPO = "upstream";
 const TOKEN_TTL_SECONDS = 60 * 60;
+const TOKEN_MIN_REMAINING_MS = 10 * 60_000;
 const FORK_RETRY_MS = 2_000;
 // Artifacts takes minutes to make a fork (2-4 seen in prod), so asking again every couple of seconds only adds load.
 const FORK_PREPARING_RETRY_MS = 15_000;
@@ -23,6 +25,17 @@ const PREP_KEEP = 16;
 const PREP_KEEP_MS = 14 * 24 * 60 * 60_000;
 // Far more than one account's live requests in a day; the cap only bounds what a misbehaving device can add.
 const REQUESTS_KEEP = 32;
+const PRUNE_INTERVAL_MS = 60 * 60_000;
+
+// Per-OwnerGate DO in-memory cache keys (never shared across owners, cleared on purge).
+const MEM_FORK = "appSource:fork";
+const MEM_FORK_TOKEN = "appSource:forkToken";
+const MEM_FORK_TOKEN_INFLIGHT = "appSource:forkTokenInflight";
+const MEM_FORK_CREATE_INFLIGHT = "appSource:forkCreateInflight";
+const MEM_WEB_RENDERER = "appSource:webRenderer";
+const MEM_AUTO_UPDATE = "appSource:autoUpdate";
+const MEM_PREP_PRUNED_AT = "appSource:prepPrunedAt";
+const MEM_REQ_PRUNED_AT = "appSource:reqPrunedAt";
 
 export const APP_SOURCE_MIGRATION = {
   id: "app-source.1-fork",
@@ -138,6 +151,9 @@ export const webRendererPrefix = (forkName: string) => `web-renderers/${forkName
 export const TREE_SHA_PATTERN = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 
 type ForkRow = { name: string; remote: string; default_branch: string };
+type WebRendererRow = { tree_sha: string; previous_tree_sha: string | null };
+type CachedForkToken = { forkName: string; token: string; expiresAt: number };
+type ForkTokenInflight = { forkName: string; promise: Promise<{ token: string; expiresAt: number } | null> };
 
 const artifactsCode = (error: unknown): string | null =>
   error instanceof Error && error.name === "ArtifactsError"
@@ -181,77 +197,160 @@ const mintToken = async (repo: ArtifactsRepo, scope: "read" | "write") => {
   return { token: minted.plaintext, expiresAt: Date.parse(minted.expiresAt) };
 };
 
-const readFork = (db: OwnerDbReader): ForkRow | null =>
-  db.one<ForkRow>("SELECT name, remote, default_branch FROM app_source_fork WHERE id = 1");
+const readFork = (db: OwnerDbReader): ForkRow | null => {
+  const cached = db.memory?.get(MEM_FORK) as { row: ForkRow | null } | undefined;
+  if (cached !== undefined) return cached.row;
+  const row = db.one<ForkRow>("SELECT name, remote, default_branch FROM app_source_fork WHERE id = 1");
+  db.memory?.set(MEM_FORK, { row });
+  return row;
+};
+
+const setForkCache = (db: OwnerDbReader, row: ForkRow | null): void => {
+  db.memory?.set(MEM_FORK, { row });
+};
+
+const readWebRendererRow = (db: OwnerDbReader): WebRendererRow | null => {
+  const cached = db.memory?.get(MEM_WEB_RENDERER) as { row: WebRendererRow | null } | undefined;
+  if (cached !== undefined) return cached.row;
+  const row = db.one<WebRendererRow>("SELECT tree_sha, previous_tree_sha FROM web_renderer WHERE id = 1");
+  db.memory?.set(MEM_WEB_RENDERER, { row });
+  return row;
+};
+
+const setWebRendererCache = (db: OwnerDbReader, row: WebRendererRow | null): void => {
+  db.memory?.set(MEM_WEB_RENDERER, { row });
+};
 
 // The owner's fork row, making the fork first when there is none (`fresh`: made by this call).
 const ensureFork = async (ctx: OwnerContext): Promise<{ row: ForkRow; fresh: boolean }> => {
   const existing = readFork(ctx.db);
   if (existing) return { row: existing, fresh: false };
-  const artifacts = ctx.env.ARTIFACTS;
-  const name = await forkName(ctx.ownerId);
-  let fork: ForkRow;
-  let createdToken: string | null = null;
-  try {
-    const created = await withRepo(artifacts, UPSTREAM_REPO, (upstream) =>
-      upstream.fork(name, { defaultBranchOnly: true, readOnly: false }),
+  const inflight = ctx.db.memory?.get(MEM_FORK_CREATE_INFLIGHT) as Promise<{ row: ForkRow; fresh: boolean }> | undefined;
+  if (inflight) return inflight;
+
+  const createPromise = (async (): Promise<{ row: ForkRow; fresh: boolean }> => {
+    const artifacts = ctx.env.ARTIFACTS;
+    const name = await forkName(ctx.ownerId);
+    let fork: ForkRow;
+    let createdToken: string | null = null;
+    try {
+      const created = await withRepo(artifacts, UPSTREAM_REPO, (upstream) =>
+        upstream.fork(name, { defaultBranchOnly: true, readOnly: false }),
+      );
+      fork = { name: created.name, remote: created.remote, default_branch: created.defaultBranch };
+      createdToken = created.token;
+    } catch (error) {
+      const code = artifactsCode(error);
+      if (code === "FORK_IN_PROGRESS" || code === "CREATE_IN_PROGRESS") throw preparing();
+      if (code !== "ALREADY_EXISTS") {
+        log("error", "app_source_fork_failed", { code, message: error instanceof Error ? error.message : String(error) });
+        throw error;
+      }
+      // Made by an earlier call that didn't get to record it. Right after a delete of the same name it can answer
+      // not found for a moment; the device's retry finds it.
+      const info = await withRepo(artifacts, name, (repo) => repo.info()).catch(() => null);
+      if (!info) throw preparing();
+      fork = { name: info.name, remote: info.remote, default_branch: info.defaultBranch };
+    }
+    if (createdToken) {
+      // The token a fork comes with is never handed out. Revoking it is tidiness, not something to fail the fork
+      // over: a fork made seconds after its name was deleted can answer not found here for a moment.
+      const token = createdToken;
+      await withRepo(artifacts, name, (repo) => repo.revokeToken(token)).catch((error: unknown) =>
+        log("info", "app_source_fork_token_revoke_failed", {
+          fork: name,
+          message: error instanceof Error ? error.message : String(error),
+        }),
+      );
+    }
+    ctx.db.run(
+      "INSERT OR IGNORE INTO app_source_fork (id, name, remote, default_branch, created_at) VALUES (1, ?, ?, ?, ?)",
+      fork.name,
+      fork.remote,
+      fork.default_branch,
+      ctx.now,
     );
-    fork = { name: created.name, remote: created.remote, default_branch: created.defaultBranch };
-    createdToken = created.token;
+    const stored =
+      ctx.db.one<ForkRow>("SELECT name, remote, default_branch FROM app_source_fork WHERE id = 1") ?? fork;
+    setForkCache(ctx.db, stored);
+    return { row: stored, fresh: true };
+  })().finally(() => {
+    if (ctx.db.memory?.get(MEM_FORK_CREATE_INFLIGHT) === createPromise) {
+      ctx.db.memory.delete(MEM_FORK_CREATE_INFLIGHT);
+    }
+  });
+
+  ctx.db.memory?.set(MEM_FORK_CREATE_INFLIGHT, createPromise);
+  return createPromise;
+};
+
+const publicHost = (url: string | undefined): string => {
+  if (!url) return "default";
+  try {
+    return new URL(url).host || "default";
+  } catch {
+    return "default";
+  }
+};
+
+const upstreamRemote = async (ctx: OwnerContext): Promise<AppSourceRemote> => {
+  try {
+    return await readUpstreamRemote(ctx.env.ARTIFACTS, publicHost(ctx.env.CLOUD_BUILDER_PUBLIC_URL));
   } catch (error) {
     const code = artifactsCode(error);
     if (code === "FORK_IN_PROGRESS" || code === "CREATE_IN_PROGRESS") throw preparing();
-    if (code !== "ALREADY_EXISTS") {
-      log("error", "app_source_fork_failed", { code, message: error instanceof Error ? error.message : String(error) });
-      throw error;
+    if (code === "NOT_FOUND") {
+      throw unavailable("Stella's source has not been published yet.");
     }
-    // Made by an earlier call that didn't get to record it. Right after a delete of the same name it can answer
-    // not found for a moment; the device's retry finds it.
-    const info = await withRepo(artifacts, name, (repo) => repo.info()).catch(() => null);
-    if (!info) throw preparing();
-    fork = { name: info.name, remote: info.remote, default_branch: info.defaultBranch };
+    throw error;
   }
-  if (createdToken) {
-    // The token a fork comes with is never handed out. Revoking it is tidiness, not something to fail the fork
-    // over: a fork made seconds after its name was deleted can answer not found here for a moment.
-    const token = createdToken;
-    await withRepo(artifacts, name, (repo) => repo.revokeToken(token)).catch((error: unknown) =>
-      log("info", "app_source_fork_token_revoke_failed", {
-        fork: name,
-        message: error instanceof Error ? error.message : String(error),
-      }),
-    );
-  }
-  ctx.db.run(
-    "INSERT OR IGNORE INTO app_source_fork (id, name, remote, default_branch, created_at) VALUES (1, ?, ?, ?, ?)",
-    fork.name,
-    fork.remote,
-    fork.default_branch,
-    ctx.now,
-  );
-  return { row: readFork(ctx.db) ?? fork, fresh: true };
 };
-
-const upstreamRemote = (artifacts: Artifacts): Promise<AppSourceRemote> =>
-  withRepo(artifacts, UPSTREAM_REPO, async (repo) => ({
-    remote: (await repo.info()).remote,
-    ...(await mintToken(repo, "read")),
-  }));
 
 // A write token for the owner's fork, or null when its repo is gone (deleted by a cleanup, or out of band). With
 // `dropMissing` the row goes too, so the next device that needs a fork makes a fresh one instead of every call
-// failing NOT_FOUND.
+// failing NOT_FOUND. Cached per owner DO until TOKEN_MIN_REMAINING_MS before expiry and single-flighted.
 const forkToken = async (ctx: OwnerContext, fork: ForkRow, dropMissing: boolean) => {
-  try {
-    return await withRepo(ctx.env.ARTIFACTS, fork.name, (repo) => mintToken(repo, "write"));
-  } catch (error) {
-    if (artifactsCode(error) !== "NOT_FOUND") throw error;
-    if (dropMissing) {
-      log("info", "app_source_fork_missing", { fork: fork.name });
-      ctx.db.run("DELETE FROM app_source_fork WHERE id = 1 AND name = ?", fork.name);
-    }
-    return null;
+  const now = Math.max(Date.now(), ctx.now);
+  const cached = ctx.db.memory?.get(MEM_FORK_TOKEN) as CachedForkToken | undefined;
+  if (cached && cached.forkName === fork.name && cached.expiresAt - TOKEN_MIN_REMAINING_MS > now) {
+    return { token: cached.token, expiresAt: cached.expiresAt };
   }
+  if (dropMissing) {
+    const inflight = ctx.db.memory?.get(MEM_FORK_TOKEN_INFLIGHT) as ForkTokenInflight | undefined;
+    if (inflight && inflight.forkName === fork.name) {
+      return inflight.promise;
+    }
+  }
+
+  const mintPromise = (async () => {
+    try {
+      const minted = await withRepo(ctx.env.ARTIFACTS, fork.name, (repo) => mintToken(repo, "write"));
+      ctx.db.memory?.set(MEM_FORK_TOKEN, {
+        forkName: fork.name,
+        token: minted.token,
+        expiresAt: minted.expiresAt,
+      } satisfies CachedForkToken);
+      return minted;
+    } catch (error) {
+      if (artifactsCode(error) !== "NOT_FOUND") throw error;
+      ctx.db.memory?.delete(MEM_FORK_TOKEN);
+      if (dropMissing) {
+        log("info", "app_source_fork_missing", { fork: fork.name });
+        ctx.db.run("DELETE FROM app_source_fork WHERE id = 1 AND name = ?", fork.name);
+        setForkCache(ctx.db, null);
+      }
+      return null;
+    }
+  })().finally(() => {
+    if (!dropMissing) return;
+    const current = ctx.db.memory?.get(MEM_FORK_TOKEN_INFLIGHT) as ForkTokenInflight | undefined;
+    if (current?.promise === mintPromise) ctx.db.memory?.delete(MEM_FORK_TOKEN_INFLIGHT);
+  });
+
+  if (dropMissing) {
+    ctx.db.memory?.set(MEM_FORK_TOKEN_INFLIGHT, { forkName: fork.name, promise: mintPromise } satisfies ForkTokenInflight);
+  }
+  return mintPromise;
 };
 
 const forkRemote = async (ctx: OwnerContext, create: boolean): Promise<AppSourceForkRemote | null> => {
@@ -276,41 +375,53 @@ const limitAccess = (ctx: OwnerContext) =>
 // desktops from before appSource.remotes call it on every update check, so they keep getting the fork they expect).
 const access = async (ctx: OwnerContext): Promise<AppSourceCalls["appSource.access"]["result"]> => {
   limitAccess(ctx);
-  const fork = await forkRemote(ctx, true);
+  const [fork, upstream] = await Promise.all([forkRemote(ctx, true), upstreamRemote(ctx)]);
   if (!fork) throw preparing();
-  return { fork, upstream: await upstreamRemote(ctx.env.ARTIFACTS) };
+  return { fork, upstream };
 };
 
 // What a device reads: published Stella, and the owner's fork only if one exists. Most owners never change Stella,
 // and every fork is billed as a full copy of the source, so reading never makes one.
 const remotes = async (ctx: OwnerContext): Promise<AppSourceCalls["appSource.remotes"]["result"]> => {
   limitAccess(ctx);
-  return { fork: await forkRemote(ctx, false), upstream: await upstreamRemote(ctx.env.ARTIFACTS) };
+  const [fork, upstream] = await Promise.all([forkRemote(ctx, false), upstreamRemote(ctx)]);
+  return { fork, upstream };
 };
 
-const forkNameOf = (db: OwnerDbReader) =>
-  db.one<{ name: string }>("SELECT name FROM app_source_fork WHERE id = 1")?.name ?? null;
+const forkNameOf = (db: OwnerDbReader) => readFork(db)?.name ?? null;
 
 const webRenderer = (ctx: OwnerContext): AppSourceCalls["appSource.webRenderer"]["result"] => {
   const fork = forkNameOf(ctx.db);
-  const row = ctx.db.one<{ tree_sha: string }>("SELECT tree_sha FROM web_renderer WHERE id = 1");
-  return fork && row ? { path: `u/${fork}/${row.tree_sha}/` } : null;
+  if (!fork) return null;
+  const row = readWebRendererRow(ctx.db);
+  return row ? { path: `u/${fork}/${row.tree_sha}/` } : null;
+};
+
+const webRendererFork = (ctx: OwnerContext) => {
+  const fork = forkNameOf(ctx.db);
+  if (!fork) return { forkName: null, treeSha: null, previousTreeSha: null };
+  const row = readWebRendererRow(ctx.db);
+  return {
+    forkName: fork,
+    treeSha: row?.tree_sha ?? null,
+    previousTreeSha: row?.previous_tree_sha ?? null,
+  };
 };
 
 const recordWebRenderer = (ctx: OwnerContext, args: unknown): { retired: string | null } => {
   const { treeSha } = object({ treeSha: string({ pattern: TREE_SHA_PATTERN }) })(args);
-  const row = ctx.db.one<{ tree_sha: string; previous_tree_sha: string | null }>(
-    "SELECT tree_sha, previous_tree_sha FROM web_renderer WHERE id = 1",
-  );
+  const row = readWebRendererRow(ctx.db);
   if (row?.tree_sha === treeSha) return { retired: null };
+  const nextPrevious = row?.tree_sha ?? null;
   ctx.db.run(
     `INSERT INTO web_renderer (id, tree_sha, previous_tree_sha, uploaded_at) VALUES (1, ?, ?, ?)
      ON CONFLICT (id) DO UPDATE SET tree_sha = excluded.tree_sha,
        previous_tree_sha = excluded.previous_tree_sha, uploaded_at = excluded.uploaded_at`,
     treeSha,
-    row?.tree_sha ?? null,
+    nextPrevious,
     ctx.now,
   );
+  setWebRendererCache(ctx.db, { tree_sha: treeSha, previous_tree_sha: nextPrevious });
   const retired = row?.previous_tree_sha ?? null;
   return { retired: retired && retired !== treeSha ? retired : null };
 };
@@ -410,16 +521,17 @@ const liveRequestFor = (db: OwnerDbReader, now: number, version: string) =>
     now - UPDATE_REQUEST_TTL_MS,
   );
 
-const updateFor = (db: OwnerDbReader, now: number, version: string) =>
-  updateOf(version, readPrepRow(db, version), liveRequestFor(db, now, version));
-
 const updateView = (db: OwnerDbReader, now: number) => {
   const prepared = db.all<PrepRow>("SELECT * FROM app_source_update_prep ORDER BY updated_at");
   const requests = liveRequests(db, now);
   const requestOfVersion = new Map(requests.map((row) => [row.version, row]));
-  const updates = prepared.map((row) => updateOf(row.version, row, requestOfVersion.get(row.version) ?? null));
+  const preparedVersions = new Set<string>();
+  const updates = prepared.map((row) => {
+    preparedVersions.add(row.version);
+    return updateOf(row.version, row, requestOfVersion.get(row.version) ?? null);
+  });
   for (const request of requests) {
-    if (!prepared.some((row) => row.version === request.version)) updates.push(updateOf(request.version, null, request));
+    if (!preparedVersions.has(request.version)) updates.push(updateOf(request.version, null, request));
   }
   // Desktops from before per-version preparation read one row: the most recently touched version, as it was.
   const latest = updates.reduce<AppSourceUpdate | null>(
@@ -429,14 +541,9 @@ const updateView = (db: OwnerDbReader, now: number) => {
   return { update: latest, updates, requests: requests.map(requestOf) };
 };
 
-// Preparation is per version, so a merge claim or result for one release never touches another's (or any Update
-// request). Old versions' rows go once nobody has touched them for a while.
-const prepRowFor = (ctx: OwnerContext, version: string): PrepRow => {
-  ctx.db.run(
-    "INSERT OR IGNORE INTO app_source_update_prep (version, updated_at) VALUES (?, ?)",
-    version,
-    ctx.now,
-  );
+const maybePrunePrep = (ctx: OwnerContext, version: string, inserted: boolean): void => {
+  const lastPruned = (ctx.db.memory?.get(MEM_PREP_PRUNED_AT) as number | undefined) ?? 0;
+  if (!inserted && ctx.now - lastPruned < PRUNE_INTERVAL_MS) return;
   ctx.db.run(
     `DELETE FROM app_source_update_prep WHERE version != ? AND (updated_at <= ? OR version NOT IN
        (SELECT version FROM app_source_update_prep ORDER BY updated_at DESC LIMIT ?))`,
@@ -444,75 +551,137 @@ const prepRowFor = (ctx: OwnerContext, version: string): PrepRow => {
     ctx.now - PREP_KEEP_MS,
     PREP_KEEP,
   );
-  return readPrepRow(ctx.db, version)!;
+  ctx.db.memory?.set(MEM_PREP_PRUNED_AT, ctx.now);
 };
 
-const updateResult = (ctx: OwnerContext, version: string) => ({ update: updateFor(ctx.db, ctx.now, version) });
+const maybePruneRequests = (ctx: OwnerContext, inserted: boolean): void => {
+  const lastPruned = (ctx.db.memory?.get(MEM_REQ_PRUNED_AT) as number | undefined) ?? 0;
+  if (!inserted && ctx.now - lastPruned < PRUNE_INTERVAL_MS) return;
+  ctx.db.run(
+    `DELETE FROM app_source_update_request WHERE requested_at <= ? OR version NOT IN
+       (SELECT version FROM app_source_update_request ORDER BY requested_at DESC LIMIT ?)`,
+    ctx.now - UPDATE_REQUEST_TTL_MS,
+    REQUESTS_KEEP,
+  );
+  ctx.db.memory?.set(MEM_REQ_PRUNED_AT, ctx.now);
+};
 
 const limitUpdates = (ctx: OwnerContext, name: string) =>
   enforceOwnerRateLimit(ctx.db, ctx.now, name, { count: 60, windowMs: 60_000 }, "Too many update requests. Please wait a moment.");
 
 const claimUpdate = (ctx: OwnerContext, args: AppSourceCalls["appSource.claimUpdate"]["args"]) => {
   limitUpdates(ctx, "appSource.claimUpdate");
-  const row = prepRowFor(ctx, args.version);
-  const stale = ctx.now - (row.preparer_at ?? 0) >= UPDATE_PREPARER_STALE_MS;
-  const held = row.preparer_device_id !== null && row.preparer_device_id !== args.deviceId && !stale;
+  const existing = readPrepRow(ctx.db, args.version);
+  const stale = existing ? ctx.now - (existing.preparer_at ?? 0) >= UPDATE_PREPARER_STALE_MS : true;
+  const held = existing !== null && existing.preparer_device_id !== null && existing.preparer_device_id !== args.deviceId && !stale;
   // A claim whose computer went quiet passes on, even after its model merge
   // gave up (its merge task never came back), so the next computer's task is
   // still the only one. What the model left unresolved is kept only for the
   // same starting point.
-  if (row.result_sha === null && !held && (row.unresolved === null || stale)) {
+  let row = existing;
+  if (!existing || (existing.result_sha === null && !held && (existing.unresolved === null || stale))) {
+    const nextUnresolved = existing && existing.preparer_base === args.base ? existing.unresolved : null;
     ctx.db.run(
-      `UPDATE app_source_update_prep SET preparer_device_id = ?, preparer_device = ?, preparer_base = ?,
-         preparer_at = ?, unresolved = CASE WHEN preparer_base = ? THEN unresolved ELSE NULL END,
-         updated_at = ? WHERE version = ?`,
+      `INSERT INTO app_source_update_prep (version, preparer_device_id, preparer_device, preparer_base, preparer_at, unresolved, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT (version) DO UPDATE SET preparer_device_id = excluded.preparer_device_id,
+         preparer_device = excluded.preparer_device, preparer_base = excluded.preparer_base,
+         preparer_at = excluded.preparer_at, unresolved = excluded.unresolved, updated_at = excluded.updated_at`,
+      args.version,
       args.deviceId,
       args.device,
       args.base,
       ctx.now,
-      args.base,
+      nextUnresolved,
       ctx.now,
-      args.version,
     );
+    maybePrunePrep(ctx, args.version, existing === null);
+    row = {
+      version: args.version,
+      preparer_device_id: args.deviceId,
+      preparer_device: args.device,
+      preparer_base: args.base,
+      preparer_at: ctx.now,
+      result_sha: existing?.result_sha ?? null,
+      result_base: existing?.result_base ?? null,
+      result_device_id: existing?.result_device_id ?? null,
+      result_device: existing?.result_device ?? null,
+      unresolved: nextUnresolved,
+      updated_at: ctx.now,
+    };
   }
-  return updateResult(ctx, args.version);
+  return { update: updateOf(args.version, row, liveRequestFor(ctx.db, ctx.now, args.version)) };
 };
 
 const updatePrepared = (ctx: OwnerContext, args: AppSourceCalls["appSource.updatePrepared"]["args"]) => {
   limitUpdates(ctx, "appSource.updatePrepared");
-  const row = prepRowFor(ctx, args.version);
+  const existing = readPrepRow(ctx.db, args.version);
+  let row = existing;
   if (args.result) {
     // The one result is the claim holder's (or anyone's while no claim is live), so a computer whose claim passed on
     // can't record over, or publish against, the merge of the computer that took it. Recording it again is harmless.
     const open =
-      row.preparer_device_id === null ||
-      row.preparer_device_id === args.deviceId ||
-      ctx.now - (row.preparer_at ?? 0) >= UPDATE_PREPARER_STALE_MS;
-    if ((row.result_sha === null && open) || row.result_device_id === args.deviceId) {
+      !existing ||
+      existing.preparer_device_id === null ||
+      existing.preparer_device_id === args.deviceId ||
+      ctx.now - (existing.preparer_at ?? 0) >= UPDATE_PREPARER_STALE_MS;
+    const sameResult =
+      existing !== null &&
+      existing.result_sha === args.result &&
+      existing.result_base === args.base &&
+      existing.result_device_id === args.deviceId &&
+      existing.result_device === args.device &&
+      existing.unresolved === null;
+    if (!sameResult && (((!existing || existing.result_sha === null) && open) || existing?.result_device_id === args.deviceId)) {
       ctx.db.run(
-        `UPDATE app_source_update_prep SET result_sha = ?, result_base = ?, result_device_id = ?,
-           result_device = ?, unresolved = NULL, updated_at = ? WHERE version = ?`,
+        `INSERT INTO app_source_update_prep (version, result_sha, result_base, result_device_id, result_device, unresolved, updated_at)
+         VALUES (?, ?, ?, ?, ?, NULL, ?)
+         ON CONFLICT (version) DO UPDATE SET result_sha = excluded.result_sha, result_base = excluded.result_base,
+           result_device_id = excluded.result_device_id, result_device = excluded.result_device,
+           unresolved = NULL, updated_at = excluded.updated_at`,
+        args.version,
         args.result,
         args.base,
         args.deviceId,
         args.device,
         ctx.now,
-        args.version,
       );
+      maybePrunePrep(ctx, args.version, existing === null);
+      row = {
+        version: args.version,
+        preparer_device_id: existing?.preparer_device_id ?? null,
+        preparer_device: existing?.preparer_device ?? null,
+        preparer_base: existing?.preparer_base ?? null,
+        preparer_at: existing?.preparer_at ?? null,
+        result_sha: args.result,
+        result_base: args.base,
+        result_device_id: args.deviceId,
+        result_device: args.device,
+        unresolved: null,
+        updated_at: ctx.now,
+      };
     }
-  } else if (row.result_sha === null && row.preparer_device_id === args.deviceId) {
+  } else if (existing !== null && existing.result_sha === null && existing.preparer_device_id === args.deviceId) {
     // Its model merge gave up, so nobody is merging any more: the claim passes on at once, as a quiet computer's does,
     // and the next computer to start a merge task takes it (keeping what was unresolved, at the same starting point)
     // instead of waiting on this one, which may itself be waiting on that computer's update.
+    const unresolvedJson = JSON.stringify(args.unresolved ?? []);
     ctx.db.run(
       // preparer_at 0: no live claim (as a missing one reads), however the computers' clocks differ.
       "UPDATE app_source_update_prep SET unresolved = ?, preparer_at = 0, updated_at = ? WHERE version = ?",
-      JSON.stringify(args.unresolved ?? []),
+      unresolvedJson,
       ctx.now,
       args.version,
     );
+    maybePrunePrep(ctx, args.version, false);
+    row = {
+      ...existing,
+      unresolved: unresolvedJson,
+      preparer_at: 0,
+      updated_at: ctx.now,
+    };
   }
-  return updateResult(ctx, args.version);
+  return { update: updateOf(args.version, row, liveRequestFor(ctx.db, ctx.now, args.version)) };
 };
 
 const applyUpdate = (ctx: OwnerContext, args: AppSourceCalls["appSource.applyUpdate"]["args"]) => {
@@ -532,29 +701,54 @@ const applyUpdate = (ctx: OwnerContext, args: AppSourceCalls["appSource.applyUpd
     args.device,
     at,
   );
-  ctx.db.run(
-    `DELETE FROM app_source_update_request WHERE requested_at <= ? OR version NOT IN
-       (SELECT version FROM app_source_update_request ORDER BY requested_at DESC LIMIT ?)`,
-    ctx.now - UPDATE_REQUEST_TTL_MS,
-    REQUESTS_KEEP,
-  );
-  return updateResult(ctx, args.version);
+  maybePruneRequests(ctx, last === null);
+  const request: RequestRow = {
+    version: args.version,
+    device_id: args.deviceId,
+    device: args.device,
+    requested_at: at,
+  };
+  return { update: updateOf(args.version, readPrepRow(ctx.db, args.version), request) };
 };
 
+// Direct SQLite read for `appSource.update` live view so trackingReader always records table deps.
 const readAutoUpdate = (db: OwnerDbReader): boolean | null => {
   const row = db.one<{ auto_update: number }>("SELECT auto_update FROM app_source_settings WHERE id = 1");
   return row ? row.auto_update !== 0 : null;
 };
 
+const readAutoUpdateCached = (db: OwnerDbReader): boolean | null => {
+  const cached = db.memory?.get(MEM_AUTO_UPDATE) as { value: boolean | null } | undefined;
+  if (cached !== undefined) return cached.value;
+  const value = readAutoUpdate(db);
+  db.memory?.set(MEM_AUTO_UPDATE, { value });
+  return value;
+};
+
 const setAutoUpdate = (ctx: OwnerContext, args: AppSourceCalls["appSource.setAutoUpdate"]["args"]) => {
   limitUpdates(ctx, "appSource.setAutoUpdate");
+  if (readAutoUpdateCached(ctx.db) === args.on) {
+    return { autoUpdate: args.on };
+  }
   ctx.db.run(
     `INSERT INTO app_source_settings (id, auto_update, updated_at) VALUES (1, ?, ?)
      ON CONFLICT (id) DO UPDATE SET auto_update = excluded.auto_update, updated_at = excluded.updated_at`,
     args.on ? 1 : 0,
     ctx.now,
   );
+  ctx.db.memory?.set(MEM_AUTO_UPDATE, { value: args.on });
   return { autoUpdate: args.on };
+};
+
+const clearOwnerMemory = (db: OwnerDbReader): void => {
+  db.memory?.delete(MEM_FORK);
+  db.memory?.delete(MEM_FORK_TOKEN);
+  db.memory?.delete(MEM_FORK_TOKEN_INFLIGHT);
+  db.memory?.delete(MEM_FORK_CREATE_INFLIGHT);
+  db.memory?.delete(MEM_WEB_RENDERER);
+  db.memory?.delete(MEM_AUTO_UPDATE);
+  db.memory?.delete(MEM_PREP_PRUNED_AT);
+  db.memory?.delete(MEM_REQ_PRUNED_AT);
 };
 
 const COMMIT_SHA = { pattern: /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/ };
@@ -579,12 +773,13 @@ export const appSourceDomain = {
     APP_SOURCE_UPDATE_DELIVERY_MIGRATION,
   ],
   internal: {
-    "appSource.webRendererFork": (ctx: OwnerContext) => ({ forkName: forkNameOf(ctx.db) }),
+    "appSource.webRendererFork": webRendererFork,
     "appSource.recordWebRenderer": recordWebRenderer,
   },
   purge: async (ctx: OwnerContext) => {
     // The fork's name follows from the owner, so a fork whose row never landed is found (and deleted) too.
     const fork = forkNameOf(ctx.db) ?? (await forkName(ctx.ownerId));
+    clearOwnerMemory(ctx.db);
     ctx.db.run("DELETE FROM web_renderer");
     ctx.db.run("DELETE FROM app_source_fork_push");
     ctx.db.run("DELETE FROM app_source_update_prep");
@@ -600,6 +795,8 @@ export const appSourceDomain = {
       if (artifactsCode(error) !== "NOT_FOUND") throw error;
     }
     ctx.db.run("DELETE FROM app_source_fork");
+    setForkCache(ctx.db, null);
+    setWebRendererCache(ctx.db, null);
     return { pending: false };
   },
   calls: {

@@ -13,6 +13,8 @@ const MAX_TAR_BYTES = 64 * 1024 * 1024;
 const MAX_FILES = 800;
 const PUT_CONCURRENCY = 16;
 const FORK_NAME_PATTERN = /^u-[0-9a-f]{24}$/;
+const SERVE_CACHE_NAME = "stella-web-renderer-v1";
+const IMMUTABLE_CACHE_CONTROL = "public, max-age=31536000, immutable";
 
 type WebRendererEnv = Pick<Cloudflare.Env, "OWNER_GATES" | "CLOUD_BUILDER_PUBLIC_URL" | "APP_BUILDS">;
 
@@ -51,6 +53,22 @@ const cleanPath = (raw: string): string | null => {
   if (!path || path.startsWith("/") || path.includes("\\")) return null;
   const parts = path.split("/");
   return parts.some((part) => part === "" || part === "." || part === "..") ? null : path;
+};
+
+const etagMatches = (ifNoneMatch: string | null, etag: string | null): boolean => {
+  if (!ifNoneMatch || !etag) return false;
+  const trimmed = ifNoneMatch.trim();
+  if (trimmed === "*") return true;
+  const target = etag.replace(/^W\//u, "");
+  return trimmed.split(",").some((part) => part.trim().replace(/^W\//u, "") === target);
+};
+
+const openServeCache = async (): Promise<Cache | null> => {
+  try {
+    return typeof caches === "undefined" ? null : await caches.open(SERVE_CACHE_NAME);
+  } catch {
+    return null;
+  }
 };
 
 const decoder = new TextDecoder();
@@ -105,6 +123,33 @@ const ownerInternal = async (
   return response.value;
 };
 
+const putFiles = async (
+  bucket: R2Bucket,
+  prefix: string,
+  files: Array<{ path: string; bytes: Uint8Array }>,
+): Promise<void> => {
+  const workers = Math.min(PUT_CONCURRENCY, files.length);
+  let next = 0;
+  let failed = false;
+  const worker = async () => {
+    while (!failed) {
+      const index = next;
+      if (index >= files.length) return;
+      next = index + 1;
+      const file = files[index]!;
+      try {
+        await bucket.put(`${prefix}${file.path}`, file.bytes, {
+          httpMetadata: { contentType: contentTypeOf(file.path) },
+        });
+      } catch (error) {
+        failed = true;
+        throw error;
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: workers }, () => worker()));
+};
+
 const upload = async (
   request: Request,
   env: WebRendererEnv,
@@ -129,24 +174,32 @@ const upload = async (
 
   try {
     const ownerGeneration = (await ownerGateStub(env.OWNER_GATES, caller.ownerId).snapshot()).ownerGeneration;
-    const { forkName } = (await ownerInternal(env, caller.ownerId, ownerGeneration, "appSource.webRendererFork", {})) as {
+    const {
+      forkName,
+      treeSha: currentTreeSha,
+      previousTreeSha,
+    } = (await ownerInternal(env, caller.ownerId, ownerGeneration, "appSource.webRendererFork", {})) as {
       forkName: string | null;
+      treeSha?: string | null;
+      previousTreeSha?: string | null;
     };
     if (!forkName) return fail(409, "You have no copy of Stella's source yet.");
     const prefix = `${webRendererPrefix(forkName)}${treeSha}/`;
-    for (let index = 0; index < files.length; index += PUT_CONCURRENCY) {
-      await Promise.all(
-        files.slice(index, index + PUT_CONCURRENCY).map((file) =>
-          env.APP_BUILDS.put(`${prefix}${file.path}`, file.bytes, {
-            httpMetadata: { contentType: contentTypeOf(file.path) },
-          }),
-        ),
-      );
+
+    // Renderer IDs are immutable hashes of the git tree and only recorded after every file lands in R2.
+    // If this tree is already current or previous and present in R2, skip re-uploading every asset.
+    const alreadyKnown = currentTreeSha === treeSha || previousTreeSha === treeSha;
+    const alreadyStored = alreadyKnown ? (await env.APP_BUILDS.head(`${prefix}index.html`)) !== null : false;
+    if (!alreadyStored) {
+      await putFiles(env.APP_BUILDS, prefix, files);
     }
-    const { retired } = (await ownerInternal(env, caller.ownerId, ownerGeneration, "appSource.recordWebRenderer", {
-      treeSha,
-    })) as { retired: string | null };
-    if (retired) waitUntil(sweep(env.APP_BUILDS, `${webRendererPrefix(forkName)}${retired}/`));
+
+    if (!alreadyStored || currentTreeSha !== treeSha) {
+      const { retired } = (await ownerInternal(env, caller.ownerId, ownerGeneration, "appSource.recordWebRenderer", {
+        treeSha,
+      })) as { retired: string | null };
+      if (retired) waitUntil(sweep(env.APP_BUILDS, `${webRendererPrefix(forkName)}${retired}/`));
+    }
     return Response.json({ path: `u/${forkName}/${treeSha}/`, files: files.length });
   } catch (error) {
     const code = (error as { code?: string }).code;
@@ -168,7 +221,20 @@ const sweep = async (bucket: R2Bucket, prefix: string) => {
   } while (cursor);
 };
 
-const serve = async (request: Request, env: WebRendererEnv, rest: string): Promise<Response> => {
+const assetHeaders = (contentType: string, etag: string, size?: number): Record<string, string> => ({
+  "content-type": contentType,
+  "cache-control": IMMUTABLE_CACHE_CONTROL,
+  "x-content-type-options": "nosniff",
+  etag,
+  ...(typeof size === "number" ? { "content-length": String(size) } : {}),
+});
+
+const serve = async (
+  request: Request,
+  env: WebRendererEnv,
+  rest: string,
+  waitUntil: (promise: Promise<unknown>) => void,
+): Promise<Response> => {
   if (request.method !== "GET" && request.method !== "HEAD") return fail(405, "Method not allowed.");
   const [forkName = "", treeSha = "", ...parts] = rest.split("/");
   const file = parts.length === 0 || parts.at(-1) === "" ? [...parts.filter(Boolean), "index.html"].join("/") : parts.join("/");
@@ -181,16 +247,72 @@ const serve = async (request: Request, env: WebRendererEnv, rest: string): Promi
   if (!FORK_NAME_PATTERN.test(forkName) || !TREE_SHA_PATTERN.test(treeSha) || !path) {
     return fail(404, "Not found.");
   }
-  const object = await env.APP_BUILDS.get(`${webRendererPrefix(forkName)}${treeSha}/${path}`);
+
+  const ifNoneMatch = request.headers.get("if-none-match");
+  const cacheKey = `https://web-renderer.internal/${forkName}/${treeSha}/${path}`;
+  const cache = await openServeCache();
+  const cached = await cache?.match(cacheKey).catch(() => undefined);
+  if (cached && cached.ok) {
+    const etag = cached.headers.get("etag");
+    if (etagMatches(ifNoneMatch, etag)) {
+      await cached.body?.cancel().catch(() => {});
+      return new Response(null, {
+        status: 304,
+        headers: {
+          "cache-control": IMMUTABLE_CACHE_CONTROL,
+          "x-content-type-options": "nosniff",
+          ...(etag ? { etag } : {}),
+        },
+      });
+    }
+    if (request.method === "HEAD") {
+      await cached.body?.cancel().catch(() => {});
+      return new Response(null, { status: 200, headers: cached.headers });
+    }
+    return cached;
+  }
+
+  const key = `${webRendererPrefix(forkName)}${treeSha}/${path}`;
+  if (request.method === "HEAD") {
+    const head = await env.APP_BUILDS.head(key);
+    if (!head) return fail(404, "Not found.");
+    const headers = assetHeaders(head.httpMetadata?.contentType ?? contentTypeOf(path), head.httpEtag, head.size);
+    if (etagMatches(ifNoneMatch, head.httpEtag)) {
+      return new Response(null, {
+        status: 304,
+        headers: {
+          "cache-control": IMMUTABLE_CACHE_CONTROL,
+          "x-content-type-options": "nosniff",
+          etag: head.httpEtag,
+        },
+      });
+    }
+    return new Response(null, { status: 200, headers });
+  }
+
+  const object = ifNoneMatch
+    ? await env.APP_BUILDS.get(key, { onlyIf: new Headers({ "if-none-match": ifNoneMatch }) })
+    : await env.APP_BUILDS.get(key);
   if (!object) return fail(404, "Not found.");
-  return new Response(request.method === "HEAD" ? null : object.body, {
-    headers: {
-      "content-type": object.httpMetadata?.contentType ?? contentTypeOf(path),
-      "cache-control": "public, max-age=31536000, immutable",
-      "x-content-type-options": "nosniff",
-      etag: object.httpEtag,
-    },
-  });
+  const headers = assetHeaders(object.httpMetadata?.contentType ?? contentTypeOf(path), object.httpEtag, object.size);
+  const body = "body" in object ? (object as R2ObjectBody).body : null;
+  if (!body || etagMatches(ifNoneMatch, object.httpEtag)) {
+    if (body) await body.cancel().catch(() => {});
+    return new Response(null, {
+      status: 304,
+      headers: {
+        "cache-control": IMMUTABLE_CACHE_CONTROL,
+        "x-content-type-options": "nosniff",
+        etag: object.httpEtag,
+      },
+    });
+  }
+
+  const response = new Response(body, { status: 200, headers });
+  if (cache) {
+    waitUntil(cache.put(cacheKey, response.clone()).catch(() => {}));
+  }
+  return response;
 };
 
 export const handleWebRendererRoute = async (
@@ -200,7 +322,7 @@ export const handleWebRendererRoute = async (
 ): Promise<Response | null> => {
   const path = new URL(request.url).pathname;
   if (path.startsWith(WEB_RENDERER_PUBLIC_PREFIX)) {
-    return await serve(request, env, path.slice(WEB_RENDERER_PUBLIC_PREFIX.length));
+    return await serve(request, env, path.slice(WEB_RENDERER_PUBLIC_PREFIX.length), waitUntil);
   }
   if (!path.startsWith(WEB_RENDERER_UPLOAD_PREFIX)) return null;
   const treeSha = path.slice(WEB_RENDERER_UPLOAD_PREFIX.length);

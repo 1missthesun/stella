@@ -45,6 +45,47 @@ export const VIDEO_PAGES: ProblemPage[] = [
     lastChecked: "2026-11-24",
   }),
   shortGuide({
+    slug: "compress-video-for-discord",
+    niche: "video",
+    searchPhrases: [
+      "compress video for discord",
+      "compress video to 10mb",
+      "make video smaller for discord",
+      "discord file too large video",
+      "shrink phone video to send",
+    ],
+    title: "Compress a video for Discord, full length and still sharp",
+    description:
+      "Video too big for Discord? Ask Stella (stella.sh) to shrink it under 10 MB or 20 MB on your computer, full length with sound, next to the original.",
+    h1: "Compress a video for Discord",
+    short: "Compress a video for Discord",
+    lede: "A phone video small enough to send on Discord, with nothing cut.",
+    answer:
+      "To compress a video for Discord, bring it down to 720p and pick the quality that lands just under the size limit. Stella (stella.sh) works that out from a plain sentence, keeps the whole video and its sound, and saves the small copy beside the original.",
+    gets: ["Just under the size you name", "Every second and the sound kept", "The original left as it was"],
+    prompt: "Make VID_20261129_174512.mp4 in my Downloads under 10 MB so I can send it on Discord.",
+    demo: {
+      ack: "Sure. Shrinking it under 10 MB.",
+      task: "Shrinking your video for Discord",
+      rows: ["Working out the size it needs", "Bringing it down to 720p", "Checking the picture still looks good"],
+      reply:
+        "Done. It went from **184 MB to 9.4 MB**, all 1:23 kept with sound. It's next to the original in Downloads.",
+      files: ["VID_20261129_174512_discord.mp4"],
+    },
+    faq: [
+      ["What is Discord's file size limit?", "20 MB per file on a free account since August 2026, up from 10 MB. Nitro Basic allows 50 MB and Nitro 500 MB."],
+      ["Why ask for 10 MB then?", "It sends on every Discord account and many other apps, and a short phone clip still looks good at that size. Ask for 20 MB for a sharper picture."],
+    ],
+    byHand: [
+      "In the free HandBrake, open the video and pick the Fast 720p30 preset.",
+      "On the Video tab choose Avg Bitrate and tick 2-Pass Encoding. An 83-second clip under 10 MB needs about 850 kbps.",
+      "Still too big? Trim it, drop to 480p, or upload it elsewhere and paste the link.",
+    ],
+    related: ["video/convert-mkv-to-mp4", "video/cut-out-part-of-video", "files-folders/zip-file-too-large-to-email"],
+    platforms: ["windows", "mac", "linux"],
+    lastChecked: "2026-12-04",
+  }),
+  shortGuide({
     slug: "convert-mkv-to-mp4",
     niche: "video",
     searchPhrases: [

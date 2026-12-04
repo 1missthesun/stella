@@ -41,7 +41,7 @@ export const NICHES: Niche[] = [
       { title: "YouTube videos.", slugs: ["edit-raw-footage-into-youtube-video", "remove-filler-words-from-video", "add-b-roll-to-video", "make-youtube-intro", "make-gaming-montage", "color-match-clips"] },
       { title: "Weddings, years and memories.", slugs: ["make-wedding-video-from-phone-clips", "make-recap-video"] },
       { title: "Cuts, captions and sound.", slugs: ["cut-silences-from-video", "add-music-to-video", "crop-video-to-vertical", "cut-out-part-of-video", "speed-up-video", "reverse-video"] },
-      { title: "Fix, shrink and convert.", slugs: ["stabilize-shaky-video", "convert-mkv-to-mp4", "make-gif-from-video"] },
+      { title: "Fix, shrink and convert.", slugs: ["compress-video-for-discord", "stabilize-shaky-video", "convert-mkv-to-mp4", "make-gif-from-video"] },
     ],
   },
   {
@@ -401,7 +401,7 @@ export const NICHES: Niche[] = [
     h1: "Files and folders, opened and tidied.",
     title: "Files and folders: open RAR and 7z, unzip, rename, search",
     description:
-      "Open RAR and 7z files, unzip many zips at once, rename files in bulk, search inside documents and split folders for email. Just ask Stella (stella.sh).",
+      "Open RAR and 7z files, unzip many zips at once, merge PDFs, rename files in bulk, search inside documents and split folders for email. Just ask Stella (stella.sh).",
     intro:
       "Open it, rename it, find it, shrink it. Tell Stella (stella.sh) what you need done with your files.",
   },

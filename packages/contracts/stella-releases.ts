@@ -201,6 +201,24 @@ export const releaseTimeLabel = (
 export const stellaReleases: readonly StellaRelease[] = [
   {
     date: "2026-12-04",
+    release: 84,
+    title: "Helpers that keep working, and Recently deleted in Drive",
+    summary: "Stella's helpers do their work in code and pick up long jobs when they finish, Drive files can be deleted and restored, and dictation on this computer uses far less memory.",
+    tags: ["Improvements", "Fixes"],
+    highlights: [
+      "Stella's helpers, on this computer and in the cloud, now work through code: they get more done per step, start long jobs in the background and pick back up when those finish.",
+      "Delete files and folders in Drive from Files or the viewer; they go to Recently deleted, where you can restore them or delete them for good.",
+      "Dictation on this computer loads almost instantly and uses about 100 MB of memory, and the new voice model arrives in the background without interrupting you.",
+    ],
+    more: [
+      "Stella installs and runs on Ubuntu 22.04, Debian 12 and Chromebooks.",
+      "Cloud tasks can make Views and use Drive, just like on your computer.",
+      "A View's preview in chat always matches its latest version.",
+      "Web chat says plainly what it can do before you sign in, and its notices fit narrow screens.",
+    ],
+  },
+  {
+    date: "2026-12-04",
     at: "2026-12-04T11:06:05Z",
     release: 83,
     title: "Steadier updates, and your message survives sign-in",

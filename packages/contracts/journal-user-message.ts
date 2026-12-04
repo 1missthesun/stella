@@ -129,11 +129,13 @@ export const journalUserMessage = (
       : [],
   );
   const declaredFiles = declaredFilesOf(payload);
-  const attached = drivePaths.length > 0 || inlineImages.length > 0 || declaredFiles.length > 0;
+  const attachmentsOnly =
+    asRecord(asRecord(payload.metadata)?.context)?.attachmentsOnly === true &&
+    prompt.text.trim() === ATTACHED_FILES_ONLY_PROMPT;
   const text =
     displayText ??
     ((prompt.text === PASTED_TEXT_ONLY_PROMPT && displayContext?.pastedTexts?.length) ||
-    (prompt.text.trim() === ATTACHED_FILES_ONLY_PROMPT && attached)
+    attachmentsOnly
       ? ""
       : prompt.text);
   return {

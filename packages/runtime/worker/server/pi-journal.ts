@@ -1,4 +1,8 @@
-import { ATTACHED_FILES_ONLY_PROMPT, withAttachmentPreamble } from "@stella/contracts/chat-attachments";
+import {
+  ATTACHED_FILES_ONLY_PROMPT,
+  withAttachmentPreamble,
+  withAttachmentsOnlyDisplay,
+} from "@stella/contracts/chat-attachments";
 import { PASTED_TEXT_ONLY_PROMPT } from "@stella/contracts/pasted-text";
 import { putSignedUpload } from "@stella/contracts/request-deadline";
 import { noteServerDate } from "@stella/contracts/server-clock";
@@ -300,11 +304,13 @@ export const cloudJournalFor = (
       const prompt = listed.length
         ? withAttachmentPreamble(message.prompt, listed.map((upload) => upload.path))
         : message.prompt;
-      const context = relayContext(message.context);
+      const relayed = relayContext(message.context);
+      const attachmentsOnly = !prompt && !relayed?.text;
+      const context = attachmentsOnly ? withAttachmentsOnlyDisplay(relayed) : relayed;
       const body: CloudTurnStartRequest = {
         protocol: TURN_PLANE_PROTOCOL,
         clientMsgId,
-        prompt: prompt || (context?.text ? PASTED_TEXT_ONLY_PROMPT : ATTACHED_FILES_ONLY_PROMPT),
+        prompt: prompt || (attachmentsOnly ? ATTACHED_FILES_ONLY_PROMPT : PASTED_TEXT_ONLY_PROMPT),
         ...(attachments.length ? { attachments } : {}),
         ...(context ? { context } : {}),
         lane: "chat",

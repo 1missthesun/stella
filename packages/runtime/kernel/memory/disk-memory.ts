@@ -28,9 +28,36 @@ const errorCode = (error: unknown): string | undefined =>
     ? String((error as { code: unknown }).code)
     : undefined;
 
+const MAX_INFO_CACHE_ENTRIES = MEMORY_LIST_MAX_FILES * 2;
+
 const createDiskMemoryStore = (stellaDataDir: string): MemoryFileStore => {
   const absolute = (relative: string): string =>
     path.join(stellaDataDir, ...relative.split("/"));
+
+  const infoCache = new Map<
+    string,
+    { mtimeMs: number; ctimeMs: number; size: number; ino: number; info: MemoryFileInfo }
+  >();
+
+  const rememberInfo = (
+    file: string,
+    stat: { mtimeMs: number; ctimeMs: number; size: number; ino: number },
+    entry: MemoryFileInfo,
+  ) => {
+    infoCache.delete(file);
+    infoCache.set(file, {
+      mtimeMs: stat.mtimeMs,
+      ctimeMs: stat.ctimeMs,
+      size: stat.size,
+      ino: stat.ino,
+      info: entry,
+    });
+    while (infoCache.size > MAX_INFO_CACHE_ENTRIES) {
+      const oldest = infoCache.keys().next().value;
+      if (oldest === undefined) break;
+      infoCache.delete(oldest);
+    }
+  };
 
   const readBytes = async (relative: string): Promise<Uint8Array | null> => {
     try {
@@ -47,15 +74,34 @@ const createDiskMemoryStore = (stellaDataDir: string): MemoryFileStore => {
   const info = async (relative: string): Promise<MemoryFileInfo | null> => {
     const file = absolute(relative);
     const stat = await fs.stat(file).catch(() => null);
-    if (!stat?.isFile()) return null;
+    if (!stat?.isFile()) {
+      infoCache.delete(file);
+      return null;
+    }
+    const cached = infoCache.get(file);
+    if (
+      cached &&
+      cached.mtimeMs === stat.mtimeMs &&
+      cached.ctimeMs === stat.ctimeMs &&
+      cached.size === stat.size &&
+      cached.ino === stat.ino &&
+      cached.info.path === relative
+    ) {
+      return cached.info;
+    }
     const bytes = await fs.readFile(file).catch(() => null);
-    if (!bytes) return null;
-    return {
+    if (!bytes) {
+      infoCache.delete(file);
+      return null;
+    }
+    const entry: MemoryFileInfo = {
       path: relative,
       size: bytes.byteLength,
       sha: sha256(bytes),
       updatedAt: Math.trunc(stat.mtimeMs),
     };
+    rememberInfo(file, stat, entry);
+    return entry;
   };
 
   return {
@@ -76,6 +122,7 @@ const createDiskMemoryStore = (stellaDataDir: string): MemoryFileStore => {
           const now = await readBytes(relative);
           return { ok: false as const, actualSha: now ? sha256(now) : null };
         }
+        infoCache.delete(file);
         return { ok: true as const };
       });
     },

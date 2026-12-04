@@ -159,7 +159,34 @@ const wrapperOf = (lines: readonly string[]): { open: string; close: string } | 
   return tag && lines.length >= 2 && close === `</${tag}>` ? { open: open!, close: close! } : undefined;
 };
 
+type LinePatchCacheEntry = {
+  key: string;
+  before: string;
+  text: string;
+  result: string | undefined;
+};
+
+const LINE_PATCH_CACHE_MAX = 64;
+const linePatchCache = new Map<string, LinePatchCacheEntry>();
+
 const linePatch = (key: string, text: string, before: string): string | undefined => {
+  const cacheKey = `${key}\0${before.length}:${text.length}`;
+  const cached = linePatchCache.get(cacheKey);
+  if (cached && cached.key === key && cached.before === before && cached.text === text) {
+    return cached.result;
+  }
+  const result = computeLinePatch(key, text, before);
+  linePatchCache.delete(cacheKey);
+  linePatchCache.set(cacheKey, { key, before, text, result });
+  while (linePatchCache.size > LINE_PATCH_CACHE_MAX) {
+    const oldest = linePatchCache.keys().next().value;
+    if (oldest === undefined) break;
+    linePatchCache.delete(oldest);
+  }
+  return result;
+};
+
+const computeLinePatch = (key: string, text: string, before: string): string | undefined => {
   const was = before.split("\n");
   const now = text.split("\n");
   const wrapper = wrapperOf(was);
@@ -171,7 +198,16 @@ const linePatch = (key: string, text: string, before: string): string | undefine
   const counts = new Map<string, number>();
   for (const line of a) counts.set(line, (counts.get(line) ?? 0) + 1);
   const once = (line: string) => counts.get(line) === 1;
-  const prefixOnce = (prefix: string) => a.filter((line) => line.startsWith(prefix)).length === 1;
+  const prefixOnce = (prefix: string) => {
+    let matches = 0;
+    for (let k = 0; k < a.length; k += 1) {
+      if (a[k]!.startsWith(prefix)) {
+        matches += 1;
+        if (matches > 1) return false;
+      }
+    }
+    return matches === 1;
+  };
   const shown = (line: string) => {
     for (let length = SHORTENED_PREFIX_CHARS; length + SHORTENED_MIN_SAVED < line.length; length += SHORTENED_PREFIX_STEP) {
       const prefix = line.slice(0, length);
@@ -188,20 +224,51 @@ const linePatch = (key: string, text: string, before: string): string | undefine
     }
     let end = index;
     while (end < diff.length && diff[end]!.kind !== "same") end += 1;
-    const hunk = diff.slice(index, end);
-    if (hunk.every((line) => line.text.trim() === "")) {
+    let allBlank = true;
+    let anchoredByRemoval = false;
+    for (let k = index; k < end; k += 1) {
+      const line = diff[k]!;
+      if (line.text.trim() !== "") {
+        allBlank = false;
+        if (line.kind === "removed") {
+          if (!once(line.text)) return undefined;
+          anchoredByRemoval = true;
+        }
+      }
+    }
+    if (allBlank) {
       index = end;
       continue;
     }
-    for (const line of hunk) if (line.kind === "removed" && line.text.trim() !== "" && !once(line.text)) return undefined;
-    const placeBefore = diff.slice(0, index).findLast((line) => line.kind === "same" && line.text.trim() !== "");
-    const placeAfter = diff.slice(end).find((line) => line.kind === "same" && line.text.trim() !== "");
-    const anchoredByRemoval = hunk.some((line) => line.kind === "removed" && line.text.trim() !== "");
+    let placeBefore: DiffLine | undefined;
+    for (let k = index - 1; k >= 0; k -= 1) {
+      const candidate = diff[k]!;
+      if (candidate.kind === "same" && candidate.text.trim() !== "") {
+        placeBefore = candidate;
+        break;
+      }
+    }
+    let placeAfter: DiffLine | undefined;
+    if (!placeBefore) {
+      for (let k = end; k < diff.length; k += 1) {
+        const candidate = diff[k]!;
+        if (candidate.kind === "same" && candidate.text.trim() !== "") {
+          placeAfter = candidate;
+          break;
+        }
+      }
+    }
     const place = placeBefore ?? placeAfter;
     if (!anchoredByRemoval && place && !once(place.text)) return undefined;
     if (!anchoredByRemoval && place === placeBefore && placeBefore) out.push(` ${shown(placeBefore.text)}`);
-    for (const line of hunk) if (line.kind === "removed" && line.text.trim() !== "") out.push(`-${shown(line.text)}`);
-    for (const line of hunk) if (line.kind === "added" && line.text.trim() !== "") out.push(`+${line.text}`);
+    for (let k = index; k < end; k += 1) {
+      const line = diff[k]!;
+      if (line.kind === "removed" && line.text.trim() !== "") out.push(`-${shown(line.text)}`);
+    }
+    for (let k = index; k < end; k += 1) {
+      const line = diff[k]!;
+      if (line.kind === "added" && line.text.trim() !== "") out.push(`+${line.text}`);
+    }
     if (!anchoredByRemoval && place === placeAfter && placeAfter && !placeBefore) out.push(` ${shown(placeAfter.text)}`);
     index = end;
   }
@@ -254,12 +321,13 @@ const residentText = (
 };
 
 const residentState = new WeakMap<Message, string>();
+const residentStateSnapshots = new WeakMap<Message, ReadonlyMap<string, string>>();
 
 const residentOrder = [...RESIDENT_SECTION_KEYS];
+const residentOrderIndex = new Map<string, number>(residentOrder.map((key, idx) => [key, idx]));
 
 const recordState = (message: Message, seen: ReadonlyMap<string, string>) => {
-  const sections = [...seen].sort(([a], [b]) => residentOrder.indexOf(a) - residentOrder.indexOf(b));
-  residentState.set(message, residentText(sections, true));
+  residentStateSnapshots.set(message, new Map(seen));
 };
 
 export const residentContextAsOf = (messages: readonly Message[]): string | undefined => {
@@ -267,6 +335,15 @@ export const residentContextAsOf = (messages: readonly Message[]): string | unde
   if (last === undefined) return undefined;
   const state = residentState.get(last);
   if (state !== undefined) return state;
+  const snapshot = residentStateSnapshots.get(last);
+  if (snapshot !== undefined) {
+    const sections = [...snapshot].sort(
+      ([a], [b]) => (residentOrderIndex.get(a) ?? -1) - (residentOrderIndex.get(b) ?? -1),
+    );
+    const rendered = residentText(sections, true);
+    residentState.set(last, rendered);
+    return rendered;
+  }
   const at = messages.findLastIndex((message) => residentContextKind(message) === "baseline");
   if (at < 0) return undefined;
   return messages
@@ -276,18 +353,74 @@ export const residentContextAsOf = (messages: readonly Message[]): string | unde
     .join("\n\n");
 };
 
+type ResidentCheckpoint = {
+  inputPrefix: readonly Message[];
+  cpInputLen: number;
+  cpOut: readonly Message[];
+  changed: boolean;
+  baselineSeen: boolean;
+  seen: ReadonlyMap<string, string>;
+  ranOn: RunsOn | undefined;
+  checked: RunsOn | undefined;
+  lastInput: readonly Message[];
+  lastOut: readonly Message[];
+  lastChanged: boolean;
+};
+
+const residentCheckpoints = new WeakMap<Message, ResidentCheckpoint>();
+
+const samePrefixRefs = (a: readonly Message[], b: readonly Message[], len: number): boolean => {
+  for (let i = 0; i < len; i += 1) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+};
+
 export const withResidentContext = (messages: readonly Message[]): readonly Message[] => {
-  let changed = false;
-  let baselineSeen = false;
-  const out: Message[] = [];
+  if (messages.length === 0) return messages;
+  const first = messages[0]!;
+  const existing = residentCheckpoints.get(first);
+  if (
+    existing &&
+    messages.length === existing.lastInput.length &&
+    samePrefixRefs(messages, existing.lastInput, messages.length)
+  ) {
+    return existing.lastChanged ? existing.lastOut : messages;
+  }
+
+  const canResume =
+    existing !== undefined &&
+    existing.cpInputLen > 0 &&
+    messages.length >= existing.cpInputLen &&
+    samePrefixRefs(messages, existing.inputPrefix, existing.cpInputLen);
+
+  let startIndex = canResume ? existing.cpInputLen : 0;
+  let changed = canResume ? existing.changed : false;
+  let baselineSeen = canResume ? existing.baselineSeen : false;
+  const out: Message[] = canResume ? existing.cpOut.slice() : [];
   const residentMessages = new Set<Message>();
-  const seen = new Map<string, string>();
+  const seen = canResume ? new Map(existing.seen) : new Map<string, string>();
   const pending = new Map<string, string | null>();
   let pendingTimestamp = 0;
   let pendingAt: number | undefined;
-  let ranOn: RunsOn | undefined;
-  let checked: RunsOn | undefined;
+  let ranOn: RunsOn | undefined = canResume ? existing.ranOn : undefined;
+  let checked: RunsOn | undefined = canResume ? existing.checked : undefined;
   const forced = new Set<string>();
+
+  let safeInputLen = canResume ? existing.cpInputLen : 0;
+  let safeOutLen = canResume ? existing.cpOut.length : 0;
+  let safeChanged = changed;
+  let safeBaselineSeen = baselineSeen;
+  let safeRanOn = ranOn;
+  let safeChecked = checked;
+  let safeSeen: Map<string, string> | null = null;
+
+  const preserveSafeSeen = () => {
+    if (safeInputLen > 0 && safeSeen === null) {
+      safeSeen = new Map(seen);
+    }
+  };
+
   const hold = (sections: [string, string | null][], timestamp: number) => {
     for (const [key, text] of sections) {
       pending.delete(key);
@@ -305,6 +438,7 @@ export const withResidentContext = (messages: readonly Message[]): readonly Mess
     pending.clear();
     forced.clear();
     if (sections.length === 0) return;
+    preserveSafeSeen();
     const before = new Map(seen);
     for (const [key, text] of sections) {
       if (text === null) seen.delete(key);
@@ -315,7 +449,8 @@ export const withResidentContext = (messages: readonly Message[]): readonly Mess
     residentMessages.add(user);
     recordState(user, seen);
   };
-  for (const message of messages) {
+  for (let idx = startIndex; idx < messages.length; idx += 1) {
+    const message = messages[idx]!;
     if (message.role === "user" && ranOn !== undefined && ranOn !== checked && baselineSeen) {
       const current = sectionRunsOn(pending.get(ENGINE_MODEL_SECTION) ?? seen.get(ENGINE_MODEL_SECTION));
       if (current) {
@@ -331,6 +466,15 @@ export const withResidentContext = (messages: readonly Message[]): readonly Mess
     if (message.role === "assistant") ranOn = replyRunsOn(message) ?? ranOn;
     if (message.role !== "system" || message.sections === undefined) {
       out.push(message);
+      if (message.role !== "system" && message.role !== "user") {
+        safeInputLen = idx + 1;
+        safeOutLen = out.length;
+        safeChanged = changed;
+        safeBaselineSeen = baselineSeen;
+        safeRanOn = ranOn;
+        safeChecked = checked;
+        safeSeen = null;
+      }
       continue;
     }
     const entries = Object.entries(message.sections);
@@ -363,6 +507,7 @@ export const withResidentContext = (messages: readonly Message[]): readonly Mess
     }
     let at = 0;
     while (at < out.length && out[at]!.role === "system") at += 1;
+    preserveSafeSeen();
     for (const [key, text] of resident) if (text !== null) seen.set(key, text);
     const user: UserMessage = {
       role: "user",
@@ -375,7 +520,24 @@ export const withResidentContext = (messages: readonly Message[]): readonly Mess
     baselineSeen = true;
   }
   place();
-  return changed ? out : messages;
+  const result = changed ? out : messages;
+  const lastInput = messages.slice();
+  const inputPrefix = safeInputLen === lastInput.length ? lastInput : lastInput.slice(0, safeInputLen);
+  const cpOut = safeOutLen === out.length ? out : out.slice(0, safeOutLen);
+  residentCheckpoints.set(first, {
+    inputPrefix,
+    cpInputLen: safeInputLen,
+    cpOut,
+    changed: safeChanged,
+    baselineSeen: safeBaselineSeen,
+    seen: safeInputLen > 0 ? (safeSeen ?? new Map(seen)) : new Map(),
+    ranOn: safeRanOn,
+    checked: safeChecked,
+    lastInput,
+    lastOut: result,
+    lastChanged: changed,
+  });
+  return result;
 };
 
 export const residentContextHook = hook(GenerationTask, {

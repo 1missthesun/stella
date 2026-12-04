@@ -66,7 +66,18 @@ const visibleSha = (sha: string): string => sha.slice(0, MEMORY_SHA_CHARS);
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
-const codePoints = (text: string): number => Array.from(text).length;
+const codePoints = (text: string): number => {
+  let count = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdbff && i + 1 < text.length) {
+      const next = text.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) i += 1;
+    }
+    count += 1;
+  }
+  return count;
+};
 
 export const memorySha = async (bytes: Uint8Array): Promise<string> => {
   const digest = new Uint8Array(

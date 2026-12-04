@@ -9,9 +9,11 @@ export type Rect = { x: number; y: number; w: number; h: number };
 /** The rig's whole viewBox, in its units. */
 export const VIEW: Rect = { x: -BLEED, y: -BLEED, w: VIEW_SPAN, h: VIEW_SPAN };
 
+const POW10 = [1, 10, 100, 1000, 10000];
 const n = (v: number, d = 2) => {
-  const s = v.toFixed(d);
-  return s.includes(".") ? s.replace(/\.?0+$/, "") || "0" : s;
+  const p = POW10[d] ?? 10 ** d;
+  const r = Math.round(v * p) / p;
+  return r === 0 ? "0" : String(r);
 };
 const ORB_CIRCLE = `<circle cx="${n(C)}" cy="${n(C)}" r="${n(C)}"`;
 
@@ -21,14 +23,28 @@ export const GLOW_STOPS: readonly (readonly [string, number, number])[] = [
   ["#00aad8", 0, 1],
 ];
 
+const GLOW_STOPS_SVG = GLOW_STOPS.map(([c, o, off]) => `<stop offset="${off}" stop-color="${c}" stop-opacity="${o}"/>`).join("");
+const CORE_AND_GLOW_DEFS =
+  `<radialGradient id="k" gradientUnits="userSpaceOnUse" cx="${n(C)}" cy="${n(C)}" r="${n(C * 0.92)}">` +
+  `<stop offset="0" stop-color="#fff" stop-opacity="0.26"/><stop offset="0.32" stop-color="#fff" stop-opacity="0.09"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>` +
+  `<radialGradient id="g">${GLOW_STOPS_SVG}</radialGradient>`;
+
+const stopsCache = new WeakMap<readonly (readonly [string, number])[], string>();
+function inkStopsSvg(stops: readonly (readonly [string, number])[]): string {
+  let s = stopsCache.get(stops);
+  if (s === undefined) {
+    s = stops.map(([color, offset]) => `<stop offset="${offset}" stop-color="${color}"/>`).join("");
+    stopsCache.set(stops, s);
+  }
+  return s;
+}
+
 /** The gradients every drawing of the mark uses, by id: `i` the ink, `k` the core's light, `g` the glow, plus optional shared base path `b`. */
 export function defsSvg(ink: Ink, basePath?: string): string {
-  const stops = ink.stops.map(([color, offset]) => `<stop offset="${offset}" stop-color="${color}"/>`).join("");
+  const stops = inkStopsSvg(ink.stops);
   return (
     `<linearGradient id="i" gradientUnits="userSpaceOnUse" x1="${n(C)}" y1="${n(C * 1.86)}" x2="${n(C)}" y2="${n(C * 0.14)}">${stops}</linearGradient>` +
-    `<radialGradient id="k" gradientUnits="userSpaceOnUse" cx="${n(C)}" cy="${n(C)}" r="${n(C * 0.92)}">` +
-    `<stop offset="0" stop-color="#fff" stop-opacity="0.26"/><stop offset="0.32" stop-color="#fff" stop-opacity="0.09"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>` +
-    `<radialGradient id="g">${GLOW_STOPS.map(([c, o, off]) => `<stop offset="${off}" stop-color="${c}" stop-opacity="${o}"/>`).join("")}</radialGradient>` +
+    CORE_AND_GLOW_DEFS +
     (basePath ? `<path id="b" d="${basePath}"/>` : "")
   );
 }
@@ -65,7 +81,7 @@ export function turnBodySvg(ink: Ink, angleRad: number, scale: number, id: strin
   const r = C * 0.86;
   const dx = r * Math.sin(angleRad);
   const dy = r * Math.cos(angleRad);
-  const stops = ink.stops.map(([color, offset]) => `<stop offset="${offset}" stop-color="${color}"/>`).join("");
+  const stops = inkStopsSvg(ink.stops);
   const tf = centred(C, C, `rotate(${n(deg, 3)}) scale(${n(scale, 4)} ${n(scale, 4)})`);
   return (
     `<defs><linearGradient id="i${id}" gradientUnits="userSpaceOnUse" x1="${n(C + dx)}" y1="${n(C + dy)}" x2="${n(C - dx)}" y2="${n(C - dy)}">${stops}</linearGradient></defs>` +
@@ -82,7 +98,7 @@ export function glowCircleSvg(tx: number, ty: number, scale: number, alpha: numb
 export const CELL_ID = "__C__";
 
 /** One drawing of the mark (or the `parts` of it) as the rig lays it out, in viewBox units. */
-export function lookSvg(look: Look, ink: Ink, id: string = CELL_ID, parts: Parts = ALL, glow = true): string {
+export function lookSvg(look: Look, ink: Ink, id: string = CELL_ID, parts: Parts = ALL, glow = true, baseRing?: readonly Point[]): string {
   const zoom = look.zoom === 1 ? "" : `translate(${n(C)} ${n(C)}) scale(${n(look.zoom, 4)}) translate(${n(-C)} ${n(-C)})`;
   const layer = (slot: number | null, body: string) => {
     if (!body) return "";
@@ -105,13 +121,20 @@ export function lookSvg(look: Look, ink: Ink, id: string = CELL_ID, parts: Parts
     });
   }
   if (parts.decor) {
-    let decor = "";
     const ringColor = ink.stops[2]?.[0] ?? "#4878db";
-    for (const r of look.rings) decor += `<circle cx="${n(C)}" cy="${n(C)}" r="${n(r.r, 1)}" fill="none" stroke="${ringColor}" stroke-width="${n(r.strokeWidth)}" opacity="${n(r.opacity, 3)}"/>`;
+    let decor = ringsSvg(look.rings, ringColor);
     if (look.arc) decor += arcSvg(look.arc, ringColor);
     out += layer(null, decor);
   }
-  if (parts.body || parts.eyes) out += layer(1, bodySvg(look, ink, id, parts));
+  if (parts.body || parts.eyes) out += layer(1, bodySvg(look, ink, id, parts, baseRing));
+  return out;
+}
+
+export function ringsSvg(rings: Look["rings"], color: string): string {
+  let out = "";
+  for (const r of rings) {
+    out += `<circle cx="${n(C)}" cy="${n(C)}" r="${n(r.r, 1)}" fill="none" stroke="${color}" stroke-width="${n(r.strokeWidth)}" opacity="${n(r.opacity, 3)}"/>`;
+  }
   return out;
 }
 
@@ -143,18 +166,22 @@ export function particlesSvg(particles: readonly Particle[]): string {
   return out;
 }
 
-function bodySvg(look: Look, ink: Ink, id: string, parts: Parts): string {
+function bodySvg(look: Look, ink: Ink, id: string, parts: Parts, baseRing?: readonly Point[]): string {
   const b = look.body;
   const isOrb = look.ring === ORB_RING;
-  const d = isOrb ? "" : toPath(look.ring);
+  const isBase = !isOrb && baseRing !== undefined && look.ring === baseRing;
+  const d = isOrb || isBase ? "" : toPath(look.ring);
   let inner = "";
   const clip = look.sweep || (parts.eyes && look.eyes);
   if (parts.body) {
     if (isOrb) {
       inner += `${ORB_CIRCLE} fill="url(#i)"/>${ORB_CIRCLE} fill="url(#k)"/>`;
       if (clip) inner += `<clipPath id="c${id}">${ORB_CIRCLE}/></clipPath>`;
+    } else if (isBase) {
+      inner += `<use href="#b" fill="url(#i)"/><use href="#b" fill="url(#k)"/>`;
+      if (clip) inner += `<clipPath id="c${id}"><use href="#b"/></clipPath>`;
     } else {
-      inner += `<path id="p${id}" d="${d}" fill="url(#i)"/><use href="#p${id}" fill="url(#k)"/>`;
+      inner += `<defs><path id="p${id}" d="${d}"/></defs><use href="#p${id}" fill="url(#i)"/><use href="#p${id}" fill="url(#k)"/>`;
       if (clip) inner += `<clipPath id="c${id}"><use href="#p${id}"/></clipPath>`;
     }
     if (look.sweep) {
@@ -165,7 +192,7 @@ function bodySvg(look: Look, ink: Ink, id: string, parts: Parts): string {
         `<g clip-path="url(#c${id})" opacity="${n(s.opacity, 3)}"><rect x="${-BLEED}" y="${-BLEED}" width="${n(VIEW_SPAN)}" height="${n(VIEW_SPAN)}" fill="url(#s${id})"/></g>`;
     }
   } else if (clip) {
-    inner += isOrb ? `<clipPath id="c${id}">${ORB_CIRCLE}/></clipPath>` : `<clipPath id="c${id}"><path d="${d}"/></clipPath>`;
+    inner += isOrb ? `<clipPath id="c${id}">${ORB_CIRCLE}/></clipPath>` : isBase ? `<clipPath id="c${id}"><use href="#b"/></clipPath>` : `<clipPath id="c${id}"><path d="${d}"/></clipPath>`;
   }
   if (parts.eyes && look.eyes) inner += eyesSvg(look.eyes, ink.eye, `c${id}`);
   if (!inner) return "";
@@ -173,8 +200,14 @@ function bodySvg(look: Look, ink: Ink, id: string, parts: Parts): string {
   return `<g transform="${transform}"${b.alpha < 0.999 ? ` opacity="${n(b.alpha, 3)}"` : ""}>${inner}</g>`;
 }
 
+export const eyesInnerSvg = (eyes: readonly (readonly Point[])[], color: string): string => {
+  let out = "";
+  for (let i = 0; i < eyes.length; i++) out += `<path d="${polyPath(eyes[i]!)}" fill="${color}"/>`;
+  return out;
+};
+
 export const eyesSvg = (eyes: readonly (readonly Point[])[], color: string, clip?: string, transform?: string) =>
-  `<g${clip ? ` clip-path="url(#${clip})"` : ""}${transform ? ` transform="${transform}"` : ""}>${eyes.map((e) => `<path d="${polyPath(e)}" fill="${color}"/>`).join("")}</g>`;
+  `<g${clip ? ` clip-path="url(#${clip})"` : ""}${transform ? ` transform="${transform}"` : ""}>${eyesInnerSvg(eyes, color)}</g>`;
 
 /** The bounds of `pts` in viewBox units, widened by `pad`. */
 export function boundsOf(sets: Iterable<readonly Point[]>, pad: number): Rect {
@@ -247,17 +280,24 @@ export const cellAt = (l: SheetLayout, i: number) => ({ x: (i % l.cols) * l.pitc
 /** Cells (each drawn in viewBox units and cropped to `crop`) laid out as one SVG sheet in points. */
 export function sheetSvg(cells: readonly string[], layout: SheetLayout, crop: Rect, defs: string): string {
   const view = `${n(crop.x, 3)} ${n(crop.y, 3)} ${n(crop.w, 3)} ${n(crop.h, 3)}`;
-  let body = "";
-  cells.forEach((cell, i) => {
+  const cellW = n(layout.cellW, 3);
+  const cellH = n(layout.cellH, 3);
+  const parts = new Array<string>(cells.length);
+  for (let i = 0; i < cells.length; i++) {
+    const cell = cells[i]!;
     const { x, y } = cellAt(layout, i);
     const resolved = cell.includes(CELL_ID) ? cell.replaceAll(CELL_ID, String(i)) : cell;
-    body += `<svg x="${n(x + layout.padX, 3)}" y="${n(y + layout.padY, 3)}" width="${n(layout.cellW, 3)}" height="${n(layout.cellH, 3)}" viewBox="${view}">${resolved}</svg>`;
-  });
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${n(layout.w, 3)}" height="${n(layout.h, 3)}" viewBox="0 0 ${n(layout.w, 3)} ${n(layout.h, 3)}"><defs>${defs}</defs>${body}</svg>`;
+    parts[i] = `<svg x="${n(x + layout.padX, 3)}" y="${n(y + layout.padY, 3)}" width="${cellW}" height="${cellH}" viewBox="${view}">${resolved}</svg>`;
+  }
+  const w = n(layout.w, 3);
+  const h = n(layout.h, 3);
+  const defsEl = defs ? `<defs>${defs}</defs>` : "";
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">${defsEl}${parts.join("")}</svg>`;
 }
 
 /** One drawing in an SVG document of its own, sized `w`×`h` points. */
 export const singleSvg = (cell: string, crop: Rect, defs: string) => {
   const resolved = cell.includes(CELL_ID) ? cell.replaceAll(CELL_ID, "0") : cell;
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${n(crop.x, 3)} ${n(crop.y, 3)} ${n(crop.w, 3)} ${n(crop.h, 3)}"><defs>${defs}</defs>${resolved}</svg>`;
+  const defsEl = defs ? `<defs>${defs}</defs>` : "";
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${n(crop.x, 3)} ${n(crop.y, 3)} ${n(crop.w, 3)} ${n(crop.h, 3)}">${defsEl}${resolved}</svg>`;
 };

@@ -30,7 +30,9 @@ export type StellaMarkHandle = {
 };
 
 const resolveVar = (value: string, vars: Record<string, string>) =>
-  value.replace(/var\((--[\w-]+)(?:,\s*([^)]+))?\)/g, (_m, name: string, fallback?: string) => vars[name] ?? fallback?.trim() ?? "#000");
+  value.includes("var(")
+    ? value.replace(/var\((--[\w-]+)(?:,\s*([^)]+))?\)/g, (_m, name: string, fallback?: string) => vars[name] ?? fallback?.trim() ?? "#000")
+    : value;
 
 const still = (p: Pose) => ({ x: p.x, y: p.y, scale: p.scale, rotate: p.rotate, opacity: p.opacity });
 

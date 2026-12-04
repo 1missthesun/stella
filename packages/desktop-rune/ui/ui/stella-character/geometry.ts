@@ -201,18 +201,20 @@ export function profileToRing(
 
 export function toPath(p: readonly Point[]): string {
   const n = p.length;
-  let d = `M${r2(p[0][0])} ${r2(p[0][1])}`;
+  const parts = new Array<string>(n + 2);
+  parts[0] = `M${r2(p[0][0])} ${r2(p[0][1])}`;
   for (let i = 0; i < n; i++) {
     const a = p[(i - 1 + n) % n],
       b = p[i],
       c = p[(i + 1) % n],
       e = p[(i + 2) % n];
-    d +=
+    parts[i + 1] =
       `C${r2(b[0] + (c[0] - a[0]) / 6)} ${r2(b[1] + (c[1] - a[1]) / 6)} ` +
       `${r2(c[0] - (e[0] - b[0]) / 6)} ${r2(c[1] - (e[1] - b[1]) / 6)} ` +
       `${r2(c[0])} ${r2(c[1])}`;
   }
-  return d + "Z";
+  parts[n + 1] = "Z";
+  return parts.join("");
 }
 
 export const lerpRing = (
@@ -222,8 +224,15 @@ export const lerpRing = (
 ): Ring =>
   a.map(([x, y], i): Point => [x + (b[i][0] - x) * t, y + (b[i][1] - y) * t]);
 
-export const polyPath = (p: readonly Point[]): string =>
-  "M" + p.map((q) => `${r2(q[0])} ${r2(q[1])}`).join("L") + "Z";
+export function polyPath(p: readonly Point[]): string {
+  const n = p.length;
+  const parts = new Array<string>(n);
+  for (let i = 0; i < n; i++) {
+    const q = p[i];
+    parts[i] = `${r2(q[0])} ${r2(q[1])}`;
+  }
+  return "M" + parts.join("L") + "Z";
+}
 
 export function fitFace(
   ring: readonly Point[],

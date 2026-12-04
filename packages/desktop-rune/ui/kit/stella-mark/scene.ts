@@ -12,6 +12,8 @@ import {
   ambientTargets,
   eyeLayout,
   placeEyes,
+  progressArc,
+  radarRings,
   scanAt,
   spawnParticles,
   squeezeBand,
@@ -29,6 +31,7 @@ import {
   boundsOf,
   cellAt,
   defsSvg,
+  eyesInnerSvg,
   eyesSvg,
   glowCircleSvg,
   layoutSheet,
@@ -36,6 +39,7 @@ import {
   particlesSvg,
   progressArcIconBody,
   rigidBodySvg,
+  ringsSvg,
   sheetSvg,
   singleSvg,
   turnBodySvg,
@@ -59,7 +63,6 @@ import {
   restPulseAt,
   standbyAt,
   swayAt,
-  type Look,
 } from "./sim";
 import { steppedLoop, type Pose } from "./tracks";
 
@@ -225,17 +228,11 @@ function flip(
     return { x, y };
   });
   const loop = steppedLoop(poses, c.stepMs, { repeat });
-  if (!loop && unique.length === 1 && (!offsets || (Math.abs(offsets[0]!.dx) < 1e-4 && Math.abs(offsets[0]!.dy) < 1e-4))) {
+  if (!loop && unique.length === 1 && Math.abs(poses[0]!.x ?? 0) < 1e-4 && Math.abs(poses[0]!.y ?? 0) < 1e-4) {
     return { kind: "image", key, ...place, svg: singleSvg(unique[0]!, crop, defs) };
   }
   return { kind: "flip", key, x: place.x - padX, y: place.y - padY, layout, svg: sheetSvg(unique, layout, crop, defs), loop, still: poses[0]! };
 }
-
-const sample = (sim: MarkSim, from: number, n: number, stepMs: number, opts?: { eyes?: boolean }) => {
-  const out: Look[] = [];
-  for (let k = 0; k < n; k++) out.push(sim.look(from + k * stepMs, opts));
-  return out;
-};
 
 /** Transition strips by what they show, so a mark entering the way one did before (every freshly mounted working mark) reuses its drawing. */
 const STRIPS = new Map<string, Drawing>();
@@ -243,13 +240,18 @@ const STRIPS = new Map<string, Drawing>();
 /** The whole mark at each step from `sim`'s current time, until it settles: one strip played once, under a key of its own so it plays again. */
 export function transitionLayers(cfg: MarkConfig, sim: MarkSim, epoch: number): MarkNode[] {
   const s = sim.rebased();
-  const id = JSON.stringify(cfg) + s.signature();
+  const id = `${cfg.size}|${cfg.ink}|${cfg.eye}|${cfg.glow ? 1 : 0}|${cfg.dpr}|${s.signature()}`;
   let strip = STRIPS.get(id);
   if (!strip) {
     const c = ctxOf(cfg, fpsFor(cfg.size));
     const n = steps(c, TRANSITION_MS) + 1;
-    const cells = sample(s, 0, n, c.stepMs).map((look) => lookSvg(look, c.ink, undefined, undefined, c.glow));
-    strip = flip(c, "", cells, VIEW, false);
+    const baseRing = (SHAPES[s.shapeName] ?? SHAPES.star).ring;
+    const bDefs = c.baseDefs(s.shapeName);
+    const cells = new Array<string>(n);
+    for (let k = 0; k < n; k++) {
+      cells[k] = lookSvg(s.look(k * c.stepMs), c.ink, undefined, undefined, c.glow, baseRing);
+    }
+    strip = flip(c, "", cells, VIEW, false, { defs: bDefs });
     STRIPS.set(id, strip);
     if (STRIPS.size > 8) STRIPS.delete(STRIPS.keys().next().value!);
   }
@@ -259,7 +261,11 @@ export function transitionLayers(cfg: MarkConfig, sim: MarkSim, epoch: number): 
 /** The mark at `sim`'s current time, still. */
 export function stillLayers(cfg: MarkConfig, sim: MarkSim, epoch: number): MarkNode[] {
   const c = ctxOf(cfg);
-  return [{ kind: "image", key: `p${epoch}`, ...box(c, VIEW), svg: singleSvg(lookSvg(sim.rebased().look(0), c.ink, "0", undefined, c.glow), VIEW, c.defs) }];
+  const s = sim.rebased();
+  const baseRing = (SHAPES[s.shapeName] ?? SHAPES.star).ring;
+  const look = s.look(0);
+  const useBase = look.ring === baseRing;
+  return [{ kind: "image", key: `p${epoch}`, ...box(c, VIEW), svg: singleSvg(lookSvg(look, c.ink, "0", undefined, c.glow, useBase ? baseRing : undefined), VIEW, useBase ? c.baseDefs(s.shapeName) : c.defs) }];
 }
 
 const bodyScale = (a: Activity | null) => (a ? BODY_R[a] : C) / C;
@@ -300,41 +306,72 @@ function motionPeriodMs(motion: EyeMotion): number | undefined {
   }
 }
 
+const EYE_LOOPS = new Map<string, MarkNode | null>();
+
 /**
  * The eyes' steady loop for `state`, composed with `motion` into a single `FlipSlot` (no `<box>`
  * wrapper, no `scaleLevels`) so every frame takes Rune's `loop_step()` fast path.
  */
 export function eyeLoop(cfg: MarkConfig, state: StellaCharacterState, shape: StellaCharacterShape, activity: Activity | null, motion: EyeMotion): MarkNode | null {
   if (activity === "dots" || activity === "standby") return null;
+  const clock = motion.kind === "none" ? 0 : Math.round(motion.clock);
+  const cacheKey = `${cfg.size}|${cfg.ink}|${cfg.eye}|${cfg.dpr}|${state}|${shape}|${activity ?? ""}|${motion.kind}|${clock}`;
+  if (EYE_LOOPS.has(cacheKey)) return EYE_LOOPS.get(cacheKey)!;
+  const node = buildEyeLoop(cfg, state, shape, activity, motion, clock);
+  EYE_LOOPS.set(cacheKey, node);
+  if (EYE_LOOPS.size > 24) EYE_LOOPS.delete(EYE_LOOPS.keys().next().value!);
+  return node;
+}
+
+function buildEyeLoop(cfg: MarkConfig, state: StellaCharacterState, shape: StellaCharacterShape, activity: Activity | null, motion: EyeMotion, clock: number): MarkNode | null {
+  const bodyFps = steadyFps(cfg.size, activity);
   const baseFps =
     motion.kind === "none"
-      ? 60
-      : motion.kind === "idle"
+      ? bodyFps === 40
+        ? 40
+        : 60
+      : motion.kind === "idle" || motion.kind === "progress"
         ? 30
-        : motion.kind === "progress"
-          ? 30
-          : steadyFps(cfg.size, activity);
+        : bodyFps;
   const c = ctxOf(cfg, baseFps);
   const bScale = bodyScale(activity);
   const periodMs = motionPeriodMs(motion);
   const alignSteps = periodMs ? steps(c, periodMs) : undefined;
   const sched = eyeSchedule(state, c.stepMs, alignSteps);
-  const key = `e-${state}-${shape}-${activity}-${motion.kind}-${motion.kind === "none" ? 0 : Math.round(motion.clock)}`;
+  const key = `e-${state}-${shape}-${activity}-${motion.kind}-${clock}`;
 
-  const qStep = (s: (typeof sched)[number]) => ({
-    from: s.from,
-    to: s.to,
-    mix: s.mix >= 1 ? 1 : quant(s.mix, 1 / 8),
-    blink: s.blink >= 0.995 ? 1 : quant(s.blink, 1 / 12),
-  });
-  const eyePtsAt = (s: (typeof sched)[number], scale: number) => {
-    const qs = qStep(s);
-    return eyeCell(state, shape, scale, eyeStepPoints(qs), qs.blink);
+  type PoseEntry = { id: number; pts: Point[][]; inner: string; svg: string };
+  const poseCache = new Map<string, PoseEntry>();
+  const innerToEntry = new Map<string, PoseEntry>();
+  const uniqueEntries: PoseEntry[] = [];
+  const uniquePts: Point[][][] = [];
+  const getPose = (s: (typeof sched)[number], scale: number): PoseEntry => {
+    const qMix = s.mix >= 1 ? 1 : quant(s.mix, 1 / 8);
+    const qBlink = s.blink >= 0.995 ? 1 : quant(s.blink, 1 / 12);
+    const from = qMix >= 1 ? s.to : s.from;
+    const to = qMix <= 0 ? s.from : s.to;
+    const mix = from === to ? 1 : qMix;
+    const pk = mix >= 1 ? `${to}|1|${qBlink}|${scale}` : `${from}|${to}|${mix}|${qBlink}|${scale}`;
+    let hit = poseCache.get(pk);
+    if (!hit) {
+      const pts = eyeCell(state, shape, scale, eyeStepPoints({ from, to, mix, blink: qBlink }), qBlink);
+      const inner = eyesInnerSvg(pts, c.ink.eye);
+      hit = innerToEntry.get(inner);
+      if (!hit) {
+        hit = { id: uniqueEntries.length, pts, inner, svg: `<g>${inner}</g>` };
+        innerToEntry.set(inner, hit);
+        uniqueEntries.push(hit);
+        uniquePts.push(pts);
+      }
+      poseCache.set(pk, hit);
+    }
+    return hit;
   };
 
   if (motion.kind === "none") {
-    const sets = sched.map((s) => eyePtsAt(s, bScale));
-    return flip(c, key, sets.map((e) => eyesSvg(e, c.ink.eye)), eyeCrop(sets), true);
+    const cells = new Array<string>(sched.length);
+    for (let k = 0; k < sched.length; k++) cells[k] = getPose(sched[k]!, bScale).svg;
+    return flip(c, key, cells, eyeCrop(uniquePts), true, { defs: "" });
   }
 
   const sh = SHAPES[shape] ?? SHAPES.star;
@@ -343,57 +380,75 @@ export function eyeLoop(cfg: MarkConfig, state: StellaCharacterState, shape: Ste
   const eyeCenterY = C + (lay.socketY - C) * bScale;
 
   if (motion.kind === "turn") {
-    const sets = sched.map((s) => eyePtsAt(s, bScale));
-    const offsets = sched.map((_, k) => {
-      const t = motion.clock + k * c.stepMs;
-      return { dx: 0, dy: turnAt(t).eyeLift * c.u };
-    });
-    return flip(c, key, sets.map((e) => eyesSvg(e, c.ink.eye)), eyeCrop(sets), true, { offsets });
+    const cells = new Array<string>(sched.length);
+    const offsets = new Array<{ dx: number; dy: number }>(sched.length);
+    for (let k = 0; k < sched.length; k++) {
+      cells[k] = getPose(sched[k]!, bScale).svg;
+      offsets[k] = { dx: 0, dy: turnAt(motion.clock + k * c.stepMs).eyeLift * c.u };
+    }
+    return flip(c, key, cells, eyeCrop(uniquePts), true, { defs: "", offsets });
   }
 
   if (motion.kind === "idle") {
-    const sets = sched.map((s) => eyePtsAt(s, bScale));
-    const offsets = sched.map((_, k) => {
+    const cells = new Array<string>(sched.length);
+    const offsets = new Array<{ dx: number; dy: number }>(sched.length);
+    for (let k = 0; k < sched.length; k++) {
+      cells[k] = getPose(sched[k]!, bScale).svg;
       const amb = ambientTargets(motion.clock + k * c.stepMs);
-      return { dx: amb.bobX * c.u, dy: amb.bobY * c.u };
-    });
-    return flip(c, key, sets.map((e) => eyesSvg(e, c.ink.eye)), eyeCrop(sets), true, { offsets });
+      offsets[k] = { dx: amb.bobX * c.u, dy: amb.bobY * c.u };
+    }
+    return flip(c, key, cells, eyeCrop(uniquePts), true, { defs: "", offsets });
   }
 
   if (motion.kind === "progress") {
-    const sets = sched.map((s) => eyePtsAt(s, bScale));
-    const offsets = sched.map((_, k) => {
+    const dx0 = eyeCenterX - C;
+    const dy0 = eyeCenterY - C;
+    const cells = new Array<string>(sched.length);
+    const offsets = new Array<{ dx: number; dy: number }>(sched.length);
+    for (let k = 0; k < sched.length; k++) {
+      cells[k] = getPose(sched[k]!, bScale).svg;
       const rad = (swayAt(motion.clock + k * c.stepMs, TIMING.progress.sway) * Math.PI) / 180;
-      const dx0 = eyeCenterX - C;
-      const dy0 = eyeCenterY - C;
-      const dx = (dx0 * Math.cos(rad) - dy0 * Math.sin(rad) - dx0) * c.u;
-      const dy = (dx0 * Math.sin(rad) + dy0 * Math.cos(rad) - dy0) * c.u;
-      return { dx, dy };
-    });
-    return flip(c, key, sets.map((e) => eyesSvg(e, c.ink.eye)), eyeCrop(sets), true, { offsets });
+      const cr = Math.cos(rad);
+      const sr = Math.sin(rad);
+      offsets[k] = {
+        dx: (dx0 * cr - dy0 * sr - dx0) * c.u,
+        dy: (dx0 * sr + dy0 * cr - dy0) * c.u,
+      };
+    }
+    return flip(c, key, cells, eyeCrop(uniquePts), true, { defs: "", offsets });
   }
 
   if (motion.kind === "scan") {
-    const baseSets = sched.map((s) => eyePtsAt(s, bScale));
-    // Widen eye crop slightly so ±10° rotated eye corners stay comfortably inside.
-    const crop = eyeCrop(baseSets, 8);
-    const rotCx = eyeCenterX;
-    const rotCy = eyeCenterY;
-    const cells: string[] = [];
-    const offsets: { dx: number; dy: number }[] = [];
+    const rotCxStr = eyeCenterX.toFixed(1);
+    const rotCyStr = eyeCenterY.toFixed(1);
+    const cells = new Array<string>(sched.length);
+    const offsets = new Array<{ dx: number; dy: number }>(sched.length);
+    const useCache = new Map<string, string>();
     for (let k = 0; k < sched.length; k++) {
+      const pose = getPose(sched[k]!, bScale);
       const sc = scanAt(motion.clock + k * c.stepMs);
       const qDeg = quant(sc.rotDeg, 2.5);
-      const tf = Math.abs(qDeg) > 0.01 ? `rotate(${qDeg} ${rotCx.toFixed(1)} ${rotCy.toFixed(1)})` : undefined;
-      cells.push(eyesSvg(baseSets[k]!, c.ink.eye, undefined, tf));
+      const uk = `${pose.id}|${qDeg}`;
+      let cell = useCache.get(uk);
+      if (cell === undefined) {
+        cell = Math.abs(qDeg) > 0.01 ? `<use href="#e${pose.id}" transform="rotate(${qDeg} ${rotCxStr} ${rotCyStr})"/>` : `<use href="#e${pose.id}"/>`;
+        useCache.set(uk, cell);
+      }
+      cells[k] = cell;
       const rad = (sc.rotDeg * Math.PI) / 180;
+      const cr = Math.cos(rad);
+      const sr = Math.sin(rad);
       const gx = eyeCenterX - C + sc.gazeX * bScale;
       const gy = eyeCenterY - C + sc.gazeY * bScale;
-      const rx = sc.tx + gx * Math.cos(rad) - gy * Math.sin(rad) - (eyeCenterX - C);
-      const ry = sc.ty + gx * Math.sin(rad) + gy * Math.cos(rad) - (eyeCenterY - C);
-      offsets.push({ dx: rx * c.u, dy: ry * c.u });
+      const rx = sc.tx + gx * cr - gy * sr - (eyeCenterX - C);
+      const ry = sc.ty + gx * sr + gy * cr - (eyeCenterY - C);
+      offsets[k] = { dx: rx * c.u, dy: ry * c.u };
     }
-    return flip(c, key, cells, crop, true, { offsets });
+    // Widen eye crop slightly so ±10° rotated eye corners stay comfortably inside.
+    const crop = eyeCrop(uniquePts, 8);
+    let eyeDefs = "";
+    for (const entry of uniqueEntries) eyeDefs += `<g id="e${entry.id}">${entry.inner}</g>`;
+    return flip(c, key, cells, crop, true, { defs: eyeDefs, offsets });
   }
 
   // motion.kind === "squeeze": quantize eye scale into ~5 levels inside one `FlipSlot`, translate via offsets.
@@ -401,25 +456,25 @@ export function eyeLoop(cfg: MarkConfig, state: StellaCharacterState, shape: Ste
   const r0: Point = [lay.socketX + lay.half, lay.socketY];
   const mx0 = (l0[0] + r0[0]) / 2;
   const my0 = l0[1];
-  const allSets: Point[][][] = [];
-  const offsets: { dx: number; dy: number }[] = [];
-  const sim = new MarkSim(state, shape, c.size, c.stepMs, 0);
-  sim.activityStart = -motion.clock;
   const cycleSteps = steps(c, SQ_CYCLE);
   const cycleMetrics = Array.from({ length: cycleSteps }, (_, i) => {
     const t = i * c.stepMs;
-    const look = sim.clone().look(t, { eyes: false });
-    const warp = squeezeWarp(squeezeBand(motion.clock + t, 0), 1, SQ_FACE_GIVE);
-    const b = look.body;
-    const place = ([px, py]: Point): Point => {
-      const [wx, wy] = warp(px, py);
-      return [b.tx + (wx - C) * b.sx, b.ty + (wy - C) * b.sy];
-    };
-    const l1 = place(l0);
-    const r1 = place(r0);
-    const sc = (r1[0] - l1[0]) / (r0[0] - l0[0]);
-    const mx1 = (l1[0] + r1[0]) / 2;
-    const my1 = (l1[1] + r1[1]) / 2;
+    const band = squeezeBand(motion.clock + t, 0);
+    const inside = Math.exp(-(band * band) / (2 * 0.72 * 0.72));
+    const bx = C;
+    const by = C - C * 0.01 * inside;
+    const sx = 1 - 0.014 * inside;
+    const sy = 1 + 0.04 * inside;
+    const warp = squeezeWarp(band, 1, SQ_FACE_GIVE);
+    const [wlx, wly] = warp(l0[0], l0[1]);
+    const [wrx, wry] = warp(r0[0], r0[1]);
+    const l1x = bx + (wlx - C) * sx;
+    const l1y = by + (wly - C) * sy;
+    const r1x = bx + (wrx - C) * sx;
+    const r1y = by + (wry - C) * sy;
+    const sc = (r1x - l1x) / (r0[0] - l0[0]);
+    const mx1 = (l1x + r1x) / 2;
+    const my1 = (l1y + r1y) / 2;
     const qScale = quant(sc, 0.04);
     return {
       qScale,
@@ -427,13 +482,14 @@ export function eyeLoop(cfg: MarkConfig, state: StellaCharacterState, shape: Ste
       dy: (my1 - C - qScale * (my0 - C)) * c.u,
     };
   });
+  const cells = new Array<string>(sched.length);
+  const offsets = new Array<{ dx: number; dy: number }>(sched.length);
   for (let k = 0; k < sched.length; k++) {
     const m = cycleMetrics[k % cycleSteps]!;
-    const pts = eyePtsAt(sched[k]!, bScale * m.qScale);
-    allSets.push(pts);
-    offsets.push({ dx: m.dx, dy: m.dy });
+    cells[k] = getPose(sched[k]!, bScale * m.qScale).svg;
+    offsets[k] = { dx: m.dx, dy: m.dy };
   }
-  return flip(c, key, allSets.map((e) => eyesSvg(e, c.ink.eye)), eyeCrop(allSets), true, { offsets });
+  return flip(c, key, cells, eyeCrop(uniquePts), true, { defs: "", offsets });
 }
 
 /** The eyes settling from where `sim` has them now onto its state's first pose, played once. */
@@ -469,14 +525,22 @@ export function burstLayer(cfg: MarkConfig, count: number, epoch: number): { nod
 
 /** A pulsing glow rendered as a pure `FlipSlot` (no `scaleLevels`), waking only when its radius shifts by ≥0.5 device px. */
 function glowFlip(c: Ctx, key: string, periodMs: number, clock: number, baseScale: number, opacity: number): MarkNode {
-  const gCtx = { ...c, stepMs: 1000 / 30 };
+  const glowFps = Math.abs(c.stepMs - 25) < 1e-3 ? 20 : 30;
+  const gCtx = { ...c, stepMs: 1000 / glowFps };
   const n = steps(gCtx, periodMs);
   const grain = 0.5 / c.dpr / Math.max(1, (c.size / 2) * baseScale);
-  const cells = Array.from({ length: n }, (_, k) => {
+  const cellCache = new Map<number, string>();
+  const cells = new Array<string>(n);
+  for (let k = 0; k < n; k++) {
     const t = clock + k * gCtx.stepMs;
     const sc = quant(baseScale * pulseAt(t, periodMs), grain);
-    return glowCircleSvg(C, C, sc, opacity);
-  });
+    let cell = cellCache.get(sc);
+    if (cell === undefined) {
+      cell = glowCircleSvg(C, C, sc, opacity);
+      cellCache.set(sc, cell);
+    }
+    cells[k] = cell;
+  }
   return flip(gCtx, key, cells, VIEW, true);
 }
 
@@ -488,7 +552,7 @@ const STEADY = new Map<string, MarkScene["layers"]>();
  * every frame runs through Rune's `loop_step()` fast path.
  */
 export function steadyLayers(cfg: MarkConfig, state: StellaCharacterState, shape: StellaCharacterShape, activityClock: number, ambientClock: number): MarkScene["layers"] {
-  const key = JSON.stringify([cfg, state, shape, Math.round(activityClock), Math.round(ambientClock)]);
+  const key = `${cfg.size}|${cfg.ink}|${cfg.eye}|${cfg.glow ? 1 : 0}|${cfg.dpr}|${state}|${shape}|${Math.round(activityClock)}|${Math.round(ambientClock)}`;
   const hit = STEADY.get(key);
   if (hit) return hit;
   const layers = buildSteady(cfg, state, shape, activityClock, ambientClock);
@@ -501,19 +565,24 @@ function buildSteady(cfg: MarkConfig, state: StellaCharacterState, shape: Stella
   const a = ACTIVITY_OF[state] ?? null;
   const fps = steadyFps(cfg.size, a);
   const c = ctxOf(cfg, fps);
-  const sim = new MarkSim(state, shape, c.size, c.stepMs, 0);
-  sim.activityStart = -activityClock;
-  sim.ambientStart = -ambientClock;
-  sim.bounceStart = a === "dots" ? -activityClock : null;
   const id = `${state}-${shape}-${Math.round(activityClock)}-${Math.round(ambientClock)}`;
-  const looks = (periodMs: number) => sample(sim.clone(), 0, steps(c, periodMs), c.stepMs, { eyes: false });
-  const clocks = (periodMs: number, from: number) => Array.from({ length: steps(c, periodMs) }, (_, k) => from + k * c.stepMs);
   const layers: MarkNode[] = [];
   const s = bodyScale(a);
   const bDefs = c.baseDefs(shape);
 
+  const sampleCells = (periodMs: number, parts: { glow?: boolean; dots?: boolean; decor?: boolean; body?: boolean; eyes?: boolean }, glow = false) => {
+    const sim = new MarkSim(state, shape, c.size, c.stepMs, 0);
+    sim.activityStart = -activityClock;
+    sim.ambientStart = -ambientClock;
+    sim.bounceStart = a === "dots" ? -activityClock : null;
+    const n = steps(c, periodMs);
+    const out = new Array<string>(n);
+    for (let k = 0; k < n; k++) out[k] = lookSvg(sim.look(k * c.stepMs, { eyes: false }), c.ink, undefined, parts, glow);
+    return out;
+  };
+
   if (a === "dots") {
-    const cells = looks(TIMING.dots.period).map((l) => lookSvg(l, c.ink, undefined, { glow: true, dots: true, body: true }, c.glow));
+    const cells = sampleCells(TIMING.dots.period, { glow: true, dots: true, body: true }, c.glow);
     return [flip(c, `d-${id}`, cells, VIEW, true)];
   }
 
@@ -522,30 +591,58 @@ function buildSteady(cfg: MarkConfig, state: StellaCharacterState, shape: Stella
     const n = steps(sbCtx, STANDBY_BREATH_MS);
     const eyePts = eyeCell(state, shape, s, eyeStepPoints({ from: "sleepy", to: "sleepy", mix: 1, blink: 1 }), 1);
     const eyeMarkup = eyesSvg(eyePts, sbCtx.ink.eye);
-    const cells = Array.from({ length: n }, (_, k) => {
+    const bodyMarkup = rigidBodySvg(C, C, 0, s, s);
+    const cellCache = new Map<string, string>();
+    const cells = new Array<string>(n);
+    for (let k = 0; k < n; k++) {
       const t = activityClock + k * sbCtx.stepMs;
       const alpha = quant(standbyAt(t, 1), 1 / 64);
-      const glow = sbCtx.glow ? glowCircleSvg(C, C, quant(s * pulseAt(t, TIMING.standby.pulse), 0.01), 0.55) : "";
-      return `${glow}<g opacity="${alpha.toFixed(3)}">${rigidBodySvg(C, C, 0, s, s)}${eyeMarkup}</g>`;
-    });
+      const gr = sbCtx.glow ? quant(s * pulseAt(t, TIMING.standby.pulse), 0.01) : 0;
+      const ck = sbCtx.glow ? `${alpha}|${gr}` : `${alpha}`;
+      let cell = cellCache.get(ck);
+      if (cell === undefined) {
+        const glow = sbCtx.glow ? glowCircleSvg(C, C, gr, 0.55) : "";
+        cell = `${glow}<g opacity="${alpha.toFixed(3)}">${bodyMarkup}${eyeMarkup}</g>`;
+        cellCache.set(ck, cell);
+      }
+      cells[k] = cell;
+    }
     return [flip(sbCtx, `sb-${id}`, cells, VIEW, true, { defs: bDefs })];
   }
 
   if (!a) {
-    // Idle / happy / celebrate / confused / sad / waking: slow ambient bob + breathe in one `FlipSlot`.
+    // Idle / happy / celebrate / confused / sad / waking: slow ambient bob via `FlipSlot` offsets
+    // (exact pixel lockstep with `eyeLoop`) and quantized breathe/glow cells, keeping the atlas tiny.
     const n = steps(c, AMBIENT_WINDOW_MS);
     const scaleGrain = 0.5 / c.dpr / Math.max(1, c.size / 2);
-    const posGrain = 0.5 / c.dpr / Math.max(1e-4, c.u);
-    const cells = Array.from({ length: n }, (_, k) => {
+    const offsets = new Array<{ dx: number; dy: number }>(n);
+    const bodyCache = new Map<number, string>();
+    const bodyCells = new Array<string>(n);
+    const glowCache = c.glow ? new Map<number, string>() : null;
+    const glowCells = c.glow ? new Array<string>(n) : null;
+    for (let k = 0; k < n; k++) {
       const t = ambientClock + k * c.stepMs;
       const amb = ambientTargets(t);
-      const bx = quant(amb.bobX, posGrain);
-      const by = quant(amb.bobY, posGrain);
+      offsets[k] = { dx: amb.bobX * c.u, dy: amb.bobY * c.u };
       const br = quant(amb.breathe, scaleGrain);
-      const glow = c.glow ? glowCircleSvg(C + bx, C + by, quant(amb.breathe * restPulseAt(t), scaleGrain), 0.55) : "";
-      return glow + rigidBodySvg(C + bx, C + by, 0, br, br);
-    });
-    layers.push(flip(c, `ib-${id}`, cells, VIEW, true, { defs: bDefs }));
+      let bCell = bodyCache.get(br);
+      if (bCell === undefined) {
+        bCell = rigidBodySvg(C, C, 0, br, br);
+        bodyCache.set(br, bCell);
+      }
+      bodyCells[k] = bCell;
+      if (glowCache && glowCells) {
+        const gr = quant(amb.breathe * restPulseAt(t), scaleGrain);
+        let gCell = glowCache.get(gr);
+        if (gCell === undefined) {
+          gCell = glowCircleSvg(C, C, gr, 0.55);
+          glowCache.set(gr, gCell);
+        }
+        glowCells[k] = gCell;
+      }
+    }
+    if (glowCells) layers.push(flip(c, `gl-${id}`, glowCells, VIEW, true, { offsets }));
+    layers.push(flip(c, `ib-${id}`, bodyCells, VIEW, true, { defs: bDefs, offsets }));
     layers.push({ kind: "eyes", motion: { kind: "idle", clock: ambientClock } });
     return layers;
   }
@@ -555,16 +652,20 @@ function buildSteady(cfg: MarkConfig, state: StellaCharacterState, shape: Stella
   }
 
   if (a === "radar") {
-    const cells = looks(RADAR_IMAGE_MS).map((l) => lookSvg(l, c.ink, undefined, { decor: true }));
-    layers.push(flip(c, `r-${id}`, cells, VIEW, true));
+    const n = steps(c, RADAR_IMAGE_MS);
+    const ringColor = c.ink.stops[2]?.[0] ?? "#4878db";
+    const cells = new Array<string>(n);
+    for (let k = 0; k < n; k++) {
+      cells[k] = ringsSvg(radarRings(1, activityClock + k * c.stepMs, BODY_R.radar), ringColor);
+    }
+    layers.push(flip(c, `r-${id}`, cells, VIEW, true, { defs: "" }));
     layers.push({ kind: "image", key: `b-${id}`, ...box(c, VIEW), svg: singleSvg(rigidBodySvg(C, C, 0, s, s), VIEW, bDefs) });
     layers.push({ kind: "eyes", motion: { kind: "none" } });
     return layers;
   }
 
   if (a === "progress") {
-    const first = sim.clone().look(0, { eyes: false });
-    const arc = first.arc!;
+    const arc = progressArc(1, 0, 0);
     const color = c.ink.stops[2]?.[0] ?? "#4878db";
     // Native GPU-rotated `<icon>` (`RotationSlot`): crisp 120+ FPS, 0 sprite memory, 1 render pass.
     layers.push({
@@ -580,10 +681,18 @@ function buildSteady(cfg: MarkConfig, state: StellaCharacterState, shape: Stella
     });
     const swCtx = ctxOf(cfg, 30);
     const degGrain = 0.25;
-    const cells = Array.from({ length: steps(swCtx, TIMING.progress.sway) }, (_, k) => {
+    const n = steps(swCtx, TIMING.progress.sway);
+    const cellCache = new Map<number, string>();
+    const cells = new Array<string>(n);
+    for (let k = 0; k < n; k++) {
       const deg = quant(swayAt(activityClock + k * swCtx.stepMs, TIMING.progress.sway), degGrain);
-      return rigidBodySvg(C, C, deg, s, s);
-    });
+      let cell = cellCache.get(deg);
+      if (cell === undefined) {
+        cell = rigidBodySvg(C, C, deg, s, s);
+        cellCache.set(deg, cell);
+      }
+      cells[k] = cell;
+    }
     layers.push(flip(swCtx, `b-${id}`, cells, VIEW, true, { defs: bDefs }));
     layers.push({ kind: "eyes", motion: { kind: "progress", clock: activityClock } });
     return layers;
@@ -593,45 +702,63 @@ function buildSteady(cfg: MarkConfig, state: StellaCharacterState, shape: Stella
     // Exact symmetry deduplication: map the return hop (0.50..0.76) onto the outbound hop's sample grid.
     const n = steps(c, SCAN_MS);
     const hopSteps = Math.max(1, Math.round(n * 0.26));
-    const cells = clocks(SCAN_MS, activityClock).map((t) => {
+    const cellCache = new Map<number, string>();
+    const cells = new Array<string>(n);
+    for (let k = 0; k < n; k++) {
+      const t = activityClock + k * c.stepMs;
       const p = (((t / SCAN_MS) % 1) + 1) % 1;
+      let sampleKey: number;
       let sampleT = t;
       if (p >= 0.5 && p < 0.76) {
         const u = (p - 0.5) / 0.26;
         const mirrorIdx = Math.round((1 - u) * hopSteps);
+        sampleKey = mirrorIdx;
         sampleT = (mirrorIdx / hopSteps) * 0.26 * SCAN_MS;
       } else if (p < 0.26) {
         const u = p / 0.26;
         const idx = Math.round(u * hopSteps);
+        sampleKey = idx;
         sampleT = (idx / hopSteps) * 0.26 * SCAN_MS;
+      } else if (p < 0.5) {
+        sampleKey = -1;
+      } else {
+        sampleKey = -2;
       }
-      const sc = scanAt(sampleT);
-      return rigidBodySvg(C + sc.tx, C + sc.ty, sc.rotDeg, s, s);
-    });
+      let cell = cellCache.get(sampleKey);
+      if (cell === undefined) {
+        const sc = scanAt(sampleT);
+        cell = rigidBodySvg(C + sc.tx, C + sc.ty, sc.rotDeg, s, s);
+        cellCache.set(sampleKey, cell);
+      }
+      cells[k] = cell;
+    }
     layers.push(flip(c, `b-${id}`, cells, VIEW, true, { defs: bDefs }));
     layers.push({ kind: "eyes", motion: { kind: "scan", clock: activityClock } });
     return layers;
   }
 
   if (a === "turn") {
-    const cells = clocks(TURN_MS, activityClock).map((t) => {
-      const tr = turnAt(t);
-      return turnBodySvg(c.ink, tr.angle, s * tr.scale);
-    });
+    const n = steps(c, TURN_MS);
+    const holdCell = turnBodySvg(c.ink, 0, s);
+    const cells = new Array<string>(n);
+    for (let k = 0; k < n; k++) {
+      const tr = turnAt(activityClock + k * c.stepMs);
+      cells[k] = tr.angle === 0 && tr.scale === 1 ? holdCell : turnBodySvg(c.ink, tr.angle, s * tr.scale);
+    }
     layers.push(flip(c, `b-${id}`, cells, VIEW, true, { defs: bDefs }));
     layers.push({ kind: "eyes", motion: { kind: "turn", clock: activityClock } });
     return layers;
   }
 
   if (a === "twinkle") {
-    const cells = looks(TWINKLE_MS).map((l) => lookSvg(l, c.ink, undefined, { body: true }));
+    const cells = sampleCells(TWINKLE_MS, { body: true });
     layers.push(flip(c, `b-${id}`, cells, VIEW, true));
     layers.push({ kind: "eyes", motion: { kind: "none" } });
     return layers;
   }
 
   // a === "squeeze"
-  const cells = looks(SQ_CYCLE).map((l) => lookSvg(l, c.ink, undefined, { body: true }));
+  const cells = sampleCells(SQ_CYCLE, { body: true });
   layers.push(flip(c, `b-${id}`, cells, VIEW, true));
   layers.push({ kind: "eyes", motion: { kind: "squeeze", clock: activityClock } });
   return layers;

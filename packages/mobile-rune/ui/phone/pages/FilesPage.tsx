@@ -489,9 +489,14 @@ export function FilesPage({ active, bottom }: { active: boolean; bottom: number 
   const activeType: TypeFilter = typeFilter !== "all" && presentTypes.includes(typeFilter) ? typeFilter : "all";
 
   const needle = query.trim().toLowerCase();
+  // The list you land on shows the files a person opens; code, logs, archives and the rest are under
+  // their type, inside their folder and in search.
+  const landing = folder === "" && needle === "" && activeType === "all";
+  const holdsBack = useMemo(() => rows.some((row) => !row.everyday), [rows]);
   const shown = useMemo(() => {
     const filtered = rows.filter(
       (row) =>
+        (!landing || row.everyday) &&
         (!folder || row.inFolder === folder || (needle !== "" && `${row.inFolder ?? ""}/`.startsWith(`${folder}/`))) &&
         (sourceFilter === "all" || row.bucket === sourceFilter) &&
         (activeType === "all" || row.type === activeType) &&
@@ -500,7 +505,7 @@ export function FilesPage({ active, bottom }: { active: boolean; bottom: number 
     if (sortOrder === "oldest") return filtered.sort((a, b) => a.createdAt - b.createdAt);
     if (sortOrder === "name") return filtered.sort((a, b) => a.title.localeCompare(b.title, undefined, { sensitivity: "base" }));
     return filtered.sort((a, b) => b.createdAt - a.createdAt);
-  }, [activeType, folder, needle, rows, sortOrder, sourceFilter]);
+  }, [activeType, folder, landing, needle, rows, sortOrder, sourceFilter]);
 
   const folders = useMemo(
     () =>
@@ -626,7 +631,7 @@ export function FilesPage({ active, bottom }: { active: boolean; bottom: number 
   return (
     <col id="phone-files" grow={1} minH={0} w="full">
       <col id="phone-files-scroll" scrollY grow={1} minH={0} px={GUTTER} pb={SEARCH_STACK_HEIGHT + bottom + 28} onSize={(size) => setMeasured((w) => (w !== null && Math.abs(w - (size.w - GUTTER * 2)) < 0.5 ? w : size.w - GUTTER * 2))}>
-        {folder === "" && presentTypes.length > 1 ? <TypeStrip options={typeOptions} value={activeType} onChange={setTypeFilter} /> : null}
+        {folder === "" && (presentTypes.length > 1 || holdsBack) ? <TypeStrip options={typeOptions} value={activeType} onChange={setTypeFilter} /> : null}
         {folder === "" && !filtering && trashCount > 0 ? <RecentlyDeletedRow count={trashCount} onPress={() => setTrashOpen(true)} /> : null}
         {canDeleteCurrentFolder ? (
           <row id="phone-files-folder-bar" w="full" justify="end" pt={4} pb={8} shrink={false}>
@@ -656,7 +661,7 @@ export function FilesPage({ active, bottom }: { active: boolean; bottom: number 
             {t("mobile.activityHub.files.loadFailed")}
           </text>
         ) : null}
-        {items.length === 0 ? (
+        {items.length === 0 && landing && holdsBack ? null : items.length === 0 ? (
           <text {...EMPTY_FILTERED} color={c.textMuted} textAlign="center" py={48}>
             {filtering ? t("mobile.activityHub.files.emptyFiltered") : t("mobile.activityHub.files.empty")}
           </text>

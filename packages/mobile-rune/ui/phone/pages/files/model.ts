@@ -4,6 +4,7 @@ import { conversationViewRelPath, viewDataPath } from "@stella/views/paths";
 import type { FileEntry } from "@/features/workspace-display/files-index";
 import { cloudDriveEntry } from "@/features/workspace-display/derive-conversation-files";
 import { chatAttachmentDisplayName } from "@stella/contracts/chat-attachments";
+import { FILE_CATEGORIES, fileKinds, folderOfPath, type FileCategory } from "@stella/contracts/file-categories";
 
 // packages/mobile's FilesPage model: what a file is called and what type it is, where it came
 // from, which Drive folder holds it, and the sections and tile rows the page lays out. The account's
@@ -12,22 +13,11 @@ import { chatAttachmentDisplayName } from "@stella/contracts/chat-attachments";
 
 export type SortOrder = "newest" | "oldest" | "name";
 export type SourceFilter = "all" | "cloud" | "computer";
-export type FileType = "views" | "images" | "videos" | "audio" | "documents" | "pages" | "code" | "other";
+export type FileType = "views" | FileCategory;
 export type TypeFilter = "all" | FileType;
 export type ThumbnailKind = "image" | "video" | "audio" | "html" | "document" | "text" | "none";
 
-export const FILE_TYPES: readonly FileType[] = ["views", "images", "videos", "audio", "documents", "pages", "code", "other"];
-
-const EXTENSION_TYPES: Record<string, FileType> = {};
-const types = (type: FileType, list: string) => {
-  for (const ext of list.split(" ")) EXTENSION_TYPES[ext] = type;
-};
-types("images", "png jpg jpeg gif webp heic heif svg bmp tif tiff avif ico");
-types("videos", "mp4 mov m4v webm mkv avi");
-types("audio", "mp3 wav m4a aac flac ogg opus aiff");
-types("documents", "pdf doc docx xls xlsx ppt pptx md markdown txt rtf csv tsv pages key numbers odt ods odp epub");
-types("pages", "html htm");
-types("code", "js mjs cjs ts tsx jsx py rb go rs java kt swift c h cc cpp hpp cs php sh zsh bash json yaml yml toml xml css scss sql lua dart");
+export const FILE_TYPES: readonly FileType[] = ["views", ...FILE_CATEGORIES];
 
 const THUMBNAIL_KINDS: Record<string, ThumbnailKind> = {};
 const kinds = (kind: ThumbnailKind, list: string) => {
@@ -49,6 +39,12 @@ export type FileRow = {
   title: string;
   extension: string;
   type: FileType;
+  /**
+   * Shown in the list you land on (contracts/file-categories.ts, shared with desktop and web):
+   * pictures, video, audio, documents, pages and views. Code, data, logs, archives and programs
+   * are under their type, in their folder and in search.
+   */
+  everyday: boolean;
   thumbnail: ThumbnailKind;
   bucket: Exclude<SourceFilter, "all">;
   /** The file's Drive path, when it is in the Drive (thumbnails and folders come from it). */
@@ -70,7 +66,7 @@ export type FileRow = {
   view: IndexedView | null;
 };
 
-const payloadType = (payload: DisplayTabPayload): FileType => {
+const payloadType = (payload: DisplayTabPayload): FileCategory => {
   switch (payload.kind) {
     case "media":
       if (payload.asset.kind === "image") return "images";
@@ -111,7 +107,9 @@ const row = (
     key,
     title,
     extension,
-    type: EXTENSION_TYPES[extension] ?? payloadType(payload),
+    // Settled with the other rows in `fileRows` (plain text depends on its folder).
+    type: payloadType(payload),
+    everyday: true,
     thumbnail: liveDrive && drivePath && !driveOwner ? (THUMBNAIL_KINDS[extension] ?? "none") : "none",
     bucket: drivePath && !driveOwner ? "cloud" : "computer",
     drivePath,
@@ -131,6 +129,7 @@ const viewRow = (view: IndexedView): FileRow => ({
   title: view.title,
   extension: "",
   type: "views",
+  everyday: true,
   thumbnail: "none",
   bucket: "cloud",
   drivePath: null,
@@ -197,8 +196,27 @@ export function fileRows(
     // A chat upload by the name it was attached with, not its stored one ("1f0f19f4-photo.png").
     rows.push(row(`drive:${file.path}`, chatAttachmentDisplayName(file.path, file.name), file.path, file.path, null, true, file.updatedAt, file.updatedAt, payload, null));
   }
+  const contentTypes = new Map(drive.map((file) => [file.path, file.contentType]));
+  const files = rows.filter((r) => !r.view);
+  const kinds = fileKinds(
+    files.map((r) => {
+      const path = r.drivePath ?? r.local?.filePath ?? "";
+      return {
+        name: path || r.title,
+        folder: r.inFolder ?? (isComputerPath(path) ? folderOfPath(path) : null),
+        contentType: r.drivePath ? (contentTypes.get(r.drivePath) ?? null) : null,
+        fallback: r.type as FileCategory,
+      };
+    }),
+  );
+  files.forEach((r, index) => {
+    r.type = kinds[index]!.category;
+    r.everyday = kinds[index]!.everyday;
+  });
   return rows;
 }
+
+const isComputerPath = (path: string): boolean => path.startsWith("/") || /^[A-Za-z]:[\\/]/u.test(path);
 
 /** A file's name without its extension, as the tiles and rows show it. */
 export const shownName = (row: { title: string; extension: string }): string => {
@@ -232,7 +250,7 @@ export function folderEntries(rows: readonly FileRow[], parent: string): FolderE
       canDelete: held.some((r) => r.liveDrive && !r.driveOwner) && held.every((r) => r.liveDrive && !r.driveOwner),
       newest: Math.max(...held.map((row) => row.createdAt)),
       peeks: [...held]
-        .sort((a, b) => PEEK_ORDER.indexOf(a.thumbnail) - PEEK_ORDER.indexOf(b.thumbnail) || b.createdAt - a.createdAt)
+        .sort((a, b) => Number(b.everyday) - Number(a.everyday) || PEEK_ORDER.indexOf(a.thumbnail) - PEEK_ORDER.indexOf(b.thumbnail) || b.createdAt - a.createdAt)
         .slice(0, 3)
         .reverse()
         .map((r) => ({

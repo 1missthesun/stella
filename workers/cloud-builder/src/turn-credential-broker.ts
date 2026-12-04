@@ -142,6 +142,8 @@ export type TurnBrokerClaimFailure = {
     | "limit_exceeded"
     | "target_denied"
     | "body_too_large";
+  /** On "replay" and "out_of_order": the sequence this broker expects next. */
+  nextSequence?: number;
 };
 
 export type TurnBrokerClaimResult =
@@ -166,6 +168,13 @@ const failure = (
   status: TurnBrokerClaimFailure["status"],
   code: TurnBrokerClaimFailure["code"],
 ): TurnBrokerClaimFailure => ({ ok: false, status, code });
+
+// A call out of sequence is refused before it runs; the broker says where it is so the client
+// can resend it there instead of giving up on the turn.
+const sequenceFailure = (
+  code: "replay" | "out_of_order",
+  record: Pick<TurnBrokerRecord, "nextSequence">,
+): TurnBrokerClaimFailure => ({ ...failure(409, code), nextSequence: record.nextSequence });
 
 const boundedIdentityPart = (value: unknown, max = 512): value is string =>
   typeof value === "string" &&
@@ -624,7 +633,7 @@ export const preflightTurnBrokerRequest = async (args: {
     headers.get(TURN_BROKER_HEADERS.targetPath),
   );
   if (!target) return failure(403, "target_denied");
-  if (sequence > record.nextSequence) return failure(409, "out_of_order");
+  if (sequence > record.nextSequence) return sequenceFailure("out_of_order", record);
   if (
     sequence < record.nextSequence &&
     !(
@@ -636,7 +645,7 @@ export const preflightTurnBrokerRequest = async (args: {
       record.lastClaim.targetPath === target.path
     )
   ) {
-    return failure(409, "replay");
+    return sequenceFailure("replay", record);
   }
   return { ok: true, target, sequence, requestId };
 };
@@ -714,9 +723,9 @@ export const claimTurnBrokerRequest = async (args: {
       record.lastClaim.bodySha256 === args.bodySha256;
     return exactReplay
       ? { ok: true, disposition: "replay", record, target }
-      : failure(409, "replay");
+      : sequenceFailure("replay", record);
   }
-  if (sequence > record.nextSequence) return failure(409, "out_of_order");
+  if (sequence > record.nextSequence) return sequenceFailure("out_of_order", record);
   if (
     record.requestCount - (record.windowRequestBase ?? 0) >=
     TURN_BROKER_MAX_REQUESTS
@@ -801,6 +810,9 @@ export const turnBrokerDenialResponse = (
       headers: {
         "cache-control": "no-store",
         [TURN_BROKER_RESPONSE_HEADERS.denial]: "1",
+        ...(denied.status === 409 && Number.isSafeInteger(denied.nextSequence)
+          ? { [TURN_BROKER_RESPONSE_HEADERS.nextSequence]: String(denied.nextSequence) }
+          : {}),
       },
     },
   );

@@ -28,7 +28,7 @@ export type StaticDepClassification =
       removed: DepTarget[];
       requiresInstall: boolean;
     }
-  | { pureJs: false; reason: string };
+  | { pureJs: false; reason: string; transient?: boolean };
 
 export type StagedDepInspection =
   | { pureJs: true; inspected: number }
@@ -212,30 +212,63 @@ function jsonEqual(a: unknown, b: unknown): boolean {
   return aCount === bCount;
 }
 
-/** Reads multiple `<commit>:<file>` blobs in a single `git cat-file --batch` subprocess. */
+type BatchBlob =
+  | { status: "ok"; content: string }
+  | { status: "missing" }
+  | { status: "error"; reason: string };
+
+const GIT_PATH_MISSING_RE =
+  /does not exist in|exists on disk, but not in|Invalid object name/i;
+
+/** Reads multiple `<commit>:<file>` blobs in a single `git cat-file --batch` subprocess, distinguishing missing paths from read/process errors. */
 async function showFilesBatch(
   cwd: string,
   specs: string[],
   signal?: AbortSignal,
-): Promise<Map<string, string>> {
-  const result = new Map<string, string>();
+): Promise<Map<string, BatchBlob>> {
+  const result = new Map<string, BatchBlob>();
   if (specs.length === 0) return result;
-  const fallback = async () => {
+  const fallback = async (): Promise<Map<string, BatchBlob>> => {
+    const out = new Map<string, BatchBlob>();
     await Promise.all(
       specs.map(async (spec) => {
-        const res = await gitRaw(cwd, ["show", spec], { signal });
-        result.set(spec, res.code === 0 ? res.stdout : "");
+        try {
+          const res = await gitRaw(cwd, ["show", spec], { signal });
+          if (res.code === 0) {
+            out.set(spec, { status: "ok", content: res.stdout });
+            return;
+          }
+          const stderr = res.stderr.trim();
+          if (GIT_PATH_MISSING_RE.test(stderr)) {
+            out.set(spec, { status: "missing" });
+            return;
+          }
+          out.set(spec, {
+            status: "error",
+            reason: stderr || `git show exited with code ${res.code}`,
+          });
+        } catch (error) {
+          out.set(spec, {
+            status: "error",
+            reason: error instanceof Error ? error.message : String(error),
+          });
+        }
       }),
     );
-    return result;
+    return out;
   };
   if (specs.some((spec) => spec.includes("\n") || spec.includes("\r"))) {
     return fallback();
   }
-  const res = await gitRaw(cwd, ["cat-file", "--batch"], {
-    input: `${specs.join("\n")}\n`,
-    signal,
-  });
+  let res;
+  try {
+    res = await gitRaw(cwd, ["cat-file", "--batch"], {
+      input: `${specs.join("\n")}\n`,
+      signal,
+    });
+  } catch {
+    return fallback();
+  }
   if (res.code !== 0) return fallback();
   const buf = Buffer.from(res.stdout, "utf8");
   let offset = 0;
@@ -244,8 +277,12 @@ async function showFilesBatch(
     if (nl < 0) return fallback();
     const header = buf.toString("utf8", offset, nl);
     offset = nl + 1;
-    if (header.endsWith(" missing") || header.endsWith(" ambiguous")) {
-      result.set(spec, "");
+    if (header.endsWith(" missing")) {
+      result.set(spec, { status: "missing" });
+      continue;
+    }
+    if (header.endsWith(" ambiguous")) {
+      result.set(spec, { status: "error", reason: `ambiguous git object "${spec}"` });
       continue;
     }
     const lastSpace = header.lastIndexOf(" ");
@@ -254,7 +291,11 @@ async function showFilesBatch(
     const type = header.slice(prevSpace + 1, lastSpace);
     const size = Number(header.slice(lastSpace + 1));
     if (!Number.isInteger(size) || size < 0 || offset + size > buf.length) return fallback();
-    result.set(spec, type === "blob" ? buf.toString("utf8", offset, offset + size) : "");
+    if (type !== "blob") {
+      result.set(spec, { status: "error", reason: `expected blob for "${spec}", got ${type}` });
+    } else {
+      result.set(spec, { status: "ok", content: buf.toString("utf8", offset, offset + size) });
+    }
     offset += size;
     if (offset < buf.length && buf[offset] === 0x0a) offset += 1;
   }
@@ -430,8 +471,24 @@ export async function classifyDepsStatic(
   // 2. Inspect EVERY changed package.json (root and workspace) for policy keys & lifecycle scripts.
   let anyPkgDepFieldChanged = false;
   for (const { file, norm } of pkgJsonFiles) {
-    const beforeRaw = blobs.get(`${from}:${file}`) ?? "";
-    const afterRaw = blobs.get(`${to}:${file}`) ?? "";
+    const beforeBlob = blobs.get(`${from}:${file}`);
+    const afterBlob = blobs.get(`${to}:${file}`);
+    if (!beforeBlob || beforeBlob.status === "error") {
+      return {
+        pureJs: false,
+        reason: `Could not read ${file} at ${from.slice(0, 12)}: ${beforeBlob?.status === "error" ? beforeBlob.reason : "unreadable"} (falling back to restart).`,
+        transient: true,
+      };
+    }
+    if (!afterBlob || afterBlob.status === "error") {
+      return {
+        pureJs: false,
+        reason: `Could not read ${file} at ${to.slice(0, 12)}: ${afterBlob?.status === "error" ? afterBlob.reason : "unreadable"} (falling back to restart).`,
+        transient: true,
+      };
+    }
+    const beforeRaw = beforeBlob.status === "ok" ? beforeBlob.content : "";
+    const afterRaw = afterBlob.status === "ok" ? afterBlob.content : "";
     const before = parseJsonSafe(beforeRaw);
     const after = parseJsonSafe(afterRaw);
     if ((beforeRaw.trim() && !before) || (afterRaw.trim() && !after)) {
@@ -487,8 +544,32 @@ export async function classifyDepsStatic(
     return { pureJs: true, targets: [], removed: [], requiresInstall: false };
   }
 
-  const beforeLockRaw = blobs.get(`${from}:bun.lock`) ?? "";
-  const afterLockRaw = blobs.get(`${to}:bun.lock`) ?? "";
+  const beforeLockBlob = blobs.get(`${from}:bun.lock`);
+  const afterLockBlob = blobs.get(`${to}:bun.lock`);
+  if (!beforeLockBlob || beforeLockBlob.status === "error") {
+    return {
+      pureJs: false,
+      reason: `Could not read bun.lock at ${from.slice(0, 12)}: ${beforeLockBlob?.status === "error" ? beforeLockBlob.reason : "unreadable"} (failing closed to restart).`,
+      transient: true,
+    };
+  }
+  if (!afterLockBlob || afterLockBlob.status === "error") {
+    return {
+      pureJs: false,
+      reason: `Could not read bun.lock at ${to.slice(0, 12)}: ${afterLockBlob?.status === "error" ? afterLockBlob.reason : "unreadable"} (failing closed to restart).`,
+      transient: true,
+    };
+  }
+  if (beforeLockBlob.status === "missing" && afterLockBlob.status === "missing") {
+    return {
+      pureJs: false,
+      reason: "bun.lock was listed as changed but could not be found in either commit (failing closed to restart).",
+      transient: true,
+    };
+  }
+
+  const beforeLockRaw = beforeLockBlob.status === "ok" ? beforeLockBlob.content : "";
+  const afterLockRaw = afterLockBlob.status === "ok" ? afterLockBlob.content : "";
 
   if (beforeLockRaw === afterLockRaw) {
     if (anyPkgDepFieldChanged) {

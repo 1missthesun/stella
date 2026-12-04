@@ -47,24 +47,34 @@ const keepInHostScratch = (file: string): boolean => {
   return true;
 };
 
-/** The commit's desktop-host build tree: skips unrelated apps/assets to cut scratch disk & checkout time. */
-const writeTree = async (cwd: string, commit: string, scratch: string, options: ScratchOptions) => {
+/** The commit's desktop-host build tree: optionally skips unrelated apps/assets to cut scratch disk & checkout time. */
+const writeTree = async (
+  cwd: string,
+  commit: string,
+  scratch: string,
+  options: ScratchOptions & { filter?: boolean },
+): Promise<{ skipped: number }> => {
   await removeScratchDir(scratch);
   await fs.mkdir(scratch, { recursive: true });
   const index = `${scratch}.index`;
   const env = { GIT_INDEX_FILE: index };
-  const gitOptions = { env, ...options };
+  const gitOptions = { env, background: options.background, signal: options.signal };
   try {
     await git(cwd, ["read-tree", commit], gitOptions);
-    const files = (await git(cwd, ["ls-files", "-z"], gitOptions))
-      .split("\0")
-      .filter(keepInHostScratch);
-    if (files.length > 0) {
+    if (options.filter === false) {
+      await git(cwd, ["checkout-index", "-a", "-f", `--prefix=${scratch}${path.sep}`], gitOptions);
+      return { skipped: 0 };
+    }
+    const allFiles = (await git(cwd, ["ls-files", "-z"], gitOptions)).split("\0").filter(Boolean);
+    const kept = allFiles.filter(keepInHostScratch);
+    const skipped = allFiles.length - kept.length;
+    if (kept.length > 0) {
       await git(cwd, ["checkout-index", "-f", "-z", "--stdin", `--prefix=${scratch}${path.sep}`], {
         ...gitOptions,
-        input: `${files.join("\0")}\0`,
+        input: `${kept.join("\0")}\0`,
       });
     }
+    return { skipped };
   } finally {
     await fs.rm(index, { force: true });
   }
@@ -213,24 +223,32 @@ export const buildOnScratch = async (args: {
   const { cwd, commit, scratch } = args;
   const options = { background: args.background, signal: args.signal };
   const startedAt = Date.now();
+  const runAttempt = async (filter: boolean) => {
+    const { skipped } = await writeTree(cwd, commit, scratch, { ...options, filter });
+    await linkNodeModules(args.nodeModulesSource ?? cwd, scratch);
+    await copyEnvFiles(cwd, scratch);
+    const builder = path.join(scratch, RUNE_HOST_BUILDER);
+    const result = await run(process.execPath, [builder], {
+      cwd: path.dirname(builder),
+      timeoutMs: BUILD_TIMEOUT_MS,
+      ...options,
+    });
+    return { result, skipped };
+  };
   try {
-    let result;
+    let attempt;
     try {
-      await writeTree(cwd, commit, scratch, options);
-      await linkNodeModules(args.nodeModulesSource ?? cwd, scratch);
-      await copyEnvFiles(cwd, scratch);
-      const builder = path.join(scratch, RUNE_HOST_BUILDER);
-      result = await run(process.execPath, [builder], {
-        cwd: path.dirname(builder),
-        timeoutMs: BUILD_TIMEOUT_MS,
-        ...options,
-      });
+      attempt = await runAttempt(true);
+      // If a valid self-edit imports from an excluded tree (e.g. desktop-rune/web), retry once on the full tree before rejecting.
+      if (attempt.result.code !== 0 && attempt.skipped > 0 && !args.signal?.aborted) {
+        attempt = await runAttempt(false);
+      }
     } catch (error) {
       if (!(error instanceof DirectoryLinkError)) throw error;
       return { ok: false, ms: Date.now() - startedAt, output: linkFailureOutput(error) };
     }
-    if (result.code !== 0) {
-      const output = `${result.stdout}\n${result.stderr}`.trim();
+    if (attempt.result.code !== 0) {
+      const output = `${attempt.result.stdout}\n${attempt.result.stderr}`.trim();
       return { ok: false, ms: Date.now() - startedAt, output: output.slice(-OUTPUT_LIMIT) };
     }
     return { ok: true, ms: Date.now() - startedAt };

@@ -33,8 +33,7 @@ interface MarkdownProps {
   driveOwner?: string | null;
 }
 
-/** Opens a chat web link as a reply's links open: in Stella's browser, or the system browser without one. */
-export const openChatWebLink = (url: string) => {
+const openWeb = (url: string) => {
   if (maybeHandleCanvasShareUrl(url)) return;
   const api = window.desktop?.browserView;
   if (!api) {
@@ -99,7 +98,7 @@ export const Markdown = memo(function Markdown({ text, cacheKey, hideHorizontalR
         return openLocal(filePath);
       }
       const url = normalizedHttpUrl(href);
-      if (url) return openChatWebLink(url);
+      if (url) return openWeb(url);
       void rune().shell.openExternal(href);
     },
     [driveOwner, openFile],

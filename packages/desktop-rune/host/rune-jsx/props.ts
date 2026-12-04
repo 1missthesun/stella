@@ -7,7 +7,7 @@ export type Color = string;
 export type Size = number | "full" | "fit" | `${number}%`;
 export type Run = {
   t: string; w?: number; c?: Color; m?: boolean; bg?: Color; i?: boolean; u?: Color; s?: number; st?: boolean;
-  /** A link: pressing it calls the text's `onLink` with the link's id, `l<n>` for the n-th run with an `href` (not the href itself). */
+  /** A link: pressing it calls the text's `onLink(href)`. */
   href?: string;
   /** Draws `bg` as a CSS inline background: the font's content area, with `pad` (padding-inline) and `margin` (margin-inline) taking room in the line. */
   box?: { pad?: number; margin?: number; radius?: number };

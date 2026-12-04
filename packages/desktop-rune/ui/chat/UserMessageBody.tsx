@@ -3,9 +3,6 @@ import { useT } from "@/shared/i18n";
 import { isUserMessageOverflowing, shouldShowUserMessageToggle } from "@/app/chat/user-message-clamp";
 import { derive, fontSize, mix, radius, useTokens } from "../theme";
 import { modelMentionRuns, USER_MENTION_BOX } from "./ModelMentionText";
-import { normalizedHttpUrl } from "@/features/chat/lib/stella-web-links";
-import { openChatWebLink } from "./Markdown";
-import { bubbleLinkLook, linkHref, withLinkRuns } from "./text-links";
 import { BUBBLE_FEATURES, useChatSurfaceLook } from "./chat-text";
 import { ChatColumnWidthContext } from "./row-visibility";
 
@@ -97,14 +94,7 @@ const bodyLook = (tokens: ReturnType<typeof useTokens>) =>
     mention: { color: k.c.chatUserBubbleText, bg: mix(k.c.chatUserBubbleText, 18, "transparent") },
     toggle: mix(k.c.chatUserBubbleText, 68, "transparent"),
     toggleHover: mix(k.c.chatUserBubbleText, 10, "transparent"),
-    link: bubbleLinkLook(k.c.textInteractive, k.c.chatUserBubbleFill, k.c.chatUserBubbleText),
   }));
-
-/** A web address pressed in a user's message opens as a reply's links do. */
-const openUserMessageLink = (href: string | undefined) => {
-  const url = href ? normalizedHttpUrl(href) : null;
-  if (url) openChatWebLink(url);
-};
 
 /** The Show more row's height under a clamped message: its `mt`, `py` and line. */
 export const USER_MESSAGE_TOGGLE_H = 6 + 2 * 2 + fontSize.sm;
@@ -185,8 +175,7 @@ export const UserMessageBody = memo(function UserMessageBody({ text, ghost = fal
     setWasOverflowing(overflowing);
   }
   const showToggle = shouldShowUserMessageToggle({ overflowing: expanded ? wasOverflowing : overflowing, expanded });
-  const runs = useMemo(() => withLinkRuns(modelMentionRuns(text, c.mention, USER_MENTION_BOX), c.link), [c.mention, c.link, text]);
-  const onLink = useCallback((link: string) => openUserMessageLink(linkHref(runs, link)), [runs]);
+  const runs = useMemo(() => modelMentionRuns(text, c.mention, USER_MENTION_BOX), [c.mention, text]);
   const look = useMemo(
     () => ({ ...surfaceText, color: tokens.c.chatUserBubbleText, features: BUBBLE_FEATURES }),
     [surfaceText, tokens.c.chatUserBubbleText],
@@ -203,7 +192,6 @@ export const UserMessageBody = memo(function UserMessageBody({ text, ghost = fal
           maxLines={expanded ? undefined : CLAMP_LINES}
           truncate={expanded ? undefined : "end"}
           onSize={needsMeasure ? handleClampedSize : undefined}
-          onLink={ghost || standIn ? undefined : onLink}
         />
         {needsMeasure ? <text {...look} spans={runs} absolute={SHADOW_ABSOLUTE} hidden inert onSize={handleFullSize} /> : null}
       </col>

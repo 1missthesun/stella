@@ -90,7 +90,7 @@ const asResult = (result: SerializedAgentToolResult) => {
 export const piAttachedCoding = (run: PiAttachedToolRun): Extension =>
   defineExtension({
     name: STELLA_CODING_EXTENSION,
-    tools: TOOLS.map(([name, description, parameters, replay]) => {
+    tools: TOOLS.map(([name, description, parameters]) => {
       // Repairs arguments models commonly get wrong (Bash's `command` for `cmd`) before the
       // call is checked against the schema, as the desktop runtime does.
       const repair = getToolArgumentPreparer(name);
@@ -99,7 +99,10 @@ export const piAttachedCoding = (run: PiAttachedToolRun): Extension =>
         description,
         parameters: parameters as unknown as TSchema,
         ...(repair ? { prepareArguments: (args: unknown) => repair(args) as never } : {}),
-        replay: replay === "safe" ? ("safe" as const) : ("unsafe" as const),
+        // Every workspace call may run again after a restart: the container answers one it already has from its
+        // record (the result, or "pending" while it still runs) and never runs it twice (attached-tool-host's ledger);
+        // a container that lost the record says the call may have partly run.
+        replay: "safe" as const,
         async execute(args: unknown, api: { conversationId: number; callId: string }, context: Context) {
           return asResult(
             await run(

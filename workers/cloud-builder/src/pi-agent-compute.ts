@@ -73,7 +73,13 @@ export type PiComputeRecord = {
   threadId?: string;
 };
 
-export type PiWorkspaceCall = { toolCallId: string; toolName: string; params: Record<string, unknown> };
+export type PiWorkspaceCall = {
+  toolCallId: string;
+  toolName: string;
+  params: Record<string, unknown>;
+  /** Sent again after this side restarted mid-call: the container answers from its record and never reruns it. */
+  resume?: boolean;
+};
 
 export type PiComputeLease = {
   readonly record: PiComputeRecord;
@@ -458,7 +464,7 @@ export const openPiComputeLease = async (
     record,
     ready,
     expiresAt,
-    async call({ toolCallId, toolName, params }) {
+    async call({ toolCallId, toolName, params, resume }) {
       if (!isAttachedToolName(toolName)) return failure(`${toolName} is not a tool the workspace can run.`);
       await ready;
       context.assertActive();
@@ -469,6 +475,7 @@ export const openPiComputeLease = async (
         fingerprint: await attachedToolFingerprint({ toolName, params }),
         toolName,
         params,
+        ...(resume ? { resume: true as const } : {}),
       } as const;
       let response = await attachment.callTool({ sandboxId: record.sandboxId, request });
       // "pending" means this exact call (same id and fingerprint) was already

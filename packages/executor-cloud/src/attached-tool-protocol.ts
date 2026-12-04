@@ -160,6 +160,11 @@ export type AttachedToolRequest = Readonly<{
   fingerprint: string;
   toolName: AttachedToolName;
   params: Readonly<Record<string, unknown>>;
+  /**
+   * Sent again after the agent's side restarted mid-call: answered from the call's record in this container (its
+   * result, or "pending" while the earlier daemon still runs it), never by running it a second time.
+   */
+  resume?: true;
 }>;
 
 export type AttachedToolResponse =
@@ -431,9 +436,13 @@ export const parseAttachedToolRequest = (
       "fingerprint",
       "toolName",
       "params",
+      "resume",
     ],
     "request",
   );
+  if (row.resume !== undefined && row.resume !== true) {
+    throw new AttachedToolProtocolError("resume");
+  }
   if (!isAttachedToolName(row.toolName)) {
     throw new AttachedToolProtocolError("toolName");
   }
@@ -445,6 +454,7 @@ export const parseAttachedToolRequest = (
     fingerprint: fingerprintOf(row.fingerprint, "fingerprint"),
     toolName: row.toolName,
     params: record(row.params, "params"),
+    ...(row.resume === true ? { resume: true as const } : {}),
   };
 };
 

@@ -450,6 +450,28 @@ export const handleWorldRoute = async (
   if (action.kind === "blob") {
     if (request.method !== "GET")
       return json({ error: "Method not allowed." }, 405);
+    // A blob in R2 is read here, in ranges when asked, so large files come down in parallel without passing through the
+    // world's Durable Object; one in its database still comes from there.
+    const location = await stub.blobLocation(action.sha256);
+    if (!location) return json({ error: "World blob was not found." }, 404);
+    if (location.r2Key) {
+      const object = await env.WORLDS_BUCKET.get(location.r2Key, { range: request.headers });
+      if (!object || !("body" in object)) return json({ error: "World blob was not found." }, 404);
+      const range = object.range as { offset?: number; length?: number } | undefined;
+      const ranged = request.headers.has("range") && range !== undefined;
+      const offset = range?.offset ?? 0;
+      const length = range?.length ?? location.size - offset;
+      return new Response(object.body, {
+        status: ranged ? 206 : 200,
+        headers: {
+          "content-type": "application/octet-stream",
+          "content-length": String(ranged ? length : location.size),
+          "accept-ranges": "bytes",
+          ...(ranged ? { "content-range": `bytes ${offset}-${offset + length - 1}/${location.size}` } : {}),
+          "cache-control": "private, no-store",
+        },
+      });
+    }
     const blob = await stub.exportBlob(action.sha256);
     if (!blob) return json({ error: "World blob was not found." }, 404);
     return new Response(blob.body, {
@@ -467,7 +489,8 @@ export const handleWorldRoute = async (
     if (requested && !(await stub.manifest(requested, { limit: 1 }))) {
       return json({ error: "World manifest was not found." }, 404);
     }
-    const exported = await stub.exportTar(requested ?? undefined, view);
+    const deferR2 = new URL(request.url).searchParams.get("defer") === "r2";
+    const exported = await stub.exportTar(requested ?? undefined, view, { deferR2 });
     return new Response(exported.body, {
       headers: {
         "content-type": "application/x-tar",

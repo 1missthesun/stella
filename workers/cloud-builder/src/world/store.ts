@@ -21,6 +21,7 @@ import {
   WORLD_FILE_LIMIT_BYTES,
   WORLD_QUOTA_BYTES,
   WORLD_R2_THRESHOLD_BYTES,
+  WORLD_DEFERRED_LIST_PATH,
   WORLD_READ_LIMIT_BYTES,
   type WorldBlobPutOutcome,
   type WorldEntry,
@@ -3125,7 +3126,20 @@ export class WorldSqlStore implements WorldToolFileApi {
     return prefetched;
   }
 
-  exportTar(manifestId?: string, view?: WorldView): {
+  /** Where a blob's bytes are: an R2 object the Worker can read in ranges itself, or this database. */
+  blobLocation(sha256: string): { size: number; r2Key?: string } | null {
+    if (!/^[0-9a-f]{64}$/u.test(sha256)) return null;
+    const blob = this.blobRow(sha256);
+    if (!blob) return null;
+    return blob.storage === "r2" ? { size: blob.size, r2Key: this.blobR2Key(blob) } : { size: blob.size };
+  }
+
+  /**
+   * With `deferR2`, files stored in R2 are left out of the archive and listed instead in a last entry,
+   * `WORLD_DEFERRED_LIST_PATH` (path, sha256, size, mode, mtime each), for the container to fetch in parallel ranges
+   * straight from R2: the archive stays small and quick, and large files no longer pass one by one through here.
+   */
+  exportTar(manifestId?: string, view?: WorldView, options: { deferR2?: boolean } = {}): {
     manifestId: string;
     revision: number;
     body: ReadableStream<Uint8Array>;
@@ -3177,6 +3191,7 @@ export class WorldSqlStore implements WorldToolFileApi {
       }
     };
     const zeroPad = new Uint8Array(512);
+    const deferred: Array<{ path: string; sha256: string; size: number; mode: number; mtime: number }> = [];
     async function* generate(): AsyncGenerator<Uint8Array> {
       const pendingParts: Uint8Array[] = [];
       let pendingBytes = 0;
@@ -3213,6 +3228,17 @@ export class WorldSqlStore implements WorldToolFileApi {
           for (const row of groupRows) {
             const entry = rowEntry(row);
             if (isWorldDrivePath(entry.path)) continue;
+            if (options.deferR2 && entry.path === WORLD_DEFERRED_LIST_PATH) continue;
+            if (
+              options.deferR2 &&
+              entry.kind === "file" &&
+              entry.sha256 &&
+              entry.size > 0 &&
+              row.blob_storage === "r2"
+            ) {
+              deferred.push({ path: entry.path, sha256: entry.sha256, size: entry.size, mode: entry.mode, mtime: entry.mtime });
+              continue;
+            }
             const pax = paxPayload(entry);
             if (pax) {
               pushPart(
@@ -3357,6 +3383,17 @@ export class WorldSqlStore implements WorldToolFileApi {
           });
           if (seen.length > 0) yield* emitPage(seen);
         }
+      }
+      if (options.deferR2) {
+        const list = new TextEncoder().encode(JSON.stringify(deferred));
+        pushPart(
+          tarHeader(
+            { path: WORLD_DEFERRED_LIST_PATH, kind: "file", mode: 0o600, mtime: Date.now(), size: list.byteLength },
+          ),
+        );
+        pushPart(list);
+        const listPadding = (512 - (list.byteLength % 512)) % 512;
+        if (listPadding) pushPart(zeroPad.subarray(0, listPadding));
       }
       pushPart(new Uint8Array(1024));
       assertLiveUnchanged(true);

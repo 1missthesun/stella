@@ -1,5 +1,6 @@
 //! End-to-end Phonon-2.5 inference (subsampling -> 24-layer FastConformer -> TDT greedy decode).
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use crate::kernels::{
@@ -8,14 +9,16 @@ use crate::kernels::{
 };
 use crate::mel::{HOP_LENGTH, SAMPLE_RATE};
 use crate::model::{
-    BLANK_ID, ConformerLayerWeights, DEC_HIDDEN, DURATIONS, HIDDEN_SIZE, INTERMEDIATE_SIZE,
-    MAX_SYMBOLS_PER_STEP, PhononModel, SUB_CHANNELS, VOCAB_SIZE,
+    BLANK_ID, ConformerLayerAux, ConformerLayerWeights, DEC_HIDDEN, DURATIONS, EncoderWeights,
+    HIDDEN_SIZE, INTERMEDIATE_SIZE, MAX_SYMBOLS_PER_STEP, PhononModel, SUB_CHANNELS,
+    StreamedLayerMeta, VOCAB_SIZE,
 };
 use crate::simd_ops::{
     add_scaled_layernorm_inplace_par, add_scaled_layernorm_quantize_par,
     conv_glu_dw_silu_quant_par, fast_sigmoid_scalar, layernorm_and_quantize_par, quantize_par,
-    rel_attention_par, silu_and_quantize_par, sub_conv0_par, sub_dw_quant_par,
+    rel_attention_par, silu_and_quantize_par, sub_conv0_window_par, sub_dw_quant_window_par,
 };
+use crate::sm2::{Sm2Payload, gemm_sm2};
 
 #[derive(Debug, Clone)]
 pub struct TranscriptWord {
@@ -46,22 +49,22 @@ pub struct EncProfile {
     pub conv_dw_ms: f64,
     pub norm_out_ms: f64,
     pub enc_proj_ms: f64,
+    pub io_wait_ms: f64,
 }
 
-/// Reusable scratch buffers to eliminate per-utterance allocations.
+/// Reusable, memory-aliased scratch buffers.
+/// Tiled subsampling caps `scratch_a` at <= 4.4 MB for subsampling regardless of audio length,
+/// and non-overlapping FFN / QKV / Conv / Attention stages share `scratch_a` / `scratch_b` / `scratch_c`.
 pub struct Workspace {
     pub x: Vec<f32>,
-    pub sub_a: Vec<f32>,
-    pub sub_b: Vec<f32>,
-    pub sub_dw: Vec<f32>,
     pub buf_h: Vec<f32>,
-    pub buf_ff: Vec<f32>,
-    pub buf_qkv: Vec<f32>,
-    pub buf_rel: Vec<f32>,
-    pub buf_kv_slab: Vec<f32>,
+    /// Shared across: subsampling tile A, FFN (`T*4096`), QKV (`T*3072`), Conv PW1 (`T*2048`).
+    pub scratch_a: Vec<f32>,
+    /// Shared across: subsampling tile B, Attention KV slab (`(4T-1)*1024`).
+    pub scratch_b: Vec<f32>,
+    /// Shared across: Attention `rel` (`(2T-1)*1024`), Conv `glu` (`T*1024`).
+    pub scratch_c: Vec<f32>,
     pub buf_ctx: Vec<f32>,
-    pub buf_pw1: Vec<f32>,
-    pub buf_glu: Vec<f32>,
     pub buf_encp: Vec<f32>,
     pub q_act: QuantActivations,
     pub q_pos: QuantActivations,
@@ -73,22 +76,35 @@ impl Workspace {
     pub fn new() -> Self {
         Self {
             x: Vec::new(),
-            sub_a: Vec::new(),
-            sub_b: Vec::new(),
-            sub_dw: Vec::new(),
             buf_h: Vec::new(),
-            buf_ff: Vec::new(),
-            buf_qkv: Vec::new(),
-            buf_rel: Vec::new(),
-            buf_kv_slab: Vec::new(),
+            scratch_a: Vec::new(),
+            scratch_b: Vec::new(),
+            scratch_c: Vec::new(),
             buf_ctx: Vec::new(),
-            buf_pw1: Vec::new(),
-            buf_glu: Vec::new(),
             buf_encp: Vec::new(),
             q_act: QuantActivations::new(),
             q_pos: QuantActivations::new(),
             q_ff: QuantActivations::new(),
             prof: EncProfile::default(),
+        }
+    }
+
+    /// Shrink unusually large temporary capacities after an extra-long take so steady-state RAM stays tiny.
+    pub fn trim_excess(&mut self) {
+        const CAP_LIMIT_F32: usize = 2 * 1024 * 1024; // 8 MB
+        for v in [
+            &mut self.x,
+            &mut self.buf_h,
+            &mut self.scratch_a,
+            &mut self.scratch_b,
+            &mut self.scratch_c,
+            &mut self.buf_ctx,
+            &mut self.buf_encp,
+        ] {
+            if v.capacity() > CAP_LIMIT_F32 {
+                v.clear();
+                v.shrink_to(CAP_LIMIT_F32);
+            }
         }
     }
 }
@@ -99,67 +115,130 @@ impl Default for Workspace {
     }
 }
 
-/// Subsampling Conv2d stack (`[T_mel, 128] -> [T_sub, 1024]`), zero-alloc with fused SIMD convs + M-parallel GEMM!
+/// Bit-exact time-tiled Subsampling Conv2d stack (`[T_mel, 128] -> [T_sub, 1024]`).
+/// Processes 16 output frames (~1.28 s) per tile with exact receptive-field halo so peak RAM
+/// stays <= 5.5 MB even on 60-second audio (vs 201 MB untiled!).
 pub fn run_subsampling(model: &PhononModel, mel: &[f32], t_mel: usize, ws: &mut Workspace) -> usize {
+    if t_mel == 0 {
+        return 0;
+    }
     let sub = &model.subsampling;
     let tier = model.tier;
 
-    // Stage 0: Fused SIMD Conv2d(1 -> 256, k=3, s=2, p=1) + ReLU (register-resident across all 9 taps!)
-    let (t1, f1) = sub_conv0_par(tier, &model.pool, mel, t_mel, &sub.conv0_w_kc, &sub.conv0_b, &mut ws.sub_a);
+    let t1_tot = (t_mel + 1) / 2;
+    let t2_tot = (t1_tot + 1) / 2;
+    let t3_tot = (t2_tot + 1) / 2;
+    if t3_tot == 0 {
+        return 0;
+    }
 
-    // Helper: fused SIMD depthwise 3x3 s=2 p=1 + immediate L1 u8 quant -> M-parallel SIMD gemm_int8 pointwise + ReLU!
-    let dw_pw = |inp: &[f32],
-                 t_in: usize,
-                 f_in: usize,
-                 dw_w_kc: &[f32],
-                 dw_b: &[f32],
-                 pw_mat: &crate::kernels::Int8Matrix,
-                 q_dw: &mut QuantActivations,
-                 out_buf: &mut Vec<f32>|
-     -> (usize, usize) {
-        let (t_out, f_out) = sub_dw_quant_par(tier, &model.pool, inp, t_in, f_in, dw_w_kc, dw_b, q_dw);
-        let n_pix = t_out * f_out;
-        out_buf.resize(n_pix * SUB_CHANNELS, 0.0);
-        gemm_int8(tier, &model.pool, q_dw, pw_mat, out_buf);
-        let out_ptr = out_buf.as_mut_ptr() as usize;
-        model.pool.parallel_for_chunks(n_pix, 64, |ps, pe| {
-            let slice = unsafe {
-                std::slice::from_raw_parts_mut((out_ptr as *mut f32).add(ps * SUB_CHANNELS), (pe - ps) * SUB_CHANNELS)
-            };
-            for v in slice.iter_mut() {
-                if *v < 0.0 {
-                    *v = 0.0;
+    ws.x.resize(t3_tot * HIDDEN_SIZE, 0.0);
+    const TILE_T3: usize = 16;
+
+    for o3_start in (0..t3_tot).step_by(TILE_T3) {
+        let o3_end = (o3_start + TILE_T3).min(t3_tot);
+        let tile_t3 = o3_end - o3_start;
+
+        let o2_start = (2 * o3_start).saturating_sub(1);
+        let o2_end = (2 * o3_end).min(t2_tot);
+        let o1_start = (2 * o2_start).saturating_sub(1);
+        let o1_end = (2 * o2_end).min(t1_tot);
+
+        let (t1_tile, f1) = sub_conv0_window_par(
+            tier,
+            &model.pool,
+            mel,
+            t_mel,
+            o1_start,
+            o1_end,
+            &sub.conv0_w_kc,
+            &sub.conv0_b,
+            &mut ws.scratch_a,
+        );
+
+        let (t2_tile, f2) = sub_dw_quant_window_par(
+            tier,
+            &model.pool,
+            &ws.scratch_a,
+            o1_start,
+            t1_tile,
+            t1_tot,
+            f1,
+            o2_start,
+            o2_end,
+            &sub.conv2_w_kc,
+            &sub.conv2_b,
+            &mut ws.q_act,
+        );
+        let n_pix2 = t2_tile * f2;
+        ws.scratch_b.resize(n_pix2 * SUB_CHANNELS, 0.0);
+        gemm_int8(tier, &model.pool, &ws.q_act, &sub.conv3, &mut ws.scratch_b);
+        relu_inplace_par(&model.pool, &mut ws.scratch_b);
+
+        let (t3_tile, f3) = sub_dw_quant_window_par(
+            tier,
+            &model.pool,
+            &ws.scratch_b,
+            o2_start,
+            t2_tile,
+            t2_tot,
+            f2,
+            o3_start,
+            o3_end,
+            &sub.conv5_w_kc,
+            &sub.conv5_b,
+            &mut ws.q_act,
+        );
+        debug_assert_eq!(t3_tile, tile_t3);
+        debug_assert_eq!(f3, 16);
+        let n_pix3 = t3_tile * f3;
+        ws.scratch_a.resize(n_pix3 * SUB_CHANNELS, 0.0);
+        gemm_int8(tier, &model.pool, &ws.q_act, &sub.conv6, &mut ws.scratch_a);
+        relu_inplace_par(&model.pool, &mut ws.scratch_a);
+
+        let flat_cols = SUB_CHANNELS * f3;
+        ws.scratch_b.resize(tile_t3 * flat_cols, 0.0);
+        let src_ref = ws.scratch_a.as_slice();
+        let dst_ptr = ws.scratch_b.as_mut_ptr() as usize;
+        model.pool.parallel_for_chunks(tile_t3, 4, |ts, te| {
+            for t in ts..te {
+                let src = &src_ref[t * flat_cols..(t + 1) * flat_cols];
+                let dst = unsafe {
+                    std::slice::from_raw_parts_mut((dst_ptr as *mut f32).add(t * flat_cols), flat_cols)
+                };
+                for c in 0..SUB_CHANNELS {
+                    for f in 0..f3 {
+                        dst[c * f3 + f] = src[f * SUB_CHANNELS + c];
+                    }
                 }
             }
         });
-        (t_out, f_out)
-    };
 
-    let (t2, f2) = dw_pw(&ws.sub_a, t1, f1, &sub.conv2_w_kc, &sub.conv2_b, &sub.conv3, &mut ws.q_act, &mut ws.sub_b);
-    let (t3, f3) = dw_pw(&ws.sub_b, t2, f2, &sub.conv5_w_kc, &sub.conv5_b, &sub.conv6, &mut ws.q_act, &mut ws.sub_a);
-    debug_assert_eq!(f3, 16);
+        quantize_par(tier, &model.pool, &ws.scratch_b, tile_t3, flat_cols, &mut ws.q_act);
+        gemm_int8(
+            tier,
+            &model.pool,
+            &ws.q_act,
+            &sub.linear,
+            &mut ws.x[o3_start * HIDDEN_SIZE..o3_end * HIDDEN_SIZE],
+        );
+    }
 
-    // Parallel reorder [T, F, C] -> [T, C, F] (4096) in ws.sub_b
-    let flat_cols = SUB_CHANNELS * f3;
-    ws.sub_b.resize(t3 * flat_cols, 0.0);
-    let sub_a_ref = ws.sub_a.as_slice();
-    let sub_b_ptr = ws.sub_b.as_mut_ptr() as usize;
-    model.pool.parallel_for_chunks(t3, 4, |ts, te| {
-        for t in ts..te {
-            let src = &sub_a_ref[t * flat_cols..(t + 1) * flat_cols];
-            let dst = unsafe { std::slice::from_raw_parts_mut((sub_b_ptr as *mut f32).add(t * flat_cols), flat_cols) };
-            for c in 0..SUB_CHANNELS {
-                for f in 0..f3 {
-                    dst[c * f3 + f] = src[f * SUB_CHANNELS + c];
-                }
+    t3_tot
+}
+
+#[inline]
+fn relu_inplace_par(pool: &crate::pool::ThreadPool, buf: &mut [f32]) {
+    let n = buf.len();
+    let ptr = buf.as_mut_ptr() as usize;
+    pool.parallel_for_chunks(n, 4096, |s, e| {
+        let slice = unsafe { std::slice::from_raw_parts_mut((ptr as *mut f32).add(s), e - s) };
+        for v in slice.iter_mut() {
+            if *v < 0.0 {
+                *v = 0.0;
             }
         }
     });
-
-    quantize_par(tier, &model.pool, &ws.sub_b, t3, flat_cols, &mut ws.q_act);
-    ws.x.resize(t3 * HIDDEN_SIZE, 0.0);
-    gemm_int8(tier, &model.pool, &ws.q_act, &sub.linear, &mut ws.x);
-    t3
 }
 
 /// Relative sinusoidal positional embeddings `[2*T - 1, 1024]`.
@@ -183,7 +262,7 @@ pub fn compute_rel_pos(t_len: usize) -> Vec<f32> {
     out
 }
 
-/// Single Conformer layer forward pass (in-place on `ws.x[T, 1024]`).
+/// Single resident Conformer layer forward pass (in-place on `ws.x[T, 1024]`).
 pub fn run_conformer_layer(
     model: &PhononModel,
     layer: &ConformerLayerWeights,
@@ -192,6 +271,8 @@ pub fn run_conformer_layer(
 ) {
     let tier = model.tier;
     let pool = &model.pool;
+    let pos_len = 2 * t_len - 1;
+    ws.buf_h.resize(t_len * HIDDEN_SIZE, 0.0);
 
     // ---- 1. FFN1 (0.5 residual) ----
     let mut t0 = Instant::now();
@@ -199,16 +280,15 @@ pub fn run_conformer_layer(
     ws.prof.ln_q_ms += t0.elapsed().as_secs_f64() * 1000.0;
 
     t0 = Instant::now();
-    ws.buf_ff.resize(t_len * INTERMEDIATE_SIZE, 0.0);
-    gemm_five_val(tier, pool, &ws.q_act, &layer.ff1_lin1, &mut ws.buf_ff);
+    ws.scratch_a.resize(t_len * INTERMEDIATE_SIZE, 0.0);
+    gemm_five_val(tier, pool, &ws.q_act, &layer.ff1_lin1, &mut ws.scratch_a);
     ws.prof.gemm_ff_ms += t0.elapsed().as_secs_f64() * 1000.0;
 
     t0 = Instant::now();
-    silu_and_quantize_par(tier, pool, &ws.buf_ff, t_len, INTERMEDIATE_SIZE, &mut ws.q_ff);
+    silu_and_quantize_par(tier, pool, &ws.scratch_a, t_len, INTERMEDIATE_SIZE, &mut ws.q_ff);
     ws.prof.silu_q_ms += t0.elapsed().as_secs_f64() * 1000.0;
 
     t0 = Instant::now();
-    ws.buf_h.resize(t_len * HIDDEN_SIZE, 0.0);
     gemm_five_val(tier, pool, &ws.q_ff, &layer.ff1_lin2, &mut ws.buf_h);
     ws.prof.gemm_ff_ms += t0.elapsed().as_secs_f64() * 1000.0;
 
@@ -220,14 +300,13 @@ pub fn run_conformer_layer(
     ws.prof.ln_q_ms += t0.elapsed().as_secs_f64() * 1000.0;
 
     t0 = Instant::now();
-    ws.buf_qkv.resize(t_len * 3 * HIDDEN_SIZE, 0.0);
-    gemm_five_val(tier, pool, &ws.q_act, &layer.qkv_proj, &mut ws.buf_qkv);
+    ws.scratch_a.resize(t_len * 3 * HIDDEN_SIZE, 0.0);
+    gemm_five_val(tier, pool, &ws.q_act, &layer.qkv_proj, &mut ws.scratch_a);
     ws.prof.gemm_qkv_ms += t0.elapsed().as_secs_f64() * 1000.0;
 
     t0 = Instant::now();
-    let pos_len = 2 * t_len - 1;
-    ws.buf_rel.resize(pos_len * HIDDEN_SIZE, 0.0);
-    gemm_five_val(tier, pool, &ws.q_pos, &layer.rel_k_proj, &mut ws.buf_rel);
+    ws.scratch_c.resize(pos_len * HIDDEN_SIZE, 0.0);
+    gemm_five_val(tier, pool, &ws.q_pos, &layer.rel_k_proj, &mut ws.scratch_c);
     ws.prof.gemm_rel_ms += t0.elapsed().as_secs_f64() * 1000.0;
 
     t0 = Instant::now();
@@ -235,12 +314,12 @@ pub fn run_conformer_layer(
     rel_attention_par(
         tier,
         pool,
-        &ws.buf_qkv,
-        &ws.buf_rel,
+        &ws.scratch_a,
+        &ws.scratch_c,
         &layer.bias_u,
         &layer.bias_v,
         t_len,
-        &mut ws.buf_kv_slab,
+        &mut ws.scratch_b,
         &mut ws.buf_ctx,
     );
     ws.prof.attn_ms += t0.elapsed().as_secs_f64() * 1000.0;
@@ -258,18 +337,18 @@ pub fn run_conformer_layer(
     ws.prof.ln_q_ms += t0.elapsed().as_secs_f64() * 1000.0;
 
     t0 = Instant::now();
-    ws.buf_pw1.resize(t_len * 2 * HIDDEN_SIZE, 0.0);
-    gemm_five_val(tier, pool, &ws.q_act, &layer.pw_conv1, &mut ws.buf_pw1);
+    ws.scratch_a.resize(t_len * 2 * HIDDEN_SIZE, 0.0);
+    gemm_five_val(tier, pool, &ws.q_act, &layer.pw_conv1, &mut ws.scratch_a);
     ws.prof.gemm_pw_ms += t0.elapsed().as_secs_f64() * 1000.0;
 
     t0 = Instant::now();
     conv_glu_dw_silu_quant_par(
         tier,
         pool,
-        &ws.buf_pw1,
+        &ws.scratch_a,
         &layer.dw_conv_w_kc,
         &layer.dw_bn_bias,
-        &mut ws.buf_glu,
+        &mut ws.scratch_c,
         t_len,
         &mut ws.q_act,
     );
@@ -287,11 +366,12 @@ pub fn run_conformer_layer(
     ws.prof.ln_q_ms += t0.elapsed().as_secs_f64() * 1000.0;
 
     t0 = Instant::now();
-    gemm_five_val(tier, pool, &ws.q_act, &layer.ff2_lin1, &mut ws.buf_ff);
+    ws.scratch_a.resize(t_len * INTERMEDIATE_SIZE, 0.0);
+    gemm_five_val(tier, pool, &ws.q_act, &layer.ff2_lin1, &mut ws.scratch_a);
     ws.prof.gemm_ff_ms += t0.elapsed().as_secs_f64() * 1000.0;
 
     t0 = Instant::now();
-    silu_and_quantize_par(tier, pool, &ws.buf_ff, t_len, INTERMEDIATE_SIZE, &mut ws.q_ff);
+    silu_and_quantize_par(tier, pool, &ws.scratch_a, t_len, INTERMEDIATE_SIZE, &mut ws.q_ff);
     ws.prof.silu_q_ms += t0.elapsed().as_secs_f64() * 1000.0;
 
     t0 = Instant::now();
@@ -306,14 +386,227 @@ pub fn run_conformer_layer(
     ws.prof.norm_out_ms += t0.elapsed().as_secs_f64() * 1000.0;
 }
 
+/// Validate all 9 `Sm2` matrices inside a freshly read streamed layer blob in parallel!
+pub fn validate_layer_payloads<'a>(
+    pool: &crate::pool::ThreadPool,
+    meta: &StreamedLayerMeta,
+    blob: &'a [u8],
+) -> Result<[Sm2Payload<'a>; 9], String> {
+    let mut results: [Option<Result<Sm2Payload<'a>, String>>; 9] = [const { None }; 9];
+    let res_ptr = results.as_mut_ptr() as usize;
+    pool.parallel_for_chunks(9, 1, |ms, me| {
+        let base = res_ptr as *mut Option<Result<Sm2Payload<'a>, String>>;
+        for mi in ms..me {
+            let off = meta.mat_offsets[mi];
+            let len = meta.mat_lens[mi];
+            let r = blob
+                .get(off..off.saturating_add(len))
+                .ok_or_else(|| format!("streamed layer mat {mi} slice out of bounds"))
+                .and_then(|sl| Sm2Payload::validate(sl, meta.mats[mi].rows, meta.mats[mi].cols));
+            unsafe { *base.add(mi) = Some(r) };
+        }
+    });
+    let mut out_vec = Vec::with_capacity(9);
+    for (mi, item) in results.into_iter().enumerate() {
+        let p = item.ok_or_else(|| format!("missing validation for mat {mi}"))??;
+        out_vec.push(p);
+    }
+    Ok([
+        out_vec[0], out_vec[1], out_vec[2], out_vec[3], out_vec[4], out_vec[5], out_vec[6],
+        out_vec[7], out_vec[8],
+    ])
+}
+
+/// Run one streamed `SPHN` v2 Conformer layer zero-copy directly out of the aligned NVMe slot buffer!
+pub fn run_conformer_layer_streamed(
+    model: &PhononModel,
+    aux: &ConformerLayerAux,
+    meta: &StreamedLayerMeta,
+    blob: &[u8],
+    t_len: usize,
+    ws: &mut Workspace,
+) -> Result<(), String> {
+    let payloads = validate_layer_payloads(&model.pool, meta, blob)?;
+    let t0 = Instant::now();
+    layernorm_and_quantize_par(
+        model.tier,
+        &model.pool,
+        &ws.x,
+        &aux.norm_ff1,
+        t_len,
+        HIDDEN_SIZE,
+        &mut ws.q_act,
+    );
+    ws.prof.ln_q_ms += t0.elapsed().as_secs_f64() * 1000.0;
+    run_conformer_layer_streamed_after_ln1(model, aux, meta, &payloads, t_len, ws);
+    Ok(())
+}
+
+fn run_conformer_layer_streamed_after_ln1(
+    model: &PhononModel,
+    aux: &ConformerLayerAux,
+    meta: &StreamedLayerMeta,
+    payloads: &[Sm2Payload<'_>; 9],
+    t_len: usize,
+    ws: &mut Workspace,
+) {
+    let tier = model.tier;
+    let pool = &model.pool;
+    let pos_len = 2 * t_len - 1;
+    ws.buf_h.resize(t_len * HIDDEN_SIZE, 0.0);
+
+    let pay = |idx: usize| -> Sm2Payload<'_> { payloads[idx] };
+
+    let mut t0 = Instant::now();
+    ws.scratch_a.resize(t_len * INTERMEDIATE_SIZE, 0.0);
+    gemm_sm2(tier, pool, &ws.q_act, &meta.mats[0], pay(0), &mut ws.scratch_a);
+    ws.prof.gemm_ff_ms += t0.elapsed().as_secs_f64() * 1000.0;
+
+    t0 = Instant::now();
+    silu_and_quantize_par(tier, pool, &ws.scratch_a, t_len, INTERMEDIATE_SIZE, &mut ws.q_ff);
+    ws.prof.silu_q_ms += t0.elapsed().as_secs_f64() * 1000.0;
+
+    t0 = Instant::now();
+    gemm_sm2(tier, pool, &ws.q_ff, &meta.mats[1], pay(1), &mut ws.buf_h);
+    ws.prof.gemm_ff_ms += t0.elapsed().as_secs_f64() * 1000.0;
+
+    t0 = Instant::now();
+    add_scaled_layernorm_quantize_par(
+        tier, pool, &mut ws.x, &ws.buf_h, 0.5, &aux.norm_attn, t_len, HIDDEN_SIZE, &mut ws.q_act,
+    );
+    ws.prof.ln_q_ms += t0.elapsed().as_secs_f64() * 1000.0;
+
+    t0 = Instant::now();
+    ws.scratch_a.resize(t_len * 3 * HIDDEN_SIZE, 0.0);
+    gemm_sm2(tier, pool, &ws.q_act, &meta.mats[2], pay(2), &mut ws.scratch_a);
+    ws.prof.gemm_qkv_ms += t0.elapsed().as_secs_f64() * 1000.0;
+
+    t0 = Instant::now();
+    ws.scratch_c.resize(pos_len * HIDDEN_SIZE, 0.0);
+    gemm_sm2(tier, pool, &ws.q_pos, &meta.mats[3], pay(3), &mut ws.scratch_c);
+    ws.prof.gemm_rel_ms += t0.elapsed().as_secs_f64() * 1000.0;
+
+    t0 = Instant::now();
+    ws.buf_ctx.resize(t_len * HIDDEN_SIZE, 0.0);
+    rel_attention_par(
+        tier,
+        pool,
+        &ws.scratch_a,
+        &ws.scratch_c,
+        &aux.bias_u,
+        &aux.bias_v,
+        t_len,
+        &mut ws.scratch_b,
+        &mut ws.buf_ctx,
+    );
+    ws.prof.attn_ms += t0.elapsed().as_secs_f64() * 1000.0;
+
+    t0 = Instant::now();
+    quantize_par(tier, pool, &ws.buf_ctx, t_len, HIDDEN_SIZE, &mut ws.q_act);
+    gemm_sm2(tier, pool, &ws.q_act, &meta.mats[4], pay(4), &mut ws.buf_h);
+    ws.prof.gemm_o_ms += t0.elapsed().as_secs_f64() * 1000.0;
+
+    t0 = Instant::now();
+    add_scaled_layernorm_quantize_par(
+        tier, pool, &mut ws.x, &ws.buf_h, 1.0, &aux.norm_conv, t_len, HIDDEN_SIZE, &mut ws.q_act,
+    );
+    ws.prof.ln_q_ms += t0.elapsed().as_secs_f64() * 1000.0;
+
+    t0 = Instant::now();
+    ws.scratch_a.resize(t_len * 2 * HIDDEN_SIZE, 0.0);
+    gemm_sm2(tier, pool, &ws.q_act, &meta.mats[5], pay(5), &mut ws.scratch_a);
+    ws.prof.gemm_pw_ms += t0.elapsed().as_secs_f64() * 1000.0;
+
+    t0 = Instant::now();
+    conv_glu_dw_silu_quant_par(
+        tier,
+        pool,
+        &ws.scratch_a,
+        &aux.dw_conv_w_kc,
+        &aux.dw_bn_bias,
+        &mut ws.scratch_c,
+        t_len,
+        &mut ws.q_act,
+    );
+    ws.prof.conv_dw_ms += t0.elapsed().as_secs_f64() * 1000.0;
+
+    t0 = Instant::now();
+    gemm_sm2(tier, pool, &ws.q_act, &meta.mats[6], pay(6), &mut ws.buf_h);
+    ws.prof.gemm_pw_ms += t0.elapsed().as_secs_f64() * 1000.0;
+
+    t0 = Instant::now();
+    add_scaled_layernorm_quantize_par(
+        tier, pool, &mut ws.x, &ws.buf_h, 1.0, &aux.norm_ff2, t_len, HIDDEN_SIZE, &mut ws.q_act,
+    );
+    ws.prof.ln_q_ms += t0.elapsed().as_secs_f64() * 1000.0;
+
+    t0 = Instant::now();
+    ws.scratch_a.resize(t_len * INTERMEDIATE_SIZE, 0.0);
+    gemm_sm2(tier, pool, &ws.q_act, &meta.mats[7], pay(7), &mut ws.scratch_a);
+    ws.prof.gemm_ff_ms += t0.elapsed().as_secs_f64() * 1000.0;
+
+    t0 = Instant::now();
+    silu_and_quantize_par(tier, pool, &ws.scratch_a, t_len, INTERMEDIATE_SIZE, &mut ws.q_ff);
+    ws.prof.silu_q_ms += t0.elapsed().as_secs_f64() * 1000.0;
+
+    t0 = Instant::now();
+    gemm_sm2(tier, pool, &ws.q_ff, &meta.mats[8], pay(8), &mut ws.buf_h);
+    ws.prof.gemm_ff_ms += t0.elapsed().as_secs_f64() * 1000.0;
+
+    t0 = Instant::now();
+    add_scaled_layernorm_inplace_par(
+        tier, pool, &mut ws.x, &ws.buf_h, 0.5, &aux.norm_out, t_len, HIDDEN_SIZE,
+    );
+    ws.prof.norm_out_ms += t0.elapsed().as_secs_f64() * 1000.0;
+}
+
 /// Run full encoder (`mel -> subsampling -> 24 Conformer layers -> encoder_projector`), returning `T`.
 pub fn run_encoder(model: &PhononModel, mel: &[f32], t_mel: usize, ws: &mut Workspace) -> usize {
+    match run_encoder_cancellable(model, mel, t_mel, ws, None) {
+        Ok(Some(t_len)) => t_len,
+        Ok(None) => 0,
+        Err(e) => {
+            eprintln!("[stella-phonon] encoder error: {e}");
+            0
+        }
+    }
+}
+
+/// Cancellable variant of `run_encoder`: checks `cancel` between layers so stale speculative
+/// streaming passes abort cleanly in < 5 ms.
+/// Returns `Ok(Some(t_len))` on completion, `Ok(None)` when cancelled, or `Err(msg)` on I/O/format failure.
+pub fn run_encoder_cancellable(
+    model: &PhononModel,
+    mel: &[f32],
+    t_mel: usize,
+    ws: &mut Workspace,
+    cancel: Option<&AtomicBool>,
+) -> Result<Option<usize>, String> {
+    if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+        return Ok(None);
+    }
+
+    let mut layer_pass = match &model.encoder {
+        EncoderWeights::Streamed { streamer, .. } => {
+            let mut pass = streamer.begin_pass();
+            if streamer.num_layers() > 0 {
+                pass.prefetch(0, 0);
+            }
+            Some(pass)
+        }
+        EncoderWeights::Resident(_) => None,
+    };
+
     let t0 = Instant::now();
     let t_len = run_subsampling(model, mel, t_mel, ws);
     ws.prof.sub_ms += t0.elapsed().as_secs_f64() * 1000.0;
     if t_len == 0 {
-        return 0;
+        return Ok(Some(0));
     }
+    if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+        return Ok(None);
+    }
+
     let t1 = Instant::now();
     let pos_len = 2 * t_len - 1;
     if t_len <= model.pos_max_t {
@@ -331,8 +624,52 @@ pub fn run_encoder(model: &PhononModel, mel: &[f32], t_mel: usize, ws: &mut Work
     }
     ws.prof.pos_ms += t1.elapsed().as_secs_f64() * 1000.0;
 
-    for layer in &model.layers {
-        run_conformer_layer(model, layer, t_len, ws);
+    match &model.encoder {
+        EncoderWeights::Resident(layers) => {
+            for layer in layers {
+                if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+                    return Ok(None);
+                }
+                run_conformer_layer(model, layer, t_len, ws);
+            }
+        }
+        EncoderWeights::Streamed { aux, metas, .. } => {
+            let pass = layer_pass.as_mut().unwrap();
+            let n_layers = aux.len();
+            for l in 0..n_layers {
+                if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+                    return Ok(None);
+                }
+                // Run LayerNorm + quantize using resident aux[l].norm_ff1 BEFORE waiting/prefetching
+                // so layer l's NVMe read gets extra overlap and IoWorker wakeups don't preempt ln+q!
+                let tln = Instant::now();
+                layernorm_and_quantize_par(
+                    model.tier,
+                    &model.pool,
+                    &ws.x,
+                    &aux[l].norm_ff1,
+                    t_len,
+                    HIDDEN_SIZE,
+                    &mut ws.q_act,
+                );
+                ws.prof.ln_q_ms += tln.elapsed().as_secs_f64() * 1000.0;
+
+                let next_l = if l + 1 < n_layers { Some(l + 1) } else { None };
+                let ti = Instant::now();
+                let blob = pass
+                    .wait_and_prefetch(l & 1, next_l)
+                    .map_err(|e| format!("streamed layer {l} read failed: {e}"))?;
+                let payloads = validate_layer_payloads(&model.pool, &metas[l], blob)
+                    .map_err(|e| format!("streamed layer {l} validation failed: {e}"))?;
+                ws.prof.io_wait_ms += ti.elapsed().as_secs_f64() * 1000.0;
+                run_conformer_layer_streamed_after_ln1(model, &aux[l], &metas[l], &payloads, t_len, ws);
+            }
+        }
+    }
+    drop(layer_pass);
+
+    if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+        return Ok(None);
     }
 
     let t2 = Instant::now();
@@ -340,7 +677,7 @@ pub fn run_encoder(model: &PhononModel, mel: &[f32], t_mel: usize, ws: &mut Work
     ws.buf_encp.resize(t_len * DEC_HIDDEN, 0.0);
     gemm_int8(model.tier, &model.pool, &ws.q_act, &model.enc_proj, &mut ws.buf_encp);
     ws.prof.enc_proj_ms += t2.elapsed().as_secs_f64() * 1000.0;
-    t_len
+    Ok(Some(t_len))
 }
 
 fn is_special(piece: &str) -> bool {
@@ -367,6 +704,7 @@ pub fn run_tdt_decode(model: &PhononModel, encp: &[f32], t_len: usize) -> Transc
     let mut x1_u8 = [0u8; DEC_HIDDEN];
     let mut x2_u8 = [0u8; DEC_HIDDEN];
 
+    let mut emb_row = [0.0f32; DEC_HIDDEN];
     let mut lstm_step = |tok: usize,
                          h0_in: &[f32; DEC_HIDDEN],
                          c0_in: &[f32; DEC_HIDDEN],
@@ -379,8 +717,8 @@ pub fn run_tdt_decode(model: &PhononModel, encp: &[f32], t_len: usize) -> Transc
                          proj_out: &mut [f32; DEC_HIDDEN],
                          x1_u8: &mut [u8; DEC_HIDDEN],
                          x2_u8: &mut [u8; DEC_HIDDEN]| {
-        let emb = &dec.embedding[tok * DEC_HIDDEN..(tok + 1) * DEC_HIDDEN];
-        let (mn1, sc1) = quantize_row_u8(emb, x1_u8);
+        dec.embedding.decode_row(tok, &mut emb_row);
+        let (mn1, sc1) = quantize_row_u8(&emb_row, x1_u8);
         let (mn2, sc2) = quantize_row_u8(h0_in, x2_u8);
         gemv_int8_dual_add_par(
             tier, &model.pool,

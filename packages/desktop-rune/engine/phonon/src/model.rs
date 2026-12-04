@@ -4,13 +4,16 @@ use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::{BufReader, Read};
 use std::path::Path;
+use std::sync::Arc;
 
 use serde::Deserialize;
 
 use crate::fp16::{decode_f16_slice, f16_to_f32};
 use crate::kernels::{CpuTier, FiveValMatrix, Int8Matrix};
+use crate::layer_io::LayerStreamer;
 use crate::mel::MelFrontend;
 use crate::pool::{ThreadPool, default_thread_count};
+use crate::sm2::Sm2Meta;
 
 pub const NUM_LAYERS: usize = 24;
 pub const HIDDEN_SIZE: usize = 1024;
@@ -77,9 +80,107 @@ pub struct ConformerLayerWeights {
     pub norm_out: LayerNormWeights,
 }
 
+pub struct ConformerLayerAux {
+    pub norm_ff1: LayerNormWeights,
+    pub norm_attn: LayerNormWeights,
+    pub bias_u: Vec<f32>,
+    pub bias_v: Vec<f32>,
+    pub norm_conv: LayerNormWeights,
+    pub dw_conv_w_kc: Vec<f32>,
+    pub dw_bn_bias: Vec<f32>,
+    pub norm_ff2: LayerNormWeights,
+    pub norm_out: LayerNormWeights,
+}
+
+/// Metadata & byte spans for the 9 five-value matrices inside a streamed `SPHN` v2 layer blob:
+/// `[0] ff1_lin1, [1] ff1_lin2, [2] qkv_proj, [3] rel_k_proj, [4] o_proj,
+///  [5] pw_conv1, [6] pw_conv2, [7] ff2_lin1, [8] ff2_lin2`
+pub struct StreamedLayerMeta {
+    pub mats: [Sm2Meta; 9],
+    pub mat_offsets: [usize; 9],
+    pub mat_lens: [usize; 9],
+}
+
+pub enum EncoderWeights {
+    /// All 24 Conformer layers kept resident in RAM (4-bit nibble panels; `.sphn` v1 / `model.fermion`).
+    Resident(Vec<ConformerLayerWeights>),
+    /// 24 Conformer layers streamed double-buffered from NVMe via direct unbuffered I/O (`.sphn` v2).
+    Streamed {
+        aux: Vec<ConformerLayerAux>,
+        metas: Vec<StreamedLayerMeta>,
+        streamer: Arc<LayerStreamer>,
+    },
+}
+
+/// Compact packed 6-bit token embedding (`8193 × 640` = 3.93 MB instead of 21.0 MB f32).
+/// Only one row (640 floats) is decoded per emitted token during TDT decoding (~300 ns).
+pub struct PackedInt6Embedding {
+    pub rows: usize,
+    pub cols: usize,
+    pub row_bytes: usize,
+    pub packed: Vec<u8>,
+    pub scale: Vec<f32>,
+}
+
+impl PackedInt6Embedding {
+    pub fn from_i8(rows: usize, cols: usize, q: &[i8], scale: Vec<f32>) -> Result<Self, String> {
+        if cols % 4 != 0 || q.len() != rows * cols || scale.len() != rows {
+            return Err("PackedInt6Embedding::from_i8 shape mismatch".into());
+        }
+        let row_bytes = (cols / 4) * 3;
+        let mut packed = Vec::with_capacity(rows * row_bytes);
+        for chunk in q.chunks_exact(4) {
+            let a = (chunk[0] as i32 + 32).clamp(0, 63) as u32;
+            let b = (chunk[1] as i32 + 32).clamp(0, 63) as u32;
+            let c = (chunk[2] as i32 + 32).clamp(0, 63) as u32;
+            let d = (chunk[3] as i32 + 32).clamp(0, 63) as u32;
+            let w = a | (b << 6) | (c << 12) | (d << 18);
+            packed.push((w & 0xFF) as u8);
+            packed.push(((w >> 8) & 0xFF) as u8);
+            packed.push(((w >> 16) & 0xFF) as u8);
+        }
+        Ok(Self {
+            rows,
+            cols,
+            row_bytes,
+            packed,
+            scale,
+        })
+    }
+
+    pub fn from_raw_packed(rows: usize, cols: usize, packed: Vec<u8>, scale: Vec<f32>) -> Result<Self, String> {
+        let row_bytes = (cols / 4) * 3;
+        if cols % 4 != 0 || packed.len() != rows * row_bytes || scale.len() != rows {
+            return Err("PackedInt6Embedding::from_raw_packed shape mismatch".into());
+        }
+        Ok(Self {
+            rows,
+            cols,
+            row_bytes,
+            packed,
+            scale,
+        })
+    }
+
+    #[inline]
+    pub fn decode_row(&self, row: usize, dst: &mut [f32; DEC_HIDDEN]) {
+        let sc = self.scale[row];
+        let src = &self.packed[row * self.row_bytes..(row + 1) * self.row_bytes];
+        let mut o = 0usize;
+        for chunk in src.chunks_exact(3) {
+            let w = (chunk[0] as u32) | ((chunk[1] as u32) << 8) | ((chunk[2] as u32) << 16);
+            dst[o] = (((w & 0x3F) as i32 - 32) as f32) * sc;
+            dst[o + 1] = ((((w >> 6) & 0x3F) as i32 - 32) as f32) * sc;
+            dst[o + 2] = ((((w >> 12) & 0x3F) as i32 - 32) as f32) * sc;
+            dst[o + 3] = ((((w >> 18) & 0x3F) as i32 - 32) as f32) * sc;
+            o += 4;
+        }
+    }
+}
+
 pub struct DecoderWeights {
-    /// `[8193, 640]` dequantized f32 embedding table (~20.9 MB, tiny & instant lookup!)
-    pub embedding: Vec<f32>,
+    /// Compact 6-bit packed embedding table (`8193 × 640`, 3.93 MB).
+    pub embedding: PackedInt6Embedding,
     pub lstm_ih_l0: Int8Matrix,
     pub lstm_hh_l0: Int8Matrix,
     pub lstm_ih_l1: Int8Matrix,
@@ -100,9 +201,15 @@ pub struct PhononModel {
     pub pos_xmin: Vec<f32>,
     pub pos_xscale: Vec<f32>,
     pub subsampling: SubsamplingWeights,
-    pub layers: Vec<ConformerLayerWeights>,
+    pub encoder: EncoderWeights,
     pub enc_proj: Int8Matrix,
     pub decoder: DecoderWeights,
+}
+
+impl PhononModel {
+    pub fn is_streamed(&self) -> bool {
+        matches!(self.encoder, EncoderWeights::Streamed { .. })
+    }
 }
 
 #[derive(Deserialize)]
@@ -600,13 +707,19 @@ pub(crate) fn assemble_phonon_model(
         HIDDEN_SIZE,
     )?;
 
-    // Decoder + Joint (pre-add LSTM bias_ih + bias_hh into ih, zero bias on hh)
-    let embedding = take_int6_dense_shape(
-        int6_raw,
-        "decoder.embedding.weight",
-        VOCAB_SIZE,
-        DEC_HIDDEN,
-    )?;
+    // Decoder + Joint (compact 6-bit packed embedding = 3.93 MB; pre-add LSTM bias_ih + bias_hh)
+    let (emb_sh, emb_q, emb_sc) = int6_raw
+        .remove("decoder.embedding.weight")
+        .ok_or("missing int6 decoder.embedding.weight")?;
+    if emb_sh.len() < 2
+        || emb_sh[0] != VOCAB_SIZE
+        || emb_sh[1..].iter().product::<usize>() != DEC_HIDDEN
+        || emb_q.len() != VOCAB_SIZE * DEC_HIDDEN
+        || emb_sc.len() != VOCAB_SIZE
+    {
+        return Err(format!("invalid decoder.embedding.weight shape {:?}", emb_sh));
+    }
+    let embedding = PackedInt6Embedding::from_i8(VOCAB_SIZE, DEC_HIDDEN, &emb_q, emb_sc)?;
     let mut lstm_ih_l0 = take_int6_mat_shape(
         int6_raw,
         fp16_tensors,
@@ -666,30 +779,9 @@ pub(crate) fn assemble_phonon_model(
         DEC_HIDDEN,
     )?;
 
-    // Precompute quantized relative positional embeddings for clips up to ~40 seconds (T <= 512)
+    // Precompute quantized relative positional embeddings in parallel (<1 ms at cold start!)
     let pos_max_t = 512usize;
-    let pos_len = 2 * pos_max_t - 1;
-    let half = HIDDEN_SIZE / 2;
-    let mut inv_freq = [0.0f64; HIDDEN_SIZE / 2];
-    for j in 0..half {
-        inv_freq[j] = 1.0 / 10000.0_f64.powf((2 * j) as f64 / (HIDDEN_SIZE as f64));
-    }
-    let mut pos_u8 = vec![0u8; pos_len * HIDDEN_SIZE];
-    let mut pos_xmin = vec![0.0f32; pos_len];
-    let mut pos_xscale = vec![0.0f32; pos_len];
-    let mut row_f32 = [0.0f32; HIDDEN_SIZE];
-    for p in 0..pos_len {
-        let pos_id = (pos_max_t as isize - 1 - p as isize) as f64;
-        for j in 0..half {
-            let ang = pos_id * inv_freq[j];
-            row_f32[2 * j] = ang.sin() as f32;
-            row_f32[2 * j + 1] = ang.cos() as f32;
-        }
-        let (mn, sc) =
-            crate::kernels::quantize_row_u8(&row_f32, &mut pos_u8[p * HIDDEN_SIZE..(p + 1) * HIDDEN_SIZE]);
-        pos_xmin[p] = mn;
-        pos_xscale[p] = sc;
-    }
+    let (pos_u8, pos_xmin, pos_xscale) = build_pos_cache(&pool, pos_max_t);
 
     Ok(PhononModel {
         tier,
@@ -701,7 +793,7 @@ pub(crate) fn assemble_phonon_model(
         pos_xmin,
         pos_xscale,
         subsampling,
-        layers,
+        encoder: EncoderWeights::Resident(layers),
         enc_proj,
         decoder: DecoderWeights {
             embedding,
@@ -713,4 +805,40 @@ pub(crate) fn assemble_phonon_model(
             joint_head,
         },
     })
+}
+
+pub(crate) fn build_pos_cache(pool: &ThreadPool, pos_max_t: usize) -> (Vec<u8>, Vec<f32>, Vec<f32>) {
+    let pos_len = 2 * pos_max_t - 1;
+    let half = HIDDEN_SIZE / 2;
+    let mut inv_freq = [0.0f64; HIDDEN_SIZE / 2];
+    for j in 0..half {
+        inv_freq[j] = 1.0 / 10000.0_f64.powf((2 * j) as f64 / (HIDDEN_SIZE as f64));
+    }
+    let mut pos_u8 = vec![0u8; pos_len * HIDDEN_SIZE];
+    let mut pos_xmin = vec![0.0f32; pos_len];
+    let mut pos_xscale = vec![0.0f32; pos_len];
+    let u8_ptr = pos_u8.as_mut_ptr() as usize;
+    let mn_ptr = pos_xmin.as_mut_ptr() as usize;
+    let sc_ptr = pos_xscale.as_mut_ptr() as usize;
+
+    pool.parallel_for_chunks(pos_len, 32, |ps, pe| {
+        let mut row_f32 = [0.0f32; HIDDEN_SIZE];
+        for p in ps..pe {
+            let pos_id = (pos_max_t as isize - 1 - p as isize) as f64;
+            for j in 0..half {
+                let ang = pos_id * inv_freq[j];
+                row_f32[2 * j] = ang.sin() as f32;
+                row_f32[2 * j + 1] = ang.cos() as f32;
+            }
+            let dst = unsafe {
+                std::slice::from_raw_parts_mut((u8_ptr as *mut u8).add(p * HIDDEN_SIZE), HIDDEN_SIZE)
+            };
+            let (mn, sc) = crate::kernels::quantize_row_u8(&row_f32, dst);
+            unsafe {
+                *(mn_ptr as *mut f32).add(p) = mn;
+                *(sc_ptr as *mut f32).add(p) = sc;
+            }
+        }
+    });
+    (pos_u8, pos_xmin, pos_xscale)
 }

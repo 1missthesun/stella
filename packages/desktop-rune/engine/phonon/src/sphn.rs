@@ -1400,3 +1400,155 @@ pub fn load_sphn_file(path: &Path, num_threads: Option<usize>) -> Result<PhononM
 
     assemble_phonon_model(tier, pool, vocab, &mut fp16_map, &mut fv_map, &mut i6_map)
 }
+
+/// Raw decoded records extracted from a `.sphn` v1 container (used to convert v1 -> v2 losslessly).
+pub(crate) struct RawSphnRecords {
+    pub vocab_utf8: Vec<u8>,
+    pub fp16_raw: HashMap<String, Vec<u8>>,
+    /// `name -> (rows, cols, codes_u8, lo_f16_bytes, hi_f16_bytes)`
+    pub five_value: HashMap<String, (usize, usize, Vec<u8>, Vec<u8>, Vec<u8>)>,
+    /// `name -> (shape, q_i8, sc_f16_bytes)`
+    pub int6: HashMap<String, (Vec<usize>, Vec<i8>, Vec<u8>)>,
+}
+
+pub(crate) fn extract_sphn1_raw_records(path: &Path, num_threads: Option<usize>) -> Result<RawSphnRecords, String> {
+    let n_threads = num_threads.unwrap_or_else(default_thread_count);
+    let pool = ThreadPool::new(n_threads);
+
+    let file_bytes = std::fs::read(path).map_err(|e| format!("read {}: {e}", path.display()))?;
+    if file_bytes.len() < 16 || &file_bytes[0..4] != SPHN_MAGIC {
+        return Err("not a valid .sphn file (bad magic)".into());
+    }
+    let ver = u32::from_le_bytes(file_bytes[4..8].try_into().unwrap());
+    if ver != SPHN_VERSION {
+        return Err(format!("expected .sphn v1, got version {ver}"));
+    }
+    let m_len = u32::from_le_bytes(file_bytes[12..16].try_into().unwrap()) as usize;
+    let manifest_slice = checked_subslice(&file_bytes, 16, m_len, ".sphn manifest")?;
+    let data_base = 16 + m_len;
+    let manifest_json = decode_bytes_rans(manifest_slice, MAX_MANIFEST_BYTES)?;
+    let manifest: SphnManifest =
+        serde_json::from_slice(&manifest_json).map_err(|e| format!("parse .sphn manifest: {e}"))?;
+
+    let v_off = usize::try_from(manifest.vocab_offset).map_err(|_| "vocab offset overflow")?;
+    let v_len = usize::try_from(manifest.vocab_len).map_err(|_| "vocab len overflow")?;
+    let v_start = data_base.checked_add(v_off).ok_or("vocab start overflow")?;
+    let vocab_utf8 = decode_bytes_rans(
+        checked_subslice(&file_bytes, v_start, v_len, ".sphn vocab")?,
+        MAX_VOCAB_BYTES,
+    )?;
+
+    let p_off = usize::try_from(manifest.fp16_pool_offset).map_err(|_| "fp16 pool offset overflow")?;
+    let p_len = usize::try_from(manifest.fp16_pool_len).map_err(|_| "fp16 pool len overflow")?;
+    let p_start = data_base.checked_add(p_off).ok_or("fp16 pool start overflow")?;
+    let fp16_pool = decode_fp16_split_rans(
+        checked_subslice(&file_bytes, p_start, p_len, ".sphn fp16 pool")?,
+        MAX_FP16_POOL_BYTES,
+    )?;
+
+    if manifest.fp16_entries.len() > 512 || manifest.records.len() > 512 {
+        return Err(format!(
+            ".sphn v1 manifest entry count out of range (fp16={}, records={})",
+            manifest.fp16_entries.len(),
+            manifest.records.len()
+        ));
+    }
+
+    let mut fp16_raw: HashMap<String, Vec<u8>> = HashMap::with_capacity(manifest.fp16_entries.len());
+    let mut fp16_total_bytes = 0usize;
+    for e in &manifest.fp16_entries {
+        if e.nbytes % 2 != 0 {
+            return Err(format!("{}: fp16 entry odd length {}", e.n, e.nbytes));
+        }
+        fp16_total_bytes = fp16_total_bytes
+            .checked_add(e.nbytes)
+            .ok_or("fp16 total bytes overflow")?;
+        if fp16_total_bytes > MAX_FP16_POOL_BYTES {
+            return Err("fp16 entries exceed pool byte budget".into());
+        }
+        let sl = checked_subslice(&fp16_pool, e.pool_off, e.nbytes, &e.n)?;
+        if fp16_raw.insert(e.n.clone(), sl.to_vec()).is_some() {
+            return Err(format!("duplicate fp16 entry {}", e.n));
+        }
+    }
+
+    enum DecodedRaw {
+        Fv(usize, usize, Vec<u8>, Vec<u8>, Vec<u8>),
+        I6(Vec<usize>, Vec<i8>, Vec<u8>),
+    }
+
+    let n_rec = manifest.records.len();
+    let mut decoded: Vec<Option<Result<DecodedRaw, String>>> = (0..n_rec).map(|_| None).collect();
+    let dec_ptr = decoded.as_mut_ptr() as usize;
+    let recs_ref = &manifest.records;
+    let bytes_ref = &file_bytes;
+    let pool_ref = &fp16_pool;
+
+    pool.parallel_for_chunks(n_rec, 1, |start, end| {
+        let base = dec_ptr as *mut Option<Result<DecodedRaw, String>>;
+        for i in start..end {
+            let rec = &recs_ref[i];
+            let res: Result<DecodedRaw, String> = (|| {
+                let r_off = usize::try_from(rec.off).map_err(|_| format!("{}: offset overflow", rec.n))?;
+                let r_len = usize::try_from(rec.len).map_err(|_| format!("{}: len overflow", rec.n))?;
+                let r_start = data_base.checked_add(r_off).ok_or("start overflow")?;
+                let blob = checked_subslice(bytes_ref, r_start, r_len, &rec.n)?;
+                let sc_slice = checked_subslice(pool_ref, rec.sc_pool_off, rec.sc_nbytes, &rec.n)?;
+                if rec.k == "five_value" {
+                    if rec.shape.len() != 2 {
+                        return Err(format!("{}: five_value rank {} != 2", rec.n, rec.shape.len()));
+                    }
+                    let rows = rec.shape[0];
+                    let cols = rec.shape[1];
+                    let expected_sc = rows.checked_mul(4).ok_or("scale overflow")?;
+                    if sc_slice.len() != expected_sc {
+                        return Err(format!("{}: five_value scales len {} != {expected_sc}", rec.n, sc_slice.len()));
+                    }
+                    let codes = decode_five_value_sphn(blob, rows, cols)?;
+                    Ok(DecodedRaw::Fv(
+                        rows,
+                        cols,
+                        codes,
+                        sc_slice[..2 * rows].to_vec(),
+                        sc_slice[2 * rows..4 * rows].to_vec(),
+                    ))
+                } else if rec.k == "int6" {
+                    if rec.shape.is_empty() {
+                        return Err(format!("{}: int6 empty shape", rec.n));
+                    }
+                    let rows = rec.shape[0];
+                    let expected_sc = rows.checked_mul(2).ok_or("scale overflow")?;
+                    if sc_slice.len() != expected_sc {
+                        return Err(format!("{}: int6 scales len {} != {expected_sc}", rec.n, sc_slice.len()));
+                    }
+                    let q = decode_int6_sphn(blob, &rec.shape)?;
+                    Ok(DecodedRaw::I6(rec.shape.clone(), q, sc_slice.to_vec()))
+                } else {
+                    Err(format!("{}: unknown record kind {:?}", rec.n, rec.k))
+                }
+            })();
+            unsafe { *base.add(i) = Some(res) };
+        }
+    });
+
+    let mut five_value = HashMap::with_capacity(264);
+    let mut int6 = HashMap::with_capacity(40);
+    for (rec, item_opt) in manifest.records.into_iter().zip(decoded.into_iter()) {
+        let item = item_opt.ok_or_else(|| format!("missing record {}", rec.n))??;
+        match item {
+            DecodedRaw::Fv(r, c, codes, lo, hi) => {
+                five_value.insert(rec.n, (r, c, codes, lo, hi));
+            }
+            DecodedRaw::I6(sh, q, sc) => {
+                int6.insert(rec.n, (sh, q, sc));
+            }
+        }
+    }
+
+    Ok(RawSphnRecords {
+        vocab_utf8,
+        fp16_raw,
+        five_value,
+        int6,
+    })
+}

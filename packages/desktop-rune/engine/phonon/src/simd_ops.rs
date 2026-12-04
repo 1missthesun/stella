@@ -799,13 +799,14 @@ unsafe fn fma_vec_avx2(acc: &mut [f32], a: &[f32], b: &[f32]) {
     }
 }
 
-/// Fused parallel SIMD subsampling Conv0 (1 -> 256, k=3, s=2, p=1) + ReLU.
-/// Keeps all 256 channels in SIMD registers / L1 across all 9 taps and writes output ONCE!
-pub fn sub_conv0_par(
+/// Fused parallel SIMD subsampling Conv0 (1 -> 256, k=3, s=2, p=1) + ReLU over output window `[o1_start..o1_end)`.
+pub fn sub_conv0_window_par(
     tier: CpuTier,
     pool: &ThreadPool,
     mel: &[f32],
     t_mel: usize,
+    o1_start: usize,
+    o1_end: usize,
     w_kc: &[f32],
     bias: &[f32],
     out: &mut Vec<f32>,
@@ -813,18 +814,21 @@ pub fn sub_conv0_par(
     assert!(tier_supported(tier), "unsupported CPU tier {:?}", tier);
     assert!(mel.len() >= t_mel.saturating_mul(N_MELS));
     assert!(w_kc.len() >= 9 * SUB_CHANNELS && bias.len() >= SUB_CHANNELS);
-    let t1 = (t_mel + 1) / 2;
+    let t_out = o1_end.saturating_sub(o1_start);
     let f1 = N_MELS / 2; // 64
-    out.resize(t1 * f1 * SUB_CHANNELS, 0.0);
+    out.resize(t_out * f1 * SUB_CHANNELS, 0.0);
+    if t_out == 0 {
+        return (0, f1);
+    }
     let out_ptr = out.as_mut_ptr() as usize;
 
-    pool.parallel_for_chunks(t1, 4, |ts, te| {
+    pool.parallel_for_chunks(t_out, 4, |ts, te| {
         let dst_base = out_ptr as *mut f32;
-        for to in ts..te {
-            let ti0 = (to as isize) * 2 - 1;
+        for loc_to in ts..te {
+            let global_to = o1_start + loc_to;
+            let ti0 = (global_to as isize) * 2 - 1;
             for fo in 0..f1 {
                 let fi0 = (fo as isize) * 2 - 1;
-                // Gather the up-to-9 active (val, w_ptr) taps for this pixel.
                 let mut vals = [0.0f32; 9];
                 let mut woffs = [0usize; 9];
                 let mut ntaps = 0usize;
@@ -845,7 +849,7 @@ pub fn sub_conv0_par(
                     }
                 }
                 let dst = unsafe {
-                    std::slice::from_raw_parts_mut(dst_base.add((to * f1 + fo) * SUB_CHANNELS), SUB_CHANNELS)
+                    std::slice::from_raw_parts_mut(dst_base.add((loc_to * f1 + fo) * SUB_CHANNELS), SUB_CHANNELS)
                 };
                 match tier {
                     #[cfg(target_arch = "x86_64")]
@@ -873,7 +877,21 @@ pub fn sub_conv0_par(
             }
         }
     });
-    (t1, f1)
+    (t_out, f1)
+}
+
+/// Fused parallel SIMD subsampling Conv0 (1 -> 256, k=3, s=2, p=1) + ReLU.
+pub fn sub_conv0_par(
+    tier: CpuTier,
+    pool: &ThreadPool,
+    mel: &[f32],
+    t_mel: usize,
+    w_kc: &[f32],
+    bias: &[f32],
+    out: &mut Vec<f32>,
+) -> (usize, usize) {
+    let t1 = (t_mel + 1) / 2;
+    sub_conv0_window_par(tier, pool, mel, t_mel, 0, t1, w_kc, bias, out)
 }
 
 #[cfg(target_arch = "x86_64")]
@@ -964,25 +982,51 @@ unsafe fn conv0_pixel_avx2(
     }
 }
 
-/// Fused parallel SIMD subsampling Depthwise 3x3 (s=2, p=1) + immediate u8 quantization in L1!
-/// Eliminates the entire `dw_buf` RAM write+read pass and `quantize_par` pass!
-pub fn sub_dw_quant_par(
+/// Fused parallel SIMD subsampling Depthwise 3x3 (s=2, p=1) + immediate u8 quantization in L1
+/// over an output time window `[o_start..o_end)` reading from an input tile `[inp_t_start..inp_t_start+inp_t_len)`.
+pub fn sub_dw_quant_window_par(
     tier: CpuTier,
     pool: &ThreadPool,
     inp: &[f32],
-    t_in: usize,
+    inp_t_start: usize,
+    inp_t_len: usize,
+    global_t_in: usize,
     f_in: usize,
+    o_start: usize,
+    o_end: usize,
     dw_w_kc: &[f32],
     dw_b: &[f32],
     q_dst: &mut QuantActivations,
 ) -> (usize, usize) {
     assert!(tier_supported(tier), "unsupported CPU tier {:?}", tier);
-    assert!(inp.len() >= t_in.saturating_mul(f_in).saturating_mul(SUB_CHANNELS));
+    assert!(o_start <= o_end, "sub_dw_quant_window_par: o_start > o_end");
     assert!(dw_w_kc.len() >= 9 * SUB_CHANNELS && dw_b.len() >= SUB_CHANNELS);
-    let t_out = (t_in + 1) / 2;
+    let t_out = o_end - o_start;
     let f_out = f_in / 2;
-    let n_pix = t_out * f_out;
+    let n_pix = t_out.checked_mul(f_out).expect("sub_dw_quant_window_par: n_pix overflow");
     q_dst.prepare(n_pix, SUB_CHANNELS);
+    if t_out == 0 {
+        return (0, f_out);
+    }
+    assert!(f_in > 0 && f_in % 2 == 0, "sub_dw_quant_window_par: invalid f_in={f_in}");
+    let needed_inp = inp_t_len
+        .checked_mul(f_in)
+        .and_then(|v| v.checked_mul(SUB_CHANNELS))
+        .expect("sub_dw_quant_window_par: inp size overflow");
+    assert!(inp.len() >= needed_inp, "sub_dw_quant_window_par: inp slice too short");
+    let inp_t_end = inp_t_start
+        .checked_add(inp_t_len)
+        .expect("sub_dw_quant_window_par: inp_t_end overflow");
+    if global_t_in > 0 {
+        let min_ti = o_start.saturating_mul(2).saturating_sub(1);
+        let max_ti_excl = (o_end.saturating_mul(2)).min(global_t_in);
+        if min_ti < max_ti_excl {
+            assert!(
+                inp_t_start <= min_ti && max_ti_excl <= inp_t_end,
+                "sub_dw_quant_window_par: tile [{inp_t_start}..{inp_t_end}) missing required halo [{min_ti}..{max_ti_excl})"
+            );
+        }
+    }
     let stride = q_dst.row_stride;
     let data_ptr = q_dst.data.as_mut_ptr() as usize;
     let mn_ptr = q_dst.x_min.as_mut_ptr() as usize;
@@ -990,8 +1034,9 @@ pub fn sub_dw_quant_par(
 
     pool.parallel_for_chunks(t_out, 4, |ts, te| {
         let mut acc_buf = [0.0f32; SUB_CHANNELS];
-        for to in ts..te {
-            let ti0 = (to as isize) * 2 - 1;
+        for loc_to in ts..te {
+            let global_to = o_start + loc_to;
+            let ti0 = (global_to as isize) * 2 - 1;
             for fo in 0..f_out {
                 let fi0 = (fo as isize) * 2 - 1;
                 let mut src_offs = [0usize; 9];
@@ -999,20 +1044,22 @@ pub fn sub_dw_quant_par(
                 let mut ntaps = 0usize;
                 for kh in 0..3isize {
                     let ti = ti0 + kh;
-                    if ti < 0 || (ti as usize) >= t_in {
+                    if ti < 0 || (ti as usize) >= global_t_in {
                         continue;
                     }
+                    let loc_ti = (ti as usize) - inp_t_start;
+                    debug_assert!(loc_ti < inp_t_len);
                     for kw in 0..3isize {
                         let fi = fi0 + kw;
                         if fi < 0 || (fi as usize) >= f_in {
                             continue;
                         }
-                        src_offs[ntaps] = ((ti as usize) * f_in + (fi as usize)) * SUB_CHANNELS;
+                        src_offs[ntaps] = (loc_ti * f_in + (fi as usize)) * SUB_CHANNELS;
                         w_offs[ntaps] = ((kh * 3 + kw) as usize) * SUB_CHANNELS;
                         ntaps += 1;
                     }
                 }
-                let pix = to * f_out + fo;
+                let pix = loc_to * f_out + fo;
                 let d = unsafe {
                     std::slice::from_raw_parts_mut((data_ptr as *mut u8).add(pix * stride), SUB_CHANNELS)
                 };
@@ -1047,6 +1094,21 @@ pub fn sub_dw_quant_par(
         }
     });
     (t_out, f_out)
+}
+
+/// Fused parallel SIMD subsampling Depthwise 3x3 (s=2, p=1) + immediate u8 quantization in L1!
+pub fn sub_dw_quant_par(
+    tier: CpuTier,
+    pool: &ThreadPool,
+    inp: &[f32],
+    t_in: usize,
+    f_in: usize,
+    dw_w_kc: &[f32],
+    dw_b: &[f32],
+    q_dst: &mut QuantActivations,
+) -> (usize, usize) {
+    let t_out = (t_in + 1) / 2;
+    sub_dw_quant_window_par(tier, pool, inp, 0, t_in, t_in, f_in, 0, t_out, dw_w_kc, dw_b, q_dst)
 }
 
 #[cfg(target_arch = "x86_64")]

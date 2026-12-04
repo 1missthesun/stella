@@ -6,11 +6,14 @@
 pub mod fp16;
 pub mod infer;
 pub mod kernels;
+pub mod layer_io;
 pub mod mel;
 pub mod model;
 pub mod pool;
 pub mod simd_ops;
+pub mod sm2;
 pub mod sphn;
+pub mod sphn2;
 pub mod stream;
 
 pub use infer::{Transcript, TranscriptWord, Workspace};
@@ -18,6 +21,7 @@ pub use kernels::CpuTier;
 pub use model::PhononModel;
 pub use stream::{PhononSession, SessionConfig};
 
+use std::io::Read;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
@@ -27,13 +31,30 @@ pub struct PhononEngine {
     pub(crate) ws: Mutex<Workspace>,
 }
 
+fn load_sphn_auto(path: &Path, threads: Option<usize>) -> Result<PhononModel, String> {
+    let mut f = std::fs::File::open(path).map_err(|e| format!("open {}: {e}", path.display()))?;
+    let mut hdr = [0u8; 8];
+    f.read_exact(&mut hdr).map_err(|e| format!("read header: {e}"))?;
+    drop(f);
+    if &hdr[0..4] != sphn::SPHN_MAGIC {
+        return Err("not a valid .sphn file (bad magic)".into());
+    }
+    let ver = u32::from_le_bytes([hdr[4], hdr[5], hdr[6], hdr[7]]);
+    match ver {
+        sphn::SPHN_VERSION => sphn::load_sphn_file(path, threads),
+        sphn2::SPHN_VERSION_2 => sphn2::load_sphn2_file(path, threads),
+        other => Err(format!("unsupported .sphn version {other}")),
+    }
+}
+
 impl PhononEngine {
     /// Load a Phonon-2.5 model from either:
-    /// - a single compact `.sphn` file (`stella-phonon-v1`, recommended), or
+    /// - a single `.sphn` v2 streaming-layer file (≤100 MB RAM, <0.05 s cold start),
+    /// - a single `.sphn` v1 rANS file (resident in RAM), or
     /// - an unpacked Fermion directory containing `model.fermion` + `config.json`.
     pub fn load(path: &Path, threads: Option<usize>) -> Result<Self, String> {
         let model = if path.is_file() {
-            sphn::load_sphn_file(path, threads)?
+            load_sphn_auto(path, threads)?
         } else {
             PhononModel::load_fermion_dir(path, threads)?
         };
@@ -43,9 +64,9 @@ impl PhononEngine {
         })
     }
 
-    /// Load from a single `.sphn` file.
+    /// Load from a single `.sphn` file (v1 or v2, auto-detected).
     pub fn load_sphn(path: &Path, threads: Option<usize>) -> Result<Self, String> {
-        let model = sphn::load_sphn_file(path, threads)?;
+        let model = load_sphn_auto(path, threads)?;
         Ok(Self {
             model,
             ws: Mutex::new(Workspace::new()),

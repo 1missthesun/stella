@@ -123,8 +123,9 @@ fn main() {
         eprintln!("Usage:");
         eprintln!("  stella-phonon-cli transcribe <model.sphn|model_dir> <wav_path> [--threads N]");
         eprintln!("  stella-phonon-cli bench <model.sphn|model_dir> <audio_dir> [--out report.json] [--threads N]");
-        eprintln!("  stella-phonon-cli bench-stream <model.sphn|model_dir> <audio_dir> [--threads N]");
+        eprintln!("  stella-phonon-cli bench-stream <model.sphn|model_dir> <audio_dir> [--realtime] [--tail-ms N] [--stream-only] [--out report.json] [--threads N]");
         eprintln!("  stella-phonon-cli pack <fermion_dir> <out.sphn> [--threads N]");
+        eprintln!("  stella-phonon-cli pack-v2 <in_v1.sphn> <out_v2.sphn> [--threads N]");
         eprintln!("  stella-phonon-cli dump-stages <model.sphn|model_dir> <wav_path> <out_dir>");
         std::process::exit(2);
     }
@@ -133,6 +134,9 @@ fn main() {
     let model_path = PathBuf::from(&args[2]);
     let mut threads: Option<usize> = None;
     let mut out_json: Option<PathBuf> = None;
+    let mut realtime = false;
+    let mut stream_only = false;
+    let mut tail_ms: usize = 0;
     let mut i = 3usize;
     while i < args.len() {
         if args[i] == "--threads" && i + 1 < args.len() {
@@ -140,6 +144,15 @@ fn main() {
             i += 2;
         } else if args[i] == "--out" && i + 1 < args.len() {
             out_json = Some(PathBuf::from(&args[i + 1]));
+            i += 2;
+        } else if args[i] == "--realtime" {
+            realtime = true;
+            i += 1;
+        } else if args[i] == "--stream-only" {
+            stream_only = true;
+            i += 1;
+        } else if args[i] == "--tail-ms" && i + 1 < args.len() {
+            tail_ms = args[i + 1].parse().unwrap_or(0);
             i += 2;
         } else {
             i += 1;
@@ -153,6 +166,21 @@ fn main() {
             .expect("pack sphn");
         eprintln!(
             "[stella-phonon] packed {} ({} bytes / {:.2} MB) in {:.2}s",
+            out_path.display(),
+            bytes,
+            (bytes as f64) / 1e6,
+            t0.elapsed().as_secs_f64()
+        );
+        return;
+    }
+
+    if cmd == "pack-v2" {
+        let out_path = PathBuf::from(&args[3]);
+        let t0 = Instant::now();
+        let bytes = stella_phonon::sphn2::pack_sphn1_to_sphn2(&model_path, &out_path, threads)
+            .expect("pack sphn v2");
+        eprintln!(
+            "[stella-phonon] packed v2 {} ({} bytes / {:.2} MB) in {:.2}s",
             out_path.display(),
             bytes,
             (bytes as f64) / 1e6,
@@ -199,12 +227,29 @@ fn main() {
             let pos = compute_rel_pos(t_sub);
             write_f32("pos.bin", &pos);
             ws.q_pos.quantize_from(&pos, 2 * t_sub - 1, 1024);
-            run_conformer_layer(m, &m.layers[0], t_sub, &mut ws);
-            write_f32("l0.bin", &ws.x);
-            for l in 1..m.layers.len() {
-                run_conformer_layer(m, &m.layers[l], t_sub, &mut ws);
+            match &m.encoder {
+                stella_phonon::model::EncoderWeights::Resident(layers) => {
+                    run_conformer_layer(m, &layers[0], t_sub, &mut ws);
+                    write_f32("l0.bin", &ws.x);
+                    for l in 1..layers.len() {
+                        run_conformer_layer(m, &layers[l], t_sub, &mut ws);
+                    }
+                    write_f32("enc.bin", &ws.x);
+                }
+                stella_phonon::model::EncoderWeights::Streamed { aux, metas, streamer, .. } => {
+                    let mut pass = streamer.begin_pass();
+                    for l in 0..aux.len() {
+                        pass.prefetch(l, l & 1);
+                        let blob = pass.wait_and_prefetch(l & 1, None).unwrap();
+                        stella_phonon::infer::run_conformer_layer_streamed(m, &aux[l], &metas[l], blob, t_sub, &mut ws)
+                            .expect("streamed layer failed");
+                        if l == 0 {
+                            write_f32("l0.bin", &ws.x);
+                        }
+                    }
+                    write_f32("enc.bin", &ws.x);
+                }
             }
-            write_f32("enc.bin", &ws.x);
             let t_len = run_encoder(m, &mel, t_mel, &mut ws);
             write_f32("encp.bin", &ws.buf_encp);
             let tr = run_tdt_decode(m, &ws.buf_encp, t_len);
@@ -315,8 +360,8 @@ fn main() {
             );
             let p = ws.prof;
             println!(
-                "Enc profile (ms): sub={:.1} pos={:.1} ln+q={:.1} silu+q={:.1} ff={:.1} qkv={:.1} rel={:.1} attn={:.1} o={:.1} pw={:.1} dw+glu={:.1} nout={:.1} proj={:.1}",
-                p.sub_ms, p.pos_ms, p.ln_q_ms, p.silu_q_ms, p.gemm_ff_ms, p.gemm_qkv_ms, p.gemm_rel_ms, p.attn_ms, p.gemm_o_ms, p.gemm_pw_ms, p.conv_dw_ms, p.norm_out_ms, p.enc_proj_ms
+                "Enc profile (ms): sub={:.1} pos={:.1} io={:.1} ln+q={:.1} silu+q={:.1} ff={:.1} qkv={:.1} rel={:.1} attn={:.1} o={:.1} pw={:.1} dw+glu={:.1} nout={:.1} proj={:.1}",
+                p.sub_ms, p.pos_ms, p.io_wait_ms, p.ln_q_ms, p.silu_q_ms, p.gemm_ff_ms, p.gemm_qkv_ms, p.gemm_rel_ms, p.attn_ms, p.gemm_o_ms, p.gemm_pw_ms, p.conv_dw_ms, p.norm_out_ms, p.enc_proj_ms
             );
 
             if let Some(out) = out_json {
@@ -338,82 +383,207 @@ fn main() {
             let audio_dir = PathBuf::from(&args[3]);
             let manifest_text = std::fs::read_to_string(audio_dir.join("manifest.json")).expect("read manifest");
             let utts: Vec<ManifestRow> = serde_json::from_str(&manifest_text).expect("parse manifest");
-            let waves: Vec<Vec<f32>> = utts
-                .iter()
-                .map(|u| {
-                    let fname = Path::new(&u.path).file_name().unwrap();
-                    read_wav_16k_f32(&audio_dir.join(fname)).expect("read wav")
-                })
-                .collect();
+            let load_utt_wav = |u: &ManifestRow| -> Vec<f32> {
+                let fname = Path::new(&u.path).file_name().unwrap();
+                read_wav_16k_f32(&audio_dir.join(fname)).expect("read wav")
+            };
 
-            // Warmup
-            let _ = engine.transcribe_f32(&waves[0]);
-            let _ = engine.transcribe_f32(&waves[0]);
+            // Warmup via a streaming session (loads only clip 0 so test harness never hoards 21 MB of WAVs!)
+            {
+                let w0 = load_utt_wav(&utts[0]);
+                let mut s = engine.start_session();
+                s.push_pcm_f32(&w0);
+                let _ = s.finish();
+            }
 
-            // 1. Single-utterance streaming (100 ms mic chunks -> measure finish() key-up latency)
+            let trailing_silence_ms = |w: &[f32]| -> f64 {
+                let frame = 160usize; // 10ms
+                let mut quiet = 0usize;
+                let mut pos = w.len();
+                while pos >= frame {
+                    let s = &w[pos - frame..pos];
+                    let rms = (s.iter().map(|&v| v * v).sum::<f32>() / frame as f32).sqrt();
+                    if rms < 0.012 {
+                        quiet += 1;
+                        pos -= frame;
+                    } else {
+                        break;
+                    }
+                }
+                (quiet * 10) as f64
+            };
+
+            let tail_zeros = vec![0.0f32; tail_ms * 16];
+            let chunk_samples = if realtime { 320usize } else { 1600usize }; // 20ms realtime vs 100ms fast
+
             let mut keyup_times = Vec::with_capacity(utts.len());
+            let mut keyup_natural = Vec::new();
+            let mut keyup_abrupt = Vec::new();
             let mut exact_vs_batch = 0usize;
-            for (u, wave) in utts.iter().zip(waves.iter()) {
-                let batch = engine.transcribe_f32(wave);
+            let mut rows = Vec::with_capacity(utts.len());
+            let mut total_audio = 0.0f64;
+            let mut total_keyup = 0.0f64;
+
+            for u in &utts {
+                let wave = load_utt_wav(u);
+                let dur_s = wave.len() as f64 / 16000.0;
+                total_audio += dur_s;
+                let batch_text = if !stream_only && !realtime {
+                    Some(engine.transcribe_f32(&wave).text)
+                } else {
+                    None
+                };
+
+                let mut full_wave = Vec::with_capacity(wave.len() + tail_zeros.len());
+                full_wave.extend_from_slice(&wave);
+                full_wave.extend_from_slice(&tail_zeros);
+                drop(wave);
+                let trail_ms = trailing_silence_ms(&full_wave);
+
                 let mut sess = engine.start_session();
-                for chunk in wave.chunks(1600) {
+                let start_rt = Instant::now();
+                for (ci, chunk) in full_wave.chunks(chunk_samples).enumerate() {
+                    if realtime {
+                        let target = std::time::Duration::from_micros(((ci + 1) * chunk_samples * 1_000_000 / 16000) as u64);
+                        if let Some(rem) = target.checked_sub(start_rt.elapsed()) {
+                            std::thread::sleep(rem);
+                        }
+                    }
                     sess.push_pcm_f32(chunk);
                 }
                 let t_up = Instant::now();
                 let tr = sess.finish();
                 let keyup_ms = t_up.elapsed().as_secs_f64() * 1000.0;
+                total_keyup += keyup_ms / 1000.0;
                 keyup_times.push(keyup_ms);
-                if tr.text == batch.text {
-                    exact_vs_batch += 1;
+                if trail_ms >= 200.0 {
+                    keyup_natural.push(keyup_ms);
                 } else {
-                    let _ = &u.id;
+                    keyup_abrupt.push(keyup_ms);
                 }
+                if let Some(ref bt) = batch_text {
+                    if tr.text == *bt {
+                        exact_vs_batch += 1;
+                    }
+                }
+                let ref_str = u.reference.clone().or_else(|| u.ref_.clone()).unwrap_or_default();
+                if realtime {
+                    println!(
+                        "{:<22} ({:5.2}s, trail {:4.0}ms) -> key-up {:6.1} ms | {}",
+                        u.id,
+                        dur_s,
+                        trail_ms,
+                        keyup_ms,
+                        tr.text.chars().take(60).collect::<String>()
+                    );
+                }
+                rows.push(BenchRow {
+                    id: u.id.clone(),
+                    lang: u.lang.clone(),
+                    split: u.split.clone(),
+                    dur_s: (dur_s * 1000.0).round() / 1000.0,
+                    decode_ms: (keyup_ms * 100.0).round() / 100.0,
+                    mel_ms: 0.0,
+                    enc_ms: 0.0,
+                    tdt_ms: 0.0,
+                    text: tr.text,
+                    reference: ref_str,
+                });
             }
             let mut sorted = keyup_times.clone();
             sorted.sort_by(|a, b| a.partial_cmp(b).unwrap());
+            let median_ms = sorted[sorted.len() / 2];
+            let p90_ms = sorted[(sorted.len() * 9) / 10];
             println!(
-                "Single-clip streaming (40 clips): median key-up={:.1} ms | p90={:.1} ms | exact_vs_batch={}/40",
-                sorted[sorted.len() / 2],
-                sorted[(sorted.len() * 9) / 10],
-                exact_vs_batch
+                "Single-clip streaming (40 clips, realtime={}, tail_ms={}): median key-up={:.1} ms | p90={:.1} ms{}",
+                realtime,
+                tail_ms,
+                median_ms,
+                p90_ms,
+                if !stream_only && !realtime {
+                    format!(" | exact_vs_batch={exact_vs_batch}/40")
+                } else {
+                    String::new()
+                }
             );
-
-            // 2. Multi-sentence long dictations (~25-35s each, 0.55s natural pause between sentences)
-            let pause = vec![0.0f32; 8800]; // 0.55s silence
-            for take in 0..4usize {
-                let base = take * 5;
-                if base + 5 > waves.len() {
-                    break;
-                }
-                let mut long_wave = Vec::new();
-                let mut ref_texts = Vec::new();
-                for k in 0..5 {
-                    if k > 0 {
-                        long_wave.extend_from_slice(&pause);
-                    }
-                    long_wave.extend_from_slice(&waves[base + k]);
-                    ref_texts.push(engine.transcribe_f32(&waves[base + k]).text);
-                }
-                let dur_s = long_wave.len() as f64 / 16000.0;
-                let t_b = Instant::now();
-                let batch_tr = engine.transcribe_f32(&long_wave);
-                let batch_ms = t_b.elapsed().as_secs_f64() * 1000.0;
-
-                let mut sess = engine.start_session();
-                for chunk in long_wave.chunks(1600) {
-                    sess.push_pcm_f32(chunk);
-                }
-                let clauses = sess.clauses_committed();
-                let t_up = Instant::now();
-                let stream_tr = sess.finish();
-                let keyup_ms = t_up.elapsed().as_secs_f64() * 1000.0;
-
+            if !keyup_natural.is_empty() {
+                keyup_natural.sort_by(|a, b| a.partial_cmp(b).unwrap());
                 println!(
-                    "Long dictation #{take} ({dur_s:.1}s): batch={batch_ms:.1} ms -> stream key-up={keyup_ms:.1} ms ({:.1}x lower key-up, {clauses} pre-encoded clauses) | same_len={}/{}",
-                    batch_ms / keyup_ms.max(0.1),
-                    stream_tr.text.split_whitespace().count(),
-                    batch_tr.text.split_whitespace().count(),
+                    "  clips with >=200ms trailing silence ({} clips): median={:.1} ms | p90={:.1} ms",
+                    keyup_natural.len(),
+                    keyup_natural[keyup_natural.len() / 2],
+                    keyup_natural[(keyup_natural.len() * 9) / 10]
                 );
+            }
+            if !keyup_abrupt.is_empty() {
+                keyup_abrupt.sort_by(|a, b| a.partial_cmp(b).unwrap());
+                println!(
+                    "  clips with <200ms abrupt cutoff ({} clips): median={:.1} ms | p90={:.1} ms",
+                    keyup_abrupt.len(),
+                    keyup_abrupt[keyup_abrupt.len() / 2],
+                    keyup_abrupt[(keyup_abrupt.len() * 9) / 10]
+                );
+            }
+
+            if let Some(out) = out_json {
+                let report = BenchReport {
+                    tier: engine.tier().name().to_string(),
+                    threads: engine.num_threads(),
+                    load_s,
+                    total_audio_s: total_audio,
+                    total_decode_s: total_keyup,
+                    rtfx: total_audio / total_keyup.max(1e-6),
+                    median_ms,
+                    p90_ms,
+                    rows,
+                };
+                std::fs::write(out, serde_json::to_string_pretty(&report).unwrap()).expect("write json");
+            }
+
+            // 2. Multi-sentence long dictations (~25-49s each, 0.55s natural pause between sentences)
+            if !realtime {
+                let pause = vec![0.0f32; 8800]; // 0.55s silence
+                for take in 0..4usize {
+                    let base = take * 5;
+                    if base + 5 > utts.len() {
+                        break;
+                    }
+                    let mut long_wave = Vec::new();
+                    for k in 0..5 {
+                        if k > 0 {
+                            long_wave.extend_from_slice(&pause);
+                        }
+                        let w = load_utt_wav(&utts[base + k]);
+                        long_wave.extend_from_slice(&w);
+                    }
+                    let dur_s = long_wave.len() as f64 / 16000.0;
+
+                    let mut sess = engine.start_session();
+                    for chunk in long_wave.chunks(1600) {
+                        sess.push_pcm_f32(chunk);
+                    }
+                    let clauses = sess.clauses_committed();
+                    let t_up = Instant::now();
+                    let stream_tr = sess.finish();
+                    let keyup_ms = t_up.elapsed().as_secs_f64() * 1000.0;
+
+                    if stream_only {
+                        println!(
+                            "Long dictation #{take} ({dur_s:.1}s, stream-only): key-up={keyup_ms:.1} ms ({clauses} pre-encoded clauses, {} words)",
+                            stream_tr.text.split_whitespace().count(),
+                        );
+                    } else {
+                        let t_b = Instant::now();
+                        let batch_tr = engine.transcribe_f32(&long_wave);
+                        let batch_ms = t_b.elapsed().as_secs_f64() * 1000.0;
+                        println!(
+                            "Long dictation #{take} ({dur_s:.1}s): batch={batch_ms:.1} ms -> stream key-up={keyup_ms:.1} ms ({:.1}x lower key-up, {clauses} pre-encoded clauses) | same_len={}/{}",
+                            batch_ms / keyup_ms.max(0.1),
+                            stream_tr.text.split_whitespace().count(),
+                            batch_tr.text.split_whitespace().count(),
+                        );
+                    }
+                }
             }
         }
         _ => {

@@ -19,7 +19,7 @@ import { useIndexedViews, viewKindOf } from "../../apps/view-kind";
 import { useViewIcon } from "../../views/ViewRenderer";
 import { EmptyState, Icons, type IconData } from "../../kit";
 import { useViewport } from "../../kit/viewport";
-import { addMenuTriggerPress } from "../../kit/menu-switch-registry";
+import { addMenuAnchor, addMenuTriggerPress } from "../../kit/menu-switch-registry";
 import { derive, look, mixOklch, useTokens, type Tokens } from "../../theme";
 import { GroupIcon, Panel } from "../topbar/chrome";
 import { chromeGlass, GlassSheen } from "../glass";
@@ -403,6 +403,43 @@ type RailMenu = DockMenu;
 
 const RAIL_ITEMS = DOCK_ITEMS;
 const RAIL_H = RAIL_ITEMS.length * RAIL_ITEM + (RAIL_ITEMS.length - 1) * RAIL_GAP + RAIL_PAD * 2;
+const RAIL_MENU_LABELS: Record<RailMenu, string> = { files: "Files", apps: "Apps", browser: "Browser", stella: "Stella", search: "Search" };
+
+/**
+ * The rail's proximity zone, laid under its open menu. The menu's modal makes the rail inert, so the rail hears
+ * no hover while a menu is open; this stand-in tells it where the pointer is, and a press on it (the open
+ * menu's own button again, or the rail around the buttons) closes the menu from the rail.
+ */
+function RailZoneUnderMenu({ zone, onHover, onPress }: { zone: { x: number; y: number; w: number; h: number }; onHover: (inside: boolean) => void; onPress: () => void }) {
+  const [origin, setOrigin] = useState<{ x: number; y: number } | null>(null);
+  const hover = useRef(onHover);
+  hover.current = onHover;
+  // An element going away says nothing about the pointer: the zone is no longer under it.
+  useEffect(() => () => hover.current(false), []);
+  return (
+    <>
+      <box
+        absolute={{ left: 0, top: 0 }}
+        w={0}
+        h={0}
+        inert
+        onLayout={(r) => setOrigin((o) => (o && Math.abs(o.x - r.x) < 0.5 && Math.abs(o.y - r.y) < 0.5 ? o : { x: r.x, y: r.y }))}
+      />
+      {origin ? (
+        <box
+          id="left-rail-zone-under-menu"
+          absolute={{ left: zone.x - origin.x, top: zone.y - origin.y }}
+          w={zone.w}
+          h={zone.h}
+          noWindowDrag
+          pressOnDown
+          onHover={onHover}
+          onPress={onPress}
+        />
+      ) : null}
+    </>
+  );
+}
 
 /**
  * One floating vertical Liquid Glass rail on the window's left edge, vertically centred: `Files`, `Apps`, Stella
@@ -418,12 +455,24 @@ export const LeftGlassRail = memo(function LeftGlassRail() {
   const activeSection = useActiveSidebarSection();
   const tray = useMinimizedTray();
   const [openMenu, setOpenMenu] = useState<RailMenu | null>(null);
+  /** The menu last open: the shared panel keeps its anchor while it closes. */
+  const lastMenu = useRef<RailMenu>("files");
+  if (openMenu) lastMenu.current = openMenu;
   const [near, setNear] = useState(false);
+  /** Whether the pointer is over the zone while a menu is open (from `RailZoneUnderMenu`: the rail itself is inert then). */
+  const nearUnderMenu = useRef(false);
+  /** A press on the rail closed its menu: hover doesn't widen the rail again until the pointer leaves the zone. */
+  const [hoverHeld, setHoverHeld] = useState(false);
   const [browserState, setBrowserState] = useState<BrowserViewState | null>(null);
   const top = useViewport((_, h) => Math.max(8, Math.round((h - RAIL_H) / 2)));
   const searchW = useViewport((w) => Math.min(360, w - 24), openMenu === "search");
   const searchMaxH = useViewport((_, h) => Math.min(440, h - 140), openMenu === "search");
-  const expanded = near || openMenu !== null;
+  const expanded = openMenu !== null || (near && !hoverHeld);
+
+  const onZoneHover = useCallback((inside: boolean) => {
+    setNear(inside);
+    if (!inside) setHoverHeld(false);
+  }, []);
 
   useEffect(() => {
     const api = window.desktop?.browserView;
@@ -447,7 +496,15 @@ export const LeftGlassRail = memo(function LeftGlassRail() {
   const closeMenu = useCallback(() => {
     setOpenMenu(null);
     displaySearchStore.close();
+    // Under the menu the rail heard no hover: it is wherever the stand-in last saw the pointer, so it
+    // neither collapses under a pointer that is still on it nor waits for the engine to say so a frame later.
+    setNear(nearUnderMenu.current);
   }, []);
+
+  const closeMenuFromRail = useCallback(() => {
+    closeMenu();
+    setHoverHeld(true);
+  }, [closeMenu]);
 
   const toggleMenu = useCallback((id: RailMenu) => {
     setOpenMenu((current) => {
@@ -456,6 +513,12 @@ export const LeftGlassRail = memo(function LeftGlassRail() {
       else displaySearchStore.close();
       return next;
     });
+  }, []);
+
+  // Every rail button drops the one shared panel, so each is a menu anchor the open panel can switch to.
+  useEffect(() => {
+    const offs = RAIL_ITEMS.map((item) => addMenuAnchor(`left-rail-btn-${item.id}`));
+    return () => offs.forEach((off) => off());
   }, []);
 
   useWindowKeys(SEARCH_SHORTCUTS, () => {
@@ -501,19 +564,20 @@ export const LeftGlassRail = memo(function LeftGlassRail() {
     };
   }, []);
 
+  const shownMenu = openMenu ?? lastMenu.current;
   const lookLayout = useLook()?.layout;
   const drawPlaces = lookLayout?.places;
   const panelWay = lookLayout?.placePanels;
 
-  const panel = (id: RailMenu) => ({
-    id: `left-rail-popover-${id}`,
-    anchor: `left-rail-btn-${id}`,
-    open: openMenu === id,
-    onClose: closeMenu,
-    side: panelWay?.side ?? ("right" as const),
-    align: panelWay?.align ?? ("start" as const),
-    gap: panelWay?.gap ?? RAIL_PAD + 10,
-  });
+  const zone = {
+    x: RAIL_LEFT - RAIL_PROXIMITY,
+    y: top - RAIL_PROXIMITY,
+    w: RAIL_EXPANDED_W + RAIL_PROXIMITY * 2,
+    h: RAIL_H + RAIL_PROXIMITY * 2,
+  };
+  const onZoneUnderMenuHover = useCallback((inside: boolean) => {
+    nearUnderMenu.current = inside;
+  }, []);
 
   // A look that draws the places itself gets each one with its button's props; the panels stay the app's.
   const ownPlaces = drawPlaces
@@ -547,7 +611,7 @@ export const LeftGlassRail = memo(function LeftGlassRail() {
         pad={RAIL_PROXIMITY}
         raise={3}
         noWindowDrag
-        onHover={setNear}
+        onHover={onZoneHover}
       >
         <Surface slot="rail" as="col"
           id="left-glass-rail"
@@ -619,22 +683,33 @@ export const LeftGlassRail = memo(function LeftGlassRail() {
       </box>
       )}
 
-      <Panel {...panel("files")} w={300} label="Files">
-        <FilesPopoverBody onClose={closeMenu} />
-      </Panel>
-      <Panel {...panel("apps")} w={300} label="Apps">
-        <AppsPopoverBody onClose={closeMenu} />
-      </Panel>
-      <Panel {...panel("browser")} open={openMenu === "browser" && hasBrowserTabs} w={290} label="Browser">
-        <BrowserPopoverBody browserState={browserState} onClose={closeMenu} />
-      </Panel>
-      <Panel {...panel("stella")} w={STELLA_OPTIONS_MENU_W} label="Stella">
-        <StellaOptionsMenuBody />
-      </Panel>
-      <Panel {...panel("search")} w={searchW} label="Search">
-        <col id="left-rail-search-body" w="full" maxH={searchMaxH}>
-          <WorkList section="home" embedded onPick={closeMenu} />
-        </col>
+      {/* One glass for every rail menu: pressing another rail button while one is open swaps what it shows and
+          moves it to that button, instead of shrinking one glass back while another grows out. */}
+      <Panel
+        id="left-rail-popover"
+        anchor={`left-rail-btn-${shownMenu}`}
+        open={openMenu !== null && (openMenu !== "browser" || hasBrowserTabs)}
+        onClose={closeMenu}
+        side={panelWay?.side ?? "right"}
+        align={panelWay?.align ?? "start"}
+        gap={panelWay?.gap ?? RAIL_PAD + 10}
+        w={shownMenu === "search" ? searchW : shownMenu === "browser" ? 290 : shownMenu === "stella" ? STELLA_OPTIONS_MENU_W : 300}
+        label={RAIL_MENU_LABELS[shownMenu]}
+        behind={drawPlaces ? null : <RailZoneUnderMenu zone={zone} onHover={onZoneUnderMenuHover} onPress={closeMenuFromRail} />}
+      >
+        {shownMenu === "files" ? (
+          <FilesPopoverBody onClose={closeMenu} />
+        ) : shownMenu === "apps" ? (
+          <AppsPopoverBody onClose={closeMenu} />
+        ) : shownMenu === "browser" ? (
+          <BrowserPopoverBody browserState={browserState} onClose={closeMenu} />
+        ) : shownMenu === "stella" ? (
+          <StellaOptionsMenuBody />
+        ) : (
+          <col id="left-rail-search-body" w="full" maxH={searchMaxH}>
+            <WorkList section="home" embedded onPick={closeMenu} />
+          </col>
+        )}
       </Panel>
     </>
   );

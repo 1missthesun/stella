@@ -25,6 +25,7 @@ import { executorSessionEnvironment } from "./executor-session-env.js";
 import { CloudHomeStore, gateHomeControl } from "./cloud-home-store.js";
 import {
   materializeCloudSkillSnapshot,
+  materializedCloudSkillCatalogFor,
   mirrorCloudSkillsIntoHome,
   skillsCatalogDigest,
 } from "./cloud-skill-materializer.js";
@@ -260,11 +261,27 @@ const materializePiSkills = async (
   const loaded = await home.loadSkillCatalog("general");
   const snapshot = isSlackConversationId(owner.conversationId) ? slackSkillCatalog(loaded) : loaded;
   const digest = skillsCatalogDigest(snapshot);
-  if (session.sessionHints?.skillsDigest === digest) return;
-  assertActive();
-  const materialized = await materializeCloudSkillSnapshot({ home, snapshot, session, assertActive });
-  assertActive();
-  await mirrorCloudSkillsIntoHome({ session, catalog: materialized });
+  const stage = async () => {
+    assertActive();
+    const materialized = await materializeCloudSkillSnapshot({ home, snapshot, session, assertActive });
+    assertActive();
+    return materialized;
+  };
+  // The staged copy under /tmp is this container's: a spare booted with this exact set, or this
+  // thread's earlier attempt, skips refetching it. ~/.stella/skills is the task's to change, so
+  // it is re-synced every attempt (unchanged skills are left alone), restaged once if the staged
+  // copy has gone.
+  if (session.sessionHints?.skillsDigest === digest) {
+    const mirrored = await mirrorCloudSkillsIntoHome({
+      session,
+      catalog: await materializedCloudSkillCatalogFor(snapshot),
+    }).then(
+      () => true,
+      () => false,
+    );
+    if (mirrored) return;
+  }
+  await mirrorCloudSkillsIntoHome({ session, catalog: await stage() });
   await session.markSkillsMaterialized?.(digest).catch(() => undefined);
 };
 

@@ -72,6 +72,8 @@ import {
 import { CODE_WAKE_PATH } from "@stella/executor-cloud/code-wake-protocol";
 import { issueCodeWakeCapability } from "../code-wake-capability.js";
 import { conversationWorldName } from "../slack/scope.js";
+import { isSlackConversationId } from "../slack/conversation-id.js";
+import { slackSkillCatalog } from "../slack/workspace.js";
 import {
   SANDBOX_EXECUTOR,
 } from "../sandbox-code.js";
@@ -638,10 +640,13 @@ export const runContainerAgentTurn = async (
               await host.assertAgentExecutionActive(turn, execution),
           })
         : undefined;
+    // A Slack crew's task gets only the skills Stella ships, never the owner's own.
+    const slackSkills = isSlackConversationId(turn.conversationId ?? turn.originConversationId ?? "");
     const cloudSkillCatalogPromise = cloudSkillHome
-      ? turn.preclaimed?.generalSkills
-        ? Promise.resolve(turn.preclaimed.generalSkills)
-        : cloudSkillHome.loadSkillCatalog("general")
+      ? (turn.preclaimed?.generalSkills
+          ? Promise.resolve(turn.preclaimed.generalSkills)
+          : cloudSkillHome.loadSkillCatalog("general")
+        ).then((catalog) => (slackSkills ? slackSkillCatalog(catalog) : catalog))
       : Promise.resolve(undefined);
     cloudSkillCatalogPromise.catch(() => undefined);
 
@@ -2107,36 +2112,50 @@ export const runAgentAttempt = async (
         entries: [],
       };
     }
-    const digest = skillsCatalogDigest(args.cloudSkillCatalog);
-    if (session.sessionHints?.skillsDigest === digest) {
-      skillsMs = 0;
-      return await materializedCloudSkillCatalogFor(args.cloudSkillCatalog);
-    }
+    const catalog = args.cloudSkillCatalog;
+    const home = args.cloudSkillHome;
+    const digest = skillsCatalogDigest(catalog);
     const started = performance.now();
     turnExecution.assertActive();
-    const materialized = await materializeCloudSkillSnapshot({
-      home: args.cloudSkillHome,
-      snapshot: args.cloudSkillCatalog,
-      session,
-      assertActive: () => turnExecution.assertActive(),
-    });
+    const stage = async () =>
+      await materializeCloudSkillSnapshot({
+        home,
+        snapshot: catalog,
+        session,
+        assertActive: () => turnExecution.assertActive(),
+      });
+    const mirror = async (materialized: Awaited<ReturnType<typeof stage>>) =>
+      await mirrorCloudSkillsIntoHome({ session, catalog: materialized }).then(
+        () => true,
+        (error: unknown) => {
+          log("error", "cloud_skills_home_mirror_failed", {
+            turnId: turn.turnId,
+            message: errorMessage(error),
+          });
+          return false;
+        },
+      );
+    // The staged copy under /tmp is this container's; skip refetching it when this exact set is
+    // already staged. ~/.stella/skills is the task's to change, so it is re-synced every turn
+    // (unchanged skills are left alone), and restaged once if the staged copy has gone.
+    const staged = session.sessionHints?.skillsDigest === digest;
+    let materialized = staged ? await materializedCloudSkillCatalogFor(catalog) : await stage();
     turnExecution.assertActive();
-    let mirrored = true;
-    await mirrorCloudSkillsIntoHome({ session, catalog: materialized }).catch(
-      (error: unknown) => {
-        mirrored = false;
-        log("error", "cloud_skills_home_mirror_failed", {
-          turnId: turn.turnId,
-          message: errorMessage(error),
-        });
-      },
-    );
-    if (mirrored) {
+    let mirrored = await mirror(materialized);
+    let fresh = !staged;
+    if (!mirrored && staged) {
+      materialized = await stage();
+      turnExecution.assertActive();
+      mirrored = await mirror(materialized);
+      fresh = true;
+    }
+    if (mirrored && fresh) {
       await session.markSkillsMaterialized?.(digest).catch(() => undefined);
     }
     turnExecution.assertActive();
     skillsMs = Math.round(performance.now() - started);
-    return materialized;
+    // Without the home copy the prompt would name files that aren't there, so it lists none.
+    return mirrored ? materialized : undefined;
   })();
   skillsReady.catch(() => undefined);
 

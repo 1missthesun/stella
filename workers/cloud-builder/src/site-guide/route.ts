@@ -45,7 +45,7 @@ const REQUEST_BUDGET_MICRO_CENTS = dollarsToMicroCents(0.03);
 const DAILY_SPEND_MICRO_CENTS = dollarsToMicroCents(SITE_GUIDE_LIMITS.dailySpendUsd);
 const GATEWAY_TIMEOUT_MS = 60_000;
 /** The unsure judge: a short prompt and a one-word reply, after the model's reasoning (which counts here). */
-const JUDGE_MAX_TOKENS = 400;
+const JUDGE_MAX_TOKENS = 1_024;
 const JUDGE_BUDGET_MICRO_CENTS = dollarsToMicroCents(0.002);
 const IP_KEEP_MS = 2 * DAY_MS;
 const CONVERSATION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;

@@ -2171,6 +2171,7 @@ const toolParser = object({
   schedule: optional(scheduleParser),
   on: optional(eventSourceParser),
   testEvent: optional(json({ maxBytes: 64 * 1024 })),
+  runsOn: optional(literal("cloud", "either")),
   createdByThreadId: optional(string({ max: 128, pattern: ID_PATTERN })),
 });
 
@@ -2205,6 +2206,7 @@ const scheduleTool = async (ctx: OwnerContext, raw: unknown): Promise<ScheduleTo
         ...(args.targetThreadId !== undefined ? { targetThreadId: args.targetThreadId } : {}),
         ...(args.script !== undefined ? { script: args.script } : {}),
         ...(args.once !== undefined ? { once: args.once } : {}),
+        ...(args.runsOn !== undefined ? { runsOn: args.runsOn } : {}),
         ...(args.createdByThreadId ? { createdByThreadId: args.createdByThreadId } : {}),
       },
     );
@@ -3836,19 +3838,24 @@ const watchRepairNote = (row: Row, jobId: string): string =>
 const eitherComputer = async (ctx: OwnerContext, row: Row): Promise<DeviceDestination | null> => {
   const computers = await ctx.host.deviceDestinations().catch(() => []);
   const ownId = row.target_device_id ? resolveCurrentDeviceId(ctx.db, row.target_device_id) : null;
-  const device =
-    computers.find((candidate) => candidate.deviceId === ownId) ??
-    [...computers].sort(
-      (a, b) =>
-        Number(Boolean(b.brainHome)) - Number(Boolean(a.brainHome)) ||
-        Number(b.online) - Number(a.online) ||
-        (b.lastSeenAt ?? 0) - (a.lastSeenAt ?? 0),
-    )[0];
-  return device?.online ? device : null;
+  const own = computers.find((candidate) => candidate.deviceId === ownId);
+  // Its own computer runs it like the rest of its scheduled work, unless that computer said no to work from
+  // elsewhere; any other computer only once it allows that work.
+  if (own) return own.online && own.remoteExecution !== "declined" ? own : null;
+  const main = [...computers].sort(
+    (a, b) =>
+      Number(Boolean(b.brainHome)) - Number(Boolean(a.brainHome)) ||
+      Number(b.online) - Number(a.online) ||
+      (b.lastSeenAt ?? 0) - (a.lastSeenAt ?? 0),
+  )[0];
+  return main?.online && main.remoteExecutionEnabled ? main : null;
 };
 
-/** Refusals that answer for the computer before anything ran there. */
-const NEVER_RAN_ON_COMPUTER = new Set(["bad_request", "forbidden", "not_found", "unauthorized", "too_large", "device_busy"]);
+/**
+ * The computer's own refusals that come before a check starts there: an older Stella that doesn't know the request
+ * (bad_request), or one that won't take it (forbidden). Anything else after it was sent may have run.
+ */
+const NEVER_RAN_ON_COMPUTER = new Set(["bad_request", "forbidden"]);
 
 /**
  * What the computer's answer to a check means: a run, or null when the script never started there (an older

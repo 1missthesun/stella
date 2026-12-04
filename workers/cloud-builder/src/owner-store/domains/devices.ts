@@ -4,6 +4,7 @@ import type {
   DeviceCalls,
 } from "@stella/contracts/backend/devices";
 import { sha256Hex, type PairingHmacKey } from "@stella/contracts/turn-plane/pairing-proof";
+import { DEVICE_REQUEST_CLOUD_ASKER, deviceRequesterLabel } from "@stella/contracts/turn-plane/device-requests";
 import type { OwnerSnapshot } from "@stella/contracts/turn-plane/owner-snapshot";
 import {
   CLOUD_CAPABILITIES,
@@ -1041,6 +1042,10 @@ export const handleMobileRoute = async (ctx: OwnerContext, input: MobileRouteInp
       const mobileDeviceId = text(body.mobileDeviceId, 256) || text(input.headers["x-stella-mobile-device-id"], 256);
       if (!desktopDeviceId || !mobileDeviceId) {
         return error(400, "desktopDeviceId and mobileDeviceId are required");
+      }
+      // Ids a computer reads as Stella's cloud or another computer are never a phone's.
+      if (mobileDeviceId === DEVICE_REQUEST_CLOUD_ASKER || mobileDeviceId.startsWith(deviceRequesterLabel(""))) {
+        return error(400, "That phone id is reserved.");
       }
       const displayName = optionalText(body.displayName, 64);
       const platform = optionalText(body.platform, 64);

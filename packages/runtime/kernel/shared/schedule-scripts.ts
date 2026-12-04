@@ -439,6 +439,8 @@ export const removeScriptAttemptAndEmptyParents = (attemptDir: string): boolean 
 export const SCRIPT_CAPTURE_BYTES = 16 * 1024
 
 export type ScriptRunResult = {
+  /** It never started (the interpreter could not be spawned). */
+  spawnFailed?: true
   exitCode: number
   stdout: string
   stderr: string
@@ -589,6 +591,7 @@ export const runScheduleScript = (
       settled = true
       const durationMs = Date.now() - startedAt
       const result: ScriptRunResult = {
+        ...(tail.kind === 'error' ? { spawnFailed: true as const } : {}),
         exitCode,
         stdout: truncateOutput(stdout),
         stderr:
@@ -651,6 +654,8 @@ const bareEnvironment = (): NodeJS.ProcessEnv =>
 export const moduleCheckScript = (source: string): string => `// Made by Stella: runs a cloud watch's check on this computer.
 import fs from "node:fs";
 const SOURCE = ${JSON.stringify(source)};
+// What the check logs is not what it found: only its returned finding goes to stdout.
+console.log = console.info = console.debug = console.warn = (...args) => console.error(...args);
 const self = process.env.STELLA_SCHEDULE_SCRIPT_PATH || import.meta.path;
 const statePath = \`\${self}.state.json\`;
 const check = (await import("data:text/javascript;base64," + Buffer.from(SOURCE, "utf8").toString("base64"))).default;
@@ -675,6 +680,10 @@ export const writeModuleCheckScript = (scriptsDir: string, name: string, source:
   return scriptPath
 }
 
+/** As a cloud check: the state it keeps (WATCH_STATE_MAX_BYTES) and the finding it hands over. */
+const MODULE_STATE_MAX_BYTES = 64_000
+const MODULE_FOUND_MAX_CHARS = 4_000
+
 export type ModuleCheckAnswer =
   | { ok: true; found: string; stateJson: string | null }
   | { ok: false; error: string; notRun?: true }
@@ -687,28 +696,46 @@ export const runModuleCheck = async (
   input: { script: string; stateJson: string | null; event?: unknown },
   tmpRoot: string,
 ): Promise<ModuleCheckAnswer> => {
-  ensurePrivateDirSync(tmpRoot)
-  const dir = fs.mkdtempSync(path.join(tmpRoot, 'check-'))
+  let dir: string
+  let scriptPath: string
+  let eventPath: string
   try {
-    const scriptPath = path.join(dir, 'check.ts')
-    const statePath = scriptBaselinePath(scriptPath)
+    ensurePrivateDirSync(tmpRoot)
+    dir = fs.mkdtempSync(path.join(tmpRoot, 'check-'))
+    scriptPath = path.join(dir, 'check.ts')
+    eventPath = path.join(dir, 'event.json')
     writePrivateFileSync(scriptPath, moduleCheckScript(input.script))
-    if (input.stateJson !== null) writePrivateFileSync(statePath, input.stateJson)
-    const eventPath = path.join(dir, 'event.json')
+    if (input.stateJson !== null) writePrivateFileSync(scriptBaselinePath(scriptPath), input.stateJson)
     if (input.event !== undefined) writePrivateFileSync(eventPath, JSON.stringify(input.event))
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : String(error), notRun: true }
+  }
+  try {
     const run = await runScheduleScript(scriptPath, {
       cwd: dir,
       bareEnv: true,
       ...(input.event !== undefined ? { env: { STELLA_EVENT_FILE: eventPath } } : {}),
     })
-    if (run.exitCode === -1 && !run.timedOut && run.stderr.includes('[spawn error:')) {
-      return { ok: false, error: run.stderr.trim(), notRun: true }
-    }
+    if (run.spawnFailed) return { ok: false, error: run.stderr.trim(), notRun: true }
     if (run.timedOut) return { ok: false, error: `The check took longer than ${SCRIPT_RUN_TIMEOUT_MS / 1000}s.` }
     if (run.exitCode !== 0) return { ok: false, error: run.stderr.trim() || `The check exited with code ${run.exitCode}.` }
-    const state = readFileIfPresent(statePath)
-    return { ok: true, found: run.stdout.trim(), stateJson: state ? state.toString('utf-8') : null }
+    const state = readFileIfPresent(scriptBaselinePath(scriptPath))
+    if (state && state.byteLength > MODULE_STATE_MAX_BYTES) {
+      return { ok: false, error: `The check's state is larger than ${MODULE_STATE_MAX_BYTES} bytes; keep only what the next check compares against.` }
+    }
+    const found = run.stdout.trim()
+    return {
+      ok: true,
+      found: found.length > MODULE_FOUND_MAX_CHARS ? `${found.slice(0, MODULE_FOUND_MAX_CHARS - 1)}…` : found,
+      stateJson: state ? state.toString('utf-8') : null,
+    }
+  } catch (error) {
+    // It ran: whatever broke after that is its failure, never a reason to run it again elsewhere.
+    return { ok: false, error: error instanceof Error ? error.message : String(error) }
   } finally {
-    fs.rmSync(dir, { recursive: true, force: true })
+    try {
+      fs.rmSync(dir, { recursive: true, force: true })
+    } catch {
+    }
   }
 }

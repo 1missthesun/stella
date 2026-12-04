@@ -86,6 +86,12 @@ export const cronJobOfScheduleRow = (row: ScheduleRow): LocalCronJobRecord => ({
   updatedAt: row.updatedAt,
 });
 
+/** Where a watch runs is chosen when it is made; an edit leaves it as it is. */
+const withoutPlacement = <T extends object>(fields: T): Omit<T, "runsOn"> => {
+  const { runsOn: _placement, ...rest } = fields as T & { runsOn?: unknown };
+  return rest;
+};
+
 export const scheduleUpdateArgsOf = (
   scheduleId: string,
   patch: LocalCronJobUpdatePatch,
@@ -95,7 +101,7 @@ export const scheduleUpdateArgsOf = (
   return {
     scheduleId,
     ...(patch.payload
-      ? { prompt: schedulePromptOf(patch.payload), ...scheduleWatchFieldsOf(patch.payload) }
+      ? { prompt: schedulePromptOf(patch.payload), ...withoutPlacement(scheduleWatchFieldsOf(patch.payload)) }
       : {}),
     ...(patch.schedule && !(patch.payload && cloudEventSourceOf(patch.payload)) ? { schedule: patch.schedule } : {}),
     ...(description !== undefined ? { description } : {}),

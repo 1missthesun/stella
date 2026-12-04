@@ -644,6 +644,17 @@ export const ChatTimeline = memo(function ChatTimeline({
     replacedRef.current = false;
     letGoOfPlace?.();
   });
+  // The working indicator's row taking room in the list or giving it up (`indicatorRoom`): mounted,
+  // or back from vacated (a phone keeps the row and only collapses it between turns). A phone keeping
+  // its place since the app went away makes room for it, as a list following its end does.
+  const indicatorRoom = list?.indicatorRoom;
+  const showsIndicatorRoom = Boolean(indicator) && !indicatorVacated;
+  const hadRoomRef = useRef(showsIndicatorRoom);
+  useEffect(() => {
+    const had = hadRoomRef.current;
+    hadRoomRef.current = showsIndicatorRoom;
+    if (showsIndicatorRoom !== had) indicatorRoom?.(showsIndicatorRoom);
+  }, [indicatorRoom, showsIndicatorRoom]);
   const heldReplyId = unseenId;
   const replyHeld = list?.replyHeld;
   useEffect(() => {

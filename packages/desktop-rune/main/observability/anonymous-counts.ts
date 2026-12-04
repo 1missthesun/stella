@@ -1111,7 +1111,27 @@ export class AnonymousCounts {
     };
     let result = await this.send(batch, gen);
     if (result.outcome === "retry") return "retry";
-    if (result.outcome === "sent") return answered(result, ids);
+    if (result.outcome === "sent") {
+      const first = result;
+      // A worker from before a would_not_start count said how its start ended refuses that count alone: it goes again
+      // without that detail, under the same ID.
+      const refused = batch.events.filter(
+        (item) => first.rejected.has(item.eventId) && item.event.type === "update_outcome" && "start" in item.event,
+      );
+      const plain = refused.length > 0 ? withOlderValues({ ...batch, events: refused }) : null;
+      if (plain) {
+        const again = await this.send(plain, gen);
+        if (again.outcome === "sent") {
+          const storedAgain =
+            again.stored ?? new Set(plain.events.map((item) => item.eventId).filter((id) => !again.rejected.has(id)));
+          for (const id of storedAgain) {
+            first.rejected.delete(id);
+            first.stored?.add(id);
+          }
+        }
+      }
+      return answered(first, ids);
+    }
 
     // An older telemetry worker refused the batch. It refuses newer engine and
     // failure values: send them as it knew them (the same events, under the same IDs).

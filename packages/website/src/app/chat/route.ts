@@ -10,7 +10,6 @@ const DESCRIPTION =
   "Use Stella from the web, with cloud execution and your connected computers.";
 const OG_IMAGE_ALT =
   "Stella — your personal AI assistant in your browser, on desktop, and on mobile.";
-const GOOGLE_ADS_ID = process.env.NEXT_PUBLIC_GOOGLE_ADS_ID?.trim() || "";
 
 type ChatAppHints = {
   preconnect: string | null;
@@ -63,27 +62,6 @@ const THEME_SCRIPT = `(() => {
   document.documentElement.dataset.theme = dark ? "dark" : "light";
 })();`;
 
-const googleAdsScript = (id: string) => `(() => {
-  window.dataLayer = window.dataLayer || [];
-  function gtag() { dataLayer.push(arguments); }
-  window.gtag = gtag;
-  gtag("js", new Date());
-  gtag("config", ${JSON.stringify(id)}, { allow_ad_personalization_signals: false });
-  var load = function () {
-    if (document.getElementById("google-ads-tag")) return;
-    var script = document.createElement("script");
-    script.id = "google-ads-tag";
-    script.async = true;
-    script.src = "https://www.googletagmanager.com/gtag/js?id=" + encodeURIComponent(${JSON.stringify(id)});
-    document.head.appendChild(script);
-  };
-  var schedule = function () { setTimeout(load, 3000); };
-  if (document.readyState === "complete") schedule();
-  else window.addEventListener("load", schedule, { once: true });
-  window.addEventListener("pointerdown", load, { once: true, passive: true });
-  window.addEventListener("keydown", load, { once: true });
-  window.addEventListener("touchstart", load, { once: true, passive: true });
-})();`;
 
 const STYLE = `html,body{margin:0;height:100%;overflow:hidden;background:#0f0f0d;color-scheme:dark}
 html[data-theme="light"],html[data-theme="light"] body{background:#fdfdfb;color-scheme:light}
@@ -136,7 +114,6 @@ const renderChatShell = () => {
     "<body>",
     `<iframe id="${CHAT_FRAME_ID}" title="Stella chat" allow="microphone; clipboard-read; clipboard-write; geolocation; web-share"></iframe>`,
     `<script>${bootScript}</script>`,
-    ...(GOOGLE_ADS_ID ? [`<script>${googleAdsScript(GOOGLE_ADS_ID)}</script>`] : []),
     "</body>",
     "</html>",
   ].join("\n");

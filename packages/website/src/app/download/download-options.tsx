@@ -12,7 +12,6 @@ import {
   useDownloadHref,
   usePageGuide,
 } from "@/components/download-button";
-import { reportGoogleAdsDownload } from "@/components/google-ads-tag";
 import pg from "@/components/landing/page.module.css";
 import { installCommand } from "@/lib/downloads";
 import { detectPlatform, isPhonePlatform, type Platform } from "@/lib/platform";
@@ -33,10 +32,6 @@ function DesktopLink({ href: path, label }: { href: string; label: string }) {
     <a
       className={d.action}
       href={href}
-      onClick={(event) => {
-        event.preventDefault();
-        reportGoogleAdsDownload(href);
-      }}
     >
       {label}
     </a>

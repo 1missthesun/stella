@@ -1019,6 +1019,11 @@ async function start() {
     });
     // Rune's own diagnostics (RUNE_FRAME_LOG, RUNE_LOOP_CHECK) reach the engine as set.
     for (const [key, value] of Object.entries(process.env)) if (key.startsWith("RUNE_") && key !== "RUNE_RUN" && value) env[key] ??= value;
+    // On the private display the only GPU is lavapipe. Rune's default (CPU first, hand over to a software GPU when a
+    // frame needs it) gave a loaded machine "no GPU gave a device" on the hand-over, and after 3 tries a window that
+    // never showed a GPU frame is given up mid-proof ("window not open"). The window starts on the GPU instead, as on
+    // a machine with a real one; RUNE_CPU_FIRST=auto in this shell tests the hand-over itself.
+    if (display && !process.env.RUNE_CPU_FIRST) env.RUNE_CPU_FIRST = "0";
     if (!MAC && !WIN && has("--show")) pids.engine = await showOnHyprland(env, [...jailPrefix, engineChoice!.path], w, h);
     else pids.engine = launch([engineChoice!.path, ...openUrlArgs], ["ignore", log, log, ...(launcherChannel ? [3] : [])]);
   }

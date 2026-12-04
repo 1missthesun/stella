@@ -981,6 +981,18 @@ export const createJournalMessageProjection = (): ((
         if (nextLastTurnRecords && nextLastTurnSeq < prevSecondLastSeq) {
           canApplyIncrementally = false;
         }
+        // A turn holding an agent's start card cards that start only once it holds a message
+        // (`startCardedAgentIds`): its first message changes what earlier turns show (a spawn's own
+        // start stops being mirrored there), so the whole window is projected again.
+        if (
+          nextLastTurnRecords &&
+          lastTurnId !== null &&
+          !state.byTurn.get(lastTurnId)!.some((record) => record.kind === "message") &&
+          nextLastTurnRecords.some((record) => record.kind === "message") &&
+          lifecycleAgentIdsOnTurn(nextLastTurnRecords).size > 0
+        ) {
+          canApplyIncrementally = false;
+        }
         let cursorSeq = nextLastTurnSeq;
         const newTurnSeqs = new Map<string, number>();
         if (canApplyIncrementally) {

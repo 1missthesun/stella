@@ -18,7 +18,7 @@ import UIKit
 final class CarPlay: NSObject, CPInterfaceControllerDelegate {
   static let shared = CarPlay()
 
-  struct Row {
+  struct Row: Equatable {
     let id: String
     let title: String
     let detail: String?
@@ -27,7 +27,7 @@ final class CarPlay: NSObject, CPInterfaceControllerDelegate {
     let enabled: Bool
   }
 
-  struct Section {
+  struct Section: Equatable {
     let header: String?
     let rows: [Row]
   }
@@ -61,6 +61,7 @@ final class CarPlay: NSObject, CPInterfaceControllerDelegate {
   ]
 
   private let accent = UIColor(red: 52 / 255, green: 199 / 255, blue: 89 / 255, alpha: 1)
+  private var symbolCache: [String: UIImage] = [:]
 
   // MARK: JS
 
@@ -71,6 +72,7 @@ final class CarPlay: NSObject, CPInterfaceControllerDelegate {
       if let row = startingRowId {
         // Tapped while the JS was still starting: that tap goes now.
         startingRowId = nil
+        render()
         emit(["kind": "row", "id": row])
       }
     case "carplay.unready":
@@ -148,6 +150,7 @@ final class CarPlay: NSObject, CPInterfaceControllerDelegate {
   // MARK: the list
 
   private func setHome(_ next: [Section]) {
+    guard next != sections else { return }
     sections = next
     render()
     #if STELLA_DEV
@@ -213,6 +216,7 @@ final class CarPlay: NSObject, CPInterfaceControllerDelegate {
   }
 
   private func symbol(_ name: String) -> UIImage? {
+    if let cached = symbolCache[name] { return cached }
     let system: String
     switch name {
     case "mic": system = "mic.fill"
@@ -223,7 +227,9 @@ final class CarPlay: NSObject, CPInterfaceControllerDelegate {
     case "person": system = "person.crop.circle"
     default: system = name
     }
-    return UIImage(systemName: system)?.withTintColor(accent, renderingMode: .alwaysOriginal)
+    let img = UIImage(systemName: system)?.withTintColor(accent, renderingMode: .alwaysOriginal)
+    if let img { symbolCache[name] = img }
+    return img
   }
 
   // MARK: out of sight

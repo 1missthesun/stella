@@ -368,12 +368,17 @@ function CarPlayVoiceLoop() {
   });
 
   const hasReply = replies.length > 0;
-  useCarPlayHome(buildHome(live ? { kind: "ready", phase, hasReply, notice } : { kind: "connecting" }));
+  const homeSections = useMemo(
+    () => buildHome(live ? { kind: "ready", phase, hasReply, notice } : { kind: "connecting" }),
+    [live, phase, hasReply, notice],
+  );
+  useCarPlayHome(homeSections);
 
   // A reply on its way with the phone locked and nothing playing: the app stays up for it.
+  const holdBackground = phase === "thinking";
   useEffect(() => {
-    carPlayNative.setBackgroundActivity(phase === "thinking");
-  }, [phase]);
+    carPlayNative.setBackgroundActivity(holdBackground);
+  }, [holdBackground]);
 
   useEffect(
     () => () => {

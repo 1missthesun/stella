@@ -56,10 +56,16 @@ export function useCarPlayConnected(): boolean {
 }
 
 export function useCarPlayHome(sections: CarPlaySection[]) {
-  const serialized = JSON.stringify(sections);
+  const lastSectionsRef = useRef<CarPlaySection[] | null>(null);
+  const lastSerializedRef = useRef<string | null>(null);
   useEffect(() => {
-    carPlayNative.setHome(JSON.parse(serialized) as CarPlaySection[]);
-  }, [serialized]);
+    if (lastSectionsRef.current === sections) return;
+    lastSectionsRef.current = sections;
+    const serialized = JSON.stringify(sections);
+    if (lastSerializedRef.current === serialized) return;
+    lastSerializedRef.current = serialized;
+    carPlayNative.setHome(sections);
+  }, [sections]);
 }
 
 /** Taps on the rows and the voice screen's buttons; the car's list knows the JS listens from here on. */

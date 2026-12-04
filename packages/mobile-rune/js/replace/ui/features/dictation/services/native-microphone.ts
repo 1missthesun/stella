@@ -19,7 +19,13 @@ let generation = 0;
 const captures = new Map<number, NativeCapture>();
 let subscribed = false;
 
+const fromBase64 = (Uint8Array as unknown as { fromBase64?: (b64: string) => Uint8Array }).fromBase64;
+
 const pcmOf = (b64: string): Int16Array => {
+  if (typeof fromBase64 === "function") {
+    const bytes = fromBase64(b64);
+    return new Int16Array(bytes.buffer, bytes.byteOffset, bytes.byteLength >> 1);
+  }
   const bin = atob(b64);
   const bytes = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);

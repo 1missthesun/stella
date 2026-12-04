@@ -314,7 +314,7 @@ export const dedupeAgentCompletionRows = (
     );
     if (surviving.length === row.agentCompletion.sections.length) return;
     if (surviving.length > 0) {
-      rows[index] = { ...row, agentCompletion: { sections: surviving } };
+      row.agentCompletion = { sections: surviving };
       return;
     }
     const { agentCompletion: _omitCompletion, ...rest } = row;
@@ -407,14 +407,13 @@ const isImageOnlyInlineRow = (row: AssistantRowViewModel): boolean =>
 const coalesceInlineImageRows = (
   rows: EventRowViewModel[],
 ): EventRowViewModel[] => {
-  let out: EventRowViewModel[] | null = null;
-  for (let i = 0; i < rows.length; i += 1) {
-    const row = rows[i]!;
+  const out: EventRowViewModel[] = [];
+  for (const row of rows) {
     if (row.kind !== "assistant" || !isImageOnlyInlineRow(row)) {
-      if (out) out.push(row);
+      out.push(row);
       continue;
     }
-    const prev = out ? out[out.length - 1] : i > 0 ? rows[i - 1] : undefined;
+    const prev = out[out.length - 1];
     if (
       prev?.kind === "assistant" &&
       prev.replyToUserMessageId === row.replyToUserMessageId &&
@@ -424,7 +423,6 @@ const coalesceInlineImageRows = (
       !prev.backgroundWork &&
       !prev.agentCompletion?.sections.length
     ) {
-      out ??= rows.slice(0, i);
       out[out.length - 1] = {
         ...prev,
         inlineImagePayloads: [
@@ -434,9 +432,9 @@ const coalesceInlineImageRows = (
       };
       continue;
     }
-    if (out) out.push(row);
+    out.push(row);
   }
-  return out ?? rows;
+  return out;
 };
 
 /**
@@ -525,21 +523,19 @@ const isVoiceOnlyRow = (row: AssistantRowViewModel): boolean =>
 const coalesceVoiceSessionRows = (
   rows: EventRowViewModel[],
 ): EventRowViewModel[] => {
-  let out: EventRowViewModel[] | null = null;
-  for (let i = 0; i < rows.length; i += 1) {
-    const row = rows[i]!;
+  const out: EventRowViewModel[] = [];
+  for (const row of rows) {
     if (row.kind !== "assistant" || !isVoiceOnlyRow(row)) {
-      if (out) out.push(row);
+      out.push(row);
       continue;
     }
-    const prev = out ? out[out.length - 1] : i > 0 ? rows[i - 1] : undefined;
+    const prev = out[out.length - 1];
     if (
       prev?.kind === "assistant" &&
       isVoiceOnlyRow(prev) &&
       prev.voiceSession &&
       row.voiceSession
     ) {
-      out ??= rows.slice(0, i);
       out[out.length - 1] = {
         ...prev,
         voiceSession: {
@@ -550,9 +546,9 @@ const coalesceVoiceSessionRows = (
       };
       continue;
     }
-    if (out) out.push(row);
+    out.push(row);
   }
-  return out ?? rows;
+  return out;
 };
 
 const isScheduleNoticeOnlyRow = (row: EventRowViewModel): row is AssistantRowViewModel =>
@@ -567,14 +563,12 @@ const isScheduleNoticeOnlyRow = (row: EventRowViewModel): row is AssistantRowVie
 const coalesceScheduleNoticeRows = (
   rows: EventRowViewModel[],
 ): EventRowViewModel[] => {
-  let out: EventRowViewModel[] | null = null;
+  const out: EventRowViewModel[] = [];
   let lastVisible = -1;
-  for (let i = 0; i < rows.length; i += 1) {
-    const row = rows[i]!;
+  for (const row of rows) {
     if (isScheduleNoticeOnlyRow(row)) {
-      const head = lastVisible >= 0 ? (out ? out[lastVisible] : rows[lastVisible]) : undefined;
+      const head = lastVisible >= 0 ? out[lastVisible] : undefined;
       if (head && isScheduleNoticeOnlyRow(head)) {
-        out ??= rows.slice(0, i);
         out[lastVisible] = {
           ...head,
           scheduleNoticeRun: [
@@ -585,26 +579,10 @@ const coalesceScheduleNoticeRows = (
         continue;
       }
     }
-    if (out) {
-      out.push(row);
-      if (eventRowRendersContent(row)) lastVisible = out.length - 1;
-    } else if (eventRowRendersContent(row)) {
-      lastVisible = i;
-    }
+    out.push(row);
+    if (eventRowRendersContent(row)) lastVisible = out.length - 1;
   }
-  return out ?? rows;
-};
-
-const isLifecycleToolEvent = (event: EventRecord): boolean =>
-  event.type === "agent-started" ||
-  event.type === "agent-progress" ||
-  event.type === "agent-completed" ||
-  event.type === "agent-failed" ||
-  event.type === "agent-canceled";
-
-const EMPTY_LIFECYCLE_INDEX: BackgroundTaskLifecycleIndex = {
-  byStartEventId: new Map(),
-  startEventIdByLifecycleEventId: new Map(),
+  return out;
 };
 
 export function useEventRows(opts: UseEventRowsOptions): UseEventRowsResult {
@@ -618,32 +596,32 @@ export function useEventRows(opts: UseEventRowsOptions): UseEventRowsResult {
   );
 
   const lifecycleCacheRef = useRef<{
-    lifecycleEvents: EventRecord[];
+    toolEventsByIndex: ReadonlyArray<readonly EventRecord[]>;
     result: BackgroundTaskLifecycleIndex;
   } | null>(null);
   const lifecycleIndex = useMemo<BackgroundTaskLifecycleIndex>(() => {
-    const events: EventRecord[] = [];
-    for (let i = 0; i < messages.length; i += 1) {
-      const toolEvents = messages[i]!.toolEvents;
-      for (let j = 0; j < toolEvents.length; j += 1) {
-        const event = toolEvents[j]!;
-        if (isLifecycleToolEvent(event)) events.push(event);
-      }
-    }
-    if (events.length === 0) {
-      lifecycleCacheRef.current = { lifecycleEvents: events, result: EMPTY_LIFECYCLE_INDEX };
-      return EMPTY_LIFECYCLE_INDEX;
-    }
     const cache = lifecycleCacheRef.current;
     if (
       cache &&
-      cache.lifecycleEvents.length === events.length &&
-      events.every((event, index) => cache.lifecycleEvents[index] === event)
+      cache.toolEventsByIndex.length === messages.length &&
+      messages.every((message, index) => {
+        const prior = cache.toolEventsByIndex[index];
+        return (
+          prior === message.toolEvents ||
+          (prior?.length === 0 && message.toolEvents.length === 0)
+        );
+      })
     ) {
       return cache.result;
     }
+    const events: EventRecord[] = [];
+    const toolEventsByIndex: Array<readonly EventRecord[]> = [];
+    for (const message of messages) {
+      toolEventsByIndex.push(message.toolEvents);
+      for (const event of message.toolEvents) events.push(event);
+    }
     const result = buildBackgroundTaskLifecycleIndex(events);
-    lifecycleCacheRef.current = { lifecycleEvents: events, result };
+    lifecycleCacheRef.current = { toolEventsByIndex, result };
     return result;
   }, [messages]);
 
@@ -651,7 +629,7 @@ export function useEventRows(opts: UseEventRowsOptions): UseEventRowsResult {
     devFlag: boolean;
     byMessage: WeakMap<
       MessageRecord,
-      { rows: EventRowViewModel[]; indexWithinTurn: number; lifecycleIndex?: BackgroundTaskLifecycleIndex }
+      { rows: EventRowViewModel[]; indexWithinTurn: number }
     >;
   }>({
     devFlag: developerResourcePreviewsEnabled,
@@ -720,9 +698,7 @@ export function useEventRows(opts: UseEventRowsOptions): UseEventRowsResult {
       const cachedProjection = cacheByMessage.get(message);
       if (
         cachedProjection &&
-        cachedProjection.indexWithinTurn === indexWithinTurn &&
-        (cachedProjection.lifecycleIndex === undefined ||
-          cachedProjection.lifecycleIndex === lifecycleIndex)
+        cachedProjection.indexWithinTurn === indexWithinTurn
       ) {
         for (const cachedRow of cachedProjection.rows) computed.push(cachedRow);
         continue;
@@ -962,175 +938,161 @@ export function useEventRows(opts: UseEventRowsOptions): UseEventRowsResult {
             (producedRow.agentCompletion?.sections.length ?? 0) > 0),
       );
       if (hasAgentActivityCard) {
-        cacheByMessage.set(message, { rows: produced, indexWithinTurn, lifecycleIndex });
+        cacheByMessage.delete(message);
       } else {
         cacheByMessage.set(message, { rows: produced, indexWithinTurn });
       }
       for (const producedRow of produced) computed.push(producedRow);
     }
 
-    let hasAnyCompletion = false;
     const latestOwnerByThread = new Map<string, number>();
-    for (let index = 0; index < computed.length; index += 1) {
-      const row = computed[index]!;
-      if (row.kind !== "assistant") continue;
-      if (row.agentCompletion) hasAnyCompletion = true;
-      if (!row.backgroundWork) continue;
+    computed.forEach((row, index) => {
+      if (row.kind !== "assistant" || !row.backgroundWork) return;
       for (const id of row.backgroundWork.threadIds) {
         latestOwnerByThread.set(id, index);
       }
-    }
+    });
+    const ownerBackgroundWorkForThread = (id: string) => {
+      const ownerIndex = latestOwnerByThread.get(id);
+      if (ownerIndex === undefined) return undefined;
+      const owner = computed[ownerIndex];
+      if (owner?.kind !== "assistant" || !owner.backgroundWork)
+        return undefined;
+      return owner.backgroundWork;
+    };
     const droppedRowIndices = new Set<number>();
-    if (latestOwnerByThread.size > 0) {
-      const ownerBackgroundWorkForThread = (id: string) => {
-        const ownerIndex = latestOwnerByThread.get(id);
-        if (ownerIndex === undefined) return undefined;
-        const owner = computed[ownerIndex];
-        if (owner?.kind !== "assistant" || !owner.backgroundWork)
-          return undefined;
-        return owner.backgroundWork;
-      };
-      computed.forEach((row, index) => {
-        if (row.kind !== "assistant" || !row.backgroundWork) return;
-        const superseded: string[] = [];
-        const duplicated = new Set<string>();
-        const replaced = new Set<string>();
-        for (const id of row.backgroundWork.threadIds) {
-          if (latestOwnerByThread.get(id) === index) continue;
-          const owner = ownerBackgroundWorkForThread(id);
-          const ownerStartEventId = owner?.startEventIdsByThread[id];
-          const selfStartEventId = row.backgroundWork.startEventIdsByThread[id];
-          if (
-            ownerStartEventId !== undefined &&
-            selfStartEventId === ownerStartEventId
-          ) {
-            duplicated.add(id);
-          } else if (
-            ownerStartEventId &&
-            selfStartEventId &&
-            owner?.followUpThreadIds?.includes(id) &&
-            followUpReplacesActivePredecessor(
-              selfStartEventId,
-              ownerStartEventId,
-              lifecycleIndex,
-            )
-          ) {
-            replaced.add(id);
-          } else if (owner?.followUpThreadIds?.includes(id)) {
-            superseded.push(id);
-          } else {
-            superseded.push(id);
-          }
+    computed.forEach((row, index) => {
+      if (row.kind !== "assistant" || !row.backgroundWork) return;
+      const superseded: string[] = [];
+      const duplicated = new Set<string>();
+      const replaced = new Set<string>();
+      for (const id of row.backgroundWork.threadIds) {
+        if (latestOwnerByThread.get(id) === index) continue;
+        const owner = ownerBackgroundWorkForThread(id);
+        const ownerStartEventId = owner?.startEventIdsByThread[id];
+        const selfStartEventId = row.backgroundWork.startEventIdsByThread[id];
+        if (
+          ownerStartEventId !== undefined &&
+          selfStartEventId === ownerStartEventId
+        ) {
+          duplicated.add(id);
+        } else if (
+          ownerStartEventId &&
+          selfStartEventId &&
+          owner?.followUpThreadIds?.includes(id) &&
+          followUpReplacesActivePredecessor(
+            selfStartEventId,
+            ownerStartEventId,
+            lifecycleIndex,
+          )
+        ) {
+          replaced.add(id);
+        } else if (owner?.followUpThreadIds?.includes(id)) {
+          superseded.push(id);
+        } else {
+          superseded.push(id);
         }
-        const removed = new Set([...duplicated, ...replaced]);
-        if (removed.size === 0) {
-          if (superseded.length > 0) {
-            computed[index] = {
-              ...row,
-              backgroundWork: {
-                ...row.backgroundWork,
-                supersededThreadIds: superseded,
-              },
-            };
-          }
-          return;
-        }
-        const remainingThreadIds = row.backgroundWork.threadIds.filter(
-          (id) => !removed.has(id),
-        );
-        if (remainingThreadIds.length === 0) {
-          if (assistantRowHasNonBackgroundContent(row)) {
-            const { backgroundWork: _omit, ...rest } = row;
-            computed[index] = rest;
-          } else {
-            droppedRowIndices.add(index);
-          }
-          return;
-        }
-        const descriptions = { ...row.backgroundWork.descriptions };
-        const spawnedAtMs = { ...(row.backgroundWork.spawnedAtMs ?? {}) };
-        const statusTexts = { ...(row.backgroundWork.statusTexts ?? {}) };
-        const progressTexts = { ...(row.backgroundWork.progressTexts ?? {}) };
-        const startEventIdsByThread = {
-          ...row.backgroundWork.startEventIdsByThread,
-        };
-        const attemptGenerationsByThread = {
-          ...(row.backgroundWork.attemptGenerationsByThread ?? {}),
-        };
-        const rootRunIdsByThread = { ...row.backgroundWork.rootRunIdsByThread };
-        const terminalEventIdsByThread = {
-          ...(row.backgroundWork.terminalEventIdsByThread ?? {}),
-        };
-        for (const id of removed) {
-          delete descriptions[id];
-          delete spawnedAtMs[id];
-          delete statusTexts[id];
-          delete progressTexts[id];
-          delete startEventIdsByThread[id];
-          delete attemptGenerationsByThread[id];
-          delete rootRunIdsByThread[id];
-          delete terminalEventIdsByThread[id];
-        }
-        const remainingSuperseded = superseded.filter((id) =>
-          remainingThreadIds.includes(id),
-        );
-        const followUpThreadIds = (
-          row.backgroundWork.followUpThreadIds ?? []
-        ).filter((id) => !removed.has(id));
-        computed[index] = {
-          ...row,
-          backgroundWork: {
+      }
+      const removed = new Set([...duplicated, ...replaced]);
+      if (removed.size === 0) {
+        if (superseded.length > 0) {
+          row.backgroundWork = {
             ...row.backgroundWork,
-            threadIds: remainingThreadIds,
-            completedThreadIds: row.backgroundWork.completedThreadIds.filter(
-              (id) => !removed.has(id),
-            ),
-            ...(row.backgroundWork.stoppedThreadIds
-              ? {
-                  stoppedThreadIds: row.backgroundWork.stoppedThreadIds.filter(
-                    (id) => !removed.has(id),
-                  ),
-                }
-              : {}),
-            ...(row.backgroundWork.failedThreadIds
-              ? {
-                  failedThreadIds: row.backgroundWork.failedThreadIds.filter(
-                    (id) => !removed.has(id),
-                  ),
-                }
-              : {}),
-            descriptions,
-            spawnedAtMs,
-            statusTexts,
-            progressTexts,
-            startEventIdsByThread,
-            attemptGenerationsByThread,
-            rootRunIdsByThread,
-            terminalEventIdsByThread,
-            completionSections: (
-              row.backgroundWork.completionSections ?? []
-            ).filter(
-              (section) =>
-                !section.startEventId ||
-                !removed.has(section.agentId) ||
-                startEventIdsByThread[section.agentId] === section.startEventId,
-            ),
-            cardId: `agent-activity:${remainingThreadIds
-              .map((id) => startEventIdsByThread[id])
-              .filter(Boolean)
-              .join("+")}`,
-            followUpThreadIds,
-            ...(remainingSuperseded.length > 0
-              ? { supersededThreadIds: remainingSuperseded }
-              : {}),
-          },
-        };
-      });
-    }
+            supersededThreadIds: superseded,
+          };
+        }
+        return;
+      }
+      const remainingThreadIds = row.backgroundWork.threadIds.filter(
+        (id) => !removed.has(id),
+      );
+      if (remainingThreadIds.length === 0) {
+        if (assistantRowHasNonBackgroundContent(row)) {
+          const { backgroundWork: _omit, ...rest } = row;
+          computed[index] = rest;
+        } else {
+          droppedRowIndices.add(index);
+        }
+        return;
+      }
+      const descriptions = { ...row.backgroundWork.descriptions };
+      const spawnedAtMs = { ...(row.backgroundWork.spawnedAtMs ?? {}) };
+      const statusTexts = { ...(row.backgroundWork.statusTexts ?? {}) };
+      const progressTexts = { ...(row.backgroundWork.progressTexts ?? {}) };
+      const startEventIdsByThread = {
+        ...row.backgroundWork.startEventIdsByThread,
+      };
+      const attemptGenerationsByThread = {
+        ...(row.backgroundWork.attemptGenerationsByThread ?? {}),
+      };
+      const rootRunIdsByThread = { ...row.backgroundWork.rootRunIdsByThread };
+      const terminalEventIdsByThread = {
+        ...(row.backgroundWork.terminalEventIdsByThread ?? {}),
+      };
+      for (const id of removed) {
+        delete descriptions[id];
+        delete spawnedAtMs[id];
+        delete statusTexts[id];
+        delete progressTexts[id];
+        delete startEventIdsByThread[id];
+        delete attemptGenerationsByThread[id];
+        delete rootRunIdsByThread[id];
+        delete terminalEventIdsByThread[id];
+      }
+      const remainingSuperseded = superseded.filter((id) =>
+        remainingThreadIds.includes(id),
+      );
+      const followUpThreadIds = (
+        row.backgroundWork.followUpThreadIds ?? []
+      ).filter((id) => !removed.has(id));
+      row.backgroundWork = {
+        ...row.backgroundWork,
+        threadIds: remainingThreadIds,
+        completedThreadIds: row.backgroundWork.completedThreadIds.filter(
+          (id) => !removed.has(id),
+        ),
+        ...(row.backgroundWork.stoppedThreadIds
+          ? {
+              stoppedThreadIds: row.backgroundWork.stoppedThreadIds.filter(
+                (id) => !removed.has(id),
+              ),
+            }
+          : {}),
+        ...(row.backgroundWork.failedThreadIds
+          ? {
+              failedThreadIds: row.backgroundWork.failedThreadIds.filter(
+                (id) => !removed.has(id),
+              ),
+            }
+          : {}),
+        descriptions,
+        spawnedAtMs,
+        statusTexts,
+        progressTexts,
+        startEventIdsByThread,
+        attemptGenerationsByThread,
+        rootRunIdsByThread,
+        terminalEventIdsByThread,
+        completionSections: (
+          row.backgroundWork.completionSections ?? []
+        ).filter(
+          (section) =>
+            !section.startEventId ||
+            !removed.has(section.agentId) ||
+            startEventIdsByThread[section.agentId] === section.startEventId,
+        ),
+        cardId: `agent-activity:${remainingThreadIds
+          .map((id) => startEventIdsByThread[id])
+          .filter(Boolean)
+          .join("+")}`,
+        followUpThreadIds,
+        ...(remainingSuperseded.length > 0
+          ? { supersededThreadIds: remainingSuperseded }
+          : {}),
+      };
+    });
 
-    if (hasAnyCompletion) {
-      dedupeAgentCompletionRows(computed, droppedRowIndices);
-    }
+    dedupeAgentCompletionRows(computed, droppedRowIndices);
 
     const deduped =
       droppedRowIndices.size > 0

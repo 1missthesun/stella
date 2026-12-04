@@ -32,12 +32,9 @@ const isUserTurnAssistant = (message: MessageRecord): boolean => {
   return targetType === undefined || targetType === "user_turn";
 };
 
-const EMPTY_MESSAGES: MessageRecord[] = [];
-
 const keepAssistantTurnsContiguous = (
   messages: MessageRecord[],
 ): MessageRecord[] => {
-  if (messages.length <= 2) return messages;
   const userIndexById = new Map<string, number>();
   const nextUserIndexAfter = new Array<number | undefined>(messages.length);
   let nextUserIndex: number | undefined;
@@ -51,8 +48,8 @@ const keepAssistantTurnsContiguous = (
     }
   }
 
-  let movedIds: Set<string> | null = null;
-  let insertBefore: Map<number, MessageRecord[]> | null = null;
+  const movedIds = new Set<string>();
+  const insertBefore = new Map<number, MessageRecord[]>();
   for (let index = 0; index < messages.length; index += 1) {
     const message = messages[index]!;
     const anchorId = assistantOwnerId(message);
@@ -62,15 +59,13 @@ const keepAssistantTurnsContiguous = (
     const boundaryIndex = nextUserIndexAfter[anchorIndex];
     if (boundaryIndex === undefined || index < boundaryIndex) continue;
 
-    movedIds ??= new Set();
-    insertBefore ??= new Map();
     movedIds.add(message._id);
     const pending = insertBefore.get(boundaryIndex);
     if (pending) pending.push(message);
     else insertBefore.set(boundaryIndex, [message]);
   }
 
-  if (!movedIds || !insertBefore) return messages;
+  if (movedIds.size === 0) return messages;
 
   const result: MessageRecord[] = [];
   for (let index = 0; index < messages.length; index += 1) {
@@ -86,7 +81,6 @@ const unrecordedOverlays = (
   persistedMessages: readonly MessageRecord[],
   overlayMessages: readonly MessageRecord[],
 ): MessageRecord[] => {
-  if (overlayMessages.length === 0) return EMPTY_MESSAGES;
   const recordedIds = new Set<string>();
   for (const message of persistedMessages) {
     recordedIds.add(message._id);

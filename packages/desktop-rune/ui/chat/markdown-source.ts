@@ -8,17 +8,12 @@ export const STELLA_FILE_SCHEME = "stella-file:";
 export const STELLA_APP_SCHEME = "stella-app:";
 
 const MARKDOWN_IMAGE = /!\[[^\]]*\]\(\s*<?((?:https?|data):[^)\s>]+)/gi;
-const EMPTY_IMAGE_SOURCES: Record<string, string> = {};
 
 /** Each `![alt](src)` whose src the host fetches for the engine (http(s) and data URLs), mapped to itself. */
 export const fetchedImageSources = (markdown: string): Record<string, string> => {
-  if (!markdown.includes("![")) return EMPTY_IMAGE_SOURCES;
-  let out: Record<string, string> | null = null;
-  for (const match of markdown.matchAll(MARKDOWN_IMAGE)) {
-    out ??= {};
-    out[match[1]!] = match[1]!;
-  }
-  return out ?? EMPTY_IMAGE_SOURCES;
+  const out: Record<string, string> = {};
+  for (const match of markdown.matchAll(MARKDOWN_IMAGE)) out[match[1]!] = match[1]!;
+  return out;
 };
 
 type Edit = { start: number; end: number; text: string };

@@ -13,29 +13,15 @@ export const stabilizeTurnRows = <T extends { id: string }>(
   previous: StableTurnRowsState<T> | null,
   isEqual: (a: T, b: T) => boolean,
 ): StableTurnRowsState<T> => {
-  if (previous && current.length === previous.result.length) {
-    let identical = true;
-    for (let i = 0; i < current.length; i += 1) {
-      if (current[i] !== previous.result[i]) {
-        identical = false;
-        break;
-      }
-    }
-    if (identical) return previous;
-  }
-
   const nextById = new Map<string, T>();
   const nextResult: T[] = new Array(current.length);
   let anyChanged =
     previous === null || current.length !== previous.result.length;
 
   for (let i = 0; i < current.length; i += 1) {
-    const incoming = current[i]!;
+    const incoming = current[i];
     const prior = previous?.byId.get(incoming.id);
-    const stable =
-      prior === incoming || (prior !== undefined && isEqual(prior, incoming))
-        ? prior!
-        : incoming;
+    const stable = prior && isEqual(prior, incoming) ? prior : incoming;
     nextById.set(incoming.id, stable);
     nextResult[i] = stable;
     if (!anyChanged && previous && previous.result[i] !== stable) {
@@ -113,17 +99,6 @@ export const stabilizeMessageList = (
   current: MessageRecord[],
   previous: StableMessageListState | null,
 ): StableMessageListState => {
-  if (previous && current.length === previous.result.length) {
-    let identical = true;
-    for (let i = 0; i < current.length; i += 1) {
-      if (current[i] !== previous.result[i]) {
-        identical = false;
-        break;
-      }
-    }
-    if (identical) return previous;
-  }
-
   const nextById = new Map<string, MessageRecord>();
   const nextResult: MessageRecord[] = new Array(current.length);
   let anyChanged =
@@ -133,16 +108,15 @@ export const stabilizeMessageList = (
     const incoming = current[i]!;
     const prior = previous?.byId.get(incoming._id);
     const sameShape =
-      prior === incoming ||
-      (prior !== undefined &&
-        prior.timestamp === incoming.timestamp &&
-        prior.type === incoming.type &&
-        prior.payload === incoming.payload &&
-        sameToolEvents(prior.toolEvents, incoming.toolEvents) &&
-        sameToolEventSummary(
-          prior.toolEventSummary,
-          incoming.toolEventSummary,
-        ));
+      prior !== undefined &&
+      prior.timestamp === incoming.timestamp &&
+      prior.type === incoming.type &&
+      prior.payload === incoming.payload &&
+      sameToolEvents(prior.toolEvents, incoming.toolEvents) &&
+      sameToolEventSummary(
+        prior.toolEventSummary,
+        incoming.toolEventSummary,
+      );
     const stable = sameShape ? prior! : incoming;
     nextById.set(incoming._id, stable);
     nextResult[i] = stable;

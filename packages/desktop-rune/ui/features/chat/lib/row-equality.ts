@@ -64,43 +64,9 @@ const channelEnvelopeEqual = (
   );
 };
 
-const stringArraysEqual = (
-  a: readonly string[] | undefined,
-  b: readonly string[] | undefined,
-): boolean => {
-  if (a === b) return true;
-  const al = a?.length ?? 0;
-  const bl = b?.length ?? 0;
-  if (al !== bl) return false;
-  if (al === 0) return true;
-  for (let i = 0; i < al; i += 1) {
-    if (a![i] !== b![i]) return false;
-  }
-  return true;
-};
-
-const linkedFilesEqual = (
-  a: ReadonlyArray<{ path: string }> | undefined,
-  b: ReadonlyArray<{ path: string }> | undefined,
-): boolean => {
-  if (a === b) return true;
-  const al = a?.length ?? 0;
-  const bl = b?.length ?? 0;
-  if (al !== bl) return false;
-  if (al === 0) return true;
-  for (let i = 0; i < al; i += 1) {
-    if (a![i]!.path !== b![i]!.path) return false;
-  }
-  return true;
-};
-
-const jsonFieldEqual = (a: unknown, b: unknown): boolean => {
-  if (a === b) return true;
-  if (a === undefined || b === undefined || a === null || b === null) {
-    return (a ?? null) === (b ?? null);
-  }
-  return JSON.stringify(a) === JSON.stringify(b);
-};
+const linkedFilesKey = (
+  files: ReadonlyArray<{ path: string }> | undefined,
+): string => (files ?? []).map((entry) => entry.path).join("\u001f");
 
 const resourcePayloadEqual = (
   a: DisplayPayload | undefined,
@@ -381,8 +347,8 @@ const userRowEqual = (a: UserRowViewModel, b: UserRowViewModel): boolean =>
   (a.sendFailed ?? null) === (b.sendFailed ?? null) &&
   (a.voice ?? null) === (b.voice ?? null) &&
   (a.voiceShape ?? null) === (b.voiceShape ?? null) &&
-  stringArraysEqual(a.spawnedThreadIds, b.spawnedThreadIds) &&
-  stringArraysEqual(a.spawnedDescriptions, b.spawnedDescriptions) &&
+  (a.spawnedThreadIds ?? []).join(" ") === (b.spawnedThreadIds ?? []).join(" ") &&
+  (a.spawnedDescriptions ?? []).join("\u001f") === (b.spawnedDescriptions ?? []).join("\u001f") &&
   attachmentsEqual(a.attachments, b.attachments) &&
   channelEnvelopeEqual(a.channelEnvelope, b.channelEnvelope);
 
@@ -419,16 +385,17 @@ const assistantRowEqual = (
   a.arrivedAt === b.arrivedAt &&
   Boolean(a.isIntraTurn) === Boolean(b.isIntraTurn) &&
   (a.replyToUserMessageId ?? null) === (b.replyToUserMessageId ?? null) &&
-  jsonFieldEqual(a.responseTarget, b.responseTarget) &&
-  (a.replyRefs === b.replyRefs || replyRefsKey(a.replyRefs) === replyRefsKey(b.replyRefs)) &&
-  stringArraysEqual(a.agentLabelIds, b.agentLabelIds) &&
-  stringArraysEqual(a.spawnedThreadIds, b.spawnedThreadIds) &&
-  stringArraysEqual(a.spawnedDescriptions, b.spawnedDescriptions) &&
+  JSON.stringify(a.responseTarget ?? null) ===
+    JSON.stringify(b.responseTarget ?? null) &&
+  replyRefsKey(a.replyRefs) === replyRefsKey(b.replyRefs) &&
+  (a.agentLabelIds ?? []).join(" ") === (b.agentLabelIds ?? []).join(" ") &&
+  (a.spawnedThreadIds ?? []).join(" ") === (b.spawnedThreadIds ?? []).join(" ") &&
+  (a.spawnedDescriptions ?? []).join("\u001f") === (b.spawnedDescriptions ?? []).join("\u001f") &&
   (a.officePreviewRef?.sessionId ?? null) ===
     (b.officePreviewRef?.sessionId ?? null) &&
   resourcePayloadEqual(a.resourcePayload, b.resourcePayload) &&
   sourceDiffPayloadsEqual(a.viewPayloads, b.viewPayloads) &&
-  linkedFilesEqual(a.linkedFiles, b.linkedFiles) &&
+  linkedFilesKey(a.linkedFiles) === linkedFilesKey(b.linkedFiles) &&
   sourceDiffPayloadsEqual(a.inlineImagePayloads, b.inlineImagePayloads) &&
   sourceDiffPayloadsEqual(a.sourceDiffPayloads, b.sourceDiffPayloads) &&
   mapArtifactsEqual(a.mapArtifacts, b.mapArtifacts) &&
@@ -442,8 +409,8 @@ const assistantRowEqual = (
   (a.reminder?.fireId ?? null) === (b.reminder?.fireId ?? null) &&
   (a.welcome?.version ?? null) === (b.welcome?.version ?? null) &&
   (a.welcome?.guide?.id ?? null) === (b.welcome?.guide?.id ?? null) &&
-  jsonFieldEqual(a.scheduleNotice, b.scheduleNotice) &&
-  jsonFieldEqual(a.scheduleNoticeRun, b.scheduleNoticeRun);
+  JSON.stringify(a.scheduleNotice ?? null) === JSON.stringify(b.scheduleNotice ?? null) &&
+  JSON.stringify(a.scheduleNoticeRun ?? null) === JSON.stringify(b.scheduleNoticeRun ?? null);
 
 export const eventRowEqual = (
   a: EventRowViewModel,

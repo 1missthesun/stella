@@ -10,46 +10,11 @@ const startOfDay = (ms: number): number => {
   return date.getTime();
 };
 
-let cachedEnvKey = "";
-const timeFormatters = new Map<string, Intl.DateTimeFormat>();
-const weekdayFormatters = new Map<string, Intl.DateTimeFormat>();
-const sameYearFormatters = new Map<string, Intl.DateTimeFormat>();
-const otherYearFormatters = new Map<string, Intl.DateTimeFormat>();
-const relativeFormatters = new Map<string, Intl.RelativeTimeFormat>();
-
-const localeKey = (locale?: string): string => {
-  const resolved = Intl.DateTimeFormat().resolvedOptions();
-  const envKey = `${resolved.locale}\u0000${resolved.timeZone}`;
-  if (envKey !== cachedEnvKey) {
-    cachedEnvKey = envKey;
-    timeFormatters.clear();
-    weekdayFormatters.clear();
-    sameYearFormatters.clear();
-    otherYearFormatters.clear();
-    relativeFormatters.clear();
-  }
-  return locale ?? resolved.locale;
-};
-
-const getDateTimeFormatter = (
-  cache: Map<string, Intl.DateTimeFormat>,
-  locale: string | undefined,
-  options: Intl.DateTimeFormatOptions,
-): Intl.DateTimeFormat => {
-  const key = localeKey(locale);
-  let formatter = cache.get(key);
-  if (!formatter) {
-    formatter = new Intl.DateTimeFormat(locale, options);
-    cache.set(key, formatter);
-  }
-  return formatter;
-};
-
 const timeOfDay = (ms: number, locale?: string): string =>
-  getDateTimeFormatter(timeFormatters, locale, {
+  new Date(ms).toLocaleTimeString(locale, {
     hour: "numeric",
     minute: "2-digit",
-  }).format(ms);
+  });
 
 const daysAgo = (ms: number, now: number): number =>
   Math.round((startOfDay(now) - startOfDay(ms)) / DAY_MS);
@@ -57,15 +22,13 @@ const daysAgo = (ms: number, now: number): number =>
 const capitalize = (value: string): string =>
   value.length > 0 ? value[0]!.toLocaleUpperCase() + value.slice(1) : value;
 
-const relativeDayLabel = (days: number, locale?: string): string => {
-  const key = localeKey(locale);
-  let formatter = relativeFormatters.get(key);
-  if (!formatter) {
-    formatter = new Intl.RelativeTimeFormat(locale, { numeric: "auto" });
-    relativeFormatters.set(key, formatter);
-  }
-  return capitalize(formatter.format(-days, "day"));
-};
+const relativeDayLabel = (days: number, locale?: string): string =>
+  capitalize(
+    new Intl.RelativeTimeFormat(locale, { numeric: "auto" }).format(
+      -days,
+      "day",
+    ),
+  );
 
 export function formatTimestampHeader(
   ms: number,
@@ -78,22 +41,16 @@ export function formatTimestampHeader(
   if (days === 1) return `${relativeDayLabel(1, locale)} ${time}`;
   const date = new Date(ms);
   if (days < 7) {
-    return `${capitalize(
-      getDateTimeFormatter(weekdayFormatters, locale, { weekday: "long" }).format(date),
-    )} ${time}`;
+    return `${capitalize(date.toLocaleDateString(locale, { weekday: "long" }))} ${time}`;
   }
   const sameYear = date.getFullYear() === new Date(now).getFullYear();
-  return getDateTimeFormatter(
-    sameYear ? sameYearFormatters : otherYearFormatters,
-    locale,
-    {
-      month: "short",
-      day: "numeric",
-      ...(sameYear ? {} : { year: "numeric" }),
-      hour: "numeric",
-      minute: "2-digit",
-    },
-  ).format(date);
+  return date.toLocaleString(locale, {
+    month: "short",
+    day: "numeric",
+    ...(sameYear ? {} : { year: "numeric" }),
+    hour: "numeric",
+    minute: "2-digit",
+  });
 }
 
 export function timestampHeaders(

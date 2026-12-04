@@ -26,56 +26,6 @@ const EMPTY_SNAPSHOT: LocalFilesWindowSnapshot = {
   error: null,
 };
 
-const deepEqual = (a: unknown, b: unknown): boolean => {
-  if (Object.is(a, b)) return true;
-  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) {
-    return false;
-  }
-  if (Array.isArray(a)) {
-    if (!Array.isArray(b) || a.length !== b.length) return false;
-    for (let i = 0; i < a.length; i += 1) {
-      if (!deepEqual(a[i], b[i])) return false;
-    }
-    return true;
-  }
-  if (Array.isArray(b)) return false;
-  const aObj = a as Record<string, unknown>;
-  const bObj = b as Record<string, unknown>;
-  const aKeys = Object.keys(aObj);
-  const bKeys = Object.keys(bObj);
-  let aDefined = 0;
-  for (let i = 0; i < aKeys.length; i += 1) {
-    const key = aKeys[i]!;
-    const val = aObj[key];
-    if (val === undefined) continue;
-    aDefined += 1;
-    if (!deepEqual(val, bObj[key])) return false;
-  }
-  let bDefined = 0;
-  for (let i = 0; i < bKeys.length; i += 1) {
-    if (bObj[bKeys[i]!] !== undefined) bDefined += 1;
-  }
-  return aDefined === bDefined;
-};
-
-const sameFileEventList = (a: readonly EventRecord[], b: readonly EventRecord[]): boolean => {
-  if (a === b) return true;
-  if (a.length !== b.length) return false;
-  for (let i = 0; i < a.length; i += 1) {
-    if (!deepEqual(a[i], b[i])) return false;
-  }
-  return true;
-};
-
-const sameFilesSnapshot = (
-  a: LocalFilesWindowSnapshot,
-  b: LocalFilesWindowSnapshot,
-): boolean =>
-  a === b ||
-  (a.hasLoaded === b.hasLoaded &&
-    a.error === b.error &&
-    sameFileEventList(a.window.files, b.window.files));
-
 export type ConversationFilesFeed = {
   files: EventRecord[];
   hasOlderFiles: boolean;
@@ -152,11 +102,7 @@ export const useConversationFiles = (
           window.clearTimeout(retryTimer);
           retryTimer = null;
         }
-        setSnapshotState((prev) =>
-          prev.visitToken === visitToken && sameFilesSnapshot(prev.snapshot, snapshot)
-            ? prev
-            : { visitToken, snapshot },
-        );
+        setSnapshotState({ visitToken, snapshot });
         const noticeId = `load-failed:files:${conversationId}`;
         if (!snapshot.error) {
           if (snapshot.hasLoaded) {

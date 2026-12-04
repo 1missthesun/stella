@@ -22,7 +22,6 @@ type Props = {
   pendingUserMessageId?: string | null;
   indicator?: InlineWorkingIndicatorMountProps;
   hasOlderMessages?: boolean;
-  hasNewerMessages?: boolean;
   isLoadingOlder?: boolean;
   isLoadingHistory?: boolean;
   list?: ChatListBinding;
@@ -35,18 +34,13 @@ type Props = {
   alignItemsAtEnd?: boolean;
 };
 
-const EMPTY_TITLES: ReadonlyMap<string, string> = new Map();
-
 function useMessageArrivals(
   rows: readonly EventRowViewModel[],
   conversationId: string | null | undefined,
   pendingUserMessageId: string | null | undefined,
-  hasNewerMessages = false,
 ): number {
   const [version, bump] = useReducer((current: number) => current + 1, 0);
   const seededConversationRef = useRef<string | null | undefined>(undefined);
-  const prevRowIdsRef = useRef<Set<string>>(new Set());
-  const prevHasNewerRef = useRef(false);
   const tailAssistantId = useMemo(() => {
     for (let index = rows.length - 1; index >= 0; index -= 1) {
       const row = rows[index];
@@ -57,52 +51,24 @@ function useMessageArrivals(
 
   useLayoutEffect(() => {
     let changed = false;
-    const prevRowIds = prevRowIdsRef.current;
-    const prevHasNewer = prevHasNewerRef.current;
     if (seededConversationRef.current !== conversationId) {
       seededConversationRef.current = conversationId;
       if (tailAssistantId) recordPresentMessage(tailAssistantId);
     } else if (tailAssistantId) {
-      // Scrolling up past the retained window trims newer rows off the bottom (hasNewerMessages
-      // becomes true and/or the newly exposed tail was already present earlier in the window),
-      // and jumping back from an older window (prevHasNewer) lands on existing history rather than
-      // a live arrival. Never gate on wall-clock timestamps.
-      const isHistoricalExposure =
-        hasNewerMessages ||
-        prevHasNewer ||
-        prevRowIds.has(tailAssistantId);
-      if (isHistoricalExposure) {
-        recordPresentMessage(tailAssistantId);
-      } else {
-        changed = recordMessageArrival(tailAssistantId);
-      }
+      changed = recordMessageArrival(tailAssistantId);
     }
     if (pendingUserMessageId) {
       changed = recordMessageArrival(pendingUserMessageId) || changed;
     }
-    const nextRowIds = new Set<string>();
-    for (let i = 0; i < rows.length; i += 1) {
-      nextRowIds.add(rows[i]!.id);
-    }
-    prevRowIdsRef.current = nextRowIds;
-    prevHasNewerRef.current = hasNewerMessages;
     if (changed) bump();
-  }, [conversationId, hasNewerMessages, pendingUserMessageId, rows, tailAssistantId]);
+  }, [conversationId, pendingUserMessageId, tailAssistantId]);
   return version;
 }
-
-const arrivalRowCache = new WeakMap<EventRowViewModel, { arrivedAt: number; row: EventRowViewModel }>();
 
 const withArrival = (row: EventRowViewModel): EventRowViewModel => {
   if (row.kind !== "user" && row.kind !== "assistant") return row;
   const arrivedAt = messageArrivedAt(row.id);
-  if (arrivedAt === undefined) return row;
-  if (row.arrivedAt === arrivedAt) return row;
-  const cached = arrivalRowCache.get(row);
-  if (cached && cached.arrivedAt === arrivedAt) return cached.row;
-  const annotated = { ...row, arrivedAt };
-  arrivalRowCache.set(row, { arrivedAt, row: annotated });
-  return annotated;
+  return arrivedAt === undefined ? row : { ...row, arrivedAt };
 };
 
 export const ConversationEvents = memo(function ConversationEvents({
@@ -112,7 +78,6 @@ export const ConversationEvents = memo(function ConversationEvents({
   pendingUserMessageId,
   indicator,
   hasOlderMessages,
-  hasNewerMessages,
   isLoadingOlder,
   isLoadingHistory,
   list,
@@ -124,15 +89,12 @@ export const ConversationEvents = memo(function ConversationEvents({
   alignItemsAtEnd,
 }: Props) {
   const activity = useThreadActivity(conversationId);
-  const agentTitlesKey =
-    activity.records.length === 0
-      ? ""
-      : activity.records
-          .map((record) => `${record.threadId}\u001f${record.description ?? ""}`)
-          .join("\u001e");
-  const agentTitles = useMemo<ReadonlyMap<string, string>>(() => {
-    if (!agentTitlesKey) return EMPTY_TITLES;
+  const agentTitlesKey = activity.records
+    .map((record) => `${record.threadId}\u001f${record.description ?? ""}`)
+    .join("\u001e");
+  const agentTitles = useMemo(() => {
     const titles = new Map<string, string>();
+    if (!agentTitlesKey) return titles;
     for (const entry of agentTitlesKey.split("\u001e")) {
       const [threadId, title] = entry.split("\u001f");
       if (threadId && title) titles.set(threadId, title);
@@ -148,16 +110,17 @@ export const ConversationEvents = memo(function ConversationEvents({
     agentParents,
   });
 
-  const relayedKey = useMemo(() => {
-    let parts: string[] | null = null;
-    for (let i = 0; i < projectedRows.length; i += 1) {
-      const row = projectedRows[i]!;
-      if (row.kind !== "assistant" || !row.agentCompletion?.sections.length) continue;
-      parts ??= [];
-      for (const section of row.agentCompletion.sections) parts.push(section.agentId);
-    }
-    return parts ? parts.join("\n") : "";
-  }, [projectedRows]);
+  const relayedKey = useMemo(
+    () =>
+      projectedRows
+        .flatMap((row) =>
+          row.kind === "assistant"
+            ? (row.agentCompletion?.sections.map((section) => section.agentId) ?? [])
+            : [],
+        )
+        .join("\n"),
+    [projectedRows],
+  );
   useEffect(() => {
     if (conversationId) {
       publishRelayedAgents(conversationId, relayedKey ? relayedKey.split("\n") : []);
@@ -168,7 +131,6 @@ export const ConversationEvents = memo(function ConversationEvents({
     projectedRows,
     conversationId,
     pendingUserMessageId,
-    hasNewerMessages,
   );
   const rows = useMemo(() => {
     void arrivalVersion;

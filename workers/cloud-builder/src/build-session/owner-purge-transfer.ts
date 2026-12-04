@@ -485,7 +485,10 @@ const handleWorldUpload = async (
         part = await upload.uploadPart(partNumber, request.body.pipeThrough(new FixedLengthStream(length)));
       } catch (error) {
         if (!isMissingMultipartUpload(error)) throw error;
-        await stub.discardR2Upload({ sha256, uploadId: target.uploadId });
+        // Another sender may have completed it; then the completed object stands and is indexed by that sender.
+        if (!(await env.WORLDS_BUCKET.head(target.r2Key))) {
+          await stub.discardR2Upload({ sha256, uploadId: target.uploadId });
+        }
         return json({ error: "World blob upload is gone." }, 409);
       }
       const recorded = await stub.recordR2Part({
@@ -531,8 +534,9 @@ const handleWorldUpload = async (
         await stub.discardR2Upload({ sha256, uploadId: target.uploadId });
         return json({ error: "World blob did not match its hash; the file changed while it was sent." }, 422);
       }
-      await stub.finishR2Upload({ sha256, uploadId: target.uploadId });
-      return json({ stored: true });
+      return (await stub.finishR2Upload({ sha256, uploadId: target.uploadId }))
+        ? json({ stored: true })
+        : json({ error: "World blob upload is gone." }, 409);
     }
     return json({ error: "Malformed world blob upload." }, 400);
   } catch (error) {
@@ -702,5 +706,6 @@ export const handleWorldRoute = async (
   const changes = parseWorldPush(await request.json().catch(() => null));
   if (!changes) return json({ error: "Malformed world changes." }, 400);
   const pushed = await stub.pushChanges(changes, view);
-  return json({ ok: pushed.missingBlobs.length === 0, ...pushed });
+  // Senders use the direct R2 upload route only when the world says it has one.
+  return json({ ok: pushed.missingBlobs.length === 0, ...pushed, directUploads: true });
 };

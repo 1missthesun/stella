@@ -367,9 +367,13 @@ export class WorldStore extends DurableObject<Env> {
     return this.world.exportBlob(sha256);
   }
 
-  async exportTar(manifestId?: string, view?: WorldView) {
+  blobLocation(sha256: string) {
+    return this.world.blobLocation(sha256);
+  }
+
+  async exportTar(manifestId?: string, view?: WorldView, options: { deferR2?: boolean } = {}) {
     await this.#viewReady(view);
-    return this.world.exportTar(manifestId, view);
+    return this.world.exportTar(manifestId, view, options);
   }
 
   async alarm(): Promise<void> {

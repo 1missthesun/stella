@@ -1,7 +1,7 @@
-import { timingSafeEqual } from "node:crypto";
+import { createHash, timingSafeEqual } from "node:crypto";
 import { createServer as createHttpServer, type Server as HttpServer } from "node:http";
 import { connect, createServer, type Server, type Socket } from "node:net";
-import { lstat, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -254,6 +254,32 @@ const appendSyncNotices = (
   };
 };
 
+/**
+ * Every call a daemon in this container runs, by id and fingerprint: its result outlives the daemon, so a call sent again
+ * after the agent's side restarted is answered from here. In /run, so it goes with the container.
+ */
+const CALL_LEDGER_DIR = "/run/stella-attached-calls";
+const CALL_LEDGER_KEEP_MS = 6 * 60 * 60 * 1000;
+
+type CallLedgerEntry =
+  | { state: "running"; pid: number }
+  | { state: "done"; result: SerializedAgentToolResult }
+  | { state: "lost"; error: string };
+
+const processAlive = (pid: number): boolean => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
+};
+
+const interruptedCall = (toolName: string, why: "stopped" | "replaced"): string =>
+  why === "stopped"
+    ? `${toolName} was cut off: the workspace process running it stopped before it finished, so it may have partly run. Check its effects before repeating it.`
+    : `${toolName} was cut off when Stella's cloud service restarted, and the container it ran in is gone, so it may have partly run. Check its effects before repeating it.`;
+
 const readFrame = (socket: Socket, maxBytes: number): Promise<unknown> =>
   new Promise((resolve, reject) => {
     let buffered = "";
@@ -364,6 +390,32 @@ export const createAttachedToolDispatcher = (args: {
     return admitted.size;
   };
 
+  const ledgerPath = (key: string): string =>
+    path.join(CALL_LEDGER_DIR, `${createHash("sha256").update(key).digest("hex")}.json`);
+  const writeLedger = async (key: string, entry: CallLedgerEntry): Promise<void> => {
+    const target = ledgerPath(key);
+    const temporary = `${target}.${process.pid}.tmp`;
+    await mkdir(CALL_LEDGER_DIR, { recursive: true, mode: 0o700 });
+    await writeFile(temporary, JSON.stringify(entry), { mode: 0o600 });
+    await rename(temporary, target);
+  };
+  // A record matters only until the agent's side could ask again after a restart; older ones go.
+  void (async () => {
+    const cutoff = Date.now() - CALL_LEDGER_KEEP_MS;
+    for (const name of await readdir(CALL_LEDGER_DIR).catch(() => [] as string[])) {
+      const file = path.join(CALL_LEDGER_DIR, name);
+      const info = await lstat(file).catch(() => null);
+      if (info && info.mtimeMs < cutoff) await rm(file, { force: true }).catch(() => undefined);
+    }
+  })();
+  const readLedger = async (key: string): Promise<CallLedgerEntry | null> => {
+    try {
+      return JSON.parse(await readFile(ledgerPath(key), "utf8")) as CallLedgerEntry;
+    } catch {
+      return null;
+    }
+  };
+
   const belongsToTurn = (request: {
     turnId: string;
     attemptGeneration: number;
@@ -394,7 +446,23 @@ export const createAttachedToolDispatcher = (args: {
     if (known?.kind === "lost") {
       return { ...envelope, status: "failed", error: known.error };
     }
+    if (!known) {
+      // Another daemon in this container (an earlier attempt of this turn, before the agent's side restarted) may
+      // have run it: its record answers, and a call is never run twice.
+      const ledgered = await readLedger(key);
+      if (ledgered?.state === "done") return { ...envelope, status: "completed", result: ledgered.result };
+      if (ledgered?.state === "lost") return { ...envelope, status: "failed", error: ledgered.error };
+      if (ledgered?.state === "running") {
+        return processAlive(ledgered.pid)
+          ? { ...envelope, status: "pending" }
+          : { ...envelope, status: "failed", error: interruptedCall(request.toolName, "stopped") };
+      }
+      if (request.resume) {
+        return { ...envelope, status: "failed", error: interruptedCall(request.toolName, "replaced") };
+      }
+    }
     if (closing) return { ...envelope, status: "failed", error: CLOSING };
+    await writeLedger(key, { state: "running", pid: process.pid }).catch(() => undefined);
     const run = args.execute(
       key,
       request.toolCallId,
@@ -402,6 +470,10 @@ export const createAttachedToolDispatcher = (args: {
       { ...request.params },
       admission,
     );
+    void run.then(
+      (result) => writeLedger(key, { state: "done", result }),
+      (error: unknown) => writeLedger(key, { state: "lost", error: asError(error).message }),
+    ).catch(() => undefined);
     const tracked = run.then(
       () => undefined,
       () => undefined,

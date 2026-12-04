@@ -195,6 +195,8 @@ import { containerBudgetMessage } from "./container-meter.js";
 import { piAgentContainerSizeKeys, raiseAgentContainerSize } from "./agent-container.js";
 import { initialInstanceSize } from "./instance-size.js";
 
+/** A container tool call this object has sent and not yet seen answered (`#attachedTool`). */
+const ATTACHED_CALL_SENT_KEY = "attachedCallSent:";
 const BINDING_WAIT_MS = 120_000;
 const CAPABILITY_RENEW_MS = 60_000;
 const BROWSER_BUDGET_CHECK_MS = 60_000;
@@ -1499,7 +1501,22 @@ export class PiConversationRuntime {
       const leaseReadyAt = Date.now();
       const leaseWaitMs = Math.round(performance.now() - leaseStart);
       const callStart = performance.now();
-      const result = await held.lease.call({ toolCallId: call.callId, toolName: call.toolName, params: call.params });
+      // Kept until the call answers: one found here again means this object restarted mid-call and pi-durable is
+      // running it again, which the container then answers from its record instead of running it twice.
+      const sentKey = `${ATTACHED_CALL_SENT_KEY}${call.callId}`;
+      const resume = (await this.#options.storage.get<number>(sentKey)) !== undefined;
+      if (!resume) await this.#options.storage.put(sentKey, Date.now());
+      let result: SerializedAgentToolResult;
+      try {
+        result = await held.lease.call({
+          toolCallId: call.callId,
+          toolName: call.toolName,
+          params: call.params,
+          ...(resume ? { resume: true } : {}),
+        });
+      } finally {
+        await this.#options.storage.delete(sentKey);
+      }
       if (isFirstTool) {
         this.#options.log("pi_agent_first_tool_timing", {
           conversationId: active.authority.conversationId,

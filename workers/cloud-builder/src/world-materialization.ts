@@ -1,6 +1,22 @@
 import { dependencyAdoptionLines } from "./sandbox-dependencies.js";
 import { worldSyncMarkerPath } from "@stella/contracts/cloud-tool-home";
-import { IN_TOOL_TREE, WORLD_ROOT } from "./workspace.js";
+import { AS_TOOL_USER, IN_TOOL_TREE, WORLD_ROOT } from "./workspace.js";
+import { WORLD_DEFERRED_LIST_PATH } from "./world/types.js";
+
+/** The export asks for large files to be listed rather than included. */
+const deferredExportUrl = (exportUrl: string): string => {
+  const url = new URL(exportUrl);
+  url.searchParams.set("defer", "r2");
+  return url.toString();
+};
+
+/** `/internal/worlds/<world>/export` → `/internal/worlds/<world>/blob`. */
+const blobBaseUrl = (exportUrl: string): string => {
+  const url = new URL(exportUrl);
+  url.search = "";
+  url.pathname = url.pathname.replace(/\/export$/u, "/blob");
+  return url.toString();
+};
 import { normalizeToolWorkspaceRootLines } from "./build-session/shared/keys.js";
 
 const shellQuote = (value: string): string => {
@@ -19,6 +35,71 @@ const legacyMarkerLines = [
   "fi",
   "fi",
 ];
+
+/**
+ * Fetches the files an export left out (`WORLD_DEFERRED_LIST_PATH`) straight from R2 through the Worker's blob route:
+ * every file in 16 MiB ranges, 16 at a time, written in place. Runs as the tool user, so it can only write what the
+ * archive it follows could. A parent that leads outside the workspace is refused.
+ */
+const DEFERRED_FETCHER = String.raw`
+const fs = require("node:fs"), path = require("node:path");
+const [root, listPath, base] = process.argv.slice(1);
+const auth = process.env.STELLA_WORLD_AUTH;
+const files = JSON.parse(fs.readFileSync(listPath, "utf8"));
+const RANGE = 16 << 20, PARALLEL = 16;
+const realRoot = fs.realpathSync(root);
+const parents = new Map();
+const opened = [];
+for (const file of files) {
+  const target = path.join(root, file.path);
+  const dir = path.dirname(target);
+  const realDir = fs.realpathSync(dir);
+  if (realDir !== realRoot && !realDir.startsWith(realRoot + "/")) throw new Error("A deferred file leads outside the workspace: " + file.path);
+  if (!parents.has(realDir)) {
+    const st = fs.statSync(realDir);
+    parents.set(realDir, st);
+    if (!(st.mode & 0o200)) fs.chmodSync(realDir, (st.mode & 0o7777) | 0o200);
+  }
+  const fd = fs.openSync(path.join(realDir, path.basename(target)), fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_TRUNC | fs.constants.O_NOFOLLOW, 0o600);
+  fs.ftruncateSync(fd, file.size);
+  opened.push({ file, fd });
+}
+const jobs = [];
+for (const { file, fd } of opened) for (let at = 0; at < file.size; at += RANGE) jobs.push({ file, fd, at, end: Math.min(file.size, at + RANGE) - 1 });
+const fetchRange = async (job) => {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      const response = await fetch(base + "/" + job.file.sha256, { headers: { authorization: "Bearer " + auth, range: "bytes=" + job.at + "-" + job.end } });
+      if (response.status !== 206) throw new Error("HTTP " + response.status);
+      let position = job.at;
+      for await (const chunk of response.body) {
+        let written = 0;
+        while (written < chunk.byteLength) written += fs.writeSync(job.fd, chunk, written, chunk.byteLength - written, position + written);
+        position += chunk.byteLength;
+      }
+      if (position !== job.end + 1) throw new Error("short range " + position + "/" + (job.end + 1));
+      return;
+    } catch (error) {
+      if (attempt >= 4) throw new Error(job.file.path + ": " + error.message);
+      await new Promise((resolve) => setTimeout(resolve, 250 * attempt));
+    }
+  }
+};
+(async () => {
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(PARALLEL, jobs.length) }, async () => { while (next < jobs.length) await fetchRange(jobs[next++]); }));
+  for (const { file, fd } of opened) {
+    fs.fchmodSync(fd, file.mode & 0o7777);
+    const when = new Date(file.mtime);
+    fs.futimesSync(fd, when, when);
+    fs.closeSync(fd);
+  }
+  for (const [dir, st] of parents) {
+    fs.chmodSync(dir, st.mode & 0o7777);
+    fs.utimesSync(dir, st.atime, st.mtime);
+  }
+})().catch((error) => { console.error("Stella could not fetch the workspace's large files: " + error.message); process.exit(1); });
+`;
 
 export const worldMaterializationCommand = (args: {
   worldRoot: string;
@@ -51,7 +132,16 @@ export const worldMaterializationCommand = (args: {
     `in_world_root() { ${IN_TOOL_TREE} /usr/bin/find "$root" -mindepth 1 -maxdepth 1 -exec "$@" -- {} +; }`,
     "in_world_root rm -rf || { in_world_root chmod -R u+rwX && in_world_root rm -rf; }",
     `rm -f -- ${shellQuote(index)}`,
-    `curl --fail --silent --show-error --dump-header "$headers" -H ${shellQuote(`Authorization: Bearer ${args.capability}`)} ${shellQuote(args.exportUrl)} | ${IN_TOOL_TREE} /usr/bin/tar -x -f - -C "$root" --no-same-owner --preserve-permissions`,
+    `curl --fail --silent --show-error --dump-header "$headers" -H ${shellQuote(`Authorization: Bearer ${args.capability}`)} ${shellQuote(deferredExportUrl(args.exportUrl))} | ${IN_TOOL_TREE} /usr/bin/tar -x -f - -C "$root" --no-same-owner --preserve-permissions`,
+    // Large files come after the archive, in parallel ranges straight from R2 (see DEFERRED_FETCHER).
+    `deferred=/workspace/.world-deferred.json`,
+    `if [ -f "$root/${WORLD_DEFERRED_LIST_PATH}" ] && [ ! -L "$root/${WORLD_DEFERRED_LIST_PATH}" ]; then`,
+    `mv -f -- "$root/${WORLD_DEFERRED_LIST_PATH}" "$deferred"`,
+    `if [ "$(head -c 2 "$deferred")" != "[]" ]; then`,
+    `/usr/bin/env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin HOME=/workspace/.stella-tool-home LANG=C.UTF-8 NODE_EXTRA_CA_CERTS=/etc/ssl/certs/ca-certificates.crt STELLA_WORLD_AUTH=${shellQuote(args.capability)} ${AS_TOOL_USER} /usr/local/bin/node -e ${shellQuote(DEFERRED_FETCHER)} "$root" "$deferred" ${shellQuote(blobBaseUrl(args.exportUrl))}`,
+    "fi",
+    `rm -f -- "$deferred"`,
+    "fi",
     `manifest="$(tr -d '\\r' <"$headers" | awk 'tolower($0) ~ /^x-stella-world-manifest:/ { sub(/^[^:]*: */, ""); print }' | tail -1)"`,
     'case "$manifest" in ""|*[!A-Za-z0-9:_-]*) { echo "The world export named no manifest."; } >&2; exit 1;; esac',
     `revision="$(tr -d '\\r' <"$headers" | awk -F': *' 'tolower($1) == "x-stella-world-revision" { print $2 }' | tail -1)"`,

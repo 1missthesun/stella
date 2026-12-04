@@ -43,3 +43,6 @@ export const WORLD_READ_LIMIT_BYTES = 8 * 1024 * 1024;
 export const WORLD_QUOTA_BYTES = 4 * 1024 * 1024 * 1024;
 export const WORLD_PATH_LIMIT_BYTES = 1024;
 export const WORLD_CHANGE_LOG_MAX_ROWS = 10_000;
+
+/** The last entry of an export that left its R2-stored files out: the list of them, moved out of the workspace on arrival. */
+export const WORLD_DEFERRED_LIST_PATH = ".stella-world-deferred.json";

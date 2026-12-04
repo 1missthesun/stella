@@ -291,6 +291,8 @@ export const signCommit = async (_cwd: string, commit: string): Promise<void> =>
   await requestSignature("sign-commit", commit);
 };
 
+let cachedSigningKey: { encoded: string; key: ReturnType<typeof createPublicKey> } | null = null;
+
 export const assertHeadSigned = async (cwd: string): Promise<void> => {
   if (!isLauncherPresent()) return;
   const encodedKey = process.env.STELLA_LAUNCHER_PUBKEY?.trim();
@@ -305,11 +307,17 @@ export const assertHeadSigned = async (cwd: string): Promise<void> => {
     "This version of Stella was changed outside of Stella's updates, so Stella won't build on it.",
   );
   if (note.code !== 0) throw unsigned;
-  const key = createPublicKey({
-    key: Buffer.from(encodedKey, "base64"),
-    format: "der",
-    type: "spki",
-  });
+  let key: ReturnType<typeof createPublicKey>;
+  if (cachedSigningKey && cachedSigningKey.encoded === encodedKey) {
+    key = cachedSigningKey.key;
+  } else {
+    key = createPublicKey({
+      key: Buffer.from(encodedKey, "base64"),
+      format: "der",
+      type: "spki",
+    });
+    cachedSigningKey = { encoded: encodedKey, key };
+  }
   const valid = verifySignature(
     "sha256",
     Buffer.from(`stella-tree-v1\n${tree}\n`),

@@ -86,16 +86,38 @@ export type ChangeSetClassification =
       hasBuildScripts: boolean;
     };
 
+const FULL_SHA_RE = /^[0-9a-f]{40}([0-9a-f]{24})?$/;
+const CHANGE_SET_CACHE_LIMIT = 64;
+const changeSetCache = new Map<string, ChangeSetClassification>();
+
 /** Detects an added `@stella-requires-restart` marker in the diff between `from` and `to`. */
 async function hasRequiresRestartMarker(
   cwd: string,
   from: string,
   to: string,
+  paths: string[],
   signal?: AbortSignal,
 ): Promise<boolean> {
+  if (
+    paths.length === 0 ||
+    paths.every((p) => p.replaceAll("\\", "/").replace(/^\.\//, "") === "packages/desktop-rune/host/kernel/kernel-files.ts")
+  ) {
+    return false;
+  }
   const res = await gitRaw(
     cwd,
-    ["diff", "-U0", from, to, "-S", REQUIRES_RESTART_MARKER, "--", ".", ":!packages/desktop-rune/host/kernel/kernel-files.ts"],
+    [
+      "diff",
+      "-U0",
+      "--no-renames",
+      from,
+      to,
+      "-S",
+      REQUIRES_RESTART_MARKER,
+      "--",
+      ".",
+      ":!packages/desktop-rune/host/kernel/kernel-files.ts",
+    ],
     { signal },
   );
   if (res.code !== 0 || !res.stdout) return false;
@@ -120,6 +142,23 @@ export async function classifyChangeSet(
   paths: string[],
   signal?: AbortSignal,
 ): Promise<ChangeSetClassification> {
+  const cacheablePair = FULL_SHA_RE.test(from) && FULL_SHA_RE.test(to);
+  const cacheKey = cacheablePair ? `${cwd}\0${from}\0${to}` : "";
+  if (cacheKey) {
+    const cached = changeSetCache.get(cacheKey);
+    if (cached) return cached;
+  }
+
+  const remember = (result: ChangeSetClassification): ChangeSetClassification => {
+    if (!cacheKey) return result;
+    // Removed-package classification inspects the live node_modules/.bun on disk; don't cache it.
+    if (result.mode === "host-swap" && result.depRemovedCount > 0) return result;
+    if (result.mode === "restart" && result.reason.startsWith("Removed package ")) return result;
+    if (changeSetCache.size >= CHANGE_SET_CACHE_LIMIT) changeSetCache.clear();
+    changeSetCache.set(cacheKey, result);
+    return result;
+  };
+
   const hasDeps = installs(paths);
   const hasUi = touchesUi(paths);
   const hasHostMain = touchesHostOrMain(paths);
@@ -127,18 +166,34 @@ export async function classifyChangeSet(
   const hasBuildScripts = touchesChildBuildScripts(paths);
 
   if (touchesKernel(paths)) {
-    return { mode: "restart", reason: "kernel-or-engine-change", hasDeps, hasUi, hasHostMain, hasRuntime };
+    return remember({ mode: "restart", reason: "kernel-or-engine-change", hasDeps, hasUi, hasHostMain, hasRuntime });
   }
-  if (await hasRequiresRestartMarker(cwd, from, to, signal)) {
-    return { mode: "restart", reason: "requires-restart-marker", hasDeps, hasUi, hasHostMain, hasRuntime };
-  }
+  // Hard-restart dep config files (patches/, bunfig.toml, .npmrc, postinstall) fail closed synchronously.
   if (hasDeps) {
-    const depCheck = await classifyDepsStatic(cwd, from, to, paths, signal);
+    for (const file of paths) {
+      if (isHardRestartDepConfigPath(file)) {
+        return remember({
+          mode: "restart",
+          reason: `${file} changed (patch/config/postinstall changes require full install & restart).`,
+          hasDeps: true,
+          hasUi,
+          hasHostMain,
+          hasRuntime,
+        });
+      }
+    }
+    const [hasMarker, depCheck] = await Promise.all([
+      hasRequiresRestartMarker(cwd, from, to, paths, signal),
+      classifyDepsStatic(cwd, from, to, paths, signal),
+    ]);
+    if (hasMarker) {
+      return remember({ mode: "restart", reason: "requires-restart-marker", hasDeps, hasUi, hasHostMain, hasRuntime });
+    }
     if (!depCheck.pureJs) {
-      return { mode: "restart", reason: depCheck.reason, hasDeps: true, hasUi, hasHostMain, hasRuntime };
+      return remember({ mode: "restart", reason: depCheck.reason, hasDeps: true, hasUi, hasHostMain, hasRuntime });
     }
     const depsChanged = depCheck.requiresInstall;
-    return {
+    return remember({
       mode: "host-swap",
       hasDeps: depsChanged,
       depTargets: depCheck.targets,
@@ -147,10 +202,13 @@ export async function classifyChangeSet(
       hasHostMain: hasHostMain || depsChanged,
       hasRuntime: hasRuntime || depsChanged,
       hasBuildScripts,
-    };
+    });
+  }
+  if (await hasRequiresRestartMarker(cwd, from, to, paths, signal)) {
+    return remember({ mode: "restart", reason: "requires-restart-marker", hasDeps, hasUi, hasHostMain, hasRuntime });
   }
   if (hasHostMain) {
-    return {
+    return remember({
       mode: "host-swap",
       hasDeps: false,
       depTargets: [],
@@ -159,16 +217,16 @@ export async function classifyChangeSet(
       hasHostMain: true,
       hasRuntime,
       hasBuildScripts,
-    };
+    });
   }
-  return {
+  return remember({
     mode: "ui-or-runtime",
     hasDeps: false,
     hasUi,
     hasHostMain: false,
     hasRuntime,
     hasBuildScripts,
-  };
+  });
 }
 
 export type UpdatePlan =
@@ -214,8 +272,8 @@ export const classifyUpdate = async (
   head: string,
   ref: string,
 ): Promise<UpdatePlan> => {
-  const found = await gitRaw(cwd, ["log", "-1", "--format=%H%x00%s", `${ref}^{commit}`, "--"]);
-  const [tip = "", subject = ""] = found.code === 0 ? found.stdout.trim().split("\0") : [];
+  const found = await gitRaw(cwd, ["log", "-1", "--format=%H%x00%T%x00%s", `${ref}^{commit}`, "--"]);
+  const [tip = "", upstreamTree = "", subject = ""] = found.code === 0 ? found.stdout.trim().split("\0") : [];
   if (!tip || tip === head) return { kind: "none" };
   const [ours = 0, count = 0] = (
     await git(cwd, ["rev-list", "--left-right", "--count", `${head}...${tip}`])
@@ -224,10 +282,17 @@ export const classifyUpdate = async (
     .map(Number);
   if (count === 0) return { kind: "none" };
   if (ours === 0) return { kind: "fast-forward", tip, count, subject };
-  const base = await git(cwd, ["merge-base", head, tip]);
-  const localChanges =
-    (await gitRaw(cwd, ["diff", "--quiet", base, head])).code !== 0;
-  const merge = await gitRaw(cwd, ["merge-tree", "--write-tree", head, tip]);
+  const [base, merge] = await Promise.all([
+    git(cwd, ["merge-base", head, tip]),
+    gitRaw(cwd, ["merge-tree", "--write-tree", head, tip]),
+  ]);
+  if (merge.code !== 0 && merge.code !== 1) {
+    throw new Error(merge.stderr.trim() || "Could not work out the merge.");
+  }
+  const [baseTree = "", headTree = ""] = (
+    await git(cwd, ["rev-parse", `${base}^{tree}`, `${head}^{tree}`])
+  ).split("\n");
+  const localChanges = baseTree !== headTree;
   if (merge.code === 1) {
     return {
       kind: "conflict",
@@ -239,11 +304,7 @@ export const classifyUpdate = async (
       localChanges,
     };
   }
-  if (merge.code !== 0) {
-    throw new Error(merge.stderr.trim() || "Could not work out the merge.");
-  }
   const tree = merge.stdout.split("\n")[0]!.trim();
-  const upstreamTree = await git(cwd, ["rev-parse", `${tip}^{tree}`]);
   return {
     kind: "clean",
     tip,

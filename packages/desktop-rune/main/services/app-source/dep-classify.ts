@@ -43,7 +43,7 @@ type LockPkgEntry = {
   meta: Record<string, unknown>;
   integrity: unknown;
   tupleLength: number;
-  serialized: string;
+  raw: unknown[];
 };
 
 type ParsedBunLock = {
@@ -183,6 +183,101 @@ function splitPkgSpec(spec: string): { name: string; version: string } | null {
   return { name: spec.slice(0, at), version: spec.slice(at + 1) };
 }
 
+/** Structural equality for parsed JSON values without stringifying allocations. */
+function jsonEqual(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (a === null || b === null || typeof a !== "object" || typeof b !== "object") return false;
+  if (Array.isArray(a)) {
+    if (!Array.isArray(b) || a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) {
+      if (!jsonEqual(a[i], b[i])) return false;
+    }
+    return true;
+  }
+  if (Array.isArray(b)) return false;
+  const ao = a as Record<string, unknown>;
+  const bo = b as Record<string, unknown>;
+  let aCount = 0;
+  for (const key in ao) {
+    if (!Object.prototype.hasOwnProperty.call(ao, key)) continue;
+    const av = ao[key];
+    if (av === undefined) continue;
+    aCount++;
+    if (!Object.prototype.hasOwnProperty.call(bo, key) || !jsonEqual(av, bo[key])) return false;
+  }
+  let bCount = 0;
+  for (const key in bo) {
+    if (Object.prototype.hasOwnProperty.call(bo, key) && bo[key] !== undefined) bCount++;
+  }
+  return aCount === bCount;
+}
+
+/** Reads multiple `<commit>:<file>` blobs in a single `git cat-file --batch` subprocess. */
+async function showFilesBatch(
+  cwd: string,
+  specs: string[],
+  signal?: AbortSignal,
+): Promise<Map<string, string>> {
+  const result = new Map<string, string>();
+  if (specs.length === 0) return result;
+  const fallback = async () => {
+    await Promise.all(
+      specs.map(async (spec) => {
+        const res = await gitRaw(cwd, ["show", spec], { signal });
+        result.set(spec, res.code === 0 ? res.stdout : "");
+      }),
+    );
+    return result;
+  };
+  if (specs.some((spec) => spec.includes("\n") || spec.includes("\r"))) {
+    return fallback();
+  }
+  const res = await gitRaw(cwd, ["cat-file", "--batch"], {
+    input: `${specs.join("\n")}\n`,
+    signal,
+  });
+  if (res.code !== 0) return fallback();
+  const buf = Buffer.from(res.stdout, "utf8");
+  let offset = 0;
+  for (const spec of specs) {
+    const nl = buf.indexOf(0x0a, offset);
+    if (nl < 0) return fallback();
+    const header = buf.toString("utf8", offset, nl);
+    offset = nl + 1;
+    if (header.endsWith(" missing") || header.endsWith(" ambiguous")) {
+      result.set(spec, "");
+      continue;
+    }
+    const lastSpace = header.lastIndexOf(" ");
+    const prevSpace = lastSpace > 0 ? header.lastIndexOf(" ", lastSpace - 1) : -1;
+    if (prevSpace < 0) return fallback();
+    const type = header.slice(prevSpace + 1, lastSpace);
+    const size = Number(header.slice(lastSpace + 1));
+    if (!Number.isInteger(size) || size < 0 || offset + size > buf.length) return fallback();
+    result.set(spec, type === "blob" ? buf.toString("utf8", offset, offset + size) : "");
+    offset += size;
+    if (offset < buf.length && buf[offset] === 0x0a) offset += 1;
+  }
+  return result;
+}
+
+function indexBunStoreByName(entries: readonly { name: string; isDirectory: () => boolean }[]) {
+  const byName = new Map<string, string[]>();
+  for (const entry of entries) {
+    if (!entry.isDirectory()) continue;
+    const at = entry.name.indexOf("@", entry.name.startsWith("@") ? 1 : 0);
+    if (at <= 0) continue;
+    const pkgKey = entry.name.slice(0, at);
+    let list = byName.get(pkgKey);
+    if (!list) {
+      list = [];
+      byName.set(pkgKey, list);
+    }
+    list.push(entry.name);
+  }
+  return byName;
+}
+
 function parseJsonSafe(text: string): Record<string, unknown> | null {
   if (!text.trim()) return null;
   try {
@@ -223,7 +318,7 @@ function extractLockPackages(
       meta,
       integrity: raw[3],
       tupleLength: raw.length,
-      serialized: JSON.stringify(raw),
+      raw,
     });
   }
   return { ok: true, map };
@@ -273,10 +368,10 @@ function changedWorkspaceDepNames(beforeLock: ParsedBunLock, afterLock: ParsedBu
 } {
   const beforeWs = beforeLock.workspaces ?? {};
   const afterWs = afterLock.workspaces ?? {};
-  const anyWorkspaceDiff = JSON.stringify(beforeWs) !== JSON.stringify(afterWs);
+  const anyWorkspaceDiff = !jsonEqual(beforeWs, afterWs);
   const beforeKeys = Object.keys(beforeWs).sort();
   const afterKeys = Object.keys(afterWs).sort();
-  const workspaceStructureChanged = JSON.stringify(beforeKeys) !== JSON.stringify(afterKeys);
+  const workspaceStructureChanged = !jsonEqual(beforeKeys, afterKeys);
   const changedNames = new Set<string>();
 
   for (const wsPath of afterKeys) {
@@ -287,7 +382,7 @@ function changedWorkspaceDepNames(beforeLock: ParsedBunLock, afterLock: ParsedBu
       const prevMap = (prev[field] && typeof prev[field] === "object" ? prev[field] : {}) as Record<string, unknown>;
       const nextMap = (next[field] && typeof next[field] === "object" ? next[field] : {}) as Record<string, unknown>;
       for (const [depName, depRange] of Object.entries(nextMap)) {
-        if (JSON.stringify(prevMap[depName]) !== JSON.stringify(depRange)) {
+        if (!jsonEqual(prevMap[depName], depRange)) {
           if (typeof depRange === "string" && depRange.startsWith("workspace:")) continue;
           changedNames.add(depName);
         }
@@ -305,37 +400,45 @@ export async function classifyDepsStatic(
   changedPaths: string[],
   signal?: AbortSignal,
 ): Promise<StaticDepClassification> {
-  const showFile = async (commit: string, file: string): Promise<string> => {
-    const res = await gitRaw(cwd, ["show", `${commit}:${file}`], { signal });
-    return res.code === 0 ? res.stdout : "";
-  };
-
   // 1. Any patch file, Bun config, npmrc, or workspace postinstall script change requires full install + restart.
+  let lockChanged = false;
+  const pkgJsonFiles: Array<{ file: string; norm: string }> = [];
   for (const file of changedPaths) {
-    if (isHardRestartDepConfigPath(file)) {
+    const norm = file.replaceAll("\\", "/").replace(/^\.\//, "");
+    if (isHardRestartDepConfigPath(norm)) {
       return {
         pureJs: false,
         reason: `${file} changed (patch/config/postinstall changes require full install & restart).`,
       };
     }
+    if (norm === "bun.lock") lockChanged = true;
+    else if (norm === "package.json" || norm.endsWith("/package.json")) {
+      pkgJsonFiles.push({ file, norm });
+    }
   }
 
+  // Batch-read all changed package.json files (and bun.lock ONLY if bun.lock actually changed) in ONE git call.
+  const batchSpecs: string[] = [];
+  for (const { file } of pkgJsonFiles) {
+    batchSpecs.push(`${from}:${file}`, `${to}:${file}`);
+  }
+  if (lockChanged) {
+    batchSpecs.push(`${from}:bun.lock`, `${to}:bun.lock`);
+  }
+  const blobs = await showFilesBatch(cwd, batchSpecs, signal);
+
   // 2. Inspect EVERY changed package.json (root and workspace) for policy keys & lifecycle scripts.
-  const pkgJsonFiles = changedPaths.filter((p) => {
-    const norm = p.replaceAll("\\", "/").replace(/^\.\//, "");
-    return norm === "package.json" || norm.endsWith("/package.json");
-  });
   let anyPkgDepFieldChanged = false;
-  for (const file of pkgJsonFiles) {
-    const norm = file.replaceAll("\\", "/").replace(/^\.\//, "");
-    const [beforeRaw, afterRaw] = await Promise.all([showFile(from, file), showFile(to, file)]);
+  for (const { file, norm } of pkgJsonFiles) {
+    const beforeRaw = blobs.get(`${from}:${file}`) ?? "";
+    const afterRaw = blobs.get(`${to}:${file}`) ?? "";
     const before = parseJsonSafe(beforeRaw);
     const after = parseJsonSafe(afterRaw);
     if ((beforeRaw.trim() && !before) || (afterRaw.trim() && !after)) {
       return { pureJs: false, reason: `Could not parse ${file}; falling back to restart.` };
     }
     for (const key of PKG_POLICY_KEYS) {
-      if (JSON.stringify(before?.[key] ?? null) !== JSON.stringify(after?.[key] ?? null)) {
+      if (!jsonEqual(before?.[key] ?? null, after?.[key] ?? null)) {
         return { pureJs: false, reason: `${file} changed "${key}" (requires full install & restart).` };
       }
     }
@@ -363,18 +466,29 @@ export async function classifyDepsStatic(
         };
       }
     }
-    for (const key of PKG_DEP_KEYS) {
-      if (JSON.stringify(before?.[key] ?? null) !== JSON.stringify(after?.[key] ?? null)) {
-        anyPkgDepFieldChanged = true;
+    if (!anyPkgDepFieldChanged) {
+      for (const key of PKG_DEP_KEYS) {
+        if (!jsonEqual(before?.[key] ?? null, after?.[key] ?? null)) {
+          anyPkgDepFieldChanged = true;
+          break;
+        }
       }
     }
   }
 
-  // 3. Compare bun.lock thoroughly.
-  const [beforeLockRaw, afterLockRaw] = await Promise.all([
-    showFile(from, "bun.lock"),
-    showFile(to, "bun.lock"),
-  ]);
+  // 3. Compare bun.lock thoroughly (only when bun.lock is in changedPaths).
+  if (!lockChanged) {
+    if (anyPkgDepFieldChanged) {
+      return {
+        pureJs: false,
+        reason: "package.json dependency fields changed without a matching bun.lock update (requires full install & restart).",
+      };
+    }
+    return { pureJs: true, targets: [], removed: [], requiresInstall: false };
+  }
+
+  const beforeLockRaw = blobs.get(`${from}:bun.lock`) ?? "";
+  const afterLockRaw = blobs.get(`${to}:bun.lock`) ?? "";
 
   if (beforeLockRaw === afterLockRaw) {
     if (anyPkgDepFieldChanged) {
@@ -400,7 +514,7 @@ export async function classifyDepsStatic(
     "patchedDependencies",
     "overrides",
   ] as const) {
-    if (JSON.stringify(beforeLock[key] ?? null) !== JSON.stringify(afterLock[key] ?? null)) {
+    if (!jsonEqual(beforeLock[key] ?? null, afterLock[key] ?? null)) {
       return {
         pureJs: false,
         reason: `bun.lock changed "${key}" (requires full install & restart).`,
@@ -421,20 +535,36 @@ export async function classifyDepsStatic(
 
   for (const [key, entry] of afterPkgs) {
     const prev = beforePkgs.get(key);
-    // Compare the ENTIRE serialized lock tuple (spec, resolution, meta, integrity) — never just `spec`!
-    if (prev && prev.serialized === entry.serialized) continue;
+    // Compare the ENTIRE lock tuple (spec, resolution, meta, integrity) — never just `spec`!
+    if (
+      prev &&
+      prev.tupleLength === entry.tupleLength &&
+      prev.spec === entry.spec &&
+      prev.integrity === entry.integrity &&
+      jsonEqual(prev.raw, entry.raw)
+    ) {
+      continue;
+    }
     const problem = validateRegistryPureJsCandidate(entry, "changed");
     if (problem) return { pureJs: false, reason: problem };
     targetByKey.set(key, toTarget(entry));
   }
 
+  let existingStoreIndex: Map<string, string[]> | null | undefined;
   for (const [key, entry] of beforePkgs) {
     if (afterPkgs.has(key)) continue;
     const problem = validateRegistryPureJsCandidate(entry, "removed");
     if (problem) return { pureJs: false, reason: problem };
+    if (existingStoreIndex === undefined) {
+      const bunStore = path.join(cwd, "node_modules", ".bun");
+      const storeEntries = await fs.readdir(bunStore, { withFileTypes: true }).catch(() => null);
+      existingStoreIndex = storeEntries ? indexBunStoreByName(storeEntries) : null;
+    }
     // Best-effort check of the currently installed copy of a removed package: if it had lifecycle
     // scripts or native binaries, removing it also requires a full restart.
-    const existingProblem = await inspectExistingInstalledPackage(cwd, toTarget(entry));
+    const existingProblem = existingStoreIndex
+      ? await inspectExistingInstalledPackage(cwd, toTarget(entry), existingStoreIndex)
+      : null;
     if (existingProblem) {
       return { pureJs: false, reason: `Removed package ${existingProblem} (requires restart).` };
     }
@@ -447,21 +577,44 @@ export async function classifyDepsStatic(
   if (wsDiff.workspaceStructureChanged) {
     return { pureJs: false, reason: "Workspace list in bun.lock changed (requires full install & restart)." };
   }
-  for (const depName of wsDiff.changedNames) {
-    let matched = false;
+  if (wsDiff.changedNames.size > 0) {
+    const byDepName = new Map<string, LockPkgEntry[]>();
+    const addIndex = (name: string, entry: LockPkgEntry) => {
+      let list = byDepName.get(name);
+      if (!list) {
+        list = [];
+        byDepName.set(name, list);
+      }
+      list.push(entry);
+    };
     for (const [key, entry] of afterPkgs) {
-      if (entry.name === depName || key === depName || key.endsWith(`/${depName}`)) {
-        matched = true;
-        const problem = validateRegistryPureJsCandidate(entry, "changed");
-        if (problem) return { pureJs: false, reason: problem };
-        targetByKey.set(key, toTarget(entry));
+      addIndex(entry.name, entry);
+      if (key !== entry.name) addIndex(key, entry);
+      const slash = key.lastIndexOf("/");
+      if (slash >= 0) {
+        const tail = key.slice(slash + 1);
+        if (tail !== entry.name && tail !== key) addIndex(tail, entry);
       }
     }
-    if (!matched) {
-      return {
-        pureJs: false,
-        reason: `Workspace dependency "${depName}" changed without a verifiable registry lock entry.`,
-      };
+    for (const depName of wsDiff.changedNames) {
+      const matches = byDepName.get(depName);
+      let matched = false;
+      if (matches) {
+        for (const entry of matches) {
+          if (entry.name === depName || entry.key === depName || entry.key.endsWith(`/${depName}`)) {
+            matched = true;
+            const problem = validateRegistryPureJsCandidate(entry, "changed");
+            if (problem) return { pureJs: false, reason: problem };
+            targetByKey.set(entry.key, toTarget(entry));
+          }
+        }
+      }
+      if (!matched) {
+        return {
+          pureJs: false,
+          reason: `Workspace dependency "${depName}" changed without a verifiable registry lock entry.`,
+        };
+      }
     }
   }
 
@@ -547,6 +700,7 @@ async function inspectPackageDir(pkgDir: string, target: DepTarget): Promise<str
   }
 
   // 2. Walk every file inside the package (skip nested node_modules; each .bun entry is inspected individually).
+  const magicCandidates: string[] = [];
   const stack: string[] = [pkgDir];
   while (stack.length > 0) {
     const dir = stack.pop()!;
@@ -556,6 +710,7 @@ async function inspectPackageDir(pkgDir: string, target: DepTarget): Promise<str
     } catch (error) {
       return `${spec} could not be read during inspection (${error instanceof Error ? error.message : String(error)})`;
     }
+    const inBinaryDir = dir.includes(`${path.sep}bin`) || dir.includes(`${path.sep}prebuild`);
     for (const entry of entries) {
       if (entry.name === "node_modules") continue;
       const full = path.join(dir, entry.name);
@@ -578,35 +733,41 @@ async function inspectPackageDir(pkgDir: string, target: DepTarget): Promise<str
         return `${spec} contains native binary "${entry.name}"`;
       }
       // Check native executable magic bytes on ANY file outside known text extensions (plus anything under bin/ or prebuild/).
-      if (
-        !ext ||
-        !KNOWN_TEXT_EXTENSIONS.has(ext) ||
-        dir.includes(`${path.sep}bin`) ||
-        dir.includes(`${path.sep}prebuild`)
-      ) {
-        const res = await hasNativeBinaryMagic(full);
-        if (!res.ok) {
-          return `${spec} failed binary inspection on "${path.relative(pkgDir, full)}": ${res.error}`;
-        }
-        if (res.magic) {
-          return `${spec} contains ${res.magic} "${path.relative(pkgDir, full)}"`;
-        }
+      if (!ext || !KNOWN_TEXT_EXTENSIONS.has(ext) || inBinaryDir) {
+        magicCandidates.push(full);
+      }
+    }
+  }
+  const MAGIC_BATCH = 16;
+  for (let i = 0; i < magicCandidates.length; i += MAGIC_BATCH) {
+    const batch = magicCandidates.slice(i, i + MAGIC_BATCH);
+    const results = await Promise.all(batch.map((full) => hasNativeBinaryMagic(full)));
+    for (let j = 0; j < results.length; j++) {
+      const res = results[j]!;
+      const full = batch[j]!;
+      if (!res.ok) {
+        return `${spec} failed binary inspection on "${path.relative(pkgDir, full)}": ${res.error}`;
+      }
+      if (res.magic) {
+        return `${spec} contains ${res.magic} "${path.relative(pkgDir, full)}"`;
       }
     }
   }
   return null;
 }
 
-async function inspectExistingInstalledPackage(cwd: string, target: DepTarget): Promise<string | null> {
+async function inspectExistingInstalledPackage(
+  cwd: string,
+  target: DepTarget,
+  storeIndex: Map<string, string[]>,
+): Promise<string | null> {
   const bunStore = path.join(cwd, "node_modules", ".bun");
-  const storeEntries = await fs.readdir(bunStore, { withFileTypes: true }).catch(() => null);
-  if (!storeEntries) return null;
-  const normalizedPrefix = `${target.name.replace("/", "+")}@${target.version}`;
-  const matchingDirs = storeEntries.filter(
-    (e) => e.isDirectory() && (e.name === normalizedPrefix || e.name.startsWith(`${normalizedPrefix}+`)),
-  );
-  for (const dirEntry of matchingDirs) {
-    const pkgDir = path.join(bunStore, dirEntry.name, "node_modules", ...target.name.split("/"));
+  const pkgKey = target.name.replace("/", "+");
+  const normalizedPrefix = `${pkgKey}@${target.version}`;
+  const candidates = storeIndex.get(pkgKey) ?? [];
+  for (const dirName of candidates) {
+    if (dirName !== normalizedPrefix && !dirName.startsWith(`${normalizedPrefix}+`)) continue;
+    const pkgDir = path.join(bunStore, dirName, "node_modules", ...target.name.split("/"));
     const problem = await inspectPackageDir(pkgDir, target);
     if (problem) return problem;
   }
@@ -643,45 +804,60 @@ export async function inspectStagedPackages(
     uniqueTargets.set(`${target.name}@${target.version}`, target);
   }
 
+  const storeIndex = indexBunStoreByName(storeEntries);
+  const list = [...uniqueTargets.values()];
   let inspected = 0;
-  for (const target of uniqueTargets.values()) {
-    const normalizedPrefix = `${target.name.replace("/", "+")}@${target.version}`;
-    const matchingDirs = storeEntries.filter(
-      (e) => e.isDirectory() && (e.name === normalizedPrefix || e.name.startsWith(`${normalizedPrefix}+`)),
+  let failureReason: string | null = null;
+  let cursor = 0;
+
+  const inspectOne = async (target: DepTarget): Promise<string | null> => {
+    const pkgKey = target.name.replace("/", "+");
+    const normalizedPrefix = `${pkgKey}@${target.version}`;
+    const matchingDirs = (storeIndex.get(pkgKey) ?? []).filter(
+      (name) => name === normalizedPrefix || name.startsWith(`${normalizedPrefix}+`),
     );
     if (matchingDirs.length === 0) {
       const fallbackDir = path.join(stagedDir, "node_modules", ...target.name.split("/"));
       const exists = await fs.stat(fallbackDir).then((s) => s.isDirectory(), () => false);
       if (!exists) {
-        return {
-          pureJs: false,
-          reason: `Target package "${target.spec}" was not found in staged node_modules (failing closed to restart).`,
-        };
+        return `Target package "${target.spec}" was not found in staged node_modules (failing closed to restart).`;
       }
-      const problem = await inspectPackageDir(fallbackDir, target);
-      if (problem) return { pureJs: false, reason: problem };
-      inspected++;
-      continue;
+      return await inspectPackageDir(fallbackDir, target);
     }
     let inspectedForTarget = 0;
-    for (const dirEntry of matchingDirs) {
-      const pkgDir = path.join(bunStore, dirEntry.name, "node_modules", ...target.name.split("/"));
+    for (const dirName of matchingDirs) {
+      const pkgDir = path.join(bunStore, dirName, "node_modules", ...target.name.split("/"));
       const exists = await fs.stat(pkgDir).then((s) => s.isDirectory(), () => false);
       if (!exists) {
-        return {
-          pureJs: false,
-          reason: `Expected package directory missing for "${target.spec}" under .bun/${dirEntry.name}.`,
-        };
+        return `Expected package directory missing for "${target.spec}" under .bun/${dirName}.`;
       }
       const problem = await inspectPackageDir(pkgDir, target);
-      if (problem) return { pureJs: false, reason: problem };
+      if (problem) return problem;
       inspectedForTarget++;
     }
     if (inspectedForTarget === 0) {
-      return { pureJs: false, reason: `No package directory was inspected for "${target.spec}".` };
+      return `No package directory was inspected for "${target.spec}".`;
     }
-    inspected++;
-  }
+    return null;
+  };
+
+  const workerCount = Math.min(12, list.length);
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      while (!failureReason) {
+        const index = cursor++;
+        if (index >= list.length) break;
+        const problem = await inspectOne(list[index]!);
+        if (problem) {
+          failureReason ??= problem;
+          break;
+        }
+        inspected++;
+      }
+    }),
+  );
+
+  if (failureReason) return { pureJs: false, reason: failureReason };
 
   if (inspected < uniqueTargets.size) {
     return {

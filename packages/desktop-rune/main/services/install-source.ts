@@ -81,22 +81,36 @@ const downloadsFolders = async (fallback: string | null): Promise<string[]> => {
   return [...folders];
 };
 
+const runStatus = (command: string, args: string[]): Promise<{ stdout: string | null; missing: boolean }> =>
+  new Promise((resolve) => {
+    execFile(command, args, { timeout: COMMAND_TIMEOUT_MS, windowsHide: true, encoding: "utf8" }, (error, stdout) => {
+      if (!error) return resolve({ stdout, missing: false });
+      const missing = (error as NodeJS.ErrnoException).code === "ENOENT";
+      resolve({ stdout: null, missing });
+    });
+  });
+
 /** Stella launcher downloads in these folders, newest first, from the last two weeks. */
 const recentLauncherDownloads = async (folders: readonly string[]): Promise<string[]> => {
   const pattern = LAUNCHER_FILE[process.platform];
   if (!pattern) return [];
   const found: { file: string; at: number }[] = [];
-  for (const folder of folders) {
-    const names = await readdir(folder).catch(() => [] as string[]);
-    for (const name of names) {
-      if (!pattern.test(name)) continue;
-      const file = path.join(folder, name);
-      const info = await stat(file).catch(() => null);
-      if (!info?.isFile()) continue;
-      const at = Math.max(info.mtimeMs, info.birthtimeMs || 0);
-      if (Date.now() - at <= RECENT_MS) found.push({ file, at });
-    }
-  }
+  const now = Date.now();
+  await Promise.all(
+    folders.map(async (folder) => {
+      const names = await readdir(folder).catch(() => [] as string[]);
+      const matching = names.filter((name) => pattern.test(name));
+      await Promise.all(
+        matching.map(async (name) => {
+          const file = path.join(folder, name);
+          const info = await stat(file).catch(() => null);
+          if (!info?.isFile()) return;
+          const at = Math.max(info.mtimeMs, info.birthtimeMs || 0);
+          if (now - at <= RECENT_MS) found.push({ file, at });
+        }),
+      );
+    }),
+  );
   return found.sort((a, b) => b.at - a.at).slice(0, MAX_CANDIDATES).map((entry) => entry.file);
 };
 
@@ -109,16 +123,23 @@ const windowsDownloadUrls = async (file: string): Promise<string[]> => {
 /** Linux: the `user.xdg.origin.url` (and referrer) xattrs Chrome and Firefox write. */
 const linuxDownloadUrls = async (file: string): Promise<string[]> => {
   const urls: string[] = [];
+  let getfattrMissing = false;
   for (const name of ["user.xdg.origin.url", "user.xdg.referrer.url"]) {
-    const value =
-      (await run("getfattr", ["--only-values", "-n", name, "--", file])) ??
-      (await run("python3", [
+    let value: string | null = null;
+    if (!getfattrMissing) {
+      const res = await runStatus("getfattr", ["--only-values", "-n", name, "--", file]);
+      value = res.stdout;
+      getfattrMissing = res.missing;
+    }
+    if (value === null && getfattrMissing) {
+      value = await run("python3", [
         "-I",
         "-c",
         "import os,sys;sys.stdout.write(os.getxattr(sys.argv[1],sys.argv[2]).decode('utf-8','replace'))",
         file,
         name,
-      ]));
+      ]);
+    }
     if (value?.trim()) urls.push(value.trim());
   }
   return urls;

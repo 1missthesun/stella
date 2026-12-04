@@ -528,6 +528,31 @@ const remoteEnv = (
 const fetchEnv = (token: string) => remoteEnv(token, "2");
 const pushEnv = (token: string) => remoteEnv(token, "1");
 
+const UPSTREAM_SYNC_REASONS = new Set(["launch", "published", "stale", "update", "account", "retry"]);
+const INLINE_STATUS_PATH_MAX_COUNT = 128;
+const INLINE_STATUS_PATH_MAX_CHARS = 16_000;
+
+type KnownRef = { sha: string; subject: string };
+
+const canPassStatusPathspecs = (paths: string[]): boolean => {
+  if (paths.length === 0 || paths.length > INLINE_STATUS_PATH_MAX_COUNT) return false;
+  let total = 0;
+  for (const p of paths) {
+    total += p.length + 1;
+    if (total > INLINE_STATUS_PATH_MAX_CHARS) return false;
+  }
+  return true;
+};
+
+const statSignature = async (file: string): Promise<string> => {
+  try {
+    const s = await fs.stat(file);
+    return `${s.mtimeMs}:${s.size}`;
+  } catch {
+    return "missing";
+  }
+};
+
 export class AppSourceService {
   private readonly options: AppSourceServiceOptions;
   private state: AppSourceState = EMPTY_STATE;
@@ -542,6 +567,7 @@ export class AppSourceService {
   private refreshAgain = false;
   private syncing = false;
   private syncWanted = false;
+  private upstreamSyncWanted = true;
   private pushHeldForDraft = false;
   private renewingClaim = false;
   private syncNotBefore = 0;
@@ -695,6 +721,16 @@ export class AppSourceService {
   private readonly wantRetry = new Map<string, number>();
   private versionReady: string | null = null;
   private versionConflicts: AppSourceConflicts | null = null;
+  // Bounded commit-keyed caches (git commits are immutable; ancestorCache cleared on ref fetches).
+  private readonly ancestorCache = new Map<string, boolean>();
+  private readonly draftShapeCache = new Map<string, { files: number; restart: boolean; interfaceOnly: boolean }>();
+  private readonly compareRefCache = new Map<string, { status: "ahead" | "diverged"; count: number; subject: string }>();
+  private publishedSetCache: { tip: string; set: Set<string> } | null = null;
+  private headLogPath: string | null = null;
+  private headMovesCache: { key: string; moves: Map<string, HeadMove> } | null = null;
+  private recentCache: { key: string; rows: RecentRow[] } | null = null;
+  private changeMetaVersion = 0;
+  private cachedIdentityEnv: Promise<NodeJS.ProcessEnv | undefined> | null = null;
 
   constructor(options: AppSourceServiceOptions) {
     this.options = options;
@@ -861,10 +897,14 @@ export class AppSourceService {
   private async rememberResolutions() {
     if (!this.options.installed) return;
     const cwd = this.options.stellaAppDir;
-    await dropBrokenResolutions(await this.commonDir(cwd), this.options.log).catch((error: unknown) =>
-      this.options.log("app-source.rerere-scan-failed", { message: errorMessage(error) }),
-    );
-    const current = await gitRaw(cwd, ["config", "--get", "rerere.enabled"]).catch(() => null);
+    const [, current] = await Promise.all([
+      this.commonDir(cwd)
+        .then((dir) => dropBrokenResolutions(dir, this.options.log))
+        .catch((error: unknown) =>
+          this.options.log("app-source.rerere-scan-failed", { message: errorMessage(error) }),
+        ),
+      gitRaw(cwd, ["config", "--get", "rerere.enabled"]).catch(() => null),
+    ]);
     if (!current || current.stdout.trim() !== "") return;
     await gitRaw(cwd, ["config", "rerere.enabled", "true"]).catch(() => undefined);
   }
@@ -937,6 +977,38 @@ export class AppSourceService {
     );
   }
 
+  private async isAncestorCached(cwd: string, ancestor: string, descendant: string): Promise<boolean> {
+    if (ancestor === descendant) return true;
+    const cacheable = SHA_PATTERN.test(ancestor) && SHA_PATTERN.test(descendant);
+    const key = cacheable ? `${ancestor}:${descendant}` : "";
+    if (key) {
+      const cached = this.ancestorCache.get(key);
+      if (cached !== undefined) return cached;
+    }
+    const result = await isAncestor(cwd, ancestor, descendant);
+    if (key) {
+      if (this.ancestorCache.size >= 512) this.ancestorCache.clear();
+      this.ancestorCache.set(key, result);
+    }
+    return result;
+  }
+
+  /** Fast worktree check: when `<commonDir>/worktrees` is absent/empty and HEAD is not a draft branch, skips spawning `git worktree list`. */
+  private async listWorktreesFast(cwd: string, knownHead?: string): Promise<Awaited<ReturnType<typeof listWorktrees>>> {
+    const common = await this.commonDir(cwd);
+    const entries = await fs.readdir(path.join(common, "worktrees")).catch(() => [] as string[]);
+    if (entries.length === 0) {
+      const gitDir = this.gitDirs?.gitDir ?? common;
+      const headFile = await fs.readFile(path.join(gitDir, "HEAD"), "utf8").catch(() => null);
+      if (headFile !== null) {
+        const trimmed = headFile.trim();
+        const branch = trimmed.startsWith("ref: ") ? trimmed.slice("ref: ".length).trim() : null;
+        return [{ path: cwd, head: knownHead ?? (branch ? "" : trimmed), branch }];
+      }
+    }
+    return await listWorktrees(cwd);
+  }
+
   /**
    * `checked` is the draft's tip as judged for an automatic install: that commit is taken, never the branch's tip now.
    * `recheck` (an automatic install) judges its moment again right before the checkout moves.
@@ -950,11 +1022,20 @@ export class AppSourceService {
   ) {
     if (!isDraftName(name)) throw new PlainFailure("gone", "Unknown draft.");
     const ref = `${DRAFT_REF_PREFIX}${name}`;
-    const worktrees = await listWorktrees(cwd);
+    const [worktrees, found] = await Promise.all([
+      this.listWorktreesFast(cwd),
+      gitRaw(cwd, ["log", "-1", "--format=%H%x00%s", `${ref}^{commit}`, "--"]),
+    ]);
     if (worktrees.some((tree) => tree.branch === ref)) {
       throw new PlainFailure("in-progress", `The draft "${name}" is still being worked on.`);
     }
-    const now = await git(cwd, ["rev-parse", "--verify", `${ref}^{commit}`]);
+    if (found.code !== 0) {
+      throw new Error(found.stderr.trim() || `git rev-parse ${ref} failed`);
+    }
+    const [now = "", subject = ""] = found.stdout.trim().split("\0");
+    if (!now) {
+      throw new Error(`git rev-parse ${ref} failed`);
+    }
     // The draft moved on since it was judged for an automatic install (its task finished it again): its newer tip is
     // judged on its own moment rather than an old commit going in by itself.
     if (checked !== undefined && checked !== now) {
@@ -971,7 +1052,6 @@ export class AppSourceService {
         throw new PlainFailure("nothing", `The window refused the draft "${name}" at this commit; it waits for a fix or Update.`);
       }
     }
-    const subject = await git(cwd, ["log", "-1", "--format=%s", tip]);
     // A merge task's draft for another computer's change: the change it names goes in the apply's journal itself, read
     // before anything moves (a read that fails stops the try as temporary; it is never taken as "none").
     const named = isRemoteMergeDraft(name) ? await this.readMergedChange(cwd, name) : null;
@@ -1004,7 +1084,7 @@ export class AppSourceService {
    */
   private async dropDraftBranch(cwd: string, name: string, expected: string) {
     const ref = `${DRAFT_REF_PREFIX}${name}`;
-    if ((await listWorktrees(cwd)).some((tree) => tree.branch === ref)) {
+    if ((await this.listWorktreesFast(cwd)).some((tree) => tree.branch === ref)) {
       this.options.log("app-source.draft-kept", { draft: name, reason: "drafting" });
       return false;
     }
@@ -1058,6 +1138,7 @@ export class AppSourceService {
       path.join(dir, sha),
       `${agentId}\n${undone ? "undone\n" : ""}${base ? `base ${base}\n` : ""}`,
     );
+    this.changeMetaVersion += 1;
   }
 
   private async changeOf(cwd: string, sha: string) {
@@ -1096,6 +1177,7 @@ export class AppSourceService {
     const staging = `${file}.${process.pid}.tmp`;
     await fs.writeFile(staging, `${base}\n`);
     await fs.rename(staging, file);
+    this.changeMetaVersion += 1;
     return true;
   }
 
@@ -1210,15 +1292,24 @@ export class AppSourceService {
   }
 
   private async draftShape(cwd: string, head: string, sha: string) {
-    const paths = (await git(cwd, ["diff", "--name-only", `${head}...${sha}`]))
-      .split("\n")
-      .filter(Boolean);
-    const cls = await classifyChangeSet(cwd, head, sha, paths);
+    const key = `${head}:${sha}`;
+    let shape = this.draftShapeCache.get(key);
+    if (!shape) {
+      const paths = (await git(cwd, ["diff", "--name-only", `${head}...${sha}`]))
+        .split("\n")
+        .filter(Boolean);
+      const cls = await classifyChangeSet(cwd, head, sha, paths);
+      shape = {
+        files: paths.length,
+        restart: cls.mode === "restart",
+        interfaceOnly: interfaceOnly(paths),
+      };
+      if (this.draftShapeCache.size >= 64) this.draftShapeCache.clear();
+      this.draftShapeCache.set(key, shape);
+    }
     const rejected = await this.rejectionOf(cwd, sha);
     return {
-      files: paths.length,
-      restart: cls.mode === "restart",
-      interfaceOnly: interfaceOnly(paths),
+      ...shape,
       ...(rejected ? { problem: rejected } : {}),
     };
   }
@@ -1229,29 +1320,32 @@ export class AppSourceService {
         throw new PlainFailure("gone", "Unknown change.");
       }
       const head = await git(cwd, ["rev-parse", "HEAD"]);
-      if (!(await isAncestor(cwd, sha, head))) {
+      if (!(await this.isAncestorCached(cwd, sha, head))) {
         throw new PlainFailure("gone", "That change is not part of the current version.");
       }
-      const row = (await this.readRecent(cwd, await this.recentLog(cwd))).find(
+      const row = (await this.readRecentCached(cwd, head)).find(
         (entry) => entry.commit.sha === sha,
       );
       const recorded = row ? undefined : await this.baseOf(cwd, sha);
       const base = row
         ? row.base
-        : recorded && (await isAncestor(cwd, recorded, sha))
+        : recorded && (await this.isAncestorCached(cwd, recorded, sha))
           ? recorded
           : (await gitRaw(cwd, ["rev-parse", "--verify", "--quiet", `${sha}^1^{commit}`])).stdout.trim();
       if (!base) {
         throw new PlainFailure("nothing", "There is no earlier version to go back to.");
       }
-      const subject = await git(cwd, ["log", "-1", "--format=%s", sha]);
-      const merge = await gitRaw(cwd, [
-        "merge-tree",
-        "--write-tree",
-        "--merge-base",
-        sha,
-        head,
-        base,
+      const [subject, headTree, merge] = await Promise.all([
+        row ? Promise.resolve(row.commit.subject) : git(cwd, ["log", "-1", "--format=%s", sha]),
+        git(cwd, ["rev-parse", `${head}^{tree}`]),
+        gitRaw(cwd, [
+          "merge-tree",
+          "--write-tree",
+          "--merge-base",
+          sha,
+          head,
+          base,
+        ]),
       ]);
       if (merge.code === 1) {
         return await this.dispatchUndo(
@@ -1267,7 +1361,7 @@ export class AppSourceService {
       // Taking it back changes nothing: it is already undone (an Undo pressed again from the history, say), which is
       // what was asked. No commit is made, published or put in the arrival's place, so that one's Redo still brings
       // the change back.
-      if (tree === (await git(cwd, ["rev-parse", `${head}^{tree}`]))) {
+      if (tree === headTree) {
         this.options.log("app-source.undo-already-done", { sha: sha.slice(0, 12) });
         return;
       }
@@ -1279,11 +1373,15 @@ export class AppSourceService {
         ["commit-tree", tree, "-p", head, "-m", `Revert "${subject}"`],
         { env: await this.identityEnv(cwd) },
       );
+      const revertPaths = (await git(cwd, ["diff", "--name-only", "-z", "--no-renames", head, revert]))
+        .split("\0")
+        .filter(Boolean);
       const gate = await checkMergedUpdate(
         cwd,
         revert,
         this.options.updateScratchDir,
         this.options.log,
+        { files: revertPaths },
       );
       this.mark("gate");
       if (!gate.ok) {
@@ -1328,6 +1426,7 @@ export class AppSourceService {
           kind: "revert",
           undo: { sha, revert, seenArrived: receipt },
           label: `undo:${sha.slice(0, 12)}`,
+          paths: revertPaths,
         },
       );
     });
@@ -1420,9 +1519,12 @@ export class AppSourceService {
     cwd: string,
     source: TakeSource,
   ): Promise<void | { background: true }> {
-    const head = await git(cwd, ["rev-parse", "HEAD"]);
     const tip = source.tip;
-    if ((await gitRaw(cwd, ["cat-file", "-e", `${tip}^{commit}`])).code !== 0) {
+    const [head, exists] = await Promise.all([
+      git(cwd, ["rev-parse", "HEAD"]),
+      gitRaw(cwd, ["cat-file", "-e", `${tip}^{commit}`]),
+    ]);
+    if (exists.code !== 0) {
       throw new PlainFailure("not-ready", "That change isn't here yet.");
     }
     const prepared = await this.preparer.recordFor(head, tip);
@@ -1713,6 +1815,7 @@ export class AppSourceService {
     head: string,
     worktreeBranches: Set<string | null>,
     offered: (name: string) => boolean,
+    knownRefs?: Map<string, KnownRef>,
   ): Promise<{ record: MergeRecord; status: MergeStatus } | null> {
     const saved = await this.mergeRecord(cwd);
     if (!saved) return null;
@@ -1721,10 +1824,11 @@ export class AppSourceService {
     if (record !== saved) await this.setMerge(cwd, record);
     const ref = `${DRAFT_REF_PREFIX}${record.draft}`;
     const tip =
-      (await gitRaw(cwd, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`])).stdout.trim() ||
-      null;
+      knownRefs
+        ? (knownRefs.get(ref)?.sha ?? null)
+        : (await gitRaw(cwd, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`])).stdout.trim() || null;
     const worktree = worktreeBranches.has(ref);
-    const descendsFromHead = tip !== null && (await isAncestor(cwd, head, tip));
+    const descendsFromHead = tip !== null && (await this.isAncestorCached(cwd, head, tip));
     const settledByGit = !worktree && tip !== null && (descendsFromHead || record.from !== "draft" || tip !== record.tip);
     const status = classifyMerge(record, {
       worktree,
@@ -1868,11 +1972,14 @@ export class AppSourceService {
       wanted?: Wanted;
       undo?: ApplySettleSpec["undo"];
       label?: string;
+      paths?: string[];
     },
   ) {
-    const paths = (await git(cwd, ["diff", "--name-only", from, to]))
-      .split("\n")
-      .filter(Boolean);
+    const paths =
+      meta?.paths ??
+      (await git(cwd, ["diff", "--name-only", "-z", "--no-renames", from, to]))
+        .split("\0")
+        .filter(Boolean);
     this.mark("diff");
     const cls = await classifyChangeSet(cwd, from, to, paths);
     const install = cls.hasDeps;
@@ -1998,7 +2105,7 @@ export class AppSourceService {
         }
       }
       if (pausesWatcher) hostSwapHooks.uiBridge?.setWatcherPaused?.(true);
-      await this.moveHead(cwd, from, to, receipt);
+      await this.moveHead(cwd, from, to, receipt, paths);
       phase = "moved";
       this.mark("sign");
       // The receipt first; the journal (kept until then) goes only once it is written, so a crash in between is
@@ -2450,8 +2557,18 @@ export class AppSourceService {
     }
     const head = await git(cwd, ["rev-parse", "HEAD"]);
     if (head !== from) return `HEAD is ${head.slice(0, 12)}, not ${from.slice(0, 12)}.`;
+    if (changed.length === 0) return null;
     const touched = new Set(changed);
-    const status = await gitRaw(cwd, ["status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=no"]);
+    const statusArgs = [
+      "--no-optional-locks",
+      "status",
+      "--porcelain=v1",
+      "-z",
+      "--no-renames",
+      "--untracked-files=no",
+      ...(canPassStatusPathspecs(changed) ? ["--", ...changed] : []),
+    ];
+    const status = await gitRaw(cwd, statusArgs, canPassStatusPathspecs(changed) ? literal : undefined);
     if (status.code !== 0) return status.stderr.trim() || "Could not read the checkout's status.";
     const off = status.stdout
       .split("\0")
@@ -2630,10 +2747,10 @@ export class AppSourceService {
    * checkout is then put back to `from` at once (paths with edits of their own are left alone), or by the next
    * action or launch if it can't be yet. Either way the try fails as temporary and is tried again.
    */
-  private async moveHead(cwd: string, from: string, to: string, receipt?: Receipt) {
+  private async moveHead(cwd: string, from: string, to: string, receipt?: Receipt, changedPaths?: string[]) {
     this.refuseInCheckout();
     this.assertLive(`move the checkout to ${to.slice(0, 12)}`);
-    const dirty = await this.dirtyPaths(cwd, from, to);
+    const dirty = await this.dirtyPaths(cwd, from, to, changedPaths);
     // `to` signed first: once the branch is there it is a signed version, and the journal below only ever names a move
     // between two signed versions, which the launcher can settle before Stella starts again.
     await this.options.beforeMove?.(cwd, to);
@@ -2677,19 +2794,27 @@ export class AppSourceService {
   }
 
   /** The paths `from`→`to` touches that already differ from `from` here (staged, unstaged or untracked). */
-  private async dirtyPaths(cwd: string, from: string, to: string) {
-    const changed = new Set(
-      (await git(cwd, ["diff", "--name-only", "-z", "--no-renames", from, to])).split("\0").filter(Boolean),
-    );
+  private async dirtyPaths(cwd: string, from: string, to: string, precomputedChanged?: string[]) {
+    const changedList =
+      precomputedChanged ??
+      (await git(cwd, ["diff", "--name-only", "-z", "--no-renames", from, to])).split("\0").filter(Boolean);
+    if (changedList.length === 0) return new Set<string>();
+    const changed = new Set(changedList);
+    const scoped = canPassStatusPathspecs(changedList);
     // Untrimmed: an entry starts with its two status letters, the first a space for an unstaged edit.
-    const status = await gitRaw(cwd, [
-      "--no-optional-locks",
-      "status",
-      "--porcelain=v1",
-      "-z",
-      "--no-renames",
-      "--untracked-files=all",
-    ]);
+    const status = await gitRaw(
+      cwd,
+      [
+        "--no-optional-locks",
+        "status",
+        "--porcelain=v1",
+        "-z",
+        "--no-renames",
+        "--untracked-files=all",
+        ...(scoped ? ["--", ...changedList] : []),
+      ],
+      scoped ? { env: { GIT_LITERAL_PATHSPECS: "1" } } : undefined,
+    );
     if (status.code !== 0) throw new Error(status.stderr.trim() || "Could not read the checkout's status.");
     return new Set(
       status.stdout
@@ -3095,18 +3220,20 @@ export class AppSourceService {
     return { waited: true, stillBusyReason: busyReason };
   }
 
-  private async identityEnv(
+  private identityEnv(
     cwd: string,
   ): Promise<NodeJS.ProcessEnv | undefined> {
-    if ((await gitRaw(cwd, ["var", "GIT_COMMITTER_IDENT"])).code === 0) {
-      return undefined;
-    }
-    return {
-      GIT_AUTHOR_NAME: "Stella",
-      GIT_AUTHOR_EMAIL: "stella@localhost",
-      GIT_COMMITTER_NAME: "Stella",
-      GIT_COMMITTER_EMAIL: "stella@localhost",
-    };
+    this.cachedIdentityEnv ??= gitRaw(cwd, ["var", "GIT_COMMITTER_IDENT"]).then((res) =>
+      res.code === 0
+        ? undefined
+        : {
+            GIT_AUTHOR_NAME: "Stella",
+            GIT_AUTHOR_EMAIL: "stella@localhost",
+            GIT_COMMITTER_NAME: "Stella",
+            GIT_COMMITTER_EMAIL: "stella@localhost",
+          },
+    );
+    return this.cachedIdentityEnv;
   }
 
   private async waitForRecording() {
@@ -3196,21 +3323,35 @@ export class AppSourceService {
 
   private async readState(): Promise<Omit<AppSourceState, "busy">> {
     const cwd = this.options.stellaAppDir;
-    const [head, worktrees, refs, log] = await Promise.all([
+    const forkRef = this.forkBranch ? `${FORK_REF_PREFIX}${this.forkBranch}` : null;
+    const refPatterns = [DRAFT_REF_PREFIX, UPSTREAM_REF, RETURNED_FROM_REF];
+    if (forkRef) refPatterns.push(forkRef);
+    const [head, worktrees, refsOut] = await Promise.all([
       git(cwd, ["rev-parse", "HEAD"]).then((sha) => (this.knownHead = sha)),
-      listWorktrees(cwd),
+      this.listWorktreesFast(cwd),
       git(cwd, [
         "for-each-ref",
         "--format=%(refname)%00%(objectname)%00%(subject)",
-        DRAFT_REF_PREFIX,
+        ...refPatterns,
       ]),
-      this.recentLog(cwd),
     ]);
+    const knownRefs = new Map<string, KnownRef>();
+    const draftLines: Array<{ refname: string; sha: string; subject: string }> = [];
+    for (const line of refsOut.split("\n")) {
+      if (!line) continue;
+      const [refname = "", sha = "", subject = ""] = line.split("\0");
+      if (!refname || !sha) continue;
+      knownRefs.set(refname, { sha, subject });
+      if (refname.startsWith(DRAFT_REF_PREFIX)) {
+        draftLines.push({ refname, sha, subject });
+      }
+    }
+    const upstreamTip = knownRefs.get(UPSTREAM_REF)?.sha ?? "";
     if (!this.options.installed) {
       return {
         remote: { status: "none", count: 0 },
         upstream: NO_UPSTREAM,
-        recent: (await this.readRecent(cwd, log)).map((row) => row.commit),
+        recent: (await this.readRecentCached(cwd, head, upstreamTip)).map((row) => row.commit),
         developerCheckout: true,
         waiting: [],
         skipped: [],
@@ -3218,39 +3359,43 @@ export class AppSourceService {
       };
     }
     const inProgress = new Set(worktrees.map((tree) => tree.branch));
-    const drafts: FoundDraft[] = [];
-    const tips = new Set<string>();
-    for (const line of refs.split("\n").filter(Boolean)) {
-      const [refname = "", sha = "", subject = ""] = line.split("\0");
-      const name = refname.slice(DRAFT_REF_PREFIX.length);
-      tips.add(sha);
-      if (!isDraftName(name) || inProgress.has(refname) || sha === head)
-        continue;
-      const ahead = await isAncestor(cwd, head, sha);
-      if (!ahead && (await isAncestor(cwd, sha, head))) continue;
-      const agentId = await this.agentOf(cwd, DRAFT_AGENTS_DIR, name);
-      drafts.push({
-        name,
-        subject,
-        sha,
-        stale: !ahead,
-        ...(agentId ? { agentId } : {}),
-        ...((await this.userApplies(cwd, name, agentId ?? undefined)) ? { userApplies: true } : {}),
-        ...(await this.draftShape(cwd, head, sha)),
-      });
-    }
+    const tips = new Set<string>(draftLines.map((entry) => entry.sha));
+    const [draftCandidates, recentRows, upstreamOffer] = await Promise.all([
+      Promise.all(
+        draftLines.map(async ({ refname, sha, subject }): Promise<FoundDraft | null> => {
+          const name = refname.slice(DRAFT_REF_PREFIX.length);
+          if (!isDraftName(name) || inProgress.has(refname) || sha === head) return null;
+          const ahead = await this.isAncestorCached(cwd, head, sha);
+          if (!ahead && (await this.isAncestorCached(cwd, sha, head))) return null;
+          const [agentId, shape] = await Promise.all([
+            this.agentOf(cwd, DRAFT_AGENTS_DIR, name),
+            this.draftShape(cwd, head, sha),
+          ]);
+          const userApplies = await this.userApplies(cwd, name, agentId ?? undefined);
+          return {
+            name,
+            subject,
+            sha,
+            stale: !ahead,
+            ...(agentId ? { agentId } : {}),
+            ...(userApplies ? { userApplies: true } : {}),
+            ...shape,
+          };
+        }),
+      ),
+      this.readRecentCached(cwd, head, upstreamTip),
+      this.upstreamTracked ? this.offerFrom(cwd, head, UPSTREAM_REF, null, knownRefs) : Promise.resolve(null),
+    ]);
+    const drafts = draftCandidates.filter((draft): draft is FoundDraft => draft !== null);
     await this.pruneRejections(cwd, tips);
-    const recent = (await this.readRecent(cwd, log)).map((row) => row.commit);
-    const forkRef = this.forkBranch ? `${FORK_REF_PREFIX}${this.forkBranch}` : null;
-    const upstreamOffer = this.upstreamTracked
-      ? await this.offerFrom(cwd, head, UPSTREAM_REF, null)
-      : null;
+    const recent = recentRows.map((row) => row.commit);
     const forkOffer = forkRef
       ? await this.offerFrom(
           cwd,
           head,
           forkRef,
           upstreamOffer?.real ? UPSTREAM_REF : null,
+          knownRefs,
         )
       : null;
     const drafting = worktrees.some((tree) =>
@@ -3340,14 +3485,15 @@ export class AppSourceService {
         : false;
     void this.preparer.want(jobs);
     const [remote, upstream] = await Promise.all([
-      forkRef && forkReady ? this.compareRef(cwd, head, forkRef) : null,
-      upstreamShown ? this.compareRef(cwd, head, UPSTREAM_REF) : null,
+      forkRef && forkReady ? this.compareRef(cwd, head, forkRef, knownRefs) : null,
+      upstreamShown ? this.compareRef(cwd, head, UPSTREAM_REF, knownRefs) : null,
     ]);
     const merge = await this.mergeStatus(
       cwd,
       head,
       inProgress,
       (name) => readyShown.some((draft) => draft.name === name),
+      knownRefs,
     );
     const pending = merge && isMerging(merge.status) ? merge.record : null;
     const merging = pending?.from ?? null;
@@ -3430,7 +3576,7 @@ export class AppSourceService {
     const skipped = skippedNow;
     await this.pruneWanted(cwd, head, intent, drafts, worktrees);
     const arrived =
-      intent.arrived && (await isAncestor(cwd, intent.arrived.revert ?? intent.arrived.sha, head))
+      intent.arrived && (await this.isAncestorCached(cwd, intent.arrived.revert ?? intent.arrived.sha, head))
         ? intent.arrived
         : null;
     return {
@@ -3749,6 +3895,7 @@ export class AppSourceService {
       this.fetchingResult = null;
     }
     if (found) {
+      this.ancestorCache.clear();
       this.resultWait.delete(sha);
       this.options.log("app-source.update-result-fetched", { version: version.slice(0, 12) });
       void this.refresh();
@@ -4891,38 +5038,98 @@ export class AppSourceService {
     ]);
   }
 
-  /**
-   * Every commit HEAD moved to, with where it moved from and when (the most
-   * recent such move). Read from HEAD's reflog file, which keeps the old
-   * value that `git reflog`'s formats leave out.
-   */
-  private async headMoves(cwd: string): Promise<Map<string, HeadMove>> {
-    const moves = new Map<string, HeadMove>();
+  private async resolveHeadLogPath(cwd: string): Promise<string | null> {
+    if (this.headLogPath !== null) return this.headLogPath;
+    if (this.gitDirs?.gitDir) {
+      this.headLogPath = path.join(this.gitDirs.gitDir, "logs", "HEAD");
+      return this.headLogPath;
+    }
     const file = await gitRaw(cwd, [
       "rev-parse",
       "--path-format=absolute",
       "--git-path",
       "logs/HEAD",
     ]);
-    if (file.code !== 0) return moves;
-    const text = await fs.readFile(file.stdout.trim(), "utf8").catch(() => "");
-    for (const line of text.split("\n")) {
-      // `<old> <new> <name> <<email>> <unix time> <zone>\t<message>`
-      const match = /^([0-9a-f]+) ([0-9a-f]+) .* (\d+) [-+]\d{4}$/.exec(
-        line.split("\t")[0] ?? "",
-      );
-      if (match) {
-        moves.set(match[2]!, { from: match[1]!, at: Number(match[3]) * 1000 });
+    if (file.code !== 0) return null;
+    this.headLogPath = file.stdout.trim();
+    return this.headLogPath;
+  }
+
+  /**
+   * Every commit HEAD moved to, with where it moved from and when (the most
+   * recent such move). Read from HEAD's reflog file, which keeps the old
+   * value that `git reflog`'s formats leave out.
+   */
+  private async headMoves(cwd: string, knownStatKey?: string): Promise<Map<string, HeadMove>> {
+    const logPath = await this.resolveHeadLogPath(cwd);
+    if (!logPath) return new Map<string, HeadMove>();
+    const statKey = knownStatKey ?? (await statSignature(logPath));
+    const cacheKey = `${logPath}\0${statKey}`;
+    if (this.headMovesCache?.key === cacheKey) return this.headMovesCache.moves;
+    const moves = new Map<string, HeadMove>();
+    if (statKey !== "missing") {
+      const text = await fs.readFile(logPath, "utf8").catch(() => "");
+      for (const line of text.split("\n")) {
+        // `<old> <new> <name> <<email>> <unix time> <zone>\t<message>`
+        const match = /^([0-9a-f]+) ([0-9a-f]+) .* (\d+) [-+]\d{4}$/.exec(
+          line.split("\t")[0] ?? "",
+        );
+        if (match) {
+          moves.set(match[2]!, { from: match[1]!, at: Number(match[3]) * 1000 });
+        }
       }
     }
+    this.headMovesCache = { key: cacheKey, moves };
     return moves;
   }
 
-  private async readRecent(cwd: string, log: string): Promise<RecentRow[]> {
-    const published = new Set(
-      (await gitRaw(cwd, ["rev-list", "-n", "5000", UPSTREAM_REF])).stdout.split("\n"),
-    );
-    const moves = await this.headMoves(cwd);
+  private async publishedSet(cwd: string, upstreamTip: string): Promise<Set<string>> {
+    if (!upstreamTip) return new Set<string>();
+    if (this.publishedSetCache?.tip === upstreamTip) return this.publishedSetCache.set;
+    const out = (await gitRaw(cwd, ["rev-list", "-n", "5000", upstreamTip])).stdout;
+    const set = new Set(out.split("\n").filter(Boolean));
+    this.publishedSetCache = { tip: upstreamTip, set };
+    return set;
+  }
+
+  private async readRecentCached(cwd: string, head: string, knownUpstreamTip?: string): Promise<RecentRow[]> {
+    const [common, logPath, upstreamTip] = await Promise.all([
+      this.commonDir(cwd),
+      this.resolveHeadLogPath(cwd),
+      knownUpstreamTip !== undefined
+        ? Promise.resolve(knownUpstreamTip)
+        : gitRaw(cwd, ["rev-parse", "--verify", "--quiet", `${UPSTREAM_REF}^{commit}`]).then((r) => r.stdout.trim()),
+    ]);
+    const [logSig, commitsSig, basesSig] = await Promise.all([
+      logPath ? statSignature(logPath) : Promise.resolve("missing"),
+      statSignature(path.join(common, COMMIT_AGENTS_DIR)),
+      statSignature(path.join(common, CHANGE_BASES_DIR)),
+    ]);
+    const cacheKey = `${head}\0${upstreamTip}\0${logSig}\0${commitsSig}\0${basesSig}\0${this.changeMetaVersion}`;
+    if (this.recentCache?.key === cacheKey) return this.recentCache.rows;
+    const [log, published, moves] = await Promise.all([
+      this.recentLog(cwd),
+      this.publishedSet(cwd, upstreamTip),
+      this.headMoves(cwd, logSig),
+    ]);
+    const rows = await this.readRecent(cwd, log, published, moves);
+    this.recentCache = { key: cacheKey, rows };
+    return rows;
+  }
+
+  private async readRecent(
+    cwd: string,
+    log: string,
+    precomputedPublished?: Set<string>,
+    precomputedMoves?: Map<string, HeadMove>,
+  ): Promise<RecentRow[]> {
+    const [published, moves] =
+      precomputedPublished && precomputedMoves
+        ? [precomputedPublished, precomputedMoves]
+        : await Promise.all([
+            gitRaw(cwd, ["rev-list", "-n", "5000", UPSTREAM_REF]).then((r) => new Set(r.stdout.split("\n").filter(Boolean))),
+            this.headMoves(cwd),
+          ]);
     const lines = log.split("\n").filter(Boolean).map((line) => line.split("\0"));
     const position = new Map(lines.map(([sha = ""], index) => [sha, index]));
     const rows: RecentRow[] = [];
@@ -4931,6 +5138,7 @@ export class AppSourceService {
     let move: { last: number; row: RecentRow | null; from: string | null } | null = null;
     let exhausted = true;
     let within: number | null = null;
+    const common = await this.commonDir(cwd);
     for (const [index, line] of lines.entries()) {
       const [sha = "", subject = "", seconds = "0", tree = "", parents = ""] = line;
       const [firstParent = "", ...others] = parents.split(" ").filter(Boolean);
@@ -4941,7 +5149,7 @@ export class AppSourceService {
         move =
           from !== undefined
             ? { last: from > index ? from - 1 : index, row: null, from: null }
-            : /^0+$/.test(moved.from) || !(await isAncestor(cwd, moved.from, sha))
+            : /^0+$/.test(moved.from) || !(await this.isAncestorCached(cwd, moved.from, sha))
               ? { last: index, row: null, from: null }
               : { last: lines.length - 1, row: null, from: moved.from };
       } else if (move && index > move.last) {
@@ -4994,8 +5202,13 @@ export class AppSourceService {
         },
         base: firstParent,
       };
-      const changeBase = change?.base ?? (await this.baseOf(cwd, sha));
-      if (changeBase && changeBase !== firstParent && (await isAncestor(cwd, changeBase, sha))) {
+      let changeBase = change?.base;
+      if (!changeBase && SHA_PATTERN.test(sha)) {
+        const text = await fs.readFile(path.join(common, CHANGE_BASES_DIR, sha), "utf8").catch(() => "");
+        const trimmed = text.trim();
+        if (SHA_PATTERN.test(trimmed) && trimmed !== sha) changeBase = trimmed;
+      }
+      if (changeBase && changeBase !== firstParent && (await this.isAncestorCached(cwd, changeBase, sha))) {
         row.base = changeBase;
         within = position.get(changeBase) ?? lines.length;
       }
@@ -5027,18 +5240,18 @@ export class AppSourceService {
     head: string,
     ref: string,
     published: string | null,
+    knownRefs?: Map<string, KnownRef>,
   ): Promise<Offer | null> {
-    const tip = (
-      await gitRaw(cwd, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`])
-    ).stdout.trim();
-    if (!tip || tip === head || (await isAncestor(cwd, tip, head))) return null;
+    const tipOf = async (name: string) =>
+      knownRefs
+        ? (knownRefs.get(name)?.sha ?? "")
+        : (await gitRaw(cwd, ["rev-parse", "--verify", "--quiet", `${name}^{commit}`])).stdout.trim();
+    const tip = await tipOf(ref);
+    if (!tip || tip === head || (await this.isAncestorCached(cwd, tip, head))) return null;
     // The launcher went back from this version because it couldn't start here: not offered
     // or taken again until a newer one is published, as the launcher itself does, whether it
     // comes as the published version or inside the account's fork.
-    if (await this.bringsReturnedFrom(cwd, head, ref, tip)) return null;
-    const tipOf = async (name: string) =>
-      (await gitRaw(cwd, ["rev-parse", "--verify", "--quiet", `${name}^{commit}`]))
-        .stdout.trim();
+    if (await this.bringsReturnedFrom(cwd, head, ref, tip, knownRefs)) return null;
     const publishedTip = published ? await tipOf(published) : "";
     const fork = ref !== UPSTREAM_REF;
     const upstreamTip = fork && this.upstreamTracked ? await tipOf(UPSTREAM_REF) : "";
@@ -5080,16 +5293,24 @@ export class AppSourceService {
    * newest published version it holds. A fork whose own changes sit on that version is held
    * until it carries a later published version (or this install has the version by other means).
    */
-  private async bringsReturnedFrom(cwd: string, head: string, ref: string, tip: string) {
-    const fled = (
-      await gitRaw(cwd, ["rev-parse", "--verify", "--quiet", `${RETURNED_FROM_REF}^{commit}`])
-    ).stdout.trim();
+  private async bringsReturnedFrom(
+    cwd: string,
+    head: string,
+    ref: string,
+    tip: string,
+    knownRefs?: Map<string, KnownRef>,
+  ) {
+    const fled = knownRefs
+      ? (knownRefs.get(RETURNED_FROM_REF)?.sha ?? "")
+      : (await gitRaw(cwd, ["rev-parse", "--verify", "--quiet", `${RETURNED_FROM_REF}^{commit}`])).stdout.trim();
     if (!fled) return false;
     const upstream =
       ref === UPSTREAM_REF
         ? tip
         : this.upstreamTracked
-          ? (await gitRaw(cwd, ["rev-parse", "--verify", "--quiet", `${UPSTREAM_REF}^{commit}`])).stdout.trim()
+          ? knownRefs
+            ? (knownRefs.get(UPSTREAM_REF)?.sha ?? "")
+            : (await gitRaw(cwd, ["rev-parse", "--verify", "--quiet", `${UPSTREAM_REF}^{commit}`])).stdout.trim()
           : "";
     // Without the published history to tell versions from changes, anything the fork shares with
     // the version gone back from (and this install doesn't have) counts as that version.
@@ -5097,8 +5318,8 @@ export class AppSourceService {
       ref === UPSTREAM_REF
         ? tip
         : (await gitRaw(cwd, ["merge-base", tip, upstream || fled])).stdout.trim();
-    if (!baseline || (await isAncestor(cwd, baseline, head))) return false;
-    return await isAncestor(cwd, baseline, fled);
+    if (!baseline || (await this.isAncestorCached(cwd, baseline, head))) return false;
+    return await this.isAncestorCached(cwd, baseline, fled);
   }
 
   /**
@@ -5317,21 +5538,28 @@ export class AppSourceService {
     return { ok: true };
   }
 
-  private async compareRef(cwd: string, head: string, ref: string) {
-    const tip = (
-      await gitRaw(cwd, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`])
-    ).stdout.trim();
-    if (!tip || tip === head || (await isAncestor(cwd, tip, head))) return null;
-    const [count, subject, ahead] = await Promise.all([
-      git(cwd, ["rev-list", "--count", `${head}..${tip}`]),
-      git(cwd, ["log", "-1", "--format=%s", tip]),
-      isAncestor(cwd, head, tip),
+  private async compareRef(cwd: string, head: string, ref: string, knownRefs?: Map<string, KnownRef>) {
+    const known = knownRefs?.get(ref);
+    const tip = known
+      ? known.sha
+      : (await gitRaw(cwd, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`])).stdout.trim();
+    if (!tip || tip === head || (await this.isAncestorCached(cwd, tip, head))) return null;
+    const cacheKey = `${head}:${tip}`;
+    const cached = this.compareRefCache.get(cacheKey);
+    if (cached) return cached;
+    const [counts, subject] = await Promise.all([
+      git(cwd, ["rev-list", "--left-right", "--count", `${head}...${tip}`]),
+      known !== undefined ? Promise.resolve(known.subject) : git(cwd, ["log", "-1", "--format=%s", tip]),
     ]);
-    return {
-      status: ahead ? ("ahead" as const) : ("diverged" as const),
-      count: Number(count),
+    const [ours = 0, count = 0] = counts.split(/\s+/).map(Number);
+    const result = {
+      status: ours === 0 ? ("ahead" as const) : ("diverged" as const),
+      count,
       subject,
     };
+    if (this.compareRefCache.size >= 32) this.compareRefCache.clear();
+    this.compareRefCache.set(cacheKey, result);
+    return result;
   }
 
   private followBackend() {
@@ -5397,6 +5625,7 @@ export class AppSourceService {
   private forgetAccount() {
     this.options.log("app-source.account-changed", {});
     this.access = null;
+    this.ancestorCache.clear();
     this.forkWaits = 0;
     this.forkBranch = null;
     this.forkUnrelated = false;
@@ -5454,6 +5683,7 @@ export class AppSourceService {
 
   private wantSync(reason: string) {
     if (!this.syncWanted) this.syncReason = reason;
+    if (UPSTREAM_SYNC_REASONS.has(reason)) this.upstreamSyncWanted = true;
     this.syncWanted = true;
     const wait = this.syncNotBefore - steadyNow();
     if (wait <= 0) {
@@ -5468,11 +5698,24 @@ export class AppSourceService {
     this.syncTimer.unref?.();
   }
 
+  /** Verifies that local `UPSTREAM_REF` already holds `expected` and shares history with `HEAD`. */
+  private async localUpstreamMatches(cwd: string, expected: string): Promise<boolean> {
+    const existing = (await gitRaw(cwd, ["rev-parse", "--verify", "--quiet", `${UPSTREAM_REF}^{commit}`])).stdout.trim();
+    if (existing !== expected) return false;
+    if (this.upstreamTracked) return true;
+    const head = this.knownHead ?? (await git(cwd, ["rev-parse", "HEAD"]));
+    if (head === expected) return true;
+    return (await gitRaw(cwd, ["merge-base", head, expected])).code === 0;
+  }
+
   async syncFork() {
     if (this.disposed || this.busy || this.syncing || !this.options.installed) return;
     this.syncing = true;
     const cwd = this.options.stellaAppDir;
     const target = this.published;
+    const reason = this.syncReason;
+    const upstreamRequested = this.upstreamSyncWanted || UPSTREAM_SYNC_REASONS.has(reason);
+    let upstreamChecked = false;
     let outcome: "done" | "failed" = "failed";
     let forkWait: number | null = null;
     // The existing fork's fetch (or push) failed: what another computer pushed is still owed, so it is tried again
@@ -5481,21 +5724,48 @@ export class AppSourceService {
     try {
       // An unfinished draft holds only what this computer publishes (a new fork, a push); what others published is
       // still fetched, so one draft left open never stops updates or another computer's changes from arriving.
-      const drafting = (await listWorktrees(cwd)).some((tree) => tree.branch?.startsWith(DRAFT_REF_PREFIX));
+      const drafting = (await this.listWorktreesFast(cwd)).some((tree) => tree.branch?.startsWith(DRAFT_REF_PREFIX));
       this.pushHeldForDraft = drafting;
       this.syncWanted = false;
-      this.options.log("app-source.sync", { reason: this.syncReason });
+      this.upstreamSyncWanted = false;
+      this.options.log("app-source.sync", { reason });
       this.forkUnrelated = false;
+      // Fast no-op path: ReleaseChannel already confirmed the live published tip matches our local UPSTREAM_REF.
+      const releaseAlreadyCurrent =
+        reason !== "stale" &&
+        reason !== "retry" &&
+        reason !== "account" &&
+        Boolean(target && target === this.syncedFor) &&
+        (await this.localUpstreamMatches(cwd, target!));
+      if (releaseAlreadyCurrent) {
+        this.upstreamTracked = true;
+        upstreamChecked = true;
+        if (!this.options.hasConnectedAccount()) {
+          outcome = "done";
+          return;
+        }
+      }
+      const skipUpstreamFetch =
+        releaseAlreadyCurrent ||
+        (!upstreamRequested &&
+          this.upstreamTracked &&
+          Date.now() - this.upstreamCheckedAt < this.upstreamStaleAfterMs &&
+          (!target || target === this.syncedFor));
       const access = await this.sourceAccess();
       if (!access) {
         outcome = "done";
         return;
       }
       // Published Stella first: whether this computer has changes of its own (and so needs a fork) is read against it.
-      const upstreamFailure = await this.fetchUpstream(cwd, access.upstream).then(
-        () => null,
-        (error: unknown) => error ?? new Error("Update check failed."),
-      );
+      const upstreamFailure = skipUpstreamFetch
+        ? null
+        : await this.fetchUpstream(cwd, access.upstream).then(
+            () => {
+              upstreamChecked = true;
+              return null;
+            },
+            (error: unknown) => error ?? new Error("Update check failed."),
+          );
       await (async () => {
         let fork = access.fork;
         if (!fork && !drafting && (await this.hasOwnChanges(cwd))) {
@@ -5531,9 +5801,11 @@ export class AppSourceService {
       this.syncing = false;
       if (outcome === "done") {
         this.syncFailures = 0;
-        this.syncedFor = target;
-        this.upstreamCheckedAt = Date.now();
-        this.upstreamStaleAfterMs = staleAfterMs();
+        if (upstreamChecked) {
+          this.syncedFor = target;
+          this.upstreamCheckedAt = Date.now();
+          this.upstreamStaleAfterMs = staleAfterMs();
+        }
         if (forkWait !== null && !this.syncWanted) {
           this.syncWanted = true;
           this.syncReason = "fork-preparing";
@@ -5546,6 +5818,7 @@ export class AppSourceService {
         }
       } else if (outcome === "failed") {
         this.syncWanted = true;
+        this.upstreamSyncWanted = true;
         this.syncReason = "retry";
         this.syncNotBefore =
           steadyNow() + Math.min(SYNC_RETRY_MAX_MS, SYNC_RETRY_MS * 2 ** this.syncFailures);
@@ -5622,8 +5895,32 @@ export class AppSourceService {
 
   private async adoptFetched(cwd: string, ref: string) {
     try {
+      const refsOut = await git(cwd, [
+        "for-each-ref",
+        "--format=%(refname)%00%(objectname)",
+        ref,
+        INCOMING_REF,
+      ]);
+      let existing = "";
+      let incoming = "";
+      for (const line of refsOut.split("\n")) {
+        if (!line) continue;
+        const [name = "", sha = ""] = line.split("\0");
+        if (name === ref) existing = sha;
+        else if (name === INCOMING_REF) incoming = sha;
+      }
+      if (!incoming) return false;
+      if (existing && existing === incoming) {
+        const alreadyTracked =
+          (ref === UPSTREAM_REF && this.upstreamTracked) ||
+          (ref !== UPSTREAM_REF && this.forkBranch !== null) ||
+          existing === this.knownHead;
+        if (alreadyTracked) return true;
+        return (await gitRaw(cwd, ["merge-base", "HEAD", INCOMING_REF])).code === 0;
+      }
       if ((await gitRaw(cwd, ["merge-base", "HEAD", INCOMING_REF])).code !== 0) return false;
       await git(cwd, ["update-ref", ref, INCOMING_REF]);
+      this.ancestorCache.clear();
       return true;
     } finally {
       await gitRaw(cwd, ["update-ref", "-d", INCOMING_REF]).catch(() => undefined);
@@ -5881,10 +6178,9 @@ export class AppSourceService {
     forkRef: string,
   ): Promise<boolean> {
     const format = "--format=%(refname)%00%(objectname)";
-    const [own, pushed] = await Promise.all([
-      git(cwd, ["for-each-ref", `--merged=${forkRef}`, format, CHANGE_TAG_PREFIX]),
-      git(cwd, ["for-each-ref", format, FORK_CHANGES_PREFIX]),
-    ]);
+    const own = await git(cwd, ["for-each-ref", `--merged=${forkRef}`, format, CHANGE_TAG_PREFIX]);
+    if (!own) return false;
+    const pushed = await git(cwd, ["for-each-ref", format, FORK_CHANGES_PREFIX]);
     const onFork = new Set(
       pushed.split("\n").map((line) => line.slice(FORK_CHANGES_PREFIX.length)),
     );

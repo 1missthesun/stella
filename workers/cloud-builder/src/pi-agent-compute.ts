@@ -382,6 +382,8 @@ export const openPiComputeLease = async (
         ttlMs: CREDENTIAL_TTL_MS,
         timeoutMs: COMMAND_TIMEOUT_MS,
         view: turnSaveKey({ threadId }),
+        // The capability lasts CREDENTIAL_TTL_MS (30 min), far past any save's download.
+        background: true,
       });
       if (!materialized.ok) {
         host.log("pi_agent_world_materialize_failed", {

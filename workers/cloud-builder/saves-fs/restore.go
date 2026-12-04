@@ -3,15 +3,19 @@ package main
 // `stella-saves-fs restore` brings a workspace's large files back without making the task wait for them.
 //
 // The restore script extracts the small files first, then runs this as root with the list of large files the export
-// left out. It creates every listed file at its exact size, mode and time, asks the kernel (fanotify permission
-// events) to hold any open of them, and only then reports ready, so the task starts at once. The files download in the
-// background, 16 ranges at a time; one a process opens jumps the queue, and its open is let through the moment that
-// file is whole. A process that never opens them never waits.
+// left out. It creates every listed file fresh, asks the kernel (fanotify permission events) to hold any open of it,
+// and only then gives it its owner, size, mode and time and reports ready, so the task starts at once. The files
+// download in the background, 16 ranges at a time; one a process opens jumps the queue. A file's held opens are let
+// through only once its bytes match its sum; a process that never opens one never waits.
 //
-// Where fanotify isn't available it downloads everything before reporting ready, as restores always did.
+// A file that can't be fetched stays held (every open refused) and the restore is marked failed, so the next turn
+// restores again; nothing ever reads a file part-written. With --eager (or where fanotify isn't available) everything
+// downloads before ready, as restores always did.
 
 import (
+	"crypto/sha256"
 	"crypto/tls"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -19,13 +23,19 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"os/signal"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 	"unsafe"
 
 	"golang.org/x/sys/unix"
 )
+
+// restoreProbeFlag answers 0 from a binary that can restore. An older binary rejects it as an unknown flag before it
+// does anything else (it would otherwise take a positional `restore` for its mount).
+const restoreProbeFlag = "-restore-probe"
 
 type deferredFile struct {
 	Path   string `json:"path"`
@@ -34,13 +44,14 @@ type deferredFile struct {
 	Mode   uint32 `json:"mode"`
 	Mtime  int64  `json:"mtime"`
 
-	fd      int
-	next    int64 // the first byte no worker has taken yet
-	left    int   // ranges still to land
-	done    bool
-	failed  bool
-	settled bool    // its outcome is final: whole, or failed
-	waiters []int32 // event fds of opens held until the file is whole
+	fd       int
+	next     int64 // the first byte no worker has taken yet
+	left     int   // ranges still to land
+	verifies int
+	done     bool
+	failed   bool
+	settling bool    // its last range landed and its bytes are being checked
+	waiters  []int32 // event fds of opens held until the file is whole
 }
 
 const (
@@ -56,13 +67,14 @@ type restorer struct {
 	urgent   []*deferredFile
 	cursor   int
 	pending  int
-	allDone  chan struct{}
+	wake     *sync.Cond
 	fan      int
 	base     string
 	auth     string
 	client   *http.Client
 	started  time.Time
 	failures int
+	failed   string
 }
 
 func logf(format string, args ...any) {
@@ -104,12 +116,28 @@ func openParent(root int, rel string, uid, gid int) (int, string, error) {
 	return dir, parts[len(parts)-1], nil
 }
 
+// createFresh makes a new, empty inode only root can open: never one already at the path (the archive never puts one
+// there; anything that is gets replaced), so root never writes through something a user prepared.
+func createFresh(dir int, name string) (int, error) {
+	for attempt := 0; attempt < 3; attempt++ {
+		fd, err := unix.Openat(dir, name, unix.O_RDWR|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+		if !errors.Is(err, unix.EEXIST) {
+			return fd, err
+		}
+		if err := unix.Unlinkat(dir, name, 0); err != nil && !errors.Is(err, unix.ENOENT) {
+			return -1, err
+		}
+	}
+	return -1, fmt.Errorf("%s keeps reappearing", name)
+}
+
 type parentTimes struct {
 	fd           int
 	atime, mtime unix.Timespec
 }
 
-// prepare creates every file at its final size, owner, mode and time, and holds opens of it when gate is set.
+// prepare creates every file, holds opens of it when gate is set, and then gives it its final owner, size, mode and
+// time; the hold comes first, so no process ever opens one before it is whole.
 func (r *restorer) prepare(root string, uid, gid int, gate bool) error {
 	rootFd, err := unix.Open(root, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if err != nil {
@@ -125,6 +153,9 @@ func (r *restorer) prepare(root string, uid, gid int, gate bool) error {
 		}
 	}()
 	for _, file := range r.files {
+		if _, err := hex.DecodeString(file.Sha256); err != nil || len(file.Sha256) != 64 || file.Size < 0 {
+			return fmt.Errorf("bad entry for %s", file.Path)
+		}
 		dir, name, err := openParent(rootFd, file.Path, uid, gid)
 		if err != nil {
 			return err
@@ -141,13 +172,22 @@ func (r *restorer) prepare(root string, uid, gid int, gate bool) error {
 		} else {
 			parents[key] = parentTimes{fd: dir, atime: dirStat.Atim, mtime: dirStat.Mtim}
 		}
-		fd, err := unix.Openat(dir, name, unix.O_RDWR|unix.O_CREAT|unix.O_TRUNC|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o600)
+		fd, err := createFresh(dir, name)
 		if err != nil {
 			return fmt.Errorf("%s: %w", file.Path, err)
 		}
 		file.fd = fd
-		if err := unix.Fchown(fd, uid, gid); err != nil {
+		var st unix.Stat_t
+		if err := unix.Fstat(fd, &st); err != nil {
 			return err
+		}
+		r.byInode[[2]uint64{st.Dev, st.Ino}] = file
+		file.left = int((file.Size + rangeBytes - 1) / rangeBytes)
+		if gate && file.left > 0 {
+			// This process's own descriptor was opened before the mark, so its writes are never held.
+			if err := unix.FanotifyMark(r.fan, unix.FAN_MARK_ADD, unix.FAN_OPEN_PERM|unix.FAN_OPEN_EXEC_PERM, fd, ""); err != nil {
+				return fmt.Errorf("mark %s: %w", file.Path, err)
+			}
 		}
 		if err := unix.Ftruncate(fd, file.Size); err != nil {
 			return err
@@ -155,27 +195,21 @@ func (r *restorer) prepare(root string, uid, gid int, gate bool) error {
 		if err := unix.Fchmod(fd, file.Mode&0o7777); err != nil {
 			return err
 		}
+		if err := unix.Fchown(fd, uid, gid); err != nil {
+			return err
+		}
+		if err := unix.Fchmod(fd, file.Mode&0o7777); err != nil { // chown drops setuid/setgid bits
+			return err
+		}
 		if err := setTimes(fd, file.Mtime); err != nil {
 			return err
 		}
-		var st unix.Stat_t
-		if err := unix.Fstat(fd, &st); err != nil {
-			return err
-		}
-		r.byInode[[2]uint64{st.Dev, st.Ino}] = file
-		file.left = int((file.Size + rangeBytes - 1) / rangeBytes)
 		if file.left == 0 {
 			file.done = true
 			unix.Close(fd)
 			continue
 		}
 		r.pending++
-		if gate {
-			// The file's own descriptor was opened before the mark, so this process's writes are never held.
-			if err := unix.FanotifyMark(r.fan, unix.FAN_MARK_ADD, unix.FAN_OPEN_PERM|unix.FAN_OPEN_EXEC_PERM, fd, ""); err != nil {
-				return fmt.Errorf("mark %s: %w", file.Path, err)
-			}
-		}
 	}
 	return nil
 }
@@ -192,7 +226,8 @@ func (r *restorer) respond(eventFd int32, allow bool) {
 	unix.Close(int(eventFd))
 }
 
-// watch answers the kernel's held opens: at once for a whole file, else when it lands (and it goes first).
+// watch answers the kernel's held opens: at once for a whole file, refused for a failed one, else when it is whole
+// (and it goes first). A whole file stays marked, so later opens of it are answered here at once until this exits.
 func (r *restorer) watch() {
 	buf := make([]byte, 64<<10)
 	size := int(unsafe.Sizeof(unix.FanotifyEventMetadata{}))
@@ -202,8 +237,10 @@ func (r *restorer) watch() {
 			continue
 		}
 		if err != nil {
+			// Out of descriptors and the like pass: the held opens wait for the next read, never for nothing.
 			logf("fanotify read: %v", err)
-			return
+			time.Sleep(50 * time.Millisecond)
+			continue
 		}
 		for offset := 0; offset+size <= n; {
 			event := (*unix.FanotifyEventMetadata)(unsafe.Pointer(&buf[offset]))
@@ -216,7 +253,7 @@ func (r *restorer) watch() {
 			}
 			var st unix.Stat_t
 			if err := unix.Fstat(int(event.Fd), &st); err != nil {
-				r.respond(event.Fd, true)
+				r.respond(event.Fd, false)
 				continue
 			}
 			r.mu.Lock()
@@ -245,25 +282,33 @@ type job struct {
 	from, to int64 // inclusive
 }
 
-// take hands a worker the next range: files someone is waiting on first, then the list in order.
+// take hands a worker the next range: files someone is waiting on first, then the list in order. It waits while
+// every remaining range is out but a file being checked may need fetching again, and says no once all are settled.
 func (r *restorer) take() (job, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	for len(r.urgent) > 0 {
-		file := r.urgent[0]
-		if file.next < file.Size && !file.failed {
-			return r.claim(file), true
+	for {
+		for len(r.urgent) > 0 {
+			file := r.urgent[0]
+			if file.next < file.Size && !file.failed {
+				return r.claim(file), true
+			}
+			r.urgent = r.urgent[1:]
 		}
-		r.urgent = r.urgent[1:]
-	}
-	for r.cursor < len(r.files) {
-		file := r.files[r.cursor]
-		if file.next < file.Size && !file.failed {
-			return r.claim(file), true
+		for index := r.cursor; index < len(r.files); index++ {
+			file := r.files[index]
+			if file.next < file.Size && !file.failed {
+				return r.claim(file), true
+			}
+			if index == r.cursor && (file.done || file.failed) {
+				r.cursor++
+			}
 		}
-		r.cursor++
+		if r.pending == 0 {
+			return job{}, false
+		}
+		r.wake.Wait()
 	}
-	return job{}, false
 }
 
 func (r *restorer) claim(file *deferredFile) job {
@@ -305,7 +350,7 @@ func (r *restorer) fetchOnce(j job) error {
 	buf := make([]byte, 1<<20)
 	position := j.from
 	for {
-		n, readErr := response.Body.Read(buf)
+		n, readErr := io.ReadFull(response.Body, buf)
 		if n > 0 {
 			if position+int64(n) > j.to+1 {
 				return fmt.Errorf("range overran %s", want)
@@ -318,11 +363,11 @@ func (r *restorer) fetchOnce(j job) error {
 				written += w
 			}
 			position += int64(n)
-			// A write moves the file's time; put it back at once, so a save scan sees the file unchanged and never
-			// opens (and waits on) a file that is still arriving.
+			// A write moves the file's time; put it back at once, so a save scan sees the file unchanged and doesn't
+			// open (and wait on) a file that is still arriving.
 			_ = setTimes(j.file.fd, j.file.Mtime)
 		}
-		if readErr == io.EOF {
+		if readErr == io.EOF || readErr == io.ErrUnexpectedEOF {
 			break
 		}
 		if readErr != nil {
@@ -335,48 +380,101 @@ func (r *restorer) fetchOnce(j job) error {
 	return nil
 }
 
-func (r *restorer) landed(file *deferredFile, err error, gate bool) {
-	r.mu.Lock()
-	if err != nil {
-		if !file.failed {
-			file.failed = true
-			r.failures++
-			logf("could not fetch %s: %v", file.Path, err)
-		}
-	} else {
-		file.left--
+// verify reads the whole file back: a path-based truncate (which no open hold sees) or a bad range shows up here.
+func verify(file *deferredFile) error {
+	var st unix.Stat_t
+	if err := unix.Fstat(file.fd, &st); err != nil {
+		return err
 	}
-	if file.settled || (!file.failed && file.left > 0) {
+	if st.Size != file.Size {
+		return fmt.Errorf("size %d, wanted %d", st.Size, file.Size)
+	}
+	hash := sha256.New()
+	buf := make([]byte, 1<<20)
+	for offset := int64(0); offset < file.Size; {
+		n, err := unix.Pread(file.fd, buf, offset)
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			return fmt.Errorf("short read at %d", offset)
+		}
+		hash.Write(buf[:n])
+		offset += int64(n)
+	}
+	if sum := hex.EncodeToString(hash.Sum(nil)); sum != file.Sha256 {
+		return fmt.Errorf("sum %s, wanted %s", sum[:12], file.Sha256[:12])
+	}
+	return nil
+}
+
+func (r *restorer) landed(file *deferredFile, err error) {
+	r.mu.Lock()
+	if file.done || file.failed {
 		r.mu.Unlock()
 		return
 	}
-	file.settled = true
+	if err != nil {
+		r.settle(file, err)
+		return
+	}
+	file.left--
+	if file.left > 0 || file.settling {
+		r.mu.Unlock()
+		return
+	}
+	file.settling = true
+	r.mu.Unlock()
+	checkErr := verify(file)
+	r.mu.Lock()
+	file.settling = false
+	if checkErr != nil {
+		file.verifies++
+		if file.verifies < 3 {
+			// Fetch it all again: something changed it while it arrived, or a range came back wrong.
+			logf("%s did not match its sum (%v); fetching it again", file.Path, checkErr)
+			_ = unix.Ftruncate(file.fd, 0)
+			_ = unix.Ftruncate(file.fd, file.Size)
+			file.next = 0
+			file.left = int((file.Size + rangeBytes - 1) / rangeBytes)
+			if len(file.waiters) > 0 {
+				r.urgent = append(r.urgent, file)
+			}
+			r.wake.Broadcast()
+			r.mu.Unlock()
+			return
+		}
+	}
+	r.settle(file, checkErr)
+}
+
+// settle finishes a file (whole, or failed for good) and answers its held opens; called with r.mu held, unlocks it.
+func (r *restorer) settle(file *deferredFile, err error) {
 	waiters := file.waiters
 	file.waiters = nil
-	if !file.failed {
+	if err != nil {
+		file.failed = true
+		r.failures++
+		logf("could not restore %s: %v", file.Path, err)
+		if r.failed != "" {
+			_ = os.WriteFile(r.failed, []byte(file.Path+"\n"), 0o600)
+		}
+	} else {
 		_ = setTimes(file.fd, file.Mtime)
+		// The writer goes before anything held is let through, so a restored program never fails to start as busy.
+		unix.Close(file.fd)
+		file.fd = -1
 		file.done = true
 	}
 	r.pending--
-	if r.pending == 0 {
-		close(r.allDone)
-	}
+	r.wake.Broadcast()
 	r.mu.Unlock()
-	if gate && !file.failed {
-		// No later open is held; a failed file stays held, so nothing ever reads it part-written.
-		if err := unix.FanotifyMark(r.fan, unix.FAN_MARK_REMOVE, unix.FAN_OPEN_PERM|unix.FAN_OPEN_EXEC_PERM, file.fd, ""); err != nil {
-			logf("unmark %s: %v", file.Path, err)
-		}
-	}
 	for _, waiter := range waiters {
-		r.respond(waiter, !file.failed)
-	}
-	if !file.failed {
-		unix.Close(file.fd)
+		r.respond(waiter, err == nil)
 	}
 }
 
-func (r *restorer) download(gate bool) {
+func (r *restorer) download() {
 	var wg sync.WaitGroup
 	for range workers {
 		wg.Add(1)
@@ -387,7 +485,7 @@ func (r *restorer) download(gate bool) {
 				if !ok {
 					return
 				}
-				r.landed(j.file, r.fetch(j), gate)
+				r.landed(j.file, r.fetch(j))
 			}
 		}()
 	}
@@ -399,14 +497,13 @@ func runRestore(args []string) {
 	root := flags.String("root", "/workspace/world", "the workspace the files belong in")
 	list := flags.String("list", "", "the export's list of large files")
 	base := flags.String("base", "", "the blob route, without the sha")
-	ready := flags.String("ready", "", "created once every file is in place and held")
+	ready := flags.String("ready", "", "created once every file is in place and held (or, with --eager, whole)")
+	pendingFlag := flags.String("pending", "", "removed once every file is whole")
+	failedFlag := flags.String("failed", "", "created when a file can't be restored")
+	eager := flags.Bool("eager", false, "fetch everything before ready")
 	uid := flags.Int("uid", 42424, "owner of the files")
 	gid := flags.Int("gid", 42424, "group of the files")
-	probe := flags.Bool("probe", false, "exit 0: this binary can restore")
 	_ = flags.Parse(args)
-	if *probe {
-		return
-	}
 	auth := os.Getenv("STELLA_WORLD_AUTH")
 	os.Unsetenv("STELLA_WORLD_AUTH")
 	if *list == "" || *base == "" || *ready == "" || auth == "" {
@@ -420,10 +517,10 @@ func runRestore(args []string) {
 	}
 	r := &restorer{
 		byInode: map[[2]uint64]*deferredFile{},
-		allDone: make(chan struct{}),
 		base:    *base,
 		auth:    auth,
 		started: time.Now(),
+		failed:  *failedFlag,
 		client: &http.Client{
 			Timeout: 3 * time.Minute,
 			// One connection per worker: ranges over a single HTTP/2 connection share its window.
@@ -431,11 +528,11 @@ func runRestore(args []string) {
 				Proxy:               http.ProxyFromEnvironment,
 				MaxIdleConnsPerHost: workers,
 				MaxConnsPerHost:     workers,
-				ForceAttemptHTTP2:   false,
 				TLSNextProto:        map[string]func(string, *tls.Conn) http.RoundTripper{},
 			},
 		},
 	}
+	r.wake = sync.NewCond(&r.mu)
 	if err := json.Unmarshal(text, &r.files); err != nil {
 		logf("list: %v", err)
 		os.Exit(1)
@@ -445,14 +542,36 @@ func runRestore(args []string) {
 		limit.Cur = limit.Max
 		_ = unix.Setrlimit(unix.RLIMIT_NOFILE, &limit)
 	}
-	fan, fanErr := unix.FanotifyInit(
-		unix.FAN_CLASS_CONTENT|unix.FAN_CLOEXEC|unix.FAN_UNLIMITED_QUEUE|unix.FAN_UNLIMITED_MARKS,
-		unix.O_RDONLY|unix.O_LARGEFILE|unix.O_CLOEXEC,
-	)
-	gate := fanErr == nil
-	r.fan = fan
-	if !gate {
-		logf("fanotify unavailable (%v): fetching everything before ready", fanErr)
+	gate := false
+	if !*eager {
+		fan, fanErr := unix.FanotifyInit(
+			unix.FAN_CLASS_CONTENT|unix.FAN_CLOEXEC|unix.FAN_UNLIMITED_QUEUE|unix.FAN_UNLIMITED_MARKS,
+			unix.O_RDONLY|unix.O_LARGEFILE|unix.O_CLOEXEC,
+		)
+		if fanErr != nil {
+			logf("fanotify unavailable (%v): fetching everything before ready", fanErr)
+		} else {
+			gate = true
+			r.fan = fan
+		}
+	}
+	if gate {
+		// While this holds opens it must outlive memory pressure: if it died, held opens would get part-written files.
+		_ = os.WriteFile("/proc/self/oom_score_adj", []byte("-1000"), 0)
+		// A restore replaced by a newer one (its tree already deleted) refuses what it holds, then goes.
+		stop := make(chan os.Signal, 1)
+		signal.Notify(stop, syscall.SIGTERM, syscall.SIGINT)
+		go func() {
+			<-stop
+			r.mu.Lock()
+			for _, file := range r.files {
+				for _, waiter := range file.waiters {
+					r.respond(waiter, false)
+				}
+				file.waiters = nil
+			}
+			os.Exit(0)
+		}()
 	}
 	if err := r.prepare(*root, *uid, *gid, gate); err != nil {
 		logf("prepare: %v", err)
@@ -462,39 +581,35 @@ func runRestore(args []string) {
 	for _, file := range r.files {
 		bytes += file.Size
 	}
-	if gate {
-		go r.watch()
-		// The task's own work comes first: the download takes what CPU is left.
-		_ = unix.Setpriority(unix.PRIO_PROCESS, 0, 10)
-		if r.pending == 0 {
-			close(r.allDone)
-		}
-	}
 	signalReady := func() {
-		if err := os.WriteFile(*ready, []byte(fmt.Sprintf("files=%d bytes=%d gated=%t prepareMs=%d\n", len(r.files), bytes, gate, time.Since(r.started).Milliseconds())), 0o644); err != nil {
+		if err := os.WriteFile(*ready, []byte(fmt.Sprintf("files=%d bytes=%d gated=%t prepareMs=%d ms=%d\n", len(r.files), bytes, gate, time.Since(r.started).Milliseconds(), time.Since(r.started).Milliseconds())), 0o600); err != nil {
 			logf("ready: %v", err)
 			os.Exit(1)
 		}
 	}
 	if gate {
+		go r.watch()
+		// The task's own work comes first: the download takes what CPU is left.
+		_ = unix.Setpriority(unix.PRIO_PROCESS, 0, 10)
 		signalReady()
 	}
 	if r.pending > 0 {
-		r.download(gate)
-		<-r.allDone
+		r.download()
 	}
 	elapsed := time.Since(r.started)
 	logf("files=%d bytes=%d ms=%d MBps=%.1f failed=%d gated=%t", len(r.files), bytes, elapsed.Milliseconds(), float64(bytes)/elapsed.Seconds()/1e6, r.failures, gate)
-	if !gate {
-		if r.failures > 0 {
+	if r.failures > 0 {
+		if !gate {
 			os.Exit(1)
 		}
-		signalReady()
-		return
-	}
-	if r.failures > 0 {
-		// The failed files stay held (every open is refused) for as long as the container lives, so neither the
-		// task nor its save ever reads one part-written.
+		// The failed files stay held (every open refused) for as long as this lives; the failed flag makes the next
+		// turn restore again. Nothing ever reads one part-written.
 		select {}
+	}
+	if *pendingFlag != "" {
+		_ = os.Remove(*pendingFlag)
+	}
+	if !gate {
+		signalReady()
 	}
 }

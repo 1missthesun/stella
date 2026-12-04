@@ -1836,6 +1836,8 @@ export const attachAgentWorld = async (
         ttlMs: Math.max(1, Math.min(30 * 60_000, args.commandTimeoutMs)),
         timeoutMs: args.commandTimeoutMs,
         view: turnSaveKey(turn),
+        // Large files arrive in the background only when the capability outlives their download.
+        background: args.commandTimeoutMs >= 10 * 60_000,
       });
       if (!materialized.ok) throw new AgentTurnError(materialized.message);
       await session.markWorldMaterialized?.(name).catch(() => undefined);

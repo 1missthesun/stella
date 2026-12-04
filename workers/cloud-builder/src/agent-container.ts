@@ -130,6 +130,8 @@ export const materializeAgentWorld = async (
     ttlMs: number;
     timeoutMs: number;
     view?: string;
+    /** Large files arrive in the background (see worldMaterializationCommand); needs a capability that outlives them. */
+    background?: boolean;
   },
 ): Promise<{ ok: true; timing: Record<string, number> } | { ok: false; message: string; result: ExecResult }> => {
   const capability = await issueWorldCapability({
@@ -148,6 +150,7 @@ export const materializeAgentWorld = async (
       exportUrl: exportUrl.toString(),
       capability,
       ...(args.view !== undefined ? { view: args.view } : {}),
+      ...(args.background ? { background: true } : {}),
     }),
     { timeout: args.timeoutMs },
   );

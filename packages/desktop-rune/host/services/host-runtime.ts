@@ -301,6 +301,7 @@ export async function teardown(options: { keepRuntime?: boolean; settle?: ApplyS
   safe("ui-state-kv", () => state.uiStateKvDispose?.());
   safe("wakeword", () => state.wakewordDispose?.());
   safe("show-stella", () => state.showStella?.dispose?.());
+  await safeAsync("dictation", () => state.dictationDispose?.());
   safe("window-manager", () => state.windowManager?.dispose?.());
   safe("overlay-detach", () => state.overlayController?.detachForSwap?.());
   safe("companion-detach", () => state.companionController?.detachForSwap?.());

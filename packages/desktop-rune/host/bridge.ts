@@ -231,9 +231,13 @@ export function engineApi(request: <T = void>(cmd: string, args?: Record<string,
       start: (gen: number) => request<{ started: true; gen: number }>("dictation.start", { gen }),
       /** Fire and forget: the worker keeps the order and drops audio for a stale `gen`. */
       push: (gen: number, pcm: string) => command({ cmd: "dictation.push", gen, pcm }),
+      /** The same, answered once the worker has taken it: for audio held while the model was on its way,
+       * so a backlog never outruns the engine's bounded queue. */
+      pushAcked: (gen: number, pcm: string) => request<{ gen: number }>("dictation.push", { gen, pcm }),
       finish: (gen: number) => request<{ gen: number; text: string; words: Array<{ word: string; startS: number; endS: number }> }>("dictation.finish", { gen }),
       cancel: (gen: number) => request<{ cancelled: boolean; gen: number }>("dictation.cancel", { gen }),
-      transcribe: (pcm: string) => request<{ text: string; words: Array<{ word: string; startS: number; endS: number }>; audioS: number; decodeMs: number }>("dictation.transcribe", { pcm }),
+      /** A whole 16 kHz mono 16-bit WAV file. */
+      transcribe: (wavPath: string) => request<{ text: string; words: Array<{ word: string; startS: number; endS: number }>; audioS: number; decodeMs: number }>("dictation.transcribe", { wavPath }),
     },
     /** Where the device is, from the OS location service (GeoClue on Linux); rejects where there is none. Accuracy in metres. */
     location: (timeoutMs?: number) => request<{ latitude: number; longitude: number; accuracy: number; source: string }>("location.get", timeoutMs ? { timeoutMs } : {}),

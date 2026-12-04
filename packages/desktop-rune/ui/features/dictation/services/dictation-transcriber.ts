@@ -75,16 +75,19 @@ export const cachedDictationRoute = (): DictationRoute | null =>
   lastRoute !== null && lastRouteAudience !== readBillingAudience() ? null : lastRoute;
 
 /**
- * Paid accounts dictate through Stella (streaming where it can). Without a paid plan, signed out or
- * on Free, Linux and Windows dictate with Stella's own model on this computer, free and with no key
- * (its download may still be under way); macOS keeps Apple's speech after a key someone added.
+ * Linux and Windows dictate with Stella's own model on this computer (free, no key; its download may
+ * still be under way) unless the account is on a paid plan, which dictates through Stella. Until the
+ * plan is known it stays on this computer, so a Free account's speech never goes to the cloud. A key
+ * someone added still wins over it. macOS is unchanged: Stella when signed in, then a key, then
+ * Apple's speech.
  */
 export const resolveDictationRoute = async (): Promise<DictationRoute> => {
   const generation = routeGeneration;
   const audience = readBillingAudience();
+  const paid = audience !== null && audience !== "free";
   const token = await getAuthToken().catch(() => null);
-  const localModel = await localModelDictation();
-  const cloud = token !== null && !(localModel && audience === "free");
+  const localModel = process.platform !== "darwin" && !(token && paid) && (await localModelDictation());
+  const cloud = token !== null && !localModel;
   const managed = cloud ? await loadManagedAvailability() : null;
   const route: DictationRoute =
     cloud && managed?.streaming
@@ -196,7 +199,7 @@ export const transcribeDictation = async (
   try {
     return spokenWords(await transcribeWithRoute(wav, signal, recording));
   } catch (error) {
-    if (lastRoute === "on-device") throw error;
+    if (cachedDictationRoute() === "on-device") throw error;
     return await transcribeWithFallback(wav, error, signal);
   }
 };
@@ -206,7 +209,7 @@ const transcribeWithRoute = async (
   signal?: AbortSignal,
   recording?: string,
 ): Promise<string> => {
-  const route = lastRoute ?? (await resolveDictationRoute());
+  const route = cachedDictationRoute() ?? (await resolveDictationRoute());
   if (route === "on-device") return (await transcribeOnDevice(wav)).text;
   if (route === "managed" || route === "streaming") {
     try {

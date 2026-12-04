@@ -676,6 +676,7 @@ export const registerBootstrapIpcHandlers = (context, resetFlows) => {
         },
     });
     isDictationActive = () => Boolean(dictationTap.isActive?.());
+    state.dictationDispose = dictationTap.dispose;
     services.globalInputHook.setDictationTapHandlers({ isEnabled: dictationTap.isEnabled, toggle: dictationTap.toggle });
     const showStella = createShowStellaApi({
         getStellaDataDir: lifecycle.getStellaDataDir,

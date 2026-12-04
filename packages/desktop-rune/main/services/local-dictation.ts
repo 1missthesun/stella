@@ -7,11 +7,19 @@
 // the model has arrived. The model sits in the engine's memory (~500 MB) only while it's in use:
 // it loads when the pointer is on the microphone or a dictation starts (well under a second), and
 // unloads IDLE_UNLOAD_MS after the last dictation, so an idle Stella holds none of it.
+//
+// The engine runs one session at a time, so sessions take turns (`turn`): a dictation sent while the
+// model was still downloading keeps its place and is transcribed before the next one, which holds its
+// audio until then.
 
 import type {
   OnDeviceDictationStatus,
   OnDeviceTranscript,
 } from "@stella/contracts/desktop/desktop-types";
+import { randomUUID } from "node:crypto";
+import { promises as fs } from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { engine } from "../../host/platform/engine.ts";
 import { PHONON_MODEL, PhononModel, type ModelState } from "./local-dictation-model.js";
 
@@ -47,43 +55,24 @@ type Session = {
   id: string;
   owner: number;
   gen: number;
+  /** Audio not yet handed to the engine (base64), in order. */
   held: string[];
   heldBytes: number;
-  started: boolean;
+  /** `dictation.start` is on its way to the engine: a cancel from now on must reach the engine too. */
+  startIssued: boolean;
+  /** The engine has the session and everything held: new audio goes straight there. */
+  live: boolean;
+  /** The person stopped talking (finish called): a newer dictation no longer replaces it. */
   closed: boolean;
   failure: Error | null;
   opened: Promise<void>;
+  /** Lets the next session take the engine. */
+  release: () => void;
 };
 
 const toBase64 = (pcm: ArrayBuffer | Uint8Array): string => {
   const bytes = pcm instanceof Uint8Array ? pcm : new Uint8Array(pcm);
   return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("base64");
-};
-
-/** The samples of a 16 kHz mono 16-bit WAV (what the UI's PcmRecording writes). */
-const wavPcm = (wav: ArrayBuffer | Uint8Array): Buffer => {
-  const bytes = wav instanceof Uint8Array ? wav : new Uint8Array(wav);
-  const buf = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  if (buf.toString("ascii", 0, 4) !== "RIFF" || buf.toString("ascii", 8, 12) !== "WAVE") {
-    throw new LocalDictationError("Dictation audio isn't a WAV recording.", "bad-audio");
-  }
-  let offset = 12;
-  let format: { channels: number; rate: number; bits: number } | null = null;
-  while (offset + 8 <= buf.length) {
-    const id = buf.toString("ascii", offset, offset + 4);
-    const size = buf.readUInt32LE(offset + 4);
-    const body = offset + 8;
-    if (id === "fmt ") format = { channels: buf.readUInt16LE(body + 2), rate: buf.readUInt32LE(body + 4), bits: buf.readUInt16LE(body + 14) };
-    if (id === "data") {
-      if (!format || format.channels !== 1 || format.rate !== 16_000 || format.bits !== 16) {
-        throw new LocalDictationError("Dictation audio must be 16 kHz mono 16-bit.", "bad-audio");
-      }
-      const pcm = buf.subarray(body, Math.min(buf.length, body + size));
-      return pcm.byteLength % 2 === 0 ? pcm : pcm.subarray(0, pcm.byteLength - 1);
-    }
-    offset = body + size + (size % 2);
-  }
-  throw new LocalDictationError("Dictation audio has no samples.", "bad-audio");
 };
 
 const words = (list: Array<{ word: string; startS: number; endS: number }> | undefined) =>
@@ -97,10 +86,14 @@ const withTimeout = <T>(work: Promise<T>, ms: number, message: string): Promise<
   return Promise.race([work, timeout]).finally(() => clearTimeout(timer));
 };
 
+const notRunning = () => new LocalDictationError("Stella's engine isn't running.", "engine");
+
 export class LocalDictation {
   private readonly model = new PhononModel();
   private readonly sessions = new Map<string, Session>();
   private nextGen = Math.floor(Date.now() / 1000) % 1_000_000;
+  /** Resolves when the engine is free for the next session. */
+  private turn: Promise<void> = Promise.resolve();
   /** The model path the engine holds, as far as this host knows. */
   private loaded: string | null = null;
   private loading: Promise<void> | null = null;
@@ -164,23 +157,33 @@ export class LocalDictation {
       throw new LocalDictationError("Dictation on this computer needs a newer Stella engine.", "unsupported");
     }
     this.cancel(sessionId);
-    // The engine runs one session at a time: a new dictation replaces one still open.
-    for (const id of [...this.sessions.keys()]) this.cancel(id);
+    // A dictation still recording is abandoned by a new one; one already stopped keeps its turn.
+    for (const [id, other] of this.sessions) if (!other.closed) this.cancel(id);
     this.clearIdle();
+    let release: () => void = () => undefined;
+    const done = new Promise<void>((resolve) => {
+      release = resolve;
+    });
     const session: Session = {
       id: sessionId,
       owner,
       gen: (this.nextGen += 1),
       held: [],
       heldBytes: 0,
-      started: false,
+      startIssued: false,
+      live: false,
       closed: false,
       failure: null,
       opened: Promise.resolve(),
+      release,
     };
-    session.opened = this.open(session).catch((error: Error) => {
-      session.failure = error;
-    });
+    const previous = this.turn;
+    this.turn = previous.then(() => done);
+    session.opened = previous
+      .then(() => this.open(session))
+      .catch((error: Error) => {
+        session.failure = error;
+      });
     this.sessions.set(sessionId, session);
   }
 
@@ -189,7 +192,7 @@ export class LocalDictation {
     if (!session || session.owner !== owner || session.closed) return;
     if (pcm.byteLength === 0) return;
     const chunk = toBase64(pcm);
-    if (session.started) {
+    if (session.live) {
       engine()?.dictation.push(session.gen, chunk);
       return;
     }
@@ -207,27 +210,29 @@ export class LocalDictation {
     try {
       await withTimeout(session.opened, SETUP_WAIT_MS, "Dictation on this computer took too long to get ready.");
       if (session.failure) throw session.failure;
-      if (this.sessions.get(sessionId) !== session) {
-        throw new LocalDictationError("Dictation was cancelled.", "cancelled");
-      }
+      if (this.sessions.get(sessionId) !== session) throw new LocalDictationError("Dictation was cancelled.", "cancelled");
       const api = engine();
-      if (!api) throw new LocalDictationError("Stella's engine isn't running.", "engine");
+      if (!api) throw notRunning();
       const result = await withTimeout(api.dictation.finish(session.gen), FINISH_TIMEOUT_MS, "Dictation on this computer took too long.");
       return { text: (result.text ?? "").trim(), words: words(result.words) };
+    } catch (error) {
+      // Whatever failed, the engine must not keep this session open in front of the next one.
+      if (session.startIssued) void engine()?.dictation.cancel(session.gen).catch(() => undefined);
+      throw error;
     } finally {
-      if (this.sessions.get(sessionId) === session) this.sessions.delete(sessionId);
-      this.touch();
+      this.forget(session);
     }
   }
 
   cancel(sessionId: string): void {
     const session = this.sessions.get(sessionId);
     if (!session) return;
-    this.sessions.delete(sessionId);
     session.closed = true;
     session.held = [];
-    if (session.started) void engine()?.dictation.cancel(session.gen).catch(() => undefined);
-    this.touch();
+    session.heldBytes = 0;
+    // The engine keeps the order it's sent things in: this cancel lands before any later session's start.
+    if (session.startIssued) void engine()?.dictation.cancel(session.gen).catch(() => undefined);
+    this.forget(session);
   }
 
   cancelOwnedBy(owner: number): void {
@@ -240,51 +245,72 @@ export class LocalDictation {
     if (!engineHasLocalDictation() || !engine()) {
       throw new LocalDictationError("Dictation on this computer needs a newer Stella engine.", "unsupported");
     }
-    const pcm = wavPcm(wav);
+    const bytes = wav instanceof Uint8Array ? wav : new Uint8Array(wav);
     this.busy += 1;
     this.clearIdle();
+    // The engine reads the recording from a private file: a long one is more than its message queue takes.
+    const file = path.join(os.tmpdir(), `stella-dictation-${randomUUID()}.wav`);
     try {
-      const file = await withTimeout(this.model.ensure(), SETUP_WAIT_MS, "Dictation on this computer took too long to get ready.");
-      await this.load(file);
+      await fs.writeFile(file, bytes, { mode: 0o600 });
+      const model = await withTimeout(this.model.ensure(), SETUP_WAIT_MS, "Dictation on this computer took too long to get ready.");
+      await this.load(model);
       const api = engine();
-      if (!api) throw new LocalDictationError("Stella's engine isn't running.", "engine");
-      if (pcm.byteLength === 0) return { text: "", words: [] };
-      const result = await withTimeout(api.dictation.transcribe(pcm.toString("base64")), FINISH_TIMEOUT_MS * 4, "Dictation on this computer took too long.");
+      if (!api) throw notRunning();
+      const result = await withTimeout(api.dictation.transcribe(file), FINISH_TIMEOUT_MS * 4, "Dictation on this computer took too long.");
       return { text: (result.text ?? "").trim(), words: words(result.words) };
     } finally {
+      await fs.rm(file, { force: true }).catch(() => undefined);
       this.busy -= 1;
       this.touch();
     }
   }
 
-  dispose(): void {
+  /** Cancels what's open and stops the download, waiting until it has let go of its files. */
+  async dispose(): Promise<void> {
     for (const id of [...this.sessions.keys()]) this.cancel(id);
     this.clearIdle();
-    this.model.dispose();
+    await this.model.dispose();
   }
 
+  private forget(session: Session): void {
+    if (this.sessions.get(session.id) === session) this.sessions.delete(session.id);
+    session.release();
+    this.touch();
+  }
+
+  /** Runs when it's this session's turn: the model, the engine session, then the audio held so far. */
   private async open(session: Session): Promise<void> {
+    const current = () => this.sessions.get(session.id) === session;
+    if (!current()) return;
     const file = await this.model.ensure();
-    if (!this.sessions.has(session.id)) return;
+    if (!current()) return;
     await this.load(file);
-    if (!this.sessions.has(session.id)) return;
+    if (!current()) return;
     const api = engine();
-    if (!api) throw new LocalDictationError("Stella's engine isn't running.", "engine");
+    if (!api) throw notRunning();
+    session.startIssued = true;
     await api.dictation.start(session.gen);
-    if (!this.sessions.has(session.id)) {
+    // Cancelled while the start was on its way: its cancel went out before or after the start; send one
+    // more after it, so the engine never keeps this session.
+    if (!current()) {
       void api.dictation.cancel(session.gen).catch(() => undefined);
       return;
     }
-    session.started = true;
-    for (const chunk of session.held.splice(0)) api.dictation.push(session.gen, chunk);
-    session.heldBytes = 0;
+    // Each held chunk is answered before the next goes, so a long backlog never overruns the engine's
+    // queue; audio arriving meanwhile joins the end of it.
+    while (current() && session.held.length > 0) {
+      const chunk = session.held.shift()!;
+      session.heldBytes = Math.max(0, session.heldBytes - Math.floor((chunk.length * 3) / 4));
+      await api.dictation.pushAcked(session.gen, chunk);
+    }
+    if (current()) session.live = true;
   }
 
   private load(file: string): Promise<void> {
     if (this.loaded === file) return Promise.resolve();
     if (this.loading) return this.loading;
     const api = engine();
-    if (!api) return Promise.reject(new LocalDictationError("Stella's engine isn't running.", "engine"));
+    if (!api) return Promise.reject(notRunning());
     const started = Date.now();
     const loading = api.dictation
       .load(file)

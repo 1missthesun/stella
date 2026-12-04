@@ -355,6 +355,12 @@ export const createDictationApi = (options) => {
             watchedSenders.delete(id);
             onDevice.cancelOwnedBy(id);
         });
+        // A crashed or reloaded page keeps its sender but forgets its sessions: end them, as capture does.
+        sender.on("render-process-gone", () => onDevice.cancelOwnedBy(id));
+        sender.on("did-start-navigation", (details) => {
+            if (details.isMainFrame && !details.isSameDocument)
+                onDevice.cancelOwnedBy(id);
+        });
     };
     const stringList = (value) => Array.isArray(value) ? value.filter((item) => typeof item === "string").slice(0, 8) : [];
 
@@ -362,7 +368,7 @@ export const createDictationApi = (options) => {
 
 
     app.on("browser-window-focus", () => onDevice.invalidate());
-    app.once("will-quit", () => onDevice.dispose());
+    app.once("will-quit", () => void onDevice.dispose());
     app.once("will-quit", () => capture.dispose());
     let captureOwner = null;
     const watchedCaptureSenders = new WeakSet();
@@ -393,6 +399,11 @@ export const createDictationApi = (options) => {
             currentShortcut === TAP_DICTATION_SHORTCUT,
         toggle: toggleDictation,
         isActive: () => dictationActive || Boolean(openRouterTranscription),
+        /** Linux and Windows: ends this generation's local dictations and stops the model download, waiting for it to let go of its files (host swap). */
+        dispose: async () => {
+            if (onDevice instanceof LocalDictation)
+                await onDevice.dispose();
+        },
         api: {
             dictation: {
                 /** @type {(payload: { requestId: string; wav: ArrayBuffer }) => { text: string } | Promise<{ text: string }>} */

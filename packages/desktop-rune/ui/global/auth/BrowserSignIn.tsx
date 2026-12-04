@@ -61,10 +61,11 @@ export function BrowserSignIn({ autoStart = false, from: shownFrom }: { autoStar
     if (phase !== "opening") return;
     autoStarted = true;
     let current = true;
-    recordAnonymousCount({ type: "signin_started", from });
     void window.desktop!.system.startBrowserSignIn()
       .catch((): BrowserSignInResult => ({ ok: false, reason: "start_failed" }))
       .then((result) => {
+        // Counted once the browser really opened, whether or not this dialog is still shown.
+        if (result.ok) recordAnonymousCount({ type: "signin_started", from });
         if (!current) return;
         if (result.ok) setPhase("waiting");
         else settle(result, "idle");

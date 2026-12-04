@@ -4,7 +4,7 @@ import { CloudAppsSync } from "@/features/cloud/CloudAppsSync";
 import { useCloudApps, type CloudAppsState } from "@/features/cloud/use-cloud-apps";
 import { useLocalOwnerMode } from "@/platform/backend/use-backend-view";
 import { useT } from "@/shared/i18n";
-import { SIGN_IN_TOAST_ACTION } from "@/shared/lib/auth-cta";
+import { openSignInDialogFrom } from "@/global/auth/sign-in-from";
 import { dispatchComposeText } from "@/shared/lib/stella-orb-chat";
 import type { IndexedView } from "@stella/contracts/backend/view-index";
 import { CloudAppsLibrary } from "../../apps/CloudAppsLibrary";
@@ -103,7 +103,7 @@ function AppsLibraryBody({ state, owned, views, viewsFailed, shelf }: { state: C
   const loading = owned && !hasViews && state.apps.length === 0 && ((views === undefined && !viewsFailed) || (state.signedIn && state.phase === "loading"));
   const showLoading = useDelayed(loading, LOADING_REVEAL_MS);
 
-  if (!owned) return <EmptyState motif="apps" title={t("app.apps.signedOutTitle")} body={t("app.apps.signedOutBody")} action={{ label: t("common.signIn"), icon: Icons.stella.LogIn, onClick: SIGN_IN_TOAST_ACTION.onClick }} />;
+  if (!owned) return <EmptyState motif="apps" title={t("app.apps.signedOutTitle")} body={t("app.apps.signedOutBody")} action={{ label: t("common.signIn"), icon: Icons.stella.LogIn, onClick: () => openSignInDialogFrom("capability") }} />;
   if (hasViews || state.apps.length > 0) {
     const listed = (views ?? []).filter((view) => (viewKindOf(view) === "app") === (shelf === "apps"));
     // Cloud Apps (from before views) are apps.

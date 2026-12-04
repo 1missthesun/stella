@@ -5,7 +5,7 @@ import { music, useMusic, type MusicProblem, type MusicSong } from "@/features/m
 import { planUsageDialog } from "@/global/billing/plan-usage-dialog-store";
 import { useDocumentVisible } from "@/shared/hooks/use-document-visible";
 import { useT } from "@/shared/i18n";
-import { SIGN_IN_TOAST_ACTION } from "@/shared/lib/auth-cta";
+import { openSignInDialogFrom } from "@/global/auth/sign-in-from";
 import { useReducedMotion } from "@/shared/lib/interface-preferences";
 import { Button, Icon, Icons, TextField, useRetainedSurfaceActive, useSurfaceCovered, type IconData } from "../../kit";
 import { derive, mixOklch, useTokens } from "../../theme";
@@ -216,7 +216,7 @@ function ProblemRow({ problem }: { problem: MusicProblem }) {
   const look = useMusicLook();
   const content =
     problem.kind === "sign-in"
-      ? { text: t("music.problem.signIn"), action: t("common.signIn"), run: () => SIGN_IN_TOAST_ACTION.onClick() }
+      ? { text: t("music.problem.signIn"), action: t("common.signIn"), run: () => openSignInDialogFrom("capability") }
       : problem.kind === "plan"
         ? { text: t("music.problem.plan"), action: t("music.problem.seePlans"), run: () => planUsageDialog.openPlans() }
         : problem.kind === "limit"

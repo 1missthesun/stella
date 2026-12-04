@@ -8,7 +8,7 @@ import { useCurrentUser } from "@/global/auth/hooks/use-current-user";
 import { useNickname } from "@/global/auth/hooks/use-nickname";
 import { openSignOutDialog } from "@/global/auth/SignOutDialog";
 import { useAuthBootstrapState } from "@/global/auth/BackendAuthProvider";
-import { SIGN_IN_TOAST_ACTION } from "@/shared/lib/auth-cta";
+import { openSignInDialogFrom } from "@/global/auth/sign-in-from";
 import { DropdownMenu, Icons, MenuItem, MenuSeparator } from "../../kit";
 import { fontSize, look, useTokens } from "../../theme";
 import { GroupIcon, TopbarButton } from "../topbar/chrome";
@@ -132,7 +132,7 @@ export const ShellTopBarAccount = ({ onSignIn }: { onSignIn?: () => void }) => {
         <SettingsMenuItems destinations={destinations} withPlan={!selfHosted} />
         <MenuSeparator />
         {sessionPaused ? (
-          <MenuItem id="settings-menu-sign-in" icon={Icons.nav.CustomLogIn} onSelect={SIGN_IN_TOAST_ACTION.onClick}>
+          <MenuItem id="settings-menu-sign-in" icon={Icons.nav.CustomLogIn} onSelect={() => openSignInDialogFrom("top_bar")}>
             {t("common.signIn")}
           </MenuItem>
         ) : null}

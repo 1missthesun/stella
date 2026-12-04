@@ -648,15 +648,19 @@ export abstract class OwnerGateDeviceSockets extends OwnerGateBase {
     now: number,
   ): Promise<void> {
     const seen = Math.min(now, this.lastSeenAt(socket, attachment));
-    this.ctx.storage.sql.exec(
-      `UPDATE device_presence
-         SET connected = 0, ready = 0, updated_at = ?, last_seen_at = MAX(last_seen_at, ?)
-       WHERE device_id = ? AND connection_id = ?`,
-      now,
-      seen,
-      attachment.deviceId,
-      attachment.connectionId,
-    );
+    const updated = this.ctx.storage.sql
+      .exec<{ connection_id: string }>(
+        `UPDATE device_presence
+           SET connected = 0, ready = 0, updated_at = ?, last_seen_at = MAX(last_seen_at, ?)
+         WHERE connected = 1 AND device_id = ? AND connection_id = ?
+         RETURNING connection_id`,
+        now,
+        seen,
+        attachment.deviceId,
+        attachment.connectionId,
+      )
+      .toArray();
+    if (updated.length === 0) return;
     if (this.presenceCache !== null) {
       const cached = this.presenceCache.get(attachment.deviceId);
       if (cached && cached.connectionId === attachment.connectionId) {

@@ -23,6 +23,21 @@ type CheckPayload = { deviceId: string; lostAt: number; connectionId?: string; n
 
 const SAME_ABSENCE_MS = 3 * 60_000;
 
+const sameAbsence = (
+  prior: Partial<CheckPayload> | undefined,
+  current: { connectionId?: string | undefined; lostAt?: number | undefined },
+  now: number,
+): boolean => {
+  if (!prior) return false;
+  if (current.connectionId || prior.connectionId) {
+    return prior.connectionId === current.connectionId;
+  }
+  return (
+    typeof prior.lostAt === "number" &&
+    Math.abs((current.lostAt ?? now) - prior.lostAt) < SAME_ABSENCE_MS
+  );
+};
+
 const deviceLost = (
   ctx: OwnerContext,
   args: { deviceId: string; connectionId?: string | undefined },
@@ -37,12 +52,9 @@ const deviceLost = (
   if (!hasRunning) return { scheduled: false };
   const pending = ctx.db.one<{ payload: string }>("SELECT payload FROM owner_jobs WHERE id = ?", jobId(args.deviceId));
   const prior = pending ? (JSON.parse(pending.payload) as Partial<CheckPayload>) : undefined;
-  const same = prior
-    ? args.connectionId || prior.connectionId
-      ? prior.connectionId === args.connectionId
-      : typeof prior.lostAt === "number" && ctx.now - prior.lostAt < SAME_ABSENCE_MS
-    : false;
-  if (same) return { scheduled: false };
+  if (sameAbsence(prior, { connectionId: args.connectionId, lostAt: ctx.now }, ctx.now)) {
+    return { scheduled: false };
+  }
   ctx.jobs.schedule(
     DEVICE_OFFLINE_JOB,
     ctx.now + DEVICE_OFFLINE_NOTE_AFTER_MS,
@@ -198,6 +210,14 @@ const check = async (ctx: OwnerContext, payload: unknown): Promise<void> => {
     conversationsNoted += 1;
   }
   if (leadsNoted === 0 && conversationsNoted === 0) return;
+  const currentRow = ctx.db.one<{ payload: string }>(
+    "SELECT payload FROM owner_jobs WHERE id = ?",
+    jobId(deviceId),
+  );
+  const current = currentRow
+    ? (JSON.parse(currentRow.payload) as Partial<CheckPayload>)
+    : undefined;
+  if (!current || !sameAbsence(current, absence, ctx.now)) return;
   ctx.jobs.schedule(DEVICE_OFFLINE_JOB, ctx.now + NOTED_MARKER_MS, { ...absence, deviceId, lostAt: lostAt ?? ctx.now, noted: true } satisfies CheckPayload, {
     id: jobId(deviceId),
   });

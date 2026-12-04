@@ -28,8 +28,6 @@ const EXCLUDED_PATHS = [
   "workers",
   "packaging",
   "packages/desktop/resources/models",
-  "packages/desktop-rune/ui/assets/fonts",
-  "packages/desktop-rune/web",
   "packages/executor-cloud",
   "packages/mobile",
   "packages/mobile-screenshots",

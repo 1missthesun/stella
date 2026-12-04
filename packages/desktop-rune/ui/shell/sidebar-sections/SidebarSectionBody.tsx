@@ -9,7 +9,6 @@ import { UpdatesSection } from "./UpdatesSection";
 import { EmailSection } from "./EmailSection";
 import { MusicSection } from "./MusicSection";
 import { ScheduleSection } from "./ScheduleSection";
-import { MeetingsSection } from "./MeetingsSection";
 import { FilesSection } from "./FilesSection";
 import { CloudBrowserTakeoverSection } from "./CloudBrowserTakeoverSection";
 import { TopInsetContext, useTopInset } from "../top-inset";
@@ -35,7 +34,6 @@ const renderBrowserSection = () => (
   </BelowGlass>
 );
 const renderUpdatesSection = () => <UpdatesSection />;
-const renderMeetingsSection = () => <MeetingsSection />;
 
 /** Each sidebar section defers mounting until first opened, then stays retained on the stage. */
 export const SidebarSectionBody = memo(function SidebarSectionBody() {
@@ -83,9 +81,6 @@ export const SidebarSectionBody = memo(function SidebarSectionBody() {
             </BelowGlass>
           )}
         />
-      </RetainedSurface>
-      <RetainedSurface id="sidebar-section-meetings" active={activeSection === "meetings"} layered>
-        <DeferredDisplayContent render={renderMeetingsSection} />
       </RetainedSurface>
       <RetainedSurface id="sidebar-section-schedule" active={activeSection === "schedule"} layered>
         <DeferredDisplayContent render={() => <ScheduleSection active={activeSection === "schedule"} />} />

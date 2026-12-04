@@ -11,7 +11,7 @@ use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 
 use rune::{El, Spring};
-use rune::compose::{Compositor, DeviceKey, Frame};
+use rune::compose::{Compositor, DeviceKey, Frame, GpuHandle};
 use rune::render::{EffectPhase, EffectSite, Instance, KIND_EFFECT, KIND_LAYER, KIND_LAYER_END};
 use rune_fx::{Fx, FxBlend, FxFrame, FxLayer, FxOptions, FxRenderer, FxSlot, GlassUnion, LensParams, ParamKind, Rgb, Shape, Stops, Value};
 use rune_light::{Light, LightRenderer, Prim, Scene, Settings};
@@ -32,7 +32,7 @@ const OCCLUDER: f32 = 3.0;
 const CONTENT_LENS: f32 = 4.0;
 
 /// How far a lens's shadow and rim may paint past its shape, in points.
-const GLASS_BLEED: f32 = 28.0;
+const GLASS_BLEED: f32 = 24.0;
 /// A lens with no drop shadow paints only its anti-aliased edge (2 pt fringe).
 const GLASS_BLEED_SHADOWLESS: f32 = 2.0;
 /// How far past its shape a lens reads, before its frost: its bleed and rim/local-luminance bend.
@@ -41,6 +41,32 @@ const GLASS_REACH_SHADOWLESS: f32 = GLASS_BLEED_SHADOWLESS + 16.0;
 /// How far a group's union bulges past its members' shapes where they bridge (rune-fx
 /// prepares a union's bounds 28 pt out).
 const UNION_BRIDGE: f32 = 28.0;
+
+/// Effective blur sigma in points matching `rune-fx`'s surface-size frost scaling (`size_k`).
+fn effective_frost_pt(lens: &LensParams, w: f32, h: f32) -> f32 {
+    let size_k = if lens.perceptual && lens.veil >= 0.25 {
+        let min_dim = w.min(h);
+        let t = ((min_dim - 50.0) / 60.0).clamp(0.0, 1.0);
+        0.62 + 0.38 * (t * t * (3.0 - 2.0 * t))
+    } else {
+        1.0
+    };
+    lens.frost_blur_pt() * size_k
+}
+
+/// Shortest axis-aligned distance between two rects (0 when touching or overlapping).
+fn rect_gap(a: rune_fx::Rect, b: rune_fx::Rect) -> f32 {
+    let dx = (a.x - (b.x + b.w)).max(b.x - (a.x + a.w)).max(0.0);
+    let dy = (a.y - (b.y + b.h)).max(b.y - (a.y + a.h)).max(0.0);
+    dx.hypot(dy)
+}
+
+fn union_k_of(layer_idx: usize, layers: &[FxLayer]) -> f32 {
+    match layers[layer_idx].fx {
+        Fx::Distort(rune_fx::DistortParams::Lens(l)) => l.union_k.max(0.0),
+        _ => 0.0,
+    }
+}
 
 /// Built-in brightness multiplier for the Liquid Glass pointer-press specular flash
 /// (40% of Apple's full white bloom; jelly squish/swell stays unchanged).
@@ -54,6 +80,7 @@ pub enum Effect {
         lens: LensParams,
         merge: Option<[f32; 5]>,
         group: Option<String>,
+        plane: Option<String>,
         morph: Option<MorphSpec>,
         /// Interactive pointer-press jelly ripple (Apple `.interactive()`). `None`: enabled
         /// automatically when the element listens to `press` or `drag`.
@@ -254,11 +281,12 @@ fn glass(v: &J) -> Result<Effect, String> {
     let mut lens = LensParams { continuous: true, ..LensParams::default() };
     let mut merge = None;
     let mut group = None;
+    let mut plane = None;
     let mut morph: Option<MorphSpec> = None;
     let mut interactive: Option<bool> = None;
     let Some(o) = v.as_object() else {
         return match v {
-            J::Bool(true) => Ok(Effect::Glass { lens, merge, group, morph, interactive }),
+            J::Bool(true) => Ok(Effect::Glass { lens, merge, group, plane, morph, interactive }),
             _ => Err("`glass` is true or an object".into()),
         };
     };
@@ -284,6 +312,11 @@ fn glass(v: &J) -> Result<Effect, String> {
             ("interactive", _) => interactive = Some(val.as_bool().ok_or("glass `interactive` is true or false")?),
             ("unionK" | "spacing", Some(x)) => lens.union_k = x,
             ("group", _) => group = Some(val.as_str().ok_or("glass `group` is a string")?.to_owned()),
+            ("plane", _) => {
+                if !val.is_null() {
+                    plane = Some(val.as_str().ok_or("glass `plane` is a string")?.to_owned());
+                }
+            }
             ("morphFrom", _) => {
                 let from = match val {
                     J::String(k) => Some(k.clone()),
@@ -318,7 +351,10 @@ fn glass(v: &J) -> Result<Effect, String> {
             ("merge", _) => {
                 let m = val.as_object().ok_or("glass `merge` is {x, y, w, h, radius}")?;
                 let (x, y, w, h) = (num(m, "x").unwrap_or(0.0), num(m, "y").unwrap_or(0.0), num(m, "w").unwrap_or(0.0), num(m, "h").unwrap_or(0.0));
-                merge = Some([x, y, w, h, num(m, "radius").unwrap_or(w.min(h) * 0.5)]);
+                if x.is_finite() && y.is_finite() && w.is_finite() && h.is_finite() && w > 0.0 && h > 0.0 {
+                    let r = num(m, "radius").unwrap_or(w.min(h) * 0.5);
+                    merge = Some([x, y, w, h, if r.is_finite() { r.max(0.0) } else { w.min(h) * 0.5 }]);
+                }
             }
             (k, _) => return Err(format!("glass has no `{k}`")),
         }
@@ -326,7 +362,7 @@ fn glass(v: &J) -> Result<Effect, String> {
     if morph.is_some() && !o.contains_key("morphFrom") {
         return Err("glass `morphMotion` / `morphUnified` needs `morphFrom`".into());
     }
-    Ok(Effect::Glass { lens, merge, group, morph, interactive })
+    Ok(Effect::Glass { lens, merge, group, plane, morph, interactive })
 }
 
 const RESERVED: &[&str] = &["fill", "preset", "place", "inset", "opacity", "seed", "blend"];
@@ -446,6 +482,10 @@ pub fn has_fx(p: &Props) -> bool {
     p.fx.as_ref().is_some_and(|f| !f.0.is_empty()) || p.light.is_some() || p.lit.is_some()
 }
 
+pub fn has_glass(p: &Props) -> bool {
+    p.fx.as_ref().is_some_and(|f| f.0.iter().any(|s| matches!(s.effect, Effect::Glass { .. })))
+}
+
 fn slot(id: u32, index: usize, role: f32, inset: f32, p: &Props) -> El {
     let mut e = rune::effect(id).effect_data([index as f32, role, 0.0, 0.0]).pin(Some(inset), Some(inset), Some(inset), Some(inset)).key(format!("fx{id}.{role}.{index}"));
     if let Some(c) = p.corners {
@@ -469,12 +509,13 @@ pub fn without_chrome(p: &Props) -> Props {
 }
 
 /// The slots painted under the element's children: its occluder mark (`lit`) and its `fx` layers
-/// placed under (the default).
-pub fn under(mut e: El, id: u32, p: &Props) -> El {
+/// placed under (the default). `rides`: a morph whose content rides its glass (`view::rides`),
+/// whose border and shadows come in on the glass's own clock too (`Ride::chrome`).
+pub fn under(mut e: El, id: u32, p: &Props, rides: bool) -> El {
     if let Some(spring) = morph_spring(p)
         && (p.border.is_some() || p.shadow.is_some() || p.shadows.is_some())
     {
-        e = e.child(crate::view::reveal_chrome(morph_chrome(id, p), spring));
+        e = e.child(if rides { morph_chrome(id, p).live_opacity(&chrome_live(id)) } else { crate::view::reveal_chrome(morph_chrome(id, p), spring) });
     }
     if p.lit.is_some() {
         e = e.child(slot(id, 0, OCCLUDER, 0.0, p));
@@ -494,7 +535,7 @@ pub fn over(mut e: El, id: u32, p: &Props) -> El {
         for (i, s) in list.0.iter().enumerate().filter(|(_, s)| s.over) {
             e = e.child(layer_slot(id, i, s, p));
         }
-        if LENSED.with(|l| l.borrow().contains(&id))
+        if LENSED.with(|l| l.borrow().values().any(|w| w.contains(&id)))
             && let Some((i, s)) = list.0.iter().enumerate().find(|(_, s)| matches!(s.effect, Effect::Glass { morph: Some(_), .. }))
         {
             e = e.child(slot(id, i, CONTENT_LENS, s.inset, p).effect_backdrop(true).transition(rune::Transition::none()));
@@ -509,10 +550,20 @@ pub fn over(mut e: El, id: u32, p: &Props) -> El {
 fn layer_slot(id: u32, i: usize, s: &FxSpec, p: &Props) -> El {
     let mut e = slot(id, i, LAYER, s.inset, p);
     if s.backdrop() {
-        e = e.effect_backdrop(true);
+        // The compositor multiplies `i.fill[3]` directly (`render`), so let Rune carry opacity
+        // on the effect slot instead of wrapping it in an isolated layer with no backdrop.
+        e = e.effect_backdrop(true).effect_applies_opacity(true);
     }
-    if let Effect::Glass { lens, morph, .. } = &s.effect {
-        let bleed = if lens.shadow > 0.0 { GLASS_BLEED } else { GLASS_BLEED_SHADOWLESS };
+    if let Effect::Glass { lens, morph, interactive, .. } = &s.effect {
+        let bleed = if lens.shadow > 0.0 {
+            GLASS_BLEED
+        } else if is_interactive_glass(*interactive, p) {
+            // Interactive press jelly swells up to 5.2 pt + 1.4 pt lean; keep slot bleed covering it
+            // so partial frames during press ripples never clip the swollen pill edge.
+            8.0
+        } else {
+            GLASS_BLEED_SHADOWLESS
+        };
         let reach = if lens.shadow > 0.0 { GLASS_REACH } else { GLASS_REACH_SHADOWLESS };
         e = e.effect_bleed(bleed);
         // A lens reads the page only around itself (its rim bend and frost); a morphing one is
@@ -520,10 +571,8 @@ fn layer_slot(id: u32, i: usize, s: &FxSpec, p: &Props) -> El {
         if morph.is_none() && lens.magnification >= 1.0 {
             e = crate::windows::backdrop_reach(e, reach + 4.0 * lens.frost_blur_pt());
         }
-    }
-    // A fade would draw the lens in a layer of its own, with no backdrop to bend; the morph is
-    // its entrance.
-    if matches!(s.effect, Effect::Glass { morph: Some(_), .. }) {
+        // A fade would draw the lens in a layer of its own, with no backdrop to bend; glass
+        // enters via its morph or parent scale, never an isolated opacity fade.
         e = e.transition(rune::Transition::none());
     }
     e
@@ -544,6 +593,7 @@ fn effect_mark(i: &Instance) -> u32 {
 }
 
 /// Where a lens reads below it, in points: its drawn shapes' bounds and how far past them.
+#[derive(Clone, Copy)]
 struct Reach {
     bounds: [f32; 4],
     pt: f32,
@@ -563,13 +613,10 @@ impl Reach {
 }
 
 /// One `fx` layer on screen this frame: its index among the frame's instances, the FxRenderer layer,
-/// and its optional backdrop cohort (`Renderer::set_backdrop_cohorts`, non-zero for disjoint chrome glass
-/// lenses floating on the same plane so sibling controls share one backdrop split).
+/// and whether it draws without a backdrop (phone stage glass, `no_backdrop`).
 struct OnScreen {
     instance: u32,
     layer: usize,
-    #[cfg_attr(not(any(target_os = "ios", target_os = "android")), allow(dead_code))]
-    cohort: u32,
     #[cfg_attr(not(any(target_os = "ios", target_os = "android")), allow(dead_code))]
     no_backdrop: bool,
 }
@@ -705,8 +752,11 @@ pub struct Comp {
     morphs: HashMap<u32, Morph>,
     /// The main window's hot swap transition (`swapfx`).
     swap: crate::swapfx::Swap,
-    /// A renderer being built with all its pipelines on another thread (`Comp::prewarmed`).
+    /// A renderer being built with all its pipelines on another thread (`Comp::prewarmed`,
+    /// `gpu_ahead`).
     warming: Option<std::sync::mpsc::Receiver<(wgpu::Device, wgpu::TextureFormat, FxRenderer)>>,
+    /// The device and target format `gpu_ahead` last started building a renderer for: once each.
+    ahead_for: Option<(DeviceKey, wgpu::TextureFormat)>,
     /// Sliding glass velocity tracker, by element key/node (for matched pill liquid inertia).
     slides: HashMap<String, SlideTrack>,
     /// Interactive pointer-press jelly ripple states, by effect node.
@@ -721,6 +771,16 @@ pub struct Comp {
     looks: HashMap<(u32, u32), Look>,
 }
 
+impl Drop for Comp {
+    /// A closed window's ride state goes with it (`try_with`: nothing to do once the thread ends).
+    fn drop(&mut self) {
+        let w = self.window;
+        let _ = RIDDEN.try_with(|r| r.borrow_mut().remove(&w));
+        let _ = SETTLED.try_with(|r| r.borrow_mut().remove(&w));
+        let _ = LENSED.try_with(|r| r.borrow_mut().remove(&w));
+    }
+}
+
 impl Comp {
     pub fn new(window: Option<u32>) -> Comp {
         Comp {
@@ -729,13 +789,14 @@ impl Comp {
             gpu: None,
             animating: false,
             morphs: HashMap::new(),
+            looks: HashMap::new(),
             slides: HashMap::new(),
             presses: HashMap::new(),
             active_press: None,
             was_down: false,
-            looks: HashMap::new(),
             swap: Default::default(),
             warming: None,
+            ahead_for: None,
         }
     }
 
@@ -751,12 +812,14 @@ impl Comp {
             fx.warm(&effects);
             tx.send((device, format, fx)).ok();
         });
-        Comp { warming: built.is_ok().then_some(rx), ..Comp::new(window) }
+        // `Comp` implements `Drop`, so it can't be built with `..Comp::new(window)` (E0509).
+        let mut comp = Comp::new(window);
+        comp.warming = built.is_ok().then_some(rx);
+        comp
     }
 
     /// Frosted Liquid Glass that reads its backdrop's brightness, as the app's bars and pills
     /// draw it: the effect to prewarm.
-    #[cfg(any(target_os = "ios", target_os = "android"))]
     pub fn frosted_glass() -> (Fx, FxSlot) {
         (Fx::lens(LensParams { frost: 1.0, ..LensParams::default() }), FxSlot::default().measure(true))
     }
@@ -792,14 +855,28 @@ thread_local! {
     static TRIGGER_SYNC: std::cell::RefCell<HashMap<u32, HashSet<u32>>> = std::cell::RefCell::new(HashMap::new());
     /// Menus opening with their rows seen through the glass (`CONTENT_LENS`), and the ones whose
     /// slot has to come or go at the next build.
-    static LENSED: std::cell::RefCell<HashSet<u32>> = std::cell::RefCell::new(HashSet::new());
+    /// By window (`Comp::window`): each window's compositor keeps its own, as every window shares this thread.
+    static LENSED: std::cell::RefCell<HashMap<Option<u32>, HashSet<u32>>> = std::cell::RefCell::new(HashMap::new());
     static LENS_SYNC: std::cell::RefCell<Vec<u32>> = const { std::cell::RefCell::new(Vec::new()) };
     /// Live transforms of unified morphs' content, by element node.
     static CONTENT: std::cell::RefCell<HashMap<u32, std::rc::Rc<ContentLive>>> = std::cell::RefCell::new(HashMap::new());
     /// The blob each unified morph's content is clipped to, by menu node.
     static CLIPS: std::cell::RefCell<HashMap<u32, std::rc::Rc<ClipLive>>> = std::cell::RefCell::new(HashMap::new());
-    /// Unified morphs settled open: their content lies as laid out, unclipped.
-    static SETTLED: std::cell::RefCell<HashSet<u32>> = std::cell::RefCell::new(HashSet::new());
+    /// How much of each riding morph's border and shadows is shown, by menu node (`Ride::chrome`).
+    static CHROME: std::cell::RefCell<HashMap<u32, rune::Live<f32>>> = std::cell::RefCell::new(HashMap::new());
+    /// Unified morphs settled open: their content lies as laid out, unclipped. By window.
+    static SETTLED: std::cell::RefCell<HashMap<Option<u32>, HashSet<u32>>> = std::cell::RefCell::new(HashMap::new());
+    /// The `CONTENT`, `CLIPS` and `CHROME` bindings each window moved in its last frame. Windows
+    /// draw in turn on this one thread, so each lets go only of bindings it moved itself: a frame
+    /// in one never resets a menu growing in another.
+    static RIDDEN: std::cell::RefCell<HashMap<Option<u32>, Ridden>> = std::cell::RefCell::new(HashMap::new());
+}
+
+#[derive(Default)]
+struct Ridden {
+    content: HashSet<u32>,
+    clips: HashSet<u32>,
+    chrome: HashSet<u32>,
 }
 
 /// The box a unified morph's content rides in (`view::children`), drawn as the blob: its rect
@@ -816,7 +893,7 @@ fn clip_live(node: u32) -> std::rc::Rc<ClipLive> {
 
 /// Whether the unified morph `node` has settled open (its content no longer rides).
 pub fn ride_settled(node: u32) -> bool {
-    SETTLED.with(|s| s.borrow().contains(&node))
+    SETTLED.with(|s| s.borrow().values().any(|w| w.contains(&node)))
 }
 
 /// Makes `w`, the box holding unified morph `node`'s content, follow its blob while `clipped`
@@ -887,19 +964,41 @@ impl ContentLive {
     }
 }
 
-/// The live transform of `node`, a unified morph's content: made `hidden` (as a
+/// The live transform of `node`, a riding morph's content: made `hidden` (as a
 /// menu's content is on the frame the menu appears) the first time it's asked for.
 pub fn content_live(node: u32, hidden: bool) -> std::rc::Rc<ContentLive> {
     CONTENT.with(|c| c.borrow_mut().entry(node).or_insert_with(|| std::rc::Rc::new(ContentLive::new(hidden))).clone())
 }
 
-/// One unified morph's content to move for the coming frame.
+/// The opacity of `node`'s border and shadows (a riding morph's chrome child), hidden until
+/// `fx::Comp` first draws its glass.
+fn chrome_live(node: u32) -> rune::Live<f32> {
+    CHROME.with(|c| c.borrow_mut().entry(node).or_insert_with(|| rune::Live::new(0.0)).clone())
+}
+
+/// One morph's content to move for the coming frame. Content rides its glass's own clock
+/// (`Morph::t0`), never a transition of its own: Rune holds motion a late frame starts for that
+/// frame's overrun (`FrameClock::presented`) while the glass keeps real time, so a slow first
+/// frame (shaders compiled on first use) left the glass open at full size around content still
+/// fading in.
 struct Ride {
     node: u32,
     to: Shape,
     /// The blob as it will be drawn next frame, `None` once settled open (content at rest).
     next: Option<Pose>,
     closing: bool,
+    /// How much of the morph's border and shadows shows next frame: they only fit its own
+    /// shape, so they come in as the glass nears it.
+    chrome: f32,
+    /// Its content shrinks whole into the glass rather than riding near full size clipped by it
+    /// (a non-unified popover): a frame where the clip trails the glass shows it smaller, never
+    /// sliced.
+    fit: bool,
+}
+
+/// The chrome's opacity `tau` seconds into an opening morph on `spring`.
+fn chrome_shown(spring: Spring, tau: f32) -> f32 {
+    smoothstep(spring.duration * 0.5, spring.duration * 0.85, tau)
 }
 
 /// Binds `e`, the content `node` of an opening unified morph, to its live transform (see
@@ -907,19 +1006,23 @@ struct Ride {
 /// on the outer clipped box so the clip and opacity share a single isolated group.
 pub fn ride(e: El, node: u32, with_opacity: bool) -> El {
     let l = content_live(node, true);
-    let e = e.live_scale(&l.scale).live_offset(&l.offset).live_blur(&l.blur);
+    let e = e.live_scale(&l.scale).live_offset(&l.offset);
+    let e = if RIDE_BLUR > 0.0 { e.live_blur(&l.blur) } else { e };
     if with_opacity { e.live_opacity(&l.opacity) } else { e }
 }
 
-/// Moves each unified morph's content with its blob for the coming frame: anchored to the
+/// Moves each riding morph's content with its blob for the coming frame: anchored to the
 /// morph's origin edge (so leading text stays pinned inside the clip), subtly scaled up to 1.0
 /// with the bubble (never inflated > 1.0 by spring overshoot), and eased cleanly in blur and
 /// opacity on both open and close with zero end-of-animation snap.
-fn move_content(rt: &rune::Runtime<Win>, eng: &crate::engine::Engine, rides: &[Ride]) {
+fn move_content(rt: &rune::Runtime<Win>, eng: &crate::engine::Engine, window: Option<u32>, rides: &[Ride]) {
     let mut live: HashSet<u32> = HashSet::new();
     let mut clips: HashSet<u32> = HashSet::new();
+    let mut chromes: HashSet<u32> = HashSet::new();
     for r in rides {
         let Some(n) = eng.tree.get(r.node) else { continue };
+        chromes.insert(r.node);
+        chrome_live(r.node).set(r.chrome);
         let Some(([ex, ey, ew, eh], _)) = rt.presented(&crate::view::rune_key(r.node, &n.props)) else { continue };
         clips.insert(r.node);
         let clip = clip_live(r.node);
@@ -978,7 +1081,13 @@ fn move_content(rt: &rune::Runtime<Win>, eng: &crate::engine::Engine, rides: &[R
             };
             let b_ref = [pose.shape.rect.x + ax * pose.shape.rect.w, pose.shape.rect.y + ay * pose.shape.rect.h];
             let fit = (pose.shape.rect.w / tw).min(pose.shape.rect.h / th).clamp(0.0, 1.0);
-            let k = if r.closing { 0.84 + 0.16 * fit } else { 0.86 + 0.14 * fit };
+            let k = if r.fit {
+                fit.max(0.05)
+            } else if r.closing {
+                0.84 + 0.16 * fit
+            } else {
+                0.86 + 0.14 * fit
+            };
             let offset = [
                 b_ref[0] - p_ref[0] + (k - 1.0) * (home[0] - p_ref[0]) - shift[0],
                 b_ref[1] - p_ref[1] + (k - 1.0) * (home[1] - p_ref[1]) - shift[1],
@@ -987,17 +1096,44 @@ fn move_content(rt: &rune::Runtime<Win>, eng: &crate::engine::Engine, rides: &[R
                 let t = pose.tau;
                 (RIDE_BLUR, 1.0 - smoothstep(0.0, 0.13, t))
             } else {
-                (RIDE_BLUR, smoothstep(0.04 * OPEN_TIME_SCALE, 0.20 * OPEN_TIME_SCALE, pose.tau))
+                // In from the first frames, so the menu is readable as it grows rather than after.
+                (RIDE_BLUR, smoothstep(0.0, 0.16 * OPEN_TIME_SCALE, pose.tau))
             };
             l.set(k, offset, blur, opacity);
         }
     }
-    CLIPS.with(|m| m.borrow_mut().retain(|n, _| clips.contains(n)));
+    // A binding goes once this window stops moving it and no other window moves it, or once
+    // its element is gone; one nobody has moved yet (built, not yet drawn) waits for its window.
+    let (was, others) = RIDDEN.with(|r| {
+        let mut r = r.borrow_mut();
+        let was = r.insert(window, Ridden { content: live.clone(), clips: clips.clone(), chrome: chromes.clone() }).unwrap_or_default();
+        let mut others = Ridden::default();
+        for (_, o) in r.iter().filter(|(w, _)| **w != window) {
+            others.content.extend(&o.content);
+            others.clips.extend(&o.clips);
+            others.chrome.extend(&o.chrome);
+        }
+        (was, others)
+    });
+    let keeps = |n: &u32, mine: &HashSet<u32>, was: &HashSet<u32>, others: &HashSet<u32>| {
+        mine.contains(n) || (eng.tree.get(*n).is_some() && (others.contains(n) || !was.contains(n)))
+    };
+    CLIPS.with(|m| m.borrow_mut().retain(|n, _| keeps(n, &clips, &was.clips, &others.clips)));
+    CHROME.with(|m| {
+        m.borrow_mut().retain(|n, l| {
+            let keep = keeps(n, &chromes, &was.chrome, &others.chrome);
+            if !keep {
+                l.set(1.0);
+            }
+            keep
+        })
+    });
     CONTENT.with(|m| {
         m.borrow_mut().retain(|n, l| {
-            let keep = live.contains(n);
-            if !keep {
-                // Left at rest for whatever still holds it.
+            let keep = keeps(n, &live, &was.content, &others.content);
+            // Left at rest for whatever still holds it; rows a closing menu let go keep the pose
+            // they're leaving in.
+            if !keep && eng.tree.get(*n).is_some() {
                 l.set(1.0, [0.0; 2], 0.0, 1.0);
             }
             keep
@@ -1078,6 +1214,11 @@ struct Morph {
     t0: f64,
     /// How round a unified morph's blob was when it last turned around (see `roundness`).
     round0: f32,
+    /// When a non-unified morph's content was last posed for (`Ride`): a pose set while one frame
+    /// draws shows on the next, so that's when its glass is drawn there.
+    posed: Option<f64>,
+    /// Whether the open has visibly begun (`glass_morph` metric, measured runs only).
+    shown: bool,
     seen: bool,
 }
 
@@ -1337,24 +1478,57 @@ impl Compositor<Win> for Comp {
         self.animating || (self.window.is_none() && self.swap.animating())
     }
 
+    /// The main window drawing without glass (first-run setup has none) builds its effects
+    /// renderer, with the frosted glass's pipelines, on a thread meanwhile: the frame that first
+    /// shows glass (the chat, after Start chatting) takes it ready instead of compiling them. On
+    /// a cold driver shader cache (a new install, the first launch after a driver or engine
+    /// update, a test copy's own home) that compile held the frame 0.7–1.2 s, frozen mid fade.
+    /// A window that shows glass from its first frame builds as before, in that frame.
+    fn gpu_ahead(&mut self, gpu: &GpuHandle, format: wgpu::TextureFormat) {
+        let ahead = (gpu.key(), format);
+        if self.window.is_some() || self.engaged.get() || self.gpu.is_some() || self.ahead_for == Some(ahead) {
+            return;
+        }
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        let gpu = gpu.clone();
+        let built = std::thread::Builder::new().name("fx-ahead".into()).spawn(move || {
+            gpu.with(|device, _| {
+                let mut fx = FxRenderer::new(device, format, FxOptions { dither: true });
+                fx.add_format(device, wgpu::TextureFormat::Rgba16Float);
+                fx.warm(&[Comp::frosted_glass()]);
+                tx.send((device.clone(), format, fx)).ok();
+            });
+        });
+        self.warming = built.is_ok().then_some(rx);
+        self.ahead_for = built.is_ok().then_some(ahead);
+    }
+
+    /// Everything this paints goes through the renderer's `draw_with_backdrop`, and its hooks
+    /// keep inside Rune's scissor (rune-fx only moves the viewport): a steady frame vouches for
+    /// its glass (`set_effect_damage` in `render`) and redraws only what changed.
+    fn partial_frames(&self) -> bool {
+        true
+    }
+
+    /// The blur atlas goes back to what the last frame's glass took: a popover's or a wider
+    /// panel's had grown it, and it only ever grows by itself.
+    fn trim(&mut self, device: &wgpu::Device) {
+        if let Some(gpu) = &mut self.gpu {
+            gpu.fx.trim(device);
+        }
+    }
+
     fn release_gpu(&mut self) {
         self.gpu = None;
         self.warming = None;
+        self.ahead_for = None;
         self.swap.release_gpu();
-    }
-
-    // The phone's Rune has `Compositor::trim`; desktop's pin doesn't yet.
-    #[cfg(any(target_os = "ios", target_os = "android"))]
-    fn trim(&mut self, device: &wgpu::Device) {
-        if let Some(gpu) = self.gpu.as_mut() {
-            gpu.fx.trim(device);
-        }
     }
 
     fn render(&mut self, f: &mut Frame<'_, Win>) {
         let (device, queue, size) = (f.device, f.queue, f.size);
         let t = f.rt.t as f32;
-        let reduced = f.rt.system_reduced_motion();
+        let reduced = crate::motion::reduced(f.rt.system_reduced_motion());
         let mut layers: Vec<FxLayer> = Vec::new();
         let mut slots: Vec<FxSlot> = Vec::new();
         let mut shown: Vec<OnScreen> = Vec::new();
@@ -1365,6 +1539,9 @@ impl Compositor<Win> for Comp {
         let ptr = f.rt.pointer();
         let is_down = f.rt.pressing() || f.rt.primary_down();
         let just_pressed = is_down && !self.was_down;
+        if just_pressed {
+            crate::metrics::METRICS.lock().unwrap_or_else(|e| e.into_inner()).log(serde_json::json!({ "metric": "pointer_down_frame", "at": crate::metrics::epoch_ms() }));
+        }
         if !is_down {
             self.active_press = None;
         }
@@ -1374,8 +1551,11 @@ impl Compositor<Win> for Comp {
         let active_press = &mut self.active_press;
         let mut closed: Vec<u32> = Vec::new();
         let mut moving = false;
+        let mut press_moving = false;
         let mut grouped: Vec<(String, usize, Shape)> = Vec::new();
         let mut reaches: Vec<Option<Reach>> = Vec::new();
+        let mut planes: Vec<Option<u32>> = Vec::new();
+        let mut plane_names: Vec<String> = Vec::new();
         let mut glass_layer_nodes: Vec<(usize, u32)> = Vec::new();
         let mut absorbed_glass_nodes: HashSet<u32> = HashSet::new();
         let mut want_hidden_triggers: HashSet<u32> = HashSet::new();
@@ -1383,6 +1563,7 @@ impl Compositor<Win> for Comp {
         let mut handed: Vec<(u32, u32)> = Vec::new();
         let mut lensing: HashMap<u32, (Shape, f32)> = HashMap::new();
         let frame_dt = f.dt.clamp(1.0 / 120.0, 1.0 / 30.0);
+        let window = self.window;
         crate::engine::read(|eng| {
             // Rising-edge hit-test for interactive `.interactive()` glass controls (topmost wins).
             if just_pressed
@@ -1482,21 +1663,20 @@ impl Compositor<Win> for Comp {
                         let watch = isolated == 0 && matches!(s.effect, Effect::Glass { .. }) && p.on.iter().any(|h| h == "backdrop") && !watched.iter().any(|w| w.1 == node);
                         let mut shape = Shape::rounded(x, y, w, h, r);
                         let mut alpha = 1.0;
-                        let mut reach = None;
                         #[cfg(any(target_os = "ios", target_os = "android"))]
                         let mut blur_bounds: Option<[f32; 4]> = None;
                         #[cfg(any(target_os = "ios", target_os = "android"))]
                         let mut morph_union: Option<rune_fx::Rect> = None;
+                        let mut reach = None;
+                        let mut layer_plane = None;
+                        let mut blur_reserve = [0.0f32; 2];
                         let mut is_glass = false;
-                        let mut cohort = 0u32;
                         #[cfg_attr(not(any(target_os = "ios", target_os = "android")), allow(unused_mut))]
                         let mut no_backdrop = false;
                         let fx = match &s.effect {
-                            Effect::Glass { lens, merge, group, morph, interactive } => {
+                            Effect::Glass { lens, merge, group, plane, morph, interactive } => {
                                 is_glass = true;
-                                if isolated == 0 && morph.is_none() {
-                                    cohort = 1;
-                                }
+                                let mut plane_eligible = isolated == 0 && morph.is_none();
                                 let mut lens = *lens;
                                 lens.second = merge.map(|[mx, my, mw, mh, mr]| Shape::rounded(x - s.inset + mx, y - s.inset + my, mw, mh, mr));
                                 let closing = eng.tree.closing.contains_key(&node);
@@ -1517,6 +1697,7 @@ impl Compositor<Win> for Comp {
                                             let trigger_node = eng.tree.find_key(&key).filter(|&t_id| t_id != node);
                                             let unified = !kin && trigger_node.is_some() && ms.unified.unwrap_or(from_lens.is_some());
                                             WHOLE.with(|w| w.borrow_mut().insert(node, [shape.rect.w, shape.rect.h]));
+                                            crate::metrics::METRICS.lock().unwrap_or_else(|e| e.into_inner()).log(serde_json::json!({ "metric": "glass_morph_start", "node": node, "at": crate::metrics::epoch_ms() }));
                                             morphs.entry(node).or_insert(Morph {
                                                 from,
                                                 to: shape,
@@ -1531,6 +1712,8 @@ impl Compositor<Win> for Comp {
                                                 target: 1.0,
                                                 t0: now,
                                                 round0: 1.0,
+                                                posed: None,
+                                                shown: false,
                                                 seen: false,
                                             })
                                         }),
@@ -1541,7 +1724,14 @@ impl Compositor<Win> for Comp {
                                             closed.push(node);
                                             continue;
                                         }
-                                        None => {}
+                                        // No source to grow out of: drawn in place, its content at rest
+                                        // (it would otherwise wait hidden for a ride that never comes).
+                                        None => {
+                                            plane_eligible = isolated == 0;
+                                            if !is_kin_morph(eng, p) {
+                                                rides.push(Ride { node, to: shape, next: None, closing: false, chrome: 1.0, fit: true });
+                                            }
+                                        }
                                         Some(m) => {
                                             m.seen = true;
                                             if closing {
@@ -1551,6 +1741,7 @@ impl Compositor<Win> for Comp {
                                                 m.to = shape;
                                                 WHOLE.with(|w| w.borrow_mut().insert(node, [shape.rect.w, shape.rect.h]));
                                             }
+                                            blur_reserve = [m.to.rect.w, m.to.rect.h];
                                             let settled = reduced || m.done(now);
                                             if settled && m.target == 0.0 {
                                                 morphs.remove(&node);
@@ -1561,6 +1752,15 @@ impl Compositor<Win> for Comp {
                                                 m.from = from;
                                             }
                                             let at = if settled { m.target } else { m.at(now).0 };
+                                            if !m.shown && m.target == 1.0 && (settled || at > 0.02) {
+                                                // Click-to-glass timing for measured runs: when an opening glass first
+                                                // shows it has left its source, and how long after it began.
+                                                m.shown = true;
+                                                let ms = crate::metrics::epoch_ms();
+                                                crate::metrics::METRICS.lock().unwrap_or_else(|e| e.into_inner()).log(serde_json::json!({
+                                                    "metric": "glass_morph", "node": node, "at": ms, "since_start_ms": (now - m.t0) * 1000.0, "progress": at,
+                                                }));
+                                            }
                                             let at_c = at.clamp(0.0, 1.0);
                                             let kin = group.is_some() && source_group(eng, &m.key) == *group;
                                             #[cfg(any(target_os = "ios", target_os = "android"))]
@@ -1576,6 +1776,12 @@ impl Compositor<Win> for Comp {
                                                 let uy1 = (a.y + a.h).max(b.y + b.h);
                                                 morph_union = Some(rune_fx::Rect::new(ux0, uy0, (ux1 - ux0).max(0.0), (uy1 - uy0).max(0.0)));
                                                 blur_bounds = Some([ux0 - bleed, uy0 - bleed, ux1 + bleed, uy1 + bleed]);
+                                            }
+                                            // A settled morph (e.g. scroll-to-bottom droplet parked above the composer)
+                                            // paints at its resting slot rect, so it safely shares its plane cohort
+                                            // instead of forcing extra full-window pass splits during scroll.
+                                            if isolated == 0 && settled {
+                                                plane_eligible = true;
                                             }
                                             // Unified single-view morph (`glassEffectID`-style): one
                                             // continuous glass surface from at = 0 through rest and
@@ -1628,13 +1834,45 @@ impl Compositor<Win> for Comp {
                                                         lens.morph = 0.0;
                                                     }
                                                 }
-                                                rides.push(Ride { node, to: m.to, next: pose.map(|_| m.pose(from, m.to, axis, now + frame_dt)), closing });
+                                                let next = pose.map(|_| m.pose(from, m.to, axis, now + frame_dt));
+                                                let chrome = match &next {
+                                                    _ if closing => 0.0,
+                                                    Some(n) => chrome_shown(m.open, n.tau),
+                                                    None => 1.0,
+                                                };
+                                                rides.push(Ride { node, to: m.to, next, closing, chrome, fit: !m.unified });
                                             } else if !kin {
                                                 alpha = morph_alpha(at);
                                             }
                                             if !m.unified {
                                             moving |= !settled;
                                             let from = if kin { tucked(m.from, shape) } else { m.from };
+                                            // Its content rides the glass as it grows (`Ride`). A pose set now
+                                            // shows on the next frame, so the glass is drawn where the content
+                                            // posed last frame shows, and the content posed for the next: the
+                                            // two move as one, through a slow frame too (one that shaders
+                                            // compiled on first use hold up), never the glass ahead.
+                                            let (at, at_c) = if !kin && !settled {
+                                                let shown = m.posed.filter(|&t| t >= m.t0).unwrap_or(now);
+                                                let at = m.at(shown).0;
+                                                (at, at.clamp(0.0, 1.0))
+                                            } else {
+                                                (at, at_c)
+                                            };
+                                            if !kin {
+                                                let posed = now + frame_dt;
+                                                m.posed = (!settled).then_some(posed);
+                                                let next = (!settled).then(|| {
+                                                    let a = m.at(posed).0;
+                                                    Pose { shape: mix_shape(from, m.to, if closing { a.max(0.0) } else { a }), tau: (posed - m.t0).max(0.0) as f32 }
+                                                });
+                                                let chrome = match &next {
+                                                    _ if closing => 0.0,
+                                                    Some(n) => chrome_shown(m.open, n.tau),
+                                                    None => 1.0,
+                                                };
+                                                rides.push(Ride { node, to: m.to, next, closing, chrome, fit: !m.unified });
+                                            }
                                             let mut morphed = mix_shape(from, shape, if closing { at.max(0.0) } else { at });
                                             if closing && !kin && !settled {
                                                 let (fc, tc) = (centre(from), centre(shape));
@@ -1742,7 +1980,7 @@ impl Compositor<Win> for Comp {
                                     let energy_c = energy.clamp(0.0, 1.35);
                                     let active = !ps.idle(now);
                                     if active {
-                                        moving = true;
+                                        press_moving = true;
                                     }
                                     if !reduced && swell.abs() > 0.002 {
                                         let sx = (shape.rect.w * 0.048).clamp(2.2, 5.2) * swell;
@@ -1765,6 +2003,18 @@ impl Compositor<Win> for Comp {
                                             lens.press = [ps.x, ps.y, flash_energy, (now - ps.start_t).max(0.0) as f32];
                                         }
                                     }
+                                }
+                                if plane_eligible && lens.second.is_none()
+                                    && let Some(name) = plane.as_deref()
+                                {
+                                    let id = match plane_names.iter().position(|n| n == name) {
+                                        Some(idx) => (idx + 1) as u32,
+                                        None => {
+                                            plane_names.push(name.to_owned());
+                                            plane_names.len() as u32
+                                        }
+                                    };
+                                    layer_plane = Some(id);
                                 }
                                 if let Some(g) = group {
                                     grouped.push((g.clone(), layers.len(), shape));
@@ -1799,12 +2049,13 @@ impl Compositor<Win> for Comp {
                                     lens.dispersion = 0.0;
                                     lens.saturation = 1.0;
                                     no_backdrop = true;
-                                    cohort = 0;
+                                    plane_eligible = false;
                                 }
                                 // A minifying lens reads past its edges, so it keeps its element's copy.
                                 if !no_backdrop && lens.magnification >= 1.0 {
                                     let base_reach = if lens.shadow > 0.0 { GLASS_REACH } else { GLASS_REACH_SHADOWLESS };
-                                    let mut r = Reach { bounds: [f32::MAX, f32::MAX, f32::MIN, f32::MIN], pt: base_reach + 4.0 * lens.frost_blur_pt(), scale: k };
+                                    let frost_pt = effective_frost_pt(&lens, shape.rect.w, shape.rect.h);
+                                    let mut r = Reach { bounds: [f32::MAX, f32::MAX, f32::MIN, f32::MIN], pt: base_reach + 3.5 * frost_pt, scale: k };
                                     r.cover(shape.rect, 0.0);
                                     if let Some(second) = lens.second {
                                         r.cover(second.rect, 0.0);
@@ -1829,23 +2080,33 @@ impl Compositor<Win> for Comp {
                         if watch && !no_backdrop {
                             watched.push((layers.len(), node));
                         }
-                        shown.push(OnScreen { instance: n as u32, layer: layers.len(), cohort, no_backdrop });
+                        shown.push(OnScreen { instance: n as u32, layer: layers.len(), no_backdrop });
                         reaches.push(reach);
+                        planes.push(layer_plane);
                         layers.push(l);
                         #[allow(unused_mut)]
-                        let mut slot = FxSlot::default().scale(k).clip(i.clip, i.fade).blend(s.blend).measure(watch && !no_backdrop);
-                        #[cfg(any(target_os = "ios", target_os = "android"))]
-                        if let Some(bb) = blur_bounds {
-                            slot = slot.blur_bounds(bb);
+                        let mut fx_slot = FxSlot::default().scale(k).clip(i.clip, i.fade).blend(s.blend).measure(watch && !no_backdrop);
+                        #[cfg(not(any(target_os = "ios", target_os = "android")))]
+                        if blur_reserve[0] > 0.0 && blur_reserve[1] > 0.0 {
+                            fx_slot = fx_slot.blur_reserve(blur_reserve[0], blur_reserve[1]);
                         }
-                        slots.push(slot);
+                        #[cfg(any(target_os = "ios", target_os = "android"))]
+                        {
+                            // The phone sizes a morph's blur lane by its from/to union (`blur_bounds`).
+                            let _ = blur_reserve;
+                            if let Some(bb) = blur_bounds {
+                                fx_slot = fx_slot.blur_bounds(bb);
+                            }
+                        }
+                        slots.push(fx_slot);
                     }
                     CONTENT_LENS => {
                         let Some(&(shape, bulge)) = lensing.get(&node) else { continue };
                         let mut l = Fx::lens(content_lens(bulge)).on(shape).at(t).reduced(reduced);
                         l.place = rune_fx::Place::Over;
-                        shown.push(OnScreen { instance: n as u32, layer: layers.len(), cohort: 0, no_backdrop: false });
+                        shown.push(OnScreen { instance: n as u32, layer: layers.len(), no_backdrop: false });
                         reaches.push(None);
+                        planes.push(None);
                         layers.push(l);
                         slots.push(FxSlot::default().scale(k).clip(i.clip, i.fade));
                     }
@@ -1884,7 +2145,7 @@ impl Compositor<Win> for Comp {
             if !watched.is_empty() {
                 crate::backdrop::forget(|n| eng.tree.get(n).is_some());
             }
-            move_content(f.rt, eng, &rides);
+            move_content(f.rt, eng, window, &rides);
         });
         self.was_down = is_down;
         morphs.retain(|_, m| std::mem::take(&mut m.seen));
@@ -1909,7 +2170,8 @@ impl Compositor<Win> for Comp {
             let at = |n: u32| glass_layer_nodes.iter().find(|g| g.1 == n).map(|g| g.0);
             if let (Some(mi), Some(ti)) = (at(menu), at(trigger)) {
                 layers[ti] = layers[mi].clone();
-                reaches[ti] = reaches[mi].as_ref().map(|r| Reach { bounds: r.bounds, pt: r.pt, scale: r.scale });
+                reaches[ti] = reaches[mi];
+                planes[ti] = planes[mi];
                 layers[mi].opacity = 0.0;
             }
         }
@@ -1918,6 +2180,7 @@ impl Compositor<Win> for Comp {
         let want_settled: HashSet<u32> = rides.iter().filter(|r| !r.closing && r.next.is_none()).map(|r| r.node).collect();
         SETTLED.with(|l| {
             let mut l = l.borrow_mut();
+            let l = l.entry(window).or_default();
             if *l != want_settled {
                 LENS_SYNC.with(|s| s.borrow_mut().extend(l.symmetric_difference(&want_settled).copied()));
                 *l = want_settled;
@@ -1927,6 +2190,7 @@ impl Compositor<Win> for Comp {
         let want_lensed: HashSet<u32> = lensing.keys().copied().collect();
         LENSED.with(|l| {
             let mut l = l.borrow_mut();
+            let l = l.entry(window).or_default();
             if *l != want_lensed {
                 LENS_SYNC.with(|s| s.borrow_mut().extend(l.symmetric_difference(&want_lensed).copied()));
                 *l = want_lensed;
@@ -1936,7 +2200,6 @@ impl Compositor<Win> for Comp {
         // The tree hides exactly the triggers this window's menus absorb as drawn now. Held
         // against the tree rather than against the last frame's set, so a trigger the tree hid on
         // its own (`Tree::settle`, for a menu as it mounts) is let go when no drawn menu absorbs it.
-        let window = self.window;
         let differs = crate::engine::read(|eng| {
             let win = window.or(eng.main_node)?;
             let hidden_here = eng.tree.morph_absorbed.iter().filter(|&&t| eng.tree.window_of(t) == Some(win)).count();
@@ -1950,19 +2213,10 @@ impl Compositor<Win> for Comp {
         // A glass group draws bridging members as one surface at their first member, so every
         // member's content stays over it: the others' shapes join its union. Members whose gap
         // exceeds their smooth-union radius (`smin` is exact `min` everywhere inside both shapes,
-        // e.g. a settled scroll-to-bottom button floating well clear of the composer) stay
-        // separate single-shape lenses instead of ballooning one quad and blur lane over the gap.
+        // so there is no visual bridge) stay separate surfaces so one tight union never inflates
+        // across unrelated parts of the screen.
         grouped.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
         let node_at = |l: usize| glass_layer_nodes.iter().find(|g| g.0 == l).map(|g| g.1);
-        let rect_gap = |a: rune_fx::Rect, b: rune_fx::Rect| {
-            let dx = (a.x - (b.x + b.w)).max(b.x - (a.x + a.w)).max(0.0);
-            let dy = (a.y - (b.y + b.h)).max(b.y - (a.y + a.h)).max(0.0);
-            dx.hypot(dy)
-        };
-        let union_k_of = |l: usize, layers: &[FxLayer]| match layers[l].fx {
-            Fx::Distort(rune_fx::DistortParams::Lens(lens)) => lens.union_k,
-            _ => 0.0,
-        };
         for run in grouped.chunk_by(|a, b| a.0 == b.0) {
             let active: Vec<(usize, Shape)> = run.iter().filter(|m| layers[m.1].opacity > 0.0).map(|m| (m.1, m.2)).collect();
             if active.len() < 2 {
@@ -2010,6 +2264,7 @@ impl Compositor<Win> for Comp {
                     layers.swap(lead, body);
                     slots.swap(lead, body);
                     reaches.swap(lead, body);
+                    planes.swap(lead, body);
                     for w in watched.iter_mut() {
                         w.0 = if w.0 == lead { body } else if w.0 == body { lead } else { w.0 };
                     }
@@ -2032,15 +2287,28 @@ impl Compositor<Win> for Comp {
                 }
                 if !union.is_empty() {
                     slots[lead] = slots[lead].union(union);
+                    // A union lead paints outside its own resting slot rect across all union members,
+                    // so keep it out of shared plane cohorts whose disjointness test uses slot rects.
+                    planes[lead] = None;
                 }
             }
         }
-        self.animating = moving || layers.iter().any(FxLayer::is_animating);
+        let layer_animating = layers.iter().any(FxLayer::is_animating);
+        self.animating = moving || press_moving || layer_animating;
         let key = f.device_key();
         if self.gpu.as_ref().is_none_or(|g| g.key != key || g.format != f.format) {
             self.gpu = None;
             let draws_fx = !layers.is_empty() || !lights.is_empty() || (self.window.is_none() && (crate::swapfx::active() || crate::swapfx::warm_wanted()));
-            let Ok(warmed) = self.take_warmed(device, f.format, draws_fx) else {
+            // Built ahead for another device or format: not this frame's.
+            if self.ahead_for.is_some_and(|a| a != (key, f.format)) {
+                self.warming = None;
+                self.ahead_for = None;
+            }
+            // A phone's prewarmed renderer is waited for. On a desktop the glass waits a frame
+            // or two for the one being built ahead (`gpu_ahead`) rather than hold the window.
+            let wait = draws_fx && cfg!(any(target_os = "ios", target_os = "android"));
+            let Ok(warmed) = self.take_warmed(device, f.format, wait) else {
+                if draws_fx { f.request_redraw(); }
                 let clear = f.rt.clear_color();
                 f.prepare_ui();
                 f.ui.draw_with_backdrop(f.encoder, f.target, clear, &mut |_, _| {});
@@ -2078,109 +2346,171 @@ impl Compositor<Win> for Comp {
         if self.window.is_none() && crate::swapfx::warm_wanted() {
             self.swap.warm(f);
         }
-        #[cfg(any(target_os = "ios", target_os = "android"))]
         let swap_busy = self.window.is_none() && (self.swap.animating() || crate::swapfx::warm_wanted());
         let swap = &mut self.swap;
         let clear = f.rt.clear_color();
-        // A frame that changed only some of the scene redraws only that (Rune's kept frame), and
-        // the glass it reaches with what that glass reads: say which slots look different from
-        // the last frame for reasons their instances don't show. Morphing, sliding or pressed glass
-        // marks only its own slot changed (unioning its previous frame's reach so shrinking blobs
-        // redraw cleanly) while static chrome glasses behind it stay held. Swaps, lit surfaces, and
-        // the single frame a slot vanishes draw whole frames. Phones only: a desktop window draws
-        // whole whenever its compositor draws.
+        // The phone keeps its own partial-frame bookkeeping: a morphing or pressed glass damages
+        // only its slot (plus last frame's reach when it shrank), stage glass reads no backdrop.
         #[cfg(any(target_os = "ios", target_os = "android"))]
-        let mut damage_reaches: Vec<Option<[f32; 4]>> = Vec::with_capacity(shown.len());
-        #[cfg(any(target_os = "ios", target_os = "android"))]
-        let (partial_changed, can_partial) = {
-            let mut looks: HashMap<(u32, u32), Look> = HashMap::with_capacity(shown.len());
-            let mut changed: Vec<u32> = Vec::new();
-            let mut vanished = false;
-            for o in &shown {
-                let curr_px = reaches[o.layer].as_ref().map(Reach::px);
-                let mut read_px = curr_px;
-                if let Some(i) = f.rt.instances.get(o.instance as usize) {
+        {
+            // A frame that changed only some of the scene redraws only that (Rune's kept frame), and
+            // the glass it reaches with what that glass reads: say which slots look different from
+            // the last frame for reasons their instances don't show. Morphing, sliding or pressed glass
+            // marks only its own slot changed (unioning its previous frame's reach so shrinking blobs
+            // redraw cleanly) while static chrome glasses behind it stay held. Swaps, lit surfaces, and
+            // the single frame a slot vanishes draw whole frames. Phones only: a desktop window draws
+            // whole whenever its compositor draws.
+            #[cfg(any(target_os = "ios", target_os = "android"))]
+            let mut damage_reaches: Vec<Option<[f32; 4]>> = Vec::with_capacity(shown.len());
+            #[cfg(any(target_os = "ios", target_os = "android"))]
+            let (partial_changed, can_partial) = {
+                let mut looks: HashMap<(u32, u32), Look> = HashMap::with_capacity(shown.len());
+                let mut changed: Vec<u32> = Vec::new();
+                let mut vanished = false;
+                for o in &shown {
+                    let curr_px = reaches[o.layer].as_ref().map(Reach::px);
+                    let mut read_px = curr_px;
+                    if let Some(i) = f.rt.instances.get(o.instance as usize) {
+                        let key = (effect_mark(i), i.uv[0].to_bits());
+                        let mut layer = layers[o.layer].clone();
+                        if !layer.is_animating() {
+                            layer.time = 0.0;
+                        }
+                        let look: Look = (layer, slots[o.layer], curr_px);
+                        if let Some(prev) = self.looks.get(&key) {
+                            if prev != &look {
+                                changed.push(o.instance);
+                                if layers[o.layer].opacity > 0.0 {
+                                    // A morphing/swelling glass that shrank since last frame needs
+                                    // last frame's reach damaged too so vacated pixels redraw cleanly.
+                                    if prev.0.opacity > 0.0
+                                        && let (Some(c), Some(p)) = (curr_px, prev.2)
+                                    {
+                                        read_px = Some([c[0].min(p[0]), c[1].min(p[1]), c[2].max(p[2]), c[3].max(p[3])]);
+                                    }
+                                } else if prev.0.opacity > 0.0 {
+                                    // Slot just became invisible (e.g. absorbed/handed off): draw whole once
+                                    // so any pixels drawn past `i.rect` on the previous frame clear cleanly.
+                                    vanished = true;
+                                }
+                            }
+                        } else {
+                            changed.push(o.instance);
+                        }
+                        looks.insert(key, look);
+                    }
+                    damage_reaches.push(read_px);
+                }
+                if !vanished && self.looks.keys().any(|k| !looks.contains_key(k)) {
+                    vanished = true;
+                }
+                self.looks = looks;
+                let ok = !vanished && !swapping && !swap_busy && lights.is_empty();
+                (changed, ok)
+            };
+            // A layer that draws nothing (a group member its lead draws) needs no copy, and a lens
+            // reads only around what it draws: the union of its group and the path of its morph.
+            #[cfg(any(target_os = "ios", target_os = "android"))]
+            let reads = shown.iter().zip(&damage_reaches).filter_map(|(o, &r)| match (layers[o.layer].opacity > 0.0 && !o.no_backdrop, r) {
+                (false, _) => Some((o.instance, None)),
+                (true, Some(px)) => Some((o.instance, Some(px))),
+                (true, None) => None,
+            });
+            #[cfg(not(any(target_os = "ios", target_os = "android")))]
+            let reads = shown.iter().filter_map(|o| match (layers[o.layer].opacity > 0.0, &reaches[o.layer]) {
+                (false, _) => Some((o.instance, None)),
+                (true, Some(r)) => Some((o.instance, Some(r.px()))),
+                (true, None) => None,
+            });
+            crate::windows::backdrop_reads(f.ui, reads);
+            // A frosted lens samples its sharp backdrop only along its rim; its blur and measure read
+            // the frame itself at the split (`EffectSite::frame`), so only the rim is copied.
+            #[cfg(any(target_os = "ios", target_os = "android"))]
+            {
+                let mut rim: Vec<[f32; 4]> = Vec::new();
+                let mut sharp: Vec<(u32, [f32; 4])> = Vec::new();
+                for o in shown.iter().filter(|o| layers[o.layer].opacity > 0.0 && !o.no_backdrop) {
+                    rim.clear();
+                    if gpu.fx.sharp_reads(o.layer, &mut rim) {
+                        if rim.is_empty() {
+                            sharp.push((o.instance, [0.0; 4]));
+                        } else {
+                            sharp.extend(rim.iter().map(|r| (o.instance, *r)));
+                        }
+                    }
+                }
+                f.ui.set_backdrop_sharp(sharp);
+                f.ui.set_backdrop_cohorts(
+                    shown
+                        .iter()
+                        .filter(|o| layers[o.layer].opacity > 0.0 && !o.no_backdrop)
+                        .filter_map(|o| planes[o.layer].map(|id| (o.instance, id))),
+                );
+                if can_partial {
+                    f.ui.set_effect_damage(partial_changed);
+                    // Glass whose blur and statistics are still in rune-fx's atlas may draw from them
+                    // where nothing below it changed, so a mark or morphing panel above them leaves
+                    // static chrome glass held without re-blurring or splitting.
+                    f.ui.set_effect_held(shown.iter().filter(|o| gpu.fx.holds(o.layer)).map(|o| o.instance));
+                }
+            }
+        }
+        #[cfg(not(any(target_os = "ios", target_os = "android")))]
+        {
+            // A layer that draws nothing (a group member its lead draws) needs no copy, and a lens
+            // reads only around what it draws: the union of its group and the path of its morph.
+            crate::windows::backdrop_reads(
+                f.ui,
+                shown.iter().filter_map(|o| match (layers[o.layer].opacity > 0.0, &reaches[o.layer]) {
+                    (false, _) => Some((o.instance, None)),
+                    (true, Some(r)) => Some((o.instance, Some(r.px()))),
+                    (true, None) => None,
+                }),
+            );
+            f.ui.set_backdrop_cohorts(
+                shown.iter().filter(|o| layers[o.layer].opacity > 0.0).filter_map(|o| planes[o.layer].map(|id| (o.instance, id))),
+            );
+            // A frosted lens samples its sharp backdrop only along its rim; its blur and measure read
+            // the frame itself at the split (`EffectSite::frame`), so only the rim is copied.
+            {
+                let mut rim: Vec<[f32; 4]> = Vec::new();
+                let mut sharp: Vec<(u32, [f32; 4])> = Vec::new();
+                for o in shown.iter().filter(|o| layers[o.layer].opacity > 0.0) {
+                    rim.clear();
+                    if gpu.fx.sharp_reads(o.layer, &mut rim) {
+                        sharp.extend(rim.iter().map(|r| (o.instance, *r)));
+                    }
+                }
+                f.ui.set_backdrop_sharp(sharp);
+            }
+            // A frame that changed only some of the scene redraws only that (Rune's kept frame), and
+            // the glass it reaches with what that glass reads: say which slots look different from
+            // the last frame for reasons their instances don't show. Moving, morphing, swapping glass
+            // and lit surfaces draw whole frames so OS incremental present and higher slots stay exact.
+            {
+                let mut looks: HashMap<(u32, u32), Look> = HashMap::with_capacity(shown.len());
+                let mut changed: Vec<u32> = Vec::new();
+                for o in &shown {
+                    let Some(i) = f.rt.instances.get(o.instance as usize) else { continue };
                     let key = (effect_mark(i), i.uv[0].to_bits());
                     let mut layer = layers[o.layer].clone();
                     if !layer.is_animating() {
                         layer.time = 0.0;
                     }
-                    let look: Look = (layer, slots[o.layer], curr_px);
-                    if let Some(prev) = self.looks.get(&key) {
-                        if prev != &look {
-                            changed.push(o.instance);
-                            if layers[o.layer].opacity > 0.0 {
-                                // A morphing/swelling glass that shrank since last frame needs
-                                // last frame's reach damaged too so vacated pixels redraw cleanly.
-                                if prev.0.opacity > 0.0
-                                    && let (Some(c), Some(p)) = (curr_px, prev.2)
-                                {
-                                    read_px = Some([c[0].min(p[0]), c[1].min(p[1]), c[2].max(p[2]), c[3].max(p[3])]);
-                                }
-                            } else if prev.0.opacity > 0.0 {
-                                // Slot just became invisible (e.g. absorbed/handed off): draw whole once
-                                // so any pixels drawn past `i.rect` on the previous frame clear cleanly.
-                                vanished = true;
-                            }
-                        }
-                    } else {
+                    let look: Look = (layer, slots[o.layer], reaches[o.layer].as_ref().map(Reach::px));
+                    if self.looks.get(&key) != Some(&look) {
                         changed.push(o.instance);
                     }
                     looks.insert(key, look);
                 }
-                damage_reaches.push(read_px);
-            }
-            if !vanished && self.looks.keys().any(|k| !looks.contains_key(k)) {
-                vanished = true;
-            }
-            self.looks = looks;
-            let ok = !vanished && !swapping && !swap_busy && lights.is_empty();
-            (changed, ok)
-        };
-        // A layer that draws nothing (a group member its lead draws) needs no copy, and a lens
-        // reads only around what it draws: the union of its group and the path of its morph.
-        #[cfg(any(target_os = "ios", target_os = "android"))]
-        let reads = shown.iter().zip(&damage_reaches).filter_map(|(o, &r)| match (layers[o.layer].opacity > 0.0 && !o.no_backdrop, r) {
-            (false, _) => Some((o.instance, None)),
-            (true, Some(px)) => Some((o.instance, Some(px))),
-            (true, None) => None,
-        });
-        #[cfg(not(any(target_os = "ios", target_os = "android")))]
-        let reads = shown.iter().filter_map(|o| match (layers[o.layer].opacity > 0.0, &reaches[o.layer]) {
-            (false, _) => Some((o.instance, None)),
-            (true, Some(r)) => Some((o.instance, Some(r.px()))),
-            (true, None) => None,
-        });
-        crate::windows::backdrop_reads(f.ui, reads);
-        // A frosted lens samples its sharp backdrop only along its rim; its blur and measure read
-        // the frame itself at the split (`EffectSite::frame`), so only the rim is copied.
-        #[cfg(any(target_os = "ios", target_os = "android"))]
-        {
-            let mut rim: Vec<[f32; 4]> = Vec::new();
-            let mut sharp: Vec<(u32, [f32; 4])> = Vec::new();
-            for o in shown.iter().filter(|o| layers[o.layer].opacity > 0.0 && !o.no_backdrop) {
-                rim.clear();
-                if gpu.fx.sharp_reads(o.layer, &mut rim) {
-                    if rim.is_empty() {
-                        sharp.push((o.instance, [0.0; 4]));
-                    } else {
-                        sharp.extend(rim.iter().map(|r| (o.instance, *r)));
-                    }
+                self.looks = looks;
+                let steady = !moving && !layer_animating && !swapping && !swap_busy && lights.is_empty();
+                if steady {
+                    f.ui.set_effect_damage(changed);
+                    // Glass whose blur and statistics are still in rune-fx's atlas may draw from them
+                    // where nothing below it changed, so a mark animating over it redraws only itself.
+                    f.ui.set_effect_held(shown.iter().filter(|o| gpu.fx.holds(o.layer)).map(|o| o.instance));
                 }
-            }
-            f.ui.set_backdrop_sharp(sharp);
-            f.ui.set_backdrop_cohorts(
-                shown
-                    .iter()
-                    .filter(|o| layers[o.layer].opacity > 0.0 && o.cohort != 0)
-                    .map(|o| (o.instance, o.cohort)),
-            );
-            if can_partial {
-                f.ui.set_effect_damage(partial_changed);
-                // Glass whose blur and statistics are still in rune-fx's atlas may draw from them
-                // where nothing below it changed, so a mark or morphing panel above them leaves
-                // static chrome glass held without re-blurring or splitting.
-                f.ui.set_effect_held(shown.iter().filter(|o| gpu.fx.holds(o.layer)).map(|o| o.instance));
             }
         }
         f.prepare_ui();
@@ -2201,10 +2531,9 @@ impl Compositor<Win> for Comp {
         }
         let Gpu { fx, lights: lits, blit, clear: clear_tex, .. } = gpu;
         f.ui.draw_with_backdrop(f.encoder, f.target, clear, &mut |phase, s: &EffectSite<'_>| {
-            // On the phone each frosted layer only stages its lane at `Backdrop`; the layers that
+            // Each frosted layer only stages its lane at `Backdrop`; the layers that
             // share one backdrop copy are blurred together here, one pass per pyramid level
             // rather than one per level per layer (most of a frame's passes with several glasses).
-            #[cfg(any(target_os = "ios", target_os = "android"))]
             let phase = match phase {
                 EffectPhase::BackdropsDone(enc) => {
                     fx.blur_staged(enc);
@@ -2218,7 +2547,8 @@ impl Compositor<Win> for Comp {
                 }
                 return;
             }
-            if let Some(on) = shown.iter().find(|o| o.instance == s.index) {
+            if let Ok(idx) = shown.binary_search_by_key(&s.index, |o| o.instance) {
+                let on = &shown[idx];
                 match phase {
                     EffectPhase::Backdrop(enc) => {
                         if let Some(bd) = s.backdrop {
@@ -2232,22 +2562,18 @@ impl Compositor<Win> for Comp {
                                 on.layer,
                             );
                             #[cfg(not(any(target_os = "ios", target_os = "android")))]
-                            fx.blur_backdrop(device, queue, enc, bd, on.layer);
+                            fx.stage_blur(device, queue, enc, bd, s.frame, on.layer);
                         }
                     }
                     EffectPhase::Draw(pass) => {
                         // Held: no backdrop phase this frame, so it binds the backdrop its last one copied.
-                        #[cfg(any(target_os = "ios", target_os = "android"))]
+                        if s.held
+                            && let Some(bd) = s.backdrop
                         {
-                            if s.held
-                                && let Some(bd) = s.backdrop
-                            {
-                                fx.set_layer_backdrop(device, bd, on.layer);
-                            }
+                            fx.set_layer_backdrop(device, bd, on.layer);
                         }
                         fx.draw_layer_in(pass, s.format, s.origin, on.layer)
                     }
-                    #[cfg(any(target_os = "ios", target_os = "android"))]
                     EffectPhase::BackdropsDone(_) => {}
                 }
                 return;
@@ -2280,7 +2606,6 @@ impl Compositor<Win> for Comp {
                         blit.draw(device, pass, s.format, bind);
                     }
                 }
-                #[cfg(any(target_os = "ios", target_os = "android"))]
                 EffectPhase::BackdropsDone(_) => {}
             }
         });
@@ -2477,7 +2802,10 @@ impl Blit {
             size.0 as f32, size.1 as f32, 0.0, 0.0,
             0.0, 0.0, 0.0, 0.0,
         ];
-        let bytes: Vec<u8> = v.iter().flat_map(|x| x.to_le_bytes()).collect();
+        let mut bytes = [0u8; 64];
+        for (i, x) in v.iter().enumerate() {
+            bytes[i * 4..i * 4 + 4].copy_from_slice(&x.to_le_bytes());
+        }
         queue.write_buffer(uniform, 0, &bytes);
     }
 

@@ -85,6 +85,18 @@ pub fn route(v: Value) {
             crate::native::send(m);
             reply(rid, Ok(Value::Null));
         }
+        // Stella's Reduce motion setting: "system", "on" or "off" (the shared motion.rs).
+        "motion.reduce" => {
+            if crate::motion::set(v.get("pref").and_then(|p| p.as_str()).unwrap_or("")) {
+                engine::with(|e| {
+                    for slot in e.windows.values_mut() {
+                        slot.dirty = true;
+                    }
+                });
+                windows::wake_all();
+            }
+            reply(rid, Ok(Value::Null));
+        }
         // A page's commands (the desktop's webview.rs): the app runs them in the page's web view.
         c if c.starts_with("webview.") && c != "webview.colorScheme" => {
             let js = match c {

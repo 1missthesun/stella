@@ -54,7 +54,7 @@ pub struct Tree {
     /// Nodes built at their window's root (fixed layers, anchored overlays), in creation order.
     pub lifted: BTreeSet<u32>,
     /// Nodes whose element carries state the window keeps (inputs, media, webviews).
-    pub live: HashSet<u32>,
+    pub live: IdSet,
     /// Ancestors of live nodes: never memoized, since a cached subtree would hold stale state.
     pub live_above: IdSet,
     /// Each webview's scrolling or clipping ancestors, nearest first, which its native view must

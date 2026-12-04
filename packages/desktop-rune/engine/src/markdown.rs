@@ -318,7 +318,8 @@ fn style(v: &Value) -> MarkdownStyle {
 }
 
 fn style_for(v: Option<&Value>) -> MarkdownStyle {
-    let h = v.map_or(0, |v| json_digest(v, true));
+    // What it builds depends on the text scale it builds under, too (the phone's Dynamic Type).
+    let h = v.map_or(0, |v| json_digest(v, true)) ^ crate::text::scale().to_bits() as u64;
     let mut s = STYLES.with(|m| {
         let mut m = m.borrow_mut();
         if m.len() > 64 {

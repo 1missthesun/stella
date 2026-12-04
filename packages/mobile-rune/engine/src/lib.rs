@@ -33,6 +33,8 @@ mod markdown;
 mod media;
 #[path = "../../../desktop-rune/engine/src/metrics.rs"]
 mod metrics;
+#[path = "../../../desktop-rune/engine/src/motion.rs"]
+mod motion;
 #[path = "../../../desktop-rune/engine/src/p2p.rs"]
 mod p2p;
 #[path = "../../../desktop-rune/engine/src/props.rs"]

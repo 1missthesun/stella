@@ -201,6 +201,7 @@ export const releaseTimeLabel = (
 export const stellaReleases: readonly StellaRelease[] = [
   {
     date: "2026-12-03",
+    at: "2026-12-04T04:08:49Z",
     release: 80,
     title: "Faster everywhere, and pasted images that just work",
     summary: "Stella starts, answers and syncs faster on your computer and in the cloud, pasted images arrive as images, and updates that clash merge quietly.",

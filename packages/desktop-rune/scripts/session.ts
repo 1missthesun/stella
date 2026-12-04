@@ -57,7 +57,8 @@
 // (with STELLA_RUNE_WLR_RENDERER/STELLA_RUNE_WLR_DRM to composite on the GPU).
 // Linux runs (--show included) get their own session bus and runtime folder with stand-ins for the
 // shortcut portal, notifications, tray and keyring (scripts/harness-desktop.ts): nothing reaches the user's
-// desktop services. --real-desktop uses the user's session bus instead (only to prove real portal behaviour).
+// desktop services. Light/dark (and accent, contrast, reduced motion) follow the user's real desktop
+// unless THEME=dark|light pins it; with no real desktop to read, runs are dark. --real-desktop uses the user's session bus instead (only to prove real portal behaviour).
 // --default-size opens the main window as the launcher does (no STELLA_RUNE_W/H: Electron's size and
 // place); SCREEN=WxH sizes the private display. The run name defaults to one per checkout.
 
@@ -425,7 +426,8 @@ const privateDesktop = async (env: Record<string, string>, show: boolean) => {
   const address = `unix:path=${socket}`;
   const stateDir = path.join(RUN_DIR, "desktop");
   rmSync(stateDir, { recursive: true, force: true });
-  const desktop = spawn(process.execPath, [path.join(import.meta.dir, "harness-desktop.ts"), address, stateDir], { stdio: ["ignore", log, log], detached: true });
+  const theme = process.env.THEME === "dark" || process.env.THEME === "light" ? ["--theme", process.env.THEME] : [];
+  const desktop = spawn(process.execPath, [path.join(import.meta.dir, "harness-desktop.ts"), address, stateDir, ...theme], { stdio: ["ignore", log, log], detached: true });
   desktop.unref();
   closeSync(log);
   for (let i = 0; i < 200 && alive(desktop.pid!) && !existsSync(path.join(stateDir, "control.sock")); i++) await Bun.sleep(25);
@@ -433,7 +435,11 @@ const privateDesktop = async (env: Record<string, string>, show: boolean) => {
     for (const pid of [desktop.pid, daemon.pid]) { try { process.kill(pid!); } catch {} }
     throw new Error(`The run's stand-in desktop did not start; see ${path.join(RUN_DIR, "desktop.log")}.`);
   }
+  // The host starts on the light/dark the stand-in portal will report (the real desktop's, or THEME).
+  let scheme: unknown;
+  try { scheme = JSON.parse(readFileSync(path.join(stateDir, "state.json"), "utf8")).appearance?.["color-scheme"]; } catch {}
   Object.assign(env, {
+    ...(scheme === 1 || scheme === 2 ? { STELLA_RUNE_THEME: scheme === 1 ? "dark" : "light" } : {}),
     XDG_RUNTIME_DIR: runtime,
     DBUS_SESSION_BUS_ADDRESS: address,
     ...(show && wayland && !wayland.includes("/") ? { WAYLAND_DISPLAY: path.join(runtime, wayland) } : {}),
@@ -715,7 +721,7 @@ async function start() {
       STELLA_RUNE_T0: String(Date.now()),
       STELLA_RUNE_METRICS: path.join(RUN_DIR, "metrics.jsonl"),
       ...(has("--default-size") ? {} : { STELLA_RUNE_W: String(w), STELLA_RUNE_H: String(h) }),
-      STELLA_RUNE_THEME: process.env.THEME ?? "dark",
+      STELLA_RUNE_THEME: process.env.THEME ?? env.STELLA_RUNE_THEME ?? "dark",
       STELLA_RUNE_SERVICES: has("--no-services") ? "0" : "1",
       ...Object.fromEntries(["STELLA_RUNE_APP", "STELLA_RUNE_WINDOW", "STELLA_RUNE_GALLERY", "STELLA_VIEW_FILE", "STELLA_VIEW_THEME", "STELLA_WEBHOST_TRACE", "RUST_BACKTRACE"].filter((key) => process.env[key]).map((key) => [key, process.env[key]!])),
     });

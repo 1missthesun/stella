@@ -2,6 +2,7 @@ import { useEffect, useMemo } from "react";
 import type { ConversationSummary } from "@stella/contracts/backend/conversations";
 import { useBackendView } from "@/platform/backend/use-backend-view";
 import { recallHandoff, rememberForHandoff } from "@/platform/backend/window-handoff";
+import { cloudConversationCacheClient } from "@/features/cloud/cloud-conversation-cache-client";
 import {
   cloudConversationsForOwnerSubject,
   isOwnedCloudConversation,
@@ -25,7 +26,7 @@ export function useShellConversationSource({
     "conversations.recent",
     isCloudConversationReady ? {} : "skip",
   );
-  const hasNativeCache = typeof window !== "undefined" && Boolean(window.desktop?.cloudConversationCache);
+  const hasNativeCache = cloudConversationCacheClient.available();
   const handoffKey =
     !hasNativeCache && isCloudConversationReady && ownerSubject
       ? `conversations.recent:${accountScope}:${ownerSubject}`

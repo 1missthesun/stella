@@ -8,11 +8,20 @@
 // a page is the backend's preview image; a video is a frame the app takes natively from the
 // file's link (`media.videoPoster`); a recording is its waveform (`media.audioPeaks`). Each card is kept per Drive version, in memory and on disk,
 // so a chat scrolled back to or opened again shows its cards at once.
+//
+// Each card is kept under whose Drive the file is in (`scope`: the account's, or a paired computer's)
+// as well as its path and version, so two Drives with a file at the same path never share a card. A
+// paired computer's file is read only from that computer over the device link, at exactly the version
+// its `drive.fileUrl` named (its URL is that computer's own loopback): never from the account's Drive.
+// A card that can't be made so (a paired computer's video, which would need the whole file first) is
+// left out, and the file stays a link in the bubble.
 
 import type { DriveEvidenceSource, EvidenceCard } from "@stella/contracts/chat-evidence";
 import { evidenceSourceKind, formatByteSize, formatDuration, humanTitleFor } from "@stella/contracts/chat-evidence-naming";
 import { driveLinkTarget } from "@stella/contracts/cloud-world-paths";
 import { isHtmlPagePath } from "@stella/contracts/page-preview";
+import { remoteConversations } from "@stella/contracts/remote-conversations";
+import type { PagePreviewShape } from "@stella/contracts/page-preview";
 import { backendClient } from "@/platform/backend/backend-client";
 import { phoneRequest } from "../ui/native/app";
 import { EVIDENCE_PEAK_COUNT, EVIDENCE_TILE_HEIGHT, EVIDENCE_TILE_WIDTH } from "@stella/contracts/chat-evidence";
@@ -23,7 +32,8 @@ const AUDIO_MAX_BYTES = 48 * 1024 * 1024;
 const CONCURRENCY = 3;
 const MAX_KEPT = 400;
 const SAVE_AFTER_MS = 1_500;
-const INDEX_VERSION = 1;
+/** 2: keys name whose Drive the file is in; cards kept under 1 (path and version alone) are dropped. */
+const INDEX_VERSION = 2;
 
 const folder = () => `${__native.env.caches}/chat-evidence`;
 const indexPath = () => `${folder()}/index.json`;
@@ -41,6 +51,11 @@ const keptCards = (): Map<string, Kept> => {
   try {
     const parsed = JSON.parse(__native.readText(indexPath()) ?? "{}") as { version?: number; entries?: [string, Kept][] };
     if (parsed.version === INDEX_VERSION && Array.isArray(parsed.entries)) for (const [key, card] of parsed.entries) kept.set(key, card);
+    else if (Array.isArray(parsed.entries)) {
+      // An older index's cards aren't scoped to a Drive: their pictures go, and the index with them.
+      for (const [, card] of parsed.entries) if (card?.file) __native.removeFile(`${folder()}/${card.file.slice(card.file.lastIndexOf("/") + 1)}`);
+      __native.removeFile(indexPath());
+    }
   } catch {}
   return kept;
 };
@@ -71,18 +86,51 @@ const restored = (card: Kept): EvidenceCard | null => {
   return __native.fileSize(path) > 0 ? { ...rest, thumbnail: path } : null;
 };
 
-const fileName = (key: string, extension: string) => {
+const digestOf = (key: string) => {
   const digest = __native.digest("SHA-256", new TextEncoder().encode(key));
   let hex = "";
   for (let i = 0; i < 12; i++) hex += digest[i]!.toString(16).padStart(2, "0");
-  return `${folder()}/${hex}.${extension}`;
+  return hex;
 };
+
+const fileName = (key: string, extension: string) => `${folder()}/${digestOf(key)}.${extension}`;
 
 const download = async (url: string, out: string, maxBytes: number): Promise<boolean> => {
   const response = await fetch(url);
   if (!response.ok) return false;
   const bytes = new Uint8Array(await response.arrayBuffer());
   return bytes.byteLength > 0 && bytes.byteLength <= maxBytes && __native.writeFile(out, bytes);
+};
+
+/**
+ * A paired computer's file (or that page's preview), read over the device link at exactly `version`
+ * (every chunk must name it) into `out`; nothing over `maxBytes` is kept.
+ */
+const readFromComputer = async (
+  owner: string,
+  drivePath: string,
+  version: string,
+  out: string,
+  maxBytes: number,
+  preview?: PagePreviewShape,
+): Promise<boolean> => {
+  const read = remoteConversations()?.readDrive;
+  if (!read || !version) return false;
+  const parts: Uint8Array[] = [];
+  let size = 0;
+  await read(owner, drivePath, (bytes) => {
+    size += bytes.length;
+    if (size > maxBytes) throw new Error("That file is too large for a card.");
+    parts.push(bytes);
+  }, { version, ...(preview ? { preview } : {}) });
+  if (size === 0) return false;
+  const all = new Uint8Array(size);
+  let at = 0;
+  for (const part of parts) {
+    all.set(part, at);
+    at += part.length;
+  }
+  return __native.writeFile(out, all);
 };
 
 const extensionOf = (path: string) => {
@@ -92,8 +140,12 @@ const extensionOf = (path: string) => {
 
 const build = async (key: string, file: DriveEvidenceSource): Promise<EvidenceCard | null> => {
   const kind = evidenceSourceKind(file.drivePath, false);
+  const owner = file.owner ?? null;
+  // The file's bytes, from its own Drive only: a paired computer's over the link, the account's from its signed link.
+  const fetchFile = (out: string, maxBytes: number) =>
+    owner ? readFromComputer(owner, file.drivePath, file.version, out, maxBytes) : download(file.url, out, maxBytes);
   const base = {
-    id: `drive:${key}`,
+    id: `drive:${digestOf(key)}`,
     title: humanTitleFor(file.drivePath, kind),
     sourcePaths: [driveLinkTarget(file.drivePath)],
     byteSize: file.sizeBytes,
@@ -101,20 +153,27 @@ const build = async (key: string, file: DriveEvidenceSource): Promise<EvidenceCa
   if (kind === "image") {
     if (file.sizeBytes > IMAGE_MAX_BYTES) return null;
     const out = fileName(key, extensionOf(file.drivePath));
-    if (!(await download(file.url, out, IMAGE_MAX_BYTES))) return null;
+    if (!(await fetchFile(out, IMAGE_MAX_BYTES))) return null;
     return { ...base, kind: "image", thumbnail: out, subtitle: formatByteSize(file.sizeBytes) };
   }
   if (kind === "page" && isHtmlPagePath(file.drivePath)) {
-    const preview = await backendClient.call("drive.pagePreview", { path: file.drivePath });
+    // The preview comes from the same Drive as the file, of the same version, or there is no card.
+    const drive = owner ? (remoteConversations()?.drive?.(owner) ?? null) : backendClient;
+    if (!drive) return null;
+    const preview = await drive.call("drive.pagePreview", { path: file.drivePath });
+    if (!preview.version || preview.version !== file.version || preview.path !== file.drivePath) return null;
     const out = fileName(key, "jpg");
-    if (!(await download(preview.url, out, IMAGE_MAX_BYTES))) return null;
+    const fetched = owner
+      ? await readFromComputer(owner, preview.path, preview.version, out, IMAGE_MAX_BYTES, "card")
+      : await download(preview.url, out, IMAGE_MAX_BYTES);
+    if (!fetched) return null;
     return { ...base, kind: "page", thumbnail: out, subtitle: formatByteSize(file.sizeBytes) };
   }
   if (kind === "audio") {
     // The recording's waveform (RN's extractPreviewBars), read from a copy that is dropped after.
     if (file.sizeBytes > AUDIO_MAX_BYTES) return null;
     const source = fileName(key, `src.${extensionOf(file.drivePath)}`);
-    if (!(await download(file.url, source, AUDIO_MAX_BYTES))) return null;
+    if (!(await fetchFile(source, AUDIO_MAX_BYTES))) return null;
     try {
       const { peaks, durationMs } = await phoneRequest<{ peaks: number[]; durationMs: number }>("media.audioPeaks", { path: source, count: EVIDENCE_PEAK_COUNT });
       if (peaks.length === 0) return null;
@@ -124,6 +183,8 @@ const build = async (key: string, file: DriveEvidenceSource): Promise<EvidenceCa
     }
   }
   if (kind === "video") {
+    // Streamed from its signed link; a paired computer's video has none this phone can reach.
+    if (owner) return null;
     const poster = await phoneRequest<{ path: string; durationMs: number }>("media.videoPoster", {
       url: file.url,
       out: fileName(key, "jpg"),
@@ -154,7 +215,10 @@ const limited = async <T>(work: () => Promise<T>): Promise<T> => {
 };
 
 const cardFor = (file: DriveEvidenceSource): Promise<EvidenceCard | null> => {
-  const key = `${file.drivePath}\u0000${file.version}`;
+  // Only a file whose Drive and version are named gets a card, and a paired computer's only as that computer's.
+  if (!file.scope || !file.version) return Promise.resolve(null);
+  if (file.owner !== undefined && file.scope !== `computer:${file.owner}`) return Promise.resolve(null);
+  const key = `${file.scope}\u0000${file.drivePath}\u0000${file.version}`;
   const known = keptCards().get(key);
   const card = known && restored(known);
   if (card) return Promise.resolve(card);

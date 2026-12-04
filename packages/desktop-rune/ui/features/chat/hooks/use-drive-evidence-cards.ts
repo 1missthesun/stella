@@ -9,6 +9,8 @@ import type { DriveFileVersion } from "@stella/contracts/drive-file-versions";
 import {
   backendClient,
   readBackendAccountEpoch,
+  readBackendAccountSubject,
+  readLocalOwnerMode,
   subscribeBackendAccount,
 } from "@/platform/backend/backend-client";
 import { useDriveFileVersions } from "@/features/cloud/drive-file-versions";
@@ -75,6 +77,17 @@ const versionsMatch = (
 /** Cards from a paired computer's chat read that computer's own Drive (its key leads with the chat). */
 const OWNER_MARK = "\u0001";
 
+/**
+ * Whose Drive a card's file is in, for the host's card cache: a paired computer's, the signed-in
+ * account's, or this computer's own store. Null when none can be named; a host may then keep nothing.
+ */
+const driveScopeFor = (owner: string | null): string | null => {
+  if (owner) return `computer:${owner}`;
+  const subject = readBackendAccountSubject();
+  if (subject) return `account:${subject}`;
+  return readLocalOwnerMode() ? "local-owner" : null;
+};
+
 const requestCards = (key: string): Promise<Resolved | null> => {
   const existing = pending.get(key);
   if (existing) return existing;
@@ -87,6 +100,7 @@ const requestCards = (key: string): Promise<Resolved | null> => {
   if (!drive) return Promise.resolve(null);
   const bridge = window.desktop?.chatEvidence;
   const epoch = readBackendAccountEpoch();
+  const scope = driveScopeFor(owner);
   const work = (async (): Promise<Resolved> => {
     if (!bridge?.driveCards) {
       const next = await requestPagePreviews(drivePaths, drive);
@@ -107,6 +121,8 @@ const requestCards = (key: string): Promise<Resolved | null> => {
               sizeBytes: file.sizeBytes,
               contentType: file.contentType,
               version: file.version,
+              ...(scope ? { scope } : {}),
+              ...(owner ? { owner } : {}),
             },
           ]
         : [],

@@ -6,6 +6,7 @@ import type { BackendClient } from "./backend/client.js";
 import { isRemoteConversationId, type P2pTurnCanceled, type P2pTurnStop } from "./p2p.js";
 import type { ConversationChannelOpener } from "./conversation-channel.js";
 import type { CloudTurnContext } from "./turn-plane/turn-start.js";
+import type { PagePreviewShape } from "./page-preview.js";
 
 /** The account and generation a remote chat's client state is kept under: no account, one per device. */
 export const REMOTE_ACCOUNT_SCOPE = "p2p";
@@ -57,9 +58,16 @@ export type RemoteConversations = {
   drive?(conversationId: string): Pick<BackendClient, "call"> | null;
   /**
    * A file of the other computer's own Drive, read over the link into `write` a piece at a time:
-   * its `drive.fileUrl` names that computer's own loopback, which this device can't reach.
+   * its `drive.fileUrl` names that computer's own loopback, which this device can't reach. `pin`
+   * reads exactly that version (or that page's `preview` at it), as `drive.fileUrl` /
+   * `drive.pagePreview` named it; without it, the version the computer names now.
    */
-  readDrive?(conversationId: string, drivePath: string, write: (bytes: Uint8Array) => void): Promise<void>;
+  readDrive?(
+    conversationId: string,
+    drivePath: string,
+    write: (bytes: Uint8Array) => void,
+    pin?: { version: string; preview?: PagePreviewShape },
+  ): Promise<void>;
 };
 
 let provided: RemoteConversations | null = null;

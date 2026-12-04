@@ -348,13 +348,14 @@ function live() {
     owner: (conversationId) => link.ownerFor(conversationId),
     // A computer's Drive files are read only from that computer; one no longer paired has none here.
     drive: (conversationId) => link.ownerFor(conversationId)?.client ?? null,
-    async readDrive(conversationId, drivePath, write) {
+    async readDrive(conversationId, drivePath, write, pin) {
       const owner = link.ownerFor(conversationId);
       if (!owner) throw new Error("That computer isn't paired with this phone anymore.");
-      // Pin every chunk to the same revision from this paired computer, never its loopback URL.
-      const { version } = await owner.client.call("drive.fileUrl", { path: drivePath });
+      // Pin every chunk to the same revision from this paired computer, never its loopback URL: the
+      // one the caller already matched, or the one the computer names now.
+      const version = pin ? pin.version : (await owner.client.call("drive.fileUrl", { path: drivePath })).version;
       for (let offset = 0; ; ) {
-        const chunk = await link.readDrive(owner.computerId, drivePath, offset, undefined, undefined, version);
+        const chunk = await link.readDrive(owner.computerId, drivePath, offset, undefined, pin?.preview, version);
         const bytes = fromBase64(chunk.data);
         if (bytes.length > 0) write(bytes);
         offset += bytes.length;

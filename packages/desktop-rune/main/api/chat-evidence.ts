@@ -71,6 +71,8 @@ const driveSourcesFrom = (value: unknown, localOrigin: string | null): DriveEvid
       contentType: typeof file.contentType === "string" ? file.contentType : "",
       version:
         typeof file.version === "string" && file.version ? file.version : url.pathname,
+      // Whose Drive it is in, so the card cache never answers one Drive's file with another's.
+      ...(typeof file.scope === "string" && file.scope ? { scope: file.scope } : {}),
     });
   }
   return sources;

@@ -85,4 +85,14 @@ export type DriveEvidenceSource = {
   sizeBytes: number;
   contentType: string;
   version: string;
+  /**
+   * Whose Drive holds the file (`account:<subject>`, or `computer:<chat>` for a paired computer's), so
+   * cards of two Drives with a file at the same path and version are never kept as one.
+   */
+  scope?: string;
+  /**
+   * The paired computer's chat whose own Drive holds the file. Its bytes come only from that computer,
+   * at exactly `version`; never from the account's Drive or from `url` (that computer's loopback).
+   */
+  owner?: string;
 };

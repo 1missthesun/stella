@@ -5,6 +5,7 @@ import {
   useOwnerIdentity,
 } from "@/platform/backend/use-owner-identity";
 import { readActiveCloudConversationIdCache } from "@/features/cloud/cloud-conversation-cache";
+import { cloudConversationCacheClient } from "@/features/cloud/cloud-conversation-cache-client";
 import { useAuthBootstrapState, useAuthState } from "../BackendAuthProvider";
 import {
   resolveCloudConversationSession,
@@ -70,9 +71,9 @@ export function useCloudConversationSession() {
       rememberOwnerGeneration(session.cacheScope, confirmedOwnerGeneration);
     }
   }, [cachedOwnerRejected, confirmedOwnerGeneration, session.cacheScope]);
+  // A cached chat (a computer's store or the phone's own) stays read-only until the live owner matches.
   const awaitingOwner =
-    typeof window !== "undefined" &&
-    Boolean(window.desktop?.cloudConversationCache) &&
+    cloudConversationCacheClient.available() &&
     shouldConfirmIdentity &&
     !identityConfirmed &&
     !cachedOwnerRejected;

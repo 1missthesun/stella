@@ -139,5 +139,9 @@ export const subscribeBackendAccount = (listener: () => void): (() => void) => {
 
 export const readBackendAccountEpoch = (): number => accountEpoch;
 
+/** The signed-in account whose store the backend client reaches; null with no one signed in (or this computer's own store). */
+export const readBackendAccountSubject = (): string | null =>
+  accountKey !== null && !localOwnerMode ? accountSubject : null;
+
 /** Whether the backend client reaches this computer's own store (no one is signed in). */
 export const readLocalOwnerMode = (): boolean => localOwnerMode;

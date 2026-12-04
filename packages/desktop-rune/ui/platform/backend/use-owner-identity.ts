@@ -3,6 +3,7 @@ import type { ConversationCalls } from "@stella/contracts/backend/conversations"
 import type { BackendRequestError } from "@stella/contracts/backend/client";
 import { backendClient } from "./backend-client";
 import { recallHandoff, rememberForHandoff } from "./window-handoff";
+import { cloudConversationCacheClient } from "@/features/cloud/cloud-conversation-cache-client";
 
 const RETRY_DELAYS_MS = [500, 1_000, 2_000, 5_000, 10_000];
 const SAVED_PREFIX = "owner-identity:";
@@ -29,9 +30,10 @@ class OwnerIdentity {
   private preferred: string | null = null;
 
   constructor(private readonly accountKey: string) {
-    // Native cold starts have their own account-scoped history cache. A prior
-    // window's identity is not confirmation for dispatch or for choosing its owner generation.
-    const hasNativeCache = typeof window !== "undefined" && Boolean(window.desktop?.cloudConversationCache);
+    // Native cold starts (a computer's store, or the phone's own) have their own account-scoped
+    // history cache. A prior window's identity is not confirmation for dispatch or for choosing its
+    // owner generation.
+    const hasNativeCache = cloudConversationCacheClient.available();
     const handedOver = hasNativeCache
       ? undefined
       : recallHandoff<OwnerBootstrap>(`${SAVED_PREFIX}${accountKey}`);

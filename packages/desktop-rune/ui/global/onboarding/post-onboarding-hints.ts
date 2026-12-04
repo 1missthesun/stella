@@ -16,11 +16,12 @@ type StoredState = {
 
 const EMPTY_STATE: StoredState = { seededAt: 0, active: {} };
 
-const safeRead = (): StoredState => {
-  if (typeof window === "undefined") return EMPTY_STATE;
+let cachedRaw: string | null | undefined = undefined;
+let cachedState: StoredState = EMPTY_STATE;
+
+const parseStoredState = (raw: string | null): StoredState => {
+  if (!raw) return EMPTY_STATE;
   try {
-    const raw = uiState.getItem(STORAGE_KEY);
-    if (!raw) return EMPTY_STATE;
     const parsed = JSON.parse(raw) as Partial<StoredState>;
     if (typeof parsed !== "object" || parsed === null) return EMPTY_STATE;
     return {
@@ -35,22 +36,39 @@ const safeRead = (): StoredState => {
   }
 };
 
+const safeRead = (): StoredState => {
+  if (typeof window === "undefined") return EMPTY_STATE;
+  const raw = uiState.getItem(STORAGE_KEY);
+  if (raw !== cachedRaw) {
+    cachedRaw = raw;
+    cachedState = parseStoredState(raw);
+  }
+  return cachedState;
+};
+
 const safeWrite = (state: StoredState): void => {
   if (typeof window === "undefined") return;
-  uiState.setItem(STORAGE_KEY, JSON.stringify(state));
+  const raw = JSON.stringify(state);
+  cachedRaw = raw;
+  cachedState = state;
+  uiState.setItem(STORAGE_KEY, raw);
 };
 
 const subscribers = new Set<() => void>();
 let listenersAttached = false;
+let dispatchingLocalEvent = false;
 
 let stopExternalChanges: (() => void) | null = null;
 
 const handleExternalChange = (key: string) => {
   if (key !== STORAGE_KEY) return;
+  cachedRaw = undefined;
   for (const notify of subscribers) notify();
 };
 
 const handleCustomEvent = () => {
+  if (dispatchingLocalEvent) return;
+  cachedRaw = undefined;
   for (const notify of subscribers) notify();
 };
 
@@ -81,7 +99,12 @@ const subscribe = (notify: () => void) => {
 
 const notifyAll = () => {
   if (typeof window !== "undefined") {
-    window.dispatchEvent(new Event(CHANGE_EVENT));
+    dispatchingLocalEvent = true;
+    try {
+      window.dispatchEvent(new Event(CHANGE_EVENT));
+    } finally {
+      dispatchingLocalEvent = false;
+    }
   }
   for (const notify of subscribers) notify();
 };

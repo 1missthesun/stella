@@ -1,10 +1,26 @@
 import { uiState } from "@/platform/ui-state";
 
 const PENDING_COMPOSER_KEY = "stella-onboarding-pending-composer";
+const ONBOARDING_DRAFT_KEY = "stella-onboarding-unsent-draft";
 
 export type PendingComposerDraft = {
   text: string;
   send: boolean;
+};
+
+export const readOnboardingDraft = (): string =>
+  uiState.getItem(ONBOARDING_DRAFT_KEY) ?? "";
+
+export const writeOnboardingDraft = (text: string): void => {
+  if (text.length === 0) {
+    uiState.removeItem(ONBOARDING_DRAFT_KEY);
+    return;
+  }
+  uiState.setItem(ONBOARDING_DRAFT_KEY, text);
+};
+
+export const clearOnboardingDraft = (): void => {
+  uiState.removeItem(ONBOARDING_DRAFT_KEY);
 };
 
 export const setPendingComposerDraft = (draft: PendingComposerDraft) => {
@@ -40,4 +56,5 @@ export const takePendingComposerDraft = (): PendingComposerDraft | null => {
 
 export const clearPendingHandoff = () => {
   uiState.removeItem(PENDING_COMPOSER_KEY);
+  uiState.removeItem(ONBOARDING_DRAFT_KEY);
 };

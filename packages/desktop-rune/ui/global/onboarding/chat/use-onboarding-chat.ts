@@ -11,7 +11,11 @@ import {
   type OnboardingChatProgress,
   type OnboardingChatStep,
 } from "./onboarding-chat-flow";
-import type { PendingComposerDraft } from "./pending-handoff";
+import {
+  clearOnboardingDraft,
+  readOnboardingDraft,
+  type PendingComposerDraft,
+} from "./pending-handoff";
 
 export type OnboardingChatEntry = {
   kind: "assistant";
@@ -30,7 +34,6 @@ type UseOnboardingChatArgs = {
 
 const TYPING_DELAY_MS = 420;
 const TYPING_HOLD_MS = 900;
-const EXIT_MS = 320;
 
 const prefersReducedMotion = () =>
   typeof window !== "undefined" &&
@@ -60,14 +63,24 @@ const buildResumedEntries = (
   return entries;
 };
 
+type InitialOnboardingState = {
+  progress: OnboardingChatProgress;
+  entries: OnboardingChatEntry[];
+};
+
+const createInitialState = (): InitialOnboardingState => {
+  const saved = readOnboardingChatProgress();
+  const progress: OnboardingChatProgress = saved ?? { step: "signin", answers: {} };
+  return {
+    progress,
+    entries: buildResumedEntries(progress, saved !== null),
+  };
+};
+
 export function useOnboardingChat({ onFinished }: UseOnboardingChatArgs) {
-  const [progress, setProgress] = useState<OnboardingChatProgress>(
-    () => readOnboardingChatProgress() ?? { step: "signin", answers: {} },
-  );
-  const resumedRef = useRef(readOnboardingChatProgress() !== null);
-  const [entries, setEntries] = useState<OnboardingChatEntry[]>(() =>
-    buildResumedEntries(progress, resumedRef.current),
-  );
+  const [initial] = useState<InitialOnboardingState>(createInitialState);
+  const [progress, setProgress] = useState<OnboardingChatProgress>(initial.progress);
+  const [entries, setEntries] = useState<OnboardingChatEntry[]>(initial.entries);
   const [typing, setTyping] = useState(false);
   const [handoff, setHandoff] = useState(false);
   const [exiting, setExiting] = useState(false);
@@ -104,19 +117,21 @@ export function useOnboardingChat({ onFinished }: UseOnboardingChatArgs) {
       if (finishedRef.current) return;
       finishedRef.current = true;
       busyRef.current = true;
+      setExiting(true);
       recordAnonymousCount({ type: "setup_step", step: "chat" });
       clearOnboardingChatProgress();
-      // An explicit Send hands the draft to chat now; the exit fade is for setup navigation.
-      if (handoffPayload.composerDraft?.send) {
-        onFinishedRef.current(handoffPayload);
-        return;
+      let resolvedPayload = handoffPayload;
+      if (!handoffPayload.composerDraft) {
+        const unsentDraft = readOnboardingDraft().trim();
+        if (unsentDraft) {
+          resolvedPayload = { composerDraft: { text: unsentDraft, send: false } };
+        }
       }
-      setExiting(true);
-      schedule(prefersReducedMotion() ? 0 : EXIT_MS, () => {
-        onFinishedRef.current(handoffPayload);
-      });
+      clearOnboardingDraft();
+      // Hand off to chat immediately so Start chatting, Skip setup, and Send don't stall on an exit timer.
+      onFinishedRef.current(resolvedPayload);
     },
-    [schedule],
+    [],
   );
 
   const answer = useCallback(

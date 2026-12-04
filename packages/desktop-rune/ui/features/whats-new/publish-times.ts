@@ -17,13 +17,32 @@ const isTimes = (value: unknown): value is Times =>
   !Array.isArray(value) &&
   Object.values(value).every((at) => typeof at === "string");
 
-const kept = (): Times | null => {
-  try {
-    const value = JSON.parse(uiState.getItem(KEPT_KEY) ?? "null") as unknown;
-    return isTimes(value) ? value : null;
-  } catch {
-    return null;
+const timesEqual = (a: Times | null, b: Times | null): boolean => {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  const keysA = Object.keys(a);
+  const keysB = Object.keys(b);
+  if (keysA.length !== keysB.length) return false;
+  for (const key of keysA) {
+    if (a[key] !== b[key]) return false;
   }
+  return true;
+};
+
+let cachedRaw: string | null | undefined = undefined;
+let cachedTimes: Times | null = null;
+
+const kept = (): Times | null => {
+  const raw = uiState.getItem(KEPT_KEY);
+  if (raw === cachedRaw) return cachedTimes;
+  cachedRaw = raw;
+  try {
+    const value = JSON.parse(raw ?? "null") as unknown;
+    cachedTimes = isTimes(value) ? value : null;
+  } catch {
+    cachedTimes = null;
+  }
+  return cachedTimes;
 };
 
 let fetched: Promise<Times | null> | null = null;
@@ -35,8 +54,13 @@ const fetchTimes = (): Promise<Times | null> => {
       if (!response.ok) return null;
       const { releases } = (await response.json()) as Partial<AppSourceReleaseTimes>;
       if (!isTimes(releases)) return null;
-      uiState.setItem(KEPT_KEY, JSON.stringify(releases));
-      return releases;
+      const serialized = JSON.stringify(releases);
+      if (serialized !== cachedRaw) {
+        cachedRaw = serialized;
+        cachedTimes = releases;
+        uiState.setItem(KEPT_KEY, serialized);
+      }
+      return cachedTimes;
     })
     .catch(() => null)
     .finally(() => {
@@ -52,7 +76,9 @@ export const usePublishTimes = (): Times | null => {
   useEffect(() => {
     let live = true;
     void fetchTimes().then((fresh) => {
-      if (live && fresh) setTimes(fresh);
+      if (live && fresh) {
+        setTimes((prev) => (timesEqual(prev, fresh) ? prev : fresh));
+      }
     });
     return () => {
       live = false;

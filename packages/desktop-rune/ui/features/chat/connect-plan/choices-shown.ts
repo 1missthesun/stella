@@ -13,10 +13,13 @@ const subscribe = (listener: () => void) => {
 };
 
 const change = (conversationId: string, by: number) => {
-  const next = (shown.get(conversationId) ?? 0) + by;
+  const prev = shown.get(conversationId) ?? 0;
+  const next = prev + by;
   if (next > 0) shown.set(conversationId, next);
   else shown.delete(conversationId);
-  for (const listener of listeners) listener();
+  if ((prev > 0) !== (next > 0)) {
+    for (const listener of listeners) listener();
+  }
 };
 
 /** Marks connect buttons as on screen in this chat while `active`. */

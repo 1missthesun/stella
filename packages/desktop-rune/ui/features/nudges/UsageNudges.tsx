@@ -10,9 +10,8 @@ import { useT } from "@/shared/i18n";
 import {
   finishNudge,
   noteOpenedToday,
-  nudgeDue,
   startUsageNudges,
-  useUsageNudges,
+  useNudgeDue,
 } from "./usage-nudges-store";
 
 const PHONE_APP_NOTIFICATION_ID = "phone-app-nudge";
@@ -34,7 +33,7 @@ const openPhoneDialog = () => {
 export function UsageNudges() {
   const t = useT();
   const { completed, hydrated } = useOnboardingState();
-  const state = useUsageNudges();
+  const due = useNudgeDue("phoneApp");
   const [shown, setShown] = useState(false);
 
   useEffect(() => {
@@ -43,7 +42,7 @@ export function UsageNudges() {
     noteOpenedToday();
   }, [completed, hydrated]);
 
-  const phoneDue = completed && platformCapabilities.phoneAccess && nudgeDue(state, "phoneApp");
+  const phoneDue = completed && platformCapabilities.phoneAccess && due;
 
   useEffect(() => {
     if (!phoneDue || shown) return;

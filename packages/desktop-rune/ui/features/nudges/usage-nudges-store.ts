@@ -49,7 +49,9 @@ export const readUsageNudges = (): UsageNudgesState | null => {
 };
 
 const write = (state: UsageNudgesState) => {
-  uiState.setItem(STORAGE_KEY, JSON.stringify(state));
+  const raw = JSON.stringify(state);
+  cached = { raw, state };
+  uiState.setItem(STORAGE_KEY, raw);
   window.dispatchEvent(new Event(CHANGE_EVENT));
 };
 
@@ -109,3 +111,6 @@ const subscribe = (listener: () => void) => {
 
 export const useUsageNudges = (): UsageNudgesState | null =>
   useSyncExternalStore(subscribe, readUsageNudges, () => null);
+
+export const useNudgeDue = (id: NudgeId): boolean =>
+  useSyncExternalStore(subscribe, () => nudgeDue(readUsageNudges(), id), () => false);

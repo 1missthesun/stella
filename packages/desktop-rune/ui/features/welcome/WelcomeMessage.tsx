@@ -1,4 +1,4 @@
-import { useContext } from "react";
+import { memo, useContext } from "react";
 import { ChatMessagesContext } from "@/context/chat-messages-context";
 import { MEET_STELLA_GUIDE_TITLE, welcomeText, type WelcomeMark } from "@stella/contracts/welcome-message";
 import { openMeetStellaGuide } from "@/features/welcome/open-meet-stella-guide";
@@ -55,7 +55,7 @@ function GuideStarter({ prompt }: { prompt: string }) {
  * request one tap away; otherwise the two-line welcome with the Meet Stella
  * guide under it as a file pill.
  */
-export function WelcomeMessage({ mark, conversationId = null }: { mark?: WelcomeMark | null; conversationId?: string | null }) {
+export const WelcomeMessage = memo(function WelcomeMessage({ mark, conversationId = null }: { mark?: WelcomeMark | null; conversationId?: string | null }) {
   const guide = mark?.guide;
   return (
     <col w="full" gap={0} id="welcome-message">
@@ -74,4 +74,4 @@ export function WelcomeMessage({ mark, conversationId = null }: { mark?: Welcome
       )}
     </col>
   );
-}
+});

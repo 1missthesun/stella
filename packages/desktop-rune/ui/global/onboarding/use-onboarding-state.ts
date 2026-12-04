@@ -1,15 +1,26 @@
 import { useCallback, useEffect, useSyncExternalStore } from "react";
 import { uiState } from "@/platform/ui-state";
+import { invalidateFirstRunPreseed } from "@/features/welcome/first-run";
+import { clearOnboardingDraft } from "./chat/pending-handoff";
 import { clearPostOnboardingHints } from "./post-onboarding-hints";
 
 const ONBOARDING_COMPLETE_KEY = "stella-onboarding-complete";
 const ONBOARDING_COMPLETE_EVENT = "stella:onboarding-complete-changed";
 
+let localCompletedCache: boolean | null = null;
+
+const readRawLocalOnboardingCompleted = () =>
+  uiState.getItem(ONBOARDING_COMPLETE_KEY) === "true";
+
 export const readLocalOnboardingCompleted = () => {
-  return uiState.getItem(ONBOARDING_COMPLETE_KEY) === "true";
+  if (localCompletedCache === null) {
+    localCompletedCache = readRawLocalOnboardingCompleted();
+  }
+  return localCompletedCache;
 };
 
 const writeLocalOnboardingCompleted = (completed: boolean) => {
+  localCompletedCache = completed;
   if (completed) {
     uiState.setItem(ONBOARDING_COMPLETE_KEY, "true");
     return;
@@ -23,21 +34,45 @@ let durableHydrated = false;
 let durableCompleted = false;
 let durableRevision = 0;
 let hydrationPromise: Promise<void> | null = null;
+let dispatchingLocalEvent = false;
 
 let stopExternalChanges: (() => void) | null = null;
 
-const handleExternalChange = (key: string) => {
-  if (key !== ONBOARDING_COMPLETE_KEY) return;
+const notifyAll = () => {
   for (const notify of subscribers) notify();
 };
 
+const applyExternalCompleted = (notify: boolean) => {
+  const next = readRawLocalOnboardingCompleted();
+  const prev = durableHydrated ? durableCompleted : localCompletedCache;
+  localCompletedCache = next;
+  if (prev !== next) {
+    durableRevision += 1;
+    if (durableHydrated) {
+      durableCompleted = next;
+    }
+    if (!next) {
+      invalidateFirstRunPreseed();
+    }
+    if (notify) notifyAll();
+  }
+};
+
+const handleExternalChange = (key: string) => {
+  if (key !== ONBOARDING_COMPLETE_KEY) return;
+  applyExternalCompleted(true);
+};
+
 const handleCustomEvent = () => {
-  for (const notify of subscribers) notify();
+  if (dispatchingLocalEvent) return;
+  applyExternalCompleted(true);
 };
 
 const attachWindowListeners = () => {
   if (listenersAttached || typeof window === "undefined") return;
   listenersAttached = true;
+  // Reconcile any external change that happened while no subscribers were attached.
+  applyExternalCompleted(false);
   stopExternalChanges = uiState.onExternalChange(handleExternalChange);
   window.addEventListener(ONBOARDING_COMPLETE_EVENT, handleCustomEvent);
 };
@@ -65,8 +100,14 @@ const getSnapshot = () =>
 const getHydratedSnapshot = () => durableHydrated;
 const getServerSnapshot = () => false;
 
-const notifyAll = () => {
-  for (const notify of subscribers) notify();
+const dispatchCompleteChanged = () => {
+  if (typeof window === "undefined") return;
+  dispatchingLocalEvent = true;
+  try {
+    window.dispatchEvent(new Event(ONBOARDING_COMPLETE_EVENT));
+  } finally {
+    dispatchingLocalEvent = false;
+  }
 };
 
 const hydrateOnboardingCompleted = async () => {
@@ -91,6 +132,7 @@ const hydrateOnboardingCompleted = async () => {
         (await preferencesApi.getOnboardingCompleted()) === true;
 
       if (revisionAtStart !== durableRevision) {
+        durableCompleted = readLocalOnboardingCompleted();
         durableHydrated = true;
         notifyAll();
         return;
@@ -99,7 +141,9 @@ const hydrateOnboardingCompleted = async () => {
       const nextCompleted = persistedCompleted || localCompleted;
       durableCompleted = nextCompleted;
       durableHydrated = true;
-      writeLocalOnboardingCompleted(nextCompleted);
+      if (nextCompleted !== localCompleted) {
+        writeLocalOnboardingCompleted(nextCompleted);
+      }
 
       if (
         localCompleted &&
@@ -112,7 +156,7 @@ const hydrateOnboardingCompleted = async () => {
       }
     } catch (error) {
       console.warn("Failed to hydrate onboarding completion", error);
-      durableCompleted = localCompleted;
+      durableCompleted = readLocalOnboardingCompleted();
       durableHydrated = true;
     } finally {
       notifyAll();
@@ -122,6 +166,12 @@ const hydrateOnboardingCompleted = async () => {
 
   return hydrationPromise;
 };
+
+// Overlap the persisted onboarding check with initial React mount so FullShell
+// can load OnboardingChat or enter chat without waiting for a post-commit effect.
+if (typeof window !== "undefined" && window.desktop?.system?.getOnboardingCompleted) {
+  void hydrateOnboardingCompleted();
+}
 
 export function useOnboardingState() {
   const completed = useSyncExternalStore(
@@ -136,7 +186,7 @@ export function useOnboardingState() {
   );
 
   useEffect(() => {
-    void hydrateOnboardingCompleted();
+    if (!durableHydrated) void hydrateOnboardingCompleted();
   }, []);
 
   const complete = useCallback(() => {
@@ -144,7 +194,8 @@ export function useOnboardingState() {
     durableCompleted = true;
     durableHydrated = true;
     writeLocalOnboardingCompleted(true);
-    window.dispatchEvent(new Event(ONBOARDING_COMPLETE_EVENT));
+    clearOnboardingDraft();
+    dispatchCompleteChanged();
     notifyAll();
     void window.desktop?.system
       .setOnboardingCompleted?.(true)
@@ -157,9 +208,11 @@ export function useOnboardingState() {
     durableRevision += 1;
     durableCompleted = false;
     durableHydrated = true;
+    invalidateFirstRunPreseed();
     writeLocalOnboardingCompleted(false);
+    clearOnboardingDraft();
     clearPostOnboardingHints();
-    window.dispatchEvent(new Event(ONBOARDING_COMPLETE_EVENT));
+    dispatchCompleteChanged();
     notifyAll();
     void window.desktop?.system
       .setOnboardingCompleted?.(false)

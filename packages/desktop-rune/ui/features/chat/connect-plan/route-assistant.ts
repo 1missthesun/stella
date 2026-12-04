@@ -6,6 +6,7 @@ import {
   isStellaModelId,
 } from "@/global/settings/lib/engine-model-routing";
 import { ASSISTANT_AGENT_KEYS } from "@/global/settings/lib/provider-default-models";
+import { fetchLocalModelPreferences, seedLocalModelPreferences } from "./use-connect-plan-pill";
 
 /** The model a Gemini plan runs the assistant on: the newest Antigravity model this computer has. */
 export const geminiAssistantModel = (status: AntigravityStatus | null | undefined): string =>
@@ -30,7 +31,9 @@ export const routeAssistantToModel = async (model: string | null): Promise<boole
     if (model !== null) modelOverrides[key] = model;
     else if (!isStellaModelId(modelOverrides[key] ?? "")) delete modelOverrides[key];
   }
-  await system.setLocalModelPreferences({ ...enginePatch, modelOverrides });
+  const updated = await system.setLocalModelPreferences({ ...enginePatch, modelOverrides });
+  if (updated) seedLocalModelPreferences(updated);
+  else void fetchLocalModelPreferences(true);
   window.dispatchEvent(new CustomEvent("stella:local-model-preferences-changed"));
   return true;
 };

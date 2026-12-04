@@ -5,7 +5,6 @@ import {
   API_KEY_PROVIDERS,
   DEFAULT_MODEL_BY_PROVIDER,
 } from "@/global/settings/lib/provider-default-models";
-import { useLlmCredentials } from "@/global/settings/hooks/use-llm-credentials";
 import { useT } from "@/shared/i18n";
 import { useAuthSessionState } from "@/global/auth/hooks/use-auth-session-state";
 import { useAuthState } from "@/global/auth/BackendAuthProvider";
@@ -21,6 +20,11 @@ import {
   geminiAssistantModel,
   routeAssistantToModel,
 } from "@/features/chat/connect-plan/route-assistant";
+import {
+  fetchLocalModelPreferences,
+  useLocalModelPreferences,
+  type LocalModelPreferencesValue,
+} from "@/features/chat/connect-plan/use-connect-plan-pill";
 import type { ModelPickerEngine } from "@/global/settings/lib/engine-model-routing";
 import { useDesktopServerState } from "@/global/self-host/self-host-store";
 import {
@@ -61,24 +65,33 @@ const hostOf = (origin: string): string => {
   }
 };
 
-const isApiKeyModel = (model: string | undefined): boolean => {
+const apiKeyProviderOf = (model: string | undefined): string | null => {
   const provider = model?.split("/")[0];
-  return Boolean(provider && DEFAULT_MODEL_BY_PROVIDER[provider]);
+  return provider && DEFAULT_MODEL_BY_PROVIDER[provider] ? provider : null;
 };
+
+const isApiKeyModel = (model: string | undefined): boolean =>
+  apiKeyProviderOf(model) !== null;
 
 const isGeminiModel = (model: string | undefined): boolean =>
   Boolean(model?.startsWith("antigravity/"));
 
 type Selection = { engine: ModelPickerEngine; model: string | undefined };
 
-const readSelection = async (): Promise<Selection | null> => {
-  const preferences = await window.desktop?.system?.getLocalModelPreferences?.();
+const toSelection = (preferences: LocalModelPreferencesValue | null): Selection | null => {
   if (!preferences) return null;
   return {
     engine: (preferences.agentRuntimeEngine as ModelPickerEngine | undefined) ?? "default",
     model: preferences.modelOverrides?.orchestrator,
   };
 };
+
+const KEY_FORM_PROVIDERS = API_KEY_PROVIDERS.map((provider) => ({
+  value: provider,
+  label: LLM_PROVIDERS.find((entry) => entry.key === provider)?.label ?? provider,
+}));
+
+type ApiKeyCheckState = "idle" | "loading" | "loaded" | "error";
 
 const optionInUse = (selection: Selection | null): SignInOptionId | null => {
   if (!selection) return null;
@@ -112,7 +125,6 @@ export function useSignInCard({
   const chatgpt = useChatGptProfiles();
   const claudeLocal = useClaudeLocalAccounts();
   const antigravity = useAntigravity();
-  const credentials = useLlmCredentials();
   const apiKeysAvailable = Boolean(window.desktop?.system?.saveLlmCredential);
   const managedModels = useServerFeature("managedModels");
   const selfHosted = useSelfHostedServer();
@@ -123,32 +135,22 @@ export function useSignInCard({
   const stellaAvailable = managedModels && !selfHosted;
   const serverModels = selfHosted && managedModels;
 
+  const localPrefs = useLocalModelPreferences(true);
+  const selection = useMemo(() => toSelection(localPrefs.value), [localPrefs.value]);
+  const selectionLoaded = localPrefs.loaded;
+
   const [authOpen, setAuthOpen] = useState(false);
   const [pending, setPending] = useState<SignInOptionId | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [selection, setSelection] = useState<Selection | null>(null);
-  const [selectionLoaded, setSelectionLoaded] = useState(false);
   const [geminiStarted, setGeminiStarted] = useState(false);
   const [keyFormOpen, setKeyFormOpen] = useState(false);
   const [keyProvider, setKeyProvider] = useState<ApiKeyProvider>(API_KEY_PROVIDERS[0]);
   const [keyDraft, setKeyDraft] = useState("");
+  const [savedApiKeyProviders, setSavedApiKeyProviders] = useState<string[]>([]);
+  const [apiKeyCheckState, setApiKeyCheckState] = useState<ApiKeyCheckState>("idle");
 
   const reloadSelection = useCallback(async () => {
-    const current = await readSelection();
-    setSelection(current);
-    setSelectionLoaded(true);
-  }, []);
-
-  useEffect(() => {
-    let cancelled = false;
-    void readSelection().then((current) => {
-      if (cancelled) return;
-      setSelection(current);
-      setSelectionLoaded(true);
-    });
-    return () => {
-      cancelled = true;
-    };
+    await fetchLocalModelPreferences(true);
   }, []);
 
   const options = useMemo<SignInOption[]>(
@@ -157,9 +159,47 @@ export function useSignInCard({
     [antigravity.available],
   );
 
-  const connectedApiKeyProvider =
-    credentials.apiKeys.find((key) => DEFAULT_MODEL_BY_PROVIDER[key.provider])
-      ?.provider ?? null;
+  const inUse = optionInUse(selection);
+  const selectedApiKeyProvider = apiKeyProviderOf(selection?.model);
+  // Only query protected vault API keys when the user opens the API key form,
+  // already selected an API-key model, or Stella's managed Starter AI isn't available.
+  const shouldInspectApiKeys =
+    apiKeysAvailable && (keyFormOpen || inUse === "apikey" || !stellaAvailable);
+
+  useEffect(() => {
+    if (!shouldInspectApiKeys) return;
+    const list = window.desktop?.system?.listLlmCredentials;
+    if (!list) {
+      setApiKeyCheckState("loaded");
+      return;
+    }
+    let cancelled = false;
+    setApiKeyCheckState((current) => (current === "loaded" ? current : "loading"));
+    void list()
+      .then((apiKeys) => {
+        if (cancelled) return;
+        const activeProviders = apiKeys
+          .filter((key) => key.status === "active" && Boolean(DEFAULT_MODEL_BY_PROVIDER[key.provider]))
+          .map((key) => key.provider);
+        setSavedApiKeyProviders(activeProviders);
+        setApiKeyCheckState("loaded");
+      })
+      .catch(() => {
+        if (cancelled) return;
+        // Preserve selected API-key route when vault check fails rather than overwriting it.
+        setApiKeyCheckState("error");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [shouldInspectApiKeys]);
+
+  const firstSavedApiKeyProvider = savedApiKeyProviders[0] ?? null;
+  const apiKeyProviderVerified =
+    selectedApiKeyProvider !== null
+      ? savedApiKeyProviders.includes(selectedApiKeyProvider)
+      : firstSavedApiKeyProvider !== null;
+  const apiKeyRouteUnknown = inUse === "apikey" && apiKeyCheckState !== "loaded";
 
   const connected = useMemo<Record<SignInOptionId, boolean>>(() => {
     const connections = engines?.connections ?? [];
@@ -172,16 +212,18 @@ export function useSignInCard({
         ? chatgpt.usable
         : connections.some((row) => row.provider === "chatgpt" && isEngineConnectionUsable(row)),
       gemini: Boolean(antigravity.status?.signedIn),
-      apikey: apiKeysAvailable && connectedApiKeyProvider !== null,
+      apikey: apiKeysAvailable && (apiKeyRouteUnknown || (apiKeyCheckState === "loaded" && apiKeyProviderVerified)),
     };
   }, [
     antigravity.status?.signedIn,
+    apiKeyCheckState,
+    apiKeyProviderVerified,
+    apiKeyRouteUnknown,
     apiKeysAvailable,
     chatgpt.available,
     chatgpt.usable,
     claudeLocal.available,
     claudeLocal.signedIn,
-    connectedApiKeyProvider,
     engines?.connections,
     stellaAvailable,
   ]);
@@ -191,16 +233,19 @@ export function useSignInCard({
     : engines === undefined
       ? null
       : typeof engines.selectedAt === "number";
-  const inUse = optionInUse(selection);
   const lensOn: SignInOptionId | null = inUse && connected[inUse] ? inUse : null;
 
   const applyOption = useCallback(
     async (id: SignInOptionId): Promise<boolean> => {
       let applied = false;
       if (id === "apikey") {
+        const provider =
+          (selectedApiKeyProvider && savedApiKeyProviders.includes(selectedApiKeyProvider)
+            ? selectedApiKeyProvider
+            : null) ?? firstSavedApiKeyProvider;
         applied = Boolean(
-          connectedApiKeyProvider &&
-            (await routeAssistantToModel(DEFAULT_MODEL_BY_PROVIDER[connectedApiKeyProvider]!)),
+          provider &&
+            (await routeAssistantToModel(DEFAULT_MODEL_BY_PROVIDER[provider]!)),
         );
       } else if (id === "gemini") {
         applied = await routeAssistantToModel(geminiAssistantModel(antigravity.status));
@@ -212,39 +257,51 @@ export function useSignInCard({
       if (applied) await reloadSelection();
       return applied;
     },
-    [antigravity.status, connectedApiKeyProvider, reloadSelection],
+    [
+      antigravity.status,
+      firstSavedApiKeyProvider,
+      reloadSelection,
+      savedApiKeyProviders,
+      selectedApiKeyProvider,
+    ],
   );
 
-  const saveApiKey = useCallback(async () => {
-    const trimmed = keyDraft.trim();
-    if (!trimmed) return;
-    setPending("apikey");
-    setError(null);
-    try {
-      const label =
-        LLM_PROVIDERS.find((provider) => provider.key === keyProvider)?.label ?? keyProvider;
-      await credentials.saveApiKey(keyProvider, label, trimmed);
-      if (await routeAssistantToModel(DEFAULT_MODEL_BY_PROVIDER[keyProvider]!)) {
-        await reloadSelection();
+  const saveApiKeyWith = useCallback(
+    async (saveToSharedStore: (provider: string, label: string, plaintext: string) => Promise<void>) => {
+      const trimmed = keyDraft.trim();
+      if (!trimmed) return;
+      setPending("apikey");
+      setError(null);
+      try {
+        const label =
+          LLM_PROVIDERS.find((provider) => provider.key === keyProvider)?.label ?? keyProvider;
+        await saveToSharedStore(keyProvider, label, trimmed);
+        setSavedApiKeyProviders((prev) => (prev.includes(keyProvider) ? prev : [...prev, keyProvider]));
+        setApiKeyCheckState("loaded");
+        if (await routeAssistantToModel(DEFAULT_MODEL_BY_PROVIDER[keyProvider]!)) {
+          await reloadSelection();
+        }
+        setKeyDraft("");
+        setKeyFormOpen(false);
+      } catch (caught) {
+        console.warn("[onboarding-chat] API key save failed", caught);
+        setError(t(`${K}.error`));
+      } finally {
+        setPending(null);
       }
-      setKeyDraft("");
-      setKeyFormOpen(false);
-    } catch (caught) {
-      console.warn("[onboarding-chat] API key save failed", caught);
-      setError(t(`${K}.error`));
-    } finally {
-      setPending(null);
-    }
-  }, [credentials, keyDraft, keyProvider, reloadSelection, t]);
+    },
+    [keyDraft, keyProvider, reloadSelection, t],
+  );
 
   const ensureSelection = useCallback(async () => {
+    if (!selectionLoaded || apiKeyRouteUnknown) return;
     if (!lensOn && accountHasPick === false) {
       const fallback = (["stella", ...options.map((option) => option.id), "apikey"] as const).find(
         (id) => connected[id],
       );
       if (fallback) await applyOption(fallback);
     }
-  }, [accountHasPick, applyOption, connected, lensOn, options]);
+  }, [accountHasPick, apiKeyRouteUnknown, applyOption, connected, lensOn, options, selectionLoaded]);
 
   const continueWithSelection = useCallback(async (next: () => void) => {
     await ensureSelection();
@@ -421,12 +478,10 @@ export function useSignInCard({
       setProvider: setKeyProvider,
       draft: keyDraft,
       setDraft: setKeyDraft,
-      save: () => void saveApiKey(),
+      saveWith: (saveToSharedStore: (provider: string, label: string, plaintext: string) => Promise<void>) =>
+        void saveApiKeyWith(saveToSharedStore),
       saving: pending === "apikey",
-      providers: API_KEY_PROVIDERS.map((provider) => ({
-        value: provider,
-        label: LLM_PROVIDERS.find((entry) => entry.key === provider)?.label ?? provider,
-      })),
+      providers: KEY_FORM_PROVIDERS,
       placeholder: LLM_PROVIDERS.find((entry) => entry.key === keyProvider)?.placeholder,
     },
     claudeLogin,

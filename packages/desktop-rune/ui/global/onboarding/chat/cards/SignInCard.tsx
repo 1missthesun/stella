@@ -1,16 +1,67 @@
 import { BrandIcon, Button, Check, Form, Input, Press, Select, T, tx } from "../../../../kit/compat";
+import { lazyScreen, useLazyReady } from "../../../../kit/lazy";
 import { useOnboardingChat } from "../onboarding-chat.styles";
 import { mixOklch, useTokens } from "../../../../theme";
 import { useSelfHost } from "../../../self-host/self-host.styles";
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
-import { AuthDialog } from "../../../auth/AuthDialog";
 import { ClaudeLoginPrompt } from "../../../claude/ClaudeLoginPrompt";
 import { ClaudeCliInstallStatus } from "../../../claude/ClaudeCliInstallStatus";
 import { EngineConnectPrompt } from "../../../cloud/EngineConnectPrompt";
 import { AntigravitySignInPrompt } from "../../../antigravity/AntigravitySignInPrompt";
 import type { OnboardingChatAnswer } from "@/global/onboarding/chat/onboarding-chat-flow";
-import { useSignInCard, type SignInOption } from "@/global/onboarding/chat/cards/use-sign-in-card";
+import { useSignInCard, type SignInCardController, type SignInOption } from "@/global/onboarding/chat/cards/use-sign-in-card";
+import { useLlmCredentials } from "@/global/settings/hooks/use-llm-credentials";
 import { selfHostDialogs } from "@/global/self-host/self-host-store";
+
+const AuthDialogView = lazyScreen(() => import("../../../auth/AuthDialog"), (module) => module.AuthDialog);
+
+// Mounted only while the user opens "Use an API key" so fresh Starter boot makes zero
+// vault IPCs, while saving still goes through the shared credential store for Settings.
+function SignInApiKeyForm({
+  active,
+  keyForm,
+  t,
+}: {
+  active: boolean;
+  keyForm: SignInCardController["keyForm"];
+  t: SignInCardController["t"];
+}) {
+  const s = useOnboardingChat();
+  const credentials = useLlmCredentials();
+  return (
+    <Form
+      onSubmit={(event) => {
+        event.preventDefault();
+        keyForm.saveWith(credentials.saveApiKey);
+      }}
+    >
+      <row w="full" {...s.obcSigninKeyForm}>
+        <box {...s.obcSigninKeyForm_select}>
+          <Select
+            value={keyForm.provider}
+            onValueChange={(value) => keyForm.setProvider(value)}
+            aria-label={t("onboarding.chat.signin.options.apikey.title")}
+            options={keyForm.providers}
+          />
+        </box>
+        <Input
+          {...s.obcSigninKeyInput}
+          type="password"
+          autoComplete="off"
+          spellCheck={false}
+          value={keyForm.draft}
+          placeholder={keyForm.placeholder}
+          label={t("onboarding.chat.signin.options.apikey.title")}
+          onChange={(event) => keyForm.setDraft(event.target.value)}
+          disabled={!active || keyForm.saving}
+        />
+        <Button type="submit" variant="primary" disabled={!active || keyForm.saving || !keyForm.draft.trim()}>
+          {t("common.save")}
+        </Button>
+      </row>
+    </Form>
+  );
+}
 
 type SignInCardProps = {
   active: boolean;
@@ -29,13 +80,20 @@ export function SignInCard({ active, answered, onAnswer, onStartChat }: SignInCa
   const sSelfHost = useSelfHost();
   const card = useSignInCard({ active, answered, onAnswer });
   const { t, lensOn, busyOption, connected, keyForm } = card;
+  const authReady = useLazyReady(card.authOpen, AuthDialogView);
 
   const listY = useRef(0);
   const rowRects = useRef(new Map<string, { y: number; h: number }>());
   const [lens, setLens] = useState<{ top: number; height: number } | null>(null);
   const placeLens = useCallback(() => {
     const row = lensOn ? rowRects.current.get(lensOn) : undefined;
-    setLens(row ? { top: row.y - listY.current, height: row.h } : null);
+    if (!row) {
+      setLens((prev) => (prev === null ? prev : null));
+      return;
+    }
+    const top = row.y - listY.current;
+    const height = row.h;
+    setLens((prev) => (prev && prev.top === top && prev.height === height ? prev : { top, height }));
   }, [lensOn]);
   useLayoutEffect(() => placeLens(), [placeLens, answered]);
 
@@ -90,7 +148,7 @@ export function SignInCard({ active, answered, onAnswer, onStartChat }: SignInCa
 
   return (
     <col {...s.obcCard}>
-      <AuthDialog open={card.authOpen} onOpenChange={card.setAuthOpen} />
+      {card.authOpen && authReady ? <AuthDialogView open onOpenChange={card.setAuthOpen} /> : null}
       <col {...s.obcCardSection}>
         {card.selfHosted ? (
           <>
@@ -123,20 +181,7 @@ export function SignInCard({ active, answered, onAnswer, onStartChat }: SignInCa
       </col>
 
       {keyForm.open ? (
-        <Form onSubmit={(event) => {
-            event.preventDefault();
-            keyForm.save();
-          }}>
-          <row w="full" {...s.obcSigninKeyForm}>
-            <box {...s.obcSigninKeyForm_select}>
-              <Select value={keyForm.provider} onValueChange={(value) => keyForm.setProvider(value)} aria-label={t("onboarding.chat.signin.options.apikey.title")} options={keyForm.providers} />
-            </box>
-            <Input {...s.obcSigninKeyInput} type="password" autoComplete="off" spellCheck={false} value={keyForm.draft} placeholder={keyForm.placeholder} label={t("onboarding.chat.signin.options.apikey.title")} onChange={(event) => keyForm.setDraft(event.target.value)} disabled={!active || keyForm.saving} />
-            <Button type="submit" variant="primary" disabled={!active || keyForm.saving || !keyForm.draft.trim()}>
-              {t("common.save")}
-            </Button>
-          </row>
-        </Form>
+        <SignInApiKeyForm active={active} keyForm={keyForm} t={t} />
       ) : null}
 
       {card.cliInstall.state.status === "installing" || card.cliInstall.state.status === "error" ? (

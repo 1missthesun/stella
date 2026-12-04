@@ -105,22 +105,20 @@ jobs:
           echo "GIT_SSH_COMMAND=ssh -i $key -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new" >> "$GITHUB_ENV"
           git config --global url."ssh://git@github.com/1missthesun/rune".insteadOf "https://github.com/1missthesun/rune"
 
-      - name: Linux build dependencies
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends build-essential pkg-config \
-            libgtk-3-dev libwebkit2gtk-4.1-dev libsoup-3.0-dev libjavascriptcoregtk-4.1-dev \
-            libfontconfig-dev libxkbcommon-dev libwayland-dev libasound2-dev \
-            libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev
-
       - name: Rust toolchain
         run: |
           rustup toolchain install --profile minimal
           rustup target add ${{ matrix.target }}
 
+      # Linux: inside Ubuntu 22.04 (linux-build/build.sh), so the engine starts on 22.04, Debian 12
+      # and newer; it refuses a binary that needs a newer glibc than linux-build/glibc-floor.
       - name: Build
-        run: cargo build --locked --profile dist --target ${{ matrix.target }}
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            ENGINE_TARGET_DIR="$PWD/target" linux-build/build.sh engine dist ${{ matrix.target }}
+          else
+            cargo build --locked --profile dist --target ${{ matrix.target }}
+          fi
 
       # The launcher installs only stella-engine.exe, and Windows refuses to start a program whose
       # imports name a missing DLL: no Visual C++ redistributable, no Media Foundation (Windows N).

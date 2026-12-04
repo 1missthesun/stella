@@ -382,17 +382,19 @@ jobs:
         with:
           fetch-depth: 1
 
-      - name: Install build and engine runtime dependencies
+      - name: Install engine runtime dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends build-essential pkg-config libgtk-3-dev libssl-dev libsecret-1-dev \
+          sudo apt-get install -y --no-install-recommends \
             sway mesa-vulkan-drivers libvulkan1 libwebkit2gtk-4.1-0 libasound2t64 libsecret-1-0 unzip
 
+      # Built inside Ubuntu 22.04 so it starts on 22.04, Debian 12 and everything newer; a launcher
+      # built on this 24.04 runner needs glibc 2.38. The self-test below then runs it on 24.04.
       - name: Build stella-launcher
         env:
           STELLA_LAUNCHER_VERSION: ${{ github.run_number }}
           STELLA_LAUNCHER_PUBLISHED: ${{ github.event_name == 'workflow_dispatch' && inputs.publish && '1' || '0' }}
-        run: launcher/linux/build.sh
+        run: packages/desktop-rune/engine/linux-build/build.sh launcher
 
       - name: Self-test
         env:

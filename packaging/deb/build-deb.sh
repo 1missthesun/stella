@@ -35,9 +35,12 @@ install -Dm644 "$repo/packages/desktop/build/icon.png" "$root/usr/share/pixmaps/
 install -Dm644 "$repo/LICENSE" "$root/usr/share/doc/stella-desktop/copyright"
 
 installed_kb="$(du -sk "$root" | cut -f1)"
-# The newest glibc the launcher links against: an older system refuses the package instead of installing a launcher that can't start.
+# The newest glibc the launcher links against, or the engine's floor if that's newer (the engine
+# comes later, from the app bundle, built on Ubuntu 22.04 by packages/desktop-rune/engine/linux-build): an
+# older system refuses the package instead of installing a Stella that can't start.
 glibc="$(grep -ao 'GLIBC_[0-9][0-9.]*' "$binary" | sed 's/^GLIBC_//' | sort -uV | tail -1)"
 [ -n "$glibc" ] || { echo "$binary names no glibc version" >&2; exit 1; }
+glibc="$(printf '%s\n%s\n' "$glibc" "$(cat "$repo/packages/desktop-rune/engine/linux-build/glibc-floor")" | sort -V | tail -1)"
 mkdir -p "$work/control"
 # t64 packages (Ubuntu 24.04 and later) provide the plain names used here.
 cat > "$work/control/control" <<EOF

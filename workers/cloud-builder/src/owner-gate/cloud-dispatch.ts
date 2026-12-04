@@ -741,6 +741,7 @@ export abstract class OwnerGateCloudDispatch extends OwnerGateDispatch {
           prompt: request.prompt,
           execution: request.execution,
           placement: "cloud",
+          ...(request.workspace ? { workspace: request.workspace } : {}),
           createdAt: now,
         },
       ]);

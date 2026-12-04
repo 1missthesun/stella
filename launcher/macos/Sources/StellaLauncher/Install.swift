@@ -180,8 +180,11 @@ enum Install {
         let dir = paths.runtimes.appendingPathComponent("bun-\(version)")
         let bin = dir.appendingPathComponent("bun")
         guard let url = URL(string: asset.url) else { throw LauncherError("Bad Bun URL \(asset.url).") }
-        log("install: downloading bun \(version) from \(asset.url)")
         try FileManager.default.createDirectory(at: paths.runtimes, withIntermediateDirectories: true)
+        if reuseAotBun(paths: paths, baseEnv: baseEnv, version: version, url: asset.url, dir: dir, bin: bin) {
+            return (bin, version)
+        }
+        log("install: downloading bun \(version) from \(asset.url)")
         let archive = paths.runtimes.appendingPathComponent("bun-\(version).zip")
         try Net.download(url, to: archive, sha256: asset.sha256, waits: false)
         let staging = paths.runtimes.appendingPathComponent(".bun-\(version).partial")
@@ -197,6 +200,41 @@ enum Install {
         try? FileManager.default.removeItem(at: archive)
         log("install: bun \(version) ready")
         return (bin, version)
+    }
+
+    /// The Bun at `url` when the app's AOT builder already fetched that release:
+    /// runtimes/bun-aot-<release>/bun (done once .ok is there) came from the same
+    /// dl.stella.sh/runtimes/bun/<release>/ archive, checked against its sha256. Baseline builds
+    /// never had a compiler copy. It is linked (or copied) into `dir` and kept when it reports
+    /// `version`; false leaves it to the download.
+    private static func reuseAotBun(
+        paths: LauncherPaths, baseEnv: [String: String], version: String, url: String, dir: URL, bin: URL
+    ) -> Bool {
+        let fm = FileManager.default
+        guard !url.contains("baseline"), let at = url.range(of: "/runtimes/bun/") else { return false }
+        let release = url[at.upperBound...].prefix { $0 != "/" }
+        guard !release.isEmpty, url[at.upperBound...].contains("/") else { return false }
+        let source = paths.runtimes.appendingPathComponent("bun-aot-\(release)")
+        let from = source.appendingPathComponent("bun")
+        guard fm.isExecutableFile(atPath: from.path), fm.fileExists(atPath: source.appendingPathComponent(".ok").path) else {
+            return false
+        }
+        let tmp = dir.appendingPathComponent(".bun.reuse-\(getpid())")
+        defer { try? fm.removeItem(at: tmp) }
+        do {
+            try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+            try? fm.removeItem(at: tmp)
+            do { try fm.linkItem(at: from, to: tmp) } catch { try fm.copyItem(at: from, to: tmp) }
+            try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: tmp.path)
+            let probe = try Shell.run(tmp.path, ["--version"], env: baseEnv)
+            guard probe.code == 0, probe.stdout.trimmingCharacters(in: .whitespacesAndNewlines) == version else { return false }
+            try? fm.removeItem(at: bin)
+            try fm.moveItem(at: tmp, to: bin)
+        } catch {
+            return false
+        }
+        log("install: bun \(version) taken from runtimes/bun-aot-\(release) (same archive)")
+        return true
     }
 
     /// launcher.json "stellaEngine": {"version", "assets": {<platform>: {"url", "sha256", "member"?, "app"?}}};

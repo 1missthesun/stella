@@ -2,7 +2,7 @@
 // (packages/runtime/kernel/shared/runtime-aot.ts has the design): the host's part of a build, the
 // file a host process runs, and the markers that keep that file in place. Node built-ins only.
 
-import { readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { readdirSync, readFileSync, readlinkSync, rmSync, statSync } from "node:fs";
 import path from "node:path";
 
 export type RuntimeAotHostPart = {
@@ -88,7 +88,15 @@ export const hostPartCurrent = (stellaRoot: string, build: { host?: RuntimeAotHo
 
 const HELD = /^\.held-(worker-[0-9a-f]{16}(?:\.exe)?)-(\d+)$/;
 
-const pidAlive = (pid: number): boolean => {
+/** Whether process `pid` runs `file`: on Linux its image says so (a crashed host's pid may be reused), elsewhere it is alive. */
+const pidRuns = (pid: number, file: string): boolean => {
+  if (process.platform === "linux") {
+    try {
+      return path.basename(readlinkSync(`/proc/${pid}/exe`).replace(/ \(deleted\)$/, "")) === file;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+    }
+  }
   try {
     process.kill(pid, 0);
     return true;
@@ -113,7 +121,7 @@ export const heldRuntimeAotExecutables = (dir: string): Set<string> => {
   for (const name of names) {
     const match = HELD.exec(name);
     if (!match) continue;
-    if (pidAlive(Number(match[2]))) held.add(match[1]!);
+    if (pidRuns(Number(match[2]), match[1]!)) held.add(match[1]!);
     else rmSync(path.join(dir, name), { force: true });
   }
   return held;

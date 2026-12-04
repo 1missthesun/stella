@@ -3678,6 +3678,50 @@ static int extract_zip(const char *archive, const char *dir) {
     return ok ? 0 : -1;
 }
 
+/* The Bun at <url> when the app's AOT builder already fetched that release:
+ * runtimes/bun-aot-<release>/bun (done once .ok is there) came from the same
+ * dl.stella.sh/runtimes/bun/<release>/ archive, checked against its sha256.
+ * Baseline builds never had a compiler copy. It is linked (or copied) into
+ * <dir> and kept when it reports <version>; NULL leaves it to the download. */
+static int reuse_aot_bun(const char *version, const char *url, const char *dir, const char *bin) {
+    const char *at = url ? strstr(url, "/runtimes/bun/") : NULL;
+    const char *end;
+    char *release, *src, *ok, *tmp;
+    int rc = -1;
+    if (!at || strstr(url, "baseline")) return -1;
+    at += strlen("/runtimes/bun/");
+    end = strchr(at, '/');
+    if (!end || end == at) return -1;
+    release = xasprintf("%.*s", (int)(end - at), at);
+    src = xasprintf("%s/bun-aot-%s/bun", P.runtimes, release);
+    ok = xasprintf("%s/bun-aot-%s/.ok", P.runtimes, release);
+    tmp = xasprintf("%s/.bun.reuse-%d", dir, (int)getpid());
+    if (is_executable(src) && file_exists(ok)) {
+        mkdirs(dir, 0755);
+        unlink(tmp);
+        if (link(src, tmp) == 0 || copy_file(src, tmp, 0755) == 0) {
+            char *argv[] = {tmp, "--version", NULL};
+            StrList env = base_environment();
+            CmdResult r;
+            char *got = NULL;
+            chmod(tmp, 0755);
+            if (run_cmd(argv, NULL, env.items, NULL, 60, &r) == 0) {
+                got = r.code == 0 ? trimmed(r.out) : NULL;
+                cmd_free(&r);
+            }
+            sl_free(&env);
+            if (got && !strcmp(got, version) && rename(tmp, bin) == 0) {
+                LOG("install: bun %s taken from runtimes/bun-aot-%s (same archive)", version, release);
+                rc = 0;
+            }
+            free(got);
+        }
+        unlink(tmp);
+    }
+    free(release); free(src); free(ok); free(tmp);
+    return rc;
+}
+
 /* Downloads Bun <version> into runtimes/bun-<version>/bun. Also run on a
  * thread while the app source clones (bun_prefetch), so nothing here may
  * touch the UI. */
@@ -3688,8 +3732,9 @@ static int install_bun(const char *version, const char *url, const char *sha, co
     char *staging = xasprintf("%s/.bun-%s.partial", P.runtimes, version);
     char *member_path = NULL;
     int rc = -1;
-    LOG("install: downloading bun %s from %s", version, url);
     mkdirs(P.runtimes, 0755);
+    if (reuse_aot_bun(version, url, dir, bin) == 0) { rc = 0; goto out; }
+    LOG("install: downloading bun %s from %s", version, url);
     if (download(url, archive, sha) != 0) goto out;
     remove_tree(staging);
     if (extract_zip(archive, staging) != 0) goto out;

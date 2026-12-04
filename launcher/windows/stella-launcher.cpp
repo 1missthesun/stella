@@ -3759,6 +3759,36 @@ static void ensureBun() {
     gBunVersion = version;
 }
 
+// The Bun at <url> when the app's AOT builder already fetched that release:
+// runtimes\bun-aot-<release>\bun.exe (done once .ok is there) came from the
+// same dl.stella.sh/runtimes/bun/<release>/ archive, checked against its
+// sha256. Baseline builds never had a compiler copy. It is copied into <dir>
+// (a copy, so neither file pins the other while one runs) and kept when it
+// reports <version>; false leaves it to the download.
+static bool reuseAotBun(const string &version, const string &url, const wstring &dir, const wstring &bin) {
+    const string marker = "/runtimes/bun/";
+    size_t at = url.find(marker);
+    if (at == string::npos || url.find("baseline") != string::npos) return false;
+    at += marker.size();
+    size_t end = url.find('/', at);
+    if (end == string::npos || end == at) return false;
+    string release = url.substr(at, end - at);
+    wstring source = P.runtimes() + L"\\bun-aot-" + wide(release);
+    wstring from = source + L"\\bun.exe";
+    if (!exists(from) || !exists(source + L"\\.ok")) return false;
+    mkdirs(dir);
+    wstring tmp = dir + L"\\.bun.reuse-" + std::to_wstring(GetCurrentProcessId()) + L".exe";
+    DeleteFileW(tmp.c_str());
+    bool ok = false;
+    if (CopyFileW(from.c_str(), tmp.c_str(), FALSE)) {
+        CmdResult probe = runCmd({tmp, L"--version"}, L"", baseEnvironment(), L"", 60);
+        ok = probe.code == 0 && trim(probe.out) == version && MoveFileExW(tmp.c_str(), bin.c_str(), MOVEFILE_REPLACE_EXISTING);
+    }
+    DeleteFileW(tmp.c_str());
+    if (ok) LOG("install: bun %s taken from runtimes\\bun-aot-%s (same archive)", version.c_str(), release.c_str());
+    return ok;
+}
+
 // Downloads Bun <version> into runtimes\bun-<version>\bun.exe. Also runs on
 // a thread while git and the app source download (startBunPrefetch), so
 // nothing here may touch the UI.
@@ -3766,8 +3796,9 @@ static void installBun(const string &version, const string &url, const string &s
     wstring dir = P.runtimes() + L"\\bun-" + wide(version);
     wstring bin = dir + L"\\bun.exe";
     {
-        LOG("install: downloading bun %s from %s", version.c_str(), url.c_str());
         mkdirs(P.runtimes());
+        if (reuseAotBun(version, url, dir, bin)) return;
+        LOG("install: downloading bun %s from %s", version.c_str(), url.c_str());
         wstring archive = P.runtimes() + L"\\bun-" + wide(version) + L".zip";
         download(url, archive, sha);
         wstring staging = P.runtimes() + L"\\.bun-" + wide(version) + L".partial";

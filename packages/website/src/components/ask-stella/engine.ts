@@ -8,6 +8,7 @@
  */
 
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { cleanAskText } from "@stella/contracts/install-source";
 import type { Api, Model, ProviderStreams } from "@earendil-works/pi-ai";
 import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
 import { createModels, createProvider } from "@earendil-works/pi-ai/models";
@@ -50,7 +51,8 @@ const UNSURE_LINE = /^\s*\[\[unsure\]\]\s*$/imu;
 
 /** Stella's answer text, with the closing [[ask: …]] and [[unsure]] lines taken off and returned as data. */
 export const parseAnswer = (text: string): { text: string; ask?: string; unsure?: boolean } => {
-  const ask = text.match(ASK_LINE)?.[1]?.trim().slice(0, 200);
+  // Cleaned as the app cleans it, so the request shown, copied and carried is what the app sends.
+  const ask = cleanAskText(text.match(ASK_LINE)?.[1]?.slice(0, 200));
   const unsure = UNSURE_LINE.test(text);
   const clean = text.replace(ASK_LINE, "").replace(UNSURE_LINE, "").replace(/\[\[[^\]]*\]\]/gu, "").trim();
   return { text: clean, ...(ask ? { ask } : {}), ...(unsure ? { unsure: true } : {}) };

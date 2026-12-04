@@ -3,7 +3,7 @@
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { reportGoogleAdsDownload } from "@/components/google-ads-tag";
-import { isInstallGuideId } from "@stella/contracts/install-source";
+import { cleanAskText, isInstallGuideId } from "@stella/contracts/install-source";
 import { installCommand } from "@/lib/downloads";
 import { detectPlatform, isPhonePlatform, type PhonePlatform, type Platform } from "@/lib/platform";
 
@@ -130,14 +130,25 @@ export function usePageGuide(explicit?: string): string | undefined {
   return match ? `${match[1]}/${match[2]}` : (fromParam ?? undefined);
 }
 
-/** A download link (`/download…`) that carries the page's guide. */
-export function useDownloadHref(href: string, explicitGuide?: string): string {
-  return withGuide(href, usePageGuide(explicitGuide));
+const readAskParam = (): string | null => cleanAskText(new URLSearchParams(window.location.search).get("ask"));
+
+/**
+ * What a visitor asked for in the Ask Stella chat, when this page carries it (`?ask=`: the
+ * /download link a phone sent to its computer), so the downloads on it carry it on to the app.
+ */
+export function usePageAsk(explicit?: string): string | undefined {
+  const askParam = useSyncExternalStore(subscribeNoop, readAskParam, () => null);
+  return explicit || askParam || undefined;
 }
 
-export function SendToComputer({ className, guide }: { className?: string; guide?: string }) {
+/** A download link (`/download…`) that carries the page's guide and Ask Stella request. */
+export function useDownloadHref(href: string, explicitGuide?: string): string {
+  return withGuide(href, usePageGuide(explicitGuide), usePageAsk());
+}
+
+export function SendToComputer({ className, guide, ask }: { className?: string; guide?: string; ask?: string }) {
   const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
-  const downloadPath = useDownloadHref(DOWNLOAD_PAGE_PATH, guide);
+  const downloadPath = withGuide(DOWNLOAD_PAGE_PATH, usePageGuide(guide), usePageAsk(ask));
 
   async function send() {
     const url = `${window.location.origin}${downloadPath}`;
@@ -181,11 +192,12 @@ export function SendToComputer({ className, guide }: { className?: string; guide
  * message it to yourself), or copies the link where there is no share sheet. No phone-app offer
  * here: the phone app can't do a PC task.
  */
-function GuideToComputer({ guide }: { guide?: string }) {
+function GuideToComputer({ guide, ask }: { guide?: string; ask?: string }) {
   const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
 
   async function send() {
-    const url = `${window.location.origin}${window.location.pathname}`;
+    // An Ask Stella request goes as the /download page that carries it on to the app.
+    const url = `${window.location.origin}${ask ? withGuide(DOWNLOAD_PAGE_PATH, guide, ask) : window.location.pathname}`;
     if (typeof navigator.share === "function") {
       siteEvent("send-link", guide);
       try {
@@ -382,24 +394,25 @@ export function PhoneStoreLink({ platform }: { platform: PhonePlatform }) {
 export function DownloadButton({
   guide: explicitGuide,
   desktopOnly = false,
-  ask,
+  ask: explicitAsk,
 }: { guide?: string; desktopOnly?: boolean; ask?: string } = {}) {
   const platform = usePlatform();
   const guide = usePageGuide(explicitGuide);
+  const ask = usePageAsk(explicitAsk);
 
   if (isPhonePlatform(platform)) {
-    if (explicitGuide || desktopOnly) return <GuideToComputer {...(guide ? { guide } : {})} />;
+    if (explicitGuide || desktopOnly) return <GuideToComputer {...(guide ? { guide } : {})} {...(ask ? { ask } : {})} />;
     return (
       <>
         <PhoneStoreLink platform={platform} />
-        <SendToComputer {...(guide ? { guide } : {})} />
+        <SendToComputer {...(guide ? { guide } : {})} {...(ask ? { ask } : {})} />
       </>
     );
   }
 
   if (platform === "unknown") {
     return (
-      <a className="button button--primary button--download" href={withGuide(DOWNLOAD_PAGE_PATH, guide)}>
+      <a className="button button--primary button--download" href={withGuide(DOWNLOAD_PAGE_PATH, guide, ask)}>
         Download Stella
       </a>
     );

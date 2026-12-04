@@ -12,11 +12,12 @@ url="https://stella.sh"
 license=('MIT')
 provides=('stella-desktop')
 conflicts=('stella-desktop')
-# The launcher draws its window with GTK, cairo and pango; it uses git, curl
-# and unzip to fetch the app and libsecret for its signing key. Stella's engine
-# shows web pages with WebKitGTK, and the rest is what the Chromium it
+# The launcher draws its window with GTK, cairo and pango, links OpenSSL 3's
+# libcrypto.so.3 (Arch's openssl is 4.x, so that's openssl-3), and uses git,
+# curl and unzip to fetch the app and libsecret for its signing key. Stella's
+# engine shows web pages with WebKitGTK, and the rest is what the Chromium it
 # downloads for the in-app browser and calls links against.
-depends=('webkit2gtk-4.1' 'gtk3' 'glib2' 'cairo' 'openssl' 'glibc'
+depends=('webkit2gtk-4.1' 'gtk3' 'glib2' 'cairo' 'pango' 'fontconfig' 'openssl-3' 'glibc'
          'git' 'curl' 'unzip' 'libsecret'
          'nss' 'alsa-lib' 'libcups' 'mesa' 'at-spi2-core' 'libxkbcommon'
          'libxcomposite' 'libxdamage' 'libxrandr')

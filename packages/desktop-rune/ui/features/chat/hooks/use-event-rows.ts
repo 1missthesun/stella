@@ -71,6 +71,9 @@ const sendFailureOf = (payload: unknown): string | undefined => {
   return typeof value === "string" && value ? value : undefined;
 };
 
+const sendPendingOf = (payload: unknown): boolean =>
+  Boolean(payload && typeof payload === "object" && Reflect.get(payload, "sendPending") === true);
+
 const voiceOf = (payload: unknown): VoiceRowState | undefined => {
   const value =
     payload && typeof payload === "object" ? Reflect.get(payload, "voice") : undefined;
@@ -806,7 +809,9 @@ export function useEventRows(opts: UseEventRowsOptions): UseEventRowsResult {
           attachments: getAttachments(message),
           ...(sendFailureOf(message.payload)
             ? { sendFailed: sendFailureOf(message.payload)! }
-            : {}),
+            : sendPendingOf(message.payload)
+              ? { sendPending: true }
+              : {}),
           ...(voiceOf(message.payload) ? { voice: voiceOf(message.payload)!, voiceShape: voiceShapeOf(message.payload) } : {}),
           ...(getChannelEnvelope(message)
             ? { channelEnvelope: getChannelEnvelope(message) }

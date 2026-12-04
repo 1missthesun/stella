@@ -685,6 +685,18 @@ export const createCloudConversationOutbox = (
       return durable;
     },
 
+    /** Whether storage still holds this very entry (the same message, as it was sent). */
+    holds(entry: PendingPrompt): boolean {
+      const existing = readMetaForKey(requireStorage(), cloudConversationOutboxStorageKey(entry));
+      return Boolean(
+        existing &&
+          existing.accountScope === entry.accountScope &&
+          existing.ownerGeneration === entry.ownerGeneration &&
+          existing.clientMsgId === entry.clientMsgId &&
+          existing.intentJson === frozenIntentJson(entry),
+      );
+    },
+
     remove(entry: PendingPrompt): boolean {
       const storage = requireStorage();
       const key = cloudConversationOutboxStorageKey(entry);
@@ -1119,6 +1131,40 @@ const createPendingPrompts = (
       if (this.find(authority, clientMsgId)?.send.kind === "admitting") {
         this.transition(authority, clientMsgId, { type: "released" });
       }
+    },
+    /**
+     * Puts back in line every send that should be on its way but that nothing is sending (one left
+     * admitting with no dispatch running, as when its release couldn't be saved), and saves again
+     * every waiting send whose saved copy is gone: only a saved send is dispatched, and only a saved
+     * one outlives a restart. A send the person sees as sent must go, or show that it didn't. True
+     * when anything changed.
+     */
+    recover(authority: CloudConversationOutboxAuthority): boolean {
+      if (!this.isAuthorityReady(authority)) return false;
+      let changed = false;
+      for (const entry of pending) {
+        if (!ownsPending(entry, authority)) continue;
+        if (entry.send.kind !== "queued" && entry.send.kind !== "admitting") continue;
+        const inFlight = inFlightPending.has(pendingKey(authority, entry.clientMsgId));
+        let saved = false;
+        try {
+          saved = entry.durable && outbox.holds(entry);
+        } catch {}
+        // Admitting with its dispatch running is on its way: only a lost saved copy is put back.
+        const stranded = entry.send.kind === "admitting" && !inFlight;
+        if (saved && !stranded) continue;
+        const send = stranded ? transitionSend(entry.send, { type: "released" }) : entry.send;
+        if (!send) continue;
+        let next: PendingPrompt = { ...entry, send };
+        try {
+          next = saved ? (outbox.update(next) ?? next) : outbox.enqueue({ ...next, durable: false }).entry;
+        } catch (error) {
+          next = { ...entry, send: { kind: "not_sent", reason: "storage", message: reliableStorageError(error) } };
+        }
+        replacePending(authority, entry.clientMsgId, next);
+        changed = true;
+      }
+      return changed;
     },
   };
 

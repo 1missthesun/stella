@@ -344,6 +344,8 @@ const admissionOrder = (authorityKey: string) => {
 };
 
 const WITHDRAW_RETRY_MS = 5_000;
+/** How often waiting sends are looked at again while any wait. */
+const PUMP_INTERVAL_MS = 4_000;
 
 const stopsUnderWay = new Set<string>();
 
@@ -815,10 +817,29 @@ export const useConversation = (
     return pendingStops.subscribe(run);
   }, [authority, config.httpOrigin, paused, remote]);
 
+  // Sends that should be going but that nothing is sending (a hand-off that lost its place, a saved
+  // copy gone) are put back in line, then every one waiting goes: on each change, and every few
+  // seconds while any wait, so a message shown as sent never just sits there.
+  const pumpRef = useRef<() => void>(() => {});
   useEffect(() => {
+    pumpRef.current = () => {};
     if (paused) return;
     if (!authority || !queue.isAuthorityReady(authority)) return;
     if (!remote && !config.resolved) return;
+    pumpRef.current = () => {
+      if (queue.recover(authority)) return;
+      for (const entry of queue.getSnapshot()) {
+        if (
+          entry.accountScope === authority.accountScope &&
+          entry.ownerGeneration === authority.ownerGeneration &&
+          entry.send.kind === "queued" &&
+          (entry.conversationId === null || entry.conversationId === conversationId)
+        ) {
+          void dispatch(entry);
+        }
+      }
+    };
+    if (queue.recover(authority)) return;
     for (const entry of allPending) {
       if (
         entry.accountScope !== authority.accountScope ||
@@ -842,6 +863,13 @@ export const useConversation = (
     remote,
     webShell,
   ]);
+
+  const waiting = pending.some((entry) => entry.send.kind === "queued" || entry.send.kind === "admitting");
+  useEffect(() => {
+    if (!waiting) return;
+    const timer = setInterval(() => pumpRef.current(), PUMP_INTERVAL_MS);
+    return () => clearInterval(timer);
+  }, [waiting]);
 
   const sendNow = useCallback(
     async (

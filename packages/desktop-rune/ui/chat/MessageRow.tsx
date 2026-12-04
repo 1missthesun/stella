@@ -52,7 +52,7 @@ import { MessageActions } from "./MessageActions";
 import { USER_MESSAGE_TOGGLE_H, UserMessageBody, UserMessageMeasure, type UserMessageSize } from "./UserMessageBody";
 import { STAND_IN_INK, useVoiceMorph, VOICE_TEXT_BLUR, VoiceFailedMark, VoicePlaceholder } from "./VoiceSendBubble";
 import { CHAT_GLIDE } from "./glide";
-import { isBrowserUploadId, SendFailedMark, UploadFailedMark } from "./SendFailureMarks";
+import { isBrowserUploadId, SendFailedMark, SendPendingMark, UploadFailedMark } from "./SendFailureMarks";
 import { ReplyPreview } from "./ReplyPreview";
 import { UserAskRecordCard } from "./UserAskRecordCard";
 import { VoiceSessionCard } from "./VoiceSessionCard";
@@ -567,7 +567,7 @@ export const UserMessageRow = memo(
           </row>
         ) : null}
         {voice === "failed" ? <VoiceFailedMark id={row.id} /> : null}
-        {row.sendFailed ? <SendFailedMark clientMsgId={row.id} reason={row.sendFailed} /> : null}
+        {row.sendFailed ? <SendFailedMark clientMsgId={row.id} reason={row.sendFailed} /> : row.sendPending ? <SendPendingMark /> : null}
       </col>
     );
   },

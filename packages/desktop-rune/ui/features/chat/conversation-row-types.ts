@@ -37,6 +37,8 @@ export type UserRowViewModel = {
   reactionAt?: number;
   attachments: Attachment[];
   sendFailed?: string;
+  /** Sent here but not taken by Stella yet (still in this device's outbox). */
+  sendPending?: boolean;
   /** A dictation sent before its transcript is in (`voiceSends`): its bubble shows a waveform, or Retry once it failed. */
   voice?: VoiceRowState;
   /** Text as long as that dictation's message is expected to be, to lay its bubble out at that size (`voiceSends`). */

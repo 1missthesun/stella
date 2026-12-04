@@ -1,4 +1,6 @@
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { stellaUsageLimitOf, stripStellaUsageLimitMark } from "@stella/contracts/stella-usage-limit";
+import { useT } from "@/shared/i18n";
 import { browserAttachmentUploads, useBrowserAttachmentUploads } from "@/features/cloud/browser-chat-attachments";
 import { removeNotSent, retryNotSent } from "@/features/chat/not-sent-recovery";
 import { APP_TRACKING } from "../kit/compat";
@@ -47,6 +49,39 @@ function LinkButton({ label, onPress }: { label: string; onPress: () => void }) 
         {label}
       </text>
     </box>
+  );
+}
+
+/** A send usually is taken within a second: only one still waiting after this says so. */
+const PENDING_MARK_DELAY_MS = 2_500;
+
+const subscribeOnline = (listener: () => void) => {
+  window.addEventListener("online", listener);
+  window.addEventListener("offline", listener);
+  return () => {
+    window.removeEventListener("online", listener);
+    window.removeEventListener("offline", listener);
+  };
+};
+const isOnline = () => typeof navigator === "undefined" || navigator.onLine !== false;
+
+/** Under a message sent here that Stella hasn't taken yet: it is still being sent, or waits for the network. */
+export function SendPendingMark() {
+  const t = useTokens();
+  const tr = useT();
+  const online = useSyncExternalStore(subscribeOnline, isOnline, isOnline);
+  const [shown, setShown] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setShown(true), PENDING_MARK_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, []);
+  if (!shown) return null;
+  return (
+    <row justify="end" align="center" gap={6} mt={4} role="status">
+      <text {...MARK_TEXT} color={t.c.textMuted}>
+        {online ? tr("global.sessionPaused.sending") : tr("app.chat.activityPill.offline")}
+      </text>
+    </row>
   );
 }
 

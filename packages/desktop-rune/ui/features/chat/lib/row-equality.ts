@@ -379,6 +379,7 @@ const userRowEqual = (a: UserRowViewModel, b: UserRowViewModel): boolean =>
   (a.reactionAt ?? null) === (b.reactionAt ?? null) &&
   Boolean(a.hidden) === Boolean(b.hidden) &&
   (a.sendFailed ?? null) === (b.sendFailed ?? null) &&
+  Boolean(a.sendPending) === Boolean(b.sendPending) &&
   (a.voice ?? null) === (b.voice ?? null) &&
   (a.voiceShape ?? null) === (b.voiceShape ?? null) &&
   stringArraysEqual(a.spawnedThreadIds, b.spawnedThreadIds) &&

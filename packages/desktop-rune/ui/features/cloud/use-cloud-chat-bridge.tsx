@@ -170,6 +170,10 @@ export const cloudPendingPromptsToEvents = (
           ? { metadata: { context: entry.submission.context.display } }
           : {}),
         ...(entry.send.kind === "not_sent" ? { sendFailed: entry.send.message } : {}),
+        // Not taken by Stella yet: its bubble says so (`SendPendingMark`) rather than look sent.
+        ...(entry.send.kind === "persisting" || entry.send.kind === "queued" || entry.send.kind === "admitting"
+          ? { sendPending: true }
+          : {}),
         ...(entry.sentAfterSequence !== undefined
           ? { sentAfterSequence: entry.sentAfterSequence }
           : {}),
@@ -580,7 +584,7 @@ export function useCloudChatBridge({
     !remoteAway &&
     conversation.pending.some((entry) => sendStateInFlight(entry.send));
 
-  const { send } = conversation;
+  const { send, outboxReady } = conversation;
   const previewSend = useCallback<SendPreview>(
     (sent) => journalSentMessageShown(sent, remote),
     [remote],
@@ -588,6 +592,9 @@ export function useCloudChatBridge({
   const sendMessage = useCallback(
     async (submitted: SendMessageArgs): Promise<boolean> => {
       if (!enabled || !sendsHere || !conversationId) return false;
+      // Until the account's outbox is loaded a send can't be kept (`sendNow` would drop it unseen):
+      // it isn't taken, so it stays in the composer (a dictation's comes back there, or shows Not sent).
+      if (!remote && !outboxReady) return false;
       // One prepared context for every part of the send: its files, its words and its bubble.
       const args: SendMessageArgs = { ...submitted, chatContext: prepareSentContext(submitted.chatContext) };
       let files: RemoteTurnFile[] | undefined;
@@ -630,7 +637,7 @@ export function useCloudChatBridge({
       args.onOptimisticStart?.();
       return true;
     },
-    [conversationId, enabled, remote, send, sendsHere],
+    [conversationId, enabled, outboxReady, remote, send, sendsHere],
   );
 
   const latestConversation = useRef(conversation);

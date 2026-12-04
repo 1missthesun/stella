@@ -211,23 +211,60 @@ export class Bus {
   uniqueName = "";
 
   /** `unix:path=…` or `unix:abstract=…` (the first of a list). */
-  static async connect(address: string): Promise<Bus> {
+  static async connect(address: string, timeoutMs = 5000): Promise<Bus> {
     const unix = /unix:(path|abstract)=([^,;]+)/.exec(address);
     if (!unix) throw new Error(`only unix:path= and unix:abstract= addresses: ${address}`);
     const socketPath = decodeURIComponent(unix[2]!);
     const bus = new Bus();
-    await bus.open(unix[1] === "abstract" ? `\0${socketPath}` : socketPath);
-    bus.uniqueName = (await bus.call("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "Hello"))[0] as string;
+    await bus.open(unix[1] === "abstract" ? `\0${socketPath}` : socketPath, timeoutMs);
+    try {
+      bus.uniqueName = (
+        await bus.call(
+          "org.freedesktop.DBus",
+          "/org/freedesktop/DBus",
+          "org.freedesktop.DBus",
+          "Hello",
+          "",
+          [],
+          timeoutMs,
+        )
+      )[0] as string;
+    } catch (error) {
+      bus.close();
+      throw error;
+    }
     return bus;
   }
 
-  private open(socketPath: string): Promise<void> {
+  private open(socketPath: string, timeoutMs: number): Promise<void> {
     return new Promise((resolve, reject) => {
       const socket = net.createConnection({ path: socketPath });
       this.socket = socket;
       let authed = false;
+      let settled = false;
       let line = "";
-      socket.once("error", reject);
+      const cancelTimeout = afterDelay(timeoutMs, () => {
+        if (settled) return;
+        socket.destroy();
+        fail(new Error("D-Bus auth timed out"));
+      });
+      const fail = (error: Error) => {
+        if (settled) return;
+        settled = true;
+        cancelTimeout();
+        socket.off("error", fail);
+        socket.on("error", () => {});
+        reject(error);
+      };
+      const succeed = () => {
+        if (settled) return;
+        settled = true;
+        cancelTimeout();
+        socket.off("error", fail);
+        socket.on("error", () => {});
+        resolve();
+      };
+      socket.once("error", fail);
       socket.on("connect", () => {
         const uid = Buffer.from(String(process.getuid?.() ?? 0)).toString("hex");
         socket.write(Buffer.concat([Buffer.from([0]), Buffer.from(`AUTH EXTERNAL ${uid}\r\n`)]));
@@ -236,12 +273,14 @@ export class Bus {
         if (!authed) {
           line += chunk.toString("latin1");
           if (!line.includes("\r\n")) return;
-          if (!line.startsWith("OK ")) { reject(new Error(`D-Bus auth refused: ${line.trim()}`)); socket.destroy(); return; }
+          if (!line.startsWith("OK ")) {
+            socket.destroy();
+            fail(new Error(`D-Bus auth refused: ${line.trim()}`));
+            return;
+          }
           authed = true;
           socket.write("BEGIN\r\n");
-          socket.off("error", reject);
-          socket.on("error", () => {});
-          resolve();
+          succeed();
           return;
         }
         const next = new Uint8Array(this.buffer.length + chunk.length);
@@ -255,6 +294,9 @@ export class Bus {
         }
       });
       socket.on("close", () => {
+        if (!settled) {
+          fail(new Error("D-Bus connection closed before auth completed"));
+        }
         for (const p of this.pending.values()) p.reject(new Error("D-Bus connection closed"));
         this.pending.clear();
         for (const h of this.closeHandlers) h();

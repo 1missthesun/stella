@@ -1,4 +1,4 @@
-import { useCallback, useSyncExternalStore } from "react";
+import { useSyncExternalStore } from "react";
 import { showToast, type ToastOptions } from "@/ui/toast";
 import type { ConnectPlanNoticeState } from "@/features/chat/connect-plan/connect-plan-types";
 
@@ -51,6 +51,8 @@ const subscribe = (listener: () => void) => {
   };
 };
 
+const getSnapshot = () => notices;
+
 export const showComposerNotice = (input: ComposerNoticeInput): string => {
   const id = input.id ?? `composer-notice-${++nextId}`;
   const next: ComposerNotice = { ...input, id };
@@ -102,11 +104,8 @@ export const selectComposerNotice = (
 export const useComposerNotice = (
   conversationId: string | null | undefined,
 ): ComposerNotice | null => {
-  const getScopedSnapshot = useCallback(
-    () => selectComposerNotice(notices, conversationId),
-    [conversationId],
-  );
-  return useSyncExternalStore(subscribe, getScopedSnapshot, getScopedSnapshot);
+  const entries = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+  return selectComposerNotice(entries, conversationId);
 };
 
 export const registerComposerNoticeSurface = (): (() => void) => {

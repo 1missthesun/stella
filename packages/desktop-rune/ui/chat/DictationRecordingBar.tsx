@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useT } from "@/shared/i18n";
 import {
   DICTATION_WAVEFORM_BAR_WIDTH,
@@ -41,10 +41,8 @@ type DictationRecordingBarProps = {
   onSend?: () => void;
 };
 
-const SEND_ARROW_ICON = withStroke(Icons.stella.ArrowUp, 2.5);
-
 /** desktop-ui's `DictationRecordingBar`: the live waveform, the timer, and cancel / transcribe / send. */
-export const DictationRecordingBar = memo(function DictationRecordingBar({ readLevel, elapsedMs, onCancel, onConfirm, showControls = true, onSend }: DictationRecordingBarProps) {
+export function DictationRecordingBar({ readLevel, elapsedMs, onCancel, onConfirm, showControls = true, onSend }: DictationRecordingBarProps) {
   const t = useT();
   const c = useTokens().c;
   const look = useDictationLook();
@@ -60,23 +58,23 @@ export const DictationRecordingBar = memo(function DictationRecordingBar({ readL
             <DictationCancelButton onClick={onCancel} />
             <DictationControl icon={Icons.stella.Check} iconSize={18} color={c.textStrong} hoverColor={c.primary} title={t("features.dictation.stopAndTranscribe")} label={t("features.dictation.stopAndTranscribeLabel")} onPress={onConfirm} />
             {onSend ? (
-              <DictationControl icon={SEND_ARROW_ICON} iconSize={16} color={c.textStrong} hoverColor={c.primary} title={t("features.dictation.stopTranscribeSend")} label={t("features.dictation.stopTranscribeSendLabel")} onPress={onSend} />
+              <DictationControl icon={withStroke(Icons.stella.ArrowUp, 2.5)} iconSize={16} color={c.textStrong} hoverColor={c.primary} title={t("features.dictation.stopTranscribeSend")} label={t("features.dictation.stopTranscribeSendLabel")} onPress={onSend} />
             ) : null}
           </>
         ) : null}
       </row>
     </col>
   );
-});
+}
 
-export const DictationCancelButton = memo(function DictationCancelButton({ onClick }: { className?: string; onClick?: () => void }) {
+export function DictationCancelButton({ onClick }: { className?: string; onClick?: () => void }) {
   const t = useT();
   const c = useTokens().c;
   const look = useDictationLook();
   return <DictationControl icon={Icons.stella.X} iconSize={16} color={look.controlIcon} hoverColor={c.textStrong} title={t("features.dictation.cancel")} label={t("features.dictation.cancel")} onPress={onClick} />;
-});
+}
 
-const DictationControl = memo(function DictationControl({ icon, iconSize, color, hoverColor, title, label, onPress }: { icon: IconData; iconSize: number; color: string; hoverColor: string; title: string; label: string; onPress?: () => void }) {
+function DictationControl({ icon, iconSize, color, hoverColor, title, label, onPress }: { icon: IconData; iconSize: number; color: string; hoverColor: string; title: string; label: string; onPress?: () => void }) {
   const tokens = useTokens();
   const look = useDictationLook();
   return (
@@ -84,7 +82,7 @@ const DictationControl = memo(function DictationControl({ icon, iconSize, color,
       <Icon icon={icon} size={iconSize} color={color} />
     </box>
   );
-});
+}
 
 // All bars are three points wide and at least that tall. Two semicircles and
 // two straight sides describe the same capsule (a circle on silent samples).
@@ -95,7 +93,7 @@ const barPath = (x: number, height: number): string => {
   return `M${x} ${(WAVEFORM_H - height) / 2 + r}a${r} ${r} 0 0 1 ${w} 0v${side}a${r} ${r} 0 0 1 ${-w} 0z`;
 };
 
-const DictationWaveform = memo(function DictationWaveform({ readLevel, color }: { readLevel: () => number; color: string }) {
+function DictationWaveform({ readLevel, color }: { readLevel: () => number; color: string }) {
   const readLevelRef = useRef(readLevel);
   readLevelRef.current = readLevel;
   const [width, setWidth] = useState(0);
@@ -136,4 +134,4 @@ const DictationWaveform = memo(function DictationWaveform({ readLevel, color }: 
       {width > 0 ? <vector ref={vector} w={width} h={WAVEFORM_H} viewBox={[width, WAVEFORM_H]} /> : null}
     </box>
   );
-});
+}

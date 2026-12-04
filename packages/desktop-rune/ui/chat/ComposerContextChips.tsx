@@ -1,4 +1,4 @@
-import { createContext, memo, useCallback, useContext, useId, useMemo, useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
+import { createContext, useContext, useId, useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
 import { fileDisplayName } from "@stella/contracts/file-display-name";
 import type { ShowCaptureAttachment } from "@stella/contracts";
 import type { ChatContext, ChatContextFile } from "@/shared/types/desktop";
@@ -331,9 +331,8 @@ export function ImageAttachmentChip({ thumbnailUrl, fullImageUrl, alt, title, na
   );
 }
 
-export const ScreenshotContextChip = memo(function ScreenshotContextChip({ screenshot, index, setChatContext }: { screenshot: NonNullable<ChatContext["regionScreenshots"]>[number]; index: number; setChatContext: SetChatContext }) {
+export function ScreenshotContextChip({ screenshot, index, setChatContext }: { screenshot: NonNullable<ChatContext["regionScreenshots"]>[number]; index: number; setChatContext: SetChatContext }) {
   const t = useT();
-  const onRemove = useCallback(() => removeComposerScreenshotContext(index, setChatContext), [index, setChatContext]);
   return (
     <ImageAttachmentChip
       thumbnailUrl={screenshot.previewUrl ?? screenshot.dataUrl}
@@ -342,10 +341,10 @@ export const ScreenshotContextChip = memo(function ScreenshotContextChip({ scree
       alt={t("app.chat.contextChips.screenshotAlt", { index: index + 1 })}
       title={t("app.chat.contextChips.screenshotEnlargeTitle")}
       removeLabel={t("app.chat.contextChips.removeScreenshot", { index: index + 1 })}
-      onRemove={onRemove}
+      onRemove={() => removeComposerScreenshotContext(index, setChatContext)}
     />
   );
-});
+}
 
 type FileCategory = "pdf" | "document" | "spreadsheet" | "code" | "archive" | "audio" | "video" | "file";
 
@@ -434,9 +433,8 @@ export function FileAttachmentChip({ name, mimeType, path, removeLabel, onRemove
   );
 }
 
-export const FileContextChip = memo(function FileContextChip({ file, index, setChatContext }: { file: ChatContextFile; index: number; setChatContext: SetChatContext }) {
+export function FileContextChip({ file, index, setChatContext }: { file: ChatContextFile; index: number; setChatContext: SetChatContext }) {
   const t = useT();
-  const onRemove = useCallback(() => removeComposerFileContext(index, setChatContext), [index, setChatContext]);
   return (
     <FileAttachmentChip
       name={file.name}
@@ -444,31 +442,25 @@ export const FileContextChip = memo(function FileContextChip({ file, index, setC
       mimeType={file.mimeType}
       path={file.path}
       removeLabel={t("app.chat.contextChips.removeFile", { name: file.name })}
-      onRemove={onRemove}
+      onRemove={() => removeComposerFileContext(index, setChatContext)}
     />
   );
-});
+}
 
-export const PastedTextChip = memo(function PastedTextChip({ text, index, setChatContext }: { text: string; index: number; setChatContext: SetChatContext }) {
+export function PastedTextChip({ text, index, setChatContext }: { text: string; index: number; setChatContext: SetChatContext }) {
   const t = useT();
-  const { stats, preview } = useMemo(
-    () => ({
-      stats: describePastedText(toPastedTextDescriptor(text)),
-      preview: text.length > PASTED_TEXT_PREVIEW_MAX_CHARS ? `${text.slice(0, PASTED_TEXT_PREVIEW_MAX_CHARS)}…` : text,
-    }),
-    [text],
-  );
-  const onRemove = useCallback(() => removeComposerPastedTextContext(index, setChatContext), [index, setChatContext]);
+  const stats = describePastedText(toPastedTextDescriptor(text));
+  const preview = text.length > PASTED_TEXT_PREVIEW_MAX_CHARS ? `${text.slice(0, PASTED_TEXT_PREVIEW_MAX_CHARS)}…` : text;
   return (
     <PastedTextTile
       text={text}
       preview={preview}
       label={t("app.chat.contextChips.pastedTextTitle", { stats })}
       removeLabel={t("app.chat.contextChips.removePastedText")}
-      onRemove={onRemove}
+      onRemove={() => removeComposerPastedTextContext(index, setChatContext)}
     />
   );
-});
+}
 
 const openShowCapture = viewAtom("showStella.openCapture", "");
 

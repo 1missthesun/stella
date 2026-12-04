@@ -211,6 +211,13 @@ import { containerBudgetMessage } from "./container-meter.js";
 import { piAgentContainerSizeKeys, raiseAgentContainerSize } from "./agent-container.js";
 import { initialInstanceSize } from "./instance-size.js";
 
+/** pi_tool_ran's error fields: a tool that answers with an error is a failure, named by a fixed token (never its text). */
+const toolResultErrorFields = (result: { isError?: boolean; details?: unknown }): { isError: boolean; errorClass?: string } => {
+  if (result.isError !== true) return { isError: false };
+  const code = (result.details as { code?: unknown } | null | undefined)?.code;
+  return { isError: true, errorClass: typeof code === "string" && /^[A-Za-z0-9_.:-]{1,48}$/.test(code) ? code : "tool_result_error" };
+};
+
 /** A container tool call this object has sent and not yet seen answered (`#attachedTool`). */
 const ATTACHED_CALL_SENT_KEY = "attachedCallSent:";
 /** An earlier attempt's container lease kept running after a restart because a call was still running in it. */
@@ -981,7 +988,7 @@ export class PiConversationRuntime {
         const fields = { role: call.role, tool: call.name, callId: call.callId };
         try {
           const result = await tool.execute(call.callId, call.args, signal);
-          this.#options.log("pi_tool_ran", { ...fields, ms: Date.now() - started });
+          this.#options.log("pi_tool_ran", { ...fields, ms: Date.now() - started, ...toolResultErrorFields(result) });
           return {
             content: result.content as StellaToolOutcome["content"],
             details: result.details,
@@ -2190,13 +2197,13 @@ export class PiConversationRuntime {
     const started = Date.now();
     try {
       const result = await tool.execute(`${callId}:${name}:${crypto.randomUUID().slice(0, 8)}`, args, signal);
-      this.#options.log("pi_tool_ran", { role: "general", tool: name, callId, ms: Date.now() - started, from: "code" });
+      this.#options.log("pi_tool_ran", { role: "general", tool: name, callId, ms: Date.now() - started, from: "code", ...toolResultErrorFields(result) });
       const content = (result.content ?? []) as Array<{ type: string; text?: string }>;
       const text = content
         .map((part) => (part.type === "text" ? (part.text ?? "") : `[${part.type} omitted]`))
         .join("\n")
         .trim();
-      return answer({ ok: true, text: text || "(no output)", isError: false });
+      return answer({ ok: true, text: text || "(no output)", isError: result.isError === true });
     } catch (error) {
       this.#options.log("pi_tool_failed", {
         role: "general",

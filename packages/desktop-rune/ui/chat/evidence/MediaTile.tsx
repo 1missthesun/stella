@@ -79,7 +79,7 @@ export const MediaTile = memo(function MediaTile({ card, driveOwner }: { card: E
             </box>
           ) : null}
         </box>
-        {peaks ? <WaveformTile peaks={peaks} filePath={card.sourcePaths[0] ?? ""} durationLabel={card.subtitle} /> : null}
+        {peaks ? <WaveformTile peaks={peaks} filePath={card.sourcePaths[0] ?? ""} durationLabel={card.subtitle} driveOwner={driveOwner} /> : null}
         <box absolute={{ left: 0, top: 0, right: 0, bottom: 0 }} radius={radius.lg} border={tokens.c.panelSurfaceBorder} inert />
       </box>
       {VISUAL_KINDS.has(card.kind) ? null : (

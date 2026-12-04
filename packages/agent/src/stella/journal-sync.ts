@@ -17,6 +17,7 @@ import {
 import { isContextHandoffText } from "@stella/contracts/context-handoff";
 import type { JournalCheckpoint, JournalCheckpointFirstKept } from "@stella/contracts/journal-checkpoint";
 import { boundedReplay } from "./doc-checkpoint.ts";
+import { notifyMessageIds, recordMessageIds, recordMessageIdsInTx } from "./message-ids.ts";
 import { stoppedTurnEntry } from "./stopped-turn.ts";
 
 export type JournalMessage = {
@@ -434,9 +435,11 @@ const asWritten = ({ message, hidden, clientMsgId, seq }: JournalMessage): Messa
 };
 
 const journalEntryDraft = (record: JournalMessage): EntryDraft =>
-  record.role === "user" && isContextHandoffText(messageText(record.message))
-    ? { kind: ResetEntry.kind, head: "self", model: [asWritten(record)], data: { journalSeq: record.seq } }
-    : { kind: ENTRY_KIND[record.role], model: [asWritten(record)], data: { journalSeq: record.seq } };
+  record.stopped
+    ? stoppedTurnEntry(record.message.timestamp, record.seq)
+    : record.role === "user" && isContextHandoffText(messageText(record.message))
+      ? { kind: ResetEntry.kind, head: "self", model: [asWritten(record)], data: { journalSeq: record.seq } }
+      : { kind: ENTRY_KIND[record.role], model: [asWritten(record)], data: { journalSeq: record.seq } };
 
 export async function importJournal(
   harness: Harness,
@@ -553,11 +556,7 @@ export async function importJournal(
       {
         type: "write",
         requestId: requestId(record.seq),
-        entry: record.stopped
-          ? stoppedTurnEntry(record.message.timestamp, record.seq)
-          : record.role === "user" && isContextHandoffText(messageText(record.message))
-            ? { kind: ResetEntry.kind, head: "self", model: [asWritten(record)], data: { journalSeq: record.seq } }
-            : { kind: ENTRY_KIND[record.role], model: [asWritten(record)], data: { journalSeq: record.seq } },
+        entry: journalEntryDraft(record),
       },
       context,
     );

@@ -301,7 +301,8 @@ export const adoptBootBundles = async (cwd: string, kept: string, log: Log): Pro
     if (!(await isFile(script))) return false;
     const result = await run(process.execPath, [script, kept], { cwd, timeoutMs: 60_000 });
     const line = result.stdout.trim().split("\n").pop() ?? "";
-    let outcome: Record<string, { adopted: boolean; why?: string }> = {};
+    type Detail = { checkMs?: number; moveMs?: number; recordMs?: number; read?: number; vouched?: number; moved?: boolean };
+    let outcome: Record<string, { adopted: boolean; why?: string; detail?: Detail }> = {};
     try {
       outcome = JSON.parse(line) as typeof outcome;
     } catch {}
@@ -311,6 +312,13 @@ export const adoptBootBundles = async (cwd: string, kept: string, log: Log): Pro
       ms: Date.now() - startedAt,
       host: outcome.host?.adopted ? true : (outcome.host?.why ?? "?"),
       ui: outcome.ui?.adopted ? true : (outcome.ui?.why ?? "?"),
+      // Where the time went, per bundle: checking (files read / taken from git), moving, recording.
+      detail: (["host", "ui"] as const)
+        .map((name) => {
+          const d = outcome[name]?.detail;
+          return d ? `${name} check ${d.checkMs} (read ${d.read}, git ${d.vouched}) ${d.moved ? "move" : "copy"} ${d.moveMs} record ${d.recordMs}` : `${name} ?`;
+        })
+        .join(" | "),
       ...(result.code === 0 ? {} : { output: `${result.stdout}\n${result.stderr}`.trim().slice(-OUTPUT_LIMIT) }),
     });
     return adopted;

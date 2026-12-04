@@ -78,8 +78,7 @@ export function MusicSection({ active }: { active: boolean }) {
         const atEnd = duration > 0 && s.time >= duration - 0.35 && !s.playing;
         if (!endedOnce && (atEnd || s.error)) {
           endedOnce = true;
-          if (s.error) music.playbackFailed();
-          else music.ended();
+          music.ended();
         }
       } catch {
         // The player is still loading.

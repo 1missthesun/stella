@@ -18,7 +18,8 @@ const STALE_RECORD_MS = 10 * 60_000;
 const CHECK_FAILURE_BACKOFF_MS = 30_000;
 const RELEASES_GET_CACHE_TTL_MS = 60_000;
 const RELEASES_CACHE_NAME = "stella-app-source-releases-v1";
-const RELEASES_CACHE_CONTROL = "public, max-age=60";
+const RELEASES_CACHE_CONTROL_FULL = "public, max-age=60";
+const RELEASES_CACHED_AT_HEADER = "x-stella-cached-at";
 /** Release times kept: the What's New window only needs recent ones (older entries carry their own). */
 const RELEASE_TIMES_KEPT = 60;
 const RELEASE_TRAILER = /^Stella-Release:\s*(\S+)\s*$/mu;
@@ -32,7 +33,7 @@ type Upstream = Versions & { release: Versions };
 type PublishedRecord = { version: string | null; versions?: Versions; checkedAt: number; releases?: Record<string, string> };
 
 type ReleasesSnapshot = { body: string; etag: string };
-type CachedReleasesEntry = ReleasesSnapshot & { expiresAt: number };
+type TimedReleasesSnapshot = ReleasesSnapshot & { expiresAt: number };
 type SocketAttachment = { closed?: boolean };
 
 const encoder = new TextEncoder();
@@ -64,9 +65,10 @@ const etagMatches = (ifNoneMatch: string | null, etag: string | null): boolean =
   return trimmed.split(",").some((part) => part.trim().replace(/^W\//u, "") === target);
 };
 
-const releasesResponse = (request: Request, snapshot: ReleasesSnapshot): Response => {
+const releasesResponse = (request: Request, snapshot: ReleasesSnapshot, maxAgeSeconds: number): Response => {
+  const boundedMaxAge = Math.max(0, Math.min(Math.floor(RELEASES_GET_CACHE_TTL_MS / 1000), Math.floor(maxAgeSeconds)));
   const headers: Record<string, string> = {
-    "cache-control": RELEASES_CACHE_CONTROL,
+    "cache-control": `public, max-age=${boundedMaxAge}`,
     etag: snapshot.etag,
   };
   if (etagMatches(request.headers.get("if-none-match"), snapshot.etag)) {
@@ -126,7 +128,7 @@ export class AppReleaseChannel extends DurableObject<Env> {
     }
     if (request.method === "GET") {
       const snapshot = await this.releasesSnapshot();
-      return releasesResponse(request, snapshot);
+      return releasesResponse(request, snapshot, RELEASES_GET_CACHE_TTL_MS / 1000);
     }
     return Response.json({ error: "Method not allowed" }, { status: 405, headers: { allow: "GET, POST" } });
   }
@@ -314,8 +316,8 @@ export class AppReleaseChannel extends DurableObject<Env> {
 const RELEASES_GET_CACHE_MAX_HOSTS = 32;
 
 type WorkerReleasesState = {
-  entries: Map<string, CachedReleasesEntry>;
-  inflight: Map<string, Promise<ReleasesSnapshot | null>>;
+  entries: Map<string, TimedReleasesSnapshot>;
+  inflight: Map<string, Promise<TimedReleasesSnapshot | null>>;
   epoch: Map<string, number>;
 };
 
@@ -340,39 +342,66 @@ const openReleasesCache = async (): Promise<Cache | null> => {
   }
 };
 
-const storeReleasesEntry = (state: WorkerReleasesState, host: string, snapshot: ReleasesSnapshot): void => {
+const remainingEdgeReleaseMs = (response: Response, now: number): number => {
+  let remaining = Number.POSITIVE_INFINITY;
+  const cachedAtRaw = response.headers.get(RELEASES_CACHED_AT_HEADER);
+  if (cachedAtRaw !== null) {
+    const cachedAt = Number(cachedAtRaw);
+    if (Number.isFinite(cachedAt) && cachedAt > 0) {
+      remaining = Math.min(remaining, cachedAt + RELEASES_GET_CACHE_TTL_MS - now);
+    }
+  }
+  const ageRaw = response.headers.get("age");
+  if (ageRaw !== null) {
+    const ageSec = Number(ageRaw);
+    if (Number.isFinite(ageSec) && ageSec >= 0) {
+      remaining = Math.min(remaining, RELEASES_GET_CACHE_TTL_MS - ageSec * 1000);
+    }
+  }
+  if (!Number.isFinite(remaining)) return 0;
+  return Math.max(0, Math.min(RELEASES_GET_CACHE_TTL_MS, remaining));
+};
+
+const storeReleasesEntry = (state: WorkerReleasesState, host: string, snapshot: TimedReleasesSnapshot): void => {
   if (!state.entries.has(host) && state.entries.size >= RELEASES_GET_CACHE_MAX_HOSTS) {
     state.entries.clear();
   }
-  state.entries.set(host, { ...snapshot, expiresAt: Date.now() + RELEASES_GET_CACHE_TTL_MS });
+  state.entries.set(host, snapshot);
 };
 
 const fetchReleasesSnapshot = async (
   env: Env,
   url: URL,
   waitUntil?: (promise: Promise<unknown>) => void,
-): Promise<ReleasesSnapshot | null> => {
+): Promise<TimedReleasesSnapshot | null> => {
   const host = url.host || "default";
   const state = releasesStateFor(env.APP_RELEASES);
   const now = Date.now();
   const cached = state.entries.get(host);
   if (cached && cached.expiresAt > now) {
-    return { body: cached.body, etag: cached.etag };
+    return cached;
   }
+  if (cached) state.entries.delete(host);
+
   const existing = state.inflight.get(host);
   if (existing) return existing;
 
   const key = releasesCacheKey(host);
   const gen = state.epoch.get(host) ?? 0;
-  const pending = (async (): Promise<ReleasesSnapshot | null> => {
+  const pending = (async (): Promise<TimedReleasesSnapshot | null> => {
     const cache = await openReleasesCache();
     const edgeHit = await cache?.match(key).catch(() => undefined);
     if (edgeHit && edgeHit.ok) {
-      const body = await edgeHit.text();
-      const etag = edgeHit.headers.get("etag") ?? (await etagFor(body));
-      const snapshot: ReleasesSnapshot = { body, etag };
-      if ((state.epoch.get(host) ?? 0) === gen) storeReleasesEntry(state, host, snapshot);
-      return snapshot;
+      const hitNow = Date.now();
+      const remainingMs = remainingEdgeReleaseMs(edgeHit, hitNow);
+      if (remainingMs > 0) {
+        const body = await edgeHit.text();
+        const etag = edgeHit.headers.get("etag") ?? (await etagFor(body));
+        const snapshot: TimedReleasesSnapshot = { body, etag, expiresAt: hitNow + remainingMs };
+        if ((state.epoch.get(host) ?? 0) === gen) storeReleasesEntry(state, host, snapshot);
+        return snapshot;
+      }
+      await edgeHit.body?.cancel().catch(() => {});
     }
 
     const channel = env.APP_RELEASES.get(env.APP_RELEASES.idFromName(OBJECT_NAME));
@@ -380,7 +409,8 @@ const fetchReleasesSnapshot = async (
     if (!response.ok) return null;
     const body = await response.text();
     const etag = response.headers.get("etag") ?? (await etagFor(body));
-    const snapshot: ReleasesSnapshot = { body, etag };
+    const storedAt = Date.now();
+    const snapshot: TimedReleasesSnapshot = { body, etag, expiresAt: storedAt + RELEASES_GET_CACHE_TTL_MS };
     if ((state.epoch.get(host) ?? 0) === gen) {
       storeReleasesEntry(state, host, snapshot);
       if (cache) {
@@ -391,8 +421,9 @@ const fetchReleasesSnapshot = async (
               status: 200,
               headers: {
                 "content-type": "application/json",
-                "cache-control": RELEASES_CACHE_CONTROL,
+                "cache-control": RELEASES_CACHE_CONTROL_FULL,
                 etag,
+                [RELEASES_CACHED_AT_HEADER]: String(storedAt),
               },
             }),
           )
@@ -429,7 +460,12 @@ export const handleAppSourceReleases = async (
         url,
         ctx ? (promise) => ctx.waitUntil(promise) : undefined,
       );
-      if (snapshot) return releasesResponse(request, snapshot);
+      if (snapshot) {
+        const remainingMs = snapshot.expiresAt - Date.now();
+        if (remainingMs > 0) {
+          return releasesResponse(request, snapshot, Math.floor(remainingMs / 1000));
+        }
+      }
     } catch (error) {
       log("error", "app_source_releases_failed", { message: errorMessage(error) });
       return Response.json(

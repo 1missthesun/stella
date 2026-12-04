@@ -498,7 +498,7 @@ export const prepareOrchestratorAgentSpare = async (args: {
   env: BuildSessionEnv;
   ownerId: string;
   conversationId: string;
-  source: "pi_composer" | "pi_turn";
+  source: "pi_composer" | "pi_turn" | "pi_claim";
 }): Promise<{ ok: boolean; status?: number; eligible?: boolean }> => {
   const threadId = orchestratorCliThreadId(args.conversationId);
   try {

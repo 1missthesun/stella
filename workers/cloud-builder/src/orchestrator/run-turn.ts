@@ -1144,6 +1144,7 @@ export abstract class OrchestratorRunTurn extends OrchestratorCliTurn {
       );
       await assertExactTurnActive();
       if (turn.piAgent) {
+        this.noteScheduledAgentThread(turn.piAgent.threadId);
         await runtime.scheduledAgent(
           turn.piAgent,
           turn.prompt,

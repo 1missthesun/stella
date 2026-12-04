@@ -218,9 +218,9 @@ const agentSpareSleepAfterMs = (env: Pick<Env, "AGENT_SPARE_IDLE_TIMEOUT_MS">): 
 };
 
 /** What woke an owner's spare, in `agent_spare_prepared`, so its cost can be split by path. */
-export type AgentSpareSource = "orchestrator_prewarm" | "orchestrator_claim" | "pi_composer" | "pi_turn";
+export type AgentSpareSource = "claim" | "orchestrator_prewarm" | "orchestrator_claim" | "pi_composer" | "pi_turn" | "pi_claim";
 
-const PI_AGENT_SPARE_SOURCES: readonly AgentSpareSource[] = ["pi_composer", "pi_turn"];
+const PI_AGENT_SPARE_SOURCES: readonly AgentSpareSource[] = ["pi_composer", "pi_turn", "pi_claim"];
 
 /**
  * A spare boots into the owner's personal world, so only a turn of that same world may take it. A Slack crew's

@@ -23,16 +23,38 @@ shift
 if [ "$#" -eq 0 ] && [ ! -d "$skills" ]; then exit 0; fi
 mkdir -p -- "$skills"
 find "$skills" -mindepth 1 -maxdepth 1 \\( -name '.stage-*' -o -name '.old-*' \\) -mmin +10 -exec rm -rf -- {} +
-stage=$(mktemp -d "$skills/.stage-XXXXXX")
-old=$(mktemp -d "$skills/.old-XXXXXX")
-while [ "$#" -gt 1 ]; do cp -R -- "$2" "$stage/$1"; shift 2; done
+declare -A keep=()
+stage=""
+old=""
+cleanup() {
+  if [ -n "$stage" ]; then rm -rf -- "$stage"; fi
+  if [ -n "$old" ]; then rm -rf -- "$old"; fi
+}
+trap cleanup EXIT
+while [ "$#" -gt 1 ]; do
+  slug=$1
+  src=$2
+  shift 2
+  keep["$slug"]=1
+  if [ -d "$skills/$slug" ] && [ ! -L "$skills/$slug" ] && diff -rq --no-dereference "$src" "$skills/$slug" >/dev/null 2>&1; then
+    continue
+  fi
+  if [ -z "$stage" ]; then stage=$(mktemp -d "$skills/.stage-XXXXXX"); fi
+  cp -R -- "$src" "$stage/$slug"
+done
 for entry in "$skills"/*; do
-  if [ -e "$entry" ] || [ -L "$entry" ]; then mv -T -- "$entry" "$old/\${entry##*/}"; fi
+  if [ ! -e "$entry" ] && [ ! -L "$entry" ]; then continue; fi
+  name=\${entry##*/}
+  if [ -z "\${keep[$name]:-}" ] || { [ -n "$stage" ] && [ -e "$stage/$name" ]; }; then
+    if [ -z "$old" ]; then old=$(mktemp -d "$skills/.old-XXXXXX"); fi
+    mv -T -- "$entry" "$old/$name"
+  fi
 done
-for entry in "$stage"/*; do
-  if [ -e "$entry" ]; then mv -T -- "$entry" "$skills/\${entry##*/}"; fi
-done
-rm -rf -- "$stage" "$old"`;
+if [ -n "$stage" ]; then
+  for entry in "$stage"/*; do
+    if [ -e "$entry" ]; then mv -T -- "$entry" "$skills/\${entry##*/}"; fi
+  done
+fi`;
 
 export const mirrorCloudSkillsIntoHome = async (args: {
   session: Pick<ExecutionSession, "exec">;
@@ -146,12 +168,14 @@ const SKILL_WRITE_CONCURRENCY = 8;
 
 const presentSkillFiles = async (
   session: SandboxFileWriter,
+  roots: readonly string[],
 ): Promise<Map<string, string>> => {
   const present = new Map<string, string>();
-  if (!session.exec) return present;
+  if (!session.exec || roots.length === 0) return present;
+  const targets = roots.join(" ");
   const listed = await session
     .exec(
-      `find ${CLOUD_SKILL_SANDBOX_ROOT} -xdev \\( -type d ! -user root -prune \\) -o \\( -type d -perm /022 -prune \\) -o \\( -type f -user root ! -perm /022 -links 1 -print0 \\) 2>/dev/null | xargs -0 -r sha256sum 2>/dev/null; true`,
+      `existing=""; for d in ${targets}; do if [ -d "$d" ]; then existing="$existing $d"; fi; done; if [ -n "$existing" ]; then find $existing -xdev \\( -type d ! -user root -prune \\) -o \\( -type d -perm /022 -prune \\) -o \\( -type f -user root ! -perm /022 -links 1 -print0 \\) 2>/dev/null | xargs -0 -r sha256sum 2>/dev/null; fi; true`,
     )
     .catch(() => null);
   if (!listed?.success) return present;
@@ -204,7 +228,20 @@ export const materializeCloudSkillSnapshot = async (args: {
   }
   await args.session.mkdir(CLOUD_SKILL_SANDBOX_ROOT, { recursive: true });
   args.assertActive();
-  const present = await presentSkillFiles(args.session);
+  const planned = await Promise.all(
+    args.snapshot.entries.map(async (entry) => {
+      const [skillHash, versionHash] = await Promise.all([
+        sha256Hex(entry.skillId),
+        sha256Hex(entry.versionId),
+      ]);
+      const root = `${CLOUD_SKILL_SANDBOX_ROOT}/skill-${skillHash.slice(0, 32)}/version-${versionHash.slice(0, 32)}`;
+      return { entry, root };
+    }),
+  );
+  const present = await presentSkillFiles(
+    args.session,
+    planned.map((item) => item.root),
+  );
   args.assertActive();
   const materialized: MaterializedCloudSkill[] = [];
   const writes: Array<() => Promise<void>> = [];
@@ -217,16 +254,7 @@ export const materializeCloudSkillSnapshot = async (args: {
     }
     return made;
   };
-  for (const entry of args.snapshot.entries) {
-    const skillSegment = `skill-${(await sha256Hex(entry.skillId)).slice(
-      0,
-      32,
-    )}`;
-    const versionSegment = `version-${(await sha256Hex(entry.versionId)).slice(
-      0,
-      32,
-    )}`;
-    const root = `${CLOUD_SKILL_SANDBOX_ROOT}/${skillSegment}/${versionSegment}`;
+  for (const { entry, root } of planned) {
     for (const file of entry.files) {
       const relative = safeRelativePath(file.path);
       const target = `${root}/${relative}`;

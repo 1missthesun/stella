@@ -11,11 +11,36 @@ export const IN_TOOL_TREE = `/usr/bin/env -i PATH=/usr/local/sbin:/usr/local/bin
 
 export const APP_BUILD_ROOT = "/workspace/app";
 
+const OWNER_IDENTITY_CACHE_LIMIT = 256;
+const ownerIdentityCache = new Map<
+  string,
+  { checkpointKey: string; worldName: string }
+>();
+
+const resolveOwnerIdentity = async (
+  ownerId: string,
+): Promise<{ checkpointKey: string; worldName: string }> => {
+  const cached = ownerIdentityCache.get(ownerId);
+  if (cached) return cached;
+  const ownerHash = await sha256Hex(ownerId);
+  const key = `ws:${ownerHash}`;
+  const identity = {
+    checkpointKey: key,
+    worldName: `${ownerHash}:${await sha256Hex(key)}`,
+  };
+  if (ownerIdentityCache.size >= OWNER_IDENTITY_CACHE_LIMIT) {
+    const oldest = ownerIdentityCache.keys().next().value;
+    if (oldest !== undefined) ownerIdentityCache.delete(oldest);
+  }
+  ownerIdentityCache.set(ownerId, identity);
+  return identity;
+};
+
 export const checkpointKey = async (ownerId: string): Promise<string> =>
-  `ws:${await sha256Hex(ownerId)}`;
+  (await resolveOwnerIdentity(ownerId)).checkpointKey;
 
 export const worldName = async (ownerId: string): Promise<string> =>
-  `${await sha256Hex(ownerId)}:${await sha256Hex(await checkpointKey(ownerId))}`;
+  (await resolveOwnerIdentity(ownerId)).worldName;
 
 export const agentSandboxId = async (
   ownerId: string,

@@ -128,7 +128,11 @@ export function Input(raw: InputProps) {
   useLayoutEffect(() => {
     const f = field.current;
     if (!f) return;
-    if (p.value !== undefined && p.value !== lastValue.current) {
+    if (p.value === undefined) {
+      // Uncontrolled: nothing echoes, so nothing is pending, and a later value is news.
+      lastValue.current = undefined;
+      reported.current.length = 0;
+    } else if (p.value !== lastValue.current) {
       lastValue.current = p.value;
       const pending = reported.current;
       const echo = pending.indexOf(p.value);
@@ -216,6 +220,9 @@ export function Input(raw: InputProps) {
       e.preventDefault();
       e.stopPropagation();
       q.onSubmit(f.value);
+      // A submit commonly resets the field; whatever the owner says next is its answer, never a
+      // late echo of an edit (an earlier "" typed while editing would otherwise swallow a clear).
+      reported.current.length = 0;
     }
   };
 

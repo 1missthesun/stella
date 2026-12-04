@@ -252,7 +252,8 @@ const serveView = async (
     .replaceAll(VIEW_SHARE_TITLE_MARKER, () => title)
         // A private link tells a preview nothing; a public one gets its title, a line from its text and Stella's picture.
     .replace(VIEW_SHARE_META_MARKER, () => (isPrivate ? "" : sharedViewMetaTags(payload, pageUrl, `${url.origin}${VIEW_SHARE_OG_IMAGE_PATH}`)))
-    .replace(VIEW_SHARE_PAYLOAD_MARKER, () => sharedViewPayloadScript(JSON.stringify(payload)));
+    // A private page tells its own page so (`isPrivateSharedViewPage`): it offers no copy of itself.
+    .replace(VIEW_SHARE_PAYLOAD_MARKER, () => sharedViewPayloadScript(JSON.stringify(isPrivate ? { ...payload, private: true } : payload)));
   const headers = new Headers({
     "content-type": "text/html; charset=utf-8",
     "x-content-type-options": "nosniff",

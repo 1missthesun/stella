@@ -3140,6 +3140,8 @@
         "noLink": "Deel een link die deze weergave in elke browser draait. Wat bezoekers opslaan, blijft in hun eigen browser.",
         "makePrivateLink": "Privélink",
         "madeWithStella": "Gemaakt met Stella",
+        "makeYourOwn": "Maak je eigen",
+        "makeYourOwnAsk": "Maak mijn eigen kopie van ‘{title}’: {url}",
         "live": "Weergave staat online",
         "publicLink": "Openbare weergavelink"
       }

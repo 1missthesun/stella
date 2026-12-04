@@ -3122,6 +3122,8 @@
         "noLink": "Chia sẻ liên kết chạy chế độ xem này trong mọi trình duyệt. Những gì khách truy cập lưu sẽ ở lại trong trình duyệt của họ.",
         "makePrivateLink": "Liên kết riêng tư",
         "madeWithStella": "Tạo bằng Stella",
+        "makeYourOwn": "Tạo bản của bạn",
+        "makeYourOwnAsk": "Tạo cho tôi bản sao riêng của “{title}”: {url}",
         "live": "Chế độ xem đang hoạt động",
         "publicLink": "Liên kết công khai của chế độ xem"
       }

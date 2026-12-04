@@ -3140,6 +3140,8 @@
         "noLink": "Bu görünümü herhangi bir tarayıcıda çalıştıran bir bağlantı paylaş. Ziyaretçilerin kaydettikleri kendi tarayıcılarında kalır.",
         "makePrivateLink": "Özel bağlantı",
         "madeWithStella": "Stella ile yapıldı",
+        "makeYourOwn": "Kendininkini yap",
+        "makeYourOwnAsk": "Bana “{title}” için kendi kopyamı yap: {url}",
         "live": "Görünüm yayında",
         "publicLink": "Görünümün herkese açık bağlantısı"
       }

@@ -3140,6 +3140,8 @@
         "noLink": "Teile einen Link, der diese Ansicht in jedem Browser ausführt. Was Besucher speichern, bleibt in ihrem eigenen Browser.",
         "makePrivateLink": "Privater Link",
         "madeWithStella": "Mit Stella erstellt",
+        "makeYourOwn": "Eigene erstellen",
+        "makeYourOwnAsk": "Mach mir eine eigene Kopie von „{title}“: {url}",
         "live": "Ansicht ist live",
         "publicLink": "Öffentlicher Ansichtslink"
       }

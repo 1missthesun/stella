@@ -3140,6 +3140,8 @@
         "noLink": "Share a link that runs this view in any browser. What visitors save stays in their own browser.",
         "makePrivateLink": "Private link",
         "madeWithStella": "Made with Stella",
+        "makeYourOwn": "Make your own",
+        "makeYourOwnAsk": "Make me my own copy of “{title}”: {url}",
         "live": "View is live",
         "publicLink": "Public view link"
       }

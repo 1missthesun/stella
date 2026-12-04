@@ -3156,6 +3156,8 @@
         "noLink": "Condividi un link che esegue questa vista in qualsiasi browser. Quello che salvano i visitatori resta nel loro browser.",
         "makePrivateLink": "Link privato",
         "madeWithStella": "Creato con Stella",
+        "makeYourOwn": "Crea il tuo",
+        "makeYourOwnAsk": "Fammi una copia tutta mia di “{title}”: {url}",
         "live": "La vista è online",
         "publicLink": "Link pubblico della vista"
       }

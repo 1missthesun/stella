@@ -20,7 +20,7 @@ import {
   buildFileShareUrl,
   readCanvasShareBaseUrl,
 } from "@stella/contracts/canvas-share";
-import { VIEW_INDEX_ID_PATTERN, type IndexedViewSource } from "@stella/contracts/backend/view-index";
+import { indexedViewKind, VIEW_INDEX_ID_PATTERN, type IndexedViewSource } from "@stella/contracts/backend/view-index";
 import { VIEW_SHARE_KIND, type SharedViewPayload } from "@stella/contracts/view-share";
 import {
   isDocumentFolderAsset,
@@ -846,17 +846,18 @@ const saveDriveDocument = async (
 
 type ViewIndexRow = {
   id: string;
+  kind: string | null;
   title: string;
   source: string;
   data_json: string | null;
   updated_at: number;
 };
 
-type ShareableView = Pick<IndexedViewSource, "id" | "title" | "source" | "data" | "updatedAt">;
+type ShareableView = Pick<IndexedViewSource, "id" | "title" | "source" | "data" | "updatedAt"> & Partial<Pick<IndexedViewSource, "kind">>;
 
 const readIndexedViewRow = (db: OwnerDbReader, viewId: string): ShareableView | null => {
   const row = db.one<ViewIndexRow>(
-    "SELECT id, title, source, data_json, updated_at FROM view_index WHERE id = ?",
+    "SELECT id, kind, title, source, data_json, updated_at FROM view_index WHERE id = ?",
     viewId,
   );
   if (!row) return null;
@@ -870,7 +871,7 @@ const readIndexedViewRow = (db: OwnerDbReader, viewId: string): ShareableView | 
       hasData = false;
     }
   }
-  return { id: row.id, title: row.title, source: row.source, updatedAt: row.updated_at, ...(hasData ? { data } : {}) };
+  return { id: row.id, kind: indexedViewKind(row), title: row.title, source: row.source, updatedAt: row.updated_at, ...(hasData ? { data } : {}) };
 };
 
 const viewPayloadBytes = (view: ShareableView): Uint8Array => {
@@ -879,6 +880,8 @@ const viewPayloadBytes = (view: ShareableView): Uint8Array => {
     title: view.title,
     source: view.source,
     ...(view.data !== undefined ? { data: view.data } : {}),
+    // Its link preview says whether it's an app or a view (sharedViewMetaTags).
+    ...(view.kind ? { kind: view.kind } : {}),
     createdAt: view.updatedAt,
   };
   return new TextEncoder().encode(JSON.stringify(payload));

@@ -3122,6 +3122,8 @@
         "noLink": "分享一个可在任何浏览器中运行此视图的链接。访客保存的内容只留在他们自己的浏览器中。",
         "makePrivateLink": "私密链接",
         "madeWithStella": "用 Stella 制作",
+        "makeYourOwn": "制作你自己的",
+        "makeYourOwnAsk": "帮我做一份“{title}”的副本：{url}",
         "live": "视图已上线",
         "publicLink": "视图公开链接"
       }

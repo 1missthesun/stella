@@ -3204,6 +3204,8 @@
         "noLink": "شارك رابطًا يشغّل هذا العرض في أي متصفح. ما يحفظه الزوار يبقى في متصفحهم.",
         "makePrivateLink": "رابط خاص",
         "madeWithStella": "صُنع باستخدام Stella",
+        "makeYourOwn": "اصنع نسختك",
+        "makeYourOwnAsk": "أنشئ لي نسختي الخاصة من «{title}»: {url}",
         "live": "العرض متاح الآن",
         "publicLink": "رابط عام للعرض"
       }

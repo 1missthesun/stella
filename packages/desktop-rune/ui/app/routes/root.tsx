@@ -367,15 +367,22 @@ export function RootLayout() {
   );
   const shellIsLive =
     conversationId !== null || (!isOnChatRoute && isCloudConversationReady);
-  // The website (and the phone, which is built like it) opens signed out on Starter AI. The phone signs
-  // in natively: its "Sign in" (`?dialog=auth`) shows its own screen (Apple, Google, email, pairing a
-  // computer or server) in place of the shell, as before the merge, and closing it goes back to Starter.
+  // The website opens signed out on Starter AI. The phone (built like it) signs in natively: its "Sign
+  // in" (`?dialog=auth`) shows its own screen (Apple, Google, email, pairing a computer or server) in
+  // place of the shell, and closing it goes back to where it was.
   const phone = onPhone();
   const signInAsked = useRouterState({ select: (s) => (s.location.search as { dialog?: string }).dialog === "auth" });
   const phoneSignIn =
     phone && signInAsked && (authBootstrapStatus === "signed_out" || authBootstrapStatus === "reauth_required");
+  // Signed out and using no computer, the phone has nothing to talk to (no runtime of its own), so it
+  // opens on that sign-in screen, as before the merge, rather than a chat it can't send from. A phone
+  // using a paired computer (its chats installed, chat storage "local") opens that computer's chat
+  // signed out, loading while the computer names it, and never falls into the sign-in.
+  const phoneSignedOutAlone = phone && authBootstrapStatus === "signed_out" && !isPrivate;
   const wantsSignIn =
-    phoneSignIn || (authBootstrapStatus === "signed_out" && !isPrivate && !platformCapabilities.website);
+    phoneSignIn ||
+    phoneSignedOutAlone ||
+    (authBootstrapStatus === "signed_out" && !isPrivate && !platformCapabilities.website);
   const signInReady = useLazyReady(wantsSignIn, SignInScreen);
   const phoneSignInShown = useRef(false);
   useEffect(() => {
@@ -399,7 +406,8 @@ export function RootLayout() {
     // A chat that couldn't open shows why, with Retry, rather than a splash that never lifts.
     (isPrivate && Boolean(privateSelectionError)) ||
     authBootstrapStatus === "reauth_required" ||
-    (authBootstrapStatus === "signed_out" && (signInReady || isPrivate || platformCapabilities.website)) ||
+    (authBootstrapStatus === "signed_out" &&
+      (signInReady || isPrivate || (platformCapabilities.website && !phoneSignedOutAlone))) ||
     authBootstrapStatus === "needs_pairing";
   useEffect(() => {
     if (shouldDismissLaunchSplash) dismissLaunchSplash();

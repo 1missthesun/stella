@@ -122,6 +122,15 @@ jobs:
       - name: Build
         run: cargo build --locked --profile dist --target ${{ matrix.target }}
 
+      # The launcher installs only stella-engine.exe, and Windows refuses to start a program whose
+      # imports name a missing DLL: no Visual C++ redistributable, no Media Foundation (Windows N).
+      - name: Verify Windows imports
+        if: runner.os == 'Windows'
+        run: |
+          set -euo pipefail
+          py=python; command -v "$py" >/dev/null || py="py -3"
+          $py ../scripts/ci/windows-imports.py "target/${{ matrix.target }}/dist/stella-engine.exe"
+
       - name: Collect
         run: |
           set -euo pipefail

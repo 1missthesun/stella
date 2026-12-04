@@ -39,6 +39,7 @@ import { useTPlural } from "@/shared/i18n";
 import { platformCapabilities } from "@/platform/capabilities";
 import {
   isPrivateConversationId,
+  signedOutMoveTarget,
   useLocalChatSyncPending,
   useSignedOutLocalMode,
 } from "@/features/chat/services/chat-storage-preference";
@@ -167,9 +168,12 @@ export function useFullShellChat({
   const pendingAutoSendTextRef = useRef<string | null>(null);
   const signedInFromSignedOutRef = useRef<string | null>(null);
   // Set once `sendAfterSignIn` exists below: a held message goes out through it.
-  const heldRetryStateRef = useRef({ settled: false, signedIn: false });
+  const heldRetryStateRef = useRef({ settled: false, signedIn: false, remote: false });
   const sendAfterSignInRef = useRef<
-    (message: { text: string; selectedText: string | null; chatContext: SendMessageArgs["chatContext"] }) => Promise<boolean>
+    (
+      message: { text: string; selectedText: string | null; chatContext: SendMessageArgs["chatContext"] },
+      to?: string,
+    ) => Promise<boolean>
   >(async () => false);
   useLayoutEffect(() => {
     if (sessionIsLoading) return;
@@ -266,16 +270,19 @@ export function useFullShellChat({
       // Every retry (a sign-in, an engine change, the core's own) asks here, so none goes into a chat
       // that is being swapped away or to a chat it wasn't written in. Not now = it stays held.
       const now = heldRetryStateRef.current;
-      if (!now.settled) return false;
-      const active = activeConversationIdRef.current;
-      // Only signing in moves it: from the signed-out chat to the account's.
+      if (!now.settled || now.remote) return false;
+      // Never into or out of a chat on another device (a paired phone driving its computer's chat).
+      if (isRemoteConversation(from.conversationId)) return false;
+      // Only signing in moves it, and only into the one account chat the signed-out chat moved to
+      // (`SignedOutLocalSync`); otherwise only back into the chat it was written in. With neither,
+      // it stays held as the composer's draft, to send by hand.
       const movedBySignIn = from.signedOut && now.signedIn && isPrivateConversationId(from.conversationId);
-      if (movedBySignIn ? active === from.conversationId : active !== from.conversationId) return false;
-      return await sendAfterSignInRef.current({
-        text: sent.text,
-        selectedText: sent.selectedText,
-        chatContext: sent.chatContext,
-      });
+      const target = movedBySignIn ? signedOutMoveTarget(from.conversationId) : from.conversationId;
+      if (!target) return false;
+      return await sendAfterSignInRef.current(
+        { text: sent.text, selectedText: sent.selectedText, chatContext: sent.chatContext },
+        target,
+      );
     },
   });
   const localTasks = useMemo(
@@ -525,9 +532,18 @@ export function useFullShellChat({
     platformCapabilities.website && !cloudFeaturesEnabled && !cloudChatPaused && !isAccountScope(accountScope);
   // A message sent once someone signs in, from wherever the composer is by then (the account's chat):
   // the composer empties only if it still holds that message, and gets it back if it didn't go.
+  // With `to`, it goes only while that very chat is open, so a retry already on its way never
+  // lands in a chat opened meanwhile.
   const sendAfterSignIn = useCallback(
-    async (message: { text: string; selectedText: string | null; chatContext: SendMessageArgs["chatContext"] }) =>
-      await sendWhenSignedInRef.current({
+    async (
+      message: { text: string; selectedText: string | null; chatContext: SendMessageArgs["chatContext"] },
+      to?: string,
+    ) => {
+      if (to !== undefined) {
+        const open = () => activeConversationIdRef.current === to && !isRemoteConversation(to);
+        if (!open()) return false;
+      }
+      return await sendWhenSignedInRef.current({
         ...message,
         onClear: () => {
           if (composerMessageStore.getSnapshot().trim() !== message.text.trim()) return;
@@ -538,7 +554,8 @@ export function useFullShellChat({
         onRestore: () => {
           if (!composerMessageStore.getSnapshot().trim()) setMessage(message.text);
         },
-      }),
+      });
+    },
     [composerMessageStore, setChatContext, setMessage, setSelectedText],
   );
   const holdSignedOutWebsiteSend = useCallback(
@@ -548,7 +565,11 @@ export function useFullShellChat({
         conversationId: null,
         draft: args.text,
         message: { text: args.text, selectedText: args.selectedText },
-        retry: async () => await sendAfterSignIn(message),
+        // Only into the account chat open when it goes, never into another device's chat.
+        retry: async () => {
+          const to = activeConversationIdRef.current;
+          return to && !heldRetryStateRef.current.remote ? await sendAfterSignIn(message, to) : false;
+        },
       });
       presentHeldSendNotice(null, { signedOutWebsite: true });
       return false;
@@ -574,7 +595,7 @@ export function useFullShellChat({
     // Back from a sign-in that left the page (Google): the message it held was staged for this tab.
     const staged = takeStagedSend();
     if (staged) {
-      void sendAfterSignIn({ ...staged, chatContext: null });
+      void sendAfterSignIn({ ...staged, chatContext: null }, activeConversationId);
       return;
     }
     void retryHeldSend();
@@ -592,7 +613,7 @@ export function useFullShellChat({
   // The signed-out chat is still being moved into the account (kept-local chats never move).
   const moving = signedIn && (signedOutLocal || (storageMode === "cloud" && localChatMoving));
   const settled = !sessionIsLoading && !cloudSelectionUnconfirmed && Boolean(activeConversationId) && !moving;
-  heldRetryStateRef.current = { settled, signedIn };
+  heldRetryStateRef.current = { settled, signedIn, remote: remoteChat };
   const heldWaitsForSignInRef = useRef(!signedIn);
   useEffect(() => {
     if (platformCapabilities.website || sessionIsLoading) return;

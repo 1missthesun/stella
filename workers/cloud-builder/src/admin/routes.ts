@@ -469,8 +469,12 @@ const sessionRestart = async (request: Request, env: AdminEnv): Promise<Response
   if (!testAccountsEnabled(env)) return fail(404, "Test accounts disabled.", { env: "STELLA_TEST_ACCOUNTS" });
   const body = await readBody(request);
   const threadId = typeof body?.threadId === "string" ? body.threadId.trim() : "";
-  if (!/^[A-Za-z0-9._-]{8,128}$/.test(threadId)) return fail(400, "threadId is required.");
-  return json(await env.BUILD_SESSIONS.getByName(threadId).restartForVerification());
+  const ownerId = typeof body?.ownerId === "string" ? body.ownerId.trim() : "";
+  if (!/^[A-Za-z0-9._-]{8,128}$/.test(threadId) || !ownerId) return fail(400, "threadId and ownerId are required.");
+  const owner = await env.DB?.prepare('SELECT "email" FROM "user" WHERE "id" = ?').bind(ownerId).first<{ email?: string }>();
+  if (!owner?.email?.toLowerCase().endsWith("@test.stella.local")) return fail(403, "Test accounts only.");
+  const restarted = await env.BUILD_SESSIONS.getByName(threadId).restartForVerification(ownerId);
+  return restarted ? json(restarted) : fail(403, "That task isn't this test account's.");
 };
 
 const emailProbeRoute = async (request: Request, env: AdminEnv): Promise<Response> => {

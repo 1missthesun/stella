@@ -55,7 +55,9 @@ export class BuildSession extends DurableObject<Env> {
   }
 
   /** Test accounts only (admin session-restart): resets this session as a deploy would. */
-  async restartForVerification(): Promise<{ restartScheduled: true }> {
+  async restartForVerification(ownerId: string): Promise<{ restartScheduled: true } | null> {
+    const turn = await this.ctx.storage.get<{ ownerId?: string }>("turn");
+    if (!turn || turn.ownerId !== ownerId) return null;
     this.ctx.waitUntil(
       scheduler.wait(50).then(() => {
         this.ctx.abort("dev verification restart");

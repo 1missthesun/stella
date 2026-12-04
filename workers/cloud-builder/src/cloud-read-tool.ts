@@ -168,6 +168,51 @@ const readImage = async (
   };
 };
 
+const startsLikeImage = async (
+  world: NonNullable<CloudReadToolOptions["world"]>,
+  worldPath: string,
+): Promise<boolean> => {
+  try {
+    const head = await world.readFile!(worldPath, { offset: 0, length: 16 });
+    return head !== null && detectImageMimeTypeFromBytes(head) !== null;
+  } catch {
+    return false;
+  }
+};
+
+/** The image at a path, or undefined when nothing is there to read as one (the text read answers). */
+const readImageWithin = async (
+  world: NonNullable<CloudReadToolOptions["world"]>,
+  images: ImagesBinding | undefined,
+  worldPath: string,
+) => {
+  try {
+    return await runToolEffect(
+      Effect.raceFirst(
+        Effect.tryPromise({
+          try: async () => {
+            const entry = await world.stat!(worldPath).catch(() => null);
+            if (!entry || entry.kind !== "file") return undefined;
+            return await readImage(world, images, worldPath, entry.size);
+          },
+          catch: (error) => error,
+        }),
+        Effect.sleep(IMAGE_READ_DEADLINE_MS).pipe(
+          Effect.map(() =>
+            failure(
+              `Reading that image took longer than ${IMAGE_READ_DEADLINE_MS / 1000} seconds; try again: ${worldPath}`,
+            ),
+          ),
+        ),
+      ),
+    );
+  } catch (error) {
+    return failure(
+      `That image could not be read${error instanceof Error && error.message ? ` (${error.message})` : ""}: ${worldPath}`,
+    );
+  }
+};
+
 export const createCloudReadTool = (
   options: CloudReadToolOptions,
 ): CloudCodeSourceAgentTool => ({
@@ -251,33 +296,10 @@ export const createCloudReadTool = (
     }
 
     const world = options.world;
-    if (imageMimeTypeFromPath(worldPath) && world.stat && world.readFile) {
-      try {
-        const image = await runToolEffect(
-          Effect.raceFirst(
-            Effect.tryPromise({
-              try: async () => {
-                const entry = await world.stat!(worldPath).catch(() => null);
-                if (!entry || entry.kind !== "file") return undefined;
-                return await readImage(world, options.images, worldPath, entry.size);
-              },
-              catch: (error) => error,
-            }),
-            Effect.sleep(IMAGE_READ_DEADLINE_MS).pipe(
-              Effect.map(() =>
-                failure(
-                  `Reading that image took longer than ${IMAGE_READ_DEADLINE_MS / 1000} seconds; try again: ${worldPath}`,
-                ),
-              ),
-            ),
-          ),
-        );
-        if (image) return image;
-      } catch (error) {
-        return failure(
-          `That image could not be read${error instanceof Error && error.message ? ` (${error.message})` : ""}: ${worldPath}`,
-        );
-      }
+    const namedImage = imageMimeTypeFromPath(worldPath) !== null;
+    if (namedImage && world.stat && world.readFile) {
+      const image = await readImageWithin(world, options.images, worldPath);
+      if (image) return image;
     }
 
     const result = await options.world.tool({
@@ -288,6 +310,19 @@ export const createCloudReadTool = (
         ...(args.limit !== undefined ? { limit: args.limit } : {}),
       },
     });
+    // A file whose name doesn't say it is an image (a chat attachment saved as `01`) is still
+    // read as one when its bytes are: the text read refuses it as binary or too large first, so a
+    // text file never pays for the extra look.
+    if (
+      !result.ok &&
+      !namedImage &&
+      world.stat &&
+      world.readFile &&
+      (await startsLikeImage(world, worldPath))
+    ) {
+      const image = await readImageWithin(world, options.images, worldPath);
+      if (image) return image;
+    }
     return {
       content: [{ type: "text", text: result.output || "(no output)" }],
       details: { path: worldPath },

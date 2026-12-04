@@ -344,9 +344,11 @@ export const handleRead = async (
     if (pathBlock) {
       throw new Error(pathBlock);
     }
-    const readBudget = imageMimeTypeFromPath(filePath)
-      ? READ_IMAGE_MAX_SOURCE_BYTES
-      : MAX_FILE_BYTES;
+    // A file with no extension (a pasted image saved as `01`) may be an image: its bytes decide,
+    // so it gets an image's budget until they do.
+    const mayBeImage =
+      imageMimeTypeFromPath(filePath) !== null || path.extname(filePath) === "";
+    const readBudget = mayBeImage ? READ_IMAGE_MAX_SOURCE_BYTES : MAX_FILE_BYTES;
     const scopedRoot = context?.toolWorkspaceRoot?.trim();
     const opened = scopedRoot
       ? await readWorkspaceFileNoFollow(
@@ -378,6 +380,11 @@ export const handleRead = async (
     const imageMimeType = resolveImageMimeType(opened.path, header);
     if (imageMimeType) {
       return await readImageResult(opened.path, opened.bytes, imageMimeType);
+    }
+    if (opened.bytes.length > MAX_FILE_BYTES) {
+      throw new Error(
+        `File too large to read safely (${opened.bytes.length} bytes, limit ${MAX_FILE_BYTES}): ${filePath}`,
+      );
     }
 
     const skillSignature = `${stat.mtimeMs}:${stat.size}`;

@@ -733,6 +733,10 @@
       "description": "无需任何 AI 订阅。登录后你的消息会立即发送。",
       "signIn": "登录"
     },
+    "signedOutWeb": {
+      "lead": "使用免费账户开始聊天",
+      "desktopApp": "或无需登录，使用桌面应用"
+    },
     "turnHold": {
       "signIn": "正在等待你在 {computer} 上登录 {provider}",
       "signInNoComputer": "正在等待你登录 {provider}",

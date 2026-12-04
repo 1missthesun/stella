@@ -733,6 +733,10 @@
       "description": "Không cần gói AI nào. Tin nhắn của bạn sẽ được gửi ngay khi bạn đăng nhập.",
       "signIn": "Đăng nhập"
     },
+    "signedOutWeb": {
+      "lead": "Bắt đầu trò chuyện với tài khoản miễn phí",
+      "desktopApp": "Hoặc dùng ứng dụng máy tính mà không cần đăng nhập"
+    },
     "turnHold": {
       "signIn": "Đang chờ bạn đăng nhập {provider} trên {computer}",
       "signInNoComputer": "Đang chờ bạn đăng nhập {provider}",

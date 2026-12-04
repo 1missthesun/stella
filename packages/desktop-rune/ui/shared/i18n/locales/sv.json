@@ -739,6 +739,10 @@
       "description": "Du behöver ingen AI-prenumeration. Meddelandet skickas så fort du är inloggad.",
       "signIn": "Logga in"
     },
+    "signedOutWeb": {
+      "lead": "Börja chatta med ett gratiskonto",
+      "desktopApp": "Eller använd datorappen utan att logga in"
+    },
     "turnHold": {
       "signIn": "Väntar på att du loggar in på {provider} på {computer}",
       "signInNoComputer": "Väntar på att du loggar in på {provider}",

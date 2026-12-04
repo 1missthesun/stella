@@ -739,6 +739,10 @@
       "description": "Du trenger ikke et KI-abonnement. Meldingen sendes så snart du er logget inn.",
       "signIn": "Logg inn"
     },
+    "signedOutWeb": {
+      "lead": "Begynn å chatte med en gratis konto",
+      "desktopApp": "Eller bruk skrivebordsappen uten å logge inn"
+    },
     "turnHold": {
       "signIn": "Venter på at du logger på {provider} på {computer}",
       "signInNoComputer": "Venter på at du logger på {provider}",

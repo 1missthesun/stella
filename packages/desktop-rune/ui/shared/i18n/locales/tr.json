@@ -739,6 +739,10 @@
       "description": "Yapay zekâ aboneliği gerekmez. Giriş yaptığın anda mesajın gönderilir.",
       "signIn": "Giriş yap"
     },
+    "signedOutWeb": {
+      "lead": "Ücretsiz bir hesapla sohbete başla",
+      "desktopApp": "Ya da masaüstü uygulamasını giriş yapmadan kullan"
+    },
     "turnHold": {
       "signIn": "{computer} üzerinde {provider} oturumu açmanız bekleniyor",
       "signInNoComputer": "{provider} oturumu açmanız bekleniyor",

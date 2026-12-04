@@ -739,6 +739,10 @@
       "description": "No AI subscription needed. Your message sends as soon as you're in.",
       "signIn": "Sign in"
     },
+    "signedOutWeb": {
+      "lead": "Start chatting with a free account",
+      "desktopApp": "Or use the desktop app without signing in"
+    },
     "turnHold": {
       "signIn": "Waiting for you to sign in to {provider} on {computer}",
       "signInNoComputer": "Waiting for you to sign in to {provider}",

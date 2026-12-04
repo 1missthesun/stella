@@ -745,6 +745,10 @@
       "description": "Não precisa de nenhuma assinatura de IA. Sua mensagem é enviada assim que você entrar.",
       "signIn": "Entrar"
     },
+    "signedOutWeb": {
+      "lead": "Comece a conversar com uma conta gratuita",
+      "desktopApp": "Ou use o app para computador sem entrar"
+    },
     "turnHold": {
       "signIn": "Aguardando você entrar no {provider} em {computer}",
       "signInNoComputer": "Aguardando você entrar no {provider}",

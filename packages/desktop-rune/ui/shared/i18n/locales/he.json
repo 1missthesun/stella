@@ -745,6 +745,10 @@
       "description": "לא צריך מינוי ל-AI. ההודעה תישלח מיד כשתתחברו.",
       "signIn": "התחברות"
     },
+    "signedOutWeb": {
+      "lead": "התחילו לשוחח עם חשבון חינמי",
+      "desktopApp": "או השתמשו באפליקציה למחשב בלי להתחבר"
+    },
     "turnHold": {
       "signIn": "ממתין שתתחבר ל-{provider} ב-{computer}",
       "signInNoComputer": "ממתין שתתחבר ל-{provider}",

@@ -739,6 +739,10 @@
       "description": "Kein KI-Abo nötig. Deine Nachricht wird gesendet, sobald du angemeldet bist.",
       "signIn": "Anmelden"
     },
+    "signedOutWeb": {
+      "lead": "Starte den Chat mit einem kostenlosen Konto",
+      "desktopApp": "Oder nutze die Desktop-App ohne Anmeldung"
+    },
     "turnHold": {
       "signIn": "Warten auf deine Anmeldung bei {provider} auf {computer}",
       "signInNoComputer": "Warten auf deine Anmeldung bei {provider}",

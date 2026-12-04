@@ -1,6 +1,7 @@
 import { Surface, useLook } from "../looks/seams";
 import { memo, type ReactNode } from "react";
 import { getPlatform } from "@/platform/desktop/platform";
+import { platformCapabilities } from "@/platform/capabilities";
 import { useAuthSessionState } from "@/global/auth/hooks/use-auth-session-state";
 import { NotificationBell } from "../features/notifications/NotificationBell";
 import { SHELL_TOPBAR_HEIGHT } from "./metrics";
@@ -16,6 +17,8 @@ import { useTokens } from "../theme";
 import type { BoxProps } from "../../host/rune-jsx/props";
 
 const CAPSULE_H = 32;
+// A browser tab has no window to close, expand or minimize.
+const HAS_WINDOW_CONTROLS = !platformCapabilities.website;
 const CAPSULE_PAD = 3;
 
 function Capsule({ children, variant, ...props }: BoxProps & { children: ReactNode; variant: "start" | "end" }) {
@@ -32,7 +35,7 @@ function Capsule({ children, variant, ...props }: BoxProps & { children: ReactNo
 const TopBarLeftControls = memo(function TopBarLeftControls({ isMac }: { isMac: boolean }) {
   return (
     <row gap={8} align="center" h="full">
-      {isMac ? <WindowControls align="start" /> : null}
+      {isMac && HAS_WINDOW_CONTROLS ? <WindowControls align="start" /> : null}
       <Capsule variant="start" px={CAPSULE_PAD} gap={2}>
         <NotificationBell align="start" roomy />
         <TopBarScheduleControl roomy align="start" />
@@ -58,7 +61,7 @@ const TopBarRightControls = memo(function TopBarRightControls({
         <ShellTopBarAccount onSignIn={onSignIn} />
         {!hasConnectedAccount && !sessionIsLoading ? <SettingsMenuButton /> : null}
       </Capsule>
-      {!isMac ? <WindowControls align="end" /> : null}
+      {!isMac && HAS_WINDOW_CONTROLS ? <WindowControls align="end" /> : null}
     </row>
   );
 });
@@ -89,7 +92,7 @@ const ArrangedTopBar = memo(function ArrangedTopBar({
           models: <GlobalModelsControl placement="topbar" />,
           account: <ShellTopBarAccount onSignIn={onSignIn} />,
           settings: !hasConnectedAccount && !sessionIsLoading ? <SettingsMenuButton /> : null,
-          window: <WindowControls align={isMac ? "start" : "end"} />,
+          window: HAS_WINDOW_CONTROLS ? <WindowControls align={isMac ? "start" : "end"} /> : null,
         },
       })}
     </row>
@@ -122,13 +125,15 @@ export const ShellTopBarFull = memo(function ShellTopBarFull({ onSignIn }: { onS
       raise={80}
       windowDrag
     >
-      <row id="shell-topbar-full-left" grow={1} basis={0} h="full" align="center" justify="start" pl={16} pr={8} minW={0} windowDrag>
+      {/* The sides split the room equally but never below their controls: in a narrow window the
+          Stella bubble moves off-centre instead of a side running over it. */}
+      <row id="shell-topbar-full-left" grow={1} basis={0} h="full" align="center" justify="start" pl={16} pr={8} windowDrag>
         <TopBarLeftControls isMac={isMac} />
       </row>
       <row id="shell-topbar-full-center" h="full" align="center" justify="center" shrink={false} windowDrag>
         <ShellTopBarStellaBubble />
       </row>
-      <row id="shell-topbar-full-right" grow={1} basis={0} h="full" align="center" justify="end" pl={8} pr={16} minW={0} windowDrag>
+      <row id="shell-topbar-full-right" grow={1} basis={0} h="full" align="center" justify="end" pl={8} pr={16} windowDrag>
         <TopBarRightControls isMac={isMac} onSignIn={onSignIn} />
       </row>
     </row>

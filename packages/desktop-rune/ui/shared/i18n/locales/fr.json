@@ -745,6 +745,10 @@
       "description": "Aucun abonnement IA nécessaire. Votre message part dès que vous êtes connecté.",
       "signIn": "Se connecter"
     },
+    "signedOutWeb": {
+      "lead": "Commencez à discuter avec un compte gratuit",
+      "desktopApp": "Ou utilisez l’app de bureau sans vous connecter"
+    },
     "turnHold": {
       "signIn": "En attente de votre connexion à {provider} sur {computer}",
       "signInNoComputer": "En attente de votre connexion à {provider}",

@@ -733,6 +733,10 @@
       "description": "AI のサブスクリプションは不要です。サインインするとすぐにメッセージが送信されます。",
       "signIn": "サインイン"
     },
+    "signedOutWeb": {
+      "lead": "無料アカウントでチャットを始めましょう",
+      "desktopApp": "またはサインインせずにデスクトップアプリを使う"
+    },
     "turnHold": {
       "signIn": "{computer} で {provider} へのサインインを待っています",
       "signInNoComputer": "{provider} へのサインインを待っています",

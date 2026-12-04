@@ -47,10 +47,15 @@
 // is converted to 16 kHz mono WAV and played once per dictation. `real` opens this computer's microphone (on Linux
 // only with --speakers or muted, since PIPEWIRE_NODE would point the microphone at the run's sink).
 // With STELLA_LAUNCHER=1 and a socket on fd 3, the app gets that launcher channel, as from a launcher.
+// Home jail: a copy's agent never sees the user's own files. It gets the run's home (<run>/home, with its own empty
+// Desktop, Documents, Downloads, Music, Pictures…): on Linux the real home path itself shows the run's home (bwrap
+// mount namespace; /tmp is the run's, other disks, the Docker socket and the user's session sockets are hidden), on
+// macOS the real home answers "Operation not permitted" (sandbox-exec). Only the checkout, the run's evidence, the
+// shared caches and the tools the run is handed are there by their real paths (`homeShared` in the run record).
+// A real file a proof needs goes in on purpose: `cp <file> "$(bun scripts/session.ts dir)/home/Downloads/"`.
+// STELLA_VERIFY_HOME_JAIL=0 turns it off. `<run>/home-jail.json` is the jail's command, to run anything where the copy runs.
 // Linux runs the engine on a private headless Wayland display (sway on wlroots' headless backend,
-// software rendering; SCALE=<n> sets its output scale), inside a mount namespace where the real home is read-only
-// (bar the checkout and the run's evidence) and the real ~/.stella is the run's data (bwrap; STELLA_VERIFY_HOME_JAIL=0
-// turns it off). macOS runs windows unseen (RUNE_UNSEEN: invisible, click-through, never activated, still
+// software rendering; SCALE=<n> sets its output scale). macOS runs windows unseen (RUNE_UNSEEN: invisible, click-through, never activated, still
 // presenting for shot/record/input); --show puts a real window on screen under a shared window slot
 // (~/projects/rune-window-slot.sh), without focus.
 // Linux --show runs on the real display (Hyprland: floating, no initial focus, W×H at POS="x y").
@@ -812,6 +817,8 @@ async function start() {
   const jail = MAC ? macHomeJail(RUN_DIR, jailPaths) : homeJail(RUN_DIR, homeDir, dataDir, { ...jailPaths, runtimeShares: privateBus ? sharedRuntime(has("--show") && !headless) : undefined });
   if (!jail.prefix) fail(`no home jail (${jail.status}), so agents in the test copy could read your personal files and write anywhere in your real home. Fix that, or start with STELLA_VERIFY_HOME_JAIL=0 to run without one.`);
   const jailPrefix = jail.prefix ?? [];
+  // The jail's command, to run anything else exactly where the copy runs: `jq -r '.[]' <run>/home-jail.json`.
+  if (jailPrefix.length) writeFileSync(path.join(RUN_DIR, "home-jail.json"), JSON.stringify(jailPrefix));
   // Inside the jail /tmp is the run's own; a TMPDIR from this shell (often inside the real home) isn't there.
   if (jailPrefix.length && !MAC) env.TMPDIR = "/tmp";
   // --open-url <stella://…>: start Stella the way the system does for a link (its launch argument).

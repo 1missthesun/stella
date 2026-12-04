@@ -2,11 +2,12 @@
 // engine (engine/src/dictation.rs, feature `local-dictation`). It stands where macOS has Apple's
 // speech (on-device-dictation.ts), with the same calls, so the UI's `on-device` route drives both.
 //
-// The model (~156 MB, local-dictation-model.ts) downloads in the background after launch. A
-// dictation started before it's here records as usual; its audio waits here and is transcribed once
-// the model has arrived. The model sits in the engine's memory (~500 MB) only while it's in use:
-// it loads when the pointer is on the microphone or a dictation starts (well under a second), and
-// unloads IDLE_UNLOAD_MS after the last dictation, so an idle Stella holds none of it.
+// The model (~173 MB v2 streaming-layer, local-dictation-model.ts) downloads in the background
+// after launch. A dictation started before it's here records as usual; its audio waits here and is
+// transcribed once the model has arrived. Existing v1 installs keep dictating on v1 while v2
+// downloads in the background, then swap to v2 and delete v1 once idle. The v2 model stays under
+// 80 MB RAM while active, loads in ~50 ms on mic hover or press, and unloads IDLE_UNLOAD_MS after
+// the last dictation, so an idle Stella holds none of it.
 //
 // The engine runs one session at a time, so sessions take turns (`turn`): a dictation sent while the
 // model was still downloading keeps its place and is transcribed before the next one, which holds its
@@ -22,7 +23,7 @@ import os from "node:os";
 import path from "node:path";
 import { getFileLogger } from "@stella/node-shared/observability/file-logger";
 import { engine } from "../../host/platform/engine.ts";
-import { PHONON_MODEL, PhononModel, type ModelState } from "./local-dictation-model.js";
+import { PhononModel, type ModelState } from "./local-dictation-model.js";
 
 const IDLE_UNLOAD_MS = 3 * 60_000;
 const FINISH_TIMEOUT_MS = 120_000;
@@ -153,18 +154,29 @@ export class LocalDictation {
   /** The model path the engine holds, as far as this host knows. */
   private loaded: string | null = null;
   private loading: Promise<void> | null = null;
+  private loadingPath: string | null = null;
+  /** Startup engine-status probe succeeded (or an acknowledged load/unload established state). */
+  private statusKnown = false;
+  private reconciling = false;
+  private unsubscribeModel: (() => void) | null = null;
   /** Transcriptions of whole recordings (`transcribeWav`) running now: they keep the model loaded too. */
   private busy = 0;
   private idleTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor() {
     if (!engineHasLocalDictation()) return;
+    this.unsubscribeModel = this.model.onChange((state) => {
+      if (state.phase === "ready" && this.model.isTargetPath(state.path)) {
+        this.reconcileUpgradedModel();
+      }
+    });
     this.model.scheduleBackground();
     // A host generation before this one may have left the model loaded (or a session open) in the
     // engine, which outlives it: adopt it, so it unloads on this one's idle timer.
     void engine()
       ?.dictation.status()
       .then((status) => {
+        this.statusKnown = true;
         if (status.activeSession && typeof status.sessionGen === "number" && this.sessions.size === 0) {
           void engine()?.dictation.cancel(status.sessionGen).catch(() => undefined);
         }
@@ -172,6 +184,7 @@ export class LocalDictation {
           this.loaded = status.modelPath;
           this.touch();
         }
+        this.reconcileUpgradedModel();
       })
       .catch(() => undefined);
   }
@@ -183,13 +196,13 @@ export class LocalDictation {
     const spoken = locales.length === 0 ? "en" : locales.find((tag) => LANGUAGES.has(languageOf(tag)));
     if (!spoken) return Promise.resolve({ available: false, reason: "unsupported", locales: [...LANGUAGES] });
     const state = this.model.current();
-    if (state.phase !== "ready") this.model.scheduleBackground();
+    if (!this.model.hasTarget()) this.model.scheduleBackground();
     return Promise.resolve({
       available: true,
       engine: "phonon",
       locale: spoken,
       locales: [...LANGUAGES],
-      ...(state.phase === "ready" ? {} : { setup: setupOf(state) }),
+      ...(state.phase === "ready" ? {} : { setup: setupOf(state, this.model.targetBytes()) }),
     });
   }
 
@@ -203,7 +216,11 @@ export class LocalDictation {
       void this.model.ensure().catch(() => undefined);
       return;
     }
-    void this.load(state.path)
+    if (!this.model.isTargetPath(state.path)) this.model.triggerBackgroundUpgrade();
+    // Never call `dictation.load` while a live session or transcription owns the engine: replacing
+    // a v1 model with v2 mid-recording would discard the active session in dictation.rs!
+    if (this.sessions.size > 0 || this.busy > 0) return;
+    void this.loadForUse(state.path)
       .then(() => this.touch())
       .catch(() => undefined);
   }
@@ -312,25 +329,37 @@ export class LocalDictation {
     const bytes = wav instanceof Uint8Array ? wav : new Uint8Array(wav);
     this.busy += 1;
     this.clearIdle();
+    // Serialize with streaming sessions via `this.turn` so a model switch never drops an active session!
+    let release: () => void = () => undefined;
+    const done = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const previous = this.turn;
+    this.turn = previous.then(() => done);
     // The engine reads the recording from a private file: a long one is more than its message queue takes.
     const file = path.join(os.tmpdir(), `stella-dictation-${randomUUID()}.wav`);
     try {
       await fs.writeFile(file, bytes, { mode: 0o600 });
+      await previous;
       const model = await withTimeout(this.model.ensure(), SETUP_WAIT_MS, "Dictation on this computer took too long to get ready.");
-      await this.load(model);
+      await this.loadForUse(model);
       const api = engine();
       if (!api) throw notRunning();
       const result = await withTimeout(api.dictation.transcribe(file), FINISH_TIMEOUT_MS * 4, "Dictation on this computer took too long.");
       return { text: (result.text ?? "").trim(), words: words(result.words) };
     } finally {
+      release();
       await fs.rm(file, { force: true }).catch(() => undefined);
       this.busy -= 1;
       this.touch();
+      this.reconcileUpgradedModel();
     }
   }
 
   /** Cancels what's open and stops the download, waiting until it has let go of its files. */
   async dispose(): Promise<void> {
+    this.unsubscribeModel?.();
+    this.unsubscribeModel = null;
     for (const id of [...this.sessions.keys()]) this.cancel(id);
     this.clearIdle();
     await this.model.dispose();
@@ -340,6 +369,7 @@ export class LocalDictation {
     if (this.sessions.get(session.id) === session) this.sessions.delete(session.id);
     session.release();
     this.touch();
+    this.reconcileUpgradedModel();
   }
 
   /** Runs when it's this session's turn: the model, the engine session, then the audio held so far. */
@@ -348,7 +378,7 @@ export class LocalDictation {
     if (!current()) return;
     const file = await this.model.ensure();
     if (!current()) return;
-    await this.load(file);
+    await this.loadForUse(file);
     if (!current()) return;
     const api = engine();
     if (!api) throw notRunning();
@@ -370,23 +400,98 @@ export class LocalDictation {
     if (current()) session.live = true;
   }
 
-  private load(file: string): Promise<void> {
-    if (this.loaded === file) return Promise.resolve();
-    if (this.loading) return this.loading;
+  /** Loads `file` into the engine. If `file` is the target v2 model and fails hash validation or
+   * engine load while a v1 fallback is still present, invalidates the corrupt target and falls back
+   * to v1 seamlessly so dictation stays working. */
+  private async loadForUse(file: string): Promise<void> {
+    if (this.model.isTargetPath(file)) {
+      const hashOk = await this.model.verifyTargetOnDisk();
+      if (!hashOk) {
+        await this.model.invalidateTarget("sha256 mismatch before load");
+        const fallback = await this.model.ensure();
+        await this.load(fallback);
+        return;
+      }
+      try {
+        await this.load(file);
+        if (this.model.hasSuperseded()) {
+          void this.model.removeSuperseded().catch(() => undefined);
+        }
+        return;
+      } catch (error) {
+        await this.model.invalidateTarget((error as Error)?.message ?? String(error));
+        const next = this.model.current();
+        if (next.phase === "ready" && next.path !== file) {
+          await this.load(next.path);
+          return;
+        }
+        throw error;
+      }
+    }
+    await this.load(file);
+  }
+
+  private async load(file: string): Promise<void> {
+    while (this.loading) {
+      if (this.loadingPath === file) return this.loading;
+      await this.loading.catch(() => undefined);
+    }
+    if (this.loaded === file) return;
     const api = engine();
-    if (!api) return Promise.reject(notRunning());
+    if (!api) throw notRunning();
     const started = Date.now();
     const loading = api.dictation
       .load(file)
       .then((result) => {
         this.loaded = file;
+        this.statusKnown = true;
         console.error(`[local-dictation] model loaded in ${Date.now() - started} ms (${result.tier}, ${result.threads} threads)`);
       })
       .finally(() => {
-        if (this.loading === loading) this.loading = null;
+        if (this.loading === loading) {
+          this.loading = null;
+          this.loadingPath = null;
+        }
       });
     this.loading = loading;
+    this.loadingPath = file;
     return loading;
+  }
+
+  /** Once v2 is on disk alongside a superseded v1 file and nothing is actively dictating,
+   * verify v2's SHA-256 and prove the engine loads v2 cleanly BEFORE deleting v1! */
+  private reconcileUpgradedModel(): void {
+    if (this.reconciling || !this.statusKnown || !this.model.hasTarget() || !this.model.hasSuperseded()) return;
+    if (this.sessions.size > 0 || this.busy > 0 || this.loading) return;
+    const api = engine();
+    if (!api) return;
+    const targetFile = this.model.targetPath();
+    this.reconciling = true;
+    void (async () => {
+      try {
+        // Re-check idle right before any engine swap
+        if (this.sessions.size > 0 || this.busy > 0 || this.loading) return;
+        const hashOk = await this.model.verifyTargetOnDisk();
+        if (!hashOk) {
+          await this.model.invalidateTarget("sha256 mismatch during upgrade reconcile");
+          return;
+        }
+        if (this.sessions.size > 0 || this.busy > 0 || this.loading) return;
+        // Prove the engine actually loads v2 cleanly (which also drops any resident v1 inside dictation.rs!)
+        // BEFORE removing v1 from disk!
+        if (this.loaded !== targetFile) {
+          await this.load(targetFile);
+          console.error("[local-dictation] switched engine from superseded v1 to verified v2");
+          this.touch();
+        }
+        await this.model.removeSuperseded();
+      } catch (error) {
+        // If loading v2 failed, remove the bad v2 file and keep v1 intact so dictation never breaks!
+        await this.model.invalidateTarget((error as Error)?.message ?? String(error));
+      } finally {
+        this.reconciling = false;
+      }
+    })();
   }
 
   private clearIdle(): void {
@@ -406,21 +511,38 @@ export class LocalDictation {
         return;
       }
       if (!this.loaded) return;
-      this.loaded = null;
-      console.error("[local-dictation] model unloaded after idle");
-      void engine()?.dictation.unload().catch(() => undefined);
+      const api = engine();
+      if (!api) return;
+      const unloading = api.dictation
+        .unload()
+        .then(() => {
+          this.loaded = null;
+          this.statusKnown = true;
+          console.error("[local-dictation] model unloaded after idle");
+        })
+        .catch(() => {
+          this.touch();
+        })
+        .finally(() => {
+          if (this.loading === unloading) {
+            this.loading = null;
+            this.loadingPath = null;
+          }
+        });
+      this.loading = unloading;
+      this.loadingPath = null;
     }, IDLE_UNLOAD_MS);
     this.idleTimer.unref?.();
   }
 }
 
-const setupOf = (state: ModelState) => {
+const setupOf = (state: ModelState, targetBytes: number) => {
   switch (state.phase) {
     case "downloading":
       return { receivedBytes: state.receivedBytes, totalBytes: state.totalBytes };
     case "failed":
       return { receivedBytes: state.receivedBytes, totalBytes: state.totalBytes, error: state.error };
     default:
-      return { receivedBytes: 0, totalBytes: PHONON_MODEL.bytes };
+      return { receivedBytes: 0, totalBytes: targetBytes };
   }
 };

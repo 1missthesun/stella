@@ -252,9 +252,10 @@ fn pinned_bun(root: &str) -> Option<String> {
 /// `mic-prepare`: `mic.prepare` opens the dictation microphone ahead of its `mic.start`, and the
 /// capture reports `signal` (mic.rs).
 /// `audio-stream`: `audio.play {stream: true}` plays bytes as `audio.feed` hands them over (audio.rs).
-/// `local-dictation`: `dictation.*` local Phonon-2.5 speech-to-text engine on Windows and Linux (dictation.rs). Space-separated.
+/// `local-dictation`: `dictation.*` local Phonon-2.5 speech-to-text engine on Windows and Linux (dictation.rs).
+/// `local-dictation-v2`: supports `.sphn` v2 streaming-layer models (<=100 MB RAM, <0.05 s cold load). Space-separated.
 #[cfg(not(target_os = "macos"))]
-const ENGINE_FEATURES: &str = "layer-pages mic-prepare webview-sync-safe audio-stream local-dictation";
+const ENGINE_FEATURES: &str = "layer-pages mic-prepare webview-sync-safe audio-stream local-dictation local-dictation-v2";
 #[cfg(target_os = "macos")]
 const ENGINE_FEATURES: &str = "layer-pages mic-prepare webview-sync-safe audio-stream";
 

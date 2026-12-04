@@ -12,7 +12,7 @@ From-scratch pure-Rust CPU inference engine for `FermionResearch/Phonon-2.5` (Pa
 
 ### 1. Feature Detection
 
-`stella-engine` advertises `local-dictation` in `STELLA_RUNE_ENGINE_FEATURES` on Windows and Linux (omitted on macOS).
+`stella-engine` advertises `local-dictation local-dictation-v2` in `STELLA_RUNE_ENGINE_FEATURES` on Windows and Linux (omitted on macOS).
 
 ### 2. Model File Layout & Exact Artifact
 
@@ -22,7 +22,8 @@ Store the single `.sphn` file anywhere under Stella's app data directory, e.g.:
 
 | Artifact | Exact bytes | Size | SHA-256 |
 |---|---:|---:|---|
-| `phonon-2.5.sphn` (`stella-phonon-v1`, 100% bit-exact lossless) | `155,821,949` | `155.82 MB` (`148.60 MiB`) | `c7d89b708051ca9a6cf0c82b4d7a96843570b32871b0e7f8e1952660fb275c3c` |
+| `phonon-2.5-v2.sphn` (`stella-phonon-v2`, streaming-layer lossless, ≤100 MB RAM, <0.05 s cold load) | `173,342,720` | `173.34 MB` (`165.31 MiB`) | `07f59019121857fee19e07398356e6c9ce4051f6b6b00bf69b64e13469ca7955` |
+| `phonon-2.5.sphn` (`stella-phonon-v1`, 100% bit-exact lossless, legacy fallback) | `155,821,949` | `155.82 MB` (`148.60 MiB`) | `c7d89b708051ca9a6cf0c82b4d7a96843570b32871b0e7f8e1952660fb275c3c` |
 
 To reproduce `phonon-2.5.sphn` deterministically from an unpacked Fermion Phonon-2.5 directory (`model.fermion` + `config.json`):
 

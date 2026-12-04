@@ -1036,6 +1036,10 @@ app.all("/api/auth/:rest{.*}", async (c) => {
   return await handleAuthRoute(c.req.raw, c.env);
 });
 
+app.post("/internal/agents/code-wake", async (c) => {
+  const { serveCodeWake } = await import("./code-wake.js");
+  return await serveCodeWake(c.req.raw, c.env as unknown as Env);
+});
 app.all(`/internal/worlds/:world{${WORLD_KEY}}/:op{export|changes|push}`, async (c) => {
   const op = c.req.param("op") as "export" | "changes" | "push";
   const { handleWorldRoute } = await import("./owner-purge-transfer.js");

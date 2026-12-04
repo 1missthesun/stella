@@ -1,3 +1,7 @@
+import {
+  BACKGROUND_WORK_COMMAND_CHARS,
+  BACKGROUND_WORK_COMMANDS_MAX,
+} from "@stella/executor-cloud/code-wake-protocol";
 import { validWakers, WAITING_FOR_MAX_CHARS } from "@stella/contracts/agent-waiting";
 import type { TurnBrokerTurnStateCheckpointReceipt } from "@stella/contracts/turn-credential-broker";
 import type { AgentExecutorResult } from "./shared/types.js";
@@ -52,6 +56,23 @@ export const validTurnStateCheckpointReceipt = (
   );
 };
 
+const validBackgroundWork = (value: unknown): boolean => {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const work = value as Record<string, unknown>;
+  return (
+    Object.keys(work).every((key) => key === "running" || key === "commands" || key === "restartEventId") &&
+    Number.isSafeInteger(work.running) &&
+    Number(work.running) > 0 &&
+    typeof work.restartEventId === "string" &&
+    /^restart-shells:[0-9a-f]{48}$/u.test(work.restartEventId) &&
+    Array.isArray(work.commands) &&
+    work.commands.length <= BACKGROUND_WORK_COMMANDS_MAX &&
+    work.commands.every(
+      (command) => typeof command === "string" && command.length <= BACKGROUND_WORK_COMMAND_CHARS,
+    )
+  );
+};
+
 export const parseAgentExecutorResult = (
   value: unknown,
 ): AgentExecutorResult | null => {
@@ -66,6 +87,7 @@ export const parseAgentExecutorResult = (
     "wakers",
     "finished",
     "admitted",
+    "backgroundWork",
     "waitingReply",
     "usage",
     "checkpointPolicy",
@@ -112,6 +134,8 @@ export const parseAgentExecutorResult = (
   ) {
     delete result.admitted;
   }
+  // Background work the turn left running holds its container; one this Worker can't read holds nothing.
+  if (result.backgroundWork !== undefined && !validBackgroundWork(result.backgroundWork)) delete result.backgroundWork;
   // Wakers only describe a wait; a list this Worker can't read leaves the wait recorded without them.
   if (result.wakers !== undefined && !validWakers(result.wakers)) delete result.wakers;
   if (result.timings !== undefined) {

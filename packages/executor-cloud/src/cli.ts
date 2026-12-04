@@ -43,6 +43,22 @@ if (process.argv.includes("--attached-tool-host")) {
   process.exit(0);
 }
 
+// `--code-keeper-control stop|status <threadId>`: the container's owner stops a stopped thread's background work, or
+// asks what it still runs. Prints one JSON line.
+const keeperControl = process.argv.indexOf("--code-keeper-control");
+if (keeperControl >= 0) {
+  const [action, threadId] = process.argv.slice(keeperControl + 1);
+  if (!threadId || (action !== "stop" && action !== "status")) {
+    console.error("usage: --code-keeper-control stop|status <threadId>");
+    process.exit(2);
+  }
+  const { codeKeeperBackground, stopCodeKeeperWork } = await import("./code-keeper-client.js");
+  const answer =
+    action === "stop" ? await stopCodeKeeperWork(threadId) : { background: await codeKeeperBackground(threadId) };
+  process.stdout.write(`${JSON.stringify(answer)}\n`);
+  process.exit(0);
+}
+
 if (!process.argv.includes("--agent-turn")) {
   throw new Error("executor-cloud requires a supported command.");
 }

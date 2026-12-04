@@ -17,7 +17,6 @@ import {
   parseCloudAgentSystemPrompt,
   type CloudCliTurnRoleInput,
 } from "@stella/contracts/cloud-orchestrator-cli";
-import { createToolHost } from "@stella/runtime/kernel/tools/host.js";
 import type { ToolContext } from "@stella/runtime/kernel/tools/host.js";
 import {
   createClaudeCodeToolMcpHost,
@@ -35,9 +34,6 @@ import {
   type CloudAgentMessageRequest,
   type CloudAgentMessageResponse,
 } from "./cloud-agent-message-protocol.js";
-import { createCloudUserAskHost } from "./cloud-user-ask.js";
-import { createCloudSecureValueStore } from "./cloud-secure-values.js";
-import { ensureFingerprints, storeFingerprints } from "./secure-value-fingerprints.js";
 import type { DriveSyncResult } from "./drive-sync.js";
 import { toDriveFile, type ProducedFileReport } from "./produced-files.js";
 import { snapshotDriveTree, writeBackDrive } from "./drive-writeback.js";
@@ -47,6 +43,9 @@ import {
   type GeneralAgentPromptSkills,
 } from "./general-agent-prompt.js";
 import { cloudGeneralToolNames } from "./cloud-general-tools.js";
+import { CLOUD_ACTIVITY_PATH, type CloudStepsRequest } from "./cloud-activity-protocol.js";
+import { cloudCatalogToolHost, resolveCloudAgentToolCatalog, withCodePrompt } from "./cloud-agent-tools-catalog.js";
+import { attachCodeKeeper, type CodeKeeperClient } from "./code-keeper-client.js";
 import {
   CLOUD_VIEW_PATH,
   type CloudViewDataRequest,
@@ -58,11 +57,12 @@ import {
   type CloudViewShotRequest,
   type CloudViewShotResponse,
 } from "./cloud-view-protocol.js";
-import { CLOUD_DRIVE_CALL_PATH, type CloudDriveCallResponse } from "./cloud-drive-protocol.js";
-import { CLOUD_ACTIVITY_PATH, type CloudStepsRequest, type CloudStepsResponse } from "./cloud-activity-protocol.js";
-import { createBrokerConnectClient } from "./cloud-code-services.js";
-import { createBrokerCloudBrowser } from "./cloud-browser-client.js";
-import { resolveCloudAgentToolCatalog } from "./cloud-agent-tools-catalog.js";
+import {
+  BACKGROUND_WORK_COMMAND_CHARS,
+  BACKGROUND_WORK_COMMANDS_MAX,
+  type AgentBackgroundWork,
+} from "./code-wake-protocol.js";
+import { backgroundWakers, type AgentToolReply, type CodeKeeperRpc, type KeeperBackground, type PostReply } from "./code-keeper-protocol.js";
 import { CLOUD_AGENT_MOVE_TOOL, runCloudAgentMove } from "./cloud-agent-move.js";
 import { cloudAgentBrief, createCloudAgentHandoff } from "./cloud-agent-handoff.js";
 import { CONTEXT_HANDOFF_TOOL } from "@stella/contracts/context-handoff";
@@ -390,179 +390,25 @@ export const runAgentTurn = (
         return driveHydrationNotice(driveSync) || undefined;
       };
 
-      const fingerprintsKey = cloudClaudeRoleProfile({
-        role: "agent",
-        threadId: input.threadId,
-        conversationId: input.conversationId,
-      }).sessionKey;
-      const secureValues = yield* Effect.tryPromise({
-        try: () =>
-          createCloudSecureValueStore({
-            load: async () => (await ensureFingerprints(fingerprintsKey)).fingerprints,
-            persist: (fingerprints) => storeFingerprints(fingerprintsKey, fingerprints),
-          }),
-        catch: asError,
-      });
-      markTurnStep("secureValuesReady");
-      const cloudBrowser = createBrokerCloudBrowser({
-        post: postJson,
-        turnId: input.turnId,
-      });
-      const userAsks = yield* Effect.acquireRelease(
-        Effect.sync(() =>
-          createCloudUserAskHost({
-            post: postJson,
-            turnId: input.turnId,
-            conversationId: input.conversationId,
-            threadId: input.threadId,
-            secureValues,
-            commandScope: {
-              identity: { ...CLOUD_TOOL_PROCESS_IDENTITY, home: workspaceRoot },
-              workspaceRoot,
-              toolHome,
-            },
-            browser: cloudBrowser,
-          }),
-        ),
-        (host) =>
-          Effect.promise(async () => {
-            await host.cancelOpenAsks(
-              "This agent stopped before you answered, so the question was withdrawn.",
-            );
-          }),
-      );
-
-      const officeBinPath = resolveOfficeBinPath();
       const cloudSystemPrompt = CLOUD_GENERAL_PROMPT({
         body: promptBody,
         threadId: input.threadId,
         ...(input.skills ? { skills: input.skills } : {}),
       });
       const turnContext = input.turnContext?.trim() ?? "";
-      const toolHost = yield* Effect.acquireRelease(
-        Effect.sync(() =>
-          createToolHost({
-            stellaAppDir: workspaceRoot,
-            stellaDataDir: CLOUD_HOST_STATE,
-            recoverStaleSecrets: false,
-            enableShellShims: false,
-            allowCloudCode: true,
-            cloudBrowser,
-            codeConnectClient: createBrokerConnectClient({
-              post: postJson,
-              turnId: input.turnId,
-            }),
-            ...(officeBinPath ? { stellaOfficeBinPath: officeBinPath } : {}),
-            askUser: userAsks.handlers.askUser,
-            requestSecureInput: userAsks.handlers.requestSecureInput,
-            useSecureValue: userAsks.handlers.useSecureValue,
-            // The account's Drive (list, fetch, delete, Recently deleted, restore) through the turn broker:
-            // this sandbox has no sign-in of its own.
-            driveBackend: {
-              scope: `cloud-turn-broker\0${input.threadId}`,
-              call: async (name, args) => {
-                const response = await postJson(CLOUD_DRIVE_CALL_PATH, { turnId: input.turnId, name, args });
-                const body = (await response.json().catch(() => null)) as CloudDriveCallResponse | null;
-                if (!body) throw new Error(`the Drive didn't answer (${response.status})`);
-                if (!body.ok) throw new Error(body.error);
-                return body.value;
-              },
-            },
-            // A task's views go into the user's conversation (out of sight until Stella shows them) through the turn broker,
-            // named for that chat rather than this task's own thread.
-            viewConversationId: input.conversationId,
-            publishView: async (view) => {
-              const request: CloudViewRequest = { turnId: input.turnId, ...view };
-              const response = await postJson(CLOUD_VIEW_PATH, request);
-              const body = (await response.json().catch(() => null)) as CloudViewResponse | null;
-              if (!body) return { error: `the chat didn't answer (${response.status})` };
-              return body.ok ? { posted: body.posted } : { error: body.error };
-            },
-            // New data alone for a view: the turn broker puts it into the account's view index.
-            setViewData: async ({ slug, data, createdAt }) => {
-              const request: CloudViewDataRequest = { turnId: input.turnId, dataOnly: true, slug, data, createdAt };
-              const response = await postJson(CLOUD_VIEW_PATH, request);
-              const body = (await response.json().catch(() => null)) as CloudViewDataResponse | null;
-              if (!body) throw new Error(`the chat didn't answer (${response.status})`);
-              if (!body.ok) throw new Error(body.error);
-              return { updated: body.updated, id: "", filePath: body.filePath, title: body.title, dataAt: body.dataAt };
-            },
-            // A picture of a view: nothing draws it in this sandbox, so the turn broker's cloud browser does.
-            shootView: async ({ slug, title, source, data }) => {
-              const request: CloudViewShotRequest = { turnId: input.turnId, shot: true, slug, title, source, ...(data !== undefined ? { data } : {}) };
-              const response = await postJson(CLOUD_VIEW_PATH, request);
-              const body = (await response.json().catch(() => null)) as CloudViewShotResponse | null;
-              if (!body) return { missing: `the chat didn't answer (${response.status})` };
-              if (!body.ok) return { missing: body.error };
-              if ("missing" in body) return { missing: body.missing };
-              return { shot: { ...body.shot, image: new Uint8Array(Buffer.from(body.shot.image, "base64")) } };
-            },
-            // A view's newest version (its edits apply to it): the turn broker reads the account's view index.
-            lookupView: async (_conversationId, slug) => {
-              const request: CloudViewLookupRequest = { turnId: input.turnId, lookup: true, slug };
-              const response = await postJson(CLOUD_VIEW_PATH, request);
-              const body = (await response.json().catch(() => null)) as CloudViewLookupResponse | null;
-              if (!body) throw new Error(`the chat didn't answer (${response.status})`);
-              if (!body.ok) throw new Error(body.error);
-              return body.view;
-            },
-            // A task's step checklist goes into the account (every device shows it) through the turn broker.
-            // Its orchestrator-only `board` never runs here.
-            activityWriter: {
-              steps: async ({ ops }) => {
-                const request: CloudStepsRequest = { turnId: input.turnId, ops };
-                const response = await postJson(CLOUD_ACTIVITY_PATH, request);
-                const body = (await response.json().catch(() => null)) as CloudStepsResponse | null;
-                if (!body) throw new Error(`the chat didn't answer (${response.status})`);
-                if (!body.ok) throw new Error(body.error);
-                return { steps: body.steps };
-              },
-              board: async () => {
-                throw new Error("The board is Stella's.");
-              },
-            },
-            agentHistoryQuery: async (args) => {
-              const response = await postJson("/api/cloud/history", { turnId: input.turnId, args });
-              const body = (await response.json().catch(() => null)) as { ok?: boolean; result?: unknown; error?: string } | null;
-              if (!response.ok || !body?.ok) {
-                throw new Error(body?.error ?? `Your history is unavailable right now (${response.status}).`);
-              }
-              return body.result;
-            },
-            webSearch: async (query, options) => {
-              const response = await postJson("/api/cloud/web-search", {
-                query,
-                category: options?.category,
-              });
-              if (!response.ok) {
-                return { text: `WebSearch failed (${response.status}).` };
-              }
-              return (await response.json()) as {
-                text: string;
-                results?: Array<{
-                  title: string;
-                  url: string;
-                  snippet: string;
-                }>;
-              };
-            },
-          }),
-        ),
-        (host) =>
-          Effect.tryPromise({
-            try: () => host.shutdown(),
-            catch: asError,
-          }).pipe(Effect.orDie),
+      // Only for the tool catalog: the worker's tools run in its code keeper.
+      const catalogHost = yield* Effect.acquireRelease(
+        Effect.sync(() => cloudCatalogToolHost(input.conversationId)),
+        (host) => Effect.promise(() => host.shutdown().catch(() => undefined)),
       );
-
-      markTurnStep("toolHostCreated");
-      const { claudeToolSet, cloudToolMetadata } = resolveCloudAgentToolCatalog(toolHost);
+      const { claudeToolSet, cloudToolMetadata, codeToolNames, codePrompt } =
+        resolveCloudAgentToolCatalog(catalogHost);
       const context: ToolContext = cloudAgentToolContext({
         threadId: input.threadId,
         workspaceRoot,
         workspaceStateDir,
         toolHome,
-        allowedToolNames: claudeToolSet.tools.map((tool) => tool.name),
+        allowedToolNames: [...codeToolNames],
       });
       const turnInputs: string[] = [input.prompt];
       // This turn's inputs and messages to other agents, in order, for finding unanswered teammates.
@@ -586,6 +432,53 @@ export const runAgentTurn = (
       });
       const history = input.history ?? [];
       const brief = cloudAgentBrief(history, input.prompt, history[0]?.seq === 1);
+      // The agent tools a cell calls (`tools.send_message(...)`, `tools.switch_to(...)`) run here, in this turn.
+      const nestedSends = new Map<string, number>();
+      const agentTool = async (rpc: Extract<CodeKeeperRpc, { op: "agent-tool" }>): Promise<AgentToolReply> => {
+        const replyOf = (result: Awaited<ReturnType<typeof messenger.run>>): AgentToolReply =>
+          result.error !== undefined
+            ? { text: result.error, isError: true }
+            : {
+                text: typeof result.result === "string" ? result.result : JSON.stringify(result.result ?? ""),
+                isError: false,
+              };
+        if (handoff.pending()) {
+          return { text: "You handed off, so nothing more runs in this context; end this turn now with no reply.", isError: true };
+        }
+        if (rpc.name === CLOUD_AGENT_MESSAGE_TOOL) {
+          const sent = (nestedSends.get(rpc.callId) ?? 0) + 1;
+          nestedSends.set(rpc.callId, sent);
+          return replyOf(await messenger.run(`${rpc.callId}#${sent}`, rpc.args));
+        }
+        if (rpc.name === CLOUD_AGENT_MOVE_TOOL) return replyOf(await runCloudAgentMove(postJson, input.turnId, rpc.args));
+        return {
+          text: `${rpc.name} isn't available to a task running in Stella's cloud; ask your starter with send_message.`,
+          isError: true,
+        };
+      };
+      const keeper: CodeKeeperClient = yield* Effect.acquireRelease(
+        Effect.tryPromise({
+          try: () =>
+            attachCodeKeeper({
+              threadId: input.threadId,
+              conversationId: input.conversationId,
+              turnId: input.turnId,
+              ...(input.codeWake ? { wake: input.codeWake } : {}),
+              answer: async (rpc) => {
+                if (rpc.op === "post") {
+                  const response = await postJson(rpc.route, rpc.body);
+                  return { status: response.status, text: await response.text() } satisfies PostReply;
+                }
+                return await agentTool(rpc);
+              },
+            }),
+          catch: asError,
+        }),
+        (client) => Effect.sync(() => client.close()),
+      );
+      markTurnStep("toolHostCreated");
+      const keeperStatus = async (): Promise<KeeperBackground> =>
+        await keeper.status().catch(() => ({ running: [], ended: [] }));
       const executeCloudTool = async (
         toolCallId: string,
         name: string,
@@ -604,14 +497,7 @@ export const runAgentTurn = (
         if (name === CLOUD_AGENT_MESSAGE_TOOL) {
           return await messenger.run(toolCallId, params);
         }
-        const result = await toolHost.executeTool(
-          name,
-          params,
-          { ...context, requestId: toolCallId },
-          signal,
-          onUpdate,
-        );
-        return result;
+        return await keeper.call(toolCallId, name, params, { ...context, requestId: toolCallId }, signal, onUpdate);
       };
       const claudeToolMcpHost: ClaudeCodeToolMcpHost =
         yield* Effect.acquireRelease(
@@ -659,10 +545,16 @@ export const runAgentTurn = (
       // again if this attempt ends without one. Each is sent as it lands and all are confirmed before the result.
       const admitted = new Set<string>();
       const unconfirmed = new Set<string>();
-      const receipted = <T extends AgentTurnResult>(result: T): T =>
-        admitted.size > 0 && input.resultFields?.includes("admitted") === true
-          ? { ...result, admitted: [...admitted].slice(-ADMITTED_RESULT_MAX) }
-          : result;
+      let backgroundWork: AgentBackgroundWork | undefined;
+      const receipted = <T extends AgentTurnResult>(result: T): T => {
+        const withAdmitted =
+          admitted.size > 0 && input.resultFields?.includes("admitted") === true
+            ? { ...result, admitted: [...admitted].slice(-ADMITTED_RESULT_MAX) }
+            : result;
+        return backgroundWork && input.resultFields?.includes("backgroundWork") === true
+          ? { ...withAdmitted, backgroundWork }
+          : withAdmitted;
+      };
       let receipt: Promise<void> = Promise.resolve();
       const sendReceipts = (): Promise<void> => {
         receipt = receipt.then(async () => {
@@ -706,7 +598,7 @@ export const runAgentTurn = (
               prompt: input.prompt,
               ...(turnContext ? { turnContext } : {}),
               systemPrompt: buildClaudeCodeNativeToolRuntimePrompt(
-                cloudSystemPrompt,
+                withCodePrompt(cloudSystemPrompt, codePrompt),
                 claudeToolSet.nativeTools,
               ),
               execution: nativeExecution,
@@ -762,19 +654,23 @@ export const runAgentTurn = (
                   if (messenger.report() !== undefined || messenger.sentToStarter()) return undefined;
                   const teammates = () => unansweredTeammates([...turnLog].reverse().concat(earlierHistory()));
                   // Reminded once already: what can still wake it now decides between waiting and a silent end.
+                  // Its background work (code jobs, background commands) wakes it when it ends, as on a computer.
+                  const ownWork = async () => backgroundWakers(await keeperStatus());
                   if (nudged) {
-                    if (!live) wakers = (await messenger.wakers(teammates())).wakers;
+                    if (!live) wakers = [...(await messenger.wakers(teammates())).wakers, ...(await ownWork())];
                     return undefined;
                   }
                   if (live && !starterMessageSender(turnInputs)) return undefined;
                   const standing = await messenger.wakers(teammates());
-                  wakers = standing.wakers;
+                  const working = await ownWork();
+                  wakers = [...standing.wakers, ...working];
                   // Already finished (its report is in) and nothing from its starter or the user this run (a teammate's
                   // note woke it): a quiet end owes nothing, and it stays finished, as on a computer. Unless this run
                   // started a helper or a schedule aimed at itself: that is a promised follow-up it waits for.
                   if (
                     !live &&
                     !standing.startedWork &&
+                    working.length === 0 &&
                     input.resultFields?.includes("finished") === true &&
                     finishedBefore([...turnLog].reverse().concat(earlierHistory()))
                   ) {
@@ -1013,10 +909,19 @@ export const runAgentTurn = (
         payloadJson: JSON.stringify(message),
       }));
 
+      // The turn's own tools stop here; background work it started carries on in the keeper and wakes it when it ends.
       const shutdownFailures = yield* Effect.promise(async () => {
-        await cloudBrowser.checkpoint().catch(() => undefined);
         const results = await Promise.allSettled([
-          toolHost.shutdown(),
+          keeper.detach().then((work) => {
+            if (work.running.length === 0 || !work.restartEventId) return;
+            backgroundWork = {
+              running: work.running.length,
+              commands: work.running
+                .slice(0, BACKGROUND_WORK_COMMANDS_MAX)
+                .map((item) => item.command.replace(/\s+/gu, " ").trim().slice(0, BACKGROUND_WORK_COMMAND_CHARS)),
+              restartEventId: work.restartEventId,
+            };
+          }),
           claudeToolMcpHost?.close() ?? Promise.resolve(),
           world.fresh().then(async (access) => {
             const pushed = await pushWorldProjection({ root: workspaceRoot, access });

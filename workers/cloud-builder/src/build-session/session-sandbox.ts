@@ -1,3 +1,4 @@
+import type { SandboxBackgroundHold } from "../sandbox-container.js";
 import { newAgentThreadId } from "@stella/contracts/backend/agent-threads";
 import { attachedToolPaths } from "@stella/executor-cloud/attached-tool-protocol";
 import {
@@ -1151,6 +1152,7 @@ export const releaseAgentSessionResources = async (
     sessionId: string;
     daemonDirectory: string;
     warm?: boolean;
+    background?: SandboxBackgroundHold;
   },
 ): Promise<void> => {
   const turn = await host.ctx.storage.get<TurnRequest>("turn");
@@ -1182,7 +1184,10 @@ export const releaseAgentSessionResources = async (
     release:
       turn?.agentRole === "orchestrator"
         ? { warmMs: orchestratorSleepAfterMs(host.env), snapshot: false }
-        : { warm: target.warm !== false },
+        : {
+            warm: target.warm !== false,
+            ...(target.warm !== false && target.background ? { background: target.background } : {}),
+          },
     log,
   });
 };

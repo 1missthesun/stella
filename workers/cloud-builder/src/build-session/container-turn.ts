@@ -69,6 +69,8 @@ import {
   issueWorldCapability,
   WORLD_CAPABILITY_TTL_MS,
 } from "../world-capability.js";
+import { CODE_WAKE_PATH } from "@stella/executor-cloud/code-wake-protocol";
+import { issueCodeWakeCapability } from "../code-wake-capability.js";
 import { conversationWorldName } from "../slack/scope.js";
 import {
   SANDBOX_EXECUTOR,
@@ -137,7 +139,8 @@ import { sha256Hex } from "../hash.js";
 import type { AgentHistoryRow } from "@stella/executor-cloud/agent-history";
 import { attachedToolPaths } from "@stella/executor-cloud/attached-tool-protocol";
 import { cloudGeneralToolNames } from "@stella/executor-cloud/cloud-general-tools";
-import { renderCloudAgentPrompt } from "../prompts/bundled.js";
+import { renderStellaPrompt, stellaPromptTools } from "@stella/contracts/stella-prompts";
+import { WORKER_PROMPT } from "@stella/agent/stella/worker-prompt";
 import {
   runToolEffect,
   sleepWithAbort,
@@ -256,13 +259,13 @@ export const buildCloudGeneralAgentSystemPrompt = (options: {
   rulesSection?: string;
 }): string =>
   [
-    renderCloudAgentPrompt("agents/general.md", {
-      names: [
-        ...cloudGeneralToolNames().filter((name) => name !== "write_stdin"),
-        CLOUD_AGENT_MOVE_TOOL,
-        CLOUD_AGENT_MESSAGE_TOOL,
-      ],
-      history: true,
+    // A cloud worker runs in code mode, as on a computer: the same worker prompt, with the tools it reaches here.
+    renderStellaPrompt(WORKER_PROMPT, {
+      env: "cloud",
+      tools: stellaPromptTools(
+        [...cloudGeneralToolNames(), CLOUD_AGENT_MOVE_TOOL, CLOUD_AGENT_MESSAGE_TOOL],
+        { history: true, memory: false },
+      ),
     }),
     ...(options.rulesSection ? [options.rulesSection] : []),
   ].join("\n\n");
@@ -1158,6 +1161,18 @@ const completeAgentTurn = async (
     }
   }
   const delivered = await host.deliverTerminal(turn, pending);
+  // Background work this turn left running (a code job, a background command) keeps its container until it ends and
+  // wakes the task, as it keeps running on a computer between turns.
+  const background =
+    result.backgroundWork && !pressure?.resizedTo && turn.agentRole !== "orchestrator" && turn.threadId
+      ? {
+          ownerId: turn.ownerId,
+          ownerGeneration: turn.ownerGeneration,
+          threadId: turn.threadId,
+          commands: result.backgroundWork.commands,
+          restartEventId: result.backgroundWork.restartEventId,
+        }
+      : undefined;
   await host
     .releaseAgentSessionResources({
       sandboxId,
@@ -1166,6 +1181,7 @@ const completeAgentTurn = async (
       sessionId,
       daemonDirectory,
       ...(pressure?.resizedTo ? { warm: false } : {}),
+      ...(background ? { background } : {}),
     })
     .catch(() => undefined);
   if (delivered && (await host.ownsExactTurn(turn))) {
@@ -2211,6 +2227,22 @@ export const runAgentAttempt = async (
       }
       roleInput = { role: "orchestrator", ...spec };
     }
+    // A worker's background work (code jobs, background commands) wakes it through this when it ends after the turn.
+    const codeWakeSandboxId = orchestrator ? undefined : await host.ctx.storage.get<string>("sandboxId");
+    const codeWake =
+      codeWakeSandboxId && turn.threadId
+        ? {
+            url: `${host.env.CLOUD_BUILDER_PUBLIC_URL.replace(/\/+$/u, "")}${CODE_WAKE_PATH}`,
+            capability: await issueCodeWakeCapability({
+              secret: builderServiceSecret(host.env),
+              ownerId: turn.ownerId,
+              ownerGeneration: turn.ownerGeneration,
+              threadId: turn.threadId,
+              sandboxId: codeWakeSandboxId,
+              now: Date.now(),
+            }),
+          }
+        : undefined;
     const inputPayload = JSON.stringify({
       ...roleInput,
       kind: "agent",
@@ -2240,7 +2272,8 @@ export const runAgentAttempt = async (
       },
       ...(claudeAccount ? { claudeAccount } : {}),
       ...(handoffAtTokens !== undefined ? { handoffAtTokens } : {}),
-      resultFields: ["finished", "wakers", "admitted"],
+      ...(codeWake ? { codeWake } : {}),
+      resultFields: ["finished", "wakers", "admitted", ...(codeWake ? ["backgroundWork"] : [])],
       history: args.history,
       ...(cloudSkills ? { skills: cloudSkills } : {}),
       ...(turn.execution ? { execution: turn.execution } : {}),

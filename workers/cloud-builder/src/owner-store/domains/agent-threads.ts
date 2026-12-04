@@ -2589,6 +2589,26 @@ export const deliverScheduledMessage = async (
     source: `schedule:${args.scheduleId}`,
   });
 
+/**
+ * A cloud task's own background work (a code job or background command in its container) ended, or its container
+ * stopped under it: told to that task like any other message, once per event (`background-exit:` / `restart-shells:`
+ * ids are held while the task is stopped, as on a computer).
+ */
+export const deliverBackgroundWake = async (
+  ctx: OwnerContext,
+  args: { ownerGeneration: string; threadId: string; eventId: string; text: string },
+): Promise<AgentControlResult> =>
+  await deliverAgentMessage(ctx, {
+    ownerGeneration: args.ownerGeneration,
+    commandId: args.eventId,
+    to: args.threadId,
+    text: args.text,
+    framed: true,
+    from: { threadId: `background:${args.threadId}`, label: "your background work" },
+    kind: "message",
+    source: `background-exit:${args.threadId}`,
+  });
+
 /** A user's answer to a question a task already continued past, owed to that task like any other message. */
 export const deliverLateAskAnswer = async (
   ctx: OwnerContext,
@@ -6978,6 +6998,16 @@ export const agentThreadsDomain = {
           threadId: id(256),
           teammates: optional(array(id(256), { max: 16 })),
           turnId: optional(id(256)),
+        })(raw),
+      ),
+    "agentThreads.backgroundWake": async (ctx, raw) =>
+      await deliverBackgroundWake(
+        ctx,
+        object({
+          ownerGeneration: generation,
+          threadId: id(256),
+          eventId: id(256),
+          text: string({ max: AGENT_MESSAGE_MAX_CHARS * 2 }),
         })(raw),
       ),
     "agentThreads.move": async (ctx, raw) => await moveFromOutside(ctx, moveParser(raw)),

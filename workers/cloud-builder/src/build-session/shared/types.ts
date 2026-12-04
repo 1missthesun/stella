@@ -1,3 +1,4 @@
+import type { AgentBackgroundWork } from "@stella/executor-cloud/code-wake-protocol";
 import type { CloudExecutionSelection } from "@stella/contracts/agent-engine";
 import type { AgentWorkspaceSize } from "@stella/contracts/turn-plane/turn-start";
 import type { VerifiedToken } from "../../auth-jwt.js";
@@ -153,6 +154,8 @@ export type AgentExecutorResult = {
   finished?: true;
   /** Steered messages the attempt's model took in (its receipts, kept in the durable result). */
   admitted?: string[];
+  /** Background work the turn left running: its container is held, and the work wakes the task when it ends. */
+  backgroundWork?: AgentBackgroundWork;
   usage?: Record<string, unknown>;
   checkpointPolicy?: "preserve_prior" | "builder_fallback";
   checkpointMs?: number;

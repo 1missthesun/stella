@@ -17,6 +17,7 @@ import {
   type ExactTurnCancellationRequest,
 } from "../execution-placement-turn-cancellation.js";
 import type { SandboxHandle } from "../sandbox-client.js";
+import type { SandboxBackgroundHold } from "../sandbox-container.js";
 import type { InstanceSize } from "../instance-size.js";
 import type { OwnerGate } from "../owner-gate.js";
 import type { SandboxTarget, SandboxWorkload } from "../sandbox-lifecycle.js";
@@ -316,6 +317,7 @@ export interface BuildSessionInternals {
     sessionId: string;
     daemonDirectory: string;
     warm?: boolean;
+    background?: SandboxBackgroundHold;
   }): Promise<void>;
   ownsExactTurn(turn: TurnRequest): Promise<boolean>;
   mutateExactTurn(

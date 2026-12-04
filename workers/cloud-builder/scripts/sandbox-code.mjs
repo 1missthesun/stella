@@ -36,6 +36,7 @@ export const SANDBOX_CODE_ASSET_PREFIX = "sandbox-code";
 const EXECUTOR_ENTRYPOINTS = [
   "packages/executor-cloud/src/cli.ts",
   "packages/executor-cloud/src/claude-keeper.ts",
+  "packages/executor-cloud/src/code-keeper.ts",
   "packages/executor-cloud/src/claude-post-tool-use-hook.ts",
   "packages/executor-cloud/src/world-tree-cli.ts",
 ];

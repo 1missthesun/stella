@@ -93,8 +93,8 @@ const pidRuns = (pid: number, file: string): boolean => {
   if (process.platform === "linux") {
     try {
       return path.basename(readlinkSync(`/proc/${pid}/exe`).replace(/ \(deleted\)$/, "")) === file;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+    } catch {
+      return false; // gone, or another user's (EACCES): not this user's host
     }
   }
   try {

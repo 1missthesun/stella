@@ -27,12 +27,7 @@
       "moveFailed": "Diese Ansicht konnte nicht verschoben werden.",
       "viewsEmptyTitle": "Noch keine Ansichten",
       "viewsEmptyBody": "Berichte, Vergleiche und andere Ansichten, die Stella erstellt, werden hier aufbewahrt.",
-      "emptyBodyWithViews": "Bitte Stella, dir eine App zu bauen, oder füge eine deiner Ansichten zu Apps hinzu.",
-      "builtIn": {
-        "heading": "Integriert",
-        "email": "E-Mail",
-        "music": "Musik"
-      }
+      "emptyBodyWithViews": "Bitte Stella, dir eine App zu bauen, oder füge eine deiner Ansichten zu Apps hinzu."
     },
     "chat": {
       "activityPill": {
@@ -4169,41 +4164,6 @@
       "pairingUnfinished": "Die Kopplung wurde nicht abgeschlossen.",
       "saveFailed": "Das konnte auf diesem Gerät nicht gespeichert werden. Versuch es noch einmal.",
       "readFailed": "Die Kopplungen dieses Geräts konnten nicht gelesen werden. Versuch es noch einmal."
-    }
-  },
-  "music": {
-    "title": "Musik",
-    "genresHeading": "Genres",
-    "pickGenre": "Wähle ein Genre, und die Musik läuft weiter.",
-    "makingFirst": "Dein erster Song entsteht…",
-    "makingNext": "Der nächste Song entsteht…",
-    "play": "Abspielen",
-    "pause": "Pause",
-    "skip": "Nächster Song",
-    "steerLabel": "Lenken",
-    "steerPlaceholder": "Regennacht, mehr Klavier, kein Gesang…",
-    "recent": "Gespielt",
-    "problem": {
-      "signIn": "Melde dich an, um die Musik zu starten. Stella macht jeden Song für dich.",
-      "plan": "Musik gibt es mit einem kostenpflichtigen Plan.",
-      "limit": "Du hast dein Nutzungslimit vorerst erreicht.",
-      "seePlans": "Pläne ansehen",
-      "failed": "Der nächste Song ist nicht angekommen.",
-      "retry": "Erneut versuchen"
-    },
-    "genres": {
-      "lofi": "Lo-Fi",
-      "ambient": "Ambient",
-      "jazz": "Jazz",
-      "electronic": "Elektronisch",
-      "hiphop": "Hip-Hop",
-      "pop": "Pop",
-      "rock": "Rock",
-      "rnb": "R&B",
-      "classical": "Klassik",
-      "synthwave": "Synthwave",
-      "acoustic": "Akustisch",
-      "cinematic": "Filmmusik"
     }
   }
 }

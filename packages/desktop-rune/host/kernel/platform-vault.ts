@@ -1086,6 +1086,9 @@ export class UiHostVault {
             runSwapSafeP2pOp(signal, (h) => h.p2p.conversations.startTurn(conversationId, turn, signal, onOffer)),
           withdrawTurn: (conversationId: string, clientMsgId: string, signal: any) =>
             runSwapSafeP2pOp(signal, (h) => h.p2p.conversations.withdrawTurn(conversationId, clientMsgId, signal)),
+          // A stop for a turn there; replayed onto the next link generation like a send, so it lands once the computer takes it.
+          cancelTurn: (conversationId: string, stop: any, signal: any) =>
+            runSwapSafeP2pOp(signal, (h) => h.p2p.conversations.cancelTurn(conversationId, stop, signal)),
           localCopy: (conversationId: string, p: string) =>
             callAsync("p2p.localCopy", (h) => h.p2p.conversations.localCopy(conversationId, p)),
           owner: (conversationId: string) => call((h) => h.p2p.conversations.owner(conversationId), null),

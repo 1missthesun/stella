@@ -88,9 +88,9 @@ const persist = (next: SavedStop[]): boolean => {
   return true;
 };
 
-const settle = (stop: SavedStop, stopped: boolean) => {
+const settle = (stop: SavedStop, stopped: boolean, abort: AbortController) => {
   const key = stopKey(stop);
-  delivering.delete(key);
+  if (delivering.get(key) === abort) delivering.delete(key);
   persist(saved.filter((entry) => stopKey(entry) !== key));
   if (stopped) {
     const until = Date.now() + STOPPED_SHOWN_MS;
@@ -114,9 +114,16 @@ const deliver = (stop: SavedStop) => {
     ...(stop.turnId ? { turnId: stop.turnId } : {}),
     ...(stop.clientMsgId ? { clientMsgId: stop.clientMsgId } : {}),
   };
-  link.cancelTurn(stop.conversationId, target, abort.signal).then(
+  // A link that throws at once fails like one that rejects: the stop stays saved and goes again.
+  let sent: ReturnType<typeof link.cancelTurn>;
+  try {
+    sent = link.cancelTurn(stop.conversationId, target, abort.signal);
+  } catch (error) {
+    sent = Promise.reject(error);
+  }
+  sent.then(
     // A computer that unpaired this device runs nothing for it anymore: the stop goes with it.
-    (result) => settle(stop, "stopped" in result),
+    (result) => settle(stop, "stopped" in result, abort),
     () => {
       // Stopped from here (the link was replaced) or failed: it goes again on the next pump.
       if (delivering.get(key) === abort) delivering.delete(key);

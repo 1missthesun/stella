@@ -91,11 +91,23 @@ let clipboardHtml = "";
 let clipboardImage: Uint8Array | null = null;
 let clipboardFormats: string[] = [];
 
+let clipboardRefreshing = false;
+
 const refreshClipboard = () => {
   const e = engine();
-  if (!e) return;
-  void e.clipboard.readText().then((t) => { clipboardText = t; }).catch(() => {});
-  void e.clipboard.availableFormats().then((f) => { clipboardFormats = f; }).catch(() => {});
+  if (!e || clipboardRefreshing) return;
+  clipboardRefreshing = true;
+  void e.clipboard
+    .read()
+    .then((c) => {
+      clipboardText = c.text;
+      clipboardHtml = c.html ?? "";
+      clipboardFormats = c.formats;
+    })
+    .catch(() => {})
+    .finally(() => {
+      clipboardRefreshing = false;
+    });
 };
 
 export const clipboard = {

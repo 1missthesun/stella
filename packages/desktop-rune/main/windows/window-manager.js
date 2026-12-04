@@ -258,7 +258,6 @@ export class WindowManager {
         }
         app.focus({ steal: true });
         window.show();
-        window.moveTop();
         window.focus(options?.activationToken ? { activationToken: options.activationToken } : undefined);
     }
     /**

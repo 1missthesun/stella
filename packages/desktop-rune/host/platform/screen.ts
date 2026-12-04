@@ -26,10 +26,42 @@ const complete = (d: EngineDisplay) => ({
 export type Display = ReturnType<typeof complete>;
 
 let displays: Display[] = [complete(fallbackDisplay())];
+let displaysFetchedAt = 0;
 let cursor: Point = { x: 0, y: 0 };
 let refreshing: Promise<void> | null = null;
+const DISPLAY_REFRESH_TTL_MS = 5_000;
 
-const sameDisplays = (a: Display[], b: Display[]) => JSON.stringify(a) === JSON.stringify(b);
+const sameRect = (
+  a: { x: number; y: number; width: number; height: number } | undefined,
+  b: { x: number; y: number; width: number; height: number } | undefined,
+) => {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
+};
+
+const sameDisplay = (a: Display, b: Display) =>
+  a === b ||
+  (a.id === b.id &&
+    a.label === b.label &&
+    a.primary === b.primary &&
+    a.scaleFactor === b.scaleFactor &&
+    a.rotation === b.rotation &&
+    a.internal === b.internal &&
+    a.colorDepth === b.colorDepth &&
+    a.detected === b.detected &&
+    sameRect(a.bounds, b.bounds) &&
+    sameRect(a.workArea, b.workArea) &&
+    sameRect(a.physical, b.physical));
+
+const sameDisplays = (a: Display[], b: Display[]) =>
+  a.length === b.length && a.every((d, i) => sameDisplay(d, b[i]!));
+
+const maybeRefreshDisplays = () => {
+  if (displaysFetchedAt === 0 || Date.now() - displaysFetchedAt >= DISPLAY_REFRESH_TTL_MS) {
+    void refreshDisplays();
+  }
+};
 
 /** The system's primary display: the engine flags it, and its list order isn't the primary first. */
 const primary = (): Display => displays.find((d) => d.primary) ?? displays[0]!;
@@ -49,8 +81,8 @@ const distanceSq = (r: { x: number; y: number; width: number; height: number }, 
 
 class Screen extends EventEmitter {
   constructor() { super(); this.setMaxListeners(0); attachHostScopeToEmitter(this); }
-  getPrimaryDisplay(): Display { void refreshDisplays(); return primary(); }
-  getAllDisplays(): Display[] { void refreshDisplays(); return [...displays]; }
+  getPrimaryDisplay(): Display { maybeRefreshDisplays(); return primary(); }
+  getAllDisplays(): Display[] { maybeRefreshDisplays(); return [...displays]; }
   getCursorScreenPoint(): Point { void refreshCursor(); return { ...cursor }; }
   getDisplayNearestPoint(point: Point): Display {
     let best = primary();
@@ -101,14 +133,16 @@ export async function refreshDisplays(): Promise<void> {
   refreshing = (async () => {
     try {
       const next = (await e.screen.displays()).map(complete);
-      if (next.length === 0 || sameDisplays(next, displays)) return;
+      if (next.length === 0) return;
+      displaysFetchedAt = Date.now();
+      if (sameDisplays(next, displays)) return;
       const before = new Map(displays.map((d) => [d.id, d]));
       const after = new Map(next.map((d) => [d.id, d]));
       displays = next;
       for (const d of next) {
         const old = before.get(d.id);
         if (!old) screen.emit("display-added", {}, d);
-        else if (JSON.stringify(old) !== JSON.stringify(d)) screen.emit("display-metrics-changed", {}, d, ["bounds", "workArea", "scaleFactor"]);
+        else if (!sameDisplay(old, d)) screen.emit("display-metrics-changed", {}, d, ["bounds", "workArea", "scaleFactor"]);
       }
       for (const d of before.values()) if (!after.has(d.id)) screen.emit("display-removed", {}, d);
     } catch {

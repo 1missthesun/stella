@@ -57,6 +57,61 @@ export type WindowSnapshot = {
 
 type Listener = () => void;
 
+const sameRect = (a: Rectangle, b: Rectangle) =>
+  a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
+
+const sameViews = (a: WindowSnapshot["views"], b: WindowSnapshot["views"]) => {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i]!;
+    const y = b[i]!;
+    if (
+      x.contentsId !== y.contentsId ||
+      x.url !== y.url ||
+      x.visible !== y.visible ||
+      x.browser !== y.browser ||
+      !sameRect(x.bounds, y.bounds)
+    ) return false;
+  }
+  return true;
+};
+
+const sameWindowSnapshot = (a: WindowSnapshot, b: WindowSnapshot) =>
+  a.id === b.id &&
+  a.engineId === b.engineId &&
+  a.contentsId === b.contentsId &&
+  a.kind === b.kind &&
+  a.mode === b.mode &&
+  a.url === b.url &&
+  a.title === b.title &&
+  a.visible === b.visible &&
+  a.focusable === b.focusable &&
+  a.alwaysOnTop === b.alwaysOnTop &&
+  a.opacity === b.opacity &&
+  a.ignoreMouseEvents === b.ignoreMouseEvents &&
+  a.forwardMouseEvents === b.forwardMouseEvents &&
+  sameRect(a.bounds, b.bounds) &&
+  a.minWidth === b.minWidth &&
+  a.minHeight === b.minHeight &&
+  a.maxWidth === b.maxWidth &&
+  a.maxHeight === b.maxHeight &&
+  a.resizable === b.resizable &&
+  a.frameless === b.frameless &&
+  a.transparent === b.transparent &&
+  a.backgroundColor === b.backgroundColor &&
+  a.skipTaskbar === b.skipTaskbar &&
+  a.windowKind === b.windowKind &&
+  a.fullscreen === b.fullscreen &&
+  a.reloadToken === b.reloadToken &&
+  a.zoom === b.zoom &&
+  a.parentId === b.parentId &&
+  a.openerId === b.openerId &&
+  a.frameName === b.frameName &&
+  a.modal === b.modal &&
+  a.browser === b.browser &&
+  a.drawsNothing === b.drawsNothing &&
+  sameViews(a.views, b.views);
+
 class HostWindows {
   private readonly byId = new Map<string, BrowserWindow>();
   private readonly listeners = new Set<Listener>();
@@ -114,7 +169,7 @@ class HostWindows {
 
   listenerCount() { return this.listeners.size; }
 
-  private readonly kept = new Map<string, { json: string; snapshot: WindowSnapshot }>();
+  private readonly kept = new Map<string, WindowSnapshot>();
   private list: WindowSnapshot[] = [];
 
   /** Stable between changes, for useSyncExternalStore. A window whose snapshot didn't change keeps
@@ -123,10 +178,9 @@ class HostWindows {
     if (this.cached) return this.cached;
     const next = this.all().map((w) => {
       const fresh = w.snapshot();
-      const json = JSON.stringify(fresh);
       const kept = this.kept.get(fresh.id);
-      if (kept?.json === json) return kept.snapshot;
-      this.kept.set(fresh.id, { json, snapshot: fresh });
+      if (kept && sameWindowSnapshot(kept, fresh)) return kept;
+      this.kept.set(fresh.id, fresh);
       return fresh;
     });
     for (const id of this.kept.keys()) if (!this.byId.has(id)) this.kept.delete(id);
@@ -408,8 +462,21 @@ export class BrowserWindow extends BaseWindow {
   }
 
   private set(patch: Partial<BrowserWindow["state"]>) {
-    Object.assign(this.state, patch);
-    hostWindows.changed();
+    let changed = false;
+    for (const key of Object.keys(patch) as (keyof BrowserWindow["state"])[]) {
+      const next = patch[key];
+      const prev = this.state[key];
+      if (key === "bounds") {
+        if (!sameRect(prev as Rectangle, next as Rectangle)) {
+          this.state.bounds = next as Rectangle;
+          changed = true;
+        }
+      } else if (prev !== next) {
+        (this.state as Record<string, unknown>)[key] = next;
+        changed = true;
+      }
+    }
+    if (changed) hostWindows.changed();
   }
 
   private engineCall(name: string, call: (e: NonNullable<ReturnType<typeof engine>>, id: string) => Promise<unknown>) {
@@ -421,8 +488,15 @@ export class BrowserWindow extends BaseWindow {
   }
 
   handleEngineEvent(kind: string, bounds?: EngineBounds, size?: { w?: number; h?: number }) {
-    if (bounds) this.state.bounds = { ...bounds };
-    if (size?.w !== undefined && size.h !== undefined) this.state.bounds = { ...this.state.bounds, width: size.w, height: size.h };
+    let snapshotDirty = false;
+    if (bounds && !sameRect(this.state.bounds, bounds)) {
+      this.state.bounds = { ...bounds };
+      snapshotDirty = true;
+    }
+    if (size?.w !== undefined && size.h !== undefined && (this.state.bounds.width !== size.w || this.state.bounds.height !== size.h)) {
+      this.state.bounds = { ...this.state.bounds, width: size.w, height: size.h };
+      snapshotDirty = true;
+    }
     switch (kind) {
       case "close-requested": this.close(); return;
       case "closed": this.destroy(); return;
@@ -434,12 +508,12 @@ export class BrowserWindow extends BaseWindow {
       case "unmaximize": if (this.state.maximized) { this.state.maximized = false; this.emit("unmaximize"); } break;
       case "minimize": if (!this.state.minimized) { this.state.minimized = true; this.emit("minimize"); } break;
       case "restore": if (this.state.minimized) { this.state.minimized = false; this.emit("restore"); } break;
-      case "enter-full-screen": this.state.fullscreen = true; this.emit("enter-full-screen"); break;
-      case "leave-full-screen": this.state.fullscreen = false; this.emit("leave-full-screen"); break;
-      case "show": this.state.visible = true; this.emit("show"); break;
-      case "hide": this.state.visible = false; this.emit("hide"); break;
+      case "enter-full-screen": if (!this.state.fullscreen) { this.state.fullscreen = true; snapshotDirty = true; } this.emit("enter-full-screen"); break;
+      case "leave-full-screen": if (this.state.fullscreen) { this.state.fullscreen = false; snapshotDirty = true; } this.emit("leave-full-screen"); break;
+      case "show": if (!this.state.visible) { this.state.visible = true; snapshotDirty = true; } this.emit("show"); break;
+      case "hide": if (this.state.visible) { this.state.visible = false; snapshotDirty = true; } this.emit("hide"); break;
     }
-    hostWindows.changed();
+    if (snapshotDirty) hostWindows.changed();
   }
 
   isDestroyed() { return this.destroyed; }

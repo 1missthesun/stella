@@ -224,6 +224,8 @@ enum DebugDriver {
       NativeWebViews.shared.debugScroll(to: num("y", 0))
     case "/webjs":
       NativeWebViews.shared.debugEval(q["js"] ?? "")
+    case "/askreply":
+      AskReplies.shared.debugReply(action: q["action"] ?? "", text: q["text"].flatMap { $0.isEmpty ? nil : $0 }, after: num("after", 0))
     case "/storefront":
       Store.shared.debugStandIn(q["c"] ?? "")
     case "/dark":

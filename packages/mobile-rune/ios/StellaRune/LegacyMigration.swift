@@ -12,7 +12,7 @@ import UIKit
 ///   holding the key's UTF-8 bytes; self-hosted servers' keys carry `srv.<id>.`): the server list
 ///   and active server first, then per server its session and cached session (into this app's own
 ///   device-only Keychain items, never the JS's plain storage), the phone's device id, its
-///   saved-logins keys and the computer chats run on (`execution-target`);
+///   saved-logins keys, its App Attest key and the computer chats run on (`execution-target`);
 /// - its direct device link (crate stella-p2p, `Application Support/stella-p2p`): this phone's
 ///   device key and the computers it paired with, which the same crate reads here from
 ///   `Application Support/p2p`. A key this app already made stays;
@@ -76,6 +76,11 @@ enum LegacyMigration {
   private static let savedValuesDeviceId = "stella.phone.deviceId.v1"
   /// Same names in both apps, per server, in the Keychain.
   private static let savedValuesItems = ["stella.savedValues.deviceKey.v1", "stella.savedValues.signKey.v1", "stella.savedValues.trust.v1"]
+  /// The App Attest key's id and the key it last attested (ui/native/app-integrity.ts), same names
+  /// in both apps, per server. They come over together: Apple attests a key once, and the backend
+  /// refuses a second attestation of a key it knows, so the key keeps signing as it did.
+  private static let appAttestKeyId = "stella-app-attest.key-id"
+  private static let appAttestAttested = "stella-app-attest.attested"
   private static let onboarding = "stella-phone-onboarding"
   private static let phoneComputer = "stella-phone-computer"
   private static let colorMode = "stella-color-mode"
@@ -246,6 +251,13 @@ enum LegacyMigration {
     }
     for item in savedValuesItems {
       if let v = expo.values[scope + item], !v.isEmpty { try putSecureIfAbsent(scope + item, v) }
+    }
+    if let keyId = expo.values[scope + appAttestKeyId]?.trimmingCharacters(in: .whitespacesAndNewlines), !keyId.isEmpty,
+       [nil, keyId].contains(Keychain.get(scope + appAttestKeyId)) {
+      try putSecure(scope + appAttestKeyId, keyId)
+      if let attested = expo.values[scope + appAttestAttested]?.trimmingCharacters(in: .whitespacesAndNewlines), attested == keyId {
+        try putSecure(scope + appAttestAttested, attested)
+      }
     }
     if let raw = expo.values[scope + rnExecutionTarget], let target = executionTargetJSON(raw) {
       try putPlainIfAbsent(scope + executionTarget, target)

@@ -131,3 +131,12 @@ export const getPlatformChallengeToken = async (): Promise<
 export const captchaHeaders = (
   token: string | undefined,
 ): Record<string, string> => (token ? { [AUTH_CAPTCHA_HEADER]: token } : {});
+
+/**
+ * Sends an auth request the backend wants proof for (an email sign-in link): `send` gets the
+ * platform's proof headers. Here that is the human check; the phone app may send an app
+ * attestation instead and renew it when the backend no longer knows its key.
+ */
+export const sendWithAuthProof = async (
+  send: (proofHeaders: Record<string, string>) => Promise<Response>,
+): Promise<Response> => await send(captchaHeaders(await getPlatformChallengeToken()));

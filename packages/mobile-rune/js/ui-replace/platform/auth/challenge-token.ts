@@ -16,6 +16,7 @@ import {
   AUTH_CHALLENGE_TOKEN_PARAM,
 } from "@stella/contracts/auth-challenge";
 import { phoneRequest, PhoneRequestError } from "../../../../ui/native/app";
+import { appIntegrityHeaders, forgetAppAttestKey, integrityErrorOf } from "../../../../ui/native/app-integrity";
 
 /** The scheme the phone app answers for its web sessions (iOS registers it with the session, Android in its manifest). */
 const SCHEME = "stella-mobile";
@@ -75,3 +76,30 @@ export const getPlatformChallengeToken = async (): Promise<string | undefined> =
 
 export const captchaHeaders = (token: string | undefined): Record<string, string> =>
   token ? { [AUTH_CAPTCHA_HEADER]: token } : {};
+
+/**
+ * The email sign-in link's proof (desktop-ui's seam, useMagicLinkAuth): the store app on an
+ * iPhone that supports App Attest sends an attestation (ui/native/app-integrity.ts), as the React
+ * Native app did; a key the backend no longer knows is replaced and sent once more. Anywhere else,
+ * or when the proof can't be made or isn't accepted, the human check above.
+ */
+export const sendWithAuthProof = async (
+  send: (proofHeaders: Record<string, string>) => Promise<Response>,
+): Promise<Response> => {
+  const humanCheck = async () => await send(captchaHeaders(await getPlatformChallengeToken()));
+  const proof = await appIntegrityHeaders("magic-link");
+  if (!proof) return await humanCheck();
+  const response = await send(proof);
+  const refused = await integrityErrorOf(response);
+  if (!refused) return response;
+  if (refused === "integrity_key_unknown") {
+    forgetAppAttestKey();
+    const renewed = await appIntegrityHeaders("magic-link");
+    if (renewed) {
+      const again = await send(renewed);
+      if (!(await integrityErrorOf(again))) return again;
+    }
+  }
+  console.info(`[attest] the backend refused the proof (${refused}); using the human check`);
+  return await humanCheck();
+};

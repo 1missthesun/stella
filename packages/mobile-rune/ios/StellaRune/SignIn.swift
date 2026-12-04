@@ -18,7 +18,7 @@ final class SignIn: NSObject, ASWebAuthenticationPresentationContextProviding, A
       web?.cancel()
       web = nil
       PhoneRequests.reply(m, nil)
-    default: return false
+    default: return AppAttest.shared.handle(m)
     }
     return true
   }

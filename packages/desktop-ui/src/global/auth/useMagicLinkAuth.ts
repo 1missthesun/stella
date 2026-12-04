@@ -22,7 +22,7 @@ import {
 } from "@/global/auth/lib/claim-secret";
 import { requireBackendUrl } from "@/platform/backend/backend-url";
 import { useT, useTPlural } from "@/shared/i18n";
-import { getPlatformChallengeToken } from "@/platform/auth/challenge-token";
+import { sendWithAuthProof } from "@/platform/auth/challenge-token";
 import {
   fetchWithDeadline,
   REQUEST_BUDGET_MS,
@@ -92,22 +92,24 @@ function useMagicLinkAuthState(): MagicLinkAuthState {
 
     try {
       const backendUrl = requireBackendUrl();
-      const turnstileToken = await getPlatformChallengeToken();
-      const sendRequest = buildMagicLinkSendRequest(targetEmail, turnstileToken);
+      const sendRequest = buildMagicLinkSendRequest(targetEmail);
       const claimSecret = generateClaimSecret();
       claimSecretRef.current = claimSecret;
-      const response = await fetchWithDeadline(
-        fetch,
-        `${backendUrl}/api/auth/link/send`,
-        {
-          method: "POST",
-          headers: sendRequest.headers,
-          body: JSON.stringify({
-            ...sendRequest.body,
-            claimHash: await hashClaimSecret(claimSecret),
-          }),
-        },
-        { label: "sign-in link", timeoutMs: REQUEST_BUDGET_MS.call },
+      const body = JSON.stringify({
+        ...sendRequest.body,
+        claimHash: await hashClaimSecret(claimSecret),
+      });
+      const response = await sendWithAuthProof((proofHeaders) =>
+        fetchWithDeadline(
+          fetch,
+          `${backendUrl}/api/auth/link/send`,
+          {
+            method: "POST",
+            headers: { ...sendRequest.headers, ...proofHeaders },
+            body,
+          },
+          { label: "sign-in link", timeoutMs: REQUEST_BUDGET_MS.call },
+        ),
       );
 
       if (response.status === 429) {

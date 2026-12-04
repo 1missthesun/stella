@@ -24,7 +24,7 @@ final class Push: NSObject, UNUserNotificationCenterDelegate {
 
   private static let journalKey = "stella-push-journal"
   private static let ownerKey = "stella-push-owner"
-  private static let wordsKey = "stella-push-words"
+  static let wordsKey = "stella-push-words"
   private static let journalMax = 32
   private static let actionTTL: TimeInterval = 7 * 24 * 3600
   private static let tapTTL: TimeInterval = 15 * 60
@@ -79,7 +79,7 @@ final class Push: NSObject, UNUserNotificationCenterDelegate {
       defaults.removeObject(forKey: Push.ownerKey)
       PhoneRequests.reply(m, nil)
     default:
-      return false
+      return AskReplies.shared.handle(m)
     }
     return true
   }
@@ -179,7 +179,14 @@ final class Push: NSObject, UNUserNotificationCenterDelegate {
       }
       out.insert(UNNotificationCategory(identifier: id, actions: actions, intentIdentifiers: [], options: []))
     }
-    UNUserNotificationCenter.current().setNotificationCategories(out)
+    // The notification service extension's categories (`user_ask.<askId>`, an ask's own answers)
+    // stay: notifications already delivered still show their buttons.
+    let center = UNUserNotificationCenter.current()
+    center.getNotificationCategories { existing in
+      let ids = Set(out.map(\.identifier))
+      let asks = existing.filter { $0.identifier.hasPrefix("\(AskReplies.pushKind).") && !ids.contains($0.identifier) }
+      center.setNotificationCategories(out.union(asks))
+    }
   }
 
   /// `aps-environment` from the provisioning profile (expo-notifications reads it the same way); development builds without one count as development.
@@ -219,12 +226,14 @@ final class Push: NSObject, UNUserNotificationCenterDelegate {
     let n = Push.describe(r.notification)
     let category = n["category"] as? String ?? ""
     if r.actionIdentifier == UNNotificationDismissActionIdentifier { return done() }
+    // An answer from a user ask's notification goes straight to the backend, without the JS.
+    if AskReplies.shared.reply(r, done: done) { return }
     if category == Push.retryCategory {
       PhoneRequests.event("push", ["kind": "retry"])
       return hold("*", done, entry: nil)
     }
     let action = r.actionIdentifier == UNNotificationDefaultActionIdentifier ? "default" : r.actionIdentifier
-    let tap = action == "default" || foregroundActions.contains("\(category):\(action)")
+    let tap = action == "default" || action == AskReplies.openAction || foregroundActions.contains("\(category):\(action)")
     let entry = record(n, action: action, tap: tap, text: (r as? UNTextInputNotificationResponse)?.userText)
     var ev = entry
     ev["kind"] = "response"

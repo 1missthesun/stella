@@ -11,6 +11,11 @@
 // network returns, and on a backoff after a failure) and acknowledges an entry (`push.ack`) only
 // once it is done, so an action taken offline or before the account is restored is applied
 // later instead of lost; one that can't be applied yet says so, with Try again.
+//
+// On iOS an answer picked on a user ask's notification (its buttons come from the notification
+// service extension) is sent by the app's Swift itself (ios/StellaRune/AskReplies.swift), so the
+// push token is registered with USER_ASK_PUSH_CAPABILITY, and this file hands the phone's id to
+// it and takes away the notifications of asks no longer open.
 
 import { getAuthSessionSnapshot, subscribeAuthSession } from "@/global/auth/services/auth-session";
 import { getAuthToken } from "@/global/auth/services/auth-token";
@@ -22,6 +27,7 @@ import { router } from "@/router";
 import { showToast } from "@/ui/toast";
 import { BackendRequestError } from "../../../contracts/backend/client";
 import { USER_ASK_PUSH_CATEGORY, USER_ASK_PUSH_KIND } from "../../../contracts/user-ask";
+import { USER_ASK_PUSH_CAPABILITY } from "../../../contracts/user-ask-notification";
 import {
   REMINDER_ACTION_DONE,
   REMINDER_ACTION_SNOOZE,
@@ -47,6 +53,8 @@ const RETRY_CATEGORY = "push_retry";
 const RETRY_ACTION = "retry";
 const RETRY_BASE_MS = 30_000;
 const RETRY_MAX_MS = 10 * 60_000;
+/** iOS answers user asks from their notifications natively (AskReplies.swift); Android doesn't yet. */
+const ASK_REPLIES = !ANDROID;
 
 type Registration = {
   status: "granted" | "denied" | "undetermined";
@@ -135,7 +143,7 @@ function register(subject: string, { force = false, prompt = true }: { force?: b
       return;
     }
     const token = await expoPushToken(r);
-    const response = await postBackend("/api/mobile/push-token", { token, platform: ANDROID ? "android" : "ios", mobileDeviceId: mobileDeviceId(), capabilities: [] });
+    const response = await postBackend("/api/mobile/push-token", { token, platform: ANDROID ? "android" : "ios", mobileDeviceId: mobileDeviceId(), capabilities: ASK_REPLIES ? [USER_ASK_PUSH_CAPABILITY] : [] });
     if (!response.ok) throw new Error(`push-token: ${response.status} ${await response.text().catch(() => "")}`);
     __native.storageSet(TOKEN_KEY, token);
     if (accountSubject() === subject) registeredSubject = subject;
@@ -206,6 +214,10 @@ function setCategories() {
       failedDone: translateNow("mobile.push.doneFailed"),
       failedSnooze: translateNow("mobile.push.snoozeFailed"),
       failed: translateNow("mobile.push.failed"),
+      askFailedTitle: translateNow("mobile.userAsk.notification.sendFailedTitle"),
+      askFailedBody: translateNow("mobile.userAsk.notification.sendFailedBody"),
+      askClosedTitle: translateNow("mobile.userAsk.notification.alreadyAnsweredTitle"),
+      askClosedBody: translateNow("mobile.userAsk.notification.alreadyAnsweredBody"),
     },
   }).catch(() => undefined);
 }
@@ -370,12 +382,33 @@ function notice(e: Entry, title: string, body: string, retry: boolean) {
   }).catch(() => undefined);
 }
 
+// MARK: user asks answered from their notification (iOS)
+
+let stopAskWatch: (() => void) | null = null;
+
+/** While an account is signed in and the app is on screen, notifications of asks no longer open go. */
+function syncAskWatch() {
+  if (!ASK_REPLIES) return;
+  const want = accountSubject() !== null && onScreen();
+  if (want === (stopAskWatch !== null)) return;
+  if (!want) {
+    stopAskWatch!();
+    stopAskWatch = null;
+    return;
+  }
+  stopAskWatch = backendClient.watch("userAsks.open", {}, (asks) => {
+    void phoneRequest("push.dismissResolvedAsks", { open: asks.map((ask) => ask.askId) }).catch(() => undefined);
+  }, () => undefined);
+}
+
 let started = false;
 
 export function startPush(): void {
   if (started) return;
   started = true;
   setCategories();
+  // The Swift that sends an ask's answer from its notification says which phone answered.
+  if (ASK_REPLIES) void phoneRequest("push.askDeviceId", { deviceId: mobileDeviceId() }).catch(() => undefined);
   onPhoneEvent<PushEvent>("push", (e) => {
     if (e.kind === "received") {
       if (e.notification?.data?.kind === USER_ASK_PUSH_KIND) void refreshUserAsks().catch(() => undefined);
@@ -391,6 +424,7 @@ export function startPush(): void {
     void processJournal();
   });
   document.addEventListener("visibilitychange", () => {
+    syncAskWatch();
     if (!onScreen()) return;
     void processJournal();
     // Permission given in Settings since: register now.
@@ -399,6 +433,7 @@ export function startPush(): void {
   });
   let wasSignedIn = false;
   const sync = () => {
+    syncAskWatch();
     const subject = accountSubject();
     if (subject) {
       wasSignedIn = true;

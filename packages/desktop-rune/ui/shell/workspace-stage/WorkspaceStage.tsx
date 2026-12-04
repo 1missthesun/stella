@@ -16,6 +16,7 @@ import { sidebarSections, useSidebarActiveTabId, useSidebarOpenTabs, type Sideba
 import { displayTabs, useDisplayPanelOpen, useDisplayTabList, useHasDisplayTabs } from "@/features/workspace-display/tab-store";
 import type { DisplayTab } from "@/features/workspace-display/types";
 import { publicDriveLink, publicFileLink, publicPeerDriveLink } from "@/features/cloud/file-share-link";
+import { deleteFromDrive } from "@/features/cloud/drive-trash";
 import { canSaveDriveFile, saveDriveFileAs } from "@/features/cloud/drive-save";
 import { copyTextToClipboard } from "@/shared/lib/clipboard";
 import { translateNow, useI18n, useT } from "@/shared/i18n";
@@ -513,7 +514,11 @@ function ViewerHeader({ item, placement, narrow, onDrag, onMinimize, onDetach, o
     else setManualLink(path);
   }, [item.payload?.kind, path]);
 
-  const remove = actions?.remove;
+  // A file in the account's own Drive deletes to Recently deleted (with Undo); a paired computer's Drive is only read here.
+  const driveDelete = useCallback(() => {
+    if (drivePath) void deleteFromDrive([drivePath]);
+  }, [drivePath]);
+  const remove = actions?.remove ?? (drivePath && !driveOwner ? driveDelete : undefined);
 
   const buildMenu: MenuBuilder = async () => {
     const sections: MenuSection[] = [];
@@ -529,6 +534,7 @@ function ViewerHeader({ item, placement, narrow, onDrag, onMinimize, onDetach, o
         })()),
       );
       sections.push([{ label: translateNow("contextMenu.copyPublicLink"), run: share }]);
+      if (drivePath && !driveOwner) sections.push([{ label: "Delete", run: driveDelete }]);
     }
     sections.push([
       ...(detached

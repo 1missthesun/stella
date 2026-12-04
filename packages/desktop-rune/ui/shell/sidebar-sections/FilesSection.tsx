@@ -17,6 +17,8 @@ import { removeCanvasHtmlItem } from "@/shell/display/canvas-tab/canvas-items";
 import { removeGeneratedMediaItem } from "@/shell/display/payload-to-tab-spec";
 import { bucketByRecency } from "@/shared/lib/recency-buckets";
 import { fileMenu } from "@/platform/context-menu";
+import { useBackendValue, useLocalOwnerMode } from "@/platform/backend/use-backend-view";
+import { deleteFromDrive, openDriveTrashTab } from "@/features/cloud/drive-trash";
 import { contextMenu } from "../../chat/context-menu";
 import { DisplayTabIcon } from "../../features/workspace-display/icons";
 import { fileFromPath } from "../../chat/attach-paths";
@@ -201,13 +203,17 @@ const FileItemRow = memo(function FileItemRow({ entry, onPick }: { entry: WorkEn
   const drive = entry.source === "drive";
   const folder = drive ? entry.folder : "";
   const onRemove = useCallback(() => forgetEntry(entry), [entry]);
+  // A Drive file is deleted from the Drive (to Recently deleted, with Undo); other rows are only taken off the list.
+  const onDelete = useCallback(() => {
+    if (entry.filePath) void deleteFromDrive([entry.filePath]);
+  }, [entry.filePath]);
   const onContextMenu = useMemo(
     () =>
       contextMenu(async () => {
         const own = drive || !entry.filePath ? [[{ label: translateNow("contextMenu.open"), run: open }]] : await fileMenu(entry.filePath, { open, image: entry.kind === "image" })();
-        return drive ? own : [...own, [{ label: translateNow("contextMenu.removeFromList"), run: onRemove }]];
+        return drive ? [...own, [{ label: "Delete", run: onDelete }]] : [...own, [{ label: translateNow("contextMenu.removeFromList"), run: onRemove }]];
       }),
-    [drive, entry.filePath, entry.kind, onRemove, open],
+    [drive, entry.filePath, entry.kind, onDelete, onRemove, open],
   );
   return (
     <ItemRow
@@ -219,7 +225,7 @@ const FileItemRow = memo(function FileItemRow({ entry, onPick }: { entry: WorkEn
       text={entry.title}
       meta={drive ? (folder ? `Drive · ${folder.split("/").pop()}` : "Drive") : "File"}
       metaTitle={drive ? `Stella Drive${folder ? ` / ${folder}` : ""}` : undefined}
-      trailing={drive ? null : <RowAction label={`Remove ${entry.title}`} icon={Icons.stella.X} iconSize={12} strokeWidth={2.2} onPress={onRemove} />}
+      trailing={drive ? <RowAction label={`Delete ${entry.title}`} icon={Icons.stella.Trash2} iconSize={13} strokeWidth={1.9} onPress={onDelete} /> : <RowAction label={`Remove ${entry.title}`} icon={Icons.stella.X} iconSize={12} strokeWidth={2.2} onPress={onRemove} />}
     />
   );
 });
@@ -594,12 +600,36 @@ export function WorkList({ section = "files", idleContent = null, embedded = fal
   return <WorkListFilesOnly section={section} idleContent={idleContent} embedded={embedded} onPick={onPick} />;
 }
 
+const TRASH_PEEK_ARGS = { limit: 1 };
+
+/** The way into Drive's Recently deleted, under the Files list while it holds anything. */
+const RecentlyDeletedLink = memo(function RecentlyDeletedLink() {
+  const tk = useTokens();
+  const l = filesLook(tk);
+  const { isCloudConversationReady } = useCloudConversationSession();
+  const localOwner = useLocalOwnerMode();
+  const trash = useBackendValue("drive.trash", isCloudConversationReady || localOwner ? TRASH_PEEK_ARGS : "skip");
+  if (!trash || trash.files === 0) return null;
+  return (
+    <row id="files-recently-deleted" role="button" label="Recently deleted" focusable shrink={false} align="center" gap={8} h={30} mx={10} mb={10} px={6} radius={radius.sm} hover={l.rowHover} focusRing={{ width: 2, offset: 0, color: tk.c.ring, radius: radius.sm }} onPress={() => void openDriveTrashTab()}>
+      <Icon icon={Icons.stella.Trash2} size={15} strokeWidth={1.75} color={tk.c.textWeak} />
+      <text {...ROW_TEXT} grow={1} minW={0} color={tk.c.textBase} nowrap truncate>
+        Recently deleted
+      </text>
+      <text {...META_TEXT} shrink={false} color={tk.c.textWeak} features="'tnum' 1">
+        {trash.files}
+      </text>
+    </row>
+  );
+});
+
 /** desktop-ui's `.work-section`: the Files section body. */
 export function FilesSection() {
   return (
     <col id="work-section" grow={1} minH={0} minW={0} clip={0}>
       <col id="work-section-body" grow={1} minH={0} minW={0} w="full" maxW={880} px={20} selfAlign="center" clip={0}>
         <WorkList section="files" />
+        <RecentlyDeletedLink />
       </col>
     </col>
   );

@@ -2,7 +2,6 @@
 
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { reportGoogleAdsDownload } from "@/components/google-ads-tag";
 import { cleanAskText, isInstallGuideId } from "@stella/contracts/install-source";
 import { installCommand } from "@/lib/downloads";
 import { detectPlatform, isPhonePlatform, type PhonePlatform, type Platform } from "@/lib/platform";
@@ -247,11 +246,9 @@ export const withGuide = (url: string, guide?: string, ask?: string): string => 
 };
 
 export function LinuxInstallOptions({
-  onSelectAsset,
   guide,
   ask,
 }: {
-  onSelectAsset?: (url: string) => void;
   guide?: string;
   ask?: string;
 }) {
@@ -273,10 +270,6 @@ export function LinuxInstallOptions({
       <a
         className="download-menu__option"
         href={deb}
-        onClick={(event) => {
-          event.preventDefault();
-          onSelectAsset?.(deb);
-        }}
       >
         <strong>Ubuntu, Debian, Mint</strong>
         <span>Open the download to install it in App Center</span>
@@ -299,10 +292,6 @@ export function LinuxInstallOptions({
       <a
         className="download-menu__option"
         href={withGuide(DOWNLOADS.linux, guide, ask)}
-        onClick={(event) => {
-          event.preventDefault();
-          onSelectAsset?.(withGuide(DOWNLOADS.linux, guide, ask));
-        }}
       >
         <strong>Launcher (x64)</strong>
         <span>Direct download — you run chmod +x yourself</span>
@@ -310,10 +299,6 @@ export function LinuxInstallOptions({
       <a
         className="download-menu__option"
         href={withGuide(DOWNLOADS.linuxArm64, guide, ask)}
-        onClick={(event) => {
-          event.preventDefault();
-          onSelectAsset?.(withGuide(DOWNLOADS.linuxArm64, guide, ask));
-        }}
       >
         <strong>Launcher (arm64)</strong>
         <span>Direct download — you run chmod +x yourself</span>
@@ -438,7 +423,6 @@ export function DownloadButton({
       <LinuxMenu>
         <div className="download-menu__options">
           <LinuxInstallOptions
-            onSelectAsset={(url) => reportGoogleAdsDownload(url)}
             {...(guide ? { guide } : {})}
             {...(ask ? { ask } : {})}
           />
@@ -454,10 +438,6 @@ export function DownloadButton({
     <a
       className="button button--primary button--download"
       href={url}
-      onClick={(event) => {
-        event.preventDefault();
-        reportGoogleAdsDownload(url);
-      }}
       aria-label={ariaLabels[platform]}
       title={ariaLabels[platform]}
     >

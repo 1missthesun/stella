@@ -13,9 +13,9 @@
  * A database registered here turns its automatic checkpoints off, and one worker thread per
  * process checkpoints it with its own connection: PASSIVE, which never waits for nor blocks a
  * reader or writer, once the WAL holds SQLite's default 1,000 frames or has had frames waiting
- * for a while. The thread reads the frame counts from the WAL index (`-shm`) header, so an idle
- * database costs it no SQLite call. If the thread can't start or dies, the registered
- * connections get their automatic checkpoints back.
+ * for a while. The thread inspects `-wal` metadata via `stat()` (never opening/closing `-shm`,
+ * which would drop POSIX fcntl WAL locks), so an idle database costs it no SQLite call. If the
+ * thread can't start or dies, the registered connections get their automatic checkpoints back.
  */
 
 import { Worker } from "node:worker_threads";
@@ -29,6 +29,8 @@ const CHECKPOINT_FRAMES = 1_000;
 const IDLE_CHECKPOINT_MS = 10_000;
 const POLL_MS = 250;
 const IDLE_POLL_MS = 1_000;
+/** Delayed verification probe after a clean PASSIVE to catch same-size/same-mtime stat collisions. */
+const VERIFY_CLEAN_MS = 2_000;
 const CLOSE_IDLE_DB_MS = 30_000;
 /** 24-byte WAL frame header + default 4096-byte page size. */
 const WAL_FRAME_BYTES = 4_120;
@@ -39,7 +41,7 @@ const WORKER_SOURCE = `
 const { parentPort, workerData } = require("node:worker_threads");
 const { Database } = require("bun:sqlite");
 const fs = require("node:fs");
-const { frames, idleMs, pollMs, idlePollMs, closeIdleDbMs, walFrameBytes, slowMs } = workerData;
+const { frames, idleMs, pollMs, idlePollMs, verifyCleanMs, closeIdleDbMs, walFrameBytes, slowMs } = workerData;
 const thresholdBytes = BigInt(frames) * BigInt(walFrameBytes);
 const watched = new Map();
 let timer = null;
@@ -54,6 +56,21 @@ const walStat = (file) => {
     return { size: info.size, mtimeNs: info.mtimeNs, ino: info.ino };
   } catch {
     return null;
+  }
+};
+
+const sameStat = (a, b) =>
+  Boolean(a && b && a.size === b.size && a.mtimeNs === b.mtimeNs && a.ino === b.ino);
+
+const adoptStat = (entry, st) => {
+  if (st) {
+    entry.size = st.size;
+    entry.mtimeNs = st.mtimeNs;
+    entry.ino = st.ino;
+  } else {
+    entry.size = 0n;
+    entry.mtimeNs = 0n;
+    entry.ino = 0n;
   }
 };
 
@@ -79,62 +96,123 @@ const schedule = (ms) => {
   timer = setInterval(tick, ms);
 };
 
+const runPassive = (file, entry) => {
+  const before = walStat(file);
+  const started = performance.now();
+  let result;
+  try {
+    if (!entry.db) {
+      entry.db = new Database(file, { readwrite: true, create: false });
+      entry.db.run("PRAGMA busy_timeout = 0");
+    }
+    result = entry.db.query("PRAGMA wal_checkpoint(PASSIVE)").get();
+  } catch (error) {
+    close(entry);
+    parentPort.postMessage({ type: "failed", file, error: String(error && error.message || error) });
+    return null;
+  }
+  const ms = performance.now() - started;
+  const after = walStat(file);
+  const busy = Number(result && result.busy || 0);
+  const logFrames = Number(result && result.log || 0);
+  const checkpointed = Number(result && result.checkpointed || 0);
+  if (ms >= slowMs) {
+    parentPort.postMessage({ type: "slow", file, ms: Math.round(ms), frames: logFrames });
+  }
+  return {
+    before,
+    after,
+    busy,
+    logFrames,
+    checkpointed,
+    complete: busy === 0 && checkpointed >= logFrames,
+    unchanged: !after || after.size === 0n || sameStat(before, after),
+  };
+};
+
 const tick = () => {
   const now = Date.now();
   let anyPending = false;
   for (const [file, entry] of watched) {
     const state = walStat(file);
     if (!state || state.size === 0n) {
-      entry.size = 0n;
-      entry.mtimeNs = 0n;
-      entry.ino = 0n;
+      adoptStat(entry, null);
       entry.clean = true;
+      entry.verifiedClean = true;
+      entry.recheck = false;
       if (entry.db && now - entry.lastActivityAt >= closeIdleDbMs) close(entry);
       continue;
     }
-    if (state.size !== entry.size || state.mtimeNs !== entry.mtimeNs || state.ino !== entry.ino) {
-      entry.size = state.size;
-      entry.mtimeNs = state.mtimeNs;
-      entry.ino = state.ino;
+    if (!sameStat(state, entry)) {
+      adoptStat(entry, state);
       entry.changedAt = now;
       entry.lastActivityAt = now;
       entry.clean = false;
+      entry.verifiedClean = false;
+      entry.recheck = false;
     }
     if (entry.clean) {
+      if (!entry.verifiedClean) {
+        if (now - entry.lastProbeAt < verifyCleanMs) {
+          anyPending = true;
+          continue;
+        }
+        const probe = runPassive(file, entry);
+        if (!probe) {
+          anyPending = true;
+          continue;
+        }
+        const doneAt = Date.now();
+        entry.lastActivityAt = doneAt;
+        adoptStat(entry, probe.after);
+        if (probe.complete && probe.unchanged) {
+          if (!probe.after || probe.after.size === 0n || probe.logFrames === entry.lastLogFrames) {
+            entry.verifiedClean = true;
+          } else {
+            // Hidden frames from a same-size/same-mtime stat collision were just backfilled; verify once more after quiescence.
+            entry.lastLogFrames = probe.logFrames;
+            entry.lastProbeAt = doneAt;
+            anyPending = true;
+          }
+        } else {
+          entry.clean = false;
+          entry.verifiedClean = false;
+          entry.recheck = probe.complete && !probe.unchanged;
+          entry.changedAt = doneAt;
+          anyPending = true;
+        }
+        continue;
+      }
       if (entry.db && now - entry.lastActivityAt >= closeIdleDbMs) close(entry);
       continue;
     }
     anyPending = true;
-    if (state.size < thresholdBytes && now - entry.changedAt < idleMs) continue;
-    const started = performance.now();
-    let result;
-    try {
-      if (!entry.db) {
-        entry.db = new Database(file, { readwrite: true, create: false });
-        entry.db.run("PRAGMA busy_timeout = 0");
-      }
-      result = entry.db.query("PRAGMA wal_checkpoint(PASSIVE)").get();
-    } catch (error) {
-      close(entry);
-      parentPort.postMessage({ type: "failed", file, error: String(error && error.message || error) });
-      continue;
-    }
-    const ms = performance.now() - started;
-    entry.lastActivityAt = Date.now();
-    const after = walStat(file);
-    if (after) {
-      entry.size = after.size;
-      entry.mtimeNs = after.mtimeNs;
-      entry.ino = after.ino;
-    }
-    const busy = Number(result && result.busy || 0);
-    const logFrames = Number(result && result.log || 0);
-    const checkpointed = Number(result && result.checkpointed || 0);
-    if (busy === 0 && checkpointed >= logFrames) {
+    if (!entry.recheck && state.size < thresholdBytes && now - entry.changedAt < idleMs) continue;
+    const pass = runPassive(file, entry);
+    if (!pass) continue;
+    const doneAt = Date.now();
+    entry.lastActivityAt = doneAt;
+    adoptStat(entry, pass.after);
+    if (pass.complete && pass.unchanged) {
       entry.clean = true;
-    }
-    if (ms >= slowMs) {
-      parentPort.postMessage({ type: "slow", file, ms: Math.round(ms), frames: logFrames });
+      entry.verifiedClean = !pass.after || pass.after.size === 0n;
+      entry.recheck = false;
+      entry.lastLogFrames = pass.logFrames;
+      entry.lastProbeAt = doneAt;
+    } else {
+      entry.clean = false;
+      entry.verifiedClean = false;
+      if (pass.complete && !pass.unchanged) {
+        // A concurrent commit landed while PASSIVE was copying its earlier snapshot: retry on the next poll tick.
+        if (!entry.recheck) {
+          entry.recheck = true;
+        } else {
+          entry.recheck = false;
+          entry.changedAt = doneAt;
+        }
+      } else {
+        entry.recheck = false;
+      }
     }
   }
   schedule(anyPending ? pollMs : idlePollMs);
@@ -151,7 +229,11 @@ parentPort.on("message", (message) => {
         ino: -1n,
         changedAt: now,
         lastActivityAt: now,
+        lastProbeAt: 0,
+        lastLogFrames: -1,
         clean: false,
+        verifiedClean: false,
+        recheck: false,
       });
     }
     schedule(pollMs);
@@ -210,6 +292,7 @@ const ensureWorker = (): Worker | null => {
         idleMs: IDLE_CHECKPOINT_MS,
         pollMs: POLL_MS,
         idlePollMs: IDLE_POLL_MS,
+        verifyCleanMs: VERIFY_CLEAN_MS,
         closeIdleDbMs: CLOSE_IDLE_DB_MS,
         walFrameBytes: WAL_FRAME_BYTES,
         slowMs: SLOW_CHECKPOINT_MS,

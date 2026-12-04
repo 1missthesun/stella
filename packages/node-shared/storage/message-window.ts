@@ -30,6 +30,8 @@ import {
 
 const MAX_VISIBLE_MESSAGE_WINDOW = 500;
 const BATCH_TOOL_GAP_MAX_SPAN = 48;
+/** Fallback chunk size when the SQLite driver does not expose `.iterate()`. */
+const BATCH_TOOL_FALLBACK_CHUNK = 8;
 
 export type ChatMessageRecord = LocalChatEventRecord & {
   toolEvents: LocalChatEventRecord[];
@@ -427,40 +429,64 @@ export class MessageWindowReader {
       params.push(...k.params);
     }
     const select = `SELECT ${ENTRY_SELECT} FROM entry WHERE ${clauses.join(" AND ")}`;
-    const headProbeRows = this.cached
-      .prepare(
-        `${select} ORDER BY entry.seq ASC LIMIT ${EAGER_TOOL_EVENT_LIMIT + 1}`,
-      )
-      .all(...params) as EntryRow[];
-    const eventCountTruncated = headProbeRows.length > EAGER_TOOL_EVENT_LIMIT;
-    const headRows = eventCountTruncated
-      ? headProbeRows.slice(0, EAGER_TOOL_EVENT_SIDE_LIMIT)
-      : headProbeRows;
-    const tailRows = eventCountTruncated
-      ? (this.cached
-          .prepare(
-            `${select} ORDER BY entry.seq DESC LIMIT ${EAGER_TOOL_EVENT_SIDE_LIMIT}`,
-          )
-          .all(...params) as EntryRow[])
-      : [];
-    const rowsById = new Map<string, EntryRow>();
-    for (const row of [...headRows, ...tailRows]) rowsById.set(row._id, row);
-    let payloadProjected = false;
-    const events = [...rowsById.values()]
-      .map((row) => {
-        const projected = projectLocalChatUpdateEventWithMetadata(
-          this.log.deserializeEventRow(row),
-          row.payloadJson,
-        );
-        payloadProjected ||= projected.payloadProjected;
-        return projected.event;
-      })
-      .sort((a, b) =>
-        compareTimelineCursor(
-          { timestamp: a.timestamp, id: a._id, sequence: a.sequence },
-          { timestamp: b.timestamp, id: b._id, sequence: b.sequence },
-        ),
+    const headStmt = this.cached.prepare(
+      `${select} ORDER BY entry.seq ASC LIMIT ${EAGER_TOOL_EVENT_LIMIT + 1}`,
+    );
+    const headIter = (
+      headStmt.iterate
+        ? headStmt.iterate(...params)
+        : (headStmt.all(...params) as EntryRow[])
+    ) as Iterable<EntryRow>;
+    const projectedHead: Array<{
+      event: LocalChatEventRecord;
+      payloadProjected: boolean;
+    }> = [];
+    let eventCountTruncated = false;
+    for (const row of headIter) {
+      if (projectedHead.length >= EAGER_TOOL_EVENT_LIMIT) {
+        eventCountTruncated = true;
+        break;
+      }
+      projectedHead.push(this.projectSingleToolRow(row));
+    }
+    const keptById = new Map<
+      string,
+      { event: LocalChatEventRecord; payloadProjected: boolean }
+    >();
+    const headLimit = eventCountTruncated
+      ? EAGER_TOOL_EVENT_SIDE_LIMIT
+      : projectedHead.length;
+    for (let i = 0; i < headLimit; i += 1) {
+      const item = projectedHead[i]!;
+      keptById.set(item.event._id, item);
+    }
+    if (eventCountTruncated) {
+      const tailStmt = this.cached.prepare(
+        `${select} ORDER BY entry.seq DESC LIMIT ${EAGER_TOOL_EVENT_SIDE_LIMIT}`,
       );
+      const tailIter = (
+        tailStmt.iterate
+          ? tailStmt.iterate(...params)
+          : (tailStmt.all(...params) as EntryRow[])
+      ) as Iterable<EntryRow>;
+      for (const row of tailIter) {
+        if (keptById.has(row._id)) continue;
+        const item = this.projectSingleToolRow(row);
+        keptById.set(item.event._id, item);
+      }
+    }
+    let payloadProjected = false;
+    const events: LocalChatEventRecord[] = [];
+    for (const item of keptById.values()) {
+      payloadProjected ||= item.payloadProjected;
+      events.push(item.event);
+    }
+    events.sort((a, b) =>
+      compareTimelineCursor(
+        { timestamp: a.timestamp, id: a._id, sequence: a.sequence },
+        { timestamp: b.timestamp, id: b._id, sequence: b.sequence },
+      ),
+    );
     return {
       events,
       totalCount: eventCountTruncated ? events.length + 1 : events.length,
@@ -469,13 +495,25 @@ export class MessageWindowReader {
     };
   }
 
-  private projectBoundedGapRows(rows: EntryRow[]): {
+  private projectSingleToolRow(row: EntryRow): {
+    event: LocalChatEventRecord;
+    payloadProjected: boolean;
+  } {
+    return projectLocalChatUpdateEventWithMetadata(
+      this.log.deserializeEventRow(row),
+      row.payloadJson,
+    );
+  }
+
+  private finalizeProjectedGap(
+    items: Array<{ event: LocalChatEventRecord; payloadProjected: boolean }>,
+  ): {
     events: LocalChatEventRecord[];
     totalCount: number;
     eventCountTruncated: boolean;
     detailTruncated: boolean;
   } {
-    if (rows.length === 0) {
+    if (items.length === 0) {
       return {
         events: [],
         totalCount: 0,
@@ -483,21 +521,33 @@ export class MessageWindowReader {
         detailTruncated: false,
       };
     }
-    const eventCountTruncated = rows.length > EAGER_TOOL_EVENT_LIMIT;
+    if (items.length > 1) {
+      items.sort((a, b) =>
+        compareTimelineCursor(
+          {
+            timestamp: a.event.timestamp,
+            id: a.event._id,
+            sequence: a.event.sequence,
+          },
+          {
+            timestamp: b.event.timestamp,
+            id: b.event._id,
+            sequence: b.event.sequence,
+          },
+        ),
+      );
+    }
+    const eventCountTruncated = items.length > EAGER_TOOL_EVENT_LIMIT;
     const selected = eventCountTruncated
       ? [
-          ...rows.slice(0, EAGER_TOOL_EVENT_SIDE_LIMIT),
-          ...rows.slice(rows.length - EAGER_TOOL_EVENT_SIDE_LIMIT),
+          ...items.slice(0, EAGER_TOOL_EVENT_SIDE_LIMIT),
+          ...items.slice(items.length - EAGER_TOOL_EVENT_SIDE_LIMIT),
         ]
-      : rows;
+      : items;
     let payloadProjected = false;
-    const events = selected.map((row) => {
-      const projected = projectLocalChatUpdateEventWithMetadata(
-        this.log.deserializeEventRow(row),
-        row.payloadJson,
-      );
-      payloadProjected ||= projected.payloadProjected;
-      return projected.event;
+    const events = selected.map((item) => {
+      payloadProjected ||= item.payloadProjected;
+      return item.event;
     });
     return {
       events,
@@ -536,7 +586,7 @@ export class MessageWindowReader {
       key: string;
       startSeq: number;
       endSeq: number;
-      rows: EntryRow[];
+      items: Array<{ event: LocalChatEventRecord; payloadProjected: boolean }>;
     }> = [];
     const largeRanges: Array<{
       key: string;
@@ -571,7 +621,7 @@ export class MessageWindowReader {
             key: range.key,
             startSeq,
             endSeq,
-            rows: [],
+            items: [],
           });
           continue;
         }
@@ -582,33 +632,60 @@ export class MessageWindowReader {
     if (smallRanges.length > 0) {
       // CROSS JOIN forces json_each on the outer loop so SQLite seeks directly into each
       // (startSeq, endSeq) interval on the clustered PK (conversation_id, seq) with zero
-      // dead rows scanned between sparse ranges and no temp B-tree sort.
-      const pairs = smallRanges.map((r) => [r.startSeq, r.endSeq]);
-      const rows = this.cached
-        .prepare(
-          `SELECT r.key AS rangeIndex, ${ENTRY_SELECT}
-           FROM json_each(?) AS r
-           CROSS JOIN entry
-             ON entry.conversation_id = ?
-            AND entry.seq > json_extract(r.value, '$[0]')
-            AND entry.seq < json_extract(r.value, '$[1]')
-            AND entry.type IN (${placeholders(TOOL_EVENT_TYPES)})`,
-        )
-        .all(
+      // dead rows scanned between sparse ranges. Stream via `.iterate()` and project each row
+      // immediately so only one raw payload_json is live in memory at a time (bounded RSS).
+      const batchStmt = this.cached.prepare(
+        `SELECT r.key AS rangeIndex, ${ENTRY_SELECT}
+         FROM json_each(?) AS r
+         CROSS JOIN entry
+           ON entry.conversation_id = ?
+          AND entry.seq > json_extract(r.value, '$[0]')
+          AND entry.seq < json_extract(r.value, '$[1]')
+          AND entry.type IN (${placeholders(TOOL_EVENT_TYPES)})`,
+      );
+      if (typeof batchStmt.iterate === "function") {
+        const pairs = smallRanges.map((r) => [r.startSeq, r.endSeq]);
+        const iter = batchStmt.iterate(
           JSON.stringify(pairs),
           conversationId,
           ...TOOL_EVENT_TYPES,
-        ) as Array<EntryRow & { rangeIndex: number }>;
-      for (let i = 0; i < rows.length; i += 1) {
-        const row = rows[i]!;
-        smallRanges[row.rangeIndex]!.rows.push(row);
-      }
-      for (let i = 0; i < smallRanges.length; i += 1) {
-        const target = smallRanges[i]!;
-        if (target.rows.length > 1) {
-          target.rows.sort((a, b) => a.sequence - b.sequence);
+        ) as IterableIterator<EntryRow & { rangeIndex: number }>;
+        for (const row of iter) {
+          smallRanges[row.rangeIndex]!.items.push(
+            this.projectSingleToolRow(row),
+          );
         }
-        results.set(target.key, this.projectBoundedGapRows(target.rows));
+        for (let i = 0; i < smallRanges.length; i += 1) {
+          const target = smallRanges[i]!;
+          results.set(target.key, this.finalizeProjectedGap(target.items));
+          target.items.length = 0;
+        }
+      } else {
+        for (
+          let offset = 0;
+          offset < smallRanges.length;
+          offset += BATCH_TOOL_FALLBACK_CHUNK
+        ) {
+          const chunk = smallRanges.slice(
+            offset,
+            offset + BATCH_TOOL_FALLBACK_CHUNK,
+          );
+          const pairs = chunk.map((r) => [r.startSeq, r.endSeq]);
+          const rows = batchStmt.all(
+            JSON.stringify(pairs),
+            conversationId,
+            ...TOOL_EVENT_TYPES,
+          ) as Array<EntryRow & { rangeIndex: number }>;
+          for (let i = 0; i < rows.length; i += 1) {
+            const row = rows[i]!;
+            chunk[row.rangeIndex]!.items.push(this.projectSingleToolRow(row));
+          }
+          for (let i = 0; i < chunk.length; i += 1) {
+            const target = chunk[i]!;
+            results.set(target.key, this.finalizeProjectedGap(target.items));
+            target.items.length = 0;
+          }
+        }
       }
     }
 

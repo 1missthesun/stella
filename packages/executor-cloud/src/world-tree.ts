@@ -183,10 +183,11 @@ export const listWorldTree = async (
       let sha256: string | undefined;
       if (kind === "file" && stat.size > WORLD_FILE_LIMIT_BYTES) {
         oversized.push(child);
-        const prior = previous[child];
-        if (prior) {
-          entries.push({ path: child, ...prior });
-          index[child] = prior;
+        // The last saved version stays, a whole folder when the big file took one's place.
+        for (const [kept, prior] of Object.entries(previous)) {
+          if (kept !== child && !kept.startsWith(`${child}/`)) continue;
+          entries.push({ path: kept, ...prior });
+          index[kept] = prior;
         }
         continue;
       }

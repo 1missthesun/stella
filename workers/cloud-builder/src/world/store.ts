@@ -203,6 +203,10 @@ const sameWorldContent = (
 ): boolean =>
   existing.kind === incoming.kind &&
   existing.mode === incoming.mode &&
+  // A file or link whose time alone changed is kept; within 1 ms is float rounding on the container's side.
+  (existing.kind === "dir" ||
+    incoming.mtime === undefined ||
+    Math.abs(existing.mtime - incoming.mtime) <= 1) &&
   (existing.kind === "dir" ||
     (existing.kind === "file" &&
       existing.sha256 === incoming.sha256 &&
@@ -322,7 +326,7 @@ const tarHeader = (
   return header;
 };
 
-const paxRecord = (key: "path" | "linkpath", value: string): Uint8Array => {
+const paxRecord = (key: "path" | "linkpath" | "mtime", value: string): Uint8Array => {
   const body = `${key}=${value}\n`;
   let length = encoder.encode(`0 ${body}`).byteLength;
   for (;;) {
@@ -342,6 +346,10 @@ const paxPayload = (entry: WorldEntry): Uint8Array | null => {
     encoder.encode(entry.target ?? "").byteLength > 100
   ) {
     records.push(paxRecord("linkpath", entry.target ?? ""));
+  }
+  // The ustar header holds whole seconds; milliseconds ride in a PAX record so a restore keeps them.
+  if (entry.mtime % 1000 !== 0) {
+    records.push(paxRecord("mtime", `${Math.floor(entry.mtime / 1000)}.${String(entry.mtime % 1000).padStart(3, "0")}`));
   }
   if (records.length === 0) return null;
   const payload = new Uint8Array(
@@ -1109,13 +1117,15 @@ export class WorldSqlStore implements WorldToolFileApi {
 
   async readFile(
     input: string,
-    options: { offset?: number; length?: number } = {},
+    options: { offset?: number; length?: number; sha256?: string } = {},
   ): Promise<Uint8Array | null> {
     const path = normalizeWorldPath(input);
     const row = this.entryRow(path, this.liveManifest());
     if (!row) return null;
     if (row.kind !== "file" || !row.blob_sha256)
       throw new Error(`Path is not a file: ${path}`);
+    // A read pinned to one version finds nothing once the file holds another.
+    if (options.sha256 !== undefined && row.blob_sha256 !== options.sha256) return null;
     if (
       options.offset !== undefined &&
       (!Number.isSafeInteger(options.offset) || options.offset < 0)
@@ -1676,7 +1686,11 @@ export class WorldSqlStore implements WorldToolFileApi {
           };
         }
       } else {
-        await this.commitStagedBlob(uploadId, expectedSha256, size);
+        const mismatch = await this.commitStagedBlob(uploadId, expectedSha256, size);
+        if (mismatch !== null) {
+          this.sql.exec("DELETE FROM world_upload_parts WHERE upload_id = ?", uploadId);
+          return { sha256: expectedSha256, accepted: false, error: `sha256 mismatch: received ${mismatch}` };
+        }
       }
       if (stageInSqlite) {
         this.sql.exec(
@@ -1697,10 +1711,15 @@ export class WorldSqlStore implements WorldToolFileApi {
     }
   }
 
-  /** Moves a blob staged chunk by chunk in `world_upload_parts` to R2 and records it. */
-  private async commitStagedBlob(uploadId: string, sha256: string, size: number): Promise<void> {
+  /**
+   * Moves a blob staged chunk by chunk in `world_upload_parts` to R2 and records it. The bytes are hashed as they
+   * stream to R2, so what is recorded under `sha256` is exactly what was checked; a mismatch removes the object and
+   * returns what was received instead.
+   */
+  private async commitStagedBlob(uploadId: string, sha256: string, size: number): Promise<string | null> {
     const r2Stream = new FixedLengthStream(size);
     const chunkCount = Math.ceil(size / WORLD_CHUNK_BYTES);
+    const hasher = new IncrementalSha256();
     let part = 0;
     const staged = new ReadableStream<Uint8Array>({
       pull: (controller) => {
@@ -1716,27 +1735,39 @@ export class WorldSqlStore implements WorldToolFileApi {
           )
           .one();
         part += 1;
-        controller.enqueue(byteView(row.bytes));
+        const bytes = byteView(row.bytes);
+        hasher.update(bytes);
+        controller.enqueue(bytes);
       },
     });
     const r2Key = this.newScopedR2Key(sha256);
     try {
       await Promise.all([staged.pipeTo(r2Stream.writable), this.bucket.put(r2Key, r2Stream.readable)]);
+      const received = hasher.digestHex();
+      if (received !== sha256) {
+        await this.bucket.delete(r2Key).catch(() => undefined);
+        return received;
+      }
+      const inserted = this.sql.exec(
+        "INSERT OR IGNORE INTO world_blobs(sha256, size, storage, r2_key) VALUES (?, ?, 'r2', ?)",
+        sha256,
+        size,
+        r2Key,
+      );
+      if (inserted.rowsWritten === 0) {
+        // Another overlapping upload won; clean up only this attempt's unique key.
+        await this.bucket.delete(r2Key).catch(() => undefined);
+      }
+      return null;
     } catch (error) {
+      // Nothing indexes this attempt's key yet, so it goes with the failure.
       await this.bucket.delete(r2Key).catch(() => undefined);
       throw error;
     }
-    const inserted = this.sql.exec(
-      "INSERT OR IGNORE INTO world_blobs(sha256, size, storage, r2_key) VALUES (?, ?, 'r2', ?)",
-      sha256,
-      size,
-      r2Key,
-    );
-    if (inserted.rowsWritten === 0) {
-      // Another overlapping upload won; clean up only this attempt's unique key.
-      await this.bucket.delete(r2Key).catch(() => undefined);
-    }
   }
+
+  /** Uploads whose last piece is being checked and stored; another piece for one waits for that outcome. */
+  private readonly finalizingParts = new Set<string>();
 
   /**
    * One piece of a blob too large for one request (the edge refuses request bodies over 100 MB). Pieces start on a
@@ -1772,10 +1803,32 @@ export class WorldSqlStore implements WorldToolFileApi {
       this.pinBlob(sha256);
       return offset + length === size ? { sha256, accepted: true } : null;
     }
-    if (this.sql.databaseSize + length > WORLD_DATABASE_BUDGET_BYTES) {
+    const uploadId = `part:${sha256}:${size}`;
+    if (this.finalizingParts.has(uploadId)) {
+      // Its last piece is being stored; the push that sent this one finds the blob stored when it asks again.
+      await stream.cancel().catch(() => undefined);
+      return null;
+    }
+    const first = offset / WORLD_CHUNK_BYTES;
+    const last = first + Math.ceil(length / WORLD_CHUNK_BYTES) - 1;
+    const restaged = this.sql
+      .exec<{ bytes: number }>(
+        "SELECT COALESCE(SUM(length(bytes)), 0) AS bytes FROM world_upload_parts WHERE upload_id = ? AND ordinal BETWEEN ? AND ?",
+        uploadId,
+        first,
+        last,
+      )
+      .one().bytes;
+    if (this.sql.databaseSize + length - restaged > WORLD_DATABASE_BUDGET_BYTES) {
+      await stream.cancel().catch(() => undefined);
       throw new Error("world_quota_exceeded");
     }
-    const uploadId = `part:${sha256}:${size}`;
+    // Recorded before the first chunk, so pieces of an upload cut off mid-way are always found and swept.
+    this.sql.exec(
+      "INSERT INTO world_meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+      `${UPLOAD_PART_META}${uploadId}`,
+      String(this.now()),
+    );
     const reader = new WorldBlobStreamReader(stream, length);
     for (let at = 0, ordinal = offset / WORLD_CHUNK_BYTES; at < length; ordinal += 1) {
       const chunkLength = Math.min(WORLD_CHUNK_BYTES, length - at);
@@ -1792,11 +1845,7 @@ export class WorldSqlStore implements WorldToolFileApi {
     if (await reader.readExact(1, { allowEnd: true })) {
       throw new Error("World blob part exceeds its declared length.");
     }
-    this.sql.exec(
-      "INSERT INTO world_meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-      `${UPLOAD_PART_META}${uploadId}`,
-      String(this.now()),
-    );
+    if (this.finalizingParts.has(uploadId)) return null;
     const chunkCount = Math.ceil(size / WORLD_CHUNK_BYTES);
     const staged = this.sql
       .exec<{ count: number }>("SELECT COUNT(*) AS count FROM world_upload_parts WHERE upload_id = ?", uploadId)
@@ -1806,30 +1855,29 @@ export class WorldSqlStore implements WorldToolFileApi {
       this.sql.exec("DELETE FROM world_upload_parts WHERE upload_id = ?", uploadId);
       this.sql.exec("DELETE FROM world_meta WHERE key = ?", `${UPLOAD_PART_META}${uploadId}`);
     };
-    const hasher = new IncrementalSha256();
-    for (let ordinal = 0; ordinal < chunkCount; ordinal += 1) {
-      const row = this.sql
-        .exec<{ bytes: ArrayBuffer }>(
-          "SELECT bytes FROM world_upload_parts WHERE upload_id = ? AND ordinal = ?",
-          uploadId,
-          ordinal,
-        )
-        .toArray()[0];
-      if (!row) return null;
-      hasher.update(byteView(row.bytes));
-    }
-    const received = hasher.digestHex();
-    if (received !== sha256) {
-      discard();
-      return { sha256, accepted: false, error: `sha256 mismatch: received ${received}` };
-    }
+    // One finalizer per upload: other pieces arriving meanwhile change nothing it reads.
+    this.finalizingParts.add(uploadId);
+    let mismatch: string | null;
     try {
-      await this.commitStagedBlob(uploadId, sha256, size);
+      mismatch = await this.commitStagedBlob(uploadId, sha256, size);
     } finally {
       discard();
+      this.finalizingParts.delete(uploadId);
+    }
+    if (mismatch !== null) {
+      return { sha256, accepted: false, error: `sha256 mismatch: received ${mismatch}` };
     }
     this.pinBlob(sha256);
     return { sha256, accepted: true };
+  }
+
+  /** Whether pieces of an unfinished upload are waiting, which keeps the sweep coming back for them. */
+  hasBlobParts(): boolean {
+    return (
+      this.sql
+        .exec("SELECT 1 FROM world_meta WHERE key > ? AND key < ? LIMIT 1", UPLOAD_PART_META, `${UPLOAD_PART_META.slice(0, -1)};`)
+        .toArray().length > 0
+    );
   }
 
   /** Drops pieces of blobs whose upload stopped more than a day ago. */

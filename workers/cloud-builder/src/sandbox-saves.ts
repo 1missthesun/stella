@@ -20,15 +20,18 @@ export const SANDBOX_SAVES_HOST = "saves.stella.internal";
  * Mounts the saves at boot; a failure leaves the folder empty and the container working. The daemon must not hold the
  * boot command's output open, or the boot waits on it forever.
  */
-export const MOUNT_SAVES_SCRIPT = `set -eu
-mounted() { grep -qs " ${CLOUD_SAVES_ROOT} fuse" /proc/mounts; }
+export const MOUNT_SAVES_SCRIPT = `set -u
+mounted() { grep -qs " ${CLOUD_SAVES_ROOT} fuse.stella-saves " /proc/mounts && ls ${CLOUD_SAVES_ROOT} >/dev/null 2>&1; }
 if mounted; then exit 0; fi
 mkdir -p ${CLOUD_SAVES_ROOT}
 chmod 0755 ${CLOUD_SAVES_ROOT}
-command -v stella-saves-fs >/dev/null
-setsid stella-saves-fs --url http://${SANDBOX_SAVES_HOST} --mount ${CLOUD_SAVES_ROOT} --uid 42424 --gid 42424 \\
-  </dev/null >/run/stella-saves-mount.log 2>&1 &
-for _ in $(seq 1 50); do if mounted; then exit 0; fi; sleep 0.1; done
+if command -v stella-saves-fs >/dev/null; then
+  setsid stella-saves-fs --url http://${SANDBOX_SAVES_HOST} --mount ${CLOUD_SAVES_ROOT} --uid 42424 --gid 42424 \\
+    </dev/null >/run/stella-saves-mount.log 2>&1 &
+  for _ in $(seq 1 50); do if mounted; then exit 0; fi; sleep 0.1; done
+fi
+# Hidden under the mount when it works; seen in its place when it doesn't, so empty never reads as "no saves".
+printf '%s\\n' "Earlier tasks' saves could not be opened in this sandbox, so they are not listed here. They are still stored; a new task usually sees them." > ${CLOUD_SAVES_ROOT}/SAVES-UNAVAILABLE.txt 2>/dev/null || true
 cat /run/stella-saves-mount.log >&2 2>/dev/null || true
 exit 1
 `;
@@ -37,7 +40,7 @@ type SavesProps = { world: string };
 
 const LIST_PAGE = 1000;
 
-type ListedEntry = { name: string; kind: string; mode: number; mtime: number; size: number; target?: string };
+type ListedEntry = { name: string; kind: string; mode: number; mtime: number; size: number; target?: string; sha?: string };
 
 const listed = (entry: WorldEntry): ListedEntry => ({
   name: entry.path.slice(entry.path.lastIndexOf("/") + 1),
@@ -46,6 +49,7 @@ const listed = (entry: WorldEntry): ListedEntry => ({
   mtime: entry.mtime,
   size: entry.kind === "file" ? entry.size : 0,
   ...(entry.kind === "symlink" && entry.target !== undefined ? { target: entry.target } : {}),
+  ...(entry.kind === "file" && entry.sha256 ? { sha: entry.sha256 } : {}),
 });
 
 /** A save-relative path from the query, or null when it could leave the saves. */
@@ -113,6 +117,9 @@ export class SandboxSaves extends WorkerEntrypoint<Env, SavesProps> {
     if (url.pathname !== "/_/read" || segments.length < 2) return notFound();
     const entry = (await world.stat(stored)) as WorldEntry | null;
     if (!entry || entry.kind !== "file") return notFound();
+    // The mount pins each open file to the version it listed; another version is a conflict, never mixed in.
+    const pinned = url.searchParams.get("sha") || undefined;
+    if (pinned !== undefined && entry.sha256 !== pinned) return new Response(null, { status: 409 });
     const range = parseRange(request.headers.get("range"), entry.size);
     if (range === "invalid") {
       return new Response(null, { status: 416, headers: { "content-range": `bytes */${entry.size}` } });
@@ -136,7 +143,7 @@ export class SandboxSaves extends WorkerEntrypoint<Env, SavesProps> {
           return;
         }
         const length = Math.min(WORLD_READ_LIMIT_BYTES, end - offset + 1);
-        const bytes = (await world.readFile(stored, { offset, length })) as Uint8Array | null;
+        const bytes = (await world.readFile(stored, { offset, length, sha256: entry.sha256 })) as Uint8Array | null;
         if (!bytes || bytes.byteLength === 0) {
           controller.error(new Error(`${CLOUD_SAVES_ROOT}/${segments.join("/")} changed while it was read.`));
           return;

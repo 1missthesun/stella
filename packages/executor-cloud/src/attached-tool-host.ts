@@ -61,6 +61,7 @@ import {
 import {
   pullWorldProjection,
   pushWorldProjection,
+  notSavedNotice,
   takeWorldSyncTiming,
   worldBaseEstablished,
   worldHoldsView,
@@ -228,10 +229,6 @@ export const serializeToolResult = (
   authorizedImages: serializeImages(result),
 });
 
-const notSavedNotice = (paths: readonly string[]): string => {
-  const named = paths.slice(0, 5).join(", ") + (paths.length > 5 ? ` and ${paths.length - 5} more` : "");
-  return `NOT SAVED: ${named} ${paths.length === 1 ? "is" : "are"} over the 256 MiB per-file limit, so ${paths.length === 1 ? "it exists" : "they exist"} only in this sandbox (everything else was saved). Split or compress ${paths.length === 1 ? "it" : "them"} to keep ${paths.length === 1 ? "it" : "them"}.`;
-};
 
 const appendSyncNotices = (
   result: SerializedAgentToolResult,
@@ -251,7 +248,8 @@ const appendSyncNotices = (
           }
         : {
             kind: "error",
-            message: `${result.outcome.message}\n\n${notice}`.slice(0, 8_000),
+            // The notice is kept whole; a long error gives way to it.
+            message: `${result.outcome.message.slice(0, Math.max(0, 8_000 - notice.length - 2))}\n\n${notice}`,
           },
   };
 };
@@ -654,16 +652,25 @@ export const runAttachedToolHost = (
             },
           );
         } catch (error) {
+          let notice = "";
           if (syncAtBoundary) {
             await pushWorldProjection({
               root: workspaceRoot,
               access: input.world,
-            }).catch((failure) =>
-              console.error(`world push failed: ${asError(failure).message}`),
+            }).then(
+              (pushed) => {
+                if (pushed.notSaved?.length) notice = notSavedNotice(pushed.notSaved);
+              },
+              (failure) => {
+                const message = asError(failure).message;
+                console.error(`world push failed: ${message}`);
+                notice = `NOT SAVED: your workspace changes since the last save could not be saved (${message}). They exist only in this sandbox until a later save succeeds.`;
+              },
             );
           }
-          calls.set(key, { kind: "lost", error: asError(error).message });
-          throw asError(error);
+          const thrown = notice ? new Error(`${asError(error).message}\n\n${notice}`) : asError(error);
+          calls.set(key, { kind: "lost", error: thrown.message });
+          throw thrown;
         }
         if (syncAtBoundary) {
           await pushWorldProjection({
@@ -708,7 +715,13 @@ export const runAttachedToolHost = (
           root: workspaceRoot,
           access: input.world,
         }).then(
-          () => null,
+          (pushed) => {
+            // The task has answered by now; the same notice reaches it on its next call in this workspace.
+            if (pushed.notSaved?.length) {
+              console.error(JSON.stringify({ event: "world_files_not_saved", paths: pushed.notSaved.slice(0, 20) }));
+            }
+            return null;
+          },
           (error: unknown) => asError(error),
         );
         const report = await deliverDrive(linkedPaths);

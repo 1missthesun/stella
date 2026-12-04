@@ -91,7 +91,7 @@ export class WorldStore extends DurableObject<Env> {
 
   readFile(
     path: string,
-    options: { offset?: number; length?: number } = {},
+    options: { offset?: number; length?: number; sha256?: string } = {},
   ) {
     return this.world.readFile(path, options);
   }
@@ -129,6 +129,8 @@ export class WorldStore extends DurableObject<Env> {
     stream: ReadableStream<Uint8Array>,
     input: { sha256: string; size: number; offset: number; length: number },
   ) {
+    // Armed before any piece lands, so pieces of an upload that never finishes are swept.
+    await this.scheduleGcAlarm(Date.now() + SAVES_SWEEP_EVERY_MS);
     const outcome = await this.world.putBlobPart(stream, input);
     if (outcome) await this.scheduleGcAlarm(this.world.nextGcAlarmAt());
     return outcome;
@@ -379,7 +381,7 @@ export class WorldStore extends DurableObject<Env> {
     }
     await this.world.collectGarbage(100);
     await this.scheduleGcAlarm(this.world.nextGcAlarmAt());
-    if (this.world.saves().length > 0 || this.#containerStateKeys().length > 0) {
+    if (this.world.saves().length > 0 || this.world.hasBlobParts() || this.#containerStateKeys().length > 0) {
       await this.scheduleGcAlarm(now + SAVES_SWEEP_EVERY_MS);
     }
   }

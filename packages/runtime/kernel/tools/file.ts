@@ -34,6 +34,7 @@ import {
 } from "./memory-read-ledger.js";
 import { memorySyncNoteForFile } from "../memory/memory-sync-note.js";
 import {
+  detectImageMimeTypeFromBytes,
   imageMimeTypeFromPath,
   resolveImageMimeType,
 } from "../shared/image-mime.js";
@@ -333,6 +334,47 @@ const readImageResult = async (
   };
 };
 
+const READ_CHUNK_BYTES = 256 * 1024;
+
+/**
+ * One open of a file outside a scoped workspace, read to its end but never past the budget its
+ * first bytes choose: a file that grows, is replaced, or reports size 0 (procfs) can't make Read
+ * hold more than that.
+ */
+const readFileWithinBudget = async (
+  filePath: string,
+  budget: (head: Uint8Array) => number,
+) => {
+  const handle = await fs.open(filePath, "r");
+  try {
+    const stat = await handle.stat();
+    if (!stat.isFile()) {
+      throw new Error(`Path is not a file: ${filePath}`);
+    }
+    const tooLarge = (size: number, limit: number) =>
+      new Error(`File too large to read safely (${size} bytes, limit ${limit}): ${filePath}`);
+    const chunks: Buffer[] = [];
+    let total = 0;
+    let limit = 0;
+    for (;;) {
+      const room = total === 0 ? READ_CHUNK_BYTES : Math.min(READ_CHUNK_BYTES, limit + 1 - total);
+      const chunk = Buffer.alloc(room);
+      const { bytesRead } = await handle.read(chunk, 0, room, total);
+      if (total === 0) {
+        limit = budget(chunk.subarray(0, Math.min(bytesRead, 16)));
+        if (stat.size > limit) throw tooLarge(stat.size, limit);
+      }
+      if (bytesRead === 0) break;
+      chunks.push(chunk.subarray(0, bytesRead));
+      total += bytesRead;
+      if (total > limit) throw tooLarge(total, limit);
+    }
+    return { path: filePath, bytes: Buffer.concat(chunks, total), stat };
+  } finally {
+    await handle.close();
+  }
+};
+
 export const handleRead = async (
   args: Record<string, unknown>,
   context?: ToolContext,
@@ -344,11 +386,12 @@ export const handleRead = async (
     if (pathBlock) {
       throw new Error(pathBlock);
     }
-    // A file with no extension (a pasted image saved as `01`) may be an image: its bytes decide,
-    // so it gets an image's budget until they do.
-    const mayBeImage =
-      imageMimeTypeFromPath(filePath) !== null || path.extname(filePath) === "";
-    const readBudget = mayBeImage ? READ_IMAGE_MAX_SOURCE_BYTES : MAX_FILE_BYTES;
+    // A file's first bytes say whether it is an image (a pasted one saved as `01` has no
+    // extension), and so how many bytes it may have; nothing past that is ever read.
+    const readBudget = (head: Uint8Array): number =>
+      imageMimeTypeFromPath(filePath!) || detectImageMimeTypeFromBytes(head)
+        ? READ_IMAGE_MAX_SOURCE_BYTES
+        : MAX_FILE_BYTES;
     const scopedRoot = context?.toolWorkspaceRoot?.trim();
     const opened = scopedRoot
       ? await readWorkspaceFileNoFollow(
@@ -359,32 +402,12 @@ export const handleRead = async (
             ? { owner: context.toolProcessIdentity }
             : undefined,
         )
-      : await (async () => {
-          const stat = await fs.stat(filePath);
-          if (!stat.isFile()) {
-            throw new Error(`Path is not a file: ${filePath}`);
-          }
-          if (stat.size > readBudget) {
-            throw new Error(
-              `File too large to read safely (${stat.size} bytes, limit ${readBudget}): ${filePath}`,
-            );
-          }
-          return {
-            path: filePath,
-            bytes: await fs.readFile(filePath),
-            stat,
-          };
-        })();
+      : await readFileWithinBudget(filePath, readBudget);
     const stat = opened.stat;
     const header = opened.bytes.subarray(0, 12);
     const imageMimeType = resolveImageMimeType(opened.path, header);
     if (imageMimeType) {
       return await readImageResult(opened.path, opened.bytes, imageMimeType);
-    }
-    if (opened.bytes.length > MAX_FILE_BYTES) {
-      throw new Error(
-        `File too large to read safely (${opened.bytes.length} bytes, limit ${MAX_FILE_BYTES}): ${filePath}`,
-      );
     }
 
     const skillSignature = `${stat.mtimeMs}:${stat.size}`;

@@ -313,6 +313,11 @@ export const registerBootstrapIpcHandlers = (context, resetFlows) => {
         setController: (controller) => {
             state.meetingCaptureController = controller;
         },
+        getAllWindows: () => getAllWindows(context),
+        getRunner: () => lifecycle.getRunner(),
+        setService: (service) => {
+            state.meetingsService = service;
+        },
     });
     const externalOpenerApi = createExternalOpenerApi();
     const systemApi = createSystemApi({
@@ -460,17 +465,7 @@ export const registerBootstrapIpcHandlers = (context, resetFlows) => {
     });
     let isDictationActive = () => false;
     state.isDictationActive = () => isDictationActive();
-    const isMeetingCaptureActive = async () => {
-        const controller = state.meetingCaptureController;
-        if (!controller) return false;
-        try {
-            const status = await controller.status();
-            return Boolean(status && status.available && (status.recording === true || status.paused === true));
-        }
-        catch {
-            return false;
-        }
-    };
+    const isMeetingCaptureActive = async () => Boolean(state.meetingsService?.isRecording());
     state.isMeetingCaptureActive = isMeetingCaptureActive;
     if (!state.appSourceService) {
         const stellaWindowFocused = () => BrowserWindow.getAllWindows().some((window) => !window.isDestroyed() && window.isVisible() && window.isFocused());

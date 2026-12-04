@@ -100,6 +100,8 @@ export const registerBootstrapProcessCleanups = (context) => {
         await stopOfficePreviewSessions(stellaDataDir);
     });
     processRuntime.registerCleanup("before-quit", "meeting-capture-daemon", async () => {
+        await context.state.meetingsService?.dispose().catch(() => undefined);
+        context.state.meetingsService = null;
         await context.state.meetingCaptureController?.shutdown();
         context.state.meetingCaptureController = null;
     });

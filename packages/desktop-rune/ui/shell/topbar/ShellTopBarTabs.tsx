@@ -27,6 +27,7 @@ const SECTION_ICON: Record<string, IconData> = {
   updates: Icons.stella.Download,
   email: Icons.stella.Mail,
   music: Icons.stella.Music,
+  meetings: Icons.stella.AudioLines,
   takeover: Icons.stella.Lock,
 };
 

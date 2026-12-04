@@ -27,9 +27,11 @@ export function installLagReport(): { leaving(): void; setVisible(v: boolean): v
   if (!N.lagJs || !N.lagRev || !N.lagBusy) return { leaving() {}, setVisible() {} };
 
   let visible = true;
-
   let last = { ...stats };
-  setInterval(() => {
+  let reportTimer: ReturnType<typeof setInterval> | null = null;
+  let uploadTimer: ReturnType<typeof setInterval> | null = null;
+
+  const reportTick = () => {
     const [busyMs, longestMs, longest, ws, stall = 0] = N.lagBusy!();
     if (visible) {
       const [timers, repeating] = (g.__timerCounts?.() as [number, number] | undefined) ?? [0, 0];
@@ -51,7 +53,7 @@ export function installLagReport(): { leaving(): void; setVisible(v: boolean): v
       );
     }
     last = { ...stats };
-  }, REPORT_MS);
+  };
 
   let uploading = false;
   let uploadedAt = -UPLOAD_GAP_MS;
@@ -67,7 +69,7 @@ export function installLagReport(): { leaving(): void; setVisible(v: boolean): v
     try {
       // Streamed from disk natively: the JS thread never reads the file (it read and encoded half a
       // megabyte here, a 70 ms stall, every time the log went up).
-      const saved = await uploadFileToDrive(path, `Diagnostics/Stella Rune/lag-log-${installId()}.jsonl`, "application/x-ndjson", "stella-rune-lag-log", "Saving the lag log", owner);
+      const saved = await uploadFileToDrive(path, `Diagnostics/Stella Rune/lag-log-${installId()}.jsonl`, "application/x-ndjson", "stella-rune-lag-log", "Saving the lag log", owner, true);
       N.storageSet(sentKey, String(rev));
       uploadedAt = N.now();
       console.info(`[lag] log saved to Drive at ${saved.path} (${saved.bytes} bytes, revision ${rev})`);
@@ -78,7 +80,24 @@ export function installLagReport(): { leaving(): void; setVisible(v: boolean): v
       uploading = false;
     }
   };
-  setInterval(() => void upload(false), UPLOAD_CHECK_MS);
+
+  const syncTimers = () => {
+    if (visible) {
+      if (reportTimer === null) reportTimer = setInterval(reportTick, REPORT_MS);
+    } else if (reportTimer !== null) {
+      clearInterval(reportTimer);
+      reportTimer = null;
+    }
+    const wantsUpload = visible && diagnosticsSharing.get(diagnosticsOwner());
+    if (wantsUpload) {
+      if (uploadTimer === null) uploadTimer = setInterval(() => void upload(false), UPLOAD_CHECK_MS);
+    } else if (uploadTimer !== null) {
+      clearInterval(uploadTimer);
+      uploadTimer = null;
+    }
+  };
+  syncTimers();
+  diagnosticsSharing.subscribe(syncTimers);
 
   return {
     /** The app is leaving the screen: save what is new now. */
@@ -86,9 +105,16 @@ export function installLagReport(): { leaving(): void; setVisible(v: boolean): v
       void upload(true);
     },
     setVisible(v: boolean) {
+      if (visible === v) return;
       visible = v;
+      if (v) {
+        // Discard work counted while away so returning starts a clean window.
+        N.lagBusy!();
+        last = { ...stats };
+      }
       // Tasks wait while the app is away; only a wait on screen is a stall.
       N.lagStallReset?.();
+      syncTimers();
     },
   };
 }

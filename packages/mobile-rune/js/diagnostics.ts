@@ -13,6 +13,7 @@
 import { backendClient } from "@/platform/backend/backend-client";
 import { getAuthSessionSnapshot, subscribeAuthSession } from "@/global/auth/services/auth-session";
 import { putSignedUpload } from "@stella/contracts/request-deadline";
+import { onEngineEvent } from "../../desktop-rune/host/bridge";
 import { launchServer } from "./servers";
 
 const INSTALL_KEY = "stella.lag.install";
@@ -50,12 +51,16 @@ export async function uploadFileToDrive(
   source: string,
   label: string,
   owner?: string,
+  requireConsent = false,
 ): Promise<{ path: string; bytes: number }> {
   const N = __native;
-  const stillOwner = () => {
-    if (owner !== undefined && diagnosticsOwner() !== owner) throw new Error("the account changed");
+  const stillAllowed = () => {
+    if (owner !== undefined) {
+      if (diagnosticsOwner() !== owner) throw new Error("the account changed");
+      if (requireConsent && !diagnosticsSharing.get(owner)) throw new Error("diagnostics sharing disabled");
+    }
   };
-  stillOwner();
+  stillAllowed();
   const fetchFile = (globalThis as { __fetchFile?: FetchFile }).__fetchFile;
   const size = N.fileSize?.(path) ?? -1;
   let body: Uint8Array | null = null;
@@ -64,12 +69,13 @@ export async function uploadFileToDrive(
     if (!body) throw new Error(`${path} isn't there`);
   }
   const bytes = body ? body.byteLength : size;
+  stillAllowed();
   const prepared = await backendClient.call("drive.prepareUpload", {
     path: drivePath,
     sizeBytes: bytes,
     contentType,
   });
-  stillOwner();
+  stillAllowed();
   const response = body
     ? await putSignedUpload({
         url: prepared.uploadUrl,
@@ -83,7 +89,7 @@ export async function uploadFileToDrive(
         path,
       )!;
   if (!response.ok) throw new Error(`upload failed (${response.status})`);
-  stillOwner();
+  stillAllowed();
   await backendClient.call("drive.finalizeUpload", {
     path: prepared.path,
     uploadId: prepared.uploadId,
@@ -98,6 +104,9 @@ const contentTypeOf = (name: string) =>
 
 const hex = (bytes: Uint8Array) => Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
 
+let cachedOwnerKey: string | null = null;
+let cachedOwnerTag: string | null = null;
+
 /**
  * Who diagnostics made now belong to: a tag of this server and its signed-in account (32 hex
  * digits), null when signed out, undefined while the session is still loading.
@@ -107,8 +116,12 @@ export function diagnosticsOwner(): string | null | undefined {
   if (session.status === "unknown") return undefined;
   const user = (session.data as { user?: { id?: unknown; isAnonymous?: boolean | null } } | null)?.user;
   if (typeof user?.id !== "string" || !user.id || user.isAnonymous === true) return null;
-  const digest = __native.digest("SHA-256", new TextEncoder().encode(`stella-diagnostics\n${launchServer.id}\n${user.id}`));
-  return hex(digest.subarray(0, 16));
+  const key = `stella-diagnostics\n${launchServer.id}\n${user.id}`;
+  if (key === cachedOwnerKey && cachedOwnerTag) return cachedOwnerTag;
+  const digest = __native.digest("SHA-256", new TextEncoder().encode(key));
+  cachedOwnerKey = key;
+  cachedOwnerTag = hex(digest.subarray(0, 16));
+  return cachedOwnerTag;
 }
 
 const SHARE_KEY = "stella.diag.share.";
@@ -150,7 +163,7 @@ export function errorFrames(e: unknown): string[] | undefined {
   return frames.length ? [e instanceof Error ? e.name : "Error", ...frames] : undefined;
 }
 
-/** Starts moving reports off the phone: soon after launch, every two minutes, and on leaving. */
+/** Starts moving reports off the phone: silent when opted out or backgrounded, with bounded periodic + demand checks while opted in and visible. */
 export function installDiagnostics(): {
   leaving(): void;
   snapshot(reason: string, error?: unknown): void;
@@ -158,20 +171,30 @@ export function installDiagnostics(): {
   const N = __native;
   const root = `${N.env.documents}/diagnostics`;
   if (!N.listFiles) return { leaving() {}, snapshot() {} };
-  // The natives file what they write under whoever is signed in; they hear of every change at once.
-  let told: string | null | undefined;
-  const tell = () => {
-    const owner = diagnosticsOwner();
-    if (owner === undefined || owner === told) return;
-    told = owner;
-    N.post(JSON.stringify({ cmd: "diag.owner", owner }));
-  };
-  tell();
-  subscribeAuthSession(tell);
+  let visible = true;
   let busy = false;
+  let rerun = false;
+  let pollTimer: ReturnType<typeof setInterval> | null = null;
+  const syncPoll = () => {
+    const owner = diagnosticsOwner();
+    const wantsPoll = visible && Boolean(owner) && diagnosticsSharing.get(owner);
+    if (wantsPoll) {
+      if (pollTimer === null) pollTimer = setInterval(() => void send(), CHECK_MS);
+    } else if (pollTimer !== null) {
+      clearInterval(pollTimer);
+      pollTimer = null;
+    }
+  };
   const send = async () => {
     const owner = diagnosticsOwner();
-    if (busy || !owner || !diagnosticsSharing.get(owner)) return;
+    if (!owner || !diagnosticsSharing.get(owner)) {
+      syncPoll();
+      return;
+    }
+    if (busy) {
+      rerun = true;
+      return;
+    }
     const dir = `${root}/${owner}`;
     const names = N.listFiles!(dir).filter((n) => !n.startsWith("."));
     if (!names.length) return;
@@ -179,8 +202,8 @@ export function installDiagnostics(): {
     try {
       const install = installId();
       for (const name of names) {
-        // Signed out or switched mid-way: the rest wait for their own account.
-        if (diagnosticsOwner() !== owner) break;
+        // Signed out, switched, or sharing turned off mid-way: stop immediately before starting another file.
+        if (diagnosticsOwner() !== owner || !diagnosticsSharing.get(owner)) break;
         const saved = await uploadFileToDrive(
           `${dir}/${name}`,
           `Diagnostics/Stella Rune/reports/${install}-${name}`,
@@ -188,6 +211,7 @@ export function installDiagnostics(): {
           "stella-rune-diagnostics",
           "Saving a diagnostics report",
           owner,
+          true,
         );
         N.removeFile(`${dir}/${name}`);
         console.info(
@@ -195,25 +219,54 @@ export function installDiagnostics(): {
         );
       }
     } catch (e) {
-      // Signed out, offline or a full Drive: the reports stay on the phone and go up next time.
+      // Signed out, sharing revoked, offline or a full Drive: unacknowledged reports stay on the phone.
       console.info(
         `[diagnostics] reports not saved to Drive: ${e instanceof Error ? e.message : String(e)}`,
       );
     } finally {
       busy = false;
+      syncPoll();
+      if (rerun) {
+        rerun = false;
+        void send();
+      }
     }
   };
-  setTimeout(() => void send(), FIRST_CHECK_MS);
-  setInterval(() => void send(), CHECK_MS);
-  shareListeners.add(() => void send());
+  // The natives file what they write under whoever is signed in; they hear of every change at once.
+  let told: string | null | undefined;
+  const tell = () => {
+    const owner = diagnosticsOwner();
+    if (owner === undefined || owner === told) return;
+    told = owner;
+    N.post(JSON.stringify({ cmd: "diag.owner", owner }));
+    syncPoll();
+    if (visible && owner && diagnosticsSharing.get(owner)) void send();
+  };
+  tell();
+  subscribeAuthSession(tell);
+  onEngineEvent("app.visible", ({ visible: next }) => {
+    visible = next;
+    syncPoll();
+    if (visible && diagnosticsSharing.get(diagnosticsOwner())) void send();
+  });
+  setTimeout(() => {
+    syncPoll();
+    if (visible && diagnosticsSharing.get(diagnosticsOwner())) void send();
+  }, FIRST_CHECK_MS);
+  shareListeners.add(() => {
+    syncPoll();
+    if (visible && diagnosticsSharing.get(diagnosticsOwner())) void send();
+  });
   return {
     leaving() {
-      void send();
+      if (diagnosticsSharing.get(diagnosticsOwner())) void send();
     },
     /** This run's log as a report (its UI failed), sent at once; Android's carries the error's frames instead of the log. */
     snapshot(reason: string, error?: unknown) {
       N.post(JSON.stringify({ cmd: "diag.snapshot", reason, frames: errorFrames(error) }));
-      setTimeout(() => void send(), 1_500);
+      if (diagnosticsSharing.get(diagnosticsOwner())) {
+        setTimeout(() => void send(), 1_500);
+      }
     },
   };
 }

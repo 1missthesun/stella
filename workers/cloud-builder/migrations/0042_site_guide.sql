@@ -7,8 +7,7 @@ CREATE TABLE site_guide_conversations (
   last_at INTEGER NOT NULL,
   -- The stella.sh path the chat was opened on.
   page TEXT,
-  requests INTEGER NOT NULL DEFAULT 0,
-  provider_cost_micro_cents INTEGER NOT NULL DEFAULT 0
+  requests INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE INDEX site_guide_conversations_started ON site_guide_conversations (started_at);
@@ -28,7 +27,10 @@ CREATE TABLE site_guide_requests (
   input_tokens INTEGER,
   cached_tokens INTEGER,
   output_tokens INTEGER,
-  provider_cost_micro_cents INTEGER
+  -- While the request runs: its most possible cost, held against the daily cap. Then the
+  -- estimate from its usage, and finally the gateway's own provider cost (cost_settled = 1).
+  provider_cost_micro_cents INTEGER,
+  cost_settled INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE INDEX site_guide_requests_ip ON site_guide_requests (ip_hash, created_at);

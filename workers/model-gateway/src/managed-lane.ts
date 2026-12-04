@@ -566,6 +566,15 @@ export const clampOutputTokens = (args: {
       }
       break;
     case "openai-completions":
+      // A cap that isn't a number would slip past the clamp above: drop it.
+      for (const field of ["max_tokens", "max_completion_tokens"] as const) {
+        if (
+          body[field] !== undefined &&
+          !(typeof body[field] === "number" && Number.isFinite(body[field]))
+        ) {
+          delete body[field];
+        }
+      }
       // Providers reject a body carrying both; a client's own max_tokens is
       // already clamped above, so only fill in the field when neither is set.
       if (

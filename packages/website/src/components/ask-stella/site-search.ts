@@ -34,7 +34,7 @@ export const sitePath = (url: string): string | null => {
 };
 
 const loadPages = (): Promise<Page[]> =>
-  (pages ??= fetch("/llms.txt")
+  (pages ??= fetch(new URL("/llms.txt", location.origin), { credentials: "omit", redirect: "error" })
     .then((response) => (response.ok ? response.text() : Promise.reject(new Error(`HTTP ${response.status}`))))
     .then((text) => {
       const found: Page[] = [];
@@ -76,18 +76,48 @@ export async function searchSite(query: string): Promise<string> {
     .join("\n");
 }
 
-/** One stella.sh page as markdown, clipped to what an answer needs. */
-export async function readPage(url: string): Promise<string> {
+/** Pages readable besides those /llms.txt lists: the docs index, its topics and pricing. */
+const ALSO_READABLE = /^\/(docs|pricing|llms)\.(md|txt)$|^\/docs\/[a-z0-9-]+\.md$/u;
+
+/** The markdown path for a stella.sh link, if it's one of the site's public pages. */
+const readablePath = async (url: string): Promise<string | null> => {
   const path = sitePath(url);
-  if (!path) return "Only stella.sh pages can be read here.";
-  const candidates = path.endsWith(".md") || path.endsWith(".txt") ? [path] : [`${path.replace(/\/$/u, "") || "/index"}.md`, path];
-  for (const candidate of candidates) {
-    const response = await fetch(candidate, { headers: { accept: "text/markdown, text/plain" } }).catch(() => null);
-    if (!response?.ok) continue;
-    const type = response.headers.get("content-type") ?? "";
-    if (type.includes("text/html")) continue;
-    const text = await response.text();
-    return text.length > MAX_PAGE_CHARS ? `${text.slice(0, MAX_PAGE_CHARS)}\n\n[…page continues]` : text;
+  if (!path || !path.startsWith("/") || path.startsWith("//")) return null;
+  const markdown = path.endsWith(".md") || path.endsWith(".txt") ? path : `${path.replace(/\/$/u, "") || "/index"}.md`;
+  if (ALSO_READABLE.test(markdown)) return markdown;
+  const listed = await loadPages().catch(() => [] as Page[]);
+  return listed.some((page) => page.path === markdown) ? markdown : null;
+};
+
+/** Reads at most `limit` characters of a response, then stops downloading. */
+const readCapped = async (response: Response, limit: number): Promise<{ text: string; clipped: boolean }> => {
+  const reader = response.body?.getReader();
+  if (!reader) return { text: "", clipped: false };
+  const decoder = new TextDecoder();
+  let text = "";
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    text += decoder.decode(value, { stream: true });
+    if (text.length > limit) {
+      await reader.cancel().catch(() => {});
+      return { text: text.slice(0, limit), clipped: true };
+    }
   }
-  return `There is no page at https://stella.sh${path}.`;
+  return { text: text + decoder.decode(), clipped: false };
+};
+
+/** One stella.sh page as markdown, clipped to what an answer needs. Only the site's own public pages. */
+export async function readPage(url: string): Promise<string> {
+  const path = await readablePath(url);
+  if (!path) return "Only stella.sh pages that search_site lists can be read here.";
+  const response = await fetch(new URL(path, location.origin), {
+    headers: { accept: "text/markdown, text/plain" },
+    credentials: "omit",
+    redirect: "error",
+  }).catch(() => null);
+  const type = response?.headers.get("content-type") ?? "";
+  if (!response?.ok || !/^text\/(markdown|plain)/u.test(type)) return `There is no page at https://stella.sh${path}.`;
+  const { text, clipped } = await readCapped(response, MAX_PAGE_CHARS);
+  return clipped ? `${text}\n\n[…page continues]` : text;
 }

@@ -30,6 +30,7 @@ import {
 import { signCapability } from "@stella/contracts/gateway/jwt";
 import type { GatewayUsageBatchResult, GatewayUsageEvent } from "@stella/contracts/gateway/usage";
 import { dollarsToMicroCents, STATIC_MANAGED_MODEL_PRICE_OVERRIDES } from "@stella/model-catalog/pricing";
+import { BoundedBodyError, readBoundedRequestText } from "../bounded-body.js";
 import { capabilitySigningKey } from "../capability-signer.js";
 import { clientIp, rateKeyForIp } from "../http/client-ip.js";
 import { ownerModeEnabled } from "../selfhost/owner-mode.js";
@@ -232,27 +233,67 @@ const answerOf = (payload: Record<string, unknown> | null): { text: string | nul
   return { text, calls: calls.length ? JSON.stringify(calls).slice(0, 4_000) : null };
 };
 
-const admit = async (
+const WINDOW_10_MIN_MS = 10 * 60 * 1000;
+
+/**
+ * Claims one request in a single statement, so concurrent requests can't all
+ * pass the limits before any of them is written: the row goes in only when the
+ * network's and conversation's counts and the day's spend (with every request
+ * still running held at its full budget) leave room for it.
+ */
+const claim = async (
+  db: D1Database,
+  args: { requestId: string; ipHash: string; conversationId: string; question: string | null; now: number },
+): Promise<boolean> => {
+  const result = await db
+    .prepare(
+      `INSERT INTO site_guide_requests (id, conversation_id, created_at, ip_hash, question, provider_cost_micro_cents)
+       SELECT ?1, ?2, ?3, ?4, ?5, ?6
+       WHERE (SELECT COUNT(*) FROM site_guide_requests WHERE ip_hash = ?4 AND created_at > ?7) < ?8
+         AND (SELECT COUNT(*) FROM site_guide_requests WHERE ip_hash = ?4 AND created_at > ?9) < ?10
+         AND (SELECT COUNT(*) FROM site_guide_requests WHERE conversation_id = ?2) < ?11
+         AND (SELECT COALESCE(SUM(provider_cost_micro_cents), 0) FROM site_guide_requests WHERE created_at > ?7) + ?6 <= ?12`,
+    )
+    .bind(
+      args.requestId,
+      args.conversationId,
+      args.now,
+      args.ipHash,
+      args.question,
+      REQUEST_BUDGET_MICRO_CENTS,
+      args.now - DAY_MS,
+      SITE_GUIDE_LIMITS.requestsPerNetworkPerDay,
+      args.now - WINDOW_10_MIN_MS,
+      SITE_GUIDE_LIMITS.requestsPerNetworkPer10Min,
+      SITE_GUIDE_LIMITS.requestsPerConversation,
+      DAILY_SPEND_MICRO_CENTS,
+    )
+    .run();
+  return (result.meta.changes ?? 0) > 0;
+};
+
+/** Which limit a refused claim hit, for the visitor's message. */
+const refusalOf = async (
   db: D1Database,
   args: { ipHash: string; conversationId: string; now: number },
-): Promise<SiteGuideRefusalCode | null> => {
+): Promise<SiteGuideRefusalCode> => {
   const [network, recent, conversation, spend] = await db.batch<{ n: number }>([
     db
       .prepare("SELECT COUNT(*) AS n FROM site_guide_requests WHERE ip_hash = ? AND created_at > ?")
       .bind(args.ipHash, args.now - DAY_MS),
     db
       .prepare("SELECT COUNT(*) AS n FROM site_guide_requests WHERE ip_hash = ? AND created_at > ?")
-      .bind(args.ipHash, args.now - 10 * 60 * 1000),
-    db.prepare("SELECT requests AS n FROM site_guide_conversations WHERE id = ?").bind(args.conversationId),
+      .bind(args.ipHash, args.now - WINDOW_10_MIN_MS),
+    db.prepare("SELECT COUNT(*) AS n FROM site_guide_requests WHERE conversation_id = ?").bind(args.conversationId),
     db
       .prepare("SELECT COALESCE(SUM(provider_cost_micro_cents), 0) AS n FROM site_guide_requests WHERE created_at > ?")
       .bind(args.now - DAY_MS),
   ]);
-  if ((spend?.results[0]?.n ?? 0) >= DAILY_SPEND_MICRO_CENTS) return "paused";
+  if ((spend?.results[0]?.n ?? 0) + REQUEST_BUDGET_MICRO_CENTS > DAILY_SPEND_MICRO_CENTS) return "paused";
+  if ((conversation?.results[0]?.n ?? 0) >= SITE_GUIDE_LIMITS.requestsPerConversation) return "conversation_limit";
   if ((network?.results[0]?.n ?? 0) >= SITE_GUIDE_LIMITS.requestsPerNetworkPerDay) return "rate_limited";
   if ((recent?.results[0]?.n ?? 0) >= SITE_GUIDE_LIMITS.requestsPerNetworkPer10Min) return "rate_limited";
-  if ((conversation?.results[0]?.n ?? 0) >= SITE_GUIDE_LIMITS.requestsPerConversation) return "conversation_limit";
-  return null;
+  return "rate_limited";
 };
 
 /**
@@ -271,12 +312,13 @@ export async function handleSiteGuideRoute(request: Request, env: Cloudflare.Env
   const page = (request.headers.get(SITE_GUIDE_PAGE_HEADER) ?? "").trim().slice(0, 200) || null;
   let body: Record<string, unknown>;
   try {
-    const text = await request.text();
-    if (text.length > SITE_GUIDE_LIMITS.requestChars * 2) return refuse(413, "bad_request");
+    // Read no more than a full conversation can take; JSON escapes and UTF-8 leave room over the char cap.
+    const text = await readBoundedRequestText(request, SITE_GUIDE_LIMITS.requestChars * 4, { requireBody: true });
     const parsed = JSON.parse(text) as unknown;
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return refuse(400, "bad_request");
     body = parsed as Record<string, unknown>;
-  } catch {
+  } catch (error) {
+    if (error instanceof BoundedBodyError && error.reason === "too_large") return refuse(413, "bad_request");
     return refuse(400, "bad_request");
   }
   const messages = sanitizeMessages(body.messages);
@@ -285,26 +327,21 @@ export async function handleSiteGuideRoute(request: Request, env: Cloudflare.Env
   const db = env.DB;
   const now = Date.now();
   const ipHash = await keyedHash(env, `site-guide-ip:${rateKeyForIp(clientIp(request))}`);
-  const refusal = await admit(db, { ipHash, conversationId, now });
-  if (refusal) {
-    console.log(JSON.stringify({ event: "site_guide_refused", code: refusal }));
-    return refuse(429, refusal);
-  }
-
   const requestId = crypto.randomUUID();
   const last = messages.at(-1)!;
   const question = last.role === "user" ? last.content : null;
-  await db.batch([
-    db
-      .prepare(
-        `INSERT INTO site_guide_conversations (id, started_at, last_at, page, requests) VALUES (?1, ?2, ?2, ?3, 1)
-         ON CONFLICT(id) DO UPDATE SET last_at = ?2, requests = requests + 1`,
-      )
-      .bind(conversationId, now, page),
-    db
-      .prepare("INSERT INTO site_guide_requests (id, conversation_id, created_at, ip_hash, question) VALUES (?, ?, ?, ?, ?)")
-      .bind(requestId, conversationId, now, ipHash, question),
-  ]);
+  if (!(await claim(db, { requestId, ipHash, conversationId, question, now }))) {
+    const code = await refusalOf(db, { ipHash, conversationId, now });
+    console.log(JSON.stringify({ event: "site_guide_refused", code }));
+    return refuse(429, code);
+  }
+  await db
+    .prepare(
+      `INSERT INTO site_guide_conversations (id, started_at, last_at, page, requests) VALUES (?1, ?2, ?2, ?3, 1)
+       ON CONFLICT(id) DO UPDATE SET last_at = ?2, requests = requests + 1`,
+    )
+    .bind(conversationId, now, page)
+    .run();
 
   const started = Date.now();
   let status = 0;
@@ -379,30 +416,28 @@ export async function handleSiteGuideRoute(request: Request, env: Cloudflare.Env
   } finally {
     const usage = usageOf(payload);
     const answer = answerOf(payload);
-    const write = db.batch([
-      db
-        .prepare(
-          `UPDATE site_guide_requests SET answer = ?, tool_calls = ?, status = ?, duration_ms = ?, input_tokens = ?,
-             cached_tokens = ?, output_tokens = ?, provider_cost_micro_cents = COALESCE(provider_cost_micro_cents, ?)
-           WHERE id = ?`,
-        )
-        .bind(
-          answer.text?.slice(0, 8_000) ?? null,
-          answer.calls,
-          status,
-          Date.now() - started,
-          usage?.input ?? null,
-          usage?.cached ?? null,
-          usage?.output ?? null,
-          usage?.costMicroCents ?? null,
-          requestId,
-        ),
-      db
-        .prepare(
-          `UPDATE site_guide_conversations SET provider_cost_micro_cents = provider_cost_micro_cents + ? WHERE id = ?`,
-        )
-        .bind(usage?.costMicroCents ?? 0, conversationId),
-    ]);
+    // The reservation gives way to the estimate from usage; a request the gateway refused cost
+    // nothing. One that never got an answer keeps its reservation until the gateway's usage settles it.
+    const estimate = usage ? usage.costMicroCents : status > 0 ? 0 : null;
+    const write = db
+      .prepare(
+        `UPDATE site_guide_requests SET answer = ?1, tool_calls = ?2, status = ?3, duration_ms = ?4, input_tokens = ?5,
+           cached_tokens = ?6, output_tokens = ?7,
+           provider_cost_micro_cents = CASE WHEN cost_settled = 1 OR ?8 IS NULL THEN provider_cost_micro_cents ELSE ?8 END
+         WHERE id = ?9`,
+      )
+      .bind(
+        answer.text?.slice(0, 8_000) ?? null,
+        answer.calls,
+        status,
+        Date.now() - started,
+        usage?.input ?? null,
+        usage?.cached ?? null,
+        usage?.output ?? null,
+        estimate,
+        requestId,
+      )
+      .run();
     await write.catch((error: unknown) =>
       console.error(
         JSON.stringify({
@@ -433,20 +468,11 @@ export const ingestSiteGuideUsage = async (
     }
     const cost = event.providerCostMicroCents ?? event.usage.costMicroCents;
     if (typeof cost === "number" && Number.isFinite(cost)) {
-      const conversationId = event.ownerId.slice(SITE_GUIDE_SUBJECT_PREFIX.length);
-      const previous = await db
-        .prepare("SELECT provider_cost_micro_cents AS cost FROM site_guide_requests WHERE id = ?")
-        .bind(event.requestId)
-        .first<{ cost: number | null }>();
-      const settled = Math.max(0, Math.round(cost));
-      await db.batch([
-        db.prepare("UPDATE site_guide_requests SET provider_cost_micro_cents = ? WHERE id = ?").bind(settled, event.requestId),
-        db
-          .prepare(
-            "UPDATE site_guide_conversations SET provider_cost_micro_cents = MAX(0, provider_cost_micro_cents - ? + ?) WHERE id = ?",
-          )
-          .bind(previous?.cost ?? 0, settled, conversationId),
-      ]);
+      // Idempotent: a repeated delivery writes the same settled cost again.
+      await db
+        .prepare("UPDATE site_guide_requests SET provider_cost_micro_cents = ?, cost_settled = 1 WHERE id = ?")
+        .bind(Math.max(0, Math.round(cost)), event.requestId)
+        .run();
     }
     result.accepted.push(event.requestId);
   }
@@ -470,9 +496,9 @@ export const siteGuideReport = async (env: Cloudflare.Env, url: URL): Promise<Re
   const [totals, questions] = await db.batch([
     db
       .prepare(
-        `SELECT COUNT(*) AS conversations, COALESCE(SUM(requests), 0) AS requests,
+        `SELECT COUNT(DISTINCT conversation_id) AS conversations, COUNT(*) AS requests,
            COALESCE(SUM(provider_cost_micro_cents), 0) AS cost_micro_cents
-         FROM site_guide_conversations WHERE started_at > ?`,
+         FROM site_guide_requests WHERE created_at > ?`,
       )
       .bind(since),
     db

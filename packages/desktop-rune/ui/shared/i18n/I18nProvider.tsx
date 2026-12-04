@@ -4,12 +4,14 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
 import {
   type Catalog,
   getEagerCatalog,
+  getLoadedCatalog,
   loadCatalog,
   translate,
   translateArray,
@@ -68,13 +70,17 @@ const navigatorLanguages = (): string[] => {
 const initialLocale = (): Locale =>
   resolveBestLocale([readPersistedLocale(), ...navigatorLanguages()]);
 
+let lastDocLocale: Locale | null = null;
+
 const applyDocumentLocale = (locale: Locale) => {
-  if (typeof document === "undefined") return;
+  if (typeof document === "undefined" || lastDocLocale === locale) return;
+  lastDocLocale = locale;
   const root = document.documentElement;
+  const dir = localeDir(locale);
   root.setAttribute("lang", locale);
-  root.setAttribute("dir", localeDir(locale));
+  root.setAttribute("dir", dir);
   root.dataset.stellaLocale = locale;
-  root.dataset.stellaTextDir = localeDir(locale);
+  root.dataset.stellaTextDir = dir;
 };
 
 export interface I18nProviderProps {
@@ -93,24 +99,41 @@ export function I18nProviderBase({
   remotePreference,
   persistRemoteLocale,
 }: I18nProviderBaseProps) {
-  const [locale, setLocaleState] = useState<Locale>(initialLocale);
-  const [catalog, setCatalog] = useState<Catalog | undefined>(() =>
-    getEagerCatalog(locale),
-  );
+  const [state, setState] = useState<{ locale: Locale; catalog: Catalog | undefined }>(() => {
+    const loc = initialLocale();
+    return { locale: loc, catalog: getLoadedCatalog(loc) };
+  });
+  const { locale, catalog } = state;
+  const targetLocaleRef = useRef<Locale>(locale);
+  const loadSeqRef = useRef(0);
+
+  const commitLocale = useCallback((next: Locale) => {
+    targetLocaleRef.current = next;
+    const ready = getLoadedCatalog(next);
+    if (ready) {
+      loadSeqRef.current++;
+      setState((prev) => (prev.locale === next && prev.catalog === ready ? prev : { locale: next, catalog: ready }));
+      return;
+    }
+    const seq = ++loadSeqRef.current;
+    void loadCatalog(next).then((loaded) => {
+      if (seq !== loadSeqRef.current) return;
+      setState((prev) => (prev.locale === next && prev.catalog === loaded ? prev : { locale: next, catalog: loaded }));
+    });
+  }, []);
+
+  // Load initial non-en catalog on boot if not eagerly loaded.
+  useEffect(() => {
+    if (catalog !== undefined) return;
+    const seq = ++loadSeqRef.current;
+    void loadCatalog(locale).then((loaded) => {
+      if (seq !== loadSeqRef.current) return;
+      setState((prev) => (prev.locale === locale && prev.catalog === loaded ? prev : { locale, catalog: loaded }));
+    });
+  }, [locale, catalog]);
 
   useEffect(() => {
     applyDocumentLocale(locale);
-  }, [locale]);
-
-  useEffect(() => {
-    let cancelled = false;
-    void loadCatalog(locale).then((next) => {
-      if (cancelled) return;
-      setCatalog(next);
-    });
-    return () => {
-      cancelled = true;
-    };
   }, [locale]);
 
   useEffect(() => {
@@ -118,29 +141,29 @@ export function I18nProviderBase({
     return uiState.onExternalChange((key, value) => {
       if (key !== LOCALE_STORAGE_KEY || !value) return;
       if (!isSupportedLocale(value)) return;
-      if (value === locale) return;
-      setLocaleState(value);
+      if (value === targetLocaleRef.current) return;
+      commitLocale(value);
     });
-  }, [locale]);
+  }, [commitLocale]);
 
   useEffect(() => {
     if (remotePreference === undefined) return;
     if (!remotePreference) return;
     if (typeof remotePreference !== "string") return;
     if (!isSupportedLocale(remotePreference)) return;
-    if (remotePreference === locale) return;
-    setLocaleState(remotePreference);
+    if (remotePreference === targetLocaleRef.current) return;
+    commitLocale(remotePreference);
     writePersistedLocale(remotePreference);
-  }, [remotePreference, locale]);
+  }, [remotePreference, commitLocale]);
 
   const setLocale = useCallback(
     (next: Locale) => {
       if (!isSupportedLocale(next)) return;
-      setLocaleState(next);
+      commitLocale(next);
       writePersistedLocale(next);
       void Promise.resolve(persistRemoteLocale?.(next)).catch(() => {});
     },
-    [persistRemoteLocale],
+    [commitLocale, persistRemoteLocale],
   );
 
   const t = useCallback(

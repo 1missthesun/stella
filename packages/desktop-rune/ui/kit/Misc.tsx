@@ -44,6 +44,8 @@ export function Avatar({ id, fallback, src, background, foreground, size = "norm
   );
 }
 
+const KEYBIND_TEXT = look(fontSize.xs, font.emphasisWeight);
+
 /** desktop-ui's `Keybind`: each key in a small muted cap, joined by "+". */
 export function Keybind({ keys }: { keys: string | string[] }) {
   const t = useTokens();
@@ -53,7 +55,7 @@ export function Keybind({ keys }: { keys: string | string[] }) {
       {list.map((k, i) => (
         <row key={i} gap={2} align="center">
           <box minW={18} h={18} px={4 + 1} center radius={radius.sm} fill={t.c.muted} border={t.c.border}>
-            <text {...look(fontSize.xs, font.emphasisWeight)} lineHeight={fontSize.xs} color={t.c.mutedForeground}>
+            <text {...KEYBIND_TEXT} lineHeight={fontSize.xs} color={t.c.mutedForeground}>
               {k}
             </text>
           </box>
@@ -70,6 +72,8 @@ export function Keybind({ keys }: { keys: string | string[] }) {
 
 let bounce: Frame[] | null = null;
 let fade: Frame[] | null = null;
+const dotLoopCache = new Map<string, readonly Loop[]>();
+const DOT_ORIGIN: [number, number] = [0.5, 1];
 
 function dotFrames(dot: number, reduced: boolean): Frame[] {
   if (reduced) {
@@ -79,20 +83,40 @@ function dotFrames(dot: number, reduced: boolean): Frame[] {
   return bounce.map((f) => ({ ...f, y: (f.y ?? 0) * dot }));
 }
 
+function dotLoops(size: number, reduced: boolean): readonly Loop[] {
+  const key = `${size}:${reduced ? 1 : 0}`;
+  let hit = dotLoopCache.get(key);
+  if (!hit) {
+    const period = WORKING_DOTS_CYCLE_MS / 1000;
+    const frames = dotFrames(size, reduced);
+    hit = [0, 1, 2].map((slot) => ({
+      kind: "sequence" as const,
+      essential: true,
+      period,
+      delay: slot * WORKING_DOTS_STAGGER * period,
+      ease: "linear" as const,
+      frames,
+      origin: DOT_ORIGIN,
+    }));
+    dotLoopCache.set(key, hit);
+  }
+  return hit;
+}
+
 /** desktop-ui's `WorkingDots`: three dots hopping in turn (squash and stretch from @stella/contracts), or fading under reduced motion. */
 export function WorkingDots({ id, size = 6, gap = 4, color, label, reducedMotion = false }: { id?: string; size?: number; gap?: number; color?: string; label?: string; reducedMotion?: boolean }) {
   const t = useTokens();
-  const period = WORKING_DOTS_CYCLE_MS / 1000;
+  const loops = dotLoops(size, reducedMotion);
   return (
     <row id={id} gap={gap} align="center" h={size * 2.4} label={label} role="status">
-      {[0, 1, 2].map((slot) => (
+      {loops.map((loop, slot) => (
         <box
           key={slot}
           w={size}
           h={size}
           radius={size / 2}
           fill={color ?? t.c.textWeak}
-          loop={{ kind: "sequence", essential: true, period, delay: slot * WORKING_DOTS_STAGGER * period, ease: "linear", frames: dotFrames(size, reducedMotion), origin: [0.5, 1] }}
+          loop={loop}
         />
       ))}
     </row>
@@ -126,11 +150,13 @@ const RetainedActive = createContext(true);
 
 export const useRetainedSurfaceActive = () => useContext(RetainedActive);
 
+const LAYERED_ABS = { left: 0, top: 0, right: 0, bottom: 0 } as const;
+
 /** desktop-ui's `RetainedSurface`: stays mounted while hidden (not drawn, not hit, not announced), so returning to it is instant. `layered` stacks it over its siblings instead of beside them. */
 export function RetainedSurface({ id, active, children, grow, layered, instant }: { id?: string; active: boolean; children: ReactNode; grow?: number; layered?: boolean; instant?: boolean }) {
   const shown = useRetainedSurfaceActive() && active;
   return (
-    <col id={id} hidden={!active} instant={instant} enter={instant ? "none" : undefined} grow={grow} w="full" minH={0} absolute={layered ? { left: 0, top: 0, right: 0, bottom: 0 } : undefined}>
+    <col id={id} hidden={!active} instant={instant} enter={instant ? "none" : undefined} grow={grow} w="full" minH={0} absolute={layered ? LAYERED_ABS : undefined}>
       <RetainedActive.Provider value={shown}>{children}</RetainedActive.Provider>
     </col>
   );
@@ -196,6 +222,13 @@ function makeMarkPeek(art: number): Loop {
 
 export type EmptyStateAction = { label: string; onClick: () => void; icon?: IconData };
 
+const EMPTY_ENTER = { opacity: 0, y: 6, dur: 0.36 } as const;
+const EMPTY_TITLE_COMPACT = look(fontSize.base, 600, { lh: 1.28, em: -0.014 });
+const EMPTY_TITLE_REGULAR = look(fontSize.xl, 600, { lh: 1.28, em: -0.014 });
+const EMPTY_DETAIL_TEXT = look(fontSize.xs, 500, { lh: 1.6 });
+const EMPTY_BODY_COMPACT = look(fontSize.sm, font.sansWeight, { lh: 1.45 });
+const EMPTY_BODY_REGULAR = look(fontSize.base, font.sansWeight, { lh: 1.45 });
+
 /** Rune's `EmptyState`: native GPU motif art around the live Stella mark, then concise copy and optional actions. */
 export function EmptyState({
   id = "empty-state",
@@ -250,7 +283,7 @@ export function EmptyState({
       pt={compact ? 18 : 28}
       px={compact ? 16 : 24}
       pb={compact ? 22 : 36}
-      enter={reducedMotion ? "none" : { opacity: 0, y: 6, dur: 0.36 }}
+      enter={reducedMotion ? "none" : EMPTY_ENTER}
     >
       <box w={art} h={art} shrink={false} inert>
         <MotifArt id={`${id}-back`} motif={motif} layer="back" art={art} live={animate} />
@@ -266,18 +299,18 @@ export function EmptyState({
         <MotifArt id={`${id}-front`} motif={motif} layer="front" art={art} live={animate} />
       </box>
       <col align="center" gap={compact ? 4 : 6} maxW="100%" mt={compact ? 10 : 16}>
-        <text {...look(compact ? fontSize.base : fontSize.xl, 600, { lh: 1.28, em: -0.014 })} color={t.c.textStrong} textAlign="center" balance>
+        <text {...(compact ? EMPTY_TITLE_COMPACT : EMPTY_TITLE_REGULAR)} color={t.c.textStrong} textAlign="center" balance>
           {title}
         </text>
         {detail ? (
           <box px={10} py={2} radius={999} fill={detailFill} maxW={240}>
-            <text {...look(fontSize.xs, 500, { lh: 1.6 })} color={t.c.textBase} truncate title={detail}>
+            <text {...EMPTY_DETAIL_TEXT} color={t.c.textBase} truncate title={detail}>
               {detail}
             </text>
           </box>
         ) : null}
         {body ? (
-          <text {...look(compact ? fontSize.sm : fontSize.base, font.sansWeight, { lh: 1.45 })} color={t.c.textWeak} maxW={34 * MANROPE_CH * (compact ? fontSize.sm : fontSize.base)} textAlign="center" balance>
+          <text {...(compact ? EMPTY_BODY_COMPACT : EMPTY_BODY_REGULAR)} color={t.c.textWeak} maxW={34 * MANROPE_CH * (compact ? fontSize.sm : fontSize.base)} textAlign="center" balance>
             {body}
           </text>
         ) : null}

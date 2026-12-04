@@ -51,21 +51,45 @@ const catalogFor = (locale: Locale): MainCatalog => {
   return loaded;
 };
 
-const lookupPath = (catalog: MainCatalog, key: string): unknown => {
-  let cursor: unknown = catalog;
-  for (const segment of key.split(".")) {
-    if (cursor === null || typeof cursor !== "object") return undefined;
-    cursor = (cursor as Record<string, unknown>)[segment];
-    if (cursor === undefined) return undefined;
+const lookupCache = new WeakMap<MainCatalog, Map<string, string | null>>();
+
+const lookupString = (catalog: MainCatalog, key: string): string | null => {
+  let map = lookupCache.get(catalog);
+  if (!map) {
+    map = new Map();
+    lookupCache.set(catalog, map);
   }
-  return cursor;
+  const hit = map.get(key);
+  if (hit !== undefined) return hit;
+
+  let cursor: unknown = catalog;
+  let start = 0;
+  const len = key.length;
+  while (start <= len) {
+    if (cursor === null || typeof cursor !== "object") {
+      cursor = undefined;
+      break;
+    }
+    const dot = key.indexOf(".", start);
+    const segment = dot === -1 ? key.slice(start) : key.slice(start, dot);
+    cursor = (cursor as Record<string, unknown>)[segment];
+    if (cursor === undefined || dot === -1) break;
+    start = dot + 1;
+  }
+  const value = typeof cursor === "string" ? cursor : null;
+  map.set(key, value);
+  return value;
 };
 
-const interpolate = (template: string, params: MainTranslateParams): string =>
-  template.replace(/\{(\w+)\}/g, (match, name: string) => {
+const INTERP_RE = /\{(\w+)\}/g;
+
+const interpolate = (template: string, params: MainTranslateParams): string => {
+  if (template.indexOf("{") === -1) return template;
+  return template.replace(INTERP_RE, (match, name: string) => {
     const value = params[name];
     return value === undefined || value === null ? match : String(value);
   });
+};
 
 let activeLocale: Locale = DEFAULT_LOCALE;
 
@@ -76,13 +100,13 @@ export const translateForLocale = (
   key: string,
   params?: MainTranslateParams,
 ): string => {
-  const value = lookupPath(catalogFor(locale), key);
-  if (typeof value === "string") {
+  const value = lookupString(catalogFor(locale), key);
+  if (value !== null) {
     return params ? interpolate(value, params) : value;
   }
   if (locale !== DEFAULT_LOCALE) {
-    const fallback = lookupPath(catalogFor(DEFAULT_LOCALE), key);
-    if (typeof fallback === "string") {
+    const fallback = lookupString(catalogFor(DEFAULT_LOCALE), key);
+    if (fallback !== null) {
       return params ? interpolate(fallback, params) : fallback;
     }
   }

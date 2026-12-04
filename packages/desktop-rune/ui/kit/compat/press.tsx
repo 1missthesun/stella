@@ -1,5 +1,5 @@
 import { Children, createContext, useContext, type ReactNode } from "react";
-import { useTokens, type BoxHandlers, type Style } from "../../theme";
+import { derive, useTokens, type BoxHandlers, type Style } from "../../theme";
 import { Ink, T, flowChildren, tx, type TextStyle } from "./text";
 
 export type DomEvent = { preventDefault(): void; stopPropagation(): void; defaultPrevented: boolean; target: { value: string }; currentTarget: { value: string }; key?: string; metaKey?: boolean; ctrlKey?: boolean; shiftKey?: boolean; altKey?: boolean; nativeEvent?: { isComposing: boolean } };
@@ -50,6 +50,8 @@ export type PressProps = Style & Omit<BoxHandlers, "onPress"> & {
 };
 
 const textual = (children: ReactNode) => {
+  if (typeof children === "string" || typeof children === "number") return true;
+  if (children === null || children === undefined || typeof children === "boolean") return true;
   let only = true;
   Children.forEach(children, (c) => {
     if (c !== null && c !== undefined && typeof c !== "boolean" && typeof c !== "string" && typeof c !== "number") only = false;
@@ -61,6 +63,7 @@ const textual = (children: ReactNode) => {
 export function Press({ onPress, disabled, type, role = "button", text, vertical, children, href: _h, target: _t, rel: _r, ...style }: PressProps) {
   const t = useTokens();
   const submit = useFormSubmit();
+  const focusRing = derive(t, "focus-ring:2:2", (tk) => ({ width: 2, offset: 2, color: tk.c.ring }));
   const ink = (style.color as string | undefined) ?? text?.color;
   const press = disabled
     ? undefined
@@ -74,7 +77,7 @@ export function Press({ onPress, disabled, type, role = "button", text, vertical
       role={role}
       focusable={!disabled}
       disabled={disabled}
-      focusRing={{ width: 2, offset: 2, color: t.c.ring }}
+      focusRing={focusRing}
       align="center"
       {...style}
       onPress={press}

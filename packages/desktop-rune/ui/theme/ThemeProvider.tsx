@@ -18,15 +18,15 @@ const publishWindowDarkMode = (dark: boolean) => {
   for (const listener of windowDarkListeners) listener();
 };
 
+const subscribeWindowDarkMode = (cb: () => void) => {
+  windowDarkListeners.add(cb);
+  return () => windowDarkListeners.delete(cb);
+};
+const readWindowDarkMode = () => windowDarkMode;
+
 /** The active resolved dark mode published by the window's `ThemeProvider` (for `Root` window chrome). */
 export function useWindowDarkMode(): boolean | undefined {
-  return useSyncExternalStore(
-    (cb) => {
-      windowDarkListeners.add(cb);
-      return () => windowDarkListeners.delete(cb);
-    },
-    () => windowDarkMode,
-  );
+  return useSyncExternalStore(subscribeWindowDarkMode, readWindowDarkMode, readWindowDarkMode);
 }
 
 /** Seconds a theme or colour-mode switch springs its colours over. */

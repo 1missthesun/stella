@@ -55,15 +55,37 @@ export const bucketByRecency = <T>(
   getTimestampMs: (item: T) => number,
   nowMs: number,
 ): RecencyBucket<T>[] => {
+  if (items.length === 0) return []
+  const todayStart = startOfDay(nowMs)
+  const yesterdayStart = todayStart - DAY_MS
+  const weekDate = new Date(todayStart)
+  weekDate.setDate(weekDate.getDate() - ((weekDate.getDay() + 6) % 7))
+  const weekStart = weekDate.getTime()
+  const monthDate = new Date(todayStart)
+  monthDate.setDate(1)
+  const monthStart = monthDate.getTime()
+
   const byId = new Map<RecencyBucketId, T[]>()
   for (const item of items) {
-    const id = recencyBucketId(getTimestampMs(item), nowMs)
+    const ts = getTimestampMs(item)
+    const id: RecencyBucketId =
+      ts >= todayStart
+        ? 'today'
+        : ts >= yesterdayStart
+          ? 'yesterday'
+          : ts >= weekStart
+            ? 'thisWeek'
+            : ts >= monthStart
+              ? 'thisMonth'
+              : 'older'
     const existing = byId.get(id)
     if (existing) existing.push(item)
     else byId.set(id, [item])
   }
-  return RECENCY_BUCKET_ORDER.flatMap((id) => {
+  const out: RecencyBucket<T>[] = []
+  for (const id of RECENCY_BUCKET_ORDER) {
     const bucketItems = byId.get(id)
-    return bucketItems ? [{ id, items: bucketItems }] : []
-  })
+    if (bucketItems) out.push({ id, items: bucketItems })
+  }
+  return out
 }

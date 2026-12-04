@@ -4,6 +4,7 @@ import {
   useEffect,
   useLayoutEffect,
   useMemo,
+  useRef,
   useState,
   useCallback,
   useSyncExternalStore,
@@ -21,6 +22,7 @@ import {
   getThemesSnapshot,
   type Theme,
   type ThemeColors,
+  type ThemeTokens,
   THEME_CSS_VARS,
 } from "@stella/theme";
 import { uiState } from "../platform/ui-state";
@@ -87,6 +89,23 @@ function readLegacyForcedAppearance(): "light" | "dark" | null {
 }
 
 
+type AppliedDocState = {
+  tokens: ThemeTokens;
+  isDark: boolean;
+  themeId: string;
+  baseThemeId?: string;
+};
+
+const lastAppliedByRoot = new WeakMap<Element, AppliedDocState>();
+
+function allThemeCssVarsEqual(a: ThemeTokens, b: ThemeTokens): boolean {
+  if (a === b) return true;
+  for (const [, key] of THEME_CSS_VARS) {
+    if (a[key] !== b[key]) return false;
+  }
+  return true;
+}
+
 function applyThemeToDocument(
   colors: ThemeColors,
   isDark: boolean,
@@ -95,6 +114,18 @@ function applyThemeToDocument(
   baseThemeId?: string,
 ) {
   const root = document.documentElement;
+  const tokens = deriveTokens(colors, isDark, { flat });
+  const prev = lastAppliedByRoot.get(root);
+  if (
+    prev &&
+    prev.isDark === isDark &&
+    prev.themeId === themeId &&
+    prev.baseThemeId === baseThemeId &&
+    allThemeCssVarsEqual(prev.tokens, tokens)
+  ) {
+    return;
+  }
+  lastAppliedByRoot.set(root, { tokens, isDark, themeId, baseThemeId });
 
   root.classList.toggle("dark", isDark);
   root.dataset.theme = themeId;
@@ -105,7 +136,6 @@ function applyThemeToDocument(
   }
   root.style.setProperty("color-scheme", isDark ? "dark" : "light");
 
-  const tokens = deriveTokens(colors, isDark, { flat });
   for (const [cssVar, key] of THEME_CSS_VARS) {
     root.style.setProperty(cssVar, tokens[key]);
   }
@@ -341,11 +371,18 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     persisted.colorMode === "system"
       ? persisted.systemMode
       : persisted.colorMode;
-  const { colors, baseThemeId, forcedMode, flat } = resolveThemeColors(
-    theme,
-    userResolvedColorMode === "dark",
-    theme.id === "custom" ? customBaseId : undefined,
+  const inheritedBaseId = theme.id === "custom" ? customBaseId : theme.base;
+  const inheritedBaseTheme = inheritedBaseId ? getThemeById(inheritedBaseId) : undefined;
+  const resolved = useMemo(
+    () =>
+      resolveThemeColors(
+        theme,
+        userResolvedColorMode === "dark",
+        inheritedBaseTheme ?? inheritedBaseId,
+      ),
+    [theme, userResolvedColorMode, inheritedBaseTheme, inheritedBaseId],
   );
+  const { colors, baseThemeId, forcedMode, flat } = resolved;
   const resolvedColorMode = forcedMode ?? userResolvedColorMode;
   const effectiveGradientMode = flat
     ? "flat"
@@ -400,35 +437,67 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     ],
   );
 
+  const {
+    setColorMode: persistedSetColorMode,
+    setGradientMode: persistedSetGradientMode,
+    setGradientColor: persistedSetGradientColor,
+  } = persisted;
+  const {
+    setPreviewTheme,
+    cancelThemePreview,
+    setPreviewGradientMode,
+    cancelGradientModePreview,
+    setPreviewGradientColor,
+    cancelGradientColorPreview,
+    clearAll,
+  } = preview;
+  const rawThemeIdRef = useRef(rawThemeId);
+  rawThemeIdRef.current = rawThemeId;
+  const customPopulatedRef = useRef(customPopulated);
+  customPopulatedRef.current = customPopulated;
+
   const controlValue = useMemo<ThemeControlValue>(
     () => ({
       setTheme: (id: string) => {
-        if (customPopulated) {
-          persisted.setThemeId(id);
+        if (customPopulatedRef.current) {
+          setThemeId(id);
         } else {
-          persisted.setCustomBase(id);
-          if (persisted.themeId !== "custom") persisted.setThemeId("custom");
+          setCustomBase(id);
+          if (rawThemeIdRef.current !== "custom") setThemeId("custom");
         }
-        preview.cancelThemePreview();
+        cancelThemePreview();
       },
-      setColorMode: persisted.setColorMode,
+      setColorMode: persistedSetColorMode,
       setGradientMode: (mode: GradientMode) => {
-        persisted.setGradientMode(mode);
-        preview.cancelGradientModePreview();
+        persistedSetGradientMode(mode);
+        cancelGradientModePreview();
       },
       setGradientColor: (color: GradientColor) => {
-        persisted.setGradientColor(color);
-        preview.cancelGradientColorPreview();
+        persistedSetGradientColor(color);
+        cancelGradientColorPreview();
       },
-      previewTheme: preview.setPreviewTheme,
-      cancelThemePreview: preview.cancelThemePreview,
-      previewGradientMode: preview.setPreviewGradientMode,
-      cancelGradientModePreview: preview.cancelGradientModePreview,
-      previewGradientColor: preview.setPreviewGradientColor,
-      cancelGradientColorPreview: preview.cancelGradientColorPreview,
-      cancelPreview: preview.clearAll,
+      previewTheme: setPreviewTheme,
+      cancelThemePreview,
+      previewGradientMode: setPreviewGradientMode,
+      cancelGradientModePreview,
+      previewGradientColor: setPreviewGradientColor,
+      cancelGradientColorPreview,
+      cancelPreview: clearAll,
     }),
-    [persisted, preview, customPopulated],
+    [
+      setThemeId,
+      setCustomBase,
+      persistedSetColorMode,
+      persistedSetGradientMode,
+      persistedSetGradientColor,
+      setPreviewTheme,
+      cancelThemePreview,
+      setPreviewGradientMode,
+      cancelGradientModePreview,
+      setPreviewGradientColor,
+      cancelGradientColorPreview,
+      clearAll,
+    ],
   );
 
   return (

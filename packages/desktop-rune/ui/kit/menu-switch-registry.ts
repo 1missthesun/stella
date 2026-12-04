@@ -12,8 +12,10 @@ export function addMenuAnchor(id: string): () => void {
   menuAnchors.set(id, (menuAnchors.get(id) ?? 0) + 1);
   return () => {
     const n = (menuAnchors.get(id) ?? 1) - 1;
-    if (n <= 0) menuAnchors.delete(id);
-    else menuAnchors.set(id, n);
+    if (n <= 0) {
+      menuAnchors.delete(id);
+      lastTriggerRects.delete(id);
+    } else menuAnchors.set(id, n);
   };
 }
 

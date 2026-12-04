@@ -1,4 +1,4 @@
-import { useCallback, useSyncExternalStore } from "react";
+import { useSyncExternalStore } from "react";
 import { uiState } from "@/platform/ui-state";
 
 export type ReduceMotionPreference = "system" | "on" | "off";
@@ -41,6 +41,26 @@ const applyToDocument = (reduceMotionPreference: ReduceMotionPreference) => {
   );
 };
 
+const prefListeners = new Set<() => void>();
+const resolvedListeners = new Set<() => void>();
+let externalSubscribed = false;
+
+const notifyAll = () => {
+  for (const l of prefListeners) l();
+  for (const l of resolvedListeners) l();
+};
+
+const ensureExternalSubscribed = () => {
+  if (externalSubscribed || typeof window === "undefined") return;
+  externalSubscribed = true;
+  uiState.onExternalChange((key) => {
+    if (key !== REDUCE_MOTION_KEY) return;
+    applyToDocument(readReduceMotionPreference());
+    notifyAll();
+  });
+  window.addEventListener(INTERFACE_PREFERENCES_CHANGED_EVENT, notifyAll);
+};
+
 const dispatchChanged = () => {
   if (typeof window === "undefined") return;
   window.dispatchEvent(new CustomEvent(INTERFACE_PREFERENCES_CHANGED_EVENT));
@@ -54,6 +74,8 @@ if (typeof window !== "undefined") {
     if (readReduceMotionPreference() === "system") {
       applyToDocument("system");
       dispatchChanged();
+    } else {
+      for (const l of resolvedListeners) l();
     }
   });
 }
@@ -70,23 +92,30 @@ export const setReduceMotionPreference = (
   dispatchChanged();
 };
 
-export const useInterfacePreferences = () => {
-  const subscribe = useCallback((onStoreChange: () => void) => {
-    const stopExternal = uiState.onExternalChange(onStoreChange);
-    window.addEventListener(INTERFACE_PREFERENCES_CHANGED_EVENT, onStoreChange);
-    return () => {
-      stopExternal();
-      window.removeEventListener(
-        INTERFACE_PREFERENCES_CHANGED_EVENT,
-        onStoreChange,
-      );
-    };
-  }, []);
+const subscribePref = (onStoreChange: () => void) => {
+  ensureExternalSubscribed();
+  prefListeners.add(onStoreChange);
+  return () => {
+    prefListeners.delete(onStoreChange);
+  };
+};
 
+const subscribeResolved = (onStoreChange: () => void) => {
+  ensureExternalSubscribed();
+  resolvedListeners.add(onStoreChange);
+  return () => {
+    resolvedListeners.delete(onStoreChange);
+  };
+};
+
+const SERVER_PREF = (): ReduceMotionPreference => "system";
+const SERVER_RESOLVED = () => false;
+
+export const useInterfacePreferences = () => {
   const reduceMotion = useSyncExternalStore<ReduceMotionPreference>(
-    subscribe,
+    subscribePref,
     getReduceMotionPreference,
-    () => "system",
+    SERVER_PREF,
   );
 
   return { reduceMotion };
@@ -97,25 +126,9 @@ export const getResolvedReduceMotion = (): boolean =>
   resolveReduceMotion(readReduceMotionPreference());
 
 /** Whether decorative motion should pause: Reduce motion is On, or System while the OS asks for it. */
-export const useReducedMotion = (): boolean => {
-  const subscribe = useCallback((onStoreChange: () => void) => {
-    const stopExternal = uiState.onExternalChange(onStoreChange);
-    window.addEventListener(INTERFACE_PREFERENCES_CHANGED_EVENT, onStoreChange);
-    const media = window.matchMedia?.("(prefers-reduced-motion: reduce)");
-    media?.addEventListener?.("change", onStoreChange);
-    return () => {
-      stopExternal();
-      window.removeEventListener(
-        INTERFACE_PREFERENCES_CHANGED_EVENT,
-        onStoreChange,
-      );
-      media?.removeEventListener?.("change", onStoreChange);
-    };
-  }, []);
-
-  return useSyncExternalStore<boolean>(
-    subscribe,
+export const useReducedMotion = (): boolean =>
+  useSyncExternalStore<boolean>(
+    subscribeResolved,
     getResolvedReduceMotion,
-    () => false,
+    SERVER_RESOLVED,
   );
-};

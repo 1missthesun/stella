@@ -123,22 +123,43 @@ function sampledRaw(period: number, frame: (t: number) => Omit<Frame, "at">, sam
   };
 }
 
+const loopCache = new Map<string, Loop>();
+const LOOP_CACHE_MAX = 128;
+
+function cachedLoop(key: string, make: () => Loop): Loop {
+  let hit = loopCache.get(key);
+  if (!hit) {
+    if (loopCache.size >= LOOP_CACHE_MAX) {
+      const oldest = loopCache.keys().next().value;
+      if (oldest !== undefined) loopCache.delete(oldest);
+    }
+    hit = make();
+    loopCache.set(key, hit);
+  }
+  return hit;
+}
+
 function floatLoop(period: number, delay: number, dy: number, dRotDeg: number): Loop {
-  return sampled(period, delay, (p) => ({ y: -dy * p, rotate: dRotDeg * DEG * p }));
+  const key = `f:${period}:${delay}:${dy.toFixed(3)}:${dRotDeg}`;
+  return cachedLoop(key, () => sampled(period, delay, (p) => ({ y: -dy * p, rotate: dRotDeg * DEG * p })));
 }
 
 function sweepLoop(art: number): Loop {
-  return sampled(7, 0, (p) => ({ x: art * (-0.04 + 0.08 * p), y: -art * 0.02 * p }));
+  const key = `sw:${art}`;
+  return cachedLoop(key, () => sampled(7, 0, (p) => ({ x: art * (-0.04 + 0.08 * p), y: -art * 0.02 * p })));
 }
 
 function spinLoop(period: number, dir: 1 | -1 = 1): Loop {
-  return {
+  const key = `sp:${period}:${dir}`;
+  return cachedLoop(key, () => ({
     kind: "sequence",
     period,
     ease: "linear",
     frames: [0, 0.25, 0.5, 0.75, 1].map((at) => ({ at, rotate: dir * at * TAU })),
-  };
+  }));
 }
+
+const ZERO_ABS = { left: 0, top: 0 } as const;
 
 type Ctx = { art: number; s: number; p: Paint; live: boolean; id: string };
 
@@ -872,7 +893,7 @@ export function MotifArt({ id, motif, layer, art, live }: { id: string; motif: E
 
   if (!content) return null;
   return (
-    <box id={id} absolute={{ left: 0, top: 0 }} w={art} h={art} inert>
+    <box id={id} absolute={ZERO_ABS} w={art} h={art} inert>
       {content}
     </box>
   );

@@ -76,29 +76,57 @@ function buttonLook(t: Tokens, key: string): Look {
     : { ...look, fill: c.buttonSecondaryBase, hover: c.buttonSecondaryHover, shadows: t.shadow.xsBorder, pressScale: 0.99, text: { ...look.text, color: c.secondaryForeground } };
 }
 
-const textual = (children: ReactNode) => Children.toArray(children).every((c) => typeof c === "string" || typeof c === "number");
+const textual = (children: ReactNode) => {
+  if (typeof children === "string" || typeof children === "number") return true;
+  if (children === null || children === undefined || typeof children === "boolean") return true;
+  return Children.toArray(children).every((c) => typeof c === "string" || typeof c === "number");
+};
+
+const plainLabel = (children: ReactNode): string => {
+  if (typeof children === "string") return children;
+  if (typeof children === "number") return String(children);
+  return Children.toArray(children).join("");
+};
 
 /** desktop-ui's `Button` with its `pill-btn` classes (`--lg`, `--active`, `--primary`, `--danger`) as they compute in Electron. */
 export function Button({ variant = "secondary", size = "normal", className = "", type, onClick, disabled = false, title, children, "aria-label": ariaLabel, "aria-expanded": expanded, "aria-pressed": pressed, ...rest }: ButtonProps) {
   const t = useTokens();
   const submit = useFormSubmit();
-  const classes = className.split(/\s+/);
-  const pill = classes.includes("pill-btn");
-  const tone = classes.includes("pill-btn--primary") ? "primary" : classes.includes("pill-btn--danger") ? "danger" : "";
-  const key = [variant, size, pill ? 1 : 0, classes.includes("pill-btn--lg") ? 1 : 0, classes.includes("pill-btn--active") ? 1 : 0, tone, disabled ? 1 : 0, useContext(SettingsScreenScope) ? 1 : 0].join(":");
+  const inSettings = useContext(SettingsScreenScope);
+  let pill = false;
+  let lg = false;
+  let active = false;
+  let tone = "";
+  if (className) {
+    const classes = className.split(/\s+/);
+    pill = classes.includes("pill-btn");
+    if (pill) {
+      lg = classes.includes("pill-btn--lg");
+      active = classes.includes("pill-btn--active");
+      tone = classes.includes("pill-btn--primary") ? "primary" : classes.includes("pill-btn--danger") ? "danger" : "";
+    }
+  }
+  const key = `${variant}:${size}:${pill ? 1 : 0}:${lg ? 1 : 0}:${active ? 1 : 0}:${tone}:${disabled ? 1 : 0}:${inSettings ? 1 : 0}`;
   const { text, ...look } = derive(t, `compat-button:${key}`, (t) => buttonLook(t, key));
-  const style: Style = {};
-  for (const [k, v] of Object.entries(rest)) if (!k.startsWith("data-")) (style as Record<string, unknown>)[k] = v;
-  const color = (style.color as string | undefined) ?? text.color;
+  const focusRing = derive(t, "focus-ring:2:2", (tk) => ({ width: 2, offset: 2, color: tk.c.ring }));
+  let style: Style | undefined;
+  for (const k in rest) {
+    if (!k.startsWith("data-")) {
+      style ??= {};
+      (style as Record<string, unknown>)[k] = rest[k as keyof typeof rest];
+    }
+  }
+  const color = (style?.color as string | undefined) ?? text.color;
+  const isText = textual(children);
   const row = {
     role: "button",
-    label: ariaLabel ?? (textual(children) ? Children.toArray(children).join("") : title),
+    label: ariaLabel ?? (isText ? plainLabel(children) : title),
     title,
     expanded,
     selected: pressed,
     focusable: !disabled,
     disabled,
-    focusRing: { width: 2, offset: 2, color: t.c.ring },
+    focusRing,
     align: "center",
     justify: "center",
     ...look,
@@ -113,7 +141,7 @@ export function Button({ variant = "secondary", size = "normal", className = "",
   const content = (
     <TextScope base={APP_TEXT}>
       <Ink.Provider value={color}>
-        {textual(children) ? (
+        {isText ? (
           <T {...text} color={color} nowrap shrink={false}>
             {children}
           </T>
@@ -125,7 +153,7 @@ export function Button({ variant = "secondary", size = "normal", className = "",
   );
   if (!pill) return <row {...row}>{content}</row>;
   return (
-    <Surface slot="pill" as="row" variant={classes.includes("pill-btn--active") ? "active" : tone || "default"} {...row}>
+    <Surface slot="pill" as="row" variant={active ? "active" : tone || "default"} {...row}>
       {content}
     </Surface>
   );

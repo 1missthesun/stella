@@ -15,21 +15,31 @@ const loaderForLocale = (locale: Locale) =>
   LAZY_LOADERS[`./locales/${locale}.json`];
 
 const loadCache = new Map<Locale, Promise<Catalog>>();
+const loadedCatalogs = new Map<Locale, Catalog>([["en", enCatalog as Catalog]]);
+
+export const getLoadedCatalog = (locale: Locale): Catalog | undefined =>
+  EAGER[locale] ?? loadedCatalogs.get(locale);
 
 export const loadCatalog = (locale: Locale): Promise<Catalog> => {
-  const eager = EAGER[locale];
-  if (eager) return Promise.resolve(eager);
+  const ready = getLoadedCatalog(locale);
+  if (ready) return Promise.resolve(ready);
 
   const cached = loadCache.get(locale);
   if (cached) return cached;
 
   const loader = loaderForLocale(locale);
   if (!loader) {
-    return Promise.resolve(EAGER.en ?? {});
+    const fallback = EAGER.en ?? {};
+    loadedCatalogs.set(locale, fallback);
+    return Promise.resolve(fallback);
   }
 
   const promise = loader()
-    .then((mod) => mod.default ?? {})
+    .then((mod) => {
+      const cat = mod.default ?? {};
+      loadedCatalogs.set(locale, cat);
+      return cat;
+    })
     .catch(() => EAGER.en ?? {});
   loadCache.set(locale, promise);
   return promise;
@@ -38,38 +48,80 @@ export const loadCatalog = (locale: Locale): Promise<Catalog> => {
 export const getEagerCatalog = (locale: Locale): Catalog | undefined =>
   EAGER[locale];
 
-const lookupPath = (catalog: Catalog | undefined, key: string): unknown => {
-  if (!catalog) return undefined;
+type CachedEntry =
+  | { kind: "missing" }
+  | { kind: "string"; value: string }
+  | { kind: "plural"; forms: PluralForms }
+  | { kind: "array"; items: readonly string[] };
+
+const lookupCache = new WeakMap<Catalog, Map<string, CachedEntry>>();
+const MISSING_ENTRY: CachedEntry = { kind: "missing" };
+
+const lookupPathRaw = (catalog: Catalog, key: string): unknown => {
   let cursor: unknown = catalog;
-  for (const segment of key.split(".")) {
+  let start = 0;
+  const len = key.length;
+  while (start <= len) {
     if (cursor === null || typeof cursor !== "object") return undefined;
+    const dot = key.indexOf(".", start);
+    const segment = dot === -1 ? key.slice(start) : key.slice(start, dot);
     cursor = (cursor as Record<string, unknown>)[segment];
     if (cursor === undefined) return undefined;
+    if (dot === -1) return cursor;
+    start = dot + 1;
   }
   return cursor;
 };
 
+const resolveEntry = (catalog: Catalog | undefined, key: string): CachedEntry => {
+  if (!catalog) return MISSING_ENTRY;
+  let map = lookupCache.get(catalog);
+  if (!map) {
+    map = new Map();
+    lookupCache.set(catalog, map);
+  }
+  const hit = map.get(key);
+  if (hit !== undefined) return hit;
+
+  const raw = lookupPathRaw(catalog, key);
+  let entry: CachedEntry;
+  if (typeof raw === "string") {
+    entry = { kind: "string", value: raw };
+  } else if (Array.isArray(raw)) {
+    const items = raw.filter((item): item is string => typeof item === "string");
+    entry = { kind: "array", items };
+  } else if (isPluralForms(raw)) {
+    entry = { kind: "plural", forms: raw };
+  } else {
+    entry = MISSING_ENTRY;
+  }
+  map.set(key, entry);
+  return entry;
+};
+
 export type TranslateParams = Record<string, string | number>;
 
-const interpolate = (template: string, params: TranslateParams): string =>
-  template.replace(/\{(\w+)\}/g, (match, name) => {
+const interpolate = (template: string, params: TranslateParams): string => {
+  if (template.indexOf("{") === -1) return template;
+  return template.replace(/\{(\w+)\}/g, (match, name) => {
     const value = params[name];
     return value === undefined || value === null ? match : String(value);
   });
+};
 
 export const translate = (
   catalog: Catalog | undefined,
   key: string,
   params?: TranslateParams,
 ): string => {
-  const value = lookupPath(catalog, key);
-  if (typeof value === "string") {
-    return params ? interpolate(value, params) : value;
+  const entry = resolveEntry(catalog, key);
+  if (entry.kind === "string") {
+    return params ? interpolate(entry.value, params) : entry.value;
   }
   if (catalog !== EAGER[DEFAULT_LOCALE]) {
-    const fallback = lookupPath(EAGER[DEFAULT_LOCALE], key);
-    if (typeof fallback === "string") {
-      return params ? interpolate(fallback, params) : fallback;
+    const fallback = resolveEntry(EAGER[DEFAULT_LOCALE], key);
+    if (fallback.kind === "string") {
+      return params ? interpolate(fallback.value, params) : fallback.value;
     }
   }
   return key;
@@ -88,17 +140,21 @@ type PluralCategory = (typeof PLURAL_CATEGORIES)[number];
 
 type PluralForms = Partial<Record<PluralCategory, string>>;
 
+const PLURAL_CATEGORY_SET = new Set<string>(PLURAL_CATEGORIES);
+
 const isPluralForms = (value: unknown): value is PluralForms => {
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
     return false;
   }
-  const entries = Object.entries(value as Record<string, unknown>);
-  if (entries.length === 0) return false;
-  return entries.every(
-    ([category, form]) =>
-      (PLURAL_CATEGORIES as ReadonlyArray<string>).includes(category) &&
-      typeof form === "string",
-  );
+  let count = 0;
+  for (const k in value as Record<string, unknown>) {
+    if (!Object.hasOwn(value, k)) continue;
+    count++;
+    if (!PLURAL_CATEGORY_SET.has(k) || typeof (value as Record<string, unknown>)[k] !== "string") {
+      return false;
+    }
+  }
+  return count > 0;
 };
 
 const pluralRulesCache = new Map<string, Intl.PluralRules>();
@@ -137,22 +193,22 @@ export const translatePlural = (
   count: number,
   params?: TranslateParams,
 ): string => {
-  const withCount: TranslateParams = { ...params, count };
+  const withCount: TranslateParams = params ? { ...params, count } : { count };
 
-  const value = lookupPath(catalog, key);
-  if (isPluralForms(value)) {
-    const form = selectPluralForm(value, locale, count);
+  const entry = resolveEntry(catalog, key);
+  if (entry.kind === "plural") {
+    const form = selectPluralForm(entry.forms, locale, count);
     if (typeof form === "string") return interpolate(form, withCount);
   }
-  if (typeof value === "string") return interpolate(value, withCount);
+  if (entry.kind === "string") return interpolate(entry.value, withCount);
 
   if (catalog !== EAGER[DEFAULT_LOCALE]) {
-    const fallback = lookupPath(EAGER[DEFAULT_LOCALE], key);
-    if (isPluralForms(fallback)) {
-      const form = selectPluralForm(fallback, DEFAULT_LOCALE, count);
+    const fallback = resolveEntry(EAGER[DEFAULT_LOCALE], key);
+    if (fallback.kind === "plural") {
+      const form = selectPluralForm(fallback.forms, DEFAULT_LOCALE, count);
       if (typeof form === "string") return interpolate(form, withCount);
     }
-    if (typeof fallback === "string") return interpolate(fallback, withCount);
+    if (fallback.kind === "string") return interpolate(fallback.value, withCount);
   }
   return key;
 };
@@ -162,18 +218,18 @@ export const translateArray = (
   key: string,
   params?: TranslateParams,
 ): string[] => {
-  const value = lookupPath(catalog, key);
-  if (Array.isArray(value)) {
-    return value
-      .filter((item): item is string => typeof item === "string")
-      .map((item) => (params ? interpolate(item, params) : item));
+  const entry = resolveEntry(catalog, key);
+  if (entry.kind === "array") {
+    return params
+      ? entry.items.map((item) => interpolate(item, params))
+      : entry.items.slice();
   }
   if (catalog !== EAGER[DEFAULT_LOCALE]) {
-    const fallback = lookupPath(EAGER[DEFAULT_LOCALE], key);
-    if (Array.isArray(fallback)) {
-      return fallback
-        .filter((item): item is string => typeof item === "string")
-        .map((item) => (params ? interpolate(item, params) : item));
+    const fallback = resolveEntry(EAGER[DEFAULT_LOCALE], key);
+    if (fallback.kind === "array") {
+      return params
+        ? fallback.items.map((item) => interpolate(item, params))
+        : fallback.items.slice();
     }
   }
   return [];

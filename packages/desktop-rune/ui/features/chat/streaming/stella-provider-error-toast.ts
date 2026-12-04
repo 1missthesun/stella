@@ -43,6 +43,7 @@ import {
   isStellaLimitOrAuthClassification,
   type StellaProviderErrorKind,
 } from './stella-provider-error-classifier'
+import { openSignInDialogFrom } from '@/global/auth/sign-in-from'
 
 type Translate = (
   key: string,
@@ -67,17 +68,9 @@ const claudeLoginEmailOf = (message: string): string | undefined =>
   )?.[1]
 
 const openBilling = () => planUsageDialog.openPlans()
-const openSignInDialog = () => {
-  void import('@/router').then(({ router }) => {
-    void router.navigate({
-      to: '.',
-      search: (prev: { dialog?: 'auth' | 'connect' }) => ({
-        ...prev,
-        dialog: 'auth' as const,
-      }),
-    })
-  })
-}
+const openSignInDialog = () => openSignInDialogFrom('error_toast')
+// The held send's own notice: the signed-out trial ran out.
+const openHeldSendSignIn = () => openSignInDialogFrom('trial_used')
 
 const openModelPicker = () => {
   if (typeof window === 'undefined') return
@@ -258,7 +251,7 @@ export const resolveStellaProviderErrorToast = (
         description: translateNow('chat.heldSend.description'),
         variant: 'error',
         duration: 8000,
-        action: { label: translateNow('chat.heldSend.signIn'), onClick: openSignInDialog },
+        action: { label: translateNow('chat.heldSend.signIn'), onClick: openHeldSendSignIn },
         secondaryAction: {
           label: translateNow('chat.connectPlan.pillAction'),
           onClick: () =>

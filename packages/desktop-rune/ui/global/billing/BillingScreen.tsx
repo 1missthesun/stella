@@ -30,7 +30,7 @@ import {
   openConnectPlan,
 } from "@/features/chat/connect-plan/connect-plan";
 import { getCachedDateTimeFormat, getCachedNumberFormat } from "@/app/usage/format";
-import { router } from "../../app/route-store";
+import { openSignInDialogFrom } from "@/global/auth/sign-in-from";
 
 type Translate = ReturnType<typeof useT>;
 type Busy = "checkout" | "portal" | "credit" | null;
@@ -80,9 +80,7 @@ export const usedShare = (used: number, limit: number): number => {
 const errorText = (error: unknown, fallback: string) =>
   error instanceof Error && error.message ? error.message : fallback;
 
-const openSignInDialog = () => {
-  void router.navigate({ to: ".", search: (prev) => ({ ...prev, dialog: "auth" }) });
-};
+const openSignInDialog = () => openSignInDialogFrom("billing");
 
 export const RECOMMENDED_PLAN: PaidBillingPlan = "pro";
 

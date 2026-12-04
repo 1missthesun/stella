@@ -35,6 +35,7 @@ import {
 import { switchEngine } from "@/global/settings/lib/switch-engine";
 import { uiState } from "@/platform/ui-state";
 import type { OnboardingChatAnswer } from "../onboarding-chat-flow";
+import { noteSignInFrom } from "@/global/auth/sign-in-from";
 
 export type SignInOptionId = "stella" | "claude" | "chatgpt" | "gemini" | "apikey";
 
@@ -354,6 +355,7 @@ export function useSignInCard({
         return;
       }
       if (id === "stella") {
+        noteSignInFrom("onboarding");
         setAuthOpen(true);
         return;
       }
@@ -469,7 +471,12 @@ export function useSignInCard({
     startChatting: (start: () => void) => void continueWithSelection(start),
     openExtras: () => void continueWithSelection(() => onAnswer("done")),
     handleCancel,
-    signIn: !selfHosted && stellaAvailable && !signedIn ? () => setAuthOpen(true) : null,
+    signIn: !selfHosted && stellaAvailable && !signedIn
+      ? () => {
+          noteSignInFrom("onboarding");
+          setAuthOpen(true);
+        }
+      : null,
     apiKeysAvailable,
     keyForm: {
       open: keyFormOpen,

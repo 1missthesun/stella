@@ -30,6 +30,7 @@ import { connectPlanChatGptOnly, openOtherModels, openPlans } from "./connect-pl
 import { geminiAssistantModel, routeAssistantToModel } from "./route-assistant";
 import { recordAnonymousCount } from "@/features/anonymous-counts/record-anonymous-count";
 import type { ConnectPlanOptionId } from "./connect-plan-types";
+import { openSignInDialogFrom } from "@/global/auth/sign-in-from";
 
 const K = "chat.connectPlan";
 
@@ -414,12 +415,7 @@ export function useConnectPlan({
               openPlans();
               return;
             }
-            void import("@/router").then(({ router }) => {
-              void router.navigate({
-                to: ".",
-                search: (prev: { dialog?: "auth" | "connect" }) => ({ ...prev, dialog: "auth" as const }),
-              });
-            });
+            openSignInDialogFrom("connect_plan");
           },
         }
       : null;

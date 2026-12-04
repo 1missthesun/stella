@@ -57,6 +57,7 @@ import { ContextMenuHost } from "../../platform/context-menu/ContextMenuHost";
 import { ProviderConnectedDialog } from "../../global/settings/ProviderConnectedDialog";
 import { DictationKeyDialog } from "../../features/dictation/components/DictationKeyDialog";
 import { SubscriptionUpgradeDialog } from "../../global/billing/SubscriptionUpgradeDialog";
+import { noteSignInFrom } from "@/global/auth/sign-in-from";
 
 // Chats on paired computers go through the same conversation client as cloud chats, over the device link.
 // Provided once the host is (this module is read before the host installs `stella.host`): the outbox
@@ -503,10 +504,10 @@ function RootChrome({ conversationId, confirmedConversationId }: {
     [navigate],
   );
 
-  const showAuthDialog = useCallback(
-    () => setDialogSearch("auth"),
-    [setDialogSearch],
-  );
+  const showAuthDialog = useCallback(() => {
+    noteSignInFrom("top_bar");
+    setDialogSearch("auth");
+  }, [setDialogSearch]);
   const showConnectDialog = useCallback(
     () => setDialogSearch("connect"),
     [setDialogSearch],

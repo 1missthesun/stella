@@ -157,7 +157,7 @@ const readContainerCaps = async (
       ? ((initialResults[1]?.results?.[0] as { seconds: number } | undefined)?.seconds ?? 0)
       : 0;
   const stale: Array<{ sandbox: string; started_at: number; last_seen: number }> = [];
-  const running: Array<{ sandbox: string; started_at: number }> = [];
+  let running: Array<{ sandbox: string; started_at: number }> = [];
   for (const row of allRuns) {
     if (row.last_seen < cutoff) stale.push(row);
     else if (row.sandbox !== sandbox) running.push(row);
@@ -166,14 +166,25 @@ const readContainerCaps = async (
     const settleBatch = stale.flatMap((row) =>
       settleRowStatements(db, row, row.last_seen + idle, row.last_seen),
     );
+    // Read both live runs and settled month totals inside the same batch transaction so concurrency
+    // and monthly-hour checks evaluate one consistent DB snapshot after stale settlement.
+    const runsIdx = settleBatch.length;
+    settleBatch.push(
+      db.prepare("SELECT sandbox, started_at FROM cloud_container_runs WHERE sandbox != ?").bind(sandbox),
+    );
+    const monthIdx = currentMonth !== null ? settleBatch.length : -1;
     if (currentMonth !== null) {
       settleBatch.push(
         db.prepare("SELECT seconds FROM cloud_container_months WHERE month = ?").bind(currentMonth),
       );
     }
     const settleResults = await db.batch(settleBatch);
-    if (currentMonth !== null) {
-      const monthRow = settleResults[settleResults.length - 1]?.results?.[0] as
+    running = (settleResults[runsIdx]?.results ?? []) as Array<{
+      sandbox: string;
+      started_at: number;
+    }>;
+    if (monthIdx >= 0) {
+      const monthRow = settleResults[monthIdx]?.results?.[0] as
         | { seconds: number }
         | undefined;
       monthSeconds = monthRow?.seconds ?? 0;

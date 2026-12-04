@@ -13,6 +13,7 @@ import type {
   SandboxSessionConfig,
   SandboxSessionHints,
   SandboxState,
+  SandboxStopDaemonRequest,
 } from "./sandbox-container.js";
 
 export type {
@@ -21,6 +22,7 @@ export type {
   SandboxPortFetchResponse,
   SandboxPrepareFilesRequest,
   SandboxSessionHints,
+  SandboxStopDaemonRequest,
 };
 
 export type ExecResult = SandboxExecResult;
@@ -98,6 +100,7 @@ export interface SandboxHandle extends Omit<ExecutionSession, "id"> {
   destroy(options?: { keepSnapshot?: boolean }): Promise<void>;
   release(options?: SandboxReleaseOptions): Promise<void>;
   setEgress(policy: SandboxEgressPolicy | null): Promise<{ restarted: boolean }>;
+  stopDaemonIfRunning?(request: SandboxStopDaemonRequest): Promise<boolean>;
 }
 
 type Stub = DurableObjectStub<Sandbox>;
@@ -277,6 +280,18 @@ export const sandboxClient = (
       await stub.release(options);
     },
     setEgress: async (policy) => await stub.setEgress(policy),
+    stopDaemonIfRunning: async (request) => {
+      try {
+        return await stub.stopDaemonIfRunning(request);
+      } catch (error) {
+        if (!isMissingRpcMethod(error)) throw error;
+        // Rolling-deploy fallback: killProcess checks container.running without booting or reserving spend.
+        if (request.daemonProcessId) {
+          return await stub.killProcess(request.daemonProcessId, "SIGKILL");
+        }
+        return false;
+      }
+    },
   };
 };
 

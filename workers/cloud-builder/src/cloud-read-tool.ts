@@ -82,7 +82,16 @@ const readWhole = async (
  * Why a read failed, as a fixed token (`pi_tool_ran.errorClass`): every class but `world_read_error` is the model's to
  * fix (a wrong path, a missing or oversized file, a file that isn't an image, a slow image it can retry).
  */
-type ReadFailureCode = "invalid_path" | "not_found" | "too_large" | "not_an_image" | "image_timeout" | "world_read_error";
+type ReadFailureCode =
+  | "invalid_path"
+  | "not_found"
+  | "too_large"
+  | "not_an_image"
+  | "unsupported_file"
+  | "image_timeout"
+  /** The Images binding couldn't fit a file whose bytes start like an image: a service failure, a corrupt image or caps. */
+  | "image_fit_failed"
+  | "world_read_error";
 
 const failure = (message: string, code: ReadFailureCode) => ({
   content: [{ type: "text" as const, text: message }],
@@ -90,15 +99,22 @@ const failure = (message: string, code: ReadFailureCode) => ({
   isError: true,
 });
 
-/** The world's Read answers with text only: its messages (world/tools.ts) name the class. */
-const worldReadFailureCode = (output: string): ReadFailureCode =>
-  /\b(?:File|Path) not found\b/iu.test(output)
-    ? "not_found"
-    : /too large/iu.test(output)
-      ? "too_large"
-      : /must be absolute|relative path/iu.test(output)
-        ? "invalid_path"
-        : "world_read_error";
+/** The world's Read answers with text only: the reasons world/tools.ts and world/path.ts give name the class. */
+const WORLD_READ_REASONS: ReadonlyArray<readonly [RegExp, ReadFailureCode]> = [
+  [/^(?:File|Path) not found:/u, "not_found"],
+  [/^File disappeared while reading:/u, "not_found"],
+  [/^Path is not a file:/u, "invalid_path"],
+  [/^Path is outside this agent's workspace\./u, "invalid_path"],
+  [/^File tool paths must be absolute/u, "invalid_path"],
+  [/^File too large to read safely \(/u, "too_large"],
+  [/^Line \d+ exceeds the \d+-character file-tool limit\./u, "too_large"],
+  [/^Binary files are not supported:/u, "unsupported_file"],
+];
+
+const worldReadFailureCode = (output: string): ReadFailureCode => {
+  const reason = output.trim().replace(/^Error reading file:\s*/u, "");
+  return WORLD_READ_REASONS.find(([pattern]) => pattern.test(reason))?.[1] ?? "world_read_error";
+};
 
 const windowLines = (
   text: string,
@@ -160,7 +176,7 @@ const readImage = async (
       images
         ? `Image file could not be decoded: ${worldPath}`
         : `That image is ${bytes.length} bytes, too large to show the model here: ${worldPath}`,
-      images ? "not_an_image" : "too_large",
+      images ? "image_fit_failed" : "too_large",
     );
   }
   const dimensions =
@@ -213,8 +229,10 @@ const readImageWithin = async (
       Effect.raceFirst(
         Effect.tryPromise({
           try: async () => {
-            const entry = await world.stat!(worldPath).catch(() => null);
-            if (!entry || entry.kind !== "file") return undefined;
+            const entry = await world.stat!(worldPath).catch(() => undefined);
+            if (entry === undefined) return undefined;
+            if (!entry) return failure(`File not found: ${worldPath}`, "not_found");
+            if (entry.kind !== "file") return failure(`Path is not a file: ${worldPath}`, "invalid_path");
             return await readImage(world, images, worldPath, entry.size);
           },
           catch: (error) => error,
@@ -276,7 +294,8 @@ export const createCloudReadTool = (
             error instanceof Error && error.message.trim()
               ? `File not found: ${filePath} (${error.message})`
               : `File not found: ${filePath}`,
-            "not_found",
+            // The catalog lists this file, so failing to read it is ours (storage or integrity), not the model's.
+            "world_read_error",
           );
         }
         if (text.length > MAX_SKILL_TEXT_CHARS) {

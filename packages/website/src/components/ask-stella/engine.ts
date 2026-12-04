@@ -55,7 +55,12 @@ export const parseAnswer = (text: string): { text: string; ask?: string; unsure?
   return { text: clean, ...(ask ? { ask } : {}), ...(unsure ? { unsure: true } : {}) };
 };
 
-const conversationId = (): string => {
+/** The stored conversation keeps its id across visits; one held only in memory (another tab) gets its own. */
+let activeConversationId = "";
+const conversationIdFor = (storage: MemoryStorage | IndexedDbStorage): string =>
+  storage instanceof IndexedDbStorage ? storedConversationId() : crypto.randomUUID();
+
+const storedConversationId = (): string => {
   try {
     const existing = localStorage.getItem(CONVERSATION_KEY);
     if (existing && /^[0-9a-f-]{36}$/u.test(existing)) return existing;
@@ -164,7 +169,7 @@ const siteProvider = (backendUrl: string) => {
       method: "POST",
       headers: {
         "content-type": "application/json",
-        [SITE_GUIDE_CONVERSATION_HEADER]: conversationId(),
+        [SITE_GUIDE_CONVERSATION_HEADER]: activeConversationId,
         [SITE_GUIDE_PAGE_HEADER]: location.pathname.slice(0, 200),
       },
       body: JSON.stringify(body),
@@ -251,6 +256,7 @@ export async function openAskEngine(backendUrl: string): Promise<AskEngine> {
   };
 
   let opened = await openStorage();
+  activeConversationId = conversationIdFor(opened.storage);
   let harness = await Harness.open(opened.storage, { models, registry, settings, identity: { attribution: null } }, context);
   let root: Conversation = await harness.root(context, { agent: { model: MODEL, maxTurns: 6 } });
   let state: AskState = { items: [], busy: false, activity: "thinking" };
@@ -297,6 +303,7 @@ export async function openAskEngine(backendUrl: string): Promise<AskEngine> {
       }
       if (opened.storage instanceof IndexedDbStorage) await IndexedDbStorage.delete(DATABASE).catch(() => undefined);
       opened = await openStorage();
+      activeConversationId = conversationIdFor(opened.storage);
       harness = await Harness.open(opened.storage, { models, registry, settings, identity: { attribution: null } }, context);
       root = await harness.root(context, { agent: { model: MODEL, maxTurns: 6 } });
       await watch();

@@ -18,6 +18,16 @@ declare global {
   }
 }
 
+/** One engine per tab, kept while the panel is closed, so reopening it shows the same chat. */
+let sharedEngine: Promise<AskEngine> | null = null;
+const openShared = (backend: string): Promise<AskEngine> =>
+  (sharedEngine ??= import("./engine")
+    .then(({ openAskEngine }) => openAskEngine(backend))
+    .catch((error: unknown) => {
+      sharedEngine = null;
+      throw error;
+    }));
+
 function useEngine() {
   const [engine, setEngine] = useState<AskEngine | null>(null);
   const [state, setState] = useState<AskState>({ items: [], busy: false, activity: "thinking" });
@@ -28,8 +38,7 @@ function useEngine() {
     let off = () => {};
     let live = true;
     if (!backend) return;
-    void import("./engine")
-      .then(({ openAskEngine }) => openAskEngine(backend))
+    openShared(backend)
       .then((opened) => {
         if (!live) return;
         setEngine(opened);

@@ -316,6 +316,14 @@ const PERSONAL_FOLDERS = MAC
   ? ["Desktop", "Documents", "Downloads", "Movies", "Music", "Pictures", "Public"]
   : ["Desktop", "Documents", "Downloads", "Music", "Pictures", "Public", "Templates", "Videos"];
 
+/** Removes links found at these paths inside a run folder (see `start --keep-data`). */
+const unlinkPlanted = (runDir: string, rels: string[]) => {
+  for (const rel of rels) {
+    const entry = path.join(runDir, rel);
+    try { if (lstatSync(entry).isSymbolicLink()) rmSync(entry); } catch {}
+  }
+};
+
 const seedRunHome = (homeDir: string) => {
   for (const name of PERSONAL_FOLDERS) mkdirSync(path.join(homeDir, name), { recursive: true });
   if (MAC || WIN) return;
@@ -349,23 +357,24 @@ const privateHomeEntries = (realHome: string): Set<string> => {
 };
 
 /**
- * The real-home folders a run is handed by path, read-only: each PATH folder inside the real home and the folders
- * its links lead to (a link into a node_modules tree shares that tree), and every path in `paths` (the engine, Bun,
- * the checkout's git folder, cursor themes). A PATH folder is never shared when it is the home itself or sits in (or
- * holds) one of `privateHomeEntries`; those come back as `refused`. Nothing inside ~/.stella is: that is the run's data.
+ * The real-home paths a run is handed, read-only: each PATH folder inside the real home (and `guarded` ones, e.g.
+ * cursor themes) with what its links lead to (only the target itself, or the node_modules tree a link points into),
+ * and every `named` path exactly (the engine's folder, Bun, the checkout's git folder, sway). A PATH or guarded path
+ * is never shared when it is the home itself or sits in (or holds) one of `privateHomeEntries`; those come back as
+ * `refused`. Nothing inside ~/.stella (the run's data) or the installed Stella is shared.
  */
-const homeToolFolders = (realHome: string, pathList: string, paths: string[]): { shared: string[]; refused: string[] } => {
+const homeToolFolders = (realHome: string, pathList: string, { guarded = [], named = [] }: { guarded?: string[]; named?: string[] }): { shared: string[]; refused: string[] } => {
   const inHome = isUnder(realHome);
   // The real ~/.stella is the run's own data inside the jail: nothing there is shared.
   const inStella = isUnder(path.join(realHome, ".stella"));
   // Nor the installed Stella (its node_modules/.bin is on Stella agents' PATH): a test copy never runs from it, and
-  // `stop` leaves alone every process whose command line names it, the copy's own bwrap included.
+  // `stop` leaves alone every process whose command line names it, the copy's own jail included.
   const installed = installedStellaPaths().map((dir) => canonicalPath(dir.replace(/[\\/]$/, "")));
   const inInstalled = (entry: string) => installed.some((dir) => isUnder(dir)(entry));
   const blocked = [...privateHomeEntries(realHome)].map((name) => path.join(realHome, name));
   const fromPath = new Set<string>();
   const add = (into: Set<string>, entry: string) => { const real = canonicalPath(entry); if (existsSync(real) && inHome(real) && !inStella(real) && !inInstalled(real)) into.add(real); };
-  for (const dir of pathList.split(path.delimiter).filter((dir) => path.isAbsolute(dir))) {
+  for (const dir of [...pathList.split(path.delimiter), ...guarded].filter((dir) => path.isAbsolute(dir))) {
     const real = canonicalPath(dir);
     if (!existsSync(real) || !inHome(real) || inStella(real) || inInstalled(real)) continue;
     fromPath.add(real);
@@ -375,20 +384,21 @@ const homeToolFolders = (realHome: string, pathList: string, paths: string[]): {
       let target: string;
       try { target = realpathSync(path.join(real, name)); } catch { continue; }
       if (target === path.join(real, name) || !inHome(target)) continue;
+      // A link into a node_modules tree needs the tree (the script requires its siblings); any other only its target.
       const modules = target.lastIndexOf(`${path.sep}node_modules${path.sep}`);
-      add(fromPath, modules >= 0 ? target.slice(0, modules + "/node_modules".length) : statSync(target).isDirectory() ? target : path.dirname(target));
+      add(fromPath, modules >= 0 ? target.slice(0, modules + "/node_modules".length) : target);
     }
   }
-  // What the harness hands the run by name (the engine, Bun, the checkout's git folder) is shared as given.
-  const named = new Set<string>();
-  for (const entry of paths) if (entry && existsSync(entry)) add(named, statSync(entry).isFile() ? path.dirname(canonicalPath(entry)) : entry);
-  const shared: string[] = [...named].filter((entry) => entry !== realHome);
-  const refused: string[] = [...named].filter((entry) => entry === realHome);
+  // What the harness itself hands the run (the engine's folder, Bun, the checkout's git folder, sway) is shared as named.
+  const fromHarness = new Set<string>();
+  for (const entry of named) if (entry && existsSync(entry)) add(fromHarness, entry);
+  const shared: string[] = [...fromHarness].filter((entry) => entry !== realHome);
+  const refused: string[] = [...fromHarness].filter((entry) => entry === realHome);
   for (const entry of fromPath) {
     if (entry === realHome || blocked.some((root) => isUnder(root)(entry) || isUnder(entry)(root))) refused.push(entry);
     else shared.push(entry);
   }
-  // A folder inside another shared one comes with it.
+  // Anything inside another shared folder comes with it.
   const outer = [...new Set(shared)].filter((entry) => !shared.some((other) => other !== entry && isUnder(other)(entry)));
   return { shared: outer.sort(), refused: refused.sort() };
 };
@@ -417,7 +427,7 @@ const homeJail = (runDir: string, homeDir: string, dataDir: string, { writable, 
   const run = canonicalPath(runDir);
   if (isUnder(realHome)(run)) return { status: `the run folder ${run} is inside the home; set STELLA_RUNE_RUNS_DIR outside it` };
   const inHome = isUnder(realHome);
-  const unique = (list: string[]) => [...new Set(list.filter(existsSync).map(canonicalPath))].filter(inHome);
+  const existing = (list: string[]) => [...new Set(list.filter(existsSync).map(canonicalPath))];
   // The run's own OS machine id: the signed-out trial is one per computer (runtime/kernel/trial-machine.ts), so with
   // the host's id every test copy shared one long-spent trial and a signed-out copy never got a reply.
   const machineId = path.join(runDir, "machine-id");
@@ -426,14 +436,24 @@ const homeJail = (runDir: string, homeDir: string, dataDir: string, { writable, 
   mkdirSync(runTmp, { recursive: true, mode: 0o700 });
   // STELLA_VERIFY_HOSTNAME names the run's computer (its device label), so several runs on one account tell apart.
   const named = process.env.STELLA_VERIFY_HOSTNAME?.trim();
-  const emptied = ["/var/tmp", "/mnt", "/media", "/run/media"].filter((dir) => existsSync(dir) && !isUnder(dir)(realHome));
+  // Other disks: the usual mount folders, and any mount of a removable, foreign or network filesystem wherever it is.
+  const foreign = /^(ntfs3?|fuseblk|vfat|exfat|msdos|hfsplus|apfs|iso9660|udf|nfs4?|cifs|smb3|sshfs|9p|virtiofs|fuse\..*)$/;
+  const mounts = (() => { try { return readFileSync("/proc/self/mountinfo", "utf8").split("\n"); } catch { return []; } })().flatMap((line) => {
+    const [left, right] = line.split(" - ");
+    const target = left?.split(" ")[4]?.replace(/\\(\d{3})/g, (_, octal) => String.fromCharCode(parseInt(octal, 8)));
+    return target && right && foreign.test(right.split(" ")[0] ?? "") ? [target] : [];
+  });
+  const emptied = [...new Set(["/var/tmp", "/mnt", "/media", "/run/media", "/srv", ...mounts])]
+    .filter((dir) => existsSync(dir) && dir !== "/" && !isUnder(dir)(realHome) && !isUnder(dir)("/tmp") && !isUnder(dir)(run))
+    .filter((dir, _, all) => !all.some((other) => other !== dir && isUnder(other)(dir)));
   // The user's runtime folder holds his session bus, keyring and agents' sockets: with the stand-in desktop the run
   // sees it empty but for the sockets its own runtime folder links to (sharedRuntime), by their own paths.
   const realRuntime = process.env.XDG_RUNTIME_DIR && existsSync(process.env.XDG_RUNTIME_DIR) ? canonicalPath(process.env.XDG_RUNTIME_DIR) : undefined;
   const runtimeBinds = runtimeShares && realRuntime ? ["--tmpfs", realRuntime, ...runtimeShares.filter(existsSync).flatMap((entry) => ["--bind", entry, entry])] : [];
   const base = [
     ...(named ? ["--unshare-uts", "--hostname", named] : []),
-    "--dev-bind", "/", "/", "--ro-bind", machineId, "/etc/machine-id",
+    // Its own process table: with the host's /proc, /proc/<pid>/root of any of the user's processes is the real home.
+    "--unshare-pid", "--dev-bind", "/", "/", "--proc", "/proc", "--ro-bind", machineId, "/etc/machine-id",
     ...emptied.flatMap((dir) => ["--tmpfs", dir]),
     "--bind", runTmp, "/tmp",
     ...(existsSync("/tmp/.X11-unix") ? ["--ro-bind", "/tmp/.X11-unix", "/tmp/.X11-unix"] : []),
@@ -446,9 +466,11 @@ const homeJail = (runDir: string, homeDir: string, dataDir: string, { writable, 
     // The real ~/.stella, and the run home's own, are the run's data: a mount, so paths through it stay as given.
     "--bind", dataDir, path.join(realHome, ".stella"), "--bind", dataDir, path.join(homeDir, ".stella"),
   ];
-  const layered = unique(overlays);
-  const shared = unique(readable).filter((entry) => !layered.some((layer) => isUnder(layer)(entry)));
-  const binds = [...shared.flatMap((entry) => ["--ro-bind", entry, entry]), ...unique(writable).flatMap((entry) => ["--bind", entry, entry])];
+  // Overlays only for the shared caches inside the home; everything named is bound by its own path wherever it is
+  // (a checkout in /var/tmp or on another disk would be hidden otherwise), after the masks above.
+  const layered = existing(overlays).filter(inHome);
+  const shared = existing(readable).filter((entry) => !layered.some((layer) => isUnder(layer)(entry)));
+  const binds = [...shared.flatMap((entry) => ["--ro-bind", entry, entry]), ...existing(writable).flatMap((entry) => ["--bind", entry, entry])];
   const layers = layered.flatMap((entry, index) => {
     const layer = path.join(runDir, "home-jail", String(index));
     // A kept run's upper layer stays; its work folder is the kernel's scratch, mode 000 inside, so it starts fresh.
@@ -497,20 +519,20 @@ const macHomeJail = (runDir: string, { writable, readable, overlays }: { writabl
   const realHome = canonicalPath(realUserHome());
   const run = canonicalPath(runDir);
   if (isUnder(realHome)(run)) return { status: `the run folder ${run} is inside the home; set STELLA_RUNE_RUNS_DIR outside it` };
-  const inHome = isUnder(realHome);
-  const unique = (list: string[]) => [...new Set(list.filter(existsSync).map(canonicalPath))].filter(inHome);
-  const shared = unique(readable);
+  const existing = (list: string[]) => [...new Set(list.filter(existsSync).map(canonicalPath))];
+  const shared = existing(readable);
   const paths = (list: string[]) => list.map((entry) => `(subpath ${sbplString(entry)})`).join(" ");
   const rule = (verb: "allow" | "deny", ops: string, list: string[]) => (list.length ? [`(${verb} ${ops} ${paths(list)})`] : []);
   // The last rule that matches wins.
   const profile = [
     "(version 1)",
     "(allow default)",
-    ...rule("deny", "file-read-data file-write*", [realHome, "/Volumes"]),
+    // Other runs (other copies' homes and data) too; this run's own folder is allowed below.
+    ...rule("deny", "file-read-data file-write*", [realHome, "/Volumes", path.dirname(run)]),
     ...rule("allow", "file-read-data file-write*", [path.join(realHome, "Library")]),
     ...rule("deny", "file-read-data file-write*", MAC_PRIVATE_LIBRARY.map((name) => path.join(realHome, "Library", name))),
     ...rule("allow", "file-read-data", shared),
-    ...rule("allow", "file-read-data file-write*", [...unique(overlays), ...unique(writable)]),
+    ...rule("allow", "file-read-data file-write*", [run, ...existing(overlays), ...existing(writable)]),
     "",
   ].join("\n");
   const file = path.join(runDir, "home-jail.sb");
@@ -587,12 +609,14 @@ const showOnHyprland = async (env: Record<string, string>, command: string[], w:
 };
 
 /** What of the user's runtime folder a run with the stand-in desktop shares (privateDesktop links them into its own,
- * the home jail binds them back): sound, task containment (systemd --user) and, with --show, the real display. */
+ * the home jail binds them back): sound and, with --show, the real display's Wayland socket. Never a socket that
+ * starts programs outside the copy: the systemd user manager (so task containment is off in a copy) or Hyprland's
+ * control socket (the harness places a --show window from outside). */
 const sharedRuntime = (show: boolean): string[] => {
   const real = process.env.XDG_RUNTIME_DIR;
   if (!real) return [];
   const wayland = process.env.WAYLAND_DISPLAY ?? "";
-  const names = ["pipewire-0", "pipewire-0-manager", "systemd", "pulse/native", ...(show ? ["hypr", ...(wayland && !wayland.includes("/") ? [wayland, `${wayland}.lock`] : [])] : [])];
+  const names = ["pipewire-0", "pipewire-0-manager", "pulse/native", ...(show && wayland && !wayland.includes("/") ? [wayland, `${wayland}.lock`] : [])];
   return names.map((name) => path.join(real, name)).filter(existsSync);
 };
 
@@ -600,8 +624,8 @@ const sharedRuntime = (show: boolean): string[] => {
  * Linux: the run's own session bus and runtime folder, so a test copy never reaches the user's desktop
  * services. Shortcuts it binds, tray icons, notifications and its keyring entry land on stand-ins
  * (scripts/harness-desktop.ts) that `session.ts desktop` reads and drives, and the owned-process
- * registry and browser-bridge sockets stay in the run folder. Only sound (PipeWire, Pulse), task
- * containment (systemd --user) and, with --show, the real display are shared. --real-desktop skips it.
+ * registry and browser-bridge sockets stay in the run folder. Only sound (PipeWire, Pulse) and, with --show,
+ * the real display are shared. --real-desktop skips it.
  */
 const privateDesktop = async (env: Record<string, string>, show: boolean) => {
   const real = process.env.XDG_RUNTIME_DIR;
@@ -717,9 +741,14 @@ async function start() {
   const dataDir = path.join(RUN_DIR, "data");
   const userDataDir = path.join(RUN_DIR, "user-data");
   const homeDir = path.join(RUN_DIR, "home");
+  // A kept run folder was the copy's to write: a link it left where the harness expects a folder or file would point
+  // the next start (its home jail, its seeding) at the real home. Links there go before anything uses them.
+  if (keepData) unlinkPlanted(RUN_DIR, ["data", "user-data", "home", "tmp", "machine-id", "home-jail", "xdg", "wl", "b", "home/.config", "home/.config/user-dirs.dirs", "home/.cache", "home/.stella", "home/.gitconfig", ...PERSONAL_FOLDERS.map((name) => `home/${name}`)]);
   for (const dir of [dataDir, userDataDir, homeDir]) mkdirSync(dir, { recursive: true, mode: 0o700 });
   const stamp = new Date().toISOString().replace(/[-:]/g, "").replace(/\..*/, "").replace("T", "-");
-  const evidenceDir = keepData && previous?.evidenceDir ? previous.evidenceDir : path.join(evidenceRoot(), `rune-${runName}-${stamp}`);
+  // The kept evidence folder comes from the run's record, which the copy could rewrite: only one inside the evidence root.
+  const keptEvidence = keepData && previous?.evidenceDir && isUnder(canonicalPath(evidenceRoot()))(canonicalPath(previous.evidenceDir)) && !lstatSync(previous.evidenceDir, { throwIfNoEntry: false })?.isSymbolicLink() ? previous.evidenceDir : undefined;
+  const evidenceDir = keptEvidence ?? path.join(evidenceRoot(), `rune-${runName}-${stamp}`);
   mkdirSync(evidenceDir, { recursive: true });
   // The NVIDIA driver keeps its shader cache in ~/.cache only if the folder exists; without it every launch compiles
   // every shader again and the engine keeps ~100 MB more, so timings and memory wouldn't match a real home.
@@ -836,9 +865,12 @@ async function start() {
   // The engine's own folder (on macOS the folder holding its .app bundle).
   const engineFolder = engineChoice ? (engineChoice.path.match(/^(.*)\/[^/]+\.app\/Contents\/MacOS\//)?.[1] ?? path.dirname(engineChoice.path)) : "";
   const chromium = MAC ? macChromium(env.STELLA_RUNE_CHROMIUM) : {};
-  const tools = WIN ? { shared: [], refused: [] } : homeToolFolders(realUserHome(), env.PATH ?? "", [
-    engineFolder, BUN, gitCommon, chromium.bundle ?? "", ...(process.env.XCURSOR_PATH ?? "").split(path.delimiter),
-  ]);
+  // The private display's compositor runs in the jail too (its IPC can start programs), so its files are handed in.
+  const swayChoice = !MAC && !WIN && !headless && !has("--show") ? ensureSway() : undefined;
+  const tools = WIN ? { shared: [], refused: [] } : homeToolFolders(realUserHome(), env.PATH ?? "", {
+    guarded: (process.env.XCURSOR_PATH ?? "").split(path.delimiter),
+    named: [engineFolder, BUN, gitCommon, chromium.bundle ?? "", ...(swayChoice?.path ? [swayChoice.path] : []), ...(swayChoice?.libDir ? [swayChoice.libDir] : [])],
+  });
   const jailPaths = {
     writable: [REPO, evidenceDir],
     readable: tools.shared,
@@ -900,7 +932,7 @@ async function start() {
         if (process.env[key]) env[key] = process.env[key]!;
       }
     } else {
-      const sway = ensureSway();
+      const sway = swayChoice ?? ensureSway();
       if (!sway.path) fail(`no sway for the run's private display (system sway, STELLA_VERIFY_SWAY=<path>, or .agents/skills/verify-stella/scripts/fetch-sway.sh): ${sway.output ?? ""}`);
       const [sw, sh] = process.env.SCREEN?.split("x").map(Number) ?? [w + 40, h + 40];
       const scale = Number(process.env.SCALE ?? 1) || 1;
@@ -921,7 +953,8 @@ async function start() {
         `for_window [app_id=".*"] floating enable, move position 0 0`,
         "",
       ].join("\n"));
-      const compositor = spawn(sway.path!, ["--unsupported-gpu", "-c", conf], {
+      const [swayBin, ...swayArgs] = [...jailPrefix, sway.path!, "--unsupported-gpu", "-c", conf];
+      const compositor = spawn(swayBin!, swayArgs, {
         stdio: ["ignore", log, log],
         detached: true,
         env: {
@@ -984,6 +1017,8 @@ async function start() {
     ...(!WIN && !jail.status.startsWith("on") ? [`Agents in the test copy can still read your personal files and write the real home (~/.stella included) by absolute path: home jail ${jail.status}`] : []),
     ...(tools.refused.length ? [`Not shared into the run (personal folders): ${tools.refused.join(", ")}`] : []),
     ...(chromiumNote ? [chromiumNote] : []),
+    ...(WIN ? ["Windows has no home jail yet: agents in this test copy can read your personal files by absolute path. Don't let a copy's AI look for \"your\" files here."] : []),
+    ...(!MAC && !WIN && has("--real-desktop") ? ["--real-desktop gives the copy your session bus and runtime folder (systemd, keyring, portals): programs it asks them to start run outside the home jail."] : []),
   ];
   console.log(JSON.stringify({ ...run, ready, log: path.join(RUN_DIR, "host.log"), ...(sweptRuns.length ? { sweptRuns } : {}), ...(warnings.length ? { warnings } : {}) }, null, 1));
   if (!ready) {

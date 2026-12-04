@@ -124,7 +124,7 @@ const findWebpTiffOffset = (bytes: Uint8Array): number => {
   return -1;
 };
 
-const getExifOrientation = (bytes: Uint8Array): number => {
+export const getExifOrientation = (bytes: Uint8Array): number => {
   let tiffOffset = -1;
 
   if (bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xd8) {
@@ -148,26 +148,74 @@ const getExifOrientation = (bytes: Uint8Array): number => {
   return readOrientationFromTiff(bytes, tiffOffset);
 };
 
-type DstIndexFn = (x: number, y: number, w: number, h: number) => number;
-
-const rotate90 = (
+const rotate90Cw = (
   photon: Photon,
   image: PhotonImageType,
-  dstIndex: DstIndexFn,
 ): PhotonImageType => {
   const w = image.get_width();
   const h = image.get_height();
   const src = image.get_raw_pixels();
   const dst = new Uint8Array(src.length);
 
-  for (let y = 0; y < h; y++) {
-    for (let x = 0; x < w; x++) {
-      const srcIdx = (y * w + x) * 4;
-      const dstIdx = dstIndex(x, y, w, h) * 4;
-      dst[dstIdx] = src[srcIdx];
-      dst[dstIdx + 1] = src[srcIdx + 1];
-      dst[dstIdx + 2] = src[srcIdx + 2];
-      dst[dstIdx + 3] = src[srcIdx + 3];
+  if ((src.byteOffset & 3) === 0 && (src.byteLength & 3) === 0) {
+    const src32 = new Uint32Array(src.buffer, src.byteOffset, w * h);
+    const dst32 = new Uint32Array(dst.buffer, 0, w * h);
+    for (let y = 0; y < h; y++) {
+      const srcRow = y * w;
+      const dstCol = h - 1 - y;
+      for (let x = 0; x < w; x++) {
+        dst32[x * h + dstCol] = src32[srcRow + x]!;
+      }
+    }
+  } else {
+    for (let y = 0; y < h; y++) {
+      const srcRow = y * w;
+      const dstCol = h - 1 - y;
+      for (let x = 0; x < w; x++) {
+        const srcIdx = (srcRow + x) * 4;
+        const dstIdx = (x * h + dstCol) * 4;
+        dst[dstIdx] = src[srcIdx]!;
+        dst[dstIdx + 1] = src[srcIdx + 1]!;
+        dst[dstIdx + 2] = src[srcIdx + 2]!;
+        dst[dstIdx + 3] = src[srcIdx + 3]!;
+      }
+    }
+  }
+
+  return new photon.PhotonImage(dst, h, w);
+};
+
+const rotate90Ccw = (
+  photon: Photon,
+  image: PhotonImageType,
+): PhotonImageType => {
+  const w = image.get_width();
+  const h = image.get_height();
+  const src = image.get_raw_pixels();
+  const dst = new Uint8Array(src.length);
+
+  if ((src.byteOffset & 3) === 0 && (src.byteLength & 3) === 0) {
+    const src32 = new Uint32Array(src.buffer, src.byteOffset, w * h);
+    const dst32 = new Uint32Array(dst.buffer, 0, w * h);
+    const maxX = w - 1;
+    for (let y = 0; y < h; y++) {
+      const srcRow = y * w;
+      for (let x = 0; x < w; x++) {
+        dst32[(maxX - x) * h + y] = src32[srcRow + x]!;
+      }
+    }
+  } else {
+    const maxX = w - 1;
+    for (let y = 0; y < h; y++) {
+      const srcRow = y * w;
+      for (let x = 0; x < w; x++) {
+        const srcIdx = (srcRow + x) * 4;
+        const dstIdx = ((maxX - x) * h + y) * 4;
+        dst[dstIdx] = src[srcIdx]!;
+        dst[dstIdx + 1] = src[srcIdx + 1]!;
+        dst[dstIdx + 2] = src[srcIdx + 2]!;
+        dst[dstIdx + 3] = src[srcIdx + 3]!;
+      }
     }
   }
 
@@ -196,19 +244,19 @@ export const applyExifOrientation = (
       photon.flipv(image);
       return image;
     case 5: {
-      const rotated = rotate90(photon, image, (x, y, _w, h) => x * h + (h - 1 - y));
+      const rotated = rotate90Cw(photon, image);
       photon.fliph(rotated);
       return rotated;
     }
     case 6:
-      return rotate90(photon, image, (x, y, _w, h) => x * h + (h - 1 - y));
+      return rotate90Cw(photon, image);
     case 7: {
-      const rotated = rotate90(photon, image, (x, y, w, h) => (w - 1 - x) * h + y);
+      const rotated = rotate90Ccw(photon, image);
       photon.fliph(rotated);
       return rotated;
     }
     case 8:
-      return rotate90(photon, image, (x, y, w, h) => (w - 1 - x) * h + y);
+      return rotate90Ccw(photon, image);
     default:
       return image;
   }

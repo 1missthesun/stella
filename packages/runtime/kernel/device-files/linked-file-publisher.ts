@@ -99,7 +99,12 @@ const readBounded = async (
 ): Promise<Buffer | null> => {
   const handle = await fs.open(sourcePath, "r");
   try {
-    const buffer = Buffer.alloc(maxBytes + 1);
+    const stat = await handle.stat();
+    if (!stat.isFile() || stat.size > maxBytes) {
+      return null;
+    }
+    const capacity = Math.min(stat.size + 1, maxBytes + 1);
+    const buffer = Buffer.allocUnsafe(capacity);
     let offset = 0;
     while (offset < buffer.byteLength) {
       const { bytesRead } = await handle.read(
@@ -111,18 +116,39 @@ const readBounded = async (
       if (bytesRead === 0) break;
       offset += bytesRead;
     }
-    return offset > maxBytes ? null : buffer.subarray(0, offset);
+    if (offset <= maxBytes && offset < capacity) {
+      return buffer.subarray(0, offset);
+    }
+    if (offset > maxBytes) {
+      return null;
+    }
+    // File grew while reading: finish reading up to maxBytes + 1 in bounded chunks.
+    const chunks: Buffer[] = [buffer.subarray(0, offset)];
+    let total = offset;
+    while (total <= maxBytes) {
+      const chunk = Buffer.allocUnsafe(Math.min(64 * 1024, maxBytes + 1 - total));
+      const { bytesRead } = await handle.read(chunk, 0, chunk.byteLength, total);
+      if (bytesRead === 0) break;
+      total += bytesRead;
+      if (total > maxBytes) return null;
+      chunks.push(chunk.subarray(0, bytesRead));
+    }
+    return Buffer.concat(chunks, total);
   } finally {
     await handle.close();
   }
 };
 
-const htmlDocumentAssets = async (documentPath: string): Promise<string[]> => {
+const htmlDocumentAssets = async (
+  documentPath: string,
+  preloaded: Map<string, Buffer>,
+): Promise<string[]> => {
   const bytes = await readBounded(
     documentPath,
     DEVICE_FILE_COPY_LIMITS.maxFileBytes,
   ).catch(() => null);
   if (!bytes) return [];
+  preloaded.set(documentPath, bytes);
   const root = await fs.realpath(path.dirname(documentPath)).catch(() => null);
   if (!root) return [];
   const assets: string[] = [];
@@ -194,15 +220,20 @@ const folderContents = async (
   return { listing: { path: folderPath, entries, truncated }, files };
 };
 
-const withHtmlDocumentAssets = async (paths: string[]): Promise<string[]> => {
+const COPY_CONCURRENCY = 4;
+
+const withHtmlDocumentAssets = async (
+  paths: string[],
+): Promise<{ paths: string[]; preloaded: Map<string, Buffer> }> => {
   const expanded = new Set(paths);
+  const preloaded = new Map<string, Buffer>();
   for (const sourcePath of paths) {
     if (!isAssetDocumentPath(sourcePath)) continue;
-    for (const asset of await htmlDocumentAssets(sourcePath)) {
+    for (const asset of await htmlDocumentAssets(sourcePath, preloaded)) {
       expanded.add(asset);
     }
   }
-  return [...expanded];
+  return { paths: [...expanded], preloaded };
 };
 
 export const createLinkedFilePublisher = (deps: {
@@ -256,12 +287,12 @@ export const createLinkedFilePublisher = (deps: {
   const publishThumbnail = async (
     client: BackendClient,
     copyPath: string,
-    bytes: Uint8Array,
+    thumbnailPromise: Promise<Uint8Array | null>,
   ): Promise<void> => {
     const thumbnailPath = evidenceThumbnailDrivePath(copyPath);
     if (!thumbnailPath) return;
     try {
-      const thumbnail = await renderEvidenceThumbnail(bytes);
+      const thumbnail = await thumbnailPromise;
       if (!thumbnail) return;
       await uploadToDrive(
         client,
@@ -281,30 +312,41 @@ export const createLinkedFilePublisher = (deps: {
     client: BackendClient,
     sourcePath: string,
     contentType: string,
+    preloadedBytes?: Buffer,
   ): Promise<CopyResult> => {
-    const bytes = await readBounded(
-      sourcePath,
-      DEVICE_FILE_COPY_LIMITS.maxFileBytes,
-    );
+    const bytes =
+      preloadedBytes ??
+      (await readBounded(
+        sourcePath,
+        DEVICE_FILE_COPY_LIMITS.maxFileBytes,
+      ));
     if (!bytes) {
       return {
         kind: "oversized",
         sizeBytes: DEVICE_FILE_COPY_LIMITS.maxFileBytes + 1,
       };
     }
+    const targetDrivePath = deviceFileCopyDrivePath({
+      deviceName: deps.deviceName,
+      sourceDigest: createHash("sha256")
+        .update(deviceFileCopyDigestInput(deps.deviceId, sourcePath))
+        .digest("hex"),
+      fileName: path.basename(sourcePath),
+    });
+    // Render the thumbnail concurrently while the main file uploads.
+    const needsThumbnail = Boolean(evidenceThumbnailDrivePath(targetDrivePath));
+    const thumbnailPromise = needsThumbnail
+      ? renderEvidenceThumbnail(bytes).catch(() => null)
+      : Promise.resolve(null);
     const record = await uploadToDrive(
       client,
-      deviceFileCopyDrivePath({
-        deviceName: deps.deviceName,
-        sourceDigest: createHash("sha256")
-          .update(deviceFileCopyDigestInput(deps.deviceId, sourcePath))
-          .digest("hex"),
-        fileName: path.basename(sourcePath),
-      }),
+      targetDrivePath,
       bytes,
       contentType,
     );
-    await publishThumbnail(client, record.path, bytes);
+    if (needsThumbnail) {
+      await publishThumbnail(client, record.path, thumbnailPromise);
+    }
     return { kind: "copied", drivePath: record.path, sizeBytes: record.sizeBytes };
   };
 
@@ -312,10 +354,16 @@ export const createLinkedFilePublisher = (deps: {
     client: BackendClient,
     sourcePath: string,
     contentType: string,
+    preloadedBytes?: Buffer,
   ): Promise<CopyResult | null> => {
     for (let attempt = 1; attempt <= 2; attempt += 1) {
       try {
-        return await copyToDrive(client, sourcePath, contentType);
+        return await copyToDrive(
+          client,
+          sourcePath,
+          contentType,
+          attempt === 1 ? preloadedBytes : undefined,
+        );
       } catch (error) {
         deps.onLog?.("device_file_copy_failed", {
           file: path.basename(sourcePath),
@@ -349,7 +397,7 @@ export const createLinkedFilePublisher = (deps: {
     try {
       const records: DeviceFileRecordInput[] = [];
       const settled = new Map<string, string>();
-      const sourcePaths = await withHtmlDocumentAssets(paths);
+      const { paths: sourcePaths, preloaded } = await withHtmlDocumentAssets(paths);
       const filePaths = new Set<string>();
       for (const sourcePath of sourcePaths) {
         const stat = await fs.stat(sourcePath).catch(() => null);
@@ -391,30 +439,59 @@ export const createLinkedFilePublisher = (deps: {
         });
         if (record) settled.set(key, signature);
       }
-      for (const sourcePath of filePaths) {
-        let stat: Awaited<ReturnType<typeof fs.stat>>;
-        try {
-          stat = await fs.stat(sourcePath);
-        } catch {
-          continue;
+      const pendingFiles = [...filePaths];
+      const fileSlots = new Array<{
+        record: DeviceFileRecordInput;
+        settledEntry?: [string, string];
+      } | null>(pendingFiles.length).fill(null);
+      let fileCursor = 0;
+      const workerCount = Math.min(COPY_CONCURRENCY, pendingFiles.length);
+      await Promise.all(
+        Array.from({ length: workerCount }, async () => {
+          while (fileCursor < pendingFiles.length) {
+            const slot = fileCursor++;
+            if (!stillSameOwner()) return;
+            const sourcePath = pendingFiles[slot]!;
+            let stat: Awaited<ReturnType<typeof fs.stat>>;
+            try {
+              stat = await fs.stat(sourcePath);
+            } catch {
+              continue;
+            }
+            if (!stat.isFile()) continue;
+            const key = `${job.ownerScope}\0${sourcePath}`;
+            const signature = `${stat.size}:${stat.mtimeMs}`;
+            if (published.get(key) === signature) continue;
+            if (!stillSameOwner()) return;
+            const contentType = contentTypeFor(sourcePath);
+            const preloadedBytes = preloaded.get(sourcePath);
+            const usablePreloaded =
+              preloadedBytes && preloadedBytes.byteLength === stat.size
+                ? preloadedBytes
+                : undefined;
+            const copy =
+              stat.size > 0 && stat.size <= DEVICE_FILE_COPY_LIMITS.maxFileBytes
+                ? await copyWithRetry(client, sourcePath, contentType, usablePreloaded)
+                : ({ kind: "oversized", sizeBytes: stat.size } as const);
+            fileSlots[slot] = {
+              record: {
+                sourcePath,
+                ...(copy?.kind === "copied" ? { drivePath: copy.drivePath } : {}),
+                sizeBytes: copy?.sizeBytes ?? stat.size,
+                contentType,
+              },
+              ...(copy ? { settledEntry: [key, signature] } : {}),
+            };
+          }
+        }),
+      );
+      if (!stillSameOwner()) return;
+      for (const slot of fileSlots) {
+        if (!slot) continue;
+        records.push(slot.record);
+        if (slot.settledEntry) {
+          settled.set(slot.settledEntry[0], slot.settledEntry[1]);
         }
-        if (!stat.isFile()) continue;
-        const key = `${job.ownerScope}\0${sourcePath}`;
-        const signature = `${stat.size}:${stat.mtimeMs}`;
-        if (published.get(key) === signature) continue;
-        if (!stillSameOwner()) return;
-        const contentType = contentTypeFor(sourcePath);
-        const copy =
-          stat.size > 0 && stat.size <= DEVICE_FILE_COPY_LIMITS.maxFileBytes
-            ? await copyWithRetry(client, sourcePath, contentType)
-            : ({ kind: "oversized", sizeBytes: stat.size } as const);
-        records.push({
-          sourcePath,
-          ...(copy?.kind === "copied" ? { drivePath: copy.drivePath } : {}),
-          sizeBytes: copy?.sizeBytes ?? stat.size,
-          contentType,
-        });
-        if (copy) settled.set(key, signature);
       }
       if (records.length === 0 || !stillSameOwner()) return;
       for (let start = 0; start < records.length; start += RECORD_BATCH) {

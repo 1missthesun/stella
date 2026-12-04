@@ -40,7 +40,7 @@ export async function shootViewHere(stellaDataDir: string, filePath: string, sou
   if (!image) return { missing: "its picture couldn't be read" };
   return {
     shot: {
-      image: new Uint8Array(image),
+      image: new Uint8Array(image.buffer, image.byteOffset, image.byteLength),
       mimeType: answer.mimeType,
       pixelWidth: answer.pixelWidth,
       pixelHeight: answer.pixelHeight,

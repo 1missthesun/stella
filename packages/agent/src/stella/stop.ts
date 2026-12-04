@@ -38,13 +38,12 @@ export async function stopStella(harness: Harness, root: Conversation, context: 
     const live = await tx.doc(LiveDoc, root.id);
     if (!live.run) return undefined;
     // Every read comes before the first write (pi-durable refuses reads after one).
-    const note = options.byUser === true && !(await endsStopped(tx, root.id));
-    if (live.generation?.message) {
-      if (note) await tx.appendEntry(root.id, stoppedTurnEntry(Date.now()));
-      return undefined;
-    }
-    await tx.appendEntry(root.id, { kind: AssistantEntry.kind, model: [stoppedReply(model)] });
-    if (note) await tx.appendEntry(root.id, stoppedTurnEntry(Date.now()));
+    const byUser = options.byUser === true;
+    // Another device may have marked this same run before the abort clears live.run.
+    // Leave the withdrawal note at the tail; root.abort below must still run.
+    if (byUser && await endsStopped(tx, root.id)) return undefined;
+    if (!live.generation?.message) await tx.appendEntry(root.id, { kind: AssistantEntry.kind, model: [stoppedReply(model)] });
+    if (byUser) await tx.appendEntry(root.id, stoppedTurnEntry(Date.now()));
     return undefined;
   }, context);
   await root.abort(context);
@@ -105,9 +104,10 @@ export async function stopPromptTurn(
       const live = await tx.doc(LiveDoc, root.id);
       if (!live.run || !(await turnIsNewest(tx, root, prompt))) return undefined;
       // Every read comes before the first write (pi-durable refuses reads after one).
-      const note = marker && !(await endsStopped(tx, root.id));
-      if (marker && !live.generation?.message) await tx.appendEntry(root.id, { kind: AssistantEntry.kind, model: [stoppedReply(model)] });
-      if (note) await tx.appendEntry(root.id, stoppedTurnEntry(Date.now()));
+      if (marker && !(await endsStopped(tx, root.id))) {
+        if (!live.generation?.message) await tx.appendEntry(root.id, { kind: AssistantEntry.kind, model: [stoppedReply(model)] });
+        await tx.appendEntry(root.id, stoppedTurnEntry(Date.now()));
+      }
       interruptTurn = interrupt?.();
       return live.run.taskId;
     }, context);

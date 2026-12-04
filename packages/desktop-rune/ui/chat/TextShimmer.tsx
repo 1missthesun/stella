@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { memo, useCallback, useMemo, useState } from "react";
 import { useExclusiveAnimation } from "@/shared/hooks/use-exclusive-animation";
 import { STATUS_STEP_MS, steppedLoop } from "../kit/stella-mark/tracks";
 import { useTokens } from "../theme";
@@ -21,9 +21,13 @@ interface TextShimmerProps {
 const easeInOut = (p: number) => (p < 0.5 ? 2 * p * p : 1 - (-2 * p + 2) ** 2 / 2);
 
 /** desktop-ui's `TextShimmer`: a 44%-wide window of lighter text sweeping across, then resting; its edges fade over half the window each side (`.text-shimmer__sweep`'s mask). */
-export function TextShimmer({ text, look, active = true, durationMs, exclusiveGroup, exclusivePriority = 0, color }: TextShimmerProps) {
+export const TextShimmer = memo(function TextShimmer({ text, look, active = true, durationMs, exclusiveGroup, exclusivePriority = 0, color }: TextShimmerProps) {
   const t = useTokens();
   const [width, setWidth] = useState(0);
+  const handleSize = useCallback((r: { w: number }) => {
+    const next = Math.round(r.w);
+    setWidth((prev) => (prev === next ? prev : next));
+  }, []);
   const duration = useMemo(() => durationMs ?? Math.max(1400, Math.min(4000, text.length * 95)), [durationMs, text.length]);
   const shouldAnimate = useExclusiveAnimation(exclusiveGroup, active && width > 0, exclusivePriority);
   const base = color ?? t.c.textStrong;
@@ -44,7 +48,7 @@ export function TextShimmer({ text, look, active = true, durationMs, exclusiveGr
     return window && inner ? { window, inner } : null;
   }, [duration, width]);
   return (
-    <box onSize={(r) => setWidth(Math.round(r.w))} maxW="full" minW={0} clip={0}>
+    <box onSize={handleSize} maxW="full" minW={0} clip={0}>
       {/* Shrinks below its own width (an ellipsis rather than a hard cut) where its row is narrower. */}
       <text {...look} color={base} nowrap truncate minW={0}>
         {text}
@@ -61,4 +65,4 @@ export function TextShimmer({ text, look, active = true, durationMs, exclusiveGr
       ) : null}
     </box>
   );
-}
+});

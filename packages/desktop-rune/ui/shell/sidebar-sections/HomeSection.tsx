@@ -1,3 +1,4 @@
+import { memo, useCallback } from "react";
 import { EmptyState, type EmptyStateMotif } from "../../kit";
 import { NOTHING_IN_PROGRESS, WorkspaceSections } from "../workspace/WorkspaceSections";
 
@@ -10,7 +11,16 @@ function EmptyActivityOverview({ label = "No active tasks", motif = "working" }:
  * Each level shrinks to what holds it (Rune columns keep their content's height unless told to), so a
  * long list stops at the popover's height and scrolls inside `#workspace-sections` instead of being cut off.
  */
-export function ActivityOverview({ onNavigate, focus }: { onNavigate?: () => void; focus?: "inbox" | "progress" } = {}) {
+export const ActivityOverview = memo(function ActivityOverview({ onNavigate, focus }: { onNavigate?: () => void; focus?: "inbox" | "progress" } = {}) {
+  const renderEmpty = useCallback(
+    () => (
+      <EmptyActivityOverview
+        motif={focus === "inbox" ? "inbox" : "working"}
+        label={focus === "inbox" ? "Nothing needs you" : focus === "progress" ? NOTHING_IN_PROGRESS : undefined}
+      />
+    ),
+    [focus],
+  );
   return (
     <col id="sidebar-search" grow={1} shrink minH={0}>
       <col id="sidebar-search-body" shrink minH={0} px={8} pb={10}>
@@ -19,14 +29,9 @@ export function ActivityOverview({ onNavigate, focus }: { onNavigate?: () => voi
           searchMode="quick"
           onNavigate={onNavigate}
           focus={focus}
-          renderEmpty={() => (
-            <EmptyActivityOverview
-              motif={focus === "inbox" ? "inbox" : "working"}
-              label={focus === "inbox" ? "Nothing needs you" : focus === "progress" ? NOTHING_IN_PROGRESS : undefined}
-            />
-          )}
+          renderEmpty={renderEmpty}
         />
       </col>
     </col>
   );
-}
+});

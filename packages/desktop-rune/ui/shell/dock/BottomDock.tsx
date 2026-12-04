@@ -1,5 +1,5 @@
 import { Surface, useLook } from "../../looks/seams";
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { BrowserViewState } from "@stella/contracts/desktop/browser-view";
 import type { DisplayTabPayload } from "@stella/contracts/desktop/display-payload";
 import { isViewPath } from "@stella/views/paths";
@@ -410,7 +410,14 @@ const RAIL_MENU_LABELS: Record<RailMenu, string> = { files: "Files", apps: "Apps
  * no hover while a menu is open; this stand-in tells it where the pointer is, and a press on it (the open
  * menu's own button again, or the rail around the buttons) closes the menu from the rail.
  */
-function RailZoneUnderMenu({ zone, onHover, onPress }: { zone: { x: number; y: number; w: number; h: number }; onHover: (inside: boolean) => void; onPress: () => void }) {
+const RailZoneUnderMenu = memo(function RailZoneUnderMenu({ onHover, onPress }: { onHover: (inside: boolean) => void; onPress: () => void }) {
+  const top = useViewport((_, h) => Math.max(8, Math.round((h - RAIL_H) / 2)));
+  const zone = {
+    x: RAIL_LEFT - RAIL_PROXIMITY,
+    y: top - RAIL_PROXIMITY,
+    w: RAIL_EXPANDED_W + RAIL_PROXIMITY * 2,
+    h: RAIL_H + RAIL_PROXIMITY * 2,
+  };
   const [origin, setOrigin] = useState<{ x: number; y: number } | null>(null);
   const hover = useRef(onHover);
   hover.current = onHover;
@@ -439,7 +446,34 @@ function RailZoneUnderMenu({ zone, onHover, onPress }: { zone: { x: number; y: n
       ) : null}
     </>
   );
-}
+});
+
+/** Isolates vertical viewport resize updates to the rail's outer position wrapper so resizing the window never re-renders the rail buttons, icons, or closed popovers. */
+const LeftRailPosition = memo(function LeftRailPosition({
+  hoverHeld,
+  onHover,
+  children,
+}: {
+  hoverHeld: boolean;
+  onHover: (inside: boolean) => void;
+  children: ReactNode;
+}) {
+  const top = useViewport((_, h) => Math.max(8, Math.round((h - RAIL_H) / 2)));
+  return (
+    <box
+      id="left-rail-proximity"
+      absolute={{ left: RAIL_LEFT - RAIL_PROXIMITY, top: top - RAIL_PROXIMITY }}
+      pad={RAIL_PROXIMITY}
+      // Held slim, the zone keeps its wide reach, so the pointer leaving it is a real leave wherever it was.
+      w={hoverHeld ? RAIL_EXPANDED_W + RAIL_PROXIMITY * 2 : undefined}
+      raise={3}
+      noWindowDrag
+      onHover={onHover}
+    >
+      {children}
+    </box>
+  );
+});
 
 /**
  * One floating vertical Liquid Glass rail on the window's left edge, vertically centred: `Files`, `Apps`, Stella
@@ -464,7 +498,9 @@ export const LeftGlassRail = memo(function LeftGlassRail() {
   /** A press on the rail closed its menu: hover doesn't widen the rail again until the pointer leaves the zone. */
   const [hoverHeld, setHoverHeld] = useState(false);
   const [browserState, setBrowserState] = useState<BrowserViewState | null>(null);
-  const top = useViewport((_, h) => Math.max(8, Math.round((h - RAIL_H) / 2)));
+  const latestBrowserStateRef = useRef<BrowserViewState | null>(null);
+  const openMenuRef = useRef<RailMenu | null>(openMenu);
+  openMenuRef.current = openMenu;
   const searchW = useViewport((w) => Math.min(360, w - 24), openMenu === "search");
   const searchMaxH = useViewport((_, h) => Math.min(440, h - 140), openMenu === "search");
   const expanded = openMenu !== null || (near && !hoverHeld);
@@ -481,20 +517,32 @@ export const LeftGlassRail = memo(function LeftGlassRail() {
     const api = window.desktop?.browserView;
     if (!api) return;
     let live = true;
+    const apply = (next: BrowserViewState | null) => {
+      if (!live || !next) return;
+      const prevHadTabs = (latestBrowserStateRef.current?.tabs?.length ?? 0) > 0;
+      const nextHasTabs = (next.tabs?.length ?? 0) > 0;
+      latestBrowserStateRef.current = next;
+      // Only trigger React state updates when the browser popover is open or tab presence flips.
+      if (openMenuRef.current === "browser" || prevHadTabs !== nextHasTabs) {
+        setBrowserState(next);
+      }
+    };
     void api
       .getState()
-      .then((res) => {
-        if (live && res) setBrowserState(res as BrowserViewState);
-      })
+      .then((res) => apply(res as BrowserViewState | null))
       .catch(() => undefined);
-    const unsub = api.onState?.((next) => {
-      if (live && next) setBrowserState(next as BrowserViewState);
-    });
+    const unsub = api.onState?.((next) => apply(next as BrowserViewState | null));
     return () => {
       live = false;
       unsub?.();
     };
   }, []);
+
+  useEffect(() => {
+    if (openMenu === "browser" && latestBrowserStateRef.current) {
+      setBrowserState(latestBrowserStateRef.current);
+    }
+  }, [openMenu]);
 
   const closeMenu = useCallback(() => {
     setOpenMenu(null);
@@ -586,12 +634,6 @@ export const LeftGlassRail = memo(function LeftGlassRail() {
   const drawPlaces = lookLayout?.places;
   const panelWay = lookLayout?.placePanels;
 
-  const zone = {
-    x: RAIL_LEFT - RAIL_PROXIMITY,
-    y: top - RAIL_PROXIMITY,
-    w: RAIL_EXPANDED_W + RAIL_PROXIMITY * 2,
-    h: RAIL_H + RAIL_PROXIMITY * 2,
-  };
   const onZoneUnderMenuHover = useCallback((inside: boolean) => {
     nearUnderMenu.current = inside;
   }, []);
@@ -622,16 +664,7 @@ export const LeftGlassRail = memo(function LeftGlassRail() {
   return (
     <>
       {drawPlaces ? ownPlaces : (
-      <box
-        id="left-rail-proximity"
-        absolute={{ left: RAIL_LEFT - RAIL_PROXIMITY, top: top - RAIL_PROXIMITY }}
-        pad={RAIL_PROXIMITY}
-        // Held slim, the zone keeps its wide reach, so the pointer leaving it is a real leave wherever it was.
-        w={hoverHeld ? RAIL_EXPANDED_W + RAIL_PROXIMITY * 2 : undefined}
-        raise={3}
-        noWindowDrag
-        onHover={onZoneHover}
-      >
+      <LeftRailPosition hoverHeld={hoverHeld} onHover={onZoneHover}>
         <Surface slot="rail" as="col"
           id="left-glass-rail"
           role="toolbar"
@@ -699,7 +732,7 @@ export const LeftGlassRail = memo(function LeftGlassRail() {
             );
           })}
         </Surface>
-      </box>
+      </LeftRailPosition>
       )}
 
       {/* One glass for every rail menu: pressing another rail button while one is open swaps what it shows and
@@ -714,7 +747,7 @@ export const LeftGlassRail = memo(function LeftGlassRail() {
         gap={panelWay?.gap ?? RAIL_PAD + 10}
         w={shownMenu === "search" ? searchW : shownMenu === "browser" ? 290 : shownMenu === "stella" ? STELLA_OPTIONS_MENU_W : 300}
         label={RAIL_MENU_LABELS[shownMenu]}
-        behind={drawPlaces ? null : <RailZoneUnderMenu zone={zone} onHover={onZoneUnderMenuHover} onPress={closeMenuFromRail} />}
+        behind={drawPlaces ? null : <RailZoneUnderMenu onHover={onZoneUnderMenuHover} onPress={closeMenuFromRail} />}
       >
         {shownMenu === "files" ? (
           <FilesPopoverBody onClose={closeMenu} />

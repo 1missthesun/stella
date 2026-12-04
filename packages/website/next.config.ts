@@ -54,6 +54,9 @@ const publicTurnstileSiteKey =
 
 const REVALIDATING_ASSET_CACHE =
   "public, max-age=86400, s-maxage=86400, stale-while-revalidate=604800";
+const REVALIDATING_FONT_CACHE =
+  "public, max-age=2592000, s-maxage=2592000, stale-while-revalidate=604800";
+const IMMUTABLE_ASSET_CACHE = "public, max-age=31536000, immutable";
 
 const nextConfig: NextConfig = {
   poweredByHeader: false,
@@ -180,13 +183,33 @@ const nextConfig: NextConfig = {
         headers: [{ key: "Cache-Control", value: REVALIDATING_ASSET_CACHE }],
       },
       {
-        source: "/:asset(icon|apple-icon).png",
+        source: "/:asset(icon|apple-icon|og).png",
+        headers: [{ key: "Cache-Control", value: REVALIDATING_ASSET_CACHE }],
+      },
+      {
+        source: "/favicon.ico",
         headers: [{ key: "Cache-Control", value: REVALIDATING_ASSET_CACHE }],
       },
       {
         source:
           "/:folder(mock-app-icons|app-mocks|demos)/:path*.:ext(png|jpg|jpeg|webp|avif|svg)",
         headers: [{ key: "Cache-Control", value: REVALIDATING_ASSET_CACHE }],
+      },
+      {
+        source: "/:folder(og|clips|proof|landing)/:path*",
+        headers: [{ key: "Cache-Control", value: REVALIDATING_ASSET_CACHE }],
+      },
+      {
+        source: "/landing/redesign-fonts/:path*",
+        headers: [{ key: "Cache-Control", value: REVALIDATING_FONT_CACHE }],
+      },
+      {
+        source: "/whats-new/demos/:path*",
+        headers: [{ key: "Cache-Control", value: "public, max-age=600" }],
+      },
+      {
+        source: "/whats-new/demos/:file.js",
+        headers: [{ key: "Cache-Control", value: IMMUTABLE_ASSET_CACHE }],
       },
     ];
   },

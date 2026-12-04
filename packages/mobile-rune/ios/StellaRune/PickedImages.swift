@@ -1,5 +1,6 @@
 import Foundation
 import ImageIO
+import UIKit
 import UniformTypeIdentifiers
 
 /// Photos picked on the phone, made small enough to send before anything uploads them: the same
@@ -48,34 +49,108 @@ enum PickedImages {
     var best: Data?
     var bestIsPNG = false
     var triedPNG = false
+    var cachedEdge = 0
+    var cachedImage: CGImage?
+    var cachedOpaque: CGImage?
     for attempt in 0..<8 {
       let edge = max(1, Int((Double(longEdge) * scale).rounded()))
-      let opts: [CFString: Any] = [
-        kCGImageSourceCreateThumbnailFromImageAlways: true,
-        kCGImageSourceCreateThumbnailWithTransform: true,
-        kCGImageSourceThumbnailMaxPixelSize: edge,
-        kCGImageSourceShouldCacheImmediately: true,
-      ]
-      guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, opts as CFDictionary) else { return nil }
+      if edge != cachedEdge {
+        cachedImage = nil
+        cachedOpaque = nil
+        cachedEdge = edge
+        cachedImage = autoreleasepool {
+          let opts: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: edge,
+            kCGImageSourceShouldCacheImmediately: true,
+          ]
+          return CGImageSourceCreateThumbnailAtIndex(source, 0, opts as CFDictionary)
+        }
+      }
+      guard let image = cachedImage else { return nil }
       // A picture with see-through parts (a screenshot's or a sticker's) stays a PNG when that fits;
       // otherwise it goes to JPEG on white, as the web app's canvas does.
       if hasAlpha(image) && !triedPNG {
         triedPNG = true
-        if let png = encode(image, as: .png, quality: nil), png.count <= maxBytes {
+        let png = autoreleasepool { encode(image, as: .png, quality: nil) }
+        if let png, png.count <= maxBytes {
           best = png; bestIsPNG = true
           break
         }
       }
-      guard let jpeg = encode(opaque(image) ?? image, as: .jpeg, quality: quality) else { return nil }
+      if cachedOpaque == nil {
+        cachedOpaque = autoreleasepool { opaque(image) ?? image }
+      }
+      guard let jpeg = autoreleasepool(invoking: { encode(cachedOpaque ?? image, as: .jpeg, quality: quality) }) else { return nil }
       if best == nil || jpeg.count < best!.count || bestIsPNG { best = jpeg; bestIsPNG = false }
       if jpeg.count <= maxBytes { break }
       quality = max(0.6, quality - 0.08)
       if attempt >= 2 { scale *= 0.85 }
     }
+    cachedImage = nil
+    cachedOpaque = nil
     // Eight tries that still don't fit (a huge, noisy picture) send the smallest one made; the
     // upload says so if even that is too big.
     guard let best else { return nil }
     let dest = dir.appendingPathComponent(base).appendingPathExtension(bestIsPNG ? "png" : "jpg")
+    return (try? best.write(to: dest)) != nil ? dest : nil
+  }
+
+  /// Fits an in-memory `UIImage` (a camera capture) directly without writing or decoding a scratch
+  /// full-resolution JPEG first: upright (`UIImage.draw` applies `imageOrientation`), at most
+  /// `maxEdge` on its long side, and encoded once per quality step within `maxBytes`. Small
+  /// captures already within `maxEdge` try quality 0.95 first to preserve full capture quality.
+  static func fit(_ image: UIImage, into dir: URL, base: String) -> URL? {
+    let pxW = Int((image.size.width * image.scale).rounded())
+    let pxH = Int((image.size.height * image.scale).rounded())
+    guard pxW > 0, pxH > 0 else { return nil }
+    let longEdge = max(pxW, pxH)
+    var scale = min(1, Double(maxEdge) / Double(longEdge))
+    var quality = 0.86
+    var best: Data?
+    var cachedEdge = 0
+    var cachedCG: CGImage?
+    let renderAt = { (edge: Int) -> CGImage? in
+      let ratio = Double(edge) / Double(longEdge)
+      let target = CGSize(width: max(1, (Double(pxW) * ratio).rounded()), height: max(1, (Double(pxH) * ratio).rounded()))
+      return autoreleasepool {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        return UIGraphicsImageRenderer(size: target, format: format).image { ctx in
+          UIColor.white.setFill()
+          ctx.fill(CGRect(origin: .zero, size: target))
+          image.draw(in: CGRect(origin: .zero, size: target))
+        }.cgImage
+      }
+    }
+    if longEdge <= maxEdge {
+      cachedEdge = longEdge
+      cachedCG = renderAt(longEdge)
+      if let cg = cachedCG, let hi = autoreleasepool(invoking: { encode(cg, as: .jpeg, quality: 0.95) }), hi.count <= maxBytes {
+        cachedCG = nil
+        let dest = dir.appendingPathComponent(base).appendingPathExtension("jpg")
+        return (try? hi.write(to: dest)) != nil ? dest : nil
+      }
+    }
+    for attempt in 0..<8 {
+      let edge = max(1, Int((Double(longEdge) * scale).rounded()))
+      if edge != cachedEdge {
+        cachedCG = nil
+        cachedEdge = edge
+        cachedCG = renderAt(edge)
+      }
+      guard let cg = cachedCG else { return nil }
+      guard let jpeg = autoreleasepool(invoking: { encode(cg, as: .jpeg, quality: quality) }) else { return nil }
+      if best == nil || jpeg.count < best!.count { best = jpeg }
+      if jpeg.count <= maxBytes { break }
+      quality = max(0.6, quality - 0.08)
+      if attempt >= 2 { scale *= 0.85 }
+    }
+    cachedCG = nil
+    guard let best else { return nil }
+    let dest = dir.appendingPathComponent(base).appendingPathExtension("jpg")
     return (try? best.write(to: dest)) != nil ? dest : nil
   }
 
@@ -84,26 +159,28 @@ enum PickedImages {
   /// and stays small, a JPEG at `quality` otherwise. Returns the bytes, their type, the preview's
   /// size and the full image's, or nil when ImageIO can't read it.
   static func preview(_ src: URL, longEdge: Int, quality: Double) -> (data: Data, type: String, width: Int, height: Int, fullWidth: Int, fullHeight: Int)? {
-    guard let source = CGImageSourceCreateWithURL(src as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
-          let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-          let w = (props[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue,
-          let h = (props[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue, w > 0, h > 0
-    else { return nil }
-    // EXIF orientations 5–8 turn the picture a quarter: its upright size swaps.
-    let turned = ((props[kCGImagePropertyOrientation] as? NSNumber)?.intValue ?? 1) >= 5
-    let (fullWidth, fullHeight) = turned ? (h, w) : (w, h)
-    let opts: [CFString: Any] = [
-      kCGImageSourceCreateThumbnailFromImageAlways: true,
-      kCGImageSourceCreateThumbnailWithTransform: true,
-      kCGImageSourceThumbnailMaxPixelSize: max(1, min(longEdge, max(w, h))),
-      kCGImageSourceShouldCacheImmediately: true,
-    ]
-    guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, opts as CFDictionary) else { return nil }
-    if hasAlpha(image), let png = encode(image, as: .png, quality: nil), png.count <= 480 * 1024 {
-      return (png, "image/png", image.width, image.height, fullWidth, fullHeight)
+    autoreleasepool {
+      guard let source = CGImageSourceCreateWithURL(src as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
+            let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+            let w = (props[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue,
+            let h = (props[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue, w > 0, h > 0
+      else { return nil }
+      // EXIF orientations 5–8 turn the picture a quarter: its upright size swaps.
+      let turned = ((props[kCGImagePropertyOrientation] as? NSNumber)?.intValue ?? 1) >= 5
+      let (fullWidth, fullHeight) = turned ? (h, w) : (w, h)
+      let opts: [CFString: Any] = [
+        kCGImageSourceCreateThumbnailFromImageAlways: true,
+        kCGImageSourceCreateThumbnailWithTransform: true,
+        kCGImageSourceThumbnailMaxPixelSize: max(1, min(longEdge, max(w, h))),
+        kCGImageSourceShouldCacheImmediately: true,
+      ]
+      guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, opts as CFDictionary) else { return nil }
+      if hasAlpha(image), let png = encode(image, as: .png, quality: nil), png.count <= 480 * 1024 {
+        return (png, "image/png", image.width, image.height, fullWidth, fullHeight)
+      }
+      guard let jpeg = encode(opaque(image) ?? image, as: .jpeg, quality: quality) else { return nil }
+      return (jpeg, "image/jpeg", image.width, image.height, fullWidth, fullHeight)
     }
-    guard let jpeg = encode(opaque(image) ?? image, as: .jpeg, quality: quality) else { return nil }
-    return (jpeg, "image/jpeg", image.width, image.height, fullWidth, fullHeight)
   }
 
   private static func hasAlpha(_ image: CGImage) -> Bool {

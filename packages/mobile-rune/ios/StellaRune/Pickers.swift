@@ -10,6 +10,7 @@ import UniformTypeIdentifiers
 final class Pickers: NSObject, PHPickerViewControllerDelegate, UIDocumentPickerDelegate, UIImagePickerControllerDelegate, UINavigationControllerDelegate {
   static let shared = Pickers()
   private var pending: UInt64?
+  private static let fitLimit = DispatchSemaphore(value: 2)
 
   static func reply(_ rid: UInt64?, ok: Bool = true, _ value: Any?) {
     guard let rid else { return }
@@ -51,10 +52,16 @@ final class Pickers: NSObject, PHPickerViewControllerDelegate, UIDocumentPickerD
     return top
   }
 
-  private func finish(_ urls: [URL], failed: Int = 0) {
+  private func takePending() -> UInt64? {
     let rid = pending
     pending = nil
-    Pickers.reply(rid, urls.isEmpty ? NSNull() : urls.map(\.path))
+    return rid
+  }
+
+  private func finish(_ urls: [URL], failed: Int = 0, rid: UInt64? = nil) {
+    let target = rid ?? takePending()
+    if let rid, pending == rid { pending = nil }
+    Pickers.reply(target, urls.isEmpty ? NSNull() : urls.map(\.path))
     if failed > 0 { reportUnreadable(failed) }
   }
 
@@ -147,23 +154,22 @@ final class Pickers: NSObject, PHPickerViewControllerDelegate, UIDocumentPickerD
   }
 
   func imagePickerController(_ picker: UIImagePickerController, didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]) {
+    let rid = takePending()
     picker.dismiss(animated: true)
-    guard let image = info[.originalImage] as? UIImage else { return finish([]) }
-    // The full photo goes through a scratch JPEG (which keeps its orientation) to be made small
-    // enough to send, off the main thread.
+    guard let image = info[.originalImage] as? UIImage else { return finish([], rid: rid) }
+    // Fit directly from the in-memory camera UIImage off the main thread (no scratch full.jpg encode/decode).
     DispatchQueue.global(qos: .userInitiated).async { [weak self] in
       let dir = Pickers.inbox()
-      let full = dir.appendingPathComponent("full.jpg")
       var out: [URL] = []
-      if let jpeg = image.jpegData(compressionQuality: 0.95), (try? jpeg.write(to: full)) != nil {
-        if let fitted = PickedImages.fit(full, into: dir, base: "Photo") {
-          try? FileManager.default.removeItem(at: full)
-          out = [fitted]
-        } else {
+      if let fitted = PickedImages.fit(image, into: dir, base: "Photo") {
+        out = [fitted]
+      } else {
+        let full = dir.appendingPathComponent("Photo.jpg")
+        if let jpeg = autoreleasepool(invoking: { image.jpegData(compressionQuality: 0.95) }), (try? jpeg.write(to: full)) != nil {
           out = [full]
         }
       }
-      DispatchQueue.main.async { self?.finish(out) }
+      DispatchQueue.main.async { self?.finish(out, rid: rid) }
     }
   }
 
@@ -209,9 +215,10 @@ final class Pickers: NSObject, PHPickerViewControllerDelegate, UIDocumentPickerD
   }
 
   func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
+    let rid = takePending()
     picker.dismiss(animated: true)
-    guard !results.isEmpty else { return finish([]) }
-    Pickers.stage(results.map(\.itemProvider)) { [weak self] picked, failed in self?.finish(picked, failed: failed) }
+    guard !results.isEmpty else { return finish([], rid: rid) }
+    Pickers.stage(results.map(\.itemProvider)) { [weak self] picked, failed in self?.finish(picked, failed: failed, rid: rid) }
   }
 
   /// Copies each item (a picked photo, a pasted picture or file) into a staging folder of its own,
@@ -239,7 +246,12 @@ final class Pickers: NSObject, PHPickerViewControllerDelegate, UIDocumentPickerD
       provider.loadFileRepresentation(forTypeIdentifier: type) { url, _ in
         defer { group.leave() }
         guard let url else { return }
-        var dest: URL? = image ? PickedImages.fit(url, into: dir, base: base) : nil
+        var dest: URL?
+        if image {
+          Pickers.fitLimit.wait()
+          dest = autoreleasepool { PickedImages.fit(url, into: dir, base: base) }
+          Pickers.fitLimit.signal()
+        }
         if dest == nil {
           var copy = dir.appendingPathComponent(base)
           if copy.pathExtension.isEmpty { copy.appendPathExtension(url.pathExtension.isEmpty ? UTType(type)?.preferredFilenameExtension ?? "" : url.pathExtension) }
@@ -256,27 +268,30 @@ final class Pickers: NSObject, PHPickerViewControllerDelegate, UIDocumentPickerD
   }
 
   func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+    let rid = takePending()
     // Picked as copies, so they're ours to move; images are made small enough to send
     // (`PickedImages`), off the main thread.
     DispatchQueue.global(qos: .userInitiated).async { [weak self] in
       var out: [URL] = []
       var failed = 0
       for url in urls {
-        let dir = Pickers.inbox()
-        if PickedImages.isImage(url),
-           let fitted = PickedImages.fit(url, into: dir, base: url.deletingPathExtension().lastPathComponent) {
-          out.append(fitted)
-          continue
-        }
-        let dest = dir.appendingPathComponent(url.lastPathComponent)
-        if (try? FileManager.default.moveItem(at: url, to: dest)) != nil || (try? FileManager.default.copyItem(at: url, to: dest)) != nil {
-          out.append(dest)
-        } else {
-          try? FileManager.default.removeItem(at: dir)
-          failed += 1
+        autoreleasepool {
+          let dir = Pickers.inbox()
+          if PickedImages.isImage(url),
+             let fitted = PickedImages.fit(url, into: dir, base: url.deletingPathExtension().lastPathComponent) {
+            out.append(fitted)
+            return
+          }
+          let dest = dir.appendingPathComponent(url.lastPathComponent)
+          if (try? FileManager.default.moveItem(at: url, to: dest)) != nil || (try? FileManager.default.copyItem(at: url, to: dest)) != nil {
+            out.append(dest)
+          } else {
+            try? FileManager.default.removeItem(at: dir)
+            failed += 1
+          }
         }
       }
-      DispatchQueue.main.async { self?.finish(out, failed: failed) }
+      DispatchQueue.main.async { self?.finish(out, failed: failed, rid: rid) }
     }
   }
 

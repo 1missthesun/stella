@@ -31,12 +31,15 @@ final class VideoPoster {
         let seconds = duration.isNumeric ? CMTimeGetSeconds(duration) : 0
         let at = CMTime(seconds: seconds > 0 ? min(1, seconds * 0.1) : 0, preferredTimescale: 600)
         let (frame, _) = try await generator.image(at: at)
-        let image = UIImage(cgImage: frame)
-        guard let jpeg = image.jpegData(compressionQuality: 0.82) else { throw CocoaError(.fileWriteUnknown) }
-        try FileManager.default.createDirectory(at: URL(fileURLWithPath: out).deletingLastPathComponent(), withIntermediateDirectories: true)
-        try jpeg.write(to: URL(fileURLWithPath: out), options: .atomic)
+        let dims = try autoreleasepool { () -> (Int, Int) in
+          let image = UIImage(cgImage: frame)
+          guard let jpeg = image.jpegData(compressionQuality: 0.82) else { throw CocoaError(.fileWriteUnknown) }
+          try FileManager.default.createDirectory(at: URL(fileURLWithPath: out).deletingLastPathComponent(), withIntermediateDirectories: true)
+          try jpeg.write(to: URL(fileURLWithPath: out), options: .atomic)
+          return (frame.width, frame.height)
+        }
         let ms = seconds > 0 ? Int((seconds * 1000).rounded()) : 0
-        await MainActor.run { PhoneRequests.reply(m, ["path": out, "durationMs": ms, "width": frame.width, "height": frame.height]) }
+        await MainActor.run { PhoneRequests.reply(m, ["path": out, "durationMs": ms, "width": dims.0, "height": dims.1]) }
       } catch {
         await MainActor.run { PhoneRequests.fail(m, "The video has no frame to show.") }
       }

@@ -47,6 +47,14 @@ const TILE_MARGIN = 0.15;
 const TILE_MAX_PX = 4096;
 
 const folder = () => `${__native.env.caches}/pdf-pages`;
+let nextViewerSession = 0;
+
+const hashBytes = (bytes: Uint8Array): string => {
+  const digest = __native.digest("SHA-256", bytes);
+  let hex = "";
+  for (let i = 0; i < 10; i++) hex += digest[i]!.toString(16).padStart(2, "0");
+  return hex;
+};
 
 const hashOf = (value: string): string => {
   const digest = __native.digest("SHA-256", new TextEncoder().encode(value));
@@ -88,12 +96,27 @@ function PdfViewerCardContent({ filePath, onPageChange, onRetry }: PdfViewerCard
   const [view, setView] = useState<View>(IDENTITY);
   const scrollId = useMemo(() => `pdf-pages-${hashOf(filePath)}`, [filePath]);
 
-  // The document on disk, where the app's renderer reads it.
+  // Unique per-view owned directory so concurrent windows / rapid reopen never collide on temp files.
+  const sessionDirRef = useRef<string | null>(null);
+  if (!sessionDirRef.current) {
+    nextViewerSession += 1;
+    sessionDirRef.current = `${folder()}/v-${Date.now().toString(36)}-${nextViewerSession}`;
+  }
+  const renderedFiles = useRef(new Set<string>());
+
+  // The document on disk, where the app's renderer reads it. Keyed by SHA-256 of actual bytes so
+  // two same-length PDFs from different sources or revisions never reuse each other's file.
   useEffect(() => {
     if (!bytes) return;
     let live = true;
-    const key = hashOf(`${filePath}\u0000${bytes.byteLength}`);
-    const path = `${folder()}/${key}.pdf`;
+    setDoc(null);
+    setOpenError(null);
+    drawn.current = new Map();
+    rendering.current.clear();
+    failed.current.clear();
+    setPictures(new Map());
+    const contentKey = hashBytes(bytes);
+    const path = `${sessionDirRef.current!}/${contentKey}.pdf`;
     if (!__native.writeFile(path, bytes)) {
       setOpenError(t("app.chat.pdfViewer.loadFailed"));
       return;
@@ -104,6 +127,17 @@ function PdfViewerCardContent({ filePath, onPageChange, onRetry }: PdfViewerCard
     );
     return () => {
       live = false;
+      const filesToClean = [...renderedFiles.current];
+      renderedFiles.current.clear();
+      // Only unlink temp files after native confirms serial pdf.close (iOS). On Android where
+      // pdf.close is unsupported, skip teardown unlinking so in-flight renders never race.
+      void phoneRequest<{ closed?: boolean }>("pdf.close", { path })
+        .then((r) => {
+          if (!r?.closed) return;
+          for (const f of filesToClean) __native.removeFile(f);
+          __native.removeFile(path);
+        })
+        .catch(() => {});
     };
   }, [bytes, filePath, t]);
 
@@ -163,6 +197,7 @@ function PdfViewerCardContent({ filePath, onPageChange, onRetry }: PdfViewerCard
     if (!doc || pixelWidth <= 0) return;
     const show = (page: number, path: string) => {
       const next = drawn.current;
+      renderedFiles.current.add(path);
       next.set(page, path);
       // Lets go of the pages farthest from here.
       while (next.size > KEPT_PAGES) {
@@ -175,12 +210,13 @@ function PdfViewerCardContent({ filePath, onPageChange, onRetry }: PdfViewerCard
     for (const page of pages) {
       if (rendering.current.size >= RENDERING_AT_ONCE) return;
       if (drawn.current.has(page) || rendering.current.has(page) || failed.current.has(page)) continue;
-      const out = `${folder()}/${hashOf(doc.path)}-${page}-${pixelWidth}.jpg`;
+      const out = `${sessionDirRef.current!}/${hashOf(doc.path)}-${page}-${pixelWidth}.jpg`;
       if (__native.fileSize(out) > 0) {
         show(page, out);
         continue;
       }
       rendering.current.add(page);
+      renderedFiles.current.add(out);
       const settle = (path: string | null) => {
         rendering.current.delete(page);
         if (!mounted.current) return;
@@ -323,7 +359,8 @@ function PdfViewerCardContent({ filePath, onPageChange, onRetry }: PdfViewerCard
     }
     void (async () => {
       for (const { page, rect, px } of wanted) {
-        const out = `${folder()}/${hashOf(`${doc.path}\u0000${page}\u0000${zoom}\u0000${rect.join(",")}\u0000${px}`)}-tile.jpg`;
+        const out = `${sessionDirRef.current!}/${hashOf(`${doc.path}\u0000${page}\u0000${zoom}\u0000${rect.join(",")}\u0000${px}`)}-tile.jpg`;
+        renderedFiles.current.add(out);
         const done = await phoneRequest<{ path: string }>("pdf.render", { path: doc.path, page, width: px, rect, out }).then(
           ({ path }) => path,
           () => null,

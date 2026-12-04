@@ -113,6 +113,11 @@ final class NativeWebViews: NSObject, WKNavigationDelegate, WKUIDelegate, WKScri
       page.view.navigationDelegate = nil
       page.view.uiDelegate = nil
       page.view.configuration.userContentController.removeScriptMessageHandler(forName: "stella")
+      page.view.configuration.userContentController.removeAllUserScripts()
+      page.feather?.removeFromSuperlayer()
+      page.feather = nil
+      page.view.layer.mask = nil
+      page.view.loadHTMLString("", baseURL: nil)
       page.view.removeFromSuperview()
     default:
       break

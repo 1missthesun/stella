@@ -105,6 +105,7 @@ export function agentLogSync(options: {
   context: Context;
 }) {
   const { context } = options;
+  let stopped = false;
   const running = new Map<number, Promise<void>>();
   const again = new Set<number>();
   const retries = new Map<number, number>();
@@ -208,6 +209,7 @@ export function agentLogSync(options: {
   };
 
   const run = (conversationId: ConversationId): Promise<void> => {
+    if (stopped) return Promise.resolve();
     const current = running.get(conversationId);
     if (current) {
       again.add(conversationId);
@@ -216,6 +218,7 @@ export function agentLogSync(options: {
     const work = (async () => {
       try {
         do {
+          if (stopped) return;
           again.delete(conversationId);
           const harness = options.harness();
           const transport = options.transport();
@@ -224,6 +227,7 @@ export function agentLogSync(options: {
             await syncOnce(harness, transport, conversationId);
             retries.delete(conversationId);
           } catch (error) {
+            if (stopped) return;
             if (refusedAsMoved(error)) {
               await harness.commit(async (tx) => {
                 (await tx.doc(AgentLogDoc, conversationId)).released = true;
@@ -234,15 +238,18 @@ export function agentLogSync(options: {
             const attempt = retries.get(conversationId) ?? 0;
             retries.set(conversationId, attempt + 1);
             cancelRetry(conversationId);
-            const timer = setTimeout(() => {
-              retryTimers.delete(conversationId);
-              void run(conversationId).catch(() => undefined);
-            }, refusedForGood(error) ? REFUSED_RETRY_MS : RETRY_MS[Math.min(attempt, RETRY_MS.length - 1)]);
-            if (typeof timer === "object" && "unref" in timer && typeof timer.unref === "function") timer.unref();
-            retryTimers.set(conversationId, timer);
+            if (!stopped) {
+              const timer = setTimeout(() => {
+                retryTimers.delete(conversationId);
+                if (stopped) return;
+                void run(conversationId).catch(() => undefined);
+              }, refusedForGood(error) ? REFUSED_RETRY_MS : RETRY_MS[Math.min(attempt, RETRY_MS.length - 1)]);
+              if (typeof timer === "object" && "unref" in timer && typeof timer.unref === "function") timer.unref();
+              retryTimers.set(conversationId, timer);
+            }
             throw error;
           }
-        } while (again.has(conversationId));
+        } while (again.has(conversationId) && !stopped);
       } finally {
         running.delete(conversationId);
       }
@@ -260,11 +267,11 @@ export function agentLogSync(options: {
   };
 
   const kick = (conversationId: ConversationId) => {
-    if (conversationId === ROOT_CONVERSATION_ID) return;
+    if (stopped || conversationId === ROOT_CONVERSATION_ID) return;
     if (pendingTimers.has(conversationId) || retryTimers.has(conversationId)) return;
     const timer = setTimeout(() => {
       pendingTimers.delete(conversationId);
-      if (retryTimers.has(conversationId)) return;
+      if (stopped || retryTimers.has(conversationId)) return;
       void run(conversationId).catch(options.report);
     }, KICK_DEBOUNCE_MS);
     if (typeof timer === "object" && "unref" in timer && typeof timer.unref === "function") {
@@ -274,13 +281,27 @@ export function agentLogSync(options: {
   };
 
   const flush = async (conversationId: ConversationId): Promise<void> => {
+    if (stopped) return;
     cancelPending(conversationId);
     cancelRetry(conversationId);
     for (let pass = 0; pass < 3; pass += 1) {
       await running.get(conversationId)?.catch(() => undefined);
+      if (stopped) return;
       await run(conversationId);
       if (!running.has(conversationId) && !again.has(conversationId)) return;
     }
+  };
+
+  const hasPendingWork = (): boolean =>
+    !stopped && (running.size > 0 || again.size > 0 || pendingTimers.size > 0 || retryTimers.size > 0);
+
+  const stop = (): void => {
+    stopped = true;
+    for (const timer of pendingTimers.values()) clearTimeout(timer);
+    pendingTimers.clear();
+    for (const timer of retryTimers.values()) clearTimeout(timer);
+    retryTimers.clear();
+    again.clear();
   };
 
   const extension = (): Extension =>
@@ -299,7 +320,7 @@ export function agentLogSync(options: {
       ],
     });
 
-  return { kick, flush, extension };
+  return { kick, flush, hasPendingWork, stop, extension };
 }
 
 const draftOf = async (

@@ -727,6 +727,10 @@
       "description": "不需要任何 AI 訂閱。登入後你的訊息會立即送出。",
       "signIn": "登入"
     },
+    "signedOutWeb": {
+      "lead": "使用免費帳號開始聊天",
+      "desktopApp": "或無需登入，使用桌面應用程式"
+    },
     "turnHold": {
       "signIn": "正在等待你在 {computer} 上登入 {provider}",
       "signInNoComputer": "正在等待你登入 {provider}",

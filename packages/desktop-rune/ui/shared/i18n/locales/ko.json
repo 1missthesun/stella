@@ -727,6 +727,10 @@
       "description": "AI 구독은 필요 없어요. 로그인하면 바로 메시지가 전송돼요.",
       "signIn": "로그인"
     },
+    "signedOutWeb": {
+      "lead": "무료 계정으로 채팅을 시작하세요",
+      "desktopApp": "또는 로그인 없이 데스크톱 앱 사용하기"
+    },
     "turnHold": {
       "signIn": "{computer}에서 {provider} 로그인을 기다리는 중",
       "signInNoComputer": "{provider} 로그인을 기다리는 중",

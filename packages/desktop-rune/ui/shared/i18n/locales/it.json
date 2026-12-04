@@ -739,6 +739,10 @@
       "description": "Non serve nessun abbonamento IA. Il tuo messaggio parte appena accedi.",
       "signIn": "Accedi"
     },
+    "signedOutWeb": {
+      "lead": "Inizia a chattare con un account gratuito",
+      "desktopApp": "Oppure usa l’app desktop senza accedere"
+    },
     "turnHold": {
       "signIn": "In attesa che tu acceda a {provider} su {computer}",
       "signInNoComputer": "In attesa che tu acceda a {provider}",

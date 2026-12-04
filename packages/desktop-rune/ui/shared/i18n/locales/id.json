@@ -727,6 +727,10 @@
       "description": "Tidak perlu langganan AI. Pesanmu terkirim begitu kamu masuk.",
       "signIn": "Masuk"
     },
+    "signedOutWeb": {
+      "lead": "Mulai mengobrol dengan akun gratis",
+      "desktopApp": "Atau gunakan aplikasi desktop tanpa masuk"
+    },
     "turnHold": {
       "signIn": "Menunggu Anda masuk ke {provider} di {computer}",
       "signInNoComputer": "Menunggu Anda masuk ke {provider}",

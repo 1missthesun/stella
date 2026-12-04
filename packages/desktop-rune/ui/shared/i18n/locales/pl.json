@@ -745,6 +745,10 @@
       "description": "Nie potrzebujesz subskrypcji AI. Wiadomość zostanie wysłana, gdy tylko się zalogujesz.",
       "signIn": "Zaloguj się"
     },
+    "signedOutWeb": {
+      "lead": "Zacznij czat z darmowym kontem",
+      "desktopApp": "Lub użyj aplikacji na komputer bez logowania"
+    },
     "turnHold": {
       "signIn": "Czekamy, aż zalogujesz się do {provider} na komputerze {computer}",
       "signInNoComputer": "Czekamy, aż zalogujesz się do {provider}",

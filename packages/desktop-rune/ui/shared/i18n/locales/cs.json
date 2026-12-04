@@ -745,6 +745,10 @@
       "description": "Nepotřebujete žádné předplatné AI. Zpráva se odešle, jakmile se přihlásíte.",
       "signIn": "Přihlásit se"
     },
+    "signedOutWeb": {
+      "lead": "Začněte chatovat s bezplatným účtem",
+      "desktopApp": "Nebo použijte aplikaci pro počítač bez přihlášení"
+    },
     "turnHold": {
       "signIn": "Čeká se, až se přihlásíte k {provider} na počítači {computer}",
       "signInNoComputer": "Čeká se, až se přihlásíte k {provider}",

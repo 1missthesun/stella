@@ -733,6 +733,10 @@
       "description": "Geen AI-abonnement nodig. Je bericht wordt verstuurd zodra je bent ingelogd.",
       "signIn": "Inloggen"
     },
+    "signedOutWeb": {
+      "lead": "Begin met chatten met een gratis account",
+      "desktopApp": "Of gebruik de desktop-app zonder in te loggen"
+    },
     "turnHold": {
       "signIn": "Wachten tot je inlogt bij {provider} op {computer}",
       "signInNoComputer": "Wachten tot je inlogt bij {provider}",

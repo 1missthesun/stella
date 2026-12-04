@@ -159,7 +159,7 @@ export const retryHeldSend = async ({ attempts = 1, spacingMs = 1500 } = {}): Pr
   }
 };
 
-const openSignIn = () => {
+export const openSignInDialog = (): void => {
   void import("@/router").then(({ router }) => {
     void router.navigate({
       to: ".",
@@ -177,20 +177,26 @@ const openEnginePicker = (conversationId: string | null) => {
   });
 };
 
-export const presentHeldSendNotice = (conversationId: string | null): void => {
+export const presentHeldSendNotice = (conversationId: string | null, { signedOutWebsite = false } = {}): void => {
   presentComposerNotice({
     id: HELD_SEND_NOTICE_ID,
     conversationId,
     kind: "sign-in",
     // Closing it is the person saying not to send it.
     onClose: cancelHeldSend,
-    title: translateNow("chat.heldSend.title"),
+    // The desktop's trial ran out ("keep going"); the web chat's first message is where it starts.
+    title: translateNow(signedOutWebsite ? "chat.signedOutWeb.lead" : "chat.heldSend.title"),
     description: translateNow("chat.heldSend.description"),
-    action: { label: translateNow("chat.heldSend.signIn"), onClick: openSignIn },
-    secondaryAction: {
-      label: translateNow("chat.connectPlan.pillAction"),
-      onClick: () => openEnginePicker(conversationId),
-    },
+    action: { label: translateNow("chat.heldSend.signIn"), onClick: openSignInDialog },
+    // Signed out on the web, signing in is the one way on: a plan connects to an account.
+    ...(signedOutWebsite
+      ? {}
+      : {
+          secondaryAction: {
+            label: translateNow("chat.connectPlan.pillAction"),
+            onClick: () => openEnginePicker(conversationId),
+          },
+        }),
   });
 };
 

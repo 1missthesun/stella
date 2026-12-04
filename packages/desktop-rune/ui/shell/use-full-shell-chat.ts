@@ -550,7 +550,7 @@ export function useFullShellChat({
         message: { text: args.text, selectedText: args.selectedText },
         retry: async () => await sendAfterSignIn(message),
       });
-      presentHeldSendNotice(null);
+      presentHeldSendNotice(null, { signedOutWebsite: true });
       return false;
     },
     [sendAfterSignIn],

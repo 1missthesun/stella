@@ -733,6 +733,10 @@
       "description": "Nincs szükség MI-előfizetésre. Az üzeneted elmegy, amint bejelentkeztél.",
       "signIn": "Bejelentkezés"
     },
+    "signedOutWeb": {
+      "lead": "Kezdj csevegni egy ingyenes fiókkal",
+      "desktopApp": "Vagy használd az asztali alkalmazást bejelentkezés nélkül"
+    },
     "turnHold": {
       "signIn": "Várakozás a(z) {provider}-bejelentkezésedre ezen: {computer}",
       "signInNoComputer": "Várakozás a(z) {provider}-bejelentkezésedre",

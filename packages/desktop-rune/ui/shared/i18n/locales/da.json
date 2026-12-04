@@ -733,6 +733,10 @@
       "description": "Du behøver ikke et AI-abonnement. Din besked sendes, så snart du er logget ind.",
       "signIn": "Log ind"
     },
+    "signedOutWeb": {
+      "lead": "Begynd at chatte med en gratis konto",
+      "desktopApp": "Eller brug computerappen uden at logge ind"
+    },
     "turnHold": {
       "signIn": "Venter på, at du logger ind på {provider} på {computer}",
       "signInNoComputer": "Venter på, at du logger ind på {provider}",

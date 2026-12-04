@@ -733,6 +733,10 @@
       "description": "Et tarvitse tekoälytilausta. Viestisi lähtee heti, kun olet kirjautunut.",
       "signIn": "Kirjaudu"
     },
+    "signedOutWeb": {
+      "lead": "Aloita keskustelu ilmaisella tilillä",
+      "desktopApp": "Tai käytä tietokonesovellusta kirjautumatta"
+    },
     "turnHold": {
       "signIn": "Odotetaan, että kirjaudut palveluun {provider} laitteella {computer}",
       "signInNoComputer": "Odotetaan, että kirjaudut palveluun {provider}",

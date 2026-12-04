@@ -739,6 +739,10 @@
       "description": "Nu ai nevoie de niciun abonament AI. Mesajul tău pleacă imediat ce te conectezi.",
       "signIn": "Conectează-te"
     },
+    "signedOutWeb": {
+      "lead": "Începe conversația cu un cont gratuit",
+      "desktopApp": "Sau folosește aplicația pentru computer fără conectare"
+    },
     "turnHold": {
       "signIn": "Se așteaptă să te conectezi la {provider} pe {computer}",
       "signInNoComputer": "Se așteaptă să te conectezi la {provider}",

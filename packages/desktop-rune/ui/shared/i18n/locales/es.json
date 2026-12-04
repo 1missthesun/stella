@@ -739,6 +739,10 @@
       "description": "No necesitas ninguna suscripción de IA. Tu mensaje se enviará en cuanto entres.",
       "signIn": "Iniciar sesión"
     },
+    "signedOutWeb": {
+      "lead": "Empieza a chatear con una cuenta gratuita",
+      "desktopApp": "O usa la app de escritorio sin iniciar sesión"
+    },
     "turnHold": {
       "signIn": "Esperando a que inicies sesión en {provider} en {computer}",
       "signInNoComputer": "Esperando a que inicies sesión en {provider}",

@@ -13,6 +13,9 @@ import { useConnectPlanHeadsUp } from "@/features/chat/connect-plan/use-connect-
 import { useConnectPlan } from "@/features/chat/connect-plan/use-connect-plan";
 import { useConnectPlanPill } from "@/features/chat/connect-plan/use-connect-plan-pill";
 import { useLighterModelNotice } from "@/features/chat/connect-plan/use-lighter-model-notice";
+import { useSignedOutWebsite } from "@/features/chat/signed-out-website";
+import { openSignInDialog } from "@/features/chat/held-send";
+import { openExternalUrl } from "@/platform/desktop/open-external";
 import { useClaudeLoginHeadsUp } from "@/features/claude/use-claude-login-heads-up";
 import { AntigravitySignInPrompt } from "@/features/antigravity/AntigravitySignInPrompt";
 import { ClaudeLoginPrompt } from "@/features/claude/ClaudeLoginPrompt";
@@ -453,8 +456,11 @@ export function ConnectPlanNotice({ notice, compact, onDismiss }: { notice: Comp
 function ComposerQuietLine({ conversationId, spacious, hidden }: { conversationId: string | null; spacious: boolean; hidden: boolean }) {
   const tokens = useTokens();
   const lighterText = useLighterModelNotice();
+  const signedOutWebsite = useSignedOutWebsite();
   const [narrow, setNarrow] = useState(false);
   const mb = spacious ? 12 : 8;
+  // Every message on the web needs an account first: no Starter AI line there, only the way in.
+  if (signedOutWebsite) return <SignedOutWebsiteLine spacious={spacious} hidden={hidden} />;
   if (lighterText) {
     return (
       <row w="full" justify="center" px={narrow ? 8 : 48} mb={mb} opacity={hidden ? 0 : 1} inert={hidden} motion={{ dur: 0.14 }} onSize={(r) => setNarrow(r.w < NARROW_W)}>
@@ -465,6 +471,66 @@ function ComposerQuietLine({ conversationId, spacious, hidden }: { conversationI
     );
   }
   return <ConnectPlanPill conversationId={conversationId} spacious={spacious} hidden={hidden} />;
+}
+
+const desktopDownloadUrl = () => new URL("/download", (import.meta.env.VITE_STELLA_WEB_URL as string | undefined)?.trim() || "https://stella.sh").toString();
+
+/** A phone or tablet browser, where the desktop app is no way in. */
+const onPhone = (): boolean => {
+  if (typeof navigator === "undefined") return false;
+  const ua = navigator.userAgent.toLowerCase();
+  return /iphone|ipad|ipod|android/.test(ua) || (ua.includes("mac") && navigator.maxTouchPoints > 0);
+};
+
+/** The web chat signed out: signing in is free and starts the chat; the desktop app needs no account. */
+function SignedOutWebsiteLine({ spacious, hidden }: { spacious: boolean; hidden: boolean }) {
+  const tokens = useTokens();
+  const l = useNoticeLook();
+  const t = useT();
+  const [narrow, setNarrow] = useState(false);
+  const [desktopApp] = useState(() => !onPhone());
+  const signIn = t("chat.heldSend.signIn");
+  const app = t("chat.signedOutWeb.desktopApp");
+  return (
+    <row w="full" justify="center" px={narrow ? 8 : 48} mb={spacious ? 12 : 8} opacity={hidden ? 0 : 1} inert={hidden} motion={{ dur: 0.14 }} onSize={(r) => setNarrow(r.w < NARROW_W)}>
+      <row id="signed-out-web-note" role="note" w="full" maxW={800} minW={0} align="center" justify="center" wrap gap={6} rowGap={4} enter={{ opacity: 0, y: 6, dur: 0.2, bounce: 0 }}>
+        <text minW={0} size={12.5} lineHeight={17} tracking={APP_TRACKING} color={tokens.c.textWeak} align="center">
+          {t("chat.signedOutWeb.lead")}
+        </text>
+        <row
+          key="signed-out-web-sign-in"
+          role="button"
+          focusable
+          hoverGroup
+          cursor="pointer"
+          label={signIn}
+          focusRing={{ width: 2, offset: 0, color: tokens.c.ring }}
+          h={26}
+          px={10}
+          align="center"
+          gap={5}
+          radius={radius.full}
+          border={l.pill}
+          fill={l.pillFill}
+          hoverBorder={l.pillHover}
+          hoverFill={l.pillHoverFill}
+          onPress={openSignInDialog}
+        >
+          <Icon icon={Icons.stella.LogIn} size={12} color={tokens.c.textWeak} hoverColor={tokens.c.textStrong} />
+          <text size={12} lineHeight={16} weight={500} tracking={APP_TRACKING} color={tokens.c.textBase} hoverColor={tokens.c.textStrong}>
+            {signIn}
+          </text>
+        </row>
+        {desktopApp ? (
+          <box key="signed-out-web-desktop-app" role="link" focusable cursor="pointer" label={app} px={4} onPress={() => openExternalUrl(desktopDownloadUrl())}>
+            <text size={12} lineHeight={16} tracking={APP_TRACKING} color={tokens.c.textWeaker} hoverColor={tokens.c.textStrong} align="center">
+              {app}
+            </text>
+          </box>
+        ) : null}
+      </row>
+    </row>
+  );
 }
 
 /** `.connect-plan-pill`: one quiet line over the composer while the chat runs on Stella's own AI. */

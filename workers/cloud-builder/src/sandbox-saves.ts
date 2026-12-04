@@ -14,7 +14,10 @@ import { WORLD_READ_LIMIT_BYTES } from "./world/types.js";
  */
 export const SANDBOX_SAVES_HOST = "saves.stella.internal";
 
-/** Mounts the share at boot; a failure leaves the folder empty and the container working. */
+/**
+ * Mounts the share at boot; a failure leaves the folder empty and the container working. The daemon must not hold the
+ * boot command's output open, or the boot waits on it forever.
+ */
 export const MOUNT_SAVES_SCRIPT = `set -eu
 mounted() { grep -qs " ${CLOUD_SAVES_ROOT} fuse" /proc/mounts; }
 if mounted; then exit 0; fi
@@ -25,7 +28,8 @@ rclone mount :webdav: ${CLOUD_SAVES_ROOT} \\
   --webdav-url http://${SANDBOX_SAVES_HOST}/ --webdav-vendor other \\
   --read-only --allow-other --uid 42424 --gid 42424 --dir-perms 0555 --file-perms 0444 \\
   --dir-cache-time 30s --attr-timeout 30s --vfs-cache-mode off --no-modtime \\
-  --config /dev/null --log-file /run/stella-saves-mount.log --log-level ERROR --daemon
+  --config /dev/null --log-file /run/stella-saves-mount.log --log-level ERROR --daemon \\
+  </dev/null >/dev/null 2>&1
 for _ in $(seq 1 50); do if mounted; then exit 0; fi; sleep 0.1; done
 cat /run/stella-saves-mount.log >&2 2>/dev/null || true
 exit 1

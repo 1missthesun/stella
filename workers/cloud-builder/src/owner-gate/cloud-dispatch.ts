@@ -455,8 +455,7 @@ export abstract class OwnerGateCloudDispatch extends OwnerGateDispatch {
     }
     const response =
       handoff?.phase === "registered"
-        ? await sessions
-            .getByName(row.conversation_id)
+        ? await releasingStub(sessions.getByName(row.conversation_id))
             .startAdmittedChat(request, handoff.authority, preparation)
         : await sessions
             .getByName(row.conversation_id)

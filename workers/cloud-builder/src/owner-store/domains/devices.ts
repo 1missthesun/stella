@@ -916,7 +916,10 @@ export const sendPushTickets = async (
   }).catch(() => null);
   // No reply at all (timeout, reset) leaves it unknown whether Expo took the batch; an HTTP error is a refusal.
   if (!response) return { delivered: false, outcomes: messages.map(() => "failed"), replyLost: true };
-  if (!response.ok) return { delivered: false, outcomes: messages.map(() => "failed") };
+  if (!response.ok) {
+    await response.body?.cancel().catch(() => undefined);
+    return { delivered: false, outcomes: messages.map(() => "failed") };
+  }
   const parsed = (await response.json().catch(() => null)) as {
     data?: Array<{ status?: string; details?: { error?: string } }>;
   } | null;

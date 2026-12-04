@@ -51,6 +51,10 @@ import {
   ALARM_HOT_STREAK_LIMIT,
   ALARM_MAX_BACKOFF_MS,
   ALARM_MIN_DELAY_MS,
+  ALARM_PUSH_FORWARD_MIN_MS,
+  CLOUD_CANCEL_TIMEOUT_MS,
+  PRESENCE_STALE_BUCKET_MS,
+  PRESENCE_STALE_WATCH_INTERVAL_MS,
 } from "./constants.js";
 import { presenceStanding, type PresenceAttachment } from "./presence.js";
 import {
@@ -60,6 +64,7 @@ import {
   cloudTurnRefusal,
   dispatchSummary,
   fail,
+  withTimeout,
 } from "./support.js";
 import { OwnerGateDeviceSockets } from "./device-sockets.js";
 
@@ -144,6 +149,7 @@ export abstract class OwnerGateDispatch extends OwnerGateDeviceSockets {
       });
       return { applied: false, row: current };
     }
+    this.invalidateDispatchDeadlines();
     const executorNotified = options.notifyExecutor !== false;
     if (executorNotified) this.notifyExecutor(next);
     this.notifyRequester(next, executorNotified);
@@ -344,9 +350,9 @@ export abstract class OwnerGateDispatch extends OwnerGateDeviceSockets {
   protected async offerAgainTo(
     attachment: PresenceAttachment,
     now: number,
-  ): Promise<void> {
+  ): Promise<boolean> {
     const presence = this.presenceRow(attachment.deviceId);
-    if (!presence?.connected || !presence.ready) return;
+    if (!presence?.connected || !presence.ready) return false;
     const rows = this.ctx.storage.sql
       .exec<DispatchRow>(
         `SELECT d.* FROM dispatches d
@@ -356,6 +362,7 @@ export abstract class OwnerGateDispatch extends OwnerGateDeviceSockets {
         attachment.deviceId,
       )
       .toArray();
+    let extended = false;
     for (let row of rows) {
       const deadline = Math.max(
         row.offer_deadline_at ?? 0,
@@ -371,6 +378,7 @@ export abstract class OwnerGateDispatch extends OwnerGateDeviceSockets {
         );
         if (!moved.applied) continue;
         row = moved.row;
+        extended = true;
       }
       this.openOffer(row.dispatch_id, presence, deadline, now);
       this.pushOffer(row, attachment.deviceId, deadline);
@@ -379,6 +387,7 @@ export abstract class OwnerGateDispatch extends OwnerGateDeviceSockets {
         deviceId: attachment.deviceId,
       });
     }
+    return extended;
   }
 
   protected reconnectingDevice(args: {
@@ -473,6 +482,7 @@ export abstract class OwnerGateDispatch extends OwnerGateDeviceSockets {
   }
 
   protected async releaseGate(row: DispatchRow): Promise<void> {
+    if (row.gate_held !== 1) return;
     if (this.dispatchRow(row.dispatch_id)?.gate_held !== 1) return;
     const handoff = await this.ctx.storage.get<CloudChatHandoff>(
       cloudChatHandoffKey(row.dispatch_id),
@@ -775,13 +785,21 @@ export abstract class OwnerGateDispatch extends OwnerGateDeviceSockets {
     };
     try {
       if (row.kind === "chat") {
-        await this.env.ORCHESTRATOR_SESSIONS?.getByName(
+        const stub = this.env.ORCHESTRATOR_SESSIONS?.getByName(
           row.conversation_id,
-        ).fetch("https://orchestrator-session/cancel", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify(body),
-        });
+        );
+        if (stub) {
+          const response = await withTimeout(
+            stub.fetch("https://orchestrator-session/cancel", {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify(body),
+            }),
+            CLOUD_CANCEL_TIMEOUT_MS,
+            "Cloud chat cancel timed out.",
+          );
+          await response.body?.cancel().catch(() => undefined);
+        }
       } else if (row.cloud_thread_id && row.cloud_turn_id) {
         await cancelCloudAgentAttempt({
           env: this.env as unknown as Cloudflare.Env,
@@ -1147,64 +1165,29 @@ export abstract class OwnerGateDispatch extends OwnerGateDeviceSockets {
   }
 
   private alarmBackoffCache: AlarmBackoff | null | undefined = undefined;
+  private alarmHotStreakCache: number | undefined = undefined;
   private cachedAlarmAt: number | null | undefined = undefined;
+  private dispatchDeadlinesCache: Array<[string, number]> | undefined = undefined;
+  protected pendingMemoryPolicyCache: boolean | undefined = undefined;
+  protected pendingFenceBarrierCache: boolean | undefined = undefined;
 
   protected invalidateCachedAlarm(): void {
     this.cachedAlarmAt = undefined;
   }
 
-  protected async scheduleAlarm(
-    now: number,
-    options: {
-      preserveExisting?: boolean;
-      afterAlarm?: boolean;
-    } = {},
-  ): Promise<void> {
-    this.ensureSchema();
-    const deadlines: Array<[string, number]> = [];
-    const add = (source: string, at: number | null | undefined) => {
-      if (typeof at === "number" && Number.isFinite(at)) {
-        deadlines.push([source, at]);
-      }
-    };
-    if (await this.memoryPolicy().pending()) add("memory_policy", now + 5_000);
-    if (await this.modelGrants().pendingFenceBarrier()) {
-      add("grant_fence_barrier", now + 5_000);
-    }
-    const handledAt = options.afterAlarm ? now : undefined;
-    const addSocket = (source: string, at: number) => {
-      if (handledAt !== undefined && at <= handledAt) return;
-      add(source, at);
-    };
-    add("owner_store", this.ownerStore().nextDeadline());
-    const watched = this.ownerStore().watching("devices.list");
-    for (const socket of this.sockets()) {
-      const attachment = this.attachment(socket);
-      if (!attachment) continue;
-      addSocket("presence_auth", attachment.authExpiresAtMs);
-      if (attachment.phase !== "connected") {
-        addSocket(
-          "presence_handshake",
-          attachment.lastSeenAtMs + DEVICE_PRESENCE_STALE_AFTER_MS,
-        );
-      } else if (watched) {
-        addSocket(
-          "presence_stale",
-          this.lastSeenAt(socket, attachment) + DEVICE_PRESENCE_STALE_AFTER_MS,
-        );
-      }
-    }
-    if (watched) {
-      // The device list shows a dropped computer as reconnecting until its grace ends; wake then to show it offline.
-      const dropped = this.ctx.storage.sql
-        .exec<{ at: number | null }>(
-          `SELECT MIN(updated_at) AS at FROM device_presence WHERE connected = 0 AND updated_at > ?`,
-          now - DEVICE_PRESENCE_RECONNECT_GRACE_MS,
-        )
-        .toArray()[0]?.at;
-      if (typeof dropped === "number") {
-        addSocket("presence_grace", dropped + DEVICE_PRESENCE_RECONNECT_GRACE_MS);
-      }
+  protected invalidateDispatchDeadlines(): void {
+    this.dispatchDeadlinesCache = undefined;
+  }
+
+  protected override invalidateAlarmAndPendingCaches(): void {
+    this.cachedAlarmAt = undefined;
+    this.pendingMemoryPolicyCache = undefined;
+    this.pendingFenceBarrierCache = undefined;
+  }
+
+  protected readDispatchDeadlines(): Array<[string, number]> {
+    if (this.dispatchDeadlinesCache !== undefined) {
+      return this.dispatchDeadlinesCache;
     }
     // Scalar subqueries rather than a compound SELECT, whose term limit Durable Object SQLite enforces.
     const rows = this.ctx.storage.sql
@@ -1230,12 +1213,156 @@ export abstract class OwnerGateDispatch extends OwnerGateDeviceSockets {
               WHERE payload_json IS NOT NULL AND payload_expires_at IS NOT NULL) AS payload`,
       )
       .toArray()[0];
+    const result: Array<[string, number]> = [];
     for (const [column, at] of Object.entries(rows ?? {})) {
-      add(`dispatch_${column}`, at);
+      if (typeof at === "number" && Number.isFinite(at)) {
+        result.push([`dispatch_${column}`, at]);
+      }
+    }
+    this.dispatchDeadlinesCache = result;
+    return result;
+  }
+
+  private devicesListWatchers(): {
+    watched: boolean;
+    sessions: Set<string>;
+    hasUnknownSession: boolean;
+  } {
+    const empty = { watched: false, sessions: new Set<string>(), hasUnknownSession: false };
+    const liveSockets = this.ownerStore().liveSockets();
+    if (liveSockets.length === 0) return empty;
+    this.ownerStore().ensureSchema();
+    const watchingConns = new Set(
+      this.ctx.storage.sql
+        .exec<{ conn_id: string }>(
+          "SELECT DISTINCT conn_id FROM owner_live_subs WHERE view = 'devices.list'",
+        )
+        .toArray()
+        .map((row) => row.conn_id),
+    );
+    if (watchingConns.size === 0) return empty;
+    const sessions = new Set<string>();
+    let watched = false;
+    let hasUnknownSession = false;
+    for (const socket of liveSockets) {
+      let raw: unknown;
+      try {
+        raw = socket.deserializeAttachment();
+      } catch {
+        continue;
+      }
+      if (!raw || typeof raw !== "object") continue;
+      const att = raw as { kind?: unknown; connId?: unknown; caller?: { sessionId?: unknown } };
+      if (att.kind !== "live" || typeof att.connId !== "string") continue;
+      if (!watchingConns.has(att.connId)) continue;
+      watched = true;
+      const sid = typeof att.caller?.sessionId === "string" ? att.caller.sessionId : "";
+      if (sid) sessions.add(sid);
+      else hasUnknownSession = true;
+    }
+    return { watched, sessions, hasUnknownSession };
+  }
+
+  private async kvGet<T>(key: string): Promise<T | undefined> {
+    if (this.ctx.storage.kv) return this.ctx.storage.kv.get<T>(key);
+    return await this.ctx.storage.get<T>(key);
+  }
+
+  private async kvPut(key: string, value: unknown): Promise<void> {
+    if (this.ctx.storage.kv) this.ctx.storage.kv.put(key, value);
+    else await this.ctx.storage.put(key, value);
+  }
+
+  private async kvDelete(keys: string[]): Promise<void> {
+    if (this.ctx.storage.kv) {
+      for (const key of keys) this.ctx.storage.kv.delete(key);
+    } else {
+      await this.ctx.storage.delete(keys);
+    }
+  }
+
+  protected async scheduleAlarm(
+    now: number,
+    options: {
+      preserveExisting?: boolean;
+      afterAlarm?: boolean;
+    } = {},
+  ): Promise<void> {
+    this.ensureSchema();
+    const deadlines: Array<[string, number]> = [];
+    const add = (source: string, at: number | null | undefined) => {
+      if (typeof at === "number" && Number.isFinite(at)) {
+        deadlines.push([source, at]);
+      }
+    };
+    if (this.pendingMemoryPolicyCache === undefined) {
+      this.pendingMemoryPolicyCache = await this.memoryPolicy().pending();
+    }
+    if (this.pendingMemoryPolicyCache) add("memory_policy", now + 5_000);
+    if (this.pendingFenceBarrierCache === undefined) {
+      this.pendingFenceBarrierCache = Boolean(
+        await this.modelGrants().pendingFenceBarrier(),
+      );
+    }
+    if (this.pendingFenceBarrierCache) {
+      add("grant_fence_barrier", now + 5_000);
+    }
+    const handledAt = options.afterAlarm ? now : undefined;
+    const addSocket = (source: string, at: number) => {
+      if (handledAt !== undefined && at <= handledAt) return;
+      add(source, at);
+    };
+    add("owner_store", this.ownerStore().nextDeadline());
+    const watchers = this.devicesListWatchers();
+    const watched = watchers.watched;
+    for (const socket of this.sockets()) {
+      const attachment = this.attachment(socket);
+      if (!attachment) continue;
+      addSocket("presence_auth", attachment.authExpiresAtMs);
+      if (attachment.phase !== "connected") {
+        addSocket(
+          "presence_handshake",
+          attachment.lastSeenAtMs + DEVICE_PRESENCE_STALE_AFTER_MS,
+        );
+      } else if (watched) {
+        // Only schedule passive stale polling when another session is watching `devices.list`.
+        // A single session watching itself cannot observe its own silent network loss.
+        let externalWatcher = watchers.hasUnknownSession || !attachment.sessionId;
+        if (!externalWatcher) {
+          for (const sid of watchers.sessions) {
+            if (sid !== attachment.sessionId) {
+              externalWatcher = true;
+              break;
+            }
+          }
+        }
+        if (externalWatcher) {
+          const lastSeen = this.lastSeenAt(socket, attachment);
+          const staleAt = lastSeen + DEVICE_PRESENCE_STALE_AFTER_MS;
+          const watchAt =
+            staleAt <= now
+              ? staleAt
+              : Math.ceil(
+                  (lastSeen + PRESENCE_STALE_WATCH_INTERVAL_MS) /
+                    PRESENCE_STALE_BUCKET_MS,
+                ) * PRESENCE_STALE_BUCKET_MS;
+          addSocket("presence_stale", watchAt);
+        }
+      }
+    }
+    if (watched) {
+      // The device list shows a dropped computer as reconnecting until its grace ends; wake then to show it offline.
+      const graceAt = this.earliestReconnectGrace(now);
+      if (graceAt !== null) {
+        addSocket("presence_grace", graceAt);
+      }
+    }
+    for (const [source, at] of this.readDispatchDeadlines()) {
+      add(source, at);
     }
     if (this.alarmBackoffCache === undefined) {
       this.alarmBackoffCache =
-        (await this.ctx.storage.get<AlarmBackoff>(ALARM_BACKOFF_KEY)) ?? null;
+        (await this.kvGet<AlarmBackoff>(ALARM_BACKOFF_KEY)) ?? null;
     }
     const backoff = this.alarmBackoffCache;
     const heldUntil = (source: string): number =>
@@ -1250,15 +1377,19 @@ export abstract class OwnerGateDispatch extends OwnerGateDeviceSockets {
       this.cachedAlarmAt = await this.ctx.storage.getAlarm();
     }
     const existingAlarm = this.cachedAlarmAt;
-    if (options.preserveExisting !== false && existingAlarm !== null) {
+    if (options.preserveExisting === true && existingAlarm !== null) {
       next = Math.min(next, existingAlarm);
     }
     if (options.afterAlarm) {
-      const stored =
-        (await this.ctx.storage.get<number>(ALARM_HOT_STREAK_KEY)) ?? 0;
+      if (this.alarmHotStreakCache === undefined) {
+        this.alarmHotStreakCache =
+          (await this.kvGet<number>(ALARM_HOT_STREAK_KEY)) ?? 0;
+      }
+      const stored = this.alarmHotStreakCache;
       if (Number.isFinite(next) && next - now < ALARM_HOT_REARM_MS) {
         const streak = stored + 1;
-        await this.ctx.storage.put(ALARM_HOT_STREAK_KEY, streak);
+        await this.kvPut(ALARM_HOT_STREAK_KEY, streak);
+        this.alarmHotStreakCache = streak;
         const over = streak - ALARM_HOT_STREAK_LIMIT;
         if (over > 0) {
           const hot = deadlines
@@ -1271,7 +1402,7 @@ export abstract class OwnerGateDispatch extends OwnerGateDeviceSockets {
             until,
             sources: [...new Set([...hot, ...(backoff?.sources ?? [])])],
           };
-          await this.ctx.storage.put(ALARM_BACKOFF_KEY, nextBackoff);
+          await this.kvPut(ALARM_BACKOFF_KEY, nextBackoff);
           this.alarmBackoffCache = nextBackoff;
           if ((over & (over - 1)) === 0) {
             log("error", "owner_alarm_hot_loop", {
@@ -1282,13 +1413,38 @@ export abstract class OwnerGateDispatch extends OwnerGateDeviceSockets {
           }
         }
       } else if (stored > 0 || backoff) {
-        await this.ctx.storage.delete([ALARM_HOT_STREAK_KEY, ALARM_BACKOFF_KEY]);
+        await this.kvDelete([ALARM_HOT_STREAK_KEY, ALARM_BACKOFF_KEY]);
+        this.alarmHotStreakCache = 0;
         this.alarmBackoffCache = null;
       }
     }
-    if (!Number.isFinite(next)) return;
+    if (!Number.isFinite(next)) {
+      if (existingAlarm !== null) {
+        try {
+          await this.ctx.storage.deleteAlarm();
+          this.cachedAlarmAt = null;
+        } catch {
+          this.cachedAlarmAt = undefined;
+        }
+      }
+      return;
+    }
     const at = Math.max(now + ALARM_MIN_DELAY_MS, next);
-    if (existingAlarm === at || (existingAlarm !== null && existingAlarm > now && existingAlarm === next)) return;
+    if (
+      existingAlarm === at ||
+      (existingAlarm !== null && existingAlarm > now && existingAlarm === next)
+    ) {
+      return;
+    }
+    if (
+      !options.afterAlarm &&
+      existingAlarm !== null &&
+      existingAlarm > now &&
+      at > existingAlarm &&
+      at - existingAlarm < ALARM_PUSH_FORWARD_MIN_MS
+    ) {
+      return;
+    }
     try {
       await this.ctx.storage.setAlarm(at);
       this.cachedAlarmAt = at;
@@ -1298,6 +1454,8 @@ export abstract class OwnerGateDispatch extends OwnerGateDeviceSockets {
   }
 
   protected async expireDispatches(now: number): Promise<void> {
+    const deadlines = this.readDispatchDeadlines();
+    if (!deadlines.some(([, at]) => at <= now)) return;
     const expired = this.ctx.storage.sql
       .exec<DispatchRow>(
         `SELECT * FROM dispatches
@@ -1380,7 +1538,7 @@ export abstract class OwnerGateDispatch extends OwnerGateDeviceSockets {
           row.state === "cancel_pending")
       ) {
         if (row.kind === "agent" && row.executor_device_id && row.state !== "cloud_committed") {
-          this.noteDeviceLost(row.executor_device_id);
+          await this.noteDeviceLost(row.executor_device_id);
         }
         await this.transitionDispatch(
           row,
@@ -1429,6 +1587,7 @@ export abstract class OwnerGateDispatch extends OwnerGateDeviceSockets {
           Math.min(now + DISPATCH_RECONCILE_MAX_MS, row.updated_at + DISPATCH_STOP_HOLD_MS),
           row.dispatch_id,
         );
+        this.invalidateDispatchDeadlines();
         continue;
       }
       if (leaseLapsed && row.state === "reconciliation_required") {

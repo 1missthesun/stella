@@ -327,7 +327,6 @@ export const webEngine: Engine = {
       return { time: m?.currentTime ?? 0, duration: m && Number.isFinite(m.duration) ? m.duration : null, playing: !!m && !m.paused, buffered, error: m?.error ? m.error.message || `media error ${m.error.code}` : null };
     },
     probe: () => unsupported("media.probe"),
-    analyze: () => unsupported("media.analyze"),
   },
   views: (() => {
     let loaded: ReturnType<typeof createEngineViews> | null = null;

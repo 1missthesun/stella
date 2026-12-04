@@ -27,12 +27,7 @@
       "moveFailed": "Kan deze weergave niet verplaatsen.",
       "viewsEmptyTitle": "Nog geen weergaven",
       "viewsEmptyBody": "Rapporten, vergelijkingen en andere weergaven die Stella maakt, worden hier bewaard.",
-      "emptyBodyWithViews": "Vraag Stella een app voor je te bouwen, of voeg een van je weergaven toe aan Apps.",
-      "builtIn": {
-        "heading": "Ingebouwd",
-        "email": "E-mail",
-        "music": "Muziek"
-      }
+      "emptyBodyWithViews": "Vraag Stella een app voor je te bouwen, of voeg een van je weergaven toe aan Apps."
     },
     "chat": {
       "activityPill": {
@@ -4169,41 +4164,6 @@
       "pairingUnfinished": "Het koppelen is niet voltooid.",
       "saveFailed": "Kon dat niet opslaan op dit apparaat. Probeer het opnieuw.",
       "readFailed": "Kon de koppelingen van dit apparaat niet lezen. Probeer het opnieuw."
-    }
-  },
-  "music": {
-    "title": "Muziek",
-    "genresHeading": "Genres",
-    "pickGenre": "Kies een genre en de muziek blijft komen.",
-    "makingFirst": "Je eerste nummer wordt gemaakt…",
-    "makingNext": "Het volgende nummer wordt gemaakt…",
-    "play": "Afspelen",
-    "pause": "Pauzeren",
-    "skip": "Volgend nummer",
-    "steerLabel": "Sturen",
-    "steerPlaceholder": "Regenachtige nacht, meer piano, geen zang…",
-    "recent": "Afgespeeld",
-    "problem": {
-      "signIn": "Log in om de muziek te starten. Stella maakt elk nummer voor je.",
-      "plan": "Muziek zit in een betaald abonnement.",
-      "limit": "Je hebt je gebruikslimiet voorlopig bereikt.",
-      "seePlans": "Abonnementen bekijken",
-      "failed": "Het volgende nummer kwam niet door.",
-      "retry": "Opnieuw proberen"
-    },
-    "genres": {
-      "lofi": "Lo-fi",
-      "ambient": "Ambient",
-      "jazz": "Jazz",
-      "electronic": "Elektronisch",
-      "hiphop": "Hiphop",
-      "pop": "Pop",
-      "rock": "Rock",
-      "rnb": "R&B",
-      "classical": "Klassiek",
-      "synthwave": "Synthwave",
-      "acoustic": "Akoestisch",
-      "cinematic": "Filmisch"
     }
   }
 }

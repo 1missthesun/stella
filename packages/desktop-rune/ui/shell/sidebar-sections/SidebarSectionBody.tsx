@@ -7,7 +7,6 @@ import { AppsSection } from "./AppsSection";
 import { BrowserSection } from "./BrowserSection";
 import { UpdatesSection } from "./UpdatesSection";
 import { EmailSection } from "./EmailSection";
-import { MusicSection } from "./MusicSection";
 import { ScheduleSection } from "./ScheduleSection";
 import { FilesSection } from "./FilesSection";
 import { CloudBrowserTakeoverSection } from "./CloudBrowserTakeoverSection";
@@ -69,15 +68,6 @@ export const SidebarSectionBody = memo(function SidebarSectionBody() {
           render={() => (
             <BelowGlass>
               <EmailSection active={activeSection === "email"} />
-            </BelowGlass>
-          )}
-        />
-      </RetainedSurface>
-      <RetainedSurface id="sidebar-section-music" active={activeSection === "music"} layered>
-        <DeferredDisplayContent
-          render={() => (
-            <BelowGlass>
-              <MusicSection active={activeSection === "music"} />
             </BelowGlass>
           )}
         />

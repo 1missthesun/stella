@@ -309,12 +309,6 @@ export function engineApi(request: <T = void>(cmd: string, args?: Record<string,
       /** A clip's length and, with `poster`, a cover-cropped JPEG frame written to `poster.out`. */
       probe: (path: string, poster?: { width: number; height: number; out: string }) =>
         request<{ duration: number; size: { width: number; height: number } | null; poster: string | null }>("media.probe", { path, poster }),
-      /**
-       * A local song's energy over time: `hz` frames a second of `level` (whole mix), `low` (bass)
-       * and `high` (top), each 0–255 relative to the song's loud parts. Engines before it reject.
-       */
-      analyze: (path: string, hz = 30) =>
-        request<{ hz: number; duration: number; level: number[]; low: number[]; high: number[] }>("media.analyze", { path, hz }),
     },
     webview: {
       post: (target: string, data: unknown, origin?: string) => request("webview.post", { target, data, origin }),

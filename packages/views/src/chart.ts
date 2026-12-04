@@ -130,8 +130,8 @@ export function sparkShapes(values: readonly number[], w: number, h: number, p: 
   const lo = bar ? Math.min(0, lo0) : lo0;
   const hi = bar ? Math.max(0, hi0) : hi0;
   const span = hi - lo || 1;
-  const invSpan = (h - pad * 2) / span;
-  const yOf = (v: number) => pad + (hi - v) * invSpan;
+  const plotH = h - pad * 2;
+  const yOf = (v: number) => pad + plotH * (1 - (v - lo) / span);
   const zeroY = yOf(Math.max(lo, Math.min(hi, 0)));
   if (len === 0) return { line: "", area: "", bars: [], last: null, zeroY };
   if (bar) {

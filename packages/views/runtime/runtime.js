@@ -109,13 +109,19 @@ const __sv_main = (() => {
   let useCanvasPatch = false;
   let useCompactCanvas = false;
 
-  /** Component instances by path: { fn, hooks, out, wireRefs, refIds, sig, misses, wait, el, props, contexts, ownHandlers, ownKeys, childInsts, childProviders, hosts, nodeRefs, storageSetters, sent }. */
+  /** Component instances by path: { fn, hooks, out, wireRefs, refIds, sig, misses, wait, el, props, contexts, ownHandlers, ownKeys, childInsts, childProviders, hosts, nodeRefs, storageSetters, readStorageKeys, readStorageAll, readData, readStorageHostPaths, readDataHostPaths, sent }. */
   let instances = new Map();
   let seen = new Set();
   const dirty = new Set();
   let current = null;
   /** The component whose output is being turned into nodes (`current` is only set while its function runs). */
   let owner = "";
+  /** True only while `flush()` is executing component functions and host render callbacks (`draw`, `renderItem`, `renderCell`). */
+  let rendering = false;
+  /** Active cached host element path while rendering inside `cacheableHostDepth > 0`. */
+  let activeCacheHostPath = "";
+  /** True when a render emitted an unsnapshotted mutable host node (e.g., during ref cooldown or duplicate-key skip). */
+  let hasUnsnapshottedMutable = false;
   /** Active collector (component or cached host entry) recording direct handlers, keys, child components. */
   let activeCollector = null;
   /** Active component instance's previous & next host-element cache (for `useMemo(() => <Scroll>...</Scroll>, [])`). */
@@ -192,7 +198,13 @@ const __sv_main = (() => {
     return typeof value;
   };
 
-  const childPath = (path, child, index) => (isElement(child) && child.key !== null ? path + "/k" + child.key : path + "/" + index);
+  function escapeSegment(v) {
+    const s = String(v);
+    if (s.indexOf("/") < 0 && s.indexOf("%") < 0 && s.indexOf("#") < 0 && s.indexOf(":") < 0 && s.indexOf("@") < 0) return s;
+    return s.replace(/[%\/#:@]/g, (ch) => "%" + ch.charCodeAt(0).toString(16));
+  }
+
+  const childPath = (path, child, index) => (isElement(child) && child.key !== null ? path + "/k" + escapeSegment(child.key) : path + "/" + index);
 
   function renderInto(node, path, out) {
     if (node === null || node === undefined || node === false || node === true) return;
@@ -390,6 +402,11 @@ const __sv_main = (() => {
         hosts: null,
         nodeRefs: null,
         storageSetters: null,
+        readStorageKeys: null,
+        readStorageAll: false,
+        readData: false,
+        readStorageHostPaths: null,
+        readDataHostPaths: null,
         sent: false,
       };
       instances.set(ipath, inst);
@@ -413,6 +430,7 @@ const __sv_main = (() => {
     const savedNodePrev = activeNodePrev;
     const savedNodeNext = activeNodeNext;
     const savedDepth = hostDepth;
+    clearInstanceReads(ipath, inst);
     inst.ownHandlers = null;
     inst.ownKeys = null;
     inst.childInsts = null;
@@ -423,13 +441,23 @@ const __sv_main = (() => {
     activeNodePrev = inst.nodeRefs;
     activeNodeNext = null;
     hostDepth = 0;
-    current = { path: ipath, inst, keys: null };
+    const prevStorageSetters = inst.storageSetters;
+    let nextStorageSetters = null;
+    current = {
+      path: ipath,
+      inst,
+      keys: null,
+      storageSeq: 0,
+      prevStorageSetters,
+      getNextStorageSetters: () => nextStorageSetters || (nextStorageSetters = new Map()),
+    };
     hookIndex = 0;
     inst.contexts = null;
     let result;
     try {
       result = fn(props);
     } finally {
+      inst.storageSetters = nextStorageSetters;
       current = saved;
       hookIndex = savedIndex;
     }
@@ -505,8 +533,8 @@ const __sv_main = (() => {
             for (let i = 0; i < kept.length; i++) out.push(kept[i]);
             return;
           }
-          inst.misses++;
-          if (inst.misses >= 3) inst.wait = Math.min(32, 1 << inst.misses) - 2;
+          inst.misses = Math.min(inst.misses + 1, 6);
+          if (inst.misses >= 3) inst.wait = Math.min(32, (1 << inst.misses) - 2);
         }
       }
       releaseRefs(inst);
@@ -585,9 +613,10 @@ const __sv_main = (() => {
         hostDepth--;
         if (!activeHostNext) activeHostNext = new Map();
         activeHostNext.set(hkey, cached);
-        // Propagate preserved handlers/children into the parent collector and active maps.
+        // Propagate preserved handlers/children and any storage/data reads inside the cached host.
         preserveCollector(cached);
         if (activeCollector) mergeCollector(activeCollector, cached);
+        restoreHostReads(owner, cached);
         if (useTreeRefs) {
           if (cached.sent && cached.wireRef) return cached.wireRef;
           if (!cached.refIds && isCacheableNode(cached.node)) {
@@ -603,16 +632,18 @@ const __sv_main = (() => {
     }
 
     const savedCollector = activeCollector;
+    const savedCacheHostPath = activeCacheHostPath;
     const outerHasCanvas = subtreeHasCanvas;
     const outerHasAutoRef = subtreeHasAutoRef;
     subtreeHasCanvas = type === "Canvas";
     subtreeHasAutoRef = false;
     if (type === "Canvas") anyCanvas = true;
     let hostEntry = null;
-    if (cacheableHost) {
-      hostEntry = { el: element, node: null, wireRef: null, refIds: null, ownHandlers: null, ownKeys: null, childInsts: null, childProviders: null, sent: false };
+    if (cacheableHost && !(activeHostNext && activeHostNext.has(hkey))) {
+      hostEntry = { el: element, node: null, wireRef: null, refIds: null, ownHandlers: null, ownKeys: null, childInsts: null, childProviders: null, readStorageKeys: null, readStorageAll: false, readData: false, hostPath: path, sent: false };
       activeCollector = hostEntry;
       cacheableHostDepth++;
+      if (!activeCacheHostPath) activeCacheHostPath = path;
     }
 
     const node = { t: type };
@@ -726,7 +757,7 @@ const __sv_main = (() => {
           const key = keyOf(item, i);
           keys.push(key);
           const row = [];
-          renderInto(props.renderItem(item, i), path + "/r" + key, row);
+          renderInto(props.renderItem(item, i), path + "/r" + escapeSegment(key), row);
           rows.push(row);
         }
         p = p || {};
@@ -773,6 +804,7 @@ const __sv_main = (() => {
     } finally {
       hostDepth--;
       if (hostEntry) cacheableHostDepth--;
+      activeCacheHostPath = savedCacheHostPath;
       activeCollector = savedCollector;
     }
 
@@ -789,6 +821,7 @@ const __sv_main = (() => {
       return node;
     }
 
+    const isHeavy = HEAVY_HOST_TYPES[type] === 1;
     // Automatic wire-ref deduplication for heavy data nodes (Table, Chart, Map, List, Markdown, Code)
     // and keyed subtrees with children: unchanged siblings emit a 10-byte `{ $r: id }` stub instead of
     // re-serializing 10–300 KB over IPC, while handlers registered above stay fresh.
@@ -798,17 +831,25 @@ const __sv_main = (() => {
       inSlotDepth === 0 &&
       !myHasCanvas &&
       !myHasAutoRef &&
-      (HEAVY_HOST_TYPES[type] === 1 || (element.key !== null && node.c !== undefined && node.c.length > 0));
+      (isHeavy || (element.key !== null && node.c !== undefined && node.c.length > 0));
 
     if (autoRef) {
+      // Collision guard (e.g. duplicate sibling keys in the same render): never overwrite an
+      // already-claimed ref slot in `activeNodeNext` (which would leak its `$d` id in host `refMap`).
+      if (activeNodeNext && activeNodeNext.has(path)) {
+        if (isHeavy) hasUnsnapshottedMutable = true;
+        subtreeHasAutoRef = outerHasAutoRef || myHasAutoRef;
+        return node;
+      }
       subtreeHasAutoRef = true;
       const prev = activeNodePrev ? activeNodePrev.get(path) : undefined;
       if (prev && prev.wait > 0) {
         prev.wait--;
         if (!activeNodeNext) activeNodeNext = new Map();
-        // Keep the backoff entry without a wire ref until the cooldown finishes.
-        const cooling = { refIds: null, wireRef: null, sig: null, misses: prev.misses, wait: prev.wait, sent: false };
-        activeNodeNext.set(path, cooling);
+        // Keep cooling without a wire ref until `wait` reaches 0; flag mutable payloads so
+        // `flush()` cannot skip a post via `lastTree` reference aliasing during cooldown.
+        if (isHeavy) hasUnsnapshottedMutable = true;
+        activeNodeNext.set(path, { refIds: null, wireRef: null, sig: null, misses: prev.misses, wait: prev.wait, sent: false });
         return node;
       }
       const sig = JSON.stringify(node);
@@ -818,10 +859,14 @@ const __sv_main = (() => {
         activeNodeNext.set(path, prev);
         return prev.wireRef;
       }
-      const misses = prev ? prev.misses + 1 : 0;
-      const wait = misses >= 3 ? Math.min(32, (1 << misses) - 2) : 0;
+      // First post-cooldown probe (`prev && prev.sig === null`): re-arm with a real snapshot & `$d`
+      // definition so a node that stabilizes after a burst of updates recovers wire-ref caching.
+      const rearming = !!(prev && prev.sig === null);
+      const misses = !prev ? 0 : rearming ? prev.misses : Math.min(prev.misses + 1, 6);
+      const wait = !rearming && misses >= 3 ? Math.min(32, (1 << misses) - 2) : 0;
       if (!activeNodeNext) activeNodeNext = new Map();
       if (wait > 0) {
+        if (isHeavy) hasUnsnapshottedMutable = true;
         activeNodeNext.set(path, { refIds: null, wireRef: null, sig: null, misses, wait, sent: false });
         return node;
       }
@@ -833,6 +878,7 @@ const __sv_main = (() => {
       return node;
     }
 
+    if (isHeavy && !myHasAutoRef) hasUnsnapshottedMutable = true;
     subtreeHasAutoRef = outerHasAutoRef || myHasAutoRef;
     return node;
   }
@@ -1254,9 +1300,8 @@ const __sv_main = (() => {
     releaseHostMap(inst.nodeRefs);
     inst.nodeRefs = null;
     inst.storageSetters = null;
-    dataReaders.delete(path);
+    clearInstanceReads(path, inst);
     viewportReaders.delete(path);
-    storageAllReaders.delete(path);
     for (const hook of inst.hooks) {
       if (hook && hook.k === "effect" && typeof hook.cleanup === "function") {
         const cleanup = hook.cleanup;
@@ -1283,7 +1328,12 @@ const __sv_main = (() => {
     subtreeHasAutoRef = false;
     cacheableHostDepth = 0;
     inSlotDepth = 0;
+    activeCacheHostPath = "";
+    hasUnsnapshottedMutable = false;
+    storageFallbackAll = false;
+    dataFallbackAll = false;
     const out = [];
+    rendering = true;
     try {
       renderInto(h(root, null), "", out);
     } catch (error) {
@@ -1300,6 +1350,9 @@ const __sv_main = (() => {
       pendingSent = [];
       fail("render", error);
       return;
+    } finally {
+      rendering = false;
+      activeCacheHostPath = "";
     }
     dirty.clear();
     renderAll = false;
@@ -1322,7 +1375,15 @@ const __sv_main = (() => {
     const tree = out.length === 0 ? null : out.length === 1 ? out[0] : { t: "Column", c: out };
 
     let sentCanvasOnly = false;
-    if (useCanvasPatch && lastTree !== null && !unmountedAny && keyList === lastKeys && pendingSent.length === 0 && (anyCanvas || deadRefs.length === 0)) {
+    if (
+      useCanvasPatch &&
+      !hasUnsnapshottedMutable &&
+      lastTree !== null &&
+      !unmountedAny &&
+      keyList === lastKeys &&
+      pendingSent.length === 0 &&
+      (anyCanvas || deadRefs.length === 0)
+    ) {
       const patches = [];
       if (canvasOnlyDiff(lastTree, tree, patches)) {
         if (patches.length > 0) {
@@ -1474,41 +1535,195 @@ const __sv_main = (() => {
   const storageReaders = new Map();
   const storageAllReaders = new Set();
   const dataReaders = new Set();
+  let storageFallbackAll = false;
+  let dataFallbackAll = false;
+
+  function clearInstanceReads(path, inst) {
+    if (inst.readStorageKeys) {
+      for (const k of inst.readStorageKeys) {
+        const set = storageReaders.get(k);
+        if (set) {
+          set.delete(path);
+          if (set.size === 0) storageReaders.delete(k);
+        }
+      }
+      inst.readStorageKeys = null;
+    }
+    if (inst.readStorageAll) {
+      storageAllReaders.delete(path);
+      inst.readStorageAll = false;
+    }
+    if (inst.readData) {
+      dataReaders.delete(path);
+      inst.readData = false;
+    }
+    inst.readStorageHostPaths = null;
+    inst.readDataHostPaths = null;
+  }
+
+  function restoreHostReads(ownerPath, entry) {
+    if (!ownerPath || !entry) return;
+    const inst = instances.get(ownerPath);
+    if (!inst) return;
+    const hp = entry.hostPath;
+    if (entry.readStorageKeys) {
+      for (const k of entry.readStorageKeys) {
+        let set = storageReaders.get(k);
+        if (!set) storageReaders.set(k, (set = new Set()));
+        set.add(ownerPath);
+        (inst.readStorageKeys || (inst.readStorageKeys = new Set())).add(k);
+        if (hp) {
+          const hm = inst.readStorageHostPaths || (inst.readStorageHostPaths = new Map());
+          let hs = hm.get(k);
+          if (!hs) hm.set(k, (hs = new Set()));
+          hs.add(hp);
+        }
+      }
+    }
+    if (entry.readStorageAll) {
+      storageAllReaders.add(ownerPath);
+      inst.readStorageAll = true;
+      if (hp) {
+        const hm = inst.readStorageHostPaths || (inst.readStorageHostPaths = new Map());
+        let hs = hm.get("*");
+        if (!hs) hm.set("*", (hs = new Set()));
+        hs.add(hp);
+      }
+    }
+    if (entry.readData) {
+      dataReaders.add(ownerPath);
+      inst.readData = true;
+      if (hp) (inst.readDataHostPaths || (inst.readDataHostPaths = new Set())).add(hp);
+    }
+  }
 
   function trackStorageRead(k) {
-    if (!current) return;
+    if (!rendering) return;
+    const path = current ? current.path : owner;
+    if (!path) {
+      storageFallbackAll = true;
+      return;
+    }
+    const inst = current ? current.inst : instances.get(path);
+    if (!inst) {
+      storageFallbackAll = true;
+      return;
+    }
     let set = storageReaders.get(k);
     if (!set) {
       set = new Set();
       storageReaders.set(k, set);
     }
-    set.add(current.path);
+    set.add(path);
+    (inst.readStorageKeys || (inst.readStorageKeys = new Set())).add(k);
+    if (activeCacheHostPath) {
+      let hostMap = inst.readStorageHostPaths;
+      if (!hostMap) hostMap = inst.readStorageHostPaths = new Map();
+      let hset = hostMap.get(k);
+      if (!hset) {
+        hset = new Set();
+        hostMap.set(k, hset);
+      }
+      hset.add(activeCacheHostPath);
+      if (activeCollector && activeCollector !== inst) {
+        (activeCollector.readStorageKeys || (activeCollector.readStorageKeys = new Set())).add(k);
+      }
+    }
+  }
+
+  function trackStorageAllRead() {
+    if (!rendering) return;
+    const path = current ? current.path : owner;
+    if (!path) {
+      storageFallbackAll = true;
+      return;
+    }
+    const inst = current ? current.inst : instances.get(path);
+    if (!inst) {
+      storageFallbackAll = true;
+      return;
+    }
+    storageAllReaders.add(path);
+    inst.readStorageAll = true;
+    if (activeCacheHostPath) {
+      let hostMap = inst.readStorageHostPaths;
+      if (!hostMap) hostMap = inst.readStorageHostPaths = new Map();
+      let hset = hostMap.get("*");
+      if (!hset) {
+        hset = new Set();
+        hostMap.set("*", hset);
+      }
+      hset.add(activeCacheHostPath);
+      if (activeCollector && activeCollector !== inst) activeCollector.readStorageAll = true;
+    }
+  }
+
+  function dirtyStorageHostPaths(inst, k) {
+    const hostMap = inst && inst.readStorageHostPaths;
+    if (!hostMap) return;
+    const hset = k === null ? null : hostMap.get(k);
+    if (hset) for (const hp of hset) dirty.add(hp);
+    const allSet = hostMap.get("*");
+    if (allSet) for (const hp of allSet) dirty.add(hp);
+    if (k === null) {
+      for (const s of hostMap.values()) for (const hp of s) dirty.add(hp);
+    }
   }
 
   function scheduleStorageKey(k) {
+    if (storageFallbackAll) {
+      schedule();
+      return;
+    }
     const readers = storageReaders.get(k);
     if (readers) {
       for (const path of readers) {
-        if (instances.has(path)) schedule(path);
-        else readers.delete(path);
+        const inst = instances.get(path);
+        if (inst) {
+          dirtyStorageHostPaths(inst, k);
+          schedule(path);
+        } else {
+          readers.delete(path);
+        }
       }
+      if (readers.size === 0) storageReaders.delete(k);
     }
     for (const path of storageAllReaders) {
-      if (instances.has(path)) schedule(path);
-      else storageAllReaders.delete(path);
+      const inst = instances.get(path);
+      if (inst) {
+        dirtyStorageHostPaths(inst, k);
+        schedule(path);
+      } else {
+        storageAllReaders.delete(path);
+      }
     }
   }
 
   function scheduleStorageAll() {
-    for (const readers of storageReaders.values()) {
+    if (storageFallbackAll) {
+      schedule();
+      return;
+    }
+    for (const [k, readers] of storageReaders) {
       for (const path of readers) {
-        if (instances.has(path)) schedule(path);
-        else readers.delete(path);
+        const inst = instances.get(path);
+        if (inst) {
+          dirtyStorageHostPaths(inst, null);
+          schedule(path);
+        } else {
+          readers.delete(path);
+        }
       }
+      if (readers.size === 0) storageReaders.delete(k);
     }
     for (const path of storageAllReaders) {
-      if (instances.has(path)) schedule(path);
-      else storageAllReaders.delete(path);
+      const inst = instances.get(path);
+      if (inst) {
+        dirtyStorageHostPaths(inst, null);
+        schedule(path);
+      } else {
+        storageAllReaders.delete(path);
+      }
     }
   }
 
@@ -1517,10 +1732,10 @@ const __sv_main = (() => {
     trackStorageRead(k);
     const value = Object.prototype.hasOwnProperty.call(storage, k) ? storage[k] : initial;
     if (current) {
-      const inst = current.inst;
-      let setters = inst.storageSetters;
-      if (!setters) setters = inst.storageSetters = new Map();
-      let entry = setters.get(k);
+      const site = ++current.storageSeq;
+      const skey = site + "\0" + k;
+      const prevSetters = current.prevStorageSetters;
+      let entry = prevSetters ? prevSetters.get(skey) : undefined;
       if (!entry) {
         entry = { initial };
         entry.set = (next) => {
@@ -1531,10 +1746,10 @@ const __sv_main = (() => {
           call("storage.set", [k, v]).catch(() => {});
           scheduleStorageKey(k);
         };
-        setters.set(k, entry);
       } else {
         entry.initial = initial;
       }
+      current.getNextStorageSetters().set(skey, entry);
       return [value, entry.set];
     }
     const set = (next) => {
@@ -1548,8 +1763,44 @@ const __sv_main = (() => {
     return [value, set];
   }
 
+  function trackDataRead() {
+    if (!rendering) return;
+    const path = current ? current.path : owner;
+    if (!path) {
+      dataFallbackAll = true;
+      return;
+    }
+    const inst = current ? current.inst : instances.get(path);
+    if (!inst) {
+      dataFallbackAll = true;
+      return;
+    }
+    dataReaders.add(path);
+    inst.readData = true;
+    if (activeCacheHostPath) {
+      (inst.readDataHostPaths || (inst.readDataHostPaths = new Set())).add(activeCacheHostPath);
+      if (activeCollector && activeCollector !== inst) activeCollector.readData = true;
+    }
+  }
+
+  function scheduleDataReaders() {
+    if (dataFallbackAll) {
+      schedule();
+      return;
+    }
+    for (const path of dataReaders) {
+      const inst = instances.get(path);
+      if (inst) {
+        if (inst.readDataHostPaths) for (const hp of inst.readDataHostPaths) dirty.add(hp);
+        schedule(path);
+      } else {
+        dataReaders.delete(path);
+      }
+    }
+  }
+
   const useData = () => {
-    if (current) dataReaders.add(current.path);
+    trackDataRead();
     return data;
   };
   /** Components that read the viewport: only a change they can see renders again. */
@@ -1810,7 +2061,7 @@ const __sv_main = (() => {
         return call("storage.remove", [k]);
       },
       keys: () => {
-        if (current) storageAllReaders.add(current.path);
+        trackStorageAllRead();
         return Object.keys(storage);
       },
       clear: () => {
@@ -1953,10 +2204,7 @@ const __sv_main = (() => {
         return;
       case "data":
         data = message.data;
-        for (const path of dataReaders) {
-          if (instances.has(path)) schedule(path);
-          else dataReaders.delete(path);
-        }
+        scheduleDataReaders();
         return;
       case "storage":
         if (message.value === undefined || message.value === null) delete storage[message.key];

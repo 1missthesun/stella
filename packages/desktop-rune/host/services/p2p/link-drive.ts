@@ -26,7 +26,8 @@ type ReadDrive = (
 
 /**
  * The same bytes raw over `stella/bulk/1` (./bulk.ts), in order: null when this computer or link
- * can't (the chunked reads serve it instead). Its chunks end early (throw) when it broke off.
+ * can't (the chunked reads serve it instead), or, with `warmOnly`, when no ticket for that file is
+ * open yet. Its chunks end early (throw) when it broke off.
  */
 type OpenBulk = (
   computerId: string,
@@ -35,6 +36,7 @@ type OpenBulk = (
   size: number,
   start: number,
   end: number,
+  warmOnly: boolean,
 ) => Promise<{ chunks: AsyncIterable<Uint8Array>; close: () => void } | null>;
 
 /** A preview can be a PNG where the computer couldn't make a JPEG: four times a JPEG's room. */
@@ -192,6 +194,10 @@ export function linkDrive(baseUrl: () => string, readDrive: ReadDrive, openBulk?
    */
   const body = (computerId: string, path: string, version: string, size: number, start: number, end: number) => {
     if (!openBulk) return stream(computerId, path, version, size, start, end);
+    // A range one chunk holds is latency-bound: it takes the bulk link only when a ticket is already
+    // open (one stream, no round trip first); otherwise one request on the live link answers it
+    // sooner than a ticket can be granted.
+    const warmOnly = end + 1 - start <= P2P_FILE_CHUNK;
     let offset = start;
     let opened = false;
     let bulk: Awaited<ReturnType<OpenBulk>> = null;
@@ -202,7 +208,7 @@ export function linkDrive(baseUrl: () => string, readDrive: ReadDrive, openBulk?
         try {
           if (!opened) {
             opened = true;
-            bulk = await openBulk(computerId, path, version, size, start, end).catch(() => null);
+            bulk = await openBulk(computerId, path, version, size, start, end, warmOnly).catch(() => null);
             iterator = bulk ? bulk.chunks[Symbol.asyncIterator]() : null;
           }
           if (iterator) {

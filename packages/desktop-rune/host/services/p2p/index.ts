@@ -259,7 +259,7 @@ export function startP2p(api: DesktopApi): void {
   const drives = linkDrive(
     localOwnerBaseUrl,
     (computerId, path, offset, length, preview, version) => chats!.readDrive(computerId, path, offset, length, preview, version),
-    async (computerId, path, version, size, start, end) => {
+    async (computerId, path, version, size, start, end, warmOnly) => {
       if (!directLink(store?.get().computers.find((c) => c.id === computerId))) return null;
       // A player's range requests reuse one ticket (the computer keeps it while it is used).
       const key = `${computerId}\0${path}\0${version}`;
@@ -269,6 +269,7 @@ export function startP2p(api: DesktopApi): void {
         if (stream) return stream;
         driveTickets.delete(key);
       }
+      if (warmOnly) return null;
       const ticket = await openBulk(computerId, { drive: path, version });
       if (!ticket || ticket.size !== size) return null;
       driveTickets.delete(key);

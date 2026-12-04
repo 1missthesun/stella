@@ -404,6 +404,10 @@ fn key_of(n: u32) -> Option<String> {
 /// Runs a window command with that window's `Tx`.
 pub fn run(st: &mut Win, tx: &mut Tx, rid: Option<u64>, v: Value) {
     let cmd = s(&v, "cmd").to_owned();
+    // In the order asked: a later show, restore, focus, hide or close supersedes a parked minimize.
+    if crate::windows::supersedes_minimize(&cmd) {
+        crate::windows::cancel_minimize(window_node(st));
+    }
     let tkey = target(&v).and_then(key_of);
     let r: Result<Value, String> = (|| {
         match cmd.as_str() {
@@ -473,7 +477,16 @@ pub fn run(st: &mut Win, tx: &mut Tx, rid: Option<u64>, v: Value) {
                 let (a, b) = crate::view::selection16(&state.edit);
                 return Ok(json!({ "value": state.edit.text, "start": a, "end": b }));
             }
-            "window.minimize" => tx.minimize(),
+            "window.minimize" => {
+                // Its show still on the way: minimized once it is on screen (windows.rs `park_minimize`).
+                let node = window_node(st);
+                if crate::windows::show_pending(node, tx) {
+                    crate::windows::park_minimize(node);
+                } else {
+                    crate::windows::cancel_minimize(node);
+                    tx.minimize();
+                }
+            }
             "window.maximize" | "window.unmaximize" | "window.toggleMaximize" => {
                 let maxed = handle(st).and_then(|h| h.placement()).map(|p| p.maximized).unwrap_or(false);
                 let want = match cmd.as_str() {

@@ -26,7 +26,7 @@ image = { version = "0.25", default-features = false, features = ["jpeg", "png",
 wry = { version = "0.58", optional = true, default-features = false, features = ["os-webview"] }
 # Stella Views: view programs run in PsychoScript live runs (src/views.rs). No GPU canvases here
 # (the default `widget-gpu` feature): views draw through Rune.
-psychoscript-mobile = { git = "https://github.com/1missthesun/psychoscript", rev = "ee92b9b0c3e970b3965c8d6b29cc5055642feb36", default-features = false, features = ["locale"] }
+psychoscript-mobile = { git = "https://github.com/1missthesun/psychoscript", rev = "bece7df0ffa9501979545ffe39506dcf50c47061", default-features = false, features = ["locale"] }
 
 
 

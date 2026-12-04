@@ -163,6 +163,9 @@ export class ClaudeLocalAccounts {
   private readonly installAbort = new AbortController();
   private readonly rejected = new Map<string, number | null>();
   private readonly timers: ReturnType<typeof setTimeout>[] = [];
+  /** The last check asked Claude Code itself (not only the login stored here): only such a check is reported. */
+  private configsFull = false;
+  private refreshingFull = false;
 
   constructor(private readonly options: ClaudeLocalAccountsOptions) {
     this.unsubscribe = options.engineAccounts.onSettingsChanged(() => {
@@ -210,12 +213,17 @@ export class ClaudeLocalAccounts {
   async configForTurn(
     options: { recheck?: boolean; cached?: boolean } = {},
   ): Promise<ClaudeCodeConfigForTurn> {
-    if (!this.configs || options.recheck) await this.refresh().catch(() => undefined);
+    // A cached read only offers Claude Code (pickers, placement): it asks Claude Code itself (which reaches
+    // Anthropic) only while Claude Code may be in use here. A turn always has a full check behind it.
+    const passiveLocal = options.cached === true && !options.recheck && !this.backgroundChecksAllowed();
+    if (!this.configs || options.recheck || (!options.cached && !this.configsFull)) {
+      await this.refresh({ localOnly: passiveLocal }).catch(() => undefined);
+    }
     let resolved = this.resolveForTurn();
     if (!resolved.signedIn) {
       if (options.cached) {
         if (steadyNow() - this.lastRefreshAt >= SIGNED_OUT_RECHECK_MS) {
-          void this.refresh().catch(() => undefined);
+          void this.refresh({ localOnly: passiveLocal }).catch(() => undefined);
         }
         return resolved;
       }
@@ -632,15 +640,29 @@ export class ClaudeLocalAccounts {
     localOnly = false,
   ): Promise<ConfigStatus> {
     const base = { configId, isDefault: dir === null, dir, createdAt };
-    let status: Record<string, unknown> = {};
-    if (!localOnly) {
-      // `claude auth status` exits 1 while signed out; its JSON is still printed.
-      const { stdout } = await this.runCli(executable, dir, ["auth", "status", "--json"], STATUS_TIMEOUT_MS);
-      try {
-        status = JSON.parse(stdout) as Record<string, unknown>;
-      } catch {
+    if (localOnly) {
+      // Only the login stored here: a live one shows as signed in; anything else stays unknown (never "ended").
+      const stored = await readStoredLogin(dir);
+      if (!stored.alive || (stored.expiresAt !== undefined && stored.expiresAt <= Date.now())) {
         return { ...base, loggedIn: false, known: false };
       }
+      const email = storedEmail(dir);
+      return {
+        ...base,
+        loggedIn: true,
+        known: true,
+        ...(email ? { email } : {}),
+        ...(stored.plan ? { plan: stored.plan } : {}),
+        ...(stored.expiresAt !== undefined ? { loginExpiresAt: stored.expiresAt } : {}),
+      };
+    }
+    // `claude auth status` exits 1 while signed out; its JSON is still printed.
+    const { stdout } = await this.runCli(executable, dir, ["auth", "status", "--json"], STATUS_TIMEOUT_MS);
+    let status: Record<string, unknown>;
+    try {
+      status = JSON.parse(stdout) as Record<string, unknown>;
+    } catch {
+      return { ...base, loggedIn: false, known: false };
     }
     // Stella's turns run on the claude.ai login stored here. The status
     // describes a different credential when Claude Code's settings carry a
@@ -725,7 +747,13 @@ export class ClaudeLocalAccounts {
   }
 
   private refresh(options: { localOnly?: boolean } = {}): Promise<void> {
-    if (this.refreshing) return this.refreshing;
+    const full = options.localOnly !== true;
+    if (this.refreshing) {
+      // A full check asked for while only a local read runs: run after it, never satisfied by it.
+      if (full && !this.refreshingFull) return this.refreshing.then(() => this.refresh(options));
+      return this.refreshing;
+    }
+    this.refreshingFull = full;
     const run = (async () => {
       if (!this.deviceId) await this.loadDeviceId();
       const executable = await this.resolveCli();
@@ -748,6 +776,7 @@ export class ClaudeLocalAccounts {
         });
       }
       this.lastRefreshAt = steadyNow();
+      this.configsFull = full;
       this.broadcastIfChanged();
       void this.reportIfChanged();
     })().finally(() => {
@@ -945,6 +974,11 @@ export class ClaudeLocalAccounts {
     }
     const settings = this.options.engineAccounts.settings();
     if (!this.options.engineAccounts.isSignedIn() || !settings) return;
+    // Only a check that asked Claude Code itself is reported; a local read first gets one.
+    if (!this.configsFull) {
+      void this.refresh().catch(() => undefined);
+      return;
+    }
     if (this.configs.some((config) => !config.known)) return;
     const logins = new Map<string, ClaudeLocalLogin>();
     for (const config of this.configs) {

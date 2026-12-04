@@ -99,6 +99,7 @@ class StepPlan {
       since: now,
       started: this.started,
       expectMs: STEPS[step].expectMs,
+      ...(this.steps.includes("merge") ? { merge: true as const } : {}),
     };
     this.show(this.shown);
   }

@@ -115,7 +115,7 @@ export const AppSourceNotifications = memo(function AppSourceNotifications({
     const version = state.waiting.find(
       (offer): offer is Extract<AppSourceWaiting, { kind: "version" }> => offer.kind === "version",
     );
-    if (version?.conflicts && !version.adding && !version.draft) {
+    if (version?.conflicts && !version.adding && !version.draft && !version.byItself) {
       items.push({
         id: `app-source:conflicts:${version.key}`,
         kind: "update",

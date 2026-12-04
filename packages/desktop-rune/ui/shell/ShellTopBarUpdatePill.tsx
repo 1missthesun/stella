@@ -81,6 +81,8 @@ export const ShellTopBarUpdatePill = memo(function ShellTopBarUpdatePill() {
   const { pending, run } = useAppSourceAction();
   const offer = state ? versionOffer(state) : null;
   const preparing = usePreparing(state);
+  // Being merged by an automatic update: nothing to show or press until it is ready to go in.
+  if (offer?.byItself) return null;
   if (state && !offer && preparing) return <PreparingPill step={preparing.step} progress={preparing.progress} />;
   if (!state || !offer) return null;
   const updating = offer.adding || pending === offer.key || state.merging !== undefined;

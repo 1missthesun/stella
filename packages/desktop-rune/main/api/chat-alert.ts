@@ -23,16 +23,17 @@ export type ChatAlertApiOptions = {
 
 const MAX_BADGE_COUNT = 999;
 const QUIET_PROBE_TIMEOUT_MS = 1_000;
-const MISSING_CMD_TTL_NS = 30_000_000_000n;
+const MISSING_CMD_TTL_MS = 30_000;
 
-const missingCommands = new Map<string, { expiresAtNs: bigint; pathEnv: string }>();
+// performance.now(): monotonic, and present in the host's process (which has no process.hrtime.bigint).
+const missingCommands = new Map<string, { expiresAtMs: number; pathEnv: string }>();
 let quietInFlight: Promise<boolean> | null = null;
 
 const probe = (command: string, args: string[]): Promise<string | null> => {
   const pathEnv = process.env.PATH ?? "";
   const cachedMissing = missingCommands.get(command);
   if (cachedMissing) {
-    if (cachedMissing.pathEnv === pathEnv && process.hrtime.bigint() < cachedMissing.expiresAtNs) {
+    if (cachedMissing.pathEnv === pathEnv && performance.now() < cachedMissing.expiresAtMs) {
       return Promise.resolve(null);
     }
     missingCommands.delete(command);
@@ -42,7 +43,7 @@ const probe = (command: string, args: string[]): Promise<string | null> => {
       if (error) {
         if ((error as NodeJS.ErrnoException).code === "ENOENT") {
           missingCommands.set(command, {
-            expiresAtNs: process.hrtime.bigint() + MISSING_CMD_TTL_NS,
+            expiresAtMs: performance.now() + MISSING_CMD_TTL_MS,
             pathEnv,
           });
         }

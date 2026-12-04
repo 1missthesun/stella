@@ -576,21 +576,19 @@ function RootChrome({ conversationId, confirmedConversationId }: {
     };
   }, [composer, isOnChatRoute, navigate]);
 
-  // A request from stella.sh's Ask Stella chat (`stella://ask`): into the composer, never sent by itself.
-  // After the compose listener above, so a link that started Stella finds it registered.
+  // A request from stella.sh's Ask Stella chat (`stella://ask`) while Stella runs: into the composer, never
+  // sent by itself. One that started Stella is taken when the first conversation is set up (chat-runtime).
   useEffect(() => {
     const api = window.desktop?.website;
-    if (!api?.takeAsk) return;
-    const take = () => {
+    if (!api?.onAsk) return;
+    return api.onAsk(() => {
       void api
         .takeAsk()
         .then((text) => {
           if (text) dispatchComposeText({ text });
         })
         .catch(() => undefined);
-    };
-    take();
-    return api.onAsk(take);
+    });
   }, []);
 
   useDisplayPayloadRouting({

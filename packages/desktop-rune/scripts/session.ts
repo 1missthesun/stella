@@ -6,6 +6,7 @@
 // Lifecycle
 //   bun scripts/session.ts start [--account signed-in|plus|pro|max|signed-out] [--email <test account>] [--engine pinned|build|<path>]
 //       [--headless] [--show] [--installed] [--first-run] [--keep-data] [--claude-login host] [--audible] [--speakers] [--default-size] [--real-desktop] [--name <run>]
+//       [--open-url <stella://…>]   start it the way the system does for a link
 //   bun scripts/session.ts restart          stop, then start again on the same data, home and account (a real app restart)
 //   bun scripts/session.ts info             the run record, health and open windows
 //   bun scripts/session.ts stop [--keep-data]   stop it and delete the run folder (its logs go to the evidence folder first)
@@ -622,6 +623,10 @@ async function start() {
   });
   if (!jail.prefix) fail(`no home jail (${jail.status}), so agents in the test copy could write anywhere in your real home. Fix that, or start with STELLA_VERIFY_HOME_JAIL=0 to run without one.`);
   const jailPrefix = jail.prefix ?? [];
+  // --open-url <stella://…>: start Stella the way the system does for a link (its launch argument).
+  const openUrl = flag("--open-url");
+  if (openUrl && !/^stella:\/\//i.test(openUrl)) fail("--open-url takes a stella:// link.");
+  const openUrlArgs = openUrl ? [openUrl] : [];
 
   const log = openSync(path.join(RUN_DIR, "host.log"), "a");
   let display: string | undefined;
@@ -639,7 +644,7 @@ async function start() {
   if (privateBus) Object.assign(pids, await privateDesktop(env, has("--show") && !headless));
   if (headless) {
     const stdoutLog = openSync(path.join(RUN_DIR, "host.stdout"), "a");
-    pids.host = launch([BUN, path.join(ROOT, "host/services/headless.ts")], ["ignore", stdoutLog, log, ...(launcherChannel ? [3] : [])]);
+    pids.host = launch([BUN, path.join(ROOT, "host/services/headless.ts"), ...openUrlArgs], ["ignore", stdoutLog, log, ...(launcherChannel ? [3] : [])]);
     closeSync(stdoutLog);
   } else {
     const w = Number(process.env.W ?? 1400);
@@ -728,7 +733,7 @@ async function start() {
     // Rune's own diagnostics (RUNE_FRAME_LOG, RUNE_LOOP_CHECK) reach the engine as set.
     for (const [key, value] of Object.entries(process.env)) if (key.startsWith("RUNE_") && key !== "RUNE_RUN" && value) env[key] ??= value;
     if (!MAC && !WIN && has("--show")) pids.engine = await showOnHyprland(env, [...jailPrefix, engineChoice!.path], w, h);
-    else pids.engine = launch([engineChoice!.path], ["ignore", log, log, ...(launcherChannel ? [3] : [])]);
+    else pids.engine = launch([engineChoice!.path, ...openUrlArgs], ["ignore", log, log, ...(launcherChannel ? [3] : [])]);
   }
   closeSync(log);
   const born = (() => { try { const table = processTable(); return Object.fromEntries(Object.entries(pids).map(([name, pid]) => [name, table.get(pid)?.born ?? 0])); } catch { return {}; } })();

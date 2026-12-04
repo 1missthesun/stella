@@ -591,6 +591,8 @@ export class OwnerGate extends OwnerGateCloudDispatch {
     databaseBytes: number;
     tables: Array<{ name: string; rows: number; rowsExact: boolean }>;
     jobs: Array<{ kind: string; count: number; nextRunAt: number }>;
+    /** The job summary covers only the STORAGE_REPORT_COUNT_CAP soonest jobs. */
+    jobsCapped: boolean;
     alarmAt: number | null;
   }> {
     this.ensureSchema();
@@ -636,6 +638,7 @@ export class OwnerGate extends OwnerGateCloudDispatch {
       databaseBytes: sql.databaseSize,
       tables,
       jobs,
+      jobsCapped: jobs.reduce((sum, job) => sum + job.count, 0) >= STORAGE_REPORT_COUNT_CAP,
       alarmAt: await this.ctx.storage.getAlarm(),
     };
   }

@@ -28,7 +28,8 @@ import { initMainProcessTelemetry } from "../observability/main-telemetry.js";
 import { AnonymousCounts } from "../observability/anonymous-counts.js";
 import { InstallSource } from "../services/install-source.js";
 import { getMainLogger } from "../observability/main-logger.js";
-import { authSessionInvalidated, browserSignInResult, claudeAccountsChanged, displayOpenShareLink, localChatUpdated, memorySyncStatus, selfHostPairLink, } from "../api/events.js";
+import { authSessionInvalidated, browserSignInResult, claudeAccountsChanged, displayOpenShareLink, localChatUpdated, memorySyncStatus, selfHostPairLink, websiteAsk, } from "../api/events.js";
+import { AskLinkInbox } from "../services/ask-link.js";
 export const createBootstrapServices = (options) => {
     const { config, lifecycle, state } = options;
     const uiStateService = new UiStateService();
@@ -55,6 +56,7 @@ export const createBootstrapServices = (options) => {
     });
     let connectorCredentialService = null;
     let selfHostService = null;
+    const askLinkInbox = new AskLinkInbox();
     const authService = new AuthService({
         authProtocol: config.authProtocol,
         projectDir: DESKTOP_DIR,
@@ -68,6 +70,15 @@ export const createBootstrapServices = (options) => {
         },
         onPairingLink: (url) => {
             selfHostService?.receiveLink(url);
+        },
+        onAskLink: (text) => {
+            const full = state.windowManager?.getFullWindow();
+            if (full && !full.isDestroyed()) {
+                if (full.isMinimized()) full.restore();
+                full.show();
+                full.focus();
+            }
+            askLinkInbox.receive(text, () => websiteAsk.broadcast(options.getAllWindows()));
         },
         onConnectClaim: (code) => {
             void redeemConnectClaim({
@@ -256,6 +267,7 @@ export const createBootstrapServices = (options) => {
     const globalInputHook = new MouseHookManager();
     return {
         authService,
+        askLinkInbox,
         selfHostService,
         captureService,
         globalInputHook,

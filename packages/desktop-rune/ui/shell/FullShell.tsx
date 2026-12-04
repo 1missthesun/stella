@@ -23,6 +23,22 @@ function OnboardingExperience({ onEnteredApp }: { onEnteredApp: () => void }) {
 
   useEffect(() => dismissLaunchSplash(), []);
 
+  // A `stella://ask` request that comes before setup is done waits for the first chat's composer.
+  useEffect(() => {
+    const api = window.desktop?.website;
+    if (!api?.takeAsk) return;
+    const take = () => {
+      void api
+        .takeAsk()
+        .then((text) => {
+          if (text) setPendingComposerDraft({ text, send: false });
+        })
+        .catch(() => undefined);
+    };
+    take();
+    return api.onAsk(take);
+  }, []);
+
   useEffect(() => {
     if (!onboardingDone) return;
     onEnteredApp();

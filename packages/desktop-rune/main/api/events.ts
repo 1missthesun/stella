@@ -37,6 +37,8 @@ export const executionRemoteRequest = uiEvent<{ requestedAt: number; requesterLa
 export const executionTargetSet = uiEvent<{ target: ExecutionTarget }>("executionTargetSet");
 export const appSourceState = uiEvent<AppSourceState>("appSourceState");
 export const selfHostPairLink = uiEvent<{ link: string }>("selfHostPairLink");
+/** A `stella://ask` link arrived: the window takes the request with `website.takeAsk`. */
+export const websiteAsk = uiEvent<void>("websiteAsk");
 export const chatContextUpdated = uiEvent<ChatContextUpdate | null>("chatContextUpdated");
 export const captureRegionFailed = uiEvent<void>("captureRegionFailed");
 export const overlayStartRegionCapture = uiEvent<{ mode?: "capture" | "window-attach" }>("overlayStartRegionCapture");

@@ -3,6 +3,9 @@ import { mkdir, readFile, readdir, rename, stat, writeFile } from "node:fs/promi
 import os from "node:os";
 import path from "node:path";
 import {
+  askInstallGuide,
+  ASK_GUIDE_ID,
+  installAskFromUrl,
   installGuideFromUrl,
   installGuideUrl,
   isInstallGuideId,
@@ -194,23 +197,29 @@ const launcherHandoffUrls = async (): Promise<string[]> => {
     .slice(0, MAX_HANDOFF_URLS);
 };
 
-/** The guide named by the launcher this install was downloaded as, if any. */
-export const findInstallGuideId = async (downloadsFolder: string | null): Promise<string | null> => {
-  for (const url of await launcherHandoffUrls()) {
-    const guide = installGuideFromUrl(url);
-    if (guide) return guide;
-  }
+type FoundSource = { guideId: string | null; ask: string | null };
+
+/**
+ * What the launcher this install was downloaded as carried: an Ask Stella request (`ask`), which
+ * wins, or the guide it was downloaded from. The launcher's handoff first, then the download itself.
+ */
+export const findInstallSource = async (downloadsFolder: string | null): Promise<FoundSource> => {
+  const found: FoundSource = { guideId: null, ask: null };
+  const consider = (url: string) => {
+    found.ask ??= installAskFromUrl(url);
+    found.guideId ??= installGuideFromUrl(url);
+  };
+  for (const url of await launcherHandoffUrls()) consider(url);
+  if (found.ask || found.guideId) return found;
   const files = [
     ...(await recentLauncherDownloads(await downloadsFolders(downloadsFolder))),
     ...macAppBundles(),
   ];
   for (const file of files) {
-    for (const url of await downloadUrls(file).catch(() => [])) {
-      const guide = installGuideFromUrl(url);
-      if (guide) return guide;
-    }
+    for (const url of await downloadUrls(file).catch(() => [])) consider(url);
+    if (found.ask || found.guideId) return found;
   }
-  return null;
+  return found;
 };
 
 const fetchInstallGuide = async (id: string): Promise<InstallGuide | null> => {
@@ -262,7 +271,17 @@ export class InstallSource {
       await this.save({ checkedAtMs: Date.now(), guideId: null, guide: null });
       return null;
     }
-    const guideId = await findInstallGuideId(this.options.downloadsFolder()).catch(() => null);
+    const found = await findInstallSource(this.options.downloadsFolder()).catch(
+      (): FoundSource => ({ guideId: null, ask: null }),
+    );
+    if (found.ask) {
+      // The request itself is the welcome's starter: nothing to fetch.
+      const guide = askInstallGuide(found.ask);
+      await this.save({ checkedAtMs: Date.now(), guideId: null, guide });
+      this.options.onGuideFound?.(ASK_GUIDE_ID);
+      return guide;
+    }
+    const guideId = found.guideId;
     const guide = guideId ? await fetchInstallGuide(guideId) : null;
     await this.save({ checkedAtMs: Date.now(), guideId, guide });
     if (guideId) this.options.onGuideFound?.(guideId);

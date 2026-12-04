@@ -440,6 +440,8 @@ export const registerBootstrapIpcHandlers = (context, resetFlows) => {
     });
     const websiteApi = createWebsiteApi({
         getWebsiteBaseUrl: readStellaWebBaseUrl,
+        askLinkInbox: services.askLinkInbox,
+        appPartition: config.sessionPartition,
     });
     const nativeIntegrationApi = createNativeIntegrationApi({
         requestExternalOAuthApproval: (payload) => services.connectorOAuthService.requestExternalOAuthApproval(payload),

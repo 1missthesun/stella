@@ -9,6 +9,7 @@ import type { PiRunnerTarget } from "@stella/node-shared/lifecycle-targets";
 import { readConfiguredBackendUrl } from "@stella/contracts/stella-api";
 import { parsePairingLink } from "@stella/contracts/self-host";
 import { parseConnectClaimLink } from "@stella/contracts/backend/integrations";
+import { askLinkText } from "@stella/contracts/install-source";
 import type { BrowserSignInResult } from "@stella/contracts/desktop/browser-sign-in";
 import { BrowserSignIn } from "./browser-sign-in.js";
 import {
@@ -293,6 +294,8 @@ type AuthServiceOptions = {
   onAuthCallback: (url: string) => void;
   onPairingLink?: (url: string) => void;
   onConnectClaim?: (code: string) => void;
+  /** A `stella://ask?text=` link from stella.sh's Ask Stella chat: the request to put in the composer. */
+  onAskLink?: (text: string) => void;
   /** Restores the primary window (one path for every reopen); calls `onRestored` with how it went. */
   onSecondInstanceFocus: (activation: SecondInstanceActivation) => void;
   onSessionInvalidated?: () => void;
@@ -1329,6 +1332,11 @@ export class AuthService {
     }
     if (this.options.onPairingLink && parsePairingLink(url)) {
       this.options.onPairingLink(url);
+      return "auth";
+    }
+    const askText = this.options.onAskLink ? askLinkText(url, this.options.authProtocol) : null;
+    if (askText) {
+      this.options.onAskLink?.(askText);
       return "auth";
     }
     const connectCode = this.options.onConnectClaim ? parseConnectClaimLink(url) : null;

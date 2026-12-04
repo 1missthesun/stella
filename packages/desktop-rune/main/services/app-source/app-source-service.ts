@@ -571,7 +571,7 @@ export class AppSourceService {
   private pushHeldForDraft = false;
   private renewingClaim = false;
   private syncNotBefore = 0;
-  /** Wall-clock time of the last sync that finished (published Stella checked), and when that check goes stale. */
+  /** Wall-clock time of the last real remote upstream fetch, and when the next forced check is due. */
   private upstreamCheckedAt = Date.now();
   private upstreamStaleAfterMs = staleAfterMs();
   private syncFailures = 0;
@@ -605,6 +605,8 @@ export class AppSourceService {
   private timers: NodeJS.Timeout[] = [];
   private backend: { baseUrl: string; lease: BackendClientLease } | null = null;
   private access: SourceAccess | null = null;
+  /** Last observed account owner independent of `access` (so anonymous fast launch still sees sign-in transitions). */
+  private knownOwner: string | null | undefined = undefined;
   /** The backend at this URL predates appSource.remotes, so appSource.access (which always makes a fork) is used. */
   private remotesUnsupported: string | null = null;
   private forkBranch: string | null = null;
@@ -776,15 +778,15 @@ export class AppSourceService {
       );
       // A push still owed to the fork whose retry was dropped (a sync that held it while an apply was in flight, say).
       if (this.pushOwed && !this.syncWanted && !this.disposed) this.wantSync("push-retry");
-      // Published Stella not checked for a while (every push of a release lost, the socket still up): one check,
-      // coalesced with any sync already wanted, which keeps its backoff.
+      // Published Stella not fetched from the remote for a while (every push of a release lost, the socket still up):
+      // force a real remote upstream check, coalesced with any sync already wanted (which keeps its backoff).
       if (
         this.options.installed &&
-        !this.syncWanted &&
         !this.disposed &&
         Date.now() - this.upstreamCheckedAt >= this.upstreamStaleAfterMs
       ) {
-        this.wantSync("stale");
+        this.upstreamSyncWanted = true;
+        if (!this.syncWanted) this.wantSync("stale");
       }
       // A kept apply whose receipt couldn't be written yet: written again, in line with every other action.
       if (this.options.installed && (this.applyJournal?.phase === "kept" || (this.acceptedMove && this.applyJournal !== null))) {
@@ -985,7 +987,7 @@ export class AppSourceService {
       const cached = this.ancestorCache.get(key);
       if (cached !== undefined) return cached;
     }
-    const result = await isAncestor(cwd, ancestor, descendant);
+    const result = await isAncestorStrict(cwd, ancestor, descendant);
     if (key) {
       if (this.ancestorCache.size >= 512) this.ancestorCache.clear();
       this.ancestorCache.set(key, result);
@@ -1295,17 +1297,19 @@ export class AppSourceService {
     const key = `${head}:${sha}`;
     let shape = this.draftShapeCache.get(key);
     if (!shape) {
-      const paths = (await git(cwd, ["diff", "--name-only", `${head}...${sha}`]))
-        .split("\n")
+      const paths = (await git(cwd, ["diff", "--name-only", "-z", "--no-renames", `${head}...${sha}`]))
+        .split("\0")
         .filter(Boolean);
-      const cls = await classifyChangeSet(cwd, head, sha, paths);
+      const cls = await classifyChangeSet(cwd, head, sha, paths, undefined, { canonical: false });
       shape = {
         files: paths.length,
         restart: cls.mode === "restart",
         interfaceOnly: interfaceOnly(paths),
       };
-      if (this.draftShapeCache.size >= 64) this.draftShapeCache.clear();
-      this.draftShapeCache.set(key, shape);
+      if (!(cls.mode === "restart" && cls.transient)) {
+        if (this.draftShapeCache.size >= 64) this.draftShapeCache.clear();
+        this.draftShapeCache.set(key, shape);
+      }
     }
     const rejected = await this.rejectionOf(cwd, sha);
     return {
@@ -1320,7 +1324,15 @@ export class AppSourceService {
         throw new PlainFailure("gone", "Unknown change.");
       }
       const head = await git(cwd, ["rev-parse", "HEAD"]);
-      if (!(await this.isAncestorCached(cwd, sha, head))) {
+      let inHead: boolean;
+      try {
+        inHead = await this.isAncestorCached(cwd, sha, head);
+      } catch (error) {
+        const exists = await gitRaw(cwd, ["cat-file", "-e", `${sha}^{commit}`]);
+        if (exists.code !== 0) inHead = false;
+        else throw error;
+      }
+      if (!inHead) {
         throw new PlainFailure("gone", "That change is not part of the current version.");
       }
       const row = (await this.readRecentCached(cwd, head)).find(
@@ -1329,7 +1341,7 @@ export class AppSourceService {
       const recorded = row ? undefined : await this.baseOf(cwd, sha);
       const base = row
         ? row.base
-        : recorded && (await this.isAncestorCached(cwd, recorded, sha))
+        : recorded && (await this.isAncestorCached(cwd, recorded, sha).catch(() => false))
           ? recorded
           : (await gitRaw(cwd, ["rev-parse", "--verify", "--quiet", `${sha}^1^{commit}`])).stdout.trim();
       if (!base) {
@@ -1981,7 +1993,7 @@ export class AppSourceService {
         .split("\0")
         .filter(Boolean);
     this.mark("diff");
-    const cls = await classifyChangeSet(cwd, from, to, paths);
+    const cls = await classifyChangeSet(cwd, from, to, paths, undefined, { canonical: true });
     const install = cls.hasDeps;
     let mode: "restart" | "host-swap" | "ui-or-runtime" = cls.mode;
     let restartReason = cls.mode === "restart" ? cls.reason : "";
@@ -3576,7 +3588,8 @@ export class AppSourceService {
     const skipped = skippedNow;
     await this.pruneWanted(cwd, head, intent, drafts, worktrees);
     const arrived =
-      intent.arrived && (await this.isAncestorCached(cwd, intent.arrived.revert ?? intent.arrived.sha, head))
+      intent.arrived &&
+      (await this.isAncestorCached(cwd, intent.arrived.revert ?? intent.arrived.sha, head).catch(() => false))
         ? intent.arrived
         : null;
     return {
@@ -4950,13 +4963,17 @@ export class AppSourceService {
     const key = `${head}:${to}`;
     const known = this.disruptions.get(key);
     if (known !== undefined) return known;
-    const paths = (await git(cwd, ["diff", "--name-only", head, to])).split("\n").filter(Boolean);
-    const cls = await classifyChangeSet(cwd, head, to, paths);
+    const paths = (await git(cwd, ["diff", "--name-only", "-z", "--no-renames", head, to]))
+      .split("\0")
+      .filter(Boolean);
+    const cls = await classifyChangeSet(cwd, head, to, paths, undefined, { canonical: true });
     const restart =
       cls.mode === "restart" ||
       restartsRuntime(paths) ||
       reloadsWindow(paths);
-    this.disruptions.set(key, restart);
+    if (!(cls.mode === "restart" && cls.transient)) {
+      this.disruptions.set(key, restart);
+    }
     return restart;
   }
 
@@ -5083,13 +5100,14 @@ export class AppSourceService {
     return moves;
   }
 
-  private async publishedSet(cwd: string, upstreamTip: string): Promise<Set<string>> {
-    if (!upstreamTip) return new Set<string>();
-    if (this.publishedSetCache?.tip === upstreamTip) return this.publishedSetCache.set;
-    const out = (await gitRaw(cwd, ["rev-list", "-n", "5000", upstreamTip])).stdout;
-    const set = new Set(out.split("\n").filter(Boolean));
+  private async publishedSet(cwd: string, upstreamTip: string): Promise<{ set: Set<string>; ok: boolean }> {
+    if (!upstreamTip) return { set: new Set<string>(), ok: true };
+    if (this.publishedSetCache?.tip === upstreamTip) return { set: this.publishedSetCache.set, ok: true };
+    const res = await gitRaw(cwd, ["rev-list", "-n", "5000", upstreamTip]);
+    if (res.code !== 0) return { set: new Set<string>(), ok: false };
+    const set = new Set(res.stdout.split("\n").filter(Boolean));
     this.publishedSetCache = { tip: upstreamTip, set };
-    return set;
+    return { set, ok: true };
   }
 
   private async readRecentCached(cwd: string, head: string, knownUpstreamTip?: string): Promise<RecentRow[]> {
@@ -5112,8 +5130,8 @@ export class AppSourceService {
       this.publishedSet(cwd, upstreamTip),
       this.headMoves(cwd, logSig),
     ]);
-    const rows = await this.readRecent(cwd, log, published, moves);
-    this.recentCache = { key: cacheKey, rows };
+    const rows = await this.readRecent(cwd, log, published.set, moves);
+    if (published.ok) this.recentCache = { key: cacheKey, rows };
     return rows;
   }
 
@@ -5149,7 +5167,7 @@ export class AppSourceService {
         move =
           from !== undefined
             ? { last: from > index ? from - 1 : index, row: null, from: null }
-            : /^0+$/.test(moved.from) || !(await this.isAncestorCached(cwd, moved.from, sha))
+            : /^0+$/.test(moved.from) || !(await this.isAncestorCached(cwd, moved.from, sha).catch(() => false))
               ? { last: index, row: null, from: null }
               : { last: lines.length - 1, row: null, from: moved.from };
       } else if (move && index > move.last) {
@@ -5208,7 +5226,7 @@ export class AppSourceService {
         const trimmed = text.trim();
         if (SHA_PATTERN.test(trimmed) && trimmed !== sha) changeBase = trimmed;
       }
-      if (changeBase && changeBase !== firstParent && (await this.isAncestorCached(cwd, changeBase, sha))) {
+      if (changeBase && changeBase !== firstParent && (await this.isAncestorCached(cwd, changeBase, sha).catch(() => false))) {
         row.base = changeBase;
         within = position.get(changeBase) ?? lines.length;
       }
@@ -5614,9 +5632,20 @@ export class AppSourceService {
   }
 
   private async followOwner() {
-    if (!this.access || this.disposed) return;
-    const owner = await this.currentOwner().catch(() => this.access?.owner ?? null);
-    if (this.access && owner !== this.access.owner) {
+    if (this.disposed || !this.options.installed || this.linkedCheckout === true) return;
+    const prevOwner = this.access ? this.access.owner : this.knownOwner;
+    if (!this.options.hasConnectedAccount() && prevOwner === null && !this.access) return;
+    const owner = await this.currentOwner().catch(() => (prevOwner === undefined ? null : prevOwner));
+    if (this.disposed) return;
+    if (prevOwner === undefined) {
+      this.knownOwner = owner;
+      if (owner !== null && !this.access && this.upstreamTracked && !this.syncWanted) {
+        this.wantSync("account");
+      }
+      return;
+    }
+    if (owner !== prevOwner) {
+      this.knownOwner = owner;
       this.forgetAccount();
       this.wantSync("account");
     }
@@ -5714,8 +5743,10 @@ export class AppSourceService {
     const cwd = this.options.stellaAppDir;
     const target = this.published;
     const reason = this.syncReason;
-    const upstreamRequested = this.upstreamSyncWanted || UPSTREAM_SYNC_REASONS.has(reason);
-    let upstreamChecked = false;
+    const upstreamOverdue = Date.now() - this.upstreamCheckedAt >= this.upstreamStaleAfterMs;
+    const upstreamRequested = this.upstreamSyncWanted || UPSTREAM_SYNC_REASONS.has(reason) || upstreamOverdue;
+    let realUpstreamFetched = false;
+    let upstreamConfirmedLocal = false;
     let outcome: "done" | "failed" = "failed";
     let forkWait: number | null = null;
     // The existing fork's fetch (or push) failed: what another computer pushed is still owed, so it is tried again
@@ -5731,7 +5762,9 @@ export class AppSourceService {
       this.options.log("app-source.sync", { reason });
       this.forkUnrelated = false;
       // Fast no-op path: ReleaseChannel already confirmed the live published tip matches our local UPSTREAM_REF.
+      // Never bypasses the real-fetch deadline (`upstreamOverdue`) and never renews `upstreamCheckedAt`.
       const releaseAlreadyCurrent =
+        !upstreamOverdue &&
         reason !== "stale" &&
         reason !== "retry" &&
         reason !== "account" &&
@@ -5739,18 +5772,20 @@ export class AppSourceService {
         (await this.localUpstreamMatches(cwd, target!));
       if (releaseAlreadyCurrent) {
         this.upstreamTracked = true;
-        upstreamChecked = true;
+        upstreamConfirmedLocal = true;
         if (!this.options.hasConnectedAccount()) {
+          // Record signed-out owner so a later sign-in is detected by `followOwner()` even with `access === null`.
+          this.knownOwner = null;
           outcome = "done";
           return;
         }
       }
       const skipUpstreamFetch =
-        releaseAlreadyCurrent ||
-        (!upstreamRequested &&
-          this.upstreamTracked &&
-          Date.now() - this.upstreamCheckedAt < this.upstreamStaleAfterMs &&
-          (!target || target === this.syncedFor));
+        !upstreamOverdue &&
+        (releaseAlreadyCurrent ||
+          (!upstreamRequested &&
+            this.upstreamTracked &&
+            (!target || target === this.syncedFor)));
       const access = await this.sourceAccess();
       if (!access) {
         outcome = "done";
@@ -5761,7 +5796,7 @@ export class AppSourceService {
         ? null
         : await this.fetchUpstream(cwd, access.upstream).then(
             () => {
-              upstreamChecked = true;
+              realUpstreamFetched = true;
               return null;
             },
             (error: unknown) => error ?? new Error("Update check failed."),
@@ -5801,8 +5836,11 @@ export class AppSourceService {
       this.syncing = false;
       if (outcome === "done") {
         this.syncFailures = 0;
-        if (upstreamChecked) {
+        if (realUpstreamFetched || upstreamConfirmedLocal) {
           this.syncedFor = target;
+        }
+        // Only a real remote upstream fetch renews the overdue safety-fetch clock.
+        if (realUpstreamFetched) {
           this.upstreamCheckedAt = Date.now();
           this.upstreamStaleAfterMs = staleAfterMs();
         }
@@ -5929,15 +5967,22 @@ export class AppSourceService {
 
   private pushToFork() {
     if (!this.forkBranch) {
-      // No fork yet (most accounts never change Stella): the first change of this computer's own makes one.
-      const access = this.access;
-      if (access && access.owner !== null && !access.fork) {
-        void this.hasOwnChanges(this.options.stellaAppDir)
-          .then((own) => {
-            if (own && !this.disposed) this.wantSync("changes");
-          })
-          .catch(() => undefined);
-      }
+      // No fork yet (most accounts never change Stella, or anonymous fast launch left `access === null`):
+      // resolve access if signed in so an existing fork or the first local change always triggers a sync.
+      if (!this.options.hasConnectedAccount() || !this.backendUrl()) return;
+      void (async () => {
+        let access = this.access;
+        if (!access || access.owner === null) {
+          access = await this.sourceAccess();
+        }
+        if (this.disposed || !access || access.owner === null) return;
+        if (access.fork) {
+          this.wantSync("changes");
+          return;
+        }
+        const own = await this.hasOwnChanges(this.options.stellaAppDir);
+        if (own && !this.disposed) this.wantSync("changes");
+      })().catch((error) => this.owePush("app-source.fork-push-failed", error));
       return;
     }
     void (async () => {
@@ -6233,6 +6278,7 @@ export class AppSourceService {
     const baseUrl = this.backendUrl();
     if (!baseUrl) return null;
     const owner = await this.currentOwner();
+    this.knownOwner = owner;
     const cached = this.access;
     if (cached && cached.owner !== owner) this.forgetAccount();
     if (
@@ -6252,6 +6298,7 @@ export class AppSourceService {
     if (owner !== (await this.currentOwner())) {
       throw new Error("The account changed while checking for updates.");
     }
+    this.knownOwner = owner;
     this.access = access;
     return access;
   }

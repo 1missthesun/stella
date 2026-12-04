@@ -66,6 +66,7 @@ export type ChangeSetClassification =
       hasUi: boolean;
       hasHostMain: boolean;
       hasRuntime: boolean;
+      transient?: boolean;
     }
   | {
       mode: "host-swap";
@@ -97,36 +98,44 @@ async function hasRequiresRestartMarker(
   to: string,
   paths: string[],
   signal?: AbortSignal,
-): Promise<boolean> {
+): Promise<{ ok: true; found: boolean } | { ok: false; reason: string }> {
   if (
     paths.length === 0 ||
     paths.every((p) => p.replaceAll("\\", "/").replace(/^\.\//, "") === "packages/desktop-rune/host/kernel/kernel-files.ts")
   ) {
-    return false;
+    return { ok: true, found: false };
   }
-  const res = await gitRaw(
-    cwd,
-    [
-      "diff",
-      "-U0",
-      "--no-renames",
-      from,
-      to,
-      "-S",
-      REQUIRES_RESTART_MARKER,
-      "--",
-      ".",
-      ":!packages/desktop-rune/host/kernel/kernel-files.ts",
-    ],
-    { signal },
-  );
-  if (res.code !== 0 || !res.stdout) return false;
+  let res;
+  try {
+    res = await gitRaw(
+      cwd,
+      [
+        "diff",
+        "-U0",
+        "--no-renames",
+        from,
+        to,
+        "-S",
+        REQUIRES_RESTART_MARKER,
+        "--",
+        ".",
+        ":!packages/desktop-rune/host/kernel/kernel-files.ts",
+      ],
+      { signal },
+    );
+  } catch (error) {
+    return { ok: false, reason: error instanceof Error ? error.message : String(error) };
+  }
+  if (res.code !== 0) {
+    return { ok: false, reason: res.stderr.trim() || `git diff exited with code ${res.code}` };
+  }
+  if (!res.stdout) return { ok: true, found: false };
   for (const line of res.stdout.split("\n")) {
     if (line.startsWith("+") && !line.startsWith("+++") && line.includes(REQUIRES_RESTART_MARKER)) {
-      return true;
+      return { ok: true, found: true };
     }
   }
-  return false;
+  return { ok: true, found: false };
 }
 
 /**
@@ -134,6 +143,10 @@ async function hasRequiresRestartMarker(
  *   - `"restart"`: hard OS/Kernel/Engine wall, native/pinned dep change, or `@stella-requires-restart` marker
  *   - `"host-swap"`: reloadable `host/`/`main/` code and/or Stage-1 pure-JS dependency changes
  *   - `"ui-or-runtime"`: UI-only, runtime-only, or child build script changes
+ *
+ * Caching is strictly opt-in via `{ canonical: true }`, reserved for callers passing the canonical
+ * two-tree `git diff --name-only -z --no-renames from to` path list so preview/three-dot or
+ * rename-aware diffs can never poison authoritative apply decisions.
  */
 export async function classifyChangeSet(
   cwd: string,
@@ -141,8 +154,9 @@ export async function classifyChangeSet(
   to: string,
   paths: string[],
   signal?: AbortSignal,
+  options?: { canonical?: boolean },
 ): Promise<ChangeSetClassification> {
-  const cacheablePair = FULL_SHA_RE.test(from) && FULL_SHA_RE.test(to);
+  const cacheablePair = Boolean(options?.canonical) && FULL_SHA_RE.test(from) && FULL_SHA_RE.test(to);
   const cacheKey = cacheablePair ? `${cwd}\0${from}\0${to}` : "";
   if (cacheKey) {
     const cached = changeSetCache.get(cacheKey);
@@ -151,7 +165,8 @@ export async function classifyChangeSet(
 
   const remember = (result: ChangeSetClassification): ChangeSetClassification => {
     if (!cacheKey) return result;
-    // Removed-package classification inspects the live node_modules/.bun on disk; don't cache it.
+    // Never cache error-derived/transient results or removed-package results that inspected live disk.
+    if (result.mode === "restart" && result.transient) return result;
     if (result.mode === "host-swap" && result.depRemovedCount > 0) return result;
     if (result.mode === "restart" && result.reason.startsWith("Removed package ")) return result;
     if (changeSetCache.size >= CHANGE_SET_CACHE_LIMIT) changeSetCache.clear();
@@ -182,15 +197,34 @@ export async function classifyChangeSet(
         });
       }
     }
-    const [hasMarker, depCheck] = await Promise.all([
+    const [markerRes, depCheck] = await Promise.all([
       hasRequiresRestartMarker(cwd, from, to, paths, signal),
       classifyDepsStatic(cwd, from, to, paths, signal),
     ]);
-    if (hasMarker) {
+    if (!markerRes.ok) {
+      return remember({
+        mode: "restart",
+        reason: `Could not inspect diff for restart markers: ${markerRes.reason}`,
+        hasDeps,
+        hasUi,
+        hasHostMain,
+        hasRuntime,
+        transient: true,
+      });
+    }
+    if (markerRes.found) {
       return remember({ mode: "restart", reason: "requires-restart-marker", hasDeps, hasUi, hasHostMain, hasRuntime });
     }
     if (!depCheck.pureJs) {
-      return remember({ mode: "restart", reason: depCheck.reason, hasDeps: true, hasUi, hasHostMain, hasRuntime });
+      return remember({
+        mode: "restart",
+        reason: depCheck.reason,
+        hasDeps: true,
+        hasUi,
+        hasHostMain,
+        hasRuntime,
+        ...(depCheck.transient ? { transient: true } : {}),
+      });
     }
     const depsChanged = depCheck.requiresInstall;
     return remember({
@@ -204,7 +238,19 @@ export async function classifyChangeSet(
       hasBuildScripts,
     });
   }
-  if (await hasRequiresRestartMarker(cwd, from, to, paths, signal)) {
+  const markerRes = await hasRequiresRestartMarker(cwd, from, to, paths, signal);
+  if (!markerRes.ok) {
+    return remember({
+      mode: "restart",
+      reason: `Could not inspect diff for restart markers: ${markerRes.reason}`,
+      hasDeps,
+      hasUi,
+      hasHostMain,
+      hasRuntime,
+      transient: true,
+    });
+  }
+  if (markerRes.found) {
     return remember({ mode: "restart", reason: "requires-restart-marker", hasDeps, hasUi, hasHostMain, hasRuntime });
   }
   if (hasHostMain) {

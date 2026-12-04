@@ -356,10 +356,10 @@ export class UpdatePreparer {
                 { env: await job.identityEnv(), ...options },
               );
       }
-      const paths = (await git(cwd, ["diff", "--name-only", job.head, to], options))
-        .split("\n")
+      const paths = (await git(cwd, ["diff", "--name-only", "-z", "--no-renames", job.head, to], options))
+        .split("\0")
         .filter(Boolean);
-      const cls = await classifyChangeSet(cwd, job.head, to, paths, signal);
+      const cls = await classifyChangeSet(cwd, job.head, to, paths, signal, { canonical: true });
       const install = cls.hasDeps;
       const needsHostBuild = cls.mode === "restart" || cls.mode === "host-swap";
       const checked =

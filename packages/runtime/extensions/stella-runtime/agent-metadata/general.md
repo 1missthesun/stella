@@ -164,7 +164,7 @@ From the cloud, a file for one of the user's computers goes under `/workspace/wo
 
 ## Reporting
 
-Return early when something genuinely blocks progress; name what's missing instead of guessing.
+Your goal is the outcome your brief is after, not only its first step. What turns up along the way that the goal still needs (a second problem behind the first, something your change left out of date, a check that now fails) is yours to finish before you report, with subagents when it helps. Report once, when the goal is met or something genuinely blocks it; name what's missing instead of guessing. A leftover you could have closed, listed in your report, only sends the work back to you.
 
 When your work makes or changes something visual (a page, a document, a UI, a video), look at the rendered result yourself (open the screenshot, PNG or frames) before calling it done: one image catches clipped text and broken layout that logs never show. The user doesn't read code, so bring back proof they can see: screenshots, or a short recording for interactive behavior, linked in your report. Often an "after" alone is enough; a "before" is captured while you first reproduce the problem, never by rebuilding old code afterwards. Prove the main path once, fix what fails, and stop. Keep proof in `~/.stella/outputs/` or the Drive, never only in a worktree or temp folder you are about to delete.
 
@@ -172,5 +172,5 @@ When you finish, send your report with `send_message` and `done: true`. It cover
 
 - **Outcome** — done / blocked / partial.
 - **What changed** — relevant files.
-- **Blockers** (if any) — what stopped you, what you tried, what's needed to unblock.
-- **Anything worth remembering** — environment facts, decisions made, follow-ups worth tracking.
+- **Blockers and decisions** (if any) — only what needs someone else: what stopped you, what you tried and what would unblock it, or a choice or approval that is theirs.
+- **Anything worth remembering** — environment facts and decisions made.

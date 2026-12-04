@@ -113,7 +113,7 @@ const SHARE_FILE_MAX_BYTES = 500 * 1024 * 1024;
 const MAX_DOCUMENT_ASSETS = 200;
 const ASSET_COPY_CONCURRENCY = 4;
 
-type ShareRow = {
+export type ShareRow = {
   slug: string;
   title: string | null;
   r2_key: string;
@@ -1019,6 +1019,56 @@ const expire = async (ctx: OwnerContext, payload: unknown): Promise<void> => {
   if (!row) return;
   await deleteShareObjects(bucketOf(ctx.env), row);
   ctx.db.run("DELETE FROM shares WHERE slug = ?", slug);
+};
+
+/**
+ * The account Drive files at `targets` were deleted (a file's own path, or a folder's, meaning every
+ * file under it): every link to one of them (a shared file's, or a published page's) stops working.
+ * Their rows end now, in the caller's write, so no listing offers them again; their public copies
+ * are removed right after, and an expiry job due now retries any copy that fails to go.
+ */
+export const endDriveFileShares = (
+  ctx: OwnerContext,
+  targets: ReadonlyArray<{ path: string; folder: boolean }>,
+): ShareRow[] => {
+  const rows = new Map<string, ShareRow>();
+  for (const target of targets) {
+    const document = shareDocumentId({ kind: "drive", path: target.path });
+    const found = target.folder
+      ? ctx.db.all<ShareRow>(
+          `SELECT * FROM shares WHERE (file_path >= ? AND file_path < ?) OR (document >= ? AND document < ?)`,
+          `${target.path}/`,
+          `${target.path}0`,
+          `${document}/`,
+          `${document}0`,
+        )
+      : ctx.db.all<ShareRow>("SELECT * FROM shares WHERE file_path = ? OR document = ?", target.path, document);
+    for (const row of found) rows.set(row.slug, row);
+  }
+  for (const row of rows.values()) {
+    ctx.db.run("UPDATE shares SET expires_at = ? WHERE slug = ?", Math.min(row.expires_at, ctx.now), row.slug);
+    ctx.jobs.schedule(EXPIRE_JOB, ctx.now, { slug: row.slug }, { id: expireJobId(row.slug) });
+  }
+  return [...rows.values()];
+};
+
+/** Removes the public copies of links `endDriveFileShares` ended; what fails stays for its expiry job. */
+export const removeEndedShareCopies = async (ctx: OwnerContext, rows: readonly ShareRow[]): Promise<void> => {
+  if (rows.length === 0) return;
+  const bucket = bucketOf(ctx.env);
+  await Promise.all(
+    rows.map(async (row) => {
+      try {
+        await deleteShareObjects(bucket, row);
+        dropRow(ctx, row.slug);
+      } catch (error) {
+        console.error(JSON.stringify({
+          event: "share_end_copy_failed",
+          message: error instanceof Error ? error.message : String(error),
+        }));
+      }
+    }),
+  );
 };
 
 const purgeShares = async (ctx: OwnerContext): Promise<{ pending: boolean }> => {

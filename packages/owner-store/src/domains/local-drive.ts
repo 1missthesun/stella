@@ -11,8 +11,11 @@ import type {
   DriveFileVersions,
   DriveFinalizeResult,
   DrivePagePreview,
+  DriveRestoreResult,
+  DriveTrashEntry,
+  DriveTrashListing,
 } from "@stella/contracts/backend/drive";
-import { DRIVE_VERSIONS_MAX_PATHS } from "@stella/contracts/backend/drive";
+import { DRIVE_TRASH_MAX_ITEMS, DRIVE_TRASH_RETENTION_DAYS, DRIVE_VERSIONS_MAX_PATHS } from "@stella/contracts/backend/drive";
 import {
   isHtmlPagePath,
   PAGE_PREVIEW_CONTENT_TYPE,
@@ -20,7 +23,7 @@ import {
   PAGE_PREVIEW_SOURCE_MAX_BYTES,
   type PagePreviewShape,
 } from "@stella/contracts/page-preview";
-import { listingHidesInternalFiles, NOT_HIDDEN_DRIVE_PATH_SQL } from "@stella/contracts/drive-hidden-paths";
+import { isHiddenDrivePath, listingHidesInternalFiles, NOT_HIDDEN_DRIVE_PATH_SQL } from "@stella/contracts/drive-hidden-paths";
 import { driveListRange, driveListRangeSql } from "@stella/contracts/drive-list-range";
 import { array, boolean, literal, number, object, optional, string } from "../args.js";
 import { RpcError } from "../errors.js";
@@ -156,6 +159,87 @@ export const LOCAL_DRIVE_BLOB_INDEX_MIGRATION = {
   statements: ["CREATE INDEX IF NOT EXISTS local_drive_files_blob ON local_drive_files (blob)"],
 };
 
+/**
+ * Recently deleted, as the account's Drive keeps it: a delete moves a file's row, or every row
+ * under a folder, into local_drive_trash under one entry and keeps its blob until the entry is
+ * restored or due (DRIVE_TRASH_RETENTION_DAYS), when its blobs go once no file names them.
+ */
+export const LOCAL_DRIVE_TRASH_MIGRATION = {
+  id: "localDrive.6-trash",
+  statements: [
+    `CREATE TABLE local_drive_trash_entries (
+       id TEXT PRIMARY KEY,
+       path TEXT NOT NULL,
+       name TEXT NOT NULL,
+       kind TEXT NOT NULL,
+       files INTEGER NOT NULL,
+       bytes INTEGER NOT NULL,
+       content_type TEXT,
+       deleted_at INTEGER NOT NULL,
+       purge_at INTEGER NOT NULL
+     )`,
+    "CREATE INDEX local_drive_trash_entries_deleted ON local_drive_trash_entries (deleted_at)",
+    "CREATE INDEX local_drive_trash_entries_purge ON local_drive_trash_entries (purge_at)",
+    `CREATE TABLE local_drive_trash (
+       entry TEXT NOT NULL,
+       path TEXT NOT NULL,
+       file_id TEXT,
+       blob TEXT NOT NULL,
+       name TEXT NOT NULL,
+       size_bytes INTEGER NOT NULL,
+       content_type TEXT NOT NULL,
+       source TEXT NOT NULL,
+       created_at INTEGER NOT NULL,
+       updated_at INTEGER NOT NULL,
+       PRIMARY KEY (entry, path)
+     )`,
+    "CREATE INDEX local_drive_trash_blob ON local_drive_trash (blob)",
+  ],
+};
+
+const TRASH_RETENTION_MS = DRIVE_TRASH_RETENTION_DAYS * 24 * 60 * 60_000;
+const TRASH_LIST_DEFAULT = 100;
+const TRASH_LIST_MAX = 500;
+const TRASH_RENAME_TRIES = 1_000;
+const TRASH_COLUMNS = "path, file_id, blob, name, size_bytes, content_type, source, created_at, updated_at";
+
+type TrashEntryRow = {
+  id: string;
+  path: string;
+  name: string;
+  kind: "file" | "folder";
+  files: number;
+  bytes: number;
+  content_type: string | null;
+  deleted_at: number;
+  purge_at: number;
+};
+
+type TrashFileRow = {
+  entry: string;
+  path: string;
+  file_id: string | null;
+  blob: string;
+  name: string;
+  size_bytes: number;
+  content_type: string;
+  source: string;
+  created_at: number;
+  updated_at: number;
+};
+
+const trashEntryOf = (row: TrashEntryRow): DriveTrashEntry => ({
+  id: row.id,
+  path: row.path,
+  name: row.name,
+  kind: row.kind,
+  files: row.files,
+  sizeBytes: row.bytes,
+  contentType: row.content_type,
+  deletedAt: row.deleted_at,
+  purgeAt: row.purge_at,
+});
+
 type FileRow = {
   path: string;
   blob: string;
@@ -272,13 +356,186 @@ const sweepUploads = (ctx: OwnerCoreContext, blobs: LocalDriveBlobs): void => {
   }
 };
 
-/** Removes content once no file names it; decided under the writer lock, so no other connection is mid-way to naming it. */
+/** Removes content once no file (in the Drive or Recently deleted) names it; decided under the writer lock, so no other connection is mid-way to naming it. */
 const releaseBlob = (ctx: OwnerCoreContext, blobs: LocalDriveBlobs, blob: string): void => {
   const release = () => {
-    if (!ctx.db.one("SELECT 1 AS found FROM local_drive_files WHERE blob = ?", blob)) blobs.remove(blob);
+    if (ctx.db.one("SELECT 1 AS found FROM local_drive_files WHERE blob = ?", blob)) return;
+    if (ctx.db.one("SELECT 1 AS found FROM local_drive_trash WHERE blob = ?", blob)) return;
+    blobs.remove(blob);
   };
   if (ctx.db.transaction) ctx.db.transaction(release);
   else release();
+};
+
+const inTransaction = <T>(ctx: OwnerCoreContext, fn: () => T): T => (ctx.db.transaction ? ctx.db.transaction(fn) : fn());
+
+/**
+ * Moves what `path` names (a file, else a folder: every file under `path/`) into a new Recently
+ * deleted entry. Null when it names nothing.
+ */
+const trashPath = (ctx: OwnerCoreContext, path: string, now: number): DriveTrashEntry | null =>
+  inTransaction(ctx, () => {
+    const file = ctx.db.one<FileRow>("SELECT * FROM local_drive_files WHERE path = ?", path);
+    const range = driveListRangeSql(driveListRange(`${path}/`));
+    const rows = file ? { sql: "path = ?", values: [path] } : range;
+    if (!file && !ctx.db.one(`SELECT 1 AS found FROM local_drive_files WHERE ${range.sql} LIMIT 1`, ...range.values)) return null;
+    const id = `trash-${crypto.randomUUID()}`;
+    ctx.db.run(
+      `INSERT INTO local_drive_trash (entry, ${TRASH_COLUMNS}) SELECT ?, ${TRASH_COLUMNS} FROM local_drive_files WHERE ${rows.sql}`,
+      id,
+      ...rows.values,
+    );
+    ctx.db.run(`DELETE FROM local_drive_files WHERE ${rows.sql}`, ...rows.values);
+    const totals = ctx.db.one<{ files: number; bytes: number | null }>(
+      "SELECT COUNT(*) AS files, SUM(size_bytes) AS bytes FROM local_drive_trash WHERE entry = ?",
+      id,
+    );
+    const entry: TrashEntryRow = {
+      id,
+      path,
+      name: file?.name ?? nameOf(path),
+      kind: file ? "file" : "folder",
+      files: totals?.files ?? 0,
+      bytes: totals?.bytes ?? 0,
+      content_type: file?.content_type ?? null,
+      deleted_at: now,
+      purge_at: now + TRASH_RETENTION_MS,
+    };
+    ctx.db.run(
+      `INSERT INTO local_drive_trash_entries (id, path, name, kind, files, bytes, content_type, deleted_at, purge_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      entry.id,
+      entry.path,
+      entry.name,
+      entry.kind,
+      entry.files,
+      entry.bytes,
+      entry.content_type,
+      entry.deleted_at,
+      entry.purge_at,
+    );
+    return trashEntryOf(entry);
+  });
+
+const purgeTrashEntry = (ctx: OwnerCoreContext, blobs: LocalDriveBlobs, id: string): boolean => {
+  const gone = inTransaction(ctx, () => {
+    if (!ctx.db.one("SELECT 1 AS found FROM local_drive_trash_entries WHERE id = ?", id)) return null;
+    const names = ctx.db.all<{ blob: string }>("SELECT DISTINCT blob FROM local_drive_trash WHERE entry = ?", id).map((row) => row.blob);
+    ctx.db.run("DELETE FROM local_drive_trash WHERE entry = ?", id);
+    ctx.db.run("DELETE FROM local_drive_trash_entries WHERE id = ?", id);
+    return names;
+  });
+  if (!gone) return false;
+  for (const blob of gone) releaseBlob(ctx, blobs, blob);
+  return true;
+};
+
+/** Entries past their time go for good; run by every Drive write, since this store has no jobs. */
+const sweepTrash = (ctx: OwnerCoreContext, blobs: LocalDriveBlobs): void => {
+  for (const row of ctx.db.all<{ id: string }>("SELECT id FROM local_drive_trash_entries WHERE purge_at <= ? LIMIT 200", ctx.now)) {
+    purgeTrashEntry(ctx, blobs, row.id);
+  }
+};
+
+const moveToTrash = (ctx: OwnerCoreContext, blobs: LocalDriveBlobs, rawPaths: readonly string[]): { entries: DriveTrashEntry[]; missing: string[] } => {
+  sweepTrash(ctx, blobs);
+  const now = Math.max(Date.now(), ctx.now);
+  const entries: DriveTrashEntry[] = [];
+  const missing: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of rawPaths) {
+    let path: string;
+    try {
+      path = normalizeLocalDrivePath(raw);
+    } catch {
+      missing.push(raw);
+      continue;
+    }
+    if (seen.has(path)) continue;
+    seen.add(path);
+    const entry = trashPath(ctx, path, now);
+    if (entry) entries.push(entry);
+    else missing.push(raw);
+  }
+  return { entries, missing };
+};
+
+const freeSiblingPath = (db: OwnerDbReader, path: string): string | null => {
+  const slash = path.lastIndexOf("/");
+  const folder = slash >= 0 ? path.slice(0, slash + 1) : "";
+  const name = path.slice(slash + 1);
+  const dot = name.lastIndexOf(".");
+  const stem = dot > 0 ? name.slice(0, dot) : name;
+  const extension = dot > 0 ? name.slice(dot) : "";
+  for (let n = 1; n <= TRASH_RENAME_TRIES; n += 1) {
+    const candidate = `${folder}${stem} (${n})${extension}`;
+    if (candidate.length > MAX_PATH_LENGTH) return null;
+    if (!db.one("SELECT 1 AS found FROM local_drive_files WHERE path = ?", candidate)) return candidate;
+  }
+  return null;
+};
+
+const restoreEntries = (ctx: OwnerCoreContext, blobs: LocalDriveBlobs, ids: readonly string[]): DriveRestoreResult => {
+  sweepTrash(ctx, blobs);
+  const result: DriveRestoreResult = { restored: [], failed: [] };
+  for (const id of new Set(ids)) {
+    const lost: string[] = [];
+    const restored = inTransaction(ctx, () => {
+      const entry = ctx.db.one<TrashEntryRow>("SELECT * FROM local_drive_trash_entries WHERE id = ?", id);
+      if (!entry) return null;
+      const taken = (path: string) => ctx.db.one("SELECT 1 AS found FROM local_drive_files WHERE path = ?", path) !== null;
+      const root = entry.kind === "folder" && taken(entry.path) ? (freeSiblingPath(ctx.db, entry.path) ?? entry.path) : entry.path;
+      const now = Math.max(Date.now(), ctx.now);
+      let renamed = 0;
+      for (const row of ctx.db.all<TrashFileRow>("SELECT * FROM local_drive_trash WHERE entry = ? ORDER BY path", id)) {
+        let path = root === entry.path || !row.path.startsWith(`${entry.path}/`) ? row.path : `${root}${row.path.slice(entry.path.length)}`;
+        let name = row.name;
+        if (taken(path)) {
+          const sibling = freeSiblingPath(ctx.db, path);
+          if (!sibling) {
+            lost.push(row.blob);
+            continue;
+          }
+          path = sibling;
+          name = nameOf(sibling);
+          renamed += 1;
+        }
+        ctx.db.run(
+          `INSERT INTO local_drive_files (path, file_id, blob, upload_id, upload_blob, name, size_bytes, content_type, source, created_at, updated_at)
+           VALUES (?, ?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?)`,
+          path,
+          row.file_id ?? crypto.randomUUID(),
+          row.blob,
+          name,
+          row.size_bytes,
+          row.content_type,
+          row.source,
+          row.created_at,
+          Math.max(now, row.updated_at + 1),
+        );
+      }
+      ctx.db.run("DELETE FROM local_drive_trash WHERE entry = ?", id);
+      ctx.db.run("DELETE FROM local_drive_trash_entries WHERE id = ?", id);
+      return { id, path: root, files: entry.files, renamed };
+    });
+    for (const blob of lost) releaseBlob(ctx, blobs, blob);
+    if (restored) result.restored.push(restored);
+    else result.failed.push({ id, reason: "That is no longer in Recently deleted." });
+  }
+  return result;
+};
+
+/** Read without the clock, so the view doesn't refresh with it: an entry past its time shows until the next Drive write sweeps it. */
+const listTrash = (db: OwnerDbReader, args: { limit?: number }): DriveTrashListing => {
+  const limit = Math.min(TRASH_LIST_MAX, Math.max(1, Math.floor(args.limit ?? TRASH_LIST_DEFAULT)));
+  const rows = db.all<TrashEntryRow>(
+    "SELECT * FROM local_drive_trash_entries ORDER BY deleted_at DESC, id LIMIT ?",
+    limit + 1,
+  );
+  const totals = db.one<{ files: number | null; bytes: number | null }>(
+    "SELECT SUM(files) AS files, SUM(bytes) AS bytes FROM local_drive_trash_entries",
+  );
+  return { entries: rows.slice(0, limit).map(trashEntryOf), files: totals?.files ?? 0, sizeBytes: totals?.bytes ?? 0, more: rows.length > limit };
 };
 
 /** Whether a file's current content is what `uploadId` installed: its receipt, and the blob it names still the file's. */
@@ -300,6 +557,7 @@ export const createLocalDrive = (blobs: LocalDriveBlobs): CoreDomain => ({
     LOCAL_DRIVE_UPLOAD_RECEIPT_MIGRATION,
     LOCAL_DRIVE_RECEIPT_BLOB_MIGRATION,
     LOCAL_DRIVE_BLOB_INDEX_MIGRATION,
+    LOCAL_DRIVE_TRASH_MIGRATION,
   ],
   calls: {
     "drive.prepareUpload": {
@@ -477,9 +735,34 @@ export const createLocalDrive = (blobs: LocalDriveBlobs): CoreDomain => ({
         const path = normalizeLocalDrivePath(args.path);
         const row = ctx.db.one<FileRow>("SELECT * FROM local_drive_files WHERE path = ?", path);
         if (!row) return { deleted: false };
+        // The user's files go to Recently deleted; Stella's own hidden state goes outright.
+        if (!isHiddenDrivePath(path)) return { deleted: moveToTrash(ctx, blobs, [path]).entries.length > 0 };
         ctx.db.run("DELETE FROM local_drive_files WHERE path = ?", path);
         releaseBlob(ctx, blobs, row.blob);
         return { deleted: true };
+      },
+    },
+    "drive.moveToTrash": {
+      scope: "owner",
+      parse: object({ paths: array(pathArg, { max: DRIVE_TRASH_MAX_ITEMS }) }),
+      handler: (ctx, args) => moveToTrash(ctx, blobs, args.paths),
+    },
+    "drive.restore": {
+      scope: "owner",
+      parse: object({ ids: array(string({ min: 1, max: 200 }), { max: DRIVE_TRASH_MAX_ITEMS }) }),
+      handler: (ctx, args) => restoreEntries(ctx, blobs, args.ids),
+    },
+    "drive.deleteForever": {
+      scope: "owner",
+      parse: object({ ids: optional(array(string({ min: 1, max: 200 }), { max: DRIVE_TRASH_MAX_ITEMS })), all: optional(boolean()) }),
+      handler: (ctx, args) => {
+        sweepTrash(ctx, blobs);
+        const ids = args.all
+          ? ctx.db.all<{ id: string }>("SELECT id FROM local_drive_trash_entries").map((row) => row.id)
+          : [...new Set(args.ids ?? [])];
+        let deleted = 0;
+        for (const id of ids) if (purgeTrashEntry(ctx, blobs, id)) deleted += 1;
+        return { deleted };
       },
     },
     "drive.list": {
@@ -496,6 +779,10 @@ export const createLocalDrive = (blobs: LocalDriveBlobs): CoreDomain => ({
     "drive.versions": {
       parse: object({ paths: array(string({ min: 1, max: 4_000 }), { max: DRIVE_VERSIONS_MAX_PATHS }) }),
       read: (ctx, args) => fileVersions(ctx.db, args.paths),
+    },
+    "drive.trash": {
+      parse: object({ limit: optional(number({ min: 1, max: TRASH_LIST_MAX })) }),
+      read: (ctx, args) => listTrash(ctx.db, args),
     },
   },
 });

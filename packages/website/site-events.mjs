@@ -20,8 +20,52 @@ const CHROMEOS = /CrOS/i;
 const WINDOWS = /Windows/i;
 const MAC = /Mac OS X|Macintosh/i;
 const LINUX = /Linux|X11/i;
-const VALID_PATH = /^[\w./-]{1,160}$/;
 const VALID_DETAIL = /^[a-z0-9-]{0,40}$/;
+
+const PUBLIC_EXACT_PATHS = new Set([
+  "/",
+  "/ai",
+  "/changelog",
+  "/chat",
+  "/copyright",
+  "/delete-account",
+  "/docs",
+  "/docs/media",
+  "/download",
+  "/how",
+  "/how-it-works",
+  "/learn-more",
+  "/learn-more/whats-new",
+  "/maps/embed",
+  "/one-chat",
+  "/pricing",
+  "/privacy",
+  "/terms",
+  "/voice",
+]);
+
+const PUBLIC_SLUG_PATTERNS = [
+  /^\/ai\/[a-z0-9-]{1,100}$/,
+  /^\/docs\/[a-z0-9-]{1,64}$/,
+  /^\/how\/[a-z0-9-]{1,40}$/,
+  /^\/how\/[a-z0-9-]{1,40}\/[a-z0-9-]{1,100}$/,
+];
+
+// Private, invite, and user-scoped routes collapse to their prefix so invite codes,
+// usernames, canvas IDs, auth paths, and fork/tree IDs never reach Analytics Engine.
+const REDACTED_PREFIXES = [
+  "/join",
+  "/add-friend",
+  "/canvas",
+  "/auth",
+  "/chat-app/u",
+  "/chat-app",
+  "/billing",
+  "/crew",
+  "/sign-in",
+  "/challenge",
+  "/r",
+];
 
 const deviceOf = (request, ua) => {
   if (!ua || BOT.test(ua) || request.cf?.verifiedBotCategory) return "bot";
@@ -40,13 +84,25 @@ const osOf = (ua) => {
   return "other";
 };
 
-/** The stella.sh page path from a same-origin URL (Referer, or the page a beacon names). */
+const sanitizePath = (rawPath) => {
+  const path = rawPath.replace(/\/+$/, "").toLowerCase() || "/";
+  for (const prefix of REDACTED_PREFIXES) {
+    if (path === prefix || path.startsWith(`${prefix}/`)) return prefix;
+  }
+  if (PUBLIC_EXACT_PATHS.has(path)) return path;
+  for (const pattern of PUBLIC_SLUG_PATTERNS) {
+    if (pattern.test(path)) return path;
+  }
+  return "";
+};
+
+/** The identifier-free stella.sh page path from a same-origin URL (Referer, or beacon page). */
 const sitePath = (value, origin) => {
+  if (!value || typeof value !== "string") return "";
   try {
-    const url = new URL(value ?? "", origin);
+    const url = new URL(value, origin);
     if (url.origin !== origin) return "";
-    const path = url.pathname.replace(/\/+$/, "") || "/";
-    return VALID_PATH.test(path) ? path : "";
+    return sanitizePath(url.pathname);
   } catch {
     return "";
   }

@@ -7,11 +7,33 @@ const BROWSER_CACHE = "public, max-age=0, must-revalidate";
 const IMAGE_CACHE =
   "public, max-age=86400, s-maxage=86400, stale-while-revalidate=604800";
 const NON_CACHEABLE_CC = /(?:^|,)\s*(?:private|no-store|no-cache)\b/i;
-const SENSITIVE_VARY = /(?:^|,)\s*(?:\*|cookie|authorization)\s*(?:,|$)/i;
-const AUTH_COOKIE =
-  /(?:^|;\s*)(?:__Secure-|__Host-)?(?:better-auth|session|auth|stella_session|token)/i;
-const S_MAXAGE_RE = /(?:^|,)\s*s-maxage=(\d+)\b/i;
-const MAXAGE_RE = /(?:^|,)\s*max-age=(\d+)\b/i;
+const DIRECTIVE_TOKEN = /^[a-z0-9-]+$/i;
+const DIGITS_ONLY = /^\d+$/;
+const BYPASS_COOKIE =
+  /(?:^|;\s*)(?:(?:__Secure-|__Host-)?(?:better-auth|session|auth|stella_session|token)|(?:__prerender_bypass|__next_preview_data)(?:\s*=|$|;))/i;
+const BYPASS_REQUEST_HEADERS = [
+  "Authorization",
+  "RSC",
+  "Next-Router-State-Tree",
+  "Next-Router-Prefetch",
+  "Next-Router-Segment-Prefetch",
+  "Next-Action",
+  "Next-Url",
+  "Range",
+  "x-prerender-revalidate",
+  "x-prerender-revalidate-if-generated",
+];
+// Every Vary field permitted in caches.default is either handled by Cloudflare
+// automatically (accept-encoding) or guaranteed absent on every cache-eligible
+// request via BYPASS_REQUEST_HEADERS. Any other Vary dimension is unkeyed.
+const ALLOWED_VARY_HEADERS = new Set([
+  "accept-encoding",
+  "rsc",
+  "next-router-state-tree",
+  "next-router-prefetch",
+  "next-router-segment-prefetch",
+  "next-url",
+]);
 const VALID_BUILD_ID = /^[A-Za-z0-9_-]{4,64}$/;
 const TRACKING_PARAMS = new Set([
   "gclid",
@@ -20,11 +42,6 @@ const TRACKING_PARAMS = new Set([
   "fbclid",
   "msclkid",
   "ttclid",
-]);
-const STATIC_METADATA_PATHS = new Set([
-  "/sitemap.xml",
-  "/robots.txt",
-  "/manifest.webmanifest",
 ]);
 const NO_EDGE_CACHE_EXACT = new Set(["/api", "/challenge", "/billing", "/crew", "/sign-in"]);
 const NO_EDGE_CACHE_PREFIXES = [
@@ -43,6 +60,7 @@ const NO_EDGE_CACHE_PREFIXES = [
 const CLIENT_CC_HEADER = "X-Stella-Client-CC";
 const CLIENT_VARY_HEADER = "X-Stella-Client-Vary";
 const MAX_STATIC_EDGE_TTL = 31536000;
+const MAX_GONE_EDGE_TTL = 86400;
 
 const GOOGLE_TAG_SOURCES = [
   "https://www.googletagmanager.com",
@@ -315,58 +333,83 @@ const edgeCacheKey = (request, url, buildId, env) => {
   const { pathname } = url;
   if (isExcludedEdgePath(pathname)) return null;
   const h = request.headers;
-  if (
-    h.has("Authorization") ||
-    h.has("RSC") ||
-    h.has("Next-Router-State-Tree") ||
-    h.has("Next-Router-Prefetch") ||
-    h.has("Next-Router-Segment-Prefetch") ||
-    h.has("Next-Action") ||
-    h.has("Next-Url") ||
-    h.has("Range")
-  ) {
-    return null;
+  for (const name of BYPASS_REQUEST_HEADERS) {
+    if (h.has(name)) return null;
   }
   const cookie = h.get("Cookie");
-  if (cookie && AUTH_COOKIE.test(cookie)) return null;
+  if (cookie && BYPASS_COOKIE.test(cookie)) return null;
   if (url.search && !hasOnlyTrackingParams(url.searchParams)) return null;
   const envTag = fnv1a(`${env?.NOINDEX === "1" ? "1" : "0"}|${String(env?.CSP_BACKEND_ORIGINS ?? "")}`);
   return new Request(`${url.origin}${pathname}?_eb=${buildId}&_ev=${envTag}`, { method: "GET" });
 };
 
-const parseDirectiveSeconds = (cc, pattern) => {
-  const m = pattern.exec(cc);
-  if (!m) return 0;
-  const n = Number(m[1]);
-  return Number.isFinite(n) && n > 0 ? n : 0;
+const isCacheableVary = (vary) => {
+  if (!vary) return true;
+  for (const part of vary.split(",")) {
+    const field = part.trim().toLowerCase();
+    if (!field) continue;
+    if (!ALLOWED_VARY_HEADERS.has(field)) return false;
+  }
+  return true;
 };
 
-const edgeCacheTtl = (pathname, status, rawCacheControl, headers) => {
-  if (headers.has("Set-Cookie")) return 0;
-  const vary = headers.get("Vary");
-  if (vary && SENSITIVE_VARY.test(vary)) return 0;
-  const raw = rawCacheControl ?? "";
-  if (raw && NON_CACHEABLE_CC.test(raw)) return 0;
+const parseNonNegativeSeconds = (val) => {
+  if (val === null || !DIGITS_ONLY.test(val)) return null;
+  const n = Number(val);
+  return Number.isSafeInteger(n) ? n : null;
+};
 
-  if (status === 200) {
-    if (SHARED_CACHE_ONLY.test(raw)) return MAX_STATIC_EDGE_TTL;
-    if (/^public\b/i.test(raw)) {
-      const ttl = parseDirectiveSeconds(raw, S_MAXAGE_RE) || parseDirectiveSeconds(raw, MAXAGE_RE);
-      if (ttl > 0) return Math.min(MAX_STATIC_EDGE_TTL, Math.max(60, ttl));
+const parseOriginCacheTtl = (raw, maxTtl) => {
+  if (!raw) return 0;
+  let hasPublic = false;
+  let hasSMaxAge = false;
+  let sMaxAge = null;
+  let hasMaxAge = false;
+  let maxAge = null;
+
+  for (const part of raw.split(",")) {
+    const trimmed = part.trim();
+    if (!trimmed) continue;
+    const eq = trimmed.indexOf("=");
+    const name = (eq === -1 ? trimmed : trimmed.slice(0, eq)).trim().toLowerCase();
+    const val = eq === -1 ? null : trimmed.slice(eq + 1).trim();
+    if (!DIRECTIVE_TOKEN.test(name)) continue;
+
+    if (name === "private" || name === "no-store" || name === "no-cache") {
+      return 0;
     }
-    if (STATIC_METADATA_PATHS.has(pathname) && raw === BROWSER_CACHE) {
-      return MAX_STATIC_EDGE_TTL;
+    if (name === "public") {
+      hasPublic = true;
+    } else if (name === "s-maxage") {
+      hasSMaxAge = true;
+      const parsed = parseNonNegativeSeconds(val);
+      const effective = parsed === null ? 0 : parsed;
+      sMaxAge = sMaxAge === null ? effective : Math.min(sMaxAge, effective);
+    } else if (name === "max-age") {
+      hasMaxAge = true;
+      const parsed = parseNonNegativeSeconds(val);
+      const effective = parsed === null ? 0 : parsed;
+      maxAge = maxAge === null ? effective : Math.min(maxAge, effective);
     }
-    return 0;
   }
-  if (status === 410) {
-    if (/^public\b/i.test(raw)) {
-      const ttl = parseDirectiveSeconds(raw, S_MAXAGE_RE) || parseDirectiveSeconds(raw, MAXAGE_RE);
-      if (ttl > 0) return Math.min(86400, Math.max(60, ttl));
-    }
-    return 0;
+
+  // RFC 9111: s-maxage overrides max-age for shared caches; never fall back to max-age
+  // when s-maxage is present with 0 or an invalid value.
+  if (hasSMaxAge) {
+    return sMaxAge !== null && sMaxAge > 0 ? Math.min(sMaxAge, maxTtl) : 0;
+  }
+  if (hasPublic && hasMaxAge && maxAge !== null && maxAge > 0) {
+    return Math.min(maxAge, maxTtl);
   }
   return 0;
+};
+
+const edgeCacheTtl = (status, rawCacheControl, headers) => {
+  if (status !== 200 && status !== 410) return 0;
+  if (headers.has("Set-Cookie")) return 0;
+  if (!isCacheableVary(headers.get("Vary"))) return 0;
+  const ceiling = status === 410 ? MAX_GONE_EDGE_TTL : MAX_STATIC_EDGE_TTL;
+  return parseOriginCacheTtl(rawCacheControl, ceiling);
 };
 
 const responseFromEdgeHit = async (request, hit) => {
@@ -496,7 +539,7 @@ const handle = {
       etagMatches(request.headers.get("If-None-Match"), headers.get("ETag"));
     const ttl =
       cache && cacheKey && request.method === "GET"
-        ? edgeCacheTtl(pathname, response.status, rawCacheControl, headers)
+        ? edgeCacheTtl(response.status, rawCacheControl, headers)
         : 0;
 
     if (ttl > 0) {

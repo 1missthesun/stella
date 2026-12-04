@@ -22,6 +22,7 @@ const ACTIONABILITY_POLL_MS: u64 = 150;
 
 const FILL_REPLACE_JS: &str = r#"async function(nextValue) {
     const el = this;
+    if (!el.isConnected) return { ok: false, reason: 'detached' };
     el.focus();
 
     const tag = (el.tagName || '').toLowerCase();
@@ -967,7 +968,14 @@ const SELECT_FOR_REPLACE_JS: &str = r#"function(next) {
 }"#;
 
 const READ_VALUE_JS: &str = r#"function() {
-    return this.isContentEditable ? (this.textContent || '') : String(this.value ?? '');
+    const doc = this.ownerDocument;
+    const root = this.getRootNode ? this.getRootNode() : doc;
+    const active = (root && root.activeElement) || doc.activeElement;
+    return {
+        value: this.isContentEditable ? (this.textContent || '') : String(this.value ?? ''),
+        focused: !!active && (active === this || (this.contains && this.contains(active))
+            || (this.isContentEditable && active.contains && active.contains(this))),
+    };
 }"#;
 
 // Replaces the focused field's value the way a paste does: select everything,
@@ -1014,12 +1022,22 @@ async fn replace_by_insert(
     human::mark_keys(session_id);
     // Frameworks that reformat on input (masks, async state) may settle a
     // moment later; give them a brief chance before falling back.
+    let mut focused = true;
     for wait_ms in [0.0, 20.0, 60.0] {
         human::sleep_ms(wait_ms).await;
         let current = call_on(client, session_id, object_id, READ_VALUE_JS).await?;
-        if current.as_str() == Some(value) {
+        if current["value"].as_str() == Some(value) {
             return Ok(true);
         }
+        focused = current["focused"].as_bool().unwrap_or(false);
+    }
+    if !focused {
+        // The page moved focus away before the insert landed, so the text may
+        // be in another field; writing this one by script would hide that.
+        return Err(
+            "Fill stopped: the page moved focus away from the field while it was being filled, so the text may have gone to another element. Check the page before retrying."
+                .to_string(),
+        );
     }
     Ok(false)
 }

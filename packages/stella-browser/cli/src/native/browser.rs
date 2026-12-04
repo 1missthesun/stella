@@ -138,6 +138,11 @@ pub enum WaitUntil {
 
 const PAGE_ANSWER_TIMEOUT: Duration = Duration::from_secs(2);
 
+// readyState turns "interactive" before deferred scripts and DOMContentLoaded
+// run, so DOMContentLoaded counts only once its navigation timing has ended;
+// "complete" is set in the same task that fires load.
+const REACHED_LOAD_STATE_JS: &str = "(() => { if (document.readyState === 'complete') return 'load'; const nav = performance.getEntriesByType('navigation')[0]; return nav && nav.domContentLoadedEventEnd > 0 ? 'domcontentloaded' : 'none'; })()";
+
 #[derive(PartialEq)]
 enum Progress {
     Reached,
@@ -876,6 +881,9 @@ impl BrowserManager {
                     Err(broadcast::error::RecvError::Closed) => {
                         return Err("Event stream closed".to_string())
                     }
+                    // Dropped events may include our commit: accept the next
+                    // load event as before rather than wait out the timeout.
+                    Err(broadcast::error::RecvError::Lagged(_)) => ours_committed = true,
                     _ => continue,
                 }
             }
@@ -1044,7 +1052,7 @@ impl BrowserManager {
                 .send_command(
                     "Runtime.evaluate",
                     Some(Self::evaluate_params(
-                        "document.readyState",
+                        REACHED_LOAD_STATE_JS,
                         true,
                         false,
                         false,
@@ -1060,8 +1068,8 @@ impl BrowserManager {
                         .map(str::to_string)
                 });
             let reached = match ready.as_deref() {
-                Some("complete") => true,
-                Some("interactive") => matches!(wait_until, WaitUntil::DomContentLoaded),
+                Some("load") => true,
+                Some("domcontentloaded") => matches!(wait_until, WaitUntil::DomContentLoaded),
                 _ => false,
             };
             if reached {

@@ -233,12 +233,10 @@ const REF_GONE: &str = "This ref no longer resolves. Take a new snapshot.";
 const UNKNOWN_REF: &str = "Unknown ref: ";
 
 /// Ref failures that waiting cannot fix: the ref was never issued, belongs to
-/// another tab, its document navigated, or its document-scoped node is gone.
+/// another tab, or its document navigated. A detached node may come back, so
+/// that one keeps polling.
 pub fn is_permanent_ref_error(error: &str) -> bool {
-    error.starts_with(UNKNOWN_REF)
-        || error == REF_OTHER_TAB
-        || error == REF_NAVIGATED
-        || error == REF_GONE
+    error.starts_with(UNKNOWN_REF) || error == REF_OTHER_TAB || error == REF_NAVIGATED
 }
 
 pub async fn validate_ref_scope<'a>(

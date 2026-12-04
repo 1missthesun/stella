@@ -7,8 +7,8 @@ import { pidIsAlive, terminateOwnedProcess } from "./process-identity.js";
 import { hasMacPermission, requestMacPermission } from "../utils/macos-permissions.js";
 
 const STARTUP_TIMEOUT_MS = 4_000;
-const STARTUP_POLL_MS = 150;
-const STARTUP_POLL_MAX_MS = 1_200;
+const STARTUP_POLL_MS = 25;
+const STARTUP_POLL_MAX_MS = 400;
 const DEFAULT_SEGMENT_SECONDS = 30;
 
 export type MeetingStartResult = {
@@ -53,9 +53,13 @@ export class MeetingCaptureController {
   constructor(private readonly stellaDataDir: string) {}
 
   private resolveBin(): string | null {
+    if (process.platform !== "darwin" && process.platform !== "win32") {
+      return null;
+    }
     if (this.binPath) return this.binPath;
-    this.binPath = resolveNativeHelperPath("meeting_capture");
-    return this.binPath;
+    const found = resolveNativeHelperPath("meeting_capture");
+    if (found) this.binPath = found;
+    return found;
   }
 
   private async runCommand(args: string[]): Promise<string | null> {
@@ -133,6 +137,16 @@ export class MeetingCaptureController {
     });
 
     if (!(await this.waitForDaemonReady())) {
+      const pid = child.pid;
+      if (this.child === child) this.child = null;
+      if (pid !== undefined && child.exitCode === null && child.signalCode === null && pidIsAlive(pid)) {
+        await terminateOwnedProcess(
+          pid,
+          () => child.exitCode === null && child.signalCode === null && pidIsAlive(pid),
+          CHILD_EXIT_GRACE_MS,
+          "meeting capture helper timed out during startup",
+        );
+      }
       return { ok: false, reason: spawnErrorMessage ?? "startup-timeout" };
     }
     return { ok: true };

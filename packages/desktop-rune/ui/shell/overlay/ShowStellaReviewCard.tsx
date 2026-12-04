@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { memo, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import type { ShowStellaReviewAction, ShowStellaReviewState } from "@stella/contracts/desktop/show-stella";
 import { useT } from "@/shared/i18n";
 import { Icon, Icons } from "../../kit";
@@ -13,16 +13,21 @@ const CARD_TOP = 14;
 const INK = "#f4f2ec";
 const MUTED = "#a9a7a0";
 const RED = "#e5372b";
+const CARD_SHADOWS = [
+  { x: 0, y: 0, blur: 0, spread: 1, color: "#ffffff0f" },
+  { x: 0, y: 10, blur: 32, color: "#00000047" },
+];
+const CARD_ENTER = { opacity: 0, y: -6, dur: 0.18, bounce: 0 } as const;
 
 const clock = (ms: number) => {
   const seconds = Math.max(0, Math.round(ms / 1000));
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 };
 
-export function ShowStellaReviewCard({ state, onHover }: { state: ShowStellaReviewState; onHover: (hovered: boolean) => void }) {
+export const ShowStellaReviewCard = memo(function ShowStellaReviewCard({ state, onHover }: { state: ShowStellaReviewState; onHover: (hovered: boolean) => void }) {
   const t = useT();
   const { api } = useAuxWindow();
-  const family = systemFontFamily();
+  const family = useMemo(() => systemFontFamily(), []);
   const [note, setNote] = useState("");
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
@@ -57,8 +62,8 @@ export function ShowStellaReviewCard({ state, onHover }: { state: ShowStellaRevi
   const top = Math.max(state.display.y, 0) + CARD_TOP;
   const left = state.display.x + state.display.width / 2 - CARD_WIDTH / 2;
   const send = () => answer({ captureId: state.captureId, action: "send", note });
-  const text = { family, size: 12.5, weight: 500, lineHeight: 12.5 * 1.3 };
-  const buttonText = { family, size: 12.5, weight: 600, lineHeight: 12.5 };
+  const text = useMemo(() => ({ family, size: 12.5, weight: 500, lineHeight: 12.5 * 1.3 }), [family]);
+  const buttonText = useMemo(() => ({ family, size: 12.5, weight: 600, lineHeight: 12.5 }), [family]);
 
   return (
     <col
@@ -68,13 +73,10 @@ export function ShowStellaReviewCard({ state, onHover }: { state: ShowStellaRevi
       pad={10}
       radius={12}
       fill="#16161af5"
-      shadows={[
-        { x: 0, y: 0, blur: 0, spread: 1, color: "#ffffff0f" },
-        { x: 0, y: 10, blur: 32, color: "#00000047" },
-      ]}
-      enter={{ opacity: 0, y: -6, dur: 0.18, bounce: 0 }}
+      shadows={CARD_SHADOWS}
+      enter={CARD_ENTER}
       onHover={(inside) => {
-        setHovered(inside);
+        setHovered((prev) => (prev === inside ? prev : inside));
         onHover(inside);
         if (inside && !madeFocusable.current) {
           madeFocusable.current = true;
@@ -167,4 +169,4 @@ export function ShowStellaReviewCard({ state, onHover }: { state: ShowStellaRevi
       </row>
     </col>
   );
-}
+});

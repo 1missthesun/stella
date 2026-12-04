@@ -45,6 +45,7 @@ const RECORDER_STOP_TIMEOUT_MS = 15_000;
 const BUILD_TIMEOUT_MS = 180_000;
 const FRAME_EDGE = 1600;
 const FRAME_INTERVAL_MS = 200;
+const MAX_PENDING_FRAME_WRITES = 8;
 const PREVIEW_WIDTH = 720;
 const RECORDING_KEEP_MS = 7 * 24 * 60 * 60_000;
 const CAPTURE_KEEP_MS = 30 * 24 * 60 * 60_000;
@@ -98,7 +99,14 @@ type Recording = {
   recorderStartedAtMs: number | null;
   video: WriteStream | null;
   videoName: string | null;
+  videoFailed: boolean;
+  videoBytesQueued: number;
+  videoWriteQueue: Buffer[];
+  videoWaitingDrain: boolean;
+  videoDrainWaiters: Array<() => void>;
   writes: Set<Promise<unknown>>;
+  frameQueue: Array<{ t: number; jpeg: ArrayBuffer }>;
+  frameDrainWaiters: Array<() => void>;
   stopped: ((result: ShowStellaRecorderResult | null) => void) | null;
   maxTimer: NodeJS.Timeout | null;
   undoRegistered: boolean;
@@ -136,12 +144,12 @@ const dayFolder = (now: Date) => `${now.getFullYear()}-${pad(now.getMonth() + 1)
 
 const ID_PATTERN = /^show-\d{8}-\d{6}-[0-9a-f]{4}$/;
 
-const runBuilder = (helper: string, dir: string): Promise<string> =>
+const runBuilder = (helper: string, dir: string, signal?: AbortSignal): Promise<string> =>
   new Promise((resolve, reject) => {
     execFile(
       helper,
       ["build", dir],
-      { timeout: BUILD_TIMEOUT_MS, maxBuffer: 16 * 1024 * 1024, windowsHide: true },
+      { timeout: BUILD_TIMEOUT_MS, maxBuffer: 16 * 1024 * 1024, windowsHide: true, signal },
       (error, stdout, stderr) => {
         if (error) {
           reject(new Error(String(stderr || error.message).trim()));
@@ -156,6 +164,8 @@ export class ShowStellaController {
   private recording: Recording | null = null;
   private readonly pending = new Map<string, Pending>();
   private finishing = 0;
+  private disposed = false;
+  private readonly disposeAbort = new AbortController();
   private activeShortcut = "";
   private lastStartAt = 0;
   private pruned = false;
@@ -227,6 +237,7 @@ export class ShowStellaController {
   }
 
   private async start(): Promise<boolean> {
+    if (this.disposed) return false;
     const status = this.status();
     if (!status.available) return false;
     const root = this.root();
@@ -257,11 +268,15 @@ export class ShowStellaController {
       console.warn("[show-stella] no capture source for display", display.id);
       return false;
     }
-    if (this.recording) return true;
+    if (this.recording || this.disposed) return Boolean(this.recording);
 
     const id = captureId(now);
     const dir = path.join(root, dayFolder(now), id);
     await fs.mkdir(path.join(dir, "stream"), { recursive: true, mode: 0o700 });
+    if (this.disposed) {
+      await fs.rm(dir, { recursive: true, force: true }).catch(() => undefined);
+      return false;
+    }
     if (!this.pruned) {
       this.pruned = true;
       void this.prune(root);
@@ -282,7 +297,14 @@ export class ShowStellaController {
       recorderStartedAtMs: null,
       video: null,
       videoName: null,
+      videoFailed: false,
+      videoBytesQueued: 0,
+      videoWriteQueue: [],
+      videoWaitingDrain: false,
+      videoDrainWaiters: [],
       writes: new Set(),
+      frameQueue: [],
+      frameDrainWaiters: [],
       stopped: null,
       maxTimer: null,
       undoRegistered: false,
@@ -342,7 +364,7 @@ export class ShowStellaController {
         microphone: true,
       },
     });
-    if (!shown) {
+    if (!shown || this.disposed) {
       await this.abandon(recording);
       return false;
     }
@@ -421,17 +443,46 @@ export class ShowStellaController {
       };
       overlay?.stopShowStellaRecorder(recording.id);
     });
-    await Promise.allSettled([...recording.writes]);
-    await new Promise<void>((resolve) => {
-      if (!recording.video) return resolve();
-      recording.video.end(() => resolve());
-    });
-    this.recording = null;
-
-    if (discard) {
+    const shouldDiscard = discard || recording.discard || this.disposed;
+    if (shouldDiscard) {
+      recording.discard = true;
+      recording.frameQueue.length = 0;
+      recording.videoWriteQueue.length = 0;
+      if (recording.video) {
+        recording.video.destroy();
+        recording.video = null;
+      }
+      await Promise.allSettled([...recording.writes]);
+      if (this.recording === recording) this.recording = null;
       overlay?.endShowStella();
       await fs.rm(recording.dir, { recursive: true, force: true }).catch(() => undefined);
       return;
+    }
+    await this.drainFrameWrites(recording);
+    const videoFlushed = await this.finishVideoStream(recording);
+    if (this.recording === recording) this.recording = null;
+    if (this.disposed || recording.discard) {
+      overlay?.endShowStella();
+      await fs.rm(recording.dir, { recursive: true, force: true }).catch(() => undefined);
+      return;
+    }
+    // Verify the complete MP4 on disk before publishing; remove any partial or failed video file.
+    if (recording.videoName) {
+      const videoPath = path.join(recording.dir, recording.videoName);
+      const videoComplete =
+        videoFlushed &&
+        !recording.videoFailed &&
+        Boolean(result?.videoMimeType) &&
+        recording.videoBytesQueued > 0 &&
+        (await fs
+          .stat(videoPath)
+          .then((st) => st.isFile() && st.size === recording.videoBytesQueued)
+          .catch(() => false));
+      if (!videoComplete) {
+        console.warn("[show-stella] removing incomplete video file:", recording.videoName);
+        await fs.rm(videoPath, { force: true }).catch(() => undefined);
+        recording.videoName = null;
+      }
     }
     let hasAudio = false;
     if (result?.wav && result.wav.byteLength > 44) {
@@ -699,7 +750,7 @@ export class ShowStellaController {
   }
 
   private deliver(capture: ShowCaptureAttachment): void {
-    if (this.discarded.delete(capture.id)) {
+    if (this.disposed || this.discarded.delete(capture.id)) {
       void fs.rm(capture.dir, { recursive: true, force: true }).catch(() => undefined);
       return;
     }
@@ -752,29 +803,134 @@ export class ShowStellaController {
 
   frame(captureId: string, t: number, jpeg: ArrayBuffer): void {
     const recording = this.current(captureId);
-    if (!recording || !Number.isFinite(t) || t < 0 || jpeg.byteLength === 0) return;
-    const file = path.join(recording.dir, "stream", `${String(Math.round(t)).padStart(7, "0")}.jpg`);
-    const write = fs.writeFile(file, Buffer.from(jpeg), { mode: 0o600 }).catch(() => undefined);
-    recording.writes.add(write);
-    void write.finally(() => recording.writes.delete(write));
+    if (!recording || recording.discard || this.disposed || !Number.isFinite(t) || t < 0 || jpeg.byteLength === 0) return;
+    recording.frameQueue.push({ t, jpeg });
+    this.pumpFrameWrites(recording);
+  }
+
+  private pumpFrameWrites(recording: Recording): void {
+    while (!recording.discard && !this.disposed && recording.writes.size < MAX_PENDING_FRAME_WRITES && recording.frameQueue.length > 0) {
+      const item = recording.frameQueue.shift()!;
+      const file = path.join(recording.dir, "stream", `${String(Math.round(item.t)).padStart(7, "0")}.jpg`);
+      const write = fs.writeFile(file, Buffer.from(item.jpeg), { mode: 0o600 }).catch(() => undefined);
+      recording.writes.add(write);
+      void write.finally(() => {
+        recording.writes.delete(write);
+        this.pumpFrameWrites(recording);
+        this.resolveFrameWriteDrain(recording);
+      });
+    }
+    this.resolveFrameWriteDrain(recording);
+  }
+
+  private resolveFrameWriteDrain(recording: Recording): void {
+    if (recording.writes.size === 0 && (recording.discard || this.disposed || recording.frameQueue.length === 0)) {
+      const waiters = recording.frameDrainWaiters;
+      recording.frameDrainWaiters = [];
+      for (const resolve of waiters) resolve();
+    }
+  }
+
+  private drainFrameWrites(recording: Recording): Promise<void> {
+    if (recording.writes.size === 0 && (recording.discard || this.disposed || recording.frameQueue.length === 0)) {
+      return Promise.resolve();
+    }
+    return new Promise((resolve) => {
+      recording.frameDrainWaiters.push(resolve);
+      this.pumpFrameWrites(recording);
+    });
   }
 
   videoChunk(captureId: string, chunk: ArrayBuffer, mimeType: string | null): void {
     const recording = this.current(captureId);
-    if (!recording || chunk.byteLength === 0) return;
+    if (!recording || recording.discard || this.disposed || recording.videoFailed || chunk.byteLength === 0) return;
     if (!recording.video) {
       const ext = mimeType?.includes("mp4") ? "mp4" : "webm";
       recording.videoName = `recording.${ext}`;
-      recording.video = createWriteStream(path.join(recording.dir, recording.videoName), { mode: 0o600 });
+      const stream = createWriteStream(path.join(recording.dir, recording.videoName), { mode: 0o600 });
+      stream.on("error", (error) => {
+        recording.videoFailed = true;
+        recording.videoWriteQueue.length = 0;
+        recording.videoWaitingDrain = false;
+        console.warn("[show-stella] video write failed:", error.message);
+        stream.destroy();
+        this.resolveVideoDrain(recording);
+      });
+      recording.video = stream;
     }
-    recording.video.write(Buffer.from(chunk));
+    const buf = Buffer.from(chunk);
+    recording.videoBytesQueued += buf.byteLength;
+    recording.videoWriteQueue.push(buf);
+    this.pumpVideoWrites(recording);
+  }
+
+  private pumpVideoWrites(recording: Recording): void {
+    const stream = recording.video;
+    if (!stream || recording.videoFailed || recording.discard || this.disposed || recording.videoWaitingDrain) {
+      this.resolveVideoDrain(recording);
+      return;
+    }
+    while (recording.videoWriteQueue.length > 0 && !recording.videoFailed && !recording.discard && !this.disposed) {
+      const buf = recording.videoWriteQueue.shift()!;
+      const ok = stream.write(buf);
+      if (!ok) {
+        recording.videoWaitingDrain = true;
+        stream.once("drain", () => {
+          recording.videoWaitingDrain = false;
+          this.pumpVideoWrites(recording);
+        });
+        return;
+      }
+    }
+    this.resolveVideoDrain(recording);
+  }
+
+  private resolveVideoDrain(recording: Recording): void {
+    if (recording.videoFailed || recording.discard || this.disposed || (!recording.videoWaitingDrain && recording.videoWriteQueue.length === 0)) {
+      const waiters = recording.videoDrainWaiters;
+      recording.videoDrainWaiters = [];
+      for (const resolve of waiters) resolve();
+    }
+  }
+
+  private async finishVideoStream(recording: Recording): Promise<boolean> {
+    const stream = recording.video;
+    if (!stream) return false;
+    if (!recording.videoFailed && (recording.videoWaitingDrain || recording.videoWriteQueue.length > 0)) {
+      await new Promise<void>((resolve) => {
+        recording.videoDrainWaiters.push(resolve);
+        this.pumpVideoWrites(recording);
+      });
+    }
+    if (recording.videoFailed || recording.discard || this.disposed) {
+      stream.destroy();
+      recording.video = null;
+      return false;
+    }
+    const ok = await new Promise<boolean>((resolve) => {
+      let settled = false;
+      const done = (value: boolean) => {
+        if (settled) return;
+        settled = true;
+        resolve(value);
+      };
+      stream.once("finish", () => done(!recording.videoFailed));
+      stream.once("error", () => done(false));
+      stream.once("close", () => done(!recording.videoFailed && stream.writableFinished));
+      stream.end();
+    });
+    recording.video = null;
+    return ok && !recording.videoFailed;
   }
 
   async readAudio(captureId: string): Promise<ArrayBuffer | null> {
     const pending = this.pending.get(captureId);
     if (!pending?.hasAudio) return null;
     const bytes = await fs.readFile(path.join(pending.dir, "audio.wav")).catch(() => null);
-    return bytes ? bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) : null;
+    if (!bytes) return null;
+    return bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength
+      ? bytes.buffer
+      : bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
   }
 
   async build(captureId: string, transcript: ShowStellaTranscript): Promise<ShowStellaBuildResult> {
@@ -791,7 +947,7 @@ export class ShowStellaController {
     transcript: ShowStellaTranscript,
   ): Promise<ShowStellaBuildResult> {
     const pending = this.pending.get(captureId);
-    if (!pending || !ID_PATTERN.test(captureId)) {
+    if (this.disposed || !pending || !ID_PATTERN.test(captureId)) {
       return { ok: false, captureId, error: "This capture is no longer waiting." };
     }
     this.pending.delete(captureId);
@@ -805,17 +961,25 @@ export class ShowStellaController {
       await fs.writeFile(path.join(pending.dir, "transcript.json"), JSON.stringify(transcript), {
         mode: 0o600,
       });
-      const out = JSON.parse(await runBuilder(helper, pending.dir)) as {
+      if (this.disposed) return { ok: false, captureId, error: "Controller disposed." };
+      const out = JSON.parse(await runBuilder(helper, pending.dir, this.disposeAbort.signal)) as {
         summary: string;
         contactSheet: string;
         contactSheetWidth: number;
         contactSheetHeight: number;
         frames: string[];
       };
-      const image = nativeImage.createFromPath(out.contactSheet);
-      const preview = image.isEmpty()
+      if (this.disposed) return { ok: false, captureId, error: "Controller disposed." };
+      const sheetBytes = await fs.readFile(out.contactSheet).catch(() => null);
+      if (this.disposed) return { ok: false, captureId, error: "Controller disposed." };
+      const image = sheetBytes ? nativeImage.createFromBuffer(sheetBytes) : nativeImage.createEmpty();
+      const previewImage =
+        image.isEmpty() || image.getSize().width <= PREVIEW_WIDTH
+          ? image
+          : image.resize({ width: PREVIEW_WIDTH, quality: "good" });
+      const preview = previewImage.isEmpty()
         ? ""
-        : `data:image/jpeg;base64,${image.resize({ width: PREVIEW_WIDTH, quality: "good" }).toJPEG(82).toString("base64")}`;
+        : `data:image/jpeg;base64,${previewImage.toJPEG(82).toString("base64")}`;
       const video = await this.videoOf(pending.dir);
       const said = transcript.text.trim();
       this.deliver({
@@ -838,6 +1002,9 @@ export class ShowStellaController {
       });
       return { ok: true, captureId };
     } catch (error) {
+      if (this.disposed) {
+        return { ok: false, captureId, error: "Controller disposed." };
+      }
       const message = error instanceof Error ? error.message : String(error);
       console.warn("[show-stella] build failed:", message);
       this.deliver({
@@ -892,16 +1059,41 @@ export class ShowStellaController {
   }
 
   dispose(): void {
+    this.disposed = true;
+    this.disposeAbort.abort();
     if (this.reviewing?.timer) clearTimeout(this.reviewing.timer);
     if (this.reviewing?.keepTimer) clearTimeout(this.reviewing.keepTimer);
+    this.reviewing = null;
     this.panel?.dispose();
+    this.panel = null;
     for (const entry of this.outbox.values()) clearTimeout(entry.timer);
+    this.outbox.clear();
+    this.pending.clear();
+    this.sendWhenReady.clear();
+    this.discarded.clear();
     const recording = this.recording;
     if (recording) {
+      const alreadyStopping = recording.phase === "stopping";
+      recording.discard = true;
+      recording.frameQueue.length = 0;
+      recording.videoWriteQueue.length = 0;
       this.releaseInput(recording);
-      recording.video?.end();
-      this.options.getOverlay()?.endShowStella();
+      recording.video?.destroy();
+      recording.video = null;
+      this.resolveVideoDrain(recording);
+      this.resolveFrameWriteDrain(recording);
+      const overlay = this.options.getOverlay();
+      // Explicitly stop the owned native recorder before hiding the overlay so capture cannot outlive disposal.
+      overlay?.stopShowStellaRecorder(recording.id);
+      overlay?.endShowStella();
+      recording.stopped?.(null);
+      recording.stopped = null;
       this.recording = null;
+      if (!alreadyStopping) {
+        void Promise.allSettled([...recording.writes]).then(() =>
+          fs.rm(recording.dir, { recursive: true, force: true }).catch(() => undefined),
+        );
+      }
     }
     if (this.activeShortcut) globalShortcut.unregister(this.activeShortcut);
     this.activeShortcut = "";

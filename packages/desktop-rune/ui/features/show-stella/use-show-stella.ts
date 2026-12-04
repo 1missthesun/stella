@@ -10,13 +10,24 @@ import { transcribeCapture } from "./capture-transcript";
 
 const api = () => window.desktop?.showStella;
 
+const MAX_TAKEN_IDS = 128;
+
 const taken: Set<string> = ((globalThis as { __stellaShowStellaTaken?: Set<string> })
   .__stellaShowStellaTaken ??= new Set<string>());
 
+const markTaken = (id: string): boolean => {
+  if (taken.has(id)) return false;
+  taken.add(id);
+  if (taken.size > MAX_TAKEN_IDS) {
+    const oldest = taken.values().next().value;
+    if (oldest !== undefined) taken.delete(oldest);
+  }
+  return true;
+};
+
 const prepare = async (captureId: string, hasAudio: boolean) => {
   const showStella = api();
-  if (!showStella || taken.has(captureId)) return;
-  taken.add(captureId);
+  if (!showStella || !markTaken(captureId)) return;
   let transcript: ShowStellaTranscript;
   try {
     const wav = hasAudio ? await showStella.readAudio({ captureId }) : null;
@@ -63,8 +74,7 @@ export function useShowStellaSends(
     const showStella = api();
     if (!showStella) return;
     const handle = async (request: ShowStellaSendRequest) => {
-      if (taken.has(request.requestId)) return;
-      taken.add(request.requestId);
+      if (!markTaken(request.requestId)) return;
       let ok = false;
       for (let attempt = 0; attempt < SEND_ATTEMPTS && !ok; attempt += 1) {
         if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, SEND_RETRY_MS));

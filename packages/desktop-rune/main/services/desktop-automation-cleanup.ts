@@ -1,11 +1,5 @@
-import { execFileSync } from "node:child_process";
-import {
-  existsSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  statSync,
-} from "node:fs";
+import { execFile } from "node:child_process";
+import { promises as fsp } from "node:fs";
 import path from "node:path";
 
 import { resolveStatePath } from "@stella/node-shared/cli/shared";
@@ -18,9 +12,9 @@ const stellaComputerStateRoot = () =>
 
 const sessionsDir = (root: string) => path.join(root, "sessions");
 
-const readPidFile = (filePath: string): number | null => {
+const readPidFile = async (filePath: string): Promise<number | null> => {
   try {
-    const raw = readFileSync(filePath, "utf8").trim();
+    const raw = (await fsp.readFile(filePath, "utf8")).trim();
     if (!raw) return null;
     const pid = Number.parseInt(raw, 10);
     return Number.isFinite(pid) && pid > 0 ? pid : null;
@@ -53,28 +47,35 @@ const parsePsRows = (
       Boolean(row && Number.isFinite(row.pid) && Number.isFinite(row.ppid)),
     );
 
-const findOrphanedDesktopAutomationPids = (): number[] => {
+const findOrphanedDesktopAutomationPids = async (): Promise<number[]> => {
   if (process.platform === "win32") return [];
   const helperPath = resolveNativeHelperPath("desktop_automation");
   if (!helperPath) return [];
 
-  try {
-    const output = execFileSync("ps", ["-axo", "pid=,ppid=,command="], {
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-    });
-    return parsePsRows(output)
-      .filter(
-        (row) =>
-          row.pid !== process.pid &&
-          row.ppid === 1 &&
-          row.command.includes(helperPath) &&
-          /\bdaemon\b/.test(row.command),
-      )
-      .map((row) => row.pid);
-  } catch {
-    return [];
-  }
+  const output = await new Promise<string | null>((resolve) => {
+    execFile(
+      "ps",
+      ["-axo", "pid=,ppid=,command="],
+      { encoding: "utf8", maxBuffer: 4 * 1024 * 1024 },
+      (error, stdout) => {
+        if (error) {
+          resolve(null);
+          return;
+        }
+        resolve(stdout);
+      },
+    );
+  });
+  if (!output) return [];
+  return parsePsRows(output)
+    .filter(
+      (row) =>
+        row.pid !== process.pid &&
+        row.ppid === 1 &&
+        row.command.includes(helperPath) &&
+        /\bdaemon\b/.test(row.command),
+    )
+    .map((row) => row.pid);
 };
 
 /**
@@ -95,51 +96,44 @@ export const stopAllDesktopAutomationDaemons = async (): Promise<void> => {
       : null;
 
   const targets = new Map<number, () => boolean>();
+  const [orphans, entries] = await Promise.all([
+    macHelperPath ? findOrphanedDesktopAutomationPids() : Promise.resolve([]),
+    fsp.readdir(sessions, { withFileTypes: true }).catch(() => []),
+  ]);
   if (macHelperPath) {
-    for (const pid of findOrphanedDesktopAutomationPids()) {
+    for (const pid of orphans) {
       targets.set(pid, () => pidRunsExecutable(pid, macHelperPath, ["daemon"]));
     }
   }
   const pidFiles: string[] = [];
   const sessionNames: string[] = [];
 
-  if (existsSync(sessions)) {
-    let entries: string[];
-    try {
-      entries = readdirSync(sessions);
-    } catch {
-      entries = [];
-    }
+  for (const entry of entries) {
+    if (!entry.isDirectory()) continue;
+    const name = entry.name;
+    const sessionPath = path.join(sessions, name);
+    sessionNames.push(name);
 
-    for (const name of entries) {
-      const sessionPath = path.join(sessions, name);
-      let isDir = false;
-      try {
-        isDir = statSync(sessionPath).isDirectory();
-      } catch {
-        continue;
-      }
-      if (!isDir) continue;
-      sessionNames.push(name);
-
-      const macPidFile = path.join(sessionPath, "automation.pid");
-      const windowsPidFile = path.join(sessionPath, "windows-daemon", "helper.pid");
-      const macPid = readPidFile(macPidFile);
-      if (macPid !== null && macHelperPath) {
-        targets.set(macPid, () =>
-          pidRunsExecutable(macPid, macHelperPath, ["--pid-file", macPidFile]),
-        );
-      }
-      const windowsPid = readPidFile(windowsPidFile);
-      if (windowsPid !== null && windowsHelperPath) {
-        targets.set(windowsPid, () =>
-          pidRunsExecutable(windowsPid, windowsHelperPath),
-        );
-      }
-      for (const pidFile of [macPidFile, windowsPidFile]) {
-        if (existsSync(pidFile)) pidFiles.push(pidFile);
-      }
+    const macPidFile = path.join(sessionPath, "automation.pid");
+    const windowsPidFile = path.join(sessionPath, "windows-daemon", "helper.pid");
+    const [macPid, windowsPid] = await Promise.all([
+      readPidFile(macPidFile),
+      readPidFile(windowsPidFile),
+    ]);
+    if (macPid !== null && macHelperPath) {
+      targets.set(macPid, () =>
+        pidRunsExecutable(macPid, macHelperPath, ["--pid-file", macPidFile]),
+      );
     }
+    if (windowsPid !== null && windowsHelperPath) {
+      targets.set(windowsPid, () =>
+        pidRunsExecutable(windowsPid, windowsHelperPath),
+      );
+    }
+    if (macPid !== null) pidFiles.push(macPidFile);
+    else if (await fsp.access(macPidFile).then(() => true, () => false)) pidFiles.push(macPidFile);
+    if (windowsPid !== null) pidFiles.push(windowsPidFile);
+    else if (await fsp.access(windowsPidFile).then(() => true, () => false)) pidFiles.push(windowsPidFile);
   }
 
   await Promise.all(
@@ -153,13 +147,15 @@ export const stopAllDesktopAutomationDaemons = async (): Promise<void> => {
     ),
   );
 
-  for (const pidFile of pidFiles) {
-    rmSync(pidFile, { force: true });
-    if (path.basename(path.dirname(pidFile)) === "windows-daemon") {
-      rmSync(path.dirname(pidFile), { recursive: true, force: true });
-    }
-  }
-  for (const name of sessionNames) {
-    rmSync(resolveAutomationSocketPath(root, name), { force: true });
-  }
+  await Promise.all([
+    ...pidFiles.map(async (pidFile) => {
+      await fsp.rm(pidFile, { force: true }).catch(() => undefined);
+      if (path.basename(path.dirname(pidFile)) === "windows-daemon") {
+        await fsp.rm(path.dirname(pidFile), { recursive: true, force: true }).catch(() => undefined);
+      }
+    }),
+    ...sessionNames.map((name) =>
+      fsp.rm(resolveAutomationSocketPath(root, name), { force: true }).catch(() => undefined),
+    ),
+  ]);
 };

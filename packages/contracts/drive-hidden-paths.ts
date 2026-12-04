@@ -1,5 +1,3 @@
-import { hiddenPathForListedDeviceCopy } from "./device-files.js";
-
 /**
  * Which Drive files are the user's, and which are Stella's own.
  *
@@ -35,17 +33,13 @@ export const isHiddenDrivePath = (drivePath: string): boolean =>
 export const listingHidesInternalFiles = (prefix: string | undefined): boolean =>
   !prefix || !isHiddenDrivePath(prefix);
 
-/**
- * The user's own files from a Drive listing: hidden ones are dropped unless the listing asked for
- * them, and so is a listed device copy of a file a person wouldn't open that the owner store
- * hasn't yet moved into the hidden `.devices/` folder (device-files.ts).
- */
-export const userFacingDriveFiles = <T extends { path: string; contentType?: string | null }>(
+/** The user's own files from a Drive listing: hidden ones are dropped unless the listing asked for them. */
+export const userFacingDriveFiles = <T extends { path: string }>(
   files: readonly T[],
   prefix?: string,
 ): T[] =>
   listingHidesInternalFiles(prefix)
-    ? files.filter((file) => !isHiddenDrivePath(file.path) && hiddenPathForListedDeviceCopy(file.path, file.contentType) === null)
+    ? files.filter((file) => !isHiddenDrivePath(file.path))
     : files.slice();
 
 /**
@@ -77,7 +71,8 @@ const transferSegment = (value: string): string =>
 
 /**
  * Where a transfer goes: `.transfers/<yyyy-mm-dd>/<id>/<name>`, or `.transfers/<path>` when the
- * caller named a path (kept as given when it is already in the transfers area). The id keeps two
+ * caller named a path (kept as given when it is already in the transfers area; the bare
+ * `.transfers` names no file, so it gets the default). The id keeps two
  * tasks sending the same file name on the same day apart.
  */
 export const driveTransferPath = (args: { fileName: string; drivePath?: string; now: number; id: string }): string => {
@@ -85,9 +80,8 @@ export const driveTransferPath = (args: { fileName: string; drivePath?: string; 
     ?.split(/[\\/]/)
     .filter((segment) => segment !== "" && segment !== "." && segment !== "..")
     .map(transferSegment);
-  if (named && named.length > 0) {
-    return named[0] === DRIVE_TRANSFERS_ROOT ? named.join("/") : [DRIVE_TRANSFERS_ROOT, ...named].join("/");
-  }
+  const inside = named?.[0] === DRIVE_TRANSFERS_ROOT ? named.slice(1) : named;
+  if (inside && inside.length > 0) return [DRIVE_TRANSFERS_ROOT, ...inside].join("/");
   const date = new Date(args.now).toISOString().slice(0, 10);
   return [DRIVE_TRANSFERS_ROOT, date, transferSegment(args.id), transferSegment(args.fileName.replace(/\//g, "-"))].join("/");
 };

@@ -26,6 +26,7 @@ import {
 import {
   DRIVE_TRANSFER_RETENTION_MS,
   DRIVE_TRANSFERS_ROOT,
+  isDriveTransferPath,
   isHiddenDrivePath,
   listingHidesInternalFiles,
   NOT_HIDDEN_DRIVE_PATH_SQL,
@@ -801,6 +802,11 @@ export const createLocalDrive = (blobs: LocalDriveBlobs): CoreDomain => ({
         const path = normalizeLocalDrivePath(args.path);
         const row = ctx.db.one<FileRow>("SELECT * FROM local_drive_files WHERE path = ?", path);
         if (!row) throw new RpcError("NOT_FOUND", "That file is not in your drive.");
+        if (isDriveTransferPath(path) && row.updated_at + DRIVE_TRANSFER_RETENTION_MS <= ctx.now) {
+          // A Drive nobody writes to never sweeps: an expired transfer goes when it is next read.
+          sweepTransfers(ctx, blobs);
+          throw new RpcError("NOT_FOUND", "That transfer expired and was deleted.");
+        }
         const expiresAt = ctx.now + READ_URL_TTL_MS;
         return {
           path,

@@ -290,20 +290,14 @@ export const createDriveTransferTools = (
         : path.join(tmpdir(), "stella-drive-upload-stage");
       return withClient(options, async (client) => {
         let stagingPath: string | null = null;
-        const drivePath =
-          transferPath ?? requestedDrivePath ?? (await freeUserDrivePath(client, path.basename(localPath)));
+        // A name Stella picks for the user's file is create-only: if another device saves a file
+        // there first, that file stays and this one takes the next free name.
+        const autoNamed = forUser && !requestedDrivePath;
         try {
           // Stream and hash the source file once into a private read-only staging
-          // snapshot while preparing the upload, so the PUT always transmits the
-          // exact bytes that were hashed even if the source path changes concurrently.
-          const [staged, prepared] = await Promise.all([
-            stageAndHashLocalFile(localPath, stageDir, MAX_TRANSFER_BYTES),
-            client.call("drive.prepareUpload", {
-              path: drivePath,
-              sizeBytes: stat.size,
-              contentType,
-            }),
-          ]);
+          // snapshot, so every PUT transmits the exact bytes that were hashed even
+          // if the source path changes concurrently.
+          const staged = await stageAndHashLocalFile(localPath, stageDir, MAX_TRANSFER_BYTES);
           stagingPath = staged.stagingPath;
           if (staged.sizeBytes !== stat.size) {
             return failure(
@@ -311,37 +305,55 @@ export const createDriveTransferTools = (
             );
           }
           const sha256 = staged.sha256;
-          const body = await fileUploadBody(
-            staged.stagingPath,
-            staged.sizeBytes,
-            prepared.contentType,
-          );
-          const response = await putSignedUpload({
-            url: prepared.uploadUrl,
-            contentType: prepared.contentType,
-            body,
-            label: `Uploading ${drivePath}`,
-          });
-          if (!response.ok) {
-            return failure(`Uploading ${drivePath} failed (${response.status}).`);
+          let record: { path: string; name: string; sizeBytes: number; contentType: string; updatedAt: number } | null = null;
+          for (let attempt = 1; attempt <= 5 && !record; attempt += 1) {
+            const drivePath =
+              transferPath ?? requestedDrivePath ?? (await freeUserDrivePath(client, path.basename(localPath)));
+            const prepared = await client.call("drive.prepareUpload", {
+              path: drivePath,
+              sizeBytes: stat.size,
+              contentType,
+              ...(autoNamed ? { ifAbsent: true } : {}),
+            });
+            const body = await fileUploadBody(
+              staged.stagingPath,
+              staged.sizeBytes,
+              prepared.contentType,
+            );
+            const response = await putSignedUpload({
+              url: prepared.uploadUrl,
+              contentType: prepared.contentType,
+              body,
+              label: `Uploading ${drivePath}`,
+            });
+            if (!response.ok) {
+              return failure(`Uploading ${drivePath} failed (${response.status}).`);
+            }
+            const finalized = await client.call("drive.finalizeUpload", {
+              path: prepared.path,
+              uploadId: prepared.uploadId,
+              contentType: prepared.contentType,
+              source: "agent",
+              ...(autoNamed ? { ifAbsent: true } : {}),
+            });
+            if (finalized.keptExisting) {
+              if (autoNamed) continue;
+              return failure(
+                `${finalized.path} was added to the drive by something else while this upload was on its way, so that file was kept and this one wasn't saved. Upload again to replace it, or choose another drivePath.`,
+              );
+            }
+            record = finalized;
           }
-          const record = await client.call("drive.finalizeUpload", {
-            path: prepared.path,
-            uploadId: prepared.uploadId,
-            contentType: prepared.contentType,
-            source: "agent",
-          });
-          if (record.keptExisting) {
+          if (!record) {
             return failure(
-              `${record.path} was added to the drive by something else while this upload was on its way, so that file was kept and this one wasn't saved. Upload again to replace it, or choose another drivePath.`,
+              `Other files kept taking the free names for ${path.basename(localPath)} in the user's Drive while it uploaded. Upload it again, or choose a drivePath.`,
             );
           }
           if (record.sizeBytes !== staged.sizeBytes) {
             return failure(
               `The drive recorded ${record.sizeBytes} bytes for ${record.path}, but ${staged.sizeBytes} were sent.`,
             );
-          }
-          const expiresAt = forUser ? null : record.updatedAt + DRIVE_TRANSFER_RETENTION_MS;
+          }          const expiresAt = forUser ? null : record.updatedAt + DRIVE_TRANSFER_RETENTION_MS;
           const details = {
             drivePath: record.path,
             name: record.name,

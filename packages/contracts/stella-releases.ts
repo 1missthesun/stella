@@ -201,6 +201,23 @@ export const releaseTimeLabel = (
 export const stellaReleases: readonly StellaRelease[] = [
   {
     date: "2026-12-04",
+    release: 86,
+    title: "Music, made for you as you listen",
+    summary: "A new built-in Music app plays songs Stella makes in the genres you pick, Windows opens faster after an update, and big files in cloud tasks save reliably.",
+    tags: ["New", "Improvements", "Fixes"],
+    highlights: [
+      "Music is a new built-in app: pick a genre and Stella keeps making and playing new songs in it, with a field that moves with the music.",
+      "Music plays from your system's media controls, so the title shows there and Next skips to a song that's already made.",
+      "On Windows, Stella opens in a few seconds after an update instead of rebuilding itself first.",
+    ],
+    more: [
+      "Single files up to 20 GB save in cloud tasks, and a save that's retried is applied only once.",
+      "Email reads no longer fail when more than 100 new messages are waiting.",
+      "Stella stops asking the cloud about chats from another account you were signed in to.",
+    ],
+  },
+  {
+    date: "2026-12-04",
     release: 85,
     at: "2026-12-04T15:52:03.698Z",
     title: "Faster copies between your computers, and a lighter desktop",

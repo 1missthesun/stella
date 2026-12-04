@@ -15,7 +15,7 @@ import { copyTextToClipboard } from "@/shared/lib/clipboard";
 import { useT } from "@/shared/i18n";
 import { revealInFolder, revealLabel } from "@/shared/lib/reveal-in-folder";
 import { ViewerItemContext, useRegisterViewerActions } from "@/shell/workspace-stage/viewer-item-context";
-import { Button, EmptyState, useImageZoom, ZOOM_GLIDE, ZOOM_MAX, useRetainedSurfaceActive } from "../../../kit";
+import { Button, EmptyState, Icon, Icons, useImageZoom, withStroke, ZOOM_GLIDE, ZOOM_MAX, useRetainedSurfaceActive } from "../../../kit";
 import { look, useTokens } from "../../../theme";
 import { onPhone, useViewerInsets } from "../../phone";
 import { AudioPlayer, VideoPlayer } from "./MediaControls";
@@ -159,7 +159,7 @@ function ImageView({ filePaths, prompt, onSwipe }: { filePaths: string[]; prompt
     <col grow={1} minH={0} w="full" align="center" pt={stageTop} pb={stageBottom} layout={phoneViewer ? 0.24 : undefined}>
       {active ? (
         phoneViewer ? (
-          <PhoneImageFrame url={active.url} path={path} label={prompt ?? filenameOf(path)} onSwipe={onSwipe} />
+          <PhoneImageFrame url={active.url} mimeType={active.mimeType} path={path} label={prompt ?? filenameOf(path)} onSwipe={onSwipe} />
         ) : (
           <DesktopImageFrame url={active.url} path={path} label={prompt ?? filenameOf(path)} onSwipe={onSwipe} />
         )
@@ -167,6 +167,8 @@ function ImageView({ filePaths, prompt, onSwipe }: { filePaths: string[]; prompt
         <EmptyState motif="unavailable" title={t("shell.display.media.imageUnavailable")} body={missingMessages[0] ?? `${filenameOf(path)} was moved or deleted.`} />
       ) : error ? (
         <EmptyState motif="preview" title={t("shell.display.preview.failedTitle")} body={error} />
+      ) : phoneViewer ? (
+        <ImageArriving />
       ) : (
         <text {...look(12, 400)} color={tk.c.textWeak}>
           Loading…
@@ -175,6 +177,31 @@ function ImageView({ filePaths, prompt, onSwipe }: { filePaths: string[]; prompt
     </col>
   );
 }
+
+/** The phone viewer's picture while its bytes are on the way: a spinner in the middle of the stage, never an empty screen. */
+function ImageArriving() {
+  const t = useT();
+  const tk = useTokens();
+  return (
+    <col grow={1} w="full" center gap={10} role="status" label={t("common.loading")}>
+      <Icon icon={withStroke(Icons.stella.LoaderCircle, 2)} size={22} color={tk.c.textWeak} spin={0.8} />
+      <text {...look(13, 450)} color={tk.c.textWeak}>
+        {t("common.loading")}
+      </text>
+    </col>
+  );
+}
+
+/** Formats whose size the host reads from the header: no size means the bytes aren't a picture of that kind. */
+const SIZED_IMAGE_TYPES = /^image\/(png|jpe?g|gif|webp)$/iu;
+
+/**
+ * Where the phone viewer's picture is: its bytes on the way to the engine, there, or not to be had.
+ * The `<image>` that draws it mounts only once they are there: one laid out before they arrive is
+ * never asked to decode on binaries up to 1.1.2 (its layout doesn't change when they land), so it
+ * stayed an empty black stage.
+ */
+type Arrival = { url: string; attempt: number; state: "arriving" | "here" | "failed" | "unreadable" };
 
 /** The desktop's picture (master): click to zoom around the point, click again to fit, drag to pan. */
 function DesktopImageFrame({ url, path, label, onSwipe }: { url: string; path: string; label: string; onSwipe: (direction: "next" | "previous") => void }) {
@@ -221,9 +248,23 @@ function DesktopImageFrame({ url, path, label, onSwipe }: { url: string; path: s
 }
 
 /** The phone's picture: pinch and double-tap zoom (kit `useImageZoom`), edge to edge. */
-function PhoneImageFrame({ url, path, label, onSwipe }: { url: string; path: string; label: string; onSwipe: (direction: "next" | "previous") => void }) {
+function PhoneImageFrame({ url, mimeType, path, label, onSwipe }: { url: string; mimeType: string; path: string; label: string; onSwipe: (direction: "next" | "previous") => void }) {
   const t = useT();
   const zoom = useImageZoom(path);
+  const [arrival, setArrival] = useState<Arrival>({ url, attempt: 0, state: "arriving" });
+  const shown: Arrival = arrival.url === url ? arrival : { url, attempt: 0, state: "arriving" };
+  const onBytes = useCallback(
+    (e: { w: number; h: number }) =>
+      setArrival((was) => {
+        const attempt = was.url === url ? was.attempt : 0;
+        // A PNG, JPEG, GIF or WebP whose header gives no size isn't one the engine can draw either.
+        const unreadable = !(e.w > 0 && e.h > 0) && SIZED_IMAGE_TYPES.test(mimeType);
+        return { url, attempt, state: unreadable ? "unreadable" : "here" };
+      }),
+    [mimeType, url],
+  );
+  const onFailed = useCallback(() => setArrival((was) => ({ url, attempt: was.url === url ? was.attempt : 0, state: "failed" })), [url]);
+  const retry = useCallback(() => setArrival((was) => ({ url, attempt: (was.url === url ? was.attempt : 0) + 1, state: "arriving" })), [url]);
   const zoomed = zoom.view.scale > 1;
   const handleDoublePress = useCallback((at: { x: number; y: number }) => zoom.toggle(at), [zoom]);
   // The picture is decoded at the frame's size (in 128 pt steps), and at the deepest zoom's once zoomed,
@@ -253,6 +294,24 @@ function PhoneImageFrame({ url, path, label, onSwipe }: { url: string; path: str
         onSwipe(d.dx < 0 ? "next" : "previous");
       }}
     >
+      {/* Brings the bytes over without drawing them, and keeps holding them while the picture
+          shows, so the picture always mounts with its bytes already in. */}
+      {shown.state === "arriving" || shown.state === "here" ? (
+        <image key={`${url}#${shown.attempt}`} src={url} w={0} h={0} onLoad={onBytes} onError={onFailed} />
+      ) : null}
+      {shown.state === "arriving" ? (
+        <ImageArriving />
+      ) : shown.state === "failed" ? (
+        <EmptyState
+          motif="unavailable"
+          title={t("shell.display.media.imageUnavailable")}
+          body={t("shell.display.preview.failedBody")}
+          action={{ label: t("common.tryAgain"), onClick: retry }}
+        />
+      ) : shown.state === "unreadable" ? (
+        // The bytes arrived but aren't a picture the engine can read; fetching them again won't help.
+        <EmptyState motif="unavailable" title={t("shell.display.media.imageUnavailable")} />
+      ) : (
       <image
         key={url}
         src={url}
@@ -271,6 +330,7 @@ function PhoneImageFrame({ url, path, label, onSwipe }: { url: string; path: str
         motion={ZOOM_GLIDE}
         instant={zoom.live}
       />
+      )}
     </box>
   );
 }

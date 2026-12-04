@@ -368,7 +368,7 @@ Text inside is lit with the surface it sits on.
   stretched across a row. With one side set, the other follows the image's ratio. Markdown
   images also lay out again once they decode. Given a new `src`, it keeps drawing the old picture
   until the new one has loaded and decoded, as `<img>` does. `onLoad({src, w, h})` fires once a
-  source's bytes are in, with the size its header gives (0 × 0 when it can't be read). `preload`
+  source's bytes are in, with the size its header gives (0 × 0 when it can't be read); `onError(message)` fires instead when the host couldn't fetch them (it then draws nothing). `preload`
   (with `w={0} h={0}`) loads and decodes a source without drawing it. Sources the host fetched stay
   cached (64 MB of the least recently shown) after their last element goes.
 - `icon`: `svg` (the inner body of an `<svg>`, `currentColor` allowed), `view` (viewBox size,

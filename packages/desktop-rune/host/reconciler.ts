@@ -224,6 +224,14 @@ function tellLoaded(inst: Instance, src: string, entry: SrcBlob) {
   });
 }
 
+/** `onError(message)` once the element's source couldn't be fetched: it draws nothing for it. */
+function tellFailed(inst: Instance, src: string, message: string) {
+  queueMicrotask(() => {
+    if (!instances.has(inst.id) || inst.src !== src) return;
+    dispatchElement({ t: "ev", n: inst.id, e: "error", seq: 0, at: performance.timeOrigin + performance.now(), error: message });
+  });
+}
+
 function loaded(entry: SrcBlob, bytes: Uint8Array) {
   entry.id = blob(bytes);
   entry.bytes = bytes.byteLength;
@@ -280,6 +288,7 @@ function loadSrc(src: string, entry: SrcBlob) {
     srcBlobs.delete(src);
     if (idle.delete(src)) idleBytes -= entry.bytes;
     // These elements show nothing for it; one given it again later (a new source, a remount) tries again.
+    const message = err instanceof Error ? err.message : String(err);
     for (const inst of entry.holders) {
       inst.images?.delete(src);
       if (inst.src !== src) continue;
@@ -287,6 +296,8 @@ function loadSrc(src: string, entry: SrcBlob) {
       if (inst.shown !== undefined) releaseBlob(inst, inst.shown);
       inst.shown = undefined;
       refresh(inst);
+      // An `<image onError>` hears that it will draw nothing, so it can say so instead of staying blank.
+      if (inst.handlers.error) tellFailed(inst, src, message);
     }
     flushFrame(true);
   });

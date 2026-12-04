@@ -367,6 +367,8 @@ export type ImageProps = BoxProps & {
   /** `"none"`: fetched with no Referer, for media a site hotlinks (web; the desktop engine never sends one). */ referrer?: "none";
   /** Once its source has loaded: the size it draws at (0 × 0 when its header doesn't say). */
   onLoad?: (e: { src: string; w: number; h: number }) => void;
+  /** Its source couldn't be fetched, so it draws nothing for it (a host-fetched source: data:, http(s), object URLs). */
+  onError?: (error: string) => void;
   /** Loads and decodes the source without drawing it, so an `<image>` given it later draws it at once. Give it `w={0} h={0}`. */
   preload?: boolean;
 };

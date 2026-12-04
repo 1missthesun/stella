@@ -46,6 +46,16 @@ const PLACE_SETTLE_MS = 250;
  * never cuts into a follow still on its way.
  */
 const END_SETTLE_MS = 700;
+/**
+ * The working indicator's row opening again under a list that keeps its place since the app went
+ * away (`indicatorRoom`): how long the list waits for the reports already on their way, how long
+ * after the app shows again a row that opened while it was hidden waits for the kept place to land,
+ * and how much the list may grow below meanwhile for that growth to be the row's own (the phone's
+ * 38 pt slot and the gap above it, with room to spare); more is other rows coming in.
+ */
+const INDICATOR_CHECK_MS = 160;
+const INDICATOR_RETURN_CHECK_MS = 400;
+const INDICATOR_ROOM_PX = 96;
 /** Scroll reports closer together than this mean the list is still moving: the check waits for it. */
 const STILL_MS = 120;
 /**
@@ -133,6 +143,8 @@ export type ChatListBinding = {
   letGoOfPlace: () => void;
   /** Set by the timeline: the element keys of the rows in view, top to bottom (a phone notes its place from them). */
   rowsInView: { current: (() => string[]) | null };
+  /** Called by the timeline as the working indicator's row takes room in the list (true) or gives it up (false). */
+  indicatorRoom: (room: boolean) => void;
 };
 
 type ChatScrollManagementOptions = {
@@ -336,6 +348,9 @@ export function useChatScrollManagement({
     jumpToLatestPendingRef.current = false;
     metricsRef.current = null;
     placeRef.current = null;
+    indicatorPendingRef.current = false;
+    if (indicatorCheckRef.current) clearTimeout(indicatorCheckRef.current);
+    indicatorCheckRef.current = null;
     // Another chat opens at its latest message. The same chat mounting again keeps its gate.
     if (followKeyRef.current === paginationKey) return;
     followKeyRef.current = paginationKey;
@@ -386,10 +401,63 @@ export function useChatScrollManagement({
   const letGoOfPlace = useCallback(() => {
     if (keepRef.current) setFollow(true);
   }, [setFollow]);
+  /**
+   * The working indicator's row took room again while the list keeps its place since the app went
+   * away: on a phone back from the background mid-reply, the row collapses while the reconnect
+   * catches up and opens again with the turn's live state. A reader who left at the latest gets it
+   * as it first appears: the list follows its end again and rises as the row glides open, instead of
+   * the row opening behind the composer. One who left reading higher up stays where they are, and so
+   * does a list that more came into below than the indicator's room (the catch-up's rows wait
+   * behind the jump button, as everything arriving after a return does). It's decided once the
+   * reports already on their way are read (a phone's JS reads them late), from where the list stood
+   * when the row opened; a row that opened while the app was hidden is decided once it shows again.
+   */
+  const indicatorCheckRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const indicatorPendingRef = useRef(false);
+  const checkIndicatorRoom = useCallback(
+    (delay: number, from: Metrics | null) => {
+      if (indicatorCheckRef.current) clearTimeout(indicatorCheckRef.current);
+      const askedAt = performance.now();
+      indicatorCheckRef.current = setTimeout(() => {
+        indicatorCheckRef.current = null;
+        if (!keepRef.current || document.visibilityState !== "visible") return;
+        if (isUserScrollingRef.current || lastHandAtRef.current >= askedAt - HAND_GRACE_MS) return;
+        if (hasNewerEventsRef.current || unseenHeldRef.current) return;
+        const m = metricsRef.current;
+        if (!m) return;
+        if (from) {
+          if (from.maxY - from.y > NEAR_END_PX || m.maxY - from.maxY > INDICATOR_ROOM_PX) return;
+        } else if (m.maxY - m.y > NEAR_END_PX + INDICATOR_ROOM_PX) return;
+        setFollow(true);
+        glideToEnd();
+      }, delay);
+    },
+    [glideToEnd, setFollow],
+  );
+  const indicatorRoom = useCallback(
+    (room: boolean) => {
+      if (!room) {
+        indicatorPendingRef.current = false;
+        if (indicatorCheckRef.current) clearTimeout(indicatorCheckRef.current);
+        indicatorCheckRef.current = null;
+        return;
+      }
+      if (!onPhone() || !keepRef.current) return;
+      if (document.visibilityState !== "visible") {
+        indicatorPendingRef.current = true;
+        return;
+      }
+      checkIndicatorRoom(INDICATOR_CHECK_MS, metricsRef.current);
+    },
+    [checkIndicatorRoom],
+  );
+  useEffect(() => () => { if (indicatorCheckRef.current) clearTimeout(indicatorCheckRef.current); }, []);
   useEffect(() => {
     if (!onPhone()) return;
     const onVisibility = () => {
       if (document.visibilityState !== "visible") {
+        if (indicatorCheckRef.current) clearTimeout(indicatorCheckRef.current);
+        indicatorCheckRef.current = null;
         awayRef.current += 1;
         keepRef.current = true;
         if (followRef.current) {
@@ -406,10 +474,14 @@ export function useChatScrollManagement({
         markProgrammatic();
         void engine().scroll.toKey(scrollId, place.key, place.at);
       }
+      if (indicatorPendingRef.current) {
+        indicatorPendingRef.current = false;
+        checkIndicatorRoom(INDICATOR_RETURN_CHECK_MS, null);
+      }
     };
     document.addEventListener("visibilitychange", onVisibility);
     return () => document.removeEventListener("visibilitychange", onVisibility);
-  }, [flags, scrollId]);
+  }, [checkIndicatorRoom, flags, scrollId]);
 
   const thumbShownAtRef = useRef(0);
   const hideThumb = useCallback(() => {
@@ -790,8 +862,8 @@ export function useChatScrollManagement({
   });
 
   const list = useMemo<ChatListBinding>(
-    () => ({ ref: listRef, dataKey, onScroll: handleScroll, onReady: handleListReady, scrollId, flags, onViewport: handleScroll, unseenHeld: unseenHeldRef, released, jumpingToLatest: jumpToLatestPendingRef, glideTo, restAtEnd, followEnd, onAtBottom: atBottom.set, atBottom, letGoOfPlace, rowsInView: rowsInViewRef }),
-    [atBottom, dataKey, flags, followEnd, glideTo, handleListReady, handleScroll, letGoOfPlace, listRef, released, restAtEnd, scrollId],
+    () => ({ ref: listRef, dataKey, onScroll: handleScroll, onReady: handleListReady, scrollId, flags, onViewport: handleScroll, unseenHeld: unseenHeldRef, released, jumpingToLatest: jumpToLatestPendingRef, glideTo, restAtEnd, followEnd, onAtBottom: atBottom.set, atBottom, letGoOfPlace, rowsInView: rowsInViewRef, indicatorRoom }),
+    [atBottom, dataKey, flags, followEnd, glideTo, handleListReady, handleScroll, indicatorRoom, letGoOfPlace, listRef, released, restAtEnd, scrollId],
   );
 
   const scrollToBottom = useCallback(

@@ -1,7 +1,8 @@
 import {
   noteProduct,
   noteText,
-  releaseDateLabel,
+  releaseDayLabel,
+  releaseDays,
   stellaReleases,
   type StellaReleaseNote,
 } from "@stella/contracts/stella-releases";
@@ -237,8 +238,8 @@ Open Stella in your browser at ${abs("/chat")}, download the desktop app, or
 use the mobile app.
 
 ## A running changelog
-Stella ships small, frequent releases. The full log, grouped by release with
-highlights up top and the rest collapsed below, lives at
+Stella ships small, frequent releases. The full log, grouped by day with each
+release's highlights up top and the rest collapsed below, lives at
 ${abs("/learn-more/whats-new.md")}.
 `;
 
@@ -247,7 +248,7 @@ function renderWhatsNew(): string {
     header(
       "What's New",
       "/learn-more/whats-new",
-      "Every Stella release, in plain English. Each version's highlights up top, the rest tucked just below.",
+      "Every Stella release, in plain English, day by day.",
     ),
   ];
 
@@ -256,24 +257,22 @@ function renderWhatsNew(): string {
     return product ? `- [${product}] ${noteText(item)}` : `- ${noteText(item)}`;
   };
 
-  for (const entry of stellaReleases) {
-    // The day alone, the same in every zone; the exact publish time as a UTC instant beneath it.
-    const date = releaseDateLabel(entry, "en-US", "long", { time: false });
-    const headline = entry.title ?? entry.era ?? date;
-    const secondary = entry.title || entry.era ? ` (${date})` : "";
-    const tags = entry.tags?.length ? ` — ${entry.tags.join(", ")}` : "";
-    lines.push(`## ${headline}${secondary}${tags}`, "");
-    if (entry.at && !entry.from) lines.push(`Published ${entry.at} (UTC)`, "");
-
-    if (entry.highlights?.length) {
-      lines.push("### Highlights");
-      for (const item of entry.highlights) lines.push(formatItem(item));
-      lines.push("");
-    }
-    if (entry.more?.length) {
-      lines.push("### More in this release");
-      for (const item of entry.more) lines.push(formatItem(item));
-      lines.push("");
+  for (const day of releaseDays(stellaReleases)) {
+    // The day alone, the same in every zone; each release's exact publish time as a UTC instant.
+    lines.push(`## ${releaseDayLabel(day)}`, "");
+    for (const entry of day.releases) {
+      const tags = entry.tags?.length ? ` — ${entry.tags.join(", ")}` : "";
+      lines.push(`### ${entry.title ?? entry.era ?? releaseDayLabel(day)}${tags}`, "");
+      if (entry.at && !entry.from) lines.push(`Published ${entry.at} (UTC)`, "");
+      if (entry.highlights?.length) {
+        for (const item of entry.highlights) lines.push(formatItem(item));
+        lines.push("");
+      }
+      if (entry.more?.length) {
+        lines.push(entry.highlights?.length ? "More in this release:" : "What changed:");
+        for (const item of entry.more) lines.push(formatItem(item));
+        lines.push("");
+      }
     }
   }
 

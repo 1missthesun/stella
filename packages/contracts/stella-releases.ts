@@ -148,6 +148,56 @@ export const releaseDateLabel = (
     : format.format(utcDate(release.date));
 };
 
+/**
+ * The releases shipped on one day (or one era / date range), newest first. What's New shows one of
+ * these per date in a single scroll, so several releases on the same day read as one day's news.
+ */
+export type StellaReleaseDay = {
+  /** `date`, or `from..date` for a range: what the releases in it share. */
+  key: string;
+  releases: readonly StellaRelease[];
+};
+
+/** Releases grouped by day, in their order (newest first); each release stays its own record. */
+export const releaseDays = (releases: readonly StellaRelease[]): StellaReleaseDay[] => {
+  const days: { key: string; releases: StellaRelease[] }[] = [];
+  for (const release of releases) {
+    const key = release.from ? `${release.from}..${release.date}` : release.date;
+    const last = days.at(-1);
+    if (last?.key === key) last.releases.push(release);
+    else days.push({ key, releases: [release] });
+  }
+  return days;
+};
+
+/** A stable fragment id for a day (`2026-12-03`, `2026-08-01-to-2026-08-09`). */
+export const releaseDayAnchor = (day: StellaReleaseDay): string => day.key.replace("..", "-to-");
+
+/** The day's heading: "December 3, 2026", the same in every time zone. */
+export const releaseDayLabel = (day: StellaReleaseDay, locale = "en-US", month: "long" | "short" = "long"): string => {
+  const first = day.releases[0];
+  return first ? releaseDateLabel(first, locale, month, { time: false }) : day.key;
+};
+
+/**
+ * When a release went live, as a time of day ("11:43 PM") in `timeZone` (the reader's own when left
+ * out), so releases under the same day heading read apart; null when its time isn't known.
+ */
+export const releaseTimeLabel = (
+  release: StellaRelease,
+  locale = "en-US",
+  options: { timeZone?: string } = {},
+): string | null => {
+  if (!release.at || release.from || release.date.length === 7) return null;
+  const at = new Date(release.at);
+  if (Number.isNaN(at.getTime())) return null;
+  return new Intl.DateTimeFormat(locale, {
+    hour: "numeric",
+    minute: "2-digit",
+    ...(options.timeZone ? { timeZone: options.timeZone } : {}),
+  }).format(at);
+};
+
 export const stellaReleases: readonly StellaRelease[] = [
   {
     date: "2026-12-03",
@@ -186,12 +236,10 @@ export const stellaReleases: readonly StellaRelease[] = [
     at: "2026-12-03T22:30:22Z",
     release: 74,
     title: "Paid plans include more",
-    summary: "Every paid plan now includes usage worth its full monthly price: Plus $20, Pro $50 and Max $100 a month.",
+    summary: "Paid plan limits increased.",
     tags: ["Improvements"],
     highlights: [
-      "Plus includes $20 of usage a month, Pro $50 and Max $100, the same as each plan's price.",
-      "A quarter of it is there every 5 hours and half every week, so you can do more at once.",
-      "Live voice comes to about 400, 1,000 and 2,000 minutes a month.",
+      "Higher limits on every paid plan.",
     ],
   },
   {

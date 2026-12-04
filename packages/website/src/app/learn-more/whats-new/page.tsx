@@ -3,24 +3,27 @@ import {
   noteProduct,
   releaseAnchor,
   noteText,
+  releaseDayAnchor,
+  releaseDayLabel,
+  releaseDays,
   releaseDemoUrl,
   releaseHeadline,
   releaseKey,
   stellaReleases,
+  type StellaRelease,
   type StellaReleaseNote,
 } from "@stella/contracts/stella-releases";
 import Link from "next/link";
 import posterManifest from "../../../../whats-new-demos/posters/manifest.json";
 import { PageShell } from "@/components/landing/page-shell";
 import pg from "@/components/landing/page.module.css";
-import { ReleaseDate } from "./release-date";
-import { releaseDateProps } from "./release-date-props";
+import { ReleaseTime } from "./release-date";
 import w from "./whats-new.module.css";
 
 export const metadata: Metadata = {
   title: "What's New",
   description:
-    "Every Stella release, in plain English. Each version's highlights up top, the rest tucked just below.",
+    "Every Stella release, in plain English, day by day.",
   alternates: { canonical: "/learn-more/whats-new" },
 };
 
@@ -80,6 +83,50 @@ function ChangeRow({ item }: { item: StellaReleaseNote }) {
   );
 }
 
+function Release({ entry }: { entry: StellaRelease }) {
+  const highlights = entry.highlights ?? [];
+  const more = entry.more ?? [];
+  return (
+    <li id={releaseAnchor(entry)} className={w.entry}>
+      <div className={w.entryHead}>
+        <h3 className={w.release}>{releaseHeadline(entry)}</h3>
+        {entry.at || entry.release !== undefined ? (
+          <span className={w.time}>
+            <ReleaseTime date={entry.date} at={entry.at} release={entry.release} from={entry.from} />
+          </span>
+        ) : null}
+      </div>
+      {(entry.demos ?? []).map((demo) => (
+        <figure key={demo.id} className={w.demo} data-demo={demo.id}>
+          <DemoPosters id={demo.id} />
+          <iframe src={releaseDemoUrl(demo, { origin: "" })} title={demo.label} loading="lazy" tabIndex={-1} />
+        </figure>
+      ))}
+      {highlights.length > 0 ? (
+        <ul className={w.highlights}>
+          {highlights.map((item, idx) => (
+            <ChangeRow key={`h-${idx}`} item={item} />
+          ))}
+        </ul>
+      ) : null}
+      {more.length > 0 ? (
+        <details className={w.more}>
+          <summary>
+            <span>{highlights.length > 0 ? "More in this release" : "What changed"}</span>
+            <span className={w.count}>{more.length}</span>
+            <i className={w.icon} aria-hidden="true" />
+          </summary>
+          <ul className={w.moreList}>
+            {more.map((item, idx) => (
+              <ChangeRow key={`m-${idx}`} item={item} />
+            ))}
+          </ul>
+        </details>
+      ) : null}
+    </li>
+  );
+}
+
 export default function WhatsNew() {
   const demoIds = [...new Set(stellaReleases.flatMap((entry) => (entry.demos ?? []).map((demo) => demo.id)))];
   return (
@@ -95,65 +142,21 @@ export default function WhatsNew() {
         <h1 className={pg.title}>
           Every release, <em>in plain English.</em>
         </h1>
-        <p className={pg.lede}>
-          Stella ships in small, frequent releases. Each dated entry below covers what changed, with the
-          highlights up top and the rest tucked just behind &ldquo;More in this release.&rdquo;
-        </p>
+        <p className={pg.lede}>Stella ships small, frequent releases. Here&apos;s everything that changed, day by day.</p>
       </section>
 
-      <section className={w.log} data-tone="light" data-bg="#ffffff" aria-label="Releases">
+      <section className={w.log} data-tone="light" data-bg="#ffffff" aria-label="Releases by day">
         <ol>
-          {stellaReleases.map((entry) => {
-            const highlights = entry.highlights ?? [];
-            const more = entry.more ?? [];
-            return (
-              <li key={releaseKey(entry)} id={releaseAnchor(entry)} className={w.entry}>
-                <div className={w.meta}>
-                  <span className={w.release}>{releaseHeadline(entry)}</span>
-                  <span className={w.date}>
-                    <ReleaseDate {...releaseDateProps(entry)} />
-                    {entry.tags && entry.tags.length > 0 ? (
-                      <span className={w.tags}> · {entry.tags.join(" · ")}</span>
-                    ) : null}
-                  </span>
-                </div>
-                <div className={w.body}>
-                  {(entry.demos ?? []).map((demo) => (
-                    <figure key={demo.id} className={w.demo} data-demo={demo.id}>
-                      <DemoPosters id={demo.id} />
-                      <iframe
-                        src={releaseDemoUrl(demo, { origin: "" })}
-                        title={demo.label}
-                        loading="lazy"
-                        tabIndex={-1}
-                      />
-                    </figure>
-                  ))}
-                  {highlights.length > 0 ? (
-                    <ul className={w.highlights}>
-                      {highlights.map((item, idx) => (
-                        <ChangeRow key={`h-${idx}`} item={item} />
-                      ))}
-                    </ul>
-                  ) : null}
-                  {more.length > 0 ? (
-                    <details className={w.more}>
-                      <summary>
-                        <span>More in this release</span>
-                        <span className={w.count}>{more.length}</span>
-                        <i className={w.icon} aria-hidden="true" />
-                      </summary>
-                      <ul className={w.moreList}>
-                        {more.map((item, idx) => (
-                          <ChangeRow key={`m-${idx}`} item={item} />
-                        ))}
-                      </ul>
-                    </details>
-                  ) : null}
-                </div>
-              </li>
-            );
-          })}
+          {releaseDays(stellaReleases).map((day) => (
+            <li key={day.key} id={releaseDayAnchor(day)} className={w.day}>
+              <h2 className={w.dayTitle}>{releaseDayLabel(day)}</h2>
+              <ol className={w.releases}>
+                {day.releases.map((entry) => (
+                  <Release key={releaseKey(entry)} entry={entry} />
+                ))}
+              </ol>
+            </li>
+          ))}
         </ol>
       </section>
     </PageShell>

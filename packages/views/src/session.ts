@@ -62,33 +62,63 @@ const GESTURE_EVENTS: ReadonlySet<string> = new Set(["onPress", "onDoublePress",
 /** Inputs whose `onChange` is a click or tap (a toggle, a choice), so a gesture too; typing and dragging aren't. */
 const GESTURE_CHANGES: ReadonlySet<string> = new Set(["Checkbox", "Switch", "Select", "Segmented", "Tabs", "DatePicker"]);
 
-/** Each handler id in a tree that is a gesture (`h: { onPress: 3 }` on any node, `onChange` on a Switch…), wherever the node sits (children, List rows, Table cells). */
-const gestureHandlers = (tree: ViewChild | null): Set<number> => {
-  const ids = new Set<number>();
-  const stack: unknown[] = tree ? [tree] : [];
-  while (stack.length) {
-    const value = stack.pop();
-    if (value === null || typeof value !== "object") continue;
-    if (Array.isArray(value)) {
-      if (typeof value[0] !== "number") stack.push(...value);
-      continue;
-    }
-    const node = value as Partial<ViewNode>;
-    if (typeof node.t !== "string") continue;
-    if (node.h) {
-      for (const [name, id] of Object.entries(node.h)) {
-        if (GESTURE_EVENTS.has(name) || (name === "onChange" && GESTURE_CHANGES.has(node.t))) ids.add(id);
+const gestureNodeCache = new WeakMap<ViewNode, number[]>();
+
+const EMPTY_IDS: number[] = [];
+
+function collectNodeGestures(node: ViewChild | null): number[] {
+  if (node === null || typeof node === "string") return EMPTY_IDS;
+  const cached = gestureNodeCache.get(node);
+  if (cached !== undefined) return cached;
+  let ids: number[] | null = null;
+  if (node.h) {
+    for (const name in node.h) {
+      if (GESTURE_EVENTS.has(name) || (name === "onChange" && GESTURE_CHANGES.has(node.t))) {
+        (ids ??= []).push(node.h[name]!);
       }
     }
-    if (node.c) stack.push(node.c);
-    const p = node.p;
-    if (p) {
-      if (Array.isArray(p.rows)) stack.push(p.rows);
-      if (Array.isArray(p.cells)) stack.push(p.cells);
+  }
+  const append = (child: ViewChild | null) => {
+    const sub = collectNodeGestures(child);
+    if (sub.length > 0) {
+      const target = (ids ??= []);
+      for (let i = 0; i < sub.length; i++) target.push(sub[i]!);
+    }
+  };
+  if (node.c) {
+    for (let i = 0; i < node.c.length; i++) append(node.c[i]!);
+  }
+  const p = node.p;
+  if (p) {
+    // Only `List` stores ViewChild[][] in `p.rows` (`Table` stores plain row data objects).
+    if (node.t === "List" && Array.isArray(p.rows)) {
+      const rows = p.rows as ViewChild[][];
+      for (let r = 0; r < rows.length; r++) {
+        const row = rows[r];
+        if (!Array.isArray(row)) continue;
+        for (let i = 0; i < row.length; i++) append(row[i]!);
+      }
+    }
+    if (Array.isArray(p.cells)) {
+      const cells = p.cells as Array<Array<ViewChild[] | null>>;
+      for (let r = 0; r < cells.length; r++) {
+        const row = cells[r];
+        if (!Array.isArray(row)) continue;
+        for (let c = 0; c < row.length; c++) {
+          const slot = row[c];
+          if (!Array.isArray(slot)) continue;
+          for (let i = 0; i < slot.length; i++) append(slot[i]!);
+        }
+      }
     }
   }
-  return ids;
-};
+  const out = ids ?? EMPTY_IDS;
+  gestureNodeCache.set(node, out);
+  return out;
+}
+
+/** Each handler id in a tree that is a gesture (`h: { onPress: 3 }` on any node, `onChange` on a Switch…), wherever the node sits (children, List rows, Table cells). */
+const gestureHandlers = (tree: ViewChild | null): Set<number> => new Set(collectNodeGestures(tree));
 export type ViewCapability = (args: unknown[], context: ViewCallContext) => Promise<unknown>;
 export type ViewCapabilities = Partial<Record<ViewCallMethod, ViewCapability>>;
 
@@ -138,7 +168,7 @@ function resolveNodeRefs(node: ViewChild | null, refMap: Map<number, ViewNode>):
   }
   const p = node.p;
   if (p) {
-    if (Array.isArray(p.rows)) {
+    if (node.t === "List" && Array.isArray(p.rows)) {
       const rows = p.rows as ViewChild[][];
       for (let r = 0; r < rows.length; r++) {
         const row = rows[r];
@@ -193,7 +223,7 @@ function indexCanvases(node: ViewChild | null, out: Map<number, ViewNode>): bool
   }
   const p = node.p;
   if (p) {
-    if (Array.isArray(p.rows)) {
+    if (node.t === "List" && Array.isArray(p.rows)) {
       for (const row of p.rows as ViewChild[][]) {
         if (!Array.isArray(row)) continue;
         for (const child of row) if (indexCanvases(child, out)) found = true;

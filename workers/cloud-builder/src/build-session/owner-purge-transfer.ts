@@ -397,9 +397,10 @@ export const boundedIngressRequest = async (
 
 const parseWorldPush = (
   value: unknown,
-): { entries: WorldListingEntry[]; deleted: string[] } | null => {
+): { entries: WorldListingEntry[]; deleted: string[]; pushId?: string } | null => {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-  const { entries, deleted } = value as Record<string, unknown>;
+  const { entries, deleted, pushId } = value as Record<string, unknown>;
+  if (pushId !== undefined && (typeof pushId !== "string" || !/^[A-Za-z0-9_-]{8,64}$/u.test(pushId))) return null;
   if (!Array.isArray(entries) || entries.length > 200_000) return null;
   if (
     !Array.isArray(deleted) ||
@@ -435,7 +436,7 @@ const parseWorldPush = (
       ...(typeof row.target === "string" ? { target: row.target } : {}),
     });
   }
-  return { entries: parsed, deleted: deleted as string[] };
+  return { entries: parsed, deleted: deleted as string[], ...(typeof pushId === "string" ? { pushId } : {}) };
 };
 
 /**

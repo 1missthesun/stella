@@ -829,7 +829,7 @@ export const pullWorldProjection = async (args: {
 
 const postChanges = async (
   access: WorldSyncAccess,
-  changes: Readonly<{ entries: WorldListingEntry[]; deleted: string[] }>,
+  changes: Readonly<{ entries: WorldListingEntry[]; deleted: string[]; pushId: string }>,
 ): Promise<{
   missingBlobs: string[];
   revision: number;
@@ -1344,7 +1344,9 @@ export const pushWorldProjection = async (args: {
           { sha256: entry.sha256, path: entry.path, size: entry.size },
         ]),
     );
-    let pushed = await withWorldRetry(() => postChanges(args.access, { entries, deleted }));
+    // One id for this save across every retry, so a retry of a save that landed is not applied twice.
+    const pushId = randomUUID();
+    let pushed = await withWorldRetry(() => postChanges(args.access, { entries, deleted, pushId }));
     while (pushed.missingBlobs.length > 0) {
       const uploads = pushed.missingBlobs.map((sha256) => {
         const upload = files.get(sha256);
@@ -1353,7 +1355,7 @@ export const pushWorldProjection = async (args: {
         return upload;
       });
       await uploadMissingBlobs(args.root, args.access, uploads, pushed.directUploads, listedAt);
-      pushed = await withWorldRetry(() => postChanges(args.access, { entries, deleted }));
+      pushed = await withWorldRetry(() => postChanges(args.access, { entries, deleted, pushId }));
     }
     const nextMarker =
       pushed.previousRevision === marker.revision

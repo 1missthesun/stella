@@ -333,6 +333,7 @@ export class WorldStore extends DurableObject<Env> {
       entries: WorldListingEntry[];
       deleted: string[];
       baseRevision?: number;
+      pushId?: string;
     },
     view?: WorldView,
   ) {
@@ -422,6 +423,7 @@ export class WorldStore extends DurableObject<Env> {
     const expired = await this.ctx.blockConcurrencyWhile(() => this.world.expireSaves(maxAgeMs));
     this.world.dropStaleBlobParts();
     await this.world.dropStaleR2Uploads();
+    this.world.dropOldPushReceipts();
     const stale: StoredDependencyBackup[] = [];
     for (const key of this.#containerStateKeys()) {
       const value = this.ctx.storage.kv.get<ContainerSnapshot | StoredDependencyBackup>(key);

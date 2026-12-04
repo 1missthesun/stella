@@ -238,12 +238,14 @@ export class CaptureService {
         if (cropWidth <= 0 || cropHeight <= 0) {
             return null;
         }
-        const cropped = image.crop({
-            x: cropX,
-            y: cropY,
-            width: cropWidth,
-            height: cropHeight,
-        });
+        const cropped = cropX === 0 && cropY === 0 && cropWidth === size.width && cropHeight === size.height
+            ? image
+            : image.crop({
+                x: cropX,
+                y: cropY,
+                width: cropWidth,
+                height: cropHeight,
+            });
         const png = cropped.toPNG();
         const cropSize = cropped.getSize();
         return {

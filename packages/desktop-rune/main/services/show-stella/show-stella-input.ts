@@ -25,6 +25,7 @@ const PIN_MAX_MS = 1_000;
 const DRAG_MIN_PT = 8;
 const MIN_STROKE_PT = 6;
 const CURSOR_INTERVAL_MS = 66;
+const LIVE_INK_INTERVAL_MS = 16;
 const SCROLL_MERGE_MS = 400;
 const POINT_MIN_PT = 1.5;
 const WHEEL_HORIZONTAL = 4;
@@ -79,7 +80,14 @@ type TimelineEvent =
   | { kind: "scroll"; t: number; x: number; y: number; dx: number; dy: number }
   | { kind: "key"; t: number; shortcut: string };
 
-type LiveStroke = { id: number; t0: number; points: Array<{ p: Point; t: number }> };
+type LiveStroke = {
+  id: number;
+  t0: number;
+  points: Array<{ p: Point; t: number }>;
+  overlayPoints: Array<[number, number]>;
+  travel: number;
+  sentOnce: boolean;
+};
 
 type Press = {
   t: number;
@@ -120,6 +128,9 @@ export class ShowStellaInput {
   private lastPoint: Point | null = null;
   private drewThisHold = false;
   private catching = false;
+  private pinCount = 0;
+  private lastLiveSentAt = -Infinity;
+  private liveFlushTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(private readonly options: InputOptions) {}
 
@@ -169,11 +180,14 @@ export class ShowStellaInput {
   }
 
   private shiftHeld(): boolean {
-    return [...this.pressed].some((k) => SHIFT_KEYS.has(k));
+    return this.pressed.has(KEY_SHIFT_L) || this.pressed.has(KEY_SHIFT_R);
   }
 
   private otherModifierHeld(): boolean {
-    return [...this.pressed].some((k) => MODIFIER_KEYS.has(k) && !SHIFT_KEYS.has(k));
+    for (const k of this.pressed) {
+      if (MODIFIER_KEYS.has(k) && !SHIFT_KEYS.has(k)) return true;
+    }
+    return false;
   }
 
   private keydown(event: HookEvent): void {
@@ -226,9 +240,25 @@ export class ShowStellaInput {
     this.options.onInk({ kind: "catch", on: catching });
   }
 
+  private clearLiveFlushTimer(): void {
+    if (this.liveFlushTimer) {
+      clearTimeout(this.liveFlushTimer);
+      this.liveFlushTimer = null;
+    }
+  }
+
   private beginInk(): void {
     if (!this.options.inkEnabled || !this.lastPoint || !this.inside(this.lastPoint)) return;
-    this.live = { id: this.nextId++, t0: this.t(), points: [{ p: this.lastPoint, t: this.t() }] };
+    const t0 = this.t();
+    const o = this.options.toOverlay(this.lastPoint);
+    this.live = {
+      id: this.nextId++,
+      t0,
+      points: [{ p: this.lastPoint, t: t0 }],
+      overlayPoints: [[o.x, o.y]],
+      travel: 0,
+      sentOnce: false,
+    };
   }
 
   private move(event: HookEvent): void {
@@ -252,50 +282,79 @@ export class ShowStellaInput {
     }
     if (this.live) {
       const last = this.live.points[this.live.points.length - 1]!;
-      if (Math.hypot(p.x - last.p.x, p.y - last.p.y) < POINT_MIN_PT) return;
+      const dist = Math.hypot(p.x - last.p.x, p.y - last.p.y);
+      if (dist < POINT_MIN_PT) return;
       this.live.points.push({ p, t });
-      if (this.travel(this.live) >= MIN_STROKE_PT) {
+      const o = this.options.toOverlay(p);
+      this.live.overlayPoints.push([o.x, o.y]);
+      this.live.travel += dist;
+      if (this.live.travel >= MIN_STROKE_PT) {
         this.drewThisHold = true;
-        this.sendLive(false);
+        this.scheduleLiveSend();
       }
     }
   }
 
-  private travel(stroke: LiveStroke): number {
-    let total = 0;
-    for (let i = 1; i < stroke.points.length; i += 1) {
-      const a = stroke.points[i - 1]!.p;
-      const b = stroke.points[i]!.p;
-      total += Math.hypot(b.x - a.x, b.y - a.y);
+  private scheduleLiveSend(): void {
+    const live = this.live;
+    if (!live) return;
+    const now = performance.now();
+    if (!live.sentOnce || (!this.liveFlushTimer && now - this.lastLiveSentAt >= LIVE_INK_INTERVAL_MS)) {
+      this.clearLiveFlushTimer();
+      live.sentOnce = true;
+      this.lastLiveSentAt = now;
+      this.sendLive(false);
+      return;
     }
-    return total;
+    if (this.liveFlushTimer) return;
+    const wait = Math.max(1, Math.ceil(LIVE_INK_INTERVAL_MS - (now - this.lastLiveSentAt)));
+    this.liveFlushTimer = setTimeout(() => {
+      this.liveFlushTimer = null;
+      if (!this.live) return;
+      this.live.sentOnce = true;
+      this.lastLiveSentAt = performance.now();
+      this.sendLive(false);
+    }, wait);
   }
 
   private sendLive(done: boolean): void {
-    if (!this.live) return;
+    const live = this.live;
+    if (!live) return;
+    // Fast path: reuse pre-mapped overlay points unless the overlay window origin shifted.
+    let points = live.overlayPoints;
+    if (live.points.length > 0) {
+      const first = this.options.toOverlay(live.points[0]!.p);
+      const cached = live.overlayPoints[0];
+      if (!cached || cached[0] !== first.x || cached[1] !== first.y) {
+        points = live.points.map(({ p }) => {
+          const o = this.options.toOverlay(p);
+          return [o.x, o.y] as [number, number];
+        });
+        live.overlayPoints = points;
+      }
+    }
     this.options.onInk({
       kind: "stroke",
-      id: this.live.id,
-      points: this.live.points.map(({ p }) => {
-        const o = this.options.toOverlay(p);
-        return [o.x, o.y];
-      }),
+      id: live.id,
+      points: points.slice(),
       done,
     });
   }
 
   private dropLive(): void {
+    this.clearLiveFlushTimer();
     if (!this.live) return;
     this.options.onInk({ kind: "undo", id: this.live.id });
     this.live = null;
   }
 
   private finishInk(): void {
+    this.clearLiveFlushTimer();
     const live = this.live;
     this.live = null;
     if (!live) return;
-    if (this.travel(live) < MIN_STROKE_PT) {
-      this.options.onInk({ kind: "undo", id: live.id });
+    if (live.travel < MIN_STROKE_PT) {
+      if (live.sentOnce) this.options.onInk({ kind: "undo", id: live.id });
       return;
     }
     this.live = live;
@@ -380,7 +439,7 @@ export class ShowStellaInput {
   }
 
   private addPin(t0: number, t1: number, at: Point): void {
-    const number = this.strokes.filter((s) => s.pin !== undefined).length + 1;
+    const number = ++this.pinCount;
     const [x, y] = this.norm(at);
     const d = this.options.display;
     const id = this.nextId++;
@@ -419,6 +478,7 @@ export class ShowStellaInput {
   undo(): boolean {
     const stroke = this.strokes.pop();
     if (!stroke) return false;
+    if (stroke.pin !== undefined) this.pinCount = Math.max(0, this.pinCount - 1);
     this.options.onInk({ kind: "undo", id: stroke.id });
     this.options.onInkChanged(this.strokes.length > 0);
     return true;

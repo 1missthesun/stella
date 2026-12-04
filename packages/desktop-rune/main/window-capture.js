@@ -89,9 +89,17 @@ export const getWindowInfoAtPoint = (x, y, options) => {
             value,
         });
         if (windowInfoPointCache.size > WINDOW_INFO_POINT_CACHE_MAX) {
-            const oldest = windowInfoPointCache.keys().next().value;
-            if (oldest !== undefined)
-                windowInfoPointCache.delete(oldest);
+            const pruneNow = performance.now();
+            for (const [k, entry] of windowInfoPointCache) {
+                if (entry.expiresAt <= pruneNow) {
+                    windowInfoPointCache.delete(k);
+                }
+            }
+            if (windowInfoPointCache.size > WINDOW_INFO_POINT_CACHE_MAX) {
+                const oldest = windowInfoPointCache.keys().next().value;
+                if (oldest !== undefined)
+                    windowInfoPointCache.delete(oldest);
+            }
         }
         return value;
     })
@@ -180,11 +188,15 @@ export const captureWindowScreenshot = async (x, y, options) => {
 const WINDOW_SCREENSHOT_DAEMON_TIMEOUT_MS = 5000;
 const runWindowCaptureViaDaemon = async (tokens, tempPath) => {
     const response = await requestWindowInfoDaemon(tokens, WINDOW_SCREENSHOT_DAEMON_TIMEOUT_MS);
-    if (response === undefined)
+    if (response === undefined) {
+        fs.unlink(tempPath).catch(() => { });
         return null;
+    }
     const info = parseWindowInfoJson(response);
-    if (!info)
+    if (!info) {
+        fs.unlink(tempPath).catch(() => { });
         return null;
+    }
     return readWindowCaptureFile(info, tempPath);
 };
 export const captureRegionScreenshotNative = async (x, y, width, height) => {
@@ -232,6 +244,19 @@ const runWindowCapture = async (helperName, args, tempPath) => {
         fs.unlink(tempPath).catch(() => { });
     }
 };
+const parsePngDimensions = (buf) => {
+    if (buf.length < 24)
+        return null;
+    // PNG signature: 89 50 4E 47 0D 0A 1A 0A, followed by IHDR chunk length (4) + "IHDR" (4)
+    if (buf[0] !== 0x89 || buf[1] !== 0x50 || buf[2] !== 0x4e || buf[3] !== 0x47 ||
+        buf[4] !== 0x0d || buf[5] !== 0x0a || buf[6] !== 0x1a || buf[7] !== 0x0a ||
+        buf[12] !== 0x49 || buf[13] !== 0x48 || buf[14] !== 0x44 || buf[15] !== 0x52) {
+        return null;
+    }
+    const width = buf.readUInt32BE(16);
+    const height = buf.readUInt32BE(20);
+    return width > 0 && height > 0 ? { width, height } : null;
+};
 const readWindowCaptureFile = async (info, tempPath) => {
     let pngBuffer;
     try {
@@ -243,11 +268,22 @@ const readWindowCaptureFile = async (info, tempPath) => {
     finally {
         fs.unlink(tempPath).catch(() => { });
     }
-    const image = nativeImage.createFromBuffer(pngBuffer);
-    if (image.isEmpty())
+    if (pngBuffer.length === 0)
         return null;
-    const size = image.getSize();
-    const dataUrl = image.toDataURL();
+    const pngDims = parsePngDimensions(pngBuffer);
+    let size;
+    let dataUrl;
+    if (pngDims) {
+        size = pngDims;
+        dataUrl = `data:image/png;base64,${pngBuffer.toString('base64')}`;
+    }
+    else {
+        const image = nativeImage.createFromBuffer(pngBuffer);
+        if (image.isEmpty())
+            return null;
+        size = image.getSize();
+        dataUrl = image.toDataURL();
+    }
     return {
         windowInfo: info,
         screenshot: { dataUrl, width: size.width, height: size.height },

@@ -569,6 +569,20 @@ export class TurnCredentialBrokerClient {
                 "Turn credential broker refused an HTTP redirect.",
               );
             }
+            // A 5xx the broker didn't mark as its own refusal comes from the platform (the
+            // broker's session reset mid-call): whether the call was taken is unknown. A
+            // replay-safe call is resent unchanged; the broker answers the exact replay with its
+            // receipt, or takes it now.
+            if (
+              options.replaySafe &&
+              response.status >= 500 &&
+              !response.headers.has(TURN_BROKER_RESPONSE_HEADERS.denial)
+            ) {
+              await response.body?.cancel().catch(() => undefined);
+              throw new Error(
+                `Turn credential broker answered ${response.status} without a decision.`,
+              );
+            }
             if (
               options.replaySafe &&
               response.headers.has(TURN_BROKER_RESPONSE_HEADERS.replayPending)

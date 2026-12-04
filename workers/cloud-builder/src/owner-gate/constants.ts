@@ -23,19 +23,16 @@ export const AGENT_SPARE_CLAIM_RETENTION_MS = 24 * 60 * 60_000;
 /** Persisted first-attempt agent start allocation keyed by turnId so retries reuse instead of leaking. */
 export const AGENT_START_PREFIX = "agentStart:";
 export const AGENT_START_RETENTION_MS = 24 * 60 * 60_000;
+/** When one of the owner's cloud tasks last started or ended in an agent container (never the chat's own container). */
 export const AGENT_CONTAINER_USED_KEY = "agentContainerUsedAt";
-/** Only an owner who ran a cloud agent container this recently gets a spare booted ahead of the next one. */
-export const AGENT_SPARE_RECENT_USE_MS = 14 * 24 * 60 * 60_000;
-/** When a real turn last asked for the owner's spare, which lets composer prewarms keep it awake a while longer. */
-export const AGENT_SPARE_TURN_AT_KEY = "agentSpareTurnAt";
+/**
+ * Only an owner whose cloud task started or ended this recently gets a spare booted ahead of the next one. Someone who
+ * only chats never has one, so a chat turn or typing costs no spare; someone working through tasks keeps the warm start.
+ */
+export const AGENT_SPARE_RECENT_USE_MS = 30 * 60_000;
 /** Remembers recent Claude Code child spawns so Worker-hosted orchestrators also get pre-booted Claude keepers in spares. */
 export const AGENT_SPARE_CLAUDE_CHILD_KEY = "agentSpareClaudeChild";
 export const AGENT_SPARE_CLAUDE_CHILD_TTL_MS = 24 * 60 * 60_000;
-/**
- * Composer prewarms alone keep a Stella-paid spare awake at most this long after the owner's last real turn (a cloud
- * container or a turn that asked for the spare), so a client that keeps prewarming cannot hold one open for ever.
- */
-export const AGENT_SPARE_PREWARM_WINDOW_MS = 15 * 60_000;
 /** An owner gate that finds its code outdated restarts at most this often. */
 export const CODE_RESTART_EVERY_MS = 10 * 60_000;
 export const HOSTING_DAILY_REQUEST_CAP = 1_000_000;

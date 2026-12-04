@@ -26,7 +26,7 @@ import {
 import { releaseAgentContainerSlot } from "../agent-container.js";
 import { ownerGateStub } from "../rpc-release.js";
 import { agentSandboxId, agentTurnSessionId } from "../workspace.js";
-import { claimAgentSpare, orchestratorContainer, prepareAgentSpare, returnAgentSpare } from "./session-sandbox.js";
+import { claimAgentSpare, orchestratorContainer, returnAgentSpare } from "./session-sandbox.js";
 import type { BuildSessionInternals } from "./host.js";
 import { AgentTurnAuthorityLostError } from "./shared/errors.js";
 import {
@@ -571,27 +571,17 @@ export const acceptAgentTurn = async (
     admission.sandboxId === candidateSpareClaim!.sandboxId;
   let confirmSpare: Promise<unknown> | undefined;
   if (!isReplayAccepted) {
+    // A used spare is not replaced here: the owner's next chat turn boots one if they are still starting tasks, so a
+    // spare never waits on a chat where nobody starts another task.
     if (spareUsed && candidateSpareClaim) {
       confirmSpare = ownerGateStub(host.env.OWNER_GATES, turn.ownerId)
         .confirmAgentSpareClaim(candidateSpareClaim)
         .catch(() => false);
-      host.ctx.waitUntil(
-        prepareAgentSpare(host.env, turn.ownerId, "claim").catch(() => undefined),
-      );
     } else if (candidateSpareClaim) {
       host.ctx.waitUntil(
         returnAgentSpare(host.env, turn.ownerId, candidateSpareClaim).catch(
           () => undefined,
         ),
-      );
-      if ("kind" in admission && admission.kind === "start" && claimsSpare) {
-        host.ctx.waitUntil(
-          prepareAgentSpare(host.env, turn.ownerId, "claim").catch(() => undefined),
-        );
-      }
-    } else if ("kind" in admission && admission.kind === "start" && claimsSpare) {
-      host.ctx.waitUntil(
-        prepareAgentSpare(host.env, turn.ownerId, "claim").catch(() => undefined),
       );
     }
   }

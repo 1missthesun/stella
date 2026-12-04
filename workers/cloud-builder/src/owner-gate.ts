@@ -232,8 +232,6 @@ import {
   AGENT_START_RETENTION_MS,
   AGENT_CONTAINER_USED_KEY,
   AGENT_SPARE_RECENT_USE_MS,
-  AGENT_SPARE_PREWARM_WINDOW_MS,
-  AGENT_SPARE_TURN_AT_KEY,
   AGENT_SPARE_CLAUDE_CHILD_KEY,
   AGENT_SPARE_CLAUDE_CHILD_TTL_MS,
   AGENT_KV_PRUNE_INTERVAL_MS,
@@ -1653,18 +1651,15 @@ export class OwnerGate extends OwnerGateCloudDispatch {
     const sandboxId = input.sandboxId?.trim() ?? "";
     if (!sandboxId) return;
     const holder = input.holder?.trim();
-    if (holder) {
-      this.ctx.storage.sql.exec(
-        `DELETE FROM agent_containers WHERE sandbox_id = ? AND (holder IS NULL OR holder = ?)`,
-        sandboxId,
-        holder,
-      );
-      return;
-    }
-    this.ctx.storage.sql.exec(
-      `DELETE FROM agent_containers WHERE sandbox_id = ?`,
-      sandboxId,
-    );
+    const released = holder
+      ? this.ctx.storage.sql.exec(
+          `DELETE FROM agent_containers WHERE sandbox_id = ? AND (holder IS NULL OR holder = ?)`,
+          sandboxId,
+          holder,
+        ).rowsWritten
+      : this.ctx.storage.sql.exec(`DELETE FROM agent_containers WHERE sandbox_id = ?`, sandboxId).rowsWritten;
+    // A task ending counts as recent task use too, so a long task's owner keeps a spare for the follow-up it prompts.
+    if (released > 0) this.ctx.storage.kv.put(AGENT_CONTAINER_USED_KEY, Date.now());
   }
 
   async agentContainers(): Promise<string[]> {
@@ -1679,17 +1674,12 @@ export class OwnerGate extends OwnerGateCloudDispatch {
 
   /**
    * Names the owner's one spare agent container, booted ahead of its next agent thread: the one already named, else
-   * `candidate`. Null for an owner whose plan has no cloud containers or who has not run one lately.
-   */
-  /**
-   * Names the owner's spare for a caller about to boot or keep it awake. `turn` says a real turn asked; without it
-   * (a composer prewarm) the spare is kept only within AGENT_SPARE_PREWARM_WINDOW_MS of the owner's last real turn.
+   * `candidate`. Null for an owner whose plan has no cloud containers or whose last cloud task is older than
+   * AGENT_SPARE_RECENT_USE_MS: chat turns, typing and the chat's own container never make an owner eligible.
    */
   async reserveAgentSpare(input: {
     candidate: string;
     threadId?: string;
-    turn?: boolean;
-    orchestratorActive?: boolean;
     now?: number;
   }): Promise<{
     sandboxId: string;
@@ -1704,21 +1694,11 @@ export class OwnerGate extends OwnerGateCloudDispatch {
     const candidate = input.candidate?.trim() ?? "";
     if (!candidate) throw new TypeError("reserveAgentSpare needs a sandbox id.");
     const kv = this.ctx.storage.kv;
-    let usedAt = kv.get<number>(AGENT_CONTAINER_USED_KEY);
-    if (usedAt === undefined || now - usedAt > AGENT_SPARE_RECENT_USE_MS) {
-      if (input.orchestratorActive !== true) return null;
-    }
+    const usedAt = kv.get<number>(AGENT_CONTAINER_USED_KEY);
+    if (usedAt === undefined || now - usedAt > AGENT_SPARE_RECENT_USE_MS) return null;
     await this.ensureTestClaude();
     const storeCtx = this.ownerStore().context(null, now);
     if (!PLAN_CATALOG[billingPlan(storeCtx).plan].cloudContainers) return null;
-    if (input.orchestratorActive === true && (usedAt === undefined || now - usedAt > AGENT_SPARE_RECENT_USE_MS)) {
-      kv.put(AGENT_CONTAINER_USED_KEY, now);
-      usedAt = now;
-    }
-    if (input.turn === true) kv.put(AGENT_SPARE_TURN_AT_KEY, now);
-    else if (now - Math.max(usedAt ?? 0, kv.get<number>(AGENT_SPARE_TURN_AT_KEY) ?? 0) > AGENT_SPARE_PREWARM_WINDOW_MS) {
-      return null;
-    }
     const ownerGeneration = readOwnerState(storeCtx.db).generation;
     const current = kv.get<AgentSpare>(AGENT_SPARE_KEY);
     if (

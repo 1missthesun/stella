@@ -3210,12 +3210,9 @@
     "notifications": {
       "title": "Bildirimler",
       "bellNew": "Bildirimler, {count} yeni",
-      "clear": "Tümünü temizle",
-      "clearConfirm": "Tümü temizlensin mi?",
       "empty": "Henüz bildirim yok",
       "earlier": "Daha önce",
       "unread": "Okunmadı",
-      "dismiss": "Kapat",
       "later": "Sonraya sakla",
       "justNow": "Az önce",
       "undone": "Geri alındı",
@@ -3237,8 +3234,7 @@
         "stopped": "Denemeler durduruldu. Yeniden denemek için bu sohbeti tekrar aç."
       },
       "modelNotOnPlan": "Model planında kullanılamıyor",
-      "stellaUpdated": "Stella güncellendi",
-      "more": "Daha fazla"
+      "stellaUpdated": "Stella güncellendi"
     },
     "whatsNew": {
       "title": "Yenilikler",

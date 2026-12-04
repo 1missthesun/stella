@@ -3210,12 +3210,9 @@
     "notifications": {
       "title": "Aviseringar",
       "bellNew": "Aviseringar, {count} nya",
-      "clear": "Rensa alla",
-      "clearConfirm": "Rensa alla?",
       "empty": "Inga aviseringar än",
       "earlier": "Tidigare",
       "unread": "Oläst",
-      "dismiss": "Avfärda",
       "later": "Spara till senare",
       "justNow": "Just nu",
       "undone": "Ångrat",
@@ -3237,8 +3234,7 @@
         "stopped": "Slutade försöka. Öppna chatten igen för att försöka på nytt."
       },
       "modelNotOnPlan": "Modellen ingår inte i din plan",
-      "stellaUpdated": "Stella har uppdaterats",
-      "more": "Mer"
+      "stellaUpdated": "Stella har uppdaterats"
     },
     "whatsNew": {
       "title": "Nyheter",

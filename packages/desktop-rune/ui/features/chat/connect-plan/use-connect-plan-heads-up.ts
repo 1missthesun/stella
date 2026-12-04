@@ -35,7 +35,6 @@ export function useConnectPlanHeadsUp(conversationId: string | null): void {
     const key = `${SHOWN_KEY}:${userId}`;
     if (uiState.getItem(key)) return;
     shownThisRun = true;
-    const done = () => uiState.setItem(key, "1");
     const copy = connectPlanCopy("allowance-near");
     notify({
       id: `connect-plan-near:${userId}`,
@@ -46,13 +45,11 @@ export function useConnectPlanHeadsUp(conversationId: string | null): void {
         {
           label: translateNow("chat.connectPlan.plans"),
           primary: true,
-          run: () => {
-            done();
-            openConnectPlan({ conversationId, reason: "allowance-near" });
-          },
+          run: () => openConnectPlan({ conversationId, reason: "allowance-near" }),
         },
       ],
-      onDismiss: done,
     });
+    // A heads-up stays in the bell's history once raised (nothing there is dismissed), so it is raised once.
+    uiState.setItem(key, "1");
   }, [conversationId, near, userId]);
 }

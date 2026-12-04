@@ -3190,12 +3190,9 @@
     "notifications": {
       "title": "通知",
       "bellNew": "通知，{count} 条新通知",
-      "clear": "全部清除",
-      "clearConfirm": "全部清除？",
       "empty": "还没有通知",
       "earlier": "更早",
       "unread": "未读",
-      "dismiss": "忽略",
       "later": "稍后再看",
       "justNow": "刚刚",
       "undone": "已撤销",
@@ -3217,8 +3214,7 @@
         "stopped": "已停止重试。重新打开此聊天即可再试一次。"
       },
       "modelNotOnPlan": "你的套餐不支持此模型",
-      "stellaUpdated": "Stella 已更新",
-      "more": "更多"
+      "stellaUpdated": "Stella 已更新"
     },
     "whatsNew": {
       "title": "新功能",

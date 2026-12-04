@@ -3282,12 +3282,9 @@
     "notifications": {
       "title": "الإشعارات",
       "bellNew": "الإشعارات، الجديدة: {count}",
-      "clear": "مسح الكل",
-      "clearConfirm": "مسح الكل؟",
       "empty": "لا توجد إشعارات بعد",
       "earlier": "سابقًا",
       "unread": "غير مقروء",
-      "dismiss": "تجاهل",
       "later": "الاحتفاظ لوقت لاحق",
       "justNow": "الآن",
       "undone": "تم التراجع",
@@ -3309,8 +3306,7 @@
         "stopped": "توقفت المحاولات. أعد فتح هذه الدردشة للمحاولة مرة أخرى."
       },
       "modelNotOnPlan": "النموذج غير متاح في خطتك",
-      "stellaUpdated": "تم تحديث Stella",
-      "more": "المزيد"
+      "stellaUpdated": "تم تحديث Stella"
     },
     "whatsNew": {
       "title": "ما الجديد",

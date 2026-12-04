@@ -3190,12 +3190,9 @@
     "notifications": {
       "title": "通知",
       "bellNew": "通知、新着 {count} 件",
-      "clear": "すべて消去",
-      "clearConfirm": "すべて消去しますか？",
       "empty": "通知はまだありません",
       "earlier": "以前",
       "unread": "未読",
-      "dismiss": "閉じる",
       "later": "あとで見る",
       "justNow": "たった今",
       "undone": "元に戻しました",
@@ -3217,8 +3214,7 @@
         "stopped": "再試行を停止しました。もう一度試すには、このチャットを開き直してください。"
       },
       "modelNotOnPlan": "このモデルはご利用のプランでは使えません",
-      "stellaUpdated": "Stella をアップデートしました",
-      "more": "詳細"
+      "stellaUpdated": "Stella をアップデートしました"
     },
     "whatsNew": {
       "title": "新機能",

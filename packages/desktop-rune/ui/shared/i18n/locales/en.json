@@ -3210,12 +3210,9 @@
     "notifications": {
       "title": "Notifications",
       "bellNew": "Notifications, {count} new",
-      "clear": "Clear all",
-      "clearConfirm": "Clear all?",
       "empty": "No notifications yet",
       "earlier": "Earlier",
       "unread": "Unread",
-      "dismiss": "Dismiss",
       "later": "Keep for later",
       "justNow": "Just now",
       "undone": "Undone",
@@ -3237,8 +3234,7 @@
         "stopped": "Stopped trying. Reopen this chat to try again."
       },
       "modelNotOnPlan": "Model not available on your plan",
-      "stellaUpdated": "Stella updated",
-      "more": "More"
+      "stellaUpdated": "Stella updated"
     },
     "whatsNew": {
       "title": "What’s new",

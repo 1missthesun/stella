@@ -1,10 +1,8 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useLocale, useT } from "@/shared/i18n";
 import {
-  clearNotifications,
-  dismissNotification,
   endNotificationToast,
-  openNotificationLink,
+  openNotification,
   runNotificationAction,
   setNotificationPanelOpen,
   useIsNotificationRunning,
@@ -16,6 +14,7 @@ import {
   type NotificationKind,
 } from "@/features/notifications/notification-store";
 import { useWindowFocus } from "@/shared/hooks/use-window-focus";
+import { whatsNewDialog } from "@/features/whats-new/whats-new-store";
 import { EmptyState, Icons, type IconData } from "../../kit";
 import { BODY_TEXT } from "../../kit/compat";
 import { useViewport } from "../../kit/viewport";
@@ -37,7 +36,6 @@ const TOAST_LEAVE_MS = 200;
 /** The toast hangs 4px under the top bar (the bell's bottom sits 6px above the bar's) and juts 6px past the bell's right edge. */
 const TOAST_GAP = 10;
 const TOAST_OUTSET = 6;
-const CLEAR_CONFIRM_MS = 4000;
 const PANEL_INSET = 32;
 const PANEL_GUTTER = 16;
 const ROW_INSET = PANEL_INSET - PANEL_GUTTER;
@@ -48,7 +46,6 @@ const TITLE = body(fontSize.base, 600, fontSize.base * 1.35);
 const DETAIL = body(fontSize.sm, 400, fontSize.sm * 1.4);
 const TIME = body(fontSize.xs, 400);
 const BUTTON = body(fontSize.sm, 500, 22);
-const MORE = body(fontSize.sm, 500, 20);
 const GROUP = body(fontSize.xs, 500, fontSize.xs * 1.3);
 
 let toastSpace = 0;
@@ -205,12 +202,13 @@ function looks(t: ReturnType<typeof useTokens>) {
     iconFill: mixOklch(t.c.foreground, 6, "transparent"),
     iconFillRead: mixOklch(t.c.foreground, 4, "transparent"),
     closeHover: mixOklch(t.c.foreground, 8, "transparent"),
+    rowHover: mixOklch(t.c.foreground, 5, "transparent"),
     primaryHover: mix(t.c.foreground, 10, t.c.ring),
     interactiveForeground: t.c.interactiveForeground,
   }));
 }
 
-function RowButton({ id, label, primary, disabled, strong, onPress }: { id: string; label: string; primary?: boolean; disabled?: boolean; strong?: boolean; onPress: () => void }) {
+function RowButton({ id, label, primary, disabled, onPress }: { id: string; label: string; primary?: boolean; disabled?: boolean; onPress: () => void }) {
   const t = useTokens();
   const l = looks(t);
   return (
@@ -231,16 +229,16 @@ function RowButton({ id, label, primary, disabled, strong, onPress }: { id: stri
       focusRing={{ width: 2, offset: 0, color: t.c.ring, radius: 999 }}
       onPress={disabled ? undefined : onPress}
     >
-      <text {...BUTTON} nowrap color={primary ? l.interactiveForeground : strong ? t.c.textStrong : t.c.textWeak} hoverColor={primary || disabled ? undefined : t.c.textStrong}>{label}</text>
+      <text {...BUTTON} nowrap color={primary ? l.interactiveForeground : t.c.textWeak} hoverColor={primary || disabled ? undefined : t.c.textStrong}>{label}</text>
     </box>
   );
 }
 
-function CloseButton({ id, label, onPress, visible = true }: { id: string; label: string; onPress?: () => void; visible?: boolean }) {
+function CloseButton({ id, label, onPress }: { id: string; label: string; onPress?: () => void }) {
   const tk = useTokens();
   const l = looks(tk);
   return (
-    <box id={id} role="button" label={label} title={label} w={22} h={22} radius={6} center hover={l.closeHover} hoverGroup opacity={visible ? 1 : 0} motion={{ dur: 0.12 }} onPress={onPress}>
+    <box id={id} role="button" label={label} title={label} w={22} h={22} radius={6} center hover={l.closeHover} hoverGroup onPress={onPress}>
       <GroupIcon icon={Icons.stella.X} size={13} color={tk.c.textWeak} hoverColor={tk.c.textStrong} />
     </box>
   );
@@ -272,19 +270,35 @@ const NotificationRow = memo(function NotificationRow({
   const running = useIsNotificationRunning(item.id);
   const busy = running || item.busy === true;
   const actions = (item.actions ?? []).filter((action) => variant === "panel" || !action.panelOnly);
-  const more = item.more;
   const panel = variant === "panel";
+  // Nothing in the bell is dismissed; quiet actions (Undo) wait under the pointer, only the main one always shows.
+  const revealed = !panel || hovered || focusWithin;
+  const target = item.open;
+  const open = target
+    ? () => {
+        if (variant === "toast") onClose?.();
+        openNotification(item.id, target);
+      }
+    : undefined;
   const unread = panel && item.unread === true;
   const title = panel && !unread ? { ...TITLE, weight: 500 } : TITLE;
   const formatters = panel ? getFormatters(locale, tzKey ?? "") : null;
   return (
     <row
       id={`notification-${variant}-${item.id}`}
+      role={open ? "button" : undefined}
+      focusable={Boolean(open)}
+      label={open ? (unread ? `${t("shell.notifications.unread")}, ${item.title}` : item.title) : undefined}
       w="full"
       gap={10}
       {...(panel ? { py: 12, px: ROW_INSET } : { pad: 10 })}
+      radius={panel ? radius.lg : radius.lg - 1}
+      hoverFill={open ? l.rowHover : undefined}
+      motion={{ dur: 0.12 }}
+      focusRing={open ? { width: 2, offset: 0, color: tk.c.ring, radius: panel ? radius.lg : radius.lg - 1 } : undefined}
       align="start"
       minW={0}
+      onPress={open}
       onHover={panel ? setHovered : undefined}
       onFocusWithin={panel ? setFocusWithin : undefined}
     >
@@ -293,31 +307,8 @@ const NotificationRow = memo(function NotificationRow({
         <GroupIcon icon={KIND_ICON[item.kind]} size={15} strokeWidth={1.9} color={tk.c.textWeak} />
       </box>
       <col grow={1} shrink minW={0}>
-        <text {...title} pr={panel ? 22 : 0} color={tk.c.textStrong} selectable label={unread ? `${t("shell.notifications.unread")}, ${item.title}` : undefined}>{item.title}</text>
-        {more ? (
-          <row mt={2} gap={8} align="end" minW={0}>
-            {item.detail ? <text {...DETAIL} grow={1} shrink minW={0} truncate nowrap color={tk.c.textWeak}>{item.detail}</text> : null}
-            <box
-              id={`notification-more-${variant}-${item.id}`}
-              role="button"
-              px={6}
-              mr={-6}
-              radius={999}
-              shrink={false}
-              hover={l.closeHover}
-              focusRing={{ width: 2, offset: 0, color: tk.c.ring, radius: 999 }}
-              onPress={() => {
-                if (variant === "toast") onClose?.();
-                else setNotificationPanelOpen(false);
-                openNotificationLink(item.id, more);
-              }}
-            >
-              <text {...MORE} nowrap color={tk.c.textStrong}>{more.label}</text>
-            </box>
-          </row>
-        ) : item.detail ? (
-          <text {...DETAIL} mt={2} color={tk.c.textWeak} maxLines={3}>{item.detail}</text>
-        ) : null}
+        <text {...title} color={tk.c.textStrong} selectable={!open} label={!open && unread ? `${t("shell.notifications.unread")}, ${item.title}` : undefined}>{item.title}</text>
+        {item.detail ? <text {...DETAIL} mt={2} color={tk.c.textWeak} maxLines={3}>{item.detail}</text> : null}
         {panel || actions.length > 0 ? (
           <row {...(actions.length > 0 ? { mt: 8, minH: 22 } : { mt: 4 })} gap={10} align="center" justify={panel ? "between" : "end"}>
             {panel && formatters && now !== undefined ? (
@@ -328,28 +319,25 @@ const NotificationRow = memo(function NotificationRow({
             {actions.length > 0 ? (
               <row gap={12} align="center" shrink={false}>
                 {actions.map((action) => (
-                  <RowButton
-                    key={action.label}
-                    id={`notification-action-${variant}-${item.id}-${action.label}`}
-                    label={busy && action.primary && item.busyLabel ? item.busyLabel : action.label}
-                    primary={action.primary}
-                    disabled={busy || action.disabled}
-                    onPress={() => {
-                      if (variant === "toast") onClose?.();
-                      void runNotificationAction(item.id, action);
-                    }}
-                  />
+                  <box key={action.label} opacity={action.primary || revealed ? 1 : 0} motion={{ dur: 0.12 }}>
+                    <RowButton
+                      id={`notification-action-${variant}-${item.id}-${action.label}`}
+                      label={busy && action.primary && item.busyLabel ? item.busyLabel : action.label}
+                      primary={action.primary}
+                      disabled={busy || action.disabled}
+                      onPress={() => {
+                        if (variant === "toast") onClose?.();
+                        void runNotificationAction(item.id, action);
+                      }}
+                    />
+                  </box>
                 ))}
               </row>
             ) : null}
           </row>
         ) : null}
       </col>
-      {panel ? (
-        <box absolute={{ top: 10, right: ROW_INSET - 4 }}>
-          <CloseButton id={`notification-dismiss-${item.id}`} label={t("shell.notifications.dismiss")} visible={hovered || focusWithin} onPress={() => dismissNotification(item.id)} />
-        </box>
-      ) : (
+      {panel ? null : (
         <box mt={-2} mr={-4} shrink={false}>
           <CloseButton id={`notification-toast-close-${item.id}`} label={t("shell.notifications.later")} onPress={onClose} />
         </box>
@@ -430,26 +418,15 @@ function NotificationToast({ align = "end" }: { align?: "start" | "end" }) {
   );
 }
 
-function ClearAllButton() {
+function WhatsNewButton() {
   const t = useT();
-  const [confirming, setConfirming] = useState(false);
-  useEffect(() => {
-    if (!confirming) return;
-    const timer = window.setTimeout(() => setConfirming(false), CLEAR_CONFIRM_MS);
-    return () => window.clearTimeout(timer);
-  }, [confirming]);
   return (
     <RowButton
-      id="notification-clear"
-      strong={confirming}
-      label={confirming ? t("shell.notifications.clearConfirm") : t("shell.notifications.clear")}
+      id="notification-whats-new"
+      label={t("shell.whatsNew.title")}
       onPress={() => {
-        if (!confirming) {
-          setConfirming(true);
-          return;
-        }
-        setConfirming(false);
-        clearNotifications();
+        setNotificationPanelOpen(false);
+        whatsNewDialog.open();
       }}
     />
   );
@@ -562,7 +539,7 @@ function NotificationPanelContent() {
     <>
       <row w="full" pt={12} px={PANEL_INSET} pb={6} gap={12} align="center" justify="between">
         <text {...HEAD} color={tk.c.textStrong}>{t("shell.notifications.title")}</text>
-        {items.length > 1 ? <ClearAllButton /> : null}
+        <WhatsNewButton />
       </row>
       {items.length === 0 ? (
         <EmptyState id="notifications-empty" motif="notifications" size="compact" title={t("shell.notifications.empty")} />
@@ -631,7 +608,7 @@ function NotificationPanelContent() {
   );
 }
 
-/** desktop-ui's `NotificationBell`: the bell, its dot, the history panel (unread first, then Earlier), and a toast under it. */
+/** desktop-ui's `NotificationBell`: the bell, its dot, the history panel (unread first, then Earlier; kept, never cleared, with What's new at its head), and a toast under it. */
 export const NotificationBell = memo(function NotificationBell({ align = "end", roomy = false }: { align?: "start" | "end"; roomy?: boolean }) {
   const t = useT();
   const tk = useTokens();

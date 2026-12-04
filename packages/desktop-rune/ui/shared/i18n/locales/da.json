@@ -3210,12 +3210,9 @@
     "notifications": {
       "title": "Notifikationer",
       "bellNew": "Notifikationer, {count} nye",
-      "clear": "Ryd alle",
-      "clearConfirm": "Ryd alle?",
       "empty": "Ingen notifikationer endnu",
       "earlier": "Tidligere",
       "unread": "Ulæst",
-      "dismiss": "Afvis",
       "later": "Gem til senere",
       "justNow": "Lige nu",
       "undone": "Fortrudt",
@@ -3237,8 +3234,7 @@
         "stopped": "Holdt op med at prøve. Åbn denne chat igen for at prøve igen."
       },
       "modelNotOnPlan": "Modellen er ikke tilgængelig i din plan",
-      "stellaUpdated": "Stella er opdateret",
-      "more": "Mere"
+      "stellaUpdated": "Stella er opdateret"
     },
     "whatsNew": {
       "title": "Nyheder",

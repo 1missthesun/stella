@@ -27,8 +27,8 @@ export type NotificationAction = {
   run: () => void | Promise<unknown>;
 };
 
-export type NotificationLink = {
-  label: string;
+/** What pressing the notification itself opens (a release in What's new, the email tab). */
+export type NotificationTarget = {
   lasting?: NotificationOpener;
   run: () => void;
 };
@@ -38,13 +38,12 @@ export type NotificationInput = {
   kind: NotificationKind;
   title: string;
   detail?: string;
-  more?: NotificationLink;
+  open?: NotificationTarget;
   createdAt?: number;
   busy?: boolean;
   busyLabel?: string;
   actions?: NotificationAction[];
   toast?: boolean;
-  onDismiss?: () => void;
 };
 
 export type AppNotification = {
@@ -52,7 +51,7 @@ export type AppNotification = {
   kind: NotificationKind;
   title: string;
   detail?: string;
-  more?: NotificationLink;
+  open?: NotificationTarget;
   createdAt: number;
   busy?: boolean;
   busyLabel?: string;
@@ -62,7 +61,8 @@ export type AppNotification = {
   source: string | null;
 };
 
-export const NOTIFICATION_HISTORY_CAP = 200;
+/** Nothing in the bell can be dismissed or cleared: it is the only record of past updates, so it keeps this many. */
+export const NOTIFICATION_HISTORY_CAP = 1000;
 const HISTORY_PREFIX = "stella:notificationHistory:";
 const REMOVED_CAP = 300;
 const DETAIL_CHARS = 400;
@@ -77,7 +77,7 @@ type StoredEntry = {
   detail?: string;
   at: number;
   read?: true;
-  more?: StoredLink;
+  open?: NotificationOpener;
   links?: StoredLink[];
 };
 
@@ -124,7 +124,8 @@ const parseEntry = (value: unknown): StoredEntry | null => {
   if (typeof raw.id !== "string" || typeof raw.title !== "string") return null;
   if (typeof raw.kind !== "string" || !KINDS.has(raw.kind)) return null;
   if (typeof raw.at !== "number" || !Number.isFinite(raw.at)) return null;
-  const more = parseLink(raw.more);
+  // Entries written before rows opened on press kept the target as a "More" link.
+  const open = parseOpener(raw.open) ?? parseLink(raw.more)?.opens ?? null;
   const links = Array.isArray(raw.links)
     ? raw.links.map(parseLink).filter((link): link is StoredLink => link !== null)
     : [];
@@ -135,7 +136,7 @@ const parseEntry = (value: unknown): StoredEntry | null => {
     ...(typeof raw.detail === "string" ? { detail: raw.detail } : {}),
     at: raw.at,
     ...(raw.read === true ? { read: true as const } : {}),
-    ...(more ? { more } : {}),
+    ...(open ? { open } : {}),
     ...(links.length > 0 ? { links } : {}),
   };
 };
@@ -282,7 +283,7 @@ const toEntry = (input: NotificationInput, at: number, read: boolean): StoredEnt
     ...(detail ? { detail } : {}),
     at,
     ...(read ? { read: true as const } : {}),
-    ...(input.more?.lasting ? { more: { label: input.more.label, opens: input.more.lasting } } : {}),
+    ...(input.open?.lasting ? { open: input.open.lasting } : {}),
     ...(links.length > 0 ? { links } : {}),
   };
 };
@@ -292,6 +293,9 @@ const sameOpener = (a: NotificationOpener, b: NotificationOpener): boolean => {
   if (a.open === "whats-new" && b.open === "whats-new") return a.release === b.release;
   return true;
 };
+
+const sameStoredOpener = (a: NotificationOpener | undefined, b: NotificationOpener | undefined): boolean =>
+  a === b || (a !== undefined && b !== undefined && sameOpener(a, b));
 
 const sameStoredLink = (a: StoredLink | undefined, b: StoredLink | undefined): boolean => {
   if (a === b) return true;
@@ -308,7 +312,7 @@ const sameEntry = (a: StoredEntry, b: StoredEntry): boolean => {
     a.detail !== b.detail ||
     a.at !== b.at ||
     a.read !== b.read ||
-    !sameStoredLink(a.more, b.more)
+    !sameStoredOpener(a.open, b.open)
   ) {
     return false;
   }
@@ -327,7 +331,7 @@ const sameLiveInput = (a: NotificationInput, b: NotificationInput): boolean => {
   if (
     (a.busy ?? false) !== (b.busy ?? false) ||
     (a.busyLabel ?? "") !== (b.busyLabel ?? "") ||
-    (a.more?.label ?? "") !== (b.more?.label ?? "") ||
+    (a.open === undefined) !== (b.open === undefined) ||
     (a.toast ?? true) !== (b.toast ?? true)
   ) {
     return false;
@@ -414,24 +418,6 @@ const markRead = (id: string): void => {
   set({ entries: state.entries.map((entry) => (entry.id === id ? { ...entry, read: true as const } : entry)) });
 };
 
-const forgetIds = (ids: ReadonlySet<string>) => {
-  if (ids.size === 0) return;
-  const live = new Map(state.live);
-  for (const id of ids) {
-    live.delete(id);
-    toastCandidates.delete(id);
-  }
-  const fresh = new Set([...state.fresh].filter((id) => !ids.has(id)));
-  const removed = [...state.removed.filter((id) => !ids.has(id)), ...ids].slice(-REMOVED_CAP);
-  set({
-    live,
-    fresh,
-    entries: state.entries.filter((entry) => !ids.has(entry.id)),
-    removed,
-    ...(state.toastId && ids.has(state.toastId) ? { toastId: null } : {}),
-  });
-};
-
 export const notify = (input: NotificationInput): void => {
   upsert(input, null, "event");
 };
@@ -462,20 +448,6 @@ export const retractNotification = (id: string): void => {
   });
 };
 
-export const dismissNotification = (id: string): void => {
-  const live = state.live.get(id);
-  if (!live && !state.entries.some((entry) => entry.id === id)) return;
-  forgetIds(new Set([id]));
-  live?.input.onDismiss?.();
-};
-
-export const clearNotifications = (): void => {
-  const ids = new Set([...state.entries.map((entry) => entry.id), ...state.live.keys()]);
-  const dismissed = [...state.live.values()];
-  forgetIds(ids);
-  for (const live of dismissed) live.input.onDismiss?.();
-};
-
 export const runNotificationAction = async (id: string, shown: NotificationAction): Promise<void> => {
   if (state.running.has(id)) return;
   const action = state.live.get(id)?.input.actions?.find((entry) => entry.label === shown.label) ?? shown;
@@ -491,10 +463,12 @@ export const runNotificationAction = async (id: string, shown: NotificationActio
   if (!action.keep) end(id);
 };
 
-export const openNotificationLink = (id: string, shown: NotificationLink): void => {
-  const link = state.live.get(id)?.input.more ?? shown;
+/** Pressing a notification: closes the panel and opens what it is about. */
+export const openNotification = (id: string, shown: NotificationTarget): void => {
+  const target = state.live.get(id)?.input.open ?? shown;
   markRead(id);
-  link.run();
+  setNotificationPanelOpen(false);
+  target.run();
 };
 
 export const endNotificationToast = (id: string): void => {
@@ -637,12 +611,11 @@ uiState.onExternalChange((key) => {
   set({ entries: [...entries, ...missing], removed: [...removed], live }, { persist: missing.length > 0 });
 });
 
-const toLink = (stored: StoredLink): NotificationLink => ({
-  label: stored.label,
-  lasting: stored.opens,
+const toTarget = (opens: NotificationOpener): NotificationTarget => ({
+  lasting: opens,
   run: () => {
     setNotificationPanelOpen(false);
-    openNotificationTarget(stored.opens);
+    openNotificationTarget(opens);
   },
 });
 
@@ -657,7 +630,7 @@ const derive = (from: State): AppNotification[] =>
           kind: entry.kind,
           title: entry.title,
           ...(entry.detail ? { detail: entry.detail } : {}),
-          ...(live.input.more ? { more: live.input.more } : {}),
+          ...(live.input.open ? { open: live.input.open } : {}),
           createdAt: entry.at,
           ...(live.input.busy !== undefined ? { busy: live.input.busy } : {}),
           ...(live.input.busyLabel ? { busyLabel: live.input.busyLabel } : {}),
@@ -672,9 +645,9 @@ const derive = (from: State): AppNotification[] =>
         kind: entry.kind,
         title: entry.title,
         ...(entry.detail ? { detail: entry.detail } : {}),
-        ...(entry.more ? { more: toLink(entry.more) } : {}),
+        ...(entry.open ? { open: toTarget(entry.open) } : {}),
         createdAt: entry.at,
-        actions: (entry.links ?? []).map((link) => ({ ...toLink(link), keep: true })),
+        actions: (entry.links ?? []).map((link) => ({ label: link.label, ...toTarget(link.opens), keep: true })),
         live: false,
         unread,
         source: null,

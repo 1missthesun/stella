@@ -3228,12 +3228,9 @@
     "notifications": {
       "title": "Notifications",
       "bellNew": "Notifications, {count} nouvelles",
-      "clear": "Tout effacer",
-      "clearConfirm": "Tout effacer ?",
       "empty": "Aucune notification pour l’instant",
       "earlier": "Plus tôt",
       "unread": "Non lue",
-      "dismiss": "Ignorer",
       "later": "Garder pour plus tard",
       "justNow": "À l’instant",
       "undone": "Annulé",
@@ -3255,8 +3252,7 @@
         "stopped": "Nouvelles tentatives arrêtées. Rouvrez ce chat pour réessayer."
       },
       "modelNotOnPlan": "Modèle non disponible avec votre forfait",
-      "stellaUpdated": "Stella a été mise à jour",
-      "more": "Plus"
+      "stellaUpdated": "Stella a été mise à jour"
     },
     "whatsNew": {
       "title": "Nouveautés",

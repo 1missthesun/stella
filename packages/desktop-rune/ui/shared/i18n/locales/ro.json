@@ -3228,12 +3228,9 @@
     "notifications": {
       "title": "Notificări",
       "bellNew": "Notificări, noi: {count}",
-      "clear": "Șterge tot",
-      "clearConfirm": "Ștergi tot?",
       "empty": "Nicio notificare încă",
       "earlier": "Mai devreme",
       "unread": "Necitită",
-      "dismiss": "Închide",
       "later": "Păstrează pentru mai târziu",
       "justNow": "Chiar acum",
       "undone": "Anulat",
@@ -3255,8 +3252,7 @@
         "stopped": "S-a oprit din încercat. Redeschide acest chat pentru a încerca din nou."
       },
       "modelNotOnPlan": "Modelul nu este disponibil în planul tău",
-      "stellaUpdated": "Stella a fost actualizată",
-      "more": "Mai mult"
+      "stellaUpdated": "Stella a fost actualizată"
     },
     "whatsNew": {
       "title": "Noutăți",

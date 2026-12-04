@@ -3210,12 +3210,9 @@
     "notifications": {
       "title": "सूचनाएँ",
       "bellNew": "सूचनाएँ, {count} नई",
-      "clear": "सब साफ़ करें",
-      "clearConfirm": "सब साफ़ करें?",
       "empty": "अभी कोई सूचना नहीं",
       "earlier": "पहले",
       "unread": "अपठित",
-      "dismiss": "हटाएँ",
       "later": "बाद के लिए रखें",
       "justNow": "अभी-अभी",
       "undone": "पूर्ववत किया गया",
@@ -3237,8 +3234,7 @@
         "stopped": "कोशिश करना बंद कर दिया। फिर से कोशिश करने के लिए यह चैट दोबारा खोलें।"
       },
       "modelNotOnPlan": "मॉडल आपके प्लान में उपलब्ध नहीं है",
-      "stellaUpdated": "Stella अपडेट हो गई",
-      "more": "और"
+      "stellaUpdated": "Stella अपडेट हो गई"
     },
     "whatsNew": {
       "title": "नया क्या है",

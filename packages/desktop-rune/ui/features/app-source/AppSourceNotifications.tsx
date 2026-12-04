@@ -88,8 +88,7 @@ export const AppSourceNotifications = memo(function AppSourceNotifications({
                 : t("shell.appSource.updates.newVersionDetail"),
         ...(change === undefined
           ? {
-              more: {
-                label: t("shell.notifications.more"),
+              open: {
                 lasting: news ? { open: "whats-new" as const, release: releaseKey(news) } : { open: "whats-new" as const },
                 run: () => whatsNewDialog.open(news ? releaseKey(news) : undefined),
               },

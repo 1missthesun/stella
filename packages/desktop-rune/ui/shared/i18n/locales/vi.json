@@ -3190,12 +3190,9 @@
     "notifications": {
       "title": "Thông báo",
       "bellNew": "Thông báo, {count} mới",
-      "clear": "Xóa tất cả",
-      "clearConfirm": "Xóa tất cả?",
       "empty": "Chưa có thông báo",
       "earlier": "Trước đó",
       "unread": "Chưa đọc",
-      "dismiss": "Bỏ qua",
       "later": "Để sau",
       "justNow": "Vừa xong",
       "undone": "Đã hoàn tác",
@@ -3217,8 +3214,7 @@
         "stopped": "Đã ngừng thử. Mở lại cuộc trò chuyện này để thử lại."
       },
       "modelNotOnPlan": "Mô hình không có trong gói của bạn",
-      "stellaUpdated": "Stella đã được cập nhật",
-      "more": "Thêm"
+      "stellaUpdated": "Stella đã được cập nhật"
     },
     "whatsNew": {
       "title": "Có gì mới",

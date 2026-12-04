@@ -3210,12 +3210,9 @@
     "notifications": {
       "title": "Mitteilungen",
       "bellNew": "Mitteilungen, {count} neu",
-      "clear": "Alle löschen",
-      "clearConfirm": "Alle löschen?",
       "empty": "Noch keine Mitteilungen",
       "earlier": "Früher",
       "unread": "Ungelesen",
-      "dismiss": "Verwerfen",
       "later": "Für später behalten",
       "justNow": "Gerade eben",
       "undone": "Rückgängig gemacht",
@@ -3237,8 +3234,7 @@
         "stopped": "Keine weiteren Versuche. Öffne diesen Chat erneut, um es noch einmal zu versuchen."
       },
       "modelNotOnPlan": "Modell in deinem Tarif nicht verfügbar",
-      "stellaUpdated": "Stella wurde aktualisiert",
-      "more": "Mehr"
+      "stellaUpdated": "Stella wurde aktualisiert"
     },
     "whatsNew": {
       "title": "Neuigkeiten",

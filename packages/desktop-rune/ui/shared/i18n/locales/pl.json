@@ -3246,12 +3246,9 @@
     "notifications": {
       "title": "Powiadomienia",
       "bellNew": "Powiadomienia, nowe: {count}",
-      "clear": "Wyczyść wszystko",
-      "clearConfirm": "Wyczyścić wszystko?",
       "empty": "Brak powiadomień",
       "earlier": "Wcześniej",
       "unread": "Nieprzeczytane",
-      "dismiss": "Odrzuć",
       "later": "Zachowaj na później",
       "justNow": "Przed chwilą",
       "undone": "Cofnięto",
@@ -3273,8 +3270,7 @@
         "stopped": "Przestano próbować. Otwórz ten czat ponownie, aby spróbować jeszcze raz."
       },
       "modelNotOnPlan": "Model niedostępny w Twoim planie",
-      "stellaUpdated": "Stella została zaktualizowana",
-      "more": "Więcej"
+      "stellaUpdated": "Stella została zaktualizowana"
     },
     "whatsNew": {
       "title": "Co nowego",

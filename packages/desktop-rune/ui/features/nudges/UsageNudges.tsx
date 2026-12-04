@@ -63,7 +63,6 @@ export function UsageNudges() {
           },
         },
       ],
-      onDismiss: finishPhoneApp,
     });
   }, [phoneDue, shown, t]);
 

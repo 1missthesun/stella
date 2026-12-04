@@ -3210,12 +3210,9 @@
     "notifications": {
       "title": "Értesítések",
       "bellNew": "Értesítések, {count} új",
-      "clear": "Az összes törlése",
-      "clearConfirm": "Az összes törlése?",
       "empty": "Még nincsenek értesítések",
       "earlier": "Korábban",
       "unread": "Olvasatlan",
-      "dismiss": "Elvetés",
       "later": "Megtartás későbbre",
       "justNow": "Épp most",
       "undone": "Visszavonva",
@@ -3237,8 +3234,7 @@
         "stopped": "A próbálkozás leállt. Nyisd meg újra ezt a csevegést az újabb próbához."
       },
       "modelNotOnPlan": "A modell nem érhető el a csomagodban",
-      "stellaUpdated": "A Stella frissült",
-      "more": "Továbbiak"
+      "stellaUpdated": "A Stella frissült"
     },
     "whatsNew": {
       "title": "Újdonságok",

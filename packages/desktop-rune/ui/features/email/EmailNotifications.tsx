@@ -53,6 +53,7 @@ function UrgentEmailNotifications() {
           title: clip(item.title),
           detail: clip(item.gist),
           createdAt: item.at,
+          open: { lasting: { open: "email" }, run: openFromBell },
           actions: [
             { label: t("email.notify.open"), primary: true, lasting: { open: "email" }, run: openFromBell },
           ],

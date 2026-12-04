@@ -3246,12 +3246,9 @@
     "notifications": {
       "title": "Oznámení",
       "bellNew": "Oznámení, nová: {count}",
-      "clear": "Vymazat vše",
-      "clearConfirm": "Vymazat vše?",
       "empty": "Zatím žádná oznámení",
       "earlier": "Dříve",
       "unread": "Nepřečteno",
-      "dismiss": "Zavřít",
       "later": "Nechat na později",
       "justNow": "Právě teď",
       "undone": "Vráceno zpět",
@@ -3273,8 +3270,7 @@
         "stopped": "Pokusy byly zastaveny. Znovu otevřete tento chat a zkuste to znovu."
       },
       "modelNotOnPlan": "Model není ve vašem tarifu k dispozici",
-      "stellaUpdated": "Stella je aktualizovaná",
-      "more": "Více"
+      "stellaUpdated": "Stella je aktualizovaná"
     },
     "whatsNew": {
       "title": "Co je nového",

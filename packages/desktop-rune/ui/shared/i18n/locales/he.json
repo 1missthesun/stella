@@ -3228,12 +3228,9 @@
     "notifications": {
       "title": "התראות",
       "bellNew": "התראות, חדשות: {count}",
-      "clear": "ניקוי הכול",
-      "clearConfirm": "לנקות הכול?",
       "empty": "אין עדיין התראות",
       "earlier": "קודם לכן",
       "unread": "לא נקראה",
-      "dismiss": "סגירה",
       "later": "לשמור למועד מאוחר יותר",
       "justNow": "עכשיו",
       "undone": "בוטל",
@@ -3255,8 +3252,7 @@
         "stopped": "הניסיונות הופסקו. יש לפתוח מחדש את הצ׳אט כדי לנסות שוב."
       },
       "modelNotOnPlan": "המודל לא זמין בתוכנית שלך",
-      "stellaUpdated": "Stella עודכנה",
-      "more": "עוד"
+      "stellaUpdated": "Stella עודכנה"
     },
     "whatsNew": {
       "title": "מה חדש",

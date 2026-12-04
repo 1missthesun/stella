@@ -3190,12 +3190,9 @@
     "notifications": {
       "title": "通知",
       "bellNew": "通知，{count} 則新通知",
-      "clear": "全部清除",
-      "clearConfirm": "全部清除？",
       "empty": "還沒有通知",
       "earlier": "較早",
       "unread": "未讀",
-      "dismiss": "略過",
       "later": "稍後再看",
       "justNow": "剛剛",
       "undone": "已復原",
@@ -3217,8 +3214,7 @@
         "stopped": "已停止重試。重新開啟這個聊天即可再試一次。"
       },
       "modelNotOnPlan": "你的方案不支援此模型",
-      "stellaUpdated": "Stella 已更新",
-      "more": "更多"
+      "stellaUpdated": "Stella 已更新"
     },
     "whatsNew": {
       "title": "新功能",

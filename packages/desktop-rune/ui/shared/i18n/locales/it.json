@@ -3228,12 +3228,9 @@
     "notifications": {
       "title": "Notifiche",
       "bellNew": "Notifiche, {count} nuove",
-      "clear": "Cancella tutto",
-      "clearConfirm": "Cancellare tutto?",
       "empty": "Ancora nessuna notifica",
       "earlier": "Precedenti",
       "unread": "Non letta",
-      "dismiss": "Ignora",
       "later": "Tieni per dopo",
       "justNow": "Proprio ora",
       "undone": "Annullato",
@@ -3255,8 +3252,7 @@
         "stopped": "Tentativi interrotti. Riapri questa chat per riprovare."
       },
       "modelNotOnPlan": "Modello non disponibile nel tuo piano",
-      "stellaUpdated": "Stella è stata aggiornata",
-      "more": "Altro"
+      "stellaUpdated": "Stella è stata aggiornata"
     },
     "whatsNew": {
       "title": "Novità",

@@ -3228,12 +3228,9 @@
     "notifications": {
       "title": "Notificações",
       "bellNew": "Notificações, {count} novas",
-      "clear": "Limpar tudo",
-      "clearConfirm": "Limpar tudo?",
       "empty": "Ainda não há notificações",
       "earlier": "Anteriores",
       "unread": "Não lida",
-      "dismiss": "Dispensar",
       "later": "Guardar para depois",
       "justNow": "Agora mesmo",
       "undone": "Desfeito",
@@ -3255,8 +3252,7 @@
         "stopped": "Parou de tentar. Reabra este chat para tentar de novo."
       },
       "modelNotOnPlan": "Modelo indisponível no seu plano",
-      "stellaUpdated": "O Stella foi atualizado",
-      "more": "Mais"
+      "stellaUpdated": "O Stella foi atualizado"
     },
     "whatsNew": {
       "title": "Novidades",

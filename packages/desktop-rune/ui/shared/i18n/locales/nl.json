@@ -3210,12 +3210,9 @@
     "notifications": {
       "title": "Meldingen",
       "bellNew": "Meldingen, {count} nieuw",
-      "clear": "Alles wissen",
-      "clearConfirm": "Alles wissen?",
       "empty": "Nog geen meldingen",
       "earlier": "Eerder",
       "unread": "Ongelezen",
-      "dismiss": "Sluiten",
       "later": "Bewaren voor later",
       "justNow": "Zojuist",
       "undone": "Ongedaan gemaakt",
@@ -3237,8 +3234,7 @@
         "stopped": "Gestopt met proberen. Open deze chat opnieuw om het nog eens te proberen."
       },
       "modelNotOnPlan": "Model niet beschikbaar in je abonnement",
-      "stellaUpdated": "Stella is bijgewerkt",
-      "more": "Meer"
+      "stellaUpdated": "Stella is bijgewerkt"
     },
     "whatsNew": {
       "title": "Nieuw",

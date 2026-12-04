@@ -3210,12 +3210,9 @@
     "notifications": {
       "title": "Ilmoitukset",
       "bellNew": "Ilmoitukset, uusia: {count}",
-      "clear": "Tyhjennä kaikki",
-      "clearConfirm": "Tyhjennetäänkö kaikki?",
       "empty": "Ei vielä ilmoituksia",
       "earlier": "Aiemmin",
       "unread": "Lukematon",
-      "dismiss": "Hylkää",
       "later": "Säilytä myöhemmäksi",
       "justNow": "Juuri nyt",
       "undone": "Kumottu",
@@ -3237,8 +3234,7 @@
         "stopped": "Yrittäminen lopetettiin. Avaa tämä keskustelu uudelleen yrittääksesi uudelleen."
       },
       "modelNotOnPlan": "Malli ei ole käytettävissä tilauksessasi",
-      "stellaUpdated": "Stella päivitettiin",
-      "more": "Lisää"
+      "stellaUpdated": "Stella päivitettiin"
     },
     "whatsNew": {
       "title": "Uutta",

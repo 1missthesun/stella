@@ -14,6 +14,7 @@
 import { chmodSync, closeSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync, constants } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { spawnSync } from "node:child_process";
 import { releaseRunSink, type RunSink } from "./run-sink";
 
 const LINUX = process.platform === "linux";
@@ -30,13 +31,39 @@ const RUN_NAME = /^sr-[a-z0-9-]{1,22}$/i;
 
 const uid = () => process.getuid?.();
 
-const tempRoot = () => (WIN ? os.tmpdir() : LINUX && existsSync("/var/tmp") ? "/var/tmp" : "/tmp");
+const tempRoot = () => (LINUX && existsSync("/var/tmp") ? "/var/tmp" : "/tmp");
 
-/** STELLA_RUNE_RUNS_DIR, or this user's private folder in the temp root. */
+/**
+ * STELLA_RUNE_RUNS_DIR, or this user's private folder in the temp root. On Windows it is outside the user's profile
+ * (the temporary folder is inside it): a copy runs as another account there (win-jail.ts), which must reach its own
+ * run folder and nothing of the profile.
+ */
 export const runsRoot = () => {
   const configured = process.env.STELLA_RUNE_RUNS_DIR?.trim();
   if (configured) return configured;
-  return path.join(tempRoot(), WIN ? "srr" : `srr-${uid() ?? "u"}`);
+  if (WIN) return path.join(process.env.ProgramData || "C:\\ProgramData", "stella-test-copies", os.userInfo().username);
+  return path.join(tempRoot(), `srr-${uid() ?? "u"}`);
+};
+
+/**
+ * Windows: the runs folder is this user's and SYSTEM's alone (ProgramData lets every account read the folders made in
+ * it); win-jail.ts `grant` then opens each run folder to the test account, and only it.
+ */
+const closeToOthers = (root: string) => {
+  const me = os.userInfo().username.toLowerCase();
+  // Entries other than this user's and SYSTEM's (Administrators may hold one too), or inherited ones. A listing that
+  // fails or shows no entry at all is not a private folder: it refuses.
+  const strangers = () => {
+    const r = spawnSync("icacls", [root], { encoding: "utf8" });
+    const listed = (r.stdout ?? "").split(/\r?\n/).map((line) => line.replace(root, "").trim()).filter((line) => line.includes(":("));
+    if (r.status !== 0 || !listed.length) fail(`Could not read who may use the runs folder ${root}: ${(r.stdout + r.stderr).trim() || r.error?.message || `icacls exit ${r.status}`}`);
+    return listed.filter((line) => line.includes("(I)") || (!/^(NT AUTHORITY\\SYSTEM|BUILTIN\\Administrators):/i.test(line) && !line.toLowerCase().includes(`\\${me}:`)));
+  };
+  if (!strangers().length) return;
+  const r = spawnSync("icacls", [root, "/inheritance:r", "/grant:r", `${os.userInfo().username}:(OI)(CI)F`, "*S-1-5-18:(OI)(CI)F", "/Q"], { encoding: "utf8" });
+  if (r.status !== 0) fail(`Could not make the runs folder ${root} private: ${(r.stdout + r.stderr).trim()}`);
+  const left = strangers();
+  if (left.length) fail(`The runs folder ${root} is still open to others: ${left.join("; ")}`);
 };
 
 export const runDirFor = (name: string) => path.join(runsRoot(), `sr-${name}`);
@@ -58,6 +85,7 @@ export function ensureRunsRoot(): string {
   const me = uid();
   if (me !== undefined && info.uid !== me) fail(`The runs folder ${root} belongs to another user; set STELLA_RUNE_RUNS_DIR to a folder of yours.`);
   if (!WIN && (info.mode & 0o022) !== 0) fail(`Others can write to the runs folder ${root}; make it 0700 or set STELLA_RUNE_RUNS_DIR.`);
+  if (WIN && !process.env.STELLA_RUNE_RUNS_DIR?.trim()) closeToOthers(root);
   return root;
 }
 

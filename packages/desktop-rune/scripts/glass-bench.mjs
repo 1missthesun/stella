@@ -17,8 +17,8 @@ const RUN = process.env.RUN ?? "dp-work";
 const OUT = process.env.OUT ?? path.join(os.tmpdir(), `glass-bench-${RUN}.json`);
 const ONLY = process.env.ONLY ? new Set(process.env.ONLY.split(",")) : null;
 // Where session.ts keeps its runs (scripts/run-dirs.ts).
-const TEMP = process.platform === "win32" ? os.tmpdir() : process.platform === "linux" && existsSync("/var/tmp") ? "/var/tmp" : "/tmp";
-const RUNS = process.env.STELLA_RUNE_RUNS_DIR?.trim() || path.join(TEMP, process.platform === "win32" ? "srr" : `srr-${process.getuid?.() ?? "u"}`);
+const TEMP = process.platform === "linux" && existsSync("/var/tmp") ? "/var/tmp" : "/tmp";
+const RUNS = process.env.STELLA_RUNE_RUNS_DIR?.trim() || (process.platform === "win32" ? path.join(process.env.ProgramData || "C:\ProgramData", "stella-test-copies", os.userInfo().username) : path.join(TEMP, `srr-${process.getuid?.() ?? "u"}`));
 const RUN_DIR = path.join(RUNS, `sr-${RUN}`);
 const run = JSON.parse(readFileSync(path.join(RUN_DIR, "run.json"), "utf8"));
 const base = `http://127.0.0.1:${run.ctlPort}`;

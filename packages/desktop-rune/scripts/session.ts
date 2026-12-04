@@ -10,6 +10,7 @@
 //   bun scripts/session.ts restart          stop, then start again on the same data, home and account (a real app restart)
 //   bun scripts/session.ts info             the run record, health and open windows
 //   bun scripts/session.ts stop [--keep-data]   stop it and delete the run folder (its logs go to the evidence folder first)
+//   bun scripts/session.ts windows-account  Windows, once per computer: make the account copies run as (one UAC approval)
 // Looking and driving (logical window points; `--window <id>` from `info` picks another window)
 //   bun scripts/session.ts elements [--key <part>] [--role <role>] [--label <part>] [--text <part>] [--all]
 //   bun scripts/session.ts tap (--key|--role|--label|--text … [--nth <n>] | --x <x> --y <y>) [--double] [--secondary]
@@ -50,8 +51,12 @@
 // Home jail: a copy's agent never sees the user's own files. It gets the run's home (<run>/home, with its own empty
 // Desktop, Documents, Downloads, Music, Pictures…): on Linux the real home path itself shows the run's home (bwrap
 // mount namespace; /tmp is the run's, other disks, the Docker socket and the user's session sockets are hidden), on
-// macOS the real home answers "Operation not permitted" (sandbox-exec). Only the checkout, the run's evidence, the
-// shared caches and the tools the run is handed are there by their real paths (`homeShared` in the run record).
+// macOS the real home answers "Operation not permitted" (sandbox-exec), on Windows the copy runs as the local account
+// `stella-test-copy` (scripts/win-jail.ts) on a desktop of its own, so the real profile, the user's registry, processes
+// and windows answer "Access is denied"; that account is made once with `bun scripts/session.ts windows-account` (one
+// administrator approval). Until then a Windows copy runs as the user, with a warning: it can read the user's files.
+// Only the checkout, the run's evidence, the shared caches and the tools the run is handed are there by their real
+// paths (`homeShared` in the run record); the checkout's secrets (.dev.vars, .env) are closed to a Windows copy.
 // A real file a proof needs goes in on purpose: `cp <file> "$(bun scripts/session.ts dir)/home/Downloads/"`.
 // STELLA_VERIFY_HOME_JAIL=0 turns it off. `<run>/home-jail.json` is the jail's command, to run anything where the copy runs.
 // Linux runs the engine on a private headless Wayland display (sway on wlroots' headless backend,
@@ -76,8 +81,9 @@ import path from "node:path";
 import { borrowClaudeLogin, ensureSway, installedAppSharingGit, isolatedXdgEnv, realUserHome, removeBorrowedClaudeLogin } from "../../../.agents/skills/verify-stella/cli/isolation.mjs";
 import { launcherRoot, pinnedBunVersion, stellaBun } from "../host/services/stella-bun";
 import { carrying, descendants, installedStellaPaths, mentions, type Proc, processTable, protectedFrom, same } from "./process-table";
-import { forceRemove, markRunDir, runDirFor, sweepDeadRuns } from "./run-dirs";
+import { forceRemove, markRunDir, runDirFor, runsRoot, sweepDeadRuns } from "./run-dirs";
 import { noteSinkSurvivors, openRunSink, releaseRunSink } from "./run-sink";
+import { callerSids, endJob, grant as winGrant, type LaunchSpec, type ProbeResult, readTestAccount, revoke as winRevoke, TEST_ACCOUNT_RECORD, type TestAccount } from "./win-jail";
 
 const ROOT = path.resolve(import.meta.dir, "..");
 const REPO = path.resolve(ROOT, "../..");
@@ -101,7 +107,7 @@ const ENGINE_CACHE = path.join(os.homedir(), ".cache/stella-verify/rune-engine")
 type EngineChoice = { path: string; source: "pinned" | "build" | "path"; version?: string; note?: string };
 type Run = {
   runDir: string; dataDir: string; userDataDir: string; homeDir: string; evidenceDir: string; ctlPort: number;
-  display?: string; slot?: string; unseen?: boolean; homeJail?: string; homeShared?: string[]; runMark?: string; muted?: boolean; engine?: EngineChoice;
+  display?: string; slot?: string; unseen?: boolean; homeJail?: string; homeShared?: string[]; winJail?: { job: string; spec: string; account: string; granted: string[] }; runMark?: string; muted?: boolean; engine?: EngineChoice;
   /** Linux: the null sink all of the run's sound plays into, and its pactl module. */ sink?: { name: string; module: number };
   pids: Record<string, number>; /** each pid's birth (ms), so a reused id is never taken for it */ born?: Record<string, number>; account?: { email: string; plan?: string }; headless: boolean; startedAt: string; startArgs?: string[];
 };
@@ -346,7 +352,10 @@ const privateHomeEntries = (realHome: string): Set<string> => {
     ".ssh", ".gnupg", ".aws", ".azure", ".config", ".kube", ".docker", ".netrc", ".git-credentials", ".password-store", ".pki",
     ".mozilla", ".thunderbird", ".claude", ".claude.json", ".codex", ".gemini", ".stella", ".bash_history", ".zsh_history",
     ".node_repl_history", ".python_history", ".local/share/keyrings", ".local/share/Trash",
+    // Windows: every app's data (Stella's own runtimes are shared by homeToolFolders all the same), cloud folders.
+    ...(WIN ? ["AppData", "OneDrive", "Favorites", "Contacts", "Links", "Saved Games", "Searches", "3D Objects", "Recent", "Start Menu", "SendTo", "Cookies", "Application Data", "Local Settings"] : []),
   ]);
+  if (WIN) { try { for (const name of readdirSync(realHome)) if (/^OneDrive\b/i.test(name)) names.add(name); } catch {} }
   try {
     for (const line of readFileSync(path.join(realHome, ".config", "user-dirs.dirs"), "utf8").split("\n")) {
       const value = line.match(/^XDG_\w+_DIR="\$HOME\/([^"/]+)/)?.[1];
@@ -585,6 +594,116 @@ const macHomeJail = (runDir: string, { writable, readable, overlays }: { writabl
   return { prefix, status: "on", shared };
 };
 
+/** A checkout's secret files (the test-account minting key in workers/cloud-builder/.dev.vars, .env files): read by
+ * the harness as the user, closed to a Windows copy's account. Not inside node_modules, .git or build output. */
+const checkoutSecrets = (root: string): string[] => {
+  const found: string[] = [];
+  const walk = (dir: string, depth: number) => {
+    for (const entry of (() => { try { return readdirSync(dir, { withFileTypes: true }); } catch { return []; } })()) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        if (depth < 10 && !["node_modules", ".git", "target", ".cache", "dist"].includes(entry.name.toLowerCase())) walk(full, depth + 1);
+      } else if (/^\.dev\.vars/i.test(entry.name) || (/^\.env(\..+)?$/i.test(entry.name) && !/\.(example|sample|template)$/i.test(entry.name))) found.push(full);
+    }
+  };
+  walk(root, 0);
+  return found;
+};
+
+/**
+ * Windows has no mount namespaces or Seatbelt, and no sandbox inside the user's own account holds here: an
+ * AppContainer gets no loopback without an administrator's exemption (the ctl port, the app's own local servers),
+ * Low integrity still reads every file, and a restricted token either keeps the logon-session SID (which Windows
+ * grants read-memory and terminate on every one of the user's processes, his browser and Stella included) or loses
+ * the desktop and console. So the engine and host run as another account, `stella-test-copy` (win-jail.ts; made once
+ * by `session.ts windows-account`): Windows then refuses it the user's profile (Desktop, Documents, Downloads,
+ * Pictures, Videos, Music, OneDrive, AppData with every app's data and browser profiles, the user's temporary folder),
+ * the user's registry (it has its own) and the user's processes, and windows-test-account.ps1 closes C:\Users\Public
+ * and other fixed drives to it. The run's home (HOME, USERPROFILE, APPDATA, LOCALAPPDATA, TEMP) is `<run>/home`, with
+ * its own empty Downloads and the rest; the account's own profile (Known Folders) is empty too. Handed in by ACL:
+ * `writable` (the run folder, the checkout, the run's evidence) read-write, `readable` (Bun, git, the engine, PATH
+ * tools: homeToolFolders) read-only; the checkout's secrets are denied. The copy runs on a desktop made for the run
+ * (not the user's Default desktop with his windows and input; screenshots and input go through the ctl port), and
+ * everything it starts sits in one job object that ends when the broker (the recorded engine or host pid) does, or
+ * when `stop` ends it. Before the copy starts, a probe run the same way must show the account's own token (none of
+ * this user's SIDs, his logon session's included), his home closed, the run's home open, and none of his processes
+ * or desktop reachable; anything else refuses. No account yet: the copy runs as the user, with a warning.
+ */
+/** Why a Windows copy runs as the user: no test account was made yet (the one administrator step). */
+const WIN_NO_ACCOUNT = "unavailable (no test account yet: run `bun packages/desktop-rune/scripts/session.ts windows-account` once, which asks Windows for one administrator approval)";
+
+/**
+ * Where the broker (win-jail.ts, run as this user) starts: a folder of this user's and SYSTEM's only, outside the
+ * checkout, so no .env or bunfig.toml the copy could have written there reaches a process of the user's.
+ */
+const winLaunchDir = () => {
+  const dir = path.join(runsRoot(), ".launch");
+  mkdirSync(dir, { recursive: true });
+  return dir;
+};
+
+/** The broker's own environment: Windows' basics, nothing else of this shell's (the copy's comes in its spec). */
+const winBrokerEnv = (): Record<string, string> => {
+  const system32 = path.join(process.env.SystemRoot ?? "C:\Windows", "System32");
+  const env: Record<string, string> = { PATH: system32, ComSpec: path.join(system32, "cmd.exe") };
+  for (const key of ["SystemRoot", "windir", "SystemDrive", "USERPROFILE", "USERNAME", "TEMP", "TMP", "LOCALAPPDATA", "APPDATA", "ProgramData", "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE", "OS"]) {
+    if (process.env[key]) env[key] = process.env[key]!;
+  }
+  return env;
+};
+
+type WinJail = { prefix?: string[]; status: string; shared?: string[]; account?: TestAccount; job?: string; spec?: string };
+
+const winHomeJail = (runDir: string, homeDir: string, bun: string, { writable, readable, secrets }: { writable: string[]; readable: string[]; secrets: string[] }): WinJail => {
+  if (process.env.STELLA_VERIFY_HOME_JAIL === "0") return { prefix: [], status: "off (STELLA_VERIFY_HOME_JAIL=0)" };
+  const account = readTestAccount();
+  if (!account) {
+    // A record that is there but can't be read is a broken setup, not a missing one: it refuses, never runs as the user.
+    if (existsSync(TEST_ACCOUNT_RECORD)) return { status: `the test account record ${TEST_ACCOUNT_RECORD} can't be read; run \`bun packages/desktop-rune/scripts/session.ts windows-account\` again` };
+    return { prefix: [], status: WIN_NO_ACCOUNT };
+  }
+  const realHome = canonicalPath(realUserHome());
+  const run = canonicalPath(runDir);
+  if (isUnder(realHome)(run)) return { status: `the run folder ${run} is inside the home; set STELLA_RUNE_RUNS_DIR outside it` };
+  const existing = (list: string[]) => [...new Set(list.filter(existsSync).map(canonicalPath))];
+  const shared = existing(readable);
+  const failed = [...winGrant(account, "rw", existing([run, ...writable])), ...winGrant(account, "rx", shared), ...winGrant(account, "deny", existing(secrets))];
+  if (failed.length) return { status: `could not open the run's folders to ${account.user}: ${failed.join("; ")}` };
+  const launchDir = winLaunchDir();
+  const id = `${runName}-${randomUUID().slice(0, 8)}`;
+  const winJail = path.join(import.meta.dir, "win-jail.ts");
+  const broker = (spec: string, job: string, hide = false) => [bun, "--no-env-file", winJail, "run", "--spec", spec, "--job", job, ...(hide ? ["--hide"] : []), "--"];
+  // Measured from inside, as the copy will run: the account's own token (none of this user's SIDs: no logon session
+  // of his, which Windows lets read and end every process of his), his home closed, the run's home open, none of his
+  // processes and not his desktop (his windows, his input). Any miss, or a probe that can't tell, refuses.
+  const system32 = path.join(process.env.SystemRoot ?? "C:\Windows", "System32");
+  const runTmp = path.join(runDir, "tmp");
+  mkdirSync(runTmp, { recursive: true });
+  mkdirSync(homeDir, { recursive: true });
+  const probeSpec = path.join(launchDir, `${id}-probe.json`);
+  const probeOut = path.join(runDir, "home-jail-probe.json");
+  rmSync(probeOut, { force: true });
+  writeFileSync(probeSpec, JSON.stringify({ account: TEST_ACCOUNT_RECORD, cwd: runDir, env: { SystemRoot: process.env.SystemRoot ?? "C:\Windows", windir: process.env.windir ?? "C:\Windows", ComSpec: path.join(system32, "cmd.exe"), PATH: system32, TEMP: runTmp, TMP: runTmp, USERPROFILE: homeDir } } satisfies LaunchSpec));
+  const ran = spawnSync(bun, [...broker(probeSpec, `stella-rune-${id}-probe`, true).slice(1), bun, "--no-env-file", winJail, "probe", "--out", probeOut, "--real-home", realHome, "--run-home", homeDir, "--pid", String(process.pid)], { cwd: launchDir, env: winBrokerEnv(), encoding: "utf8", timeout: 120_000 });
+  rmSync(probeSpec, { force: true });
+  const result = (() => { try { return JSON.parse(readFileSync(probeOut, "utf8")) as ProbeResult; } catch { return undefined; } })();
+  rmSync(probeOut, { force: true });
+  if (ran.status !== 0 || !result?.token?.user || !result.token.groups?.length) return { status: `${account.user} could not be confined: the probe failed (${(ran.stderr || ran.error?.message || `exit ${ran.status}`).trim()})` };
+  const mine = callerSids();
+  const held = [result.token.user, ...result.token.groups.map((group) => group.sid)].filter((sid) => mine.includes(sid));
+  const problems = [
+    ...(result.token.user !== account.sid ? [`it ran as ${result.token.user}, not the account's ${account.sid}`] : []),
+    ...(held.length ? [`its token holds this user's ${held.join(", ")} (secondary logon added the caller's logon session, which may read and end every process of this user's)`] : []),
+    ...(result.realHomeListed ? [`it could list ${realHome}`] : []),
+    ...(!result.runHomeListed ? [`it could not list the run's home ${homeDir}`] : []),
+    ...(result.openedHarness ? ["it could open this user's processes"] : []),
+    ...(result.openedDefaultDesktop ? ["it could open this user's desktop (his windows and input)"] : []),
+  ];
+  if (problems.length) return { status: `${account.user} could not be confined: ${problems.join("; ")}` };
+  const spec = path.join(launchDir, `${id}.json`);
+  return { prefix: broker(spec, `stella-rune-${id}`), status: "on", shared, account, job: `stella-rune-${id}`, spec };
+};
+
 /** The browsers host/platform/chromium.ts looks for on macOS when STELLA_RUNE_CHROMIUM doesn't name one. */
 const MAC_CHROMIUM = [
   "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
@@ -786,7 +905,7 @@ async function start() {
   const homeDir = path.join(RUN_DIR, "home");
   // A kept run folder was the copy's to write: a link it left where the harness expects a folder or file would point
   // the next start (its home jail, its seeding) at the real home. Links there go before anything uses them.
-  if (keepData) unlinkPlanted(RUN_DIR, ["data", "user-data", "home", "tmp", "machine-id", "home-jail", "xdg", "wl", "b", "home/.config", "home/.config/user-dirs.dirs", "home/.cache", "home/.stella", "home/.gitconfig", ...PERSONAL_FOLDERS.map((name) => `home/${name}`)]);
+  if (keepData) unlinkPlanted(RUN_DIR, ["data", "user-data", "home", "tmp", "machine-id", "home-jail", "xdg", "wl", "b", "home/.config", "home/.config/user-dirs.dirs", "home/.cache", "home/.stella", "home/.gitconfig", ...(WIN ? ["home/AppData", "home/AppData/Local", "home/AppData/Roaming", "home/AppData/Local/Stella", "home/.bun"] : []), ...PERSONAL_FOLDERS.map((name) => `home/${name}`)]);
   for (const dir of [dataDir, userDataDir, homeDir]) mkdirSync(dir, { recursive: true, mode: 0o700 });
   const stamp = new Date().toISOString().replace(/[-:]/g, "").replace(/\..*/, "").replace("T", "-");
   // The kept evidence folder comes from the run's record, which the copy could rewrite: only one inside the evidence root.
@@ -910,18 +1029,47 @@ async function start() {
   const chromium = MAC ? macChromium(env.STELLA_RUNE_CHROMIUM) : {};
   // The private display's compositor runs in the jail too (its IPC can start programs), so its files are handed in.
   const swayChoice = !MAC && !WIN && !headless && !has("--show") ? ensureSway() : undefined;
-  const tools = WIN ? { shared: [], refused: [] } : homeToolFolders(realUserHome(), env.PATH ?? "", {
-    guarded: (process.env.XCURSOR_PATH ?? "").split(path.delimiter),
-    named: [engineFolder, BUN, gitCommon, chromium.bundle ?? "", ...(swayChoice?.path ? [swayChoice.path] : []), ...(swayChoice?.libDir ? [swayChoice.libDir] : [])],
+  // A Windows copy without its account runs as the user (winHomeJail): nothing to hand in.
+  const tools = WIN && (process.env.STELLA_VERIFY_HOME_JAIL === "0" || !existsSync(TEST_ACCOUNT_RECORD)) ? { shared: [] as string[], refused: [] as string[] } : homeToolFolders(realUserHome(), env.PATH ?? "", {
+    guarded: WIN ? [] : (process.env.XCURSOR_PATH ?? "").split(path.delimiter),
+    // Windows: Bun by its folder (the account runs it from there), the engine's folder and Stella's runtimes.
+    named: [engineFolder, WIN ? path.dirname(BUN) : BUN, gitCommon, chromium.bundle ?? "", ...(WIN ? [path.join(launcherRoot(), "runtimes")] : []), ...(swayChoice?.path ? [swayChoice.path] : []), ...(swayChoice?.libDir ? [swayChoice.libDir] : [])],
   });
   const jailPaths = {
     writable: [REPO, evidenceDir],
     readable: tools.shared,
     overlays: [...[env.BUN_INSTALL_CACHE_DIR, env.MISE_DATA_DIR].filter((dir): dir is string => !!dir), ...(MAC ? [] : nodeModulesTrees(REPO))],
   };
-  const jail = MAC ? macHomeJail(RUN_DIR, jailPaths) : homeJail(RUN_DIR, homeDir, dataDir, { ...jailPaths, runtimeShares: privateBus ? sharedRuntime(has("--show") && !headless) : undefined });
+  const jail: WinJail & { plainPrefix?: string[] } = WIN
+    ? winHomeJail(RUN_DIR, homeDir, BUN, { writable: jailPaths.writable, readable: jailPaths.readable, secrets: checkoutSecrets(REPO) })
+    : MAC ? macHomeJail(RUN_DIR, jailPaths) : homeJail(RUN_DIR, homeDir, dataDir, { ...jailPaths, runtimeShares: privateBus ? sharedRuntime(has("--show") && !headless) : undefined });
   if (!jail.prefix) fail(`no home jail (${jail.status}), so agents in the test copy could read your personal files and write anywhere in your real home. Fix that, or start with STELLA_VERIFY_HOME_JAIL=0 to run without one.`);
   const jailPrefix = jail.prefix ?? [];
+  if (WIN && jailPrefix.length) {
+    // The run's home is the copy's whole profile: what Windows programs read for "the user's folders" points there.
+    const local = path.join(homeDir, "AppData", "Local");
+    const roaming = path.join(homeDir, "AppData", "Roaming");
+    const runTmp = path.join(RUN_DIR, "tmp");
+    for (const dir of [local, roaming, runTmp]) mkdirSync(dir, { recursive: true });
+    // Stella's runtimes (Bun, git) where the launcher keeps them, under the run's LOCALAPPDATA (read-only to the account).
+    const runtimes = path.join(local, "Stella", "runtimes");
+    if (!existsSync(runtimes) && existsSync(path.join(launcherRoot(), "runtimes"))) { mkdirSync(path.dirname(runtimes), { recursive: true }); symlinkSync(path.join(launcherRoot(), "runtimes"), runtimes, "junction"); }
+    Object.assign(env, {
+      HOME: homeDir, USERPROFILE: homeDir, HOMEDRIVE: homeDir.slice(0, 2), HOMEPATH: homeDir.slice(2), LOCALAPPDATA: local, APPDATA: roaming,
+      TEMP: runTmp, TMP: runTmp, TMPDIR: runTmp, USERNAME: jail.account!.user,
+      // The shared Bun cache is read-only to the account: the copy's installs fill its own.
+      BUN_INSTALL_CACHE_DIR: path.join(homeDir, ".bun", "install", "cache"),
+    });
+    delete env.MISE_DATA_DIR;
+    // The account's process gets exactly this environment (headless runs too): Windows' own variables come along.
+    for (const key of ["SystemRoot", "windir", "ComSpec", "PATHEXT", "ProgramFiles", "ProgramFiles(x86)", "ProgramData", "CommonProgramFiles", "CommonProgramFiles(x86)", "CommonProgramW6432", "ProgramW6432", "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE", "PROCESSOR_IDENTIFIER", "OS", "SystemDrive", "PUBLIC", "ALLUSERSPROFILE", "COMPUTERNAME"]) {
+      if (process.env[key] && env[key] === undefined) env[key] = process.env[key]!;
+    }
+    // PATH folders inside the real home that weren't handed in would only fail: they go.
+    const realHome = canonicalPath(realUserHome());
+    const inShared = (dir: string) => (jail.shared ?? []).some((root) => isUnder(root)(canonicalPath(dir)));
+    env.PATH = (env.PATH ?? "").split(path.delimiter).filter((dir) => dir && (!isUnder(realHome)(canonicalPath(dir)) || inShared(dir))).join(path.delimiter);
+  }
   // The jail's command, to run anything else exactly where the copy runs: `jq -r '.[]' <run>/home-jail.json`.
   if (jailPrefix.length) writeFileSync(path.join(RUN_DIR, "home-jail.json"), JSON.stringify(jailPrefix));
   if (MAC && jailPrefix.length && chromium.binary) env.STELLA_RUNE_CHROMIUM = macUnsandboxedChromium(RUN_DIR, chromium.binary);
@@ -929,7 +1077,7 @@ async function start() {
     ? `The copy's browser won't start: Chrome's own sandbox can't run inside the home jail, and with ${env.STELLA_RUNE_CHROMIUM ? `STELLA_RUNE_CHROMIUM=${env.STELLA_RUNE_CHROMIUM}` : "no Chrome or Chromium in /Applications"} it would download one that starts sandboxed. Install Google Chrome or set STELLA_RUNE_CHROMIUM to a browser's path.`
     : undefined;
   // Inside the jail /tmp is the run's own; a TMPDIR from this shell (often inside the real home) isn't there.
-  if (jailPrefix.length && !MAC) env.TMPDIR = "/tmp";
+  if (jailPrefix.length && !MAC && !WIN) env.TMPDIR = "/tmp";
   // --open-url <stella://…>: start Stella the way the system does for a link (its launch argument).
   const openUrl = flag("--open-url");
   if (openUrl && !/^stella:\/\//i.test(openUrl)) fail("--open-url takes a stella:// link.");
@@ -942,7 +1090,12 @@ async function start() {
   const unseen = MAC && !headless && !has("--show");
   const launch = (command: string[], stdio: ("ignore" | number)[]) => {
     const [bin, ...rest] = [...jailPrefix, ...command];
-    const child = spawn(bin!, rest, { cwd: REPO, env, stdio, detached: true });
+    // Windows home jail: the copy's working folder and its whole environment go to the broker in its spec (a file of
+    // this user's only); the broker itself starts outside the checkout with Windows' basics alone.
+    if (WIN && jail.spec) writeFileSync(jail.spec, JSON.stringify({ account: TEST_ACCOUNT_RECORD, cwd: REPO, env } satisfies LaunchSpec));
+    const child = WIN && jail.spec
+      ? spawn(bin!, rest, { cwd: path.dirname(jail.spec), env: winBrokerEnv(), stdio, detached: true })
+      : spawn(bin!, rest, { cwd: REPO, env, stdio, detached: true });
     child.on("error", (error) => { spawnError = `${bin}: ${error.message}`; });
     child.unref();
     return child.pid ?? 0;
@@ -957,8 +1110,9 @@ async function start() {
     const h = Number(process.env.H ?? 940);
     if (WIN) {
       env.RUNE_OPEN_INACTIVE = "1";
-      for (const key of ["SystemRoot", "SYSTEMROOT", "windir", "ComSpec", "PATHEXT", "TEMP", "TMP", "LOCALAPPDATA", "APPDATA", "USERPROFILE", "ProgramFiles", "ProgramFiles(x86)", "ProgramData"]) {
-        if (process.env[key]) env[key] = process.env[key]!;
+      // In the home jail TEMP, LOCALAPPDATA and APPDATA are already the run's own (set above).
+      for (const key of ["SystemRoot", "SYSTEMROOT", "windir", "ComSpec", "PATHEXT", "TEMP", "TMP", "LOCALAPPDATA", "APPDATA", "USERPROFILE", "ProgramFiles", "ProgramFiles(x86)", "ProgramData", "CommonProgramFiles", "CommonProgramFiles(x86)", "CommonProgramW6432", "ProgramW6432", "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE", "OS", "SystemDrive"]) {
+        if (process.env[key] && env[key] === undefined) env[key] = process.env[key]!;
       }
       env.USERPROFILE = homeDir;
       // A Windows profile always has these; Chromium refuses its debugging pipe in a home without them.
@@ -1050,7 +1204,7 @@ async function start() {
   closeSync(log);
   const born = (() => { try { const table = processTable(); return Object.fromEntries(Object.entries(pids).map(([name, pid]) => [name, table.get(pid)?.born ?? 0])); } catch { return {}; } })();
   const startArgs = args.filter((a, i) => !["--keep-data"].includes(a) && args[i - 1] !== "--email" && a !== "--email");
-  const run: Run = { runDir: RUN_DIR, dataDir, userDataDir, homeDir, evidenceDir, ctlPort, display, slot, unseen: unseen || undefined, homeJail: jail.status, ...(jail.shared?.length ? { homeShared: jail.shared } : {}), runMark, muted, engine: engineChoice, sink, pids, born, headless, account: minted ? { email: minted.email, plan: minted.plan } : undefined, startedAt: new Date().toISOString(), startArgs };
+  const run: Run = { runDir: RUN_DIR, dataDir, userDataDir, homeDir, evidenceDir, ctlPort, display, slot, unseen: unseen || undefined, homeJail: jail.status, ...(jail.shared?.length ? { homeShared: jail.shared } : {}), ...(jail.job && jail.spec && jail.account ? { winJail: { job: jail.job, spec: jail.spec, account: jail.account.sid, granted: [RUN_DIR, evidenceDir] } } : {}), runMark, muted, engine: engineChoice, sink, pids, born, headless, account: minted ? { email: minted.email, plan: minted.plan } : undefined, startedAt: new Date().toISOString(), startArgs };
   writeFileSync(POINTER, JSON.stringify(run, null, 1));
   sinkRecorded = true;
   const deadline = Date.now() + 90_000;
@@ -1062,10 +1216,11 @@ async function start() {
   const ready = await fetch(`http://127.0.0.1:${ctlPort}/health`).then((r) => r.ok).catch(() => false);
   const warnings = [
     ...(engineChoice?.note ? [engineChoice.note] : []),
-    ...(!WIN && !jail.status.startsWith("on") ? [`Agents in the test copy can still read your personal files and write the real home (~/.stella included) by absolute path: home jail ${jail.status}`] : []),
+    ...(WIN && jail.status === WIN_NO_ACCOUNT ? [`Windows has no home jail yet: agents in this test copy can read your personal files by absolute path. Don't let a copy's AI look for "your" files here. To jail copies, run \`bun packages/desktop-rune/scripts/session.ts windows-account\` once (one administrator approval).`] : []),
+    ...(!jail.status.startsWith("on") && jail.status !== WIN_NO_ACCOUNT ? [`Agents in the test copy can still read your personal files and write the real home (~/.stella included) by absolute path: home jail ${jail.status}`] : []),
     ...(tools.refused.length ? [`Not shared into the run (personal folders): ${tools.refused.join(", ")}`] : []),
     ...(chromiumNote ? [chromiumNote] : []),
-    ...(WIN ? ["Windows has no home jail yet: agents in this test copy can read your personal files by absolute path. Don't let a copy's AI look for \"your\" files here."] : []),
+    ...(WIN && jailPrefix.length ? [`The copy runs as ${jail.account!.user} on a desktop of its own: it can't open your files, registry, processes or windows.`] : []),
     ...(!MAC && !WIN && has("--real-desktop") ? ["--real-desktop gives the copy your session bus and runtime folder (systemd, keyring, portals): programs it asks them to start run outside the home jail."] : []),
   ];
   console.log(JSON.stringify({ ...run, ready, log: path.join(RUN_DIR, "host.log"), ...(sweptRuns.length ? { sweptRuns } : {}), ...(warnings.length ? { warnings } : {}) }, null, 1));
@@ -1328,6 +1483,10 @@ async function stop(keepData = has("--keep-data")): Promise<Run | null> {
   for (let i = 0; i < 50 && anyAlive(); i++) await Bun.sleep(100);
   if (remaining().length) signal("SIGKILL");
   for (let i = 0; i < 20 && anyAlive(); i++) await Bun.sleep(100);
+  // Windows home jail: the copy's processes are the test account's, which this user can't signal (alive() can't see
+  // them either). They all sit in the run's job: ended here, from this side, and waited for until it is empty (a job
+  // already gone ended with its broker). Anything short of that throws, and the run's record stays for another stop.
+  if (WIN && run.winJail) endJob(run.winJail.job);
   // What the copy started and that outlived its parent (a helper's exiftool, a build an agent's shell left
   // running) is no longer under the tree above; its inherited mark finds it. Runs from before the mark: its data dir.
   const mark = run.runMark ? `STELLA_RUNE_RUN_MARK=${run.runMark}` : `STELLA_DATA_DIR=${run.dataDir}`;
@@ -1342,6 +1501,12 @@ async function stop(keepData = has("--keep-data")): Promise<Run | null> {
   if (left.length) throw new Error(`Run ${runName} did not stop: ${left.map((p) => p.pid).join(", ")}`);
   // Its record stays when the unload can't be confirmed, so `stop` can be run again for it.
   if (!releaseRunSink(RUN_DIR, run.sink)) throw new Error(`Run ${runName} stopped, but its private audio sink ${run.sink?.name} (module ${run.sink?.module}) could not be unloaded; run stop again.`);
+  if (WIN && run.winJail) {
+    // The account's grants on the run folder and its evidence go with the run; the checkout's and the tools' stay.
+    const revokeFailed = winRevoke({ user: "", sid: run.winJail.account, password: "" }, run.winJail.granted);
+    if (revokeFailed.length) throw new Error(`Run ${runName} stopped, but the test account's access could not be taken back: ${revokeFailed.join("; ")}; run stop again.`);
+    rmSync(run.winJail.spec, { force: true });
+  }
   const stopped = { ...run };
   rmSync(POINTER, { force: true });
   const claudeLoginRemoved = removeBorrowedClaudeLogin(path.join(RUN_DIR, "provider-homes", "claude"));
@@ -1356,6 +1521,19 @@ async function stop(keepData = has("--keep-data")): Promise<Run | null> {
   }
   console.log(JSON.stringify({ stopped: run.pids, appExitMs, lingeringAfterQuit: lingering, ...(strays.length ? { strays: strays.map((p) => ({ pid: p.pid, command: p.command.split(/\s+/).slice(0, 3).join(" ") })) } : {}), evidenceDir: run.evidenceDir, ...(logs ? { logs } : {}), runDir: keepData ? RUN_DIR : "deleted", ...(claudeLoginRemoved ? { claudeLoginRemoved } : {}) }));
   return stopped;
+}
+
+/** Windows: makes (or repairs) the local account test copies run as, with one administrator approval (UAC). */
+async function windowsAccount() {
+  if (!WIN) fail("windows-account is for Windows; Linux and macOS jail copies without another account.");
+  const script = path.join(import.meta.dir, "windows-test-account.ps1");
+  const ps = (value: string) => `'${value.replaceAll("'", "''")}'`;
+  console.error("session: asking Windows for administrator approval (a UAC prompt on this computer's screen) to make the local account stella-test-copy…");
+  const r = spawnSync("powershell", ["-NoProfile", "-Command", `try { $p = Start-Process powershell -Verb RunAs -Wait -PassThru -WindowStyle Hidden -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File',${ps(`"${script}"`)},'-Store',${ps(`"${TEST_ACCOUNT_RECORD}"`)}; exit $p.ExitCode } catch { Write-Error $_.Exception.Message; exit 1223 }`], { encoding: "utf8", stdio: ["ignore", "inherit", "inherit"] });
+  if (r.status !== 0) fail(r.status === 1223 ? "the administrator approval was declined or timed out; nothing changed." : `the account setup failed (exit ${r.status}).`);
+  const account = readTestAccount();
+  if (!account) fail(`the setup finished but left no readable record at ${TEST_ACCOUNT_RECORD}.`);
+  console.log(JSON.stringify({ account: account!.user, sid: account!.sid, record: TEST_ACCOUNT_RECORD, denied: account!.denied ?? [] }));
 }
 
 async function restart() {
@@ -1374,10 +1552,11 @@ const commands: Record<string, () => Promise<unknown>> = {
   type: typeText, key: () => key(positional), input: () => input(positional), eval: () => evaluate(rest.filter((a, i) => a !== "--name" && rest[i - 1] !== "--name").join(" ")),
   shot: () => shot(positional ?? path.join(readRun().evidenceDir, `shot-${Date.now()}.png`)), dir: async () => console.log(RUN_DIR),
   desktop: () => desktopCommand(positional),
+  "windows-account": windowsAccount,
 };
 const run = command ? commands[command] : undefined;
 if (!run) {
-  console.error("usage: session.ts start|restart|info|stop|elements|tap|type|key|wait|settle|input|shot|record|eval|desktop|dir (see the header of scripts/session.ts)");
+  console.error("usage: session.ts start|restart|info|stop|elements|tap|type|key|wait|settle|input|shot|record|eval|desktop|dir|windows-account (see the header of scripts/session.ts)");
   process.exit(2);
 }
 await run();

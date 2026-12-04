@@ -414,12 +414,33 @@ const managedUpstreams = (args: {
 };
 
 /**
- * Meta's own API caches a prompt's prefix only on the replica that saw it, and groups calls by
- * `prompt_cache_key`; without one, repeated prefixes miss. The key is the owner and the opening
- * of the first message (the system prompt), so one person's turns share a replica. OpenRouter's
- * encrypted reasoning can be read only by the endpoint that wrote it, so it is dropped.
+ * Names the cache group for a Meta model's prompt: the model and the opening of the first message
+ * (the system prompt), and nothing about who sends it. Stella's system prompts are the same for
+ * every user, so one key lets each person's first call reuse the standing prefix others warmed;
+ * Meta asks for one stable key per shared prefix, since per-user keys lower the hit rate. A
+ * cached prefix is served only to a request that repeats it exactly, so nothing crosses owners.
  */
-const shapeForMetaDirect = async (body: string, ownerId: string): Promise<string> => {
+const sharedPromptCacheKey = async (json: Record<string, unknown>): Promise<string> => {
+  const messages = Array.isArray(json.messages) ? (json.messages as unknown[]) : [];
+  const first = messages[0] as { content?: unknown } | undefined;
+  const opening = JSON.stringify(first?.content ?? "").slice(0, 4_096);
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(`${String(json.model ?? "")}\n${opening}`),
+  );
+  return `stella-${[...new Uint8Array(digest).slice(0, 16)]
+    .map((byte) => byte.toString(16).padStart(2, "0"))
+    .join("")}`;
+};
+
+/**
+ * Meta's own API caches a prompt's prefix only on the replica that saw it, and groups calls by
+ * `prompt_cache_key`; without one, repeated prefixes miss. Retention is asked for 24 hours, so a
+ * conversation picked up after a pause still starts warm (Meta keeps it in memory otherwise, and
+ * evicts it after a few idle minutes). OpenRouter's encrypted reasoning can be read only by the
+ * endpoint that wrote it, so it is dropped.
+ */
+const shapeForMetaDirect = async (body: string): Promise<string> => {
   const json = JSON.parse(body) as Record<string, unknown>;
   const messages = Array.isArray(json.messages) ? (json.messages as unknown[]) : [];
   for (const message of messages) {
@@ -427,17 +448,16 @@ const shapeForMetaDirect = async (body: string, ownerId: string): Promise<string
       delete (message as Record<string, unknown>).reasoning_details;
     }
   }
-  if (typeof json.prompt_cache_key !== "string") {
-    const first = messages[0] as { content?: unknown } | undefined;
-    const opening = JSON.stringify(first?.content ?? "").slice(0, 4_096);
-    const digest = await crypto.subtle.digest(
-      "SHA-256",
-      new TextEncoder().encode(`${ownerId}\n${opening}`),
-    );
-    json.prompt_cache_key = `stella-${[...new Uint8Array(digest).slice(0, 16)]
-      .map((byte) => byte.toString(16).padStart(2, "0"))
-      .join("")}`;
-  }
+  if (typeof json.prompt_cache_key !== "string") json.prompt_cache_key = await sharedPromptCacheKey(json);
+  json.prompt_cache_retention = "24h";
+  return JSON.stringify(json);
+};
+
+/** OpenRouter sends a Meta model's calls with one `prompt_cache_key` to the endpoint replica that holds it. */
+const shapeForOpenRouterMeta = async (body: string): Promise<string> => {
+  const json = JSON.parse(body) as Record<string, unknown>;
+  if (typeof json.prompt_cache_key === "string") return body;
+  json.prompt_cache_key = await sharedPromptCacheKey(json);
   return JSON.stringify(json);
 };
 
@@ -1444,9 +1464,14 @@ export const handleManagedRelay = async (args: ManagedRelayArgs): Promise<Respon
           : {}),
       });
       sentEfforts.set(upstream, sentReasoningEffort(shapedRequest.body));
-      return upstream.provider === "meta" && protocol === "openai-completions"
-        ? { ...shapedRequest, body: await shapeForMetaDirect(shapedRequest.body, claims.sub) }
-        : shapedRequest;
+      if (protocol !== "openai-completions") return shapedRequest;
+      if (upstream.provider === "meta") {
+        return { ...shapedRequest, body: await shapeForMetaDirect(shapedRequest.body) };
+      }
+      if (upstream.provider === "openrouter" && upstream.route.resolvedModel.startsWith("meta/")) {
+        return { ...shapedRequest, body: await shapeForOpenRouterMeta(shapedRequest.body) };
+      }
+      return shapedRequest;
     };
     // The candidate that answered: the model's own first host, or a later one after it refused.
     let served = upstreams[0]!;

@@ -56,6 +56,9 @@ object App : Engine.Callbacks {
   private var reloads = 0
   /** Whether the app is on screen, as TS last heard (`app.visible`). */
   private var visible = true
+  /** Monotonic visibility epoch: guards delayed background purges against a newer foregrounded Activity. */
+  var visibilityEpoch = 0L
+    private set
   /** An activity is showing the app (a process started for a notification has none). */
   val onScreen get() = visible && activity != null
   var dark = false
@@ -230,8 +233,15 @@ object App : Engine.Callbacks {
   fun setVisible(on: Boolean) {
     if (on == visible) return
     visible = on
+    visibilityEpoch += 1
     js?.deliver(JSONObject().put("t", "app.visible").put("visible", on).toString())
     Ota.setOnScreen(on)
+  }
+
+  /** Purges freed native heap pages after V8 compaction only if the app is still in the same background epoch. */
+  fun purgeBackgroundIfEpoch(epoch: Long) {
+    if (visible || epoch != visibilityEpoch || host == 0L) return
+    Engine.nativeRest(host, true)
   }
 
   fun onHostReady(view: RuneView) {
@@ -489,17 +499,29 @@ class MainActivity : ComponentActivity() {
     // Pixel-locked IME animation (API 30+): drives `sme_keyboard_frame` on every animation frame
     // while `sme_keyboard` receives the final target height once on `onStart`, matching iOS
     // `KeyboardWatch` so the composer and chat glide 1:1 with the Android keyboard instead of jumping.
+    val activeImeAnims = HashSet<WindowInsetsAnimation>()
+    rune.onKeyboardFallback = {
+      val d = resources.displayMetrics.density
+      val settled = (root.rootWindowInsets?.getInsets(WindowInsets.Type.ime())?.bottom ?: 0) / d
+      App.keyboard = settled
+      val h = rune.host
+      if (h != 0L && App.surfaceView === rune) {
+        Engine.nativeKeyboard(h, settled)
+      }
+    }
     root.setWindowInsetsAnimationCallback(object : WindowInsetsAnimation.Callback(WindowInsetsAnimation.Callback.DISPATCH_MODE_CONTINUE_ON_SUBTREE) {
       override fun onPrepare(animation: WindowInsetsAnimation) {
         if ((animation.typeMask and WindowInsets.Type.ime()) != 0) {
+          activeImeAnims.add(animation)
           rune.keyboardMoving = true
         }
       }
 
       override fun onStart(animation: WindowInsetsAnimation, bounds: WindowInsetsAnimation.Bounds): WindowInsetsAnimation.Bounds {
         if ((animation.typeMask and WindowInsets.Type.ime()) != 0) {
-          rune.keyboardAnimating = true
-          rune.cancelForKeyboard()
+          activeImeAnims.add(animation)
+          rune.keyboardMoving = true
+          rune.onKeyboardAnimationStart()
           val d = resources.displayMetrics.density
           val visible = root.rootWindowInsets?.isVisible(WindowInsets.Type.ime()) ?: (bounds.upperBound.bottom > 0)
           val target = if (visible) bounds.upperBound.bottom / d else 0f
@@ -534,9 +556,9 @@ class MainActivity : ComponentActivity() {
 
       override fun onEnd(animation: WindowInsetsAnimation) {
         if ((animation.typeMask and WindowInsets.Type.ime()) != 0) {
-          rune.keyboardAnimating = false
-          rune.keyboardMoving = false
-          rune.clearKeyboardWatchdog()
+          activeImeAnims.remove(animation)
+          if (activeImeAnims.isNotEmpty()) return
+          rune.onKeyboardAnimationEnd()
           val d = resources.displayMetrics.density
           val settled = (root.rootWindowInsets?.getInsets(WindowInsets.Type.ime())?.bottom ?: 0) / d
           App.keyboard = settled
@@ -612,7 +634,8 @@ class MainActivity : ComponentActivity() {
       WebSession.appLeft()
       rune.enterBackground()
       App.setVisible(false)
-      App.js?.onMemoryPressure { rune.purgeBackgroundHeap() }
+      val bgEpoch = App.visibilityEpoch
+      App.js?.onMemoryPressure { App.purgeBackgroundIfEpoch(bgEpoch) }
     }
     super.onStop()
   }

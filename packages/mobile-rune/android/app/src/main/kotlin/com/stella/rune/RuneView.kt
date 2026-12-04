@@ -60,13 +60,15 @@ class RuneView(context: Context, private val dark: () -> Boolean) : SurfaceView(
   @Volatile var keyboardMoving = false
   /** True between `onStart` and `onEnd` of an IME `WindowInsetsAnimation`, when `onProgress` drives frames. */
   @Volatile var keyboardAnimating = false
+  /** Called if `keyboardWatchdog` expires without an `onProgress` tick, to reconcile settled insets. */
+  var onKeyboardFallback: (() -> Unit)? = null
   private val keyboardWatchdog = Runnable {
     if (keyboardAnimating) {
       keyboardAnimating = false
+      onKeyboardFallback?.invoke()
       wake()
     }
   }
-  private var cachedPeakRate = 60f
 
   /** True when JS requested a Choreographer-synced `requestAnimationFrame` callback. */
   private var rafWanted = false
@@ -124,23 +126,20 @@ class RuneView(context: Context, private val dark: () -> Boolean) : SurfaceView(
     return pm.currentThermalStatus >= PowerManager.THERMAL_STATUS_SEVERE
   }
 
-  private fun refreshPeakRate(): Float {
-    val d = display ?: return cachedPeakRate
+  private fun peakRefreshRate(): Float {
+    val d = display ?: return 60f
     var maxRate = d.mode?.refreshRate ?: 60f
     for (m in d.supportedModes) {
       if (m.physicalWidth == d.mode.physicalWidth && m.physicalHeight == d.mode.physicalHeight && m.refreshRate > maxRate) {
         maxRate = m.refreshRate
       }
     }
-    cachedPeakRate = maxRate.coerceAtLeast(60f)
-    return cachedPeakRate
+    return maxRate.coerceAtLeast(60f)
   }
-
-  private fun peakRefreshRate(): Float = cachedPeakRate
 
   override fun onAttachedToWindow() {
     super.onAttachedToWindow()
-    refreshPeakRate()
+    accessibility.attach()
     val pm = context.getSystemService(PowerManager::class.java) ?: return
     val l = PowerManager.OnThermalStatusChangedListener { status ->
       main.post { onThermalStatus(status) }
@@ -255,7 +254,7 @@ class RuneView(context: Context, private val dark: () -> Boolean) : SurfaceView(
     lastH = height
     lastScale = s
     askedRate = 0f
-    applyFrameRate(refreshPeakRate())
+    applyFrameRate(peakRefreshRate())
     wake()
   }
 
@@ -291,12 +290,6 @@ class RuneView(context: Context, private val dark: () -> Boolean) : SurfaceView(
     rafWanted = false
     if (host != 0L) Engine.nativeRest(host, true)
     rested = true
-  }
-
-  /** Re-runs background rest/purge after V8 finishes compacting so freed native heap pages return to the OS. */
-  fun purgeBackgroundHeap() {
-    if (!backgrounded || host == 0L) return
-    Engine.nativeRest(host, true)
   }
 
   fun enterForeground() {
@@ -343,7 +336,7 @@ class RuneView(context: Context, private val dark: () -> Boolean) : SurfaceView(
     if (keyboardAnimating) {
       // `WindowInsetsAnimation.Callback.onProgress` already steps one frame per vsync; scheduling
       // a separate VsyncCallback would draw twice in the same vsync and stall vkAcquireNextImageKHR.
-      armKeyboardWatchdog()
+      // Watchdog is armed only by actual IME events (never reset by ordinary wakes).
       return
     }
     scheduled = true
@@ -360,13 +353,16 @@ class RuneView(context: Context, private val dark: () -> Boolean) : SurfaceView(
     main.postDelayed(keyboardWatchdog, KEYBOARD_WATCHDOG_MS)
   }
 
-  fun cancelForKeyboard() {
+  fun onKeyboardAnimationStart() {
+    keyboardAnimating = true
     cancelScheduled()
     main.removeCallbacks(wakeLater)
     armKeyboardWatchdog()
   }
 
-  fun clearKeyboardWatchdog() {
+  fun onKeyboardAnimationEnd() {
+    keyboardAnimating = false
+    keyboardMoving = false
     main.removeCallbacks(keyboardWatchdog)
   }
 
@@ -409,8 +405,11 @@ class RuneView(context: Context, private val dark: () -> Boolean) : SurfaceView(
    */
   fun stepKeyboardFrame() {
     if (host == 0L || !drawing || backgrounded || inFrame) return
+    // Reclaim IME pacing if a previous watchdog timed out while the animation is still active.
+    keyboardAnimating = true
     cancelScheduled()
-    if (keyboardAnimating) armKeyboardWatchdog()
+    main.removeCallbacks(wakeLater)
+    armKeyboardWatchdog()
     val nowNs = System.nanoTime()
     val periodNs = (1e9 / peakRefreshRate()).toLong()
     stepFrame(nowNs, nowNs + periodNs)

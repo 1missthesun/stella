@@ -7,6 +7,7 @@ import type {
 import type { OwnerSnapshot } from "@stella/contracts/turn-plane/owner-snapshot";
 import {
   TURN_PLANE_PROTOCOL,
+  isAgentWorkspaceSize,
   type CloudAgentTurnStartRequest,
   type CloudAgentTurnStartResponse,
   type CloudTurnSource,
@@ -111,7 +112,7 @@ export const turnRequestFromAgentStart = (
   ...(start.originConversationId
     ? { originConversationId: start.originConversationId }
     : {}),
-  ...(start.workspace === "large" ? { workspace: "large" as const } : {}),
+  ...(isAgentWorkspaceSize(start.workspace) ? { workspace: start.workspace } : {}),
   ...(start.agentRole === "orchestrator" && start.orchestratorCli
     ? { agentRole: start.agentRole, orchestratorCli: start.orchestratorCli }
     : {}),

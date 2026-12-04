@@ -1,9 +1,17 @@
-export type InstanceSize = "small" | "heavy" | "large";
+import type { AgentWorkspaceSize } from "@stella/contracts/turn-plane/turn-start";
 
-export const INSTANCE_SIZES: readonly InstanceSize[] = ["small", "heavy", "large"];
+/**
+ * Container sizes, smallest first: each one has at least the vCPU, memory and disk of every size before it.
+ * small is every container's default; heavy is small with a 20 GB disk, for one that ran out of disk; medium and
+ * large are what `spawn_agent` `workspace: "large"` and `"xl"` start with, and large is also where one that ran
+ * out of memory goes. Stored and logged by these names, so they never change meaning.
+ */
+export type InstanceSize = "small" | "heavy" | "medium" | "large";
+
+export const INSTANCE_SIZES: readonly InstanceSize[] = ["small", "heavy", "medium", "large"];
 
 export const isInstanceSize = (value: unknown): value is InstanceSize =>
-  value === "small" || value === "heavy" || value === "large";
+  value === "small" || value === "heavy" || value === "medium" || value === "large";
 
 export type ContainerInstance =
   | "standard-4"
@@ -33,6 +41,13 @@ export const INSTANCE_TIERS: Record<
     memoryBytes: 4 * 1024 ** 3,
     diskBytes: 20_000 * 1000 ** 2,
   },
+  medium: {
+    instance: { vcpu: 2, memoryMib: 8 * 1024, diskMb: 20_000 },
+    instanceType: "custom-2-8g-20g",
+    vCpu: 2,
+    memoryBytes: 8 * 1024 ** 3,
+    diskBytes: 20_000 * 1000 ** 2,
+  },
   large: {
     instance: "standard-4",
     instanceType: "standard-4",
@@ -49,9 +64,14 @@ export const diskClass = (size: InstanceSize): DiskClass =>
     ? "large"
     : "standard";
 
+const WORKSPACE_INSTANCE_SIZES: Record<AgentWorkspaceSize, InstanceSize> = {
+  large: "medium",
+  xl: "large",
+};
+
 export const initialInstanceSize = (args: {
-  workspace?: "large" | undefined;
-}): InstanceSize => (args.workspace === "large" ? "heavy" : "small");
+  workspace?: AgentWorkspaceSize | undefined;
+}): InstanceSize => (args.workspace ? WORKSPACE_INSTANCE_SIZES[args.workspace] : "small");
 
 export const sizeAfterOutOfMemory = (size: InstanceSize): InstanceSize | null =>
   size === "large" ? null : "large";

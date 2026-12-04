@@ -97,7 +97,12 @@ import type {
   TurnEventEvent,
   TurnStartedEvent,
 } from "@stella/contracts/turn-plane/owner-events";
-import { TURN_ATTACHMENTS_MAX, type AgentWorkspaceSize } from "@stella/contracts/turn-plane/turn-start";
+import {
+  AGENT_WORKSPACE_SIZES,
+  isAgentWorkspaceSize,
+  TURN_ATTACHMENTS_MAX,
+  type AgentWorkspaceSize,
+} from "@stella/contracts/turn-plane/turn-start";
 import { parseCloudExecutionSelection } from "../../turn-start-request.js";
 import { normalizeDrivePath } from "./drive.js";
 import { type AgentChangeApplied, agentChangeHooks, appendAgentEvent, endedKind, recordAgentChange, startedKind } from "./agent-events.js";
@@ -589,7 +594,7 @@ const runDispatch = async (ctx: OwnerContext, job: DispatchJob): Promise<void> =
       ...(thread.origin_conversation_id
         ? { originConversationId: thread.origin_conversation_id }
         : {}),
-      ...(dispatchRow?.workspace === "large" ? { workspace: "large" as const } : {}),
+      ...(isAgentWorkspaceSize(dispatchRow?.workspace) ? { workspace: dispatchRow.workspace } : {}),
       lineage: threadLineage(ctx.db, thread),
     });
     ctx.db.run("DELETE FROM agent_dispatch_prompts WHERE turn_id = ?", turn.turn_id);
@@ -6697,7 +6702,7 @@ export const agentThreadsDomain = {
         targetDeviceId: optional(id(256)),
         model: optional(string({ max: 256 })),
         parentThreadId: optional(id()),
-        workspace: optional(literal("large")),
+        workspace: optional(literal(...AGENT_WORKSPACE_SIZES)),
       }),
       handler: spawnFromDesktop,
     },

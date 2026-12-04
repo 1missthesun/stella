@@ -1,16 +1,25 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ComponentType } from "react";
 import { prefersReducedMotion } from "./motion";
+import {
+  AgentsScene,
+  ChangesScene,
+  ComputerScene,
+  DevicesScene,
+  LiquidGlassScene,
+  MemoryScene,
+  type SceneProps,
+} from "./showcase-scenes";
 import s from "./product-showcase.module.css";
 
 type Chapter = {
   id: string;
   label: string;
   summary: string;
-  src: string;
-  poster: string;
   duration: number;
+  heroTime: number;
+  Component: ComponentType<SceneProps>;
 };
 
 const CHAPTERS: readonly Chapter[] = [
@@ -18,165 +27,177 @@ const CHAPTERS: readonly Chapter[] = [
     id: "memory",
     label: "Infinite memory",
     summary: "One chat across Claude, ChatGPT and Gemini that never starts over.",
-    src: "/landing/showcase/memory.mp4",
-    poster: "/landing/showcase/memory.jpg",
-    duration: 10.9,
+    duration: 9.5,
+    heroTime: 4.4,
+    Component: MemoryScene,
   },
   {
     id: "agents",
     label: "Agents & media",
-    summary: "Multiple models teaming up, plus images, video and music.",
-    src: "/landing/showcase/agents.mp4",
-    poster: "/landing/showcase/agents.jpg",
-    duration: 13.8,
+    summary: "Multiple models teaming up, plus images, video and music with zero API keys.",
+    duration: 10.5,
+    heroTime: 7.4,
+    Component: AgentsScene,
   },
   {
     id: "computer",
     label: "Browser & files",
     summary: "Works in your browser, organizes files on your computer, and finishes in the cloud.",
-    src: "/landing/showcase/computer.mp4",
-    poster: "/landing/showcase/computer.jpg",
-    duration: 13.0,
+    duration: 10.5,
+    heroTime: 2.2,
+    Component: ComputerScene,
   },
   {
     id: "teleports",
     label: "Across devices",
     summary: "Start on your phone and move a live task from PC to Mac without stopping.",
-    src: "/landing/showcase/teleports.mp4",
-    poster: "/landing/showcase/teleports.jpg",
-    duration: 18.0,
+    duration: 10.5,
+    heroTime: 1.5,
+    Component: DevicesScene,
   },
   {
     id: "changes-itself",
     label: "Changes itself",
     summary: "Ask for swipeable cards, a departures board or a 3D planet — live, no restart.",
-    src: "/landing/showcase/changes-itself.mp4",
-    poster: "/landing/showcase/changes-itself.jpg",
-    duration: 14.8,
+    duration: 11.0,
+    heroTime: 6.4,
+    Component: ChangesScene,
   },
   {
     id: "liquid-glass",
     label: "Liquid Glass",
     summary: "Real refracting Liquid Glass on macOS, Windows, Linux, iOS and Android.",
-    src: "/landing/showcase/liquid-glass.mp4",
-    poster: "/landing/showcase/liquid-glass.jpg",
-    duration: 17.4,
+    duration: 10.5,
+    heroTime: 3.4,
+    Component: LiquidGlassScene,
   },
 ];
 
+function subscribeReducedMotion(onChange: () => void) {
+  const mql = window.matchMedia("(prefers-reduced-motion: reduce)");
+  mql.addEventListener("change", onChange);
+  return () => mql.removeEventListener("change", onChange);
+}
+
+function getReducedMotionSnapshot() {
+  return prefersReducedMotion();
+}
+
+function getReducedMotionServerSnapshot() {
+  return false;
+}
+
 export function ProductShowcase() {
   const rootRef = useRef<HTMLDivElement>(null);
-  const videoRef = useRef<HTMLVideoElement>(null);
   const fillRef = useRef<HTMLSpanElement>(null);
+  const elapsedRef = useRef(0);
+
+  const reduced = useSyncExternalStore(
+    subscribeReducedMotion,
+    getReducedMotionSnapshot,
+    getReducedMotionServerSnapshot,
+  );
 
   const [index, setIndex] = useState(0);
-  const [near, setNear] = useState(false);
+  const [sceneTime, setSceneTime] = useState(0);
   const [visible, setVisible] = useState(false);
-  const [paused, setPaused] = useState(false);
-  const [reduced, setReduced] = useState(false);
-  const [videoReady, setVideoReady] = useState(false);
+  const [userPaused, setUserPaused] = useState<boolean | null>(null);
 
   const chapter = CHAPTERS[index]!;
-
-  useEffect(() => {
-    const r = prefersReducedMotion();
-    setReduced(r);
-    if (r) setPaused(true);
-  }, []);
+  const ActiveScene = chapter.Component;
+  const paused = userPaused ?? reduced;
+  const displayTime = reduced && userPaused === null && sceneTime === 0 ? chapter.heroTime : sceneTime;
 
   useEffect(() => {
     const el = rootRef.current;
     if (!el) return;
-    const nearIo = new IntersectionObserver(
-      ([entry]) => {
-        if (!entry?.isIntersecting) return;
-        setNear(true);
-        nearIo.disconnect();
-      },
-      { rootMargin: "500px 0px" },
-    );
     const seenIo = new IntersectionObserver(
       ([entry]) => {
-        const on = entry?.isIntersecting ?? false;
-        if (on) setNear(true);
-        setVisible(on);
+        setVisible(entry?.isIntersecting ?? false);
       },
-      { threshold: 0.25 },
+      { threshold: 0.2 },
     );
-    nearIo.observe(el);
     seenIo.observe(el);
-    return () => {
-      nearIo.disconnect();
-      seenIo.disconnect();
-    };
+    return () => seenIo.disconnect();
   }, []);
 
-  const shouldPlay = near && visible && !paused;
-
-  useEffect(() => {
-    const video = videoRef.current;
-    if (!video || !near) return;
-    if (shouldPlay) {
-      const p = video.play();
-      if (p) p.catch(() => undefined);
-    } else {
-      video.pause();
-    }
-  }, [shouldPlay, near, index]);
+  const shouldPlay = visible && !paused;
 
   useEffect(() => {
     if (!shouldPlay) return;
     let raf = 0;
-    const tick = () => {
-      const video = videoRef.current;
-      const fill = fillRef.current;
-      if (video && fill) {
-        const dur = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : chapter.duration;
-        const pct = Math.min(1, Math.max(0, video.currentTime / dur));
-        fill.style.transform = `scaleX(${pct.toFixed(4)})`;
+    let lastTs = performance.now();
+    let lastUiSync = lastTs;
+
+    const tick = (now: number) => {
+      const dt = Math.min(0.1, Math.max(0, (now - lastTs) / 1000));
+      lastTs = now;
+
+      elapsedRef.current += dt;
+      if (elapsedRef.current >= chapter.duration) {
+        elapsedRef.current = 0;
+        if (fillRef.current) fillRef.current.style.transform = "scaleX(0)";
+        setSceneTime(0);
+        setIndex((curr) => (curr + 1) % CHAPTERS.length);
+        return;
       }
+
+      if (fillRef.current) {
+        const pct = Math.min(1, Math.max(0, elapsedRef.current / chapter.duration));
+        fillRef.current.style.transform = `scaleX(${pct.toFixed(4)})`;
+      }
+
+      if (now - lastUiSync >= 45) {
+        lastUiSync = now;
+        setSceneTime(elapsedRef.current);
+      }
+
       raf = requestAnimationFrame(tick);
     };
+
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
   }, [shouldPlay, chapter.duration, index]);
 
-  const selectChapter = useCallback(
-    (nextIndex: number) => {
-      setPaused(false);
-      setNear(true);
-      if (fillRef.current) fillRef.current.style.transform = "scaleX(0)";
-      if (nextIndex === index) {
-        const video = videoRef.current;
-        if (video) {
-          video.currentTime = 0;
-          const p = video.play();
-          if (p) p.catch(() => undefined);
-        }
-        return;
+  const handleSeek = useCallback(
+    (nextTime: number) => {
+      const clamped = Math.min(chapter.duration - 0.1, Math.max(0, nextTime));
+      elapsedRef.current = clamped;
+      setSceneTime(clamped);
+      if (fillRef.current) {
+        fillRef.current.style.transform = `scaleX(${(clamped / chapter.duration).toFixed(4)})`;
       }
-      setIndex(nextIndex);
-      setVideoReady(false);
     },
-    [index],
+    [chapter.duration],
   );
 
-  const handleEnded = useCallback(() => {
-    setIndex((curr) => (curr + 1) % CHAPTERS.length);
-    setVideoReady(false);
-    if (fillRef.current) fillRef.current.style.transform = "scaleX(0)";
-  }, []);
+  const selectChapter = useCallback(
+    (nextIndex: number) => {
+      const target = CHAPTERS[nextIndex]!;
+      const startAt = reduced ? target.heroTime : 0;
+      elapsedRef.current = startAt;
+      setSceneTime(startAt);
+      if (fillRef.current) {
+        fillRef.current.style.transform = `scaleX(${(startAt / target.duration).toFixed(4)})`;
+      }
+      if (!reduced) setUserPaused(false);
+      if (nextIndex !== index) {
+        setIndex(nextIndex);
+      }
+    },
+    [index, reduced],
+  );
 
   const togglePlay = useCallback(() => {
-    setNear(true);
-    setPaused((p) => !p);
-  }, []);
+    setUserPaused((p) => !(p ?? reduced));
+  }, [reduced]);
 
   return (
     <div ref={rootRef} className={s.showcase} aria-label="Stella in action">
       <div className={s.stage}>
         <div
           className={s.frame}
+          data-chapter={chapter.id}
           role="button"
           tabIndex={0}
           aria-label={paused ? `Play ${chapter.label}` : `Pause ${chapter.label}`}
@@ -188,32 +209,8 @@ export function ProductShowcase() {
             }
           }}
         >
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img
-            src={chapter.poster}
-            alt={chapter.summary}
-            width={1280}
-            height={720}
-            decoding="async"
-            fetchPriority="high"
-            className={s.poster}
-          />
-          {near ? (
-            <video
-              key={chapter.id}
-              ref={videoRef}
-              className={s.video}
-              data-ready={videoReady ? "1" : "0"}
-              src={chapter.src}
-              poster={chapter.poster}
-              muted
-              playsInline
-              preload="auto"
-              onLoadedData={() => setVideoReady(true)}
-              onPlaying={() => setVideoReady(true)}
-              onEnded={handleEnded}
-            />
-          ) : null}
+          <ActiveScene key={chapter.id} time={displayTime} paused={paused} reduced={reduced} onSeek={handleSeek} />
+
           {paused && reduced ? (
             <span className={s.playOverlay} aria-hidden="true">
               <svg viewBox="0 0 16 16">

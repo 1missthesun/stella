@@ -4,6 +4,7 @@ import type {
   NodeReplKernelManagerOptions,
 } from "../../computer-use/kernel.js";
 import { AGENT_IDS } from "@stella/contracts/agent-runtime";
+import { slimWorkerHarness } from "@stella/contracts/worker-harness";
 import { TOOL_RESULT_AUTHORIZED_IMAGES, type ToolDefinition } from "../types.js";
 import { CODE_TOOL_NAME } from "../code-tool.js";
 import { browserApiHint } from "../../browser-use/api-hints.js";
@@ -168,6 +169,27 @@ export const createCodeTool = (options: CodeToolOptions): ToolDefinition => {
           : undefined;
       try {
         const registry = await resolveRegistry();
+        // Code mode: a new cell waits for one still running (up to 2 min) and reports its output first,
+        // instead of failing with "one cell at a time".
+        let earlier: ReturnType<typeof resultForObservation> | undefined;
+        if (hasCode && slimWorkerHarness()) {
+          const runningId = await registry.runningCellFor(context);
+          if (runningId) {
+            const waited = await registry.waitCell(runningId, context, {
+              waitMs: 120_000,
+              ...(extras?.signal ? { signal: extras.signal } : {}),
+            });
+            earlier = resultForObservation(waited, false);
+            if (await registry.runningCellFor(context)) {
+              const text = String((earlier as { result?: unknown }).result ?? (earlier as { error?: unknown }).error ?? "");
+              return {
+                ...earlier,
+                error: undefined,
+                result: `Cell ${runningId} is still running, so this code did not run. Its output so far:\n${text}`,
+              };
+            }
+          }
+        }
         const observation = hasCode
           ? await registry.startCell(args.code as string, context, {
               ...(timeoutMs !== undefined ? { timeoutMs } : {}),
@@ -183,10 +205,15 @@ export const createCodeTool = (options: CodeToolOptions): ToolDefinition => {
               ...(extras?.signal ? { signal: extras.signal } : {}),
               ...(extras?.onHeld ? { onHeld: extras.onHeld } : {}),
             });
-        return resultForObservation(
+        const result = resultForObservation(
           observation,
           hasCellId && args.terminate === true,
         );
+        if (!earlier) return result;
+        const before = `The earlier cell finished first. Its output:\n${String((earlier as { result?: unknown }).result ?? (earlier as { error?: unknown }).error ?? "(none)")}\n\nThis cell:\n`;
+        return "error" in result && result.error !== undefined
+          ? { ...result, error: `${before}${result.error}` }
+          : { ...result, result: `${before}${String((result as { result?: unknown }).result ?? "")}` };
       } catch (error) {
         return {
           error: error instanceof Error ? error.message : String(error),

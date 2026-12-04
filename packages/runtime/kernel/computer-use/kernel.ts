@@ -159,6 +159,8 @@ const browserDownloadsDir = (
 
 const DEFAULT_EVAL_TIMEOUT_MS = 11 * 60_000;
 const DEFAULT_COMMAND_TIMEOUT_MS = 30_000;
+/** Code mode: a cell waits this long before handing back, longer than `sh`'s own 2-minute foreground wait. */
+const SLIM_CELL_YIELD_MS = 150_000;
 const DEFAULT_IDLE_TIMEOUT_MS = 4 * 60 * 60_000;
 const DEFAULT_KERNEL_DISPOSE_TIMEOUT_MS = 10_000;
 const DEFAULT_COMPLETED_CELL_RETENTION_MS = 5 * 60_000;
@@ -3515,7 +3517,7 @@ export class NodeReplKernelRegistry {
     return await this.whileObserving(cell, options.onHeld, () =>
       this.observeCell(
         cell,
-        options.yieldTimeMs ?? 30_000,
+        options.yieldTimeMs ?? (slimWorkerHarness() ? SLIM_CELL_YIELD_MS : 30_000),
         options.signal,
         undefined,
         false,
@@ -3544,6 +3546,13 @@ export class NodeReplKernelRegistry {
       stop();
       if (told) onHeld(false);
     }
+  }
+
+  /** The cell still running for this caller's kernel, if any. */
+  async runningCellFor(context: ToolContext): Promise<string | undefined> {
+    this.pruneCells();
+    const { id } = await this.resolveKernel(context);
+    return this.runningCellByOwner.get(id);
   }
 
   async waitCell(

@@ -96,7 +96,8 @@ pub fn children(s: &Win, eng: &Engine, id: u32, n: &Node, mut e: El) -> El {
         };
         let closing = eng.tree.closing.contains_key(&id);
         let clipped = closing || !crate::fx::ride_settled(id);
-        let opacity_node = ride_opacity_on_clip.then_some(n.children[0]);
+        // Lazily: a closing popover may have no children left.
+        let opacity_node = n.children.first().copied().filter(|_| ride_opacity_on_clip);
         let w = crate::fx::ride_clip(style::apply(w, &inner_layout(&n.props)), id, n.props.radius.unwrap_or(0.0), clipped, opacity_node);
         // A popover that isn't its button's own glass lets its content go at once as it closes,
         // as `build_node` does for other closing glass.

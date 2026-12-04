@@ -60,6 +60,14 @@ pub fn view(s: &Win, cx: &mut Cx<Win>) -> El {
 
 fn view_inner(s: &Win, cx: &mut Cx<Win>) -> El {
     let dark = cx.system_dark();
+    // What the OS reports, read before Stella's own Reduce motion setting (motion.rs) overrides
+    // what the window does with it, as on desktops; the host is told the OS's own preference.
+    let system_reduced = cx.system_reduced_motion();
+    match crate::motion::pref() {
+        crate::motion::Pref::On => cx.reduced_motion(true),
+        crate::motion::Pref::Off => cx.reduced_motion(false),
+        crate::motion::Pref::System => {}
+    }
     let node = s.node;
     #[cfg(any(target_os = "ios", target_os = "android"))]
     crate::webview::begin_build(node);
@@ -111,7 +119,7 @@ fn view_inner(s: &Win, cx: &mut Cx<Win>) -> El {
         }
         root
     });
-    note_state(node, dark, safe, [cx.system_reduced_transparency(), cx.system_increased_contrast(), cx.system_contrast().is_some(), cx.system_reduced_motion()]);
+    note_state(node, dark, safe, [cx.system_reduced_transparency(), cx.system_increased_contrast(), cx.system_contrast().is_some(), system_reduced]);
     // As in CSS, a change lands at once unless its element asks for motion (`motion`, `layout`).
     let root = root.motion(rune::Spring::NONE);
     root.on_layout(move |s: &mut Win, r: [f32; 4]| {

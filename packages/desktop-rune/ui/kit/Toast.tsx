@@ -8,6 +8,8 @@ import { legibleGlass } from "./legible-glass";
 export type ToastAction = { label: string; onClick: () => void };
 export type ToastDetail = { label: string; text: string };
 export type ToastOptions = {
+  /** Optional explicit dedupe key; pass a unique receipt id when distinct toasts may share title/description. */
+  key?: string;
   title?: string;
   description?: string;
   detail?: ToastDetail;
@@ -40,7 +42,7 @@ export function dismissToast(id: string): void {
 /** desktop-ui's `showToast`: same options, same dedupe (variant + title + description) and 4 s default. */
 export function showToast(options: ToastOptions | string): string {
   const opts = typeof options === "string" ? { description: options } : options;
-  const dedupe = `${opts.variant ?? "default"}::${opts.title ?? ""}::${opts.description ?? ""}`;
+  const dedupe = opts.key ?? `${opts.variant ?? "default"}::${opts.title ?? ""}::${opts.description ?? ""}`;
   const existing = keys.get(dedupe);
   const id = existing ?? Math.random().toString(36).substring(2, 9);
   if (existing) {

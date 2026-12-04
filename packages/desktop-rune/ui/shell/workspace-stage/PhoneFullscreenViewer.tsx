@@ -935,7 +935,7 @@ function FilenameOptionsMenu({
           <OptionsMenuRow
             id="phone-viewer-menu-delete"
             icon={Icons.stella.Trash2}
-            label={armed ? "Tap again to delete" : "Delete"}
+            label={armed ? tr("mobile.activityHub.files.tapAgainToDelete") : tr("mobile.common.delete")}
             destructive
             onPress={onDelete}
           />

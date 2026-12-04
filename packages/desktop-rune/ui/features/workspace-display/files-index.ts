@@ -147,6 +147,43 @@ export const forgetArtifactFileEntry = (id: string): void => {
   publishArtifactEntries();
 };
 
+/**
+ * Drops historical open-file artifact entries whose Drive file or folder was just deleted, so a
+ * previously opened file cannot resurface as a ghost row after live deletion.
+ */
+export const forgetArtifactFileEntriesByDrive = (
+  deleted: ReadonlyArray<{ path: string; kind: "file" | "folder" }>,
+  owner: string | null,
+): void => {
+  if (deleted.length === 0) return;
+  const toRemove: string[] = [];
+  for (const entry of artifactEntries) {
+    const entryOwner = entry.payload?.cloudDriveOwner ?? null;
+    if (entryOwner !== owner) continue;
+    const raw = entry.payload?.cloudDrivePath;
+    if (!raw) continue;
+    const isFolder = entry.kind === "folder" || entry.payload?.kind === "folder" || raw.endsWith("/");
+    const clean = raw.trim().replace(/^\/+/, "").replace(/\/+$/, "");
+    const hit = deleted.some((item) =>
+      item.kind === "file"
+        ? !isFolder && clean === item.path
+        : (isFolder && clean === item.path) || clean.startsWith(`${item.path}/`),
+    );
+    if (hit) toRemove.push(entry.id);
+  }
+  if (toRemove.length === 0) return;
+  for (const id of toRemove) {
+    const existing = artifactEntriesById.get(id);
+    if (!existing) continue;
+    artifactEntries.splice(artifactEntries.indexOf(existing), 1);
+    artifactEntriesById.delete(id);
+    removedIds.add(id);
+  }
+  persistRemovedIds();
+  persistArtifactEntries();
+  publishArtifactEntries();
+};
+
 export const getFileEntries = (): ReadonlyArray<FileEntry> => snapshot;
 
 export const getFileEntryById = (id: string): FileEntry | undefined =>

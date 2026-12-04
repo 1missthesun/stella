@@ -237,17 +237,60 @@
         "title": "This conversation"
       },
       "files": {
+        "alreadyDeleted": "Already deleted",
+        "deleteFailed": "Couldn't delete",
+        "deleteFolder": "Delete folder",
+        "deleteFolderLabel": "Delete folder {name}",
+        "deleteForever": "Delete forever",
+        "deleteForeverConfirmTitle": "Delete “{name}” forever?",
+        "deleteForeverFileConfirm": "This file will be permanently deleted. This can't be undone.",
+        "deleteForeverFolderConfirm": "This folder and its {count} will be permanently deleted. This can't be undone.",
+        "deleteForeverItemLabel": "Delete {name} forever",
+        "deletedMany": "Deleted {count} items",
+        "deletedOne": "Deleted “{name}”",
         "empty": "Files from Stella show up here.",
         "emptyFiltered": "No files match.",
-        "loadFailed": "Couldn’t load some of your files.",
+        "emptyTrash": "Empty",
+        "emptyTrashConfirmMessage": "All {count} ({size}) in Recently deleted will be permanently deleted. This can't be undone.",
+        "emptyTrashConfirmTitle": "Empty Recently deleted?",
+        "emptyTrashLabel": "Empty Recently deleted",
+        "emptyingTrash": "Emptying…",
+        "fileChangedBeforeDelete": "This file changed before it could be deleted. Review it and try again.",
         "filterAll": "All files",
         "filterLabel": "Filter and sort files",
+        "loadFailed": "Couldn't load your files.",
+        "moreActionsLabel": "More actions for {name}",
+        "recentlyDeleted": "Recently deleted",
+        "restore": "Restore",
+        "restoreFailed": "Couldn't restore",
+        "restoreItemLabel": "Restore {name}",
+        "restoreRenamedMany": "{count} files were put back under new names, beside the files that took their places.",
+        "restoreRenamedOne": "1 file was put back under a new name, beside the file that took its place.",
+        "restoredMany": "Restored {count} items",
+        "restoredOne": "Restored to {path}",
+        "restoredRenamed": "Restored under a new name",
         "searchPlaceholder": "Search files",
         "sortName": "Name",
         "sortNewest": "Newest first",
         "sortOldest": "Oldest first",
         "sourceCloud": "Cloud",
         "sourceUpload": "Sent by you",
+        "tapAgainToDelete": "Tap again to delete",
+        "trashAccountChanged": "Your account changed. Try again from the current account.",
+        "trashDaysAgo": "{count} days ago",
+        "trashDaysLeft": "{count} days left",
+        "trashDeletedWhen": "deleted {when}",
+        "trashEmpty": "Files you delete from Stella Drive stay here before they're gone.",
+        "trashGoesToday": "goes today",
+        "trashHoursAgo": "{count} h ago",
+        "trashJustNow": "just now",
+        "trashLoadFailed": "Couldn't load Recently deleted.",
+        "trashMinutesAgo": "{count} min ago",
+        "trashPeerUnavailable": "That computer isn't connected right now.",
+        "trashRetentionEmpty": "Kept up to {days} days, or removed sooner if Recently deleted reaches your plan's storage limit.",
+        "trashRetentionSummary": "{count} · {size} · Kept up to {days} days, or removed sooner if Recently deleted reaches your plan's storage limit.",
+        "trashStale": "Reconnect to manage Recently deleted.",
+        "tryAgainSoon": "Try again in a moment.",
         "types": {
           "all": "All",
           "images": "Images",
@@ -258,6 +301,7 @@
           "pages": "Pages",
           "other": "Other"
         },
+        "undo": "Undo",
         "viewGrid": "Grid view",
         "viewList": "List view"
       },
@@ -301,6 +345,16 @@
         "tomorrow": "Tomorrow",
         "earlierThisMonth": "Earlier this month"
       }
+    },
+    "aiConsent": {
+      "title": "Stella uses AI to reply",
+      "body": "Your messages, files and voice audio go through Stella's cloud or your paired computer to the AI providers you use, like OpenAI, Anthropic and Google, or any you connect.",
+      "bodySelfHosted": "Your messages, files and voice audio go only to your own server and the AI providers set up on it, never to Stella's cloud.",
+      "bodyComputer": "Your messages and files go straight to your paired computer, not Stella's cloud, then to the AI providers its Stella uses, like OpenAI, Anthropic and Google.",
+      "selfHost": "You can also self-host.",
+      "privacy": "Privacy Policy",
+      "agree": "Continue",
+      "decline": "Not now"
     },
     "apps": {
       "empty": "Apps Stella builds for you live here.",
@@ -426,6 +480,7 @@
       "useAccount": "Use this account"
     },
     "login": {
+      "updatedSignInAgain": "Stella was updated. Sign in again to pick up where you left off.",
       "appleCompleteFailed": "Apple sign-in could not complete.",
       "appleNoToken": "Apple did not return an identity token.",
       "appleStartFailed": "Apple sign-in could not start.",
@@ -816,7 +871,9 @@
       "useBackgroundColorLabel": "Use {name} background color",
       "useBackgroundLabel": "Use {name} background",
       "useThemeLabel": "Use {name} theme",
-      "voiceSection": "Voice"
+      "voiceSection": "Voice",
+      "shareDiagnostics": "Share diagnostics",
+      "shareDiagnosticsSub": "Saves crash and performance reports to your Drive."
     },
     "sidebar": {
       "searchPlaceholder": "Search activity and files",
@@ -866,6 +923,52 @@
       "useSavedInstead": "Use the saved one instead",
       "needsFromYou": "Nothing is saved for this yet, so Stella needs it from you."
     },
+    "push": {
+      "channel": {
+        "default": "Notifications",
+        "email": "Email",
+        "reminders": "Reminders",
+        "userAsk": "Questions from Stella",
+        "userAskBreakthrough": "Urgent questions from Stella"
+      },
+      "doneFailed": "Couldn't mark it done",
+      "failed": "Couldn't finish that",
+      "reminderGone": "That reminder is gone.",
+      "retry": "Try again",
+      "snoozeFailed": "Couldn't snooze it"
+    },
+    "legacyUnsent": {
+      "discard": "Discard",
+      "fileGone": "{name} (no longer on this phone)",
+      "lede": "Stella updated before these went out. Check the chat first: one may already be there.",
+      "noticeMany": "{count} messages from before the update weren't sent",
+      "noticeOne": "A message from before the update wasn't sent",
+      "putBack": "Put in composer",
+      "review": "Review",
+      "title": "Not sent before the update",
+      "toComputer": "To {name}",
+      "toYourComputer": "To your computer"
+    },
+    "reportResponse": {
+      "action": "Report response",
+      "failed": "Couldn't send the report",
+      "lede": "Stella's team will review this reply. Your report includes its text.",
+      "noteLabel": "Anything else",
+      "notePlaceholder": "Anything else we should know (optional)",
+      "reasonLabel": "What's wrong with it?",
+      "reasons": {
+        "dangerous": "Violent or dangerous",
+        "misleading": "False or misleading",
+        "offensive": "Hateful or offensive",
+        "other": "Something else",
+        "sexual": "Sexual content"
+      },
+      "send": "Report",
+      "sending": "Reporting…",
+      "sentBody": "Stella's team will review it.",
+      "sentTitle": "Thanks for reporting this",
+      "title": "Report response"
+    },
     "savedLogins": {
       "allowTitle": "Allow {name}?",
       "notNow": "Not now",
@@ -890,6 +993,17 @@
       "startOverTitle": "Start over?",
       "startOverBody": "This starts a new list with only this phone. Your other devices will each need to be allowed again."
     },
+    "viewLocation": {
+      "decline": "Don't Allow",
+      "estimate": "Stella can estimate your area, about the size of a city, from your internet address. Your internet address is sent to {services} to do this.",
+      "notFound": "Couldn't find that place.",
+      "place": "Or type a city. Only what you type is sent, to {service}, to find it.",
+      "placeLabel": "City",
+      "searchFailed": "Couldn't look that up. Check your connection and try again.",
+      "title": "Share your location with “{view}”?",
+      "useEstimate": "Use My Approximate Location",
+      "usePlace": "Use This City"
+    },
     "views": {
       "share": "Share",
       "publicLinkTitle": "Public link",
@@ -905,6 +1019,7 @@
       "noCamera": "There's no camera here. Type the code instead.",
       "leave": "Leave",
       "intro": "On your computer, open Settings › Account › Connect a device and scan the code it shows. It connects straight to your computer, with no account.",
+      "updatedPairAgain": "Stella was updated and this phone has to pair with your computer again. On your computer, open Settings › Account › Connect a device and scan the code it shows.",
       "cameraDenied": "Stella can't use the camera. Allow it in Settings, or type the code.",
       "invalidCode": "That isn't a pairing code from Stella.",
       "confirmTitle": "Pair with {name}?",

@@ -1,5 +1,8 @@
-import { memo, useEffect, useState } from "react";
-import { useTPlural } from "@/shared/i18n";
+import { memo, useCallback, useEffect, useState } from "react";
+import { useT, useTPlural } from "@/shared/i18n";
+import { Icon } from "../../../../../desktop-rune/ui/kit";
+import { contextMenu } from "../../../../../desktop-rune/ui/chat/context-menu";
+import { glyph } from "../../icons";
 import { GUTTER, PRESS, rt, useRn } from "../../rn";
 import { frameFill } from "./FileThumbnail";
 import type { FolderEntry, FolderPeek } from "./model";
@@ -43,8 +46,19 @@ function Peek({ peek, front }: { peek: FolderPeek; front: boolean }) {
   );
 }
 
-const FolderTile = memo(function FolderTile({ folder, onOpen }: { folder: FolderEntry; onOpen: (path: string) => void }) {
+const FolderTile = memo(function FolderTile({
+  folder,
+  onOpen,
+  onActions,
+  onDelete,
+}: {
+  folder: FolderEntry;
+  onOpen: (path: string) => void;
+  onActions?: (folder: FolderEntry) => void;
+  onDelete?: (folder: FolderEntry) => void;
+}) {
   const c = useRn();
+  const t = useT();
   const tPlural = useTPlural();
   const count = tPlural("shell.appSource.files", folder.count);
   const peeks = folder.peeks.slice(0, FAN.length);
@@ -56,35 +70,76 @@ const FolderTile = memo(function FolderTile({ folder, onOpen }: { folder: Folder
     const timer = setTimeout(() => setSettled(true), 250);
     return () => clearTimeout(timer);
   }, []);
+  const openMenu = useCallback(() => onActions?.(folder), [folder, onActions]);
+  const onContextMenu =
+    onDelete || onActions
+      ? contextMenu(() => [
+          [{ label: t("contextMenu.open"), run: () => onOpen(folder.path) }],
+          ...(folder.canDelete && onDelete ? [[{ label: t("mobile.common.delete"), run: () => onDelete(folder) }]] : []),
+        ])
+      : undefined;
   return (
-    <col id={`phone-files-folder-${folder.path}`} role="button" label={`${folder.name}, ${count}`} focusable w={TILE_WIDTH} shrink={false} {...PRESS} onPress={() => onOpen(folder.path)}>
-      <box w={TILE_WIDTH} h={TILE_HEIGHT} shrink={false} mb={10} radius={18} clip={18} fill={frameFill(c.text, c.dark)} cache={settled}>
-        {peeks.map((peek, index) => {
-          const slot = FAN.at(index - peeks.length)!;
-          return (
-            <box key={peek.key} absolute={{ left: slot.left, top: slot.top }} w={SHEET_WIDTH} h={SHEET_HEIGHT} rotate={slot.rotate * DEG} radius={7} fill={page} shadows={[{ x: 0, y: 3, blur: 7, color: c.dark ? "rgba(0,0,0,0.45)" : "rgba(0,0,0,0.14)" }]}>
-              <col w="full" h="full" radius={7} clip={7} fill={page}>
-                <Peek peek={peek} front={index === peeks.length - 1} />
-              </col>
-            </box>
-          );
-        })}
-      </box>
-      <text {...NAME} color={c.text} maxLines={1}>
-        {folder.name}
-      </text>
-      <text {...COUNT} color={c.textMuted} maxLines={1}>
-        {count}
-      </text>
+    <col id={`phone-files-folder-${folder.path}`} w={TILE_WIDTH} shrink={false}>
+      <col role="button" label={`${folder.name}, ${count}`} focusable w={TILE_WIDTH} shrink={false} {...PRESS} onPress={() => onOpen(folder.path)} onContextMenu={onContextMenu}>
+        <box w={TILE_WIDTH} h={TILE_HEIGHT} shrink={false} mb={10} radius={18} clip={18} fill={frameFill(c.text, c.dark)} cache={settled}>
+          {peeks.map((peek, index) => {
+            const slot = FAN.at(index - peeks.length)!;
+            return (
+              <box key={peek.key} absolute={{ left: slot.left, top: slot.top }} w={SHEET_WIDTH} h={SHEET_HEIGHT} rotate={slot.rotate * DEG} radius={7} fill={page} shadows={[{ x: 0, y: 3, blur: 7, color: c.dark ? "rgba(0,0,0,0.45)" : "rgba(0,0,0,0.14)" }]}>
+                <col w="full" h="full" radius={7} clip={7} fill={page}>
+                  <Peek peek={peek} front={index === peeks.length - 1} />
+                </col>
+              </box>
+            );
+          })}
+        </box>
+      </col>
+      <row w={TILE_WIDTH} align="center" gap={4}>
+        <col role="button" label={`${folder.name}, ${count}`} focusable grow={1} minW={0} {...PRESS} onPress={() => onOpen(folder.path)} onContextMenu={onContextMenu}>
+          <text {...NAME} color={c.text} maxLines={1}>
+            {folder.name}
+          </text>
+          <text {...COUNT} color={c.textMuted} maxLines={1}>
+            {count}
+          </text>
+        </col>
+        {folder.canDelete && onActions ? (
+          <box
+            id={`phone-files-folder-more-${folder.path}`}
+            role="button"
+            label={t("mobile.activityHub.files.moreActionsLabel", { name: folder.name })}
+            focusable
+            w={28}
+            h={28}
+            radius={14}
+            center
+            shrink={false}
+            {...PRESS}
+            onPress={openMenu}
+          >
+            <Icon icon={glyph("ellipsis")} size={16} color={c.textMuted} />
+          </box>
+        ) : null}
+      </row>
     </col>
   );
 });
 
-export function FolderShelf({ folders, onOpen }: { folders: readonly FolderEntry[]; onOpen: (path: string) => void }) {
+export function FolderShelf({
+  folders,
+  onOpen,
+  onActions,
+  onDelete,
+}: {
+  folders: readonly FolderEntry[];
+  onOpen: (path: string) => void;
+  onActions?: (folder: FolderEntry) => void;
+  onDelete?: (folder: FolderEntry) => void;
+}) {
   return (
     <row id="phone-files-folders" scrollX h={SHELF_HEIGHT} shrink={false} mx={-GUTTER} px={GUTTER} pt={4} gap={16}>
       {folders.map((folder) => (
-        <FolderTile key={folder.path} folder={folder} onOpen={onOpen} />
+        <FolderTile key={folder.path} folder={folder} onOpen={onOpen} onActions={onActions} onDelete={onDelete} />
       ))}
     </row>
   );

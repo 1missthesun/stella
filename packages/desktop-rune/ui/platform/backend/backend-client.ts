@@ -145,3 +145,58 @@ export const readBackendAccountSubject = (): string | null =>
 
 /** Whether the backend client reaches this computer's own store (no one is signed in). */
 export const readLocalOwnerMode = (): boolean => localOwnerMode;
+
+/**
+ * A short-lived BackendClient bound to one concrete account epoch + subject (or local-owner mode).
+ * Every token lookup, request send, and 401 retry verifies the same authority is still active, and
+ * switching accounts immediately aborts any in-flight request.
+ */
+export const createAccountBoundClient = (
+  expectedEpoch: number,
+  expectedSubject: string | null,
+): { client: BackendClient; dispose: () => void } | null => {
+  const isCurrent = (): boolean =>
+    expectedSubject !== null
+      ? accountEpoch === expectedEpoch && accountSubject === expectedSubject && accountKey !== null && !localOwnerMode
+      : accountEpoch === expectedEpoch && localOwnerMode;
+
+  if (!isCurrent()) return null;
+
+  const changed = () => new Error("The account changed.");
+  const controller = new AbortController();
+  const unsub = subscribeBackendAccount(() => {
+    if (!isCurrent() && !controller.signal.aborted) controller.abort(changed());
+  });
+
+  const ownToken = async (options?: { force?: boolean }) => {
+    if (!isCurrent()) throw changed();
+    const token = await getToken(options);
+    if (!isCurrent()) throw changed();
+    if (expectedSubject !== null && backendTokenSubject(token) !== expectedSubject) throw changed();
+    return token;
+  };
+
+  const client = new BackendClient({
+    baseUrl,
+    getToken: ownToken,
+    fetch: (input: string, init: RequestInit) => {
+      if (!isCurrent() || controller.signal.aborted) return Promise.reject(changed());
+      const signal =
+        init.signal && typeof AbortSignal !== "undefined" && "any" in AbortSignal
+          ? AbortSignal.any([init.signal, controller.signal])
+          : controller.signal;
+      const merged: RequestInit = { ...init, signal };
+      const owner = localOwnerMode ? localOwnerHost() : null;
+      return owner ? owner.fetch(input, merged) : fetch(input, merged);
+    },
+  });
+
+  return {
+    client,
+    dispose: () => {
+      unsub();
+      if (!controller.signal.aborted) controller.abort();
+      client.dispose();
+    },
+  };
+};

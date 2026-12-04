@@ -64,7 +64,9 @@ export type GlyphName =
   | "share"
   | "speaker-wave"
   | "stop"
-  | "flag";
+  | "flag"
+  | "trash"
+  | "ellipsis";
 
 const GLYPHS: Record<GlyphName, string> = {
   // person.crop.circle
@@ -133,6 +135,10 @@ const GLYPHS: Record<GlyphName, string> = {
   flag: g(`<path d="M5 21.2V3.6"/><path d="M5 4.4c1.7-1 3.5-1.2 5.4-.5l1.9.7c1.9.7 3.9.6 5.7-.4v9.4c-1.8 1-3.8 1.1-5.7.4l-1.9-.7c-1.9-.7-3.7-.5-5.4.5"/>`, 1.7),
   // exclamationmark.circle
   "alert-circle": g(`<circle cx="12" cy="12" r="9"/><path d="M12 7.4v5.6"/><circle cx="12" cy="16.4" r="1.05" fill="currentColor" stroke="none"/>`, 1.7),
+  // trash
+  trash: g(`<path d="M4.5 7h15M9.2 7V5.2c0-.9.7-1.6 1.6-1.6h2.4c.9 0 1.6.7 1.6 1.6V7M6.8 7l.8 12.1c.1 1 .9 1.7 1.9 1.7h5c1 0 1.8-.7 1.9-1.7L17.2 7M10.2 11v5.6M13.8 11v5.6"/>`, 1.65),
+  // ellipsis
+  ellipsis: `<circle cx="5.5" cy="12" r="1.65" fill="currentColor"/><circle cx="12" cy="12" r="1.65" fill="currentColor"/><circle cx="18.5" cy="12" r="1.65" fill="currentColor"/>`,
 };
 
 const cache = new Map<string, IconData>();

@@ -1,9 +1,11 @@
-import { memo, useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
-import { translateNow, useT } from "@/shared/i18n";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { translateNow, useT, useTPlural } from "@/shared/i18n";
 import { useCloudConversationSession } from "@/global/auth/hooks/use-cloud-conversation-session";
-import { useBackendView } from "@/platform/backend/use-backend-view";
+import { readBackendAccountEpoch, readBackendAccountSubject } from "@/platform/backend/backend-client";
+import { useBackendAccountEpoch, useBackendView } from "@/platform/backend/use-backend-view";
 import { forgetArtifactFileEntry, useFileEntries } from "@/features/workspace-display/files-index";
 import { openDisplayPayloadTab } from "@/features/workspace-display/open-payload";
+import { deleteFromDrive, driveFilePath, driveFolderPath } from "@/features/cloud/drive-trash";
 import { removeCanvasHtmlItem } from "@/shell/display/canvas-tab/canvas-items";
 import { removeGeneratedMediaItem } from "@/shell/display/payload-to-tab-spec";
 import type { IndexedView } from "@stella/contracts/backend/view-index";
@@ -12,7 +14,9 @@ import { Icon } from "../../../../desktop-rune/ui/kit";
 import { openIndexedView } from "../../../../desktop-rune/ui/apps/open-indexed-view";
 import { setViewKind, useIndexedViews, viewKindOf } from "../../../../desktop-rune/ui/apps/view-kind";
 import { contextMenu } from "../../../../desktop-rune/ui/chat/context-menu";
+import { alpha, useTokens } from "../../../../desktop-rune/ui/theme";
 import { useViewIcon } from "../../../../desktop-rune/ui/views/ViewRenderer";
+import { phoneSheet, type SheetAction } from "../ask";
 import { glyph } from "../icons";
 import { topBarOverride } from "../topbar-override";
 import { useWindowSize } from "../stage";
@@ -21,6 +25,7 @@ import { EmptyState } from "./EmptyState";
 import { FileThumbnail, frameFill } from "./files/FileThumbnail";
 import { FolderShelf } from "./files/FolderShelf";
 import { columnsFor, FILE_TYPES, fileRows, fileTime, folderEntries, pastSection, shownName, TILE_GAP, type DriveListing, type FileRow, type FileType, type FolderEntry, type SortOrder, type SourceFilter, type TypeFilter } from "./files/model";
+import { RecentlyDeletedView } from "./files/RecentlyDeletedView";
 import { SEARCH_STACK_HEIGHT, SearchStack } from "./files/SearchStack";
 import { filesView, useFilesViewMode } from "./files/top-bar";
 import { TypeStrip, type TypeOption } from "./files/TypeStrip";
@@ -31,6 +36,7 @@ import { TypeStrip, type TypeOption } from "./files/TypeStrip";
 // account's views (all but the ones kept in Apps) are here too, opening live when tapped.
 
 const DRIVE_VIEW_ARGS = { limit: 200 };
+const TRASH_VIEW_ARGS = { limit: 500 };
 const NO_DRIVE: DriveListing[] = [];
 const NO_VIEWS: IndexedView[] = [];
 const ROW_THUMBNAIL = { width: 52, height: 60 };
@@ -45,6 +51,11 @@ const SECTION = TEXT.listSection;
 const TILE_TITLE = rt(16, 600, -0.3, 21);
 const TILE_DETAIL = rt(13.5, 500, 0, 18);
 const EMPTY_FILTERED = rt(15, 500, 0, 21);
+const TRASH_LINK_TITLE = rt(15, 600, -0.2, 20);
+const TRASH_LINK_COUNT = rt(14, 500, 0, 18);
+const FOLDER_DELETE_LABEL = rt(14, 600, -0.1, 18);
+
+const safeId = (key: string): string => key.replace(/[^\w.-]+/gu, "_").slice(-80);
 
 // The rows on screen (the list's `onVisibleRows`), so only files near it fetch their thumbnails.
 let visible = { first: 0, last: 12 };
@@ -69,6 +80,9 @@ function useNearScreen(index: number): boolean {
   return near || seen;
 }
 
+const canDeleteDriveRow = (row: FileRow, driveWritable: boolean): boolean =>
+  driveWritable && row.liveDrive && Boolean(row.drivePath) && !row.driveOwner;
+
 const forget = (row: FileRow) => {
   const entry = row.local;
   if (!entry) return;
@@ -86,13 +100,18 @@ const open = (row: FileRow) => {
   if (row.payload) openDisplayPayloadTab(row.payload);
 };
 
-const fileMenuFor = (row: FileRow) =>
+const fileMenuFor = (row: FileRow, driveWritable: boolean, onDeleteDrive: (row: FileRow) => void) =>
   contextMenu(() => {
     const view = row.view;
+    const deletable = canDeleteDriveRow(row, driveWritable);
     return [
       [{ label: translateNow("contextMenu.open"), run: () => open(row) }],
       ...(view ? [[{ label: translateNow("app.apps.addToApps"), run: () => void setViewKind(view, "app") }]] : []),
-      ...(row.local ? [[{ label: translateNow("contextMenu.removeFromList"), run: () => forget(row) }]] : []),
+      ...(deletable
+        ? [[{ label: translateNow("mobile.common.delete"), run: () => onDeleteDrive(row) }]]
+        : row.local
+          ? [[{ label: translateNow("contextMenu.removeFromList"), run: () => forget(row) }]]
+          : []),
     ];
   });
 
@@ -108,49 +127,182 @@ function ViewThumbnail({ icon, row, width, height }: { icon: string | null; row:
   );
 }
 
-const FileTile = memo(function FileTile({ row, width, detail, wanted }: { row: FileRow; width: number; detail: string; wanted: boolean }) {
+const FileTile = memo(function FileTile({
+  row,
+  width,
+  detail,
+  wanted,
+  driveWritable,
+  onActions,
+  onDeleteDrive,
+}: {
+  row: FileRow;
+  width: number;
+  detail: string;
+  wanted: boolean;
+  driveWritable: boolean;
+  onActions: (row: FileRow) => void;
+  onDeleteDrive: (row: FileRow) => void;
+}) {
   const c = useRn();
+  const t = useT();
+  const hasActions = Boolean(row.view || canDeleteDriveRow(row, driveWritable) || row.local);
+  const menu = useMemo(() => fileMenuFor(row, driveWritable, onDeleteDrive), [driveWritable, onDeleteDrive, row]);
+  const thumbDrivePath = row.liveDrive && !row.driveOwner ? row.drivePath : null;
   return (
-    <col role="button" label={[row.title, detail].filter(Boolean).join(", ")} focusable w={width} shrink={false} {...PRESS} onPress={() => open(row)} onContextMenu={fileMenuFor(row)}>
-      {row.view ? (
-        <ViewThumbnail icon={row.view.icon} row={false} width={width} height={Math.round(width * 1.06)} />
-      ) : (
-        <FileThumbnail kind={row.thumbnail} drivePath={row.drivePath} version={row.createdAt} extension={row.extension} size="tile" width={width} height={Math.round(width * 1.06)} wanted={wanted} />
-      )}
-      <text {...TILE_TITLE} color={c.text} mt={10} maxLines={1}>
-        {shownName(row)}
-      </text>
-      <text {...TILE_DETAIL} color={c.textMuted} features="'tnum' 1" maxLines={1}>
-        {detail}
-      </text>
+    <col w={width} shrink={false}>
+      <col role="button" label={[row.title, detail].filter(Boolean).join(", ")} focusable w={width} shrink={false} {...PRESS} onPress={() => open(row)} onContextMenu={menu}>
+        {row.view ? (
+          <ViewThumbnail icon={row.view.icon} row={false} width={width} height={Math.round(width * 1.06)} />
+        ) : (
+          <FileThumbnail kind={row.thumbnail} drivePath={thumbDrivePath} version={row.createdAt} extension={row.extension} size="tile" width={width} height={Math.round(width * 1.06)} wanted={wanted} />
+        )}
+      </col>
+      <row w={width} mt={10} align="center" gap={4}>
+        <col role="button" label={[row.title, detail].filter(Boolean).join(", ")} focusable grow={1} minW={0} {...PRESS} onPress={() => open(row)} onContextMenu={menu}>
+          <text {...TILE_TITLE} color={c.text} maxLines={1}>
+            {shownName(row)}
+          </text>
+          <text {...TILE_DETAIL} color={c.textMuted} features="'tnum' 1" maxLines={1}>
+            {detail}
+          </text>
+        </col>
+        {hasActions ? (
+          <box
+            id={`phone-files-more-${safeId(row.key)}`}
+            role="button"
+            label={t("mobile.activityHub.files.moreActionsLabel", { name: row.title })}
+            focusable
+            w={28}
+            h={28}
+            radius={14}
+            center
+            shrink={false}
+            {...PRESS}
+            onPress={() => onActions(row)}
+          >
+            <Icon icon={glyph("ellipsis")} size={16} color={c.textMuted} />
+          </box>
+        ) : null}
+      </row>
     </col>
   );
 });
 
-const FileListRow = memo(function FileListRow({ row, detail, wanted }: { row: FileRow; detail: string; wanted: boolean }) {
+const FileListRow = memo(function FileListRow({
+  row,
+  detail,
+  wanted,
+  driveWritable,
+  onActions,
+  onDeleteDrive,
+}: {
+  row: FileRow;
+  detail: string;
+  wanted: boolean;
+  driveWritable: boolean;
+  onActions: (row: FileRow) => void;
+  onDeleteDrive: (row: FileRow) => void;
+}) {
   const c = useRn();
+  const t = useT();
+  const hasActions = Boolean(row.view || canDeleteDriveRow(row, driveWritable) || row.local);
+  const menu = useMemo(() => fileMenuFor(row, driveWritable, onDeleteDrive), [driveWritable, onDeleteDrive, row]);
+  const thumbDrivePath = row.liveDrive && !row.driveOwner ? row.drivePath : null;
   return (
-    <row role="button" label={[row.title, detail].filter(Boolean).join(", ")} focusable w="full" minH={60} py={9} gap={16} align="center" {...PRESS} onPress={() => open(row)} onContextMenu={fileMenuFor(row)}>
-      {row.view ? (
-        <ViewThumbnail icon={row.view.icon} row width={ROW_THUMBNAIL.width} height={ROW_THUMBNAIL.height} />
-      ) : (
-        <FileThumbnail kind={row.thumbnail} drivePath={row.drivePath} version={row.createdAt} extension={row.extension} size="row" {...ROW_THUMBNAIL} wanted={wanted} />
-      )}
-      <col grow={1} minW={0} gap={2}>
-        <text {...TEXT.listTitle} color={c.text} maxLines={1}>
-          {shownName(row)}
-        </text>
-        {detail ? (
-          <text {...TEXT.listDetail} color={c.textMuted} maxLines={1}>
-            {detail}
+    <row w="full" minH={60} py={9} gap={12} align="center">
+      <row role="button" label={[row.title, detail].filter(Boolean).join(", ")} focusable grow={1} minW={0} gap={16} align="center" {...PRESS} onPress={() => open(row)} onContextMenu={menu}>
+        {row.view ? (
+          <ViewThumbnail icon={row.view.icon} row width={ROW_THUMBNAIL.width} height={ROW_THUMBNAIL.height} />
+        ) : (
+          <FileThumbnail kind={row.thumbnail} drivePath={thumbDrivePath} version={row.createdAt} extension={row.extension} size="row" {...ROW_THUMBNAIL} wanted={wanted} />
+        )}
+        <col grow={1} minW={0} gap={2}>
+          <text {...TEXT.listTitle} color={c.text} maxLines={1}>
+            {shownName(row)}
           </text>
-        ) : null}
-      </col>
+          {detail ? (
+            <text {...TEXT.listDetail} color={c.textMuted} maxLines={1}>
+              {detail}
+            </text>
+          ) : null}
+        </col>
+      </row>
+      {hasActions ? (
+        <box
+          id={`phone-files-more-${safeId(row.key)}`}
+          role="button"
+          label={t("mobile.activityHub.files.moreActionsLabel", { name: row.title })}
+          focusable
+          w={34}
+          h={34}
+          radius={17}
+          center
+          shrink={false}
+          {...PRESS}
+          onPress={() => onActions(row)}
+        >
+          <Icon icon={glyph("ellipsis")} size={17} color={c.textMuted} />
+        </box>
+      ) : null}
     </row>
   );
 });
 
-const Item = memo(function Item({ item, index, tileWidth, onOpenFolder }: { item: ListItem; index: number; tileWidth: number; onOpenFolder: (path: string) => void }) {
+const RecentlyDeletedRow = memo(function RecentlyDeletedRow({ count, onPress }: { count: number; onPress: () => void }) {
+  const c = useRn();
+  const t = useT();
+  return (
+    <row
+      id="phone-files-recently-deleted"
+      role="button"
+      label={`${t("mobile.activityHub.files.recentlyDeleted")}, ${count}`}
+      focusable
+      w="full"
+      h={46}
+      px={14}
+      mb={12}
+      gap={10}
+      align="center"
+      radius={14}
+      fill={alpha(c.text, c.dark ? 0.08 : 0.045)}
+      shrink={false}
+      {...PRESS}
+      onPress={onPress}
+    >
+      <Icon icon={glyph("trash")} size={17} color={c.textMuted} />
+      <text {...TRASH_LINK_TITLE} grow={1} minW={0} color={c.text} maxLines={1}>
+        {t("mobile.activityHub.files.recentlyDeleted")}
+      </text>
+      <text {...TRASH_LINK_COUNT} color={c.textMuted} features="'tnum' 1" shrink={false}>
+        {String(count)}
+      </text>
+      <Icon icon={glyph("chevron-right")} size={14} color={c.textMuted} />
+    </row>
+  );
+});
+
+const Item = memo(function Item({
+  item,
+  index,
+  tileWidth,
+  driveWritable,
+  onOpenFolder,
+  onFolderActions,
+  onDeleteFolder,
+  onFileActions,
+  onDeleteDrive,
+}: {
+  item: ListItem;
+  index: number;
+  tileWidth: number;
+  driveWritable: boolean;
+  onOpenFolder: (path: string) => void;
+  onFolderActions: (folder: FolderEntry) => void;
+  onDeleteFolder: (folder: FolderEntry) => void;
+  onFileActions: (row: FileRow) => void;
+  onDeleteDrive: (row: FileRow) => void;
+}) {
   const c = useRn();
   const wanted = useNearScreen(index);
   switch (item.kind) {
@@ -161,17 +313,17 @@ const Item = memo(function Item({ item, index, tileWidth, onOpenFolder }: { item
         </text>
       );
     case "folders":
-      return <FolderShelf folders={item.folders} onOpen={onOpenFolder} />;
+      return <FolderShelf folders={item.folders} onOpen={onOpenFolder} onActions={onFolderActions} onDelete={onDeleteFolder} />;
     case "tiles":
       return (
         <row gap={TILE_GAP} pb={22}>
           {item.rows.map((row, column) => (
-            <FileTile key={row.key} row={row} width={tileWidth} detail={item.details[column] ?? ""} wanted={wanted} />
+            <FileTile key={row.key} row={row} width={tileWidth} detail={item.details[column] ?? ""} wanted={wanted} driveWritable={driveWritable} onActions={onFileActions} onDeleteDrive={onDeleteDrive} />
           ))}
         </row>
       );
     case "row":
-      return <FileListRow row={item.row} detail={item.detail} wanted={wanted} />;
+      return <FileListRow row={item.row} detail={item.detail} wanted={wanted} driveWritable={driveWritable} onActions={onFileActions} onDeleteDrive={onDeleteDrive} />;
   }
 });
 
@@ -179,24 +331,149 @@ const SPINNER = `<circle cx="12" cy="12" r="9" fill="none" stroke="currentColor"
 
 export function FilesPage({ active, bottom }: { active: boolean; bottom: number }) {
   const c = useRn();
+  const tk = useTokens();
   const t = useT();
+  const tPlural = useTPlural();
   const session = useCloudConversationSession();
+  const accountEpoch = useBackendAccountEpoch();
   const signedIn = session.isCloudConversationReady || Boolean(session.accountUser);
   const local = useFileEntries();
+  const [online, setOnline] = useState(() => (typeof navigator === "undefined" ? true : navigator.onLine !== false));
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onOnline = () => setOnline(true);
+    const onOffline = () => setOnline(false);
+    window.addEventListener("online", onOnline);
+    window.addEventListener("offline", onOffline);
+    return () => {
+      window.removeEventListener("online", onOnline);
+      window.removeEventListener("offline", onOffline);
+    };
+  }, []);
+
   const driveState = useBackendView("drive.files", session.isCloudConversationReady ? DRIVE_VIEW_ARGS : "skip");
+  const trashState = useBackendView("drive.trash", session.isCloudConversationReady ? TRASH_VIEW_ARGS : "skip");
   const drive = (driveState.value as DriveListing[] | undefined) ?? NO_DRIVE;
+  const driveReady = session.isCloudConversationReady && driveState.status === "ready";
+  const driveWritable = driveReady && online;
+  const liveDriveRef = useRef({ writable: driveWritable, drive });
+  liveDriveRef.current = { writable: driveWritable, drive };
+  const trashCount = trashState.value?.files ?? 0;
   const viewsState = useIndexedViews();
   const indexedViews = viewsState.value ?? NO_VIEWS;
-  const rows = useMemo(() => fileRows(local, drive, indexedViews.filter((view) => viewKindOf(view) !== "app"), indexedViews), [drive, indexedViews, local]);
+  const rows = useMemo(
+    () => fileRows(local, drive, indexedViews.filter((view) => viewKindOf(view) !== "app"), indexedViews, driveReady),
+    [drive, driveReady, indexedViews, local],
+  );
   const mode = useFilesViewMode();
   const windowWidth = useWindowSize().w;
   const [measured, setMeasured] = useState<number | null>(null);
   const contentWidth = measured ?? windowWidth - GUTTER * 2;
   const [folder, setFolder] = useState("");
+  const [trashOpen, setTrashOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [sourceFilter, setSourceFilter] = useState<SourceFilter>("all");
   const [typeFilter, setTypeFilter] = useState<TypeFilter>("all");
   const [sortOrder, setSortOrder] = useState<SortOrder>("newest");
+
+  // Reset sub-views if the account/session changes so stale folder/trash views never bleed across accounts.
+  useEffect(() => {
+    setFolder("");
+    setTrashOpen(false);
+  }, [accountEpoch]);
+
+  const deleteDriveRow = useCallback(
+    (row: FileRow, expectedEpoch = accountEpoch, expectedSubject = readBackendAccountSubject()) => {
+      if (!row.liveDrive || !row.drivePath || row.driveOwner) return;
+      if (readBackendAccountEpoch() !== expectedEpoch || readBackendAccountSubject() !== expectedSubject) return;
+      const latest = liveDriveRef.current;
+      if (!latest.writable) {
+        showToast({ title: translateNow("mobile.activityHub.files.deleteFailed"), description: translateNow("mobile.activityHub.files.trashStale"), variant: "error" });
+        return;
+      }
+      // Fast-path UX check; the server enforces atomic version matching via `expectedUpdatedAt`.
+      const current = latest.drive.find((item) => item.path === row.drivePath);
+      if (!current || (row.revision !== null && current.updatedAt !== row.revision)) {
+        showToast({ title: translateNow("mobile.activityHub.files.fileChangedBeforeDelete"), variant: "error" });
+        return;
+      }
+      void deleteFromDrive([driveFilePath(row.drivePath)], {
+        owner: null,
+        epoch: expectedEpoch,
+        subject: expectedSubject,
+        ...(row.revision !== null ? { expectedUpdatedAt: row.revision } : {}),
+      });
+    },
+    [accountEpoch],
+  );
+
+  const deleteFolderByPath = useCallback(
+    (path: string, expectedEpoch = accountEpoch, expectedSubject = readBackendAccountSubject()) => {
+      if (!liveDriveRef.current.writable) {
+        showToast({ title: translateNow("mobile.activityHub.files.deleteFailed"), description: translateNow("mobile.activityHub.files.trashStale"), variant: "error" });
+        return;
+      }
+      if (readBackendAccountEpoch() !== expectedEpoch || readBackendAccountSubject() !== expectedSubject) return;
+      void deleteFromDrive([driveFolderPath(path)], { owner: null, epoch: expectedEpoch, subject: expectedSubject });
+    },
+    [accountEpoch],
+  );
+
+  const deleteFolderEntry = useCallback(
+    (entry: FolderEntry, expectedEpoch = accountEpoch, expectedSubject = readBackendAccountSubject()) => {
+      if (!entry.canDelete || !liveDriveRef.current.writable) return;
+      deleteFolderByPath(entry.path, expectedEpoch, expectedSubject);
+    },
+    [accountEpoch, deleteFolderByPath],
+  );
+
+  const openFileActions = useCallback(
+    (row: FileRow) => {
+      const expectedEpoch = accountEpoch;
+      const expectedSubject = readBackendAccountSubject();
+      const deletable = canDeleteDriveRow(row, driveWritable);
+      const actions: SheetAction[] = [{ id: "open", label: t("contextMenu.open") }];
+      if (row.view) actions.push({ id: "add-to-apps", label: t("app.apps.addToApps") });
+      if (deletable) actions.push({ id: "delete", label: t("mobile.common.delete") });
+      else if (row.local) actions.push({ id: "remove-from-list", label: t("contextMenu.removeFromList") });
+      void phoneSheet({
+        title: row.title,
+        ...(row.inFolder ? { message: row.inFolder } : {}),
+        actions,
+        ...(deletable ? { destructive: "delete" } : {}),
+        cancel: t("mobile.common.cancel"),
+      }).then((picked) => {
+        if (readBackendAccountEpoch() !== expectedEpoch || readBackendAccountSubject() !== expectedSubject) return;
+        if (picked === "open") open(row);
+        else if (picked === "add-to-apps" && row.view) void setViewKind(row.view, "app");
+        else if (picked === "delete") deleteDriveRow(row, expectedEpoch, expectedSubject);
+        else if (picked === "remove-from-list") forget(row);
+      });
+    },
+    [accountEpoch, deleteDriveRow, driveWritable, t],
+  );
+
+  const openFolderActions = useCallback(
+    (entry: FolderEntry) => {
+      const expectedEpoch = accountEpoch;
+      const expectedSubject = readBackendAccountSubject();
+      const deletable = driveWritable && entry.canDelete;
+      const actions: SheetAction[] = [{ id: "open", label: t("contextMenu.open") }];
+      if (deletable) actions.push({ id: "delete", label: t("mobile.common.delete") });
+      void phoneSheet({
+        title: entry.name,
+        message: tPlural("shell.appSource.files", entry.count),
+        actions,
+        ...(deletable ? { destructive: "delete" } : {}),
+        cancel: t("mobile.common.cancel"),
+      }).then((picked) => {
+        if (readBackendAccountEpoch() !== expectedEpoch || readBackendAccountSubject() !== expectedSubject) return;
+        if (picked === "open") setFolder(entry.path);
+        else if (picked === "delete") deleteFolderEntry(entry, expectedEpoch, expectedSubject);
+      });
+    },
+    [accountEpoch, deleteFolderEntry, driveWritable, t, tPlural],
+  );
 
   const sources = useMemo(() => (rows.some((row) => row.bucket === "computer") ? (["cloud", "computer"] as const) : (["cloud"] as const)), [rows]);
   const sourceLabel = useCallback(
@@ -225,7 +502,26 @@ export function FilesPage({ active, bottom }: { active: boolean; bottom: number 
     return filtered.sort((a, b) => b.createdAt - a.createdAt);
   }, [activeType, folder, needle, rows, sortOrder, sourceFilter]);
 
-  const folders = useMemo(() => (needle || activeType !== "all" ? [] : folderEntries(sourceFilter === "all" ? rows : rows.filter((row) => row.bucket === sourceFilter), folder)), [activeType, folder, needle, rows, sourceFilter]);
+  const folders = useMemo(
+    () =>
+      needle || activeType !== "all"
+        ? []
+        : folderEntries(sourceFilter === "all" ? rows : rows.filter((row) => row.bucket === sourceFilter), folder).map((entry) => ({
+            ...entry,
+            canDelete: driveWritable && entry.canDelete,
+          })),
+    [activeType, driveWritable, folder, needle, rows, sourceFilter],
+  );
+
+  const currentFolderRows = useMemo(
+    () => (folder ? rows.filter((row) => row.inFolder === folder || `${row.inFolder ?? ""}/`.startsWith(`${folder}/`)) : []),
+    [folder, rows],
+  );
+  const canDeleteCurrentFolder =
+    driveWritable &&
+    folder !== "" &&
+    currentFolderRows.some((row) => canDeleteDriveRow(row, driveWritable)) &&
+    currentFolderRows.every((row) => row.liveDrive && !row.driveOwner);
 
   const columns = columnsFor(contentWidth);
   const tileWidth = Math.floor((contentWidth - TILE_GAP * (columns - 1)) / columns);
@@ -266,13 +562,27 @@ export function FilesPage({ active, bottom }: { active: boolean; bottom: number 
   }, [columns, folder, folders, mode, shown, sortOrder, t]);
 
   const openFolder = useCallback((path: string) => setFolder(path), []);
-  useEffect(() => topBarOverride.onReset("files", () => setFolder("")), []);
+  useEffect(
+    () =>
+      topBarOverride.onReset("files", () => {
+        setFolder("");
+        setTrashOpen(false);
+      }),
+    [],
+  );
   const allFilesLabel = t("mobile.activityHub.files.filterAll");
+  const recentlyDeletedLabel = t("mobile.activityHub.files.recentlyDeleted");
   useEffect(() => {
+    if (trashOpen) {
+      return topBarOverride.set("files", {
+        title: recentlyDeletedLabel,
+        back: { label: allFilesLabel, onPress: () => setTrashOpen(false) },
+      });
+    }
     if (!folder) return topBarOverride.set("files", null);
     const parent = folder.slice(0, Math.max(0, folder.lastIndexOf("/")));
     topBarOverride.set("files", { title: folder.split("/").pop() ?? folder, back: { label: parent.split("/").pop() || allFilesLabel, onPress: () => setFolder(parent) } });
-  }, [allFilesLabel, folder]);
+  }, [allFilesLabel, folder, recentlyDeletedLabel, trashOpen]);
   useEffect(() => () => topBarOverride.set("files", null), []);
 
   // Each source shows as soon as it arrives: one that is slow or failing never hides the others.
@@ -283,10 +593,14 @@ export function FilesPage({ active, bottom }: { active: boolean; bottom: number 
   useEffect(() => {
     if (folderGone) setFolder("");
   }, [folderGone]);
-  useEffect(() => filesView.showToggle(hasAnything), [hasAnything]);
+  useEffect(() => filesView.showToggle(!trashOpen && hasAnything), [hasAnything, trashOpen]);
 
   const typeOptions = useMemo<TypeOption<TypeFilter>[]>(() => [{ value: "all", label: t("mobile.activityHub.files.types.all") }, ...presentTypes.map((type) => ({ value: type, label: type === "views" ? t("app.apps.viewsHeading") : t(`mobile.activityHub.files.types.${type}`) }))], [presentTypes, t]);
   const filtering = needle.length > 0 || sourceFilter !== "all" || activeType !== "all";
+
+  if (trashOpen) {
+    return <RecentlyDeletedView state={trashState} active={active} bottom={bottom} />;
+  }
 
   if (!signedIn && !hasAnything) return <EmptyState id="phone-files-empty" motif="files" message={t("mobile.sidebar.signedOutHint")} bottom={bottom} live={active} />;
   if (loading) {
@@ -296,12 +610,47 @@ export function FilesPage({ active, bottom }: { active: boolean; bottom: number 
       </col>
     );
   }
-  if (!hasAnything) return <EmptyState id="phone-files-empty" motif="files" message={t(loadFailed ? "mobile.activityHub.files.loadFailed" : "mobile.activityHub.files.empty")} bottom={bottom} live={active} />;
+  if (!hasAnything) {
+    return (
+      <col id="phone-files-empty-wrap" grow={1} minH={0} w="full">
+        {trashCount > 0 ? (
+          <col px={GUTTER} pt={10} shrink={false}>
+            <RecentlyDeletedRow count={trashCount} onPress={() => setTrashOpen(true)} />
+          </col>
+        ) : null}
+        <EmptyState id="phone-files-empty" motif="files" message={t(loadFailed ? "mobile.activityHub.files.loadFailed" : "mobile.activityHub.files.empty")} bottom={bottom} live={active} />
+      </col>
+    );
+  }
 
   return (
     <col id="phone-files" grow={1} minH={0} w="full">
       <col id="phone-files-scroll" scrollY grow={1} minH={0} px={GUTTER} pb={SEARCH_STACK_HEIGHT + bottom + 28} onSize={(size) => setMeasured((w) => (w !== null && Math.abs(w - (size.w - GUTTER * 2)) < 0.5 ? w : size.w - GUTTER * 2))}>
         {folder === "" && presentTypes.length > 1 ? <TypeStrip options={typeOptions} value={activeType} onChange={setTypeFilter} /> : null}
+        {folder === "" && !filtering && trashCount > 0 ? <RecentlyDeletedRow count={trashCount} onPress={() => setTrashOpen(true)} /> : null}
+        {canDeleteCurrentFolder ? (
+          <row id="phone-files-folder-bar" w="full" justify="end" pt={4} pb={8} shrink={false}>
+            <row
+              id="phone-files-delete-folder"
+              role="button"
+              label={t("mobile.activityHub.files.deleteFolderLabel", { name: folder.split("/").pop() ?? folder })}
+              focusable
+              h={34}
+              px={12}
+              gap={6}
+              radius={17}
+              fill={alpha(tk.c.destructive, c.dark ? 0.16 : 0.1)}
+              align="center"
+              {...PRESS}
+              onPress={() => deleteFolderByPath(folder)}
+            >
+              <Icon icon={glyph("trash")} size={14} color={tk.c.destructive} />
+              <text {...FOLDER_DELETE_LABEL} color={tk.c.destructive} maxLines={1}>
+                {t("mobile.activityHub.files.deleteFolder")}
+              </text>
+            </row>
+          </row>
+        ) : null}
         {loadFailed ? (
           <text id="phone-files-load-failed" {...EMPTY_FILTERED} color={c.textMuted} pt={4} pb={8}>
             {t("mobile.activityHub.files.loadFailed")}
@@ -315,7 +664,17 @@ export function FilesPage({ active, bottom }: { active: boolean; bottom: number 
           <list key={`${mode}:${columns}:${folder}`} w="full" estimate={mode === "grid" ? Math.round(tileWidth * 1.06) + 71 : 78} overscan={[2, 4]} growth={false} onVisibleRows={noteVisible}>
             {items.map((item, index) => (
               <col key={item.key} id={`phone-files-item-${item.key}`} w="full">
-                <Item item={item} index={index} tileWidth={tileWidth} onOpenFolder={openFolder} />
+                <Item
+                  item={item}
+                  index={index}
+                  tileWidth={tileWidth}
+                  driveWritable={driveWritable}
+                  onOpenFolder={openFolder}
+                  onFolderActions={openFolderActions}
+                  onDeleteFolder={deleteFolderEntry}
+                  onFileActions={openFileActions}
+                  onDeleteDrive={deleteDriveRow}
+                />
               </col>
             ))}
           </list>

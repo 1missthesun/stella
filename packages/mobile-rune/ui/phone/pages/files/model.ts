@@ -53,6 +53,12 @@ export type FileRow = {
   bucket: Exclude<SourceFilter, "all">;
   /** The file's Drive path, when it is in the Drive (thumbnails and folders come from it). */
   drivePath: string | null;
+  /** The paired computer owner if this Drive file lives on a paired computer; null for the account's own Drive. */
+  driveOwner: string | null;
+  /** True only when this row comes directly from the live account-owned `drive.files` view. */
+  liveDrive: boolean;
+  /** Live Drive revision (`updatedAt`), used to guard against deleting a file replaced after selection. */
+  revision: number | null;
   /** The Drive folder holding it ("" at the top of the Drive), or null outside the Drive. */
   inFolder: string | null;
   createdAt: number;
@@ -88,16 +94,30 @@ const payloadType = (payload: DisplayTabPayload): FileType => {
 
 const folderOf = (drivePath: string): string => drivePath.slice(0, Math.max(0, drivePath.lastIndexOf("/")));
 
-const row = (key: string, title: string, path: string, drivePath: string | null, createdAt: number, payload: DisplayTabPayload, local: FileEntry | null): FileRow => {
+const row = (
+  key: string,
+  title: string,
+  path: string,
+  drivePath: string | null,
+  driveOwner: string | null,
+  liveDrive: boolean,
+  revision: number | null,
+  createdAt: number,
+  payload: DisplayTabPayload,
+  local: FileEntry | null,
+): FileRow => {
   const extension = fileExtension(path) || fileExtension(title);
   return {
     key,
     title,
     extension,
     type: EXTENSION_TYPES[extension] ?? payloadType(payload),
-    thumbnail: drivePath ? (THUMBNAIL_KINDS[extension] ?? "none") : "none",
-    bucket: drivePath ? "cloud" : "computer",
+    thumbnail: liveDrive && drivePath && !driveOwner ? (THUMBNAIL_KINDS[extension] ?? "none") : "none",
+    bucket: drivePath && !driveOwner ? "cloud" : "computer",
     drivePath,
+    driveOwner,
+    liveDrive,
+    revision,
     inFolder: drivePath ? folderOf(drivePath) : null,
     createdAt,
     payload,
@@ -114,6 +134,9 @@ const viewRow = (view: IndexedView): FileRow => ({
   thumbnail: "none",
   bucket: "cloud",
   drivePath: null,
+  driveOwner: null,
+  liveDrive: false,
+  revision: null,
   inFolder: null,
   createdAt: view.updatedAt,
   payload: null,
@@ -148,23 +171,31 @@ const viewFilePaths = (views: readonly IndexedView[]): Set<string> => {
  * account indexes (`indexed`, Apps' included), in the Drive or on this device, are left out: they
  * open as the view.
  */
-export function fileRows(local: readonly FileEntry[], drive: readonly DriveListing[], views: readonly IndexedView[] = [], indexed: readonly IndexedView[] = []): FileRow[] {
+export function fileRows(
+  local: readonly FileEntry[],
+  drive: readonly DriveListing[],
+  views: readonly IndexedView[] = [],
+  indexed: readonly IndexedView[] = [],
+  liveDriveReady = false,
+): FileRow[] {
   const inDrive = new Set(drive.map((file) => file.path));
   const rows: FileRow[] = views.map(viewRow);
   const viewFiles = viewFilePaths(indexed);
   const isIndexedCopy = (path: string | null | undefined): boolean => Boolean(path) && viewFiles.has(samePath(path!));
   for (const entry of local) {
     const cloud = entry.payload?.cloudDrivePath;
-    if (cloud && inDrive.has(cloud)) continue;
+    const owner = entry.payload?.cloudDriveOwner ?? null;
+    // Account Drive files come authoritatively from `drive.files`; never resurface deleted Drive artifacts as ghosts.
+    if (cloud && !owner && (inDrive.has(cloud) || liveDriveReady)) continue;
     if (isIndexedCopy(entry.filePath) || isIndexedCopy(cloud)) continue;
-    rows.push(row(`local:${entry.id}`, entry.title, entry.filePath ?? "", cloud ?? null, entry.createdAt, entry.payload, entry));
+    rows.push(row(`local:${entry.id}`, entry.title, entry.filePath ?? "", cloud ?? null, owner, false, null, entry.createdAt, entry.payload, entry));
   }
   for (const file of drive) {
     if (isIndexedCopy(file.path)) continue;
     const entry = cloudDriveEntry({ path: file.path, name: file.name, sizeBytes: file.sizeBytes, contentType: file.contentType }, file.updatedAt);
     const payload = { ...entry.payload, cloudDrivePath: file.path } as DisplayTabPayload;
     // A chat upload by the name it was attached with, not its stored one ("1f0f19f4-photo.png").
-    rows.push(row(`drive:${file.path}`, chatAttachmentDisplayName(file.path, file.name), file.path, file.path, file.updatedAt, payload, null));
+    rows.push(row(`drive:${file.path}`, chatAttachmentDisplayName(file.path, file.name), file.path, file.path, null, true, file.updatedAt, file.updatedAt, payload, null));
   }
   return rows;
 }
@@ -176,7 +207,7 @@ export const shownName = (row: { title: string; extension: string }): string => 
 };
 
 export type FolderPeek = { key: string; extension: string; kind: ThumbnailKind; drivePath: string; version: number };
-export type FolderEntry = { path: string; name: string; count: number; peeks: FolderPeek[] };
+export type FolderEntry = { path: string; name: string; count: number; canDelete: boolean; peeks: FolderPeek[] };
 
 const PEEK_ORDER: ThumbnailKind[] = ["image", "video", "text", "html", "document", "audio", "none"];
 
@@ -198,15 +229,22 @@ export function folderEntries(rows: readonly FileRow[], parent: string): FolderE
       path,
       name: path.slice(prefix.length),
       count: held.length,
+      canDelete: held.some((r) => r.liveDrive && !r.driveOwner) && held.every((r) => r.liveDrive && !r.driveOwner),
       newest: Math.max(...held.map((row) => row.createdAt)),
       peeks: [...held]
         .sort((a, b) => PEEK_ORDER.indexOf(a.thumbnail) - PEEK_ORDER.indexOf(b.thumbnail) || b.createdAt - a.createdAt)
         .slice(0, 3)
         .reverse()
-        .map((row) => ({ key: row.key, extension: row.extension, kind: row.thumbnail, drivePath: row.drivePath ?? "", version: row.createdAt })),
+        .map((r) => ({
+          key: r.key,
+          extension: r.extension,
+          kind: r.thumbnail,
+          drivePath: r.liveDrive && !r.driveOwner && r.drivePath ? r.drivePath : "",
+          version: r.createdAt,
+        })),
     }))
     .sort((a, b) => b.newest - a.newest)
-    .map(({ path, name, count, peeks }) => ({ path, name, count, peeks }));
+    .map(({ path, name, count, canDelete, peeks }) => ({ path, name, count, canDelete, peeks }));
 }
 
 type Translate = (key: string, params?: Record<string, string | number>) => string;

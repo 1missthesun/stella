@@ -14,6 +14,9 @@ export const driveFor = (owner: string | null | undefined): DriveCaller | null =
 
 const known = new Map<string, Promise<DrivePathKind>>();
 
+/** Drops every looked-up kind, after a delete or restore changed what paths name. */
+export const forgetDrivePathKinds = (): void => known.clear();
+
 /**
  * Looks a Drive path up: a file stored at exactly that path (it sorts first under itself as a prefix),
  * else a folder when any file is under `path/`. A failed lookup is not kept, so a later one retries.

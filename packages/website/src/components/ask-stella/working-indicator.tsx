@@ -180,16 +180,17 @@ function WorkingBubble({ tool, live }: { tool: { name: string; id: string } | un
   const stretchMs = useStretchMs(tool ? `tool:${tool.id}` : "thinking");
   const [seed] = useState(() => `${Date.now()}-${Math.random()}`);
   const previousPose = useRef<StellaCharacterState | undefined>(undefined);
+  // Discrete steps of the stretch, so the memo (and the pose it picks) changes only when the words do.
+  const longTool = Boolean(tool) && stretchMs >= WORKING_INDICATOR_LONG_TOOL_MS;
+  const thinkingText = tool ? "" : getWorkingIndicatorThinkingText(stretchMs);
   const display = useMemo<Shown>(() => {
     const poseSeed = `${tool?.id ?? seed}:${epoch}`;
     if (tool) {
       const words = TOOL_WORDS[tool.name] ?? FALLBACK_WORDS;
-      const status = stretchMs >= WORKING_INDICATOR_LONG_TOOL_MS ? words.still : pick(words.now, tool.id);
-      return { status, pose: pickPose(poseSeed, previousPose.current) };
+      return { status: longTool ? words.still : pick(words.now, tool.id), pose: pickPose(poseSeed, previousPose.current) };
     }
-    const status = getWorkingIndicatorThinkingText(stretchMs);
-    return { status, pose: status ? pickPose(poseSeed, previousPose.current) : "thinking" };
-  }, [tool, seed, epoch, stretchMs]);
+    return { status: thinkingText, pose: thinkingText ? pickPose(poseSeed, previousPose.current) : "thinking" };
+  }, [tool, seed, epoch, longTool, thinkingText]);
   previousPose.current = display.pose;
   // A tool's words stay up long enough to read; thinking gives way at once.
   const held = useHeld(display, tool ? MIN_VISIBLE_MS : 0, sameShown);

@@ -3,15 +3,17 @@
 
 import { rune } from "../../../../../desktop-rune/ui/chat/engine";
 import { phoneVoice, usePhoneVoiceCall } from "../../../../ui/phone/voice/voice-store";
+import { useRealtimeVoiceOffered } from "../shared/lib/realtime-voice-visibility";
 import { requestAiConsent } from "../../../../ui/phone/ai-consent/ai-consent";
 
 export function useRealtimeVoiceToggle(conversationId: string | null): { active: boolean; toggle: () => void } {
   const call = usePhoneVoiceCall();
+  const offered = useRealtimeVoiceOffered();
   return {
     active: call !== null,
     toggle: () => {
       if (call) return phoneVoice.close();
-      if (!conversationId) return;
+      if (!conversationId || !offered) return;
       void rune().blur();
       void requestAiConsent().then((agreed) => {
         if (agreed) phoneVoice.open(conversationId);

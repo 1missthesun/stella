@@ -16,6 +16,7 @@ import { Icon } from "../../../desktop-rune/ui/kit";
 import { AppearancePage } from "./account/AppearancePage";
 import { FeedbackSheet } from "./account/FeedbackSheet";
 import { DrawerPage, Rise, tapLight } from "./account/kit";
+import { AndroidPermissionRow } from "./account/NotificationsPage";
 import { MemoryPage } from "./account/MemoryPage";
 import { SavedLoginsPage } from "./account/SavedLoginsPage";
 import { ServerPage, useServerName } from "./account/ServerPage";
@@ -351,6 +352,7 @@ function AccountRoot({
         <MoreToggle open={more} label={t("settings.nav.more")} onPress={onMore} />
         <Fold open={more}>
           <col gap={2} mt={2}>
+            {__native.env.platform === "android" ? <AndroidPermissionRow /> : null}
             {signedIn ? <NavRow id="phone-account-memory" label={t("settings.memory.title")} chevron onPress={() => onOpen("memory")} /> : null}
             {signedIn && savedLogins.standing !== "off" ? (
               <NavRow

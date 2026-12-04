@@ -5,6 +5,7 @@
 // (packages/desktop-rune/ui) with its stores, in its web build (cloud execution).
 //   bun packages/mobile-rune/js/build.ts [--out DIR] [--no-minify] [--backend dev|prod|URL]
 
+import { DEFAULT_LOCALE, SUPPORTED_LOCALES } from "../../contracts/locales";
 import type { BunPlugin } from "bun";
 import fs from "node:fs";
 import path from "node:path";
@@ -281,6 +282,13 @@ const result = await Bun.build({
 if (!result.success) {
   for (const log of result.logs) console.error(log.position ? `${log.position.file}:${log.position.line}: ${log.message}` : String(log));
   throw new Error("The phone bundle failed.");
+}
+// The phone's catalog loader reads the selected local JSON from the same signed bundle
+// as app.js; keep other languages off JSC/V8's startup path, not off the phone.
+const assetDir = path.join(outDir, "assets");
+fs.mkdirSync(assetDir, { recursive: true });
+for (const locale of SUPPORTED_LOCALES) {
+  if (locale !== DEFAULT_LOCALE) fs.copyFileSync(path.join(UI, "shared/i18n/locales", `${locale}.json`), path.join(assetDir, `locale-${locale}.json`));
 }
 const entry = result.outputs.find((o) => o.kind === "entry-point")!;
 // The phone's Bun is js/bun-shim.ts: shared code reaching for a Bun built-in it lacks (master's

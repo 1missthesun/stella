@@ -1,4 +1,5 @@
 import { DEFAULT_LOCALE, type Locale } from "@stella/contracts/locales";
+import { loaderForLocale } from "./catalog-loaders";
 import enCatalog from "./locales/en.json";
 
 export type Catalog = Record<string, unknown>;
@@ -6,13 +7,6 @@ export type Catalog = Record<string, unknown>;
 const EAGER: Record<Locale, Catalog | undefined> = {
   en: enCatalog as Catalog,
 } as Record<Locale, Catalog | undefined>;
-
-const LAZY_LOADERS = import.meta.glob<{ default: Catalog }>(
-  "./locales/*.json",
-);
-
-const loaderForLocale = (locale: Locale) =>
-  LAZY_LOADERS[`./locales/${locale}.json`];
 
 const loadCache = new Map<Locale, Promise<Catalog>>();
 const loadedCatalogs = new Map<Locale, Catalog>([["en", enCatalog as Catalog]]);

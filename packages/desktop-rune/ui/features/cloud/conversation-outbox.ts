@@ -1157,9 +1157,22 @@ const createPendingPrompts = (
         if (!send) continue;
         let next: PendingPrompt = { ...entry, send };
         try {
-          next = saved ? (outbox.update(next) ?? next) : outbox.enqueue({ ...next, durable: false }).entry;
+          if (saved) {
+            next = outbox.update(next) ?? next;
+          } else {
+            const queued = outbox.enqueue({ ...next, durable: false });
+            next = queued.entry;
+            if (queued.pruned.length) emitPending(withoutEntries(pending, queued.pruned));
+          }
         } catch (error) {
-          next = { ...entry, send: { kind: "not_sent", reason: "storage", message: reliableStorageError(error) } };
+          // One whose dispatch is running goes on regardless: it isn't marked Not sent under it.
+          if (inFlight) continue;
+          // No saved copy: Retry saves it anew (`prepareRetry` on an unsaved entry).
+          next = {
+            ...entry,
+            durable: false,
+            send: { kind: "not_sent", reason: "storage", message: reliableStorageError(error) },
+          };
         }
         replacePending(authority, entry.clientMsgId, next);
         changed = true;

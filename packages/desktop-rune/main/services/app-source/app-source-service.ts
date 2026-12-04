@@ -671,6 +671,8 @@ export class AppSourceService {
   private merge: MergeRecord | null | undefined;
   /** A merge record judged settled while its task's draft folder is still there: kept (it names the task), noted once. */
   private mergeSettledNoted: MergeRecord | null = null;
+  /** When the merge record's draft was first seen finished (there to go in, not offered yet). */
+  private mergeDoneSeen: { record: MergeRecord; at: number } | null = null;
   private offers = new Map<string, Offer>();
   /**
    * What the account's own Stella (the fork every computer shares) holds that this checkout doesn't, once it is
@@ -2085,12 +2087,18 @@ export class AppSourceService {
     const worktree = worktreeBranches.has(ref);
     const descendsFromHead = tip !== null && (await this.isAncestorCached(cwd, head, tip));
     const settledByGit = !worktree && tip !== null && (descendsFromHead || record.from !== "draft" || tip !== record.tip);
+    if (!worktree && tip !== null && descendsFromHead) {
+      if (this.mergeDoneSeen?.record !== record) this.mergeDoneSeen = { record, at: now };
+    } else if (this.mergeDoneSeen?.record === record) {
+      this.mergeDoneSeen = null;
+    }
     const status = classifyMerge(record, {
       worktree,
       tip,
       descendsFromHead,
       offered: offered(record.draft),
       agentRunning: record.agent && !settledByGit ? await this.agentRunning(record.agent) : null,
+      doneFor: this.mergeDoneSeen?.record === record ? now - this.mergeDoneSeen.at : 0,
       now,
     });
     if (isMerging(status) && this.mergeSettledNoted === record) this.mergeSettledNoted = null;

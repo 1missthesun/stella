@@ -35,6 +35,7 @@ export type DriveWorkEntry = {
   title: string;
   filePath: string;
   folder: string;
+  contentType: string;
   createdAt: number;
   payload: DisplayTabPayload;
 };
@@ -64,6 +65,7 @@ const driveWorkEntries = (files: readonly DriveFile[]): DriveWorkEntry[] => {
       title: file.name,
       filePath: file.path,
       folder: driveFolderOf(file.path),
+      contentType: file.contentType,
       createdAt: file.updatedAt,
       payload,
     };

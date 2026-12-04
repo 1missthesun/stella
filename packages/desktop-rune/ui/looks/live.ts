@@ -18,6 +18,7 @@ import { useFileViewer } from "@/features/workspace-display/file-viewer-store";
 import { useDisplayTabList } from "@/features/workspace-display/tab-store";
 import type { DisplayTabKind } from "@/features/workspace-display/types";
 import { useWorkFileEntries } from "@/features/workspace-display/work-files";
+import { splitWorkFiles } from "@/features/workspace-display/file-kinds";
 import { useAuthSessionState } from "@/global/auth/hooks/use-auth-session-state";
 import { useBackendView } from "@/platform/backend/use-backend-view";
 import { useDocumentVisible } from "@/shared/hooks/use-document-visible";
@@ -76,7 +77,8 @@ export function useAppRows(): AppRow[] {
 export type FileRow = { id: string; title: string; kind: DisplayTabKind; payload?: DisplayTabPayload; tabId?: string; lit: boolean; at: number };
 /** What is open or set aside first, then the newest files Stella made or opened, each once: the Files menu's own list. */
 export function useFileRows(): FileRow[] {
-  const entries = useWorkFileEntries();
+  // The files a person opens; code, logs and the rest are in Files' "Other files" and in search.
+  const entries = splitWorkFiles(useWorkFileEntries()).everyday;
   const viewer = useFileViewer();
   const { tabs } = useDisplayTabList();
   const tray = useMinimizedTray();

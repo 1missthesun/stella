@@ -8,6 +8,7 @@ import { useDisplayPanelOpen, useDisplayTabList } from "@/features/workspace-dis
 import { useActiveSidebarSection } from "@/features/workspace-display/sidebar-sections";
 import { displaySearchStore } from "@/features/workspace-display/display-search-store";
 import { useWorkFileEntries } from "@/features/workspace-display/work-files";
+import { splitWorkFiles } from "@/features/workspace-display/file-kinds";
 import { openDisplayPayloadTab } from "@/features/workspace-display/open-payload";
 import { useCloudApps } from "@/features/cloud/use-cloud-apps";
 import { openCloudAppPanel } from "@/features/cloud/open-cloud-app-panel";
@@ -150,7 +151,8 @@ function PopoverItem({
 }
 
 function FilesPopoverBody({ onClose }: { onClose: () => void }) {
-  const entries = useWorkFileEntries();
+  // The recent files a person opens; code, logs and the rest are a press away in Files and in search.
+  const entries = splitWorkFiles(useWorkFileEntries()).everyday;
   const viewer = useFileViewer();
   const { tabs: displayItems } = useDisplayTabList();
   const tray = useMinimizedTray();

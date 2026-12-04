@@ -6,6 +6,8 @@ import { flattenActivityTasks, getActivityRowSearchText, groupActivityTasks, sum
 import { displaySearchStore, useDisplaySearchFocusRequest, useDisplaySearchOpen, useDisplaySearchQuery } from "@/features/workspace-display/display-search-store";
 import { forgetArtifactFileEntry } from "@/features/workspace-display/files-index";
 import { useWorkFileEntries, type WorkFileEntry } from "@/features/workspace-display/work-files";
+import { splitWorkFiles } from "@/features/workspace-display/file-kinds";
+import { useViewState } from "@/platform/view-state/view-state";
 import { importLocalMedia, isSupportedMediaFile } from "@/features/workspace-display/media-files";
 import { openDisplayPayloadTab } from "@/features/workspace-display/open-payload";
 import { openConversationFocus } from "@/features/chat/services/conversation-focus-store";
@@ -303,6 +305,11 @@ const importDroppedMediaFiles = async (paths: string[]) => {
 
 type WorkListProps = { section?: "home" | "files" | string; idleContent?: ReactNode; embedded?: boolean; onPick?: () => void };
 
+function WorkListLanding({ section, idleContent, embedded, onPick }: { section: string; idleContent: ReactNode; embedded: boolean; onPick?: () => void }) {
+  const entries = useWorkFileEntries();
+  return <WorkListFilesOnly section={section} idleContent={idleContent} embedded={embedded} onPick={onPick} entries={splitWorkFiles(entries).everyday} />;
+}
+
 function WorkListBody({
   section,
   embedded,
@@ -465,10 +472,9 @@ function WorkListBody({
   );
 }
 
-function WorkListFilesOnly({ section, idleContent, embedded, onPick }: { section: string; idleContent: ReactNode; embedded: boolean; onPick?: () => void }) {
+function WorkListFilesOnly({ section, idleContent, embedded, onPick, entries }: { section: string; idleContent: ReactNode; embedded: boolean; onPick?: () => void; entries: readonly WorkEntry[] }) {
   const { accountScope } = useCloudConversationSession();
   const { state } = useUiState();
-  const entries = useWorkFileEntries();
   const { allItems } = usePreindexedFiles(entries);
   return (
     <WorkListBody
@@ -537,7 +543,9 @@ function WorkListSearchable({ section, idleContent, embedded, onPick }: { sectio
   }, [activity.hasOlder, activity.isLoadingOlder, activity.loadOlder, query]);
 
   const searchingOlderActivity = Boolean(query && (activity.hasOlder || activity.isLoadingOlder));
-  const { indexed: indexedFiles, allItems } = usePreindexedFiles(entries);
+  const { indexed: indexedFiles } = usePreindexedFiles(entries);
+  // Before a search, the files a person opens; a search looks through code, logs and the rest too.
+  const { allItems } = usePreindexedFiles(splitWorkFiles(entries).everyday);
 
   const hasQuery = query.length > 0;
   const tasks = hasQuery ? chat.conversation.tasks : EMPTY_TASKS;
@@ -597,7 +605,7 @@ export function WorkList({ section = "files", idleContent = null, embedded = fal
   if (section === "home") {
     return <WorkListSearchable section={section} idleContent={idleContent} embedded={embedded} onPick={onPick} />;
   }
-  return <WorkListFilesOnly section={section} idleContent={idleContent} embedded={embedded} onPick={onPick} />;
+  return <WorkListLanding section={section} idleContent={idleContent} embedded={embedded} onPick={onPick} />;
 }
 
 const TRASH_PEEK_ARGS = { limit: 1 };
@@ -623,13 +631,57 @@ const RecentlyDeletedLink = memo(function RecentlyDeletedLink() {
   );
 });
 
+/** The way to the files kept off the list you land on (code, data, logs, archives, programs). */
+const OtherFilesLink = memo(function OtherFilesLink({ count, onPress }: { count: number; onPress: () => void }) {
+  const tk = useTokens();
+  const l = filesLook(tk);
+  return (
+    <row id="files-other" role="button" label={`Other files, ${count}`} title="Code, logs, archives and the rest" focusable shrink={false} align="center" gap={8} h={30} mx={10} mb={2} px={6} radius={radius.sm} hover={l.rowHover} focusRing={{ width: 2, offset: 0, color: tk.c.ring, radius: radius.sm }} onPress={onPress}>
+      <Icon icon={Icons.stella.Code} size={15} strokeWidth={1.75} color={tk.c.textWeak} />
+      <text {...ROW_TEXT} grow={1} minW={0} color={tk.c.textBase} nowrap truncate>
+        Other files
+      </text>
+      <text {...META_TEXT} shrink={false} color={tk.c.textWeak} features="'tnum' 1">
+        {count}
+      </text>
+    </row>
+  );
+});
+
+/** Over the other files' list: its name, and back to the files you land on. */
+const OtherFilesHeader = memo(function OtherFilesHeader({ onBack }: { onBack: () => void }) {
+  const tk = useTokens();
+  const l = filesLook(tk);
+  return (
+    <row id="files-other-back" role="button" label="Back to files" focusable shrink={false} align="center" gap={6} h={32} mx={10} mt={8} px={6} radius={radius.sm} hover={l.rowHover} focusRing={{ width: 2, offset: 0, color: tk.c.ring, radius: radius.sm }} onPress={onBack}>
+      <Icon icon={Icons.stella.ChevronLeft} size={15} strokeWidth={2} color={tk.c.textWeak} />
+      <text {...look(fontSize.base, 500)} grow={1} minW={0} color={tk.c.textStrong} nowrap truncate>
+        Other files
+      </text>
+    </row>
+  );
+});
+
 /** desktop-ui's `.work-section`: the Files section body. */
 export function FilesSection() {
+  const entries = useWorkFileEntries();
+  const split = splitWorkFiles(entries);
+  const [otherOpen, setOtherOpen] = useViewState("files.otherOpen", false);
+  const showingOther = otherOpen && split.other.length > 0;
   return (
     <col id="work-section" grow={1} minH={0} minW={0} clip={0}>
       <col id="work-section-body" grow={1} minH={0} minW={0} w="full" maxW={880} px={20} selfAlign="center" clip={0}>
-        <WorkList section="files" />
-        <RecentlyDeletedLink />
+        {showingOther ? <OtherFilesHeader onBack={() => setOtherOpen(false)} /> : null}
+        <WorkListFilesOnly
+          key={showingOther ? "other" : "everyday"}
+          section={showingOther ? "files-other" : "files"}
+          // Only code, logs and the like so far: say so, with Other files right below.
+          idleContent={!showingOther && split.everyday.length === 0 && split.other.length > 0 ? <EmptyState id="files-list-only-other" motif="files" size="regular" title="No files to open yet" body="Code, logs and archives are under Other files." /> : null}
+          embedded={false}
+          entries={showingOther ? split.other : split.everyday}
+        />
+        {!showingOther && split.other.length > 0 ? <OtherFilesLink count={split.other.length} onPress={() => setOtherOpen(true)} /> : null}
+        {showingOther ? null : <RecentlyDeletedLink />}
       </col>
     </col>
   );

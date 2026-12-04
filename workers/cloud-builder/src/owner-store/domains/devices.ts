@@ -384,8 +384,10 @@ const setBrainHome = (
 ): DeviceCalls["devices.setBrainHome"]["result"] => {
   enforceOwnerRateLimit(ctx.db, ctx.now, "devices.setBrainHome", { count: 60, windowMs: 60_000 }, "Too many changes to where Stella runs. Please wait a minute and try again.");
   const deviceId = args.deviceId === null ? null : requireDevice(ctx, args.deviceId).device_id;
+  // The picked computer is stamped now; the home it replaces keeps its stamp, or, picked before stamps existed,
+  // gets 1, so it still ranks above computers never picked.
   ctx.db.run(
-    "UPDATE devices SET brain_home = CASE WHEN device_id = ? THEN 1 ELSE 0 END, selected_at = CASE WHEN device_id = ? THEN ? ELSE selected_at END, updated_at = ? WHERE brain_home = 1 OR device_id = ?",
+    "UPDATE devices SET brain_home = CASE WHEN device_id = ? THEN 1 ELSE 0 END, selected_at = CASE WHEN device_id = ? THEN ? ELSE COALESCE(selected_at, 1) END, updated_at = ? WHERE brain_home = 1 OR device_id = ?",
     deviceId,
     deviceId,
     ctx.now,

@@ -154,6 +154,11 @@ const AGENT_SPARE_INELIGIBLE_RECHECK_MS = 10 * 60_000;
 
 const WAKE_SCHEDULE_LIST_MS = 15_000;
 
+export const fallbackHost = (device: DeviceDestination): Extract<PiBrainHost, { host: "device" }> => {
+  const label = device.label?.trim();
+  return { host: "device", deviceId: device.deviceId, ...(label ? { label } : {}) };
+};
+
 export abstract class OrchestratorPi extends OrchestratorCloudAgents {
   protected abstract claudeCodeTransport(): import("./claude-code-transport.js").CloudClaudeCodeTransport;
 
@@ -1637,6 +1642,29 @@ export abstract class OrchestratorPi extends OrchestratorCloudAgents {
       prior?.host === "device"
         ? await this.piBrainHolderState(ownerId, prior.deviceId)
         : undefined;
+    return await this.storeFailover(prior, claimant, from);
+  }
+
+  /** An automatic move off a place that is away: it lands only while the chat is still where the caller found it
+   * (`seen`'s epoch and host) and, leaving the cloud, while the cloud is idle, so a pick or another move made while
+   * the caller looked for a computer wins. Returns the chat's record as it now stands. */
+  protected async failOverPiBrainFrom(
+    ownerId: string,
+    seen: PiBrainRecord,
+    claimant: Extract<PiBrainHost, { host: "device" }>,
+  ): Promise<PiBrainRecord | null> {
+    const from = seen.host === "device" ? await this.piBrainHolderState(ownerId, seen.deviceId) : undefined;
+    const prior = (await this.ctx.storage.get<PiBrainRecord>(PI_BRAIN_KEY)) ?? null;
+    if (!prior || prior.epoch !== seen.epoch || !samePiBrainHost(prior, seen)) return prior;
+    if (prior.host === "cloud" && this.current !== null) return prior;
+    return await this.storeFailover(prior, claimant, from);
+  }
+
+  private async storeFailover(
+    prior: PiBrainRecord | null,
+    claimant: Extract<PiBrainHost, { host: "device" }>,
+    from: { gone?: true; connectionId?: string } | undefined,
+  ): Promise<PiBrainRecord> {
     const record = await this.storePiBrain(takeOverPiBrain(prior, claimant, Date.now(), from?.connectionId));
     this.notePiBrainLease("taken_over", record, {
       reason: "failover",
@@ -1700,20 +1728,16 @@ export abstract class OrchestratorPi extends OrchestratorCloudAgents {
   }
 
   /** The chat went to the cloud only because no computer was online (it failed over from one), and one is now:
-   * it moves there, unless the cloud is answering right now. Returns the moved record. */
+   * it moves there, unless the cloud is answering right now. Returns the chat's record after the move, or
+   * undefined when it stays. */
   protected async piBrainLeavesCloudFallback(
     ownerId: string,
     record: PiBrainRecord | null | undefined,
-  ): Promise<PiBrainRecord | undefined> {
+  ): Promise<PiBrainRecord | null | undefined> {
     if (record?.host !== "cloud" || !record.failedOver || this.current !== null) return undefined;
     const fallback = await this.piBrainFallbackDevice(ownerId, record.failedOver.deviceId);
     if (!fallback) return undefined;
-    const label = fallback.label?.trim();
-    return await this.failOverPiBrainTo(ownerId, {
-      host: "device",
-      deviceId: fallback.deviceId,
-      ...(label ? { label } : {}),
-    });
+    return await this.failOverPiBrainFrom(ownerId, record, fallbackHost(fallback));
   }
 
   protected async piBrainHolderState(

@@ -28,6 +28,7 @@ import {
   log,
 } from "./orchestrator/support.js";
 import { OrchestratorTurnStart } from "./orchestrator/turn-start.js";
+import { fallbackHost } from "./orchestrator/pi.js";
 import { AGENT_REPORT_TARGET_PATH } from "./agent-report-target.js";
 import type { AgentReportTarget } from "./owner-store/registry.js";
 import type { PiBrainRecord } from "@stella/contracts/turn-plane/pi-brain";
@@ -178,43 +179,44 @@ export class OrchestratorSessionObject extends OrchestratorTurnStart {
     }
     const home = await this.piBrainHome(ownerId);
     if (home) await this.bringPiBrainHome(home);
-    const stored = (await this.ctx.storage.get<PiBrainRecord>(PI_BRAIN_KEY)) ?? null;
-    const brain = (await this.piBrainLeavesCloudFallback(ownerId, stored)) ?? stored;
-    if (!brain) return json({ kind: "sender" } satisfies AgentReportTarget);
-    if (brain.host === "cloud") return json({ kind: "cloud" } satisfies AgentReportTarget);
-    const holder = await this.piBrainHolderState(ownerId, brain.deviceId);
-    if (holder.gone || holder.refusal !== undefined) {
-      // Its computer is away: the report goes to the computer the user picked most recently that is online, before
-      // the cloud, and the chat moves there with it.
-      const fallback = await this.piBrainFallbackDevice(ownerId, brain.deviceId);
-      if (fallback) {
-        const label = fallback.label?.trim();
-        const moved = await this.failOverPiBrainTo(ownerId, {
-          host: "device",
-          deviceId: fallback.deviceId,
-          ...(label ? { label } : {}),
-        });
-        if (moved.host === "device") {
-          log("info", "agent_report_target", { target: "device", deviceId: moved.deviceId, epoch: moved.epoch, failover: true });
-          return json({ kind: "device", deviceId: moved.deviceId, epoch: moved.epoch } satisfies AgentReportTarget);
+    // Each pass decides from where the chat is now; a pick or another move made while it looked for a computer
+    // fences its move off, and it decides again from there.
+    for (let pass = 0; ; pass += 1) {
+      const stored = (await this.ctx.storage.get<PiBrainRecord>(PI_BRAIN_KEY)) ?? null;
+      const left = await this.piBrainLeavesCloudFallback(ownerId, stored);
+      const brain = left === undefined ? stored : left;
+      if (!brain) return json({ kind: "sender" } satisfies AgentReportTarget);
+      if (brain.host === "cloud") return json({ kind: "cloud" } satisfies AgentReportTarget);
+      const holder = await this.piBrainHolderState(ownerId, brain.deviceId);
+      if (holder.gone || holder.refusal !== undefined) {
+        // Its computer is away: the report goes to the computer the user picked most recently that is online, before
+        // the cloud, and the chat moves there with it.
+        const fallback = await this.piBrainFallbackDevice(ownerId, brain.deviceId);
+        if (fallback) {
+          const moved = await this.failOverPiBrainFrom(ownerId, brain, fallbackHost(fallback));
+          if (moved?.host === "device" && moved.deviceId === fallback.deviceId && moved.epoch !== brain.epoch) {
+            log("info", "agent_report_target", { target: "device", deviceId: moved.deviceId, epoch: moved.epoch, failover: true });
+            return json({ kind: "device", deviceId: moved.deviceId, epoch: moved.epoch } satisfies AgentReportTarget);
+          }
+          if (pass < 2) continue;
         }
       }
+      const claim = await this.claimPiBrain({
+        claimant: { host: "cloud" },
+        claimEpoch: null,
+        holder: { forEpoch: brain.epoch, ...holder },
+      });
+      const target: AgentReportTarget =
+        claim.record?.host === "device" && claim.decision.kind === "elsewhere"
+          ? { kind: "device", deviceId: claim.record.deviceId, epoch: claim.record.epoch }
+          : { kind: "cloud" };
+      log("info", "agent_report_target", {
+        target: target.kind,
+        ...(target.kind === "device" ? { deviceId: target.deviceId, epoch: target.epoch } : {}),
+        takenOver: claim.takenOver,
+      });
+      return json(target);
     }
-    const claim = await this.claimPiBrain({
-      claimant: { host: "cloud" },
-      claimEpoch: null,
-      holder: { forEpoch: brain.epoch, ...holder },
-    });
-    const target: AgentReportTarget =
-      claim.record?.host === "device" && claim.decision.kind === "elsewhere"
-        ? { kind: "device", deviceId: claim.record.deviceId, epoch: claim.record.epoch }
-        : { kind: "cloud" };
-    log("info", "agent_report_target", {
-      target: target.kind,
-      ...(target.kind === "device" ? { deviceId: target.deviceId, epoch: target.epoch } : {}),
-      takenOver: claim.takenOver,
-    });
-    return json(target);
   }
 
   private async handleSlackBind(request: Request): Promise<Response> {

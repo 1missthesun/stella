@@ -163,7 +163,9 @@ export function desktopExecution(options: {
     };
     const settle = async (next: PiBrainHost): Promise<PiBrainRecord> => {
       const current = await brain.read().catch(() => null);
-      return await home(current && samePiBrainHost(current, next) ? current : await setBrain(brain, next));
+      // A chat that is somewhere only because its computer was away is pinned there anew, so it stays put.
+      const kept = current && !current.failedOver && samePiBrainHost(current, next);
+      return await home(kept ? current : await setBrain(brain, next));
     };
     if (!isHere(target)) {
       const at = await brainHostAt(target);

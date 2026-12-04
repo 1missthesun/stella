@@ -54,11 +54,16 @@ type IntentRow = { run: string; owner_id: string; created_at: number };
 const SETTLE_EVERY_MS = 5 * 60_000;
 const EXPIRY_GRACE_MS = 30_000;
 const INTENT_RECHECK_MS = 60_000;
+const USED_WRITE_THROTTLE_MS = 10_000;
+const RETRY_BACKOFF_MS = [1_000, 5_000, 15_000, 30_000, 60_000] as const;
 
 export class BrowserSessionMeter {
   private pending: { run: string; ownerId: string } | null = null;
   private owner: string | undefined;
   private migrated = false;
+  private lastUsedSessionId: string | undefined;
+  private lastUsedWriteAt = 0;
+  private retryAttempt = 0;
 
   constructor(
     private readonly sql: SqlStorage,
@@ -72,6 +77,7 @@ export class BrowserSessionMeter {
   }
 
   private table(): void {
+    if (this.migrated) return;
     this.sql.exec(`CREATE TABLE IF NOT EXISTS browser_meter (
       run TEXT PRIMARY KEY,
       owner_id TEXT NOT NULL,
@@ -89,7 +95,6 @@ export class BrowserSessionMeter {
       owner_id TEXT NOT NULL,
       created_at INTEGER NOT NULL
     )`);
-    if (this.migrated) return;
     const columns = new Set(
       this.sql
         .exec<{ name: string }>("SELECT name FROM pragma_table_info('browser_meter')")
@@ -104,6 +109,12 @@ export class BrowserSessionMeter {
 
   forOwner(ownerId: string): void {
     this.owner = ownerId;
+  }
+
+  resetSchemaCache(): void {
+    this.migrated = false;
+    this.lastUsedSessionId = undefined;
+    this.lastUsedWriteAt = 0;
   }
 
   async admit(): Promise<void> {
@@ -171,21 +182,46 @@ export class BrowserSessionMeter {
 
   used(sessionId: string | undefined): void {
     if (!sessionId) return;
+    const at = this.now();
+    if (
+      sessionId === this.lastUsedSessionId &&
+      at - this.lastUsedWriteAt < USED_WRITE_THROTTLE_MS
+    ) {
+      return;
+    }
     this.table();
     this.sql.exec(
       "UPDATE browser_meter SET last_used_at = ? WHERE session_id = ? AND closed_at IS NULL",
-      this.now(),
+      at,
       sessionId,
     );
+    this.lastUsedSessionId = sessionId;
+    this.lastUsedWriteAt = at;
   }
 
   closed(sessionId: string): void {
     this.table();
+    const at = this.now();
     this.sql.exec(
-      "UPDATE browser_meter SET closed_at = ? WHERE session_id = ? AND closed_at IS NULL",
-      this.now(),
+      "UPDATE browser_meter SET closed_at = ?, last_used_at = ? WHERE session_id = ? AND closed_at IS NULL",
+      at,
+      at,
       sessionId,
     );
+    if (this.lastUsedSessionId === sessionId) {
+      this.lastUsedSessionId = undefined;
+      this.lastUsedWriteAt = 0;
+    }
+  }
+
+  /** Settle already-closed rows inline so normal turn closes don't need an extra DO alarm wakeup. */
+  async flushClosed(): Promise<void> {
+    if (!this.billing) return;
+    for (const row of this.rows()) {
+      if (row.closed_at !== null) {
+        await this.settle(row, row.closed_at, "actual", true);
+      }
+    }
   }
 
   nextDue(): number | null {
@@ -193,8 +229,10 @@ export class BrowserSessionMeter {
     const intents = this.intents();
     if (rows.length === 0 && intents.length === 0) return null;
     const now = this.now();
+    const retryDelay =
+      RETRY_BACKOFF_MS[Math.min(this.retryAttempt, RETRY_BACKOFF_MS.length - 1)]!;
     return Math.max(
-      now + 1_000,
+      now + retryDelay,
       Math.min(
         ...rows.map((row) =>
           row.closed_at !== null
@@ -322,6 +360,7 @@ export class BrowserSessionMeter {
           row.seq,
         );
       }
+      this.retryAttempt = 0;
       console.log(
         JSON.stringify({
           service: "browser-gateway",
@@ -336,6 +375,7 @@ export class BrowserSessionMeter {
       );
       return result;
     } catch (error) {
+      this.retryAttempt = Math.min(this.retryAttempt + 1, RETRY_BACKOFF_MS.length - 1);
       console.error(
         JSON.stringify({
           service: "browser-gateway",

@@ -141,6 +141,7 @@ export interface BrowserBackend {
   ensure(args: {
     sessionId?: string;
     storageState?: BrowserStorageSnapshot;
+    loadStorageState?: () => Promise<BrowserStorageSnapshot | undefined>;
     allowedOrigins: readonly string[];
     beforeAcquire?: () => Promise<void>;
     onSessionAcquired: (sessionId: string, policyDigest: string) => void;

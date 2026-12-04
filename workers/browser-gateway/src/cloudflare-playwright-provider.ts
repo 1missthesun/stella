@@ -156,6 +156,7 @@ export class CloudflarePlaywrightProvider implements BrowserBackend {
   async ensure(args: {
     sessionId?: string;
     storageState?: BrowserStorageSnapshot;
+    loadStorageState?: () => Promise<BrowserStorageSnapshot | undefined>;
     allowedOrigins: readonly string[];
     beforeAcquire?: () => Promise<void>;
     onSessionAcquired: (sessionId: string, policyDigest: string) => void;
@@ -208,9 +209,12 @@ export class CloudflarePlaywrightProvider implements BrowserBackend {
     }
     this.browser = browser;
     this.currentPolicyDigest = policyDigest;
+    const storageState = args.loadStorageState
+      ? await args.loadStorageState()
+      : args.storageState;
     try {
       this.context = await browser.newContext(
-        args.storageState ? { storageState: args.storageState } : undefined,
+        storageState ? { storageState } : undefined,
       );
       this.recordNetwork(this.context);
       this.page = this.context.pages()[0] ?? (await this.context.newPage());
@@ -222,18 +226,20 @@ export class CloudflarePlaywrightProvider implements BrowserBackend {
 
   private recordNetwork(context: BrowserContext): void {
     this.network = [];
+    const byRequest = new WeakMap<
+      import("@cloudflare/playwright").Request,
+      { entry: NetworkEntry; response?: import("@cloudflare/playwright").Response }
+    >();
+    const retainedBodies: Array<{
+      entry: NetworkEntry;
+      response?: import("@cloudflare/playwright").Response;
+    }> = [];
     const remember = (
       request: import("@cloudflare/playwright").Request,
       update: Partial<NetworkEntry>,
       response?: import("@cloudflare/playwright").Response,
     ) => {
-      let item = this.network.find(
-        (candidate) =>
-          candidate.entry.url === request.url() &&
-          candidate.entry.method === request.method() &&
-          candidate.entry.status === undefined &&
-          candidate.entry.failure === undefined,
-      );
+      let item = byRequest.get(request);
       if (!item) {
         item = {
           entry: {
@@ -242,14 +248,20 @@ export class CloudflarePlaywrightProvider implements BrowserBackend {
             resourceType: request.resourceType(),
           },
         };
+        byRequest.set(request, item);
         this.network.push(item);
         if (this.network.length > NETWORK_LOG_SIZE) this.network.shift();
       }
       item.entry = { ...item.entry, ...update };
-      if (response) item.response = response;
-      const withBodies = this.network.filter((candidate) => candidate.response);
-      for (const stale of withBodies.slice(0, -NETWORK_BODY_RETAINED)) {
-        delete stale.response;
+      if (response) {
+        if (!item.response) {
+          retainedBodies.push(item);
+          while (retainedBodies.length > NETWORK_BODY_RETAINED) {
+            const stale = retainedBodies.shift();
+            if (stale) delete stale.response;
+          }
+        }
+        item.response = response;
       }
     };
     context.on("request", (request) => remember(request, {}));
@@ -612,7 +624,7 @@ export class CloudflarePlaywrightProvider implements BrowserBackend {
     let temporaryContext: BrowserContext | undefined;
     try {
       const acquired = await acquire(this.endpoint, {
-        keep_alive: this.keepAliveMs,
+        keep_alive: Math.min(this.keepAliveMs, 60_000),
         recording: false,
         guardrails: {
           allowedDomains: [...browserGuardrailDomains(args.allowedOrigins)],

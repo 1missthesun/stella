@@ -228,13 +228,18 @@ export const serializeToolResult = (
   authorizedImages: serializeImages(result),
 });
 
+const notSavedNotice = (paths: readonly string[]): string => {
+  const named = paths.slice(0, 5).join(", ") + (paths.length > 5 ? ` and ${paths.length - 5} more` : "");
+  return `NOT SAVED: ${named} ${paths.length === 1 ? "is" : "are"} over the 256 MiB per-file limit, so ${paths.length === 1 ? "it exists" : "they exist"} only in this sandbox (everything else was saved). Split or compress ${paths.length === 1 ? "it" : "them"} to keep ${paths.length === 1 ? "it" : "them"}.`;
+};
+
 const appendSyncNotices = (
   result: SerializedAgentToolResult,
   notices: readonly string[],
 ): SerializedAgentToolResult => {
   if (notices.length === 0) return result;
   const notice = notices
-    .map((message) => `World sync notice: ${message}`)
+    .map((message) => (message.startsWith("NOT SAVED") ? message : `World sync notice: ${message}`))
     .join("\n");
   return {
     ...result,
@@ -664,11 +669,18 @@ export const runAttachedToolHost = (
           await pushWorldProjection({
             root: workspaceRoot,
             access: input.world,
-          }).catch((error) => {
-            const message = asError(error).message;
-            console.error(`world push failed: ${message}`);
-            syncNotices.push(`push failed: ${message}`);
-          });
+          }).then(
+            (pushed) => {
+              if (pushed.notSaved?.length) syncNotices.push(notSavedNotice(pushed.notSaved));
+            },
+            (error) => {
+              const message = asError(error).message;
+              console.error(`world push failed: ${message}`);
+              syncNotices.push(
+                `NOT SAVED: your workspace changes since the last save could not be saved (${message}). They exist only in this sandbox until a later save succeeds.`,
+              );
+            },
+          );
         }
         const pendingNotices =
           !result.error && !bootNoticesDelivered ? await takeBootNotices() : [];

@@ -557,9 +557,13 @@ const getChanges = async (
 export const listWorldProjection = async (
   root: string,
   previous: WorldIndex = {},
-): Promise<{ entries: WorldListingEntry[]; index: WorldIndex }> => {
+): Promise<{ entries: WorldListingEntry[]; index: WorldIndex; oversized: string[] }> => {
   const value = await worldTreeJson(root, { op: "list", previous });
   const rows = (value as { entries?: unknown } | null)?.entries;
+  const oversizedRows = (value as { oversized?: unknown } | null)?.oversized;
+  const oversized = Array.isArray(oversizedRows)
+    ? oversizedRows.filter((row): row is string => typeof row === "string").map(validateRelativePath)
+    : [];
   if (!Array.isArray(rows) || rows.length > WORLD_ENTRY_LIMIT) {
     throw new Error("World listing is invalid.");
   }
@@ -574,7 +578,7 @@ export const listWorldProjection = async (
     entries.push(entry);
     index[entryPath] = indexed;
   }
-  return { entries, index };
+  return { entries, index, oversized };
 };
 
 const fetchBlobInto = async (
@@ -941,7 +945,7 @@ const parseBlobOutcomes = async (
 
 const blobBody = (
   root: string,
-  blobs: readonly WorldBlobUpload[],
+  blobs: readonly (WorldBlobUpload & { offset?: number })[],
   framed: boolean,
 ): Readable =>
   Readable.from(
@@ -955,7 +959,11 @@ const blobBody = (
           Buffer.from(
             JSON.stringify({
               op: "read",
-              files: blobs.map(({ path: entryPath, size }) => ({ path: entryPath, size })),
+              files: blobs.map(({ path: entryPath, size, offset }) => ({
+                path: entryPath,
+                size,
+                ...(offset ? { offset } : {}),
+              })),
             } satisfies WorldTreeRequest),
           ),
         );
@@ -990,11 +998,52 @@ const blobBody = (
     })(),
   );
 
+/**
+ * The edge refuses request bodies over 100 MB, so a blob larger than one piece goes up in pieces that the world
+ * reassembles. Pieces start on its 512 KiB chunk boundaries.
+ */
+export const WORLD_BLOB_PART_BYTES = 64 * 1024 * 1024;
+
+const uploadBlobInParts = async (
+  root: string,
+  access: WorldSyncAccess,
+  blob: WorldBlobUpload,
+): Promise<void> => {
+  for (let offset = 0; offset < blob.size; offset += WORLD_BLOB_PART_BYTES) {
+    const length = Math.min(WORLD_BLOB_PART_BYTES, blob.size - offset);
+    const requestHeaders = headers(access);
+    requestHeaders.set("content-type", "application/octet-stream");
+    requestHeaders.set("x-stella-world-blob-sha256", blob.sha256);
+    requestHeaders.set("x-stella-world-blob-size", String(blob.size));
+    requestHeaders.set("x-stella-world-blob-offset", String(offset));
+    requestHeaders.set("content-length", String(length));
+    const init: RequestInit & { duplex: "half" } = {
+      method: "POST",
+      headers: requestHeaders,
+      body: blobBody(root, [{ ...blob, offset, size: length }], false) as never,
+      duplex: "half",
+    };
+    const response = await fetch(routeUrl(access, "push"), init);
+    if (offset + length < blob.size) {
+      const value = (await response.json().catch(() => null)) as { received?: unknown } | null;
+      if (!response.ok || value?.received !== true) {
+        throw new Error(`World blob upload failed with HTTP ${response.status}.`);
+      }
+      continue;
+    }
+    await parseBlobOutcomes(response, [blob]);
+  }
+};
+
 const uploadBlobBatch = async (
   root: string,
   access: WorldSyncAccess,
   batch: WorldBlobUploadBatch,
 ): Promise<void> => {
+  if (batch.kind === "oversize" && batch.blob.size > WORLD_BLOB_PART_BYTES) {
+    await uploadBlobInParts(root, access, batch.blob);
+    return;
+  }
   const requestHeaders = headers(access);
   const blobs = batch.kind === "batch" ? batch.blobs : [batch.blob];
   if (batch.kind === "batch") {
@@ -1053,10 +1102,15 @@ const uploadBatches = async (
   );
 };
 
+export type WorldPushResult = WorldMarker & {
+  /** Files left out of the save because they are over the per-file limit; everything else was saved. */
+  notSaved?: readonly string[];
+};
+
 export const pushWorldProjection = async (args: {
   root: string;
   access: WorldSyncAccess;
-}): Promise<WorldMarker> =>
+}): Promise<WorldPushResult> =>
   await timed("push", () => withWorldSyncLock(args.root, async () => {
     const marker = await readWorldMarker(args.root);
     const view = worldCapabilityView(args.access.capability);
@@ -1079,9 +1133,10 @@ export const pushWorldProjection = async (args: {
     const deleted = Object.keys(base).filter(
       (entryPath) => !projection.index[entryPath] && isSyncedPath(entryPath),
     );
+    const notSaved = projection.oversized.length > 0 ? { notSaved: projection.oversized } : {};
     if (entries.length === 0 && deleted.length === 0) {
       await writeIndex(args.root, projection.index);
-      return marker;
+      return { ...marker, ...notSaved };
     }
     const files = new Map(
       entries
@@ -1113,5 +1168,5 @@ export const pushWorldProjection = async (args: {
         : marker;
     await writeIndex(args.root, projection.index);
     await writeWorldMarker(args.root, nextMarker);
-    return nextMarker;
+    return { ...nextMarker, ...notSaved };
   }));

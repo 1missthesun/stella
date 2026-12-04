@@ -231,6 +231,7 @@ const NON_DRIVE_DIRENT_SQL =
 const SAVES_DIRENT_SQL = `(d.parent_path = '${WORLD_SAVES_DIR}' OR substr(d.parent_path, 1, ${WORLD_SAVES_DIR.length + 1}) = '${WORLD_SAVES_DIR}/')`;
 const SAVE_ACCESS_META = "save_access:";
 const LEGACY_SAVE_META = "legacy_save";
+const UPLOAD_PART_META = "upload_part:";
 const IS_DRIVE_DIRENT_SQL =
   "((d.parent_path = '' AND d.name = 'drive') OR d.parent_path = 'drive' OR substr(d.parent_path, 1, 6) = 'drive/')";
 const SQL_IN_CHUNK_SIZE = 90;
@@ -1627,7 +1628,6 @@ export class WorldSqlStore implements WorldToolFileApi {
     const existing = this.blobRow(expectedSha256);
     const uploadId = crypto.randomUUID();
     const stageInSqlite = !existing;
-    let attemptR2Key: string | null = null;
     const hasher = new IncrementalSha256();
     let ordinal = 0;
     try {
@@ -1676,45 +1676,7 @@ export class WorldSqlStore implements WorldToolFileApi {
           };
         }
       } else {
-        const r2Stream = new FixedLengthStream(size);
-        const chunkCount = Math.ceil(size / WORLD_CHUNK_BYTES);
-        let part = 0;
-        const staged = new ReadableStream<Uint8Array>({
-          pull: (controller) => {
-            if (part >= chunkCount) {
-              controller.close();
-              return;
-            }
-            const row = this.sql
-              .exec<{
-                bytes: ArrayBuffer;
-              }>(
-                "SELECT bytes FROM world_upload_parts WHERE upload_id = ? AND ordinal = ?",
-                uploadId,
-                part,
-              )
-              .one();
-            part += 1;
-            controller.enqueue(byteView(row.bytes));
-          },
-        });
-        const r2Key = this.newScopedR2Key(expectedSha256);
-        attemptR2Key = r2Key;
-        await Promise.all([
-          staged.pipeTo(r2Stream.writable),
-          this.bucket.put(r2Key, r2Stream.readable),
-        ]);
-        const inserted = this.sql.exec(
-          "INSERT OR IGNORE INTO world_blobs(sha256, size, storage, r2_key) VALUES (?, ?, 'r2', ?)",
-          expectedSha256,
-          size,
-          r2Key,
-        );
-        if (inserted.rowsWritten === 0) {
-          // Another overlapping upload won; clean up only this attempt's unique key.
-          await this.bucket.delete(r2Key).catch(() => undefined);
-        }
-        attemptR2Key = null;
+        await this.commitStagedBlob(uploadId, expectedSha256, size);
       }
       if (stageInSqlite) {
         this.sql.exec(
@@ -1731,11 +1693,161 @@ export class WorldSqlStore implements WorldToolFileApi {
           uploadId,
         );
       }
-      if (attemptR2Key) {
-        await this.bucket.delete(attemptR2Key).catch(() => undefined);
-      }
       throw error;
     }
+  }
+
+  /** Moves a blob staged chunk by chunk in `world_upload_parts` to R2 and records it. */
+  private async commitStagedBlob(uploadId: string, sha256: string, size: number): Promise<void> {
+    const r2Stream = new FixedLengthStream(size);
+    const chunkCount = Math.ceil(size / WORLD_CHUNK_BYTES);
+    let part = 0;
+    const staged = new ReadableStream<Uint8Array>({
+      pull: (controller) => {
+        if (part >= chunkCount) {
+          controller.close();
+          return;
+        }
+        const row = this.sql
+          .exec<{ bytes: ArrayBuffer }>(
+            "SELECT bytes FROM world_upload_parts WHERE upload_id = ? AND ordinal = ?",
+            uploadId,
+            part,
+          )
+          .one();
+        part += 1;
+        controller.enqueue(byteView(row.bytes));
+      },
+    });
+    const r2Key = this.newScopedR2Key(sha256);
+    try {
+      await Promise.all([staged.pipeTo(r2Stream.writable), this.bucket.put(r2Key, r2Stream.readable)]);
+    } catch (error) {
+      await this.bucket.delete(r2Key).catch(() => undefined);
+      throw error;
+    }
+    const inserted = this.sql.exec(
+      "INSERT OR IGNORE INTO world_blobs(sha256, size, storage, r2_key) VALUES (?, ?, 'r2', ?)",
+      sha256,
+      size,
+      r2Key,
+    );
+    if (inserted.rowsWritten === 0) {
+      // Another overlapping upload won; clean up only this attempt's unique key.
+      await this.bucket.delete(r2Key).catch(() => undefined);
+    }
+  }
+
+  /**
+   * One piece of a blob too large for one request (the edge refuses request bodies over 100 MB). Pieces start on a
+   * chunk boundary and may arrive again; the blob is checked and stored once every chunk is in. Returns the blob's
+   * outcome after the last piece, or null while pieces are still missing.
+   */
+  async putBlobPart(
+    stream: ReadableStream<Uint8Array>,
+    input: { sha256: string; size: number; offset: number; length: number },
+  ): Promise<WorldBlobPutOutcome | null> {
+    const { sha256, size, offset, length } = input;
+    if (
+      !/^[0-9a-f]{64}$/u.test(sha256) ||
+      !Number.isSafeInteger(size) ||
+      size <= WORLD_R2_THRESHOLD_BYTES ||
+      size > WORLD_FILE_LIMIT_BYTES ||
+      !Number.isSafeInteger(offset) ||
+      !Number.isSafeInteger(length) ||
+      offset < 0 ||
+      length <= 0 ||
+      offset % WORLD_CHUNK_BYTES !== 0 ||
+      offset + length > size ||
+      (offset + length !== size && length % WORLD_CHUNK_BYTES !== 0)
+    ) {
+      throw new Error("World blob part is invalid.");
+    }
+    const existing = this.blobRow(sha256);
+    if (existing) {
+      await stream.cancel().catch(() => undefined);
+      if (existing.size !== size) {
+        return { sha256, accepted: false, error: "stored blob size does not match the frame" };
+      }
+      this.pinBlob(sha256);
+      return offset + length === size ? { sha256, accepted: true } : null;
+    }
+    if (this.sql.databaseSize + length > WORLD_DATABASE_BUDGET_BYTES) {
+      throw new Error("world_quota_exceeded");
+    }
+    const uploadId = `part:${sha256}:${size}`;
+    const reader = new WorldBlobStreamReader(stream, length);
+    for (let at = 0, ordinal = offset / WORLD_CHUNK_BYTES; at < length; ordinal += 1) {
+      const chunkLength = Math.min(WORLD_CHUNK_BYTES, length - at);
+      const chunk = await reader.readExact(chunkLength);
+      if (!chunk) throw new Error("Truncated world blob part.");
+      this.sql.exec(
+        "INSERT OR REPLACE INTO world_upload_parts(upload_id, ordinal, bytes) VALUES (?, ?, ?)",
+        uploadId,
+        ordinal,
+        chunk,
+      );
+      at += chunkLength;
+    }
+    if (await reader.readExact(1, { allowEnd: true })) {
+      throw new Error("World blob part exceeds its declared length.");
+    }
+    this.sql.exec(
+      "INSERT INTO world_meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+      `${UPLOAD_PART_META}${uploadId}`,
+      String(this.now()),
+    );
+    const chunkCount = Math.ceil(size / WORLD_CHUNK_BYTES);
+    const staged = this.sql
+      .exec<{ count: number }>("SELECT COUNT(*) AS count FROM world_upload_parts WHERE upload_id = ?", uploadId)
+      .one().count;
+    if (staged < chunkCount) return null;
+    const discard = () => {
+      this.sql.exec("DELETE FROM world_upload_parts WHERE upload_id = ?", uploadId);
+      this.sql.exec("DELETE FROM world_meta WHERE key = ?", `${UPLOAD_PART_META}${uploadId}`);
+    };
+    const hasher = new IncrementalSha256();
+    for (let ordinal = 0; ordinal < chunkCount; ordinal += 1) {
+      const row = this.sql
+        .exec<{ bytes: ArrayBuffer }>(
+          "SELECT bytes FROM world_upload_parts WHERE upload_id = ? AND ordinal = ?",
+          uploadId,
+          ordinal,
+        )
+        .toArray()[0];
+      if (!row) return null;
+      hasher.update(byteView(row.bytes));
+    }
+    const received = hasher.digestHex();
+    if (received !== sha256) {
+      discard();
+      return { sha256, accepted: false, error: `sha256 mismatch: received ${received}` };
+    }
+    try {
+      await this.commitStagedBlob(uploadId, sha256, size);
+    } finally {
+      discard();
+    }
+    this.pinBlob(sha256);
+    return { sha256, accepted: true };
+  }
+
+  /** Drops pieces of blobs whose upload stopped more than a day ago. */
+  dropStaleBlobParts(): number {
+    const cutoff = this.now() - 86_400_000;
+    const stale = this.sql
+      .exec<MetaRow & { key: string }>(
+        "SELECT key, value FROM world_meta WHERE key > ? AND key < ?",
+        UPLOAD_PART_META,
+        `${UPLOAD_PART_META.slice(0, -1)};`,
+      )
+      .toArray()
+      .filter((row) => Number(row.value) < cutoff);
+    for (const row of stale) {
+      this.sql.exec("DELETE FROM world_upload_parts WHERE upload_id = ?", row.key.slice(UPLOAD_PART_META.length));
+      this.sql.exec("DELETE FROM world_meta WHERE key = ?", row.key);
+    }
+    return stale.length;
   }
 
   async putBlobs(
@@ -2414,19 +2526,20 @@ export class WorldSqlStore implements WorldToolFileApi {
     };
   }
 
-  /** The entries directly inside `path` (the root for ""), by name. */
-  children(input: string, limit = 10_000): WorldEntry[] {
+  /** The entries directly inside `path` (the root for ""), by name, a page at a time after `after`. */
+  children(input: string, limit = 10_000, after = ""): WorldEntry[] {
     const path = normalizeWorldPath(input, { allowRoot: true });
     return this.sql
       .exec<EntryRow>(
         `SELECT ${DIRENT_PATH_EXPR} AS path,
                 n.node_id, n.kind, n.mode, n.mtime, n.size, n.blob_sha256, n.target
            FROM world_dirents d JOIN world_nodes n ON n.node_id = d.node_id
-          WHERE d.manifest_id = ? AND d.parent_path = ?
+          WHERE d.manifest_id = ? AND d.parent_path = ? AND d.name > ?
           ORDER BY d.name
           LIMIT ?`,
         this.liveManifest(),
         path,
+        after,
         limit,
       )
       .toArray()

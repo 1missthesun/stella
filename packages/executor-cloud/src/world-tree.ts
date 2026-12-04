@@ -137,9 +137,11 @@ const fileSha256 = async (filePath: string, size: number): Promise<string> => {
 export const listWorldTree = async (
   root: string,
   previous: WorldIndex,
-): Promise<{ entries: WorldListingEntry[]; index: WorldIndex }> => {
+): Promise<{ entries: WorldListingEntry[]; index: WorldIndex; oversized: string[] }> => {
   const entries: WorldListingEntry[] = [];
   const index: WorldIndex = {};
+  // Files over the limit stay out of the save (their last saved version, if any, stays as it was); the rest saves.
+  const oversized: string[] = [];
   const durableNodeModules = indexedNodeModulesDirectories(previous);
   const walk = async (
     relative: string,
@@ -179,11 +181,20 @@ export const listWorldTree = async (
         continue;
       }
       let sha256: string | undefined;
+      if (kind === "file" && stat.size > WORLD_FILE_LIMIT_BYTES) {
+        oversized.push(child);
+        const prior = previous[child];
+        if (prior) {
+          entries.push({ path: child, ...prior });
+          index[child] = prior;
+        }
+        continue;
+      }
       if (kind === "file") {
         const prior = previous[child];
         for (let attempt = 1; sha256 === undefined; attempt += 1) {
           if (stat.size > WORLD_FILE_LIMIT_BYTES) {
-            throw new Error(`World file exceeds 256 MiB: ${child}`);
+            throw new Error(`World file grew past 256 MiB while it was read: ${child}`);
           }
           if (
             prior?.kind === "file" &&
@@ -229,7 +240,7 @@ export const listWorldTree = async (
     }
   };
   await walk("");
-  return { entries, index };
+  return { entries, index, oversized };
 };
 
 export const indexWorldNodeModules = async (
@@ -397,7 +408,7 @@ export type WorldTreeRequest =
   | Readonly<{ op: "node-modules" }>
   | Readonly<{ op: "apply" }>
   | Readonly<{ op: "extract" }>
-  | Readonly<{ op: "read"; files: readonly { path: string; size: number }[] }>;
+  | Readonly<{ op: "read"; files: readonly { path: string; size: number; offset?: number }[] }>;
 
 export const WORLD_TREE_DATA_FRAME_BYTES = 1024 * 1024;
 
@@ -602,7 +613,7 @@ export const extractWorldTree = async (
 
 export const readWorldFiles = async (
   root: string,
-  files: readonly { path: string; size: number }[],
+  files: readonly { path: string; size: number; offset?: number }[],
   write: (chunk: Buffer) => Promise<void>,
 ): Promise<void> => {
   for (const file of files) {
@@ -612,7 +623,8 @@ export const readWorldFiles = async (
     );
     try {
       const stat = await handle.stat();
-      if (!stat.isFile() || stat.size < file.size) {
+      let position = file.offset ?? 0;
+      if (!stat.isFile() || stat.size < position + file.size) {
         throw new Error(`World file changed while it was sent: ${file.path}`);
       }
       let remaining = file.size;
@@ -622,8 +634,9 @@ export const readWorldFiles = async (
           buffer,
           0,
           Math.min(buffer.byteLength, remaining),
-          null,
+          position,
         );
+        position += bytesRead;
         if (bytesRead === 0) {
           throw new Error(`World file changed while it was sent: ${file.path}`);
         }

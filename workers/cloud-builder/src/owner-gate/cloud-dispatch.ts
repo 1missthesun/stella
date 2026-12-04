@@ -63,6 +63,7 @@ import {
   snapshotAllowsExecution,
 } from "./support.js";
 import { PASTED_TEXT_ONLY_PROMPT } from "@stella/contracts/pasted-text";
+import { ATTACHED_FILES_ONLY_PROMPT } from "@stella/contracts/chat-attachments";
 import { OwnerGateDispatch } from "./dispatch.js";
 
 type CloudChatHandoffModel = { execution: CloudExecutionSelection } | { note: string };
@@ -70,7 +71,7 @@ type CloudChatHandoffModel = { execution: CloudExecutionSelection } | { note: st
 const cloudChatHandoffModelKey = (dispatchId: string) => `cloudChatHandoffModel:${dispatchId}`;
 
 const contextOnlyPrompt = (payload: DispatchPayload): string =>
-  payload.context?.text ? PASTED_TEXT_ONLY_PROMPT : "(Attached files)";
+  payload.context?.text ? PASTED_TEXT_ONLY_PROMPT : ATTACHED_FILES_ONLY_PROMPT;
 
 export abstract class OwnerGateCloudDispatch extends OwnerGateDispatch {
   protected cloudPayload(row: DispatchRow): DispatchPayload | null {

@@ -58,22 +58,20 @@ class Instance {
   /** Changes props without a React render, as code writing the DOM in rAF does: patches made in one task go to the engine as one frame. */
   set(patch: Direct) {
     if (!instances.has(this.id)) return;
-    let effectiveChanged = false;
+    let changed = false;
     const prevDirect = this.direct;
     const react = this.react;
     for (const k in patch) {
       const nv = patch[k];
       const cur = prevDirect && k in prevDirect ? prevDirect[k] : react[k];
       if (!sameData(cur, nv)) {
-        effectiveChanged = true;
+        changed = true;
         break;
       }
     }
-    // Always record direct ownership of every patched key even if the effective value matches
-    // React's current prop, so subsequent React renders cannot overwrite a directly owned prop.
+    if (!changed) return;
     if (prevDirect) Object.assign(prevDirect, patch);
     else this.direct = { ...patch };
-    if (!effectiveChanged) return;
     const json = serialize(this, this.react);
     if (json === this.json) return;
     this.json = json;
@@ -393,7 +391,7 @@ function releaseOneText(s: string) {
   if (!entry || --entry.holders > 0) return;
   unheldTexts.add(s);
   unheldUnits += s.length;
-  if (unheldUnits > UNHELD_TEXT_BUDGET) trimUnheldTexts();
+  trimUnheldTexts();
 }
 
 function trimUnheldTexts() {
@@ -417,34 +415,13 @@ function releaseTexts(inst: Instance) {
     unheldTexts.add(s);
     unheldUnits += s.length;
   }
-  if (unheldUnits > UNHELD_TEXT_BUDGET) trimUnheldTexts();
+  trimUnheldTexts();
 }
 
-/** Serialized props length range eligible for 2nd-use top-level `{"$json": id}` wire deduplication. */
-const SHARED_PROPS_MIN = 256;
-const SEEN_PROPS_MAX = 1024;
-const SEEN_PROPS_ITEM_MAX = 4096;
-const SEEN_PROPS_BUDGET = 256 << 10;
+/** Minimum serialized props length eligible for 2nd-use top-level `{"$json": id}` wire deduplication. */
+const SHARED_PROPS_MIN = 48;
+const SEEN_PROPS_MAX = 2048;
 const seenProps = new Set<string>();
-let seenPropsUnits = 0;
-
-function rememberSeenProp(s: string) {
-  if (s.length > SEEN_PROPS_ITEM_MAX || seenProps.has(s)) return;
-  while (seenProps.size >= SEEN_PROPS_MAX || seenPropsUnits + s.length > SEEN_PROPS_BUDGET) {
-    const oldest = seenProps.values().next().value;
-    if (oldest === undefined) break;
-    seenProps.delete(oldest);
-    seenPropsUnits -= oldest.length;
-  }
-  seenProps.add(s);
-  seenPropsUnits += s.length;
-}
-
-function forgetSeenProp(s: string): boolean {
-  if (!seenProps.delete(s)) return false;
-  seenPropsUnits -= s.length;
-  return true;
-}
 
 function swapWireText(inst: Instance, nextWire: string | undefined) {
   const prev = inst.wireText;
@@ -452,22 +429,24 @@ function swapWireText(inst: Instance, nextWire: string | undefined) {
   if (prev !== undefined) releaseOneText(prev);
 }
 
-/** Sends `json` for a HostComponent `inst`, deduplicating repeated non-vector props payloads on 2nd+ use via `{"$json": id}`. */
+/** Sends `json` for `inst`, deduplicating repeated non-vector props payloads on 2nd+ use via `{"$json": id}`. */
 function sendProps(inst: Instance, json: string) {
-  if (inst.type !== "vector" && !inst.hasNestedJson && json.length >= SHARED_PROPS_MIN && json.length <= SEEN_PROPS_ITEM_MAX && !json.includes('{"$json":')) {
+  if (inst.type !== "vector" && !inst.hasNestedJson && json.length >= SHARED_PROPS_MIN && !json.includes('{"$json":')) {
     if (texts.has(json)) {
       const id = holdText(json);
       swapWireText(inst, json);
       ops.props(inst.id, `{"$json":${id}}`);
       return;
     }
-    if (forgetSeenProp(json)) {
+    if (seenProps.has(json)) {
+      seenProps.delete(json);
       const id = holdText(json);
       swapWireText(inst, json);
       ops.props(inst.id, `{"$json":${id}}`);
       return;
     }
-    rememberSeenProp(json);
+    if (seenProps.size >= SEEN_PROPS_MAX) seenProps.delete(seenProps.values().next().value!);
+    seenProps.add(json);
   }
   swapWireText(inst, undefined);
   ops.props(inst.id, json);
@@ -488,10 +467,12 @@ function shareTexts(inst: Instance, out: Record<string, unknown>) {
       if (json === undefined) objectJson.set(v, (json = JSON.stringify(v)));
       if (json.length < SHARED_OBJECT_MIN) continue;
       if (json.length < SHARED_TEXT_MIN && !texts.has(json)) {
-        if (!forgetSeenProp(json)) {
-          rememberSeenProp(json);
+        if (!seenProps.has(json)) {
+          if (seenProps.size >= SEEN_PROPS_MAX) seenProps.delete(seenProps.values().next().value!);
+          seenProps.add(json);
           continue;
         }
+        seenProps.delete(json);
       }
       out[k] = { $json: holdText(json) };
       hasNestedJson = true;
@@ -811,11 +792,9 @@ function place(inst: Instance) {
   inst.unplaced = undefined;
   ops.create(inst.id, inst.type);
   if (inst.text !== undefined) {
-    // Raw HostText (tag 6) does not receive `detachDeletedInstance` when an ancestor unmounts:
-    // send inline so it never pins a shared `wireText` refcount.
     inst.json = `{"content":${JSON.stringify(inst.text)}}`;
     inst.text = undefined;
-    ops.props(inst.id, inst.json);
+    sendProps(inst, inst.json);
   } else {
     instances.set(inst.id, inst);
     const props = inst.react;
@@ -908,8 +887,8 @@ function sameData(a: unknown, b: unknown): boolean {
  * failed or changed `src` (and a markdown whose pictures changed) serializes again.
  */
 function samePropsFast(inst: Instance, prev: Record<string, any>, next: Record<string, any>): boolean {
-  if (inst.direct || inst.forced) return false;
   if (prev === next) return true;
+  if (inst.forced) return false;
   if (inst.type === "image" && (inst.failed !== undefined || prev.src !== next.src)) return false;
   if (inst.type === "markdown" && (prev.images !== next.images || prev.emotes !== next.emotes)) return false;
   if (inst.type === "text" && textOf(prev.children) !== textOf(next.children)) return false;
@@ -932,7 +911,6 @@ function samePropsFast(inst: Instance, prev: Record<string, any>, next: Record<s
     if (!isIgnored(k, next[k])) nextCount++;
   }
   if (nextCount !== prevCount) return false;
-  if (handlersChanged && inst.handlers === EMPTY_HANDLERS) return false;
   inst.react = next;
   if (handlersChanged) {
     const hasSizeWrapper = inst.sizeHandler !== undefined;
@@ -1007,7 +985,7 @@ const config: any = {
   commitTextUpdate(inst: Instance, old: string, text: string) {
     if (old === text) return;
     inst.json = `{"content":${JSON.stringify(text)}}`;
-    ops.props(inst.id, inst.json);
+    sendProps(inst, inst.json);
   },
   finalizeInitialChildren: (_inst: Instance, _type: string, props: any) => props.autoFocus === true,
   commitMount(inst: Instance) { command({ cmd: "focus", n: inst.id }); },
@@ -1016,7 +994,7 @@ const config: any = {
   hideInstance(inst: Instance) { const j = JSON.parse(inst.json); j.hidden = true; ops.props(inst.id, JSON.stringify(j)); },
   unhideInstance(inst: Instance) { sendProps(inst, inst.json); },
   hideTextInstance(inst: Instance) { ops.props(inst.id, '{"content":""}'); },
-  unhideTextInstance(inst: Instance) { ops.props(inst.id, inst.json); },
+  unhideTextInstance(inst: Instance) { sendProps(inst, inst.json); },
   detachDeletedInstance(inst: Instance) {
     release(inst);
   },

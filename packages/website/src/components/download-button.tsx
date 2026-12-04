@@ -215,20 +215,30 @@ function GuideToComputer({ guide }: { guide?: string }) {
   );
 }
 
-/** A download link that carries the stella.sh guide the visitor came from (`niche/slug`). */
-export const withGuide = (url: string, guide?: string): string => {
-  if (!guide) return url;
+/**
+ * A download link that carries the stella.sh guide the visitor came from (`niche/slug`) and, from
+ * the Ask Stella chat, what they asked for (`ask`): the browser records the URL on the download and
+ * the app's first run reads both back from it.
+ */
+export const withGuide = (url: string, guide?: string, ask?: string): string => {
+  const params = [
+    ...(guide ? [`from=${encodeURIComponent(guide)}`] : []),
+    ...(ask ? [`ask=${encodeURIComponent(ask)}`] : []),
+  ];
+  if (params.length === 0) return url;
   const hash = url.indexOf("#");
   const [path, fragment] = hash === -1 ? [url, ""] : [url.slice(0, hash), url.slice(hash)];
-  return `${path}${path.includes("?") ? "&" : "?"}from=${encodeURIComponent(guide)}${fragment}`;
+  return `${path}${path.includes("?") ? "&" : "?"}${params.join("&")}${fragment}`;
 };
 
 export function LinuxInstallOptions({
   onSelectAsset,
   guide,
+  ask,
 }: {
   onSelectAsset?: (url: string) => void;
   guide?: string;
+  ask?: string;
 }) {
   const [copied, setCopied] = useState(false);
   const command = installCommand(guide);
@@ -273,10 +283,10 @@ export function LinuxInstallOptions({
 
       <a
         className="download-menu__option"
-        href={withGuide(DOWNLOADS.linux, guide)}
+        href={withGuide(DOWNLOADS.linux, guide, ask)}
         onClick={(event) => {
           event.preventDefault();
-          onSelectAsset?.(withGuide(DOWNLOADS.linux, guide));
+          onSelectAsset?.(withGuide(DOWNLOADS.linux, guide, ask));
         }}
       >
         <strong>Launcher (x64)</strong>
@@ -284,10 +294,10 @@ export function LinuxInstallOptions({
       </a>
       <a
         className="download-menu__option"
-        href={withGuide(DOWNLOADS.linuxArm64, guide)}
+        href={withGuide(DOWNLOADS.linuxArm64, guide, ask)}
         onClick={(event) => {
           event.preventDefault();
-          onSelectAsset?.(withGuide(DOWNLOADS.linuxArm64, guide));
+          onSelectAsset?.(withGuide(DOWNLOADS.linuxArm64, guide, ask));
         }}
       >
         <strong>Launcher (arm64)</strong>
@@ -367,11 +377,13 @@ export function PhoneStoreLink({ platform }: { platform: PhonePlatform }) {
  * `guide`: the /how guide this button sits on, carried into the download (see /download/[platform]).
  * `desktopOnly`: the page's task needs a computer, so phones get the send-to-computer handoff
  * instead of the phone app.
+ * `ask`: what the visitor asked for in the Ask Stella chat, carried into the download.
  */
 export function DownloadButton({
   guide: explicitGuide,
   desktopOnly = false,
-}: { guide?: string; desktopOnly?: boolean } = {}) {
+  ask,
+}: { guide?: string; desktopOnly?: boolean; ask?: string } = {}) {
   const platform = usePlatform();
   const guide = usePageGuide(explicitGuide);
 
@@ -400,13 +412,14 @@ export function DownloadButton({
           <LinuxInstallOptions
             onSelectAsset={(url) => reportGoogleAdsDownload(url)}
             {...(guide ? { guide } : {})}
+            {...(ask ? { ask } : {})}
           />
         </div>
       </LinuxMenu>
     );
   }
 
-  const url = withGuide(DOWNLOADS[platform], guide);
+  const url = withGuide(DOWNLOADS[platform], guide, ask);
   const PlatformIcon = platform === "windows" ? WindowsIcon : AppleIcon;
 
   return (

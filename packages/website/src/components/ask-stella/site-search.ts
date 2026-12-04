@@ -53,7 +53,18 @@ const loadPages = (): Promise<Page[]> =>
       throw error;
     }));
 
-/** Pages about `query`, best first, as lines the model reads. */
+/** Loads the page list ahead of the first search. */
+export const warmSiteSearch = (): void => {
+  void loadPages().catch(() => undefined);
+};
+
+/** How much of the best match's page a search brings along. */
+const BEST_PAGE_CHARS = 4_000;
+
+/**
+ * Pages about `query`, best first, as lines the model reads. When one page clearly matches, its
+ * text comes along too, so the model can answer without a separate read.
+ */
 export async function searchSite(query: string): Promise<string> {
   const all = await loadPages();
   const terms = [...new Set(words(query))];
@@ -71,9 +82,16 @@ export async function searchSite(query: string): Promise<string> {
     .sort((a, b) => b.score - a.score)
     .slice(0, 6);
   if (scored.length === 0) return `No stella.sh page matches "${query}".`;
-  return scored
+  const list = scored
     .map(({ page }) => `- [${page.title}](https://stella.sh${page.path})${page.summary ? `: ${page.summary}` : ""}`)
     .join("\n");
+  const [best, next] = scored;
+  // Clearly the page: most of the query's words, and ahead of the rest.
+  const clear = best && best.score >= Math.max(1.25, terms.length * 0.6) && (!next || best.score > next.score);
+  if (!clear) return list;
+  const text = await readPage(`https://stella.sh${best.page.path}`, BEST_PAGE_CHARS).catch(() => null);
+  if (!text || text.startsWith("There is no page") || text.startsWith("Only stella.sh")) return list;
+  return `${list}\n\n# ${best.page.title} (https://stella.sh${best.page.path})\n\n${text}`;
 }
 
 /** Pages readable besides those /llms.txt lists: the docs index, its topics and pricing. */
@@ -108,7 +126,7 @@ const readCapped = async (response: Response, limit: number): Promise<{ text: st
 };
 
 /** One stella.sh page as markdown, clipped to what an answer needs. Only the site's own public pages. */
-export async function readPage(url: string): Promise<string> {
+export async function readPage(url: string, limit = MAX_PAGE_CHARS): Promise<string> {
   const path = await readablePath(url);
   if (!path) return "Only stella.sh pages that search_site lists can be read here.";
   const response = await fetch(new URL(path, location.origin), {
@@ -118,6 +136,6 @@ export async function readPage(url: string): Promise<string> {
   }).catch(() => null);
   const type = response?.headers.get("content-type") ?? "";
   if (!response?.ok || !/^text\/(markdown|plain)/u.test(type)) return `There is no page at https://stella.sh${path}.`;
-  const { text, clipped } = await readCapped(response, MAX_PAGE_CHARS);
+  const { text, clipped } = await readCapped(response, limit);
   return clipped ? `${text}\n\n[…page continues]` : text;
 }

@@ -1,7 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
-import { DownloadButton } from "@/components/download-button";
+import { DownloadButton, usePlatform } from "@/components/download-button";
+import { isPhonePlatform } from "@/lib/platform";
 import { Rich, manrope } from "@/components/stella-demo/demo-view";
 import { StellaMark } from "@/components/stella-mark";
 import { readBackendUrl } from "@/lib/backend-url";
@@ -53,30 +54,60 @@ function useEngine() {
   return { engine, state, failed };
 }
 
+/** Keeps the request where the app can't lose it: the clipboard, and this site's storage. */
+const keepRequest = async (ask: string): Promise<boolean> => {
+  try {
+    localStorage.setItem("ask-stella:first-request", ask);
+  } catch {
+    // Private mode: the clipboard still has it.
+  }
+  return navigator.clipboard?.writeText(ask).then(
+    () => true,
+    () => false,
+  ) ?? false;
+};
+
 function HandOff({ ask }: { ask: string }) {
-  const [copied, setCopied] = useState(false);
-  const copy = useCallback((event: MouseEvent<HTMLDivElement>) => {
-    // On a phone the button copies a download link to send to a computer instead.
-    if (event.currentTarget.querySelector(".guide-handoff")) return;
-    void navigator.clipboard?.writeText(ask).then(
-      () => setCopied(true),
-      () => setCopied(false),
+  const platform = usePlatform();
+  const phone = isPhonePlatform(platform);
+  const [note, setNote] = useState<string | null>(null);
+  const download = useCallback(
+    (event: MouseEvent<HTMLDivElement>) => {
+      // On a phone the button copies a download link to send to a computer instead.
+      if (phone || !(event.target as HTMLElement).closest("a")) return;
+      // Windows and Mac downloads carry the request into the first run; Linux installs may not.
+      void keepRequest(ask).then((copied) =>
+        setNote(
+          platform !== "linux"
+            ? "I'll have it ready when I first open."
+            : copied
+              ? "It's copied. Paste it as your first message when I open."
+              : null,
+        ),
+      );
+    },
+    [ask, phone, platform],
+  );
+  const open = useCallback(() => {
+    void keepRequest(ask).then((copied) =>
+      setNote(copied ? "If I didn't open, paste it there as your first message. It's copied." : "If I didn't open, start me and ask again."),
     );
-    try {
-      localStorage.setItem("ask-stella:first-request", ask);
-    } catch {
-      // Private mode: the clipboard still has it.
-    }
+    window.location.href = `stella://ask?text=${encodeURIComponent(ask)}`;
   }, [ask]);
   return (
     <div className={styles.handoff}>
       <p className={styles.handoffLabel}>Ask me in the app</p>
       <p className={styles.handoffAsk}>{ask}</p>
-      <div className={styles.handoffActions} onClickCapture={copy}>
-        <DownloadButton desktopOnly />
+      <div className={styles.handoffActions} onClickCapture={download}>
+        <DownloadButton desktopOnly ask={ask} />
+        {phone ? null : (
+          <button type="button" className={styles.openLink} onClick={open}>
+            I have Stella
+          </button>
+        )}
       </div>
       <p className={styles.handoffNote} aria-live="polite">
-        {copied ? "Copied. Paste it as your first message when I open." : null}
+        {note}
       </p>
     </div>
   );

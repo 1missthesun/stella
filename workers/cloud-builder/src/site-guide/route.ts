@@ -1,6 +1,7 @@
 import {
   SITE_GUIDE_AGENT_TYPE,
   SITE_GUIDE_COMPLETIONS_PATH,
+  SITE_GUIDE_WARM_PATH,
   SITE_GUIDE_CONVERSATION_HEADER,
   SITE_GUIDE_LIMITS,
   SITE_GUIDE_MODEL,
@@ -234,6 +235,9 @@ const answerOf = (payload: Record<string, unknown> | null): { text: string | nul
 };
 
 const WINDOW_10_MIN_MS = 10 * 60 * 1000;
+/** A warm request is the real prompt and tools with a one-word turn: the provider caches the prefix. */
+const WARM_MESSAGES: ChatMessage[] = [{ role: "user", content: "Hi" }];
+const WARM_MAX_TOKENS = 16;
 
 /**
  * Claims one request in a single statement, so concurrent requests can't all
@@ -243,12 +247,19 @@ const WINDOW_10_MIN_MS = 10 * 60 * 1000;
  */
 const claim = async (
   db: D1Database,
-  args: { requestId: string; ipHash: string; conversationId: string; question: string | null; now: number },
+  args: {
+    requestId: string;
+    ipHash: string;
+    conversationId: string;
+    question: string | null;
+    kind: "answer" | "warm";
+    now: number;
+  },
 ): Promise<boolean> => {
   const result = await db
     .prepare(
-      `INSERT INTO site_guide_requests (id, conversation_id, created_at, ip_hash, question, provider_cost_micro_cents)
-       SELECT ?1, ?2, ?3, ?4, ?5, ?6
+      `INSERT INTO site_guide_requests (id, conversation_id, created_at, ip_hash, question, provider_cost_micro_cents, kind)
+       SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?13
        WHERE (SELECT COUNT(*) FROM site_guide_requests WHERE ip_hash = ?4 AND created_at > ?7) < ?8
          AND (SELECT COUNT(*) FROM site_guide_requests WHERE ip_hash = ?4 AND created_at > ?9) < ?10
          AND (SELECT COUNT(*) FROM site_guide_requests WHERE conversation_id = ?2) < ?11
@@ -267,6 +278,7 @@ const claim = async (
       SITE_GUIDE_LIMITS.requestsPerNetworkPer10Min,
       SITE_GUIDE_LIMITS.requestsPerConversation,
       DAILY_SPEND_MICRO_CENTS,
+      args.kind,
     )
     .run();
   return (result.meta.changes ?? 0) > 0;
@@ -303,45 +315,54 @@ const refusalOf = async (
  * other model's.
  */
 export async function handleSiteGuideRoute(request: Request, env: Cloudflare.Env): Promise<Response | null> {
-  if (new URL(request.url).pathname !== SITE_GUIDE_COMPLETIONS_PATH) return null;
+  const pathname = new URL(request.url).pathname;
+  if (pathname !== SITE_GUIDE_COMPLETIONS_PATH && pathname !== SITE_GUIDE_WARM_PATH) return null;
   if (request.method !== "POST") return json(405, { error: { code: "bad_request", message: "Method not allowed." } });
   if (!siteGuideEnabled(env) || !env.DB || !env.MODEL_GATEWAY) return refuse(503, "off");
+  const warm = pathname === SITE_GUIDE_WARM_PATH;
 
   const conversationId = request.headers.get(SITE_GUIDE_CONVERSATION_HEADER)?.trim().toLowerCase() ?? "";
   if (!CONVERSATION_ID.test(conversationId)) return refuse(400, "bad_request");
   const page = (request.headers.get(SITE_GUIDE_PAGE_HEADER) ?? "").trim().slice(0, 200) || null;
-  let body: Record<string, unknown>;
-  try {
-    // Read no more than a full conversation can take; JSON escapes and UTF-8 leave room over the char cap.
-    const text = await readBoundedRequestText(request, SITE_GUIDE_LIMITS.requestChars * 4, { requireBody: true });
-    const parsed = JSON.parse(text) as unknown;
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return refuse(400, "bad_request");
-    body = parsed as Record<string, unknown>;
-  } catch (error) {
-    if (error instanceof BoundedBodyError && error.reason === "too_large") return refuse(413, "bad_request");
-    return refuse(400, "bad_request");
+  let turn: ChatMessage[] | null = WARM_MESSAGES;
+  if (!warm) {
+    let body: Record<string, unknown>;
+    try {
+      // Read no more than a full conversation can take; JSON escapes and UTF-8 leave room over the char cap.
+      const text = await readBoundedRequestText(request, SITE_GUIDE_LIMITS.requestChars * 4, { requireBody: true });
+      const parsed = JSON.parse(text) as unknown;
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return refuse(400, "bad_request");
+      body = parsed as Record<string, unknown>;
+    } catch (error) {
+      if (error instanceof BoundedBodyError && error.reason === "too_large") return refuse(413, "bad_request");
+      return refuse(400, "bad_request");
+    }
+    turn = sanitizeMessages(body.messages);
+    if (!turn) return refuse(400, "bad_request");
   }
-  const messages = sanitizeMessages(body.messages);
-  if (!messages) return refuse(400, "bad_request");
+  const messages = turn;
 
   const db = env.DB;
   const now = Date.now();
   const ipHash = await keyedHash(env, `site-guide-ip:${rateKeyForIp(clientIp(request))}`);
   const requestId = crypto.randomUUID();
   const last = messages.at(-1)!;
-  const question = last.role === "user" ? last.content : null;
-  if (!(await claim(db, { requestId, ipHash, conversationId, question, now }))) {
+  const question = !warm && last.role === "user" ? last.content : null;
+  const kind = warm ? "warm" : "answer";
+  if (!(await claim(db, { requestId, ipHash, conversationId, question, kind, now }))) {
     const code = await refusalOf(db, { ipHash, conversationId, now });
     console.log(JSON.stringify({ event: "site_guide_refused", code }));
     return refuse(429, code);
   }
-  await db
-    .prepare(
-      `INSERT INTO site_guide_conversations (id, started_at, last_at, page, requests) VALUES (?1, ?2, ?2, ?3, 1)
-       ON CONFLICT(id) DO UPDATE SET last_at = ?2, requests = requests + 1`,
-    )
-    .bind(conversationId, now, page)
-    .run();
+  if (!warm) {
+    await db
+      .prepare(
+        `INSERT INTO site_guide_conversations (id, started_at, last_at, page, requests) VALUES (?1, ?2, ?2, ?3, 1)
+         ON CONFLICT(id) DO UPDATE SET last_at = ?2, requests = requests + 1`,
+      )
+      .bind(conversationId, now, page)
+      .run();
+  }
 
   const started = Date.now();
   let status = 0;
@@ -376,7 +397,7 @@ export async function handleSiteGuideRoute(request: Request, env: Cloudflare.Env
       messages: [{ role: "system", content: system }, ...messages],
       tools: SITE_GUIDE_TOOL_DEFINITIONS,
       tool_choice: "auto",
-      max_completion_tokens: SITE_GUIDE_LIMITS.maxOutputTokens,
+      max_completion_tokens: warm ? WARM_MAX_TOKENS : SITE_GUIDE_LIMITS.maxOutputTokens,
       reasoning_effort: "low",
       stream: false,
     };
@@ -406,7 +427,7 @@ export async function handleSiteGuideRoute(request: Request, env: Cloudflare.Env
       );
       return refuse(502, "unavailable");
     }
-    return json(200, payload);
+    return warm ? new Response(null, { status: 204 }) : json(200, payload);
   } catch (error) {
     console.error(
       JSON.stringify({
@@ -498,7 +519,10 @@ export const siteGuideReport = async (env: Cloudflare.Env, url: URL): Promise<Re
   const [totals, questions] = await db.batch([
     db
       .prepare(
-        `SELECT COUNT(DISTINCT conversation_id) AS conversations, COUNT(*) AS requests,
+        `SELECT COUNT(DISTINCT CASE WHEN kind = 'answer' THEN conversation_id END) AS conversations,
+           SUM(CASE WHEN kind = 'answer' THEN 1 ELSE 0 END) AS requests,
+           SUM(CASE WHEN kind = 'warm' THEN 1 ELSE 0 END) AS warm_requests,
+           SUM(CASE WHEN kind = 'answer' AND answer LIKE '%[[unsure]]%' THEN 1 ELSE 0 END) AS unsure_answers,
            COALESCE(SUM(provider_cost_micro_cents), 0) AS cost_micro_cents
          FROM site_guide_requests WHERE created_at > ?`,
       )
@@ -507,7 +531,7 @@ export const siteGuideReport = async (env: Cloudflare.Env, url: URL): Promise<Re
       .prepare(
         `SELECT r.created_at, r.conversation_id, c.page, r.question,
            (SELECT answer FROM site_guide_requests a WHERE a.conversation_id = r.conversation_id AND a.created_at >= r.created_at
-              AND a.answer IS NOT NULL AND a.tool_calls IS NULL ORDER BY a.created_at LIMIT 1) AS answer
+              AND a.kind = 'answer' AND a.answer IS NOT NULL AND a.tool_calls IS NULL ORDER BY a.created_at LIMIT 1) AS answer
          FROM site_guide_requests r JOIN site_guide_conversations c ON c.id = r.conversation_id
          WHERE r.created_at > ? AND r.question IS NOT NULL ORDER BY r.created_at DESC LIMIT 500`,
       )

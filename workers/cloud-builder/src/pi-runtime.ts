@@ -274,6 +274,8 @@ export type PiAgentLedgerEvent = {
   depth: number;
   turnId: string;
   authority: PiAuthority;
+  /** The container size the agent was started with (its role's `workspace`), sent when a run starts. */
+  workspace?: import("@stella/contracts/turn-plane/turn-start").AgentWorkspaceSize;
   ended?: {
     outcome: import("@stella/contracts/agent-status").AgentAttemptOutcome;
     text?: string;
@@ -1417,6 +1419,9 @@ export class PiConversationRuntime {
         return;
       }
     }
+    const workspace = ended
+      ? undefined
+      : (await (await this.open()).harness.snapshot(StellaAgentDoc, run.agentConversationId, context))?.workspace;
     this.#options.agentLedger({
       threadId: run.threadId,
       attempt: run.attempt,
@@ -1425,6 +1430,7 @@ export class PiConversationRuntime {
       depth: run.depth,
       turnId,
       authority,
+      ...(workspace ? { workspace } : {}),
       ...(ended ? { ended } : {}),
     });
   }

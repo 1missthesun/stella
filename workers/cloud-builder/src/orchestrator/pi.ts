@@ -917,6 +917,7 @@ export abstract class OrchestratorPi extends OrchestratorCloudAgents {
         execution: authority.execution,
         placement: "cloud",
         harness: "pi",
+        ...(event.workspace ? { workspace: event.workspace } : {}),
         createdAt: now,
       },
     ];

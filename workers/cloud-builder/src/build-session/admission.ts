@@ -366,6 +366,7 @@ const projectAgentTurnStart = async (
       ...(turn.originConversationId
         ? { originConversationId: turn.originConversationId }
         : {}),
+      ...(turn.workspace ? { workspace: turn.workspace } : {}),
       createdAt,
     } satisfies ThreadSpawnedEvent);
   }

@@ -162,6 +162,8 @@ type ThreadRow = {
   error_message: string | null;
   hold_reason: HoldReason | null;
   hold_until: number | null;
+  /** The container size the agent was started with (`AgentWorkspaceSize`), sent with every cloud run. */
+  workspace: string | null;
   created_at: number;
   updated_at: number;
 };
@@ -544,6 +546,15 @@ const failAttempt = (db: OwnerDb, job: DispatchJob, message: string, now: number
   );
 };
 
+// A thread keeps the size it was started with; a dispatch row's size covers threads from before it was kept.
+const threadWorkspace = (
+  thread: ThreadRow,
+  dispatched: string | null | undefined,
+): { workspace: AgentWorkspaceSize } | undefined => {
+  const workspace = isAgentWorkspaceSize(thread.workspace) ? thread.workspace : dispatched;
+  return isAgentWorkspaceSize(workspace) ? { workspace } : undefined;
+};
+
 const runDispatch = async (ctx: OwnerContext, job: DispatchJob): Promise<void> => {
   const thread = readThread(ctx.db, job.threadId);
   const turn = readTurn(ctx.db, job.turnId);
@@ -594,7 +605,7 @@ const runDispatch = async (ctx: OwnerContext, job: DispatchJob): Promise<void> =
       ...(thread.origin_conversation_id
         ? { originConversationId: thread.origin_conversation_id }
         : {}),
-      ...(isAgentWorkspaceSize(dispatchRow?.workspace) ? { workspace: dispatchRow.workspace } : {}),
+      ...(threadWorkspace(thread, dispatchRow?.workspace) ?? {}),
       lineage: threadLineage(ctx.db, thread),
     });
     ctx.db.run("DELETE FROM agent_dispatch_prompts WHERE turn_id = ?", turn.turn_id);
@@ -1447,8 +1458,8 @@ const spawnFromDesktop = async (ctx: OwnerContext, args: SpawnArgs): Promise<Age
         `INSERT INTO agent_threads
            (thread_id, conversation_id, owner_generation, parent_thread_id, origin_device_id, origin_conversation_id,
             executor_device_id, requested_model, description, placement, agent_type, execution_json,
-            attempt_generation, status, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'general', ?, 1, 'running', ?, ?)`,
+            workspace, attempt_generation, status, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'general', ?, ?, 1, 'running', ?, ?)`,
         threadId,
         createdConversationId,
         args.ownerGeneration,
@@ -1460,6 +1471,7 @@ const spawnFromDesktop = async (ctx: OwnerContext, args: SpawnArgs): Promise<Age
         clip(args.description.trim(), 1_000),
         targetDeviceId ? "computer" : "cloud",
         JSON.stringify(execution),
+        args.workspace ?? null,
         ctx.now,
         ctx.now,
       );
@@ -6081,8 +6093,8 @@ export const applyAgentThreadEvent = (
             `INSERT INTO agent_threads
                (thread_id, conversation_id, owner_generation, parent_turn_id, parent_thread_id,
                 origin_device_id, origin_conversation_id, description, placement,
-                agent_type, execution_json, harness, attempt_generation, status, created_at, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'cloud', 'general', ?, ?, ?, 'running', ?, ?)`,
+                agent_type, execution_json, harness, workspace, attempt_generation, status, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'cloud', 'general', ?, ?, ?, ?, 'running', ?, ?)`,
             event.threadId,
             event.conversationId,
             event.ownerGeneration,
@@ -6093,6 +6105,7 @@ export const applyAgentThreadEvent = (
             clip(event.description, 1_000),
             JSON.stringify(event.execution),
             event.harness ?? null,
+            isAgentWorkspaceSize(event.workspace) ? event.workspace : null,
             event.attemptGeneration,
             event.createdAt,
             event.createdAt,
@@ -6127,11 +6140,13 @@ export const applyAgentThreadEvent = (
         db.run(
           `UPDATE agent_threads SET
              status = 'running', attempt_generation = ?, execution_json = ?,
+             workspace = COALESCE(workspace, ?),
              origin_delivery_ack_at = NULL, result_json = NULL, error_message = NULL,
              updated_at = MAX(updated_at, ?)
            WHERE thread_id = ?`,
           event.attemptGeneration,
           JSON.stringify(event.execution),
+          isAgentWorkspaceSize(event.workspace) ? event.workspace : null,
           event.createdAt,
           thread.thread_id,
         ),
@@ -6658,6 +6673,12 @@ export const agentThreadsDomain = {
       statements: [
         "CREATE INDEX IF NOT EXISTS agent_commands_live_input ON agent_commands (thread_id, kind) WHERE state IN ('pending', 'offered')",
       ],
+    },
+    {
+      // The container size a cloud agent was started with, so every later run (a resume, a retry after a refused
+      // first one, a move back to the cloud) asks for it again.
+      id: "agent-threads.25-workspace",
+      statements: ["ALTER TABLE agent_threads ADD COLUMN workspace TEXT"],
     },
   ],
   calls: {

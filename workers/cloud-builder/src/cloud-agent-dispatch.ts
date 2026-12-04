@@ -833,6 +833,7 @@ const projectSpawnedAttempt = async (
       prompt: attempt.prompt,
       execution: attempt.execution,
       placement: "cloud",
+      ...(attempt.workspace ? { workspace: attempt.workspace } : {}),
       createdAt: now,
     },
   ]);

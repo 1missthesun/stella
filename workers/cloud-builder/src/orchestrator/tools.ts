@@ -118,6 +118,7 @@ export abstract class OrchestratorTools extends OrchestratorPi {
           });
           const files = createWorldFilesWithDrive(worldTools, drive);
           return {
+            touchSave: async (key: string) => await (await store()).touchSave(key),
             tool: async (call: {
               name: "Read";
               arguments: Record<string, unknown>;

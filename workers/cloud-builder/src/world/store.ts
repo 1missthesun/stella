@@ -30,8 +30,9 @@ import {
   type WorldToolResult,
 } from "./types.js";
 import { WORLD_ROOT } from "../workspace.js";
-import { WORLD_SAVES_DIR, isWorldCorePath } from "@stella/contracts/cloud-tool-home";
+import { WORLD_CORE_DIRS, WORLD_SAVES_DIR, isWorldCorePath } from "@stella/contracts/cloud-tool-home";
 import {
+  WORLD_DATABASE_BUDGET_BYTES,
   WORLD_SAVE_QUOTA_BYTES,
   localViewPath,
   savePrefix,
@@ -1561,6 +1562,10 @@ export class WorldSqlStore implements WorldToolFileApi {
         };
       }
       const stored = this.blobRow(expectedSha256);
+      if (!stored && this.sql.databaseSize + size > WORLD_DATABASE_BUDGET_BYTES) {
+        // Small files live in the world's own database, which every task's saves share and the platform caps.
+        throw new Error("world_quota_exceeded");
+      }
       if (stored) {
         if (stored.size !== size) {
           return {
@@ -2320,13 +2325,20 @@ export class WorldSqlStore implements WorldToolFileApi {
     }
     const deletedRows = new Map<string, EntryRow | null>();
     if (fileEntries.length > 0) {
-      let deltaBytes = 0;
+      // A save's bytes count against that save's quota, everything else against the world's own.
+      const saveRoot = view?.key ? `${savePrefix(view.key)}/` : null;
+      let saveDelta = 0;
+      let worldDelta = 0;
+      const count = (path: string, bytes: number) => {
+        if (saveRoot && path.startsWith(saveRoot)) saveDelta += bytes;
+        else worldDelta += bytes;
+      };
       const finalEntryByPath = new Map<string, WorldListingEntry>();
       for (const entry of entries) finalEntryByPath.set(entry.path, entry);
       for (const [path, entry] of finalEntryByPath) {
         const prior = existingByPath.get(path) ?? null;
-        if (prior?.kind === "file") deltaBytes -= prior.size;
-        if (entry.kind === "file") deltaBytes += entry.size;
+        if (prior?.kind === "file") count(path, -prior.size);
+        if (entry.kind === "file") count(path, entry.size);
       }
       for (const path of deleted) {
         if (finalEntryByPath.has(path)) continue;
@@ -2334,12 +2346,12 @@ export class WorldSqlStore implements WorldToolFileApi {
           ? existingByPath.get(path)!
           : this.entryRow(path, manifest);
         deletedRows.set(path, prior);
-        if (prior?.kind === "file") deltaBytes -= prior.size;
+        if (prior?.kind === "file") count(path, -prior.size);
       }
       if (
-        view?.key
-          ? this.subtreeStoredBytes(savePrefix(view.key), manifest) + deltaBytes > WORLD_SAVE_QUOTA_BYTES
-          : this.nonSaveStoredBytes(forkId) + deltaBytes > WORLD_QUOTA_BYTES
+        (saveDelta > 0 &&
+          this.subtreeStoredBytes(savePrefix(view!.key), manifest) + saveDelta > WORLD_SAVE_QUOTA_BYTES) ||
+        (worldDelta > 0 && this.nonSaveStoredBytes(forkId) + worldDelta > WORLD_QUOTA_BYTES)
       )
         throw new Error("world_quota_exceeded");
     }
@@ -2383,12 +2395,16 @@ export class WorldSqlStore implements WorldToolFileApi {
   ): { entries: WorldListingEntry[]; deleted: string[]; baseRevision?: number } {
     const entries: WorldListingEntry[] = [];
     for (const entry of input.entries) {
-      const path = storedViewPath(view, normalizeWorldPath(entry.path));
+      const local = normalizeWorldPath(entry.path);
+      if (WORLD_CORE_DIRS.has(local) && entry.kind !== "dir") continue;
+      const path = storedViewPath(view, local);
       if (path !== null) entries.push({ ...entry, path });
     }
     const deleted: string[] = [];
-    for (const local of input.deleted) {
-      const path = storedViewPath(view, normalizeWorldPath(local));
+    for (const input_ of input.deleted) {
+      const local = normalizeWorldPath(input_);
+      if (WORLD_CORE_DIRS.has(local)) continue;
+      const path = storedViewPath(view, local);
       if (path !== null) deleted.push(path);
     }
     return {
@@ -2471,24 +2487,32 @@ export class WorldSqlStore implements WorldToolFileApi {
   async expireSaves(maxAgeMs: number): Promise<string[]> {
     const cutoff = this.now() - maxAgeMs;
     const expired = this.saves().filter((save) => save.accessedAt < cutoff);
+    const removed: string[] = [];
     for (const save of expired) {
-      await this.remove(savePrefix(save.key), { recursive: true }).catch(() => undefined);
+      try {
+        await this.remove(savePrefix(save.key), { recursive: true });
+        // Earlier checkpoints of the world still name the save's files; dropping them lets their bytes go too.
+        this.purgeHistory([savePrefix(save.key)]);
+      } catch {
+        continue;
+      }
       this.sql.exec("DELETE FROM world_meta WHERE key = ?", `${SAVE_ACCESS_META}${save.key}`);
       this.saveAccessCache.delete(save.key);
+      removed.push(save.key);
     }
-    return expired.map((save) => save.key);
+    return removed;
   }
 
   /**
    * Before saves, every task's work stayed in the world itself and came back to every container. That workspace
    * becomes one earlier save, `.saves/before-<date>/`, kept and expiring like any other; only the core stays where
-   * it was. Runs once.
+   * it was. Anything written outside the core later (a turn that began before the change and saved after it) moves
+   * to a save of its own the next time this runs.
    */
   async moveLegacyWorkspaceToSave(): Promise<string | null> {
     const done = this.sql
       .exec<MetaRow>("SELECT value FROM world_meta WHERE key = ?", LEGACY_SAVE_META)
       .toArray()[0];
-    if (done) return null;
     const manifest = this.liveManifest();
     const roots = this.sql
       .exec<{ path: string }>(
@@ -2506,16 +2530,24 @@ export class WorldSqlStore implements WorldToolFileApi {
           !isWorldDrivePath(path) &&
           !isWorldCorePath(path),
       );
-    const key = roots.length > 0 ? `before-${new Date(this.now()).toISOString().slice(0, 10)}` : "";
+    if (done && roots.length === 0) return null;
+    const stamp = new Date(this.now()).toISOString();
+    const key =
+      roots.length === 0
+        ? ""
+        : done
+          ? `before-${stamp.slice(0, 10)}-${stamp.slice(11, 19).replaceAll(":", "")}`
+          : `before-${stamp.slice(0, 10)}`;
     for (const path of roots) {
       await this.rename(path, `${savePrefix(key)}/${path}`);
     }
     if (key) this.touchSave(key);
-    this.sql.exec(
-      "INSERT INTO world_meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-      LEGACY_SAVE_META,
-      key || "-",
-    );
+    if (!done)
+      this.sql.exec(
+        "INSERT INTO world_meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        LEGACY_SAVE_META,
+        key || "-",
+      );
     return key || null;
   }
 

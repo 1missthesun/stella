@@ -63,6 +63,7 @@ import {
   pushWorldProjection,
   takeWorldSyncTiming,
   worldBaseEstablished,
+  worldHoldsView,
 } from "./world-sync.js";
 
 export type AttachedToolHostInput = Readonly<{
@@ -615,7 +616,10 @@ export const runAttachedToolHost = (
                 syncNotices.push(`pull failed: ${message}`);
               });
           await Promise.all([driveReady, pullPromise]);
-          if (!(await worldBaseEstablished(workspaceRoot))) {
+          if (
+            !(await worldBaseEstablished(workspaceRoot)) ||
+            !(await worldHoldsView(workspaceRoot, input.world.capability))
+          ) {
             const error = new Error(
               `The workspace could not sync with the world, so ${toolName} did not run. ${syncNotices.join(" ")}`.trim(),
             );

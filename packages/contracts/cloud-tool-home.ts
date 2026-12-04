@@ -40,19 +40,41 @@ export const CLOUD_SAVES_ROOT = "/workspace/saves";
 /** The save every task container of the orchestrator itself shares. */
 export const ORCHESTRATOR_SAVE_KEY = "stella";
 
-const CORE_FILES = new Set([".stella", ".stella/memories", ".stella/PERSONALITY.md", ".stella/core-memory.md"]);
+/**
+ * Folders every container shares only as folders: the core inside them is shared, but the folder itself can't be
+ * replaced or removed from one task's container.
+ */
+export const WORLD_CORE_DIRS: ReadonlySet<string> = new Set([".stella", ".stella/memories", "apps"]);
 
+const CORE_FILES = new Set([...WORLD_CORE_DIRS, ".stella/PERSONALITY.md", ".stella/core-memory.md"]);
+
+/** Memory and personality, and the user's hosted apps (`apps/<slug>/`), which stay published and editable from any task. */
 export const isWorldCorePath = (relative: string): boolean =>
-  CORE_FILES.has(relative) || relative.startsWith(".stella/memories/");
+  CORE_FILES.has(relative) || relative.startsWith(".stella/memories/") || relative.startsWith("apps/");
 
-/** The save a thread's workspace goes to: its thread id, kept to a path-safe name. */
+const fnv32 = (value: string): string => {
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < value.length; index += 1) {
+    hash ^= value.charCodeAt(index);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return hash.toString(16).padStart(8, "0");
+};
+
+const RESERVED_SAVE_KEY = /^(?:stella|task|before-.*)$/u;
+
+/**
+ * The save a thread's workspace goes to: its thread id when that is already a path-safe name, otherwise a readable
+ * form of it with a short hash of the whole id, so two threads never share a save and none takes a reserved name.
+ */
 export const taskSaveKey = (threadId: string): string => {
-  const key = threadId
+  const slug = threadId
     .toLowerCase()
     .replace(/[^a-z0-9._-]+/gu, "-")
     .replace(/^[.-]+/u, "")
-    .slice(0, 100);
-  return key || "task";
+    .slice(0, 90);
+  if (slug && slug === threadId && !RESERVED_SAVE_KEY.test(slug)) return slug;
+  return `${slug || "task"}-${fnv32(threadId)}`;
 };
 
 export const isTaskSaveKey = (value: string): boolean =>

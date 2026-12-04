@@ -53,6 +53,8 @@ export type CloudReadToolOptions = Readonly<{
       path: string,
       options?: { offset?: number; length?: number },
     ): Promise<Uint8Array | null>;
+    /** Marks an earlier task's save as used, which restarts its expiry. */
+    touchSave?(key: string): Promise<void>;
   };
 }>;
 
@@ -291,9 +293,10 @@ export const createCloudReadTool = (
     }
     // Earlier tasks' saves are where a task container mounts them; in the world they are under `.saves/`.
     const expanded = expandWorldHome(filePath);
-    const worldPath = expanded.startsWith(`${CLOUD_SAVES_ROOT}/`)
-      ? `${WORLD_ROOT}/${WORLD_SAVES_DIR}/${expanded.slice(CLOUD_SAVES_ROOT.length + 1)}`
-      : expanded;
+    const saved = expanded.startsWith(`${CLOUD_SAVES_ROOT}/`) ? expanded.slice(CLOUD_SAVES_ROOT.length + 1) : null;
+    const worldPath = saved !== null ? `${WORLD_ROOT}/${WORLD_SAVES_DIR}/${saved}` : expanded;
+    const saveKey = saved?.split("/")[0];
+    if (saveKey) void Promise.resolve(options.world.touchSave?.(saveKey)).catch(() => undefined);
     if (!worldPath.startsWith("/")) {
       return failure(
         `File tool paths must be absolute. Received relative path '${filePath}'. The user's cloud files live under ${WORLD_ROOT}/ (drive/, projects/<name>/, apps/<name>/).`,

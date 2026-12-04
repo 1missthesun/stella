@@ -113,8 +113,9 @@ const skillSection = (skills: GeneralAgentPromptSkills | undefined): string => {
 
 const worldSection = (workspaceRoot: string): string => `${workspaceRoot} is \
 your home (\`~\`) and current working directory. It starts with the user's \
-memory (\`~/.stella/memories\`) and \`drive/\` (the user's files: whatever \
-you create, change or delete there is saved to their drive when you finish). \
+memory (\`~/.stella/memories\`), the user's hosted apps (\`apps/\`, shared \
+by every task) and \`drive/\` (the user's files: whatever you create, change \
+or delete there is saved to their drive when you finish). \
 Everything else you write in it belongs to this task: it is saved when each \
 turn ends and comes back on this task's later turns, installed \
 \`node_modules\` included, but no other task starts with it. Tool caches \

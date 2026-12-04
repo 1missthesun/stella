@@ -35,5 +35,11 @@ export const saveExpiryMs = (setting: string | undefined): number => {
   return (Number.isFinite(days) && days > 0 ? days : DEFAULT_SAVE_EXPIRY_DAYS) * 86_400_000;
 };
 
+/**
+ * Small files of the whole world (core and every save) live in its Durable Object database, which the platform caps at
+ * 10 GB; uploads stop short of that with room to spare. Larger files go to R2 and don't count.
+ */
+export const WORLD_DATABASE_BUDGET_BYTES = 8 * 1024 * 1024 * 1024;
+
 /** One task's save may be as large as the container disk it came from. */
 export const WORLD_SAVE_QUOTA_BYTES = 20 * 1024 * 1024 * 1024;

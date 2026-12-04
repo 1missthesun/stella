@@ -763,6 +763,14 @@ const timed = async <T>(
 export const worldBaseEstablished = async (root: string): Promise<boolean> =>
   (await readIndex(statePaths(root).index))?.complete === true;
 
+/** Whether the workspace holds the save this capability opens (a spare's bare core or another task's save doesn't). */
+export const worldHoldsView = async (root: string, capability: string): Promise<boolean> => {
+  const view = worldCapabilityView(capability);
+  if (view === undefined) return true;
+  const marker = await readWorldMarker(root).catch(() => null);
+  return marker?.view === view;
+};
+
 export const ensureWorldBaseIndex = async (root: string): Promise<void> => {
   await withWorldSyncLock(root, async () => {
     await establishedBase(root);

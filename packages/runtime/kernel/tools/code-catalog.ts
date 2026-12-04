@@ -170,7 +170,20 @@ const renderSchema = (schema: unknown, depth: number): string => {
   }
 };
 
+const schemaToTsCache = new WeakMap<object, string>();
+
 export const schemaToTs = (schema: unknown, depth = 0): string => {
+  if (depth === 0 && schema !== null && typeof schema === "object") {
+    const cached = schemaToTsCache.get(schema);
+    if (cached !== undefined) return cached;
+    try {
+      const rendered = renderSchema(schema, 0);
+      schemaToTsCache.set(schema, rendered);
+      return rendered;
+    } catch {
+      return "unknown";
+    }
+  }
   try {
     return renderSchema(schema, depth);
   } catch {
@@ -265,7 +278,12 @@ export const buildCatalogSection = (
     for (const tool of valid) {
       if (CODE_CATALOG_SIGNATURE_TOOLS.has(tool.name)) continue;
       const namespace = namespaceOf(tool);
-      namespaces.set(namespace, [...(namespaces.get(namespace) ?? []), tool]);
+      let group = namespaces.get(namespace);
+      if (!group) {
+        group = [];
+        namespaces.set(namespace, group);
+      }
+      group.push(tool);
     }
     const lines = [`## Tools in code (all ${valid.length})`, ...signed.map(renderToolBlock)];
     let remaining = Number.isFinite(budgetTokens) ? Math.max(0, budgetTokens) : DEFAULT_CATALOG_TOKEN_BUDGET;

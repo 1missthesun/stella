@@ -326,8 +326,34 @@ const parseJson = (text: string): unknown => {
   }
 };
 
-const coerce = (value: unknown, property: Record<string, unknown>): unknown => {
-  const types = typesOf(property);
+type CachedSchemaInfo = {
+  properties: Record<string, Record<string, unknown>>;
+  names: string[];
+  required: string[];
+  requiredSet: ReadonlySet<string>;
+  typesByProp: Map<string, string[]>;
+};
+
+const schemaInfoCache = new WeakMap<object, CachedSchemaInfo>();
+
+const getSchemaInfo = (schema: Schema): CachedSchemaInfo | undefined => {
+  if (!schema) return undefined;
+  let info = schemaInfoCache.get(schema);
+  if (info) return info;
+  const properties = schemaProperties(schema);
+  const names = Object.keys(properties);
+  const required = requiredOf(schema);
+  const requiredSet = new Set(required);
+  const typesByProp = new Map<string, string[]>();
+  for (const name of names) {
+    typesByProp.set(name, typesOf(properties[name]!));
+  }
+  info = { properties, names, required, requiredSet, typesByProp };
+  schemaInfoCache.set(schema, info);
+  return info;
+};
+
+const coerceWithTypes = (value: unknown, types: readonly string[]): unknown => {
   if (typeof value !== "string" || types.length === 0 || types.includes("string")) {
     if (Array.isArray(value) && types.includes("string") && !types.includes("array") && value.every((v) => typeof v === "string")) {
       return value.join(" ");
@@ -348,16 +374,55 @@ const coerce = (value: unknown, property: Record<string, unknown>): unknown => {
 
 export type CodeArgsRepair = { args: Record<string, unknown>; repairs: string[] };
 
+const EMPTY_REPAIRS: string[] = [];
+
 /**
  * Arguments as the tool's schema reads them, when the call's intent is unambiguous: a single string for the one
  * field it can fill, a JSON string for an object, another harness's parameter names, and strings for numbers or
  * booleans. Anything else passes through for the tool's own validation.
  */
 export const repairCodeToolArgs = (schema: Schema, input: Record<string, unknown>): CodeArgsRepair => {
+  const info = getSchemaInfo(schema);
+  if (!info || info.names.length === 0) {
+    if (!(CODE_POSITIONAL_ARG_KEY in input)) {
+      return { args: input, repairs: EMPTY_REPAIRS };
+    }
+  }
+  // Fast path: well-formed args with no positional key, no unknown keys, no nulls, and no coercions needed.
+  if (info && info.names.length > 0 && !(CODE_POSITIONAL_ARG_KEY in input)) {
+    let needsSlowPath = false;
+    for (const key in input) {
+      if (!Object.hasOwn(input, key)) continue;
+      const property = info.properties[key];
+      if (!property) {
+        needsSlowPath = true;
+        break;
+      }
+      const value = input[key];
+      if (value === null && !info.requiredSet.has(key)) {
+        needsSlowPath = true;
+        break;
+      }
+      const types = info.typesByProp.get(key)!;
+      if (typeof value === "string") {
+        if (types.length > 0 && !types.includes("string")) {
+          needsSlowPath = true;
+          break;
+        }
+      } else if (Array.isArray(value) && types.includes("string") && !types.includes("array")) {
+        needsSlowPath = true;
+        break;
+      }
+    }
+    if (!needsSlowPath) {
+      return { args: input, repairs: EMPTY_REPAIRS };
+    }
+  }
+
   const repairs: string[] = [];
-  const properties = schemaProperties(schema);
-  const names = Object.keys(properties);
-  const required = requiredOf(schema);
+  const properties = info ? info.properties : {};
+  const names = info ? info.names : [];
+  const required = info ? info.required : [];
   let args: Record<string, unknown> = { ...input };
 
   if (CODE_POSITIONAL_ARG_KEY in args) {
@@ -368,7 +433,7 @@ export const repairCodeToolArgs = (schema: Schema, input: Record<string, unknown
       args = { ...parsed, ...args };
       repairs.push("object passed as JSON text");
     } else {
-      const stringFields = names.filter((name) => typesOf(properties[name]!).includes("string"));
+      const stringFields = names.filter((name) => (info?.typesByProp.get(name) ?? typesOf(properties[name]!)).includes("string"));
       const target =
         required.filter((name) => stringFields.includes(name)).length === 1
           ? required.find((name) => stringFields.includes(name))
@@ -411,14 +476,15 @@ export const repairCodeToolArgs = (schema: Schema, input: Record<string, unknown
   for (const [key, value] of Object.entries(args)) {
     const property = properties[key];
     if (!property) continue;
-    if (value === null && !required.includes(key)) {
+    if (value === null && !info?.requiredSet.has(key)) {
       delete args[key];
       continue;
     }
-    const next = coerce(value, property);
+    const types = info?.typesByProp.get(key) ?? typesOf(property);
+    const next = coerceWithTypes(value, types);
     if (next !== value) {
       args[key] = next;
-      repairs.push(`${key} as ${typesOf(property).join("|")}`);
+      repairs.push(`${key} as ${types.join("|")}`);
     }
   }
   return { args, repairs };

@@ -16,6 +16,7 @@ import {
   sanitizeToolError,
   sanitizeToolResult,
   sanitizeToolVisibleText,
+  TOOL_RESULT_SANITIZED,
 } from "./safety.js";
 import {
   redactSecureValues,
@@ -118,6 +119,14 @@ export const createAttachedToolHost = (
       const authorizedImages = rawResult[TOOL_RESULT_AUTHORIZED_IMAGES];
       const memoryRead = rawResult[TOOL_RESULT_MEMORY_READ];
       const result = await redactSecureValues(sanitizeToolResult(rawResult));
+      if (Object.isExtensible(result)) {
+        Object.defineProperty(result, TOOL_RESULT_SANITIZED, {
+          configurable: false,
+          enumerable: false,
+          value: true,
+          writable: false,
+        });
+      }
       if (authorizedImages) {
         Object.defineProperty(result, TOOL_RESULT_AUTHORIZED_IMAGES, {
           configurable: false,

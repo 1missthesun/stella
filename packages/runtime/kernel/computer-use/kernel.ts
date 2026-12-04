@@ -300,6 +300,34 @@ const CONNECT_METHODS = new Set<ConnectMethod>([
 
 const CONNECTOR_TOOL_NAMES_TIMEOUT_MS = 10_000;
 const mentionsTools = (code: string): boolean => /\btools\b|\bALL_TOOLS\b/u.test(code);
+const TOOLS_REF_RE = /\btools\b/gu;
+const DIRECT_KNOWN_TOOL_ACCESS_RE = /^\s*\.\s*([A-Za-z_$][A-Za-z0-9_$]*)/;
+
+/**
+ * True only when the cell may enumerate `tools`, access `ALL_TOOLS`, call `$list`/`$search`/`$describe`,
+ * or reference a tool name not already in `allowedSet`. Cells that only invoke known built-in/allowed tools
+ * (e.g. `tools.Read(...)`, `tools.Bash(...)`, `tools.view(...)`) skip eager connector loading; any unknown
+ * dynamic tool call still loads connectors lazily in `handleToolCall`.
+ */
+const needsEagerConnectorNames = (
+  code: string,
+  allowedSet: ReadonlySet<string>,
+): boolean => {
+  if (!mentionsTools(code)) return false;
+  if (/\bALL_TOOLS\b/u.test(code)) return true;
+  TOOLS_REF_RE.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = TOOLS_REF_RE.exec(code)) !== null) {
+    const before = match.index > 0 ? code[match.index - 1] : "";
+    if (before === ".") continue;
+    const after = code.slice(match.index + 5);
+    const prop = DIRECT_KNOWN_TOOL_ACCESS_RE.exec(after);
+    if (!prop) return true;
+    const name = prop[1]!;
+    if (name.startsWith("$") || !allowedSet.has(name)) return true;
+  }
+  return false;
+};
 
 const SKY_METHODS = new Set<SkyMethod>([
   "list_apps",
@@ -330,6 +358,97 @@ const serializedSize = (value: unknown): number => {
   } catch {
     return Number.POSITIVE_INFINITY;
   }
+};
+
+const exceedsSerializedSize = (value: unknown, maxBytes: number): boolean => {
+  if (typeof value === "string") {
+    if (value.length * 6 + 2 <= maxBytes) return false;
+    return serializedSize(value) > maxBytes;
+  }
+  if (
+    value === null ||
+    value === undefined ||
+    typeof value === "boolean" ||
+    typeof value === "number"
+  ) {
+    return maxBytes < 5;
+  }
+  if (typeof value === "bigint") return true;
+  let total = 0;
+  let needsExact = false;
+  const seen = new Set<object>();
+  const walk = (v: unknown): boolean => {
+    if (v === null || v === undefined) {
+      total += 4;
+      return total <= maxBytes;
+    }
+    const t = typeof v;
+    if (t === "string") {
+      total += (v as string).length * 6 + 2;
+      return total <= maxBytes;
+    }
+    if (t === "boolean") {
+      total += 5;
+      return total <= maxBytes;
+    }
+    if (t === "number") {
+      total += 24;
+      return total <= maxBytes;
+    }
+    if (t === "bigint") return false;
+    if (t !== "object") return true;
+    const obj = v as Record<string, unknown>;
+    if (typeof obj.toJSON === "function") {
+      needsExact = true;
+      return false;
+    }
+    if (seen.has(obj)) return false;
+    seen.add(obj);
+    if (Array.isArray(obj)) {
+      total += 2;
+      for (let i = 0; i < obj.length; i++) {
+        total += 1;
+        if (!walk(obj[i])) {
+          seen.delete(obj);
+          return false;
+        }
+      }
+      seen.delete(obj);
+      return total <= maxBytes;
+    }
+    total += 2;
+    for (const key in obj) {
+      if (!Object.hasOwn(obj, key)) continue;
+      total += key.length * 6 + 4;
+      if (total > maxBytes || !walk(obj[key])) {
+        seen.delete(obj);
+        return false;
+      }
+    }
+    seen.delete(obj);
+    return total <= maxBytes;
+  };
+  if (walk(value)) return false;
+  if (needsExact || total > maxBytes) {
+    return serializedSize(value) > maxBytes;
+  }
+  return true;
+};
+
+const contentItemUpperBoundBytes = (item: NodeReplContentItem): number => {
+  if (item.type === "text") return item.text.length * 6 + 32;
+  return serializedSize(item) + 2;
+};
+
+const sameStringArray = (
+  left: readonly string[],
+  right: readonly string[],
+): boolean => {
+  if (left.length !== right.length) return false;
+  for (let i = 0; i < left.length; i++) {
+    if (left[i] !== right[i]) return false;
+  }
+  return true;
 };
 
 const sanitizedBrowserUrl = (rawUrl: string): string | undefined => {
@@ -391,6 +510,8 @@ type ActiveEvaluation = {
   resolve: (result: NodeReplEvaluationResult) => void;
   reject: (error: Error) => void;
   context: ToolContext;
+  /** Precomputed set of allowed tool names for this evaluation (excluding NODE_REPL_EXCLUDED_TOOL_NAMES). */
+  allowedToolNameSet: ReadonlySet<string>;
   connectorToolNames: Set<string>;
   /** Set once this evaluation has the current connector names; until then they are the last known ones. */
   connectorsLoaded?: Promise<void>;
@@ -402,6 +523,7 @@ type ActiveEvaluation = {
   nestedCalls: Map<string, number>;
   responseMeta?: BrowserUseResponseMeta;
   content: NodeReplContentItem[];
+  contentBytesUpperBound: number;
   nextContentCursor: number;
   onContent?: (item: NodeReplContentItem, cursor: number) => void;
   onShownCall?: (call: CodeShownCall) => void;
@@ -745,9 +867,11 @@ const createNodeReplTransport = (
 
 class NodeReplKernel {
   private readonly worker: NodeReplTransport;
-  private readonly sky: SkyClient;
-  private readonly browser: BrowserSessionClient;
-  private readonly browserSecrets: BrowserSecretVault;
+  private skyInstance?: SkyClient;
+  private browserInstance?: BrowserSessionClient;
+  private browserSecretsInstance?: BrowserSecretVault;
+  private readonly createSky: () => SkyClient;
+  private readonly createBrowser: () => BrowserSessionClient;
   readonly browserSessionId: string;
   private browserBackend: BrowserBackend = "in-app";
   private readonly requestBrowserExtensionConnect?: BrowserExtensionConnectRequester;
@@ -763,6 +887,7 @@ class NodeReplKernel {
   private readonly deviceControl: boolean;
   private readonly connectClient?: ReplConnectClient;
   private knownConnectorToolNames: readonly string[] = [];
+  private lastSentToolNames: readonly string[];
   private readonly cloudBrowser?: CloudBrowserBridge;
   private readonly onTerminated: (kernel: NodeReplKernel) => void;
   private tail: Promise<void> = Promise.resolve();
@@ -777,6 +902,20 @@ class NodeReplKernel {
   private closePromise?: Promise<void>;
   private readonly workingDirectory: string;
   readonly generationStartedAt = Date.now();
+
+  private get sky(): SkyClient {
+    return (this.skyInstance ??= this.createSky());
+  }
+
+  private get browser(): BrowserSessionClient {
+    return (this.browserInstance ??= this.createBrowser());
+  }
+
+  private get browserSecrets(): BrowserSecretVault {
+    return (this.browserSecretsInstance ??= browserSecretVault(
+      this.browserSessionId,
+    ));
+  }
 
   constructor(
     readonly id: string,
@@ -836,33 +975,36 @@ class NodeReplKernel {
     this.connectClient = options.connectClient;
     this.cloudBrowser = options.deviceControl ? undefined : options.cloudBrowser;
     this.browserSessionId = options.browserSessionId;
-    this.browserSecrets = browserSecretVault(options.browserSessionId);
     this.workingDirectory = cwd;
+    this.lastSentToolNames = options.toolNames;
     const getSignal = () => this.active?.controller.signal;
-    const session = options.sessionFactory({
-      sessionId: id,
-      cwd,
-      getSignal,
-      timeoutMs: options.commandTimeoutMs,
-    });
-    this.sky = createSkyClient({
-      sessionId: id,
-      session,
-      getSignal,
-      authorizeApp: options.authorizeApp,
-    });
-    this.browser = options.browserSessionFactory({
-      ...(options.browserBinPath ? { binaryPath: options.browserBinPath } : {}),
-      sessionId: options.browserSessionId,
-      cwd,
-      commandTimeoutMs: options.commandTimeoutMs,
-      ownerLeaseId: options.ownerLeaseId,
-      ownerLeaseIssuedAt: options.ownerLeaseIssuedAt,
-      ...(options.taskTabs ? { taskTabs: options.taskTabs } : {}),
-      ...(options.browserDownloadDir
-        ? { downloadDir: options.browserDownloadDir }
-        : {}),
-    });
+    this.createSky = () => {
+      const session = options.sessionFactory({
+        sessionId: id,
+        cwd,
+        getSignal,
+        timeoutMs: options.commandTimeoutMs,
+      });
+      return createSkyClient({
+        sessionId: id,
+        session,
+        getSignal,
+        authorizeApp: options.authorizeApp,
+      });
+    };
+    this.createBrowser = () =>
+      options.browserSessionFactory({
+        ...(options.browserBinPath ? { binaryPath: options.browserBinPath } : {}),
+        sessionId: options.browserSessionId,
+        cwd,
+        commandTimeoutMs: options.commandTimeoutMs,
+        ownerLeaseId: options.ownerLeaseId,
+        ownerLeaseIssuedAt: options.ownerLeaseIssuedAt,
+        ...(options.taskTabs ? { taskTabs: options.taskTabs } : {}),
+        ...(options.browserDownloadDir
+          ? { downloadDir: options.browserDownloadDir }
+          : {}),
+      });
     const workerData: NodeReplWorkerData = {
       cwd,
       generation: options.generation,
@@ -884,7 +1026,7 @@ class NodeReplKernel {
         : {}),
     };
     this.worker = createNodeReplTransport(
-      createNodeReplWorkerSource(),
+      createNodeReplWorkerSource(options.deviceControl),
       workerData,
       `stella-node-repl-${id.slice(0, 48)}`,
       options.processIdentity
@@ -931,7 +1073,7 @@ class NodeReplKernel {
     }
     this.closePromise = Promise.allSettled([
       this.worker.terminate(),
-      this.browser.dispose(),
+      ...(this.browserInstance ? [this.browserInstance.dispose()] : []),
     ]).then(() => undefined);
     return this.closePromise;
   }
@@ -1076,9 +1218,10 @@ class NodeReplKernel {
       if (this.closed) {
         throw new KernelTerminatedError("Kernel closed.", "closed");
       }
-      // A cell that never names `tools` (arithmetic, sky, browser) runs at once on the last known connector
-      // names; a nested call to a name it doesn't know waits for the current list then (handleToolCall).
-      const current = mentionsTools(code);
+      const allowedToolNameSet = new Set(replToolNamesForContext(context));
+      // A cell that never names `tools`, or only invokes already-known allowed tools directly, runs at once on the
+      // last known connector names; a nested call to a name it doesn't know waits for the current list then (handleToolCall).
+      const current = needsEagerConnectorNames(code, allowedToolNameSet);
       const connectorToolNames = current
         ? await this.loadConnectorToolNames()
         : this.knownConnectorToolNames;
@@ -1095,6 +1238,7 @@ class NodeReplKernel {
         options.onPicture,
         connectorToolNames,
         current,
+        allowedToolNameSet,
       );
     };
     const task = this.tail.then(run, run);
@@ -1133,6 +1277,7 @@ class NodeReplKernel {
     onPicture?: (image: AuthorizedToolImage) => void,
     connectorToolNames: readonly string[] = [],
     connectorsCurrent = true,
+    precomputedAllowedSet?: ReadonlySet<string>,
   ): Promise<NodeReplEvaluationResult> {
     if (signal?.aborted) {
       return Promise.reject(
@@ -1146,6 +1291,9 @@ class NodeReplKernel {
         ),
       );
     }
+
+    const allowedToolNameSet =
+      precomputedAllowedSet ?? new Set(replToolNamesForContext(context));
 
     return new Promise<NodeReplEvaluationResult>((resolve, reject) => {
       const id = this.nextEvaluationId++;
@@ -1163,6 +1311,7 @@ class NodeReplKernel {
         resolve,
         reject,
         context,
+        allowedToolNameSet,
         connectorToolNames: new Set(connectorToolNames),
         ...(connectorsCurrent ? { connectorsLoaded: Promise.resolve() } : {}),
         onToolResult,
@@ -1172,6 +1321,7 @@ class NodeReplKernel {
         onShownCall,
         onPicture,
         content: [],
+        contentBytesUpperBound: 2,
         nextContentCursor: 1,
         mapArtifacts: [],
         nestedCalls: new Map(),
@@ -1197,17 +1347,23 @@ class NodeReplKernel {
         }
       }
       try {
+        const nextToolNames =
+          connectorToolNames.length === 0
+            ? [...allowedToolNameSet]
+            : [...new Set([...allowedToolNameSet, ...connectorToolNames])];
+        const sendToolNames = !sameStringArray(
+          nextToolNames,
+          this.lastSentToolNames,
+        );
+        if (sendToolNames) {
+          this.lastSentToolNames = nextToolNames;
+        }
         this.post({
           type: "evaluate",
           evaluationId: id,
           // Models write each cell as a fresh program; its top-level const/let may name what an earlier cell did.
           code: cellDeclarationsAsVar(code),
-          toolNames: [
-            ...new Set([
-              ...replToolNamesForContext(context),
-              ...connectorToolNames,
-            ]),
-          ],
+          ...(sendToolNames ? { toolNames: nextToolNames } : {}),
         });
       } catch (error) {
         this.terminateActive(
@@ -1328,7 +1484,7 @@ class NodeReplKernel {
       if (
         typed.cursor !== active.nextContentCursor ||
         !isNodeReplContentItem(typed.item) ||
-        serializedSize(typed.item) > MAX_NODE_REPL_OUTPUT_BYTES
+        exceedsSerializedSize(typed.item, MAX_NODE_REPL_OUTPUT_BYTES)
       ) {
         this.terminateActive(
           new KernelTerminatedError(
@@ -1339,6 +1495,7 @@ class NodeReplKernel {
         return;
       }
       active.content.push(typed.item);
+      active.contentBytesUpperBound += contentItemUpperBoundBytes(typed.item) + 1;
       active.nextContentCursor += 1;
       try {
         active.onContent?.(typed.item, typed.cursor);
@@ -1348,7 +1505,8 @@ class NodeReplKernel {
     if (typed.type === "evaluation-result") {
       if (
         typed.finalCursor !== active.content.length ||
-        serializedSize(active.content) > MAX_NODE_REPL_OUTPUT_BYTES
+        (active.contentBytesUpperBound > MAX_NODE_REPL_OUTPUT_BYTES &&
+          serializedSize(active.content) > MAX_NODE_REPL_OUTPUT_BYTES)
       ) {
         this.terminateActive(
           new KernelTerminatedError(
@@ -1443,7 +1601,7 @@ class NodeReplKernel {
       message.evaluationId !== active.id ||
       !SKY_METHODS.has(message.method) ||
       !Array.isArray(message.args) ||
-      serializedSize(message.args) > MAX_NODE_REPL_PROTOCOL_MESSAGE_BYTES
+      exceedsSerializedSize(message.args, MAX_NODE_REPL_PROTOCOL_MESSAGE_BYTES)
     ) {
       this.postSkyError(
         message.callId,
@@ -1457,7 +1615,7 @@ class NodeReplKernel {
         ...args: unknown[]
       ) => Promise<unknown>;
       const value = await method(...message.args);
-      if (serializedSize(value) > MAX_NODE_REPL_PROTOCOL_MESSAGE_BYTES) {
+      if (exceedsSerializedSize(value, MAX_NODE_REPL_PROTOCOL_MESSAGE_BYTES)) {
         throw new Error("sky result exceeds the protocol limit.");
       }
       if (!this.closed && this.active === active) {
@@ -1501,7 +1659,7 @@ class NodeReplKernel {
     if (active.connectorsLoaded) return active.connectorsLoaded;
     const known =
       !toolName.startsWith("$") &&
-      ((active.context.allowedToolNames ?? []).includes(toolName) || active.connectorToolNames.has(toolName));
+      (active.allowedToolNameSet.has(toolName) || active.connectorToolNames.has(toolName));
     if (known) return undefined;
     active.connectorsLoaded = this.loadConnectorToolNames().then((names) => {
       for (const name of names) active.connectorToolNames.add(name);
@@ -1538,7 +1696,7 @@ class NodeReplKernel {
         message.toolName,
         message.args,
       );
-      if (serializedSize(value) > MAX_NODE_REPL_PROTOCOL_MESSAGE_BYTES) {
+      if (exceedsSerializedSize(value, MAX_NODE_REPL_PROTOCOL_MESSAGE_BYTES)) {
         throw new Error("Tool result exceeds the code-runtime protocol limit.");
       }
       if (!this.closed && this.active === active) {
@@ -1579,7 +1737,7 @@ class NodeReplKernel {
       message.evaluationId !== active.id ||
       !bridge.methods.includes(message.method) ||
       !Array.isArray(message.args) ||
-      serializedSize(message.args) > MAX_NODE_REPL_PROTOCOL_MESSAGE_BYTES
+      exceedsSerializedSize(message.args, MAX_NODE_REPL_PROTOCOL_MESSAGE_BYTES)
     ) {
       fail(new Error("Invalid browser protocol request."));
       return;
@@ -1622,7 +1780,7 @@ class NodeReplKernel {
           height: image.height,
         };
       }
-      if (serializedSize(value) > MAX_NODE_REPL_PROTOCOL_MESSAGE_BYTES) {
+      if (exceedsSerializedSize(value, MAX_NODE_REPL_PROTOCOL_MESSAGE_BYTES)) {
         throw new Error("browser result exceeds the protocol limit.");
       }
       if (!this.closed && this.active === active) {
@@ -1647,7 +1805,7 @@ class NodeReplKernel {
       message.evaluationId !== active.id ||
       !CONNECT_METHODS.has(message.method) ||
       !Array.isArray(message.args) ||
-      serializedSize(message.args) > MAX_NODE_REPL_PROTOCOL_MESSAGE_BYTES
+      exceedsSerializedSize(message.args, MAX_NODE_REPL_PROTOCOL_MESSAGE_BYTES)
     ) {
       this.postConnectError(
         message.callId,
@@ -1663,7 +1821,7 @@ class NodeReplKernel {
         message.method,
         message.args,
       );
-      if (serializedSize(value) > MAX_NODE_REPL_PROTOCOL_MESSAGE_BYTES) {
+      if (exceedsSerializedSize(value, MAX_NODE_REPL_PROTOCOL_MESSAGE_BYTES)) {
         throw new Error("connect result exceeds the protocol limit.");
       }
       if (!this.closed && this.active === active) {
@@ -1746,7 +1904,7 @@ class NodeReplKernel {
       message.evaluationId !== active.id ||
       !BROWSER_METHODS.has(message.method) ||
       !Array.isArray(message.args) ||
-      serializedSize(message.args) > MAX_NODE_REPL_PROTOCOL_MESSAGE_BYTES
+      exceedsSerializedSize(message.args, MAX_NODE_REPL_PROTOCOL_MESSAGE_BYTES)
     ) {
       this.postBrowserError(
         message.callId,
@@ -1822,7 +1980,7 @@ class NodeReplKernel {
         savePaths,
       );
       value = await this.maskBrowserResult(forwarded, value, inserted);
-      if (serializedSize(value) > MAX_NODE_REPL_PROTOCOL_MESSAGE_BYTES) {
+      if (exceedsSerializedSize(value, MAX_NODE_REPL_PROTOCOL_MESSAGE_BYTES)) {
         throw new Error("browser result exceeds the protocol limit.");
       }
       this.recordBrowserActivity(active, forwarded, value);
@@ -2406,7 +2564,7 @@ class NodeReplKernel {
       !message.args ||
       typeof message.args !== "object" ||
       Array.isArray(message.args) ||
-      serializedSize(message.args) > MAX_NODE_REPL_PROTOCOL_MESSAGE_BYTES
+      exceedsSerializedSize(message.args, MAX_NODE_REPL_PROTOCOL_MESSAGE_BYTES)
     ) {
       this.postToolError(
         message.callId,
@@ -2435,7 +2593,7 @@ class NodeReplKernel {
         const results = enrichToolSearchResults(
           await this.searchTools(query, active.context, limit),
         );
-        if (serializedSize(results) > MAX_NODE_REPL_PROTOCOL_MESSAGE_BYTES) {
+        if (exceedsSerializedSize(results, MAX_NODE_REPL_PROTOCOL_MESSAGE_BYTES)) {
           throw new Error(
             "Tool search result exceeds the code-runtime protocol limit.",
           );
@@ -2496,7 +2654,7 @@ class NodeReplKernel {
           active.context,
           rawCursor as number | undefined,
         );
-        if (serializedSize(result) > MAX_NODE_REPL_PROTOCOL_MESSAGE_BYTES) {
+        if (exceedsSerializedSize(result, MAX_NODE_REPL_PROTOCOL_MESSAGE_BYTES)) {
           throw new Error(
             "Tool description exceeds the code-runtime protocol limit. The host must provide deterministic paged retrieval.",
           );
@@ -2523,7 +2681,7 @@ class NodeReplKernel {
           throw new Error("history is unavailable in this session.");
         }
         const result = await this.queryHistory(message.args, active.context);
-        if (serializedSize(result) > MAX_NODE_REPL_PROTOCOL_MESSAGE_BYTES) {
+        if (exceedsSerializedSize(result, MAX_NODE_REPL_PROTOCOL_MESSAGE_BYTES)) {
           throw new Error(
             "history result exceeds the code-runtime protocol limit; add a LIMIT or select fewer columns.",
           );
@@ -2550,7 +2708,7 @@ class NodeReplKernel {
           throw new Error("memory is unavailable in this session.");
         }
         const result = await this.memory.call(message.args, active.context);
-        if (serializedSize(result) > MAX_NODE_REPL_PROTOCOL_MESSAGE_BYTES) {
+        if (exceedsSerializedSize(result, MAX_NODE_REPL_PROTOCOL_MESSAGE_BYTES)) {
           throw new Error(
             "memory result exceeds the code-runtime protocol limit.",
           );
@@ -2571,10 +2729,9 @@ class NodeReplKernel {
       return;
     }
 
-    const allowedToolNames = new Set(active.context.allowedToolNames ?? []);
     if (
       active.connectorToolNames.has(message.toolName) &&
-      !allowedToolNames.has(message.toolName)
+      !active.allowedToolNameSet.has(message.toolName)
     ) {
       await this.handleConnectorToolCall(active, message);
       return;
@@ -2582,7 +2739,7 @@ class NodeReplKernel {
     if (
       !this.executeTool ||
       NODE_REPL_EXCLUDED_TOOL_NAMES.has(message.toolName) ||
-      !allowedToolNames.has(message.toolName)
+      !active.allowedToolNameSet.has(message.toolName)
     ) {
       this.postToolError(
         message.callId,
@@ -2656,7 +2813,7 @@ class NodeReplKernel {
         throw new Error(taught);
       }
       if (
-        serializedSize(result.result) > MAX_NODE_REPL_PROTOCOL_MESSAGE_BYTES
+        exceedsSerializedSize(result.result, MAX_NODE_REPL_PROTOCOL_MESSAGE_BYTES)
       ) {
         throw new Error("Tool result exceeds the code-runtime protocol limit.");
       }
@@ -2687,38 +2844,46 @@ class NodeReplKernel {
     if (message.toolName.startsWith("$") || !message.args || typeof message.args !== "object") {
       return message;
     }
-    const callable = [
-      ...new Set([
-        ...(active.context.allowedToolNames ?? []).filter(
-          (name) => !NODE_REPL_EXCLUDED_TOOL_NAMES.has(name),
-        ),
-        ...active.connectorToolNames,
-      ]),
-    ];
-    const resolved = resolveCodeToolName(message.toolName, new Set(callable));
+    let toolName: string;
     const agentType = active.context.agentType;
-    if (!resolved) {
-      const direct = directCodeToolMessage(message.toolName, new Set(callable));
-      const text =
-        direct ?? unknownCodeToolMessage(message.toolName, callable, (name) => this.toolParameters?.(name));
-      void logCodeWrongCall(this.wrongCallLogPath, {
-        kind: direct ? "direct_tool" : "unknown_tool",
-        called: message.toolName,
-        agentType,
-      });
-      this.postToolError(message.callId, new TypeError(text));
-      return undefined;
+    // Fast path: exact match against already-known allowed or connector tool names (no Set/array rebuild).
+    if (
+      active.allowedToolNameSet.has(message.toolName) ||
+      active.connectorToolNames.has(message.toolName)
+    ) {
+      toolName = message.toolName;
+    } else {
+      const callableSet =
+        active.connectorToolNames.size === 0
+          ? active.allowedToolNameSet
+          : new Set([...active.allowedToolNameSet, ...active.connectorToolNames]);
+      const resolved = resolveCodeToolName(message.toolName, callableSet);
+      if (!resolved) {
+        const direct = directCodeToolMessage(message.toolName, callableSet);
+        const text =
+          direct ??
+          unknownCodeToolMessage(message.toolName, [...callableSet], (name) =>
+            this.toolParameters?.(name),
+          );
+        void logCodeWrongCall(this.wrongCallLogPath, {
+          kind: direct ? "direct_tool" : "unknown_tool",
+          called: message.toolName,
+          agentType,
+        });
+        this.postToolError(message.callId, new TypeError(text));
+        return undefined;
+      }
+      toolName = resolved.name;
+      if (resolved.via !== "exact") {
+        void logCodeWrongCall(this.wrongCallLogPath, {
+          kind: "alias",
+          called: message.toolName,
+          resolved: toolName,
+          agentType,
+        });
+      }
     }
-    let toolName = resolved.name;
     let args = message.args;
-    if (resolved.via !== "exact") {
-      void logCodeWrongCall(this.wrongCallLogPath, {
-        kind: "alias",
-        called: message.toolName,
-        resolved: toolName,
-        agentType,
-      });
-    }
     if (toolName === NODE_REPL_TOOL_SEARCH_NAME) {
       const positional = args[CODE_POSITIONAL_ARG_KEY];
       return {
@@ -3274,6 +3439,7 @@ export class NodeReplKernelRegistry {
   private readonly nativeUseEpochs = new Map<string, number>();
   private readonly sessionIdsByAgent = new Map<string, Set<string>>();
   private cancelCellCleanup?: () => void;
+  private scheduledCellCleanupAt?: number;
   private cellCleanupEpoch = 0;
   private readonly evalTimeoutMs: number;
   private readonly commandTimeoutMs: number;
@@ -3568,8 +3734,11 @@ export class NodeReplKernelRegistry {
       ids.add(id);
       this.sessionIdsByAgent.set(context.agentId, ids);
     }
+    const deviceControl =
+      context.agentType !== AGENT_IDS.ORCHESTRATOR &&
+      context.executionHost !== "sandbox";
     let kernel = this.kernels.get(id);
-    if (!kernel) {
+    if (!kernel && deviceControl) {
       await ensureBrowserWorkerApiSource();
       kernel = this.kernels.get(id);
     }
@@ -3615,9 +3784,7 @@ export class NodeReplKernelRegistry {
         ...(this.options.memory?.available(context)
           ? { memory: this.options.memory }
           : {}),
-        deviceControl:
-          context.agentType !== AGENT_IDS.ORCHESTRATOR &&
-          context.executionHost !== "sandbox",
+        deviceControl,
         connectClient: this.options.connectClient,
         ...(context.executionHost === "sandbox" && this.options.cloudBrowser
           ? { cloudBrowser: this.options.cloudBrowser }
@@ -3800,55 +3967,71 @@ export class NodeReplKernelRegistry {
   }
 
   private pruneCells(now = steadyNow()): void {
+    const completed: NodeReplCellRecord[] = [];
+    let nextExpiry = Number.POSITIVE_INFINITY;
     for (const [cellId, cell] of this.cells) {
-      if (
-        cell.completedAt !== undefined &&
-        now - cell.completedAt >= this.cellRetentionMs
-      ) {
+      if (cell.completedAt === undefined) continue;
+      const expiresAt = cell.completedAt + this.cellRetentionMs;
+      if (expiresAt <= now) {
         this.cells.delete(cellId);
+        continue;
+      }
+      completed.push(cell);
+      if (expiresAt < nextExpiry) nextExpiry = expiresAt;
+    }
+    if (completed.length > this.maxRetainedCells) {
+      completed.sort(
+        (left, right) =>
+          left.lastObservedAt - right.lastObservedAt ||
+          (left.completedAt ?? 0) - (right.completedAt ?? 0),
+      );
+      const dropCount = completed.length - this.maxRetainedCells;
+      for (let i = 0; i < dropCount; i++) {
+        this.cells.delete(completed[i]!.cellId);
+      }
+      nextExpiry = Number.POSITIVE_INFINITY;
+      for (let i = dropCount; i < completed.length; i++) {
+        const expiresAt = completed[i]!.completedAt! + this.cellRetentionMs;
+        if (expiresAt < nextExpiry) nextExpiry = expiresAt;
       }
     }
-    const completed = [...this.cells.values()].filter(
-      (cell) => cell.completedAt !== undefined,
-    );
-    if (completed.length > this.maxRetainedCells) {
-      completed
-        .sort(
-          (left, right) =>
-            left.lastObservedAt - right.lastObservedAt ||
-            (left.completedAt ?? 0) - (right.completedAt ?? 0),
-        )
-        .slice(0, completed.length - this.maxRetainedCells)
-        .forEach((cell) => this.cells.delete(cell.cellId));
+    if (!Number.isFinite(nextExpiry)) {
+      if (this.cancelCellCleanup) {
+        this.cellCleanupEpoch += 1;
+        this.cancelCellCleanup();
+        this.cancelCellCleanup = undefined;
+        this.scheduledCellCleanupAt = undefined;
+      }
+      return;
+    }
+    if (
+      this.cancelCellCleanup &&
+      this.scheduledCellCleanupAt !== undefined &&
+      this.scheduledCellCleanupAt <= nextExpiry
+    ) {
+      return;
     }
     this.cellCleanupEpoch += 1;
     this.cancelCellCleanup?.();
     this.cancelCellCleanup = undefined;
-    const nextExpiry = Math.min(
-      ...[...this.cells.values()]
-        .filter(
-          (cell): cell is NodeReplCellRecord & { completedAt: number } =>
-            cell.completedAt !== undefined,
-        )
-        .map((cell) => cell.completedAt + this.cellRetentionMs),
+    const cleanupEpoch = this.cellCleanupEpoch;
+    this.scheduledCellCleanupAt = nextExpiry;
+    this.cancelCellCleanup = forkCancelableTimeout(
+      Math.max(1, nextExpiry - now),
+      () => {
+        if (this.cellCleanupEpoch !== cleanupEpoch) return;
+        this.cancelCellCleanup = undefined;
+        this.scheduledCellCleanupAt = undefined;
+        this.pruneCells();
+      },
     );
-    if (Number.isFinite(nextExpiry)) {
-      const cleanupEpoch = this.cellCleanupEpoch;
-      this.cancelCellCleanup = forkCancelableTimeout(
-        Math.max(1, nextExpiry - now),
-        () => {
-          if (this.cellCleanupEpoch !== cleanupEpoch) return;
-          this.cancelCellCleanup = undefined;
-          this.pruneCells();
-        },
-      );
-    }
   }
 
   async dispose(): Promise<void> {
     this.cellCleanupEpoch += 1;
     this.cancelCellCleanup?.();
     this.cancelCellCleanup = undefined;
+    this.scheduledCellCleanupAt = undefined;
     this.taskTabSweepStopped = true;
     this.cancelTaskTabSweep?.();
     this.cancelTaskTabSweep = undefined;

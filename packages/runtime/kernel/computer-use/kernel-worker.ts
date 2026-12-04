@@ -15,17 +15,41 @@ import type {
 } from "./protocol.js";
 
 const nodeReplWorkerMain = async (
-  installBrowserApi: typeof installBrowserWorkerApi,
+  installBrowserApi: typeof installBrowserWorkerApi | null,
   installConnectApi: typeof installConnectWorkerApi,
 ) => {
   const dynamicImport = new Function(
     "specifier",
     "return import(specifier)",
   ) as (specifier: string) => Promise<unknown>;
-  const workerThreads = (await dynamicImport("node:worker_threads")) as {
-    parentPort: MessagePort | null;
-    workerData?: NodeReplWorkerData;
-  };
+  const [
+    workerThreads,
+    os,
+    path,
+    vm,
+    moduleBuiltin,
+    urlBuiltin,
+    utilBuiltin,
+    asyncHooksBuiltin,
+  ] = (await Promise.all([
+    dynamicImport("node:worker_threads"),
+    dynamicImport("node:os"),
+    dynamicImport("node:path"),
+    dynamicImport("node:vm"),
+    dynamicImport("node:module"),
+    dynamicImport("node:url"),
+    dynamicImport("node:util"),
+    dynamicImport("node:async_hooks"),
+  ])) as [
+    { parentPort: MessagePort | null; workerData?: NodeReplWorkerData },
+    typeof import("node:os"),
+    typeof import("node:path"),
+    typeof import("node:vm"),
+    typeof import("node:module"),
+    typeof import("node:url"),
+    typeof import("node:util"),
+    typeof import("node:async_hooks"),
+  ];
   const ipcProcess = globalThis.process as NodeJS.Process & {
     send?: (message: unknown) => boolean;
   };
@@ -45,40 +69,22 @@ const nodeReplWorkerMain = async (
           ipcProcess.env.STELLA_NODE_REPL_WORKER_DATA,
         ) as NodeReplWorkerData)
       : undefined);
-  const os = (await dynamicImport("node:os")) as typeof import("node:os");
-  const path = (await dynamicImport("node:path")) as typeof import("node:path");
-  const replModule = (await dynamicImport(
-    "node:repl",
-  )) as typeof import("node:repl") & {
-    default?: typeof import("node:repl");
-  };
-  const repl: typeof import("node:repl") =
-    typeof replModule.start === "function" ? replModule : replModule.default!;
   const { builtinModules, createRequire, syncBuiltinESMExports } =
-    (await dynamicImport("node:module")) as typeof import("node:module");
-  const { PassThrough, Writable } = (await dynamicImport(
-    "node:stream",
-  )) as typeof import("node:stream");
-  const { fileURLToPath } = (await dynamicImport(
-    "node:url",
-  )) as typeof import("node:url");
-  const { formatWithOptions, inspect } = (await dynamicImport(
-    "node:util",
-  )) as typeof import("node:util");
-  const { AsyncLocalStorage } = (await dynamicImport(
-    "node:async_hooks",
-  )) as typeof import("node:async_hooks");
+    moduleBuiltin;
+  const { fileURLToPath } = urlBuiltin;
+  const { formatWithOptions, inspect } = utilBuiltin;
+  const { AsyncLocalStorage } = asyncHooksBuiltin;
 
   if (!parentPort || !workerData) {
     throw new Error("Code worker requires a parent transport and data.");
   }
 
   const kernelRequire = createRequire(workerData.moduleUrl);
-  // Bun's node:repl loads every builtin through its context's lazy getters, and some builtins
-  // call process.binding while loading, which the locks below block.
+  // In Bun, a small set of Node builtins call process.binding during initial load, which the locks
+  // below block. Preload only those builtins here so lazy node:repl and user require() keep working
+  // without eagerly loading all ~60 Node builtins on startup.
   if (ipcProcess.versions.bun) {
-    for (const name of builtinModules) {
-      if (name.startsWith("_")) continue;
+    for (const name of ["cluster", "http", "https", "zlib"]) {
       try {
         kernelRequire(name);
       } catch {}
@@ -200,6 +206,82 @@ const nodeReplWorkerMain = async (
       return Number.POSITIVE_INFINITY;
     }
   };
+  // Fast upper-bound check avoiding JSON.stringify allocation for typical payloads well under maxBytes.
+  // Returns true if value exceeds maxBytes or cannot be JSON-serialized (circular, BigInt); falls back to exact JSON.stringify near the limit or on toJSON.
+  const exceedsSerializedSize = (value: unknown, maxBytes: number): boolean => {
+    if (typeof value === "string") {
+      if (value.length * 6 + 2 <= maxBytes) return false;
+      return serializedSize(value) > maxBytes;
+    }
+    if (
+      value === null ||
+      value === undefined ||
+      typeof value === "boolean" ||
+      typeof value === "number"
+    ) {
+      return maxBytes < 5;
+    }
+    if (typeof value === "bigint") return true;
+    let total = 0;
+    let needsExact = false;
+    const seen = new Set<object>();
+    const walk = (v: unknown): boolean => {
+      if (v === null || v === undefined) {
+        total += 4;
+        return total <= maxBytes;
+      }
+      const t = typeof v;
+      if (t === "string") {
+        total += (v as string).length * 6 + 2;
+        return total <= maxBytes;
+      }
+      if (t === "boolean") {
+        total += 5;
+        return total <= maxBytes;
+      }
+      if (t === "number") {
+        total += 24;
+        return total <= maxBytes;
+      }
+      if (t === "bigint") return false;
+      if (t !== "object") return true;
+      const obj = v as Record<string, unknown>;
+      if (typeof obj.toJSON === "function") {
+        needsExact = true;
+        return false;
+      }
+      if (seen.has(obj)) return false;
+      seen.add(obj);
+      if (Array.isArray(obj)) {
+        total += 2;
+        for (let i = 0; i < obj.length; i++) {
+          total += 1;
+          if (!walk(obj[i])) {
+            seen.delete(obj);
+            return false;
+          }
+        }
+        seen.delete(obj);
+        return total <= maxBytes;
+      }
+      total += 2;
+      for (const key in obj) {
+        if (!Object.hasOwn(obj, key)) continue;
+        total += key.length * 6 + 4;
+        if (total > maxBytes || !walk(obj[key])) {
+          seen.delete(obj);
+          return false;
+        }
+      }
+      seen.delete(obj);
+      return total <= maxBytes;
+    };
+    if (walk(value)) return false;
+    if (needsExact || total > maxBytes) {
+      return serializedSize(value) > maxBytes;
+    }
+    return true;
+  };
   const serializeError = (error: unknown): SerializedError => {
     if (error instanceof Error) {
       return {
@@ -274,7 +356,7 @@ const nodeReplWorkerMain = async (
     if (pendingSkyCalls.size >= workerData.maxPendingSkyCalls) {
       return Promise.reject(new Error("Too many pending sky calls."));
     }
-    if (serializedSize(args) > workerData.maxProtocolMessageBytes) {
+    if (exceedsSerializedSize(args, workerData.maxProtocolMessageBytes)) {
       return Promise.reject(
         new Error("sky call arguments exceed the protocol limit."),
       );
@@ -298,11 +380,17 @@ const nodeReplWorkerMain = async (
     });
   };
 
-  const skyEntries = SKY_METHODS.map((method) => [
-    method,
-    (...args: unknown[]) => callSky(method, args),
-  ]);
-  const sky = Object.freeze(Object.fromEntries(skyEntries));
+  let cachedSky: Readonly<Record<string, (...args: unknown[]) => Promise<unknown>>> | undefined;
+  const getSky = () => {
+    if (!cachedSky) {
+      const skyEntries = SKY_METHODS.map((method) => [
+        method,
+        (...args: unknown[]) => callSky(method, args),
+      ]);
+      cachedSky = Object.freeze(Object.fromEntries(skyEntries));
+    }
+    return cachedSky;
+  };
 
   const callBrowser = (
     method: BrowserMethod,
@@ -325,7 +413,7 @@ const nodeReplWorkerMain = async (
     ) {
       return Promise.reject(new Error("Invalid browser method."));
     }
-    if (serializedSize(args) > workerData.maxProtocolMessageBytes) {
+    if (exceedsSerializedSize(args, workerData.maxProtocolMessageBytes)) {
       return Promise.reject(
         new Error("browser call arguments exceed the protocol limit."),
       );
@@ -348,7 +436,13 @@ const nodeReplWorkerMain = async (
       }
     });
   };
-  const browser = installBrowserApi(callBrowser);
+  let cachedBrowser: ReturnType<typeof installBrowserWorkerApi> | undefined;
+  const getBrowser = () => {
+    if (!cachedBrowser) {
+      cachedBrowser = installBrowserApi!(callBrowser);
+    }
+    return cachedBrowser;
+  };
 
   const callConnect = (
     method: ConnectMethod,
@@ -363,7 +457,7 @@ const nodeReplWorkerMain = async (
     if (pendingConnectCalls.size >= (workerData.maxPendingConnectCalls ?? 16)) {
       return Promise.reject(new Error("Too many pending connect calls."));
     }
-    if (serializedSize(args) > workerData.maxProtocolMessageBytes) {
+    if (exceedsSerializedSize(args, workerData.maxProtocolMessageBytes)) {
       return Promise.reject(
         new Error("connect call arguments exceed the protocol limit."),
       );
@@ -386,7 +480,13 @@ const nodeReplWorkerMain = async (
       }
     });
   };
-  const connect = installConnectApi(callConnect);
+  let cachedConnect: ReturnType<typeof installConnectWorkerApi> | undefined;
+  const getConnect = () => {
+    if (!cachedConnect) {
+      cachedConnect = installConnectApi(callConnect);
+    }
+    return cachedConnect;
+  };
 
   const callCloudBrowser = (
     method: string,
@@ -401,7 +501,7 @@ const nodeReplWorkerMain = async (
     if (pendingCloudBrowserCalls.size >= workerData.maxPendingBrowserCalls) {
       return Promise.reject(new Error("Too many pending browser calls."));
     }
-    if (serializedSize(args) > workerData.maxProtocolMessageBytes) {
+    if (exceedsSerializedSize(args, workerData.maxProtocolMessageBytes)) {
       return Promise.reject(
         new Error("browser call arguments exceed the protocol limit."),
       );
@@ -458,7 +558,7 @@ const nodeReplWorkerMain = async (
       !args ||
       typeof args !== "object" ||
       Array.isArray(args) ||
-      serializedSize(args) > workerData.maxProtocolMessageBytes
+      exceedsSerializedSize(args, workerData.maxProtocolMessageBytes)
     ) {
       return Promise.reject(
         new Error(
@@ -893,61 +993,143 @@ const nodeReplWorkerMain = async (
     help,
   });
 
-  const input = new PassThrough();
-  const output = new Writable({
-    write(chunk, _encoding, done) {
-      if (outputErrorReject && chunk) {
-        outputBuffer = truncateUtf8(
-          outputBuffer + String(chunk),
-          Math.min(workerData.maxEvalOutputBytes, 65_536),
-        );
-        if (/(?:^|\n)Uncaught\b/.test(outputBuffer)) {
-          // Node's REPL reports a cell's thrown or rejected error through its domain,
-          // prints it as `Uncaught ...`, and never calls server.eval's callback.
-          outputErrorTimer ??= setTimeout(() => {
-            const reject = outputErrorReject;
-            outputErrorTimer = undefined;
-            if (!reject) return;
-            outputErrorReject = undefined;
-            const renderedError = outputBuffer.trim();
-            const uncaught = new Error(renderedError);
-            const cellAbandonedHostCalls =
-              pendingSkyCalls.size +
-                pendingBrowserCalls.size +
-                pendingConnectCalls.size +
-                pendingCloudBrowserCalls.size +
-                pendingToolCalls.size >
-              0;
-            if (
-              cellAbandonedHostCalls &&
-              !/^Uncaught\s+(?:(?:Error\s+\[)?(?:BrowserSessionCommandError|BrowserSessionDisposedError)\]?):/.test(
-                renderedError,
-              )
-            ) {
-              uncaught.name = "NodeReplUncaughtError";
-            }
-            reject(uncaught);
-          }, 25);
-        }
-      }
-      done();
-    },
-  });
-  const server = repl.start({
-    input,
-    output,
-    prompt: "",
-    terminal: false,
-    useGlobal: false,
-    ignoreUndefined: true,
-  });
   const guardedRequire = (specifier: string) => {
     if (BLOCKED_NODE_MODULES.has(specifier)) {
       throw new Error(`Direct process access is blocked in code: ${specifier}`);
     }
     return kernelRequire(specifier);
   };
-  Object.defineProperties(server.context, {
+
+  // Start with a lightweight vm.createContext() instead of eagerly booting node:repl (which loads
+  // ~60 Node builtins + readline + acorn and costs ~20ms & ~16MB RSS per worker). Standard host
+  // globals and lazy builtin getters are attached directly; node:repl is started lazily only if a
+  // cell uses multi-statement top-level await requiring AST hoisting.
+  const vmContext = vm.createContext();
+  const EXCLUDED_HOST_GLOBALS = new Set([
+    "global",
+    "globalThis",
+    "process",
+    "console",
+    "require",
+    "module",
+    "exports",
+    "__filename",
+    "__dirname",
+  ]);
+  for (const name of Object.getOwnPropertyNames(globalThis)) {
+    if (EXCLUDED_HOST_GLOBALS.has(name) || name in vmContext) continue;
+    const desc = Object.getOwnPropertyDescriptor(globalThis, name);
+    if (!desc) continue;
+    try {
+      Object.defineProperty(vmContext, name, desc);
+    } catch {}
+  }
+  vmContext.global = vmContext;
+  for (const name of builtinModules) {
+    if (
+      name.startsWith("_") ||
+      name.includes("/") ||
+      name.includes(":") ||
+      BLOCKED_NODE_MODULES.has(name) ||
+      name in vmContext
+    ) {
+      continue;
+    }
+    const modName = name;
+    Object.defineProperty(vmContext, modName, {
+      configurable: true,
+      enumerable: false,
+      get() {
+        const loaded = guardedRequire(modName);
+        Object.defineProperty(vmContext, modName, {
+          value: loaded,
+          writable: true,
+          enumerable: false,
+          configurable: true,
+        });
+        return loaded;
+      },
+      set(val: unknown) {
+        Object.defineProperty(vmContext, modName, {
+          value: val,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        });
+      },
+    });
+  }
+
+  let lazyReplServerPromise: Promise<import("node:repl").REPLServer> | null =
+    null;
+  const getReplServer = (): Promise<import("node:repl").REPLServer> => {
+    if (lazyReplServerPromise) return lazyReplServerPromise;
+    lazyReplServerPromise = (async () => {
+      const [replModule, streamBuiltin] = (await Promise.all([
+        dynamicImport("node:repl"),
+        dynamicImport("node:stream"),
+      ])) as [
+        typeof import("node:repl") & { default?: typeof import("node:repl") },
+        typeof import("node:stream"),
+      ];
+      const repl: typeof import("node:repl") =
+        typeof replModule.start === "function"
+          ? replModule
+          : replModule.default!;
+      const { PassThrough, Writable } = streamBuiltin;
+      const input = new PassThrough();
+      const output = new Writable({
+        write(chunk, _encoding, done) {
+          if (outputErrorReject && chunk) {
+            outputBuffer = truncateUtf8(
+              outputBuffer + String(chunk),
+              Math.min(workerData.maxEvalOutputBytes, 65_536),
+            );
+            if (/(?:^|\n)Uncaught\b/.test(outputBuffer)) {
+              // Node's REPL reports a cell's thrown or rejected error through its domain,
+              // prints it as `Uncaught ...`, and never calls server.eval's callback.
+              outputErrorTimer ??= setTimeout(() => {
+                const reject = outputErrorReject;
+                outputErrorTimer = undefined;
+                if (!reject) return;
+                outputErrorReject = undefined;
+                const renderedError = outputBuffer.trim();
+                const uncaught = new Error(renderedError);
+                const cellAbandonedHostCalls =
+                  pendingSkyCalls.size +
+                    pendingBrowserCalls.size +
+                    pendingConnectCalls.size +
+                    pendingCloudBrowserCalls.size +
+                    pendingToolCalls.size >
+                  0;
+                if (
+                  cellAbandonedHostCalls &&
+                  !/^Uncaught\s+(?:(?:Error\s+\[)?(?:BrowserSessionCommandError|BrowserSessionDisposedError)\]?):/.test(
+                    renderedError,
+                  )
+                ) {
+                  uncaught.name = "NodeReplUncaughtError";
+                }
+                reject(uncaught);
+              }, 25);
+            }
+          }
+          done();
+        },
+      });
+      return repl.start({
+        input,
+        output,
+        prompt: "",
+        terminal: false,
+        useGlobal: false,
+        ignoreUndefined: true,
+      });
+    })();
+    return lazyReplServerPromise;
+  };
+
+  Object.defineProperties(vmContext, {
     codeRuntime: {
       value: codeRuntime,
       enumerable: true,
@@ -963,15 +1145,13 @@ const nodeReplWorkerMain = async (
     ...(workerData.deviceControl
       ? {
           sky: {
-            value: sky,
+            get: getSky,
             enumerable: true,
-            writable: false,
             configurable: false,
           },
           browser: {
-            value: browser,
+            get: getBrowser,
             enumerable: true,
-            writable: false,
             configurable: false,
           },
         }
@@ -986,9 +1166,8 @@ const nodeReplWorkerMain = async (
           }
         : {}),
     connect: {
-      value: connect,
+      get: getConnect,
       enumerable: true,
-      writable: false,
       configurable: false,
     },
     history: {
@@ -1134,10 +1313,23 @@ const nodeReplWorkerMain = async (
     if (firstFailure) throw firstFailure;
   };
 
-  const evalCell = (source: string) =>
-    new Promise<string>((resolve, reject) => {
+  const renderEvalValue = (value: unknown): string =>
+    value === undefined
+      ? ""
+      : typeof value === "string"
+        ? value
+        : inspect(value, {
+            colors: false,
+            depth: 6,
+            maxArrayLength: 100,
+            maxStringLength: 100_000,
+          });
+
+  const evalCellInRepl = async (source: string): Promise<string> => {
+    const server = await getReplServer();
+    return await new Promise<string>((resolve, reject) => {
       outputErrorReject = reject;
-      server.eval(source, server.context, "stella-code", (error, value) => {
+      server.eval(source, vmContext, "stella-code", (error, value) => {
         clearTimeout(outputErrorTimer);
         outputErrorTimer = undefined;
         outputErrorReject = undefined;
@@ -1145,20 +1337,11 @@ const nodeReplWorkerMain = async (
           reject(error);
           return;
         }
-        resolve(
-          value === undefined
-            ? ""
-            : typeof value === "string"
-              ? value
-              : inspect(value, {
-                  colors: false,
-                  depth: 6,
-                  maxArrayLength: 100,
-                  maxStringLength: 100_000,
-                }),
-        );
+        resolve(renderEvalValue(value));
       });
     });
+  };
+
   // The REPL rejects a cell with a top-level `return` before running any of
   // it; such a cell is a function body, so it runs again as one.
   const AsyncFunction = (async () => {}).constructor as new (
@@ -1171,7 +1354,41 @@ const nodeReplWorkerMain = async (
     } catch {
       return undefined;
     }
-    return `await (async () => {\n${code}\n})()`;
+    return `(async () => {\n${code}\n})()`;
+  };
+
+  const evalCell = async (source: string): Promise<string> => {
+    const trimmed = source.trim();
+    const hasAwait = /\bawait\b/.test(source);
+    const hasReturn = /\breturn\b/.test(source);
+    const startsWithBrace = trimmed.startsWith("{") && trimmed.endsWith("}");
+    // Fast path 1: synchronous or Promise-returning cell without top-level `await`/`return` or bare object literal.
+    if (!hasAwait && !hasReturn && !startsWithBrace) {
+      const value = await vm.runInContext(source, vmContext, {
+        filename: "stella-code",
+      });
+      return renderEvalValue(value);
+    }
+    // Fast path 2: single async expression (e.g. `await tools.Read(...)` or `await Promise.all(...)`)
+    // without declarations/statements — avoids booting node:repl entirely.
+    if (hasAwait && !hasReturn && !startsWithBrace) {
+      const exprSource = trimmed.endsWith(";")
+        ? trimmed.slice(0, -1)
+        : source;
+      let exprScript: import("node:vm").Script | undefined;
+      try {
+        exprScript = new vm.Script(`(async () => (\n${exprSource}\n))()`, {
+          filename: "stella-code",
+        });
+      } catch {
+        exprScript = undefined;
+      }
+      if (exprScript) {
+        const value = await exprScript.runInContext(vmContext);
+        return renderEvalValue(value);
+      }
+    }
+    return await evalCellInRepl(source);
   };
 
   const evaluate = async (evaluationId: number, code: string) => {
@@ -1206,7 +1423,10 @@ const nodeReplWorkerMain = async (
             ? asFunctionBody(code)
             : undefined;
         if (body === undefined) throw error;
-        rendered = await evalCell(body);
+        const value = await vm.runInContext(body, vmContext, {
+          filename: "stella-code",
+        });
+        rendered = renderEvalValue(value);
       }
       await drainPendingToolCalls();
       if (rendered) appendContent({ type: "text", text: rendered });
@@ -1320,5 +1540,24 @@ const nodeReplWorkerMain = async (
   post({ type: "ready" });
 };
 
-export const createNodeReplWorkerSource = (): string =>
-  `const __name = (target, value) => Object.defineProperty(target, "name", { value, configurable: true });\n(${nodeReplWorkerMain.toString()})((${browserWorkerApiSource()}), (${installConnectWorkerApi.toString()})).catch((error) => setImmediate(() => { throw error; }))`;
+let cachedWorkerMainSource: string | null = null;
+let cachedConnectApiSource: string | null = null;
+let cachedSourceWithoutBrowser: string | null = null;
+let cachedBrowserApiKey: string | null = null;
+let cachedSourceWithBrowser: string | null = null;
+
+export const createNodeReplWorkerSource = (includeBrowserApi = true): string => {
+  cachedWorkerMainSource ??= nodeReplWorkerMain.toString();
+  cachedConnectApiSource ??= installConnectWorkerApi.toString();
+  if (!includeBrowserApi) {
+    cachedSourceWithoutBrowser ??= `const __name = (target, value) => Object.defineProperty(target, "name", { value, configurable: true });\n(${cachedWorkerMainSource})(null, (${cachedConnectApiSource})).catch((error) => setImmediate(() => { throw error; }))`;
+    return cachedSourceWithoutBrowser;
+  }
+  const browserSource = browserWorkerApiSource();
+  if (cachedSourceWithBrowser !== null && cachedBrowserApiKey === browserSource) {
+    return cachedSourceWithBrowser;
+  }
+  cachedBrowserApiKey = browserSource;
+  cachedSourceWithBrowser = `const __name = (target, value) => Object.defineProperty(target, "name", { value, configurable: true });\n(${cachedWorkerMainSource})((${browserSource}), (${cachedConnectApiSource})).catch((error) => setImmediate(() => { throw error; }))`;
+  return cachedSourceWithBrowser;
+};

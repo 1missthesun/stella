@@ -36,6 +36,7 @@ import type {
   OwnerRegistry,
   OwnerViewContext,
   SqlValue,
+  ViewScope,
 } from "./registry.js";
 
 export const LIVE_SOCKET_TAG = "live";
@@ -51,6 +52,7 @@ const FLUSH_LOG_ROWS = 1_000;
 const QUERY_TABLES_CACHE_MAX = 4_096;
 const JOB_DEFAULT_MAX_ATTEMPTS = 20;
 const CONTRACTING_STATEMENT = /\bDROP\s+(?:TABLE|COLUMN)\b|\bRENAME\b/i;
+const PLATFORM_READY_MARKER = "platform.ready-v1";
 const JOB_MAX_BACKOFF_MS = 60 * 60_000;
 const JOB_RETRY_BASE_MS = 5_000;
 // Cloudflare WebSocket Hibernation caps serialized attachments at 2,048 bytes.
@@ -113,7 +115,50 @@ const PLATFORM_DDL = [
      hash TEXT NOT NULL,
      rows TEXT NOT NULL
    )`,
+  `CREATE TABLE IF NOT EXISTS owner_schema_stamp (
+     id INTEGER PRIMARY KEY CHECK (id = 1),
+     max_rowid INTEGER NOT NULL,
+     sig TEXT NOT NULL
+   )`,
 ];
+
+const CREATED_RELATION = /\bCREATE\s+(?:TEMP\s+|TEMPORARY\s+)?(?:TABLE|VIEW)\s+(?:IF\s+NOT\s+EXISTS\s+)?["`[]?([A-Za-z_][A-Za-z0-9_]*)/gi;
+const DROPPED_RELATION = /\bDROP\s+(?:TABLE|VIEW)\s+(?:IF\s+EXISTS\s+)?["`[]?([A-Za-z_][A-Za-z0-9_]*)/gi;
+const RENAMED_TABLE = /\bALTER\s+TABLE\s+["`[]?([A-Za-z_][A-Za-z0-9_]*)["`\]]?\s+RENAME\s+TO\s+["`[]?([A-Za-z_][A-Za-z0-9_]*)/gi;
+
+type RegistrySchemaInfo = {
+  signature: string;
+  tables: ReadonlySet<string>;
+  maxFloor: number;
+};
+
+const registrySchemaCache = new WeakMap<OwnerRegistry, RegistrySchemaInfo>();
+
+const schemaInfoFor = (registry: OwnerRegistry): RegistrySchemaInfo => {
+  const cached = registrySchemaCache.get(registry);
+  if (cached) return cached;
+  const tables = new Set<string>();
+  const applyDdl = (statement: string) => {
+    for (const m of statement.matchAll(CREATED_RELATION)) tables.add(m[1]!.toLowerCase());
+    for (const m of statement.matchAll(DROPPED_RELATION)) tables.delete(m[1]!.toLowerCase());
+    for (const m of statement.matchAll(RENAMED_TABLE)) {
+      tables.delete(m[1]!.toLowerCase());
+      tables.add(m[2]!.toLowerCase());
+    }
+  };
+  for (const statement of PLATFORM_DDL) applyDdl(statement);
+  let maxFloor = 0;
+  for (const migration of registry.migrations) {
+    maxFloor = Math.max(maxFloor, migrationWriterFloor(migration));
+    for (const statement of migration.statements) applyDdl(statement);
+  }
+  const signature = valueHash(
+    `${PLATFORM_READY_MARKER}:${OWNER_WRITER_GENERATION}:${registry.migrations.map((m) => m.id).join("\n")}`,
+  );
+  const info: RegistrySchemaInfo = { signature, tables, maxFloor };
+  registrySchemaCache.set(registry, info);
+  return info;
+};
 
 /**
  * A job's stamp names one scheduling of it: the runner settles a job only while its stamp is the one it
@@ -154,7 +199,7 @@ type ViewSnapshot = { hash: string; rows: LiveRowsSnapshot };
 const rowsSnapshot = (value: unknown, key: string): LiveRowsSnapshot | null => {
   if (!Array.isArray(value)) return null;
   const keys = liveRowKeys(value, key);
-  return keys ? { keys, hashes: value.map((row) => valueHash(JSON.stringify(row))) } : null;
+  return keys ? { keys, hashes: value.map((row) => valueHash(encodeJson(row))) } : null;
 };
 
 const parseAttachmentHashes = (raw: string | undefined): Record<string, string> => {
@@ -263,8 +308,49 @@ const writeTargets = (query: string): string[] | null => {
 type ViewDeps = { tables: ReadonlySet<string> | null; clock: boolean; at: number };
 
 type EvaluatedView =
-  | { hash: string; ok: true; value: unknown; tables: Set<string>; clock: boolean }
+  | { hash: string; ok: true; jsonText: string; rawValue: unknown; tables: Set<string>; clock: boolean }
   | { hash: string; ok: false; error: ReturnType<typeof toBackendError>; tables: null; clock: boolean };
+
+export type WriteScopeHint = { table: string; keys: readonly string[] };
+
+const storeByMemory = new WeakMap<Map<string, unknown>, OwnerStore>();
+
+/**
+ * Runs a synchronous write block while attributing writes to the named tables to specific scope
+ * keys, so live-view flushes can skip subscriptions scoped to other keys. Writes to any table not
+ * named in `scopes` remain table-wide wildcards. Never span an `await` inside `fn`; use
+ * `withScopedDb` for async handlers.
+ */
+export const addWriteScope = (db: OwnerDb, table: string, keys: readonly string[]): void => {
+  const store = db.memory ? storeByMemory.get(db.memory) : undefined;
+  if (!store || keys.length === 0) return;
+  store.addDirtyScopeKeys(table, keys);
+};
+
+export const withWriteScope = <T>(
+  db: OwnerDb,
+  scopes: readonly WriteScopeHint[],
+  fn: () => T,
+): T => {
+  const store = db.memory ? storeByMemory.get(db.memory) : undefined;
+  if (!store || scopes.length === 0) return fn();
+  return store.runWithWriteScopes(scopes, fn);
+};
+
+/**
+ * Returns a view of `db` whose `run()` calls carry `scopes`, safe across `await` boundaries
+ * because scopes are only active during each synchronous `db.run()` call.
+ */
+export const withScopedDb = (db: OwnerDb, scopes: readonly WriteScopeHint[]): OwnerDb => {
+  if (scopes.length === 0) return db;
+  return {
+    all: db.all,
+    one: db.one,
+    run: (query: string, ...params: SqlValue[]) => withWriteScope(db, scopes, () => db.run(query, ...params)),
+    ...(db.transaction ? { transaction: db.transaction } : {}),
+    ...(db.memory ? { memory: db.memory } : {}),
+  };
+};
 
 const subKey = (connId: string, subId: string): string => `${connId}\u0000${subId}`;
 
@@ -279,6 +365,9 @@ export class OwnerStore {
   private schemaReady = false;
   private dirty = false;
   private dirtyTables: Set<string> | null = new Set();
+  /** Per-table dirty scope keys since the last flush; `null` means table-wide wildcard. */
+  private dirtyTableScopes = new Map<string, Set<string> | null>();
+  private readonly activeWriteScopes: Array<readonly WriteScopeHint[]> = [];
   private deadlinesDirty = false;
   private jobsWantedSoon = false;
   private flushQueued = false;
@@ -290,6 +379,8 @@ export class OwnerStore {
   private readonly queryTables = new Map<string, string[]>();
   private readonly writeTables = new Map<string, string[] | null>();
   private readonly viewDeps = new Map<string, ViewDeps>();
+  private readonly staticTableSets = new Map<string, ReadonlySet<string>>();
+  private readonly subScopes = new Map<string, Map<string, Set<string>> | null>();
   /** `owner_live_snapshots` rows read so far, by eval key (null: none kept). */
   private readonly viewSnapshots = new Map<string, ViewSnapshot | null>();
   private readonly memory = new Map<string, unknown>();
@@ -302,6 +393,31 @@ export class OwnerStore {
     this.host = options.host;
     this.verifyToken = options.verifyToken;
     this.log = options.log ?? (() => {});
+    storeByMemory.set(this.memory, this);
+  }
+
+  /** @internal */
+  addDirtyScopeKeys(table: string, keys: readonly string[]): void {
+    const normalized = table.toLowerCase();
+    if (this.dirtyTables === null) return;
+    const current = this.dirtyTableScopes.get(normalized);
+    if (current === null) return;
+    let set = current;
+    if (!set) {
+      set = new Set();
+      this.dirtyTableScopes.set(normalized, set);
+    }
+    for (const key of keys) set.add(key);
+  }
+
+  /** @internal */
+  runWithWriteScopes<T>(scopes: readonly WriteScopeHint[], fn: () => T): T {
+    this.activeWriteScopes.push(scopes);
+    try {
+      return fn();
+    } finally {
+      this.activeWriteScopes.pop();
+    }
   }
 
   private get sql(): SqlStorage {
@@ -310,6 +426,28 @@ export class OwnerStore {
 
   ensureSchema(): void {
     if (this.schemaReady) return;
+    const schemaInfo = schemaInfoFor(this.registry);
+    // O(1) cold-wake fast path (2 row reads vs 11 DDL/pragma statements + full ledger scan):
+    // `_owner_migrations` is strictly append-only, so any new migration or raised writer floor
+    // strictly increases `MAX(rowid)`. If `owner_schema_stamp` matches both `MAX(rowid)` and
+    // this build's registry signature, the schema and floor are already verified.
+    try {
+      const stamp = this.sql
+        .exec<{ max_rowid: number; sig: string }>("SELECT max_rowid, sig FROM owner_schema_stamp WHERE id = 1")
+        .toArray()[0];
+      if (stamp && stamp.sig === schemaInfo.signature) {
+        const latest = this.sql
+          .exec<{ max_rowid: number | null }>("SELECT MAX(rowid) AS max_rowid FROM _owner_migrations")
+          .toArray()[0];
+        if (latest && latest.max_rowid === stamp.max_rowid) {
+          this.knownTables ??= new Set(schemaInfo.tables);
+          this.schemaReady = true;
+          return;
+        }
+      }
+    } catch {
+      // Table does not exist yet on a fresh or pre-stamp owner; fall through to full check.
+    }
     for (const statement of PLATFORM_DDL) this.sql.exec(statement);
     const ledgerColumns = this.sql
       .exec<{ name: string }>("SELECT name FROM pragma_table_info('_owner_migrations')")
@@ -325,29 +463,9 @@ export class OwnerStore {
     const ledger = this.sql
       .exec<{ id: string; contracts: number }>("SELECT id, contracts FROM _owner_migrations")
       .toArray();
-    const known = new Set(this.registry.migrations.map((migration) => migration.id));
-    let floor = 0;
-    let floorRaisedBy: string | null = null;
-    for (const row of ledger) {
-      const generation = writerFloorOfLedgerId(row.id);
-      if (generation !== null && generation > floor) {
-        floor = generation;
-        floorRaisedBy = row.id;
-      }
-    }
-    if (floor > OWNER_WRITER_GENERATION) {
-      this.log("error", "owner_writer_floor_refused", { floor, generation: OWNER_WRITER_GENERATION });
-      throw new OwnerWriterFloorError(floor, floorRaisedBy);
-    }
-    const unknownContractions = ledger
-      .filter((row) => row.contracts === 1 && !known.has(row.id) && writerFloorOfLedgerId(row.id) === null)
-      .map((row) => row.id);
-    if (unknownContractions.length > 0) {
-      throw new Error(
-        `This Worker predates owner schema migrations that dropped or renamed what it reads (${unknownContractions.join(", ")}); deploy a version that includes them.`,
-      );
-    }
-    const applied = new Set(ledger.map((row) => row.id));
+    const checked = this.checkLedger(ledger);
+    let floor = checked.floor;
+    const applied = checked.applied;
     for (const migration of this.registry.migrations) {
       if (applied.has(migration.id)) continue;
       const contracts = migration.statements.some((statement) => CONTRACTING_STATEMENT.test(statement));
@@ -378,7 +496,50 @@ export class OwnerStore {
       this.deadlinesDirty = true;
     }
     this.raiseWriterFloor(floor);
+    const maxRowid =
+      this.sql.exec<{ max_rowid: number | null }>("SELECT MAX(rowid) AS max_rowid FROM _owner_migrations").toArray()[0]
+        ?.max_rowid ?? 0;
+    this.sql.exec(
+      `INSERT INTO owner_schema_stamp (id, max_rowid, sig) VALUES (1, ?, ?)
+       ON CONFLICT (id) DO UPDATE SET max_rowid = excluded.max_rowid, sig = excluded.sig`,
+      maxRowid,
+      schemaInfo.signature,
+    );
+    this.knownTables ??= new Set(schemaInfo.tables);
     this.schemaReady = true;
+  }
+
+  private checkLedger(ledger: ReadonlyArray<{ id: string; contracts: number }>): {
+    floor: number;
+    applied: Set<string>;
+  } {
+    const known = new Set(this.registry.migrations.map((migration) => migration.id));
+    let floor = 0;
+    let floorRaisedBy: string | null = null;
+    for (const row of ledger) {
+      const generation = writerFloorOfLedgerId(row.id);
+      if (generation !== null && generation > floor) {
+        floor = generation;
+        floorRaisedBy = row.id;
+      }
+    }
+    if (floor > OWNER_WRITER_GENERATION) {
+      this.log("error", "owner_writer_floor_refused", { floor, generation: OWNER_WRITER_GENERATION });
+      throw new OwnerWriterFloorError(floor, floorRaisedBy);
+    }
+    const unknownContractions = ledger
+      .filter((row) => row.contracts === 1 && !known.has(row.id) && writerFloorOfLedgerId(row.id) === null)
+      .map((row) => row.id);
+    if (unknownContractions.length > 0) {
+      throw new Error(
+        `This Worker predates owner schema migrations that dropped or renamed what it reads (${unknownContractions.join(", ")}); deploy a version that includes them.`,
+      );
+    }
+    return { floor, applied: new Set(ledger.map((row) => row.id)) };
+  }
+
+  private maxMigrationWriterFloor(): number {
+    return this.registry.migrations.reduce((max, migration) => Math.max(max, migrationWriterFloor(migration)), 0);
   }
 
   /**
@@ -386,7 +547,7 @@ export class OwnerStore {
    * still need it: raise it to the highest floor any applied migration needs.
    */
   private raiseWriterFloor(current: number): void {
-    const needs = this.registry.migrations.reduce((max, migration) => Math.max(max, migrationWriterFloor(migration)), 0);
+    const needs = this.maxMigrationWriterFloor();
     if (needs <= current) return;
     this.transaction(() => {
       for (let generation = current + 1; generation <= needs; generation++) {
@@ -436,6 +597,7 @@ export class OwnerStore {
       this.dirty = true;
       this.forgetSchema();
       this.dirtyTables = null;
+      this.dirtyTableScopes.clear();
       return;
     }
     if (
@@ -452,11 +614,39 @@ export class OwnerStore {
     if (targets.some((table) => !known.has(table))) {
       this.forgetSchema();
       this.dirtyTables = null;
+      this.dirtyTableScopes.clear();
       return;
     }
     for (const table of targets) {
-      if (!this.nonViewTables.has(table)) this.dirtyTables.add(table);
+      if (this.nonViewTables.has(table)) continue;
+      this.dirtyTables.add(table);
+      this.noteTableScope(table);
     }
+  }
+
+  private noteTableScope(table: string): void {
+    if (this.dirtyTableScopes.get(table) === null) return;
+    // Collect keys from the innermost active write scope matching `table`; if none covers `table`,
+    // mark it table-wide wildcard (`null`) so no view on `table` is ever missed.
+    let matched: readonly string[] | null = null;
+    for (let i = this.activeWriteScopes.length - 1; i >= 0; i--) {
+      for (const hint of this.activeWriteScopes[i]!) {
+        if (hint.table === table) {
+          matched = matched ? [...matched, ...hint.keys] : hint.keys;
+        }
+      }
+      if (matched !== null) break;
+    }
+    if (matched === null) {
+      this.dirtyTableScopes.set(table, null);
+      return;
+    }
+    let set = this.dirtyTableScopes.get(table);
+    if (!set) {
+      set = new Set();
+      this.dirtyTableScopes.set(table, set);
+    }
+    for (const key of matched) set.add(key);
   }
 
   /** Whether a call asked for its due jobs to run at once (`jobs.soon()`); asking resets it. */
@@ -653,6 +843,7 @@ export class OwnerStore {
   changed(): void {
     this.dirty = true;
     this.dirtyTables = null;
+    this.dirtyTableScopes.clear();
     if (this.flushQueued) return;
     this.flushQueued = true;
     queueMicrotask(() => {
@@ -667,8 +858,12 @@ export class OwnerStore {
     if (tables.some((table) => !known.has(table))) {
       this.forgetSchema();
       this.dirtyTables = null;
+      this.dirtyTableScopes.clear();
     } else if (this.dirtyTables !== null) {
-      for (const table of tables) this.dirtyTables.add(table);
+      for (const table of tables) {
+        this.dirtyTables.add(table);
+        this.dirtyTableScopes.set(table, null);
+      }
     }
     if (this.flushQueued) return;
     this.flushQueued = true;
@@ -861,11 +1056,13 @@ export class OwnerStore {
         }
         const argsJson = encodeJson(frame.args);
         const evaluated = this.evaluateView(frame.view, argsJson, attachment.caller, now);
-        this.viewDeps.set(subKey(attachment.connId, frame.id), {
+        const sk = subKey(attachment.connId, frame.id);
+        this.viewDeps.set(sk, {
           tables: evaluated.tables,
           clock: evaluated.clock,
           at: now,
         });
+        this.subScopes.delete(sk);
         const hashes = parseAttachmentHashes(attachment.hashes);
         hashes[frame.id] = evaluated.hash;
         const patchable = frame.patch === 1 || attachment.patch === true;
@@ -907,20 +1104,21 @@ export class OwnerStore {
           args: argsJson,
           hash: sqlHash,
         });
-        this.send(
-          socket,
-          evaluated.ok
-            ? { t: "value", id: frame.id, value: evaluated.value }
-            : { t: "error", id: frame.id, error: evaluated.error },
-        );
+        if (evaluated.ok) {
+          this.sendValueFrame(socket, frame.id, evaluated.jsonText);
+        } else {
+          this.send(socket, { t: "error", id: frame.id, error: evaluated.error });
+        }
         const key = patchable ? this.registry.views.get(frame.view)?.key : undefined;
-        const rows = key && evaluated.ok ? rowsSnapshot(evaluated.value, key) : null;
-        if (rows) {
-          this.keepViewSnapshot(
-            `${frame.view}\u0000${argsJson}\u0000${attachment.caller.subject}`,
-            frame.view,
-            { hash: evaluated.hash, rows },
-          );
+        if (key && evaluated.ok) {
+          const evalKey = `${frame.view}\u0000${argsJson}\u0000${attachment.caller.subject}`;
+          // Skip row-level hashing when the kept snapshot already matches this hash.
+          if (this.viewSnapshot(evalKey)?.hash !== evaluated.hash) {
+            const rows = rowsSnapshot(evaluated.rawValue, key);
+            if (rows) {
+              this.keepViewSnapshot(evalKey, frame.view, { hash: evaluated.hash, rows });
+            }
+          }
         }
         return frame.view === "devices.list";
       }
@@ -936,7 +1134,9 @@ export class OwnerStore {
             subId,
           );
         }
-        this.viewDeps.delete(subKey(attachment.connId, subId));
+        const sk = subKey(attachment.connId, subId);
+        this.viewDeps.delete(sk);
+        this.subScopes.delete(sk);
         if (attachment.hashes) {
           const hashes = parseAttachmentHashes(attachment.hashes);
           if (subId in hashes) {
@@ -955,7 +1155,7 @@ export class OwnerStore {
             trySerializeAttachment(socket, next);
           }
         }
-        if (removedView) this.forgetUnwatchedSnapshots();
+        if (removedView) this.forgetUnwatchedSnapshots([removedView]);
         return removedView === "devices.list";
       }
       default:
@@ -978,6 +1178,8 @@ export class OwnerStore {
   }
 
   private dropConnection(connId: string): void {
+    const cachedSubs = this.liveSubsCache?.get(connId);
+    const removedViews = cachedSubs ? new Set([...cachedSubs.values()].map((row) => row.view)) : undefined;
     const hadRows = this.liveSubsCache === null || this.liveSubsCache.delete(connId);
     if (hadRows) {
       this.sql.exec("DELETE FROM owner_live_subs WHERE conn_id = ?", connId);
@@ -986,7 +1188,10 @@ export class OwnerStore {
     for (const key of this.viewDeps.keys()) {
       if (key.startsWith(prefix)) this.viewDeps.delete(key);
     }
-    if (hadRows) this.forgetUnwatchedSnapshots();
+    for (const key of this.subScopes.keys()) {
+      if (key.startsWith(prefix)) this.subScopes.delete(key);
+    }
+    if (hadRows) this.forgetUnwatchedSnapshots(removedViews);
   }
 
   /** What a keyed list view last went out with to patch-taking clients, or null when nothing is kept. */
@@ -1021,9 +1226,101 @@ export class OwnerStore {
     );
   }
 
-  private forgetUnwatchedSnapshots(): void {
+  private forgetUnwatchedSnapshots(candidateViews?: Iterable<string>): void {
+    if (candidateViews && this.liveSubsCache !== null) {
+      const watched = new Set<string>();
+      for (const subs of this.liveSubsCache.values()) {
+        for (const row of subs.values()) watched.add(row.view);
+      }
+      const unwatched: string[] = [];
+      for (const view of new Set(candidateViews)) {
+        if (!watched.has(view) && this.registry.views.get(view)?.key) unwatched.push(view);
+      }
+      if (unwatched.length === 0) return;
+      for (const view of unwatched) {
+        const prefix = `${view}\u0000`;
+        for (const key of this.viewSnapshots.keys()) {
+          if (key.startsWith(prefix)) this.viewSnapshots.delete(key);
+        }
+        this.sql.exec("DELETE FROM owner_live_snapshots WHERE view = ?", view);
+      }
+      return;
+    }
     this.viewSnapshots.clear();
     this.sql.exec("DELETE FROM owner_live_snapshots WHERE view NOT IN (SELECT view FROM owner_live_subs)");
+  }
+
+  private staticViewTables(view: string, tables: readonly string[]): ReadonlySet<string> {
+    let set = this.staticTableSets.get(view);
+    if (!set) {
+      set = new Set(tables.map((table) => table.toLowerCase()));
+      this.staticTableSets.set(view, set);
+    }
+    return set;
+  }
+
+  private scopesForSub(key: string, view: string, argsJson: string): Map<string, Set<string>> | null {
+    const cached = this.subScopes.get(key);
+    if (cached !== undefined) return cached;
+    const def = this.registry.views.get(view);
+    if (!def?.scopes) {
+      this.subScopes.set(key, null);
+      return null;
+    }
+    let result: Map<string, Set<string>> | null = null;
+    try {
+      const parsed = def.parse(JSON.parse(argsJson));
+      const entries = def.scopes(parsed as never);
+      if (entries.length > 0) {
+        result = new Map();
+        for (const entry of entries) {
+          const table = entry.table.toLowerCase();
+          let set = result.get(table);
+          if (!set) {
+            set = new Set();
+            result.set(table, set);
+          }
+          set.add(entry.key);
+        }
+      }
+    } catch {
+      result = null;
+    }
+    this.subScopes.set(key, result);
+    return result;
+  }
+
+  private isSubStale(
+    key: string,
+    row: LiveSubRow,
+    written: ReadonlySet<string> | null,
+    writtenScopes: ReadonlyMap<string, Set<string> | null>,
+    now: number,
+  ): boolean {
+    const deps = this.viewDeps.get(key);
+    let depTables: ReadonlySet<string> | null;
+    if (deps) {
+      if (deps.clock && now - deps.at >= CLOCK_VIEW_REFRESH_MS) return true;
+      depTables = deps.tables;
+    } else {
+      const def = this.registry.views.get(row.view);
+      if (!def?.tables || def.clock) return true;
+      depTables = this.staticViewTables(row.view, def.tables);
+    }
+    if (written === null || depTables === null) return true;
+    let scopes: Map<string, Set<string>> | null | undefined;
+    for (const table of written) {
+      if (!depTables.has(table)) continue;
+      const dirtyKeys = writtenScopes.get(table);
+      if (!dirtyKeys) return true;
+      if (scopes === undefined) scopes = this.scopesForSub(key, row.view, row.args);
+      const wanted = scopes?.get(table);
+      if (!wanted) return true;
+      for (const scopeKey of wanted) {
+        if (dirtyKeys.has(scopeKey)) return true;
+      }
+    }
+    return false;
   }
 
   flush(): void {
@@ -1052,8 +1349,10 @@ export class OwnerStore {
     }
     if (!this.dirty) return;
     const written = this.dirtyTables;
+    const writtenScopes = this.dirtyTableScopes;
     this.dirty = false;
     this.dirtyTables = new Set();
+    this.dirtyTableScopes = new Map();
     const sockets = this.liveSockets();
     if (sockets.length === 0) return;
     this.ensureSchema();
@@ -1099,14 +1398,7 @@ export class OwnerStore {
       }
       for (const row of subs.values()) {
         const key = subKey(row.conn_id, row.sub_id);
-        const deps = this.viewDeps.get(key);
-        const stale =
-          !deps ||
-          written === null ||
-          deps.tables === null ||
-          [...written].some((table) => deps.tables!.has(table)) ||
-          (deps.clock && now - deps.at >= CLOCK_VIEW_REFRESH_MS);
-        if (!stale) continue;
+        if (!this.isSubStale(key, row, written, writtenScopes, now)) continue;
         rerun += 1;
         const evalKey = `${row.view}\u0000${row.args}\u0000${live.attachment.caller.subject}`;
         let evaluated = evaluatedCache.get(evalKey);
@@ -1123,14 +1415,15 @@ export class OwnerStore {
         if (evaluated.hash === previousHash) continue;
         live.hashes[row.sub_id] = evaluated.hash;
         live.pendingHashUpdates.push({ row, hash: evaluated.hash });
-        let frame: LiveServerFrame = evaluated.ok
-          ? { t: "value", id: row.sub_id, value: evaluated.value }
-          : { t: "error", id: row.sub_id, error: evaluated.error };
-        if (evaluated.ok && live.attachment.patch) {
+        if (!evaluated.ok) {
+          this.send(live.socket, { t: "error", id: row.sub_id, error: evaluated.error });
+          continue;
+        }
+        if (live.attachment.patch) {
           let change = keyedChanges.get(evalKey);
           if (change === undefined) {
-            const key = this.registry.views.get(row.view)?.key;
-            const rows = key ? rowsSnapshot(evaluated.value, key) : null;
+            const viewKey = this.registry.views.get(row.view)?.key;
+            const rows = viewKey ? rowsSnapshot(evaluated.rawValue, viewKey) : null;
             const before = rows ? this.viewSnapshot(evalKey) : null;
             change = rows
               ? {
@@ -1138,7 +1431,7 @@ export class OwnerStore {
                   hash: evaluated.hash,
                   before: before?.hash ?? null,
                   rows,
-                  patch: before ? diffLiveRows(before.rows, evaluated.value as unknown[], rows, key!) : null,
+                  patch: before ? diffLiveRows(before.rows, evaluated.rawValue as unknown[], rows, viewKey!) : null,
                   sent: false,
                 }
               : null;
@@ -1147,11 +1440,12 @@ export class OwnerStore {
           if (change) {
             change.sent = true;
             if (change.patch && previousHash !== null && previousHash === change.before) {
-              frame = { t: "patch", id: row.sub_id, patch: change.patch };
+              this.send(live.socket, { t: "patch", id: row.sub_id, patch: change.patch });
+              continue;
             }
           }
         }
-        this.send(live.socket, frame);
+        this.sendValueFrame(live.socket, row.sub_id, evaluated.jsonText);
       }
     }
     for (const [evalKey, change] of keyedChanges) {
@@ -1210,11 +1504,12 @@ export class OwnerStore {
         },
       };
       const value = def.read(viewContext, args as never);
-      const text = encodeJson(value);
+      const jsonText = encodeJson(value);
       return {
         ok: true,
-        hash: valueHash(text),
-        value: JSON.parse(text),
+        hash: valueHash(jsonText),
+        jsonText,
+        rawValue: value,
         tables,
         clock,
       };
@@ -1233,6 +1528,13 @@ export class OwnerStore {
         tables: null,
         clock,
       };
+    }
+  }
+
+  private sendValueFrame(socket: WebSocket, id: string, jsonText: string): void {
+    try {
+      socket.send(`{"t":"value","id":${JSON.stringify(id)},"value":${jsonText}}`);
+    } catch {
     }
   }
 

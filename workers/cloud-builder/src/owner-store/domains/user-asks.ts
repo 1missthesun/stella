@@ -1622,10 +1622,9 @@ const sweep = (ctx: OwnerContext): void => {
     "DELETE FROM user_ask_retired_turns WHERE retired_at < ?",
     ctx.now - RETENTION_MS,
   );
-  const remaining = ctx.db.one<{ n: number }>(
-    `SELECT (SELECT COUNT(*) FROM user_asks)
-       + (SELECT COUNT(*) FROM user_ask_retired_turns) AS n`,
-  )?.n ?? 0;
+  const remaining = ctx.db.one<{ has_any: number }>(
+    `SELECT (EXISTS (SELECT 1 FROM user_asks) OR EXISTS (SELECT 1 FROM user_ask_retired_turns)) AS has_any`,
+  )?.has_any ?? 0;
   if (remaining > 0) scheduleSweep(ctx);
 };
 
@@ -1757,6 +1756,8 @@ export const userAsksDomain = {
   views: {
     "userAsks.open": {
       parse: empty(),
+      key: "askId",
+      tables: ["user_asks"],
       read: (ctx) => listOpenUserAsks(ctx.db),
     },
   },

@@ -201,6 +201,7 @@ export const releaseTimeLabel = (
 export const stellaReleases: readonly StellaRelease[] = [
   {
     date: "2026-12-03",
+    at: "2026-12-04T04:30:40Z",
     release: 81,
     title: "Long Claude Code chats keep going, and smarter fallbacks",
     summary: "Long chats on Claude Code hand off in the background before they fill up, chats fall back to the computers you use most, and the desktop feels lighter.",

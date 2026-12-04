@@ -515,7 +515,7 @@ const writeWorkspaceBytesInternal = async (
     }
     await opened.handle.truncate(intended.length);
     const verification = await readBounded(opened.handle, intended.length);
-    const matches = verification.equals(intended);
+    const matches = Buffer.compare(verification, intended) === 0;
     verification.fill(0);
     if (!matches) {
       throw new Error("Workspace file write verification failed.");

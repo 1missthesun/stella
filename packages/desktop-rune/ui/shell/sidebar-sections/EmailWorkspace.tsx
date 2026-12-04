@@ -942,8 +942,16 @@ export function EmailWorkspace({ state }: { state: EmailPageState }) {
   const lastItemAtRef = useRef<Map<string, number>>(new Map());
   const checkTimerRef = useRef<number | null>(null);
 
-  // Keep date/time formatting fresh across timezone, DST, and midnight boundaries.
+  // Keep date/time formatting fresh across timezone, DST, and local-calendar midnight boundaries.
   useEffect(() => {
+    let midnightTimer: number | null = null;
+    const isVisible = () => typeof document === "undefined" || document.visibilityState === "visible";
+    const clearMidnight = () => {
+      if (midnightTimer !== null) {
+        window.clearTimeout(midnightTimer);
+        midnightTimer = null;
+      }
+    };
     const refreshDay = () => {
       const next = readDayContext();
       setDayCtx((prev) =>
@@ -952,11 +960,33 @@ export function EmailWorkspace({ state }: { state: EmailPageState }) {
           : next,
       );
     };
-    window.addEventListener("focus", refreshDay);
-    document.addEventListener("visibilitychange", refreshDay);
+    const scheduleMidnight = () => {
+      clearMidnight();
+      if (!isVisible()) return;
+      const now = new Date();
+      const nextMidnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 0, 0, 500).getTime();
+      const delay = Math.max(1_000, Math.min(nextMidnight - now.getTime(), 24 * 3_600_000));
+      midnightTimer = window.setTimeout(() => {
+        midnightTimer = null;
+        refreshDay();
+        scheduleMidnight();
+      }, delay);
+    };
+    const onWake = () => {
+      if (!isVisible()) {
+        clearMidnight();
+        return;
+      }
+      refreshDay();
+      scheduleMidnight();
+    };
+    scheduleMidnight();
+    window.addEventListener("focus", onWake);
+    document.addEventListener("visibilitychange", onWake);
     return () => {
-      window.removeEventListener("focus", refreshDay);
-      document.removeEventListener("visibilitychange", refreshDay);
+      clearMidnight();
+      window.removeEventListener("focus", onWake);
+      document.removeEventListener("visibilitychange", onWake);
       if (checkTimerRef.current !== null) clearTimeout(checkTimerRef.current);
     };
   }, []);
@@ -1106,18 +1136,6 @@ export function EmailWorkspace({ state }: { state: EmailPageState }) {
   }, []);
 
   const [typing, setTyping] = useState(false);
-  const handleKeyNav = useCallback(
-    (key: string) => {
-      if (flatItems.length === 0) return;
-      const index = activeSelection?.kind === "item" ? (indexById.get(activeSelection.id) ?? -1) : -1;
-      const delta = key === "ArrowDown" ? 1 : -1;
-      const nextIndex = index < 0 ? 0 : Math.max(0, Math.min(flatItems.length - 1, index + delta));
-      const nextItem = flatItems[nextIndex];
-      if (nextItem) setSelection({ kind: "item", id: nextItem.id });
-    },
-    [activeSelection, flatItems, indexById],
-  );
-
   const toggleSettings = useCallback(() => {
     setSelection((current) => {
       if (current?.kind === "settings") return flatItems[0] ? { kind: "item", id: flatItems[0].id } : null;
@@ -1135,9 +1153,10 @@ export function EmailWorkspace({ state }: { state: EmailPageState }) {
   const railW = Math.min(408, Math.max(320, width * 0.37));
 
   const windowed = flatItems.length > EMAIL_WINDOW_THRESHOLD;
-  const virtualEntries = useMemo<EmailVirtualEntry[]>(() => {
-    if (!windowed) return [];
+  const { virtualEntries, virtualIndexByItemId } = useMemo(() => {
+    if (!windowed) return { virtualEntries: [] as EmailVirtualEntry[], virtualIndexByItemId: new Map<string, number>() };
     const out: EmailVirtualEntry[] = [];
+    const indexMap = new Map<string, number>();
     grouped.forEach((group, groupIndex) => {
       if (group.items.length === 0 && group.key !== "needs_you") return;
       out.push({ kind: "heading", key: `heading:${group.key}`, titleKey: group.titleKey, count: group.items.length, first: groupIndex === 0 });
@@ -1146,11 +1165,12 @@ export function EmailWorkspace({ state }: { state: EmailPageState }) {
       } else {
         for (let i = 0; i < group.items.length; i++) {
           const item = group.items[i]!;
+          indexMap.set(item.id, out.length);
           out.push({ kind: "item", key: item.id, item, lastInGroup: i === group.items.length - 1 });
         }
       }
     });
-    return out;
+    return { virtualEntries: out, virtualIndexByItemId: indexMap };
   }, [windowed, grouped]);
 
   const scrollYRef = useRef(0);
@@ -1233,6 +1253,34 @@ export function EmailWorkspace({ state }: { state: EmailPageState }) {
   useEffect(() => {
     if (windowed) syncEmailWindow(true);
   }, [windowed, offsets, syncEmailWindow]);
+
+  const handleKeyNav = useCallback(
+    (key: string) => {
+      if (flatItems.length === 0) return;
+      const index = activeSelection?.kind === "item" ? (indexById.get(activeSelection.id) ?? -1) : -1;
+      const delta = key === "ArrowDown" ? 1 : -1;
+      const nextIndex = index < 0 ? 0 : Math.max(0, Math.min(flatItems.length - 1, index + delta));
+      const nextItem = flatItems[nextIndex];
+      if (!nextItem) return;
+      setSelection({ kind: "item", id: nextItem.id });
+      if (windowed) {
+        const vIdx = virtualIndexByItemId.get(nextItem.id);
+        if (vIdx !== undefined) {
+          const itemTop = offsetsRef.current[vIdx] ?? 0;
+          const itemH = heightsRef.current.get(nextItem.id) ?? estRowH;
+          const sy = scrollYRef.current;
+          const vh = viewHRef.current > 0 ? viewHRef.current : 700;
+          if (itemTop < sy || itemTop + itemH > sy + vh) {
+            const targetY = itemTop < sy ? Math.max(0, itemTop - 12) : Math.max(0, itemTop + itemH - vh + 12);
+            scrollYRef.current = targetY;
+            syncEmailWindow(true);
+            void stella.engine.scroll.to(compact ? "email-compact" : "email-rail-scroll", targetY, { animate: false });
+          }
+        }
+      }
+    },
+    [activeSelection, flatItems, indexById, windowed, virtualIndexByItemId, estRowH, syncEmailWindow, compact],
+  );
 
   const metaText = look(12.5, 400);
   const metaMt = toBaseline(12.5, 13.5);

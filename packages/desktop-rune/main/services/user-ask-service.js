@@ -307,9 +307,11 @@ export class UserAskService {
     asks = new Map();
     cloudOutbox = null;
     cloudOutboxTimer = null;
+    cloudOutboxExpiryTimer = null;
     cloudOutboxSaveScheduled = false;
     cloudOutboxFlushing = null;
-    hasAuthToken = null;
+    /** "unknown" | "signed_in" | "signed_out" (confirmed only on explicit sign-out or clean null token). */
+    authState = "unknown";
     pending = new PendingRequestStore();
     backend = null;
     /** The window watched for the user leaving while an ask opened in front of them waits; `null` when none does. */
@@ -359,12 +361,33 @@ export class UserAskService {
     }
     async bootstrapMirrorSync() {
         const backendUrl = this.options.getBackendUrl?.();
-        const token = backendUrl ? await this.options.getAuthToken?.().catch(() => null) : null;
-        if (!token) {
-            this.hasAuthToken = false;
+        if (!backendUrl) {
+            this.authState = "signed_out";
+            this.scheduleSignedOutOutboxExpiry();
             return;
         }
-        this.hasAuthToken = true;
+        let token = null;
+        try {
+            token = (await this.options.getAuthToken?.()) ?? null;
+        }
+        catch {
+            // Transient credential lookup failure: do not treat as confirmed sign-out.
+            // Retain scoped retry only when pending work exists.
+            if (this.loadCloudOutbox().size > 0) {
+                this.scheduleCloudOutboxFlush(CLOUD_OUTBOX_RETRY_MS);
+            }
+            if (this.asks.size > 0) {
+                this.armRemotePollTimer();
+            }
+            return;
+        }
+        if (!token) {
+            this.authState = "signed_out";
+            this.scheduleSignedOutOutboxExpiry();
+            return;
+        }
+        this.authState = "signed_in";
+        this.clearOutboxExpiryTimer();
         this.startRemoteAnswerSync();
         void this.refreshMirror();
         if (this.loadCloudOutbox().size > 0) {
@@ -372,10 +395,16 @@ export class UserAskService {
         }
     }
     noteAuthToken(token) {
-        this.hasAuthToken = Boolean(token);
+        this.authState = token ? "signed_in" : "signed_out";
         this.backend?.lease.noteAuthToken(token ?? null);
         this.sync.noteAuthToken(token ?? null);
         if (!this.mirrorStarted) {
+            if (!token) {
+                this.scheduleSignedOutOutboxExpiry();
+            }
+            else {
+                this.clearOutboxExpiryTimer();
+            }
             return;
         }
         if (!token) {
@@ -393,8 +422,11 @@ export class UserAskService {
             for (const askId of [...this.mirrored.keys()]) {
                 this.dropMirrored(askId, "canceled");
             }
+            this.pruneExpiredOutbox();
+            this.scheduleSignedOutOutboxExpiry();
             return;
         }
+        this.clearOutboxExpiryTimer();
         this.startRemoteAnswerSync();
         void this.refreshMirror();
         if (this.loadCloudOutbox().size > 0) {
@@ -1188,6 +1220,9 @@ export class UserAskService {
                 });
             }
         }
+        if (this.cloudOutboxSaveScheduled) {
+            this.saveCloudOutbox();
+        }
     }
     async answer(payload) {
         const askId = typeof payload?.askId === "string" ? payload.askId : "";
@@ -1774,19 +1809,79 @@ export class UserAskService {
         }
         this.cloudOutbox = new Map();
         const filePath = this.cloudOutboxPath();
+        let loadedRawCount = 0;
+        const cutoff = Date.now() - CLOUD_OUTBOX_MAX_AGE_MS;
         try {
             const parsed = filePath ? /** @type {any} */ (readPrivateJsonValueSync(filePath)) : null;
             for (const [askId, entry] of Object.entries(parsed?.entries ?? {})) {
-                if (entry?.op === "close" && !entry.ask) {
+                loadedRawCount += 1;
+                if (entry?.op === "close" && !entry.ask && entry.queuedAt > cutoff) {
                     this.cloudOutbox.set(askId, entry);
                 }
             }
         }
         catch { }
-        if (this.cloudOutbox.size > 0 && this.hasAuthToken === true) {
-            this.scheduleCloudOutboxFlush(0);
+        if (loadedRawCount > this.cloudOutbox.size) {
+            this.saveCloudOutbox();
+        }
+        if (this.cloudOutbox.size > 0) {
+            if (this.authState === "signed_in") {
+                this.scheduleCloudOutboxFlush(0);
+            }
+            else if (this.authState === "signed_out") {
+                this.scheduleSignedOutOutboxExpiry();
+            }
         }
         return this.cloudOutbox;
+    }
+    clearOutboxExpiryTimer() {
+        if (this.cloudOutboxExpiryTimer) {
+            clearTimeout(this.cloudOutboxExpiryTimer);
+            this.cloudOutboxExpiryTimer = null;
+        }
+    }
+    pruneExpiredOutbox() {
+        const outbox = this.loadCloudOutbox();
+        const cutoff = Date.now() - CLOUD_OUTBOX_MAX_AGE_MS;
+        let pruned = false;
+        for (const [askId, entry] of [...outbox]) {
+            if (!(entry.queuedAt > cutoff)) {
+                outbox.delete(askId);
+                pruned = true;
+            }
+        }
+        if (pruned) {
+            this.saveCloudOutbox();
+        }
+        return pruned;
+    }
+    /** One-shot expiry timer while signed out so expired outbox entries never linger on disk without periodic polling. */
+    scheduleSignedOutOutboxExpiry() {
+        this.clearOutboxExpiryTimer();
+        if (this.authState !== "signed_out") {
+            return;
+        }
+        const outbox = this.loadCloudOutbox();
+        if (outbox.size === 0) {
+            return;
+        }
+        let earliest = Number.POSITIVE_INFINITY;
+        for (const entry of outbox.values()) {
+            const queuedAt = Number(entry?.queuedAt);
+            if (Number.isFinite(queuedAt) && queuedAt < earliest) {
+                earliest = queuedAt;
+            }
+        }
+        const delayMs = Number.isFinite(earliest)
+            ? Math.max(0, earliest + CLOUD_OUTBOX_MAX_AGE_MS - Date.now() + 50)
+            : 0;
+        const timer = setTimeout(() => {
+            this.cloudOutboxExpiryTimer = null;
+            this.pruneExpiredOutbox();
+            this.scheduleSignedOutOutboxExpiry();
+        }, delayMs);
+        timer.unref?.();
+        this.cloudOutboxExpiryTimer = timer;
     }
     scheduleSaveCloudOutbox() {
         if (this.cloudOutboxSaveScheduled) {
@@ -1808,7 +1903,7 @@ export class UserAskService {
             return;
         }
         try {
-            if (this.cloudOutbox.size === 0) {
+            if (!this.cloudOutbox || this.cloudOutbox.size === 0) {
                 fs.rmSync(filePath, { force: true });
                 return;
             }
@@ -1821,21 +1916,32 @@ export class UserAskService {
         }
     }
     queueCloudPublish(askId, entry) {
-        if (this.hasAuthToken === false && !this.options.getBackendUrl?.()) {
+        if (!this.options.getBackendUrl?.()) {
             return;
         }
+        this.pruneExpiredOutbox();
         const outbox = this.loadCloudOutbox();
         if (entry.op === "close" && outbox.get(askId)?.op === "open") {
             entry = { ...entry, ask: outbox.get(askId).ask };
         }
         outbox.set(askId, { ...entry, queuedAt: Date.now() });
-        this.scheduleSaveCloudOutbox();
-        if (this.hasAuthToken !== false) {
+        // Terminal close/answer transitions persist synchronously so an immediate quit/restart never loses them.
+        if (entry.op === "close") {
+            this.saveCloudOutbox();
+        }
+        else {
+            this.scheduleSaveCloudOutbox();
+        }
+        if (this.authState === "signed_out") {
+            this.scheduleSignedOutOutboxExpiry();
+        }
+        else {
             this.scheduleCloudOutboxFlush(0);
         }
     }
     scheduleCloudOutboxFlush(delayMs) {
-        if (this.hasAuthToken === false) {
+        if (this.authState === "signed_out") {
+            this.scheduleSignedOutOutboxExpiry();
             return;
         }
         if (this.cloudOutboxTimer) {
@@ -1853,35 +1959,55 @@ export class UserAskService {
     async flushCloudOutbox() {
         if (this.cloudOutboxFlushing) {
             await this.cloudOutboxFlushing;
-            if (this.loadCloudOutbox().size > 0 && this.hasAuthToken !== false) {
+            if (this.loadCloudOutbox().size > 0 && this.authState !== "signed_out") {
                 this.scheduleCloudOutboxFlush(0);
             }
             return;
         }
-        let signedOut = false;
+        let confirmedSignedOut = false;
         this.cloudOutboxFlushing = (async () => {
-            const backendUrl = this.options.getBackendUrl?.();
-            const token = backendUrl ? await this.options.getAuthToken?.().catch(() => null) : null;
-            if (!token) {
-                this.hasAuthToken = false;
-                signedOut = true;
+            this.pruneExpiredOutbox();
+            const outbox = this.loadCloudOutbox();
+            if (outbox.size === 0) {
+                this.clearOutboxExpiryTimer();
                 return;
             }
-            this.hasAuthToken = true;
-            const outbox = this.loadCloudOutbox();
+            const backendUrl = this.options.getBackendUrl?.();
+            if (!backendUrl) {
+                this.authState = "signed_out";
+                confirmedSignedOut = true;
+                this.scheduleSignedOutOutboxExpiry();
+                return;
+            }
+            let token = null;
+            try {
+                token = (await this.options.getAuthToken?.()) ?? null;
+            }
+            catch {
+                // Transient token-mint/network error: keep scoped retry, do not mark signed out.
+                return;
+            }
+            if (!token) {
+                this.authState = "signed_out";
+                confirmedSignedOut = true;
+                this.scheduleSignedOutOutboxExpiry();
+                return;
+            }
+            this.authState = "signed_in";
+            this.clearOutboxExpiryTimer();
             for (const [askId, entry] of [...outbox]) {
                 const stale = !(entry.queuedAt > Date.now() - CLOUD_OUTBOX_MAX_AGE_MS);
                 const delivered = stale || (await this.sendCloudPublish(askId, entry));
                 if (delivered && outbox.get(askId) === entry) {
                     outbox.delete(askId);
-                    this.scheduleSaveCloudOutbox();
+                    this.saveCloudOutbox();
                 }
             }
         })().finally(() => {
             this.cloudOutboxFlushing = null;
         });
         await this.cloudOutboxFlushing;
-        if (!signedOut && this.loadCloudOutbox().size > 0 && this.hasAuthToken !== false) {
+        if (!confirmedSignedOut && this.loadCloudOutbox().size > 0 && this.authState !== "signed_out") {
             this.scheduleCloudOutboxFlush(CLOUD_OUTBOX_RETRY_MS);
         }
     }
@@ -1955,14 +2081,14 @@ export class UserAskService {
         return this.backend.lease.client;
     }
     armRemotePollTimer() {
-        if (this.remoteLive || this.remotePollTimer || this.hasAuthToken === false) {
+        if (this.remoteLive || this.remotePollTimer || this.authState === "signed_out") {
             return;
         }
         if (!this.options.getBackendUrl?.()) {
             return;
         }
         const timer = setInterval(() => {
-            if (this.remoteLive || this.hasAuthToken === false) {
+            if (this.remoteLive || this.authState === "signed_out") {
                 clearInterval(timer);
                 if (this.remotePollTimer === timer) {
                     this.remotePollTimer = null;
@@ -1985,7 +2111,7 @@ export class UserAskService {
         }
     }
     startRemoteAnswerSync() {
-        if (this.hasAuthToken === false) {
+        if (this.authState === "signed_out") {
             this.clearRemotePollTimer();
             return;
         }
@@ -2004,7 +2130,7 @@ export class UserAskService {
                 this.remoteWatchStop?.();
                 this.remoteWatchStop = null;
                 this.remoteLive = false;
-                if (this.hasAuthToken !== false && (this.mirrorStarted || this.asks.size > 0)) {
+                if (this.authState !== "signed_out" && (this.mirrorStarted || this.asks.size > 0)) {
                     this.armRemotePollTimer();
                 }
             });
@@ -2020,6 +2146,9 @@ export class UserAskService {
         this.remoteLive = false;
         this.backend?.lease.release();
         this.backend = null;
+        if (this.cloudOutboxSaveScheduled) {
+            this.saveCloudOutbox();
+        }
     }
     claimRemoteAnswers() {
         for (const record of this.asks.values()) {

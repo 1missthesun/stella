@@ -334,16 +334,47 @@ function EditField({ label, children }: { label: string; children: React.ReactNo
   );
 }
 
-function ScheduleEditor({ job, onDone }: { job: LocalCronJobRecord; onDone: () => void }) {
+type EditorDraft = {
+  name: string;
+  text: string;
+  draft: TimingDraft | null;
+};
+
+function ScheduleEditor({
+  job,
+  initialDraft,
+  onDraftChange,
+  onDone,
+}: {
+  job: LocalCronJobRecord;
+  initialDraft?: EditorDraft;
+  onDraftChange: (jobId: string, next: EditorDraft) => void;
+  onDone: () => void;
+}) {
   const t = useT();
   const tk = useTokens();
   const api = useContext(ScheduleApiContext);
-  const [name, setName] = useState(job.name);
-  const [text, setText] = useState(textOf(job.payload));
   const editable = editableScheduleOf(job);
-  const [draft, setDraft] = useState<TimingDraft | null>(() => (editable ? draftOf(editable) : null));
+  const [name, setNameState] = useState(() => initialDraft?.name ?? job.name);
+  const [text, setTextState] = useState(() => initialDraft?.text ?? textOf(job.payload));
+  const [draft, setDraftState] = useState<TimingDraft | null>(() =>
+    initialDraft !== undefined ? initialDraft.draft : (editable ? draftOf(editable) : null),
+  );
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+
+  const setName = (next: string) => {
+    setNameState(next);
+    onDraftChange(job.id, { name: next, text, draft });
+  };
+  const setText = (next: string) => {
+    setTextState(next);
+    onDraftChange(job.id, { name, text: next, draft });
+  };
+  const setDraft = (next: TimingDraft | null) => {
+    setDraftState(next);
+    onDraftChange(job.id, { name, text, draft: next });
+  };
 
   const save = async () => {
     const timing = !draft || !editable || sameTiming(draft, editable) ? null : scheduleOf(draft);
@@ -442,11 +473,10 @@ function ItemIconButton({ id, label, icon, disabled, confirm = false, confirmLab
  * A failed run reads as one line under the schedule's name. The raw error (exit status, stderr, a code
  * frame or stack trace) is for a terminal, so it waits behind a press, in a bounded box that scrolls.
  */
-function FailedRun({ id, error }: { id: string; error: string }) {
+function FailedRun({ id, error, open, onToggle }: { id: string; error: string; open: boolean; onToggle: () => void }) {
   const t = useT();
   const tk = useTokens();
   const l = scheduleLook(tk);
-  const [open, setOpen] = useState(false);
   const summary = useMemo(() => (open ? summarizeRunError(error) : ""), [open, error]);
   const raw = useMemo(() => (open ? error.trim() : ""), [open, error]);
   return (
@@ -464,7 +494,7 @@ function FailedRun({ id, error }: { id: string; error: string }) {
         maxW="full"
         radius={4}
         focusRing={{ width: 2, offset: 1, color: tk.c.ring, radius: 4 }}
-        onPress={() => setOpen((value) => !value)}
+        onPress={onToggle}
       >
         <text {...XS} color={tk.c.destructive} nowrap truncate>
           {t("schedule.lastFailed")}
@@ -496,7 +526,12 @@ const ScheduleItem = memo(function ScheduleItem({
   nowMs,
   tzKey,
   editing,
+  editorDraft,
+  onEditorDraftChange,
+  failedOpen,
+  onToggleFailed,
   focusedAt,
+  scrollOnFocus,
   onEdit,
   onEditDone,
   onMeasure,
@@ -505,7 +540,12 @@ const ScheduleItem = memo(function ScheduleItem({
   nowMs: number;
   tzKey: string;
   editing: boolean;
+  editorDraft?: EditorDraft;
+  onEditorDraftChange: (jobId: string, next: EditorDraft) => void;
+  failedOpen: boolean;
+  onToggleFailed: (jobId: string) => void;
   focusedAt: number | null;
+  scrollOnFocus: boolean;
   onEdit: (id: string) => void;
   onEditDone: () => void;
   onMeasure?: (id: string, height: number) => void;
@@ -515,15 +555,20 @@ const ScheduleItem = memo(function ScheduleItem({
   const l = scheduleLook(tk);
   const frame = useContext(ScrollFrameContext);
   const layout = useRef<{ y: number; h: number } | null>(null);
+  const scrolledFocusRef = useRef<number | null>(null);
   useEffect(() => {
-    if (focusedAt === null || !layout.current) return;
+    if (!scrollOnFocus || focusedAt === null || !layout.current) return;
+    if (scrolledFocusRef.current === focusedAt) return;
+    scrolledFocusRef.current = focusedAt;
     const panel = frame.current;
     const target = panel.scrollY + layout.current.y - panel.y - (panel.h - layout.current.h) / 2;
     void stella.engine.scroll.to(SCROLL_ID, Math.max(0, target), { animate: true });
-  }, [focusedAt, frame]);
+  }, [scrollOnFocus, focusedAt, frame]);
   const [flash, setFlash] = useState<number | null>(null);
+  const flashedFocusRef = useRef<number | null>(null);
   useEffect(() => {
-    if (focusedAt === null) return;
+    if (focusedAt === null || flashedFocusRef.current === focusedAt) return;
+    flashedFocusRef.current = focusedAt;
     setFlash(focusedAt);
     const timer = setTimeout(() => setFlash(null), FOCUS_PULSE.period * 1000);
     return () => clearTimeout(timer);
@@ -641,13 +686,13 @@ const ScheduleItem = memo(function ScheduleItem({
           />
         </row>
       </row>
-      {job.lastError ? <FailedRun id={`schedule-failed-${job.id}`} error={job.lastError} /> : null}
+      {job.lastError ? <FailedRun id={`schedule-failed-${job.id}`} error={job.lastError} open={failedOpen} onToggle={() => onToggleFailed(job.id)} /> : null}
       {error ? (
         <text {...XS} pt={2} ml={40} color={tk.c.destructive} nowrap truncate title={error}>
           {error}
         </text>
       ) : null}
-      {editing ? <ScheduleEditor job={job} onDone={onEditDone} /> : null}
+      {editing ? <ScheduleEditor job={job} initialDraft={editorDraft} onDraftChange={onEditorDraftChange} onDone={onEditDone} /> : null}
     </col>
   );
 });
@@ -674,7 +719,11 @@ export function ScheduleSection({ active, compact = false }: { active: boolean; 
   const desktop = Boolean(window.desktop?.schedule);
   const { jobs, api } = useAllSchedules(active && (hasConnectedAccount || desktop));
   const [editing, setEditing] = useState<string | null>(null);
+  const editorDraftsRef = useRef<Map<string, EditorDraft>>(new Map());
+  const [expandedFailedIds, setExpandedFailedIds] = useState<ReadonlySet<string>>(() => new Set());
   const focus = useScheduleFocus();
+  const handledFocusRef = useRef<string | null>(null);
+  const [activeFlash, setActiveFlash] = useState<{ scheduleId: string; at: number } | null>(null);
   const frame = useRef<ScrollFrame>({ y: 0, h: compact ? 520 : 840, scrollY: 0 });
   const heightsRef = useRef<Map<string, number>>(new Map());
   const [measureVersion, setMeasureVersion] = useState(0);
@@ -756,18 +805,36 @@ export function ScheduleSection({ active, compact = false }: { active: boolean; 
     if (windowed) syncWindow(true);
   }, [windowed, offsets, syncWindow]);
 
-  // Jump scroll & window directly to focused schedule even if outside current virtual range.
+  // Consume each deep-link focus (scheduleId, at) exactly once so scrolling away never snaps back.
   useEffect(() => {
-    if (!active || !windowed || !focus?.scheduleId) return;
-    const idx = virtualEntries.findIndex((entry) => entry.kind === "job" && entry.key === focus.scheduleId);
-    if (idx < 0) return;
-    const y = offsets[idx] ?? 0;
-    const viewH = frame.current.h > 0 ? frame.current.h : (compact ? 520 : 840);
-    const target = Math.max(0, y - (viewH - EST_ROW_H) / 2);
-    frame.current.scrollY = target;
-    syncWindow();
-    void stella.engine.scroll.to(SCROLL_ID, target, { animate: true });
-  }, [active, windowed, focus, virtualEntries, offsets, compact, syncWindow]);
+    if (!active || !focus?.scheduleId) return;
+    const token = `${focus.scheduleId}:${focus.at}`;
+    if (handledFocusRef.current === token) return;
+    if (windowed) {
+      const idx = virtualEntries.findIndex((entry) => entry.kind === "job" && entry.key === focus.scheduleId);
+      if (idx < 0) return;
+      handledFocusRef.current = token;
+      setActiveFlash({ scheduleId: focus.scheduleId, at: focus.at });
+      const y = offsetsRef.current[idx] ?? 0;
+      const viewH = frame.current.h > 0 ? frame.current.h : (compact ? 520 : 840);
+      const target = Math.max(0, y - (viewH - EST_ROW_H) / 2);
+      frame.current.scrollY = target;
+      syncWindow(true);
+      void stella.engine.scroll.to(SCROLL_ID, target, { animate: true });
+      return;
+    }
+    if (jobs === undefined) return;
+    const exists = running.some((j) => j.id === focus.scheduleId) || paused.some((j) => j.id === focus.scheduleId);
+    if (!exists) return;
+    handledFocusRef.current = token;
+    setActiveFlash({ scheduleId: focus.scheduleId, at: focus.at });
+  }, [active, windowed, focus, jobs, running, paused, virtualEntries, compact, syncWindow]);
+
+  useEffect(() => {
+    if (!activeFlash) return;
+    const timer = setTimeout(() => setActiveFlash(null), FOCUS_PULSE.period * 1000);
+    return () => clearTimeout(timer);
+  }, [activeFlash]);
 
   const visibleRunningJobs = useMemo(() => {
     if (!windowed) return running;
@@ -833,8 +900,29 @@ export function ScheduleSection({ active, compact = false }: { active: boolean; 
     };
   }, [active, visibleRunningJobs]);
 
-  const startEdit = useCallback((id: string) => setEditing(id), []);
-  const closeEditor = useCallback(() => setEditing(null), []);
+  const handleEditorDraftChange = useCallback((jobId: string, next: EditorDraft) => {
+    editorDraftsRef.current.set(jobId, next);
+  }, []);
+  const startEdit = useCallback((id: string) => {
+    setEditing((prev) => {
+      if (prev && prev !== id) editorDraftsRef.current.delete(prev);
+      return id;
+    });
+  }, []);
+  const closeEditor = useCallback(() => {
+    setEditing((prev) => {
+      if (prev) editorDraftsRef.current.delete(prev);
+      return null;
+    });
+  }, []);
+  const toggleFailed = useCallback((jobId: string) => {
+    setExpandedFailedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(jobId)) next.delete(jobId);
+      else next.add(jobId);
+      return next;
+    });
+  }, []);
   const measureTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(
     () => () => {
@@ -871,7 +959,12 @@ export function ScheduleSection({ active, compact = false }: { active: boolean; 
           nowMs={clock.nowMs}
           tzKey={clock.tzKey}
           editing={editing === job.id}
-          focusedAt={focus?.scheduleId === job.id && active ? focus.at : null}
+          editorDraft={editing === job.id ? editorDraftsRef.current.get(job.id) : undefined}
+          onEditorDraftChange={handleEditorDraftChange}
+          failedOpen={expandedFailedIds.has(job.id)}
+          onToggleFailed={toggleFailed}
+          focusedAt={activeFlash?.scheduleId === job.id && active ? activeFlash.at : null}
+          scrollOnFocus
           onEdit={startEdit}
           onEditDone={closeEditor}
         />
@@ -908,7 +1001,12 @@ export function ScheduleSection({ active, compact = false }: { active: boolean; 
               nowMs={clock.nowMs}
               tzKey={clock.tzKey}
               editing={editing === entry.key}
-              focusedAt={focus?.scheduleId === entry.key && active ? focus.at : null}
+              editorDraft={editing === entry.key ? editorDraftsRef.current.get(entry.key) : undefined}
+              onEditorDraftChange={handleEditorDraftChange}
+              failedOpen={expandedFailedIds.has(entry.key)}
+              onToggleFailed={toggleFailed}
+              focusedAt={activeFlash?.scheduleId === entry.key && active ? activeFlash.at : null}
+              scrollOnFocus={false}
               onEdit={startEdit}
               onEditDone={closeEditor}
               onMeasure={handleMeasure}

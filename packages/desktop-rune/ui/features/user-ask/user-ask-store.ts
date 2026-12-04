@@ -383,11 +383,9 @@ export const useConversationUserAsks = (
 
 // Single shared deadline clock across all mounted UserAsk countdowns:
 // - 1 timer total regardless of how many asks are open
-// - 1s cadence when any ask is < 1h remaining, 60s cadence when all are >= 1h
+// - Schedules the exact earliest displayed-label boundary across all subscribers
 // - 0 timers when all asks are expired, none are mounted, or the window is hidden.
-const HOUR_MS = 3_600_000;
-const MINUTE_MS = 60_000;
-const deadlineSubscribers = new Map<() => void, number>();
+const deadlineSubscribers = new Map<(now: number) => void, number>();
 let deadlineTimer: ReturnType<typeof setTimeout> | null = null;
 let deadlineClockNow = serverNow();
 let deadlineVisBound = false;
@@ -402,26 +400,38 @@ const stopDeadlineTimer = () => {
   }
 };
 
+/** Exact ms until `formatRemaining(remainingMs)` (or `remainingMs === 0`) next changes. */
+const nextDisplayBoundaryDelayMs = (remainingMs: number): number | null => {
+  if (remainingMs <= 0) return null;
+  const totalSeconds = Math.round(remainingMs / 1000);
+  if (totalSeconds === 0) {
+    // Wait until remaining reaches 0 so "Closing…" replaces "0:00".
+    return Math.max(25, remainingMs + 20);
+  }
+  if (totalSeconds >= 3600) {
+    // formatRemaining shows H:MM:00 for >= 3600s; changes when totalSeconds drops below floor(s/60)*60.
+    const nextThresholdMs = (Math.floor(totalSeconds / 60) * 60 - 0.5) * 1000;
+    return Math.max(25, remainingMs - nextThresholdMs + 20);
+  }
+  // formatRemaining shows M:SS for < 3600s; changes when totalSeconds drops from k to k-1 at (k - 0.5)s.
+  const nextThresholdMs = (totalSeconds - 0.5) * 1000;
+  return Math.max(25, remainingMs - nextThresholdMs + 20);
+};
+
 const computeNextDeadlineDelay = (now: number): number | null => {
-  let minRemaining = Number.POSITIVE_INFINITY;
+  let minDelay = Number.POSITIVE_INFINITY;
   for (const deadlineAt of deadlineSubscribers.values()) {
-    const remaining = deadlineAt - now;
-    if (remaining > 0 && remaining < minRemaining) minRemaining = remaining;
+    const delay = nextDisplayBoundaryDelayMs(deadlineAt - now);
+    if (delay !== null && delay < minDelay) minDelay = delay;
   }
-  if (!Number.isFinite(minRemaining)) return null;
-  if (minRemaining >= HOUR_MS) {
-    // formatRemaining renders H:MM:00 for >= 1h: tick at next minute or when crossing < 1h.
-    return Math.min(MINUTE_MS, Math.max(1_000, minRemaining - HOUR_MS + 500));
-  }
-  // Synchronized 1s grid so all active countdowns repaint in a single batched commit.
-  return Math.min(1_000, Math.max(200, minRemaining + 20));
+  return Number.isFinite(minDelay) ? minDelay : null;
 };
 
 const tickDeadlineClock = () => {
   deadlineTimer = null;
   if (deadlineSubscribers.size === 0 || !isDocumentVisible()) return;
   deadlineClockNow = serverNow();
-  for (const listener of [...deadlineSubscribers.keys()]) listener();
+  for (const listener of [...deadlineSubscribers.keys()]) listener(deadlineClockNow);
   rescheduleDeadlineClock();
 };
 
@@ -440,7 +450,7 @@ const onDeadlineVisibilityChange = () => {
   }
   if (deadlineSubscribers.size === 0) return;
   deadlineClockNow = serverNow();
-  for (const listener of [...deadlineSubscribers.keys()]) listener();
+  for (const listener of [...deadlineSubscribers.keys()]) listener(deadlineClockNow);
   rescheduleDeadlineClock();
 };
 
@@ -459,12 +469,14 @@ const releaseDeadlineVisibilityListener = () => {
 export const useUserAskRemainingMs = (
   deadlineAt: number | undefined,
 ): number | null => {
-  const [, setTick] = useState(0);
+  const [now, setNow] = useState<number>(() => serverNow());
 
   useEffect(() => {
     if (deadlineAt === undefined) return undefined;
-    deadlineClockNow = serverNow();
-    const notify = () => setTick((n) => n + 1);
+    const freshNow = serverNow();
+    deadlineClockNow = freshNow;
+    setNow(freshNow);
+    const notify = (tickNow: number) => setNow(tickNow);
     deadlineSubscribers.set(notify, deadlineAt);
     ensureDeadlineVisibilityListener();
     rescheduleDeadlineClock();
@@ -474,11 +486,12 @@ export const useUserAskRemainingMs = (
         stopDeadlineTimer();
         releaseDeadlineVisibilityListener();
       } else {
+        deadlineClockNow = serverNow();
         rescheduleDeadlineClock();
       }
     };
   }, [deadlineAt]);
 
   if (deadlineAt === undefined) return null;
-  return Math.max(0, deadlineAt - deadlineClockNow);
+  return Math.max(0, deadlineAt - now);
 };

@@ -23,44 +23,49 @@ export type ChatAlertApiOptions = {
 
 const MAX_BADGE_COUNT = 999;
 const QUIET_PROBE_TIMEOUT_MS = 1_000;
-const QUIET_CACHE_MS = 1_000;
+const MISSING_CMD_TTL_NS = 30_000_000_000n;
 
-const missingCommands = new Set<string>();
-let quietCache: { value: boolean; at: number } | null = null;
+const missingCommands = new Map<string, { expiresAtNs: bigint; pathEnv: string }>();
 let quietInFlight: Promise<boolean> | null = null;
 
 const probe = (command: string, args: string[]): Promise<string | null> => {
-  if (missingCommands.has(command)) return Promise.resolve(null);
+  const pathEnv = process.env.PATH ?? "";
+  const cachedMissing = missingCommands.get(command);
+  if (cachedMissing) {
+    if (cachedMissing.pathEnv === pathEnv && process.hrtime.bigint() < cachedMissing.expiresAtNs) {
+      return Promise.resolve(null);
+    }
+    missingCommands.delete(command);
+  }
   return new Promise((resolve) => {
     execFile(command, args, { timeout: QUIET_PROBE_TIMEOUT_MS }, (error, stdout) => {
       if (error) {
         if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-          missingCommands.add(command);
+          missingCommands.set(command, {
+            expiresAtNs: process.hrtime.bigint() + MISSING_CMD_TTL_NS,
+            pathEnv,
+          });
         }
         resolve(null);
         return;
       }
+      missingCommands.delete(command);
       resolve(String(stdout));
     });
   });
 };
 
 const linuxIsQuiet = async (): Promise<boolean> => {
-  const now = Date.now();
-  if (quietCache && now - quietCache.at < QUIET_CACHE_MS) {
-    return quietCache.value;
-  }
   if (quietInFlight) return await quietInFlight;
   quietInFlight = (async () => {
     const [makoMode, gnomeBanners] = await Promise.all([
       probe("makoctl", ["mode"]),
       probe("gsettings", ["get", "org.gnome.desktop.notifications", "show-banners"]),
     ]);
-    const quiet =
+    return (
       Boolean(makoMode && /do-not-disturb|dnd/i.test(makoMode)) ||
-      gnomeBanners?.trim() === "false";
-    quietCache = { value: quiet, at: Date.now() };
-    return quiet;
+      gnomeBanners?.trim() === "false"
+    );
   })().finally(() => {
     quietInFlight = null;
   });

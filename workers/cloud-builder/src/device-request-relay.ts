@@ -8,6 +8,7 @@ import {
   type DeviceRequestMethod,
   type DeviceRequestServerFrame,
 } from "@stella/contracts/turn-plane/device-requests";
+import { forkAbortTimer } from "@stella/runtime/kernel/tools/effect-runtime.js";
 
 type Pending = {
   requestId: string;
@@ -15,7 +16,7 @@ type Pending = {
   method: DeviceRequestMethod;
   socket: WebSocket;
   bytes: number;
-  timer: ReturnType<typeof setTimeout> | null;
+  cancelTimer: (() => void) | null;
   cleanupAbort: (() => void) | null;
   resolveStart: ((response: Response) => void) | null;
   controller: ReadableStreamDefaultController<Uint8Array> | null;
@@ -92,7 +93,7 @@ export class DeviceRequestRelay {
         method: input.method,
         socket,
         bytes: 0,
-        timer: null,
+        cancelTimer: null,
         cleanupAbort: null,
         resolveStart: resolve,
         controller: null,
@@ -209,18 +210,16 @@ export class DeviceRequestRelay {
   }
 
   private arm(entry: Pending, ms: number): void {
-    if (entry.timer !== null) clearTimeout(entry.timer);
-    entry.timer = setTimeout(() => {
-      entry.timer = null;
+    entry.cancelTimer?.();
+    entry.cancelTimer = forkAbortTimer(ms, () => {
+      entry.cancelTimer = null;
       this.fail(entry, "timeout", "Your computer took too long to answer.");
-    }, ms);
+    });
   }
 
   private finish(entry: Pending): void {
-    if (entry.timer !== null) {
-      clearTimeout(entry.timer);
-      entry.timer = null;
-    }
+    entry.cancelTimer?.();
+    entry.cancelTimer = null;
     entry.cleanupAbort?.();
     entry.cleanupAbort = null;
     this.pending.delete(entry.requestId);

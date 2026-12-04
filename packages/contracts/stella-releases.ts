@@ -201,6 +201,17 @@ export const releaseTimeLabel = (
 export const stellaReleases: readonly StellaRelease[] = [
   {
     date: "2026-12-03",
+    release: 79,
+    title: "Sent messages stay put",
+    summary: "A message you send shows once, in place, and replies land below it.",
+    tags: ["Fixes"],
+    highlights: [
+      "A message you send appears once and stays where it is, even when you send while Stella is still replying.",
+    ],
+  },
+  {
+    date: "2026-12-03",
+    at: "2026-12-04T03:00:15Z",
     release: 78,
     title: "Clear question cards and a snappier desktop",
     summary: "Questions and sign-in requests from Stella sit on solid frosted glass, web addresses you type become links, and chats, typing and views feel faster.",

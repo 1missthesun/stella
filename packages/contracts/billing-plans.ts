@@ -171,6 +171,18 @@ const DRIVE_BYTES = {
 const driveLine = (plan: keyof typeof DRIVE_BYTES): string =>
   `${formatStorageSize(DRIVE_BYTES[plan])} of Drive storage`;
 
+/**
+ * What every paid plan gives. All of it draws on the plan's one budget, so the
+ * cards name no per-feature allowance (no voice minutes): Pro and Max are
+ * stated as multiples of Plus's budget, which hold for any mix of use.
+ */
+const PAID_PLAN_INCLUDES = [
+  "Stella's models included",
+  "Live voice included",
+  "Image, video, music and 3D included",
+  "Cloud included, so tasks keep running with your computer off",
+] as const;
+
 /** Every paid plan: a quarter of its monthly allowance per 5 hours, half per week. */
 const paidBudget = (monthlyUsd: number): PlanBudget => ({
   rollingUsd: Math.round(monthlyUsd * 0.25 * 100) / 100,
@@ -238,12 +250,7 @@ export const PLAN_CATALOG: Readonly<Record<BillingPlan, PlanDefinition>> = {
       readAloudCharsPerDay: 300_000,
     },
     tagline: "Smarter Stella",
-    includes: [
-      "~400 min live voice a month",
-      "Smarter model in chat",
-      "Image, video, music and 3D generation",
-      driveLine("plus"),
-    ],
+    includes: [...PAID_PLAN_INCLUDES, driveLine("plus")],
   },
   pro: {
     id: "pro",
@@ -266,13 +273,7 @@ export const PLAN_CATALOG: Readonly<Record<BillingPlan, PlanDefinition>> = {
       readAloudCharsPerDay: 1_000_000,
     },
     tagline: "Smarter Stella, more use",
-    includes: [
-      "2.5x Plus's usage, ~1,000 min live voice a month",
-      "Smarter model in chat",
-      "Run many tasks at once",
-      "Image, video, music and 3D generation",
-      driveLine("pro"),
-    ],
+    includes: ["2.5x the usage of Plus", "Run many tasks at once", ...PAID_PLAN_INCLUDES, driveLine("pro")],
   },
   max: {
     id: "max",
@@ -295,12 +296,7 @@ export const PLAN_CATALOG: Readonly<Record<BillingPlan, PlanDefinition>> = {
       readAloudCharsPerDay: 2_000_000,
     },
     tagline: "Smarter Stella, highest use",
-    includes: [
-      "5x Plus's usage, ~2,000 min live voice a month",
-      "Smarter model in chat",
-      "Image, video, music and 3D generation",
-      driveLine("max"),
-    ],
+    includes: ["5x the usage of Plus", ...PAID_PLAN_INCLUDES, driveLine("max")],
   },
 };
 

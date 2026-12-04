@@ -45,11 +45,11 @@ const INCLUDED_ICONS: Record<(typeof INCLUDED_IN_EVERY_PLAN)[number], LucideIcon
 const QUESTIONS = [
   {
     q: "What's the difference between Plus, Pro and Max?",
-    a: "All three run GPT-6.1 Terra in chat and DeepSeek V4.1 Flash in tasks. Pro gives 2.5 times Plus's usage and runs many tasks at once; Max gives 5 times. Live voice: about 400, 1,000 and 2,000 minutes a month.",
+    a: "All three run GPT-6.1 Terra in chat and DeepSeek V4.1 Flash in tasks. Pro gives 2.5 times Plus's usage and runs many tasks at once; Max gives 5 times. It's one budget, so that holds whatever mix you use.",
   },
   {
     q: "What does the budget cover?",
-    a: "Everything Stella runs on its servers: its AI, tasks, image, video, music and 3D, live voice, web search, the cloud browser and hosted apps. One pool for all of it.",
+    a: "Everything Stella runs on its servers: its AI, tasks, image, video, music and 3D, live voice, web search, the cloud and hosted apps. One pool for all of it. Spent only on live voice, it lasts about 400 minutes a month on Plus, 1,000 on Pro and 2,000 on Max.",
   },
   {
     q: "What happens near a limit?",
@@ -111,14 +111,23 @@ export default function Pricing() {
             );
           })}
         </InView>
-      </section>
-
-      <section className={`${pg.split} ${pr.act}`} data-tone="light" data-bg="#f1f1f4" aria-labelledby="budget-title">
-        <div className={pg.copy}>
-          <h2 id="budget-title" className={pg.h2}>
+        <div className={pr.pool}>
+          <h2 id="budget-title" className={pr.poolTitle}>
             One budget for everything
           </h2>
-          <p>AI, tasks, images, voice: one pool.</p>
+          <p>
+            Stella&rsquo;s models, voice, images, video, music, 3D and cloud all draw from it, in any mix. Pro and Max
+            multiply the whole budget.
+          </p>
+        </div>
+      </section>
+
+      <section className={`${pg.split} ${pr.act}`} data-tone="light" data-bg="#f1f1f4" aria-labelledby="mix-title">
+        <div className={pg.copy}>
+          <h2 id="mix-title" className={pg.h2}>
+            Spend it any way
+          </h2>
+          <p>Chat, tasks, voice, images: one pool.</p>
         </div>
         <div className={pr.stage}>
           <BudgetVisual />

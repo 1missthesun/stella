@@ -47,188 +47,23 @@ const SECRET_BEARING_JSON_FIELDS = new Set([
   "token",
 ]);
 
-const SAFE_ASCII_JSON_KEYS: ReadonlySet<string> = new Set([
-  "kind",
-  "seq",
-  "turnId",
-  "createdAtMs",
-  "role",
-  "hidden",
-  "clientMsgId",
-  "payload",
-  "content",
-  "type",
-  "text",
-  "id",
-  "name",
-  "arguments",
-  "toolCallId",
-  "toolName",
-  "details",
-  "timestamp",
-  "followedByToolCall",
-  "phase",
-  "lane",
-  "source",
-  "notice",
-  "wallClockMs",
-  "safeguard",
-  "card",
-  "files",
-  "path",
-  "sizeBytes",
-  "contentType",
-  "stored",
-  "ok",
-  "bytes",
-  "threadId",
-  "description",
-  "prompt",
-  "meta",
-  "turn",
-  "conv",
-  "isError",
-  "originalKind",
-  "usage",
-  "event",
-  "eventId",
-  "agentId",
-  "agentType",
-  "title",
-  "slug",
-  "status",
-  "result",
-  "error",
-  "shownIn",
-  "shownCalls",
-]);
-
-const isSecretBearingJsonField = (key: string): boolean => {
-  if (SAFE_ASCII_JSON_KEYS.has(key)) return false;
-  const len = key.length;
-  if (len === 0) return false;
-  let ascii = true;
-  let clean = true;
-  for (let i = 0; i < len; i += 1) {
-    const code = key.charCodeAt(i);
-    if (code >= 128) {
-      ascii = false;
-      break;
-    }
-    if (!((code >= 97 && code <= 122) || (code >= 48 && code <= 57))) {
-      clean = false;
-    }
-  }
-  if (ascii) {
-    if (clean) return SECRET_BEARING_JSON_FIELDS.has(key);
-    let normalized = "";
-    for (let i = 0; i < len; i += 1) {
-      const code = key.charCodeAt(i);
-      if ((code >= 97 && code <= 122) || (code >= 48 && code <= 57)) {
-        normalized += key[i]!;
-      } else if (code >= 65 && code <= 90) {
-        normalized += String.fromCharCode(code + 32);
-      }
-    }
-    return SECRET_BEARING_JSON_FIELDS.has(normalized);
-  }
-  return SECRET_BEARING_JSON_FIELDS.has(
+const isSecretBearingJsonField = (key: string): boolean =>
+  SECRET_BEARING_JSON_FIELDS.has(
     key
       .normalize("NFKC")
       .toLowerCase()
       .replace(/[^a-z0-9]/g, ""),
   );
-};
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
-const VERSION_KEYS: ReadonlySet<string> = new Set([
-  "epoch",
-  "headSeq",
-  "floorSeq",
-  "revision",
-]);
-const LIFECYCLE_AUTHORITY_KEYS: ReadonlySet<string> = new Set([
-  "accountScope",
-  "ownerGeneration",
-]);
-const ACCOUNT_SCOPE_KEYS: ReadonlySet<string> = new Set(["accountScope"]);
-const AUTHORITY_KEYS: ReadonlySet<string> = new Set([
-  "accountScope",
-  "ownerGeneration",
-  "conversationId",
-]);
-const MESSAGE_RECORD_KEYS: ReadonlySet<string> = new Set([
-  "kind",
-  "seq",
-  "turnId",
-  "createdAtMs",
-  "role",
-  "hidden",
-  "clientMsgId",
-  "payload",
-]);
-const TURN_RECORD_KEYS: ReadonlySet<string> = new Set([
-  "kind",
-  "seq",
-  "turnId",
-  "createdAtMs",
-  "phase",
-  "lane",
-  "source",
-  "notice",
-  "wallClockMs",
-  "safeguard",
-]);
-const CARD_RECORD_KEYS: ReadonlySet<string> = new Set([
-  "kind",
-  "seq",
-  "turnId",
-  "createdAtMs",
-  "card",
-]);
-const SKIPPED_RECORD_KEYS: ReadonlySet<string> = new Set([
-  "kind",
-  "seq",
-  "turnId",
-  "createdAtMs",
-  "originalKind",
-]);
-const REPLACE_INPUT_KEYS: ReadonlySet<string> = new Set([
-  "accountScope",
-  "ownerGeneration",
-  "conversationId",
-  "expected",
-  "epoch",
-  "headSeq",
-  "floorSeq",
-  "title",
-  "records",
-  "retainedRange",
-]);
-const RETAINED_RANGE_KEYS: ReadonlySet<string> = new Set(["fromSeq", "toSeq"]);
-const META_ROW_KEYS: ReadonlySet<string> = new Set([
-  "account_scope",
-  "owner_generation",
-  "conversation_id",
-  "epoch",
-  "head_seq",
-  "floor_seq",
-  "revision",
-  "title",
-  "cached_at_ms",
-  "record_count",
-]);
-
 const hasOnlyKeys = (
   value: Record<string, unknown>,
-  allowed: ReadonlySet<string>,
+  keys: readonly string[],
 ): boolean => {
-  for (const key in value) {
-    if (!allowed.has(key) && Object.hasOwn(value, key)) return false;
-  }
-  return true;
+  const allowed = new Set(keys);
+  return Object.keys(value).every((key) => allowed.has(key));
 };
 
 const boundedString = (
@@ -240,26 +75,10 @@ const boundedString = (
   if (typeof value !== "string" || value.includes("\0")) {
     throw new TypeError(`${name} must be a string without NUL bytes.`);
   }
-  const len = value.length;
-  if (len === 0) {
-    if (!allowEmpty) {
-      throw new TypeError(`${name} must be a non-empty canonical string.`);
-    }
-    return value;
+  if ((!allowEmpty && !value) || value.trim() !== value) {
+    throw new TypeError(`${name} must be a non-empty canonical string.`);
   }
-  const firstCode = value.charCodeAt(0);
-  const lastCode = value.charCodeAt(len - 1);
-  if (
-    firstCode <= 32 ||
-    firstCode >= 127 ||
-    lastCode <= 32 ||
-    lastCode >= 127
-  ) {
-    if (value.trim() !== value) {
-      throw new TypeError(`${name} must be a non-empty canonical string.`);
-    }
-  }
-  if (len > maxBytes || (len * 3 > maxBytes && Buffer.byteLength(value, "utf8") > maxBytes)) {
+  if (Buffer.byteLength(value, "utf8") > maxBytes) {
     throw new RangeError(`${name} is too large.`);
   }
   return value;
@@ -289,7 +108,10 @@ const parseVersion = (
   value: unknown,
   name = "version",
 ): CloudConversationCacheVersion => {
-  if (!isObject(value) || !hasOnlyKeys(value, VERSION_KEYS)) {
+  if (
+    !isObject(value) ||
+    !hasOnlyKeys(value, ["epoch", "headSeq", "floorSeq", "revision"])
+  ) {
     throw new TypeError(`${name} has an invalid shape.`);
   }
   const headSeq = safeInteger(value.headSeq, `${name}.headSeq`, -1);
@@ -301,40 +123,6 @@ const parseVersion = (
     floorSeq,
     revision: safeInteger(value.revision, `${name}.revision`, 1),
   };
-};
-
-const assertParsedJsonSafe = (
-  value: unknown,
-  name: string,
-  state: { nodes: number },
-  depth = 0,
-): void => {
-  state.nodes += 1;
-  if (state.nodes > MAX_JSON_NODES || depth > MAX_JSON_DEPTH) {
-    throw new RangeError(`${name} is too structurally complex.`);
-  }
-  if (typeof value === "number") {
-    if (!Number.isFinite(value)) {
-      throw new TypeError(`${name} contains a non-finite number.`);
-    }
-    return;
-  }
-  if (value === null || typeof value !== "object") {
-    return;
-  }
-  if (Array.isArray(value)) {
-    for (let index = 0; index < value.length; index += 1) {
-      assertParsedJsonSafe(value[index], name, state, depth + 1);
-    }
-    return;
-  }
-  const obj = value as Record<string, unknown>;
-  for (const key in obj) {
-    if (isSecretBearingJsonField(key)) {
-      throw new TypeError(`${name} contains a secret-bearing field.`);
-    }
-    assertParsedJsonSafe(obj[key], name, state, depth + 1);
-  }
 };
 
 const assertStrictJsonValue = (
@@ -370,26 +158,25 @@ const assertStrictJsonValue = (
   ancestors.add(value);
   try {
     if (Array.isArray(value)) {
-      const len = value.length;
-      if (Object.keys(value).length !== len) {
-        for (const key of Object.keys(value)) {
-          if (!/^(0|[1-9]\d*)$/.test(key) || Number(key) >= len) {
-            throw new TypeError(`${name} contains a non-JSON array property.`);
-          }
+      for (const key of Object.keys(value)) {
+        if (!/^(0|[1-9]\d*)$/.test(key) || Number(key) >= value.length) {
+          throw new TypeError(`${name} contains a non-JSON array property.`);
         }
-        throw new TypeError(`${name} contains a sparse array.`);
       }
-      for (let index = 0; index < len; index += 1) {
-        const descriptor = Object.getOwnPropertyDescriptor(value, index);
-        if (!descriptor) {
+      for (let index = 0; index < value.length; index += 1) {
+        if (!Object.hasOwn(value, index)) {
           throw new TypeError(`${name} contains a sparse array.`);
         }
-        if (!("value" in descriptor)) {
+        const descriptor = Object.getOwnPropertyDescriptor(
+          value,
+          String(index),
+        );
+        if (!descriptor || !("value" in descriptor)) {
           throw new TypeError(`${name} contains an accessor.`);
         }
         assertStrictJsonValue(
           descriptor.value,
-          name,
+          `${name}[${index}]`,
           ancestors,
           state,
           depth + 1,
@@ -401,9 +188,7 @@ const assertStrictJsonValue = (
     if (prototype !== Object.prototype && prototype !== null) {
       throw new TypeError(`${name} contains a non-plain object.`);
     }
-    const ownKeys = Reflect.ownKeys(value);
-    for (let i = 0; i < ownKeys.length; i += 1) {
-      const key = ownKeys[i]!;
+    for (const key of Reflect.ownKeys(value)) {
       if (typeof key !== "string") {
         throw new TypeError(`${name} contains a symbol property.`);
       }
@@ -416,7 +201,7 @@ const assertStrictJsonValue = (
       }
       assertStrictJsonValue(
         descriptor.value,
-        name,
+        `${name}.${key}`,
         ancestors,
         state,
         depth + 1,
@@ -430,7 +215,10 @@ const assertStrictJsonValue = (
 export const parseCloudConversationCacheLifecycleAuthority = (
   value: unknown,
 ): CloudConversationCacheLifecycleAuthority => {
-  if (!isObject(value) || !hasOnlyKeys(value, LIFECYCLE_AUTHORITY_KEYS)) {
+  if (
+    !isObject(value) ||
+    !hasOnlyKeys(value, ["accountScope", "ownerGeneration"])
+  ) {
     throw new TypeError(
       "Cloud conversation cache authority has an invalid shape.",
     );
@@ -444,7 +232,7 @@ export const parseCloudConversationCacheLifecycleAuthority = (
 export const parseCloudConversationCacheAccountScope = (
   value: unknown,
 ): string => {
-  if (!isObject(value) || !hasOnlyKeys(value, ACCOUNT_SCOPE_KEYS)) {
+  if (!isObject(value) || !hasOnlyKeys(value, ["accountScope"])) {
     throw new TypeError(
       "Cloud conversation cache account has an invalid shape.",
     );
@@ -455,7 +243,10 @@ export const parseCloudConversationCacheAccountScope = (
 export const parseCloudConversationCacheAuthority = (
   value: unknown,
 ): CloudConversationCacheAuthority => {
-  if (!isObject(value) || !hasOnlyKeys(value, AUTHORITY_KEYS)) {
+  if (
+    !isObject(value) ||
+    !hasOnlyKeys(value, ["accountScope", "ownerGeneration", "conversationId"])
+  ) {
     throw new TypeError("Cloud conversation cache key has an invalid shape.");
   }
   return {
@@ -465,11 +256,10 @@ export const parseCloudConversationCacheAuthority = (
   };
 };
 
-const validateJournalRecordShape = (
+const validateJournalRecord = (
   value: unknown,
   index: number,
-  fromParsedJson: boolean,
-): number => {
+): { seq: number; json: string; bytes: number } => {
   if (!isObject(value)) {
     throw new TypeError(`records[${index}] must be an object.`);
   }
@@ -484,12 +274,32 @@ const validateJournalRecordShape = (
   }
   const allowed =
     kind === "message"
-      ? MESSAGE_RECORD_KEYS
+      ? [
+          "kind",
+          "seq",
+          "turnId",
+          "createdAtMs",
+          "role",
+          "hidden",
+          "clientMsgId",
+          "payload",
+        ]
       : kind === "turn"
-        ? TURN_RECORD_KEYS
+        ? [
+            "kind",
+            "seq",
+            "turnId",
+            "createdAtMs",
+            "phase",
+            "lane",
+            "source",
+            "notice",
+            "wallClockMs",
+            "safeguard",
+          ]
         : kind === "card"
-          ? CARD_RECORD_KEYS
-          : SKIPPED_RECORD_KEYS;
+          ? ["kind", "seq", "turnId", "createdAtMs", "card"]
+          : ["kind", "seq", "turnId", "createdAtMs", "originalKind"];
   if (!hasOnlyKeys(value, allowed)) {
     throw new TypeError(`records[${index}] has unexpected fields.`);
   }
@@ -547,19 +357,7 @@ const validateJournalRecordShape = (
     boundedString(value.originalKind, `records[${index}].originalKind`);
   }
 
-  if (fromParsedJson) {
-    assertParsedJsonSafe(value, `records[${index}]`, { nodes: 0 });
-  } else {
-    assertStrictJsonValue(value, `records[${index}]`);
-  }
-  return seq;
-};
-
-const validateJournalRecord = (
-  value: unknown,
-  index: number,
-): { seq: number; json: string; bytes: number } => {
-  const seq = validateJournalRecordShape(value, index, false);
+  assertStrictJsonValue(value, `records[${index}]`);
 
   let json: string;
   try {
@@ -585,7 +383,21 @@ export type ParsedCloudConversationCacheReplace =
 export const parseCloudConversationCacheReplaceInput = (
   value: unknown,
 ): ParsedCloudConversationCacheReplace => {
-  if (!isObject(value) || !hasOnlyKeys(value, REPLACE_INPUT_KEYS)) {
+  if (
+    !isObject(value) ||
+    !hasOnlyKeys(value, [
+      "accountScope",
+      "ownerGeneration",
+      "conversationId",
+      "expected",
+      "epoch",
+      "headSeq",
+      "floorSeq",
+      "title",
+      "records",
+      "retainedRange",
+    ])
+  ) {
     throw new TypeError(
       "Cloud conversation cache replacement has an invalid shape.",
     );
@@ -612,7 +424,7 @@ export const parseCloudConversationCacheReplaceInput = (
   if (value.retainedRange !== undefined) {
     if (
       !isObject(value.retainedRange) ||
-      !hasOnlyKeys(value.retainedRange, RETAINED_RANGE_KEYS)
+      !hasOnlyKeys(value.retainedRange, ["fromSeq", "toSeq"])
     ) {
       throw new TypeError("Invalid retained cache range.");
     }
@@ -705,7 +517,21 @@ const parseMetaRow = (
   value: unknown,
   expectedAuthority: CloudConversationCacheAuthority,
 ): CacheMetaRow => {
-  if (!isObject(value) || !hasOnlyKeys(value, META_ROW_KEYS)) {
+  if (
+    !isObject(value) ||
+    !hasOnlyKeys(value, [
+      "account_scope",
+      "owner_generation",
+      "conversation_id",
+      "epoch",
+      "head_seq",
+      "floor_seq",
+      "revision",
+      "title",
+      "cached_at_ms",
+      "record_count",
+    ])
+  ) {
     throw new TypeError("Stored cloud cache metadata has an invalid shape.");
   }
   const authority = parseCloudConversationCacheAuthority({
@@ -769,37 +595,11 @@ const versionsEqual = (
     left.floorSeq === right.floorSeq &&
     left.revision === right.revision);
 
-const MAX_WORKER_SNAPSHOT_CACHE_ENTRIES = 4;
-const MAX_WORKER_SNAPSHOT_CACHE_BYTES = 8 * 1024 * 1024;
-
-type CachedWorkerSnapshot = {
-  meta: CacheMetaRow;
-  snapshot: CloudConversationCacheSnapshot;
-  approxBytes: number;
-};
-
-const authorityCacheKey = (authority: CloudConversationCacheAuthority): string =>
-  `${authority.accountScope}\u0000${authority.ownerGeneration}\u0000${authority.conversationId}`;
-
-const metaRowsEqual = (left: CacheMetaRow, right: CacheMetaRow): boolean =>
-  left.account_scope === right.account_scope &&
-  left.owner_generation === right.owner_generation &&
-  left.conversation_id === right.conversation_id &&
-  left.epoch === right.epoch &&
-  left.head_seq === right.head_seq &&
-  left.floor_seq === right.floor_seq &&
-  left.revision === right.revision &&
-  left.title === right.title &&
-  left.cached_at_ms === right.cached_at_ms &&
-  left.record_count === right.record_count;
-
 export class CloudConversationCacheStore {
   private activeAccountScope: string | null = null;
   private activeOwnerGeneration: string | null = null;
 
   private readonly cached: CachedStatements;
-  private readonly snapshotCache = new Map<string, CachedWorkerSnapshot>();
-  private snapshotCacheBytes = 0;
 
   constructor(private readonly db: SqliteConnection) {
     this.cached = db.statements;
@@ -841,7 +641,6 @@ export class CloudConversationCacheStore {
     });
     this.activeAccountScope = accountScope;
     this.activeOwnerGeneration = null;
-    this.clearSnapshotCache();
     return { purgedConversations };
   }
 
@@ -856,7 +655,6 @@ export class CloudConversationCacheStore {
     });
     this.activeAccountScope = authority.accountScope;
     this.activeOwnerGeneration = authority.ownerGeneration;
-    this.retainSnapshotCacheAuthority(authority);
     return { purgedConversations };
   }
 
@@ -869,83 +667,15 @@ export class CloudConversationCacheStore {
       : null;
   }
 
-  private clearSnapshotCache(): void {
-    this.snapshotCache.clear();
-    this.snapshotCacheBytes = 0;
-  }
-
-  private deleteSnapshotCacheKey(key: string): void {
-    const existing = this.snapshotCache.get(key);
-    if (!existing) return;
-    this.snapshotCache.delete(key);
-    this.snapshotCacheBytes = Math.max(
-      0,
-      this.snapshotCacheBytes - existing.approxBytes,
-    );
-  }
-
-  private retainSnapshotCacheAuthority(
-    authority: CloudConversationCacheLifecycleAuthority,
-  ): void {
-    for (const [key, entry] of this.snapshotCache) {
-      if (
-        entry.meta.account_scope !== authority.accountScope ||
-        entry.meta.owner_generation !== authority.ownerGeneration
-      ) {
-        this.deleteSnapshotCacheKey(key);
-      }
-    }
-  }
-
-  private setSnapshotCache(
-    authority: CloudConversationCacheAuthority,
-    meta: CacheMetaRow,
-    snapshot: CloudConversationCacheSnapshot,
-    approxBytes: number,
-  ): void {
-    const key = authorityCacheKey(authority);
-    this.deleteSnapshotCacheKey(key);
-    if (approxBytes > MAX_WORKER_SNAPSHOT_CACHE_BYTES) return;
-    this.snapshotCache.set(key, { meta, snapshot, approxBytes });
-    this.snapshotCacheBytes += approxBytes;
-    while (
-      this.snapshotCache.size > MAX_WORKER_SNAPSHOT_CACHE_ENTRIES ||
-      this.snapshotCacheBytes > MAX_WORKER_SNAPSHOT_CACHE_BYTES
-    ) {
-      const oldest = this.snapshotCache.keys().next().value as
-        | string
-        | undefined;
-      if (!oldest) break;
-      this.deleteSnapshotCacheKey(oldest);
-    }
-  }
-
   read(value: unknown): CloudConversationCacheSnapshot | null {
     const authority = parseCloudConversationCacheAuthority(value);
     if (!this.isActive(authority)) return null;
-    const key = authorityCacheKey(authority);
     const storedMeta = this.selectMeta(authority);
-    if (storedMeta === undefined) {
-      this.deleteSnapshotCacheKey(key);
-      return null;
-    }
+    if (storedMeta === undefined) return null;
     const row = this.decodeStored(authority, () =>
       parseMetaRow(storedMeta, authority),
     );
-    if (!row) {
-      this.deleteSnapshotCacheKey(key);
-      return null;
-    }
-    const cached = this.snapshotCache.get(key);
-    if (cached && metaRowsEqual(cached.meta, row)) {
-      this.snapshotCache.delete(key);
-      this.snapshotCache.set(key, cached);
-      return {
-        ...cached.snapshot,
-        records: cached.snapshot.records.slice(),
-      };
-    }
-    this.deleteSnapshotCacheKey(key);
+    if (!row) return null;
     const recordRows = this.cached
       .prepare(
         `SELECT seq, record_json, record_bytes
@@ -967,16 +697,7 @@ export class CloudConversationCacheStore {
       record_bytes?: unknown;
     }>;
     return this.decodeStored(authority, () => {
-      if (recordRows.length !== row.record_count) {
-        throw new TypeError(
-          "Stored cloud cache record count does not match metadata.",
-        );
-      }
-      let totalBytes = Buffer.byteLength(row.title, "utf8");
-      const records = new Array<unknown>(recordRows.length);
-      let prevSeq = -1;
-      for (let index = 0; index < recordRows.length; index += 1) {
-        const record = recordRows[index]!;
+      const records = recordRows.map((record, index) => {
         if (typeof record.record_json !== "string") {
           throw new TypeError(`Stored record ${index} is not text.`);
         }
@@ -990,53 +711,35 @@ export class CloudConversationCacheStore {
           `stored record ${index} bytes`,
           0,
         );
-        if (storedBytes > MAX_CLOUD_CONVERSATION_CACHE_RECORD_BYTES) {
-          throw new RangeError(`records[${index}] is too large.`);
-        }
         if (Buffer.byteLength(record.record_json, "utf8") !== storedBytes) {
           throw new TypeError(`Stored record ${index} byte count is invalid.`);
-        }
-        if (index === 0) {
-          if (storedSeq < row.floor_seq) {
-            throw new TypeError(
-              "Cloud conversation cache records must be a canonical suffix ending at headSeq.",
-            );
-          }
-        } else if (storedSeq !== prevSeq + 1) {
-          throw new TypeError("Cloud conversation cache records must be gapless.");
-        }
-        prevSeq = storedSeq;
-        totalBytes += storedBytes;
-        if (totalBytes > MAX_CLOUD_CONVERSATION_CACHE_TOTAL_BYTES) {
-          throw new RangeError("Cloud conversation cache window is too large.");
         }
         const decoded = JSON.parse(record.record_json) as unknown;
         if (!isObject(decoded) || decoded.seq !== storedSeq) {
           throw new TypeError(`Stored record ${index} sequence is invalid.`);
         }
-        validateJournalRecordShape(decoded, index, true);
-        records[index] = decoded;
-      }
-      if (records.length === 0) {
-        if (row.head_seq !== -1) {
-          throw new TypeError("A non-empty cloud journal head requires records.");
-        }
-      } else if (prevSeq !== row.head_seq) {
+        return decoded;
+      });
+      if (records.length !== row.record_count) {
         throw new TypeError(
-          "Cloud conversation cache records must be a canonical suffix ending at headSeq.",
+          "Stored cloud cache record count does not match metadata.",
         );
       }
-      const snapshot: CloudConversationCacheSnapshot = {
+      const validated = parseCloudConversationCacheReplaceInput({
+        ...authority,
+        expected: null,
+        epoch: row.epoch,
+        headSeq: row.head_seq,
+        floorSeq: row.floor_seq,
+        title: row.title,
+        records,
+      });
+      return {
         ...authority,
         ...versionOf(row),
-        title: row.title,
+        title: validated.title,
         cachedAtMs: row.cached_at_ms,
-        records,
-      };
-      this.setSnapshotCache(authority, row, snapshot, totalBytes);
-      return {
-        ...snapshot,
-        records: snapshot.records.slice(),
+        records: validated.records,
       };
     });
   }
@@ -1125,31 +828,18 @@ export class CloudConversationCacheStore {
         ) {
           throw new RangeError("Cloud conversation cache window is too large.");
         }
-        // Because (account_scope, owner_generation, conversation_id, seq) is the PRIMARY KEY
-        // and we verified all (toSeq - fromSeq + 1) rows in [fromSeq, toSeq] carry epoch = input.epoch,
-        // any row outside the retained range has seq < fromSeq or seq > toSeq (uses PK range scans).
         this.cached
           .prepare(
             `DELETE FROM cloud_conversation_cache_records
           WHERE account_scope = ? AND owner_generation = ? AND conversation_id = ?
-            AND seq < ?`,
+            AND (epoch != ? OR seq < ? OR seq > ?)`,
           )
           .run(
             input.accountScope,
             input.ownerGeneration,
             input.conversationId,
+            input.epoch,
             fromSeq,
-          );
-        this.cached
-          .prepare(
-            `DELETE FROM cloud_conversation_cache_records
-          WHERE account_scope = ? AND owner_generation = ? AND conversation_id = ?
-            AND seq > ?`,
-          )
-          .run(
-            input.accountScope,
-            input.ownerGeneration,
-            input.conversationId,
             toSeq,
           );
       } else {
@@ -1195,7 +885,6 @@ export class CloudConversationCacheStore {
           Date.now(),
           input.serializedRecords.length + retainedCount,
         );
-      this.deleteSnapshotCacheKey(authorityCacheKey(input));
       this.pruneLeastRecent();
       return {
         status: "applied",
@@ -1254,7 +943,6 @@ export class CloudConversationCacheStore {
   }
 
   private deleteExact(authority: CloudConversationCacheAuthority): void {
-    this.deleteSnapshotCacheKey(authorityCacheKey(authority));
     const params = [
       authority.accountScope,
       authority.ownerGeneration,

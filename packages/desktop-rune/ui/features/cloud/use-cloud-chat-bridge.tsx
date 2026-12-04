@@ -237,20 +237,15 @@ const nextLocalCloudTaskOverlayExpiry = (
 };
 
 const useLocalOverlayClock = (
-  active: boolean,
   activity: readonly EventRecord[],
   files: readonly EventRecord[],
   tasks: readonly TaskItem[],
 ): number => {
   const [nowMs, setNowMs] = useState(() => Date.now());
-  const hasItems =
-    active && (activity.length > 0 || files.length > 0 || tasks.length > 0);
   useLayoutEffect(() => {
-    if (!hasItems) return;
     setNowMs(Date.now());
-  }, [hasItems, activity, files, tasks]);
+  }, [activity, files, tasks]);
   useEffect(() => {
-    if (!hasItems) return;
     const now = Date.now();
     const expiries = [
       nextLocalCloudEventOverlayExpiry(activity, now),
@@ -264,7 +259,7 @@ const useLocalOverlayClock = (
       Math.max(0, next - now) + 1,
     );
     return () => window.clearTimeout(timer);
-  }, [hasItems, activity, files, nowMs, tasks]);
+  }, [activity, files, nowMs, tasks]);
   return nowMs;
 };
 
@@ -350,12 +345,10 @@ export function useCloudChatBridge({
   const sendsHere = webShell || remote;
   const completeRecords = useMemo(
     () =>
-      conversation.state.hasOlder
-        ? completeJournalWindowRecords(
-            conversation.state.records,
-            true,
-          )
-        : conversation.state.records,
+      completeJournalWindowRecords(
+        conversation.state.records,
+        conversation.state.hasOlder,
+      ),
     [conversation.state.hasOlder, conversation.state.records],
   );
   const [projectMessages] = useState(createJournalMessageProjection);
@@ -379,33 +372,22 @@ export function useCloudChatBridge({
   const mayUseLocalOverlay = shouldUseLocalCloudOverlay(
     conversation.state.status,
   );
-  const overlayLocalMessages =
-    enabled && mayUseLocalOverlay ? localMessages : EMPTY_MESSAGES;
-  const overlayLocalActivities =
-    enabled && mayUseLocalOverlay ? localActivities : EMPTY_EVENTS;
-  const overlayLocalFiles =
-    enabled && mayUseLocalOverlay ? localFiles : EMPTY_EVENTS;
-  const overlayLocalTasks =
-    enabled && mayUseLocalOverlay ? localTasks : EMPTY_TASKS;
-  const privateLocalMessages = isPrivate ? localMessages : EMPTY_MESSAGES;
-  const privateLocalActivities = isPrivate ? localActivities : EMPTY_EVENTS;
-  const privateLocalFiles = isPrivate ? localFiles : EMPTY_EVENTS;
-  const privateLocalTasks = isPrivate ? localTasks : EMPTY_TASKS;
   const persistedMessages = useMemo(
     () =>
       enabled
         ? mergeCanonicalMessagesWithLocalCache(
             canonicalMessages,
-            overlayLocalMessages,
+            mayUseLocalOverlay ? localMessages : EMPTY_MESSAGES,
             activeUserIds,
           )
-        : privateLocalMessages,
+        : isPrivate ? localMessages : EMPTY_MESSAGES,
     [
+      isPrivate,
       activeUserIds,
       canonicalMessages,
       enabled,
-      overlayLocalMessages,
-      privateLocalMessages,
+      localMessages,
+      mayUseLocalOverlay,
     ],
   );
   const canonicalActivities = useMemo(
@@ -417,25 +399,25 @@ export function useCloudChatBridge({
     [completeRecords],
   );
   const overlayNowMs = useLocalOverlayClock(
-    enabled && mayUseLocalOverlay,
-    overlayLocalActivities,
-    overlayLocalFiles,
-    overlayLocalTasks,
+    localActivities,
+    localFiles,
+    localTasks,
   );
   const activities = useMemo(
     () =>
       enabled
         ? mergeCanonicalCloudEventsWithLocalOverlay(
             canonicalActivities,
-            overlayLocalActivities,
+            mayUseLocalOverlay ? localActivities : EMPTY_EVENTS,
             { nowMs: overlayNowMs },
           )
-        : privateLocalActivities,
+        : isPrivate ? localActivities : EMPTY_EVENTS,
     [
+      isPrivate,
       canonicalActivities,
       enabled,
-      overlayLocalActivities,
-      privateLocalActivities,
+      localActivities,
+      mayUseLocalOverlay,
       overlayNowMs,
     ],
   );
@@ -444,17 +426,11 @@ export function useCloudChatBridge({
       enabled
         ? mergeCanonicalCloudEventsWithLocalOverlay(
             canonicalFiles,
-            overlayLocalFiles,
+            mayUseLocalOverlay ? localFiles : EMPTY_EVENTS,
             { nowMs: overlayNowMs },
           )
-        : privateLocalFiles,
-    [
-      canonicalFiles,
-      enabled,
-      overlayLocalFiles,
-      privateLocalFiles,
-      overlayNowMs,
-    ],
+        : isPrivate ? localFiles : EMPTY_EVENTS,
+    [isPrivate, canonicalFiles, enabled, localFiles, mayUseLocalOverlay, overlayNowMs],
   );
   const ledgerUnreachable =
     enabled && (remote || (cloudActivity.hasLoaded && !cloudActivity.ledgerReady));
@@ -469,12 +445,13 @@ export function useCloudChatBridge({
             ledgerUnreachable ? journalTasks : cloudActivity.tasks,
             localCloudTaskOverlay(
               conversation.state.status,
-              overlayLocalTasks,
+              localTasks,
               overlayNowMs,
             ),
           )
-        : privateLocalTasks,
+        : isPrivate ? localTasks : EMPTY_TASKS,
     [
+      isPrivate,
       remote,
       cloudActivity.hasLoaded,
       cloudActivity.tasks,
@@ -482,8 +459,7 @@ export function useCloudChatBridge({
       ledgerUnreachable,
       conversation.state.status,
       enabled,
-      overlayLocalTasks,
-      privateLocalTasks,
+      localTasks,
       overlayNowMs,
     ],
   );

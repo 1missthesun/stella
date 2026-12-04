@@ -54,27 +54,12 @@ const whenIdle = (callback: () => void): (() => void) => {
   return () => clearTimeout(handle);
 };
 
-const sameRecords = (
-  left: readonly JournalRecord[],
-  right: readonly JournalRecord[],
-): boolean => {
-  if (left === right) return true;
-  const len = left.length;
-  if (len !== right.length) return false;
-  for (let i = 0; i < len; i += 1) {
-    if (left[i] !== right[i]) return false;
-  }
-  return true;
-};
-
 export class ConversationCachePersister {
   private readonly authority: CloudConversationCacheAuthority;
   private readonly isCurrent: () => boolean;
   private readonly snapshot: () => ConversationCacheSnapshot | null;
   private version: CloudConversationCacheVersion | null = null;
   private persistedRecords: readonly JournalRecord[] = [];
-  private persistedTitle: string | null = null;
-  private persistedMutationEpoch = -1;
   private operationGeneration = 0;
   private cancelScheduled: (() => void) | null = null;
   private chain: Promise<void> = Promise.resolve();
@@ -99,17 +84,10 @@ export class ConversationCachePersister {
 
   observe(cached: RenderableCloudConversationCacheSnapshot | null): void {
     this.version = versionOf(cached);
-    this.persistedRecords = cached ? [...cached.records] : [];
-    this.persistedTitle = cached ? cached.title : null;
-    this.persistedMutationEpoch = cached
-      ? cloudConversationCacheClient.mutationEpoch()
-      : -1;
   }
 
   schedule(): void {
     if (this.cancelScheduled) return;
-    const view = this.snapshot();
-    if (view && this.isAlreadyPersisted(view)) return;
     const generation = this.operationGeneration;
     this.cancelScheduled = whenIdle(() => {
       this.cancelScheduled = null;
@@ -122,8 +100,6 @@ export class ConversationCachePersister {
     this.cancelPending();
     this.version = null;
     this.persistedRecords = [];
-    this.persistedTitle = null;
-    this.persistedMutationEpoch = -1;
   }
 
   purge(): void {
@@ -139,27 +115,12 @@ export class ConversationCachePersister {
     this.cancelScheduled = null;
   }
 
-  private isAlreadyPersisted(view: ConversationCacheSnapshot): boolean {
-    const ver = this.version;
-    return (
-      ver !== null &&
-      this.persistedMutationEpoch ===
-        cloudConversationCacheClient.mutationEpoch() &&
-      ver.epoch === view.epoch &&
-      ver.headSeq === view.headSeq &&
-      ver.floorSeq === view.floorSeq &&
-      this.persistedTitle === view.title &&
-      sameRecords(this.persistedRecords, view.records)
-    );
-  }
-
   private async persist(generation: number): Promise<void> {
     if (generation !== this.operationGeneration || !this.isCurrent()) return;
     const view = this.snapshot();
     if (!view) return;
-    if (this.isAlreadyPersisted(view)) return;
     const records = [...view.records];
-    const tail = records.length > 0 ? records[records.length - 1]!.seq : -1;
+    const tail = records.at(-1)?.seq ?? -1;
     if (tail !== view.headSeq) return;
     let expected = this.version;
     for (let attempt = 0; attempt < 2; attempt += 1) {
@@ -170,10 +131,7 @@ export class ConversationCachePersister {
         headSeq: view.headSeq,
         floorSeq: view.floorSeq,
         title: view.title,
-        ...(expected !== null &&
-        cacheVersionsEqual(this.version, expected) &&
-        expected.epoch === view.epoch &&
-        this.persistedRecords.length > 0
+        ...(expected?.epoch === view.epoch
           ? cloudCacheDelta(this.persistedRecords, records)
           : { records }),
       });
@@ -183,9 +141,6 @@ export class ConversationCachePersister {
       if (result.status === "applied") {
         this.version = result.version;
         this.persistedRecords = records;
-        this.persistedTitle = view.title;
-        this.persistedMutationEpoch =
-          cloudConversationCacheClient.mutationEpoch();
         return;
       }
       if (result.status === "inactive") {
@@ -195,8 +150,7 @@ export class ConversationCachePersister {
             ownerGeneration: this.authority.ownerGeneration,
           });
         if (!reactivated || !this.isCurrent()) return;
-        const currentSnapshot = await this.read();
-        const currentVersion = versionOf(currentSnapshot);
+        const currentVersion = versionOf(await this.read());
         if (
           currentVersion !== null &&
           !cacheVersionsEqual(currentVersion, expected)
@@ -205,23 +159,11 @@ export class ConversationCachePersister {
         }
         expected = currentVersion;
         this.version = currentVersion;
-        if (currentSnapshot === null) {
-          this.persistedRecords = [];
-          this.persistedTitle = null;
-          this.persistedMutationEpoch = -1;
-        } else {
-          this.persistedRecords = [...currentSnapshot.records];
-          this.persistedTitle = currentSnapshot.title;
-          this.persistedMutationEpoch =
-            cloudConversationCacheClient.mutationEpoch();
-        }
         continue;
       }
       if (result.current !== null) return;
       this.version = null;
       this.persistedRecords = [];
-      this.persistedTitle = null;
-      this.persistedMutationEpoch = -1;
       expected = null;
     }
   }

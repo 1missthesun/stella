@@ -336,6 +336,13 @@ const authorityMatches = (
   entry.accountScope === authority.accountScope &&
   entry.ownerGeneration === authority.ownerGeneration;
 
+const clientIdentityMatches = (
+  entry: PendingPrompt,
+  authority: CloudConversationOutboxAuthority,
+  clientMsgId: string,
+): boolean =>
+  authorityMatches(entry, authority) && entry.clientMsgId === clientMsgId;
+
 const frozenIntentJson = (entry: PendingPrompt): string =>
   JSON.stringify({
     accountScope: entry.accountScope,
@@ -345,56 +352,14 @@ const frozenIntentJson = (entry: PendingPrompt): string =>
     submission: entry.submission,
   });
 
-const LIST_PREFIXED_KEYS = Symbol("listPrefixedKeys");
-
-type FastOutboxStorage = CloudConversationOutboxStorage & {
-  [LIST_PREFIXED_KEYS]?: (prefix: string) => string[];
-};
-
-const storageKeys = (
-  storage: FastOutboxStorage,
-  prefix = STORAGE_PREFIX,
-): string[] => {
-  if (storage[LIST_PREFIXED_KEYS]) {
-    return storage[LIST_PREFIXED_KEYS](prefix);
-  }
-  const keys: string[] = [];
-  const total = storage.length;
-  for (let index = 0; index < total; index += 1) {
-    const key = storage.key(index);
-    if (key?.startsWith(prefix)) keys.push(key);
-  }
-  return keys;
-};
-
-const authorityKeyPrefix = (authority: CloudConversationOutboxAuthority): string =>
-  `${STORAGE_PREFIX}${encodedKeyPart(authority.accountScope)}/${encodedKeyPart(
-    authority.ownerGeneration,
-  )}/`;
-
-const isValidEntryFields = (candidate: PendingPrompt): boolean =>
-  parsePersistedSend(candidate.send) !== null &&
-  isBoundedString(candidate.accountScope, MAX_SCOPE_CHARS) &&
-  isBoundedString(candidate.ownerGeneration, MAX_GENERATION_CHARS) &&
-  isBoundedString(candidate.clientMsgId, MAX_CLIENT_MSG_ID_CHARS) &&
-  CLIENT_MSG_ID_PATTERN.test(candidate.clientMsgId) &&
-  isBoundedString(candidate.text, MAX_PROMPT_CHARS, true) &&
-  typeof candidate.createdAtMs === "number" &&
-  Number.isSafeInteger(candidate.createdAtMs) &&
-  candidate.createdAtMs >= 0 &&
-  isNullableBoundedString(candidate.conversationId, MAX_CONVERSATION_ID_CHARS) &&
-  isNullableBoundedString(candidate.turnId, 512) &&
-  isNullableBoundedString(candidate.dispatchId, 512) &&
-  isSubmission(candidate.submission);
-
 const serialize = (entry: PendingPrompt): string => {
-  if (!isValidEntryFields(entry)) {
-    throw new Error("That message cannot be saved for reliable delivery.");
-  }
   const raw = JSON.stringify({
     version: 2,
     entry: persistedEntry(entry),
   } satisfies PersistedEnvelope);
+  if (!parseEnvelope(raw)) {
+    throw new Error("That message cannot be saved for reliable delivery.");
+  }
   if (raw.length > MAX_ENTRY_BYTES) {
     throw new Error("That message is too large to save for reliable delivery.");
   }
@@ -409,124 +374,46 @@ const browserStorage = (): CloudConversationOutboxStorage | null => {
   }
 };
 
+const storageKeys = (storage: CloudConversationOutboxStorage): string[] => {
+  const keys: string[] = [];
+  for (let index = 0; index < storage.length; index += 1) {
+    const key = storage.key(index);
+    if (key?.startsWith(STORAGE_PREFIX)) keys.push(key);
+  }
+  return keys;
+};
+
+const sameConversation = (a: PendingPrompt, b: PendingPrompt): boolean =>
+  authorityMatches(a, b) &&
+  a.submission.requestedConversationId === b.submission.requestedConversationId;
+
 export const createCloudConversationOutbox = (
   getStorage: () => CloudConversationOutboxStorage | null,
   now: () => number = Date.now,
 ) => {
-  // Immutable persisted row metadata keyed by storage key + exact serialized raw bytes.
-  // Never aliases caller objects: `raw === storage.getItem(key)` guarantees exact byte coherence,
-  // and `intentJson` is always derived from the persisted snapshot (never caller references).
-  type CachedRowMeta = {
-    raw: string;
-    intentJson: string;
-    accountScope: string;
-    ownerGeneration: string;
-    clientMsgId: string;
-    requestedConversationId: string | null;
-    sendKind: SendState["kind"];
-    createdAtMs: number;
-    order: number | undefined;
-  };
-  const metaByStorage = new WeakMap<
-    CloudConversationOutboxStorage,
-    Map<string, CachedRowMeta>
-  >();
-
-  const metaFor = (
-    storage: CloudConversationOutboxStorage,
-  ): Map<string, CachedRowMeta> => {
-    let map = metaByStorage.get(storage);
-    if (!map) {
-      map = new Map();
-      metaByStorage.set(storage, map);
-    }
-    return map;
-  };
-
-  const buildMeta = (
-    raw: string,
-    entry: PendingPrompt,
-    intentJson: string,
-  ): CachedRowMeta => ({
-    raw,
-    intentJson,
-    accountScope: entry.accountScope,
-    ownerGeneration: entry.ownerGeneration,
-    clientMsgId: entry.clientMsgId,
-    requestedConversationId: entry.submission.requestedConversationId,
-    sendKind: entry.send.kind,
-    createdAtMs: entry.createdAtMs,
-    order: entry.order,
-  });
-
-  const requireStorage = (): FastOutboxStorage => {
+  const requireStorage = (): CloudConversationOutboxStorage => {
     const storage = getStorage();
     if (!storage) {
       throw new Error(
         "Reliable message storage is unavailable. This message was not sent.",
       );
     }
-    return storage as FastOutboxStorage;
+    return storage;
   };
 
-  const readMetaForKey = (
-    storage: FastOutboxStorage,
-    key: string,
-  ): CachedRowMeta | null => {
-    const raw = storage.getItem(key);
-    const cache = metaFor(storage);
-    if (raw === null) {
-      cache.delete(key);
-      return null;
-    }
-    const cached = cache.get(key);
-    if (cached && cached.raw === raw) return cached;
-    const entry = parseEnvelope(raw);
-    if (!entry || cloudConversationOutboxStorageKey(entry) !== key) {
-      cache.delete(key);
-      return null;
-    }
-    const meta = buildMeta(raw, entry, frozenIntentJson(entry));
-    cache.set(key, meta);
-    return meta;
-  };
-
-  const readAll = (prefix = STORAGE_PREFIX): PendingPrompt[] => {
+  const readAll = (): PendingPrompt[] => {
     const storage = requireStorage();
-    const cache = metaFor(storage);
     const entries: PendingPrompt[] = [];
-    for (const key of storageKeys(storage, prefix)) {
+    for (const key of storageKeys(storage)) {
       const raw = storage.getItem(key);
-      if (raw === null) {
-        cache.delete(key);
-        continue;
-      }
-      const entry = parseEnvelope(raw);
+      const entry = raw === null ? null : parseEnvelope(raw);
       if (!entry || cloudConversationOutboxStorageKey(entry) !== key) {
-        cache.delete(key);
         storage.removeItem(key);
         continue;
       }
-      cache.set(key, buildMeta(raw, entry, frozenIntentJson(entry)));
       entries.push(entry);
     }
     return entries;
-  };
-
-  const writeKey = (
-    storage: FastOutboxStorage,
-    key: string,
-    durable: PendingPrompt,
-    raw: string,
-    intentJson: string,
-  ): void => {
-    storage.setItem(key, raw);
-    metaFor(storage).set(key, buildMeta(raw, durable, intentJson));
-  };
-
-  const removeKey = (storage: FastOutboxStorage, key: string): void => {
-    storage.removeItem(key);
-    metaFor(storage).delete(key);
   };
 
   return {
@@ -535,9 +422,9 @@ export const createCloudConversationOutbox = (
       const current: PendingPrompt[] = [];
       const byClientMsgId = new Map<string, PendingPrompt>();
       const expiredBefore = now() - FAILED_ENTRY_TTL_MS;
-      for (const entry of readAll(STORAGE_PREFIX)) {
+      for (const entry of readAll()) {
         if (entry.send.kind === "not_sent" && entry.createdAtMs < expiredBefore) {
-          removeKey(storage, cloudConversationOutboxStorageKey(entry));
+          storage.removeItem(cloudConversationOutboxStorageKey(entry));
         } else if (authorityMatches(entry, authority)) {
           if (byClientMsgId.has(entry.clientMsgId)) {
             throw new Error(
@@ -547,7 +434,7 @@ export const createCloudConversationOutbox = (
           byClientMsgId.set(entry.clientMsgId, entry);
           current.push(entry);
         } else {
-          removeKey(storage, cloudConversationOutboxStorageKey(entry));
+          storage.removeItem(cloudConversationOutboxStorageKey(entry));
         }
       }
       return current.sort(inSendOrder);
@@ -555,155 +442,91 @@ export const createCloudConversationOutbox = (
 
     clear(): void {
       const storage = requireStorage();
-      for (const key of storageKeys(storage, STORAGE_PREFIX)) {
-        removeKey(storage, key);
-      }
+      for (const key of storageKeys(storage)) storage.removeItem(key);
     },
 
     purgeOtherAccounts(accountScope: string): void {
       const storage = requireStorage();
-      for (const entry of readAll(STORAGE_PREFIX)) {
+      for (const entry of readAll()) {
         if (entry.accountScope !== accountScope) {
-          removeKey(storage, cloudConversationOutboxStorageKey(entry));
+          storage.removeItem(cloudConversationOutboxStorageKey(entry));
         }
       }
     },
 
     enqueue(entry: PendingPrompt): { entry: PendingPrompt; pruned: PendingPrompt[] } {
       const storage = requireStorage();
-      const cache = metaFor(storage);
-      const scopePrefix = authorityKeyPrefix(entry);
-      const entryIntentJson = frozenIntentJson(entry);
-      const conversationRows: Array<{ key: string; meta: CachedRowMeta }> = [];
-      let collisionRow: { key: string; meta: CachedRowMeta } | null = null;
-
-      // Authoritative single-pass prefix scan over storage (immune to same-tab remove+insert).
-      for (const key of storageKeys(storage, scopePrefix)) {
-        const raw = storage.getItem(key);
-        if (raw === null) {
-          cache.delete(key);
-          continue;
-        }
-        let meta = cache.get(key);
-        if (!meta || meta.raw !== raw) {
-          const parsed = parseEnvelope(raw);
-          if (!parsed || cloudConversationOutboxStorageKey(parsed) !== key) {
-            cache.delete(key);
-            storage.removeItem(key);
-            continue;
-          }
-          meta = buildMeta(raw, parsed, frozenIntentJson(parsed));
-          cache.set(key, meta);
-        }
-        if (
-          meta.accountScope === entry.accountScope &&
-          meta.ownerGeneration === entry.ownerGeneration
-        ) {
-          if (meta.clientMsgId === entry.clientMsgId && !collisionRow) {
-            collisionRow = { key, meta };
-          }
-          if (
-            meta.requestedConversationId ===
-            entry.submission.requestedConversationId
-          ) {
-            conversationRows.push({ key, meta });
-          }
-        }
-      }
-
-      if (collisionRow) {
-        if (collisionRow.meta.intentJson !== entryIntentJson) {
+      const all = readAll();
+      const collision = all.find(
+        (candidate) =>
+          authorityMatches(candidate, entry) &&
+          candidate.clientMsgId === entry.clientMsgId,
+      );
+      if (collision) {
+        if (frozenIntentJson(collision) !== frozenIntentJson(entry)) {
           throw new Error(
             "That reliable message id is already bound to a different request.",
           );
         }
-        const parsedCollision = parseEnvelope(collisionRow.meta.raw);
-        if (!parsedCollision) {
-          throw new Error(
-            "That reliable message id is already bound to a different request.",
-          );
-        }
-        return { entry: parsedCollision, pruned: [] };
+        return { entry: collision, pruned: [] };
       }
-
-      conversationRows.sort(
-        (a, b) =>
-          (a.meta.order ?? 0) - (b.meta.order ?? 0) ||
-          a.meta.createdAtMs - b.meta.createdAtMs,
+      const conversation = all
+        .filter((candidate) => sameConversation(candidate, entry))
+        .sort(inSendOrder);
+      const failed = conversation.filter(
+        (candidate) => candidate.send.kind === "not_sent",
       );
-      const failedRows = conversationRows.filter(
-        (candidate) => candidate.meta.sendKind === "not_sent",
-      );
-      const overflow = conversationRows.length + 1 - MAX_CONVERSATION_ENTRIES;
-      if (overflow > failedRows.length) {
+      const overflow = conversation.length + 1 - MAX_CONVERSATION_ENTRIES;
+      if (overflow > failed.length) {
         throw new Error(
           "Too many messages are waiting for reliable delivery. Retry after they finish.",
         );
       }
-      const prunedRows = overflow > 0 ? failedRows.slice(0, overflow) : [];
-      const pruned: PendingPrompt[] = [];
-      for (const stale of prunedRows) {
-        const parsed = parseEnvelope(stale.meta.raw);
-        if (parsed) pruned.push(parsed);
-      }
+      const pruned = overflow > 0 ? failed.slice(0, overflow) : [];
       const durable = { ...entry, durable: true };
       const raw = serialize(durable);
-      const persisted = parseEnvelope(raw);
-      if (!persisted) {
-        throw new Error("That message cannot be saved for reliable delivery.");
+      for (const stale of pruned) {
+        storage.removeItem(cloudConversationOutboxStorageKey(stale));
       }
-      for (const stale of prunedRows) {
-        removeKey(storage, stale.key);
-      }
-      writeKey(
-        storage,
-        cloudConversationOutboxStorageKey(persisted),
-        persisted,
-        raw,
-        frozenIntentJson(persisted),
-      );
-      return { entry: persisted, pruned };
+      storage.setItem(cloudConversationOutboxStorageKey(durable), raw);
+      return { entry: durable, pruned };
     },
 
     update(entry: PendingPrompt): PendingPrompt | null {
       const storage = requireStorage();
       const key = cloudConversationOutboxStorageKey(entry);
-      const existing = readMetaForKey(storage, key);
-      if (!existing) return null;
-      const entryIntentJson = frozenIntentJson(entry);
+      const existingRaw = storage.getItem(key);
+      const existing = existingRaw === null ? null : parseEnvelope(existingRaw);
       if (
-        existing.accountScope !== entry.accountScope ||
-        existing.ownerGeneration !== entry.ownerGeneration ||
-        existing.clientMsgId !== entry.clientMsgId ||
-        existing.intentJson !== entryIntentJson
+        !existing ||
+        !clientIdentityMatches(existing, entry, entry.clientMsgId) ||
+        frozenIntentJson(existing) !== frozenIntentJson(entry)
       ) {
         return null;
       }
       const durable = { ...entry, durable: true };
-      const raw = serialize(durable);
-      writeKey(storage, key, durable, raw, entryIntentJson);
+      storage.setItem(key, serialize(durable));
       return durable;
     },
 
     remove(entry: PendingPrompt): boolean {
       const storage = requireStorage();
       const key = cloudConversationOutboxStorageKey(entry);
-      const existing = readMetaForKey(storage, key);
+      const existingRaw = storage.getItem(key);
+      const existing = existingRaw === null ? null : parseEnvelope(existingRaw);
       if (
         !existing ||
-        existing.accountScope !== entry.accountScope ||
-        existing.ownerGeneration !== entry.ownerGeneration ||
-        existing.clientMsgId !== entry.clientMsgId ||
-        existing.intentJson !== frozenIntentJson(entry)
+        !clientIdentityMatches(existing, entry, entry.clientMsgId) ||
+        frozenIntentJson(existing) !== frozenIntentJson(entry)
       ) {
         return false;
       }
-      removeKey(storage, key);
+      storage.removeItem(key);
       return true;
     },
 
     list(): PendingPrompt[] {
-      return readAll(STORAGE_PREFIX).sort(inSendOrder);
+      return readAll().sort(inSendOrder);
     },
   };
 };
@@ -1149,41 +972,27 @@ export const pendingPrompts = createPendingPrompts(cloudConversationOutbox, isWe
 
 const REMOTE_STORAGE_PREFIX = "stella:p2p:";
 
-const remoteStorageCache = new WeakMap<
-  CloudConversationOutboxStorage,
-  FastOutboxStorage
->();
-
 /** The browser's storage seen through a prefix, so the cloud's outbox never sees (or clears) these entries. */
-const remoteStorage = (): FastOutboxStorage | null => {
+const remoteStorage = (): CloudConversationOutboxStorage | null => {
   const storage = browserStorage();
   if (!storage) return null;
-  const cached = remoteStorageCache.get(storage);
-  if (cached) return cached;
-  const listPrefixed = (prefix: string): string[] => {
-    const fullPrefix = REMOTE_STORAGE_PREFIX + prefix;
+  const keys = () => {
     const found: string[] = [];
-    const total = storage.length;
-    for (let index = 0; index < total; index += 1) {
+    for (let index = 0; index < storage.length; index += 1) {
       const key = storage.key(index);
-      if (key?.startsWith(fullPrefix)) {
-        found.push(key.slice(REMOTE_STORAGE_PREFIX.length));
-      }
+      if (key?.startsWith(REMOTE_STORAGE_PREFIX)) found.push(key.slice(REMOTE_STORAGE_PREFIX.length));
     }
     return found;
   };
-  const wrapper: FastOutboxStorage = {
-    [LIST_PREFIXED_KEYS]: listPrefixed,
+  return {
     get length() {
-      return listPrefixed("").length;
+      return keys().length;
     },
-    key: (index) => listPrefixed("")[index] ?? null,
+    key: (index) => keys()[index] ?? null,
     getItem: (key) => storage.getItem(REMOTE_STORAGE_PREFIX + key),
     setItem: (key, value) => storage.setItem(REMOTE_STORAGE_PREFIX + key, value),
     removeItem: (key) => storage.removeItem(REMOTE_STORAGE_PREFIX + key),
   };
-  remoteStorageCache.set(storage, wrapper);
-  return wrapper;
 };
 
 /**

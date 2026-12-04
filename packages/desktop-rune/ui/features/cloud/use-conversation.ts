@@ -166,7 +166,6 @@ export type CloudConversationView = {
 };
 
 const noRelease = (): void => {};
-const EMPTY_PENDING_PROMPTS: readonly PendingPrompt[] = [];
 
 const newClientMsgId = (): string =>
   typeof crypto !== "undefined" && "randomUUID" in crypto
@@ -497,17 +496,18 @@ export const useConversation = (
     };
   }, [store]);
 
-  const pending = useMemo(() => {
-    if (!authority || allPending.length === 0) return EMPTY_PENDING_PROMPTS;
-    const filtered = allPending.filter(
-      (entry) =>
-        entry.accountScope === authority.accountScope &&
-        entry.ownerGeneration === authority.ownerGeneration &&
-        (entry.conversationId === null ||
-          entry.conversationId === conversationId),
-    );
-    return filtered.length === 0 ? EMPTY_PENDING_PROMPTS : filtered;
-  }, [allPending, authority, conversationId]);
+  const pending = useMemo(
+    () =>
+      allPending.filter(
+        (entry) =>
+          authority !== null &&
+          entry.accountScope === authority.accountScope &&
+          entry.ownerGeneration === authority.ownerGeneration &&
+          (entry.conversationId === null ||
+            entry.conversationId === conversationId),
+      ),
+    [allPending, authority, conversationId],
+  );
 
   const dispatch = useCallback(
     async (entry: PendingPrompt): Promise<void> => {
@@ -974,8 +974,7 @@ export const useConversation = (
     async (turnId: string): Promise<boolean> => {
       if (!dispatchAllowedRef.current) return false;
       if (remote) return store?.cancelTurn(turnId) ?? false;
-      const records = store?.getSnapshot().records ?? IDLE_STATE.records;
-      const journalDispatchId = records.find(
+      const journalDispatchId = state.records.find(
         (record) =>
           record.kind === "message" &&
           record.role === "user" &&
@@ -1002,7 +1001,7 @@ export const useConversation = (
       }
       return store?.cancelTurn(turnId) ?? false;
     },
-    [config.httpOrigin, remote, store],
+    [config.httpOrigin, remote, state.records, store],
   );
   const loadOlder = useCallback(() => store?.loadOlder() ?? false, [store]);
   const holdReadBack = useCallback(() => store?.holdReadBack() ?? noRelease, [store]);

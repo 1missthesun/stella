@@ -41,12 +41,8 @@ export const presentLatestTurnUsageLimit = (
   records: readonly JournalRecord[],
 ): void => {
   let latest: JournalRecord | undefined;
-  for (let i = records.length - 1; i >= 0; i -= 1) {
-    const record = records[i]!;
-    if (record.kind === "turn") {
-      latest = record;
-      break;
-    }
+  for (const record of records) {
+    if (record.kind === "turn") latest = record;
   }
   if (!latest || latest.kind !== "turn" || latest.phase !== "failed") return;
   if (latest.createdAtMs < serverNow() - RECENT_MS) return;

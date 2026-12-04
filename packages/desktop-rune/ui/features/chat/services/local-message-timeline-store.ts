@@ -46,8 +46,6 @@ type TimelineEntry = {
   detailResetRequired: Set<string>;
   lastUsed: number;
   stability: StableMessageListState | null;
-  dirty: boolean;
-  needsFullRefresh: boolean;
 };
 
 const EMPTY_SNAPSHOT: MessageTimelineSnapshot = {
@@ -259,39 +257,23 @@ function touch(entry: TimelineEntry) {
 }
 
 function publish(entry: TimelineEntry, snapshot: MessageTimelineSnapshot) {
-  const prev = entry.snapshot;
   const stable = stabilizeMessageList(snapshot.messages, entry.stability);
   entry.stability = stable;
-  const nextMessages = stable.result;
-  if (
-    prev.messages === nextMessages &&
-    prev.hasLoaded === snapshot.hasLoaded &&
-    prev.hasOlder === snapshot.hasOlder &&
-    prev.hasNewer === snapshot.hasNewer &&
-    prev.isLoadingOlder === snapshot.isLoadingOlder &&
-    prev.isLoadingNewer === snapshot.isLoadingNewer &&
-    prev.error === snapshot.error
-  ) {
-    touch(entry);
-    return;
-  }
   entry.snapshot =
-    nextMessages === snapshot.messages
+    stable.result === snapshot.messages
       ? snapshot
-      : { ...snapshot, messages: nextMessages };
-  if (entry.liveToolEventPins.size > 0 || entry.detailResetRequired.size > 0) {
-    const retainedMessageIds = new Set(
-      entry.snapshot.messages.map((message) => message._id),
-    );
-    for (const messageId of entry.liveToolEventPins.keys()) {
-      if (!retainedMessageIds.has(messageId)) {
-        entry.liveToolEventPins.delete(messageId);
-      }
+      : { ...snapshot, messages: stable.result };
+  const retainedMessageIds = new Set(
+    entry.snapshot.messages.map((message) => message._id),
+  );
+  for (const messageId of entry.liveToolEventPins.keys()) {
+    if (!retainedMessageIds.has(messageId)) {
+      entry.liveToolEventPins.delete(messageId);
     }
-    for (const messageId of entry.detailResetRequired) {
-      if (!retainedMessageIds.has(messageId)) {
-        entry.detailResetRequired.delete(messageId);
-      }
+  }
+  for (const messageId of entry.detailResetRequired) {
+    if (!retainedMessageIds.has(messageId)) {
+      entry.detailResetRequired.delete(messageId);
     }
   }
   touch(entry);
@@ -299,25 +281,14 @@ function publish(entry: TimelineEntry, snapshot: MessageTimelineSnapshot) {
 }
 
 function setLoading(entry: TimelineEntry, kind: ReadKind, loading: boolean) {
-  const isLoadingOlder =
-    kind === "older" ? loading : entry.snapshot.isLoadingOlder;
-  const isLoadingNewer =
-    kind === "newer" || kind === "latest"
-      ? loading
-      : entry.snapshot.isLoadingNewer;
-  const error = loading ? null : entry.snapshot.error;
-  if (
-    isLoadingOlder === entry.snapshot.isLoadingOlder &&
-    isLoadingNewer === entry.snapshot.isLoadingNewer &&
-    error === entry.snapshot.error
-  ) {
-    return;
-  }
   publish(entry, {
     ...entry.snapshot,
-    isLoadingOlder,
-    isLoadingNewer,
-    error,
+    isLoadingOlder: kind === "older" ? loading : entry.snapshot.isLoadingOlder,
+    isLoadingNewer:
+      kind === "newer" || kind === "latest"
+        ? loading
+        : entry.snapshot.isLoadingNewer,
+    error: loading ? null : entry.snapshot.error,
   });
 }
 
@@ -344,8 +315,6 @@ function getOrCreateEntry(conversationId: string): TimelineEntry {
     detailResetRequired: new Set(),
     lastUsed: ++useCounter,
     stability: null,
-    dirty: false,
-    needsFullRefresh: false,
   };
   entries.set(conversationId, entry);
   evictUnusedEntries();
@@ -388,7 +357,6 @@ async function readInitial(entry: TimelineEntry, kind: "initial" | "latest") {
   if (!api || entry.inFlight) return false;
 
   entry.inFlight = kind;
-  const fullReset = kind === "initial" || entry.needsFullRefresh;
   const requestId = ++entry.requestId;
   setLoading(entry, kind, true);
 
@@ -403,19 +371,18 @@ async function readInitial(entry: TimelineEntry, kind: "initial" | "latest") {
     const page = newestMessages(incoming, MESSAGE_TIMELINE_PAGE_SIZE);
     // A refresh of a window that ends at the newest message (new messages landing together, a
     // hide) keeps the older pages loaded before it, so nothing the reader is looking at goes. A
-    // window away from the end (jumping to the latest), a full reset/invalidation, or one the page
-    // no longer reaches (more than a page arrived), starts over from the newest page.
+    // window away from the end (jumping to the latest), or one the page no longer reaches (more
+    // than a page arrived), starts over from the newest page.
     const newestCurrent = current.at(-1);
     const keepOlder =
       kind === "latest" &&
-      !fullReset &&
       !entry.snapshot.hasNewer &&
       result.visibleMessageCount > MESSAGE_TIMELINE_PAGE_SIZE &&
       page[0] !== undefined &&
       newestCurrent !== undefined &&
       compareMessageOrder(newestCurrent, page[0]) >= 0;
     let messages =
-      kind === "latest" && !fullReset
+      kind === "latest"
         ? reconcileLatestMessages(current, keepOlder ? page : incoming, keepOlder)
         : incoming;
     let hasOlder =
@@ -434,7 +401,7 @@ async function readInitial(entry: TimelineEntry, kind: "initial" | "latest") {
     const nextCursor =
       result.nextCursor ??
       (newestIncoming ? cursorForMessage(newestIncoming) : undefined);
-    if (fullReset) entry.tailCursor = nextCursor ?? null;
+    if (kind === "initial") entry.tailCursor = nextCursor ?? null;
     else advanceTailCursor(entry, nextCursor);
     publish(entry, {
       messages,
@@ -445,8 +412,6 @@ async function readInitial(entry: TimelineEntry, kind: "initial" | "latest") {
       isLoadingNewer: false,
       error: null,
     });
-    entry.dirty = false;
-    entry.needsFullRefresh = false;
     replayPendingReadEvents(entry);
     entry.failedRead = null;
     return true;
@@ -656,18 +621,6 @@ async function readTail(entry: TimelineEntry) {
       (message) =>
         currentIds.has(message._id) || compareMessageOrder(message, newest) > 0,
     );
-    entry.dirty = false;
-    if (
-      eligibleChanged.length === 0 &&
-      entry.snapshot.hasLoaded &&
-      !entry.snapshot.isLoadingOlder &&
-      !entry.snapshot.isLoadingNewer &&
-      entry.snapshot.error === null
-    ) {
-      replayPendingReadEvents(entry);
-      entry.failedRead = null;
-      return true;
-    }
     let messages =
       entry.mutationRevision === mutationRevision
         ? mergeOrderedMessages(current, eligibleChanged)
@@ -774,84 +727,66 @@ function patchNotifiedEvent(
   entry: TimelineEntry,
   event: NonNullable<LocalChatUpdatedPayload["event"]>,
 ): boolean {
-  const existingMessages = entry.snapshot.messages;
-  let matchedMessageIndex = -1;
-  let matchedToolEventIndex = -1;
-  for (let i = 0; i < existingMessages.length; i += 1) {
-    const message = existingMessages[i]!;
+  let changed = false;
+  const eventWasKnown = entry.snapshot.messages.some(
+    (message) =>
+      message._id === event._id ||
+      message.toolEvents.some((candidate) => candidate._id === event._id),
+  );
+  const messages = entry.snapshot.messages.map((message) => {
     if (message._id === event._id) {
-      matchedMessageIndex = i;
-      break;
+      changed = true;
+      return { ...message, ...event, toolEvents: message.toolEvents };
     }
-    const toolIndex = message.toolEvents.findIndex(
+    const eventIndex = message.toolEvents.findIndex(
       (candidate) => candidate._id === event._id,
     );
-    if (toolIndex >= 0) {
-      matchedMessageIndex = i;
-      matchedToolEventIndex = toolIndex;
-      break;
-    }
-  }
-  const eventWasKnown = matchedMessageIndex >= 0;
-  let changed = false;
-  let messages: MessageRecord[] = existingMessages;
-  if (matchedMessageIndex >= 0) {
-    const message = existingMessages[matchedMessageIndex]!;
-    messages = existingMessages.slice();
-    if (matchedToolEventIndex < 0) {
-      messages[matchedMessageIndex] = {
-        ...message,
-        ...event,
-        toolEvents: message.toolEvents,
-      };
-      changed = true;
-    } else {
-      const toolEvents = message.toolEvents.slice();
-      toolEvents[matchedToolEventIndex] = event;
-      changed = true;
-      const payloadProjected = hasProjectedEagerPayload(event);
-      if (payloadProjected) entry.detailResetRequired.add(message._id);
-      const detailLoaded = message.toolEventSummary?.detailLoaded === true;
-      const detailCursor = message.toolEventSummary?.detailCursor;
-      const requiresLivePin = !(
-        detailLoaded &&
-        detailCursor &&
-        compareToolEventToCursor(event, detailCursor) <= 0
-      );
-      if (requiresLivePin) rememberLiveToolEvent(entry, message._id, event);
-      messages[matchedMessageIndex] = {
-        ...message,
-        toolEvents,
-        ...(detailLoaded && requiresLivePin
+    if (eventIndex < 0) return message;
+    const toolEvents = message.toolEvents.slice();
+    toolEvents[eventIndex] = event;
+    changed = true;
+    const payloadProjected = hasProjectedEagerPayload(event);
+    if (payloadProjected) entry.detailResetRequired.add(message._id);
+    const detailLoaded = message.toolEventSummary?.detailLoaded === true;
+    const detailCursor = message.toolEventSummary?.detailCursor;
+    const requiresLivePin = !(
+      detailLoaded &&
+      detailCursor &&
+      compareToolEventToCursor(event, detailCursor) <= 0
+    );
+    if (requiresLivePin) rememberLiveToolEvent(entry, message._id, event);
+    return {
+      ...message,
+      toolEvents,
+      ...(detailLoaded && requiresLivePin
+        ? {
+            toolEventSummary: {
+              ...message.toolEventSummary,
+              totalCount:
+                message.toolEventSummary?.totalCount ?? toolEvents.length,
+              loadedCount: message.toolEventSummary?.loadedCount ?? 0,
+              truncated: true,
+              totalCountIsLowerBound: true,
+              livePinsPending: true,
+            },
+          }
+        : payloadProjected
           ? {
               toolEventSummary: {
                 ...message.toolEventSummary,
                 totalCount:
                   message.toolEventSummary?.totalCount ?? toolEvents.length,
-                loadedCount: message.toolEventSummary?.loadedCount ?? 0,
+                loadedCount:
+                  message.toolEventSummary?.loadedCount ?? toolEvents.length,
                 truncated: true,
-                totalCountIsLowerBound: true,
-                livePinsPending: true,
+                ...(message.toolEventSummary?.totalCountIsLowerBound === true
+                  ? { totalCountIsLowerBound: true }
+                  : {}),
               },
             }
-          : payloadProjected
-            ? {
-                toolEventSummary: {
-                  ...message.toolEventSummary,
-                  totalCount:
-                    message.toolEventSummary?.totalCount ?? toolEvents.length,
-                  loadedCount:
-                    message.toolEventSummary?.loadedCount ?? toolEvents.length,
-                  truncated: true,
-                  ...(message.toolEventSummary?.totalCountIsLowerBound === true
-                    ? { totalCountIsLowerBound: true }
-                    : {}),
-                },
-              }
-            : {}),
-      };
-    }
-  }
+        : {}),
+    };
+  });
   if (
     !changed &&
     event.type !== "user_message" &&
@@ -884,7 +819,6 @@ function patchNotifiedEvent(
     }
     const target = messages[targetIndex];
     if (target) {
-      if (messages === existingMessages) messages = existingMessages.slice();
       let toolEvents = [...target.toolEvents, event].sort((a, b) => {
         if (typeof a.sequence === "number" && typeof b.sequence === "number") {
           return a.sequence - b.sequence;
@@ -975,113 +909,16 @@ function patchNotifiedEvent(
   return changed;
 }
 
-function tryAppendAuthoredTailMessage(
-  entry: TimelineEntry,
-  event: NonNullable<LocalChatUpdatedPayload["event"]>,
-): boolean {
-  if (!entry.snapshot.hasLoaded || entry.snapshot.hasNewer) return false;
-  // Only direct-append a proven contiguous immediate successor (no skipped sequences possible).
-  if (
-    entry.tailCursor === null ||
-    typeof entry.tailCursor.sequence !== "number" ||
-    !Number.isSafeInteger(entry.tailCursor.sequence) ||
-    typeof event.sequence !== "number" ||
-    !Number.isSafeInteger(event.sequence) ||
-    event.sequence !== entry.tailCursor.sequence + 1
-  ) {
-    return false;
-  }
-  const cursor: LocalChatTimelineCursor = {
-    timestamp: event.timestamp,
-    id: event._id,
-    sequence: event.sequence,
-  };
-  if (isUiHiddenChatMessagePayload(event.payload ?? null)) {
-    advanceTailCursor(entry, cursor);
-    return true;
-  }
-  const current = entry.snapshot.messages;
-  const last = current[current.length - 1];
-  // If an assistant_message follows a user_message that already accumulated live tool events,
-  // readTail re-groups those tool events onto the assistant_message via SessionStore.
-  if (
-    event.type === "assistant_message" &&
-    last?.type === "user_message" &&
-    last.toolEvents.length > 0
-  ) {
-    return false;
-  }
-  const appended: MessageRecord = { ...event, toolEvents: [] };
-  if (last && compareMessageOrder(appended, last) <= 0) {
-    return false;
-  }
-  let messages = [...current, appended];
-  let hasOlder = entry.snapshot.hasOlder;
-  if (messages.length > MAX_RETAINED_TIMELINE_MESSAGES) {
-    messages = newestMessages(messages, MAX_RETAINED_TIMELINE_MESSAGES);
-    hasOlder = true;
-  }
-  advanceTailCursor(entry, cursor);
-  entry.dirty = false;
-  entry.failedRead = null;
-  entry.mutationRevision += 1;
-  publish(entry, {
-    ...entry.snapshot,
-    messages,
-    hasLoaded: true,
-    hasOlder,
-    isLoadingOlder: false,
-    isLoadingNewer: false,
-    error: null,
-  });
-  return true;
-}
-
 function handleLocalUpdate(payload: LocalChatUpdatedPayload | null) {
-  if (!payload?.conversationId) {
-    for (const entry of entries.values()) {
-      entry.dirty = true;
-      entry.needsFullRefresh = true;
-      entry.tailCursor = null;
-      if (entry.listeners.size === 0) continue;
-      if (entry.inFlight) entry.queuedLatestRefresh = true;
-      else void readInitial(entry, "latest");
-    }
-    return;
-  }
+  if (!payload?.conversationId) return;
   const entry = entries.get(payload.conversationId);
-  if (!entry) return;
-  if (entry.listeners.size === 0) {
-    entry.dirty = true;
-    if (
-      !payload.event ||
-      entry.snapshot.hasNewer ||
-      entry.tailCursor === null ||
-      compareEventToCursor(payload.event, entry.tailCursor) <= 0
-    ) {
-      entry.needsFullRefresh = true;
-      if (!payload.event) entry.tailCursor = null;
-    }
-    return;
-  }
+  if (!entry || entry.listeners.size === 0) return;
   if (!payload.event) {
-    entry.dirty = true;
-    entry.needsFullRefresh = true;
-    entry.tailCursor = null;
     if (entry.inFlight) entry.queuedLatestRefresh = true;
     else void readInitial(entry, "latest");
     return;
   }
-  if (entry.snapshot.hasNewer) {
-    if (
-      entry.tailCursor === null ||
-      compareEventToCursor(payload.event, entry.tailCursor) <= 0
-    ) {
-      entry.dirty = true;
-      entry.needsFullRefresh = true;
-    }
-    return;
-  }
+  if (entry.snapshot.hasNewer) return;
   {
     if (entry.inFlight) {
       entry.pendingEventsDuringRead.set(payload.event._id, payload.event);
@@ -1101,18 +938,17 @@ function handleLocalUpdate(payload: LocalChatUpdatedPayload | null) {
       if (!patched) void readInitial(entry, "latest");
       return;
     }
-    if (authored && !patched && tryAppendAuthoredTailMessage(entry, payload.event)) {
-      return;
-    }
     void readTail(entry);
   }
 }
 
 function syncUpdateSubscription() {
-  const shouldSubscribe = entries.size > 0;
-  if (shouldSubscribe && !updateUnsubscribe) {
+  const hasActiveEntries = Array.from(entries.values()).some(
+    (entry) => entry.listeners.size > 0,
+  );
+  if (hasActiveEntries && !updateUnsubscribe) {
     updateUnsubscribe = getApi()?.onUpdated?.(handleLocalUpdate) ?? null;
-  } else if (!shouldSubscribe && updateUnsubscribe) {
+  } else if (!hasActiveEntries && updateUnsubscribe) {
     updateUnsubscribe();
     updateUnsubscribe = null;
   }
@@ -1129,25 +965,15 @@ export function subscribeToLocalMessageTimeline(
   listener(entry.snapshot);
   syncUpdateSubscription();
 
-  if (!entry.snapshot.hasLoaded) {
-    void readInitial(entry, "initial");
-  } else if (entry.needsFullRefresh) {
-    void readInitial(entry, "latest");
-  } else if (!entry.snapshot.hasNewer && (entry.dirty || entry.failedRead !== null)) {
-    void readTail(entry);
-  }
+  if (!entry.snapshot.hasLoaded) void readInitial(entry, "initial");
+  else if (!entry.snapshot.hasNewer) void readTail(entry);
 
   return () => {
     entry.listeners.delete(listener);
     if (entry.listeners.size === 0) {
       // Electron IPC can't be aborted, so the stale completion is ignored instead.
-      const hadInFlight = entry.inFlight !== null;
       entry.requestId += 1;
       entry.inFlight = null;
-      if (hadInFlight || entry.queuedTailRefresh || entry.queuedLatestRefresh) {
-        entry.dirty = true;
-        if (entry.queuedLatestRefresh) entry.needsFullRefresh = true;
-      }
       entry.queuedTailRefresh = false;
       entry.queuedLatestRefresh = false;
       entry.pendingEventsDuringRead.clear();
@@ -1157,8 +983,8 @@ export function subscribeToLocalMessageTimeline(
         isLoadingNewer: false,
       };
     }
-    evictUnusedEntries();
     syncUpdateSubscription();
+    evictUnusedEntries();
   };
 }
 

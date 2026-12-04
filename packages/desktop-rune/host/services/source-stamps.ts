@@ -50,13 +50,23 @@ export const stampOf = async (file: string): Promise<string | null> => {
   }
 };
 
+/** The names a folder's stamp is taken from; null when it can't be read. */
+export const stampedNamesSync = (dir: string): string[] | null => {
+  try {
+    return readdirSync(dir).filter((name) => !UNSTAMPED_ENTRIES.has(name)).sort();
+  } catch {
+    return null;
+  }
+};
+
 const LOCKFILE = path.join(REPO_ROOT, "bun.lock");
 const inPackages = (file: string) => file.includes(`${path.sep}node_modules${path.sep}`) || file.endsWith(`${path.sep}node_modules`);
 const keyOf = (file: string) => {
   const relative = path.relative(REPO_ROOT, file);
   return relative.startsWith("..") || path.isAbsolute(relative) ? file : relative.split(path.sep).join("/");
 };
-const pathOf = (key: string) => (path.isAbsolute(key) ? key : path.join(REPO_ROOT, key));
+/** The file or folder a stamp's key names, in this app folder. */
+export const pathOf = (key: string) => (path.isAbsolute(key) ? key : path.join(REPO_ROOT, key));
 
 /** Stamps of the files, every folder holding one (below the repo) and `extra`; null when one is missing. */
 export async function stampAll(files: string[], extra: string[] = []): Promise<Record<string, string> | null> {

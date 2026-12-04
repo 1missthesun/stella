@@ -5,7 +5,7 @@ import { git, gitRaw, run } from "@stella/node-shared/app-source/git.js";
 import { classifyDepsStatic, inspectStagedPackages, type DepTarget } from "./dep-classify.js";
 import { installs } from "./update-plan.js";
 
-export type GateResult = { ok: true } | { ok: false; output: string };
+export type GateResult = { ok: true; bootBundles?: string } | { ok: false; output: string };
 
 type Log = (event: string, data: Record<string, unknown>) => void;
 
@@ -209,8 +209,118 @@ const changedFiles = async (cwd: string, from: string, to: string) => {
 };
 
 export type ScratchBuild =
-  | { ok: true; ms: number }
+  | { ok: true; ms: number; bootBundles?: string }
   | { ok: false; ms: number; output: string };
+
+/**
+ * Where a check that passed keeps the version's boot bundles for `adoptBootBundles`, and the
+ * environment the next start runs with (their keys hold its VITE_ settings).
+ */
+export type KeepBootBundles = { into: string; env: Record<string, string | undefined>; log: Log };
+
+const BOOT_BUNDLES = path.join("packages", "desktop-rune", "scripts", "build-boot-bundles.ts");
+const ADOPT_BOOT_BUNDLES = path.join("packages", "desktop-rune", "scripts", "adopt-boot-bundles.ts");
+const BOOT_CACHE = path.join("packages", "desktop-rune", ".cache");
+const BOOT_BUNDLES_TIMEOUT_MS = 3 * 60_000;
+
+const isFile = (file: string) => fs.stat(file).then((s) => s.isFile(), () => false);
+
+const moveDir = async (from: string, to: string) => {
+  try {
+    await fs.rename(from, to);
+  } catch {
+    await fs.cp(from, to, { recursive: true });
+  }
+};
+
+/**
+ * Builds the UI boot bundle in a scratch tree whose host bundle the check just built, and keeps
+ * both (with what they were built from) in `keep.into`. Not part of the check: a version whose
+ * scratch tree can't build them (one from before `--record`, or a failed UI build) is only logged,
+ * and its first start builds them as before. Building them here, in the background while the update
+ * is prepared, is also what reads the packages the UI build needs for the first time: on Windows,
+ * Defender scans the files an app bundle unpacked with tar.exe on that first read (12.7 s against
+ * 2.7 s for the same build after it, on the test laptop).
+ */
+const keepBootBundlesFrom = async (
+  scratch: string,
+  keep: KeepBootBundles,
+  options: ScratchOptions,
+): Promise<string | undefined> => {
+  const startedAt = Date.now();
+  const script = path.join(scratch, BOOT_BUNDLES);
+  if (!(await isFile(script))) return undefined;
+  try {
+    const result = await run(process.execPath, [script, "--ui-only", "--record"], {
+      cwd: scratch,
+      env: keep.env,
+      timeoutMs: BOOT_BUNDLES_TIMEOUT_MS,
+      ...options,
+    });
+    const recorded = await Promise.all(
+      ["host", "ui"].map((name) => isFile(path.join(scratch, BOOT_CACHE, name, "inputs.json"))),
+    );
+    if (result.code !== 0 || recorded.some((found) => !found)) {
+      keep.log("app-source.boot-bundles-built", {
+        code: result.code,
+        ms: Date.now() - startedAt,
+        output: `${result.stdout}\n${result.stderr}`.trim().slice(-OUTPUT_LIMIT),
+      });
+      return undefined;
+    }
+    await fs.rm(keep.into, { recursive: true, force: true });
+    await fs.mkdir(keep.into, { recursive: true });
+    for (const name of ["host", "ui"]) await moveDir(path.join(scratch, BOOT_CACHE, name), path.join(keep.into, name));
+    keep.log("app-source.boot-bundles-built", { code: 0, ms: Date.now() - startedAt });
+    return keep.into;
+  } catch (error) {
+    keep.log("app-source.boot-bundles-built", {
+      code: -1,
+      ms: Date.now() - startedAt,
+      message: error instanceof Error ? error.message : String(error),
+    });
+    await fs.rm(keep.into, { recursive: true, force: true }).catch(() => undefined);
+    return undefined;
+  }
+};
+
+/**
+ * Has the checkout, now on the version `kept` was built for, take over the boot bundles kept by
+ * the check (host/services/boot-bundle-adopt.ts, run from the version's own checkout). The relaunch
+ * then opens from them instead of building the UI from source before its first frame. Whatever
+ * isn't taken over is built at that start, as before.
+ */
+export const adoptBootBundles = async (cwd: string, kept: string, log: Log): Promise<boolean> => {
+  const startedAt = Date.now();
+  const script = path.join(cwd, ADOPT_BOOT_BUNDLES);
+  try {
+    if (!(await isFile(script))) return false;
+    const result = await run(process.execPath, [script, kept], { cwd, timeoutMs: 60_000 });
+    const line = result.stdout.trim().split("\n").pop() ?? "";
+    let outcome: Record<string, { adopted: boolean; why?: string }> = {};
+    try {
+      outcome = JSON.parse(line) as typeof outcome;
+    } catch {}
+    const adopted = Boolean(outcome.host?.adopted && outcome.ui?.adopted);
+    log("app-source.boot-bundles-adopted", {
+      code: result.code,
+      ms: Date.now() - startedAt,
+      host: outcome.host?.adopted ? true : (outcome.host?.why ?? "?"),
+      ui: outcome.ui?.adopted ? true : (outcome.ui?.why ?? "?"),
+      ...(result.code === 0 ? {} : { output: `${result.stdout}\n${result.stderr}`.trim().slice(-OUTPUT_LIMIT) }),
+    });
+    return adopted;
+  } catch (error) {
+    log("app-source.boot-bundles-adopted", {
+      code: -1,
+      ms: Date.now() - startedAt,
+      message: error instanceof Error ? error.message : String(error),
+    });
+    return false;
+  } finally {
+    await fs.rm(kept, { recursive: true, force: true }).catch(() => undefined);
+  }
+};
 
 export const buildOnScratch = async (args: {
   cwd: string;
@@ -219,6 +329,7 @@ export const buildOnScratch = async (args: {
   nodeModulesSource?: string;
   background?: boolean;
   signal?: AbortSignal;
+  keepBootBundles?: KeepBootBundles;
 }): Promise<ScratchBuild> => {
   const { cwd, commit, scratch } = args;
   const options = { background: args.background, signal: args.signal };
@@ -251,7 +362,9 @@ export const buildOnScratch = async (args: {
       const output = `${attempt.result.stdout}\n${attempt.result.stderr}`.trim();
       return { ok: false, ms: Date.now() - startedAt, output: output.slice(-OUTPUT_LIMIT) };
     }
-    return { ok: true, ms: Date.now() - startedAt };
+    const ms = Date.now() - startedAt;
+    const bootBundles = args.keepBootBundles ? await keepBootBundlesFrom(scratch, args.keepBootBundles, options) : undefined;
+    return { ok: true, ms, ...(bootBundles ? { bootBundles } : {}) };
   } finally {
     await removeScratchDir(scratch);
   }
@@ -324,7 +437,7 @@ export const checkMergedUpdate = async (
   commit: string,
   scratch: string,
   log: Log,
-  options: { background?: boolean; signal?: AbortSignal; nodeModulesSource?: string; files?: string[] } = {},
+  options: { background?: boolean; signal?: AbortSignal; nodeModulesSource?: string; files?: string[]; keepBootBundles?: KeepBootBundles } = {},
 ): Promise<GateResult> => {
   const files = options.files ?? (await changedFiles(cwd, "HEAD", commit));
   if (files && !(await touchesBundleInputs(cwd, files))) {
@@ -359,7 +472,7 @@ export const checkMergedUpdate = async (
     }
     const result = await buildOnScratch({ cwd, commit, scratch, ...options, nodeModulesSource });
     log("app-source.update-gate", { code: result.ok ? 0 : 1, ms: result.ms });
-    return result.ok ? { ok: true } : { ok: false, output: result.output };
+    return result.ok ? { ok: true, ...(result.bootBundles ? { bootBundles: result.bootBundles } : {}) } : { ok: false, output: result.output };
   } finally {
     await stagedCleanup?.();
   }

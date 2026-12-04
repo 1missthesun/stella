@@ -242,6 +242,8 @@ export function createUiLoader(options: UiLoaderOptions) {
   let startFresh = false;
   let lastKind: UiLoadKind = "fresh";
   let lastSwap: SwapResult | null = null;
+  /** Where the first load's UI came from: the boot file, or a build of the sources. */
+  let bootFrom: "boot file" | "built" | null = null;
 
   const newRegistry = (lazy?: (file: string) => ReturnType<NonNullable<Parameters<typeof createUiRegistry>[0]["lazy"]>>) =>
     createUiRegistry({ hostRequire, globals: options.globals, nextGeneration: () => ++generation, lazy });
@@ -331,6 +333,7 @@ export function createUiLoader(options: UiLoaderOptions) {
         try {
           registry = await loadBootModules(boot);
           lastKind = "fresh";
+          bootFrom = "boot file";
           bootMark("ui-boot-bundle");
           settle();
           return registry.entry();
@@ -346,6 +349,7 @@ export function createUiLoader(options: UiLoaderOptions) {
         id = ++generation;
         try {
           loaded = evaluateInScope(id, () => loadBootBundle(boot));
+          bootFrom = "boot file";
           bootMark("ui-boot-bundle");
         } catch (error) {
           console.error("[ui] boot bundle failed, building the UI:", error);
@@ -353,6 +357,7 @@ export function createUiLoader(options: UiLoaderOptions) {
       }
       if (!loaded) {
         const { code, modules, builder } = await build();
+        if (booting) bootFrom = "built";
         bootMark("ui-built");
         if (modules) {
           let value: UiModule;
@@ -387,6 +392,8 @@ export function createUiLoader(options: UiLoaderOptions) {
       settle();
       return value;
     },
+    /** Where the first load's UI came from (null before it). */
+    bootFrom: () => bootFrom,
     /** How the last load replaced the UI, and what it evaluated. */
     lastLoad(): { kind: UiLoadKind; swap: SwapResult | null } {
       return { kind: lastKind, swap: lastSwap };

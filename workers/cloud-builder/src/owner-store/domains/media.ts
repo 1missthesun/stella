@@ -10,15 +10,10 @@ import { buildCapabilityDenial, hasCapability, toCapabilityAudience } from "@ste
 import { TARIFF_VERSION, type CostOutcome } from "@stella/contracts/billing-tariffs";
 import { MEDIA_MODELS, mediaModel, primaryOutputFiles, type MediaModel, type MediaModelKind } from "@stella/contracts/media-models";
 import { sha256Hex } from "../../hash.js";
-import {
-  cancelFal,
-  constantTimeEqual,
-  FalError,
-  falWebhookUrl,
-  mintWebhookToken,
-  pollFal,
-  submitFal,
-} from "../../media/fal.js";
+import { constantTimeEqual, mintWebhookToken } from "../../media/fal.js";
+import { bluemetalOutcome } from "../../media/bluemetal.js";
+import { MediaProviderError } from "../../media/provider.js";
+import { mediaProvider, providerKey, type MediaProvider } from "../../media/providers.js";
 import {
   declaredTypeOf,
   deliveredArtifact,
@@ -45,8 +40,6 @@ const expireJobId = (jobId: string) => `media.expire:${jobId}`;
 const settleJobId = (jobId: string) => `media.settle:${jobId}`;
 const spendId = (jobId: string) => `media:${jobId}`;
 
-const FIRST_POLL_MS = 2 * 60_000;
-const MAX_POLL_MS = 10 * 60_000;
 const EXPIRE_MS = 30 * 60_000;
 const RATE_LIMIT = { count: 20, windowMs: 5 * 60_000 };
 // Static tariffs can undershoot what fal bills; hold a margin above the estimate.
@@ -486,7 +479,7 @@ const deleteJobObjects = async (ctx: OwnerContext, jobId: string): Promise<void>
 
 const errorOf = (error: unknown, fallback: string): MediaJobError => ({
   message: error instanceof Error && error.message ? error.message : fallback,
-  ...(error instanceof FalError && error.code ? { code: error.code } : {}),
+  ...(error instanceof MediaProviderError && error.code ? { code: error.code } : {}),
 });
 
 const microCents = (usd: number): number => Math.max(0, Math.round(usd * MICRO_CENTS_PER_USD));
@@ -554,7 +547,7 @@ const settleJob = (
       cost: {
         id: spendId(jobId),
         category: "media",
-        provider: "fal",
+        provider: mediaProvider(row.model).id,
         sku: row.model,
         quantity: { jobs: 1 },
         providerCostMicroCents: input.reachedProvider ? providerCost : 0,
@@ -784,7 +777,8 @@ const startJob = async (
       return accepted(existing, true);
     }
   }
-  const apiKey = secret(ctx.env, "FAL_KEY");
+  const provider = mediaProvider(model.id);
+  const apiKey = providerKey(ctx.env, provider);
   const baseUrl = ctx.env.CLOUD_BUILDER_PUBLIC_URL;
   if (!apiKey || !baseUrl) throw unavailable();
   const jobId = crypto.randomUUID();
@@ -807,7 +801,7 @@ const startJob = async (
     now,
     now,
   );
-  ctx.jobs.schedule(MEDIA_POLL_JOB, now + FIRST_POLL_MS, { jobId, attempt: 0 }, { id: pollJobId(jobId) });
+  ctx.jobs.schedule(MEDIA_POLL_JOB, now + provider.firstPollMs, { jobId, attempt: 0 }, { id: pollJobId(jobId) });
   ctx.jobs.schedule(MEDIA_EXPIRE_JOB, now + EXPIRE_MS, { jobId }, { id: expireJobId(jobId) });
   log("media_job_started", { jobId, model: model.id });
 
@@ -828,11 +822,13 @@ const startJob = async (
       throw new RpcError("CONFLICT", "This media request was canceled.");
     }
     try {
-      const submitted = await submitFal({
+      const submitted = await provider.submit({
         apiKey,
+        jobId,
         endpointId: model.id,
         input: staged,
-        webhookUrl: falWebhookUrl({ baseUrl, ownerId: ctx.ownerId, jobId, token: webhookToken }),
+        webhook: { baseUrl, ownerId: ctx.ownerId, jobId, token: webhookToken },
+        env: ctx.env,
       });
       ctx.db.run(
         `UPDATE media_jobs SET provider_request_id = ?,
@@ -844,12 +840,15 @@ const startJob = async (
         jobId,
       );
       if (getRow(ctx.db, jobId)?.status === "canceled") {
-        await cancelFal(apiKey, model.id, submitted.requestId).catch(() => undefined);
+        await provider.cancel(apiKey, model.id, submitted.requestId).catch(() => undefined);
       }
     } catch (error) {
-      if (error instanceof FalError && error.definitive) {
+      if (error instanceof MediaProviderError && error.definitive) {
         failJob(ctx, jobId, errorOf(error, "Media generation failed upstream."));
         settleJob(ctx, jobId, { chargeMicroCents: 0, outcome: "failed", reachedProvider: false });
+        if (error.code === "busy") {
+          throw new RpcError("RATE_LIMITED", error.message, { retryAfterMs: 10_000, reason: "provider_busy" });
+        }
         throw new RpcError("BAD_REQUEST", `${model.id} refused the request: ${error.message} (see ${model.docsUrl})`);
       }
       ctx.db.run(
@@ -872,10 +871,11 @@ const findRow = (ctx: OwnerContext, args: { jobId?: string; clientRequestKey?: s
       ? ctx.db.one<JobRow>("SELECT * FROM media_jobs WHERE client_request_key = ?", args.clientRequestKey)
       : null;
 
-const cancelOnFal = async (ctx: OwnerContext, row: Pick<JobRow, "job_id" | "model" | "provider_request_id">) => {
-  const apiKey = secret(ctx.env, "FAL_KEY");
+const cancelOnProvider = async (ctx: OwnerContext, row: Pick<JobRow, "job_id" | "model" | "provider_request_id">) => {
+  const provider = mediaProvider(row.model);
+  const apiKey = providerKey(ctx.env, provider);
   if (!row.provider_request_id || !apiKey) return;
-  await cancelFal(apiKey, row.model, row.provider_request_id).catch((error) =>
+  await provider.cancel(apiKey, row.model, row.provider_request_id).catch((error) =>
     log("media_cancel_failed", { jobId: row.job_id, message: String(error) }),
   );
 };
@@ -890,7 +890,7 @@ const cancelJob = async (
   ctx.db.run("UPDATE media_jobs SET status = 'canceled', updated_at = ? WHERE job_id = ?", Date.now(), row.job_id);
   clearJobs(ctx, row.job_id);
   settleLater(ctx, row.job_id);
-  await cancelOnFal(ctx, row);
+  await cancelOnProvider(ctx, row);
   return { state: "canceled", jobId: row.job_id };
 };
 
@@ -899,6 +899,38 @@ const pollPayload = object({
   attempt: optional(number({ int: true, min: 0 })),
   result: optional(json({ maxBytes: MAX_WEBHOOK_RESULT_CHARS })),
 });
+
+const recoverSubmit = async (ctx: OwnerContext, provider: MediaProvider, row: JobRow): Promise<void> => {
+  const apiKey = providerKey(ctx.env, provider);
+  const baseUrl = ctx.env.CLOUD_BUILDER_PUBLIC_URL;
+  const input = parseJson<StoredRequest>(row.request_json)?.input;
+  if (!apiKey || !baseUrl || !input || !row.webhook_token) return;
+  try {
+    const submitted = await provider.submit({
+      apiKey,
+      jobId: row.job_id,
+      endpointId: row.model,
+      input,
+      webhook: { baseUrl, ownerId: ctx.ownerId, jobId: row.job_id, token: row.webhook_token },
+      env: ctx.env,
+    });
+    ctx.db.run(
+      "UPDATE media_jobs SET provider_request_id = ?, updated_at = ? WHERE job_id = ? AND provider_request_id IS NULL",
+      submitted.requestId,
+      Date.now(),
+      row.job_id,
+    );
+    log("media_submit_recovered", { jobId: row.job_id, model: row.model });
+  } catch (error) {
+    if (error instanceof MediaProviderError && error.definitive) {
+      if (failJob(ctx, row.job_id, errorOf(error, "Media generation failed upstream."))) {
+        settleJob(ctx, row.job_id, { chargeMicroCents: 0, outcome: "failed", reachedProvider: false });
+      }
+      return;
+    }
+    log("media_submit_recover_failed", { jobId: row.job_id, message: error instanceof Error ? error.message : String(error) });
+  }
+};
 
 const runPoll = async (ctx: OwnerContext, raw: unknown): Promise<void> => {
   const payload = pollPayload(raw);
@@ -909,15 +941,20 @@ const runPoll = async (ctx: OwnerContext, raw: unknown): Promise<void> => {
     return;
   }
   const attempt = payload.attempt ?? 0;
+  const provider = mediaProvider(row.model);
   const later = () =>
     ctx.jobs.schedule(
       MEDIA_POLL_JOB,
-      Date.now() + Math.min(MAX_POLL_MS, FIRST_POLL_MS * 2 ** (attempt + 1)),
+      Date.now() + Math.min(provider.maxPollMs, provider.firstPollMs * 2 ** (attempt + 1)),
       { jobId: row.job_id, attempt: attempt + 1 },
       { id: pollJobId(row.job_id) },
     );
   if (!row.provider_request_id) {
     if (inFlight.has(row.job_id)) {
+      later();
+    } else if (row.status === "running" && provider.idempotentSubmit) {
+      // The submit's answer was lost: sending it again under the job's id returns the same request.
+      await recoverSubmit(ctx, provider, row);
       later();
     } else if (row.status === "submitting") {
       failJob(ctx, row.job_id, {
@@ -928,9 +965,9 @@ const runPoll = async (ctx: OwnerContext, raw: unknown): Promise<void> => {
     }
     return;
   }
-  const apiKey = secret(ctx.env, "FAL_KEY");
+  const apiKey = providerKey(ctx.env, provider);
   if (!apiKey) return;
-  const outcome = await pollFal(apiKey, row.model, row.provider_request_id);
+  const outcome = await provider.poll(apiKey, row.model, row.provider_request_id);
   // The row read before the provider call may be stale: a cancel, an error
   // webhook or expiry can have ended the job meanwhile. Decide from the row now.
   const current = getRow(ctx.db, row.job_id);
@@ -975,7 +1012,7 @@ const runExpire = async (ctx: OwnerContext, raw: unknown): Promise<void> => {
   }
   failJob(ctx, jobId, { code: "timeout", message: "Media generation took too long." });
   settleLater(ctx, jobId);
-  await cancelOnFal(ctx, row);
+  await cancelOnProvider(ctx, row);
 };
 
 const settlePayload = object({
@@ -1019,8 +1056,9 @@ const runSettle = async (ctx: OwnerContext, raw: unknown): Promise<void> => {
     settleJob(ctx, row.job_id, { chargeMicroCents: 0, outcome, reachedProvider: false });
     return;
   }
-  const apiKey = secret(ctx.env, "FAL_KEY");
-  const polled = apiKey ? await pollFal(apiKey, row.model, row.provider_request_id).catch(() => null) : null;
+  const provider = mediaProvider(row.model);
+  const apiKey = providerKey(ctx.env, provider);
+  const polled = apiKey ? await provider.poll(apiKey, row.model, row.provider_request_id).catch(() => null) : null;
   if (polled?.state === "succeeded") {
     settleJob(
       ctx,
@@ -1038,7 +1076,7 @@ const runSettle = async (ctx: OwnerContext, raw: unknown): Promise<void> => {
       providerCostMicroCents: estimatedCost(row),
     });
   } else {
-    if (polled && !polled.running) await cancelOnFal(ctx, row);
+    if (polled && !polled.running) await cancelOnProvider(ctx, row);
     later();
   }
 };
@@ -1132,6 +1170,45 @@ const falWebhook = (ctx: OwnerContext, raw: unknown): { received: true; discarde
   return { received: true };
 };
 
+/** BlueMetal's signed event for a finished song: `{type, data: generation}`. */
+const bluemetalWebhook = (ctx: OwnerContext, raw: unknown): { received: true; discarded?: string } => {
+  const { jobId, token, body } = webhookArgs(raw);
+  const row = getRow(ctx.db, jobId);
+  if (!row) return { received: true, discarded: "not_found" };
+  if (!row.webhook_token || !constantTimeEqual(row.webhook_token, token)) {
+    return { received: true, discarded: "bad_token" };
+  }
+  const data = isRecord(body) && isRecord(body.data) ? body.data : {};
+  const requestId = typeof data.id === "string" ? data.id : null;
+  if (!requestId) return { received: true, discarded: "no_generation" };
+  if (row.provider_request_id && requestId !== row.provider_request_id) {
+    return { received: true, discarded: "request_mismatch" };
+  }
+  if (TERMINAL.has(row.status) && row.settled_at !== null) return { received: true, discarded: "terminal" };
+  if (!row.provider_request_id) {
+    ctx.db.run("UPDATE media_jobs SET provider_request_id = ?, updated_at = ? WHERE job_id = ?", requestId, Date.now(), jobId);
+  }
+  const outcome = bluemetalOutcome(data);
+  if (outcome.state === "pending") return { received: true, discarded: "pending" };
+  if (TERMINAL.has(row.status)) {
+    ctx.jobs.schedule(
+      MEDIA_SETTLE_JOB,
+      Date.now(),
+      outcome.state === "succeeded" ? { jobId, result: outcome.payload } : { jobId, failed: true },
+      { id: settleJobId(jobId) },
+    );
+    return { received: true, discarded: "terminal" };
+  }
+  if (outcome.state === "succeeded") {
+    ctx.jobs.schedule(MEDIA_POLL_JOB, Date.now(), { jobId, result: outcome.payload }, { id: pollJobId(jobId) });
+    return { received: true };
+  }
+  if (failJob(ctx, jobId, { message: outcome.message, ...(outcome.code ? { code: outcome.code } : {}) })) {
+    settleJob(ctx, jobId, { chargeMicroCents: 0, outcome: "failed", reachedProvider: true });
+  }
+  return { received: true };
+};
+
 const generateForTurn = async (ctx: OwnerContext, raw: unknown): Promise<MediaGenerateAccepted> => {
   const args = object({
     request: json({ maxBytes: MAX_REQUEST_BYTES }),
@@ -1178,7 +1255,7 @@ const purgeMedia = async (ctx: OwnerContext): Promise<{ pending: boolean }> => {
   );
   for (const row of rows) {
     clearJobs(ctx, row.job_id);
-    if (!TERMINAL.has(row.status)) await cancelOnFal(ctx, row);
+    if (!TERMINAL.has(row.status)) await cancelOnProvider(ctx, row);
   }
   ctx.db.run("DELETE FROM media_jobs");
   const bucket = bucketOf(ctx);
@@ -1247,6 +1324,7 @@ export const mediaDomain = {
   internal: {
     "media.generateForTurn": generateForTurn,
     "media.falWebhook": falWebhook,
+    "media.bluemetalWebhook": bluemetalWebhook,
     "media.lookup": lookup,
     "media.cancelForTurn": (ctx: OwnerContext, raw: unknown) => cancelJob(ctx, lookupArgs(raw)),
     "media.deleteJob": deleteJob,

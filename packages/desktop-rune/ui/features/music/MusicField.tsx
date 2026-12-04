@@ -11,7 +11,7 @@ import { breathingAt, energyAt, type MusicEnergy, type MusicEnvelope } from "./e
  * paused, it holds still; with nothing playing, it lies almost flat.
  */
 
-const LINES = 30;
+const LINES = 24;
 const POINTS = 56;
 /** Seconds between two ridges. */
 const ROW_S = 0.1;
@@ -34,9 +34,10 @@ const noise = (u: number, row: number, bumps: number, salt: number): number => {
 };
 
 const ridge = (row: number, energy: MusicEnergy, width: number, baseline: number, amp: number, still: boolean): string => {
-  const lift = still ? 0.04 : 0.1 + 0.9 * Math.pow(energy.low, 1.3);
-  const grit = still ? 0 : Math.pow(energy.high, 1.1);
-  const scale = still ? 1 : 0.3 + 0.7 * energy.level;
+  // Square roots: quiet passages still read, loud ones don't clip.
+  const lift = still ? 0.04 : 0.12 + 0.88 * Math.sqrt(energy.low);
+  const grit = still ? 0 : Math.sqrt(energy.high);
+  const scale = still ? 1 : 0.25 + 0.75 * Math.sqrt(energy.level);
   let d = "";
   for (let i = 0; i <= POINTS; i += 1) {
     const u = i / POINTS;
@@ -58,6 +59,7 @@ export const MusicField = memo(function MusicField({
   live,
   playing,
   color,
+  ground,
   height,
 }: {
   envelope: MusicEnvelope | null | undefined;
@@ -68,6 +70,8 @@ export const MusicField = memo(function MusicField({
   /** The song is running: the field moves. */
   playing: boolean;
   color: string;
+  /** The surface behind the field: each ridge is filled with it, so it hides the ones behind. */
+  ground: string;
   height: number;
 }) {
   const [width, setWidth] = useState(0);
@@ -77,14 +81,16 @@ export const MusicField = memo(function MusicField({
 
   useEffect(() => {
     if (width === 0) return;
-    const spacing = (height * 0.58) / LINES;
-    const amp = spacing * 5.2;
+    const spacing = (height * 0.6) / LINES;
+    const amp = spacing * 9;
     const bottom = height - 6;
     let frame = 0;
+    // Loops while the song should be playing and is seen; the engine's clock decides whether time
+    // advances (it holds still while the player loads or buffers).
+    const looping = live && playing;
     const draw = () => {
       const c = clock.current;
-      const moving = live && playing && c.playing;
-      const t = moving ? c.time + (performance.now() - c.at) / 1000 : c.time;
+      const t = looping && c.playing ? c.time + (performance.now() - c.at) / 1000 : c.time;
       const still = envelopeRef.current === undefined;
       const head = t / ROW_S;
       const newest = Math.floor(head);
@@ -97,18 +103,20 @@ export const MusicField = memo(function MusicField({
         const baseline = bottom - (k + frac) * spacing;
         // Front ridges are strongest; the field thins toward the back, the newest fades in and the oldest out.
         const depth = 1 - k / LINES;
-        let opacity = 0.1 + 0.9 * depth * depth;
+        let opacity = (still ? 0.5 : 1) * (0.1 + 0.9 * depth * depth);
         if (k === 0) opacity *= Math.min(1, frac * 2.5 + (still ? 1 : 0));
         if (k === LINES - 1) opacity *= 1 - frac;
         if (opacity <= 0.01) continue;
-        paths.push({ d: ridge(row, energy, width, baseline, amp, still), stroke: color, strokeWidth: k < 3 ? 1.4 : 1, opacity, cap: "round" });
+        const d = ridge(row, energy, width, baseline, amp, still);
+        paths.push({ d: `${d}L${width} ${height}L0 ${height}Z`, fill: ground });
+        paths.push({ d, stroke: color, strokeWidth: k < 3 ? 1.4 : 1, opacity, cap: "round" });
       }
       vector.current?.set({ paths });
-      if (moving) frame = requestAnimationFrame(draw);
+      if (looping) frame = requestAnimationFrame(draw);
     };
     draw();
     return () => cancelAnimationFrame(frame);
-  }, [clock, color, height, live, playing, width, envelope]);
+  }, [clock, color, ground, height, live, playing, width, envelope]);
 
   return (
     <box w="full" h={height} clip={0} inert onSize={(r) => setWidth(Math.round(r.w))}>

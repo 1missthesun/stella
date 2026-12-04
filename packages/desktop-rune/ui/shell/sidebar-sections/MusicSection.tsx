@@ -11,7 +11,7 @@ import { Button, Icon, Icons, TextField, useRetainedSurfaceActive, useSurfaceCov
 import { derive, mixOklch, useTokens } from "../../theme";
 
 const TNUM = "'tnum' 1";
-const FIELD_H = 240;
+const FIELD_H = 200;
 const POLL_MS = 250;
 
 const SKIP_ICON: IconData = {
@@ -26,6 +26,7 @@ const useMusicLook = () =>
     base: k.c.textBase,
     weak: k.c.textWeak,
     field: mixOklch(k.c.textStrong, 78, "transparent"),
+    ground: k.c.background,
     track: mixOklch(k.c.textBase, 14, "transparent"),
     chipOn: mixOklch(k.c.foreground, 9, "transparent"),
     chipHover: mixOklch(k.c.foreground, 5, "transparent"),
@@ -103,7 +104,7 @@ export function MusicSection({ active }: { active: boolean }) {
 
   return (
     <col id="music-section" grow={1} minH={0} w="full" scrollY>
-      <col w="full" maxW={680} selfAlign="center" px={28} pt={20} pb={40} gap={28}>
+      <col w="full" maxW={680} selfAlign="center" px={28} pt={16} pb={40} gap={24}>
         <col w="full" gap={18}>
           <MusicField
             envelope={current ? current.envelope ?? null : undefined}
@@ -111,6 +112,7 @@ export function MusicSection({ active }: { active: boolean }) {
             live={shown && !reducedMotion}
             playing={state.playing}
             color={look.field}
+            ground={look.ground}
             height={FIELD_H}
           />
           <NowPlaying song={current} genre={state.genre} making={state.next?.state === "making"} waiting={state.advanceWhenReady} problem={state.problem} />
@@ -148,7 +150,9 @@ const NowPlaying = memo(function NowPlaying({ song, genre, making, waiting, prob
     : !song
       ? making
         ? t("music.makingFirst")
-        : t("music.pickGenre")
+        : genre
+          ? null
+          : t("music.pickGenre")
       : waiting && making
         ? t("music.makingNext")
         : song.steer || null;

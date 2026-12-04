@@ -98,7 +98,7 @@ Signed in: conversations (Settings › Privacy › Save chat history in the clou
 `;
 
 const BROWSER_AND_COMPUTER = (): string => `## In your own browser: Stella for Chrome
-- The Stella for Chrome extension (Chrome, Arc, Brave and Edge) lets Stella work in your browser, signed in as you, in a tab group of her own so your tabs stay yours.
+- The Stella for Chrome extension (Chrome, Arc, Brave and Edge) lets Stella work in your browser, signed in as you, in tabs of her own that close when she is done.
 - Tabs Stella opened for a task close a few minutes after it ends and come back if it resumes; tabs you took over stay open.
 - Settings › General › Stella for Chrome chooses which browser Stella uses when several have the extension.
 

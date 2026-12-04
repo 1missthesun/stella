@@ -427,7 +427,7 @@ export const handleScheduleList = async (
       const row = summarizeJob(matchedJob);
       const spent = isSpentOneShot(matchedJob);
       return {
-        result: formatScheduleList(spent ? [] : [row], [], listArgs, spent ? [row] : []),
+        result: formatScheduleList(spent ? [] : [row], [], listArgs, spent ? [{ ...row, ran: true }] : []),
         details: { action: "list", count: jobs.length + heartbeats.length },
       };
     }

@@ -369,6 +369,8 @@ export type ScheduleListRow = {
   /** An event watch's source, with a webhook's URL and never its secret. */
   on?: ScheduleEventSource;
   enabled: boolean;
+  /** A one-time entry that already ran: kept so its id still resolves, and never fires again. */
+  ran?: true;
   next?: string;
   message?: string;
   prompt?: string;

@@ -524,6 +524,17 @@ const sbplString = (value: string) => `"${value.replace(/\\/g, "\\\\").replace(/
  * Paths stay visible (stat works), contents don't. STELLA_VERIFY_HOME_JAIL=0 turns it off.
  */
 const MAC_DIR_SUFFIX = "stella-test-copy";
+/**
+ * The shared temporary folders (/tmp is /private/tmp). Seatbelt can't tell who made a file there (no owner filter) or
+ * send a path elsewhere, so a copy can't list them, can't read or write what was there when it started (other agents'
+ * and tools' files, other runs), nor what MAC_SHARED_TMP_OTHERS name, while its own new paths (`/tmp/x`, `mktemp -d`,
+ * a clone into /tmp) work as on any Mac. A file another process makes there later under another name is readable only
+ * by its exact path, which the copy can't list.
+ */
+const MAC_SHARED_TMP = ["/private/tmp", "/private/var/tmp"];
+/** Folders agents and tools make in /tmp at any time: Claude Code, Codex, other test copies, launchd and app sockets. */
+const MAC_SHARED_TMP_OTHERS = ["claude-", "codex", "srr-", "com.apple.", "com.openai.", "com.stella.", "cc-socks", "bun-node-", "bunx-"];
+
 const macHomeJail = (runDir: string, { writable, readable, overlays }: { writable: string[]; readable: string[]; overlays: string[] }): { prefix?: string[]; status: string; shared?: string[] } => {
   if (process.env.STELLA_VERIFY_HOME_JAIL === "0") return { prefix: [], status: "off (STELLA_VERIFY_HOME_JAIL=0)" };
   const sandboxExec = "/usr/bin/sandbox-exec";
@@ -541,6 +552,11 @@ const macHomeJail = (runDir: string, { writable, readable, overlays }: { writabl
   const ownUserDirs = ["0", "C", "T"].map((name) => path.join(userDir, name, MAC_DIR_SUFFIX));
   const tmp = path.join(run, "tmp");
   mkdirSync(tmp, { recursive: true, mode: 0o700 });
+  // What is in the shared temporary folders now, but for what MAC_SHARED_TMP_OTHERS already covers.
+  const sharedTmpEntries = (dir: string) => {
+    try { return readdirSync(dir).filter((name) => !MAC_SHARED_TMP_OTHERS.some((prefix) => name.startsWith(prefix))).map((name) => path.join(dir, name)); } catch { return []; }
+  };
+  const sbplRegex = (dir: string, prefixes: string[]) => `#"^${dir.replace(/[.]/g, "\\.")}/(${prefixes.map((prefix) => prefix.replace(/[.+*?()[\]{}|^$\\]/g, "\\$&")).join("|")})"`;
   const paths = (list: string[]) => list.map((entry) => `(subpath ${sbplString(entry)})`).join(" ");
   const rule = (verb: "allow" | "deny", ops: string, list: string[]) => (list.length ? [`(${verb} ${ops} ${paths(list)})`] : []);
   // The last rule that matches wins.
@@ -549,6 +565,9 @@ const macHomeJail = (runDir: string, { writable, readable, overlays }: { writabl
     "(allow default)",
     // Other runs (other copies' homes and data) too; this run's own folder is allowed below.
     ...rule("deny", "file-read-data file-write*", [realHome, "/Volumes", path.dirname(run), userDir]),
+    `(deny file-read-data ${MAC_SHARED_TMP.map((dir) => `(literal ${sbplString(dir)})`).join(" ")})`,
+    ...rule("deny", "file-read-data file-write*", MAC_SHARED_TMP.flatMap((dir) => sharedTmpEntries(dir))),
+    `(deny file-read-data file-write* ${MAC_SHARED_TMP.map((dir) => `(regex ${sbplRegex(dir, MAC_SHARED_TMP_OTHERS)})`).join(" ")})`,
     ...rule("allow", "file-read-data file-write*", ownUserDirs),
     ...rule("allow", "file-read-data", [...MAC_HOME_READABLE.map((name) => path.join(realHome, name)).filter(existsSync), ...shared]),
     ...rule("allow", "file-read-data file-write*", [run, ...existing(overlays), ...existing(writable)]),
@@ -558,10 +577,11 @@ const macHomeJail = (runDir: string, { writable, readable, overlays }: { writabl
   writeFileSync(file, profile);
   // Chrome and xcrun (/usr/bin/git and the other developer-tool shims) take neither TMPDIR nor the suffix: Chrome's
   // singleton socket would go to the closed account T folder (it exits with 21) and xcrun warns on every call that it
-  // can't write its cache there. MAC_CHROMIUM_TMPDIR and xcrun_db are their own.
-  const prefix = ["/usr/bin/env", `DIRHELPER_USER_DIR_SUFFIX=${MAC_DIR_SUFFIX}`, `TMPDIR=${tmp}/`, `MAC_CHROMIUM_TMPDIR=${tmp}`, `xcrun_db=${path.join(tmp, "xcrun_db")}`, sandboxExec, "-f", file];
-  const probe = spawnSync(prefix[0]!, [...prefix.slice(1), "/bin/sh", "-c", `ls ${shellQuote(realHome)} >/dev/null 2>&1 && exit 3; ls ${shellQuote(path.join(userDir, "T"))} >/dev/null 2>&1 && exit 4; exit 0`], { encoding: "utf8", timeout: 10_000 });
-  if (probe.status !== 0) return { status: `sandbox-exec failed: ${probe.status === 3 ? "the real home stayed readable" : probe.status === 4 ? "the account's temporary folder stayed readable" : (probe.stderr || probe.error?.message || `exit ${probe.status}`).trim()}` };
+  // can't write its cache there. MAC_CHROMIUM_TMPDIR and xcrun_db are their own; Claude Code's is CLAUDE_CODE_TMPDIR
+  // (else /tmp/claude-<uid>, which is closed).
+  const prefix = ["/usr/bin/env", `DIRHELPER_USER_DIR_SUFFIX=${MAC_DIR_SUFFIX}`, `TMPDIR=${tmp}/`, `MAC_CHROMIUM_TMPDIR=${tmp}`, `xcrun_db=${path.join(tmp, "xcrun_db")}`, `CLAUDE_CODE_TMPDIR=${tmp}`, sandboxExec, "-f", file];
+  const probe = spawnSync(prefix[0]!, [...prefix.slice(1), "/bin/sh", "-c", `ls ${shellQuote(realHome)} >/dev/null 2>&1 && exit 3; ls ${shellQuote(path.join(userDir, "T"))} >/dev/null 2>&1 && exit 4; ls /tmp/ >/dev/null 2>&1 && exit 5; exit 0`], { encoding: "utf8", timeout: 10_000 });
+  if (probe.status !== 0) return { status: `sandbox-exec failed: ${probe.status === 3 ? "the real home stayed readable" : probe.status === 4 ? "the account's temporary folder stayed readable" : probe.status === 5 ? "/tmp stayed listable" : (probe.stderr || probe.error?.message || `exit ${probe.status}`).trim()}` };
   return { prefix, status: "on", shared };
 };
 

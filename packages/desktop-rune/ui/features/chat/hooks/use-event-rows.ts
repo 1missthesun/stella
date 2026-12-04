@@ -21,7 +21,8 @@ import type { MessageRecord } from "@stella/contracts/local-chat";
 import { isOrchestratorReservedBuiltinAgentId } from "@stella/contracts/agent-runtime";
 import { isOfficePreviewRef } from "@stella/contracts/office-preview";
 import { parseReminderMark } from "@stella/contracts/reminders";
-import { parseWelcomeMark, welcomeText } from "@stella/contracts/welcome-message";
+import { parseWelcomeMark } from "@stella/contracts/welcome-message";
+import { welcomeTextHere } from "@/features/welcome/welcome-text";
 import { parseScheduleNoticeCard } from "@stella/contracts/schedule-notice";
 import {
   collectTurnSourceDiffPayloads,
@@ -912,7 +913,7 @@ export function useEventRows(opts: UseEventRowsOptions): UseEventRowsResult {
         const row: AssistantRowViewModel = {
           kind: "assistant",
           id: stableKey,
-          text: voiceSession ? "" : welcome ? welcomeText(welcome) : text,
+          text: voiceSession ? "" : welcome ? welcomeTextHere(welcome) : text,
           timestampMs: message.timestamp,
           cacheKey: stableKey,
           sourceMessageId: message._id,

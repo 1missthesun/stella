@@ -1,6 +1,7 @@
 import { memo, useContext } from "react";
 import { ChatMessagesContext } from "@/context/chat-messages-context";
-import { MEET_STELLA_GUIDE_TITLE, welcomeText, type WelcomeMark } from "@stella/contracts/welcome-message";
+import { MEET_STELLA_GUIDE_TITLE, type WelcomeMark } from "@stella/contracts/welcome-message";
+import { welcomeTextHere } from "@/features/welcome/welcome-text";
 import { openMeetStellaGuide } from "@/features/welcome/open-meet-stella-guide";
 import { STELLA_SEND_MESSAGE_EVENT } from "@/shared/lib/stella-send-message";
 import { Markdown } from "../../chat/Markdown";
@@ -59,7 +60,7 @@ export const WelcomeMessage = memo(function WelcomeMessage({ mark, conversationI
   const guide = mark?.guide;
   return (
     <col w="full" gap={0} id="welcome-message">
-      <Markdown text={welcomeText(mark)} cacheKey={guide ? `welcome:${guide.id}` : "welcome"} hideHorizontalRules />
+      <Markdown text={welcomeTextHere(mark)} cacheKey={guide ? `welcome:${guide.id}` : "welcome"} hideHorizontalRules />
       {guide ? (
         <col w="full" gap={8} mt={12} mb={4}>
           {guide.needsTopModel ? (

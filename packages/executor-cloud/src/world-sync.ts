@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { Readable } from "node:stream";
 import { setTimeout as delay } from "node:timers/promises";
@@ -125,6 +125,9 @@ const asError = (error: unknown): Error =>
 const statePaths = (root: string) => ({
   marker: worldSyncMarkerPath(root),
   index: path.join(path.dirname(root), ".stella-world-index.json"),
+  // A save sent but not confirmed: its id and the listing it carried (cloud-builder world-materialization removes it
+  // with the index when the tree is replaced).
+  pendingPush: path.join(path.dirname(root), ".stella-world-pending-push.json"),
   // The restore's entries for large files it is still fetching in the background (cloud-builder
   // `WORLD_DEFERRED_INDEX_NAME`): their sums, so the first scan never opens one, which would wait for it.
   deferredIndex: path.join(path.dirname(root), ".stella-world-deferred-index.json"),
@@ -1294,6 +1297,55 @@ const uploadMissingBlobs = async (
   if (fallback.length > 0) await uploadBatches(root, access, batchWorldBlobUploads(fallback));
 };
 
+type PendingPush = { pushId: string; view: string | null; createdAt: number; index: WorldIndex };
+
+/** Receipts last a day on the world; past half that, an unconfirmed save is not asked about. */
+const PENDING_PUSH_MAX_AGE_MS = 12 * 3_600_000;
+
+/**
+ * Settles a save whose every answer was lost (retries ran out, or the sandbox's executor restarted) before another is
+ * worked out. Asking applies nothing: a save that landed makes its listing the new baseline, so its changes are not
+ * sent again over what other tasks saved since; one that never landed is dropped, and the next save sends the files
+ * as they are now.
+ */
+const resolvePendingPush = async (
+  root: string,
+  access: WorldSyncAccess,
+  marker: WorldMarker,
+): Promise<WorldMarker> => {
+  const file = statePaths(root).pendingPush;
+  const pending = await readFile(file, "utf8")
+    .then((text) => JSON.parse(text) as PendingPush)
+    .catch(() => null);
+  if (!pending) return marker;
+  let next = marker;
+  if (
+    typeof pending.pushId === "string" &&
+    pending.view === (marker.view ?? null) &&
+    Date.now() - pending.createdAt < PENDING_PUSH_MAX_AGE_MS
+  ) {
+    const answer = await withWorldRetry(async () => {
+      const requestHeaders = headers(access);
+      requestHeaders.set("content-type", "application/json");
+      const response = await fetch(routeUrl(access, "push"), {
+        method: "POST",
+        headers: requestHeaders,
+        body: JSON.stringify({ entries: [], deleted: [], pushId: pending.pushId, lookup: true }),
+      });
+      return await worldJson(response, "World save lookup");
+    });
+    if (answer.known === true) {
+      await writeIndex(root, pending.index);
+      if (answer.previousRevision === marker.revision && Number.isSafeInteger(answer.revision)) {
+        next = { ...marker, revision: Number(answer.revision) };
+        await writeWorldMarker(root, next);
+      }
+    }
+  }
+  await rm(file, { force: true });
+  return next;
+};
+
 export type WorldPushResult = WorldMarker & {
   /** Files left out of the save because they are over the per-file limit; everything else was saved. */
   notSaved?: readonly string[];
@@ -1304,13 +1356,14 @@ export const pushWorldProjection = async (args: {
   access: WorldSyncAccess;
 }): Promise<WorldPushResult> =>
   await timed("push", () => withWorldSyncLock(args.root, async () => {
-    const marker = await readWorldMarker(args.root);
     const view = worldCapabilityView(args.access.capability);
-    if (view !== undefined && marker.view !== view) {
+    const current = await readWorldMarker(args.root);
+    if (view !== undefined && current.view !== view) {
       throw new Error(
         "This workspace holds another task's files, so nothing was saved from it.",
       );
     }
+    const marker = await resolvePendingPush(args.root, args.access, current);
     const stored = await readIndex(statePaths(args.root).index);
     if (!stored?.complete) {
       throw new Error(
@@ -1346,6 +1399,13 @@ export const pushWorldProjection = async (args: {
     );
     // One id for this save across every retry, so a retry of a save that landed is not applied twice.
     const pushId = randomUUID();
+    // On disk before it is sent, so a save whose answers are all lost is settled before the next (see above).
+    await writeJsonAtomic(statePaths(args.root).pendingPush, {
+      pushId,
+      view: marker.view ?? null,
+      createdAt: Date.now(),
+      index: projection.index,
+    } satisfies PendingPush);
     let pushed = await withWorldRetry(() => postChanges(args.access, { entries, deleted, pushId }));
     while (pushed.missingBlobs.length > 0) {
       const uploads = pushed.missingBlobs.map((sha256) => {
@@ -1363,6 +1423,7 @@ export const pushWorldProjection = async (args: {
         : marker;
     await writeIndex(args.root, projection.index);
     await writeWorldMarker(args.root, nextMarker);
+    await rm(statePaths(args.root).pendingPush, { force: true });
     return { ...nextMarker, ...notSaved };
   }));
 

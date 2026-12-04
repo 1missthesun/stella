@@ -328,6 +328,10 @@ export class WorldStore extends DurableObject<Env> {
     await this.env.BACKUP_BUCKET.delete(`${dependencyBackupPrefix(name)}${backup.record.id}.tar.zst`);
   }
 
+  pushReceiptLookup(pushId: string) {
+    return this.world.pushReceiptLookup(pushId);
+  }
+
   async pushChanges(
     input: {
       entries: WorldListingEntry[];
@@ -412,7 +416,7 @@ export class WorldStore extends DurableObject<Env> {
     }
     await this.world.collectGarbage(100);
     await this.scheduleGcAlarm(this.world.nextGcAlarmAt());
-    if (this.world.saves().length > 0 || this.world.hasBlobParts() || this.world.hasR2Uploads() || this.#containerStateKeys().length > 0) {
+    if (this.world.saves().length > 0 || this.world.hasBlobParts() || this.world.hasR2Uploads() || this.world.hasR2Garbage() || this.#containerStateKeys().length > 0) {
       await this.scheduleGcAlarm(now + SAVES_SWEEP_EVERY_MS);
     }
   }

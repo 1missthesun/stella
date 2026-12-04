@@ -2069,6 +2069,14 @@ export class WorldSqlStore implements WorldToolFileApi {
     }
   }
 
+  /** Whether a save landed, without applying anything: its sender lost every answer and asks before saving again. */
+  pushReceiptLookup(pushId: string): { known: true; revision: number; previousRevision: number } | { known: false } {
+    const receipt = this.pushReceipt(pushId);
+    return receipt
+      ? { known: true, revision: receipt.revision, previousRevision: receipt.previous_revision }
+      : { known: false };
+  }
+
   private pushReceipt(pushId: string): { revision: number; previous_revision: number } | null {
     return (
       this.sql
@@ -2096,6 +2104,10 @@ export class WorldSqlStore implements WorldToolFileApi {
     this.sql.exec("DELETE FROM world_push_receipts WHERE created_at < ?", this.now() - 86_400_000);
   }
 
+  hasR2Garbage(): boolean {
+    return this.sql.exec("SELECT 1 FROM world_r2_garbage LIMIT 1").toArray().length > 0;
+  }
+
   hasR2Uploads(): boolean {
     return this.sql.exec("SELECT 1 FROM world_r2_uploads LIMIT 1").toArray().length > 0;
   }
@@ -2108,12 +2120,16 @@ export class WorldSqlStore implements WorldToolFileApi {
         this.now() - WORLD_R2_UPLOAD_TTL_MS,
       )
       .toArray();
+    // Retired in one step before any wait: a finish arriving meanwhile finds no upload and indexes nothing. The upload
+    // may have completed unindexed, so its object is queued for deletion unless the blob is indexed at that key.
     for (const row of stale) {
-      // The upload may have completed without being indexed, so its object goes too, unless the blob is indexed there.
-      await this.abortR2Upload(row);
-      if (this.blobRow(row.sha256)?.r2_key !== row.r2_key) await this.bucket.delete(row.r2_key);
       this.sql.exec("DELETE FROM world_r2_uploads WHERE sha256 = ? AND upload_id = ?", row.sha256, row.upload_id);
+      if (this.blobRow(row.sha256)?.r2_key !== row.r2_key) {
+        this.sql.exec("INSERT OR IGNORE INTO world_r2_garbage(r2_key) VALUES (?)", row.r2_key);
+      }
     }
+    for (const row of stale) await this.abortR2Upload(row);
+    await this.deleteR2Garbage(stale.length);
     return stale.length;
   }
 

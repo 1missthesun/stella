@@ -397,9 +397,10 @@ export const boundedIngressRequest = async (
 
 const parseWorldPush = (
   value: unknown,
-): { entries: WorldListingEntry[]; deleted: string[]; pushId?: string } | null => {
+): { entries: WorldListingEntry[]; deleted: string[]; pushId?: string; lookup?: true } | null => {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-  const { entries, deleted, pushId } = value as Record<string, unknown>;
+  const { entries, deleted, pushId, lookup } = value as Record<string, unknown>;
+  if (lookup !== undefined && (lookup !== true || typeof pushId !== "string")) return null;
   if (pushId !== undefined && (typeof pushId !== "string" || !/^[A-Za-z0-9_-]{8,64}$/u.test(pushId))) return null;
   if (!Array.isArray(entries) || entries.length > 200_000) return null;
   if (
@@ -436,7 +437,12 @@ const parseWorldPush = (
       ...(typeof row.target === "string" ? { target: row.target } : {}),
     });
   }
-  return { entries: parsed, deleted: deleted as string[], ...(typeof pushId === "string" ? { pushId } : {}) };
+  return {
+    entries: parsed,
+    deleted: deleted as string[],
+    ...(typeof pushId === "string" ? { pushId } : {}),
+    ...(lookup === true ? { lookup: true as const } : {}),
+  };
 };
 
 /**
@@ -704,6 +710,8 @@ export const handleWorldRoute = async (
   }
   const changes = parseWorldPush(await request.json().catch(() => null));
   if (!changes) return json({ error: "Malformed world changes." }, 400);
+  // Only asks whether a save landed; applies nothing.
+  if (changes.lookup && changes.pushId) return json(await stub.pushReceiptLookup(changes.pushId));
   const pushed = await stub.pushChanges(changes, view);
   // Senders use the direct R2 upload route only when the world says it has one.
   return json({ ok: pushed.missingBlobs.length === 0, ...pushed, directUploads: true });

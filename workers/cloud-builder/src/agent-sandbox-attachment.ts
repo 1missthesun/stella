@@ -92,6 +92,8 @@ const BRIDGE_SETTLE_WAIT_MS = 10_000;
 // sandbox Durable Object to come back after a deploy.
 const EXCHANGE_RECOVERY_WAITS_MS = [250, 1_000, 2_000, 4_000, 8_000, 15_000, 30_000] as const;
 
+const EXCHANGE_PROBE_TIMEOUT_MS = 15_000;
+
 const OUTCOME_UNKNOWN =
   "The workspace did not return a verified result for that call, so whether it ran is unknown. It was not run again; check its effects before repeating it.";
 
@@ -284,6 +286,7 @@ export const createAgentSandboxAttachment = (
 
   const roundTrip = async (
     frame: AttachedToolRequest | AttachedToolControlRequest,
+    options: { timeoutMs?: number } = {},
   ): Promise<unknown> => {
     const session = requireSession();
     if (!daemonDirectory) {
@@ -302,6 +305,7 @@ export const createAgentSandboxAttachment = (
           "x-stella-attached-token": httpBridge.token,
         },
         body: encodeAttachedToolFrame(frame),
+        ...(options.timeoutMs ? { timeoutMs: options.timeoutMs } : {}),
       });
       if (!response.ok) {
         throw new AttachedToolHostUnavailableError(
@@ -664,7 +668,10 @@ export const createAgentSandboxAttachment = (
           deps.context.assertActive();
           if (daemonLost) return null;
           try {
-            const response = parseAttachedToolResponse(await roundTrip(resumed));
+            // A resume is answered at once from the call's record, so a probe that hangs is a broken connection.
+            const response = parseAttachedToolResponse(
+              await roundTrip(resumed, { timeoutMs: EXCHANGE_PROBE_TIMEOUT_MS }),
+            );
             return attachedToolResponseMatches(request, response) ? response : null;
           } catch {
             // Still unreachable; wait longer and ask again.
@@ -711,15 +718,17 @@ export const createAgentSandboxAttachment = (
               status: recovered.status,
               error: error instanceof Error ? error.message : String(error),
             });
-            return recovered;
+            // Checked below like any answer: matching call, and whether the daemon is gone.
+            response = recovered;
+          } else {
+            // The request may have reached the daemon; never report success or
+            // re-run it, and keep the lease for sibling calls.
+            deps.emitEvent?.("attached_exchange_unverified", {
+              toolCallId: request.toolCallId,
+              error: error instanceof Error ? error.message : String(error),
+            });
+            return failed(OUTCOME_UNKNOWN);
           }
-          // The request may have reached the daemon; never report success or
-          // re-run it, and keep the lease for sibling calls.
-          deps.emitEvent?.("attached_exchange_unverified", {
-            toolCallId: request.toolCallId,
-            error: error instanceof Error ? error.message : String(error),
-          });
-          return failed(OUTCOME_UNKNOWN);
         }
         if (!attachedToolResponseMatches(request, response)) {
           deps.emitEvent?.("attached_exchange_mismatch", {

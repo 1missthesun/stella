@@ -5543,6 +5543,7 @@ static Outcome supervise(const char *electron_bin) {
         int rune = g_engine_bin && !strcmp(electron_bin, g_engine_bin);
         setup_startup_begin(&g_setup_startup, NULL, rune ? (g_engine_version ? g_engine_version : "other") : NULL);
     }
+    setup_startup_head(&g_setup_startup, spawned_head);
     e = electron_spawn(electron_bin, &err);
     if (!e) {
         g_setup_startup.termination = "spawn-failed";

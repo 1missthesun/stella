@@ -1416,6 +1416,7 @@ final class Launcher {
             // Every start's ending is kept too: a version Stella goes back from carries it (returnToKnownGood).
             setupStartup = SetupStartup(appRelease: nil, engineVersion: engine?.version)
         }
+        setupStartup?.head = spawnedHead
         let child = engine == nil ? "Electron" : "stella-engine"
         let process: ElectronProcess
         do {

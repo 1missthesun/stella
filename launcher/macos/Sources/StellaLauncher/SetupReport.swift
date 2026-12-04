@@ -9,6 +9,8 @@ struct SetupStartup {
     private(set) var phase = "launching"
     /// Stella said ready (not sent with setup counts; an update's note says "ready" for it).
     var ready = false
+    /// The commit this start ran (HEAD at spawn; empty for a bundle); only matched locally.
+    var head = ""
 
     init(appRelease: String?, engineVersion: String?) {
         self.appRelease = Self.revision(appRelease, lengths: [40, 64])
@@ -29,9 +31,12 @@ struct SetupStartup {
     static let returnedFromNote = "stella-returned-from.json"
 
     static func note(_ startup: SetupStartup?, commit: String) -> String {
-        let phase = startup.map { $0.ready ? "ready" : $0.phase } ?? "not-started"
-        return "{\"commit\":\"\(commit)\",\"termination\":\"\(startup?.termination ?? "none")\","
-            + "\"phase\":\"\(phase)\",\"engine\":\"\(startup?.engineVersion ?? "none")\"}\n"
+        // Only a start of that very commit says how it ended: any other (the checkout moved on after it, a recovery
+        // window chosen later) reads as not-started.
+        let run = startup.flatMap { !$0.head.isEmpty && $0.head == commit ? $0 : nil }
+        let phase = run.map { $0.ready ? "ready" : $0.phase } ?? "not-started"
+        return "{\"commit\":\"\(commit)\",\"termination\":\"\(run?.termination ?? "none")\","
+            + "\"phase\":\"\(phase)\",\"engine\":\"\(run?.engineVersion ?? "none")\"}\n"
     }
 
     mutating func advance(_ phase: String?) {

@@ -79,6 +79,7 @@ typedef struct {
     const char *termination;
     const char *phase;
     int ready; /* Stella said ready (not sent with setup counts; an update's note says "ready" for it) */
+    char head[65]; /* the commit this start ran (HEAD at spawn; empty for a bundle); only matched locally */
 } SetupStartup;
 
 static void setup_startup_revision(char out[13], const char *revision, int app) {
@@ -100,15 +101,24 @@ static void setup_startup_begin(SetupStartup *startup, const char *app_release, 
     startup->termination = "other";
     startup->phase = "launching";
     startup->ready = 0;
+    startup->head[0] = 0;
+}
+
+static void setup_startup_head(SetupStartup *startup, const char *head) {
+    size_t n = head ? strlen(head) : 0;
+    if (n >= sizeof startup->head) n = 0;
+    memcpy(startup->head, head ? head : "", n);
+    startup->head[n] = 0;
 }
 
 /* The launcher's note of how the start it went back from ended, written beside refs/stella/returned-from as
  * <checkout's git dir>/stella-returned-from.json; the app adds it to its update_outcome would_not_start count
  * (packages/desktop-rune/main/observability/update-outcomes.ts, UpdateStart in the telemetry contract). Only the
- * values above and the commit left; no start yet reads as not-started. */
+ * values above and the commit left. Only a start of that very commit says how it ended: any other (the checkout
+ * moved on after it, a recovery window chosen later) reads as not-started. */
 #define RETURNED_FROM_NOTE "stella-returned-from.json"
 static int setup_startup_note(char *out, size_t size, const SetupStartup *startup, const char *commit) {
-    int started = startup && startup->phase;
+    int started = startup && startup->phase && startup->head[0] && !strcmp(startup->head, commit);
     int n = snprintf(out, size, "{\"commit\":\"%s\",\"termination\":\"%s\",\"phase\":\"%s\",\"engine\":\"%s\"}\n",
                      commit, started ? startup->termination : "none",
                      !started ? "not-started" : startup->ready ? "ready" : startup->phase,

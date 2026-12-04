@@ -6344,6 +6344,7 @@ static Outcome supervise(const wstring &electron) {
         // Every start's ending is kept too: a version Stella goes back from carries it (returnToKnownGood).
         setup_startup_begin(&gSetupStartup, "", isEngine(electron) ? gEngineVersion.c_str() : nullptr);
     }
+    setup_startup_head(&gSetupStartup, spawnedHead.c_str());
     std::unique_ptr<ElectronProcess> process;
     try {
         process.reset(new ElectronProcess(electron, P.app(), P.electronLog()));

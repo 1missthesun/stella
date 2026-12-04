@@ -82,10 +82,54 @@ export interface StellaToolHost {
   run(call: StellaToolCall, context: Context, onHeld?: (held: boolean) => void): Promise<StellaToolOutcome>;
 }
 
+const cloneJsonValue = (
+  value: unknown,
+  seen?: Set<object>,
+): JsonValue | undefined => {
+  if (value === null || typeof value === "string" || typeof value === "boolean") {
+    return value;
+  }
+  if (typeof value === "number") {
+    return Number.isFinite(value) ? value : null;
+  }
+  if (typeof value === "bigint") {
+    throw new TypeError("BigInt cannot be serialized as JSON");
+  }
+  if (typeof value !== "object") return undefined;
+  if (typeof (value as { toJSON?: unknown }).toJSON === "function") {
+    const serialized = JSON.stringify(value);
+    return serialized === undefined ? undefined : (JSON.parse(serialized) as JsonValue);
+  }
+  const active = seen ?? new Set<object>();
+  if (active.has(value)) {
+    throw new TypeError("Circular structure");
+  }
+  active.add(value);
+  try {
+    if (Array.isArray(value)) {
+      const out: JsonValue[] = new Array(value.length);
+      for (let i = 0; i < value.length; i++) {
+        const entry = cloneJsonValue(value[i], active);
+        out[i] = entry === undefined ? null : entry;
+      }
+      return out;
+    }
+    const out: Record<string, JsonValue> = {};
+    for (const key in value) {
+      if (!Object.hasOwn(value, key)) continue;
+      const entry = cloneJsonValue((value as Record<string, unknown>)[key], active);
+      if (entry !== undefined) out[key] = entry;
+    }
+    return out;
+  } finally {
+    active.delete(value);
+  }
+};
+
 const jsonDetails = (details: unknown): JsonValue | undefined => {
   if (details === undefined) return undefined;
   try {
-    return JSON.parse(JSON.stringify(details)) as JsonValue;
+    return cloneJsonValue(details);
   } catch {
     return undefined;
   }

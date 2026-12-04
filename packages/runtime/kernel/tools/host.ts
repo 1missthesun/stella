@@ -46,6 +46,7 @@ import {
   sanitizeToolError,
   sanitizeToolResult,
   sanitizeToolVisibleText,
+  TOOL_RESULT_SANITIZED,
 } from "./safety.js";
 import {
   redactSecureValues,
@@ -132,26 +133,45 @@ const isAgentControlToolWithheld = (
 ): boolean =>
   parentOwned === true && AGENT_CONTROL_TOOL_NAMES.includes(toolName);
 
+const isReplToolReachable = (
+  tool: ToolMetadata,
+  allowedNames: ReadonlySet<string>,
+  connectorProvider: string | undefined,
+  agentType: string | undefined,
+  parentOwned: boolean,
+): boolean => {
+  if (NODE_REPL_EXCLUDED_TOOL_NAMES.has(tool.name)) return false;
+  if (!allowedNames.has(tool.name)) return false;
+  if (toolRequiresExplicitApproval(tool.approval)) return false;
+  if (!isAgentAllowedForTool(tool, agentType)) return false;
+  if (isAgentControlToolWithheld(tool.name, parentOwned)) return false;
+  const requiredProvider = tool.demoted?.requiredConnectorProvider;
+  if (requiredProvider && requiredProvider !== connectorProvider) {
+    return false;
+  }
+  return true;
+};
+
 export const collectReplSearchableTools = (
   tools: Iterable<ToolMetadata>,
   context: ToolContext,
 ): ToolMetadata[] => {
   const allowedNames = new Set(context.allowedToolNames ?? []);
   const connectorProvider = context.connectorDeliveryTarget?.provider;
+  const parentOwned = Boolean(context.parentAgentId);
   const reachable: ToolMetadata[] = [];
   for (const tool of tools) {
-    if (NODE_REPL_EXCLUDED_TOOL_NAMES.has(tool.name)) continue;
-    if (!allowedNames.has(tool.name)) continue;
-    if (toolRequiresExplicitApproval(tool.approval)) continue;
-    if (!isAgentAllowedForTool(tool, context.agentType)) continue;
-    if (isAgentControlToolWithheld(tool.name, Boolean(context.parentAgentId))) {
-      continue;
+    if (
+      isReplToolReachable(
+        tool,
+        allowedNames,
+        connectorProvider,
+        context.agentType,
+        parentOwned,
+      )
+    ) {
+      reachable.push(tool);
     }
-    const requiredProvider = tool.demoted?.requiredConnectorProvider;
-    if (requiredProvider && requiredProvider !== connectorProvider) {
-      continue;
-    }
-    reachable.push(tool);
   }
   return reachable;
 };
@@ -299,56 +319,105 @@ export const createToolHost = ({
   const getNodeReplRegistry = (): Promise<NodeReplKernelRegistry> => {
     if (nodeReplRegistryPromise) return nodeReplRegistryPromise;
     nodeReplRegistryPromise = (async () => {
-      const [
-        { NodeReplKernelRegistry: Registry },
-        { TaskTabs },
-        connectClient,
-        platformModules,
-      ] = await Promise.all([
-        import("../computer-use/kernel.js"),
-        import("../browser-use/task-tabs.js"),
-        codeConnectClient
-          ? Promise.resolve(codeConnectClient)
-          : import("../connectors/connect-service.js").then(
-              ({ createReplConnectClient }) =>
-                createReplConnectClient({
-                  stellaAppDir: stateRoot,
-                  ...(cliBridgeSocketPath ? { cliBridgeSocketPath } : {}),
-                  ...(deviceId ? { deviceId } : {}),
-                  reservedToolNames: () => new Set(toolCatalog.keys()),
-                  onBridgeUnreachable: (message) =>
-                    logError("code connect bridge unreachable", message),
-                }),
-            ),
-        process.platform === "win32"
-          ? Promise.all([
-              import("../computer-use/windows-session.js"),
-              import("../cli/stella-computer-windows.js"),
-            ]).then(([win, winCli]) => ({
-              kind: "win32" as const,
-              createWindowsComputerUseSession: win.createWindowsComputerUseSession,
-              cleanupWindowsStellaComputerSessionDaemon:
-                winCli.cleanupWindowsStellaComputerSessionDaemon,
-            }))
-          : process.platform === "darwin"
-            ? import("../computer-use/stella-computer-executor.js").then(
-                (mac) => ({
-                  kind: "darwin" as const,
-                  createMacComputerUseSession: mac.createMacComputerUseSession,
-                  releaseMacStellaComputerSession:
-                    mac.releaseMacStellaComputerSession,
-                }),
-              )
-            : !browserSessionFactory && process.platform === "linux"
-              ? import("../computer-use/linux-session.js").then((linux) => ({
-                  kind: "linux" as const,
-                  createLinuxComputerUseSession:
-                    linux.createLinuxComputerUseSession,
-                  releaseLinuxComputerSession:
-                    linux.releaseLinuxComputerSession,
-                }))
-              : Promise.resolve({ kind: "other" as const }),
-      ]);
+      const [{ NodeReplKernelRegistry: Registry }, { TaskTabs }] =
+        await Promise.all([
+          import("../computer-use/kernel.js"),
+          import("../browser-use/task-tabs.js"),
+        ]);
+
+      // Lazy connector client: avoids importing connect-service (and its 25+ modules) on cells that never touch connectors.
+      let loadedConnectClientPromise: Promise<
+        import("../connectors/connect-service.js").ReplConnectClient
+      > | null = null;
+      const loadConnectClient = () =>
+        (loadedConnectClientPromise ??= import(
+          "../connectors/connect-service.js"
+        ).then(({ createReplConnectClient }) =>
+          createReplConnectClient({
+            stellaAppDir: stateRoot,
+            ...(cliBridgeSocketPath ? { cliBridgeSocketPath } : {}),
+            ...(deviceId ? { deviceId } : {}),
+            reservedToolNames: () => new Set(toolCatalog.keys()),
+            onBridgeUnreachable: (message) =>
+              logError("code connect bridge unreachable", message),
+          }),
+        ));
+      const createLazyConnectClient = (
+        resolveClient: () => Promise<
+          import("../connectors/connect-service.js").ReplConnectClient
+        >,
+      ): import("../connectors/connect-service.js").ReplConnectClient => ({
+        discover: async (query) => (await resolveClient()).discover(query),
+        connectors: async () => (await resolveClient()).connectors(),
+        addMcp: async (opts) => (await resolveClient()).addMcp(opts),
+        remove: async (id) => (await resolveClient()).remove(id),
+        tools: async () => (await resolveClient()).tools(),
+        callTool: async (name, args) =>
+          (await resolveClient()).callTool(name, args),
+        forCaller: (caller, run) =>
+          createLazyConnectClient(async () => {
+            const base = await resolveClient();
+            return base.forCaller?.(caller, run) ?? base;
+          }),
+      });
+      const connectClient =
+        codeConnectClient ?? createLazyConnectClient(loadConnectClient);
+
+      // Lazy platform computer-use session modules: only loaded when a cell actually invokes sky.*.
+      type LoadedPlatformModules =
+        | {
+            kind: "win32";
+            createWindowsComputerUseSession: typeof import("../computer-use/windows-session.js").createWindowsComputerUseSession;
+            cleanupWindowsStellaComputerSessionDaemon: typeof import("../cli/stella-computer-windows.js").cleanupWindowsStellaComputerSessionDaemon;
+          }
+        | {
+            kind: "darwin";
+            createMacComputerUseSession: typeof import("../computer-use/stella-computer-executor.js").createMacComputerUseSession;
+            releaseMacStellaComputerSession: typeof import("../computer-use/stella-computer-executor.js").releaseMacStellaComputerSession;
+          }
+        | {
+            kind: "linux";
+            createLinuxComputerUseSession: typeof import("../computer-use/linux-session.js").createLinuxComputerUseSession;
+            releaseLinuxComputerSession: typeof import("../computer-use/linux-session.js").releaseLinuxComputerSession;
+          }
+        | { kind: "other" };
+      let platformModulesPromise: Promise<LoadedPlatformModules> | null = null;
+      const loadPlatformModules = (): Promise<LoadedPlatformModules> => {
+        if (platformModulesPromise) return platformModulesPromise;
+        platformModulesPromise =
+          process.platform === "win32"
+            ? Promise.all([
+                import("../computer-use/windows-session.js"),
+                import("../cli/stella-computer-windows.js"),
+              ]).then(([win, winCli]) => ({
+                kind: "win32" as const,
+                createWindowsComputerUseSession:
+                  win.createWindowsComputerUseSession,
+                cleanupWindowsStellaComputerSessionDaemon:
+                  winCli.cleanupWindowsStellaComputerSessionDaemon,
+              }))
+            : process.platform === "darwin"
+              ? import("../computer-use/stella-computer-executor.js").then(
+                  (mac) => ({
+                    kind: "darwin" as const,
+                    createMacComputerUseSession:
+                      mac.createMacComputerUseSession,
+                    releaseMacStellaComputerSession:
+                      mac.releaseMacStellaComputerSession,
+                  }),
+                )
+              : !browserSessionFactory && process.platform === "linux"
+                ? import("../computer-use/linux-session.js").then((linux) => ({
+                    kind: "linux" as const,
+                    createLinuxComputerUseSession:
+                      linux.createLinuxComputerUseSession,
+                    releaseLinuxComputerSession:
+                      linux.releaseLinuxComputerSession,
+                  }))
+                : Promise.resolve({ kind: "other" as const });
+        return platformModulesPromise;
+      };
+
       const listConnectorTools = () =>
         connectClient.tools().catch((error: unknown) => {
           logError("connector tools unavailable", error);
@@ -367,31 +436,40 @@ export const createToolHost = ({
           ? { requestBrowserExtensionConnect }
           : {}),
         sessionFactory: ({ sessionId, getSignal, timeoutMs }) => {
-          if (platformModules.kind === "win32") {
-            return platformModules.createWindowsComputerUseSession();
-          }
-          if (platformModules.kind === "darwin") {
-            return platformModules.createMacComputerUseSession({
-              sessionId,
-              getSignal,
-              commandTimeoutMs: timeoutMs,
-              ...(cliBridgeSocketPath ? { cliBridgeSocketPath } : {}),
-            });
-          }
-          if (browserSessionFactory) {
+          if (browserSessionFactory && process.platform !== "win32" && process.platform !== "darwin") {
             return createBrowserOnlyComputerUseSession();
           }
-          if (platformModules.kind === "linux") {
-            return platformModules.createLinuxComputerUseSession();
-          }
-          return createComputerUseSession(async () => {
-            throw new Error(
-              `Typed Computer Use is not available on ${process.platform}.`,
-            );
-          });
+          let innerSession: Promise<import("../computer-use/session.js").ComputerUseSession> | null = null;
+          const resolveSession = () =>
+            (innerSession ??= loadPlatformModules().then((platformModules) => {
+              if (platformModules.kind === "win32") {
+                return platformModules.createWindowsComputerUseSession();
+              }
+              if (platformModules.kind === "darwin") {
+                return platformModules.createMacComputerUseSession({
+                  sessionId,
+                  getSignal,
+                  commandTimeoutMs: timeoutMs,
+                  ...(cliBridgeSocketPath ? { cliBridgeSocketPath } : {}),
+                });
+              }
+              if (platformModules.kind === "linux") {
+                return platformModules.createLinuxComputerUseSession();
+              }
+              return createComputerUseSession(async () => {
+                throw new Error(
+                  `Typed Computer Use is not available on ${process.platform}.`,
+                );
+              });
+            }));
+          return createComputerUseSession(async (request, requestOptions) =>
+            (await resolveSession()).request(request, requestOptions),
+          );
         },
         ...(browserSessionFactory ? { browserSessionFactory } : {}),
         disposeSession: async (sessionId) => {
+          if (!platformModulesPromise) return;
+          const platformModules = await platformModulesPromise;
           if (platformModules.kind === "win32") {
             await platformModules.cleanupWindowsStellaComputerSessionDaemon(
               sessionId,
@@ -418,15 +496,18 @@ export const createToolHost = ({
         ...(stellaDataDir
           ? {
               memory: (() => {
-                const memory = createDiskMemory(
-                  stellaDataDir,
-                  () => loadLocalPreferences(stellaDataDir).memoryEnabled,
-                );
+                let diskMemory: ReturnType<typeof createDiskMemory> | null =
+                  null;
                 return {
                   available: (context: ToolContext) =>
                     context.agentType === AGENT_IDS.ORCHESTRATOR,
-                  call: (args: Record<string, unknown>) =>
-                    runMemoryRequest(memory, args),
+                  call: (args: Record<string, unknown>) => {
+                    diskMemory ??= createDiskMemory(
+                      stellaDataDir,
+                      () => loadLocalPreferences(stellaDataDir).memoryEnabled,
+                    );
+                    return runMemoryRequest(diskMemory, args);
+                  },
                 };
               })(),
             }
@@ -444,10 +525,22 @@ export const createToolHost = ({
           ? { wrongCallLogPath: codeWrongCallLogPath(stellaDataDir) }
           : {}),
         describeTool: async (name, context, cursor) => {
+          const allowedNames = new Set(context.allowedToolNames ?? []);
+          const connectorProvider = context.connectorDeliveryTarget?.provider;
+          const parentOwned = Boolean(context.parentAgentId);
+          const catalogCandidate = toolCatalog.get(name);
           const tool =
-            collectReplSearchableTools(toolCatalog.values(), context).find(
-              (entry) => entry.name === name,
-            ) ?? (await listConnectorTools()).find((entry) => entry.name === name);
+            (catalogCandidate &&
+            isReplToolReachable(
+              catalogCandidate,
+              allowedNames,
+              connectorProvider,
+              context.agentType,
+              parentOwned,
+            )
+              ? catalogCandidate
+              : undefined) ??
+            (await listConnectorTools()).find((entry) => entry.name === name);
           if (!tool) {
             const reachable = new Set(
               collectReplSearchableTools(toolCatalog.values(), context).map(
@@ -675,6 +768,14 @@ export const createToolHost = ({
       const authorizedImages = rawResult[TOOL_RESULT_AUTHORIZED_IMAGES];
       const memoryRead = rawResult[TOOL_RESULT_MEMORY_READ];
       const result = await redactSecureValues(sanitizeToolResult(rawResult));
+      if (Object.isExtensible(result)) {
+        Object.defineProperty(result, TOOL_RESULT_SANITIZED, {
+          configurable: false,
+          enumerable: false,
+          value: true,
+          writable: false,
+        });
+      }
       if (authorizedImages) {
         Object.defineProperty(result, TOOL_RESULT_AUTHORIZED_IMAGES, {
           configurable: false,
@@ -758,6 +859,11 @@ export const createToolHost = ({
     return shutdownPromise;
   };
 
+  const catalogCache = new Map<string, ToolMetadata[]>();
+  const invalidateCatalogCache = () => {
+    catalogCache.clear();
+  };
+
   const getToolCatalog = (
     agentType?: string,
     options?: {
@@ -771,25 +877,31 @@ export const createToolHost = ({
       model: options?.model,
       agentEngine: options?.agentEngine,
     });
-    return Array.from(toolCatalog.values()).filter((tool) => {
-      if (!isAgentAllowedForTool(tool, agentType)) return false;
+    const cacheKey = `${agentType ?? ""}\0${fileEditToolFamily}\0${options?.parentOwned === true ? "1" : "0"}`;
+    const cached = catalogCache.get(cacheKey);
+    if (cached) return cached;
+    const filtered: ToolMetadata[] = [];
+    for (const tool of toolCatalog.values()) {
+      if (!isAgentAllowedForTool(tool, agentType)) continue;
       if (isAgentControlToolWithheld(tool.name, options?.parentOwned)) {
-        return false;
+        continue;
       }
       if (
         fileEditToolFamily === "write_edit" &&
         tool.name === APPLY_PATCH_TOOL_NAME
       ) {
-        return false;
+        continue;
       }
       if (
         fileEditToolFamily === "apply_patch" &&
         (tool.name === WRITE_TOOL_NAME || tool.name === EDIT_TOOL_NAME)
       ) {
-        return false;
+        continue;
       }
-      return true;
-    });
+      filtered.push(tool);
+    }
+    catalogCache.set(cacheKey, filtered);
+    return filtered;
   };
 
   const extensionToolNames = new Set<string>();
@@ -873,6 +985,7 @@ export const createToolHost = ({
         toolCatalog.set(tool.name, copyCallableMetadata(tool));
         extensionToolNames.add(tool.name);
       }
+      if (accepted.length > 0) invalidateCatalogCache();
     },
     /**
      * Rebuilds the built-in tools from a newly loaded tool catalog (a live
@@ -898,6 +1011,7 @@ export const createToolHost = ({
       toolCatalog.clear();
       registerBuiltinTools(next);
       for (const [name, entry] of extensionEntries) toolCatalog.set(name, entry);
+      invalidateCatalogCache();
       return { tools: next.length };
     },
     unregisterExtensionTools: () => {
@@ -905,6 +1019,7 @@ export const createToolHost = ({
         toolCatalog.delete(name);
         delete handlers[name];
       }
+      if (extensionToolNames.size > 0) invalidateCatalogCache();
       extensionToolNames.clear();
     },
   };

@@ -2,11 +2,18 @@ import type { JsonObject, Tool } from "@earendil-works/pi-ai";
 import type { HookEmitter } from "../extensions/hook-emitter.js";
 import type { ToolContext, ToolResult } from "./types.js";
 
-let toolValidationModule:
-  | Promise<typeof import("@earendil-works/pi-ai/utils/validation")>
-  | undefined;
-const loadToolValidation = () =>
-  (toolValidationModule ??= import("@earendil-works/pi-ai/utils/validation"));
+type ValidateToolArgumentsFn =
+  (typeof import("@earendil-works/pi-ai/utils/validation"))["validateToolArguments"];
+
+let cachedValidateToolArguments: ValidateToolArgumentsFn | undefined;
+let toolValidationModule: Promise<ValidateToolArgumentsFn> | undefined;
+const loadToolValidation = (): Promise<ValidateToolArgumentsFn> =>
+  (toolValidationModule ??= import("@earendil-works/pi-ai/utils/validation").then(
+    (mod) => {
+      cachedValidateToolArguments = mod.validateToolArguments;
+      return mod.validateToolArguments;
+    },
+  ));
 
 /**
  * A tool's schema as plain JSON Schema, once per schema. pi-ai's validator
@@ -39,8 +46,9 @@ const nullBooleansAsFalse = (
     | undefined;
   if (!properties) return args;
   let coerced: Record<string, unknown> | undefined;
-  for (const [key, value] of Object.entries(args)) {
-    if (value === null && properties[key]?.type === "boolean") {
+  for (const key in args) {
+    if (!Object.hasOwn(args, key)) continue;
+    if (args[key] === null && properties[key]?.type === "boolean") {
       coerced ??= { ...args };
       coerced[key] = false;
     }
@@ -70,7 +78,8 @@ export const runToolCallPipeline = async (
     }
   }
   if (call.parameters) {
-    const { validateToolArguments } = await loadToolValidation();
+    const validateToolArguments =
+      cachedValidateToolArguments ?? (await loadToolValidation());
     try {
       effectiveArgs = validateToolArguments(
         {

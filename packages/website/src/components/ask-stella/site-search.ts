@@ -58,12 +58,13 @@ export const warmSiteSearch = (): void => {
   void loadPages().catch(() => undefined);
 };
 
-/** How much of the best match's page a search brings along. */
+/** How much of the best matches' pages a search brings along: the best one, and a close second. */
 const BEST_PAGE_CHARS = 4_000;
+const SECOND_PAGE_CHARS = 2_500;
 
 /**
- * Pages about `query`, best first, as lines the model reads. When one page clearly matches, its
- * text comes along too, so the model can answer without a separate read.
+ * Pages about `query`, best first, as lines the model reads, with the text of the best match (and
+ * of a close second) along, so the model answers from one search instead of searching, then reading.
  */
 export async function searchSite(query: string): Promise<string> {
   const all = await loadPages();
@@ -81,17 +82,24 @@ export async function searchSite(query: string): Promise<string> {
     .filter((entry) => entry.score > 0)
     .sort((a, b) => b.score - a.score)
     .slice(0, 6);
-  if (scored.length === 0) return `No stella.sh page matches "${query}".`;
+  if (scored.length === 0) return `No stella.sh page matches "${query}". Answer from your docs.`;
   const list = scored
     .map(({ page }) => `- [${page.title}](https://stella.sh${page.path})${page.summary ? `: ${page.summary}` : ""}`)
     .join("\n");
   const [best, next] = scored;
-  // Clearly the page: most of the query's words, and ahead of the rest.
-  const clear = best && best.score >= Math.max(1.25, terms.length * 0.6) && (!next || best.score > next.score);
-  if (!clear) return list;
-  const text = await readPage(`https://stella.sh${best.page.path}`, BEST_PAGE_CHARS).catch(() => null);
-  if (!text || text.startsWith("There is no page") || text.startsWith("Only stella.sh")) return list;
-  return `${list}\n\n# ${best.page.title} (https://stella.sh${best.page.path})\n\n${text}`;
+  const included = [
+    { entry: best!, chars: BEST_PAGE_CHARS },
+    ...(next && next.score >= best!.score * 0.8 ? [{ entry: next, chars: SECOND_PAGE_CHARS }] : []),
+  ];
+  const texts = await Promise.all(
+    included.map(async ({ entry, chars }) => {
+      const url = `https://stella.sh${entry.page.path}`;
+      const text = await readPage(url, chars).catch(() => null);
+      if (!text || text.startsWith("There is no page") || text.startsWith("Only stella.sh")) return null;
+      return `# ${entry.page.title} (${url})\n\n${text}`;
+    }),
+  );
+  return [list, ...texts.filter((text): text is string => text !== null)].join("\n\n");
 }
 
 /** Pages readable besides those /llms.txt lists: the docs index, its topics and pricing. */

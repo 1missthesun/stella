@@ -44,6 +44,9 @@ const CAPABILITY_TTL_MS = 3 * 60 * 1000;
 const REQUEST_BUDGET_MICRO_CENTS = dollarsToMicroCents(0.03);
 const DAILY_SPEND_MICRO_CENTS = dollarsToMicroCents(SITE_GUIDE_LIMITS.dailySpendUsd);
 const GATEWAY_TIMEOUT_MS = 60_000;
+/** The unsure judge: a short prompt and a one-word reply, with room for the model's brief reasoning. */
+const JUDGE_MAX_TOKENS = 64;
+const JUDGE_BUDGET_MICRO_CENTS = dollarsToMicroCents(0.002);
 const IP_KEEP_MS = 2 * DAY_MS;
 const CONVERSATION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
 const TOOL_NAMES = new Set<string>(Object.values(SITE_GUIDE_TOOLS));
@@ -234,6 +237,114 @@ const answerOf = (payload: Record<string, unknown> | null): { text: string | nul
   return { text, calls: calls.length ? JSON.stringify(calls).slice(0, 4_000) : null };
 };
 
+/** One request to the model gateway as this conversation, under a capability good for that one request. */
+const gatewayFetch = async (
+  env: Cloudflare.Env,
+  args: { conversationId: string; requestId: string; body: Record<string, unknown>; signal: AbortSignal; now: number },
+): Promise<Response> => {
+  const relay = `${gatewayRelayBaseUrl(env.MODEL_GATEWAY_URL)}/chat/completions`;
+  const pathname = new URL(relay).pathname;
+  const { hash } = await signingKey();
+  const jti = `site-${args.requestId}`;
+  const capability = await signCapability(
+    {
+      iss: GATEWAY_CAPABILITY_ISSUERS.cloudBuilder,
+      sub: `${SITE_GUIDE_SUBJECT_PREFIX}${args.conversationId}`,
+      jti,
+      gen: "site",
+      dpk: hash,
+      kind: "session",
+      ledgerScope: "owner-relay-v2",
+      // Muse Ember is chosen by name, which the gateway allows on paid audiences only.
+      audience: "plus",
+      agentTypes: [SITE_GUIDE_AGENT_TYPE],
+      budgetMicroCents: REQUEST_BUDGET_MICRO_CENTS,
+      maxRequests: 1,
+    },
+    await capabilitySigningKey(env),
+    { ttlMs: CAPABILITY_TTL_MS, now: args.now },
+  );
+  return await env.MODEL_GATEWAY!.fetch(relay, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      authorization: `Bearer ${capability.token}`,
+      [GATEWAY_AGENT_TYPE_HEADER]: SITE_GUIDE_AGENT_TYPE,
+      [GATEWAY_REQUEST_ID_HEADER]: args.requestId,
+      ...(await proofHeaders({ jti, pathname, requestId: args.requestId })),
+    },
+    body: JSON.stringify(args.body),
+    signal: args.signal,
+  });
+};
+
+const JUDGE_PROMPT = `You label answers from the help chat on stella.sh, where Stella (an AI assistant app) answers visitors' questions about herself from her docs. Reply with exactly one word: UNSURE or ANSWERED.
+
+UNSURE: the answer doesn't settle what the visitor asked about Stella, because her docs don't say. It says or implies she isn't sure, doesn't know, can't confirm, that something isn't listed, mentioned or covered, or it points them elsewhere instead of answering.
+ANSWERED: the answer settles it, including a clear yes or no about what Stella can do, a price, a plain "I can't do that", or politely declining an off-topic request.`;
+
+/**
+ * Whether the docs left a visitor's question unanswered, decided by a separate one-word call on the
+ * question and the final answer, after the visitor has it: the research data on what the docs
+ * miss doesn't depend on the answering model remembering a marker. Its cost is its own 'judge' row.
+ */
+const judgeAnswer = async (
+  env: Cloudflare.Env,
+  args: { conversationId: string; answerId: string; question: string; answer: string },
+): Promise<void> => {
+  const db = env.DB!;
+  const requestId = crypto.randomUUID();
+  const now = Date.now();
+  await db
+    .prepare(
+      `INSERT INTO site_guide_requests (id, conversation_id, created_at, ip_hash, question, provider_cost_micro_cents, kind)
+       VALUES (?1, ?2, ?3, NULL, NULL, ?4, 'judge')`,
+    )
+    .bind(requestId, args.conversationId, now, JUDGE_BUDGET_MICRO_CENTS)
+    .run();
+  let payload: Record<string, unknown> | null = null;
+  let status = 0;
+  try {
+    const response = await gatewayFetch(env, {
+      conversationId: args.conversationId,
+      requestId,
+      now,
+      signal: AbortSignal.timeout(GATEWAY_TIMEOUT_MS),
+      body: {
+        model: SITE_GUIDE_MODEL,
+        messages: [
+          { role: "system", content: JUDGE_PROMPT },
+          {
+            role: "user",
+            content: `Visitor:\n${args.question.slice(0, 2_000)}\n\nStella:\n${args.answer.slice(0, 4_000)}`,
+          },
+        ],
+        max_completion_tokens: JUDGE_MAX_TOKENS,
+        reasoning_effort: "low",
+        stream: false,
+      },
+    });
+    status = response.status;
+    payload = response.ok ? ((await response.json().catch(() => null)) as Record<string, unknown> | null) : null;
+  } finally {
+    const usage = usageOf(payload);
+    const verdict = answerOf(payload).text?.trim().toUpperCase() ?? "";
+    const unsure = verdict.startsWith("UNSURE") ? 1 : verdict.startsWith("ANSWERED") ? 0 : null;
+    const marked = /\[\[unsure\]\]/iu.test(args.answer) ? 1 : 0;
+    await db.batch([
+      db
+        .prepare(
+          `UPDATE site_guide_requests SET answer = ?1, status = ?2, input_tokens = ?3, output_tokens = ?4,
+             provider_cost_micro_cents = CASE WHEN cost_settled = 1 THEN provider_cost_micro_cents ELSE ?5 END
+           WHERE id = ?6`,
+        )
+        .bind(verdict.slice(0, 40) || null, status, usage?.input ?? null, usage?.output ?? null, usage?.costMicroCents ?? (status > 0 ? 0 : JUDGE_BUDGET_MICRO_CENTS), requestId),
+      // The answering model's own marker counts too; the judge's verdict decides otherwise.
+      db.prepare("UPDATE site_guide_requests SET unsure = ?1 WHERE id = ?2").bind(marked || unsure, args.answerId),
+    ]);
+  }
+};
+
 const WINDOW_10_MIN_MS = 10 * 60 * 1000;
 /** A warm request is the real prompt and tools with a one-word turn: the provider caches the prefix. */
 const WARM_MESSAGES: ChatMessage[] = [{ role: "user", content: "Hi" }];
@@ -262,7 +373,7 @@ const claim = async (
        SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?13
        WHERE (SELECT COUNT(*) FROM site_guide_requests WHERE ip_hash = ?4 AND created_at > ?7) < ?8
          AND (SELECT COUNT(*) FROM site_guide_requests WHERE ip_hash = ?4 AND created_at > ?9) < ?10
-         AND (SELECT COUNT(*) FROM site_guide_requests WHERE conversation_id = ?2) < ?11
+         AND (SELECT COUNT(*) FROM site_guide_requests WHERE conversation_id = ?2 AND kind <> 'judge') < ?11
          AND (SELECT COALESCE(SUM(provider_cost_micro_cents), 0) FROM site_guide_requests WHERE created_at > ?7) + ?6 <= ?12`,
     )
     .bind(
@@ -296,7 +407,9 @@ const refusalOf = async (
     db
       .prepare("SELECT COUNT(*) AS n FROM site_guide_requests WHERE ip_hash = ? AND created_at > ?")
       .bind(args.ipHash, args.now - WINDOW_10_MIN_MS),
-    db.prepare("SELECT COUNT(*) AS n FROM site_guide_requests WHERE conversation_id = ?").bind(args.conversationId),
+    db
+      .prepare("SELECT COUNT(*) AS n FROM site_guide_requests WHERE conversation_id = ? AND kind <> 'judge'")
+      .bind(args.conversationId),
     db
       .prepare("SELECT COALESCE(SUM(provider_cost_micro_cents), 0) AS n FROM site_guide_requests WHERE created_at > ?")
       .bind(args.now - DAY_MS),
@@ -374,28 +487,6 @@ export async function handleSiteGuideRoute(
   let payload: Record<string, unknown> | null = null;
   try {
     const system = await siteGuideSystemPrompt(env, ctx ? (promise) => ctx.waitUntil(promise) : undefined);
-    const relay = `${gatewayRelayBaseUrl(env.MODEL_GATEWAY_URL)}/chat/completions`;
-    const pathname = new URL(relay).pathname;
-    const { hash } = await signingKey();
-    const jti = `site-${requestId}`;
-    const capability = await signCapability(
-      {
-        iss: GATEWAY_CAPABILITY_ISSUERS.cloudBuilder,
-        sub: `${SITE_GUIDE_SUBJECT_PREFIX}${conversationId}`,
-        jti,
-        gen: "site",
-        dpk: hash,
-        kind: "session",
-        ledgerScope: "owner-relay-v2",
-        // Muse Ember is chosen by name, which the gateway allows on paid audiences only.
-        audience: "plus",
-        agentTypes: [SITE_GUIDE_AGENT_TYPE],
-        budgetMicroCents: REQUEST_BUDGET_MICRO_CENTS,
-        maxRequests: 1,
-      },
-      await capabilitySigningKey(env),
-      { ttlMs: CAPABILITY_TTL_MS, now },
-    );
     const upstream = {
       model: SITE_GUIDE_MODEL,
       messages: [{ role: "system", content: system }, ...messages],
@@ -406,16 +497,11 @@ export async function handleSiteGuideRoute(
       stream: false,
     };
     dispatched = true;
-    const response = await env.MODEL_GATEWAY.fetch(relay, {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        authorization: `Bearer ${capability.token}`,
-        [GATEWAY_AGENT_TYPE_HEADER]: SITE_GUIDE_AGENT_TYPE,
-        [GATEWAY_REQUEST_ID_HEADER]: requestId,
-        ...(await proofHeaders({ jti, pathname, requestId })),
-      },
-      body: JSON.stringify(upstream),
+    const response = await gatewayFetch(env, {
+      conversationId,
+      requestId,
+      now,
+      body: upstream,
       signal: AbortSignal.any([request.signal, AbortSignal.timeout(GATEWAY_TIMEOUT_MS)]),
     });
     status = response.status;
@@ -473,6 +559,20 @@ export async function handleSiteGuideRoute(
         }),
       ),
     );
+    // A final answer (text, no tool call) to what the visitor last asked gets its unsure verdict.
+    const asked = [...messages].reverse().find((message) => message.role === "user")?.content;
+    if (!warm && ctx && answer.text?.trim() && !answer.calls && typeof asked === "string" && asked.trim()) {
+      ctx.waitUntil(
+        judgeAnswer(env, { conversationId, answerId: requestId, question: asked, answer: answer.text }).catch((error: unknown) =>
+          console.warn(
+            JSON.stringify({
+              event: "site_guide_judge_failed",
+              message: error instanceof Error ? error.message : String(error),
+            }),
+          ),
+        ),
+      );
+    }
   }
 }
 
@@ -526,7 +626,7 @@ export const siteGuideReport = async (env: Cloudflare.Env, url: URL): Promise<Re
         `SELECT COUNT(DISTINCT CASE WHEN kind = 'answer' THEN conversation_id END) AS conversations,
            COUNT(CASE WHEN kind = 'answer' THEN 1 END) AS requests,
            COUNT(CASE WHEN kind = 'warm' THEN 1 END) AS warm_requests,
-           COUNT(CASE WHEN kind = 'answer' AND answer LIKE '%[[unsure]]%' THEN 1 END) AS unsure_answers,
+           COUNT(CASE WHEN kind = 'answer' AND unsure = 1 THEN 1 END) AS unsure_answers,
            COALESCE(SUM(provider_cost_micro_cents), 0) AS cost_micro_cents
          FROM site_guide_requests WHERE created_at > ?`,
       )
@@ -535,7 +635,9 @@ export const siteGuideReport = async (env: Cloudflare.Env, url: URL): Promise<Re
       .prepare(
         `SELECT r.created_at, r.conversation_id, c.page, r.question,
            (SELECT answer FROM site_guide_requests a WHERE a.conversation_id = r.conversation_id AND a.created_at >= r.created_at
-              AND a.kind = 'answer' AND a.answer IS NOT NULL AND a.tool_calls IS NULL ORDER BY a.created_at LIMIT 1) AS answer
+              AND a.kind = 'answer' AND a.answer IS NOT NULL AND a.tool_calls IS NULL ORDER BY a.created_at LIMIT 1) AS answer,
+           (SELECT unsure FROM site_guide_requests a WHERE a.conversation_id = r.conversation_id AND a.created_at >= r.created_at
+              AND a.kind = 'answer' AND a.answer IS NOT NULL AND a.tool_calls IS NULL ORDER BY a.created_at LIMIT 1) AS unsure
          FROM site_guide_requests r JOIN site_guide_conversations c ON c.id = r.conversation_id
          WHERE r.created_at > ? AND r.question IS NOT NULL ORDER BY r.created_at DESC LIMIT 500`,
       )

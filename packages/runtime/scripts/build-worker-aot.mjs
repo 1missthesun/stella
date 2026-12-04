@@ -335,6 +335,7 @@ const compile = (compiler, modules, outfile, log) =>
 /** Remove executables other than the current one and those a host runs (Windows keeps running ones open). */
 const prune = (currentFile) => {
   const held = heldRuntimeAotExecutables(outDir);
+  const isKept = (plain) => [plain, `${plain}.exe`].some((file) => file === currentFile || held.has(file));
   const ageMs = (name) => {
     try {
       return Date.now() - statSync(path.join(outDir, name)).mtimeMs;
@@ -352,7 +353,8 @@ const prune = (currentFile) => {
     const old =
       (/^worker-[0-9a-f]{16}(?:\.exe)?$/.test(name) && name !== currentFile && !held.has(name)) ||
       (name.startsWith(".build-") && !name.endsWith(`-${process.pid}`)) ||
-      (name.startsWith(".host-stale-") && !existsSync(path.join(outDir, name.slice(".host-stale-".length))) && !existsSync(path.join(outDir, `${name.slice(".host-stale-".length)}.exe`))) ||
+      // A stale mark goes with its executable: every file but the current one and the held ones goes here.
+      (name.startsWith(".host-stale-") && !isKept(name.slice(".host-stale-".length))) ||
       (name.startsWith("failed-hostpart-")
         ? ageMs(name) > 7 * 24 * 3600_000
         : name.startsWith("failed-") && !currentFile.includes(name.slice("failed-".length)));

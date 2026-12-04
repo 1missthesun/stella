@@ -205,6 +205,11 @@ export const stellaReleases: readonly StellaRelease[] = [
     title: "Cloud tasks in two seconds, and a much faster desktop",
     summary: "Cloud tasks start in about two seconds with a clean workspace, the desktop draws, scrolls and opens views far faster, and many small things work the way you'd expect.",
     tags: ["Improvements", "Fixes"],
+    demos: [
+      { id: "view-speed", label: "Two replies' View cards are pressed at once, slowed down 10 times: Stella #82 draws the View after 24 ms, before it took 250 ms." },
+      { id: "cloud-start", label: "A request sent to the cloud: the reply's task card says it's starting, and 1.8 seconds after the send it's working in the cloud." },
+      { id: "local-dictation", label: "Dictating in the message box; pressing stop puts the words in the box 121 ms later, transcribed on this computer." },
+    ],
     highlights: [
       "Cloud tasks now start in about 2 seconds with a clean workspace. Each task keeps its own files between turns, and earlier tasks' files stay searchable for 30 days after last use; keep anything permanent in Drive.",
       "The desktop draws with less work on your graphics card, opens views up to 10 times faster, and handles big files, PDFs and long chats with far less memory.",

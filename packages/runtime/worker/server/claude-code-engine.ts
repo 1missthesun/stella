@@ -38,7 +38,7 @@ import {
   type AuthorizedToolImage,
   type ToolResult,
 } from "../../kernel/tools/types.js";
-import { CLAUDE_CODE_AGENT_AUTO_COMPACT_WINDOW } from "@stella/contracts/context-handoff";
+import { claudeCodeAutoCompactWindow } from "@stella/contracts/context-handoff";
 import { noteClaudeCodeBackground } from "./claude-code-background.js";
 import { latestPromptSeq } from "./pi-journal.js";
 import type { OpenSession } from "./sessions.js";
@@ -265,7 +265,7 @@ const desktopTransport = (session: OpenSession): ClaudeCodeTransport => {
         ...(spec.compact ? { vanilla: true } : {}),
         ...(spec.fork ? { forkSession: true } : {}),
         ...(spec.textOnly ? { denyTools: true } : {}),
-        ...(ref.role === "worker" ? { autoCompactWindowTokens: CLAUDE_CODE_AGENT_AUTO_COMPACT_WINDOW } : {}),
+        autoCompactWindowTokens: claudeCodeAutoCompactWindow(ref.role),
         ...(ref.role === "worker" ? { idleCloseMs: TASK_PROCESS_IDLE_CLOSE_MS, contextGauge: true } : {}),
         abortSignal: spec.signal,
         holdOnUsageLimit: true,

@@ -44,7 +44,7 @@ import { ANTIGRAVITY_MODEL_IDS } from "@stella/contracts/engine-model-catalog";
 import { isPiAgentInput, type PiUserMessage } from "@stella/contracts/pi-chat";
 import { isSafeguardBlockText, markSafeguardBlock } from "@stella/contracts/safeguard-block";
 import {
-  CLAUDE_CODE_AGENT_AUTO_COMPACT_WINDOW,
+  claudeCodeAutoCompactWindow,
   CONTEXT_SIZE_DIAGNOSTIC,
   isContextHandoffNotesRequest,
   isContextHandoffNudge,
@@ -745,10 +745,13 @@ export function createClaudeCodeEngine(options: ClaudeCodeEngineOptions) {
   const handoffRebuildMax = (id: string): number =>
     Math.max(REBUILD_MAX_CHARS, Math.min(REBUILD_HANDOFF_MAX_CHARS, windowOf(id) * 2));
 
-  const compactionWindowOf = (session: ClaudeCodeSessionRef, id: string): number => {
+  /** The window the CLI compacts at for `role`: Claude Code runs with Stella's window for it, other engines with the model's. */
+  const roleWindowOf = (role: ClaudeCodeRole, id: string): number => {
     const window = windowOf(id);
-    return flavor === CLAUDE_CODE_FLAVOR && session.role === "worker" ? Math.min(window, CLAUDE_CODE_AGENT_AUTO_COMPACT_WINDOW) : window;
+    return flavor === CLAUDE_CODE_FLAVOR ? Math.min(window, claudeCodeAutoCompactWindow(role)) : window;
   };
+
+  const compactionWindowOf = (session: ClaudeCodeSessionRef, id: string): number => roleWindowOf(session.role, id);
 
   const settleNative = (toolUseId: string, result: NativeResult) => {
     const call = calls.get(toolUseId);
@@ -2035,9 +2038,10 @@ export function createClaudeCodeEngine(options: ClaudeCodeEngineOptions) {
     /**
      * The window a conversation's context has to fit before it moves onto this engine. A transport that writes sessions
      * hands the engine the whole context; one that can't (Antigravity) starts from a prompt rebuilt within
-     * `rebuildPrompt`'s caps, which always fit, so the move needs no compaction first: 0.
+     * `rebuildPrompt`'s caps, which always fit, so the move needs no compaction first: 0. It is the window the CLI
+     * compacts at for that role, not the model's, so a moved context never starts past the CLI's own compaction.
      */
-    handoverWindow: (id: string): number => (options.transport.hydrate ? windowOf(id) : 0),
+    handoverWindow: (id: string, role: ClaudeCodeRole): number => (options.transport.hydrate ? roleWindowOf(role, id) : 0),
     extension(conversationId: string): Extension {
       return defineExtension({
         name: flavor.extensionName,

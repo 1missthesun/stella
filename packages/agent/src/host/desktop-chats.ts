@@ -2041,7 +2041,7 @@ export function desktopChats(options: DesktopChatsOptions) {
                   const into = harnessRef;
                   const conversation = into ? await into.conversation(agentConversationId, runContext) : undefined;
                   if (!into || !conversation) return;
-                  const window = handoverWindowOf(model);
+                  const window = handoverWindowOf(model, "worker");
                   const fit = await fitForHandover({ harness: into, conversation, window, context: runContext, report: options.report });
                   if (fit.fit !== "fits") console.info("[stella-handover] task", { agentConversationId, to: model, ...fit });
                 },
@@ -3069,12 +3069,12 @@ export function desktopChats(options: DesktopChatsOptions) {
   };
 
   /**
-   * The window a conversation's context must fit before it moves onto `model`: 0 for an engine that starts from a
-   * bounded rebuilt prompt (Antigravity), so that move never waits on a compaction.
+   * The window a conversation's context must fit before it moves onto `model` in `role`: 0 for an engine that starts
+   * from a bounded rebuilt prompt (Antigravity), so that move never waits on a compaction.
    */
-  const handoverWindowOf = (model: ModelRef): number =>
+  const handoverWindowOf = (model: ModelRef, role: "orchestrator" | "worker"): number =>
     onCliEngine(model)
-      ? (cliEngineOf(model.provider)?.handoverWindow(model.modelId) ?? 0)
+      ? (cliEngineOf(model.provider)?.handoverWindow(model.modelId, role) ?? 0)
       : (models.getModel(model.provider, model.modelId)?.contextWindow ?? 0);
 
   type Following = Pick<Chat, "harness" | "root"> & Partial<Pick<Chat, "mirror">>;
@@ -3102,7 +3102,7 @@ export function desktopChats(options: DesktopChatsOptions) {
     const thinkingLevel = options.thinkingLevel?.() ?? "off";
     const moved = agentDoc?.model?.provider !== model.provider || agentDoc?.model?.modelId !== model.modelId;
     if (moved) {
-      const window = handoverWindowOf(model);
+      const window = handoverWindowOf(model, "orchestrator");
       const fit = await fitForHandover({ harness: chat.harness, conversation: chat.root, window, context, report: options.report }).catch(
         (error: unknown) => options.report(error),
       );

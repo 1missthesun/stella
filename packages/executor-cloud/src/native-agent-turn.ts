@@ -32,6 +32,7 @@ import {
   isCloudClaudeAccountKey,
 } from "@stella/contracts/cloud-native-state";
 import { isClaudeSessionId } from "@stella/contracts/backend/claude-sessions";
+import { CLAUDE_CODE_ORCHESTRATOR_AUTO_COMPACT_WINDOW } from "@stella/contracts/context-handoff";
 import {
   cloudClaudeLoginEndedText,
   isClaudeLoginFailureText,
@@ -594,6 +595,7 @@ export const cloudClaudeRoleProfile = (args: {
         includePartialMessages: true,
         nativeTools: args.nativeTools ?? [],
         mcpToolTimeoutMs: CLOUD_ORCHESTRATOR_MCP_TOOL_TIMEOUT_MS,
+        autoCompactWindowTokens: CLAUDE_CODE_ORCHESTRATOR_AUTO_COMPACT_WINDOW,
       }
     : {
         role: "agent",

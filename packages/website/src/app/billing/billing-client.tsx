@@ -7,7 +7,7 @@ import Link from "next/link";
 import { openSignInDialog } from "@/components/auth/sign-in-dialog-events";
 import { authClient } from "@/lib/auth-client";
 import { signOut } from "@/lib/sign-out";
-import { useDesktopBridgeAuthUser, useHasStoredAuth } from "@/lib/desktop-bridge-auth";
+import { useAuthKey, useDesktopBridgeAuthUser } from "@/lib/desktop-bridge-auth";
 import {
   PLAN_CATALOG,
   PLAN_ORDER,
@@ -103,7 +103,7 @@ const subscribeNever = () => () => {};
 
 export function BillingClient() {
   const boot = useSyncExternalStore(subscribeNever, readBoot, () => null);
-  const hasAuth = useHasStoredAuth();
+  const authKey = useAuthKey();
 
   useEffect(() => {
     const url = new URL(window.location.href);
@@ -121,8 +121,8 @@ export function BillingClient() {
       </Shell>
     );
   }
-  if (!hasAuth) return <SignedOut />;
-  return <LiveAccount boot={boot} />;
+  if (authKey < 0) return <SignedOut />;
+  return <LiveAccount key={authKey} boot={boot} />;
 }
 
 type AccountUser = { email?: string; name?: string; isAnonymous?: boolean | null };

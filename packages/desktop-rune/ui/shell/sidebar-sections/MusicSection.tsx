@@ -103,7 +103,9 @@ export function MusicSection({ active }: { active: boolean }) {
   // The system's media controls (lock screen, headphones) and the end of each song.
   const ended = useCallback(() => music.ended(), []);
   const next = useCallback(() => music.skip(), []);
-  useMediaSession(audioId, { onEnded: ended, onNext: next });
+  const paused = useCallback(() => music.followPlayer(false), []);
+  const resumed = useCallback(() => music.followPlayer(true), []);
+  useMediaSession(audioId, { onEnded: ended, onNext: next, onPause: paused, onPlay: resumed });
   const nowPlaying = current
     ? { title: current.steer ? `${t(`music.genres.${current.genre}`)} · ${current.steer}` : t(`music.genres.${current.genre}`), artist: "Stella Music", album: t(`music.genres.${current.genre}`) }
     : undefined;

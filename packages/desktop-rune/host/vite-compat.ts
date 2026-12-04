@@ -6,6 +6,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { atAppRoot, fromRoot, MODULE_PATHS, relocateModulePaths } from "../../../scripts/lib/module-paths.mjs";
 import { uiBuildMode } from "./services/ui-mode";
+import { getWorkspaceMap, resolveWorkspaceIn, WORKSPACE_SPECIFIER } from "./services/workspace-packages";
 
 export const UI_SRC = resolve(import.meta.dir, "../ui");
 const REPO_ROOT = resolve(import.meta.dir, "../../..");
@@ -264,6 +265,23 @@ export function viteCompatPlugin(options: { readyImports?: boolean; appPaths?: b
       build.onResolve({ filter: /^@\// }, (args) => {
         const path = resolveSpecifier(args.path, args.importer);
         return path ? { path } : undefined;
+      });
+
+      // `@stella/*` from this tree's own packages, as the host bundle builder does: an update's check
+      // builds the new version in a scratch tree whose node_modules lead to the installed version's
+      // packages, and the boot bundle it keeps for the next start must be built from the new ones.
+      // In the app itself it's the same files the links lead to. Externals stay external.
+      const external = (build.config?.external ?? []) as string[];
+      const isExternal = (spec: string) =>
+        external.some((e) => e === spec || (e.endsWith("/*") && spec.startsWith(e.slice(0, -1))));
+      let workspace: ReturnType<typeof getWorkspaceMap> | null = null;
+      build.onStart(() => {
+        workspace = null;
+      });
+      build.onResolve({ filter: WORKSPACE_SPECIFIER }, (args) => {
+        if (isExternal(args.path)) return undefined;
+        const resolved = resolveWorkspaceIn((workspace ??= getWorkspaceMap(REPO_ROOT)), args.path);
+        return resolved ? { path: resolved } : undefined;
       });
 
       build.onResolve({ filter: /\?(url|raw|inline|worker|worker&url)$/ }, (args) => {

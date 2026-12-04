@@ -246,6 +246,7 @@ const keepBootBundlesFrom = async (
   scratch: string,
   keep: KeepBootBundles,
   options: ScratchOptions,
+  filtered: boolean,
 ): Promise<string | undefined> => {
   const startedAt = Date.now();
   const script = path.join(scratch, BOOT_BUNDLES);
@@ -271,6 +272,9 @@ const keepBootBundlesFrom = async (
     await fs.rm(keep.into, { recursive: true, force: true });
     await fs.mkdir(keep.into, { recursive: true });
     for (const name of ["host", "ui"]) await moveDir(path.join(scratch, BOOT_CACHE, name), path.join(keep.into, name));
+    // The subtrees this scratch tree left out: the only entries the checkout may have beyond what the
+    // build saw (scripts/adopt-boot-bundles.ts).
+    await fs.writeFile(path.join(keep.into, "left-out.json"), JSON.stringify(filtered ? SCRATCH_SKIP_PREFIXES : []));
     keep.log("app-source.boot-bundles-built", { code: 0, ms: Date.now() - startedAt });
     return keep.into;
   } catch (error) {
@@ -344,7 +348,7 @@ export const buildOnScratch = async (args: {
       timeoutMs: BUILD_TIMEOUT_MS,
       ...options,
     });
-    return { result, skipped };
+    return { result, skipped, filter };
   };
   try {
     let attempt;
@@ -363,7 +367,7 @@ export const buildOnScratch = async (args: {
       return { ok: false, ms: Date.now() - startedAt, output: output.slice(-OUTPUT_LIMIT) };
     }
     const ms = Date.now() - startedAt;
-    const bootBundles = args.keepBootBundles ? await keepBootBundlesFrom(scratch, args.keepBootBundles, options) : undefined;
+    const bootBundles = args.keepBootBundles ? await keepBootBundlesFrom(scratch, args.keepBootBundles, options, attempt.filter && attempt.skipped > 0) : undefined;
     return { ok: true, ms, ...(bootBundles ? { bootBundles } : {}) };
   } finally {
     await removeScratchDir(scratch);

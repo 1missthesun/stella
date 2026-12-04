@@ -76,6 +76,7 @@ const BUILD_TOOLS = [
   "host-bundle.ts",
   "source-stamps.ts",
   "host-bundle-plugin.ts",
+  "workspace-packages.ts",
   "host-swap-child.ts",
   "browser-pages.ts",
   "../main.tsx",

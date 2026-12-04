@@ -2,6 +2,8 @@ import { appendFile, mkdir } from "node:fs/promises";
 import path from "node:path";
 
 import { renderToolSignature, schemaToTs } from "./code-catalog.js";
+import { sanitizeToolVisibleText } from "./safety.js";
+import { redactSecureValuesInText } from "../shared/secure-value-redaction.js";
 
 /**
  * What `code` does with a call a model guessed: run it when the guess clearly means a real tool (another
@@ -188,7 +190,9 @@ export const resolveCodeToolName = (
     const resolved = resolveCodeToolName(tail, available);
     if (resolved) return { name: resolved.name, via: resolved.via === "exact" ? "case" : resolved.via };
   }
-  const alias = TOOL_NAME_ALIASES[wanted]?.find((name) => name.startsWith("$") || available.has(name));
+  const alias = Object.hasOwn(TOOL_NAME_ALIASES, wanted)
+    ? TOOL_NAME_ALIASES[wanted]?.find((name) => name.startsWith("$") || available.has(name))
+    : undefined;
   return alias ? { name: alias, via: "alias" } : undefined;
 };
 
@@ -300,11 +304,14 @@ const record = (value: unknown): Record<string, unknown> | undefined =>
   value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
 
 const schemaProperties = (schema: Schema): Record<string, Record<string, unknown>> => {
+  const out = Object.create(null) as Record<string, Record<string, unknown>>;
   const properties = record(schema?.properties);
-  if (!properties) return {};
-  return Object.fromEntries(
-    Object.entries(properties).flatMap(([key, value]) => (record(value) ? [[key, record(value)!]] : [])),
-  );
+  if (!properties) return out;
+  for (const [key, value] of Object.entries(properties)) {
+    const prop = record(value);
+    if (prop) out[key] = prop;
+  }
+  return out;
 };
 
 const requiredOf = (schema: Schema): string[] =>
@@ -389,12 +396,12 @@ export const repairCodeToolArgs = (schema: Schema, input: Record<string, unknown
     }
   }
   // Fast path: well-formed args with no positional key, no unknown keys, no nulls, and no coercions needed.
-  if (info && info.names.length > 0 && !(CODE_POSITIONAL_ARG_KEY in input)) {
+  if (info && info.names.length > 0 && !Object.hasOwn(input, CODE_POSITIONAL_ARG_KEY)) {
     let needsSlowPath = false;
     for (const key in input) {
       if (!Object.hasOwn(input, key)) continue;
-      const property = info.properties[key];
-      if (!property) {
+      const types = info.typesByProp.get(key);
+      if (types === undefined) {
         needsSlowPath = true;
         break;
       }
@@ -403,7 +410,6 @@ export const repairCodeToolArgs = (schema: Schema, input: Record<string, unknown
         needsSlowPath = true;
         break;
       }
-      const types = info.typesByProp.get(key)!;
       if (typeof value === "string") {
         if (types.length > 0 && !types.includes("string")) {
           needsSlowPath = true;
@@ -420,12 +426,12 @@ export const repairCodeToolArgs = (schema: Schema, input: Record<string, unknown
   }
 
   const repairs: string[] = [];
-  const properties = info ? info.properties : {};
+  const properties = info ? info.properties : (Object.create(null) as Record<string, Record<string, unknown>>);
   const names = info ? info.names : [];
   const required = info ? info.required : [];
   let args: Record<string, unknown> = { ...input };
 
-  if (CODE_POSITIONAL_ARG_KEY in args) {
+  if (Object.hasOwn(args, CODE_POSITIONAL_ARG_KEY)) {
     const positional = args[CODE_POSITIONAL_ARG_KEY];
     delete args[CODE_POSITIONAL_ARG_KEY];
     const parsed = typeof positional === "string" && /^\s*\{/.test(positional) ? record(parseJson(positional)) : record(positional);
@@ -440,7 +446,7 @@ export const repairCodeToolArgs = (schema: Schema, input: Record<string, unknown
           : stringFields.length === 1
             ? stringFields[0]
             : undefined;
-      if (target !== undefined && !(target in args)) {
+      if (target !== undefined && !Object.hasOwn(args, target)) {
         args[target] = positional;
         repairs.push(`positional argument → ${target}`);
       } else {
@@ -451,21 +457,23 @@ export const repairCodeToolArgs = (schema: Schema, input: Record<string, unknown
   if (names.length === 0) return { args, repairs };
 
   for (const key of Object.keys(args)) {
-    if (key in properties || key === CODE_POSITIONAL_ARG_KEY) continue;
+    if (Object.hasOwn(properties, key) || key === CODE_POSITIONAL_ARG_KEY) continue;
     const wanted = comparable(key);
     const exact = names.filter((name) => comparable(name) === wanted);
     const target =
       exact.length === 1
         ? exact[0]
-        : PARAM_ALIASES[wanted]?.find((name) => name in properties && !(name in args));
-    if (target !== undefined && !(target in args)) {
+        : Object.hasOwn(PARAM_ALIASES, wanted)
+          ? PARAM_ALIASES[wanted]?.find((name) => Object.hasOwn(properties, name) && !Object.hasOwn(args, name))
+          : undefined;
+    if (target !== undefined && !Object.hasOwn(args, target)) {
       args[target] = args[key];
       delete args[key];
       repairs.push(`${key} → ${target}`);
     }
   }
-  const missing = required.filter((name) => !(name in args));
-  const unknown = Object.keys(args).filter((key) => !(key in properties));
+  const missing = required.filter((name) => !Object.hasOwn(args, name));
+  const unknown = Object.keys(args).filter((key) => !Object.hasOwn(properties, key));
   if (missing.length === 1 && unknown.length === 1) {
     const [target] = missing;
     const [key] = unknown;
@@ -474,8 +482,8 @@ export const repairCodeToolArgs = (schema: Schema, input: Record<string, unknown
     repairs.push(`${key} → ${target}`);
   }
   for (const [key, value] of Object.entries(args)) {
-    const property = properties[key];
-    if (!property) continue;
+    if (!Object.hasOwn(properties, key)) continue;
+    const property = properties[key]!;
     if (value === null && !info?.requiredSet.has(key)) {
       delete args[key];
       continue;
@@ -549,7 +557,7 @@ export const codeRuntimeErrorHint = (
     .trim();
   const notDefined = /^(\S+) is not defined\.?$/.exec(line)?.[1];
   if (notDefined) {
-    if (GLOBAL_HINTS[notDefined]) return GLOBAL_HINTS[notDefined];
+    if (Object.hasOwn(GLOBAL_HINTS, notDefined)) return GLOBAL_HINTS[notDefined];
     const tool = resolveCodeToolName(notDefined, available);
     if (tool) return `Tools are on the tools object: await ${codeToolAccess(tool.name)}({ … }).`;
     return undefined;
@@ -592,11 +600,26 @@ export type CodeWrongCall = {
 export const codeWrongCallLogPath = (stellaDataDir: string): string =>
   path.join(stellaDataDir, "state", "code-wrong-calls.jsonl");
 
-/** Appends a wrong or guessed call to the log; never fails the call it describes. */
+const JSON_PARSE_ERROR_RE =
+  /is not valid JSON|Unexpected token .* in JSON|JSON Parse error|JSON\.parse/;
+
+/** Appends a wrong or guessed call to the log (sanitized); never fails the call it describes. */
 export const logCodeWrongCall = async (file: string | undefined, entry: CodeWrongCall): Promise<void> => {
   if (!file) return;
   try {
+    const clean = async (value: string | undefined): Promise<string | undefined> =>
+      value === undefined ? undefined : await redactSecureValuesInText(sanitizeToolVisibleText(value));
+    const rawCalled =
+      entry.kind === "runtime_error" && JSON_PARSE_ERROR_RE.test(entry.called)
+        ? entry.called.replace(/"(?:\\.|[^"\\])*"/g, '"[REDACTED]"')
+        : entry.called;
+    const sanitizedEntry: CodeWrongCall = {
+      ...entry,
+      called: (await clean(rawCalled)) ?? "",
+      ...(entry.resolved !== undefined ? { resolved: await clean(entry.resolved) } : {}),
+      ...(entry.detail !== undefined ? { detail: await clean(entry.detail) } : {}),
+    };
     await mkdir(path.dirname(file), { recursive: true });
-    await appendFile(file, `${JSON.stringify({ at: new Date().toISOString(), ...entry })}\n`);
+    await appendFile(file, `${JSON.stringify({ at: new Date().toISOString(), ...sanitizedEntry })}\n`);
   } catch {}
 };

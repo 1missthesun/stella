@@ -3763,8 +3763,9 @@ static void ensureBun() {
 // runtimes\bun-aot-<release>\bun.exe (done once .ok is there) came from the
 // same dl.stella.sh/runtimes/bun/<release>/ archive, checked against its
 // sha256. Baseline builds never had a compiler copy. It is copied into <dir>
-// (a copy, so neither file pins the other while one runs) and kept when it
-// reports <version>; false leaves it to the download.
+// (a copy, so neither file pins the other while one runs), kept when it
+// reports <version>, and the compiler copy is removed; false leaves it to the
+// download.
 static bool reuseAotBun(const string &version, const string &url, const wstring &dir, const wstring &bin) {
     const string marker = "/runtimes/bun/";
     size_t at = url.find(marker);
@@ -3785,7 +3786,12 @@ static bool reuseAotBun(const string &version, const string &url, const wstring 
         ok = probe.code == 0 && trim(probe.out) == version && MoveFileExW(tmp.c_str(), bin.c_str(), MOVEFILE_REPLACE_EXISTING);
     }
     DeleteFileW(tmp.c_str());
-    if (ok) LOG("install: bun %s taken from runtimes\\bun-aot-%s (same archive)", version.c_str(), release.c_str());
+    if (ok) {
+        LOG("install: bun %s taken from runtimes\\bun-aot-%s (same archive)", version.c_str(), release.c_str());
+        // Stella's builds no longer use a separate compiler: the copy it was goes, so the same
+        // 160 MB isn't kept twice (a compiler still running keeps it until the next install).
+        if (DeleteFileW(from.c_str())) removeTree(source);
+    }
     return ok;
 }
 

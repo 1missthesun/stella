@@ -354,7 +354,12 @@ fn spawn_ts() -> Boot {
     let host = format!("{root}/host/main.tsx");
     let exe = shared_exe(&root);
     let (child, from_host, to_host) = match exe.as_deref().map(|exe| spawn_host(&mut host_command(&root, &bun, &host, Some(exe)))) {
-        Some(Ok(spawned)) => spawned,
+        Some(Ok(spawned)) => {
+            if let Some(exe) = exe.clone() {
+                let _ = HOST_EXE.set(exe);
+            }
+            spawned
+        }
         // The file went (a build replaced it between the choice and the start) or won't run:
         // this start runs on Bun, and the marker says so to the next.
         Some(Err(e)) => {
@@ -374,6 +379,19 @@ fn spawn_ts() -> Boot {
     let w2 = waker.clone();
     std::thread::Builder::new().name("ts-bridge".into()).spawn(move || protocol::read_loop_with(from_host, tx, w2, views::take_fast)).expect("bridge thread");
     Boot { rx, to_host, child, waker }
+}
+
+/// Stella's one executable when the host runs from it (`spawn_ts`).
+static HOST_EXE: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+
+/// After the engine ended the host: its hold on the executable (`.held-<file>-<pid>`, which the
+/// host removes itself on a clean exit; host/services/shared-exe.ts) goes too, so a kill leaves none.
+pub fn release_shared_exe_hold(pid: u32) {
+    if let Some(exe) = HOST_EXE.get() {
+        if let (Some(dir), Some(name)) = (exe.parent(), exe.file_name()) {
+            let _ = std::fs::remove_file(dir.join(format!(".held-{}-{pid}", name.to_string_lossy())));
+        }
+    }
 }
 
 /// The host's command: on Stella's one executable (`exe`) or on Bun.

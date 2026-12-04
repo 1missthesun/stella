@@ -242,8 +242,10 @@ fn exit_code(status: std::process::ExitStatus) -> i32 {
 pub fn quit(code: i32) {
     crate::p2p::close();
     if let Some(mut c) = engine::with(|e| e.child.take()) {
+        let pid = c.id();
         let _ = c.kill();
         let _ = c.wait();
+        crate::release_shared_exe_hold(pid);
     }
     std::process::exit(code);
 }

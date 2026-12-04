@@ -45,6 +45,14 @@ const toPosix = (file: string) => file.split(path.sep).join("/");
  * The code files of the boot bundles the host would boot from now (each cache's `current.json`
  * names its build folder), app-relative, with their stamps; null while there are none.
  */
+/**
+ * Boot bundle files left to load from disk with their bytecode (`STELLA_AOT_HOST_EXCLUDE`, comma-separated
+ * names such as `host-runtime.js`): the builder leaves them out and the host's currency check agrees.
+ */
+const HOST_BOOT_EXCLUDED = new Set(
+  (process.env.STELLA_AOT_HOST_EXCLUDE ?? "").split(",").map((name) => name.trim()).filter(Boolean),
+);
+
 export const currentHostBootFiles = (stellaRoot: string): Record<string, string> | null => {
   const files: Record<string, string> = {};
   for (const parts of HOST_BOOT_CACHE_DIRS) {
@@ -63,7 +71,7 @@ export const currentHostBootFiles = (stellaRoot: string): Record<string, string>
       return null;
     }
     for (const name of names) {
-      if (!name.endsWith(".js") || name.startsWith(".")) continue;
+      if (!name.endsWith(".js") || name.startsWith(".") || HOST_BOOT_EXCLUDED.has(name)) continue;
       const file = path.join(folder, name);
       const stamp = fileStamp(file);
       if (stamp) files[toPosix(path.relative(stellaRoot, file))] = stamp;

@@ -201,6 +201,25 @@ export const releaseTimeLabel = (
 export const stellaReleases: readonly StellaRelease[] = [
   {
     date: "2026-12-04",
+    at: "2026-12-04T11:06:05Z",
+    release: 83,
+    title: "Steadier updates, and your message survives sign-in",
+    summary: "Updates keep your work and recover on their own, a message you send before signing in or upgrading goes through once, and the browser fills and navigates faster.",
+    tags: ["Fixes", "Improvements"],
+    highlights: [
+      "Updates hold on to everything a merge has done, set leftovers aside instead of deleting them, and reinstall what an undone update needs, so Stella keeps starting cleanly.",
+      "A message you send before signing in is sent once your account's chat opens, and upgrading or connecting a plan at the free limit carries on with your request without sending it twice.",
+      "The browser fills fields in one go, waits for the right page after a click, and Linux computer use reads the screen more reliably.",
+    ],
+    more: [
+      "A message is answered once, by one computer, even when a computer drops off and another takes over.",
+      "On Windows, Stella starts with fewer system dependencies and picks up an interrupted install where it left off.",
+      "Typing fast in a shared or web View keeps every letter, charts keep their labels inside, and four-column tables fit on phones.",
+      "After checkout, stella.sh confirms the payment and points you back to Stella.",
+    ],
+  },
+  {
+    date: "2026-12-04",
     at: "2026-12-04T09:56:46Z",
     release: 82,
     title: "Cloud tasks in two seconds, and a much faster desktop",

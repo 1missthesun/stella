@@ -11,7 +11,7 @@ use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 
 use rune::{El, Spring};
-use rune::compose::{Compositor, DeviceKey, Frame};
+use rune::compose::{Compositor, DeviceKey, Frame, GpuHandle};
 use rune::render::{EffectPhase, EffectSite, Instance, KIND_EFFECT, KIND_LAYER, KIND_LAYER_END};
 use rune_fx::{Fx, FxBlend, FxFrame, FxLayer, FxOptions, FxRenderer, FxSlot, GlassUnion, LensParams, ParamKind, Rgb, Shape, Stops, Value};
 use rune_light::{Light, LightRenderer, Prim, Scene, Settings};
@@ -746,8 +746,11 @@ pub struct Comp {
     morphs: HashMap<u32, Morph>,
     /// The main window's hot swap transition (`swapfx`).
     swap: crate::swapfx::Swap,
-    /// A renderer being built with all its pipelines on another thread (`Comp::prewarmed`).
+    /// A renderer being built with all its pipelines on another thread (`Comp::prewarmed`,
+    /// `gpu_ahead`).
     warming: Option<std::sync::mpsc::Receiver<(wgpu::Device, wgpu::TextureFormat, FxRenderer)>>,
+    /// The device `gpu_ahead` last started building a renderer for: once per device.
+    ahead_for: Option<DeviceKey>,
     /// What each drawn glass slot looked like in the last frame, by effect node and layer: a
     /// partial frame redraws only the slots whose look changed (`Renderer::set_effect_damage`).
     looks: HashMap<(u32, u32), Look>,
@@ -786,6 +789,7 @@ impl Comp {
             was_down: false,
             swap: Default::default(),
             warming: None,
+            ahead_for: None,
         }
     }
 
@@ -806,7 +810,6 @@ impl Comp {
 
     /// Frosted Liquid Glass that reads its backdrop's brightness, as the app's bars and pills
     /// draw it: the effect to prewarm.
-    #[cfg(any(target_os = "ios", target_os = "android"))]
     pub fn frosted_glass() -> (Fx, FxSlot) {
         (Fx::lens(LensParams { frost: 1.0, ..LensParams::default() }), FxSlot::default().measure(true))
     }
@@ -1444,6 +1447,31 @@ impl Compositor<Win> for Comp {
 
     fn animating(&self) -> bool {
         self.animating || (self.window.is_none() && self.swap.animating())
+    }
+
+    /// The main window drawing without glass (first-run setup has none) builds its effects
+    /// renderer, with the frosted glass's pipelines, on a thread meanwhile: the frame that first
+    /// shows glass (the chat, after Start chatting) takes it ready instead of compiling them. On
+    /// a cold driver shader cache (a new install, the first launch after a driver or engine
+    /// update, a test copy's own home) that compile held the frame 0.7–1.2 s, frozen mid fade.
+    /// A window that shows glass from its first frame builds as before, in that frame.
+    fn gpu_ahead(&mut self, gpu: &GpuHandle, format: wgpu::TextureFormat) {
+        let key = gpu.key();
+        if self.window.is_some() || self.engaged.get() || self.gpu.is_some() || self.ahead_for == Some(key) {
+            return;
+        }
+        self.ahead_for = Some(key);
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        let gpu = gpu.clone();
+        let built = std::thread::Builder::new().name("fx-ahead".into()).spawn(move || {
+            gpu.with(|device, _| {
+                let mut fx = FxRenderer::new(device, format, FxOptions { dither: true });
+                fx.add_format(device, wgpu::TextureFormat::Rgba16Float);
+                fx.warm(&[Comp::frosted_glass()]);
+                tx.send((device.clone(), format, fx)).ok();
+            });
+        });
+        self.warming = built.is_ok().then_some(rx);
     }
 
     /// Everything this paints goes through the renderer's `draw_with_backdrop`, and its hooks
@@ -2096,6 +2124,10 @@ impl Compositor<Win> for Comp {
         if self.gpu.as_ref().is_none_or(|g| g.key != key || g.format != f.format) {
             self.gpu = None;
             let draws_fx = !layers.is_empty() || !lights.is_empty() || (self.window.is_none() && (crate::swapfx::active() || crate::swapfx::warm_wanted()));
+            // Built ahead on another device: that one is gone.
+            if self.ahead_for.is_some_and(|k| k != key) {
+                self.warming = None;
+            }
             let Ok(warmed) = self.take_warmed(device, f.format, draws_fx) else {
                 let clear = f.rt.clear_color();
                 f.prepare_ui();

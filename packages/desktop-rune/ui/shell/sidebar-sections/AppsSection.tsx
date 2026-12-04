@@ -9,6 +9,8 @@ import { dispatchComposeText } from "@/shared/lib/stella-orb-chat";
 import type { IndexedView } from "@stella/contracts/backend/view-index";
 import { CloudAppsLibrary } from "../../apps/CloudAppsLibrary";
 import { ViewsLibrary } from "../../apps/ViewsLibrary";
+import { BuiltInApps } from "../../apps/BuiltInApps";
+import { TopInsetContext, useTopInset } from "../top-inset";
 import { useIndexedViews, viewKindOf } from "../../apps/view-kind";
 import { EmptyState, Icon, Icons } from "../../kit";
 import { Press, T, tx } from "../../kit/compat";
@@ -31,11 +33,15 @@ export function AppsSection() {
   // Signed out, this computer's own store keeps the views it made.
   const owned = cloudApps.signedIn || local;
   const [shelf, setShelf] = useState<Shelf>("apps");
+  const inset = useTopInset();
   return (
     <col id="apps-section" {...s.appsSectionBody}>
       {owned ? <ShelfTabs shelf={shelf} onChange={setShelf} /> : null}
       <col {...s.appsSectionScroll} scrollY>
-        <AppsLibraryBody state={cloudApps} owned={owned} views={views.value} viewsFailed={views.status === "error"} shelf={shelf} />
+        {shelf === "apps" || !owned ? <BuiltInApps /> : null}
+        <TopInsetContext.Provider value={shelf === "apps" || !owned ? 0 : inset}>
+          <AppsLibraryBody state={cloudApps} owned={owned} views={views.value} viewsFailed={views.status === "error"} shelf={shelf} />
+        </TopInsetContext.Provider>
       </col>
       <CloudAppsSync state={cloudApps} />
     </col>

@@ -27,7 +27,13 @@
       "moveFailed": "無法移動此檢視。",
       "viewsEmptyTitle": "尚無檢視",
       "viewsEmptyBody": "Stella 製作的報告、比較和其他檢視都保存在這裡。",
-      "emptyBodyWithViews": "請 Stella 幫你做一個應用程式，或把你的某個檢視加入應用程式。"
+      "emptyBodyWithViews": "請 Stella 幫你做一個應用程式，或把你的某個檢視加入應用程式。",
+      "builtIn": {
+        "heading": "內建",
+        "email": "郵件",
+        "music": "音樂",
+        "meetings": "會議"
+      }
     },
     "chat": {
       "activityPill": {
@@ -765,6 +771,7 @@
       "pillLeadClaudeChatGpt": "有 Claude 或 ChatGPT？",
       "pillAction": "連結你的方案",
       "continue": "我已連接 {plan}，繼續吧。",
+      "continueUpgraded": "我已升級到 {plan}，繼續吧。",
       "orConnect": "Or connect a plan you already have",
       "orConnectChatGpt": "Or connect your ChatGPT plan",
       "planReady": "Your {plan} plan is active.",
@@ -3129,6 +3136,8 @@
         "noLink": "分享一個可在任何瀏覽器中執行此檢視的連結。訪客儲存的內容只會留在他們自己的瀏覽器中。",
         "makePrivateLink": "私人連結",
         "madeWithStella": "以 Stella 製作",
+        "makeYourOwn": "製作你自己的",
+        "makeYourOwnAsk": "幫我做一份「{title}」的副本：{url}",
         "live": "檢視已上線",
         "publicLink": "檢視公開連結"
       }
@@ -4104,6 +4113,92 @@
       "pairingUnfinished": "配對未完成。",
       "saveFailed": "無法在此裝置上儲存。請再試一次。",
       "readFailed": "無法讀取此裝置的配對。請再試一次。"
+    }
+  },
+  "music": {
+    "title": "音樂",
+    "genresHeading": "風格",
+    "pickGenre": "選一個風格，音樂就會一直播放。",
+    "makingFirst": "正在製作你的第一首歌…",
+    "makingNext": "正在製作下一首歌…",
+    "play": "播放",
+    "pause": "暫停",
+    "skip": "下一首",
+    "steerLabel": "引導",
+    "steerPlaceholder": "雨夜，多點鋼琴，不要人聲…",
+    "recent": "已播放",
+    "problem": {
+      "signIn": "登入即可開始播放音樂。Stella 為你創作每一首歌。",
+      "plan": "音樂功能包含在付費方案中。",
+      "limit": "你暫時已達到使用上限。",
+      "seePlans": "查看方案",
+      "failed": "下一首歌沒有送達。",
+      "retry": "重試"
+    },
+    "genres": {
+      "lofi": "低傳真",
+      "ambient": "氛圍",
+      "jazz": "爵士",
+      "electronic": "電子",
+      "hiphop": "嘻哈",
+      "pop": "流行",
+      "rock": "搖滾",
+      "rnb": "R&B",
+      "classical": "古典",
+      "synthwave": "合成器浪潮",
+      "acoustic": "原聲",
+      "cinematic": "電影配樂"
+    }
+  },
+  "meetings": {
+    "title": "會議",
+    "start": "開始錄音",
+    "starting": "正在開始…",
+    "emptyTitle": "自動寫好的筆記",
+    "emptyBody": "Stella 在這台電腦上錄製會議，不會有機器人加入通話。開會時隨手記幾句；停止後，她會把這些和轉寫內容整理成清楚的筆記。",
+    "today": "今天",
+    "yesterday": "昨天",
+    "minutes": "{count} 分鐘",
+    "untitled": "會議",
+    "transcribing": "正在轉寫…",
+    "transcribeWaiting": "轉寫正在等待重試",
+    "writing": "正在寫筆記…",
+    "notWritten": "筆記未能寫成",
+    "failedWithReason": "筆記未能寫成：{reason}",
+    "tryAgain": "重試",
+    "sourcesBoth": "麥克風和電腦聲音",
+    "sourcesMic": "僅麥克風",
+    "sourcesSystem": "僅電腦聲音",
+    "pause": "暫停",
+    "resume": "繼續",
+    "paused": "已暫停",
+    "stop": "停止",
+    "notesLabel": "會議筆記",
+    "notesPlaceholder": "邊開會邊記…",
+    "transcript": "逐字稿",
+    "transcriptEmpty": "有人說話時，文字會顯示在這裡。",
+    "transcriptNone": "沒有轉寫到任何內容。",
+    "you": "你",
+    "others": "其他人",
+    "yourNotes": "你的筆記",
+    "ownNotesPlaceholder": "新增筆記",
+    "nothingHeard": "這場會議中沒有聽到任何聲音。",
+    "askStella": "問問 Stella",
+    "askPrompt": "關於我的會議「{title}」： ",
+    "more": "更多",
+    "rewrite": "重寫筆記",
+    "copy": "複製筆記",
+    "showFolder": "在資料夾中顯示",
+    "delete": "刪除會議",
+    "deleteConfirm": "要刪除這場會議及其筆記和逐字稿嗎？",
+    "deleteAction": "刪除",
+    "cancel": "取消",
+    "error": {
+      "unavailable": "這台電腦無法錄音。",
+      "noAudio": "無法錄製麥克風或電腦聲音。",
+      "noRecorder": "這台電腦需要 PipeWire 或 PulseAudio 才能錄音。",
+      "needsPermission": "Stella 需要使用麥克風的權限。",
+      "failed": "無法開始錄音。請再試一次。"
     }
   }
 }

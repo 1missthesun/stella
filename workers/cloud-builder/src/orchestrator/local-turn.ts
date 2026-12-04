@@ -2,6 +2,7 @@ import { parseSafeguardBlockInfo } from "@stella/contracts/safeguard-block";
 import {
   parsePiBrainClaim,
   isPiBrainClear,
+  parsePiBrainFailoverBasis,
   parsePiBrainHost,
   PI_BRAIN_ELSEWHERE_CODE,
   piBrainHostName,
@@ -262,7 +263,7 @@ export abstract class OrchestratorLocalTurn extends OrchestratorJournalWrites {
       host.host === "device" &&
       (body as { failover?: unknown } | null)?.failover === true;
     const record = failover
-      ? await this.failOverPiBrainTo(owner.ownerId, host)
+      ? await this.failOverPiBrainTo(owner.ownerId, host, parsePiBrainFailoverBasis(body))
       : await this.setPiBrain(host);
     return json({ record } satisfies PiBrainResponse);
   }

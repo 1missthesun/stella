@@ -114,6 +114,15 @@ jobs:
           cargo build --locked --profile "$PROFILE" --target ${{ matrix.target }}
           echo "BUILD_SECONDS=$(( $(date +%s) - start ))" >> "$GITHUB_ENV"
 
+      # The launcher installs only stella-engine.exe, and Windows refuses to start a program whose
+      # imports name a missing DLL: no Visual C++ redistributable, no Media Foundation (Windows N).
+      - name: Verify Windows imports
+        if: runner.os == 'Windows'
+        run: |
+          set -euo pipefail
+          py=python; command -v "$py" >/dev/null || py="py -3"
+          $py ../scripts/ci/windows-imports.py "target/${{ matrix.target }}/$PROFILE/stella-engine.exe"
+
       - name: Name and measure the binary
         run: |
           set -euo pipefail

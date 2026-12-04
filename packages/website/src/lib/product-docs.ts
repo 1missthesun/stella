@@ -71,7 +71,8 @@ Stella is built around one conversation that keeps going: ask, follow up, come b
 `;
 
 const DEVICES_AND_CLOUD = (): string => `## Where Stella runs
-- **Mac** (one app for Apple silicon and Intel), **Windows**, and **Linux** (x64 and arm64, including Arch and Omarchy): ${abs("/download")}. Or install from a terminal: \`curl -fsSL ${abs("/install.sh")} | sh\` on Mac or Linux, \`irm ${abs("/install.ps1")} | iex\` in PowerShell on Windows.
+- **Mac** (macOS 12 or later, one app for Apple silicon and Intel), **Windows** (10 and 11), and **Linux** (x64 and arm64; Ubuntu 24.04, Debian 13, Fedora 39 or newer, Arch and Omarchy): ${abs("/download")}. Or install from a terminal: \`curl -fsSL ${abs("/install.sh")} | sh\` on Mac or Linux, \`irm ${abs("/install.ps1")} | iex\` in PowerShell on Windows.
+- **Chromebook (ChromeOS)**: use Stella in Chrome at ${abs("/chat")}, with nothing to install, and from there run work on your other computers or in the cloud. The desktop app needs a newer Linux than ChromeOS's Linux environment has on most Chromebooks.
 - **iPhone and iPad** (App Store) and **Android** (Google Play).
 - **Web**: ${abs("/chat")}, nothing to install.
 - The desktop app works without an account. The phone, the web, sync and the cloud need a Stella account (Google or an email link; passkeys on the web).
@@ -253,6 +254,11 @@ Every plan includes: ${sentenceList(INCLUDED_IN_EVERY_PLAN)}.
 
 On your own ChatGPT, Claude or Gemini plan, Stella costs nothing on top and sets no limit of its own. Free needs no credit card. Live voice conversation comes with every paid plan; dictation, read-aloud and "Hey Stella" are on every plan.
 
+## Billing and discounts
+- Paid plans are billed monthly; there is no yearly plan. Change or cancel any time in the app (Plan & usage) or at ${abs("/billing")}. Cancelling keeps your plan to the end of the month you paid for.
+- There is no student or education discount. Students use Stella free on the ChatGPT, Claude or Gemini plan they already have, and Free needs no credit card.
+- Extra credit tops up the usage budget at any time without changing plan.
+
 ## The usage budget
 One budget pays for everything Stella runs on her side: ${sentenceList(BUDGET_COVERS)}. Replies, tasks, live voice, media and the cloud all share it, in any mix: Pro gives 2.5 times Plus's budget and Max 5 times, so the multiple holds whatever you use. Spent only on live voice, it lasts about 400 minutes a month on Plus, 1,000 on Pro and 2,000 on Max. 5-hour and weekly limits pace your usage across the month so one busy stretch can't use it all up. Near a limit, new chats and tasks start on a lighter model until it resets while conversations already running keep their model. If you hit 100%, that use pauses until it resets; extra credit keeps it going. Work on your own plan, API keys or local models doesn't touch it. See usage and change plans in Plan & usage.
 
@@ -264,6 +270,9 @@ The desktop app works signed out, on your own ChatGPT, Claude or Gemini plan, AP
 - Stella's own models pass requests through Stella's infrastructure so billing and limits work; the providers that serve them handle data under their own policies. On your own plan or key, requests go to that provider.
 - Settings › Privacy: download your data, delete your data, grant 24-hour support access only when you choose, turn anonymous usage metrics off. Settings › Account: signed-in devices, passkeys, sign out everywhere, delete account.
 - Privacy policy: ${abs("/privacy.md")}. Terms: ${abs("/terms.md")}.
+
+## HIPAA and health information
+Stella doesn't sign HIPAA Business Associate Agreements (BAAs), so Stella Cloud isn't set up to hold patient records for a clinic or other HIPAA-covered business. To work with health information that stays entirely on your own computer, use the desktop app signed out with a local model (Ollama or LM Studio): conversations, memory and files stay on that computer, and none of what you write or share is sent to Stella's servers or to an AI company.
 
 ## Self-hosting
 Run Stella's server on your own Cloudflare account: about $5 a month for Cloudflare Workers Paid plus usage, models from your own Claude or ChatGPT subscription, and Stella charges nothing. There is no Stella account: the apps pair with your server by a one-time code. One command sets it up; agents follow ${abs("/self-host.md")}.
@@ -285,7 +294,7 @@ export const PRODUCT_DOCS: ProductDoc[] = [
   {
     slug: "devices-and-cloud",
     title: "Devices, cloud and Stella Drive",
-    covers: "Every platform and how to install, phone and computers together, where work runs (your computers or the cloud), Stella Drive and what syncs.",
+    covers: "Every platform and how to install (Chromebooks included), phone and computers together, where work runs (your computers or the cloud), Stella Drive and what syncs.",
     body: DEVICES_AND_CLOUD,
   },
   {
@@ -327,7 +336,7 @@ export const PRODUCT_DOCS: ProductDoc[] = [
   {
     slug: "plans-privacy-and-self-hosting",
     title: "Plans, privacy and self-hosting",
-    covers: "What each plan costs and includes, the usage budget, using Stella without an account, where your data lives, account controls, and running your own server.",
+    covers: "What each plan costs and includes, the usage budget, billing, cancelling and discounts, using Stella without an account, where your data lives, HIPAA and health information, account controls, and running your own server.",
     body: PLANS_PRIVACY_SELF_HOST,
   },
 ];

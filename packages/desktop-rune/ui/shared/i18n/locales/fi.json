@@ -27,7 +27,13 @@
       "moveFailed": "Tätä näkymää ei voitu siirtää.",
       "viewsEmptyTitle": "Ei vielä näkymiä",
       "viewsEmptyBody": "Stellan tekemät raportit, vertailut ja muut näkymät säilytetään täällä.",
-      "emptyBodyWithViews": "Pyydä Stellaa tekemään sinulle sovellus tai lisää jokin näkymistäsi sovelluksiin."
+      "emptyBodyWithViews": "Pyydä Stellaa tekemään sinulle sovellus tai lisää jokin näkymistäsi sovelluksiin.",
+      "builtIn": {
+        "heading": "Sisäänrakennetut",
+        "email": "Sähköposti",
+        "music": "Musiikki",
+        "meetings": "Kokoukset"
+      }
     },
     "chat": {
       "activityPill": {
@@ -771,6 +777,7 @@
       "pillLeadClaudeChatGpt": "Onko sinulla Claude tai ChatGPT?",
       "pillAction": "Yhdistä tilauksesi",
       "continue": "Yhdistin {plan}. Jatka.",
+      "continueUpgraded": "Minulla on nyt {plan}. Jatka.",
       "orConnect": "Or connect a plan you already have",
       "orConnectChatGpt": "Or connect your ChatGPT plan",
       "planReady": "Your {plan} plan is active.",
@@ -3147,6 +3154,8 @@
         "noLink": "Jaa linkki, joka avaa tämän näkymän missä tahansa selaimessa. Vierailijoiden tallentamat tiedot pysyvät heidän omassa selaimessaan.",
         "makePrivateLink": "Yksityinen linkki",
         "madeWithStella": "Tehty Stellalla",
+        "makeYourOwn": "Tee oma",
+        "makeYourOwnAsk": "Tee minulle oma kopio: ”{title}” {url}",
         "live": "Näkymä on julkaistu",
         "publicLink": "Näkymän julkinen linkki"
       }
@@ -4165,6 +4174,92 @@
       "pairingUnfinished": "Pariliitos ei valmistunut.",
       "saveFailed": "Tallentaminen tälle laitteelle epäonnistui. Yritä uudelleen.",
       "readFailed": "Tämän laitteen paritusten lukeminen epäonnistui. Yritä uudelleen."
+    }
+  },
+  "music": {
+    "title": "Musiikki",
+    "genresHeading": "Tyylilajit",
+    "pickGenre": "Valitse tyylilaji, niin musiikki jatkuu.",
+    "makingFirst": "Teen ensimmäistä kappalettasi…",
+    "makingNext": "Teen seuraavaa kappaletta…",
+    "play": "Toista",
+    "pause": "Tauko",
+    "skip": "Seuraava kappale",
+    "steerLabel": "Ohjaa",
+    "steerPlaceholder": "Sateinen yö, enemmän pianoa, ei laulua…",
+    "recent": "Soitetut",
+    "problem": {
+      "signIn": "Kirjaudu sisään aloittaaksesi musiikin. Stella tekee jokaisen kappaleen sinulle.",
+      "plan": "Musiikki kuuluu maksullisiin tilauksiin.",
+      "limit": "Olet saavuttanut käyttörajasi toistaiseksi.",
+      "seePlans": "Katso tilaukset",
+      "failed": "Seuraava kappale ei tullut perille.",
+      "retry": "Yritä uudelleen"
+    },
+    "genres": {
+      "lofi": "Lo-fi",
+      "ambient": "Ambient",
+      "jazz": "Jazz",
+      "electronic": "Elektroninen",
+      "hiphop": "Hiphop",
+      "pop": "Pop",
+      "rock": "Rock",
+      "rnb": "R&B",
+      "classical": "Klassinen",
+      "synthwave": "Synthwave",
+      "acoustic": "Akustinen",
+      "cinematic": "Elokuvallinen"
+    }
+  },
+  "meetings": {
+    "title": "Kokoukset",
+    "start": "Aloita tallennus",
+    "starting": "Aloitetaan…",
+    "emptyTitle": "Muistiinpanot, jotka kirjoittavat itsensä",
+    "emptyBody": "Stella tallentaa kokouksen tällä tietokoneella, eikä puheluun liity bottia. Kirjoita muutama sana kokouksen aikana; kun lopetat, hän tekee niistä ja litteroinnista selkeät muistiinpanot.",
+    "today": "Tänään",
+    "yesterday": "Eilen",
+    "minutes": "{count} min",
+    "untitled": "Kokous",
+    "transcribing": "Litteroidaan…",
+    "transcribeWaiting": "Litterointi odottaa uutta yritystä",
+    "writing": "Kirjoitetaan muistiinpanoja…",
+    "notWritten": "Muistiinpanoja ei kirjoitettu",
+    "failedWithReason": "Muistiinpanoja ei kirjoitettu: {reason}",
+    "tryAgain": "Yritä uudelleen",
+    "sourcesBoth": "Mikrofoni ja tietokoneen ääni",
+    "sourcesMic": "Vain mikrofoni",
+    "sourcesSystem": "Vain tietokoneen ääni",
+    "pause": "Keskeytä",
+    "resume": "Jatka",
+    "paused": "Keskeytetty",
+    "stop": "Lopeta",
+    "notesLabel": "Kokousmuistiinpanot",
+    "notesPlaceholder": "Kirjoita muistiinpanoja kokouksen aikana…",
+    "transcript": "Litterointi",
+    "transcriptEmpty": "Puhe näkyy tässä sitä mukaa kuin ihmiset puhuvat.",
+    "transcriptNone": "Mitään ei litteroitu.",
+    "you": "Sinä",
+    "others": "Muut",
+    "yourNotes": "Omat muistiinpanot",
+    "ownNotesPlaceholder": "Lisää muistiinpanoja",
+    "nothingHeard": "Tässä kokouksessa ei kuulunut mitään.",
+    "askStella": "Kysy Stellalta",
+    "askPrompt": "Kokouksestani ”{title}”: ",
+    "more": "Lisää",
+    "rewrite": "Kirjoita muistiinpanot uudelleen",
+    "copy": "Kopioi muistiinpanot",
+    "showFolder": "Näytä kansiossa",
+    "delete": "Poista kokous",
+    "deleteConfirm": "Poistetaanko tämä kokous, sen muistiinpanot ja litterointi?",
+    "deleteAction": "Poista",
+    "cancel": "Peruuta",
+    "error": {
+      "unavailable": "Tallennus ei ole käytettävissä tällä tietokoneella.",
+      "noAudio": "Mikrofonia tai tietokoneen ääntä ei voitu tallentaa.",
+      "noRecorder": "Tallennus vaatii tälle tietokoneelle PipeWiren tai PulseAudion.",
+      "needsPermission": "Stella tarvitsee luvan käyttää mikrofonia.",
+      "failed": "Tallennus ei käynnistynyt. Yritä uudelleen."
     }
   }
 }

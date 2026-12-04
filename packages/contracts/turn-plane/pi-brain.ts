@@ -235,6 +235,33 @@ export const decidePiBrainClaim = (args: {
 
 export type PiBrainResponse = { record: PiBrainRecord | null };
 
+/** What a computer taking a chat over (`failover: true`) saw when it decided to: the place's epoch then, or null when
+ * the chat had no place. The cloud takes it over only while the chat is still there, so a pick, Automatic or another
+ * move made since wins. A computer that sends none is held to `piBrainFailoverAllowed` alone. */
+export type PiBrainFailoverBasis = { seenEpoch: number | null };
+
+export const parsePiBrainFailoverBasis = (value: unknown): PiBrainFailoverBasis | undefined => {
+  if (!value || typeof value !== "object" || !("seenEpoch" in value)) return undefined;
+  const seen = (value as { seenEpoch?: unknown }).seenEpoch;
+  if (seen === null) return { seenEpoch: null };
+  return typeof seen === "number" && Number.isSafeInteger(seen) && seen >= 0 ? { seenEpoch: seen } : undefined;
+};
+
+/** Whether a computer may take the chat over from where it is now, by the state alone: from no place (as its next
+ * turn would claim it anyway), from the cloud standing in because no computer was online, or from a computer that is
+ * away. Never from a place the user picked that can still run it: the cloud they picked, or a computer they picked
+ * that is up (a computer that is up but holds the chat without a pick, as after its own takeover, may be passed). */
+export const piBrainFailoverAllowed = (
+  record: PiBrainRecord | null,
+  holder: { away: boolean } | undefined,
+  cloudIdle: boolean,
+): boolean => {
+  if (!record) return true;
+  if (record.host === "cloud") return Boolean(record.failedOver) && cloudIdle;
+  if (holder?.away) return true;
+  return record.acquired !== "moved";
+};
+
 /** POST body that clears the chat's place (Automatic): no device or cloud holds it until one claims it or is picked. */
 export type PiBrainClear = { clear: true };
 

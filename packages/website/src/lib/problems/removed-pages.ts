@@ -60,7 +60,6 @@ export const REMOVED_GUIDES = [
   "study/make-a-word-search",
   "video/burn-subtitles-into-video-for-tiktok",
   "video/combine-videos-into-one",
-  "video/compress-video-for-discord",
   "video/convert-avi-to-mp4",
   "video/convert-mov-to-mp4",
   "video/convert-srt-to-vtt",
@@ -100,4 +99,5 @@ export const MERGED_PAGES: Record<string, string> = {
   "/how/local-ai/run-ai-offline-on-your-computer": "/how/local-ai/best-ollama-model-for-your-pc",
   "/how/money-household/make-a-budget-from-bank-statement": "/how/planning/make-a-notion-budget-from-your-bank-statement",
   "/how/pdf-excel/find-subscriptions-in-bank-statement": "/how/money-household/cancel-forgotten-subscriptions",
+  "/how/pdf-excel/merge-pdf-files": "/how/files-folders/merge-pdf-files",
 };

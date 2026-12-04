@@ -80,9 +80,16 @@ const lastOwnMessage = (messages: readonly MessageRecord[] | null): KeptMessage 
   return null;
 };
 
-const sendKept = (kept: KeptMessage): void => {
+const OPTION_LABELS: Record<ConnectPlanOptionId, string> = { claude: "Claude", chatgpt: "ChatGPT", gemini: "Gemini" };
+
+/**
+ * Sends on the message the limit stopped. One that never went out goes again as it was. One that is
+ * already in the chat isn't sent a second time (it would show twice): Stella is told to go ahead.
+ */
+const sendKept = (kept: KeptMessage, goAhead: string | null): void => {
   if (kept.kind === "unsent") cloudSendRecovery()?.dismiss(kept.clientMsgId);
-  window.dispatchEvent(new CustomEvent(STELLA_SEND_MESSAGE_EVENT, { detail: { text: kept.text } }));
+  const text = kept.kind === "text" && goAhead ? goAhead : kept.text;
+  window.dispatchEvent(new CustomEvent(STELLA_SEND_MESSAGE_EVENT, { detail: { text } }));
 };
 
 const errorText = (error: unknown, fallback: string) =>
@@ -114,6 +121,10 @@ export function useConnectPlan({
   const finished = useRef(false);
   const chosen = useRef<ConnectPlanOptionId | null>(null);
 
+  const billing = useBackendValue("billing.status", checkoutOpened ? {} : "skip");
+  const upgraded = Boolean(billing && isPaidBillingPlan(billing.plan));
+  const upgradedPlan: PaidBillingPlan = billing && isPaidBillingPlan(billing.plan) ? billing.plan : selectedPaidPlan;
+
   const kept = useRef<KeptMessage | null | undefined>(undefined);
   if (kept.current === undefined) {
     kept.current =
@@ -129,10 +140,16 @@ export function useConnectPlan({
       }
       onDismiss();
       const message = kept.current;
+      const planLabel = PLAN_CATALOG[upgradedPlan].label;
+      const goAhead =
+        doneTitleKey === "plusReady"
+          ? t(`${K}.continueUpgraded`, { plan: `Stella ${planLabel}` })
+          : chosen.current
+            ? t(`${K}.continue`, { plan: OPTION_LABELS[chosen.current] })
+            : null;
       if (state.resend) state.resend();
-      else if (message) sendKept(message);
+      else if (message) sendKept(message, goAhead);
       const resending = Boolean(state.resend || message);
-      const planLabel = PLAN_CATALOG[selectedPaidPlan].label;
       showToast({
         title:
           doneTitleKey === "plusReady"
@@ -142,12 +159,10 @@ export function useConnectPlan({
         duration: 4000,
       });
     },
-    [onDismiss, selectedPaidPlan, state, t],
+    [onDismiss, state, t, upgradedPlan],
   );
   const done = useCallback(() => finish("connected"), [finish]);
 
-  const billing = useBackendValue("billing.status", checkoutOpened ? {} : "skip");
-  const upgraded = Boolean(billing && isPaidBillingPlan(billing.plan));
   useEffect(() => {
     if (checkoutOpened && upgraded) finish("plusReady");
   }, [checkoutOpened, finish, upgraded]);

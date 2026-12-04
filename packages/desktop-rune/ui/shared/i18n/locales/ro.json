@@ -27,7 +27,13 @@
       "moveFailed": "Nu s-a putut muta această vizualizare.",
       "viewsEmptyTitle": "Nicio vizualizare încă",
       "viewsEmptyBody": "Rapoartele, comparațiile și alte vizualizări create de Stella sunt păstrate aici.",
-      "emptyBodyWithViews": "Cere-i Stellei să-ți construiască o aplicație sau adaugă una dintre vizualizările tale la Aplicații."
+      "emptyBodyWithViews": "Cere-i Stellei să-ți construiască o aplicație sau adaugă una dintre vizualizările tale la Aplicații.",
+      "builtIn": {
+        "heading": "Integrate",
+        "email": "E-mail",
+        "music": "Muzică",
+        "meetings": "Întâlniri"
+      }
     },
     "chat": {
       "activityPill": {
@@ -777,6 +783,7 @@
       "pillLeadClaudeChatGpt": "Ai Claude sau ChatGPT?",
       "pillAction": "Conectează-ți planul",
       "continue": "Am conectat {plan}. Continuă.",
+      "continueUpgraded": "Acum am {plan}. Continuă.",
       "orConnect": "Or connect a plan you already have",
       "orConnectChatGpt": "Or connect your ChatGPT plan",
       "planReady": "Your {plan} plan is active.",
@@ -3163,6 +3170,8 @@
         "noLink": "Distribuie un link care rulează această vizualizare în orice browser. Ce salvează vizitatorii rămâne în propriul lor browser.",
         "makePrivateLink": "Link privat",
         "madeWithStella": "Creat cu Stella",
+        "makeYourOwn": "Creează-ți propria",
+        "makeYourOwnAsk": "Fă-mi propria copie a „{title}”: {url}",
         "live": "Vizualizarea este publică",
         "publicLink": "Link public al vizualizării"
       }
@@ -4224,6 +4233,92 @@
       "pairingUnfinished": "Asocierea nu s-a finalizat.",
       "saveFailed": "Nu s-a putut salva pe acest dispozitiv. Încearcă din nou.",
       "readFailed": "Asocierile acestui dispozitiv nu au putut fi citite. Încearcă din nou."
+    }
+  },
+  "music": {
+    "title": "Muzică",
+    "genresHeading": "Genuri",
+    "pickGenre": "Alege un gen și muzica tot vine.",
+    "makingFirst": "Îți creez prima melodie…",
+    "makingNext": "Creez următoarea melodie…",
+    "play": "Redă",
+    "pause": "Pauză",
+    "skip": "Melodia următoare",
+    "steerLabel": "Ghidează",
+    "steerPlaceholder": "Noapte ploioasă, mai mult pian, fără voce…",
+    "recent": "Redate",
+    "problem": {
+      "signIn": "Conectează-te ca să pornești muzica. Stella creează fiecare melodie pentru tine.",
+      "plan": "Muzica vine cu un abonament plătit.",
+      "limit": "Ai atins limita de utilizare deocamdată.",
+      "seePlans": "Vezi abonamentele",
+      "failed": "Următoarea melodie nu a ajuns.",
+      "retry": "Încearcă din nou"
+    },
+    "genres": {
+      "lofi": "Lo-fi",
+      "ambient": "Ambient",
+      "jazz": "Jazz",
+      "electronic": "Electronică",
+      "hiphop": "Hip-hop",
+      "pop": "Pop",
+      "rock": "Rock",
+      "rnb": "R&B",
+      "classical": "Clasică",
+      "synthwave": "Synthwave",
+      "acoustic": "Acustică",
+      "cinematic": "Cinematică"
+    }
+  },
+  "meetings": {
+    "title": "Întâlniri",
+    "start": "Începe înregistrarea",
+    "starting": "Se pornește…",
+    "emptyTitle": "Notițe care se scriu singure",
+    "emptyBody": "Stella înregistrează întâlnirea pe acest computer, fără ca vreun bot să intre în apel. Notează câteva cuvinte pe parcurs; când te oprești, ea le transformă, împreună cu transcrierea, în notițe clare.",
+    "today": "Azi",
+    "yesterday": "Ieri",
+    "minutes": "{count} min",
+    "untitled": "Întâlnire",
+    "transcribing": "Se transcrie…",
+    "transcribeWaiting": "Transcrierea așteaptă o nouă încercare",
+    "writing": "Se scriu notițele…",
+    "notWritten": "Notițele nu au fost scrise",
+    "failedWithReason": "Notițele nu au fost scrise: {reason}",
+    "tryAgain": "Încearcă din nou",
+    "sourcesBoth": "Microfon și sunetul computerului",
+    "sourcesMic": "Doar microfonul",
+    "sourcesSystem": "Doar sunetul computerului",
+    "pause": "Pauză",
+    "resume": "Reia",
+    "paused": "În pauză",
+    "stop": "Oprește",
+    "notesLabel": "Notițe de la întâlnire",
+    "notesPlaceholder": "Scrie notițe pe parcurs…",
+    "transcript": "Transcriere",
+    "transcriptEmpty": "Cuvintele apar aici pe măsură ce oamenii vorbesc.",
+    "transcriptNone": "Nu s-a transcris nimic.",
+    "you": "Tu",
+    "others": "Ceilalți",
+    "yourNotes": "Notițele tale",
+    "ownNotesPlaceholder": "Adaugă notițe",
+    "nothingHeard": "Nu s-a auzit nimic în această întâlnire.",
+    "askStella": "Întreab-o pe Stella",
+    "askPrompt": "Despre întâlnirea mea „{title}”: ",
+    "more": "Mai multe",
+    "rewrite": "Rescrie notițele",
+    "copy": "Copiază notițele",
+    "showFolder": "Arată în folder",
+    "delete": "Șterge întâlnirea",
+    "deleteConfirm": "Ștergi această întâlnire, cu notițele și transcrierea ei?",
+    "deleteAction": "Șterge",
+    "cancel": "Anulează",
+    "error": {
+      "unavailable": "Înregistrarea nu este disponibilă pe acest computer.",
+      "noAudio": "Nu s-a putut înregistra nici microfonul, nici sunetul computerului.",
+      "noRecorder": "Pentru înregistrare, acest computer are nevoie de PipeWire sau PulseAudio.",
+      "needsPermission": "Stella are nevoie de permisiunea de a folosi microfonul.",
+      "failed": "Înregistrarea nu a putut porni. Încearcă din nou."
     }
   }
 }

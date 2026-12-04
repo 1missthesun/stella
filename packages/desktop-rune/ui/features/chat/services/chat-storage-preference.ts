@@ -92,6 +92,15 @@ export const useMemorySyncHeld = () =>
 
 const SYNC_PENDING_KEY = "stella:chat-storage-sync-pending";
 export const pendingLocalChatSync = () => uiState.getItem(SYNC_PENDING_KEY);
-export const markLocalChatSync = (localConversationId: string) =>
+export const markLocalChatSync = (localConversationId: string) => {
   uiState.setItem(SYNC_PENDING_KEY, localConversationId);
-export const clearLocalChatSync = () => uiState.removeItem(SYNC_PENDING_KEY);
+  window.dispatchEvent(new Event(EVENT));
+};
+export const clearLocalChatSync = () => {
+  uiState.removeItem(SYNC_PENDING_KEY);
+  window.dispatchEvent(new Event(EVENT));
+};
+const localChatSyncPending = () => pendingLocalChatSync() !== null;
+/** Whether the chat kept here while signed out is still being copied into the account's chat. */
+export const useLocalChatSyncPending = () =>
+  useSyncExternalStore(subscribe, localChatSyncPending, () => false);

@@ -812,7 +812,8 @@ impl Comp {
             fx.warm(&effects);
             tx.send((device, format, fx)).ok();
         });
-        // `Comp` implements `Drop`, so it can't be built with `..Comp::new(window)` (E0509).
+        // `Comp` has a `Drop` (a closed window's ride state goes with it), so struct update syntax
+        // (`..Comp::new(window)`) would move fields out of it (E0509).
         let mut comp = Comp::new(window);
         comp.warming = built.is_ok().then_some(rx);
         comp

@@ -27,7 +27,13 @@
       "moveFailed": "Kunne ikke flytte denne visning.",
       "viewsEmptyTitle": "Ingen visninger endnu",
       "viewsEmptyBody": "Rapporter, sammenligninger og andre visninger, Stella laver, gemmes her.",
-      "emptyBodyWithViews": "Bed Stella om at bygge en app til dig, eller føj en af dine visninger til Apps."
+      "emptyBodyWithViews": "Bed Stella om at bygge en app til dig, eller føj en af dine visninger til Apps.",
+      "builtIn": {
+        "heading": "Indbyggede",
+        "email": "E-mail",
+        "music": "Musik",
+        "meetings": "Møder"
+      }
     },
     "chat": {
       "activityPill": {
@@ -771,6 +777,7 @@
       "pillLeadClaudeChatGpt": "Har du Claude eller ChatGPT?",
       "pillAction": "Forbind dit abonnement",
       "continue": "Jeg har forbundet {plan}. Fortsæt.",
+      "continueUpgraded": "Jeg har {plan} nu. Fortsæt.",
       "orConnect": "Or connect a plan you already have",
       "orConnectChatGpt": "Or connect your ChatGPT plan",
       "planReady": "Your {plan} plan is active.",
@@ -3147,6 +3154,8 @@
         "noLink": "Del et link, der kører denne visning i enhver browser. Det, besøgende gemmer, bliver i deres egen browser.",
         "makePrivateLink": "Privat link",
         "madeWithStella": "Lavet med Stella",
+        "makeYourOwn": "Lav din egen",
+        "makeYourOwnAsk": "Lav min egen kopi af “{title}”: {url}",
         "live": "Visningen er live",
         "publicLink": "Offentligt link til visning"
       }
@@ -4165,6 +4174,92 @@
       "pairingUnfinished": "Parringen blev ikke fuldført.",
       "saveFailed": "Det kunne ikke gemmes på denne enhed. Prøv igen.",
       "readFailed": "Denne enheds parringer kunne ikke læses. Prøv igen."
+    }
+  },
+  "music": {
+    "title": "Musik",
+    "genresHeading": "Genrer",
+    "pickGenre": "Vælg en genre, så bliver musikken ved.",
+    "makingFirst": "Laver din første sang…",
+    "makingNext": "Laver den næste sang…",
+    "play": "Afspil",
+    "pause": "Pause",
+    "skip": "Næste sang",
+    "steerLabel": "Styr den",
+    "steerPlaceholder": "Regnfuld nat, mere klaver, ingen vokal…",
+    "recent": "Afspillet",
+    "problem": {
+      "signIn": "Log ind for at starte musikken. Stella laver hver sang til dig.",
+      "plan": "Musik følger med et betalt abonnement.",
+      "limit": "Du har nået din forbrugsgrænse indtil videre.",
+      "seePlans": "Se abonnementer",
+      "failed": "Den næste sang kom ikke igennem.",
+      "retry": "Prøv igen"
+    },
+    "genres": {
+      "lofi": "Lo-fi",
+      "ambient": "Ambient",
+      "jazz": "Jazz",
+      "electronic": "Elektronisk",
+      "hiphop": "Hiphop",
+      "pop": "Pop",
+      "rock": "Rock",
+      "rnb": "R&B",
+      "classical": "Klassisk",
+      "synthwave": "Synthwave",
+      "acoustic": "Akustisk",
+      "cinematic": "Filmisk"
+    }
+  },
+  "meetings": {
+    "title": "Møder",
+    "start": "Start optagelse",
+    "starting": "Starter…",
+    "emptyTitle": "Noter, der skriver sig selv",
+    "emptyBody": "Stella optager mødet på denne computer, uden at en bot deltager i opkaldet. Skriv et par ord undervejs; når du stopper, gør hun dem og transskriptionen til overskuelige noter.",
+    "today": "I dag",
+    "yesterday": "I går",
+    "minutes": "{count} min.",
+    "untitled": "Møde",
+    "transcribing": "Transskriberer…",
+    "transcribeWaiting": "Transskriptionen venter på at prøve igen",
+    "writing": "Skriver noter…",
+    "notWritten": "Noterne blev ikke skrevet",
+    "failedWithReason": "Noterne blev ikke skrevet: {reason}",
+    "tryAgain": "Prøv igen",
+    "sourcesBoth": "Mikrofon og computerlyd",
+    "sourcesMic": "Kun mikrofon",
+    "sourcesSystem": "Kun computerlyd",
+    "pause": "Sæt på pause",
+    "resume": "Genoptag",
+    "paused": "Sat på pause",
+    "stop": "Stop",
+    "notesLabel": "Mødenoter",
+    "notesPlaceholder": "Skriv noter undervejs…",
+    "transcript": "Transskription",
+    "transcriptEmpty": "Ordene vises her, mens folk taler.",
+    "transcriptNone": "Intet blev transskriberet.",
+    "you": "Dig",
+    "others": "Andre",
+    "yourNotes": "Dine noter",
+    "ownNotesPlaceholder": "Tilføj noter",
+    "nothingHeard": "Der blev ikke hørt noget i dette møde.",
+    "askStella": "Spørg Stella",
+    "askPrompt": "Om mit møde “{title}”: ",
+    "more": "Mere",
+    "rewrite": "Skriv noterne igen",
+    "copy": "Kopiér noter",
+    "showFolder": "Vis i mappe",
+    "delete": "Slet møde",
+    "deleteConfirm": "Slet dette møde, dets noter og transskription?",
+    "deleteAction": "Slet",
+    "cancel": "Annuller",
+    "error": {
+      "unavailable": "Optagelse er ikke tilgængelig på denne computer.",
+      "noAudio": "Hverken mikrofon eller computerlyd kunne optages.",
+      "noRecorder": "Optagelse kræver PipeWire eller PulseAudio på denne computer.",
+      "needsPermission": "Stella skal have tilladelse til at bruge mikrofonen.",
+      "failed": "Optagelsen kunne ikke starte. Prøv igen."
     }
   }
 }

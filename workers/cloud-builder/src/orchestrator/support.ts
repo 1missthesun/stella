@@ -298,3 +298,7 @@ export const previewArgs = (args: unknown): string => {
     return "";
   }
 };
+
+/** The owner gate answered and placed nothing: the message is free to run elsewhere. Any other error from placing
+ * leaves it unknown whether the gate placed it. */
+export class PiBrainPlacementRefused extends Error {}

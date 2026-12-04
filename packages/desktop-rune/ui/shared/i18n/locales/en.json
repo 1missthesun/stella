@@ -27,7 +27,13 @@
       "moveFailed": "Couldn't move this view.",
       "viewsEmptyTitle": "No views yet",
       "viewsEmptyBody": "Reports, comparisons and other views Stella makes are kept here.",
-      "emptyBodyWithViews": "Ask Stella to build you an app, or add one of your views to Apps."
+      "emptyBodyWithViews": "Ask Stella to build you an app, or add one of your views to Apps.",
+      "builtIn": {
+        "heading": "Built in",
+        "email": "Email",
+        "music": "Music",
+        "meetings": "Meetings"
+      }
     },
     "chat": {
       "activityPill": {
@@ -760,7 +766,7 @@
       "noPlan": "No AI plan?",
       "plus": "Get Stella Plus · {price}/mo",
       "otherWays": "Use an API key or a local model",
-      "waiting": "Finish signing in in your browser.",
+      "waiting": "Finish signing in with your browser.",
       "claudeCliMissing": "Install Claude Code first, then try again.",
       "failed": "That didn't connect. Try again?",
       "sending": "Connected. Sending your message…",
@@ -773,6 +779,7 @@
       "pillLeadClaudeChatGpt": "Have Claude or ChatGPT?",
       "pillAction": "Connect your plan",
       "continue": "I connected {plan}. Go ahead.",
+      "continueUpgraded": "I'm on {plan} now. Go ahead.",
       "orConnect": "Or connect a plan you already have",
       "orConnectChatGpt": "Or connect your ChatGPT plan",
       "planReady": "Your {plan} plan is active.",
@@ -1034,7 +1041,7 @@
       "googleStartFailed": "Google sign-in could not start.",
       "googleWaiting": "Waiting for Google...",
       "browserContinue": "Continue in browser",
-      "browserWaitingTitle": "Finish signing in in your browser",
+      "browserWaitingTitle": "Finish signing in with your browser",
       "browserOpenAgain": "Open browser again",
       "browserOrCode": "or enter the code",
       "browserCodeLabel": "Code from your browser",
@@ -3224,6 +3231,8 @@
         "noLink": "Share a link that runs this view in any browser. What visitors save stays in their own browser.",
         "makePrivateLink": "Private link",
         "madeWithStella": "Made with Stella",
+        "makeYourOwn": "Make your own",
+        "makeYourOwnAsk": "Make me my own copy of “{title}”: {url}",
         "live": "View is live",
         "publicLink": "Public view link"
       }
@@ -4242,6 +4251,92 @@
       "pairingUnfinished": "Pairing didn't finish.",
       "saveFailed": "Couldn't save that on this device. Try again.",
       "readFailed": "Couldn't read this device's pairings. Try again."
+    }
+  },
+  "music": {
+    "title": "Music",
+    "genresHeading": "Genres",
+    "pickGenre": "Pick a genre and the music keeps coming.",
+    "makingFirst": "Making your first song…",
+    "makingNext": "Making the next song…",
+    "play": "Play",
+    "pause": "Pause",
+    "skip": "Next song",
+    "steerLabel": "Guide it",
+    "steerPlaceholder": "Rainy night, more piano, no vocals…",
+    "recent": "Played",
+    "problem": {
+      "signIn": "Sign in to start the music. Stella makes every song for you.",
+      "plan": "Music comes with a paid plan.",
+      "limit": "You’ve reached your usage limit for now.",
+      "seePlans": "See plans",
+      "failed": "The next song didn’t come through.",
+      "retry": "Try again"
+    },
+    "genres": {
+      "lofi": "Lo-fi",
+      "ambient": "Ambient",
+      "jazz": "Jazz",
+      "electronic": "Electronic",
+      "hiphop": "Hip-hop",
+      "pop": "Pop",
+      "rock": "Rock",
+      "rnb": "R&B",
+      "classical": "Classical",
+      "synthwave": "Synthwave",
+      "acoustic": "Acoustic",
+      "cinematic": "Cinematic"
+    }
+  },
+  "meetings": {
+    "title": "Meetings",
+    "start": "Start recording",
+    "starting": "Starting…",
+    "emptyTitle": "Notes that write themselves",
+    "emptyBody": "Stella records the meeting on this computer, with no bot joining the call. Jot a few words as you go; when you stop, she turns them and the transcript into clear notes.",
+    "today": "Today",
+    "yesterday": "Yesterday",
+    "minutes": "{count} min",
+    "untitled": "Meeting",
+    "transcribing": "Transcribing…",
+    "transcribeWaiting": "Transcription is waiting to retry",
+    "writing": "Writing notes…",
+    "notWritten": "Notes weren't written",
+    "failedWithReason": "Notes weren't written: {reason}",
+    "tryAgain": "Try again",
+    "sourcesBoth": "Microphone and computer sound",
+    "sourcesMic": "Microphone only",
+    "sourcesSystem": "Computer sound only",
+    "pause": "Pause",
+    "resume": "Resume",
+    "paused": "Paused",
+    "stop": "Stop",
+    "notesLabel": "Meeting notes",
+    "notesPlaceholder": "Write notes as you go…",
+    "transcript": "Transcript",
+    "transcriptEmpty": "Words show up here as people talk.",
+    "transcriptNone": "Nothing was transcribed.",
+    "you": "You",
+    "others": "Others",
+    "yourNotes": "Your notes",
+    "ownNotesPlaceholder": "Add notes",
+    "nothingHeard": "Nothing was heard in this meeting.",
+    "askStella": "Ask Stella",
+    "askPrompt": "About my meeting “{title}”: ",
+    "more": "More",
+    "rewrite": "Rewrite notes",
+    "copy": "Copy notes",
+    "showFolder": "Show in folder",
+    "delete": "Delete meeting",
+    "deleteConfirm": "Delete this meeting, its notes and transcript?",
+    "deleteAction": "Delete",
+    "cancel": "Cancel",
+    "error": {
+      "unavailable": "Recording isn't available on this computer.",
+      "noAudio": "No microphone or computer sound could be recorded.",
+      "noRecorder": "Recording needs PipeWire or PulseAudio on this computer.",
+      "needsPermission": "Stella needs permission to use the microphone.",
+      "failed": "Recording couldn't start. Try again."
     }
   }
 }

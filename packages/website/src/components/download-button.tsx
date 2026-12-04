@@ -74,6 +74,9 @@ const DOWNLOADS = {
 
 /** Whether this Linux browser runs on arm64; its user agent says so (`Linux aarch64`). */
 const linuxArm = (): boolean => typeof navigator !== "undefined" && /aarch64|arm64/i.test(navigator.userAgent);
+// ChromeOS's Linux environment is Debian 12 on most Chromebooks, older than the Linux build needs
+// (glibc 2.38), so a Chromebook gets the web app and the send-to-computer handoff instead.
+const chromebook = (): boolean => typeof navigator !== "undefined" && /\bCrOS\b/.test(navigator.userAgent);
 
 export const APP_STORE_URL = "https://apps.apple.com/us/app/stella-your-ai/id6761148311";
 export const PLAY_STORE_URL = "https://play.google.com/store/apps/details?id=com.fromyou.stella";
@@ -415,6 +418,18 @@ export function DownloadButton({
       <a className="button button--primary button--download" href={withGuide(DOWNLOAD_PAGE_PATH, guide, ask)}>
         Download Stella
       </a>
+    );
+  }
+
+  if (platform === "linux" && chromebook()) {
+    if (explicitGuide || desktopOnly) return <GuideToComputer {...(guide ? { guide } : {})} {...(ask ? { ask } : {})} />;
+    return (
+      <>
+        <a className="button button--primary button--download" href="/chat">
+          Open Stella in Chrome
+        </a>
+        <SendToComputer {...(guide ? { guide } : {})} {...(ask ? { ask } : {})} />
+      </>
     );
   }
 

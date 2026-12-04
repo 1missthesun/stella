@@ -340,6 +340,34 @@ static bool writeFileAtomic(const wstring &path, const string &data) {
     return true;
 }
 
+// Replaces path with data, or removes it for "", flushed to disk before it returns. Tried again for
+// a moment while an antivirus or indexer holds the file.
+static bool writeFileDurable(const wstring &path, const string &data, int attempts = 5) {
+    DWORD error = ERROR_SUCCESS;
+    for (int tries = 0; tries < attempts; tries++) {
+        if (tries) Sleep(40 * tries);
+        if (data.empty()) {
+            if (DeleteFileW(path.c_str())) return true;
+            error = GetLastError();
+            if (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND) return true;
+            continue;
+        }
+        wstring tmp = path + L".tmp-" + std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(GetCurrentThreadId());
+        HANDLE h = CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (h == INVALID_HANDLE_VALUE) { error = GetLastError(); continue; }
+        DWORD written = 0;
+        bool ok = WriteFile(h, data.data(), (DWORD)data.size(), &written, nullptr) && written == data.size() &&
+                  FlushFileBuffers(h);
+        if (!ok) error = GetLastError();
+        CloseHandle(h);
+        if (ok && MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) return true;
+        if (ok) error = GetLastError();
+        DeleteFileW(tmp.c_str());
+    }
+    SetLastError(error);
+    return false;
+}
+
 static void removeTree(const wstring &path) {
     if (!exists(path)) return;
     if (!isDir(path)) {
@@ -451,6 +479,9 @@ struct Paths {
     wstring serverFile() const { return root + L"\\server.json"; }
     wstring app() const { return installRoot() + L"\\app"; }
     wstring appStaging() const { return installRoot() + L"\\app.partial"; }
+    // Written before an app bundle moves into place, removed once the state records it: an app folder
+    // that has it and no .git is the bundle it names, whatever became of the state's save.
+    wstring appBundleJournal() const { return installRoot() + L"\\app-bundle-placing.json"; }
     wstring runtimes() const { return root + L"\\runtimes"; }
     wstring logs() const { return root + L"\\logs"; }
     wstring launcherLog() const { return logs() + L"\\launcher.log"; }
@@ -559,6 +590,9 @@ struct State {
     string bundleCommit;
     // The manifest's `history` for that commit (a git pack on the CDN), if it has one.
     string bundleHistory, bundleHistorySha256;
+    // When Stella first came up from that bundle: until then a start from it is still the first
+    // install, counted as one (an earlier start stopped or failed before it was ready).
+    string bundleReadyAt;
 
     static State load() {
         State s;
@@ -572,11 +606,13 @@ struct State {
         if (const char *v = mj_get_string(json, "bundleCommit")) s.bundleCommit = v;
         if (const char *v = mj_get_string(json, "bundleHistory")) s.bundleHistory = v;
         if (const char *v = mj_get_string(json, "bundleHistorySha256")) s.bundleHistorySha256 = v;
+        if (const char *v = mj_get_string(json, "bundleReadyAt")) s.bundleReadyAt = v;
         mj_free(json);
         return s;
     }
 
-    void save() const {
+    // False when it couldn't be written (after a few tries): the caller decides what that costs.
+    bool save() const {
         std::lock_guard<std::recursive_mutex> lock(gStateLock);
         string out = "{";
         bool first = true;
@@ -591,11 +627,21 @@ struct State {
         add("bundleCommit", bundleCommit);
         add("bundleHistory", bundleHistory);
         add("bundleHistorySha256", bundleHistorySha256);
+        add("bundleReadyAt", bundleReadyAt);
         add("caughtUpTo", caughtUpTo);
         add("installedAt", installedAt);
         add("preparedHead", preparedHead);
         out += "\n}\n";
-        writeFileAtomic(P.stateFile(), out);
+        if (writeFileDurable(P.stateFile(), out, 10)) return true;
+        LOG("state: could not write %s (error %lu)", utf8(P.stateFile()).c_str(), GetLastError());
+        return false;
+    }
+
+    void forgetBundle() {
+        bundleCommit.clear();
+        bundleHistory.clear();
+        bundleHistorySha256.clear();
+        bundleReadyAt.clear();
     }
 };
 
@@ -1394,7 +1440,33 @@ private:
 struct HttpResponse {
     DWORD status = 0;
     string body;
+    // A download to a file: the whole file's size when the response said it (a 200's length, a
+    // 206's Content-Range total), else 0.
+    unsigned long long total = 0;
 };
+
+static bool parseDecimal(const wstring &text, unsigned long long &out) {
+    if (text.empty() || text.size() > 19 || text.find_first_not_of(L"0123456789") != wstring::npos) return false;
+    out = _wcstoui64(text.c_str(), nullptr, 10);
+    return true;
+}
+
+// A 206's Content-Range, "bytes <first>-<last>/<total or *>" (RFC 9110 14.4): a server or a cache
+// on the way may answer an open range with only part of it.
+static bool parseContentRange(const wstring &value, unsigned long long &first, unsigned long long &last,
+                              unsigned long long &total) {
+    static const wstring kUnit = L"bytes ";
+    if (value.compare(0, kUnit.size(), kUnit) != 0) return false;
+    const size_t dash = value.find(L'-', kUnit.size()), slash = value.find(L'/', kUnit.size());
+    if (dash == wstring::npos || slash == wstring::npos || slash < dash) return false;
+    if (!parseDecimal(value.substr(kUnit.size(), dash - kUnit.size()), first) ||
+        !parseDecimal(value.substr(dash + 1, slash - dash - 1), last) || last < first)
+        return false;
+    const wstring rest = value.substr(slash + 1);
+    total = 0;
+    if (rest == L"*") return true;
+    return parseDecimal(rest, total) && last < total;
+}
 
 static HttpResponse http(const wstring &url, const wchar_t *method, const string &body, const wstring &toFile,
                          unsigned long long resumeAt = 0) {
@@ -1446,17 +1518,34 @@ static HttpResponse http(const wstring &url, const wchar_t *method, const string
                         &response.status, &size, WINHTTP_NO_HEADER_INDEX);
     HANDLE file = INVALID_HANDLE_VALUE;
     bool append = !toFile.empty() && response.status == 206;
+    // WinHTTP can report EOF without an error when the peer closes a fixed-length response early.
+    wchar_t length[32] = {};
+    DWORD lengthBytes = sizeof(length);
+    unsigned long long expectedBytes = 0, receivedBytes = 0;
+    bool haveLength = WinHttpQueryHeaders(request, WINHTTP_QUERY_CONTENT_LENGTH, WINHTTP_HEADER_NAME_BY_INDEX, length,
+                                          &lengthBytes, WINHTTP_NO_HEADER_INDEX) &&
+                      parseDecimal(length, expectedBytes);
     if (append) {
+        // Only the bytes asked for, from exactly where the partial file ends, and no more than it says.
         wchar_t range[128] = {};
         DWORD bytes = sizeof(range);
-        wstring prefix = L"bytes " + std::to_wstring(resumeAt) + L"-";
-        if (!resumeAt || !WinHttpQueryHeaders(request, WINHTTP_QUERY_CONTENT_RANGE, WINHTTP_HEADER_NAME_BY_INDEX,
-                                               range, &bytes, WINHTTP_NO_HEADER_INDEX) ||
-            wstring(range).compare(0, prefix.size(), prefix) != 0) {
+        unsigned long long first = 0, last = 0;
+        if (!resumeAt ||
+            !WinHttpQueryHeaders(request, WINHTTP_QUERY_CONTENT_RANGE, WINHTTP_HEADER_NAME_BY_INDEX, range, &bytes,
+                                 WINHTTP_NO_HEADER_INDEX) ||
+            !parseContentRange(range, first, last, response.total) || first != resumeAt ||
+            (haveLength && expectedBytes != last - first + 1)) {
+            LOG("download: %s answered a range from %llu with \"%s\"; starting over", utf8(url).c_str(), resumeAt,
+                utf8(range).c_str());
             cleanup();
             response.status = 416;
             return response;
         }
+        // Never past what the range says, whatever the length header did.
+        haveLength = true;
+        expectedBytes = last - first + 1;
+    } else if (response.status == 200 && haveLength) {
+        response.total = expectedBytes;
     }
     if (!toFile.empty() && (response.status == 200 || append)) {
         file = CreateFileW(toFile.c_str(), GENERIC_WRITE, 0, nullptr, append ? OPEN_EXISTING : CREATE_ALWAYS,
@@ -1475,18 +1564,7 @@ static HttpResponse http(const wstring &url, const wchar_t *method, const string
             }
         }
     }
-    // WinHTTP can report EOF without an error when the peer closes a fixed-length response early.
-    wchar_t length[32] = {};
-    DWORD lengthBytes = sizeof(length);
-    bool haveLength = file != INVALID_HANDLE_VALUE &&
-                      WinHttpQueryHeaders(request, WINHTTP_QUERY_CONTENT_LENGTH, WINHTTP_HEADER_NAME_BY_INDEX,
-                                          length, &lengthBytes, WINHTTP_NO_HEADER_INDEX);
-    unsigned long long expectedBytes = 0, receivedBytes = 0;
-    if (haveLength) {
-        wchar_t *end = nullptr;
-        expectedBytes = _wcstoui64(length, &end, 10);
-        haveLength = end != length && !*end;
-    }
+    if (file == INVALID_HANDLE_VALUE) haveLength = false;
     vector<char> buf(1 << 16);
     for (;;) {
         DWORD n = 0;
@@ -1498,6 +1576,8 @@ static HttpResponse http(const wstring &url, const wchar_t *method, const string
         }
         if (n == 0) break;
         if (file != INVALID_HANDLE_VALUE) {
+            if (haveLength && receivedBytes + n > expectedBytes) n = (DWORD)(expectedBytes - receivedBytes);
+            if (n == 0) break;
             DWORD w;
             if (!WriteFile(file, buf.data(), n, &w, nullptr) || w != n) {
                 DWORD error = GetLastError();
@@ -1526,18 +1606,40 @@ static unsigned long long downloadBytes(const wstring &path) {
 
 static void downloadOnce(const string &url, const wstring &dest, const string &sha256, bool bundle) {
     wstring staging = dest + L".download";
-    unsigned long long offset = downloadBytes(staging);
+    unsigned long long offset = downloadBytes(staging), total = 0;
     if (!offset || _stricmp(sha256File(staging).c_str(), sha256.c_str()) != 0) {
-        HttpResponse r = http(wide(url), L"GET", string(), staging, offset);
-        if (offset && r.status == 416) {
-            DeleteFileW(staging.c_str());
-            r = http(wide(url), L"GET", string(), staging);
-        }
-        if (r.status != 200 && r.status != 206) {
-            const string reason = format("Download of %s failed (HTTP %lu).", url.c_str(), r.status);
-            if (retryableHttpStatus(r.status)) downloadFailed(reason);
-            if (bundle && (r.status == 404 || r.status == 410)) bundleDownloadFailed(reason);
-            fail(reason);
+        // Each answer continues from where the partial file ends: one that sent only part of the
+        // range asked for (bytes K-J of a larger file) is kept and the rest asked for at once.
+        // The checksum is of the whole file, once there is all of it.
+        for (;;) {
+            if (offset) LOG("download: continuing %s at byte %llu", url.c_str(), offset);
+            HttpResponse r = http(wide(url), L"GET", string(), staging, offset);
+            if (offset && r.status == 416) {
+                // Nothing (valid) past the end of the partial file: with no total ever said, that end
+                // may be the file's; else start over.
+                if (!total && _stricmp(sha256File(staging).c_str(), sha256.c_str()) == 0) break;
+                DeleteFileW(staging.c_str());
+                offset = 0;
+                total = 0;
+                continue; // from the start: no Range, so never another 416
+            }
+            if (r.status != 200 && r.status != 206) {
+                const string reason = format("Download of %s failed (HTTP %lu).", url.c_str(), r.status);
+                if (retryableHttpStatus(r.status)) downloadFailed(reason);
+                if (bundle && (r.status == 404 || r.status == 410)) bundleDownloadFailed(reason);
+                fail(reason);
+            }
+            // A 200 is the whole file (http() checked it got all it said): the checksum decides.
+            if (r.status == 200) break;
+            if (r.total) total = r.total;
+            const unsigned long long now = downloadBytes(staging);
+            if (total && now > total) {
+                DeleteFileW(staging.c_str());
+                downloadFailed(format("Download of %s came to %llu bytes, past its %llu.", url.c_str(), now, total));
+            }
+            if (total && now == total) break;
+            if (now <= offset) downloadFailed(format("Download of %s sent nothing past byte %llu.", url.c_str(), offset));
+            offset = now;
         }
         string actual = sha256File(staging);
         if (_stricmp(actual.c_str(), sha256.c_str()) != 0) {
@@ -1570,10 +1672,13 @@ static void download(const string &url, const wstring &dest, const string &sha25
     const wstring partial = dest + L".download";
     vector<bool> skip(sources.size(), false);
     SetupBackoff backoff;
+    // Progress is bytes past the furthest the partial file has been: getting the same start again
+    // after it was dropped (a checksum mismatch, a server that wouldn't continue) doesn't count, or
+    // a download that always fails the same way would never run out of time.
+    unsigned long long furthest = downloadBytes(partial);
     for (;;) {
         LauncherError lastError;
         LauncherError transient;
-        const auto before = downloadBytes(partial);
         for (size_t i = 0; i < sources.size(); i++) {
             if (skip[i]) continue;
             const auto &source = sources[i];
@@ -1597,7 +1702,10 @@ static void download(const string &url, const wstring &dest, const string &sha25
             }
         }
         if (!transient.retryDownload && !transient.retryBundle) throw lastError;
-        if (!backoff.wait(transient, downloadBytes(partial) > before)) throw transient;
+        const unsigned long long reached = downloadBytes(partial);
+        const bool progressed = reached > furthest;
+        if (progressed) furthest = reached;
+        if (!backoff.wait(transient, progressed)) throw transient;
     }
 }
 
@@ -6111,6 +6219,13 @@ static Outcome supervise(const wstring &electron) {
                         setupEnd(0, "done", string());
                         setupCountsFlushLater();
                     }
+                    if (gBundleStage) {
+                        std::lock_guard<std::recursive_mutex> lock(gStateLock);
+                        if (!S.bundleCommit.empty() && S.bundleReadyAt.empty()) {
+                            S.bundleReadyAt = isoNow();
+                            S.save();
+                        }
+                    }
                     if (gBundleStage) hydrateStart();
                     process->events.after(O.stableSeconds, "stable");
                     gUi->running();
@@ -7172,27 +7287,7 @@ struct SetupQueueLock {
     SetupQueueLock &operator=(const SetupQueueLock &) = delete;
 };
 
-// Replaces path with data, or removes it for "", on disk before it returns.
-static bool setupWriteDurable(const wstring &path, const string &data) {
-    for (int tries = 0; tries < 5; tries++) {
-        if (tries) Sleep(40 * tries); // an antivirus or indexer holding it a moment
-        if (data.empty()) {
-            if (DeleteFileW(path.c_str()) || GetLastError() == ERROR_FILE_NOT_FOUND || GetLastError() == ERROR_PATH_NOT_FOUND)
-                return true;
-            continue;
-        }
-        wstring tmp = path + L".tmp-" + std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(GetCurrentThreadId());
-        HANDLE h = CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-        if (h == INVALID_HANDLE_VALUE) continue;
-        DWORD written = 0;
-        bool ok = WriteFile(h, data.data(), (DWORD)data.size(), &written, nullptr) && written == data.size() &&
-                  FlushFileBuffers(h);
-        CloseHandle(h);
-        if (ok && MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) return true;
-        DeleteFileW(tmp.c_str());
-    }
-    return false;
-}
+static bool setupWriteDurable(const wstring &path, const string &data) { return writeFileDurable(path, data); }
 
 static void setupQueueLogDropped(int dropped, int stale) {
     if (stale) LOG("counts: left out %d setup event(s) counted before anonymous counts were last turned off", stale);
@@ -7570,6 +7665,21 @@ static void startBundleEnginePrefetch(const mj_value *engine) {
     }).detach();
 }
 
+static string appBundleRecord(const string &commit, const string &history, const string &historySha) {
+    string out = "{";
+    auto add = [&](const char *name, const string &value) {
+        char *q = mj_quote(value.c_str());
+        out += format("%s\"%s\":%s", out.size() > 1 ? "," : "", name, q);
+        free(q);
+    };
+    add("commit", commit);
+    if (!history.empty() && !historySha.empty()) {
+        add("history", history);
+        add("historySha256", historySha);
+    }
+    return out + "}\n";
+}
+
 // Stage 1's download: leaves P.app() holding the bundle and S.bundleCommit set.
 // False means the manifest was valid and genuinely has no bundle for this platform.
 static bool bundleInstall(const string &manifest) {
@@ -7651,8 +7761,16 @@ static bool bundleInstall(const string &manifest) {
         mkdirs(P.installRoot());
         extractArchive(archive, staging);
         LOG("install: unpacked the app bundle in %.1fs", (GetTickCount64() - unpacking) / 1000.0);
-        if (!moveWithRetry(staging, P.app()))
-            fail(format("could not move the app into place (error %lu)", GetLastError()));
+        // The bundle is named on disk before it takes the app folder's place, and the state records it
+        // after: a launcher stopped between the two (or a state it couldn't save) still finds its own
+        // bundle next time (settleAppBundle) instead of an app folder it can't use or replace.
+        if (!writeFileDurable(P.appBundleJournal(), appBundleRecord(commit, historyUrl, historySha), 10))
+            fail(format("could not record the app bundle before moving it into place (error %lu)", GetLastError()));
+        if (!moveWithRetry(staging, P.app())) {
+            const DWORD error = GetLastError();
+            writeFileDurable(P.appBundleJournal(), string());
+            fail(format("could not move the app into place (error %lu)", error));
+        }
     } catch (...) {
         removeTree(staging);
         throw;
@@ -7665,10 +7783,115 @@ static bool bundleInstall(const string &manifest) {
         S.bundleCommit = commit;
         S.bundleHistory = historyUrl;
         S.bundleHistorySha256 = historySha;
-        S.save();
+        if (S.save()) writeFileDurable(P.appBundleJournal(), string());
+        else LOG("install: the state didn't save; %s still names the app bundle", utf8(P.appBundleJournal()).c_str());
     }
     LOG("install: app bundle in place in %.1fs", (GetTickCount64() - started) / 1000.0);
     return true;
+}
+
+// An app folder with no .git that the state doesn't record as a bundle (an older launcher stopped
+// between moving its bundle into place and saving that, or the save failed): every start then
+// found the folder taken and couldn't open Stella or clone beside it. The bundle this install
+// named on disk (P.appBundleJournal) is taken up again; a bundle an older launcher left, which it
+// can be told by (the commit's index only a Windows bundle carries) but no longer names, is
+// replaced; anything else is moved aside, kept, and a new install takes the folder's place.
+static void settleOrphanedApp() {
+    const wstring app = P.app(), journal = P.appBundleJournal();
+    string text, commit, history, historySha;
+    if (readFile(journal, text)) {
+        mj_value *json = mj_parse(text.data(), text.size());
+        if (const char *v = mj_get_string(json, "commit")) commit = v;
+        if (const char *v = mj_get_string(json, "history")) history = v;
+        if (const char *v = mj_get_string(json, "historySha256")) historySha = v;
+        mj_free(json);
+        if (!hexDigest(commit, 40) && !hexDigest(commit, 64)) commit.clear();
+    }
+    const bool hasApp = exists(app), hasGit = exists(app + L"\\.git");
+    bool recorded;
+    {
+        std::lock_guard<std::recursive_mutex> lock(gStateLock);
+        // The state on disk, not only this launcher's copy: one tried on trial (a launcher update)
+        // may have recorded a bundle since this one read it.
+        const State disk = State::load();
+        if (!hasGit && S.bundleCommit.empty() && !disk.bundleCommit.empty()) S = disk;
+        if (hasApp && !hasGit && !commit.empty()) {
+            // The journal is written after any state this folder had, just before its bundle took the
+            // empty folder's place: where they differ, it names what is there.
+            if (disk.bundleCommit != commit) {
+                S = State();
+                S.installedAt = isoNow();
+                S.bundleCommit = commit;
+                S.bundleHistory = history;
+                S.bundleHistorySha256 = historySha;
+                LOG("install: the app bundle %s was moved into place but never recorded; taking it up again",
+                    short12(commit).c_str());
+                if (!S.save()) return; // the journal still names it next time
+            }
+            // The state on disk records it now: the journal's work is done.
+            writeFileDurable(journal, string());
+        }
+        recorded = !S.bundleCommit.empty();
+    }
+    // Nothing for the journal to name: no bundle in place, or a checkout there already.
+    if (exists(journal) && (commit.empty() || !hasApp || hasGit)) writeFileDurable(journal, string());
+    if (!hasApp || hasGit || recorded) return;
+    // Never deleted: even a bundle this launcher's kind made may hold files someone put there since.
+    const bool bundle = exists(app + L"\\packages\\desktop-rune\\.cache\\hydrate-git-index");
+    const wstring aside = P.installRoot() + (bundle ? L"\\app.orphaned-" : L"\\app.unrecognized-") +
+                          std::to_wstring((long long)time(nullptr));
+    if (!moveWithRetry(app, aside))
+        fail(format("could not move aside the unfinished app folder %s (error %lu)", utf8(app).c_str(), GetLastError()));
+    LOG("install: %s was %s; kept it as %s and installing again", utf8(app).c_str(),
+        bundle ? "an app bundle an earlier launcher left unrecorded" : "neither a checkout nor an app bundle",
+        utf8(aside).c_str());
+}
+
+// Hydration moves its checkout into place, then signs it and only then forgets the bundle's commit.
+// A checkout with the bundle still recorded is one of: hydration stopped before it signed (HEAD the
+// bundle's commit, unsigned), which would read as changed outside Stella, so it goes and hydration
+// runs again; or hydration finished and only the state's save didn't (HEAD signed, or Stella has
+// moved it on since), which is a real install: its record is the stale part.
+static void settleHydratedCheckout() {
+    const wstring app = P.app(), git = app + L"\\.git";
+    string commit;
+    {
+        std::lock_guard<std::recursive_mutex> lock(gStateLock);
+        commit = S.bundleCommit;
+    }
+    if (commit.empty() || !exists(git)) return;
+    if (!adoptGit()) ensureGit(false);
+    if (!gSigner) gSigner.reset(new TreeSigner());
+    CmdResult head = gGit->raw({"rev-parse", "--verify", "--quiet", "HEAD^{commit}"}, app);
+    CmdResult tree = gGit->raw({"rev-parse", "--verify", "--quiet", "HEAD^{tree}"}, app);
+    const string h = trim(head.out), t = trim(tree.out);
+    if (head.code != 0 || tree.code != 0 || h.empty() || t.empty()) {
+        // Not a checkout git can read: kept beside the install, never deleted.
+        const wstring aside = P.installRoot() + L"\\app-git.unreadable-" + std::to_wstring((long long)time(nullptr));
+        if (!moveWithRetry(git, aside))
+            fail(format("could not move aside the unfinished checkout's .git (error %lu)", GetLastError()));
+        LOG("hydrate: an earlier hydration left a .git git can't read; kept it as %s and hydrating again", utf8(aside).c_str());
+        return;
+    }
+    if (h == commit && !commitSigned(h, t)) {
+        // Hydration's own unsigned checkout has no signatures at all. One with signatures that don't
+        // verify here (another signing key, a damaged note) is someone's: kept beside the install.
+        if (gGit->raw({"rev-parse", "--verify", "--quiet", string("refs/notes/") + kNotesRef}, app).code != 0) {
+            LOG("hydrate: an earlier hydration stopped before signing its checkout; hydrating again");
+            removeTree(git);
+        } else {
+            const wstring aside = P.installRoot() + L"\\app-git.unverified-" + std::to_wstring((long long)time(nullptr));
+            if (!moveWithRetry(git, aside))
+                fail(format("could not move aside the unverified checkout's .git (error %lu)", GetLastError()));
+            LOG("hydrate: the checkout's signature doesn't verify; kept its .git as %s and hydrating again", utf8(aside).c_str());
+        }
+        return;
+    }
+    LOG("hydrate: the checkout at %s was set up (%s) but its app bundle was still recorded; keeping the checkout",
+        short12(h).c_str(), h == commit ? "signed" : "moved on since");
+    std::lock_guard<std::recursive_mutex> lock(gStateLock);
+    S.forgetBundle();
+    S.save();
 }
 
 static std::atomic<bool> gHydrating{false}, gHydrateFinished{false};
@@ -7876,13 +8099,12 @@ static void hydrate(bool rune) {
         if (!gSigner) gSigner.reset(new TreeSigner());
         signHead(commit);
         // A signed checkout: from here on the launcher treats it as installed,
-        // and installs what is missing before the window if this run stops.
+        // and installs what is missing before the window if this run stops. A save that
+        // doesn't land is settled next start (settleHydratedCheckout: HEAD is signed).
         {
             std::lock_guard<std::recursive_mutex> lock(gStateLock);
-            S.bundleCommit.clear();
-            S.bundleHistory.clear();
-            S.bundleHistorySha256.clear();
-            S.save();
+            S.forgetBundle();
+            if (!S.save()) LOG("hydrate: the state didn't save; the next start finds the checkout signed");
         }
         placed = false;
 
@@ -7987,19 +8209,19 @@ static wstring prepareForLaunch() {
     }
     followServerFile();
     if (!exists(P.app() + L"\\.git")) startBunPrefetch();
-    {
-        // Hydration moves its checkout into place, then signs it and only then forgets the
-        // bundle's commit: a launcher stopped in between (killed, signed out, shut down)
-        // leaves a checkout it never signed, which would read as changed outside Stella.
-        // Hydration sets it up again instead.
-        std::lock_guard<std::recursive_mutex> lock(gStateLock);
-        if (!S.bundleCommit.empty() && exists(P.app() + L"\\.git") && !gHydrating) {
-            LOG("hydrate: an earlier hydration stopped before signing its checkout; hydrating again");
-            removeTree(P.app() + L"\\.git");
-        }
+    if (!gHydrating) {
+        settleHydratedCheckout();
+        settleOrphanedApp();
     }
-    // A first install, or trying one again after it failed: counted until Stella is ready.
-    if (!exists(P.app() + L"\\.git") && (!exists(P.app()) || gInstallFailed)) setupBegin(SetupInstall, "bootstrap");
+    // A first install, trying one again after it failed, or starting again from its bundle before
+    // Stella was ever ready from it (the last start stopped or failed first): counted until ready.
+    bool bundleBeforeReady;
+    {
+        std::lock_guard<std::recursive_mutex> lock(gStateLock);
+        bundleBeforeReady = !S.bundleCommit.empty() && S.bundleReadyAt.empty();
+    }
+    if (!exists(P.app() + L"\\.git") && (!exists(P.app()) || gInstallFailed || bundleBeforeReady))
+        setupBegin(SetupInstall, "bootstrap");
     if (!exists(P.app() + L"\\.git") && !exists(P.app()) && !electronForced()) {
         // A first install: from the app bundle when there is one.
         string manifest = trim(utf8(envVar(L"STELLA_LAUNCHER_BUNDLE_MANIFEST")));

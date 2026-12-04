@@ -21,6 +21,7 @@ import type { createInAppBrowserApi } from "./in-app-browser.js";
 import type { createLocalChatApi } from "./local-chat.js";
 import type { createMeetingCaptureApi } from "./meeting-capture.js";
 import type { createMemorySyncApi } from "./memory-sync.js";
+import type { createMusicApi } from "./music.js";
 import type { createNativeIntegrationApi } from "./native-integration.js";
 import type { createOfficePreviewApi } from "./office-preview.js";
 import type { createRemoteExecutionConsentApi } from "./remote-execution-consent.js";
@@ -57,6 +58,7 @@ export type DesktopModules = {
   localChat: ApiOf<typeof createLocalChatApi>;
   meetingCapture: ApiOf<typeof createMeetingCaptureApi>;
   memorySync: ApiOf<typeof createMemorySyncApi>;
+  music: ApiOf<typeof createMusicApi>;
   nativeIntegration: ApiOf<typeof createNativeIntegrationApi>;
   officePreview: ApiOf<typeof createOfficePreviewApi>;
   remoteExecutionConsent: ApiOf<typeof createRemoteExecutionConsentApi>;

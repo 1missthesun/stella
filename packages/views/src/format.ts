@@ -426,8 +426,9 @@ export function tableLayout(columns: TableColumnSpec[], rows: Record<string, unk
     }
     const fit = Math.min(320, Math.max(48, Math.ceil(widest) + pad));
     const w = given === undefined ? fit : Math.max(given, fit);
-    // A text column narrows to its longest word (120–200 points); a short value to where it still sets on two lines.
-    const min = Math.min(w, isCompact ? Math.max(48, Math.ceil(piece) + pad) : Math.max(120, Math.min(200, Math.ceil(piece) + pad)));
+    // A text column narrows to its longest word (88–200 points, so four columns fit a phone); a short value to
+    // where it still sets on two lines.
+    const min = Math.min(w, isCompact ? Math.max(48, Math.ceil(piece) + pad) : Math.max(88, Math.min(200, Math.ceil(piece) + pad)));
     return { w, min, grow: c === flexible ? 1 : 0, compact: isCompact };
   });
 }

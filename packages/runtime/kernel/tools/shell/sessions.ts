@@ -156,19 +156,34 @@ export const pruneCompletedShellSessions = (
   state: ShellState,
   now = Date.now(),
 ): void => {
-  for (const [id, receipt] of state.prunedSessions) {
-    if (now - receipt.prunedAt >= PRUNED_SHELL_RECEIPT_TTL_MS) {
-      state.prunedSessions.delete(id);
+  if (state.prunedSessions.size > 0) {
+    for (const [id, receipt] of state.prunedSessions) {
+      if (now - receipt.prunedAt >= PRUNED_SHELL_RECEIPT_TTL_MS) {
+        state.prunedSessions.delete(id);
+      }
     }
   }
 
-  const completed = [...state.shells.values()]
-    .filter((record) => !record.running)
-    .sort(
-      (left, right) =>
-        (left.completedAt ?? left.startedAt) -
-        (right.completedAt ?? right.startedAt),
-    );
+  let completedCount = 0;
+  let hasExpired = false;
+  for (const record of state.shells.values()) {
+    if (record.running) continue;
+    completedCount += 1;
+    if (now - (record.completedAt ?? record.startedAt) >= COMPLETED_SHELL_TTL_MS) {
+      hasExpired = true;
+    }
+  }
+  if (!hasExpired && completedCount <= MAX_RETAINED_COMPLETED_SHELLS) return;
+
+  const completed: ManagedShellRecord[] = [];
+  for (const record of state.shells.values()) {
+    if (!record.running) completed.push(record);
+  }
+  completed.sort(
+    (left, right) =>
+      (left.completedAt ?? left.startedAt) -
+      (right.completedAt ?? right.startedAt),
+  );
   let retainedCompleted = completed.length;
 
   for (const record of completed) {
@@ -231,6 +246,7 @@ export type ShellOutputDelta = {
   text: string;
   cursorStart: number;
   cursorEnd: number;
+  sanitized?: boolean;
 };
 
 export type DrainedOutput = {
@@ -264,7 +280,8 @@ export const drainUnreadOutput = (
 const appendShellOutput = (
   record: ManagedShellRecord,
   text: string,
-): { text: string; cursorStart: number; cursorEnd: number } | undefined => {
+  sanitized?: boolean,
+): ShellOutputDelta | undefined => {
   if (!text) return undefined;
   const cursorStart = record.outputCursorBytes;
   const chunk = Buffer.from(text, "utf8");
@@ -272,11 +289,12 @@ const appendShellOutput = (
   record.outputBuffer.push(chunk);
   record.unreadOutputBuffer.push(chunk);
   record.outputCursorBytes = cursorEnd;
-  return { text, cursorStart, cursorEnd };
+  return sanitized ? { text, cursorStart, cursorEnd, sanitized: true } : { text, cursorStart, cursorEnd };
 };
 
 export const notifyShellActivity = (record: ManagedShellRecord) => {
   record.outputVersion += 1;
+  if (record.waiters.size === 0) return;
   const waiters = [...record.waiters];
   record.waiters.clear();
   for (const waiter of waiters) {
@@ -285,6 +303,7 @@ export const notifyShellActivity = (record: ManagedShellRecord) => {
 };
 
 const notifyShellExit = (record: ManagedShellRecord) => {
+  if (record.exitWatchers.size === 0) return;
   const watchers = [...record.exitWatchers];
   record.exitWatchers.clear();
   for (const watcher of watchers) {
@@ -495,6 +514,9 @@ export const waitForShellActivityEffect = (
 ): Effect.Effect<void, unknown> =>
   Effect.scoped(
     Effect.gen(function* () {
+      if (signal?.aborted) {
+        yield* Effect.fail(signal.reason ?? new Error("Aborted"));
+      }
       if (!record.running || record.outputVersion !== observedVersion) {
         return;
       }
@@ -509,9 +531,50 @@ export const waitForShellActivityEffect = (
       if (!record.running || record.outputVersion !== observedVersion) {
         Deferred.doneUnsafe(activity, Effect.void);
       }
+      const waitActivity = Effect.raceFirst(
+        Deferred.await(activity),
+        Effect.sleep(timeoutMs),
+      );
+      if (!signal) {
+        yield* waitActivity;
+        return;
+      }
       const abortLatch = yield* acquireAbortLatch(signal);
       yield* Effect.raceFirst(
-        Effect.raceFirst(Deferred.await(activity), Effect.sleep(timeoutMs)),
+        waitActivity,
+        Deferred.await(abortLatch).pipe(
+          Effect.flatMap((reason) =>
+            Effect.fail(reason ?? new Error("Aborted")),
+          ),
+        ),
+      );
+    }),
+  );
+
+const waitForShellExitUntilEffect = (
+  record: ManagedShellRecord,
+  deadlineAt: number,
+  signal?: AbortSignal,
+): Effect.Effect<void, unknown> =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      if (signal?.aborted) {
+        yield* Effect.fail(signal.reason ?? new Error("Aborted"));
+      }
+      if (!record.running) return;
+      const remaining = deadlineAt - performance.now();
+      if (remaining <= 0) return;
+      const exitWait = Deferred.await(record.exitLatch);
+      const boundedWait = Number.isFinite(remaining)
+        ? Effect.raceFirst(exitWait, Effect.sleep(remaining))
+        : exitWait;
+      if (!signal) {
+        yield* boundedWait;
+        return;
+      }
+      const abortLatch = yield* acquireAbortLatch(signal);
+      yield* Effect.raceFirst(
+        boundedWait,
         Deferred.await(abortLatch).pipe(
           Effect.flatMap((reason) =>
             Effect.fail(reason ?? new Error("Aborted")),
@@ -526,17 +589,7 @@ export const waitForShellUntilDeadlineEffect = (
   deadlineAt: number,
   signal?: AbortSignal,
 ): Effect.Effect<void, unknown> =>
-  Effect.gen(function* () {
-    while (record.running && performance.now() < deadlineAt) {
-      const observedVersion = record.outputVersion;
-      yield* waitForShellActivityEffect(
-        record,
-        observedVersion,
-        Math.max(0, deadlineAt - performance.now()),
-        signal,
-      );
-    }
-  });
+  waitForShellExitUntilEffect(record, deadlineAt, signal);
 
 export type ShellInteractionLease = {
   sequence: number;
@@ -569,21 +622,29 @@ export const acquireShellInteraction = async (
   record: ManagedShellRecord,
   signal?: AbortSignal,
 ): Promise<ShellInteractionLease> => {
+  const uncontended = record.pendingInteractions === 0;
+  if (uncontended && signal?.aborted) {
+    throw signal.reason ?? new Error("Aborted");
+  }
   const previous = record.interactionTail;
   let releaseGate = () => {};
   const gate = new Promise<void>((resolve) => {
     releaseGate = resolve;
   });
   record.pendingInteractions += 1;
-  record.interactionTail = previous.catch(() => undefined).then(() => gate);
+  record.interactionTail = uncontended
+    ? gate
+    : previous.catch(() => undefined).then(() => gate);
 
-  try {
-    await runToolEffect(waitForInteractionTurnEffect(previous, signal));
-  } catch (error) {
-    record.pendingInteractions -= 1;
-    releaseGate();
-    pruneCompletedShellSessions(state);
-    throw error;
+  if (!uncontended) {
+    try {
+      await runToolEffect(waitForInteractionTurnEffect(previous, signal));
+    } catch (error) {
+      record.pendingInteractions -= 1;
+      releaseGate();
+      pruneCompletedShellSessions(state);
+      throw error;
+    }
   }
 
   const sequence = record.interactionSequence + 1;
@@ -610,18 +671,13 @@ export const settleCompletedShellEffect = (
   signal?: AbortSignal,
   hardDeadlineAt = Number.POSITIVE_INFINITY,
 ): Effect.Effect<void, unknown> =>
-  Effect.gen(function* () {
-    const deadline = Math.min(performance.now() + 250, hardDeadlineAt);
-    while (record.running && performance.now() < deadline) {
-      const observedVersion = record.outputVersion;
-      yield* waitForShellActivityEffect(
-        record,
-        observedVersion,
-        Math.min(25, Math.max(1, deadline - performance.now())),
-        signal,
-      );
-    }
-  });
+  Effect.suspend(() =>
+    waitForShellExitUntilEffect(
+      record,
+      Math.min(performance.now() + 250, hardDeadlineAt),
+      signal,
+    ),
+  );
 
 export const startShell = (
   state: ShellState,
@@ -710,9 +766,11 @@ export const startShell = (
   };
 
   const append = (chunk: string, sanitizeImmediately: boolean) => {
+    if (!chunk) return;
     const delta = appendShellOutput(
       record,
       sanitizeImmediately ? sanitizeToolVisibleText(chunk) : chunk,
+      sanitizeImmediately,
     );
     if (!delta) return;
     notifyShellActivity(record);

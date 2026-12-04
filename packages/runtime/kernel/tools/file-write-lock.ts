@@ -83,11 +83,13 @@ export const replaceFileText = async (
   } = {},
 ): Promise<void> => {
   const target = await canonicalPath(filePath);
-  await fs.mkdir(path.dirname(target), { recursive: true });
   const existing = await fs.stat(target).catch((error: unknown) => {
     if (errorCode(error) === "ENOENT") return null;
     throw error;
   });
+  if (!existing) {
+    await fs.mkdir(path.dirname(target), { recursive: true });
+  }
   const temporary = path.join(
     path.dirname(target),
     `.${path.basename(target)}.${randomUUID()}.tmp`,
@@ -97,6 +99,7 @@ export const replaceFileText = async (
     flag: "wx",
     ...(existing ? { mode: existing.mode & 0o7777 } : {}),
   });
+  let renamed = false;
   try {
     if (options.exclusive) {
       await fs.link(temporary, target);
@@ -120,7 +123,10 @@ export const replaceFileText = async (
       if (currentSha !== options.expectedSha) throw new FileChangedError(filePath);
     }
     await fs.rename(temporary, target);
+    renamed = true;
   } finally {
-    await fs.rm(temporary, { force: true });
+    if (!renamed) {
+      await fs.rm(temporary, { force: true });
+    }
   }
 };

@@ -15,6 +15,8 @@ import { useDriveFileVersions } from "@/features/cloud/drive-file-versions";
 
 const NO_PATHS: readonly string[] = [];
 const EMPTY: readonly EvidenceCard[] = [];
+const EMPTY_SHOWN: { key: string; cards: readonly EvidenceCard[] } = { key: "", cards: EMPTY };
+const EMPTY_DRIVE_CARDS: DriveEvidenceCards = { cards: EMPTY, pending: NO_PATHS };
 
 type Resolved = {
   versions: readonly (string | null)[];
@@ -147,27 +149,33 @@ export const useDriveEvidenceCards = (
   /** The paired computer's chat these links are in: its own Drive has them. */
   owner?: string | null,
 ): DriveEvidenceCards => {
-  const drivePaths = hostRendersCards()
-    ? requestedPaths
-    : requestedPaths.filter((path) => isHtmlPagePath(path));
-  const joined = drivePaths.join("\n");
+  const drivePaths =
+    requestedPaths.length === 0
+      ? NO_PATHS
+      : hostRendersCards()
+        ? requestedPaths
+        : requestedPaths.filter((path) => isHtmlPagePath(path));
+  const joined = drivePaths.length === 0 ? "" : drivePaths.join("\n");
   const key = owner && joined ? `${OWNER_MARK}${owner}${OWNER_MARK}${joined}` : joined;
   // Another computer's Drive versions aren't watched here.
-  const versions = useDriveFileVersions(owner ? NO_PATHS : drivePaths);
+  const versions = useDriveFileVersions(owner || drivePaths.length === 0 ? NO_PATHS : drivePaths);
   // `key`: the paths these cards answer. Until they answer this reply's, its files wait in their
   // cards' places rather than as pills that turn into cards a moment later.
   const [shown, setShown] = useState<{ key: string; cards: readonly EvidenceCard[] }>(() => {
+    if (!key) return EMPTY_SHOWN;
     const cached = resolved.get(key);
-    return { key: cached ? key : "", cards: cached?.cards ?? EMPTY };
+    return cached ? { key, cards: cached.cards } : EMPTY_SHOWN;
   });
 
   useEffect(() => {
     if (!key) {
-      setShown({ key, cards: EMPTY });
+      setShown((current) => (current.key === "" && current.cards === EMPTY ? current : EMPTY_SHOWN));
       return;
     }
     const cached = resolved.get(key);
-    if (cached) setShown({ key, cards: cached.cards });
+    if (cached) {
+      setShown((current) => (current.key === key && current.cards === cached.cards ? current : { key, cards: cached.cards }));
+    }
     if (cached && isFresh(cached) && versionsMatch(versions, cached.versions)) return;
     let live = true;
     void loadCards(key, versions).then((next) => {
@@ -180,7 +188,8 @@ export const useDriveEvidenceCards = (
   }, [key, versions]);
 
   return useMemo(() => {
-    if (shown.key === key) return { cards: shown.cards, pending: NO_PATHS };
+    if (!key && shown.key === "" && shown.cards === EMPTY) return EMPTY_DRIVE_CARDS;
+    if (shown.key === key) return shown.cards === EMPTY ? EMPTY_DRIVE_CARDS : { cards: shown.cards, pending: NO_PATHS };
     const paths = joined.split("\n");
     const wanted = new Set(paths);
     const cards = shown.cards.filter((card) => {

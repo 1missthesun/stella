@@ -108,10 +108,11 @@ export function useConversationMessages(
     stableMessagesKeyRef.current = stableMessagesKey;
     stableMessagesRef.current = null;
   }
-  const stableMessagesState = useMemo(
-    () => stabilizeMessageList(rawMessages, stableMessagesRef.current),
-    [rawMessages],
-  );
+  const stableMessagesState = useMemo(() => {
+    const prev = stableMessagesRef.current;
+    if (prev && rawMessages === prev.result) return prev;
+    return stabilizeMessageList(rawMessages, prev);
+  }, [rawMessages]);
   stableMessagesRef.current = stableMessagesState;
   const messages = stableMessagesState.result;
 

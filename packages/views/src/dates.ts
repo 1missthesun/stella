@@ -107,9 +107,12 @@ const weekdayCache = new Map<string, string[]>();
 const timeLabelCache = new Map<string, string>();
 const parsedBoundCache = new Map<string, Ymd | null>();
 
+const ZONE_FREE_ISO = /^\s*\d{4}-\d{1,2}-\d{1,2}(?:[T ]\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?)?\s*$/u;
+
 function parseBoundDate(value: unknown): Ymd | null {
   if (value === null || value === undefined || value === "") return null;
-  if (typeof value === "string") {
+  // Only cache zone-independent calendar strings so zoned bounds (e.g. "...Z") always follow the live timezone.
+  if (typeof value === "string" && ZONE_FREE_ISO.test(value)) {
     let hit = parsedBoundCache.get(value);
     if (hit === undefined) {
       hit = parseDateValue(value).date;

@@ -167,47 +167,36 @@ export function formatValue(v: unknown, format: string | undefined, options?: { 
   return formatValueFast(v, format, options?.currency, options?.locale ?? viewLocale());
 }
 
-// One per locale and UTC offset: `toLocaleDateString` builds a formatter on every call, and a
-// formatter keeps the time zone it was made in, so a new offset (the user travelled) makes a new one.
-const dateFormats = new Map<string, Intl.DateTimeFormat>();
-const dateStringCache = new Map<string, string>();
-let dateCacheOffset: number | null = null;
+// Format via a UTC formatter keyed by the date's live local Y/M/D so timezone or DST changes never serve stale text.
+const utcDateFormats = new Map<string, Intl.DateTimeFormat>();
+const dateDayCache = new Map<string, string>();
 
 function formatDate(v: number | string, locale: string): string {
-  if (typeof v === "string") {
-    const nowOff = new Date().getTimezoneOffset();
-    if (dateCacheOffset !== nowOff) {
-      dateStringCache.clear();
-      dateCacheOffset = nowOff;
-    }
-    const ckey = `${locale}|${v}`;
-    const hit = dateStringCache.get(ckey);
-    if (hit !== undefined) return hit;
-    const d = new Date(v);
-    if (Number.isNaN(d.getTime())) return v;
-    let out: string;
-    try {
-      const key = `${locale}|${d.getTimezoneOffset()}`;
-      let made = dateFormats.get(key);
-      if (!made) dateFormats.set(key, (made = new Intl.DateTimeFormat(locale, { month: "short", day: "numeric", year: "numeric" })));
-      out = made.format(d);
-    } catch {
-      out = d.toISOString().slice(0, 10);
-    }
-    if (dateStringCache.size > 1024) dateStringCache.clear();
-    dateStringCache.set(ckey, out);
-    return out;
-  }
   const d = new Date(v);
-  if (Number.isNaN(d.getTime())) return String(v);
+  if (Number.isNaN(d.getTime())) return typeof v === "string" ? v : String(v);
+  const y = d.getFullYear();
+  const m = d.getMonth();
+  const day = d.getDate();
+  const ckey = `${locale}|${y}-${m}-${day}`;
+  const hit = dateDayCache.get(ckey);
+  if (hit !== undefined) return hit;
+  let out: string;
   try {
-    const key = `${locale}|${d.getTimezoneOffset()}`;
-    let made = dateFormats.get(key);
-    if (!made) dateFormats.set(key, (made = new Intl.DateTimeFormat(locale, { month: "short", day: "numeric", year: "numeric" })));
-    return made.format(d);
+    let made = utcDateFormats.get(locale);
+    if (!made) {
+      made = new Intl.DateTimeFormat(locale, { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
+      if (utcDateFormats.size > 64) utcDateFormats.clear();
+      utcDateFormats.set(locale, made);
+    }
+    const utc = new Date(0);
+    utc.setUTCFullYear(y, m, day);
+    out = made.format(utc);
   } catch {
-    return d.toISOString().slice(0, 10);
+    out = d.toISOString().slice(0, 10);
   }
+  if (dateDayCache.size > 1024) dateDayCache.clear();
+  dateDayCache.set(ckey, out);
+  return out;
 }
 
 /** An axis label, short ("€12k", "1.5M", "40%"). */

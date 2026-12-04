@@ -710,6 +710,10 @@ export function desktopChats(options: DesktopChatsOptions) {
       // The cloud took it only because no computer was online: a computer that is online now comes first.
       const fallback = fallbackHost(record, record.failedOver.deviceId, listed);
       if (fallback !== undefined) host = fallback;
+    } else if (!record && listed) {
+      // No place yet while the computer the user picked is away: their most recent online pick, else this one.
+      const picked = piBrainPreferredDevice(record, listed);
+      if (picked && picked.deviceId !== options.deviceId) host = fallbackHost(record, picked.deviceId, listed) ?? null;
     }
     const away = awayOf(record, host, listed);
     return { host, ...(away ? { away } : {}) };

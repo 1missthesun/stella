@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import type { DeviceDestination } from "@stella/contracts/turn-plane/placement";
 import {
   piBrainPath,
+  piBrainPreferredDevice,
   piBrainReturnsTo,
   type PiBrainClear,
   type PiBrainHost,
@@ -53,13 +54,20 @@ export const brainRecordTarget = (record: PiBrainRecord | null | undefined): Des
       : { mode: "device", deviceId: record.deviceId };
 
 /** Where the chat's next turn runs: its home computer when the cloud would bring it back there (the same rule
- * the cloud applies to every send, and the desktop's picker shows), else its own place. */
+ * the cloud applies to every send, and the desktop's picker shows), else its own place. A chat with no place yet,
+ * or in the cloud only because its computer was away, keeps targeting the computer the user picked, online or
+ * not, so the send goes to their most recent online pick before the cloud, and only a pick of Cloud means Cloud. */
 export const effectiveBrainTarget = (
   record: PiBrainRecord | null,
   devices: readonly DeviceDestination[] | undefined,
 ): DesktopExecutionTarget => {
   const home = devices ? piBrainReturnsTo(record, devices) : undefined;
-  return home ? { mode: "device", deviceId: home.deviceId } : brainRecordTarget(record);
+  if (home) return { mode: "device", deviceId: home.deviceId };
+  if (!record || (record.host === "cloud" && record.failedOver)) {
+    const picked = devices ? piBrainPreferredDevice(record, devices)?.deviceId : record?.failedOver?.deviceId;
+    if (picked) return { mode: "device", deviceId: picked };
+  }
+  return brainRecordTarget(record);
 };
 
 /** The last place read for each chat this session, so reopening a chat targets it before the cloud answers. */

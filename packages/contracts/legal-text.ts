@@ -16,7 +16,7 @@ Anonymous usage counts. Unless you turn off "Send anonymous usage counts" in Set
 
 export const LEGAL_TITLES: Record<LegalDocument, string> = { terms: "Terms of Service", privacy: "Privacy Policy" };
 export const LEGAL_LAST_UPDATED = "November 22, 2026";
-export const PRIVACY_LAST_UPDATED = LEGAL_LAST_UPDATED;
+export const PRIVACY_LAST_UPDATED = "December 3, 2026";
 
 export const TERMS_OF_SERVICE = `Stella — FROMYOU, LLC
 Last updated: November 30, 2026
@@ -346,6 +346,8 @@ Some information is needed to provide the Service; declining required account in
 Optional telemetry records metadata such as event types, timing, tokens and cost, model or agent type, and error codes, with account or installation identifiers pseudonymized by hashing. Its defined event fields do not include chat messages, prompts, file content, tool arguments, or tool outputs. Hashing is pseudonymization, not a guarantee of anonymity. ${SIGNED_OUT_SECTION_9_LINE} If telemetry is on (the default), app start-up and crash metadata recorded while signed out waits on your computer and is sent only after you sign in; turning telemetry off removes it. Crash dumps and debug logs stay on your computer unless you choose to send them to us. Settings → Privacy lets you turn off telemetry, remove queued device telemetry, and stop applicable future device and account-level cloud telemetry reporting. In-flight events may still arrive. Necessary billing, usage, security, and operational records still continue as described above.${ANONYMOUS_COUNTS_PARAGRAPH}
 
 Our apps and websites use cookies or local storage for sign-in, sessions, preferences, and necessary operation. Google Ads measurement is separate from assistant content and Google connected-account data.
+
+Website chat. The "Ask Stella" chat on stella.sh answers questions about Stella without an account. We keep what you type there and Stella's answers, under a random conversation identifier created in your browser, together with the page it was opened on, to answer you and to learn what people want Stella to do; the questions are kept until deleted. The conversation is also saved in your browser's storage until you start a new chat or clear it. To limit abuse we store a keyed hash of your IP address with each question and clear it after two days. The chat does not use cookies or your Stella account. Its questions and answers are sent to an AI model provider to produce the replies. Don't type personal details into it.
 
 The production website configures a Google Ads tag for advertising measurement. The tag can load for visitors generally, not only people who arrive through an ad. Google may receive page and device information ordinarily sent by your browser, identifiers or cookies associated with the tag, ad-click identifiers when present (such as GCLID, GBRAID, or WBRAID), and download or signup conversion events. Stella's signup-conversion deduplication flag in browser local storage has no application-set expiry and remains until cleared.
 

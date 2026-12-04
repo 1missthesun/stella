@@ -566,7 +566,12 @@ export const clampOutputTokens = (args: {
       }
       break;
     case "openai-completions":
-      if (body.max_completion_tokens === undefined) {
+      // Providers reject a body carrying both; a client's own max_tokens is
+      // already clamped above, so only fill in the field when neither is set.
+      if (
+        body.max_completion_tokens === undefined &&
+        body.max_tokens === undefined
+      ) {
         body.max_completion_tokens = requestedCeiling;
       }
       break;

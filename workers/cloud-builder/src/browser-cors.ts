@@ -5,6 +5,11 @@ import {
   SLACK_INSTALL_START_PATH,
   SLACK_WORKSPACES_PATH,
 } from "@stella/contracts/slack-workspace";
+import {
+  SITE_GUIDE_COMPLETIONS_PATH,
+  SITE_GUIDE_CONVERSATION_HEADER,
+  SITE_GUIDE_PAGE_HEADER,
+} from "@stella/contracts/site-guide";
 import { browserClientOrigins } from "./auth/config.js";
 const ALLOWED_HEADERS = new Set([
   "authorization",
@@ -12,6 +17,8 @@ const ALLOWED_HEADERS = new Set([
   "x-stella-expected-subject",
   "x-stella-voice-lease",
   "x-stella-dictation-recording",
+  SITE_GUIDE_CONVERSATION_HEADER,
+  SITE_GUIDE_PAGE_HEADER,
 ]);
 
 const isUserAsksRoute = (path: string): boolean =>
@@ -33,7 +40,8 @@ const isBrowserRoute = (path: string): boolean =>
   isUserAsksRoute(path) ||
   path.startsWith(SLACK_WORKSPACES_PATH) ||
   path === SLACK_INSTALL_START_PATH ||
-  path === SLACK_INSTALL_FINISH_PATH;
+  path === SLACK_INSTALL_FINISH_PATH ||
+  path === SITE_GUIDE_COMPLETIONS_PATH;
 
 const isBrowserClientOrigin = (env: unknown, origin: string): boolean =>
   browserClientOrigins(env).some((trusted) => {

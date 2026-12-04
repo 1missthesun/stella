@@ -33,6 +33,7 @@ import { WEB_RENDERER_UPLOAD_PREFIX } from "@stella/contracts/backend/app-source
 import { VIEW_ASK_PATH } from "@stella/contracts/backend/views";
 import { PREVIEW_SESSION_CAPABILITY_PATH } from "@stella/contracts/gateway/api";
 import { ANON_TRIAL_CAPABILITY_PATH, ANON_TRIAL_SEARCH_PATH } from "@stella/contracts/anon-trial";
+import { SITE_GUIDE_COMPLETIONS_PATH } from "@stella/contracts/site-guide";
 import { MAPS_RESOLVE_PATH } from "@stella/contracts/map-artifact";
 import {
   STELLA_MODELS_PATH,
@@ -1111,6 +1112,12 @@ app.use(
   mountLazy(
     (path) => path === ANON_TRIAL_CAPABILITY_PATH,
     async () => (await import("../billing/anon-trial.js")).handleAnonTrialCapabilityRoute,
+  ),
+);
+app.use(
+  mountLazy(
+    (path) => path === SITE_GUIDE_COMPLETIONS_PATH,
+    async () => (await import("../site-guide/route.js")).handleSiteGuideRoute,
   ),
 );
 app.use(

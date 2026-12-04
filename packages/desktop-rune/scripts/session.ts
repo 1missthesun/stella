@@ -495,29 +495,32 @@ const homeJail = (runDir: string, homeDir: string, dataDir: string, { writable, 
   return { prefix: [bwrap, ...plain], status: layers.length ? "on (caches and node_modules read-only: overlay unavailable)" : "on", shared, plainPrefix: [bwrap, ...plain] };
 };
 
-/** Where in ~/Library macOS apps keep the person's own things: mail, messages, iCloud Drive and other cloud
- * folders, browsers' profiles and cookies, contacts, calls, notes and other apps' sandboxed data, phone backups. */
-const MAC_PRIVATE_LIBRARY = [
-  "Mail", "Messages", "Mobile Documents", "CloudStorage", "Containers", "Group Containers", "Safari", "Cookies", "Calendars",
-  "Photos", "Biome", "Suggestions", "Accounts", "IdentityServices", "Metadata/CoreSpotlight",
-  "Application Support/AddressBook", "Application Support/CallHistoryDB", "Application Support/Knowledge",
-  "Application Support/MobileSync", "Application Support/com.apple.TCC", "Application Support/Google",
-  "Application Support/BraveSoftware", "Application Support/Firefox", "Application Support/Arc",
-  "Application Support/Microsoft Edge", "Application Support/Stella", "Application Support/Claude",
-  "Application Support/Slack", "Application Support/discord", "Application Support/Signal", "Application Support/WhatsApp",
+/**
+ * What of the real home a macOS test copy reads, found from the Seatbelt denials of a copy that starts, chats, runs
+ * shell tasks and browses with all of ~/Library closed: the engine's and Chrome's text input (input methods, keyboard
+ * layouts, spelling dictionaries, the text encoding file), plus user fonts and colour profiles so pages render as
+ * they would. Read-only. Everything else in ~/Library (mail, messages, cloud folders, browsers', editors' and other
+ * apps' data, logs, Stella's own install) stays closed, Chrome's updater and crash folders included.
+ */
+const MAC_HOME_READABLE = [
+  "Library/Input Methods", "Library/Keyboard Layouts", "Library/Spelling", "Library/Fonts", "Library/ColorSync", ".CFUserTextEncoding",
 ];
 
 const sbplString = (value: string) => `"${value.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
 
 /**
  * macOS has no mount namespaces: the engine and host run under a Seatbelt profile (sandbox-exec) in which the
- * account's real home can't be read (file contents, folder listings) or written, but for ~/Library (frameworks,
- * WebKit and the keychain read it) less MAC_PRIVATE_LIBRARY, `writable` (the checkout, the run's evidence), `readable`
+ * account's real home can't be read (file contents, folder listings) or written, ~/Library included, but for
+ * MAC_HOME_READABLE (read-only), `writable` (the checkout, the run's evidence), `readable`
  * (tools the run is handed: homeToolFolders) and `overlays` (the shared caches, read-write: there is no overlay
  * filesystem here). Other disks (/Volumes) are closed too. The run's own home (HOME) has its own empty Downloads,
  * Documents and so on, so "my Downloads" is the run's; the real ~/Downloads answers "Operation not permitted".
+ * The account's own temporary and cache folders (/var/folders/…: TMPDIR, NSTemporaryDirectory; screen recordings and
+ * Messages attachments wait there) are closed the same way: the run's processes get the folders macOS keeps for
+ * DIRHELPER_USER_DIR_SUFFIX (as WebKit gives its helpers) and TMPDIR (Chrome: MAC_CHROMIUM_TMPDIR) in the run folder.
  * Paths stay visible (stat works), contents don't. STELLA_VERIFY_HOME_JAIL=0 turns it off.
  */
+const MAC_DIR_SUFFIX = "stella-test-copy";
 const macHomeJail = (runDir: string, { writable, readable, overlays }: { writable: string[]; readable: string[]; overlays: string[] }): { prefix?: string[]; status: string; shared?: string[] } => {
   if (process.env.STELLA_VERIFY_HOME_JAIL === "0") return { prefix: [], status: "off (STELLA_VERIFY_HOME_JAIL=0)" };
   const sandboxExec = "/usr/bin/sandbox-exec";
@@ -527,6 +530,14 @@ const macHomeJail = (runDir: string, { writable, readable, overlays }: { writabl
   if (isUnder(realHome)(run)) return { status: `the run folder ${run} is inside the home; set STELLA_RUNE_RUNS_DIR outside it` };
   const existing = (list: string[]) => [...new Set(list.filter(existsSync).map(canonicalPath))];
   const shared = existing(readable);
+  // The account's per-user folder (0, C, T) and the run's own in it: macOS makes those (SIP-protected, so one suffix
+  // for every test copy rather than one per run, which would pile up for good).
+  const userTemp = spawnSync("/usr/bin/getconf", ["DARWIN_USER_TEMP_DIR"], { encoding: "utf8", env: { PATH: "/usr/bin:/bin" } }).stdout?.trim();
+  if (!userTemp || !existsSync(userTemp)) return { status: "no DARWIN_USER_TEMP_DIR" };
+  const userDir = canonicalPath(path.dirname(userTemp.replace(/\/$/, "")));
+  const ownUserDirs = ["0", "C", "T"].map((name) => path.join(userDir, name, MAC_DIR_SUFFIX));
+  const tmp = path.join(run, "tmp");
+  mkdirSync(tmp, { recursive: true, mode: 0o700 });
   const paths = (list: string[]) => list.map((entry) => `(subpath ${sbplString(entry)})`).join(" ");
   const rule = (verb: "allow" | "deny", ops: string, list: string[]) => (list.length ? [`(${verb} ${ops} ${paths(list)})`] : []);
   // The last rule that matches wins.
@@ -534,18 +545,21 @@ const macHomeJail = (runDir: string, { writable, readable, overlays }: { writabl
     "(version 1)",
     "(allow default)",
     // Other runs (other copies' homes and data) too; this run's own folder is allowed below.
-    ...rule("deny", "file-read-data file-write*", [realHome, "/Volumes", path.dirname(run)]),
-    ...rule("allow", "file-read-data file-write*", [path.join(realHome, "Library")]),
-    ...rule("deny", "file-read-data file-write*", MAC_PRIVATE_LIBRARY.map((name) => path.join(realHome, "Library", name))),
-    ...rule("allow", "file-read-data", shared),
+    ...rule("deny", "file-read-data file-write*", [realHome, "/Volumes", path.dirname(run), userDir]),
+    ...rule("allow", "file-read-data file-write*", ownUserDirs),
+    ...rule("allow", "file-read-data", [...MAC_HOME_READABLE.map((name) => path.join(realHome, name)).filter(existsSync), ...shared]),
     ...rule("allow", "file-read-data file-write*", [run, ...existing(overlays), ...existing(writable)]),
     "",
   ].join("\n");
   const file = path.join(runDir, "home-jail.sb");
   writeFileSync(file, profile);
-  const probe = spawnSync(sandboxExec, ["-f", file, "/bin/sh", "-c", `ls ${shellQuote(realHome)} >/dev/null 2>&1 && exit 3; exit 0`], { encoding: "utf8", timeout: 10_000 });
-  if (probe.status !== 0) return { status: `sandbox-exec failed: ${probe.status === 3 ? "the real home stayed readable" : (probe.stderr || probe.error?.message || `exit ${probe.status}`).trim()}` };
-  return { prefix: [sandboxExec, "-f", file], status: "on", shared };
+  // Chrome and xcrun (/usr/bin/git and the other developer-tool shims) take neither TMPDIR nor the suffix: Chrome's
+  // singleton socket would go to the closed account T folder (it exits with 21) and xcrun warns on every call that it
+  // can't write its cache there. MAC_CHROMIUM_TMPDIR and xcrun_db are their own.
+  const prefix = ["/usr/bin/env", `DIRHELPER_USER_DIR_SUFFIX=${MAC_DIR_SUFFIX}`, `TMPDIR=${tmp}/`, `MAC_CHROMIUM_TMPDIR=${tmp}`, `xcrun_db=${path.join(tmp, "xcrun_db")}`, sandboxExec, "-f", file];
+  const probe = spawnSync(prefix[0]!, [...prefix.slice(1), "/bin/sh", "-c", `ls ${shellQuote(realHome)} >/dev/null 2>&1 && exit 3; ls ${shellQuote(path.join(userDir, "T"))} >/dev/null 2>&1 && exit 4; exit 0`], { encoding: "utf8", timeout: 10_000 });
+  if (probe.status !== 0) return { status: `sandbox-exec failed: ${probe.status === 3 ? "the real home stayed readable" : probe.status === 4 ? "the account's temporary folder stayed readable" : (probe.stderr || probe.error?.message || `exit ${probe.status}`).trim()}` };
+  return { prefix, status: "on", shared };
 };
 
 /** The browsers host/platform/chromium.ts looks for on macOS when STELLA_RUNE_CHROMIUM doesn't name one. */

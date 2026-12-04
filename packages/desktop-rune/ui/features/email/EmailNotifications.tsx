@@ -23,16 +23,20 @@ const openFromBell = () => {
   openEmailPage();
 };
 
-export function EmailNotifications() {
-  const { on, known } = useEmailFeatureState();
+function CloseEmailTabsWhenDisabled() {
   const tabs = useSidebarOpenTabs();
   useEffect(() => {
-    if (!known || on) return;
     for (const tab of sidebarSections.getSnapshot().tabs) {
       if (tab.kind === "email") sidebarSections.closeTab(tab.id);
     }
-  }, [known, on, tabs]);
-  return on ? <UrgentEmailNotifications /> : null;
+  }, [tabs]);
+  return null;
+}
+
+export function EmailNotifications() {
+  const { on, known } = useEmailFeatureState();
+  if (on) return <UrgentEmailNotifications />;
+  return known ? <CloseEmailTabsWhenDisabled /> : null;
 }
 
 function UrgentEmailNotifications() {

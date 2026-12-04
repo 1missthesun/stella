@@ -1,6 +1,6 @@
 import { Button, Dialog, T, tx } from "../../kit/compat";
 import { useScheduleDetailsDialog } from "./schedule-details-dialog.styles";
-import { useEffect, useMemo, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import type {
   LocalCronJobRecord,
   LocalHeartbeatConfigRecord,
@@ -19,7 +19,29 @@ import { copyTextToClipboard } from "@/shared/lib/clipboard";
 import { useT, useTPlural } from "@/shared/i18n";
 import { Icons, Pill } from "../../kit";
 
-const NEXT_RUN_TICK_MS = 30_000;
+const MINUTE_MS = 60_000;
+const HOUR_MS = 60 * MINUTE_MS;
+const MAX_TICK_DELAY_MS = 30 * MINUTE_MS;
+
+const nextDialogTickDelayMs = (rows: readonly DialogRow[], nowMs: number): number | null => {
+  let minDelay = Number.POSITIVE_INFINITY;
+  for (const row of rows) {
+    if (!row.enabled || !Number.isFinite(row.nextRunAtMs) || row.nextRunAtMs <= 0) continue;
+    const delta = row.nextRunAtMs - nowMs;
+    if (delta <= -MINUTE_MS) continue;
+    if (delta < MINUTE_MS) {
+      minDelay = Math.min(minDelay, Math.max(1_000, delta + MINUTE_MS + 250));
+    } else if (delta < 6 * HOUR_MS) {
+      const rem = ((delta - 30_000) % MINUTE_MS + MINUTE_MS) % MINUTE_MS;
+      minDelay = Math.min(minDelay, Math.max(1_000, (rem === 0 ? MINUTE_MS : rem) + 250));
+    } else {
+      const d = new Date(nowMs);
+      const nextMidnight = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1).getTime();
+      minDelay = Math.min(minDelay, Math.max(1_000, Math.min(delta - 6 * HOUR_MS + 500, nextMidnight - nowMs + 1_000)));
+    }
+  }
+  return Number.isFinite(minDelay) ? Math.min(minDelay, MAX_TICK_DELAY_MS) : null;
+};
 
 type DialogRow = {
   kind: "cron" | "heartbeat";
@@ -124,17 +146,54 @@ function useResolvedRows(
     };
   }, [open, affectedRefs, refreshTick, t]);
 
-  const bumpRefresh = () => setRefreshTick((tick) => tick + 1);
+  const bumpRefresh = useCallback(() => setRefreshTick((tick) => tick + 1), []);
   return { rows, refreshTick, bumpRefresh };
 }
 
-function useNowTick(active: boolean): number {
+function useNowTick(active: boolean, rows: readonly DialogRow[]): number {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     if (!active) return;
-    const id = window.setInterval(() => setNow(Date.now()), NEXT_RUN_TICK_MS);
-    return () => window.clearInterval(id);
-  }, [active]);
+    let timer: number | null = null;
+    const isVisible = () => typeof document === "undefined" || document.visibilityState === "visible";
+    const schedule = (current: number) => {
+      if (timer !== null) {
+        window.clearTimeout(timer);
+        timer = null;
+      }
+      if (!isVisible()) return;
+      const delay = nextDialogTickDelayMs(rows, current);
+      if (delay === null) return;
+      timer = window.setTimeout(() => {
+        timer = null;
+        const next = Date.now();
+        setNow(next);
+        schedule(next);
+      }, delay);
+    };
+    const start = Date.now();
+    setNow(start);
+    schedule(start);
+    const onWake = () => {
+      if (!isVisible()) {
+        if (timer !== null) {
+          window.clearTimeout(timer);
+          timer = null;
+        }
+        return;
+      }
+      const next = Date.now();
+      setNow(next);
+      schedule(next);
+    };
+    document.addEventListener("visibilitychange", onWake);
+    window.addEventListener("focus", onWake);
+    return () => {
+      if (timer !== null) window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onWake);
+      window.removeEventListener("focus", onWake);
+    };
+  }, [active, rows]);
   return now;
 }
 
@@ -145,7 +204,7 @@ type RowActionsState = {
 
 const initialActionState: RowActionsState = { busy: "none" };
 
-function ScheduleDialogRow({
+const ScheduleDialogRow = memo(function ScheduleDialogRow({
   row,
   nowMs,
   onMutation,
@@ -265,7 +324,7 @@ function ScheduleDialogRow({
       )}
     </col>
   );
-}
+});
 
 function WebhookUrl({ url }: { url: string }) {
   const s = useScheduleDetailsDialog();
@@ -300,7 +359,7 @@ export function ScheduleDetailsDialog({
   const t = useT();
   const tPlural = useTPlural();
   const { rows, bumpRefresh } = useResolvedRows(affected, open);
-  const nowMs = useNowTick(open && rows.length > 0);
+  const nowMs = useNowTick(open && rows.length > 0, rows);
 
   const title = useMemo(() => {
     if (rows.length === 0) return t("global.schedule.dialogTitle");

@@ -36,22 +36,26 @@ const visibleText = (message: MessageRecord): string => {
 };
 
 const summarize = (messages: readonly MessageRecord[]): ChatSummary => {
-  let replies: Reply[] = [];
+  const replies: Reply[] = [];
   let newestSequence = -1;
   let lastOwnSequence = -1;
+  let lastOwnReplyIdx = 0;
   for (const message of messages) {
     if (message.type !== "assistant_message" && message.type !== "user_message") continue;
     if (isUiHiddenChatMessagePayload(message.payload ?? null)) continue;
     const text = visibleText(message);
     if (!text) continue;
     const { sequence } = message;
-    newestSequence = Math.max(newestSequence, sequence ?? -1);
+    if (sequence !== undefined && sequence > newestSequence) newestSequence = sequence;
     if (message.type === "user_message") {
-      lastOwnSequence = Math.max(lastOwnSequence, sequence ?? -1);
-      replies = replies.map((reply) => (reply.afterOwn ? { ...reply, afterOwn: false } : reply));
+      if (sequence !== undefined && sequence > lastOwnSequence) lastOwnSequence = sequence;
+      lastOwnReplyIdx = replies.length;
     } else {
-      replies.push({ id: message._id, sequence, afterOwn: true, fingerprint: text.slice(0, 240) });
+      replies.push({ id: message._id, sequence, afterOwn: false, fingerprint: text.slice(0, 240) });
     }
+  }
+  for (let i = lastOwnReplyIdx; i < replies.length; i++) {
+    replies[i]!.afterOwn = true;
   }
   return { replies, newestSequence, lastOwnSequence };
 };
@@ -94,8 +98,13 @@ const subscribeWindowAttention = (listener: () => void) => {
   };
 };
 
+let cachedOverlayCount = -1;
+let cachedOverlayUrl: string | undefined;
+
 const overlayIconFor = (count: number): string | undefined => {
   if (window.desktop?.platform !== "win32" || count <= 0) return undefined;
+  const clamped = count > 99 ? 100 : count;
+  if (clamped === cachedOverlayCount) return cachedOverlayUrl;
   const size = 32;
   const canvas = document.createElement("canvas");
   canvas.width = size;
@@ -112,7 +121,9 @@ const overlayIconFor = (count: number): string | undefined => {
   context.textAlign = "center";
   context.textBaseline = "middle";
   context.fillText(label, size / 2, size / 2 + 1);
-  return canvas.toDataURL("image/png");
+  cachedOverlayCount = clamped;
+  cachedOverlayUrl = canvas.toDataURL("image/png");
+  return cachedOverlayUrl;
 };
 
 const publishBadge = (count: number) => {
@@ -132,15 +143,15 @@ type SoundSession = {
 const knownReplies = (summary: ChatSummary): ReadonlyMap<string, string> =>
   new Map(summary.replies.map((reply) => [reply.id, reply.fingerprint]));
 
-const takesPlaceOfKnown = (
+const droppedKnownFingerprints = (
   session: SoundSession,
   current: ReadonlyMap<string, string>,
-  reply: Reply,
-): boolean => {
+): ReadonlySet<string> => {
+  const dropped = new Set<string>();
   for (const [id, fingerprint] of session.known) {
-    if (fingerprint === reply.fingerprint && !current.has(id)) return true;
+    if (!current.has(id)) dropped.add(fingerprint);
   }
-  return false;
+  return dropped;
 };
 
 export function ChatMessageAlerts({
@@ -215,12 +226,13 @@ export function ChatMessageAlerts({
       };
       return;
     }
-    const arrived = summary.replies.some(
-      (reply) =>
-        !session.known.has(reply.id) &&
-        (reply.sequence === undefined || reply.sequence > session.knownThrough) &&
-        !takesPlaceOfKnown(session, current, reply),
-    );
+    let dropped: ReadonlySet<string> | null = null;
+    const arrived = summary.replies.some((reply) => {
+      if (session.known.has(reply.id)) return false;
+      if (reply.sequence !== undefined && reply.sequence <= session.knownThrough) return false;
+      if (!dropped) dropped = droppedKnownFingerprints(session, current);
+      return !dropped.has(reply.fingerprint);
+    });
     session.known = current;
     session.knownThrough = Math.max(session.knownThrough, summary.newestSequence);
     if (!arrived || attentiveRef.current) return;

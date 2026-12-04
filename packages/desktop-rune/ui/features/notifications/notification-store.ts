@@ -203,7 +203,18 @@ const withdrawn = new Set<string>();
 const retractedBeforeAdopt = new Set<string>();
 let resyncing = false;
 let written: string | null = null;
-let view: { from: State | null; items: AppNotification[] } = { from: null, items: [] };
+let persistScheduled = false;
+let view: {
+  entries: StoredEntry[] | null;
+  live: ReadonlyMap<string, Live> | null;
+  fresh: ReadonlySet<string> | null;
+  items: AppNotification[];
+} = { entries: null, live: null, fresh: null, items: [] };
+let unseenCache: {
+  entries: StoredEntry[] | null;
+  live: ReadonlyMap<string, Live> | null;
+  count: number;
+} = { entries: null, live: null, count: 0 };
 const listeners = new Set<() => void>();
 
 const subscribe = (listener: () => void) => {
@@ -230,7 +241,8 @@ const prune = (from: State): State => {
   };
 };
 
-const persist = () => {
+const persistNow = () => {
+  persistScheduled = false;
   if (!state.scope || state.scope !== state.owner) return;
   const body = JSON.stringify({ version: 1, entries: state.entries, removed: state.removed } satisfies StoredHistory);
   if (body === written) return;
@@ -238,10 +250,20 @@ const persist = () => {
   uiState.setItem(historyKey(state.scope), body);
 };
 
-const set = (next: Partial<State>, options: { persist?: boolean } = {}) => {
+const schedulePersist = () => {
+  if (!state.scope || state.scope !== state.owner) return;
+  if (persistScheduled) return;
+  persistScheduled = true;
+  queueMicrotask(persistNow);
+};
+
+const set = (next: Partial<State>, options: { persist?: boolean; syncPersist?: boolean } = {}) => {
   state = { ...state, ...next };
   if (next.entries) state = prune(state);
-  if (options.persist !== false && (next.entries || next.removed)) persist();
+  if (options.persist !== false && (next.entries || next.removed)) {
+    if (options.syncPersist) persistNow();
+    else schedulePersist();
+  }
   for (const listener of listeners) listener();
 };
 
@@ -265,16 +287,69 @@ const toEntry = (input: NotificationInput, at: number, read: boolean): StoredEnt
   };
 };
 
-const sameEntry = (a: StoredEntry, b: StoredEntry) => JSON.stringify(a) === JSON.stringify(b);
+const sameOpener = (a: NotificationOpener, b: NotificationOpener): boolean => {
+  if (a.open !== b.open) return false;
+  if (a.open === "whats-new" && b.open === "whats-new") return a.release === b.release;
+  return true;
+};
 
-const liveSignature = (input: NotificationInput) =>
-  JSON.stringify([
-    input.busy ?? false,
-    input.busyLabel ?? "",
-    input.more?.label ?? "",
-    input.toast ?? true,
-    (input.actions ?? []).map((action) => [action.label, action.primary, action.disabled, action.keep, action.panelOnly]),
-  ]);
+const sameStoredLink = (a: StoredLink | undefined, b: StoredLink | undefined): boolean => {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return a.label === b.label && sameOpener(a.opens, b.opens);
+};
+
+const sameEntry = (a: StoredEntry, b: StoredEntry): boolean => {
+  if (a === b) return true;
+  if (
+    a.id !== b.id ||
+    a.kind !== b.kind ||
+    a.title !== b.title ||
+    a.detail !== b.detail ||
+    a.at !== b.at ||
+    a.read !== b.read ||
+    !sameStoredLink(a.more, b.more)
+  ) {
+    return false;
+  }
+  const al = a.links;
+  const bl = b.links;
+  if (al === bl) return true;
+  if (!al || !bl || al.length !== bl.length) return false;
+  for (let i = 0; i < al.length; i++) {
+    if (!sameStoredLink(al[i], bl[i])) return false;
+  }
+  return true;
+};
+
+const sameLiveInput = (a: NotificationInput, b: NotificationInput): boolean => {
+  if (a === b) return true;
+  if (
+    (a.busy ?? false) !== (b.busy ?? false) ||
+    (a.busyLabel ?? "") !== (b.busyLabel ?? "") ||
+    (a.more?.label ?? "") !== (b.more?.label ?? "") ||
+    (a.toast ?? true) !== (b.toast ?? true)
+  ) {
+    return false;
+  }
+  const aa = a.actions ?? [];
+  const ba = b.actions ?? [];
+  if (aa.length !== ba.length) return false;
+  for (let i = 0; i < aa.length; i++) {
+    const left = aa[i]!;
+    const right = ba[i]!;
+    if (
+      left.label !== right.label ||
+      left.primary !== right.primary ||
+      left.disabled !== right.disabled ||
+      left.keep !== right.keep ||
+      left.panelOnly !== right.panelOnly
+    ) {
+      return false;
+    }
+  }
+  return true;
+};
 
 type Emission = "event" | "sync";
 
@@ -293,7 +368,7 @@ const upsert = (input: NotificationInput, source: string | null, emission: Emiss
   const read = existing ? existing.read === true : state.panelOpen || legacy().seen.has(input.id);
   const entry = toEntry(input, at, read);
   const entryChanged = !existing || !sameEntry(existing, entry);
-  const liveChanged = !wasLive || wasLive.source !== source || liveSignature(wasLive.input) !== liveSignature(input);
+  const liveChanged = !wasLive || wasLive.source !== source || !sameLiveInput(wasLive.input, input);
 
   if (wasLive && !liveChanged) {
     wasLive.input = input;
@@ -444,6 +519,7 @@ export const setNotificationPanelOpen = (open: boolean): void => {
 };
 
 const adopt = (scope: string) => {
+  if (persistScheduled) persistNow();
   const stored = readHistory(scope);
   const loaded = (stored?.entries ?? []).filter((entry) => !retractedBeforeAdopt.has(entry.id));
   retractedBeforeAdopt.clear();
@@ -485,6 +561,7 @@ const adopt = (scope: string) => {
 };
 
 const switchTo = (scope: string) => {
+  if (persistScheduled) persistNow();
   const stored = readHistory(scope);
   retractedBeforeAdopt.clear();
   toastCandidates.clear();
@@ -503,11 +580,11 @@ const switchTo = (scope: string) => {
   };
   resyncing = true;
   try {
-    for (const [source, items] of sources) syncNotificationSource(source, items);
+    for (const [source, sourceItems] of sources) syncNotificationSource(source, sourceItems);
   } finally {
     resyncing = false;
   }
-  set({});
+  set({}, { syncPersist: true });
 };
 
 export const setNotificationAccountScope = (scopeInput: string | null): void => {
@@ -522,6 +599,7 @@ export const setNotificationAccountScope = (scopeInput: string | null): void => 
 };
 
 export const forgetNotificationHistory = (keep: string | null): void => {
+  if (persistScheduled) persistNow();
   for (const key of uiState.keys()) {
     if (!key.startsWith(HISTORY_PREFIX)) continue;
     const scope = decodeURIComponent(key.slice(HISTORY_PREFIX.length));
@@ -605,13 +683,27 @@ const derive = (from: State): AppNotification[] =>
     .sort((a, b) => b.createdAt - a.createdAt);
 
 const items = () => {
-  if (view.from !== state) view = { from: state, items: derive(state) };
+  if (view.entries !== state.entries || view.live !== state.live || view.fresh !== state.fresh) {
+    view = { entries: state.entries, live: state.live, fresh: state.fresh, items: derive(state) };
+  }
   return view.items;
+};
+
+const unseenCount = () => {
+  if (unseenCache.entries !== state.entries || unseenCache.live !== state.live) {
+    let count = 0;
+    for (const entry of state.entries) if (!entry.read && state.live.has(entry.id)) count++;
+    unseenCache = { entries: state.entries, live: state.live, count };
+  }
+  return unseenCache.count;
 };
 
 export const useNotifications = (): readonly AppNotification[] => useSyncExternalStore(subscribe, items);
 
 export const useNotificationRunning = (): ReadonlySet<string> => useSyncExternalStore(subscribe, () => state.running);
+
+export const useIsNotificationRunning = (id: string): boolean =>
+  useSyncExternalStore(subscribe, () => state.running.has(id));
 
 export const useNotificationToast = (): AppNotification | null =>
   useSyncExternalStore(subscribe, () =>
@@ -620,33 +712,93 @@ export const useNotificationToast = (): AppNotification | null =>
 
 export const useNotificationPanelOpen = (): boolean => useSyncExternalStore(subscribe, () => state.panelOpen);
 
-export const useUnseenNotificationCount = (): number =>
-  useSyncExternalStore(subscribe, () => {
-    let count = 0;
-    for (const entry of state.entries) if (!entry.read && state.live.has(entry.id)) count++;
-    return count;
-  });
+export const useUnseenNotificationCount = (): number => useSyncExternalStore(subscribe, unseenCount);
 
 const sourceIds = (source: string) =>
   [...state.live.entries()].filter(([, live]) => live.source === source).map(([id]) => id);
 
-export const syncNotificationSource = (source: string, items: readonly NotificationInput[]): void => {
-  sources.set(source, items);
+export const syncNotificationSource = (source: string, sourceItems: readonly NotificationInput[]): void => {
+  sources.set(source, sourceItems);
+  const removedSet = new Set(state.removed);
+  const entryIndex = new Map<string, number>();
+  for (let i = 0; i < state.entries.length; i++) entryIndex.set(state.entries[i]!.id, i);
+
   const wanted = new Set<string>();
-  for (const item of items) {
-    if (state.removed.includes(item.id)) continue;
-    wanted.add(item.id);
-    upsert(item, source, "sync");
+  let nextEntries: StoredEntry[] | null = null;
+  let nextLive: Map<string, Live> | null = null;
+  let nextFresh: Set<string> | null = null;
+  let nextToastId: string | undefined;
+  const now = Date.now();
+  const seenLegacy = legacy().seen;
+  const toastedLegacy = legacy().toasted;
+
+  for (const input of sourceItems) {
+    if (removedSet.has(input.id)) continue;
+    wanted.add(input.id);
+    const idx = entryIndex.get(input.id);
+    const existing = idx !== undefined ? (nextEntries ?? state.entries)[idx] : undefined;
+    const wasLive = (nextLive ?? state.live).get(input.id);
+    const at = input.createdAt ?? (existing ? existing.at : now);
+    if (state.owner === null && input.createdAt === undefined && !existing) provisionalAt.add(input.id);
+    withdrawn.delete(input.id);
+    retractedBeforeAdopt.delete(input.id);
+    const read = existing ? existing.read === true : state.panelOpen || seenLegacy.has(input.id);
+    const entry = toEntry(input, at, read);
+    const entryChanged = !existing || !sameEntry(existing, entry);
+    const liveChanged = !wasLive || wasLive.source !== source || !sameLiveInput(wasLive.input, input);
+
+    if (wasLive && !liveChanged) {
+      wasLive.input = input;
+      if (!entryChanged) continue;
+    }
+
+    if (liveChanged) {
+      if (!nextLive) nextLive = new Map(state.live);
+      nextLive.set(input.id, { input, source });
+    }
+    if (entryChanged) {
+      if (!nextEntries) nextEntries = [...state.entries];
+      if (idx !== undefined) {
+        nextEntries[idx] = entry;
+      } else {
+        entryIndex.set(input.id, nextEntries.length);
+        nextEntries.push(entry);
+      }
+    }
+    if (!existing && state.panelOpen) {
+      if (!nextFresh) nextFresh = new Set(state.fresh);
+      nextFresh.add(input.id);
+    }
+    const firstSeen = !existing;
+    const mayToast =
+      firstSeen && !resyncing && input.toast !== false && !state.panelOpen && !toastedLegacy.has(input.id) && !read;
+    if (mayToast) {
+      if (state.owner === null) toastCandidates.add(input.id);
+      else nextToastId = input.id;
+    }
   }
+
   for (const id of sourceIds(source)) {
-    if (!wanted.has(id)) end(id);
+    if (!wanted.has(id)) {
+      withdrawn.add(id);
+      if (!nextLive) nextLive = new Map(state.live);
+      nextLive.delete(id);
+    }
   }
+
+  if (!nextEntries && !nextLive && !nextFresh && nextToastId === undefined) return;
+  const patch: Partial<State> = {};
+  if (nextLive) patch.live = nextLive;
+  if (nextEntries) patch.entries = nextEntries;
+  if (nextFresh) patch.fresh = nextFresh;
+  if (nextToastId !== undefined) patch.toastId = nextToastId;
+  set(patch);
 };
 
-export const useNotificationSource = (source: string, items: readonly NotificationInput[]): void => {
+export const useNotificationSource = (source: string, sourceItems: readonly NotificationInput[]): void => {
   useEffect(() => {
-    syncNotificationSource(source, items);
-  });
+    syncNotificationSource(source, sourceItems);
+  }, [source, sourceItems]);
   useEffect(
     () => () => {
       sources.delete(source);

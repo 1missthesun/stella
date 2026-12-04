@@ -1,9 +1,9 @@
-import { useEffect, useMemo } from "react";
+import { memo, useEffect, useMemo } from "react";
 import { UserAskSecureInputCard } from "./UserAskCard";
 import { UserAskDeck } from "./UserAskDeck";
 import { refreshUserAsks, useConversationUserAsks } from "./user-ask-store";
 
-export function UserAskList({
+export const UserAskList = memo(function UserAskList({
   conversationId,
 }: {
   conversationId: string | null;
@@ -38,4 +38,4 @@ export function UserAskList({
       )}
     </>
   );
-}
+});

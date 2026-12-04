@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { EmailPageState, EmailRuleKind } from "@stella/contracts/backend/email";
 import type { CanvasActionEvent } from "@stella/contracts/canvas-actions";
 import { EMAIL_PAGE_CANVAS, EMAIL_PAGE_CHECK_ACTION, gmailThreadUrl, type EmailPageIgnored, type EmailPageItem, type EmailPageSection } from "@stella/contracts/email-page";
@@ -8,7 +8,7 @@ import { openExternalUrl } from "@/platform/desktop/open-external";
 import { useI18n } from "@/shared/i18n";
 import { sendCanvasActionToChat } from "@/shell/display/canvas-tab/use-canvas-actions";
 import { EmptyState, Icon, Icons, type IconData } from "../../kit";
-import { look, mixOklch, useTokens, type Tokens } from "../../theme";
+import { derive, look, mixOklch, useTokens, type Tokens } from "../../theme";
 import type { Run } from "../../../host/rune-jsx/props";
 
 const SECTION_ORDER: readonly { key: EmailPageSection; titleKey: string }[] = [
@@ -44,18 +44,79 @@ const SPIN = 0.9;
 const baseline = (size: number, lh = LH) => size * (lh / 2 + 0.383);
 const toBaseline = (size: number, of: number, lh = LH, ofLh = LH) => baseline(of, ofLh) - baseline(size, lh);
 
-const formatWhen = (at: number | undefined, locale: string): string => {
-  if (!at) return "";
-  const date = new Date(at);
+const EMAIL_WINDOW_THRESHOLD = 32;
+const EMAIL_OVERSCAN_PX = 480;
+const EMAIL_MARGIN_PX = 160;
+const EST_RAIL_ROW_H = 74;
+const EST_RAIL_HEAD_H = 38;
+const EST_COMPACT_ROW_H = 144;
+const EST_COMPACT_HEAD_H = 44;
+
+const emailLook = (t: Tokens) =>
+  derive(t, "email-workspace", (k) => ({
+    rowSelectedFill: mixOklch(k.c.foreground, 7, "transparent"),
+    rowHoverFill: mixOklch(k.c.foreground, 3.8, "transparent"),
+    ignoredActiveFill: mixOklch(k.c.foreground, 7.5, "transparent"),
+    ignoredHoverFill: mixOklch(k.c.foreground, 5, "transparent"),
+    gmailHoverFill: mixOklch(k.c.foreground, 5, "transparent"),
+  }));
+
+type EmailDayContext = { year: number; month: number; date: number; tzKey: string };
+
+const readDayContext = (): EmailDayContext => {
   const now = new Date();
-  const sameDay = date.toDateString() === now.toDateString();
+  let tz = "";
   try {
-    return sameDay
-      ? date.toLocaleTimeString(locale, { hour: "numeric", minute: "2-digit" })
-      : date.toLocaleDateString(locale, { weekday: "short", month: "short", day: "numeric" });
+    tz = Intl.DateTimeFormat().resolvedOptions().timeZone ?? "";
+  } catch {}
+  return {
+    year: now.getFullYear(),
+    month: now.getMonth(),
+    date: now.getDate(),
+    tzKey: `${tz}|${now.getTimezoneOffset()}`,
+  };
+};
+
+type EmailDateFormatters = { time: Intl.DateTimeFormat; date: Intl.DateTimeFormat };
+let cachedFmtKey = "";
+let cachedFmt: EmailDateFormatters | null = null;
+
+const getEmailFormatters = (locale: string, tzKey: string): EmailDateFormatters => {
+  const key = `${locale}|${tzKey}`;
+  if (cachedFmt && cachedFmtKey === key) return cachedFmt;
+  cachedFmtKey = key;
+  cachedFmt = {
+    time: new Intl.DateTimeFormat(locale, { hour: "numeric", minute: "2-digit" }),
+    date: new Intl.DateTimeFormat(locale, { weekday: "short", month: "short", day: "numeric" }),
+  };
+  return cachedFmt;
+};
+
+const formatWhen = (at: number | undefined, locale: string, dayCtx?: EmailDayContext): string => {
+  if (!at) return "";
+  const ctx = dayCtx ?? readDayContext();
+  const date = new Date(at);
+  const sameDay =
+    date.getFullYear() === ctx.year &&
+    date.getMonth() === ctx.month &&
+    date.getDate() === ctx.date;
+  try {
+    const fmt = getEmailFormatters(locale, ctx.tzKey);
+    return sameDay ? fmt.time.format(date) : fmt.date.format(date);
   } catch {
     return date.toISOString().slice(0, 16).replace("T", " ");
   }
+};
+
+const findEmailOffsetIndex = (offsets: readonly number[], target: number): number => {
+  let lo = 0;
+  let hi = offsets.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (offsets[mid]! <= target) lo = mid;
+    else hi = mid - 1;
+  }
+  return lo;
 };
 
 const sortItems = (items: readonly EmailPageItem[], section: EmailPageSection): EmailPageItem[] =>
@@ -666,10 +727,27 @@ function BarButton({ id, icon, label, count, pressed, disabled = false, spinning
   );
 }
 
-function RailRow({ item, selected, pending, locale, onSelect }: { item: EmailPageItem; selected: boolean; pending: PendingKind | undefined; locale: string; onSelect: () => void }) {
+const RailRow = memo(function RailRow({
+  item,
+  selected,
+  pending,
+  locale,
+  dayCtx,
+  onSelectId,
+  onMeasure,
+}: {
+  item: EmailPageItem;
+  selected: boolean;
+  pending: PendingKind | undefined;
+  locale: string;
+  dayCtx: EmailDayContext;
+  onSelectId: (id: string) => void;
+  onMeasure?: (id: string, height: number) => void;
+}) {
   const { t, tPlural } = useI18n();
   const tk = useTokens();
-  const time = formatWhen(item.mailAt ?? item.at, locale);
+  const l = emailLook(tk);
+  const time = formatWhen(item.mailAt ?? item.at, locale, dayCtx);
   const fromLabel = item.from ? (item.count && item.count > 1 ? `${item.from} · ${item.count}` : item.from) : item.count && item.count > 1 ? tPlural("email.brief.emails", item.count) : "";
   const titleLook = look(13.5, quiet(item.section) ? 500 : 600, { lh: 1.35, em: -0.014 });
   return (
@@ -684,11 +762,12 @@ function RailRow({ item, selected, pending, locale, onSelect }: { item: EmailPag
       py={9}
       px={11}
       radius={9}
-      fill={selected ? mixOklch(tk.c.foreground, 7, "transparent") : undefined}
-      hover={selected ? undefined : mixOklch(tk.c.foreground, 3.8, "transparent")}
+      fill={selected ? l.rowSelectedFill : undefined}
+      hover={selected ? undefined : l.rowHoverFill}
       motion={{ dur: 0.1 }}
       focusRing={{ width: 2, offset: 0, color: tk.c.ring, radius: 9 }}
-      onPress={onSelect}
+      onLayout={onMeasure ? (r) => onMeasure(item.id, r.h) : undefined}
+      onPress={() => onSelectId(item.id)}
     >
       <row gap={7} minW={0}>
         {item.urgent ? <UrgentDot mt={baseline(13.5, 1.35) - 6 - 1.5} label={t("email.section.urgent")} /> : null}
@@ -723,14 +802,49 @@ function RailRow({ item, selected, pending, locale, onSelect }: { item: EmailPag
       </text>
     </col>
   );
-}
+});
 
-function CompactItem({ item, last, accountsCount, locale, pending, open, tellOpen, tellDraft, tellSending, onPrimaryAction, onToggleOpen, onToggleTell, onTellChange, onTellSubmit }: { item: EmailPageItem; last: boolean; accountsCount: number; locale: string; pending: PendingKind | undefined; open: boolean; tellOpen: boolean; tellDraft: string; tellSending: boolean; onPrimaryAction: () => void; onToggleOpen: () => void; onToggleTell: (open: boolean) => void; onTellChange: (value: string) => void; onTellSubmit: () => void }) {
+const CompactItem = memo(function CompactItem({
+  item,
+  last,
+  accountsCount,
+  locale,
+  dayCtx,
+  pending,
+  open,
+  tellOpen,
+  tellDraft,
+  tellSending,
+  onPrimaryAction,
+  onToggleOpen,
+  onToggleTell,
+  onTellChange,
+  onTellSubmit,
+  onMeasure,
+}: {
+  item: EmailPageItem;
+  last: boolean;
+  accountsCount: number;
+  locale: string;
+  dayCtx: EmailDayContext;
+  pending: PendingKind | undefined;
+  open: boolean;
+  tellOpen: boolean;
+  tellDraft: string;
+  tellSending: boolean;
+  onPrimaryAction: (item: EmailPageItem) => void;
+  onToggleOpen: (id: string) => void;
+  onToggleTell: (id: string, open: boolean) => void;
+  onTellChange: (id: string, value: string) => void;
+  onTellSubmit: (item: EmailPageItem) => void;
+  onMeasure?: (id: string, height: number) => void;
+}) {
   const { t, tPlural } = useI18n();
   const tk = useTokens();
+  const l = emailLook(tk);
   const hasMore = Boolean(item.detail || item.draft);
   const thread = item.threads?.[0];
-  const time = formatWhen(item.mailAt ?? item.at, locale);
+  const time = formatWhen(item.mailAt ?? item.at, locale, dayCtx);
   const meta: string[] = [];
   if (item.from) meta.push(item.from);
   if (item.count && item.count > 1) meta.push(tPlural("email.brief.emails", item.count));
@@ -739,7 +853,7 @@ function CompactItem({ item, last, accountsCount, locale, pending, open, tellOpe
   const handled = item.section === "handled";
 
   return (
-    <col id={`email-item-${item.id}`} role="article" pt={15} pb={last ? 15 : 16} borderSides={last ? undefined : [0, 0, 1, 0]} border={last ? undefined : line(tk)}>
+    <col id={`email-item-${item.id}`} role="article" pt={15} pb={last ? 15 : 16} borderSides={last ? undefined : [0, 0, 1, 0]} border={last ? undefined : line(tk)} onLayout={onMeasure ? (r) => onMeasure(item.id, r.h) : undefined}>
       <row gap={7}>
         {item.urgent ? <UrgentDot mt={baseline(15, 1.35) - 7.5} label={t("email.section.urgent")} /> : null}
         <text {...look(15, quiet(item.section) ? 500 : 600, { lh: 1.35, em: -0.015 })} grow={1} minW={0} color={quiet(item.section) ? tk.c.textBase : tk.c.textStrong} role="heading">
@@ -780,14 +894,14 @@ function CompactItem({ item, last, accountsCount, locale, pending, open, tellOpe
                 icon={handled ? Icons.stella.RotateCcw : undefined}
                 iconStroke={2}
                 label={item.action}
-                onPress={onPrimaryAction}
+                onPress={() => onPrimaryAction(item)}
               />
             ) : null}
-            {hasMore ? <EmailBtn id={`email-more-${item.id}`} variant="ghost" expanded={open} label={open ? t("email.brief.hide") : item.draft ? t("email.workspace.draft.read") : t("email.workspace.details")} onPress={onToggleOpen} /> : null}
-            <EmailBtn id={`email-tell-toggle-${item.id}`} variant="ghost" expanded={tellOpen} label={t("email.workspace.tell.action")} onPress={() => onToggleTell(!tellOpen)} />
+            {hasMore ? <EmailBtn id={`email-more-${item.id}`} variant="ghost" expanded={open} label={open ? t("email.brief.hide") : item.draft ? t("email.workspace.draft.read") : t("email.workspace.details")} onPress={() => onToggleOpen(item.id)} /> : null}
+            <EmailBtn id={`email-tell-toggle-${item.id}`} variant="ghost" expanded={tellOpen} label={t("email.workspace.tell.action")} onPress={() => onToggleTell(item.id, !tellOpen)} />
             {thread ? <box grow={1} /> : null}
             {thread ? (
-              <row role="button" label="Gmail" focusable h={30} px={9} gap={6} align="center" radius={8} hover={mixOklch(tk.c.foreground, 5, "transparent")} hoverGroup motion={{ dur: 0.12 }} focusRing={{ width: 2, offset: 0, color: tk.c.ring, radius: 8 }} onPress={() => openExternalUrl(gmailThreadUrl(thread))}>
+              <row role="button" label="Gmail" focusable h={30} px={9} gap={6} align="center" radius={8} hover={l.gmailHoverFill} hoverGroup motion={{ dur: 0.12 }} focusRing={{ width: 2, offset: 0, color: tk.c.ring, radius: 8 }} onPress={() => openExternalUrl(gmailThreadUrl(thread))}>
                 <text {...look(12.5, 500)} color={tk.c.textWeak} hoverColor={tk.c.textStrong} nowrap>
                   Gmail
                 </text>
@@ -795,18 +909,25 @@ function CompactItem({ item, last, accountsCount, locale, pending, open, tellOpe
               </row>
             ) : null}
           </row>
-          {tellOpen ? <TellStellaComposer item={item} value={tellDraft} submitting={tellSending} canCancel autoFocus onChange={onTellChange} onSubmit={onTellSubmit} onCancel={() => onToggleTell(false)} /> : null}
+          {tellOpen ? <TellStellaComposer item={item} value={tellDraft} submitting={tellSending} canCancel autoFocus onChange={(v) => onTellChange(item.id, v)} onSubmit={() => onTellSubmit(item)} onCancel={() => onToggleTell(item.id, false)} /> : null}
         </>
       )}
     </col>
   );
-}
+});
+
+type EmailVirtualEntry =
+  | { kind: "heading"; key: string; titleKey: string; count: number; first: boolean }
+  | { kind: "empty"; key: string }
+  | { kind: "item"; key: string; item: EmailPageItem; lastInGroup: boolean };
 
 /** desktop-ui's `EmailWorkspace`: the summary bar, then the rail and stage (or, under 820pt, the compact list). */
 export function EmailWorkspace({ state }: { state: EmailPageState }) {
   const { locale, t, tPlural } = useI18n();
   const tk = useTokens();
+  const l = emailLook(tk);
   const [width, setWidth] = useState(0);
+  const [dayCtx, setDayCtx] = useState<EmailDayContext>(readDayContext);
   const [selection, setSelection] = useState<Selection | null>(null);
   const [expandedCompact, setExpandedCompact] = useState<Record<string, boolean>>({});
   const [tellingOpen, setTellingOpen] = useState<Record<string, boolean>>({});
@@ -819,9 +940,41 @@ export function EmailWorkspace({ state }: { state: EmailPageState }) {
   const [turningOff, setTurningOff] = useState(false);
   const lastReadAtRef = useRef<number | undefined>(state.page.readAt);
   const lastItemAtRef = useRef<Map<string, number>>(new Map());
+  const checkTimerRef = useRef<number | null>(null);
+
+  // Keep date/time formatting fresh across timezone, DST, and midnight boundaries.
+  useEffect(() => {
+    const refreshDay = () => {
+      const next = readDayContext();
+      setDayCtx((prev) =>
+        prev.year === next.year && prev.month === next.month && prev.date === next.date && prev.tzKey === next.tzKey
+          ? prev
+          : next,
+      );
+    };
+    window.addEventListener("focus", refreshDay);
+    document.addEventListener("visibilitychange", refreshDay);
+    return () => {
+      window.removeEventListener("focus", refreshDay);
+      document.removeEventListener("visibilitychange", refreshDay);
+      if (checkTimerRef.current !== null) clearTimeout(checkTimerRef.current);
+    };
+  }, []);
 
   const grouped = useMemo(() => SECTION_ORDER.map((section) => ({ ...section, items: sortItems(state.page.items, section.key) })), [state.page.items]);
-  const flatItems = useMemo(() => grouped.flatMap((group) => group.items), [grouped]);
+  const { flatItems, itemById, indexById } = useMemo(() => {
+    const flat: EmailPageItem[] = [];
+    const byId = new Map<string, EmailPageItem>();
+    const idxById = new Map<string, number>();
+    for (const group of grouped) {
+      for (const item of group.items) {
+        idxById.set(item.id, flat.length);
+        byId.set(item.id, item);
+        flat.push(item);
+      }
+    }
+    return { flatItems: flat, itemById: byId, indexById: idxById };
+  }, [grouped]);
   const needsYouCount = grouped[0]?.items.length ?? 0;
   const hasIgnored = state.page.ignored.count > 0;
 
@@ -829,6 +982,10 @@ export function EmailWorkspace({ state }: { state: EmailPageState }) {
     if (state.page.readAt !== lastReadAtRef.current) {
       lastReadAtRef.current = state.page.readAt;
       setChecking(false);
+      if (checkTimerRef.current !== null) {
+        clearTimeout(checkTimerRef.current);
+        checkTimerRef.current = null;
+      }
     }
   }, [state.page.readAt]);
 
@@ -855,13 +1012,13 @@ export function EmailWorkspace({ state }: { state: EmailPageState }) {
   const activeSelection = useMemo<Selection | null>(() => {
     if (selection?.kind === "settings") return selection;
     if (selection?.kind === "ignored") return hasIgnored ? selection : null;
-    if (selection?.kind === "item" && flatItems.some((item) => item.id === selection.id)) return selection;
+    if (selection?.kind === "item" && itemById.has(selection.id)) return selection;
     if (flatItems.length > 0) return { kind: "item", id: flatItems[0]!.id };
     if (hasIgnored) return { kind: "ignored" };
     return null;
-  }, [selection, flatItems, hasIgnored]);
+  }, [selection, flatItems, itemById, hasIgnored]);
 
-  const selectedItem = activeSelection?.kind === "item" ? (flatItems.find((item) => item.id === activeSelection.id) ?? null) : null;
+  const selectedItem = activeSelection?.kind === "item" ? (itemById.get(activeSelection.id) ?? null) : null;
 
   const sendAction = useCallback(async (event: CanvasActionEvent): Promise<boolean> => sendCanvasActionToChat(event), []);
 
@@ -873,12 +1030,18 @@ export function EmailWorkspace({ state }: { state: EmailPageState }) {
       setChecking(false);
       return;
     }
-    window.setTimeout(() => setChecking(false), 12_000);
+    if (checkTimerRef.current !== null) clearTimeout(checkTimerRef.current);
+    checkTimerRef.current = window.setTimeout(() => {
+      checkTimerRef.current = null;
+      setChecking(false);
+    }, 12_000);
   }, [checking, sendAction, t]);
 
+  const pendingByIdRef = useRef(pendingById);
+  pendingByIdRef.current = pendingById;
   const handlePrimaryAction = useCallback(
     async (item: EmailPageItem) => {
-      if (!item.action || pendingById[item.id]) return;
+      if (!item.action || pendingByIdRef.current[item.id]) return;
       const prefix = item.section === "handled" ? "undo" : "do";
       setPendingById((prev) => ({ ...prev, [item.id]: "working" }));
       const sent = await sendAction({ canvas: EMAIL_PAGE_CANVAS, title: t("email.title"), id: `${prefix}:${item.id}`, label: `${item.action}: ${item.title}` });
@@ -890,13 +1053,20 @@ export function EmailWorkspace({ state }: { state: EmailPageState }) {
         });
       }
     },
-    [pendingById, sendAction, t],
+    [sendAction, t],
   );
+  const handlePrimaryActionVoid = useCallback((item: EmailPageItem) => {
+    void handlePrimaryAction(item);
+  }, [handlePrimaryAction]);
 
+  const tellDraftsRef = useRef(tellDrafts);
+  tellDraftsRef.current = tellDrafts;
+  const tellSendingRef = useRef(tellSending);
+  tellSendingRef.current = tellSending;
   const handleTellSubmit = useCallback(
     async (item: EmailPageItem) => {
-      const text = (tellDrafts[item.id] ?? "").trim();
-      if (!text || tellSending[item.id]) return;
+      const text = (tellDraftsRef.current[item.id] ?? "").trim();
+      if (!text || tellSendingRef.current[item.id]) return;
       setTellSending((prev) => ({ ...prev, [item.id]: true }));
       const sent = await sendAction({ canvas: EMAIL_PAGE_CANVAS, title: t("email.title"), id: `tell:${item.id}`, label: t("email.workspace.request.about", { title: item.title }), fields: { text } });
       setTellSending((prev) => ({ ...prev, [item.id]: false }));
@@ -906,8 +1076,16 @@ export function EmailWorkspace({ state }: { state: EmailPageState }) {
         setPendingById((prev) => ({ ...prev, [item.id]: "sent" }));
       }
     },
-    [sendAction, t, tellDrafts, tellSending],
+    [sendAction, t],
   );
+  const handleTellSubmitVoid = useCallback((item: EmailPageItem) => {
+    void handleTellSubmit(item);
+  }, [handleTellSubmit]);
+
+  const handleSelectItemId = useCallback((id: string) => setSelection({ kind: "item", id }), []);
+  const handleToggleCompactOpen = useCallback((id: string) => setExpandedCompact((prev) => ({ ...prev, [id]: !prev[id] })), []);
+  const handleToggleTell = useCallback((id: string, open: boolean) => setTellingOpen((prev) => ({ ...prev, [id]: open })), []);
+  const handleTellChange = useCallback((id: string, value: string) => setTellDrafts((prev) => ({ ...prev, [id]: value })), []);
 
   const handleRemoveRule = useCallback(async (ruleId: string) => {
     setRemovingRuleId(ruleId);
@@ -931,13 +1109,13 @@ export function EmailWorkspace({ state }: { state: EmailPageState }) {
   const handleKeyNav = useCallback(
     (key: string) => {
       if (flatItems.length === 0) return;
-      const index = activeSelection?.kind === "item" ? flatItems.findIndex((item) => item.id === activeSelection.id) : -1;
+      const index = activeSelection?.kind === "item" ? (indexById.get(activeSelection.id) ?? -1) : -1;
       const delta = key === "ArrowDown" ? 1 : -1;
       const nextIndex = index < 0 ? 0 : Math.max(0, Math.min(flatItems.length - 1, index + delta));
       const nextItem = flatItems[nextIndex];
       if (nextItem) setSelection({ kind: "item", id: nextItem.id });
     },
-    [activeSelection, flatItems],
+    [activeSelection, flatItems, indexById],
   );
 
   const toggleSettings = useCallback(() => {
@@ -949,12 +1127,112 @@ export function EmailWorkspace({ state }: { state: EmailPageState }) {
 
   const settingsOpen = activeSelection?.kind === "settings";
   const summaryLabel = needsYouCount > 0 ? tPlural("email.card.needYou", needsYouCount) : state.page.readAt ? t("email.workspace.summary.caughtUp") : t("email.workspace.summary.waitingFirstRead");
-  const readLabel = state.page.readAt ? t("email.workspace.summary.readAt", { time: formatWhen(state.page.readAt, locale) }) : t("email.workspace.summary.notRead");
+  const readLabel = state.page.readAt ? t("email.workspace.summary.readAt", { time: formatWhen(state.page.readAt, locale, dayCtx) }) : t("email.workspace.summary.notRead");
   const rulesCount = state.rules.length;
   const measured = width > 0;
   const compact = measured && width < COMPACT_BELOW;
   const stacked = measured && width <= STACKED_SUMMARY_AT;
   const railW = Math.min(408, Math.max(320, width * 0.37));
+
+  const windowed = flatItems.length > EMAIL_WINDOW_THRESHOLD;
+  const virtualEntries = useMemo<EmailVirtualEntry[]>(() => {
+    if (!windowed) return [];
+    const out: EmailVirtualEntry[] = [];
+    grouped.forEach((group, groupIndex) => {
+      if (group.items.length === 0 && group.key !== "needs_you") return;
+      out.push({ kind: "heading", key: `heading:${group.key}`, titleKey: group.titleKey, count: group.items.length, first: groupIndex === 0 });
+      if (group.items.length === 0) {
+        out.push({ kind: "empty", key: `empty:${group.key}` });
+      } else {
+        for (let i = 0; i < group.items.length; i++) {
+          const item = group.items[i]!;
+          out.push({ kind: "item", key: item.id, item, lastInGroup: i === group.items.length - 1 });
+        }
+      }
+    });
+    return out;
+  }, [windowed, grouped]);
+
+  const scrollYRef = useRef(0);
+  const viewHRef = useRef(700);
+  const heightsRef = useRef<Map<string, number>>(new Map());
+  const [measureVersion, setMeasureVersion] = useState(0);
+  const [windowRange, setWindowRange] = useState<[number, number]>([0, 24]);
+  const measureTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(
+    () => () => {
+      if (measureTimerRef.current !== null) clearTimeout(measureTimerRef.current);
+    },
+    [],
+  );
+  useEffect(() => {
+    heightsRef.current.clear();
+    scrollYRef.current = 0;
+  }, [compact]);
+
+  const handleRowMeasure = useCallback((id: string, h: number) => {
+    if (!Number.isFinite(h) || h <= 0) return;
+    const prev = heightsRef.current.get(id);
+    if (prev !== undefined && Math.abs(prev - h) <= 2) return;
+    heightsRef.current.set(id, h);
+    if (measureTimerRef.current === null) {
+      measureTimerRef.current = setTimeout(() => {
+        measureTimerRef.current = null;
+        setMeasureVersion((v) => v + 1);
+      }, 60);
+    }
+  }, []);
+
+  const rowGap = compact ? 0 : 2;
+  const estRowH = compact ? EST_COMPACT_ROW_H : EST_RAIL_ROW_H;
+  const estHeadH = compact ? EST_COMPACT_HEAD_H : EST_RAIL_HEAD_H;
+
+  const { offsets, totalHeight } = useMemo(() => {
+    if (!windowed || virtualEntries.length === 0) return { offsets: [] as number[], totalHeight: 0 };
+    void measureVersion;
+    const heights = heightsRef.current;
+    const pos = new Array<number>(virtualEntries.length);
+    let y = 0;
+    for (let i = 0; i < virtualEntries.length; i++) {
+      pos[i] = y;
+      const entry = virtualEntries[i]!;
+      const h =
+        entry.kind === "heading"
+          ? estHeadH
+          : entry.kind === "empty"
+            ? 34
+            : (heights.get(entry.key) ?? estRowH);
+      y += h + rowGap;
+    }
+    return { offsets: pos, totalHeight: Math.max(0, y - rowGap) };
+  }, [windowed, virtualEntries, estHeadH, estRowH, rowGap, measureVersion]);
+
+  const offsetsRef = useRef(offsets);
+  offsetsRef.current = offsets;
+  const entriesLenRef = useRef(virtualEntries.length);
+  entriesLenRef.current = virtualEntries.length;
+
+  const syncEmailWindow = useCallback((force = false) => {
+    const pos = offsetsRef.current;
+    const len = entriesLenRef.current;
+    if (len === 0 || pos.length === 0) return;
+    const sy = scrollYRef.current;
+    const vh = viewHRef.current > 0 ? viewHRef.current : 700;
+    const needStart = findEmailOffsetIndex(pos, Math.max(0, sy - EMAIL_MARGIN_PX));
+    const needEnd = Math.min(len - 1, findEmailOffsetIndex(pos, sy + vh + EMAIL_MARGIN_PX) + 1);
+    setWindowRange((prev) => {
+      if (!force && prev[0] <= needStart && prev[1] >= needEnd && prev[1] < len) {
+        return prev;
+      }
+      const start = findEmailOffsetIndex(pos, Math.max(0, sy - EMAIL_OVERSCAN_PX));
+      const end = Math.min(len - 1, findEmailOffsetIndex(pos, sy + vh + EMAIL_OVERSCAN_PX) + 1);
+      return prev[0] === start && prev[1] === end ? prev : [start, end];
+    });
+  }, []);
+
+  useEffect(() => {
+    if (windowed) syncEmailWindow(true);
+  }, [windowed, offsets, syncEmailWindow]);
 
   const metaText = look(12.5, 400);
   const metaMt = toBaseline(12.5, 13.5);
@@ -988,6 +1266,96 @@ export function EmailWorkspace({ state }: { state: EmailPageState }) {
   const settings = (showBack: boolean) => (
     <EmailSettingsView state={state} locale={locale} showBack={showBack} removingRuleId={removingRuleId} turningOff={turningOff} onBack={toggleSettings} onRemoveRule={(ruleId) => void handleRemoveRule(ruleId)} onTurnOff={() => void handleTurnOff()} />
   );
+
+  const renderWindowedList = (isCompact: boolean) => {
+    const start = Math.max(0, Math.min(windowRange[0], virtualEntries.length - 1));
+    const end = Math.max(start, Math.min(windowRange[1], virtualEntries.length - 1));
+    const topSpacer = offsets[start] ?? 0;
+    const lastEntry = virtualEntries[end];
+    const lastH =
+      lastEntry?.kind === "heading"
+        ? estHeadH
+        : lastEntry?.kind === "empty"
+          ? 34
+          : lastEntry
+            ? (heightsRef.current.get(lastEntry.key) ?? estRowH)
+            : 0;
+    const bottomSpacer = Math.max(0, totalHeight - ((offsets[end] ?? 0) + lastH));
+    const slice = virtualEntries.slice(start, end + 1);
+    return (
+      <col gap={rowGap}>
+        {topSpacer > 0 ? <box h={topSpacer} shrink={false} inert /> : null}
+        {slice.map((entry) => {
+          if (entry.kind === "heading") {
+            return isCompact ? (
+              <row key={entry.key} gap={7} mt={entry.first ? 2 : 26} mb={4}>
+                <text {...look(12, 500)} color={tk.c.textWeak} role="heading">
+                  {t(entry.titleKey)}
+                </text>
+                {entry.count > 0 ? (
+                  <text {...look(12, 500)} features={TNUM} color={tk.c.textWeaker}>
+                    {String(entry.count)}
+                  </text>
+                ) : null}
+              </row>
+            ) : (
+              <row key={entry.key} justify="between" gap={8} mt={entry.first ? 2 : 14} pt={4} px={10} pb={6}>
+                <text {...look(11.5, 500, { em: 0.005 })} color={tk.c.textWeak} role="heading">
+                  {t(entry.titleKey)}
+                </text>
+                {entry.count > 0 ? (
+                  <text {...look(11.5, 500, { em: 0.005 })} features={TNUM} color={tk.c.textWeaker}>
+                    {String(entry.count)}
+                  </text>
+                ) : null}
+              </row>
+            );
+          }
+          if (entry.kind === "empty") {
+            return (
+              <text key={entry.key} {...look(12.5, 400)} pt={isCompact ? 3 : 6} px={isCompact ? 0 : 10} pb={isCompact ? 0 : 10} color={isCompact ? tk.c.textWeak : tk.c.textWeaker}>
+                {t("email.workspace.empty.caughtUpTitle")}
+              </text>
+            );
+          }
+          const item = entry.item;
+          return isCompact ? (
+            <CompactItem
+              key={item.id}
+              item={item}
+              last={entry.lastInGroup}
+              accountsCount={state.accounts.length}
+              locale={locale}
+              dayCtx={dayCtx}
+              pending={pendingById[item.id]}
+              open={Boolean(expandedCompact[item.id])}
+              tellOpen={Boolean(tellingOpen[item.id])}
+              tellDraft={tellDrafts[item.id] ?? ""}
+              tellSending={Boolean(tellSending[item.id])}
+              onPrimaryAction={handlePrimaryActionVoid}
+              onToggleOpen={handleToggleCompactOpen}
+              onToggleTell={handleToggleTell}
+              onTellChange={handleTellChange}
+              onTellSubmit={handleTellSubmitVoid}
+              onMeasure={handleRowMeasure}
+            />
+          ) : (
+            <RailRow
+              key={item.id}
+              item={item}
+              selected={activeSelection?.kind === "item" && activeSelection.id === item.id}
+              pending={pendingById[item.id]}
+              locale={locale}
+              dayCtx={dayCtx}
+              onSelectId={handleSelectItemId}
+              onMeasure={handleRowMeasure}
+            />
+          );
+        })}
+        {bottomSpacer > 0 ? <box h={bottomSpacer} shrink={false} inert /> : null}
+      </col>
+    );
+  };
 
   return (
     <TypingContext.Provider value={setTyping}>
@@ -1030,7 +1398,7 @@ export function EmailWorkspace({ state }: { state: EmailPageState }) {
               id="email-empty-state"
               motif={state.page.readAt ? "inbox" : "mail"}
               title={state.page.readAt ? t("email.workspace.empty.caughtUpTitle") : t("email.workspace.empty.firstReadTitle")}
-              body={state.page.readAt ? (state.nextReadAt ? t("email.workspace.empty.caughtUpNext", { time: formatWhen(state.nextReadAt, locale) }) : t("email.workspace.empty.caughtUpUrgent")) : t("email.workspace.empty.firstReadBody")}
+              body={state.page.readAt ? (state.nextReadAt ? t("email.workspace.empty.caughtUpNext", { time: formatWhen(state.nextReadAt, locale, dayCtx) }) : t("email.workspace.empty.caughtUpUrgent")) : t("email.workspace.empty.firstReadBody")}
               action={{
                 label: checking ? t("email.section.checking") : t("email.section.checkNow"),
                 icon: Icons.stella.RefreshCw,
@@ -1047,54 +1415,72 @@ export function EmailWorkspace({ state }: { state: EmailPageState }) {
           </col>
         </col>
       ) : compact ? (
-        <col id="email-compact" grow={1} minH={0} scrollY>
+        <col
+          id="email-compact"
+          grow={1}
+          minH={0}
+          scrollY
+          onLayout={(r) => {
+            if (Math.abs(viewHRef.current - r.h) > 1) {
+              viewHRef.current = r.h;
+              if (windowed) syncEmailWindow();
+            }
+          }}
+          onScroll={(p) => {
+            scrollYRef.current = p.y;
+            if (windowed) syncEmailWindow();
+          }}
+        >
           <col w="full" maxW={640} selfAlign="center" pt={16} px={20} pb={48}>
             {settingsOpen ? (
               settings(true)
             ) : (
               <>
-                {grouped.map((group, groupIndex) => {
-                  if (group.items.length === 0 && group.key !== "needs_you") return null;
-                  return (
-                    <col key={group.key} mt={groupIndex === 0 ? 2 : 26}>
-                      <row gap={7} mb={4}>
-                        <text {...look(12, 500)} color={tk.c.textWeak} role="heading">
-                          {t(group.titleKey)}
-                        </text>
-                        {group.items.length > 0 ? (
-                          <text {...look(12, 500)} features={TNUM} color={tk.c.textWeaker}>
-                            {String(group.items.length)}
-                          </text>
-                        ) : null}
-                      </row>
-                      {group.items.length === 0 ? (
-                        <text {...look(12.5, 400)} mt={3} color={tk.c.textWeak}>
-                          {t("email.workspace.empty.caughtUpTitle")}
-                        </text>
-                      ) : (
-                        group.items.map((item, index) => (
-                          <CompactItem
-                            key={item.id}
-                            item={item}
-                            last={index === group.items.length - 1}
-                            accountsCount={state.accounts.length}
-                            locale={locale}
-                            pending={pendingById[item.id]}
-                            open={Boolean(expandedCompact[item.id])}
-                            tellOpen={Boolean(tellingOpen[item.id])}
-                            tellDraft={tellDrafts[item.id] ?? ""}
-                            tellSending={Boolean(tellSending[item.id])}
-                            onPrimaryAction={() => void handlePrimaryAction(item)}
-                            onToggleOpen={() => setExpandedCompact((prev) => ({ ...prev, [item.id]: !prev[item.id] }))}
-                            onToggleTell={(open) => setTellingOpen((prev) => ({ ...prev, [item.id]: open }))}
-                            onTellChange={(value) => setTellDrafts((prev) => ({ ...prev, [item.id]: value }))}
-                            onTellSubmit={() => void handleTellSubmit(item)}
-                          />
-                        ))
-                      )}
-                    </col>
-                  );
-                })}
+                {windowed
+                  ? renderWindowedList(true)
+                  : grouped.map((group, groupIndex) => {
+                      if (group.items.length === 0 && group.key !== "needs_you") return null;
+                      return (
+                        <col key={group.key} mt={groupIndex === 0 ? 2 : 26}>
+                          <row gap={7} mb={4}>
+                            <text {...look(12, 500)} color={tk.c.textWeak} role="heading">
+                              {t(group.titleKey)}
+                            </text>
+                            {group.items.length > 0 ? (
+                              <text {...look(12, 500)} features={TNUM} color={tk.c.textWeaker}>
+                                {String(group.items.length)}
+                              </text>
+                            ) : null}
+                          </row>
+                          {group.items.length === 0 ? (
+                            <text {...look(12.5, 400)} mt={3} color={tk.c.textWeak}>
+                              {t("email.workspace.empty.caughtUpTitle")}
+                            </text>
+                          ) : (
+                            group.items.map((item, index) => (
+                              <CompactItem
+                                key={item.id}
+                                item={item}
+                                last={index === group.items.length - 1}
+                                accountsCount={state.accounts.length}
+                                locale={locale}
+                                dayCtx={dayCtx}
+                                pending={pendingById[item.id]}
+                                open={Boolean(expandedCompact[item.id])}
+                                tellOpen={Boolean(tellingOpen[item.id])}
+                                tellDraft={tellDrafts[item.id] ?? ""}
+                                tellSending={Boolean(tellSending[item.id])}
+                                onPrimaryAction={handlePrimaryActionVoid}
+                                onToggleOpen={handleToggleCompactOpen}
+                                onToggleTell={handleToggleTell}
+                                onTellChange={handleTellChange}
+                                onTellSubmit={handleTellSubmitVoid}
+                              />
+                            ))
+                          )}
+                        </col>
+                      );
+                    })}
                 {hasIgnored ? (
                   <col mt={26} pt={15} borderSides={[1, 0, 0, 0]} border={line(tk)}>
                     <IgnoredToggle ignored={state.page.ignored} open={compactIgnoredOpen} onToggle={() => setCompactIgnoredOpen((open) => !open)} />
@@ -1102,7 +1488,7 @@ export function EmailWorkspace({ state }: { state: EmailPageState }) {
                 ) : null}
                 {state.nextReadAt ? (
                   <text {...look(12, 400)} mt={24} pt={15} borderSides={[1, 0, 0, 0]} border={line(tk)} color={tk.c.textWeaker}>
-                    {t("email.workspace.nextCheck.at", { time: formatWhen(state.nextReadAt, locale) })}
+                    {t("email.workspace.nextCheck.at", { time: formatWhen(state.nextReadAt, locale, dayCtx) })}
                   </text>
                 ) : null}
               </>
@@ -1112,35 +1498,65 @@ export function EmailWorkspace({ state }: { state: EmailPageState }) {
       ) : (
         <row id="email-split" grow={1} minH={0} minW={0}>
           <col id="email-rail" role="group" label={t("email.workspace.a11y.list")} w={railW} shrink={false} minH={0} pr={1} borderSides={[0, 1, 0, 0]} border={line(tk)}>
-            <col id="email-rail-scroll" role="listbox" label={t("email.workspace.a11y.items")} grow={1} minH={0} scrollY pt={8} px={10} pb={16}>
-              {grouped.map((group, groupIndex) => {
-                if (group.items.length === 0 && group.key !== "needs_you") return null;
-                return (
-                  <col key={group.key} mt={groupIndex === 0 ? 2 : 14}>
-                    <row justify="between" gap={8} pt={4} px={10} pb={6}>
-                      <text {...look(11.5, 500, { em: 0.005 })} color={tk.c.textWeak} role="heading">
-                        {t(group.titleKey)}
-                      </text>
-                      {group.items.length > 0 ? (
-                        <text {...look(11.5, 500, { em: 0.005 })} features={TNUM} color={tk.c.textWeaker}>
-                          {String(group.items.length)}
-                        </text>
-                      ) : null}
-                    </row>
-                    {group.items.length === 0 ? (
-                      <text {...look(12.5, 400)} pt={6} px={10} pb={10} color={tk.c.textWeaker}>
-                        {t("email.workspace.empty.caughtUpTitle")}
-                      </text>
-                    ) : (
-                      <col gap={2}>
-                        {group.items.map((item) => (
-                          <RailRow key={item.id} item={item} selected={activeSelection?.kind === "item" && activeSelection.id === item.id} pending={pendingById[item.id]} locale={locale} onSelect={() => setSelection({ kind: "item", id: item.id })} />
-                        ))}
+            <col
+              id="email-rail-scroll"
+              role="listbox"
+              label={t("email.workspace.a11y.items")}
+              grow={1}
+              minH={0}
+              scrollY
+              pt={8}
+              px={10}
+              pb={16}
+              onLayout={(r) => {
+                if (Math.abs(viewHRef.current - r.h) > 1) {
+                  viewHRef.current = r.h;
+                  if (windowed) syncEmailWindow();
+                }
+              }}
+              onScroll={(p) => {
+                scrollYRef.current = p.y;
+                if (windowed) syncEmailWindow();
+              }}
+            >
+              {windowed
+                ? renderWindowedList(false)
+                : grouped.map((group, groupIndex) => {
+                    if (group.items.length === 0 && group.key !== "needs_you") return null;
+                    return (
+                      <col key={group.key} mt={groupIndex === 0 ? 2 : 14}>
+                        <row justify="between" gap={8} pt={4} px={10} pb={6}>
+                          <text {...look(11.5, 500, { em: 0.005 })} color={tk.c.textWeak} role="heading">
+                            {t(group.titleKey)}
+                          </text>
+                          {group.items.length > 0 ? (
+                            <text {...look(11.5, 500, { em: 0.005 })} features={TNUM} color={tk.c.textWeaker}>
+                              {String(group.items.length)}
+                            </text>
+                          ) : null}
+                        </row>
+                        {group.items.length === 0 ? (
+                          <text {...look(12.5, 400)} pt={6} px={10} pb={10} color={tk.c.textWeaker}>
+                            {t("email.workspace.empty.caughtUpTitle")}
+                          </text>
+                        ) : (
+                          <col gap={2}>
+                            {group.items.map((item) => (
+                              <RailRow
+                                key={item.id}
+                                item={item}
+                                selected={activeSelection?.kind === "item" && activeSelection.id === item.id}
+                                pending={pendingById[item.id]}
+                                locale={locale}
+                                dayCtx={dayCtx}
+                                onSelectId={handleSelectItemId}
+                              />
+                            ))}
+                          </col>
+                        )}
                       </col>
-                    )}
-                  </col>
-                );
-              })}
+                    );
+                  })}
             </col>
 
             {hasIgnored || state.nextReadAt ? (
@@ -1156,8 +1572,8 @@ export function EmailWorkspace({ state }: { state: EmailPageState }) {
                     gap={4}
                     align="center"
                     radius={7}
-                    fill={activeSelection?.kind === "ignored" ? mixOklch(tk.c.foreground, 7.5, "transparent") : undefined}
-                    hover={activeSelection?.kind === "ignored" ? undefined : mixOklch(tk.c.foreground, 5, "transparent")}
+                    fill={activeSelection?.kind === "ignored" ? l.ignoredActiveFill : undefined}
+                    hover={activeSelection?.kind === "ignored" ? undefined : l.ignoredHoverFill}
                     hoverGroup
                     motion={{ dur: 0.12 }}
                     focusRing={{ width: 2, offset: 0, color: tk.c.ring, radius: 7 }}
@@ -1173,7 +1589,7 @@ export function EmailWorkspace({ state }: { state: EmailPageState }) {
                   <row align="center" gap={5} px={6} shrink={false}>
                     <Icon icon={Icons.stella.Clock} size={11.5} strokeWidth={1.85} color={tk.c.textWeaker} />
                     <text {...look(11.5, 400)} features={TNUM} color={tk.c.textWeaker} nowrap>
-                      {t("email.workspace.nextCheck.short", { time: formatWhen(state.nextReadAt, locale) })}
+                      {t("email.workspace.nextCheck.short", { time: formatWhen(state.nextReadAt, locale, dayCtx) })}
                     </text>
                   </row>
                 ) : null}
@@ -1196,10 +1612,10 @@ export function EmailWorkspace({ state }: { state: EmailPageState }) {
                 tellOpen={Boolean(tellingOpen[selectedItem.id])}
                 tellDraft={tellDrafts[selectedItem.id] ?? ""}
                 tellSending={Boolean(tellSending[selectedItem.id])}
-                onPrimaryAction={(item) => void handlePrimaryAction(item)}
-                onToggleTell={(id, open) => setTellingOpen((prev) => ({ ...prev, [id]: open }))}
-                onTellChange={(id, value) => setTellDrafts((prev) => ({ ...prev, [id]: value }))}
-                onTellSubmit={(item) => void handleTellSubmit(item)}
+                onPrimaryAction={handlePrimaryActionVoid}
+                onToggleTell={handleToggleTell}
+                onTellChange={handleTellChange}
+                onTellSubmit={handleTellSubmitVoid}
               />
             ) : null}
           </col>

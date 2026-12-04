@@ -23,21 +23,48 @@ export type ChatAlertApiOptions = {
 
 const MAX_BADGE_COUNT = 999;
 const QUIET_PROBE_TIMEOUT_MS = 1_000;
+const QUIET_CACHE_MS = 1_000;
 
-const probe = (command: string, args: string[]): Promise<string | null> =>
-  new Promise((resolve) => {
+const missingCommands = new Set<string>();
+let quietCache: { value: boolean; at: number } | null = null;
+let quietInFlight: Promise<boolean> | null = null;
+
+const probe = (command: string, args: string[]): Promise<string | null> => {
+  if (missingCommands.has(command)) return Promise.resolve(null);
+  return new Promise((resolve) => {
     execFile(command, args, { timeout: QUIET_PROBE_TIMEOUT_MS }, (error, stdout) => {
-      resolve(error ? null : String(stdout));
+      if (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+          missingCommands.add(command);
+        }
+        resolve(null);
+        return;
+      }
+      resolve(String(stdout));
     });
   });
+};
 
 const linuxIsQuiet = async (): Promise<boolean> => {
-  const [makoMode, gnomeBanners] = await Promise.all([
-    probe("makoctl", ["mode"]),
-    probe("gsettings", ["get", "org.gnome.desktop.notifications", "show-banners"]),
-  ]);
-  if (makoMode && /do-not-disturb|dnd/i.test(makoMode)) return true;
-  return gnomeBanners?.trim() === "false";
+  const now = Date.now();
+  if (quietCache && now - quietCache.at < QUIET_CACHE_MS) {
+    return quietCache.value;
+  }
+  if (quietInFlight) return await quietInFlight;
+  quietInFlight = (async () => {
+    const [makoMode, gnomeBanners] = await Promise.all([
+      probe("makoctl", ["mode"]),
+      probe("gsettings", ["get", "org.gnome.desktop.notifications", "show-banners"]),
+    ]);
+    const quiet =
+      Boolean(makoMode && /do-not-disturb|dnd/i.test(makoMode)) ||
+      gnomeBanners?.trim() === "false";
+    quietCache = { value: quiet, at: Date.now() };
+    return quiet;
+  })().finally(() => {
+    quietInFlight = null;
+  });
+  return await quietInFlight;
 };
 
 const isSystemQuiet = async (): Promise<boolean> =>

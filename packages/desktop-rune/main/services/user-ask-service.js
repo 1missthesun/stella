@@ -307,7 +307,9 @@ export class UserAskService {
     asks = new Map();
     cloudOutbox = null;
     cloudOutboxTimer = null;
+    cloudOutboxSaveScheduled = false;
     cloudOutboxFlushing = null;
+    hasAuthToken = null;
     pending = new PendingRequestStore();
     backend = null;
     /** The window watched for the user leaving while an ask opened in front of them waits; `null` when none does. */
@@ -353,16 +355,41 @@ export class UserAskService {
         this.mirrorStarted = true;
         this.sync.start();
         this.loadCloudOutbox();
+        void this.bootstrapMirrorSync();
+    }
+    async bootstrapMirrorSync() {
+        const backendUrl = this.options.getBackendUrl?.();
+        const token = backendUrl ? await this.options.getAuthToken?.().catch(() => null) : null;
+        if (!token) {
+            this.hasAuthToken = false;
+            return;
+        }
+        this.hasAuthToken = true;
         this.startRemoteAnswerSync();
         void this.refreshMirror();
+        if (this.loadCloudOutbox().size > 0) {
+            this.scheduleCloudOutboxFlush(0);
+        }
     }
     noteAuthToken(token) {
+        this.hasAuthToken = Boolean(token);
         this.backend?.lease.noteAuthToken(token ?? null);
         this.sync.noteAuthToken(token ?? null);
         if (!this.mirrorStarted) {
             return;
         }
         if (!token) {
+            if (this.cloudOutboxTimer) {
+                clearTimeout(this.cloudOutboxTimer);
+                this.cloudOutboxTimer = null;
+            }
+            if (this.asks.size === 0) {
+                this.stopRemoteAnswerSync();
+            }
+            else if (this.remotePollTimer) {
+                clearInterval(this.remotePollTimer);
+                this.remotePollTimer = null;
+            }
             for (const askId of [...this.mirrored.keys()]) {
                 this.dropMirrored(askId, "canceled");
             }
@@ -1756,12 +1783,26 @@ export class UserAskService {
             }
         }
         catch { }
-        if (this.cloudOutbox.size > 0) {
+        if (this.cloudOutbox.size > 0 && this.hasAuthToken === true) {
             this.scheduleCloudOutboxFlush(0);
         }
         return this.cloudOutbox;
     }
+    scheduleSaveCloudOutbox() {
+        if (this.cloudOutboxSaveScheduled) {
+            return;
+        }
+        this.cloudOutboxSaveScheduled = true;
+        queueMicrotask(() => {
+            if (!this.cloudOutboxSaveScheduled) {
+                return;
+            }
+            this.cloudOutboxSaveScheduled = false;
+            this.saveCloudOutbox();
+        });
+    }
     saveCloudOutbox() {
+        this.cloudOutboxSaveScheduled = false;
         const filePath = this.cloudOutboxPath();
         if (!filePath) {
             return;
@@ -1780,15 +1821,23 @@ export class UserAskService {
         }
     }
     queueCloudPublish(askId, entry) {
+        if (this.hasAuthToken === false && !this.options.getBackendUrl?.()) {
+            return;
+        }
         const outbox = this.loadCloudOutbox();
         if (entry.op === "close" && outbox.get(askId)?.op === "open") {
             entry = { ...entry, ask: outbox.get(askId).ask };
         }
         outbox.set(askId, { ...entry, queuedAt: Date.now() });
-        this.saveCloudOutbox();
-        this.scheduleCloudOutboxFlush(0);
+        this.scheduleSaveCloudOutbox();
+        if (this.hasAuthToken !== false) {
+            this.scheduleCloudOutboxFlush(0);
+        }
     }
     scheduleCloudOutboxFlush(delayMs) {
+        if (this.hasAuthToken === false) {
+            return;
+        }
         if (this.cloudOutboxTimer) {
             if (delayMs > 0) {
                 return;
@@ -1804,26 +1853,35 @@ export class UserAskService {
     async flushCloudOutbox() {
         if (this.cloudOutboxFlushing) {
             await this.cloudOutboxFlushing;
-            if (this.loadCloudOutbox().size > 0) {
+            if (this.loadCloudOutbox().size > 0 && this.hasAuthToken !== false) {
                 this.scheduleCloudOutboxFlush(0);
             }
             return;
         }
+        let signedOut = false;
         this.cloudOutboxFlushing = (async () => {
+            const backendUrl = this.options.getBackendUrl?.();
+            const token = backendUrl ? await this.options.getAuthToken?.().catch(() => null) : null;
+            if (!token) {
+                this.hasAuthToken = false;
+                signedOut = true;
+                return;
+            }
+            this.hasAuthToken = true;
             const outbox = this.loadCloudOutbox();
             for (const [askId, entry] of [...outbox]) {
                 const stale = !(entry.queuedAt > Date.now() - CLOUD_OUTBOX_MAX_AGE_MS);
                 const delivered = stale || (await this.sendCloudPublish(askId, entry));
                 if (delivered && outbox.get(askId) === entry) {
                     outbox.delete(askId);
-                    this.saveCloudOutbox();
+                    this.scheduleSaveCloudOutbox();
                 }
             }
         })().finally(() => {
             this.cloudOutboxFlushing = null;
         });
         await this.cloudOutboxFlushing;
-        if (this.loadCloudOutbox().size > 0) {
+        if (!signedOut && this.loadCloudOutbox().size > 0 && this.hasAuthToken !== false) {
             this.scheduleCloudOutboxFlush(CLOUD_OUTBOX_RETRY_MS);
         }
     }
@@ -1896,48 +1954,78 @@ export class UserAskService {
         };
         return this.backend.lease.client;
     }
+    armRemotePollTimer() {
+        if (this.remoteLive || this.remotePollTimer || this.hasAuthToken === false) {
+            return;
+        }
+        if (!this.options.getBackendUrl?.()) {
+            return;
+        }
+        const timer = setInterval(() => {
+            if (this.remoteLive || this.hasAuthToken === false) {
+                clearInterval(timer);
+                if (this.remotePollTimer === timer) {
+                    this.remotePollTimer = null;
+                }
+                return;
+            }
+            this.startRemoteAnswerSync();
+            this.claimRemoteAnswers();
+            if (this.mirrorStarted) {
+                void this.refreshMirror();
+            }
+        }, REMOTE_ANSWER_POLL_MS);
+        timer.unref?.();
+        this.remotePollTimer = timer;
+    }
+    clearRemotePollTimer() {
+        if (this.remotePollTimer) {
+            clearInterval(this.remotePollTimer);
+            this.remotePollTimer = null;
+        }
+    }
     startRemoteAnswerSync() {
+        if (this.hasAuthToken === false) {
+            this.clearRemotePollTimer();
+            return;
+        }
         const client = this.ensureBackendClient();
-        if (client && !this.remoteWatchStop) {
+        if (!client) {
+            this.clearRemotePollTimer();
+            return;
+        }
+        if (!this.remoteWatchStop) {
             this.remoteWatchStop = client.watch(CLOUD_OPEN_ASKS_VIEW, {}, (rows) => {
                 this.remoteLive = true;
+                this.clearRemotePollTimer();
                 this.applyMirror(rows);
                 this.claimRemoteAnswers();
             }, () => {
                 this.remoteWatchStop?.();
                 this.remoteWatchStop = null;
                 this.remoteLive = false;
+                if (this.hasAuthToken !== false && (this.mirrorStarted || this.asks.size > 0)) {
+                    this.armRemotePollTimer();
+                }
             });
         }
-        if (!this.remotePollTimer) {
-            const timer = setInterval(() => {
-                if (this.remoteLive) {
-                    return;
-                }
-                this.startRemoteAnswerSync();
-                this.claimRemoteAnswers();
-                if (this.mirrorStarted) {
-                    void this.refreshMirror();
-                }
-            }, REMOTE_ANSWER_POLL_MS);
-            timer.unref?.();
-            this.remotePollTimer = timer;
+        if (!this.remoteLive) {
+            this.armRemotePollTimer();
         }
     }
     stopRemoteAnswerSync() {
         this.remoteWatchStop?.();
         this.remoteWatchStop = null;
-        if (this.remotePollTimer) {
-            clearInterval(this.remotePollTimer);
-            this.remotePollTimer = null;
-        }
+        this.clearRemotePollTimer();
         this.remoteLive = false;
         this.backend?.lease.release();
         this.backend = null;
     }
     claimRemoteAnswers() {
-        for (const ask of this.listOpenAsks()) {
-            void this.claimRemoteAnswer(ask.askId);
+        for (const record of this.asks.values()) {
+            if (userAskIsOpen(record.ask.state)) {
+                void this.claimRemoteAnswer(record.ask.askId);
+            }
         }
     }
     async claimRemoteAnswer(askId) {

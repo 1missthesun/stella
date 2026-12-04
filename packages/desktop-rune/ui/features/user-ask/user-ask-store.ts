@@ -26,9 +26,28 @@ const recordListeners = new Set<() => void>();
 
 let openAsks: readonly UserAsk[] = EMPTY_ASKS;
 let detachBridge: (() => void) | null = null;
+let refreshInFlight: Promise<void> | null = null;
 
 const listeners = new Set<() => void>();
 const answered = new Set<string>();
+
+const sameAsk = (a: UserAsk, b: UserAsk): boolean =>
+  a === b ||
+  (a.askId === b.askId &&
+    a.revision === b.revision &&
+    a.state === b.state &&
+    a.updatedAt === b.updatedAt &&
+    a.relayed === b.relayed &&
+    a.deadlineAt === b.deadlineAt);
+
+const sameAskList = (a: readonly UserAsk[], b: readonly UserAsk[]): boolean => {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (!sameAsk(a[i]!, b[i]!)) return false;
+  }
+  return true;
+};
 
 const userAskBridge = () => getDesktopApi()?.userAsk;
 
@@ -58,6 +77,7 @@ const upsertAsk = (incoming: unknown) => {
     dropAsk(incoming.askId);
     return;
   }
+  if (current && sameAsk(current, incoming)) return;
   openAsks = byCreation([
     ...openAsks.filter((ask) => ask.askId !== incoming.askId),
     incoming,
@@ -88,7 +108,9 @@ const replaceAsks = (rows: unknown) => {
     .filter(
       (ask) => userAskAwaitsAnswer(ask.state) && !answered.has(ask.askId),
     );
-  openAsks = byCreation(usable);
+  const next = usable.length === 0 ? EMPTY_ASKS : byCreation(usable);
+  if (sameAskList(openAsks, next)) return;
+  openAsks = next;
   emit();
 };
 
@@ -224,17 +246,23 @@ const subscribe = (listener: () => void) => {
 const snapshot = () => openAsks;
 
 export const refreshUserAsks = async (): Promise<void> => {
-  if (isWebsiteHost()) {
-    await refreshWebAsks();
-    return;
-  }
-  const bridge = userAskBridge();
-  if (!bridge?.list) return;
-  try {
-    replaceAsks(await bridge.list());
-  } catch {
-    replaceAsks([]);
-  }
+  if (refreshInFlight) return await refreshInFlight;
+  refreshInFlight = (async () => {
+    if (isWebsiteHost()) {
+      await refreshWebAsks();
+      return;
+    }
+    const bridge = userAskBridge();
+    if (!bridge?.list) return;
+    try {
+      replaceAsks(await bridge.list());
+    } catch {
+      replaceAsks([]);
+    }
+  })().finally(() => {
+    refreshInFlight = null;
+  });
+  return await refreshInFlight;
 };
 
 export const answerUserAsk = async (answer: UserAskAnswer): Promise<boolean> => {
@@ -353,18 +381,104 @@ export const useConversationUserAsks = (
   );
 };
 
+// Single shared deadline clock across all mounted UserAsk countdowns:
+// - 1 timer total regardless of how many asks are open
+// - 1s cadence when any ask is < 1h remaining, 60s cadence when all are >= 1h
+// - 0 timers when all asks are expired, none are mounted, or the window is hidden.
+const HOUR_MS = 3_600_000;
+const MINUTE_MS = 60_000;
+const deadlineSubscribers = new Map<() => void, number>();
+let deadlineTimer: ReturnType<typeof setTimeout> | null = null;
+let deadlineClockNow = serverNow();
+let deadlineVisBound = false;
+
+const isDocumentVisible = (): boolean =>
+  typeof document === "undefined" || document.visibilityState === "visible";
+
+const stopDeadlineTimer = () => {
+  if (deadlineTimer !== null) {
+    clearTimeout(deadlineTimer);
+    deadlineTimer = null;
+  }
+};
+
+const computeNextDeadlineDelay = (now: number): number | null => {
+  let minRemaining = Number.POSITIVE_INFINITY;
+  for (const deadlineAt of deadlineSubscribers.values()) {
+    const remaining = deadlineAt - now;
+    if (remaining > 0 && remaining < minRemaining) minRemaining = remaining;
+  }
+  if (!Number.isFinite(minRemaining)) return null;
+  if (minRemaining >= HOUR_MS) {
+    // formatRemaining renders H:MM:00 for >= 1h: tick at next minute or when crossing < 1h.
+    return Math.min(MINUTE_MS, Math.max(1_000, minRemaining - HOUR_MS + 500));
+  }
+  // Synchronized 1s grid so all active countdowns repaint in a single batched commit.
+  return Math.min(1_000, Math.max(200, minRemaining + 20));
+};
+
+const tickDeadlineClock = () => {
+  deadlineTimer = null;
+  if (deadlineSubscribers.size === 0 || !isDocumentVisible()) return;
+  deadlineClockNow = serverNow();
+  for (const listener of [...deadlineSubscribers.keys()]) listener();
+  rescheduleDeadlineClock();
+};
+
+const rescheduleDeadlineClock = () => {
+  stopDeadlineTimer();
+  if (deadlineSubscribers.size === 0 || !isDocumentVisible()) return;
+  const delay = computeNextDeadlineDelay(deadlineClockNow);
+  if (delay === null) return;
+  deadlineTimer = setTimeout(tickDeadlineClock, delay);
+};
+
+const onDeadlineVisibilityChange = () => {
+  if (!isDocumentVisible()) {
+    stopDeadlineTimer();
+    return;
+  }
+  if (deadlineSubscribers.size === 0) return;
+  deadlineClockNow = serverNow();
+  for (const listener of [...deadlineSubscribers.keys()]) listener();
+  rescheduleDeadlineClock();
+};
+
+const ensureDeadlineVisibilityListener = () => {
+  if (deadlineVisBound || typeof document === "undefined") return;
+  deadlineVisBound = true;
+  document.addEventListener("visibilitychange", onDeadlineVisibilityChange);
+};
+
+const releaseDeadlineVisibilityListener = () => {
+  if (!deadlineVisBound || deadlineSubscribers.size > 0 || typeof document === "undefined") return;
+  deadlineVisBound = false;
+  document.removeEventListener("visibilitychange", onDeadlineVisibilityChange);
+};
+
 export const useUserAskRemainingMs = (
   deadlineAt: number | undefined,
 ): number | null => {
-  const [now, setNow] = useState(() => serverNow());
+  const [, setTick] = useState(0);
 
   useEffect(() => {
     if (deadlineAt === undefined) return undefined;
-    setNow(serverNow());
-    const timer = setInterval(() => setNow(serverNow()), 1000);
-    return () => clearInterval(timer);
+    deadlineClockNow = serverNow();
+    const notify = () => setTick((n) => n + 1);
+    deadlineSubscribers.set(notify, deadlineAt);
+    ensureDeadlineVisibilityListener();
+    rescheduleDeadlineClock();
+    return () => {
+      deadlineSubscribers.delete(notify);
+      if (deadlineSubscribers.size === 0) {
+        stopDeadlineTimer();
+        releaseDeadlineVisibilityListener();
+      } else {
+        rescheduleDeadlineClock();
+      }
+    };
   }, [deadlineAt]);
 
   if (deadlineAt === undefined) return null;
-  return Math.max(0, deadlineAt - now);
+  return Math.max(0, deadlineAt - deadlineClockNow);
 };

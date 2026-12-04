@@ -3,7 +3,16 @@ import type { NativeIntegration } from "@/shared/types/desktop";
 import { useT } from "@/shared/i18n";
 import { EmptyState, Icon, Icons } from "../../kit";
 import { Popover, PopoverBody, PopoverContent } from "../../kit/compat";
-import { fontSize, look, mix, mixOklch, radius, useTokens, weight } from "../../theme";
+import { fontSize, look, mix, mixOklch, radius, useTokens, weight, derive, type Tokens } from "../../theme";
+
+const connectorsLook = (t: Tokens) =>
+  derive(t, "connectors-popover", (k) => ({
+    rowHover: mixOklch(k.c.foreground, 5, "transparent"),
+    iconFallbackFill: mixOklch(k.c.foreground, 10, "transparent"),
+    enabledBorder: mix(k.c.accent, 55, k.c.border),
+    enabledFill: mix(k.c.accent, 12, "transparent"),
+    primaryBadgeFill: mix(k.c.accent, 14, "transparent"),
+  }));
 
 type Phase = "idle" | "loading" | "ready" | "error";
 type NativeIntegrationsApi = NonNullable<typeof window.desktop>["nativeIntegrations"];
@@ -58,11 +67,20 @@ export function ConnectorsPopover({
     else setQuery("");
   }, [load, open]);
 
+  const searchIndex = useMemo(
+    () =>
+      connectors.map((connector) => ({
+        connector,
+        haystack: `${connector.name} ${connector.category} ${connector.description}`.toLowerCase(),
+      })),
+    [connectors],
+  );
+
   const visibleConnectors = useMemo(() => {
     const trimmed = query.trim().toLowerCase();
     if (!trimmed) return connectors;
-    return connectors.filter((connector) => `${connector.name} ${connector.category} ${connector.description}`.toLowerCase().includes(trimmed));
-  }, [connectors, query]);
+    return searchIndex.filter((entry) => entry.haystack.includes(trimmed)).map((entry) => entry.connector);
+  }, [connectors, searchIndex, query]);
 
   const markBusy = (key: string, busy: boolean) =>
     setBusyIds((current) => {
@@ -121,7 +139,8 @@ export function ConnectorsPopover({
       {text}
     </text>
   );
-  const enabledPill = { border: mix(tk.c.accent, 55, tk.c.border), fill: mix(tk.c.accent, 12, "transparent"), color: tk.c.textStrong };
+  const l = connectorsLook(tk);
+  const enabledPill = { border: l.enabledBorder, fill: l.enabledFill, color: tk.c.textStrong };
   const pill = (enabled: boolean) => ({
     h: 24,
     px: 10 + 1,
@@ -196,13 +215,13 @@ export function ConnectorsPopover({
                 const addBusy = busyIds.has(addKey);
                 return (
                   <col key={connector.id} role="listitem">
-                    <row align="center" gap={10} minH={40} py={5} px={6} radius={radius.md} hoverFill={mixOklch(tk.c.foreground, 5, "transparent")}>
+                    <row align="center" gap={10} minH={40} py={5} px={6} radius={radius.md} hoverFill={l.rowHover}>
                       {connector.iconUrl ? (
                         <box w={22} h={22} shrink={false} radius={6} clip={6}>
                           <image src={connector.iconUrl} w={22} h={22} fit="contain" />
                         </box>
                       ) : (
-                        <box w={22} h={22} shrink={false} center radius={6} fill={mixOklch(tk.c.foreground, 10, "transparent")} inert>
+                        <box w={22} h={22} shrink={false} center radius={6} fill={l.iconFallbackFill} inert>
                           <text {...look(11, weight.semibold)} color={tk.c.textWeak}>
                             {connector.name.slice(0, 1).toUpperCase()}
                           </text>
@@ -249,7 +268,7 @@ export function ConnectorsPopover({
                                 {account.email ?? account.label}
                               </text>
                               {account.primary ? (
-                                <box shrink={false} py={1} px={7} radius={radius.full} fill={mix(tk.c.accent, 14, "transparent")}>
+                                <box shrink={false} py={1} px={7} radius={radius.full} fill={l.primaryBadgeFill}>
                                   <text {...look(10.5, weight.medium)} color={tk.c.textStrong}>
                                     {t("shell.connectors.primary")}
                                   </text>

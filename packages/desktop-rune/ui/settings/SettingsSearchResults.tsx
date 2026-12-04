@@ -1,7 +1,7 @@
 import { ArrowRight, Press, T, tx } from "../kit/compat";
 import { EmptyState } from "../kit";
 import { useSettings } from "./settings.styles";
-import { Fragment, useMemo, useState, type ReactNode } from "react";
+import { Fragment, memo, useMemo, useState, type ReactNode } from "react";
 import {
   expandedMatchTerms,
   searchSettings,
@@ -22,6 +22,68 @@ interface SettingsSearchResultsProps {
   onClear: () => void;
 }
 
+const TAB_LABEL_KEY_MAP = new Map<SettingsTab, string>(
+  SETTINGS_TABS.map((entry) => [entry.key, entry.labelKey]),
+);
+
+const SettingsSearchResultRow = memo(function SettingsSearchResultRow({
+  entry,
+  index,
+  highlightRegex,
+  onSelect,
+}: {
+  entry: ScoredSettingsSearchEntry;
+  index: number;
+  highlightRegex: RegExp | null;
+  onSelect: (result: ScoredSettingsSearchEntry) => void;
+}) {
+  const s = useSettings();
+  const t = useT();
+  const [hovered, setHovered] = useState(false);
+
+  const titleNode = useMemo(
+    () => highlightTokens(entry.title, highlightRegex, s.settingsSearchMatch),
+    [entry.title, highlightRegex, s.settingsSearchMatch],
+  );
+  const descNode = useMemo(
+    () => highlightTokens(entry.description, highlightRegex, s.settingsSearchMatch),
+    [entry.description, highlightRegex, s.settingsSearchMatch],
+  );
+
+  return (
+    <col w="full" {...(index > 0 ? s.settingsSearchResultDivider : null)}>
+      <Press
+        {...s.settingsSearchResultButton}
+        role="option"
+        selected={index === 0}
+        onHover={setHovered}
+        onPress={() => onSelect(entry)}
+      >
+        <col {...s.settingsSearchResultBody}>
+          <T {...tx(s.settingsSearchResultButton)} w="full" {...s.settingsSearchResultTitle}>
+            {titleNode}
+          </T>
+          <T {...tx(s.settingsSearchResultButton)} w="full" {...s.settingsSearchResultDesc}>
+            {descNode}
+          </T>
+        </col>
+        <row {...s.settingsSearchResultMeta}>
+          <T {...tx(s.settingsSearchResultButton)} {...s.settingsSearchResultTab}>
+            {t(TAB_LABEL_KEY_MAP.get(entry.tab) ?? "")}
+          </T>
+          <ArrowRight
+            size={13}
+            strokeWidth={1.85}
+            {...s.settingsSearchResultArrow}
+            {...(hovered ? { opacity: 1, x: 0, ...s.settingsSearchResultArrowHover } : { x: -3 })}
+            color={hovered ? s.settingsSearchResultArrowHover.color : s.settingsSearchResultArrow.color}
+          />
+        </row>
+      </Press>
+    </col>
+  );
+});
+
 export function SettingsSearchResults({
   query,
   onSelect,
@@ -29,12 +91,11 @@ export function SettingsSearchResults({
 }: SettingsSearchResultsProps) {
   const s = useSettings();
   const t = useT();
-  const [hovered, setHovered] = useState<number | null>(null);
 
   // The wake word row shows only while voice conversations are offered (NativeWakeWordRow).
   const realtimeVoice = useRealtimeVoiceOffered();
   const autoUpdate = useAutoUpdateAvailable();
-  const highlightTerms = useMemo(() => expandedMatchTerms(query), [query]);
+  const highlightRegex = useMemo(() => buildHighlightRegex(expandedMatchTerms(query)), [query]);
   const results = useMemo(
     () =>
       searchSettings(query, t, {
@@ -81,49 +142,37 @@ export function SettingsSearchResults({
       </row>
       <col {...s.settingsSearchResultsList}>
         {results.map((entry, index) => (
-          <col w="full" key={`${entry.tab}:${entry.title}`} {...(index > 0 ? s.settingsSearchResultDivider : null)}>
-            <Press {...s.settingsSearchResultButton} role="option" selected={index === 0} onHover={(on: boolean) => setHovered((h) => (on ? index : h === index ? null : h))} onPress={() => onSelect(entry)}>
-              <col {...s.settingsSearchResultBody}>
-                <T {...tx(s.settingsSearchResultButton)} w="full" {...s.settingsSearchResultTitle}>
-                  {highlightTokens(entry.title, highlightTerms, s.settingsSearchMatch)}
-                </T>
-                <T {...tx(s.settingsSearchResultButton)} w="full" {...s.settingsSearchResultDesc}>
-                  {highlightTokens(entry.description, highlightTerms, s.settingsSearchMatch)}
-                </T>
-              </col>
-              <row {...s.settingsSearchResultMeta}>
-                <T {...tx(s.settingsSearchResultButton)} {...s.settingsSearchResultTab}>
-                  {t(getTabLabelKey(entry.tab))}
-                </T>
-                <ArrowRight size={13} strokeWidth={1.85} {...s.settingsSearchResultArrow} {...(hovered === index ? { opacity: 1, x: 0, ...s.settingsSearchResultArrowHover } : { x: -3 })} color={hovered === index ? s.settingsSearchResultArrowHover.color : s.settingsSearchResultArrow.color} />
-              </row>
-            </Press>
-          </col>
+          <SettingsSearchResultRow
+            key={`${entry.tab}:${entry.title}`}
+            entry={entry}
+            index={index}
+            highlightRegex={highlightRegex}
+            onSelect={onSelect}
+          />
         ))}
       </col>
     </col>
   );
 }
 
-function getTabLabelKey(tab: SettingsTab): string {
-  return SETTINGS_TABS.find((entry) => entry.key === tab)?.labelKey ?? "";
+function buildHighlightRegex(terms: string[]): RegExp | null {
+  if (terms.length === 0) return null;
+  const sorted = [...terms]
+    .filter((term) => term.length > 0)
+    .sort((a, b) => b.length - a.length);
+  if (sorted.length === 0) return null;
+  return new RegExp(`(${sorted.map(escapeRegExp).join("|")})`, "gi");
 }
 
 function highlightTokens(
   text: string,
-  terms: string[],
+  regex: RegExp | null,
   matchStyle: ReturnType<typeof useSettings>["settingsSearchMatch"],
 ): ReactNode {
-  if (!text || terms.length === 0) return text;
+  if (!text || !regex) return text;
 
-  const sorted = [...terms]
-    .filter((term) => term.length > 0)
-    .sort((a, b) => b.length - a.length);
-  if (sorted.length === 0) return text;
-
-  const pattern = sorted.map(escapeRegExp).join("|");
-  const regex = new RegExp(`(${pattern})`, "gi");
   const parts = text.split(regex);
+  if (parts.length === 1) return text;
 
   return parts.map((part, index) => {
     if (index % 2 === 1) {

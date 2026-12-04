@@ -127,10 +127,23 @@ export const useDesktopPermissions = ({
       }, pollMs);
     };
 
+    const allGranted = (next: DesktopPermissionStatus | null) =>
+      Boolean(next && next.accessibility && next.screen && next.microphone);
+
+    const refreshAndPollIfNeeded = () => {
+      void load().then((next) => {
+        if (cancelled || document.visibilityState === "hidden") return;
+        if (allGranted(next)) {
+          stopPolling();
+        } else {
+          startPolling();
+        }
+      });
+    };
+
     const handleVisibility = () => {
       if (document.visibilityState === "visible") {
-        void load();
-        startPolling();
+        refreshAndPollIfNeeded();
       } else {
         stopPolling();
       }
@@ -139,24 +152,12 @@ export const useDesktopPermissions = ({
       // Returning from System Settings often fires no visibilitychange (the window
       // was never occluded), so refresh on window focus too.
       if (document.visibilityState === "hidden") return;
-      void load();
-      startPolling();
+      refreshAndPollIfNeeded();
     };
     document.addEventListener("visibilitychange", handleVisibility);
     window.addEventListener("focus", handleFocus);
 
-    void load().then((next) => {
-      if (cancelled) return;
-      if (
-        next &&
-        next.accessibility &&
-        next.screen &&
-        next.microphone
-      ) {
-        return;
-      }
-      startPolling();
-    });
+    refreshAndPollIfNeeded();
 
     return () => {
       cancelled = true;

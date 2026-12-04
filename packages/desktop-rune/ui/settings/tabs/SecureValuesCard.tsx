@@ -7,19 +7,23 @@ import type { UserAskStoredSecureValue } from "@stella/contracts/user-ask";
 import type { SavedValuesSyncAction } from "@stella/contracts/saved-values";
 import { formatJoinCode } from "@stella/contracts/saved-values-trust";
 import { useSavedValuesSync } from "@/features/saved-values/use-saved-values-sync";
+import { getCachedDateTimeFormat } from "@/app/usage/format";
 import { useT } from "@/shared/i18n";
 import { getDesktopApi } from "@/platform/desktop/api";
 
 const ASKED_SHOWN_MS = 4_000;
 
+const SECURE_TIME_OPTS: Intl.DateTimeFormatOptions = { timeStyle: "short" };
+const SECURE_WHEN_OPTS: Intl.DateTimeFormatOptions = {
+  dateStyle: "medium",
+  timeStyle: "short",
+};
+
 const formatTime = (at: number) =>
-  new Date(at).toLocaleTimeString(undefined, { timeStyle: "short" });
+  getCachedDateTimeFormat(undefined, "secure:time", SECURE_TIME_OPTS).format(at);
 
 const formatWhen = (at: number) =>
-  new Date(at).toLocaleString(undefined, {
-    dateStyle: "medium",
-    timeStyle: "short",
-  });
+  getCachedDateTimeFormat(undefined, "secure:when", SECURE_WHEN_OPTS).format(at);
 
 export function SecureValuesCard() {
   const s = useSettings();

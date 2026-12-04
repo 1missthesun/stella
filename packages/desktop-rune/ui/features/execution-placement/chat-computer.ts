@@ -214,6 +214,9 @@ const subscribe = (listener: () => void) => {
   return () => listeners.delete(listener);
 };
 
+/** Subscribes to changes in the active chat computer target or its known selection/models. */
+export const subscribeChatComputer = subscribe;
+
 /** Whether this chat is another computer's and that computer has said which model it runs. */
 export function useChatComputerKnown(conversationId: string | null | undefined): boolean {
   return useSyncExternalStore(subscribe, () => Boolean(conversationId && computer?.selection && computer.conversationId === conversationId));

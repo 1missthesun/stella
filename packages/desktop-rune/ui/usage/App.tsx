@@ -14,7 +14,13 @@ import {
   type UsageRange,
 } from "@/app/usage/usage-data";
 import { threadLabel } from "@/app/usage/format";
-import { fetchUsagePage, readCachedUsagePage } from "./usage-cache";
+import {
+  fetchUsagePage,
+  isStaleUsageRequestError,
+  readCachedUsagePage,
+  readUsageCacheEpoch,
+  subscribeUsageCacheReset,
+} from "./usage-cache";
 import { UsageFiltersBar, type UsageSearchPatch } from "./UsageFiltersBar";
 import { UsageSummaryCards } from "./UsageSummaryCards";
 import { UsageTimelineChart } from "./UsageTimelineChart";
@@ -48,6 +54,15 @@ export function UsagePanel() {
   const [width, setWidth] = useState(0);
   const fetchingRef = useRef(false);
   const forceNextRef = useRef(false);
+  const loadSeqRef = useRef(0);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      loadSeqRef.current += 1;
+    };
+  }, []);
   const refresh = useCallback(() => {
     forceNextRef.current = true;
     setRefreshKey((value) => value + 1);
@@ -57,9 +72,27 @@ export function UsagePanel() {
   const pendingWhileHiddenRef = useRef(false);
   const refreshRef = useRef<() => void>(() => {});
 
+  useEffect(
+    () =>
+      subscribeUsageCacheReset(() => {
+        loadSeqRef.current += 1;
+        fetchingRef.current = false;
+        setBasePage(EMPTY_PAGE);
+        setScoped(null);
+        setError("");
+        setPhase("loading");
+        setRefreshing(false);
+        forceNextRef.current = true;
+        setRefreshKey((value) => value + 1);
+      }),
+    [],
+  );
+
   const range = filters.range;
   const load = useCallback(
     async (force = false) => {
+      const seq = ++loadSeqRef.current;
+      const epoch = readUsageCacheEpoch();
       const api = window.desktop?.localChat;
       if (!api?.listModelUsage) {
         setError(t("app.usage.desktopOnly"));
@@ -69,25 +102,41 @@ export function UsagePanel() {
       const cached = readCachedUsagePage(range);
       if (cached) {
         setBasePage(cached);
+        setScoped(null);
         setPhase("ready");
       } else {
+        setBasePage(EMPTY_PAGE);
+        setScoped(null);
         setPhase("loading");
       }
       fetchingRef.current = true;
       setRefreshing(true);
       try {
         const next = await fetchUsagePage(range, { force });
+        if (!mountedRef.current || loadSeqRef.current !== seq || readUsageCacheEpoch() !== epoch) {
+          return;
+        }
         setBasePage(next);
         setError("");
         setPhase("ready");
       } catch (cause) {
+        if (
+          !mountedRef.current ||
+          loadSeqRef.current !== seq ||
+          readUsageCacheEpoch() !== epoch ||
+          isStaleUsageRequestError(cause)
+        ) {
+          return;
+        }
         if (!cached) {
           setError(cause instanceof Error ? cause.message : String(cause));
           setPhase("error");
         }
       } finally {
-        fetchingRef.current = false;
-        setRefreshing(false);
+        if (mountedRef.current && loadSeqRef.current === seq) {
+          fetchingRef.current = false;
+          setRefreshing(false);
+        }
       }
     },
     [range, t],
@@ -109,6 +158,7 @@ export function UsagePanel() {
     }
     const api = window.desktop?.localChat;
     if (!api?.listModelUsage) return;
+    const epoch = readUsageCacheEpoch();
     let cancelled = false;
     void api
       .listModelUsage({
@@ -118,10 +168,10 @@ export function UsagePanel() {
         threadId: filters.thread,
       })
       .then((page) => {
-        if (!cancelled) setScoped({ key: scopedKey, page });
+        if (!cancelled && readUsageCacheEpoch() === epoch) setScoped({ key: scopedKey, page });
       })
       .catch((cause: unknown) => {
-        if (cancelled) return;
+        if (cancelled || readUsageCacheEpoch() !== epoch) return;
         setError(cause instanceof Error ? cause.message : String(cause));
         setPhase("error");
       });

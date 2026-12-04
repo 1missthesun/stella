@@ -7,6 +7,7 @@ import { SettingsCardTitle } from "../../settings/settings-card-targets";
 import { useState } from "react";
 import { useNavigate } from "../../app/route-store";
 import type { P2pComputer, P2pDevice } from "@stella/contracts/p2p";
+import { getCachedRelativeTimeFormat } from "@/app/usage/format";
 import { useLocale, useT, useTPlural } from "@/shared/i18n";
 import { localizeP2pError } from "@stella/contracts/p2p-errors";
 import { settingsDialog } from "@/shell/settings-dialog-store";
@@ -21,9 +22,11 @@ const UNITS: [Intl.RelativeTimeFormatUnit, number][] = [
   ["minute", 60_000],
 ];
 
+const RELATIVE_TIME_OPTS: Intl.RelativeTimeFormatOptions = { numeric: "auto" };
+
 const ago = (at: number, locale: string) => {
   const elapsed = Date.now() - at;
-  const format = new Intl.RelativeTimeFormat(locale, { numeric: "auto" });
+  const format = getCachedRelativeTimeFormat(locale, "devices:ago", RELATIVE_TIME_OPTS);
   for (const [unit, ms] of UNITS) if (elapsed >= ms) return format.format(-Math.floor(elapsed / ms), unit);
   return format.format(0, "minute");
 };

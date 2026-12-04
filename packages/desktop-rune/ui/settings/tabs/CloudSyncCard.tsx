@@ -3,6 +3,7 @@ import { Button, T } from "../../kit/compat";
 import { useSettings } from "../settings.styles";
 import { SettingsCardTitle } from "../settings-card-targets";
 import { useCallback, useState, useSyncExternalStore } from "react";
+import { getCachedDateTimeFormat } from "@/app/usage/format";
 import { useLocale, useT } from "@/shared/i18n";
 import type { MemorySyncStatus } from "@stella/contracts/desktop/memory-sync";
 import {
@@ -43,12 +44,14 @@ const memorySyncSummary = (
   }
 };
 
+const SYNC_TIME_OPTS: Intl.DateTimeFormatOptions = { timeStyle: "short" };
+const SYNC_DATE_TIME_OPTS: Intl.DateTimeFormatOptions = { dateStyle: "medium", timeStyle: "short" };
+
 const syncedAtLabel = (locale: string, at: number): string => {
   const sameDay = new Date(at).toDateString() === new Date().toDateString();
-  return new Intl.DateTimeFormat(
-    locale,
-    sameDay ? { timeStyle: "short" } : { dateStyle: "medium", timeStyle: "short" },
-  ).format(at);
+  return sameDay
+    ? getCachedDateTimeFormat(locale, "sync:time", SYNC_TIME_OPTS).format(at)
+    : getCachedDateTimeFormat(locale, "sync:dateTime", SYNC_DATE_TIME_OPTS).format(at);
 };
 
 export function CloudSyncCard() {

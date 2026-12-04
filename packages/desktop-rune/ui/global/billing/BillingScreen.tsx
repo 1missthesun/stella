@@ -28,6 +28,7 @@ import {
   connectPlanOfferEnabled,
   openConnectPlan,
 } from "@/features/chat/connect-plan/connect-plan";
+import { getCachedDateTimeFormat, getCachedNumberFormat } from "@/app/usage/format";
 import { router } from "../../app/route-store";
 
 type Translate = ReturnType<typeof useT>;
@@ -35,23 +36,34 @@ type Busy = "checkout" | "portal" | "credit" | null;
 
 const HOUR = 60 * 60 * 1000;
 
+const USD_OPTS: Intl.NumberFormatOptions = { style: "currency", currency: "USD", minimumFractionDigits: 2 };
+const WHOLE_USD_OPTS: Intl.NumberFormatOptions = { style: "currency", currency: "USD", maximumFractionDigits: 0 };
+const TIME_OPTS: Intl.DateTimeFormatOptions = { hour: "numeric", minute: "2-digit" };
+const WEEKDAY_OPTS: Intl.DateTimeFormatOptions = { weekday: "long", hour: "numeric", minute: "2-digit" };
+const DAY_OPTS: Intl.DateTimeFormatOptions = { month: "short", day: "numeric" };
+const PERCENT_OPTS: Intl.NumberFormatOptions = { style: "percent", maximumFractionDigits: 0 };
+
 const useFormatters = (locale: string) =>
-  useMemo(() => {
-    const usd = new Intl.NumberFormat(locale, { style: "currency", currency: "USD", minimumFractionDigits: 2 });
-    const whole = new Intl.NumberFormat(locale, { style: "currency", currency: "USD", maximumFractionDigits: 0 });
-    const time = new Intl.DateTimeFormat(locale, { hour: "numeric", minute: "2-digit" });
-    const weekday = new Intl.DateTimeFormat(locale, { weekday: "long", hour: "numeric", minute: "2-digit" });
-    const day = new Intl.DateTimeFormat(locale, { month: "short", day: "numeric" });
-    const percent = new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 0 });
-    return {
-      percent: (used: number, limit: number) => percent.format(usedShare(used, limit) / 100),
-      usd: (value: number) => usd.format(value),
-      amount: (value: number) => (Number.isInteger(value) ? whole.format(value) : usd.format(value)),
-      day: (ms: number) => day.format(ms),
+  useMemo(
+    () => ({
+      percent: (used: number, limit: number) =>
+        getCachedNumberFormat(locale, "billing:pct", PERCENT_OPTS).format(usedShare(used, limit) / 100),
+      usd: (value: number) => getCachedNumberFormat(locale, "billing:usd", USD_OPTS).format(value),
+      amount: (value: number) =>
+        (Number.isInteger(value)
+          ? getCachedNumberFormat(locale, "billing:whole", WHOLE_USD_OPTS)
+          : getCachedNumberFormat(locale, "billing:usd", USD_OPTS)
+        ).format(value),
+      day: (ms: number) => getCachedDateTimeFormat(locale, "billing:day", DAY_OPTS).format(ms),
       when: (ms: number, now: number) =>
-        ms - now < 24 * HOUR ? time.format(ms) : ms - now < 7 * 24 * HOUR ? weekday.format(ms) : day.format(ms),
-    };
-  }, [locale]);
+        ms - now < 24 * HOUR
+          ? getCachedDateTimeFormat(locale, "billing:time", TIME_OPTS).format(ms)
+          : ms - now < 7 * 24 * HOUR
+            ? getCachedDateTimeFormat(locale, "billing:weekday", WEEKDAY_OPTS).format(ms)
+            : getCachedDateTimeFormat(locale, "billing:day", DAY_OPTS).format(ms),
+    }),
+    [locale],
+  );
 
 type Formatters = ReturnType<typeof useFormatters>;
 
@@ -220,12 +232,13 @@ export function BillingPanel() {
   const [width, setWidth] = useState(0);
   const layout: Layout = { narrow: width > 0 && width <= 640 };
 
+  const hasAccount = Boolean(hasConnectedAccount && status?.authenticated && !status.isAnonymous);
+
   useEffect(() => {
+    if (!hasAccount) return;
     const id = window.setInterval(() => setNow(Date.now()), 60_000);
     return () => window.clearInterval(id);
-  }, []);
-
-  const hasAccount = Boolean(hasConnectedAccount && status?.authenticated && !status.isAnonymous);
+  }, [hasAccount]);
 
   const loaded = status !== undefined;
   useEffect(() => {

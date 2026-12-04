@@ -114,8 +114,15 @@ export const UsageTimelineChart = memo(function UsageTimelineChart({ timeline, h
     const bottom = innerH - LEGEND_H - X_AXIS_H;
     const plotW = Math.max(1, right - left);
     const plotH = Math.max(1, bottom - top);
-    const costTicks = niceTicks(Math.max(0, ...timeline.map((p) => p.totalCostUsd)));
-    const tokenTicks = niceTicks(Math.max(0, ...timeline.map((p) => p.totalTokens)));
+    let maxCost = 0;
+    let maxTokens = 0;
+    for (let i = 0; i < timeline.length; i++) {
+      const p = timeline[i];
+      if (p.totalCostUsd > maxCost) maxCost = p.totalCostUsd;
+      if (p.totalTokens > maxTokens) maxTokens = p.totalTokens;
+    }
+    const costTicks = niceTicks(maxCost);
+    const tokenTicks = niceTicks(maxTokens);
     const costMax = costTicks[costTicks.length - 1] || 1;
     const tokenMax = tokenTicks[tokenTicks.length - 1] || 1;
     const n = timeline.length;
@@ -125,8 +132,8 @@ export const UsageTimelineChart = memo(function UsageTimelineChart({ timeline, h
     return { innerW, innerH, left, right, top, bottom, plotW, plotH, costTicks, tokenTicks, xs, yCost, yTokens };
   }, [timeline, width, height]);
 
-  const svg = useMemo(() => {
-    if (plot.innerW <= 0) return "";
+  const staticSvg = useMemo(() => {
+    if (plot.innerW <= 0) return null;
     const { xs, yCost, yTokens, left, right, bottom, costTicks } = plot;
     const grid = costTicks.map((v) => `<line x1="${left}" x2="${right}" y1="${yCost(v)}" y2="${yCost(v)}" ${svgColor(c.borderWeak, "stroke")}/>`).join("");
     const costPath = monotonePath(timeline.map((p, i): Point => [xs[i], yCost(p.totalCostUsd)]));
@@ -134,14 +141,24 @@ export const UsageTimelineChart = memo(function UsageTimelineChart({ timeline, h
     const area = costPath ? `<path d="${costPath}L${xs[xs.length - 1]},${bottom}L${xs[0]},${bottom}Z" fill="url(#usageCostFill)"/>` : "";
     const costLine = costPath ? `<path d="${costPath}" fill="none" ${svgColor(c.primary, "stroke")} stroke-width="2"/>` : "";
     const tokenLine = tokenPath ? `<path d="${tokenPath}" fill="none" ${svgColor(c.foreground, "stroke")} stroke-width="1.5"/>` : "";
-    const cursor = active !== null && xs[active] !== undefined ? `<line x1="${xs[active]}" x2="${xs[active]}" y1="${plot.top}" y2="${bottom}" stroke="#cccccc"/>` : "";
-    const dots =
-      active !== null && timeline[active]
-        ? `<circle cx="${xs[active]}" cy="${yCost(timeline[active].totalCostUsd)}" r="4" ${svgColor(c.primary, "fill")} stroke="#fff" stroke-width="2"/><circle cx="${xs[active]}" cy="${yTokens(timeline[active].totalTokens)}" r="4" ${svgColor(c.foreground, "fill")} stroke="#fff" stroke-width="2"/>`
-        : "";
     const gradient = `<defs><linearGradient id="usageCostFill" x1="0" y1="0" x2="0" y2="1"><stop offset="5%" ${svgColor(c.primary, "stop-color")} stop-opacity="0.28"/><stop offset="95%" ${svgColor(c.primary, "stop-color")} stop-opacity="0.01"/></linearGradient></defs>`;
-    return `<svg xmlns="http://www.w3.org/2000/svg" width="${plot.innerW}" height="${plot.innerH}" viewBox="0 0 ${plot.innerW} ${plot.innerH}">${gradient}${grid}${cursor}${area}${costLine}${tokenLine}${dots}</svg>`;
-  }, [plot, timeline, active, c.primary, c.borderWeak, c.foreground]);
+    return {
+      beforeCursor: `<svg xmlns="http://www.w3.org/2000/svg" width="${plot.innerW}" height="${plot.innerH}" viewBox="0 0 ${plot.innerW} ${plot.innerH}">${gradient}${grid}`,
+      middle: `${area}${costLine}${tokenLine}`,
+      baseSrc: `data:image/svg+xml;utf8,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="${plot.innerW}" height="${plot.innerH}" viewBox="0 0 ${plot.innerW} ${plot.innerH}">${gradient}${grid}${area}${costLine}${tokenLine}</svg>`)}`,
+    };
+  }, [plot, timeline, c.primary, c.borderWeak, c.foreground]);
+
+  const svgSrc = useMemo(() => {
+    if (!staticSvg) return "";
+    if (active === null || plot.xs[active] === undefined || !timeline[active]) {
+      return staticSvg.baseSrc;
+    }
+    const x = plot.xs[active];
+    const cursor = `<line x1="${x}" x2="${x}" y1="${plot.top}" y2="${plot.bottom}" stroke="#cccccc"/>`;
+    const dots = `<circle cx="${x}" cy="${plot.yCost(timeline[active].totalCostUsd)}" r="4" ${svgColor(c.primary, "fill")} stroke="#fff" stroke-width="2"/><circle cx="${x}" cy="${plot.yTokens(timeline[active].totalTokens)}" r="4" ${svgColor(c.foreground, "fill")} stroke="#fff" stroke-width="2"/>`;
+    return `data:image/svg+xml;utf8,${encodeURIComponent(`${staticSvg.beforeCursor}${cursor}${staticSvg.middle}${dots}</svg>`)}`;
+  }, [staticSvg, active, plot, timeline, c.primary, c.foreground]);
 
   const xTicks = useMemo(() => visibleXTicks(timeline.map((p) => p.label), plot.xs), [timeline, plot.xs]);
   const point = active !== null ? timeline[active] : undefined;
@@ -150,9 +167,9 @@ export const UsageTimelineChart = memo(function UsageTimelineChart({ timeline, h
   return (
     <UsagePanel title={t("app.usage.timeline.title")} afterSummary>
       <col w="full" {...s.usageChart} role="img" label={t("app.usage.timeline.chartLabel")} onSize={(r) => setWidth(r.w)}>
-        {svg ? (
+        {svgSrc ? (
           <col w={plot.innerW} h={plot.innerH}>
-            <image absolute={{ left: 0, top: 0 }} src={`data:image/svg+xml;utf8,${encodeURIComponent(svg)}`} w={plot.innerW} h={plot.innerH} inert />
+            <image absolute={{ left: 0, top: 0 }} src={svgSrc} w={plot.innerW} h={plot.innerH} inert />
             {plot.costTicks.map((v) => (
               <T key={`c${v}`} {...tick} absolute={{ left: 0, top: plot.yCost(v) - 6 }} w={plot.left - TICK_GAP} textAlign="end">
                 {formatCost(v)}

@@ -2,7 +2,7 @@ import { Dialog, DialogBody, DialogCloseButton, DialogContent, DialogHeader, Dia
 import { usePlanUsageDialog } from "./plan-usage-dialog.styles";
 import { useBillingScreen } from "./BillingScreen.styles";
 import { preloadUsageSurface } from "../../usage/usage-cache";
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { lazyScreen, useLazyReady } from "../../kit/lazy";
 import { CloudBoundary } from "@/features/cloud/CloudBoundary";
 import { SettingsTabContent } from "../../settings/parts";
@@ -34,12 +34,6 @@ export function PlanUsageDialog({ open, onOpenChange }: PlanUsageDialogProps) {
   const shown = useRef(false);
   if (!open) shown.current = false;
   else if (ready) shown.current = true;
-
-  useEffect(() => {
-    if (!open) return;
-    const timer = window.setTimeout(() => preloadUsageSurface("7d"), 120);
-    return () => window.clearTimeout(timer);
-  }, [open]);
 
   return (
     <Dialog open={shown.current} onOpenChange={onOpenChange}>

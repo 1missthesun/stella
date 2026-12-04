@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { memo, useCallback, useState } from "react";
 import { useT } from "@/shared/i18n";
 import { Input, Press, Search, X } from "../kit/compat";
 import { useSettings } from "./settings.styles";
@@ -11,7 +11,7 @@ interface SettingsSearchProps {
   placeholder?: string;
 }
 
-export function SettingsSearch({ value, onChange, placeholder }: SettingsSearchProps) {
+export const SettingsSearch = memo(function SettingsSearch({ value, onChange, placeholder }: SettingsSearchProps) {
   const s = useSettings();
   const t = useT();
   const [focused, setFocused] = useState(false);
@@ -49,4 +49,4 @@ export function SettingsSearch({ value, onChange, placeholder }: SettingsSearchP
       ) : null}
     </row>
   );
-}
+});

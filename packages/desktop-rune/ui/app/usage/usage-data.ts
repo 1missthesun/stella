@@ -1,4 +1,5 @@
 import type { LocalModelUsageRecord } from "@stella/contracts/local-chat";
+import { getCachedDateTimeFormat } from "./format";
 
 export type UsageRange = "24h" | "7d" | "30d" | "all";
 
@@ -90,83 +91,142 @@ export const summarizeUsage = (
   return summary;
 };
 
+type ThreadAccumulator = {
+  calls: number;
+  inputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+  outputTokens: number;
+  reasoningTokens: number;
+  totalTokens: number;
+  totalCostUsd: number;
+  latest: LocalModelUsageRecord;
+  firstAt: number;
+  lastAt: number;
+  models: Set<string>;
+};
+
 export const groupUsageByThread = (
   records: readonly LocalModelUsageRecord[],
 ): UsageThreadGroup[] => {
-  const buckets = new Map<string, LocalModelUsageRecord[]>();
-  for (const record of records) {
-    const bucket = buckets.get(record.threadId);
-    if (bucket) bucket.push(record);
-    else buckets.set(record.threadId, [record]);
-  }
-  return [...buckets.values()]
-    .map((bucket) => {
-      let latest = bucket[0];
-      let firstAt = latest.timestamp;
-      let lastAt = latest.timestamp;
-      const models = new Set<string>();
-      for (const record of bucket) {
-        if (record.timestamp > latest.timestamp) latest = record;
-        if (record.timestamp < firstAt) firstAt = record.timestamp;
-        if (record.timestamp > lastAt) lastAt = record.timestamp;
-        models.add(record.model);
-      }
-      return {
-        ...summarizeUsage(bucket),
-        threadId: latest.threadId,
-        conversationId: latest.conversationId,
-        conversationTitle: latest.conversationTitle,
-        threadName: latest.threadName,
-        agentType: latest.agentType,
-        ...(latest.agentDescription
-          ? { agentDescription: latest.agentDescription }
-          : {}),
-        ...(typeof latest.agentDepth === "number"
-          ? { agentDepth: latest.agentDepth }
-          : {}),
-        ...(latest.parentAgentId
-          ? { parentAgentId: latest.parentAgentId }
-          : {}),
-        firstAt,
-        lastAt,
-        models: [...models],
+  const buckets = new Map<string, ThreadAccumulator>();
+  for (let i = 0; i < records.length; i++) {
+    const record = records[i];
+    let acc = buckets.get(record.threadId);
+    if (!acc) {
+      acc = {
+        calls: 0,
+        inputTokens: 0,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+        outputTokens: 0,
+        reasoningTokens: 0,
+        totalTokens: 0,
+        totalCostUsd: 0,
+        latest: record,
+        firstAt: record.timestamp,
+        lastAt: record.timestamp,
+        models: new Set<string>(),
       };
-    })
-    .sort(
-      (a, b) =>
-        b.totalCostUsd - a.totalCostUsd ||
-        b.totalTokens - a.totalTokens ||
-        b.lastAt - a.lastAt,
-    );
+      buckets.set(record.threadId, acc);
+    } else {
+      if (record.timestamp > acc.latest.timestamp) acc.latest = record;
+      if (record.timestamp < acc.firstAt) acc.firstAt = record.timestamp;
+      if (record.timestamp > acc.lastAt) acc.lastAt = record.timestamp;
+    }
+    acc.calls += 1;
+    acc.inputTokens += record.inputTokens;
+    acc.cacheReadTokens += record.cacheReadTokens;
+    acc.cacheWriteTokens += record.cacheWriteTokens;
+    acc.outputTokens += record.outputTokens;
+    acc.reasoningTokens += record.reasoningTokens;
+    acc.totalTokens += record.totalTokens;
+    acc.totalCostUsd += record.totalCostUsd;
+    acc.models.add(record.model);
+  }
+  const groups: UsageThreadGroup[] = [];
+  for (const acc of buckets.values()) {
+    const promptTokens = acc.inputTokens + acc.cacheReadTokens + acc.cacheWriteTokens;
+    const latest = acc.latest;
+    groups.push({
+      calls: acc.calls,
+      inputTokens: acc.inputTokens,
+      cacheReadTokens: acc.cacheReadTokens,
+      cacheWriteTokens: acc.cacheWriteTokens,
+      outputTokens: acc.outputTokens,
+      reasoningTokens: acc.reasoningTokens,
+      totalTokens: acc.totalTokens,
+      totalCostUsd: acc.totalCostUsd,
+      cacheReadRate: promptTokens > 0 ? acc.cacheReadTokens / promptTokens : 0,
+      threadId: latest.threadId,
+      conversationId: latest.conversationId,
+      conversationTitle: latest.conversationTitle,
+      threadName: latest.threadName,
+      agentType: latest.agentType,
+      ...(latest.agentDescription ? { agentDescription: latest.agentDescription } : {}),
+      ...(typeof latest.agentDepth === "number" ? { agentDepth: latest.agentDepth } : {}),
+      ...(latest.parentAgentId ? { parentAgentId: latest.parentAgentId } : {}),
+      firstAt: acc.firstAt,
+      lastAt: acc.lastAt,
+      models: [...acc.models],
+    });
+  }
+  groups.sort(
+    (a, b) =>
+      b.totalCostUsd - a.totalCostUsd ||
+      b.totalTokens - a.totalTokens ||
+      b.lastAt - a.lastAt,
+  );
+  return groups;
 };
 
-const hourLabelFormat = new Intl.DateTimeFormat(undefined, {
+const HOUR_LABEL_OPTS: Intl.DateTimeFormatOptions = {
   hour: "numeric",
   minute: "2-digit",
-});
-const dayLabelFormat = new Intl.DateTimeFormat(undefined, {
+};
+const DAY_LABEL_OPTS: Intl.DateTimeFormatOptions = {
   month: "short",
   day: "numeric",
-});
-const monthLabelFormat = new Intl.DateTimeFormat(undefined, {
+};
+const MONTH_LABEL_OPTS: Intl.DateTimeFormatOptions = {
   month: "short",
   year: "2-digit",
-});
+};
 
-const bucketStart = (
+type TimelineAccumulator = {
+  calls: number;
+  inputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+  outputTokens: number;
+  reasoningTokens: number;
+  totalTokens: number;
+  totalCostUsd: number;
+};
+
+const computeBucketBounds = (
+  scratchDate: Date,
   timestamp: number,
   granularity: "hour" | "day" | "month",
-) => {
-  const date = new Date(timestamp);
+): { start: number; end: number } => {
+  scratchDate.setTime(timestamp);
   if (granularity === "hour") {
-    date.setMinutes(0, 0, 0);
-  } else if (granularity === "day") {
-    date.setHours(0, 0, 0, 0);
-  } else {
-    date.setDate(1);
-    date.setHours(0, 0, 0, 0);
+    scratchDate.setMinutes(0, 0, 0);
+    const start = scratchDate.getTime();
+    scratchDate.setHours(scratchDate.getHours() + 1);
+    return { start, end: scratchDate.getTime() };
   }
-  return date.getTime();
+  if (granularity === "day") {
+    scratchDate.setHours(0, 0, 0, 0);
+    const start = scratchDate.getTime();
+    scratchDate.setDate(scratchDate.getDate() + 1);
+    return { start, end: scratchDate.getTime() };
+  }
+  scratchDate.setDate(1);
+  scratchDate.setHours(0, 0, 0, 0);
+  const start = scratchDate.getTime();
+  scratchDate.setMonth(scratchDate.getMonth() + 1);
+  return { start, end: scratchDate.getTime() };
 };
 
 export const buildUsageTimeline = (
@@ -176,9 +236,10 @@ export const buildUsageTimeline = (
   if (records.length === 0) return [];
   let first = records[0].timestamp;
   let last = records[0].timestamp;
-  for (const record of records) {
-    if (record.timestamp < first) first = record.timestamp;
-    if (record.timestamp > last) last = record.timestamp;
+  for (let i = 1; i < records.length; i++) {
+    const ts = records[i].timestamp;
+    if (ts < first) first = ts;
+    if (ts > last) last = ts;
   }
   const spanDays = (last - first) / (24 * 60 * 60 * 1000);
   const granularity =
@@ -187,25 +248,73 @@ export const buildUsageTimeline = (
       : range === "all" && spanDays > 120
         ? "month"
         : "day";
-  const buckets = new Map<number, LocalModelUsageRecord[]>();
-  for (const record of records) {
-    const key = bucketStart(record.timestamp, granularity);
-    const bucket = buckets.get(key);
-    if (bucket) bucket.push(record);
-    else buckets.set(key, [record]);
+
+  const scratchDate = new Date(0);
+  let lastStart = Number.NaN;
+  let lastEnd = Number.NaN;
+  const buckets = new Map<number, TimelineAccumulator>();
+
+  for (let i = 0; i < records.length; i++) {
+    const record = records[i];
+    const ts = record.timestamp;
+    let key: number;
+    if (ts >= lastStart && ts < lastEnd) {
+      key = lastStart;
+    } else {
+      const bounds = computeBucketBounds(scratchDate, ts, granularity);
+      lastStart = bounds.start;
+      lastEnd = bounds.end;
+      key = bounds.start;
+    }
+    let acc = buckets.get(key);
+    if (!acc) {
+      acc = {
+        calls: 0,
+        inputTokens: 0,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+        outputTokens: 0,
+        reasoningTokens: 0,
+        totalTokens: 0,
+        totalCostUsd: 0,
+      };
+      buckets.set(key, acc);
+    }
+    acc.calls += 1;
+    acc.inputTokens += record.inputTokens;
+    acc.cacheReadTokens += record.cacheReadTokens;
+    acc.cacheWriteTokens += record.cacheWriteTokens;
+    acc.outputTokens += record.outputTokens;
+    acc.reasoningTokens += record.reasoningTokens;
+    acc.totalTokens += record.totalTokens;
+    acc.totalCostUsd += record.totalCostUsd;
   }
+
+  const labelFmt =
+    granularity === "hour"
+      ? getCachedDateTimeFormat(undefined, "usage:hour", HOUR_LABEL_OPTS)
+      : granularity === "month"
+        ? getCachedDateTimeFormat(undefined, "usage:month", MONTH_LABEL_OPTS)
+        : getCachedDateTimeFormat(undefined, "usage:day", DAY_LABEL_OPTS);
+
   return [...buckets.entries()]
     .sort(([a], [b]) => a - b)
-    .map(([timestamp, bucket]) => ({
-      ...summarizeUsage(bucket),
-      timestamp,
-      label:
-        granularity === "hour"
-          ? hourLabelFormat.format(timestamp)
-          : granularity === "month"
-            ? monthLabelFormat.format(timestamp)
-            : dayLabelFormat.format(timestamp),
-    }));
+    .map(([timestamp, acc]) => {
+      const promptTokens = acc.inputTokens + acc.cacheReadTokens + acc.cacheWriteTokens;
+      return {
+        calls: acc.calls,
+        inputTokens: acc.inputTokens,
+        cacheReadTokens: acc.cacheReadTokens,
+        cacheWriteTokens: acc.cacheWriteTokens,
+        outputTokens: acc.outputTokens,
+        reasoningTokens: acc.reasoningTokens,
+        totalTokens: acc.totalTokens,
+        totalCostUsd: acc.totalCostUsd,
+        cacheReadRate: promptTokens > 0 ? acc.cacheReadTokens / promptTokens : 0,
+        timestamp,
+        label: labelFmt.format(timestamp),
+      };
+    });
 };
 
 export const executionLabel = (

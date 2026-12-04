@@ -9,6 +9,7 @@ import {
   type ComposerNoticeInput,
 } from "@/features/chat/composer-notice-store";
 import { withdrawNotification } from "@/features/notifications/notification-store";
+import { getCachedDateTimeFormat } from "@/app/usage/format";
 import { useLocale, useT } from "@/shared/i18n";
 import { uiState } from "@/platform/ui-state";
 import { useClaudeLocalAccounts } from "./use-claude-local-accounts";
@@ -50,6 +51,26 @@ const cloudAttention = (settings: EngineSettings | undefined, now: number): Atte
   return undefined;
 };
 
+const CLAUDE_EXPIRY_DATE_OPTS: Intl.DateTimeFormatOptions = {
+  weekday: "long",
+  month: "long",
+  day: "numeric",
+  hour: "numeric",
+  minute: "2-digit",
+};
+
+const hasUnexpiredCloudClaudeEnd = (settings: EngineSettings | undefined): boolean => {
+  if (settings?.selection?.engine !== "anthropic") return false;
+  const inUse = settings.claude?.places.find((place) => place.kind === "cloud")?.inUse;
+  if (!inUse) return false;
+  const connection = settings.connections.find(
+    (entry) => entry.provider === "anthropic" && entry.accountId === inUse.accountId,
+  );
+  const place = connection?.places?.find((entry) => entry.kind === "cloud");
+  if (!place || place.kind !== "cloud") return false;
+  return !place.loginEnded && place.loginEndsAt !== undefined;
+};
+
 export function useClaudeLoginHeadsUp(): void {
   const t = useT();
   const locale = useLocale();
@@ -57,7 +78,8 @@ export function useClaudeLoginHeadsUp(): void {
   const usesClaude = useEngineUsesClaude();
   const { isAuthenticated } = useAuthState();
   const cloud = useCloudEngines(isAuthenticated);
-  const now = useMinuteClock();
+  const needsClock = isAuthenticated && hasUnexpiredCloudClaudeEnd(cloud);
+  const now = useMinuteClock(needsClock);
   const localAttention: Attention | undefined =
     local.attention && (usesClaude || Boolean(local.chosenEmail))
       ? {
@@ -84,13 +106,7 @@ export function useClaudeLoginHeadsUp(): void {
     const email = attention.email;
     const date =
       attention.expiresAt !== undefined
-        ? new Intl.DateTimeFormat(locale, {
-            weekday: "long",
-            month: "long",
-            day: "numeric",
-            hour: "numeric",
-            minute: "2-digit",
-          }).format(new Date(attention.expiresAt))
+        ? getCachedDateTimeFormat(locale, "claude:expiry", CLAUDE_EXPIRY_DATE_OPTS).format(attention.expiresAt)
         : "";
     const cloudPlace = attention.place === "cloud";
     const bellId = `${NOTICE_ID}:${key}`;
@@ -139,12 +155,14 @@ export const rememberClaudeHeadsUpDismissed = (key: string): void => {
   uiState.setItem(DISMISSED_KEY, key);
 };
 
-function useMinuteClock(): number {
+function useMinuteClock(enabled: boolean): number {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
+    if (!enabled) return;
+    setNow(Date.now());
     const timer = setInterval(() => setNow(Date.now()), 60_000);
     return () => clearInterval(timer);
-  }, []);
+  }, [enabled]);
   return now;
 }
 
@@ -160,10 +178,10 @@ function useEngineUsesClaude(): boolean {
         })
         .catch(() => undefined);
     read();
-    const timer = setInterval(read, 60_000);
+    window.addEventListener("stella:local-model-preferences-changed", read);
     return () => {
       live = false;
-      clearInterval(timer);
+      window.removeEventListener("stella:local-model-preferences-changed", read);
     };
   }, []);
   return value;

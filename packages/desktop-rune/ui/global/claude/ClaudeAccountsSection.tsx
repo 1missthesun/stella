@@ -11,6 +11,7 @@ import {
   CLAUDE_LOGIN_WARN_BEFORE_MS,
   type ClaudeLocalConfig,
 } from "@stella/contracts/claude-local-accounts";
+import { getCachedDateTimeFormat } from "@/app/usage/format";
 import { useLocale, useT } from "@/shared/i18n";
 import { getDeviceIdOrNull } from "@/platform/desktop/device-id";
 import { useBackendValue } from "@/platform/backend/use-backend-view";
@@ -43,6 +44,14 @@ const C = "settings.engineAccounts.claude";
 
 const CLAUDE_USAGE_URL = "https://claude.ai/settings/usage";
 const openClaudeUsage = () => openExternalUrl(CLAUDE_USAGE_URL);
+
+const CLAUDE_END_DATE_OPTS: Intl.DateTimeFormatOptions = {
+  weekday: "long",
+  month: "long",
+  day: "numeric",
+  hour: "numeric",
+  minute: "2-digit",
+};
 
 const sameEmail = (a: string | undefined, b: string | undefined) =>
   Boolean(a && b && a.trim().toLowerCase() === b.trim().toLowerCase());
@@ -212,13 +221,7 @@ export function ClaudeAccountsSection({
   const formatEnd = (at: number | undefined): string =>
     at === undefined
       ? ""
-      : new Intl.DateTimeFormat(locale, {
-          weekday: "long",
-          month: "long",
-          day: "numeric",
-          hour: "numeric",
-          minute: "2-digit",
-        }).format(new Date(at));
+      : getCachedDateTimeFormat(locale, "claude:end", CLAUDE_END_DATE_OPTS).format(at);
 
   const placeFromOverview = (place: ClaudePlaceStatus): PlaceView => ({
     key: place.kind === "cloud" ? "cloud" : `device:${place.deviceId}`,

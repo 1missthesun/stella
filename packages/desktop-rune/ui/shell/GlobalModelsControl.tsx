@@ -31,7 +31,13 @@ import { GroupIcon, Panel, TopbarButton } from "./topbar/chrome";
 import { ExecutionTargetSection } from "./GlobalExecutionTargetControl";
 import { useViewport } from "../kit/viewport";
 import { useChatComputer } from "../global/devices/use-devices";
-import { followModelChat, modelPreferences } from "../settings/model-preferences";
+import {
+  captureModelScope,
+  followModelChat,
+  isModelScopeCurrent,
+  modelPreferences,
+  readCachedModelPreferences,
+} from "../settings/model-preferences";
 
 /** After launch, once the first frames are out, before anyone reaches for the AI button. */
 const PICKER_WARM_DELAY_MS = 1500;
@@ -100,8 +106,6 @@ const CLOUD_ICON: IconData = {
 const ENGINE_LABEL = "AI";
 const BADGE_SIZE = 9;
 
-let cachedTopbarPreferences: LocalModelPreferences | null = null;
-
 /**
  * The top-right pill's single AI segment: the active device mark (monitor or cloud) + "AI" with the active provider's
  * logo in its brand colours as a tiny corner badge, and "model · place" in its tooltip. It opens one glass
@@ -128,8 +132,8 @@ export function GlobalModelsControl({ visible = true }: { visible?: boolean; pla
   const billingPlan = billingStatus ? normalizeBillingPlan(billingStatus.plan) : null;
   const devicesList = useBackendValue("devices.list", hasConnectedAccount ? {} : "skip");
   const { destination } = useModelDestination();
-  const { allModels, defaults: stellaDefaultModels } = useModelCatalog();
-  const [preferences, setPreferences] = useState<LocalModelPreferences | null>(cachedTopbarPreferences);
+  const { allModels, defaults: stellaDefaultModels } = useModelCatalog({ includeGroups: false });
+  const [preferences, setPreferences] = useState<LocalModelPreferences | null>(() => readCachedModelPreferences());
   const [thisDeviceId, setThisDeviceId] = useState<string | null>(null);
 
   useEffect(() => {
@@ -148,10 +152,13 @@ export function GlobalModelsControl({ visible = true }: { visible?: boolean; pla
 
   useEffect(() => {
     let live = true;
+    let loadSeq = 0;
     const load = async () => {
-      const next = await modelPreferences.get();
-      if (!live || (!next && !modelPreferences.remote())) return;
-      if (next) cachedTopbarPreferences = next;
+      const seq = ++loadSeq;
+      const scope = captureModelScope();
+      const next = await modelPreferences.get(scope);
+      if (!live || seq !== loadSeq || !isModelScopeCurrent(scope)) return;
+      if (!next && !modelPreferences.remote()) return;
       setPreferences(next);
     };
     void load().catch(() => undefined);

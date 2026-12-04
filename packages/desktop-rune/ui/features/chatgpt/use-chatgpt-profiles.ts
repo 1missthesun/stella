@@ -1,36 +1,116 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useSyncExternalStore } from "react";
 import type {
   ChatGptProfileSummary,
   ChatGptProfilesState,
 } from "@stella/contracts/chatgpt-siwc-types";
+import { subscribeBackendAccount } from "@/platform/backend/backend-client";
+
+type StoreSnapshot = {
+  state: ChatGptProfilesState | null;
+  signingIn: boolean;
+};
+
+let current: StoreSnapshot = { state: null, signingIn: false };
+let generation = 0;
+let inFlight: Promise<void> | null = null;
+let needsTrailingRefresh = false;
+let staleOnAttach = true;
+let hostUnsubscribe: (() => void) | null = null;
+const listeners = new Set<() => void>();
+
+const emit = () => {
+  for (const listener of [...listeners]) listener();
+};
+
+const update = (patch: Partial<StoreSnapshot>) => {
+  current = { ...current, ...patch };
+  emit();
+};
+
+const reloadShared = async (options?: { force?: boolean }): Promise<void> => {
+  const list = window.desktop?.system?.listChatGptProfiles;
+  if (!list) return;
+  if (inFlight) {
+    if (options?.force) needsTrailingRefresh = true;
+    await inFlight;
+    if (needsTrailingRefresh && !inFlight) {
+      return reloadShared({ force: true });
+    }
+    return;
+  }
+  const runGen = generation;
+  staleOnAttach = false;
+  needsTrailingRefresh = false;
+  const run = (async () => {
+    try {
+      const next = await list();
+      if (runGen === generation) {
+        update({ state: next });
+      }
+    } catch {}
+  })().finally(() => {
+    if (inFlight === run) {
+      inFlight = null;
+      if (needsTrailingRefresh && runGen === generation && (listeners.size > 0 || options?.force)) {
+        needsTrailingRefresh = false;
+        void reloadShared({ force: true });
+      }
+    }
+  });
+  inFlight = run;
+  return run;
+};
+
+const subscribeStore = (listener: () => void) => {
+  const wasEmpty = listeners.size === 0;
+  listeners.add(listener);
+  if (wasEmpty && typeof window !== "undefined") {
+    if (!hostUnsubscribe) {
+      hostUnsubscribe =
+        window.desktop?.system?.onChatGptProfilesChanged?.(() => {
+          void reloadShared({ force: true });
+        }) ?? null;
+    }
+    if (staleOnAttach || current.state === null) {
+      void reloadShared({ force: true });
+    }
+  }
+  return () => {
+    listeners.delete(listener);
+    if (listeners.size === 0) {
+      staleOnAttach = true;
+      if (hostUnsubscribe) {
+        hostUnsubscribe();
+        hostUnsubscribe = null;
+      }
+    }
+  };
+};
+
+subscribeBackendAccount(() => {
+  generation += 1;
+  needsTrailingRefresh = false;
+  inFlight = null;
+  staleOnAttach = true;
+  current = { state: null, signingIn: false };
+  emit();
+  if (listeners.size > 0) void reloadShared({ force: true });
+});
 
 export function useChatGptProfiles() {
   const available =
     typeof window !== "undefined" && Boolean(window.desktop?.system?.listChatGptProfiles);
-  const [state, setState] = useState<ChatGptProfilesState | null>(null);
-  const [signingIn, setSigningIn] = useState(false);
-  const mounted = useRef(true);
+  const snap = useSyncExternalStore(subscribeStore, () => current, () => current);
 
   const reload = useCallback(async () => {
-    const list = window.desktop?.system?.listChatGptProfiles;
-    if (!list) return;
-    try {
-      const next = await list();
-      if (mounted.current) setState(next);
-    } catch {}
+    await reloadShared({ force: true });
   }, []);
 
   useEffect(() => {
-    mounted.current = true;
-    void reload();
-    const unsubscribe = window.desktop?.system?.onChatGptProfilesChanged?.(() => {
-      void reload();
-    });
-    return () => {
-      mounted.current = false;
-      unsubscribe?.();
-    };
-  }, [reload]);
+    if (available && (snap.state === null || staleOnAttach)) {
+      void reloadShared({ force: true });
+    }
+  }, [available, snap.state]);
 
   const signIn = useCallback(
     async (options?: {
@@ -40,7 +120,8 @@ export function useChatGptProfiles() {
     }): Promise<ChatGptProfileSummary | null> => {
       const run = window.desktop?.system?.signInChatGpt;
       if (!run) throw new Error("ChatGPT sign-in on this computer needs the Stella desktop app.");
-      setSigningIn(true);
+      const signInGen = generation;
+      update({ signingIn: true });
       try {
         return await run(options);
       } catch (error) {
@@ -48,11 +129,13 @@ export function useChatGptProfiles() {
         if (/cancel/iu.test(message)) return null;
         throw error;
       } finally {
-        if (mounted.current) setSigningIn(false);
-        void reload();
+        if (signInGen === generation) {
+          update({ signingIn: false });
+          void reloadShared({ force: true });
+        }
       }
     },
-    [reload],
+    [],
   );
 
   const cancelSignIn = useCallback(() => {
@@ -61,26 +144,29 @@ export function useChatGptProfiles() {
 
   const act = useCallback(
     async <T,>(action: () => Promise<T> | undefined): Promise<T | undefined> => {
+      const actionGen = generation;
       try {
         return await action();
       } finally {
-        void reload();
+        if (actionGen === generation) {
+          void reloadShared({ force: true });
+        }
       }
     },
-    [reload],
+    [],
   );
 
-  const profiles = state?.profiles ?? [];
+  const profiles = snap.state?.profiles ?? [];
   const usable = profiles.some(
     (profile) => profile.status === "signed_in" && profile.planUsage,
   );
 
   return {
     available,
-    loaded: state !== null,
+    loaded: snap.state !== null,
     profiles,
     usable,
-    signingIn,
+    signingIn: snap.signingIn,
     signIn,
     cancelSignIn,
     setActive: (profileId: string) =>

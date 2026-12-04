@@ -714,24 +714,27 @@ function getNormalizedEntries(t: SettingsSearchTranslate): NormalizedEntry[] {
   return normalizedCache;
 }
 
-function scoreEntry(normalized: NormalizedEntry, tokens: string[]): number {
+function matchesAllLiteral(text: string, tokens: readonly string[]): boolean {
+  for (let i = 0; i < tokens.length; i++) {
+    if (!includesAsWordStart(text, tokens[i])) return false;
+  }
+  return true;
+}
+
+function scoreEntry(
+  normalized: NormalizedEntry,
+  tokens: readonly string[],
+  groups: TokenGroup[],
+  fullQuery: string,
+): number {
   if (tokens.length === 0) return 0;
 
-  const groups = expandTokens(tokens);
   const { titleText, descriptionText, searchText } = normalized;
-  const fullQuery = tokens.join(" ");
 
   if (titleText === fullQuery) return 1000;
   if (titleText.startsWith(fullQuery)) return 500;
 
-  const onlyLiteral = (text: string) => {
-    for (const token of tokens) {
-      if (!includesAsWordStart(text, token)) return false;
-    }
-    return true;
-  };
-
-  if (onlyLiteral(titleText)) {
+  if (matchesAllLiteral(titleText, tokens)) {
     const firstTokenIndex = titleText.indexOf(tokens[0] ?? "");
     return 250 + Math.max(0, 50 - firstTokenIndex);
   }
@@ -739,10 +742,10 @@ function scoreEntry(normalized: NormalizedEntry, tokens: string[]): number {
     return 200;
   }
 
-  if (onlyLiteral(descriptionText)) return 100;
+  if (matchesAllLiteral(descriptionText, tokens)) return 100;
   if (matchesAllTokenGroups(descriptionText, groups)) return 80;
 
-  if (onlyLiteral(searchText)) return 50;
+  if (matchesAllLiteral(searchText, tokens)) return 50;
   if (matchesAllTokenGroups(searchText, groups)) return 40;
 
   return -1;
@@ -764,14 +767,17 @@ export function searchSettings(
   const tokens = tokenizeQuery(query);
   if (tokens.length === 0) return [];
 
-  const indexed: Array<{ scored: ScoredSettingsSearchEntry; order: number }> =
-    [];
-  getNormalizedEntries(t).forEach((normalized, order) => {
+  const groups = expandTokens(tokens);
+  const fullQuery = tokens.join(" ");
+  const entries = getNormalizedEntries(t);
+  const indexed: Array<{ scored: ScoredSettingsSearchEntry; order: number }> = [];
+  for (let order = 0; order < entries.length; order++) {
+    const normalized = entries[order];
     if (
       options?.host === "website" &&
       normalized.entry.availability === "native"
     ) {
-      return;
+      continue;
     }
     if (
       normalized.entry.platforms &&
@@ -779,17 +785,17 @@ export function searchSettings(
         (platform) => platform === options?.platform,
       )
     ) {
-      return;
+      continue;
     }
     const requirement = normalized.entry.requires;
-    if (requirement && !options?.available?.[requirement]) return;
-    const score = scoreEntry(normalized, tokens);
-    if (score < 0) return;
+    if (requirement && !options?.available?.[requirement]) continue;
+    const score = scoreEntry(normalized, tokens, groups, fullQuery);
+    if (score < 0) continue;
     indexed.push({
       scored: { ...normalized.entry, score },
       order,
     });
-  });
+  }
 
   indexed.sort((a, b) => {
     if (b.scored.score !== a.scored.score) {

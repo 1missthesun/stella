@@ -116,6 +116,24 @@ export function normalizeStellaCatalogModels(
     });
 }
 
+const sortedCatalogLists = new WeakSet<readonly CatalogModel[]>();
+const searchHaystackCache = new WeakMap<CatalogModel, string>();
+
+function modelSearchHaystack(model: CatalogModel): string {
+  let cached = searchHaystackCache.get(model);
+  if (cached !== undefined) return cached;
+  const parts: string[] = [];
+  if (model.name) parts.push(model.name);
+  if (model.id) parts.push(model.id);
+  if (model.modelId) parts.push(model.modelId);
+  if (model.provider) parts.push(model.provider);
+  if (model.providerName) parts.push(model.providerName);
+  if (model.upstreamModel) parts.push(model.upstreamModel);
+  cached = parts.join(" ").toLowerCase();
+  searchHaystackCache.set(model, cached);
+  return cached;
+}
+
 export function normalizeRuntimeCatalogModels(
   models: readonly RuntimeModelCatalogModel[],
   runtimeManagedProviders: RuntimeModelCatalogSnapshot["runtimeManagedProviders"] = [],
@@ -127,7 +145,7 @@ export function normalizeRuntimeCatalogModels(
     ...LOCAL_MODEL_PROVIDER_KEYS,
     ...runtimeManagedById.keys(),
   ]);
-  return models
+  const result = models
     .filter(
       (model) =>
         model.api !== "stella" &&
@@ -153,6 +171,8 @@ export function normalizeRuntimeCatalogModels(
         runtimeManagedById.get(model.provider)?.credentialless ?? false,
     }))
     .sort(compareCatalogModels);
+  sortedCatalogLists.add(result);
+  return result;
 }
 
 export function normalizeRuntimeCatalogSnapshot(
@@ -180,36 +200,51 @@ export function mergeCatalogModels(
   for (const model of stellaModels) {
     byId.set(model.id, model);
   }
-  return Array.from(byId.values()).sort(compareCatalogModels);
+  const merged = Array.from(byId.values()).sort(compareCatalogModels);
+  sortedCatalogLists.add(merged);
+  return merged;
 }
 
 export function groupCatalogModelsByProvider(
   models: readonly CatalogModel[],
 ): ProviderGroup[] {
+  const alreadySorted = sortedCatalogLists.has(models);
   const map = new Map<string, CatalogModel[]>();
   for (const model of models) {
-    const list = map.get(model.provider) ?? [];
+    let list = map.get(model.provider);
+    if (!list) {
+      list = [];
+      map.set(model.provider, list);
+    }
     list.push(model);
-    map.set(model.provider, list);
   }
-  return Array.from(map.entries())
-    .map(([provider, models]) => ({
+  const groups = Array.from(map.entries()).map(([provider, groupModels]) => {
+    let runtimeManaged = false;
+    let runtimeManagedAuth = false;
+    let runtimeCredentialless = false;
+    for (let i = 0; i < groupModels.length; i++) {
+      const m = groupModels[i];
+      if (m.runtimeManaged === true) runtimeManaged = true;
+      if (m.runtimeManagedAuth === true) runtimeManagedAuth = true;
+      if (m.runtimeCredentialless === true) runtimeCredentialless = true;
+    }
+    return {
       provider,
-      providerName: models[0]?.providerName ?? getProviderDisplayName(provider),
-      models: [...models].sort(compareCatalogModels),
-      runtimeManaged: models.some((model) => model.runtimeManaged === true),
-      runtimeManagedAuth: models.some(
-        (model) => model.runtimeManagedAuth === true,
-      ),
-      runtimeCredentialless: models.some(
-        (model) => model.runtimeCredentialless === true,
-      ),
-    }))
-    .sort((a, b) => {
+      providerName: groupModels[0]?.providerName ?? getProviderDisplayName(provider),
+      models: alreadySorted ? groupModels : [...groupModels].sort(compareCatalogModels),
+      runtimeManaged,
+      runtimeManagedAuth,
+      runtimeCredentialless,
+    };
+  });
+  if (!alreadySorted) {
+    groups.sort((a, b) => {
       if (a.provider === "stella" && b.provider !== "stella") return -1;
       if (a.provider !== "stella" && b.provider === "stella") return 1;
       return a.providerName.localeCompare(b.providerName);
     });
+  }
+  return groups;
 }
 
 export function getStellaDisplayName(model: CatalogModel): string {
@@ -231,18 +266,12 @@ export function searchCatalogModels(
   const normalizedQuery = query.trim().toLowerCase();
   if (!normalizedQuery) return [...models];
 
-  return models.filter((model) => {
-    const haystack = [
-      model.name,
-      model.id,
-      model.modelId,
-      model.provider,
-      model.providerName,
-      model.upstreamModel,
-    ]
-      .filter(Boolean)
-      .join(" ")
-      .toLowerCase();
-    return haystack.includes(normalizedQuery);
-  });
+  const out: CatalogModel[] = [];
+  for (let i = 0; i < models.length; i++) {
+    const model = models[i];
+    if (modelSearchHaystack(model).includes(normalizedQuery)) {
+      out.push(model);
+    }
+  }
+  return out;
 }

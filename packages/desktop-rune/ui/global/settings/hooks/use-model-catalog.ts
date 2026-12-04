@@ -1,10 +1,11 @@
+import { steadyNow } from "@stella/contracts/server-clock";
 import { useBackendValue } from "@/platform/backend/use-backend-view";
 import type { BillingStatus } from "@stella/contracts/backend/billing";
 import { normalizeBillingPlan } from "@stella/contracts/billing-plans";
 import { useCallback, useMemo } from "react";
 import { isWebsiteHost } from "@/platform/capabilities";
 import { useDesktopAuthSession, getAuthSessionSnapshot } from "@/global/auth/services/auth-session";
-import { backendClient } from "@/platform/backend/backend-client";
+import { backendClient, subscribeBackendAccount } from "@/platform/backend/backend-client";
 import { fetchStellaModels } from "@/platform/backend/stella-models";
 import {
   getProviderDisplayName,
@@ -114,22 +115,48 @@ const accountModelsStore = createResourceStore<string, CatalogModel[]>({
   },
 });
 
+const LOCAL_MODEL_REDISCOVERY_COOLDOWN_MS = 30_000;
+let lastLocalModelRediscoveryAt = 0;
+
+const shouldNormalizeManagedSnapshot = (
+  snapshot: Parameters<typeof normalizeRuntimeCatalogSnapshot>[0],
+): boolean => {
+  const current = managedGatewayStore.get("default").data;
+  if (!current) return true;
+  const nextRevision = snapshot?.revision ?? 0;
+  return (
+    nextRevision > current.revision ||
+    current.revision - nextRevision > CLOCK_SET_BACK_REVISIONS
+  );
+};
+
+subscribeBackendAccount(() => {
+  lastLocalModelRediscoveryAt = 0;
+});
+
 /**
  * Asks this computer's runtime to look again for local model servers (Ollama, LM Studio…), so a
  * server started or a model pulled since shows in Models; what it finds arrives as a catalog update.
  */
-export const rediscoverLocalModels = (): void => {
+export const rediscoverLocalModels = (options?: { force?: boolean }): void => {
   if (typeof window === "undefined" || isWebsiteHost()) return;
+  const now = steadyNow();
+  if (!options?.force && now - lastLocalModelRediscoveryAt < LOCAL_MODEL_REDISCOVERY_COOLDOWN_MS) {
+    return;
+  }
+  lastLocalModelRediscoveryAt = now;
   void window.desktop?.system
     ?.listLlmModels?.({ discoverLocalModels: true })
-    ?.then((snapshot) =>
-      managedGatewayStore.push("default", normalizeRuntimeCatalogSnapshot(snapshot)),
-    )
+    ?.then((snapshot) => {
+      if (!shouldNormalizeManagedSnapshot(snapshot)) return;
+      managedGatewayStore.push("default", normalizeRuntimeCatalogSnapshot(snapshot));
+    })
     .catch(() => undefined);
 };
 
 if (typeof window !== "undefined") {
   window.desktop?.system?.onLlmModelsUpdated?.((snapshot) => {
+    if (!shouldNormalizeManagedSnapshot(snapshot)) return;
     managedGatewayStore.push("default", normalizeRuntimeCatalogSnapshot(snapshot));
   });
 }
@@ -173,7 +200,10 @@ function stableAudienceKey(
     : `${sessionCacheScope}:audience`;
 }
 
-export function useModelCatalog() {
+const EMPTY_GROUPS: ProviderGroup[] = [];
+
+export function useModelCatalog(options?: { includeGroups?: boolean }) {
+  const includeGroups = options?.includeGroups !== false;
   const session = useDesktopAuthSession();
   const sessionData = session.data as AuthSessionData;
   const user = sessionData?.user ?? null;
@@ -251,8 +281,8 @@ export function useModelCatalog() {
     [directModels, stellaModels],
   );
   const groups = useMemo<ProviderGroup[]>(
-    () => groupCatalogModelsByProvider(mergedModels),
-    [mergedModels],
+    () => (includeGroups ? groupCatalogModelsByProvider(mergedModels) : EMPTY_GROUPS),
+    [includeGroups, mergedModels],
   );
   const searchModels = useMemo(
     () => (query: string) => searchCatalogModels(mergedModels, query),

@@ -612,6 +612,50 @@ impl Reach {
     }
 }
 
+/// Where an effect slot paints this frame, in target pixels `[x0, y0, x1, y1]`: what its frost
+/// reads around its shapes (`Reach`) when it has one, else its shapes grown by the glass's
+/// shadow reach, joined with its own quad and bleed (`Instance::params[2]`), inside its clip. A
+/// morphing glass paints between two shapes its instance doesn't bound.
+fn paint_extent(layer: &FxLayer, reach: Option<&Reach>, i: &Instance) -> [f32; 4] {
+    let k = i.params[3].max(1e-3);
+    let bleed = i.params[2].max(0.0);
+    let mut e = [i.rect[0] - bleed, i.rect[1] - bleed, i.rect[0] + i.rect[2] + bleed, i.rect[1] + i.rect[3] + bleed];
+    let mut cover = |r: [f32; 4]| e = [e[0].min(r[0]), e[1].min(r[1]), e[2].max(r[2]), e[3].max(r[3])];
+    match reach {
+        Some(r) => cover(r.px()),
+        None => {
+            let by = GLASS_REACH * k;
+            let shape = |s: &Shape| [s.rect.x * k - by, s.rect.y * k - by, (s.rect.x + s.rect.w) * k + by, (s.rect.y + s.rect.h) * k + by];
+            cover(shape(&layer.shape));
+            if let Fx::Distort(rune_fx::DistortParams::Lens(l)) = &layer.fx
+                && let Some(second) = &l.second
+            {
+                cover(shape(second));
+            }
+        }
+    }
+    let c = i.clip;
+    [e[0].max(c[0]).floor(), e[1].max(c[1]).floor(), e[2].min(c[2]).ceil(), e[3].min(c[3]).ceil()]
+}
+
+/// Whether a slot's glass shapes reach past its quad and bleed (`Some`), and then whether any of
+/// that quad shows inside its clip: a partial frame draws a slot only where a rectangle meets that.
+fn past_quad(layer: &FxLayer, i: &Instance) -> Option<bool> {
+    let k = i.params[3].max(1e-3);
+    let bleed = i.params[2].max(0.0);
+    let q = [i.rect[0] - bleed, i.rect[1] - bleed, i.rect[0] + i.rect[2] + bleed, i.rect[1] + i.rect[3] + bleed];
+    let inside = |s: &Shape| s.rect.x * k >= q[0] - 0.5 && s.rect.y * k >= q[1] - 0.5 && (s.rect.x + s.rect.w) * k <= q[2] + 0.5 && (s.rect.y + s.rect.h) * k <= q[3] + 0.5;
+    let second = match &layer.fx {
+        Fx::Distort(rune_fx::DistortParams::Lens(l)) => l.second.as_ref(),
+        _ => None,
+    };
+    if inside(&layer.shape) && second.is_none_or(inside) {
+        return None;
+    }
+    let c = i.clip;
+    Some(q[0].max(c[0]).floor() < q[2].min(c[2]).ceil() && q[1].max(c[1]).floor() < q[3].min(c[3]).ceil())
+}
+
 /// One `fx` layer on screen this frame: its index among the frame's instances and the FxRenderer layer.
 struct OnScreen {
     instance: u32,
@@ -757,6 +801,12 @@ pub struct Comp {
     /// What each drawn glass slot looked like in the last frame, by effect node and layer: a
     /// partial frame redraws only the slots whose look changed (`Renderer::set_effect_damage`).
     looks: HashMap<(u32, u32), Look>,
+    /// Where each drawn slot painted in the last frame (`paint_extent`), with its layer: a slot
+    /// whose look changes redraws there and where it paints now, and nowhere else.
+    painted: HashMap<(u32, u32), (usize, [f32; 4])>,
+    /// The drawn slots of the last frame in drawing order: a slot whose old place had the same
+    /// slots under it clears its old extent from its own place up, any other from the bottom.
+    order: Vec<(u32, u32)>,
     /// Sliding glass velocity tracker, by element key/node (for matched pill liquid inertia).
     slides: HashMap<String, SlideTrack>,
     /// Interactive pointer-press jelly ripple states, by effect node.
@@ -786,6 +836,8 @@ impl Comp {
             animating: false,
             morphs: HashMap::new(),
             looks: HashMap::new(),
+            painted: HashMap::new(),
+            order: Vec::new(),
             slides: HashMap::new(),
             presses: HashMap::new(),
             active_press: None,
@@ -1494,6 +1546,21 @@ impl Compositor<Win> for Comp {
     fn trim(&mut self, device: &wgpu::Device) {
         if let Some(gpu) = &mut self.gpu {
             gpu.fx.trim(device);
+        }
+    }
+
+    /// Out of sight (hidden, minimised, covered whole): what `trim` gives back (a blur atlas a
+    /// closed panel had grown), and every bind group the effects and lights still hold on the
+    /// window's backdrop copies, so the full-window copy Rune drops is freed rather than kept
+    /// alive here. The fitted atlas, pipelines and light targets stay: showing the window again
+    /// binds, it doesn't compile or blur more.
+    fn give_back(&mut self, device: &wgpu::Device) {
+        if let Some(gpu) = &mut self.gpu {
+            gpu.fx.trim(device);
+            gpu.fx.give_back();
+            for lit in gpu.lights.values_mut() {
+                lit.renderer.give_back();
+            }
         }
     }
 
@@ -2244,31 +2311,82 @@ impl Compositor<Win> for Comp {
         }
         // A frame that changed only some of the scene redraws only that (Rune's kept frame), and
         // the glass it reaches with what that glass reads: say which slots look different from
-        // the last frame for reasons their instances don't show. Moving, morphing, swapping glass
-        // and lit surfaces draw whole frames so OS incremental present and higher slots stay exact.
+        // the last frame for reasons their instances don't show, and, for those, where they
+        // painted last frame and paint now. A glass that moves, morphs out of its button or swells
+        // under a press then costs its own path (both shapes, their shadow and what the frost
+        // reads), redrawn, copied and presented, instead of the whole window. Swaps and lit
+        // surfaces, whose drawing their slots don't bound, still draw whole frames.
         {
             let mut looks: HashMap<(u32, u32), Look> = HashMap::with_capacity(shown.len());
+            let mut painted: HashMap<(u32, u32), (usize, [f32; 4])> = HashMap::with_capacity(shown.len());
             let mut changed: Vec<u32> = Vec::new();
+            let mut reach: Vec<(u32, [f32; 4])> = Vec::new();
+            let mut offered: Vec<u32> = Vec::new();
+            let mut order: Vec<(u32, u32)> = Vec::with_capacity(shown.len());
+            // A glass painting where its instance doesn't (its shape outside its quad, as while
+            // it morphs from its button) is drawn by a partial frame only where a rectangle meets
+            // its quad: its whole extent is redrawn whenever any is, and one whose quad its clip
+            // hides entirely draws whole frames.
+            let mut unbounded = false;
             for o in &shown {
                 let Some(i) = f.rt.instances.get(o.instance as usize) else { continue };
                 let key = (effect_mark(i), i.uv[0].to_bits());
+                let below_same = self.order.get(order.len()) == Some(&key) && self.order[..order.len()] == order[..];
+                order.push(key);
                 let mut layer = layers[o.layer].clone();
                 if !layer.is_animating() {
                     layer.time = 0.0;
                 }
+                let extent = paint_extent(&layer, reaches[o.layer].as_ref(), i);
+                let last = self.painted.get(&key).copied();
                 let look: Look = (layer, slots[o.layer], reaches[o.layer].as_ref().map(Reach::px));
+                let outside = past_quad(&layers[o.layer], i);
+                if outside.is_some_and(|quad_shows| !quad_shows) {
+                    unbounded = true;
+                }
                 if self.looks.get(&key) != Some(&look) {
                     changed.push(o.instance);
+                    reach.push((o.instance, extent));
+                    if let Some((_, was)) = last {
+                        reach.push((if below_same { o.instance } else { 0 }, was));
+                    }
+                } else if outside.is_some() {
+                    reach.push((o.instance, extent));
+                }
+                // What rune-fx keeps for a layer is by its place among the frame's layers: offered
+                // only when this slot had the same place last frame.
+                if gpu.fx.holds(o.layer) && last.is_some_and(|(at, _)| at == o.layer) {
+                    offered.push(o.instance);
                 }
                 looks.insert(key, look);
+                painted.insert(key, (o.layer, extent));
+            }
+            // A slot gone since the last frame (a closed menu's glass): its pixels change, from below.
+            for (key, (_, was)) in &self.painted {
+                if !painted.contains_key(key) {
+                    reach.push((0, *was));
+                }
             }
             self.looks = looks;
-            let steady = !moving && !layer_animating && !swapping && !swap_busy && lights.is_empty();
-            if steady {
-                f.ui.set_effect_damage(changed);
+            self.painted = painted;
+            self.order = order;
+            // Phones keep whole frames for moving glass (their engine may pin a Rune without
+            // `set_effect_damage_within`): only a steady frame vouches there, as before.
+            #[cfg(any(target_os = "ios", target_os = "android"))]
+            let exact = !moving && !layer_animating && !swapping && !swap_busy && lights.is_empty();
+            #[cfg(not(any(target_os = "ios", target_os = "android")))]
+            let exact = !swapping && !swap_busy && lights.is_empty() && !unbounded;
+            if exact {
+                #[cfg(any(target_os = "ios", target_os = "android"))]
+                {
+                    let _ = (reach, unbounded);
+                    f.ui.set_effect_damage(changed);
+                }
+                #[cfg(not(any(target_os = "ios", target_os = "android")))]
+                f.ui.set_effect_damage_within(changed, reach);
                 // Glass whose blur and statistics are still in rune-fx's atlas may draw from them
                 // where nothing below it changed, so a mark animating over it redraws only itself.
-                f.ui.set_effect_held(shown.iter().filter(|o| gpu.fx.holds(o.layer)).map(|o| o.instance));
+                f.ui.set_effect_held(offered);
             }
         }
         f.prepare_ui();

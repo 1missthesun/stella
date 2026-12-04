@@ -151,6 +151,17 @@ const __sv_main = (() => {
   let nextRefId = 1;
   let pendingSent = [];
   let deadRefs = [];
+  /**
+   * Keyed row memo: the handlers (`hostPath, prop, id` triples, in the order `renderHost` registers
+   * them) of the keyed host element being rendered in full. A row the host already holds whose
+   * element equals the last render's is answered with its wire ref, without building nodes.
+   */
+  let rowHandlers = null;
+  /** The new handler functions `sameRow` met, in the same order: `[fn, hostType, prop, props]` flattened. */
+  const rowFns = [];
+  /** Debug parity (`input.memoCheck`): every row renders in full and the memo's decision is checked against it. */
+  let memoCheck = false;
+  let memoCheckFailures = 0;
 
   /** Stable integer canvas ids by node path (`canvasPatch` feature), plus previous wire tree. */
   let canvasIds = new Map();
@@ -178,6 +189,7 @@ const __sv_main = (() => {
       const oh = activeCollector.ownHandlers || (activeCollector.ownHandlers = []);
       oh.push([name, id, fn]);
     }
+    if (rowHandlers !== null) rowHandlers.push(path, prop, id);
     return id;
   }
 
@@ -199,6 +211,8 @@ const __sv_main = (() => {
   };
 
   function escapeSegment(v) {
+    // A number's text holds none of the separators (most row keys are ids or indices).
+    if (typeof v === "number") return "" + v;
     const s = String(v);
     if (s.indexOf("/") < 0 && s.indexOf("%") < 0 && s.indexOf("#") < 0 && s.indexOf(":") < 0 && s.indexOf("@") < 0) return s;
     return s.replace(/[%\/#:@]/g, (ch) => "%" + ch.charCodeAt(0).toString(16));
@@ -349,6 +363,229 @@ const __sv_main = (() => {
     entry.wireRef = null;
     entry.sig = null;
     entry.sent = false;
+    entry.rowEl = null;
+    entry.rowHs = null;
+  }
+
+  // ------------------------------------------------------------------ keyed row memo
+
+  /** Props `renderInto` turns a host element into kit elements for (`adaptElement`) before rendering it. */
+  const ADAPTED_PROPS = { className: 1, style: 1, onClick: 1, class: 1, onMouseEnter: 1, onMouseLeave: 1, onDoubleClick: 1 };
+  const OBJECT_PROTO = Object.getPrototypeOf({});
+
+  /**
+   * Whether two prop values render the same, by value. The last render's value must be a snapshot, so the
+   * very same object (or array) on both sides is never equal: it could have been changed in place since.
+   */
+  function sameValue(a, b) {
+    if (a === b) return a === null || typeof a !== "object";
+    if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) {
+      return typeof a === "number" && typeof b === "number" && a !== a && b !== b;
+    }
+    if (Array.isArray(a)) {
+      if (!Array.isArray(b) || a.length !== b.length) return false;
+      for (let i = 0; i < a.length; i++) if (!sameValue(a[i], b[i])) return false;
+      return true;
+    }
+    if (Array.isArray(b) || a.$$v === 1 || b.$$v === 1) return false;
+    if (Object.getPrototypeOf(a) !== OBJECT_PROTO || Object.getPrototypeOf(b) !== OBJECT_PROTO) return false;
+    let count = 0;
+    for (const k in a) {
+      count++;
+      if (!(k in b) || !sameValue(a[k], b[k])) return false;
+    }
+    for (const _ in b) count--;
+    return count === 0;
+  }
+
+  // A row's snapshot is a flat list of tokens, taken when it renders in full: each element as `ROW_EL, type, key,
+  // prop count, host name`, its props as `name, value` pairs (a value copied, a function as `ROW_FN`), then its
+  // children (`ROW_NONE`, `ROW_PRIM, value`, `ROW_ARR, length, ...` or an element). Whether a row may be memoised at
+  // all is settled then: one holding a component, provider, web element, slot, Canvas, List or render prop is not
+  // (what those render depends on more than their props), so a later render only compares values.
+  const ROW_EL = { $$row: "el" };
+  const ROW_NONE = { $$row: "none" };
+  const ROW_PRIM = { $$row: "prim" };
+  const ROW_ARR = { $$row: "arr" };
+
+  /** The snapshot of keyed host element `element` (rendered as a row), or null when it can't be memoised. */
+  function snapRow(element) {
+    const t = [];
+    return snapEl(element, true, t, 0) ? t : null;
+  }
+
+  function snapEl(el, top, t, depth) {
+    const type = el.type;
+    if (depth > 64) return false;
+    if (type === FRAGMENT) {
+      t.push(ROW_EL, type, el.key, 0, null);
+      return snapChild(el.props.children, t, depth + 1);
+    }
+    if (!type || type.$$host === undefined) return false;
+    const host = type.$$host;
+    if (host === "Canvas" || host === "List") return false;
+    const props = el.props;
+    const at = t.length;
+    t.push(ROW_EL, type, el.key, 0, host);
+    let count = 0;
+    for (const name in props) {
+      if (name === "children") continue;
+      const v = props[name];
+      if (!top && ADAPTED_PROPS[name] === 1 && v !== undefined) return false;
+      if (typeof v === "function") {
+        if (RENDER_PROPS[name] === 1) return false;
+        t.push(name, ROW_FN);
+      } else {
+        if (typeof v === "object" && v !== null && (v.$$v === 1 || (Array.isArray(v) && hasElement(v)))) return false;
+        t.push(name, snapValue(v, 0));
+      }
+      count++;
+    }
+    t[at + 3] = count;
+    return snapChild(props.children, t, depth + 1);
+  }
+
+  function snapChild(c, t, depth) {
+    if (c === undefined) {
+      t.push(ROW_NONE);
+      return true;
+    }
+    if (c === null || (typeof c !== "object" && typeof c !== "function")) {
+      t.push(ROW_PRIM, c);
+      return true;
+    }
+    if (Array.isArray(c)) {
+      t.push(ROW_ARR, c.length);
+      for (let i = 0; i < c.length; i++) if (!snapChild(c[i], t, depth + 1)) return false;
+      return true;
+    }
+    return typeof c === "object" && c.$$v === 1 && snapEl(c, false, t, depth);
+  }
+
+  /**
+   * Whether host element `b` renders exactly the nodes the row snapshot `t` did: the same kit types, keys and prop
+   * values all the way down. Handler props may be new functions: each one met goes on `fns` (`[fn, hostType, prop,
+   * props]`), in the order `renderHost` registers them, to be bound.
+   */
+  function sameRow(t, b, fns) {
+    return t[0] === ROW_EL && rowEl(t, 0, b, fns, true) === t.length;
+  }
+
+  /** `sameRow` from token `i` for element `b`: the index after it, or -1. */
+  function rowEl(t, i, b, fns, top) {
+    const type = b.type;
+    if (type !== t[i + 1] || b.key !== t[i + 2]) return -1;
+    const n = t[i + 3];
+    const host = t[i + 4];
+    i += 5;
+    const bp = b.props;
+    if (type === FRAGMENT) return rowChild(t, i, bp.children, fns);
+    // An element kept from an earlier render may be a cached host entry of its component (`renderHost`).
+    if (!top && b.$$e !== renderEpoch && bp.children !== undefined) return -1;
+    let count = 0;
+    for (const name in bp) {
+      if (name === "children") continue;
+      if (t[i] !== name) return -1;
+      const v = bp[name];
+      const was = t[i + 1];
+      if (v !== was) {
+        if (typeof v === "function") {
+          if (was !== ROW_FN) return -1;
+          fns.push(v, host, name, bp);
+        } else if (typeof v === "object" && v !== null) {
+          if (!sameValue(was, v)) return -1;
+        } else if (!(v !== v && was !== was)) return -1;
+      }
+      i += 2;
+      count++;
+    }
+    if (count !== n) return -1;
+    return rowChild(t, i, bp.children, fns);
+  }
+
+  function rowChild(t, i, c, fns) {
+    const tag = t[i];
+    if (tag === ROW_PRIM) return c === t[i + 1] && (c === null || typeof c !== "object") ? i + 2 : -1;
+    if (tag === ROW_EL) return c !== null && typeof c === "object" && c.$$v === 1 ? rowEl(t, i, c, fns, false) : -1;
+    if (tag === ROW_ARR) {
+      if (!Array.isArray(c) || c.length !== t[i + 1]) return -1;
+      i += 2;
+      for (let k = 0; k < c.length && i >= 0; k++) i = rowChild(t, i, c[k], fns);
+      return i;
+    }
+    if (tag === ROW_NONE) return c === undefined ? i + 1 : -1;
+    return -1;
+  }
+  /**
+   * Whether the handlers `sameRow` met (`fns`) are the ones the row registered (`hs`), prop for prop, and
+   * binding them again gives each the id the host holds (two handlers at one path and prop share an id
+   * from their second render on: until then the row renders in full).
+   */
+  function sameRowHandlers(hs, fns) {
+    if (!hs || (hs.length / 3) * 4 !== fns.length) return false;
+    for (let i = 0, j = 2; i < hs.length; i += 3, j += 4) {
+      if (hs[i + 1] !== fns[j]) return false;
+      const name = hs[i] + "#" + hs[i + 1];
+      const used = usedHandlerIds.get(name);
+      if ((used !== undefined ? used : handlerIds.get(name)) !== hs[i + 2]) return false;
+    }
+    return true;
+  }
+
+  /** Binds a reused row's handler ids to this render's functions, as rendering it would have. */
+  function bindRowHandlers(hs, fns) {
+    for (let i = 0, j = 0; i < hs.length; i += 3, j += 4) handlerFor(hs[i], hs[i + 1], wrapHandler(fns[j + 1], fns[j + 2], fns[j], fns[j + 3]));
+  }
+
+  /** A function prop in a row snapshot: only that it was one counts (`sameRow`). */
+  const ROW_FN = function () {};
+  /** A value a row snapshot can't hold by value (an element, a class instance, too deep): never equal. */
+  const ROW_NEVER = Object.create(null);
+
+  /** `value` as it is now, copied, so changing the original in place later can't make it look unchanged. */
+  function snapValue(value, depth) {
+    if (value === null || typeof value !== "object") return typeof value === "function" ? ROW_FN : value;
+    if (depth > 24) return ROW_NEVER;
+    if (Array.isArray(value)) {
+      const out = new Array(value.length);
+      for (let i = 0; i < value.length; i++) out[i] = snapValue(value[i], depth + 1);
+      return out;
+    }
+    if (value.$$v === 1 || Object.getPrototypeOf(value) !== OBJECT_PROTO) return ROW_NEVER;
+    const out = {};
+    for (const k in value) out[k] = snapValue(value[k], depth + 1);
+    return out;
+  }
+
+  /**
+   * Debug parity (`memoCheck`): a row the memo would have reused just rendered in full. It must have made
+   * the very nodes the host holds (`sig`; `null` when it rendered without a snapshot) and registered the
+   * same handlers, bound to the functions the memo would have bound.
+   */
+  function checkRowMemo(path, prev, sig, hs, fns) {
+    let problem = null;
+    if (!prev || prev.sig !== sig) problem = "nodes differ";
+    else if (!hs || !prev.rowHs || hs.length !== prev.rowHs.length) problem = "handler count differs";
+    else {
+      for (let i = 0, j = 0; i < hs.length; i += 3, j += 4) {
+        if (hs[i] !== prev.rowHs[i] || hs[i + 1] !== prev.rowHs[i + 1] || hs[i + 2] !== prev.rowHs[i + 2]) {
+          problem = "handler " + hs[i + 1] + " moved";
+          break;
+        }
+        // Two handlers sharing a path and prop share an id too, and the last one registered answers it.
+        let later = false;
+        for (let m = i + 3; m < hs.length; m += 3) if (hs[m] === hs[i] && hs[m + 1] === hs[i + 1]) later = true;
+        if (later) continue;
+        const fn = handlers.get(usedHandlerIds.get(hs[i] + "#" + hs[i + 1]));
+        if (fn !== fns[j] && wrapHandler(fns[j + 1], fns[j + 2], fns[j], fns[j + 3]) === fns[j]) {
+          problem = "handler " + hs[i + 1] + " not bound";
+          break;
+        }
+      }
+    }
+    if (problem === null) return;
+    memoCheckFailures++;
+    if (memoCheckFailures <= 20) post({ t: "log", level: "error", text: "row memo parity: " + path + ": " + problem + "\n  memo: " + (prev ? prev.sig : "none") + "\n  full: " + sig });
   }
 
   function releaseHostMap(map) {
@@ -631,6 +868,37 @@ const __sv_main = (() => {
       }
     }
 
+    // A keyed row the host holds whose element renders what the last one did is answered with the
+    // wire ref the host knows it by: no nodes are built, compared or sent, only its handlers bound
+    // to this render's functions. Rows that changed render in full below.
+    const rowCandidate =
+      useTreeRefs && element.key !== null && !cacheableHost && cacheableHostDepth === 0 && inSlotDepth === 0 && formStack.length === 0 && textStack.length === 0;
+    let rowExpect = null;
+    if (rowCandidate && activeNodePrev !== null) {
+      const prev = activeNodePrev.get(path);
+      if (prev !== undefined && prev.rowEl && prev.sent && prev.wireRef !== null && prev.wait === 0 && !(activeNodeNext !== null && activeNodeNext.has(path))) {
+        try {
+          if (sameRow(prev.rowEl, element, rowFns) && sameRowHandlers(prev.rowHs, rowFns)) {
+            if (!memoCheck) {
+              bindRowHandlers(prev.rowHs, rowFns);
+              prev.misses = 0;
+              if (!activeNodeNext) activeNodeNext = new Map();
+              activeNodeNext.set(path, prev);
+              hostDepth--;
+              subtreeHasAutoRef = true;
+              return prev.wireRef;
+            }
+            rowExpect = rowFns.slice();
+          }
+        } finally {
+          rowFns.length = 0;
+        }
+      }
+    }
+    const outerRowHandlers = rowHandlers;
+    let rowHs = null;
+    if (rowCandidate) rowHandlers = [];
+
     const savedCollector = activeCollector;
     const savedCacheHostPath = activeCacheHostPath;
     const outerHasCanvas = subtreeHasCanvas;
@@ -806,7 +1074,14 @@ const __sv_main = (() => {
       if (hostEntry) cacheableHostDepth--;
       activeCacheHostPath = savedCacheHostPath;
       activeCollector = savedCollector;
+      if (rowCandidate) {
+        rowHs = rowHandlers;
+        rowHandlers = outerRowHandlers;
+        if (outerRowHandlers !== null) for (let i = 0; i < rowHs.length; i++) outerRowHandlers.push(rowHs[i]);
+      }
     }
+    // Before any wire id goes on `node`, as the snapshot the memo would have answered with was taken.
+    if (rowExpect !== null) checkRowMemo(path, activeNodePrev.get(path), JSON.stringify(node), rowHs, rowExpect);
 
     const myHasCanvas = subtreeHasCanvas;
     const myHasAutoRef = subtreeHasAutoRef;
@@ -855,6 +1130,8 @@ const __sv_main = (() => {
       const sig = JSON.stringify(node);
       if (prev && prev.sent && prev.sig === sig && prev.wireRef !== null) {
         prev.misses = 0;
+        prev.rowEl = rowHs !== null ? snapRow(element) : null;
+        prev.rowHs = rowHs;
         if (!activeNodeNext) activeNodeNext = new Map();
         activeNodeNext.set(path, prev);
         return prev.wireRef;
@@ -872,7 +1149,7 @@ const __sv_main = (() => {
       }
       const rid = nextRefId++;
       node.$d = rid;
-      const entry = { refIds: [rid], wireRef: { $r: rid }, sig, misses, wait: 0, sent: false };
+      const entry = { refIds: [rid], wireRef: { $r: rid }, sig, misses, wait: 0, sent: false, rowEl: rowHs !== null ? snapRow(element) : null, rowHs };
       activeNodeNext.set(path, entry);
       pendingSent.push(entry);
       return node;
@@ -2395,6 +2672,7 @@ const __sv_main = (() => {
     useTreeRefs = !!(feats && feats.indexOf("treeRefs") >= 0);
     useCanvasPatch = !!(feats && feats.indexOf("canvasPatch") >= 0);
     useCompactCanvas = !!(feats && feats.indexOf("compactCanvas") >= 0);
+    memoCheck = input.memoCheck === true;
     lucideNames = meta && meta.lucide && typeof meta.lucide === "object" ? meta.lucide : {};
     const module = { exports: {} };
     try {

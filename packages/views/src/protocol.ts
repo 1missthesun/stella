@@ -90,6 +90,11 @@ export type ViewInput = {
   restore?: ViewHookState;
   /** What the host's renderer can do beyond the basics (VIEW_HOST_FEATURES). */
   features?: ViewHostFeature[];
+  /**
+   * Debug: the runtime renders every keyed row in full and checks that its row memo would have answered with the very
+   * nodes and handlers the full render made, logging an error for each row where it wouldn't.
+   */
+  memoCheck?: boolean;
 };
 
 /**

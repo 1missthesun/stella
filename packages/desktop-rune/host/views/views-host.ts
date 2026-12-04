@@ -77,6 +77,8 @@ const nativeSetTimeout = globalThis.setTimeout;
 const nativeClearTimeout = globalThis.clearTimeout;
 /** The Rune renderer (ui/views/ViewRenderer.tsx) draws every optional feature. */
 const FEATURES = [...VIEW_HOST_FEATURES];
+/** `STELLA_VIEWS_MEMO_CHECK=1`: views check their row memo against full renders and log any row it got wrong. */
+const MEMO_CHECK = process.env.STELLA_VIEWS_MEMO_CHECK === "1";
 
 export { isViewPath };
 
@@ -945,6 +947,7 @@ export function createViewsHost(engine: Engine, on: On) {
       title: titleFor(filePath),
       vm: vmFor(() => (self && entries.get(filePath) === self ? self : null)),
       features: FEATURES,
+      memoCheck: MEMO_CHECK,
       storage,
       capabilities: caps,
       // A reply's ```view block only draws and answers presses (@stella/views/call-policy).

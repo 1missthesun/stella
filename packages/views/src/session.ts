@@ -361,6 +361,8 @@ export type ViewSessionOptions = {
   data?: unknown;
   /** What this platform's renderer can do beyond the basics (see VIEW_HOST_FEATURES). */
   features?: ViewHostFeature[];
+  /** Debug parity check of the runtime's keyed row memo against full renders (`ViewInput.memoCheck`). */
+  memoCheck?: boolean;
   /**
    * An inline view (a ```view block in a reply, `isInlineViewPath`): it only draws and answers presses.
    * Calls outside `INLINE_VIEW_METHODS` are refused and its tree shows no media from elsewhere (call-policy.ts).
@@ -590,6 +592,7 @@ export class ViewSession {
       data: this.data,
       ...(restore ? { restore } : {}),
       ...(this.options.features?.length ? { features: this.options.features } : {}),
+      ...(this.options.memoCheck ? { memoCheck: true } : {}),
     };
     let firstTree = true;
     try {

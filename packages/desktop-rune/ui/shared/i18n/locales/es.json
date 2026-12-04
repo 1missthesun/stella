@@ -27,7 +27,12 @@
       "moveFailed": "No se pudo mover esta vista.",
       "viewsEmptyTitle": "Aún no hay vistas",
       "viewsEmptyBody": "Aquí se guardan los informes, comparativas y otras vistas que crea Stella.",
-      "emptyBodyWithViews": "Pide a Stella que te cree una app, o añade una de tus vistas a Apps."
+      "emptyBodyWithViews": "Pide a Stella que te cree una app, o añade una de tus vistas a Apps.",
+      "builtIn": {
+        "heading": "Integradas",
+        "email": "Correo",
+        "music": "Música"
+      }
     },
     "chat": {
       "activityPill": {
@@ -4218,6 +4223,41 @@
       "pairingUnfinished": "La vinculación no terminó.",
       "saveFailed": "No se pudo guardar en este dispositivo. Inténtalo de nuevo.",
       "readFailed": "No se pudieron leer las vinculaciones de este dispositivo. Inténtalo de nuevo."
+    }
+  },
+  "music": {
+    "title": "Música",
+    "genresHeading": "Géneros",
+    "pickGenre": "Elige un género y la música no para.",
+    "makingFirst": "Creando tu primera canción…",
+    "makingNext": "Creando la siguiente canción…",
+    "play": "Reproducir",
+    "pause": "Pausa",
+    "skip": "Siguiente canción",
+    "steerLabel": "Guíala",
+    "steerPlaceholder": "Noche lluviosa, más piano, sin voz…",
+    "recent": "Escuchadas",
+    "problem": {
+      "signIn": "Inicia sesión para empezar la música. Stella crea cada canción para ti.",
+      "plan": "La música viene con un plan de pago.",
+      "limit": "Has alcanzado tu límite de uso por ahora.",
+      "seePlans": "Ver planes",
+      "failed": "La siguiente canción no llegó.",
+      "retry": "Reintentar"
+    },
+    "genres": {
+      "lofi": "Lo-fi",
+      "ambient": "Ambient",
+      "jazz": "Jazz",
+      "electronic": "Electrónica",
+      "hiphop": "Hip-hop",
+      "pop": "Pop",
+      "rock": "Rock",
+      "rnb": "R&B",
+      "classical": "Clásica",
+      "synthwave": "Synthwave",
+      "acoustic": "Acústica",
+      "cinematic": "Cinemática"
     }
   }
 }

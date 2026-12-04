@@ -27,7 +27,12 @@
       "moveFailed": "Tidak dapat memindahkan tampilan ini.",
       "viewsEmptyTitle": "Belum ada tampilan",
       "viewsEmptyBody": "Laporan, perbandingan, dan tampilan lain yang dibuat Stella disimpan di sini.",
-      "emptyBodyWithViews": "Minta Stella membuatkan aplikasi, atau tambahkan salah satu tampilan Anda ke Aplikasi."
+      "emptyBodyWithViews": "Minta Stella membuatkan aplikasi, atau tambahkan salah satu tampilan Anda ke Aplikasi.",
+      "builtIn": {
+        "heading": "Bawaan",
+        "email": "Email",
+        "music": "Musik"
+      }
     },
     "chat": {
       "activityPill": {
@@ -4098,6 +4103,41 @@
       "pairingUnfinished": "Penyandingan tidak selesai.",
       "saveFailed": "Tidak dapat menyimpannya di perangkat ini. Coba lagi.",
       "readFailed": "Tidak dapat membaca pasangan perangkat ini. Coba lagi."
+    }
+  },
+  "music": {
+    "title": "Musik",
+    "genresHeading": "Genre",
+    "pickGenre": "Pilih genre dan musik terus mengalir.",
+    "makingFirst": "Membuat lagu pertamamu…",
+    "makingNext": "Membuat lagu berikutnya…",
+    "play": "Putar",
+    "pause": "Jeda",
+    "skip": "Lagu berikutnya",
+    "steerLabel": "Arahkan",
+    "steerPlaceholder": "Malam hujan, lebih banyak piano, tanpa vokal…",
+    "recent": "Diputar",
+    "problem": {
+      "signIn": "Masuk untuk memulai musik. Stella membuat setiap lagu untukmu.",
+      "plan": "Musik tersedia dengan paket berbayar.",
+      "limit": "Kamu sudah mencapai batas penggunaan untuk saat ini.",
+      "seePlans": "Lihat paket",
+      "failed": "Lagu berikutnya tidak masuk.",
+      "retry": "Coba lagi"
+    },
+    "genres": {
+      "lofi": "Lo-fi",
+      "ambient": "Ambient",
+      "jazz": "Jazz",
+      "electronic": "Elektronik",
+      "hiphop": "Hip-hop",
+      "pop": "Pop",
+      "rock": "Rock",
+      "rnb": "R&B",
+      "classical": "Klasik",
+      "synthwave": "Synthwave",
+      "acoustic": "Akustik",
+      "cinematic": "Sinematik"
     }
   }
 }

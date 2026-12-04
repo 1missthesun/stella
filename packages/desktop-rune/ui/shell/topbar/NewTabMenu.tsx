@@ -18,6 +18,7 @@ const PLACE_ICON: Record<string, IconData> = {
   browser: Icons.stella.Globe,
   schedule: Icons.stella.Clock,
   email: Icons.stella.Mail,
+  music: Icons.stella.Music,
   updates: Icons.stella.Download,
   trash: Icons.stella.Trash2,
 };

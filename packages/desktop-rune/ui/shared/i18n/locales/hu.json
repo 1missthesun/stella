@@ -27,7 +27,12 @@
       "moveFailed": "Nem sikerült áthelyezni ezt a nézetet.",
       "viewsEmptyTitle": "Még nincsenek nézetek",
       "viewsEmptyBody": "A Stella által készített jelentések, összehasonlítások és más nézetek itt maradnak meg.",
-      "emptyBodyWithViews": "Kérd meg Stellát, hogy készítsen neked egy appot, vagy add hozzá valamelyik nézetedet az appokhoz."
+      "emptyBodyWithViews": "Kérd meg Stellát, hogy készítsen neked egy appot, vagy add hozzá valamelyik nézetedet az appokhoz.",
+      "builtIn": {
+        "heading": "Beépített",
+        "email": "E-mail",
+        "music": "Zene"
+      }
     },
     "chat": {
       "activityPill": {
@@ -4159,6 +4164,41 @@
       "pairingUnfinished": "A párosítás nem fejeződött be.",
       "saveFailed": "Ezt nem sikerült menteni ezen az eszközön. Próbáld újra.",
       "readFailed": "Nem sikerült beolvasni az eszköz párosításait. Próbáld újra."
+    }
+  },
+  "music": {
+    "title": "Zene",
+    "genresHeading": "Műfajok",
+    "pickGenre": "Válassz műfajt, és a zene csak jön.",
+    "makingFirst": "Készül az első dalod…",
+    "makingNext": "Készül a következő dal…",
+    "play": "Lejátszás",
+    "pause": "Szünet",
+    "skip": "Következő dal",
+    "steerLabel": "Irányítsd",
+    "steerPlaceholder": "Esős éjszaka, több zongora, ének nélkül…",
+    "recent": "Lejátszott",
+    "problem": {
+      "signIn": "Jelentkezz be a zene indításához. Stella minden dalt neked készít.",
+      "plan": "A zene fizetős csomaggal érhető el.",
+      "limit": "Egyelőre elérted a használati korlátot.",
+      "seePlans": "Csomagok",
+      "failed": "A következő dal nem érkezett meg.",
+      "retry": "Újra"
+    },
+    "genres": {
+      "lofi": "Lo-fi",
+      "ambient": "Ambient",
+      "jazz": "Jazz",
+      "electronic": "Elektronikus",
+      "hiphop": "Hiphop",
+      "pop": "Pop",
+      "rock": "Rock",
+      "rnb": "R&B",
+      "classical": "Klasszikus",
+      "synthwave": "Synthwave",
+      "acoustic": "Akusztikus",
+      "cinematic": "Filmzene"
     }
   }
 }

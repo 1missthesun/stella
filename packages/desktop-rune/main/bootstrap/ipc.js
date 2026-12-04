@@ -29,6 +29,7 @@ import { createDeviceFileLocator } from "../services/device-file-locator.js";
 import { createPeerDeviceFiles } from "../services/peer-device-files.js";
 import { setDeviceMediaSource, setPeerMediaSource } from "../source/media-protocol.js";
 import { createScheduleApi } from "../api/schedule.js";
+import { createMusicApi } from "../api/music.js";
 import { createThemeApi } from "../api/theme.js";
 import { createWebsiteApi } from "../api/website.js";
 import { createSystemApi, setPreventComputerSleep, } from "../api/system.js";
@@ -439,6 +440,9 @@ export const registerBootstrapIpcHandlers = (context, resetFlows) => {
     const themeApi = createThemeApi({
         getStellaDataDir: lifecycle.getStellaDataDir,
     });
+    const musicApi = createMusicApi({
+        getStellaDataDir: lifecycle.getStellaDataDir,
+    });
     const websiteApi = createWebsiteApi({
         getWebsiteBaseUrl: readStellaWebBaseUrl,
         askLinkInbox: services.askLinkInbox,
@@ -782,6 +786,7 @@ export const registerBootstrapIpcHandlers = (context, resetFlows) => {
         selfHost: selfHostApi,
         showStella: showStella.api,
         system: systemApi,
+        music: musicApi,
         theme: themeApi,
         ui: uiApi,
         uiState: uiStateKv.api,

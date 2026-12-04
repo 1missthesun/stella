@@ -27,7 +27,12 @@
       "moveFailed": "Kunne ikke flytte denne visning.",
       "viewsEmptyTitle": "Ingen visninger endnu",
       "viewsEmptyBody": "Rapporter, sammenligninger og andre visninger, Stella laver, gemmes her.",
-      "emptyBodyWithViews": "Bed Stella om at bygge en app til dig, eller føj en af dine visninger til Apps."
+      "emptyBodyWithViews": "Bed Stella om at bygge en app til dig, eller føj en af dine visninger til Apps.",
+      "builtIn": {
+        "heading": "Indbyggede",
+        "email": "E-mail",
+        "music": "Musik"
+      }
     },
     "chat": {
       "activityPill": {
@@ -4159,6 +4164,41 @@
       "pairingUnfinished": "Parringen blev ikke fuldført.",
       "saveFailed": "Det kunne ikke gemmes på denne enhed. Prøv igen.",
       "readFailed": "Denne enheds parringer kunne ikke læses. Prøv igen."
+    }
+  },
+  "music": {
+    "title": "Musik",
+    "genresHeading": "Genrer",
+    "pickGenre": "Vælg en genre, så bliver musikken ved.",
+    "makingFirst": "Laver din første sang…",
+    "makingNext": "Laver den næste sang…",
+    "play": "Afspil",
+    "pause": "Pause",
+    "skip": "Næste sang",
+    "steerLabel": "Styr den",
+    "steerPlaceholder": "Regnfuld nat, mere klaver, ingen vokal…",
+    "recent": "Afspillet",
+    "problem": {
+      "signIn": "Log ind for at starte musikken. Stella laver hver sang til dig.",
+      "plan": "Musik følger med et betalt abonnement.",
+      "limit": "Du har nået din forbrugsgrænse indtil videre.",
+      "seePlans": "Se abonnementer",
+      "failed": "Den næste sang kom ikke igennem.",
+      "retry": "Prøv igen"
+    },
+    "genres": {
+      "lofi": "Lo-fi",
+      "ambient": "Ambient",
+      "jazz": "Jazz",
+      "electronic": "Elektronisk",
+      "hiphop": "Hiphop",
+      "pop": "Pop",
+      "rock": "Rock",
+      "rnb": "R&B",
+      "classical": "Klassisk",
+      "synthwave": "Synthwave",
+      "acoustic": "Akustisk",
+      "cinematic": "Filmisk"
     }
   }
 }

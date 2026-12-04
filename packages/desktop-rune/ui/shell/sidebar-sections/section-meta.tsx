@@ -1,4 +1,4 @@
-import { AppWindowMac, Clock, Download, Folder, Globe, House, Lock, Mail } from "@/ui/icons";
+import { AppWindowMac, Clock, Download, Folder, Globe, House, Lock, Mail, Music } from "@/ui/icons";
 import type { IconComponent } from "@/ui/icons";
 import type { SidebarSection } from "@/features/workspace-display/sidebar-sections";
 
@@ -16,9 +16,10 @@ export const SIDEBAR_SECTION_META: Record<SidebarSection, SidebarSectionMeta> =
     schedule: { label: "Schedule", Icon: Clock },
     updates: { label: "Updates", Icon: Download },
     email: { label: "Email", Icon: Mail },
+    music: { label: "Music", Icon: Music },
     takeover: { label: "Sign in", Icon: Lock },
   };
 
 export const HOME_LAUNCHER_SECTIONS: ReadonlyArray<
   Exclude<SidebarSection, "home" | "takeover">
-> = ["files", "apps", "browser", "schedule", "email", "updates"];
+> = ["files", "apps", "browser", "schedule", "email", "music", "updates"];

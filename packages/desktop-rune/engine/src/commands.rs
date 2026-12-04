@@ -131,6 +131,7 @@ pub fn route(v: Value) {
         "mic.start" | "mic.stop" | "mic.prepare" => crate::mic::command(&cmd, rid, &v),
         c if c.starts_with("dictation.") => crate::dictation::command(c, rid, &v),
         "media.probe" => crate::media::probe(rid, &v),
+        "media.analyze" => crate::analyze::command(rid, &v),
         "views.start" | "views.deliver" | "views.stop" | "views.pause" | "views.resume" => crate::views::command(&cmd, rid, &v),
         "location.get" => crate::location::command(rid, &v),
         c if c.starts_with("p2p.") => crate::p2p::command(c, rid, &v),

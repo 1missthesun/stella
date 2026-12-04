@@ -27,7 +27,12 @@
       "moveFailed": "Bu görünüm taşınamadı.",
       "viewsEmptyTitle": "Henüz görünüm yok",
       "viewsEmptyBody": "Stella'nın hazırladığı raporlar, karşılaştırmalar ve diğer görünümler burada saklanır.",
-      "emptyBodyWithViews": "Stella'dan size bir uygulama yapmasını isteyin ya da görünümlerinizden birini Uygulamalara ekleyin."
+      "emptyBodyWithViews": "Stella'dan size bir uygulama yapmasını isteyin ya da görünümlerinizden birini Uygulamalara ekleyin.",
+      "builtIn": {
+        "heading": "Yerleşik",
+        "email": "E-posta",
+        "music": "Müzik"
+      }
     },
     "chat": {
       "activityPill": {
@@ -4159,6 +4164,41 @@
       "pairingUnfinished": "Eşleştirme tamamlanmadı.",
       "saveFailed": "Bu cihaza kaydedilemedi. Tekrar deneyin.",
       "readFailed": "Bu cihazın eşleştirmeleri okunamadı. Tekrar deneyin."
+    }
+  },
+  "music": {
+    "title": "Müzik",
+    "genresHeading": "Türler",
+    "pickGenre": "Bir tür seç, müzik gelmeye devam etsin.",
+    "makingFirst": "İlk şarkın hazırlanıyor…",
+    "makingNext": "Sıradaki şarkı hazırlanıyor…",
+    "play": "Çal",
+    "pause": "Duraklat",
+    "skip": "Sonraki şarkı",
+    "steerLabel": "Yönlendir",
+    "steerPlaceholder": "Yağmurlu gece, daha çok piyano, vokalsiz…",
+    "recent": "Çalınanlar",
+    "problem": {
+      "signIn": "Müziği başlatmak için giriş yap. Stella her şarkıyı senin için yapar.",
+      "plan": "Müzik ücretli bir planla gelir.",
+      "limit": "Şimdilik kullanım sınırına ulaştın.",
+      "seePlans": "Planları gör",
+      "failed": "Sonraki şarkı gelmedi.",
+      "retry": "Tekrar dene"
+    },
+    "genres": {
+      "lofi": "Lo-fi",
+      "ambient": "Ambient",
+      "jazz": "Caz",
+      "electronic": "Elektronik",
+      "hiphop": "Hip-hop",
+      "pop": "Pop",
+      "rock": "Rock",
+      "rnb": "R&B",
+      "classical": "Klasik",
+      "synthwave": "Synthwave",
+      "acoustic": "Akustik",
+      "cinematic": "Sinematik"
     }
   }
 }

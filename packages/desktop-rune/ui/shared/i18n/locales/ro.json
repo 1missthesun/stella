@@ -27,7 +27,12 @@
       "moveFailed": "Nu s-a putut muta această vizualizare.",
       "viewsEmptyTitle": "Nicio vizualizare încă",
       "viewsEmptyBody": "Rapoartele, comparațiile și alte vizualizări create de Stella sunt păstrate aici.",
-      "emptyBodyWithViews": "Cere-i Stellei să-ți construiască o aplicație sau adaugă una dintre vizualizările tale la Aplicații."
+      "emptyBodyWithViews": "Cere-i Stellei să-ți construiască o aplicație sau adaugă una dintre vizualizările tale la Aplicații.",
+      "builtIn": {
+        "heading": "Integrate",
+        "email": "E-mail",
+        "music": "Muzică"
+      }
     },
     "chat": {
       "activityPill": {
@@ -4218,6 +4223,41 @@
       "pairingUnfinished": "Asocierea nu s-a finalizat.",
       "saveFailed": "Nu s-a putut salva pe acest dispozitiv. Încearcă din nou.",
       "readFailed": "Asocierile acestui dispozitiv nu au putut fi citite. Încearcă din nou."
+    }
+  },
+  "music": {
+    "title": "Muzică",
+    "genresHeading": "Genuri",
+    "pickGenre": "Alege un gen și muzica tot vine.",
+    "makingFirst": "Îți creez prima melodie…",
+    "makingNext": "Creez următoarea melodie…",
+    "play": "Redă",
+    "pause": "Pauză",
+    "skip": "Melodia următoare",
+    "steerLabel": "Ghidează",
+    "steerPlaceholder": "Noapte ploioasă, mai mult pian, fără voce…",
+    "recent": "Redate",
+    "problem": {
+      "signIn": "Conectează-te ca să pornești muzica. Stella creează fiecare melodie pentru tine.",
+      "plan": "Muzica vine cu un abonament plătit.",
+      "limit": "Ai atins limita de utilizare deocamdată.",
+      "seePlans": "Vezi abonamentele",
+      "failed": "Următoarea melodie nu a ajuns.",
+      "retry": "Încearcă din nou"
+    },
+    "genres": {
+      "lofi": "Lo-fi",
+      "ambient": "Ambient",
+      "jazz": "Jazz",
+      "electronic": "Electronică",
+      "hiphop": "Hip-hop",
+      "pop": "Pop",
+      "rock": "Rock",
+      "rnb": "R&B",
+      "classical": "Clasică",
+      "synthwave": "Synthwave",
+      "acoustic": "Acustică",
+      "cinematic": "Cinematică"
     }
   }
 }

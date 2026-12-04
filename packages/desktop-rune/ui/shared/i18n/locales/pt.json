@@ -27,7 +27,12 @@
       "moveFailed": "Não foi possível mover esta vista.",
       "viewsEmptyTitle": "Ainda não há vistas",
       "viewsEmptyBody": "Relatórios, comparações e outras vistas criadas pela Stella ficam guardados aqui.",
-      "emptyBodyWithViews": "Peça à Stella para criar um app para você, ou adicione uma das suas vistas aos Apps."
+      "emptyBodyWithViews": "Peça à Stella para criar um app para você, ou adicione uma das suas vistas aos Apps.",
+      "builtIn": {
+        "heading": "Integrados",
+        "email": "E-mail",
+        "music": "Música"
+      }
     },
     "chat": {
       "activityPill": {
@@ -4218,6 +4223,41 @@
       "pairingUnfinished": "O pareamento não foi concluído.",
       "saveFailed": "Não foi possível salvar isso neste dispositivo. Tente novamente.",
       "readFailed": "Não foi possível ler os pareamentos deste dispositivo. Tente novamente."
+    }
+  },
+  "music": {
+    "title": "Música",
+    "genresHeading": "Gêneros",
+    "pickGenre": "Escolha um gênero e a música não para.",
+    "makingFirst": "Criando sua primeira música…",
+    "makingNext": "Criando a próxima música…",
+    "play": "Tocar",
+    "pause": "Pausar",
+    "skip": "Próxima música",
+    "steerLabel": "Direcione",
+    "steerPlaceholder": "Noite chuvosa, mais piano, sem voz…",
+    "recent": "Tocadas",
+    "problem": {
+      "signIn": "Entre para começar a música. A Stella cria cada música para você.",
+      "plan": "A música vem com um plano pago.",
+      "limit": "Você atingiu seu limite de uso por enquanto.",
+      "seePlans": "Ver planos",
+      "failed": "A próxima música não chegou.",
+      "retry": "Tentar de novo"
+    },
+    "genres": {
+      "lofi": "Lo-fi",
+      "ambient": "Ambient",
+      "jazz": "Jazz",
+      "electronic": "Eletrônica",
+      "hiphop": "Hip-hop",
+      "pop": "Pop",
+      "rock": "Rock",
+      "rnb": "R&B",
+      "classical": "Clássica",
+      "synthwave": "Synthwave",
+      "acoustic": "Acústica",
+      "cinematic": "Cinematográfica"
     }
   }
 }

@@ -27,7 +27,12 @@
       "moveFailed": "Det gick inte att flytta vyn.",
       "viewsEmptyTitle": "Inga vyer än",
       "viewsEmptyBody": "Rapporter, jämförelser och andra vyer som Stella gör sparas här.",
-      "emptyBodyWithViews": "Be Stella bygga en app åt dig, eller lägg till en av dina vyer i Appar."
+      "emptyBodyWithViews": "Be Stella bygga en app åt dig, eller lägg till en av dina vyer i Appar.",
+      "builtIn": {
+        "heading": "Inbyggda",
+        "email": "E-post",
+        "music": "Musik"
+      }
     },
     "chat": {
       "activityPill": {
@@ -4159,6 +4164,41 @@
       "pairingUnfinished": "Parkopplingen slutfördes inte.",
       "saveFailed": "Det gick inte att spara på den här enheten. Försök igen.",
       "readFailed": "Det gick inte att läsa den här enhetens parkopplingar. Försök igen."
+    }
+  },
+  "music": {
+    "title": "Musik",
+    "genresHeading": "Genrer",
+    "pickGenre": "Välj en genre så fortsätter musiken.",
+    "makingFirst": "Skapar din första låt…",
+    "makingNext": "Skapar nästa låt…",
+    "play": "Spela",
+    "pause": "Pausa",
+    "skip": "Nästa låt",
+    "steerLabel": "Styr",
+    "steerPlaceholder": "Regnig natt, mer piano, ingen sång…",
+    "recent": "Spelade",
+    "problem": {
+      "signIn": "Logga in för att starta musiken. Stella gör varje låt åt dig.",
+      "plan": "Musik ingår i en betalplan.",
+      "limit": "Du har nått din användningsgräns för tillfället.",
+      "seePlans": "Se planer",
+      "failed": "Nästa låt kom inte fram.",
+      "retry": "Försök igen"
+    },
+    "genres": {
+      "lofi": "Lo-fi",
+      "ambient": "Ambient",
+      "jazz": "Jazz",
+      "electronic": "Elektroniskt",
+      "hiphop": "Hiphop",
+      "pop": "Pop",
+      "rock": "Rock",
+      "rnb": "R&B",
+      "classical": "Klassiskt",
+      "synthwave": "Synthwave",
+      "acoustic": "Akustiskt",
+      "cinematic": "Filmmusik"
     }
   }
 }

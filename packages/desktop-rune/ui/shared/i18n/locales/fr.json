@@ -27,7 +27,12 @@
       "moveFailed": "Impossible de déplacer cette vue.",
       "viewsEmptyTitle": "Aucune vue pour l'instant",
       "viewsEmptyBody": "Les rapports, comparatifs et autres vues créés par Stella sont conservés ici.",
-      "emptyBodyWithViews": "Demandez à Stella de vous créer une app, ou ajoutez une de vos vues aux Apps."
+      "emptyBodyWithViews": "Demandez à Stella de vous créer une app, ou ajoutez une de vos vues aux Apps.",
+      "builtIn": {
+        "heading": "Intégrées",
+        "email": "E-mail",
+        "music": "Musique"
+      }
     },
     "chat": {
       "activityPill": {
@@ -4218,6 +4223,41 @@
       "pairingUnfinished": "L’association n’a pas abouti.",
       "saveFailed": "Impossible d'enregistrer cela sur cet appareil. Réessayez.",
       "readFailed": "Impossible de lire les associations de cet appareil. Réessayez."
+    }
+  },
+  "music": {
+    "title": "Musique",
+    "genresHeading": "Genres",
+    "pickGenre": "Choisissez un genre et la musique continue.",
+    "makingFirst": "Création de votre premier morceau…",
+    "makingNext": "Création du morceau suivant…",
+    "play": "Lire",
+    "pause": "Pause",
+    "skip": "Morceau suivant",
+    "steerLabel": "Orienter",
+    "steerPlaceholder": "Nuit pluvieuse, plus de piano, sans voix…",
+    "recent": "Écoutés",
+    "problem": {
+      "signIn": "Connectez-vous pour lancer la musique. Stella crée chaque morceau pour vous.",
+      "plan": "La musique est incluse dans les forfaits payants.",
+      "limit": "Vous avez atteint votre limite d’utilisation pour le moment.",
+      "seePlans": "Voir les forfaits",
+      "failed": "Le morceau suivant n’est pas arrivé.",
+      "retry": "Réessayer"
+    },
+    "genres": {
+      "lofi": "Lo-fi",
+      "ambient": "Ambient",
+      "jazz": "Jazz",
+      "electronic": "Électro",
+      "hiphop": "Hip-hop",
+      "pop": "Pop",
+      "rock": "Rock",
+      "rnb": "R&B",
+      "classical": "Classique",
+      "synthwave": "Synthwave",
+      "acoustic": "Acoustique",
+      "cinematic": "Cinématique"
     }
   }
 }

@@ -27,7 +27,12 @@
       "moveFailed": "Toto zobrazení se nepodařilo přesunout.",
       "viewsEmptyTitle": "Zatím žádná zobrazení",
       "viewsEmptyBody": "Zde se uchovávají přehledy, srovnání a další zobrazení, která Stella vytvoří.",
-      "emptyBodyWithViews": "Požádejte Stellu o aplikaci, nebo přidejte některé ze svých zobrazení do aplikací."
+      "emptyBodyWithViews": "Požádejte Stellu o aplikaci, nebo přidejte některé ze svých zobrazení do aplikací.",
+      "builtIn": {
+        "heading": "Vestavěné",
+        "email": "E-mail",
+        "music": "Hudba"
+      }
     },
     "chat": {
       "activityPill": {
@@ -4277,6 +4282,41 @@
       "pairingUnfinished": "Párování se nedokončilo.",
       "saveFailed": "Na tomto zařízení se to nepodařilo uložit. Zkuste to znovu.",
       "readFailed": "Párování tohoto zařízení se nepodařilo načíst. Zkuste to znovu."
+    }
+  },
+  "music": {
+    "title": "Hudba",
+    "genresHeading": "Žánry",
+    "pickGenre": "Vyberte žánr a hudba bude hrát dál.",
+    "makingFirst": "Vytvářím vaši první skladbu…",
+    "makingNext": "Vytvářím další skladbu…",
+    "play": "Přehrát",
+    "pause": "Pozastavit",
+    "skip": "Další skladba",
+    "steerLabel": "Usměrnit",
+    "steerPlaceholder": "Deštivá noc, víc klavíru, bez zpěvu…",
+    "recent": "Přehrané",
+    "problem": {
+      "signIn": "Přihlaste se a spusťte hudbu. Stella vytvoří každou skladbu pro vás.",
+      "plan": "Hudba je součástí placeného tarifu.",
+      "limit": "Prozatím jste dosáhli limitu využití.",
+      "seePlans": "Zobrazit tarify",
+      "failed": "Další skladba nedorazila.",
+      "retry": "Zkusit znovu"
+    },
+    "genres": {
+      "lofi": "Lo-fi",
+      "ambient": "Ambient",
+      "jazz": "Jazz",
+      "electronic": "Elektronická",
+      "hiphop": "Hip-hop",
+      "pop": "Pop",
+      "rock": "Rock",
+      "rnb": "R&B",
+      "classical": "Klasická",
+      "synthwave": "Synthwave",
+      "acoustic": "Akustická",
+      "cinematic": "Filmová"
     }
   }
 }

@@ -27,7 +27,12 @@
       "moveFailed": "Couldn't move this view.",
       "viewsEmptyTitle": "No views yet",
       "viewsEmptyBody": "Reports, comparisons and other views Stella makes are kept here.",
-      "emptyBodyWithViews": "Ask Stella to build you an app, or add one of your views to Apps."
+      "emptyBodyWithViews": "Ask Stella to build you an app, or add one of your views to Apps.",
+      "builtIn": {
+        "heading": "Built in",
+        "email": "Email",
+        "music": "Music"
+      }
     },
     "chat": {
       "activityPill": {
@@ -4159,6 +4164,41 @@
       "pairingUnfinished": "Pairing didn't finish.",
       "saveFailed": "Couldn't save that on this device. Try again.",
       "readFailed": "Couldn't read this device's pairings. Try again."
+    }
+  },
+  "music": {
+    "title": "Music",
+    "genresHeading": "Genres",
+    "pickGenre": "Pick a genre and the music keeps coming.",
+    "makingFirst": "Making your first song…",
+    "makingNext": "Making the next song…",
+    "play": "Play",
+    "pause": "Pause",
+    "skip": "Next song",
+    "steerLabel": "Guide it",
+    "steerPlaceholder": "Rainy night, more piano, no vocals…",
+    "recent": "Played",
+    "problem": {
+      "signIn": "Sign in to start the music. Stella makes every song for you.",
+      "plan": "Music comes with a paid plan.",
+      "limit": "You’ve reached your usage limit for now.",
+      "seePlans": "See plans",
+      "failed": "The next song didn’t come through.",
+      "retry": "Try again"
+    },
+    "genres": {
+      "lofi": "Lo-fi",
+      "ambient": "Ambient",
+      "jazz": "Jazz",
+      "electronic": "Electronic",
+      "hiphop": "Hip-hop",
+      "pop": "Pop",
+      "rock": "Rock",
+      "rnb": "R&B",
+      "classical": "Classical",
+      "synthwave": "Synthwave",
+      "acoustic": "Acoustic",
+      "cinematic": "Cinematic"
     }
   }
 }

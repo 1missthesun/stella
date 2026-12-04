@@ -16,7 +16,7 @@ import {
   handleMarkTab,
   closeAgentWindow,
   finalizeOwnerTabs,
-  cleanupStaleGroups,
+  releaseLegacyStellaGroups,
   cleanupStaleTabs,
   closeStrayStellaTabs,
 } from "./commands/tabs.js";
@@ -184,7 +184,7 @@ async function ensureOffscreen() {
 ensureOffscreen();
 
 detachLeftoverDebuggers().catch(() => {});
-cleanupStaleGroups();
+releaseLegacyStellaGroups().catch(() => {});
 cleanupStaleTabs();
 
 chrome.alarms.create("stale-tabs", { periodInMinutes: 60 });

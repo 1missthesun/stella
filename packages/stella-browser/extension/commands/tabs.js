@@ -9,7 +9,6 @@ function forget(ownerId = null, tabId = null) {
 }
 
 let agentWindowId = null;
-let stellaGroupId = null;
 const createRecord = () => Object.create(null);
 const UNSAFE_OWNER_IDS = new Set(["__proto__", "prototype", "constructor"]);
 let ownerTabState = createRecord();
@@ -18,24 +17,124 @@ let ownerLeaseHighWater = createRecord();
 let tabViewedAt = createRecord();
 let stateLoaded = false;
 let ensureAgentWindowPromise = null;
-let ensureStellaGroupPromise = null;
 let staleTabCleanupPromise = null;
 const pendingTabAdoptions = new Map();
 
-const STELLA_GROUP_TITLE = "Stella";
-const STELLA_GROUP_COLOR = "pink";
+/** Groups made by extension ≤1.2.17, which put every agent tab in one. */
+const LEGACY_GROUP_TITLE = "Stella";
 const DEFAULT_OWNER_ID = "default";
 const STALE_TAB_TIMEOUT_MS = 24 * 60 * 60 * 1000;
 const VIEW_DWELL_MS = 2_000;
 const AGENT_ACTIVATION_WINDOW_MS = 1_500;
 
-async function updateGroupStyle(groupId) {
+/*
+ * Agent tabs are plain tabs, never grouped: Chrome saves every tab group and
+ * pins it to the bookmarks bar, where it outlives the tabs when Chrome quits.
+ * The ledger is how Stella still knows its own tabs once the owner state in
+ * storage.session is gone (extension update, browser restart).
+ *
+ * live: tabs of this browser run, by id. lost: tabs whose id no longer means
+ * anything (their window closed, or the browser or extension restarted); a
+ * restored tab matches one by exact URL and tab index.
+ */
+const LEDGER_KEY = "stellaTabLedger";
+const LEDGER_RUN_KEY = "stellaTabLedgerRun";
+const LOST_TAB_TTL_MS = 60 * 60 * 1000;
+const LEDGER_REFRESH_DELAY_MS = 500;
+let ledger = { run: null, live: createRecord(), lost: [] };
+let ledgerLoad = null;
+let ledgerRefreshTimer = null;
+
+function sanitizeLedgerEntry(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  if (typeof raw.url !== "string" || !Number.isInteger(raw.index)) return null;
+  return { url: raw.url, index: raw.index };
+}
+
+async function readLedger() {
+  let stored = null;
+  let run = null;
   try {
-    await chrome.tabGroups.update(groupId, {
-      title: STELLA_GROUP_TITLE,
-      color: STELLA_GROUP_COLOR,
-    });
+    stored = (await chrome.storage.local.get(LEDGER_KEY))[LEDGER_KEY];
+    run = (await chrome.storage.session.get(LEDGER_RUN_KEY))[LEDGER_RUN_KEY];
   } catch {}
+  const now = Date.now();
+  const live = createRecord();
+  const lost = [];
+  for (const entry of Array.isArray(stored?.lost) ? stored.lost : []) {
+    const clean = sanitizeLedgerEntry(entry);
+    const lostAt = Number(entry?.lostAt);
+    if (clean && Number.isFinite(lostAt) && now - lostAt < LOST_TAB_TTL_MS) {
+      lost.push({ ...clean, lostAt });
+    }
+  }
+  const sameRun = typeof run === "string" && run === stored?.run;
+  for (const [tabId, entry] of Object.entries(stored?.live ?? {})) {
+    const clean = sanitizeLedgerEntry(entry);
+    if (!clean || !Number.isInteger(Number(tabId))) continue;
+    if (sameRun) live[tabId] = clean;
+    else lost.push({ ...clean, lostAt: now });
+  }
+  ledger = { run: sameRun ? run : crypto.randomUUID(), live, lost };
+  if (!sameRun) {
+    try {
+      await chrome.storage.session.set({ [LEDGER_RUN_KEY]: ledger.run });
+    } catch {}
+    await saveLedger();
+  }
+}
+
+function loadLedger() {
+  ledgerLoad ??= readLedger();
+  return ledgerLoad;
+}
+
+async function saveLedger() {
+  try {
+    await chrome.storage.local.set({ [LEDGER_KEY]: ledger });
+  } catch {}
+}
+
+function ledgerEntry(tab) {
+  return { url: tab.url || tab.pendingUrl || "", index: tab.index };
+}
+
+async function recordStellaTab(tab) {
+  if (!Number.isInteger(tab?.id)) return;
+  await loadLedger();
+  const current = (await getTabIfValid(tab.id)) ?? tab;
+  ledger.live[String(tab.id)] = ledgerEntry(current);
+  await saveLedger();
+}
+
+/** Synchronous once loaded, so no sweep can see the tab between steps. */
+function dropStellaTab(tabId) {
+  if (!Object.hasOwn(ledger.live, String(tabId))) return false;
+  delete ledger.live[String(tabId)];
+  return true;
+}
+
+async function refreshLedgerPositions() {
+  ledgerRefreshTimer = null;
+  await loadLedger();
+  let changed = false;
+  for (const [key, entry] of Object.entries(ledger.live)) {
+    const tab = await getTabIfValid(Number(key));
+    if (!tab || !Object.hasOwn(ledger.live, key)) continue;
+    const next = ledgerEntry(tab);
+    if (next.url !== entry.url || next.index !== entry.index) {
+      ledger.live[key] = next;
+      changed = true;
+    }
+  }
+  if (changed) await saveLedger();
+}
+
+function scheduleLedgerRefresh() {
+  if (ledgerRefreshTimer != null) return;
+  ledgerRefreshTimer = setTimeout(() => {
+    void refreshLedgerPositions().catch(() => {});
+  }, LEDGER_REFRESH_DELAY_MS);
 }
 
 function normalizeOwnerId(ownerId) {
@@ -219,7 +318,6 @@ function getRequestedTabId(command) {
 
 function resetAgentState({ clearLeases = false } = {}) {
   agentWindowId = null;
-  stellaGroupId = null;
   ownerTabState = createRecord();
   tabViewedAt = createRecord();
   if (clearLeases) {
@@ -234,14 +332,12 @@ async function loadState() {
   try {
     const data = await chrome.storage.session.get([
       "agentWindowId",
-      "stellaGroupId",
       "ownerTabState",
       "ownerLeaseState",
       "ownerLeaseHighWater",
       "tabViewedAt",
     ]);
     if (data.agentWindowId != null) agentWindowId = data.agentWindowId;
-    if (data.stellaGroupId != null) stellaGroupId = data.stellaGroupId;
     ownerTabState = sanitizeOwnerTabState(data.ownerTabState);
     ownerLeaseState = sanitizeOwnerLeaseState(data.ownerLeaseState);
     ownerLeaseHighWater = sanitizeOwnerLeaseHighWater(data.ownerLeaseHighWater);
@@ -259,7 +355,6 @@ async function saveState() {
   try {
     await chrome.storage.session.set({
       agentWindowId,
-      stellaGroupId,
       ownerTabState,
       ownerLeaseState,
       ownerLeaseHighWater,
@@ -421,49 +516,6 @@ function forgetOwnedTab(ownerId, tabId) {
   }
 }
 
-async function recoverExistingGroup({ windowId } = {}) {
-  try {
-    const groups = await chrome.tabGroups.query({ title: STELLA_GROUP_TITLE });
-    if (groups.length > 0) {
-      const groupEntries = [];
-      for (const group of groups) {
-        if (windowId != null && group.windowId !== windowId) {
-          continue;
-        }
-        try {
-          const tabs = await chrome.tabs.query({ groupId: group.id });
-          if (tabs.length > 0) {
-            groupEntries.push({ group, tabs });
-          }
-        } catch {}
-      }
-
-      if (groupEntries.length === 0) {
-        return false;
-      }
-
-      groupEntries.sort((left, right) => right.tabs.length - left.tabs.length);
-      const [primary, ...duplicates] = groupEntries;
-      stellaGroupId = primary.group.id;
-      agentWindowId = primary.group.windowId;
-
-      for (const entry of duplicates) {
-        try {
-          await chrome.tabs.group({
-            tabIds: entry.tabs.map((tab) => tab.id),
-            groupId: stellaGroupId,
-          });
-        } catch {}
-      }
-
-      await updateGroupStyle(stellaGroupId);
-      await saveState();
-      return true;
-    }
-  } catch {}
-  return false;
-}
-
 async function getReusableWindowId() {
   try {
     const lastFocused = await chrome.windows.getLastFocused({
@@ -485,6 +537,14 @@ async function getReusableWindowId() {
   return null;
 }
 
+async function ownedTabWindowId() {
+  for (const tabId of getOwnedTabIds()) {
+    const tab = await getTabIfValid(tabId);
+    if (Number.isInteger(tab?.windowId)) return tab.windowId;
+  }
+  return null;
+}
+
 async function ensureAgentWindowInternal() {
   await loadState();
 
@@ -493,36 +553,15 @@ async function ensureAgentWindowInternal() {
       await chrome.windows.get(agentWindowId);
     } catch {
       agentWindowId = null;
-      stellaGroupId = null;
     }
   }
 
-  if (stellaGroupId != null) {
-    try {
-      await chrome.tabGroups.get(stellaGroupId);
-    } catch {
-      stellaGroupId = null;
+  if (getOwnedTabIds().size > 0) {
+    agentWindowId ??= await ownedTabWindowId();
+    if (agentWindowId != null) {
+      await saveState();
+      return agentWindowId;
     }
-  }
-
-  const hasOwnedTabs = getOwnedTabIds().size > 0;
-  if (hasOwnedTabs && (agentWindowId == null || stellaGroupId == null)) {
-    if (await recoverExistingGroup()) {
-      try {
-        await chrome.windows.get(agentWindowId);
-      } catch {
-        agentWindowId = null;
-        stellaGroupId = null;
-      }
-    }
-  }
-
-  if (hasOwnedTabs && agentWindowId != null) {
-    if (stellaGroupId != null) {
-      await updateGroupStyle(stellaGroupId);
-    }
-    await saveState();
-    return agentWindowId;
   }
 
   const reusableWindowId = await getReusableWindowId();
@@ -544,48 +583,6 @@ async function ensureAgentWindow() {
     ensureAgentWindowPromise = null;
   });
   return ensureAgentWindowPromise;
-}
-
-async function addToStellaGroupInternal(tabId) {
-  await loadState();
-
-  if (stellaGroupId != null) {
-    try {
-      await chrome.tabGroups.get(stellaGroupId);
-    } catch {
-      stellaGroupId = null;
-    }
-  }
-
-  if (stellaGroupId == null) {
-    await recoverExistingGroup({ windowId: agentWindowId });
-  }
-
-  if (stellaGroupId != null) {
-    await chrome.tabs.group({ tabIds: [tabId], groupId: stellaGroupId });
-  } else {
-    const groupId = await chrome.tabs.group({
-      tabIds: [tabId],
-      createProperties: { windowId: agentWindowId },
-    });
-    await updateGroupStyle(groupId);
-    stellaGroupId = groupId;
-    await saveState();
-  }
-}
-
-async function addToStellaGroup(tabId) {
-  const previous = ensureStellaGroupPromise ?? Promise.resolve();
-  const run = previous
-    .catch(() => {})
-    .then(() => addToStellaGroupInternal(tabId))
-    .finally(() => {
-      if (ensureStellaGroupPromise === run) {
-        ensureStellaGroupPromise = null;
-      }
-    });
-  ensureStellaGroupPromise = run;
-  return ensureStellaGroupPromise;
 }
 
 async function getTabIfValid(tabId) {
@@ -674,7 +671,7 @@ async function createOwnerTab(ownerId, url = "about:blank") {
   state.activeTabId = tab.id;
   touchOwnerTab(ownerId, tab.id);
   await saveState();
-  await addToStellaGroup(tab.id);
+  await recordStellaTab(tab);
   return tab;
 }
 
@@ -725,10 +722,8 @@ async function adoptChildTab(tab, sourceTabId = null) {
   state.activeTabId = childTab.id;
   touchOwnerTab(ownerId, childTab.id);
 
-  try {
-    await addToStellaGroup(childTab.id);
-  } catch {}
   await saveState();
+  await recordStellaTab(childTab);
   return true;
 }
 
@@ -789,14 +784,6 @@ async function resolveActiveTab(command) {
     }
 
     state.activeTabId = requestedTab.id;
-    if (stellaGroupId != null && requestedTab.groupId !== stellaGroupId) {
-      try {
-        await chrome.tabs.group({
-          tabIds: [requestedTab.id],
-          groupId: stellaGroupId,
-        });
-      } catch {}
-    }
     touchOwnerTab(ownerId, requestedTab.id);
     await saveState();
     return requestedTab;
@@ -805,14 +792,6 @@ async function resolveActiveTab(command) {
   if (state.activeTabId != null) {
     const activeTab = tabs.find((tab) => tab.id === state.activeTabId);
     if (activeTab) {
-      if (stellaGroupId != null && activeTab.groupId !== stellaGroupId) {
-        try {
-          await chrome.tabs.group({
-            tabIds: [activeTab.id],
-            groupId: stellaGroupId,
-          });
-        } catch {}
-      }
       touchOwnerTab(ownerId, activeTab.id);
       await saveState();
       return activeTab;
@@ -831,13 +810,6 @@ async function resolveActiveTab(command) {
 
 async function cleanupStaleTabsInternal({ now = Date.now() } = {}) {
   await loadState();
-
-  if (agentWindowId != null && stellaGroupId != null) {
-    try {
-      await chrome.windows.get(agentWindowId);
-      await chrome.tabGroups.get(stellaGroupId);
-    } catch {}
-  }
 
   const staleCutoff = now - STALE_TAB_TIMEOUT_MS;
   const staleTabIds = [];
@@ -918,20 +890,39 @@ export async function cleanupStaleTabs(options) {
   return staleTabCleanupPromise;
 }
 
-export async function cleanupStaleGroups() {
+/**
+ * Ungroups any "Stella" group left by extension 1.2.17 or older. Its tabs join
+ * the ledger, so the stray sweep closes or releases them as it always did, and
+ * the saved group Chrome pinned for it goes once its last tab leaves.
+ */
+export async function releaseLegacyStellaGroups() {
+  let groups = [];
   try {
-    const allGroups = await chrome.tabGroups.query({});
-    for (const group of allGroups) {
-      if (!group.title || group.title === "") {
-        try {
-          const tabs = await chrome.tabs.query({ groupId: group.id });
-          if (tabs.length > 0) {
-            await chrome.tabs.ungroup(tabs.map((tab) => tab.id));
-          }
-        } catch {}
-      }
-    }
+    groups = await chrome.tabGroups.query({ title: LEGACY_GROUP_TITLE });
   } catch {}
+  if (groups.length === 0) return { released: 0 };
+  await loadLedger();
+  let released = 0;
+  for (const group of groups) {
+    let tabs = [];
+    try {
+      tabs = await chrome.tabs.query({ groupId: group.id });
+    } catch {}
+    tabs = tabs.filter((tab) => Number.isInteger(tab.id));
+    if (tabs.length === 0) continue;
+    try {
+      await chrome.tabs.ungroup(tabs.map((tab) => tab.id));
+    } catch {
+      continue;
+    }
+    for (const tab of tabs) ledger.live[String(tab.id)] = ledgerEntry(tab);
+    released += tabs.length;
+  }
+  if (released > 0) {
+    await saveLedger();
+    scheduleLedgerRefresh();
+  }
+  return { released };
 }
 
 async function validateAgentWindowAfterClose() {
@@ -941,7 +932,6 @@ async function validateAgentWindowAfterClose() {
     await chrome.windows.get(agentWindowId);
   } catch {
     agentWindowId = null;
-    stellaGroupId = null;
     await saveState();
   }
 }
@@ -989,6 +979,7 @@ export async function finalizeOwnerTabs(command, keep = command?.keep ?? []) {
   await assertCurrentOwnerLease(command);
   const ownerId = getCommandOwnerId(command);
   const tabs = await getOwnerTabs(ownerId);
+  await loadLedger();
   const ownedTabIds = new Set(tabs.map((tab) => tab.id));
   if (
     command?.preserveMarked !== undefined &&
@@ -1026,6 +1017,7 @@ export async function finalizeOwnerTabs(command, keep = command?.keep ?? []) {
     try {
       await assertCurrentOwnerLease(command);
       await chrome.tabs.remove(tabId);
+      dropStellaTab(tabId);
       forgetOwnedTab(ownerId, tabId);
     } catch (error) {
       failures.push({ tabId, operation: "close", error });
@@ -1035,7 +1027,7 @@ export async function finalizeOwnerTabs(command, keep = command?.keep ?? []) {
   for (const tabId of releasedTabIds) {
     try {
       await assertCurrentOwnerLease(command);
-      await chrome.tabs.ungroup([tabId]);
+      dropStellaTab(tabId);
       forgetOwnedTab(ownerId, tabId);
     } catch (error) {
       failures.push({ tabId, operation: "release", error });
@@ -1043,6 +1035,7 @@ export async function finalizeOwnerTabs(command, keep = command?.keep ?? []) {
   }
 
   await saveState();
+  await saveLedger();
   await validateAgentWindowAfterClose();
   if (failures.length > 0) {
     const details = failures
@@ -1126,31 +1119,56 @@ chrome.windows.onFocusChanged.addListener((windowId) => {
     .catch(() => {});
 });
 
-export async function closeStrayStellaTabs() {
+/**
+ * Closes Stella's tabs that no task owns any more (the owner state went with an
+ * extension update or browser restart). A tab in front of the user is theirs
+ * now and is only forgotten.
+ */
+export async function closeStrayStellaTabs({ now = Date.now() } = {}) {
+  await releaseLegacyStellaGroups();
   await loadState();
   await awaitPendingTabAdoptions();
+  await loadLedger();
   const owned = getOwnedTabIds();
-  let groups = [];
-  try {
-    groups = await chrome.tabGroups.query({ title: STELLA_GROUP_TITLE });
-  } catch {}
   const closing = [];
   const releasing = [];
-  for (const group of groups) {
+  const sort = (tab) => (tab.active ? releasing : closing).push(tab.id);
+
+  for (const key of Object.keys(ledger.live)) {
+    const tabId = Number(key);
+    if (owned.has(tabId)) continue;
+    const tab = await getTabIfValid(tabId);
+    if (tab) sort(tab);
+    else delete ledger.live[key];
+  }
+
+  if (ledger.lost.length > 0) {
     let tabs = [];
     try {
-      tabs = await chrome.tabs.query({ groupId: group.id });
+      tabs = await chrome.tabs.query({});
     } catch {}
-    for (const tab of tabs) {
-      if (!Number.isInteger(tab.id) || owned.has(tab.id)) continue;
-      (tab.active ? releasing : closing).push(tab.id);
-    }
+    const claimed = new Set([...owned, ...Object.keys(ledger.live).map(Number)]);
+    ledger.lost = ledger.lost.filter((entry) => {
+      const restored = entry.url
+        ? tabs.find(
+            (tab) =>
+              !claimed.has(tab.id) &&
+              !tab.pinned &&
+              tab.index === entry.index &&
+              (tab.url || tab.pendingUrl) === entry.url,
+          )
+        : null;
+      if (restored) {
+        claimed.add(restored.id);
+        sort(restored);
+        return false;
+      }
+      return now - entry.lostAt < LOST_TAB_TTL_MS;
+    });
   }
-  if (releasing.length > 0) {
-    try {
-      await chrome.tabs.ungroup(releasing);
-    } catch {}
-  }
+
+  for (const tabId of [...closing, ...releasing]) dropStellaTab(tabId);
+  await saveLedger();
   if (closing.length > 0) {
     try {
       await chrome.tabs.remove(closing);
@@ -1271,6 +1289,8 @@ export async function handleTabClose(command) {
   try {
     await chrome.tabs.remove(tab.id);
   } catch {}
+  await loadLedger();
+  if (dropStellaTab(tab.id)) await saveLedger();
   forget(ownerId, tab.id);
 
   state.tabIds = state.tabIds.filter((tabId) => tabId !== tab.id);
@@ -1314,6 +1334,20 @@ chrome.webNavigation?.onCreatedNavigationTarget?.addListener((details) => {
 
 chrome.tabs.onRemoved.addListener((tabId, removeInfo) => {
   void (async () => {
+    await loadLedger();
+    const entry = ledger.live[String(tabId)];
+    if (entry) {
+      delete ledger.live[String(tabId)];
+      // A closing window can come back (reopen, quit and restore); keep the
+      // tab findable by where it was.
+      if (removeInfo.isWindowClosing) {
+        ledger.lost.push({ ...entry, lostAt: Date.now() });
+      }
+      await saveLedger();
+    }
+    scheduleLedgerRefresh();
+  })().catch(() => {});
+  void (async () => {
     await loadState();
 
     let changed = false;
@@ -1342,7 +1376,6 @@ chrome.tabs.onRemoved.addListener((tabId, removeInfo) => {
 
     if (removeInfo.windowId === agentWindowId && removeInfo.isWindowClosing) {
       agentWindowId = null;
-      stellaGroupId = null;
       changed = true;
     }
 
@@ -1353,6 +1386,15 @@ chrome.tabs.onRemoved.addListener((tabId, removeInfo) => {
 });
 
 chrome.tabs.onReplaced.addListener((addedTabId, removedTabId) => {
+  void (async () => {
+    await loadLedger();
+    const entry = ledger.live[String(removedTabId)];
+    if (!entry) return;
+    delete ledger.live[String(removedTabId)];
+    ledger.live[String(addedTabId)] = entry;
+    await saveLedger();
+    scheduleLedgerRefresh();
+  })().catch(() => {});
   void (async () => {
     await loadState();
     let changed = false;
@@ -1381,6 +1423,31 @@ chrome.windows.onRemoved.addListener((windowId) => {
   if (windowId !== agentWindowId) return;
 
   agentWindowId = null;
-  stellaGroupId = null;
   void saveState();
 });
+
+chrome.tabs.onCreated.addListener(scheduleLedgerRefresh);
+chrome.tabs.onMoved.addListener(scheduleLedgerRefresh);
+chrome.tabs.onAttached.addListener(scheduleLedgerRefresh);
+chrome.tabs.onDetached.addListener(scheduleLedgerRefresh);
+chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
+  if (changeInfo.url === undefined) return;
+  void loadLedger().then(() => {
+    if (Object.hasOwn(ledger.live, String(tabId))) scheduleLedgerRefresh();
+  });
+});
+
+void loadLedger();
+
+let legacyGroupRelease = null;
+function releaseLegacyGroupSoon(group) {
+  if (group?.title !== LEGACY_GROUP_TITLE || legacyGroupRelease) return;
+  legacyGroupRelease = new Promise((resolve) => setTimeout(resolve, 250))
+    .then(releaseLegacyStellaGroups)
+    .catch(() => {})
+    .finally(() => {
+      legacyGroupRelease = null;
+    });
+}
+chrome.tabGroups?.onCreated?.addListener(releaseLegacyGroupSoon);
+chrome.tabGroups?.onUpdated?.addListener(releaseLegacyGroupSoon);

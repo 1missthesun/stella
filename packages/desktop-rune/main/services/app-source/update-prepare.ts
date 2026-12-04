@@ -425,7 +425,7 @@ export class UpdatePreparer {
       } else {
         // A version that relaunches Stella without new packages: its check builds the boot bundles too.
         const keepBootBundles =
-          needsHostBuild && !install ? { into: path.join(dir, "boot-bundles"), env: launchEnv(), log: this.log } : undefined;
+          cls.mode === "restart" && !install ? { into: path.join(dir, "boot-bundles"), env: launchEnv(), log: this.log } : undefined;
         if (checked) {
           steps.enter("check");
           gate = await checkMergedUpdate(cwd, to, this.scratch, this.log, { ...options, keepBootBundles });

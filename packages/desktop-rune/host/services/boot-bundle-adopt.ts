@@ -10,9 +10,9 @@
 // Stamps are a file's mtime and size, which differ between the two copies, so the build records
 // what each stamp was taken from (`recordBuildInputs`: a file's sha256, a folder's names) and the
 // copy taking it over checks those against its own files before stamping them afresh
-// (`adoptBuild`). A folder of the scratch tree may lack entries the version has: the scratch tree
-// leaves out apps the desktop build never reads (update-gate.ts SCRATCH_SKIP_PREFIXES); any other
-// difference, a missing entry or one the version doesn't have, keeps the build out.
+// (`adoptBuild`). A folder of the scratch tree may lack entries the version has inside the subtrees
+// the scratch tree left out, apps the desktop build never reads (update-gate.ts
+// SCRATCH_SKIP_PREFIXES); any other difference, a missing entry or an extra one, keeps the build out.
 
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -80,6 +80,10 @@ export async function adoptBuild(from: string, to: string, inVersion: (relative:
     const input = inputs[key];
     if (!input) return no(`${key} was not recorded`);
     const file = pathOf(key);
+    // Stamped before it is read and checked again after, so a file replaced meanwhile can't get the
+    // stamp of content this build wasn't made from.
+    const stamp = stampOfSync(file);
+    if (!stamp) return no(`${key} is missing`);
     if ("names" in input) {
       const names = stampedNamesSync(file);
       if (!names) return no(`${key} is missing`);
@@ -98,8 +102,7 @@ export async function adoptBuild(from: string, to: string, inVersion: (relative:
       }
       if (sha !== input.sha256) return no(`${key} differs`);
     }
-    const stamp = stampOfSync(file);
-    if (!stamp) return no(`${key} is missing`);
+    if (stampOfSync(file) !== stamp) return no(`${key} changed while it was checked`);
     stamps[key] = stamp;
   }
   const [folder, ...rest] = manifest.file.split("/");
@@ -109,7 +112,9 @@ export async function adoptBuild(from: string, to: string, inVersion: (relative:
   try {
     await cp(path.join(from, folder), target, { recursive: true, errorOnExist: true, force: false });
   } catch (error) {
-    await rm(target, { recursive: true, force: true }).catch(() => {});
+    // A folder of that name that was already there is not this copy's to remove.
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code !== "ERR_FS_CP_EEXIST" && code !== "EEXIST") await rm(target, { recursive: true, force: true }).catch(() => {});
     return no(`copying the build failed: ${error instanceof Error ? error.message : String(error)}`);
   }
   await recordBuild(to, folder, rest.join("/"), manifest.key, stamps);

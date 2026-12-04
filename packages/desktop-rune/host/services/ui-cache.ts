@@ -8,7 +8,7 @@ import { buildFolder, currentBuild, discardFolder, recordBuild, stampAll, stampO
 import { uiBuildMode } from "./ui-mode";
 
 export const UI_CACHE_DIR = path.resolve(import.meta.dir, "../../.cache/ui");
-const BUILD_TOOLS = ["../vite-compat.ts", "ui-build-child.ts", "ui-modules-build.ts", "ui-modules-format.ts", "ui-cache.ts", "source-stamps.ts", "ui-env.ts", "ui-mode.ts", "../../tsconfig.build.json", "../../../../scripts/lib/module-paths.mjs"].map((f) => path.resolve(import.meta.dir, f));
+const BUILD_TOOLS = ["../vite-compat.ts", "workspace-packages.ts", "ui-build-child.ts", "ui-modules-build.ts", "ui-modules-format.ts", "ui-cache.ts", "source-stamps.ts", "ui-env.ts", "ui-mode.ts", "../../tsconfig.build.json", "../../../../scripts/lib/module-paths.mjs"].map((f) => path.resolve(import.meta.dir, f));
 
 /** `modules`: the boot file holds the UI as separate modules (ui-modules-build.ts), not one bundle. */
 export type UiCacheSpec = { entry: string; tsconfig: string; external: string[]; modules?: boolean };

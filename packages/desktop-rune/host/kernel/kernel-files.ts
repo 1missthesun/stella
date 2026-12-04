@@ -115,6 +115,7 @@ export function isChildBuildScriptPath(repoRelPath: string): boolean {
     norm === `${RUNE_PREFIX}host/services/host-swap-child.ts` ||
     norm === `${RUNE_PREFIX}host/services/host-bundle-build.ts` ||
     norm === `${RUNE_PREFIX}host/services/host-bundle-plugin.ts` ||
+    norm === `${RUNE_PREFIX}host/services/workspace-packages.ts` ||
     norm === `${RUNE_PREFIX}host/vite-compat.ts`
   );
 }

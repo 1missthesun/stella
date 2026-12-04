@@ -47,12 +47,27 @@ export const pidIsAlive = (pid: number | null | undefined): boolean => {
   }
 };
 
+const isLinuxZombie = (pid: number): boolean => {
+  if (process.platform !== "linux" || !validPid(pid)) return false;
+  try {
+    const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+    const closeParen = stat.lastIndexOf(")");
+    if (closeParen < 0) return false;
+    const state = stat.charAt(closeParen + 2);
+    return state === "Z" || state === "X";
+  } catch {
+    return false;
+  }
+};
+
 export const processStartedAtMs = (pid: number): number | null => {
   if (!validPid(pid)) return null;
   try {
     if (process.platform === "linux") {
       const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
-      const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+      const closeParen = stat.lastIndexOf(")");
+      if (closeParen < 0) return null;
+      const fields = stat.slice(closeParen + 2).split(" ");
       const ticks = Number(fields[19]);
       const bootMs = readLinuxBootTimeMs();
       return Number.isFinite(ticks) && bootMs !== null
@@ -83,7 +98,7 @@ export const captureProcessIdentity = (pid: number): ProcessIdentity => ({
 export const processIdentityIsLive = (
   identity: ProcessIdentity | null | undefined,
 ): boolean => {
-  if (!identity || !pidIsAlive(identity.pid)) return false;
+  if (!identity || !pidIsAlive(identity.pid) || isLinuxZombie(identity.pid)) return false;
   if (identity.startedAtMs === null) return true;
   const current = processStartedAtMs(identity.pid);
   if (current === null) return process.platform === "win32";
@@ -92,9 +107,12 @@ export const processIdentityIsLive = (
 
 export const pidCommandLine = (pid: number): string | null => {
   if (!validPid(pid) || process.platform === "win32") return null;
+  if (process.platform === "linux") {
+    return readProcessCommand(pid);
+  }
   try {
     return (
-      execFileSync("ps", ["-p", String(pid), "-o", "command="], {
+      execFileSync("ps", ["-ww", "-p", String(pid), "-o", "command="], {
         encoding: "utf8",
         stdio: ["ignore", "pipe", "ignore"],
         timeout: 2_000,
@@ -145,7 +163,8 @@ export const terminateOwnedProcess = async (
   graceMs: number,
   reason: string,
 ): Promise<boolean> => {
-  if (!pidIsAlive(pid)) return true;
+  const isRunning = () => pidIsAlive(pid) && !isLinuxZombie(pid);
+  if (!isRunning()) return true;
   const identity = readProcessIdentity(pid);
   const command = readProcessCommand(pid);
   const log = (signal: NodeJS.Signals, outcome: SignalOutcome, detail?: string) =>
@@ -158,15 +177,15 @@ export const terminateOwnedProcess = async (
     process.kill(pid, "SIGTERM");
     log("SIGTERM", "sent");
   } catch (error) {
-    log("SIGTERM", pidIsAlive(pid) ? "failed" : "gone", String(error));
-    return !pidIsAlive(pid);
+    log("SIGTERM", isRunning() ? "failed" : "gone", String(error));
+    return !isRunning();
   }
   const deadline = performance.now() + graceMs;
   while (performance.now() < deadline) {
-    if (!pidIsAlive(pid)) return true;
+    if (!isRunning()) return true;
     await delay(25);
   }
-  if (!pidIsAlive(pid)) return true;
+  if (!isRunning()) return true;
   if (identity !== null && readProcessIdentity(pid) !== identity) return true;
   if (!stillOwned()) {
     log("SIGKILL", "mismatch", "ownership check failed after SIGTERM");
@@ -176,7 +195,7 @@ export const terminateOwnedProcess = async (
     process.kill(pid, "SIGKILL");
     log("SIGKILL", "sent");
   } catch (error) {
-    log("SIGKILL", pidIsAlive(pid) ? "failed" : "gone", String(error));
+    log("SIGKILL", isRunning() ? "failed" : "gone", String(error));
   }
-  return !pidIsAlive(pid);
+  return !isRunning();
 };

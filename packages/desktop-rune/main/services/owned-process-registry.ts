@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import {
   mkdirSync,
   readdirSync,
@@ -7,15 +7,21 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
+import { readdir, readFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { promisify } from "node:util";
+import { readProcessParent } from "@stella/node-shared/shared/process-identity";
 import {
   captureProcessIdentity,
   pidCommandLine,
+  pidIsAlive,
   processIdentityIsLive,
   terminateOwnedProcess,
   type ProcessIdentity,
 } from "./process-identity.js";
+
+const execFileAsync = promisify(execFile);
 
 export type OwnedProcessKind = "stella-browser-daemon";
 
@@ -29,6 +35,12 @@ type OwnedProcessRecord = Readonly<{
   owner: ProcessIdentity;
   ownerAppDir: string | null;
   recordedAtMs: number;
+}>;
+
+type LegacyBrowserDaemon = Readonly<{
+  pid: number;
+  executable: string;
+  session: string;
 }>;
 
 const realHomeDir = () => {
@@ -155,6 +167,8 @@ export type OwnedProcessReapResult = Readonly<{
   dropped: number[];
 }>;
 
+const STALE_TEMP_PATTERN = /^\d+\.json\.(\d+)\.tmp$/;
+
 export const reapOrphanedOwnedProcesses = async (
   graceMs = 2_000,
 ): Promise<OwnedProcessReapResult> => {
@@ -162,15 +176,23 @@ export const reapOrphanedOwnedProcesses = async (
   const keptLive: number[] = [];
   const dropped: number[] = [];
   if (process.platform === "win32") return { reaped, keptLive, dropped };
+  const dir = ownedProcessRegistryDir();
   let entries: string[];
   try {
-    entries = readdirSync(ownedProcessRegistryDir());
+    entries = readdirSync(dir);
   } catch {
     return { reaped, keptLive, dropped };
   }
+  const toReap: Array<{ file: string; record: OwnedProcessRecord }> = [];
   for (const entry of entries) {
-    if (!entry.endsWith(".json")) continue;
-    const file = path.join(ownedProcessRegistryDir(), entry);
+    const file = path.join(dir, entry);
+    if (!entry.endsWith(".json")) {
+      const tmpMatch = STALE_TEMP_PATTERN.exec(entry);
+      if (tmpMatch && !pidIsAlive(Number(tmpMatch[1]))) {
+        rmSync(file, { force: true });
+      }
+      continue;
+    }
     const record = readRecord(file);
     if (!record) {
       rmSync(file, { force: true });
@@ -185,19 +207,26 @@ export const reapOrphanedOwnedProcesses = async (
       keptLive.push(record.pid);
       continue;
     }
-    const stopped = await terminateOwnedProcess(
-      record.pid,
-      () => stillTheRecordedProcess(record),
-      graceMs,
-      "reaping an owned process whose owning Stella is gone",
+    toReap.push({ file, record });
+  }
+  if (toReap.length > 0) {
+    await Promise.all(
+      toReap.map(async ({ file, record }) => {
+        const stopped = await terminateOwnedProcess(
+          record.pid,
+          () => stillTheRecordedProcess(record),
+          graceMs,
+          "reaping an owned process whose owning Stella is gone",
+        );
+        if (stopped) {
+          reaped.push(record.pid);
+          rmSync(file, { force: true });
+          console.warn(
+            `[owned-processes] Stopped orphaned ${record.kind} ${record.pid} (owner ${record.owner.pid} is gone; app ${record.ownerAppDir ?? "unknown"}).`,
+          );
+        }
+      }),
     );
-    if (stopped) {
-      reaped.push(record.pid);
-      rmSync(file, { force: true });
-      console.warn(
-        `[owned-processes] Stopped orphaned ${record.kind} ${record.pid} (owner ${record.owner.pid} is gone; app ${record.ownerAppDir ?? "unknown"}).`,
-      );
-    }
   }
   return { reaped, keptLive, dropped };
 };
@@ -219,14 +248,99 @@ const LEGACY_DAEMON_PATTERN =
   /(?:^|\s)(\S*\/stella-browser(?:-[a-z0-9-]+)?)\s+service\s+run\s+--session\s+(stella-app-bridge|agent-[0-9a-f]{32})(?:\s|$)/;
 
 /** A Stella app that spawns browser daemons: Electron's main process, or the Rune host (bun running
- *  `packages/desktop-rune/host/`). A daemon under one is that instance's, whatever registry it wrote to:
- *  a test copy or preview with its own runtime dir can't see another install's registry. */
-const STELLA_APP_PARENT_PATTERN = /electron|\/packages\/desktop-rune\/host\//i;
+ *  `packages/desktop-rune/host/` or its compiled `host-bundle`). A daemon under one is that
+ *  instance's, whatever registry it wrote to: a test copy or preview with its own runtime dir
+ *  can't see another install's registry. */
+const STELLA_APP_PARENT_PATTERN = /electron|\/packages\/desktop-rune\/host\/|host-bundle/i;
+const SUBREAPER_PARENT_PATTERN = /(^|\/)systemd(\s|$)/;
 
-export const findLegacyOrphanedBrowserDaemons = (): Array<
-  Readonly<{ pid: number; executable: string; session: string }>
-> => {
+/** Positive orphan check for a legacy daemon's parent: returns true ONLY when adopted by PID 1,
+ *  the parent is confirmed dead, or the parent is positively read as a systemd subreaper (never
+ *  when PPID or a live parent's command line is unreadable). */
+const isOrphanedParent = (
+  ppid: number | null,
+  readParentCmd: (pid: number) => string | null,
+): boolean => {
+  if (ppid === null || !Number.isInteger(ppid) || ppid <= 0) return false;
+  if (ppid === 1) return true;
+  if (!pidIsAlive(ppid)) return true;
+  const parentCommand = readParentCmd(ppid);
+  if (parentCommand === null) return false;
+  if (STELLA_APP_PARENT_PATTERN.test(parentCommand)) return false;
+  return process.platform === "linux" && SUBREAPER_PARENT_PATTERN.test(parentCommand);
+};
+
+const parseLegacyDaemonsFromPs = (
+  output: string,
+  registered: ReadonlySet<number>,
+): LegacyBrowserDaemon[] => {
+  const rows = output
+    .split("\n")
+    .map((line) => line.trim().match(/^(\d+)\s+(\d+)\s+(.+)$/))
+    .filter((match): match is RegExpMatchArray => Boolean(match))
+    .map((match) => ({
+      pid: Number(match[1]),
+      ppid: Number(match[2]),
+      command: match[3]!,
+    }));
+  const commandByPid = new Map(rows.map((row) => [row.pid, row.command]));
+  const found: LegacyBrowserDaemon[] = [];
+  for (const row of rows) {
+    if (row.pid === process.pid || registered.has(row.pid)) continue;
+    const match = LEGACY_DAEMON_PATTERN.exec(row.command);
+    if (!match) continue;
+    if (!isOrphanedParent(row.ppid, (pid) => commandByPid.get(pid) ?? null)) continue;
+    found.push({ pid: row.pid, executable: match[1]!, session: match[2]! });
+  }
+  return found;
+};
+
+/** Fast Linux /proc scan: checks /proc/<pid>/stat comm first and only reads cmdline for stella-browser processes. */
+const findLegacyDaemonsLinux = (
+  registered: ReadonlySet<number>,
+): LegacyBrowserDaemon[] => {
+  let entries: string[];
+  try {
+    entries = readdirSync("/proc");
+  } catch {
+    return [];
+  }
+  const found: LegacyBrowserDaemon[] = [];
+  for (const name of entries) {
+    const first = name.charCodeAt(0);
+    if (first < 48 || first > 57) continue;
+    const pid = Number(name);
+    if (!Number.isInteger(pid) || pid <= 0 || pid === process.pid || registered.has(pid)) {
+      continue;
+    }
+    try {
+      const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+      const openParen = stat.indexOf("(");
+      const closeParen = stat.lastIndexOf(")");
+      if (openParen < 0 || closeParen <= openParen) continue;
+      const comm = stat.slice(openParen + 1, closeParen);
+      // Linux comm is truncated to 15 chars ("stella-browser" is 14 chars).
+      if (!comm.startsWith("stella-browser")) continue;
+      const command = pidCommandLine(pid);
+      if (!command) continue;
+      const match = LEGACY_DAEMON_PATTERN.exec(command);
+      if (!match) continue;
+      const ppid = Number(stat.slice(closeParen + 2).split(" ")[1]);
+      if (!isOrphanedParent(Number.isInteger(ppid) ? ppid : null, pidCommandLine)) continue;
+      found.push({ pid, executable: match[1]!, session: match[2]! });
+    } catch {
+      // Process exited during scan.
+    }
+  }
+  return found;
+};
+
+export const findLegacyOrphanedBrowserDaemons = (): LegacyBrowserDaemon[] => {
   if (process.platform === "win32") return [];
+  const registered = registeredPids();
+  if (process.platform === "linux") {
+    return findLegacyDaemonsLinux(registered);
+  }
   let output: string;
   try {
     output = execFileSync("ps", ["-axo", "pid=,ppid=,command="], {
@@ -238,51 +352,117 @@ export const findLegacyOrphanedBrowserDaemons = (): Array<
   } catch {
     return [];
   }
-  const rows = output
-    .split("\n")
-    .map((line) => line.trim().match(/^(\d+)\s+(\d+)\s+(.+)$/))
-    .filter((match): match is RegExpMatchArray => Boolean(match))
-    .map((match) => ({
-      pid: Number(match[1]),
-      ppid: Number(match[2]),
-      command: match[3]!,
-    }));
-  const commandByPid = new Map(rows.map((row) => [row.pid, row.command]));
-  const registered = registeredPids();
-  const found: Array<{ pid: number; executable: string; session: string }> = [];
-  for (const row of rows) {
-    if (row.pid === process.pid || registered.has(row.pid)) continue;
-    const match = LEGACY_DAEMON_PATTERN.exec(row.command);
-    if (!match) continue;
-    const parentCommand = row.ppid > 1 ? commandByPid.get(row.ppid) : undefined;
-    if (parentCommand && STELLA_APP_PARENT_PATTERN.test(parentCommand)) continue;
-    found.push({ pid: row.pid, executable: match[1]!, session: match[2]! });
+  return parseLegacyDaemonsFromPs(output, registered);
+};
+
+const PROC_SCAN_BATCH = 64;
+
+/** Non-blocking batched Linux /proc scan for async callers (`reapLegacyOrphanedBrowserDaemons`). */
+const findLegacyDaemonsLinuxAsync = async (
+  registered: ReadonlySet<number>,
+): Promise<LegacyBrowserDaemon[]> => {
+  let entries: string[];
+  try {
+    entries = await readdir("/proc");
+  } catch {
+    return [];
+  }
+  const pids: number[] = [];
+  for (const name of entries) {
+    const first = name.charCodeAt(0);
+    if (first < 48 || first > 57) continue;
+    const pid = Number(name);
+    if (Number.isInteger(pid) && pid > 0 && pid !== process.pid && !registered.has(pid)) {
+      pids.push(pid);
+    }
+  }
+  const found: LegacyBrowserDaemon[] = [];
+  for (let i = 0; i < pids.length; i += PROC_SCAN_BATCH) {
+    const batch = pids.slice(i, i + PROC_SCAN_BATCH);
+    const stats = await Promise.all(
+      batch.map((pid) => readFile(`/proc/${pid}/stat`, "utf8").catch(() => null)),
+    );
+    for (let j = 0; j < batch.length; j++) {
+      const stat = stats[j];
+      if (!stat) continue;
+      const openParen = stat.indexOf("(");
+      const closeParen = stat.lastIndexOf(")");
+      if (openParen < 0 || closeParen <= openParen) continue;
+      const comm = stat.slice(openParen + 1, closeParen);
+      if (!comm.startsWith("stella-browser")) continue;
+      const pid = batch[j]!;
+      const command = pidCommandLine(pid);
+      if (!command) continue;
+      const match = LEGACY_DAEMON_PATTERN.exec(command);
+      if (!match) continue;
+      const ppid = Number(stat.slice(closeParen + 2).split(" ")[1]);
+      if (!isOrphanedParent(Number.isInteger(ppid) ? ppid : null, pidCommandLine)) continue;
+      found.push({ pid, executable: match[1]!, session: match[2]! });
+    }
   }
   return found;
+};
+
+const findLegacyOrphanedBrowserDaemonsAsync = async (): Promise<
+  LegacyBrowserDaemon[]
+> => {
+  if (process.platform === "win32") return [];
+  const registered = registeredPids();
+  if (process.platform === "linux") {
+    return findLegacyDaemonsLinuxAsync(registered);
+  }
+  try {
+    const { stdout } = await execFileAsync("ps", ["-axo", "pid=,ppid=,command="], {
+      encoding: "utf8",
+      maxBuffer: 4 * 1024 * 1024,
+      timeout: 3_000,
+    });
+    return parseLegacyDaemonsFromPs(stdout, registered);
+  } catch {
+    return [];
+  }
+};
+
+/** Targeted single-PID ownership check (avoids re-scanning the entire process table before each
+ *  signal, and requires positive evidence of orphanhood — never signaling when PPID or a live
+ *  parent's command line is unreadable). */
+const isStillLegacyOrphanedDaemon = (
+  pid: number,
+  identity: ProcessIdentity,
+): boolean => {
+  if (!processIdentityIsLive(identity)) return false;
+  if (registeredPids().has(pid)) return false;
+  const command = pidCommandLine(pid);
+  if (!command || !LEGACY_DAEMON_PATTERN.test(command)) return false;
+  const ppid = readProcessParent(pid);
+  return isOrphanedParent(ppid, pidCommandLine);
 };
 
 export const reapLegacyOrphanedBrowserDaemons = async (
   graceMs = 2_000,
 ): Promise<number[]> => {
+  const daemons = await findLegacyOrphanedBrowserDaemonsAsync();
+  if (daemons.length === 0) return [];
   const reaped: number[] = [];
-  for (const daemon of findLegacyOrphanedBrowserDaemons()) {
-    const identity = captureProcessIdentity(daemon.pid);
-    const stillOrphaned = () =>
-      processIdentityIsLive(identity) &&
-      findLegacyOrphanedBrowserDaemons().some(
-        (candidate) => candidate.pid === daemon.pid,
-      );
-    if (await terminateOwnedProcess(
-        daemon.pid,
-        stillOrphaned,
-        graceMs,
-        "reaping a legacy orphaned browser daemon",
-      )) {
-      reaped.push(daemon.pid);
-      console.warn(
-        `[owned-processes] Stopped orphaned browser daemon ${daemon.pid} (${daemon.session}, ${daemon.executable}).`,
-      );
-    }
-  }
+  await Promise.all(
+    daemons.map(async (daemon) => {
+      const identity = captureProcessIdentity(daemon.pid);
+      const stillOrphaned = () =>
+        isStillLegacyOrphanedDaemon(daemon.pid, identity);
+      if (
+        await terminateOwnedProcess(
+          daemon.pid,
+          stillOrphaned,
+          graceMs,
+          "reaping a legacy orphaned browser daemon",
+        )
+      ) {
+        reaped.push(daemon.pid);
+        console.warn(
+          `[owned-processes] Stopped orphaned browser daemon ${daemon.pid} (${daemon.session}, ${daemon.executable}).`,
+        );
+      }
+    }),
+  );
   return reaped;
 };

@@ -20,9 +20,14 @@ export type ManagedResourceConfig<TService> = {
   oneShot?: boolean;
 };
 
+type LaunchHandle = {
+  settled: boolean;
+  done: Promise<void>;
+};
+
 type ResourcePhase<TService> =
   | { kind: "stopped" }
-  | { kind: "launching"; service: TService; launch: Promise<void> }
+  | { kind: "launching"; service: TService; launch: LaunchHandle }
   | { kind: "running"; service: TService }
   | { kind: "retrying"; service: TService; cancel: () => void }
   | { kind: "completed"; service: TService };
@@ -36,6 +41,46 @@ export const createManagedResource = <
 ): ManagedResource<TPublic> => {
   let phase: ResourcePhase<TService> = { kind: "stopped" };
   let retryAttempt = 0;
+  let stopping: Promise<void> | null = null;
+
+  const canStillStart = () =>
+    !config.processRuntime.isShuttingDown() &&
+    (!config.canStart || config.canStart());
+
+  const runStop = async (service: TService) => {
+    try {
+      await config.stop(service);
+    } catch {
+      // Teardown errors must not wedge lifecycle transitions.
+    }
+  };
+
+  /** Runs tracked teardown so `start()` cannot overlap and concurrent `stop()` callers wait. */
+  const teardownService = (
+    service: TService,
+    inFlightLaunch?: LaunchHandle,
+  ): Promise<void> => {
+    const prev = stopping;
+    const pending = (async () => {
+      if (prev) await prev;
+      const launchWasPending = Boolean(inFlightLaunch && !inFlightLaunch.settled);
+      // First stop cancels/unblocks any in-flight `start(service)` or tears down a running service.
+      await runStop(service);
+      if (inFlightLaunch) {
+        await inFlightLaunch.done;
+        // If `start(service)` settled after the initial stop (whether resolved or rejected after
+        // partially acquiring a child/socket/namespace), perform one final tracked cleanup before
+        // `stop()` resolves or a replacement `start()` can run.
+        if (launchWasPending) {
+          await runStop(service);
+        }
+      }
+    })().finally(() => {
+      if (stopping === pending) stopping = null;
+    });
+    stopping = pending;
+    return pending;
+  };
 
   const computeDelay = () => {
     if (config.retry?.fixedDelayMs != null) return config.retry.fixedDelayMs;
@@ -45,24 +90,50 @@ export const createManagedResource = <
   };
 
   const scheduleRetry = (service: TService, error: string) => {
-    if (config.processRuntime.isShuttingDown()) return;
+    if (!canStillStart()) {
+      phase = { kind: "stopped" };
+      retryAttempt = 0;
+      void teardownService(service);
+      return;
+    }
     retryAttempt += 1;
     const delayMs = computeDelay();
     config.onRetry?.({ attempt: retryAttempt, delayMs, error });
     const cancel = config.processRuntime.setManagedTimeout(() => {
-      if (config.processRuntime.isShuttingDown()) return;
-      if (phase.kind === "retrying" && phase.service === service) {
-        launch(service);
+      if (phase.kind !== "retrying" || phase.service !== service) return;
+      if (!canStillStart()) {
+        phase = { kind: "stopped" };
+        retryAttempt = 0;
+        void teardownService(service);
+        return;
       }
+      launch(service);
     }, delayMs);
     phase = { kind: "retrying", service, cancel };
   };
 
   const launch = (service: TService) => {
     config.onAttempt?.({ attempt: retryAttempt });
-    const attempt: Promise<void> = config.start(service).then(
+    let started: Promise<void>;
+    try {
+      started = config.start(service);
+    } catch (err) {
+      started = Promise.reject(err);
+    }
+    const handle: LaunchHandle = { settled: false, done: Promise.resolve() };
+    handle.done = started.then(
       () => {
-        if (phase.kind !== "launching" || phase.launch !== attempt) return;
+        handle.settled = true;
+        if (phase.kind !== "launching" || phase.launch !== handle) {
+          // `stop()` is already tracking this launch handle and will run final cleanup.
+          return;
+        }
+        if (config.processRuntime.isShuttingDown()) {
+          phase = { kind: "stopped" };
+          retryAttempt = 0;
+          void teardownService(service);
+          return;
+        }
         retryAttempt = 0;
         phase = config.oneShot
           ? { kind: "completed", service }
@@ -70,13 +141,17 @@ export const createManagedResource = <
         config.onStarted?.();
       },
       (err: unknown) => {
-        if (phase.kind !== "launching" || phase.launch !== attempt) return;
+        handle.settled = true;
+        if (phase.kind !== "launching" || phase.launch !== handle) {
+          // `stop()` is already tracking this launch handle and will run final cleanup.
+          return;
+        }
         const msg = err instanceof Error ? err.message : String(err);
         config.onError?.(msg);
         scheduleRetry(service, msg);
       },
     );
-    phase = { kind: "launching", service, launch: attempt };
+    phase = { kind: "launching", service, launch: handle };
   };
 
   const create = () => {
@@ -102,19 +177,24 @@ export const createManagedResource = <
 
   return {
     start: () => {
-      if (phase.kind !== "stopped" || config.processRuntime.isShuttingDown()) {
+      if (phase.kind !== "stopped" || stopping !== null || !canStillStart()) {
         return;
       }
-      if (config.canStart && !config.canStart()) return;
       launch(create());
     },
     stop: async () => {
       const current = phase;
       phase = { kind: "stopped" };
       retryAttempt = 0;
-      if (current.kind === "stopped") return;
+      if (current.kind === "stopped") {
+        if (stopping) await stopping;
+        return;
+      }
       if (current.kind === "retrying") current.cancel();
-      await config.stop(current.service).catch(() => undefined);
+      await teardownService(
+        current.service,
+        current.kind === "launching" ? current.launch : undefined,
+      );
     },
     ...publicExtra,
   };

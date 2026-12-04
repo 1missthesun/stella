@@ -63,15 +63,28 @@ import {
   snapshotAllowsExecution,
 } from "./support.js";
 import { PASTED_TEXT_ONLY_PROMPT } from "@stella/contracts/pasted-text";
-import { ATTACHED_FILES_ONLY_PROMPT } from "@stella/contracts/chat-attachments";
+import {
+  ATTACHED_FILES_ONLY_PROMPT,
+  withAttachmentsOnlyDisplay,
+} from "@stella/contracts/chat-attachments";
 import { OwnerGateDispatch } from "./dispatch.js";
 
 type CloudChatHandoffModel = { execution: CloudExecutionSelection } | { note: string };
 
 const cloudChatHandoffModelKey = (dispatchId: string) => `cloudChatHandoffModel:${dispatchId}`;
 
-const contextOnlyPrompt = (payload: DispatchPayload): string =>
-  payload.context?.text ? PASTED_TEXT_ONLY_PROMPT : ATTACHED_FILES_ONLY_PROMPT;
+/** The prompt and context a dispatch starts its turn with: one sent without text gets a stand-in. */
+const promptAndContext = (
+  payload: DispatchPayload,
+): { prompt: string; context: DispatchPayload["context"] } =>
+  payload.prompt
+    ? { prompt: payload.prompt, context: payload.context }
+    : payload.context?.text
+      ? { prompt: PASTED_TEXT_ONLY_PROMPT, context: payload.context }
+      : {
+          prompt: ATTACHED_FILES_ONLY_PROMPT,
+          context: withAttachmentsOnlyDisplay(payload.context),
+        };
 
 export abstract class OwnerGateCloudDispatch extends OwnerGateDispatch {
   protected cloudPayload(row: DispatchRow): DispatchPayload | null {
@@ -267,7 +280,7 @@ export abstract class OwnerGateCloudDispatch extends OwnerGateDispatch {
       row.conversation_id,
     );
     const moved = await this.handoffModel(row, payload);
-    const prompt = payload.prompt || contextOnlyPrompt(payload);
+    const { prompt, context } = promptAndContext(payload);
     const request: CloudTurnStartRequest = {
       protocol: TURN_PLANE_PROTOCOL,
       clientMsgId: row.dispatch_id,
@@ -279,9 +292,7 @@ export abstract class OwnerGateCloudDispatch extends OwnerGateDispatch {
       source: row.ingress === "schedule" ? "schedule" : "placement",
       ...(payload.locale ? { locale: payload.locale } : {}),
       ...(payload.attachments ? { attachments: payload.attachments } : {}),
-      ...(payload.context && row.ingress !== "schedule"
-        ? { context: payload.context }
-        : {}),
+      ...(context && row.ingress !== "schedule" ? { context } : {}),
       ...(moved && "execution" in moved
         ? { execution: moved.execution }
         : payload.execution

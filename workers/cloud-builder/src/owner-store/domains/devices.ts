@@ -172,6 +172,12 @@ export const DEVICES_BRAIN_HOME_MIGRATION = {
   statements: [`ALTER TABLE devices ADD COLUMN brain_home INTEGER NOT NULL DEFAULT 0`],
 };
 
+/** When the user last picked each computer for Stella: the most recent first is where a chat goes while its own computer is away. */
+export const DEVICES_SELECTED_AT_MIGRATION = {
+  id: "devices.10-selected-at",
+  statements: [`ALTER TABLE devices ADD COLUMN selected_at INTEGER`],
+};
+
 export const DEVICES_SIGN_IN_ALERTS_MIGRATION = {
   id: "devices.9-sign-in-alerts",
   statements: [
@@ -190,6 +196,7 @@ type DeviceRow = {
   name: string | null;
   platform: string | null;
   brain_home?: number;
+  selected_at?: number | null;
   remote_execution_enabled: number;
   remote_execution_state: string;
   remote_execution_asked_at: number | null;
@@ -378,8 +385,10 @@ const setBrainHome = (
   enforceOwnerRateLimit(ctx.db, ctx.now, "devices.setBrainHome", { count: 60, windowMs: 60_000 }, "Too many changes to where Stella runs. Please wait a minute and try again.");
   const deviceId = args.deviceId === null ? null : requireDevice(ctx, args.deviceId).device_id;
   ctx.db.run(
-    "UPDATE devices SET brain_home = CASE WHEN device_id = ? THEN 1 ELSE 0 END, updated_at = ? WHERE brain_home = 1 OR device_id = ?",
+    "UPDATE devices SET brain_home = CASE WHEN device_id = ? THEN 1 ELSE 0 END, selected_at = CASE WHEN device_id = ? THEN ? ELSE selected_at END, updated_at = ? WHERE brain_home = 1 OR device_id = ?",
     deviceId,
+    deviceId,
+    ctx.now,
     ctx.now,
     deviceId,
   );
@@ -475,6 +484,9 @@ const adoptSuccession = (
   if (retired?.brain_home === 1) {
     ctx.db.run("UPDATE devices SET brain_home = CASE WHEN device_id = ? THEN 1 ELSE 0 END", args.deviceId);
   }
+  if (retired?.selected_at) {
+    ctx.db.run("UPDATE devices SET selected_at = MAX(COALESCE(selected_at, 0), ?) WHERE device_id = ?", retired.selected_at, args.deviceId);
+  }
   if (!existing) {
     ctx.db.run(
       "INSERT INTO device_successors (previous_device_id, device_id, rotated_at) VALUES (?, ?, ?)",
@@ -507,6 +519,7 @@ export const snapshotDevices = (
           ? { remoteExecutionAskedAt: row.remote_execution_asked_at }
           : {}),
         ...(row.brain_home === 1 ? { brainHome: true as const } : {}),
+        ...(row.selected_at ? { selectedAt: row.selected_at } : {}),
         ...(row.name?.trim() ? { label: row.name.trim() } : {}),
         ...(capabilities.length > 0 ? { capabilities } : {}),
       };
@@ -1063,6 +1076,7 @@ export const devicesDomain = {
     DEVICES_PUSH_CAPABILITIES_MIGRATION,
     DEVICES_BRAIN_HOME_MIGRATION,
     DEVICES_SIGN_IN_ALERTS_MIGRATION,
+    DEVICES_SELECTED_AT_MIGRATION,
   ],
   calls: {
     "devices.identity": {

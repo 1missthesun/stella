@@ -142,7 +142,13 @@ import type { StellaPlacement } from "../stella/placement.ts";
 import { desktopAgentsHost, desktopEnvironments } from "./desktop-agents.ts";
 import { desktopExecution, type DesktopBrain, type DesktopDevices, type DesktopExecution } from "./desktop-execution.ts";
 import type { DeviceDestination } from "@stella/contracts/turn-plane/placement";
-import { PI_BRAIN_ELSEWHERE_CODE, piBrainPreferredDevice, piBrainReturnsTo, type PiBrainRecord } from "@stella/contracts/turn-plane/pi-brain";
+import {
+  PI_BRAIN_ELSEWHERE_CODE,
+  piBrainPreferredDevice,
+  piBrainReturnsTo,
+  rankFallbackDevices,
+  type PiBrainRecord,
+} from "@stella/contracts/turn-plane/pi-brain";
 import type { LiveProviderModel } from "@stella/contracts/provider-live-models";
 import { journalMirror, journalTurnGate, placedTaskGate, type DesktopJournal, type JournalMirror } from "./desktop-journal.ts";
 import { StellaAgentDoc } from "../stella/agent-doc.ts";
@@ -644,6 +650,37 @@ export function desktopChats(options: DesktopChatsOptions) {
       : preferred.deviceId === options.deviceId;
     return runsThere ? undefined : { deviceId: preferred.deviceId, ...(preferred.label ? { label: preferred.label } : {}) };
   };
+  /**
+   * Where the chat runs while the computer it's on (`awayId`) is away: the computer the user picked most recently that
+   * is online, then this one (null), then any other online one; the cloud only when none is (undefined).
+   */
+  const fallbackHost = (
+    record: PiBrainRecord | null,
+    awayId: string,
+    listed: readonly DeviceDestination[],
+  ): PiBrainRecord | null | undefined => {
+    const [next] = rankFallbackDevices(
+      listed.filter(
+        (device) =>
+          device.deviceId !== awayId &&
+          (device.deviceId === options.deviceId ||
+            (device.online &&
+              device.remoteExecutionEnabled &&
+              device.availability?.ready === true &&
+              device.availability.capabilities.includes("chat-failover"))),
+      ),
+      options.deviceId,
+    );
+    if (!next) return undefined;
+    if (next.deviceId === options.deviceId) return null;
+    return {
+      host: "device",
+      deviceId: next.deviceId,
+      ...(next.label ? { label: next.label } : {}),
+      epoch: record?.epoch ?? 0,
+      updatedAt: record?.updatedAt ?? 0,
+    };
+  };
   const hostOfRecord = async (
     conversationId: string,
     record: PiBrainRecord | null,
@@ -667,8 +704,12 @@ export function desktopChats(options: DesktopChatsOptions) {
     } else if (host?.host === "device") {
       const { deviceId } = host;
       const device = listed?.find((entry) => entry.deviceId === deviceId);
-      if (listed && !device?.online) host = null;
+      if (listed && !device?.online) host = fallbackHost(record, deviceId, listed) ?? null;
       else if (!host.label && device?.label) host = { ...host, label: device.label };
+    } else if (host?.host === "cloud" && record?.failedOver && listed) {
+      // The cloud took it only because no computer was online: a computer that is online now comes first.
+      const fallback = fallbackHost(record, record.failedOver.deviceId, listed);
+      if (fallback !== undefined) host = fallback;
     }
     const away = awayOf(record, host, listed);
     return { host, ...(away ? { away } : {}) };

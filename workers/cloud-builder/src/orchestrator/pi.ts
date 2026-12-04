@@ -11,7 +11,7 @@ import type {
   AdmittedCloudChat,
   CloudChatPreparation,
 } from "../cloud-chat-admission.js";
-import { PLACEMENT_PROTOCOL } from "@stella/contracts/turn-plane/placement";
+import { PLACEMENT_PROTOCOL, type DeviceDestination } from "@stella/contracts/turn-plane/placement";
 import type { CloudTurnContext } from "@stella/contracts/turn-plane/turn-start";
 import {
   claimFreePiBrain,
@@ -19,6 +19,7 @@ import {
   homePiBrain,
   piBrainHomeIsBack,
   piBrainReturnsTo,
+  rankFallbackDevices,
   samePiBrainHost,
   movePiBrain,
   piBrainHandoffPrompt,
@@ -1654,6 +1655,9 @@ export abstract class OrchestratorPi extends OrchestratorCloudAgents {
       (await this.ctx.storage.get<PiBrainRecord>(PI_BRAIN_KEY)) ?? null;
     const home = await this.piBrainHome(ownerId);
     if (home) record = homePiBrain(record, home, Date.now());
+    if (record?.host === "cloud" && record.failedOver && this.current === null) {
+      return Boolean(await this.piBrainFallbackDevice(ownerId, record.failedOver.deviceId));
+    }
     if (record?.host !== "device") return false;
     const holder = await this.piBrainHolderState(ownerId, record.deviceId);
     if (holder.gone === true || holder.refusal !== undefined) {
@@ -1671,19 +1675,45 @@ export abstract class OrchestratorPi extends OrchestratorCloudAgents {
   }
 
   protected async piBrainFailsOver(ownerId: string, holderDeviceId: string): Promise<boolean> {
+    return Boolean(await this.piBrainFallbackDevice(ownerId, holderDeviceId));
+  }
+
+  /** The computer that takes a chat while its own (`awayDeviceId`) is away: an online one that takes work from
+   * elsewhere, the user's most recent picks first. None leaves only the cloud. */
+  protected async piBrainFallbackDevice(
+    ownerId: string,
+    awayDeviceId: string,
+  ): Promise<DeviceDestination | undefined> {
     const listed = await this.ownerGate(ownerId)
       .devices()
       .catch(() => undefined);
-    return Boolean(
-      listed?.devices.some(
+    return rankFallbackDevices(
+      (listed?.devices ?? []).filter(
         (device) =>
-          device.deviceId !== holderDeviceId &&
+          device.deviceId !== awayDeviceId &&
           device.online &&
           device.remoteExecutionEnabled &&
           device.availability?.ready === true &&
           device.availability.capabilities.includes("chat-failover"),
       ),
-    );
+    )[0];
+  }
+
+  /** The chat went to the cloud only because no computer was online (it failed over from one), and one is now:
+   * it moves there, unless the cloud is answering right now. Returns the moved record. */
+  protected async piBrainLeavesCloudFallback(
+    ownerId: string,
+    record: PiBrainRecord | null | undefined,
+  ): Promise<PiBrainRecord | undefined> {
+    if (record?.host !== "cloud" || !record.failedOver || this.current !== null) return undefined;
+    const fallback = await this.piBrainFallbackDevice(ownerId, record.failedOver.deviceId);
+    if (!fallback) return undefined;
+    const label = fallback.label?.trim();
+    return await this.failOverPiBrainTo(ownerId, {
+      host: "device",
+      deviceId: fallback.deviceId,
+      ...(label ? { label } : {}),
+    });
   }
 
   protected async piBrainHolderState(
@@ -1755,6 +1785,7 @@ export abstract class OrchestratorPi extends OrchestratorCloudAgents {
       claimant: args.claimant,
       claimEpoch: args.claimEpoch,
       ...(holder?.gone ? { holderGone: true } : {}),
+      cloudIdle: this.current === null,
       now,
     });
     if (

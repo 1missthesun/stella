@@ -178,10 +178,28 @@ export class OrchestratorSessionObject extends OrchestratorTurnStart {
     }
     const home = await this.piBrainHome(ownerId);
     if (home) await this.bringPiBrainHome(home);
-    const brain = (await this.ctx.storage.get<PiBrainRecord>(PI_BRAIN_KEY)) ?? null;
+    const stored = (await this.ctx.storage.get<PiBrainRecord>(PI_BRAIN_KEY)) ?? null;
+    const brain = (await this.piBrainLeavesCloudFallback(ownerId, stored)) ?? stored;
     if (!brain) return json({ kind: "sender" } satisfies AgentReportTarget);
     if (brain.host === "cloud") return json({ kind: "cloud" } satisfies AgentReportTarget);
     const holder = await this.piBrainHolderState(ownerId, brain.deviceId);
+    if (holder.gone || holder.refusal !== undefined) {
+      // Its computer is away: the report goes to the computer the user picked most recently that is online, before
+      // the cloud, and the chat moves there with it.
+      const fallback = await this.piBrainFallbackDevice(ownerId, brain.deviceId);
+      if (fallback) {
+        const label = fallback.label?.trim();
+        const moved = await this.failOverPiBrainTo(ownerId, {
+          host: "device",
+          deviceId: fallback.deviceId,
+          ...(label ? { label } : {}),
+        });
+        if (moved.host === "device") {
+          log("info", "agent_report_target", { target: "device", deviceId: moved.deviceId, epoch: moved.epoch, failover: true });
+          return json({ kind: "device", deviceId: moved.deviceId, epoch: moved.epoch } satisfies AgentReportTarget);
+        }
+      }
+    }
     const claim = await this.claimPiBrain({
       claimant: { host: "cloud" },
       claimEpoch: null,

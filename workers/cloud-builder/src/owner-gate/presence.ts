@@ -188,6 +188,7 @@ export const deviceDestination = (
       ? { remoteExecutionAskedAt: device.remoteExecutionAskedAt }
       : {}),
     ...(device.brainHome ? { brainHome: true as const } : {}),
+    ...(device.selectedAt ? { selectedAt: device.selectedAt } : {}),
     online,
     ...(standing === "reconnecting" ? { reconnecting: true as const } : {}),
     ...(presence

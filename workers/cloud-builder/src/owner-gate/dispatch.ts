@@ -5,6 +5,7 @@ import {
 import { cancelCloudAgentAttempt } from "../cloud-agent-dispatch.js";
 import { parseDeviceAgentDispatchKey } from "../owner-store/gate-host.js";
 import type { OwnerSnapshot } from "@stella/contracts/turn-plane/owner-snapshot";
+import { pickedRecency } from "@stella/contracts/turn-plane/pi-brain";
 import { CLOUD_SANDBOX_SUBSCRIPTION_REQUIRED_MESSAGE } from "@stella/contracts/backend/billing";
 import {
   DEVICE_PRESENCE_CLOSE,
@@ -61,7 +62,6 @@ import {
   OwnerGateSnapshotError,
   log,
   snapshotAllowsCloudSandbox,
-  cloudTurnRefusal,
   dispatchSummary,
   fail,
   withTimeout,
@@ -526,7 +526,6 @@ export abstract class OwnerGateDispatch extends OwnerGateDeviceSockets {
     const skip = new Set([...offered, row.requested_executor_device_id]);
     const required = JSON.parse(row.required_capabilities) as ExecutionCapability[];
     const pick = snapshot.picked ?? snapshot.execution;
-    const cloudRunsPick = !snapshot.picked && !cloudTurnRefusal(snapshot, snapshot.execution, "chat");
     const ranked: Array<{ presence: DevicePresenceState; rank: number[] }> = [];
     for (const device of snapshot.devices ?? []) {
       if (skip.has(device.deviceId)) continue;
@@ -546,14 +545,14 @@ export abstract class OwnerGateDispatch extends OwnerGateDeviceSockets {
       ) {
         continue;
       }
-      const runsPick = runsExecutionOn(presence, pick);
-      if (!runsPick && cloudRunsPick) continue;
+      // Every online computer comes before the cloud, one that can't run the pick too (it answers on its best
+      // signed-in model): the ones the user picked most recently first, then the sender's own, then the rest.
       ranked.push({
         presence,
         rank: [
-          runsPick ? 1 : 0,
-          device.brainHome ? 1 : 0,
+          pickedRecency(device),
           own ? 1 : 0,
+          runsExecutionOn(presence, pick) ? 1 : 0,
           presence.lastSeenAt,
         ],
       });

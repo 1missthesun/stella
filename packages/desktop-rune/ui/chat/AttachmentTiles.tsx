@@ -1,4 +1,4 @@
-import { Fragment, useId, useState, type ReactNode } from "react";
+import { Fragment, memo, useCallback, useId, useState, type ReactNode } from "react";
 import { useT } from "@/shared/i18n";
 import { derive, fontSize, mixOklch, useTokens, type Tokens } from "../theme";
 import { ChipShell } from "./ComposerContextChips";
@@ -32,7 +32,7 @@ const fitCount = (widths: readonly number[], available: number): number => {
   return widths.length;
 };
 
-function OverflowTile({ items }: { items: AttachmentTileItem[] }) {
+const OverflowTile = memo(function OverflowTile({ items }: { items: AttachmentTileItem[] }) {
   const t = useT();
   const tokens = useTokens();
   const look = tileLook(tokens);
@@ -83,20 +83,21 @@ function OverflowTile({ items }: { items: AttachmentTileItem[] }) {
       </ChipPreview>
     </>
   );
-}
+});
 
 type AttachmentTileRowProps = { items: AttachmentTileItem[]; align: "start" | "end"; maxW?: `${number}%` };
 
 /** desktop-ui's `AttachmentTileRow`: tiles in one line; what doesn't fit folds into a +N tile with a hover card. */
-export function AttachmentTileRow({ items, align, maxW }: AttachmentTileRowProps) {
+export const AttachmentTileRow = memo(function AttachmentTileRow({ items, align, maxW }: AttachmentTileRowProps) {
   const [rowW, setRowW] = useState(0);
   const [widths, setWidths] = useState<Record<string, number>>({});
+  const onRowSize = useCallback((r: { w: number }) => setRowW(Math.round(r.w)), []);
   if (items.length === 0) return null;
   const measured = items.map((item) => widths[item.key] ?? TILE_SIZE);
   const shownCount = rowW > 0 ? fitCount(measured, rowW) : items.length;
   const hidden = items.slice(shownCount);
   return (
-    <row w="full" maxW={maxW} selfAlign={align === "end" ? "end" : "start"} justify={align} align="end" gap={TILE_GAP} pt={4} minW={0} onSize={(r) => setRowW(Math.round(r.w))}>
+    <row w="full" maxW={maxW} selfAlign={align === "end" ? "end" : "start"} justify={align} align="end" gap={TILE_GAP} pt={4} minW={0} onSize={onRowSize}>
       {items.map((item, index) => {
         const offFlow = index >= shownCount;
         return (
@@ -106,7 +107,10 @@ export function AttachmentTileRow({ items, align, maxW }: AttachmentTileRowProps
             absolute={offFlow ? { left: 0, top: 0 } : undefined}
             hidden={offFlow}
             inert={offFlow}
-            onSize={(r) => setWidths((prev) => (prev[item.key] === Math.round(r.w) ? prev : { ...prev, [item.key]: Math.round(r.w) }))}
+            onSize={(r) => {
+              const rounded = Math.round(r.w);
+              setWidths((prev) => ((prev[item.key] ?? TILE_SIZE) === rounded ? prev : { ...prev, [item.key]: rounded }));
+            }}
           >
             {item.node}
           </box>
@@ -115,7 +119,7 @@ export function AttachmentTileRow({ items, align, maxW }: AttachmentTileRowProps
       {hidden.length > 0 ? <OverflowTile items={hidden} /> : null}
     </row>
   );
-}
+});
 
 const firstLines = (text: string): string =>
   text
@@ -126,7 +130,7 @@ const firstLines = (text: string): string =>
     .join("\n")
     .slice(0, 160);
 
-export function PastedTextTile({ text, preview, label, removeLabel, onRemove }: { text: string; preview: string; label: string; removeLabel?: string; onRemove?: () => void }) {
+export const PastedTextTile = memo(function PastedTextTile({ text, preview, label, removeLabel, onRemove }: { text: string; preview: string; label: string; removeLabel?: string; onRemove?: () => void }) {
   const tokens = useTokens();
   const look = tileLook(tokens);
   const id = useId();
@@ -167,5 +171,4 @@ export function PastedTextTile({ text, preview, label, removeLabel, onRemove }: 
       ) : null}
     </ChipShell>
   );
-}
-
+});

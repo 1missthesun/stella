@@ -423,72 +423,7 @@ const isMobileTaskLifecycleEvent = (type: string): boolean =>
   type === "agent-progress" ||
   terminalTaskStatus(type) !== null;
 
-const buildSettledAtMsById = (
-  messages: readonly ArtifactMessageRecord[],
-): Map<string, number> => {
-  const settledAt = new Map<string, number>();
-  for (const message of messages) {
-    for (const event of message.toolEvents) {
-      if (!terminalTaskStatus(event.type)) continue;
-      const agentId = trimmedString(event.payload?.agentId);
-      if (!agentId) continue;
-      if (event.timestamp > (settledAt.get(agentId) ?? 0)) {
-        settledAt.set(agentId, event.timestamp);
-      }
-    }
-  }
-  return settledAt;
-};
-
 const AGENT_SECTION_FILE_LIMIT = 8;
-
-const buildAgentFilesById = (
-  messages: readonly ArtifactMessageRecord[],
-  options?: MobileArtifactOptions,
-): Map<string, DisplayPayload[]> => {
-  type Candidate = { filePath: string; payload: DisplayPayload };
-  const byAgent = new Map<string, Map<string, Candidate>>();
-  for (const message of messages) {
-    for (const event of message.toolEvents) {
-      if (event.type !== "agent-completed") continue;
-      const payload = event.payload;
-      const agentId = trimmedString(payload?.agentId);
-      if (!payload || !agentId) continue;
-      const candidates = byAgent.get(agentId) ?? new Map<string, Candidate>();
-      byAgent.set(agentId, candidates);
-      const result = typeof payload.result === "string" ? payload.result : "";
-      for (const filePath of extractLocalFileLinkPaths(result)) {
-        if (candidates.has(filePath)) continue;
-        const display = payloadFromFilePath(
-          filePath,
-          event.timestamp,
-          options,
-        );
-        if (!display) continue;
-        candidates.set(filePath, {
-          filePath,
-          payload: display,
-        });
-      }
-    }
-  }
-
-  const files = new Map<string, DisplayPayload[]>();
-  for (const [agentId, candidates] of byAgent) {
-    const entries = [...candidates.values()];
-    const ranked = [
-      ...entries.filter((entry) => isDeclaredOutputPath(entry.filePath)),
-      ...entries.filter((entry) => !isDeclaredOutputPath(entry.filePath)),
-    ];
-    if (ranked.length > 0) {
-      files.set(
-        agentId,
-        ranked.slice(0, AGENT_SECTION_FILE_LIMIT).map((entry) => entry.payload),
-      );
-    }
-  }
-  return files;
-};
 
 const AGENT_SUMMARY_EXCERPT_CAP = 200;
 
@@ -508,28 +443,6 @@ const toAgentSummaryExcerpt = (result: string): string => {
   return `${points.slice(0, AGENT_SUMMARY_EXCERPT_CAP).join("").trimEnd()}…`;
 };
 
-const buildAgentSummariesById = (
-  messages: readonly ArtifactMessageRecord[],
-): Map<string, string> => {
-  const completedAtByAgent = new Map<string, number>();
-  const summaries = new Map<string, string>();
-  for (const message of messages) {
-    for (const event of message.toolEvents) {
-      if (event.type !== "agent-completed") continue;
-      const payload = event.payload;
-      const agentId = trimmedString(payload?.agentId);
-      if (!payload || !agentId) continue;
-      const prev = completedAtByAgent.get(agentId);
-      if (prev !== undefined && event.timestamp < prev) continue;
-      completedAtByAgent.set(agentId, Math.max(prev ?? 0, event.timestamp));
-      const result = trimmedString(payload.result);
-      if (result) summaries.set(agentId, toAgentSummaryExcerpt(result));
-      else summaries.delete(agentId);
-    }
-  }
-  return summaries;
-};
-
 const agentWorkArtifactId = (agentIds: readonly string[]): string => {
   const first = agentIds.map((id) => id.trim()).find(Boolean);
   return first ? `agent-work:${first}` : "agent-work";
@@ -543,6 +456,7 @@ const deriveAgentWorkPayload = (
   summariesByAgentId: ReadonlyMap<string, string> = new Map(),
 ): { id: string; payload: MobileAgentWorkPayload } | null => {
   const threadIds: string[] = [];
+  const threadIdSet = new Set<string>();
   const descriptions: Record<string, string> = {};
 
   const descriptionAtMs: Record<string, number> = {};
@@ -558,7 +472,10 @@ const deriveAgentWorkPayload = (
     if (!payload) continue;
     const agentId = trimmedString(payload.agentId);
     if (!agentId) continue;
-    if (!threadIds.includes(agentId)) threadIds.push(agentId);
+    if (!threadIdSet.has(agentId)) {
+      threadIdSet.add(agentId);
+      threadIds.push(agentId);
+    }
     const isFollowUp = payload.isFollowUp === true;
     const description = trimmedString(payload.description);
     const followUpLabel = trimmedString(payload.statusText);
@@ -652,102 +569,6 @@ type TaskBuild = {
   createdAt: number;
   spawnedAt: number;
   completedAt?: number;
-};
-
-const buildMobileTasksById = (
-  messages: readonly ArtifactMessageRecord[],
-  nowMs: number,
-  assistantMessagesByAgentId?: ReadonlyMap<string, readonly string[]>,
-  statusTextByAgentId?: ReadonlyMap<string, string>,
-): Map<string, MobileTask> => {
-  const builds = new Map<string, TaskBuild>();
-  for (const message of messages) {
-    for (const event of message.toolEvents) {
-      const payload = event.payload;
-      if (!payload) continue;
-      const agentId = trimmedString(payload.agentId);
-      if (!agentId) continue;
-      const existing = builds.get(agentId);
-      if (event.type === "agent-started") {
-        const title = trimmedString(payload.description) || "Background work";
-        const statusText = trimmedString(payload.statusText);
-        if (!existing) {
-          builds.set(agentId, {
-            id: agentId,
-            title,
-            status: "running",
-            ...(statusText ? { statusText } : {}),
-            createdAt: event.timestamp,
-            spawnedAt: event.timestamp,
-          });
-        } else {
-          if (
-            existing.title === "Background work" &&
-            title !== "Background work"
-          ) {
-            existing.title = title;
-          }
-          existing.status = "running";
-          existing.completedAt = undefined;
-          if (statusText) existing.statusText = statusText;
-          existing.createdAt = Math.min(existing.createdAt, event.timestamp);
-          existing.spawnedAt = Math.max(existing.spawnedAt, event.timestamp);
-        }
-        continue;
-      }
-      if (event.type === "agent-progress") {
-        const statusText = trimmedString(payload.statusText);
-        if (existing && existing.status === "running" && statusText) {
-          existing.statusText = statusText;
-        }
-        continue;
-      }
-      const terminal = terminalTaskStatus(event.type);
-      if (!terminal) continue;
-      if (!existing) {
-        builds.set(agentId, {
-          id: agentId,
-          title: trimmedString(payload.description) || "Background work",
-          status: terminal,
-          createdAt: event.timestamp,
-          spawnedAt: event.timestamp,
-          completedAt: event.timestamp,
-        });
-      } else if (event.timestamp >= existing.spawnedAt) {
-        existing.status = terminal;
-        existing.completedAt = event.timestamp;
-      }
-    }
-  }
-
-  const tasks = new Map<string, MobileTask>();
-  for (const build of builds.values()) {
-    const status =
-      build.status === "running" &&
-      nowMs - build.spawnedAt > AGENT_WORK_STALE_MS
-        ? "completed"
-        : build.status;
-    const assistantMessages = assistantMessagesByAgentId?.get(build.id);
-    const authoredMessages = assistantMessages ? [...assistantMessages] : [];
-
-    const statusText =
-      status === "running"
-        ? statusTextByAgentId?.get(build.id) || build.statusText
-        : undefined;
-    tasks.set(build.id, {
-      id: build.id,
-      title: build.title,
-      status,
-      ...(statusText ? { statusText } : {}),
-      createdAt: build.createdAt,
-      ...(build.completedAt !== undefined
-        ? { completedAt: build.completedAt }
-        : {}),
-      assistantMessages: authoredMessages,
-      reasoningSummaries: [...authoredMessages],
-    });
-  }
-  return tasks;
 };
 
 const deriveMobileTasksForMessage = (
@@ -978,6 +799,158 @@ const collectMobileArtifactsFromEvents = (
   }
 };
 
+type AgentContextSummary = {
+  settledAtMsById: Map<string, number>;
+  tasksById: Map<string, MobileTask>;
+  filesByAgentId: Map<string, DisplayPayload[]>;
+  summaryByAgentId: Map<string, string>;
+};
+
+const buildAgentContextSummary = (
+  messages: readonly ArtifactMessageRecord[],
+  nowMs: number,
+  options?: MobileArtifactOptions,
+  assistantMessagesByAgentId?: ReadonlyMap<string, readonly string[]>,
+  statusTextByAgentId?: ReadonlyMap<string, string>,
+): AgentContextSummary => {
+  type Candidate = { filePath: string; payload: DisplayPayload };
+  const settledAtMsById = new Map<string, number>();
+  const builds = new Map<string, TaskBuild>();
+  const candidatesByAgent = new Map<string, Map<string, Candidate>>();
+  const completedAtByAgent = new Map<string, number>();
+  const summaryByAgentId = new Map<string, string>();
+
+  for (const message of messages) {
+    for (const event of message.toolEvents) {
+      const payload = event.payload;
+      if (!payload) continue;
+      const agentId = trimmedString(payload.agentId);
+      if (!agentId) continue;
+
+      if (event.type === "agent-started") {
+        const title = trimmedString(payload.description) || "Background work";
+        const statusText = trimmedString(payload.statusText);
+        const existing = builds.get(agentId);
+        if (!existing) {
+          builds.set(agentId, {
+            id: agentId,
+            title,
+            status: "running",
+            ...(statusText ? { statusText } : {}),
+            createdAt: event.timestamp,
+            spawnedAt: event.timestamp,
+          });
+        } else {
+          if (existing.title === "Background work" && title !== "Background work") {
+            existing.title = title;
+          }
+          existing.status = "running";
+          existing.completedAt = undefined;
+          if (statusText) existing.statusText = statusText;
+          existing.createdAt = Math.min(existing.createdAt, event.timestamp);
+          existing.spawnedAt = Math.max(existing.spawnedAt, event.timestamp);
+        }
+        continue;
+      }
+
+      if (event.type === "agent-progress") {
+        const statusText = trimmedString(payload.statusText);
+        const existing = builds.get(agentId);
+        if (existing && existing.status === "running" && statusText) {
+          existing.statusText = statusText;
+        }
+        continue;
+      }
+
+      const terminal = terminalTaskStatus(event.type);
+      if (!terminal) continue;
+
+      if (event.timestamp > (settledAtMsById.get(agentId) ?? 0)) {
+        settledAtMsById.set(agentId, event.timestamp);
+      }
+
+      const existing = builds.get(agentId);
+      if (!existing) {
+        builds.set(agentId, {
+          id: agentId,
+          title: trimmedString(payload.description) || "Background work",
+          status: terminal,
+          createdAt: event.timestamp,
+          spawnedAt: event.timestamp,
+          completedAt: event.timestamp,
+        });
+      } else if (event.timestamp >= existing.spawnedAt) {
+        existing.status = terminal;
+        existing.completedAt = event.timestamp;
+      }
+
+      if (event.type === "agent-completed") {
+        const resultText = typeof payload.result === "string" ? payload.result : "";
+        if (resultText) {
+          let candidates = candidatesByAgent.get(agentId);
+          for (const filePath of extractLocalFileLinkPaths(resultText)) {
+            if (candidates?.has(filePath)) continue;
+            const display = payloadFromFilePath(filePath, event.timestamp, options);
+            if (!display) continue;
+            if (!candidates) {
+              candidates = new Map<string, Candidate>();
+              candidatesByAgent.set(agentId, candidates);
+            }
+            candidates.set(filePath, { filePath, payload: display });
+          }
+        }
+        const prevCompleted = completedAtByAgent.get(agentId);
+        if (prevCompleted === undefined || event.timestamp >= prevCompleted) {
+          completedAtByAgent.set(agentId, Math.max(prevCompleted ?? 0, event.timestamp));
+          const trimmedResult = trimmedString(payload.result);
+          if (trimmedResult) summaryByAgentId.set(agentId, toAgentSummaryExcerpt(trimmedResult));
+          else summaryByAgentId.delete(agentId);
+        }
+      }
+    }
+  }
+
+  const tasksById = new Map<string, MobileTask>();
+  for (const build of builds.values()) {
+    const status =
+      build.status === "running" && nowMs - build.spawnedAt > AGENT_WORK_STALE_MS
+        ? "completed"
+        : build.status;
+    const assistantMessages = assistantMessagesByAgentId?.get(build.id);
+    const authoredMessages = assistantMessages ? [...assistantMessages] : [];
+    const statusText =
+      status === "running"
+        ? statusTextByAgentId?.get(build.id) || build.statusText
+        : undefined;
+    tasksById.set(build.id, {
+      id: build.id,
+      title: build.title,
+      status,
+      ...(statusText ? { statusText } : {}),
+      createdAt: build.createdAt,
+      ...(build.completedAt !== undefined ? { completedAt: build.completedAt } : {}),
+      assistantMessages: authoredMessages,
+      reasoningSummaries: [...authoredMessages],
+    });
+  }
+
+  const filesByAgentId = new Map<string, DisplayPayload[]>();
+  for (const [agentId, candidates] of candidatesByAgent) {
+    const declared: DisplayPayload[] = [];
+    const other: DisplayPayload[] = [];
+    for (const entry of candidates.values()) {
+      if (isDeclaredOutputPath(entry.filePath)) declared.push(entry.payload);
+      else other.push(entry.payload);
+    }
+    const ranked = declared.length >= AGENT_SECTION_FILE_LIMIT
+      ? declared.slice(0, AGENT_SECTION_FILE_LIMIT)
+      : [...declared, ...other].slice(0, AGENT_SECTION_FILE_LIMIT);
+    if (ranked.length > 0) filesByAgentId.set(agentId, ranked);
+  }
+
+  return { settledAtMsById, tasksById, filesByAgentId, summaryByAgentId };
+};
+
 export const buildMobileSyncMessages = (
   messages: readonly ArtifactMessageRecord[],
   maxMessages: number,
@@ -988,17 +961,15 @@ export const buildMobileSyncMessages = (
 ): LocalChatSyncMessageWithArtifacts[] => {
   const rows: LocalChatSyncMessageWithArtifacts[] = [];
 
-  const settledAtMsById = buildSettledAtMsById(taskContextMessages);
   const nowMs = Date.now();
-  const tasksById = buildMobileTasksById(
-    taskContextMessages,
-    nowMs,
-    assistantMessagesByAgentId,
-    statusTextByAgentId,
-  );
-
-  const filesByAgentId = buildAgentFilesById(taskContextMessages, options);
-  const summaryByAgentId = buildAgentSummariesById(taskContextMessages);
+  const { settledAtMsById, tasksById, filesByAgentId, summaryByAgentId } =
+    buildAgentContextSummary(
+      taskContextMessages,
+      nowMs,
+      options,
+      assistantMessagesByAgentId,
+      statusTextByAgentId,
+    );
 
   const fileArtifactsByMessageId = new Map<string, MobileSyncArtifact[]>();
   {

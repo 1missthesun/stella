@@ -1,6 +1,6 @@
 import { promises as fs } from "node:fs";
 import path from "node:path";
-import type { ChatContext } from "@stella/contracts";
+import type { ChatContext, ShowCaptureAttachment } from "@stella/contracts";
 
 export type ComposerAttachments = Pick<
   ChatContext,
@@ -26,6 +26,32 @@ export const composerAttachmentsOf = (context: ChatContext | null): ComposerAtta
   };
 };
 
+const sameShowCaptures = (
+  a: readonly ShowCaptureAttachment[] | undefined,
+  b: readonly ShowCaptureAttachment[] | undefined,
+): boolean => {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    const left = a[i]!;
+    const right = b[i]!;
+    if (left === right) continue;
+    if (
+      left.id !== right.id ||
+      left.status !== right.status ||
+      left.saveVideoToDrive !== right.saveVideoToDrive ||
+      left.durationMs !== right.durationMs ||
+      left.said !== right.said ||
+      left.error !== right.error ||
+      left.contactSheet?.previewUrl !== right.contactSheet?.previewUrl ||
+      left.video?.path !== right.video?.path
+    ) {
+      return false;
+    }
+  }
+  return true;
+};
+
 const sameAttachments = (a: ComposerAttachments | null, b: ComposerAttachments | null) =>
   a === b ||
   (a !== null &&
@@ -33,7 +59,23 @@ const sameAttachments = (a: ComposerAttachments | null, b: ComposerAttachments |
     a.regionScreenshots === b.regionScreenshots &&
     a.files === b.files &&
     a.pastedTexts === b.pastedTexts &&
-    JSON.stringify(a.showCaptures ?? null) === JSON.stringify(b.showCaptures ?? null));
+    sameShowCaptures(a.showCaptures, b.showCaptures));
+
+/** Drops redundant `previewUrl` when identical to `dataUrl` so draft serialization never stores the same base64 payload twice. */
+const compactForDisk = (attachments: ComposerAttachments): ComposerAttachments => {
+  const shots = attachments.regionScreenshots;
+  if (!shots || shots.length === 0) return attachments;
+  let changed = false;
+  const compacted = shots.map((shot) => {
+    if (shot.previewUrl && shot.previewUrl === shot.dataUrl) {
+      changed = true;
+      const { previewUrl: _dup, ...rest } = shot;
+      return rest;
+    }
+    return shot;
+  });
+  return changed ? { ...attachments, regionScreenshots: compacted } : attachments;
+};
 
 export const createComposerAttachmentsStore = (dataDir: string, log: (message: string) => void) => {
   const file = path.join(dataDir, FILE_NAME);
@@ -43,7 +85,7 @@ export const createComposerAttachmentsStore = (dataDir: string, log: (message: s
   let writing: Promise<void> = Promise.resolve();
 
   const write = async (attachments: ComposerAttachments | null) => {
-    const body = attachments ? JSON.stringify(attachments) : null;
+    const body = attachments ? JSON.stringify(compactForDisk(attachments)) : null;
     if (body === null || body.length > MAX_BYTES) {
       await fs.rm(file, { force: true });
       return;

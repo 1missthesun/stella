@@ -22,8 +22,20 @@ const fetchText = async (url: string): Promise<string> => {
   return (await response.text()).trim();
 };
 
+const CANONICAL_SITE = "https://stella.sh";
+
+/** This environment's site first; the public site when it can't serve the docs (a dev site mid-deploy). */
 const loadDocs = async (env: unknown): Promise<string> => {
-  const site = websiteUrl(env);
+  const site = websiteUrl(env).replace(/\/$/u, "");
+  try {
+    return await loadDocsFrom(site);
+  } catch (error) {
+    if (site === CANONICAL_SITE) throw error;
+    return await loadDocsFrom(CANONICAL_SITE);
+  }
+};
+
+const loadDocsFrom = async (site: string): Promise<string> => {
   const index = await fetchText(`${site}/docs.md`);
   // Topic links in the index name the site's canonical host; read them from this environment's site.
   const topics = [...new Set([...index.matchAll(TOPIC_LINK)].map((match) => new URL(match[1]!).pathname))];

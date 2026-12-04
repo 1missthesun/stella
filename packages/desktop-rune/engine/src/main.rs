@@ -344,6 +344,9 @@ fn main() {
         rune::render::add_precompiled_dxbc(dxbc::SPANS, include_bytes!("dxbc/wgpu_dxbc.bin"));
     }
     metrics::mark_process_start();
+    // A measured run counts from the start, before any window's GPU device is made: the device
+    // then asks for the timestamps that time each frame on the GPU.
+    std::sync::LazyLock::force(&metrics::METRICS);
     #[cfg(target_os = "linux")]
     let desktop_fonts = desktop_fonts::start();
     #[cfg(target_os = "macos")]

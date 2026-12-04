@@ -395,6 +395,10 @@ impl Metrics {
                 "textures_made": diff(now.textures_made, before.textures_made),
                 "textures_gone": diff(now.textures_gone, before.textures_gone),
                 "buffers_made": diff(now.buffers_made, before.buffers_made),
+                "present_mpx": mpx(now.present_px, before.present_px),
+                // The GPU's own time over the frames its timestamps measured (`gpu_timed` of them).
+                "gpu_ms": diff(now.gpu_ns, before.gpu_ns) as f64 / 1e6,
+                "gpu_timed": diff(now.gpu_frames, before.gpu_frames),
                 "per_frame": {
                     "submits": diff(now.submits, before.submits) as f64 / n,
                     "command_buffers": diff(now.command_buffers, before.command_buffers) as f64 / n,
@@ -406,6 +410,8 @@ impl Metrics {
                     "store_mpx": mpx(now.store_px, before.store_px) / n,
                     "copy_mpx": mpx(now.copy_px, before.copy_px) / n,
                     "upload_mpx": mpx(now.upload_px, before.upload_px) / n,
+                    "present_mpx": mpx(now.present_px, before.present_px) / diff(now.presents, before.presents).max(1) as f64,
+                    "gpu_ms": diff(now.gpu_ns, before.gpu_ns) as f64 / 1e6 / diff(now.gpu_frames, before.gpu_frames).max(1) as f64,
                 },
                 "texture_mb": tex_mb,
                 "buffer_mb": buf_mb,

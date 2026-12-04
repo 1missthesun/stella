@@ -2280,19 +2280,37 @@ impl Compositor<Win> for Comp {
         if self.window.is_none() && crate::swapfx::warm_wanted() {
             self.swap.warm(f);
         }
+        #[cfg(any(target_os = "ios", target_os = "android"))]
         let swap_busy = self.window.is_none() && (self.swap.animating() || crate::swapfx::warm_wanted());
+        // The swap slot (raised over everything, so last in the list) and what this frame tells
+        // Rune about it: what it reads, where it paints, and whether a partial frame may draw it.
+        let swap_at = if swapping {
+            f.rt.instances.iter().rposition(|i| i.params[1] == KIND_EFFECT && effect_mark(i) == crate::swapfx::MARK).map(|k| k as u32)
+        } else {
+            None
+        };
+        let swap_word = self.swap.word();
+        let swap_vouch = match (swapping, swap_at) {
+            (false, _) => Some(false),
+            (true, Some(_)) => swap_word.vouch,
+            (true, None) => None,
+        };
         let swap = &mut self.swap;
         let clear = f.rt.clear_color();
         // A layer that draws nothing (a group member its lead draws) needs no copy, and a lens
         // reads only around what it draws: the union of its group and the path of its morph.
         crate::windows::backdrop_reads(
             f.ui,
-            shown.iter().filter_map(|o| match (layers[o.layer].opacity > 0.0, &reaches[o.layer]) {
-                (false, _) => Some((o.instance, None)),
-                (true, Some(r)) => Some((o.instance, Some(r.px()))),
-                (true, None) => None,
-            }),
+            shown
+                .iter()
+                .filter_map(|o| match (layers[o.layer].opacity > 0.0, &reaches[o.layer]) {
+                    (false, _) => Some((o.instance, None)),
+                    (true, Some(r)) => Some((o.instance, Some(r.px()))),
+                    (true, None) => None,
+                })
+                .chain(swap_at.zip(swap_word.read)),
         );
+        f.ui.set_effect_paints(swap_at.zip(swap_word.paint));
         f.ui.set_backdrop_cohorts(
             shown.iter().filter(|o| layers[o.layer].opacity > 0.0).filter_map(|o| planes[o.layer].map(|id| (o.instance, id))),
         );
@@ -2374,8 +2392,13 @@ impl Compositor<Win> for Comp {
             // `set_effect_damage_within`): only a steady frame vouches there, as before.
             #[cfg(any(target_os = "ios", target_os = "android"))]
             let exact = !moving && !layer_animating && !swapping && !swap_busy && lights.is_empty();
+            // A swap's slot says itself whether it may (`swapfx::Swap::word`).
             #[cfg(not(any(target_os = "ios", target_os = "android")))]
-            let exact = !swapping && !swap_busy && lights.is_empty() && !unbounded;
+            let exact = swap_vouch.is_some() && lights.is_empty() && !unbounded;
+            #[cfg(not(any(target_os = "ios", target_os = "android")))]
+            if let (Some(true), Some(at)) = (swap_vouch, swap_at) {
+                changed.push(at);
+            }
             if exact {
                 #[cfg(any(target_os = "ios", target_os = "android"))]
                 {

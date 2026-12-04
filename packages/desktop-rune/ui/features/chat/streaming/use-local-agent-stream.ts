@@ -139,12 +139,8 @@ export function useLocalAgentStream({
           args.userMessageEventId &&
           placed.userMessageId !== args.userMessageEventId
         ) {
+          // The message keeps showing under the id it was sent with (see `onUserMessageAccepted`).
           args.onUserMessageAccepted?.(placed.userMessageId);
-          setPendingUserMessageId((current) =>
-            current === args.userMessageEventId
-              ? placed.userMessageId
-              : current,
-          );
         }
         return true;
       } catch (error) {

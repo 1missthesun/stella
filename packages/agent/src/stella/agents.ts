@@ -2047,7 +2047,7 @@ export function stellaAgents(host: StellaAgentsHost) {
       "Start a background agent. It sees your brief and the user's standing rules, never this conversation. Returns its thread_id at once; its final report arrives as a new message after your turn ends, never during it.",
     parameters: obj({
       description: str({
-        description: "The agent's name: its area (\"Finance\") or, for a one-off, the work. Distinguishing words first.",
+        description: "The agent's name: the work it is given (\"Mom's birthday video\"). Distinguishing words first.",
       }),
       prompt: str({
         description:

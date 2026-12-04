@@ -315,7 +315,10 @@ export function useStreamingChatCore({
             retry: () =>
               retryHeldRef.current
                 ? retryHeldRef.current(sent, { conversationId: resolvedConversationId, signedOut: !heldSignedIn })
-                : sendMessageRef.current(sent),
+                : // With no shell to ask, only back into the chat it was written in.
+                  activeConversationIdRef.current === resolvedConversationId
+                  ? sendMessageRef.current(sent)
+                  : Promise.resolve(false),
           });
           if (signedInRef.current) void retryHeldSend({ attempts: 8, spacingMs: 1500 });
         } else {

@@ -1659,6 +1659,18 @@ const nodeReplWorkerMain = async (
         throw syntaxError;
       }
     }
+    // Code mode: a cell that doesn't parse even as an async function body has a real syntax error, reported here with
+    // its line; the REPL would only print it. Compiled, never run, as a declaration: inside a function expression the
+    // engines place a syntax error at the wrapper's end.
+    if (workerData.codeShell) {
+      try {
+        new vm.Script(`async function stellaCell() {\n${source}\n}`, vmScriptOptions());
+      } catch (error) {
+        if ((error as Error | undefined)?.name !== "SyntaxError") throw error;
+        cellLineOffset = 1;
+        throw error;
+      }
+    }
     return await evalCellInRepl(source);
   };
 
@@ -1730,8 +1742,9 @@ const nodeReplWorkerMain = async (
   // Code mode: a failed cell says what kind of failure it was and at which line of the cell, and keeps what its
   // finished tool calls returned (in `lastCalls`) so nothing that already ran has to run again.
   const typedCellError = (error: unknown, lineOffset: number): unknown => {
-    if (!(error instanceof Error) || (error as { stellaTyped?: boolean }).stellaTyped) return error;
-    if (error.name === "NodeReplUncaughtError") return error;
+    // A cell's own errors come from the vm context's realm, so they aren't `instanceof Error` here.
+    if (!(error instanceof Error || utilBuiltin.types.isNativeError(error))) return error;
+    if ((error as { stellaTyped?: boolean }).stellaTyped || error.name === "NodeReplUncaughtError") return error;
     // An error thrown after an await reaches here as the REPL's printed `Uncaught <Name>: <message>` text.
     let name = error.name;
     let text = error.message;

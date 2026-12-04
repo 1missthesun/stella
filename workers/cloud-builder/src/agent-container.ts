@@ -244,8 +244,6 @@ export const probeAgentContainerPressure = async (args: {
     : { note: `${what} No cloud container has more ${outOfMemory ? "memory" : "disk"}.]` };
 };
 
-const quoted = (value: string) => `'${value.replace(/'/gu, `'"'"'`)}'`;
-
 export const releaseAgentContainer = async (args: {
   env: GateEnv;
   ownerId?: string;
@@ -259,58 +257,33 @@ export const releaseAgentContainer = async (args: {
   log?: Log;
 }): Promise<void> => {
   const { sandbox } = args;
-  const [, running] = await Promise.all([
+  const paths = attachedToolPathsForDirectory(args.daemonDirectory);
+  const daemonProcessId = `attached-daemon-${args.sessionId}`.slice(0, 64);
+  const teardown = sandbox.stopDaemonIfRunning
+    ? withInfrastructureDeadline(
+        sandbox.stopDaemonIfRunning({
+          daemonPidPath: paths.daemonPid,
+          daemonDirectory: args.daemonDirectory,
+          daemonProcessId,
+          timeoutMs: 10_000,
+        }),
+        10_000,
+        "Attached daemon teardown did not settle.",
+      ).catch(() => undefined)
+    : agentContainerRunning(sandbox, args.log).then((running) =>
+        running
+          ? withInfrastructureDeadline(
+              sandbox.killProcess(daemonProcessId, "SIGKILL"),
+              10_000,
+              "Attached daemon teardown did not settle.",
+            ).catch(() => undefined)
+          : undefined,
+      );
+  await Promise.all([
     args.ownerId
       ? releaseAgentContainerSlot(args.env, args.ownerId, args.sandboxId, args.holder)
       : Promise.resolve(),
-    agentContainerRunning(sandbox, args.log),
+    teardown,
   ]);
-  if (!running) {
-    await sandbox.release({ ...args.release, sessionId: args.sessionId }).catch(() => undefined);
-    return;
-  }
-  const paths = attachedToolPathsForDirectory(args.daemonDirectory);
-  const daemonProcessId = `attached-daemon-${args.sessionId}`.slice(0, 64);
-  const processDir = /^[A-Za-z0-9._-]{1,128}$/u.test(daemonProcessId)
-    ? `/run/stella-processes/${daemonProcessId}`
-    : "";
-  // Collapse daemon identity read, graceful SIGTERM with early-exit polling (up to 500ms),
-  // fallback SIGKILL, process-wrapper kill, and directory cleanup into one container exec.
-  const teardownScript = [
-    `pidfile=${quoted(paths.daemonPid)}`,
-    'if [ -f "$pidfile" ]; then',
-    `  pgid=$(jq -r 'if type=="object" and (.pid|type)=="number" and (.pgid|type)=="number" and .pid == .pgid and (.pid|floor) == .pid and .pid > 1 then .pgid else empty end' "$pidfile" 2>/dev/null || true)`,
-    '  if [ -n "$pgid" ]; then',
-    '    kill -TERM -- "-$pgid" 2>/dev/null || true',
-    '    i=0',
-    '    while [ "$i" -lt 20 ] && kill -0 -- "-$pgid" 2>/dev/null; do',
-    '      ps -o stat= -g "$pgid" 2>/dev/null | grep -qv "^[[:space:]]*Z" || break',
-    '      sleep 0.025',
-    '      i=$((i + 1))',
-    '    done',
-    '    if kill -0 -- "-$pgid" 2>/dev/null && ps -o stat= -g "$pgid" 2>/dev/null | grep -qv "^[[:space:]]*Z"; then',
-    '      kill -KILL -- "-$pgid" 2>/dev/null || true',
-    '    fi',
-    '  fi',
-    'fi',
-    ...(processDir
-      ? [
-          `pdir=${quoted(processDir)}`,
-          'if [ -e "$pdir/pid" ]; then',
-          '  ppid=$(cat "$pdir/pid" 2>/dev/null || true)',
-          '  if [ -n "$ppid" ] && kill -0 "$ppid" 2>/dev/null; then',
-          '    : >"$pdir/killed"',
-          '    kill -s KILL -- "-$ppid" 2>/dev/null || kill -s KILL "$ppid" 2>/dev/null || true',
-          '  fi',
-          'fi',
-        ]
-      : []),
-    `rm -rf -- ${quoted(args.daemonDirectory)}`,
-  ].join("\n");
-  await withInfrastructureDeadline(
-    sandbox.exec(teardownScript),
-    10_000,
-    "Attached daemon teardown did not settle.",
-  ).catch(() => undefined);
   await sandbox.release({ ...args.release, sessionId: args.sessionId }).catch(() => undefined);
 };

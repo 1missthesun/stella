@@ -171,6 +171,13 @@ export type SandboxState = {
   size?: SandboxInstanceSize;
 };
 
+export type SandboxStopDaemonRequest = {
+  daemonPidPath: string;
+  daemonDirectory: string;
+  daemonProcessId?: string;
+  timeoutMs?: number;
+};
+
 
 const DEFAULT_IDLE_TIMEOUT_MS = 10 * 60_000;
 const MAX_IDLE_TIMEOUT_MS = 6 * 60 * 60_000;
@@ -355,6 +362,31 @@ pid=$(cat "$dir/pid")
 kill -0 "$pid" 2>/dev/null || exit 3
 : >"$dir/killed"
 kill -s "$signal" -- "-$pid" 2>/dev/null || kill -s "$signal" "$pid"`;
+
+const STOP_DAEMON_SCRIPT = `pidfile=$1; dir=$2; pdir=$3
+if [ -f "$pidfile" ]; then
+  pgid=$(jq -r 'if type=="object" and (.pid|type)=="number" and (.pgid|type)=="number" and .pid == .pgid and (.pid|floor) == .pid and .pid > 1 then .pgid else empty end' "$pidfile" 2>/dev/null || true)
+  if [ -n "$pgid" ]; then
+    kill -TERM -- "-$pgid" 2>/dev/null || true
+    i=0
+    while [ "$i" -lt 20 ] && kill -0 -- "-$pgid" 2>/dev/null; do
+      ps -o stat= -g "$pgid" 2>/dev/null | grep -qv "^[[:space:]]*Z" || break
+      sleep 0.025
+      i=$((i + 1))
+    done
+    if kill -0 -- "-$pgid" 2>/dev/null && ps -o stat= -g "$pgid" 2>/dev/null | grep -qv "^[[:space:]]*Z"; then
+      kill -KILL -- "-$pgid" 2>/dev/null || true
+    fi
+  fi
+fi
+if [ -n "$pdir" ] && [ -e "$pdir/pid" ]; then
+  ppid=$(cat "$pdir/pid" 2>/dev/null || true)
+  if [ -n "$ppid" ] && kill -0 "$ppid" 2>/dev/null; then
+    : >"$pdir/killed"
+    kill -s KILL -- "-$ppid" 2>/dev/null || kill -s KILL "$ppid" 2>/dev/null || true
+  fi
+fi
+rm -rf -- "$dir"`;
 
 const decoder = new TextDecoder();
 
@@ -809,6 +841,13 @@ export class Sandbox extends DurableObject<Env> {
         ]),
         dependencyBackupPromise,
       ]);
+      if (!cleanup.success) {
+        await installing;
+        await this.#container.destroy().catch(() => undefined);
+        throw new Error(
+          `The sandbox could not clean restored state: ${cleanup.stderr.trim().slice(-300) || `exit ${cleanup.exitCode}`}`,
+        );
+      }
       if (boot.spare) {
         const [hadAccounts, hadCreds] = cleanup.stdout.trim().split(" ");
         console.log(
@@ -1412,6 +1451,8 @@ export class Sandbox extends DurableObject<Env> {
         },
       );
       if (!stopped) {
+        // Still flush any orphaned customer hold moved into METER_CLOSING_KEY so allowance isn't tied up while retries run.
+        await this.#flushClosing();
         if (kv.get<number>(METER_DUE_KEY) === undefined) kv.put(METER_DUE_KEY, Date.now() + METER_TICK_MS);
         await this.#armAlarm();
         return;
@@ -2076,15 +2117,21 @@ export class Sandbox extends DurableObject<Env> {
     const kv = this.ctx.storage.kv;
     await this.#flushClosing();
     if (this.#booting) await this.#booting.catch(() => undefined);
+    // After joining any live in-memory boot/handoff, reconcile an abandoned spare handoff BEFORE ticking a live
+    // spare meter so a crashed `#adoptSpare` never leaves the customer's allowance hold tied up.
+    if (
+      kv.get<string>(ADOPTING_KEY) !== undefined ||
+      kv.get<ContainerMeter>(ADOPTING_HOLD_KEY) !== undefined
+    ) {
+      await this.#stopUnadopted();
+      if (kv.get<ContainerMeter>(METER_KEY) === undefined) {
+        if (kv.get(METER_DUE_KEY) !== undefined) kv.delete(METER_DUE_KEY);
+        return;
+      }
+    }
     const meter = kv.get<ContainerMeter>(METER_KEY);
     if (!meter) {
       if (kv.get(METER_DUE_KEY) !== undefined) kv.delete(METER_DUE_KEY);
-      if (
-        kv.get<string>(ADOPTING_KEY) !== undefined ||
-        kv.get<ContainerMeter>(ADOPTING_HOLD_KEY) !== undefined
-      ) {
-        await this.#stopUnadopted();
-      }
       return;
     }
     const now = Date.now();
@@ -2620,6 +2667,45 @@ export class Sandbox extends DurableObject<Env> {
         [...timeoutArgv(request.timeoutMs), "bash", "-c", request.command],
         { cwd: request.cwd ?? DEFAULT_CWD, env: cleanEnv(request.env) },
       );
+    });
+  }
+
+  // Runs attached-daemon teardown ONLY when the container is already running and adopted.
+  // Never calls `#ensure`, never reserves spend, never adopts a spare, and never boots a stopped VM.
+  async stopDaemonIfRunning(request: SandboxStopDaemonRequest): Promise<boolean> {
+    const kv = this.ctx.storage.kv;
+    if (
+      !this.ctx.container?.running ||
+      kv.get<boolean>(BOOT_INCOMPLETE_KEY) ||
+      kv.get<string>(SPARE_KEY) !== undefined ||
+      kv.get<string>(ADOPTING_KEY) !== undefined
+    ) {
+      return false;
+    }
+    return await this.#active(async () => {
+      if (!this.ctx.container?.running) return false;
+      const processDir =
+        request.daemonProcessId && /^[A-Za-z0-9._-]{1,128}$/u.test(request.daemonProcessId)
+          ? processDirectory(request.daemonProcessId)
+          : "";
+      try {
+        const result = await this.#run(
+          [
+            ...timeoutArgv(request.timeoutMs ?? 10_000),
+            "bash",
+            "-c",
+            STOP_DAEMON_SCRIPT,
+            "stop-daemon",
+            request.daemonPidPath,
+            request.daemonDirectory,
+            processDir,
+          ],
+          { cwd: DEFAULT_CWD },
+        );
+        return result.success;
+      } catch {
+        return false;
+      }
     });
   }
 

@@ -266,6 +266,15 @@ export const createGeneralAgentEgress = (
     }
     const containerId = context?.containerId.trim() || "unscoped";
     let state = containers.get(containerId);
+    if (
+      state &&
+      state.inFlightRequests === 0 &&
+      state.activeResponses === 0 &&
+      state.lastSeenAt <= now - EGRESS_STATE_RETENTION_MS
+    ) {
+      containers.delete(containerId);
+      state = undefined;
+    }
     if (!state) {
       state = {
         responseBytes: 0,

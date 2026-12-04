@@ -220,7 +220,15 @@ export class WorldStore extends DurableObject<Env> {
     }
   }
 
+  // A 20 GB container restores the 12 GB one's backup (it fits) until it has saved one of its own.
   dependencyBackup(slot: DiskClass = "standard"): StoredDependencyBackup | null {
+    return (
+      this.#dependencyBackupIn(slot) ??
+      (slot === "large" ? this.#dependencyBackupIn("standard") : null)
+    );
+  }
+
+  #dependencyBackupIn(slot: DiskClass): StoredDependencyBackup | null {
     return (
       this.ctx.storage.kv.get<StoredDependencyBackup>(
         slotKey(DEPENDENCY_BACKUP_KEY, slot),
@@ -232,14 +240,14 @@ export class WorldStore extends DurableObject<Env> {
     next: StoredDependencyBackup,
     slot: DiskClass = "standard",
   ): StoredDependencyBackup | null {
-    const previous = this.dependencyBackup(slot);
+    const previous = this.#dependencyBackupIn(slot);
     this.ctx.storage.kv.put(slotKey(DEPENDENCY_BACKUP_KEY, slot), next);
     return previous;
   }
 
   forgetDependencyBackup(recordId: string): void {
     for (const slot of DISK_CLASSES) {
-      if (this.dependencyBackup(slot)?.record.id === recordId) {
+      if (this.#dependencyBackupIn(slot)?.record.id === recordId) {
         this.ctx.storage.kv.delete(slotKey(DEPENDENCY_BACKUP_KEY, slot));
       }
     }

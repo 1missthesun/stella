@@ -2074,7 +2074,7 @@ export function stellaAgents(host: StellaAgentsHost) {
       workspace: opt(
         oneOf(AGENT_WORKSPACE_CHOICES, {
           description:
-            'Cloud agents only: the size of its container. Omitted, it has 1 vCPU, 4 GiB of memory and a 12 GB disk, enough for most work. "large" (2 vCPU, 8 GiB, 20 GB disk) for installing or building a big repository (several GB of dependencies, like a monorepo); "xl" (4 vCPU, 12 GiB, 20 GB disk, the largest) for heavy builds, compiles, tests or data work that need the CPU and memory. Larger ones cost more while they run. An agent whose container runs out of memory or disk gets a larger one for its next run.',
+            'Cloud agents only: the size of its container, each with a 20 GB disk. Omitted, it has 1 vCPU and 4 GiB of memory, enough for most work. "large" (2 vCPU, 8 GiB) for building a big repository (a monorepo, a large app); "xl" (4 vCPU, 12 GiB, the largest) for heavy builds, compiles, tests or data work that need the CPU and memory. Larger ones cost more while they run. An agent whose container runs out of memory gets a larger one for its next run.',
         }),
       ),
     }),

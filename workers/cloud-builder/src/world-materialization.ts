@@ -63,7 +63,7 @@ export const worldMaterializationCommand = (args: {
 export const worldMaterializationFailure = (result: { stderr: string; exitCode?: number }): string => {
   const detail = result.stderr.trim().split("\n").at(-1)?.trim().slice(0, 300) ?? "";
   if (/no space left on device/iu.test(result.stderr)) {
-    return "Stella could not bring this world into the agent's workspace: the workspace's disk is full. Remove large files from the world, or start the agent with a large workspace.";
+    return "Stella could not bring this world into the agent's workspace: the workspace's disk is full. Remove large files from the world.";
   }
   return `Stella could not bring this world into the agent's workspace${detail ? `: ${detail}` : ` (exit ${result.exitCode ?? "unknown"})`}.`;
 };

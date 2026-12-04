@@ -88,6 +88,10 @@ const BRIDGE_FENCE_WAIT_MS = 60_000;
 // exchanges get to come back before the lease counts as not drained.
 const BRIDGE_SETTLE_WAIT_MS = 10_000;
 
+// Waits before asking the workspace again about a call whose exchange broke: about a minute in all, enough for a
+// sandbox Durable Object to come back after a deploy.
+const EXCHANGE_RECOVERY_WAITS_MS = [250, 1_000, 2_000, 4_000, 8_000, 15_000, 30_000] as const;
+
 const OUTCOME_UNKNOWN =
   "The workspace did not return a verified result for that call, so whether it ran is unknown. It was not run again; check its effects before repeating it.";
 
@@ -651,6 +655,23 @@ export const createAgentSandboxAttachment = (
     },
 
     callTool: async (args): Promise<AttachedToolResponse> => {
+      const recoverExchange = async (
+        request: AttachedToolRequest,
+      ): Promise<AttachedToolResponse | null> => {
+        const resumed: AttachedToolRequest = { ...request, resume: true };
+        for (const wait of EXCHANGE_RECOVERY_WAITS_MS) {
+          await deps.context.cancellation.sleep(wait);
+          deps.context.assertActive();
+          if (daemonLost) return null;
+          try {
+            const response = parseAttachedToolResponse(await roundTrip(resumed));
+            return attachedToolResponseMatches(request, response) ? response : null;
+          } catch {
+            // Still unreachable; wait longer and ask again.
+          }
+        }
+        return null;
+      };
       const { request } = args;
       const failed = (error: string): AttachedToolResponse => ({
         version: ATTACHED_TOOL_PROTOCOL_VERSION,
@@ -679,6 +700,19 @@ export const createAgentSandboxAttachment = (
         } catch (error) {
           deps.context.assertActive();
           if (daemonLost) throw error;
+          // The exchange broke (the sandbox's Durable Object restarting under a deploy, a dropped connection) but the
+          // call may be running in the workspace. Ask the daemon about this exact call again, as a resume so it is
+          // never started a second time: it answers with the result, "pending" while it still runs (the caller joins
+          // it), or that it never ran.
+          const recovered = await recoverExchange(request);
+          if (recovered) {
+            deps.emitEvent?.("attached_exchange_recovered", {
+              toolCallId: request.toolCallId,
+              status: recovered.status,
+              error: error instanceof Error ? error.message : String(error),
+            });
+            return recovered;
+          }
           // The request may have reached the daemon; never report success or
           // re-run it, and keep the lease for sibling calls.
           deps.emitEvent?.("attached_exchange_unverified", {

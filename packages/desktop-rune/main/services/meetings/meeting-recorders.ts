@@ -200,31 +200,7 @@ export class LinuxMeetingRecorder implements MeetingRecorder {
   }
 }
 
-type SegmentEntry = { stream?: string; file?: string; startedAtMs?: number; endedAtMs?: number };
-
-/**
- * The helper keeps each stream wall-clock aligned by writing silence for time that brought no audio,
- * measured from the stream's start. Time from before a segment opened (computer sound that went quiet
- * across a segment's end, or a pause) lands at the start of the next segment, around its first sound,
- * so that segment holds more audio than it spans and everything in it would be heard late. That
- * borrowed silence is dropped, so the segment's audio starts when the segment did.
- */
-const withoutBorrowedSilence = (pcm: Int16Array, startedAtMs: number, endedAtMs: number | undefined): Int16Array => {
-  if (typeof endedAtMs !== "number" || endedAtMs <= startedAtMs) return pcm;
-  let excess = pcm.length - Math.ceil(((endedAtMs - startedAtMs) * RATE) / 1000);
-  // Packets arrive a little early or late; only a real surplus is silence from before.
-  if (excess < RATE / 4) return pcm;
-  const out = new Int16Array(pcm.length);
-  let kept = 0;
-  for (const sample of pcm) {
-    if (sample === 0 && excess > 0) {
-      excess--;
-      continue;
-    }
-    out[kept++] = sample;
-  }
-  return out.subarray(0, kept);
-};
+type SegmentEntry = { stream?: string; file?: string; startedAtMs?: number };
 
 /** macOS and Windows: the native helper records; its closed segments are read and removed. */
 export class HelperMeetingRecorder implements MeetingRecorder {
@@ -265,10 +241,9 @@ export class HelperMeetingRecorder implements MeetingRecorder {
   async stop(): Promise<void> {
     if (this.poll) clearInterval(this.poll);
     this.poll = null;
-    await this.controller.stop().catch(() => null);
-    // The helper runs only while recording: once it has stopped (or didn't confirm the stop, so it
-    // can't go on recording) it quits, and the next recording starts it again.
-    await this.controller.shutdown().catch(() => undefined);
+    const result = await this.controller.stop().catch(() => null);
+    // A stop that didn't confirm ends the helper itself, so it can't go on recording.
+    if (!result?.ok) await this.controller.shutdown().catch(() => undefined);
     this.drain();
     await this.reading;
   }
@@ -298,7 +273,7 @@ export class HelperMeetingRecorder implements MeetingRecorder {
       const bytes = await fs.readFile(file).catch(() => null);
       if (!bytes) continue;
       const wav = decodeWav(new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength));
-      if (wav && wav.samples.length > 0) this.sink.audio(stream, withoutBorrowedSilence(toMono16k(wav), entry.startedAtMs, entry.endedAtMs), entry.startedAtMs);
+      if (wav && wav.samples.length > 0) this.sink.audio(stream, toMono16k(wav), entry.startedAtMs);
       await fs.rm(file, { force: true }).catch(() => undefined);
     }
   }

@@ -19,6 +19,7 @@ import { stellaBubbleMenu } from "./stella-bubble-menu";
 /** Slightly larger-than-normal Liquid Glass bubble at top-center (38pt vs 32pt normal pills). */
 const BUBBLE_SIZE = 38;
 const MARK_SIZE = 22;
+const COMPACT_MAX_W = 480;
 const COUNT_TEXT = look(13, 500, { lh: 1.3, em: -0.008 });
 
 const StellaBubbleTrigger = memo(function StellaBubbleTrigger({
@@ -38,6 +39,8 @@ const StellaBubbleTrigger = memo(function StellaBubbleTrigger({
   const markState = voiceActive ? "speaking" : runningCount > 0 ? "working" : "idle";
   const running = runningCount > 0;
   const countLabel = running ? tPlural("app.chat.activityPill.tasksInProgress", runningCount) : undefined;
+  // A phone-width bar has no room for "2 tasks in progress" beside both side groups: the count alone.
+  const compact = useViewport((w) => w <= COMPACT_MAX_W);
   const radius = BUBBLE_SIZE / 2;
 
   return (
@@ -52,7 +55,7 @@ const StellaBubbleTrigger = memo(function StellaBubbleTrigger({
       h={BUBBLE_SIZE}
       minW={BUBBLE_SIZE}
       pl={running ? 9 : 0}
-      pr={running ? 15 : 0}
+      pr={running ? (compact ? 12 : 15) : 0}
       gap={running ? 8 : 0}
       align="center"
       justify="center"
@@ -71,7 +74,7 @@ const StellaBubbleTrigger = memo(function StellaBubbleTrigger({
       </box>
       {running ? (
         <text {...COUNT_TEXT} color={tk.c.textStrong} nowrap enter="none" exit="none">
-          {countLabel}
+          {compact ? String(runningCount) : countLabel}
         </text>
       ) : null}
     </Surface>

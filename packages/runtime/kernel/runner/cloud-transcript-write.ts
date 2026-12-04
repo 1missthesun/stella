@@ -1113,6 +1113,15 @@ export const createCloudTranscriptWriter = (
         return;
       }
       if (result.kind !== "ack") {
+        // A "not found" for a turn of another account (signed in here since it began) isn't about that turn: it keeps
+        // its lease until its own account is back.
+        if (
+          result.reason === "conversation_not_found" &&
+          (await currentOwnerGeneration().then((current) => current === null || otherAccountsRow(active.entry, current)))
+        ) {
+          nextMs = noteRenewalFailure(active, { kind: "retry", delayMs: heartbeatIntervalMs, reason: result.reason });
+          return;
+        }
         endActive(id, active, result);
         return;
       }
@@ -1155,16 +1164,29 @@ export const createCloudTranscriptWriter = (
     }
   };
 
+  /**
+   * The signed-in account's owner generation (each account's is its own), or null while it can't be read. A queued row
+   * of another account waits, unsent, until that account signs in here again: the cloud would only refuse it as not
+   * found for this one. While it can't be read, a "not found" isn't taken as final either.
+   */
+  const currentOwnerGeneration = async (): Promise<string | null> =>
+    (await options.getOwnerGeneration?.().catch(() => null)) ?? null;
+  const otherAccountsRow = (row: { ownerGeneration: string | null }, current: string | null): boolean =>
+    current !== null && Boolean(row.ownerGeneration) && row.ownerGeneration !== current;
+
   const drain = async (): Promise<void> => {
     if (draining || stopped) return;
     if (typeof options.store.listCloudTranscriptOutbox !== "function") return;
     draining = true;
     let nextRetryMs: number | null = null;
+    let drainGeneration: string | null = null;
     try {
+      drainGeneration = await currentOwnerGeneration();
       const entries = options.store
         .listCloudTranscriptOutbox()
         .filter(
-          (entry) => !activeBegins.has(entry.id) && !isParkedForResume(entry),
+          (entry) =>
+            !activeBegins.has(entry.id) && !isParkedForResume(entry) && !otherAccountsRow(entry, drainGeneration),
         )
         .sort(
           (left, right) =>
@@ -1174,10 +1196,14 @@ export const createCloudTranscriptWriter = (
       for (const entry of entries) {
         if (stopped) break;
         options.store.markCloudTranscriptOutboxAttempt(entry.id);
-        const result = await attempt({
+        const answer = await attempt({
           ...entry,
           attempts: entry.attempts + 1,
         });
+        const result: AttemptResult =
+          answer.kind === "terminal" && answer.reason === "conversation_not_found" && drainGeneration === null
+            ? { kind: "retry", delayMs: MAX_RETRY_MS, reason: "conversation_not_found_unconfirmed" }
+            : answer;
         if (result.kind === "dead_letter") {
           if (entry.kind === "begin") {
             clearHistory(entry.conversationId);
@@ -1370,7 +1396,8 @@ export const createCloudTranscriptWriter = (
     const hasDeliverableRows = options.store
       .listCloudTranscriptOutbox()
       .some(
-        (entry) => !activeBegins.has(entry.id) && !isParkedForResume(entry),
+        (entry) =>
+          !activeBegins.has(entry.id) && !isParkedForResume(entry) && !otherAccountsRow(entry, drainGeneration),
       );
     if (hasDeliverableRows) {
       scheduleDrain(nextRetryMs ?? 0);
@@ -1382,12 +1409,15 @@ export const createCloudTranscriptWriter = (
     if (typeof options.store.listCloudJournalOutbox !== "function") return;
     journalDraining = true;
     let nextRetryMs: number | null = null;
+    let journalGeneration: string | null = null;
     const blockedConversations = new Set<string>();
     try {
+      journalGeneration = await currentOwnerGeneration();
       const deadConversations = new Map<string, string>();
       for (const entry of options.store.listCloudJournalOutbox()) {
         if (stopped) break;
         if (blockedConversations.has(entry.conversationId)) continue;
+        if (otherAccountsRow(entry, journalGeneration)) continue;
         const deadBefore = deadConversations.get(entry.conversationId);
         if (deadBefore !== undefined) {
           options.store.deadLetterCloudJournalOutbox(
@@ -1402,10 +1432,14 @@ export const createCloudTranscriptWriter = (
           continue;
         }
         options.store.markCloudJournalOutboxAttempt(entry.id);
-        const result = await attemptJournal({
+        const answer = await attemptJournal({
           ...entry,
           attempts: entry.attempts + 1,
         });
+        const result: JournalAttemptResult =
+          answer.kind === "dead_letter" && answer.reason === "conversation_not_found" && journalGeneration === null
+            ? { kind: "retry", delayMs: MAX_RETRY_MS, reason: "conversation_not_found_unconfirmed" }
+            : answer;
         if (result.kind === "ack") {
           options.store.deleteCloudJournalOutbox(entry.id);
           continue;
@@ -1441,7 +1475,7 @@ export const createCloudTranscriptWriter = (
       journalDraining = false;
     }
     if (stopped) return;
-    if (options.store.countCloudJournalOutbox() > 0) {
+    if (options.store.listCloudJournalOutbox().some((entry) => !otherAccountsRow(entry, journalGeneration))) {
       scheduleJournalDrain(nextRetryMs ?? 0);
     }
   };

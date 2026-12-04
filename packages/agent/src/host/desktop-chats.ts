@@ -192,6 +192,8 @@ const CLAUDE_SIGN_IN_ALERT_AFTER_MS = 8 * 60_000;
 const FOLLOW_MS = 2_000;
 /** How long resuming a chat whose account is known waits for this computer's sign-in to be read. */
 const ACCOUNT_WAIT_MS = 20_000;
+/** How long the cloud's "not in this account" for a chat is taken as said before it is asked again. */
+const NOT_OWNER_RECHECK_MS = 24 * 60 * 60_000;
 /** Longest wait between follow imports while they keep failing (each failure doubles it from FOLLOW_MS). */
 const FOLLOW_BACKOFF_MAX_MS = 60_000;
 const GONE_RECHECK_MS = CONVERSATION_GONE_RECHECK_MS;
@@ -604,7 +606,8 @@ export function desktopChats(options: DesktopChatsOptions) {
   // the cloud said it isn't in (404/410). Chats stay on disk across sign-ins; one of another account isn't synced or
   // resumed under the account signed in now, and comes back when its own account signs in again.
   const ownersFile = path.join(directory, "owners.json");
-  type ChatOwner = { owner?: string; not?: string[] };
+  /** `not`: account → when the cloud said the chat isn't in it; looked at again after NOT_OWNER_RECHECK_MS (a suspended account answers the same). */
+  type ChatOwner = { owner?: string; not?: Record<string, number> };
   let owners: Promise<Record<string, ChatOwner>> | undefined;
   const ownerIndex = () =>
     (owners ??= readFile(ownersFile, "utf8").then(
@@ -629,7 +632,20 @@ export function desktopChats(options: DesktopChatsOptions) {
     const account = options.account?.() ?? null;
     if (!account || conversationId.startsWith("local_")) return false;
     const known = (await ownerIndex())[conversationId];
-    return known?.owner !== undefined ? known.owner !== account : (known?.not?.includes(account) ?? false);
+    if (known?.owner !== undefined) return known.owner !== account;
+    const saidAt = known?.not?.[account];
+    return saidAt !== undefined && Date.now() - saidAt < NOT_OWNER_RECHECK_MS;
+  };
+  const noteAccountAnswer = (conversationId: string, inAccount: boolean, account: string | null) => {
+    // Only an answer about the account still signed in counts: one that lands after a switch is about the other.
+    if (!account || account !== (options.account?.() ?? null)) return;
+    void noteChatOwner(conversationId, (current) => {
+      if (inAccount) return { owner: account };
+      const not = Object.fromEntries(
+        Object.entries({ ...current.not, [account]: Date.now() }).sort((a, b) => b[1] - a[1]).slice(0, 8),
+      );
+      return current.owner === account ? { not } : { ...current, not };
+    }).catch((error: unknown) => options.report(error));
   };
   const environments = desktopEnvironments(options.workspace, options.shellEnv);
   const brains = new Map<
@@ -2379,17 +2395,8 @@ export function desktopChats(options: DesktopChatsOptions) {
                 }
               },
               onUsageLimit: (card, at) => noteCloudUsageLimit(conversationId, card, at),
-              onAccount: (inAccount) => {
-                const account = options.account?.() ?? null;
-                if (!account) return;
-                void noteChatOwner(conversationId, (current) =>
-                  inAccount
-                    ? { owner: account }
-                    : current.owner === account
-                      ? { not: [account] }
-                      : { ...current, not: [...(current.not ?? []).filter((id) => id !== account), account].slice(-8) },
-                ).catch((error: unknown) => options.report(error));
-              },
+              account: () => options.account?.() ?? null,
+              onAccount: (inAccount, account) => noteAccountAnswer(conversationId, inAccount, account),
               // A view restored on any device lands in its file here (when it's here); Stella reads it in the conversation.
               onViewRestore: async (card) => {
                 await applyViewRestore(options.dataDir, { filePath: card.filePath, source: card.source, createdAt: card.createdAt, restoredFrom: card.restoredFrom ?? card.createdAt, told: "orchestrator" });
@@ -3906,17 +3913,29 @@ export function desktopChats(options: DesktopChatsOptions) {
     },
     async resumeActive(): Promise<ResumedChat[]> {
       const resumed: ResumedChat[] = [];
-      // A chat whose account is known waits for this computer's sign-in to be read (it lands a moment after start):
-      // another account's chat stays as it was, still listed as active, until its own account signs in here again.
-      const index = await ownerIndex().catch((): Record<string, ChatOwner> => ({}));
+      // A cloud chat is resumed only for its own account. Its sign-in lands a moment after start, so cloud chats wait
+      // for it; one whose account isn't known yet (from before chats recorded it) is looked up first, so another
+      // account's chat is never resumed or stopped here. It stays listed as active until its own account signs in again.
       const ids = [...(await activeSet())];
-      const known = (id: string) => !id.startsWith("local_") && index[id] !== undefined;
+      const cloud = (id: string) => !id.startsWith("local_");
       let waitedForAccount = false;
-      for (const conversationId of [...ids.filter((id) => !known(id)), ...ids.filter(known)]) {
-        if (known(conversationId) && !waitedForAccount) {
-          waitedForAccount = true;
-          for (let waited = 0; !options.account?.() && waited < ACCOUNT_WAIT_MS; waited += 500) {
-            await new Promise((resolve) => setTimeout(resolve, 500));
+      for (const conversationId of [...ids.filter((id) => !cloud(id)), ...ids.filter(cloud)]) {
+        if (cloud(conversationId)) {
+          if (!waitedForAccount) {
+            waitedForAccount = true;
+            for (let waited = 0; !options.account?.() && waited < ACCOUNT_WAIT_MS; waited += 500) {
+              await new Promise((resolve) => setTimeout(resolve, 500));
+            }
+          }
+          const account = options.account?.() ?? null;
+          const journal = account && !(await ownerIndex())[conversationId] ? options.journal?.(conversationId) : undefined;
+          if (journal && !journal.soleWriter) {
+            const inAccount = await journal.start().then(
+              () => true,
+              (error: unknown) => (isConversationGone(error) ? false : undefined),
+            );
+            if (inAccount !== undefined) noteAccountAnswer(conversationId, inAccount, account);
+            if (inAccount === false) continue;
           }
         }
         if (await otherAccountsChat(conversationId).catch(() => false)) continue;

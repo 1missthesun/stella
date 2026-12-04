@@ -151,7 +151,13 @@ export const createAgentReportInbox = (options: AgentReportInboxOptions) => {
     report: DeviceAgentReport,
     startEpoch: number,
   ): Promise<void> => {
-    if (stopped || startEpoch !== epoch || inFlight.has(report.reportId) || settled.has(report.reportId))
+    if (
+      stopped ||
+      startEpoch !== epoch ||
+      inFlight.has(report.reportId) ||
+      settled.has(report.reportId) ||
+      retries.has(report.reportId)
+    )
       return;
     inFlight.add(report.reportId);
     try {
@@ -180,6 +186,9 @@ export const createAgentReportInbox = (options: AgentReportInboxOptions) => {
           return false;
         },
       );
+      // Signed in to another account (or stopped) meanwhile: its acknowledgement would go to that account. The report
+      // is still held for this one and comes again when it is back.
+      if (stopped || startEpoch !== epoch) return;
       try {
         await options.acknowledge({
           deviceId: options.deviceId,
@@ -212,13 +221,13 @@ export const createAgentReportInbox = (options: AgentReportInboxOptions) => {
         report.reportId,
         error instanceof Error ? error.message : error,
       );
-      // Delivery lasts until Stella has the report in her transcript, so the inbox may have restarted since it began.
-      if (!stopped && !retries.has(report.reportId)) {
+      // Retried only by the watch it came from: one that restarted since (another account, say) sends it again itself.
+      if (!stopped && startEpoch === epoch && !retries.has(report.reportId)) {
         retries.set(
           report.reportId,
           forkDelayedCall(delayMs, () => {
             retries.delete(report.reportId);
-            void deliver(report, epoch);
+            void deliver(report, startEpoch);
           }),
         );
       }
@@ -284,6 +293,8 @@ export const createAgentReportInbox = (options: AgentReportInboxOptions) => {
     restartCancel?.();
     restartCancel = null;
     clearRetries();
+    attempts.clear();
+    settled.clear();
   };
 
   return { start, stop };

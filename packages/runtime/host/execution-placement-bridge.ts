@@ -669,8 +669,8 @@ export class ExecutionPlacementBridge {
       if (!active) return;
       const now = this.steady();
       if (now - startedAt > DISPATCH_WATCH_MAX_AGE_MS) {
-        this.log("warn", `Stopped watching dispatch ${dispatchId}: it has not ended after ${Math.round(DISPATCH_WATCH_MAX_AGE_MS / 3_600_000)} hours.`);
-        handle.unsubscribe();
+        // Polling ends; the watch itself stays, so a pushed status still reaches the caller.
+        this.log("warn", `Stopped polling dispatch ${dispatchId}: it has not ended after ${Math.round(DISPATCH_WATCH_MAX_AGE_MS / 3_600_000)} hours.`);
         return;
       }
       const pushedSince = this.socketProven ? this.dispatchUpdatesAt : null;
@@ -705,10 +705,9 @@ export class ExecutionPlacementBridge {
           handle.unsubscribe();
         },
         (error: unknown) => {
-          if (error instanceof PlacementRouteError && !error.retryable) {
-            this.log("warn", `Stopped watching dispatch ${dispatchId}: the owner gate refused (${error.status} ${error.code}).`);
-            handle.unsubscribe();
-            return;
+          // A refusal (a sign-in being refreshed, say) waits as long as any failure, up to a minute; the watch stays.
+          if (error instanceof PlacementRouteError && !error.retryable && failures === 0) {
+            this.log("warn", `Dispatch ${dispatchId} status refused (${error.status} ${error.code}); asking again later.`);
           }
           failures += 1;
           schedule();

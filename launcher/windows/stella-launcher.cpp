@@ -6355,7 +6355,9 @@ static string refCommit(const string &ref) {
 // A merge of two commits as a tree when it is clean, else "". With a base, the changes
 // from base to theirs go onto ours.
 static string cleanMergeTree(const string &base, const string &ours, const string &theirs) {
-    vector<string> args = {"merge-tree", "--write-tree"};
+    // Git's own merge only: a merge driver from the user's global gitattributes (mergiraf, say) stays out, as in
+    // Stella's merges (BUILTIN_MERGE_CONFIG in node-shared/app-source/git.ts). Git for Windows reads /dev/null as NUL.
+    vector<string> args = {"-c", "core.attributesFile=/dev/null", "merge-tree", "--write-tree"};
     if (!base.empty()) {
         args.push_back("--merge-base");
         args.push_back(base);
@@ -6734,7 +6736,7 @@ static void catchUpStuckUpdate() {
     if (gGit->raw({"merge-base", "--is-ancestor", head, tip}, app).code == 0) {
         to = tip;
     } else {
-        CmdResult merged = gGit->raw({"merge-tree", "--write-tree", head, tip}, app);
+        CmdResult merged = gGit->raw({"-c", "core.attributesFile=/dev/null", "merge-tree", "--write-tree", head, tip}, app);
         if (merged.code != 0) {
             LOG("catch-up: %s and the published %s don't merge cleanly; leaving it to Stella", short12(head).c_str(),
                 short12(tip).c_str());

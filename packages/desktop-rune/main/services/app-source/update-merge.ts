@@ -1,6 +1,6 @@
 import { promises as fs } from "node:fs";
 import path from "node:path";
-import { git, gitRaw, run } from "@stella/node-shared/app-source/git.js";
+import { BUILTIN_MERGE_CONFIG, git, gitRaw, run } from "@stella/node-shared/app-source/git.js";
 import { removeScratchDir } from "@stella/node-shared/app-source/dir-links.js";
 import { ensurePackageSet, ignoreLinkedModules, linkPackageSet } from "@stella/node-shared/app-source/draft-deps.js";
 import { copyEnvFiles } from "./update-gate.js";
@@ -19,6 +19,7 @@ export type BackgroundMerge =
 type Log = (event: string, data: Record<string, unknown>) => void;
 
 const SCRATCH_CONFIG = [
+  ...BUILTIN_MERGE_CONFIG,
   "-c",
   "rerere.enabled=true",
   "-c",

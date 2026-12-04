@@ -78,6 +78,17 @@ export const run = (
     }
   });
 
+/**
+ * Config for every git command that merges Stella's own source (merge-tree, a merge in a scratch worktree).
+ * It leaves out the user's global gitattributes, where a merge driver they set up for their own repositories
+ * lives (a `merge=` attribute such as mergiraf's). git runs such a driver as a separate program on copies of the
+ * three sides it writes as `.merge_file_*` into the checkout, so one in Stella's background merges slows them down,
+ * gives different results on different computers than the launcher and other installs reckon with, and leaves
+ * those copies in the checkout when Stella quits mid-merge, where they read as files changed outside Stella.
+ * Stella's own `.gitattributes` still applies. `/dev/null` works on Windows too: Git for Windows maps it to NUL.
+ */
+export const BUILTIN_MERGE_CONFIG: readonly string[] = ["-c", "core.attributesFile=/dev/null"];
+
 type GitOptions = {
   env?: NodeJS.ProcessEnv;
   timeoutMs?: number;

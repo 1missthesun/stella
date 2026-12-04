@@ -2059,7 +2059,9 @@ final class Launcher {
     /// A merge of two commits as a tree when it is clean, else nil. With a base, the changes
     /// from base to theirs go onto ours.
     private func cleanMergeTree(_ git: GitTool, base: String?, ours: String, theirs: String) -> String? {
-        var args = ["merge-tree", "--write-tree"]
+        // Git's own merge only: a merge driver from the user's global gitattributes (mergiraf, say) stays out, as in
+        // Stella's merges (BUILTIN_MERGE_CONFIG in node-shared/app-source/git.ts).
+        var args = ["-c", "core.attributesFile=/dev/null", "merge-tree", "--write-tree"]
         if let base { args += ["--merge-base", base] }
         args += [ours, theirs]
         guard let result = try? git.raw(args, cwd: paths.app), result.code == 0,

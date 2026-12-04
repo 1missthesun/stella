@@ -1,4 +1,4 @@
-import { git, gitRaw } from "@stella/node-shared/app-source/git.js";
+import { BUILTIN_MERGE_CONFIG, git, gitRaw } from "@stella/node-shared/app-source/git.js";
 import {
   isChildBuildScriptPath,
   isKernelSourcePath,
@@ -330,7 +330,7 @@ export const classifyUpdate = async (
   if (ours === 0) return { kind: "fast-forward", tip, count, subject };
   const [base, merge] = await Promise.all([
     git(cwd, ["merge-base", head, tip]),
-    gitRaw(cwd, ["merge-tree", "--write-tree", head, tip]),
+    gitRaw(cwd, [...BUILTIN_MERGE_CONFIG, "merge-tree", "--write-tree", head, tip]),
   ]);
   if (merge.code !== 0 && merge.code !== 1) {
     throw new Error(merge.stderr.trim() || "Could not work out the merge.");

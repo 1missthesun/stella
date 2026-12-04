@@ -336,6 +336,9 @@ type AgentStartAllocation = {
 /** How long a mint waits for the gateway to close the device's previous capability. */
 const CLOSE_CAPABILITY_TIMEOUT_MS = 2_000;
 
+/** The most rows storageReport counts in one table without rowids, or groups of the job queue. */
+const STORAGE_REPORT_COUNT_CAP = 2_000;
+
 export class OwnerGate extends OwnerGateCloudDispatch {
   private testClaudeChecked = false;
   private readonly holderTurns = new Map<string, Promise<unknown>>();
@@ -578,9 +581,15 @@ export class OwnerGate extends OwnerGateCloudDispatch {
     return this.sessionRevocations();
   }
 
+  /**
+   * Size figures for an admin, cheap enough for the live owner DO of the largest owner: total size from SQLite's page
+   * count, rows per table as a rowid span (two b-tree seeks; deletions make it an upper bound) or, for a table without
+   * rowids, a count that stops at STORAGE_REPORT_COUNT_CAP. No `dbstat` and no full-table COUNT: on Dec 4 those ran
+   * 72.7 s over 4.48M rows on Rahul's owner and 503'd it for two minutes.
+   */
   async storageReport(): Promise<{
     databaseBytes: number;
-    tables: Array<{ name: string; rows: number; bytes: number }>;
+    tables: Array<{ name: string; rows: number; rowsExact: boolean }>;
     jobs: Array<{ kind: string; count: number; nextRunAt: number }>;
     alarmAt: number | null;
   }> {
@@ -588,52 +597,38 @@ export class OwnerGate extends OwnerGateCloudDispatch {
     this.ownerStore().ensureSchema();
     const sql = this.ctx.storage.sql;
     const names = sql
-      .exec<{ name: string }>(
-        "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%'",
+      .exec<{ name: string; sql: string | null }>(
+        "SELECT name, sql FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%'",
       )
-      .toArray()
-      .map((row) => row.name);
-    let pages: Map<string, number> | null = null;
-    try {
-      pages = new Map(
-        sql
-          .exec<{ name: string; bytes: number }>(
-            "SELECT name, SUM(pgsize) AS bytes FROM dbstat GROUP BY name",
-          )
-          .toArray()
-          .map((row) => [row.name, row.bytes]),
-      );
-    } catch {
-      pages = null;
-    }
+      .toArray();
     const quote = (name: string) => `"${name.replaceAll('"', '""')}"`;
-    const tables = names.map((name) => {
-      const rows =
-        sql.exec<{ n: number }>(`SELECT COUNT(*) AS n FROM ${quote(name)}`).one().n;
-      let bytes = pages?.get(name) ?? 0;
-      if (!pages) {
-        try {
-          const columns = sql
-            .exec<{ name: string }>("SELECT name FROM pragma_table_info(?)", name)
-            .toArray()
-            .map((row) => `COALESCE(LENGTH(${quote(row.name)}), 0)`);
-          bytes = columns.length
-            ? (sql
-                .exec<{ b: number | null }>(
-                  `SELECT SUM(${columns.join(" + ")}) AS b FROM ${quote(name)}`,
-                )
-                .one().b ?? 0)
-            : 0;
-        } catch {
-          bytes = 0;
-        }
+    // A virtual table (FTS) may answer either query by scanning; its shadow tables are listed and sized instead.
+    const tables = names.filter(({ sql: ddl }) => !/^\s*CREATE\s+VIRTUAL\b/iu.test(ddl ?? "")).map(({ name, sql: ddl }) => {
+      if (!/\bWITHOUT\s+ROWID\b/iu.test(ddl ?? "")) {
+        // Two subqueries: SQLite seeks for a lone MIN or MAX, but scans the table for both in one SELECT.
+        const span = sql
+          .exec<{ lo: number | null; hi: number | null }>(
+            `SELECT (SELECT rowid FROM ${quote(name)} ORDER BY rowid LIMIT 1) AS lo,
+                    (SELECT rowid FROM ${quote(name)} ORDER BY rowid DESC LIMIT 1) AS hi`,
+          )
+          .one();
+        const rows = span.lo === null || span.hi === null ? 0 : span.hi - span.lo + 1;
+        return { name, rows, rowsExact: rows <= 1 };
       }
-      return { name, rows, bytes };
+      const counted = sql
+        .exec<{ n: number }>(
+          `SELECT COUNT(*) AS n FROM (SELECT 1 FROM ${quote(name)} LIMIT ${STORAGE_REPORT_COUNT_CAP + 1})`,
+        )
+        .one().n;
+      return { name, rows: counted, rowsExact: counted <= STORAGE_REPORT_COUNT_CAP };
     });
-    tables.sort((a, b) => b.bytes - a.bytes);
+    tables.sort((a, b) => b.rows - a.rows);
+    // Bounded too: a job backlog can grow, so only its first STORAGE_REPORT_COUNT_CAP rows by run time are grouped.
     const jobs = sql
       .exec<{ kind: string; count: number; next_run_at: number }>(
-        "SELECT kind, COUNT(*) AS count, MIN(run_at) AS next_run_at FROM owner_jobs GROUP BY kind",
+        `SELECT kind, COUNT(*) AS count, MIN(run_at) AS next_run_at
+           FROM (SELECT kind, run_at FROM owner_jobs ORDER BY run_at LIMIT ${STORAGE_REPORT_COUNT_CAP})
+          GROUP BY kind`,
       )
       .toArray()
       .map((row) => ({ kind: row.kind, count: row.count, nextRunAt: row.next_run_at }));

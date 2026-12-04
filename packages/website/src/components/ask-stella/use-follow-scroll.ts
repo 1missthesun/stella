@@ -152,18 +152,28 @@ export function useFollowScroll(scroller: RefObject<HTMLElement | null>, content
     let touchY = 0;
     const onTouchStart = (event: TouchEvent) => {
       touchY = event.touches[0]?.clientY ?? 0;
-      stop();
     };
     const onTouchMove = (event: TouchEvent) => {
       const y = event.touches[0]?.clientY ?? touchY;
-      // Finger moving down scrolls the content up.
-      if (y > touchY + 2 && max() - el.scrollTop > NEAR_END_PX) follow.current = false;
+      // A finger moving down scrolls the content up: the reader takes over from any glide.
+      if (y > touchY + 2) {
+        stop();
+        if (max() - el.scrollTop > NEAR_END_PX) follow.current = false;
+      }
+    };
+    // A touch that ended still following (a tap, a nudge near the end) carries on to the end.
+    const onTouchEnd = () => {
+      if (follow.current && max() - el.scrollTop > 1) glide();
     };
     el.addEventListener("scroll", onScroll, { passive: true });
     el.addEventListener("wheel", onWheel, { passive: true });
     el.addEventListener("touchstart", onTouchStart, { passive: true });
     el.addEventListener("touchmove", onTouchMove, { passive: true });
+    el.addEventListener("touchend", onTouchEnd, { passive: true });
+    el.addEventListener("touchcancel", onTouchEnd, { passive: true });
     return () => {
+      el.removeEventListener("touchend", onTouchEnd);
+      el.removeEventListener("touchcancel", onTouchEnd);
       stop();
       ro.disconnect();
       el.removeEventListener("scroll", onScroll);

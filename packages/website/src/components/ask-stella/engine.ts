@@ -238,7 +238,11 @@ const siteProvider = (backendUrl: string) => {
 
 export type AskEngine = {
   subscribe(listener: (state: AskState) => void): () => void;
-  send(text: string): Promise<void>;
+  /**
+   * Admits the message; resolves once it is settled: "placed" when it reached the chat, "withdrawn" when it
+   * never did (a failed run withdraws the messages queued behind it).
+   */
+  send(text: string): Promise<"placed" | "withdrawn">;
   /** Start over: a new, empty conversation. */
   reset(): Promise<void>;
 };
@@ -354,8 +358,10 @@ export async function openAskEngine(backendUrl: string): Promise<AskEngine> {
     },
     async send(text) {
       const trimmed = text.trim().slice(0, SITE_GUIDE_LIMITS.messageChars);
-      if (!trimmed) return;
-      await root.submit({ type: "input", content: trimmed }, context);
+      if (!trimmed) return "withdrawn";
+      const submission = await root.submit({ type: "input", content: trimmed }, context);
+      const settled = await submission.wait(context).catch(() => null);
+      return settled && settled.status === "unanswered" && !settled.entry ? "withdrawn" : "placed";
     },
     async reset() {
       await stopWatch?.();

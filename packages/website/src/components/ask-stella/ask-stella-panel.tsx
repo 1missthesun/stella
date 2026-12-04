@@ -7,6 +7,7 @@ import { Rich, manrope } from "@/components/stella-demo/demo-view";
 import { APP_TIMING } from "@/components/stella-demo/app-timing.generated";
 import { StellaMark } from "@/components/stella-mark";
 import { readBackendUrl } from "@/lib/backend-url";
+import { SITE_GUIDE_LIMITS } from "@stella/contracts/site-guide";
 import type { AskEngine, AskItem, AskState } from "./engine";
 import { InlineWorkingIndicator, useIndicatorPhase } from "./working-indicator";
 import { useFollowScroll } from "./use-follow-scroll";
@@ -120,6 +121,25 @@ function HandOff({ ask }: { ask: string }) {
 
 type Shown = AskItem & { key: string };
 
+type Pending = { id: number; text: string; after: number };
+let pendingIds = 0;
+
+/** The sent messages the engine doesn't have yet: each is matched to a user message at or after its place. */
+const unplaced = (pending: Pending[], users: readonly string[]): Pending[] => {
+  if (pending.length === 0) return pending;
+  const used = new Set<number>();
+  const left = pending.filter((sent) => {
+    for (let i = sent.after; i < users.length; i += 1) {
+      if (!used.has(i) && users[i] === sent.text) {
+        used.add(i);
+        return false;
+      }
+    }
+    return true;
+  });
+  return left.length === pending.length ? pending : left;
+};
+
 /**
  * Rows keyed so a bubble keeps its element from the moment it's sent: user rows by their place among the
  * user's messages (the optimistic row and the stored one share it), replies by their entry. A changed key
@@ -207,8 +227,8 @@ function useVisualViewportFit(panel: RefObject<HTMLDivElement | null>) {
 export default function AskStellaPanel({ onClose, closing = false }: { onClose: () => void; closing?: boolean }) {
   const { engine, state, failed } = useEngine();
   const [draft, setDraft] = useState("");
-  /** The message just sent, drawn at once, until the engine has it. */
-  const [pending, setPending] = useState<{ text: string; users: number } | null>(null);
+  /** Messages just sent, drawn at once, until the engine has them in the chat. */
+  const [pending, setPending] = useState<Pending[]>([]);
   const panel = useRef<HTMLDivElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const column = useRef<HTMLDivElement>(null);
@@ -231,17 +251,24 @@ export default function AskStellaPanel({ onClose, closing = false }: { onClose: 
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
 
-  const engineUsers = useMemo(() => state.items.filter((item) => item.kind === "user").length, [state.items]);
-  const livePending = pending && engineUsers <= pending.users ? pending : null;
+  const engineUsers = useMemo(() => state.items.filter((item) => item.kind === "user").map((item) => item.text), [state.items]);
+  // Worked out in render, so a message the engine has just placed is never drawn twice for a frame.
+  const livePending = useMemo(() => unplaced(pending, engineUsers), [pending, engineUsers]);
   useEffect(() => {
-    if (pending && engineUsers > pending.users) setPending(null);
-  }, [pending, engineUsers]);
+    if (livePending.length !== pending.length) setPending(livePending);
+  }, [livePending, pending.length]);
 
+  // Rows hold the order they first appeared in, as the desktop chat does (`keepRepliesBelowQueuedMessages`):
+  // a message sent while Stella was answering stays where it was drawn, and that reply lands below it,
+  // though the engine records the reply first.
+  const appeared = useRef(new Map<string, number>());
   const rows = useMemo<Shown[]>(() => {
     const list = keyed(state.items);
-    if (livePending) list.push({ kind: "user", id: "pending", key: `user-${livePending.users}`, text: livePending.text });
-    return list;
-  }, [state.items, livePending]);
+    livePending.forEach((sent, i) => list.push({ kind: "user", id: `pending-${sent.id}`, key: `user-${engineUsers.length + i}`, text: sent.text }));
+    const order = appeared.current;
+    for (const row of list) if (!order.has(row.key)) order.set(row.key, order.size);
+    return list.map((row, i) => ({ row, i })).sort((a, b) => order.get(a.row.key)! - order.get(b.row.key)! || a.i - b.i).map(({ row }) => row);
+  }, [state.items, livePending, engineUsers.length]);
 
   // Rows already there when the chat opens (or loads back in) appear as they are; rows that arrive pop in.
   const ready = engine !== null;
@@ -267,8 +294,10 @@ export default function AskStellaPanel({ onClose, closing = false }: { onClose: 
   }, [state.items]);
 
   const last = rows.at(-1);
-  const waiting = last?.kind === "user";
-  const phase = useIndicatorPhase((state.busy || livePending !== null) && waiting, !waiting);
+  // Waiting on Stella while any sent message has no reply after it in the engine's own order (a reply that
+  // lands while a later message waits keeps the indicator up for that one, as desktop `turnAfterReply`).
+  const waiting = livePending.length > 0 || state.items.at(-1)?.kind === "user";
+  const phase = useIndicatorPhase((state.busy || livePending.length > 0) && waiting, !waiting);
 
   const send = useCallback(
     (text: string) => {
@@ -277,13 +306,16 @@ export default function AskStellaPanel({ onClose, closing = false }: { onClose: 
       (window.__askStella ??= []).push({ sentAt: performance.now() });
       scroll.noteSend();
       setDraft("");
-      setPending({ text: trimmed, users: engineUsers });
-      engine.send(trimmed).catch(() => {
-        setPending(null);
+      const sent: Pending = { id: ++pendingIds, text: trimmed.slice(0, SITE_GUIDE_LIMITS.messageChars), after: engineUsers.length };
+      setPending((list) => [...list, sent]);
+      // Never reached the chat (refused, or withdrawn behind a failed reply): the words go back in the field.
+      const giveBack = () => {
+        setPending((list) => list.filter((item) => item.id !== sent.id));
         setDraft((current) => current || trimmed);
-      });
+      };
+      engine.send(trimmed).then((outcome) => outcome === "withdrawn" && giveBack(), giveBack);
     },
-    [engine, engineUsers, scroll],
+    [engine, engineUsers.length, scroll],
   );
 
   const reset = useCallback(() => {
@@ -291,7 +323,8 @@ export default function AskStellaPanel({ onClose, closing = false }: { onClose: 
     // A new chat: everything in it arrives fresh.
     initial.current = new Set();
     popped.current.clear();
-    setPending(null);
+    appeared.current.clear();
+    setPending([]);
     void engine.reset();
     field.current?.focus({ preventScroll: true });
   }, [engine]);

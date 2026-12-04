@@ -5,6 +5,8 @@ import {
   clearLocalChatSync,
   createPrivateConversation,
   markLocalChatSync,
+  noteSignedOutMoveFrom,
+  noteSignedOutMoveTo,
   pendingLocalChatSync,
   settleSignedOutLocalMode,
   useSignedOutLocalMode,
@@ -37,6 +39,7 @@ export function SignedOutLocalSync({
     settling.current = true;
     void (async () => {
       const id = await localChat.getOrCreateDefaultConversationId();
+      noteSignedOutMoveFrom(id);
       const window_ = await localChat.listMessages({ conversationId: id, maxVisibleMessages: 2 });
       // Stella's welcome alone is nothing to move: the account's chat has its own.
       const chatEmpty = window_.messages.every((message) =>
@@ -58,10 +61,16 @@ export function SignedOutLocalSync({
   const runImport = useCallback(
     (target: string) => {
       const from = pendingLocalChatSync();
-      if (!from || importing.current === target) return;
+      if (!from) {
+        // Nothing to copy (the signed-out chat held only its welcome): this account chat is where it went.
+        noteSignedOutMoveTo(target);
+        return;
+      }
+      if (importing.current === target) return;
       importing.current = target;
       void importLocalPiChat(target, from)
         .then(async (imported) => {
+          noteSignedOutMoveTo(target);
           await createPrivateConversation();
           clearLocalChatSync();
           if (imported > 0) showToast({ title: t("global.localMode.synced"), variant: "success" });

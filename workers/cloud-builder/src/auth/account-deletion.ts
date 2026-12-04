@@ -408,29 +408,6 @@ const deliverCompletionNotice = async (env: Cloudflare.Env, row: DeletionRow, no
     await recordNoticeFailure(env, { ...row, notice_state: "sending", notice_transport: transport }, now, unknown, error);
     return;
   }
-  const claimed = await d1(env)
-    .prepare(
-      `UPDATE account_deletions SET notice_state = 'sending', notice_transport = ?, notice_claimed_at = ?,
-         notice_unknown_at = ?
-       WHERE ${SAME_REQUEST} AND notice_state = ? AND notice_claimed_at IS ?`,
-    )
-    .bind(transport, now, unknownAt, ...sameRequest(row), row.notice_state ?? null, row.notice_claimed_at ?? null)
-    .run();
-  if ((claimed.meta.changes ?? 0) === 0) return;
-  try {
-    await sendAccountEmailVia(
-      env,
-      row.email,
-      (logo) => buildAccountDeletionEmail("completed", logo, dueLabel(row.due_at)),
-      "account_deletion_email_completed",
-      transport,
-      await noticeKey(row, "completed"),
-    );
-  } catch (error) {
-    const unknown = error instanceof EmailOutcomeUnknownError ? (unknownAt ?? now) : unknownAt;
-    await recordNoticeFailure(env, { ...row, notice_state: "sending", notice_transport: transport }, now, unknown, error);
-    return;
-  }
   await closeNotice(env, row, "sent");
 };
 
@@ -470,24 +447,6 @@ const claimSweep = async (env: Cloudflare.Env, owner: string): Promise<{ cursor:
       `UPDATE account_deletion_sweep SET lease_owner = ?, lease_until = ?
        WHERE id = 1 AND (lease_until IS NULL OR lease_until <= ?)
        RETURNING cursor_due_at, cursor_user_id`,
-    )
-    .bind(owner, clock + SWEEP_LEASE_MS, clock)
-    .first<{ cursor_due_at: number | null; cursor_user_id: string | null }>();
-  if (!row) return null;
-  return {
-    cursor:
-      row.cursor_due_at !== null && row.cursor_user_id !== null
-        ? { dueAt: row.cursor_due_at, userId: row.cursor_user_id }
-        : null,
-  };
-};
-
-/** Moves the cursor past `row`, only while this sweep still holds the lease. */
-const advanceCursor = async (env: Cloudflare.Env, owner: string, row: DeletionRow): Promise<boolean> => {
-  const moved = await d1(env)
-    .prepare(
-      `UPDATE account_deletion_sweep SET cursor_due_at = ?, cursor_user_id = ?, lease_until = ?
-       WHERE id = 1 AND lease_owner = ?`,
     )
     .bind(owner, clock + SWEEP_LEASE_MS, clock)
     .first<{ cursor_due_at: number | null; cursor_user_id: string | null }>();

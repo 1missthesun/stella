@@ -1,5 +1,5 @@
 import { isRemoteConversation } from "@stella/contracts/remote-conversations";
-import { useMemo, useState, type ReactNode } from "react";
+import { memo, useCallback, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { viewAtom } from "@/platform/view-state/view-state";
 import { EVIDENCE_TILE_WIDTH, isEvidenceMediaKind, type EvidenceCard } from "@stella/contracts/chat-evidence";
 import { useEvidenceCards } from "@/features/chat/hooks/use-evidence-cards";
@@ -46,12 +46,15 @@ const chosenExpansion = viewAtom<Record<string, boolean>>("chat.attachmentsExpan
 const chooseExpansion = (key: string, expanded: boolean) => {
   chosenExpansion.set((chosen) => Object.fromEntries([...Object.entries(chosen).filter(([known]) => known !== key), [key, expanded] as const].slice(-REMEMBERED_EXPANSIONS)));
 };
-const useExpanded = (key: string | undefined, fallback: boolean): boolean => {
-  const chosen = chosenExpansion.use();
-  return (key ? chosen[key] : undefined) ?? fallback;
-};
+const NOOP_SUBSCRIBE = () => () => {};
+const useExpanded = (key: string | undefined, fallback: boolean): boolean =>
+  useSyncExternalStore(
+    key ? chosenExpansion.subscribe : NOOP_SUBSCRIBE,
+    () => (key ? chosenExpansion.get()[key] : undefined) ?? fallback,
+    () => fallback,
+  );
 
-function ToggleTile({ label, text, expanded, onPress }: { label: string; text: string; expanded: boolean; onPress: () => void }) {
+const ToggleTile = memo(function ToggleTile({ label, text, expanded, onPress }: { label: string; text: string; expanded: boolean; onPress: () => void }) {
   const tokens = useTokens();
   const look = derive(tokens, "attachment-strip:more", (k) => ({ hover: mixOklch(k.c.foreground, 8, k.c.surfaceInset) }));
   return (
@@ -85,13 +88,13 @@ function ToggleTile({ label, text, expanded, onPress }: { label: string; text: s
       </text>
     </box>
   );
-}
+});
 
 const NO_DRIVE_CARDS: readonly EvidenceCard[] = [];
 const NO_LEAD: readonly LeadTile[] = [];
 const NO_PENDING: readonly string[] = [];
 
-export const MessageAttachments = ({
+export const MessageAttachments = memo(function MessageAttachments({
   filePaths,
   part,
   driveCards = NO_DRIVE_CARDS,
@@ -112,7 +115,7 @@ export const MessageAttachments = ({
   expandedByDefault?: boolean;
   /** The chat showing these files, which may read them from another computer. */
   conversationId?: string | null;
-}) => {
+}) {
   const t = useT();
   const tokens = useTokens();
   const expanded = useExpanded(expansionKey, expandedByDefault);
@@ -134,11 +137,18 @@ export const MessageAttachments = ({
     return { media, documents };
   }, [cards, driveCards]);
 
-  const tiles: RowTile[] = [
-    ...lead,
-    ...media.map((card) => ({ key: card.id, width: EVIDENCE_TILE_WIDTH[card.kind], node: <MediaTile card={card} driveOwner={driveOwner} /> })),
-    ...pending.map((drivePath) => ({ key: `pending:${drivePath}`, width: pendingTileWidth(drivePath), node: <PendingMediaTile drivePath={drivePath} /> })),
-  ];
+  const tiles: RowTile[] = useMemo(
+    () =>
+      part === "media"
+        ? [
+            ...lead,
+            ...media.map((card) => ({ key: card.id, width: EVIDENCE_TILE_WIDTH[card.kind], node: <MediaTile card={card} driveOwner={driveOwner} /> })),
+            ...pending.map((drivePath) => ({ key: `pending:${drivePath}`, width: pendingTileWidth(drivePath), node: <PendingMediaTile drivePath={drivePath} /> })),
+          ]
+        : [],
+    [part, lead, media, driveOwner, pending],
+  );
+
   const rowCount = fittingCount(tiles, rowWidth);
   const collapsible = rowCount < tiles.length;
   const wrapped = expanded && collapsible;
@@ -146,16 +156,20 @@ export const MessageAttachments = ({
   const shownCount = wrapped ? cappedCount : rowCount;
   const shown = tiles.slice(0, shownCount);
   const hiddenCount = tiles.length - shownCount;
-  const setExpanded = (next: boolean) => {
-    if (expansionKey) chooseExpansion(expansionKey, next);
-    if (!next) setShowEverything(false);
-  };
+  const setExpanded = useCallback(
+    (next: boolean) => {
+      if (expansionKey) chooseExpansion(expansionKey, next);
+      if (!next) setShowEverything(false);
+    },
+    [expansionKey],
+  );
+  const onRowSize = useCallback((r: { w: number }) => setRowWidth(Math.floor(r.w)), []);
 
   if (part === "media") {
     if (tiles.length === 0) return null;
     return (
       <col w="full" minW={0} mt={6}>
-        <row w="full" minW={0} gap={TILE_GAP} wrap={wrapped} clip={wrapped ? undefined : 0} onSize={(r) => setRowWidth(Math.floor(r.w))}>
+        <row w="full" minW={0} gap={TILE_GAP} wrap={wrapped} clip={wrapped ? undefined : 0} onSize={onRowSize}>
           {shown.map((tile) => (
             <box key={tile.key} shrink={false}>
               {tile.node}
@@ -188,4 +202,4 @@ export const MessageAttachments = ({
       </row>
     </col>
   );
-};
+});

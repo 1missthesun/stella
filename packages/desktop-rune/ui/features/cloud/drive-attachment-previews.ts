@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import type { Attachment, MessageRecord } from "@stella/contracts/local-chat";
 import {
   attachmentContentType,
@@ -44,14 +44,19 @@ let active = 0;
 let epoch = readBackendAccountEpoch();
 
 type Snapshot = {
+  epoch: number;
   resolved: ReadonlyMap<string, Resolved>;
   sent: ReadonlyMap<string, Attachment[]>;
 };
 
-let snapshot: Snapshot = { resolved: new Map(), sent: new Map() };
+let snapshot: Snapshot = { epoch, resolved: new Map(), sent: new Map() };
 
-const notify = () => {
-  snapshot = { resolved: new Map(resolved), sent: new Map(sentPreviews) };
+const notify = (changed: { resolved?: boolean; sent?: boolean } = { resolved: true, sent: true }) => {
+  snapshot = {
+    epoch,
+    resolved: changed.resolved ? new Map(resolved) : snapshot.resolved,
+    sent: changed.sent ? new Map(sentPreviews) : snapshot.sent,
+  };
   for (const listener of listeners) listener();
 };
 
@@ -78,7 +83,7 @@ const clearAll = () => {
   for (const attachments of sentPreviews.values()) letGoOfSent(attachments);
   sentPreviews.clear();
   queue.length = 0;
-  notify();
+  notify({ resolved: true, sent: true });
 };
 
 subscribeBackendAccount(() => {
@@ -119,7 +124,7 @@ const want = (paths: readonly string[]): (() => void) => {
     }
     // After the effect that replaces this one has said what it shows.
     queueMicrotask(() => {
-      if (trim()) notify();
+      if (trim()) notify({ resolved: true });
     });
   };
 };
@@ -194,7 +199,7 @@ const pump = () => {
         } else {
           remember(path, entry);
           if (entry.status === "failed") scheduleRetry(path, entry);
-          notify();
+          notify({ resolved: true });
         }
         pump();
       });
@@ -269,7 +274,7 @@ export const rememberSentAttachmentPreviews = (
     letGoOfSent(sentPreviews.get(oldest));
     sentPreviews.delete(oldest);
   }
-  notify();
+  notify({ sent: true });
 };
 
 /** Whether a sent message still shows this preview URL, so the upload tray must not revoke it. */
@@ -380,14 +385,25 @@ const presentAttachments = (
 const signatureOf = (attachments: readonly Attachment[]) =>
   attachments.map((entry) => `${entry.id ?? ""}\u001f${entry.url ?? ""}`).join("\u001e");
 
-const presented = new WeakMap<MessageRecord, { signature: string; message: MessageRecord }>();
+const presented = new WeakMap<MessageRecord, { epoch: number; signature: string; message: MessageRecord }>();
+
+const NOOP_SUBSCRIBE = () => () => {};
 
 export const useDriveAttachmentPreviews = (
   messages: MessageRecord[],
 ): MessageRecord[] => {
-  const state = useSyncExternalStore(subscribe, readSnapshot);
+  const hasDriveRefs = useMemo(
+    () => messages.some((message) => attachmentsOf(message) !== null),
+    [messages],
+  );
+  const state = useSyncExternalStore(
+    hasDriveRefs ? subscribe : NOOP_SUBSCRIBE,
+    readSnapshot,
+  );
+  const previousRef = useRef<{ epoch: number; messages: MessageRecord[] } | null>(null);
 
   const pathsKey = useMemo(() => {
+    if (!hasDriveRefs) return "";
     const paths = new Set<string>();
     for (const message of messages) {
       const attachments = attachmentsOf(message);
@@ -401,33 +417,48 @@ export const useDriveAttachmentPreviews = (
       }
     }
     return [...paths].sort().join("\n");
-  }, [messages, state]);
+  }, [hasDriveRefs, messages, state]);
 
-  // Once per set of shown paths: what it shows stays kept while it is shown, so no store change
-  // needs to ask again (a failed preview retries on its own timer).
+  // Once per set of shown paths (and re-run on account epoch switch so current-account paths refetch cleanly).
   useEffect(() => {
     if (!pathsKey) return;
     const paths = pathsKey.split("\n");
     const release = want(paths);
     for (const path of paths) request(path);
     return release;
-  }, [pathsKey]);
+  }, [pathsKey, state.epoch]);
 
   return useMemo(() => {
-    if (!messages.some((message) => attachmentsOf(message))) return messages;
-    return messages.map((message) => {
+    if (!hasDriveRefs) {
+      previousRef.current = { epoch: state.epoch, messages };
+      return messages;
+    }
+    const next = messages.map((message) => {
       const attachments = attachmentsOf(message);
       if (!attachments) return message;
       const shown = presentAttachments(state, message, attachments);
       const signature = signatureOf(shown);
       const cached = presented.get(message);
-      if (cached && cached.signature === signature) return cached.message;
+      if (cached && cached.epoch === state.epoch && cached.signature === signature) {
+        return cached.message;
+      }
       const replaced: MessageRecord = {
         ...message,
         payload: { ...message.payload, attachments: shown },
       };
-      presented.set(message, { signature, message: replaced });
+      presented.set(message, { epoch: state.epoch, signature, message: replaced });
       return replaced;
     });
-  }, [messages, state]);
+    const prev = previousRef.current;
+    if (
+      prev &&
+      prev.epoch === state.epoch &&
+      prev.messages.length === next.length &&
+      next.every((item, index) => item === prev.messages[index])
+    ) {
+      return prev.messages;
+    }
+    previousRef.current = { epoch: state.epoch, messages: next };
+    return next;
+  }, [hasDriveRefs, messages, state]);
 };

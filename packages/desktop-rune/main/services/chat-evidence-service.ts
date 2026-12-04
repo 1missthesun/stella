@@ -15,19 +15,18 @@ import {
 import os from "node:os";
 import type { PeerDeviceFiles } from "./peer-device-files.js";
 import { deviceFileReadRanges } from "@stella/contracts/device-file-reads";
-import { nativeImage } from "../../host/platform/index.ts";
 import {
   archiveEntryExtensions,
   extractAudioPeaks,
   folderEntryExtensions,
-  imageDimensions,
   probeDurationMs,
   probePageCount,
+  rasterizeImageBufferWithMeta,
   rasterizeImageFile,
+  rasterizeImageFileWithMeta,
   readTablePreview,
   remoteVideoPoster,
   videoPosterRaster,
-  coverCropToDataUrl,
 } from "./chat-evidence-media.js";
 import {
   describeComposition,
@@ -56,22 +55,37 @@ import {
 import { snapshotPageDataUrl } from "./page-snapshot.js";
 
 const CACHE_DIRNAME = "chat-evidence";
-const CACHE_SCHEMA = "v1";
+const CACHE_SCHEMA = "v3";
 const FULL_HASH_CAP_BYTES = 48 * 1024 * 1024;
 const SAMPLE_BYTES = 1024 * 1024;
 const STACK_FRAME_CAP = 8;
 const DRIVE_IMAGE_MAX_BYTES = 40 * 1024 * 1024;
 const DRIVE_VIDEO_DOWNLOAD_MAX_BYTES = 64 * 1024 * 1024;
-const GENERATION_CONCURRENCY = 3;
+const GENERATION_CONCURRENCY = 4;
+const MAX_MEMORY_CARDS = 256;
+const MAX_STAT_HASH_ENTRIES = 1024;
 
 type SourceEntry = {
   filePath: string;
   kind: EvidenceSourceKind;
   byteSize: number;
+  dev: bigint;
+  ino: bigint;
+  mtimeNs: bigint;
+  ctimeNs: bigint;
   isDirectory: boolean;
   order: number;
   elsewhere?: boolean;
   holder?: { deviceId: string; modifiedAt: number };
+};
+
+type StatHashEntry = {
+  dev: bigint;
+  ino: bigint;
+  byteSize: number;
+  mtimeNs: bigint;
+  ctimeNs: bigint;
+  hash: string;
 };
 
 const PEER_IMAGE_MAX_BYTES = 16 * 1024 * 1024;
@@ -102,41 +116,39 @@ const hashWholeFile = (filePath: string): Promise<string> =>
     stream.on("error", reject);
   });
 
-const hashSampled = async (
+const hashLargeFile = async (
   filePath: string,
   byteSize: number,
-  mtimeMs: number,
+  mtimeNs: bigint,
+  ctimeNs: bigint,
 ): Promise<string> => {
   const hash = createHash("sha256");
-  hash.update(`${byteSize}:${Math.round(mtimeMs)}`);
+  hash.update(`${byteSize}:${mtimeNs}:${ctimeNs}`);
   const handle = await fs.open(filePath, "r");
   try {
-    const head = Buffer.alloc(SAMPLE_BYTES);
-    const headRead = await handle.read(head, 0, SAMPLE_BYTES, 0);
-    hash.update(head.subarray(0, headRead.bytesRead));
+    const buf = Buffer.allocUnsafe(SAMPLE_BYTES);
+    const headRead = await handle.read(buf, 0, SAMPLE_BYTES, 0);
+    hash.update(buf.subarray(0, headRead.bytesRead));
+    const midStart = Math.max(0, Math.floor((byteSize - SAMPLE_BYTES) / 2));
+    const midRead = await handle.read(buf, 0, SAMPLE_BYTES, midStart);
+    hash.update(buf.subarray(0, midRead.bytesRead));
     const tailStart = Math.max(0, byteSize - SAMPLE_BYTES);
-    const tail = Buffer.alloc(SAMPLE_BYTES);
-    const tailRead = await handle.read(tail, 0, SAMPLE_BYTES, tailStart);
-    hash.update(tail.subarray(0, tailRead.bytesRead));
+    const tailRead = await handle.read(buf, 0, SAMPLE_BYTES, tailStart);
+    hash.update(buf.subarray(0, tailRead.bytesRead));
   } finally {
     await handle.close().catch(() => undefined);
   }
   return hash.digest("hex");
 };
 
-const contentHash = async (
-  filePath: string,
-  byteSize: number,
-  mtimeMs: number,
-  isDirectory: boolean,
-): Promise<string> => {
-  if (isDirectory) {
+const contentHash = async (entry: SourceEntry): Promise<string> => {
+  if (entry.isDirectory) {
     return createHash("sha256")
-      .update(`dir:${filePath}:${Math.round(mtimeMs)}`)
+      .update(`dir:${entry.filePath}:${entry.dev}:${entry.ino}:${entry.mtimeNs}:${entry.ctimeNs}`)
       .digest("hex");
   }
-  if (byteSize <= FULL_HASH_CAP_BYTES) return await hashWholeFile(filePath);
-  return await hashSampled(filePath, byteSize, mtimeMs);
+  if (entry.byteSize <= FULL_HASH_CAP_BYTES) return await hashWholeFile(entry.filePath);
+  return await hashLargeFile(entry.filePath, entry.byteSize, entry.mtimeNs, entry.ctimeNs);
 };
 
 const describeSource = async (
@@ -144,13 +156,17 @@ const describeSource = async (
   order: number,
 ): Promise<SourceEntry | null> => {
   try {
-    const stats = await fs.stat(filePath);
+    const stats = await fs.stat(filePath, { bigint: true });
     const isDirectory = stats.isDirectory();
     if (!isDirectory && !stats.isFile()) return null;
     return {
       filePath,
       kind: evidenceSourceKind(filePath, isDirectory),
-      byteSize: isDirectory ? 0 : stats.size,
+      byteSize: isDirectory ? 0 : Number(stats.size),
+      dev: stats.dev,
+      ino: stats.ino,
+      mtimeNs: stats.mtimeNs,
+      ctimeNs: stats.ctimeNs,
       isDirectory,
       order,
     };
@@ -183,22 +199,75 @@ const cardKindForSource = (sourceKind: EvidenceSourceKind): EvidenceCardKind => 
   return "plain";
 };
 
-const planCacheKey = async (plan: CardPlan): Promise<string> => {
-  const hashOne = async (entry: SourceEntry): Promise<string> => {
-    const stats = await fs.stat(entry.filePath).catch(() => null);
-    return await contentHash(
-      entry.filePath,
-      entry.byteSize,
-      stats?.mtimeMs ?? 0,
-      entry.isDirectory,
-    );
-  };
+const cardIdForPlan = (plan: CardPlan, contentKey: string): string => {
+  const pathPart =
+    plan.kind === "single"
+      ? plan.entry.filePath
+      : plan.entries.map((entry) => entry.filePath).join("\0");
+  const digest = createHash("sha1")
+    .update(`${contentKey}\0${pathPart}`)
+    .digest("hex")
+    .slice(0, 32);
+  return `${CACHE_SCHEMA}:${digest}`;
+};
+
+/**
+ * Rebinds a cached or coalesced content card to the exact requested path(s), title, and id so
+ * two distinct files sharing identical bytes never return each other's filename or open the wrong path.
+ */
+const rebindCardToPlan = (
+  card: EvidenceCard,
+  plan: CardPlan,
+  contentKey: string,
+): EvidenceCard => {
+  const id = cardIdForPlan(plan, contentKey);
   if (plan.kind === "single") {
-    const kind = isSnapshotPage(plan.entry) ? PAGE_SNAPSHOT_SCHEMA : plan.entry.kind;
-    return `${CACHE_SCHEMA}:single:${kind}:${await hashOne(plan.entry)}`;
+    const entry = plan.entry;
+    const title = humanTitleFor(entry.filePath, entry.kind);
+    const samePath = card.sourcePaths.length === 1 && card.sourcePaths[0] === entry.filePath;
+    if (samePath && card.id === id && card.title === title && card.byteSize === entry.byteSize) {
+      return card;
+    }
+    const playbackMimeType =
+      card.kind === "video" || card.kind === "audio"
+        ? playbackMimeTypeFor(entry.filePath)
+        : undefined;
+    return {
+      ...card,
+      id,
+      title,
+      sourcePaths: [entry.filePath],
+      byteSize: entry.byteSize,
+      ...(card.kind === "plain"
+        ? {
+            extensionLabel: plainKindLabel(entry.filePath),
+            subtitle: `${plainKindLabel(entry.filePath)} · ${formatByteSize(entry.byteSize)}`,
+          }
+        : {}),
+      ...(playbackMimeType ? { playbackMimeType } : {}),
+    };
   }
-  const hashes = await Promise.all(plan.entries.map(hashOne));
-  return `${CACHE_SCHEMA}:stack:${plan.sourceKind}:${hashes.sort().join(",")}`;
+
+  const sourcePaths = plan.entries.map((entry) => entry.filePath);
+  const title = stackTitleFor(sourcePaths, plan.sourceKind);
+  const frames = card.frames?.map((frame, index) => {
+    const target = plan.entries[index];
+    return target
+      ? {
+          ...frame,
+          title: humanTitleFor(target.filePath, target.kind),
+          sourcePath: target.filePath,
+        }
+      : frame;
+  });
+  return {
+    ...card,
+    id,
+    title,
+    sourcePaths,
+    fileCount: plan.entries.length,
+    ...(frames ? { frames } : {}),
+  };
 };
 
 const plainCard = (id: string, entry: SourceEntry): EvidenceCard => ({
@@ -239,15 +308,14 @@ const buildSingleCard = async (
   };
 
   if (entry.kind === "image") {
-    const thumbnail = await rasterizeImageFile(entry.filePath, box.width, box.height);
-    if (!thumbnail) return plainCard(id, entry);
-    const dimensions = await imageDimensions(entry.filePath);
+    const raster = await rasterizeImageFileWithMeta(entry.filePath, box.width, box.height);
+    if (!raster) return plainCard(id, entry);
     return {
       ...base,
       kind: "image",
-      thumbnail,
-      subtitle: dimensions
-        ? `${dimensions.width} × ${dimensions.height}`
+      thumbnail: raster.thumbnail,
+      subtitle: raster.dimensions
+        ? `${raster.dimensions.width} × ${raster.dimensions.height}`
         : formatByteSize(entry.byteSize),
     };
   }
@@ -449,19 +517,16 @@ const buildDriveCard = async (
     if (file.sizeBytes > DRIVE_IMAGE_MAX_BYTES) return null;
     const bytes = await fetchDriveBytes(file.url, DRIVE_IMAGE_MAX_BYTES);
     if (!bytes) return null;
-    const image = nativeImage.createFromBuffer(bytes);
     const box = boxFor("image");
-    const thumbnail = coverCropToDataUrl(image, box.width, box.height);
-    if (!thumbnail) return null;
-    const size = image.getSize();
+    const raster = await rasterizeImageBufferWithMeta(bytes, box.width, box.height);
+    if (!raster) return null;
     return {
       ...base,
       kind: "image",
-      thumbnail,
-      subtitle:
-        size.width > 0 && size.height > 0
-          ? `${size.width} × ${size.height}`
-          : formatByteSize(file.sizeBytes),
+      thumbnail: raster.thumbnail,
+      subtitle: raster.dimensions
+        ? `${raster.dimensions.width} × ${raster.dimensions.height}`
+        : formatByteSize(file.sizeBytes),
     };
   }
   if (kind === "page" && isHtmlPagePath(file.drivePath)) {
@@ -507,8 +572,61 @@ export const createChatEvidenceService = (options: {
   getActiveConversationId?: () => string | null;
 }): ChatEvidenceService => {
   const memory = new Map<string, EvidenceCard>();
+  const statHashes = new Map<string, StatHashEntry>();
+  const ensuredDirs = new Set<string>();
   const inFlight = new Map<string, Promise<EvidenceCard>>();
   const driveInFlight = new Map<string, Promise<EvidenceCard | null>>();
+
+  const rememberMemory = (cacheKey: string, card: EvidenceCard) => {
+    memory.delete(cacheKey);
+    memory.set(cacheKey, card);
+    while (memory.size > MAX_MEMORY_CARDS) {
+      const oldest = memory.keys().next().value;
+      if (oldest === undefined) break;
+      memory.delete(oldest);
+    }
+  };
+
+  const hashForEntry = async (entry: SourceEntry): Promise<string> => {
+    const known = statHashes.get(entry.filePath);
+    if (
+      known &&
+      known.dev === entry.dev &&
+      known.ino === entry.ino &&
+      known.byteSize === entry.byteSize &&
+      known.mtimeNs === entry.mtimeNs &&
+      known.ctimeNs === entry.ctimeNs
+    ) {
+      statHashes.delete(entry.filePath);
+      statHashes.set(entry.filePath, known);
+      return known.hash;
+    }
+    const hash = await contentHash(entry);
+    statHashes.delete(entry.filePath);
+    statHashes.set(entry.filePath, {
+      dev: entry.dev,
+      ino: entry.ino,
+      byteSize: entry.byteSize,
+      mtimeNs: entry.mtimeNs,
+      ctimeNs: entry.ctimeNs,
+      hash,
+    });
+    while (statHashes.size > MAX_STAT_HASH_ENTRIES) {
+      const oldest = statHashes.keys().next().value;
+      if (oldest === undefined) break;
+      statHashes.delete(oldest);
+    }
+    return hash;
+  };
+
+  const planCacheKey = async (plan: CardPlan): Promise<string> => {
+    if (plan.kind === "single") {
+      const kind = isSnapshotPage(plan.entry) ? PAGE_SNAPSHOT_SCHEMA : plan.entry.kind;
+      return `${CACHE_SCHEMA}:single:${kind}:${await hashForEntry(plan.entry)}`;
+    }
+    const hashes = await Promise.all(plan.entries.map(hashForEntry));
+    return `${CACHE_SCHEMA}:stack:${plan.sourceKind}:${hashes.join(",")}`;
+  };
 
   const cachePathFor = (cacheKey: string): string | null => {
     const dataDir = options.getStellaDataDir();
@@ -519,30 +637,39 @@ export const createChatEvidenceService = (options: {
 
   const readCached = async (cacheKey: string): Promise<EvidenceCard | null> => {
     const cached = memory.get(cacheKey);
-    if (cached) return cached;
+    if (cached) {
+      rememberMemory(cacheKey, cached);
+      return cached;
+    }
     const file = cachePathFor(cacheKey);
     if (!file) return null;
     try {
       const raw = await fs.readFile(file, "utf-8");
       const parsed = JSON.parse(raw) as EvidenceCard;
       if (!parsed || typeof parsed.kind !== "string") return null;
-      memory.set(cacheKey, parsed);
+      rememberMemory(cacheKey, parsed);
       return parsed;
     } catch {
       return null;
     }
   };
 
-  const writeCached = async (cacheKey: string, card: EvidenceCard): Promise<void> => {
-    memory.set(cacheKey, card);
+  const writeCached = (cacheKey: string, card: EvidenceCard): void => {
+    rememberMemory(cacheKey, card);
     const file = cachePathFor(cacheKey);
     if (!file) return;
-    try {
-      await fs.mkdir(path.dirname(file), { recursive: true });
-      await fs.writeFile(file, JSON.stringify(card), "utf-8");
-    } catch {
-      return;
-    }
+    const dir = path.dirname(file);
+    void (async () => {
+      try {
+        if (!ensuredDirs.has(dir)) {
+          await fs.mkdir(dir, { recursive: true });
+          ensuredDirs.add(dir);
+        }
+        await fs.writeFile(file, JSON.stringify(card), "utf-8");
+      } catch {
+        ensuredDirs.delete(dir);
+      }
+    })();
   };
 
   const peerCard = async (entry: SourceEntry): Promise<EvidenceCard | null> => {
@@ -585,7 +712,7 @@ export const createChatEvidenceService = (options: {
         byteSize: entry.byteSize,
         thumbnail,
       };
-      await writeCached(cacheKey, card);
+      writeCached(cacheKey, card);
       return card;
     }
     const copyPath = path.join(
@@ -609,7 +736,7 @@ export const createChatEvidenceService = (options: {
         sourcePaths: [entry.filePath],
         byteSize: entry.byteSize,
       };
-      await writeCached(cacheKey, placed);
+      writeCached(cacheKey, placed);
       return placed;
     } finally {
       await fs.rm(copyPath, { force: true }).catch(() => undefined);
@@ -620,22 +747,35 @@ export const createChatEvidenceService = (options: {
     if (plan.kind === "single" && plan.entry.elsewhere) {
       return (await peerCard(plan.entry).catch(() => null)) ?? elsewhereCard(plan.entry);
     }
-    const cacheKey = await planCacheKey(plan);
+    let cacheKey: string;
+    try {
+      cacheKey = await planCacheKey(plan);
+    } catch {
+      // Unreadable / permission-denied or vanished after stat: return clean fallback card without failing the batch.
+      if (plan.kind === "single") {
+        statHashes.delete(plan.entry.filePath);
+        const fallbackId = `unreadable:${createHash("sha1").update(plan.entry.filePath).digest("hex").slice(0, 32)}`;
+        return plainCard(fallbackId, plan.entry);
+      }
+      const first = plan.entries[0]!;
+      const fallbackId = `unreadable:${createHash("sha1").update(first.filePath).digest("hex").slice(0, 32)}`;
+      return plainCard(fallbackId, first);
+    }
     const cached = await readCached(cacheKey);
-    if (cached) return cached;
+    if (cached) return rebindCardToPlan(cached, plan, cacheKey);
     const pending = inFlight.get(cacheKey);
-    if (pending) return await pending;
+    if (pending) return rebindCardToPlan(await pending, plan, cacheKey);
     const work = (async () => {
       try {
-        const card = await buildCard(cacheKey.slice(0, 40), plan);
-        if (!isUnfinishedPageCard(card)) await writeCached(cacheKey, card);
+        const card = await buildCard(cardIdForPlan(plan, cacheKey), plan);
+        if (!isUnfinishedPageCard(card)) writeCached(cacheKey, card);
         return card;
       } finally {
         inFlight.delete(cacheKey);
       }
     })();
     inFlight.set(cacheKey, work);
-    return await work;
+    return rebindCardToPlan(await work, plan, cacheKey);
   };
 
   return {
@@ -675,6 +815,10 @@ export const createChatEvidenceService = (options: {
             filePath,
             kind: evidenceSourceKind(filePath, isDirectory),
             byteSize: holder && !isDirectory ? holder.stat.sizeBytes : 0,
+            dev: 0n,
+            ino: 0n,
+            mtimeNs: BigInt(Math.round(holder?.stat.modifiedAt ?? 0)) * 1_000_000n,
+            ctimeNs: 0n,
             isDirectory,
             order: index,
             elsewhere: true,
@@ -722,8 +866,8 @@ export const createChatEvidenceService = (options: {
           const id = `drive:${createHash("sha1").update(cacheKey).digest("hex").slice(0, 32)}`;
           const work = buildDriveCard(id, file)
             .catch(() => null)
-            .then(async (card) => {
-              if (card) await writeCached(cacheKey, card);
+            .then((card) => {
+              if (card) writeCached(cacheKey, card);
               return card;
             })
             .finally(() => driveInFlight.delete(cacheKey));

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { memo, useState } from "react";
 import { fileDisplayName } from "@stella/contracts/file-display-name";
 import { getDisplayPayloadTitle } from "@stella/contracts/desktop/display-payload";
 import { openDisplayPayloadTab } from "@/features/workspace-display/open-payload";
@@ -25,7 +25,7 @@ const FilePillView = ({ entry, onOpen, localFilePath }: { entry: ConversationFil
 );
 
 /** desktop-ui's `FilePillButton`: one file pill, for a file that isn't a conversation entry (the Meet Stella guide). */
-export const FilePillButton = ({ kind, name, title, onOpen, localFilePath }: { kind: string; name: string; title: string; onOpen: () => void; localFilePath?: string | null }) => {
+export const FilePillButton = memo(function FilePillButton({ kind, name, title, onOpen, localFilePath }: { kind: string; name: string; title: string; onOpen: () => void; localFilePath?: string | null }) {
   const tokens = useTokens();
   const color = useChatTextColor(tokens.c.textStrong);
   const look = derive(tokens, `file-pill:${color}`, () => ({ fill: mix(color, 12, "transparent"), hover: mix(color, 18, "transparent") }));
@@ -54,15 +54,15 @@ export const FilePillButton = ({ kind, name, title, onOpen, localFilePath }: { k
       {localFilePath ? <OpenWithMenu filePath={localFilePath} /> : null}
     </Surface>
   );
-};
+});
 
 const CloudFilePill = ({ entry }: { entry: ConversationFileEntry }) => {
   const openFile = useOpenConversationFile();
   return <FilePillView entry={entry} onOpen={() => void openFile(entry)} />;
 };
 
-export const FilePill = ({ entry }: { entry: ConversationFileEntry }) =>
-  entry.cloudDriveFile ? (
+export const FilePill = memo(function FilePill({ entry }: { entry: ConversationFileEntry }) {
+  return entry.cloudDriveFile ? (
     <CloudFilePill entry={entry} />
   ) : (
     <FilePillView
@@ -71,10 +71,11 @@ export const FilePill = ({ entry }: { entry: ConversationFileEntry }) =>
       localFilePath={entry.payload.kind === "canvas-html" && entry.payload.driveBacked ? null : localFilePathForPayload(entry.payload)}
     />
   );
+});
 
 const CONNECTOR_ELBOW = 10;
 
-export const FilePills = ({ files, variant = "row" }: { files: ConversationFileEntry[]; variant?: "row" | "bubble" | "standalone" }) => {
+export const FilePills = memo(function FilePills({ files, variant = "row" }: { files: ConversationFileEntry[]; variant?: "row" | "bubble" | "standalone" }) {
   const t = useT();
   const tPlural = useTPlural();
   const tokens = useTokens();
@@ -132,4 +133,4 @@ export const FilePills = ({ files, variant = "row" }: { files: ConversationFileE
       ) : null}
     </col>
   );
-};
+});

@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { promises as fs } from "node:fs";
 import path from "node:path";
 import type {
   DriveEvidenceSource,
@@ -16,16 +16,31 @@ import type { PeerDeviceFiles } from "../services/peer-device-files.js";
 
 const REQUEST_PATH_CAP = 40;
 
+type CachedLocalOwnerOrigin = {
+  file: string;
+  mtimeMs: number;
+  origin: string | null;
+};
+
+let cachedOrigin: CachedLocalOwnerOrigin | null = null;
+
 /**
  * Where this computer's own store answers on loopback, when no one is signed in: it serves this
  * computer's Drive and, over the device link, the Drives of computers paired to it.
  */
-const localOwnerOrigin = (stellaDataDir: string | null): string | null => {
+const localOwnerOrigin = async (stellaDataDir: string | null): Promise<string | null> => {
   if (!stellaDataDir) return null;
+  const file = path.join(stellaDataDir, LOCAL_OWNER_DIR, LOCAL_OWNER_ENDPOINT_FILE);
   try {
-    const file = path.join(stellaDataDir, LOCAL_OWNER_DIR, LOCAL_OWNER_ENDPOINT_FILE);
-    return parseLocalOwnerEndpoint(JSON.parse(readFileSync(file, "utf8")))?.baseUrl ?? null;
+    const stats = await fs.stat(file);
+    if (cachedOrigin && cachedOrigin.file === file && cachedOrigin.mtimeMs === stats.mtimeMs) {
+      return cachedOrigin.origin;
+    }
+    const origin = parseLocalOwnerEndpoint(JSON.parse(await fs.readFile(file, "utf8")))?.baseUrl ?? null;
+    cachedOrigin = { file, mtimeMs: stats.mtimeMs, origin };
+    return origin;
   } catch {
+    cachedOrigin = null;
     return null;
   }
 };
@@ -93,7 +108,8 @@ export const createChatEvidenceApi = (options: {
         return await service.buildCardSet(requested);
       },
       driveCards: async (files: DriveEvidenceSource[]): Promise<EvidenceCard[]> => {
-        const sources = driveSourcesFrom(files, localOwnerOrigin(options.getStellaDataDir()));
+        const origin = await localOwnerOrigin(options.getStellaDataDir());
+        const sources = driveSourcesFrom(files, origin);
         return sources.length === 0 ? [] : await service.buildDriveCards(sources);
       },
     },

@@ -50,6 +50,7 @@ const (
 	linkWait         = 20 * time.Second
 	rpcTimeout       = 60 * time.Second
 	locateBatch      = 64
+	subtreePages     = 6 // flat pages (of up to 2,500 files) one listing reads ahead
 	cacheMaxBytes    = int64(2) << 30
 	downloadsAtOnce  = 8
 	downloadTimeout  = 30 * time.Minute
@@ -550,6 +551,113 @@ func (d *driveFS) evict(item evictItem) bool {
 
 // ---- remote listing ----
 
+type flatFile struct {
+	Path      string `json:"path"`
+	SizeBytes int64  `json:"sizeBytes"`
+	UpdatedAt int64  `json:"updatedAt"`
+	Unlisted  bool   `json:"unlisted"`
+}
+
+func hiddenRel(rel string) bool {
+	for _, segment := range strings.Split(rel, "/") {
+		if strings.HasPrefix(segment, ".") {
+			return true
+		}
+	}
+	return false
+}
+
+// addEntry adds e to a listing being built (a file and a folder of one name: the folder wins).
+func addEntry(l *driveListing, e remoteEntry) {
+	if old, ok := l.entries[e.Name]; ok {
+		if old.Kind == "dir" || e.Kind == "file" {
+			return
+		}
+		for i := range l.order {
+			if l.order[i].Name == e.Name {
+				l.order[i] = e
+			}
+		}
+		l.entries[e.Name] = e
+		return
+	}
+	l.entries[e.Name] = e
+	l.order = append(l.order, e)
+}
+
+// readAhead lists the Drive under dir flat, a few pages at most, and keeps a fresh listing of every folder below dir
+// that this read saw whole, so walking the Drive (find, ls -R) costs a handful of calls rather than one per folder.
+// It returns dir's own listing when the read covered all of dir.
+func (d *driveFS) readAhead(dir string) *driveListing {
+	files := []flatFile{}
+	after, done := "", false
+	for page := 0; page < subtreePages; page++ {
+		body := map[string]any{"path": dir, "flat": true}
+		if after != "" {
+			body["after"] = after
+		}
+		var answer struct {
+			Files []flatFile `json:"files"`
+			Next  string     `json:"next"`
+		}
+		if d.post(treeRoute, body, &answer) != 0 {
+			return nil
+		}
+		files = append(files, answer.Files...)
+		if answer.Next == "" {
+			done = true
+			break
+		}
+		after = answer.Next
+	}
+	now := time.Now()
+	built := map[string]*driveListing{}
+	listing := func(folder string) *driveListing {
+		l := built[folder]
+		if l == nil {
+			l = &driveListing{entries: map[string]remoteEntry{}, fetched: now}
+			built[folder] = l
+		}
+		return l
+	}
+	listing(dir)
+	for _, f := range files {
+		segments := strings.Split(f.Path, "/")
+		valid := true
+		for _, segment := range segments {
+			if segment == "" || segment == "." || segment == ".." {
+				valid = false
+			}
+		}
+		if !valid || (dir == "" && segments[0] == reservedRootName) {
+			continue
+		}
+		folder := dir
+		for i, name := range segments {
+			l := listing(folder)
+			hidden := strings.HasPrefix(name, ".") && !hiddenRel(folder)
+			if i == len(segments)-1 {
+				addEntry(l, remoteEntry{Name: name, Kind: "file", SizeBytes: f.SizeBytes, UpdatedAt: f.UpdatedAt, Hidden: hidden || f.Unlisted})
+				break
+			}
+			addEntry(l, remoteEntry{Name: name, Kind: "dir", Hidden: hidden})
+			folder = joinRel(folder, name)
+		}
+	}
+	d.mu.Lock()
+	for folder, l := range built {
+		// A folder is whole once the read went past everything under it.
+		if folder != dir && (done || !strings.HasPrefix(after, folder+"/")) {
+			d.lists[folder] = l
+		}
+	}
+	d.mu.Unlock()
+	if !done {
+		return nil
+	}
+	return built[dir]
+}
+
 func (d *driveFS) listRemote(dir string) (*driveListing, syscall.Errno) {
 	d.mu.Lock()
 	entry := d.lists[dir]
@@ -561,6 +669,10 @@ func (d *driveFS) listRemote(dir string) (*driveListing, syscall.Errno) {
 	entry.mu.Lock()
 	defer entry.mu.Unlock()
 	if entry.entries != nil && time.Since(entry.fetched) < listFresh {
+		return entry, 0
+	}
+	if whole := d.readAhead(dir); whole != nil {
+		entry.entries, entry.order, entry.fetched = whole.entries, whole.order, whole.fetched
 		return entry, 0
 	}
 	entries := map[string]remoteEntry{}

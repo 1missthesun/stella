@@ -345,6 +345,7 @@ export async function handleSiteGuideRoute(request: Request, env: Cloudflare.Env
 
   const started = Date.now();
   let status = 0;
+  let dispatched = false;
   let payload: Record<string, unknown> | null = null;
   try {
     const system = await siteGuideSystemPrompt(env);
@@ -379,6 +380,7 @@ export async function handleSiteGuideRoute(request: Request, env: Cloudflare.Env
       reasoning_effort: "low",
       stream: false,
     };
+    dispatched = true;
     const response = await env.MODEL_GATEWAY.fetch(relay, {
       method: "POST",
       headers: {
@@ -416,9 +418,9 @@ export async function handleSiteGuideRoute(request: Request, env: Cloudflare.Env
   } finally {
     const usage = usageOf(payload);
     const answer = answerOf(payload);
-    // The reservation gives way to the estimate from usage; a request the gateway refused cost
-    // nothing. One that never got an answer keeps its reservation until the gateway's usage settles it.
-    const estimate = usage ? usage.costMicroCents : status > 0 ? 0 : null;
+    // The reservation gives way to the estimate from usage; a request never sent or refused by the
+    // gateway cost nothing. One sent but never answered keeps it until the gateway's usage settles it.
+    const estimate = usage ? usage.costMicroCents : !dispatched || status > 0 ? 0 : null;
     const write = db
       .prepare(
         `UPDATE site_guide_requests SET answer = ?1, tool_calls = ?2, status = ?3, duration_ms = ?4, input_tokens = ?5,

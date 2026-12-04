@@ -705,6 +705,7 @@ const existingDrivePaths = (
   const present = new Set<string>();
   for (let index = 0; index < paths.length; index += DRIVE_VERSIONS_SQL_CHUNK) {
     const chunk = paths.slice(index, index + DRIVE_VERSIONS_SQL_CHUNK);
+    // sql-binds: at most DRIVE_VERSIONS_SQL_CHUNK (90) paths per batch, plus 1
     const rows = db.all<{ path: string }>(
       `SELECT path FROM drive_files WHERE space = ? AND path IN (${chunk.map(() => "?").join(", ")})`,
       space,
@@ -1960,6 +1961,7 @@ const fileVersions = (
   const byPath = new Map<string, string>();
   for (let index = 0; index < normalized.length; index += DRIVE_VERSIONS_SQL_CHUNK) {
     const chunk = normalized.slice(index, index + DRIVE_VERSIONS_SQL_CHUNK);
+    // sql-binds: at most DRIVE_VERSIONS_SQL_CHUNK (90) paths per batch, plus 1
     const rows = db.all<{ path: string; r2_key: string }>(
       `SELECT path, r2_key FROM drive_files WHERE space = ? AND path IN (${chunk.map(() => "?").join(", ")})`,
       space,
@@ -3149,6 +3151,7 @@ const turnSync = async (ctx: OwnerContext, raw: unknown): Promise<DriveSyncManif
   }
   const missingWanted = [...wanted].filter((path) => !byPath.has(path));
   if (missingWanted.length > 0) {
+    // sql-binds: at most SYNC_MAX_INCLUDE (25) paths, plus 1
     const extraRows = ctx.db.all<SyncFileRow>(
       `SELECT path, r2_key, name, size_bytes, content_type, source, origin, updated_at FROM drive_files WHERE space = ? AND path IN (${missingWanted.map(() => "?").join(", ")})`,
       space,
@@ -3425,6 +3428,7 @@ const runCleanup = async (ctx: OwnerContext): Promise<void> => {
     const dueIds = due.map((row) => row.upload_id);
     for (let index = 0; index < dueIds.length; index += DRIVE_VERSIONS_SQL_CHUNK) {
       const chunk = dueIds.slice(index, index + DRIVE_VERSIONS_SQL_CHUNK);
+      // sql-binds: at most DRIVE_VERSIONS_SQL_CHUNK (90) ids per batch, plus 2
       ctx.db.run(
         `UPDATE drive_uploads SET lease_id = ?, lease_expires_at = ? WHERE upload_id IN (${chunk.map(() => "?").join(", ")})`,
         leaseId,
@@ -3436,6 +3440,7 @@ const runCleanup = async (ctx: OwnerContext): Promise<void> => {
     const referenced = new Set<string>();
     for (let index = 0; index < uniqueKeys.length; index += DRIVE_VERSIONS_SQL_CHUNK) {
       const chunk = uniqueKeys.slice(index, index + DRIVE_VERSIONS_SQL_CHUNK);
+      // sql-binds: at most DRIVE_VERSIONS_SQL_CHUNK (90) keys per batch
       const marks = chunk.map(() => "?").join(", ");
       // Recently deleted still holds its files' bytes: a key either table names stays. One query per
       // table, so each binds the chunk once (a Durable Object statement takes at most 100 values).
@@ -3474,6 +3479,7 @@ const runCleanup = async (ctx: OwnerContext): Promise<void> => {
     }
     for (let index = 0; index < dueIds.length; index += DRIVE_VERSIONS_SQL_CHUNK) {
       const chunk = dueIds.slice(index, index + DRIVE_VERSIONS_SQL_CHUNK);
+      // sql-binds: at most DRIVE_VERSIONS_SQL_CHUNK (90) ids per batch, plus 1
       ctx.db.run(
         `DELETE FROM drive_uploads WHERE lease_id = ? AND upload_id IN (${chunk.map(() => "?").join(", ")})`,
         leaseId,

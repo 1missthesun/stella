@@ -161,9 +161,9 @@ export function Vector(raw: VectorProps) {
   });
   const h = useHost(p, "ri");
   holder.current = h.el.current;
-  const html = vectorHtml(p);
+  const html = useMemo(() => ({ __html: vectorHtml(p) }), [p.svg, p.viewBox, p.paths]);
   useLayoutEffect(() => { holder.current = h.el.current; });
-  return h.wrap(createElement("span", { ...h.props, dangerouslySetInnerHTML: { __html: html } }));
+  return h.wrap(createElement("span", { ...h.props, dangerouslySetInnerHTML: html }));
 }
 
 const FIT: Record<string, string> = { cover: "cover", contain: "contain", stretch: "fill" };

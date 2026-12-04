@@ -15,6 +15,9 @@ import { buildFonts, buildViewWorker, REPO, RUNE, viteCompat, WEB, webPlugin } f
 
 const ASSETS = "assets";
 const LAUNCH_RESCUE = /    <div id="stella-launch"[\s\S]*?<script src="[^"\n]*\/stella-launch-rescue\.js"><\/script>\s*/;
+const LAUNCH_DEAD_CSS = /\s*@font-face\s*\{\s*font-family:\s*"Mona Sans Launch"[\s\S]*?@media\s*\(prefers-color-scheme:\s*dark\)\s*\{\s*\.stella-launch__btn[\s\S]*?\}\s*\}/;
+const MINI_BOOT_MARKUP = /\s*<div id="stella-mini-boot"[\s\S]*?<\/div>\s*<\/div>/;
+const INBOX_TRAY_SVG = `<g fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 13.5h4.6l1.6 2.6h4.6l1.6-2.6h4.6"/><path d="M6.2 5.5h11.6l2.7 8v4.3a1.7 1.7 0 0 1-1.7 1.7H5.2a1.7 1.7 0 0 1-1.7-1.7v-4.3l2.7-8z"/></g>`;
 
 const flag = (name: string) => {
   const i = process.argv.indexOf(name);
@@ -48,6 +51,7 @@ const app = await Bun.build({
   define: {
     "process.env.NODE_ENV": JSON.stringify("production"),
     "import.meta.hot": "undefined",
+    "import.meta.env.VITE_STELLA_WEB_BUILD": JSON.stringify("1"),
     __STELLA_VIEW_WORKER__: JSON.stringify(viewWorkerFile),
     // The component gallery is a desktop development page (ui/App.tsx); the web never shows it.
     "process.env.STELLA_RUNE_GALLERY": "undefined",
@@ -79,7 +83,7 @@ function bootChunks(): string[] {
   const outputs = app.metafile?.outputs ?? {};
   const fileOf = (key: string) => path.resolve(outDir, key);
   const keyOf = (file: string) => Object.keys(outputs).find((key) => fileOf(key) === file);
-  const bootModules = new Set([path.join(path.dirname(WEB), "ui", "App.tsx"), path.join(RUNE, "ui", "platform", "web-renderer-switch.ts")]);
+  const bootModules = new Set([path.join(path.dirname(WEB), "ui", "App.tsx")]);
   const roots = [keyOf(entry!.path), ...Object.entries(outputs).filter(([, o]) => o.entryPoint && bootModules.has(path.resolve(o.entryPoint))).map(([key]) => key)];
   if (roots.length !== 1 + bootModules.size || roots.some((key) => !key)) throw new Error("The build's metafile is missing a boot chunk.");
   const seen = new Set<string>();
@@ -115,8 +119,8 @@ const firstVisitLook = (isDark: boolean): StaticHomeLook => {
 function staticHomeMarkup(): string {
   const icon = (data: { body: string; name: string; view: number }) => withStroke(data, 1.75).body;
   return fs.readFileSync(path.join(WEB, "static-home", "shell.html"), "utf8")
+    .replace("__STELLA_ICON_INBOX__", () => INBOX_TRAY_SVG)
     .replace("__STELLA_ICON_PLUS__", () => icon(Icons.stella.Plus))
-    .replace("__STELLA_ICON_MIC__", () => icon(Icons.stella.Mic))
     .replace("__STELLA_ICON_SEND__", () => icon(Icons.stella.ArrowUp))
     .replace("__STELLA_LOOK_KEY__", () => STATIC_HOME_LOOK_KEY)
     .replace("__STELLA_FIRST_VISIT__", () => JSON.stringify({ dark: firstVisitLook(true), light: firstVisitLook(false) }));
@@ -132,7 +136,10 @@ const preloads = (staticHome ? bootChunks() : bootChunks().slice(1)).map((file) 
 const entryAfterPaint = `<script>(()=>{let started=false;const start=()=>{if(started)return;started=true;const s=document.createElement("script");s.type="module";s.crossOrigin="anonymous";s.src=${JSON.stringify(`./${rel(entry.path)}`)};document.head.appendChild(s)};requestAnimationFrame(()=>setTimeout(start,0));setTimeout(start,100)})()</script>`;
 if (staticHome) {
   const markup = staticHomeMarkup();
-  html = html.replace(/(\s*)<div id="root">/, (match, indent: string) => `${indent}${markup.trim().split("\n").join(indent)}${match}`);
+  html = html
+    .replace(LAUNCH_DEAD_CSS, "")
+    .replace(MINI_BOOT_MARKUP, "")
+    .replace(/(\s*)<div id="root">/, (match, indent: string) => `${indent}${markup.trim().split("\n").join(indent)}${match}`);
 }
 // The theme bootstrap blocks the parser, so as a file it costs a round trip before the page's
 // stylesheet, fonts and modules are requested.

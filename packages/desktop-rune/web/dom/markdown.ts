@@ -1,10 +1,51 @@
-import { parseMarkdown } from "../../ui/chat/parse-markdown";
-import { createElement, Fragment, useMemo, type ReactNode } from "react";
+import { createElement, Fragment, useEffect, useMemo, useState, type ReactNode } from "react";
 import type { LinkStyle, MarkdownProps } from "../../host/rune-jsx/props";
 import { useHost } from "./host";
 import { FAMILY, type Css } from "./style";
 
 type Md = { type: string; children?: Md[]; value?: string; depth?: number; ordered?: boolean; start?: number | null; url?: string; alt?: string; lang?: string | null; align?: (string | null)[]; checked?: boolean | null };
+
+type ParseMarkdownFn = (src: string) => unknown;
+let loadedParser: ParseMarkdownFn | null = null;
+let parserPromise: Promise<ParseMarkdownFn> | null = null;
+
+/** Returns the mdast parser once loaded by the first `<markdown>` mount (or `null` before that). */
+export const getLoadedMarkdownParser = (): ParseMarkdownFn | null => loadedParser;
+
+export function loadMarkdownParser(): Promise<ParseMarkdownFn> {
+  if (loadedParser) return Promise.resolve(loadedParser);
+  return (parserPromise ??= import("../../ui/chat/parse-markdown").then(
+    (m) => (loadedParser = m.parseMarkdown),
+    (error: unknown) => {
+      parserPromise = null;
+      throw error;
+    },
+  ));
+}
+
+const PARSE_CACHE_MAX = 64;
+const parseCache = new Map<string, Md>();
+
+function parseCached(parser: ParseMarkdownFn, src: string): Md {
+  const hit = parseCache.get(src);
+  if (hit) {
+    parseCache.delete(src);
+    parseCache.set(src, hit);
+    return hit;
+  }
+  let tree: Md;
+  try {
+    tree = parser(src) as Md;
+  } catch {
+    tree = { type: "root", children: [{ type: "paragraph", children: [{ type: "text", value: src }] }] };
+  }
+  parseCache.set(src, tree);
+  if (parseCache.size > PARSE_CACHE_MAX) {
+    const oldest = parseCache.keys().next().value;
+    if (oldest !== undefined) parseCache.delete(oldest);
+  }
+  return tree;
+}
 type Font = { size?: number; weight?: number; lineHeight?: number; tracking?: number; family?: string; features?: string };
 type Style = Record<string, any>;
 type Ctx = { s: Style; p: MarkdownProps; codeIndex: { n: number }; tableIndex: { n: number } };
@@ -352,13 +393,25 @@ function block(n: Md, c: Ctx, key: number, nested: boolean): ReactNode {
 export function Markdown(p: MarkdownProps) {
   const h = useHost(p, "rmd");
   const s = (p.mdStyle ?? {}) as Style;
-  const tree = useMemo(() => {
-    try {
-      return parseMarkdown(p.src ?? "") as unknown as Md;
-    } catch {
-      return { type: "root", children: [{ type: "paragraph", children: [{ type: "text", value: p.src }] }] } as Md;
-    }
-  }, [p.src]);
+  const [parser, setParser] = useState<ParseMarkdownFn | null>(() => loadedParser);
+  useEffect(() => {
+    if (parser) return;
+    let live = true;
+    void loadMarkdownParser().then(
+      (fn) => {
+        if (live) setParser(() => fn);
+      },
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, [parser]);
+  const src = p.src ?? "";
+  const tree = useMemo<Md>(() => {
+    if (!parser) return { type: "root", children: src ? [{ type: "paragraph", children: [{ type: "text", value: src }] }] : [] };
+    return parseCached(parser, src);
+  }, [parser, src]);
   const content = useMemo(() => blocks(tree.children, { s, p, codeIndex: { n: 0 }, tableIndex: { n: 0 } }), [tree, s, p.onLink, p.onCodeAction, p.onTableAction, p.linkStyles, p.images, p.emotes]);
   const st = h.props.style;
   Object.assign(st, fontCss((s.body ?? s.bodyFont) as Font));

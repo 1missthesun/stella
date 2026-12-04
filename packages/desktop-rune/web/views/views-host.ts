@@ -58,6 +58,8 @@ export type WebViewsHostOptions = {
   relayFetch?: RelayFetch;
   /** The signed-in account's Drive, for `stella.keepFile` / `removeFile`. */
   drive?: () => ViewDriveClient | null;
+  /** Whether to keep a warm spare worker after starting a view (false on single-view shared pages). */
+  keepSpare?: boolean;
 };
 
 export type WebViewsBackend = ViewStorageBackend & ViewDataBackend & Partial<ViewPublishBackend>;
@@ -102,7 +104,7 @@ export function createWebViewsHost(options: WebViewsHostOptions = {}) {
     watchLive(entry);
     applyData(entry);
   };
-  const vm = createWasmVm();
+  const vm = createWasmVm({ keepSpare: options.keepSpare });
   const noticeListeners = new Set<(notice: { filePath: string; kind: "copied" }) => void>();
   const browserCaps = browserCapabilities(
     (viewId, kind) => {

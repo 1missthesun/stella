@@ -1,7 +1,8 @@
 // The phone's stand-in for desktop-rune/ui/chat/ComputerLinkNotice.tsx: the same notice above the
 // composer of a computer's chat (whose chat this is, that it waits while that computer is away,
 // and a stop it hasn't confirmed yet), at the phone's width, after any messages the app this one
-// replaced hadn't sent (ui/phone/LegacyUnsentNotice.tsx). "Don't send" withdraws what waits for
+// replaced hadn't sent (ui/phone/LegacyUnsentNotice.tsx), and where shares from other apps
+// come into the composer (ui/phone/ShareInbox.tsx). "Don't send" withdraws what waits for
 // the computer; Leave only goes back to the phone's own Stella, and what waits still sends.
 import { useT } from "@/shared/i18n";
 import { useHeldRemoteSend, useRemoteAway } from "@/features/cloud/use-remote-away";
@@ -13,10 +14,12 @@ import { Icon, Icons } from "../../../../../desktop-rune/ui/kit";
 import { radius, useTokens } from "../../../../../desktop-rune/ui/theme";
 import { computerMode } from "../../../../ui/computer/computer-mode";
 import { LegacyUnsentNotice } from "../../../../ui/phone/LegacyUnsentNotice";
+import { ShareInboxSink } from "../../../../ui/phone/ShareInbox";
 
 export function ComputerLinkNotice({ conversationId }: { conversationId: string | null }) {
   return (
     <>
+      <ShareInboxSink conversationId={conversationId} />
       <LegacyUnsentNotice conversationId={conversationId} />
       <ComputerNotice conversationId={conversationId} />
     </>

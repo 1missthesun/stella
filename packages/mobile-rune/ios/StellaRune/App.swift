@@ -156,7 +156,7 @@ final class App {
 
   /// Commands from TS (through the engine's `native` commands or `__native.post`).
   func command(_ m: [String: Any]) {
-    if Pickers.shared.handle(m) || Menus.shared.handle(m) || Push.shared.handle(m) || Mic.shared.handle(m) || VoicePeer.shared.handle(m) || SignIn.shared.handle(m) || Store.shared.handle(m) || QRScanner.shared.handle(m) || VideoPoster.shared.handle(m) || PdfPages.shared.handle(m) || FileThumbs.shared.handle(m) { return }
+    if Pickers.shared.handle(m) || Menus.shared.handle(m) || Push.shared.handle(m) || Mic.shared.handle(m) || VoicePeer.shared.handle(m) || SignIn.shared.handle(m) || Store.shared.handle(m) || QRScanner.shared.handle(m) || VideoPoster.shared.handle(m) || PdfPages.shared.handle(m) || FileThumbs.shared.handle(m) || ShareInbox.shared.handle(m) { return }
     let cmd = (m["cmd"] as? String) ?? (m["t"] as? String) ?? ""
     switch cmd {
     case "clipboard.writeText", "clipboard.writeHTML":
@@ -352,6 +352,8 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
     #if STELLA_DEV
     if DebugDriver.handle(url) { return true }
     #endif
+    // The share extension bringing the app forward: the composer takes what was shared (ShareInbox.swift).
+    if ShareHandoff.isOpenURL(url) { ShareInbox.shared.nudge(); return true }
     let json = (try? JSONSerialization.data(withJSONObject: ["t": "open-url", "url": url.absoluteString])).flatMap { String(data: $0, encoding: .utf8) } ?? ""
     App.shared.js.deliver(line: json)
     return true

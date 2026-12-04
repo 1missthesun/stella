@@ -21,6 +21,7 @@ import {
   writePrivateFileSync,
 } from '@stella/node-shared/shared/private-fs.js'
 import {
+  fsyncStagedAttempt,
   promoteStagedBaseline,
   clipRunError,
   removeScriptAttemptAndEmptyParents,
@@ -82,7 +83,9 @@ const DUPLICATE_SUPPRESSION_MS = 24 * 60 * 60 * 1000
 const MIN_HEARTBEAT_INTERVAL_MS = 60_000
 const MAX_PREVIEW_CHARS = 800
 const MAX_GENERATED_EVENTS_PER_CONVERSATION = 500
-const MAX_TIMER_DELAY_MS = 24 * 60 * 60_000
+const MAX_TIMER_DELAY_MS = 5 * 60_000
+const FLOATING_CRON_ZONE_CHECK_MS = 60_000
+const FLOATING_CRON_NEAR_WINDOW_MS = 24 * 60 * 60_000
 const WATCH_CHECK_CONCURRENCY = 4
 const ACTIVE_HOURS_TIME_PATTERN = /^([01]\d|2[0-3]|24):([0-5]\d)$/
 const STATE_VERSION = 1
@@ -526,12 +529,12 @@ const normalizeThreadId = (value: unknown): string | undefined => {
 const floatingZone = (schedule: LocalCronSchedule): string | undefined =>
   schedule.kind === 'cron' && !schedule.tz?.trim() ? (deviceTimeZone() ?? undefined) : undefined
 
-/** A one-time job keeps its time; a repeating one gets its first run strictly after `afterMs`. */
-const computeNextRunAtMs = (
+/** Like computeNextRunAtMs, but returns null when a finite cron expression has no further runs. */
+const computeOptionalNextRunAtMs = (
   schedule: LocalCronSchedule,
   afterMs: number,
   zone: string | undefined = floatingZone(schedule),
-) => {
+): number | null => {
   if (schedule.kind === 'at') {
     return schedule.atMs > afterMs ? schedule.atMs : afterMs
   }
@@ -546,7 +549,16 @@ const computeNextRunAtMs = (
 
   const timezone = schedule.tz?.trim() || zone
   const cron = new Cron(schedule.expr, { timezone, catch: false })
-  const next = nextCronRunAfter(cron, afterMs, timezone)
+  return nextCronRunAfter(cron, afterMs, timezone)
+}
+
+/** A one-time job keeps its time; a repeating one gets its first run strictly after `afterMs`. */
+const computeNextRunAtMs = (
+  schedule: LocalCronSchedule,
+  afterMs: number,
+  zone: string | undefined = floatingZone(schedule),
+) => {
+  const next = computeOptionalNextRunAtMs(schedule, afterMs, zone)
   if (next === null) {
     throw new Error('Unable to compute next run for cron expression.')
   }
@@ -590,14 +602,15 @@ const civilRunIn = (
   atMs: number,
   plannedIn: string | undefined,
   zone: string,
-) => {
+): number | null => {
   if (plannedIn) {
-    if (computeNextRunAtMs(schedule, atMs - 1, plannedIn) !== atMs) return atMs
-    return computeNextRunAtMs(schedule, sameCivilTime(atMs, plannedIn, zone) - 1, zone)
+    if (computeOptionalNextRunAtMs(schedule, atMs - 1, plannedIn) !== atMs) return atMs
+    return computeOptionalNextRunAtMs(schedule, sameCivilTime(atMs, plannedIn, zone) - 1, zone)
   }
-  const next = computeNextRunAtMs(schedule, atMs - 1, zone)
+  const next = computeOptionalNextRunAtMs(schedule, atMs - 1, zone)
   if (next === atMs) return atMs
   const previous = previousCronRun(schedule, atMs, zone)
+  if (next === null) return previous
   return previous !== null && atMs - previous < next - atMs ? previous : next
 }
 
@@ -613,6 +626,29 @@ const planNextRun = (job: LocalCronJobRecord, afterMs: number) => {
   job.nextRunAtMs = computeNextRunAtMs(job.schedule, afterMs, zone)
   if (zone) job.zone = zone
   else delete job.zone
+}
+
+/**
+ * Advances a job after completion or clock rebase. When a finite cron expression has no further
+ * occurrences, disables the job cleanly instead of throwing and leaving its past deadline due.
+ */
+const planNextRunAfterCompletion = (job: LocalCronJobRecord, afterMs: number): boolean => {
+  if (eventSourceOf(job)) {
+    job.nextRunAtMs = EVENT_IDLE_AT_MS
+    delete job.zone
+    return true
+  }
+  const zone = floatingZone(job.schedule)
+  const next = computeOptionalNextRunAtMs(job.schedule, afterMs, zone)
+  if (next === null) {
+    job.enabled = false
+    delete job.zone
+    return false
+  }
+  job.nextRunAtMs = next
+  if (zone) job.zone = zone
+  else delete job.zone
+  return true
 }
 
 const resolveHeartbeatPrompt = (params: {
@@ -1023,9 +1059,10 @@ export class LocalSchedulerService {
     const dueAt = this.getNextDueAt()
     if (dueAt !== null) {
       // Preserve a 250ms boot settle window for items already due at startup, while sleeping
-      // directly to the exact deadline when the next due item is further out (0 wakeups when empty).
-      const remaining = dueAt - Date.now()
-      this.scheduleNextTick(remaining < 250 ? 250 : Math.min(remaining, MAX_TIMER_DELAY_MS))
+      // directly to the next deadline (bounded by the suspend/zone watchdog cap) with 0 wakeups when empty.
+      const currentNow = Date.now()
+      const remaining = dueAt - currentNow
+      this.scheduleNextTick(remaining < 250 ? 250 : Math.min(remaining, this.maxTimerDelayMs(currentNow)))
     }
   }
 
@@ -1034,7 +1071,10 @@ export class LocalSchedulerService {
     if (!this.started) return
     if (this.tickInFlight) {
       this.recheckAfterTick = true
-      this.drainDueNotifications(Date.now())
+      const now = Date.now()
+      this.followZoneChange(now)
+      this.rescheduleAfterClockChange(now)
+      this.drainDueNotifications(now)
       this.scheduleNextNotifyWhileBusy()
       return
     }
@@ -1611,7 +1651,10 @@ export class LocalSchedulerService {
    * fails, `revert` undoes the outcome in memory and the error retries the firing: the attempt is dropped and the
    * check runs again on the baseline it started from, so a change is reported again rather than lost.
    */
-  private commitWatchCheck(check: LocalWatchCheck, revert?: () => void) {
+  private commitWatchCheck(jobId: string, check: LocalWatchCheck, revert?: () => void) {
+    // Ensure the attempt marker, changed staged baseline, and parent dir chain are durable on disk
+    // BEFORE `committed: true` is persisted in local-scheduler.json.
+    fsyncStagedAttempt(check.scriptPath, this.scriptsDir, this.watchCheckDir(jobId, check))
     check.committed = true
     try {
       this.persistState()
@@ -1907,6 +1950,27 @@ export class LocalSchedulerService {
     return changed
   }
 
+  /**
+   * Bounded sleep cap when active clock schedules exist: 5 min by default (12x fewer idle wakes
+   * than 60s while bounding suspend/monotonic drift), tightened to 60s only while an enabled
+   * floating cron is within 24h so OS timezone changes are picked up promptly.
+   */
+  private maxTimerDelayMs(now: number): number {
+    for (const job of this.state.cronJobs) {
+      if (
+        job.enabled &&
+        job.runningAtMs === undefined &&
+        job.schedule.kind === 'cron' &&
+        !job.schedule.tz?.trim() &&
+        !isEventIdle(cronDueAt(job)) &&
+        cronDueAt(job) - now <= FLOATING_CRON_NEAR_WINDOW_MS
+      ) {
+        return FLOATING_CRON_ZONE_CHECK_MS
+      }
+    }
+    return MAX_TIMER_DELAY_MS
+  }
+
   private scheduleNextTick(overrideDelayMs?: number) {
     const previous = this.timerFiber
     this.timerFiber = null
@@ -1927,7 +1991,8 @@ export class LocalSchedulerService {
       if (dueAt === null) {
         return
       }
-      delayMs = Math.max(0, Math.min(dueAt - Date.now(), MAX_TIMER_DELAY_MS))
+      const now = Date.now()
+      delayMs = Math.max(0, Math.min(dueAt - now, this.maxTimerDelayMs(now)))
     }
 
     const fiber: Fiber.Fiber<void, unknown> = schedulerRuntime.runSync(
@@ -2017,7 +2082,8 @@ export class LocalSchedulerService {
     }
     const dueAt = this.getNextNotifyDueAt()
     if (dueAt === null) return
-    const delayMs = Math.max(0, Math.min(dueAt - Date.now(), MAX_TIMER_DELAY_MS))
+    const now = Date.now()
+    const delayMs = Math.max(0, Math.min(dueAt - now, this.maxTimerDelayMs(now)))
     const fiber: Fiber.Fiber<void, unknown> = schedulerRuntime.runSync(
       Effect.forkIn(
         Effect.sleep(delayMs).pipe(
@@ -2026,7 +2092,10 @@ export class LocalSchedulerService {
               if (this.notifyTimerFiber !== fiber) return
               this.notifyTimerFiber = null
               if (!this.started || !this.tickInFlight) return
-              this.drainDueNotifications(Date.now())
+              const fireNow = Date.now()
+              this.followZoneChange(fireNow)
+              this.rescheduleAfterClockChange(fireNow)
+              this.drainDueNotifications(fireNow)
               this.scheduleNextNotifyWhileBusy()
             }),
           ),
@@ -2100,7 +2169,13 @@ export class LocalSchedulerService {
         continue
       }
       if (!job.enabled) continue
-      job.nextRunAtMs = civilRunIn(schedule, job.nextRunAtMs, plannedIn, zone)
+      const movedNext = civilRunIn(schedule, job.nextRunAtMs, plannedIn, zone)
+      if (movedNext === null) {
+        job.enabled = false
+        delete job.zone
+      } else {
+        job.nextRunAtMs = movedNext
+      }
       job.updatedAt = now
     }
     if (!moved) return
@@ -2123,7 +2198,7 @@ export class LocalSchedulerService {
         !isEventIdle(job.nextRunAtMs) &&
         !Number.isFinite(savedAgeMs(job.updatedAt, now))
       ) {
-        planNextRun(job, now)
+        planNextRunAfterCompletion(job, now)
         job.updatedAt = now
         changed = true
       }
@@ -2205,7 +2280,8 @@ export class LocalSchedulerService {
   /**
    * Drains all immediately-due synchronous `notify` reminders in due-time order with a single atomic
    * state write, so single reminders fire with sub-ms lag and are never delayed behind slow tasks,
-   * watch scripts, or an unavailable runner.
+   * watch scripts, or an unavailable runner. All advances and chat messages are durably persisted
+   * BEFORE firing OS banners, and per-job errors are isolated so one bad record cannot loop or abort siblings.
    */
   private drainDueNotifications(now: number): boolean {
     const due: LocalCronJobRecord[] = []
@@ -2224,47 +2300,80 @@ export class LocalSchedulerService {
       due.sort((a, b) => cronDueAt(a) - cronDueAt(b))
     }
     let sourcesChanged = false
+    let mutated = false
+    const pendingNotifications: Array<Parameters<LocalSchedulerNotifier>[0]> = []
     for (const active of due) {
       if (active.payload.kind !== 'notify') continue
-      const startedAt = Date.now()
-      this.claimOccurrence(active)
-      const text = active.payload.text.trim()
-      const deliver = active.deliver !== false
-      active.runningAtMs = undefined
-      active.lastRunAtMs = startedAt
-      active.lastDurationMs = 0
-      active.lastStatus = text ? 'ok' : 'no-response'
-      active.lastError = undefined
-      active.lastOutputPreview = text ? truncatePreview(text) : undefined
-      active.updatedAt = startedAt
+      try {
+        const startedAt = Date.now()
+        this.claimOccurrence(active)
+        const text = active.payload.text.trim()
+        const deliver = active.deliver !== false
+        active.runningAtMs = undefined
+        active.lastRunAtMs = startedAt
+        active.lastDurationMs = 0
+        active.lastStatus = text ? 'ok' : 'no-response'
+        active.lastError = undefined
+        active.lastOutputPreview = text ? truncatePreview(text) : undefined
+        active.updatedAt = startedAt
 
-      if (deliver && text) {
-        this.appendGeneratedAssistantMessage(active.conversationId, {
-          text,
-          source: 'cron',
-          cronJobId: active.id,
-          cronJobName: active.name,
-        })
-        this.fireOsNotification({
-          title: active.name?.trim() || 'Stella',
-          body: text,
-          conversationId: active.conversationId,
-          source: 'cron',
-          refId: active.id,
-        })
+        if (deliver && text) {
+          this.appendGeneratedAssistantMessage(active.conversationId, {
+            text,
+            source: 'cron',
+            cronJobId: active.id,
+            cronJobName: active.name,
+          })
+          pendingNotifications.push({
+            title: active.name?.trim() || 'Stella',
+            body: text,
+            conversationId: active.conversationId,
+            source: 'cron',
+            refId: active.id,
+          })
+        }
+
+        const kept = this.advanceCronAfterRun(active, startedAt, false)
+        if (!kept || !active.enabled) sourcesChanged = true
+        mutated = true
+      } catch (error) {
+        console.error('[local-scheduler] failed to advance due notification; disabling to prevent loop', active.id, error)
+        active.runningAtMs = undefined
+        active.occurrence = undefined
+        active.enabled = false
+        active.lastStatus = 'error'
+        active.lastError = truncatePreview(errorText(error))
+        active.updatedAt = Date.now()
+        sourcesChanged = true
+        mutated = true
       }
-
-      const kept = this.advanceCronAfterRun(active, startedAt, false)
-      if (!kept || !active.enabled) sourcesChanged = true
     }
+    if (!mutated) return false
+    // Persist all spent/advanced occurrences and chat events BEFORE showing OS banners.
     this.persistState()
+    for (const notification of pendingNotifications) {
+      this.fireOsNotification(notification)
+    }
     this.emitChange({ syncSources: sourcesChanged })
     return true
   }
 
-  /** Collects up to WATCH_CHECK_CONCURRENCY due polling watches that can stage and check concurrently. */
+  /**
+   * Collects up to WATCH_CHECK_CONCURRENCY due polling watches that can stage and check concurrently,
+   * deduplicated by canonical script/baseline path so two watches sharing a script never race on the
+   * same `.state.json` baseline file.
+   */
   private collectDuePollingWatches(now: number, first: LocalCronJobRecord): LocalCronJobRecord[] {
     const batch: LocalCronJobRecord[] = [first]
+    const seenScripts = new Set<string>()
+    if (first.payload.kind === 'watch' && first.payload.scriptPath) {
+      seenScripts.add(path.resolve(first.payload.scriptPath))
+    }
+    for (const job of this.state.cronJobs) {
+      if (job.runningAtMs !== undefined && job.payload.kind === 'watch' && job.payload.scriptPath) {
+        seenScripts.add(path.resolve(job.payload.scriptPath))
+      }
+    }
     for (const job of this.state.cronJobs) {
       if (batch.length >= WATCH_CHECK_CONCURRENCY) break
       if (job === first || !job.enabled || job.runningAtMs !== undefined) continue
@@ -2275,6 +2384,9 @@ export class LocalSchedulerService {
         !job.pendingEscalation &&
         cronDueAt(job) <= now
       ) {
+        const canonical = path.resolve(job.payload.scriptPath)
+        if (seenScripts.has(canonical)) continue
+        seenScripts.add(canonical)
         batch.push(job)
       }
     }
@@ -2499,7 +2611,7 @@ export class LocalSchedulerService {
     // here (claimed before the zone changed) does not ring again at 09:00 the same day.
     const zone = floatingZone(active.schedule)
     const civilDue = zone && dueZone && dueAtMs > 0 ? sameCivilTime(dueAtMs, dueZone, zone) : dueAtMs
-    planNextRun(active, Math.max(finishedAt, dueAtMs, civilDue))
+    planNextRunAfterCompletion(active, Math.max(finishedAt, dueAtMs, civilDue))
     return true
   }
 
@@ -2570,146 +2682,226 @@ export class LocalSchedulerService {
     }
     this.emitChange()
 
-    const authEnv = await resolveScriptAuthEnv(this.options.getScriptAuthEnv)
-    const runs = await Promise.all(
-      staged.map(async (entry) => {
-        try {
-          const runResult = await runScheduleScript(this.watchCheckScriptPath(entry.active.id, entry.check), {
-            ...(authEnv ? { env: authEnv } : {}),
-            cwd: path.dirname(entry.scriptPath),
-          })
-          return { entry, runResult }
-        } catch (error) {
-          return {
-            entry,
-            runResult: {
-              exitCode: -1,
-              stdout: '',
-              stderr: (error as Error).message,
-              durationMs: Date.now() - entry.startedAt,
-              timedOut: false,
-            },
+    const finalized = new Set<StagedEntry>()
+    try {
+      const authEnv = await resolveScriptAuthEnv(this.options.getScriptAuthEnv)
+      const runs = await Promise.all(
+        staged.map(async (entry) => {
+          try {
+            const runResult = await runScheduleScript(this.watchCheckScriptPath(entry.active.id, entry.check), {
+              ...(authEnv ? { env: authEnv } : {}),
+              cwd: path.dirname(entry.scriptPath),
+            })
+            return { entry, runResult }
+          } catch (error) {
+            return {
+              entry,
+              runResult: {
+                exitCode: -1,
+                stdout: '',
+                stderr: (error as Error).message,
+                durationMs: Date.now() - entry.startedAt,
+                timedOut: false,
+              },
+            }
           }
+        }),
+      )
+
+      // Phase 3: durably persist ALL completed batch results (unchanged no-changes, changed-baseline
+      // commits, and pendingEscalation findings) + promote baselines BEFORE awaiting any external delivery.
+      // Per-entry try/catch ensures a bad `.state.json` (e.g. EISDIR) only retries that single entry.
+      const dirsToRemoveAfterPersist: Array<{ jobId: string; check: LocalWatchCheck }> = []
+      const checksToSettleAfterPersist: LocalCronJobRecord[] = []
+      const noChangeEntriesToFinalize: StagedEntry[] = []
+      const failedEntries: Array<{ entry: StagedEntry; error: unknown }> = []
+      const deliveries: Array<{
+        entry: StagedEntry
+        escalation: NonNullable<LocalCronJobRecord['pendingEscalation']>
+      }> = []
+      const rollbacks: Array<() => void> = []
+      let needsBatchPersist = false
+      let sourcesChanged = false
+
+      for (const { entry, runResult } of runs) {
+        const { active, scriptPath, startedAt, check } = entry
+        if (!this.state.cronJobs.includes(active) || active.watchCheck !== check) {
+          this.removeWatchCheckDir(active.id, check)
+          finalized.add(entry)
+          continue
         }
-      }),
-    )
+        try {
+          const checkedAt = Date.now()
+          const attemptDir = this.watchCheckDir(active.id, check)
+          const text = runResult.exitCode === 0 ? runResult.stdout.trim() : ''
 
-    const unchangedDirsToRemove: Array<{ jobId: string; check: LocalWatchCheck }> = []
-    let unchangedCount = 0
-    let sourcesChanged = false
-    const needsIndividualHandling: Array<{
-      entry: StagedEntry
-      runResult: (typeof runs)[number]['runResult']
-      checkedAt: number
-    }> = []
-
-    for (const { entry, runResult } of runs) {
-      const { active, scriptPath, startedAt, check } = entry
-      if (!this.state.cronJobs.includes(active) || active.watchCheck !== check) {
-        this.removeWatchCheckDir(active.id, check)
-        continue
-      }
-      const checkedAt = Date.now()
-      const text = runResult.exitCode === 0 ? runResult.stdout.trim() : ''
-      if (
-        runResult.exitCode === 0 &&
-        !text &&
-        stagedBaselineUnchanged(scriptPath, this.scriptsDir, this.watchCheckDir(active.id, check), check.baseline)
-      ) {
-        // Unchanged baseline + no finding: no two-phase promotion needed, batch into one persist!
-        active.lastRunAtMs = checkedAt
-        active.lastDurationMs = checkedAt - startedAt
-        active.runningAtMs = undefined
-        active.lastStatus = 'no-change'
-        active.lastError = undefined
-        active.lastOutputPreview = undefined
-        active.watchCheck = undefined
-        active.updatedAt = checkedAt
-        const kept = this.advanceCronAfterRun(active, checkedAt, false)
-        if (!kept || !active.enabled) sourcesChanged = true
-        unchangedDirsToRemove.push({ jobId: active.id, check })
-        unchangedCount += 1
-        continue
-      }
-      needsIndividualHandling.push({ entry, runResult, checkedAt })
-    }
-
-    if (unchangedCount > 0) {
-      this.persistState()
-      for (const { jobId, check } of unchangedDirsToRemove) {
-        this.removeWatchCheckDir(jobId, check)
-      }
-      this.emitChange({ syncSources: sourcesChanged })
-    }
-
-    let overall: 'done' | 'busy' = 'done'
-    for (const { entry, runResult, checkedAt } of needsIndividualHandling) {
-      const { active, scriptPath, startedAt, occurrence, check } = entry
-      if (!this.state.cronJobs.includes(active)) {
-        this.removeWatchCheckDir(active.id, check)
-        continue
-      }
-      try {
-        active.lastRunAtMs = checkedAt
-        active.lastDurationMs = checkedAt - startedAt
-        if (runResult.exitCode === 0) {
-          const text = runResult.stdout.trim()
-          if (!text) {
-            // Baseline changed during a no-change check: preserve exact two-phase commit + promote.
+          if (runResult.exitCode === 0 && !text) {
+            const unchanged = stagedBaselineUnchanged(scriptPath, this.scriptsDir, attemptDir, check.baseline)
+            if (!unchanged) {
+              // Ensure marker + changed staged baseline + parent dirs are fsynced before committing.
+              fsyncStagedAttempt(scriptPath, this.scriptsDir, attemptDir)
+            }
+            const prevState = {
+              runningAtMs: active.runningAtMs,
+              lastRunAtMs: active.lastRunAtMs,
+              lastDurationMs: active.lastDurationMs,
+              lastStatus: active.lastStatus,
+              lastError: active.lastError,
+              lastOutputPreview: active.lastOutputPreview,
+              watchCheck: active.watchCheck,
+              occurrence: active.occurrence,
+              nextRunAtMs: active.nextRunAtMs,
+              enabled: active.enabled,
+              zone: active.zone,
+              updatedAt: active.updatedAt,
+            }
+            active.lastRunAtMs = checkedAt
+            active.lastDurationMs = checkedAt - startedAt
             active.runningAtMs = undefined
             active.lastStatus = 'no-change'
             active.lastError = undefined
             active.lastOutputPreview = undefined
+            active.updatedAt = checkedAt
             const kept = this.advanceCronAfterRun(active, checkedAt, false)
-            this.commitWatchCheck(check)
-            this.settleWatchCheckQuietly(active)
-            this.emitChange({ syncSources: !kept || !active.enabled })
-            continue
-          }
-          const escalation: NonNullable<LocalCronJobRecord['pendingEscalation']> = {
-            reason: 'change',
-            summary: text,
-            atMs: checkedAt,
-          }
-          active.pendingEscalation = escalation
-          active.updatedAt = Date.now()
-          if (
-            stagedBaselineUnchanged(scriptPath, this.scriptsDir, this.watchCheckDir(active.id, check), check.baseline)
-          ) {
-            active.watchCheck = undefined
-            this.persistState()
-            this.removeWatchCheckDir(active.id, check)
-          } else {
-            this.commitWatchCheck(check, () => {
-              active.pendingEscalation = undefined
+            if (!kept || !active.enabled) sourcesChanged = true
+            if (unchanged) {
+              active.watchCheck = undefined
+              dirsToRemoveAfterPersist.push({ jobId: active.id, check })
+            } else {
+              check.committed = true
+              checksToSettleAfterPersist.push(active)
+            }
+            rollbacks.push(() => {
+              check.committed = undefined
+              if (!this.state.cronJobs.includes(active)) this.state.cronJobs.push(active)
+              Object.assign(active, prevState)
             })
-            this.settleWatchCheckQuietly(active)
-            if (!active.watchCheck) this.removeWatchCheckDir(active.id, check)
+            noChangeEntriesToFinalize.push(entry)
+            needsBatchPersist = true
+          } else if (runResult.exitCode === 0) {
+            const unchanged = stagedBaselineUnchanged(scriptPath, this.scriptsDir, attemptDir, check.baseline)
+            if (!unchanged) {
+              fsyncStagedAttempt(scriptPath, this.scriptsDir, attemptDir)
+            }
+            const escalation: NonNullable<LocalCronJobRecord['pendingEscalation']> = {
+              reason: 'change',
+              summary: text,
+              atMs: checkedAt,
+            }
+            const prevWatchCheck = active.watchCheck
+            const prevUpdatedAt = active.updatedAt
+            active.lastRunAtMs = checkedAt
+            active.lastDurationMs = checkedAt - startedAt
+            active.pendingEscalation = escalation
+            active.updatedAt = Date.now()
+            if (unchanged) {
+              active.watchCheck = undefined
+              dirsToRemoveAfterPersist.push({ jobId: active.id, check })
+            } else {
+              check.committed = true
+              checksToSettleAfterPersist.push(active)
+            }
+            rollbacks.push(() => {
+              check.committed = undefined
+              active.pendingEscalation = undefined
+              active.watchCheck = prevWatchCheck
+              active.updatedAt = prevUpdatedAt
+            })
+            deliveries.push({ entry, escalation })
+            needsBatchPersist = true
+          } else {
+            const escalation: NonNullable<LocalCronJobRecord['pendingEscalation']> = {
+              reason: 'sensor-error',
+              summary: scriptFailureText(runResult),
+              atMs: checkedAt,
+            }
+            const prevWatchCheck = active.watchCheck
+            const prevUpdatedAt = active.updatedAt
+            active.lastRunAtMs = checkedAt
+            active.lastDurationMs = checkedAt - startedAt
+            active.pendingEscalation = escalation
+            active.updatedAt = Date.now()
+            active.watchCheck = undefined
+            dirsToRemoveAfterPersist.push({ jobId: active.id, check })
+            rollbacks.push(() => {
+              active.pendingEscalation = undefined
+              active.watchCheck = prevWatchCheck
+              active.updatedAt = prevUpdatedAt
+            })
+            deliveries.push({ entry, escalation })
+            needsBatchPersist = true
           }
-          this.emitChange()
-          const delivered = await this.deliverWatchEscalation(active, runner, startedAt, occurrence, escalation)
-          if (delivered === 'busy') overall = 'busy'
-        } else {
-          const escalation: NonNullable<LocalCronJobRecord['pendingEscalation']> = {
-            reason: 'sensor-error',
-            summary: scriptFailureText(runResult),
-            atMs: checkedAt,
-          }
-          active.pendingEscalation = escalation
-          active.updatedAt = Date.now()
-          active.watchCheck = undefined
-          this.persistState()
-          this.removeWatchCheckDir(active.id, check)
-          this.emitChange()
-          const delivered = await this.deliverWatchEscalation(active, runner, startedAt, occurrence, escalation)
-          if (delivered === 'busy') overall = 'busy'
+        } catch (error) {
+          failedEntries.push({ entry, error })
         }
-      } catch (error) {
-        this.retryAfterNoAnswer(active, runner, startedAt, occurrence, error)
+      }
+
+      if (needsBatchPersist) {
+        try {
+          this.persistState()
+        } catch (error) {
+          for (const revert of rollbacks) revert()
+          for (const entry of staged) {
+            if (!finalized.has(entry)) {
+              this.retryAfterNoAnswer(entry.active, runner, entry.startedAt, entry.occurrence, error)
+              finalized.add(entry)
+            }
+          }
+          return 'done'
+        }
+        for (const entry of noChangeEntriesToFinalize) {
+          finalized.add(entry)
+        }
+        for (const active of checksToSettleAfterPersist) {
+          this.settleWatchCheckQuietly(active)
+        }
+        for (const { jobId, check } of dirsToRemoveAfterPersist) {
+          this.removeWatchCheckDir(jobId, check)
+        }
+        this.emitChange({ syncSources: sourcesChanged })
+      }
+
+      for (const { entry, error } of failedEntries) {
+        if (!finalized.has(entry)) {
+          this.retryAfterNoAnswer(entry.active, runner, entry.startedAt, entry.occurrence, error)
+          finalized.add(entry)
+        }
+      }
+
+      // Phase 4: deliver persisted escalations sequentially; all findings and baselines are already durable.
+      let overall: 'done' | 'busy' = 'done'
+      for (const { entry, escalation } of deliveries) {
+        const { active, startedAt, occurrence } = entry
+        if (!this.state.cronJobs.includes(active)) {
+          finalized.add(entry)
+          continue
+        }
+        try {
+          const delivered = await this.deliverWatchEscalation(active, runner, startedAt, occurrence, escalation)
+          finalized.add(entry)
+          if (delivered === 'busy') overall = 'busy'
+        } catch (error) {
+          this.retryAfterNoAnswer(active, runner, startedAt, occurrence, error)
+          finalized.add(entry)
+        }
+      }
+
+      return overall
+    } finally {
+      // Guarantee no claimed watch in this batch can ever remain stranded in `runningAtMs !== undefined`.
+      for (const entry of staged) {
+        if (!finalized.has(entry)) {
+          this.retryAfterNoAnswer(
+            entry.active,
+            runner,
+            entry.startedAt,
+            entry.occurrence,
+            new Error('Batch watch check did not finalize.'),
+          )
+          finalized.add(entry)
+        }
       }
     }
-
-    return overall
   }
 
   private async executeCronJob(
@@ -2874,6 +3066,11 @@ export class LocalSchedulerService {
         cronJobId: active.id,
         cronJobName: active.name,
       })
+    }
+
+    const kept = this.advanceCronAfterRun(active, finishedAt, false)
+    this.persistState()
+    if (deliver && text) {
       this.fireOsNotification({
         title: active.name?.trim() || 'Stella',
         body: text,
@@ -2882,10 +3079,7 @@ export class LocalSchedulerService {
         refId: active.id,
       })
     }
-
-    this.advanceCronAfterRun(active, finishedAt, false)
-    this.persistState()
-    this.emitChange()
+    this.emitChange({ syncSources: !kept || !active.enabled })
     return 'done'
   }
 
@@ -3221,7 +3415,7 @@ export class LocalSchedulerService {
             this.removeWatchCheckDir(active.id, check)
           } else {
             // The commit: the job moves on in the same write that keeps this check's baseline.
-            this.commitWatchCheck(check)
+            this.commitWatchCheck(active.id, check)
             this.settleWatchCheckQuietly(active)
           }
           this.emitChange({ syncSources: !kept || !active.enabled })
@@ -3249,7 +3443,7 @@ export class LocalSchedulerService {
         } else {
           // The commit: the finding is saved with its occurrence in the same write that keeps the check's new
           // baseline, so the two stand or fall together; delivery is retried from this record.
-          this.commitWatchCheck(check, () => {
+          this.commitWatchCheck(active.id, check, () => {
             active.pendingEscalation = undefined
           })
           this.settleWatchCheckQuietly(active)

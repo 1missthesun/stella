@@ -72,20 +72,63 @@ export const createCloudSchedules = (options: {
 }) => {
   // Shares one live schedules.list subscription and caches its latest snapshot so list()
   // does not open and tear down a brand-new backend watch on every read.
+  // Every cached snapshot, pending read, and RYOW update is fenced by a monotonic `generation`
+  // (bumped on every subscribe/detach/account switch) and `snapshotSeq` (bumped on every
+  // authoritative live snapshot), preventing cross-account leakage and late-HTTP overwrites.
   type LiveWatchState = {
+    generation: number;
     client: BackendClient;
     unsubscribe: () => void;
     listeners: Set<() => void>;
     rows: ScheduleRow[] | null;
     jobs: LocalCronJobRecord[] | null;
+    snapshotSeq: number;
+    ryowPending: boolean;
     errored: boolean;
     initialWaiters: Array<{
       resolve: (rows: ScheduleRow[]) => void;
       reject: (error: Error) => void;
     }>;
   };
+  let generation = 0;
   let live: LiveWatchState | null = null;
-  let inFlightRead: { client: BackendClient; promise: Promise<ScheduleRow[]> } | null = null;
+  let inFlightRead: {
+    generation: number;
+    client: BackendClient;
+    promise: Promise<ScheduleRow[]>;
+  } | null = null;
+
+  type MutationFence = {
+    generation: number;
+    state: LiveWatchState | null;
+    snapshotSeq: number;
+  };
+
+  const captureFence = (backend: BackendClient): MutationFence => {
+    const state = live && live.client === backend ? live : null;
+    return {
+      generation,
+      state,
+      snapshotSeq: state ? state.snapshotSeq : -1,
+    };
+  };
+
+  const canApplyRyow = (backend: BackendClient, fence: MutationFence): LiveWatchState | null => {
+    if (
+      !fence.state ||
+      !live ||
+      live !== fence.state ||
+      live.client !== backend ||
+      live.generation !== fence.generation ||
+      generation !== fence.generation ||
+      live.errored ||
+      live.rows === null ||
+      live.snapshotSeq !== fence.snapshotSeq
+    ) {
+      return null;
+    }
+    return live;
+  };
 
   const client = (): BackendClient => {
     const backend = options.getClient();
@@ -95,22 +138,26 @@ export const createCloudSchedules = (options: {
     return backend;
   };
 
-  const upsertCachedRow = (backend: BackendClient, row: ScheduleRow) => {
-    if (!live || live.client !== backend || live.rows === null) return;
-    const next = live.rows.slice();
+  const upsertCachedRow = (backend: BackendClient, fence: MutationFence, row: ScheduleRow) => {
+    const target = canApplyRyow(backend, fence);
+    if (!target || target.rows === null) return;
+    const next = target.rows.slice();
     const index = next.findIndex((entry) => entry.scheduleId === row.scheduleId);
     if (index >= 0) next[index] = row;
     else next.push(row);
-    live.rows = next;
-    live.jobs = null;
+    target.rows = next;
+    target.jobs = null;
+    target.ryowPending = true;
   };
 
-  const removeCachedRow = (backend: BackendClient, scheduleId: string) => {
-    if (!live || live.client !== backend || live.rows === null) return;
-    const next = live.rows.filter((entry) => entry.scheduleId !== scheduleId);
-    if (next.length !== live.rows.length) {
-      live.rows = next;
-      live.jobs = null;
+  const removeCachedRow = (backend: BackendClient, fence: MutationFence, scheduleId: string) => {
+    const target = canApplyRyow(backend, fence);
+    if (!target || target.rows === null) return;
+    const next = target.rows.filter((entry) => entry.scheduleId !== scheduleId);
+    if (next.length !== target.rows.length) {
+      target.rows = next;
+      target.jobs = null;
+      target.ryowPending = true;
     }
   };
 
@@ -124,7 +171,7 @@ export const createCloudSchedules = (options: {
   const waitForInitialLiveSnapshot = (state: LiveWatchState): Promise<ScheduleRow[]> =>
     Effect.runPromise(
       Effect.callback<ScheduleRow[], Error>((resume) => {
-        if (state.rows !== null) {
+        if (state.rows !== null && !state.errored) {
           resume(Effect.succeed(state.rows));
           return;
         }
@@ -148,27 +195,58 @@ export const createCloudSchedules = (options: {
   const list = async (): Promise<LocalCronJobRecord[]> => {
     const backend = options.getClient();
     if (!backend) return [];
-    if (live && live.client === backend) {
-      if (live.rows !== null) return cachedJobsOf(live);
-      if (!live.errored) {
-        const currentLive = live;
-        try {
-          const rows = await waitForInitialLiveSnapshot(currentLive);
-          return currentLive === live && currentLive.rows === rows
-            ? cachedJobsOf(currentLive)
-            : rows.map(toCronJob);
-        } catch {
-          // Fall through to a direct one-shot read if the live watch closed or errored.
+    const readGen = generation;
+    if (live && live.client === backend && !live.errored) {
+      if (live.rows !== null) {
+        // When BackendClient.read() is available and no local RYOW mutation is pending, delegate to
+        // BackendClient.read(): it resolves immediately from the live subscription when connected,
+        // and automatically waits for a fresh snapshot if BackendClient cleared values on reconnect.
+        if (!live.ryowPending && typeof backend.read === "function") {
+          const currentLive = live;
+          const rows = await backend.read("schedules.list", {}, {
+            timeoutMs: LIST_TIMEOUT_MS,
+            timeoutMessage: "Schedules took too long to load.",
+          });
+          if (
+            live === currentLive &&
+            generation === readGen &&
+            !currentLive.errored &&
+            currentLive.rows === rows
+          ) {
+            return cachedJobsOf(currentLive);
+          }
+          return rows.map(toCronJob);
         }
+        return cachedJobsOf(live);
+      }
+      const currentLive = live;
+      try {
+        const rows = await waitForInitialLiveSnapshot(currentLive);
+        return live === currentLive &&
+          generation === readGen &&
+          !currentLive.errored &&
+          currentLive.rows === rows
+          ? cachedJobsOf(currentLive)
+          : rows.map(toCronJob);
+      } catch {
+        // Fall through to a direct one-shot read if the live watch closed or errored.
       }
     }
-    if (inFlightRead && inFlightRead.client === backend) {
+    if (inFlightRead && inFlightRead.client === backend && inFlightRead.generation === generation) {
       return (await inFlightRead.promise).map(toCronJob);
     }
-    const promise = readSchedules(backend).finally(() => {
+    const directGen = generation;
+    const promise = (
+      typeof backend.read === "function"
+        ? backend.read("schedules.list", {}, {
+            timeoutMs: LIST_TIMEOUT_MS,
+            timeoutMessage: "Schedules took too long to load.",
+          })
+        : readSchedules(backend)
+    ).finally(() => {
       if (inFlightRead?.promise === promise) inFlightRead = null;
     });
-    inFlightRead = { client: backend, promise };
+    inFlightRead = { generation: directGen, client: backend, promise };
     return (await promise).map(toCronJob);
   };
 
@@ -176,6 +254,7 @@ export const createCloudSchedules = (options: {
     input: LocalCronJobCreateInput,
   ): Promise<LocalCronJobRecord> => {
     const backend = client();
+    const fence = captureFence(backend);
     const prompt = promptFor(input.payload);
     const deviceId = options.getDeviceId();
     // The cloud's `description` is the name; `about` is the one-line description.
@@ -194,7 +273,7 @@ export const createCloudSchedules = (options: {
       ...(input.createdByThreadId ? { createdByThreadId: input.createdByThreadId } : {}),
       ...(input.testEvent !== undefined ? { testEvent: input.testEvent } : {}),
     });
-    upsertCachedRow(backend, row);
+    upsertCachedRow(backend, fence, row);
     // A secret Stella made for the sender, and what the script found in a sample, are on this answer only.
     const made = { ...(row.secret ? { secret: row.secret } : {}), ...sampleFoundOf(row, input.testEvent) };
     if (input.enabled === false) {
@@ -208,13 +287,14 @@ export const createCloudSchedules = (options: {
     patch: LocalCronJobUpdatePatch,
   ): Promise<LocalCronJobRecord | null> => {
     const backend = client();
+    const fence = captureFence(backend);
     const args = scheduleUpdateArgsOf(jobId, patch);
     const row = await backend.call("schedules.update", {
       requestId: requestIdFor("update", args, Date.now()),
       ...args,
       ...(patch.testEvent !== undefined ? { testEvent: patch.testEvent } : {}),
     });
-    upsertCachedRow(backend, row);
+    upsertCachedRow(backend, fence, row);
     return {
       ...toCronJob(row),
       ...(row.secret ? { secret: row.secret } : {}),
@@ -224,11 +304,12 @@ export const createCloudSchedules = (options: {
 
   const remove = async (jobId: string): Promise<boolean> => {
     const backend = client();
+    const fence = captureFence(backend);
     await backend.call("schedules.remove", {
       requestId: requestIdFor("remove", jobId),
       scheduleId: jobId,
     });
-    removeCachedRow(backend, jobId);
+    removeCachedRow(backend, fence, jobId);
     return true;
   };
 
@@ -246,7 +327,15 @@ export const createCloudSchedules = (options: {
   };
 
   const detachLive = (state: LiveWatchState) => {
-    if (live === state) live = null;
+    if (live === state) {
+      live = null;
+      generation += 1;
+      inFlightRead = null;
+    }
+    state.rows = null;
+    state.jobs = null;
+    state.ryowPending = false;
+    state.errored = true;
     const waiters = state.initialWaiters.splice(0, state.initialWaiters.length);
     for (const waiter of waiters) {
       waiter.reject(new Error("Schedule subscription closed."));
@@ -257,7 +346,7 @@ export const createCloudSchedules = (options: {
   const subscribe = (onChange: () => void): (() => void) => {
     const backend = options.getClient();
     if (!backend) return () => {};
-    if (live && live.client === backend) {
+    if (live && live.client === backend && !live.errored) {
       const shared = live;
       shared.listeners.add(onChange);
       return () => {
@@ -266,12 +355,17 @@ export const createCloudSchedules = (options: {
       };
     }
     if (live) detachLive(live);
+    generation += 1;
+    inFlightRead = null;
     const state: LiveWatchState = {
+      generation,
       client: backend,
       unsubscribe: () => {},
       listeners: new Set([onChange]),
       rows: null,
       jobs: null,
+      snapshotSeq: 0,
+      ryowPending: false,
       errored: false,
       initialWaiters: [],
     };
@@ -282,6 +376,8 @@ export const createCloudSchedules = (options: {
       (rows) => {
         if (live !== state) return;
         state.errored = false;
+        state.ryowPending = false;
+        state.snapshotSeq += 1;
         state.rows = rows;
         state.jobs = null;
         if (state.initialWaiters.length > 0) {
@@ -295,8 +391,11 @@ export const createCloudSchedules = (options: {
       (error) => {
         if (live !== state) return;
         state.errored = true;
+        state.ryowPending = false;
+        state.snapshotSeq += 1;
         state.rows = null;
         state.jobs = null;
+        inFlightRead = null;
         if (state.initialWaiters.length > 0) {
           const waiters = state.initialWaiters.splice(0, state.initialWaiters.length);
           for (const waiter of waiters) waiter.reject(error);

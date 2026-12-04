@@ -70,8 +70,8 @@ final class JSRuntime: NSObject, URLSessionDataDelegate, URLSessionWebSocketDele
   /// While the bundle's top level runs (JS thread).
   private var evaluating = false
 
-  func start(bundle: URL, env: [String: Any]) {
-    thread = Thread { [weak self] in self?.main(bundle: bundle, env: env) }
+  func start(bundle: URL, env: [String: Any], preloaded: Data? = nil) {
+    thread = Thread { [weak self] in self?.main(bundle: bundle, env: env, preloaded: preloaded) }
     thread.name = "stella-js"
     thread.qualityOfService = .userInteractive
     thread.stackSize = 8 << 20
@@ -170,7 +170,7 @@ final class JSRuntime: NSObject, URLSessionDataDelegate, URLSessionWebSocketDele
     }
   }
 
-  private func main(bundle: URL, env: [String: Any]) {
+  private func main(bundle: URL, env: [String: Any], preloaded: Data?) {
     runLoop = CFRunLoopGetCurrent()
     // A source keeps the run loop alive while nothing else is scheduled.
     var ctxSrc = CFRunLoopSourceContext()
@@ -198,7 +198,15 @@ final class JSRuntime: NSObject, URLSessionDataDelegate, URLSessionWebSocketDele
     Trace.mark("js.eval.start", at: t0)
     #endif
     do {
-      let src = try String(contentsOf: bundle, encoding: .utf8)
+      let src: String
+      if let preloaded {
+        guard let decoded = String(data: preloaded, encoding: .utf8) else {
+          throw CocoaError(.fileReadInapplicableStringEncoding)
+        }
+        src = decoded
+      } else {
+        src = try String(contentsOf: bundle, encoding: .utf8)
+      }
       evaluating = true
       ctx.evaluateScript(src, withSourceURL: bundle)
       evaluating = false

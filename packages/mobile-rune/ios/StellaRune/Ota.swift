@@ -96,16 +96,18 @@ final class Ota {
 
   // MARK: launch
 
-  /// Which app.js this launch runs: the folder it is in, and what the JS hears about it (`env.ota`).
-  func launchBundle() -> (dir: URL, info: [String: Any]) {
+  /// Which app.js this launch runs: the folder it is in, what the JS hears about it (`env.ota`),
+  /// and (for an OTA bundle already read for SHA-256 verification) its verified `app.js` bytes so
+  /// `JSRuntime` doesn't read it from disk a second time.
+  func launchBundle() -> (dir: URL, info: [String: Any], appJsData: Data?) {
     let baked = Bundle.main.resourceURL!
     guard let base = readBase() else {
       AppLog.shared.write("info", "ota: no ota-base.json in this build; running the baked bundle")
-      return (baked, [:])
+      return (baked, [:], nil)
     }
     self.base = base
     var info: [String: Any] = ["source": "baked", "jsVersion": base.jsVersion, "abi": base.abi, "channel": base.channel]
-    guard enabled, base.channel != "none" else { return (baked, info) }
+    guard enabled, base.channel != "none" else { return (baked, info, nil) }
     // Coming back to the app looks again (at most every 30 min), once this run's UI is up.
     PhoneScreen.observe(.active) { [weak self] in
       guard let self, App.shared.firstContentMs > 0, self.running == nil || self.trialOver else { return }
@@ -113,44 +115,72 @@ final class Ota {
     }
     lock.lock()
     defer { lock.unlock() }
-    var s = loadState(base)
+    var (s, dirty) = loadState(base)
     if let f = s.inFlight {
       // The last run of it died on screen before its UI was up for long.
       AppLog.shared.write("error", "ota: bundle \(f.prefix(12)) didn't survive its last launch; setting it aside")
       s.bad.append(f)
       s.inFlight = nil
       if s.current?.bundleId == f { s.current = nil }
+      dirty = true
     }
     if let n = s.next {
       s.next = nil
       s.current = n.bundleId == nil ? nil : n
+      dirty = true
     }
     if let c = s.current, let id = c.bundleId, s.bad.contains(id) || c.jsVersion <= base.jsVersion {
       s.current = nil
+      dirty = true
     }
     if let c = s.current, let id = c.bundleId {
       let dir = bundlesURL.appendingPathComponent(id, isDirectory: true)
-      if let problem = verify(c.files, in: dir) {
+      let check = verifyAndReadAppJs(c.files, in: dir)
+      if let problem = check.problem {
         AppLog.shared.write("error", "ota: bundle \(id.prefix(12)) on disk is damaged (\(problem)); running the baked bundle")
         try? fm.removeItem(at: dir)
         s.current = nil
-      } else {
+        dirty = true
+      } else if let appJsData = check.appJsData {
         // On trial from when the phone's screen shows it (`started`): a launch for the car screen
         // alone has no UI to judge it by.
         running = c
-        save(s)
-        collectGarbage(s)
+        if dirty { save(s) }
+        let keep = keepSet(s)
+        queue.async { [weak self] in self?.collectGarbage(keeping: keep) }
         info["source"] = "ota"
         info["jsVersion"] = c.jsVersion
         info["bundleId"] = id
         AppLog.shared.write("info", "ota: running bundle \(id.prefix(12)) (jsVersion \(c.jsVersion), baked \(base.jsVersion), abi \(base.abi))")
-        return (dir, info)
+        return (dir, info, appJsData)
+      } else {
+        AppLog.shared.write("error", "ota: bundle \(id.prefix(12)) has no app.js; running the baked bundle")
+        try? fm.removeItem(at: dir)
+        s.current = nil
+        dirty = true
       }
     }
-    save(s)
-    collectGarbage(s)
+    if dirty { save(s) }
+    let keep = keepSet(s)
+    queue.async { [weak self] in self?.collectGarbage(keeping: keep) }
     AppLog.shared.write("info", "ota: running the baked bundle (jsVersion \(base.jsVersion), abi \(base.abi), channel \(base.channel))")
-    return (baked, info)
+    return (baked, info, nil)
+  }
+
+  /// Re-verifies the currently running OTA bundle before an in-process reload (`App.reload(baked: false)`),
+  /// returning its verified `app.js` bytes or nil if damaged (so the caller falls back to baked).
+  func verifiedRunningAppJs() -> Data? {
+    lock.lock()
+    let c = running
+    lock.unlock()
+    guard let c, let id = c.bundleId else { return nil }
+    let dir = bundlesURL.appendingPathComponent(id, isDirectory: true)
+    let check = verifyAndReadAppJs(c.files, in: dir)
+    if let problem = check.problem {
+      AppLog.shared.write("error", "ota: reload of bundle \(id.prefix(12)) failed verification (\(problem)); falling back to baked")
+      return nil
+    }
+    return check.appJsData
   }
 
   /// The JS has started (main thread, at launch, before any screen): an OTA bundle's trial runs
@@ -289,7 +319,10 @@ final class Ota {
         $0.floor = manifest.jsVersion
       }
       AppLog.shared.write("info", "ota: bundle \(id.prefix(12)) (jsVersion \(manifest.jsVersion)) is staged for the next launch")
-      collectGarbage(state!)
+      lock.lock()
+      let keep = state.map { keepSet($0) } ?? Set<String>()
+      lock.unlock()
+      collectGarbage(keeping: keep)
     }
   }
 
@@ -388,20 +421,22 @@ final class Ota {
   }
 
   /// The saved state, or a fresh one when this binary's native side differs (an app update: no
-  /// bundle built for the old one may run on it).
-  private func loadState(_ base: Base) -> State {
+  /// bundle built for the old one may run on it). Second tuple element is true when state needs saving.
+  private func loadState(_ base: Base) -> (State, Bool) {
     if let data = try? Data(contentsOf: stateURL), var s = try? JSONDecoder().decode(State.self, from: data), s.abi == base.abi {
+      var dirty = false
       if s.bakedVersion != base.jsVersion {
         s.bakedVersion = base.jsVersion
         s.floor = max(s.floor, base.jsVersion)
+        dirty = true
       }
       state = s
-      return s
+      return (s, dirty)
     }
     try? fm.removeItem(at: root)
     let s = State(abi: base.abi, bakedVersion: base.jsVersion, current: nil, next: nil, floor: base.jsVersion, bad: [], inFlight: nil, lastCheck: 0)
     state = s
-    return s
+    return (s, true)
   }
 
   private func save(_ s: State) {
@@ -418,10 +453,14 @@ final class Ota {
     save(s)
   }
 
+  /// Must be called while holding `lock` so `running` and `s` are captured atomically.
+  private func keepSet(_ s: State) -> Set<String> {
+    Set([s.current?.bundleId, s.next?.bundleId, running?.bundleId].compactMap { $0 })
+  }
+
   /// Bundle folders nothing names any more, and staging left by a run that stopped midway (called
-  /// only when no staging is under way: at launch, and on the check queue after one).
-  private func collectGarbage(_ s: State) {
-    let keep = Set([s.current?.bundleId, s.next?.bundleId, running?.bundleId].compactMap { $0 })
+  /// only on `queue`, serialized with `stage()`, using an immutable keep-set captured under `lock`).
+  private func collectGarbage(keeping keep: Set<String>) {
     for name in (try? fm.contentsOfDirectory(atPath: bundlesURL.path)) ?? [] where !keep.contains(name) {
       try? fm.removeItem(at: bundlesURL.appendingPathComponent(name))
     }
@@ -432,11 +471,21 @@ final class Ota {
 
   /// nil when every file is there with its size and SHA-256, else what isn't.
   private func verify(_ files: [File], in dir: URL) -> String? {
+    verifyAndReadAppJs(files, in: dir).problem
+  }
+
+  /// Verifies every file's size and SHA-256 and returns the verified `app.js` bytes so launch
+  /// doesn't read the OTA bundle from disk a second time.
+  private func verifyAndReadAppJs(_ files: [File], in dir: URL) -> (problem: String?, appJsData: Data?) {
+    var appJs: Data?
     for f in files {
-      guard Self.safe(f.path), let data = try? Data(contentsOf: dir.appendingPathComponent(f.path)) else { return "\(f.path) is missing" }
-      if data.count != f.size || Self.hex(SHA256.hash(data: data)) != f.sha256 { return "\(f.path) differs" }
+      guard Self.safe(f.path), let data = try? Data(contentsOf: dir.appendingPathComponent(f.path)) else { return ("\(f.path) is missing", nil) }
+      if data.count != f.size || Self.hex(SHA256.hash(data: data)) != f.sha256 { return ("\(f.path) differs", nil) }
+      if f.path == "app.js" { appJs = data }
     }
-    return files.isEmpty ? "no files" : nil
+    if files.isEmpty { return ("no files", nil) }
+    if appJs == nil { return ("app.js is missing", nil) }
+    return (nil, appJs)
   }
 
   /// `app.js` or a file under `assets/`, never outside the bundle's folder.

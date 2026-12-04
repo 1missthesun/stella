@@ -108,12 +108,17 @@ final class App {
     if LegacyMigration.run() == .waiting {
       LegacyMigration.retryWhenUnlocked { [weak self] in self?.reload() }
     }
-    js.start(bundle: bundleDir.appendingPathComponent("app.js"), env: env)
+    js.start(bundle: bundleDir.appendingPathComponent("app.js"), env: env, preloaded: launch.appJsData)
     Ota.shared.started()
-    // Register bundled fonts while the JS thread is already parsing/evaluating app.js in parallel.
-    AppFonts.registerBundled()
+    // Register bundled fonts for UIKit text fields off the launch critical path while JS and the
+    // engine initialize in parallel; AppFonts.font() synchronizes if called before this completes.
+    DispatchQueue.global(qos: .userInitiated).async {
+      AppFonts.registerBundled()
+      #if STELLA_DEV
+      Trace.mark("fonts.registered")
+      #endif
+    }
     #if STELLA_DEV
-    Trace.mark("fonts.registered")
     Trace.mark("engine.create.start")
     #endif
     rune.start(dark: dark)
@@ -293,7 +298,16 @@ final class App {
     js = next
     var env = bootEnv
     env["reloads"] = reloads
-    if baked {
+    var useBaked = baked
+    var preloadedOta: Data? = nil
+    if !useBaked, Ota.shared.running != nil {
+      if let verified = Ota.shared.verifiedRunningAppJs() {
+        preloadedOta = verified
+      } else {
+        useBaked = true
+      }
+    }
+    if useBaked {
       bundleDir = Bundle.main.resourceURL!
       bootEnv["bundle"] = bundleDir.path
       var info = bootEnv["ota"] as? [String: Any] ?? [:]
@@ -311,7 +325,7 @@ final class App {
       env["env"] = vars
     }
     AppLog.shared.write("info", "reloading the JS (\(reloads))")
-    next.start(bundle: bundleDir.appendingPathComponent("app.js"), env: env)
+    next.start(bundle: bundleDir.appendingPathComponent("app.js"), env: env, preloaded: preloadedOta)
     rune?.wake()
   }
 
@@ -642,10 +656,16 @@ final class KeyboardWatch {
 
 enum AppFonts {
   static var sans: String? = "Manrope"
+  private static let lock = NSLock()
+  private static var registered = false
   private static var names: [String: [String]] = [:]
 
   /// Registers the app's bundled faces with UIKit too, so native text fields use Stella's font.
   static func registerBundled() {
+    lock.lock()
+    defer { lock.unlock() }
+    guard !registered else { return }
+    registered = true
     guard let dir = Bundle.main.resourceURL?.appendingPathComponent("fonts"), let files = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) else { return }
     for f in files where f.pathExtension == "ttf" || f.pathExtension == "otf" {
       CTFontManagerRegisterFontsForURL(f as CFURL, .process, nil)
@@ -660,8 +680,12 @@ enum AppFonts {
   }
 
   static func font(family: String, size: CGFloat, weight: Double) -> UIFont? {
+    registerBundled()
     let fam = family.split(separator: ",").first.map { $0.trimmingCharacters(in: .whitespaces).trimmingCharacters(in: CharacterSet(charactersIn: "\"'")) } ?? family
-    guard let ps = names[fam.lowercased()]?.first, let base = UIFont(name: ps, size: size) else { return nil }
+    lock.lock()
+    let ps = names[fam.lowercased()]?.first
+    lock.unlock()
+    guard let ps, let base = UIFont(name: ps, size: size) else { return nil }
     // Variable faces: ask for the weight through the variation axis.
     let wght = 0x77676874 // 'wght'
     let desc = base.fontDescriptor.addingAttributes([UIFontDescriptor.AttributeName(rawValue: kCTFontVariationAttribute as String): [wght: weight]])

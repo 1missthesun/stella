@@ -706,6 +706,25 @@ export const orchestratorContainer = (
   return claim;
 };
 
+/**
+ * A task whose container session never opened leaves that Sandbox: the thread is pinned to a fresh one, so its next
+ * attempt boots there instead of waiting on the same stuck Durable Object again (prod, Dec 4: two attempts on one
+ * Sandbox, neither booted nor failed). Null when another claim already moved the thread.
+ */
+export const moveThreadOffStuckSandbox = async (
+  storage: DurableObjectStorage,
+  turn: { ownerId: string; threadId: string },
+  stuck: string,
+): Promise<string | null> => {
+  const next = await agentSandboxId(turn.ownerId, `${turn.threadId}:after-stuck:${crypto.randomUUID()}`);
+  return await storage.transaction(async (txn) => {
+    const pinned = await txn.get<string>(AGENT_THREAD_SANDBOX_KEY);
+    if (pinned !== undefined && pinned !== stuck) return null;
+    await txn.put(AGENT_THREAD_SANDBOX_KEY, next);
+    return next;
+  });
+};
+
 /** Pins the thread to the spare it claimed, unless another claim pinned it to a different container meanwhile. */
 export const pinThreadToSpare = async (
   storage: DurableObjectStorage,

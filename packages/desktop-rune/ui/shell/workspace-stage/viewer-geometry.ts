@@ -8,6 +8,9 @@ const FLOAT_MARGIN = 8;
 export const FLOAT_MIN_WIDTH = 320;
 export const FLOAT_MIN_HEIGHT = 220;
 const FLOAT_TOP_GAP = 10;
+/** The size a floating viewer first opens at, before the user sizes it themselves (1.2× wider and 1.3× taller than the earlier 760×500). */
+const DEFAULT_FLOAT_WIDTH = 912;
+const DEFAULT_FLOAT_HEIGHT = 650;
 
 export type Geometry = {
   topbar: number;
@@ -129,8 +132,8 @@ export const stageBottom = (geo: Geometry): number => Math.max(0, Math.round(geo
 export const defaultFloatRect = (geo: Geometry): FileViewerRect => {
   if (geo.bay) return { x: geo.left, y: geo.topbar, width: geo.viewportWidth - geo.left - geo.right, height: Math.round(geo.floor - geo.topbar) };
   const available = geo.floor - geo.topbar - FLOAT_MARGIN * 2;
-  const width = Math.min(760, Math.max(FLOAT_MIN_WIDTH, geo.composer?.width ?? 680), geo.viewportWidth - FLOAT_MARGIN * 2);
-  const height = Math.max(Math.min(FLOAT_MIN_HEIGHT, available), Math.min(500, available));
+  const width = Math.min(DEFAULT_FLOAT_WIDTH, Math.max(FLOAT_MIN_WIDTH, (geo.composer?.width ?? 680) * 1.2), geo.viewportWidth - FLOAT_MARGIN * 2);
+  const height = Math.max(Math.min(FLOAT_MIN_HEIGHT, available), Math.min(DEFAULT_FLOAT_HEIGHT, available));
   const centre = geo.composer ? geo.composer.left + geo.composer.width / 2 : geo.viewportWidth / 2;
   return {
     x: Math.round(centre - width / 2),

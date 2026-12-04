@@ -13,6 +13,7 @@ import { createLocalChatApi } from "../api/local-chat.js";
 import { createNativeIntegrationApi } from "../api/native-integration.js";
 import { app, BrowserWindow, powerMonitor, shell } from "../../host/platform/index.ts";
 import { hostDialogs, hostSwapHooks } from "../../host/kernel/platform-vault.ts";
+import { createSystemIdle } from "../../host/platform/system-idle.ts";
 import { mediaPage, voicePage } from "../../host/media/media-page.ts";
 import { toggleRealtimeVoice, } from "../services/realtime-voice-control.js";
 import { WakewordService } from "../services/wakeword-service.js";
@@ -479,6 +480,8 @@ export const registerBootstrapIpcHandlers = (context, resetFlows) => {
         });
         state.updateTransition = updateTransition;
         state.processRuntime.registerCleanup("before-quit", "update-hold", () => updateTransition.finishHold());
+        // Owned by the service: released with it, at quit and when a host swap hands it over.
+        const systemIdle = createSystemIdle((event, data) => getMainLogger()?.process(event, data));
         const appSourceService = new AppSourceService({
             stellaAppDir: state.stellaAppDir ?? config.stellaAppDir,
             installed: isInstalledProduct() || process.env.STELLA_APP_SOURCE_INSTALLED === "1",
@@ -501,10 +504,11 @@ export const registerBootstrapIpcHandlers = (context, resetFlows) => {
             swapHostMain: (req) => hostSwapHooks.swapHostMain(req),
             userQuietFor: async () => {
                 if (state.showStella?.isActive()) return 0;
-                const window = state.windowManager?.getFullWindow() ?? null;
-                if (!window || window.isDestroyed() || !window.isVisible() || !window.isFocused()) return null;
+                // Input reaches the host from every Stella window (rendererSource.quietFor), so any focused one counts.
+                if (!stellaWindowFocused()) return null;
                 return (await state.rendererSource?.quietFor()) ?? null;
             },
+            systemIdle,
             recordingOpen: () => Boolean(state.showStella?.isActive()),
             voiceActive: () => Boolean(services.uiStateService.state.isVoiceRtcActive || mediaPage.isBusy || voicePage.isBusy),
             dictationActive: () => isDictationActive(),

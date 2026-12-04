@@ -50,6 +50,7 @@ objc2-screen-capture-kit = { version = "0.3", default-features = false, features
 [target.'cfg(not(target_os = "macos"))'.dependencies]
 cpal = "0.15.3"
 symphonia = { version = "0.5.5", default-features = false, features = ["aac", "adpcm", "flac", "isomp4", "mp3", "ogg", "pcm", "vorbis", "wav"] }
+stella-phonon = { path = "phonon" }
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62", features = [

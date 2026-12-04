@@ -7093,6 +7093,7 @@ dependencies = [
  "serde",
  "serde_json",
  "stella-p2p",
+ "stella-phonon",
  "symphonia",
  "wayland-client",
  "wayland-protocols",
@@ -7124,6 +7125,14 @@ dependencies = [
  "spake2",
  "tokio",
  "tokio-stream",
+]
+
+[[package]]
+name = "stella-phonon"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

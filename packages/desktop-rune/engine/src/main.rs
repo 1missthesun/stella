@@ -16,6 +16,7 @@ mod commands;
 mod control;
 #[cfg(target_os = "linux")]
 mod desktop_fonts;
+mod dictation;
 mod display_watch;
 mod engine;
 mod fx;
@@ -249,7 +250,11 @@ fn pinned_bun(root: &str) -> Option<String> {
 /// below it draw.
 /// `mic-prepare`: `mic.prepare` opens the dictation microphone ahead of its `mic.start`, and the
 /// capture reports `signal` (mic.rs).
-/// `audio-stream`: `audio.play {stream: true}` plays bytes as `audio.feed` hands them over (audio.rs). Space-separated.
+/// `audio-stream`: `audio.play {stream: true}` plays bytes as `audio.feed` hands them over (audio.rs).
+/// `local-dictation`: `dictation.*` local Phonon-2.5 speech-to-text engine on Windows and Linux (dictation.rs). Space-separated.
+#[cfg(not(target_os = "macos"))]
+const ENGINE_FEATURES: &str = "layer-pages mic-prepare webview-sync-safe audio-stream local-dictation";
+#[cfg(target_os = "macos")]
 const ENGINE_FEATURES: &str = "layer-pages mic-prepare webview-sync-safe audio-stream";
 
 fn spawn_ts() -> Boot {

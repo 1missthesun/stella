@@ -30,6 +30,8 @@ const SCRATCH_CONFIG = [
   "core.hooksPath=/dev/null",
   "-c",
   "advice.detachedHead=false",
+  // Paths given to git here are file names, never patterns: `app/[slug]/page.tsx` must not also match `app/s/page.tsx`.
+  "--literal-pathspecs",
 ];
 const TRAINED_FILE = "stella-rerere-trained";
 const TRAIN_MERGES = 8;
@@ -182,7 +184,9 @@ export const dropBrokenResolutions = async (commonDir: string, log: Log) => {
 type Scratch = {
   dir: string;
   g: (args: string[]) => Promise<string>;
-  raw: (args: string[]) => ReturnType<typeof gitRaw>;
+  raw: (args: string[], input?: string) => ReturnType<typeof gitRaw>;
+  /** The paths a `-z` listing prints, exactly as they are (no trimming, no quoting). */
+  names: (args: string[]) => Promise<string[]>;
 };
 
 const openScratch = async (
@@ -203,10 +207,16 @@ const openScratch = async (
     timeoutMs: 5 * 60_000,
   });
   const options = { env, background: true, signal, timeoutMs: 5 * 60_000 };
+  const raw = (args: string[], input?: string) => gitRaw(dir, [...SCRATCH_CONFIG, ...args], { ...options, input });
   return {
     dir,
     g: (args) => git(dir, [...SCRATCH_CONFIG, ...args], options),
-    raw: (args) => gitRaw(dir, [...SCRATCH_CONFIG, ...args], options),
+    raw,
+    names: async (args) => {
+      const result = await raw(args);
+      if (result.code !== 0) throw new Error(result.stderr.trim() || `git ${args[0]} failed`);
+      return result.stdout.split("\0").filter(Boolean);
+    },
   };
 };
 
@@ -236,7 +246,7 @@ const trainRerere = async (common: string, scratch: Scratch, head: string, log: 
     const merged = await scratch.raw(["merge", "--no-ff", "--no-commit", "-q", parents[1]!]);
     if (merged.code !== 0) {
       await scratch.raw(["rerere"]);
-      const conflicted = (await scratch.g(["diff", "--name-only", "--diff-filter=U"])).split("\n").filter(Boolean);
+      const conflicted = await scratch.names(["diff", "--name-only", "-z", "--diff-filter=U"]);
       const marked = new Map<string, Buffer>();
       for (const file of conflicted.filter((name) => STRUCTURED.test(name))) {
         const text = await scratch.raw(["show", `${merge}:${file}`]);
@@ -265,21 +275,80 @@ const trainRerere = async (common: string, scratch: Scratch, head: string, log: 
 
 type Hunk = { start: number; end: number };
 
-/** diff3 conflict blocks: `<<<<<<<` … `|||||||` … `=======` … `>>>>>>>`. */
-const conflictHunks = (lines: string[]): Hunk[] | null => {
+/**
+ * diff3 conflict blocks: `<<<<<<<` … `|||||||` … `=======` … `>>>>>>>`, each
+ * marker `size` characters long (the path's `conflict-marker-size`, 7 by default).
+ */
+const conflictHunks = (lines: string[], size = 7): Hunk[] | null => {
   const hunks: Hunk[] = [];
+  const opens = `${"<".repeat(size)} `;
+  const closes = `${">".repeat(size)} `;
   let open: number | null = null;
   for (const [index, line] of lines.entries()) {
-    if (line.startsWith("<<<<<<< ")) {
+    if (line.startsWith(opens)) {
       if (open !== null) return null;
       open = index;
-    } else if (line.startsWith(">>>>>>> ")) {
+    } else if (line.startsWith(closes)) {
       if (open === null) return null;
       hunks.push({ start: open, end: index });
       open = null;
     }
   }
   return open === null ? hunks : null;
+};
+
+const REGULAR_FILE = /^100(644|755)$/;
+/** What the `merge` attribute says when git merges the file line by line with markers (merge.default is text here). */
+const TEXT_MERGE = new Set(["unspecified", "set", "text"]);
+
+type Conflict = {
+  /** Index stage ("1" base, "2" ours, "3" theirs) → its file mode. */
+  stages: Map<string, string>;
+  /** Whether git merged it as text with conflict markers: a regular file on both sides and in the checkout, merged by git's own text driver. */
+  text: boolean;
+  markerSize: number;
+};
+
+/**
+ * Every conflicted path in the scratch checkout. A conflict that is not `text`
+ * (one side deleted or renamed it, a symlink, a submodule, a `binary` or
+ * `merge=…` file) has no markers git put there: git left one side's version in
+ * place, and staging it as resolved would silently undo the other side's change.
+ */
+const conflicts = async (scratch: Scratch) => {
+  const found = new Map<string, Conflict>();
+  for (const entry of await scratch.names(["ls-files", "-u", "-z"])) {
+    const match = /^(\d+) [0-9a-f]+ ([123])\t(.+)$/s.exec(entry);
+    if (!match) continue;
+    const [, mode, stage, file] = match;
+    if (!found.has(file!)) found.set(file!, { stages: new Map(), text: false, markerSize: 7 });
+    found.get(file!)!.stages.set(stage!, mode!);
+  }
+  if (found.size === 0) return found;
+  const attrs = await scratch.raw(
+    ["check-attr", "-z", "--stdin", "merge", "conflict-marker-size"],
+    `${[...found.keys()].join("\0")}\0`,
+  );
+  const values = new Map<string, string>();
+  if (attrs.code === 0) {
+    const fields = attrs.stdout.split("\0");
+    for (let i = 0; i + 2 < fields.length; i += 3) values.set(`${fields[i]}\0${fields[i + 1]}`, fields[i + 2]!);
+  }
+  for (const [file, conflict] of found) {
+    const size = Number.parseInt(values.get(`${file}\0conflict-marker-size`) ?? "", 10);
+    if (Number.isInteger(size) && size > 0) conflict.markerSize = size;
+    const merge = values.get(`${file}\0merge`);
+    const stat = await fs.lstat(path.join(scratch.dir, file)).catch(() => null);
+    conflict.text =
+      attrs.code === 0 &&
+      merge !== undefined &&
+      TEXT_MERGE.has(merge) &&
+      conflict.stages.has("2") &&
+      conflict.stages.has("3") &&
+      [...conflict.stages.values()].every((mode) => REGULAR_FILE.test(mode)) &&
+      stat?.isFile() === true;
+  }
+  return found;
 };
 
 const clip = (text: string, limit: number) =>
@@ -305,14 +374,13 @@ const resolveFile = async (args: {
   model: ModelResolve;
 }): Promise<{ ok: true } | { ok: false; why: string }> => {
   const { scratch, file, base, head, tip, model } = args;
-  const stages = new Set(
-    (await scratch.g(["ls-files", "-u", "--", file]))
-      .split("\n")
-      .filter(Boolean)
-      .map((line) => line.split(/\s+/)[2]),
-  );
+  const conflict = (await conflicts(scratch)).get(file);
+  const stages = conflict?.stages ?? new Map<string, string>();
   if (!stages.has("1") || !stages.has("2") || !stages.has("3")) {
     return { ok: false, why: "added, deleted or renamed on one side" };
+  }
+  if (!conflict?.text) {
+    return { ok: false, why: "not a file git merges as text (a link, a submodule, or binary)" };
   }
   const absolute = path.join(scratch.dir, file);
   const buffer = await fs.readFile(absolute);
@@ -320,7 +388,7 @@ const resolveFile = async (args: {
     return { ok: false, why: "too large or not text" };
   }
   const lines = buffer.toString("utf8").split("\n");
-  const hunks = conflictHunks(lines);
+  const hunks = conflictHunks(lines, conflict.markerSize);
   if (!hunks || hunks.length === 0 || hunks.length > MAX_HUNKS) {
     return { ok: false, why: "conflict markers it can't read" };
   }
@@ -391,7 +459,15 @@ ${numbered.join("\n")}
   for (const [index, hunk] of hunks.entries()) {
     out.push(...lines.slice(cursor, hunk.start));
     const text = (texts[index] as string).replace(/\n$/, "");
-    if (/^(<<<<<<<|\|\|\|\|\|\|\||=======|>>>>>>>)( |$)/m.test(text)) {
+    if (
+      text
+        .split("\n")
+        .some((line) =>
+          ["<", "|", "=", ">"].some((mark) =>
+            [7, conflict.markerSize].some((size) => line === mark.repeat(size) || line.startsWith(`${mark.repeat(size)} `)),
+          ),
+        )
+    ) {
       return { ok: false, why: "the answer still had conflict markers" };
     }
     if (text !== "") out.push(...text.split("\n"));
@@ -446,56 +522,37 @@ const typecheck = async (dir: string, signal?: AbortSignal, projects: string[][]
   return { errors, output, failedProjects };
 };
 
-const REGULAR_FILE = /^100(644|755)$/;
-
-/**
- * The conflicted files rerere can replay a resolution into: a regular file on
- * both sides (stages 2 and 3; stage 1 may be missing, as in add/add) that git
- * left with readable conflict markers. A conflict with no markers (one side
- * deleted or renamed it, a `merge=binary` or binary file, a symlink or a
- * submodule) is never one: git left one side's file in place, and staging it
- * would silently undo the other side's change.
- */
-const markedConflicts = async (scratch: Scratch) => {
-  const stages = new Map<string, Map<string, string>>();
-  for (const entry of (await scratch.g(["ls-files", "-u", "-z"])).split("\0")) {
-    const match = /^(\d+) [0-9a-f]+ ([123])\t(.+)$/s.exec(entry);
-    if (!match) continue;
-    const [, mode, stage, file] = match;
-    if (!stages.has(file!)) stages.set(file!, new Map());
-    stages.get(file!)!.set(stage!, mode!);
-  }
-  const marked = new Set<string>();
-  for (const [file, modes] of stages) {
-    if (!REGULAR_FILE.test(modes.get("2") ?? "") || !REGULAR_FILE.test(modes.get("3") ?? "")) continue;
-    const buffer = await fs.readFile(path.join(scratch.dir, file)).catch(() => null);
-    if (!buffer || buffer.includes(0)) continue;
-    if ((conflictHunks(buffer.toString("utf8").split("\n"))?.length ?? 0) > 0) marked.add(file);
-  }
-  return marked;
-};
-
 /**
  * Lets rerere record what is resolved and apply its earlier resolutions without
  * staging them, then stages each applied one only if it keeps the file's shape.
  * One that doesn't is forgotten and its conflict put back, so the model (or the
  * merge task) resolves it afresh. Only a file rerere actually rewrote counts as
- * replayed: it had conflict markers before rerere ran and has none after. A
- * conflict git left without markers stays unresolved for the model or the
- * merge task.
+ * replayed: a text conflict (see `conflicts`) that had conflict markers before
+ * rerere ran and has none after. Anything else stays unresolved for the model
+ * or the merge task.
  */
 const stageReplayed = async (scratch: Scratch, head: string, tip: string, log: Log) => {
-  const marked = await markedConflicts(scratch);
+  const marked = new Map<string, number>();
+  for (const [file, conflict] of await conflicts(scratch)) {
+    if (!conflict.text) continue;
+    const buffer = await fs.readFile(path.join(scratch.dir, file)).catch(() => null);
+    if (!buffer || buffer.includes(0)) continue;
+    const hunks = conflictHunks(buffer.toString("utf8").split("\n"), conflict.markerSize);
+    if ((hunks?.length ?? 0) > 0) marked.set(file, conflict.markerSize);
+  }
   await scratch.raw(["-c", "rerere.autoUpdate=false", "rerere"]);
-  const conflicted = (await scratch.g(["diff", "--name-only", "--diff-filter=U"])).split("\n").filter(Boolean);
+  const conflicted = await scratch.names(["diff", "--name-only", "-z", "--diff-filter=U"]);
   const toStage: string[] = [];
   const forgotten: string[] = [];
   for (const file of conflicted) {
-    if (!marked.has(file)) continue;
+    const markerSize = marked.get(file);
+    if (markerSize === undefined) continue;
+    const stat = await fs.lstat(path.join(scratch.dir, file)).catch(() => null);
+    if (!stat?.isFile()) continue;
     const buffer = await fs.readFile(path.join(scratch.dir, file)).catch(() => null);
     if (!buffer || buffer.includes(0)) continue;
     const text = buffer.toString("utf8");
-    if (conflictHunks(text.split("\n"))?.length !== 0) continue;
+    if (conflictHunks(text.split("\n"), markerSize)?.length !== 0) continue;
     if (await keepsShape(scratch.raw, file, text, [head, tip])) {
       toStage.push(file);
       continue;
@@ -505,7 +562,11 @@ const stageReplayed = async (scratch: Scratch, head: string, tip: string, log: L
     forgotten.push(file);
   }
   if (toStage.length > 0) {
-    await scratch.g(["add", "--", ...toStage]);
+    const added = await scratch.raw(
+      ["add", "--pathspec-from-file=-", "--pathspec-file-nul"],
+      `${toStage.join("\0")}\0`,
+    );
+    if (added.code !== 0) throw new Error(added.stderr.trim() || "git add failed");
   }
   if (forgotten.length > 0) {
     log("app-source.rerere-forgot-broken", { files: forgotten.length, first: forgotten[0] });
@@ -549,9 +610,7 @@ export const mergeInBackground = async (args: {
     }
     const base = await scratch.g(["merge-base", head, tip]);
     await replayResolutions(scratch, head, tip, log);
-    const remaining = (await scratch.g(["diff", "--name-only", "--diff-filter=U"]))
-      .split("\n")
-      .filter(Boolean);
+    const remaining = await scratch.names(["diff", "--name-only", "-z", "--diff-filter=U"]);
     const unresolved: string[] = [];
     const reasons: string[] = [];
     if (remaining.length > 0 && !model) {
@@ -574,7 +633,7 @@ export const mergeInBackground = async (args: {
       log("app-source.merge-unsure", { files: unresolved.length, reasons: reasons.join(" | ").slice(0, 2_000) });
       return { ok: false, unresolved, reason: "unsure", detail: reasons.join("\n") };
     }
-    const resolved = (await scratch.g(["diff", "--cached", "--name-only", head])).split("\n").filter(Boolean);
+    const resolved = await scratch.names(["diff", "--cached", "--name-only", "-z", head]);
     await scratch.g(["commit", "-q", "--no-verify", "-m", subject]);
     const to = await scratch.g(["rev-parse", "HEAD"]);
     const { store } = await ensurePackageSet({ source: dir, appRoot: cwd });

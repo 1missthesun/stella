@@ -594,7 +594,7 @@ pub fn run_encoder_cancellable(
             }
             Some(pass)
         }
-        EncoderWeights::Resident(_) => None,
+        EncoderWeights::Resident(_) | EncoderWeights::ResidentSm2 { .. } => None,
     };
 
     let t0 = Instant::now();
@@ -662,6 +662,27 @@ pub fn run_encoder_cancellable(
                 let payloads = validate_layer_payloads(&model.pool, &metas[l], blob)
                     .map_err(|e| format!("streamed layer {l} validation failed: {e}"))?;
                 ws.prof.io_wait_ms += ti.elapsed().as_secs_f64() * 1000.0;
+                run_conformer_layer_streamed_after_ln1(model, &aux[l], &metas[l], &payloads, t_len, ws);
+            }
+        }
+        EncoderWeights::ResidentSm2 { aux, metas, blobs } => {
+            for l in 0..aux.len() {
+                if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+                    return Ok(None);
+                }
+                let payloads = validate_layer_payloads(&model.pool, &metas[l], &blobs[l])
+                    .map_err(|e| format!("resident-sm2 layer {l} validation failed: {e}"))?;
+                let tln = Instant::now();
+                layernorm_and_quantize_par(
+                    model.tier,
+                    &model.pool,
+                    &ws.x,
+                    &aux[l].norm_ff1,
+                    t_len,
+                    HIDDEN_SIZE,
+                    &mut ws.q_act,
+                );
+                ws.prof.ln_q_ms += tln.elapsed().as_secs_f64() * 1000.0;
                 run_conformer_layer_streamed_after_ln1(model, &aux[l], &metas[l], &payloads, t_len, ws);
             }
         }

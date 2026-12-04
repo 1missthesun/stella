@@ -101,14 +101,33 @@ pub struct StreamedLayerMeta {
     pub mat_lens: [usize; 9],
 }
 
+/// How the loaded model stores its 24 Conformer layers and what storage probe produced that choice.
+#[derive(Debug, Clone, Copy)]
+pub struct StorageInfo {
+    /// "streamed" (v2 SSD), "resident-sm2" (v2 kept in RAM on HDD/slow disk), or "resident-v1".
+    pub mode: &'static str,
+    /// Measured uncached sequential read speed (MiB/s) of the ~21.5 MB resident blob (v2 only).
+    pub read_mb_s: Option<f64>,
+    /// OS rotational-disk hint (Some(true) = spinning HDD, Some(false) = SSD, None = unknown).
+    pub rotational: Option<bool>,
+    /// Short machine-readable reason for the chosen mode.
+    pub reason: &'static str,
+}
+
 pub enum EncoderWeights {
-    /// All 24 Conformer layers kept resident in RAM (4-bit nibble panels; `.sphn` v1 / `model.fermion`).
+    /// All 24 Conformer layers kept resident in RAM (4-bit nibble panels; .sphn v1 / model.fermion).
     Resident(Vec<ConformerLayerWeights>),
-    /// 24 Conformer layers streamed double-buffered from NVMe via direct unbuffered I/O (`.sphn` v2).
+    /// 24 Conformer layers streamed double-buffered from SSD via direct unbuffered I/O (.sphn v2).
     Streamed {
         aux: Vec<ConformerLayerAux>,
         metas: Vec<StreamedLayerMeta>,
         streamer: Arc<LayerStreamer>,
+    },
+    /// 24 Sm2 layer blobs (~151 MB total) kept resident in RAM (.sphn v2 fallback on HDD / slow disk).
+    ResidentSm2 {
+        aux: Vec<ConformerLayerAux>,
+        metas: Vec<StreamedLayerMeta>,
+        blobs: Vec<Vec<u8>>,
     },
 }
 
@@ -202,6 +221,7 @@ pub struct PhononModel {
     pub pos_xscale: Vec<f32>,
     pub subsampling: SubsamplingWeights,
     pub encoder: EncoderWeights,
+    pub storage: StorageInfo,
     pub enc_proj: Int8Matrix,
     pub decoder: DecoderWeights,
 }
@@ -794,6 +814,12 @@ pub(crate) fn assemble_phonon_model(
         pos_xscale,
         subsampling,
         encoder: EncoderWeights::Resident(layers),
+        storage: StorageInfo {
+            mode: "resident-v1",
+            read_mb_s: None,
+            rotational: None,
+            reason: "sphn-v1",
+        },
         enc_proj,
         decoder: DecoderWeights {
             embedding,

@@ -5,9 +5,11 @@
 //! sequential NVMe throughput (~1.4 ms/layer on Intel Core Ultra laptops, 100% hidden behind
 //! layer compute).
 
+use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
+use std::time::Instant;
 
 pub const SECTOR_ALIGN: usize = 4096;
 
@@ -113,7 +115,7 @@ pub struct DirectFile {
     handle: isize,
     #[cfg(unix)]
     fd: i32,
-    #[cfg(target_os = "linux")]
+    #[cfg(any(windows, target_os = "linux"))]
     direct: bool,
     #[cfg(not(any(windows, unix)))]
     file: std::fs::File,
@@ -155,8 +157,10 @@ impl DirectFile {
                     0,
                 )
             };
+            let mut direct = true;
             if h == INVALID_HANDLE_VALUE {
                 // Fallback to normal sequential handle if filesystem refuses NO_BUFFERING
+                direct = false;
                 h = unsafe {
                     CreateFileW(
                         wide.as_ptr(),
@@ -172,7 +176,7 @@ impl DirectFile {
             if h == INVALID_HANDLE_VALUE {
                 return Err(format!("CreateFileW failed for {}", path.display()));
             }
-            Ok(Self { handle: h })
+            Ok(Self { handle: h, direct })
         }
         #[cfg(unix)]
         {
@@ -308,6 +312,36 @@ impl DirectFile {
         {
             let _ = (offset, dst, len, MAX_CHUNK);
             Err("unsupported platform".into())
+        }
+    }
+
+    pub fn is_direct(&self) -> bool {
+        #[cfg(any(windows, target_os = "linux"))]
+        {
+            self.direct
+        }
+        #[cfg(not(any(windows, target_os = "linux")))]
+        {
+            true
+        }
+    }
+
+    /// Best-effort eviction from OS page cache before a timed probe when O_DIRECT fell back to buffered I/O.
+    pub fn evict_cache(&self, offset: u64, len: usize) {
+        #[cfg(target_os = "linux")]
+        if !self.direct && len > 0 {
+            unsafe {
+                let _ = libc::posix_fadvise(
+                    self.fd,
+                    offset as libc::off_t,
+                    len as libc::off_t,
+                    libc::POSIX_FADV_DONTNEED,
+                );
+            }
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = (offset, len);
         }
     }
 }
@@ -596,28 +630,309 @@ impl Drop for LayerPass<'_> {
     }
 }
 
+/// Measured throughput from the unbuffered resident-blob read at model load time.
+#[derive(Debug, Clone, Copy)]
+pub struct ReadProbe {
+    pub bytes: usize,
+    pub elapsed_ms: f64,
+    pub mb_per_s: f64,
+    pub direct_io: bool,
+}
+
 /// Fast QD2 unbuffered aligned read of an arbitrary aligned range (used for cold-start resident blob!).
 pub fn read_aligned_qd2(path: &Path, file_offset: u64, aligned_len: usize) -> Result<AlignedBuf, String> {
+    read_aligned_qd2_timed(path, file_offset, aligned_len).map(|(buf, _)| buf)
+}
+
+/// Same as `read_aligned_qd2`, also returning the real uncached throughput (`ReadProbe`) of the read.
+pub fn read_aligned_qd2_timed(
+    path: &Path,
+    file_offset: u64,
+    aligned_len: usize,
+) -> Result<(AlignedBuf, ReadProbe), String> {
     let mut buf = AlignedBuf::new(aligned_len)?;
     if aligned_len == 0 {
-        return Ok(buf);
+        return Ok((
+            buf,
+            ReadProbe {
+                bytes: 0,
+                elapsed_ms: 0.0,
+                mb_per_s: 0.0,
+                direct_io: true,
+            },
+        ));
     }
     if aligned_len <= 2 * 1024 * 1024 {
         let f = DirectFile::open(path)?;
+        let direct_io = f.is_direct();
+        f.evict_cache(file_offset, aligned_len);
+        let t0 = Instant::now();
         unsafe { f.read_exact_at(file_offset, buf.as_mut_ptr(), aligned_len) }?;
-        return Ok(buf);
+        let elapsed_s = t0.elapsed().as_secs_f64();
+        let mb_per_s = (aligned_len as f64 / (1024.0 * 1024.0)) / elapsed_s.max(1e-6);
+        return Ok((
+            buf,
+            ReadProbe {
+                bytes: aligned_len,
+                elapsed_ms: elapsed_s * 1000.0,
+                mb_per_s,
+                direct_io,
+            },
+        ));
     }
     let f0 = DirectFile::open(path)?;
     let f1 = DirectFile::open(path)?;
+    let direct_io = f0.is_direct() && f1.is_direct();
     let half = align_up_4k(aligned_len / 2);
     let len0 = half.min(aligned_len);
     let len1 = aligned_len - len0;
+    f0.evict_cache(file_offset, len0);
+    f1.evict_cache(file_offset + len0 as u64, len1);
     let p0 = buf.as_mut_ptr() as usize;
     let p1 = p0 + len0;
+    let t0 = Instant::now();
     let h1 = thread::spawn(move || unsafe { f1.read_exact_at(file_offset + len0 as u64, p1 as *mut u8, len1) });
     let r0 = unsafe { f0.read_exact_at(file_offset, p0 as *mut u8, len0) };
     let r1 = h1.join().map_err(|_| "io thread panicked".to_string())?;
     r0?;
     r1?;
-    Ok(buf)
+    let elapsed_s = t0.elapsed().as_secs_f64();
+    let mb_per_s = (aligned_len as f64 / (1024.0 * 1024.0)) / elapsed_s.max(1e-6);
+    Ok((
+        buf,
+        ReadProbe {
+            bytes: aligned_len,
+            elapsed_ms: elapsed_s * 1000.0,
+            mb_per_s,
+            direct_io,
+        },
+    ))
+}
+
+/// Failure mode when preloading all 24 `Sm2` layer blobs into RAM.
+pub enum ResidentReadError {
+    /// Process hit its memory / commit limit; caller can cleanly fall back to ~13 MB streaming.
+    OutOfMemory,
+    /// Real file I/O error.
+    Io(String),
+}
+
+/// Read all 24 `Sm2` layer blobs sequentially into memory using fallible allocation (so low-RAM
+/// machines fall back cleanly to streaming instead of aborting).
+pub fn read_all_layers_resident(path: &Path, spans: &[LayerSpan]) -> Result<Vec<Vec<u8>>, ResidentReadError> {
+    let mut f = std::fs::File::open(path)
+        .map_err(|e| ResidentReadError::Io(format!("open {} for resident layers: {e}", path.display())))?;
+    let mut blobs = Vec::new();
+    blobs
+        .try_reserve_exact(spans.len())
+        .map_err(|_| ResidentReadError::OutOfMemory)?;
+    for (idx, span) in spans.iter().enumerate() {
+        f.seek(SeekFrom::Start(span.file_offset))
+            .map_err(|e| ResidentReadError::Io(format!("seek layer {idx} offset {}: {e}", span.file_offset)))?;
+        let mut blob = Vec::new();
+        blob.try_reserve_exact(span.raw_len)
+            .map_err(|_| ResidentReadError::OutOfMemory)?;
+        blob.resize(span.raw_len, 0);
+        f.read_exact(&mut blob)
+            .map_err(|e| ResidentReadError::Io(format!("read layer {idx} ({} bytes): {e}", span.raw_len)))?;
+        blobs.push(blob);
+    }
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::io::AsRawFd;
+        unsafe {
+            let _ = libc::posix_fadvise(f.as_raw_fd(), 0, 0, libc::POSIX_FADV_DONTNEED);
+        }
+    }
+    Ok(blobs)
+}
+
+/// Cheap OS check for whether `path` resides on a spinning rotational disk (HDD).
+/// Returns `Some(true)` for HDD, `Some(false)` for solid-state, or `None` when unknown
+/// (network mounts, virtual filesystems, btrfs pseudo-devs, etc. — let real read speed decide).
+pub fn is_rotational_device(path: &Path) -> Option<bool> {
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::MetadataExt;
+        fn parse_rotational(p: &Path) -> Option<bool> {
+            let s = std::fs::read_to_string(p).ok()?;
+            match s.trim() {
+                "1" => Some(true),
+                "0" => Some(false),
+                _ => None,
+            }
+        }
+        fn inspect_sysfs_block(block_dir: &Path, depth: u8) -> Option<bool> {
+            if depth < 2 {
+                if let Ok(entries) = std::fs::read_dir(block_dir.join("slaves")) {
+                    let mut saw_ssd = false;
+                    let mut count = 0usize;
+                    for entry in entries.flatten() {
+                        if count >= 8 {
+                            break;
+                        }
+                        count += 1;
+                        if let Some(rot) = inspect_sysfs_block(&entry.path(), depth + 1) {
+                            if rot {
+                                return Some(true);
+                            }
+                            saw_ssd = true;
+                        }
+                    }
+                    if saw_ssd {
+                        return Some(false);
+                    }
+                }
+            }
+            if let Some(rot) = parse_rotational(&block_dir.join("queue/rotational")) {
+                return Some(rot);
+            }
+            let canon = std::fs::canonicalize(block_dir).ok()?;
+            let parent = canon.parent()?;
+            parse_rotational(&parent.join("queue/rotational"))
+        }
+
+        let dev = std::fs::metadata(path).ok()?.dev();
+        let major = libc::major(dev);
+        let minor = libc::minor(dev);
+        if major == 0 {
+            return None;
+        }
+        let sys_path = std::path::PathBuf::from(format!("/sys/dev/block/{major}:{minor}"));
+        inspect_sysfs_block(&sys_path, 0)
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        const FILE_SHARE_READ: u32 = 0x0000_0001;
+        const FILE_SHARE_WRITE: u32 = 0x0000_0002;
+        const OPEN_EXISTING: u32 = 3;
+        const INVALID_HANDLE_VALUE: isize = -1;
+        const IOCTL_STORAGE_QUERY_PROPERTY: u32 = 0x002D_1400;
+        const STORAGE_DEVICE_SEEK_PENALTY_PROPERTY: u32 = 7;
+        const PROPERTY_STANDARD_QUERY: u32 = 0;
+
+        #[repr(C)]
+        struct StoragePropertyQuery {
+            property_id: u32,
+            query_type: u32,
+            additional_parameters: [u8; 1],
+        }
+        #[repr(C)]
+        struct DeviceSeekPenaltyDescriptor {
+            version: u32,
+            size: u32,
+            incurs_seek_penalty: u8,
+        }
+
+        unsafe extern "system" {
+            fn GetVolumePathNameW(
+                lpsz_file_name: *const u16,
+                lpsz_volume_path_name: *mut u16,
+                cch_buffer_length: u32,
+            ) -> i32;
+            fn GetVolumeNameForVolumeMountPointW(
+                lpsz_volume_mount_point: *const u16,
+                lpsz_volume_name: *mut u16,
+                cch_buffer_length: u32,
+            ) -> i32;
+            fn CreateFileW(
+                lp_file_name: *const u16,
+                dw_desired_access: u32,
+                dw_share_mode: u32,
+                lp_security_attributes: *mut core::ffi::c_void,
+                dw_creation_disposition: u32,
+                dw_flags_and_attributes: u32,
+                h_template_file: isize,
+            ) -> isize;
+            fn DeviceIoControl(
+                h_device: isize,
+                dw_io_control_code: u32,
+                lp_in_buffer: *const core::ffi::c_void,
+                n_in_buffer_size: u32,
+                lp_out_buffer: *mut core::ffi::c_void,
+                n_out_buffer_size: u32,
+                lp_bytes_returned: *mut u32,
+                lp_overlapped: *mut core::ffi::c_void,
+            ) -> i32;
+            fn CloseHandle(h_object: isize) -> i32;
+        }
+
+        let canon = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        let mut wide: Vec<u16> = canon.as_os_str().encode_wide().collect();
+        wide.push(0);
+
+        let mut mount = vec![0u16; 512];
+        let ok = unsafe { GetVolumePathNameW(wide.as_ptr(), mount.as_mut_ptr(), mount.len() as u32) };
+        if ok == 0 {
+            return None;
+        }
+        let mut vol_name = vec![0u16; 128];
+        let ok = unsafe {
+            GetVolumeNameForVolumeMountPointW(mount.as_ptr(), vol_name.as_mut_ptr(), vol_name.len() as u32)
+        };
+        if ok == 0 {
+            return None;
+        }
+        let mut len = vol_name.iter().position(|&c| c == 0).unwrap_or(0);
+        if len > 0 && vol_name[len - 1] == b'\\' as u16 {
+            len -= 1;
+        }
+        if len == 0 {
+            return None;
+        }
+        vol_name[len] = 0;
+
+        // dwDesiredAccess = 0 queries storage device properties without needing admin rights.
+        let handle = unsafe {
+            CreateFileW(
+                vol_name.as_ptr(),
+                0,
+                FILE_SHARE_READ | FILE_SHARE_WRITE,
+                std::ptr::null_mut(),
+                OPEN_EXISTING,
+                0,
+                0,
+            )
+        };
+        if handle == INVALID_HANDLE_VALUE || handle == 0 {
+            return None;
+        }
+        let query = StoragePropertyQuery {
+            property_id: STORAGE_DEVICE_SEEK_PENALTY_PROPERTY,
+            query_type: PROPERTY_STANDARD_QUERY,
+            additional_parameters: [0],
+        };
+        let mut desc = DeviceSeekPenaltyDescriptor {
+            version: 0,
+            size: 0,
+            incurs_seek_penalty: 0,
+        };
+        let mut returned = 0u32;
+        let io_ok = unsafe {
+            DeviceIoControl(
+                handle,
+                IOCTL_STORAGE_QUERY_PROPERTY,
+                &query as *const _ as *const core::ffi::c_void,
+                core::mem::size_of::<StoragePropertyQuery>() as u32,
+                &mut desc as *mut _ as *mut core::ffi::c_void,
+                core::mem::size_of::<DeviceSeekPenaltyDescriptor>() as u32,
+                &mut returned,
+                std::ptr::null_mut(),
+            )
+        };
+        unsafe {
+            let _ = CloseHandle(handle);
+        }
+        if io_ok != 0 && returned >= 9 {
+            Some(desc.incurs_seek_penalty != 0)
+        } else {
+            None
+        }
+    }
+    #[cfg(not(any(target_os = "linux", windows)))]
+    {
+        let _ = path;
+        None
+    }
 }

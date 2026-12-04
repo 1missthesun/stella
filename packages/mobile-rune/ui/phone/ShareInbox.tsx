@@ -9,12 +9,15 @@ import { phoneNav } from "./nav";
 // What was shared to Stella from another app's share sheet (ios/Extensions/StellaShareExtension),
 // put in the composer as a draft, as the React Native app 1.0.49 did: the text after what's
 // already typed, the images as attachments, and the Chat tab brought up. The app keeps a share
-// in its App Group until a composer is here to take it (ios/StellaRune/ShareInbox.swift), so a
-// share made while signed out waits for the chat. It's asked for when the composer mounts, when
-// the app comes to the front, and when the extension opens the app (`phone.share`).
+// in its App Group until a composer has taken it (ios/StellaRune/ShareInbox.swift): `share.take`
+// answers one without deleting it, and `share.ack` deletes it only once it's in the composer, so
+// a share made while signed out, or one taken as the chat went away, waits for the next composer.
+// It's asked for when the composer mounts, when the app comes to the front, and when the
+// extension opens the app (`phone.share`).
 
-type Taken = { text?: string; paths?: string[]; failed?: number };
-type Sink = { take: (share: Taken) => void };
+type Taken = { id: string; text?: string; paths?: string[]; failed?: number };
+/** Puts a share in its composer; false when it couldn't (that composer is gone). */
+type Sink = { take: (share: Taken) => Promise<boolean> };
 
 const sinks: Sink[] = [];
 let busy = false;
@@ -33,9 +36,19 @@ async function drain() {
       if (sinks.length === 0) return;
       const share = await phoneRequest<Taken | null>("share.take").catch(() => null);
       if (!share) continue;
-      // The newest composer on screen; the share was moved out of the App Group, so it lands somewhere.
+      // The newest composer on screen. Until it has the share, the share stays in the App Group.
       const sink = sinks[sinks.length - 1];
-      if (sink) sink.take(share);
+      if (!sink) return;
+      const placed = await sink.take(share).catch((error: unknown) => {
+        console.warn("[share] couldn't put the share in the composer", error);
+        return false;
+      });
+      if (!placed) return;
+      const acknowledged = await phoneRequest<boolean>("share.ack", { shareId: share.id }).catch(() => false);
+      // Taking it again would put it in the composer twice: stop until the next nudge.
+      if (!acknowledged) return;
+      // Another may be waiting behind it.
+      again = true;
     } while (again);
   } finally {
     busy = false;
@@ -60,18 +73,20 @@ export function ShareInboxSink({ conversationId }: { conversationId: string | nu
   useEffect(() => {
     if (!isPhoneApp()) return;
     const sink: Sink = {
-      take: (share) => {
+      take: async (share) => {
+        if (!sinks.includes(sink)) return false;
         const { composer: c, conversationId: chat } = latest.current;
         const text = share.text?.trim() ?? "";
         const paths = share.paths ?? [];
-        if (!text && paths.length === 0) return;
+        if (share.failed) console.warn(`[share] ${share.failed} shared file(s) couldn't be read`);
+        if (!text && paths.length === 0) return true;
         phoneNav.selectTab("chat");
         if (text) c.setMessage((previous) => (previous.trim() ? `${previous.trimEnd()} ${text}` : text));
         if (paths.length > 0) {
-          void attachPathsToContext(paths, c.setChatContext, { conversationId: chat, owner: currentBrowserAttachmentOwner() });
+          await attachPathsToContext(paths, c.setChatContext, { conversationId: chat, owner: currentBrowserAttachmentOwner() });
         }
-        if (share.failed) console.warn(`[share] ${share.failed} shared file(s) couldn't be read`);
         c.requestFocus?.();
+        return true;
       },
     };
     sinks.push(sink);

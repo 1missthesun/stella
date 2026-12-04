@@ -5,12 +5,17 @@
 #   scripts/package-ios.sh --profile <file.mobileprovision> [--identity <name|sha1>] [--keychain <path>]
 #                          [--p12 <file> --p12-password-file <file>]
 #                          [--ext-profile <suffix>=<file.mobileprovision>]...
+#                          [--store [--allow-missing <entitlement>]...]
 #                          [--bundle-id com.stella.rune] [--version 0.1.0] [--build <n>]
 #                          [--skip-engine] [--skip-js] [--upload --api-key <id> --api-issuer <id> --p8 <file>]
 # --p12 signs with rcodesign (apple-codesign) from that certificate instead of codesign and a
 # Keychain identity. Each app extension in ios/Extensions/<Name> is signed with the profile given
 # for its bundle id suffix (extension.conf `suffix`, e.g. --ext-profile share-extension=x.mobileprovision);
 # one with no profile is left out of the build, with a note.
+# --store (the App Store build that replaces the React Native app) refuses to package what would
+# quietly lose a feature: an extension with no profile, an entitlement a bundle asks for that its
+# profile doesn't grant (unless named with --allow-missing), a bundle without its privacy
+# manifest, or an extension asking for an App Group other than the app's.
 # The bundle id must match the profile's. Of ios/StellaRune/StellaRune.entitlements (push, Time
 # Sensitive notifications, Sign in with Apple) the build signs in what the profile grants, with the
 # profile's values, so enabling a capability on the App ID and making a new profile is all it takes
@@ -22,6 +27,7 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
 profile=""; identity="Apple Distribution"; keychain=""; p12=""; p12_pass=""; ext_profiles=(); bundle_id="com.stella.rune"
 version="0.1.0"; build="$(date -u +%y%m%d%H%M)"; build_args=(); upload=0; api_key=""; api_issuer=""; p8=""
+store=0; allow_missing=()
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --profile) profile="$2"; shift ;;
@@ -35,6 +41,8 @@ while [[ $# -gt 0 ]]; do
     --build) build="$2"; shift ;;
     --skip-engine|--skip-js) build_args+=("$1") ;;
     --upload) upload=1 ;;
+    --store) store=1 ;;
+    --allow-missing) allow_missing+=("$2"); shift ;;
     --api-key) api_key="$2"; shift ;;
     --api-issuer) api_issuer="$2"; shift ;;
     --p8) p8="$2"; shift ;;
@@ -131,7 +139,12 @@ bundle_entitlements() { # <profile.plist> <wanted .entitlements> <bundle id> <ou
   done
   local value granted
   for key in $wanted; do
-    granted="$(pb "Print :$key" "$ents" 2>/dev/null)" || { echo "note: the $id profile doesn't grant $key; it goes without it" >&2; continue; }
+    granted="$(pb "Print :$key" "$ents" 2>/dev/null)" || {
+      if [[ $store == 1 ]] && ! printf '%s\n' ${allow_missing[@]+"${allow_missing[@]}"} | grep -qxF -- "$key"; then
+        echo "--store: the $id profile doesn't grant $key (pass --allow-missing $key to ship without it)" >&2; exit 1
+      fi
+      echo "note: the $id profile doesn't grant $key; it goes without it" >&2; continue
+    }
     # A profile lists the values a key may take where the signature holds one (App Attest's
     # environment: development and production): sign the one the bundle asks for.
     value="$(pb "Print :$key" "$want_file")"
@@ -155,6 +168,7 @@ sign_bundle() { # <bundle> <entitlements>
 }
 
 # Extensions first: a bundle's signature covers the bundles inside it.
+ext_groups=()
 for appex in "$app"/PlugIns/*.appex; do
   [[ -d "$appex" ]] || continue
   name="$(basename "$appex" .appex)"; suffix=""
@@ -163,6 +177,7 @@ for appex in "$app"/PlugIns/*.appex; do
   ext_id="$bundle_id.$suffix"; ext_profile=""
   for pair in ${ext_profiles[@]+"${ext_profiles[@]}"}; do [[ "${pair%%=*}" == "$suffix" ]] && ext_profile="${pair#*=}"; done
   if [[ -z "$ext_profile" ]]; then
+    [[ $store == 1 ]] && { echo "--store: no --ext-profile for $suffix ($name)" >&2; exit 1; }
     echo "note: no --ext-profile for $suffix; $name is left out of the build" >&2
     rm -rf "$appex"; continue
   fi
@@ -181,6 +196,13 @@ for appex in "$app"/PlugIns/*.appex; do
   pb "Delete :StellaAppGroup" "$ext_plist" >/dev/null 2>&1 || true
   ext_group="$(pb "Print :Entitlements:com.apple.security.application-groups:0" "$work/$name.profile.plist" 2>/dev/null || true)"
   [[ -n "$ext_group" ]] && pb "Add :StellaAppGroup string $ext_group" "$ext_plist"
+  if [[ $store == 1 ]]; then
+    [[ -f "$appex/PrivacyInfo.xcprivacy" ]] || { echo "--store: $name has no privacy manifest" >&2; exit 1; }
+    if grep -q com.apple.security.application-groups "$here/ios/Extensions/$name/$name.entitlements"; then
+      [[ -n "$ext_group" ]] || { echo "--store: the $suffix profile grants no App Group" >&2; exit 1; }
+      ext_groups+=("$name=$ext_group")
+    fi
+  fi
   plutil -convert binary1 "$ext_plist"
   cp "$ext_profile" "$appex/embedded.mobileprovision"
   bundle_entitlements "$work/$name.profile.plist" "$here/ios/Extensions/$name/$name.entitlements" "$ext_id" "$work/$name.entitlements.plist"
@@ -195,6 +217,16 @@ app_group="$(pb "Print :Entitlements:com.apple.security.application-groups:0" "$
 plutil -convert xml1 "$plist"
 pb "Delete :StellaAppGroup" "$plist" >/dev/null 2>&1 || true
 [[ -n "$app_group" ]] && pb "Add :StellaAppGroup string $app_group" "$plist"
+if [[ $store == 1 ]]; then
+  [[ -n "$app_group" ]] || { echo "--store: the $bundle_id profile grants no App Group" >&2; exit 1; }
+  [[ -f "$app/PrivacyInfo.xcprivacy" ]] || { echo "--store: the app has no privacy manifest" >&2; exit 1; }
+  for pair in ${ext_groups[@]+"${ext_groups[@]}"}; do
+    [[ "${pair#*=}" == "$app_group" ]] || { echo "--store: ${pair%%=*} shares ${pair#*=}, the app $app_group" >&2; exit 1; }
+  done
+  for ext_dir in "$here"/ios/Extensions/*/; do
+    [[ -d "$app/PlugIns/$(basename "$ext_dir").appex" ]] || { echo "--store: $(basename "$ext_dir") isn't in the app" >&2; exit 1; }
+  done
+fi
 plutil -convert binary1 "$plist"
 entitlements="$work/entitlements.plist"
 bundle_entitlements "$work/profile.plist" "$here/ios/StellaRune/StellaRune.entitlements" "$bundle_id" "$entitlements"

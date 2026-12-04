@@ -1,4 +1,5 @@
 import UIKit
+import UserNotifications
 
 /// The app runs in scenes (Info.plist `UIApplicationSceneManifest`) so it can have a CarPlay
 /// screen beside the phone's: the phone's window lives in a `UIWindowScene` (`PhoneSceneDelegate`),
@@ -65,6 +66,7 @@ final class PhoneSceneDelegate: UIResponder, UIWindowSceneDelegate {
     window = w
     App.shared.attach(w)
     for context in options.urlContexts { App.shared.open(url: context.url) }
+    if let response = options.notificationResponse { Push.shared.sceneConnected(for: response) }
   }
 
   func scene(_ scene: UIScene, openURLContexts contexts: Set<UIOpenURLContext>) {

@@ -139,6 +139,8 @@ for ext_dir in "$here"/ios/Extensions/*/; do
     -framework Foundation ${fw_flags[@]+"${fw_flags[@]}"} -Xlinker -dead_strip \
     -o "$appex/$name"
   cp "$ext_dir/Info.plist" "$appex/Info.plist"
+  # Each executable has its own privacy manifest (its required-reason APIs).
+  cp "$ext_dir/PrivacyInfo.xcprivacy" "$appex/PrivacyInfo.xcprivacy"
   for kv in "CFBundleIdentifier $ext_id" "CFBundleExecutable $name" \
     "CFBundleShortVersionString $(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$app/Info.plist")" \
     "CFBundleVersion $(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$app/Info.plist")" "StellaAppGroup $app_group"; do

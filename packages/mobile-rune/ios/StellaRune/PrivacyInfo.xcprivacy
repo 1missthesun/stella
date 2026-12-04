@@ -2,7 +2,7 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!-- The app's privacy manifest. Collected data matches ios/APP_PRIVACY.md (the App Store Connect
      privacy answers); keep the two in step. Required-reason APIs the app calls itself: UserDefaults
-     (its own storage and settings), file sizes and dates of its own files (attachments, diagnostics
+     (its own storage and settings, and the App Group's, shared with its extensions), file sizes and dates of its own files (attachments, diagnostics
      expiry, the engine's file reads), and the time since boot (frame timing and lag measurement). -->
 <plist version="1.0">
 <dict>
@@ -87,7 +87,7 @@
   <array>
     <dict>
       <key>NSPrivacyAccessedAPIType</key><string>NSPrivacyAccessedAPICategoryUserDefaults</string>
-      <key>NSPrivacyAccessedAPITypeReasons</key><array><string>CA92.1</string></array>
+      <key>NSPrivacyAccessedAPITypeReasons</key><array><string>CA92.1</string><string>1C8F.1</string></array>
     </dict>
     <dict>
       <key>NSPrivacyAccessedAPIType</key><string>NSPrivacyAccessedAPICategoryFileTimestamp</string>

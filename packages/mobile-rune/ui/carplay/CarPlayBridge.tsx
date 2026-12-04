@@ -57,6 +57,7 @@ const joinTranscript = (base: string, next: string) => {
 function CarPlayVoiceLoop() {
   const feed = useChatFeed();
   const ready = Boolean(feed && feed.conversationId && !feed.loading);
+  const conversationId = feed?.conversationId ?? null;
   const streaming = Boolean(feed?.streaming);
   const replies = useMemo(() => (feed?.messages ?? []).map(replyOf).filter((r): r is Reply => r !== null), [feed?.messages]);
 
@@ -70,7 +71,10 @@ function CarPlayVoiceLoop() {
   const streamingRef = useRef(streaming);
   streamingRef.current = streaming;
   const [queue] = useState(() => new ReplyQueue());
-  const baselineRef = useRef(false);
+  /** The chat whose replies are known: a different one is known afresh, never read as new. */
+  const baselineRef = useRef<string | null>(null);
+  /** False once the car is gone: nothing that was on its way starts the mic or reads aloud. */
+  const aliveRef = useRef(true);
   const currentRef = useRef<string | null>(null);
   const preparedRef = useRef(new Map<string, PreparedSpeech>());
   const startingRef = useRef(false);
@@ -90,6 +94,14 @@ function CarPlayVoiceLoop() {
     else if (awaitingReplyRef.current) setPhase("thinking");
     else setPhase("idle");
   }, []);
+
+  const setDictationState = useCallback(
+    (next: Dictation) => {
+      dictationRef.current = next;
+      setDictation(next);
+    },
+    [],
+  );
 
   const showNotice = useCallback((text: string) => {
     setNotice(text);
@@ -112,6 +124,7 @@ function CarPlayVoiceLoop() {
 
   // Reads the next queued reply once nothing else holds the car's audio.
   const pump = useCallback(() => {
+    if (!aliveRef.current) return;
     if (currentRef.current || dictationRef.current !== "idle" || pendingSendRef.current || !queue.accepting) {
       refreshPhase();
       return;
@@ -145,17 +158,35 @@ function CarPlayVoiceLoop() {
     if (currentRef.current) prefetchNext();
   }, [prefetchNext, pump, queue]);
 
-  // What the chat held when the car connected is already known: only new replies are read.
+  // What the chat held when the car connected is already known: only new replies are read. Another
+  // chat opened on the phone is known afresh: what was queued or reading from the last one stops,
+  // and a recording made for it isn't sent into this one.
   useEffect(() => {
-    if (!ready) return;
-    if (!baselineRef.current) {
-      baselineRef.current = true;
+    if (!ready || !conversationId) return;
+    if (baselineRef.current !== conversationId) {
+      const first = baselineRef.current === null;
+      baselineRef.current = conversationId;
+      if (!first) {
+        clearQueue();
+        if (currentRef.current) {
+          currentRef.current = null;
+          stopSpeech();
+        }
+        const session = sessionRef.current;
+        if (session) {
+          sessionRef.current = null;
+          void session.cancel();
+          setDictationState("idle");
+          showNotice("The chat changed on the phone. Try again.");
+        }
+      }
       queue.markAllKnown(repliesRef.current);
-      setLive(true);
+      if (first) setLive(true);
+      refreshPhase();
       return;
     }
     scan();
-  }, [ready, replies, streaming, scan, queue]);
+  }, [ready, conversationId, replies, streaming, scan, queue, clearQueue, refreshPhase, setDictationState, showNotice]);
 
   // A reply is on its way while the turn runs; "thinking" ends with it.
   const prevStreamingRef = useRef(streaming);
@@ -201,14 +232,6 @@ function CarPlayVoiceLoop() {
       refreshPhase();
     },
     [clearQueue, queue, refreshPhase, showNotice],
-  );
-
-  const setDictationState = useCallback(
-    (next: Dictation) => {
-      dictationRef.current = next;
-      setDictation(next);
-    },
-    [],
   );
 
   // Dictation's own session, as the composer's (use-dictation) runs it: the app's microphone, the
@@ -279,6 +302,7 @@ function CarPlayVoiceLoop() {
       return;
     }
     const permission = await phoneRequest<{ status: string }>("mic.permission").catch(() => null);
+    if (!aliveRef.current) return;
     if (permission?.status !== "granted") {
       showNotice("Allow microphone access for Stella when you're parked");
       return;
@@ -294,6 +318,7 @@ function CarPlayVoiceLoop() {
     log("listening");
     const started = await startDictation();
     startingRef.current = false;
+    if (!aliveRef.current) return;
     if (started) {
       setPhase("listening");
       return;
@@ -318,13 +343,17 @@ function CarPlayVoiceLoop() {
     if (dictationRef.current !== "idle" || pendingSendRef.current || startingRef.current) return;
     const latest = repliesRef.current.at(-1);
     if (!latest) return;
+    if (!hasAiConsent()) {
+      showNotice("Allow voice in Stella when you're parked");
+      return;
+    }
     clearQueue();
     stopSpeech();
     currentRef.current = null;
     queue.accepting = true;
     queue.push(latest.id, latest.text);
     pump();
-  }, [clearQueue, pump, queue]);
+  }, [clearQueue, pump, queue, showNotice]);
 
   useCarPlayEvents({
     onRowSelect: (id) => {
@@ -348,9 +377,19 @@ function CarPlayVoiceLoop() {
 
   useEffect(
     () => () => {
-      if (currentRef.current) stopSpeech();
-      void sessionRef.current?.cancel();
+      // Gone first, so a reading that settles, a permission or a transcript that answers late
+      // starts nothing: a multi-part reply's next part would play through the phone's speaker.
+      aliveRef.current = false;
+      queue.accepting = false;
+      queue.clear();
+      const speaking = currentRef.current;
+      currentRef.current = null;
+      if (speaking) stopSpeech();
+      const session = sessionRef.current;
+      sessionRef.current = null;
+      void session?.cancel();
       for (const prepared of preparedRef.current.values()) prepared.cancel();
+      preparedRef.current.clear();
       carPlayNative.setVoiceControl(null);
       carPlayNative.setBackgroundActivity(false);
       for (const timer of [settleTimerRef, sendStartTimerRef, noticeTimerRef]) if (timer.current) clearTimeout(timer.current);

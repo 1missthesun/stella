@@ -241,6 +241,24 @@ final class Push: NSObject, UNUserNotificationCenterDelegate {
     hold(entry["key"] as? String ?? "", done, entry: tap ? nil : entry)
   }
 
+  /// The phone's scene connected for a notification (`UIScene.ConnectionOptions.notificationResponse`,
+  /// a cold launch from a tap): the tap goes in the journal now, so the chat it names opens even
+  /// if the delegate's callback above comes late or not at all. Keyed as the delegate keys it, so a
+  /// tap is journaled once; answers and other actions stay the delegate's alone (sent once).
+  func sceneConnected(for r: UNNotificationResponse) {
+    let action = r.actionIdentifier == UNNotificationDefaultActionIdentifier ? "default" : r.actionIdentifier
+    guard action == "default" || action == AskReplies.openAction else { return }
+    let n = Push.describe(r.notification)
+    guard (n["category"] as? String ?? "") != Push.retryCategory else { return }
+    let key = "\(n["id"] as? String ?? ""):\(action)"
+    let known = journal().contains { ($0["key"] as? String) == key }
+    let entry = record(n, action: action, tap: true, text: nil)
+    guard !known else { return }
+    var ev = entry
+    ev["kind"] = "response"
+    PhoneRequests.event("push", ev)
+  }
+
   // MARK: the journal (main thread)
 
   private func journal() -> [[String: Any]] {

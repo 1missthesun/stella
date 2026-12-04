@@ -13,7 +13,10 @@ final class ShareViewController: UIViewController {
 
   private var written: Bool?
   private var appeared = false
+  /// Ended: handed over, or cancelled. A cancelled share is never handed over.
   private var finished = false
+  /// The share being copied, until it's handed over.
+  private var part: URL?
 
   override func viewDidLoad() {
     super.viewDidLoad()
@@ -46,6 +49,10 @@ final class ShareViewController: UIViewController {
   @objc private func cancelTapped() {
     guard !finished else { return }
     finished = true
+    // What was copied so far goes; copies still on their way find no folder to land in, and
+    // `collect` hands nothing over once cancelled.
+    if let part { try? FileManager.default.removeItem(at: part) }
+    part = nil
     extensionContext?.cancelRequest(withError: NSError(domain: NSCocoaErrorDomain, code: NSUserCancelledError))
   }
 
@@ -67,6 +74,7 @@ final class ShareViewController: UIViewController {
     let part = inbox.appendingPathComponent(ShareHandoff.partPrefix + id, isDirectory: true)
     let fm = FileManager.default
     try? fm.createDirectory(at: part, withIntermediateDirectories: true)
+    self.part = part
     Self.pruneParts(in: inbox)
 
     let providers = (extensionContext?.inputItems as? [NSExtensionItem] ?? []).flatMap { $0.attachments ?? [] }
@@ -96,8 +104,14 @@ final class ShareViewController: UIViewController {
       }
     }
     group.notify(queue: .main) { [weak self] in
-      self?.written = Self.write(pieces.compactMap { $0 }, part: part, inbox: inbox, id: id)
-      self?.finishIfReady()
+      // Cancelled (or the sheet already gone) while copying: nothing is handed over.
+      guard let self, !self.finished else {
+        try? FileManager.default.removeItem(at: part)
+        return
+      }
+      self.part = nil
+      self.written = Self.write(pieces.compactMap { $0 }, part: part, inbox: inbox, id: id)
+      self.finishIfReady()
     }
   }
 

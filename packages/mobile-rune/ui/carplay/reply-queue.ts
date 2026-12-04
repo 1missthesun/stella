@@ -59,12 +59,23 @@ export class ReplyQueue {
     this.queue = [];
   }
 
-  /** Queues the replies not heard before; the ms to look again when one is still settling, else null. */
+  /**
+   * Queues the replies not heard before that came after the newest known one (older history paged
+   * into view is never read as new); the ms to look again when one is still settling, else null.
+   */
   scan(replies: readonly Reply[], turnRunning: boolean): number | null {
     const now = steadyNow();
     let waiting = false;
-    for (const reply of replies) {
+    let lastKnown = -1;
+    replies.forEach((reply, index) => {
+      if (this.known.has(reply.id)) lastKnown = index;
+    });
+    for (const [index, reply] of replies.entries()) {
       if (this.known.has(reply.id)) continue;
+      if (index < lastKnown) {
+        this.known.add(reply.id);
+        continue;
+      }
       if (!this.accepting) {
         this.known.add(reply.id);
         continue;

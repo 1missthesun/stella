@@ -7,6 +7,7 @@
 import { steadyNow } from "@stella/contracts/server-clock";
 import { VOICE_TTS_STREAM_CANCEL_PATH } from "@stella/contracts/backend/voice";
 import { REQUEST_BUDGET_MS, withDeadline } from "@stella/contracts/request-deadline";
+import { hasAiConsent } from "@/global/ai-consent/ai-consent-gate";
 import { getAuthToken } from "@/global/auth/services/auth-token";
 import { backendClient, backendUrl } from "@/platform/backend/backend-client";
 import { stripMarkdownForTts } from "@/features/voice/services/read-aloud/markdown-strip";
@@ -53,6 +54,8 @@ const listen = () => {
 
 const prepareStream = async (text: string, signal: AbortSignal): Promise<Stream> => {
   if (signal.aborted) throw new DOMException("Aborted", "AbortError");
+  // A reply's text goes to a speech service: only once the AI data sharing it's covered by is agreed to.
+  if (!hasAiConsent()) throw new Error("Read-aloud waits for the AI data sharing agreement.");
   const prepared = await backendClient.call("tts.prepare", { text });
   return { ticket: prepared.ticket, url: `${backendUrl}${prepared.playlistPath}` };
 };

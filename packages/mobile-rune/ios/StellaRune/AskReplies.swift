@@ -100,7 +100,7 @@ final class AskReplies {
         center.removeDeliveredNotifications(withIdentifiers: [notificationId])
         self.reportFailure(askId: askId, data: data, alreadyClosed: true, then: finish)
       } else {
-        AppLog.shared.write("info", "ask: answered (\(result?["label"] as? String ?? ""))")
+        AppLog.shared.write("info", "ask: answered")
         center.removeDeliveredNotifications(withIdentifiers: [notificationId])
         finish()
       }

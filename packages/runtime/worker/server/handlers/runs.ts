@@ -68,6 +68,7 @@ export const runsHandlers: WorkerRpcHandlers = {
       handoff?: boolean;
       model?: string;
       failover?: boolean;
+      brainEpoch?: number;
       attachments?: RuntimeAttachmentRef[];
       context?: unknown;
     };
@@ -90,6 +91,9 @@ export const runsHandlers: WorkerRpcHandlers = {
         ...(automation.handoff ? { handoff: true } : {}),
         ...(automation.handoff && automation.model ? { model: automation.model } : {}),
         ...(automation.failover ? { failover: true } : {}),
+        ...(automation.failover && Number.isSafeInteger(automation.brainEpoch)
+          ? { brainEpoch: automation.brainEpoch }
+          : {}),
       });
     }
     return await (await piChatsFor(session, ctx.hostBus)).automation(

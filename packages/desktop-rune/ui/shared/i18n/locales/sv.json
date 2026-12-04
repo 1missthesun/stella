@@ -27,7 +27,13 @@
       "moveFailed": "Det gick inte att flytta vyn.",
       "viewsEmptyTitle": "Inga vyer än",
       "viewsEmptyBody": "Rapporter, jämförelser och andra vyer som Stella gör sparas här.",
-      "emptyBodyWithViews": "Be Stella bygga en app åt dig, eller lägg till en av dina vyer i Appar."
+      "emptyBodyWithViews": "Be Stella bygga en app åt dig, eller lägg till en av dina vyer i Appar.",
+      "builtIn": {
+        "heading": "Inbyggda",
+        "email": "E-post",
+        "music": "Musik",
+        "meetings": "Möten"
+      }
     },
     "chat": {
       "activityPill": {
@@ -771,6 +777,7 @@
       "pillLeadClaudeChatGpt": "Har du Claude eller ChatGPT?",
       "pillAction": "Anslut din plan",
       "continue": "Jag har anslutit {plan}. Fortsätt.",
+      "continueUpgraded": "Jag har {plan} nu. Fortsätt.",
       "orConnect": "Or connect a plan you already have",
       "orConnectChatGpt": "Or connect your ChatGPT plan",
       "planReady": "Your {plan} plan is active.",
@@ -3147,6 +3154,8 @@
         "noLink": "Dela en länk som kör den här vyn i vilken webbläsare som helst. Det besökare sparar stannar i deras egen webbläsare.",
         "makePrivateLink": "Privat länk",
         "madeWithStella": "Skapad med Stella",
+        "makeYourOwn": "Gör din egen",
+        "makeYourOwnAsk": "Gör en egen kopia av ”{title}” åt mig: {url}",
         "live": "Vyn är publicerad",
         "publicLink": "Offentlig länk till vyn"
       }
@@ -4165,6 +4174,92 @@
       "pairingUnfinished": "Parkopplingen slutfördes inte.",
       "saveFailed": "Det gick inte att spara på den här enheten. Försök igen.",
       "readFailed": "Det gick inte att läsa den här enhetens parkopplingar. Försök igen."
+    }
+  },
+  "music": {
+    "title": "Musik",
+    "genresHeading": "Genrer",
+    "pickGenre": "Välj en genre så fortsätter musiken.",
+    "makingFirst": "Skapar din första låt…",
+    "makingNext": "Skapar nästa låt…",
+    "play": "Spela",
+    "pause": "Pausa",
+    "skip": "Nästa låt",
+    "steerLabel": "Styr",
+    "steerPlaceholder": "Regnig natt, mer piano, ingen sång…",
+    "recent": "Spelade",
+    "problem": {
+      "signIn": "Logga in för att starta musiken. Stella gör varje låt åt dig.",
+      "plan": "Musik ingår i en betalplan.",
+      "limit": "Du har nått din användningsgräns för tillfället.",
+      "seePlans": "Se planer",
+      "failed": "Nästa låt kom inte fram.",
+      "retry": "Försök igen"
+    },
+    "genres": {
+      "lofi": "Lo-fi",
+      "ambient": "Ambient",
+      "jazz": "Jazz",
+      "electronic": "Elektroniskt",
+      "hiphop": "Hiphop",
+      "pop": "Pop",
+      "rock": "Rock",
+      "rnb": "R&B",
+      "classical": "Klassiskt",
+      "synthwave": "Synthwave",
+      "acoustic": "Akustiskt",
+      "cinematic": "Filmmusik"
+    }
+  },
+  "meetings": {
+    "title": "Möten",
+    "start": "Starta inspelning",
+    "starting": "Startar…",
+    "emptyTitle": "Anteckningar som skriver sig själva",
+    "emptyBody": "Stella spelar in mötet på den här datorn, utan att någon bot ansluter till samtalet. Skriv ner några ord under tiden; när du stoppar gör hon om dem och transkriptionen till tydliga anteckningar.",
+    "today": "Idag",
+    "yesterday": "Igår",
+    "minutes": "{count} min",
+    "untitled": "Möte",
+    "transcribing": "Transkriberar…",
+    "transcribeWaiting": "Transkriberingen väntar på att försöka igen",
+    "writing": "Skriver anteckningar…",
+    "notWritten": "Anteckningarna skrevs inte",
+    "failedWithReason": "Anteckningarna skrevs inte: {reason}",
+    "tryAgain": "Försök igen",
+    "sourcesBoth": "Mikrofon och datorljud",
+    "sourcesMic": "Endast mikrofon",
+    "sourcesSystem": "Endast datorljud",
+    "pause": "Pausa",
+    "resume": "Återuppta",
+    "paused": "Pausad",
+    "stop": "Stoppa",
+    "notesLabel": "Mötesanteckningar",
+    "notesPlaceholder": "Anteckna under tiden…",
+    "transcript": "Transkription",
+    "transcriptEmpty": "Det som sägs visas här medan folk pratar.",
+    "transcriptNone": "Inget transkriberades.",
+    "you": "Du",
+    "others": "Andra",
+    "yourNotes": "Dina anteckningar",
+    "ownNotesPlaceholder": "Lägg till anteckningar",
+    "nothingHeard": "Inget hördes under det här mötet.",
+    "askStella": "Fråga Stella",
+    "askPrompt": "Om mitt möte ”{title}”: ",
+    "more": "Mer",
+    "rewrite": "Skriv om anteckningar",
+    "copy": "Kopiera anteckningar",
+    "showFolder": "Visa i mapp",
+    "delete": "Ta bort möte",
+    "deleteConfirm": "Ta bort det här mötet, dess anteckningar och transkription?",
+    "deleteAction": "Ta bort",
+    "cancel": "Avbryt",
+    "error": {
+      "unavailable": "Inspelning är inte tillgänglig på den här datorn.",
+      "noAudio": "Varken mikrofon eller datorljud kunde spelas in.",
+      "noRecorder": "Inspelning kräver PipeWire eller PulseAudio på den här datorn.",
+      "needsPermission": "Stella behöver behörighet att använda mikrofonen.",
+      "failed": "Inspelningen kunde inte starta. Försök igen."
     }
   }
 }

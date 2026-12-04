@@ -27,7 +27,13 @@
       "moveFailed": "ย้ายมุมมองนี้ไม่ได้",
       "viewsEmptyTitle": "ยังไม่มีมุมมอง",
       "viewsEmptyBody": "รายงาน การเปรียบเทียบ และมุมมองอื่น ๆ ที่ Stella สร้างจะเก็บไว้ที่นี่",
-      "emptyBodyWithViews": "ขอให้ Stella สร้างแอปให้คุณ หรือเพิ่มมุมมองของคุณไปยังแอป"
+      "emptyBodyWithViews": "ขอให้ Stella สร้างแอปให้คุณ หรือเพิ่มมุมมองของคุณไปยังแอป",
+      "builtIn": {
+        "heading": "ในตัว",
+        "email": "อีเมล",
+        "music": "เพลง",
+        "meetings": "การประชุม"
+      }
     },
     "chat": {
       "activityPill": {
@@ -765,6 +771,7 @@
       "pillLeadClaudeChatGpt": "มี Claude หรือ ChatGPT ไหม",
       "pillAction": "เชื่อมต่อแพ็กเกจของคุณ",
       "continue": "เชื่อมต่อ {plan} แล้ว ทำต่อได้เลย",
+      "continueUpgraded": "อัปเกรดเป็น {plan} แล้ว ทำต่อได้เลย",
       "orConnect": "Or connect a plan you already have",
       "orConnectChatGpt": "Or connect your ChatGPT plan",
       "planReady": "Your {plan} plan is active.",
@@ -3129,6 +3136,8 @@
         "noLink": "แชร์ลิงก์ที่เปิดมุมมองนี้ได้ในทุกเบราว์เซอร์ สิ่งที่ผู้เข้าชมบันทึกจะอยู่ในเบราว์เซอร์ของเขาเอง",
         "makePrivateLink": "ลิงก์ส่วนตัว",
         "madeWithStella": "สร้างด้วย Stella",
+        "makeYourOwn": "สร้างของคุณเอง",
+        "makeYourOwnAsk": "สร้างสำเนาของ “{title}” ให้ฉัน: {url}",
         "live": "มุมมองเผยแพร่แล้ว",
         "publicLink": "ลิงก์สาธารณะของมุมมอง"
       }
@@ -4104,6 +4113,92 @@
       "pairingUnfinished": "การจับคู่ไม่เสร็จสมบูรณ์",
       "saveFailed": "บันทึกบนอุปกรณ์นี้ไม่ได้ ลองอีกครั้ง",
       "readFailed": "อ่านการจับคู่ของอุปกรณ์นี้ไม่ได้ ลองอีกครั้ง"
+    }
+  },
+  "music": {
+    "title": "เพลง",
+    "genresHeading": "แนวเพลง",
+    "pickGenre": "เลือกแนวเพลง แล้วเพลงจะเล่นต่อไปเรื่อยๆ",
+    "makingFirst": "กำลังสร้างเพลงแรกของคุณ…",
+    "makingNext": "กำลังสร้างเพลงถัดไป…",
+    "play": "เล่น",
+    "pause": "หยุดชั่วคราว",
+    "skip": "เพลงถัดไป",
+    "steerLabel": "กำหนดทิศทาง",
+    "steerPlaceholder": "คืนฝนตก เปียโนมากขึ้น ไม่มีเสียงร้อง…",
+    "recent": "เล่นแล้ว",
+    "problem": {
+      "signIn": "ลงชื่อเข้าใช้เพื่อเริ่มเพลง Stella สร้างทุกเพลงให้คุณ",
+      "plan": "เพลงมาพร้อมแพ็กเกจแบบชำระเงิน",
+      "limit": "คุณใช้งานถึงขีดจำกัดแล้วในตอนนี้",
+      "seePlans": "ดูแพ็กเกจ",
+      "failed": "เพลงถัดไปมาไม่ถึง",
+      "retry": "ลองอีกครั้ง"
+    },
+    "genres": {
+      "lofi": "โลไฟ",
+      "ambient": "แอมเบียนต์",
+      "jazz": "แจ๊ส",
+      "electronic": "อิเล็กทรอนิกส์",
+      "hiphop": "ฮิปฮอป",
+      "pop": "ป๊อป",
+      "rock": "ร็อก",
+      "rnb": "อาร์แอนด์บี",
+      "classical": "คลาสสิก",
+      "synthwave": "ซินธ์เวฟ",
+      "acoustic": "อะคูสติก",
+      "cinematic": "ภาพยนตร์"
+    }
+  },
+  "meetings": {
+    "title": "การประชุม",
+    "start": "เริ่มบันทึก",
+    "starting": "กำลังเริ่ม…",
+    "emptyTitle": "โน้ตที่เขียนตัวเองได้",
+    "emptyBody": "Stella บันทึกการประชุมบนคอมพิวเตอร์เครื่องนี้ โดยไม่มีบอตเข้าร่วมสาย จดคำสั้นๆ ไว้ระหว่างประชุม เมื่อคุณหยุด เธอจะเปลี่ยนสิ่งที่จดไว้และบทถอดความให้เป็นโน้ตที่ชัดเจน",
+    "today": "วันนี้",
+    "yesterday": "เมื่อวาน",
+    "minutes": "{count} นาที",
+    "untitled": "การประชุม",
+    "transcribing": "กำลังถอดความ…",
+    "transcribeWaiting": "การถอดความกำลังรอลองใหม่",
+    "writing": "กำลังเขียนโน้ต…",
+    "notWritten": "ไม่ได้เขียนโน้ต",
+    "failedWithReason": "ไม่ได้เขียนโน้ต: {reason}",
+    "tryAgain": "ลองอีกครั้ง",
+    "sourcesBoth": "ไมโครโฟนและเสียงคอมพิวเตอร์",
+    "sourcesMic": "ไมโครโฟนเท่านั้น",
+    "sourcesSystem": "เสียงคอมพิวเตอร์เท่านั้น",
+    "pause": "หยุดชั่วคราว",
+    "resume": "ทำต่อ",
+    "paused": "หยุดชั่วคราวแล้ว",
+    "stop": "หยุด",
+    "notesLabel": "โน้ตการประชุม",
+    "notesPlaceholder": "จดโน้ตระหว่างประชุม…",
+    "transcript": "บทถอดความ",
+    "transcriptEmpty": "คำพูดจะแสดงที่นี่ขณะที่ผู้คนพูด",
+    "transcriptNone": "ไม่มีสิ่งใดถูกถอดความ",
+    "you": "คุณ",
+    "others": "คนอื่นๆ",
+    "yourNotes": "โน้ตของคุณ",
+    "ownNotesPlaceholder": "เพิ่มโน้ต",
+    "nothingHeard": "ไม่ได้ยินเสียงใดในการประชุมนี้",
+    "askStella": "ถาม Stella",
+    "askPrompt": "เกี่ยวกับการประชุม “{title}” ของฉัน: ",
+    "more": "เพิ่มเติม",
+    "rewrite": "เขียนโน้ตใหม่",
+    "copy": "คัดลอกโน้ต",
+    "showFolder": "แสดงในโฟลเดอร์",
+    "delete": "ลบการประชุม",
+    "deleteConfirm": "ลบการประชุมนี้ รวมทั้งโน้ตและบทถอดความหรือไม่",
+    "deleteAction": "ลบ",
+    "cancel": "ยกเลิก",
+    "error": {
+      "unavailable": "การบันทึกใช้งานไม่ได้บนคอมพิวเตอร์เครื่องนี้",
+      "noAudio": "บันทึกเสียงจากไมโครโฟนหรือเสียงคอมพิวเตอร์ไม่ได้",
+      "noRecorder": "การบันทึกต้องใช้ PipeWire หรือ PulseAudio บนคอมพิวเตอร์เครื่องนี้",
+      "needsPermission": "Stella ต้องได้รับอนุญาตให้ใช้ไมโครโฟน",
+      "failed": "เริ่มการบันทึกไม่ได้ ลองอีกครั้ง"
     }
   }
 }

@@ -1343,6 +1343,7 @@ export const piPlacedChat = async (
     handoff?: boolean;
     model?: string;
     failover?: boolean;
+    brainEpoch?: number;
   },
 ) => {
   const chats = await piChatsFor(session, hostBus);
@@ -1359,6 +1360,7 @@ export const piPlacedChat = async (
     placementRunId: run.placementRunId,
     ...(run.handoff && run.model ? { model: run.model } : {}),
     ...(run.failover ? { failover: true } : {}),
+    ...(run.failover && run.brainEpoch !== undefined ? { brainEpoch: run.brainEpoch } : {}),
   });
 };
 

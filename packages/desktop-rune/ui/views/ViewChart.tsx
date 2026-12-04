@@ -14,6 +14,14 @@ import { useStill } from "./still";
 const LABEL = look(fontSize.xs, 400, { lh: 1.3 });
 const TITLE = look(fontSize.md, 600, { lh: 1.4 });
 const TIP = look(fontSize.xs, 500, { lh: 1.35 });
+/** The box an axis label under the plot is centred in. */
+const TICK_W = 60;
+type LabelAlign = "start" | "center" | "end";
+/** An axis label's box, centred on its tick unless that would cut it off at either edge of the chart. */
+const labelBox = (centre: number, width: number): { left: number; align: LabelAlign } => {
+  const left = Math.max(0, Math.min(width - TICK_W, centre - TICK_W / 2));
+  return { left, align: left > centre - TICK_W / 2 ? "start" : left < centre - TICK_W / 2 ? "end" : "center" };
+};
 
 type VPath = { d: string; fill?: string; stroke?: string; strokeWidth?: number; opacity?: number; cap?: "round" | "butt" };
 
@@ -127,7 +135,7 @@ const StaticVertPlot = memo(function StaticVertPlot({
   bottom: number;
   paths: VPath[];
   yLabels: Array<{ tick: number; top: number; text: string }>;
-  xLabels: Array<{ i: number; left: number; text: string }>;
+  xLabels: Array<{ i: number; left: number; align: LabelAlign; text: string }>;
   textWeak: string;
   /** Kept as a texture while it holds still (`useStill`). */
   still: boolean;
@@ -141,7 +149,7 @@ const StaticVertPlot = memo(function StaticVertPlot({
         </text>
       ))}
       {xLabels.map((xl) => (
-        <text key={`x${xl.i}`} {...LABEL} color={textWeak} absolute={{ left: xl.left, top: height - bottom + 4 }} w={60} textAlign="center" nowrap truncate inert>
+        <text key={`x${xl.i}`} {...LABEL} color={textWeak} absolute={{ left: xl.left, top: height - bottom + 4 }} w={TICK_W} textAlign={xl.align} nowrap truncate inert>
           {xl.text}
         </text>
       ))}
@@ -275,7 +283,7 @@ export function ViewChart({ p, paint }: { p: Record<string, unknown>; paint: Pai
         }
       });
     });
-    const tickLabels = ticks.map((tick) => ({ tick, x: xOf(tick) - 30, text: fmt(tick, format) }));
+    const tickLabels = ticks.map((tick) => ({ tick, ...labelBox(xOf(tick), width), text: fmt(tick, format) }));
     const tipEndX = tipEnds.map(xOf);
     return { axisH, height, bandH, labelW, paths, tickLabels, tipEndX };
   }, [empty, type, horizontal, data, series, stacked, p.height, xKey, width, colors, t.c.border, fmt, format]);
@@ -371,9 +379,9 @@ export function ViewChart({ p, paint }: { p: Record<string, unknown>; paint: Pai
     });
     const labelEvery = Math.max(1, Math.ceil((data.length * 44) / plotW));
     const yLabels = ticks.map((tick) => ({ tick, top: yOf(tick) - 7, text: fmt(tick, format) }));
-    const xLabels: { i: number; left: number; text: string }[] = [];
+    const xLabels: { i: number; left: number; align: LabelAlign; text: string }[] = [];
     for (let i = 0; i < data.length; i += labelEvery) {
-      xLabels.push({ i, left: drawX[i]! - 30, text: xText(data[i]![xKey]) });
+      xLabels.push({ i, ...labelBox(drawX[i]!, width), text: xText(data[i]![xKey]) });
     }
     return { height, left, bottom, plotH, band, drawX, tops, paths, yLabels, xLabels };
   }, [empty, type, horizontal, data, series, stacked, height0, width, xKey, colors, t.c.border, fmt, format, xText]);
@@ -421,7 +429,7 @@ export function ViewChart({ p, paint }: { p: Record<string, unknown>; paint: Pai
           </text>
         ))}
         {tickLabels.map((tk) => (
-          <text key={`v${tk.tick}`} {...LABEL} color={t.c.textWeak} absolute={{ left: tk.x, top: height - axisH + 4 }} w={60} textAlign="center" nowrap inert>
+          <text key={`v${tk.tick}`} {...LABEL} color={t.c.textWeak} absolute={{ left: tk.left, top: height - axisH + 4 }} w={TICK_W} textAlign={tk.align} nowrap inert>
             {tk.text}
           </text>
         ))}

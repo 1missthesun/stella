@@ -27,7 +27,13 @@
       "moveFailed": "No se pudo mover esta vista.",
       "viewsEmptyTitle": "Aún no hay vistas",
       "viewsEmptyBody": "Aquí se guardan los informes, comparativas y otras vistas que crea Stella.",
-      "emptyBodyWithViews": "Pide a Stella que te cree una app, o añade una de tus vistas a Apps."
+      "emptyBodyWithViews": "Pide a Stella que te cree una app, o añade una de tus vistas a Apps.",
+      "builtIn": {
+        "heading": "Integradas",
+        "email": "Correo",
+        "music": "Música",
+        "meetings": "Reuniones"
+      }
     },
     "chat": {
       "activityPill": {
@@ -777,6 +783,7 @@
       "pillLeadClaudeChatGpt": "¿Tienes Claude o ChatGPT?",
       "pillAction": "Conecta tu plan",
       "continue": "Ya conecté {plan}. Sigue.",
+      "continueUpgraded": "Ya tengo {plan}. Sigue.",
       "orConnect": "Or connect a plan you already have",
       "orConnectChatGpt": "Or connect your ChatGPT plan",
       "planReady": "Your {plan} plan is active.",
@@ -3163,6 +3170,8 @@
         "noLink": "Comparte un enlace que ejecuta esta vista en cualquier navegador. Lo que guarden los visitantes se queda en su propio navegador.",
         "makePrivateLink": "Enlace privado",
         "madeWithStella": "Hecho con Stella",
+        "makeYourOwn": "Crea el tuyo",
+        "makeYourOwnAsk": "Hazme mi propia copia de «{title}»: {url}",
         "live": "La vista está publicada",
         "publicLink": "Enlace público de la vista"
       }
@@ -4224,6 +4233,92 @@
       "pairingUnfinished": "La vinculación no terminó.",
       "saveFailed": "No se pudo guardar en este dispositivo. Inténtalo de nuevo.",
       "readFailed": "No se pudieron leer las vinculaciones de este dispositivo. Inténtalo de nuevo."
+    }
+  },
+  "music": {
+    "title": "Música",
+    "genresHeading": "Géneros",
+    "pickGenre": "Elige un género y la música no para.",
+    "makingFirst": "Creando tu primera canción…",
+    "makingNext": "Creando la siguiente canción…",
+    "play": "Reproducir",
+    "pause": "Pausa",
+    "skip": "Siguiente canción",
+    "steerLabel": "Guíala",
+    "steerPlaceholder": "Noche lluviosa, más piano, sin voz…",
+    "recent": "Escuchadas",
+    "problem": {
+      "signIn": "Inicia sesión para empezar la música. Stella crea cada canción para ti.",
+      "plan": "La música viene con un plan de pago.",
+      "limit": "Has alcanzado tu límite de uso por ahora.",
+      "seePlans": "Ver planes",
+      "failed": "La siguiente canción no llegó.",
+      "retry": "Reintentar"
+    },
+    "genres": {
+      "lofi": "Lo-fi",
+      "ambient": "Ambient",
+      "jazz": "Jazz",
+      "electronic": "Electrónica",
+      "hiphop": "Hip-hop",
+      "pop": "Pop",
+      "rock": "Rock",
+      "rnb": "R&B",
+      "classical": "Clásica",
+      "synthwave": "Synthwave",
+      "acoustic": "Acústica",
+      "cinematic": "Cinemática"
+    }
+  },
+  "meetings": {
+    "title": "Reuniones",
+    "start": "Empezar a grabar",
+    "starting": "Iniciando…",
+    "emptyTitle": "Notas que se escriben solas",
+    "emptyBody": "Stella graba la reunión en este ordenador, sin que ningún bot se una a la llamada. Apunta unas palabras sobre la marcha; cuando pares, ella las convierte, junto con la transcripción, en notas claras.",
+    "today": "Hoy",
+    "yesterday": "Ayer",
+    "minutes": "{count} min",
+    "untitled": "Reunión",
+    "transcribing": "Transcribiendo…",
+    "transcribeWaiting": "La transcripción espera para reintentarse",
+    "writing": "Escribiendo notas…",
+    "notWritten": "No se escribieron las notas",
+    "failedWithReason": "No se escribieron las notas: {reason}",
+    "tryAgain": "Intentar de nuevo",
+    "sourcesBoth": "Micrófono y sonido del ordenador",
+    "sourcesMic": "Solo micrófono",
+    "sourcesSystem": "Solo sonido del ordenador",
+    "pause": "Pausar",
+    "resume": "Reanudar",
+    "paused": "En pausa",
+    "stop": "Detener",
+    "notesLabel": "Notas de la reunión",
+    "notesPlaceholder": "Escribe notas sobre la marcha…",
+    "transcript": "Transcripción",
+    "transcriptEmpty": "Las palabras aparecen aquí a medida que la gente habla.",
+    "transcriptNone": "No se transcribió nada.",
+    "you": "Tú",
+    "others": "Otros",
+    "yourNotes": "Tus notas",
+    "ownNotesPlaceholder": "Añadir notas",
+    "nothingHeard": "No se oyó nada en esta reunión.",
+    "askStella": "Preguntar a Stella",
+    "askPrompt": "Sobre mi reunión «{title}»: ",
+    "more": "Más",
+    "rewrite": "Reescribir notas",
+    "copy": "Copiar notas",
+    "showFolder": "Mostrar en la carpeta",
+    "delete": "Eliminar reunión",
+    "deleteConfirm": "¿Eliminar esta reunión, sus notas y la transcripción?",
+    "deleteAction": "Eliminar",
+    "cancel": "Cancelar",
+    "error": {
+      "unavailable": "La grabación no está disponible en este ordenador.",
+      "noAudio": "No se pudo grabar el micrófono ni el sonido del ordenador.",
+      "noRecorder": "Para grabar, este ordenador necesita PipeWire o PulseAudio.",
+      "needsPermission": "Stella necesita permiso para usar el micrófono.",
+      "failed": "No se pudo iniciar la grabación. Inténtalo de nuevo."
     }
   }
 }

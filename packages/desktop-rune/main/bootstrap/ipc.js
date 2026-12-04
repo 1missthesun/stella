@@ -29,6 +29,7 @@ import { createDeviceFileLocator } from "../services/device-file-locator.js";
 import { createPeerDeviceFiles } from "../services/peer-device-files.js";
 import { setDeviceMediaSource, setPeerMediaSource } from "../source/media-protocol.js";
 import { createScheduleApi } from "../api/schedule.js";
+import { createMusicApi } from "../api/music.js";
 import { createThemeApi } from "../api/theme.js";
 import { createWebsiteApi } from "../api/website.js";
 import { createSystemApi, setPreventComputerSleep, } from "../api/system.js";
@@ -312,6 +313,11 @@ export const registerBootstrapIpcHandlers = (context, resetFlows) => {
         setController: (controller) => {
             state.meetingCaptureController = controller;
         },
+        getAllWindows: () => getAllWindows(context),
+        getRunner: () => lifecycle.getRunner(),
+        setService: (service) => {
+            state.meetingsService = service;
+        },
     });
     const externalOpenerApi = createExternalOpenerApi();
     const systemApi = createSystemApi({
@@ -439,6 +445,9 @@ export const registerBootstrapIpcHandlers = (context, resetFlows) => {
     const themeApi = createThemeApi({
         getStellaDataDir: lifecycle.getStellaDataDir,
     });
+    const musicApi = createMusicApi({
+        getStellaDataDir: lifecycle.getStellaDataDir,
+    });
     const websiteApi = createWebsiteApi({
         getWebsiteBaseUrl: readStellaWebBaseUrl,
         askLinkInbox: services.askLinkInbox,
@@ -456,17 +465,7 @@ export const registerBootstrapIpcHandlers = (context, resetFlows) => {
     });
     let isDictationActive = () => false;
     state.isDictationActive = () => isDictationActive();
-    const isMeetingCaptureActive = async () => {
-        const controller = state.meetingCaptureController;
-        if (!controller) return false;
-        try {
-            const status = await controller.status();
-            return Boolean(status && status.available && (status.recording === true || status.paused === true));
-        }
-        catch {
-            return false;
-        }
-    };
+    const isMeetingCaptureActive = async () => Boolean(state.meetingsService?.isRecording());
     state.isMeetingCaptureActive = isMeetingCaptureActive;
     if (!state.appSourceService) {
         const stellaWindowFocused = () => BrowserWindow.getAllWindows().some((window) => !window.isDestroyed() && window.isVisible() && window.isFocused());
@@ -569,10 +568,16 @@ export const registerBootstrapIpcHandlers = (context, resetFlows) => {
             },
             agentRunning: async ({ conversationId, threadId }) => {
                 const runner = lifecycle.getRunner();
-                if (!runner) return null;
-                const { agents } = await runner.piChat({ op: "agents", conversationId });
+                // A draft's task known only by its thread (no merge record names it) is looked for where Stella starts them.
+                const inConversation = conversationId || services.uiStateService.state.conversationId;
+                if (!runner || !inConversation) return null;
+                const { agents } = await runner.piChat({ op: "agents", conversationId: inConversation });
                 const agent = agents.find((entry) => entry.threadId === threadId);
-                return agent ? agent.status === "running" : null;
+                // A task waiting (on a background command, a reply, a usage limit) is still at work on its draft:
+                // only one that completed or failed has let go of it. One missing from the conversation it was started
+                // in is gone (that conversation was deleted); missing from the open one says nothing.
+                if (!agent) return conversationId ? false : null;
+                return agent.status === "running" || agent.status === "waiting";
             },
             hasConnectedAccount: () => services.authService.getHostHasConnectedAccount(),
             getBackendUrl: () => services.authService.getBackendUrl(),
@@ -776,6 +781,7 @@ export const registerBootstrapIpcHandlers = (context, resetFlows) => {
         selfHost: selfHostApi,
         showStella: showStella.api,
         system: systemApi,
+        music: musicApi,
         theme: themeApi,
         ui: uiApi,
         uiState: uiStateKv.api,

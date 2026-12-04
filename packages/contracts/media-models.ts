@@ -186,13 +186,13 @@ export const MEDIA_MODELS: readonly MediaModel[] = [
     price: h3MaxExtendPrice,
   },
   {
-    id: "google/lyria-3.5",
-    name: "Lyria 3.5",
+    id: "bluemetal/yue2",
+    name: "BlueMetal",
     kind: "music",
-    does: "Generate a song or instrumental from a text prompt.",
-    docsUrl: falDocs("google/lyria-3.5"),
+    does: "Generate a full song (about 3 minutes, with vocals and lyrics written for it) or an instrumental from a text prompt: genre, mood, tempo, instruments, any exact lyrics; say \"instrumental\" for no vocals.",
+    docsUrl: "https://bluemetal.ai/docs",
     plan: "audio_generation",
-    price: () => 0.1,
+    price: () => 0.0095,
   },
   {
     id: "google/gemini-3.8-flash-tts",
@@ -240,6 +240,23 @@ export const MEDIA_MODELS: readonly MediaModel[] = [
 export const mediaModel = (id: string): MediaModel | null =>
   MEDIA_MODELS.find((model) => model.id === id) ?? null;
 
+/** Models no longer offered, kept so jobs already made with them still read and settle as before. */
+const RETIRED_MEDIA_MODELS: readonly MediaModel[] = [
+  {
+    id: "google/lyria-3.5",
+    name: "Lyria 3.5",
+    kind: "music",
+    does: "Generate a song or instrumental from a text prompt.",
+    docsUrl: falDocs("google/lyria-3.5"),
+    plan: "audio_generation",
+    price: () => 0.1,
+  },
+];
+
+/** The model a stored job was made with, retired ones included; new requests use `mediaModel`. */
+export const storedMediaModel = (id: string): MediaModel | null =>
+  mediaModel(id) ?? RETIRED_MEDIA_MODELS.find((model) => model.id === id) ?? null;
+
 /** A file a model's result names: `url` plus whatever the provider says about it. */
 export type MediaOutputFile = Record<string, unknown> & { url: string };
 
@@ -276,6 +293,7 @@ export const STELLA_MEDIA_MODELS = {
   imageEdit: "openai/gpt-image-2.5/flare/edit",
   video: "minimax/h3-max/text-to-video",
   imageToVideo: "minimax/h3-max/image-to-video",
+  music: "bluemetal/yue2",
   speech: "speechify/simba-3.5",
   dictation: "elevenlabs/scribe-v2",
 } as const;

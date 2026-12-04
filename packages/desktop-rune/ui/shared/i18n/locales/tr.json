@@ -27,7 +27,13 @@
       "moveFailed": "Bu görünüm taşınamadı.",
       "viewsEmptyTitle": "Henüz görünüm yok",
       "viewsEmptyBody": "Stella'nın hazırladığı raporlar, karşılaştırmalar ve diğer görünümler burada saklanır.",
-      "emptyBodyWithViews": "Stella'dan size bir uygulama yapmasını isteyin ya da görünümlerinizden birini Uygulamalara ekleyin."
+      "emptyBodyWithViews": "Stella'dan size bir uygulama yapmasını isteyin ya da görünümlerinizden birini Uygulamalara ekleyin.",
+      "builtIn": {
+        "heading": "Yerleşik",
+        "email": "E-posta",
+        "music": "Müzik",
+        "meetings": "Toplantılar"
+      }
     },
     "chat": {
       "activityPill": {
@@ -771,6 +777,7 @@
       "pillLeadClaudeChatGpt": "Claude veya ChatGPT'n mi var?",
       "pillAction": "Planını bağla",
       "continue": "{plan} bağladım. Devam et.",
+      "continueUpgraded": "Artık {plan} kullanıyorum. Devam et.",
       "orConnect": "Or connect a plan you already have",
       "orConnectChatGpt": "Or connect your ChatGPT plan",
       "planReady": "Your {plan} plan is active.",
@@ -3147,6 +3154,8 @@
         "noLink": "Bu görünümü herhangi bir tarayıcıda çalıştıran bir bağlantı paylaş. Ziyaretçilerin kaydettikleri kendi tarayıcılarında kalır.",
         "makePrivateLink": "Özel bağlantı",
         "madeWithStella": "Stella ile yapıldı",
+        "makeYourOwn": "Kendininkini yap",
+        "makeYourOwnAsk": "Bana “{title}” için kendi kopyamı yap: {url}",
         "live": "Görünüm yayında",
         "publicLink": "Görünümün herkese açık bağlantısı"
       }
@@ -4165,6 +4174,92 @@
       "pairingUnfinished": "Eşleştirme tamamlanmadı.",
       "saveFailed": "Bu cihaza kaydedilemedi. Tekrar deneyin.",
       "readFailed": "Bu cihazın eşleştirmeleri okunamadı. Tekrar deneyin."
+    }
+  },
+  "music": {
+    "title": "Müzik",
+    "genresHeading": "Türler",
+    "pickGenre": "Bir tür seç, müzik gelmeye devam etsin.",
+    "makingFirst": "İlk şarkın hazırlanıyor…",
+    "makingNext": "Sıradaki şarkı hazırlanıyor…",
+    "play": "Çal",
+    "pause": "Duraklat",
+    "skip": "Sonraki şarkı",
+    "steerLabel": "Yönlendir",
+    "steerPlaceholder": "Yağmurlu gece, daha çok piyano, vokalsiz…",
+    "recent": "Çalınanlar",
+    "problem": {
+      "signIn": "Müziği başlatmak için giriş yap. Stella her şarkıyı senin için yapar.",
+      "plan": "Müzik ücretli bir planla gelir.",
+      "limit": "Şimdilik kullanım sınırına ulaştın.",
+      "seePlans": "Planları gör",
+      "failed": "Sonraki şarkı gelmedi.",
+      "retry": "Tekrar dene"
+    },
+    "genres": {
+      "lofi": "Lo-fi",
+      "ambient": "Ambient",
+      "jazz": "Caz",
+      "electronic": "Elektronik",
+      "hiphop": "Hip-hop",
+      "pop": "Pop",
+      "rock": "Rock",
+      "rnb": "R&B",
+      "classical": "Klasik",
+      "synthwave": "Synthwave",
+      "acoustic": "Akustik",
+      "cinematic": "Sinematik"
+    }
+  },
+  "meetings": {
+    "title": "Toplantılar",
+    "start": "Kaydı başlat",
+    "starting": "Başlatılıyor…",
+    "emptyTitle": "Kendi kendini yazan notlar",
+    "emptyBody": "Stella toplantıyı bu bilgisayarda kaydeder; görüşmeye hiçbir bot katılmaz. Toplantı sırasında birkaç kelime not al; durdurduğunda, o bunları ve dökümü düzenli notlara dönüştürür.",
+    "today": "Bugün",
+    "yesterday": "Dün",
+    "minutes": "{count} dk",
+    "untitled": "Toplantı",
+    "transcribing": "Yazıya dökülüyor…",
+    "transcribeWaiting": "Yazıya dökme yeniden denemeyi bekliyor",
+    "writing": "Notlar yazılıyor…",
+    "notWritten": "Notlar yazılamadı",
+    "failedWithReason": "Notlar yazılamadı: {reason}",
+    "tryAgain": "Tekrar dene",
+    "sourcesBoth": "Mikrofon ve bilgisayar sesi",
+    "sourcesMic": "Yalnızca mikrofon",
+    "sourcesSystem": "Yalnızca bilgisayar sesi",
+    "pause": "Duraklat",
+    "resume": "Devam et",
+    "paused": "Duraklatıldı",
+    "stop": "Durdur",
+    "notesLabel": "Toplantı notları",
+    "notesPlaceholder": "Toplantı sırasında not al…",
+    "transcript": "Döküm",
+    "transcriptEmpty": "Konuşulanlar burada görünür.",
+    "transcriptNone": "Hiçbir şey yazıya dökülmedi.",
+    "you": "Sen",
+    "others": "Diğerleri",
+    "yourNotes": "Notların",
+    "ownNotesPlaceholder": "Not ekle",
+    "nothingHeard": "Bu toplantıda hiçbir şey duyulmadı.",
+    "askStella": "Stella'ya sor",
+    "askPrompt": "“{title}” toplantım hakkında: ",
+    "more": "Daha fazla",
+    "rewrite": "Notları yeniden yaz",
+    "copy": "Notları kopyala",
+    "showFolder": "Klasörde göster",
+    "delete": "Toplantıyı sil",
+    "deleteConfirm": "Bu toplantı, notları ve dökümü silinsin mi?",
+    "deleteAction": "Sil",
+    "cancel": "İptal",
+    "error": {
+      "unavailable": "Bu bilgisayarda kayıt kullanılamıyor.",
+      "noAudio": "Ne mikrofon ne de bilgisayar sesi kaydedilebildi.",
+      "noRecorder": "Kayıt için bu bilgisayarda PipeWire veya PulseAudio gerekir.",
+      "needsPermission": "Stella'nın mikrofonu kullanmak için izne ihtiyacı var.",
+      "failed": "Kayıt başlatılamadı. Tekrar dene."
     }
   }
 }

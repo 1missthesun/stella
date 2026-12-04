@@ -27,7 +27,13 @@
       "moveFailed": "Nem sikerült áthelyezni ezt a nézetet.",
       "viewsEmptyTitle": "Még nincsenek nézetek",
       "viewsEmptyBody": "A Stella által készített jelentések, összehasonlítások és más nézetek itt maradnak meg.",
-      "emptyBodyWithViews": "Kérd meg Stellát, hogy készítsen neked egy appot, vagy add hozzá valamelyik nézetedet az appokhoz."
+      "emptyBodyWithViews": "Kérd meg Stellát, hogy készítsen neked egy appot, vagy add hozzá valamelyik nézetedet az appokhoz.",
+      "builtIn": {
+        "heading": "Beépített",
+        "email": "E-mail",
+        "music": "Zene",
+        "meetings": "Megbeszélések"
+      }
     },
     "chat": {
       "activityPill": {
@@ -771,6 +777,7 @@
       "pillLeadClaudeChatGpt": "Van Claude vagy ChatGPT előfizetésed?",
       "pillAction": "Csatlakoztasd az előfizetésed",
       "continue": "Csatlakoztattam: {plan}. Folytasd.",
+      "continueUpgraded": "Most már {plan} van. Folytasd.",
       "orConnect": "Or connect a plan you already have",
       "orConnectChatGpt": "Or connect your ChatGPT plan",
       "planReady": "Your {plan} plan is active.",
@@ -3147,6 +3154,8 @@
         "noLink": "Ossz meg egy linket, amely bármely böngészőben futtatja ezt a nézetet. Amit a látogatók mentenek, az a saját böngészőjükben marad.",
         "makePrivateLink": "Privát link",
         "madeWithStella": "Stellával készült",
+        "makeYourOwn": "Készítsd el a sajátod",
+        "makeYourOwnAsk": "Készíts nekem saját másolatot erről: „{title}” {url}",
         "live": "A nézet elérhető",
         "publicLink": "Nézet nyilvános linkje"
       }
@@ -4165,6 +4174,92 @@
       "pairingUnfinished": "A párosítás nem fejeződött be.",
       "saveFailed": "Ezt nem sikerült menteni ezen az eszközön. Próbáld újra.",
       "readFailed": "Nem sikerült beolvasni az eszköz párosításait. Próbáld újra."
+    }
+  },
+  "music": {
+    "title": "Zene",
+    "genresHeading": "Műfajok",
+    "pickGenre": "Válassz műfajt, és a zene csak jön.",
+    "makingFirst": "Készül az első dalod…",
+    "makingNext": "Készül a következő dal…",
+    "play": "Lejátszás",
+    "pause": "Szünet",
+    "skip": "Következő dal",
+    "steerLabel": "Irányítsd",
+    "steerPlaceholder": "Esős éjszaka, több zongora, ének nélkül…",
+    "recent": "Lejátszott",
+    "problem": {
+      "signIn": "Jelentkezz be a zene indításához. Stella minden dalt neked készít.",
+      "plan": "A zene fizetős csomaggal érhető el.",
+      "limit": "Egyelőre elérted a használati korlátot.",
+      "seePlans": "Csomagok",
+      "failed": "A következő dal nem érkezett meg.",
+      "retry": "Újra"
+    },
+    "genres": {
+      "lofi": "Lo-fi",
+      "ambient": "Ambient",
+      "jazz": "Jazz",
+      "electronic": "Elektronikus",
+      "hiphop": "Hiphop",
+      "pop": "Pop",
+      "rock": "Rock",
+      "rnb": "R&B",
+      "classical": "Klasszikus",
+      "synthwave": "Synthwave",
+      "acoustic": "Akusztikus",
+      "cinematic": "Filmzene"
+    }
+  },
+  "meetings": {
+    "title": "Megbeszélések",
+    "start": "Felvétel indítása",
+    "starting": "Indítás…",
+    "emptyTitle": "Jegyzetek, amelyek maguktól készülnek",
+    "emptyBody": "Stella ezen a számítógépen veszi fel a megbeszélést, a hívásba semmilyen bot nem lép be. Írj fel közben pár szót; amikor leállítod, ezekből és az átiratból áttekinthető jegyzeteket készít.",
+    "today": "Ma",
+    "yesterday": "Tegnap",
+    "minutes": "{count} perc",
+    "untitled": "Megbeszélés",
+    "transcribing": "Átírás…",
+    "transcribeWaiting": "Az átírás újrapróbálkozásra vár",
+    "writing": "Jegyzetek írása…",
+    "notWritten": "A jegyzetek nem készültek el",
+    "failedWithReason": "A jegyzetek nem készültek el: {reason}",
+    "tryAgain": "Újra",
+    "sourcesBoth": "Mikrofon és a számítógép hangja",
+    "sourcesMic": "Csak mikrofon",
+    "sourcesSystem": "Csak a számítógép hangja",
+    "pause": "Szüneteltetés",
+    "resume": "Folytatás",
+    "paused": "Szüneteltetve",
+    "stop": "Leállítás",
+    "notesLabel": "Megbeszélés jegyzetei",
+    "notesPlaceholder": "Jegyzetelj menet közben…",
+    "transcript": "Átirat",
+    "transcriptEmpty": "Itt jelennek meg a szavak, ahogy beszélnek.",
+    "transcriptNone": "Semmi sem lett átírva.",
+    "you": "Te",
+    "others": "Mások",
+    "yourNotes": "Saját jegyzetek",
+    "ownNotesPlaceholder": "Jegyzetek hozzáadása",
+    "nothingHeard": "Ezen a megbeszélésen semmi sem hallatszott.",
+    "askStella": "Kérdezd Stellát",
+    "askPrompt": "A(z) „{title}” megbeszélésemről: ",
+    "more": "Továbbiak",
+    "rewrite": "Jegyzetek újraírása",
+    "copy": "Jegyzetek másolása",
+    "showFolder": "Megjelenítés mappában",
+    "delete": "Megbeszélés törlése",
+    "deleteConfirm": "Törlöd ezt a megbeszélést a jegyzeteivel és az átiratával együtt?",
+    "deleteAction": "Törlés",
+    "cancel": "Mégse",
+    "error": {
+      "unavailable": "A felvétel nem érhető el ezen a számítógépen.",
+      "noAudio": "Sem a mikrofont, sem a számítógép hangját nem sikerült felvenni.",
+      "noRecorder": "A felvételhez PipeWire vagy PulseAudio kell ezen a számítógépen.",
+      "needsPermission": "Stellának engedély kell a mikrofon használatához.",
+      "failed": "A felvétel nem indult el. Próbáld újra."
     }
   }
 }

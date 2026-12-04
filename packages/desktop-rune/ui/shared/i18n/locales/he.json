@@ -27,7 +27,13 @@
       "moveFailed": "לא ניתן להעביר את התצוגה הזו.",
       "viewsEmptyTitle": "אין עדיין תצוגות",
       "viewsEmptyBody": "דוחות, השוואות ותצוגות אחרות ש-Stella יוצרת נשמרים כאן.",
-      "emptyBodyWithViews": "בקשו מ-Stella לבנות לכם אפליקציה, או הוסיפו אחת מהתצוגות שלכם לאפליקציות."
+      "emptyBodyWithViews": "בקשו מ-Stella לבנות לכם אפליקציה, או הוסיפו אחת מהתצוגות שלכם לאפליקציות.",
+      "builtIn": {
+        "heading": "מובנות",
+        "email": "דוא״ל",
+        "music": "מוזיקה",
+        "meetings": "פגישות"
+      }
     },
     "chat": {
       "activityPill": {
@@ -777,6 +783,7 @@
       "pillLeadClaudeChatGpt": "יש לך Claude או ChatGPT?",
       "pillAction": "חבר את התוכנית שלך",
       "continue": "חיברתי את {plan}. אפשר להמשיך.",
+      "continueUpgraded": "עברתי ל-{plan}. אפשר להמשיך.",
       "orConnect": "Or connect a plan you already have",
       "orConnectChatGpt": "Or connect your ChatGPT plan",
       "planReady": "Your {plan} plan is active.",
@@ -3163,6 +3170,8 @@
         "noLink": "שתפו קישור שמריץ את התצוגה הזו בכל דפדפן. מה שמבקרים שומרים נשאר בדפדפן שלהם.",
         "makePrivateLink": "קישור פרטי",
         "madeWithStella": "נוצר עם Stella",
+        "makeYourOwn": "צרו משלכם",
+        "makeYourOwnAsk": "צור לי עותק משלי של „{title}”: {url}",
         "live": "התצוגה זמינה",
         "publicLink": "קישור ציבורי לתצוגה"
       }
@@ -4224,6 +4233,92 @@
       "pairingUnfinished": "הצימוד לא הושלם.",
       "saveFailed": "לא ניתן היה לשמור זאת במכשיר הזה. נסו שוב.",
       "readFailed": "לא ניתן היה לקרוא את הצימודים של המכשיר הזה. נסו שוב."
+    }
+  },
+  "music": {
+    "title": "מוזיקה",
+    "genresHeading": "ז׳אנרים",
+    "pickGenre": "בחרו ז׳אנר והמוזיקה תמשיך להתנגן.",
+    "makingFirst": "יוצרת את השיר הראשון שלך…",
+    "makingNext": "יוצרת את השיר הבא…",
+    "play": "הפעלה",
+    "pause": "השהיה",
+    "skip": "השיר הבא",
+    "steerLabel": "כוונו",
+    "steerPlaceholder": "לילה גשום, יותר פסנתר, בלי שירה…",
+    "recent": "הושמעו",
+    "problem": {
+      "signIn": "התחברו כדי להתחיל את המוזיקה. Stella יוצרת כל שיר בשבילכם.",
+      "plan": "מוזיקה כלולה בתוכנית בתשלום.",
+      "limit": "הגעת למגבלת השימוש לעת עתה.",
+      "seePlans": "לתוכניות",
+      "failed": "השיר הבא לא הגיע.",
+      "retry": "נסו שוב"
+    },
+    "genres": {
+      "lofi": "לו-פיי",
+      "ambient": "אמביינט",
+      "jazz": "ג׳אז",
+      "electronic": "אלקטרונית",
+      "hiphop": "היפ הופ",
+      "pop": "פופ",
+      "rock": "רוק",
+      "rnb": "R&B",
+      "classical": "קלאסית",
+      "synthwave": "סינת׳ווייב",
+      "acoustic": "אקוסטית",
+      "cinematic": "קולנועית"
+    }
+  },
+  "meetings": {
+    "title": "פגישות",
+    "start": "התחלת הקלטה",
+    "starting": "מתחיל…",
+    "emptyTitle": "סיכומים שכותבים את עצמם",
+    "emptyBody": "Stella מקליטה את הפגישה במחשב הזה, בלי שאף בוט מצטרף לשיחה. רשמו כמה מילים תוך כדי; כשתעצרו, היא תהפוך אותן, יחד עם התמליל, לסיכום ברור.",
+    "today": "היום",
+    "yesterday": "אתמול",
+    "minutes": "{count} דק׳",
+    "untitled": "פגישה",
+    "transcribing": "מתמלל…",
+    "transcribeWaiting": "התמלול ממתין לניסיון חוזר",
+    "writing": "כותבת סיכום…",
+    "notWritten": "הסיכום לא נכתב",
+    "failedWithReason": "הסיכום לא נכתב: {reason}",
+    "tryAgain": "נסו שוב",
+    "sourcesBoth": "מיקרופון וצליל המחשב",
+    "sourcesMic": "מיקרופון בלבד",
+    "sourcesSystem": "צליל המחשב בלבד",
+    "pause": "השהיה",
+    "resume": "המשך",
+    "paused": "מושהה",
+    "stop": "עצירה",
+    "notesLabel": "סיכום הפגישה",
+    "notesPlaceholder": "רשמו הערות תוך כדי…",
+    "transcript": "תמליל",
+    "transcriptEmpty": "המילים יופיעו כאן בזמן שמדברים.",
+    "transcriptNone": "לא תומלל דבר.",
+    "you": "אתם",
+    "others": "אחרים",
+    "yourNotes": "ההערות שלכם",
+    "ownNotesPlaceholder": "הוספת הערות",
+    "nothingHeard": "לא נשמע דבר בפגישה הזו.",
+    "askStella": "שאלו את Stella",
+    "askPrompt": "לגבי הפגישה שלי ”{title}“: ",
+    "more": "עוד",
+    "rewrite": "כתיבת הסיכום מחדש",
+    "copy": "העתקת הסיכום",
+    "showFolder": "הצגה בתיקייה",
+    "delete": "מחיקת הפגישה",
+    "deleteConfirm": "למחוק את הפגישה הזו, את הסיכום ואת התמליל שלה?",
+    "deleteAction": "מחיקה",
+    "cancel": "ביטול",
+    "error": {
+      "unavailable": "הקלטה אינה זמינה במחשב הזה.",
+      "noAudio": "לא ניתן היה להקליט את המיקרופון או את צליל המחשב.",
+      "noRecorder": "כדי להקליט, דרוש PipeWire או PulseAudio במחשב הזה.",
+      "needsPermission": "Stella צריכה הרשאה להשתמש במיקרופון.",
+      "failed": "לא ניתן היה להתחיל את ההקלטה. נסו שוב."
     }
   }
 }

@@ -11,7 +11,7 @@
 import "../globals";
 import { createElement } from "react";
 import { createRoot } from "react-dom/client";
-import { parseSharedViewPayload, VIEW_SHARE_PAYLOAD_ELEMENT_ID } from "@stella/contracts/view-share";
+import { isPrivateSharedViewPage, parseSharedViewPayload, VIEW_SHARE_PAYLOAD_ELEMENT_ID } from "@stella/contracts/view-share";
 import { installSheet } from "../dom/sheet";
 import { loadMarkdownParser } from "../dom/markdown";
 import { pressedByKeys } from "../dom/host";
@@ -55,12 +55,15 @@ const views = createWebViewsHost({
 const root = document.getElementById("root")!;
 const element = document.getElementById(VIEW_SHARE_PAYLOAD_ELEMENT_ID);
 let payload: ReturnType<typeof parseSharedViewPayload> = null;
+let raw: unknown = null;
 try {
-  payload = element ? parseSharedViewPayload(JSON.parse(element.textContent ?? "")) : null;
+  raw = element ? JSON.parse(element.textContent ?? "") : null;
+  payload = parseSharedViewPayload(raw);
 } catch {
   payload = null;
 }
 if (!payload) {
+  document.getElementById("boot")?.remove();
   root.textContent = "This shared view couldn't be read.";
 } else {
   if (payload.source.includes("Markdown")) void loadMarkdownParser();
@@ -78,5 +81,5 @@ if (!payload) {
       ],
     },
   ]);
-  createRoot(root).render(createElement(LocalI18nProvider, null, createElement(SharedViewPage, { filePath })));
+  createRoot(root).render(createElement(LocalI18nProvider, null, createElement(SharedViewPage, { filePath, title: payload.title, isPrivate: isPrivateSharedViewPage(raw) })));
 }

@@ -20,6 +20,7 @@ import { randomUUID } from "node:crypto";
 import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { getFileLogger } from "@stella/node-shared/observability/file-logger";
 import { engine } from "../../host/platform/engine.ts";
 import { PHONON_MODEL, PhononModel, type ModelState } from "./local-dictation-model.js";
 
@@ -57,6 +58,10 @@ type Session = {
   gen: number;
   /** Audio not yet handed to the engine (base64), in order. */
   held: string[];
+  /** What the session was given, for the log line at its end (no words are logged). */
+  audio: { samples: number; peak: number; sumSquares: number };
+  /** STELLA_DICTATION_DEBUG_WAV only: every chunk the session was given, kept to write out at its end. */
+  debugPcm: Buffer[] | null;
   heldBytes: number;
   /** `dictation.start` is on its way to the engine: a cancel from now on must reach the engine too. */
   startIssued: boolean;
@@ -84,6 +89,57 @@ const withTimeout = <T>(work: Promise<T>, ms: number, message: string): Promise<
     timer = setTimeout(() => reject(new LocalDictationError(message, "timeout")), ms);
   });
   return Promise.race([work, timeout]).finally(() => clearTimeout(timer));
+};
+
+const measure = (audio: Session["audio"], pcm: ArrayBuffer | Uint8Array): void => {
+  const bytes = pcm instanceof Uint8Array ? pcm : new Uint8Array(pcm);
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  for (let i = 0; i + 1 < bytes.byteLength; i += 2) {
+    const sample = view.getInt16(i, true);
+    const magnitude = Math.abs(sample);
+    if (magnitude > audio.peak) audio.peak = magnitude;
+    audio.sumSquares += sample * sample;
+  }
+  audio.samples += bytes.byteLength >> 1;
+};
+
+const dbfs = (value: number): number => (value > 0 ? Math.round(20 * Math.log10(value / 32768) * 10) / 10 : -120);
+
+/** How long and how loud the audio was, and how many characters came back: tells "the model heard
+ * nothing" from "the microphone delivered nothing" (a muted or echo-cancelled input) without the words. */
+const logResult = (audio: Session["audio"], chars: number, finishMs: number): void => {
+  const fields = {
+    audioS: Math.round((audio.samples / 16_000) * 100) / 100,
+    peakDbfs: dbfs(audio.peak),
+    rmsDbfs: dbfs(audio.samples > 0 ? Math.sqrt(audio.sumSquares / audio.samples) : 0),
+    chars,
+    finishMs,
+  };
+  getFileLogger()?.process("local-dictation.transcribed", fields);
+  console.error("[local-dictation] transcribed", JSON.stringify(fields));
+};
+
+/** A proof aid, never on by default: STELLA_DICTATION_DEBUG_WAV=<folder> keeps each local dictation's
+ * audio as `<gen>.wav`, to replay what the microphone really delivered. */
+const writeDebugWav = async (chunks: Buffer[], gen: number): Promise<void> => {
+  const dir = process.env.STELLA_DICTATION_DEBUG_WAV?.trim();
+  if (!dir) return;
+  const data = Buffer.concat(chunks);
+  const header = Buffer.alloc(44);
+  header.write("RIFF", 0, "ascii");
+  header.writeUInt32LE(36 + data.length, 4);
+  header.write("WAVEfmt ", 8, "ascii");
+  header.writeUInt32LE(16, 16);
+  header.writeUInt16LE(1, 20);
+  header.writeUInt16LE(1, 22);
+  header.writeUInt32LE(16_000, 24);
+  header.writeUInt32LE(32_000, 28);
+  header.writeUInt16LE(2, 32);
+  header.writeUInt16LE(16, 34);
+  header.write("data", 36, "ascii");
+  header.writeUInt32LE(data.length, 40);
+  await fs.mkdir(dir, { recursive: true }).catch(() => undefined);
+  await fs.writeFile(path.join(dir, `${gen}.wav`), Buffer.concat([header, data])).catch(() => undefined);
 };
 
 const notRunning = () => new LocalDictationError("Stella's engine isn't running.", "engine");
@@ -170,6 +226,8 @@ export class LocalDictation {
       gen: (this.nextGen += 1),
       held: [],
       heldBytes: 0,
+      audio: { samples: 0, peak: 0, sumSquares: 0 },
+      debugPcm: process.env.STELLA_DICTATION_DEBUG_WAV?.trim() ? [] : null,
       startIssued: false,
       live: false,
       closed: false,
@@ -191,6 +249,8 @@ export class LocalDictation {
     const session = this.sessions.get(sessionId);
     if (!session || session.owner !== owner || session.closed) return;
     if (pcm.byteLength === 0) return;
+    measure(session.audio, pcm);
+    session.debugPcm?.push(Buffer.from(pcm instanceof Uint8Array ? pcm : new Uint8Array(pcm)));
     const chunk = toBase64(pcm);
     if (session.live) {
       engine()?.dictation.push(session.gen, chunk);
@@ -213,8 +273,12 @@ export class LocalDictation {
       if (this.sessions.get(sessionId) !== session) throw new LocalDictationError("Dictation was cancelled.", "cancelled");
       const api = engine();
       if (!api) throw notRunning();
+      const finishing = Date.now();
       const result = await withTimeout(api.dictation.finish(session.gen), FINISH_TIMEOUT_MS, "Dictation on this computer took too long.");
-      return { text: (result.text ?? "").trim(), words: words(result.words) };
+      const text = (result.text ?? "").trim();
+      logResult(session.audio, text.length, Date.now() - finishing);
+      if (session.debugPcm) void writeDebugWav(session.debugPcm, session.gen);
+      return { text, words: words(result.words) };
     } catch (error) {
       // Whatever failed, the engine must not keep this session open in front of the next one.
       if (session.startIssued) void engine()?.dictation.cancel(session.gen).catch(() => undefined);

@@ -9,7 +9,7 @@ export const useAuthDialog = sheet((c, t) => ({
   authDialogGoogleDisabled: { opacity: 0.65 },
   authDialogApple: { fill: c.foreground, color: c.background, border: c.foreground, hover: mixOklch(c.foreground, 88, c.background), hoverBorder: mixOklch(c.foreground, 88, c.background) },
   authDialogGoogleIcon: { w: 18, h: 18 },
-  authDialogMethodDivider: { align: "center", gap: 12, color: c.mutedForeground, mono: true, size: 10, weight: 500, em: 0, textCase: "upper", w: "full" },
+  authDialogMethodDivider: { align: "center", gap: 12, color: c.mutedForeground, size: 12, weight: 500, w: "full" },
   authDialogMethodDividerLine: { grow: 1, h: 1, fill: c.borderWeak },
   authDialogHero: { align: "center", gap: 8, textAlign: "center" },
   authDialogHeadline: { color: c.textStrong, family: font.display, size: 20, weight: 600, lh: 1.2, em: -0.03, maxW: 360 },

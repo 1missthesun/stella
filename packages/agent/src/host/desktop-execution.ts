@@ -39,7 +39,7 @@ export const httpDevices = (
 
 export type DesktopBrain = {
   read(): Promise<PiBrainRecord | null>;
-  set(host: PiBrainHost, options?: { failover?: true }): Promise<PiBrainRecord>;
+  set(host: PiBrainHost, options?: { failover?: true; seenEpoch?: number | null }): Promise<PiBrainRecord>;
   handOff(host: PiBrainHost, brief: string, model?: string): Promise<void>;
   note(host: PiBrainHost, note: { id: string; text: string }): Promise<boolean>;
   setHome?(deviceId: string | null): Promise<void>;

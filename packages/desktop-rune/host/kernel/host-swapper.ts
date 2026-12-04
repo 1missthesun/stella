@@ -128,6 +128,13 @@ const COMMIT_TIMEOUT_MS = 20_000;
 const GIT_CMD_TIMEOUT_MS = 30_000;
 const DEP_ROLLBACK_TIMEOUT_MS = 10 * 60_000;
 const APPLY_JOURNAL_FILE = "stella-apply-journal.json";
+/**
+ * Packages owed (app-source-service.ts DEPS_REPAIR_FILE), in the checkout's own git dir: Stella arms it before an apply
+ * installs any; written again here before git moves back, removed only once `from`'s packages are back. Stella installs
+ * them again at every launch, action and safety poll until then. The apply journal can't carry it: launchers settle and
+ * remove that journal at start.
+ */
+const DEPS_REPAIR_FILE = "stella-deps-repair.json";
 const LAUNCHER_RELAUNCH_EXIT_CODE = 75;
 
 function kernelDelay(ms: number): Promise<void> {
@@ -279,14 +286,40 @@ async function restoreGitCheckoutOnce(cwd: string, from: string, to: string): Pr
   return off.length > 0 ? `Still changed: ${off.slice(0, 5).join(", ")}` : null;
 }
 
-async function markKernelJournalTakingBack(cwd: string): Promise<string | null> {
+async function kernelCommonDir(cwd: string): Promise<string | null> {
   const commonRes = await runKernelCmd(
     "git",
     ["rev-parse", "--path-format=absolute", "--git-common-dir"],
     { cwd },
   );
-  if (commonRes.code !== 0 || !commonRes.stdout.trim()) return null;
-  const journalFile = path.join(commonRes.stdout.trim(), APPLY_JOURNAL_FILE);
+  return commonRes.code === 0 && commonRes.stdout.trim() ? commonRes.stdout.trim() : null;
+}
+
+/** This checkout's own git dir: the packages record is per worktree (node_modules is). */
+async function kernelGitDir(cwd: string): Promise<string | null> {
+  const res = await runKernelCmd("git", ["rev-parse", "--absolute-git-dir"], { cwd });
+  return res.code === 0 && res.stdout.trim() ? res.stdout.trim() : null;
+}
+
+/** Durable before git moves back; a failure to write it is logged and the rollback goes on. */
+async function oweKernelDeps(gitDir: string, spec: KernelRollbackSpec, why: string): Promise<string> {
+  const file = path.join(gitDir, DEPS_REPAIR_FILE);
+  try {
+    const staging = `${file}.${process.pid}.tmp`;
+    await fs.writeFile(
+      staging,
+      JSON.stringify({ why: `kernel rollback: ${why}`.slice(0, 400), from: spec.from, to: spec.to, at: Date.now() }),
+    );
+    await fs.rename(staging, file);
+  } catch (error) {
+    console.error("[host-swap] could not record the packages this rollback owes:", error);
+  }
+  return file;
+}
+
+async function markKernelJournalTakingBack(commonDir: string | null): Promise<string | null> {
+  if (!commonDir) return null;
+  const journalFile = path.join(commonDir, APPLY_JOURNAL_FILE);
   try {
     const raw = await fs.readFile(journalFile, "utf8");
     const parsed = JSON.parse(raw) as Record<string, unknown>;
@@ -295,7 +328,12 @@ async function markKernelJournalTakingBack(cwd: string): Promise<string | null> 
       await fs.writeFile(staging, JSON.stringify({ ...parsed, phase: "taking-back" }));
       await fs.rename(staging, journalFile);
     }
-  } catch {}
+  } catch (error) {
+    // No journal is nothing to mark; anything else is said, and the rollback goes on (`from` beats `to`).
+    if ((error as NodeJS.ErrnoException)?.code !== "ENOENT") {
+      console.error("[host-swap] could not mark the apply journal taking-back:", error);
+    }
+  }
   return journalFile;
 }
 
@@ -314,7 +352,14 @@ async function rollbackCheckoutAndDeps(
     `[host-swap] kernel rollback: putting the checkout back from ${to.slice(0, 12)} to ${from.slice(0, 12)}` +
       `${installedDeps ? " (and its packages)" : ""} because ${why}`,
   );
-  const journalFile = await markKernelJournalTakingBack(cwd).catch(() => null);
+  const commonDir = await kernelCommonDir(cwd).catch(() => null);
+  // Taken back first, so a cut-short rollback goes on to `from` (a "moved" journal at launch would keep `to`).
+  const journalFile = await markKernelJournalTakingBack(commonDir).catch(() => null);
+  // Owed before git moves (Stella armed it before installing; this says why now): a failed install below, or a crash,
+  // leaves it for Stella to install again at its next launch, action or safety poll (the launcher removes the
+  // journal when it settles the move at start).
+  const gitDir = installedDeps ? await kernelGitDir(cwd).catch(() => null) : null;
+  const depsFile = gitDir ? await oweKernelDeps(gitDir, spec, why) : null;
 
   let left: string | null = null;
   for (let attempt = 0; attempt < 3; attempt++) {
@@ -352,6 +397,11 @@ async function rollbackCheckoutAndDeps(
     }
     if (depErr) {
       return { ok: false, reason: `Dependency restore failed after rollback: ${depErr}` };
+    }
+    if (depsFile) {
+      await fs.rm(depsFile, { force: true }).catch((error) => {
+        console.error("[host-swap] failed to clear the packages owed after rollback:", error);
+      });
     }
   }
 

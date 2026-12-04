@@ -65,6 +65,7 @@ import { DRAFT_AGENTS_DIR, installCheckoutGuard } from "./checkout-guard.js";
 import { ReleaseChannel } from "./release-channel.js";
 import { watchGitState } from "./git-watch.js";
 import {
+  MERGE_START_GRACE_MS,
   MERGE_WAIT_MS,
   classifyMerge,
   isMerging,
@@ -227,6 +228,11 @@ type TakeSource = {
   change?: MergedChange;
   /** Saved with the apply's journal once it moves, and settled (again, after a crash) until it is written. */
   receipt?: Receipt;
+  /**
+   * The automatic update this try is for (a version entry with `auto`), when it isn't `wanted` itself: nothing moves
+   * and no task starts for it once automatic updates are off, unless the version was asked for since.
+   */
+  automatic?: Wanted;
 };
 
 /** The change from another of the account's computers that a merge task brings in, saved with that task. */
@@ -252,6 +258,16 @@ type ApplyJournal = {
   at: number;
   receipt?: Receipt;
 };
+
+/**
+ * `<checkout's own git dir>/<DEPS_REPAIR_FILE>`: node_modules may not hold what HEAD's manifests ask for. Armed before an apply
+ * touches any package (an apply that can't arm it installs nothing), written again by whatever puts such a move back
+ * (Stella or the Kernel); removed once the move is kept on the packages it installed, or once a full install at HEAD
+ * succeeds. Its own file, not a field of the apply journal: launchers settle and remove that journal at start, which
+ * would lose what is owed. While it is here nothing is settled, published or applied on top, and every launch, action
+ * and safety poll installs again.
+ */
+type DepsRepair = { at: number; why: string; from?: string; to?: string };
 
 /**
  * What an apply records once it is kept, saved with its journal so a crash before it is written is made good at the
@@ -337,9 +353,20 @@ type Share =
   | { kind: "build" };
 const SKIPPED_FILE = "stella-updates-skipped.json";
 const APPLY_JOURNAL_FILE = "stella-apply-journal.json";
+/** Shared with the Kernel's rollback (host-swapper.ts). */
+const DEPS_REPAIR_FILE = "stella-deps-repair.json";
 /** One file per merge draft (`<draft name>`, MergedChange JSON): the change that task brings, kept until it goes in. */
 const MERGE_CHANGES_DIR = "stella-merge-changes";
 const MERGE_CHANGE_KEEP_MS = 7 * 24 * 60 * 60_000;
+/**
+ * `<prefix><draft name>/<ms>`: the tip of a leftover merge branch Stella deleted to start that merge again.
+ * A leftover merge draft folder isn't deleted at all: it is moved whole (files, index, ignored files) into
+ * `<drafts>/KEPT_DRAFT_FOLDERS/<name>-<ms>` with its HEAD detached, so its branch is free for a new task.
+ * Both are kept for KEPT_DRAFT_KEEP_MS.
+ */
+const KEPT_DRAFTS_PREFIX = "refs/stella/kept-drafts/";
+const KEPT_DRAFT_FOLDERS = ".kept";
+const KEPT_DRAFT_KEEP_MS = 30 * 24 * 60 * 60_000;
 const UPSTREAM_MERGE_SUBJECT = "Merge the published Stella update";
 const REMOTE_MERGE_SUBJECT = "Merge the changes from another computer";
 const CATCH_UP_SUBJECT = "Catch up with Stella on your other computers";
@@ -427,6 +454,13 @@ class PlainFailure extends Error {
     message: string,
   ) {
     super(message);
+  }
+}
+
+/** An automatic try stopped because automatic updates were turned off meanwhile: not a failure, nothing is counted. */
+class AutomaticOff extends PlainFailure {
+  constructor() {
+    super("in-progress", "Automatic updates were turned off, so this update waits for Update.");
   }
 }
 
@@ -647,6 +681,10 @@ export class AppSourceService {
   private stopGitWatch: (() => void) | null = null;
   private stopAccountWatch: (() => void) | null = null;
   private merge: MergeRecord | null | undefined;
+  /** A merge record judged settled while its task's draft folder is still there: kept (it names the task), noted once. */
+  private mergeSettledNoted: MergeRecord | null = null;
+  /** When the merge record's draft was first seen finished (there to go in, not offered yet). */
+  private mergeDoneSeen: { record: MergeRecord; at: number } | null = null;
   private offers = new Map<string, Offer>();
   /**
    * What the account's own Stella (the fork every computer shares) holds that this checkout doesn't, once it is
@@ -705,6 +743,8 @@ export class AppSourceService {
   private readonly autoApplyRetry = new Map<string, { failures: number; at: number }>();
   /** The version an automatic update is taking now, and the backoff of versions that failed only for a while. */
   private autoTaking: string | null = null;
+  /** `setAutoUpdate(false)` calls not yet saved: automatic updates count as off meanwhile. */
+  private autoUpdateTurningOff = 0;
   private readonly autoRetry = new Map<string, { failures: number; at: number }>();
   private readonly toldTasks = new Set<string>();
   private autoTimer: NodeJS.Timeout | null = null;
@@ -742,6 +782,10 @@ export class AppSourceService {
    */
   private applyJournal: ApplyJournal | null | undefined = undefined;
   private applyGen = 0;
+  /** DEPS_REPAIR_FILE as last read or written here; undefined until read. */
+  private depsOwed: boolean | undefined = undefined;
+  /** The safety poll's settle is queued or running: a tick adds no second one. */
+  private pollSettling = false;
   private resultUnusable: string | null = null;
   private wantTimer: NodeJS.Timeout | null = null;
   /**
@@ -826,13 +870,26 @@ export class AppSourceService {
         if (!this.syncWanted) this.wantSync("stale");
       }
       // A kept apply whose receipt couldn't be written yet: written again, in line with every other action.
-      if (this.options.installed && (this.applyJournal?.phase === "kept" || (this.acceptedMove && this.applyJournal !== null))) {
+      // Packages a put-back move still owes: installed again, until they go in.
+      // One at a time: an install can take minutes, and ticks must not pile retries up ahead of the user's actions.
+      if (
+        this.options.installed &&
+        !this.pollSettling &&
+        (this.applyJournal?.phase === "kept" ||
+          (this.acceptedMove && this.applyJournal !== null) ||
+          this.depsOwed === true)
+      ) {
+        this.pollSettling = true;
         this.queue = this.queue.then(() =>
-          this.settleApply(this.options.stellaAppDir, false).then(
-            // Held while the journal stayed: what was kept goes to the fork now.
-            () => this.pushToFork(),
-            (error: unknown) => this.options.log("app-source.apply-settle-failed", { message: errorMessage(error) }),
-          ),
+          this.settleApply(this.options.stellaAppDir, false)
+            .then(
+              // Held while the journal stayed: what was kept goes to the fork now.
+              () => this.pushToFork(),
+              (error: unknown) => this.options.log("app-source.apply-settle-failed", { message: errorMessage(error) }),
+            )
+            .finally(() => {
+              this.pollSettling = false;
+            }),
         );
       }
       this.retrySync();
@@ -1067,6 +1124,7 @@ export class AppSourceService {
     after?: (to: string) => Promise<void>,
     checked?: string,
     recheck?: Recheck,
+    automatic?: Wanted,
   ) {
     if (!isDraftName(name)) throw new PlainFailure("gone", "Unknown draft.");
     const ref = `${DRAFT_REF_PREFIX}${name}`;
@@ -1123,6 +1181,7 @@ export class AppSourceService {
         await after?.(to);
       },
       wanted: { kind: "draft", name, at: Date.now() },
+      ...(automatic ? { automatic } : {}),
     });
   }
 
@@ -1569,7 +1628,9 @@ export class AppSourceService {
     if (!prepared && found?.plan?.kind === "conflict") {
       const modelTried = found.resolve === "model" || Boolean(this.updates.get(version)?.unresolved);
       if (this.waitingOnOther(version, head) || (!modelTried && this.options.modelResolve)) {
-        if ((await this.want(wanted)) === "unsaved") {
+        const saved = await this.want(wanted);
+        if (auto && !this.automaticAllowed(wanted)) throw new AutomaticOff();
+        if (saved === "unsaved") {
           throw new PlainFailure("not-ready", "Couldn't save this update on this computer.");
         }
         this.options.log("app-source.update-wanted", { version: version.slice(0, 12), auto });
@@ -1667,6 +1728,7 @@ export class AppSourceService {
           kind: "apply",
           wanted: source.kind === "upstream" ? source.wanted : undefined,
           label: `${source.kind}:${source.pendingDraft || to.slice(0, 12)}`,
+          automatic: source.automatic ?? source.wanted,
         },
       );
       if (!this.disposed) await this.forgetRejection(cwd, tip);
@@ -1748,17 +1810,49 @@ export class AppSourceService {
     const name = source.pendingDraft;
     let draft = await this.draftOf(cwd, name);
     const current = await this.mergeRecord(cwd);
+    const ownedByRecord = current?.draft === name && current.agent !== null;
     if (draft.state === "worktree") {
-      const running =
-        current?.draft === name && current.agent
-          ? await this.agentRunning(current.agent)
-          : false;
-      if (running !== false) return { background: true };
-      await removeWorktree(cwd, draft.path);
-      this.options.log("app-source.orphaned-draft-dropped", { draft: name });
+      // A draft folder is set aside only once the task working in it is known to have ended (or nobody owns it and it
+      // sat untouched past the merge wait), never under a task that is alive or can't be reached. Set aside, not
+      // deleted: moved whole, with its index and every file, so nothing a task wrote is lost.
+      const owner = await this.draftOwner(cwd, name, current);
+      const running = owner ? await this.agentRunning(owner) : null;
+      // A task the merge record names stays the folder's owner while it can't be reached; only one known just from
+      // the folder's branch (its conversation isn't recorded) falls back to how long the folder sat untouched.
+      const idleMs = running === null && !ownedByRecord ? await this.draftIdleMs(draft.path) : null;
+      if (running !== false && !(idleMs !== null && idleMs >= MERGE_WAIT_MS)) {
+        this.options.log("app-source.merge-draft-kept", {
+          draft: name,
+          reason: running === true ? "working" : ownedByRecord ? "task-unreachable" : owner ? "task-unknown" : "owner-unknown",
+          ...(idleMs !== null ? { idleMs: Math.round(idleMs) } : {}),
+        });
+        return { background: true };
+      }
+      const kept = await this.setDraftFolderAside(cwd, name, draft.path);
+      this.options.log("app-source.orphaned-draft-dropped", {
+        draft: name,
+        why: running === false ? "task-ended" : "untouched",
+        kept,
+      });
       draft = await this.draftOf(cwd, name);
+      // A task that ended before committing anything leaves its branch at HEAD: nothing of its own, so it goes and the
+      // merge starts again (else it would count as a ready draft that is never offered).
+      if (draft.state === "ready" && !source.pendingDraftExists && draft.tip === (await git(cwd, ["rev-parse", "HEAD"]))) {
+        if (await this.dropDraftBranch(cwd, name, draft.tip)) draft = { state: "none" };
+      }
+    } else if (ownedByRecord && draft.state === "none" && current) {
+      // A task started for this draft that hasn't made its folder yet: a second Update never starts another beside it.
+      if ((await this.agentRunning(current.agent!)) !== false) {
+        this.options.log("app-source.merge-draft-kept", { draft: name, reason: "starting" });
+        return { background: true };
+      }
+    } else if (current?.draft === name && current.agent === null && Date.now() - current.since < MERGE_START_GRACE_MS) {
+      // Its task is being started right now (recorded, not yet named): the same.
+      this.options.log("app-source.merge-draft-kept", { draft: name, reason: "dispatching" });
+      return { background: true };
     }
     if (draft.state === "stale" && !source.pendingDraftExists) {
+      await this.keepDraftTip(cwd, name, draft.tip);
       if (!(await this.dropDraftBranch(cwd, name, draft.tip))) {
         // The leftover moved on or is being worked on meanwhile: judged again on the next pass, never deleted unseen.
         throw new PlainFailure("in-progress", `The draft "${name}" changed while it was being replaced.`);
@@ -1788,7 +1882,26 @@ export class AppSourceService {
       }
       // Saved before the task starts: its draft names this change whenever it goes in (read into its apply journal).
       if (source.kind === "remote" && source.change) await this.saveMergedChange(cwd, name, source.change);
-      agent = await dispatch(brief);
+      const automatic = source.automatic ?? source.wanted;
+      const stopped = () => {
+        this.options.log("app-source.auto-update-stopped", { draft: name, at: "dispatch" });
+        return new AutomaticOff();
+      };
+      if (!this.automaticAllowed(automatic)) throw stopped();
+      // The merge is recorded before its task starts: a crash (or a failed write) between the two leaves this draft
+      // known as a merge's, never as a leftover anyone may clear. The task is named once it has started.
+      const before = current;
+      if (!(await this.setMerge(cwd, { draft: name, from: source.kind, tip: "tip" in draft ? draft.tip : "", since: Date.now(), agent: null }))) {
+        throw new PlainFailure("not-ready", "Couldn't record the merge on this computer.");
+      }
+      try {
+        // Judged again after the last wait: automatic updates turned off meanwhile start no task.
+        if (!this.automaticAllowed(automatic)) throw stopped();
+        agent = await dispatch(brief);
+      } catch (error) {
+        await this.setMerge(cwd, before ?? null);
+        throw error;
+      }
       this.options.log("app-source.brief-dispatched", {
         from: source.kind,
         draft: name,
@@ -1839,7 +1952,8 @@ export class AppSourceService {
     const update = [...this.updates.values()].find((entry) => mergeDraftName(entry.version) === record.draft);
     const preparer = update?.preparer;
     if (!update || !preparer || !this.ownsMerge(update.version)) return;
-    if (serverNow() - preparer.at < MERGE_CLAIM_RENEW_MS || Date.now() - record.since > MERGE_WAIT_MS) return;
+    // Renewed for as long as the task is alive, however long it takes (liveness, not age, ends a merge).
+    if (serverNow() - preparer.at < MERGE_CLAIM_RENEW_MS) return;
     this.renewingClaim = true;
     try {
       if ((await this.agentRunning(record.agent)) !== true) return;
@@ -1870,9 +1984,113 @@ export class AppSourceService {
 
   private async setMerge(cwd: string, record: MergeRecord | null) {
     this.merge = record;
-    await writeMergeRecord(await this.commonDir(cwd), record).catch((error: unknown) =>
-      this.options.log("app-source.merge-record-failed", { message: errorMessage(error) }),
+    this.mergeSettledNoted = null;
+    return await writeMergeRecord(await this.commonDir(cwd), record).then(
+      () => true,
+      (error: unknown) => {
+        this.options.log("app-source.merge-record-failed", { message: errorMessage(error) });
+        return false;
+      },
     );
+  }
+
+  /**
+   * The task working on draft `name`: the merge record's while it names that draft, else the agent whose shell made
+   * the draft's branch (`stella-drafts/<name>`, written by the ref hook), looked up in the conversation Stella has open.
+   */
+  private async draftOwner(cwd: string, name: string, record: MergeRecord | null): Promise<DispatchedAgent | null> {
+    if (record?.draft === name && record.agent) return record.agent;
+    const threadId = await this.agentOf(cwd, DRAFT_AGENTS_DIR, name);
+    return threadId ? { conversationId: "", threadId } : null;
+  }
+
+  /**
+   * How long nothing in a draft folder has changed: its git files (index, HEAD, reflog) and every file it changed or
+   * added. Null when that can't be read (judged as in use).
+   */
+  private async draftIdleMs(dir: string): Promise<number | null> {
+    try {
+      const [gitDir, status] = await Promise.all([
+        git(dir, ["rev-parse", "--path-format=absolute", "--git-dir"]),
+        // No optional locks: a plain status refreshes the draft's index, which would read as the folder being in use.
+        gitRaw(dir, ["--no-optional-locks", "status", "--porcelain", "-z", "--untracked-files=all", "--no-renames"]),
+      ]);
+      if (status.code !== 0) return null;
+      const files = [
+        dir,
+        path.join(gitDir, "index"),
+        path.join(gitDir, "HEAD"),
+        path.join(gitDir, "logs", "HEAD"),
+        ...status.stdout
+          .split("\0")
+          .filter((entry) => entry.length > 3)
+          .map((entry) => path.join(dir, entry.slice(3))),
+      ];
+      let newest = 0;
+      for (const file of files) {
+        const stat = await fs.lstat(file).catch(() => null);
+        if (stat) newest = Math.max(newest, stat.mtimeMs);
+      }
+      return newest > 0 ? Math.max(0, Date.now() - newest) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Keeps a leftover merge branch's tip under `refs/stella/kept-drafts/` before it is deleted. */
+  private async keepDraftTip(cwd: string, name: string, tip: string) {
+    const now = Date.now();
+    const kept = await gitRaw(cwd, ["update-ref", `${KEPT_DRAFTS_PREFIX}${name}/${now}`, tip]);
+    if (kept.code !== 0) {
+      this.options.log("app-source.draft-keep-failed", { draft: name, message: kept.stderr.trim() });
+      throw new PlainFailure("not-ready", `Couldn't keep the leftover draft "${name}", so it was left as it is.`);
+    }
+    await this.pruneKeptDrafts(cwd, now);
+  }
+
+  /**
+   * Moves a leftover merge draft folder whole into `<drafts>/.kept/<name>-<ms>` (git keeps it registered, with its own
+   * index, files and ignored files) and detaches its HEAD there, so `draft/<name>` is free for a new task while nothing
+   * the old one left is touched. Throws a temporary failure when it can't be moved (a process holding it open on
+   * Windows, say): then it stays where it is.
+   */
+  private async setDraftFolderAside(cwd: string, name: string, dir: string) {
+    const now = Date.now();
+    const target = path.join(path.dirname(dir), KEPT_DRAFT_FOLDERS, `${name}-${now}`);
+    try {
+      await fs.mkdir(path.dirname(target), { recursive: true });
+      const head = await git(dir, ["rev-parse", "HEAD"]);
+      // The folder's own HEAD (per worktree): its index and files stay as they are.
+      await git(dir, ["update-ref", "--no-deref", "-m", "Stella: set aside, its task ended", "HEAD", head]);
+      const moved = await gitRaw(cwd, ["worktree", "move", dir, target]);
+      if (moved.code !== 0) {
+        // Not moved: back on its branch where it was, as it was.
+        await gitRaw(dir, ["symbolic-ref", "HEAD", `${DRAFT_REF_PREFIX}${name}`]);
+        throw new Error(moved.stderr.trim() || "git worktree move failed");
+      }
+    } catch (error) {
+      this.options.log("app-source.draft-keep-failed", { draft: name, message: errorMessage(error) });
+      throw new PlainFailure("not-ready", `Couldn't set aside the leftover draft "${name}", so it was left as it is.`);
+    }
+    await this.pruneKeptDrafts(cwd, now).catch((error: unknown) =>
+      this.options.log("app-source.kept-drafts-prune-failed", { message: errorMessage(error) }),
+    );
+    return target;
+  }
+
+  private async pruneKeptDrafts(cwd: string, now: number) {
+    const refs = (await gitRaw(cwd, ["for-each-ref", "--format=%(refname)", KEPT_DRAFTS_PREFIX])).stdout
+      .split("\n")
+      .filter(Boolean);
+    for (const ref of refs) {
+      const at = Number(ref.slice(ref.lastIndexOf("/") + 1));
+      if (Number.isFinite(at) && now - at > KEPT_DRAFT_KEEP_MS) await gitRaw(cwd, ["update-ref", "-d", ref]);
+    }
+    for (const tree of await listWorktrees(cwd)) {
+      if (tree.branch || path.basename(path.dirname(tree.path)) !== KEPT_DRAFT_FOLDERS) continue;
+      const at = Number(path.basename(tree.path).slice(path.basename(tree.path).lastIndexOf("-") + 1));
+      if (Number.isFinite(at) && now - at > KEPT_DRAFT_KEEP_MS) await removeWorktree(cwd, tree.path);
+    }
   }
 
   private async mergeStatus(
@@ -1883,7 +2101,10 @@ export class AppSourceService {
     knownRefs?: Map<string, KnownRef>,
   ): Promise<{ record: MergeRecord; status: MergeStatus } | null> {
     const saved = await this.mergeRecord(cwd);
-    if (!saved) return null;
+    if (!saved) {
+      await this.releaseOrphanTasks(cwd, worktreeBranches, knownRefs);
+      return null;
+    }
     const now = Date.now();
     const record = saved.since > now ? { ...saved, since: now } : saved;
     if (record !== saved) await this.setMerge(cwd, record);
@@ -1895,22 +2116,41 @@ export class AppSourceService {
     const worktree = worktreeBranches.has(ref);
     const descendsFromHead = tip !== null && (await this.isAncestorCached(cwd, head, tip));
     const settledByGit = !worktree && tip !== null && (descendsFromHead || record.from !== "draft" || tip !== record.tip);
+    if (!worktree && tip !== null && descendsFromHead) {
+      if (this.mergeDoneSeen?.record !== record) this.mergeDoneSeen = { record, at: now };
+    } else if (this.mergeDoneSeen?.record === record) {
+      this.mergeDoneSeen = null;
+    }
     const status = classifyMerge(record, {
       worktree,
       tip,
       descendsFromHead,
       offered: offered(record.draft),
       agentRunning: record.agent && !settledByGit ? await this.agentRunning(record.agent) : null,
+      doneFor: this.mergeDoneSeen?.record === record ? now - this.mergeDoneSeen.at : 0,
       now,
     });
-    if (!isMerging(status) && this.merge === record) {
+    if (isMerging(status) && this.mergeSettledNoted === record) this.mergeSettledNoted = null;
+    if (!isMerging(status) && this.merge === record && this.mergeSettledNoted !== record) {
       this.options.log("app-source.merge-settled", {
         draft: record.draft,
         status,
         ms: Date.now() - record.since,
+        ...(worktree ? { folderKept: true } : {}),
       });
-      await this.setMerge(cwd, null);
-      if (record.from === "upstream" && status !== "ready") await this.dropAutoWanted();
+      // What the task was started for is released first, and the record (the evidence of it) retired only once that
+      // is on disk: a crash or a failed write in between is released again at the next pass.
+      const released =
+        record.from !== "upstream" || status === "ready" || ((await this.dropAutoWanted()) && (await this.releaseEndedTask(record)));
+      if (released) {
+        if (worktree) {
+          // Its draft folder is still there: the record stays, naming the task, so the folder is only ever set aside
+          // once that task is known to have ended (`dispatchMerge`).
+          this.mergeSettledNoted = record;
+        } else {
+          await this.setMerge(cwd, null);
+        }
+      }
     }
     return { record, status };
   }
@@ -2038,6 +2278,7 @@ export class AppSourceService {
       undo?: ApplySettleSpec["undo"];
       label?: string;
       paths?: string[];
+      automatic?: Wanted;
     },
   ) {
     const paths =
@@ -2169,8 +2410,14 @@ export class AppSourceService {
           throw new PlainFailure("in-progress", `${busyNow} The update will be retried once it finishes.`);
         }
       }
+      // Read with nothing awaited before the move: automatic updates turned off at any point until now (here, on the
+      // account, or still being saved) stop an automatic try; one asked for since goes ahead.
+      if (!this.automaticAllowed(meta?.automatic)) {
+        this.options.log("app-source.auto-update-stopped", { to: to.slice(0, 12), at: "move" });
+        throw new AutomaticOff();
+      }
       if (pausesWatcher) hostSwapHooks.uiBridge?.setWatcherPaused?.(true);
-      await this.moveHead(cwd, from, to, receipt, paths);
+      await this.moveHead(cwd, from, to, receipt, paths, () => this.automaticAllowed(meta?.automatic));
       phase = "moved";
       this.mark("sign");
       // The receipt first; the journal (kept until then) goes only once it is written, so a crash in between is
@@ -2186,6 +2433,8 @@ export class AppSourceService {
       // Zero-restart Host+Main (+ optional pure-JS deps + optional UI) hot swap!
       if (mode === "host-swap" && this.options.swapHostMain) {
         if (install) {
+          // Armed before any package changes; one that can't be armed stops the apply here, nothing installed.
+          await this.armDeps(cwd, { why: `installing ${to.slice(0, 12)}'s packages`, from, to });
           phase = "installing";
           await this.installPureJs(cwd);
           installedDeps = true;
@@ -2265,6 +2514,7 @@ export class AppSourceService {
       if (restart) {
         holding = this.options.beforeRelaunch?.() ?? Promise.resolve(null);
         if (install && !installedDeps) {
+          await this.armDeps(cwd, { why: `installing ${to.slice(0, 12)}'s packages`, from, to });
           phase = "installing";
           await this.install(cwd);
           installedDeps = true;
@@ -2278,6 +2528,8 @@ export class AppSourceService {
             : undefined;
         phase = "kept";
         await this.journalPhase(cwd, "kept");
+        // Kept on the packages installed above: none are owed.
+        if (install) await this.dischargeDeps(cwd, "kept");
         this.options.log("app-source.applied", {
           files: paths.length,
           mode: "restart",
@@ -2470,6 +2722,8 @@ export class AppSourceService {
       await this.journalPhase(cwd, "kept").catch((error: unknown) =>
         this.options.log("app-source.kept-write-failed", { to: spec.to.slice(0, 12), message: errorMessage(error) }),
       );
+      // Accepted on the packages the apply installed: none are owed.
+      if (spec.hasDepChanges) await this.dischargeDeps(cwd, "kept");
       const written = await this.settleReceipt(cwd, spec.from, spec.to, spec.receipt);
       if (spec.receipt?.draft) {
         await this.shareTaskMerge(spec.receipt.draft, spec.to).catch((error: unknown) =>
@@ -2561,19 +2815,33 @@ export class AppSourceService {
     paths: string[],
     installedDeps = false,
   ) {
+    const deps = phase === "installing" || installedDeps;
+    // Armed again before git moves (the apply armed it before installing): from here `from`'s packages must go back in
+    // before anything counts as settled, whatever stops this (an install that fails now, a crash, a launcher that
+    // settles the journal at the next start). A failure to write it again leaves the apply's own record.
+    if (deps) {
+      await this.armDeps(cwd, { why: `apply stopped while ${phase}`, from, to }).catch((error: unknown) =>
+        this.options.log("app-source.deps-repair-record-failed", { message: errorMessage(error) }),
+      );
+    }
+    // Taken back, said before git moves: cut short from here (a kill, a ref lock), the launcher and the next settle put
+    // it back to `from` rather than keep the refused `to` (which a "moved" journal at launch would). A failure to say
+    // it is logged and the put-back goes on: `from` is still better than `to`.
+    await this.journalPhase(cwd, "taking-back").catch((error: unknown) =>
+      this.options.log("app-source.apply-journal-failed", { phase: "taking-back", message: errorMessage(error) }),
+    );
     const left = await this.restoreCheckout(cwd, from, to, `apply stopped while ${phase}`).catch(errorMessage);
-    // Put back: nothing of it is left to publish or settle. Otherwise the journal stays and the next action (or
-    // launch) puts it back before anything else.
+    // Put back: nothing of it is left to publish or settle but the packages owed above. Otherwise the journal stays
+    // and the next action (or launch) puts it back before anything else.
     if (!left) await this.endApply(cwd);
     let reinstalled: boolean | undefined;
-    if ((phase === "installing" || installedDeps) && !left) {
-      reinstalled = await this.install(cwd).then(
-        () => true,
-        (error: unknown) => {
-          this.options.log("app-source.rollback-install-failed", { message: errorMessage(error) });
-          return false;
-        },
-      );
+    if (deps && !left) {
+      // A failure keeps the record: every launch, action and safety poll installs again until it goes in.
+      // Installed whether or not a record is there to say so.
+      reinstalled = await this.repairDeps(cwd, "rollback", true).catch((error: unknown) => {
+        this.options.log("app-source.rollback-install-failed", { message: errorMessage(error) });
+        return false;
+      });
     }
     let renderer: string | undefined;
     if (phase === "swapping") {
@@ -2813,7 +3081,14 @@ export class AppSourceService {
    * checkout is then put back to `from` at once (paths with edits of their own are left alone), or by the next
    * action or launch if it can't be yet. Either way the try fails as temporary and is tried again.
    */
-  private async moveHead(cwd: string, from: string, to: string, receipt?: Receipt, changedPaths?: string[]) {
+  private async moveHead(
+    cwd: string,
+    from: string,
+    to: string,
+    receipt?: Receipt,
+    changedPaths?: string[],
+    stillWanted?: () => boolean,
+  ) {
     this.refuseInCheckout();
     this.assertLive(`move the checkout to ${to.slice(0, 12)}`);
     const dirty = await this.dirtyPaths(cwd, from, to, changedPaths);
@@ -2828,6 +3103,13 @@ export class AppSourceService {
       at: Date.now(),
       ...(receipt ? { receipt } : {}),
     });
+    // The last point before git moves anything (an automatic try whose switch went off during the waits above): its
+    // journal goes again, nothing having moved.
+    if (stillWanted && !stillWanted()) {
+      await this.endApply(cwd);
+      this.options.log("app-source.auto-update-stopped", { to: to.slice(0, 12), at: "git" });
+      throw new AutomaticOff();
+    }
     const moved = await gitRaw(cwd, ["merge", "--ff-only", to]);
     if (moved.code !== 0) {
       const message = moved.stderr.trim() || moved.stdout.trim() || "git merge failed";
@@ -3090,6 +3372,126 @@ export class AppSourceService {
     );
   }
 
+  private readonly ownGitDirs = new Map<string, string>();
+
+  /**
+   * In this checkout's own git dir, not the common one: node_modules belongs to one worktree, and a linked worktree
+   * (another installed Stella, a draft) must never install for, or clear, another's packages.
+   */
+  private async depsRepairFile(cwd: string) {
+    let dir = this.ownGitDirs.get(cwd);
+    if (!dir) {
+      dir = await git(cwd, ["rev-parse", "--absolute-git-dir"]);
+      this.ownGitDirs.set(cwd, dir);
+    }
+    return path.join(dir, DEPS_REPAIR_FILE);
+  }
+
+  /** The repair owed, from disk (the Kernel writes it too); unknown (unreadable) throws, and callers take it as owed. */
+  private async readDepsRepair(cwd: string): Promise<DepsRepair | null> {
+    const file = await this.depsRepairFile(cwd);
+    let raw: string;
+    try {
+      raw = await fs.readFile(file, "utf8");
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+        this.depsOwed = false;
+        return null;
+      }
+      this.depsOwed = true;
+      throw error;
+    }
+    this.depsOwed = true;
+    let saved: Partial<DepsRepair> | null = null;
+    try {
+      saved = JSON.parse(raw) as Partial<DepsRepair>;
+    } catch {
+      // Half a record is still a record: what it owes is the same install.
+    }
+    return {
+      at: typeof saved?.at === "number" ? saved.at : 0,
+      why: typeof saved?.why === "string" ? saved.why : "unknown",
+      ...(typeof saved?.from === "string" ? { from: saved.from } : {}),
+      ...(typeof saved?.to === "string" ? { to: saved.to } : {}),
+    };
+  }
+
+  private async depsRepairOwed(cwd: string) {
+    return (await this.readDepsRepair(cwd)) !== null;
+  }
+
+  /**
+   * Durable before packages or git change: from here until the move is kept on its packages or an install at HEAD
+   * succeeds, packages are owed. Throws if it can't be saved.
+   */
+  private async armDeps(cwd: string, repair: Omit<DepsRepair, "at">) {
+    this.assertLive("record the packages an apply may leave owed");
+    const file = await this.depsRepairFile(cwd);
+    const staging = `${file}.${process.pid}.tmp`;
+    await fs.writeFile(staging, JSON.stringify({ ...repair, at: Date.now() } satisfies DepsRepair));
+    await fs.rename(staging, file);
+    this.depsOwed = true;
+    this.applyGen += 1;
+  }
+
+  /** The move was kept on the packages it installed: nothing is owed. A failure leaves an install for the next settle. */
+  private async dischargeDeps(cwd: string, why: string) {
+    try {
+      await fs.rm(await this.depsRepairFile(cwd), { force: true });
+      this.depsOwed = false;
+      this.applyGen += 1;
+    } catch (error) {
+      this.options.log("app-source.deps-repair-clear-failed", { why, message: errorMessage(error) });
+    }
+  }
+
+  /**
+   * Installs HEAD's packages if they are owed (or always, with `force`); true once none are owed. The record goes only
+   * after an install that succeeded with HEAD unchanged, and only if nothing recorded a newer one meanwhile.
+   */
+  private async repairDeps(cwd: string, why: string, force = false): Promise<boolean> {
+    let owed: DepsRepair | null;
+    try {
+      owed = await this.readDepsRepair(cwd);
+    } catch (error) {
+      this.options.log("app-source.deps-repair-unreadable", { message: errorMessage(error) });
+      if (!force) return false;
+      owed = { at: -1, why: "unreadable record" };
+    }
+    if (!owed && !force) return true;
+    owed ??= { at: -1, why: "nothing recorded" };
+    this.assertLive(`install the packages a put-back owes (${why})`);
+    const head = await git(cwd, ["rev-parse", "HEAD"]);
+    const startedAt = Date.now();
+    try {
+      await this.install(cwd);
+    } catch (error) {
+      this.options.log("app-source.deps-repair-failed", {
+        head: head.slice(0, 12),
+        owedFor: owed.why.slice(0, 200),
+        why,
+        message: errorMessage(error),
+      });
+      return false;
+    }
+    if ((await git(cwd, ["rev-parse", "HEAD"])) !== head) {
+      this.options.log("app-source.deps-repair-failed", { head: head.slice(0, 12), why, message: "HEAD moved during the install" });
+      return false;
+    }
+    const now = await this.readDepsRepair(cwd).catch(() => owed);
+    if (now && owed.at !== -1 && now.at !== owed.at) return false;
+    await fs.rm(await this.depsRepairFile(cwd), { force: true });
+    this.depsOwed = false;
+    this.applyGen += 1;
+    this.options.log("app-source.deps-repaired", {
+      head: head.slice(0, 12),
+      owedFor: owed.why.slice(0, 200),
+      why,
+      ms: Date.now() - startedAt,
+    });
+    return true;
+  }
+
   /**
    * Settles an apply that was left unfinished: a torn or unfinished move, or one whose take-back didn't finish, goes
    * back to `from`. At launch, a move that went in and that Stella was started on (it was being kept, or relaunched
@@ -3102,7 +3504,9 @@ export class AppSourceService {
     // settled or taken back the move since this service last wrote it.
     this.applyJournal = undefined;
     const journal = await this.readApplyJournal(cwd);
-    if (!journal) return true;
+    // Packages still owed (armed before the apply installed any) are installed at HEAD before this counts as settled,
+    // whichever way the move went: Kernel rollbacks and launchers leave no journal behind for them.
+    if (!journal) return this.repairDeps(cwd, launch ? "launch" : "settle");
     const head = await git(cwd, ["rev-parse", "HEAD"]);
     const { from, to, phase } = journal;
     const accepted = this.acceptedMove?.from === from && this.acceptedMove.to === to && head === to;
@@ -3121,7 +3525,7 @@ export class AppSourceService {
         settled: written,
         ...(journal.receipt ? { receipt: written } : {}),
       });
-      return written;
+      return written && (await this.repairDeps(cwd, launch ? "launch" : "settle"));
     }
     let left: string | null;
     if (head === from) {
@@ -3160,7 +3564,7 @@ export class AppSourceService {
       settled: !left,
       ...(left ? { left } : {}),
     });
-    return !left;
+    return !left && (await this.repairDeps(cwd, launch ? "launch" : "settle"));
   }
 
   /**
@@ -3203,6 +3607,8 @@ export class AppSourceService {
   private async acceptedHead(cwd: string) {
     const gen = this.applyGen;
     if ((await this.readApplyJournal(cwd).catch(() => "unknown" as const)) !== null) return null;
+    // Packages still owed: HEAD isn't what this computer can run yet.
+    if (await this.depsRepairOwed(cwd).catch(() => true)) return null;
     const head = await git(cwd, ["rev-parse", "HEAD"]);
     if (gen !== this.applyGen || this.applyJournal) return null;
     return head;
@@ -3781,21 +4187,35 @@ export class AppSourceService {
       if (replaces && !sameWanted(seen, replaces)) return "skipped";
       if (await this.movesBack(seen, entry)) return "skipped";
       let raced = false;
+      let off = false;
       const saved = await this.saveIntent((intent) => {
         if (!sameWanted(slotOf(intent, entry), seen)) {
           raced = true;
           return;
         }
+        // An automatic entry isn't saved once automatic updates are off: it would hold "adding" with nothing to do.
+        if (!this.automaticAllowed(entry, intent)) {
+          off = true;
+          return false;
+        }
+        // Never downgraded: a version asked for (here or on the account) stays asked for when an automatic try of it
+        // saves its progress (`task`), so turning automatic updates off never drops the user's request.
+        const asked = intent.wanted.find(
+          (other): other is VersionWanted =>
+            entry.kind === "version" && entry.auto === true && other.kind === "version" && other.version === entry.version && !other.auto,
+        );
+        const saving: Wanted = asked && entry.kind === "version" ? { ...asked, ...(entry.task ? { task: true as const } : {}) } : entry;
         intent.wanted = [
           ...intent.wanted.filter((other) =>
             entry.kind === "version"
               ? other.kind !== "version"
               : !(other.kind === "draft" && other.name === entry.name),
           ),
-          entry,
+          saving,
         ];
       });
       if (!saved) return "unsaved";
+      if (off) return "skipped";
       if (!raced) return "saved";
     }
     return "unsaved";
@@ -4282,7 +4702,19 @@ export class AppSourceService {
       const pending = current.wanted.find(
         (entry): entry is Extract<Wanted, { kind: "version" }> => entry.kind === "version",
       );
-      if (!wanted || pending?.version === wanted.version) return;
+      if (!wanted) return;
+      if (pending?.version === wanted.version) {
+        // Asked for on the account while an automatic update was taking it: it is the user's request from now on (kept
+        // through turning automatic updates off), with the progress the automatic try made (`task`).
+        if (pending.auto) {
+          const { auto: _auto, ...asked } = pending;
+          current.wanted = [
+            ...current.wanted.filter((entry) => entry.kind !== "version"),
+            { ...asked, from: { deviceId: wanted.deviceId, device: wanted.device } },
+          ];
+        }
+        return;
+      }
       current.wanted = [
         ...current.wanted.filter((entry) => entry.kind !== "version"),
         {
@@ -4528,6 +4960,7 @@ export class AppSourceService {
         approved = to;
         const restart = to ? await this.disrupts(to).catch(() => true) : true;
         const moment = await this.quietMoment(restart);
+        if (auto && !this.automaticAllowed(tried)) return;
         if (!moment) {
           this.wantTimer = setTimeout(() => void attempt(), AUTO_UPDATE_POLL_MS);
           this.wantTimer.unref?.();
@@ -4548,6 +4981,8 @@ export class AppSourceService {
         ok: result.ok,
         ...(result.ok ? {} : { error: result.error }),
       });
+      // Automatic updates were turned off while it ran: stopped, not failed (the switch already dropped the entry).
+      if (!result.ok && auto && !this.automaticAllowed(tried)) return;
       if (result.ok) {
         this.wantRetry.delete(label);
       } else if (RETRYABLE.has(result.reason ?? "unexpected")) {
@@ -4657,7 +5092,11 @@ export class AppSourceService {
     const journal = this.applyJournal;
     // Undefined: not read yet (a move a crash left may still be put back at launch).
     return (
-      !this.disposed && !this.handoverPending && !this.busy && (journal === null || journal?.phase === "kept")
+      !this.disposed &&
+      !this.handoverPending &&
+      !this.busy &&
+      this.depsOwed !== true &&
+      (journal === null || journal?.phase === "kept")
     );
   }
 
@@ -4752,6 +5191,8 @@ export class AppSourceService {
     if (installsItself(record)) {
       const restart = await this.disrupts(record.to).catch(() => null);
       const moment = restart === null ? null : await this.quietMoment(restart);
+      // Turned off while the moment was judged (that can wait on a reply): this try ends here, nothing counted.
+      if (!this.autoUpdateOn()) return false;
       if (!moment) {
         if (!this.disposed) {
           this.autoUpdateTimer = setTimeout(() => this.runAutoUpdate(version), AUTO_UPDATE_POLL_MS);
@@ -4779,6 +5220,7 @@ export class AppSourceService {
       await this.settleAuto(version, result);
       return true;
     }
+    if (!this.autoUpdateOn()) return false;
     this.options.log("app-source.auto-merge", { version: version.slice(0, 12), draft: offer.draft ?? null });
     if (offer.draft) {
       const saved = await this.want(entry).catch(() => "unsaved" as const);
@@ -4810,6 +5252,19 @@ export class AppSourceService {
       // looks temporary from a torn-down generation, and Stella would take the same broken update again.
       return;
     }
+    if (!this.autoUpdateOn() && (!result.ok || result.background === true)) {
+      // Stopped by the switch, failed while it went off, or only handed to a merge task whose entry the switch then
+      // dropped: neither done nor a failure. Taken up afresh once automatic updates are on again.
+      this.options.log("app-source.auto-update-stopped", { version: version.slice(0, 12), at: "settle" });
+      if (this.intent?.autoTaking === version) {
+        await this.saveIntent((intent) => {
+          if (intent.autoTaking === version) intent.autoTaking = null;
+        });
+      }
+      this.autoTaking = null;
+      void this.refresh();
+      return;
+    }
     if (!result.ok && RETRYABLE.has(result.reason ?? "unexpected")) {
       const failures = (this.autoRetry.get(version)?.failures ?? 0) + 1;
       const inMs = retryInMs(failures);
@@ -4836,12 +5291,67 @@ export class AppSourceService {
     this.considerAutoUpdate(this.state);
   }
 
+  /**
+   * A merge task started for an Update asked for here (or on the account) ended without a draft that can go in: its
+   * entry goes, so Update and the clash show again for the user to retry, rather than "adding" with nothing at work.
+   * Only the entry that task was started for: one asked for after it started, or for another version, stays.
+   */
+  private async releaseEndedTask(record: MergeRecord) {
+    let released: string | null = null;
+    const saved = await this.saveIntent((intent) => {
+      const kept = intent.wanted.filter((entry) => {
+        const ended =
+          entry.kind === "version" &&
+          entry.task === true &&
+          !entry.auto &&
+          mergeDraftName(entry.version) === record.draft &&
+          entry.at <= record.since;
+        if (ended) released = entry.version;
+        return !ended;
+      });
+      if (kept.length === intent.wanted.length) return false;
+      intent.wanted = kept;
+    });
+    if (saved && released) {
+      this.options.log("app-source.merge-task-ended", { draft: record.draft, version: (released as string).slice(0, 12) });
+    }
+    return saved;
+  }
+
+  /**
+   * An Update entry that had its merge task (`task`) but has no merge record, draft branch or draft folder left (a
+   * crash between retiring one and releasing the other, on a desktop before this was ordered): released like an ended
+   * task, so Update shows again instead of "adding" with nothing at work.
+   */
+  private async releaseOrphanTasks(cwd: string, worktreeBranches: Set<string | null>, knownRefs?: Map<string, KnownRef>) {
+    const orphans: string[] = [];
+    for (const entry of this.intent?.wanted ?? []) {
+      if (entry.kind !== "version" || entry.task !== true || entry.auto) continue;
+      const ref = `${DRAFT_REF_PREFIX}${mergeDraftName(entry.version)}`;
+      if (worktreeBranches.has(ref)) continue;
+      const exists = knownRefs
+        ? knownRefs.has(ref)
+        : (await gitRaw(cwd, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`])).code === 0;
+      if (!exists) orphans.push(entry.version);
+    }
+    if (orphans.length === 0 || (await this.mergeRecord(cwd))) return;
+    const saved = await this.saveIntent((intent) => {
+      const kept = intent.wanted.filter(
+        (entry) => !(entry.kind === "version" && entry.task === true && !entry.auto && orphans.includes(entry.version)),
+      );
+      if (kept.length === intent.wanted.length) return false;
+      intent.wanted = kept;
+    });
+    if (saved) this.options.log("app-source.merge-task-orphan-released", { versions: orphans.map((v) => v.slice(0, 12)) });
+  }
+
   private async dropAutoWanted() {
-    if (!(await this.loadIntent()).wanted.some((entry) => entry.kind === "version" && entry.auto)) return;
-    await this.saveIntent((intent) => {
+    if (!(await this.loadIntent()).wanted.some((entry) => entry.kind === "version" && entry.auto)) return true;
+    const saved = await this.saveIntent((intent) => {
       intent.wanted = intent.wanted.filter((entry) => !(entry.kind === "version" && entry.auto));
     });
-    this.options.log("app-source.auto-merge-dropped", {});
+    if (saved) this.options.log("app-source.auto-merge-dropped", {});
+    return saved;
   }
 
   /**
@@ -4852,6 +5362,14 @@ export class AppSourceService {
     if (!this.options.installed) {
       return { ok: false, error: checkoutRefusal().message, reason: "unavailable" };
     }
+    // Off holds from the moment it is asked for, before the account or the disk has it: an automatic try judged
+    // meanwhile stops at its next step rather than going in after the user said no.
+    if (!on) {
+      this.autoUpdateTurningOff += 1;
+      if (this.autoUpdateTimer) clearTimeout(this.autoUpdateTimer);
+      this.autoUpdateTimer = null;
+    }
+    let ok = false;
     const run = this.autoUpdateWrites.then(async (): Promise<AppSourceActionResult> => {
       const baseUrl = this.backendUrl();
       let savedToAccount = false;
@@ -4877,17 +5395,39 @@ export class AppSourceService {
         return { ok: false, error: "Could not save automatic update preference.", reason: "unexpected" };
       }
       this.options.log("app-source.auto-update-set", { on, account: savedToAccount });
+      ok = true;
       return { ok: true };
     });
     this.autoUpdateWrites = run.then(
       () => undefined,
       () => undefined,
     );
-    return await run;
+    try {
+      return await run;
+    } finally {
+      if (!on) {
+        this.autoUpdateTurningOff -= 1;
+        // Not saved: automatic updates stay as they were, and what they were doing is judged again.
+        if (!ok) void this.refresh();
+      }
+    }
   }
 
   private autoUpdateOn() {
+    if (this.autoUpdateTurningOff > 0) return false;
     return this.accountAutoUpdate ?? this.intent?.autoUpdate ?? true;
+  }
+
+  /**
+   * Whether a try may still go ahead for `entry`: anything that isn't an automatic update may; an automatic one only
+   * while automatic updates are on, or once its version was asked for since (Update pressed here or on the account).
+   */
+  private automaticAllowed(entry: Wanted | undefined, intent = this.intent) {
+    if (!entry || entry.kind !== "version" || !entry.auto) return true;
+    if (this.autoUpdateOn()) return true;
+    return Boolean(
+      intent?.wanted.some((other) => other.kind === "version" && other.version === entry.version && !other.auto),
+    );
   }
 
   /** Keeps this computer's copy of the switch and stops what automatic updates had started once it is off. */
@@ -4898,7 +5438,13 @@ export class AppSourceService {
     });
     if (!saved && this.accountAutoUpdate === null) return false;
     if (!on) {
-      await this.dropAutoWanted();
+      // What automatic updates had under way stops, and isn't done: once they are back on, it is taken up again.
+      await this.saveIntent((intent) => {
+        const stopped = intent.wanted.flatMap((entry) => (entry.kind === "version" && entry.auto ? [entry.version] : []));
+        if (stopped.length === 0) return false;
+        intent.wanted = intent.wanted.filter((entry) => !(entry.kind === "version" && entry.auto));
+        intent.autoDone = intent.autoDone.filter((version) => !stopped.includes(version));
+      });
       if (this.autoUpdateTimer) clearTimeout(this.autoUpdateTimer);
       this.autoUpdateTimer = null;
     }
@@ -5159,6 +5705,7 @@ export class AppSourceService {
         (to) => this.noteArrived(entry, to),
         checked ?? undefined,
         checked === undefined ? undefined : "moment",
+        entry,
       ),
     );
   }

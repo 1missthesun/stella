@@ -200,6 +200,31 @@ export const releaseTimeLabel = (
 
 export const stellaReleases: readonly StellaRelease[] = [
   {
+    date: "2026-12-04",
+    at: "2026-12-04T09:56:46Z",
+    release: 82,
+    title: "Cloud tasks in two seconds, and a much faster desktop",
+    summary: "Cloud tasks start in about two seconds with a clean workspace, the desktop draws, scrolls and opens views far faster, and many small things work the way you'd expect.",
+    tags: ["Improvements", "Fixes"],
+    demos: [
+      { id: "view-speed", label: "Two replies' View cards are pressed at once, slowed down 10 times: Stella #82 draws the View after 24 ms, before it took 250 ms." },
+      { id: "cloud-start", label: "A request sent to the cloud: the reply's task card says it's starting, and 1.8 seconds after the send it's working in the cloud." },
+      { id: "local-dictation", label: "Dictating in the message box; pressing stop puts the words in the box 121 ms later, transcribed on this computer." },
+    ],
+    highlights: [
+      "Cloud tasks now start in about 2 seconds with a clean workspace. Each task keeps its own files between turns, and earlier tasks' files stay searchable for 30 days after last use; keep anything permanent in Drive.",
+      "The desktop draws with less work on your graphics card, opens views up to 10 times faster, and handles big files, PDFs and long chats with far less memory.",
+      "No more pause after Start chatting, and on Hyprland the window keeps its layout while you resize it.",
+    ],
+    more: [
+      "Your phone and computer talk to each other much faster, and Drive transfers between them are quicker.",
+      "Cloud agents can be given a bigger container when a task needs one.",
+      "The notification bell keeps every notification and opens What's new; the file viewer opens bigger; the models menu shows where Stella works.",
+      "Long links wrap inside chat bubbles, dictated messages keep their files, and a message sent as a reply lands still shows Stella working.",
+      "A question from Ask Stella on stella.sh opens straight in the app.",
+    ],
+  },
+  {
     date: "2026-12-03",
     at: "2026-12-04T04:30:40Z",
     release: 81,

@@ -170,11 +170,9 @@ export class MeetingCaptureController {
       return { ok: false, reason: daemon.reason ?? "daemon-failed" };
     }
 
+    // System audio needs Screen Recording; without it the helper records the microphone alone.
     if (!hasMacPermission("screen", false)) {
-      const result = await requestMacPermission("screen");
-      if (!result.granted) {
-        return { ok: false, reason: "needs-screen-permission" };
-      }
+      await requestMacPermission("screen").catch(() => undefined);
     }
 
     if (process.platform === "darwin" && !this.getMicPermission()) {

@@ -14,6 +14,9 @@ import { openCloudAppPanel } from "@/features/cloud/open-cloud-app-panel";
 import type { DisplayTabKind } from "@/features/workspace-display/types";
 import { DisplayTabIcon } from "../../features/workspace-display/icons";
 import { LibraryRows } from "../../apps/LibraryRows";
+import { BUILT_IN_APPS } from "../../apps/built-in-apps";
+import { useEmailFeature } from "@/features/email/email-feature";
+import { useT } from "@/shared/i18n";
 import { openIndexedView } from "../../apps/open-indexed-view";
 import { useIndexedViews, viewKindOf } from "../../apps/view-kind";
 import { useViewIcon } from "../../views/ViewRenderer";
@@ -268,6 +271,10 @@ function AppsPopoverBody({ onClose }: { onClose: () => void }) {
   const viewer = useFileViewer();
   const { tabs: displayItems } = useDisplayTabList();
   const tray = useMinimizedTray();
+  const tr = useT();
+  const emailOn = useEmailFeature();
+  const activeSection = useActiveSidebarSection();
+  const builtIns = BUILT_IN_APPS.filter((app) => app.section !== "email" || emailOn);
 
   const openPath = useMemo(() => {
     const active = displayItems.find((d) => d.id === viewer.fileId);
@@ -319,29 +326,40 @@ function AppsPopoverBody({ onClose }: { onClose: () => void }) {
           minimizedTray.openSection("apps");
         }}
       />
-      {!hasAny ? (
-        <EmptyState id="dock-apps-empty" motif="apps" size="compact" title="No apps or views yet" body="Ask Stella to build an app or report." />
-      ) : (
-        <col w="full" maxH={320} scrollY gap={1}>
-          {viewRows(appsList)}
-          {cloudApps.apps.map((app) => (
-            <PopoverItem
-              key={app.appId}
-              id={`dock-cloud-app-${app.appId}`}
-              icon={Icons.stella.AppWindowMac}
-              title={app.title}
-              onPress={() => {
-                onClose();
-                openCloudAppPanel(app);
-              }}
-            />
-          ))}
-          {(appsList.length > 0 || cloudApps.apps.length > 0) && viewsList.length > 0 ? (
-            <box w="full" h={1} my={4} fill={l.sep} />
-          ) : null}
-          {viewRows(viewsList)}
-        </col>
-      )}
+      <col w="full" maxH={320} scrollY gap={1}>
+        {builtIns.map((app) => (
+          <PopoverItem
+            key={app.section}
+            id={`dock-built-in-${app.section}`}
+            icon={app.icon}
+            title={tr(app.labelKey)}
+            meta={activeSection === app.section ? "Open" : undefined}
+            active={activeSection === app.section}
+            onPress={() => {
+              onClose();
+              minimizedTray.openSection(app.section);
+            }}
+          />
+        ))}
+        {hasAny ? <box w="full" h={1} my={4} fill={l.sep} /> : null}
+        {viewRows(appsList)}
+        {cloudApps.apps.map((app) => (
+          <PopoverItem
+            key={app.appId}
+            id={`dock-cloud-app-${app.appId}`}
+            icon={Icons.stella.AppWindowMac}
+            title={app.title}
+            onPress={() => {
+              onClose();
+              openCloudAppPanel(app);
+            }}
+          />
+        ))}
+        {(appsList.length > 0 || cloudApps.apps.length > 0) && viewsList.length > 0 ? (
+          <box w="full" h={1} my={4} fill={l.sep} />
+        ) : null}
+        {viewRows(viewsList)}
+      </col>
     </col>
   );
 }

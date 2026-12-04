@@ -27,7 +27,13 @@
       "moveFailed": "यह व्यू नहीं ले जाया जा सका।",
       "viewsEmptyTitle": "अभी कोई व्यू नहीं",
       "viewsEmptyBody": "Stella की बनाई रिपोर्ट, तुलनाएँ और दूसरे व्यूज़ यहाँ रखे जाते हैं।",
-      "emptyBodyWithViews": "Stella से अपने लिए ऐप बनाने को कहें, या अपने किसी व्यू को ऐप्स में जोड़ें।"
+      "emptyBodyWithViews": "Stella से अपने लिए ऐप बनाने को कहें, या अपने किसी व्यू को ऐप्स में जोड़ें।",
+      "builtIn": {
+        "heading": "बिल्ट-इन",
+        "email": "ईमेल",
+        "music": "संगीत",
+        "meetings": "मीटिंग"
+      }
     },
     "chat": {
       "activityPill": {
@@ -771,6 +777,7 @@
       "pillLeadClaudeChatGpt": "क्या आपके पास Claude या ChatGPT है?",
       "pillAction": "अपना प्लान जोड़ें",
       "continue": "मैंने {plan} जोड़ दिया। आगे बढ़ो।",
+      "continueUpgraded": "मैंने {plan} ले लिया है। आगे बढ़ो।",
       "orConnect": "Or connect a plan you already have",
       "orConnectChatGpt": "Or connect your ChatGPT plan",
       "planReady": "Your {plan} plan is active.",
@@ -3147,6 +3154,8 @@
         "noLink": "ऐसा लिंक शेयर करें जो इस व्यू को किसी भी ब्राउज़र में चलाए। विज़िटर जो सेव करते हैं, वह उनके अपने ब्राउज़र में रहता है।",
         "makePrivateLink": "निजी लिंक",
         "madeWithStella": "Stella से बनाया गया",
+        "makeYourOwn": "अपना बनाएँ",
+        "makeYourOwnAsk": "मेरे लिए “{title}” की अपनी कॉपी बनाओ: {url}",
         "live": "व्यू लाइव है",
         "publicLink": "व्यू का सार्वजनिक लिंक"
       }
@@ -4165,6 +4174,92 @@
       "pairingUnfinished": "पेयरिंग पूरी नहीं हुई।",
       "saveFailed": "इसे इस डिवाइस पर सेव नहीं किया जा सका। फिर से कोशिश करें।",
       "readFailed": "इस डिवाइस की पेयरिंग पढ़ी नहीं जा सकीं। फिर से कोशिश करें।"
+    }
+  },
+  "music": {
+    "title": "संगीत",
+    "genresHeading": "शैलियाँ",
+    "pickGenre": "एक शैली चुनें और संगीत चलता रहेगा।",
+    "makingFirst": "आपका पहला गाना बन रहा है…",
+    "makingNext": "अगला गाना बन रहा है…",
+    "play": "चलाएँ",
+    "pause": "रोकें",
+    "skip": "अगला गाना",
+    "steerLabel": "दिशा दें",
+    "steerPlaceholder": "बारिश की रात, ज़्यादा पियानो, बिना आवाज़…",
+    "recent": "चलाए गए",
+    "problem": {
+      "signIn": "संगीत शुरू करने के लिए साइन इन करें। Stella हर गाना आपके लिए बनाती है।",
+      "plan": "संगीत सशुल्क प्लान के साथ मिलता है।",
+      "limit": "आप अभी के लिए उपयोग सीमा तक पहुँच गए हैं।",
+      "seePlans": "प्लान देखें",
+      "failed": "अगला गाना नहीं आया।",
+      "retry": "फिर से कोशिश करें"
+    },
+    "genres": {
+      "lofi": "लो-फ़ाई",
+      "ambient": "एम्बिएंट",
+      "jazz": "जैज़",
+      "electronic": "इलेक्ट्रॉनिक",
+      "hiphop": "हिप-हॉप",
+      "pop": "पॉप",
+      "rock": "रॉक",
+      "rnb": "आर एंड बी",
+      "classical": "शास्त्रीय",
+      "synthwave": "सिंथवेव",
+      "acoustic": "अकूस्टिक",
+      "cinematic": "सिनेमाई"
+    }
+  },
+  "meetings": {
+    "title": "मीटिंग",
+    "start": "रिकॉर्डिंग शुरू करें",
+    "starting": "शुरू हो रहा है…",
+    "emptyTitle": "नोट्स जो खुद लिख जाते हैं",
+    "emptyBody": "Stella इसी कंप्यूटर पर मीटिंग रिकॉर्ड करती है, कॉल में कोई बॉट नहीं जुड़ता। साथ-साथ कुछ शब्द लिखते जाएँ; जब आप रोकेंगे, तो वह उन्हें और ट्रांसक्रिप्ट को साफ़-सुथरे नोट्स में बदल देगी।",
+    "today": "आज",
+    "yesterday": "कल",
+    "minutes": "{count} मिनट",
+    "untitled": "मीटिंग",
+    "transcribing": "ट्रांसक्राइब हो रहा है…",
+    "transcribeWaiting": "ट्रांसक्रिप्शन दोबारा कोशिश करने का इंतज़ार कर रहा है",
+    "writing": "नोट्स लिखे जा रहे हैं…",
+    "notWritten": "नोट्स नहीं लिखे गए",
+    "failedWithReason": "नोट्स नहीं लिखे गए: {reason}",
+    "tryAgain": "फिर से कोशिश करें",
+    "sourcesBoth": "माइक्रोफ़ोन और कंप्यूटर की आवाज़",
+    "sourcesMic": "सिर्फ़ माइक्रोफ़ोन",
+    "sourcesSystem": "सिर्फ़ कंप्यूटर की आवाज़",
+    "pause": "रोकें",
+    "resume": "फिर शुरू करें",
+    "paused": "रुका हुआ",
+    "stop": "बंद करें",
+    "notesLabel": "मीटिंग नोट्स",
+    "notesPlaceholder": "साथ-साथ नोट्स लिखें…",
+    "transcript": "ट्रांसक्रिप्ट",
+    "transcriptEmpty": "लोगों के बोलते ही शब्द यहाँ दिखते हैं।",
+    "transcriptNone": "कुछ भी ट्रांसक्राइब नहीं हुआ।",
+    "you": "आप",
+    "others": "अन्य",
+    "yourNotes": "आपके नोट्स",
+    "ownNotesPlaceholder": "नोट्स जोड़ें",
+    "nothingHeard": "इस मीटिंग में कुछ सुनाई नहीं दिया।",
+    "askStella": "Stella से पूछें",
+    "askPrompt": "मेरी मीटिंग “{title}” के बारे में: ",
+    "more": "और",
+    "rewrite": "नोट्स दोबारा लिखें",
+    "copy": "नोट्स कॉपी करें",
+    "showFolder": "फ़ोल्डर में दिखाएँ",
+    "delete": "मीटिंग हटाएँ",
+    "deleteConfirm": "यह मीटिंग, इसके नोट्स और ट्रांसक्रिप्ट हटाएँ?",
+    "deleteAction": "हटाएं",
+    "cancel": "रद्द करें",
+    "error": {
+      "unavailable": "इस कंप्यूटर पर रिकॉर्डिंग उपलब्ध नहीं है।",
+      "noAudio": "न माइक्रोफ़ोन और न ही कंप्यूटर की आवाज़ रिकॉर्ड हो सकी।",
+      "noRecorder": "रिकॉर्डिंग के लिए इस कंप्यूटर पर PipeWire या PulseAudio चाहिए।",
+      "needsPermission": "Stella को माइक्रोफ़ोन इस्तेमाल करने की अनुमति चाहिए।",
+      "failed": "रिकॉर्डिंग शुरू नहीं हो सकी। फिर से कोशिश करें।"
     }
   }
 }

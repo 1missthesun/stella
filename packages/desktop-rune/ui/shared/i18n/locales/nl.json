@@ -27,7 +27,13 @@
       "moveFailed": "Kan deze weergave niet verplaatsen.",
       "viewsEmptyTitle": "Nog geen weergaven",
       "viewsEmptyBody": "Rapporten, vergelijkingen en andere weergaven die Stella maakt, worden hier bewaard.",
-      "emptyBodyWithViews": "Vraag Stella een app voor je te bouwen, of voeg een van je weergaven toe aan Apps."
+      "emptyBodyWithViews": "Vraag Stella een app voor je te bouwen, of voeg een van je weergaven toe aan Apps.",
+      "builtIn": {
+        "heading": "Ingebouwd",
+        "email": "E-mail",
+        "music": "Muziek",
+        "meetings": "Vergaderingen"
+      }
     },
     "chat": {
       "activityPill": {
@@ -771,6 +777,7 @@
       "pillLeadClaudeChatGpt": "Heb je Claude of ChatGPT?",
       "pillAction": "Koppel je abonnement",
       "continue": "Ik heb {plan} gekoppeld. Ga verder.",
+      "continueUpgraded": "Ik heb nu {plan}. Ga verder.",
       "orConnect": "Or connect a plan you already have",
       "orConnectChatGpt": "Or connect your ChatGPT plan",
       "planReady": "Your {plan} plan is active.",
@@ -3147,6 +3154,8 @@
         "noLink": "Deel een link die deze weergave in elke browser draait. Wat bezoekers opslaan, blijft in hun eigen browser.",
         "makePrivateLink": "Privélink",
         "madeWithStella": "Gemaakt met Stella",
+        "makeYourOwn": "Maak je eigen",
+        "makeYourOwnAsk": "Maak mijn eigen kopie van ‘{title}’: {url}",
         "live": "Weergave staat online",
         "publicLink": "Openbare weergavelink"
       }
@@ -4165,6 +4174,92 @@
       "pairingUnfinished": "Het koppelen is niet voltooid.",
       "saveFailed": "Kon dat niet opslaan op dit apparaat. Probeer het opnieuw.",
       "readFailed": "Kon de koppelingen van dit apparaat niet lezen. Probeer het opnieuw."
+    }
+  },
+  "music": {
+    "title": "Muziek",
+    "genresHeading": "Genres",
+    "pickGenre": "Kies een genre en de muziek blijft komen.",
+    "makingFirst": "Je eerste nummer wordt gemaakt…",
+    "makingNext": "Het volgende nummer wordt gemaakt…",
+    "play": "Afspelen",
+    "pause": "Pauzeren",
+    "skip": "Volgend nummer",
+    "steerLabel": "Sturen",
+    "steerPlaceholder": "Regenachtige nacht, meer piano, geen zang…",
+    "recent": "Afgespeeld",
+    "problem": {
+      "signIn": "Log in om de muziek te starten. Stella maakt elk nummer voor je.",
+      "plan": "Muziek zit in een betaald abonnement.",
+      "limit": "Je hebt je gebruikslimiet voorlopig bereikt.",
+      "seePlans": "Abonnementen bekijken",
+      "failed": "Het volgende nummer kwam niet door.",
+      "retry": "Opnieuw proberen"
+    },
+    "genres": {
+      "lofi": "Lo-fi",
+      "ambient": "Ambient",
+      "jazz": "Jazz",
+      "electronic": "Elektronisch",
+      "hiphop": "Hiphop",
+      "pop": "Pop",
+      "rock": "Rock",
+      "rnb": "R&B",
+      "classical": "Klassiek",
+      "synthwave": "Synthwave",
+      "acoustic": "Akoestisch",
+      "cinematic": "Filmisch"
+    }
+  },
+  "meetings": {
+    "title": "Vergaderingen",
+    "start": "Opname starten",
+    "starting": "Starten…",
+    "emptyTitle": "Notities die zichzelf schrijven",
+    "emptyBody": "Stella neemt de vergadering op deze computer op, zonder dat er een bot aan het gesprek deelneemt. Noteer onderweg een paar woorden; als je stopt, maakt ze daar samen met het transcript duidelijke notities van.",
+    "today": "Vandaag",
+    "yesterday": "Gisteren",
+    "minutes": "{count} min",
+    "untitled": "Vergadering",
+    "transcribing": "Transcriberen…",
+    "transcribeWaiting": "Transcriptie wacht op een nieuwe poging",
+    "writing": "Notities schrijven…",
+    "notWritten": "Notities zijn niet geschreven",
+    "failedWithReason": "Notities zijn niet geschreven: {reason}",
+    "tryAgain": "Opnieuw proberen",
+    "sourcesBoth": "Microfoon en computergeluid",
+    "sourcesMic": "Alleen microfoon",
+    "sourcesSystem": "Alleen computergeluid",
+    "pause": "Pauzeren",
+    "resume": "Hervatten",
+    "paused": "Gepauzeerd",
+    "stop": "Stoppen",
+    "notesLabel": "Vergadernotities",
+    "notesPlaceholder": "Maak onderweg notities…",
+    "transcript": "Transcript",
+    "transcriptEmpty": "Hier verschijnt wat er gezegd wordt.",
+    "transcriptNone": "Er is niets getranscribeerd.",
+    "you": "Jij",
+    "others": "Anderen",
+    "yourNotes": "Jouw notities",
+    "ownNotesPlaceholder": "Notities toevoegen",
+    "nothingHeard": "Er was niets te horen in deze vergadering.",
+    "askStella": "Vraag het Stella",
+    "askPrompt": "Over mijn vergadering ‘{title}’: ",
+    "more": "Meer",
+    "rewrite": "Notities herschrijven",
+    "copy": "Notities kopiëren",
+    "showFolder": "Tonen in map",
+    "delete": "Vergadering verwijderen",
+    "deleteConfirm": "Deze vergadering, de notities en het transcript verwijderen?",
+    "deleteAction": "Verwijderen",
+    "cancel": "Annuleren",
+    "error": {
+      "unavailable": "Opnemen is niet beschikbaar op deze computer.",
+      "noAudio": "Er kon geen microfoon- of computergeluid worden opgenomen.",
+      "noRecorder": "Om op te nemen heeft deze computer PipeWire of PulseAudio nodig.",
+      "needsPermission": "Stella heeft toestemming nodig om de microfoon te gebruiken.",
+      "failed": "De opname kon niet starten. Probeer het opnieuw."
     }
   }
 }

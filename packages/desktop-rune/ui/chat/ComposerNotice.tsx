@@ -16,6 +16,8 @@ import { useLighterModelNotice } from "@/features/chat/connect-plan/use-lighter-
 import { useSignedOutWebsite } from "@/features/chat/signed-out-website";
 import { openSignInDialog } from "@/features/chat/held-send";
 import { openExternalUrl } from "@/platform/desktop/open-external";
+import { platformCapabilities } from "@/platform/capabilities";
+import { useAuthState } from "@/global/auth/BackendAuthProvider";
 import { useClaudeLoginHeadsUp } from "@/features/claude/use-claude-login-heads-up";
 import { AntigravitySignInPrompt } from "@/features/antigravity/AntigravitySignInPrompt";
 import { ClaudeLoginPrompt } from "@/features/claude/ClaudeLoginPrompt";
@@ -457,10 +459,13 @@ function ComposerQuietLine({ conversationId, spacious, hidden }: { conversationI
   const tokens = useTokens();
   const lighterText = useLighterModelNotice();
   const signedOutWebsite = useSignedOutWebsite();
+  const authLoadingOnWeb = useAuthState().isLoading && platformCapabilities.website;
   const [narrow, setNarrow] = useState(false);
   const mb = spacious ? 12 : 8;
   // Every message on the web needs an account first: no Starter AI line there, only the way in.
   if (signedOutWebsite) return <SignedOutWebsiteLine spacious={spacious} hidden={hidden} />;
+  // Nor while the web is still reading the session: no account yet would read as Starter AI.
+  if (authLoadingOnWeb) return null;
   if (lighterText) {
     return (
       <row w="full" justify="center" px={narrow ? 8 : 48} mb={mb} opacity={hidden ? 0 : 1} inert={hidden} motion={{ dur: 0.14 }} onSize={(r) => setNarrow(r.w < NARROW_W)}>

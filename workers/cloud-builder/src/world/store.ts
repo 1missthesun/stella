@@ -164,6 +164,8 @@ export const WORLD_SCHEMA = [
   "CREATE TABLE IF NOT EXISTS world_changes(fork_id TEXT NOT NULL, revision INTEGER NOT NULL, path TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('upsert','delete')), PRIMARY KEY(fork_id, revision, path))",
   "CREATE TABLE IF NOT EXISTS world_upload_parts(upload_id TEXT NOT NULL, ordinal INTEGER NOT NULL, bytes BLOB NOT NULL, PRIMARY KEY(upload_id, ordinal))",
   "CREATE TABLE IF NOT EXISTS world_blob_pins(sha256 TEXT PRIMARY KEY, expires_at INTEGER NOT NULL)",
+  "CREATE TABLE IF NOT EXISTS world_r2_garbage(r2_key TEXT PRIMARY KEY)",
+  "CREATE TABLE IF NOT EXISTS world_push_receipts(push_id TEXT PRIMARY KEY, revision INTEGER NOT NULL, previous_revision INTEGER NOT NULL, created_at INTEGER NOT NULL)",
   "CREATE TABLE IF NOT EXISTS world_r2_uploads(sha256 TEXT PRIMARY KEY, size INTEGER NOT NULL, part_bytes INTEGER NOT NULL, r2_key TEXT NOT NULL, upload_id TEXT NOT NULL, parts TEXT NOT NULL, created_at INTEGER NOT NULL)",
   "CREATE INDEX IF NOT EXISTS world_dirents_manifest ON world_dirents(manifest_id)",
   "CREATE INDEX IF NOT EXISTS world_dirents_manifest_path ON world_dirents(manifest_id, CASE WHEN parent_path = '' THEN name ELSE parent_path || '/' || name END)",
@@ -229,7 +231,7 @@ const tarString = (value: string, length: number): Uint8Array => {
   return output;
 };
 
-const WORLD_SCHEMA_VERSION = "4";
+const WORLD_SCHEMA_VERSION = "5";
 const DIRENT_PATH_EXPR =
   "CASE WHEN d.parent_path = '' THEN d.name ELSE d.parent_path || '/' || d.name END";
 const NON_DRIVE_DIRENT_SQL =
@@ -2033,6 +2035,53 @@ export class WorldSqlStore implements WorldToolFileApi {
     await this.abortR2Upload(row);
   }
 
+  /** Deletes R2 objects no blob row points at any more; one that fails stays queued for the next pass. */
+  private async deleteR2Garbage(limit: number): Promise<void> {
+    const keys = this.sql
+      .exec<{ r2_key: string }>("SELECT r2_key FROM world_r2_garbage LIMIT ?", limit)
+      .toArray()
+      .map((row) => row.r2_key);
+    for (const key of keys) {
+      if (this.sql.exec("SELECT 1 FROM world_blobs WHERE r2_key = ? LIMIT 1", key).toArray().length > 0) {
+        this.sql.exec("DELETE FROM world_r2_garbage WHERE r2_key = ?", key);
+        continue;
+      }
+      try {
+        await this.bucket.delete(key);
+        this.sql.exec("DELETE FROM world_r2_garbage WHERE r2_key = ?", key);
+      } catch {
+        // Left queued; the world's next collection tries it again.
+      }
+    }
+  }
+
+  private pushReceipt(pushId: string): { revision: number; previous_revision: number } | null {
+    return (
+      this.sql
+        .exec<{ revision: number; previous_revision: number }>(
+          "SELECT revision, previous_revision FROM world_push_receipts WHERE push_id = ?",
+          pushId,
+        )
+        .toArray()[0] ?? null
+    );
+  }
+
+  private recordPushReceipt(pushId: string | undefined, revision: number, previousRevision: number): void {
+    if (!pushId) return;
+    this.sql.exec(
+      "INSERT OR IGNORE INTO world_push_receipts(push_id, revision, previous_revision, created_at) VALUES (?, ?, ?, ?)",
+      pushId,
+      revision,
+      previousRevision,
+      this.now(),
+    );
+  }
+
+  /** A sender retries a save for about a minute; a day of receipts covers that with room to spare. */
+  dropOldPushReceipts(): void {
+    this.sql.exec("DELETE FROM world_push_receipts WHERE created_at < ?", this.now() - 86_400_000);
+  }
+
   hasR2Uploads(): boolean {
     return this.sql.exec("SELECT 1 FROM world_r2_uploads LIMIT 1").toArray().length > 0;
   }
@@ -2584,6 +2633,8 @@ export class WorldSqlStore implements WorldToolFileApi {
       entries: WorldListingEntry[];
       deleted: string[];
       baseRevision?: number;
+      /** One save's id, the same on each retry: a save already applied answers as it did then and is not applied again. */
+      pushId?: string;
     },
     view?: WorldView,
   ): Promise<{
@@ -2591,6 +2642,11 @@ export class WorldSqlStore implements WorldToolFileApi {
     revision: number;
     previousRevision: number;
   }> {
+    const receipt = pushed.pushId ? this.pushReceipt(pushed.pushId) : null;
+    if (receipt) {
+      // Its answer was lost and the sender asked again; applying it again could undo what others saved since.
+      return { missingBlobs: [], revision: receipt.revision, previousRevision: receipt.previous_revision };
+    }
     const input = view ? this.storedViewChanges(pushed, view) : pushed;
     const forkId = this.forkRow().fork_id;
     const previousRevision = this.revision(forkId);
@@ -2654,6 +2710,7 @@ export class WorldSqlStore implements WorldToolFileApi {
       .filter((path) => !isWorldDrivePath(path))
       .sort((left, right) => right.length - left.length);
     if (entries.length === 0 && deleted.length === 0) {
+      this.recordPushReceipt(pushed.pushId, previousRevision, previousRevision);
       return { missingBlobs: [], revision: previousRevision, previousRevision };
     }
     const deletedRows = new Map<string, EntryRow | null>();
@@ -2718,6 +2775,8 @@ export class WorldSqlStore implements WorldToolFileApi {
       }
       this.unpinBlobs(unpinShas);
     });
+    // Written with the change itself (no I/O between them), so a save is applied and remembered together.
+    this.recordPushReceipt(pushed.pushId, mutation.revision, previousRevision);
     if (view?.key) this.touchSave(view.key);
     return { missingBlobs: [], revision: mutation.revision, previousRevision };
   }
@@ -3640,21 +3699,21 @@ export class WorldSqlStore implements WorldToolFileApi {
         limit,
       )
       .toArray();
+    // Every unused blob leaves the index in one step with no wait in it, its own R2 object queued for deletion. A save
+    // that names one of them meanwhile finds it missing and stores it again under a new key, so no delete below can
+    // take bytes that something now points at.
     const scopePrefix = this.scopedR2Prefix();
     for (const blob of blobs) {
-      if (
-        blob.storage === "r2" &&
-        blob.r2_key !== null &&
-        blob.r2_key.startsWith(scopePrefix)
-      ) {
-        await this.bucket.delete(blob.r2_key);
+      if (blob.storage === "r2" && blob.r2_key !== null && blob.r2_key.startsWith(scopePrefix)) {
+        this.sql.exec("INSERT OR IGNORE INTO world_r2_garbage(r2_key) VALUES (?)", blob.r2_key);
       }
       this.sql.exec(
         "DELETE FROM world_blob_chunks WHERE blob_sha256 = ?",
         blob.sha256,
       );
-      this.sql.exec("DELETE FROM world_blobs WHERE sha256 = ?", blob.sha256);
+      this.sql.exec("DELETE FROM world_blobs WHERE sha256 = ? AND r2_key IS ?", blob.sha256, blob.r2_key);
     }
+    await this.deleteR2Garbage(limit);
     if (blobs.length > 0 || !this.chunkGcChecked) {
       this.sql.exec(
         "DELETE FROM world_chunks WHERE NOT EXISTS (SELECT 1 FROM world_blob_chunks bc WHERE bc.chunk_sha256 = world_chunks.sha256)",

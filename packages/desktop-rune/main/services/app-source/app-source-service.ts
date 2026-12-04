@@ -142,6 +142,12 @@ type AppSourceServiceOptions = {
   freshUiBuilder?: () => void;
   swapHostMain?: (req: SwapHostMainRequest) => Promise<HostSwapOutcome>;
   userQuietFor?: () => Promise<number | null>;
+  /**
+   * Milliseconds since the last keyboard or mouse input anywhere on this computer (system-idle.ts), or null when it
+   * gives no reading. What tells a focused Stella with nobody at the computer from one in use. Owned by this service:
+   * released with it (at quit and when a host swap hands over).
+   */
+  systemIdle?: { read(): Promise<{ ms: number; source: string } | null>; dispose(): void };
   isUserAway?: () => boolean;
   stellaFocused?: () => boolean;
   recordingOpen?: () => boolean;
@@ -245,6 +251,11 @@ type TakeSource = {
 type MergedChange = { named: string; summary: string; device: string; tip: string; base?: string };
 
 type Recheck = "moment" | "quiet";
+type Moment = "away" | "unfocused" | "idle" | "quiet";
+/** A moment an automatic try may go in at, or what it waits on (`waitingOn` a short key, `detail` for the log). */
+type MomentJudgement = { moment: Moment; detail?: string } | { moment: null; waitingOn: string; detail: string };
+
+const spokenMs = (ms: number) => (ms < 120_000 ? `${Math.round(ms / 1000)} s` : `${Math.round(ms / 60_000)} min`);
 
 /**
  * An apply that moved (or was about to move) the checkout and hasn't been kept or put back yet, saved before git
@@ -329,6 +340,16 @@ const staleAfterMs = () => UPSTREAM_STALE_MS + Math.floor(Math.random() * UPSTRE
 const AUTO_APPLY_QUIET_MS = 1_500;
 const AUTO_APPLY_RETRY_MS = 500;
 const AUTO_UPDATE_POLL_MS = 5_000;
+/**
+ * A Stella window in front counts as left alone after this long with no keyboard or mouse input anywhere on the
+ * computer: an unattended computer keeps its focus where it was (Hyprland, a Mac or a Windows desk walked away from),
+ * so focus alone would hold an update that restarts Stella for good.
+ */
+const AWAY_IDLE_MS = 5 * 60_000;
+/** The same, judged on input to Stella's own window, when the computer gives no system-wide idle time. */
+const AWAY_OWN_QUIET_MS = 15 * 60_000;
+/** An update still waiting on the same thing says so again this often. */
+const WAIT_LOG_REPEAT_MS = 15 * 60_000;
 /** An automatic merge that keeps failing for a while shows Update and the clash, so the user can take it. */
 const AUTO_SHOWN_AFTER_FAILURES = 3;
 const RELAUNCH_STATE_HOLD_MS = 60_000;
@@ -798,6 +819,8 @@ export class AppSourceService {
   private wantRunning = false;
   /** Temporary failures in a row of each wanted entry (`version:`/`draft:` label), for its backoff. */
   private readonly wantRetry = new Map<string, number>();
+  /** What each automatic try (`version:`/`draft:`/`account:` label) last waited on, for `quietMoment`'s log. */
+  private readonly waits = new Map<string, { on: string; since: number; loggedAt: number }>();
   private versionReady: string | null = null;
   private versionConflicts: AppSourceConflicts | null = null;
   /**
@@ -1041,6 +1064,7 @@ export class AppSourceService {
   dispose() {
     this.disposed = true;
     this.preparer.pause();
+    this.options.systemIdle?.dispose();
     app.removeListener("browser-window-focus", this.onFocus);
     this.stopGitWatch?.();
     this.stopGitWatch = null;
@@ -2407,8 +2431,9 @@ export class AppSourceService {
     try {
       // The last point before anything changes: an automatic try goes in only if its moment still holds (the user
       // may have come back to Stella while it was built or held), and is judged again later otherwise.
-      if (recheck && !(await this.momentHolds(recheck, restart || cls.hasRuntime || reloadsWindow(paths)))) {
-        this.options.log("app-source.moment-passed", { to: to.slice(0, 12), recheck });
+      const passed = recheck ? await this.momentPassed(recheck, restart || cls.hasRuntime || reloadsWindow(paths)) : null;
+      if (passed) {
+        this.options.log("app-source.moment-passed", { to: to.slice(0, 12), recheck, why: passed });
         throw new PlainFailure("in-progress", "Stella came back into use before this could go in. It goes in at the next quiet moment.");
       }
       if (!recheck && (restart || mode === "host-swap")) {
@@ -3005,11 +3030,24 @@ export class AppSourceService {
 
   private reloadWhenAway() {
     if (this.reloadTimer || this.disposed) return;
-    const timer = setInterval(() => {
-      if (this.busy || this.stellaInFront()) return;
+    // A reload is judged as an update that reloads Stella: no Stella window in front, or one left alone (nobody at the
+    // computer), and never during a recording, live session, open dialog or reply.
+    const away = async () => !this.busy && (await this.judgeMoment(true).catch(() => null))?.moment != null;
+    let judging = false;
+    const timer = setInterval(async () => {
+      if (this.busy || judging) return;
+      judging = true;
+      const now = await away().finally(() => (judging = false));
+      if (!now || this.disposed || this.reloadTimer !== timer) return;
       clearInterval(timer);
       this.reloadTimer = null;
       this.queue = this.queue.then(async () => {
+        if (this.disposed) return;
+        // Judged again once its turn in the queue comes: someone may be back. Then it waits for the next moment.
+        if (!(await away())) {
+          this.reloadWhenAway();
+          return;
+        }
         const covered = (await this.options.coverRenderer?.()) ?? null;
         const reload = async () => {
           const outcome = await this.options.applyRendererChanges([], { reload: true });
@@ -3602,17 +3640,18 @@ export class AppSourceService {
     return (await this.activeHostActivityReason()) !== null;
   }
 
-  private async momentHolds(recheck: Recheck, disruptive: boolean) {
-    if (recheck === "moment") {
-      if (await this.isHostActivityBusy()) return false;
-      if (await this.options.replying?.().catch(() => true)) return false;
-    } else if (await this.isHostActivityBusy()) {
-      return false;
+  /** Null while the moment holds; otherwise why it passed. */
+  private async momentPassed(recheck: Recheck, disruptive: boolean): Promise<string | null> {
+    const activity = await this.activeHostActivityReason();
+    if (activity) return activity;
+    if (recheck === "moment" && (await this.options.replying?.().catch(() => true))) return "A reply is arriving.";
+    if (!this.stellaInFront()) return null;
+    if (recheck === "moment" && disruptive) {
+      const alone = await this.leftAlone();
+      return alone.alone ? null : alone.detail;
     }
-    if (!this.stellaInFront()) return true;
-    if (recheck === "moment" && disruptive) return false;
     const quiet = (await this.options.userQuietFor?.().catch(() => 0)) ?? Infinity;
-    return quiet >= AUTO_APPLY_QUIET_MS;
+    return quiet >= AUTO_APPLY_QUIET_MS ? null : `Input to Stella ${Math.round(quiet)} ms ago.`;
   }
 
   /**
@@ -4974,7 +5013,7 @@ export class AppSourceService {
         const to = await lands().catch(() => null);
         approved = to;
         const restart = to ? await this.disrupts(to).catch(() => true) : true;
-        const moment = await this.quietMoment(restart);
+        const moment = await this.quietMoment(restart, label);
         if (auto && !this.automaticAllowed(tried)) return;
         if (!moment) {
           this.wantTimer = setTimeout(() => void attempt(), AUTO_UPDATE_POLL_MS);
@@ -5205,7 +5244,7 @@ export class AppSourceService {
     const entry: Wanted = { kind: "version", version, from: null, at: Date.now(), auto: true };
     if (installsItself(record)) {
       const restart = await this.disrupts(record.to).catch(() => null);
-      const moment = restart === null ? null : await this.quietMoment(restart);
+      const moment = restart === null ? null : await this.quietMoment(restart, `version:${version.slice(0, 12)}`);
       // Turned off while the moment was judged (that can wait on a reply): this try ends here, nothing counted.
       if (!this.autoUpdateOn()) return false;
       if (!moment) {
@@ -5517,10 +5556,10 @@ export class AppSourceService {
     const record = await this.preparer.peek(change.head, change.tip);
     const installs = installsItself(record);
     let restart: boolean | null = null;
-    let moment: Awaited<ReturnType<AppSourceService["quietMoment"]>> = null;
+    let moment: Moment | null = null;
     if (installs) {
       restart = await this.disrupts(record.to).catch(() => true);
-      moment = await this.quietMoment(restart);
+      moment = await this.quietMoment(restart, `account:${change.tip.slice(0, 12)}`);
       if (!moment) {
         this.scheduleAccountChange(change, AUTO_UPDATE_POLL_MS);
         return;
@@ -5699,13 +5738,81 @@ export class AppSourceService {
     return this.options.stellaFocused ? this.options.stellaFocused() : !this.options.isUserAway?.();
   }
 
-  private async quietMoment(restart: boolean): Promise<"away" | "unfocused" | "quiet" | null> {
-    if (await this.isHostActivityBusy()) return null;
-    if (await this.options.replying?.().catch(() => true)) return null;
-    if (!this.stellaInFront()) return this.options.isUserAway?.() ? "away" : "unfocused";
-    if (restart) return null;
-    const quiet = this.busy ? 0 : ((await this.options.userQuietFor?.().catch(() => 0)) ?? Infinity);
-    return quiet >= AUTO_APPLY_QUIET_MS ? "quiet" : null;
+  /**
+   * Whether a Stella window in front is left alone: nobody touched a keyboard or mouse anywhere on this computer for
+   * AWAY_IDLE_MS. Without a system-wide reading, no input to Stella's own window for the longer AWAY_OWN_QUIET_MS.
+   */
+  private async leftAlone(): Promise<{ alone: boolean; detail: string }> {
+    const system = (await this.options.systemIdle?.read().catch(() => null)) ?? null;
+    if (system) {
+      const alone = system.ms >= AWAY_IDLE_MS;
+      return {
+        alone,
+        detail: `A Stella window is in front; last keyboard or mouse input anywhere ${system.ms < 10_000 ? "under 10 s" : spokenMs(system.ms)} ago (${system.source}), ${alone ? "left alone" : `waits for ${spokenMs(AWAY_IDLE_MS)} without any`}.`,
+      };
+    }
+    const own = (await this.options.userQuietFor?.().catch(() => null)) ?? null;
+    const alone = own !== null && own >= AWAY_OWN_QUIET_MS;
+    return {
+      alone,
+      detail: `A Stella window is in front and this computer gives no system-wide idle time; last input to Stella ${own === null ? "unknown" : `${spokenMs(own)} ago`}, ${alone ? "left alone" : `waits for ${spokenMs(AWAY_OWN_QUIET_MS)} without any`}.`,
+    };
+  }
+
+  /**
+   * The automatic-update rule: never during a recording, live session, open dialog or reply; any time no Stella window
+   * is in front; with one in front, a change that restarts or reloads Stella only once it is left alone (`leftAlone`),
+   * any other after a quiet moment.
+   */
+  private async judgeMoment(restart: boolean): Promise<MomentJudgement> {
+    const activity = await this.activeHostActivityReason();
+    if (activity) return { moment: null, waitingOn: "activity", detail: activity };
+    if (await this.options.replying?.().catch(() => true)) {
+      return { moment: null, waitingOn: "reply", detail: "A reply is arriving." };
+    }
+    if (!this.stellaInFront()) return { moment: this.options.isUserAway?.() ? "away" : "unfocused" };
+    if (restart) {
+      const alone = await this.leftAlone();
+      return alone.alone
+        ? { moment: "idle", detail: alone.detail }
+        : { moment: null, waitingOn: "in-use", detail: alone.detail };
+    }
+    if (this.busy) return { moment: null, waitingOn: "busy", detail: "Another update action is running." };
+    const quiet = (await this.options.userQuietFor?.().catch(() => 0)) ?? Infinity;
+    return quiet >= AUTO_APPLY_QUIET_MS
+      ? { moment: "quiet" }
+      : { moment: null, waitingOn: "typing", detail: `Input to Stella ${Math.round(quiet)} ms ago.` };
+  }
+
+  /** `judgeMoment`, saying in the log what `what` waits on: when that changes, and again while it lasts. */
+  private async quietMoment(restart: boolean, what: string): Promise<Moment | null> {
+    const judged = await this.judgeMoment(restart);
+    const now = Date.now();
+    const was = this.waits.get(what);
+    if (judged.moment !== null) {
+      if (was) {
+        this.waits.delete(what);
+        this.options.log("app-source.update-wait-over", {
+          what,
+          waitedOn: was.on,
+          waitedMs: now - was.since,
+          moment: judged.moment,
+          ...(judged.detail ? { detail: judged.detail } : {}),
+        });
+      }
+      return judged.moment;
+    }
+    if (was?.on === judged.waitingOn && now - was.loggedAt < WAIT_LOG_REPEAT_MS) return null;
+    if (this.waits.size > 32 && !was) this.waits.clear();
+    this.waits.set(what, { on: judged.waitingOn, since: was?.since ?? now, loggedAt: now });
+    this.options.log("app-source.update-waiting", {
+      what,
+      restart,
+      waitingOn: judged.waitingOn,
+      detail: judged.detail,
+      ...(was ? { waitingMs: now - was.since } : {}),
+    });
+    return null;
   }
 
   /**

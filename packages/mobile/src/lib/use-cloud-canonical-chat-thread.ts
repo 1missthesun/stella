@@ -1070,9 +1070,10 @@ export const useCloudCanonicalChatThread = (
             requestAiConsent(
               () => resolve(sendPromptNowRef.current(prompt)),
               () => resolve(null),
+              remote ? "computer" : "cloud",
             ),
           ),
-    [sendPromptNow],
+    [sendPromptNow, remote],
   );
   const loadOlderMessages = useCallback(async () => {
     store.loadOlder();

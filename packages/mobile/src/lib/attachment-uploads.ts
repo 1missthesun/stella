@@ -3,6 +3,7 @@ import { useMemo, useSyncExternalStore } from "react";
 import { BackendRequestError } from "@stella/contracts/backend/client";
 import { numberedDrivePath, uploadDriveFile } from "@stella/contracts/backend/drive-upload";
 import { File, UploadTask, UploadType } from "expo-file-system";
+import { whenAiConsentGiven } from "./ai-consent";
 import { getBackendClient } from "./backend";
 import {
   driveAttachmentPath,
@@ -140,6 +141,8 @@ const run = (entry: Entry): Promise<string> => {
   if (entry.state.status === "ready") return Promise.resolve(entry.state.drivePath);
   if (entry.state.status !== "uploading") setState(entry, { status: "uploading" });
   const attempt = async (): Promise<string> => {
+    // A file added before AI data sharing is agreed to stays on the phone until it is.
+    await whenAiConsentGiven(entry.abort.signal);
     for (let tries = 1; ; tries += 1) {
       try {
         const drivePath = await uploadOnce(entry);

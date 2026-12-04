@@ -3,6 +3,7 @@ import { Linking, Modal, Pressable, StyleSheet, View } from "react-native";
 import { Text } from "./Text";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { env } from "../config/env";
+import type { AiConsentRoute } from "../lib/ai-consent";
 import { isSelfHostedLaunch } from "../lib/server-registry";
 import { type Colors } from "../theme/colors";
 import { useColors } from "../theme/theme-context";
@@ -16,14 +17,18 @@ const TITLE = "Stella uses AI to reply";
 const BODY = isSelfHostedLaunch
   ? "Your messages, files and voice audio go only to your own server and the AI providers set up on it, never to Stella's cloud."
   : "Your messages, files and voice audio go through Stella's cloud or your paired computer to the AI providers you use, like OpenAI, Anthropic and Google, or any you connect.";
+const COMPUTER_BODY =
+  "Your messages and files go straight to your paired computer, not Stella's cloud, then to the AI providers its Stella uses, like OpenAI, Anthropic and Google.";
 
 type Props = {
   visible: boolean;
+  /** Where the waiting content goes: a paired computer's chat names that computer. */
+  route?: AiConsentRoute;
   onAccept: () => void;
   onDecline: () => void;
 };
 
-export function AiConsentModal({ visible, onAccept, onDecline }: Props) {
+export function AiConsentModal({ visible, route = "cloud", onAccept, onDecline }: Props) {
   const colors = useColors();
   const insets = useSafeAreaInsets();
   const styles = useMemo(() => makeStyles(colors), [colors]);
@@ -50,9 +55,9 @@ export function AiConsentModal({ visible, onAccept, onDecline }: Props) {
         <Text style={styles.title} accessibilityRole="header">
           {TITLE}
         </Text>
-        <Text style={styles.body}>{BODY}</Text>
+        <Text style={styles.body}>{route === "computer" ? COMPUTER_BODY : BODY}</Text>
         <Text style={styles.note}>
-          {isSelfHostedLaunch ? null : "You can also self-host. "}
+          {isSelfHostedLaunch || route === "computer" ? null : "You can also self-host. "}
           <Text
             style={styles.link}
             accessibilityRole="link"

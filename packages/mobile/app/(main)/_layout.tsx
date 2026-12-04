@@ -11,10 +11,13 @@ import {
 import { PersistentAppsHost } from "../../src/components/PersistentAppsHost";
 import { AiConsentModal } from "../../src/components/AiConsentModal";
 import {
+  aiConsentAskedRoute,
   declineAiConsent,
   grantAiConsent,
   hasAiConsent,
+  loadAiConsent,
   subscribeAiConsentRequested,
+  type AiConsentRoute,
 } from "../../src/lib/ai-consent";
 import { authClient } from "../../src/lib/auth-client";
 import { observeCloudConversationIdentity } from "../../src/lib/cloud-conversation-auth";
@@ -125,6 +128,7 @@ export default function MainLayout() {
     readonly ActivityIndicatorEntry[] | null
   >(null);
   const [consentVisible, setConsentVisible] = useState(false);
+  const [consentRoute, setConsentRoute] = useState<AiConsentRoute>("cloud");
   const colors = useColors();
   const t = useT();
   const { isDark } = useTheme();
@@ -138,11 +142,14 @@ export default function MainLayout() {
   }, [ownerId]);
 
   useEffect(() => {
-    if (!hasAiConsent()) {
-      setConsentVisible(true);
-    }
+    void loadAiConsent().then((agreed) => {
+      if (!agreed) setConsentVisible(true);
+    });
     return subscribeAiConsentRequested(() => {
-      if (!hasAiConsent()) setConsentVisible(true);
+      if (!hasAiConsent()) {
+        setConsentRoute(aiConsentAskedRoute());
+        setConsentVisible(true);
+      }
     });
   }, []);
 
@@ -486,6 +493,7 @@ export default function MainLayout() {
       />
       <AiConsentModal
         visible={consentVisible}
+        route={consentRoute}
         onAccept={onConsentAccept}
         onDecline={onConsentDecline}
       />

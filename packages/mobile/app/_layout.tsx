@@ -41,7 +41,7 @@ import {
 } from "../src/lib/main-chat-request";
 
 import { clearLegacyGuestMode } from "../src/lib/guest-mode";
-import { loadAiConsent } from "../src/lib/ai-consent";
+import { loadAiConsent, setAiConsentAccount } from "../src/lib/ai-consent";
 import { loadNotificationsMuted } from "../src/lib/notifications-prefs";
 import { loadVoiceEnabled } from "../src/lib/voice-visibility";
 import {
@@ -179,6 +179,8 @@ function useBackendFollowsAccount(
     if (session.isPending) return;
     // Views keep each account's saved values apart.
     setViewsAccount(userId ? `account:${userId}` : null);
+    // AI data-sharing consent is each account's own.
+    setAiConsentAccount(userId);
     const before = previous.current;
     previous.current = account;
     if (before !== undefined && before !== account) {

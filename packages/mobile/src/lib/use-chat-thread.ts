@@ -1400,7 +1400,11 @@ export function useChatThread(opts: {
 
       if (!hasAiConsent()) {
         // The draft stays in the composer and goes as soon as consent is given.
-        requestAiConsent(() => void submitRef.current?.(suppliedPrompt));
+        requestAiConsent(
+          () => void submitRef.current?.(suppliedPrompt),
+          undefined,
+          keepsFilesHereRef.current ? "computer" : "cloud",
+        );
         return null;
       }
 

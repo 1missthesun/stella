@@ -1951,10 +1951,16 @@ impl Compositor<Win> for Comp {
                         reaches.push(reach);
                         planes.push(layer_plane);
                         layers.push(l);
+                        #[cfg(not(any(target_os = "ios", target_os = "android")))]
                         let mut fx_slot = FxSlot::default().scale(k).clip(i.clip, i.fade).blend(s.blend).measure(watch);
+                        #[cfg(any(target_os = "ios", target_os = "android"))]
+                        let fx_slot = FxSlot::default().scale(k).clip(i.clip, i.fade).blend(s.blend).measure(watch);
+                        #[cfg(not(any(target_os = "ios", target_os = "android")))]
                         if blur_reserve[0] > 0.0 && blur_reserve[1] > 0.0 {
                             fx_slot = fx_slot.blur_reserve(blur_reserve[0], blur_reserve[1]);
                         }
+                        #[cfg(any(target_os = "ios", target_os = "android"))]
+                        let _ = blur_reserve;
                         slots.push(fx_slot);
                     }
                     CONTENT_LENS => {

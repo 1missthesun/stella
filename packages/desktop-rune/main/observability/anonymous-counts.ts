@@ -703,8 +703,10 @@ export class AnonymousCounts {
    * down here (or not counted: counts off, or not a valid outcome).
    */
   async recordUpdateOutcome(event: UpdateOutcomeEvent): Promise<void> {
-    if (!this.active() || !isUpdateOutcomeEvent(event)) return;
-    const queued = await this.note(() => [...this.firstRunIntents(), this.intent({ kind: "each", event })]);
+    if (this.stopped || !isUpdateOutcomeEvent(event)) return;
+    const gen = this.activeGeneration();
+    if (gen === null) return;
+    const queued = await this.note(() => [...this.firstRunIntents(), this.intent({ kind: "each", event })], gen);
     if (queued) void this.flush();
   }
 

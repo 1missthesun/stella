@@ -559,7 +559,10 @@ fn deliver(v: &Value) -> Result<Value, String> {
     let live = with_runs(|runs| runs.get(&id).map(|r| r.live.clone())).ok_or_else(|| format!("views.deliver: no run {id}"))?;
     if let Some(messages) = v.get("messages").and_then(|m| m.as_array()) {
         for message in messages {
+            #[cfg(not(any(target_os = "ios", target_os = "android")))]
             live.deliver_json(message).map_err(|e| message_of(&e))?;
+            #[cfg(any(target_os = "ios", target_os = "android"))]
+            live.deliver(message.to_string()).map_err(|e| message_of(&e))?;
         }
     }
     Ok(Value::Null)

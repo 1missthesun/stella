@@ -311,26 +311,59 @@ pub fn place(window: u32, n: u32, key: &str, r: [f32; 4]) {
     });
     // A covered field stays put, hidden, except while it waits to hide (still showing, over its
     // stand-in): it moves with the stand-in, so the two stay one. While the drawer stage is active,
-    // skip resizing a field that is already handing off to its stand-in (avoids a ~2 ms TextKit2
-    // relayout on the cold first frames of a drawer swipe).
+    // skip resizing a sliding-page field that is already handing off to its stand-in (avoids a
+    // ~2 ms TextKit2 relayout on the cold first frames of a drawer swipe).
     let is_hiding = hiding(n);
-    let shows = !COVERED.with(|c| c.borrow().contains(&n)) || (is_hiding && crate::stage::stage_live().0 <= 1e-4);
+    let stage_skip_resize = is_hiding && crate::stage::stage_live().0 > 1e-4 && in_sliding_page(n);
+    let shows = !COVERED.with(|c| c.borrow().contains(&n)) || (is_hiding && !stage_skip_resize);
     if moved && shows && !UNSEEN.with(|u| u.borrow().contains(&n)) {
         send(json!({ "t": verb(n, "place"), "n": n, "window": window, "rect": r }));
     }
 }
 
+/// Whether native field/view `n` belongs to the sliding page or one of its stage-riding chrome/tab
+/// layers (`phone-stage`, `phone-tab-pages`, etc.) that shrink, translate and blur under
+/// `phone-stage-blur` / `phone-stage-veil` whenever the drawer stage leaves rest. Foreground sheets
+/// hoisted directly under `<window>` (such as `phone-feedback-sheet` or `phone-connect-server`) and
+/// drawer panels (`phone-drawer-*`) are NOT sliding-page layers and keep normal hit-probe coverage
+/// so their native text fields remain visible and editable while a drawer is open.
+fn in_sliding_page(n: u32) -> bool {
+    crate::engine::read(|e| {
+        let Some(window) = e.tree.window_of(n) else {
+            return false;
+        };
+        let mut cur = n;
+        for _ in 0..4096 {
+            let Some(node) = e.tree.get(cur) else {
+                return false;
+            };
+            // A lifted (`fixed` / `anchor`) node is hoisted directly under `<window>` by
+            // `windows.rs` and does not inherit its logical ancestors' stage transforms.
+            if node.props.lifted() || node.parent == window {
+                let id = node.props.id.as_deref().unwrap_or("");
+                return node.props.stage.is_some()
+                    && !id.starts_with("phone-drawer")
+                    && !id.starts_with("phone-stage-chevron");
+            }
+            if node.parent == 0 {
+                return false;
+            }
+            cur = node.parent;
+        }
+        false
+    })
+}
+
 /// Called as soon as the drawer stage leaves rest (`v: 0 → >0`), before the first swipe frame
-/// paints: hands page text fields over to their Rune stand-ins immediately so UIKit never runs
-/// synchronous TextKit2 relayouts while the page shrinks underneath the veil.
+/// paints: hands sliding-page text fields over to their Rune stand-ins immediately so UIKit never
+/// runs synchronous TextKit2 relayouts while the page shrinks underneath the veil.
 pub fn on_stage_began() {
     let fields: Vec<u32> = KEYS.with(|k| k.borrow().keys().copied().collect());
     for n in fields {
         if WEBS.with(|w| w.borrow().contains(&n)) || COVERED.with(|c| c.borrow().contains(&n)) {
             continue;
         }
-        let in_drawer = PATHS.with(|m| m.borrow().get(&n).is_some_and(|l| l.starts_with("phone-drawer")));
-        if in_drawer {
+        if !in_sliding_page(n) {
             continue;
         }
         CLEARING.with(|c| c.borrow_mut().remove(&n));
@@ -418,7 +451,7 @@ pub fn check_covers<S: 'static>(rt: &rune::Runtime<S>, drew: bool, animating: bo
                 PATHS.with(|m| m.borrow_mut().insert(n, layer(p)));
             }
             let own_layer = PATHS.with(|m| m.borrow().get(&n).cloned());
-            let stage_covers = crate::stage::stage_live().0 > 1e-4 && !own_layer.as_deref().is_some_and(|l| l.starts_with("phone-drawer"));
+            let stage_covers = crate::stage::stage_live().0 > 1e-4 && in_sliding_page(n);
             let covered = stage_covers || picks.iter().any(|p| !picked_is(p, &key) && own_layer.as_deref() != Some(layer(p).as_str()));
             if covered && std::env::var_os("STELLA_DEBUG_COVERS").is_some() && !was {
                 let by = picks.iter().find(|p| !picked_is(p, &key)).map(|p| p.path().to_owned());

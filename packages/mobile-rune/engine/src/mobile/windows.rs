@@ -17,7 +17,7 @@ use crate::props::{Kind, Props};
 use crate::protocol::{Msg, Op};
 use crate::view::build;
 
-pub use crate::stage::{attach_stage, note_stage_rider, stage_close_drag, stage_live, stage_open_drag, strip_stage_props};
+pub use crate::stage::{attach_stage, stage_close_drag, stage_live, stage_open_drag, strip_stage_props};
 
 #[derive(Default)]
 pub struct Win {

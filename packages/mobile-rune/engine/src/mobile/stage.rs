@@ -183,8 +183,6 @@ pub fn stage_live() -> (f32, f32) {
     })
 }
 
-pub fn note_stage_rider(_id: u32) {}
-
 /// Strips static props that [`attach_stage`] drives through `Live<T>` bindings so static values
 /// and live bindings never fight or double-multiply.
 pub fn strip_stage_props(p: &Props, st: &StageP) -> Props {

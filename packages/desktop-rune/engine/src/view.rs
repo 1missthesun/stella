@@ -391,7 +391,12 @@ fn build_node_scaled(s: &Win, eng: &Engine, id: u32, n: &Node) -> El {
         &*n.props
     };
     if n.kind == Kind::Input {
-        let e = crate::input::build(s, id, p);
+        #[cfg_attr(not(any(target_os = "ios", target_os = "android")), allow(unused_mut))]
+        let mut e = crate::input::build(s, id, p);
+        #[cfg(any(target_os = "ios", target_os = "android"))]
+        if let (Some(base), Some(st)) = (stage_base.as_ref(), n.props.stage.as_ref()) {
+            e = crate::windows::attach_stage(e, id, n.kind, base, st);
+        }
         #[cfg(feature = "webview")]
         if OVER.get() && !p.hidden {
             return crate::webview::over(e, s.node, id, p.corners.unwrap_or([p.radius.unwrap_or(0.0); 4]), true, sees_through(p));

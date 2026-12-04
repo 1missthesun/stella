@@ -151,7 +151,11 @@ export const createDeviceFileLocator = (deps: Deps): DeviceFileLocator => {
 
   const readCopy = async (drivePath: string, maxBytes: number) => {
     const file = await copyUrl(drivePath);
-    const response = await fetchWithInactivity(fetchImpl, file.url, {}, {
+    const headers: Record<string, string> =
+      maxBytes > 0 && file.sizeBytes > maxBytes
+        ? { range: `bytes=0-${maxBytes - 1}` }
+        : {};
+    const response = await fetchWithInactivity(fetchImpl, file.url, { headers }, {
       label: "Drive copy",
       idleMs: REQUEST_BUDGET_MS.transferIdle,
     });

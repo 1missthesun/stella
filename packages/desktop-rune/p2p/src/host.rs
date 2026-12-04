@@ -38,7 +38,7 @@ pub async fn accept_loop(inner: Arc<Inner>) {
 /// never replaces the code a newer one shows.
 pub async fn create_offer(inner: &Inner, ttl_ms: Option<u64>, owner: Option<u64>) -> Result<Value, String> {
     let ttl = ttl_ms.map(Duration::from_millis).unwrap_or(pairing::DEFAULT_TTL).clamp(Duration::from_secs(30), Duration::from_secs(60 * 60));
-    let _ = tokio::time::timeout(Duration::from_secs(3), inner.endpoint.online()).await;
+    crate::wait_relay_if_enabled(inner).await;
     let (relay, mut addrs) = crate::reachable(inner);
     // A shorter code makes a QR code a phone reads at a glance; the rest arrive with the first hello.
     addrs.truncate(4);
@@ -182,7 +182,7 @@ async fn device_incoming(inner: Arc<Inner>, conn: Connection) {
     let (events, mut queue) = mpsc::unbounded_channel::<Value>();
     // The pairing is checked again and the link goes live under the store's lock, which `revoke`
     // holds while it closes live links: a device revoked during the handshake is never served.
-    let (previous, rev) = {
+    let (previous, rev, needs_save) = {
         let mut store = lock(&inner.store);
         let Some(mut device) = store.device(&device_id).cloned() else {
             drop(store);
@@ -190,15 +190,23 @@ async fn device_incoming(inner: Arc<Inner>, conn: Connection) {
             conn.close(CLOSE_REVOKED.into(), b"unpaired");
             return;
         };
+        let mut changed = false;
         if let Some(name) = hello.get("name").and_then(|n| n.as_str()).filter(|n| !n.is_empty()) {
-            device.name = name.chars().take(80).collect();
+            let trimmed: String = name.chars().take(80).collect();
+            if device.name != trimmed {
+                device.name = trimmed;
+                changed = true;
+            }
         }
-        device.last_seen_at = Some(now_ms());
+        let now = now_ms();
+        if device.last_seen_at.is_none_or(|t| now.saturating_sub(t) >= 60_000) {
+            changed = true;
+        }
+        device.last_seen_at = Some(now);
         store.put_device(device);
-        let _ = store.save();
         let mut devices = lock(&inner.devices);
         let previous = devices.insert(device_id.clone(), DeviceLink { conn: conn.clone(), events });
-        (previous, crate::next_rev(&inner))
+        (previous, crate::next_rev(&inner), changed)
     };
     if let Some(previous) = previous {
         previous.conn.close(CLOSE_REPLACED.into(), b"replaced by a newer connection");
@@ -208,6 +216,16 @@ async fn device_incoming(inner: Arc<Inner>, conn: Connection) {
     if wire::write(&mut send, &json!({ "t": "hello", "v": 1, "name": name, "platform": inner.platform, "relay": relay, "addrs": addrs })).await.is_err() {
         drop_link(&inner, &device_id, conn.stable_id());
         return;
+    }
+    if needs_save {
+        let save_inner = inner.clone();
+        tokio::task::spawn_blocking(move || {
+            let store = lock(&save_inner.store);
+            if save_inner.stopped.load(Ordering::Acquire) {
+                return;
+            }
+            let _ = store.save();
+        });
     }
     let stable = conn.stable_id();
     (inner.emit)(json!({ "kind": "device", "id": device_id, "state": "connected", "path": path_of(&conn), "rev": rev }));
@@ -324,15 +342,30 @@ pub fn emit(inner: &Inner, id: Option<&str>, body: Value) -> usize {
     let frame = json!({ "t": "event", "body": body });
     match id {
         Some(id) => devices.get(id).map_or(0, |l| usize::from(l.events.send(frame).is_ok())),
-        None => devices.values().filter(|l| l.events.send(frame.clone()).is_ok()).count(),
+        None => {
+            let mut iter = devices.values();
+            if devices.len() == 1 {
+                iter.next().map_or(0, |l| usize::from(l.events.send(frame).is_ok()))
+            } else {
+                iter.filter(|l| l.events.send(frame.clone()).is_ok()).count()
+            }
+        }
+    }
+}
+
+pub fn path_is_relay(conn: &Connection) -> Option<bool> {
+    let paths = conn.paths();
+    paths.iter().find(|p| p.is_selected()).map(|p| p.is_relay())
+}
+
+pub fn path_value(is_relay: Option<bool>) -> Value {
+    match is_relay {
+        Some(true) => json!({ "kind": "relay" }),
+        Some(false) => json!({ "kind": "direct" }),
+        None => Value::Null,
     }
 }
 
 pub fn path_of(conn: &Connection) -> Value {
-    let paths = conn.paths();
-    let selected = paths.iter().find(|p| p.is_selected());
-    match selected {
-        Some(p) => json!({ "kind": if p.is_relay() { "relay" } else { "direct" } }),
-        None => Value::Null,
-    }
+    path_value(path_is_relay(conn))
 }

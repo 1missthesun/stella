@@ -29,13 +29,19 @@ export const readDeviceFileCopy = async (
   if (!location.drivePath) {
     throw new Error(deviceFileElsewhereMessage(location.deviceName));
   }
-  const { url, contentType } = await backendClient.call("drive.fileUrl", {
+  const { url, contentType, sizeBytes } = await backendClient.call("drive.fileUrl", {
     path: location.drivePath,
   });
+  // Request one extra byte beyond maxBytes when the file is larger so truncation detection stays
+  // exact without downloading the remainder of a large Drive object.
+  const headers: Record<string, string> =
+    maxBytes > 0 && typeof sizeBytes === "number" && sizeBytes > maxBytes
+      ? { range: `bytes=0-${maxBytes}` }
+      : {};
   const response = await fetchWithInactivity(
     fetch,
     url,
-    {},
+    { headers },
     {
       label: "Drive file",
       idleMs: REQUEST_BUDGET_MS.transferIdle,

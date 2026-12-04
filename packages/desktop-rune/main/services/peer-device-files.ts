@@ -97,6 +97,7 @@ export const createPeerDeviceFiles = (deps: Deps): PeerDeviceFiles => {
     method: "file.read" | "file.stat" | "file.list",
     params: Record<string, unknown>,
     timeoutMs = REQUEST_TIMEOUT_MS,
+    signal?: AbortSignal,
   ): Promise<Response> => {
     const baseUrl = base();
     const token = await deps.getAuthToken().catch(() => null);
@@ -124,6 +125,8 @@ export const createPeerDeviceFiles = (deps: Deps): PeerDeviceFiles => {
         issuedAt,
       }),
     );
+    const timeoutSignal = AbortSignal.timeout(timeoutMs);
+    const combinedSignal = signal ? AbortSignal.any([timeoutSignal, signal]) : timeoutSignal;
     let response: Response;
     try {
       response = await fetchImpl(`${baseUrl}${deviceRequestPath(deviceId)}`, {
@@ -135,8 +138,8 @@ export const createPeerDeviceFiles = (deps: Deps): PeerDeviceFiles => {
           [DEVICE_REQUEST_DEVICE_HEADERS.signature]: signature,
           [DEVICE_REQUEST_DEVICE_HEADERS.issuedAt]: String(issuedAt),
         },
-        body: JSON.stringify({ requestId, method, params }),
-        signal: AbortSignal.timeout(timeoutMs),
+        body: `{"requestId":${JSON.stringify(requestId)},"method":${JSON.stringify(method)},"params":${paramsJson}}`,
+        signal: combinedSignal,
       });
     } catch {
       throw new PeerDeviceFileError(
@@ -221,11 +224,12 @@ export const createPeerDeviceFiles = (deps: Deps): PeerDeviceFiles => {
     findHolder: async (filePath, options = {}) => {
       const computers = await onlineComputers();
       if (computers.length === 0) return null;
+      const probeAbort = new AbortController();
       const probe = async (computer: PeerComputer) => {
         const found = await request(computer.deviceId, "file.stat", {
           filePath,
           ...withConversation(options.conversationId),
-        }, PROBE_TIMEOUT_MS)
+        }, PROBE_TIMEOUT_MS, probeAbort.signal)
           .then(async (response) => (await response.json()) as unknown)
           .catch(() => null);
         if (!isDeviceFileStat(found)) throw new Error("absent");
@@ -237,15 +241,19 @@ export const createPeerDeviceFiles = (deps: Deps): PeerDeviceFiles => {
       );
       const probes = new Map(computers.map((computer) => [computer.deviceId, probe(computer)]));
       for (const pending of probes.values()) pending.catch(() => null);
-      for (const deviceId of ranked) {
-        const found = await probes.get(deviceId)?.catch(() => null);
-        if (found) return found;
+      try {
+        for (const deviceId of ranked) {
+          const found = await probes.get(deviceId)?.catch(() => null);
+          if (found) return found;
+        }
+        const rest = computers
+          .filter((computer) => !ranked.includes(computer.deviceId))
+          .map((computer) => probes.get(computer.deviceId)!);
+        if (rest.length === 0) return null;
+        return await Promise.any(rest).catch(() => null);
+      } finally {
+        probeAbort.abort();
       }
-      const rest = computers
-        .filter((computer) => !ranked.includes(computer.deviceId))
-        .map((computer) => probes.get(computer.deviceId)!);
-      if (rest.length === 0) return null;
-      return await Promise.any(rest).catch(() => null);
     },
     setSelectedDevice: (deviceId) => {
       selectedDeviceId = deviceId?.trim() || null;

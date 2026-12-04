@@ -40,25 +40,55 @@ export const pathAndAncestors = (requested: string): string[] => {
 const realOrNull = async (target: string): Promise<string | null> =>
   await fs.realpath(target).catch(() => null);
 
+const checkLinkedCandidate = async (
+  requestedReal: string,
+  linked: string,
+): Promise<boolean> => {
+  const stats = await fs.lstat(linked).catch(() => null);
+  if (!stats || stats.isSymbolicLink()) return false;
+  const linkedReal = await realOrNull(linked);
+  if (!linkedReal) return false;
+  if (stats.isFile()) {
+    return requestedReal === linkedReal || isDocumentFolderAsset(linkedReal, requestedReal);
+  }
+  return stats.isDirectory() && isPathInside(requestedReal, linkedReal);
+};
+
 export const linkedPathsGrant = async (
   resolved: string,
   linkedPaths: readonly string[],
 ): Promise<boolean> => {
   const requestedReal = await realOrNull(resolved);
   if (!requestedReal) return false;
-  for (const linked of new Set(linkedPaths.map((entry) => path.resolve(entry)))) {
-    const stats = await fs.lstat(linked).catch(() => null);
-    if (!stats || stats.isSymbolicLink()) continue;
-    const linkedReal = await realOrNull(linked);
-    if (!linkedReal) continue;
-    if (stats.isFile()) {
-      if (requestedReal === linkedReal) return true;
-      if (isDocumentFolderAsset(linkedReal, requestedReal)) return true;
-      continue;
+  const unique = [...new Set(linkedPaths.map((entry) => path.resolve(entry)))];
+  if (unique.length === 0) return false;
+
+  // Check lexical exact/ancestor/asset matches first so common grants settle in 1–2 syscalls,
+  // then check remaining paths (symlinked ancestor cases) in bounded parallel batches.
+  const priority: string[] = [];
+  const rest: string[] = [];
+  for (const linked of unique) {
+    if (
+      linked === requestedReal ||
+      linked === resolved ||
+      isPathInside(requestedReal, linked) ||
+      isPathInside(resolved, linked) ||
+      isDocumentFolderAsset(linked, requestedReal)
+    ) {
+      priority.push(linked);
+    } else {
+      rest.push(linked);
     }
-    if (stats.isDirectory() && isPathInside(requestedReal, linkedReal)) {
-      return true;
-    }
+  }
+  for (const linked of priority) {
+    if (await checkLinkedCandidate(requestedReal, linked)) return true;
+  }
+  const BATCH = 8;
+  for (let i = 0; i < rest.length; i += BATCH) {
+    const hits = await Promise.all(
+      rest.slice(i, i + BATCH).map((linked) => checkLinkedCandidate(requestedReal, linked)),
+    );
+    if (hits.some(Boolean)) return true;
   }
   return false;
 };

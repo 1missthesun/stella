@@ -3,12 +3,12 @@
 // launch until there is something to serve or reach (a paired peer, a pairing the person starts, or
 // local-network discovery turned on in Settings), so a plain launch never touches the network.
 
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { mkdir, open, rename, stat } from "node:fs/promises";
+import { mkdir, open, rename, rm, stat, type FileHandle } from "node:fs/promises";
 import { basename, join } from "node:path";
 import type { PiChatEventsPayload, PiChatRequest, PiJournalRequest } from "@stella/contracts/pi-chat";
-import { parseRemoteConversationId, peerTag, type P2pApi, type P2pDevice, type P2pPairing, type P2pPairResult, type P2pPeers, type P2pShortCode, type P2pStatus } from "@stella/contracts/p2p";
+import { P2P_FILE_CHUNK, parseRemoteConversationId, peerTag, type P2pApi, type P2pDevice, type P2pFileChunk, type P2pPairing, type P2pPairResult, type P2pPeers, type P2pShortCode, type P2pStatus } from "@stella/contracts/p2p";
 import { createComputerLink, createPeerStore, type ComputerLink, type PeerStore } from "@stella/contracts/p2p-device";
 import { mainContext } from "../main-context";
 import { connectedRunner } from "../stella-runner";
@@ -16,7 +16,7 @@ import type { DesktopApi } from "../desktop-api";
 import { serveDevices } from "./computer";
 import { addLocalOwnerRoute, localDriveFile, localOwnerApi, localOwnerBaseUrl } from "../local-owner";
 import { linkDrive } from "./link-drive";
-import { computerName, engineTransport, hasPairedPeers, linkStarted, localNetworkSetting, p2pDataDir, saveLocalNetworkSetting, startLink } from "./link";
+import { activateFastLink, computerName, disposeFastLink, engineTransport, hasPairedPeers, linkStarted, localNetworkSetting, p2pDataDir, saveLocalNetworkSetting, startLink } from "./link";
 import { createConfirmStore, createNearbyStore } from "./nearby";
 
 const services = () => mainContext()?.services ?? {};
@@ -55,15 +55,81 @@ const readJson = (path: string): Record<string, string> => {
   }
 };
 
+const LOCAL_READ_IDLE_MS = 5_000;
+const MAX_LOCAL_READ_HANDLES = 4;
+const LOCAL_COPY_CONCURRENCY = 4;
+
+type LocalReadEntry = { path: string; fh: FileHandle; size: number; refs: number; closing: boolean; closed: boolean; timer: ReturnType<typeof setTimeout> };
+const localReadHandles = new Map<string, LocalReadEntry>();
+
+const writeAllAt = async (fh: FileHandle, data: Uint8Array, offset: number): Promise<void> => {
+  let written = 0;
+  while (written < data.length) {
+    const { bytesWritten } = await fh.write(data, written, data.length - written, offset + written);
+    if (bytesWritten <= 0) throw new Error("Short write to local cache file.");
+    written += bytesWritten;
+  }
+};
+
+const closeLocalRead = (entry: LocalReadEntry) => {
+  clearTimeout(entry.timer);
+  if (localReadHandles.get(entry.path) === entry) localReadHandles.delete(entry.path);
+  entry.closing = true;
+  if (entry.refs === 0 && !entry.closed) {
+    entry.closed = true;
+    void entry.fh.close().catch(() => undefined);
+  }
+};
+
+const closeAllLocalReads = () => {
+  for (const entry of [...localReadHandles.values()]) closeLocalRead(entry);
+};
+
 const readLocalChunk = async (path: string, offset: number, length: number) => {
-  const file = await open(path, "r");
+  let entry = localReadHandles.get(path);
+  if (entry && !entry.closing) {
+    localReadHandles.delete(path);
+    localReadHandles.set(path, entry);
+    clearTimeout(entry.timer);
+    entry.timer = setTimeout(() => closeLocalRead(entry!), LOCAL_READ_IDLE_MS);
+    if (typeof entry.timer.unref === "function") entry.timer.unref();
+    entry.refs += 1;
+  } else {
+    const fh = await open(path, "r");
+    let size: number;
+    try {
+      size = (await fh.stat()).size;
+    } catch (error) {
+      await fh.close().catch(() => undefined);
+      throw error;
+    }
+    while (localReadHandles.size >= MAX_LOCAL_READ_HANDLES) {
+      const oldest = localReadHandles.values().next().value;
+      if (!oldest) break;
+      closeLocalRead(oldest);
+    }
+    entry = {
+      path,
+      fh,
+      size,
+      refs: 1,
+      closing: false,
+      closed: false,
+      timer: setTimeout(() => closeLocalRead(entry!), LOCAL_READ_IDLE_MS),
+    };
+    if (typeof entry.timer.unref === "function") entry.timer.unref();
+    localReadHandles.set(path, entry);
+  }
+  let done = false;
   try {
-    const { size } = await file.stat();
-    const chunk = Buffer.alloc(Math.max(0, Math.min(length, size - offset)));
-    const { bytesRead } = await file.read(chunk, 0, chunk.length, offset);
-    return { data: chunk.subarray(0, bytesRead).toString("base64"), size };
+    const toRead = Math.max(0, Math.min(length, entry.size - offset));
+    const chunk = Buffer.allocUnsafe(toRead);
+    const { bytesRead } = toRead > 0 ? await entry.fh.read(chunk, 0, toRead, offset) : { bytesRead: 0 };
+    done = offset + bytesRead >= entry.size;
+    return { data: chunk.subarray(0, bytesRead).toString("base64"), size: entry.size };
   } finally {
-    await file.close();
+    entry.refs = Math.max(0, entry.refs - 1);
+    if (done || entry.closing) closeLocalRead(entry);
   }
 };
 
@@ -77,22 +143,80 @@ const localCopy = (link: ComputerLink, conversationId: string, path: string): Pr
   const known = copies.get(key);
   if (known) return known;
   if (!link.online(target.computer.id)) return Promise.resolve(null);
+  const computerId = target.computer.id;
   const work = (async () => {
-    const dir = join(p2pDataDir(), "cache", peerTag(target.computer.id));
+    const dir = join(p2pDataDir(), "cache", peerTag(computerId));
     await mkdir(dir, { recursive: true, mode: 0o700 });
     const name = `${createHash("sha256").update(path).digest("hex").slice(0, 12)}-${basename(path).replace(/[^\w.-]+/g, "_").slice(-80)}`;
     const copy = join(dir, name);
     if (await stat(copy).then((s) => s.isFile(), () => false)) return copy;
-    const partial = `${copy}.part`;
+    const partial = `${copy}.${process.pid}.${randomUUID()}.part`;
     const file = await open(partial, "w", 0o600);
-    try {
-      await link.download(conversationId, path, async (offset, data) => {
-        const bytes = Buffer.from(data, "base64");
-        await file.write(bytes, 0, bytes.length, offset);
+    const readChunk = (offset: number, length = P2P_FILE_CHUNK) =>
+      engineTransport.command<P2pFileChunk>("request", {
+        id: computerId,
+        body: { m: "file.read", path, offset, length },
+        timeoutMs: 60_000,
       });
-    } finally {
-      await file.close();
+    try {
+      const first = await readChunk(0, P2P_FILE_CHUNK);
+      const firstBytes = Buffer.from(first.data, "base64");
+      const totalSize = first.size;
+      if (firstBytes.length > 0) await writeAllAt(file, firstBytes, 0);
+      if (first.done) {
+        if (firstBytes.length < totalSize) throw new Error("Download ended before the file finished.");
+      } else {
+        if (firstBytes.length === 0) throw new Error("Download stalled.");
+        let nextOffset = firstBytes.length;
+        const progress: { shortReadAt: number | null } = { shortReadAt: null };
+        const worker = async () => {
+          while (progress.shortReadAt === null && nextOffset < totalSize) {
+            const reqOffset = nextOffset;
+            const reqLen = Math.min(P2P_FILE_CHUNK, totalSize - reqOffset);
+            nextOffset += reqLen;
+            const chunk = await readChunk(reqOffset, reqLen);
+            if (chunk.size !== totalSize) throw new Error("That file changed on the computer while it was being read.");
+            const bytes = Buffer.from(chunk.data, "base64");
+            if (bytes.length === 0) throw new Error("Download stalled.");
+            const toWrite = bytes.subarray(0, reqLen);
+            await writeAllAt(file, toWrite, reqOffset);
+            if (toWrite.length < reqLen) {
+              if (chunk.done && reqOffset + toWrite.length < totalSize) {
+                throw new Error("Download ended before the file finished.");
+              }
+              const at = reqOffset + toWrite.length;
+              progress.shortReadAt = progress.shortReadAt === null ? at : Math.min(progress.shortReadAt, at);
+              return;
+            }
+          }
+        };
+        const remainingChunks = Math.ceil(Math.max(0, totalSize - firstBytes.length) / P2P_FILE_CHUNK);
+        const workers = Math.min(LOCAL_COPY_CONCURRENCY, Math.max(1, remainingChunks));
+        await Promise.all(Array.from({ length: workers }, () => worker()));
+        // If any peer returned short chunks, finish cleanly from the earliest short offset sequentially.
+        if (progress.shortReadAt !== null) {
+          let offset = progress.shortReadAt;
+          while (offset < totalSize) {
+            const reqLen = Math.min(P2P_FILE_CHUNK, totalSize - offset);
+            const chunk = await readChunk(offset, reqLen);
+            if (chunk.size !== totalSize) throw new Error("That file changed on the computer while it was being read.");
+            const bytes = Buffer.from(chunk.data, "base64");
+            if (bytes.length === 0) throw new Error("Download stalled.");
+            const toWrite = bytes.subarray(0, reqLen);
+            await writeAllAt(file, toWrite, offset);
+            offset += toWrite.length;
+            if (chunk.done && offset < totalSize) {
+              throw new Error("Download ended before the file finished.");
+            }
+          }
+        }
+      }
+    } catch (error) {
+      await file.close().catch(() => undefined);
+      await rm(partial, { force: true }).catch(() => undefined);
+      throw error;
     }
+    await file.close();
     await rename(partial, copy);
     return copy;
   })().catch(() => {
@@ -106,6 +230,7 @@ const localCopy = (link: ComputerLink, conversationId: string, path: string): Pr
 /** Starts the link: this computer serves the devices paired to it and reaches the computers it paired to. */
 export function startP2p(api: DesktopApi): void {
   if (store) return;
+  activateFastLink();
   const transport = engineTransport;
   store = createPeerStore(transport);
   const chatsFile = join(p2pDataDir(), "chats.json");
@@ -205,6 +330,8 @@ export function stopP2p(): void {
   stopServeDevices = null;
   try { stopTransportEvents?.(); } catch {}
   stopTransportEvents = null;
+  closeAllLocalReads();
+  disposeFastLink();
   pairedListeners.clear();
   acceptedListeners.clear();
   shortEndedListeners.clear();

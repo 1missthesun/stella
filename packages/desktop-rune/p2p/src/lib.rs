@@ -50,7 +50,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use iroh::endpoint::{BindOpts, PortmapperConfig, QuicTransportConfig, presets};
+use iroh::endpoint::{BindOpts, PortmapperConfig, QuicTransportConfig, VarInt, presets};
 use iroh::{Endpoint, RelayMode, RelayUrl, SecretKey};
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot, watch};
@@ -151,6 +151,7 @@ pub(crate) struct Inner {
     computers: Mutex<HashMap<String, ComputerLink>>,
     local: local::LocalLookup,
     discoverable: bool,
+    relay_enabled: bool,
     rendezvous: Option<String>,
     confirming: Mutex<Option<nearby::Confirming>>,
     nearby: Mutex<nearby::Nearby>,
@@ -214,6 +215,11 @@ fn transport_config() -> QuicTransportConfig {
     QuicTransportConfig::builder()
         .keep_alive_interval(Duration::from_secs(2))
         .max_idle_timeout(Some(Duration::from_secs(8).try_into().expect("idle timeout fits")))
+        // 4 MiB per stream / 16 MiB connection windows saturate gigabit LAN & multi-chunk pipelines
+        // while keeping worst-case per-connection receive buffering strictly bounded.
+        .stream_receive_window(VarInt::from_u32(4 * 1024 * 1024))
+        .receive_window(VarInt::from_u32(16 * 1024 * 1024))
+        .send_window(16 * 1024 * 1024)
         .build()
 }
 
@@ -279,6 +285,7 @@ impl Node {
             computers: Mutex::new(HashMap::new()),
             local,
             discoverable: config.discoverable,
+            relay_enabled: !matches!(config.relay, Relay::Off),
             rendezvous: config.rendezvous.clone(),
             confirming: Mutex::new(None),
             nearby: Mutex::new(nearby::Nearby::default()),
@@ -313,11 +320,11 @@ impl Node {
 
     /// Runs one command; `done` gets its reply, on a runtime thread. `emit` and `respond` run right
     /// here instead, so a chat's events reach the device in the order they were emitted.
-    pub fn command(&self, cmd: &str, args: Value, done: impl FnOnce(Result<Value, String>) + Send + 'static) {
+    pub fn command(&self, cmd: &str, mut args: Value, done: impl FnOnce(Result<Value, String>) + Send + 'static) {
         if self.inner.stopped.load(Ordering::Acquire) {
             return done(Err("the device link stopped".into()));
         }
-        if let Some(result) = run_now(&self.inner, cmd, &args) {
+        if let Some(result) = run_now(&self.inner, cmd, &mut args) {
             return done(result);
         }
         let inner = self.inner.clone();
@@ -336,6 +343,9 @@ impl Node {
     pub fn shutdown(self) {
         let inner = self.inner.clone();
         inner.stopped.store(true, Ordering::Release);
+        // Drain any in-flight background metadata save so an old node can never write peers.json
+        // after shutdown returns (which would race with a replacement node opening the same dir).
+        drop(lock(&inner.store));
         short::withdraw(&inner);
         nearby::stop(&inner);
         self.runtime.block_on(async move {
@@ -356,24 +366,36 @@ fn str_arg<'a>(v: &'a Value, k: &str) -> Result<&'a str, String> {
     v.get(k).and_then(|x| x.as_str()).filter(|x| !x.is_empty()).ok_or_else(|| format!("{k} is required"))
 }
 
+/// Takes a field out of a JSON object without cloning (falls back to `Value::Null`).
+fn take_field(v: &mut Value, k: &str) -> Value {
+    v.as_object_mut().and_then(|o| o.remove(k)).unwrap_or(Value::Null)
+}
+
 /// The commands that only hand something to a queue, run on the caller's thread.
-fn run_now(inner: &Arc<Inner>, cmd: &str, args: &Value) -> Option<Result<Value, String>> {
+fn run_now(inner: &Arc<Inner>, cmd: &str, args: &mut Value) -> Option<Result<Value, String>> {
     match cmd {
         "respond" => Some((|| {
             let rid = args.get("req").and_then(|r| r.as_u64()).ok_or("req is required")?;
             let Some(waiting) = lock(&inner.pending).remove(&rid) else { return Ok(json!(false)) };
             let ok = args.get("ok").and_then(|o| o.as_bool()).unwrap_or(true);
-            let result = if ok { Ok(args.get("body").cloned().unwrap_or(Value::Null)) } else { Err(args.get("error").and_then(|e| e.as_str()).unwrap_or("failed").to_owned()) };
+            let result = if ok { Ok(take_field(args, "body")) } else { Err(args.get("error").and_then(|e| e.as_str()).unwrap_or("failed").to_owned()) };
             Ok(json!(waiting.send(result).is_ok()))
         })()),
-        "emit" => Some(Ok(json!(host::emit(inner, args.get("id").and_then(|x| x.as_str()), args.get("body").cloned().unwrap_or(Value::Null))))),
+        "emit" => {
+            let id = args.get("id").and_then(|x| x.as_str()).map(str::to_owned);
+            let body = take_field(args, "body");
+            Some(Ok(json!(host::emit(inner, id.as_deref(), body))))
+        }
         _ => None,
     }
 }
 
-async fn run(inner: Arc<Inner>, cmd: &str, args: Value) -> Result<Value, String> {
+async fn run(inner: Arc<Inner>, cmd: &str, mut args: Value) -> Result<Value, String> {
     match cmd {
-        "status" => Ok(status(&inner).await),
+        "status" => {
+            let wait = args.get("wait").and_then(|w| w.as_bool()).unwrap_or(true);
+            Ok(status(&inner, wait).await)
+        }
         "rename" => {
             *lock(&inner.name) = str_arg(&args, "name")?.to_owned();
             Ok(Value::Null)
@@ -432,11 +454,14 @@ async fn run(inner: Arc<Inner>, cmd: &str, args: Value) -> Result<Value, String>
         }
         "request" => {
             let timeout = Duration::from_millis(args.get("timeoutMs").and_then(|t| t.as_u64()).unwrap_or(60_000).clamp(1_000, 600_000));
-            client::request(&inner, str_arg(&args, "id")?, args.get("body").cloned().unwrap_or(Value::Null), timeout).await
+            let id = str_arg(&args, "id")?.to_owned();
+            let body = take_field(&mut args, "body");
+            client::request(&inner, &id, body, timeout).await
         }
-        "respond" | "emit" => run_now(&inner, cmd, &args).unwrap_or(Ok(Value::Null)),
+        "respond" | "emit" => run_now(&inner, cmd, &mut args).unwrap_or(Ok(Value::Null)),
         "stop" => {
             inner.stopped.store(true, Ordering::Release);
+            drop(lock(&inner.store));
             short::withdraw(&inner);
             nearby::stop(&inner);
             for (_, link) in lock(&inner.computers).drain() {
@@ -466,8 +491,21 @@ fn reachable(inner: &Inner) -> (Option<String>, Vec<String>) {
     (relay, ips.into_iter().map(|a| a.to_string()).collect())
 }
 
-async fn status(inner: &Inner) -> Value {
+/// Waits briefly for a home relay URL only when relays are enabled and none is connected yet.
+pub(crate) async fn wait_relay_if_enabled(inner: &Inner) {
+    if !inner.relay_enabled {
+        return;
+    }
+    if inner.endpoint.addr().relay_urls().next().is_some() {
+        return;
+    }
     let _ = tokio::time::timeout(Duration::from_secs(3), inner.endpoint.online()).await;
+}
+
+async fn status(inner: &Inner, wait_online: bool) -> Value {
+    if wait_online {
+        wait_relay_if_enabled(inner).await;
+    }
     let (relay, addrs) = reachable(inner);
     json!({
         "id": inner.endpoint.id().to_string(),

@@ -5,7 +5,7 @@
 // (views, their data and storage) with the account backend's calls and live views.
 
 import { randomUUID } from "node:crypto";
-import { mkdir, open, readFile, readdir, realpath, rename, rm, rmdir, stat, writeFile } from "node:fs/promises";
+import { mkdir, open, readFile, readdir, realpath, rename, rm, rmdir, stat, writeFile, type FileHandle } from "node:fs/promises";
 import { basename, dirname, join, sep } from "node:path";
 import { attachmentContentType } from "@stella/contracts/attachment-content-type";
 import { PAGE_PREVIEW_SHAPES, type PagePreviewShape } from "@stella/contracts/page-preview";
@@ -69,6 +69,22 @@ export type ComputerDeps = {
 const CLOSE_RESTART = 1012;
 const MAX_CHANNELS_PER_DEVICE = 16;
 const MAX_LIVE_PER_DEVICE = 256;
+const MAX_READ_HANDLES = 8;
+const READ_HANDLE_IDLE_MS = 5_000;
+const READABLE_CACHE_TTL_MS = 2_000;
+const MAX_READABLE_CACHE = 64;
+const MAX_UPLOADS_PER_DEVICE = 8;
+const UPLOAD_IDLE_MS = 60_000;
+const MAX_COMPLETED_UPLOADS = 256;
+
+const writeAllAt = async (fh: FileHandle, data: Uint8Array, offset: number): Promise<void> => {
+  let written = 0;
+  while (written < data.length) {
+    const { bytesWritten } = await fh.write(data, written, data.length - written, offset + written);
+    if (bytesWritten <= 0) throw new Error("Short write to staging file.");
+    written += bytesWritten;
+  }
+};
 
 const reachable = (id: unknown): id is string =>
   typeof id === "string" && id.startsWith("local_") && !isRemoteConversationId(id);
@@ -94,13 +110,149 @@ type Owed =
   | { device: string; state: "claiming"; conversationId: string; clientMsgId: string };
 
 export function serveDevices(transport: P2pTransport, deps: ComputerDeps) {
+  let stopped = false;
   const channels = new Map<string, Channel>();
+  /** Channels indexed by conversationId so journal fanout is O(matching channels) and O(0) when idle. */
+  const channelsByConv = new Map<string, Set<Channel>>();
   /**
    * Files arriving, by device and upload id; each is written to `staging` until its last chunk,
    * then moved to `path` in the inbox. `attempt` is the device's link when it began: a file whose
    * link ended meanwhile is never published.
    */
-  const uploads = new Map<string, { device: string; path: string; staging: string; size: number; attempt: number }>();
+  type UploadState = {
+    device: string;
+    path: string;
+    staging: string;
+    size: number;
+    attempt: number;
+    fh: FileHandle | null;
+    timer: ReturnType<typeof setTimeout>;
+  };
+  const uploads = new Map<string, UploadState>();
+  /** Per-upload serialization chain so concurrent chunks for one upload cannot interleave writes. */
+  const uploadChains = new Map<string, Promise<unknown>>();
+  /** Recently completed upload keys (bounded LRU) so replaying a finished upload cannot publish duplicates. */
+  const completedUploads = new Set<string>();
+  /** Monotonic grant generation per device (+ global bump on runtime restart) binding authorization & read handles. */
+  const deviceGrantGen = new Map<string, number>();
+  let globalGrantGen = 0;
+  const grantGenOf = (device: string) => `${globalGrantGen}:${deviceGrantGen.get(device) ?? 0}`;
+  const bumpGrantGen = (device?: string) => {
+    if (device === undefined) globalGrantGen += 1;
+    else deviceGrantGen.set(device, (deviceGrantGen.get(device) ?? 0) + 1);
+  };
+  /** Short-TTL LRU of open read FileHandles keyed by `${device}\0${path}` to avoid open/close per chunk. */
+  type CachedReadHandle = {
+    cacheKey: string;
+    device: string;
+    path: string;
+    fh: FileHandle;
+    size: number;
+    refs: number;
+    closing: boolean;
+    closed: boolean;
+    timer: ReturnType<typeof setTimeout>;
+  };
+  const readHandles = new Map<string, CachedReadHandle>();
+  /** Short-TTL cache of verified readable() paths per device; cleared immediately on channel close or disconnect. */
+  const readableCache = new Map<string, { device: string; real: string; expiresAt: number }>();
+  const inboxRealCache = new Map<string, string>();
+
+  const closeReadHandle = (entry: CachedReadHandle) => {
+    clearTimeout(entry.timer);
+    if (readHandles.get(entry.cacheKey) === entry) readHandles.delete(entry.cacheKey);
+    entry.closing = true;
+    if (entry.refs === 0 && !entry.closed) {
+      entry.closed = true;
+      void entry.fh.close().catch(() => undefined);
+    }
+  };
+
+  const evictDeviceCaches = (device?: string) => {
+    bumpGrantGen(device);
+    for (const entry of [...readHandles.values()]) {
+      if (device === undefined || entry.device === device) closeReadHandle(entry);
+    }
+    for (const [k, entry] of [...readableCache]) {
+      if (device === undefined || entry.device === device) readableCache.delete(k);
+    }
+    if (device === undefined) inboxRealCache.clear();
+    else inboxRealCache.delete(device);
+  };
+
+  const acquireReadHandle = async (device: string, path: string, expectedGen: string): Promise<CachedReadHandle> => {
+    const cacheKey = `${device}\0${path}`;
+    const existing = readHandles.get(cacheKey);
+    if (existing && !existing.closing && grantGenOf(device) === expectedGen) {
+      // Touch LRU order & refresh idle timer.
+      readHandles.delete(cacheKey);
+      readHandles.set(cacheKey, existing);
+      clearTimeout(existing.timer);
+      existing.timer = setTimeout(() => closeReadHandle(existing), READ_HANDLE_IDLE_MS);
+      if (typeof existing.timer.unref === "function") existing.timer.unref();
+      existing.refs += 1;
+      return existing;
+    }
+    const fh = await open(path, "r");
+    let size: number;
+    try {
+      size = (await fh.stat()).size;
+    } catch (error) {
+      await fh.close().catch(() => undefined);
+      throw error;
+    }
+    if (stopped || grantGenOf(device) !== expectedGen) {
+      await fh.close().catch(() => undefined);
+      throw new Error("That file isn't shared with this device.");
+    }
+    while (readHandles.size >= MAX_READ_HANDLES) {
+      const oldest = readHandles.values().next().value;
+      if (!oldest) break;
+      closeReadHandle(oldest);
+    }
+    const entry: CachedReadHandle = {
+      cacheKey,
+      device,
+      path,
+      fh,
+      size,
+      refs: 1,
+      closing: false,
+      closed: false,
+      timer: setTimeout(() => closeReadHandle(entry), READ_HANDLE_IDLE_MS),
+    };
+    if (typeof entry.timer.unref === "function") entry.timer.unref();
+    readHandles.set(cacheKey, entry);
+    return entry;
+  };
+
+  const releaseReadHandle = (entry: CachedReadHandle, closeNow: boolean) => {
+    entry.refs = Math.max(0, entry.refs - 1);
+    if (closeNow || entry.closing) closeReadHandle(entry);
+  };
+
+  const closeUploadHandle = async (upload: UploadState) => {
+    clearTimeout(upload.timer);
+    const fh = upload.fh;
+    upload.fh = null;
+    if (fh) await fh.close().catch(() => undefined);
+  };
+
+  const expireUpload = (uploadKey: string, target: UploadState) => {
+    if (uploads.get(uploadKey) !== target) return;
+    uploads.delete(uploadKey);
+    void closeUploadHandle(target).finally(() => removeFile(target.staging));
+  };
+
+  const rememberCompletedUpload = (uploadKey: string) => {
+    completedUploads.delete(uploadKey);
+    completedUploads.add(uploadKey);
+    while (completedUploads.size > MAX_COMPLETED_UPLOADS) {
+      const oldest = completedUploads.values().next().value;
+      if (oldest === undefined) break;
+      completedUploads.delete(oldest);
+    }
+  };
   /** The device's current link, counting up each time one ends (`attempt` above). */
   const attempts = new Map<string, number>();
   const attemptOf = (device: string) => attempts.get(device) ?? 0;
@@ -112,7 +264,10 @@ export function serveDevices(transport: P2pTransport, deps: ComputerDeps) {
   const inboxOf = (device: string) => join(deps.inboxDir, peerTag(device));
   const key = (device: string, ch: string) => `${device}\0${ch}`;
 
-  const emit = (device: string, body: P2pEvent) => void transport.command("emit", { id: device, body }).catch(() => undefined);
+  const emit = (device: string, body: P2pEvent) => {
+    if (stopped) return;
+    void transport.command("emit", { id: device, body }).catch(() => undefined);
+  };
 
   const closeChannel = (channel: Channel, code?: number) => {
     channel.session.close();
@@ -120,6 +275,12 @@ export function serveDevices(transport: P2pTransport, deps: ComputerDeps) {
       .piChat({ op: "journal.watch", conversationId: channel.conversationId, watcher: key(channel.device, channel.ch), on: false })
       .catch(() => undefined);
     channels.delete(key(channel.device, channel.ch));
+    const bucket = channelsByConv.get(channel.conversationId);
+    if (bucket) {
+      bucket.delete(channel);
+      if (bucket.size === 0) channelsByConv.delete(channel.conversationId);
+    }
+    evictDeviceCaches(channel.device);
     if (code !== undefined) emit(channel.device, { t: "conv.closed", ch: channel.ch, code });
   };
 
@@ -284,24 +445,52 @@ export function serveDevices(transport: P2pTransport, deps: ComputerDeps) {
     for (const [uploadKey, upload] of [...uploads]) {
       if (upload.device !== device) continue;
       uploads.delete(uploadKey);
-      removeFile(upload.staging);
+      void closeUploadHandle(upload).finally(() => removeFile(upload.staging));
+    }
+    const prefix = `${device}:`;
+    for (const doneKey of [...completedUploads]) {
+      if (doneKey.startsWith(prefix)) completedUploads.delete(doneKey);
     }
     const unclaimed = [...owed].filter(([, entry]) => entry.device === device && entry.state === "arrived").map(([path]) => path);
     void release(unclaimed, true);
   };
 
-  const readable = async (device: string, path: string): Promise<string | null> => {
+  const readable = async (device: string, path: string, expectedGen: string): Promise<string | null> => {
+    const cacheKey = `${device}\0${path}`;
+    const now = Date.now();
+    const cached = readableCache.get(cacheKey);
+    if (cached && cached.expiresAt > now && grantGenOf(device) === expectedGen) return cached.real;
+    if (cached) readableCache.delete(cacheKey);
+
     const real = await realpath(path).catch(() => null);
-    if (!real) return null;
-    const inbox = await realpath(inboxOf(device)).catch(() => inboxOf(device));
-    if (real.startsWith(inbox + sep)) return real;
-    for (const conversationId of new Set(channelsOf(device).map((channel) => channel.conversationId))) {
-      const files = (await deps.piChat({ op: "files", conversationId }).catch(() => null)) as { paths?: string[] } | null;
-      for (const listed of files?.paths ?? []) {
-        if (listed === path || (await realpath(listed).catch(() => null)) === real) return real;
+    if (!real || stopped || grantGenOf(device) !== expectedGen) return null;
+    let inbox = inboxRealCache.get(device);
+    if (!inbox) {
+      inbox = await realpath(inboxOf(device)).catch(() => inboxOf(device));
+      if (grantGenOf(device) !== expectedGen) return null;
+      inboxRealCache.set(device, inbox);
+    }
+    let granted = real.startsWith(inbox + sep);
+    if (!granted) {
+      for (const conversationId of new Set(channelsOf(device).map((channel) => channel.conversationId))) {
+        const files = (await deps.piChat({ op: "files", conversationId }).catch(() => null)) as { paths?: string[] } | null;
+        if (stopped || grantGenOf(device) !== expectedGen) return null;
+        for (const listed of files?.paths ?? []) {
+          if (listed === path || (await realpath(listed).catch(() => null)) === real) {
+            granted = true;
+            break;
+          }
+        }
+        if (granted) break;
       }
     }
-    return null;
+    if (!granted || stopped || grantGenOf(device) !== expectedGen) return null;
+    if (readableCache.size >= MAX_READABLE_CACHE) {
+      const oldest = readableCache.keys().next().value;
+      if (oldest !== undefined) readableCache.delete(oldest);
+    }
+    readableCache.set(cacheKey, { device, real, expiresAt: Date.now() + READABLE_CACHE_TTL_MS });
+    return real;
   };
 
   const openChannel = (device: string, body: Extract<P2pRequest, { m: "conv.open" }>) => {
@@ -333,6 +522,9 @@ export function serveDevices(transport: P2pTransport, deps: ComputerDeps) {
     );
     const channel: Channel = { device, ch: body.ch, conversationId, session };
     channels.set(key(device, body.ch), channel);
+    let bucket = channelsByConv.get(conversationId);
+    if (!bucket) channelsByConv.set(conversationId, (bucket = new Set()));
+    bucket.add(channel);
     session.ready.catch(() => {
       if (channels.get(key(device, body.ch)) === channel) closeChannel(channel, CLOSE_RESTART);
     });
@@ -459,6 +651,7 @@ export function serveDevices(transport: P2pTransport, deps: ComputerDeps) {
         })) as P2pTurnWithdrawn;
       }
       case "file.read": {
+        const readGen = grantGenOf(device);
         let path: string | null = null;
         let mimeType: string | null = null;
         let version: string | null = null;
@@ -478,98 +671,140 @@ export function serveDevices(transport: P2pTransport, deps: ComputerDeps) {
           mimeType = file.contentType;
           version = file.version;
         } else if (typeof body.path === "string") {
-          path = await readable(device, body.path);
+          path = await readable(device, body.path, readGen);
         }
-        if (!path) throw new Error("That file isn't shared with this device.");
+        if (!path || stopped || grantGenOf(device) !== readGen) throw new Error("That file isn't shared with this device.");
         const length = Math.max(0, Math.min(P2P_FILE_CHUNK, Math.floor(body.length) || P2P_FILE_CHUNK));
         const offset = Math.max(0, Math.floor(body.offset) || 0);
-        const { size } = await stat(path);
-        const file = await open(path, "r");
+        const handle = await acquireReadHandle(device, path, readGen);
+        let done = false;
         try {
-          const chunk = Buffer.alloc(Math.min(length, Math.max(0, size - offset)));
-          const { bytesRead } = await file.read(chunk, 0, chunk.length, offset);
+          const toRead = Math.min(length, Math.max(0, handle.size - offset));
+          const chunk = Buffer.allocUnsafe(toRead);
+          const { bytesRead } = toRead > 0 ? await handle.fh.read(chunk, 0, toRead, offset) : { bytesRead: 0 };
+          done = offset + bytesRead >= handle.size;
           return {
             data: chunk.subarray(0, bytesRead).toString("base64"),
-            size,
+            size: handle.size,
             offset,
-            done: offset + bytesRead >= size,
+            done,
             mimeType: mimeType ?? attachmentContentType({ name: path }),
             ...(version ? { version } : {}),
           };
         } finally {
-          await file.close();
+          releaseReadHandle(handle, done);
         }
       }
       case "file.put": {
         if (typeof body.upload !== "string" || !/^[\w-]{8,64}$/.test(body.upload)) throw new Error("Bad upload.");
-        await ledgerReady;
+        // Capture the device's link generation synchronously before any await so pre-disconnect
+        // queued chunks can never attach to a post-reconnect link attempt.
+        const startAttempt = attemptOf(device);
         const uploadKey = `${device}:${body.upload}`;
-        const data = Buffer.from(typeof body.data === "string" ? body.data : "", "base64");
-        if (data.length > P2P_FILE_CHUNK * 2) throw new Error("Upload chunk too large.");
-        let upload = uploads.get(uploadKey);
-        if (!upload || body.offset === 0) {
-          if (upload) removeFile(upload.staging);
-          const id = randomUUID();
-          await mkdir(deps.stagingDir, { recursive: true, mode: 0o700 });
-          upload = { device, path: "", staging: join(deps.stagingDir, `${id}.part`), size: 0, attempt: attemptOf(device) };
-          uploads.set(uploadKey, upload);
-          await (await open(upload.staging, "w", 0o600)).close();
-        }
-        const current = upload;
-        /** The device's link ended (or a new start replaced this upload) while this chunk waited. */
-        const abandoned = () => current.attempt !== attemptOf(device) || uploads.get(uploadKey) !== current;
-        if (body.offset !== current.size) throw new Error("Upload out of order.");
-        const file = await open(current.staging, "a");
-        try {
-          await file.write(data);
-        } finally {
-          await file.close();
-        }
-        if (abandoned()) {
-          removeFile(current.staging);
-          throw new Error("That upload ended.");
-        }
-        current.size += data.length;
-        if (!body.done) return { received: current.size };
-        // Published under a folder of its own, made here and now (an existing one fails, never
-        // replaced): two files of the same name never share a path, and a path a turn holds
-        // always reads the bytes it held. The name the person gave it stays its name.
-        await mkdir(inboxOf(device), { recursive: true, mode: 0o700 });
-        let folder = "";
-        for (let tries = 0; !folder; tries += 1) {
-          const candidate = join(inboxOf(device), randomUUID());
-          try {
-            await mkdir(candidate, { mode: 0o700 });
-            folder = candidate;
-          } catch (error) {
-            if ((error as NodeJS.ErrnoException).code !== "EEXIST" || tries >= 8) throw error;
+        const runChunk = async () => {
+          await ledgerReady;
+          if (stopped || startAttempt !== attemptOf(device)) throw new Error("That upload ended.");
+          if (completedUploads.has(uploadKey)) throw new Error("Upload out of order.");
+          const data = Buffer.from(typeof body.data === "string" ? body.data : "", "base64");
+          if (data.length > P2P_FILE_CHUNK * 2) throw new Error("Upload chunk too large.");
+          let upload = uploads.get(uploadKey);
+          if (!upload) {
+            if (body.offset !== 0) throw new Error("Upload out of order.");
+            let activeForDevice = 0;
+            for (const entry of uploads.values()) {
+              if (entry.device === device) activeForDevice += 1;
+            }
+            if (activeForDevice >= MAX_UPLOADS_PER_DEVICE) throw new Error("Too many active uploads.");
+            const id = randomUUID();
+            await mkdir(deps.stagingDir, { recursive: true, mode: 0o700 });
+            if (stopped || startAttempt !== attemptOf(device)) throw new Error("That upload ended.");
+            const staging = join(deps.stagingDir, `${id}.part`);
+            const fh = await open(staging, "w", 0o600);
+            const created: UploadState = {
+              device,
+              path: "",
+              staging,
+              size: 0,
+              attempt: startAttempt,
+              fh,
+              timer: setTimeout(() => expireUpload(uploadKey, created), UPLOAD_IDLE_MS),
+            };
+            if (typeof created.timer.unref === "function") created.timer.unref();
+            if (stopped || startAttempt !== attemptOf(device)) {
+              await closeUploadHandle(created);
+              removeFile(staging);
+              throw new Error("That upload ended.");
+            }
+            uploads.set(uploadKey, created);
+            upload = created;
+          } else {
+            if (body.offset !== upload.size) throw new Error("Upload out of order.");
+            clearTimeout(upload.timer);
+            upload.timer = setTimeout(() => expireUpload(uploadKey, upload!), UPLOAD_IDLE_MS);
+            if (typeof upload.timer.unref === "function") upload.timer.unref();
           }
-        }
-        current.path = join(folder, safeName(body.name));
-        // On the ledger before it's in the inbox: a restart from here on finds it and collects it.
-        owed.set(current.path, { device, state: "arrived" });
-        await saveLedger();
-        if (abandoned()) {
-          await release([current.path], true);
-          removeFile(current.staging);
-          throw new Error("That upload ended.");
-        }
-        uploads.delete(uploadKey);
+          const current = upload;
+          /** The device's link ended (or this upload was expired/dropped) while this chunk waited. */
+          const abandoned = () => stopped || current.attempt !== attemptOf(device) || uploads.get(uploadKey) !== current;
+          if (!current.fh) current.fh = await open(current.staging, "a");
+          if (data.length > 0) await writeAllAt(current.fh, data, current.size);
+          if (abandoned()) {
+            await closeUploadHandle(current);
+            removeFile(current.staging);
+            throw new Error("That upload ended.");
+          }
+          current.size += data.length;
+          if (!body.done) return { received: current.size };
+          await closeUploadHandle(current);
+          // Published under a folder of its own, made here and now (an existing one fails, never
+          // replaced): two files of the same name never share a path, and a path a turn holds
+          // always reads the bytes it held. The name the person gave it stays its name.
+          await mkdir(inboxOf(device), { recursive: true, mode: 0o700 });
+          let folder = "";
+          for (let tries = 0; !folder; tries += 1) {
+            const candidate = join(inboxOf(device), randomUUID());
+            try {
+              await mkdir(candidate, { mode: 0o700 });
+              folder = candidate;
+            } catch (error) {
+              if ((error as NodeJS.ErrnoException).code !== "EEXIST" || tries >= 8) throw error;
+            }
+          }
+          current.path = join(folder, safeName(body.name));
+          // On the ledger before it's in the inbox: a restart from here on finds it and collects it.
+          owed.set(current.path, { device, state: "arrived" });
+          await saveLedger();
+          if (abandoned()) {
+            await release([current.path], true);
+            removeFile(current.staging);
+            throw new Error("That upload ended.");
+          }
+          uploads.delete(uploadKey);
+          try {
+            await rename(current.staging, current.path);
+          } catch (error) {
+            removeFile(current.staging);
+            await release([current.path], true);
+            throw error;
+          }
+          // The link may have ended during the move (and let go of the file before it was there):
+          // its device sends the file again.
+          if (stopped || current.attempt !== attemptOf(device)) {
+            await release([current.path], true);
+            await removeInboxFile(current.path);
+            throw new Error("That upload ended.");
+          }
+          rememberCompletedUpload(uploadKey);
+          return { path: current.path };
+        };
+        const prev = uploadChains.get(uploadKey) ?? Promise.resolve();
+        const next = prev.catch(() => undefined).then(runChunk);
+        uploadChains.set(uploadKey, next);
         try {
-          await rename(current.staging, current.path);
-        } catch (error) {
-          removeFile(current.staging);
-          await release([current.path], true);
-          throw error;
+          return await next;
+        } finally {
+          if (uploadChains.get(uploadKey) === next) uploadChains.delete(uploadKey);
         }
-        // The link may have ended during the move (and let go of the file before it was there):
-        // its device sends the file again.
-        if (current.attempt !== attemptOf(device)) {
-          await release([current.path], true);
-          await removeInboxFile(current.path);
-          throw new Error("That upload ended.");
-        }
-        return { path: current.path };
       }
       case "rpc": {
         if (typeof body.name !== "string" || !body.name) throw new Error("Bad call.");
@@ -588,26 +823,31 @@ export function serveDevices(transport: P2pTransport, deps: ComputerDeps) {
 
   const unsubscribe = [
     transport.on((event) => {
+      if (stopped) return;
       if (event.kind === "request") {
         void handle(event.from, event.body as P2pRequest).then(
-          (body) => transport.command("respond", { req: event.req, ok: true, body: body ?? null }),
+          (body) => (stopped ? undefined : transport.command("respond", { req: event.req, ok: true, body: body ?? null })),
           (error: unknown) =>
-            transport.command("respond", { req: event.req, ok: false, error: error instanceof Error ? error.message : String(error) }),
+            stopped
+              ? undefined
+              : transport.command("respond", { req: event.req, ok: false, error: error instanceof Error ? error.message : String(error) }),
         ).catch(() => undefined);
       } else if (event.kind === "device" && (event.state === "disconnected" || event.state === "revoked")) {
         for (const channel of channelsOf(event.id)) closeChannel(channel);
         stopLives(event.id);
         dropUploads(event.id);
+        evictDeviceCaches(event.id);
       }
     }),
     deps.onAccountChange(() => {
       if (!ownerOpen()) closeOwnerLives();
     }),
     deps.onPiChatEvents((payload) => {
+      const targets = channelsByConv.get(payload.conversationId);
+      if (!targets || targets.size === 0) return;
       for (const journal of payload.events) {
         if (journal.type !== "journal") continue;
-        for (const channel of channels.values()) {
-          if (channel.conversationId !== payload.conversationId) continue;
+        for (const channel of targets) {
           if (journal.records) channel.session.records(journal.records);
           if (journal.frame) channel.session.frame(journal.frame);
         }
@@ -615,6 +855,7 @@ export function serveDevices(transport: P2pTransport, deps: ComputerDeps) {
     }),
     deps.onRuntimeReady(() => {
       for (const channel of [...channels.values()]) closeChannel(channel, CLOSE_RESTART);
+      evictDeviceCaches();
       void ledgerReady.then(reconcile).catch(() => undefined);
     }),
   ];
@@ -632,8 +873,13 @@ export function serveDevices(transport: P2pTransport, deps: ComputerDeps) {
     .catch(() => undefined);
 
   return () => {
+    stopped = true;
     for (const off of unsubscribe) off();
     stopLives();
+    evictDeviceCaches();
+    for (const upload of uploads.values()) void closeUploadHandle(upload);
+    uploads.clear();
+    completedUploads.clear();
     for (const channel of [...channels.values()]) closeChannel(channel, CLOSE_RESTART);
   };
 }

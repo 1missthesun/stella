@@ -129,8 +129,16 @@ bundle_entitlements() { # <profile.plist> <wanted .entitlements> <bundle id> <ou
       *) grep -qxF "$key" <<< "$wanted" || pb "Delete :$key" "$ents" ;;
     esac
   done
+  local value granted
   for key in $wanted; do
-    pb "Print :$key" "$ents" >/dev/null 2>&1 || echo "note: the $id profile doesn't grant $key; it goes without it" >&2
+    granted="$(pb "Print :$key" "$ents" 2>/dev/null)" || { echo "note: the $id profile doesn't grant $key; it goes without it" >&2; continue; }
+    # A profile lists the values a key may take where the signature holds one (App Attest's
+    # environment: development and production): sign the one the bundle asks for.
+    value="$(pb "Print :$key" "$want_file")"
+    [[ "$granted" == "Array {"* && "$value" != *$'\n'* && "$value" != "Array {"* && "$value" != "Dict {"* ]] || continue
+    sed 's/^ *//' <<< "$granted" | grep -qxF -- "$value" || continue
+    pb "Delete :$key" "$ents"
+    pb "Add :$key string $value" "$ents"
   done
   pb "Delete :keychain-access-groups" "$ents" >/dev/null 2>&1 || true
   pb "Add :keychain-access-groups array" "$ents"
@@ -165,7 +173,9 @@ for appex in "$app"/PlugIns/*.appex; do
   plutil -convert xml1 "$ext_plist"
   for kv in "CFBundleIdentifier string $ext_id" "CFBundleShortVersionString string $version" "CFBundleVersion string $build" \
     "DTPlatformName string iphoneos" "DTPlatformVersion string $sdk_version" "DTPlatformBuild string $sdk_build" \
-    "DTSDKName string iphoneos$sdk_version" "DTSDKBuild string $sdk_build" "MinimumOSVersion string 17.0"; do
+    "DTSDKName string iphoneos$sdk_version" "DTSDKBuild string $sdk_build" "MinimumOSVersion string 17.0" \
+    "DTXcode string $(pb "Print :DTXcode" "$plist")" "DTXcodeBuild string $(pb "Print :DTXcodeBuild" "$plist")" \
+    "DTCompiler string com.apple.compilers.llvm.clang.1_0" "BuildMachineOSBuild string $(sw_vers -buildVersion)"; do
     set -- $kv; pb "Delete :$1" "$ext_plist" >/dev/null 2>&1 || true; pb "Add :$1 $2 $3" "$ext_plist"
   done
   pb "Delete :StellaAppGroup" "$ext_plist" >/dev/null 2>&1 || true

@@ -572,7 +572,7 @@ export default function LoginScreen() {
               </Text>
             ) : null}
 
-            {stellaP2pAvailable && !selfHostServersAvailable ? (
+            {stellaP2pAvailable ? (
               <Pressable
                 onPress={() => router.push("/p2p")}
                 accessibilityRole="button"
@@ -607,6 +607,24 @@ export default function LoginScreen() {
               </Text>
               {t("mobile.login.legalSuffix")}
             </Text>
+
+            {selfHostServersAvailable ? (
+              <Pressable
+                onPress={() => router.push("/connect-server")}
+                accessibilityRole="link"
+                accessibilityLabel={t("mobile.selfHost.connectOwn")}
+                testID="login-connect-own-server"
+                hitSlop={8}
+                style={({ pressed }) => [
+                  styles.serverLink,
+                  pressed && styles.inlineLinkPressed,
+                ]}
+              >
+                <Text style={styles.serverLinkText}>
+                  {t("mobile.selfHost.connectOwn")}
+                </Text>
+              </Pressable>
+            ) : null}
 
           </View>
         </ScrollView>
@@ -813,5 +831,15 @@ const makeStyles = (colors: Colors) =>
     },
     legalLink: {
       textDecorationLine: "underline",
+    },
+    serverLink: {
+      alignSelf: "center",
+      marginTop: 8,
+      paddingVertical: 6,
+    },
+    serverLinkText: {
+      color: colors.textMuted,
+      fontFamily: fonts.sans.medium,
+      fontSize: 13,
     },
   } as const);

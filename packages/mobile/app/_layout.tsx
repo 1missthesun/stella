@@ -284,7 +284,6 @@ function AuthenticatedLayout({ fontsReady }: { fontsReady: boolean }) {
     }
 
     const onLogin = pathname === "/login";
-    const onWelcome = pathname === "/welcome";
     const onIndex = pathname === "/" || pathname === "";
     const onOnboarding = pathname === "/onboarding";
     const onServerConnect =
@@ -329,7 +328,7 @@ function AuthenticatedLayout({ fontsReady }: { fontsReady: boolean }) {
       if (mainChatRequested && openMainChat()) {
         return;
       }
-      if (onLogin || onWelcome || onIndex) {
+      if (onLogin || onIndex) {
         enterMainShell(router, initialMainHref);
       }
       return;
@@ -345,7 +344,7 @@ function AuthenticatedLayout({ fontsReady }: { fontsReady: boolean }) {
       return;
     }
 
-    if (onIndex || (mainChatRequested && !onLogin && !onWelcome && !onMain)) {
+    if (onIndex || (mainChatRequested && !onLogin && !onMain)) {
       if (directLanding === undefined) return;
       if (directLanding?.computerId) {
         router.replace("/p2p");
@@ -353,7 +352,8 @@ function AuthenticatedLayout({ fontsReady }: { fontsReady: boolean }) {
       } else if (directLanding) {
         router.replace("/p2p");
       } else if (selfHostServersAvailable) {
-        router.replace("/welcome");
+        // Straight to sign-in; a server of one's own is a quiet link at its foot.
+        router.replace("/login");
       } else {
         enterMainShell(router, MAIN_TAB_HREFS.chat);
       }

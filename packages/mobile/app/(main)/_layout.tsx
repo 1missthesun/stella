@@ -20,7 +20,6 @@ import { authClient } from "../../src/lib/auth-client";
 import { observeCloudConversationIdentity } from "../../src/lib/cloud-conversation-auth";
 import { useEmotesPreference } from "../../src/lib/emotes";
 import { warmRememberedViews } from "../../src/lib/backend";
-import { tearDownPushNotifications } from "../../src/lib/notifications";
 import { useReportTimeZone } from "../../src/lib/schedule-zone";
 import {
   SafeAreaView,
@@ -151,17 +150,11 @@ export default function MainLayout() {
     void grantAiConsent().then(() => setConsentVisible(false));
   }, []);
 
+  // "Not now" only drops what was waiting on consent (the send or dictation); the next one asks again.
   const onConsentDecline = useCallback(() => {
     declineAiConsent();
     setConsentVisible(false);
-    void (async () => {
-      try {
-        await tearDownPushNotifications();
-        await authClient.signOut();
-      } catch {}
-      router.replace("/login");
-    })();
-  }, [router]);
+  }, []);
 
   const activeTab = readMainTabFromPath(pathname);
   const onChatSurface = pathname === "/chat";

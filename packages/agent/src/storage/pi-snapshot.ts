@@ -2,7 +2,7 @@ import { Database } from "bun:sqlite";
 import { constants } from "node:fs";
 import { copyFile, rename, rm, stat } from "node:fs/promises";
 import { CURRENT_SQLITE_SCHEMA_VERSION } from "@earendil-works/pi-durable/storage/sqlite";
-import { piWayBackStatements } from "./pi-way-back.ts";
+import { PI_PLAIN_TEXT_SCHEMA, piWayBackStatements } from "./pi-way-back.ts";
 
 /**
  * pi-durable 1.4 and later migrate a conversation's SQLite file from schema
@@ -42,6 +42,7 @@ const cloneFile = async (from: string, to: string): Promise<void> => {
 
 /** Take a store pi-durable 1.8 upgraded back to what this build's pi-durable opens (`pi-way-back.ts`), before it opens it. */
 export async function stepBackPiSchema(path: string): Promise<"stepped-back" | "none"> {
+  if (piWayBackStatements(PI_PLAIN_TEXT_SCHEMA, CURRENT_SQLITE_SCHEMA_VERSION) === undefined) return "none";
   if (path === ":memory:" || !(await exists(path))) return "none";
   const database = new Database(path, { readwrite: true, create: false });
   try {
@@ -60,6 +61,14 @@ export async function snapshotBeforePiUpgrade(path: string): Promise<"taken" | "
   if (path === ":memory:" || !(await exists(path))) return "none";
   const snapshot = `${path}${PI_SNAPSHOT_SUFFIX}`;
   if (await exists(snapshot)) return "kept";
+  let version: number | undefined;
+  const reader = new Database(path, { readonly: true, create: false });
+  try {
+    version = schemaVersion(reader);
+  } finally {
+    reader.close();
+  }
+  if (version !== PRE_UPGRADE_SCHEMA) return "none";
   const database = new Database(path, { readwrite: true, create: false });
   try {
     if (schemaVersion(database) !== PRE_UPGRADE_SCHEMA) return "none";

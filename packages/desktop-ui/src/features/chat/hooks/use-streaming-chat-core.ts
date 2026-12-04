@@ -4,17 +4,12 @@ import { getPlatform } from "@/platform/electron/platform";
 import { useChatStore } from "@/context/chat-store-context";
 import { getOrCreateDeviceId } from "@/platform/electron/device-id";
 import type { SendMessageArgs } from "../streaming/chat-types";
-import type { MessageMetadata } from "@/features/chat/lib/event-transforms";
 import type { EventRecord } from "@/features/chat/lib/event-transforms";
 import type { MessageRecord } from "@stella/contracts/local-chat";
 import { resolveComposerContextState } from "../composer-context";
-import {
-  buildAllLocalAttachments,
-  toDisplayAttachments,
-} from "../streaming/message-context";
-import { toPastedTextDescriptor } from "../lib/paste-context";
+import { toDisplayAttachments } from "../streaming/message-context";
+import { sentMessageContent } from "../lib/sent-message-content";
 import { rememberSentAttachmentPreviews } from "@/features/cloud/drive-attachment-previews";
-import { getComposerAppSelections } from "../composer-context";
 import { useLocalAgentStream } from "../streaming/use-local-agent-stream";
 import { acceptedUserMessageIds } from "../lib/accepted-user-message-ids";
 import { onPiChatEvents } from "@/features/chat/pi/pi-chat-store";
@@ -37,50 +32,6 @@ type UseStreamingChatOptions = {
 };
 
 const createLocalMessageId = () => `local-${crypto.randomUUID()}`;
-
-const QUOTED_TEXT_PREVIEW_MAX_CHARS = 4_000;
-
-export const buildContextMessageMetadata = (
-  chatContext: SendMessageArgs["chatContext"],
-  selectedText: SendMessageArgs["selectedText"],
-  base?: MessageMetadata,
-): MessageMetadata | undefined => {
-  const appSelectionLabels = getComposerAppSelections(chatContext)
-    .map((selection) => selection.label?.trim() ?? "")
-    .filter((label) => label.length > 0);
-  const appSelectionLabel =
-    appSelectionLabels.length > 0 ? appSelectionLabels.join(", ") : undefined;
-  const activityLabel = chatContext?.activity?.label?.trim();
-  const pastedTexts = (chatContext?.pastedTexts ?? [])
-    .map((text) => text?.trim() ?? "")
-    .filter((text) => text.length > 0)
-    .map(toPastedTextDescriptor);
-  const quotedSource =
-    selectedText?.trim() || chatContext?.selectedText?.trim() || "";
-  const quotedText = quotedSource
-    ? quotedSource.slice(0, QUOTED_TEXT_PREVIEW_MAX_CHARS)
-    : undefined;
-  if (
-    !appSelectionLabel &&
-    !activityLabel &&
-    pastedTexts.length === 0 &&
-    !quotedText
-  ) {
-    return base;
-  }
-
-  return {
-    ...(base ?? {}),
-    context: {
-      ...(base?.context ?? {}),
-      ...(appSelectionLabel ? { appSelectionLabel } : {}),
-      ...(appSelectionLabels.length > 0 ? { appSelectionLabels } : {}),
-      ...(activityLabel ? { activityLabel } : {}),
-      ...(pastedTexts.length > 0 ? { pastedTexts } : {}),
-      ...(quotedText ? { quotedText } : {}),
-    },
-  };
-};
 
 const visibleUserMessageText = (userPrompt: string): string => userPrompt.trim();
 
@@ -251,10 +202,6 @@ export function useStreamingChatCore({
         options.chatContext,
         options.selectedText,
       );
-      const hasAttachments = Boolean(
-        options.chatContext?.regionScreenshots?.length ||
-        options.chatContext?.files?.length,
-      );
 
       if (
         !resolvedConversationId ||
@@ -271,20 +218,17 @@ export function useStreamingChatCore({
       pendingSendRef.current = sendAttempt;
       setIsSending(true);
 
-      const pickedAttachments = hasAttachments
-        ? buildAllLocalAttachments(options.chatContext)
-        : [];
+      const { pickedAttachments, metadata: messageMetadata } = sentMessageContent(
+        options.chatContext,
+        options.selectedText,
+        options.metadata,
+      );
       // Only a local chat sends these as attachment refs; a cloud chat's go up from its context.
       const attachments = isLocalStorage ? pickedAttachments : [];
       // Either way the bubble shows the picked previews from its first frame, and keeps showing
       // them once the stored message (with its Drive refs) replaces it, rather than thumbnails
       // popping in above it when they upload.
       const shownAttachments = toDisplayAttachments(pickedAttachments);
-      const messageMetadata = buildContextMessageMetadata(
-        options.chatContext,
-        options.selectedText,
-        options.metadata,
-      );
       const platform = getPlatform();
       const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
       const requestLocale = locale;

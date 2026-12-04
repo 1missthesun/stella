@@ -53,6 +53,16 @@ export class BuildSession extends DurableObject<Env> {
   async alarm(): Promise<void> {
     await (await this.loadImplementation()).alarm();
   }
+
+  /** Test accounts only (admin session-restart): resets this session as a deploy would. */
+  async restartForVerification(): Promise<{ restartScheduled: true }> {
+    this.ctx.waitUntil(
+      scheduler.wait(50).then(() => {
+        this.ctx.abort("dev verification restart");
+      }),
+    );
+    return { restartScheduled: true };
+  }
 }
 
 export default worker;

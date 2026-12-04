@@ -506,7 +506,9 @@ export class AnonymousCounts {
   private state: CountsState | null = null;
   private chain: Promise<unknown> = Promise.resolve();
   private timer: NodeJS.Timeout | null = null;
+  private startTimer: NodeJS.Timeout | null = null;
   private retryTimer: NodeJS.Timeout | null = null;
+  private stopped = false;
   private retries = 0;
   private sending = false;
   /** Aborts a send in flight when the counts are turned off. */
@@ -517,6 +519,8 @@ export class AnonymousCounts {
   private pendingGen: string | null = null;
   /** This run has seen the counts off and started a new generation for it. */
   private offSeen = false;
+  /** True after a merge confirmed the spool folder has no waiting files and unspooled is empty. */
+  private spoolDrained = false;
   private readonly spoolDir: string;
   private readonly consentPath: string;
   /** Where counts go right now; re-read for every batch (see countsEnvironment). */
@@ -544,7 +548,13 @@ export class AnonymousCounts {
    * read right now counts nothing and sends nothing.
    */
   private active(): boolean {
-    return this.available() && this.consent() === "on" && this.generation() !== null;
+    return this.activeGeneration() !== null;
+  }
+
+  /** Current counts generation when available and consent reads "on", else null (single consent + generation read). */
+  private activeGeneration(): string | null {
+    if (!this.available() || this.consent() !== "on") return null;
+    return this.generation();
   }
 
   /**
@@ -591,21 +601,45 @@ export class AnonymousCounts {
 
   start(): void {
     if (!this.available() || this.timer) return;
-    // first_run is written down at once, so a quit in the first seconds can't lose it;
-    // it is sent with the rest a few seconds in (or on the next start).
-    if (this.active()) void this.note(() => this.firstRunIntents()).catch(() => undefined);
+    this.stopped = false;
+    // Check read-only whether first_run is already recorded on disk: on an existing install this
+    // avoids two fsync'd writes and a spool create/unlink on every launch without mutating state
+    // before first_run is captured. On a new install or unreadable file, spool first_run at once.
+    const gen = this.activeGeneration();
+    if (gen !== null) void this.ensureFirstRun(gen).catch(() => undefined);
     else void this.discardIfOff();
     const tick = () => void this.tick();
-    setTimeout(tick, START_DELAY_MS).unref();
+    this.startTimer = setTimeout(() => {
+      this.startTimer = null;
+      tick();
+    }, START_DELAY_MS);
+    this.startTimer.unref();
     this.timer = setInterval(tick, TICK_MS);
     this.timer.unref();
   }
 
+  private async ensureFirstRun(expectedGen: string): Promise<void> {
+    if (this.stopped) return;
+    try {
+      const text = await readFile(this.statePath, "utf8");
+      const parsed = JSON.parse(text) as { recorded?: { first_run?: unknown } } | null;
+      if (parsed?.recorded?.first_run === true) return;
+    } catch {
+      // Missing, unreadable, or damaged: fall through to spool first_run durably.
+    }
+    if (this.stopped || this.activeGeneration() !== expectedGen) return;
+    await this.note(() => this.firstRunIntents(), expectedGen);
+  }
+
   stop(): void {
+    this.stopped = true;
+    if (this.startTimer) clearTimeout(this.startTimer);
+    this.startTimer = null;
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
     if (this.retryTimer) clearTimeout(this.retryTimer);
     this.retryTimer = null;
+    this.inFlight?.abort();
   }
 
   async setEnabled(enabled: boolean): Promise<AnonymousCountsStatus> {
@@ -616,6 +650,7 @@ export class AnonymousCounts {
       // can't be cleared right now; clearing them is tidying, done when the files allow.
       this.pendingGen = randomUUID();
       this.offSeen = true;
+      this.spoolDrained = false;
       this.inFlight?.abort();
       this.unspooled = [];
       if (this.retryTimer) clearTimeout(this.retryTimer);
@@ -630,29 +665,35 @@ export class AnonymousCounts {
   }
 
   async record(request: AnonymousCountRequest): Promise<void> {
-    if (!this.active()) return;
+    if (this.stopped) return;
+    const gen = this.activeGeneration();
+    if (gen === null) return;
     const queued = await this.note(async () => [
       ...this.firstRunIntents(),
       ...this.planIntents(),
       ...this.signedInIntents(),
       ...(await this.requestIntents(request)),
-    ]);
+    ], gen);
     if (queued) void this.flush();
   }
 
   /** The account changed: count a new install's first sign-in as it happens. */
   async accountChanged(): Promise<void> {
-    if (!this.active()) return;
-    if (await this.note(() => [...this.firstRunIntents(), ...this.signedInIntents()])) void this.flush();
+    if (this.stopped) return;
+    const gen = this.activeGeneration();
+    if (gen === null) return;
+    if (await this.note(() => [...this.firstRunIntents(), ...this.signedInIntents()], gen)) void this.flush();
   }
 
   /** The stella.sh guide this install was downloaded from, once. */
   async recordInstallSource(guide: string): Promise<void> {
-    if (!this.active() || !isInstallGuideId(guide)) return;
+    if (this.stopped || !isInstallGuideId(guide)) return;
+    const gen = this.activeGeneration();
+    if (gen === null) return;
     const queued = await this.note(() => [
       ...this.firstRunIntents(),
       ...this.wanted("install_source", { kind: "once", event: { type: "install_source", guide } }),
-    ]);
+    ], gen);
     if (queued) void this.flush();
   }
 
@@ -672,9 +713,17 @@ export class AnonymousCounts {
    * their own, flushed to disk) and then merges the spool into the counts
    * state. Resolves whether anything new was queued to send.
    */
-  private async note(make: () => Intent[] | Promise<Intent[]>): Promise<boolean> {
+  private async note(make: () => Intent[] | Promise<Intent[]>, expectedGen: string): Promise<boolean> {
+    if (this.stopped) return false;
     const intents = await make();
-    if (intents.length > 0) await this.spool(intents);
+    if (this.stopped) return false;
+    if (intents.length > 0) {
+      await this.spool(intents, expectedGen);
+      return await this.merge();
+    }
+    if (this.spoolDrained && this.unspooled.length === 0 && this.state !== null) {
+      return false;
+    }
     return await this.merge();
   }
 
@@ -699,10 +748,11 @@ export class AnonymousCounts {
   }
 
   /** A new install's first Claude, ChatGPT or Gemini plan, however it was connected. */
-  private planIntents(plan = connectedPlan(this.options.stellaDataDirPath)): Intent[] {
-    if (!plan) return [];
+  private planIntents(plan?: InstallSourcePlan | null): Intent[] {
     if (this.state && this.state.firstRunAtMs === undefined && this.state.recorded.first_run) return [];
-    return this.wanted(`plan_connected:${plan}`, { kind: "new-install-once", event: { type: "plan_connected", plan } });
+    const resolved = plan === undefined ? connectedPlan(this.options.stellaDataDirPath) : plan;
+    if (!resolved) return [];
+    return this.wanted(`plan_connected:${resolved}`, { kind: "new-install-once", event: { type: "plan_connected", plan: resolved } });
   }
 
   /**
@@ -778,9 +828,12 @@ export class AnonymousCounts {
   }
 
   private async tick(): Promise<void> {
+    if (this.stopped) return;
     if (this.pendingGen) await this.writeGeneration();
-    if (!this.active()) return await this.discardIfOff();
+    const gen = this.activeGeneration();
+    if (gen === null) return await this.discardIfOff();
     this.offSeen = false;
+    this.spoolDrained = false;
     await this.note(async () => {
       const today = localDay();
       const dayDone = this.state?.lastActiveDay === today;
@@ -791,21 +844,24 @@ export class AnonymousCounts {
         ...this.signedInIntents(),
         ...(dayDone ? [] : [this.intent({ kind: "active-day", event: { type: "active_day", ...linuxSession(), ...engine } })]),
       ];
-    }).catch(() => false);
-    await this.flush();
+    }, gen).catch(() => false);
+    if (!this.stopped) await this.flush();
   }
 
   /**
    * Writes intents to a spool file of their own, whole or not at all, marked
-   * with the current generation. The setting is read again here, after the
-   * intents were made: counts asked for just before a turn-off are dropped,
-   * and any that still slip past are of the old generation, never counted.
+   * with the current generation. The setting and generation are checked again
+   * here against `expectedGen`, after async intent construction: counts asked
+   * for before a turn-off (even if turned back on while awaiting) are dropped.
    * When even the write fails they wait in memory (and are written on the next round).
    */
-  private async spool(intents: Intent[]): Promise<void> {
-    const gen = this.active() ? this.generation() : null;
-    if (gen === null) return;
+  private async spool(intents: Intent[], expectedGen?: string): Promise<void> {
+    if (this.stopped) return;
+    const gen = this.activeGeneration();
+    if (gen === null || (expectedGen !== undefined && gen !== expectedGen)) return;
+    this.spoolDrained = false;
     const waiting = [...this.unspooled, ...intents.map((intent) => ({ ...intent, gen }))];
+    if (waiting.length === 0) return;
     this.unspooled = [];
     try {
       const first = waiting[0]!;
@@ -815,7 +871,7 @@ export class AnonymousCounts {
       );
     } catch (error) {
       if (!(error instanceof CountsUnavailable)) throw error;
-      this.unspooled = waiting.slice(-MAX_UNSPOOLED);
+      this.unspooled = [...this.unspooled, ...waiting].slice(-MAX_UNSPOOLED);
       this.scheduleRetry();
     }
   }
@@ -829,12 +885,17 @@ export class AnonymousCounts {
    */
   private merge(): Promise<boolean> {
     return this.serial(async () => {
+      if (this.stopped) return false;
       const consent = this.consent();
       if (consent === "unknown" || !this.available()) return false;
       const gen = this.generation();
       if (consent === "on" && gen === null) return false;
-      if (consent === "on" && this.unspooled.length > 0) await this.spool([]);
-      const names = (await readdir(this.spoolDir).catch(() => [] as string[]))
+      if (consent === "on" && this.unspooled.length > 0) await this.spool([], gen!);
+      let dirReadable = true;
+      const names = (await readdir(this.spoolDir).catch((error: unknown) => {
+        if (errorCode(error) !== "ENOENT") dirReadable = false;
+        return [] as string[];
+      }))
         .filter((name) => name.endsWith(".json"))
         .sort();
       if (consent === "off") {
@@ -861,7 +922,10 @@ export class AnonymousCounts {
       // A queue from an earlier generation (counts turned off and on again while it
       // couldn't be cleared): emptied in this same write, before anything new joins it.
       const stale = (state.gen ?? "") !== gen;
-      if (names.length === 0 && !stale) return false;
+      if (names.length === 0 && !stale) {
+        this.spoolDrained = dirReadable && this.unspooled.length === 0;
+        return false;
+      }
       const files: { name: string; intents: Intent[] }[] = [];
       for (const name of names) {
         const file = path.join(this.spoolDir, name);
@@ -904,7 +968,17 @@ export class AnonymousCounts {
         return false;
       }
       // Merged and written: the spool files can go (a file that stays is merged again, as a no-op).
-      await Promise.all(files.map((file) => unlink(path.join(this.spoolDir, file.name)).catch(() => undefined)));
+      const unlinked = await Promise.all(
+        files.map((file) =>
+          unlink(path.join(this.spoolDir, file.name)).then(
+            () => true,
+            (error: unknown) => errorCode(error) === "ENOENT",
+          ),
+        ),
+      );
+      if (dirReadable && files.length === names.length && unlinked.every(Boolean) && this.unspooled.length === 0) {
+        this.spoolDrained = true;
+      }
       return queued;
     });
   }
@@ -916,7 +990,7 @@ export class AnonymousCounts {
    * again with the same event ID, so the counts ledger keeps it once.
    */
   async flush(): Promise<void> {
-    if (this.sending || !this.active()) return;
+    if (this.stopped || this.sending || !this.active()) return;
     const currentPlatform = platform();
     if (!currentPlatform) return;
     this.sending = true;
@@ -975,7 +1049,7 @@ export class AnonymousCounts {
 
   /** The next flush, sooner after a first miss and backing off to the regular round. */
   private scheduleRetry(): void {
-    if (this.retryTimer || !this.active()) return;
+    if (this.stopped || this.retryTimer || !this.active()) return;
     const delay = RETRY_DELAYS_MS[Math.min(this.retries, RETRY_DELAYS_MS.length - 1)]!;
     this.retries += 1;
     this.retryTimer = setTimeout(() => {
@@ -1158,6 +1232,7 @@ export class AnonymousCounts {
    * so memory never claims a count the file doesn't have.
    */
   private async save(state: CountsState): Promise<void> {
+    if (this.stopped) return;
     await writeDurable(this.statePath, JSON.stringify(state));
     this.state = state;
   }

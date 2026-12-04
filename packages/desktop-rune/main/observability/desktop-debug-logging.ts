@@ -11,7 +11,7 @@ import {
   rm,
   stat,
 } from "node:fs/promises";
-import { chmodSync, existsSync, mkdirSync } from "node:fs";
+import { mkdirSync, chmodSync } from "node:fs";
 import path from "node:path";
 import { resolveLogPaths } from "@stella/node-shared/observability/log-paths";
 import { ZipFileWriter } from "@stella/node-shared/shared/zip";
@@ -126,11 +126,28 @@ export const initDesktopDebugLogging = (stellaAppDir: string): void => {
     }
     const origConsole = getOriginalConsole();
     Object.assign(console, origConsole);
+    const scopePaths = new Map<string, string>();
     log.transports.file.maxSize = 5 * 1024 * 1024;
-    log.transports.file.resolvePathFn = (_variables, message) =>
-      path.join(run, `${safeLogName(message?.scope ?? "main")}.log`);
+    log.transports.file.resolvePathFn = (_variables, message) => {
+      const scope = message?.scope ?? "main";
+      let resolved = scopePaths.get(scope);
+      if (!resolved) {
+        resolved = path.join(run, `${safeLogName(scope)}.log`);
+        if (scopePaths.size < 64) scopePaths.set(scope, resolved);
+      }
+      return resolved;
+    };
     configureConsoleTransport();
     Object.assign(console, log.functions);
+    const CLEANUP_SCHEDULED_KEY = Symbol.for("stella.debugLogCleanupScheduled");
+    const g = globalThis as Record<symbol, boolean | undefined>;
+    if (!g[CLEANUP_SCHEDULED_KEY]) {
+      g[CLEANUP_SCHEDULED_KEY] = true;
+      const cleanupTimer = setTimeout(() => {
+        void cleanupOldRuns(root, run);
+      }, 5_000);
+      cleanupTimer.unref?.();
+    }
     currentHostScope()?.onDispose(() => {
       Object.assign(console, origConsole);
       log.transports.console.level = false;
@@ -140,8 +157,6 @@ export const initDesktopDebugLogging = (stellaAppDir: string): void => {
       console.warn("[diagnostics] failed to initialize desktop logging", error);
     } catch {}
   }
-
-  void cleanupOldRuns(root, run);
 };
 
 export const getDesktopDebugPaths = (): DebugPaths | null => debugPaths;
@@ -189,7 +204,7 @@ export const collectDebugRoot = async (
     }
   };
 
-  if (existsSync(root)) await visit(root);
+  await visit(root);
   return entries;
 };
 

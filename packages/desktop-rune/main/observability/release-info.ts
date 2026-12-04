@@ -23,11 +23,10 @@ const publishedSource = async (appDir: string | null | undefined): Promise<strin
   return /^[0-9a-f]{40,64}$/.test(commit) ? commit.slice(0, 12) : null;
 };
 
-const launcherVersion = async (): Promise<string | null> => {
-  const fromEnv = process.env.STELLA_LAUNCHER_VERSION?.trim();
-  if (fromEnv && /^\d{1,9}$/.test(fromEnv)) return fromEnv;
-  const root = process.env.STELLA_LAUNCHER_DATA_DIR?.trim();
-  if (!root) return null;
+let cachedLauncherVersion: { root: string; promise: Promise<string | null> } | null = null;
+let cachedOsLabel: string | null = null;
+
+const readLauncherVersion = async (root: string): Promise<string | null> => {
   const file = await open(path.join(root, "logs", "launcher.log"), "r").catch(() => null);
   if (!file) return null;
   try {
@@ -42,6 +41,21 @@ const launcherVersion = async (): Promise<string | null> => {
   } finally {
     await file.close().catch(() => {});
   }
+};
+
+const launcherVersion = (): Promise<string | null> => {
+  const fromEnv = process.env.STELLA_LAUNCHER_VERSION?.trim();
+  if (fromEnv && /^\d{1,9}$/.test(fromEnv)) return Promise.resolve(fromEnv);
+  const root = process.env.STELLA_LAUNCHER_DATA_DIR?.trim();
+  if (!root) return Promise.resolve(null);
+  if (!cachedLauncherVersion || cachedLauncherVersion.root !== root) {
+    const promise = readLauncherVersion(root).then((v) => {
+      if (v === null && cachedLauncherVersion?.promise === promise) cachedLauncherVersion = null;
+      return v;
+    });
+    cachedLauncherVersion = { root, promise };
+  }
+  return cachedLauncherVersion.promise;
 };
 
 /**
@@ -78,7 +92,9 @@ const systemVersion = (): string => {
 };
 
 export const osLabel = (): string => {
+  if (cachedOsLabel !== null) return cachedOsLabel;
   const name = OS_NAMES[process.platform] ?? process.platform;
   const version = systemVersion();
-  return `${name} ${version} (${process.arch})`;
+  cachedOsLabel = `${name} ${version} (${process.arch})`;
+  return cachedOsLabel;
 };

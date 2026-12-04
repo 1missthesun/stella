@@ -16,11 +16,17 @@ const TEXT_BUDGET = 40_000;
 
 type Cursor = { prefix?: string; after: string };
 
-const encodeCursor = (cursor: Cursor): string => encodeURIComponent(JSON.stringify(cursor));
+// base64url: one unquoted token ([A-Za-z0-9_-]), so code that pulls it out of the text with a simple pattern gets it whole.
+const encodeCursor = (cursor: Cursor): string => {
+  let binary = "";
+  for (const byte of new TextEncoder().encode(JSON.stringify(cursor))) binary += String.fromCharCode(byte);
+  return btoa(binary).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/u, "");
+};
 
 const decodeCursor = (raw: string): Cursor | null => {
   try {
-    const value = JSON.parse(decodeURIComponent(raw)) as Partial<Cursor>;
+    const binary = atob(raw.replaceAll("-", "+").replaceAll("_", "/"));
+    const value = JSON.parse(new TextDecoder().decode(Uint8Array.from(binary, (char) => char.charCodeAt(0)))) as Partial<Cursor>;
     if (typeof value.after !== "string" || !value.after) return null;
     if (value.prefix !== undefined && typeof value.prefix !== "string") return null;
     return value.prefix ? { prefix: value.prefix, after: value.after } : { after: value.after };
@@ -96,10 +102,10 @@ export const runDriveList = async (
   return {
     ok: true,
     text: [
-      `${files.length} file(s) in the user's drive${where}${paged ? " (path order, everything in subfolders included)" : " (newest first)"} — path | size | type | updated (UTC) | created (UTC) | source:`,
+      `${files.length} file(s) in the user's drive${where}${paged ? " (path order, everything in subfolders included)" : " (newest first)"}${next ? ", and more follow (see the last line)" : ""} — path | size | type | updated (UTC) | created (UTC) | source:`,
       ...rows,
       next
-        ? `More files follow: call list again with cursor "${next}" (it keeps the same folder).`
+        ? `More files follow. For the next page, list again with this (it keeps the same folder):\ncursor: ${next}`
         : paged
           ? "That is the last of them."
           : "For every file, page with all: true (path order, up to 500 a page).",

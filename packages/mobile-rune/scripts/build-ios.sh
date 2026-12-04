@@ -54,6 +54,16 @@ swift_defines=(); [[ $profile == dist && -z "${STELLA_SWIFT_DEV:-}" ]] || swift_
 entitlements="$here/ios/StellaRune/StellaRune.entitlements"
 link_entitlements=()
 bundle_id="${STELLA_IOS_BUNDLE_ID:-$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$here/ios/StellaRune/Info.plist")}"
+# The App Group the app shares with its extensions (ios/StellaRune/AppGroup.swift): group.<app bundle
+# id> here; a store build takes its profile's (scripts/package-ios.sh).
+app_group="group.$bundle_id"
+# A simulator binary carries its entitlements in the executable: the App Group there is this build's.
+sim_group() {
+  /usr/libexec/PlistBuddy -c "Print :com.apple.security.application-groups" "$1" >/dev/null 2>&1 || return 0
+  /usr/libexec/PlistBuddy -c "Delete :com.apple.security.application-groups" \
+    -c "Add :com.apple.security.application-groups array" \
+    -c "Add :com.apple.security.application-groups:0 string $app_group" "$1"
+}
 if [[ $sdk == iphonesimulator ]]; then
   # The Keychain (Keychain.swift) refuses an app without an application identifier and keychain
   # group (errSecMissingEntitlement); Xcode gives a simulator build simulated ones, as here. A device
@@ -63,6 +73,7 @@ if [[ $sdk == iphonesimulator ]]; then
   cp "$entitlements" "$sim_entitlements"
   /usr/libexec/PlistBuddy -c "Add :application-identifier string $app_id_prefix.$bundle_id" "$sim_entitlements"
   /usr/libexec/PlistBuddy -c "Add :keychain-access-groups array" -c "Add :keychain-access-groups:0 string $app_id_prefix.$bundle_id" "$sim_entitlements"
+  sim_group "$sim_entitlements"
   link_entitlements=(-Xlinker -sectcreate -Xlinker __TEXT -Xlinker __entitlements -Xlinker "$sim_entitlements")
 fi
 # The few Objective-C helpers Swift can't do itself (Bridging.h), compiled beside it.
@@ -74,7 +85,7 @@ for m in "$here"/ios/StellaRune/*.m; do
 done
 xcrun --sdk "$sdk" swiftc -O ${swift_defines[@]+"${swift_defines[@]}"} -target "$swift_target" -sdk "$sdk_path" \
   -import-objc-header "$here/ios/StellaRune/Bridging.h" \
-  "$here"/ios/StellaRune/*.swift \
+  "$here"/ios/StellaRune/*.swift "$here"/ios/Shared/*.swift \
   "${objc_objs[@]}" \
   "$lib" \
   -Xlinker -dead_strip ${link_entitlements[@]+"${link_entitlements[@]}"} \
@@ -94,6 +105,51 @@ cp "$out/js/app.js" "$app/app.js"
 bun "$here/scripts/ota.ts" base ios --js "$out/js" --backend "$(cat "$out/js.backend" 2>/dev/null || echo none)" > "$app/ota-base.json"
 cp "$repo"/packages/desktop-rune/ui/theme/fonts/*.ttf "$app/fonts/"
 [[ -d "$out/js/assets" ]] && cp -R "$out/js/assets" "$app/assets"
+/usr/libexec/PlistBuddy -c "Add :StellaAppGroup string $app_group" "$app/Info.plist"
+
+# App extensions: each ios/Extensions/<Name>/ is PlugIns/<Name>.appex, from its Swift sources, its
+# Info.plist (NSExtension), <Name>.entitlements and extension.conf: `suffix` (its bundle id after
+# the app's: <app id>.<suffix>), `entry` (nsextension: NSExtensionMain runs the principal class;
+# main: the sources have an @main, as a WidgetKit bundle does) and `frameworks`. ios/Shared/*.swift
+# is compiled into the app and every extension, so it must be extension-safe (no UIApplication.shared).
+for ext_dir in "$here"/ios/Extensions/*/; do
+  [[ -f "$ext_dir/extension.conf" ]] || continue
+  name="$(basename "$ext_dir")"; suffix=""; entry=nsextension; frameworks=()
+  # shellcheck disable=SC1091
+  source "$ext_dir/extension.conf"
+  appex="$app/PlugIns/$name.appex"
+  rm -rf "$appex"; mkdir -p "$appex"
+  ext_id="$bundle_id.$suffix"
+  ext_link=()
+  if [[ $sdk == iphonesimulator ]]; then
+    ext_ents="$out/$name.sim.entitlements"
+    cp "$ext_dir/$name.entitlements" "$ext_ents"
+    /usr/libexec/PlistBuddy -c "Add :application-identifier string $app_id_prefix.$ext_id" "$ext_ents"
+    sim_group "$ext_ents"
+    ext_link=(-Xlinker -sectcreate -Xlinker __TEXT -Xlinker __entitlements -Xlinker "$ext_ents")
+  fi
+  entry_flags=()
+  [[ $entry == nsextension ]] && entry_flags=(-Xlinker -e -Xlinker _NSExtensionMain)
+  fw_flags=()
+  for fw in ${frameworks[@]+"${frameworks[@]}"}; do fw_flags+=(-framework "$fw"); done
+  xcrun --sdk "$sdk" swiftc -O ${swift_defines[@]+"${swift_defines[@]}"} -target "$swift_target" -sdk "$sdk_path" \
+    -application-extension -parse-as-library -module-name "$name" \
+    "$ext_dir"/*.swift "$here"/ios/Shared/*.swift ${entry_flags[@]+"${entry_flags[@]}"} ${ext_link[@]+"${ext_link[@]}"} \
+    -framework Foundation ${fw_flags[@]+"${fw_flags[@]}"} -Xlinker -dead_strip \
+    -o "$appex/$name"
+  cp "$ext_dir/Info.plist" "$appex/Info.plist"
+  for kv in "CFBundleIdentifier $ext_id" "CFBundleExecutable $name" \
+    "CFBundleShortVersionString $(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$app/Info.plist")" \
+    "CFBundleVersion $(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$app/Info.plist")" "StellaAppGroup $app_group"; do
+    /usr/libexec/PlistBuddy -c "Delete :${kv%% *}" "$appex/Info.plist" >/dev/null 2>&1 || true
+    /usr/libexec/PlistBuddy -c "Add :${kv%% *} string ${kv#* }" "$appex/Info.plist"
+  done
+  /usr/libexec/PlistBuddy -c "Delete :CFBundleSupportedPlatforms" "$appex/Info.plist" >/dev/null 2>&1 || true
+  /usr/libexec/PlistBuddy -c "Add :CFBundleSupportedPlatforms array" \
+    -c "Add :CFBundleSupportedPlatforms:0 string $([[ $sdk == iphoneos ]] && echo iPhoneOS || echo iPhoneSimulator)" "$appex/Info.plist"
+  codesign --force --sign - --timestamp=none "$appex" >/dev/null
+done
+
 codesign --force --sign - --timestamp=none "$app" >/dev/null
 echo "built $app ($(du -sh "$app" | cut -f1); binary $(du -h "$app/StellaRune" | cut -f1); js $(du -h "$app/app.js" | cut -f1); ota $(cat "$app/ota-base.json"))"
 

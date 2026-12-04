@@ -3,8 +3,14 @@
 # compiled into an asset catalog, the Info.plist an App Store upload needs, signed with an
 # App Store provisioning profile and zipped into an .ipa. Optionally uploads it.
 #   scripts/package-ios.sh --profile <file.mobileprovision> [--identity <name|sha1>] [--keychain <path>]
+#                          [--p12 <file> --p12-password-file <file>]
+#                          [--ext-profile <suffix>=<file.mobileprovision>]...
 #                          [--bundle-id com.stella.rune] [--version 0.1.0] [--build <n>]
 #                          [--skip-engine] [--skip-js] [--upload --api-key <id> --api-issuer <id> --p8 <file>]
+# --p12 signs with rcodesign (apple-codesign) from that certificate instead of codesign and a
+# Keychain identity. Each app extension in ios/Extensions/<Name> is signed with the profile given
+# for its bundle id suffix (extension.conf `suffix`, e.g. --ext-profile share-extension=x.mobileprovision);
+# one with no profile is left out of the build, with a note.
 # The bundle id must match the profile's. Of ios/StellaRune/StellaRune.entitlements (push, Time
 # Sensitive notifications, Sign in with Apple) the build signs in what the profile grants, with the
 # profile's values, so enabling a capability on the App ID and making a new profile is all it takes
@@ -14,13 +20,16 @@
 # messages (ios/StellaRune/LegacyMigration.swift). Under any other bundle id there is nothing to take.
 set -euo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
-profile=""; identity="Apple Distribution"; keychain=""; bundle_id="com.stella.rune"
+profile=""; identity="Apple Distribution"; keychain=""; p12=""; p12_pass=""; ext_profiles=(); bundle_id="com.stella.rune"
 version="0.1.0"; build="$(date -u +%y%m%d%H%M)"; build_args=(); upload=0; api_key=""; api_issuer=""; p8=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --profile) profile="$2"; shift ;;
     --identity) identity="$2"; shift ;;
     --keychain) keychain="$2"; shift ;;
+    --p12) p12="$2"; shift ;;
+    --p12-password-file) p12_pass="$2"; shift ;;
+    --ext-profile) ext_profiles+=("$2"); shift ;;
     --bundle-id) bundle_id="$2"; shift ;;
     --version) version="$2"; shift ;;
     --build) build="$2"; shift ;;
@@ -107,28 +116,79 @@ set_key BuildMachineOSBuild string "$(sw_vers -buildVersion)"
 pb "Merge $work/icons.plist" "$plist"
 plutil -convert binary1 "$plist"
 
-cp "$profile" "$app/embedded.mobileprovision"
-# The profile's entitlements, keeping the identity ones and those the app asks for.
-entitlements="$work/entitlements.plist"
-/usr/libexec/PlistBuddy -x -c "Print :Entitlements" "$work/profile.plist" > "$entitlements"
+# A bundle's entitlements: its profile's, keeping the identity ones and those the bundle asks for
+# (its .entitlements file), with the profile's values.
 top_keys() { plutil -p "$1" | sed -n 's/^  "\([^"]*\)" => .*/\1/p'; }
-wanted="$(top_keys "$here/ios/StellaRune/StellaRune.entitlements")"
-for key in $(top_keys "$entitlements"); do
-  case "$key" in
-    application-identifier|com.apple.developer.team-identifier|get-task-allow|beta-reports-active|keychain-access-groups) ;;
-    *) grep -qxF "$key" <<< "$wanted" || pb "Delete :$key" "$entitlements" ;;
-  esac
-done
-for key in $wanted; do
-  pb "Print :$key" "$entitlements" >/dev/null 2>&1 || echo "note: the profile doesn't grant $key; the build goes without it" >&2
-done
-pb "Delete :keychain-access-groups" "$entitlements" >/dev/null 2>&1 || true
-pb "Add :keychain-access-groups array" "$entitlements"
-pb "Add :keychain-access-groups:0 string $team.$bundle_id" "$entitlements"
+bundle_entitlements() { # <profile.plist> <wanted .entitlements> <bundle id> <out>
+  local from="$1" want_file="$2" id="$3" ents="$4" wanted key
+  /usr/libexec/PlistBuddy -x -c "Print :Entitlements" "$from" > "$ents"
+  wanted="$(top_keys "$want_file")"
+  for key in $(top_keys "$ents"); do
+    case "$key" in
+      application-identifier|com.apple.developer.team-identifier|get-task-allow|beta-reports-active|keychain-access-groups) ;;
+      *) grep -qxF "$key" <<< "$wanted" || pb "Delete :$key" "$ents" ;;
+    esac
+  done
+  for key in $wanted; do
+    pb "Print :$key" "$ents" >/dev/null 2>&1 || echo "note: the $id profile doesn't grant $key; it goes without it" >&2
+  done
+  pb "Delete :keychain-access-groups" "$ents" >/dev/null 2>&1 || true
+  pb "Add :keychain-access-groups array" "$ents"
+  pb "Add :keychain-access-groups:0 string $team.$id" "$ents"
+}
+sign_bundle() { # <bundle> <entitlements>
+  if [[ -n "$p12" ]]; then
+    rcodesign sign --p12-file "$p12" --p12-password-file "$p12_pass" --entitlements-xml-path "$2" "$1" >/dev/null
+  else
+    local cmd=(codesign --force --sign "$identity" --entitlements "$2" --generate-entitlement-der)
+    [[ -n "$keychain" ]] && cmd+=(--keychain "$keychain")
+    "${cmd[@]}" "$1"
+  fi
+}
 
-sign=(codesign --force --sign "$identity" --entitlements "$entitlements" --generate-entitlement-der)
-[[ -n "$keychain" ]] && sign+=(--keychain "$keychain")
-"${sign[@]}" "$app"
+# Extensions first: a bundle's signature covers the bundles inside it.
+for appex in "$app"/PlugIns/*.appex; do
+  [[ -d "$appex" ]] || continue
+  name="$(basename "$appex" .appex)"; suffix=""
+  # shellcheck disable=SC1090
+  source "$here/ios/Extensions/$name/extension.conf"
+  ext_id="$bundle_id.$suffix"; ext_profile=""
+  for pair in ${ext_profiles[@]+"${ext_profiles[@]}"}; do [[ "${pair%%=*}" == "$suffix" ]] && ext_profile="${pair#*=}"; done
+  if [[ -z "$ext_profile" ]]; then
+    echo "note: no --ext-profile for $suffix; $name is left out of the build" >&2
+    rm -rf "$appex"; continue
+  fi
+  security cms -D -i "$ext_profile" > "$work/$name.profile.plist"
+  [[ "$(pb "Print :Entitlements:application-identifier" "$work/$name.profile.plist")" == "$team.$ext_id" ]] ||
+    { echo "the $suffix profile isn't for $team.$ext_id" >&2; exit 1; }
+  ext_plist="$appex/Info.plist"
+  plutil -convert xml1 "$ext_plist"
+  for kv in "CFBundleIdentifier string $ext_id" "CFBundleShortVersionString string $version" "CFBundleVersion string $build" \
+    "DTPlatformName string iphoneos" "DTPlatformVersion string $sdk_version" "DTPlatformBuild string $sdk_build" \
+    "DTSDKName string iphoneos$sdk_version" "DTSDKBuild string $sdk_build" "MinimumOSVersion string 17.0"; do
+    set -- $kv; pb "Delete :$1" "$ext_plist" >/dev/null 2>&1 || true; pb "Add :$1 $2 $3" "$ext_plist"
+  done
+  pb "Delete :StellaAppGroup" "$ext_plist" >/dev/null 2>&1 || true
+  ext_group="$(pb "Print :Entitlements:com.apple.security.application-groups:0" "$work/$name.profile.plist" 2>/dev/null || true)"
+  [[ -n "$ext_group" ]] && pb "Add :StellaAppGroup string $ext_group" "$ext_plist"
+  plutil -convert binary1 "$ext_plist"
+  cp "$ext_profile" "$appex/embedded.mobileprovision"
+  bundle_entitlements "$work/$name.profile.plist" "$here/ios/Extensions/$name/$name.entitlements" "$ext_id" "$work/$name.entitlements.plist"
+  sign_bundle "$appex" "$work/$name.entitlements.plist"
+  echo "signed $name ($ext_id)"
+done
+rmdir "$app/PlugIns" 2>/dev/null || true
+
+cp "$profile" "$app/embedded.mobileprovision"
+# The App Group the app and its extensions share (ios/StellaRune/AppGroup.swift), as the profile names it.
+app_group="$(pb "Print :Entitlements:com.apple.security.application-groups:0" "$work/profile.plist" 2>/dev/null || true)"
+plutil -convert xml1 "$plist"
+pb "Delete :StellaAppGroup" "$plist" >/dev/null 2>&1 || true
+[[ -n "$app_group" ]] && pb "Add :StellaAppGroup string $app_group" "$plist"
+plutil -convert binary1 "$plist"
+entitlements="$work/entitlements.plist"
+bundle_entitlements "$work/profile.plist" "$here/ios/StellaRune/StellaRune.entitlements" "$bundle_id" "$entitlements"
+sign_bundle "$app" "$entitlements"
 codesign --verify --strict --verbose=1 "$app"
 
 ipa="$out/StellaRune-$version-$build.ipa"

@@ -17,6 +17,9 @@ DEV-CONTEXT.md
 # also put this line in .git/info/exclude, for checkouts on a version from before it was here.
 /.merge_file_??????
 
+# Tool caches at the repo root (CI keeps Bun's package cache in .cache/bun-install).
+/.cache/
+
 /state/logs/
 **/state/logs/
 

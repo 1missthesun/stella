@@ -239,6 +239,9 @@ jobs:
         env:
           VK_ICD_FILENAMES: /usr/share/vulkan/icd.d/lvp_icd.json
           STELLA_RUNE_RUN: ci
+          # The home jail keeps a test copy out of a developer's own files. This runner has none, and
+          # Ubuntu 24.04's AppArmor blocks bwrap's user namespace here, so session.ts would refuse to start.
+          STELLA_VERIFY_HOME_JAIL: "0"
         working-directory: packages/desktop-rune
         run: |
           set -euo pipefail
@@ -368,9 +371,12 @@ jobs:
           jq -r '"media page (WebView2): \(.value // .error | tojson)"' "$out/media-page.json" | tee -a "$GITHUB_STEP_SUMMARY"
           ev 'const w = new electron.BrowserWindow({ width: 640, height: 420, show: true }); await w.loadURL("https://example.com/"); await new Promise((r) => setTimeout(r, 1500));
             const r = await w.webContents.executeJavaScript(`({ title: document.title, rtc: typeof RTCPeerConnection, secure: isSecureContext })`); return r;' web-window | tee "$out/web-window.json"
-          ev 'const w = new electron.BrowserWindow({ width: 440, height: 560, show: false }); await w.loadURL("https://example.com/");
+          # A WebView's loadURL settles when the URL commits, before the page arrives; "page-loaded" is the page itself.
+          ev 'const w = new electron.BrowserWindow({ width: 440, height: 560, show: false });
+            const loaded = new Promise((r) => { w.webContents.once("page-loaded", () => r(true)); setTimeout(() => r(false), 20000); });
+            await w.loadURL("https://example.com/"); const pageLoaded = await loaded;
             const page = await Promise.race([w.webContents.executeJavaScript(`({ title: document.title, w: innerWidth, h: innerHeight })`), new Promise((r) => setTimeout(() => r("no answer in 20 s"), 20000))]);
-            const r = { page, visible: w.isVisible() }; w.close(); return r;' hidden-window | tee "$out/hidden-window.json"
+            const r = { page, pageLoaded, visible: w.isVisible() }; w.close(); return r;' hidden-window | tee "$out/hidden-window.json"
           jq -r '"hidden window (WebView2): \(.value // .error | tojson)"' "$out/hidden-window.json" | tee -a "$GITHUB_STEP_SUMMARY"
           diag='const m = stella.host.media; const use = m.use().then((release) => { release(); return "ready"; }, (e) => String(e?.message ?? e));
             await new Promise((r) => setTimeout(r, 8000));

@@ -152,6 +152,8 @@ export type CloudConversationView = {
     clientMsgId?: string,
     /** When Send was pressed, if that was before now (a sent dictation, once its transcript is in). */
     sentAt?: number,
+    /** The tray's files bound to it at Send; left out, the tray's unsent files when it goes. */
+    uploadIds?: readonly string[],
   ) => Promise<void>;
   /** The account's outbox has loaded what it kept, so a send made now is kept too. */
   outboxReady: boolean;
@@ -172,7 +174,7 @@ export type CloudConversationView = {
 
 const noRelease = (): void => {};
 
-const newClientMsgId = (): string =>
+export const newClientMsgId = (): string =>
   typeof crypto !== "undefined" && "randomUUID" in crypto
     ? crypto.randomUUID()
     : `c${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
@@ -721,6 +723,8 @@ export const useConversation = (
       tell: (queued: QueuedSend | null) => void,
       requestedClientMsgId?: string,
       sentAt?: number,
+      /** The tray's files bound to this message at Send; left out, the tray's unsent files now. */
+      boundUploadIds?: readonly string[],
     ): Promise<void> => {
       if (remote) {
         if (!authority || !conversationId) return;
@@ -750,7 +754,7 @@ export const useConversation = (
       if (
         !text &&
         !attachments.length &&
-        !(webShell && attachmentOwner && hasUnsentBrowserAttachments(attachmentOwner))
+        !(webShell && attachmentOwner && (boundUploadIds ? boundUploadIds.length > 0 : hasUnsentBrowserAttachments(attachmentOwner)))
       ) {
         return;
       }
@@ -760,7 +764,9 @@ export const useConversation = (
       if (!authority) return;
       const uploadIds =
         webShell && attachmentOwner
-          ? browserAttachmentUploads.unsentIds(attachmentOwner)
+          ? boundUploadIds
+            ? [...boundUploadIds]
+            : browserAttachmentUploads.unsentIds(attachmentOwner)
           : [];
       const requestedConversationId =
         conversationId ?? (webShell ? null : newCloudConversationId());
@@ -812,6 +818,7 @@ export const useConversation = (
       onQueued?: (queued: QueuedSend | null) => void,
       clientMsgId?: string,
       sentAt?: number,
+      uploadIds?: readonly string[],
     ): Promise<void> => {
       let told = false;
       const tell = (queued: QueuedSend | null) => {
@@ -820,7 +827,7 @@ export const useConversation = (
         onQueued?.(queued);
       };
       try {
-        await sendNow(prompt, context, files, tell, clientMsgId, sentAt);
+        await sendNow(prompt, context, files, tell, clientMsgId, sentAt, uploadIds);
       } finally {
         tell(null);
       }

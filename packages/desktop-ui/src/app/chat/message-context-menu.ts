@@ -5,7 +5,7 @@ import {
   manualReadAloudStatus,
   toggleManualReadAloud,
 } from "@/features/voice/services/read-aloud/manual-read-aloud";
-import { cloudSendRecovery } from "@/features/cloud/cloud-send-recovery";
+import { removeNotSent, retryNotSent } from "@/features/chat/not-sent-recovery";
 
 type CopyAttachment = {
   path?: string;
@@ -71,11 +71,11 @@ export const messageMenu =
       sections.push([
         {
           label: t("contextMenu.retrySend"),
-          run: () => cloudSendRecovery()?.retry(options.messageKey),
+          run: () => retryNotSent(options.messageKey),
         },
         {
           label: t("contextMenu.removeMessage"),
-          run: () => cloudSendRecovery()?.dismiss(options.messageKey),
+          run: () => removeNotSent(options.messageKey),
         },
       ]);
     }

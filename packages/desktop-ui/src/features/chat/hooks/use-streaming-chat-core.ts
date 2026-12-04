@@ -8,13 +8,12 @@ import type { EventRecord } from "@/features/chat/lib/event-transforms";
 import type { MessageRecord } from "@stella/contracts/local-chat";
 import { resolveComposerContextState } from "../composer-context";
 import { toDisplayAttachments } from "../streaming/message-context";
-import { sentMessageContent } from "../lib/sent-message-content";
+import { prepareSentContext, sentMessageContent } from "../lib/sent-message-content";
 import { rememberSentAttachmentPreviews } from "@/features/cloud/drive-attachment-previews";
 import { useLocalAgentStream } from "../streaming/use-local-agent-stream";
 import { acceptedUserMessageIds } from "../lib/accepted-user-message-ids";
 import { onPiChatEvents } from "@/features/chat/pi/pi-chat-store";
 import { showToast } from "@/ui/toast";
-import { expandShowCaptures } from "@/features/show-stella/use-show-stella";
 import {
   clearHeldSend,
   dismissHeldSendNotice,
@@ -194,7 +193,7 @@ export function useStreamingChatCore({
     async (sent: SendMessageArgs) => {
       const options: SendMessageArgs = {
         ...sent,
-        chatContext: expandShowCaptures(sent.chatContext),
+        chatContext: prepareSentContext(sent.chatContext),
       };
       const resolvedConversationId = activeConversationId;
       const cleanedText = options.text.trim();

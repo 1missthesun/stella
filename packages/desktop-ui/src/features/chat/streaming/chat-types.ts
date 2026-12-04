@@ -26,6 +26,11 @@ export type SendMessageArgs = {
   clientMessageId?: string
   /** When Send was pressed, when that was before this send (a dictation sent before its transcript). */
   sentAt?: number
+  /**
+   * The upload tray's files this message carries, taken from the tray when Send was pressed (none
+   * for a dictation sent before its transcript). Left out, the tray's unsent files when it goes.
+   */
+  uploadIds?: readonly string[]
 }
 
 export type QueuedSend = { clientMsgId: string; durable: boolean }

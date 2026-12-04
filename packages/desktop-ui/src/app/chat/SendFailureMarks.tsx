@@ -3,7 +3,7 @@ import {
   browserAttachmentUploads,
   useBrowserAttachmentUploads,
 } from "@/features/cloud/browser-chat-attachments";
-import { cloudSendRecovery } from "@/features/cloud/cloud-send-recovery";
+import { removeNotSent, retryNotSent } from "@/features/chat/not-sent-recovery";
 import "./send-failure-marks.css";
 
 export const isBrowserUploadId = (id: string | undefined): id is string =>
@@ -48,13 +48,13 @@ export function SendFailedMark({
       <span>Not sent</span>
       <button
         type="button"
-        onClick={() => cloudSendRecovery()?.retry(clientMsgId)}
+        onClick={() => retryNotSent(clientMsgId)}
       >
         Retry
       </button>
       <button
         type="button"
-        onClick={() => cloudSendRecovery()?.dismiss(clientMsgId)}
+        onClick={() => removeNotSent(clientMsgId)}
       >
         Remove
       </button>

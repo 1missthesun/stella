@@ -201,6 +201,17 @@ export const releaseTimeLabel = (
 export const stellaReleases: readonly StellaRelease[] = [
   {
     date: "2026-12-03",
+    at: "2026-12-04T00:24:45Z",
+    release: 77,
+    title: "What's New, one day at a time",
+    summary: "What's New now groups each day's updates together, newest first, in the app and on stella.sh.",
+    tags: ["Improvements"],
+    highlights: [
+      "What's New shows one row per day. Pick a day to see all of its updates together, newest first.",
+    ],
+  },
+  {
+    date: "2026-12-03",
     at: "2026-12-03T23:43:41Z",
     release: 76,
     title: "Clearer schedule errors and steadier cloud tasks",

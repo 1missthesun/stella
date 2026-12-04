@@ -28,10 +28,12 @@ export type BackgroundExitWakeDeps = {
   releaseShellExit: (sessionId: string) => void;
   watchShellIdle?: (sessionId: string, onIdle: (notice: CommandIdleNotice) => void) => () => void;
   readRunningShell?: (sessionId: string) => RunningShellSnapshot | null;
+  /** The claimed exit reached its task: it leaves the record a restart reports from. */
+  ackShellExit: (sessionId: string) => void;
   getThreadStatus?: (
-    agentId: string,
-    conversationId: string,
-  ) => Promise<string>;
+  agentId: string,
+  conversationId: string,
+) => Promise<string>;
   writeExitLog?: WriteExitLog;
   deliver: (
     args: WakeOwner & {
@@ -101,7 +103,9 @@ const describeExits = async (
   writeExitLog: WriteExitLog | undefined,
 ): Promise<string> => {
   const described: string[] = [];
-  for (const exit of exits) {
+  for (const raw of exits) {
+    // Redacted before anything is written: the full-output log must not hold a secure value either.
+    const exit = { ...raw, command: await redactSecureValuesInText(raw.command), output: await redactSecureValuesInText(raw.output) };
     let logPath: string | null = null;
     if (exit.output.length > INLINE_OUTPUT_CHARS && writeExitLog) {
       try {
@@ -129,6 +133,7 @@ export const takeEndedCommands = async (
   shells: {
     listUntoldTaskShells: (agentId: string) => UntoldTaskShell[];
     claimShellExit: (sessionId: string) => ShellExitSnapshot | null;
+    ackShellExit: (sessionId: string) => void;
   },
   agentId: string,
   writeExitLog?: WriteExitLog,
@@ -139,7 +144,9 @@ export const takeEndedCommands = async (
     .map((session) => shells.claimShellExit(session.sessionId))
     .filter((exit) => exit !== null);
   if (exits.length === 0) return undefined;
-  return `While you worked, ${finishedLine(exits)}\n\n${await describeExits(exits, writeExitLog)}`;
+  const text = `While you worked, ${finishedLine(exits)}\n\n${await describeExits(exits, writeExitLog)}`;
+  for (const exit of exits) shells.ackShellExit(exit.sessionId);
+  return text;
 };
 const buildIdleWakeText = async (shell: RunningShellSnapshot, notice: CommandIdleNotice, now: number) =>
   await redactSecureValuesInText(
@@ -314,6 +321,7 @@ export const createBackgroundExitWake = (deps: BackgroundExitWakeDeps) => {
         scheduleRetry(key, entry);
         return;
       }
+      for (const exit of exits) deps.ackShellExit(exit.sessionId);
       entry.pendingDelivery = null;
       entry.deliveryFailures = 0;
       if (entry.collected.length > 0) {

@@ -2,6 +2,7 @@ import { computerOnlyProviderOf } from "@stella/contracts/backend/providers";
 import { BackendRequestError } from "@stella/contracts/backend/client";
 import { readAgentMessageDelivery, readAgentStopResult } from "@stella/contracts/backend/agent-threads";
 import { takeEndedCommands, writeBackgroundExitLog } from "./runner/background-exit-wake.js";
+import { redactSecureValues } from "./shared/secure-value-redaction.js";
 import {
   createRunnerContext,
   getConfiguredModel,
@@ -416,6 +417,8 @@ export const createStellaHostRunner = (
     loadExecutionContext: async () => await context.loadExecutionContext?.(),
     killAllShells: () => context.toolHost.killAllShells(),
     runningTaskShells: () => context.toolHost.listRunningTaskShells(),
+    // Written to disk for a restart: secure values are redacted first.
+    untoldTaskExits: async () => await redactSecureValues(context.toolHost.listUntoldTaskExits()),
     onTaskShellsChanged: (listener) => context.toolHost.onTaskShellsChanged(listener),
     piTools: createRunnerPiTools(context),
     agentHealthCheck,

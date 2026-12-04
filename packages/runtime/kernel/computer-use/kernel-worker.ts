@@ -329,6 +329,16 @@ const nodeReplWorkerMain = async (
     parentPort.postMessage(message);
 
   let activeEvaluationId: number | null = null;
+  /** Code mode: the current cell's finished tool calls, kept as `lastCalls` when the cell fails. */
+  type CellCall = { tool: string; args: Record<string, unknown>; ok: boolean; result?: unknown; error?: string };
+  let cellCalls: CellCall[] = [];
+  let lastToolFailure: { tool: string; line?: number; message: string } | undefined;
+  /** Lines a wrapper put before the cell's own code (an async function around it), so error lines match the cell. */
+  let cellLineOffset = 0;
+  const cellLineOf = (stack: string | undefined): number | undefined => {
+    const match = stack?.match(/stella-code:(\d+)/);
+    return match ? Number(match[1]) : undefined;
+  };
   // Each cell runs inside its own frozen scope, which its timers and callbacks keep after it finishes. Output and
   // host calls count only from the scope of the cell that is running now, never from a finished one's leftovers.
   type EvaluationScope = Readonly<{ evaluationId: number }>;
@@ -369,6 +379,9 @@ const nodeReplWorkerMain = async (
     number,
     {
       toolName: string;
+      args?: Record<string, unknown>;
+      /** The cell line that made the call, for a failure's location. */
+      line?: number;
       resolve: (value: unknown) => void;
       reject: (error: Error) => void;
     }
@@ -607,8 +620,14 @@ const nodeReplWorkerMain = async (
     }
     const callId = nextToolCallId++;
     const observation: ToolCallObservation = { observed: false };
+    const line = workerData.codeShell ? cellLineOf(new Error().stack) : undefined;
     const call = new Promise<unknown>((resolve, reject) => {
-      pendingToolCalls.set(callId, { toolName, resolve, reject });
+      pendingToolCalls.set(callId, {
+        toolName,
+        resolve,
+        reject,
+        ...(workerData.codeShell ? { args, ...(line ? { line } : {}) } : {}),
+      });
       try {
         post({
           type: "tool-call",
@@ -1244,120 +1263,184 @@ const nodeReplWorkerMain = async (
     return lazyReplServerPromise;
   };
 
+  // Code mode's shell: one awaited call per command, with a structured result. The parent runs it through the Bash
+  // tool in the shell it chose for this OS, so the tool's safety checks, process tracking and timeouts still apply.
+  const shQuote = (value: unknown): string => {
+    if (Array.isArray(value)) return value.map(shQuote).join(" ");
+    const text = String(value);
+    switch (workerData.codeShell?.quoting) {
+      case "powershell":
+        return `'${text.replace(/['\u2018\u2019\u201a\u201b]/g, "$&$&")}'`;
+      case "cmd":
+        return `"${text.replace(/"/g, '""')}"`;
+      default:
+        return `'${text.replace(/'/g, `'\\''`)}'`;
+    }
+  };
+  type ShOptions = { cwd?: string; timeout?: number; background?: boolean; check?: boolean };
+  type ShValue = {
+    stdout: string;
+    stderr: string;
+    exitCode: number | null;
+    running?: boolean;
+    sessionId?: string;
+    stopped?: boolean;
+    truncated?: boolean;
+  };
+  const runSh = async (command: string, options: ShOptions = {}) => {
+    const value = (await callTool("$sh", {
+      command,
+      ...(options.cwd ? { cwd: options.cwd } : {}),
+      ...(options.timeout ? { timeout: options.timeout } : {}),
+      ...(options.background ? { background: true } : {}),
+    })) as ShValue;
+    const result = { ...value, ok: value.exitCode === 0 };
+    Object.defineProperty(result, "toString", { value: () => value.stdout, enumerable: false });
+    if (options.check && value.exitCode !== 0 && !value.running) {
+      throw new Error(
+        `sh exited ${value.exitCode}: ${command.slice(0, 200)}\n${value.stderr || value.stdout}`.slice(0, 4000),
+      );
+    }
+    return result;
+  };
+  const sh = (first: unknown, ...rest: unknown[]) => {
+    if (Array.isArray(first) && "raw" in (first as object)) {
+      const parts = first as unknown as string[];
+      const command = parts.reduce(
+        (acc, part, index) => acc + part + (index < rest.length ? shQuote(rest[index]) : ""),
+        "",
+      );
+      return runSh(command);
+    }
+    return runSh(String(first), (rest[0] ?? {}) as ShOptions);
+  };
+  const codeProcess = workerData.codeShell
+    ? Object.freeze({
+        env: Object.freeze({ ...(workerData.codeEnv ?? {}) }),
+        cwd: () => workerData.cwd,
+        platform: ipcProcess.platform,
+        arch: ipcProcess.arch,
+        version: ipcProcess.version,
+        versions: Object.freeze({ ...ipcProcess.versions }),
+      })
+    : undefined;
   Object.defineProperties(vmContext, {
-    codeRuntime: {
-      value: codeRuntime,
-      enumerable: true,
-      writable: false,
-      configurable: false,
-    },
-    nodeRepl: {
-      value: codeRuntime,
-      enumerable: false,
-      writable: false,
-      configurable: false,
-    },
-    ...(workerData.deviceControl
+  codeRuntime: {
+    value: codeRuntime,
+    enumerable: true,
+    writable: false,
+    configurable: false,
+  },
+  nodeRepl: {
+    value: codeRuntime,
+    enumerable: false,
+    writable: false,
+    configurable: false,
+  },
+  ...(workerData.deviceControl
+    ? {
+        sky: {
+          get: getSky,
+          enumerable: true,
+          configurable: false,
+        },
+        browser: {
+          get: getBrowser,
+          enumerable: true,
+          configurable: false,
+        },
+      }
+    : cloudBrowser
       ? {
-          sky: {
-            get: getSky,
-            enumerable: true,
-            configurable: false,
-          },
           browser: {
-            get: getBrowser,
-            enumerable: true,
-            configurable: false,
-          },
-        }
-      : cloudBrowser
-        ? {
-            browser: {
-              value: cloudBrowser,
-              enumerable: true,
-              writable: false,
-              configurable: false,
-            },
-          }
-        : {}),
-    connect: {
-      get: getConnect,
-      enumerable: true,
-      configurable: false,
-    },
-    history: {
-      value: history,
-      enumerable: true,
-      writable: false,
-      configurable: false,
-    },
-    ...(workerData.memory
-      ? {
-          memory: {
-            value: memory,
+            value: cloudBrowser,
             enumerable: true,
             writable: false,
             configurable: false,
           },
         }
       : {}),
-    tools: {
-      value: tools,
-      enumerable: true,
-      writable: false,
-      configurable: false,
-    },
-    // What models trained on other harnesses write: OpenAI's functions.<name>, Gemini's default_api.<name>,
-    // Codex's text() and ALL_TOOLS. Writable, so a cell may still bind these names itself.
-    ...Object.fromEntries(
-      ["functions", "default_api"].map((name) => [
-        name,
-        { value: tools, enumerable: false, writable: true, configurable: true },
-      ]),
-    ),
-    text: {
-      value: consoleWrite,
-      enumerable: false,
-      writable: true,
-      configurable: true,
-    },
-    print: {
-      value: consoleWrite,
-      enumerable: false,
-      writable: true,
-      configurable: true,
-    },
-    ALL_TOOLS: {
-      get: () => listToolDetails(),
-      enumerable: false,
-      configurable: true,
-    },
-    console: {
-      value: Object.freeze({
-        ...console,
-        log: consoleWrite,
-        info: consoleWrite,
-        warn: consoleWrite,
-        error: consoleWrite,
-        debug: consoleWrite,
-      }),
-      enumerable: false,
-      writable: true,
-      configurable: true,
-    },
-    process: {
-      value: undefined,
-      enumerable: false,
-      writable: false,
-      configurable: false,
-    },
-    require: {
-      value: guardedRequire,
-      enumerable: false,
-      writable: false,
-      configurable: false,
-    },
-  });
+  connect: {
+    get: getConnect,
+    enumerable: true,
+    configurable: false,
+  },
+  history: {
+    value: history,
+    enumerable: true,
+    writable: false,
+    configurable: false,
+  },
+  ...(workerData.memory
+    ? {
+        memory: {
+          value: memory,
+          enumerable: true,
+          writable: false,
+          configurable: false,
+        },
+      }
+    : {}),
+  tools: {
+    value: tools,
+    enumerable: true,
+    writable: false,
+    configurable: false,
+  },
+  // What models trained on other harnesses write: OpenAI's functions.<name>, Gemini's default_api.<name>,
+  // Codex's text() and ALL_TOOLS. Writable, so a cell may still bind these names itself.
+  ...Object.fromEntries(
+    ["functions", "default_api"].map((name) => [
+      name,
+      { value: tools, enumerable: false, writable: true, configurable: true },
+    ]),
+  ),
+  text: {
+    value: consoleWrite,
+    enumerable: false,
+    writable: true,
+    configurable: true,
+  },
+  print: {
+    value: consoleWrite,
+    enumerable: false,
+    writable: true,
+    configurable: true,
+  },
+  ALL_TOOLS: {
+    get: () => listToolDetails(),
+    enumerable: false,
+    configurable: true,
+  },
+  console: {
+    value: Object.freeze({
+      ...console,
+      log: consoleWrite,
+      info: consoleWrite,
+      warn: consoleWrite,
+      error: consoleWrite,
+      debug: consoleWrite,
+    }),
+    enumerable: false,
+    writable: true,
+    configurable: true,
+  },
+  process: {
+    value: codeProcess,
+    enumerable: false,
+    writable: false,
+    configurable: false,
+  },
+  ...(workerData.codeShell
+    ? { sh: { value: sh, enumerable: true, writable: true, configurable: true } }
+    : {}),
+  require: {
+    value: guardedRequire,
+    enumerable: false,
+    writable: false,
+    configurable: false,
+  },
+});
 
   const finishEvaluation = () => {
     activeEvaluationId = null;
@@ -1556,6 +1639,7 @@ const nodeReplWorkerMain = async (
           exprScript = undefined;
         }
         if (exprScript) {
+          cellLineOffset = 1;
           const value = await exprScript.runInContext(vmContext);
           return renderEvalValue(value);
         }
@@ -1564,6 +1648,7 @@ const nodeReplWorkerMain = async (
       if (hasReturn) {
         const body = asFunctionBody(source);
         if (body !== undefined) {
+          cellLineOffset = 1;
           const bodyScript = new vm.Script(body, vmScriptOptions());
           const value = await bodyScript.runInContext(vmContext);
           return renderEvalValue(value);
@@ -1589,6 +1674,9 @@ const nodeReplWorkerMain = async (
     }
 
     activeEvaluationId = evaluationId;
+    cellCalls = [];
+    lastToolFailure = undefined;
+    cellLineOffset = 0;
     const scope: EvaluationScope = Object.freeze({ evaluationId });
     activeScope = scope;
     content = [];
@@ -1609,6 +1697,7 @@ const nodeReplWorkerMain = async (
             ? asFunctionBody(code)
             : undefined;
         if (body === undefined) throw error;
+        cellLineOffset = 1;
         if (!ipcProcess.versions.bun && DYNAMIC_IMPORT_RE.test(code)) {
           rendered = await evalCellInRepl(`await ${body}`);
         } else {
@@ -1628,12 +1717,76 @@ const nodeReplWorkerMain = async (
       post({
         type: "evaluation-error",
         evaluationId,
-        error: serializeError(error),
+        error: serializeError(
+          workerData.codeShell ? typedCellError(error, cellLineOffset) : error,
+        ),
         finalCursor: contentCursor,
       });
     } finally {
       finishEvaluation();
     }
+  };
+
+  // Code mode: a failed cell says what kind of failure it was and at which line of the cell, and keeps what its
+  // finished tool calls returned (in `lastCalls`) so nothing that already ran has to run again.
+  const typedCellError = (error: unknown, lineOffset: number): unknown => {
+    if (!(error instanceof Error) || (error as { stellaTyped?: boolean }).stellaTyped) return error;
+    if (error.name === "NodeReplUncaughtError") return error;
+    // An error thrown after an await reaches here as the REPL's printed `Uncaught <Name>: <message>` text.
+    let name = error.name;
+    let text = error.message;
+    let stack = error.stack;
+    if (/^Uncaught\b/.test(text)) {
+      stack = text;
+      const lines = text.replace(/^Uncaught:?\s*/, "").split("\n").filter((line) => !/^\s+at\s/.test(line));
+      // Node prints `Name: message`; Bun prints `[Name: message]`, followed by the error's own fields in braces.
+      const head = lines.join("\n").trim().replace(/^\[([\s\S]*?)\](?: \{[\s\S]*\})?$/, "$1");
+      const match = head.match(/^([A-Za-z_$][\w$]*)(?: \[[^\]]*\])?: ([\s\S]*)$/);
+      name = match ? match[1]! : "Error";
+      text = match ? match[2]! : head;
+    }
+    const firstLine = (value: string) => value.split("\n")[0]!.slice(0, 200);
+    const tool =
+      (error as { stellaToolFailure?: { tool: string; line?: number } }).stellaToolFailure ??
+      (lastToolFailure && text.includes(firstLine(lastToolFailure.message)) ? lastToolFailure : undefined);
+    if (tool && lastToolFailure && tool.tool === lastToolFailure.tool) text = lastToolFailure.message;
+    const ownLine = cellLineOf(stack);
+    const line = tool?.line ?? (ownLine !== undefined ? ownLine - lineOffset : undefined);
+    const kind = tool
+      ? "ToolFailure"
+      : name === "SyntaxError"
+        ? "ParseError"
+        : /^Invalid arguments for /.test(text)
+          ? "InvalidToolInput"
+          : /^tools\.[\w$]+ is not a function|Unknown tool|is not a tool\b/.test(text)
+            ? "UnknownTool"
+            : "ExecutionFailure";
+    const what = tool
+      ? `${tool.tool === "$sh" ? "sh" : toolAccess(tool.tool)} failed: ${text}`
+      : kind === "ExecutionFailure" || kind === "ParseError"
+        ? `${name}: ${text}`
+        : text;
+    const calls = cellCalls;
+    const finished = calls.filter((call) => call.ok);
+    if (calls.length > 0) {
+      Object.defineProperty(vmContext, "lastCalls", {
+        value: Object.freeze(calls.slice()),
+        enumerable: false,
+        writable: true,
+        configurable: true,
+      });
+    }
+    const kept =
+      finished.length > 0
+        ? `\n${finished.length} tool call${finished.length === 1 ? "" : "s"} finished before this and ${finished.length === 1 ? "its result is" : "their results are"} kept in lastCalls (in order, each { tool, args, ok, result }): ${finished
+            .slice(0, 8)
+            .map((call) => (call.tool === "$sh" ? "sh" : toolAccess(call.tool)))
+            .join(", ")}${finished.length > 8 ? ", …" : ""}. Reuse them instead of calling again.`
+        : "";
+    const typed = new Error(`${kind}${line ? ` at line ${line}` : ""}: ${what}${kept}`);
+    typed.name = kind;
+    Object.assign(typed, { stellaTyped: true });
+    return typed;
   };
 
   parentPort.on("message", (message: ParentToNodeReplWorkerMessage) => {
@@ -1656,6 +1809,14 @@ const nodeReplWorkerMain = async (
       }
       if (Array.isArray(message.toolNames)) {
         refreshToolNames(message.toolNames);
+      }
+      if (message.inputs && typeof message.inputs === "object") {
+        Object.defineProperty(vmContext, "inputs", {
+          value: Object.freeze({ ...message.inputs }),
+          enumerable: false,
+          writable: true,
+          configurable: true,
+        });
       }
       void evaluate(message.evaluationId, message.code);
       return;
@@ -1716,11 +1877,33 @@ const nodeReplWorkerMain = async (
       const pending = pendingToolCalls.get(message.callId);
       if (!pending) return;
       pendingToolCalls.delete(message.callId);
+      if (workerData.codeShell && content !== null) {
+        cellCalls.push({
+          tool: pending.toolName,
+          args: pending.args ?? {},
+          ok: message.ok,
+          ...(message.ok
+            ? { result: asCodeValue(message.value) }
+            : { error: message.error.message }),
+        });
+      }
       if (message.ok) pending.resolve(asCodeValue(message.value));
       else {
         const error = new Error(message.error.message);
         error.name = message.error.name;
         if (message.error.stack) error.stack = message.error.stack;
+        if (workerData.codeShell) {
+          // Not enumerable, so the REPL's printout of an uncaught error doesn't show it.
+          Object.defineProperty(error, "stellaToolFailure", {
+            value: { tool: pending.toolName, line: pending.line },
+            enumerable: false,
+          });
+          lastToolFailure = {
+            tool: pending.toolName,
+            ...(pending.line ? { line: pending.line } : {}),
+            message: message.error.message.slice(0, 4_000),
+          };
+        }
         pending.reject(error);
       }
     }

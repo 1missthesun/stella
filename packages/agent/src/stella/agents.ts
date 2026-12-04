@@ -1,8 +1,9 @@
 import { modelUnavailableText } from "@stella/contracts/gateway/model-unavailable";
+import { WORKER_MODEL_TOOLS, workerCodeModeHost } from "@stella/contracts/worker-code-mode";
 import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
 import type { AssistantMessage, ModelThinkingLevel, TextContent } from "@earendil-works/pi-ai";
 import { bool, obj, oneOf, opt, str } from "@earendil-works/pi-schema";
-import { AgentDoc, AssistantEntry, configure, defineDoc, defineExtension, defineTask, defineTool, hook, InboxDoc, LiveDoc, ToolTask, type ConversationHandle, type ConversationId, type EntryId, type Harness, type Tx, type LiveState, type ModelRef, type TaskRuntime, type ToolExecutionApi, type RunFailureReason, type SettledSubmissionRecord, type SubmissionId } from "@earendil-works/pi-durable";
+import { AgentDoc, AssistantEntry, configure, defineDoc, defineExtension, defineTask, defineTool, GenerationTask, hook, InboxDoc, LiveDoc, ToolTask, type ConversationHandle, type ConversationId, type EntryId, type Harness, type Tx, type LiveState, type ModelRef, type TaskRuntime, type ToolExecutionApi, type ToolRegistration, type RunFailureReason, type SettledSubmissionRecord, type SubmissionId } from "@earendil-works/pi-durable";
 import {
   AGENT_MESSAGE_MAX_CHARS,
   agentDirectoryEntry,
@@ -1138,6 +1139,9 @@ const abortableDelay = (ms: number, context: Context): Promise<void> =>
     signal?.addEventListener("abort", onAbort, { once: true });
   });
 
+/** A code-mode worker's model tools, as the harness stores them. */
+const workerModelTools = (): ToolRegistration[] => WORKER_MODEL_TOOLS.map((name) => ({ name }) as ToolRegistration);
+
 export function stellaAgents(host: StellaAgentsHost) {
   const execution = host.execution;
   const agentsMove = execution?.moveAgent !== undefined && execution.agentTarget !== undefined;
@@ -2001,6 +2005,9 @@ export function stellaAgents(host: StellaAgentsHost) {
           ...(switchTo && !agentsMove && !host.agentModel ? [switchTo] : []),
         ],
       },
+      // A worker runs in code mode: its model is offered `code` and `send_message`.
+      // TODO(cloud code jobs): only the cloud still gives a worker the full tool list; that goes with the host gate.
+      ...(workerCodeModeHost() ? { modelTools: workerModelTools() } : {}),
     });
     const role = await tx.doc(StellaAgentDoc, child.id);
     role.agentType = "general";
@@ -2455,6 +2462,32 @@ export function stellaAgents(host: StellaAgentsHost) {
     (timer as { unref?: () => void }).unref?.();
     longCallTimers.set(key, timer);
   };
+
+  const sameNames = (stored: readonly string[], wanted: readonly string[]) =>
+    stored.length === wanted.length && stored.every((name, index) => name === wanted[index]);
+  /**
+   * A worker created before code mode, stored without its two-tool list, gets it from its next request. The request in
+   * flight still works: both lists offer `code`.
+   */
+  const workerToolsHook = hook(GenerationTask, {
+    beforeRequest: async (_request, api, context) => {
+      const role = await api.snapshot(StellaAgentDoc, api.conversationId, context);
+      if (role?.agentType !== "general") return undefined;
+      const stored = (await api.snapshot(AgentDoc, api.conversationId, context))?.modelTools;
+      const codeModeList = Array.isArray(stored) && sameNames(stored, WORKER_MODEL_TOOLS);
+      const codeMode = workerCodeModeHost();
+      // TODO(cloud code jobs): a host without code mode (the cloud) clears the list for a worker that moved here from
+      // one with it, leaving any other filter alone; that direction goes with the host gate.
+      if (codeMode ? codeModeList : !codeModeList) return undefined;
+      await boundHarness
+        ?.commit(async (tx) => {
+          await configure(tx, api.conversationId, { modelTools: codeMode ? workerModelTools() : null });
+          return undefined;
+        }, context)
+        .catch((error: unknown) => console.warn("[stella-agents] matching a task's tools to code mode failed", error));
+      return undefined;
+    },
+  });
 
   const longCallHook = hook(ToolTask, {
     beforeTool: async (call, api, context) => {
@@ -4804,7 +4837,7 @@ export function stellaAgents(host: StellaAgentsHost) {
   const extension = defineExtension({
     name: STELLA_AGENTS_EXTENSION,
     tasks: [Anchor, Reporter],
-    hooks: [endedCommandsHook, longCallHook, contextGaugeHook],
+    hooks: [endedCommandsHook, longCallHook, contextGaugeHook, workerToolsHook],
     wraps: stellaFirstWraps({ tellStella }),
     tools: [
       spawnAgent,

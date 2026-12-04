@@ -1,6 +1,11 @@
 import { AGENT_IDS } from "@stella/contracts/agent-runtime";
 import { ORCHESTRATOR_CODE_ONLY_TOOLS } from "@stella/contracts/code-nested-tools";
 import {
+  WORKER_CODE_DESCRIPTION,
+  WORKER_MODEL_TOOLS,
+  workerCodeMode,
+} from "@stella/contracts/worker-code-mode";
+import {
   collectVisibleDemotedTools,
   executeModelToolCall,
 } from "../agent-runtime/tool-adapters.js";
@@ -91,9 +96,24 @@ const computeOfferedTools = (
 
 const runIdFor = (owner: string) => `pi-${owner.replace(/[^A-Za-z0-9_-]/g, "_")}`;
 
+/** A code-mode worker reaches every tool but its two model tools inside `code`. */
+const workerCodeOnly = (agentType: PiToolAgentType, tool: ToolMetadata): boolean =>
+  workerCodeMode(agentType) && !WORKER_MODEL_TOOLS.includes(tool.name);
+
 const codeOnly = (agentType: PiToolAgentType, tool: ToolMetadata): boolean =>
-  Boolean(tool.demoted || (agentType === "orchestrator" && ORCHESTRATOR_CODE_ONLY_TOOLS.has(tool.name))) &&
-  !toolRequiresExplicitApproval(tool.approval);
+  Boolean(
+    tool.demoted ||
+      (agentType === "orchestrator" && ORCHESTRATOR_CODE_ONLY_TOOLS.has(tool.name)) ||
+      workerCodeOnly(agentType, tool),
+  ) && !toolRequiresExplicitApproval(tool.approval);
+
+const codeDescription = (agentType: PiToolAgentType, tool: ToolMetadata): string =>
+  agentType === "orchestrator"
+    ? CODE_TOOL_ORCHESTRATOR_DESCRIPTION
+    : workerCodeMode(agentType)
+      ? WORKER_CODE_DESCRIPTION
+      : // TODO(cloud code jobs): only a cloud worker still gets the full code tool's description.
+        tool.description;
 
 export const createRunnerPiTools = (context: RunnerContext): RunnerPiTools => {
   const offeredCache = new Map<string, CachedOfferedEntry>();
@@ -158,7 +178,7 @@ export const createRunnerPiTools = (context: RunnerContext): RunnerPiTools => {
         name: tool.name,
         description:
           tool.name === CODE_TOOL_NAME
-            ? `${agentType === "orchestrator" ? CODE_TOOL_ORCHESTRATOR_DESCRIPTION : tool.description}${codeSuffix}`
+            ? `${codeDescription(agentType, tool)}${codeSuffix}`
             : tool.description,
         parameters: tool.parameters,
         ...(tool.replay ? { replay: tool.replay } : {}),

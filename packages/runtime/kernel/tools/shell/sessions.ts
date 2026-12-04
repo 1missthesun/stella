@@ -107,6 +107,8 @@ export type ManagedShellRecord = ShellRecord & {
   interactionTail: Promise<void>;
   acceptedWriteIds: Map<string, { fingerprint: string; acceptedAt: number }>;
   untold?: boolean;
+  /** Claimed for a wake or result that hasn't been acknowledged yet: a restart still reports it. */
+  claimed?: boolean;
   stoppedWithTask?: boolean;
 };
 
@@ -191,7 +193,7 @@ export const pruneCompletedShellSessions = (
     const expired = now - completedAt >= COMPLETED_SHELL_TTL_MS;
     if (!expired && retainedCompleted <= MAX_RETAINED_COMPLETED_SHELLS) break;
     if (record.pendingInteractions > 0) continue;
-    if (record.untold && now - completedAt < UNTOLD_EXIT_KEPT_MS) continue;
+    if ((record.untold || record.claimed) && now - completedAt < UNTOLD_EXIT_KEPT_MS) continue;
 
     retainPrunedSessionReceipt(state, record, now);
     state.shells.delete(record.id);
@@ -378,6 +380,13 @@ export const listUntoldTaskShells = (
       ...(shell.stoppedWithTask ? { stoppedWithTask: true } : {}),
     }));
 
+/** Background commands that ended without their task being told yet, read without telling: a restart reports them. */
+export const listUntoldTaskExits = (state: ShellState): ShellExitSnapshot[] =>
+  [...state.shells.values()]
+    .filter((shell) => (shell.untold || shell.claimed) && !shell.running && shell.pendingInteractions === 0 && shell.owner?.agentId)
+    .map((shell) => readShellExitSnapshot(state, shell.id))
+    .filter((exit): exit is ShellExitSnapshot => exit !== null);
+
 export const claimShellExit = (
   state: ShellState,
   sessionId: string,
@@ -385,7 +394,10 @@ export const claimShellExit = (
   const record = state.shells.get(sessionId);
   if (!record?.untold || record.pendingInteractions > 0) return null;
   const snapshot = readShellExitSnapshot(state, sessionId);
-  if (snapshot) record.untold = false;
+  if (snapshot) {
+    record.untold = false;
+    record.claimed = true;
+  }
   return snapshot;
 };
 
@@ -394,7 +406,15 @@ export const releaseShellExit = (
   sessionId: string,
 ): void => {
   const record = state.shells.get(sessionId);
-  if (record) record.untold = true;
+  if (!record) return;
+  record.untold = true;
+  record.claimed = false;
+};
+
+/** The claimed exit reached its task: nothing is left to report. */
+export const ackShellExit = (state: ShellState, sessionId: string): void => {
+  const record = state.shells.get(sessionId);
+  if (record) record.claimed = false;
 };
 
 export type RunningShellSnapshot = {

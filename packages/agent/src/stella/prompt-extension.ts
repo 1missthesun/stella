@@ -9,6 +9,7 @@ import {
 } from "@stella/contracts/execution-context";
 import { agentIdentityText } from "@stella/contracts/agent-messaging";
 import { renderStellaPrompt, stellaPromptTools } from "@stella/contracts/stella-prompts";
+import { workerCodeMode } from "@stella/contracts/worker-code-mode";
 import {
   MAIN_MEMORY_DISPLAY_PATH,
   MAIN_MEMORY_INJECTED_MAX_CHARS,
@@ -29,6 +30,7 @@ import {
 } from "./resident-context.ts";
 import type { ExecutionContextSnapshot } from "@stella/contracts/execution-context";
 import type { StellaAccountState, StellaAgentPromptId, StellaContextSources, StellaMemory } from "./context.ts";
+import { WORKER_PROMPT, WORKER_PROMPT_TOOLS } from "./worker-prompt.ts";
 import { rulesDoc, standingRulesSection, startupDoc } from "./standing-rules.ts";
 
 export const STELLA_PROMPT_EXTENSION = "stella-prompt";
@@ -197,6 +199,11 @@ export function stellaPromptExtension(sources: StellaContextSources, imageBudget
       "preamble",
       async (input, context) => {
         const agent = await role(input, context);
+        if (workerCodeMode(agent.agentType)) {
+          const historyOn = (await sources.codeHistory?.(agent.agentType, context)) ?? false;
+          return renderPreambleCached(WORKER_PROMPT, WORKER_PROMPT_TOOLS, historyOn, false);
+        }
+        // TODO(cloud code jobs): only the cloud still renders general.md for a worker; it goes with the host gate.
         const source = await sources.agentPrompt(promptIdFor(agent), context);
         if (source === undefined) return undefined;
         const memoryOn = agent.agentType === "orchestrator" && (await memory(input, context)).enabled;

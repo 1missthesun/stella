@@ -508,6 +508,7 @@ export const createRunnerContext = ({
     releaseShellExit: toolHost.releaseShellExit,
     watchShellIdle: toolHost.watchShellIdle,
     readRunningShell: toolHost.readRunningShell,
+    ackShellExit: toolHost.ackShellExit,
     getThreadStatus: async (agentId: string, conversationId: string) =>
       (await context.state.backgroundExitTarget?.status(agentId, conversationId)) ??
       "canceled",

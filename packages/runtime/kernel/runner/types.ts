@@ -201,7 +201,9 @@ export type RunnerContext = {
       onIdle: (notice: import("../shared/command-idle-watch.js").CommandIdleNotice) => void,
     ) => () => void;
     readRunningShell: (sessionId: string) => import("../tools/shell.js").RunningShellSnapshot | null;
+    ackShellExit: (sessionId: string) => void;
     listRunningTaskShells: () => import("../tools/shell.js").RunningTaskShell[];
+    listUntoldTaskExits: () => import("../tools/shell.js").ShellExitSnapshot[];
     onTaskShellsChanged: (listener: (() => void) | undefined) => void;
     killAllShells: () => Promise<void>;
     stopTaskShell: (sessionId: string) => Promise<void> | void;
@@ -307,6 +309,8 @@ export type RunnerPublicApi = {
   >;
   killAllShells: () => Promise<void>;
   runningTaskShells: () => import("../tools/shell.js").RunningTaskShell[];
+  /** Background commands and code jobs that ended without their task being told yet. */
+  untoldTaskExits: () => Promise<import("../tools/shell.js").ShellExitSnapshot[]>;
   onTaskShellsChanged: (listener: (() => void) | undefined) => void;
   piTools: import("./pi-tools.js").RunnerPiTools;
   agentHealthCheck: () => AgentHealth;

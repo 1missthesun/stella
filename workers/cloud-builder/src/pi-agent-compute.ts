@@ -22,6 +22,13 @@ import {
   type AgentContainerPressure,
 } from "./agent-container.js";
 import { executorSessionEnvironment } from "./executor-session-env.js";
+import { CloudHomeStore, gateHomeControl } from "./cloud-home-store.js";
+import {
+  materializeCloudSkillSnapshot,
+  mirrorCloudSkillsIntoHome,
+  skillsCatalogDigest,
+} from "./cloud-skill-materializer.js";
+import { slackSkillCatalog } from "./slack/workspace.js";
 import { turnBrokerCredentialsPath } from "./build-session/shared/keys.js";
 import type { ExecutionSession, SandboxHandle } from "./sandbox-client.js";
 import {
@@ -45,7 +52,7 @@ export type PiComputeEnv = Pick<
   Cloudflare.Env,
   "OWNER_GATES" | "WORLDS" | "BUILDER_SERVICE_SECRET"
 > &
-  Partial<Pick<Cloudflare.Env, "Sandbox" | "SANDBOX_IDLE_TIMEOUT_MS" | "CLOUD_BUILDER_PUBLIC_URL" | "DB" | "BETTER_AUTH_SECRET">>;
+  Partial<Pick<Cloudflare.Env, "AGENT_HOME" | "Sandbox" | "SANDBOX_IDLE_TIMEOUT_MS" | "CLOUD_BUILDER_PUBLIC_URL" | "DB" | "BETTER_AUTH_SECRET">>;
 
 export type PiComputeOwner = { ownerId: string; ownerGeneration: string; conversationId: string };
 
@@ -233,6 +240,34 @@ const piAgentSandboxId = async (
   };
 };
 
+/**
+ * Puts the owner's skills in the task's ~/.stella/skills, as a desktop task has them: the skills
+ * this release ships, then the user's own mirrored from their computers. A container that already
+ * holds this exact set (a spare booted with it, or this thread's earlier attempt) is left alone.
+ */
+const materializePiSkills = async (
+  host: PiComputeHost,
+  owner: PiComputeOwner,
+  session: ExecutionSession,
+  assertActive: () => void,
+): Promise<void> => {
+  if (!host.env.AGENT_HOME) return;
+  const home = new CloudHomeStore(host.env.AGENT_HOME, {
+    ownerId: owner.ownerId,
+    ownerGeneration: owner.ownerGeneration,
+    control: gateHomeControl(host.env.OWNER_GATES, owner.ownerId),
+  });
+  const loaded = await home.loadSkillCatalog("general");
+  const snapshot = isSlackConversationId(owner.conversationId) ? slackSkillCatalog(loaded) : loaded;
+  const digest = skillsCatalogDigest(snapshot);
+  if (session.sessionHints?.skillsDigest === digest) return;
+  assertActive();
+  const materialized = await materializeCloudSkillSnapshot({ home, snapshot, session, assertActive });
+  assertActive();
+  await mirrorCloudSkillsIntoHome({ session, catalog: materialized });
+  await session.markSkillsMaterialized?.(digest).catch(() => undefined);
+};
+
 export const openPiComputeLease = async (
   host: PiComputeHost,
   args: { owner: PiComputeOwner; agentConversationId: number; threadId: string; turnId: string },
@@ -359,6 +394,17 @@ export const openPiComputeLease = async (
       environmentNotice = prepared?.notice;
     }
     context.assertActive();
+    const skillsStarted = performance.now();
+    await materializePiSkills(host, owner, session, context.assertActive).catch((error: unknown) => {
+      if (context.signal.aborted || context.cancellation.aborted) throw error;
+      host.log("pi_agent_skills_failed", {
+        threadId,
+        turnId,
+        message: error instanceof Error ? error.message.slice(0, 500) : String(error).slice(0, 500),
+      });
+    });
+    const skillsMs = Math.round(performance.now() - skillsStarted);
+    context.assertActive();
     host.log("pi_agent_world_attached", {
       conversationId: owner.conversationId,
       threadId,
@@ -370,6 +416,7 @@ export const openPiComputeLease = async (
       openSessionMs,
       normalizeMs,
       materializeMs,
+      skillsMs,
       ...materializeDetail,
       containerWaitMs: coldContainerStartMs,
       ...(container.spare ? { spare: true } : {}),

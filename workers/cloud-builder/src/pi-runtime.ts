@@ -935,6 +935,8 @@ export class PiConversationRuntime {
           return {
             content: result.content as StellaToolOutcome["content"],
             details: result.details,
+            // A tool that answers with an error (a view that won't compile) is a failed call, as one that throws.
+            ...(result.isError ? { isError: true } : {}),
           };
         } catch (error) {
           if (isAgentToolSuspendedError(error) && active) {

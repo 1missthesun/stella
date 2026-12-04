@@ -134,7 +134,9 @@ async function updateCloudViewData(context: CloudViewToolContext, toolCallId: st
 
 export const createCloudViewTool = (context: CloudViewToolContext): CloudCodeSourceAgentTool => ({
   name: VIEW_TOOL_NAME,
-  replay: "keyed",
+  // Stella's call is the view's version (devices run it from the call); a task's call posts a card of
+  // its own, so running it again would post another version over a newer one, as on the desktop.
+  replay: context.task ? "unsafe" : "keyed",
   label: "View",
   workingText: "Writing view",
   description: VIEW_TOOL_DESCRIPTION,
@@ -232,9 +234,13 @@ export const createCloudViewTool = (context: CloudViewToolContext): CloudCodeSou
     const hasData = args.data !== undefined;
     const dataBytes = hasData ? new TextEncoder().encode(JSON.stringify(args.data, null, 2)) : null;
     // A task's version rides to the chat in a view card, which holds less data than Stella's own call.
-    const maxData = context.task ? VIEW_CARD_MAX_DATA_BYTES : MAX_DATA_BYTES;
-    if (dataBytes && dataBytes.byteLength > maxData) {
-      return failure(`The data is ${dataBytes.byteLength} bytes; keep it under ${maxData}.`);
+    // (The card holds it as compact JSON; the Drive copy is pretty-printed.)
+    const cardDataBytes = context.task && hasData ? new TextEncoder().encode(JSON.stringify(args.data)).byteLength : 0;
+    if (dataBytes && dataBytes.byteLength > MAX_DATA_BYTES) {
+      return failure(`The data is ${dataBytes.byteLength} bytes; keep it under ${MAX_DATA_BYTES}.`);
+    }
+    if (cardDataBytes > VIEW_CARD_MAX_DATA_BYTES) {
+      return failure(`The data is ${cardDataBytes} bytes as JSON; a task's view keeps it under ${VIEW_CARD_MAX_DATA_BYTES}. Trim it, or have the view fetch the rest.`);
     }
 
     const filePath = cloudViewDrivePath(context.conversationId, slug);
@@ -409,6 +415,7 @@ async function publishTaskView(
   const { slug, title, filePath } = version;
   const agentId = context.task?.agentId;
   let reached: string;
+  let kept = true;
   if (agentId) {
     const agentTitle = (await context.task?.agentTitle?.().catch(() => undefined))?.trim().slice(0, 200);
     try {
@@ -417,14 +424,16 @@ async function publishTaskView(
         agentId,
         ...(agentTitle ? { agentTitle } : {}),
       })) as { posted: boolean };
+      // Not posted: the account took no changes just then (it is being reset or moved), so nothing was kept.
+      kept = result.posted;
       reached = result.posted
         ? " It is kept for the user on every device but isn't in their chat."
-        : " It is listed for the user but isn't in their chat.";
+        : " It couldn't reach the user's devices just now (their account isn't taking changes); call view again with it shortly, or it won't be in their Apps or Views.";
     } catch (error) {
-      reached = await listTaskView(context, version, error);
+      ({ reached, kept } = await listTaskView(context, version, error));
     }
   } else {
-    reached = await listTaskView(context, version, null);
+    ({ reached, kept } = await listTaskView(context, version, null));
   }
   const where = outcome.saved ? ` A copy is in their Drive at ${filePath}${version.data !== undefined ? ` (data in ${slug}.data.json)` : ""}.` : "";
   const drawn = outcome.shot
@@ -432,7 +441,7 @@ async function publishTaskView(
     : outcome.pictured && "missing" in outcome.pictured
       ? ` (No picture of it this time: ${outcome.pictured.missing}; a runtime error shows only on the user's devices.)`
       : " Nothing draws it in the cloud here, so a runtime error shows only on the user's devices.";
-  const text = `View "${title}" compiled${outcome.misused.length ? "" : " cleanly"}.${reached} Name it in your report by its slug "${slug}"; Stella shows it in the chat when it helps.${where}${drawn} To change it, call view again with slug "${slug}" and edits, or the whole new file: open copies swap to it and keep their state.${outcome.edited ? viewEditsSummary(outcome.edited) : ""}${outcome.notice}${outcome.shot ? `\n${viewShotNote(outcome.shot).trim()}` : ""}`;
+  const text = `View "${title}" compiled${outcome.misused.length ? "" : " cleanly"}.${reached}${kept ? ` Name it in your report by its slug "${slug}"; Stella shows it in the chat when it helps.` : ""}${where}${drawn} To change it, call view again with slug "${slug}" and edits, or the whole new file: open copies swap to it and keep their state.${outcome.edited ? viewEditsSummary(outcome.edited) : ""}${outcome.notice}${outcome.shot ? `\n${viewShotNote(outcome.shot).trim()}` : ""}`;
   return {
     content: [{ type: "text" as const, text }, ...outcome.picture],
     details: {
@@ -449,12 +458,12 @@ async function publishTaskView(
 }
 
 /** Without a card (no task thread, or the chat refused it), the view is still listed, so Stella can show it by slug. */
-async function listTaskView(context: CloudViewToolContext, version: ViewVersion, cardError: unknown): Promise<string> {
+async function listTaskView(context: CloudViewToolContext, version: ViewVersion, cardError: unknown): Promise<{ reached: string; kept: boolean }> {
   try {
     await context.ownerInternal("viewIndex.record", version);
-    return " It is kept for the user on every device but isn't in their chat.";
+    return { reached: " It is kept for the user on every device but isn't in their chat.", kept: true };
   } catch (error) {
     const why = (cardError ?? error) instanceof Error ? ((cardError ?? error) as Error).message : String(cardError ?? error);
-    return ` It couldn't reach the user's devices (${why}).`;
+    return { reached: ` It couldn't reach the user's devices (${why}); call view again with it, or it won't be in their Apps or Views.`, kept: false };
   }
 }

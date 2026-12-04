@@ -18,7 +18,6 @@ import {
   finalizeOwnerTabs,
   releaseLegacyStellaGroups,
   cleanupStaleTabs,
-  closeStrayStellaTabs,
 } from "./commands/tabs.js";
 import {
   handleCookiesGet,
@@ -185,15 +184,18 @@ ensureOffscreen();
 
 detachLeftoverDebuggers().catch(() => {});
 releaseLegacyStellaGroups().catch(() => {});
+// Tab records an unreleased build kept in local storage.
+chrome.storage.local.remove("stellaTabLedger").catch(() => {});
 cleanupStaleTabs();
 
 chrome.alarms.create("stale-tabs", { periodInMinutes: 60 });
-chrome.alarms.create("stray-tabs", { delayInMinutes: 1, periodInMinutes: 60 });
+chrome.alarms.clear("stray-tabs");
+chrome.alarms.create("legacy-groups", { delayInMinutes: 1, periodInMinutes: 60 });
 chrome.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name === "stale-tabs") {
     void cleanupStaleTabs();
-  } else if (alarm.name === "stray-tabs") {
-    void closeStrayStellaTabs().catch(() => {});
+  } else if (alarm.name === "legacy-groups") {
+    void releaseLegacyStellaGroups().catch(() => {});
   }
 });
 

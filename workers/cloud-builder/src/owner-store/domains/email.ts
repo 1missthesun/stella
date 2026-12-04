@@ -1191,7 +1191,16 @@ const idList = (json: string): string[] => {
   }
 };
 
-const placeholders = (count: number): string => Array.from({ length: count }, () => "?").join(", ");
+/**
+ * Id lists go in as one bound JSON array, `column IN ${ID_LIST_SQL}`: Durable Object SQLite refuses statements with
+ * more than 100 bound values ("too many SQL variables"), and an unread backlog, a held wake or a long thread can carry
+ * any number of ids. Batches keep each array far under the 2 MiB value cap, whatever the backlog.
+ */
+const ID_LIST_SQL = "(SELECT value FROM json_each(?))";
+const ID_LIST_BATCH = 5_000;
+const eachIdBatch = (ids: readonly string[], run: (batch: string) => void): void => {
+  for (let index = 0; index < ids.length; index += ID_LIST_BATCH) run(JSON.stringify(ids.slice(index, index + ID_LIST_BATCH)));
+};
 
 /** Quiet hours and the daily cap hold the mail for the next read; otherwise one wake slot is reserved for the batch. */
 const openWake = (ctx: OwnerContext, plan: "free" | "paid", zone: string): WakeRow | null => {
@@ -1207,7 +1216,7 @@ const openWake = (ctx: OwnerContext, plan: "free" | "paid", zone: string): WakeR
   const today = state?.wake_day === day ? (state.wakes_today ?? 0) : 0;
   const quiet = ruleIds.length === 0 && (hour >= QUIET_FROM_HOUR || hour < QUIET_UNTIL_HOUR);
   if (quiet || today >= WAKES_PER_DAY[plan]) {
-    ctx.db.run(`UPDATE email_mail SET woke = 3 WHERE woke = 1 AND mail_id IN (${placeholders(ids.length)})`, ...ids);
+    eachIdBatch(ids, (batch) => ctx.db.run(`UPDATE email_mail SET woke = 3 WHERE woke = 1 AND mail_id IN ${ID_LIST_SQL}`, batch));
     log("wake_held", { owner: ctx.ownerId.slice(0, 12), count: rows.length });
     return null;
   }
@@ -1237,7 +1246,7 @@ const openWake = (ctx: OwnerContext, plan: "free" | "paid", zone: string): WakeR
     batch.next_at,
     batch.created_at,
   );
-  ctx.db.run(`UPDATE email_mail SET wake_id = ? WHERE mail_id IN (${placeholders(ids.length)})`, wakeId, ...ids);
+  eachIdBatch(ids, (batch) => ctx.db.run(`UPDATE email_mail SET wake_id = ? WHERE mail_id IN ${ID_LIST_SQL}`, wakeId, batch));
   return batch;
 };
 
@@ -2399,12 +2408,7 @@ const inbox = (ctx: OwnerContext, zone: string, full = false): string => {
   const readAt = Date.now();
   // Only what this answer showed is acknowledged; anything left out stays unread for the next inbox.
   const ids = [...shown.flatMap((block) => block.ids), ...sentShown.map((row) => row.mail_id)];
-  if (ids.length > 0) {
-    for (let index = 0; index < ids.length; index += 200) {
-      const chunk = ids.slice(index, index + 200);
-      ctx.db.run(`UPDATE email_mail SET read_at = ? WHERE read_at IS NULL AND mail_id IN (${placeholders(chunk.length)})`, readAt, ...chunk);
-    }
-  }
+  eachIdBatch(ids, (batch) => ctx.db.run(`UPDATE email_mail SET read_at = ? WHERE read_at IS NULL AND mail_id IN ${ID_LIST_SQL}`, readAt, batch));
   if (pageNeverWritten(ctx.db)) writePage(ctx, page);
   markPageRead(ctx, readAt);
   return lines.join("\n");
@@ -2435,14 +2439,15 @@ const readThreadText = async (ctx: OwnerContext, zone: string, args: ToolArgs): 
   const messages = await gmailReadThread(await account.get(), thread).catch(googleFailure);
   if (!messages || messages.length === 0) throw new RpcError("NOT_FOUND", "That thread isn't in this account anymore.");
   const shown = messages.map((message) => message.id).filter(Boolean);
-  if (shown.length > 0) {
+  const readAt = Date.now();
+  eachIdBatch(shown, (batch) =>
     ctx.db.run(
-      `UPDATE email_mail SET read_at = ? WHERE account = ? AND read_at IS NULL AND message_id IN (${placeholders(shown.length)})`,
-      Date.now(),
+      `UPDATE email_mail SET read_at = ? WHERE account = ? AND read_at IS NULL AND message_id IN ${ID_LIST_SQL}`,
+      readAt,
       account.email,
-      ...shown,
-    );
-  }
+      batch,
+    ),
+  );
   let budget = THREAD_TEXT_CHARS;
   const parts: string[] = [];
   for (const message of [...messages].reverse()) {

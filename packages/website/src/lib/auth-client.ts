@@ -3,58 +3,35 @@
 import { createAuthClient } from "better-auth/react";
 import { jwtClient, magicLinkClient } from "better-auth/client/plugins";
 import { readBackendUrl } from "./backend-url";
-import { SESSION_TOKEN_EVENT, SESSION_TOKEN_KEY } from "./desktop-bridge-auth";
+import {
+  getSessionGeneration,
+  onSessionChange,
+  readSessionToken,
+  writeSessionToken,
+} from "./desktop-bridge-auth";
 
-let currentSessionToken: string | undefined;
-let latestResponseJwt: string | null = null;
-let storageListenerInstalled = false;
+export { getSessionGeneration, writeSessionToken };
 
-const installStorageSync = () => {
-  if (storageListenerInstalled || typeof window === "undefined") return;
-  storageListenerInstalled = true;
-  window.addEventListener("storage", (event) => {
-    if (event.key !== null && event.key !== SESSION_TOKEN_KEY) return;
-    currentSessionToken = event.newValue?.trim() ?? "";
-    latestResponseJwt = null;
-  });
+type ResponseJwtSeed = {
+  jwt: string;
+  generation: number;
 };
 
-const readSessionToken = (): string => {
-  installStorageSync();
-  if (currentSessionToken === undefined) {
-    try {
-      currentSessionToken =
-        window.localStorage.getItem(SESSION_TOKEN_KEY)?.trim() ?? "";
-    } catch {
-      currentSessionToken = "";
-    }
-  }
-  return currentSessionToken;
+type RequestSessionMeta = {
+  generation: number;
+  token: string;
 };
 
-export const writeSessionToken = (token: string | null): void => {
-  installStorageSync();
-  const next = token?.trim() ?? "";
-  const changed = currentSessionToken !== next;
-  currentSessionToken = next;
-  if (!next) latestResponseJwt = null;
-  try {
-    if (next) window.localStorage.setItem(SESSION_TOKEN_KEY, next);
-    else window.localStorage.removeItem(SESSION_TOKEN_KEY);
-  } catch {
-    // Ignore storage quota or private-browsing failures.
-  }
-  if (changed && typeof window !== "undefined") {
-    window.dispatchEvent(new Event(SESSION_TOKEN_EVENT));
-  }
-};
+let latestResponseJwt: ResponseJwtSeed | null = null;
+const requestMeta = new WeakMap<object, RequestSessionMeta>();
 
 export const hasSessionToken = (): boolean => readSessionToken() !== "";
 
-export const consumeResponseJwt = (): string | null => {
-  const jwt = latestResponseJwt;
+export const consumeResponseJwt = (expectedGeneration: number): string | null => {
+  const seed = latestResponseJwt;
   latestResponseJwt = null;
-  return jwt;
+  if (!seed || seed.generation !== expectedGeneration) return null;
+  return seed.jwt;
 };
 
 export const clearResponseJwt = (): void => {
@@ -67,7 +44,37 @@ type WebAuthClient = ReturnType<
   typeof createAuthClient<{ plugins: ReturnType<typeof createPlugins> }>
 >;
 
+type AuthClientStore = {
+  notify?: (signal: string) => void;
+  atoms?: {
+    session?: {
+      get: () => Record<string, unknown>;
+      set: (value: Record<string, unknown>) => void;
+    };
+  };
+};
+
 let _instance: WebAuthClient | null = null;
+
+onSessionChange((event) => {
+  latestResponseJwt = null;
+  if (!event.identityChanged || !_instance) return;
+  const store = (_instance as unknown as { $store?: AuthClientStore }).$store;
+  const sessionAtom = store?.atoms?.session;
+  if (sessionAtom) {
+    const current = sessionAtom.get();
+    sessionAtom.set({
+      ...current,
+      data: null,
+      error: null,
+      isPending: event.token !== "",
+      isRefetching: false,
+    });
+  }
+  if (event.token !== "") {
+    store?.notify?.("$sessionSignal");
+  }
+});
 
 export const authClient = new Proxy({} as WebAuthClient, {
   get(_target, prop, receiver) {
@@ -82,26 +89,48 @@ export const authClient = new Proxy({} as WebAuthClient, {
         fetchOptions: {
           credentials: "omit",
           onRequest(context) {
+            const generation = getSessionGeneration();
             const token = readSessionToken();
             if (token) context.headers.set("Authorization", `Bearer ${token}`);
+            if (typeof context === "object" && context !== null) {
+              requestMeta.set(context as object, { generation, token });
+            }
             return context;
           },
           onResponse(context) {
+            const meta =
+              typeof context.request === "object" && context.request !== null
+                ? requestMeta.get(context.request as object)
+                : undefined;
+            if (
+              !meta ||
+              getSessionGeneration() !== meta.generation ||
+              readSessionToken() !== meta.token
+            ) {
+              return;
+            }
+            const url = String(
+              typeof context.request === "string" ||
+                context.request instanceof URL
+                ? context.request
+                : context.request.url,
+            );
+            if (url.includes("/sign-out")) return;
+
             const rotated = context.response.headers
               .get("set-auth-token")
               ?.trim();
-            if (rotated) writeSessionToken(rotated);
+            if (rotated) {
+              writeSessionToken(rotated, {
+                source: meta.token ? "rotation" : "write",
+              });
+            }
             const jwt = context.response.headers.get("set-auth-jwt")?.trim();
             if (jwt && readSessionToken() !== "") {
-              const url = String(
-                typeof context.request === "string" ||
-                  context.request instanceof URL
-                  ? context.request
-                  : context.request.url,
-              );
-              if (!url.includes("/sign-out")) {
-                latestResponseJwt = jwt;
-              }
+              latestResponseJwt = {
+                jwt,
+                generation: getSessionGeneration(),
+              };
             }
           },
         },

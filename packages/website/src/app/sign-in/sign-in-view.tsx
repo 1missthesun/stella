@@ -20,8 +20,8 @@ import {
 import { authClient } from "@/lib/auth-client";
 import { signOut } from "@/lib/sign-out";
 import {
+  useAuthKey,
   useDesktopBridgeAuthUser,
-  useHasStoredAuth,
 } from "@/lib/desktop-bridge-auth";
 import { useMagicLinkAuth } from "@/lib/use-magic-link-auth";
 import { isBackendConfigured } from "@/lib/backend-url";
@@ -168,17 +168,17 @@ const saveHandback = (requestId: string, code: string) => {
 };
 
 function ConfiguredSignInView() {
-  const hasAuth = useHasStoredAuth();
+  const authKey = useAuthKey();
   const appRequestId = useAppRequestId();
   useEffect(() => {
     if (appRequestId) keepLaunch(appRequestId);
   }, [appRequestId]);
 
-  if (!hasAuth) {
+  if (authKey < 0) {
     return <MagicLinkPanel appRequestId={appRequestId ?? null} />;
   }
 
-  return <SignedInSessionView appRequestId={appRequestId ?? null} />;
+  return <SignedInSessionView key={authKey} appRequestId={appRequestId ?? null} />;
 }
 
 function SignedInSessionView({

@@ -48,7 +48,7 @@ import {
 import { openSignInDialog } from "@/components/auth/sign-in-dialog-events";
 import { authClient } from "@/lib/auth-client";
 import { isBackendConfigured } from "@/lib/backend-url";
-import { useHasStoredAuth } from "@/lib/desktop-bridge-auth";
+import { useAuthKey } from "@/lib/desktop-bridge-auth";
 import {
   addSlackRepo,
   connectGithub,
@@ -157,7 +157,7 @@ const subscribeNever = () => () => {};
 
 export function CrewClient() {
   const boot = useSyncExternalStore(subscribeNever, readBoot, () => null);
-  const hasAuth = useHasStoredAuth();
+  const authKey = useAuthKey();
 
   useEffect(() => {
     const url = new URL(window.location.href);
@@ -177,8 +177,15 @@ export function CrewClient() {
       </Shell>
     );
   }
-  if (!hasAuth) return <SignedOut installResult={boot.result} />;
-  return <SessionGate installResult={boot.result} installClaim={boot.claim} githubReturn={boot.github} />;
+  if (authKey < 0) return <SignedOut installResult={boot.result} />;
+  return (
+    <SessionGate
+      key={authKey}
+      installResult={boot.result}
+      installClaim={boot.claim}
+      githubReturn={boot.github}
+    />
+  );
 }
 
 function Shell({ action, children }: { action?: React.ReactNode; children: React.ReactNode }) {

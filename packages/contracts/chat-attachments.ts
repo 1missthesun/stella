@@ -6,6 +6,12 @@ export const CHAT_ATTACHMENT_FOLDERS = {
 const MAX_FILE_NAME_CHARS = 180;
 
 /**
+ * The prompt a turn carries when the user sent only attachments: the model needs some text, but
+ * it isn't the user's, so their message shows just the attachments.
+ */
+export const ATTACHED_FILES_ONLY_PROMPT = "(Attached files)";
+
+/**
  * An image sent to the model without being saved, because the Drive was
  * full. The server names it under this reserved folder; it never appears in
  * the Drive and expires after a week.

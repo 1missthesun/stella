@@ -26,6 +26,8 @@ pub async fn accept_loop(inner: Arc<Inner>) {
                 pair_incoming(inner, conn).await;
             } else if conn.alpn() == ALPN {
                 device_incoming(inner, conn).await;
+            } else if conn.alpn() == crate::BULK_ALPN {
+                crate::bulk::incoming(inner, conn).await;
             } else {
                 conn.close(400u32.into(), b"unknown protocol");
             }
@@ -274,6 +276,7 @@ fn drop_link(inner: &Inner, device_id: &str, stable: usize) {
         devices.remove(device_id);
         let rev = crate::next_rev(inner);
         drop(devices);
+        crate::bulk::forget_device(inner, device_id);
         (inner.emit)(json!({ "kind": "device", "id": device_id, "state": "disconnected", "rev": rev }));
     }
 }
@@ -330,6 +333,7 @@ pub fn revoke(inner: &Inner, id: &str) -> Result<Value, String> {
             Some(crate::next_rev(inner))
         }
     };
+    crate::bulk::forget_device(inner, id);
     if let Some(rev) = rev {
         (inner.emit)(json!({ "kind": "device", "id": id, "state": "revoked", "rev": rev }));
     }

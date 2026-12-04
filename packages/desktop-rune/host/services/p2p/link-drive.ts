@@ -24,6 +24,19 @@ type ReadDrive = (
   version: string,
 ) => Promise<P2pFileChunk>;
 
+/**
+ * The same bytes raw over `stella/bulk/1` (./bulk.ts), in order: null when this computer or link
+ * can't (the chunked reads serve it instead). Its chunks end early (throw) when it broke off.
+ */
+type OpenBulk = (
+  computerId: string,
+  path: string,
+  version: string,
+  size: number,
+  start: number,
+  end: number,
+) => Promise<{ chunks: AsyncIterable<Uint8Array>; close: () => void } | null>;
+
 /** A preview can be a PNG where the computer couldn't make a JPEG: four times a JPEG's room. */
 const PREVIEW_MAX_BYTES = PAGE_PREVIEW_MAX_BYTES * 4;
 
@@ -35,7 +48,7 @@ const CORS = {
 
 const safeHeaderName = (name: string) => name.replace(/[^\w .()-]/g, "_").slice(0, 200) || "file";
 
-export function linkDrive(baseUrl: () => string, readDrive: ReadDrive) {
+export function linkDrive(baseUrl: () => string, readDrive: ReadDrive, openBulk?: OpenBulk) {
   const key = randomBytes(32);
   const sign = (parts: string[]) => createHmac("sha256", key).update(parts.join("\n")).digest("base64url");
   const fields = ["c", "p", "n", "t", "z", "e", "v", "b"] as const;
@@ -173,6 +186,56 @@ export function linkDrive(baseUrl: () => string, readDrive: ReadDrive) {
     });
   };
 
+  /**
+   * `[start, end]` raw over the bulk link when it can, else (and from wherever it broke off) the
+   * chunked reads above: one response never needs the two to agree on anything but the offset.
+   */
+  const body = (computerId: string, path: string, version: string, size: number, start: number, end: number) => {
+    if (!openBulk) return stream(computerId, path, version, size, start, end);
+    let offset = start;
+    let opened = false;
+    let bulk: Awaited<ReturnType<OpenBulk>> = null;
+    let iterator: AsyncIterator<Uint8Array> | null = null;
+    let chunked: ReadableStreamDefaultReader<Uint8Array> | null = null;
+    return new ReadableStream<Uint8Array>({
+      async pull(controller) {
+        try {
+          if (!opened) {
+            opened = true;
+            bulk = await openBulk(computerId, path, version, size, start, end).catch(() => null);
+            iterator = bulk ? bulk.chunks[Symbol.asyncIterator]() : null;
+          }
+          if (iterator) {
+            try {
+              const next = await iterator.next();
+              if (!next.done) {
+                offset += next.value.byteLength;
+                controller.enqueue(next.value);
+                return;
+              }
+            } catch {
+              // Broke off part way: the chunked reads go on from here.
+            }
+            iterator = null;
+            bulk?.close();
+            if (offset > end) return controller.close();
+          }
+          chunked ??= stream(computerId, path, version, size, offset, end).getReader();
+          const next = await chunked.read();
+          if (next.done) return controller.close();
+          offset += next.value.byteLength;
+          controller.enqueue(next.value);
+        } catch (error) {
+          controller.error(error);
+        }
+      },
+      cancel() {
+        bulk?.close();
+        void chunked?.cancel().catch(() => undefined);
+      },
+    });
+  };
+
   const handle = (request: Request, at: URL): Promise<Response> | null => {
     if (at.pathname !== PATH) return null;
     if (request.method === "OPTIONS") return Promise.resolve(new Response(null, { status: 204, headers: CORS }));
@@ -232,8 +295,8 @@ export function linkDrive(baseUrl: () => string, readDrive: ReadDrive) {
     }
     const extra: Record<string, string> = { "content-length": String(Math.max(0, end - start + 1)) };
     if (status === 206) extra["content-range"] = `bytes ${start}-${end}/${size}`;
-    const body = request.method === "HEAD" || size === 0 ? null : stream(computerId, path, version, size, start, end);
-    return Promise.resolve(new Response(body, { status, headers: { ...headers, ...extra } }));
+    const bytes = request.method === "HEAD" || size === 0 ? null : body(computerId, path, version, size, start, end);
+    return Promise.resolve(new Response(bytes, { status, headers: { ...headers, ...extra } }));
   };
 
   return { url, previewUrl, handle };

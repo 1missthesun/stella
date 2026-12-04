@@ -30,6 +30,7 @@
 //! `localNetwork` (or `local.set {on: true}`) turns them on: a node that only pairs by QR or short
 //! code never probes the local network, so starting it never raises the OS's local network prompt.
 
+pub mod bulk;
 mod client;
 mod host;
 mod local;
@@ -55,6 +56,7 @@ use iroh::{Endpoint, RelayMode, RelayUrl, SecretKey};
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot, watch};
 
+pub use bulk::BULK_ALPN;
 pub use store::{Computer, Device};
 
 pub const ALPN: &[u8] = b"stella/p2p/1";
@@ -165,6 +167,8 @@ pub(crate) struct Inner {
     enrolling: Mutex<HashMap<String, std::time::Instant>>,
     /// The pairing dialog the live offer belongs to (`pairing.* {owner}`).
     offer_owner: Mutex<OfferOwner>,
+    /// `stella/bulk/1` tickets, served connections and this device's connection pools.
+    bulk: Mutex<bulk::Bulk>,
 }
 
 /// The newest pairing dialog to claim the offer, and the newest one that closed.
@@ -234,7 +238,7 @@ async fn bind(config: &Config, key: SecretKey, port: u16, local: &local::LocalLo
     };
     builder = builder
         .secret_key(key)
-        .alpns(vec![ALPN.to_vec(), PAIR_ALPN.to_vec()])
+        .alpns(vec![ALPN.to_vec(), PAIR_ALPN.to_vec(), BULK_ALPN.to_vec()])
         .transport_config(transport_config());
     builder = builder.address_lookup(local.clone());
     if !config.local_network {
@@ -254,7 +258,9 @@ async fn bind(config: &Config, key: SecretKey, port: u16, local: &local::LocalLo
 impl Node {
     pub fn start(config: Config, emit: Emit) -> Result<Node, String> {
         let runtime = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(2)
+            // Bulk transfers encrypt on these threads (one connection's packets per task), so a
+            // fetch over several connections uses several cores; idle workers just park.
+            .worker_threads(std::env::var("STELLA_P2P_THREADS").ok().and_then(|v| v.parse().ok()).filter(|n: &usize| (1..=16).contains(n)).unwrap_or_else(|| std::thread::available_parallelism().map_or(2, |n| n.get()).clamp(2, 4)))
             .thread_name("stella-p2p")
             .enable_all()
             .build()
@@ -296,6 +302,7 @@ impl Node {
             next_link: AtomicU64::new(1),
             enrolling: Mutex::new(HashMap::new()),
             offer_owner: Mutex::new(OfferOwner::default()),
+            bulk: Mutex::new(bulk::Bulk::default()),
         });
         let bound = inner.endpoint.bound_sockets().into_iter().find(|a| a.is_ipv4()).map(|a| a.port());
         {
@@ -330,6 +337,18 @@ impl Node {
         let inner = self.inner.clone();
         let cmd = cmd.to_owned();
         self.runtime.spawn(async move { done(run(inner, &cmd, args).await) });
+    }
+
+    /// A ticket's range in order (see [`bulk`]): the receiver gets `Head`, the bytes, then `End`.
+    /// Dropping the receiver stops the fetch.
+    pub fn bulk_stream(&self, args: &Value) -> Result<mpsc::Receiver<bulk::Piece>, String> {
+        if self.inner.stopped.load(Ordering::Acquire) {
+            return Err("the device link stopped".into());
+        }
+        let fetch = bulk::Fetch::from_json(args)?;
+        let (tx, rx) = mpsc::channel(64);
+        self.runtime.spawn(bulk::fetch_to_stream(self.inner.clone(), fetch, tx));
+        Ok(rx)
     }
 
     pub fn command_blocking(&self, cmd: &str, args: Value) -> Result<Value, String> {
@@ -459,6 +478,15 @@ async fn run(inner: Arc<Inner>, cmd: &str, mut args: Value) -> Result<Value, Str
             client::request(&inner, &id, body, timeout).await
         }
         "respond" | "emit" => run_now(&inner, cmd, &mut args).unwrap_or(Ok(Value::Null)),
+        "bulk.grant" => {
+            let device = str_arg(&args, "device")?.to_owned();
+            let path = str_arg(&args, "path")?.to_owned();
+            let grant_inner = inner.clone();
+            tokio::task::spawn_blocking(move || bulk::grant(&grant_inner, &device, &path)).await.map_err(|e| e.to_string())?
+        }
+        "bulk.revoke" => bulk::revoke(&inner, &args),
+        "bulk.stats" => Ok(bulk::stats(&inner)),
+        "bulk.fetch" => bulk::fetch_to_file(inner, args).await,
         "stop" => {
             inner.stopped.store(true, Ordering::Release);
             drop(lock(&inner.store));

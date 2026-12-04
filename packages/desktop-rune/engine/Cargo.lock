@@ -7124,6 +7124,7 @@ dependencies = [
 name = "stella-p2p"
 version = "0.1.0"
 dependencies = [
+ "bytes",
  "chacha20poly1305",
  "data-encoding",
  "getrandom 0.4.3",

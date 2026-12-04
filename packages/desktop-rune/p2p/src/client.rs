@@ -187,6 +187,7 @@ pub fn connect(inner: &Arc<Inner>, id: &str) -> Result<Value, String> {
 }
 
 pub fn disconnect(inner: &Inner, id: &str) -> Result<Value, String> {
+    crate::bulk::drop_pool(inner, id);
     if let Some(link) = lock(&inner.computers).remove(id) {
         let _ = link.stop.send(true);
         if let Some(conn) = link.conn {

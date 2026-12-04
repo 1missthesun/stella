@@ -72,6 +72,11 @@ export type P2pRequest =
   // mixes two versions. Computers refuse a Drive read without it (devices from before it was sent);
   // devices refuse a chunk without the echo (computers from before it was echoed).
   | { m: "file.read"; drive: string; preview?: PagePreviewShape; version?: string; offset: number; length: number }
+  // The same file as `file.read` (path, or Drive path at `version`), as a ticket to read it raw over
+  // `stella/bulk/1` (P2pFileTicket); computers and engines from before it refuse, and devices fall
+  // back to `file.read`.
+  | { m: "file.open"; path: string }
+  | { m: "file.open"; drive: string; version: string }
   | { m: "file.put"; upload: string; name: string; mimeType?: string; offset: number; data: string; done: boolean }
   // The computer's own store, while no one is signed in there: the account backend's calls and live
   // views (`@stella/contracts/backend`), answered as its `/api/rpc` and live socket would.
@@ -93,6 +98,8 @@ export type P2pHello = {
 /** `version`: the Drive version a `drive` read came from (absent only from computers from before it was echoed, whose Drive reads devices refuse). */
 export type P2pFileChunk = { data: string; size: number; offset: number; done: boolean; mimeType?: string; version?: string };
 export type P2pFilePut = { path: string } | { received: number };
+/** `file.open`'s answer: a ticket for this device only, the file's size, type and (Drive) version. */
+export type P2pFileTicket = { ticket: string; size: number; mimeType?: string; version?: string };
 
 /** What a computer pushes to a device: a frame of a conversation it opened, or that conversation's end. */
 export type P2pEvent =

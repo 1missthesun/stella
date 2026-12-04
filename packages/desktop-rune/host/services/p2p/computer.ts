@@ -170,6 +170,8 @@ export function serveDevices(transport: P2pTransport, deps: ComputerDeps) {
 
   const evictDeviceCaches = (device?: string) => {
     bumpGrantGen(device);
+    // Bulk tickets (`file.open`) were granted under the old generation: they go with it.
+    void transport.command("bulk.revoke", device === undefined ? { all: true } : { device }).catch(() => undefined);
     for (const entry of [...readHandles.values()]) {
       if (device === undefined || entry.device === device) closeReadHandle(entry);
     }
@@ -608,6 +610,37 @@ export function serveDevices(transport: P2pTransport, deps: ComputerDeps) {
     return started;
   };
 
+  /** The file a `file.read` / `file.open` names, once this device may read it (and at which Drive version). */
+  const resolveRead = async (
+    device: string,
+    body: { path?: unknown; drive?: unknown; preview?: unknown; version?: unknown },
+    readGen: string,
+  ): Promise<{ path: string; mimeType: string | null; version: string | null }> => {
+    let path: string | null = null;
+    let mimeType: string | null = null;
+    let version: string | null = null;
+    if ("drive" in body && body.drive !== undefined) {
+      if (typeof body.drive !== "string" || !ownerOpen()) throw new Error("That file isn't in this computer's Drive.");
+      const preview = PAGE_PREVIEW_SHAPES.find((shape) => shape === body.preview);
+      if (body.preview !== undefined && !preview) throw new Error("That isn't a page preview.");
+      // An unpinned read would take each chunk from whatever version is there by then.
+      if (typeof body.version !== "string" || !body.version) {
+        throw new Error("Update Stella on this device to read this computer's Drive.");
+      }
+      const file = await deps.owner!.driveFile(body.drive, preview, body.version);
+      if (!file) {
+        throw new Error("That version of the file isn't in this computer's Drive any more.");
+      }
+      path = file.path;
+      mimeType = file.contentType;
+      version = file.version;
+    } else if (typeof body.path === "string") {
+      path = await readable(device, body.path, readGen);
+    }
+    if (!path || stopped || grantGenOf(device) !== readGen) throw new Error("That file isn't shared with this device.");
+    return { path, mimeType, version };
+  };
+
   const handle = async (device: string, body: P2pRequest): Promise<unknown> => {
     // Devices from before the link's chats moved to conv.* and turn.* (version 1) show this as is.
     const method: unknown = (body as { m?: unknown } | null)?.m;
@@ -650,30 +683,28 @@ export function serveDevices(transport: P2pTransport, deps: ComputerDeps) {
           clientMsgId: body.clientMsgId,
         })) as P2pTurnWithdrawn;
       }
+      case "file.open": {
+        // The same file `file.read` would serve, as a `stella/bulk/1` ticket (crate stella-p2p):
+        // the engine opens it once and serves it raw to this device only. Page previews stay on
+        // `file.read` (small, drawn on demand).
+        const readGen = grantGenOf(device);
+        const { path, mimeType, version } = await resolveRead(device, { ...body, preview: undefined }, readGen);
+        const granted = await transport.command<{ ticket: string; size: number }>("bulk.grant", { device, path });
+        // Revoked while the engine opened it: the ticket goes with the grant.
+        if (stopped || grantGenOf(device) !== readGen) {
+          void transport.command("bulk.revoke", { ticket: granted.ticket }).catch(() => undefined);
+          throw new Error("That file isn't shared with this device.");
+        }
+        return {
+          ticket: granted.ticket,
+          size: granted.size,
+          mimeType: mimeType ?? attachmentContentType({ name: path }),
+          ...(version ? { version } : {}),
+        };
+      }
       case "file.read": {
         const readGen = grantGenOf(device);
-        let path: string | null = null;
-        let mimeType: string | null = null;
-        let version: string | null = null;
-        if ("drive" in body) {
-          if (typeof body.drive !== "string" || !ownerOpen()) throw new Error("That file isn't in this computer's Drive.");
-          const preview = PAGE_PREVIEW_SHAPES.find((shape) => shape === body.preview);
-          if (body.preview !== undefined && !preview) throw new Error("That isn't a page preview.");
-          // An unpinned read would take each chunk from whatever version is there by then.
-          if (typeof body.version !== "string" || !body.version) {
-            throw new Error("Update Stella on this device to read this computer's Drive.");
-          }
-          const file = await deps.owner!.driveFile(body.drive, preview, body.version);
-          if (!file) {
-            throw new Error("That version of the file isn't in this computer's Drive any more.");
-          }
-          path = file.path;
-          mimeType = file.contentType;
-          version = file.version;
-        } else if (typeof body.path === "string") {
-          path = await readable(device, body.path, readGen);
-        }
-        if (!path || stopped || grantGenOf(device) !== readGen) throw new Error("That file isn't shared with this device.");
+        const { path, mimeType, version } = await resolveRead(device, body, readGen);
         const length = Math.max(0, Math.min(P2P_FILE_CHUNK, Math.floor(body.length) || P2P_FILE_CHUNK));
         const offset = Math.max(0, Math.floor(body.offset) || 0);
         const handle = await acquireReadHandle(device, path, readGen);

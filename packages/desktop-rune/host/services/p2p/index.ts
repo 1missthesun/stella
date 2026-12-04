@@ -15,6 +15,7 @@ import { connectedRunner } from "../stella-runner";
 import type { DesktopApi } from "../desktop-api";
 import { serveDevices } from "./computer";
 import { addLocalOwnerRoute, localDriveFile, localOwnerApi, localOwnerBaseUrl } from "../local-owner";
+import { bulkStream, bulkToFile, directLink, openBulk, type BulkTicket } from "./bulk";
 import { linkDrive } from "./link-drive";
 import { activateFastLink, computerName, disposeFastLink, engineTransport, hasPairedPeers, linkStarted, localNetworkSetting, p2pDataDir, saveLocalNetworkSetting, startLink } from "./link";
 import { createConfirmStore, createNearbyStore } from "./nearby";
@@ -133,6 +134,10 @@ const readLocalChunk = async (path: string, offset: number, length: number) => {
   }
 };
 
+/** Drive tickets (`file.open`) by computer, path and version, while a player's ranges keep coming. */
+const driveTickets = new Map<string, { ticket: BulkTicket; at: number }>();
+const DRIVE_TICKET_REUSE_MS = 60_000;
+
 /** Local copies of files on paired computers, by computer and path. */
 const copies = new Map<string, Promise<string | null>>();
 
@@ -151,6 +156,20 @@ const localCopy = (link: ComputerLink, conversationId: string, path: string): Pr
     const copy = join(dir, name);
     if (await stat(copy).then((s) => s.isFile(), () => false)) return copy;
     const partial = `${copy}.${process.pid}.${randomUUID()}.part`;
+    // Raw over `stella/bulk/1` when the link is direct and both sides speak it; else (or when that
+    // breaks off) the chunked reads below, from the start.
+    if (directLink(store?.get().computers.find((c) => c.id === computerId))) {
+      const ticket = await openBulk(computerId, { path });
+      if (ticket) {
+        try {
+          await bulkToFile(computerId, ticket, partial);
+          await rename(partial, copy);
+          return copy;
+        } catch {
+          await rm(partial, { force: true }).catch(() => undefined);
+        }
+      }
+    }
     const file = await open(partial, "w", 0o600);
     const readChunk = (offset: number, length = P2P_FILE_CHUNK) =>
       engineTransport.command<P2pFileChunk>("request", {
@@ -234,8 +253,26 @@ export function startP2p(api: DesktopApi): void {
   const transport = engineTransport;
   store = createPeerStore(transport);
   const chatsFile = join(p2pDataDir(), "chats.json");
-  const drives = linkDrive(localOwnerBaseUrl, (computerId, path, offset, length, preview, version) =>
-    chats!.readDrive(computerId, path, offset, length, preview, version),
+  const drives = linkDrive(
+    localOwnerBaseUrl,
+    (computerId, path, offset, length, preview, version) => chats!.readDrive(computerId, path, offset, length, preview, version),
+    async (computerId, path, version, size, start, end) => {
+      if (!directLink(store?.get().computers.find((c) => c.id === computerId))) return null;
+      // A player's range requests reuse one ticket (the computer keeps it while it is used).
+      const key = `${computerId}\0${path}\0${version}`;
+      const known = driveTickets.get(key);
+      if (known && Date.now() - known.at < DRIVE_TICKET_REUSE_MS) {
+        const stream = await bulkStream(computerId, known.ticket, start, end);
+        if (stream) return stream;
+        driveTickets.delete(key);
+      }
+      const ticket = await openBulk(computerId, { drive: path, version });
+      if (!ticket || ticket.size !== size) return null;
+      driveTickets.delete(key);
+      driveTickets.set(key, { ticket, at: Date.now() });
+      while (driveTickets.size > 32) driveTickets.delete(driveTickets.keys().next().value!);
+      return await bulkStream(computerId, ticket, start, end);
+    },
   );
   addLocalOwnerRoute(drives.handle);
   chats = createComputerLink(transport, store, {
@@ -338,6 +375,7 @@ export function stopP2p(): void {
   nearbyEndedListeners.clear();
   localListeners.clear();
   copies.clear();
+  driveTickets.clear();
   store = null;
   chats = null;
   nearby = null;

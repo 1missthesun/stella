@@ -9,6 +9,11 @@
 //! whose port and 256-bit token are written atomically to an owner-only (`0600`) file inside the
 //! node's `dataDir` (never returned in generic engine command replies), so high-frequency P2P
 //! commands (`request`, `respond`, `emit`) bypass the UI bridge completely.
+//!
+//! The same socket also carries `stella/bulk/1` reads in order (crate `stella_p2p::bulk`): a
+//! connection whose authentication frame is `{token, bulk: {id, ticket, offset?, length?}}` gets
+//! one JSON frame (`{ok, size, length}` or `{ok: false, error}`), then exactly `length` raw bytes,
+//! then the close (fewer bytes: the read broke off). Nothing of it goes through JSON or a reply.
 
 use std::sync::{Arc, Mutex};
 
@@ -117,9 +122,10 @@ mod fast {
 
     const MAX_FRAME: usize = 64 * 1024 * 1024;
     /// Unauthenticated sockets may only send the small `{"token":"<64 hex>"}` frame.
-    const MAX_AUTH_FRAME: usize = 512;
+    const MAX_AUTH_FRAME: usize = 1024;
     const AUTH_TIMEOUT: Duration = Duration::from_secs(2);
-    const MAX_CONCURRENT_SOCKETS: usize = 4;
+    /// The command socket, plus one per bulk read in flight (a page with a few videos, say).
+    const MAX_CONCURRENT_SOCKETS: usize = 16;
     const REPLY_QUEUE_BOUND: usize = 128;
     const IPC_FILE: &str = ".ipc.json";
 
@@ -296,6 +302,54 @@ mod fast {
         }
     }
 
+    /// One bulk read, in order, into this socket.
+    fn bulk_reader(mut stream: TcpStream, args: &Value) {
+        let started = {
+            let node = NODE.lock().unwrap_or_else(|e| e.into_inner());
+            match node.as_ref() {
+                Some(node) => node.bulk_stream(args),
+                None => Err("the device link hasn't started (p2p.start)".into()),
+            }
+        };
+        let mut rx = match started {
+            Ok(rx) => rx,
+            Err(error) => {
+                if let Some(frame) = encode_frame(&json!({ "ok": false, "error": error })) {
+                    let _ = stream.write_all(&frame);
+                }
+                return;
+            }
+        };
+        let _ = stream.set_nodelay(true);
+        let mut headed = false;
+        while let Some(piece) = rx.blocking_recv() {
+            match piece {
+                stella_p2p::bulk::Piece::Head { size, length } => {
+                    headed = true;
+                    let Some(frame) = encode_frame(&json!({ "ok": true, "size": size, "length": length })) else { return };
+                    if stream.write_all(&frame).is_err() {
+                        return;
+                    }
+                }
+                stella_p2p::bulk::Piece::Data(bytes) => {
+                    // The reader went away: dropping `rx` stops the fetch.
+                    if stream.write_all(&bytes).is_err() {
+                        return;
+                    }
+                }
+                stella_p2p::bulk::Piece::End(result) => {
+                    if let (Err(error), false) = (result, headed)
+                        && let Some(frame) = encode_frame(&json!({ "ok": false, "error": error }))
+                    {
+                        let _ = stream.write_all(&frame);
+                    }
+                    break;
+                }
+            }
+        }
+        let _ = stream.shutdown(Shutdown::Write);
+    }
+
     fn handle_client(mut stream: TcpStream, expected_token: &str, stopped: &AtomicBool) {
         let _ = stream.set_nodelay(true);
         let _ = stream.set_read_timeout(Some(AUTH_TIMEOUT));
@@ -307,6 +361,10 @@ mod fast {
         }
         if stopped.load(Ordering::Acquire) {
             return;
+        }
+        if let Some(args) = auth.get("bulk") {
+            let _ = stream.set_read_timeout(None);
+            return bulk_reader(stream, args);
         }
         let _ = stream.set_read_timeout(None);
         let Ok(mut writer_stream) = stream.try_clone() else { return };

@@ -271,6 +271,10 @@ const fastCommand = <T>(name: string, args: Record<string, unknown>, epoch: numb
   });
 };
 
+/** The engine's loopback socket and its token, while the link runs: what a bulk read (./bulk.ts) connects with. */
+export const fastCredentials = (): { port: number; token: string } | null =>
+  linkReady && !retired && fastReady ? readIpcCredentials() : null;
+
 /** Whether the link is running (or starting); nothing starts it but pairing, a paired peer or the setting. */
 export const linkStarted = () => started !== null && !retired;
 

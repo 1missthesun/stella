@@ -151,7 +151,7 @@ export const MiniModelPicker = memo(function MiniModelPicker() {
   const isStellaDefaultModel = (id: string) => id === "" || id === "stella/default";
   const stellaDefaultLabel = billingPlan && isPaidBillingPlan(billingPlan)
     ? `Terra · ${t("app.chat.miniModelPicker.planSuffix")}`
-    : "DeepSeek";
+    : "Muse Spark";
   const isStellaPlanModel = committedEngine === "default" && isStellaDefaultModel(currentId);
   const labelForModel = useCallback(
     (id: string) => (id === "" || id === "stella/default" ? stellaDefaultLabel : getModelPickerDisplayLabel(id, modelNamesById)),

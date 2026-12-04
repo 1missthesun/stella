@@ -79,7 +79,7 @@ function getModelBrandKey(modelId: string, providersById: Map<string, string>): 
 
 function shortenModelName(raw: string): string {
   const s = raw.trim();
-  if (!s) return "DeepSeek";
+  if (!s) return "Spark";
   // Compact well-known prefixes so the merged top-right pill reads cleanly like "Ember · omarchy".
   return s
     .replace(/^Muse\s+/i, "")
@@ -229,7 +229,7 @@ export function GlobalModelsControl({ visible = true }: { visible?: boolean; pla
     [modelDefaults],
   );
   const isStellaDefaultModel = (id: string) => id === "" || id === "stella/default";
-  const stellaDefaultLabel = billingPlan && isPaidBillingPlan(billingPlan) ? "Terra" : "DeepSeek";
+  const stellaDefaultLabel = billingPlan && isPaidBillingPlan(billingPlan) ? "Terra" : "Spark";
   const isStellaPlanModel = committedEngine === "default" && isStellaDefaultModel(currentId);
   const resolvedId = currentId || defaultModelId;
   const rawModelLabel =

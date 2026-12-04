@@ -111,7 +111,8 @@ export const DEEPSEEK_V4_1_FLASH_PROVIDER_OPTIONS = {
 };
 
 /**
- * Stella's own model on Free's chat and every plan's tasks, at low effort:
+ * Stella's own model on Free's chat and every plan's tasks until 2026-12-04 (too slow; now only
+ * picked by name), at low effort:
  * building the same App (2026-12-03) took 45 min and $0.18 at low against
  * 83 min and $0.44 at high, graded 8.5 and 9 of 10. DeepSeek runs medium as high.
  */
@@ -159,6 +160,34 @@ const MUSE_EMBER_MODEL_CONFIG: ModeConfig = {
   providerOptions: { openai: { reasoningEffort: "max" } },
 };
 
+export const MUSE_SPARK_1_3_MODEL = "meta/muse-spark-1.3";
+/**
+ * Holds a request's reply against the allowance at $4.25/M output: 65,536 holds ~$0.28 and still
+ * fits high effort (24,576) with room for the answer. Meta serves far more.
+ */
+export const MUSE_SPARK_1_3_MAX_OUTPUT_TOKENS = 65_536;
+
+/**
+ * OpenRouter's endpoints for Muse Spark 1.3, behind Meta's own API: Google Vertex first (other
+ * infrastructure than Meta's, so a Meta outage doesn't take both), then OpenRouter's Meta
+ * endpoint. Same $1.25 input, $0.15 cached input, $4.25 output per million everywhere.
+ */
+export const MUSE_SPARK_1_3_OPENROUTER_PROVIDERS = ["google-vertex/global", "meta"] as const;
+
+/**
+ * Stella's own model (Starter AI, Free, and every plan's tasks) since 2026-12-04, at high effort,
+ * on Meta's Model API directly (Standard mode: Meta doesn't train on it). Fallbacks, in order:
+ * the same model through OpenRouter (`MANAGED_MODEL_FALLBACKS`), then Muse Ember, then GPT-6 Luna
+ * (`STELLA_PICKED_MODEL_FALLBACKS`).
+ */
+const MUSE_SPARK_1_3_MODEL_CONFIG: ModeConfig = {
+  model: MUSE_SPARK_1_3_MODEL,
+  managedGatewayProvider: "meta",
+  api: "openai-completions",
+  maxOutputTokens: MUSE_SPARK_1_3_MAX_OUTPUT_TOKENS,
+  providerOptions: { openai: { reasoningEffort: "high" } },
+};
+
 export const GPT_6_1_TERRA_MODEL = "openai/gpt-6.1-terra";
 export const GPT_6_1_TERRA_MAX_OUTPUT_TOKENS = 128_000;
 
@@ -203,6 +232,7 @@ const pinnedOpenRouterEndpoints = (
 export const MANAGED_MODEL_OPENROUTER_ROUTING: Readonly<Record<string, OpenRouterProviderRouting>> = {
   [DEEPSEEK_V4_1_FLASH_MODEL]: pinnedOpenRouterEndpoints(DEEPSEEK_V4_1_FLASH_OPENROUTER_PROVIDERS),
   [MUSE_EMBER_MODEL]: pinnedOpenRouterEndpoints(MUSE_EMBER_OPENROUTER_PROVIDERS),
+  [MUSE_SPARK_1_3_MODEL]: pinnedOpenRouterEndpoints(MUSE_SPARK_1_3_OPENROUTER_PROVIDERS),
   [GPT_6_1_TERRA_MODEL]: pinnedOpenRouterEndpoints(GPT_6_1_TERRA_OPENROUTER_PROVIDERS),
 };
 
@@ -220,6 +250,7 @@ export type ManagedModelFallback = {
 /** The model's id on Meta's own Model API, which names versions where OpenRouter doesn't. */
 export const META_NATIVE_MODEL_IDS: Readonly<Record<string, string>> = {
   [MUSE_EMBER_MODEL]: "muse-ember-1.0",
+  [MUSE_SPARK_1_3_MODEL]: "muse-spark-1.3",
 };
 
 /** The model OpenRouter is asked for, where it differs from Stella's id for it. */
@@ -233,6 +264,8 @@ export const MANAGED_MODEL_FALLBACKS: Readonly<Record<string, readonly ManagedMo
   [MUSE_EMBER_MODEL]: [
     { provider: "meta", longContext: { aboveInputTokens: 200_000, multiplier: 3 } },
   ],
+  // Meta's own API first (the config's provider); OpenRouter's endpoints when it still refuses.
+  [MUSE_SPARK_1_3_MODEL]: [{ provider: "openrouter" }],
 };
 
 /**
@@ -241,10 +274,10 @@ export const MANAGED_MODEL_FALLBACKS: Readonly<Record<string, readonly ManagedMo
  * charged at the picked model's tariff, so an outage never costs the user more.
  */
 export const STELLA_PICKED_MODEL_FALLBACKS: Readonly<Record<string, readonly ModelConfig[]>> = {
-  [DEEPSEEK_V4_1_FLASH_MODEL]: [MUSE_EMBER_MODEL_CONFIG],
-  [MUSE_EMBER_MODEL]: [DEEPSEEK_V4_FLASH_MODEL_CONFIG],
-  [GPT_6_1_TERRA_MODEL]: [DEEPSEEK_V4_FLASH_MODEL_CONFIG, MUSE_EMBER_MODEL_CONFIG],
-  [GPT_6_LUNA_MODEL]: [DEEPSEEK_V4_FLASH_MODEL_CONFIG, MUSE_EMBER_MODEL_CONFIG],
+  [MUSE_SPARK_1_3_MODEL]: [MUSE_EMBER_MODEL_CONFIG, GPT_6_LUNA_MODEL_CONFIG],
+  [MUSE_EMBER_MODEL]: [GPT_6_LUNA_MODEL_CONFIG],
+  [GPT_6_1_TERRA_MODEL]: [MUSE_SPARK_1_3_MODEL_CONFIG, MUSE_EMBER_MODEL_CONFIG, GPT_6_LUNA_MODEL_CONFIG],
+  [GPT_6_LUNA_MODEL]: [MUSE_EMBER_MODEL_CONFIG],
 };
 
 export const MANAGED_MODEL_GATEWAY_OVERRIDES: Readonly<
@@ -253,6 +286,7 @@ export const MANAGED_MODEL_GATEWAY_OVERRIDES: Readonly<
   [DEEPSEEK_V4_1_FLASH_MODEL]: "openrouter",
   [GPT_6_LUNA_MODEL]: "openrouter",
   [MUSE_EMBER_MODEL]: "openrouter",
+  [MUSE_SPARK_1_3_MODEL]: "meta",
   [GPT_6_1_TERRA_MODEL]: "openrouter",
 };
 
@@ -262,6 +296,7 @@ export const MANAGED_MODEL_API_OVERRIDES: Readonly<
   [DEEPSEEK_V4_1_FLASH_MODEL]: "openai-completions",
   [GPT_6_LUNA_MODEL]: "openai-completions",
   [MUSE_EMBER_MODEL]: "openai-completions",
+  [MUSE_SPARK_1_3_MODEL]: "openai-completions",
   [GPT_6_1_TERRA_MODEL]: "openai-completions",
 };
 
@@ -299,6 +334,8 @@ const GEMINI_3_8_FLASH_OFFLINE_RESPONDER_CONFIG: ModelConfig = {
  */
 export const MANAGED_MODEL_CONTEXT_WINDOWS: Readonly<Record<string, number>> = {
   [MUSE_EMBER_MODEL]: effectiveContextWindow(MUSE_EMBER_MODEL, 1_048_576),
+  // No long-context premium on Muse Spark (Meta bills every size alike).
+  [MUSE_SPARK_1_3_MODEL]: effectiveContextWindow(MUSE_SPARK_1_3_MODEL, 1_048_576),
   [GPT_6_LUNA_MODEL]: effectiveContextWindow(GPT_6_LUNA_MODEL, 1_050_000),
   [GPT_6_1_TERRA_MODEL]: effectiveContextWindow(GPT_6_1_TERRA_MODEL, 1_050_000),
   [DEEPSEEK_V4_1_FLASH_MODEL]: 1_040_000,
@@ -316,10 +353,13 @@ export const MANAGED_MODEL_PROVIDER_OPTIONS: Readonly<
   [DEEPSEEK_V4_1_FLASH_MODEL]: DEEPSEEK_V4_FLASH_MODEL_CONFIG.providerOptions!,
   [GPT_6_1_TERRA_MODEL]: GPT_6_1_TERRA_MODEL_CONFIG.providerOptions!,
   [MUSE_EMBER_MODEL]: MUSE_EMBER_MODEL_CONFIG.providerOptions!,
+  [MUSE_SPARK_1_3_MODEL]: MUSE_SPARK_1_3_MODEL_CONFIG.providerOptions!,
+  [GPT_6_LUNA_MODEL]: GPT_6_LUNA_MODEL_CONFIG.providerOptions!,
 };
 
 export const MANAGED_MODEL_MAX_OUTPUT_TOKENS: Readonly<Record<string, number>> = {
   [MUSE_EMBER_MODEL]: MUSE_EMBER_MAX_OUTPUT_TOKENS,
+  [MUSE_SPARK_1_3_MODEL]: MUSE_SPARK_1_3_MAX_OUTPUT_TOKENS,
   [GPT_6_LUNA_MODEL]: GPT_6_LUNA_MAX_OUTPUT_TOKENS,
   [GPT_6_1_TERRA_MODEL]: GPT_6_1_TERRA_MAX_OUTPUT_TOKENS,
   [DEEPSEEK_V4_1_FLASH_MODEL]: DEEPSEEK_V4_1_FLASH_MAX_OUTPUT_TOKENS,
@@ -335,19 +375,19 @@ type InternalModelConfigKey = keyof typeof INTERNAL_MODEL_CONFIGS;
 type TaskModelSelection = ModelMode | InternalModelConfigKey;
 
 const BASE_MODE_CONFIGS: Record<ModelMode, ModeConfig> = {
-  standard: DEEPSEEK_V4_FLASH_MODEL_CONFIG,
-  priority: DEEPSEEK_V4_FLASH_MODEL_CONFIG,
-  light: DEEPSEEK_V4_FLASH_MODEL_CONFIG,
-  builder: DEEPSEEK_V4_FLASH_MODEL_CONFIG,
-  designer: DEEPSEEK_V4_FLASH_MODEL_CONFIG,
-  vision: DEEPSEEK_V4_FLASH_MODEL_CONFIG,
-  max: DEEPSEEK_V4_FLASH_MODEL_CONFIG,
+  standard: MUSE_SPARK_1_3_MODEL_CONFIG,
+  priority: MUSE_SPARK_1_3_MODEL_CONFIG,
+  light: MUSE_SPARK_1_3_MODEL_CONFIG,
+  builder: MUSE_SPARK_1_3_MODEL_CONFIG,
+  designer: MUSE_SPARK_1_3_MODEL_CONFIG,
+  vision: MUSE_SPARK_1_3_MODEL_CONFIG,
+  max: MUSE_SPARK_1_3_MODEL_CONFIG,
 };
 
 /**
- * Paid plans' smarter model is the "standard" mode. "light" stays DeepSeek
- * everywhere: Free runs on it, every plan's tasks run on it, and paid plans
- * start new conversations on it near a limit.
+ * Paid plans' smarter model is the "standard" mode. "light" stays Muse Spark
+ * everywhere: Starter AI and Free run on it, every plan's tasks run on it, and
+ * paid plans start new conversations on it near a limit.
  */
 const PAID_MODE_OVERRIDES: Partial<Record<ModelMode, ModeConfig>> = {
   standard: GPT_6_1_TERRA_MODEL_CONFIG,
@@ -364,8 +404,8 @@ const AUDIENCE_MODE_OVERRIDES: Record<
 };
 
 /**
- * The main chat and the tasks it starts, per plan: Free on DeepSeek for both;
- * Plus, Pro and Max with a Terra main chat over DeepSeek tasks, the plans
+ * The main chat and the tasks it starts, per plan: Free on Muse Spark for both;
+ * Plus, Pro and Max with a Terra main chat over Muse Spark tasks, the plans
  * differing only in how much use they include.
  */
 const AUDIENCE_AGENT_MODE_OVERRIDES: Partial<
@@ -402,6 +442,7 @@ const PRO_ALLOWED_STELLA_MODEL_IDS: ReadonlySet<string> = new Set<string>([
   `stella/${DEEPSEEK_V4_1_FLASH_MODEL}`,
   `stella/${GPT_6_LUNA_MODEL}`,
   `stella/${MUSE_EMBER_MODEL}`,
+  `stella/${MUSE_SPARK_1_3_MODEL}`,
   `stella/${GPT_6_1_TERRA_MODEL}`,
 ]);
 
@@ -573,7 +614,12 @@ export function isModelMode(value: string): value is ModelMode {
   return Object.prototype.hasOwnProperty.call(BASE_MODE_CONFIGS, value);
 }
 
-export const ADDITIONAL_MANAGED_MODEL_IDS = [GPT_6_1_TERRA_MODEL, MUSE_EMBER_MODEL] as const;
+/** Listed though no mode runs them: still pickable by name, and conversations already on them keep them. */
+export const ADDITIONAL_MANAGED_MODEL_IDS = [
+  GPT_6_1_TERRA_MODEL,
+  MUSE_EMBER_MODEL,
+  DEEPSEEK_V4_1_FLASH_MODEL,
+] as const;
 
 export function listManagedModelIds(): string[] {
   const modelIds = new Set<string>();

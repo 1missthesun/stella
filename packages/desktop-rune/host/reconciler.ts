@@ -5,18 +5,17 @@
 import Reconciler from "react-reconciler";
 import { ConcurrentRoot, ContinuousEventPriority, DefaultEventPriority, DiscreteEventPriority } from "react-reconciler/constants";
 import { createContext, type ReactNode } from "react";
-import { blob, command, commitCtx, currentGeneration, ID_BASE, flushFrame, freeBlob, joinTask, ops, opsPending, scheduleDirectCommit, setBatchRunner, setElementDispatch, stats, type ElementEvent } from "./kernel/bridge-io";
+import { blob, command, commitCtx, currentGeneration, ID_BASE, flushFrame, freeBlob, joinTask, ops, opsPending, setElementDispatch, stats, type ElementEvent } from "./kernel/bridge-io";
 import { naturalImageSize } from "./platform/encoded-image-size";
 import { TRACE, instrumentReact, traceCommitted, traceCreated, traceRenders, traceSpan, traceUpdate } from "./services/trace";
 
 type Handlers = Record<string, (...args: any[]) => void>;
-const EMPTY_HANDLERS: Handlers = Object.freeze({});
 /** Props set through a ref, outside React. They stay over React's until set again. */
 type Direct = Record<string, unknown>;
 
 class Instance {
   json = "";
-  handlers: Handlers = EMPTY_HANDLERS;
+  handlers: Handlers = {};
   /** Its root's scope (`createScopedRoot`): "" for the app's own tree. */
   scope = "";
   /** Props its root forces onto a `<window>`, and the prefix of its id. */
@@ -34,18 +33,9 @@ class Instance {
   images?: Set<string>;
   /** The shared texts its props refer to (`texts`). */
   texts?: string[];
-  /** Top-level shared props JSON held in `texts` (`{"$json": id}` on the wire). */
-  wireText?: string;
-  /** Whether `json` contains a nested `{"$json":` reference (prevents double wrapping). */
-  hasNestedJson = false;
   direct?: Direct;
   /** The size `onSize` last heard. */
   sized?: { w: number; h: number };
-  /** Active `onSize` / `onLayout` handlers when `onSize` rides `layout` on an `id`'d element. */
-  sizeHandler?: (s: { w: number; h: number }) => void;
-  layoutHandler?: (r: Rect) => void;
-  /** Cached string `react.id` indexed in `byReactId`. */
-  reactId?: string;
   react: Record<string, any> = {};
   /** Built by a render React hasn't committed yet: the engine and `instances` don't know it, so a
    *  render React throws away (an interrupted or restarted concurrent render) leaves nothing
@@ -58,33 +48,23 @@ class Instance {
   /** Changes props without a React render, as code writing the DOM in rAF does: patches made in one task go to the engine as one frame. */
   set(patch: Direct) {
     if (!instances.has(this.id)) return;
-    let changed = false;
-    const prevDirect = this.direct;
-    const react = this.react;
-    for (const k in patch) {
-      const nv = patch[k];
-      const cur = prevDirect && k in prevDirect ? prevDirect[k] : react[k];
-      if (!sameData(cur, nv)) {
-        changed = true;
-        break;
-      }
-    }
-    if (!changed) return;
-    if (prevDirect) Object.assign(prevDirect, patch);
-    else this.direct = { ...patch };
+    this.direct = { ...this.direct, ...patch };
     const json = serialize(this, this.react);
     if (json === this.json) return;
     this.json = json;
-    // Direct `set()` patches (e.g. per-frame scroll thumb / animation coordinates) are ephemeral;
-    // write inline without polluting `seenProps` so static UI props stay interned.
-    swapWireText(this, undefined);
     ops.props(this.id, json);
     scheduleDirectFlush();
   }
 }
 
+let directFlush = false;
 function scheduleDirectFlush() {
-  scheduleDirectCommit();
+  if (directFlush) return;
+  directFlush = true;
+  queueMicrotask(() => {
+    directFlush = false;
+    if (opsPending()) flushFrame(true);
+  });
 }
 /**
  * A root's container: every root's windows are children of the engine's root node. A scoped root
@@ -95,52 +75,14 @@ type Container = { id: 0; scope: string; window?: Record<string, unknown>; windo
 
 let nextId = ID_BASE;
 const instances = new Map<number, Instance>();
-/** Mounted instances indexed by string `react.id`, for O(1) `setPressOnDown`. */
-const byReactId = new Map<string, Instance | Set<Instance>>();
-
-function indexReactId(inst: Instance, nextIdStr: string | undefined) {
-  const prevIdStr = inst.reactId;
-  if (prevIdStr === nextIdStr) return;
-  if (prevIdStr !== undefined) {
-    const cur = byReactId.get(prevIdStr);
-    if (cur === inst) byReactId.delete(prevIdStr);
-    else if (cur instanceof Set) {
-      cur.delete(inst);
-      if (cur.size === 0) byReactId.delete(prevIdStr);
-      else if (cur.size === 1) byReactId.set(prevIdStr, cur.values().next().value!);
-    }
-  }
-  inst.reactId = nextIdStr;
-  if (nextIdStr !== undefined) {
-    const cur = byReactId.get(nextIdStr);
-    if (!cur) byReactId.set(nextIdStr, inst);
-    else if (cur instanceof Set) cur.add(inst);
-    else if (cur !== inst) byReactId.set(nextIdStr, new Set([cur, inst]));
-  }
-}
 
 function textOf(children: unknown): string | undefined {
   if (typeof children === "string" || typeof children === "number") return String(children);
-  if (Array.isArray(children)) {
-    const n = children.length;
-    for (let i = 0; i < n; i++) {
-      const c = children[i];
-      if (typeof c !== "string" && typeof c !== "number") return undefined;
-    }
-    return children.join("");
-  }
+  if (Array.isArray(children) && children.every((c) => typeof c === "string" || typeof c === "number")) return children.join("");
   return undefined;
 }
 
-const EVENT_NAMES = new Map<string, string>();
-function eventName(prop: string): string {
-  let name = EVENT_NAMES.get(prop);
-  if (name === undefined) {
-    name = prop[2]!.toLowerCase() + prop.slice(3);
-    EVENT_NAMES.set(prop, name);
-  }
-  return name;
-}
+const eventName = (prop: string) => prop[2].toLowerCase() + prop.slice(3);
 
 /** What each event hands its `on*` prop. Events not listed pass the whole payload. */
 const ARGS: Record<string, (e: ElementEvent) => unknown[]> = {
@@ -292,10 +234,8 @@ function loadSrc(src: string, entry: SrcBlob) {
 
 function refresh(inst: Instance) {
   if (!instances.has(inst.id)) return;
-  const json = serialize(inst, inst.react);
-  if (json === inst.json) return;
-  inst.json = json;
-  sendProps(inst, json);
+  inst.json = serialize(inst, inst.react);
+  ops.props(inst.id, inst.json);
 }
 
 /** Lets go of every blob `inst` holds. */
@@ -352,9 +292,8 @@ function resolveImages(inst: Instance, images: Record<string, unknown>, held: Se
 
 /** A string prop at least this long goes to the engine once as a shared text. */
 const SHARED_TEXT_MIN = 4096;
-/** Object props that go as shared JSON once their JSON is `SHARED_OBJECT_MIN` long: styles and tracks a component memoizes and repeats. */
-const SHARED_OBJECTS = new Set(["mdStyle", "loop", "fx", "linkStyles"]);
-const SHARED_OBJECT_MIN = 1024;
+/** Object props that go as shared JSON once their JSON is `SHARED_TEXT_MIN` long: styles a component memoizes and every element of a kind repeats. */
+const SHARED_OBJECTS = new Set(["mdStyle"]);
 const objectJson = new WeakMap<object, string>();
 /** Unreferenced shared texts the engine keeps for a later mount, in UTF-16 units. */
 const UNHELD_TEXT_BUDGET = 8 << 20;
@@ -386,15 +325,16 @@ function holdText(s: string): number {
   return entry.id;
 }
 
-function releaseOneText(s: string) {
-  const entry = texts.get(s);
-  if (!entry || --entry.holders > 0) return;
-  unheldTexts.add(s);
-  unheldUnits += s.length;
-  trimUnheldTexts();
-}
-
-function trimUnheldTexts() {
+function releaseTexts(inst: Instance) {
+  const held = inst.texts;
+  if (!held) return;
+  inst.texts = undefined;
+  for (const s of held) {
+    const entry = texts.get(s);
+    if (!entry || --entry.holders > 0) continue;
+    unheldTexts.add(s);
+    unheldUnits += s.length;
+  }
   for (const s of unheldTexts) {
     if (unheldUnits <= UNHELD_TEXT_BUDGET) break;
     unheldTexts.delete(s);
@@ -404,58 +344,9 @@ function trimUnheldTexts() {
   }
 }
 
-function releaseTexts(inst: Instance) {
-  const held = inst.texts;
-  if (!held) return;
-  inst.texts = undefined;
-  for (let i = 0; i < held.length; i++) {
-    const s = held[i]!;
-    const entry = texts.get(s);
-    if (!entry || --entry.holders > 0) continue;
-    unheldTexts.add(s);
-    unheldUnits += s.length;
-  }
-  trimUnheldTexts();
-}
-
-/** Minimum serialized props length eligible for 2nd-use top-level `{"$json": id}` wire deduplication. */
-const SHARED_PROPS_MIN = 48;
-const SEEN_PROPS_MAX = 2048;
-const seenProps = new Set<string>();
-
-function swapWireText(inst: Instance, nextWire: string | undefined) {
-  const prev = inst.wireText;
-  inst.wireText = nextWire;
-  if (prev !== undefined) releaseOneText(prev);
-}
-
-/** Sends `json` for `inst`, deduplicating repeated non-vector props payloads on 2nd+ use via `{"$json": id}`. */
-function sendProps(inst: Instance, json: string) {
-  if (inst.type !== "vector" && !inst.hasNestedJson && json.length >= SHARED_PROPS_MIN && !json.includes('{"$json":')) {
-    if (texts.has(json)) {
-      const id = holdText(json);
-      swapWireText(inst, json);
-      ops.props(inst.id, `{"$json":${id}}`);
-      return;
-    }
-    if (seenProps.has(json)) {
-      seenProps.delete(json);
-      const id = holdText(json);
-      swapWireText(inst, json);
-      ops.props(inst.id, `{"$json":${id}}`);
-      return;
-    }
-    if (seenProps.size >= SEEN_PROPS_MAX) seenProps.delete(seenProps.values().next().value!);
-    seenProps.add(json);
-  }
-  swapWireText(inst, undefined);
-  ops.props(inst.id, json);
-}
-
 /** Replaces `out`'s long strings and large shared objects with references to shared texts, held by `inst` until its next props. */
 function shareTexts(inst: Instance, out: Record<string, unknown>) {
   let held: string[] | undefined;
-  let hasNestedJson = false;
   for (const k in out) {
     const v = out[k];
     if (typeof v === "string") {
@@ -465,21 +356,11 @@ function shareTexts(inst: Instance, out: Record<string, unknown>) {
     } else if (typeof v === "object" && v !== null && SHARED_OBJECTS.has(k)) {
       let json = objectJson.get(v);
       if (json === undefined) objectJson.set(v, (json = JSON.stringify(v)));
-      if (json.length < SHARED_OBJECT_MIN) continue;
-      if (json.length < SHARED_TEXT_MIN && !texts.has(json)) {
-        if (!seenProps.has(json)) {
-          if (seenProps.size >= SEEN_PROPS_MAX) seenProps.delete(seenProps.values().next().value!);
-          seenProps.add(json);
-          continue;
-        }
-        seenProps.delete(json);
-      }
+      if (json.length < SHARED_TEXT_MIN) continue;
       out[k] = { $json: holdText(json) };
-      hasNestedJson = true;
       (held ??= []).push(json);
     }
   }
-  inst.hasNestedJson = hasNestedJson;
   releaseTexts(inst);
   inst.texts = held;
 }
@@ -498,19 +379,13 @@ export function setPressOnDown(id: string, on: boolean) {
   if (n > 0) pressOnDownIds.set(id, n);
   else pressOnDownIds.delete(id);
   if (was === n > 0) return;
-  const hit = byReactId.get(id);
-  if (!hit) return;
-  const update = (inst: Instance) => {
+  for (const inst of instances.values()) {
+    if (inst.react.id !== id) continue;
     const json = serialize(inst, inst.react);
-    if (json === inst.json) return;
+    if (json === inst.json) continue;
     inst.json = json;
-    sendProps(inst, json);
+    ops.props(inst.id, json);
     scheduleDirectFlush();
-  };
-  if (hit instanceof Set) {
-    for (const inst of hit) update(inst);
-  } else {
-    update(hit);
   }
 }
 
@@ -532,7 +407,7 @@ export function setElementStyler(styler: ElementStyler | null) {
     const json = serialize(inst, inst.react);
     if (json === inst.json) continue;
     inst.json = json;
-    sendProps(inst, json);
+    ops.props(inst.id, json);
   }
   scheduleDirectFlush();
 }
@@ -545,46 +420,37 @@ function serialize(inst: Instance, reactProps: Record<string, any>): string {
   let props = inst.direct ? { ...reactProps, ...inst.direct } : reactProps;
   if (inst.forced) props = { ...props, ...inst.forced, id: prefixed(inst.prefix, props.id) };
   const out: Record<string, unknown> = {};
-  let on: string[] | undefined;
-  let handlers: Handlers | undefined;
+  const on: string[] = [];
+  inst.handlers = {};
   for (const k in props) {
     const v = props[k];
     if (k === "children" || k === "ref" || v === undefined || v === null || (v === false && !KEEPS_FALSE.has(k))) continue;
-    if (isEventProp(k, v)) {
+    if (typeof v === "function" && k.length > 2 && k.startsWith("on") && k[2] === k[2].toUpperCase()) {
       const name = eventName(k);
-      (handlers ??= {})[name] = v;
-      (on ??= []).push(name);
+      inst.handlers[name] = v;
+      on.push(name);
       continue;
     }
     out[k] = v;
   }
-  inst.sizeHandler = undefined;
-  inst.layoutHandler = undefined;
-  if (handlers) {
-    if (handlers.press && typeof props.id === "string" && pressOnDownIds.has(props.id)) out.pressOnDown = true;
-    const size = handlers.size;
-    // The engine's `size` event fires only when the size changes, so content moving under a scroll
-    // sends nothing. An `id`'d element rides its layout events instead: those are replayed to an
-    // element remounted under the same id, which the engine never reports again.
-    if (size && typeof props.id === "string") {
-      delete handlers.size;
-      on!.splice(on!.indexOf("size"), 1);
-      const layout = handlers.layout;
-      if (!layout) on!.push("layout");
-      inst.sizeHandler = size;
-      inst.layoutHandler = layout;
-      handlers.layout = (r: Rect) => {
-        inst.layoutHandler?.(r);
-        if (inst.sized && inst.sized.w === r.w && inst.sized.h === r.h) return;
-        inst.sized = { w: r.w, h: r.h };
-        inst.sizeHandler?.({ w: r.w, h: r.h });
-      };
-    }
-    inst.handlers = handlers;
-    if (on!.length) out.on = on;
-  } else {
-    inst.handlers = EMPTY_HANDLERS;
+  if (inst.handlers.press && typeof props.id === "string" && pressOnDownIds.has(props.id)) out.pressOnDown = true;
+  const size = inst.handlers.size;
+  // The engine's `size` event fires only when the size changes, so content moving under a scroll
+  // sends nothing. An `id`'d element rides its layout events instead: those are replayed to an
+  // element remounted under the same id, which the engine never reports again.
+  if (size && typeof props.id === "string") {
+    delete inst.handlers.size;
+    on.splice(on.indexOf("size"), 1);
+    const layout = inst.handlers.layout;
+    if (!layout) on.push("layout");
+    inst.handlers.layout = (r: Rect) => {
+      layout?.(r);
+      if (inst.sized && inst.sized.w === r.w && inst.sized.h === r.h) return;
+      inst.sized = { w: r.w, h: r.h };
+      size({ w: r.w, h: r.h });
+    };
   }
+  if (on.length) out.on = on;
   if (inst.type === "text") {
     const t = textOf(props.children);
     if (t !== undefined) out.content = t;
@@ -635,15 +501,7 @@ function noteLayout(inst: Instance, e: ElementEvent) {
   if (id === undefined) return;
   const seen = layoutById.get(id);
   const owner = seen && seen.owner !== inst.id && seen.owner !== null && instances.has(seen.owner) ? null : inst.id;
-  if (seen) {
-    seen.rect.x = Number(e.x);
-    seen.rect.y = Number(e.y);
-    seen.rect.w = Number(e.w);
-    seen.rect.h = Number(e.h);
-    seen.owner = owner;
-  } else {
-    layoutById.set(id, { rect: { x: Number(e.x), y: Number(e.y), w: Number(e.w), h: Number(e.h) }, owner });
-  }
+  layoutById.set(id, { rect: { x: Number(e.x), y: Number(e.y), w: Number(e.w), h: Number(e.h) }, owner });
 }
 
 /** Rune reports an element's layout when its rect changes under the same key, and an `id` is the
@@ -693,73 +551,11 @@ function heir(e: ElementEvent): Instance | undefined {
   return next && layoutById.get(id!)?.owner !== next.id ? next : undefined;
 }
 
-function callHandler(fn: (...args: unknown[]) => void, e: ElementEvent) {
-  switch (e.e) {
-    case "press":
-    case "dismiss":
-    case "ready":
-      fn();
-      return;
-    case "input":
-    case "submit":
-      fn(e.value);
-      return;
-    case "hover":
-      fn(e.inside);
-      return;
-    case "focus":
-      fn(e.focused, e.visible);
-      return;
-    case "focusWithin":
-      fn(e.within);
-      return;
-    case "layout":
-      fn({ x: e.x, y: e.y, w: e.w, h: e.h });
-      return;
-    case "size":
-      fn({ w: e.w, h: e.h });
-      return;
-    case "atBottom":
-      fn(e.atBottom);
-      return;
-    case "farFromBottom":
-      fn(e.far);
-      return;
-    case "link":
-      fn(e.href);
-      return;
-    case "dropFiles":
-      fn(e.paths);
-      return;
-    case "dropHover":
-      fn(e.over);
-      return;
-    case "title":
-      fn(e.title);
-      return;
-    case "error":
-      fn(e.error);
-      return;
-    case "doublePress":
-      fn({ x: Number(e.x ?? NaN), y: Number(e.y ?? NaN) });
-      return;
-    case "load":
-      fn(e.phase === undefined ? { src: e.src, w: e.w, h: e.h } : { phase: e.phase, url: e.url, kept: e.kept });
-      return;
-    default:
-      fn(...payload(e));
-  }
-}
-
 setElementDispatch(dispatchElement);
 function dispatchElement(e: ElementEvent) {
   let inst = instances.get(e.n);
   if (!inst && (inst = heir(e))) e = { ...e, n: inst.id };
-  if (inst && e.e === "layout") {
-    noteLayout(inst, e);
-    // An `onSize`-only element rides `layout` for remount replay; skip React batching if size didn't change.
-    if (inst.sizeHandler && !inst.layoutHandler && inst.sized && inst.sized.w === e.w && inst.sized.h === e.h) return;
-  }
+  if (inst && e.e === "layout") noteLayout(inst, e);
   const fn = inst?.handlers[e.e];
   if (!fn) return;
   const discrete = DISCRETE.has(e.e);
@@ -773,7 +569,7 @@ function dispatchElement(e: ElementEvent) {
         commitCtx.ack = e.seq;
         commitCtx.t0 = e.at;
       }
-      callHandler(fn, e);
+      fn(...payload(e));
     });
     if (discrete) reconciler.flushSyncWork();
   } finally {
@@ -792,24 +588,22 @@ function place(inst: Instance) {
   inst.unplaced = undefined;
   ops.create(inst.id, inst.type);
   if (inst.text !== undefined) {
-    inst.json = `{"content":${JSON.stringify(inst.text)}}`;
+    inst.json = JSON.stringify({ content: inst.text });
     inst.text = undefined;
-    sendProps(inst, inst.json);
+    ops.props(inst.id, inst.json);
   } else {
     instances.set(inst.id, inst);
     const props = inst.react;
-    if (typeof props.id === "string") indexReactId(inst, props.id);
     if (TRACE) traceCreated(props.id);
     noteModal(inst, props);
     inst.json = serialize(inst, props);
-    sendProps(inst, inst.json);
+    ops.props(inst.id, inst.json);
     if (typeof props.id === "string" && inst.handlers.layout) {
       fresh.push(inst);
       layoutHolder.set(layoutKey(inst)!, inst);
     }
   }
-  for (let i = 0; i < kids.length; i++) {
-    const kid = kids[i]!;
+  for (const kid of kids) {
     place(kid);
     ops.append(inst.id, kid.id);
   }
@@ -823,7 +617,6 @@ const noteModal = (inst: Instance, props: any) => { if (props.modal) modals.add(
 
 function release(inst: Instance) {
   modals.delete(inst.id);
-  indexReactId(inst, undefined);
   const id = layoutKey(inst);
   if (id !== undefined && layoutById.get(id)?.owner === inst.id) gone.add(id);
   if (id !== undefined && inst.handlers.layout) {
@@ -834,7 +627,6 @@ function release(inst: Instance) {
   instances.delete(inst.id);
   dropSrc(inst);
   releaseTexts(inst);
-  swapWireText(inst, undefined);
 }
 
 let commitTrace: { start: number; ops: number; bytes: number } | null = null;
@@ -842,37 +634,26 @@ let commitTrace: { start: number; ops: number; bytes: number } | null = null;
 const isIgnored = (k: string, v: unknown) =>
   k === "children" || k === "ref" || v === undefined || v === null || (v === false && !KEEPS_FALSE.has(k));
 
-function isEventProp(k: string, v: unknown): v is (...args: any[]) => void {
-  if (typeof v !== "function" || k.length <= 2) return false;
-  if (k.charCodeAt(0) !== 111 || k.charCodeAt(1) !== 110) return false;
-  const c = k.charCodeAt(2);
-  return c >= 65 && c <= 90;
-}
+const isEventProp = (k: string, v: unknown): v is (...args: any[]) => void =>
+  typeof v === "function" && k.length > 2 && k.startsWith("on") && k[2] === k[2].toUpperCase();
 
 /** Whether two prop values are the same plain data (arrays and plain objects compared by content), so they serialize the same. */
 function sameData(a: unknown, b: unknown): boolean {
-  if (a === b) return true;
-  if (typeof a === "number" && typeof b === "number") return a !== a && b !== b;
+  if (Object.is(a, b)) return true;
   if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
   if (Array.isArray(a)) {
-    if (!Array.isArray(b)) return false;
-    const n = a.length;
-    if (n !== b.length) return false;
-    for (let i = 0; i < n; i++) if (!sameData(a[i], b[i])) return false;
+    if (!Array.isArray(b) || a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) if (!sameData(a[i], b[i])) return false;
     return true;
   }
   if (Array.isArray(b)) return false;
-  if (a.constructor !== Object || b.constructor !== Object) {
-    const proto = Object.getPrototypeOf(a);
-    if ((proto !== Object.prototype && proto !== null) || Object.getPrototypeOf(b) !== proto) return false;
-  }
+  const proto = Object.getPrototypeOf(a);
+  if ((proto !== Object.prototype && proto !== null) || Object.getPrototypeOf(b) !== proto) return false;
   const x = a as Record<string, unknown>;
   const y = b as Record<string, unknown>;
   let keys = 0;
   for (const k in x) {
-    const xv = x[k];
-    const yv = y[k];
-    if (xv === undefined ? !(k in y) || yv !== undefined : !sameData(xv, yv)) return false;
+    if (!(k in y) || !sameData(x[k], y[k])) return false;
     keys++;
   }
   for (const _ in y) keys--;
@@ -883,45 +664,42 @@ function sameData(a: unknown, b: unknown): boolean {
  * Fast path for `commitUpdate`: React hands every host element of a re-rendered component to
  * `commitUpdate` (its props object is new each render), and most render the same data again in
  * fresh object literals (`absolute={{ left: 0, top: 0 }}`, a loop's track) with new closures. When
- * the data is the same, refresh the handler table in place without serializing. An `<image>` that
- * failed or changed `src` (and a markdown whose pictures changed) serializes again.
+ * the data is the same, refresh the handler table in place without serializing. An `<image>` (and
+ * a markdown with pictures) serializes again so a failed load is tried again.
  */
 function samePropsFast(inst: Instance, prev: Record<string, any>, next: Record<string, any>): boolean {
-  if (prev === next) return true;
-  if (inst.forced) return false;
-  if (inst.type === "image" && (inst.failed !== undefined || prev.src !== next.src)) return false;
-  if (inst.type === "markdown" && (prev.images !== next.images || prev.emotes !== next.emotes)) return false;
+  if (inst.direct || inst.forced || inst.type === "image" || (inst.type === "markdown" && (next.images || inst.images))) return false;
+  if (typeof next.id === "string" && (typeof next.onSize === "function" || typeof prev.onSize === "function")) return false;
   if (inst.type === "text" && textOf(prev.children) !== textOf(next.children)) return false;
-  let prevCount = 0;
-  let handlersChanged = false;
+  let prevHandlerCount = 0;
   for (const k in prev) {
     const pv = prev[k];
     if (isIgnored(k, pv)) continue;
-    prevCount++;
     const nv = next[k];
     if (isEventProp(k, pv)) {
       if (!isEventProp(k, nv)) return false;
-      if (pv !== nv) handlersChanged = true;
+      prevHandlerCount++;
       continue;
     }
-    if (pv !== nv && !sameData(pv, nv)) return false;
+    if (!sameData(pv, nv)) return false;
   }
-  let nextCount = 0;
+  let nextHandlerCount = 0;
   for (const k in next) {
-    if (!isIgnored(k, next[k])) nextCount++;
+    const nv = next[k];
+    if (isIgnored(k, nv)) continue;
+    if (isEventProp(k, nv)) {
+      nextHandlerCount++;
+      if (!(k in prev) || !isEventProp(k, prev[k])) return false;
+      continue;
+    }
+    if (!(k in prev) || isIgnored(k, prev[k])) return false;
   }
-  if (nextCount !== prevCount) return false;
+  if (prevHandlerCount !== nextHandlerCount) return false;
   inst.react = next;
-  if (handlersChanged) {
-    const hasSizeWrapper = inst.sizeHandler !== undefined;
+  if (nextHandlerCount > 0) {
     for (const k in next) {
       const nv = next[k];
-      if (!isEventProp(k, nv) || nv === prev[k]) continue;
-      if (hasSizeWrapper) {
-        if (k === "onSize") { inst.sizeHandler = nv; continue; }
-        if (k === "onLayout") { inst.layoutHandler = nv; continue; }
-      }
-      inst.handlers[eventName(k)] = nv;
+      if (isEventProp(k, nv)) inst.handlers[eventName(k)] = nv;
     }
   }
   return true;
@@ -976,25 +754,23 @@ const config: any = {
       if (TRACE) traceUpdate(typeof next.id === "string" ? next.id : inst.type, false);
       return;
     }
-    indexReactId(inst, typeof next.id === "string" ? next.id : undefined);
     noteModal(inst, next);
     const json = serialize(inst, next);
     if (TRACE) traceUpdate(typeof next.id === "string" ? next.id : inst.type, json !== inst.json);
-    if (json !== inst.json) { inst.json = json; sendProps(inst, json); }
+    if (json !== inst.json) { inst.json = json; ops.props(inst.id, json); }
   },
-  commitTextUpdate(inst: Instance, old: string, text: string) {
-    if (old === text) return;
-    inst.json = `{"content":${JSON.stringify(text)}}`;
-    sendProps(inst, inst.json);
+  commitTextUpdate(inst: Instance, _old: string, text: string) {
+    inst.json = JSON.stringify({ content: text });
+    ops.props(inst.id, inst.json);
   },
   finalizeInitialChildren: (_inst: Instance, _type: string, props: any) => props.autoFocus === true,
   commitMount(inst: Instance) { command({ cmd: "focus", n: inst.id }); },
   resetTextContent() {},
   clearContainer() {},
   hideInstance(inst: Instance) { const j = JSON.parse(inst.json); j.hidden = true; ops.props(inst.id, JSON.stringify(j)); },
-  unhideInstance(inst: Instance) { sendProps(inst, inst.json); },
-  hideTextInstance(inst: Instance) { ops.props(inst.id, '{"content":""}'); },
-  unhideTextInstance(inst: Instance) { sendProps(inst, inst.json); },
+  unhideInstance(inst: Instance) { ops.props(inst.id, inst.json); },
+  hideTextInstance(inst: Instance) { ops.props(inst.id, JSON.stringify({ content: "" })); },
+  unhideTextInstance(inst: Instance) { ops.props(inst.id, inst.json); },
   detachDeletedInstance(inst: Instance) {
     release(inst);
   },
@@ -1007,16 +783,11 @@ const config: any = {
   },
   resetAfterCommit: () => {
     stats.renders++;
-    const needCommit = opsPending() || commitCtx.ack !== 0 || commitCtx.kind !== 0 || currentGeneration() === 0;
-    if (needCommit) {
-      joinTask();
-      flushFrame(true);
-    } else {
-      commitCtx.t0 = 0;
-    }
+    joinTask();
+    flushFrame(true);
     if (TRACE && commitTrace) {
       traceSpan("commit", "commit", commitTrace.start, stats.ops - commitTrace.ops, stats.bytes - commitTrace.bytes);
-      if (needCommit) traceCommitted(currentGeneration());
+      traceCommitted(currentGeneration());
       commitTrace = null;
     }
     if (fresh.length && (swapping || gone.size)) queueMicrotask(replayFresh);
@@ -1067,7 +838,6 @@ export function render(el: ReactNode, ctx?: Partial<typeof commitCtx>) {
 }
 
 export const batched = (fn: () => void) => reconciler.batchedUpdates(fn, null);
-setBatchRunner(batched);
 
 /**
  * Runs `change` and commits what it re-renders at once, marked as the commit a swap transition
@@ -1147,9 +917,7 @@ export const nodeId = (ref: unknown): number | undefined => (ref as Instance | n
  */
 export function dismissTopModal(): boolean {
   let top: Instance | undefined;
-  for (const id of modals) {
-    const inst = instances.get(id);
-    if (!inst) continue;
+  for (const inst of instances.values()) {
     const p = inst.react;
     if (inst.scope !== "" || !p.modal || p.hidden || p.inert || !inst.handlers.dismiss) continue;
     if (!top || inst.id > top.id) top = inst;

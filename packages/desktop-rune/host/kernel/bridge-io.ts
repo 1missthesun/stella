@@ -10,62 +10,37 @@ export const now = () => performance.timeOrigin + performance.now();
 
 const OP = { CREATE: 1, PROPS: 2, APPEND: 4, INSERT: 5, REMOVE: 6, COMMIT: 9, CMD: 10, BLOB: 11, FREE_BLOB: 12, TEXT: 13, FREE_TEXT: 14 } as const;
 
-let buf = Buffer.allocUnsafe(1 << 16);
-let view = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+const enc = new TextEncoder();
+let buf = new Uint8Array(1 << 16);
+let view = new DataView(buf.buffer);
 let len = 4;
-/** Offset up to which bytes in `buf` have already been accounted in `stats.bytes`. */
-let accountedLen = 4;
-/** Whether any tree/props/text op has been queued since the last `OP.COMMIT`. */
-let uncommittedOps = false;
 
 function ensure(n: number) {
   if (len + n <= buf.length) return;
   let size = buf.length * 2;
   while (size < len + n) size *= 2;
-  const next = Buffer.allocUnsafe(size);
-  buf.copy(next, 0, 0, len);
+  const next = new Uint8Array(size);
+  next.set(buf.subarray(0, len));
   buf = next;
-  view = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+  view = new DataView(buf.buffer);
 }
 const u8 = (v: number) => { ensure(1); buf[len++] = v; };
-const u32 = (v: number) => {
-  ensure(4);
-  buf[len] = v & 0xff;
-  buf[len + 1] = (v >>> 8) & 0xff;
-  buf[len + 2] = (v >>> 16) & 0xff;
-  buf[len + 3] = (v >>> 24) & 0xff;
-  len += 4;
-};
-const writeU32At = (target: Uint8Array, off: number, v: number) => {
-  target[off] = v & 0xff;
-  target[off + 1] = (v >>> 8) & 0xff;
-  target[off + 2] = (v >>> 16) & 0xff;
-  target[off + 3] = (v >>> 24) & 0xff;
-};
+const u32 = (v: number) => { ensure(4); view.setUint32(len, v, true); len += 4; };
 const f64 = (v: number) => { ensure(8); view.setFloat64(len, v, true); len += 8; };
 function bytes(b: Uint8Array) { ensure(b.length); buf.set(b, len); len += b.length; }
-/** Writes a u32 length-prefixed UTF-8 string directly into `buf` without allocating a subarray. */
+/** Writes a u32 length-prefixed UTF-8 string directly into `buf` without allocating a Uint8Array. */
 function utf8U32(s: string) {
   const maxBytes = s.length * 3;
   ensure(4 + maxBytes);
-  const written = buf.write(s, len + 4, maxBytes, "utf8");
-  writeU32At(buf, len, written);
+  const { written } = enc.encodeInto(s, buf.subarray(len + 4));
+  view.setUint32(len, written, true);
   len += 4 + written;
 }
-/** Pre-encoded `[len, ...utf8]` byte arrays for element type names (small fixed vocabulary). */
-const typeBytes = new Map<string, Uint8Array>();
 function utf8U8(s: string) {
-  let encoded = typeBytes.get(s);
-  if (!encoded) {
-    const raw = Buffer.from(s, "utf8");
-    encoded = new Uint8Array(1 + raw.length);
-    encoded[0] = raw.length;
-    encoded.set(raw, 1);
-    if (typeBytes.size < 128) typeBytes.set(s, encoded);
-  }
-  ensure(encoded.length);
-  buf.set(encoded, len);
-  len += encoded.length;
+  ensure(1 + s.length * 3);
+  const { written } = enc.encodeInto(s, buf.subarray(len + 1));
+  buf[len] = written;
+  len += 1 + written;
 }
 
 /** Bridge counters (`/stats`): frames and ops sent, engine frames sealed (`commits`: React commits and
@@ -73,16 +48,16 @@ function utf8U8(s: string) {
 export const stats = { frames: 0, bytes: 0, ops: 0, commits: 0, renders: 0, events: 0 };
 
 export const ops = {
-  create(id: number, type: string) { uncommittedOps = true; u8(OP.CREATE); u32(id); utf8U8(type); stats.ops++; },
-  props(id: number, json: string) { uncommittedOps = true; u8(OP.PROPS); u32(id); utf8U32(json); stats.ops++; },
-  append(parent: number, child: number) { uncommittedOps = true; u8(OP.APPEND); u32(parent); u32(child); stats.ops++; },
-  insert(parent: number, child: number, before: number) { uncommittedOps = true; u8(OP.INSERT); u32(parent); u32(child); u32(before); stats.ops++; },
-  remove(parent: number, child: number) { uncommittedOps = true; u8(OP.REMOVE); u32(parent); u32(child); stats.ops++; },
+  create(id: number, type: string) { u8(OP.CREATE); u32(id); utf8U8(type); stats.ops++; },
+  props(id: number, json: string) { u8(OP.PROPS); u32(id); utf8U32(json); stats.ops++; },
+  append(parent: number, child: number) { u8(OP.APPEND); u32(parent); u32(child); stats.ops++; },
+  insert(parent: number, child: number, before: number) { u8(OP.INSERT); u32(parent); u32(child); u32(before); stats.ops++; },
+  remove(parent: number, child: number) { u8(OP.REMOVE); u32(parent); u32(child); stats.ops++; },
   cmd(v: unknown) { u8(OP.CMD); utf8U32(JSON.stringify(v)); stats.ops++; },
   blob(id: number, data: Uint8Array) { u8(OP.BLOB); u32(id); u32(data.length); bytes(data); stats.ops++; },
   freeBlob(id: number) { u8(OP.FREE_BLOB); u32(id); stats.ops++; },
-  text(id: number, s: string) { uncommittedOps = true; u8(OP.TEXT); u32(id); utf8U32(s); stats.ops++; },
-  freeText(id: number) { uncommittedOps = true; u8(OP.FREE_TEXT); u32(id); stats.ops++; },
+  text(id: number, s: string) { u8(OP.TEXT); u32(id); utf8U32(s); stats.ops++; },
+  freeText(id: number) { u8(OP.FREE_TEXT); u32(id); stats.ops++; },
 };
 
 /** What the next commit answers: which engine event (ack), when the work started (t0), and kind (1 = hot swap). */
@@ -107,123 +82,76 @@ function writeAll(frame: Uint8Array) {
 const EMPTY_COMMIT_FRAME = 4 + 18;
 let held: Uint8Array[] | null = null;
 let heldAt = 0;
-let taskScheduled = false;
-let pendingDirectCommit = false;
-
-function resetBuf() {
-  len = 4;
-  accountedLen = 4;
-  if (buf.length > (1 << 20)) {
-    buf = Buffer.allocUnsafe(1 << 16);
-    view = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
-  }
-}
-
-function flushBufNow() {
-  if (len === 4) return;
-  writeU32At(buf, 0, len - 4);
-  if (accountedLen === 4) {
-    stats.bytes += len;
-  } else if (len > accountedLen) {
-    stats.bytes += len - accountedLen;
-  }
-  const frame = buf.subarray(0, len);
-  if (held) {
-    held.push(frame.slice());
-    if (len > EMPTY_COMMIT_FRAME) heldAt = now();
-  } else {
-    writeAll(frame);
-  }
-  stats.frames++;
-  resetBuf();
+let task: Uint8Array[] | null = null;
+function write(frame: Uint8Array) {
+  if (task) return void task.push(frame.slice());
+  if (!held) return writeAll(frame);
+  held.push(frame.slice());
+  if (frame.length > EMPTY_COMMIT_FRAME) heldAt = now();
 }
 
 /** Frames as one: their ops back to back under one length prefix. */
 function joinFrames(q: Uint8Array[]): Uint8Array {
-  let body = 0;
-  for (let i = 0; i < q.length; i++) body += q[i]!.length - 4;
-  const all = Buffer.allocUnsafe(body + 4);
-  writeU32At(all, 0, body);
+  const body = q.reduce((n, f) => n + f.length - 4, 0);
+  const all = new Uint8Array(body + 4);
+  new DataView(all.buffer).setUint32(0, body, true);
   let at = 4;
-  for (let i = 0; i < q.length; i++) {
-    const f = q[i]!;
-    all.set(f.subarray(4), at);
-    at += f.length - 4;
-  }
+  for (const f of q) { all.set(f.subarray(4), at); at += f.length - 4; }
   return all;
 }
 
 /**
- * Collects every op and commit written until this task's microtasks run and sends them as one
- * zero-copy frame directly from `buf`, which the engine applies in a single poll.
+ * Collects every frame written until this task's microtasks run and sends them as one frame, which
+ * the engine applies in a single poll.
  */
 export function joinTask() {
-  if (taskScheduled) return;
-  taskScheduled = true;
+  if (task) return;
+  task = [];
   queueMicrotask(() => {
-    taskScheduled = false;
-    if (pendingDirectCommit) {
-      pendingDirectCommit = false;
-      if (uncommittedOps) flushFrame(true);
-    }
-    if (len > 4) flushBufNow();
+    const q = task!;
+    task = null;
+    if (!q.length) return;
+    const frame = q.length === 1 ? q[0]! : joinFrames(q);
+    write(frame);
   });
 }
 
-/** Schedules a commit flush at the end of the current task's microtask queue, coalesced into the same frame. */
-export function scheduleDirectCommit() {
-  pendingDirectCommit = true;
-  joinTask();
-}
-
 /** Keeps every frame back (in order) until `releaseFrames`, so the engine goes on showing what it has. */
-export function holdFrames() {
-  if (!held && len > 4) flushBufNow();
-  held ??= [];
-  heldAt = now();
-}
+export function holdFrames() { held ??= []; heldAt = now(); }
 /** When the last frame carrying ops was held. */
 export const lastHeldAt = () => heldAt;
 /** Sends the held frames' ops as one frame, which the engine applies in a single poll. */
 export function releaseFrames() {
-  if (held && len > 4) flushBufNow();
   const q = held;
   held = null;
   if (!q?.length) return;
-  writeAll(q.length === 1 ? q[0]! : joinFrames(q));
+  writeAll(joinFrames(q));
 }
 
-/** Whether uncommitted tree/props ops are waiting for a commit. */
-export const opsPending = () => uncommittedOps;
+/** Whether ops are waiting for the next frame. */
+export const opsPending = () => len > 4;
 
-/** Seals the pending ops as one frame (or appends them into the active task's single zero-copy frame). */
+/** Seals the pending ops as one frame and writes it. */
 export function flushFrame(commit = true) {
   if (commit) {
-    uncommittedOps = false;
     stats.commits++;
     u8(OP.COMMIT); u32(++generation); u32(commitCtx.ack); f64(commitCtx.t0 || now()); u8(commitCtx.kind);
     commitCtx.ack = 0; commitCtx.t0 = 0; commitCtx.kind = 0;
   }
-  if (len === accountedLen) return;
-  if (taskScheduled && !held && len < (1 << 18)) {
-    // Account bytes synchronously for `/trace` and `/stats`; microtask seals & writes `buf` once with zero copies.
-    stats.bytes += accountedLen === 4 ? len : len - accountedLen;
-    accountedLen = len;
-    return;
+  if (len === 4) return;
+  view.setUint32(0, len - 4, true);
+  write(buf.subarray(0, len));
+  stats.frames++; stats.bytes += len;
+  len = 4;
+  if (buf.length > (1 << 20)) {
+    buf = new Uint8Array(1 << 16);
+    view = new DataView(buf.buffer);
   }
-  flushBufNow();
 }
 
-const IMMEDIATE_CMDS = new Set(["quit", "swapfx.begin", "swapfx.warm", "swapfx.cancel", "recStart", "recStop"]);
-
-/** Sends an imperative command, coalescing with other commands/commits in the same task unless immediate. */
+/** Sends an imperative command right away, outside a commit. */
 export function command(v: Record<string, unknown>) {
   ops.cmd(v);
-  if (held || (typeof v.cmd === "string" && IMMEDIATE_CMDS.has(v.cmd))) {
-    flushFrame(false);
-    return;
-  }
-  joinTask();
   flushFrame(false);
 }
 
@@ -246,23 +174,10 @@ let nextBlob = ID_BASE;
 export function blob(data: Uint8Array): number {
   const id = nextBlob++;
   ops.blob(id, data);
-  if (held || len >= (1 << 18)) {
-    flushFrame(false);
-  } else {
-    joinTask();
-    flushFrame(false);
-  }
+  flushFrame(false);
   return id;
 }
-export function freeBlob(id: number) {
-  ops.freeBlob(id);
-  if (held) {
-    flushFrame(false);
-  } else {
-    joinTask();
-    flushFrame(false);
-  }
-}
+export function freeBlob(id: number) { ops.freeBlob(id); flushFrame(false); }
 
 // ---------------------------------------------------------------- events
 
@@ -359,27 +274,6 @@ let elementDispatch: (e: ElementEvent) => void = () => {};
 /** The reconciler routes element events to `on*` props. */
 export function setElementDispatch(fn: (e: ElementEvent) => void) { elementDispatch = fn; }
 
-let batchRunner: (fn: () => void) => void = (fn) => fn();
-/** Registers React's `batchedUpdates` so contiguous non-discrete engine events share one batch. */
-export function setBatchRunner(fn: (fn: () => void) => void) { batchRunner = fn; }
-
-const SUPERSEDED_STATE = new Set(["layout", "scroll", "size", "visibleRows", "lines"]);
-const COALESCED_LAYOUT = new Set(["layout", "size"]);
-const DISCRETE_EV = new Set(["press", "doublePress", "dismiss", "input", "submit", "key", "keyRaw", "paste", "link", "linkContextMenu", "contextMenu", "dropFiles", "focus", "focusWithin", "selection"]);
-
-const isBatchableStateEvent = (e: EngineEvent): boolean =>
-  (e.t === "ev" && !DISCRETE_EV.has(e.e)) || (e.t === "window" && e.kind === "resize");
-
-/** Geometry/layout events that often arrive in 2-3 rapid pipe writes (<1 ms apart) for a single frame. */
-const armsStateWindow = (e: EngineEvent): boolean =>
-  (e.t === "window" && e.kind === "resize") || (e.t === "ev" && COALESCED_LAYOUT.has(e.e));
-
-function stateCoalesceKey(e: EngineEvent): string | null {
-  if (e.t === "ev" && SUPERSEDED_STATE.has(e.e)) return `${e.n}:${e.e}`;
-  if (e.t === "window" && e.kind === "resize") return `w:${e.id ?? e.n}`;
-  return null;
-}
-
 export function dispatchEngineEvent(e: EngineEvent) {
   if (e.t === "reply") {
     const p = pending.get(e.rid);
@@ -390,13 +284,7 @@ export function dispatchEngineEvent(e: EngineEvent) {
   }
   if (e.t === "ev") elementDispatch(e);
   const set = listeners.get(e.t);
-  if (!set || set.size === 0) return;
-  if (set.size === 1) {
-    const fn = set.values().next().value!;
-    try { fn(e); } catch (err) { console.error("[bridge] listener failed", err); }
-    return;
-  }
-  for (const fn of [...set]) { try { fn(e); } catch (err) { console.error("[bridge] listener failed", err); } }
+  if (set) for (const fn of [...set]) { try { fn(e); } catch (err) { console.error("[bridge] listener failed", err); } }
 }
 
 /** `menu.popup` drawn in the window: the pick also comes as a `menu` event, as from the engine's native menu. */
@@ -430,98 +318,6 @@ export async function listen(extra?: (e: EngineEvent) => void) {
     dispatchEngineEvent(e);
     extra?.(e);
   };
-  /** Short (2 ms) coalescing window for resize/layout/size bursts that the engine writes across
-   *  multiple pipe chunks within <1 ms for the same display frame. Any non-state event (discrete
-   *  input, reply, rec, swapfx, window lifecycle) flushes the window synchronously first so event
-   *  ordering and input latency are strictly preserved. */
-  const STATE_COALESCE_MS = 2;
-  let stateQueue: EngineEvent[] = [];
-  let stateTimer: ReturnType<typeof setTimeout> | null = null;
-
-  const flushStateQueue = () => {
-    if (stateTimer) {
-      clearTimeout(stateTimer);
-      stateTimer = null;
-    }
-    if (stateQueue.length === 0) return;
-    const queued = stateQueue;
-    stateQueue = [];
-    const n = queued.length;
-    if (n === 1) {
-      emit(queued[0]!);
-      return;
-    }
-    let lastIndex: Map<string, number> | null = null;
-    for (let j = 0; j < n; j++) {
-      const key = stateCoalesceKey(queued[j]!);
-      if (key !== null) (lastIndex ??= new Map()).set(key, j);
-    }
-    joinTask();
-    batchRunner(() => {
-      for (let j = 0; j < n; j++) {
-        const ev = queued[j]!;
-        if (lastIndex) {
-          const key = stateCoalesceKey(ev);
-          if (key !== null && lastIndex.get(key) !== j) {
-            stats.events++;
-            continue;
-          }
-        }
-        emit(ev);
-      }
-    });
-  };
-
-  /** Dispatches a chunk of parsed events: preserves exact order for discrete/control events, while
-   *  coalescing resize/layout/size bursts and running contiguous non-discrete runs inside one React
-   *  `batchedUpdates` + `joinTask()`. */
-  const emitBatch = (values: EngineEvent[]) => {
-    const n = values.length;
-    let i = 0;
-    while (i < n) {
-      const ev = values[i]!;
-      if (!isBatchableStateEvent(ev)) {
-        if (stateQueue.length > 0) flushStateQueue();
-        emit(ev);
-        i++;
-        continue;
-      }
-      if (stateTimer !== null || armsStateWindow(ev)) {
-        stateQueue.push(ev);
-        if (stateTimer === null) stateTimer = setTimeout(flushStateQueue, STATE_COALESCE_MS);
-        i++;
-        continue;
-      }
-      // Standalone non-layout state events (e.g. scroll/hover with no pending resize/layout window):
-      // dispatch immediately with zero delay, chunk-batched.
-      let end = i + 1;
-      while (end < n && isBatchableStateEvent(values[end]!) && !armsStateWindow(values[end]!)) end++;
-      if (end - i === 1) {
-        emit(ev);
-      } else {
-        let lastIndex: Map<string, number> | null = null;
-        for (let j = i; j < end; j++) {
-          const key = stateCoalesceKey(values[j]!);
-          if (key !== null) (lastIndex ??= new Map()).set(key, j);
-        }
-        joinTask();
-        batchRunner(() => {
-          for (let j = i; j < end; j++) {
-            const item = values[j]!;
-            if (lastIndex) {
-              const key = stateCoalesceKey(item);
-              if (key !== null && lastIndex.get(key) !== j) {
-                stats.events++;
-                continue;
-              }
-            }
-            emit(item);
-          }
-        });
-      }
-      i = end;
-    }
-  };
   if (typeof parseChunk === "function") {
     let pending: Uint8Array[] = [];
     let pendingLength = 0;
@@ -546,7 +342,7 @@ export async function listen(extra?: (e: EngineEvent) => void) {
       pending = nl + 1 < chunk.length ? [chunk.slice(nl + 1)] : [];
       pendingLength = pending[0]?.length ?? 0;
       const res = parseChunk(data);
-      if (res.values.length > 0) emitBatch(res.values);
+      for (let i = 0; i < res.values.length; i++) emit(res.values[i]!);
       if (!res.error) continue;
       for (const line of dec.decode(data.subarray(res.read)).split("\n")) {
         if (!line) continue;

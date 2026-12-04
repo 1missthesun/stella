@@ -10,24 +10,10 @@ export class DomTokenList {
   get value() { return [...this.tokens].join(" "); }
   set value(next: string) { this.tokens.clear(); for (const t of String(next).split(/\s+/)) if (t) this.tokens.add(t); this.onChange(); }
   contains(token: string) { return this.tokens.has(token); }
-  add(...tokens: string[]) {
-    let changed = false;
-    for (const t of tokens) {
-      if (!this.tokens.has(t)) { this.tokens.add(t); changed = true; }
-    }
-    if (changed) this.onChange();
-  }
-  remove(...tokens: string[]) {
-    let changed = false;
-    for (const t of tokens) {
-      if (this.tokens.delete(t)) changed = true;
-    }
-    if (changed) this.onChange();
-  }
+  add(...tokens: string[]) { for (const t of tokens) this.tokens.add(t); this.onChange(); }
+  remove(...tokens: string[]) { for (const t of tokens) this.tokens.delete(t); this.onChange(); }
   toggle(token: string, force?: boolean) {
-    const had = this.tokens.has(token);
-    const on = force ?? !had;
-    if (on === had) return on;
+    const on = force ?? !this.tokens.has(token);
     if (on) this.tokens.add(token); else this.tokens.delete(token);
     this.onChange();
     return on;
@@ -44,16 +30,7 @@ export class DomTokenList {
   toString() { return this.value; }
 }
 
-const kebabCache = new Map<string, string>();
-const kebab = (name: string) => {
-  if (name.startsWith("--")) return name;
-  let cached = kebabCache.get(name);
-  if (cached === undefined) {
-    cached = name.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`);
-    if (kebabCache.size < 256) kebabCache.set(name, cached);
-  }
-  return cached;
-};
+const kebab = (name: string) => name.startsWith("--") ? name : name.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`);
 
 export type DomStyle = {
   setProperty(name: string, value: string | null, priority?: string): void;
@@ -70,20 +47,14 @@ function createStyle(onChange: (name: string) => void): DomStyle {
   const api = {
     setProperty(name: string, value: string | null) {
       const key = kebab(name);
-      if (value === null || value === "") {
-        if (!values.delete(key)) return;
-      } else {
-        const next = String(value);
-        if (values.get(key) === next) return;
-        values.set(key, next);
-      }
+      if (value === null || value === "") values.delete(key); else values.set(key, String(value));
       onChange(key);
     },
     getPropertyValue(name: string) { return values.get(kebab(name)) ?? ""; },
     removeProperty(name: string) {
       const key = kebab(name);
       const old = values.get(key) ?? "";
-      if (!values.delete(key)) return old;
+      values.delete(key);
       onChange(key);
       return old;
     },
@@ -184,14 +155,12 @@ export class DomElement extends EventTarget {
   hasAttribute(name: string) { return this.attributes.has(name); }
   setAttribute(name: string, value: string) {
     if (name === "class") { this.classList.value = value; return; }
-    const next = String(value);
-    if (this.attributes.get(name) === next) return;
-    this.attributes.set(name, next);
+    this.attributes.set(name, String(value));
     notify({ element: this, kind: "attribute", name });
   }
   removeAttribute(name: string) {
     if (name === "class") { this.classList.value = ""; return; }
-    if (!this.attributes.delete(name)) return;
+    this.attributes.delete(name);
     notify({ element: this, kind: "attribute", name });
   }
   toggleAttribute(name: string, force?: boolean) {

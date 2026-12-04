@@ -2,35 +2,18 @@
 // path for plain objects, arrays, bytes and dates. Neither side ever holds the other's objects.
 
 function fastClone(value: unknown, depth: number): unknown {
-  if (value === null || typeof value !== "object") return value;
+  if (value === undefined || value === null || typeof value !== "object") return value;
   if (depth > 32) return structuredClone(value);
   if (Array.isArray(value)) {
-    const len = value.length;
-    const out = new Array(len);
-    for (let i = 0; i < len; i++) {
-      const item = value[i];
-      out[i] = item !== null && typeof item === "object" ? fastClone(item, depth + 1) : item;
-    }
-    return out;
-  }
-  const ctor = (value as { constructor?: unknown }).constructor;
-  if (ctor === Object) {
-    const src = value as Record<string, unknown>;
-    const out: Record<string, unknown> = {};
-    for (const k in src) {
-      const v = src[k];
-      out[k] = v !== null && typeof v === "object" ? fastClone(v, depth + 1) : v;
-    }
+    const out = new Array(value.length);
+    for (let i = 0; i < value.length; i++) out[i] = fastClone(value[i], depth + 1);
     return out;
   }
   const proto = Object.getPrototypeOf(value);
-  if (proto === null) {
+  if (proto === Object.prototype || proto === null) {
     const src = value as Record<string, unknown>;
-    const out: Record<string, unknown> = Object.create(null);
-    for (const k in src) {
-      const v = src[k];
-      out[k] = v !== null && typeof v === "object" ? fastClone(v, depth + 1) : v;
-    }
+    const out: Record<string, unknown> = proto === null ? Object.create(null) : {};
+    for (const k in src) out[k] = fastClone(src[k], depth + 1);
     return out;
   }
   if (value instanceof Uint8Array) {

@@ -192,7 +192,13 @@ function installAnimationFrames(g: Record<string, any>) {
     }
     return handle;
   };
-  g.cancelAnimationFrame = (handle: number) => { frameCallbacks.delete(handle); };
+  g.cancelAnimationFrame = (handle: number) => {
+    frameCallbacks.delete(handle);
+    if (frameCallbacks.size === 0 && frameTimer) {
+      nativeClearTimeout(frameTimer);
+      frameTimer = null;
+    }
+  };
 
   const idle = new Map<number, ReturnType<typeof setTimeout>>();
   g.requestIdleCallback = (cb: (deadline: { didTimeout: boolean; timeRemaining(): number }) => void, opts?: { timeout?: number }) => {

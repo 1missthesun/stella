@@ -68,16 +68,46 @@ export class UiEventListeners {
   deliver(event: UiEvent<any>, args: unknown[]) {
     const set = this.listeners.get(event);
     if (!set || set.size === 0) return;
-    const payload = args.map(clone);
-    const run = () => {
-      for (const listener of [...set]) {
-        try {
-          listener(...payload);
-        } catch (error) {
-          console.error("[ui-events] a UI listener failed:", error);
+    const argc = args.length;
+    let run: () => void;
+    if (argc === 0) {
+      run = () => {
+        if (set.size === 0) return;
+        if (set.size === 1) {
+          const listener = set.values().next().value!;
+          try { listener(); } catch (error) { console.error("[ui-events] a UI listener failed:", error); }
+          return;
         }
-      }
-    };
+        for (const listener of [...set]) {
+          try { listener(); } catch (error) { console.error("[ui-events] a UI listener failed:", error); }
+        }
+      };
+    } else if (argc === 1) {
+      const p0 = clone(args[0]);
+      run = () => {
+        if (set.size === 0) return;
+        if (set.size === 1) {
+          const listener = set.values().next().value!;
+          try { listener(p0); } catch (error) { console.error("[ui-events] a UI listener failed:", error); }
+          return;
+        }
+        for (const listener of [...set]) {
+          try { listener(p0); } catch (error) { console.error("[ui-events] a UI listener failed:", error); }
+        }
+      };
+    } else {
+      const payload = args.map(clone);
+      run = () => {
+        if (set.size === 0) return;
+        for (const listener of [...set]) {
+          try {
+            listener(...payload);
+          } catch (error) {
+            console.error("[ui-events] a UI listener failed:", error);
+          }
+        }
+      };
+    }
     if (held) held.push(run);
     else queueMicrotask(run);
   }

@@ -16,6 +16,7 @@ import { PhoneVoiceScreen } from "./voice/VoiceScreen";
 import { DRAWER_RADIUS, DRAWER_SCALE, drawerTravel, held, PAGE_RADIUS, pageBlurTracks, pageTracks, PANEL_DIM, panelBlurTracks, revealTracks, sideOf, signOf, setStageBackground, blurMaterial, stageFollow, useDrawerHost, useStage, useWindowSize, veilTrack, type Stage, type StageTracks } from "./stage";
 import { AccountPanel } from "./AccountPanel";
 import { useSavedValuesSync } from "../saved-values/saved-values";
+import { useHomeWidgetSync } from "./home-widget";
 import { usePhoneConversationPlaceSync } from "./chat-settings/destination";
 import { ChatSettingsPanel } from "./ChatSettingsPanel";
 import { usePhoneFocusOpen } from "./ConversationFocus";
@@ -347,6 +348,12 @@ function ConversationPlaceSync() {
   return null;
 }
 
+/** Keeps the Home Screen widget on the computer the phone uses and whether it's reachable. */
+function HomeWidgetSync() {
+  useHomeWidgetSync();
+  return null;
+}
+
 /** Both drawers and their chevrons, rendered into PhoneRoot's drawer host behind the page. */
 function Drawers({ insets }: { insets: PhoneInsets }) {
   const size = useWindowSize();
@@ -356,6 +363,7 @@ function Drawers({ insets }: { insets: PhoneInsets }) {
     <>
       <SavedValuesSync />
       <ConversationPlaceSync />
+      <HomeWidgetSync />
       <DrawerPanel side="account" width={width} insets={insets}>
         <AccountPanel showing={shown === "account"} open={drawer === "account"} width={width} insets={insets} />
       </DrawerPanel>

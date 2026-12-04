@@ -16,6 +16,7 @@ import { installBackButton } from "../ui/phone/back";
 import { restoreComputerMode } from "../ui/computer/computer-mode";
 import { listenForPairingLinks } from "../ui/computer/ConnectComputer";
 import { listenForServerPairingLinks } from "../ui/servers/ConnectServer";
+import { listenForWidgetLinks } from "../ui/phone/home-widget";
 import { installJsPerf } from "./jsperf";
 import { installTrace } from "./trace";
 import { installReplay } from "./replay";
@@ -88,6 +89,7 @@ try {
     restoreComputerMode();
     listenForPairingLinks();
     listenForServerPairingLinks();
+    listenForWidgetLinks();
   }
   // A render error anywhere shows what failed and a reload, instead of React leaving an empty screen;
   // an over-the-air bundle that fails so is dropped for the baked one (`bundle.failed`, Ota.swift / Ota.kt).

@@ -110,7 +110,8 @@ cp "$repo"/packages/desktop-rune/ui/theme/fonts/*.ttf "$app/fonts/"
 # App extensions: each ios/Extensions/<Name>/ is PlugIns/<Name>.appex, from its Swift sources, its
 # Info.plist (NSExtension), <Name>.entitlements and extension.conf: `suffix` (its bundle id after
 # the app's: <app id>.<suffix>), `entry` (nsextension: NSExtensionMain runs the principal class;
-# main: the sources have an @main, as a WidgetKit bundle does) and `frameworks`. ios/Shared/*.swift
+# main: the sources' own @main is the entry; a WidgetKit widget keeps its @main but takes
+# nsextension, as Xcode links it, or it exits as soon as it starts) and `frameworks`. ios/Shared/*.swift
 # is compiled into the app and every extension, so it must be extension-safe (no UIApplication.shared).
 for ext_dir in "$here"/ios/Extensions/*/; do
   [[ -f "$ext_dir/extension.conf" ]] || continue

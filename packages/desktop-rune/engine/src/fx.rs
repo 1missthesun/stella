@@ -351,7 +351,10 @@ fn glass(v: &J) -> Result<Effect, String> {
             ("merge", _) => {
                 let m = val.as_object().ok_or("glass `merge` is {x, y, w, h, radius}")?;
                 let (x, y, w, h) = (num(m, "x").unwrap_or(0.0), num(m, "y").unwrap_or(0.0), num(m, "w").unwrap_or(0.0), num(m, "h").unwrap_or(0.0));
-                merge = Some([x, y, w, h, num(m, "radius").unwrap_or(w.min(h) * 0.5)]);
+                if x.is_finite() && y.is_finite() && w.is_finite() && h.is_finite() && w > 0.0 && h > 0.0 {
+                    let r = num(m, "radius").unwrap_or(w.min(h) * 0.5);
+                    merge = Some([x, y, w, h, if r.is_finite() { r.max(0.0) } else { w.min(h) * 0.5 }]);
+                }
             }
             (k, _) => return Err(format!("glass has no `{k}`")),
         }
@@ -979,7 +982,8 @@ fn chrome_shown(spring: Spring, tau: f32) -> f32 {
 /// `ContentLive`), starting hidden.
 pub fn ride(e: El, node: u32) -> El {
     let l = content_live(node, true);
-    e.live_scale(&l.scale).live_offset(&l.offset).live_blur(&l.blur).live_opacity(&l.opacity)
+    let e = e.live_scale(&l.scale).live_offset(&l.offset).live_opacity(&l.opacity);
+    if RIDE_BLUR > 0.0 { e.live_blur(&l.blur) } else { e }
 }
 
 /// Moves each riding morph's content with its blob for the coming frame: anchored to the
@@ -1525,7 +1529,8 @@ impl Compositor<Win> for Comp {
         let mut press_moving = false;
         let mut grouped: Vec<(String, usize, Shape)> = Vec::new();
         let mut reaches: Vec<Option<Reach>> = Vec::new();
-        let mut planes: Vec<Option<String>> = Vec::new();
+        let mut planes: Vec<Option<u32>> = Vec::new();
+        let mut plane_names: Vec<String> = Vec::new();
         let mut glass_layer_nodes: Vec<(usize, u32)> = Vec::new();
         let mut absorbed_glass_nodes: HashSet<u32> = HashSet::new();
         let mut want_hidden_triggers: HashSet<u32> = HashSet::new();
@@ -1602,13 +1607,12 @@ impl Compositor<Win> for Comp {
                         let mut alpha = 1.0;
                         let mut reach = None;
                         let mut layer_plane = None;
+                        let mut blur_reserve = [0.0f32; 2];
                         let mut is_glass = false;
                         let fx = match &s.effect {
                             Effect::Glass { lens, merge, group, plane, morph, interactive } => {
                                 is_glass = true;
-                                if isolated == 0 && morph.is_none() {
-                                    layer_plane = plane.clone();
-                                }
+                                let mut plane_eligible = isolated == 0 && morph.is_none();
                                 let mut lens = *lens;
                                 lens.second = merge.map(|[mx, my, mw, mh, mr]| Shape::rounded(x - s.inset + mx, y - s.inset + my, mw, mh, mr));
                                 let closing = eng.tree.closing.contains_key(&node);
@@ -1659,6 +1663,7 @@ impl Compositor<Win> for Comp {
                                         // No source to grow out of: drawn in place, its content at rest
                                         // (it would otherwise wait hidden for a ride that never comes).
                                         None => {
+                                            plane_eligible = isolated == 0;
                                             if !is_kin_morph(eng, p) {
                                                 rides.push(Ride { node, to: shape, next: None, closing: false, chrome: 1.0, fit: true });
                                             }
@@ -1672,6 +1677,7 @@ impl Compositor<Win> for Comp {
                                                 m.to = shape;
                                                 WHOLE.with(|w| w.borrow_mut().insert(node, [shape.rect.w, shape.rect.h]));
                                             }
+                                            blur_reserve = [m.to.rect.w, m.to.rect.h];
                                             let settled = reduced || m.done(now);
                                             if settled && m.target == 0.0 {
                                                 morphs.remove(&node);
@@ -1693,6 +1699,12 @@ impl Compositor<Win> for Comp {
                                             }
                                             let at_c = at.clamp(0.0, 1.0);
                                             let kin = group.is_some() && source_group(eng, &m.key) == *group;
+                                            // A settled morph (e.g. scroll-to-bottom droplet parked above the composer)
+                                            // paints at its resting slot rect, so it safely shares its plane cohort
+                                            // instead of forcing extra full-window pass splits during scroll.
+                                            if isolated == 0 && settled {
+                                                plane_eligible = true;
+                                            }
                                             // Unified single-view morph (`glassEffectID`-style): one
                                             // continuous glass surface from at = 0 through rest and
                                             // close; absorb the trigger's own glass and crossfade its
@@ -1895,6 +1907,18 @@ impl Compositor<Win> for Comp {
                                         }
                                     }
                                 }
+                                if plane_eligible && lens.second.is_none()
+                                    && let Some(name) = plane.as_deref()
+                                {
+                                    let id = match plane_names.iter().position(|n| n == name) {
+                                        Some(idx) => (idx + 1) as u32,
+                                        None => {
+                                            plane_names.push(name.to_owned());
+                                            plane_names.len() as u32
+                                        }
+                                    };
+                                    layer_plane = Some(id);
+                                }
                                 if let Some(g) = group {
                                     grouped.push((g.clone(), layers.len(), shape));
                                 }
@@ -1927,7 +1951,11 @@ impl Compositor<Win> for Comp {
                         reaches.push(reach);
                         planes.push(layer_plane);
                         layers.push(l);
-                        slots.push(FxSlot::default().scale(k).clip(i.clip, i.fade).blend(s.blend).measure(watch));
+                        let mut fx_slot = FxSlot::default().scale(k).clip(i.clip, i.fade).blend(s.blend).measure(watch);
+                        if blur_reserve[0] > 0.0 && blur_reserve[1] > 0.0 {
+                            fx_slot = fx_slot.blur_reserve(blur_reserve[0], blur_reserve[1]);
+                        }
+                        slots.push(fx_slot);
                     }
                     CONTENT_LENS => {
                         let Some(&(shape, bulge)) = lensing.get(&node) else { continue };
@@ -2000,7 +2028,7 @@ impl Compositor<Win> for Comp {
             if let (Some(mi), Some(ti)) = (at(menu), at(trigger)) {
                 layers[ti] = layers[mi].clone();
                 reaches[ti] = reaches[mi];
-                planes[ti] = planes[mi].clone();
+                planes[ti] = planes[mi];
                 layers[mi].opacity = 0.0;
             }
         }
@@ -2116,6 +2144,9 @@ impl Compositor<Win> for Comp {
                 }
                 if !union.is_empty() {
                     slots[lead] = slots[lead].union(union);
+                    // A union lead paints outside its own resting slot rect across all union members,
+                    // so keep it out of shared plane cohorts whose disjointness test uses slot rects.
+                    planes[lead] = None;
                 }
             }
         }
@@ -2177,35 +2208,20 @@ impl Compositor<Win> for Comp {
         let clear = f.rt.clear_color();
         // A layer that draws nothing (a group member its lead draws) needs no copy, and a lens
         // reads only around what it draws: the union of its group and the path of its morph.
-        let reads = shown.iter().filter_map(|o| match (layers[o.layer].opacity > 0.0, &reaches[o.layer]) {
-            (false, _) => Some((o.instance, None)),
-            (true, Some(r)) => Some((o.instance, Some(r.px()))),
-            (true, None) => None,
-        });
-        crate::windows::backdrop_reads(f.ui, reads);
-        {
-            let mut ids: Vec<&str> = Vec::new();
-            let mut cohorts: Vec<(u32, u32)> = Vec::new();
-            for o in &shown {
-                if layers[o.layer].opacity <= 0.0 {
-                    continue;
-                }
-                if let Some(name) = planes[o.layer].as_deref() {
-                    let id = match ids.iter().position(|&n| n == name) {
-                        Some(i) => (i + 1) as u32,
-                        None => {
-                            ids.push(name);
-                            ids.len() as u32
-                        }
-                    };
-                    cohorts.push((o.instance, id));
-                }
-            }
-            f.ui.set_backdrop_cohorts(cohorts);
-        }
+        crate::windows::backdrop_reads(
+            f.ui,
+            shown.iter().filter_map(|o| match (layers[o.layer].opacity > 0.0, &reaches[o.layer]) {
+                (false, _) => Some((o.instance, None)),
+                (true, Some(r)) => Some((o.instance, Some(r.px()))),
+                (true, None) => None,
+            }),
+        );
+        f.ui.set_backdrop_cohorts(
+            shown.iter().filter(|o| layers[o.layer].opacity > 0.0).filter_map(|o| planes[o.layer].map(|id| (o.instance, id))),
+        );
         // A frosted lens samples its sharp backdrop only along its rim; its blur and measure read
         // the frame itself at the split (`EffectSite::frame`), so only the rim is copied.
-                {
+        {
             let mut rim: Vec<[f32; 4]> = Vec::new();
             let mut sharp: Vec<(u32, [f32; 4])> = Vec::new();
             for o in shown.iter().filter(|o| layers[o.layer].opacity > 0.0) {
@@ -2218,8 +2234,8 @@ impl Compositor<Win> for Comp {
         }
         // A frame that changed only some of the scene redraws only that (Rune's kept frame), and
         // the glass it reaches with what that glass reads: say which slots look different from
-        // the last frame for reasons their instances don't show. Moving, morphing, pressed or
-        // swapping glass and lit surfaces draw whole frames.
+        // the last frame for reasons their instances don't show. Moving, morphing, swapping glass
+        // and lit surfaces draw whole frames so OS incremental present and higher slots stay exact.
         {
             let mut looks: HashMap<(u32, u32), Look> = HashMap::with_capacity(shown.len());
             let mut changed: Vec<u32> = Vec::new();
@@ -2237,9 +2253,6 @@ impl Compositor<Win> for Comp {
                 looks.insert(key, look);
             }
             self.looks = looks;
-            // Interactive press ripples only change their own lens inside its read region (never
-            // moving other instances), so partial frames redraw only the pressed control instead
-            // of forcing 39 whole frames on every tap in the composer.
             let steady = !moving && !layer_animating && !swapping && !swap_busy && lights.is_empty();
             if steady {
                 f.ui.set_effect_damage(changed);
@@ -2282,7 +2295,8 @@ impl Compositor<Win> for Comp {
                 }
                 return;
             }
-            if let Some(on) = shown.iter().find(|o| o.instance == s.index) {
+            if let Ok(idx) = shown.binary_search_by_key(&s.index, |o| o.instance) {
+                let on = &shown[idx];
                 match phase {
                     EffectPhase::Backdrop(enc) => {
                         if let Some(bd) = s.backdrop {
@@ -2525,7 +2539,10 @@ impl Blit {
             size.0 as f32, size.1 as f32, 0.0, 0.0,
             0.0, 0.0, 0.0, 0.0,
         ];
-        let bytes: Vec<u8> = v.iter().flat_map(|x| x.to_le_bytes()).collect();
+        let mut bytes = [0u8; 64];
+        for (i, x) in v.iter().enumerate() {
+            bytes[i * 4..i * 4 + 4].copy_from_slice(&x.to_le_bytes());
+        }
         queue.write_buffer(uniform, 0, &bytes);
     }
 

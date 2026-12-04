@@ -1742,9 +1742,13 @@ const nodeReplWorkerMain = async (
   // Code mode: a failed cell says what kind of failure it was and at which line of the cell, and keeps what its
   // finished tool calls returned (in `lastCalls`) so nothing that already ran has to run again.
   const typedCellError = (error: unknown, lineOffset: number): unknown => {
+    if ((error as { stellaTyped?: boolean } | null | undefined)?.stellaTyped) return error;
+    const kept = keepCellCalls();
     // A cell's own errors come from the vm context's realm, so they aren't `instanceof Error` here.
-    if (!(error instanceof Error || utilBuiltin.types.isNativeError(error))) return error;
-    if ((error as { stellaTyped?: boolean }).stellaTyped || error.name === "NodeReplUncaughtError") return error;
+    if (!(error instanceof Error || utilBuiltin.types.isNativeError(error))) {
+      return thrownValueFailure(inspect(error, { depth: 2, breakLength: Infinity, maxStringLength: 2_000 }), kept);
+    }
+    if (error.name === "NodeReplUncaughtError") return error;
     // An error thrown after an await reaches here as the REPL's printed `Uncaught <Name>: <message>` text.
     let name = error.name;
     let text = error.message;
@@ -1755,8 +1759,10 @@ const nodeReplWorkerMain = async (
       // Node prints `Name: message`; Bun prints `[Name: message]`, followed by the error's own fields in braces.
       const head = lines.join("\n").trim().replace(/^\[([\s\S]*?)\](?: \{[\s\S]*\})?$/, "$1");
       const match = head.match(/^([A-Za-z_$][\w$]*)(?: \[[^\]]*\])?: ([\s\S]*)$/);
-      name = match ? match[1]! : "Error";
-      text = match ? match[2]! : head;
+      // Anything else the REPL printed is a thrown value that isn't an Error, such as `throw "reason"`.
+      if (!match && !/^[A-Za-z_$][\w$]*Error$/.test(head)) return thrownValueFailure(head, kept);
+      name = match ? match[1]! : head;
+      text = match ? match[2]! : "";
     }
     const firstLine = (value: string) => value.split("\n")[0]!.slice(0, 200);
     const tool =
@@ -1779,6 +1785,11 @@ const nodeReplWorkerMain = async (
       : kind === "ExecutionFailure" || kind === "ParseError"
         ? `${name}: ${text}`
         : text;
+    return typedFailure(kind, line, what, kept);
+  };
+
+  /** Keeps a failed cell's tool calls as `lastCalls` and says which finished, for the failure's text. */
+  const keepCellCalls = (): string => {
     const calls = cellCalls;
     const finished = calls.filter((call) => call.ok);
     if (calls.length > 0) {
@@ -1789,13 +1800,24 @@ const nodeReplWorkerMain = async (
         configurable: true,
       });
     }
-    const kept =
-      finished.length > 0
-        ? `\n${finished.length} tool call${finished.length === 1 ? "" : "s"} finished before this and ${finished.length === 1 ? "its result is" : "their results are"} kept in lastCalls (in order, each { tool, args, ok, result }): ${finished
-            .slice(0, 8)
-            .map((call) => (call.tool === "$sh" ? "sh" : toolAccess(call.tool)))
-            .join(", ")}${finished.length > 8 ? ", …" : ""}. Reuse them instead of calling again.`
-        : "";
+    return finished.length > 0
+      ? `\n${finished.length} tool call${finished.length === 1 ? "" : "s"} finished before this and ${finished.length === 1 ? "its result is" : "their results are"} kept in lastCalls (in order, each { tool, args, ok, result }): ${finished
+          .slice(0, 8)
+          .map((call) => (call.tool === "$sh" ? "sh" : toolAccess(call.tool)))
+          .join(", ")}${finished.length > 8 ? ", …" : ""}. Reuse them instead of calling again.`
+      : "";
+  };
+
+  /** `throw "reason"` or a rejection with a plain value: it carries no stack, so no line to tell. */
+  const thrownValueFailure = (shown: string, kept: string): Error =>
+    typedFailure(
+      "ExecutionFailure",
+      undefined,
+      `Uncaught ${shown.slice(0, 4_000)} (a thrown value that isn't an Error has no line; throw new Error(...) for one)`,
+      kept,
+    );
+
+  const typedFailure = (kind: string, line: number | undefined, what: string, kept: string): Error => {
     const typed = new Error(`${kind}${line ? ` at line ${line}` : ""}: ${what}${kept}`);
     typed.name = kind;
     Object.assign(typed, { stellaTyped: true });

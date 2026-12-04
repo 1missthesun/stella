@@ -64,7 +64,13 @@ export const ShellTopBarActivity = memo(function ShellTopBarActivity({ width, on
   const markState = busy && phase === "working" ? pickWorkingIndicatorToolPose(running[0]?.id ?? "stella") : "idle";
 
   const [open, setOpen] = useState(false);
-  useMenuTriggerPress("shell-topbar-activity-trigger", hasActivity ? () => setOpen(true) : undefined);
+  const handleTriggerSize = useCallback(
+    (r: { w: number }) => onTriggerWidth?.((w) => (Math.abs(w - r.w) < 0.5 ? w : r.w)),
+    [onTriggerWidth],
+  );
+  const toggleMenu = useCallback(() => setOpen((prev) => !prev), []);
+  const openMenu = useCallback(() => setOpen(true), []);
+  useMenuTriggerPress("shell-topbar-activity-trigger", hasActivity ? openMenu : undefined);
   const menuW = useViewport((w, h) => activityMenuSize(ACTIVITY_SCALE.desktop, w, h).w, open);
   const menuMaxH = useViewport((w, h) => activityMenuSize(ACTIVITY_SCALE.desktop, w, h).maxH, open);
   const closeMenu = useCallback(() => {
@@ -92,7 +98,7 @@ export const ShellTopBarActivity = memo(function ShellTopBarActivity({ width, on
         disabled={!hasActivity}
         focusable={hasActivity}
         hidden={width <= 34}
-        onSize={onTriggerWidth ? (r) => onTriggerWidth((w) => (Math.abs(w - r.w) < 0.5 ? w : r.w)) : undefined}
+        onSize={onTriggerWidth ? handleTriggerSize : undefined}
         noWindowDrag
         maxW="100%"
         minW={0}
@@ -100,17 +106,12 @@ export const ShellTopBarActivity = memo(function ShellTopBarActivity({ width, on
         px={6}
         gap={7}
         align="center"
+        justify="center"
         radius={8}
         hoverGroup
         layout={0.35}
         focusRing={{ width: 2, offset: -2, color: tk.c.ring, radius: 8 }}
-        onPress={
-          hasActivity
-            ? () => {
-                setOpen((prev) => !prev);
-              }
-            : undefined
-        }
+        onPress={hasActivity ? toggleMenu : undefined}
       >
         <box key={`pop-${pop}`} shrink={false} enter={pop > 0 ? { scale: 1.18, dur: 0.38, bounce: 0.35 } : undefined}>
           <StellaCharacter size={MARK_SIZE_PX} state={markState} eyeColor={tk.c.surfaceBase} paused={!windowFocused} />

@@ -21,89 +21,113 @@ const BUBBLE_SIZE = 38;
 const MARK_SIZE = 22;
 const COUNT_TEXT = look(13, 500, { lh: 1.3, em: -0.008 });
 
-/**
- * The Stella bubble counts the running rows of its Working and Done popover.
- */
-export const ShellTopBarStellaBubble = memo(function ShellTopBarStellaBubble() {
+const StellaBubbleTrigger = memo(function StellaBubbleTrigger({
+  runningCount,
+  voiceActive,
+}: {
+  runningCount: number;
+  voiceActive: boolean;
+}) {
   const tk = useTokens();
   const t = useT();
   const tPlural = useTPlural();
   const m = chromeGlass(tk).controls;
   const windowVisible = useDocumentVisible();
-  const { state: uiState } = useUiState();
-  const chat = useChatRuntime();
-  const runningCount = useActivityBoard(uiState.conversationId, chat.conversation.tasks).workingEntries.length;
-  const open = stellaBubbleMenu.use();
-  const setOpen = stellaBubbleMenu.set;
-  const close = useCallback(() => setOpen(false), [setOpen]);
-  useMenuTriggerPress("shell-topbar-stella-bubble", () => setOpen(true));
-  const menuW = useViewport((w, h) => activityMenuSize(ACTIVITY_SCALE.desktop, w, h).w, open);
-  const menuMaxH = useViewport((w, h) => activityMenuSize(ACTIVITY_SCALE.desktop, w, h).maxH, open);
+  const toggle = useCallback(() => stellaBubbleMenu.set((v) => !v), []);
 
-  const voiceActive = Boolean(uiState.isVoiceRtcActive);
   const markState = voiceActive ? "speaking" : runningCount > 0 ? "working" : "idle";
   const running = runningCount > 0;
   const countLabel = running ? tPlural("app.chat.activityPill.tasksInProgress", runningCount) : undefined;
   const radius = BUBBLE_SIZE / 2;
 
   return (
+    <Surface slot="topbar.stella" as="row"
+      id="shell-topbar-stella-bubble"
+      role="button"
+      label={countLabel ? t("app.chat.activityPill.openActivity", { label: countLabel }) : "Stella"}
+      title={running ? undefined : "Stella"}
+      titleSide="bottom"
+      focusable
+      noWindowDrag
+      h={BUBBLE_SIZE}
+      minW={BUBBLE_SIZE}
+      pl={running ? 9 : 0}
+      pr={running ? 15 : 0}
+      gap={running ? 8 : 0}
+      align="center"
+      justify="center"
+      shrink={false}
+      radius={radius}
+      fx={m.fx}
+      fill={m.fill}
+      border={m.border}
+      shadows={m.shadows}
+      focusRing={{ width: 2, offset: 0, color: tk.c.ring, radius }}
+      onPress={toggle}
+    >
+      <GlassSheen radius={radius} />
+      <box w={MARK_SIZE} h={MARK_SIZE} center shrink={false}>
+        <StellaCharacter size={MARK_SIZE} state={markState} eyeColor={tk.c.surfaceBase} paused={!windowVisible} />
+      </box>
+      {running ? (
+        <text {...COUNT_TEXT} color={tk.c.textStrong} nowrap enter="none" exit="none">
+          {countLabel}
+        </text>
+      ) : null}
+    </Surface>
+  );
+});
+
+const StellaBubblePopover = memo(function StellaBubblePopover() {
+  const open = stellaBubbleMenu.use();
+  const setOpen = stellaBubbleMenu.set;
+  const openMenu = useCallback(() => setOpen(true), [setOpen]);
+  const close = useCallback(() => setOpen(false), [setOpen]);
+  useMenuTriggerPress("shell-topbar-stella-bubble", openMenu);
+  const menuW = useViewport((w, h) => activityMenuSize(ACTIVITY_SCALE.desktop, w, h).w, open);
+  const menuMaxH = useViewport((w, h) => activityMenuSize(ACTIVITY_SCALE.desktop, w, h).maxH, open);
+
+  return (
+    <Panel
+      id="shell-topbar-stella-menu"
+      anchor="shell-topbar-stella-bubble"
+      open={open}
+      onClose={close}
+      side="bottom"
+      align="center"
+      gap={-BUBBLE_SIZE}
+      modal
+      replace
+      w={menuW}
+      maxH={menuMaxH}
+      label="Progress"
+    >
+      <col w="full" maxH={menuMaxH} shrink minH={0} clip={0}>
+        <TextScope base={BODY_TEXT}>
+          <ActivityScaleScope scale={ACTIVITY_SCALE.desktop}>
+            <ActivityOverview onNavigate={close} focus="progress" />
+          </ActivityScaleScope>
+        </TextScope>
+      </col>
+    </Panel>
+  );
+});
+
+/**
+ * The Stella bubble counts the running rows of its Working and Done popover.
+ * Trigger and popover are memoized separately so chat/task updates that keep `runningCount`
+ * unchanged never cascade through the bubble surface or popover chrome.
+ */
+export const ShellTopBarStellaBubble = memo(function ShellTopBarStellaBubble() {
+  const { state: uiState } = useUiState();
+  const chat = useChatRuntime();
+  const runningCount = useActivityBoard(uiState.conversationId, chat.conversation.tasks).workingEntries.length;
+  const voiceActive = Boolean(uiState.isVoiceRtcActive);
+
+  return (
     <>
-      <Surface slot="topbar.stella" as="row"
-        id="shell-topbar-stella-bubble"
-        role="button"
-        label={countLabel ? t("app.chat.activityPill.openActivity", { label: countLabel }) : "Stella"}
-        title={running ? undefined : "Stella"}
-        titleSide="bottom"
-        focusable
-        noWindowDrag
-        h={BUBBLE_SIZE}
-        minW={BUBBLE_SIZE}
-        pl={running ? 9 : 0}
-        pr={running ? 15 : 0}
-        gap={running ? 8 : 0}
-        align="center"
-        justify="center"
-        shrink={false}
-        radius={radius}
-        fx={m.fx}
-        fill={m.fill}
-        border={m.border}
-        shadows={m.shadows}
-        focusRing={{ width: 2, offset: 0, color: tk.c.ring, radius }}
-        onPress={() => setOpen((v) => !v)}
-      >
-        <GlassSheen radius={radius} />
-        <box w={MARK_SIZE} h={MARK_SIZE} center shrink={false}>
-          <StellaCharacter size={MARK_SIZE} state={markState} eyeColor={tk.c.surfaceBase} paused={!windowVisible} />
-        </box>
-        {running ? (
-          <text {...COUNT_TEXT} color={tk.c.textStrong} nowrap enter="none" exit="none">
-            {countLabel}
-          </text>
-        ) : null}
-      </Surface>
-      <Panel
-        id="shell-topbar-stella-menu"
-        anchor="shell-topbar-stella-bubble"
-        open={open}
-        onClose={close}
-        side="bottom"
-        align="center"
-        gap={-BUBBLE_SIZE}
-        modal
-        replace
-        w={menuW}
-        maxH={menuMaxH}
-        label="Progress"
-      >
-        <col w="full" maxH={menuMaxH} shrink minH={0} clip={0}>
-          <TextScope base={BODY_TEXT}>
-            <ActivityScaleScope scale={ACTIVITY_SCALE.desktop}>
-              <ActivityOverview onNavigate={close} focus="progress" />
-            </ActivityScaleScope>
-          </TextScope>
-        </col>
-      </Panel>
+      <StellaBubbleTrigger runningCount={runningCount} voiceActive={voiceActive} />
+      <StellaBubblePopover />
     </>
   );
 });

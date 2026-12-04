@@ -178,12 +178,12 @@ const LIFECYCLE_ICON: Record<TaskLifecycleStatus, IconData> = {
 };
 
 /** desktop-ui's `AgentLifecycleStatusIcon`. */
-export function AgentLifecycleStatusIcon({ status, size, strokeWidth, color, opacity }: { status: TaskLifecycleStatus; size: number; strokeWidth?: number; color: string; opacity?: number }) {
+export const AgentLifecycleStatusIcon = memo(function AgentLifecycleStatusIcon({ status, size, strokeWidth, color, opacity }: { status: TaskLifecycleStatus; size: number; strokeWidth?: number; color: string; opacity?: number }) {
   return <Icon icon={LIFECYCLE_ICON[status]} size={size} strokeWidth={strokeWidth} color={color} opacity={opacity} spin={status === "running" ? 1.4 : undefined} />;
-}
+});
 
 /** `.chat-workspace-strip__task-icon` in its row: paused, waiting, or the task's lifecycle. */
-export function TaskStatusIcon({ status, waiting, paused }: { status: TaskItem["status"]; waiting?: boolean; paused?: boolean }) {
+export const TaskStatusIcon = memo(function TaskStatusIcon({ status, waiting, paused }: { status: TaskItem["status"]; waiting?: boolean; paused?: boolean }) {
   const t = useTokens();
   const s = useActivityScale();
   const box = (child: React.ReactNode) => (
@@ -195,10 +195,10 @@ export function TaskStatusIcon({ status, waiting, paused }: { status: TaskItem["
   if (waiting) return box(<Icon icon={STATUS_GLYPHS.waiting} size={s.icon} color={t.c.textBase} />);
   const color = status === "running" ? t.c.textStrong : status === "completed" ? t.c.textWeak : status === "error" ? t.c.destructive : t.c.textWeak;
   return box(<AgentLifecycleStatusIcon status={status} size={s.icon} color={color} opacity={status === "canceled" ? 0.5 : status === "completed" ? 0.8 : undefined} />);
-}
+});
 
 /** desktop-ui's `ActivityTaskShimmer`: a top-level task still working shimmers its label. */
-export function ActivityTaskLabel({ task, text, isTopLevel, color }: { task: TaskItem; text: string; isTopLevel: boolean; color: string }) {
+export const ActivityTaskLabel = memo(function ActivityTaskLabel({ task, text, isTopLevel, color }: { task: TaskItem; text: string; isTopLevel: boolean; color: string }) {
   const rowText = useActivityText().row;
   // The shimmer is as wide as its parent at most: a box of its own in the row keeps it from running past the menu's edge.
   if (isTopLevel && isActivityTaskWorking(task))
@@ -212,7 +212,7 @@ export function ActivityTaskLabel({ task, text, isTopLevel, color }: { task: Tas
       {text}
     </text>
   );
-}
+});
 
 const ELAPSED_STILL_GOING_MS = 2 * 60 * 60 * 1000;
 
@@ -335,7 +335,7 @@ export const CompactChildState = memo(function CompactChildState({
 });
 
 /** desktop-ui's `AgentAssistantUpdates`: the newest progress line a running agent reported. */
-export function AgentAssistantUpdates({ messages, max }: { messages: readonly string[]; max?: number }) {
+export const AgentAssistantUpdates = memo(function AgentAssistantUpdates({ messages, max }: { messages: readonly string[]; max?: number }) {
   const t = useT();
   const tk = useTokens();
   const metaText = useActivityText().meta;
@@ -360,4 +360,4 @@ export function AgentAssistantUpdates({ messages, max }: { messages: readonly st
       ))}
     </col>
   );
-}
+});

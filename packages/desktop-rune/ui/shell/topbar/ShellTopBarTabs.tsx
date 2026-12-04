@@ -136,6 +136,15 @@ export const ShellTopBarTabs = memo(function ShellTopBarTabs({ room }: { room: n
     if (shownTabId) void stella.engine.scroll.intoView(`topbar-tab-${shownTabId}`).catch(() => {});
   }, [shownTabId, tabs.length]);
 
+  const displayItemsById = useMemo(() => {
+    const map = new Map<string, (typeof displayItems)[number]>();
+    for (let i = 0; i < displayItems.length; i += 1) {
+      const item = displayItems[i]!;
+      map.set(item.id, item);
+    }
+    return map;
+  }, [displayItems]);
+
   const titleFor = (tab: SidebarTab): string => {
     switch (tab.kind) {
       case "apps": {
@@ -145,7 +154,7 @@ export const ShellTopBarTabs = memo(function ShellTopBarTabs({ room }: { room: n
       }
       case "files": {
         if (!tab.location) return "Files";
-        const item = displayItems.find((d) => d.id === tab.location);
+        const item = displayItemsById.get(tab.location);
         return item?.title || tab.file?.title || fileNameFromDisplayTabId(tab.location);
       }
       default:
@@ -153,7 +162,7 @@ export const ShellTopBarTabs = memo(function ShellTopBarTabs({ room }: { room: n
     }
   };
 
-  const titles = useMemo(() => new Map(tabs.map((tab) => [tab.id, titleFor(tab)])), [tabs, cloudTitles, displayItems]);
+  const titles = useMemo(() => new Map(tabs.map((tab) => [tab.id, titleFor(tab)])), [tabs, cloudTitles, displayItemsById]);
 
   const chatLabelWidth = labelWidths["__chat"] ?? 26;
   const chatFull = Math.ceil(TAB_LEAD + 10 + chatLabelWidth);
@@ -246,7 +255,7 @@ export const ShellTopBarTabs = memo(function ShellTopBarTabs({ room }: { room: n
 
   const renderIcon = (tab: SidebarTab, color: string, hidden: boolean) => {
     if (tab.kind === "files" && tab.location) {
-      const item = displayItems.find((d) => d.id === tab.location);
+      const item = displayItemsById.get(tab.location);
       const kind = item?.kind ?? tab.file?.kind;
       if (kind) return <DisplayTabIcon kind={kind} size={18} color={color} opacity={hidden ? 0 : 1} />;
     }

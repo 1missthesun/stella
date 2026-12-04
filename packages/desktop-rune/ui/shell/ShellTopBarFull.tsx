@@ -63,6 +63,39 @@ const TopBarRightControls = memo(function TopBarRightControls({
   );
 });
 
+const ArrangedTopBar = memo(function ArrangedTopBar({
+  isMac,
+  onSignIn,
+}: {
+  isMac: boolean;
+  onSignIn?: () => void;
+}) {
+  const layout = useLook()?.layout;
+  const arrange = layout?.topBar;
+  const { hasConnectedAccount, isLoading: sessionIsLoading } = useAuthSessionState();
+  if (!arrange) return null;
+  const frame = layout?.topBarFrame ?? { absolute: { left: 0, top: 0, right: 0 }, h: SHELL_TOPBAR_HEIGHT, windowDrag: true };
+  return (
+    <row id="shell-topbar-full" raise={80} {...frame}>
+      {arrange({
+        start: <TopBarLeftControls isMac={isMac} />,
+        center: <ShellTopBarStellaBubble />,
+        end: <TopBarRightControls isMac={isMac} onSignIn={onSignIn} />,
+        controls: {
+          notifications: <NotificationBell align="start" roomy />,
+          schedule: <TopBarScheduleControl roomy align="start" />,
+          update: <ShellTopBarUpdatePill />,
+          stella: <ShellTopBarStellaBubble />,
+          models: <GlobalModelsControl placement="topbar" />,
+          account: <ShellTopBarAccount onSignIn={onSignIn} />,
+          settings: !hasConnectedAccount && !sessionIsLoading ? <SettingsMenuButton /> : null,
+          window: <WindowControls align={isMac ? "start" : "end"} />,
+        },
+      })}
+    </row>
+  );
+});
+
 /**
  * Full-window floating Liquid Glass top bar (`feat/liquid-glass-v66`):
  * - Left: Window controls (macOS only) + paired Notifications & Schedule pill
@@ -72,32 +105,11 @@ const TopBarRightControls = memo(function TopBarRightControls({
 export const ShellTopBarFull = memo(function ShellTopBarFull({ onSignIn }: { onSignIn?: () => void }) {
   const platform = getPlatform();
   const isMac = platform === "darwin";
-  const layout = useLook()?.layout;
-  const arrange = layout?.topBar;
-  const { hasConnectedAccount, isLoading: sessionIsLoading } = useAuthSessionState();
+  const arrange = useLook()?.layout?.topBar;
 
   // A look may arrange the bar its own way, by its three groups or control by control, and say where its container sits; the controls themselves are the same.
   if (arrange) {
-    const frame = layout?.topBarFrame ?? { absolute: { left: 0, top: 0, right: 0 }, h: SHELL_TOPBAR_HEIGHT, windowDrag: true };
-    return (
-      <row id="shell-topbar-full" raise={80} {...frame}>
-        {arrange({
-          start: <TopBarLeftControls isMac={isMac} />,
-          center: <ShellTopBarStellaBubble />,
-          end: <TopBarRightControls isMac={isMac} onSignIn={onSignIn} />,
-          controls: {
-            notifications: <NotificationBell align="start" roomy />,
-            schedule: <TopBarScheduleControl roomy align="start" />,
-            update: <ShellTopBarUpdatePill />,
-            stella: <ShellTopBarStellaBubble />,
-            models: <GlobalModelsControl placement="topbar" />,
-            account: <ShellTopBarAccount onSignIn={onSignIn} />,
-            settings: !hasConnectedAccount && !sessionIsLoading ? <SettingsMenuButton /> : null,
-            window: <WindowControls align={isMac ? "start" : "end"} />,
-          },
-        })}
-      </row>
-    );
+    return <ArrangedTopBar isMac={isMac} onSignIn={onSignIn} />;
   }
 
   return (

@@ -1,7 +1,8 @@
-import type { ComponentType, ReactNode } from "react";
+import { memo, type ComponentType, type ReactNode } from "react";
 import { isDocumentTab, useActiveSidebarSection, useSidebarActiveTabId, useSidebarOpenTabs } from "@/features/workspace-display/sidebar-sections";
 import { FileSidebarTabExistenceReconciler } from "@/shell/sidebar-sections/FileSidebarTabExistenceReconciler";
 import { RetainedSurface } from "../../kit";
+import { DeferredDisplayContent } from "./DeferredDisplayContent";
 import { AppsSection } from "./AppsSection";
 import { BrowserSection } from "./BrowserSection";
 import { UpdatesSection } from "./UpdatesSection";
@@ -25,8 +26,16 @@ function BelowGlass({ children }: { children: ReactNode }) {
   );
 }
 
-/** Each sidebar section stays mounted on the stage, shown when its tab is. */
-export function SidebarSectionBody() {
+const renderAppsSection = () => <AppsSection />;
+const renderBrowserSection = () => (
+  <BelowGlass>
+    <BrowserSection />
+  </BelowGlass>
+);
+const renderUpdatesSection = () => <UpdatesSection />;
+
+/** Each sidebar section defers mounting until first opened, then stays retained on the stage. */
+export const SidebarSectionBody = memo(function SidebarSectionBody() {
   const tabs = useSidebarOpenTabs();
   const activeTabId = useSidebarActiveTabId();
   const activeSection = useActiveSidebarSection();
@@ -46,24 +55,26 @@ export function SidebarSectionBody() {
         );
       })}
       <RetainedSurface id="sidebar-section-apps" active={activeSection === "apps"} layered>
-        <AppsSection />
+        <DeferredDisplayContent render={renderAppsSection} />
       </RetainedSurface>
       <RetainedSurface id="sidebar-section-browser" active={activeSection === "browser"} layered>
-        <BelowGlass>
-          <BrowserSection />
-        </BelowGlass>
+        <DeferredDisplayContent render={renderBrowserSection} />
       </RetainedSurface>
       <RetainedSurface id="sidebar-section-updates" active={activeSection === "updates"} layered>
-        <UpdatesSection />
+        <DeferredDisplayContent render={renderUpdatesSection} />
       </RetainedSurface>
       <RetainedSurface id="sidebar-section-email" active={activeSection === "email"} layered>
-        <BelowGlass>
-          <EmailSection active={activeSection === "email"} />
-        </BelowGlass>
+        <DeferredDisplayContent
+          render={() => (
+            <BelowGlass>
+              <EmailSection active={activeSection === "email"} />
+            </BelowGlass>
+          )}
+        />
       </RetainedSurface>
       <RetainedSurface id="sidebar-section-schedule" active={activeSection === "schedule"} layered>
-        <ScheduleSection active={activeSection === "schedule"} />
+        <DeferredDisplayContent render={() => <ScheduleSection active={activeSection === "schedule"} />} />
       </RetainedSurface>
     </>
   );
-}
+});

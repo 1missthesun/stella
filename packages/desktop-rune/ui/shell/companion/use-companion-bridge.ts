@@ -1,8 +1,14 @@
 import {
+  Fragment,
+  createElement,
+  memo,
+  useCallback,
   useEffect,
   useMemo,
   useRef,
+  useState,
   useSyncExternalStore,
+  type ReactElement,
 } from "react";
 import { toDeviceTime } from "@stella/contracts/server-clock";
 import type { MessageRecord } from "@stella/contracts/local-chat";
@@ -99,16 +105,68 @@ const latestAssistantPreview = (
   return null;
 };
 
-export function useCompanionBridge(conversationId: string | null): void {
+const sameMessagePreview = (
+  a: CompanionMessagePreview | null,
+  b: CompanionMessagePreview | null,
+): boolean =>
+  a === b ||
+  (a !== null &&
+    b !== null &&
+    a.id === b.id &&
+    a.text === b.text &&
+    a.at === b.at &&
+    a.originId === b.originId &&
+    a.replyTo === b.replyTo);
+
+const sameCompanionState = (a: CompanionState | null, b: CompanionState): boolean =>
+  a !== null &&
+  a.conversationId === b.conversationId &&
+  a.isStreaming === b.isStreaming &&
+  a.workState === b.workState &&
+  a.runningAgentCount === b.runningAgentCount &&
+  a.readAloudPlaying === b.readAloudPlaying &&
+  sameMessagePreview(a.latestUser, b.latestUser) &&
+  sameMessagePreview(a.latestAssistant, b.latestAssistant) &&
+  (a.latestAssistant?.streaming ?? false) === (b.latestAssistant?.streaming ?? false);
+
+function useCompanionSendReceiver(): void {
+  const api = window.desktop?.companion;
+  const { conversation } = useChatRuntime();
+  const sendContextlessRef = useRef(conversation.sendContextlessMessage);
+  const sendWithContextRef = useRef(conversation.sendMessageWithContext);
+  sendContextlessRef.current = conversation.sendContextlessMessage;
+  sendWithContextRef.current = conversation.sendMessageWithContext;
+
+  useEffect(() => {
+    if (!api) return;
+    return api.onSendRequested(({ text, attachments }) => {
+      const trimmed = typeof text === "string" ? text.trim() : "";
+      const metadata = { trigger: { source: "companion" } } as const;
+      if (attachments) {
+        void sendWithContextRef.current(
+          trimmed,
+          { window: null, ...attachments },
+          null,
+          undefined,
+          metadata,
+        );
+        return;
+      }
+      if (!trimmed) return;
+      sendContextlessRef.current(trimmed, metadata);
+    });
+  }, [api]);
+}
+
+function useCompanionStatePublisher(
+  conversationId: string | null,
+  companionVisible: boolean,
+  onFirstPublish?: () => void,
+): void {
   const api = window.desktop?.companion;
   const messages = useChatMessages();
   const { conversation } = useChatRuntime();
-  const {
-    tasks,
-    isStreaming,
-    sendContextlessMessage,
-    sendMessageWithContext,
-  } = conversation;
+  const { tasks, isStreaming } = conversation;
   const activeToolName = conversation.streaming.activeToolName ?? null;
 
   const readAloudEnabled = useSyncExternalStore(
@@ -116,8 +174,6 @@ export function useCompanionBridge(conversationId: string | null): void {
     readAloudPrefStore.getSnapshot,
     readAloudPrefStore.getServerSnapshot,
   );
-
-  const companionVisible = useCompanionVisible(false);
 
   const readAloudPlaying =
     useSyncExternalStore(subscribeReadAloudPlaying, isReadAloudPlaying) &&
@@ -161,19 +217,29 @@ export function useCompanionBridge(conversationId: string | null): void {
 
   const latestRef = useRef(snapshot);
   latestRef.current = snapshot;
-  const lastSentRef = useRef<string>("");
+  const lastSentRef = useRef<CompanionState | null>(null);
+  const wasVisibleRef = useRef(companionVisible);
   const timerRef = useRef<number | null>(null);
+  const onFirstPublishRef = useRef(onFirstPublish);
+  onFirstPublishRef.current = onFirstPublish;
 
   useEffect(() => {
+    const becameVisible = !wasVisibleRef.current && companionVisible;
+    wasVisibleRef.current = companionVisible;
     if (!api) return;
-    const serialized = JSON.stringify(snapshot);
-    if (serialized === lastSentRef.current) return;
+    if (sameCompanionState(lastSentRef.current, snapshot)) return;
     const publish = () => {
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
       const current = latestRef.current;
-      lastSentRef.current = JSON.stringify(current);
+      const first = lastSentRef.current === null;
+      lastSentRef.current = current;
       api.publishState(current);
+      if (first) onFirstPublishRef.current?.();
     };
-    if (!lastSentRef.current) {
+    if (lastSentRef.current === null || becameVisible) {
       publish();
       return;
     }
@@ -191,33 +257,58 @@ export function useCompanionBridge(conversationId: string | null): void {
     },
     [],
   );
-
-  useEffect(() => {
-    if (!api) return;
-    return api.onSendRequested(({ text, attachments }) => {
-      const trimmed = typeof text === "string" ? text.trim() : "";
-      const metadata = { trigger: { source: "companion" } } as const;
-      if (attachments) {
-        void sendMessageWithContext(
-          trimmed,
-          { window: null, ...attachments },
-          null,
-          undefined,
-          metadata,
-        );
-        return;
-      }
-      if (!trimmed) return;
-      sendContextlessMessage(trimmed, metadata);
-    });
-  }, [api, sendContextlessMessage, sendMessageWithContext]);
 }
 
-export function CompanionBridge({
+export function useCompanionBridge(conversationId: string | null): void {
+  const companionVisible = useCompanionVisible(false);
+  // Register the send receiver before the state publisher so `onSendRequested` is bound
+  // before the initial `publishState` marks this window ready and flushes queued sends.
+  useCompanionSendReceiver();
+  useCompanionStatePublisher(conversationId, companionVisible);
+}
+
+const CompanionSendReceiver = memo(function CompanionSendReceiver(): null {
+  useCompanionSendReceiver();
+  return null;
+});
+
+const CompanionStatePublisher = memo(function CompanionStatePublisher({
+  conversationId,
+  companionVisible,
+  onFirstPublish,
+}: {
+  conversationId: string | null;
+  companionVisible: boolean;
+  onFirstPublish: () => void;
+}): null {
+  useCompanionStatePublisher(conversationId, companionVisible, onFirstPublish);
+  return null;
+});
+
+/**
+ * Keeps the companion send listener continuously mounted (and registered before the first
+ * ready publish) so sends during show transitions or across hides never drop, while gating
+ * message preview / markdown stripping / state publishing on `companionVisible` (plus one
+ * initial boot publish so main marks this window ready and flushes any queued sends).
+ */
+export const CompanionBridge = memo(function CompanionBridge({
   conversationId,
 }: {
   conversationId: string | null;
-}): null {
-  useCompanionBridge(conversationId);
-  return null;
-}
+}): ReactElement {
+  const companionVisible = useCompanionVisible(false);
+  const [bootPublished, setBootPublished] = useState(false);
+  const handleFirstPublish = useCallback(() => setBootPublished(true), []);
+  return createElement(
+    Fragment,
+    null,
+    createElement(CompanionSendReceiver, null),
+    companionVisible || !bootPublished
+      ? createElement(CompanionStatePublisher, {
+          conversationId,
+          companionVisible,
+          onFirstPublish: handleFirstPublish,
+        })
+      : null,
+  );
+});

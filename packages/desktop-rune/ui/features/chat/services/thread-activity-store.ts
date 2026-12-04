@@ -81,6 +81,7 @@ type ThreadActivityEntry = {
   hasHydrated: boolean;
   loading: Promise<void> | null;
   pendingRefetch: boolean;
+  lastRefreshStartedAt: number;
   refreshTimer: { id: number; due: number } | null;
   retryTimer: number | null;
   retryAttempt: number;
@@ -121,31 +122,118 @@ export const getRetainedThreadActivitySnapshot = (
   return { records: records.slice(), hasLoaded: false, error: null };
 };
 
-const recordsSignature = (records: ThreadActivityRecord[]): string =>
-  records
-    .map(
-      (record) =>
-        `${record.threadId}\u0000${record.source}\u0000${record.parentAgentId ?? ""}\u0000${record.status}\u0000${record.attemptGeneration ?? 0}\u0000${record.recordRevision ?? 0}\u0000${record.updatedAt}\u0000${record.description}\u0000${record.rootRunId ?? ""}\u0000${JSON.stringify(record.modelConfigSnapshot ?? null)}\u0000${record.assistantMessagesUpdatedSequence ?? ""}\u0000${JSON.stringify(record.assistantMessages ?? [])}\u0000${record.waitingFor ?? ""}\u0000${JSON.stringify(record.paused ?? null)}\u0000${record.longCall ? `${record.longCall.tool}@${record.longCall.since}` : ""}`,
-    )
-    .join("\n");
+const deepEqualValue = (a: unknown, b: unknown): boolean => {
+  if (Object.is(a, b)) return true;
+  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) {
+    return false;
+  }
+  if (Array.isArray(a)) {
+    if (!Array.isArray(b) || a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i += 1) {
+      if (!deepEqualValue(a[i], b[i])) return false;
+    }
+    return true;
+  }
+  if (Array.isArray(b)) return false;
+  const aObj = a as Record<string, unknown>;
+  const bObj = b as Record<string, unknown>;
+  const aKeys = Object.keys(aObj);
+  const bKeys = Object.keys(bObj);
+  let aDefined = 0;
+  for (let i = 0; i < aKeys.length; i += 1) {
+    const key = aKeys[i]!;
+    const aVal = aObj[key];
+    if (aVal === undefined) continue;
+    aDefined += 1;
+    if (!deepEqualValue(aVal, bObj[key])) return false;
+  }
+  let bDefined = 0;
+  for (let i = 0; i < bKeys.length; i += 1) {
+    if (bObj[bKeys[i]!] !== undefined) bDefined += 1;
+  }
+  return aDefined === bDefined;
+};
+
+/** Lossless record equality: fast-paths hot primitive fields, then checks every own key. */
+const sameActivityRecord = (
+  a: ThreadActivityRecord,
+  b: ThreadActivityRecord,
+): boolean => {
+  if (a === b) return true;
+  if (
+    a.threadId !== b.threadId ||
+    a.status !== b.status ||
+    a.updatedAt !== b.updatedAt ||
+    a.startedAt !== b.startedAt ||
+    a.completedAt !== b.completedAt ||
+    a.description !== b.description ||
+    a.waitingFor !== b.waitingFor ||
+    a.recordRevision !== b.recordRevision ||
+    a.attemptGeneration !== b.attemptGeneration ||
+    a.assistantMessagesUpdatedSequence !== b.assistantMessagesUpdatedSequence ||
+    a.assistantMessagesUpdatedAt !== b.assistantMessagesUpdatedAt ||
+    a.result !== b.result ||
+    a.error !== b.error ||
+    a.source !== b.source ||
+    a.parentAgentId !== b.parentAgentId ||
+    a.rootRunId !== b.rootRunId
+  ) {
+    return false;
+  }
+  return deepEqualValue(a, b);
+};
+
+/**
+ * Reconciles fresh IPC records against the previous map, preserving exact object references for
+ * unchanged records without mutating any cached record.
+ */
+const reconcileRecords = (
+  prevRecords: readonly ThreadActivityRecord[],
+  prevById: ReadonlyMap<string, ThreadActivityRecord>,
+  nextRecords: ThreadActivityRecord[],
+): { records: ThreadActivityRecord[]; changed: boolean } => {
+  let allSame = prevRecords.length === nextRecords.length;
+  const merged = new Array<ThreadActivityRecord>(nextRecords.length);
+  for (let i = 0; i < nextRecords.length; i += 1) {
+    const incoming = nextRecords[i]!;
+    const existing = prevById.get(incoming.threadId);
+    const chosen = existing && sameActivityRecord(existing, incoming) ? existing : incoming;
+    merged[i] = chosen;
+    if (allSame && prevRecords[i] !== chosen) {
+      allSame = false;
+    }
+  }
+  return allSame
+    ? { records: prevRecords as ThreadActivityRecord[], changed: false }
+    : { records: merged, changed: true };
+};
 
 const setSnapshot = (
   entry: ThreadActivityEntry,
   snapshot: ThreadActivitySnapshot,
 ) => {
+  const prevById = entry.recordsByThreadId;
+  const prevHasLoaded = entry.snapshot.hasLoaded;
   entry.snapshot = snapshot;
-  entry.recordsByThreadId = new Map(
-    snapshot.records.map((record) => [record.threadId, record]),
-  );
+  const nextById = new Map<string, ThreadActivityRecord>();
+  for (let i = 0; i < snapshot.records.length; i += 1) {
+    const record = snapshot.records[i]!;
+    nextById.set(record.threadId, record);
+  }
+  entry.recordsByThreadId = nextById;
   if (snapshot.hasLoaded && !snapshot.error) {
     retainRecords(entry.conversationId, snapshot.records);
   }
   for (const listener of entry.listeners) {
-    listener({ ...snapshot });
+    listener(snapshot);
   }
   for (const [threadId, listeners] of entry.recordListeners) {
-    const record = entry.recordsByThreadId.get(threadId) ?? null;
-    for (const listener of listeners) listener(record, snapshot.hasLoaded);
+    const prevRecord = prevById.get(threadId) ?? null;
+    const nextRecord = nextById.get(threadId) ?? null;
+    if (prevRecord === nextRecord && prevHasLoaded === snapshot.hasLoaded) {
+      continue;
+    }
+    for (const listener of listeners) listener(nextRecord, snapshot.hasLoaded);
   }
 };
 
@@ -165,6 +253,7 @@ const refreshEntry = (entry: ThreadActivityEntry): Promise<void> => {
   }
   const requestGeneration = ++entry.requestGeneration;
   entry.pendingRefetch = false;
+  entry.lastRefreshStartedAt = performance.now();
   if (entry.retryTimer !== null) {
     window.clearTimeout(entry.retryTimer);
     entry.retryTimer = null;
@@ -177,16 +266,20 @@ const refreshEntry = (entry: ThreadActivityEntry): Promise<void> => {
       entry.hasHydrated = true;
       entry.retryAttempt = 0;
       if (piAgentsRunning.has(entry.conversationId)) scheduleRefresh(entry, PI_AGENT_POLL_MS);
+      const reconciled = reconcileRecords(
+        entry.snapshot.records,
+        entry.recordsByThreadId,
+        records,
+      );
       if (
         entry.snapshot.hasLoaded &&
         !entry.snapshot.error &&
-        recordsSignature(records) ===
-          recordsSignature(entry.snapshot.records)
+        !reconciled.changed
       ) {
         return;
       }
       setSnapshot(entry, {
-        records: records,
+        records: reconciled.records,
         hasLoaded: true,
         error: null,
       });
@@ -228,7 +321,14 @@ const refreshEntry = (entry: ThreadActivityEntry): Promise<void> => {
       entry.loading = null;
       if (entry.pendingRefetch) {
         entry.pendingRefetch = false;
-        void refreshEntry(entry);
+        if (entry.listeners.size > 0 || entry.recordListeners.size > 0) {
+          const remaining = PUSH_REFRESH_DEBOUNCE_MS - (performance.now() - entry.lastRefreshStartedAt);
+          if (remaining <= 0) {
+            void refreshEntry(entry);
+          } else {
+            scheduleRefresh(entry, remaining, true);
+          }
+        }
       }
     });
   return entry.loading;
@@ -251,7 +351,28 @@ function scheduleRefresh(entry: ThreadActivityEntry, delay: number, advance = fa
 
 const handleThreadActivityUpdated = (conversationId: string, reported: boolean) => {
   const entry = entries.get(conversationId);
-  if (entry) scheduleRefresh(entry, PUSH_REFRESH_DEBOUNCE_MS, reported);
+  if (!entry) return;
+  if (!reported) {
+    scheduleRefresh(entry, PUSH_REFRESH_DEBOUNCE_MS, false);
+    return;
+  }
+  // Leading-edge + trailing-edge coalescing for explicit agent changes and reports:
+  // when idle past the coalesce window, fetch immediately so start/finish/progress
+  // lands without a 120 ms artificial wait; bursts within the window still coalesce.
+  if (entry.loading) {
+    entry.pendingRefetch = true;
+    return;
+  }
+  const remaining = PUSH_REFRESH_DEBOUNCE_MS - (performance.now() - entry.lastRefreshStartedAt);
+  if (remaining <= 0) {
+    if (entry.refreshTimer !== null) {
+      window.clearTimeout(entry.refreshTimer.id);
+      entry.refreshTimer = null;
+    }
+    void refreshEntry(entry);
+    return;
+  }
+  scheduleRefresh(entry, remaining, true);
 };
 
 let runtimeReady = true;
@@ -306,6 +427,7 @@ export const subscribeToThreadActivity = (
       hasHydrated: false,
       loading: null,
       pendingRefetch: false,
+      lastRefreshStartedAt: Number.NEGATIVE_INFINITY,
       refreshTimer: null,
       retryTimer: null,
       retryAttempt: 0,
@@ -318,7 +440,7 @@ export const subscribeToThreadActivity = (
     materializeAggregateSnapshot(entry);
   }
   entry.listeners.add(listener);
-  listener({ ...entry.snapshot });
+  listener(entry.snapshot);
   if (!entry.hasHydrated && !entry.loading) void refreshEntry(entry);
 
   return () => {
@@ -360,6 +482,7 @@ export const subscribeToThreadActivityRecord = (
       hasHydrated: false,
       loading: null,
       pendingRefetch: false,
+      lastRefreshStartedAt: Number.NEGATIVE_INFINITY,
       refreshTimer: null,
       retryTimer: null,
       retryAttempt: 0,

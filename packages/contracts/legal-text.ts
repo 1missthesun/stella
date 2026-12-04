@@ -16,7 +16,7 @@ Anonymous usage counts. Unless you turn off "Send anonymous usage counts" in Set
 
 export const LEGAL_TITLES: Record<LegalDocument, string> = { terms: "Terms of Service", privacy: "Privacy Policy" };
 export const LEGAL_LAST_UPDATED = "November 22, 2026";
-export const PRIVACY_LAST_UPDATED = "December 3, 2026";
+export const PRIVACY_LAST_UPDATED = "December 4, 2026";
 
 export const TERMS_OF_SERVICE = `Stella — FROMYOU, LLC
 Last updated: November 30, 2026
@@ -243,7 +243,7 @@ Using an AI feature sends the content needed for that feature to the selected AI
 
 The content can include your prompt, attachments and images, relevant conversation and memory, instructions, tool descriptions, file or screen content, tool results, audio, and model output. When you use hosted features, Stella's infrastructure can process these inputs and outputs to route work, synchronize clients, record history, and deliver the feature.
 
-• Stella-managed models: requests go through our hosted infrastructure and the gateway or model provider used for that request.
+• Stella-managed models: requests go through our hosted infrastructure and the gateway or model provider used for that request. When you use Stella's built-in model without signing in, your messages are processed by Meta and may be used by Meta to improve its models; signing in to a Stella account, or using your own Claude, ChatGPT, or Gemini plan, avoids that.
 • Your API keys: supported direct-device routes send requests to the chosen provider without our managed inference relay. Account-configured keys and cloud routes can instead be stored in Stella's credential infrastructure and used through our backend or model gateway. BYOK does not always mean local storage or a direct-device request. Without an account, the desktop app uses only direct routes.
 • Claude and ChatGPT logins: the appropriate engine provider processes the session context and results. Credential availability depends on execution location. When you are signed in, conversation and engine-session records can still sync to Stella's hosted service.
 • Local models: requests go to the model runtime you run or configure, not to FROMYOU.

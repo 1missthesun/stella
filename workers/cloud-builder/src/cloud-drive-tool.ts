@@ -5,7 +5,7 @@ import {
   DRIVE_TOOL_PARAMETERS,
   DRIVE_TOOL_REPLAY,
 } from "@stella/runtime/kernel/tools/defs/drive-def.js";
-import type { DriveFile } from "@stella/contracts/backend/drive";
+import { runDriveList, type DriveListPage } from "@stella/runtime/kernel/tools/defs/drive-list-action.js";
 import {
   DRIVE_TRASH_ACTIONS,
   runDriveTrashAction,
@@ -14,17 +14,12 @@ import {
 import type { CloudCodeSourceAgentTool } from "./cloud-code-tool.js";
 import { WORLD_ROOT } from "./workspace.js";
 
-const DEFAULT_LIST_LIMIT = 50;
-const MAX_LIST_LIMIT = 200;
 
 const failure = (message: string) => ({
   content: [{ type: "text" as const, text: message }],
   details: null,
   isError: true,
 });
-
-const describe = (file: DriveFile): string =>
-  `${file.path} (${file.contentType}, ${file.sizeBytes} bytes, ${file.source})`;
 
 export type CloudDriveToolOptions = Readonly<{
   ownerInternal: (name: string, args: unknown) => Promise<unknown>;
@@ -61,44 +56,10 @@ export const createCloudDriveTool = (
           : failure(outcome.error);
       }
       if (action === "list") {
-        const prefix =
-          typeof args.prefix === "string" && args.prefix.trim()
-            ? args.prefix.trim()
-            : undefined;
-        const requested = Number(args.limit);
-        const limit = Number.isFinite(requested)
-          ? Math.min(Math.max(Math.trunc(requested), 1), MAX_LIST_LIMIT)
-          : DEFAULT_LIST_LIMIT;
-        const { files } = (await options.ownerInternal("drive.list", {
-          ...(prefix ? { prefix } : {}),
-          limit,
-        })) as { files: DriveFile[] };
-        if (files.length === 0) {
-          return {
-            content: [
-              {
-                type: "text" as const,
-                text: prefix
-                  ? `No files in the user's drive under ${prefix}.`
-                  : "The user's drive is empty.",
-              },
-            ],
-            details: { files: [] },
-          };
-        }
-        return {
-          content: [
-            {
-              type: "text" as const,
-              text: [
-                `${files.length} file(s) in the user's drive${prefix ? ` under ${prefix}` : ""}:`,
-                ...files.map((file) => `- ${describe(file)}`),
-                "Use drive fetch with one of these paths to get a path to Read.",
-              ].join("\n"),
-            },
-          ],
-          details: { files },
-        };
+        const outcome = await runDriveList(args, async (listArgs) => (await options.ownerInternal("drive.list", listArgs)) as DriveListPage);
+        return outcome.ok
+          ? { content: [{ type: "text" as const, text: `${outcome.text}${outcome.details.files.length > 0 ? "\nUse drive fetch with one of these paths to get a path to Read." : ""}` }], details: outcome.details }
+          : failure(outcome.error);
       }
 
       const drivePath = typeof args.path === "string" ? args.path.trim() : "";

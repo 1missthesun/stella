@@ -6,8 +6,6 @@ import { pipeline } from "node:stream/promises";
 import type { ReadableStream as WebReadableStream } from "node:stream/web";
 
 import { BackendClient, backendTokenSubject } from "@stella/contracts/backend/client";
-import type { DriveFile } from "@stella/contracts/backend/drive";
-import { userFacingDriveFiles } from "@stella/contracts/drive-hidden-paths";
 import type { ToolDefinition, ToolContext, ToolResult } from "../types.js";
 import {
   DRIVE_TOOL_DESCRIPTION,
@@ -15,11 +13,12 @@ import {
   DRIVE_TOOL_PARAMETERS,
   DRIVE_TOOL_REPLAY,
 } from "./drive-def.js";
+import { runDriveList, type DriveListArgs, type DriveListPage } from "./drive-list-action.js";
 import { DRIVE_TRASH_ACTIONS, runDriveTrashAction, type DriveTrashActions } from "./drive-trash-actions.js";
 
 /** The Drive calls this tool makes, answered by the account (`drive.*` owner calls). */
 type DriveCalls = {
-  list: (args: { prefix?: string; limit: number }) => Promise<{ files: DriveFile[] }>;
+  list: (args: DriveListArgs) => Promise<DriveListPage>;
   fileUrl: (args: { path: string }) => Promise<{ path: string; name: string; url: string; version?: string; sizeBytes: number; contentType: string }>;
   moveToTrash: (paths: string[]) => ReturnType<DriveTrashActions["moveToTrash"]>;
   trash: (limit: number) => ReturnType<DriveTrashActions["trash"]>;
@@ -50,7 +49,7 @@ const driveCalls = (
       scope,
       dispose: () => {},
       calls: {
-        list: async (args) => (await call("drive.list", args)) as { files: DriveFile[] },
+        list: async (args) => (await call("drive.list", args)) as DriveListPage,
         fileUrl: async (args) => (await call("drive.fileUrl", args)) as Awaited<ReturnType<DriveCalls["fileUrl"]>>,
         moveToTrash: async (paths) => (await call("drive.moveToTrash", { paths })) as Awaited<ReturnType<DriveCalls["moveToTrash"]>>,
         trash: async (limit) => (await call("drive.trash", { limit })) as Awaited<ReturnType<DriveCalls["trash"]>>,
@@ -79,13 +78,8 @@ const driveCalls = (
 };
 
 const MAX_FETCH_BYTES = 50 * 1024 * 1024;
-const DEFAULT_LIST_LIMIT = 50;
-const MAX_LIST_LIMIT = 200;
 
 const failure = (message: string): ToolResult => ({ error: message });
-
-const describe = (file: DriveFile): string =>
-  `${file.path} (${file.contentType}, ${file.sizeBytes} bytes, ${file.source})`;
 
 const canonicalCacheDir = (context: ToolContext): string | null =>
   context.stellaDataDir
@@ -281,33 +275,8 @@ export const createDriveTool = (
         return outcome.ok ? { result: outcome.text, details: outcome.details } : failure(outcome.error);
       }
       if (action === "list") {
-        const prefix =
-          typeof input.prefix === "string" && input.prefix.trim()
-            ? input.prefix.trim()
-            : undefined;
-        const requested = Number(input.limit);
-        const limit = Number.isFinite(requested)
-          ? Math.min(Math.max(Math.trunc(requested), 1), MAX_LIST_LIMIT)
-          : DEFAULT_LIST_LIMIT;
-        const listed = await calls.list({
-          ...(prefix ? { prefix } : {}),
-          limit,
-        });
-        const files = userFacingDriveFiles(listed.files, prefix);
-        if (files.length === 0) {
-          return {
-            result: prefix
-              ? `No files in the user's drive under ${prefix}.`
-              : "The user's drive is empty.",
-          };
-        }
-        return {
-          result: [
-            `${files.length} file(s) in the user's drive${prefix ? ` under ${prefix}` : ""}:`,
-            ...files.map((file) => `- ${describe(file)}`),
-          ].join("\n"),
-          details: { files },
-        };
+        const outcome = await runDriveList(input as Record<string, unknown>, calls.list);
+        return outcome.ok ? { result: outcome.text, details: outcome.details } : failure(outcome.error);
       }
 
       const drivePath =

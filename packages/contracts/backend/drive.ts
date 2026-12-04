@@ -186,7 +186,8 @@ export type DriveCalls = {
   };
   "drive.list": {
     /** `after`: with a prefix, the paths past it: the last path of the page before, or a folder path ending in `/`, whose files it skips. */
-    args: { prefix?: string; limit?: number; after?: string };
+    /** `order: "path"`: the whole drive in path order, so it pages with `after` (a prefix or `after` implies it). */
+    args: { prefix?: string; limit?: number; after?: string; order?: "path" };
     /** `more`: files past this page (a backend from before it was added leaves it out). */
     result: { files: DriveFile[]; more?: boolean };
   };

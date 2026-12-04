@@ -3,7 +3,7 @@
  * point order (not JavaScript's UTF-16 order: `📷` sorts after `￿` here).
  */
 
-const compareCodePoints = (a: string, b: string): number => {
+export const compareCodePoints = (a: string, b: string): number => {
   let i = 0;
   let j = 0;
   while (i < a.length && j < b.length) {

@@ -72,6 +72,7 @@ import {
 import { CODE_WAKE_PATH } from "@stella/executor-cloud/code-wake-protocol";
 import { issueCodeWakeCapability } from "../code-wake-capability.js";
 import { conversationWorldName } from "../slack/scope.js";
+import { takeBrokerCallCounts } from "./turn-broker.js";
 import { isSlackConversationId } from "../slack/conversation-id.js";
 import { slackSkillCatalog } from "../slack/workspace.js";
 import {
@@ -1203,6 +1204,7 @@ const completeAgentTurn = async (
     threadId: turn.threadId,
     ok: result.ok,
     wallClockMs,
+    ...takeBrokerCallCounts(turn.turnId),
   });
   emitCloudTurnTelemetry(host.ctx, host.env, turn, {
     type: "cloud.turn",

@@ -1,7 +1,7 @@
 export const DRIVE_TOOL_NAME = "drive";
 
 export const DRIVE_TOOL_DESCRIPTION =
-  "Read and tidy the user's Stella Drive — the files they uploaded from any device and the files agents saved there. `list` finds files by drive path; `fetch` puts one on this machine and returns an absolute path to Read. Attachments on the current turn are already provided to you, so use this for a file nobody handed you: something attached earlier in the conversation, or saved by previous work. `delete` moves files or folders (a folder with everything in it) to Recently deleted, where the user can restore them for 30 days; links shared to them stop working at once. Delete only what the user asked to remove, and before deleting say exactly what will go (the paths, and how many files a folder holds) unless they named it themselves. `deleted` lists Recently deleted; `restore` puts an entry back by its id. It cannot write or move files.";
+  "Read and tidy the user's Stella Drive — the files they uploaded from any device and the files agents saved there. `list` finds files by drive path, with size and dates, and pages with a cursor (`all` lists the whole drive); `fetch` puts one on this machine and returns an absolute path to Read. Attachments on the current turn are already provided to you, so use this for a file nobody handed you: something attached earlier in the conversation, or saved by previous work. `delete` moves files or folders (a folder with everything in it) to Recently deleted, where the user can restore them for 30 days; links shared to them stop working at once. Delete only what the user asked to remove, and before deleting say exactly what will go (the paths, and how many files a folder holds) unless they named it themselves. `deleted` lists Recently deleted; `restore` puts an entry back by its id. It cannot write or move files.";
 
 export const DRIVE_TOOL_PARAMETERS: Record<string, unknown> = {
   type: "object",
@@ -29,9 +29,17 @@ export const DRIVE_TOOL_PARAMETERS: Record<string, unknown> = {
     prefix: {
       type: "string",
       description:
-        "list: restrict to a drive folder (`uploads/`). Omit to list newest first across the whole drive.",
+        "list: one drive folder and everything under it (`uploads/`), in path order, paged. Omit it (and all) for the newest files across the whole drive.",
     },
-    limit: { type: "number", description: "list and deleted: how many rows, default 50." },
+    all: {
+      type: "boolean",
+      description: "list: every file in the drive, in path order, paged (up to 500 a page). Use this for a full listing, never a walk of each folder.",
+    },
+    cursor: {
+      type: "string",
+      description: "list: the cursor the previous page returned, to get the next page (it keeps that page's folder).",
+    },
+    limit: { type: "number", description: "list and deleted: how many rows (list: up to 500; default 500 when paging, 50 otherwise)." },
   },
   required: ["action"],
 };

@@ -5,6 +5,7 @@ on:
     branches: [master]
     paths:
       - "launcher/**"
+      - "packages/desktop-rune/engine/linux-build/**"
       - ".github/workflows/build-launchers.yml"
       - ".github/scripts/update-links-check.ps1"
       - "packages/desktop/scripts/check-update-links.mjs"

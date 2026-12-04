@@ -55,11 +55,15 @@ if ! "$runtime" image inspect "$image" >/dev/null 2>&1; then
 fi
 
 # Runs as the caller, so everything written to the checkout and the cache stays theirs.
+# Podman: the caller's own uid inside, and bind mounts relabelled (:z) so SELinux (Fedora) lets the
+# container use them.
+mount_opt=""
+[ "$runtime" = podman ] && mount_opt=":z"
 run() {
   local userns=()
   [ "$runtime" = podman ] && userns=(--userns=keep-id)
   "$runtime" run --rm --init ${platform[@]+"${platform[@]}"} ${userns[@]+"${userns[@]}"} --user "$(id -u):$(id -g)" \
-    -e HOME=/tmp/home -v "$repo:$repo" -w "$repo" "$@"
+    -e HOME=/tmp/home -v "$repo:$repo$mount_opt" -w "$repo" "$@"
 }
 
 # The highest GLIBC_x.y a binary requires, weak references (optional symbols) left out.
@@ -107,7 +111,7 @@ CARGO_HOME="$cache/cargo" CARGO_NET_GIT_FETCH_WITH_CLI=true "$host_cargo" fetch 
 container_env=(-e CARGO_HOME="$cache/cargo" -e RUSTUP_HOME="$cache/rustup" -e CARGO_TARGET_DIR="$target"
   -e CARGO_NET_OFFLINE=true -e CARGO_TERM_COLOR="${CARGO_TERM_COLOR:-auto}")
 [ -n "${CARGO_BUILD_JOBS:-}" ] && container_env+=(-e CARGO_BUILD_JOBS)
-mounts=(-v "$cache:$cache" -v "$target:$target")
+mounts=(-v "$cache:$cache$mount_opt" -v "$target:$target$mount_opt")
 run "${container_env[@]}" "${mounts[@]}" -w "$engine" "$image" bash -euo pipefail -c '
   export PATH="$CARGO_HOME/bin:$PATH"
   if ! command -v rustup >/dev/null; then

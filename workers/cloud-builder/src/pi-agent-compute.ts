@@ -51,7 +51,7 @@ export type PiComputeHost = {
   env: PiComputeEnv;
   storage: DurableObjectStorage;
   log(event: string, fields: Record<string, unknown>): void;
-  /** Takes the owner's running spare agent container for a new agent thread, and starts booting the next one. */
+  /** Takes the owner's running spare agent container for a new agent thread. */
   claimAgentSpare?(
     owner: PiComputeOwner,
     threadId: string,

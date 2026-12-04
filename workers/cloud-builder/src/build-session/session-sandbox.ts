@@ -218,9 +218,9 @@ const agentSpareSleepAfterMs = (env: Pick<Env, "AGENT_SPARE_IDLE_TIMEOUT_MS">): 
 };
 
 /** What woke an owner's spare, in `agent_spare_prepared`, so its cost can be split by path. */
-export type AgentSpareSource = "claim" | "orchestrator_prewarm" | "orchestrator_claim" | "pi_composer" | "pi_turn" | "pi_claim";
+export type AgentSpareSource = "orchestrator_prewarm" | "orchestrator_claim" | "pi_composer" | "pi_turn";
 
-const PI_AGENT_SPARE_SOURCES: readonly AgentSpareSource[] = ["pi_composer", "pi_turn", "pi_claim"];
+const PI_AGENT_SPARE_SOURCES: readonly AgentSpareSource[] = ["pi_composer", "pi_turn"];
 
 /**
  * A spare boots into the owner's personal world, so only a turn of that same world may take it. A Slack crew's
@@ -240,12 +240,6 @@ const turnWorkIsSpareWorld = async (
   }
 };
 
-/**
- * Sources that come from a real turn (a task or orchestrator turn starting). The rest come from a composer while the
- * user types, which alone may keep a spare awake only for a while after the owner's last real turn.
- */
-const TURN_AGENT_SPARE_SOURCES: readonly AgentSpareSource[] = ["claim", "orchestrator_claim", "pi_turn", "pi_claim"];
-
 type ReservedAgentSpare = {
   sandboxId: string;
   threadId?: string;
@@ -259,24 +253,15 @@ const AGENT_SPARE_BOOT_DEADLINE_MS = 25_000;
 
 /**
  * Names the owner's spare: null while spares are off, or for an owner whose plan has no cloud containers or who has
- * not run a cloud agent lately (the owner gate decides).
+ * not started a cloud task lately (the owner gate decides; chat turns and typing alone never qualify).
  */
-const reserveAgentSpare = async (
-  env: Env,
-  ownerId: string,
-  source: AgentSpareSource,
-): Promise<ReservedAgentSpare | null> => {
+const reserveAgentSpare = async (env: Env, ownerId: string): Promise<ReservedAgentSpare | null> => {
   if (env.AGENT_SPARES !== "1") return null;
-  const capped = containerCapsEnabled(env);
-  if (capped && cloudAgentCaps(env).maxConcurrent === 1) return null;
+  if (containerCapsEnabled(env) && cloudAgentCaps(env).maxConcurrent === 1) return null;
   const reserved = await ownerGateStub(env.OWNER_GATES, ownerId)
     .reserveAgentSpare({
       candidate: await agentSandboxId(ownerId, `spare:${crypto.randomUUID()}`),
       threadId: newAgentThreadId(),
-      turn: TURN_AGENT_SPARE_SOURCES.includes(source),
-      // On capped/self-hosted servers, do not speculatively boot an idle spare on a first-ever
-      // Claude turn before the owner has actually used an agent container.
-      ...(source === "orchestrator_claim" && !capped ? { orchestratorActive: true } : {}),
     })
     .catch(() => null);
   return reserved ?? null;
@@ -339,6 +324,7 @@ const bootAgentSpare = async (
     }
     log("info", "agent_spare_prepared", {
       sandbox: sandboxId.slice(0, 16),
+      ownerId,
       source,
       alreadyRunning: true,
       startMs: Math.round(performance.now() - started),
@@ -572,6 +558,7 @@ const bootAgentSpare = async (
   }
   log("info", "agent_spare_prepared", {
     sandbox: sandboxId.slice(0, 16),
+    ownerId,
     source,
     alreadyRunning: false,
     worldMaterialized,
@@ -592,7 +579,7 @@ export const prepareAgentSpare = async (
   ownerId: string,
   source: AgentSpareSource,
 ): Promise<void> => {
-  const reserved = await reserveAgentSpare(env, ownerId, source);
+  const reserved = await reserveAgentSpare(env, ownerId);
   if (reserved) await bootAgentSpare(env, ownerId, reserved, source);
 };
 
@@ -600,7 +587,8 @@ export const prepareAgentSpare = async (
  * An orchestrator whose own container isn't running takes the owner's spare, instead of waiting for Cloudflare to
  * place, pull and boot one (often 10-25 s on a machine without the owner's snapshot). Its state lives in its turn
  * checkpoints, not the container, so any warm container of the owner's world serves it. The caller pins the thread to
- * the spare it got; the next spare starts booting either way, for the task the orchestrator is likely to start.
+ * the spare it got; for an owner who started a cloud task lately, the next spare starts booting either way, for the
+ * task the orchestrator is likely to start.
  */
 export const claimOrchestratorSpare = async (
   host: Pick<SessionSandboxHost, "ctx" | "env">,
@@ -647,9 +635,8 @@ export const claimOrchestratorSpare = async (
   const claimed = await ownerGateStub(host.env.OWNER_GATES, turn.ownerId)
     .claimAgentSpareLease({ requireReady: true })
     .catch(() => null);
-  // Only a real turn (one with a turn id) counts as owner activity; a composer prewarm that woke an asleep
-  // orchestrator must not keep the next spare going on its own. On capped servers, defer booting a speculative
-  // spare when the foreground orchestrator still has to cold-start its own container.
+  // The owner gate boots it only for an owner who started a cloud task lately. On capped servers, defer booting a
+  // speculative spare when the foreground orchestrator still has to cold-start its own container.
   if (!containerCapsEnabled(host.env) || claimed !== null) {
     host.ctx.waitUntil(
       prepareAgentSpare(
@@ -727,8 +714,8 @@ export const pinThreadToSpare = async (
   });
 
 /**
- * The owner's spare for a new agent thread's first turn, when one fits it. The caller settles the claim with
- * `settleAgentSpareClaim` once admission decides where the turn runs.
+ * The owner's spare for a new agent thread's first turn, when one fits it. Admission confirms the claim once the turn
+ * runs in it, or returns it.
  */
 export const claimAgentSpare = async (
   host: Pick<SessionSandboxHost, "ctx" | "env">,
@@ -772,24 +759,6 @@ export const claimAgentSpare = async (
     });
   }
   return claimed;
-};
-
-/**
- * Settles an agent thread's spare claim after admission: a used spare (or none to claim) starts the next one booting;
- * a claimed spare the turn did not use goes back to the owner.
- */
-export const settleAgentSpareClaim = (
-  host: Pick<SessionSandboxHost, "ctx" | "env">,
-  ownerId: string,
-  claimed: AgentSpareClaim | null,
-  used: boolean,
-): void => {
-  host.ctx.waitUntil(
-    (claimed && !used
-      ? returnAgentSpare(host.env, ownerId, claimed)
-      : prepareAgentSpare(host.env, ownerId, "claim")
-    ).catch(() => undefined),
-  );
 };
 
 const AGENT_SPARE_RETURN_ATTEMPTS = 4;
@@ -872,7 +841,7 @@ export const prepareOwnerAgentSpare = async (
   if (owner instanceof Response) return owner;
   const source =
     PI_AGENT_SPARE_SOURCES.find((candidate) => candidate === owner.raw?.source) ?? "pi_turn";
-  const reserved = await reserveAgentSpare(host.env, owner.ownerId, source);
+  const reserved = await reserveAgentSpare(host.env, owner.ownerId);
   if (!reserved) return json({ preparing: false, eligible: false });
   host.ctx.waitUntil(
     bootAgentSpare(host.env, owner.ownerId, reserved, source).catch(() => undefined),

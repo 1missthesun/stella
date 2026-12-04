@@ -771,7 +771,8 @@ export abstract class OrchestratorTurnStart extends OrchestratorLocalTurn {
           turn.execution.engine === "anthropic" ? undefined : turn.execution;
         if (!harnessExecution) {
           this.prewarmCliContainer(turn.ownerId, turn.conversationId, true);
-        } else if (snapshotAllowsCloudSandbox(snapshot)) {
+        } else if (snapshotAllowsCloudSandbox(snapshot) && !turn.piAgent) {
+          // A scheduled agent's turn starts its agent with nobody waiting on it, so it boots no spare.
           this.prepareAgentSpareFor(turn.ownerId, turn.conversationId, "pi_turn");
         }
         if (admittedSpareThreadId) {

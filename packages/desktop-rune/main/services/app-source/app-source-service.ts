@@ -260,6 +260,16 @@ type ApplyJournal = {
 };
 
 /**
+ * `<checkout's own git dir>/<DEPS_REPAIR_FILE>`: node_modules may not hold what HEAD's manifests ask for. Armed before an apply
+ * touches any package (an apply that can't arm it installs nothing), written again by whatever puts such a move back
+ * (Stella or the Kernel); removed once the move is kept on the packages it installed, or once a full install at HEAD
+ * succeeds. Its own file, not a field of the apply journal: launchers settle and remove that journal at start, which
+ * would lose what is owed. While it is here nothing is settled, published or applied on top, and every launch, action
+ * and safety poll installs again.
+ */
+type DepsRepair = { at: number; why: string; from?: string; to?: string };
+
+/**
  * What an apply records once it is kept, saved with its journal so a crash before it is written is made good at the
  * next launch or action: a draft that went in (its branch, retired only at `draftTip`, and for another computer's
  * change its merge task's named change) or a change from another computer taken directly (`change`).
@@ -343,6 +353,8 @@ type Share =
   | { kind: "build" };
 const SKIPPED_FILE = "stella-updates-skipped.json";
 const APPLY_JOURNAL_FILE = "stella-apply-journal.json";
+/** Shared with the Kernel's rollback (host-swapper.ts). */
+const DEPS_REPAIR_FILE = "stella-deps-repair.json";
 /** One file per merge draft (`<draft name>`, MergedChange JSON): the change that task brings, kept until it goes in. */
 const MERGE_CHANGES_DIR = "stella-merge-changes";
 const MERGE_CHANGE_KEEP_MS = 7 * 24 * 60 * 60_000;
@@ -770,6 +782,10 @@ export class AppSourceService {
    */
   private applyJournal: ApplyJournal | null | undefined = undefined;
   private applyGen = 0;
+  /** DEPS_REPAIR_FILE as last read or written here; undefined until read. */
+  private depsOwed: boolean | undefined = undefined;
+  /** The safety poll's settle is queued or running: a tick adds no second one. */
+  private pollSettling = false;
   private resultUnusable: string | null = null;
   private wantTimer: NodeJS.Timeout | null = null;
   /**
@@ -854,13 +870,26 @@ export class AppSourceService {
         if (!this.syncWanted) this.wantSync("stale");
       }
       // A kept apply whose receipt couldn't be written yet: written again, in line with every other action.
-      if (this.options.installed && (this.applyJournal?.phase === "kept" || (this.acceptedMove && this.applyJournal !== null))) {
+      // Packages a put-back move still owes: installed again, until they go in.
+      // One at a time: an install can take minutes, and ticks must not pile retries up ahead of the user's actions.
+      if (
+        this.options.installed &&
+        !this.pollSettling &&
+        (this.applyJournal?.phase === "kept" ||
+          (this.acceptedMove && this.applyJournal !== null) ||
+          this.depsOwed === true)
+      ) {
+        this.pollSettling = true;
         this.queue = this.queue.then(() =>
-          this.settleApply(this.options.stellaAppDir, false).then(
-            // Held while the journal stayed: what was kept goes to the fork now.
-            () => this.pushToFork(),
-            (error: unknown) => this.options.log("app-source.apply-settle-failed", { message: errorMessage(error) }),
-          ),
+          this.settleApply(this.options.stellaAppDir, false)
+            .then(
+              // Held while the journal stayed: what was kept goes to the fork now.
+              () => this.pushToFork(),
+              (error: unknown) => this.options.log("app-source.apply-settle-failed", { message: errorMessage(error) }),
+            )
+            .finally(() => {
+              this.pollSettling = false;
+            }),
         );
       }
       this.retrySync();
@@ -2404,6 +2433,8 @@ export class AppSourceService {
       // Zero-restart Host+Main (+ optional pure-JS deps + optional UI) hot swap!
       if (mode === "host-swap" && this.options.swapHostMain) {
         if (install) {
+          // Armed before any package changes; one that can't be armed stops the apply here, nothing installed.
+          await this.armDeps(cwd, { why: `installing ${to.slice(0, 12)}'s packages`, from, to });
           phase = "installing";
           await this.installPureJs(cwd);
           installedDeps = true;
@@ -2483,6 +2514,7 @@ export class AppSourceService {
       if (restart) {
         holding = this.options.beforeRelaunch?.() ?? Promise.resolve(null);
         if (install && !installedDeps) {
+          await this.armDeps(cwd, { why: `installing ${to.slice(0, 12)}'s packages`, from, to });
           phase = "installing";
           await this.install(cwd);
           installedDeps = true;
@@ -2496,6 +2528,8 @@ export class AppSourceService {
             : undefined;
         phase = "kept";
         await this.journalPhase(cwd, "kept");
+        // Kept on the packages installed above: none are owed.
+        if (install) await this.dischargeDeps(cwd, "kept");
         this.options.log("app-source.applied", {
           files: paths.length,
           mode: "restart",
@@ -2688,6 +2722,8 @@ export class AppSourceService {
       await this.journalPhase(cwd, "kept").catch((error: unknown) =>
         this.options.log("app-source.kept-write-failed", { to: spec.to.slice(0, 12), message: errorMessage(error) }),
       );
+      // Accepted on the packages the apply installed: none are owed.
+      if (spec.hasDepChanges) await this.dischargeDeps(cwd, "kept");
       const written = await this.settleReceipt(cwd, spec.from, spec.to, spec.receipt);
       if (spec.receipt?.draft) {
         await this.shareTaskMerge(spec.receipt.draft, spec.to).catch((error: unknown) =>
@@ -2779,19 +2815,33 @@ export class AppSourceService {
     paths: string[],
     installedDeps = false,
   ) {
+    const deps = phase === "installing" || installedDeps;
+    // Armed again before git moves (the apply armed it before installing): from here `from`'s packages must go back in
+    // before anything counts as settled, whatever stops this (an install that fails now, a crash, a launcher that
+    // settles the journal at the next start). A failure to write it again leaves the apply's own record.
+    if (deps) {
+      await this.armDeps(cwd, { why: `apply stopped while ${phase}`, from, to }).catch((error: unknown) =>
+        this.options.log("app-source.deps-repair-record-failed", { message: errorMessage(error) }),
+      );
+    }
+    // Taken back, said before git moves: cut short from here (a kill, a ref lock), the launcher and the next settle put
+    // it back to `from` rather than keep the refused `to` (which a "moved" journal at launch would). A failure to say
+    // it is logged and the put-back goes on: `from` is still better than `to`.
+    await this.journalPhase(cwd, "taking-back").catch((error: unknown) =>
+      this.options.log("app-source.apply-journal-failed", { phase: "taking-back", message: errorMessage(error) }),
+    );
     const left = await this.restoreCheckout(cwd, from, to, `apply stopped while ${phase}`).catch(errorMessage);
-    // Put back: nothing of it is left to publish or settle. Otherwise the journal stays and the next action (or
-    // launch) puts it back before anything else.
+    // Put back: nothing of it is left to publish or settle but the packages owed above. Otherwise the journal stays
+    // and the next action (or launch) puts it back before anything else.
     if (!left) await this.endApply(cwd);
     let reinstalled: boolean | undefined;
-    if ((phase === "installing" || installedDeps) && !left) {
-      reinstalled = await this.install(cwd).then(
-        () => true,
-        (error: unknown) => {
-          this.options.log("app-source.rollback-install-failed", { message: errorMessage(error) });
-          return false;
-        },
-      );
+    if (deps && !left) {
+      // A failure keeps the record: every launch, action and safety poll installs again until it goes in.
+      // Installed whether or not a record is there to say so.
+      reinstalled = await this.repairDeps(cwd, "rollback", true).catch((error: unknown) => {
+        this.options.log("app-source.rollback-install-failed", { message: errorMessage(error) });
+        return false;
+      });
     }
     let renderer: string | undefined;
     if (phase === "swapping") {
@@ -3322,6 +3372,126 @@ export class AppSourceService {
     );
   }
 
+  private readonly ownGitDirs = new Map<string, string>();
+
+  /**
+   * In this checkout's own git dir, not the common one: node_modules belongs to one worktree, and a linked worktree
+   * (another installed Stella, a draft) must never install for, or clear, another's packages.
+   */
+  private async depsRepairFile(cwd: string) {
+    let dir = this.ownGitDirs.get(cwd);
+    if (!dir) {
+      dir = await git(cwd, ["rev-parse", "--absolute-git-dir"]);
+      this.ownGitDirs.set(cwd, dir);
+    }
+    return path.join(dir, DEPS_REPAIR_FILE);
+  }
+
+  /** The repair owed, from disk (the Kernel writes it too); unknown (unreadable) throws, and callers take it as owed. */
+  private async readDepsRepair(cwd: string): Promise<DepsRepair | null> {
+    const file = await this.depsRepairFile(cwd);
+    let raw: string;
+    try {
+      raw = await fs.readFile(file, "utf8");
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+        this.depsOwed = false;
+        return null;
+      }
+      this.depsOwed = true;
+      throw error;
+    }
+    this.depsOwed = true;
+    let saved: Partial<DepsRepair> | null = null;
+    try {
+      saved = JSON.parse(raw) as Partial<DepsRepair>;
+    } catch {
+      // Half a record is still a record: what it owes is the same install.
+    }
+    return {
+      at: typeof saved?.at === "number" ? saved.at : 0,
+      why: typeof saved?.why === "string" ? saved.why : "unknown",
+      ...(typeof saved?.from === "string" ? { from: saved.from } : {}),
+      ...(typeof saved?.to === "string" ? { to: saved.to } : {}),
+    };
+  }
+
+  private async depsRepairOwed(cwd: string) {
+    return (await this.readDepsRepair(cwd)) !== null;
+  }
+
+  /**
+   * Durable before packages or git change: from here until the move is kept on its packages or an install at HEAD
+   * succeeds, packages are owed. Throws if it can't be saved.
+   */
+  private async armDeps(cwd: string, repair: Omit<DepsRepair, "at">) {
+    this.assertLive("record the packages an apply may leave owed");
+    const file = await this.depsRepairFile(cwd);
+    const staging = `${file}.${process.pid}.tmp`;
+    await fs.writeFile(staging, JSON.stringify({ ...repair, at: Date.now() } satisfies DepsRepair));
+    await fs.rename(staging, file);
+    this.depsOwed = true;
+    this.applyGen += 1;
+  }
+
+  /** The move was kept on the packages it installed: nothing is owed. A failure leaves an install for the next settle. */
+  private async dischargeDeps(cwd: string, why: string) {
+    try {
+      await fs.rm(await this.depsRepairFile(cwd), { force: true });
+      this.depsOwed = false;
+      this.applyGen += 1;
+    } catch (error) {
+      this.options.log("app-source.deps-repair-clear-failed", { why, message: errorMessage(error) });
+    }
+  }
+
+  /**
+   * Installs HEAD's packages if they are owed (or always, with `force`); true once none are owed. The record goes only
+   * after an install that succeeded with HEAD unchanged, and only if nothing recorded a newer one meanwhile.
+   */
+  private async repairDeps(cwd: string, why: string, force = false): Promise<boolean> {
+    let owed: DepsRepair | null;
+    try {
+      owed = await this.readDepsRepair(cwd);
+    } catch (error) {
+      this.options.log("app-source.deps-repair-unreadable", { message: errorMessage(error) });
+      if (!force) return false;
+      owed = { at: -1, why: "unreadable record" };
+    }
+    if (!owed && !force) return true;
+    owed ??= { at: -1, why: "nothing recorded" };
+    this.assertLive(`install the packages a put-back owes (${why})`);
+    const head = await git(cwd, ["rev-parse", "HEAD"]);
+    const startedAt = Date.now();
+    try {
+      await this.install(cwd);
+    } catch (error) {
+      this.options.log("app-source.deps-repair-failed", {
+        head: head.slice(0, 12),
+        owedFor: owed.why.slice(0, 200),
+        why,
+        message: errorMessage(error),
+      });
+      return false;
+    }
+    if ((await git(cwd, ["rev-parse", "HEAD"])) !== head) {
+      this.options.log("app-source.deps-repair-failed", { head: head.slice(0, 12), why, message: "HEAD moved during the install" });
+      return false;
+    }
+    const now = await this.readDepsRepair(cwd).catch(() => owed);
+    if (now && owed.at !== -1 && now.at !== owed.at) return false;
+    await fs.rm(await this.depsRepairFile(cwd), { force: true });
+    this.depsOwed = false;
+    this.applyGen += 1;
+    this.options.log("app-source.deps-repaired", {
+      head: head.slice(0, 12),
+      owedFor: owed.why.slice(0, 200),
+      why,
+      ms: Date.now() - startedAt,
+    });
+    return true;
+  }
+
   /**
    * Settles an apply that was left unfinished: a torn or unfinished move, or one whose take-back didn't finish, goes
    * back to `from`. At launch, a move that went in and that Stella was started on (it was being kept, or relaunched
@@ -3334,7 +3504,9 @@ export class AppSourceService {
     // settled or taken back the move since this service last wrote it.
     this.applyJournal = undefined;
     const journal = await this.readApplyJournal(cwd);
-    if (!journal) return true;
+    // Packages still owed (armed before the apply installed any) are installed at HEAD before this counts as settled,
+    // whichever way the move went: Kernel rollbacks and launchers leave no journal behind for them.
+    if (!journal) return this.repairDeps(cwd, launch ? "launch" : "settle");
     const head = await git(cwd, ["rev-parse", "HEAD"]);
     const { from, to, phase } = journal;
     const accepted = this.acceptedMove?.from === from && this.acceptedMove.to === to && head === to;
@@ -3353,7 +3525,7 @@ export class AppSourceService {
         settled: written,
         ...(journal.receipt ? { receipt: written } : {}),
       });
-      return written;
+      return written && (await this.repairDeps(cwd, launch ? "launch" : "settle"));
     }
     let left: string | null;
     if (head === from) {
@@ -3392,7 +3564,7 @@ export class AppSourceService {
       settled: !left,
       ...(left ? { left } : {}),
     });
-    return !left;
+    return !left && (await this.repairDeps(cwd, launch ? "launch" : "settle"));
   }
 
   /**
@@ -3435,6 +3607,8 @@ export class AppSourceService {
   private async acceptedHead(cwd: string) {
     const gen = this.applyGen;
     if ((await this.readApplyJournal(cwd).catch(() => "unknown" as const)) !== null) return null;
+    // Packages still owed: HEAD isn't what this computer can run yet.
+    if (await this.depsRepairOwed(cwd).catch(() => true)) return null;
     const head = await git(cwd, ["rev-parse", "HEAD"]);
     if (gen !== this.applyGen || this.applyJournal) return null;
     return head;
@@ -4918,7 +5092,11 @@ export class AppSourceService {
     const journal = this.applyJournal;
     // Undefined: not read yet (a move a crash left may still be put back at launch).
     return (
-      !this.disposed && !this.handoverPending && !this.busy && (journal === null || journal?.phase === "kept")
+      !this.disposed &&
+      !this.handoverPending &&
+      !this.busy &&
+      this.depsOwed !== true &&
+      (journal === null || journal?.phase === "kept")
     );
   }
 

@@ -40,7 +40,18 @@ const ATTACHED_TASK_LABEL = "Your original brief, as first given. Your notes abo
 const ATTACHED_TURN_MAX_CHARS = 24_000;
 const ATTACHED_RUNNING_MAX = 40;
 
+/**
+ * The window Stella gives Claude Code (`CLAUDE_CODE_AUTO_COMPACT_WINDOW`) for each role, and sizes its own handoff by.
+ * Left to itself, Claude Code compacts a 1M-window model at about 380k tokens (CLI 2.1.336, while its own
+ * `get_context_usage` still reports 967k), below Stella's 500k background handoff, so the user saw a blocking
+ * "Compacting" instead. With these set, Stella hands off in the background at 80% of the window and Claude Code's
+ * compaction stays the ceiling past it. Claude Code still takes the smaller of this and the model's own window.
+ */
 export const CLAUDE_CODE_AGENT_AUTO_COMPACT_WINDOW = 433_000;
+export const CLAUDE_CODE_ORCHESTRATOR_AUTO_COMPACT_WINDOW = Math.ceil(HANDOFF_MAX_TOKENS / HANDOFF_FRACTION);
+
+export const claudeCodeAutoCompactWindow = (role: "orchestrator" | "worker"): number =>
+  role === "orchestrator" ? CLAUDE_CODE_ORCHESTRATOR_AUTO_COMPACT_WINDOW : CLAUDE_CODE_AGENT_AUTO_COMPACT_WINDOW;
 
 export const CONTEXT_SIZE_DIAGNOSTIC = "stella.context";
 

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { preconnect } from "react-dom";
 import {
   AUTH_CHALLENGE_DEEP_LINK_HOST,
   AUTH_CHALLENGE_EMBED_PARAM,
@@ -121,6 +122,7 @@ const tellEmbedder = (phase: AuthChallengeEmbedPhase) => {
 };
 
 export default function ChallengePage() {
+  preconnect("https://challenges.cloudflare.com");
   const containerRef = useRef<HTMLDivElement>(null);
   const [error, setError] = useState<string | null>(null);
   const [embedded, setEmbedded] = useState(false);
@@ -129,8 +131,6 @@ export default function ChallengePage() {
     let cancelled = false;
     let widget: { api: TurnstileApi; id: string } | null = null;
     const startChallenge = async () => {
-      await Promise.resolve();
-      if (cancelled) return;
       const query = new URLSearchParams(window.location.search);
       const client = readClient(query.get("client"));
       const protocol = query.get("protocol")?.trim().toLowerCase() ?? null;
@@ -215,7 +215,7 @@ export default function ChallengePage() {
   }, []);
 
   return (
-    <main className={embedded ? styles.embed : styles.page}>
+    <main className={embedded ? styles.embed : styles.page} data-native-scroll="">
       <section className={embedded ? undefined : styles.card}>
         {embedded ? null : (
           <>

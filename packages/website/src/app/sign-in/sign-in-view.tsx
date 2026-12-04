@@ -19,7 +19,10 @@ import {
 } from "@stella/contracts/app-sign-in";
 import { authClient } from "@/lib/auth-client";
 import { signOut } from "@/lib/sign-out";
-import { useDesktopBridgeAuthUser } from "@/lib/desktop-bridge-auth";
+import {
+  useDesktopBridgeAuthUser,
+  useHasStoredAuth,
+} from "@/lib/desktop-bridge-auth";
 import { useMagicLinkAuth } from "@/lib/use-magic-link-auth";
 import { isBackendConfigured } from "@/lib/backend-url";
 import { SocialSignInButtons } from "@/components/auth/social-sign-in-buttons";
@@ -165,17 +168,29 @@ const saveHandback = (requestId: string, code: string) => {
 };
 
 function ConfiguredSignInView() {
-  const session = authClient.useSession();
-  const desktopUser = useDesktopBridgeAuthUser();
+  const hasAuth = useHasStoredAuth();
   const appRequestId = useAppRequestId();
   useEffect(() => {
     if (appRequestId) keepLaunch(appRequestId);
   }, [appRequestId]);
+
+  if (!hasAuth) {
+    return <MagicLinkPanel appRequestId={appRequestId ?? null} />;
+  }
+
+  return <SignedInSessionView appRequestId={appRequestId ?? null} />;
+}
+
+function SignedInSessionView({
+  appRequestId,
+}: {
+  appRequestId: string | null;
+}) {
+  const session = authClient.useSession();
+  const desktopUser = useDesktopBridgeAuthUser();
   const sessionData = session.data as { user?: SessionUser } | null | undefined;
   const user = sessionData?.user ?? desktopUser;
   const isSignedIn = Boolean(user) && user?.isAnonymous !== true;
-
-  if (appRequestId === undefined) return null;
 
   if (isSignedIn && user) {
     return appRequestId ? (

@@ -16,6 +16,7 @@ import {
   parseCanvasShareSlug,
 } from "@stella/contracts/canvas-share";
 import { authClient } from "@/lib/auth-client";
+import { useHasStoredAuth } from "@/lib/desktop-bridge-auth";
 import { signOut as signOutWebSession } from "@/lib/sign-out";
 import { getBackendClient, isBackendConfigured } from "@/lib/backend";
 import { useMagicLinkAuth } from "@/lib/use-magic-link-auth";
@@ -60,6 +61,7 @@ const viewUrlFor = (url: string, slug: string): string | null => {
 
 export function CanvasOpenView() {
   const search = useSyncExternalStore(subscribeToNothing, readSearch, readNoSearch);
+  const hasAuth = useHasStoredAuth();
   if (search === null) return <Shell />;
   const slug = slugFrom(search);
   if (!isBackendConfigured()) {
@@ -82,6 +84,7 @@ export function CanvasOpenView() {
       </Shell>
     );
   }
+  if (!hasAuth) return <SignInToOpen />;
   return <ConfiguredCanvasOpen slug={slug} />;
 }
 

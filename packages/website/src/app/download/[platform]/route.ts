@@ -10,6 +10,21 @@ const ASSETS: Record<string, string> = {
   win: RELEASE_ASSETS.windows,
 };
 
+const LATER_ASSET_CACHE_TTL_MS = 5 * 60 * 1000;
+const publishedLaterAssets = new Map<string, number>();
+
+const isLaterAssetPublished = async (target: string): Promise<boolean> => {
+  const now = Date.now();
+  const cachedUntil = publishedLaterAssets.get(target);
+  if (cachedUntil !== undefined && now < cachedUntil) return true;
+  const published = await fetch(target, { method: "HEAD" }).then(
+    (response) => response.ok,
+    () => false,
+  );
+  if (published) publishedLaterAssets.set(target, now + LATER_ASSET_CACHE_TTL_MS);
+  return published;
+};
+
 export async function GET(
   request: Request,
   { params }: { params: Promise<{ platform: string }> },
@@ -21,7 +36,7 @@ export async function GET(
     return NextResponse.redirect(new URL("/download", request.url), 302);
   }
   if (LATER_ASSETS.has(target)) {
-    const published = await fetch(target, { method: "HEAD" }).then((response) => response.ok, () => false);
+    const published = await isLaterAssetPublished(target);
     if (!published) return NextResponse.redirect(new URL("/download#linux", request.url), 302);
   }
 

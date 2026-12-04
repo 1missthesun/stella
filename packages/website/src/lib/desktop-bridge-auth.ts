@@ -1,6 +1,9 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
+
+export const SESSION_TOKEN_KEY = "better-auth_session_token";
+export const SESSION_TOKEN_EVENT = "stella:session-token-change";
 
 export type DesktopBridgeUser = {
   id?: string;
@@ -12,6 +15,49 @@ export type DesktopBridgeUser = {
 type DesktopStoreBridge = {
   getAuthToken?: () => Promise<string | null>;
 };
+
+export const hasStoredSessionToken = (): boolean => {
+  if (typeof window === "undefined") return false;
+  try {
+    return (window.localStorage.getItem(SESSION_TOKEN_KEY)?.trim() ?? "") !== "";
+  } catch {
+    return false;
+  }
+};
+
+export const hasDesktopBridgeAuth = (): boolean => {
+  if (typeof window === "undefined") return false;
+  return Boolean(
+    (window as Window & { stellaDesktopStore?: DesktopStoreBridge })
+      .stellaDesktopStore?.getAuthToken,
+  );
+};
+
+export const hasStoredAuth = (): boolean =>
+  hasStoredSessionToken() || hasDesktopBridgeAuth();
+
+export const subscribeStoredAuth = (onStoreChange: () => void): (() => void) => {
+  if (typeof window === "undefined") return () => {};
+  const onStorage = (event: StorageEvent) => {
+    if (event.key === null || event.key === SESSION_TOKEN_KEY) onStoreChange();
+  };
+  window.addEventListener(SESSION_TOKEN_EVENT, onStoreChange);
+  window.addEventListener("storage", onStorage);
+  return () => {
+    window.removeEventListener(SESSION_TOKEN_EVENT, onStoreChange);
+    window.removeEventListener("storage", onStorage);
+  };
+};
+
+const readServerStoredAuth = () => false;
+
+export function useHasStoredAuth(): boolean {
+  return useSyncExternalStore(
+    subscribeStoredAuth,
+    hasStoredAuth,
+    readServerStoredAuth,
+  );
+}
 
 const decodeJwtPayload = (token: string): Record<string, unknown> | null => {
   const payload = token.split(".")[1];

@@ -28,7 +28,11 @@ export const contextGaugeOf = async (
   api: Pick<HookApi, "snapshot" | "models" | "conversationId" | "entries" | "entry" | "now">,
   context: Context,
 ): Promise<string | undefined> => {
-  const page = await api.entries({ order: "descending" }, ASSISTANT_SCAN, undefined, context);
+  const [page, agentDoc, liveDoc] = await Promise.all([
+    api.entries({ order: "descending" }, ASSISTANT_SCAN, undefined, context),
+    api.snapshot(AgentDoc, api.conversationId, context),
+    api.snapshot(LiveDoc, api.conversationId, context),
+  ]);
   let answer: AssistantMessage | undefined;
   for (const entry of page.items) {
     if (entry.kind !== AssistantEntry.kind) continue;
@@ -37,13 +41,13 @@ export const contextGaugeOf = async (
     break;
   }
   if (!answer) return undefined;
-  const ref = (await api.snapshot(AgentDoc, api.conversationId, context))?.model;
+  const ref = agentDoc?.model;
   const modelWindow = ref ? api.models.getModel(ref.provider, ref.modelId)?.contextWindow : undefined;
   const measured = contextSizeOf(answer);
   const tokens = measured?.tokens ?? calculateContextTokens(answer.usage);
   const window =
     measured?.window ?? (typeof modelWindow === "number" && modelWindow > 0 && modelWindow < CLI_WINDOW_FLOOR ? modelWindow : undefined);
-  const first = (await api.snapshot(LiveDoc, api.conversationId, context))?.run?.first;
+  const first = liveDoc?.run?.first;
   const started = first === undefined ? undefined : (await api.entry(first, context))?.model?.[0]?.timestamp;
   return contextGaugeLine({
     tokens,

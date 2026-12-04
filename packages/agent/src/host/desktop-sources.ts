@@ -1,6 +1,6 @@
 import { steadyNow } from "@stella/contracts/server-clock";
 import { existsSync } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -27,11 +27,43 @@ const BUNDLED_PROMPTS = (() => {
 const bundledPath = (id: StellaAgentPromptId): string =>
   path.join(BUNDLED_PROMPTS, "agent-metadata", id.replace(/^agents\//, ""));
 
+const OPTIONAL_FILE_CACHE_MAX = 64;
+const optionalFileCache = new Map<
+  string,
+  { mtimeMs: number; ctimeMs: number; size: number; ino: number; text: string | undefined }
+>();
+
 const readOptional = async (file: string): Promise<string | undefined> => {
   try {
-    const text = await readFile(file, "utf8");
-    return text.trim() === "" ? undefined : text;
+    const s = await stat(file);
+    const cached = optionalFileCache.get(file);
+    if (
+      cached &&
+      cached.mtimeMs === s.mtimeMs &&
+      cached.ctimeMs === s.ctimeMs &&
+      cached.size === s.size &&
+      cached.ino === s.ino
+    ) {
+      return cached.text;
+    }
+    const raw = await readFile(file, "utf8");
+    const text = raw.trim() === "" ? undefined : raw;
+    optionalFileCache.delete(file);
+    optionalFileCache.set(file, {
+      mtimeMs: s.mtimeMs,
+      ctimeMs: s.ctimeMs,
+      size: s.size,
+      ino: s.ino,
+      text,
+    });
+    while (optionalFileCache.size > OPTIONAL_FILE_CACHE_MAX) {
+      const oldest = optionalFileCache.keys().next().value;
+      if (oldest === undefined) break;
+      optionalFileCache.delete(oldest);
+    }
+    return text;
   } catch {
+    optionalFileCache.delete(file);
     return undefined;
   }
 };

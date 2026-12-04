@@ -58,61 +58,96 @@ type BundledManifest = {
 const tryIO = <A>(f: () => Promise<A>): Effect.Effect<A, unknown> =>
   Effect.tryPromise({ try: f, catch: (error) => error });
 
+const manifestCache = new Map<
+  string,
+  { mtimeMs: number; ctimeMs: number; size: number; ino: number; manifest: BundledManifest | null }
+>();
+
 const readManifest = async (
   manifestPath: string,
   legacyEntriesKey?: string,
 ): Promise<BundledManifest | null> => {
+  const cacheKey = `${manifestPath}\0${legacyEntriesKey ?? ""}`;
+  let stat;
+  try {
+    stat = await fs.stat(manifestPath);
+  } catch {
+    manifestCache.delete(cacheKey);
+    return null;
+  }
+  const cached = manifestCache.get(cacheKey);
+  if (
+    cached &&
+    cached.mtimeMs === stat.mtimeMs &&
+    cached.ctimeMs === stat.ctimeMs &&
+    cached.size === stat.size &&
+    cached.ino === stat.ino
+  ) {
+    return cached.manifest;
+  }
   let raw: string;
   try {
     raw = await fs.readFile(manifestPath, "utf-8");
   } catch {
+    manifestCache.delete(cacheKey);
     return null;
   }
+  let manifest: BundledManifest | null = null;
   try {
     const parsed = JSON.parse(raw) as unknown;
     if (parsed && typeof parsed === "object") {
       const record = parsed as Record<string, unknown>;
-      if (record.version !== 1 && record.version !== MANIFEST_VERSION) {
-        return null;
-      }
-      const rawEntries =
-        record.entries ??
-        (legacyEntriesKey ? record[legacyEntriesKey] : undefined);
-      if (rawEntries && typeof rawEntries === "object") {
-        const clean: Record<string, BundledManifestEntry> = {};
-        for (const [id, value] of Object.entries(
-          rawEntries as Record<string, unknown>,
-        )) {
-          if (typeof value === "string" && /^[0-9a-f]{64}$/.test(value)) {
-            clean[id] = {
-              lastSyncedHash: value,
-              sourceRevision: "bundled:legacy",
-              customized: false,
-            };
-            continue;
-          }
-          if (value && typeof value === "object") {
-            const entry = value as Partial<BundledManifestEntry>;
-            if (
-              typeof entry.lastSyncedHash === "string" &&
-              /^[0-9a-f]{64}$/.test(entry.lastSyncedHash) &&
-              typeof entry.sourceRevision === "string" &&
-              typeof entry.customized === "boolean"
-            ) {
+      if (record.version === 1 || record.version === MANIFEST_VERSION) {
+        const rawEntries =
+          record.entries ??
+          (legacyEntriesKey ? record[legacyEntriesKey] : undefined);
+        if (rawEntries && typeof rawEntries === "object") {
+          const clean: Record<string, BundledManifestEntry> = {};
+          for (const [id, value] of Object.entries(
+            rawEntries as Record<string, unknown>,
+          )) {
+            if (typeof value === "string" && /^[0-9a-f]{64}$/.test(value)) {
               clean[id] = {
-                lastSyncedHash: entry.lastSyncedHash,
-                sourceRevision: entry.sourceRevision,
-                customized: entry.customized,
+                lastSyncedHash: value,
+                sourceRevision: "bundled:legacy",
+                customized: false,
               };
+              continue;
+            }
+            if (value && typeof value === "object") {
+              const entry = value as Partial<BundledManifestEntry>;
+              if (
+                typeof entry.lastSyncedHash === "string" &&
+                /^[0-9a-f]{64}$/.test(entry.lastSyncedHash) &&
+                typeof entry.sourceRevision === "string" &&
+                typeof entry.customized === "boolean"
+              ) {
+                clean[id] = {
+                  lastSyncedHash: entry.lastSyncedHash,
+                  sourceRevision: entry.sourceRevision,
+                  customized: entry.customized,
+                };
+              }
             }
           }
+          manifest = { version: MANIFEST_VERSION, entries: clean };
         }
-        return { version: MANIFEST_VERSION, entries: clean };
       }
     }
   } catch {
   }
-  return null;
+  manifestCache.set(cacheKey, {
+    mtimeMs: stat.mtimeMs,
+    ctimeMs: stat.ctimeMs,
+    size: stat.size,
+    ino: stat.ino,
+    manifest,
+  });
+  if (manifestCache.size > 32) {
+    const oldest = manifestCache.keys().next().value;
+    if (oldest !== undefined) manifestCache.delete(oldest);
+  }
+  return manifest;
 };
 
 const writeManifest = async (
@@ -142,6 +177,29 @@ export const listTrackedBundledEntryIds = async (
   );
 };
 
+const manifestEntriesEqual = (
+  a: Readonly<Record<string, BundledManifestEntry>>,
+  b: Readonly<Record<string, BundledManifestEntry>>,
+): boolean => {
+  const keysA = Object.keys(a);
+  const keysB = Object.keys(b);
+  if (keysA.length !== keysB.length) return false;
+  for (const key of keysA) {
+    const left = a[key];
+    const right = b[key];
+    if (
+      !left ||
+      !right ||
+      left.lastSyncedHash !== right.lastSyncedHash ||
+      left.sourceRevision !== right.sourceRevision ||
+      left.customized !== right.customized
+    ) {
+      return false;
+    }
+  }
+  return true;
+};
+
 export const reconcileBundledEntriesEffect = (
   bundledDir: string,
   homeDir: string,
@@ -155,29 +213,42 @@ export const reconcileBundledEntriesEffect = (
       homeDir,
       options.manifestFilename ?? DEFAULT_MANIFEST_FILENAME,
     );
-    const manifest =
-      (yield* tryIO(() =>
-        readManifest(manifestPath, options.legacyEntriesKey),
-      )) ?? ({ version: MANIFEST_VERSION, entries: {} } as BundledManifest);
+    const loadedManifest = yield* tryIO(() =>
+      readManifest(manifestPath, options.legacyEntriesKey),
+    );
+    const manifest: BundledManifest = loadedManifest ?? {
+      version: MANIFEST_VERSION,
+      entries: {},
+    };
     const sourceRevision = options.sourceRevision?.trim() || "bundled";
     const seedMissingOnly = options.seedMissingOnly === true;
 
     const includeBundledId = options.includeBundledId ?? (() => true);
-    const bundledIds = (yield* tryIO(() =>
-      adapter.listIds(bundledDir),
-    )).filter(includeBundledId);
-    const homeIds = yield* tryIO(() => adapter.listIds(homeDir));
+    const [rawBundledIds, homeIds] = yield* tryIO(() =>
+      Promise.all([adapter.listIds(bundledDir), adapter.listIds(homeDir)]),
+    );
+    const bundledIds = rawBundledIds.filter(includeBundledId);
 
     const actions: BundledSyncAction[] = [];
     const nextEntries: Record<string, BundledManifestEntry> = {
       ...manifest.entries,
     };
 
-    for (const id of bundledIds) {
-      const bundledHash = yield* tryIO(() => adapter.hash(bundledDir, id));
+    const hashedBundled = yield* tryIO(() =>
+      Promise.all(
+        bundledIds.map(async (id) => {
+          const [bundledHash, homeHash] = await Promise.all([
+            adapter.hash(bundledDir, id),
+            adapter.hash(homeDir, id),
+          ]);
+          return { id, bundledHash, homeHash };
+        }),
+      ),
+    );
+
+    for (const { id, bundledHash, homeHash } of hashedBundled) {
       if (!bundledHash) continue;
 
-      const homeHash = yield* tryIO(() => adapter.hash(homeDir, id));
       const recorded = manifest.entries[id];
       const recordedHash = recorded?.lastSyncedHash;
 
@@ -265,12 +336,17 @@ export const reconcileBundledEntriesEffect = (
       }
     }
 
-    yield* tryIO(() =>
-      writeManifest(manifestPath, {
-        version: MANIFEST_VERSION,
-        entries: nextEntries,
-      }),
-    );
+    if (
+      loadedManifest === null ||
+      !manifestEntriesEqual(manifest.entries, nextEntries)
+    ) {
+      yield* tryIO(() =>
+        writeManifest(manifestPath, {
+          version: MANIFEST_VERSION,
+          entries: nextEntries,
+        }),
+      );
+    }
 
     return { actions };
   });
@@ -335,27 +411,42 @@ const listSubdirectoryIds = async (dir: string): Promise<string[]> => {
     .sort((a, b) => a.localeCompare(b));
 };
 
-const listDirectoryFilesRelative = async (
+type DirectoryFileStat = { rel: string; full: string; sig: string };
+
+const listDirectoryFilesWithStats = async (
   dir: string,
   prefix = "",
-): Promise<string[]> => {
+): Promise<DirectoryFileStat[]> => {
   let entries;
   try {
     entries = await fs.readdir(dir, { withFileTypes: true });
   } catch {
     return [];
   }
-  const out: string[] = [];
-  for (const entry of entries) {
-    const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
-    const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) {
-      out.push(...(await listDirectoryFilesRelative(full, rel)));
-    } else if (entry.isFile()) {
-      out.push(rel);
-    }
-  }
-  return out.sort((a, b) => a.localeCompare(b));
+  const nested = await Promise.all(
+    entries.map(async (entry): Promise<DirectoryFileStat[]> => {
+      const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        return await listDirectoryFilesWithStats(full, rel);
+      }
+      if (entry.isFile()) {
+        const stat = await fs.stat(full, { bigint: true }).catch(() => null);
+        if (!stat) return [];
+        return [
+          {
+            rel,
+            full,
+            sig: `${stat.mtimeNs}:${stat.ctimeNs}:${stat.size}:${stat.ino}`,
+          },
+        ];
+      }
+      return [];
+    }),
+  );
+  const out = nested.flat();
+  if (!prefix) out.sort((a, b) => a.rel.localeCompare(b.rel));
+  return out;
 };
 
 const pathExists = async (target: string): Promise<boolean> => {
@@ -371,26 +462,54 @@ export const hashBundledUnitFiles = async (
   relativePaths: readonly string[],
   read: (relativePath: string) => Promise<Uint8Array>,
 ): Promise<Sha256Hex> => {
+  const sorted = [...relativePaths].sort((a, b) => a.localeCompare(b));
+  const contents = await Promise.all(sorted.map((rel) => read(rel)));
   const hash = createHash("sha256");
-  for (const rel of [...relativePaths].sort((a, b) => a.localeCompare(b))) {
-    hash.update(rel, "utf8");
+  for (let i = 0; i < sorted.length; i += 1) {
+    hash.update(sorted[i]!, "utf8");
     hash.update("\0");
-    hash.update(await read(rel));
+    hash.update(contents[i]!);
     hash.update("\0");
   }
   return hash.digest("hex");
 };
+
+const MAX_DIR_HASH_CACHE = 256;
+const dirHashCache = new Map<string, { treeSig: string; hash: Sha256Hex }>();
 
 const hashDirectoryUnit = async (
   dir: string,
   id: string,
 ): Promise<Sha256Hex | null> => {
   const unitDir = path.join(dir, id);
-  if (!(await pathExists(unitDir))) return null;
-  return hashBundledUnitFiles(
-    await listDirectoryFilesRelative(unitDir),
-    (rel) => fs.readFile(path.join(unitDir, rel)),
-  );
+  const unitStat = await fs.stat(unitDir, { bigint: true }).catch(() => null);
+  if (!unitStat) {
+    dirHashCache.delete(unitDir);
+    return null;
+  }
+  const files = await listDirectoryFilesWithStats(unitDir);
+  const treeSig = files.map((file) => `${file.rel}=${file.sig}`).join("\0");
+  const cached = dirHashCache.get(unitDir);
+  if (cached && cached.treeSig === treeSig) {
+    return cached.hash;
+  }
+  const contents = await Promise.all(files.map((file) => fs.readFile(file.full)));
+  const hash = createHash("sha256");
+  for (let i = 0; i < files.length; i += 1) {
+    hash.update(files[i]!.rel, "utf8");
+    hash.update("\0");
+    hash.update(contents[i]!);
+    hash.update("\0");
+  }
+  const digest = hash.digest("hex");
+  dirHashCache.delete(unitDir);
+  dirHashCache.set(unitDir, { treeSig, hash: digest });
+  while (dirHashCache.size > MAX_DIR_HASH_CACHE) {
+    const oldest = dirHashCache.keys().next().value;
+    if (oldest === undefined) break;
+    dirHashCache.delete(oldest);
+  }
+  return digest;
 };
 
 export const createDirectoryEntryAdapter = (

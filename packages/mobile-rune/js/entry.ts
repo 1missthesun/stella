@@ -13,6 +13,7 @@ import { notePhoneAppearance } from "../ui/phone/insets";
 import { createPhoneViews } from "./views";
 import { startPush } from "../ui/native/push";
 import { installBackButton } from "../ui/phone/back";
+import { installAudioHost } from "./audio-host";
 import { restoreComputerMode } from "../ui/computer/computer-mode";
 import { listenForPairingLinks } from "../ui/computer/ConnectComputer";
 import { listenForServerPairingLinks } from "../ui/servers/ConnectServer";
@@ -81,6 +82,7 @@ try {
   onPhoneEvent<{ kind?: string }>("push", (e) => { if (e.kind === "online") recheckConnectivity(); });
   const store = createStore((app as any).initialState?.() ?? {});
   (globalThis as any).stella = { store, useStore: makeUseStore(store), command, now, engine, on: onEngineEvent, windowPortal, pressedByKeys, views: createPhoneViews(), phone: { env, post: (m: object) => __native.post(JSON.stringify(m)) } };
+  installAudioHost();
   installBackButton();
   watchSignInAfterUpdate();
   importLegacyOutbox();

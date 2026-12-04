@@ -405,7 +405,7 @@ function AudioView({ filePath }: { filePath: string }) {
       {failure ? (
         <EmptyState motif="unavailable" size="compact" title={t("shell.display.media.audioUnavailable")} body={failure} />
       ) : url ? (
-        <AudioPlayer key={url} id={id} src={remote ?? filePath} onError={onError} />
+        <AudioPlayer key={url} id={id} src={remote ?? filePath} onError={onError} nowPlaying={{ title: filenameOf(filePath).replace(/\.[^.]+$/u, "") || filenameOf(filePath) }} />
       ) : null}
     </col>
   );

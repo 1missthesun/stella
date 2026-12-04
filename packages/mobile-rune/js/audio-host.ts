@@ -1,0 +1,156 @@
+// Phone `<audio>`: every element plays through the app's own player (ios/StellaRune/Playback.swift,
+// android/.../Playback.kt), driven from here rather than through the engine. The engine only acts
+// on what it draws, and it draws nothing while the app is in the background or the phone locked,
+// so a song that ends there, or a Next on the lock screen, could never load the next one through
+// it. This talks to the app straight from the JS thread (`__native.post`), and the app answers the
+// same way (`phone.media` events), both of which go on in the background.
+//
+// The reconciler tells this about `<audio>` elements as React commits them (`setAudioHost`), and
+// `stella.engine.media.play|pause|seek|state(target)` for those elements are answered here from a
+// mirror the app keeps current, so they never wait on the engine either. Every other element
+// (`<video>`) still goes to the engine.
+
+import { setAudioHost } from "../../desktop-rune/host/reconciler";
+import { onPhoneEvent, phonePost } from "../ui/native/app";
+
+type State = { time: number; duration: number | null; playing: boolean; buffered: [number, number][]; error: string | null };
+
+type Clip = {
+  n: number;
+  target: string | null;
+  src: string;
+  sent: string;
+  time: number;
+  /** When `time` was true (performance.now()). */
+  at: number;
+  /** The clip's time moves (not paused, buffering or held back by a call). */
+  advancing: boolean;
+  playing: boolean;
+  duration: number | null;
+  buffered: [number, number][];
+  error: string | null;
+};
+
+type Report = { kind: string; n?: number; target?: string | null; time?: number; duration?: number | null; playing?: boolean; advancing?: boolean; buffered?: [number, number][]; error?: string | null };
+
+const clips = new Map<number, Clip>();
+const byTarget = new Map<string, number>();
+
+const settings = (p: any) => ({
+  target: typeof p.id === "string" ? p.id : null,
+  muted: Boolean(p.muted),
+  volume: typeof p.volume === "number" ? Math.min(1, Math.max(0, p.volume)) : 1,
+  loop: Boolean(p.loopMedia),
+  now: p.nowPlaying && typeof p.nowPlaying === "object" ? p.nowPlaying : null,
+});
+
+function index(clip: Clip, target: string | null) {
+  if (clip.target && byTarget.get(clip.target) === clip.n) byTarget.delete(clip.target);
+  clip.target = target;
+  if (target) byTarget.set(target, clip.n);
+}
+
+function mount(n: number, p: any) {
+  const src = typeof p.src === "string" && p.src ? p.src : null;
+  if (!src) return;
+  const s = settings(p);
+  const clip: Clip = { n, target: null, src, sent: JSON.stringify(s), time: 0, at: performance.now(), advancing: false, playing: Boolean(p.autoplay), duration: null, buffered: [], error: null };
+  clips.set(n, clip);
+  index(clip, s.target);
+  phonePost({ cmd: "playback", op: "load", n, src, autoplay: Boolean(p.autoplay), ...s });
+}
+
+function update(n: number, p: any) {
+  const clip = clips.get(n);
+  const src = typeof p.src === "string" && p.src ? p.src : null;
+  if (!clip || clip.src !== src) {
+    if (clip) unmount(n);
+    mount(n, p);
+    return;
+  }
+  const s = settings(p);
+  const sent = JSON.stringify(s);
+  if (sent === clip.sent) return;
+  clip.sent = sent;
+  index(clip, s.target);
+  phonePost({ cmd: "playback", op: "update", n, ...s });
+}
+
+function unmount(n: number) {
+  const clip = clips.get(n);
+  if (!clip) return;
+  clips.delete(n);
+  index(clip, null);
+  phonePost({ cmd: "playback", op: "release", n });
+}
+
+function snapshot(c: Clip): State {
+  let time = c.time;
+  if (c.advancing) time += (performance.now() - c.at) / 1000;
+  if (c.duration !== null) time = Math.min(time, c.duration);
+  return { time: Math.max(0, time), duration: c.duration, playing: c.playing, buffered: c.buffered, error: c.error };
+}
+
+function command(target: string, op: "play" | "pause" | "seek", time?: number): State | null {
+  const n = byTarget.get(target);
+  const clip = n === undefined ? undefined : clips.get(n);
+  if (!clip) return null;
+  const now = snapshot(clip);
+  clip.time = op === "seek" ? Math.max(0, time ?? 0) : now.time;
+  clip.at = performance.now();
+  if (op === "play") {
+    clip.playing = true;
+    clip.error = null;
+  } else if (op === "pause") {
+    clip.playing = false;
+    clip.advancing = false;
+  }
+  phonePost({ cmd: "playback", op, n: clip.n, ...(op === "seek" ? { time: clip.time } : {}) });
+  return snapshot(clip);
+}
+
+let installed = false;
+
+export function installAudioHost() {
+  if (installed) return;
+  installed = true;
+  // A soft reload (another server) starts a new run: what the old one left playing stops.
+  phonePost({ cmd: "playback", op: "reset" });
+  setAudioHost({ mount, update, unmount });
+  onPhoneEvent<Report>("media", (e) => {
+    if (e.kind !== "state" || typeof e.n !== "number") return;
+    const clip = clips.get(e.n);
+    if (!clip) return;
+    if (typeof e.time === "number") {
+      clip.time = e.time;
+      clip.at = performance.now();
+    }
+    if (e.duration !== undefined) clip.duration = typeof e.duration === "number" && e.duration > 0 ? e.duration : null;
+    if (typeof e.playing === "boolean") clip.playing = e.playing;
+    if (typeof e.advancing === "boolean") clip.advancing = e.advancing;
+    if (Array.isArray(e.buffered)) clip.buffered = e.buffered;
+    if (e.error !== undefined) clip.error = e.error ?? null;
+  });
+  const media = stella.engine.media;
+  const play = media.play.bind(media);
+  const pause = media.pause.bind(media);
+  const seek = media.seek.bind(media);
+  const state = media.state.bind(media);
+  media.play = ((target: string) => {
+    const s = command(target, "play");
+    return s ? Promise.resolve(s) : play(target);
+  }) as typeof media.play;
+  media.pause = ((target: string) => {
+    const s = command(target, "pause");
+    return s ? Promise.resolve(s) : pause(target);
+  }) as typeof media.pause;
+  media.seek = ((target: string, time: number) => {
+    const s = command(target, "seek", time);
+    return s ? Promise.resolve(s) : seek(target, time);
+  }) as typeof media.seek;
+  media.state = ((target: string) => {
+    const n = byTarget.get(target);
+    const clip = n === undefined ? undefined : clips.get(n);
+    return clip ? Promise.resolve(snapshot(clip)) : state(target);
+  }) as typeof media.state;
+}

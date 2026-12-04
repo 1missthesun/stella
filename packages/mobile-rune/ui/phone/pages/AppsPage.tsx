@@ -17,10 +17,11 @@ import { useStartChatWith } from "../ask";
 import { Dot, GUTTER, rt, TEXT, useRn } from "../rn";
 import { topBarOverride } from "../topbar-override";
 import { EmptyState } from "./EmptyState";
+import { MusicSection } from "../../../../desktop-rune/ui/shell/sidebar-sections/MusicSection";
 import { EmailPage } from "./email/EmailPage";
 import { emailTarget as emailTargetStore, useEmailTarget } from "./email/email-target";
 
-// packages/mobile's Apps tab (AppsPage): Email at the top, then the account's apps (views kept as
+// packages/mobile's Apps tab (AppsPage): Email and Music at the top, then the account's apps (views kept as
 // apps, and its cloud apps), every row in Email's big type with nothing between them, or the
 // orbiting empty state. Other views (reports, comparisons, one-offs) live in the Files tab;
 // holding an app here moves it back there.
@@ -92,14 +93,25 @@ function EmailEntry({ onPress }: { onPress: () => void }) {
   );
 }
 
-function AppsList({ state, views, active, bottom, onEmail }: { state: CloudAppsState; views: readonly IndexedView[] | undefined; active: boolean; bottom: number; onEmail: (() => void) | null }) {
+function MusicEntry({ onPress }: { onPress: () => void }) {
+  const c = useRn();
+  const t = useT();
+  return <AppRow id="phone-apps-music" title={t("music.title")} glyphNode={<Icon icon={glyph("music")} size={ICON} color={c.text} />} onPress={onPress} />;
+}
+
+function AppsList({ state, views, active, bottom, onEmail, onMusic }: { state: CloudAppsState; views: readonly IndexedView[] | undefined; active: boolean; bottom: number; onEmail: (() => void) | null; onMusic: () => void }) {
   const c = useRn();
   const t = useT();
   const startChatWith = useStartChatWith();
   const appViews = useMemo(() => views?.filter((view) => viewKindOf(view) === "app") ?? [], [views]);
   const apps = state.phase === "ready" || state.apps.length > 0 ? state.apps : state.phase === "loading" ? null : [];
   const error = state.phase === "error" ? state.error : null;
-  const email = onEmail ? <EmailEntry onPress={onEmail} /> : null;
+  const email = (
+    <>
+      {onEmail ? <EmailEntry onPress={onEmail} /> : null}
+      <MusicEntry onPress={onMusic} />
+    </>
+  );
   const empty = state.signedIn && views !== undefined && appViews.length === 0 && apps?.length === 0 && !error;
 
   if (!state.signedIn) {
@@ -114,7 +126,7 @@ function AppsList({ state, views, active, bottom, onEmail }: { state: CloudAppsS
   if (empty) {
     return (
       <col grow={1} minH={0}>
-        {email ? <col px={GUTTER}>{email}</col> : null}
+        <col px={GUTTER}>{email}</col>
         <EmptyState id="phone-apps-empty" motif="apps" message={t("mobile.apps.empty")} action={{ label: t("mobile.apps.emptyAction"), onPress: () => startChatWith(t("mobile.apps.emptyActionPrompt")) }} live={active} bottom={bottom} />
       </col>
     );
@@ -163,6 +175,11 @@ export function AppsPage({ active, bottom }: { active: boolean; bottom: number }
   const [email, setEmail] = useState(false);
   const [emailSeen, setEmailSeen] = useState(false);
   const showEmail = email && emailOn;
+  // Music, like Email, is a page pushed over the list. Once opened it stays mounted, so a song goes
+  // on playing when you go back to the list, to another tab, or out of the app.
+  const [musicOpen, setMusicOpen] = useState(false);
+  const [musicSeen, setMusicSeen] = useState(false);
+  const showMusic = musicOpen && !showEmail;
   // A notification or the Inbox opens Email over the list (EmailView then shows the item it's about, if any).
   const emailTarget = useEmailTarget();
   useEffect(() => {
@@ -171,24 +188,41 @@ export function AppsPage({ active, bottom }: { active: boolean; bottom: number }
     if (emailTarget.itemId === null) emailTargetStore.done(null);
   }, [emailTarget]);
 
-  // Email is a page pushed over the list: the top bar titles it and its back button returns.
+  // Email and Music are pages pushed over the list: the top bar titles them and its back button returns.
   useEffect(() => {
-    if (!showEmail) {
+    if (showEmail) {
+      topBarOverride.set("apps", { title: t("email.title"), back: { label: t("mobile.nav.apps"), onPress: () => setEmail(false) } });
+    } else if (showMusic) {
+      topBarOverride.set("apps", { title: t("music.title"), back: { label: t("mobile.nav.apps"), onPress: () => setMusicOpen(false) } });
+    } else {
       topBarOverride.set("apps", null);
-      return;
     }
-    topBarOverride.set("apps", { title: t("email.title"), back: { label: t("mobile.nav.apps"), onPress: () => setEmail(false) } });
-  }, [showEmail, t]);
-  useEffect(() => topBarOverride.onReset("apps", () => setEmail(false)), []);
+  }, [showEmail, showMusic, t]);
+  useEffect(
+    () =>
+      topBarOverride.onReset("apps", () => {
+        setEmail(false);
+        setMusicOpen(false);
+      }),
+    [],
+  );
   useEffect(() => {
     if (showEmail) setEmailSeen(true);
   }, [showEmail]);
+  useEffect(() => {
+    if (showMusic) setMusicSeen(true);
+  }, [showMusic]);
 
   return (
     <col w="full" grow={1} minH={0}>
-      <col w="full" grow={1} minH={0} hidden={showEmail}>
-        <AppsList state={cloudApps} views={views.value} active={active && !showEmail} bottom={bottom} onEmail={emailOn ? () => setEmail(true) : null} />
+      <col w="full" grow={1} minH={0} hidden={showEmail || showMusic}>
+        <AppsList state={cloudApps} views={views.value} active={active && !showEmail && !showMusic} bottom={bottom} onEmail={emailOn ? () => setEmail(true) : null} onMusic={() => setMusicOpen(true)} />
       </col>
+      {musicSeen ? (
+        <col id="phone-music-page" absolute={{ left: 0, top: 0, right: 0, bottom: 0 }} hidden={!showMusic} x={showMusic ? 0 : 40} opacity={showMusic ? 1 : 0} motion={{ dur: 0.3, bounce: 0 }} pb={bottom}>
+          <MusicSection active={active && showMusic} />
+        </col>
+      ) : null}
       {emailSeen && emailOn ? (
         <col id="phone-email-page" absolute={{ left: 0, top: 0, right: 0, bottom: 0 }} hidden={!showEmail} x={showEmail ? 0 : 40} opacity={showEmail ? 1 : 0} motion={{ dur: 0.3, bounce: 0 }}>
           <EmailPage active={active && showEmail} bottom={bottom} />

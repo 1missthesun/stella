@@ -1249,6 +1249,14 @@ pub fn video(n: u32, p: &Props) -> El {
 }
 
 /// `<audio>`: a player with no picture, loaded at mount so its duration is known before it plays.
+/// The phone plays it through the app's own player instead, driven by the JS straight from the
+/// element (mobile-rune/js/audio-host.ts), so it keeps going while the engine draws nothing.
+#[cfg(any(target_os = "ios", target_os = "android"))]
+pub fn audio(_n: u32, _p: &Props) -> El {
+    el()
+}
+
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 pub fn audio(n: u32, p: &Props) -> El {
     let Some(src) = p.src.clone() else { return el() };
     let player = PLAYERS.with(|m| {

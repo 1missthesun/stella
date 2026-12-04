@@ -37,6 +37,7 @@ export type GlyphName =
   | "eye"
   | "waveform"
   | "mail"
+  | "music"
   | "apps"
   | "chat"
   | "cloud"
@@ -85,6 +86,7 @@ const GLYPHS: Record<GlyphName, string> = {
   clock: g(`<circle cx="12" cy="12" r="8.6"/><path d="M12 7.2V12l3.2 2"/>`),
   eye: g(`<path d="M2.8 12S6.2 5.9 12 5.9 21.2 12 21.2 12 17.8 18.1 12 18.1 2.8 12 2.8 12Z"/><circle cx="12" cy="12" r="2.9"/>`),
   waveform: g(`<path d="M4 10.5v3M7.6 8v8M11.2 4.5v15M14.8 7.5v9M18.4 10v4"/>`),
+  music: g(`<path d="M9 17.5V6.2l10.5-2.2v11.3"/><circle cx="6.6" cy="17.6" r="2.5"/><circle cx="17.1" cy="15.4" r="2.5"/>`, 1.6),
   mail: g(`<rect x="3" y="5.5" width="18" height="13" rx="2.6"/><path d="m3.9 7 8.1 6 8.1-6"/>`, 1.5),
   apps: g(`<rect x="3.5" y="3.5" width="7" height="7" rx="1.6"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.6"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.6"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.6"/>`),
   chat: g(`<path d="M6 4.5h12a2.8 2.8 0 0 1 2.8 2.8v6.6a2.8 2.8 0 0 1-2.8 2.8h-5.9l-3.9 3.3c-.4.3-1 0-1-.5v-2.8H6a2.8 2.8 0 0 1-2.8-2.8V7.3A2.8 2.8 0 0 1 6 4.5Z"/>`, 1.7),

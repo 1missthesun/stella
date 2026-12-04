@@ -1,3 +1,4 @@
+import type { NowPlaying } from "@/shell/media-session";
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 import type { Insets, KeyEvent, SurfacePointer } from "../../../../host/rune-jsx/props";
 import { useT } from "@/shared/i18n";
@@ -365,10 +366,13 @@ export type AudioPlayerProps = {
   muted?: boolean;
   /** `"none"`: loaded with no Referer (a View's media; see the element's `referrer`). */
   referrer?: "none";
+  /** What the system's media controls show (the phone's lock screen); defaults to `title`. */
+  nowPlaying?: NowPlaying;
 };
 
 /** desktop-ui's `AudioPlayer`: round play button, scrubber with a knob on hover, elapsed and remaining time, and mute with a volume slider. Keys: Space/K play and pause, arrows and J/L seek, ↑/↓ volume, M mute. */
-export function AudioPlayer({ id, src, onError, title, autoplay, loop, muted: startMuted = false, referrer }: AudioPlayerProps) {
+export function AudioPlayer({ id, src, onError, title, autoplay, loop, muted: startMuted = false, referrer, nowPlaying }: AudioPlayerProps) {
+  const playing = nowPlaying ?? (title ? { title } : undefined);
   const t = useT();
   const tk = useTokens();
   const surfaceActive = useRetainedSurfaceActive();
@@ -397,7 +401,7 @@ export function AudioPlayer({ id, src, onError, title, autoplay, loop, muted: st
       keys={PLAYER_KEYS}
       onKey={({ key }: KeyEvent) => playerKey(key, { clock, toggle, seekTo, seekBy, volume })}
     >
-      <audio id={id} src={src} {...(referrer ? { referrer } : {})} absolute={{ left: 0, top: 0 }} w={1} h={1} inert muted={volume.muted} volume={volume.volume} {...(autoplay ? { autoplay: true } : {})} {...(loop ? { loopMedia: true } : {})} />
+      <audio id={id} src={src} {...(referrer ? { referrer } : {})} {...(playing ? { nowPlaying: playing } : {})} absolute={{ left: 0, top: 0 }} w={1} h={1} inert muted={volume.muted} volume={volume.volume} {...(autoplay ? { autoplay: true } : {})} {...(loop ? { loopMedia: true } : {})} />
       <box
         role="button"
         focusable

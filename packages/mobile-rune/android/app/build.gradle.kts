@@ -159,6 +159,10 @@ dependencies {
   implementation("androidx.fragment:fragment:1.9.1")
   // Push: FCM delivers the backend's notifications (sent through Expo's push service).
   implementation("com.google.firebase:firebase-messaging:26.0.2")
+  // Every <audio> element's player (Playback.kt): ExoPlayer, and the media session + foreground
+  // service that keep it playing in the background with the system's media controls.
+  implementation("androidx.media3:media3-exoplayer:1.11.1")
+  implementation("androidx.media3:media3-session:1.11.1")
 }
 
 androidComponents {

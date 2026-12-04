@@ -138,6 +138,8 @@ object Mic {
 
   private fun start(m: JSONObject, g: Int) {
     if (running) finish("ended")
+    // A clip playing (Playback.kt) would be recorded too.
+    Playback.pauseAll()
     gen = g
     ensurePermission { ok, message ->
       if (gen != g) return@ensurePermission fail(m, "Another dictation started.", "superseded")

@@ -45,6 +45,10 @@ final class Mic {
   private var running = false
   /// True while the microphone is actively recording dictation (main thread).
   var isRecording: Bool { running }
+  /// A live voice call holds the microphone and the session (main thread).
+  var isHeldForVoice: Bool { heldForVoice }
+  /// A reply is being read aloud (main thread).
+  var isSpeaking: Bool { speaking }
   private var live = false
   private var observers: [NSObjectProtocol] = []
   /// A live voice call (VoicePeer) owns the microphone and the session meanwhile.
@@ -88,7 +92,8 @@ final class Mic {
       self.prewarm()
     }
     nc.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
-      guard let self, !self.running, !self.speaking else { return }
+      // A clip playing (or paused, for the lock screen to resume) keeps the session: Playback.swift.
+      guard let self, !self.running, !self.speaking, !Playback.shared.holdsSession else { return }
       self.queue.async { self.release() }
     }
     // Another part of iOS reset or reconfigured the session: prepare again before the next tap.
@@ -144,7 +149,7 @@ final class Mic {
   /// microphone: that waits for the first tap).
   func prewarm() {
     launchSettled = true
-    guard !running, !heldForVoice, !speaking, UIApplication.shared.applicationState == .active, AVAudioApplication.shared.recordPermission == .granted else { return }
+    guard !running, !heldForVoice, !speaking, !Playback.shared.holdsSession, UIApplication.shared.applicationState == .active, AVAudioApplication.shared.recordPermission == .granted else { return }
     queue.async { try? self.prepare() }
   }
 
@@ -171,6 +176,7 @@ final class Mic {
     guard held != heldForVoice else { return }
     heldForVoice = held
     if held {
+      Playback.shared.pauseAll()
       if running { finish(reason: "ended") }
       queue.async { self.release() }
     } else {
@@ -183,6 +189,7 @@ final class Mic {
   /// recording in progress keeps it (`done(false)`). Main thread in and out.
   func forSpeech(_ done: @escaping (Bool) -> Void) {
     guard !running, !heldForVoice else { return done(false) }
+    Playback.shared.pauseAll()
     speaking = true
     queue.async {
       let session = AVAudioSession.sharedInstance()
@@ -205,17 +212,52 @@ final class Mic {
     guard speaking else { return }
     speaking = false
     guard !running else { return }
+    let keep = Playback.shared.holdsSession
     queue.async {
-      try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+      if !keep { try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation) }
       try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
     }
     prewarm()
+  }
+
+  /// A clip is about to play (Playback.swift): the session goes to plain `.playback`, which
+  /// doesn't mix with other apps and so owns the lock screen's controls, and a prepared but idle
+  /// microphone lets go of it. A recording or a live call keeps the session, and the clip doesn't
+  /// play (`done(false)`). Main thread in and out.
+  func forMedia(_ done: @escaping (Bool) -> Void) {
+    guard !running, !heldForVoice else { return done(false) }
+    queue.async {
+      if self.prepared { self.setTapGen(0); self.dropEngine(); self.prepared = false }
+      let session = AVAudioSession.sharedInstance()
+      var ok = true
+      do {
+        try session.setCategory(.playback, mode: .default, options: [])
+        try session.setActive(true)
+      } catch {
+        ok = false
+        Mic.log("media session: \(error.localizedDescription)")
+      }
+      DispatchQueue.main.async { done(ok && !self.running && !self.heldForVoice) }
+    }
+  }
+
+  /// No clip is loaded any more: the microphone warms up again in front, and in the background
+  /// the session goes back to other apps.
+  func mediaDone() {
+    guard !running, !speaking, !heldForVoice else { return }
+    if UIApplication.shared.applicationState == .active {
+      prewarm()
+    } else {
+      queue.async { self.release() }
+    }
   }
 
   private func start(_ m: [String: Any], gen: Int) {
     if running { finish(reason: "ended") }
     // Talking over a reply read aloud stops it.
     if speaking { _ = Speech.shared.handle(["cmd": "tts.stop"]) }
+    // So does any clip playing (Playback.swift), or the microphone would take it down too.
+    Playback.shared.pauseAll()
     self.gen = gen
     let begin = {
       self.queue.async {

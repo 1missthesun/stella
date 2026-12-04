@@ -8,6 +8,8 @@
   <!-- Dictation keeps recording with the app in the background (MicService). -->
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+  <uses-permission android:name="android.permission.WAKE_LOCK" />
   <!-- Live voice puts the phone in call mode, on the loudspeaker (VoicePeer.kt). -->
   <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
   <uses-feature android:name="android.hardware.vulkan.version" android:version="0x400003" android:required="true" />
@@ -84,6 +86,16 @@
       android:name=".MicService"
       android:foregroundServiceType="microphone"
       android:exported="false" />
+    <!-- Audio keeps playing in the background with its media notification (Playback.kt). Exported
+         so the system, headphones, watches and cars can reach the media session. -->
+    <service
+      android:name=".PlaybackService"
+      android:foregroundServiceType="mediaPlayback"
+      android:exported="true">
+      <intent-filter>
+        <action android:name="androidx.media3.session.MediaSessionService" />
+      </intent-filter>
+    </service>
     <receiver
       android:name=".PushActionReceiver"
       android:exported="false" />

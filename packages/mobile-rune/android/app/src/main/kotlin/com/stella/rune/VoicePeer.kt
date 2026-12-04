@@ -52,6 +52,8 @@ object VoicePeer {
   private val main = Handler(Looper.getMainLooper())
   private var container: FrameLayout? = null
   private var view: WebView? = null
+  /** A live call is open or opening (Playback.kt won't play over it). */
+  val isActive get() = view != null || opening != null
   private var opening: JSONObject? = null
   /** What the phone's audio was before the call took it (restored on close). */
   private var savedMode: Int? = null
@@ -90,6 +92,7 @@ object VoicePeer {
       return fail(m, "Realtime voice needs a newer Android System WebView. Update it in Google Play.", "failed")
     }
     opening = m
+    Playback.pauseAll()
     Mic.ensurePermission { ok, _ ->
       if (opening !== m) return@ensurePermission
       if (!ok) {

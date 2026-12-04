@@ -815,6 +815,17 @@ function dispatchElement(e: ElementEvent) {
 
 let currentPriority = DefaultEventPriority;
 
+/**
+ * A host that plays `<audio>` elements itself, told about them as React commits them (the phone:
+ * mobile-rune/js/audio-host.ts, whose player must keep going while the engine draws nothing). The
+ * engine still gets the element.
+ */
+export type AudioHost = { mount(n: number, props: any): void; update(n: number, props: any): void; unmount(n: number): void };
+let audioHost: AudioHost | null = null;
+export function setAudioHost(host: AudioHost | null) {
+  audioHost = host;
+}
+
 /** Sends an element React is committing, and the subtree its render built, to the engine. */
 function place(inst: Instance) {
   const kids = inst.unplaced;
@@ -835,6 +846,7 @@ function place(inst: Instance) {
     noteModal(inst, props);
     inst.json = serialize(inst, props);
     sendProps(inst, inst.json);
+    if (audioHost && inst.type === "audio") audioHost.mount(inst.id, props);
     if (typeof props.id === "string" && inst.handlers.layout) {
       fresh.push(inst);
       layoutHolder.set(layoutKey(inst)!, inst);
@@ -854,6 +866,7 @@ export const modalOpen = () => modals.size > 0;
 const noteModal = (inst: Instance, props: any) => { if (props.modal) modals.add(inst.id); else modals.delete(inst.id); };
 
 function release(inst: Instance) {
+  if (audioHost && inst.type === "audio") audioHost.unmount(inst.id);
   modals.delete(inst.id);
   indexReactId(inst, undefined);
   const id = layoutKey(inst);
@@ -1011,6 +1024,7 @@ const config: any = {
     }
     indexReactId(inst, typeof next.id === "string" ? next.id : undefined);
     noteModal(inst, next);
+    if (audioHost && inst.type === "audio") audioHost.update(inst.id, next);
     const json = serialize(inst, next);
     if (TRACE) traceUpdate(typeof next.id === "string" ? next.id : inst.type, json !== inst.json);
     if (json !== inst.json) { inst.json = json; sendProps(inst, json); }

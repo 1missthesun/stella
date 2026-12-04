@@ -689,7 +689,7 @@ export const serveTurnDriveRequest = async (
         : path === TURN_BROKER_DRIVE_PATHS.delete
           ? { name: "drive.turnDelete", args: { turnId: turn.turnId, files: body.files } }
           : path === TURN_BROKER_DRIVE_PATHS.tree
-            ? { name: "drive.turnTree", args: { path: body.path, after: body.after, limit: body.limit } }
+            ? { name: "drive.turnTree", args: { path: body.path, after: body.after, limit: body.limit, flat: body.flat } }
             : path === TURN_BROKER_DRIVE_PATHS.locate
             ? { name: "drive.turnLocate", args: { paths: body.paths } }
           : path === TURN_BROKER_DRIVE_PATHS.sync

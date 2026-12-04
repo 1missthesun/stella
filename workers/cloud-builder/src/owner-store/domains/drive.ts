@@ -3321,6 +3321,60 @@ const turnTree = (
 
 const LOCATE_MAX_PATHS = 200;
 
+const SUBTREE_PAGE_ROWS = 500;
+const SUBTREE_MAX_FILES = 2_500;
+
+/**
+ * Every file under the folder `path` of a task's Drive view, flat and in path order (paths relative to the folder), so
+ * the view can fill many folders from one read. Leaves out the root's `.stella` and evidence thumbnails, as the view
+ * does. Pages by `after`, the `next` an earlier page returned.
+ */
+const turnSubtree = (
+  db: OwnerDbReader,
+  space: string,
+  input: Record<string, unknown>,
+): { files: Array<{ path: string; sizeBytes: number; updatedAt: number; unlisted?: true }>; next?: string } => {
+  const folder = typeof input.path === "string" && input.path.trim() ? normalizeDrivePath(input.path) : "";
+  const base = folder ? `${folder}/` : "";
+  let after =
+    typeof input.after === "string" && input.after.startsWith(base) && input.after.length > base.length
+      ? input.after.slice(0, MAX_PATH_LENGTH * 4)
+      : undefined;
+  const now = Date.now();
+  const files: Array<{ path: string; sizeBytes: number; updatedAt: number; unlisted?: true }> = [];
+  for (let query = 0; query < TREE_MAX_QUERIES; query += 1) {
+    const range = driveListRangeSql(driveListRange(base, after));
+    const rows = db.all<{ path: string; size_bytes: number; updated_at: number; unlisted: number }>(
+      `SELECT path, size_bytes, updated_at, EXISTS (SELECT 1 FROM drive_unlisted u WHERE u.space = drive_files.space AND u.path = drive_files.path) AS unlisted
+         FROM drive_files WHERE space = ? AND ${range.sql} ORDER BY path LIMIT ?`,
+      space,
+      ...range.values,
+      SUBTREE_PAGE_ROWS,
+    );
+    let jumped = false;
+    for (const row of rows) {
+      const rest = row.path.slice(base.length);
+      const slash = rest.indexOf("/");
+      const top = slash < 0 ? "" : rest.slice(0, slash);
+      if (base === "" && (top === EVIDENCE_THUMBNAIL_DRIVE_ROOT || top === ".stella")) {
+        after = `${top}/`;
+        jumped = true;
+        break;
+      }
+      after = row.path;
+      if (isEvidenceThumbnailDrivePath(row.path) || isExpiredTransfer(row, now)) continue;
+      files.push({
+        path: rest,
+        sizeBytes: row.size_bytes,
+        updatedAt: row.updated_at,
+        ...(row.unlisted ? { unlisted: true as const } : {}),
+      });
+      if (files.length >= SUBTREE_MAX_FILES) return { files, next: after };
+    }
+    if (!jumped && rows.length < SUBTREE_PAGE_ROWS) return { files };
+  }
+  return after ? { files, next: after } : { files };
+};
 /** Signed links (good for SYNC_URL_EXPIRES_SECONDS) to read these Drive files, for a task's Drive view. */
 const turnLocate = async (
   ctx: OwnerContext,
@@ -4043,7 +4097,8 @@ export const driveDomain = {
     "drive.turnStat": (ctx: OwnerContext, raw: unknown) => turnStat(ctx.db, spaceOf(ctx), raw),
     "drive.turnList": (ctx: OwnerContext, raw: unknown) => turnList(ctx.db, spaceOf(ctx), raw),
     "drive.turnRead": turnRead,
-    "drive.turnTree": (ctx: OwnerContext, raw: unknown) => turnTree(ctx.db, spaceOf(ctx), raw),
+    "drive.turnTree": (ctx: OwnerContext, raw: unknown) =>
+      record(raw).flat === true ? turnSubtree(ctx.db, spaceOf(ctx), record(raw)) : turnTree(ctx.db, spaceOf(ctx), raw),
     "drive.turnLocate": turnLocate,
     "drive.turnSync": turnSync,
     "drive.turnAttachments": turnAttachments,

@@ -201,6 +201,23 @@ export const releaseTimeLabel = (
 export const stellaReleases: readonly StellaRelease[] = [
   {
     date: "2026-12-03",
+    at: "2026-12-04T03:00:15Z",
+    release: 78,
+    title: "Clear question cards and a snappier desktop",
+    summary: "Questions and sign-in requests from Stella sit on solid frosted glass, web addresses you type become links, and chats, typing and views feel faster.",
+    tags: ["Fixes", "Improvements"],
+    highlights: [
+      "Questions and secure sign-in requests above the message box are frosted glass and easy to read, never see-through.",
+      "Web addresses in your own messages are links you can open.",
+      "Long chats scroll more smoothly, typing feels lighter, and switching between chats is quicker.",
+      "Views with lots of data, dates or numbers update much faster.",
+    ],
+    more: [
+      "Stella's browser tabs are now described as plain tabs.",
+    ],
+  },
+  {
+    date: "2026-12-03",
     at: "2026-12-04T00:24:45Z",
     release: 77,
     title: "What's New, one day at a time",

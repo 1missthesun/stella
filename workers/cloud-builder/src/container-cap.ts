@@ -49,31 +49,21 @@ const capsOf = (env: CapEnv) => {
   return caps.monthlyHours > 0 || caps.maxConcurrent > 0 ? caps : null;
 };
 
-const settleStale = async (db: D1Database, env: CapEnv, now: number): Promise<void> => {
-  const cutoff = now - idleMs(env) - CAP_RENEW_EVERY_MS;
-  const { results } = await db
-    .prepare("SELECT sandbox, started_at, last_seen FROM cloud_container_runs WHERE last_seen < ?")
-    .bind(cutoff)
-    .all<{ sandbox: string; started_at: number; last_seen: number }>();
-  for (const row of results) {
-    await settleRow(db, row, row.last_seen + idleMs(env), row.last_seen);
-  }
-};
-
-// One batch (one transaction) both books the run and removes its row, and every write is conditioned on the same
-// still-present row, so of two settlers that read the same run only the first books anything. A stale settle also
-// requires the heartbeat it read, so a run that was touched since is left alone.
-const settleRow = async (
+// Every write for a run is conditioned on the same still-present row, so of two settlers that read the same run only
+// the first books anything. A stale settle also requires the heartbeat it read, so a run that was touched since is left
+// alone. Because `sandbox` is the primary key of `cloud_container_runs`, multiple distinct stale runs can settle inside
+// one D1 batch transaction without interfering with each other.
+const settleRowStatements = (
   db: D1Database,
   run: { sandbox: string; started_at: number },
   endedAt: number,
   staleLastSeen?: number,
-): Promise<void> => {
+): D1PreparedStatement[] => {
   const match =
     staleLastSeen === undefined
       ? { sql: "sandbox = ? AND started_at = ?", args: [run.sandbox, run.started_at] }
       : { sql: "sandbox = ? AND started_at = ? AND last_seen = ?", args: [run.sandbox, run.started_at, staleLastSeen] };
-  await db.batch([
+  return [
     ...secondsByMonth(run.started_at, endedAt).map(({ month, seconds }) =>
       db
         .prepare(
@@ -84,7 +74,16 @@ const settleRow = async (
         .bind(month, seconds, ...match.args),
     ),
     db.prepare(`DELETE FROM cloud_container_runs WHERE ${match.sql}`).bind(...match.args),
-  ]);
+  ];
+};
+
+const settleRow = async (
+  db: D1Database,
+  run: { sandbox: string; started_at: number },
+  endedAt: number,
+  staleLastSeen?: number,
+): Promise<void> => {
+  await db.batch(settleRowStatements(db, run, endedAt, staleLastSeen));
 };
 
 const concurrencyRefusal = (maxConcurrent: number): CloudAgentCapError =>
@@ -136,11 +135,50 @@ const readContainerCaps = async (
   const caps = capsOf(env);
   if (!caps || !env.DB) return null;
   const db = env.DB;
-  await settleStale(db, env, now);
-  const { results: running } = await db
-    .prepare("SELECT sandbox, started_at FROM cloud_container_runs WHERE sandbox != ?")
-    .bind(sandbox)
-    .all<{ sandbox: string; started_at: number }>();
+  const idle = idleMs(env);
+  const cutoff = now - idle - CAP_RENEW_EVERY_MS;
+  const currentMonth = caps.monthlyHours > 0 ? monthOf(now) : null;
+  const initialQueries: D1PreparedStatement[] = [
+    db.prepare("SELECT sandbox, started_at, last_seen FROM cloud_container_runs"),
+  ];
+  if (currentMonth !== null) {
+    initialQueries.push(
+      db.prepare("SELECT seconds FROM cloud_container_months WHERE month = ?").bind(currentMonth),
+    );
+  }
+  const initialResults = await db.batch(initialQueries);
+  const allRuns = (initialResults[0]?.results ?? []) as Array<{
+    sandbox: string;
+    started_at: number;
+    last_seen: number;
+  }>;
+  let monthSeconds =
+    currentMonth !== null
+      ? ((initialResults[1]?.results?.[0] as { seconds: number } | undefined)?.seconds ?? 0)
+      : 0;
+  const stale: Array<{ sandbox: string; started_at: number; last_seen: number }> = [];
+  const running: Array<{ sandbox: string; started_at: number }> = [];
+  for (const row of allRuns) {
+    if (row.last_seen < cutoff) stale.push(row);
+    else if (row.sandbox !== sandbox) running.push(row);
+  }
+  if (stale.length > 0) {
+    const settleBatch = stale.flatMap((row) =>
+      settleRowStatements(db, row, row.last_seen + idle, row.last_seen),
+    );
+    if (currentMonth !== null) {
+      settleBatch.push(
+        db.prepare("SELECT seconds FROM cloud_container_months WHERE month = ?").bind(currentMonth),
+      );
+    }
+    const settleResults = await db.batch(settleBatch);
+    if (currentMonth !== null) {
+      const monthRow = settleResults[settleResults.length - 1]?.results?.[0] as
+        | { seconds: number }
+        | undefined;
+      monthSeconds = monthRow?.seconds ?? 0;
+    }
+  }
   const effectiveMaxConcurrent =
     options?.spare === true && caps.maxConcurrent > 0
       ? Math.max(0, caps.maxConcurrent - 1)
@@ -149,13 +187,9 @@ const readContainerCaps = async (
     throw concurrencyRefusal(caps.maxConcurrent);
   }
   if (caps.monthlyHours > 0) {
-    const month = await db
-      .prepare("SELECT seconds FROM cloud_container_months WHERE month = ?")
-      .bind(monthOf(now))
-      .first<{ seconds: number }>();
     const since = monthStart(now);
     const usedSeconds =
-      (month?.seconds ?? 0) +
+      monthSeconds +
       running.reduce((sum, row) => sum + Math.max(0, (now - Math.max(row.started_at, since)) / 1000), 0);
     if (usedSeconds >= caps.monthlyHours * 3600) {
       throw new CloudAgentCapError(
@@ -207,10 +241,14 @@ export const settleContainer = async (
   lease?: number,
 ): Promise<void> => {
   if (!capsOf(env) || !env.DB) return;
+  if (lease !== undefined) {
+    await settleRow(env.DB, { sandbox, started_at: lease }, now);
+    return;
+  }
   const row = await env.DB.prepare("SELECT started_at FROM cloud_container_runs WHERE sandbox = ?")
     .bind(sandbox)
     .first<{ started_at: number }>();
-  if (row && (lease === undefined || row.started_at === lease)) {
+  if (row) {
     await settleRow(env.DB, { sandbox, started_at: row.started_at }, now);
   }
 };

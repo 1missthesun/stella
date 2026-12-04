@@ -203,20 +203,24 @@ export const probeAgentContainerPressure = async (args: {
 }): Promise<AgentContainerPressure | undefined> => {
   const { sandbox, size, storage, keys } = args;
   if (!(await agentContainerRunning(sandbox, args.log))) return undefined;
-  const probe = await withInfrastructureDeadline(
-    sandbox.exec(CONTAINER_PRESSURE_PROBE),
-    10_000,
-    "Container pressure probe did not settle.",
-  );
+  const [probe, baseline] = await Promise.all([
+    withInfrastructureDeadline(
+      sandbox.exec(CONTAINER_PRESSURE_PROBE),
+      10_000,
+      "Container pressure probe did not settle.",
+    ),
+    storage.get<ContainerOomBaseline>(keys.oomBaseline),
+  ]);
   if (!probe.success) return undefined;
   const [bootId = "", oomRaw, availRaw, totalRaw] = probe.stdout.trim().split(/\s+/u);
   const oomKills = Number(oomRaw);
   const availBytes = Number(availRaw);
   const totalBytes = Number(totalRaw);
   if (!Number.isSafeInteger(oomKills) || !Number.isFinite(availBytes)) return undefined;
-  const baseline = await storage.get<ContainerOomBaseline>(keys.oomBaseline);
   const outOfMemory = oomKills > (baseline?.bootId === bootId ? baseline.oomKills : 0);
-  await storage.put(keys.oomBaseline, { bootId, oomKills } satisfies ContainerOomBaseline);
+  if (baseline?.bootId !== bootId || baseline.oomKills !== oomKills) {
+    await storage.put(keys.oomBaseline, { bootId, oomKills } satisfies ContainerOomBaseline);
+  }
   const outOfDisk = totalBytes > 0 && availBytes < DISK_EXHAUSTED_BYTES;
   args.log("info", "agent_container_pressure", {
     ...args.fields,
@@ -255,38 +259,58 @@ export const releaseAgentContainer = async (args: {
   log?: Log;
 }): Promise<void> => {
   const { sandbox } = args;
-  if (args.ownerId) await releaseAgentContainerSlot(args.env, args.ownerId, args.sandboxId, args.holder);
-  if (!(await agentContainerRunning(sandbox, args.log))) {
+  const [, running] = await Promise.all([
+    args.ownerId
+      ? releaseAgentContainerSlot(args.env, args.ownerId, args.sandboxId, args.holder)
+      : Promise.resolve(),
+    agentContainerRunning(sandbox, args.log),
+  ]);
+  if (!running) {
     await sandbox.release({ ...args.release, sessionId: args.sessionId }).catch(() => undefined);
     return;
   }
   const paths = attachedToolPathsForDirectory(args.daemonDirectory);
-  const bounded = <T>(work: Promise<T>, ms: number, what: string) =>
-    withInfrastructureDeadline(work, ms, what).catch(() => undefined);
-  const group = await withInfrastructureDeadline(
-    sandbox.exec(`cat -- ${quoted(paths.daemonPid)}`),
-    5_000,
-    "Attached daemon identity read did not settle.",
-  )
-    .then((result) => {
-      if (!result.success) return undefined;
-      const value: unknown = JSON.parse(result.stdout);
-      if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
-      const pid = "pid" in value ? value.pid : undefined;
-      const pgid = "pgid" in value ? value.pgid : undefined;
-      return Number.isSafeInteger(pid) && pid === pgid && Number(pid) > 1 ? Number(pgid) : undefined;
-    })
-    .catch(() => undefined);
-  if (group !== undefined) {
-    await bounded(sandbox.exec(`kill -TERM -- -${group}`), 5_000, "Attached daemon group SIGTERM did not settle.");
-    await scheduler.wait(500);
-    await bounded(sandbox.exec(`kill -KILL -- -${group}`), 5_000, "Attached daemon group SIGKILL did not settle.");
-  }
-  await bounded(
-    sandbox.killProcess(`attached-daemon-${args.sessionId}`.slice(0, 64), "SIGKILL"),
+  const daemonProcessId = `attached-daemon-${args.sessionId}`.slice(0, 64);
+  const processDir = /^[A-Za-z0-9._-]{1,128}$/u.test(daemonProcessId)
+    ? `/run/stella-processes/${daemonProcessId}`
+    : "";
+  // Collapse daemon identity read, graceful SIGTERM with early-exit polling (up to 500ms),
+  // fallback SIGKILL, process-wrapper kill, and directory cleanup into one container exec.
+  const teardownScript = [
+    `pidfile=${quoted(paths.daemonPid)}`,
+    'if [ -f "$pidfile" ]; then',
+    `  pgid=$(jq -r 'if type=="object" and (.pid|type)=="number" and (.pgid|type)=="number" and .pid == .pgid and (.pid|floor) == .pid and .pid > 1 then .pgid else empty end' "$pidfile" 2>/dev/null || true)`,
+    '  if [ -n "$pgid" ]; then',
+    '    kill -TERM -- "-$pgid" 2>/dev/null || true',
+    '    i=0',
+    '    while [ "$i" -lt 20 ] && kill -0 -- "-$pgid" 2>/dev/null; do',
+    '      ps -o stat= -g "$pgid" 2>/dev/null | grep -qv "^[[:space:]]*Z" || break',
+    '      sleep 0.025',
+    '      i=$((i + 1))',
+    '    done',
+    '    if kill -0 -- "-$pgid" 2>/dev/null && ps -o stat= -g "$pgid" 2>/dev/null | grep -qv "^[[:space:]]*Z"; then',
+    '      kill -KILL -- "-$pgid" 2>/dev/null || true',
+    '    fi',
+    '  fi',
+    'fi',
+    ...(processDir
+      ? [
+          `pdir=${quoted(processDir)}`,
+          'if [ -e "$pdir/pid" ]; then',
+          '  ppid=$(cat "$pdir/pid" 2>/dev/null || true)',
+          '  if [ -n "$ppid" ] && kill -0 "$ppid" 2>/dev/null; then',
+          '    : >"$pdir/killed"',
+          '    kill -s KILL -- "-$ppid" 2>/dev/null || kill -s KILL "$ppid" 2>/dev/null || true',
+          '  fi',
+          'fi',
+        ]
+      : []),
+    `rm -rf -- ${quoted(args.daemonDirectory)}`,
+  ].join("\n");
+  await withInfrastructureDeadline(
+    sandbox.exec(teardownScript),
     10_000,
     "Attached daemon teardown did not settle.",
-  );
-  await bounded(sandbox.exec(`rm -rf -- ${quoted(args.daemonDirectory)}`), 5_000, "Attached daemon directory removal did not settle.");
+  ).catch(() => undefined);
   await sandbox.release({ ...args.release, sessionId: args.sessionId }).catch(() => undefined);
 };

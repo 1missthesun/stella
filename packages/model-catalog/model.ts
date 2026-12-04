@@ -448,6 +448,8 @@ export const TASK_MODEL_SELECTIONS: Record<string, TaskModelSelection> = {
   chronicle: "light",
   image_description: "image_description",
   html_finish: "light",
+  // Ask Stella on stella.sh: requests name Muse Ember (contracts/site-guide.ts); this is the fallback mode.
+  site_guide: "light",
 };
 
 const buildResolvedModeConfig = (

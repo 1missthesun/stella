@@ -52,6 +52,7 @@ export async function runScheduled(
     ["abuse tables", async () => (await import("./owner-store/domains/abuse.js")).sweepAbuseTables(env)],
     ["slack previews", async () => (await import("./slack/previews.js")).sweepSlackPreviews(env)],
     ["anonymous trial usage", async () => (await import("./billing/anon-trial.js")).pruneAnonTrialUsage(cfEnv)],
+    ["site guide", async () => (await import("./site-guide/route.js")).pruneSiteGuide(cfEnv)],
     [
       "voice hang-up refunds",
       async () => (await import("./billing/voice-hangup-refund-sweep.js")).wakeVoiceHangupRefundOwners(cfEnv),

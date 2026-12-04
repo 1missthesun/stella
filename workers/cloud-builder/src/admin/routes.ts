@@ -547,6 +547,11 @@ const ROUTES: Record<string, { method: "GET" | "POST"; run: (request: Request, u
     run: async (_request, _url, env) =>
       json(await (await import("../billing/anon-trial.js")).anonTrialStatus(env as unknown as Cloudflare.Env)),
   },
+  "/api/admin/site-guide": {
+    method: "GET",
+    run: async (_request, url, env) =>
+      (await import("../site-guide/route.js")).siteGuideReport(env as unknown as Cloudflare.Env, url),
+  },
   "/api/admin/owners/costs": { method: "GET", run: (_request, url, env) => ownerCosts(url, env) },
   "/api/admin/owners/costs/export": { method: "POST", run: (request, _url, env) => ownerCostsExport(request, env) },
   "/api/admin/costs": {

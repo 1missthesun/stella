@@ -3353,6 +3353,7 @@
     "runsInCloud": "Kjører i skyen",
     "runsOnComputer": "Kjører på denne datamaskinen",
     "runsOnYourComputer": "Kjører på datamaskinen din",
+    "runsOnComputerOrCloud": "Kjører på datamaskinen din, eller i skyen når den er av",
     "waiting": "Venter på datamaskinen din",
     "toAgent": "Starter en oppgave",
     "toStella": "Går til Stella",

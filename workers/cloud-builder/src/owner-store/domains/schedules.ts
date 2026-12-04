@@ -7,7 +7,11 @@ import {
   SCHEDULE_ABOUT_MAX_CHARS,
   SCHEDULES_MAX,
   WATCH_SCRIPT_MAX_CHARS,
+  WATCH_STATE_MAX_BYTES,
   type ScheduleCalls,
+  type ScheduleCheckAnswer,
+  type ScheduleCheckRequest,
+  type ScheduleRunsOn,
   type ScheduleKind,
   type ScheduleRoute,
   type ScheduleRow,
@@ -53,7 +57,7 @@ import {
   scheduledThreadMessage,
   type ScheduledThreadFire,
 } from "@stella/contracts/schedule-thread";
-import { runWatchCheck, watchScriptRevision, type WatchBundleSource } from "../watch-runner.js";
+import { runWatchCheck, watchScriptRevision, type WatchBundleSource, type WatchRun } from "../watch-runner.js";
 import {
   EVENT_IDLE_AT_MS,
   isEventIdle,
@@ -464,6 +468,12 @@ export const SCHEDULES_PERF_INDEXES_MIGRATION = {
   ],
 };
 
+/** A watch whose check runs on its computer while that is connected, and in the cloud while it is not. */
+export const SCHEDULES_RUNS_ON_MIGRATION = {
+  id: "schedules.21-runs-on",
+  statements: [`ALTER TABLE schedules ADD COLUMN runs_on TEXT`],
+};
+
 const MEM_OPEN_RUNS = "schedules.openRuns";
 const MEM_MAIL_WATCHES = "schedules.mailWatches";
 const MEM_OWNER_ZONE = "schedules.ownerZone";
@@ -567,6 +577,8 @@ type Row = {
   claim_fire_id: string | null;
   claim_due_at: number | null;
   trigger_json: string | null;
+  /** "either": its check runs on its computer while that is connected, else in the cloud. NULL: in the cloud. */
+  runs_on: string | null;
   created_at: number;
   updated_at: number;
 };
@@ -757,6 +769,7 @@ const toScheduleRow = (row: ListedRow, ownerZone?: string, computerOnly = false,
     ...(row.last_error ? { lastError: row.last_error } : {}),
     ...(row.last_error_at !== null ? { lastErrorAt: row.last_error_at } : {}),
     ...(computerOnly ? { computerOnly: true as const } : {}),
+    ...(row.runs_on === "either" ? { runsOn: "either" as const } : {}),
     ...(row.waiting_since !== null ? { waitingSince: row.waiting_since } : {}),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -786,7 +799,7 @@ const POST_CHECK_COLUMNS = [
   "conversation_id", "target_device_id", "prompt", "schedule_json", "next_run_at", "last_run_at",
   "status", "description", "about", "last_error", "last_error_at", "failure_count", "active_fire_id",
   "run_state", "fire_started_at", "revision", "fire_revision", "claim_fire_id", "claim_due_at",
-  "trigger_json", "created_at", "updated_at",
+  "trigger_json", "runs_on", "created_at", "updated_at",
 ].join(", ");
 
 const readPostCheckRow = (db: OwnerDbReader, scheduleId: string, expectedScript: string): PostCheckRow | null =>
@@ -958,7 +971,7 @@ type ListedRow = Omit<Row, "script" | "state_json" | "pending_finding">;
 const LISTED_COLUMNS = [
   "schedule_id", "kind", "route", "target_thread_id", "once", "last_check_at", "last_finding", "conversation_id",
   "target_device_id", "prompt", "schedule_json", "trigger_json", "next_run_at", "last_run_at", "status", "description",
-  "about", "last_error", "last_error_at", "waiting_since", "created_at", "updated_at",
+  "about", "last_error", "last_error_at", "waiting_since", "runs_on", "created_at", "updated_at",
 ].join(", ");
 
 const listRows = (ctx: { db: OwnerDbReader; env: Cloudflare.Env; now: number }): ScheduleRow[] => {
@@ -1375,6 +1388,7 @@ type CreateInput = {
   targetThreadId?: string;
   script?: string;
   once?: boolean;
+  runsOn?: ScheduleRunsOn;
   createdByThreadId?: string;
 };
 
@@ -1470,6 +1484,10 @@ const createSchedule = async (
   // A clock watch is its script; an event watch may hand every event on without one.
   const script = kind !== "watch" || (on && !input.script?.trim()) ? null : cleanScript(input.script);
   const once = kind === "watch" && input.once === true;
+  if (input.runsOn === "either" && kind !== "watch") {
+    bad('Only a watch takes runsOn "either". A scheduled task already runs on the computer while it is on, and in the cloud while it is off when the plan has cloud runs.');
+  }
+  const runsOn = input.runsOn === "either" ? "either" : null;
   const requestId = input.requestId.trim();
   const targetThreadId = targetThreadOf(ctx, kind, input.targetThreadId);
   if (on) assertActsOnVerified(on, route, targetThreadId);
@@ -1490,6 +1508,7 @@ const createSchedule = async (
     once,
     ...(targetThreadId ? { targetThreadId } : {}),
     ...(on ? { on } : {}),
+    ...(runsOn ? { runsOn } : {}),
   };
   const scheduleId = `sch-${crypto.randomUUID().slice(0, 18)}`;
   const replay = ctx.db.one<{ request_id: string }>(
@@ -1578,6 +1597,7 @@ const createSchedule = async (
         claim_fire_id: null,
         claim_due_at: null,
         trigger_json: trigger ? JSON.stringify(trigger) : null,
+        runs_on: runsOn,
         created_at: ctx.now,
         updated_at: ctx.now,
       };
@@ -3812,6 +3832,104 @@ const watchRepairNote = (row: Row, jobId: string): string =>
     ? `Its script broke on an event, which it tries again later. Repair it: find out what the event looked like, rewrite the script (it gets { event, state }) and replace it with schedule_update({ jobId: ${jobId}, script }). Tell the user only if it can't be fixed.`
     : `It keeps trying on its schedule. Repair it: find out what changed, rewrite the check script and replace it with schedule_update({ jobId: ${jobId}, script }), which checks it once before saving. Tell the user only if it can't be fixed.`;
 
+/** The computer an "either" watch's check runs on: its own, else the main one, when it is connected. */
+const eitherComputer = async (ctx: OwnerContext, row: Row): Promise<DeviceDestination | null> => {
+  const computers = await ctx.host.deviceDestinations().catch(() => []);
+  const ownId = row.target_device_id ? resolveCurrentDeviceId(ctx.db, row.target_device_id) : null;
+  const device =
+    computers.find((candidate) => candidate.deviceId === ownId) ??
+    [...computers].sort(
+      (a, b) =>
+        Number(Boolean(b.brainHome)) - Number(Boolean(a.brainHome)) ||
+        Number(b.online) - Number(a.online) ||
+        (b.lastSeenAt ?? 0) - (a.lastSeenAt ?? 0),
+    )[0];
+  return device?.online ? device : null;
+};
+
+/** Refusals that answer for the computer before anything ran there. */
+const NEVER_RAN_ON_COMPUTER = new Set(["bad_request", "forbidden", "not_found", "unauthorized", "too_large", "device_busy"]);
+
+/**
+ * What the computer's answer to a check means: a run, or null when the script never started there (an older
+ * Stella, a full request queue, no Bun), so the cloud runs it instead.
+ */
+const computerCheckRun = (
+  answer: Awaited<ReturnType<OwnerContext["host"]["relayDeviceRequest"]>>,
+  label: string,
+  started: number,
+): WatchRun | null => {
+  const durationMs = Date.now() - started;
+  if (!answer.ok) {
+    if (answer.notSent || NEVER_RAN_ON_COMPUTER.has(answer.code)) return null;
+    // It may have run there: like a cloud check cut off, it is not run again.
+    return { ok: false, error: `The check on ${label} went unanswered (${answer.message}).`, durationMs };
+  }
+  const body = (answer.value ?? {}) as Partial<ScheduleCheckAnswer> & { found?: unknown; stateJson?: unknown; error?: unknown };
+  if (body.ok === true) {
+    const stateJson = typeof body.stateJson === "string" ? body.stateJson : null;
+    if (stateJson && stateJson.length > WATCH_STATE_MAX_BYTES) {
+      return { ok: false, error: `The check's state is larger than ${WATCH_STATE_MAX_BYTES} bytes; keep only what the next check compares against.`, durationMs };
+    }
+    return { ok: true, found: typeof body.found === "string" ? clipFinding(body.found.trim()) : "", stateJson, durationMs };
+  }
+  if (body.ok === false && body.notRun === true) return null;
+  return {
+    ok: false,
+    error: typeof body.error === "string" && body.error ? body.error.slice(0, 1_000) : `The check failed on ${label}.`,
+    durationMs,
+  };
+};
+
+/**
+ * One check of a watch's script. An "either" watch's check runs on its computer while that is connected and in the
+ * cloud while it is not. The cloud keeps its clock, its events and its state either way, so each run is placed
+ * once and its state follows it. Only a check that never started on the computer moves to the cloud; one that may
+ * have run there and went unanswered fails like a cloud check cut off, and is never run twice.
+ */
+const checkWatch = async (
+  ctx: OwnerContext,
+  row: Row,
+  input: { script: string; stateJson: string | null; event?: WatchEvent },
+): Promise<WatchRun> => {
+  const scheduleId = row.schedule_id;
+  if (row.runs_on === "either") {
+    const device = await eitherComputer(ctx, row);
+    if (device) {
+      const started = Date.now();
+      const request: ScheduleCheckRequest = {
+        scheduleId,
+        script: input.script,
+        stateJson: input.stateJson,
+        ...(input.event !== undefined ? { event: input.event } : {}),
+      };
+      const answer = await ctx.host.relayDeviceRequest({
+        deviceId: device.deviceId,
+        method: "schedules.check",
+        params: request,
+      });
+      const ran = computerCheckRun(answer, device.label?.trim() || "your computer", started);
+      log("info", "watch_check_placed", {
+        scheduleId,
+        on: ran ? "computer" : "cloud",
+        deviceId: device.deviceId,
+        ...(ran ? { ok: ran.ok } : { reason: answer.ok ? "not_run" : answer.notSent ? "not_sent" : answer.code }),
+      });
+      if (ran) return ran;
+    } else {
+      log("info", "watch_check_placed", { scheduleId, on: "cloud", reason: "computer_away" });
+    }
+  }
+  return await runWatchCheck(ctx.env, {
+    ownerId: ctx.ownerId,
+    scheduleId,
+    script: input.script,
+    stateJson: input.stateJson,
+    ...(input.event !== undefined ? { event: input.event } : {}),
+    bundle: watchBundle(ctx),
+  });
+};
+
 type Drained = { stop: true } | { stop: false; found: string; failure: string };
 
 const clipFinding = (value: string): string =>
@@ -3923,14 +4041,7 @@ const drainEvents = async (ctx: OwnerContext, row: Row, fireId: string): Promise
       scheduleId,
       entry.event_id,
     );
-    const run = await runWatchCheck(ctx.env, {
-      ownerId: ctx.ownerId,
-      scheduleId,
-      script: row.script,
-      stateJson,
-      event,
-      bundle: watchBundle(ctx),
-    });
+    const run = await checkWatch(ctx, row, { script: row.script, stateJson, event });
     const current = readPostCheckRow(ctx.db, scheduleId, row.script);
     if (!current) return { stop: true };
     if (current.script_same !== 1) {
@@ -4044,13 +4155,7 @@ const fireWatch = async (
       finishFire(ctx, scheduleId, fireId, { error: "This watch has no check script.", pause: true });
       return;
     }
-    const run = await runWatchCheck(ctx.env, {
-      ownerId: ctx.ownerId,
-      scheduleId,
-      script: row.script,
-      stateJson: row.state_json,
-      bundle: watchBundle(ctx),
-    });
+    const run = await checkWatch(ctx, row, { script: row.script, stateJson: row.state_json });
     const current = readPostCheckRow(ctx.db, scheduleId, row.script);
     if (!current) return;
     if (current.script_same !== 1) {
@@ -4245,6 +4350,7 @@ const createArgs = object({
   targetThreadId: optional(string({ max: 128, pattern: ID_PATTERN })),
   script: optional(string({ max: WATCH_SCRIPT_MAX_CHARS + 1_000 })),
   once: optional(boolean()),
+  runsOn: optional(literal("cloud", "either")),
   createdByThreadId: optional(string({ max: 128, pattern: ID_PATTERN })),
 });
 
@@ -4292,6 +4398,7 @@ export const schedulesDomain = {
     SCHEDULES_SCRIPT_REV_MIGRATION,
     SCHEDULES_WATCH_WORKERS_MIGRATION,
     SCHEDULES_PERF_INDEXES_MIGRATION,
+    SCHEDULES_RUNS_ON_MIGRATION,
   ],
   views: {
     "schedules.list": {

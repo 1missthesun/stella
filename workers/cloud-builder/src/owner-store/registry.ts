@@ -59,6 +59,8 @@ export type OwnerHost = {
         ok: false;
         code: import("@stella/contracts/turn-plane/device-requests").DeviceRequestErrorCode;
         message: string;
+        /** Refused before it reached the computer: nothing of it started there. */
+        notSent?: true;
       }
   >;
   stopLocalAgent(input: LocalAgentStop): Promise<{

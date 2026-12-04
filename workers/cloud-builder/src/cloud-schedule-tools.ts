@@ -17,6 +17,8 @@ import {
   shownNextRun,
   type ScheduleListRow,
   type ScheduleToolDescriptor,
+  EITHER_IS_FOR_WATCHES,
+  EITHER_NOTE,
 } from "@stella/runtime/kernel/tools/defs/schedule-manage-def.js";
 import { WATCH_MIN_INTERVAL_MS } from "@stella/contracts/backend/schedules";
 import { isComputerEventSource, type ScheduleEventSource } from "@stella/contracts/schedule-triggers";
@@ -56,6 +58,7 @@ type ScheduleRow = {
   lastError?: string;
   lastErrorAt?: number;
   computerOnly?: boolean;
+  runsOn?: "either";
   waitingSince?: number;
 };
 
@@ -114,7 +117,11 @@ const listRow = (row: ScheduleRow): ScheduleListRow => {
     ...(watch && row.once ? { once: true as const } : {}),
     ...(watch && row.lastFinding ? { lastFinding: row.lastFinding } : {}),
     ...(row.lastError ? { lastError: row.lastError } : {}),
-    ...(row.computerOnly && row.kind !== "reminder" ? { runsOn: "computer" as const } : {}),
+    ...(row.runsOn === "either" && watch
+      ? { runsOn: "either" as const }
+      : row.computerOnly && row.kind !== "reminder"
+        ? { runsOn: "computer" as const }
+        : {}),
     ...(iso(row.waitingSince) ? { waitingForComputerSince: iso(row.waitingSince) } : {}),
   };
 };
@@ -133,7 +140,7 @@ const summarizeRow = (row: ScheduleRow): Record<string, unknown> => {
     ...(row.targetThreadId ? { threadId: row.targetThreadId } : {}),
     ...(watch
       ? {
-          runsOn: "cloud",
+          runsOn: row.runsOn === "either" ? "either" : "cloud",
           deliverTo: deliverToOf(row),
           ...(row.once ? { once: true } : {}),
           ...(row.lastFinding ? { lastFinding: row.lastFinding } : {}),
@@ -310,6 +317,7 @@ export const createCloudScheduleTools = (
         let watch: Record<string, unknown> = {};
         let on: ScheduleEventSource | undefined;
         if (kind !== "watch" && args.on !== undefined) throw new Error('Only kind="watch" takes on.');
+        if (kind !== "watch" && args.runsOn === "either") throw new Error(EITHER_IS_FOR_WATCHES);
         const self = context.threadId ? { threadId: context.threadId } : {};
         const target =
           kind === "task" || kind === "watch" ? resolveScheduleTarget(args, self, "add") : undefined;
@@ -347,6 +355,7 @@ export const createCloudScheduleTools = (
           watch = {
             ...(script ? { script } : {}),
             ...(on ? { on } : {}),
+            ...(args.runsOn === "either" ? { runsOn: "either" } : {}),
             ...(args.testEvent !== undefined ? { testEvent: args.testEvent } : {}),
             ...(target?.kind === "agent" ? { route: "agent" } : {}),
             ...targetFields,
@@ -384,7 +393,7 @@ export const createCloudScheduleTools = (
             ? (receiptRow as unknown as ScheduleRow)
             : undefined);
         return result(
-          `Added ${kind} "${name}" (${jobId}), ${schedule ? describeSchedule(schedule) : record?.on ? eventSourceWhen(record.on) : "on events"}${nextFireNote(record)}.${eventSourceNote(record?.on, typeof payload.secret === "string" ? payload.secret : undefined, on?.source === "webhook" && Boolean(on.verify?.secret))}${scheduleTargetLabel(record?.targetThreadId, context.threadId)}${schedule ? firstCheckNote(payload) : sampleNote(payload, args.testEvent)}${computerOnlyNote(record)}`,
+          `Added ${kind} "${name}" (${jobId}), ${schedule ? describeSchedule(schedule) : record?.on ? eventSourceWhen(record.on) : "on events"}${nextFireNote(record)}.${eventSourceNote(record?.on, typeof payload.secret === "string" ? payload.secret : undefined, on?.source === "webhook" && Boolean(on.verify?.secret))}${scheduleTargetLabel(record?.targetThreadId, context.threadId)}${schedule ? firstCheckNote(payload) : sampleNote(payload, args.testEvent)}${record?.runsOn === "either" ? EITHER_NOTE : ""}${computerOnlyNote(record)}`,
           {
             action: "added",
             jobId,

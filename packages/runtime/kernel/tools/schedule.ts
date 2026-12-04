@@ -10,6 +10,8 @@ import {
 import { isCloudEventSource, type ScheduleEventSource } from "@stella/contracts/schedule-triggers";
 import type { ScheduleToolApi, ToolContext, ToolResult } from "./types.js";
 import {
+  EITHER_IS_FOR_WATCHES,
+  EITHER_NOTE,
   eventSourceArg,
   eventSourceNote,
   sampleCheckNote,
@@ -179,7 +181,7 @@ const summarizeJob = (record: LocalCronJobRecord): ScheduleListRow => {
       ? { lastFinding: record.lastOutputPreview }
       : {}),
     ...(record.lastError ? { lastError: record.lastError } : {}),
-    ...(record.runsOn === "computer" ? { runsOn: "computer" as const } : {}),
+    ...(record.runsOn ? { runsOn: record.runsOn } : {}),
     ...(record.waitingSinceMs !== undefined
       ? { waitingForComputerSince: new Date(record.waitingSinceMs).toISOString() }
       : {}),
@@ -191,6 +193,7 @@ const buildPayloadForAdd = (
   context: ToolContext,
 ): LocalCronPayload => {
   const kind = asTrimmedString(args.kind);
+  if (args.runsOn === "either" && kind !== "watch") throw new Error(EITHER_IS_FOR_WATCHES);
   if (kind === "reminder") {
     const message = asTrimmedString(args.message);
     if (!message) {
@@ -225,6 +228,12 @@ const buildPayloadForAdd = (
     if (target?.kind === "agent" && !instructions) {
       throw new Error('deliverTo="agent" needs prompt: the action the user approved.');
     }
+    const either = args.runsOn === "either";
+    if (either && asTrimmedString(args.scriptPath)) {
+      throw new Error(
+        'runsOn "either" also runs the check in the cloud, so it takes script (a cloud check module), not a ScriptDraft scriptPath. A check that needs this machine (local files, a command, a site signed in here) is runsOn "computer".',
+      );
+    }
     const on = eventSourceArg(args.on);
     if (on) {
       if (args.schedule !== undefined) throw new Error("A watch has one trigger: schedule or on, not both.");
@@ -235,7 +244,12 @@ const buildPayloadForAdd = (
         if (args.runsOn === "computer" || scriptPath) {
           throw new Error(`A watch on ${on.source === "gmail" ? "new mail" : "a webhook"} runs in the cloud: give it script, not scriptPath.`);
         }
-        return { kind: "watch", on, ...(script ? { script } : {}), ...watchOptions };
+        return { kind: "watch", on, ...(script ? { script } : {}), ...watchOptions, ...(either ? { runsOn: "either" as const } : {}) };
+      }
+      if (either) {
+        throw new Error(
+          `A watch on ${COMPUTER_SOURCE_NEEDS[on.source] ?? `a ${on.source}`} can't run in the cloud, so it can't be "either": use runsOn "computer".`,
+        );
       }
       if (args.runsOn === "cloud" || script) {
         throw new Error(`A watch on a ${on.source} runs on this computer: give it a ScriptDraft scriptPath, not script.`);
@@ -252,6 +266,12 @@ const buildPayloadForAdd = (
       return { kind: "watch", scriptPath, ...watchOptions };
     }
     const script = typeof args.script === "string" ? args.script.trim() : "";
+    if (either) {
+      if (!script) {
+        throw new Error('runsOn "either" requires script: an ES module whose default export checks and returns { found, state }, which runs here and in the cloud.');
+      }
+      return { kind: "watch", script, runsOn: "either", ...watchOptions };
+    }
     if (!script) {
       throw new Error(
         'A cloud watch requires script (an ES module whose default export checks and returns { found, state }). Use runsOn "computer" with a ScriptDraft scriptPath only when the check needs this machine.',
@@ -260,6 +280,14 @@ const buildPayloadForAdd = (
     return { kind: "watch", script, ...watchOptions };
   }
   throw new Error('kind must be "reminder", "task", or "watch".');
+};
+
+/** Why a watch on a computer's own event source can't move to the cloud. */
+const COMPUTER_SOURCE_NEEDS: Record<string, string> = {
+  command: "a command's output",
+  file: "local files",
+  stream: "a stream this computer holds open",
+  mcp: "an MCP server on this computer",
 };
 
 const retarget = <P extends Extract<LocalCronPayload, { kind: "task" | "watch" }>>(
@@ -379,7 +407,7 @@ export const handleScheduleAdd = async (
     ...testEventOf(args, payload),
   });
   return {
-    result: `Added ${getCronTriggerKind(record.payload)} "${record.name}" (${record.id}), ${whenNote(record)}.${eventSourceNote(eventSourceOfRecord(record), record.secret, secretGivenIn(payload))}${targetNote(record, context)}${watchCheckNote(record)}${sampleCheckNote(record.sampleFound)}${whereNote(record)}`,
+    result: `Added ${getCronTriggerKind(record.payload)} "${record.name}" (${record.id}), ${whenNote(record)}.${eventSourceNote(eventSourceOfRecord(record), record.secret, secretGivenIn(payload))}${targetNote(record, context)}${watchCheckNote(record)}${sampleCheckNote(record.sampleFound)}${whereNote(record, payload)}`,
     details: cronDetails("added", record),
   };
 };
@@ -389,7 +417,11 @@ const targetNote = (record: LocalCronJobRecord, context: ToolContext): string =>
     ? scheduleTargetLabel(record.payload.threadId, callerThreadId(context))
     : "";
 
-const whereNote = (record: LocalCronJobRecord): string => {
+const whereNote = (record: LocalCronJobRecord, asked?: LocalCronPayload): string => {
+  if (record.runsOn === "either") return EITHER_NOTE;
+  if (asked?.kind === "watch" && asked.runsOn === "either" && record.id.startsWith("cron:")) {
+    return " Stella has no cloud here (signed out, or chats kept only on this computer), so it runs only on this computer, while Stella is open; a run missed while Stella was closed happens once when it's back.";
+  }
   const on = eventSourceOfRecord(record);
   if (on && !isCloudEventSource(on)) {
     return " It listens while Stella is open on this computer; what happens while Stella is closed is missed unless the source keeps it (an MCP event cursor, a stream's Last-Event-ID).";

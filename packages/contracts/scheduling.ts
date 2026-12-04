@@ -35,6 +35,8 @@ export type LocalCronPayload =
       route?: 'orchestrator' | 'agent'
       threadId?: string
       once?: boolean
+      /** A cloud watch whose check runs on this computer while it is connected and in the cloud while it is not. */
+      runsOn?: 'either'
       /**
        * The event source that sets the watch off instead of its clock. The job's `schedule` is then a placeholder
        * and its script, when it has one, decides per event whether there is a finding.
@@ -104,7 +106,7 @@ export type LocalCronJobRecord = {
     summary: string
     atMs: number
   }
-  runsOn?: 'computer'
+  runsOn?: 'computer' | 'either'
   waitingSinceMs?: number
   failureToldAtMs?: number
   /** The firing in progress, kept until it reaches a final outcome so a retry or restart repeats it, never doubles it. */

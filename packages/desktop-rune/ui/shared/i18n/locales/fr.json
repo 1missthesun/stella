@@ -3371,6 +3371,7 @@
     "runsInCloud": "S'exécute dans le cloud",
     "runsOnComputer": "S'exécute sur cet ordinateur",
     "runsOnYourComputer": "S’exécute sur votre ordinateur",
+    "runsOnComputerOrCloud": "S'exécute sur votre ordinateur, ou dans le cloud quand il est éteint",
     "waiting": "En attente de votre ordinateur",
     "toAgent": "Lance une tâche",
     "toStella": "Envoyé à Stella",

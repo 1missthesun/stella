@@ -3333,6 +3333,7 @@
     "runsInCloud": "クラウドで実行",
     "runsOnComputer": "このコンピューターで実行",
     "runsOnYourComputer": "お使いのコンピューターで実行",
+    "runsOnComputerOrCloud": "お使いのコンピューターで実行、オフの間はクラウドで実行",
     "waiting": "コンピューターを待っています",
     "toAgent": "タスクを開始",
     "toStella": "Stellaに送信",

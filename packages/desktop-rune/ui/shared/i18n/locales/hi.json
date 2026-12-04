@@ -3353,6 +3353,7 @@
     "runsInCloud": "क्लाउड में चलता है",
     "runsOnComputer": "इस कंप्यूटर पर चलता है",
     "runsOnYourComputer": "आपके कंप्यूटर पर चलता है",
+    "runsOnComputerOrCloud": "आपके कंप्यूटर पर चलता है, या उसके बंद होने पर क्लाउड में",
     "waiting": "आपके कंप्यूटर का इंतज़ार",
     "toAgent": "एक कार्य शुरू करता है",
     "toStella": "Stella को जाता है",

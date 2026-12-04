@@ -3389,6 +3389,7 @@
     "runsInCloud": "Działa w chmurze",
     "runsOnComputer": "Działa na tym komputerze",
     "runsOnYourComputer": "Działa na Twoim komputerze",
+    "runsOnComputerOrCloud": "Działa na Twoim komputerze, a gdy jest wyłączony – w chmurze",
     "waiting": "Czeka na Twój komputer",
     "toAgent": "Uruchamia zadanie",
     "toStella": "Trafia do Stelli",

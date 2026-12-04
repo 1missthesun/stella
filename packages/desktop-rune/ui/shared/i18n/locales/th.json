@@ -3333,6 +3333,7 @@
     "runsInCloud": "ทำงานบนคลาวด์",
     "runsOnComputer": "ทำงานบนคอมพิวเตอร์นี้",
     "runsOnYourComputer": "ทำงานบนคอมพิวเตอร์ของคุณ",
+    "runsOnComputerOrCloud": "ทำงานบนคอมพิวเตอร์ของคุณ หรือบนคลาวด์ขณะที่ปิดเครื่อง",
     "waiting": "กำลังรอคอมพิวเตอร์ของคุณ",
     "toAgent": "เริ่มงาน",
     "toStella": "ส่งไปยัง Stella",

@@ -586,6 +586,8 @@ const ScheduleItem = memo(function ScheduleItem({
       ? t("schedule.runsOnComputer")
       : job.runsOn === "computer"
         ? t("schedule.runsOnYourComputer")
+        : job.runsOn === "either"
+          ? t("schedule.runsOnComputerOrCloud")
         : job.payload.kind === "watch"
           ? t("schedule.runsInCloud")
           : null;

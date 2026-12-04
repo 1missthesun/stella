@@ -556,6 +556,8 @@ export const runScheduleScript = (
     env?: Record<string, string>
     /** Defaults to the script's folder. A watch's check runs a copy of its script with the original's folder. */
     cwd?: string
+    /** Only what a program needs to start (PATH, home, temp, locale), none of Stella's own environment. */
+    bareEnv?: boolean
   },
 ): Promise<ScriptRunResult> =>
   new Promise((resolve) => {
@@ -564,7 +566,7 @@ export const runScheduleScript = (
     const child = spawn(bunExecutable, ['run', scriptPath], {
       cwd: options?.cwd ?? path.dirname(scriptPath),
       env: {
-        ...process.env,
+        ...(options?.bareEnv ? bareEnvironment() : process.env),
         ...(options?.env ?? {}),
         STELLA_SCHEDULE_SCRIPT_PATH: scriptPath,
       },
@@ -634,3 +636,79 @@ export const runScheduleScript = (
       finish(exitCode, { kind: signal ? 'kill' : 'exit' })
     })
   })
+
+const BARE_ENV_KEYS = ['PATH', 'Path', 'HOME', 'USERPROFILE', 'TMPDIR', 'TEMP', 'TMP', 'SystemRoot', 'windir', 'LANG', 'LC_ALL', 'TZ', 'SSL_CERT_FILE', 'SSL_CERT_DIR', 'HTTPS_PROXY', 'HTTP_PROXY', 'NO_PROXY', 'https_proxy', 'http_proxy', 'no_proxy']
+
+const bareEnvironment = (): NodeJS.ProcessEnv =>
+  Object.fromEntries(BARE_ENV_KEYS.flatMap((key) => (process.env[key] !== undefined ? [[key, process.env[key]]] : [])))
+
+/**
+ * A cloud watch's check (an ES module, `export default async function check({ state, event })`) as a script this
+ * computer runs the way it runs its own watches: the module goes in as text and loads from a data: URL, its state is
+ * the baseline beside the script (`<script>.state.json`), the event comes from STELLA_EVENT_FILE or STELLA_EVENT, and
+ * what it found is printed. Used for a signed-out computer's "either" watch and for a check the cloud hands over.
+ */
+export const moduleCheckScript = (source: string): string => `// Made by Stella: runs a cloud watch's check on this computer.
+import fs from "node:fs";
+const SOURCE = ${JSON.stringify(source)};
+const self = process.env.STELLA_SCHEDULE_SCRIPT_PATH || import.meta.path;
+const statePath = \`\${self}.state.json\`;
+const check = (await import("data:text/javascript;base64," + Buffer.from(SOURCE, "utf8").toString("base64"))).default;
+if (typeof check !== "function") throw new Error("The watch script must export a default function.");
+let state = null;
+try { state = JSON.parse(fs.readFileSync(statePath, "utf8")); } catch {}
+const eventFile = process.env.STELLA_EVENT_FILE;
+const eventText = eventFile ? fs.readFileSync(eventFile, "utf8") : process.env.STELLA_EVENT;
+const event = eventText ? JSON.parse(eventText) : undefined;
+const out = (await check({ state, ...(event !== undefined ? { event } : {}) })) ?? {};
+if ("state" in out) fs.writeFileSync(statePath, JSON.stringify(out.state ?? null));
+const found = typeof out.found === "string" ? out.found.trim() : "";
+if (found) process.stdout.write(found);
+`
+
+/** Writes an "either" watch's module as a watch script in the scripts folder, for a computer that keeps it alone. */
+export const writeModuleCheckScript = (scriptsDir: string, name: string, source: string): string => {
+  ensurePrivateDirSync(scriptsDir)
+  const slug = name.toLowerCase().replace(/[^a-z0-9]+/gu, '-').replace(/^-+|-+$/gu, '').slice(0, 40) || 'watch'
+  const scriptPath = path.join(scriptsDir, `either-${slug}-${crypto.randomBytes(4).toString('hex')}.ts`)
+  writePrivateFileSync(scriptPath, moduleCheckScript(source))
+  return scriptPath
+}
+
+export type ModuleCheckAnswer =
+  | { ok: true; found: string; stateJson: string | null }
+  | { ok: false; error: string; notRun?: true }
+
+/**
+ * One check the cloud handed this computer: run in a folder of its own with its state and event beside it, and
+ * none of Stella's environment. `notRun` when it never started (no Bun), so the cloud runs it instead.
+ */
+export const runModuleCheck = async (
+  input: { script: string; stateJson: string | null; event?: unknown },
+  tmpRoot: string,
+): Promise<ModuleCheckAnswer> => {
+  ensurePrivateDirSync(tmpRoot)
+  const dir = fs.mkdtempSync(path.join(tmpRoot, 'check-'))
+  try {
+    const scriptPath = path.join(dir, 'check.ts')
+    const statePath = scriptBaselinePath(scriptPath)
+    writePrivateFileSync(scriptPath, moduleCheckScript(input.script))
+    if (input.stateJson !== null) writePrivateFileSync(statePath, input.stateJson)
+    const eventPath = path.join(dir, 'event.json')
+    if (input.event !== undefined) writePrivateFileSync(eventPath, JSON.stringify(input.event))
+    const run = await runScheduleScript(scriptPath, {
+      cwd: dir,
+      bareEnv: true,
+      ...(input.event !== undefined ? { env: { STELLA_EVENT_FILE: eventPath } } : {}),
+    })
+    if (run.exitCode === -1 && !run.timedOut && run.stderr.includes('[spawn error:')) {
+      return { ok: false, error: run.stderr.trim(), notRun: true }
+    }
+    if (run.timedOut) return { ok: false, error: `The check took longer than ${SCRIPT_RUN_TIMEOUT_MS / 1000}s.` }
+    if (run.exitCode !== 0) return { ok: false, error: run.stderr.trim() || `The check exited with code ${run.exitCode}.` }
+    const state = readFileIfPresent(statePath)
+    return { ok: true, found: run.stdout.trim(), stateJson: state ? state.toString('utf-8') : null }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+}

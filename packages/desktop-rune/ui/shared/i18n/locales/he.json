@@ -3371,6 +3371,7 @@
     "runsInCloud": "פועל בענן",
     "runsOnComputer": "פועל במחשב הזה",
     "runsOnYourComputer": "פועל במחשב שלך",
+    "runsOnComputerOrCloud": "פועל במחשב שלך, או בענן כשהוא כבוי",
     "waiting": "ממתין למחשב שלך",
     "toAgent": "מתחיל משימה",
     "toStella": "עובר ל-Stella",

@@ -96,6 +96,7 @@ import type {
 import { SqliteConnection, type SqliteDatabase } from "@stella/node-shared/storage/shared.js";
 import { checkpointConnectionOffThread } from "@stella/node-shared/storage/wal-checkpoints.js";
 import type { CloudSchedules } from "./cloud-schedules.js";
+import type { ScheduleCheckAnswer } from "@stella/contracts/backend/schedules";
 import type { RuntimeHostHandler } from "./client-protocol.js";
 import type {
   DispatchWatchHandle,
@@ -876,6 +877,17 @@ export class StellaRuntimeHost {
               message,
             };
           }
+        }
+        if (request.method === "schedules.check") {
+          if (request.mobileDeviceId !== DEVICE_REQUEST_CLOUD_ASKER) {
+            return { ok: false, code: "forbidden", message: "Only Stella's cloud runs a watch's check on this computer." };
+          }
+          const answer = await this.runCloudWatchCheck(request.params);
+          return {
+            ok: true,
+            contentType: "application/json",
+            bodyBase64: Buffer.from(JSON.stringify(answer), "utf8").toString("base64"),
+          };
         }
         if (
           request.method === "savedValues.release" &&
@@ -2268,6 +2280,25 @@ export class StellaRuntimeHost {
       { ensureWorker: true, recordActivity: false },
     );
   }
+  /** One check of an "either" watch the cloud hands this computer while it is on; its clock, events and state stay in the cloud. */
+  private async runCloudWatchCheck(params: Record<string, unknown>): Promise<ScheduleCheckAnswer> {
+    const script = typeof params.script === "string" ? params.script : "";
+    if (!script.trim()) return { ok: false, error: "The check came without its script.", notRun: true };
+    const { runModuleCheck } = await import("../kernel/shared/schedule-scripts.js");
+    try {
+      return await runModuleCheck(
+        {
+          script,
+          stateJson: typeof params.stateJson === "string" ? params.stateJson : null,
+          ...(params.event !== undefined ? { event: params.event } : {}),
+        },
+        path.join(this.options.initializeParams.stellaDataDirPath, "tmp", "watch-checks"),
+      );
+    } catch (error) {
+      // Nothing ran: its folder could not be made.
+      return { ok: false, error: error instanceof Error ? error.message : String(error), notRun: true };
+    }
+  }
   async getCloudSchedulesAsync(): Promise<CloudSchedules> {
     if (!this.cloudSchedules) {
       const { createCloudSchedules } = await import("./cloud-schedules.js");
@@ -2325,6 +2356,22 @@ export class StellaRuntimeHost {
       const signedIn = this.configCache.hasConnectedAccount;
       if (signedIn && this.configCache.cloudSyncEnabled !== false) {
         return await (await this.getCloudSchedulesAsync()).add(input);
+      }
+      if (input.payload.kind === "watch" && input.payload.runsOn === "either" && !input.payload.on && input.payload.script) {
+        // With no cloud to carry it, "either" is "computer": the module runs here as a watch script.
+        const { writeModuleCheckScript, scheduleScriptsDir } = await import("../kernel/shared/schedule-scripts.js");
+        const { script, runsOn: _either, ...payload } = input.payload;
+        const scriptPath = writeModuleCheckScript(
+          scheduleScriptsDir(this.options.initializeParams.stellaDataDirPath),
+          input.name,
+          script,
+        );
+        try {
+          return await (await this.ensureSchedulerAsync()).addCronJob({ ...input, payload: { ...payload, scriptPath } });
+        } catch (error) {
+          await fs.rm(scriptPath, { force: true }).catch(() => undefined);
+          throw error;
+        }
       }
       if (input.payload.kind === "watch") {
         throw new Error(

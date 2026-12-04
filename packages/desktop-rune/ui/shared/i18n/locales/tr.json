@@ -3353,6 +3353,7 @@
     "runsInCloud": "Bulutta çalışır",
     "runsOnComputer": "Bu bilgisayarda çalışır",
     "runsOnYourComputer": "Bilgisayarında çalışır",
+    "runsOnComputerOrCloud": "Bilgisayarında çalışır, kapalıyken bulutta çalışır",
     "waiting": "Bilgisayarın bekleniyor",
     "toAgent": "Bir görev başlatır",
     "toStella": "Stella'ya gider",

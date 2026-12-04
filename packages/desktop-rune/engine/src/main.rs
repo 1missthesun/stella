@@ -124,6 +124,15 @@ fn spawn_host(cmd: &mut Command) -> (Child, Box<dyn std::io::Read + Send>, Box<d
     (child, Box::new(from_host), Box::new(to_host))
 }
 
+#[cfg(not(unix))]
+fn spawn_host(cmd: &mut Command) -> (Child, Box<dyn std::io::Read + Send>, Box<dyn std::io::Write + Send>) {
+    cmd.stdin(Stdio::piped()).stdout(Stdio::piped());
+    let mut child = cmd.spawn().unwrap_or_else(|e| panic!("could not start the TS host: {e}"));
+    let out = child.stdout.take().expect("piped stdout");
+    let inp = child.stdin.take().expect("piped stdin");
+    (child, Box::new(out), Box::new(inp))
+}
+
 /// The host's process group: the host and everything it starts (Bun workers, build children).
 #[cfg(unix)]
 static HOST_GROUP: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
@@ -215,15 +224,6 @@ fn end_host_on_signals() {
     if let Err(e) = spawned {
         eprintln!("stella-engine: no quit-signal thread: {e}");
     }
-}
-
-#[cfg(not(unix))]
-fn spawn_host(cmd: &mut Command) -> (Child, Box<dyn std::io::Read + Send>, Box<dyn std::io::Write + Send>) {
-    cmd.stdin(Stdio::piped()).stdout(Stdio::piped());
-    let mut child = cmd.spawn().unwrap_or_else(|e| panic!("could not start the TS host: {e}"));
-    let out = child.stdout.take().expect("piped stdout");
-    let inp = child.stdin.take().expect("piped stdin");
-    (child, Box::new(out), Box::new(inp))
 }
 
 /// Stella's pinned Bun (`bun.version` in packages/desktop/launcher.json), where the launchers install
@@ -418,6 +418,15 @@ fn main() {
     spec.min_size = Some(min);
     // Electron's globalShortcut takes a bare key (Show Stella's Escape discard).
     let app = App::new(spec).init(|| Win { node: 0, main: true, inputs: Default::default(), bg: None }).keep_running().allow_unmodified_shortcuts();
+    // A window closed (hidden) this long also gives back its GPU device, renderer and surface:
+    // ~80 MB of VRAM on NVIDIA, as much RAM on integrated GPUs and unified-memory Macs. Wayland's
+    // hidden window has no surface already; on macOS, Windows and X11 the native window stays
+    // hidden without one. The next open makes them again before the window shows.
+    // `STELLA_RUNE_RELEASE_GPU_AFTER_S=0` keeps them.
+    let app = match release_gpu_after() {
+        Some(after) => app.release_gpu_after(after),
+        None => app,
+    };
     let mut options = windows::options(&p);
     if let Some(at) = made_at {
         options.position = Some(at);
@@ -499,4 +508,16 @@ fn main() {
         }
     })
     .run();
+}
+
+/// How long the main window stays closed before its GPU device goes (`App::release_gpu_after`):
+/// five minutes, or `STELLA_RUNE_RELEASE_GPU_AFTER_S` seconds (0: never; an invalid value: the default).
+fn release_gpu_after() -> Option<std::time::Duration> {
+    const DEFAULT: std::time::Duration = std::time::Duration::from_secs(5 * 60);
+    match std::env::var("STELLA_RUNE_RELEASE_GPU_AFTER_S").ok().and_then(|s| s.trim().parse::<f64>().ok()) {
+        Some(secs) if secs == 0.0 => None,
+        // Negative, NaN or too long to represent: the default.
+        Some(secs) => Some(std::time::Duration::try_from_secs_f64(secs).unwrap_or(DEFAULT)),
+        None => Some(DEFAULT),
+    }
 }

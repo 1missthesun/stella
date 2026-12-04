@@ -208,6 +208,8 @@ const TERMINAL_ROW_AUTOHIDE_MS = 30 * 60 * 1000;
 const FILE_CHIP_PREVIEW = 2;
 const ROW_ENTER = { opacity: 0, dur: 0.32 } as const;
 const ROW_EXIT = { opacity: 0, dur: 0.14 } as const;
+/** Rows to mount with the list at first (those filling `height`), the rest `restAfterMs` later. */
+export type FirstFill = { height: number; restAfterMs: number };
 /** Between the batches of a long list mounting after its first screenful (`firstFill`). */
 const REST_BATCH_MS = 50;
 
@@ -269,6 +271,7 @@ const TaskRow = memo(function TaskRow({
   isTopLevel,
   steps,
   nestedListProps,
+  animateEnter = true,
 }: {
   task: TaskItem;
   statusOverride?: TaskItem["status"];
@@ -290,6 +293,7 @@ const TaskRow = memo(function TaskRow({
     agentFiles: ReadonlyMap<string, ConversationFileEntry[]>;
     allSteps?: Readonly<Record<string, readonly TaskStep[]>>;
   };
+  animateEnter?: boolean;
 }) {
   const effectiveTask = useMemo(
     () => (statusOverride && statusOverride !== task.status ? { ...task, status: statusOverride } : task),
@@ -480,6 +484,7 @@ const TaskRow = memo(function TaskRow({
                 agentFiles={nestedListProps.agentFiles}
                 onOpenFile={onOpenFile}
                 nested
+                animateEnter={animateEnter}
                 {...(nestedListProps.allSteps ? { steps: nestedListProps.allSteps } : {})}
               />
             </col>
@@ -709,11 +714,12 @@ export const WorkspaceSections = memo(function WorkspaceSections({
   onNavigate?: () => void;
   /** Dock popovers: `inbox` shows only `Needs you` (with the connected Email page's `Needs you` items); `progress` only `Working` and `Done`. */
   focus?: "inbox" | "progress";
-  /** Mount only the rows that fill this height at first, and the rest `restAfterMs` later. */
-  firstFill?: { height: number; restAfterMs: number };
+  /** Mount only the rows that fill this height at first, and the rest `restAfterMs` later (the phone's status pill). */
+  firstFill?: FirstFill;
 } = {}) {
   const inboxEmails = focus === "inbox";
-  const emailItems = useInboxEmailItems();
+  const needActivity = focus !== "inbox";
+  const emailItems = useInboxEmailItems(inboxEmails);
   const t = useT();
   const tk = useTokens();
   const s = useActivityScale();
@@ -812,7 +818,7 @@ export const WorkspaceSections = memo(function WorkspaceSections({
     // A task a shown topic links to is that topic's row; its own row would repeat it.
     if (!showBoard || board.linkedTaskIds.size === 0) return rows;
     return rows.filter((row) => !board.linkedTaskIds.has(row.kind === "task" ? row.task.id : row.hierarchy.owner.id));
-  }, [allTasks, board.linkedTaskIds, showBoard, hiddenTasks]);
+  }, [needActivity, allTasks, board.linkedTaskIds, showBoard, hiddenTasks]);
 
   const matchingActivityKeys = useMemo(() => {
     if (!searching) return null;
@@ -1139,6 +1145,7 @@ export const WorkspaceSections = memo(function WorkspaceSections({
         onDismiss={onDismiss}
         dot={dot}
         taskLine={taskLine}
+        animateEnter={animateRowEnter}
         onNavigate={onNavigate}
       />
     );
@@ -1148,10 +1155,6 @@ export const WorkspaceSections = memo(function WorkspaceSections({
     const showNeeds = focus !== "progress";
     const showProgress = focus !== "inbox";
     const showParked = focus === undefined && hasParked;
-    // Working's number is the top pill's: what is actually working (`isActivityRowWorking`), so a
-    // paused or waiting task is listed here but not counted. Counting every running row, then its
-    // pause groups on top, put a paused task in twice and the panel's number over the pill's.
-    const workingCount = showProgress ? boardWorking.length + runningRows.filter(isActivityRowWorking).length : 0;
     // The section still shows while only paused or waiting tasks remain, under their own labels.
     const hasWorking = showProgress && (boardWorking.length > 0 || runningRows.length > 0);
     const emailCount = inboxEmails ? emailItems.length : 0;
@@ -1159,12 +1162,6 @@ export const WorkspaceSections = memo(function WorkspaceSections({
     const doneCount = showProgress ? boardDone.length + visibleActivity.done.length : 0;
     const hasDone = doneCount > 0 || (showProgress && boardEarlierDone.length > 0);
     const showSchedule = focus === undefined && hasSchedule;
-    // The Progress popover folds its sections so a long run of tasks doesn't scroll forever.
-    const foldProgress = focus === "progress";
-    // In the Progress popover each running item shows its steps while 1–3 run; with 4+ they start
-    // folded to their one line. Either way the user's own unfold or fold sticks.
-    const stepsOpenByDefault = foldProgress && workingCount <= 3;
-    const isWorkingTaskExpanded = (task: TaskItem): boolean => expandOverrides.get(task.id) ?? stepsOpenByDefault;
     // Progress always shows its calm "nothing running" line, even with nothing done yet; the other focuses fall back to their empty state.
     if (focus !== undefined && !foldProgress && needsCount === 0 && !hasWorking && !hasDone) return renderEmpty ? <>{renderEmpty()}</> : null;
     // A section's label earns its line only beside another section; alone, the row icons say it.
@@ -1191,8 +1188,8 @@ export const WorkspaceSections = memo(function WorkspaceSections({
               <col role="list" label="Needs you" gap={2}>
                 {inboxEmails ? (heads.push("Needs you"), <InboxNeedsYouHead first onNavigate={onNavigate} />) : head("Needs you")}
                 {visibleBrowserInteractions.length > 0 ? <CloudBrowserNeedsYouList interactions={visibleBrowserInteractions} onNavigate={onNavigate} /> : null}
-                {boardNeedsYou.map((item) => boardRow(item, true))}
-                {inboxEmails ? <InboxEmailRows items={emailItems} onNavigate={onNavigate} /> : null}
+                {shown.needsYou.map((item) => boardRow(item, true))}
+                {inboxEmails && shown.emails.length > 0 ? <InboxEmailRows items={shown.emails} onNavigate={onNavigate} /> : null}
               </col>
             ) : null}
             {foldProgress && !hasWorking ? (
@@ -1217,9 +1214,9 @@ export const WorkspaceSections = memo(function WorkspaceSections({
                   head("Working")
                 )}
                 <col gap={2} minW={0}>
-                  {boardWorking.map((item) => boardRow(item, false, stepsOpenByDefault))}
-                  {visibleActivity.active.length > 0 ? list(visibleActivity.active, isWorkingTaskExpanded) : null}
-                  {visibleActivity.paused.map((group) => (
+                  {shown.working.map((item) => boardRow(item, false, stepsOpenByDefault))}
+                  {shown.active.length > 0 ? list(shown.active, isWorkingTaskExpanded) : null}
+                  {shown.paused.map((group) => (
                     <col key={group.key} mt={6}>
                       <text {...text.label} color={tk.c.textWeak} mb={2} nowrap truncate>
                         {agentPauseLabel(group.pause)}
@@ -1236,7 +1233,7 @@ export const WorkspaceSections = memo(function WorkspaceSections({
                 {shown.parked.map((item) => boardRow(item))}
                 {boardParkedOlder.length > 0 ? (
                   <BoardFold label={`Older · ${boardParkedOlder.length}`} open={openFolds.older} onToggle={toggleOlderFold}>
-                    {boardParkedOlder.map((item) => boardRow(item))}
+                    {shown.parkedOlder.map((item) => boardRow(item))}
                   </BoardFold>
                 ) : null}
               </col>
@@ -1260,11 +1257,11 @@ export const WorkspaceSections = memo(function WorkspaceSections({
                 )}
                 <Reveal open={!foldProgress || progressFolds.done}>
                   <col gap={2} minW={0}>
-                    {boardDone.map((item) => boardRow(item))}
-                    {visibleActivity.done.length > 0 ? list(visibleActivity.done) : null}
+                    {shown.done.map((item) => boardRow(item))}
+                    {shown.activeDone.length > 0 ? list(shown.activeDone) : null}
                     {boardEarlierDone.length > 0 ? (
                       <BoardFold label={`Earlier · ${boardEarlierDone.length}`} open={openFolds.earlier} onToggle={toggleEarlierFold}>
-                        {boardEarlierDone.map((item) => boardRow(item))}
+                        {shown.earlierDone.map((item) => boardRow(item))}
                       </BoardFold>
                     ) : null}
                   </col>
@@ -1310,8 +1307,8 @@ export const WorkspaceSections = memo(function WorkspaceSections({
         ) : null}
         {hasActivity ? (
           <WorkspaceSection title="Activity" sectionId="activity" hideHeader>
-            {visibleActivity.active.length > 0 ? list(visibleActivity.active) : null}
-            {visibleActivity.paused.map((group, index) => (
+            {shown.active.length > 0 ? list(shown.active) : null}
+            {shown.paused.map((group, index) => (
               <col key={group.key} mt={index > 0 || visibleActivity.active.length > 0 ? 12 : 0}>
                 <text {...text.label} color={tk.c.textWeak} mb={2} nowrap truncate>
                   {agentPauseLabel(group.pause)}
@@ -1319,10 +1316,10 @@ export const WorkspaceSections = memo(function WorkspaceSections({
                 {list(group.rows)}
               </col>
             ))}
-            {visibleActivity.done.length > 0 ? (
+            {shown.activeDone.length > 0 ? (
               <col mt={visibleActivity.paused.length > 0 ? 12 : visibleActivity.active.length > 0 ? 2 : 0}>
                 {!searching ? <BoardSectionHead label="Done" first={visibleActivity.active.length === 0 && visibleActivity.paused.length === 0} action={clearDoneAction} /> : null}
-                {list(visibleActivity.done)}
+                {list(shown.activeDone)}
               </col>
             ) : null}
           </WorkspaceSection>

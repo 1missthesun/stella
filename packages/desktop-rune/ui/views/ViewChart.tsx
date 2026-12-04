@@ -2,13 +2,13 @@
 // paths sized to the space it has, with axis labels as text and a legend for several series.
 // Pointing at the plot (or dragging across it) shows the exact values at that point. Also the
 // axis-free `<Sparkline>`.
-import { memo, useCallback, useMemo, useState, type ReactNode } from "react";
+import { memo, useCallback, useMemo, useRef, useState, type ReactNode } from "react";
 import { chartAxis, chartKind, nearestIndex, sparkShapes, sparkValues } from "@stella/views/chart";
 import { estimateTextWidth, formatAxis, formatValue } from "@stella/views/format";
 import { fontSize, look, mix, radius as radii, useTokens, type Tokens } from "../theme";
 import type { SurfacePointer } from "../rune";
-import { onPhone } from "../shell/phone";
 import type { Paint } from "./ViewRenderer";
+import { onPhone } from "../shell/phone";
 import { useStill } from "./still";
 
 const LABEL = look(fontSize.xs, 400, { lh: 1.3 });
@@ -26,11 +26,7 @@ function palette(p: Record<string, unknown>, paint: Paint, t: Tokens): string[] 
   return [...base, ...base.map((c) => mix(c, 55, t.c.background))];
 }
 
-/**
- * The scrub point: which row the pointer is over, or null. On touch screens (`onPhone`), vertical
- * scroll gestures over a chart must not activate scrubbing or leave a tooltip stuck open: ignore
- * synthetic hover moves, require horizontal drag or a clean tap to scrub, and cancel on vertical pan.
- */
+/** The scrub point: which row the pointer is over, or null. */
 function useScrub() {
   const [at, setAt] = useState<number | null>(null);
   const phone = onPhone();
@@ -123,6 +119,7 @@ const StaticVertPlot = memo(function StaticVertPlot({
   yLabels,
   xLabels,
   textWeak,
+  still,
 }: {
   width: number;
   height: number;
@@ -132,10 +129,12 @@ const StaticVertPlot = memo(function StaticVertPlot({
   yLabels: Array<{ tick: number; top: number; text: string }>;
   xLabels: Array<{ i: number; left: number; text: string }>;
   textWeak: string;
+  /** Kept as a texture while it holds still (`useStill`). */
+  still: boolean;
 }) {
   return (
     <>
-      <vector w={width} h={height} viewBox={[width, height]} paths={paths} inert />
+      <vector w={width} h={height} viewBox={[width, height]} paths={paths} cache={still} inert />
       {yLabels.map((yl) => (
         <text key={`y${yl.tick}`} {...LABEL} color={textWeak} absolute={{ left: 0, top: yl.top }} w={left - 6} textAlign="end" nowrap inert>
           {yl.text}
@@ -153,8 +152,8 @@ const StaticVertPlot = memo(function StaticVertPlot({
 export function ViewChart({ p, paint }: { p: Record<string, unknown>; paint: Paint }) {
   const t = useTokens();
   const [width, setWidth] = useState(360);
-  const still = useStill(p.data);
   const scrub = useScrub();
+  const still = useStill(p.data);
   const { type, horizontal } = chartKind(p);
   const data = (Array.isArray(p.data) ? p.data : []) as Record<string, unknown>[];
   const xKey = String(p.x ?? "x");
@@ -393,7 +392,7 @@ export function ViewChart({ p, paint }: { p: Record<string, unknown>; paint: Pai
     return frame(
       120,
       <row gap={16} align="center">
-        <vector w={cx * 2} h={height} viewBox={[cx * 2, height]} paths={paths} />
+        <vector w={cx * 2} h={height} viewBox={[cx * 2, height]} paths={paths} cache={still} />
         <col gap={6} grow={1}>
           {data.map((row, i) => (
             <row key={i} gap={8} align="center">
@@ -415,7 +414,7 @@ export function ViewChart({ p, paint }: { p: Record<string, unknown>; paint: Pai
       160,
       <col w="full" h={height}>
         {at !== null ? <box absolute={{ left: 0, top: at * bandH }} w={width} h={bandH} fill={scrubFill} inert /> : null}
-        <vector w={width} h={height} viewBox={[width, height]} paths={paths} inert />
+        <vector w={width} h={height} viewBox={[width, height]} paths={paths} cache={still} inert />
         {data.map((row, i) => (
           <text key={`l${i}`} {...LABEL} size={fontSize.sm} color={t.c.foreground} absolute={{ left: 0, top: i * bandH + bandH / 2 - 9 }} w={labelW - 8} nowrap truncate inert>
             {String(row[xKey] ?? "")}
@@ -450,15 +449,14 @@ export function ViewChart({ p, paint }: { p: Record<string, unknown>; paint: Pai
       : null;
 
   const onPointer = (e: SurfacePointer) => {
-    if (e.kind === "leave") return scrub.setAt(null);
-    scrub.setAt(type === "bar" ? Math.max(0, Math.min(data.length - 1, Math.floor((e.x - left) / band))) : nearestIndex(drawX, e.x));
+    scrub.handle(e, (ev) => (type === "bar" ? Math.max(0, Math.min(data.length - 1, Math.floor((ev.x - left) / band))) : nearestIndex(drawX, ev.x)));
   };
 
   return frame(
     160,
     <col w="full" h={height}>
       {at !== null && type === "bar" ? <box absolute={{ left: left + band * at, top: 6 }} w={band} h={plotH} fill={scrubFill} inert /> : null}
-      <StaticVertPlot width={width} height={height} left={left} bottom={bottom} paths={paths} yLabels={yLabels} xLabels={xLabels} textWeak={t.c.textWeak} />
+      <StaticVertPlot width={width} height={height} left={left} bottom={bottom} paths={paths} yLabels={yLabels} xLabels={xLabels} textWeak={t.c.textWeak} still={still} />
       {scrubPaths ? <vector absolute={{ left: 0, top: 0 }} w={width} h={height} viewBox={[width, height]} paths={scrubPaths} inert /> : null}
       <surface absolute={{ left: 0, top: 0, right: 0, bottom: bottom }} touch="pan-y" onPointer={onPointer} />
       {at !== null && data[at] ? <Tip t={t} title={xText(data[at]![xKey])} rows={tipRows(data[at]!)} x={type === "bar" ? [left + band * at, left + band * (at + 1)] : [drawX[at]!, drawX[at]!]} y={4} width={width} /> : null}

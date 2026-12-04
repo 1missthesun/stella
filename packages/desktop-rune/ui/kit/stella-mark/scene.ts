@@ -129,10 +129,7 @@ function sheetFps(size: number, uniqueSpanMs: number, maxSidePx = 2400): number 
   return 30;
 }
 
-/** The phone draws the mark at most 30 FPS (20 at rest): its GPU and battery, not the raster cache, are the limit. */
-const isPhone = () => Boolean((globalThis as { stella?: { phone?: unknown } }).stella?.phone);
-
-export const fpsFor = (size: number) => (isPhone() ? 30 : sheetFps(size, TRANSITION_MS));
+export const fpsFor = (size: number) => sheetFps(size, TRANSITION_MS);
 
 /** Unique active span (ms) of each activity's body sheet (accounting for holds and symmetry). */
 function activeSpanMs(a: Activity): number {
@@ -155,7 +152,7 @@ function activeSpanMs(a: Activity): number {
   }
 }
 
-const steadyFps = (size: number, a: Activity | null) => (isPhone() ? (a ? 30 : 20) : a ? sheetFps(size, activeSpanMs(a)) : 30);
+const steadyFps = (size: number, a: Activity | null) => (a ? sheetFps(size, activeSpanMs(a)) : 30);
 
 type Ctx = Omit<MarkConfig, "ink"> & { u: number; stepMs: number; ink: Ink; inkName: "aurora" | "vivid"; defs: string; baseDefs: (shape: StellaCharacterShape) => string };
 

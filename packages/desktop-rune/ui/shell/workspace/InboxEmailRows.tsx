@@ -6,9 +6,9 @@ import { useEmailPageView } from "@/features/email/email-unseen";
 import { useT } from "@/shared/i18n";
 import { Icon, Icons } from "../../kit";
 import { derive, mixOklch, useTokens, type Tokens } from "../../theme";
-import { minimizedTray } from "../dock/minimized-tray-store";
 import { stripLook, useActivityScale, useActivityText } from "./activity-rows";
 import { Reveal } from "./ActivityBoard";
+import { openEmail } from "./open-email";
 
 const NO_ITEMS: readonly EmailPageItem[] = [];
 const INITIAL_VISIBLE_EMAILS = 30;
@@ -21,15 +21,13 @@ const inboxEmailLook = (t: Tokens) =>
     headColor: mixOklch(k.c.foreground, 44, "transparent"),
   }));
 
-/** The connected Email page's `Needs you` items (none while Email is off or not connected), newest first. */
-export function useInboxEmailItems(): readonly EmailPageItem[] {
-  const items = useEmailPageView().value?.page.items;
-  return useMemo(() => (items ? items.filter((item) => item.section === "needs_you").sort((a, b) => (b.mailAt ?? b.at) - (a.mailAt ?? a.at)) : NO_ITEMS), [items]);
+/** The connected Email page's `Needs you` items (none while Email is off or not connected, or not `enabled`), newest first. */
+export function useInboxEmailItems(enabled = true): readonly EmailPageItem[] {
+  const items = useEmailPageView(enabled).value?.page.items;
+  return useMemo(() => (enabled && items ? items.filter((item) => item.section === "needs_you").sort((a, b) => (b.mailAt ?? b.at) - (a.mailAt ?? a.at)) : NO_ITEMS), [enabled, items]);
 }
 
 const MAIL_ICON = Icons.stella.Mail;
-
-const openEmail = () => minimizedTray.openSection("email");
 
 function PillButton({ label, primary, onPress }: { label: string; primary?: boolean; onPress: () => void }) {
   const t = useTokens();
@@ -113,7 +111,7 @@ const InboxEmailRow = memo(function InboxEmailRow({ item, onNavigate }: { item: 
               onPress={() => {
                 setOpen(false);
                 onNavigate?.();
-                openEmail();
+                openEmail(item.id);
               }}
             />
             {thread ? <PillButton label={tr("email.section.openInGmail")} onPress={() => openExternalUrl(gmailThreadUrl(thread))} /> : null}

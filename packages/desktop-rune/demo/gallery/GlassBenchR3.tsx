@@ -145,7 +145,9 @@ const ICONS = ["▦", "◉", "◎", "▧"];
 /** The menu as Stella draws one (`menuSurface` / `MenuPanelGlass`), sized like UIKit's: 250 pt wide, four 44 pt rows. */
 function Menu({ close }: { close: () => void }) {
   const base = menuGlass(t);
-  const g = { ...base, morph: OVERRIDE.menu && base.morph ? { glass: { ...base.morph.glass, ...OVERRIDE.menu } } : base.morph };
+  // The menu's morph is a glass layer (menuGlass); FxLayer is a union, so narrow to it before overriding.
+  const morphGlass = base.morph && "glass" in base.morph && typeof base.morph.glass === "object" ? base.morph.glass : null;
+  const g = { ...base, morph: OVERRIDE.menu && morphGlass ? { glass: { ...morphGlass, ...OVERRIDE.menu } } : base.morph };
   return (
     <col id="plus-menu" anchor={{ to: "plus", side: "top", align: "start", gap: -52 }} raise={10000} modal={{ clickOutside: true }} onDismiss={close}
       w={250} pad={6} radius={32} border={g.border} fx={g.morph} fill={g.fill} shadows={g.shadows}>

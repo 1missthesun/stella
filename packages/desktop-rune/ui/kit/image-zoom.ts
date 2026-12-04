@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import type { Drag, Magnify } from "../../host/rune-jsx/props";
 
-const ZOOM_MAX = 5;
+/** The closest a pinch or double press zooms a picture. */
+export const ZOOM_MAX = 5;
 const ZOOM_DOUBLE = 2.5;
 export const ZOOM_GLIDE = { dur: 0.3, bounce: 0 };
 export type ZoomView = { scale: number; x: number; y: number };

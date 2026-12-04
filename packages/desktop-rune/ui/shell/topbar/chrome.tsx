@@ -1,8 +1,8 @@
-import { createContext, useContext, useEffect, useLayoutEffect, useState, type ReactNode } from "react";
-import { AppModeScope, layer, mixOklch, radius, derive, type Tokens, useTokens } from "../../theme";
+import { createContext, memo, useContext, useEffect, useLayoutEffect, useState, type ReactNode } from "react";
+import { AppModeScope, layer, mixOklch, derive, type Tokens, useTokens } from "../../theme";
 import { menuGlass, POPOVER_GLASS_RADIUS } from "../../kit/menu-glass";
 import { MenuCloseProvider } from "./menu-close";
-import { notePhoneMoment } from "../phone";
+import { notePhoneMoment, onPhone } from "../phone";
 import { DismissLayer } from "../../kit/dismiss-layer";
 import { MenuSwitchTargets, useMenuAnchor, useMenuTriggerPress } from "../../kit/menu-switch";
 import { withStroke, type IconData } from "../../kit";
@@ -142,18 +142,20 @@ export const Panel = memo(
 /** How long a panel's opening morph runs before its content switches from its cached raster to live drawing. */
 const PANEL_MORPH_CACHE_MS = 420;
 
-function PanelGlass({ id, anchor, onClose, side = "bottom", align = "end", gap = 8, w, h, maxH, label, onHover, modal = true, focusSelf = false, replace = false, radius: r = POPOVER_GLASS_RADIUS, children }: PanelProps) {
+function PanelGlass({ id, anchor, onClose, side = "bottom", align = "end", gap = 8, w, h, maxH, label, onHover, modal = true, focusSelf = false, replace = false, radius: r = POPOVER_GLASS_RADIUS, behind, children }: PanelProps) {
   const g = menuGlass(useTokens());
   const fx = replace ? g.morphReplace : g.morph;
-  // While the glass morphs open, rasterizing the panel's contents once into a node cache turns
-  // 400–700 moving glyph instances into 1 quad, keeping Rune's partial-damage & held-glass fast
-  // path active across the whole bloom. Once settled, live drawing resumes and the raster frees.
-  const [opening, setOpening] = useState(Boolean(fx));
+  const phone = onPhone();
+  // On the phone, while the glass morphs open, rasterizing the panel's contents once into a node
+  // cache turns 400–700 moving glyph instances into 1 quad, keeping Rune's partial-damage &
+  // held-glass fast path active across the whole bloom. Once settled, live drawing resumes and the
+  // raster frees. Its content clips square (no rounded offscreen clip) for the same reason.
+  const [opening, setOpening] = useState(Boolean(fx) && phone);
   useEffect(() => {
-    if (!fx) return;
+    if (!fx || !phone) return;
     const timer = window.setTimeout(() => setOpening(false), PANEL_MORPH_CACHE_MS);
     return () => window.clearTimeout(timer);
-  }, [fx]);
+  }, [fx, phone]);
   // Mounted while open: its opening and its closing are sheet moments on the phone's lag recorder.
   useLayoutEffect(() => {
     notePhoneMoment("sheet", 0.6);
@@ -187,7 +189,9 @@ function PanelGlass({ id, anchor, onClose, side = "bottom", align = "end", gap =
         shadows={g.shadows}
         pad={1}
       >
-        <col w="full" grow={1} minH={0} shrink clip={0}>
+        {behind}
+        {modal ? <MenuSwitchTargets self={anchor} close={onClose} /> : null}
+        <col w="full" grow={1} minH={0} shrink clip={phone ? 0 : r - 1}>
           <PanelOpeningContext.Provider value={opening}>
             <DismissLayer.Provider value={onClose}>{children}</DismissLayer.Provider>
           </PanelOpeningContext.Provider>

@@ -70,9 +70,9 @@ function renderNode(node: MarkNode, scene: MarkScene): ReactNode {
 }
 
 /**
- * The Stella mark drawn by the engine: the rig's motion is laid out ahead as static drawings and
- * short sheets, and engine loops play them, so nothing is redrawn on the host while it moves. It
- * renders again only when its own props or scene change, not with the indicator around it.
+ * The Stella mark drawn by the engine: every state is laid out once as static drawings, compact
+ * `FlipSlot` sheets, and GPU-rotated `<icon>` arcs (`RotationSlot`), so every frame runs through
+ * Rune's `loop_step()` fast path with zero host commits, zero paint walk, and a single render pass.
  */
 export const StellaCharacter = memo(function StellaCharacter({ size, state = "idle", shape = "star", ink = "aurora", eyeColor, glow = false, paused = false, handleRef }: StellaCharacterProps) {
   const t = useTokens();
@@ -139,8 +139,8 @@ export const StellaCharacter = memo(function StellaCharacter({ size, state = "id
   }, [director, handleRef]);
 
   const scene = director.scene;
-  const layers = useMemo(() => scene.layers.map((node) => renderNode(node, scene, px)), [scene, px]);
-  const burst = useMemo(() => (scene.burst ? renderNode(scene.burst, scene, px) : null), [scene, px]);
+  const layers = useMemo(() => scene.layers.map((node) => renderNode(node, scene)), [scene]);
+  const burst = useMemo(() => (scene.burst ? renderNode(scene.burst, scene) : null), [scene]);
   return (
     <box w={px} h={px} shrink={false} inert>
       {layers}

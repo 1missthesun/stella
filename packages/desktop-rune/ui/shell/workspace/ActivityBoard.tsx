@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   BOARD_AGING,
   boardTaskFinished,
@@ -474,8 +474,8 @@ export const BoardSectionHead = memo(function BoardSectionHead({ label, first, a
         {label}
       </text>
       {action ? (
-        <box role="button" focusable label={action.label} px={6} py={1} mr={-6} my={-2} radius={s.radius - 3} hoverFill={l.hover} motion={{ dur: 0.12 }} hoverGroup shrink={false} onPress={action.onPress}>
-          <text {...text.label} color={t.c.textWeak} hoverColor={t.c.textStrong} nowrap>
+        <box role="button" focusable label={action.label} px={6} py={1} mr={-6} my={-2} radius={s.radius - 3} hoverFill={s.hoverControls ? l.hover : undefined} motion={{ dur: 0.12 }} hoverGroup={s.hoverControls} shrink={false} onPress={action.onPress}>
+          <text {...text.label} color={t.c.textWeak} hoverColor={s.hoverControls ? t.c.textStrong : undefined} nowrap>
             {action.label}
           </text>
         </box>
@@ -663,9 +663,10 @@ export const BoardItemRow = memo(function BoardItemRow({
   const handleDismiss = useMemo(() => (onDismiss ? () => onDismiss(item) : undefined), [item, onDismiss]);
   // A row with a checklist unfolds in place; one without opens where it came from.
   const primary = expandable ? toggle : openFocus;
-  // Lit by the pointer, or by focus only when it's visible (the keyboard's): the menu focuses its first
-  // row when it opens, which must not look picked.
-  const lit = hovered || focused;
+  // Lit by the pointer (desktop only), or by focus only when it's visible (the keyboard's): the menu
+  // focuses its first row when it opens, which must not look picked. On touch screens (`!s.hoverControls`),
+  // skipping `onHover` avoids firing React state commits on every row crossed while scrolling.
+  const lit = (s.hoverControls && hovered) || focused;
   const keyboardFocus = useCallback((on: boolean, visible: boolean) => setFocused(on && visible), []);
   const active = working || dot;
   const icon: ReactNode = working ? (
@@ -752,14 +753,20 @@ export const OpenAction = memo(function OpenAction({ label, onPress }: { label: 
   const s = useActivityScale();
   const text = useActivityText();
   return (
-    <row role="button" focusable label={label} align="center" gap={5} selfAlign="start" py={3} pl={5} pr={8} ml={-5} radius={s.radius - 2} hoverFill={l.hover} motion={{ dur: 0.12 }} hoverGroup onPress={onPress}>
-      <Icon icon={ROW_GLYPHS.open} size={s.chevronIcon} color={t.c.textWeak} hoverColor={t.c.textStrong} />
-      <text {...text.meta} weight={500} color={t.c.textWeak} hoverColor={t.c.textStrong} nowrap>
+    <row role="button" focusable label={label} align="center" gap={5} selfAlign="start" py={3} pl={5} pr={8} ml={-5} radius={s.radius - 2} hoverFill={s.hoverControls ? l.hover : undefined} motion={{ dur: 0.12 }} hoverGroup={s.hoverControls} onPress={onPress}>
+      <Icon icon={ROW_GLYPHS.open} size={s.chevronIcon} color={t.c.textWeak} hoverColor={s.hoverControls ? t.c.textStrong : undefined} />
+      <text {...text.meta} weight={500} color={t.c.textWeak} hoverColor={s.hoverControls ? t.c.textStrong : undefined} nowrap>
         {label}
       </text>
     </row>
   );
 });
+
+const CHEVRON_UP: IconData = {
+  name: "stella/ChevronUp",
+  view: 24,
+  body: `<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6.5 14.75 5.5-5.5 5.5 5.5"/></g>`,
+};
 
 /** One of a row's square controls at its end. */
 const RowControl = memo(function RowControl({
@@ -784,7 +791,21 @@ const RowControl = memo(function RowControl({
   const t = useTokens();
   const l = stripLook(t);
   const s = useActivityScale();
-  const glyph = <Icon icon={icon} size={iconSize} strokeWidth={1.5} color={t.c.textWeak} hoverColor={t.c.textStrong} />;
+  // A non-zero `<box rotate>` allocates an isolated offscreen layer every frame; when a chevron
+  // starts expanded (e.g. Working with 1–3 tasks), draw the unrotated upward glyph until toggled.
+  const initialRotate = useRef(rotate);
+  const [rotated, setRotated] = useState(false);
+  useEffect(() => {
+    if (rotate !== initialRotate.current) setRotated(true);
+  }, [rotate]);
+  const useRotationBox = rotate !== undefined && (rotated || rotate !== initialRotate.current || (rotate !== 0 && icon !== Icons.stella.ChevronDown));
+  const shownIcon = !useRotationBox && rotate !== undefined && rotate !== 0 && icon === Icons.stella.ChevronDown ? CHEVRON_UP : icon;
+  // Fold partial opacity into the icon tint instead of putting `opacity < 1` on the `<box>`,
+  // which would allocate an isolated offscreen render pass per button on every visible row.
+  const hidden = opacity <= 0;
+  const tint = hidden ? t.c.textWeak : opacity < 1 ? alpha(t.c.textWeak, opacity) : t.c.textWeak;
+  const hoverTint = hidden ? t.c.textStrong : opacity < 1 ? alpha(t.c.textStrong, opacity) : t.c.textStrong;
+  const glyph = <Icon icon={shownIcon} size={iconSize} strokeWidth={1.5} color={tint} hoverColor={s.hoverControls ? hoverTint : undefined} />;
   return (
     <box
       role="button"
@@ -796,71 +817,17 @@ const RowControl = memo(function RowControl({
       shrink={false}
       radius={s.radius - 1}
       center
-      opacity={opacity}
-      hoverFill={l.hover}
-      hoverGroup
-      motion={{ dur: 0.12 }}
+      opacity={hidden ? 0 : undefined}
+      hoverFill={s.hoverControls ? l.hover : undefined}
+      hoverGroup={s.hoverControls}
+      motion={s.hoverControls ? { dur: 0.12 } : undefined}
       onFocus={onFocus}
       onPress={onPress}
     >
-      {rotate === undefined ? glyph : <box rotate={rotate} motion={{ dur: REVEAL_S }}>{glyph}</box>}
+      {!useRotationBox ? glyph : <box rotate={rotate} motion={{ dur: REVEAL_S }}>{glyph}</box>}
     </box>
   );
 });
-
-/**
- * A row's controls at its end, centred on its title's line, each in a slot of its own that the row
- * always keeps: × (to clear it off the board) fades in under the pointer (always shown on a touch
- * screen) and the unfold chevron always shows. Nothing moves on hover: `room` is the padding the
- * row keeps for the slots, so its title truncates at the same place either way, and the slots sit
- * inside the row's highlight.
- */
-export function useRowControls({
-  title,
-  lit,
-  expandable,
-  expanded,
-  onToggle,
-  onDismiss,
-  onFocus,
-  top,
-}: {
-  title: string;
-  lit: boolean;
-  expandable: boolean;
-  expanded: boolean;
-  onToggle: () => void;
-  onDismiss?: () => void;
-  onFocus?: (focused: boolean, visible: boolean) => void;
-  top: number;
-}): { node: ReactNode; room: number } {
-  const s = useActivityScale();
-  const slots = (onDismiss ? 1 : 0) + (expandable ? 1 : 0);
-  if (slots === 0) return { node: null, room: s.rowPx + 2 };
-  const dismissOpacity = lit ? 0.95 : s.hoverControls ? 0 : 0.45;
-  return {
-    room: slots * s.chevron + 8,
-    node: (
-      <row absolute={{ right: 4, top }} align="center">
-        {onDismiss ? (
-          <RowControl label={`Dismiss ${title}`} icon={ROW_GLYPHS.dismiss} iconSize={s.chevronIcon + 1} opacity={dismissOpacity} onPress={onDismiss} onFocus={onFocus} />
-        ) : null}
-        {expandable ? (
-          <RowControl
-            label={`${title} — ${expanded ? "collapse" : "expand"}`}
-            icon={Icons.stella.ChevronDown}
-            iconSize={s.chevronIcon}
-            opacity={lit || expanded ? 0.95 : 0.45}
-            expanded={expanded}
-            rotate={expanded ? Math.PI : 0}
-            onPress={onToggle}
-            onFocus={onFocus}
-          />
-        ) : null}
-      </row>
-    ),
-  };
-}
 
 /**
  * A row's controls at its end, centred on its title's line, each in a slot of its own that the row

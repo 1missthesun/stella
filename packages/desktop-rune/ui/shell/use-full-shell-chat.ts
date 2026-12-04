@@ -36,6 +36,16 @@ import {
 } from "@/features/cloud/paused-account";
 import { showToast } from "@/ui/toast";
 import { useT, useTPlural } from "@/shared/i18n";
+import { platformCapabilities } from "@/platform/capabilities";
+import {
+  cancelHeldSend,
+  dismissHeldSendNotice,
+  heldSendDraftChanged,
+  holdSend,
+  presentHeldSendNotice,
+  retryHeldSend,
+  takeStagedSend,
+} from "@/features/chat/held-send";
 import { cloudSendFromSendArgs, useCloudChatBridge } from "@/features/cloud/use-cloud-chat-bridge";
 import { TURN_CONTEXT_TEXT_MAX_CHARS } from "@stella/contracts/turn-plane/turn-start";
 import { hasUnsentBrowserAttachments, useHasUnsentBrowserAttachments } from "@/features/cloud/browser-chat-attachments";
@@ -503,28 +513,95 @@ export function useFullShellChat({
     },
     [accountScope, activeConversationId, remoteChat, t],
   );
-  const sendWhenSignedIn = cloudChat.sendsThroughJournal
-    ? cloudChat.sendMessage
-    : localSendMessage;
+  const sendWhenSignedIn = cloudSelectionUnconfirmed
+    ? keepDraft
+    : cloudChat.sendsThroughJournal ? cloudChat.sendMessage : localSendMessage;
   // What the bubble of a message sent by `sendWhenSignedIn` shows: a dictation's bubble shows it too.
   const localSendPreview = useCallback<SendPreview>(
-    (sent) => localSentMessageShown(sent.chatContext, sent.selectedText),
-    [],
+    (sent) => localSentMessageShown(sent.chatContext, sent.selectedText, undefined, isLocalStorage),
+    [isLocalStorage],
   );
   const sendPreview = cloudChat.sendsThroughJournal ? cloudChat.previewSend : localSendPreview;
+  // Nothing goes to a model before the user has agreed to it (the phone asks once; elsewhere it is already given).
   const sendWithConsent = useCallback(
     async (args: SendMessageArgs) =>
       (await requestAiConsent({ route: remoteChat ? "computer" : "cloud" })) ? sendWhenSignedIn(args) : false,
     [sendWhenSignedIn, remoteChat],
   );
-  const sendMessage = cloudChatPaused ? queueWhilePaused : sendWithConsent;
+  const sendWhenSignedInRef = useRef(sendWithConsent);
+  sendWhenSignedInRef.current = sendWithConsent;
+  const signedOutWebsite =
+    platformCapabilities.website && !cloudFeaturesEnabled && !cloudChatPaused && !isAccountScope(accountScope);
+  // A message sent once someone signs in, from wherever the composer is by then (the account's chat):
+  // the composer empties only if it still holds that message, and gets it back if it didn't go.
+  const sendAfterSignIn = useCallback(
+    async (message: { text: string; selectedText: string | null; chatContext: SendMessageArgs["chatContext"] }) =>
+      await sendWhenSignedInRef.current({
+        ...message,
+        onClear: () => {
+          if (composerMessageStore.getSnapshot().trim() !== message.text.trim()) return;
+          setMessage("");
+          setSelectedText(null);
+          setChatContext(null);
+        },
+        onRestore: () => {
+          if (!composerMessageStore.getSnapshot().trim()) setMessage(message.text);
+        },
+      }),
+    [composerMessageStore, setChatContext, setMessage, setSelectedText],
+  );
+  const holdSignedOutWebsiteSend = useCallback(
+    async (args: SendMessageArgs) => {
+      const message = { text: args.text, selectedText: args.selectedText, chatContext: args.chatContext };
+      holdSend({
+        conversationId: null,
+        draft: args.text,
+        message: { text: args.text, selectedText: args.selectedText },
+        retry: async () => await sendAfterSignIn(message),
+      });
+      presentHeldSendNotice(null);
+      return false;
+    },
+    [sendAfterSignIn],
+  );
+  // A held message is the draft as it was sent: editing or clearing the draft lets it go.
+  useEffect(
+    () =>
+      composerMessageStore.subscribe(() => {
+        if (heldSendDraftChanged(activeConversationIdRef.current, composerMessageStore.getSnapshot())) cancelHeldSend();
+      }),
+    [composerMessageStore],
+  );
+  const sendMessage = cloudSelectionUnconfirmed
+    ? keepDraft
+    : cloudChatPaused
+      ? queueWhilePaused
+      : signedOutWebsite ? holdSignedOutWebsiteSend : sendWithConsent;
+  useEffect(() => {
+    if (!platformCapabilities.website || !cloudFeaturesEnabled || cloudSelectionUnconfirmed || !activeConversationId) return;
+    dismissHeldSendNotice();
+    // Back from a sign-in that left the page (Google): the message it held was staged for this tab.
+    const staged = takeStagedSend();
+    if (staged) {
+      void sendAfterSignIn({ ...staged, chatContext: null });
+      return;
+    }
+    void retryHeldSend();
+  }, [activeConversationId, cloudFeaturesEnabled, cloudSelectionUnconfirmed, sendAfterSignIn]);
+  // Back signed out (the sign-in was left unfinished): the staged message goes back in the composer
+  // to send again, never waiting unseen for a later sign-in.
+  useEffect(() => {
+    if (!signedOutWebsite || sessionIsLoading) return;
+    const staged = takeStagedSend();
+    if (staged && !composerMessageStore.getSnapshot().trim()) setMessage(staged.text);
+  }, [composerMessageStore, sessionIsLoading, setMessage, signedOutWebsite]);
   const waitingMessages = useWaitingMessages(accountScope);
   const flushingWaitingRef = useRef<string | null>(null);
   const flushedWaitingCountRef = useRef(0);
   const stalledWaitingRef = useRef<string | null>(null);
   const outboxReady = cloudChat.conversation.outboxReady;
   useEffect(() => {
-    if (!cloudFeaturesEnabled || cloudChatPaused || !activeConversationId) return;
+    if (!cloudFeaturesEnabled || cloudChatPaused || cloudSelectionUnconfirmed || !activeConversationId) return;
     if (!hasAiConsent()) return;
     if (cloudChat.sendsThroughJournal && !outboxReady) return;
     const next = waitingMessages.find(

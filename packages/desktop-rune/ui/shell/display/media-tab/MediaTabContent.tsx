@@ -1,4 +1,4 @@
-import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useMemo, useState } from "react";
 import type { MediaAsset } from "@stella/contracts/desktop/display-payload";
 import { displayTabs } from "@/features/workspace-display/tab-store";
 import { fileViewer } from "@/features/workspace-display/file-viewer-store";
@@ -15,7 +15,7 @@ import { copyTextToClipboard } from "@/shared/lib/clipboard";
 import { useT } from "@/shared/i18n";
 import { revealInFolder, revealLabel } from "@/shared/lib/reveal-in-folder";
 import { ViewerItemContext, useRegisterViewerActions } from "@/shell/workspace-stage/viewer-item-context";
-import { Button, EmptyState, useImageZoom, ZOOM_GLIDE, useRetainedSurfaceActive } from "../../../kit";
+import { Button, EmptyState, useImageZoom, ZOOM_GLIDE, ZOOM_MAX, useRetainedSurfaceActive } from "../../../kit";
 import { look, useTokens } from "../../../theme";
 import { onPhone, useViewerInsets } from "../../phone";
 import { AudioPlayer, VideoPlayer } from "./MediaControls";
@@ -54,6 +54,10 @@ function HeroPrompt({ text }: { text: string }) {
   );
 }
 
+const RASTER_BUCKET_PT = 128;
+// Covers the default floating frame before its first layout; resizing/expanding asks for more.
+const INITIAL_RASTER_PT = 768;
+
 function ImageView({ filePaths, prompt, onSwipe }: { filePaths: string[]; prompt?: string; onSwipe: (direction: "next" | "previous") => void }) {
   const t = useT();
   const tk = useTokens();
@@ -66,6 +70,13 @@ function ImageView({ filePaths, prompt, onSwipe }: { filePaths: string[]; prompt
   const zoom = useImageZoom(path);
   const zoomed = zoom.view.scale > 1;
   const handleDoublePress = useCallback((at: { x: number; y: number }) => zoom.toggle(at), [zoom]);
+  // The picture is decoded at the frame's size (in 128 pt steps), and at the deepest zoom's once zoomed,
+  // rather than at its full resolution.
+  const [frameBucket, setFrameBucket] = useState(INITIAL_RASTER_PT);
+  const onFrame = (s: { w: number; h: number }) => {
+    zoom.onFrame(s);
+    if (s.w > 0 && s.h > 0) setFrameBucket(Math.ceil(Math.max(s.w, s.h) / RASTER_BUCKET_PT) * RASTER_BUCKET_PT);
+  };
   const stageTop = phoneViewer ? insets.safeTop + 6 : 0;
   const stageBottom = phoneViewer ? insets.mediaBottom : 0;
   return (
@@ -82,7 +93,7 @@ function ImageView({ filePaths, prompt, onSwipe }: { filePaths: string[]; prompt
           clip={phoneViewer ? 0 : 6}
           center
           cursor={zoomed ? "grab" : "default"}
-          onSize={zoom.onFrame}
+          onSize={onFrame}
           onDoublePress={handleDoublePress}
           onMagnify={zoom.onMagnify}
           onDrag={(d) => {
@@ -94,6 +105,7 @@ function ImageView({ filePaths, prompt, onSwipe }: { filePaths: string[]; prompt
             key={active.url}
             src={active.url}
             fit="contain"
+            maxRasterPt={frameBucket * (zoomed ? ZOOM_MAX : 1)}
             w={phoneViewer ? "full" : undefined}
             h={phoneViewer ? "full" : undefined}
             maxW="full"
@@ -308,10 +320,10 @@ export const MediaTabContent = ({ item }: { item: MediaTabItem }) => {
   const edgeToEdge = onPhone() && item.asset.kind === "image";
   return (
     <col id={`media-tab-${item.id}`} grow={1} minH={0} w="full">
-      <col grow={1} minH={0} pt={4} pr={10} pb={8} pl={10} align="center" justify="center">
+      <col grow={1} minH={0} pt={edgeToEdge ? 0 : 4} pr={edgeToEdge ? 0 : 10} pb={edgeToEdge ? 0 : 8} pl={edgeToEdge ? 0 : 10} align="center" justify="center">
         <MediaPreview asset={item.asset} prompt={item.prompt} onSwipe={step} />
       </col>
-      {item.prompt ? (
+      {item.prompt && !edgeToEdge ? (
         <col maxW={72 * 7} selfAlign="center" px={16} pb={8}>
           <HeroPrompt text={item.prompt} />
         </col>

@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import type { Loop } from "../../../host/rune-jsx/props";
+import type { BoxProps, Loop } from "../../../host/rune-jsx/props";
 import { STATUS_STEP_MS, steppedLoop } from "../stella-mark/tracks";
 import type { IconData } from "./catalog.gen";
 
@@ -54,23 +54,30 @@ export function spinLoop(period: number): Loop | null {
   return loop;
 }
 
-/** `children` (an icon `size` points square) turning once every `spin` seconds; as is without `spin`. */
-export function Spinning({ spin, size, children }: { spin?: number; size: number; children: ReactNode }) {
+type IconPlacement = Pick<IconProps, "absolute" | "stage" | "motion">;
+
+/**
+ * `children` (an icon `size` points square) turning once every `spin` seconds; as is without `spin`.
+ * `place` (where it sits and how it moves) goes on the turning box, since the icon inside it no longer sits on its own.
+ */
+export function Spinning({ spin, size, place, children }: { spin?: number; size: number; place?: IconPlacement; children: ReactNode }) {
   const loop = spin ? spinLoop(spin) : null;
   if (!loop) return <>{children}</>;
   return (
-    <box w={size} h={size} shrink={false} loop={loop} inert>
+    <box w={size} h={size} shrink={false} loop={loop} inert absolute={place?.absolute} stage={place?.stage} motion={place?.motion}>
       {children}
     </box>
   );
 }
 
 /** A catalog icon drawn by the engine, tinted with `color` (currentColor) unless it names its own colours. */
-export function Icon({ icon, size = 16, color, strokeWidth, spin, id, title, opacity, hoverColor }: IconProps) {
+export function Icon({ icon, size = 16, color, strokeWidth, spin, id, title, opacity, hoverColor, absolute, stage, motion }: IconProps) {
   const data = strokeWidth === undefined ? icon : withStroke(icon, strokeWidth);
+  const spins = Boolean(spin && spinLoop(spin));
+  const placed = absolute !== undefined || stage !== undefined || motion !== undefined;
   return (
-    <Spinning spin={spin} size={size}>
-      <icon id={id} svg={data.body} name={data.name} view={data.view} size={size} color={color ?? icon.color} hoverColor={hoverColor} title={title} opacity={opacity} />
+    <Spinning spin={spin} size={size} place={spins && placed ? { absolute, stage, motion } : undefined}>
+      <icon id={id} svg={data.body} name={data.name} view={data.view} size={size} color={color ?? icon.color} hoverColor={hoverColor} title={title} opacity={opacity} {...(!spins && placed ? { absolute, stage, motion } : {})} />
     </Spinning>
   );
 }

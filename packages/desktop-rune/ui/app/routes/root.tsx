@@ -18,7 +18,7 @@ import { provideRemoteConversations } from "@stella/contracts/remote-conversatio
 import { cloudAttachmentsStore } from "@/features/cloud/cloud-composer-store";
 import { retireCloudExecutionClientAuthority } from "@/features/cloud/cloud-execution-store";
 import type { WorkspaceStageHandle } from "@/shell/workspace-stage/WorkspaceStage";
-import { useFileViewerStageOpen } from "@/features/workspace-display/file-viewer-store";
+import { useFileViewer, useFileViewerStageOpen } from "@/features/workspace-display/file-viewer-store";
 import { useTabStageVisible } from "@/features/workspace-display/tab-stage-visible";
 import { STELLA_COMPOSE_TEXT_EVENT, type StellaComposeTextDetail } from "@/shared/lib/stella-orb-chat";
 import { MobileActivityNotificationsBridge } from "@/global/mobile/MobileActivityNotificationsBridge";
@@ -74,6 +74,7 @@ const providePairedComputers = () => {
       pairedComputers().startTurn(conversationId, turn, signal, onOffer),
     withdrawTurn: (conversationId, clientMsgId, signal) =>
       pairedComputers().withdrawTurn(conversationId, clientMsgId, signal),
+    cancelTurn: (conversationId, stop, signal) => pairedComputers().cancelTurn(conversationId, stop, signal),
     localCopy: async (conversationId, path) => (await pairedComputers().localCopy(conversationId, path)) ?? null,
     away: (conversationId) => pairedComputers().away(conversationId),
     subscribe: (listener) => globalThis.stella!.host!.p2p.subscribe(listener),
@@ -586,14 +587,6 @@ function RootChrome({ conversationId, confirmedConversationId }: {
   });
 
   useDictationToggleBridge();
-
-  useEffect(() => {
-    if (isOnChatRoute && fileViewer.getSnapshot().fileId === CHAT_DISPLAY_TAB_ID) {
-      fileViewer.close();
-    }
-  }, [isOnChatRoute]);
-
-  const onShellLayout = useCallback((r: { w: number }) => shellBreakpointStore.setWidth(r.w), []);
 
   const chatCovered = useSyncExternalStore(subscribeChatCovered, isChatCovered, isChatCovered);
   // The phone's one composer lives in the chat: a file or view opened over another tab keeps the

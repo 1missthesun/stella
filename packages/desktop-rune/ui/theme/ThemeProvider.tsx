@@ -127,6 +127,7 @@ export function ModeScope({ mode, children }: { mode: "light" | "dark"; children
     const plain = tokensFor(selectedThemeId, mode, undefined, outer.material);
     return look ? lookTokens(look, { themeId: plain.themeId, colors: plain.colors, dark: plain.dark, flat: plain.flat, material: plain.material }) : plain;
   }, [outer, selectedThemeId, mode]);
+  useSpringOnChange(tokens);
   return <TokensContext.Provider value={tokens}>{children}</TokensContext.Provider>;
 }
 

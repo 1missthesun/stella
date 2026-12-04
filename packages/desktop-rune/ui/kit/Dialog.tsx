@@ -46,6 +46,7 @@ export function Scrim({ id, color, onPress }: { id: string; color: string; onPre
  */
 export function Dialog({ id, open, onOpenChange, size = "md", fit = false, label, closeOnBackdrop = true, children }: DialogProps) {
   const t = useTokens();
+  const g = dialogGlass(t);
   const onOpenChangeRef = useRef(onOpenChange);
   onOpenChangeRef.current = onOpenChange;
   const close = useCallback(() => onOpenChangeRef.current(false), []);
@@ -74,8 +75,8 @@ export function Dialog({ id, open, onOpenChange, size = "md", fit = false, label
             shadows={g.shadows}
             clip={radius["2xl"]}
             pad={1}
-            enter={DIALOG_ENTER}
-            exit={DIALOG_EXIT}
+            enter={g.enter}
+            exit={g.exit}
             onPress={NOOP}
           >
             <DismissLayer.Provider value={close}>{children}</DismissLayer.Provider>
@@ -134,6 +135,7 @@ export type ImageLightboxProps = { id: string; open: boolean; onOpenChange: (ope
 export function ImageLightbox({ id, open, onOpenChange, src, alt, referrer }: ImageLightboxProps) {
   const tk = useTokens();
   const t = useT();
+  const gallery = useContext(PhotoGallery);
   const onOpenChangeRef = useRef(onOpenChange);
   onOpenChangeRef.current = onOpenChange;
   const close = useCallback(() => onOpenChangeRef.current(false), []);

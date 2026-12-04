@@ -8,6 +8,7 @@ import { Icon, Icons, type IconData } from "./icons";
 import type { Frame, Loop } from "../rune";
 import { MotifArt, type EmptyStateMotif } from "./empty-state/MotifArt";
 import { StellaCharacter } from "./StellaCharacter";
+import { onPhone } from "../shell/phone";
 
 export type TabItem<T extends string = string> = { value: T; label: string; icon?: IconData; disabled?: boolean };
 
@@ -150,13 +151,18 @@ const RetainedActive = createContext(true);
 
 export const useRetainedSurfaceActive = () => useContext(RetainedActive);
 
+const LAYERED_ABS = { left: 0, top: 0, right: 0, bottom: 0 } as const;
+// The phone switches retained surfaces at once with no exit fade: a fading hidden page is a whole
+// offscreen layer for its frames.
 const RETAINED_INSTANT = { dur: 0 } as const;
+const RETAINED_PHONE = { motion: RETAINED_INSTANT, enter: "none", exit: "none" } as const;
 
 /** desktop-ui's `RetainedSurface`: stays mounted while hidden (not drawn, not hit, not announced), so returning to it is instant. `layered` stacks it over its siblings instead of beside them. */
 export function RetainedSurface({ id, active, children, grow, layered, instant }: { id?: string; active: boolean; children: ReactNode; grow?: number; layered?: boolean; instant?: boolean }) {
   const shown = useRetainedSurfaceActive() && active;
+  const phone = onPhone();
   return (
-    <col id={id} hidden={!active} motion={RETAINED_INSTANT} enter="none" exit="none" grow={grow} w="full" minH={0} absolute={layered ? { left: 0, top: 0, right: 0, bottom: 0 } : undefined}>
+    <col id={id} hidden={!active} instant={instant} {...(phone ? RETAINED_PHONE : { enter: instant ? "none" : undefined })} grow={grow} w="full" minH={0} absolute={layered ? LAYERED_ABS : undefined}>
       <RetainedActive.Provider value={shown}>{children}</RetainedActive.Provider>
     </col>
   );

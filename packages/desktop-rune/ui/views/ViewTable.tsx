@@ -14,6 +14,8 @@ const BODY = look(fontSize.base, 400, { lh: 1.45 });
 const HEAD = look(fontSize.sm, font.emphasisWeight, { lh: 1.4 });
 const justify = (a?: string) => (a === "end" ? "end" : a === "center" ? "center" : "start");
 const BORDER_BOTTOM: [number, number, number, number] = [0, 0, 1, 0];
+const HEAD_CORNERS: [number, number, number, number] = [8, 8, 0, 0];
+const LAST_ROW_CORNERS: [number, number, number, number] = [0, 0, 8, 8];
 
 type TableColumn = ReturnType<typeof tableColumns>[number];
 type CellBox = { basis: number; grow: number } | { w: number | undefined };
@@ -28,6 +30,7 @@ const ViewTableRow = memo(function ViewTableRow({
   compactFlags,
   stripedFill,
   borderColor,
+  last,
   hoverFill,
   pressFill,
   textColor,
@@ -43,6 +46,8 @@ const ViewTableRow = memo(function ViewTableRow({
   compactFlags: readonly boolean[];
   stripedFill: string | undefined;
   borderColor: string | undefined;
+  /** The table's last row, whose bottom corners round with the frame (which no longer clips). */
+  last: boolean;
   hoverFill: string | undefined;
   pressFill: string | undefined;
   textColor: string | undefined;
@@ -53,6 +58,7 @@ const ViewTableRow = memo(function ViewTableRow({
     <row
       w="full"
       minW="fit"
+      {...(last ? { corners: LAST_ROW_CORNERS } : {})}
       {...(stripedFill ? { fill: stripedFill } : {})}
       {...(borderColor ? { borderSides: BORDER_BOTTOM, border: borderColor } : {})}
       {...(onRowPress ? { onPress: () => onRowPress(r), cursor: "pointer", hoverFill, pressFill } : {})}
@@ -135,7 +141,7 @@ export function ViewTable({ id, node, paint, onRowPress, renderSlot }: { id: str
   const scrollsX = room > 0 && totalW > room;
   const scrollsY = p.maxHeight !== undefined;
   const header = (
-    <row {...(p.maxHeight !== undefined ? { sticky: "top" as const, fill: headFill } : {})} borderSides={BORDER_BOTTOM} border={t.c.border} w="full" minW="fit">
+    <row {...(scrollsY ? { sticky: "top" as const, fill: headFill, corners: HEAD_CORNERS } : {})} borderSides={BORDER_BOTTOM} border={t.c.border} w="full" minW="fit">
       {columns.map((column, c) => {
         const active = sort?.key === column.key;
         const press = column.sortable
@@ -179,7 +185,8 @@ export function ViewTable({ id, node, paint, onRowPress, renderSlot }: { id: str
             boxes={boxes}
             compactFlags={compactFlags}
             stripedFill={p.striped && position % 2 === 1 ? colors.stripe : undefined}
-            borderColor={position < order.length - 1 ? colors.rowBorder : undefined}
+            borderColor={!last ? colors.rowBorder : undefined}
+            last={last}
             hoverFill={onRowPress ? colors.rowHover : undefined}
             pressFill={onRowPress ? colors.rowPress : undefined}
             textColor={colors.text}

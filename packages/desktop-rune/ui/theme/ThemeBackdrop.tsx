@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { GradientColor, GradientMode } from "@stella/theme";
 import { getCachedGradientPath, rememberGradientPath, type GradientReply, type GradientRequest } from "./gradient-file";
 import { useTokens } from "./ThemeProvider";
@@ -190,12 +190,9 @@ export function ThemeBackdrop({ id = "theme-backdrop", mode = "soft", colorMode 
   return (
     <box
       id={id}
-      absolute={{ left: 0, top: 0, right: 0, bottom: 0 }}
+      absolute={BACKDROP_ABS}
       fill={windowPaints ? undefined : t.c.background}
-      onLayout={(r) => {
-        size.current = { w: r.w, h: r.h };
-        if (!measured && r.w > 0 && r.h > 0) setMeasured(true);
-      }}
+      onLayout={handleLayout}
     >
       {!flat && image ? <image id={`${id}-image`} src={image} fit="stretch" w="full" h="full" enter={BACKDROP_ENTER} /> : null}
     </box>

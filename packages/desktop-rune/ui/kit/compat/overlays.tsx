@@ -3,7 +3,7 @@ import { SettingsScreenScope } from "../../global/shared/pill.styles";
 import { Children, cloneElement, createContext, isValidElement, useCallback, useContext, useId, useMemo, useRef, useState, type ReactElement, type ReactNode } from "react";
 import { Scrim } from "../Dialog";
 import { menuSurface, useMenuEntryFocus } from "../Menu";
-import { AppModeScope, font, fontSize, layer, look, mix, radius, useTokens, type Style } from "../../theme";
+import { AppModeScope, derive, font, fontSize, layer, look, mix, radius, useTokens, type Style } from "../../theme";
 import { dialogGlass } from "../legible-glass";
 import { menuGlass, POPOVER_GLASS_RADIUS } from "../menu-glass";
 import { useT } from "../../i18n";
@@ -14,8 +14,6 @@ import { DismissLayer } from "../dismiss-layer";
 import { MenuSwitchTargets, useMenuAnchor, useMenuTriggerPress } from "../menu-switch";
 import { Ink, T } from "./text";
 
-const DIALOG_ENTER = { opacity: 0, scale: 0.96, dur: 0.3 } as const;
-const DIALOG_EXIT = { opacity: 0, scale: 0.96, dur: 0.15 } as const;
 const MODAL_NO_OUTSIDE = { clickOutside: false } as const;
 const MODAL_OUTSIDE = { clickOutside: true } as const;
 const MODAL_POPOVER = { clickOutside: true, livePages: true } as const;
@@ -110,7 +108,7 @@ export function DialogContent({ size = "md", fit = false, frame, focusSelf = fal
             pad={1}
             enter={g.enter}
             exit={g.exit}
-            onPress={() => {}}
+            onPress={NOOP}
             {...panel}
           >
             <DismissLayer.Provider value={() => dismiss(false)}>

@@ -33,8 +33,6 @@ import { useViewerShare } from "./viewer-share";
 import { DropdownMenu, Icon, Icons, ManualCopyField, MenuItem, MenuSeparator, RetainedSurface, withStroke, type IconData } from "../../kit";
 import { look, mixOklch, useTokens, derive, type Tokens } from "../../theme";
 import { useHostWindows, HostWindow } from "../../host/HostWindows";
-import { SHELL_TOPBAR_HEIGHT } from "../metrics";
-import { onPhone } from "../phone";
 import { TopInsetContext } from "../top-inset";
 import { useWindowKeys } from "../window-keys";
 import { addContextMenu } from "../../platform/context-menu/context-menu";
@@ -42,7 +40,6 @@ import { SIDEBAR_SECTION_META } from "@/shell/sidebar-sections/section-meta";
 import { SidebarSectionBody } from "../sidebar-sections/SidebarSectionBody";
 import { DeferredDisplayContent } from "../sidebar-sections/DeferredDisplayContent";
 import { ViewerStrip } from "./ViewerStrip";
-import { PhoneFullscreenViewer } from "./PhoneFullscreenViewer";
 import { stepViewer } from "./sibling-nav";
 import { startViewerDrag, viewerTear, type HeldViewer } from "./viewer-drag";
 import { minimizedTray, sectionItemId, useMinimizedTray } from "../dock/minimized-tray-store";
@@ -433,8 +430,6 @@ function ViewerHeader({ item, placement, narrow, onDrag, onMinimize, onDetach, o
   const viewPath = shareTarget?.kind === "view" ? shareTarget.filePath : null;
   const canShareLinks = useCanvasShare() !== null;
   const idBase = `file-viewer-${placement === "window" ? "window" : "docked"}`;
-  // The phone's top sheet closes by a tap outside it or a swipe up, and is never a floating or full-stage viewer.
-  const phone = onPhone();
 
   useEffect(() => {
     setStatus(null);
@@ -537,7 +532,7 @@ function ViewerHeader({ item, placement, narrow, onDrag, onMinimize, onDetach, o
       ...(detached
         ? [{ label: t("contextMenu.dockViewer"), run: () => onDock?.() }]
         : [
-            ...(phone ? [] : [{ label: stage ? t("contextMenu.shrinkViewer") : t("contextMenu.expandViewer"), run: () => fileViewer.toggleMode() }]),
+            { label: stage ? t("contextMenu.shrinkViewer") : t("contextMenu.expandViewer"), run: () => fileViewer.toggleMode() },
             ...(onDetach ? [{ label: t("contextMenu.detachViewer"), run: onDetach }] : []),
           ]),
       { label: t("contextMenu.closeViewer"), run: onClose },
@@ -558,10 +553,10 @@ function ViewerHeader({ item, placement, narrow, onDrag, onMinimize, onDetach, o
       gap={8}
       pl={detached && window.desktop?.platform === "darwin" ? 78 : 14}
       pr={6}
-      cursor={stage || detached || phone ? undefined : "grab"}
+      cursor={stage || detached ? undefined : "grab"}
       windowDrag={detached || undefined}
       onDrag={onDrag}
-      onDoublePress={detached || phone ? undefined : () => fileViewer.toggleMode()}
+      onDoublePress={detached ? undefined : () => fileViewer.toggleMode()}
     >
       <DisplayTabIcon kind={item.kind} size={15} color={tk.c.textWeak} />
       <text {...look(12, 600)} color={tk.c.textStrong} nowrap truncate shrink minW={0} maxW={34 * 7} title={title}>
@@ -683,11 +678,11 @@ function ViewerHeader({ item, placement, narrow, onDrag, onMinimize, onDetach, o
             </box>
           )}
         />
-        {phone ? null : <box w={1} h={16} mx={4} fill={l.divider} />}
-        {!phone && !detached && onMinimize ? (
+        <box w={1} h={16} mx={4} fill={l.divider} />
+        {!detached && onMinimize ? (
           <HeaderButton id={`${idBase}-minimize`} label="Minimize" onPress={onMinimize} icon={withStroke(Icons.stella.Minus, 1.85)} />
         ) : null}
-        {phone ? null : detached ? (
+        {detached ? (
           <HeaderButton id={`${idBase}-dock`} label={t("contextMenu.dockViewer")} onPress={() => onDock?.()} icon={DockIcon} />
         ) : (
           <HeaderButton
@@ -697,10 +692,10 @@ function ViewerHeader({ item, placement, narrow, onDrag, onMinimize, onDetach, o
             icon={stage ? MinimizeIcon : withStroke(Icons.stella.Maximize2, 1.75)}
           />
         )}
-        {!phone && !detached && onDetach && !narrow ? (
+        {!detached && onDetach && !narrow ? (
           <HeaderButton id={`${idBase}-detach-btn`} label={t("contextMenu.detachViewer")} onPress={onDetach} icon={PopOutIcon} />
         ) : null}
-        {phone || (detached && window.electronAPI?.platform === "darwin") ? null : (
+        {detached && window.desktop?.platform === "darwin" ? null : (
           <HeaderButton id={`${idBase}-close`} label="Close" {...(detached ? {} : { shortcut: "Esc" })} onPress={onClose} icon={withStroke(Icons.stella.X, 1.75)} size={16} />
         )}
       </row>
@@ -1191,7 +1186,7 @@ function Viewers({ hiddenForExclusiveTab }: { hiddenForExclusiveTab: boolean }) 
 
   return (
     <>
-        {hasDocked ? onPhone() ? <PhoneFullscreenViewer item={item} bodies={bodies} onContextMenu={(id, at) => itemMenu(id, at)} /> : <DockedViewer item={item} carried={carried} bodies={bodies} hiddenForExclusiveTab={hiddenForExclusiveTab} /> : null}
+        {hasDocked ? <DockedViewer item={item} carried={carried} bodies={dockedBodies} hiddenForExclusiveTab={hiddenForExclusiveTab} /> : null}
         {detached.map(({ name, fileId: id }) => {
           const shown = tabById.get(id);
           const winBodies = detachedBodiesByName.get(name);
@@ -1234,7 +1229,6 @@ function useViewerChatAttachment(item: DisplayTab): { added: boolean; toggle: ()
     );
     composer.requestFocus?.();
   }, [added, composer, detail, item, setChatContext]);
-  if (item.kind === "chat" || item.kind === "home") return null;
   return { added, toggle };
 }
 

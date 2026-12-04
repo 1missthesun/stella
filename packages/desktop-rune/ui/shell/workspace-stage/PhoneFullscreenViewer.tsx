@@ -1,8 +1,8 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { DisplayTabPayload } from "@stella/contracts/desktop/display-payload";
 import { driveLinkTarget } from "@stella/contracts/cloud-world-paths";
 import { chatAttachmentDisplayName } from "@stella/contracts/chat-attachments";
-import type { ChatContext } from "@/shared/types/electron";
+import type { ChatContext } from "@/shared/types/desktop";
 import { useChatComposer } from "@/context/use-chat-runtime";
 import { getComposerAppSelections } from "@/features/chat/composer-context";
 import { DOCKED, fileViewer, VIEWER_SELECTION_SURFACE, type ViewerSurface } from "@/features/workspace-display/file-viewer-store";
@@ -100,7 +100,6 @@ const stripLook = (t: Tokens) =>
     empty: mixOklch(k.c.foreground, 10, "transparent"),
   }));
 
-const fileNameOf = (path: string): string => path.split(/[\\/]/).pop() || path;
 
 const payloadPath = (payload: DisplayTabPayload | undefined): string | null => {
   if (!payload) return null;
@@ -118,7 +117,7 @@ const payloadPath = (payload: DisplayTabPayload | undefined): string | null => {
 const localFilePath = (payload: DisplayTabPayload | undefined): string | null => (payload?.kind === "url" ? null : payloadPath(payload));
 
 const readFileBlob = async (path: string): Promise<Blob | null> => {
-  const read = await window.electronAPI?.display?.readFile?.(path, { conversationId: null });
+  const read = await window.desktop?.display?.readFile?.(path, { conversationId: null });
   if (!read || read.missing) return null;
   const bytes = read.bytes;
   const part = bytes.buffer instanceof ArrayBuffer ? (bytes as Uint8Array<ArrayBuffer>) : new Uint8Array(bytes);
@@ -155,7 +154,6 @@ function useViewerChatAttachment(item: DisplayTab): { added: boolean; toggle: ()
       }),
     );
   }, [added, detail, item, setChatContext]);
-  if (item.kind === "chat" || item.kind === "home") return null;
   return { added, toggle };
 }
 

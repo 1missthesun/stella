@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { serverNow } from "@stella/contracts/server-clock";
+import { chatHead } from "@stella/contracts/chat-head";
+import { aliasSentMessageId } from "@/features/cloud/sent-message-ids";
+import { sentPlaces } from "@/features/chat/lib/sent-places";
 import { getPlatform } from "@/platform/desktop/platform";
 import { useChatStore } from "@/context/chat-store-context";
 import { getOrCreateDeviceId } from "@/platform/desktop/device-id";
@@ -94,6 +97,8 @@ const buildOptimisticUserEvent = (args: {
   metadata?: SendMessageArgs["metadata"];
   attachments: ReturnType<typeof buildAllLocalAttachments>;
   mode?: string;
+  /** The chat's newest record on screen at Send: what was there stays above it. */
+  sentAfterSequence?: number;
 }): EventRecord => ({
   _id: args.id,
   type: "user_message",
@@ -106,6 +111,7 @@ const buildOptimisticUserEvent = (args: {
     ...(args.locale ? { locale: args.locale } : {}),
     ...(args.metadata ? { metadata: args.metadata } : {}),
     ...(args.mode ? { mode: args.mode } : {}),
+    ...(args.sentAfterSequence !== undefined ? { sentAfterSequence: args.sentAfterSequence } : {}),
   },
 });
 
@@ -123,14 +129,19 @@ export function useStreamingChatCore({
   activeConversationIdRef.current = activeConversationId;
   const { isLocalStorage, storageMode } = useChatStore();
 
+  // The send was taken under another id (a cloud placement's `dsp:…`). Its bubble keeps the id it
+  // showed under: renaming it would remount the row and play its entrance again. The record comes
+  // back under the server's id and shows under this one (`aliasSentMessageId`), and keeps the place
+  // it was sent at rather than the later one the cloud gives a message it queued behind a turn.
+  const sentAfterByIdRef = useRef(new Map<string, number>());
   const reconcileAcceptedUserMessage = useCallback(
-    (optimisticId: string, acceptedId: string) => {
+    (conversationId: string, optimisticId: string, acceptedId: string) => {
       if (optimisticId === acceptedId) return;
-      setOptimisticEvents((current) =>
-        current.map((event) =>
-          event._id === optimisticId ? { ...event, _id: acceptedId } : event,
-        ),
-      );
+      aliasSentMessageId(acceptedId, optimisticId);
+      const sentAfterSequence = sentAfterByIdRef.current.get(optimisticId);
+      if (sentAfterSequence !== undefined && !sentPlaces.of(conversationId)?.has(optimisticId)) {
+        sentPlaces.keep(conversationId, optimisticId, { sequence: sentAfterSequence });
+      }
     },
     [],
   );
@@ -170,10 +181,7 @@ export function useStreamingChatCore({
       if (conversationId !== activeConversationId) return;
       for (const event of events) {
         if (event.type === "send_moved") {
-          reconcileAcceptedUserMessage(event.requestId, event.userMessageId);
-          setPendingUserMessageId((current) =>
-            current === event.requestId ? event.userMessageId : current,
-          );
+          reconcileAcceptedUserMessage(conversationId, event.requestId, event.userMessageId);
           continue;
         }
         if (event.type !== "send_failed") continue;
@@ -293,8 +301,16 @@ export function useStreamingChatCore({
       const optimisticText = visibleUserMessageText(cleanedText);
 
       const messageTimestamp = options.sentAt ?? serverNow();
+      // A dictation sent before its transcript keeps the place it had at Send (`voiceSends`).
+      const sentAfterSequence = chatHead(resolvedConversationId);
+      if (sentAfterSequence !== undefined) {
+        const sentAfterById = sentAfterByIdRef.current;
+        sentAfterById.set(optimisticUserMessageId, sentAfterSequence);
+        while (sentAfterById.size > 40) sentAfterById.delete(sentAfterById.keys().next().value!);
+      }
       const optimisticEvent = buildOptimisticUserEvent({
         id: optimisticUserMessageId,
+        sentAfterSequence,
         text: optimisticText,
         timestamp: messageTimestamp,
         platform,
@@ -328,7 +344,7 @@ export function useStreamingChatCore({
           attachments,
           userMessageEventId: optimisticUserMessageId,
           onUserMessageAccepted: (acceptedId: string) =>
-            reconcileAcceptedUserMessage(optimisticUserMessageId, acceptedId),
+            reconcileAcceptedUserMessage(resolvedConversationId, optimisticUserMessageId, acceptedId),
           userMessageTimestamp: messageTimestamp,
           onNeedsEngine: () => {
             needsEngine = true;

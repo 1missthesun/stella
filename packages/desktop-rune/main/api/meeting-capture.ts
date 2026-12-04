@@ -15,6 +15,7 @@ type OneShotRunner = {
     userText: string;
     maxOutputTokens?: number;
     streamId?: string;
+    allowTrial?: boolean;
   }): Promise<{ text: string }>;
   onOneShotDelta?(listener: (event: { streamId?: string; delta?: unknown }) => void): () => void;
 };
@@ -53,6 +54,8 @@ export const createMeetingCaptureApi = (options: MeetingCaptureApiOptions) => {
           systemPrompt,
           userText,
           maxOutputTokens: 8_000,
+          // Someone signed out with no AI chosen still gets notes, on the device's free trial like chat.
+          allowTrial: true,
           ...(streamId ? { streamId } : {}),
         });
         return text;

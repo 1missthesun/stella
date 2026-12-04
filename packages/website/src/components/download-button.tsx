@@ -74,8 +74,8 @@ const DOWNLOADS = {
 
 /** Whether this Linux browser runs on arm64; its user agent says so (`Linux aarch64`). */
 const linuxArm = (): boolean => typeof navigator !== "undefined" && /aarch64|arm64/i.test(navigator.userAgent);
-// ChromeOS's Linux environment is Debian 12 on most Chromebooks, older than the Linux build needs
-// (glibc 2.38), so a Chromebook gets the web app and the send-to-computer handoff instead.
+// A Chromebook gets the web app and the send-to-computer handoff: the desktop app installs on
+// ChromeOS's Linux environment (Debian 12) but isn't proven there (its graphics are virtualized).
 const chromebook = (): boolean => typeof navigator !== "undefined" && /\bCrOS\b/.test(navigator.userAgent);
 
 export const APP_STORE_URL = "https://apps.apple.com/us/app/stella-your-ai/id6761148311";

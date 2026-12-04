@@ -9,6 +9,7 @@ import {
 import { runtimeWorkerEntryVariants } from "../../kernel/shared/runtime-bytecode.js";
 
 const ALIVE_POLL_INTERVAL_MS = 50;
+const ALIVE_POLL_RAMP_MS = [5, 10, 20, 50] as const;
 const SIGKILL_CONFIRM_BUDGET_MS = 1_000;
 
 export type KillResult = { stopped: boolean; escalatedToSigkill: boolean };
@@ -37,6 +38,7 @@ const waitForPidExit = (
   pollWithDeadline({
     timeoutMs: budgetMs,
     intervalMs: ALIVE_POLL_INTERVAL_MS,
+    intervalsMs: ALIVE_POLL_RAMP_MS,
     attempt: Effect.suspend(() =>
       pidIsAlive(pid)
         ? Effect.fail(new StillAliveError())

@@ -17,7 +17,7 @@ import { applyStellaNodeCompileCache } from "@stella/node-shared/shared/compile-
 import { startCompileCacheUpkeep } from "../kernel/upkeep/compile-cache.js";
 import type { JsonRpcPeer } from "@stella/contracts/protocol/rpc-peer";
 import { STELLA_RUNTIME_CLIENT_PROTOCOL_VERSION } from "@stella/contracts/protocol/runtime-client";
-import { sleepMs } from "./effect-runtime.js";
+import { forkDelayed, sleepMs } from "./effect-runtime.js";
 import {
   WorkerLifecycleServer,
 } from "./lifecycle-server.js";
@@ -118,6 +118,9 @@ const main = async () => {
   let serverIdentity: RuntimeServerIdentity | undefined;
   let authKey: Buffer | undefined;
   let detachedMode = false;
+  let clientServerModulePromise: Promise<typeof import("../host/client-server.js")> | null = null;
+  let hostModulePromise: Promise<typeof import("../host/index.js")> | null = null;
+  let detachedLogger: ReturnType<typeof initFileLogger> | null = null;
   if (transport.kind !== "stdio") {
     if (!cliArgs.stellaAppDir) {
       console.error(
@@ -126,7 +129,11 @@ const main = async () => {
       process.exit(WORKER_EXIT.usage);
     }
     detachedMode = true;
+    // Start loading client-server and host modules in parallel with lifecycle lock/fs I/O.
+    clientServerModulePromise = import("../host/client-server.js");
+    hostModulePromise = import("../host/index.js");
     const logger = initFileLogger(cliArgs.stellaAppDir, "worker");
+    detachedLogger = logger;
     installWorkerCrashHandling(logger, {
       context: () => ({ agentProcesses: describeAgentProcesses() }),
       beforeFatalExit: () => {
@@ -140,6 +147,7 @@ const main = async () => {
     const runtimeBuildStamp = computeLoadedRuntimeBuildStamp(process.argv[1] ?? "");
     lifecycle = new WorkerLifecycleServer({
       stellaAppDir: cliArgs.stellaAppDir,
+      deferIdleTimer: true,
       ...(runtimeBuildStamp !== RUNTIME_BUILD_STAMP_UNAVAILABLE
         ? { runtimeBuildStamp }
         : {}),
@@ -193,7 +201,6 @@ const main = async () => {
       });
     }
     configureAgentProcessRegistry(agentRegistryFile);
-    finalizers.push(startCompileCacheUpkeep((event, data) => logger.process(event, data)));
     authKey = await ensureRuntimeAuthKey(lifecycle.paths.authKeyFile);
     serverIdentity = createRuntimeServerIdentity({
       rootHash: lifecycle.paths.rootHash,
@@ -215,14 +222,14 @@ const main = async () => {
   let protocolVersion: string | undefined;
   if (lifecycle) {
     const runtimeLifecycle = lifecycle;
-    const [{ StellaRuntimeHost }, { RuntimeClientServer }] = await Promise.all([
-      import("../host/index.js"),
-      import("../host/client-server.js"),
-    ]);
+    const { RuntimeClientServer } = await (clientServerModulePromise ??
+      import("../host/client-server.js"));
+    const hostModPromise = hostModulePromise ?? import("../host/index.js");
     const clientServer = new RuntimeClientServer({
       ...(serverIdentity ? { identity: serverIdentity } : {}),
-      createHost: (params, hostHandlers) =>
-        new StellaRuntimeHost({
+      createHost: async (params, hostHandlers) => {
+        const { StellaRuntimeHost } = await hostModPromise;
+        return new StellaRuntimeHost({
           initializeParams: params.initializeParams,
           hostHandlers,
           workerMode: "inproc",
@@ -241,7 +248,8 @@ const main = async () => {
               });
             },
           },
-        }),
+        });
+      },
       onShutdownRequested: () => {
         void runtimeLifecycle.shutdown("restart");
       },
@@ -278,7 +286,22 @@ const main = async () => {
     await server.close().catch(() => undefined);
   });
 
-  runtimeServer.prefetchRunner();
+  if (lifecycle) {
+    const runtimeLifecycle = lifecycle;
+    const log = detachedLogger;
+    // Defer idle-shutdown timer and compile-cache upkeep to the next turn so
+    // the waiting client socket connects and authenticates before Effect loads.
+    const deferredArm = forkDelayed(0, () => {
+      if (shuttingDown) return;
+      runtimeLifecycle.armIdleShutdown();
+      if (log) {
+        finalizers.push(startCompileCacheUpkeep((event, data) => log.process(event, data)));
+      }
+    });
+    finalizers.push(() => deferredArm.cancel());
+  } else {
+    runtimeServer.prefetchRunner();
+  }
 
   if (detachedMode) {
     console.error(

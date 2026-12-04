@@ -73,6 +73,7 @@ const RUNTIME_EXIT_TIMEOUT_MS = 15_000;
 const RELAUNCH_ANNOUNCE_TIMEOUT_MS = 1_000;
 
 const RECONNECT_DELAYS_MS = [100, 250, 500, 1_000, 2_000, 5_000];
+const EXIT_POLL_DELAYS_MS = [5, 10, 20, 50];
 const REAP_POLL_MS = 5;
 
 type RuntimeHostCalls = {
@@ -88,6 +89,7 @@ export class RemoteRuntimeHost {
   private started = false;
   private stopped = false;
   private stopping = false;
+  private stopShutdownMode: { quit: boolean } | null = null;
   private reconnectTimer: HostTimerHandle | null = null;
   private reconnectAttempt = 0;
   private readonly fenceLogAt = new Map<string, number>();
@@ -111,6 +113,7 @@ export class RemoteRuntimeHost {
     this.started = true;
     this.stopped = false;
     this.stopping = false;
+    this.stopShutdownMode = null;
     await this.ensureConnected();
   }
 
@@ -127,13 +130,32 @@ export class RemoteRuntimeHost {
     // on the wire is served instead of failing with `runtime-attachment-stale`.
     this.stopping = true;
     this.stopped = true;
+    this.stopShutdownMode = options.shutdownRuntime
+      ? { quit: options.quit === true }
+      : null;
     this.reconnectTimer?.cancel();
     this.reconnectTimer = null;
     let shutdownRequested = false;
     try {
-      shutdownRequested = options.shutdownRuntime
-        ? await this.requestRuntimeShutdown(options.quit === true)
-        : false;
+      if (!this.connection && this.connecting && options.shutdownRuntime) {
+        const late = await this.connecting.catch(() => null);
+        if (late && !late.peer.isClosed()) {
+          await late.peer
+            .request(
+              RUNTIME_CLIENT_METHODS.SHUTDOWN,
+              options.quit === true ? { mode: "quit" } : {},
+            )
+            .catch(() => undefined);
+          late.retired = true;
+          late.dispose();
+          shutdownRequested = true;
+        }
+      }
+      if (!shutdownRequested) {
+        shutdownRequested = options.shutdownRuntime
+          ? await this.requestRuntimeShutdown(options.quit === true)
+          : false;
+      }
       if (!options.shutdownRuntime && options.relaunching) await this.announceRelaunch();
     } finally {
       this.started = false;
@@ -144,8 +166,8 @@ export class RemoteRuntimeHost {
       connection?.dispose();
       void this.connecting?.then(
         (late) => {
-          if (this.started || this.connection !== late) return;
-          this.connection = null;
+          if (this.started) return;
+          if (this.connection === late) this.connection = null;
           late.retired = true;
           late.dispose();
         },
@@ -180,8 +202,11 @@ export class RemoteRuntimeHost {
   private async waitForRuntimeExit(exitTimeoutMs: number): Promise<void> {
     const stellaAppDir = this.options.initializeParams.stellaAppDir;
     const deadline = performance.now() + exitTimeoutMs;
+    let attempt = 0;
     while (performance.now() < deadline && (await probeRunningWorker(stellaAppDir)) != null) {
-      await runHostEffect(Effect.sleep(50));
+      const delay = EXIT_POLL_DELAYS_MS[Math.min(attempt, EXIT_POLL_DELAYS_MS.length - 1)]!;
+      attempt += 1;
+      await runHostEffect(Effect.sleep(delay));
     }
   }
 
@@ -309,6 +334,15 @@ export class RemoteRuntimeHost {
       handle.dispose();
       attached.socket.destroy();
       throw error;
+    }
+    if (this.stopped) {
+      if (this.stopShutdownMode) {
+        return connection;
+      }
+      connection.retired = true;
+      handle.dispose();
+      attached.socket.destroy();
+      throw createRuntimeUnavailableError("Stella's runtime has been stopped.");
     }
     if (connection.retired) {
       throw new RpcError(

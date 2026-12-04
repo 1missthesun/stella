@@ -23,6 +23,8 @@ export type LifecycleServerOptions = {
   resumeWork?: () => void;
   shouldKeepAlive?: () => Promise<boolean> | boolean;
   runtimeBuildStamp?: string;
+  /** Defer arming the initial idle timer until `armIdleShutdown()` is called (e.g. after transport listen). */
+  deferIdleTimer?: boolean;
   onShutdown: (reason: WorkerShutdownReason) => Promise<void> | void;
 };
 
@@ -57,9 +59,11 @@ export class WorkerLifecycleServer {
   }
 
   async start(): Promise<void> {
-    await fsPromises.mkdir(this.paths.rootDir, { recursive: true });
-    await ensureRuntimeIpcDir(this.paths);
-    await fsPromises.mkdir(this.paths.logDir, { recursive: true });
+    await Promise.all([
+      fsPromises.mkdir(this.paths.rootDir, { recursive: true }),
+      ensureRuntimeIpcDir(this.paths),
+      fsPromises.mkdir(this.paths.logDir, { recursive: true }),
+    ]);
 
     const lock = tryAcquireOwnerLock(this.paths.lockFile);
     if (!lock.acquired) {
@@ -69,33 +73,31 @@ export class WorkerLifecycleServer {
     }
     this.lockOwner = lock.owner;
 
-    await fsPromises.writeFile(
-      this.paths.pidFile,
-      String(process.pid),
-      "utf-8",
-    );
-    await fsPromises.writeFile(
-      this.paths.rootMarkerFile,
-      `${this.options.stellaAppDir}\n`,
-      "utf-8",
-    );
     const hostExecutablePath = process.env.STELLA_HOST_EXECUTABLE_PATH;
-    if (hostExecutablePath) {
-      await fsPromises.writeFile(
-        this.paths.hostExecutableFile,
-        `${hostExecutablePath}\n`,
+    await Promise.all([
+      fsPromises.writeFile(this.paths.pidFile, String(process.pid), "utf-8"),
+      fsPromises.writeFile(
+        this.paths.rootMarkerFile,
+        `${this.options.stellaAppDir}\n`,
         "utf-8",
-      );
-    }
-    if (this.options.runtimeBuildStamp) {
-      await fsPromises.writeFile(
-        this.paths.buildStampFile,
-        `${this.options.runtimeBuildStamp}\n`,
-        "utf-8",
-      );
-    } else {
-      await fsPromises.unlink(this.paths.buildStampFile).catch(() => undefined);
-    }
+      ),
+      ...(hostExecutablePath
+        ? [
+            fsPromises.writeFile(
+              this.paths.hostExecutableFile,
+              `${hostExecutablePath}\n`,
+              "utf-8",
+            ),
+          ]
+        : []),
+      this.options.runtimeBuildStamp
+        ? fsPromises.writeFile(
+            this.paths.buildStampFile,
+            `${this.options.runtimeBuildStamp}\n`,
+            "utf-8",
+          )
+        : fsPromises.unlink(this.paths.buildStampFile).catch(() => undefined),
+    ]);
 
     this.logStream = createWriteStream(this.paths.logFile, {
       flags: "a",
@@ -111,6 +113,13 @@ export class WorkerLifecycleServer {
       startupMs: Math.round(process.uptime() * 1000),
     });
 
+    if (!this.options.deferIdleTimer) {
+      this.scheduleIdleShutdown();
+    }
+  }
+
+  armIdleShutdown() {
+    if (this.shuttingDown || this.clientCount > 0 || this.idleTimer) return;
     this.scheduleIdleShutdown();
   }
 

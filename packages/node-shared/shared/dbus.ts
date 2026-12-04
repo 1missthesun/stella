@@ -207,6 +207,7 @@ export class Bus {
   private buffer: Uint8Array = new Uint8Array(0);
   private handlers: CallHandler[] = [];
   private signalHandlers: ((m: Message) => void)[] = [];
+  private closeHandlers: (() => void)[] = [];
   uniqueName = "";
 
   /** `unix:path=…` or `unix:abstract=…` (the first of a list). */
@@ -253,7 +254,11 @@ export class Bus {
           void this.dispatch(decoded.message);
         }
       });
-      socket.on("close", () => { for (const p of this.pending.values()) p.reject(new Error("D-Bus connection closed")); this.pending.clear(); });
+      socket.on("close", () => {
+        for (const p of this.pending.values()) p.reject(new Error("D-Bus connection closed"));
+        this.pending.clear();
+        for (const h of this.closeHandlers) h();
+      });
     });
   }
 
@@ -303,6 +308,8 @@ export class Bus {
 
   onCall(handler: CallHandler) { this.handlers.push(handler); }
   onSignal(handler: (m: Message) => void) { this.signalHandlers.push(handler); }
+  onClose(handler: () => void) { this.closeHandlers.push(handler); }
+  unref() { this.socket.unref(); }
 
   /** Owns `name` outright (DO_NOT_QUEUE); throws when someone else has it. */
   async own(name: string) {

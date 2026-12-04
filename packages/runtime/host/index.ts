@@ -1,18 +1,14 @@
 import { deviceEngineOfModel } from "@stella/contracts/execution-context";
 import { getAgentRuntimeEngine, getModelOverride } from "@stella/node-shared/preferences/local-preferences.js";
 import { steadyNow } from "@stella/contracts/server-clock";
-import { putSignedUpload } from "@stella/contracts/request-deadline";
-import { uploadDriveFile } from "@stella/contracts/backend/drive-upload";
 import { EventEmitter } from "node:events";
-import { promises as fs } from "node:fs";
+import { existsSync, promises as fs } from "node:fs";
 import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
 import { hostname } from "node:os";
 import { AGENT_STOP_WIRE_REASON } from "@stella/contracts/agent-status";
 import { readAgentLineage } from "@stella/contracts/agent-depth";
 import { DISPATCH_PAYLOAD_MAX_BYTES } from "@stella/contracts/turn-plane/placement";
-import { canonicalDispatchPayloadJson } from "@stella/contracts/turn-plane/pairing-proof";
-import { PlacedChatTooLargeError, placedChatContext } from "./placed-chat-context.js";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -24,25 +20,8 @@ import {
   type BackendClientLease,
 } from "@stella/contracts/backend/shared-client";
 import { resolveRuntimeWorkerEntry } from "../kernel/shared/runtime-paths.js";
-import {
-  computeRuntimeBuildStamp,
-  RUNTIME_BUILD_STAMP_UNAVAILABLE,
-} from "../worker/runtime-build-stamp.js";
-import { requestRuntimeBytecodeBuild } from "./runtime-bytecode-build.js";
 import { getFileLogger } from "@stella/node-shared/observability/file-logger.js";
-import { LocalSchedulerService } from "../kernel/local-scheduler-service.js";
-import {
-  createCloudSchedules,
-  isCloudScheduleId,
-  isCloudSchedulePayload,
-} from "./cloud-schedules.js";
-import { createScheduleScriptAuthEnv } from "../kernel/shared/schedule-scripts.js";
-import {
-  createExecutionPlacementBridge,
-  PlacementRouteError,
-  placementLocalAgentThreadId,
-  placementLocalChatRunId,
-} from "./execution-placement-bridge.js";
+import type { LocalSchedulerService } from "../kernel/local-scheduler-service.js";
 import { isExecutionPlacementEligible } from "./execution-placement-eligibility.js";
 import {
   ConversationPlacements,
@@ -51,10 +30,6 @@ import {
   type SubmittingPlacement,
 } from "./placed-dispatch.js";
 import { AGENT_RUN_RPC_OPTIONS } from "./agent-run-request.js";
-import {
-  placementAttachmentPaths,
-  resolvePlacementAttachments,
-} from "./placement-attachments.js";
 import {
   getDesktopDatabasePath,
   initializeDesktopDatabase,
@@ -70,7 +45,6 @@ import {
 } from "@stella/contracts/turn-plane/device-requests";
 import { createRuntimeUnavailableError } from "@stella/contracts/protocol/rpc-peer";
 import { RuntimeWorkerLifecycleController } from "./worker-lifecycle.js";
-import { buildStdioConnectionFactory } from "./stdio-connection.js";
 import { buildInprocConnectionFactory } from "./inproc-connection.js";
 import { resolveRuntimePaths } from "@stella/node-shared/worker/runtime-paths.js";
 import * as Cause from "effect/Cause";
@@ -132,7 +106,6 @@ import type {
 } from "@stella/contracts/pi-chat";
 import type { InprocWorkerAttach } from "./inproc-connection.js";
 import { appServiceCalls } from "./app-services/index.js";
-import { seedStellaDataDir } from "./app-services/customizations.js";
 import {
   restartReason,
   staleRecordOf,
@@ -243,8 +216,18 @@ class HostEvents extends EventEmitter {
     return super.emit(eventName, ...args);
   }
 }
+type ExecutionPlacementBridgeModule = typeof import("./execution-placement-bridge.js");
+let loadedPlacementBridgeModule: ExecutionPlacementBridgeModule | null = null;
+const loadPlacementBridgeModule = async (): Promise<ExecutionPlacementBridgeModule> =>
+  (loadedPlacementBridgeModule ??= await import("./execution-placement-bridge.js"));
+
+const isCloudScheduleId = (id: string): boolean => id.startsWith("sch-");
+
 const placementUnavailable = (error: unknown) =>
-  !(error instanceof PlacementRouteError) || error.retryable;
+  loadedPlacementBridgeModule
+    ? !(error instanceof loadedPlacementBridgeModule.PlacementRouteError) || error.retryable
+    : !(error instanceof Error && error.name === "PlacementRouteError") ||
+      (error as { retryable?: unknown }).retryable === true;
 export class StellaRuntimeHost {
   options: StellaRuntimeHostOptions;
   workerMode: "child" | "inproc" = "child";
@@ -252,6 +235,9 @@ export class StellaRuntimeHost {
   workerController: RuntimeWorkerLifecycleController;
   workerHealthCache: WorkerHealthSnapshot | null = null;
   schedulerService: LocalSchedulerService | null = null;
+  schedulerInitPromise: Promise<LocalSchedulerService | null> | null = null;
+  schedulerStartTimer: HostTimerHandle | null = null;
+  schedulerGeneration = 0;
   schedulerSubscription: (() => void) | null = null;
   cloudScheduleUnsubscribe: (() => void) | null = null;
   cloudSchedules: CloudSchedules | null = null;
@@ -296,12 +282,15 @@ export class StellaRuntimeHost {
         ? buildInprocConnectionFactory(this.options.inprocWorker!.attach, {
             onError: onWorkerRpcError,
           })
-        : buildStdioConnectionFactory({
-            ...(process.env.STELLA_BUN_PATH?.trim()
-              ? { bunBinaryPath: process.env.STELLA_BUN_PATH.trim() }
-              : {}),
-            onError: onWorkerRpcError,
-          });
+        : async (workerEntryPath: string) => {
+            const { buildStdioConnectionFactory } = await import("./stdio-connection.js");
+            return await buildStdioConnectionFactory({
+              ...(process.env.STELLA_BUN_PATH?.trim()
+                ? { bunBinaryPath: process.env.STELLA_BUN_PATH.trim() }
+                : {}),
+              onError: onWorkerRpcError,
+            })(workerEntryPath);
+          };
     this.workerController = new RuntimeWorkerLifecycleController({
       workerEntryPath: resolveDefaultWorkerEntryPath(this.options),
       isHostStarted: () => this.started,
@@ -349,7 +338,7 @@ export class StellaRuntimeHost {
             (error as Error).message,
           );
         }
-        this.events.emit("runtime-ready", await this.health());
+        this.events.emit("runtime-ready", await this.buildHealthSnapshot(this.workerHealthCache));
       },
       onUnexpectedExit: async () => {
         getFileLogger()?.error("host.worker-unexpected-exit", {
@@ -357,7 +346,7 @@ export class StellaRuntimeHost {
         });
         this.workerHealthCache = null;
         if (this.started) {
-          this.events.emit("runtime-ready", await this.health());
+          this.events.emit("runtime-ready", await this.buildHealthSnapshot(this.workerHealthCache));
         }
       },
       onAfterStop: async (reason) => {
@@ -367,7 +356,7 @@ export class StellaRuntimeHost {
         this.workerHealthCache = null;
         if (this.started) {
           this.events.emit("runtime-reloading", { reason: `worker-${reason}` });
-          this.events.emit("runtime-ready", await this.health());
+          this.events.emit("runtime-ready", await this.buildHealthSnapshot(this.workerHealthCache));
         }
       },
       onStateChange: (_state) => {
@@ -423,6 +412,9 @@ export class StellaRuntimeHost {
       // The worker now runs the tree on disk: a host that attaches later must
       // not take it for stale and restart it.
       const entry = resolveDefaultWorkerEntryPath(this.options);
+      const { computeRuntimeBuildStamp, RUNTIME_BUILD_STAMP_UNAVAILABLE } = await import(
+        "../worker/runtime-build-stamp.js"
+      );
       const stamp = computeRuntimeBuildStamp(entry);
       if (stamp !== RUNTIME_BUILD_STAMP_UNAVAILABLE) {
         await fs
@@ -432,6 +424,7 @@ export class StellaRuntimeHost {
       // A new AOT (or bytecode) build of this tree, for the next start.
       const bunBinaryPath = process.env.STELLA_BUN_PATH?.trim();
       if (bunBinaryPath) {
+        const { requestRuntimeBytecodeBuild } = await import("./runtime-bytecode-build.js");
         requestRuntimeBytecodeBuild({
           stellaRoot: this.options.initializeParams.stellaAppDir,
           bunBinaryPath,
@@ -499,6 +492,13 @@ export class StellaRuntimeHost {
   }
   async evaluateWorkerStalenessOnConnect(_connection: WorkerConnection) {
     if (this.workerMode === "child") {
+      return;
+    }
+    if (
+      this.workerPhase.kind === "current" &&
+      !this.staleWorkerQuiescencePollFiber &&
+      !existsSync(this.getRuntimeControlPaths().pendingWorkerRestartFile)
+    ) {
       return;
     }
     await this.clearPendingWorkerRestart();
@@ -660,9 +660,14 @@ export class StellaRuntimeHost {
   resubscribeCloudSchedules() {
     this.cloudScheduleUnsubscribe?.();
     this.cloudScheduleUnsubscribe = null;
-    if (!this.schedulerService || !this.hostAccountServicesKey) return;
-    this.cloudScheduleUnsubscribe = this.getCloudSchedules().subscribe(() => {
-      this.events.emit("schedule-updated", undefined);
+    const key = this.hostAccountServicesKey;
+    if (!this.schedulerService || !key) return;
+    void this.getCloudSchedulesAsync().then((schedules) => {
+      if (!this.schedulerService || this.hostAccountServicesKey !== key) return;
+      this.cloudScheduleUnsubscribe?.();
+      this.cloudScheduleUnsubscribe = schedules.subscribe(() => {
+        this.events.emit("schedule-updated", undefined);
+      });
     });
   }
   async claimDeviceIdentitySuccession(): Promise<void> {
@@ -787,6 +792,15 @@ export class StellaRuntimeHost {
       this.hostExecutionPlacementRetryAttempt = 0;
       return;
     }
+    const {
+      createExecutionPlacementBridge,
+      placementLocalAgentThreadId,
+      placementLocalChatRunId,
+    } = await loadPlacementBridgeModule();
+    const {
+      placementAttachmentPaths,
+      resolvePlacementAttachments,
+    } = await import("./placement-attachments.js");
     const bridge = createExecutionPlacementBridge({
       client,
       database: this.hostDatabase,
@@ -1265,22 +1279,32 @@ export class StellaRuntimeHost {
   async start() {
     if (this.started) return;
     this.started = true;
-    try {
-      await seedStellaDataDir(
-        this.options.initializeParams.stellaAppDir,
-        this.options.initializeParams.stellaDataDirPath,
-      );
-    } catch (error) {
-      console.error(
-        "[runtime-host] seeding the Stella home folder failed:",
-        error instanceof Error ? error.message : String(error),
-      );
-    }
-    await this.initializeHostServices();
+    await fs
+      .mkdir(this.options.initializeParams.stellaDataDirPath, {
+        recursive: true,
+        mode: 0o700,
+      })
+      .catch(() => undefined);
+    await Promise.all([
+      import("./app-services/customizations.js")
+        .then(({ seedStellaDataDir }) =>
+          seedStellaDataDir(
+            this.options.initializeParams.stellaAppDir,
+            this.options.initializeParams.stellaDataDirPath,
+          ),
+        )
+        .catch((error) => {
+          console.error(
+            "[runtime-host] seeding the Stella home folder failed:",
+            error instanceof Error ? error.message : String(error),
+          );
+        }),
+      this.initializeHostServices(),
+    ]);
     this.syncHostAccountServices();
     await this.syncHostExecutionPlacement();
     this.events.emit("runtime-connected", undefined);
-    this.events.emit("runtime-ready", await this.health());
+    this.events.emit("runtime-ready", await this.buildHealthSnapshot(null));
   }
   async stop(options?: { killWorker?: boolean }) {
     this.started = false;
@@ -1401,6 +1425,10 @@ export class StellaRuntimeHost {
     if (!drive) {
       throw new Error("Cross-device execution is not ready on this computer.");
     }
+    const [{ uploadDriveFile }, { putSignedUpload }] = await Promise.all([
+      import("@stella/contracts/backend/drive-upload"),
+      import("@stella/contracts/request-deadline"),
+    ]);
     const scope = createHash("sha256")
       .update(idempotencyKey)
       .digest("hex")
@@ -1539,6 +1567,13 @@ export class StellaRuntimeHost {
       idempotencyKey,
     );
     const attachmentsMs = Math.round(performance.now() - attachmentAt);
+    const [
+      { PlacedChatTooLargeError, placedChatContext },
+      { canonicalDispatchPayloadJson },
+    ] = await Promise.all([
+      import("./placed-chat-context.js"),
+      import("@stella/contracts/turn-plane/pairing-proof"),
+    ]);
     const prompt =
       typeof payload.userPrompt === "string" ? payload.userPrompt.trim() : "";
     const context = payload.handoff === true ? undefined : placedChatContext(payload);
@@ -2213,9 +2248,10 @@ export class StellaRuntimeHost {
       { ensureWorker: true, recordActivity: false },
     );
   }
-  getCloudSchedules() {
+  async getCloudSchedulesAsync(): Promise<CloudSchedules> {
     if (!this.cloudSchedules) {
-      this.cloudSchedules = createCloudSchedules({
+      const { createCloudSchedules } = await import("./cloud-schedules.js");
+      this.cloudSchedules ??= createCloudSchedules({
         getClient: () =>
           this.getConfiguredHostAuthToken()
             ? this.ensureHostBackendClient()
@@ -2227,13 +2263,17 @@ export class StellaRuntimeHost {
   }
   /** `jobId`: one cloud schedule that already ran is listed too, so it can be looked up by id. */
   async listCronJobs(options?: { jobId?: string }) {
-    const local = this.schedulerService?.listCronJobs() ?? [];
-    const cloud: LocalCronJobRecord[] = await this.getCloudSchedules()
+    const scheduler = this.options.disableLocalScheduler
+      ? null
+      : await this.ensureSchedulerAsync().catch(() => null);
+    const local = scheduler?.listCronJobs() ?? [];
+    const cloudSchedules = await this.getCloudSchedulesAsync();
+    const cloud: LocalCronJobRecord[] = await cloudSchedules
       .list()
       .catch(() => []);
     const jobId = typeof options?.jobId === "string" ? options.jobId : "";
     if (jobId && isCloudScheduleId(jobId) && !cloud.some((job) => job.id === jobId)) {
-      const one = await this.getCloudSchedules()
+      const one = await cloudSchedules
         .get(jobId)
         .catch(() => null);
       if (one) cloud.push(one);
@@ -2241,21 +2281,25 @@ export class StellaRuntimeHost {
     return [...cloud, ...local];
   }
   async listCronJobsForWake(): Promise<{ jobs: LocalCronJobRecord[]; complete: boolean }> {
-    const local = this.schedulerService?.listCronJobs() ?? [];
+    const scheduler = this.options.disableLocalScheduler
+      ? null
+      : await this.ensureSchedulerAsync().catch(() => null);
+    const local = scheduler?.listCronJobs() ?? [];
     const signedIn = Boolean(this.configCache.hasConnectedAccount);
     if (signedIn && !this.getConfiguredHostAuthToken()) return { jobs: local, complete: false };
     try {
-      return { jobs: [...(await this.getCloudSchedules().list()), ...local], complete: true };
+      return { jobs: [...(await (await this.getCloudSchedulesAsync()).list()), ...local], complete: true };
     } catch (error) {
       console.warn("[schedules] the cloud's schedules could not be listed", error);
       return { jobs: local, complete: !signedIn };
     }
   }
   async addCronJob(input: LocalCronJobCreateInput) {
+    const { isCloudSchedulePayload } = await import("./cloud-schedules.js");
     if (isCloudSchedulePayload(input.payload)) {
       const signedIn = this.configCache.hasConnectedAccount;
       if (signedIn && this.configCache.cloudSyncEnabled !== false) {
-        return await this.getCloudSchedules().add(input);
+        return await (await this.getCloudSchedulesAsync()).add(input);
       }
       if (input.payload.kind === "watch") {
         throw new Error(
@@ -2265,32 +2309,34 @@ export class StellaRuntimeHost {
         );
       }
     }
-    return this.ensureScheduler().addCronJob(input);
+    return (await this.ensureSchedulerAsync()).addCronJob(input);
   }
   async listHeartbeats() {
-    return this.ensureScheduler().listHeartbeats();
+    return (await this.ensureSchedulerAsync()).listHeartbeats();
   }
   async runCronJob(jobId: string) {
     if (isCloudScheduleId(jobId)) {
-      return await this.getCloudSchedules().runNow(jobId);
+      return await (await this.getCloudSchedulesAsync()).runNow(jobId);
     }
-    return this.ensureScheduler().runCronJob(jobId);
+    return (await this.ensureSchedulerAsync()).runCronJob(jobId);
   }
   async removeCronJob(jobId: string) {
     if (isCloudScheduleId(jobId)) {
-      return await this.getCloudSchedules().remove(jobId);
+      return await (await this.getCloudSchedulesAsync()).remove(jobId);
     }
+    const scheduler = await this.ensureSchedulerAsync();
     const aimed = this.localScheduleAimedAtTask(jobId);
-    const removed = this.ensureScheduler().removeCronJob(jobId);
+    const removed = scheduler.removeCronJob(jobId);
     if (aimed && (await removed)) this.tellWaitingScheduleGone(aimed, "removed");
     return removed;
   }
   async updateCronJob(jobId: string, patch: LocalCronJobUpdatePatch) {
     if (isCloudScheduleId(jobId)) {
-      return await this.getCloudSchedules().update(jobId, patch);
+      return await (await this.getCloudSchedulesAsync()).update(jobId, patch);
     }
+    const scheduler = await this.ensureSchedulerAsync();
     const aimed = this.localScheduleAimedAtTask(jobId);
-    const updated = await this.ensureScheduler().updateCronJob(jobId, patch);
+    const updated = await scheduler.updateCronJob(jobId, patch);
     const still = updated?.payload.kind === "task" || updated?.payload.kind === "watch" ? updated.payload.threadId : undefined;
     if (aimed && updated && (!updated.enabled || still !== aimed.threadId)) {
       this.tellWaitingScheduleGone(aimed, updated.enabled ? "removed" : "paused");
@@ -2311,16 +2357,16 @@ export class StellaRuntimeHost {
     }).catch(() => undefined);
   }
   async upsertHeartbeat(input: LocalHeartbeatUpsertInput) {
-    return this.ensureScheduler().upsertHeartbeat(input);
+    return (await this.ensureSchedulerAsync()).upsertHeartbeat(input);
   }
   async runHeartbeat(conversationId: string) {
-    return this.ensureScheduler().runHeartbeat(conversationId);
+    return (await this.ensureSchedulerAsync()).runHeartbeat(conversationId);
   }
   async listConversationEvents(payload: {
     conversationId: string;
     maxItems?: number;
   }) {
-    return this.ensureScheduler().listConversationEvents(
+    return (await this.ensureSchedulerAsync()).listConversationEvents(
       payload.conversationId,
       payload.maxItems,
     );
@@ -2337,6 +2383,96 @@ export class StellaRuntimeHost {
       throw createRuntimeUnavailableError("Local scheduler is not available.");
     }
     return this.schedulerService;
+  }
+  async ensureSchedulerAsync(): Promise<LocalSchedulerService> {
+    if (this.schedulerService) return this.schedulerService;
+    if (this.options.disableLocalScheduler || !this.started) {
+      throw createRuntimeUnavailableError("Local scheduler is not available.");
+    }
+    const scheduler = await this.startLocalSchedulerNow(this.schedulerGeneration);
+    if (!scheduler) {
+      throw createRuntimeUnavailableError("Local scheduler is not available.");
+    }
+    return scheduler;
+  }
+  private startLocalSchedulerNow(generation: number): Promise<LocalSchedulerService | null> {
+    if (this.schedulerService) return Promise.resolve(this.schedulerService);
+    if (this.schedulerInitPromise) return this.schedulerInitPromise;
+    if (this.schedulerStartTimer) {
+      this.schedulerStartTimer.cancel();
+      this.schedulerStartTimer = null;
+    }
+    const initPromise = (async (): Promise<LocalSchedulerService | null> => {
+      const { LocalSchedulerService } = await import("../kernel/local-scheduler-service.js");
+      if (!this.started || generation !== this.schedulerGeneration) {
+        return null;
+      }
+      if (this.schedulerService) return this.schedulerService;
+      const showNotificationHandler = this.options.hostHandlers.showNotification;
+      const scheduler = new LocalSchedulerService({
+        stellaDataDir: this.options.initializeParams.stellaDataDirPath,
+        stellaAppDir: this.options.initializeParams.stellaAppDir,
+        getScriptAuthEnv: async () => {
+          const [auth, { createScheduleScriptAuthEnv }] = await Promise.all([
+            this.options.hostHandlers.getScheduleScriptAuth?.(),
+            import("../kernel/shared/schedule-scripts.js"),
+          ]);
+          return createScheduleScriptAuthEnv(
+            auth,
+            this.getConfiguredHostBackendUrl(),
+          );
+        },
+        runnerTarget: {
+          getRunner: () => ({
+            runAutomationTurn: async (payload) =>
+              await this.requestWorker<RuntimeAutomationTurnResult>(
+                METHOD_NAMES.INTERNAL_WORKER_RUN_AUTOMATION,
+                payload,
+                {
+                  ensureWorker: true,
+                  recordActivity: true,
+                  rpc: AGENT_RUN_RPC_OPTIONS,
+                },
+              ),
+            tellStella: async ({ conversationId, noteId, text }) => {
+              const client = this.getConfiguredHostAuthToken()
+                ? this.ensureHostBackendClient()
+                : null;
+              if (!client) throw new Error("Sign in to Stella to reach it from this computer.");
+              await client.call("schedules.tellStella", { conversationId, noteId, text });
+            },
+            startAgent: async ({ conversationId, key, description, prompt }) =>
+              await this.createBackgroundAgent({
+                conversationId,
+                threadId: key,
+                description,
+                prompt,
+              }),
+            messageAgent: (message) => this.messageAgent(message),
+          }),
+        },
+        ...(showNotificationHandler
+          ? {
+              showNotification: ({ title, body }) => {
+                void showNotificationHandler({ title, body });
+              },
+            }
+          : {}),
+      });
+      scheduler.start();
+      this.schedulerService = scheduler;
+      this.schedulerSubscription = scheduler.subscribe(() => {
+        this.events.emit("schedule-updated", undefined);
+      });
+      this.resubscribeCloudSchedules();
+      return scheduler;
+    })().finally(() => {
+      if (this.schedulerInitPromise === initPromise) {
+        this.schedulerInitPromise = null;
+      }
+    });
+    this.schedulerInitPromise = initPromise;
+    return initPromise;
   }
   async initializeHostServices() {
     await this.stopHostServices();
@@ -2359,67 +2495,31 @@ export class StellaRuntimeHost {
       dbMigrated: dbInit.migrated,
     });
     this.hostDatabase = hostDatabase;
+    this.hostReady = true;
     if (this.options.disableLocalScheduler) {
-      this.hostReady = true;
       return;
     }
-    const showNotificationHandler = this.options.hostHandlers.showNotification;
-    const scheduler = new LocalSchedulerService({
-      stellaDataDir: this.options.initializeParams.stellaDataDirPath,
-      stellaAppDir: this.options.initializeParams.stellaAppDir,
-      getScriptAuthEnv: async () => {
-        const auth = await this.options.hostHandlers.getScheduleScriptAuth?.();
-        return createScheduleScriptAuthEnv(
-          auth,
-          this.getConfiguredHostBackendUrl(),
+    // Start the local scheduler just off the cold-boot critical path (or immediately
+    // on demand via ensureSchedulerAsync if any schedule RPC arrives sooner).
+    const generation = this.schedulerGeneration;
+    this.schedulerStartTimer = forkDelayed(400, () => {
+      this.schedulerStartTimer = null;
+      if (!this.started || generation !== this.schedulerGeneration) return;
+      void this.startLocalSchedulerNow(generation).catch((error) => {
+        console.warn(
+          "[runtime-host] Local scheduler failed to start:",
+          error instanceof Error ? error.message : String(error),
         );
-      },
-      runnerTarget: {
-        getRunner: () => ({
-          runAutomationTurn: async (payload) =>
-            await this.requestWorker<RuntimeAutomationTurnResult>(
-              METHOD_NAMES.INTERNAL_WORKER_RUN_AUTOMATION,
-              payload,
-              {
-                ensureWorker: true,
-                recordActivity: true,
-                rpc: AGENT_RUN_RPC_OPTIONS,
-              },
-            ),
-          tellStella: async ({ conversationId, noteId, text }) => {
-            const client = this.getConfiguredHostAuthToken()
-              ? this.ensureHostBackendClient()
-              : null;
-            if (!client) throw new Error("Sign in to Stella to reach it from this computer.");
-            await client.call("schedules.tellStella", { conversationId, noteId, text });
-          },
-          startAgent: async ({ conversationId, key, description, prompt }) =>
-            await this.createBackgroundAgent({
-              conversationId,
-              threadId: key,
-              description,
-              prompt,
-            }),
-          messageAgent: (message) => this.messageAgent(message),
-        }),
-      },
-      ...(showNotificationHandler
-        ? {
-            showNotification: ({ title, body }) => {
-              void showNotificationHandler({ title, body });
-            },
-          }
-        : {}),
+      });
     });
-    scheduler.start();
-    this.schedulerService = scheduler;
-    this.schedulerSubscription = scheduler.subscribe(() => {
-      this.events.emit("schedule-updated", undefined);
-    });
-    this.resubscribeCloudSchedules();
-    this.hostReady = true;
   }
   async stopHostServices() {
+    this.schedulerGeneration += 1;
+    if (this.schedulerStartTimer) {
+      this.schedulerStartTimer.cancel();
+      this.schedulerStartTimer = null;
+    }
+    this.schedulerInitPromise = null;
     for (const placed of this.placedDispatchByRunId.values()) {
       placed.subscription?.unsubscribe();
     }
@@ -2507,10 +2607,13 @@ export class StellaRuntimeHost {
   async getWorkerHealth(args: { ensureWorker: boolean }) {
     return await this.workerController.getHealth(args);
   }
-  async buildHealthSnapshot() {
-    const workerHealth = await this.getWorkerHealth({
-      ensureWorker: false,
-    }).catch(() => null);
+  async buildHealthSnapshot(prefetchedWorkerHealth?: WorkerHealthSnapshot | null) {
+    const workerHealth =
+      prefetchedWorkerHealth !== undefined
+        ? prefetchedWorkerHealth
+        : await this.getWorkerHealth({
+            ensureWorker: false,
+          }).catch(() => null);
     return {
       ready: this.hostReady,
       hostPid: process.pid,
@@ -2824,16 +2927,16 @@ export class StellaRuntimeHost {
     peer.registerRequestHandler(
       METHOD_NAMES.INTERNAL_SCHEDULE_GET_HEARTBEAT_CONFIG,
       async (params) =>
-        await this.ensureScheduler().getHeartbeatConfig(params.conversationId),
+        await (await this.ensureSchedulerAsync()).getHeartbeatConfig(params.conversationId),
     );
     peer.registerRequestHandler(
       METHOD_NAMES.INTERNAL_SCHEDULE_UPSERT_HEARTBEAT,
-      async (params) => await this.ensureScheduler().upsertHeartbeat(params),
+      async (params) => await (await this.ensureSchedulerAsync()).upsertHeartbeat(params),
     );
     peer.registerRequestHandler(
       METHOD_NAMES.INTERNAL_SCHEDULE_RUN_HEARTBEAT,
       async (params) =>
-        await this.ensureScheduler().runHeartbeat(params.conversationId),
+        await (await this.ensureSchedulerAsync()).runHeartbeat(params.conversationId),
     );
   }
   registerNotifications(peer: WorkerPeerRegistrar) {

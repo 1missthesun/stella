@@ -5,16 +5,16 @@ import {
 } from "@stella/contracts/protocol";
 import { BootTimeline } from "../../../observability/boot-timing.js";
 import * as ModelCatalog from "../model-catalog.js";
-import { piChatsBusy, piChatsReplying } from "../pi-chats.js";
+import { isPiChatsBusy, isPiChatsReplying } from "../sessions.js";
 import type { WorkerRpcHandlers } from "../rpc.js";
 import type { WorkerInitializationState } from "../types.js";
 
 export const lifecycleHandlers: WorkerRpcHandlers = {
   [METHOD_NAMES.INTERNAL_WORKER_INITIALIZE]: async (params, ctx) => {
     const timeline = new BootTimeline();
-    await timeline.timeAsync("catalogSubscribe", () =>
-      ctx.modelCatalog.ensureSubscription(),
-    );
+    // Subscribe to the model catalog off the critical initialize path;
+    // sessions.ts awaits it before scheduleWarm, and listModels awaits it on demand.
+    void ctx.modelCatalog.ensureSubscription().catch(() => undefined);
     return await ctx.sessions.initialize(params as WorkerInitializationState, {
       timeline,
     });
@@ -40,8 +40,8 @@ export const lifecycleHandlers: WorkerRpcHandlers = {
       protocolVersion: STELLA_RUNTIME_PROTOCOL_VERSION,
       pid: process.pid,
       deviceId: session?.config.deviceId ?? null,
-      piBusy: session ? piChatsBusy(session) : false,
-      piReplying: session ? await piChatsReplying(session) : false,
+      piBusy: session ? isPiChatsBusy(session) : false,
+      piReplying: session ? await isPiChatsReplying(session) : false,
     };
   },
 
@@ -55,7 +55,7 @@ export const lifecycleHandlers: WorkerRpcHandlers = {
       workerRunning: true,
       workerGeneration: 0,
       deviceId: session?.config.deviceId ?? null,
-      busy: session ? piChatsBusy(session) : false,
+      busy: session ? isPiChatsBusy(session) : false,
     };
   },
 

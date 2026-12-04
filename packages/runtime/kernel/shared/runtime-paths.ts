@@ -2,12 +2,13 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import {
   checkRuntimeBytecode,
+  readRuntimeBytecodeBuild,
   runtimeBytecodeLoaderPath,
   runtimeSourceEntryPath,
   computeRuntimeSourceStamp,
   type RuntimeBytecodeVerdict,
 } from "./runtime-bytecode.js";
-import { checkRuntimeAot, type RuntimeAotVerdict } from "./runtime-aot.js";
+import { checkRuntimeAot, readRuntimeAotBuild, runtimeAotDisabled, type RuntimeAotVerdict } from "./runtime-aot.js";
 
 const moduleDir = import.meta.dirname;
 
@@ -96,12 +97,19 @@ export function resolveRuntimeWorkerEntry(options?: {
   if (!existsSync(source)) {
     return { path: resolveBundledRuntimeFile("worker/entry.js"), aot: null, bytecode: null };
   }
-  const stamp = computeRuntimeSourceStamp(root);
-  const aot = checkRuntimeAot(root, stamp);
+  let cachedStamp: string | undefined;
+  const sourceStamp = () => (cachedStamp ??= computeRuntimeSourceStamp(root));
+  const aot =
+    !runtimeAotDisabled() && readRuntimeAotBuild(root)
+      ? checkRuntimeAot(root, sourceStamp())
+      : checkRuntimeAot(root, "");
   if (aot.usable) {
     return { path: source, executable: { path: aot.exePath, stamp: aot.stamp }, aot, bytecode: null };
   }
-  const bytecode = checkRuntimeBytecode(root, options?.bunBinaryPath);
+  const bytecode =
+    process.env.STELLA_RUNTIME_FROM_SOURCE !== "1" && readRuntimeBytecodeBuild(root)
+      ? checkRuntimeBytecode(root, options?.bunBinaryPath, sourceStamp())
+      : checkRuntimeBytecode(root, options?.bunBinaryPath, "");
   if (bytecode.usable) return { path: bytecode.loaderPath, aot, bytecode };
   // A first install opens from an app bundle, without the packages the
   // source needs: its build of the worker is complete JavaScript, which any

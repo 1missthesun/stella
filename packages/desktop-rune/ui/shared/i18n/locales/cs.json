@@ -3390,6 +3390,7 @@
     "runsInCloud": "Běží v cloudu",
     "runsOnComputer": "Běží na tomto počítači",
     "runsOnYourComputer": "Běží na vašem počítači",
+    "runsOnComputerOrCloud": "Běží na vašem počítači, nebo v cloudu, když je vypnutý",
     "waiting": "Čeká na váš počítač",
     "toAgent": "Spustí úlohu",
     "toStella": "Jde Stelle",

@@ -3354,6 +3354,7 @@
     "runsInCloud": "Toimii pilvessä",
     "runsOnComputer": "Toimii tällä tietokoneella",
     "runsOnYourComputer": "Suoritetaan tietokoneellasi",
+    "runsOnComputerOrCloud": "Toimii tietokoneellasi, tai pilvessä kun se on sammuksissa",
     "waiting": "Odottaa tietokonettasi",
     "toAgent": "Aloittaa tehtävän",
     "toStella": "Menee Stellalle",

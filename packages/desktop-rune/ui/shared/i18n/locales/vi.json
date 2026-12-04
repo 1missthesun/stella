@@ -3334,6 +3334,7 @@
     "runsInCloud": "Chạy trên đám mây",
     "runsOnComputer": "Chạy trên máy tính này",
     "runsOnYourComputer": "Chạy trên máy tính của bạn",
+    "runsOnComputerOrCloud": "Chạy trên máy tính của bạn, hoặc trên đám mây khi máy tắt",
     "waiting": "Đang chờ máy tính của bạn",
     "toAgent": "Bắt đầu một tác vụ",
     "toStella": "Gửi đến Stella",

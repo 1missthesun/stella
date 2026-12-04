@@ -6,6 +6,8 @@ import {
 import {
   DEVICE_REQUEST_CLOUD_ASKER,
   DEVICE_REQUEST_LIMITS,
+  DEVICE_REQUEST_NOT_SENT_HEADER,
+  deviceRequestParamsMaxBytes,
   type DeviceRequestDeviceFrame,
   type DeviceRequestErrorCode,
   type DeviceRequestMethod,
@@ -492,11 +494,11 @@ export abstract class OwnerGateDeviceSockets extends OwnerGateBase {
     params: Record<string, unknown>;
   }): Promise<
     | { ok: true; value: unknown }
-    | { ok: false; code: DeviceRequestErrorCode; message: string }
+    | { ok: false; code: DeviceRequestErrorCode; message: string; notSent?: true }
   > {
     const paramsJson = JSON.stringify(input.params);
-    if (paramsJson.length > DEVICE_REQUEST_LIMITS.paramsBytes) {
-      return { ok: false, code: "bad_request", message: "The request is too large to send to that computer." };
+    if (paramsJson.length > deviceRequestParamsMaxBytes(input.method)) {
+      return { ok: false, code: "bad_request", message: "The request is too large to send to that computer.", notSent: true };
     }
     this.ensureSchema();
     const response = await this.deviceRequestRelay().open({
@@ -529,6 +531,7 @@ export abstract class OwnerGateDeviceSockets extends OwnerGateBase {
         : {};
     return {
       ok: false,
+      ...(response.headers.get(DEVICE_REQUEST_NOT_SENT_HEADER) === "1" ? { notSent: true as const } : {}),
       code: typeof error.code === "string" ? (error.code as DeviceRequestErrorCode) : "failed",
       message:
         typeof error.message === "string" && error.message

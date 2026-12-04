@@ -3354,6 +3354,7 @@
     "runsInCloud": "Draait in de cloud",
     "runsOnComputer": "Draait op deze computer",
     "runsOnYourComputer": "Draait op je computer",
+    "runsOnComputerOrCloud": "Draait op je computer, of in de cloud als die uit staat",
     "waiting": "Wacht op je computer",
     "toAgent": "Start een taak",
     "toStella": "Gaat naar Stella",

@@ -142,9 +142,9 @@ export const SCHEDULE_ADD_TOOL_DESCRIPTOR: ScheduleToolDescriptor = {
       },
       runsOn: {
         type: "string",
-        enum: ["cloud", "computer"],
+        enum: ["cloud", "computer", "either"],
         description:
-          "kind='watch': where it runs, one place only. 'cloud' (default) works with the computer off; use 'computer' only when the check needs this machine (a site signed in here, local files) or the cloud is off.",
+          "kind='watch': where its check runs. 'cloud' (default): it needs nothing local and runs with the computer off. 'computer': it needs this machine (local files, a command's output, a site signed in here), or the cloud is off. 'either': it prefers this computer but can run anywhere (the user wants it local, say on their own network, yet it must not stop while the computer is off): a cloud script that runs here while this computer is on and in the cloud while it is off, its state following it; on a computer signed out of Stella it runs only here.",
       },
       deliverTo: {
         type: "string",
@@ -380,9 +380,16 @@ export type ScheduleListRow = {
   once?: true;
   lastFinding?: string;
   lastError?: string;
-  runsOn?: "computer";
+  runsOn?: "computer" | "either";
   waitingForComputerSince?: string;
 };
+
+export const EITHER_IS_FOR_WATCHES =
+  'runsOn "either" is for a watch. A scheduled task already runs on the computer while it is on, and in the cloud while it is off when the plan has cloud runs.';
+
+/** What schedule_add says about an "either" watch. */
+export const EITHER_NOTE =
+  " Its check runs on the user's computer while that is on and in the cloud while it is off, keeping its state.";
 
 const compactScheduleRow = (row: ScheduleListRow): string =>
   JSON.stringify(
@@ -416,7 +423,7 @@ const indexLine = (row: ScheduleListRow): string => {
   const flags = [
     ...(row.enabled ? [] : ["paused"]),
     ...(row.lastError ? ["failing"] : []),
-    ...(row.runsOn ? [`runs on ${row.runsOn}`] : []),
+    ...(row.runsOn === "either" ? ["runs here or in the cloud"] : row.runsOn ? [`runs on ${row.runsOn}`] : []),
     ...(row.waitingForComputerSince ? ["waiting for the computer"] : []),
   ];
   return [

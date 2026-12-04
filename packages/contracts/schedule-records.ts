@@ -33,6 +33,7 @@ export const scheduleWatchFieldsOf = (payload: CronPayload) =>
         ...(payload.route ? { route: payload.route } : {}),
         ...(payload.threadId ? { targetThreadId: payload.threadId } : {}),
         ...(payload.once !== undefined ? { once: payload.once } : {}),
+        ...(payload.runsOn === "either" ? { runsOn: "either" as const } : {}),
       }
     : payload.kind === "task"
       ? {
@@ -51,6 +52,7 @@ const payloadOf = (row: ScheduleRow): LocalCronJobRecord["payload"] => {
       ...(row.targetThreadId ? { threadId: row.targetThreadId } : {}),
       ...(row.once ? { once: true } : {}),
       ...(row.on ? { on: row.on } : {}),
+      ...(row.runsOn === "either" ? { runsOn: "either" as const } : {}),
     };
   }
   return {
@@ -74,7 +76,11 @@ export const cronJobOfScheduleRow = (row: ScheduleRow): LocalCronJobRecord => ({
   ...(row.lastRunAt !== undefined ? { lastRunAtMs: row.lastRunAt } : {}),
   ...(row.lastFinding ? { lastOutputPreview: row.lastFinding } : {}),
   ...(row.lastError ? { lastStatus: "error", lastError: row.lastError } : {}),
-  ...(row.computerOnly && row.kind !== "reminder" ? { runsOn: "computer" as const } : {}),
+  ...(row.runsOn === "either" && row.kind === "watch"
+    ? { runsOn: "either" as const }
+    : row.computerOnly && row.kind !== "reminder"
+      ? { runsOn: "computer" as const }
+      : {}),
   ...(row.waitingSince !== undefined ? { waitingSinceMs: row.waitingSince } : {}),
   createdAt: row.createdAt,
   updatedAt: row.updatedAt,

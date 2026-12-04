@@ -3334,6 +3334,7 @@
     "runsInCloud": "在雲端執行",
     "runsOnComputer": "在這台電腦上執行",
     "runsOnYourComputer": "在你的電腦上執行",
+    "runsOnComputerOrCloud": "在你的電腦上執行，電腦關機時在雲端執行",
     "waiting": "正在等待你的電腦",
     "toAgent": "啟動一項任務",
     "toStella": "交給 Stella",

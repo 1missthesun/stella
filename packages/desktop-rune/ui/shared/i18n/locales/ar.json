@@ -3426,6 +3426,7 @@
     "runsInCloud": "يعمل في السحابة",
     "runsOnComputer": "يعمل على هذا الكمبيوتر",
     "runsOnYourComputer": "يعمل على جهاز الكمبيوتر الخاص بك",
+    "runsOnComputerOrCloud": "يعمل على جهاز الكمبيوتر الخاص بك، أو في السحابة عندما يكون مطفأً",
     "waiting": "بانتظار جهاز الكمبيوتر",
     "toAgent": "تبدأ مهمة",
     "toStella": "يذهب إلى Stella",

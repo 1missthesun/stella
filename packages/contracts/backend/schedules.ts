@@ -17,6 +17,23 @@ export const SCHEDULES_MAX = 300;
 /** A schedule's one-line description, shown beside its name in schedule_list's index. */
 export const SCHEDULE_ABOUT_MAX_CHARS = 200;
 
+/** Where a cloud watch's check runs: always in the cloud, or on its computer while that is connected and in the cloud otherwise. */
+export type ScheduleRunsOn = "cloud" | "either";
+
+/** The cloud asks a watch's computer to run one check of an "either" watch (device request `schedules.check`). */
+export type ScheduleCheckRequest = {
+  scheduleId: string;
+  script: string;
+  stateJson: string | null;
+  /** What set an event watch off. */
+  event?: unknown;
+};
+
+/** `notRun`: the script never started there, so the cloud runs it instead. */
+export type ScheduleCheckAnswer =
+  | { ok: true; found: string; stateJson: string | null }
+  | { ok: false; error: string; notRun?: true };
+
 export type WatchCheckResult =
   | { ok: true; found: string; durationMs: number }
   | { ok: false; error: string; durationMs: number };
@@ -47,6 +64,8 @@ export type ScheduleRow = {
   lastError?: string;
   lastErrorAt?: number;
   computerOnly?: true;
+  /** A watch whose check runs on its computer (`targetDeviceId`, else the main one) while that is connected, and in the cloud while it is not. */
+  runsOn?: "either";
   waitingSince?: number;
   createdAt: number;
   updatedAt: number;
@@ -84,6 +103,8 @@ export type ScheduleCalls = {
       targetThreadId?: string;
       script?: string;
       once?: boolean;
+      /** A watch: "either" runs its check on its computer while that is connected and in the cloud while it is not. */
+      runsOn?: ScheduleRunsOn;
       createdByThreadId?: string;
     };
     result: ScheduleRow & { check?: WatchCheckResult; secret?: string };

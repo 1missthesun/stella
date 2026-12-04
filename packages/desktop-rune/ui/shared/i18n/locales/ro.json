@@ -3372,6 +3372,7 @@
     "runsInCloud": "Rulează în cloud",
     "runsOnComputer": "Rulează pe acest computer",
     "runsOnYourComputer": "Rulează pe computerul tău",
+    "runsOnComputerOrCloud": "Rulează pe computerul tău, sau în cloud cât timp e oprit",
     "waiting": "Așteaptă computerul tău",
     "toAgent": "Pornește o sarcină",
     "toStella": "Merge la Stella",

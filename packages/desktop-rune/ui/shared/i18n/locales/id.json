@@ -3334,6 +3334,7 @@
     "runsInCloud": "Berjalan di cloud",
     "runsOnComputer": "Berjalan di komputer ini",
     "runsOnYourComputer": "Berjalan di komputer Anda",
+    "runsOnComputerOrCloud": "Berjalan di komputer Anda, atau di cloud saat komputer mati",
     "waiting": "Menunggu komputer Anda",
     "toAgent": "Memulai tugas",
     "toStella": "Dikirim ke Stella",

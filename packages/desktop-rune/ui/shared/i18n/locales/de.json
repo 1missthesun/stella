@@ -3354,6 +3354,7 @@
     "runsInCloud": "Läuft in der Cloud",
     "runsOnComputer": "Läuft auf diesem Computer",
     "runsOnYourComputer": "Läuft auf deinem Computer",
+    "runsOnComputerOrCloud": "Läuft auf deinem Computer, oder in der Cloud, wenn er aus ist",
     "waiting": "Wartet auf deinen Computer",
     "toAgent": "Startet eine Aufgabe",
     "toStella": "Geht an Stella",

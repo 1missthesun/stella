@@ -3354,6 +3354,7 @@
     "runsInCloud": "A felhőben fut",
     "runsOnComputer": "Ezen a számítógépen fut",
     "runsOnYourComputer": "A számítógépeden fut",
+    "runsOnComputerOrCloud": "A számítógépeden fut, vagy a felhőben, amíg ki van kapcsolva",
     "waiting": "Várakozás a számítógépedre",
     "toAgent": "Feladatot indít",
     "toStella": "Stellához kerül",

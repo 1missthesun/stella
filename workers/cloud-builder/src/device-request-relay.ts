@@ -1,5 +1,6 @@
 import {
   DEVICE_REQUEST_ERROR_STATUS,
+  DEVICE_REQUEST_NOT_SENT_HEADER,
   DEVICE_REQUEST_IDLE_TIMEOUT_MS,
   DEVICE_REQUEST_LIMITS,
   deviceRequestStartTimeoutMs,
@@ -39,6 +40,13 @@ export const deviceRequestErrorResponse = (
     { status: DEVICE_REQUEST_ERROR_STATUS[code], headers: noStore },
   );
 
+/** A refusal before the request was sent: nothing of it started on the computer. */
+const notSentResponse = (code: DeviceRequestErrorCode, message: string): Response =>
+  Response.json(
+    { error: { code, message } },
+    { status: DEVICE_REQUEST_ERROR_STATUS[code], headers: { ...noStore, [DEVICE_REQUEST_NOT_SENT_HEADER]: "1" } },
+  );
+
 const decodeBase64 = (data: string): Uint8Array | null => {
   try {
     const binary = atob(data);
@@ -69,19 +77,19 @@ export class DeviceRequestRelay {
     signal?: AbortSignal;
   }): Promise<Response> {
     if (input.signal?.aborted) {
-      return deviceRequestErrorResponse("failed", "Request was canceled.");
+      return notSentResponse("failed", "Request was canceled.");
     }
     const socket = this.host.liveSocket(input.deviceId);
-    if (!socket) return deviceRequestErrorResponse("device_offline", OFFLINE_MESSAGE);
+    if (!socket) return notSentResponse("device_offline", OFFLINE_MESSAGE);
     if (this.pending.has(input.requestId)) {
-      return deviceRequestErrorResponse("bad_request", "That request id is already in use.");
+      return notSentResponse("bad_request", "That request id is already in use.");
     }
     let inFlight = 0;
     for (const entry of this.pending.values()) {
       if (entry.deviceId === input.deviceId) inFlight += 1;
     }
     if (inFlight >= DEVICE_REQUEST_LIMITS.concurrentPerDevice) {
-      return deviceRequestErrorResponse(
+      return notSentResponse(
         "device_busy",
         "Your computer is busy with other requests. Try again in a moment.",
       );

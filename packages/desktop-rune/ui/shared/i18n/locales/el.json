@@ -3354,6 +3354,7 @@
     "runsInCloud": "Εκτελείται στο cloud",
     "runsOnComputer": "Εκτελείται σε αυτόν τον υπολογιστή",
     "runsOnYourComputer": "Εκτελείται στον υπολογιστή σας",
+    "runsOnComputerOrCloud": "Εκτελείται στον υπολογιστή σας, ή στο cloud όταν είναι κλειστός",
     "waiting": "Αναμονή για τον υπολογιστή σας",
     "toAgent": "Ξεκινά μια εργασία",
     "toStella": "Πηγαίνει στη Stella",

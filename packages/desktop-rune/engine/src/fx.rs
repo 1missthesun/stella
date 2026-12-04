@@ -749,8 +749,8 @@ pub struct Comp {
     /// A renderer being built with all its pipelines on another thread (`Comp::prewarmed`,
     /// `gpu_ahead`).
     warming: Option<std::sync::mpsc::Receiver<(wgpu::Device, wgpu::TextureFormat, FxRenderer)>>,
-    /// The device `gpu_ahead` last started building a renderer for: once per device.
-    ahead_for: Option<DeviceKey>,
+    /// The device and target format `gpu_ahead` last started building a renderer for: once each.
+    ahead_for: Option<(DeviceKey, wgpu::TextureFormat)>,
     /// What each drawn glass slot looked like in the last frame, by effect node and layer: a
     /// partial frame redraws only the slots whose look changed (`Renderer::set_effect_damage`).
     looks: HashMap<(u32, u32), Look>,
@@ -1456,11 +1456,10 @@ impl Compositor<Win> for Comp {
     /// update, a test copy's own home) that compile held the frame 0.7–1.2 s, frozen mid fade.
     /// A window that shows glass from its first frame builds as before, in that frame.
     fn gpu_ahead(&mut self, gpu: &GpuHandle, format: wgpu::TextureFormat) {
-        let key = gpu.key();
-        if self.window.is_some() || self.engaged.get() || self.gpu.is_some() || self.ahead_for == Some(key) {
+        let ahead = (gpu.key(), format);
+        if self.window.is_some() || self.engaged.get() || self.gpu.is_some() || self.ahead_for == Some(ahead) {
             return;
         }
-        self.ahead_for = Some(key);
         let (tx, rx) = std::sync::mpsc::sync_channel(1);
         let gpu = gpu.clone();
         let built = std::thread::Builder::new().name("fx-ahead".into()).spawn(move || {
@@ -1472,6 +1471,7 @@ impl Compositor<Win> for Comp {
             });
         });
         self.warming = built.is_ok().then_some(rx);
+        self.ahead_for = built.is_ok().then_some(ahead);
     }
 
     /// Everything this paints goes through the renderer's `draw_with_backdrop`, and its hooks
@@ -1492,6 +1492,7 @@ impl Compositor<Win> for Comp {
     fn release_gpu(&mut self) {
         self.gpu = None;
         self.warming = None;
+        self.ahead_for = None;
         self.swap.release_gpu();
     }
 
@@ -2124,11 +2125,16 @@ impl Compositor<Win> for Comp {
         if self.gpu.as_ref().is_none_or(|g| g.key != key || g.format != f.format) {
             self.gpu = None;
             let draws_fx = !layers.is_empty() || !lights.is_empty() || (self.window.is_none() && (crate::swapfx::active() || crate::swapfx::warm_wanted()));
-            // Built ahead on another device: that one is gone.
-            if self.ahead_for.is_some_and(|k| k != key) {
+            // Built ahead for another device or format: not this frame's.
+            if self.ahead_for.is_some_and(|a| a != (key, f.format)) {
                 self.warming = None;
+                self.ahead_for = None;
             }
-            let Ok(warmed) = self.take_warmed(device, f.format, draws_fx) else {
+            // A phone's prewarmed renderer is waited for. On a desktop the glass waits a frame
+            // or two for the one being built ahead (`gpu_ahead`) rather than hold the window.
+            let wait = draws_fx && cfg!(any(target_os = "ios", target_os = "android"));
+            let Ok(warmed) = self.take_warmed(device, f.format, wait) else {
+                if draws_fx { f.request_redraw(); }
                 let clear = f.rt.clear_color();
                 f.prepare_ui();
                 f.ui.draw_with_backdrop(f.encoder, f.target, clear, &mut |_, _| {});

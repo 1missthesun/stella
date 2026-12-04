@@ -4,7 +4,7 @@ import { STELLA_MEDIA_MODELS } from "@stella/contracts/media-models";
 import { backendClient } from "@/platform/backend/backend-client";
 import { readLocalOwnerMode } from "@/platform/backend/backend-client";
 import { uiState } from "@/platform/ui-state";
-import { getAuthSessionSnapshot } from "@/global/auth/services/auth-session";
+import { getAuthSessionSnapshot, subscribeAuthSession } from "@/global/auth/services/auth-session";
 import { isConnectedAccountSession } from "@/global/auth/hooks/use-auth-session-state";
 import { extractOutput } from "@/app/media/media-output";
 import { analyzeSong, type MusicEnvelope } from "./envelope";
@@ -83,9 +83,30 @@ export const readMusic = (): MusicState => state;
 
 const signedIn = (): boolean => !readLocalOwnerMode() && isConnectedAccountSession(getAuthSessionSnapshot().data);
 
-/** A generation the store is waiting on; replaced when the direction changes. */
-let making: { token: number; stop: () => void } | null = null;
+/**
+ * A generation the store is waiting on; replaced when the direction changes. `key` is its request
+ * key: kept across retries of an unanswered request (so a lost reply can't buy a second song) and
+ * used to cancel it when it's superseded.
+ */
+let making: { token: number; key: string; stop: () => void } | null = null;
 let makeToken = 0;
+
+/** Drops a generation nobody will hear, on the server too, so it isn't made (or paid for). */
+const abandon = (job: { key?: string; jobId?: string }): void => {
+  const args = job.jobId ? { jobId: job.jobId } : job.key ? { clientRequestKey: job.key } : null;
+  if (args) void backendClient.call("media.cancel", args).catch(() => undefined);
+};
+
+const stopMaking = (): void => {
+  if (!making) return;
+  const { key, stop } = making;
+  making = null;
+  stop();
+  abandon({ key });
+};
+
+/** Longest a song may take before it's given up on. */
+const JOB_LIMIT_MS = 6 * 60_000;
 
 const problemOf = (error: unknown): MusicProblem | "retry" => {
   if (error instanceof BackendRequestError) {
@@ -99,21 +120,28 @@ const problemOf = (error: unknown): MusicProblem | "retry" => {
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-/** Follows one media job to its end: the song's link and length, or null when it failed. */
+/** Follows one media job to its end: the song's link and length, or null when it failed or vanished. */
 const followJob = (jobId: string, token: number): Promise<{ url: string; duration?: number } | null> =>
   new Promise((resolve) => {
     let done = false;
+    let unwatch: (() => void) | null = null;
     const finish = (value: { url: string; duration?: number } | null) => {
       if (done) return;
       done = true;
-      stop();
+      clearTimeout(limit);
+      unwatch?.();
       resolve(value);
     };
-    const stop = backendClient.watch(
+    const limit = setTimeout(() => finish(null), JOB_LIMIT_MS);
+    if (making?.token === token) making.stop = () => finish(null);
+    unwatch = backendClient.watch(
       "media.job",
       { jobId },
       (job) => {
-        if (!job) return;
+        if (!job) {
+          finish(null);
+          return;
+        }
         if (job.status === "succeeded") {
           const output = extractOutput(job.output);
           const audio = (job.output as { audio?: { duration?: unknown } } | undefined)?.audio;
@@ -122,9 +150,10 @@ const followJob = (jobId: string, token: number): Promise<{ url: string; duratio
           finish(null);
         }
       },
-      () => undefined,
+      () => finish(null),
     );
-    if (making?.token === token) making.stop = () => finish(null);
+    // The watch can answer at once from its cache, before `unwatch` was set.
+    if (done) unwatch();
   });
 
 const keepLocally = async (song: MusicSong, url: string): Promise<{ src: string; envelope: MusicEnvelope | null }> => {
@@ -139,16 +168,20 @@ const keepLocally = async (song: MusicSong, url: string): Promise<{ src: string;
 const makeNext = (): void => {
   const genre = state.genre;
   if (!genre) return;
-  making?.stop();
+  stopMaking();
   const token = ++makeToken;
-  making = { token, stop: () => undefined };
   const steer = state.steer;
+  const ask = () => ({ key: `music-${crypto.randomUUID()}`, prompt: musicPrompt(genre, steer) });
+  let request = ask();
+  making = { token, key: request.key, stop: () => undefined };
+  const current = () => making?.token === token;
   const placeholder: MusicSong = { id: `pending-${token}`, genre, steer, state: "making" };
   set({ next: placeholder, problem: null });
   void (async () => {
     for (let attempt = 0; attempt < MAKE_ATTEMPTS; attempt += 1) {
-      if (making?.token !== token) return;
+      if (!current()) return;
       if (!signedIn()) {
+        making = null;
         set({ next: null, problem: { kind: "sign-in" }, advanceWhenReady: false });
         return;
       }
@@ -156,35 +189,44 @@ const makeNext = (): void => {
       try {
         const accepted = await backendClient.call("media.generate", {
           model: STELLA_MEDIA_MODELS.music,
-          input: { prompt: musicPrompt(genre, steer) },
-          clientRequestKey: `music-${crypto.randomUUID()}`,
+          input: { prompt: request.prompt },
+          clientRequestKey: request.key,
         });
         jobId = accepted.jobId;
       } catch (error) {
-        if (making?.token !== token) return;
+        if (!current()) return;
         const problem = problemOf(error);
         if (problem !== "retry") {
+          making = null;
           set({ next: null, problem, advanceWhenReady: false });
           return;
         }
+        // Unanswered or refused for now: the same key again, so it's never made twice.
         await wait(4_000 * (attempt + 1));
         continue;
       }
-      if (making?.token !== token) return;
+      if (!current()) {
+        // Accepted after it was superseded.
+        abandon({ jobId });
+        return;
+      }
       const finished = await followJob(jobId, token);
-      if (making?.token !== token) return;
+      if (!current()) return;
       if (!finished) {
+        // That song failed: the next try is a new request.
+        request = ask();
+        if (making) making.key = request.key;
         await wait(2_000);
         continue;
       }
       const song: MusicSong = { id: jobId, genre, steer, state: "making", ...(finished.duration ? { duration: finished.duration } : {}) };
       const { src, envelope } = await keepLocally(song, finished.url);
-      if (making?.token !== token) return;
+      if (!current()) return;
       making = null;
       onReady({ ...song, state: "ready", src, envelope });
       return;
     }
-    if (making?.token === token) {
+    if (current()) {
       making = null;
       set({ next: null, problem: { kind: "failed" }, advanceWhenReady: false });
     }
@@ -271,9 +313,18 @@ export const music = {
     if (!state.next) makeNext();
   },
 
+  /** The player couldn't play the current song: stop here rather than buy more songs it can't play. */
+  playbackFailed(): void {
+    set({ playing: false, advanceWhenReady: false, problem: { kind: "failed" } });
+  },
+
   /** After a sign-in, a plan change or a failure: try the current direction again. */
   retry(): void {
     set({ problem: null });
+    if (state.next?.state === "ready") {
+      advance();
+      return;
+    }
     if (state.genre) {
       set({ advanceWhenReady: state.current !== null });
       makeNext();
@@ -284,3 +335,13 @@ export const music = {
     set({ problem: null });
   },
 };
+
+// Another account (or a sign-out) ends the station: nothing of one account plays or spends on another's.
+let identity = getAuthSessionSnapshot().identityRevision;
+subscribeAuthSession(() => {
+  const revision = getAuthSessionSnapshot().identityRevision;
+  if (revision === identity) return;
+  identity = revision;
+  stopMaking();
+  set({ current: null, next: null, playing: false, advanceWhenReady: false, problem: null, recent: [] });
+});

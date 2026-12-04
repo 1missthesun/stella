@@ -160,7 +160,7 @@ export const pollBlueMetal = async (apiKey: string, requestId: string): Promise<
   return bluemetalOutcome((data ?? {}) as BlueMetalGeneration);
 };
 
-// A running song can't be stopped (409); it finishes and is charged by BlueMetal, not the customer.
+// A running song can't be stopped (409); it finishes, and like any late result it settles at its real cost.
 export const cancelBlueMetal = async (apiKey: string, requestId: string): Promise<void> => {
   const response = await fetch(`${API_BASE}/v1/music/generations/${encodeURIComponent(requestId)}/cancel`, {
     method: "POST",

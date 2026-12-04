@@ -103,10 +103,25 @@ export const blurMaterial = (dark: boolean) => (dark ? BLUR_MATERIAL.dark : BLUR
 const PAGE_INTENSITY = 0.3;
 /** packages/mobile's PANEL_BLUR: the drawer's BlurView at intensity 34, clearing to 0 by `v = 0.9`. */
 const PANEL_INTENSITY = 0.34;
-const PAGE_FRACTION = sampled((v) => drawerBlur(v) * PAGE_INTENSITY, 48);
+/**
+ * The page's blur clears on its way home before the page lands, rather than on drawerBlur(v)
+ * itself: the page slides linearly in `v`, but drawerBlur rises steeply from 0 (a third of the
+ * way in by 0.15) and the close spring coasts through its last few percent for a quarter of a
+ * second, so the page sat home, still blurred, until `v` reached 0. Here the blur is gone within
+ * PAGE_BLUR_FROM of shut (about 10 pt) and eases in over the next PAGE_BLUR_EASE of the travel
+ * (smoothstep), so it sharpens gradually as the page comes in instead of all at once.
+ */
+const PAGE_BLUR_FROM = 0.03;
+const PAGE_BLUR_EASE = 0.2;
+const pageBlurAt = (v: number) => {
+  const u = clamp01((v - PAGE_BLUR_FROM) / (1 - PAGE_BLUR_FROM));
+  const e = clamp01(u / PAGE_BLUR_EASE);
+  return drawerBlur(u) * e * e * (3 - 2 * e);
+};
+const PAGE_FRACTION = sampled((v) => pageBlurAt(v) * PAGE_INTENSITY, 96);
 const PANEL_FRACTION = held([[0, PANEL_INTENSITY], [0.9, 0]]);
 
-/** The page's blur as the drawer opens: its sigma and its tint's alpha (DrawerStage's `pageBlur`). */
+/** The page's blur as the drawer opens: its sigma and its tint's alpha (DrawerStage's `pageBlur`, clearing before the page lands). */
 export const pageBlurTracks = (dark: boolean): StageTracks => {
   const m = blurMaterial(dark);
   return { blur: PAGE_FRACTION.map(([v, f]) => [v, f * m.sigma]), tint: PAGE_FRACTION.map(([v, f]) => [v, f * m.alpha]) };

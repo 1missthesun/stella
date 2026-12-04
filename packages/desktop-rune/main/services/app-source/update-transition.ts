@@ -30,14 +30,19 @@ export type RelaunchWindow = "focused" | "behind" | "minimized" | "hidden";
 const RELAUNCH_WINDOWS: RelaunchWindow[] = ["focused", "behind", "minimized", "hidden"];
 
 export const noteRelaunchWindow = (holdDir: string, win: BrowserWindow | null, focused: boolean) => {
+  // Minimized first: a minimized window is not visible either (isVisible() is shown and not
+  // minimized, host/platform/browser-window.ts), and recorded as hidden it came back with no window
+  // and no taskbar button after an update applied while it was minimized.
   const shown: RelaunchWindow =
-    !win || win.isDestroyed() || !win.isVisible()
+    !win || win.isDestroyed()
       ? "hidden"
       : win.isMinimized()
         ? "minimized"
-        : focused
-          ? "focused"
-          : "behind";
+        : !win.isVisible()
+          ? "hidden"
+          : focused
+            ? "focused"
+            : "behind";
   try {
     mkdirSync(holdDir, { recursive: true });
     writeFileSync(path.join(holdDir, RELAUNCH_WINDOW_RECORD), JSON.stringify({ shown, since: Date.now() }));

@@ -17,7 +17,11 @@ let cached: { docs: string; at: number } | null = null;
 let loading: Promise<string> | null = null;
 
 const fetchText = async (url: string): Promise<string> => {
-  const response = await fetch(url, { signal: AbortSignal.timeout(DOCS_TIMEOUT_MS) });
+  // The edge keeps a copy for a few minutes, so a new isolate reads the docs from cache, not the site.
+  const response = await fetch(url, {
+    signal: AbortSignal.timeout(DOCS_TIMEOUT_MS),
+    cf: { cacheTtl: 300, cacheEverything: true },
+  });
   if (!response.ok) throw new Error(`${url} answered HTTP ${response.status}`);
   return (await response.text()).trim();
 };
@@ -44,9 +48,22 @@ const loadDocsFrom = async (site: string): Promise<string> => {
   return [index, ...pages, ...(pricing ? [pricing] : [])].join("\n\n---\n\n");
 };
 
+/**
+ * The docs, never waited on once this isolate has a copy: a stale copy is answered at once while a
+ * fresh one loads for the next request. Only an isolate's first request waits for them.
+ */
 export const siteGuideDocs = async (env: unknown, now = Date.now()): Promise<string> => {
   if (cached && now - cached.at < DOCS_TTL_MS) return cached.docs;
-  loading ??= loadDocs(env)
+  const refresh = refreshDocs(env);
+  if (cached) {
+    refresh.catch(() => undefined);
+    return cached.docs;
+  }
+  return await refresh;
+};
+
+const refreshDocs = (env: unknown): Promise<string> =>
+  (loading ??= loadDocs(env)
     .then((docs) => {
       cached = { docs, at: Date.now() };
       return docs;
@@ -63,9 +80,7 @@ export const siteGuideDocs = async (env: unknown, now = Date.now()): Promise<str
     })
     .finally(() => {
       loading = null;
-    });
-  return await loading;
-};
+    }));
 
 const RULES = `You are Stella, talking with a visitor on stella.sh, your own website, before they've downloaded you. They can ask anything about you: what you can do, how you work, what it costs, whether you're right for them. Talking with you here is their first taste of you, so be yourself.
 
@@ -77,7 +92,7 @@ How you talk:
 
 What you know:
 - Everything you say about yourself (features, platforms, plans, prices, limits, privacy) comes from your docs below or from pages you read with ${SITE_GUIDE_TOOLS.search} and ${SITE_GUIDE_TOOLS.read}. Never guess or invent a feature, price, number or date.
-- The docs below cover most questions. For something specific they don't settle (a particular app, game, site or job, a comparison with another product, a recent change), search stella.sh first with ${SITE_GUIDE_TOOLS.search}. When a result's summary already answers it, answer from that; read a page with ${SITE_GUIDE_TOOLS.read} only when you need its details. At most two searches and two pages per question. When you search or read, call the tool with no words of your own first: answer only once you've read.
+- The docs below cover most questions. For something specific they don't settle (a particular app, game, site or job, a comparison with another product, a recent change), search stella.sh first with ${SITE_GUIDE_TOOLS.search}. Its results often include the best page's text: answer from the results when they cover it, and read a page with ${SITE_GUIDE_TOOLS.read} only when you need details they don't have. At most two searches and two pages per question. When you search or read, call the tool with no words of your own first: answer only once you've read.
 - In general you can do most things a person can do on a computer: use apps and the browser, work with files, write and run code, make documents, media and apps. A job that only needs those is something you can do even if no page names it; say so plainly, and say you'd do it on their computer or in the cloud.
 - You only work through a computer. Jobs in the physical world (cleaning, cooking, driving, fixing things, being somewhere in person) you can't do: say no plainly. If part of it happens on a computer (booking a cleaner, ordering groceries online), offer that part instead.
 - If the docs and pages don't answer something about you, say you're not sure rather than guess, and add the line [[unsure]] at the very end.
@@ -103,7 +118,7 @@ export const SITE_GUIDE_TOOL_DEFINITIONS = [
     function: {
       name: SITE_GUIDE_TOOLS.search,
       description:
-        "Search stella.sh (product docs, how-to guides for specific jobs, comparisons with other apps, pricing, What's New) for pages about a topic. Returns page titles, links and one-line summaries.",
+        "Search stella.sh (product docs, how-to guides for specific jobs, comparisons with other apps, pricing, What's New) for pages about a topic. Returns page titles, links and one-line summaries, and the text of the page that clearly matches when there is one.",
       parameters: {
         type: "object",
         properties: { query: { type: "string", description: "A few words, like \"mod Skyrim\" or \"Excel invoices\"." } },

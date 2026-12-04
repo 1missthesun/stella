@@ -7,6 +7,7 @@ import {
 } from "@stella/contracts/slack-workspace";
 import {
   SITE_GUIDE_COMPLETIONS_PATH,
+  SITE_GUIDE_WARM_PATH,
   SITE_GUIDE_CONVERSATION_HEADER,
   SITE_GUIDE_PAGE_HEADER,
 } from "@stella/contracts/site-guide";
@@ -41,7 +42,8 @@ const isBrowserRoute = (path: string): boolean =>
   path.startsWith(SLACK_WORKSPACES_PATH) ||
   path === SLACK_INSTALL_START_PATH ||
   path === SLACK_INSTALL_FINISH_PATH ||
-  path === SITE_GUIDE_COMPLETIONS_PATH;
+  path === SITE_GUIDE_COMPLETIONS_PATH ||
+  path === SITE_GUIDE_WARM_PATH;
 
 const isBrowserClientOrigin = (env: unknown, origin: string): boolean =>
   browserClientOrigins(env).some((trusted) => {

@@ -10,6 +10,8 @@
 /** The chat-completions base a browser's model requests go to (OpenAI chat completions shape). */
 export const SITE_GUIDE_BASE_PATH = "/api/site-guide/v1" as const;
 export const SITE_GUIDE_COMPLETIONS_PATH = `${SITE_GUIDE_BASE_PATH}/chat/completions` as const;
+/** POST when the chat opens: readies the docs and the model's prompt cache while the visitor types. */
+export const SITE_GUIDE_WARM_PATH = `${SITE_GUIDE_BASE_PATH}/warm` as const;
 
 /** The gateway agent type its requests run as. */
 export const SITE_GUIDE_AGENT_TYPE = "site_guide" as const;

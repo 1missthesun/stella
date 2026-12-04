@@ -19,13 +19,14 @@ import { chatCompletionToSse } from "@stella/agent/provider/relay-sse";
 import {
   SITE_GUIDE_BASE_PATH,
   SITE_GUIDE_COMPLETIONS_PATH,
+  SITE_GUIDE_WARM_PATH,
   SITE_GUIDE_CONVERSATION_HEADER,
   SITE_GUIDE_LIMITS,
   SITE_GUIDE_PAGE_HEADER,
   SITE_GUIDE_REFUSAL_MESSAGES,
   SITE_GUIDE_TOOLS,
 } from "@stella/contracts/site-guide";
-import { readPage, searchSite } from "./site-search";
+import { readPage, searchSite, warmSiteSearch } from "./site-search";
 
 const DATABASE = "ask-stella";
 const CONVERSATION_KEY = "ask-stella:conversation";
@@ -244,6 +245,34 @@ const openStorage = async (): Promise<{ storage: MemoryStorage | IndexedDbStorag
   }
 };
 
+const WARMED_KEY = "ask-stella:warmed-at";
+/** About as long as a provider keeps a prompt cached. */
+const WARM_EVERY_MS = 4 * 60 * 1000;
+
+/**
+ * As the chat opens, while the visitor types: the backend readies its docs and the model's prompt
+ * cache, and the site's page list loads here. At most every few minutes per tab.
+ */
+const warmUp = (backendUrl: string) => {
+  warmSiteSearch();
+  try {
+    const last = Number(sessionStorage.getItem(WARMED_KEY) ?? 0);
+    if (Date.now() - last < WARM_EVERY_MS) return;
+    sessionStorage.setItem(WARMED_KEY, String(Date.now()));
+  } catch {
+    // Storage blocked: warm anyway.
+  }
+  void fetch(`${backendUrl}${SITE_GUIDE_WARM_PATH}`, {
+    method: "POST",
+    headers: {
+      [SITE_GUIDE_CONVERSATION_HEADER]: activeConversationId,
+      [SITE_GUIDE_PAGE_HEADER]: location.pathname.slice(0, 200),
+    },
+    credentials: "omit",
+    keepalive: true,
+  }).catch(() => undefined);
+};
+
 export async function openAskEngine(backendUrl: string): Promise<AskEngine> {
   const models = createModels();
   models.setProvider(siteProvider(backendUrl));
@@ -257,6 +286,7 @@ export async function openAskEngine(backendUrl: string): Promise<AskEngine> {
 
   let opened = await openStorage();
   activeConversationId = conversationIdFor(opened.storage);
+  warmUp(backendUrl);
   let harness = await Harness.open(opened.storage, { models, registry, settings, identity: { attribution: null } }, context);
   let root: Conversation = await harness.root(context, { agent: { model: MODEL, maxTurns: 6 } });
   let state: AskState = { items: [], busy: false, activity: "thinking" };

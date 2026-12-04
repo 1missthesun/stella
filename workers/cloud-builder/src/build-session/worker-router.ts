@@ -33,7 +33,7 @@ import { WEB_RENDERER_UPLOAD_PREFIX } from "@stella/contracts/backend/app-source
 import { VIEW_ASK_PATH } from "@stella/contracts/backend/views";
 import { PREVIEW_SESSION_CAPABILITY_PATH } from "@stella/contracts/gateway/api";
 import { ANON_TRIAL_CAPABILITY_PATH, ANON_TRIAL_SEARCH_PATH } from "@stella/contracts/anon-trial";
-import { SITE_GUIDE_COMPLETIONS_PATH } from "@stella/contracts/site-guide";
+import { SITE_GUIDE_COMPLETIONS_PATH, SITE_GUIDE_WARM_PATH } from "@stella/contracts/site-guide";
 import { MAPS_RESOLVE_PATH } from "@stella/contracts/map-artifact";
 import {
   STELLA_MODELS_PATH,
@@ -1116,7 +1116,7 @@ app.use(
 );
 app.use(
   mountLazy(
-    (path) => path === SITE_GUIDE_COMPLETIONS_PATH,
+    (path) => path === SITE_GUIDE_COMPLETIONS_PATH || path === SITE_GUIDE_WARM_PATH,
     async () => (await import("../site-guide/route.js")).handleSiteGuideRoute,
   ),
 );

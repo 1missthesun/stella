@@ -266,6 +266,23 @@
   fill: currentColor;
 }
 
+.openLink {
+  height: 40px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: #111114;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.openLink:hover {
+  background: rgba(0, 0, 0, 0.05);
+}
+
 .handoffNote {
   margin: 8px 0 0 !important;
   min-height: 0;

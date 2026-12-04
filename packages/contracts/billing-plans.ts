@@ -212,7 +212,7 @@ export const PLAN_CATALOG: Readonly<Record<BillingPlan, PlanDefinition>> = {
       modelRequestsAtOnce: MODEL_REQUESTS_AT_ONCE.free,
       modelRequestsPerMinute: 360,
       modelBudgetChunkUsd: 0.25,
-      // DeepSeek V4.1 Flash 1017 on DeepInfra: ~200K tokens of uncached input.
+      // Muse Spark 1.3: ~16K tokens of uncached input ($1.25/M).
       modelHoldFloorUsd: 0.02,
       driveBytes: DRIVE_BYTES.free,
       driveFileBytes: 25 * MB,

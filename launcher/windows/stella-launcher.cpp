@@ -3710,6 +3710,7 @@ static void ensureGit(bool showProgress = true) {
 
 static void installBun(const string &version, const string &url, const string &sha, const string &member);
 static void joinBunPrefetch();
+static void pruneAotBun(const string &url, const wstring &bin);
 
 static void ensureBun() {
     string key = bunPlatformKey();
@@ -3717,8 +3718,10 @@ static void ensureBun() {
     for (auto &a : kBunAssets)
         if (key == a.key) { url = a.url; sha = a.sha256; member = a.member; }
     string manifest;
+    bool pinsAot = true;
     if (readFile(P.app() + L"\\packages\\desktop\\launcher.json", manifest)) {
         mj_value *json = mj_parse(manifest.data(), manifest.size());
+        pinsAot = !json || mj_get(json, "bunAot") != nullptr;
         const mj_value *bun = mj_get(json, "bun");
         const mj_value *asset = mj_get(mj_get(bun, "assets"), key.c_str());
         const char *v = mj_get_string(bun, "version");
@@ -3755,6 +3758,7 @@ static void ensureBun() {
         progress("Getting things ready…", 0.30, 0.40);
         installBun(version, url, sha, member);
     }
+    if (!pinsAot) pruneAotBun(url, bin);
     gBunBin = bin;
     gBunVersion = version;
 }
@@ -3763,18 +3767,35 @@ static void ensureBun() {
 // runtimes\bun-aot-<release>\bun.exe (done once .ok is there) came from the
 // same dl.stella.sh/runtimes/bun/<release>/ archive, checked against its
 // sha256. Baseline builds never had a compiler copy. It is copied into <dir>
-// (a copy, so neither file pins the other while one runs), kept when it
-// reports <version>, and the compiler copy is removed; false leaves it to the
-// download.
-static bool reuseAotBun(const string &version, const string &url, const wstring &dir, const wstring &bin) {
+// (a copy, so neither file pins the other while one runs) and kept when it
+// reports <version>; false leaves it to the download.
+static wstring aotBunDir(const string &url) {
     const string marker = "/runtimes/bun/";
     size_t at = url.find(marker);
-    if (at == string::npos || url.find("baseline") != string::npos) return false;
+    if (at == string::npos || url.find("baseline") != string::npos) return L"";
     at += marker.size();
     size_t end = url.find('/', at);
-    if (end == string::npos || end == at) return false;
-    string release = url.substr(at, end - at);
-    wstring source = P.runtimes() + L"\\bun-aot-" + wide(release);
+    if (end == string::npos || end == at) return L"";
+    return P.runtimes() + L"\\bun-aot-" + wide(url.substr(at, end - at));
+}
+
+// Once the app source no longer pins a separate AOT compiler (launcher.json has
+// no "bunAot") and Stella's Bun is installed from the same release, the
+// compiler copy is the same 160 MB twice: it goes. An older source still pins
+// it, so it stays for that one.
+static void pruneAotBun(const string &url, const wstring &bin) {
+    wstring source = aotBunDir(url);
+    if (source.empty() || !exists(source) || !exists(bin)) return;
+    if (DeleteFileW((source + L"\\bun.exe").c_str()) || !exists(source + L"\\bun.exe")) {
+        removeTree(source);
+        LOG("install: removed %s (Stella's Bun is the same build)", utf8(source).c_str());
+    }
+}
+
+static bool reuseAotBun(const string &version, const string &url, const wstring &dir, const wstring &bin) {
+    wstring source = aotBunDir(url);
+    if (source.empty()) return false;
+    string release = utf8(source.substr(source.rfind(L"bun-aot-") + 8));
     wstring from = source + L"\\bun.exe";
     if (!exists(from) || !exists(source + L"\\.ok")) return false;
     mkdirs(dir);
@@ -3786,12 +3807,7 @@ static bool reuseAotBun(const string &version, const string &url, const wstring 
         ok = probe.code == 0 && trim(probe.out) == version && MoveFileExW(tmp.c_str(), bin.c_str(), MOVEFILE_REPLACE_EXISTING);
     }
     DeleteFileW(tmp.c_str());
-    if (ok) {
-        LOG("install: bun %s taken from runtimes\\bun-aot-%s (same archive)", version.c_str(), release.c_str());
-        // Stella's builds no longer use a separate compiler: the copy it was goes, so the same
-        // 160 MB isn't kept twice (a compiler still running keeps it until the next install).
-        if (DeleteFileW(from.c_str())) removeTree(source);
-    }
+    if (ok) LOG("install: bun %s taken from runtimes\\bun-aot-%s (same archive)", version.c_str(), release.c_str());
     return ok;
 }
 

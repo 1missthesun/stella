@@ -770,7 +770,7 @@ export const createToolHost = ({
       const result = await redactSecureValues(sanitizeToolResult(rawResult));
       if (Object.isExtensible(result)) {
         Object.defineProperty(result, TOOL_RESULT_SANITIZED, {
-          configurable: false,
+          configurable: true,
           enumerable: false,
           value: true,
           writable: false,

@@ -1,5 +1,6 @@
 import type { JsonObject, Tool } from "@earendil-works/pi-ai";
 import type { HookEmitter } from "../extensions/hook-emitter.js";
+import { TOOL_RESULT_SANITIZED } from "./safety.js";
 import type { ToolContext, ToolResult } from "./types.js";
 
 type ValidateToolArgumentsFn =
@@ -60,7 +61,7 @@ export type ToolCallPipelineArgs = {
   toolName: string;
   args: Record<string, unknown>;
   context: ToolContext;
-  hookEmitter?: Pick<HookEmitter, "emit">;
+  hookEmitter?: Pick<HookEmitter, "emit"> & Partial<Pick<HookEmitter, "has">>;
   agentType?: string;
   parameters?: Record<string, unknown>;
   prepareArguments?: (args: unknown) => unknown;
@@ -127,18 +128,38 @@ export const runToolCallPipeline = async (
   let toolResult = await call.execute(effectiveArgs);
 
   if (call.hookEmitter) {
-    const hookResult = await call.hookEmitter.emit(
-      "after_tool",
-      {
-        tool: call.toolName,
-        args: effectiveArgs,
-        result: toolResult,
-        context: call.context,
-      },
-      filter,
-    );
-    if (hookResult?.result) {
-      toolResult = hookResult.result;
+    const mayHaveAfterHook =
+      typeof call.hookEmitter.has !== "function" ||
+      call.hookEmitter.has("after_tool");
+    if (mayHaveAfterHook) {
+      const hookResult = await call.hookEmitter.emit(
+        "after_tool",
+        {
+          tool: call.toolName,
+          args: effectiveArgs,
+          result: toolResult,
+          context: call.context,
+        },
+        filter,
+      );
+      if (hookResult?.result) {
+        toolResult = hookResult.result;
+      }
+      // Any after_tool hook may mutate toolResult.result/details in place or return a new object;
+      // clear TOOL_RESULT_SANITIZED so downstream formatting re-sanitizes the post-hook snapshot.
+      if (
+        toolResult &&
+        typeof toolResult === "object" &&
+        Object.hasOwn(toolResult, TOOL_RESULT_SANITIZED)
+      ) {
+        try {
+          delete (toolResult as Record<PropertyKey, unknown>)[
+            TOOL_RESULT_SANITIZED
+          ];
+        } catch {
+          toolResult = { ...toolResult };
+        }
+      }
     }
   }
 

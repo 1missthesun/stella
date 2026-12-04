@@ -137,6 +137,7 @@ import { resolveToolFallbackCwd } from "../tools/cwd.js";
 import { AGENT_IDS } from "@stella/contracts/agent-runtime";
 import { CHAT_SHOWN_TOOLS, type CodeShownCall } from "@stella/contracts/code-nested-tools";
 import { codeShownCall } from "../tools/tool-result-format.js";
+import { sanitizeToolVisibleText } from "../tools/safety.js";
 
 /** The owner's browser download folder: Stella's browser and the user's own
  * (through the extension) both save there and list it in its ledger. */
@@ -1474,7 +1475,9 @@ class NodeReplKernel {
       return;
     }
     if (typed.type === "tool-call") {
-      void this.handleToolCall(typed);
+      void this.handleToolCall(typed).catch((error) => {
+        if (!this.closed) this.postToolError(typed.callId, error);
+      });
       return;
     }
 
@@ -1553,7 +1556,7 @@ class NodeReplKernel {
       if (hint) {
         void logCodeWrongCall(this.wrongCallLogPath, {
           kind: "runtime_error",
-          called: error.message.slice(0, 200),
+          called: sanitizeToolVisibleText(error.message).slice(0, 200),
           detail: hint,
           agentType: active.context.agentType,
         });
@@ -2555,8 +2558,16 @@ class NodeReplKernel {
     requested: Extract<WorkerToNodeReplParentMessage, { type: "tool-call" }>,
   ) {
     const active = this.active;
-    if (active) await this.connectorsFor(active, requested.toolName);
-    const message = active ? this.fitToolCall(active, requested) : requested;
+    let message: Extract<WorkerToNodeReplParentMessage, { type: "tool-call" }> | undefined;
+    try {
+      if (active) await this.connectorsFor(active, requested.toolName);
+      message = active ? this.fitToolCall(active, requested) : requested;
+    } catch (error) {
+      if (!this.closed && this.active === active) {
+        this.postToolError(requested.callId, error);
+      }
+      return;
+    }
     if (!message) return;
     if (
       !active ||

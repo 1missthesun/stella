@@ -175,6 +175,39 @@ const nodeReplWorkerMain = async (
   lockValue(processBuiltin, "mainModule", undefined);
   syncBuiltinESMExports();
 
+  const isBlockedModuleSpecifier = (specifier: unknown): boolean => {
+    if (typeof specifier !== "string") return true;
+    const base = specifier.trim().split(/[?#]/, 1)[0] ?? "";
+    return BLOCKED_NODE_MODULES.has(base);
+  };
+  // On Node 22.15+/26+, register an in-thread ESM resolve hook so dynamic import() of blocked
+  // modules (including non-literal specifiers) is rejected inside node:repl as well.
+  const registerHooks = (
+    moduleBuiltin as unknown as {
+      registerHooks?: (hooks: {
+        resolve: (
+          specifier: string,
+          context: unknown,
+          nextResolve: (specifier: string, context: unknown) => unknown,
+        ) => unknown;
+      }) => void;
+    }
+  ).registerHooks;
+  if (!ipcProcess.versions.bun && typeof registerHooks === "function") {
+    try {
+      registerHooks({
+        resolve(specifier, context, nextResolve) {
+          if (isBlockedModuleSpecifier(specifier)) {
+            throw new Error(
+              `Direct process access is blocked in code: ${specifier}`,
+            );
+          }
+          return nextResolve(specifier, context);
+        },
+      });
+    } catch {}
+  }
+
   const SKY_METHODS: readonly SkyMethod[] = [
     "list_apps",
     "list_windows",
@@ -994,34 +1027,116 @@ const nodeReplWorkerMain = async (
   });
 
   const guardedRequire = (specifier: string) => {
-    if (BLOCKED_NODE_MODULES.has(specifier)) {
+    if (isBlockedModuleSpecifier(specifier)) {
       throw new Error(`Direct process access is blocked in code: ${specifier}`);
     }
     return kernelRequire(specifier);
   };
+  const guardedDynamicImport = async (specifier: string): Promise<unknown> => {
+    if (isBlockedModuleSpecifier(specifier)) {
+      throw new Error(`Direct process access is blocked in code: ${specifier}`);
+    }
+    return await dynamicImport(specifier);
+  };
 
   // Start with a lightweight vm.createContext() instead of eagerly booting node:repl (which loads
-  // ~60 Node builtins + readline + acorn and costs ~20ms & ~16MB RSS per worker). Standard host
-  // globals and lazy builtin getters are attached directly; node:repl is started lazily only if a
-  // cell uses multi-statement top-level await requiring AST hoisting.
+  // ~60 Node builtins + readline + acorn and costs ~20ms & ~16MB RSS per worker). Only an explicit
+  // allowlist of safe Web/Node host globals is copied (never Bun, Deno, process, or internal host
+  // capabilities), plus lazy getters for safe Node builtins; node:repl is started lazily only when
+  // needed (e.g. multi-statement top-level await or Node dynamic import()).
   const vmContext = vm.createContext();
-  const EXCLUDED_HOST_GLOBALS = new Set([
-    "global",
-    "globalThis",
-    "process",
-    "console",
-    "require",
-    "module",
-    "exports",
-    "__filename",
-    "__dirname",
-  ]);
-  for (const name of Object.getOwnPropertyNames(globalThis)) {
-    if (EXCLUDED_HOST_GLOBALS.has(name) || name in vmContext) continue;
+  const SAFE_HOST_GLOBALS = [
+    "AbortController",
+    "AbortSignal",
+    "atob",
+    "Blob",
+    "BroadcastChannel",
+    "btoa",
+    "Buffer",
+    "ByteLengthQueuingStrategy",
+    "clearImmediate",
+    "clearInterval",
+    "clearTimeout",
+    "CompressionStream",
+    "CountQueuingStrategy",
+    "crypto",
+    "Crypto",
+    "CryptoKey",
+    "CustomEvent",
+    "DecompressionStream",
+    "DOMException",
+    "Event",
+    "EventTarget",
+    "fetch",
+    "File",
+    "FormData",
+    "Headers",
+    "MessageChannel",
+    "MessageEvent",
+    "MessagePort",
+    "performance",
+    "Performance",
+    "PerformanceEntry",
+    "PerformanceMark",
+    "PerformanceMeasure",
+    "PerformanceObserver",
+    "PerformanceObserverEntryList",
+    "PerformanceResourceTiming",
+    "queueMicrotask",
+    "ReadableByteStreamController",
+    "ReadableStream",
+    "ReadableStreamBYOBReader",
+    "ReadableStreamBYOBRequest",
+    "ReadableStreamDefaultController",
+    "ReadableStreamDefaultReader",
+    "Request",
+    "Response",
+    "setImmediate",
+    "setInterval",
+    "setTimeout",
+    "structuredClone",
+    "SubtleCrypto",
+    "TextDecoder",
+    "TextDecoderStream",
+    "TextEncoder",
+    "TextEncoderStream",
+    "TransformStream",
+    "TransformStreamDefaultController",
+    "URL",
+    "URLPattern",
+    "URLSearchParams",
+    "WebSocket",
+    "WritableStream",
+    "WritableStreamDefaultController",
+    "WritableStreamDefaultWriter",
+  ] as const;
+  for (const name of SAFE_HOST_GLOBALS) {
+    if (name in vmContext || !(name in globalThis)) continue;
     const desc = Object.getOwnPropertyDescriptor(globalThis, name);
     if (!desc) continue;
     try {
-      Object.defineProperty(vmContext, name, desc);
+      if (desc.get) {
+        // Host globals like Node's `crypto` and `performance` are lazy getters that must be
+        // evaluated against the host globalThis rather than the vm context receiver.
+        const hostName = name;
+        Object.defineProperty(vmContext, hostName, {
+          enumerable: desc.enumerable ?? false,
+          configurable: true,
+          get() {
+            return (globalThis as Record<string, unknown>)[hostName];
+          },
+          set(val: unknown) {
+            Object.defineProperty(vmContext, hostName, {
+              value: val,
+              writable: true,
+              enumerable: true,
+              configurable: true,
+            });
+          },
+        });
+      } else {
+        Object.defineProperty(vmContext, name, desc);
+      }
     } catch {}
   }
   vmContext.global = vmContext;
@@ -1357,35 +1472,106 @@ const nodeReplWorkerMain = async (
     return `(async () => {\n${code}\n})()`;
   };
 
+  const vmScriptOptions = (): Record<string, unknown> => ({
+    filename: "stella-code",
+    // On Bun, vm.Script accepts a policy-enforcing dynamic import callback directly.
+    // On Node without --experimental-vm-modules, cells using import() route to evalCellInRepl.
+    ...(ipcProcess.versions.bun
+      ? { importModuleDynamically: guardedDynamicImport }
+      : {}),
+  });
+
+  // Strip leading whitespace and comments so statement/declaration guards cannot be bypassed by comments.
+  const stripLeadingComments = (code: string): string => {
+    let i = 0;
+    const n = code.length;
+    while (i < n) {
+      const c = code.charCodeAt(i);
+      if (c === 32 || c === 9 || c === 10 || c === 13) {
+        i += 1;
+        continue;
+      }
+      if (c === 47 && code.charCodeAt(i + 1) === 47) {
+        const nl = code.indexOf("\n", i + 2);
+        i = nl < 0 ? n : nl + 1;
+        continue;
+      }
+      if (c === 47 && code.charCodeAt(i + 1) === 42) {
+        const end = code.indexOf("*/", i + 2);
+        i = end < 0 ? n : end + 2;
+        continue;
+      }
+      break;
+    }
+    return code.slice(i);
+  };
+
+  // Declarations and statement keywords must run in program scope, never wrapped as parenthesized
+  // expressions (wrapping `async function foo() {}` or `class C {}` turns them into expressions
+  // whose names do not persist on vmContext for subsequent cells).
+  const NON_EXPRESSION_START_RE =
+    /^(?:(?:async\s+)?function\b|class\b|var\b|let\b|const\b|import\b|export\b|for\b|while\b|do\b|if\b|try\b|switch\b|with\b|throw\b|return\b|\{)/;
+  const DYNAMIC_IMPORT_RE = /\bimport\s*\(/;
+
   const evalCell = async (source: string): Promise<string> => {
     const trimmed = source.trim();
-    const hasAwait = /\bawait\b/.test(source);
-    const hasReturn = /\breturn\b/.test(source);
-    const startsWithBrace = trimmed.startsWith("{") && trimmed.endsWith("}");
-    // Fast path 1: synchronous or Promise-returning cell without top-level `await`/`return` or bare object literal.
-    if (!hasAwait && !hasReturn && !startsWithBrace) {
-      const value = await vm.runInContext(source, vmContext, {
-        filename: "stella-code",
-      });
-      return renderEvalValue(value);
+    const head = stripLeadingComments(source);
+    const startsWithBrace = head.startsWith("{") && trimmed.endsWith("}");
+    // On Node (without --experimental-vm-modules), route dynamic import() cells to node:repl,
+    // which handles ESM dynamic import natively under the registered resolve hook.
+    if (!ipcProcess.versions.bun && DYNAMIC_IMPORT_RE.test(source)) {
+      return await evalCellInRepl(source);
     }
-    // Fast path 2: single async expression (e.g. `await tools.Read(...)` or `await Promise.all(...)`)
-    // without declarations/statements — avoids booting node:repl entirely.
-    if (hasAwait && !hasReturn && !startsWithBrace) {
-      const exprSource = trimmed.endsWith(";")
-        ? trimmed.slice(0, -1)
-        : source;
-      let exprScript: import("node:vm").Script | undefined;
+    // Fast path 1: compile as a standard Script in program scope first. This handles all sync
+    // expressions, Promise-returning calls, and named `async function` / `class` declarations
+    // (preserving their bindings on vmContext!) without booting node:repl.
+    if (!startsWithBrace) {
+      let programScript: import("node:vm").Script | undefined;
+      let syntaxError: unknown;
       try {
-        exprScript = new vm.Script(`(async () => (\n${exprSource}\n))()`, {
-          filename: "stella-code",
-        });
-      } catch {
-        exprScript = undefined;
+        programScript = new vm.Script(source, vmScriptOptions());
+      } catch (error) {
+        if ((error as Error | undefined)?.name !== "SyntaxError") throw error;
+        syntaxError = error;
       }
-      if (exprScript) {
-        const value = await exprScript.runInContext(vmContext);
+      if (programScript) {
+        const value = await programScript.runInContext(vmContext);
         return renderEvalValue(value);
+      }
+      // Fast path 2: genuine single top-level `await` expression (never a declaration or statement)
+      // such as `await tools.Read(...)` or `await Promise.all(...)`.
+      const hasAwait = /\bawait\b/.test(source);
+      const hasReturn = /\breturn\b/.test(source);
+      if (hasAwait && !hasReturn && !NON_EXPRESSION_START_RE.test(head)) {
+        const exprSource = trimmed.endsWith(";")
+          ? trimmed.slice(0, -1)
+          : source;
+        let exprScript: import("node:vm").Script | undefined;
+        try {
+          exprScript = new vm.Script(
+            `(async () => (\n${exprSource}\n))()`,
+            vmScriptOptions(),
+          );
+        } catch {
+          exprScript = undefined;
+        }
+        if (exprScript) {
+          const value = await exprScript.runInContext(vmContext);
+          return renderEvalValue(value);
+        }
+      }
+      // Fast path 3: top-level `return` cell (run as an async function body).
+      if (hasReturn) {
+        const body = asFunctionBody(source);
+        if (body !== undefined) {
+          const bodyScript = new vm.Script(body, vmScriptOptions());
+          const value = await bodyScript.runInContext(vmContext);
+          return renderEvalValue(value);
+        }
+      }
+      // If there is no top-level await, propagate the original SyntaxError directly.
+      if (!hasAwait && syntaxError) {
+        throw syntaxError;
       }
     }
     return await evalCellInRepl(source);
@@ -1423,10 +1609,13 @@ const nodeReplWorkerMain = async (
             ? asFunctionBody(code)
             : undefined;
         if (body === undefined) throw error;
-        const value = await vm.runInContext(body, vmContext, {
-          filename: "stella-code",
-        });
-        rendered = renderEvalValue(value);
+        if (!ipcProcess.versions.bun && DYNAMIC_IMPORT_RE.test(code)) {
+          rendered = await evalCellInRepl(`await ${body}`);
+        } else {
+          const bodyScript = new vm.Script(body, vmScriptOptions());
+          const value = await bodyScript.runInContext(vmContext);
+          rendered = renderEvalValue(value);
+        }
       }
       await drainPendingToolCalls();
       if (rendered) appendContent({ type: "text", text: rendered });

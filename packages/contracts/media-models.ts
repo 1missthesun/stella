@@ -186,13 +186,13 @@ export const MEDIA_MODELS: readonly MediaModel[] = [
     price: h3MaxExtendPrice,
   },
   {
-    id: "bluemetal/yue2",
-    name: "BlueMetal",
+    id: "google/lyria-3.5",
+    name: "Lyria 3.5",
     kind: "music",
-    does: "Generate a full song (about 3 minutes, with vocals and lyrics written for it) or an instrumental from a text prompt: genre, mood, tempo, instruments, any exact lyrics; say \"instrumental\" for no vocals.",
-    docsUrl: "https://bluemetal.ai/docs",
+    does: "Generate a song or instrumental from a text prompt.",
+    docsUrl: falDocs("google/lyria-3.5"),
     plan: "audio_generation",
-    price: () => 0.0095,
+    price: () => 0.1,
   },
   {
     id: "google/gemini-3.8-flash-tts",
@@ -276,7 +276,6 @@ export const STELLA_MEDIA_MODELS = {
   imageEdit: "openai/gpt-image-2.5/flare/edit",
   video: "minimax/h3-max/text-to-video",
   imageToVideo: "minimax/h3-max/image-to-video",
-  music: "bluemetal/yue2",
   speech: "speechify/simba-3.5",
   dictation: "elevenlabs/scribe-v2",
 } as const;

@@ -1,4 +1,5 @@
 import type { DriveSyncResult } from "./drive-sync.js";
+import { CLOUD_SAVES_ROOT } from "@stella/contracts/cloud-tool-home";
 import { WORLD_ROOT } from "./workspace-paths.js";
 
 export type GeneralAgentPromptSkills = {
@@ -111,15 +112,18 @@ const skillSection = (skills: GeneralAgentPromptSkills | undefined): string => {
 };
 
 const worldSection = (workspaceRoot: string): string => `${workspaceRoot} is \
-the user's whole world, your home (\`~\`), and your current working \
-directory. Everything you write inside it persists across turns, except tool \
-caches (\`~/.cache\`, \`~/.npm\`, \`~/.bun\`) and \`~/.stella/skills\`, which \
-belong to the sandbox; installed \`node_modules\` and tool caches come back \
-after a cold start, and anything outside the world is discarded when the \
-sandbox stops. It holds \`drive/\` (the user's files: whatever you create, \
-change or delete there is saved to their drive when you finish), \
-\`projects/<slug>/\` (repository checkouts), \`apps/<slug>/\` (hosted app \
-sources). Put new work where it belongs among those; deliverables the user \
+your home (\`~\`) and current working directory. It starts with the user's \
+memory (\`~/.stella/memories\`) and \`drive/\` (the user's files: whatever \
+you create, change or delete there is saved to their drive when you finish). \
+Everything else you write in it belongs to this task: it is saved when each \
+turn ends and comes back on this task's later turns, installed \
+\`node_modules\` included, but no other task starts with it. Tool caches \
+(\`~/.cache\`, \`~/.npm\`, \`~/.bun\`), \`~/.stella/skills\` and anything \
+outside the world are discarded when the sandbox stops. Earlier tasks' saved \
+workspaces are read-only under \`${CLOUD_SAVES_ROOT}/<task>/\` (newest first \
+with \`ls -t\`); search them and copy what you need into your home. Saves are \
+deleted once unused for a while, so what the user should keep belongs in \
+\`drive/\`. Put repositories in \`projects/<slug>/\`; deliverables the user \
 should receive go in \`drive/\` under the name they should see — up to 25 of \
 them per turn, so bundle a larger set into one archive. Link every file the \
 user should receive as a markdown link whose target is the file's absolute \

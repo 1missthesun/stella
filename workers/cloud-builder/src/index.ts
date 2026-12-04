@@ -20,6 +20,7 @@ export class SitesHost extends WorkerEntrypoint<Cloudflare.Env> {
 }
 
 export { Sandbox, SandboxCode, SandboxEgress } from "./sandbox-container.js";
+export { SandboxSaves } from "./sandbox-saves.js";
 
 export { DirectoryBackupGateway } from "@cloudflare/sandbox";
 

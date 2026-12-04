@@ -1,3 +1,4 @@
+import { MOUNT_SAVES_SCRIPT, SANDBOX_SAVES_HOST } from "./sandbox-saves.js";
 import { CLOUD_CLAUDE_ACCOUNTS_ROOT } from "@stella/contracts/cloud-native-state";
 import { Cause, Effect, Exit, Option } from "effect";
 import {
@@ -710,6 +711,14 @@ export class Sandbox extends DurableObject<Env> {
     if (boot.world) {
       specificIntercepts.push(this.#dependencyBackups(boot.world).intercept());
     }
+    if (boot.workload === "world" && boot.world) {
+      specificIntercepts.push(
+        container.interceptOutboundHttp(
+          SANDBOX_SAVES_HOST,
+          this.ctx.exports.SandboxSaves({ props: { world: boot.world } }),
+        ),
+      );
+    }
     if (boot.workload === "world") {
       specificIntercepts.push(
         container.interceptOutboundHttp(
@@ -774,13 +783,13 @@ export class Sandbox extends DurableObject<Env> {
     const snapshotLookupStartedAt = Date.now();
     const stored =
       this.#snapshotsEnabled && world
-        ? await (prefetched?.snapshot ?? world.containerSnapshot(sizeClass).catch(() => null))
+        ? await (prefetched?.snapshot ?? world.containerSnapshot(sizeClass, this.ctx.id.toString()).catch(() => null))
         : null;
     const snapshotLookupMs = Date.now() - snapshotLookupStartedAt;
     const dependencyBackupPromise =
       prefetched?.dependencyBackup ??
       (boot.workload === "world" && world
-        ? world.dependencyBackup(sizeClass).catch(() => null)
+        ? world.dependencyBackup(sizeClass, this.ctx.id.toString()).catch(() => null)
         : Promise.resolve(null));
     const snapshot = stored?.image === image ? stored : undefined;
     const startedAt = Date.now();
@@ -897,6 +906,28 @@ export class Sandbox extends DurableObject<Env> {
         );
       }
     }
+    let savesMountMs: number | undefined;
+    if (boot.workload === "world" && boot.world) {
+      const mountStartedAt = Date.now();
+      const mounted = await this.#run(["bash", "-c", MOUNT_SAVES_SCRIPT]).catch((error: unknown) => ({
+        success: false,
+        exitCode: -1,
+        stdout: "",
+        stderr: error instanceof Error ? error.message : String(error),
+      }));
+      savesMountMs = Date.now() - mountStartedAt;
+      if (!mounted.success) {
+        console.log(
+          JSON.stringify({
+            level: "warn",
+            event: "sandbox_saves_mount_failed",
+            sandbox: this.ctx.id.toString().slice(0, 12),
+            exitCode: mounted.exitCode,
+            stderr: mounted.stderr.trim().slice(-500),
+          }),
+        );
+      }
+    }
     // Fresh image boots have no /run/stella-processes entries; snapshot restores just wiped PROCESS_ROOT above.
     this.#startedProcesses = new Set();
     this.#saveRuntimeHints();
@@ -929,6 +960,7 @@ export class Sandbox extends DurableObject<Env> {
           : {}),
         ...(ensureTimings ?? {}),
         snapshotLookupMs,
+        ...(savesMountMs !== undefined ? { savesMountMs } : {}),
         configureMs: bootDetail.configureMs,
         readyProbeMs: bootDetail.readyProbeMs,
         readyAttempts: bootDetail.readyAttempts,
@@ -1183,11 +1215,11 @@ export class Sandbox extends DurableObject<Env> {
       const sizeClass = diskClass(world.size);
       const prefetchedSnapshot =
         this.#snapshotsEnabled && worldRef
-          ? worldRef.containerSnapshot(sizeClass).catch(() => null)
+          ? worldRef.containerSnapshot(sizeClass, this.ctx.id.toString()).catch(() => null)
           : undefined;
       const prefetchedDepBackup =
         world.workload === "world" && worldRef
-          ? worldRef.dependencyBackup(sizeClass).catch(() => null)
+          ? worldRef.dependencyBackup(sizeClass, this.ctx.id.toString()).catch(() => null)
           : undefined;
       const openMeterStartedAt = Date.now();
       await this.#openMeter(world);
@@ -2287,7 +2319,7 @@ export class Sandbox extends DurableObject<Env> {
     freshImage = false,
   ): Promise<void> {
     const world = this.env.WORLDS.getByName(worldName);
-    const stored = await (prefetched ?? world.dependencyBackup(diskClass(size)).catch(() => null));
+    const stored = await (prefetched ?? world.dependencyBackup(diskClass(size), this.ctx.id.toString()).catch(() => null));
     if (!stored) return;
     const startedAt = Date.now();
     try {
@@ -2414,6 +2446,7 @@ export class Sandbox extends DurableObject<Env> {
       const replaced = await world.replaceDependencyBackup(
         next,
         diskClass(size),
+        this.ctx.id.toString(),
       );
       this.ctx.storage.kv.put(DEPENDENCY_BASELINE_KEY, {
         mark: next.mark,

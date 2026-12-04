@@ -30,6 +30,14 @@ import {
   type WorldToolResult,
 } from "./types.js";
 import { WORLD_ROOT } from "../workspace.js";
+import { WORLD_SAVES_DIR, isWorldCorePath } from "@stella/contracts/cloud-tool-home";
+import {
+  WORLD_SAVE_QUOTA_BYTES,
+  localViewPath,
+  savePrefix,
+  storedViewPath,
+  type WorldView,
+} from "./view.js";
 
 type NodeRow = {
   node_id: number;
@@ -219,6 +227,9 @@ const DIRENT_PATH_EXPR =
   "CASE WHEN d.parent_path = '' THEN d.name ELSE d.parent_path || '/' || d.name END";
 const NON_DRIVE_DIRENT_SQL =
   "NOT (d.parent_path = '' AND d.name = 'drive') AND d.parent_path <> 'drive' AND substr(d.parent_path, 1, 6) <> 'drive/'";
+const SAVES_DIRENT_SQL = `(d.parent_path = '${WORLD_SAVES_DIR}' OR substr(d.parent_path, 1, ${WORLD_SAVES_DIR.length + 1}) = '${WORLD_SAVES_DIR}/')`;
+const SAVE_ACCESS_META = "save_access:";
+const LEGACY_SAVE_META = "legacy_save";
 const IS_DRIVE_DIRENT_SQL =
   "((d.parent_path = '' AND d.name = 'drive') OR d.parent_path = 'drive' OR substr(d.parent_path, 1, 6) = 'drive/')";
 const SQL_IN_CHUNK_SIZE = 90;
@@ -346,6 +357,7 @@ export class WorldSqlStore implements WorldToolFileApi {
   private pendingChanges: PendingChanges | null = null;
   private readonly changeCounts = new Map<string, number>();
   private readonly forkCache = new Map<string, ForkRow>();
+  private readonly saveAccessCache = new Map<string, number>();
   private readonly changeFloorCache = new Map<string, number>();
   private readonly writeFenceCache = new Map<string, Record<string, number>>();
   private readonly liveStoredBytesCache = new Map<string, number>();
@@ -645,6 +657,19 @@ export class WorldSqlStore implements WorldToolFileApi {
       .one();
     this.liveStoredBytesCache.set(forkId, row.total);
     return row.total;
+  }
+
+  /** The world's own bytes, which its quota covers: everything but the tasks' saves, which each have their own. */
+  private nonSaveStoredBytes(forkId = "shared"): number {
+    const saves = this.sql
+      .exec<{ total: number }>(
+        `SELECT COALESCE(SUM(n.size), 0) AS total
+           FROM world_dirents d JOIN world_nodes n ON n.node_id = d.node_id
+          WHERE d.manifest_id = ? AND n.kind = 'file' AND ${SAVES_DIRENT_SQL}`,
+        this.liveManifest(forkId),
+      )
+      .one().total;
+    return this.liveStoredBytes(forkId) - saves;
   }
 
   private adjustLiveStoredBytes(forkId: string, delta: number): void {
@@ -1254,7 +1279,7 @@ export class WorldSqlStore implements WorldToolFileApi {
       assertStoredPath(path);
       const priorSize = prior?.kind === "file" ? prior.size : 0;
       const projectedSize =
-        this.liveStoredBytes(forkId) - priorSize + bytes.byteLength;
+        this.nonSaveStoredBytes(forkId) - priorSize + bytes.byteLength;
       if (projectedSize > WORLD_QUOTA_BYTES)
         throw new Error("world_quota_exceeded");
       const sha256 = await this.storeBlob(bytes);
@@ -1788,11 +1813,41 @@ export class WorldSqlStore implements WorldToolFileApi {
     return this.indexedRangeRows(manifestId, cursor, null, limit);
   }
 
+  /** The path ranges a view's export reads: Stella's core, then the task's save. */
+  viewTarRanges(view: WorldView): Array<{ from: string; to: string | null }> {
+    // `.stella` sorts before `.stella/…`; the core range covers both, and everything else in it falls outside the view.
+    const ranges = [{ from: ".stellA", to: ".stella0" }];
+    if (view.key) ranges.push({ from: `${savePrefix(view.key)}/`, to: `${savePrefix(view.key)}0` });
+    return ranges;
+  }
+
   private tarPageRows(
     manifestId: string,
     cursor: string,
     limit: number,
+    before: string | null = null,
   ): TarEntryRow[] {
+    if (before !== null) {
+      return this.sql
+        .exec<TarEntryRow>(
+          `SELECT ${DIRENT_PATH_EXPR} AS path,
+                  n.node_id, n.kind, n.mode, n.mtime, n.size, n.blob_sha256, n.target,
+                  b.storage AS blob_storage, b.r2_key AS blob_r2_key
+             FROM world_dirents d
+             JOIN world_nodes n ON n.node_id = d.node_id
+             LEFT JOIN world_blobs b ON b.sha256 = n.blob_sha256
+            WHERE d.manifest_id = ?
+              AND (${DIRENT_PATH_EXPR}) > ?
+              AND (${DIRENT_PATH_EXPR}) < ?
+            ORDER BY ${DIRENT_PATH_EXPR}
+            LIMIT ?`,
+          manifestId,
+          cursor,
+          before,
+          limit,
+        )
+        .toArray();
+    }
     return this.sql
       .exec<TarEntryRow>(
         `SELECT ${DIRENT_PATH_EXPR} AS path,
@@ -2186,15 +2241,19 @@ export class WorldSqlStore implements WorldToolFileApi {
     }
   }
 
-  async pushChanges(input: {
-    entries: WorldListingEntry[];
-    deleted: string[];
-    baseRevision?: number;
-  }): Promise<{
+  async pushChanges(
+    pushed: {
+      entries: WorldListingEntry[];
+      deleted: string[];
+      baseRevision?: number;
+    },
+    view?: WorldView,
+  ): Promise<{
     missingBlobs: string[];
     revision: number;
     previousRevision: number;
   }> {
+    const input = view ? this.storedViewChanges(pushed, view) : pushed;
     const forkId = this.forkRow().fork_id;
     const previousRevision = this.revision(forkId);
     const manifest = this.liveManifest(forkId);
@@ -2277,7 +2336,11 @@ export class WorldSqlStore implements WorldToolFileApi {
         deletedRows.set(path, prior);
         if (prior?.kind === "file") deltaBytes -= prior.size;
       }
-      if (this.liveStoredBytes(forkId) + deltaBytes > WORLD_QUOTA_BYTES)
+      if (
+        view?.key
+          ? this.subtreeStoredBytes(savePrefix(view.key), manifest) + deltaBytes > WORLD_SAVE_QUOTA_BYTES
+          : this.nonSaveStoredBytes(forkId) + deltaBytes > WORLD_QUOTA_BYTES
+      )
         throw new Error("world_quota_exceeded");
     }
     const mutation = await this.mutate(forkId, async () => {
@@ -2310,7 +2373,150 @@ export class WorldSqlStore implements WorldToolFileApi {
       }
       this.unpinBlobs(unpinShas);
     });
+    if (view?.key) this.touchSave(view.key);
     return { missingBlobs: [], revision: mutation.revision, previousRevision };
+  }
+
+  private storedViewChanges(
+    input: { entries: WorldListingEntry[]; deleted: string[]; baseRevision?: number },
+    view: WorldView,
+  ): { entries: WorldListingEntry[]; deleted: string[]; baseRevision?: number } {
+    const entries: WorldListingEntry[] = [];
+    for (const entry of input.entries) {
+      const path = storedViewPath(view, normalizeWorldPath(entry.path));
+      if (path !== null) entries.push({ ...entry, path });
+    }
+    const deleted: string[] = [];
+    for (const local of input.deleted) {
+      const path = storedViewPath(view, normalizeWorldPath(local));
+      if (path !== null) deleted.push(path);
+    }
+    return {
+      entries,
+      deleted,
+      ...(input.baseRevision !== undefined ? { baseRevision: input.baseRevision } : {}),
+    };
+  }
+
+  /** The entries directly inside `path` (the root for ""), by name. */
+  children(input: string, limit = 10_000): WorldEntry[] {
+    const path = normalizeWorldPath(input, { allowRoot: true });
+    return this.sql
+      .exec<EntryRow>(
+        `SELECT ${DIRENT_PATH_EXPR} AS path,
+                n.node_id, n.kind, n.mode, n.mtime, n.size, n.blob_sha256, n.target
+           FROM world_dirents d JOIN world_nodes n ON n.node_id = d.node_id
+          WHERE d.manifest_id = ? AND d.parent_path = ?
+          ORDER BY d.name
+          LIMIT ?`,
+        this.liveManifest(),
+        path,
+        limit,
+      )
+      .toArray()
+      .map(rowEntry);
+  }
+
+  /** Marks a save as used now: an expiry counts from its last save or read. Written at most once an hour. */
+  touchSave(key: string): void {
+    if (!key) return;
+    const now = this.now();
+    const seen = this.saveAccessCache.get(key);
+    if (seen !== undefined && now - seen < 3_600_000) return;
+    this.saveAccessCache.set(key, now);
+    this.sql.exec(
+      "INSERT INTO world_meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+      `${SAVE_ACCESS_META}${key}`,
+      String(now),
+    );
+  }
+
+  /** Every task's save with when it was last saved or read; a save never touched counts from now. */
+  saves(): Array<{ key: string; accessedAt: number; bytes: number }> {
+    const manifest = this.liveManifest();
+    const access = new Map(
+      this.sql
+        .exec<MetaRow & { key: string }>(
+          "SELECT key, value FROM world_meta WHERE key > ? AND key < ?",
+          SAVE_ACCESS_META,
+          `${SAVE_ACCESS_META.slice(0, -1)};`,
+        )
+        .toArray()
+        .map((row) => [row.key.slice(SAVE_ACCESS_META.length), Number(row.value)]),
+    );
+    const rows = this.sql
+      .exec<{ name: string; bytes: number | null }>(
+        `SELECT d.name AS name,
+                (SELECT COALESCE(SUM(n2.size), 0) FROM world_dirents d2 JOIN world_nodes n2 ON n2.node_id = d2.node_id
+                  WHERE d2.manifest_id = d.manifest_id AND n2.kind = 'file'
+                    AND (d2.parent_path = '${WORLD_SAVES_DIR}/' || d.name OR substr(d2.parent_path, 1, length('${WORLD_SAVES_DIR}/' || d.name) + 1) = '${WORLD_SAVES_DIR}/' || d.name || '/')) AS bytes
+           FROM world_dirents d JOIN world_nodes n ON n.node_id = d.node_id
+          WHERE d.manifest_id = ? AND d.parent_path = '${WORLD_SAVES_DIR}' AND n.kind = 'dir'
+          ORDER BY d.name`,
+        manifest,
+      )
+      .toArray();
+    return rows.map((row) => {
+      let accessedAt = access.get(row.name);
+      if (accessedAt === undefined || !Number.isFinite(accessedAt)) {
+        this.saveAccessCache.delete(row.name);
+        this.touchSave(row.name);
+        accessedAt = this.now();
+      }
+      return { key: row.name, accessedAt, bytes: row.bytes ?? 0 };
+    });
+  }
+
+  /** Removes every save not saved or read within `maxAgeMs`; returns the keys removed. */
+  async expireSaves(maxAgeMs: number): Promise<string[]> {
+    const cutoff = this.now() - maxAgeMs;
+    const expired = this.saves().filter((save) => save.accessedAt < cutoff);
+    for (const save of expired) {
+      await this.remove(savePrefix(save.key), { recursive: true }).catch(() => undefined);
+      this.sql.exec("DELETE FROM world_meta WHERE key = ?", `${SAVE_ACCESS_META}${save.key}`);
+      this.saveAccessCache.delete(save.key);
+    }
+    return expired.map((save) => save.key);
+  }
+
+  /**
+   * Before saves, every task's work stayed in the world itself and came back to every container. That workspace
+   * becomes one earlier save, `.saves/before-<date>/`, kept and expiring like any other; only the core stays where
+   * it was. Runs once.
+   */
+  async moveLegacyWorkspaceToSave(): Promise<string | null> {
+    const done = this.sql
+      .exec<MetaRow>("SELECT value FROM world_meta WHERE key = ?", LEGACY_SAVE_META)
+      .toArray()[0];
+    if (done) return null;
+    const manifest = this.liveManifest();
+    const roots = this.sql
+      .exec<{ path: string }>(
+        `SELECT ${DIRENT_PATH_EXPR} AS path FROM world_dirents d
+          WHERE d.manifest_id = ? AND (d.parent_path = '' OR d.parent_path = '.stella')
+          ORDER BY path`,
+        manifest,
+      )
+      .toArray()
+      .map((row) => row.path)
+      .filter(
+        (path) =>
+          path !== ".stella" &&
+          path !== WORLD_SAVES_DIR &&
+          !isWorldDrivePath(path) &&
+          !isWorldCorePath(path),
+      );
+    const key = roots.length > 0 ? `before-${new Date(this.now()).toISOString().slice(0, 10)}` : "";
+    for (const path of roots) {
+      await this.rename(path, `${savePrefix(key)}/${path}`);
+    }
+    if (key) this.touchSave(key);
+    this.sql.exec(
+      "INSERT INTO world_meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+      LEGACY_SAVE_META,
+      key || "-",
+    );
+    return key || null;
   }
 
   private hasChildren(path: string, forkId: string): boolean {
@@ -2408,7 +2614,7 @@ export class WorldSqlStore implements WorldToolFileApi {
         deltaBytes += entry.size;
       }
     }
-    if (this.liveStoredBytes(forkId) + deltaBytes > WORLD_QUOTA_BYTES)
+    if (this.nonSaveStoredBytes(forkId) + deltaBytes > WORLD_QUOTA_BYTES)
       throw new Error("world_quota_exceeded");
     const mutation = await this.mutate(forkId, async () => {
       const live = this.liveManifest(forkId);
@@ -2545,7 +2751,24 @@ export class WorldSqlStore implements WorldToolFileApi {
     return { status: "committed", revision: pushed.revision };
   }
 
-  async changesSince(revision: number): Promise<WorldChanges> {
+  async changesSince(revision: number, view?: WorldView): Promise<WorldChanges> {
+    const changes = await this.changesSinceStored(revision);
+    if (!view) return changes;
+    if (view.key) this.touchSave(view.key);
+    return {
+      ...changes,
+      entries: changes.entries.flatMap((entry) => {
+        const path = localViewPath(view, entry.path);
+        return path === null ? [] : [{ ...entry, path }];
+      }),
+      deleted: changes.deleted.flatMap((stored) => {
+        const path = localViewPath(view, stored);
+        return path === null ? [] : [path];
+      }),
+    };
+  }
+
+  private async changesSinceStored(revision: number): Promise<WorldChanges> {
     if (!Number.isSafeInteger(revision) || revision < 0) {
       throw new Error("World revision must be a non-negative integer.");
     }
@@ -2709,11 +2932,12 @@ export class WorldSqlStore implements WorldToolFileApi {
     return prefetched;
   }
 
-  exportTar(manifestId?: string): {
+  exportTar(manifestId?: string, view?: WorldView): {
     manifestId: string;
     revision: number;
     body: ReadableStream<Uint8Array>;
   } {
+    if (view?.key) this.touchSave(view.key);
     if (this.pendingChanges) {
       throw new Error("World cannot be exported during a mutation.");
     }
@@ -2923,13 +3147,23 @@ export class WorldSqlStore implements WorldToolFileApi {
       };
 
       assertLiveUnchanged(true);
-      let cursor = "";
-      for (;;) {
-        assertLiveUnchanged();
-        const rows = store.tarPageRows(exportedManifestId, cursor, 512);
-        if (rows.length === 0) break;
-        yield* emitPage(rows);
-        cursor = rows.at(-1)?.path ?? cursor;
+      for (const range of view ? store.viewTarRanges(view) : [{ from: "", to: null }]) {
+        let cursor = range.from;
+        for (;;) {
+          assertLiveUnchanged();
+          const rows = store.tarPageRows(exportedManifestId, cursor, 512, range.to);
+          if (rows.length === 0) break;
+          cursor = rows.at(-1)!.path;
+          if (!view) {
+            yield* emitPage(rows);
+            continue;
+          }
+          const seen = rows.flatMap((row) => {
+            const path = localViewPath(view, row.path);
+            return path === null ? [] : [{ ...row, path }];
+          });
+          if (seen.length > 0) yield* emitPage(seen);
+        }
       }
       pushPart(new Uint8Array(1024));
       assertLiveUnchanged(true);

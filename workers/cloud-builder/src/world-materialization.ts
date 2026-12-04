@@ -24,6 +24,8 @@ export const worldMaterializationCommand = (args: {
   worldRoot: string;
   exportUrl: string;
   capability: string;
+  /** The save the container sees beside the core; a marker left by another view materializes again. */
+  view?: string;
 }): string => {
   if (!args.worldRoot.startsWith("/")) {
     throw new TypeError("World materialization target must be exact.");
@@ -40,7 +42,9 @@ export const worldMaterializationCommand = (args: {
     `root=${shellQuote(args.worldRoot)}`,
     `marker=${shellQuote(marker)}`,
     ...legacyMarkerLines,
-    'if [ ! -f "$marker" ]; then',
+    args.view === undefined
+      ? 'if [ ! -f "$marker" ]; then'
+      : `if [ ! -f "$marker" ] || ! grep -qF ${shellQuote(`"view":${JSON.stringify(args.view)}`)} "$marker"; then`,
     ...normalizeLines,
     "headers=/workspace/.world-export-headers",
     "trap 'rm -f -- \"$headers\"' EXIT",
@@ -52,7 +56,9 @@ export const worldMaterializationCommand = (args: {
     'case "$manifest" in ""|*[!A-Za-z0-9:_-]*) { echo "The world export named no manifest."; } >&2; exit 1;; esac',
     `revision="$(tr -d '\\r' <"$headers" | awk -F': *' 'tolower($1) == "x-stella-world-revision" { print $2 }' | tail -1)"`,
     'case "$revision" in ""|*[!0-9]*) { echo "The world export named no revision. Its response headers:"; cut -d: -f1 "$headers"; } >&2; exit 1;; esac',
-    `printf '{"manifestId":"%s","revision":%s}\\n' "$manifest" "$revision" > "$marker.tmp"`,
+    args.view === undefined
+      ? `printf '{"manifestId":"%s","revision":%s}\\n' "$manifest" "$revision" > "$marker.tmp"`
+      : `printf '{"manifestId":"%s","revision":%s,"view":"%s"}\\n' "$manifest" "$revision" ${shellQuote(args.view)} > "$marker.tmp"`,
     'mv -f -- "$marker.tmp" "$marker"',
     ...(args.worldRoot === WORLD_ROOT ? dependencyAdoptionLines(index) : []),
     "fi",

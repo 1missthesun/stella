@@ -1,3 +1,4 @@
+import { CLOUD_SAVES_ROOT, WORLD_SAVES_DIR } from "@stella/contracts/cloud-tool-home";
 import { Buffer } from "node:buffer";
 import type { TSchema } from "@sinclair/typebox";
 import { Effect } from "effect";
@@ -285,10 +286,14 @@ export const createCloudReadTool = (
 
     if (!options.world) {
       return failure(
-        `File not found: ${filePath}. Only ${WORLD_ROOT}/... (the user's cloud drive, projects, and apps) and ~/.stella/skills/... exist in this session.`,
+        `File not found: ${filePath}. Only ${WORLD_ROOT}/... (the user's cloud drive, projects, and apps), earlier tasks' saves under ${CLOUD_SAVES_ROOT}/... and ~/.stella/skills/... exist in this session.`,
       );
     }
-    const worldPath = expandWorldHome(filePath);
+    // Earlier tasks' saves are where a task container mounts them; in the world they are under `.saves/`.
+    const expanded = expandWorldHome(filePath);
+    const worldPath = expanded.startsWith(`${CLOUD_SAVES_ROOT}/`)
+      ? `${WORLD_ROOT}/${WORLD_SAVES_DIR}/${expanded.slice(CLOUD_SAVES_ROOT.length + 1)}`
+      : expanded;
     if (!worldPath.startsWith("/")) {
       return failure(
         `File tool paths must be absolute. Received relative path '${filePath}'. The user's cloud files live under ${WORLD_ROOT}/ (drive/, projects/<name>/, apps/<name>/).`,

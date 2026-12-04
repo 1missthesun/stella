@@ -61,6 +61,7 @@ import type {
 } from "../turn-state-registry.js";
 import {
   agentTurnSessionId,
+  turnSaveKey,
   WORLD_ROOT,
   worldName,
 } from "../workspace.js";
@@ -1811,6 +1812,7 @@ export const attachAgentWorld = async (
         attemptGeneration: turn.attemptGeneration!,
         ttlMs: Math.max(1, Math.min(30 * 60_000, args.commandTimeoutMs)),
         timeoutMs: args.commandTimeoutMs,
+        view: turnSaveKey(turn),
       });
       if (!materialized.ok) throw new AgentTurnError(materialized.message);
       await session.markWorldMaterialized?.(name).catch(() => undefined);
@@ -2135,6 +2137,7 @@ export const runAgentAttempt = async (
       attemptGeneration: turn.attemptGeneration!,
       now: Date.now(),
       ttlMs: WORLD_CAPABILITY_TTL_MS,
+      view: turnSaveKey(turn),
     }),
     claudeAccountPromise,
     testClaudeSeedPromise,

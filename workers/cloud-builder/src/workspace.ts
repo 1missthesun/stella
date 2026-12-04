@@ -1,3 +1,4 @@
+import { ORCHESTRATOR_SAVE_KEY, taskSaveKey } from "@stella/contracts/cloud-tool-home";
 import { sha256Hex } from "./hash.js";
 import { sandboxLifecycleId } from "./sandbox-lifecycle.js";
 
@@ -67,3 +68,12 @@ export const agentTurnSessionId = (turnId: string): string =>
 
 export const checkpointBackupName = (key: string): string =>
   `stella-${key.slice(3, 27)}`;
+
+/**
+ * The save a turn's container syncs beside Stella's core: an agent thread's own, or the one the orchestrator's
+ * container keeps for itself.
+ */
+export const turnSaveKey = (turn: { agentRole?: string; threadId?: string }): string =>
+  turn.agentRole === "orchestrator" || !turn.threadId || turn.threadId.startsWith("orch:")
+    ? ORCHESTRATOR_SAVE_KEY
+    : taskSaveKey(turn.threadId);

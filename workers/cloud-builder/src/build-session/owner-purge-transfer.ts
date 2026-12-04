@@ -436,6 +436,8 @@ export const handleWorldRoute = async (
   if (!authorization.ok)
     return json({ error: "World capability was rejected." }, 403);
   const stub = env.WORLDS.getByName(world);
+  const view =
+    authorization.claims.k !== undefined ? { key: authorization.claims.k } : undefined;
   if (action.kind === "changes") {
     if (request.method !== "GET")
       return json({ error: "Method not allowed." }, 405);
@@ -443,7 +445,7 @@ export const handleWorldRoute = async (
     if (!Number.isSafeInteger(since) || since < 0) {
       return json({ error: "Malformed world revision." }, 400);
     }
-    return json(released(await stub.changesSince(since)));
+    return json(released(await stub.changesSince(since, view)));
   }
   if (action.kind === "blob") {
     if (request.method !== "GET")
@@ -465,7 +467,7 @@ export const handleWorldRoute = async (
     if (requested && !(await stub.manifest(requested, { limit: 1 }))) {
       return json({ error: "World manifest was not found." }, 404);
     }
-    const exported = await stub.exportTar(requested ?? undefined);
+    const exported = await stub.exportTar(requested ?? undefined, view);
     return new Response(exported.body, {
       headers: {
         "content-type": "application/x-tar",
@@ -527,6 +529,6 @@ export const handleWorldRoute = async (
   }
   const changes = parseWorldPush(await request.json().catch(() => null));
   if (!changes) return json({ error: "Malformed world changes." }, 400);
-  const pushed = await stub.pushChanges(changes);
+  const pushed = await stub.pushChanges(changes, view);
   return json({ ok: pushed.missingBlobs.length === 0, ...pushed });
 };

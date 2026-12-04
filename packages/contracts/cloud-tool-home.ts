@@ -17,6 +17,7 @@ export const WORLD_UNSYNCED_PATHS: readonly string[] = [
   ".bun",
   ".local/share/pnpm",
   ".stella/skills",
+  ".saves",
 ];
 
 export const isWorldUnsyncedPath = (relative: string): boolean =>
@@ -26,3 +27,33 @@ export const isWorldUnsyncedPath = (relative: string): boolean =>
 
 export const worldSyncMarkerPath = (worldRoot: string): string =>
   `${worldRoot.slice(0, worldRoot.lastIndexOf("/"))}/.stella-world-manifest`;
+
+/**
+ * A cloud container starts with only Stella's own core from the user's world (memory and personality); everything
+ * else a task writes is saved to that task alone, under `.saves/<task>/` in the world, and comes back only to that
+ * task. Earlier tasks' saves stay readable at `CLOUD_SAVES_ROOT` until they expire.
+ */
+export const WORLD_SAVES_DIR = ".saves";
+
+export const CLOUD_SAVES_ROOT = "/workspace/saves";
+
+/** The save every task container of the orchestrator itself shares. */
+export const ORCHESTRATOR_SAVE_KEY = "stella";
+
+const CORE_FILES = new Set([".stella", ".stella/memories", ".stella/PERSONALITY.md", ".stella/core-memory.md"]);
+
+export const isWorldCorePath = (relative: string): boolean =>
+  CORE_FILES.has(relative) || relative.startsWith(".stella/memories/");
+
+/** The save a thread's workspace goes to: its thread id, kept to a path-safe name. */
+export const taskSaveKey = (threadId: string): string => {
+  const key = threadId
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]+/gu, "-")
+    .replace(/^[.-]+/u, "")
+    .slice(0, 100);
+  return key || "task";
+};
+
+export const isTaskSaveKey = (value: string): boolean =>
+  value === "" || /^[a-z0-9_][a-z0-9._-]{0,99}$/u.test(value);

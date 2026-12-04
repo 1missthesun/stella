@@ -431,6 +431,21 @@ const shapeForMetaDirect = async (body: string, ownerId: string): Promise<string
   return JSON.stringify(json);
 };
 
+/** The reasoning effort a shaped body asks for (`reasoning_effort`, `reasoning.effort` or Anthropic's), or "-". */
+const sentReasoningEffort = (body: string): string => {
+  try {
+    const json = JSON.parse(body) as Record<string, unknown>;
+    const nested = (key: string): unknown => {
+      const value = json[key];
+      return value && typeof value === "object" ? (value as Record<string, unknown>).effort : undefined;
+    };
+    const effort = json.reasoning_effort ?? nested("reasoning") ?? nested("output_config");
+    return typeof effort === "string" ? effort : "-";
+  } catch {
+    return "-";
+  }
+};
+
 /** `req=<remaining>/<limit> tok=<remaining>/<limit>` from a provider's x-ratelimit-* headers, or "-". */
 const upstreamRateLimit = (headers: Headers): string => {
   const pair = (kind: string) => {
@@ -1392,6 +1407,8 @@ export const handleManagedRelay = async (args: ManagedRelayArgs): Promise<Respon
       });
       return inlinedRequestJson;
     };
+    /** The reasoning effort each candidate was sent, for the charge log. */
+    const sentEfforts = new Map<ManagedUpstream, string>();
     const shapeFor = async (
       upstream: ManagedUpstream,
     ): Promise<ShapedUpstreamRequest> => {
@@ -1416,6 +1433,7 @@ export const handleManagedRelay = async (args: ManagedRelayArgs): Promise<Respon
             }
           : {}),
       });
+      sentEfforts.set(upstream, sentReasoningEffort(shapedRequest.body));
       return upstream.provider === "meta" && protocol === "openai-completions"
         ? { ...shapedRequest, body: await shapeForMetaDirect(shapedRequest.body, claims.sub) }
         : shapedRequest;
@@ -2415,7 +2433,7 @@ export const handleManagedRelay = async (args: ManagedRelayArgs): Promise<Respon
       },
     );
     console.log(
-      `[model-gateway] trace=${traceId} agent=${agentType} requested=${route.requestedModel} resolved=${route.resolvedModel} provider=${served.provider}${usage?.host ? ` host=${JSON.stringify(usage.host)}` : ""}${fellBackFrom ? ` fallback_from=${fellBackFrom}` : ""}${served.route.resolvedModel !== route.resolvedModel ? ` fallback_model=${served.route.resolvedModel}` : ""}${hedged > 0 ? ` hedged=${hedged}` : ""} protocol=${protocol} status=${upstream.status} ratelimit=${upstreamRateLimit(upstream.headers)} charged=${cost.chargedMicroCents} basis=${cost.basis} attempt=${attemptNumber} max_output=${upstreamMaxOutputTokens ?? "-"} held=${heldMicroCents} reported=${usage ? 1 : 0} ledger_settled=${settlement ? (settlement.ok ? 1 : 0) : "-"} ledger_spent=${settlement?.spentMicroCents ?? "-"} ledger_reserved=${settlement?.reservedMicroCents ?? "-"} ms=${deps.now() - startedAt}`,
+      `[model-gateway] trace=${traceId} agent=${agentType} requested=${route.requestedModel} resolved=${route.resolvedModel} provider=${served.provider}${usage?.host ? ` host=${JSON.stringify(usage.host)}` : ""}${fellBackFrom ? ` fallback_from=${fellBackFrom}` : ""}${served.route.resolvedModel !== route.resolvedModel ? ` fallback_model=${served.route.resolvedModel}` : ""}${hedged > 0 ? ` hedged=${hedged}` : ""} protocol=${protocol} effort=${sentEfforts.get(served) ?? "-"} status=${upstream.status} ratelimit=${upstreamRateLimit(upstream.headers)} charged=${cost.chargedMicroCents} basis=${cost.basis} attempt=${attemptNumber} max_output=${upstreamMaxOutputTokens ?? "-"} held=${heldMicroCents} reported=${usage ? 1 : 0} ledger_settled=${settlement ? (settlement.ok ? 1 : 0) : "-"} ledger_spent=${settlement?.spentMicroCents ?? "-"} ledger_reserved=${settlement?.reservedMicroCents ?? "-"} ms=${deps.now() - startedAt}`,
     );
     return new Response(bodyText, {
       status: upstream.status,

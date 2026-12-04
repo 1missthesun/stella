@@ -46,3 +46,8 @@ export const WORLD_CHANGE_LOG_MAX_ROWS = 10_000;
 
 /** The last entry of an export that left its R2-stored files out: the list of them, moved out of the workspace on arrival. */
 export const WORLD_DEFERRED_LIST_PATH = ".stella-world-deferred.json";
+/**
+ * Beside the world root: the large files' index entries, written by the restore so the executor's first save scan takes
+ * their sums instead of reading files still arriving. The executor reads the same name (`world-sync.ts`).
+ */
+export const WORLD_DEFERRED_INDEX_NAME = ".stella-world-deferred-index.json";

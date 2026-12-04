@@ -124,6 +124,9 @@ const asError = (error: unknown): Error =>
 const statePaths = (root: string) => ({
   marker: worldSyncMarkerPath(root),
   index: path.join(path.dirname(root), ".stella-world-index.json"),
+  // The restore's entries for large files it is still fetching in the background (cloud-builder
+  // `WORLD_DEFERRED_INDEX_NAME`): their sums, so the first scan never opens one, which would wait for it.
+  deferredIndex: path.join(path.dirname(root), ".stella-world-deferred-index.json"),
   lock: path.join(path.dirname(root), ".world-materialize.lock"),
 });
 
@@ -716,13 +719,24 @@ const baseFromExport = async (
   return base;
 };
 
+const readDeferredIndex = async (root: string): Promise<WorldIndex> => {
+  let text: string;
+  try {
+    text = await readFile(statePaths(root).deferredIndex, "utf8");
+  } catch (error) {
+    if (isErrno(error, "ENOENT")) return {};
+    throw asError(error);
+  }
+  return parseIndexEntries(JSON.parse(text) as unknown);
+};
+
 const establishedBase = async (root: string): Promise<WorldIndex> => {
   const stored = await readIndex(statePaths(root).index);
   if (stored?.complete) return stored.entries;
-  return await baseFromExport(
-    root,
-    stored?.entries ?? (await restoredNodeModules(root)),
-  );
+  return await baseFromExport(root, {
+    ...(stored?.entries ?? (await restoredNodeModules(root))),
+    ...(await readDeferredIndex(root)),
+  });
 };
 
 export type { WorldSyncTiming } from "./attached-tool-protocol.js";

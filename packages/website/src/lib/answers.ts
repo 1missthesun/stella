@@ -26,7 +26,7 @@ export const FAQ: Answer[] = [
   },
   {
     q: "Is Stella safe?",
-    a: "Stella (stella.sh) is made by FromYou LLC, and its code is open source under the MIT license [on GitHub](https://github.com/1missthesun/stella), so anyone can read what it does. Download it only from stella.sh or the App Store and Google Play. It is built to act for you: it can read and change files, use your apps and work in your browser, so start with tasks you can check, and on a Mac it asks for the usual screen and accessibility permissions first. In Chrome it works through its own Stella Browser extension, in a separate tab group. Stella does not sell your information, use your conversations for ads, or train AI models on them.",
+    a: "Stella (stella.sh) is made by FromYou LLC, and its code is open source under the MIT license [on GitHub](https://github.com/1missthesun/stella), so anyone can read what it does. Download it only from stella.sh or the App Store and Google Play. It is built to act for you: it can read and change files, use your apps and work in your browser, so start with tasks you can check, and on a Mac it asks for the usual screen and accessibility permissions first. In Chrome it works through its own Stella Browser extension, in tabs of its own. Stella does not sell your information, use your conversations for ads, or train AI models on them.",
   },
   {
     q: "Does Stella keep my data on my computer?",

@@ -112,7 +112,7 @@ export class ConnectorConnectService {
             requestId,
             id: "stella-browser-extension",
             name: "Stella browser extension",
-            description: "Lets Stella work in your own browser, in a tab group of its own, so sites open signed in as you.",
+            description: "Lets Stella work in your own browser, in tabs of its own, so sites open signed in as you.",
             reason: "Stella's browser works without it, but this task needs a site you're signed in to.",
             kind: "browser-extension",
             ...(payload.conversationId

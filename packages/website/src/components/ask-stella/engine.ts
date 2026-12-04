@@ -44,6 +44,8 @@ export type AskState = {
   busy: boolean;
   /** What Stella is doing while busy: thinking, or reading stella.sh. */
   activity: "thinking" | "reading";
+  /** The tool call running now, if any (its name and call id), for the working indicator's words. */
+  tool?: { name: string; id: string };
 };
 
 const ASK_LINE = /^\s*\[\[ask:\s*(.+?)\s*\]\]\s*$/imu;
@@ -122,10 +124,23 @@ const itemsOf = (entries: readonly EntryRecord[]): AskItem[] => {
   return items;
 };
 
-const activityOf = (view: ConversationView): AskState["activity"] => {
-  const live = view.docs["pi.live"] as { tools?: Record<string, unknown> } | undefined;
-  return live?.tools && Object.keys(live.tools).length > 0 ? "reading" : "thinking";
+type LiveToolSlot = { callId?: string; name?: string; status?: string };
+
+const toolsOf = (view: ConversationView): LiveToolSlot[] => {
+  const live = view.docs["pi.live"] as { tools?: LiveToolSlot[] } | undefined;
+  return Array.isArray(live?.tools) ? live.tools : [];
 };
+
+const activityOf = (view: ConversationView): AskState["activity"] => (toolsOf(view).length > 0 ? "reading" : "thinking");
+
+/**
+ * The site's tools run here in the page and finish in a few milliseconds, inside one of the watch's batches,
+ * so the view rarely shows them. Each call reports itself as it starts instead, and stays the turn's activity
+ * until the turn ends: what Stella last did ("Looking it up", "Reading") is what she's working from.
+ */
+let toolCalls = 0;
+let onToolStart: (tool: NonNullable<AskState["tool"]>) => void = () => {};
+const reportTool = (name: string) => onToolStart({ name, id: `${name}-${++toolCalls}` });
 
 const busyOf = (view: ConversationView): boolean => {
   const live = view.docs["pi.live"] as { run?: unknown } | undefined;
@@ -138,7 +153,10 @@ const search = defineTool({
   description: "Search stella.sh for pages about a topic.",
   parameters: obj({ query: str() }),
   replay: "safe",
-  execute: async (args) => ({ output: [{ type: "text", text: await searchSite(args.query) }] }),
+  execute: async (args) => {
+    reportTool(SITE_GUIDE_TOOLS.search);
+    return { output: [{ type: "text", text: await searchSite(args.query) }] };
+  },
 });
 
 const read = defineTool({
@@ -146,7 +164,10 @@ const read = defineTool({
   description: "Read one stella.sh page as text.",
   parameters: obj({ url: str() }),
   replay: "safe",
-  execute: async (args) => ({ output: [{ type: "text", text: await readPage(args.url) }] }),
+  execute: async (args) => {
+    reportTool(SITE_GUIDE_TOOLS.read);
+    return { output: [{ type: "text", text: await readPage(args.url) }] };
+  },
 });
 
 const SiteTools = defineExtension({ name: "ask-stella", tools: [search, read] });
@@ -298,11 +319,23 @@ export async function openAskEngine(backendUrl: string): Promise<AskEngine> {
     for (const listener of listeners) listener(state);
   };
   let stopWatch: (() => Promise<unknown>) | null = null;
+  let turnTool: AskState["tool"];
+  let lastItemCount = 0;
+  onToolStart = (tool) => {
+    turnTool = tool;
+    publish({ ...state, tool });
+  };
 
   const watch = async () => {
     const handle = await root.watch(context, { min: 200, max: 400 });
-    const apply = (view: ConversationView) =>
-      publish({ items: itemsOf(view.entries), busy: busyOf(view), activity: activityOf(view) });
+    const apply = (view: ConversationView) => {
+      const busy = busyOf(view);
+      const items = itemsOf(view.entries);
+      // A finished turn, or a new question, starts with no activity.
+      if (!busy || (items.at(-1)?.kind === "user" && items.length !== lastItemCount)) turnTool = undefined;
+      lastItemCount = items.length;
+      publish({ items, busy, activity: activityOf(view), ...(turnTool ? { tool: turnTool } : {}) });
+    }
     apply(handle.value);
     handle.start(async (call) => {
       if (call.kind === "value") apply(call.value);

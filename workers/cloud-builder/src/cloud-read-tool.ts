@@ -78,11 +78,27 @@ const readWhole = async (
   return offset === size ? bytes : null;
 };
 
-const failure = (message: string) => ({
+/**
+ * Why a read failed, as a fixed token (`pi_tool_ran.errorClass`): every class but `world_read_error` is the model's to
+ * fix (a wrong path, a missing or oversized file, a file that isn't an image, a slow image it can retry).
+ */
+type ReadFailureCode = "invalid_path" | "not_found" | "too_large" | "not_an_image" | "image_timeout" | "world_read_error";
+
+const failure = (message: string, code: ReadFailureCode) => ({
   content: [{ type: "text" as const, text: message }],
-  details: null,
+  details: { code },
   isError: true,
 });
+
+/** The world's Read answers with text only: its messages (world/tools.ts) name the class. */
+const worldReadFailureCode = (output: string): ReadFailureCode =>
+  /\b(?:File|Path) not found\b/iu.test(output)
+    ? "not_found"
+    : /too large/iu.test(output)
+      ? "too_large"
+      : /must be absolute|relative path/iu.test(output)
+        ? "invalid_path"
+        : "world_read_error";
 
 const windowLines = (
   text: string,
@@ -119,16 +135,18 @@ const readImage = async (
   if (size > READ_IMAGE_MAX_SOURCE_BYTES) {
     return failure(
       `That image is ${size} bytes, over the ${READ_IMAGE_MAX_SOURCE_BYTES}-byte limit for reading an image into the conversation: ${worldPath}`,
+      "too_large",
     );
   }
   const bytes = await readWhole(world, worldPath, size);
   if (!bytes) {
-    return failure(`That image could not be read in full: ${worldPath}`);
+    return failure(`That image could not be read in full: ${worldPath}`, "world_read_error");
   }
   const mimeType = detectImageMimeTypeFromBytes(bytes);
   if (!mimeType) {
     return failure(
       `That file is named like an image but its bytes are not a complete PNG, JPEG, GIF, or WEBP: ${worldPath}`,
+      "not_an_image",
     );
   }
   const caps = DURABLE_OBJECT_READ_IMAGE_CAPS;
@@ -142,6 +160,7 @@ const readImage = async (
       images
         ? `Image file could not be decoded: ${worldPath}`
         : `That image is ${bytes.length} bytes, too large to show the model here: ${worldPath}`,
+      images ? "not_an_image" : "too_large",
     );
   }
   const dimensions =
@@ -204,6 +223,7 @@ const readImageWithin = async (
           Effect.map(() =>
             failure(
               `Reading that image took longer than ${IMAGE_READ_DEADLINE_MS / 1000} seconds; try again: ${worldPath}`,
+              "image_timeout",
             ),
           ),
         ),
@@ -212,6 +232,7 @@ const readImageWithin = async (
   } catch (error) {
     return failure(
       `That image could not be read${error instanceof Error && error.message ? ` (${error.message})` : ""}: ${worldPath}`,
+      "world_read_error",
     );
   }
 };
@@ -229,7 +250,7 @@ export const createCloudReadTool = (
     const args = (params ?? {}) as Record<string, unknown>;
     const filePath =
       typeof args.file_path === "string" ? args.file_path.trim() : "";
-    if (!filePath) return failure("file_path is required.");
+    if (!filePath) return failure("file_path is required.", "invalid_path");
 
     if (options.skills) {
       const { ref, skillsPath } = resolveCloudSkillPath(
@@ -240,6 +261,7 @@ export const createCloudReadTool = (
         if (!ref) {
           return failure(
             `File not found: ${filePath}. The <skills> block lists every skill available in this session.`,
+            "not_found",
           );
         }
         let text: string;
@@ -254,11 +276,13 @@ export const createCloudReadTool = (
             error instanceof Error && error.message.trim()
               ? `File not found: ${filePath} (${error.message})`
               : `File not found: ${filePath}`,
+            "not_found",
           );
         }
         if (text.length > MAX_SKILL_TEXT_CHARS) {
           return failure(
             "That skill file is too large for model context. Read a narrower text asset.",
+            "too_large",
           );
         }
         const window = windowLines(
@@ -289,6 +313,7 @@ export const createCloudReadTool = (
     if (!options.world) {
       return failure(
         `File not found: ${filePath}. Only ${WORLD_ROOT}/... (the user's cloud drive, projects, and apps), earlier tasks' saves under ${CLOUD_SAVES_ROOT}/... and ~/.stella/skills/... exist in this session.`,
+        "not_found",
       );
     }
     // Earlier tasks' saves are where a task container mounts them; in the world they are under `.saves/`.
@@ -300,6 +325,7 @@ export const createCloudReadTool = (
     if (!worldPath.startsWith("/")) {
       return failure(
         `File tool paths must be absolute. Received relative path '${filePath}'. The user's cloud files live under ${WORLD_ROOT}/ (drive/, projects/<name>/, apps/<name>/).`,
+        "invalid_path",
       );
     }
 
@@ -333,7 +359,7 @@ export const createCloudReadTool = (
     }
     return {
       content: [{ type: "text", text: result.output || "(no output)" }],
-      details: { path: worldPath },
+      details: { path: worldPath, ...(result.ok ? {} : { code: worldReadFailureCode(result.output ?? "") }) },
       ...(result.ok ? {} : { isError: true }),
     };
   },

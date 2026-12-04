@@ -167,6 +167,16 @@ const FIRST_DATA_GIVE_UP_MS_PER_INPUT_TOKEN = 0.3;
 const SILENT_WHILE_REASONING_PROVIDERS: ReadonlySet<ManagedGatewayProvider> = new Set(["meta"]);
 const SILENT_REASONING_HEDGE_BASE_MS = 45_000;
 const SILENT_REASONING_GIVE_UP_BASE_MS = 600_000;
+/**
+ * Google Vertex's endpoint for Meta's Muse models (behind OpenRouter) sends its first data 2-5 s in
+ * (dev 2026-12-04), so the usual 1.5 s wait started the next model beside it and Muse Ember, quick
+ * to answer, served instead of OpenRouter's Muse Spark.
+ */
+const SLOW_START_HEDGE_BASE_MS = 10_000;
+const slowToStart = (candidate: { provider: ManagedGatewayProvider; host?: string; route: { resolvedModel: string } }): boolean =>
+  candidate.provider === "openrouter" &&
+  candidate.host?.startsWith("google-vertex") === true &&
+  candidate.route.resolvedModel.startsWith("meta/");
 /** At most this many candidates in flight for one request at once; past it the longest-waiting one is dropped. */
 const MAX_LIVE_UPSTREAM_ATTEMPTS = 3;
 /** The `fail=<host>:hang` test fault: a candidate that accepts the call and never answers. */
@@ -1915,7 +1925,11 @@ export const handleManagedRelay = async (args: ManagedRelayArgs): Promise<Respon
       const silent = SILENT_WHILE_REASONING_PROVIDERS.has(candidate.provider);
       return {
         hedgeAfterMs: Math.round(
-          (silent ? SILENT_REASONING_HEDGE_BASE_MS : FIRST_DATA_HEDGE_BASE_MS) +
+          (silent
+            ? SILENT_REASONING_HEDGE_BASE_MS
+            : slowToStart(candidate)
+              ? SLOW_START_HEDGE_BASE_MS
+              : FIRST_DATA_HEDGE_BASE_MS) +
             estimate.inputTokens * FIRST_DATA_HEDGE_MS_PER_INPUT_TOKEN,
         ),
         giveUpAfterMs: Math.round(

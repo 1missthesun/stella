@@ -188,6 +188,21 @@ const MUSE_SPARK_1_3_MODEL_CONFIG: ModeConfig = {
   providerOptions: { openai: { reasoningEffort: "high" } },
 };
 
+/**
+ * Output room each effort needs on Muse Spark 1.3, in place of the general table (which assumes
+ * thinking may fill 24,576 at high). On Stella's steps Spark reasons a few hundred to ~2,000
+ * tokens at high (dev 2026-12-04, charges of $0.004-0.02 a call), and Free's capability (a quarter
+ * of what is left, $0.05-0.125) buys only ~8,000-20,000 output tokens, which the general table
+ * would run at low or medium. A reply that does run out of room is retried at low by the client.
+ */
+export const MUSE_SPARK_1_3_EFFORT_MIN_OUTPUT_TOKENS = {
+  low: 0,
+  medium: 2_048,
+  high: 6_144,
+  xhigh: 24_576,
+  max: 49_152,
+} as const;
+
 export const GPT_6_1_TERRA_MODEL = "openai/gpt-6.1-terra";
 export const GPT_6_1_TERRA_MAX_OUTPUT_TOKENS = 128_000;
 
@@ -355,6 +370,13 @@ export const MANAGED_MODEL_PROVIDER_OPTIONS: Readonly<
   [MUSE_EMBER_MODEL]: MUSE_EMBER_MODEL_CONFIG.providerOptions!,
   [MUSE_SPARK_1_3_MODEL]: MUSE_SPARK_1_3_MODEL_CONFIG.providerOptions!,
   [GPT_6_LUNA_MODEL]: GPT_6_LUNA_MODEL_CONFIG.providerOptions!,
+};
+
+/** Models whose efforts need other output room than `REASONING_EFFORT_MIN_OUTPUT_TOKENS`. */
+export const MANAGED_MODEL_EFFORT_MIN_OUTPUT_TOKENS: Readonly<
+  Record<string, Readonly<Record<"low" | "medium" | "high" | "xhigh" | "max", number>>>
+> = {
+  [MUSE_SPARK_1_3_MODEL]: MUSE_SPARK_1_3_EFFORT_MIN_OUTPUT_TOKENS,
 };
 
 export const MANAGED_MODEL_MAX_OUTPUT_TOKENS: Readonly<Record<string, number>> = {

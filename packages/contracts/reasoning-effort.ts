@@ -127,10 +127,11 @@ export const REASONING_EFFORT_MIN_OUTPUT_TOKENS: Readonly<
 export const reasoningEffortForOutputCeiling = (
   requested: ReasoningEffortLevel,
   outputCeiling: number,
+  minimums: Readonly<Record<ReasoningEffortLevel, number>> = REASONING_EFFORT_MIN_OUTPUT_TOKENS,
 ): ReasoningEffortLevel => {
   for (let index = REASONING_EFFORT_LEVELS.indexOf(requested); index > 0; index -= 1) {
     const level = REASONING_EFFORT_LEVELS[index]!;
-    if (outputCeiling >= REASONING_EFFORT_MIN_OUTPUT_TOKENS[level]) return level;
+    if (outputCeiling >= minimums[level]) return level;
   }
   return "low";
 };

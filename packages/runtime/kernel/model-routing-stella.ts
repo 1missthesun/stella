@@ -60,8 +60,6 @@ export type StellaSiteConfig = {
   getChallengeToken?: () => Promise<string | undefined>;
   getDeviceSigner?: () => Promise<DeviceSigner> | DeviceSigner;
   hasConnectedAccount?: () => boolean;
-  /** While signed out: the Stella backend whose free trial this device may spend (only callers that opt in). */
-  trialBackendUrl?: () => string | null | undefined;
 };
 
 type ManagedGatewayProvider = StellaRelayProvider;
@@ -563,9 +561,7 @@ export const createStellaRoute = (args: {
   const canRefreshMissingToken =
     Boolean(args.site.refreshAuthToken) &&
     args.site.hasConnectedAccount?.() === true;
-  const trialBackendUrl = (): string | null =>
-    args.site.getAuthToken()?.trim() ? null : args.site.trialBackendUrl?.()?.trim() || null;
-  if (!siteBaseUrl || (!authToken && !canRefreshMissingToken && !trialBackendUrl())) {
+  if (!siteBaseUrl || (!authToken && !canRefreshMissingToken)) {
     return null;
   }
 
@@ -601,7 +597,6 @@ export const createStellaRoute = (args: {
     getDeviceSigner: args.site.getDeviceSigner ?? (() => {
       throw new Error("Stella device signing is not configured.");
     }),
-    ...(args.site.trialBackendUrl ? { trialBackendUrl } : {}),
   });
 
   const model = createRelayModel({

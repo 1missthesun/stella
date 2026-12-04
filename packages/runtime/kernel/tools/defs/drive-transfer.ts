@@ -285,9 +285,13 @@ export const createDriveTransferTools = (
             id: randomUUID().slice(0, 8),
           });
       const contentType = contentTypeFor(localPath);
-      const stageDir = context.stellaDataDir
-        ? path.join(context.stellaDataDir, "cache", "drive-upload-stage")
-        : path.join(tmpdir(), "stella-drive-upload-stage");
+      // A sandboxed task's data folder is its own to change: stage in a fresh private folder instead.
+      const privateStage = Boolean(context.toolProcessIdentity);
+      const stageDir = privateStage
+        ? await fs.mkdtemp(path.join(tmpdir(), "stella-drive-upload-"))
+        : context.stellaDataDir
+          ? path.join(context.stellaDataDir, "cache", "drive-upload-stage")
+          : path.join(tmpdir(), "stella-drive-upload-stage");
       return withClient(options, async (client) => {
         let stagingPath: string | null = null;
         // A name Stella picks for the user's file is create-only: if another device saves a file
@@ -372,6 +376,7 @@ export const createDriveTransferTools = (
           };
         } finally {
           await cleanupStagingFile(stagingPath);
+          if (privateStage) await fs.rm(stageDir, { recursive: true, force: true }).catch(() => undefined);
         }
       });
     },

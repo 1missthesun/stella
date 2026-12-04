@@ -17,6 +17,8 @@ export const DRIVE_VIEW_STORE = "/workspace/.stella-drive";
 export const DRIVE_VIEW_FILES = `${DRIVE_VIEW_STORE}/files`;
 export const DRIVE_VIEW_CONTROL = "/run/stella-drive/control.sock";
 export const DRIVE_VIEW_FS_TYPE = "fuse.stella-drive";
+/** The daemon's own user (sandbox-drive-view.ts): the store's files are its, out of the task's reach. */
+export const DRIVE_VIEW_DAEMON_ID = 42_425;
 /** The only broker routes the daemon may have relayed (turn-credential-broker TURN_BROKER_DRIVE_PATHS tree/locate). */
 export const DRIVE_VIEW_ROUTES: ReadonlySet<string> = new Set(["/api/cloud/drive/tree", "/api/cloud/drive/locate"]);
 
@@ -51,6 +53,8 @@ export type DriveViewJournal = {
   bases: Record<string, DriveViewBase>;
   /** Drive files the task deleted, with the version it saw. */
   deletions: Record<string, number>;
+  /** Deletions that are a rename's source, by source: each waits until its destination's bytes are in the Drive. */
+  moves: Record<string, string>;
 };
 
 export type DriveViewFile = { path: string; size: number; updatedAt: number; inStore: boolean };
@@ -59,7 +63,7 @@ export type DriveViewLink = {
   journal(): Promise<DriveViewJournal>;
   /** After a save: drop the store copies now in the Drive (if unchanged since read) and the answered deletions. */
   settle(args: {
-    evict: Array<{ path: string; size: number; mtimeMs: number }>;
+    evict: Array<{ path: string; ino: number; size: number; mtimeMs: number; ctimeMs: number }>;
     finished: string[];
   }): Promise<{ evicted: string[] }>;
   /** What the view shows at these paths (files only). */
@@ -70,7 +74,11 @@ export type DriveViewLink = {
 type Post = (route: string, body: unknown) => Promise<Response>;
 
 /** Attaches this turn to the Drive view; null when it can't (the turn then reports the view unavailable). */
-export const attachDriveView = async (post: Post, socketPath = DRIVE_VIEW_CONTROL): Promise<DriveViewLink | null> => {
+export const attachDriveView = async (
+  post: Post,
+  turnId: string,
+  socketPath = DRIVE_VIEW_CONTROL,
+): Promise<DriveViewLink | null> => {
   const socket = net.connect(socketPath);
   socket.setNoDelay(true);
   const pending = new Map<string, { resolve: (value: unknown) => void; reject: (error: Error) => void }>();
@@ -93,7 +101,8 @@ export const attachDriveView = async (post: Post, socketPath = DRIVE_VIEW_CONTRO
       return;
     }
     try {
-      const response = await post(route, body);
+      // The broker serves a call for the turn it names.
+      const response = await post(route, { ...(body && typeof body === "object" ? body : {}), turnId });
       send({ t: "reply", id, status: response.status, text: await response.text() });
     } catch (error) {
       send({ t: "reply", id, status: 502, text: error instanceof Error ? error.message : String(error) });
@@ -162,7 +171,7 @@ export const attachDriveView = async (post: Post, socketPath = DRIVE_VIEW_CONTRO
   return {
     journal: async () => {
       const value = (await call("journal", {})) as Partial<DriveViewJournal> | null;
-      return { bases: value?.bases ?? {}, deletions: value?.deletions ?? {} };
+      return { bases: value?.bases ?? {}, deletions: value?.deletions ?? {}, moves: value?.moves ?? {} };
     },
     settle: async (args) => {
       const value = (await call("settle", args)) as { evicted?: string[] } | null;

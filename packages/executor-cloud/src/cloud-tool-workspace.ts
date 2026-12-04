@@ -156,7 +156,7 @@ export const prepareTurnDrive = async (options: {
       toolHome: options.toolHome,
     });
     markTurnStep("toolFilesystemPrepared");
-    const link = await attachDriveView(options.post);
+    const link = await attachDriveView(options.post, options.turnId);
     if (!link) {
       throw new Error("The user's drive could not be opened in this workspace; refusing to run the agent without it.");
     }

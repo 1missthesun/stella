@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { constants as fsConstants, createWriteStream, promises as fs } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -7,6 +8,7 @@ import type { ReadableStream as WebReadableStream } from "node:stream/web";
 
 import { BackendClient, backendTokenSubject } from "@stella/contracts/backend/client";
 import type { ToolDefinition, ToolContext, ToolResult } from "../types.js";
+import { writeWorkspaceBytesNoFollow } from "../workspace-file-boundary.js";
 import {
   DRIVE_TOOL_DESCRIPTION,
   DRIVE_TOOL_NAME,
@@ -81,10 +83,27 @@ const MAX_FETCH_BYTES = 50 * 1024 * 1024;
 
 const failure = (message: string): ToolResult => ({ error: message });
 
+// A sandboxed task's data folder is its own to change, so nothing there may be trusted (or written as the host): it
+// keeps no canonical cache, and a fetched file is published into it as the task's own (`publishToSandbox`).
 const canonicalCacheDir = (context: ToolContext): string | null =>
-  context.stellaDataDir
+  context.stellaDataDir && !context.toolProcessIdentity
     ? path.join(context.stellaDataDir, "cache", "drive-canonical")
     : null;
+
+/** Puts a downloaded file at outputPath, inside the sandboxed task's workspace, owned by the task and never following its links. */
+const publishToSandbox = async (
+  context: ToolContext,
+  downloadedPath: string,
+  outputPath: string,
+): Promise<void> => {
+  const identity = context.toolProcessIdentity!;
+  const root = context.toolWorkspaceRoot ?? context.stellaDataDir!;
+  const bytes = await fs.readFile(downloadedPath);
+  await writeWorkspaceBytesNoFollow(outputPath, root, bytes, {
+    exclusive: true,
+    owner: { uid: identity.uid, gid: identity.gid },
+  });
+};
 
 type CanonicalDriveCacheMeta = {
   drivePath: string;
@@ -296,7 +315,12 @@ export const createDriveTool = (
           `${file.path} is ${file.sizeBytes} bytes, over this session's ${MAX_FETCH_BYTES}-byte limit for fetching a drive file.`,
         );
       }
-      await fs.mkdir(directory, { recursive: true, mode: 0o700 });
+      const sandboxed = Boolean(context.toolProcessIdentity);
+      // Downloads land in a private folder first; in a sandbox they are then published into its workspace.
+      const privateDir = sandboxed
+        ? await fs.mkdtemp(path.join(tmpdir(), "stella-drive-fetch-"))
+        : null;
+      if (!sandboxed) await fs.mkdir(directory, { recursive: true, mode: 0o700 });
       const safeName =
         path.basename(file.name).replace(/[^a-zA-Z0-9._-]/g, "-").slice(-120) ||
         "attachment";
@@ -368,7 +392,7 @@ export const createDriveTool = (
       if (canonicalDir && cacheKey) {
         await fs.mkdir(canonicalDir, { recursive: true, mode: 0o700 });
       }
-      const tempBaseDir = canonicalDir && cacheKey ? canonicalDir : directory;
+      const tempBaseDir = privateDir ?? (canonicalDir && cacheKey ? canonicalDir : directory);
       const temporaryPath = path.join(
         tempBaseDir,
         `.${safeName}.${randomUUID()}.part`,
@@ -426,13 +450,16 @@ export const createDriveTool = (
           } catch {
             await fs.rm(metaTmp, { force: true }).catch(() => undefined);
           }
+        } else if (privateDir) {
+          await publishToSandbox(context, temporaryPath, outputPath);
         } else {
           await fs.rename(temporaryPath, outputPath);
         }
       } catch (error) {
         await fs.chmod(temporaryPath, 0o600).catch(() => undefined);
         await fs.rm(temporaryPath, { force: true }).catch(() => undefined);
-        await fs.rm(outputPath, { force: true }).catch(() => undefined);
+        if (privateDir) await fs.rm(privateDir, { recursive: true, force: true }).catch(() => undefined);
+        else await fs.rm(outputPath, { force: true }).catch(() => undefined);
         if (exceededLimit) {
           return failure(
             `${file.path} is larger than this session's ${MAX_FETCH_BYTES}-byte limit for fetching a drive file.`,
@@ -440,6 +467,7 @@ export const createDriveTool = (
         }
         throw error;
       }
+      if (privateDir) await fs.rm(privateDir, { recursive: true, force: true }).catch(() => undefined);
       return {
         result: `Fetched ${file.path} from the user's drive to ${outputPath} (${file.contentType}, ${sizeBytes} bytes).`,
         details: {

@@ -12,7 +12,8 @@
 // needs the Drive answers; it fails with EIO after a short wait rather than showing a partial folder.
 //
 // Only the task's own user changes the view; root (Stella's own scripts) reads it, and its metadata no-ops (the
-// workspace boundary check chowns and chmods the mount point) succeed without changing anything.
+// workspace boundary check chowns and chmods the mount point) succeed without changing anything. The daemon itself runs
+// as a user of its own: the store, the cache and the journal are its alone, out of the task's reach.
 package main
 
 import (
@@ -50,6 +51,7 @@ const (
 	rpcTimeout       = 60 * time.Second
 	locateBatch      = 64
 	cacheMaxBytes    = int64(2) << 30
+	downloadsAtOnce  = 8
 	downloadTimeout  = 30 * time.Minute
 	treeRoute        = "/api/cloud/drive/tree"
 	locateRoute      = "/api/cloud/drive/locate"
@@ -82,8 +84,12 @@ type driveBase struct {
 type journal struct {
 	Bases     map[string]driveBase `json:"bases"`
 	Deletions map[string]int64     `json:"deletions"`
-	// Drive folders the task removed (once empty): hidden until something is made in them again.
+	// Drive folders the task removed (once empty): hidden while deletions in them are pending, or until something is
+	// made in them again.
 	RemovedDirs map[string]bool `json:"removedDirs"`
+	// Deletions that are the source half of a rename (source -> destination): the source goes only once the
+	// destination's bytes are in the Drive.
+	Moves map[string]string `json:"moves"`
 }
 
 type located struct {
@@ -97,6 +103,9 @@ type cached struct {
 	mu      sync.Mutex
 	cond    *sync.Cond
 	file    string
+	version int64 // the Drive version these bytes are (updatedAt)
+	cancel  context.CancelFunc
+	active  bool // downloading now (past its wait for room)
 	size    int64
 	have    int64
 	done    bool
@@ -116,8 +125,13 @@ type driveFS struct {
 	lists     map[string]*driveListing
 	urls      map[string]located
 	cache     map[string]*cached
-	opens     map[string]int
+	opens     map[uint64]int // open store files, by inode (a renamed open file stays open)
 	pathLocks map[string]*sync.Mutex
+	// The Drive version of each file the task has read through the view: what a rewrite of it replaces.
+	read map[string]int64
+	// Downloads running, and the cond (on mu) a download waits on for its turn and its room in the cache.
+	running int
+	room    *sync.Cond
 
 	linkMu   sync.Mutex
 	linkCond *sync.Cond
@@ -151,7 +165,7 @@ func (d *driveFS) storePath(rel string) string {
 // ---- state ----
 
 func (d *driveFS) loadState() {
-	d.j = journal{Bases: map[string]driveBase{}, Deletions: map[string]int64{}, RemovedDirs: map[string]bool{}}
+	d.j = journal{Bases: map[string]driveBase{}, Deletions: map[string]int64{}, RemovedDirs: map[string]bool{}, Moves: map[string]string{}}
 	raw, err := os.ReadFile(d.statePath)
 	if err != nil {
 		return
@@ -168,6 +182,27 @@ func (d *driveFS) loadState() {
 	}
 	if loaded.RemovedDirs != nil {
 		d.j.RemovedDirs = loaded.RemovedDirs
+	}
+	if loaded.Moves != nil {
+		d.j.Moves = loaded.Moves
+	}
+	d.retireRemovedDirsLocked()
+}
+
+// retireRemovedDirsLocked forgets removed folders with no deletion pending in them: once those are answered the Drive
+// shows what it has there (nothing, or the files it kept or got since). d.mu is held (or the daemon is starting).
+func (d *driveFS) retireRemovedDirsLocked() {
+	for dir := range d.j.RemovedDirs {
+		pending := false
+		for rel := range d.j.Deletions {
+			if strings.HasPrefix(rel, dir+"/") {
+				pending = true
+				break
+			}
+		}
+		if !pending {
+			delete(d.j.RemovedDirs, dir)
+		}
 	}
 }
 
@@ -363,6 +398,8 @@ func (d *driveFS) serveConn(conn net.Conn) {
 					// A new turn sees the Drive as it is now.
 					d.mu.Lock()
 					d.lists = map[string]*driveListing{}
+					d.urls = map[string]located{}
+					d.retireRemovedDirsLocked()
 					d.mu.Unlock()
 					link.send(map[string]any{"t": "attached"})
 				case "reply":
@@ -395,13 +432,18 @@ func (d *driveFS) serveConn(conn net.Conn) {
 
 type settleArgs struct {
 	// Store files whose bytes are in the Drive now: they leave the store if still exactly as the executor read them.
-	Evict []struct {
-		Path    string  `json:"path"`
-		Size    int64   `json:"size"`
-		MtimeMs float64 `json:"mtimeMs"`
-	} `json:"evict"`
+	Evict []evictItem `json:"evict"`
 	// Deletions the Drive answered (done, or refused because the file changed since): either way they are over.
 	Finished []string `json:"finished"`
+}
+
+// evictItem is a store file exactly as the executor saved it: the same inode, size and times.
+type evictItem struct {
+	Path    string  `json:"path"`
+	Ino     uint64  `json:"ino"`
+	Size    int64   `json:"size"`
+	MtimeMs float64 `json:"mtimeMs"`
+	CtimeMs float64 `json:"ctimeMs"`
 }
 
 func (d *driveFS) control(op string, args json.RawMessage) (any, error) {
@@ -417,7 +459,11 @@ func (d *driveFS) control(op string, args json.RawMessage) (any, error) {
 		for key, value := range d.j.Deletions {
 			deletions[key] = value
 		}
-		return map[string]any{"bases": bases, "deletions": deletions}, nil
+		moves := map[string]string{}
+		for key, value := range d.j.Moves {
+			moves[key] = value
+		}
+		return map[string]any{"bases": bases, "deletions": deletions, "moves": moves}, nil
 	case "settle":
 		var input settleArgs
 		if err := json.Unmarshal(args, &input); err != nil {
@@ -425,14 +471,16 @@ func (d *driveFS) control(op string, args json.RawMessage) (any, error) {
 		}
 		evicted := []string{}
 		for _, item := range input.Evict {
-			if d.evict(item.Path, item.Size, item.MtimeMs) {
+			if d.evict(item) {
 				evicted = append(evicted, item.Path)
 			}
 		}
 		d.mu.Lock()
 		for _, rel := range input.Finished {
 			delete(d.j.Deletions, rel)
+			delete(d.j.Moves, rel)
 		}
+		d.retireRemovedDirsLocked()
 		d.lists = map[string]*driveListing{}
 		d.saveStateLocked()
 		d.mu.Unlock()
@@ -461,24 +509,28 @@ func (d *driveFS) control(op string, args json.RawMessage) (any, error) {
 	return nil, fmt.Errorf("unknown call %q", op)
 }
 
-// evict removes a saved store file unless something changed or holds it since.
-func (d *driveFS) evict(rel string, size int64, mtimeMs float64) bool {
+// evict removes a saved store file if it is still exactly the file the executor saved (same inode, size and times:
+// any write since moves its ctime) and nothing has it open. Store opens take the path's lock, as this does.
+func (d *driveFS) evict(item evictItem) bool {
+	rel := item.Path
 	lock := d.pathLock(rel)
 	lock.Lock()
 	defer lock.Unlock()
-	d.mu.Lock()
-	open := d.opens[rel]
-	d.mu.Unlock()
-	if open > 0 {
-		return false
-	}
 	target := d.storePath(rel)
 	var st syscall.Stat_t
 	if syscall.Lstat(target, &st) != nil || st.Mode&syscall.S_IFMT != syscall.S_IFREG {
 		return false
 	}
-	stMtime := float64(st.Mtim.Sec)*1000 + float64(st.Mtim.Nsec)/1e6
-	if st.Size != size || (mtimeMs > 0 && (stMtime-mtimeMs > 1 || mtimeMs-stMtime > 1)) {
+	near := func(a, b float64) bool { return a-b < 0.01 && b-a < 0.01 }
+	mtime := float64(st.Mtim.Sec)*1000 + float64(st.Mtim.Nsec)/1e6
+	ctime := float64(st.Ctim.Sec)*1000 + float64(st.Ctim.Nsec)/1e6
+	if st.Ino != item.Ino || st.Size != item.Size || !near(mtime, item.MtimeMs) || !near(ctime, item.CtimeMs) {
+		return false
+	}
+	d.mu.Lock()
+	open := d.opens[st.Ino]
+	d.mu.Unlock()
+	if open > 0 {
 		return false
 	}
 	if syscall.Unlink(target) != nil {
@@ -683,11 +735,16 @@ func (d *driveFS) resolve(rel string) (resolved, syscall.Errno) {
 
 // ---- downloads ----
 
-func (d *driveFS) locate(rel string) (located, syscall.Errno) {
+// locate returns a signed link to the Drive's file at rel, asking for its folder-mates' at once. A link is reused only
+// for the version it was issued for: want is the version the view shows (0: whatever the Drive has).
+func (d *driveFS) locate(rel string, want int64) (located, syscall.Errno) {
+	usable := func(hit located) bool {
+		return time.Now().Before(hit.expires) && (want == 0 || hit.updatedAt == want)
+	}
 	d.mu.Lock()
 	hit, ok := d.urls[rel]
 	d.mu.Unlock()
-	if ok && time.Now().Before(hit.expires) {
+	if ok && usable(hit) {
 		return hit, 0
 	}
 	paths := []string{rel}
@@ -708,7 +765,7 @@ func (d *driveFS) locate(rel string) (located, syscall.Errno) {
 			d.mu.Lock()
 			known, have := d.urls[sibling]
 			d.mu.Unlock()
-			if !have || time.Now().After(known.expires) {
+			if !have || time.Now().After(known.expires) || known.updatedAt != e.UpdatedAt {
 				paths = append(paths, sibling)
 			}
 		}
@@ -735,6 +792,10 @@ func (d *driveFS) locate(rel string) (located, syscall.Errno) {
 		d.urls[file.Path] = located{url: file.URL, updatedAt: file.UpdatedAt, size: file.SizeBytes, expires: expires}
 	}
 	hit, ok = d.urls[rel]
+	if ok && want != 0 && hit.updatedAt != want {
+		// The Drive moved on since the folder was listed: list it again, and read the version it has now.
+		delete(d.lists, parent)
+	}
 	d.mu.Unlock()
 	if !ok {
 		return located{}, syscall.ENOENT
@@ -748,13 +809,18 @@ func cacheKey(rel string, updatedAt int64) string {
 	return strconv.FormatUint(hash.Sum64(), 16) + "-" + strconv.FormatInt(updatedAt, 10)
 }
 
-// fetchCached starts (once) downloading this version of rel into the cache and returns its entry, pinned (opens+1).
+// fetchCached starts (once) downloading the Drive's file at rel into the cache and returns its entry, pinned (opens+1).
+// The entry is keyed by the version the Drive gives a link for, so its bytes are always that version's.
 func (d *driveFS) fetchCached(rel string, e remoteEntry) (*cached, syscall.Errno) {
-	key := cacheKey(rel, e.UpdatedAt)
+	where, errno := d.locate(rel, e.UpdatedAt)
+	if errno != 0 {
+		return nil, errno
+	}
+	key := cacheKey(rel, where.updatedAt)
 	d.mu.Lock()
 	c := d.cache[key]
 	if c == nil {
-		c = &cached{file: filepath.Join(d.cacheDir, key), size: e.SizeBytes}
+		c = &cached{file: filepath.Join(d.cacheDir, key), size: where.size, version: where.updatedAt}
 		c.cond = sync.NewCond(&c.mu)
 		d.cache[key] = c
 	}
@@ -763,56 +829,121 @@ func (d *driveFS) fetchCached(rel string, e remoteEntry) (*cached, syscall.Errno
 	d.mu.Unlock()
 	c.mu.Lock()
 	if c.done && c.err != 0 {
-		// A failed download is tried again by the next open.
+		// A failed (or abandoned) download is tried again by the next open.
 		c.done, c.err, c.started, c.have = false, 0, false, 0
 	}
 	start := !c.started
 	c.started = true
 	c.mu.Unlock()
 	if start {
-		d.trimCache()
-		go d.download(rel, e, c)
+		go d.download(rel, where, c)
 	}
 	return c, 0
 }
 
+// release unpins an entry; a download nobody waits for any more stops, and the cache is trimmed back to its size.
 func (d *driveFS) release(c *cached) {
 	d.mu.Lock()
 	c.opens--
 	c.used = time.Now()
+	abandoned := c.opens <= 0
 	d.mu.Unlock()
+	if abandoned {
+		c.mu.Lock()
+		if !c.done && c.cancel != nil {
+			c.cancel()
+		}
+		c.mu.Unlock()
+	}
+	d.trimCache()
 }
 
-func (d *driveFS) download(rel string, e remoteEntry, c *cached) {
-	finish := func(errno syscall.Errno, sha string) {
+// cacheBytesLocked is what the cache holds or is fetching, besides skip; d.mu is held.
+func (d *driveFS) cacheBytesLocked(skip *cached) int64 {
+	var total int64
+	for _, c := range d.cache {
+		if c == skip {
+			continue
+		}
 		c.mu.Lock()
-		c.done, c.err, c.sha = true, errno, sha
+		if c.active || (c.done && c.err == 0) {
+			total += c.size
+		}
+		c.mu.Unlock()
+	}
+	return total
+}
+
+func (d *driveFS) download(rel string, where located, c *cached) {
+	ctx, cancel := context.WithTimeout(context.Background(), downloadTimeout)
+	defer cancel()
+	finish := func(errno syscall.Errno, sha string) {
+		if errno != 0 {
+			// Before the entry says it failed: a retry that follows writes a fresh file, from a fresh link and listing
+			// (the Drive may have moved on since).
+			os.Remove(c.file)
+			if errno != syscall.EINTR {
+				parent, _ := parentOf(rel)
+				d.mu.Lock()
+				delete(d.urls, rel)
+				delete(d.lists, parent)
+				d.mu.Unlock()
+			}
+		}
+		c.mu.Lock()
+		c.done, c.err, c.sha, c.cancel, c.active = true, errno, sha, nil, false
 		c.cond.Broadcast()
 		c.mu.Unlock()
 	}
-	where, errno := d.locate(rel)
-	if errno != 0 {
-		finish(errno, "")
-		return
+	c.mu.Lock()
+	c.cancel = cancel
+	c.mu.Unlock()
+	// Wait for a turn among the running downloads and for room in the cache (one download runs whatever its size).
+	d.mu.Lock()
+	for {
+		if ctx.Err() != nil {
+			d.mu.Unlock()
+			finish(syscall.EINTR, "")
+			return
+		}
+		if d.running < downloadsAtOnce {
+			d.trimCacheLocked(c)
+			if d.running == 0 || d.cacheBytesLocked(c)+c.size <= cacheMaxBytes {
+				break
+			}
+		}
+		stop := context.AfterFunc(ctx, func() {
+			d.mu.Lock()
+			d.room.Broadcast()
+			d.mu.Unlock()
+		})
+		d.room.Wait()
+		stop()
 	}
-	if where.updatedAt != e.UpdatedAt || where.size != e.SizeBytes {
-		// The Drive moved on since the driveListing: what it has now is what this open reads.
-		c.mu.Lock()
-		c.size = where.size
-		c.mu.Unlock()
-	}
+	d.running++
+	c.mu.Lock()
+	c.active = true
+	c.mu.Unlock()
+	d.mu.Unlock()
+	defer func() {
+		d.mu.Lock()
+		d.running--
+		d.room.Broadcast()
+		d.mu.Unlock()
+		d.trimCache()
+	}()
 	out, err := os.OpenFile(c.file, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
 	if err != nil {
 		finish(syscall.EIO, "")
 		return
 	}
 	defer out.Close()
-	ctx, cancel := context.WithTimeout(context.Background(), downloadTimeout)
-	defer cancel()
 	request, _ := http.NewRequestWithContext(ctx, http.MethodGet, where.url, nil)
 	response, err := downloadClient.Do(request)
 	if err != nil {
-		log.Printf("download %q: %v", rel, err)
+		if ctx.Err() == nil {
+			log.Printf("download %q: %v", rel, err)
+		}
 		finish(syscall.EIO, "")
 		return
 	}
@@ -831,6 +962,11 @@ func (d *driveFS) download(rel string, e remoteEntry, c *cached) {
 	for {
 		n, readErr := response.Body.Read(buffer)
 		if n > 0 {
+			if total+int64(n) > c.size {
+				log.Printf("download %q: more than %d bytes", rel, c.size)
+				finish(syscall.EIO, "")
+				return
+			}
 			if _, err := out.Write(buffer[:n]); err != nil {
 				finish(syscall.EIO, "")
 				return
@@ -850,11 +986,8 @@ func (d *driveFS) download(rel string, e remoteEntry, c *cached) {
 			return
 		}
 	}
-	c.mu.Lock()
-	want := c.size
-	c.mu.Unlock()
-	if total != want {
-		log.Printf("download %q: %d of %d bytes", rel, total, want)
+	if total != c.size {
+		log.Printf("download %q: %d of %d bytes", rel, total, c.size)
 		finish(syscall.EIO, "")
 		return
 	}
@@ -869,39 +1002,49 @@ func (c *cached) waitFor(end int64) (int64, syscall.Errno) {
 		c.cond.Wait()
 	}
 	if c.err != 0 {
-		return 0, c.err
+		return 0, syscall.EIO
 	}
 	return c.size, 0
 }
 
 func (d *driveFS) trimCache() {
 	d.mu.Lock()
-	defer d.mu.Unlock()
-	var total int64
-	keys := make([]string, 0, len(d.cache))
-	for key, c := range d.cache {
-		total += c.size
-		keys = append(keys, key)
+	d.trimCacheLocked(nil)
+	d.mu.Unlock()
+}
+
+// trimCacheLocked drops the least recently used finished (or failed) entries nobody has open until the cache fits,
+// keeping room for keep's bytes too when given; d.mu is held.
+func (d *driveFS) trimCacheLocked(keep *cached) {
+	total := d.cacheBytesLocked(keep)
+	if keep != nil {
+		total += keep.size
 	}
-	if total <= cacheMaxBytes {
-		return
+	keys := make([]string, 0, len(d.cache))
+	for key := range d.cache {
+		keys = append(keys, key)
 	}
 	sort.Slice(keys, func(a, b int) bool { return d.cache[keys[a]].used.Before(d.cache[keys[b]].used) })
 	for _, key := range keys {
-		if total <= cacheMaxBytes {
-			break
-		}
 		c := d.cache[key]
+		if c == keep {
+			continue
+		}
 		c.mu.Lock()
 		idle := c.opens == 0 && (c.done || !c.started)
+		failed := c.done && c.err != 0
+		size := c.size
 		c.mu.Unlock()
-		if !idle {
+		if !idle || (total <= cacheMaxBytes && !failed) {
 			continue
 		}
 		os.Remove(c.file)
-		total -= c.size
+		if !failed {
+			total -= size
+		}
 		delete(d.cache, key)
 	}
+	d.room.Broadcast()
 }
 
 var downloadClient = &http.Client{Transport: &http.Transport{MaxIdleConnsPerHost: 16}}
@@ -938,7 +1081,11 @@ func (d *driveFS) copyUp(rel string, e remoteEntry, dest string, empty bool) sys
 		return errno
 	}
 	tmp := d.storePath(dest) + ".stella-copy-" + strconv.FormatInt(time.Now().UnixNano(), 36)
-	b := driveBase{UpdatedAt: e.UpdatedAt, Size: e.SizeBytes}
+	// Truncated unread, the copy replaces only a version the task read here (none: the save keeps the Drive's file and
+	// puts the task's beside it).
+	d.mu.Lock()
+	b := driveBase{UpdatedAt: d.read[rel], Size: e.SizeBytes}
+	d.mu.Unlock()
 	if empty {
 		file, err := os.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
 		if err != nil {
@@ -955,8 +1102,10 @@ func (d *driveFS) copyUp(rel string, e remoteEntry, dest string, empty bool) sys
 		if errno != 0 {
 			return errno
 		}
+		// The copy holds this version's bytes, so saving it replaces this version (unless it is cut short unread:
+		// Setattr).
 		c.mu.Lock()
-		b.Sha, b.Size = c.sha, size
+		b.Sha, b.Size, b.UpdatedAt = c.sha, size, c.version
 		c.mu.Unlock()
 		in, err := os.Open(c.file)
 		if err != nil {
@@ -997,6 +1146,7 @@ func (d *driveFS) copyUp(rel string, e remoteEntry, dest string, empty bool) sys
 func (d *driveFS) overwritingLocked(rel string, r resolved) {
 	if version, deleted := d.j.Deletions[rel]; deleted {
 		delete(d.j.Deletions, rel)
+		delete(d.j.Moves, rel)
 		if _, has := d.j.Bases[rel]; !has {
 			d.j.Bases[rel] = driveBase{UpdatedAt: version}
 		}
@@ -1006,20 +1156,44 @@ func (d *driveFS) overwritingLocked(rel string, r resolved) {
 		return
 	}
 	if r.hasLive && r.remote.Kind == "file" {
-		d.j.Bases[rel] = driveBase{UpdatedAt: r.remote.UpdatedAt, Size: r.remote.SizeBytes}
+		// Replaced unread, there is no version the save may replace: it keeps the Drive's file and saves beside it.
+		d.j.Bases[rel] = driveBase{UpdatedAt: d.read[rel], Size: r.remote.SizeBytes}
 	}
 }
 
 // removingLocked notes that the view no longer shows rel: a Drive file there (or the one it was copied up from) is
 // deleted when the turn saves.
 func (d *driveFS) removingLocked(rel string, r resolved) {
+	// A rename's destination going away: its sources' deletions no longer wait for it.
+	for source, destination := range d.j.Moves {
+		if destination == rel {
+			delete(d.j.Moves, source)
+		}
+	}
 	if b, has := d.j.Bases[rel]; has {
-		d.j.Deletions[rel] = b.UpdatedAt
 		delete(d.j.Bases, rel)
+		version := b.UpdatedAt
+		if version == 0 && r.hasLive && r.remote.Kind == "file" {
+			version = r.remote.UpdatedAt
+		}
+		if version != 0 {
+			d.j.Deletions[rel] = version
+		}
 		return
 	}
 	if r.hasLive && r.remote.Kind == "file" {
 		d.j.Deletions[rel] = r.remote.UpdatedAt
+	}
+}
+
+// movingLocked repoints renames waiting on src (or on files under it) to dst; d.mu is held.
+func (d *driveFS) movingLocked(src, dst string) {
+	for source, destination := range d.j.Moves {
+		if destination == src {
+			d.j.Moves[source] = dst
+		} else if strings.HasPrefix(destination, src+"/") {
+			d.j.Moves[source] = dst + destination[len(src):]
+		}
 	}
 }
 
@@ -1153,6 +1327,15 @@ func (n *dnode) Setattr(ctx context.Context, fh fs.FileHandle, in *fuse.SetAttrI
 	if err := os.Truncate(drive.storePath(rel), int64(size)); err != nil {
 		return fs.ToErrno(err)
 	}
+	// Cut short (`> file` opens, then truncates), the copy no longer holds the version it came from: it replaces only a
+	// version the task read here.
+	drive.mu.Lock()
+	if b, has := drive.j.Bases[rel]; has && int64(size) < b.Size && b.UpdatedAt != drive.read[rel] {
+		b.UpdatedAt, b.Sha = drive.read[rel], ""
+		drive.j.Bases[rel] = b
+		drive.saveStateLocked()
+	}
+	drive.mu.Unlock()
 	return n.Getattr(ctx, nil, out)
 }
 
@@ -1242,37 +1425,46 @@ func (n *dnode) Readdir(ctx context.Context) (fs.DirStream, syscall.Errno) {
 // storeHandle is a store file opened through the view; the daemon knows it is open while it is.
 type storeHandle struct {
 	*fs.LoopbackFile
-	rel  string
+	ino  uint64
 	once sync.Once
 }
 
 func (h *storeHandle) Release(ctx context.Context) syscall.Errno {
 	h.once.Do(func() {
 		drive.mu.Lock()
-		drive.opens[h.rel]--
-		if drive.opens[h.rel] <= 0 {
-			delete(drive.opens, h.rel)
+		drive.opens[h.ino]--
+		if drive.opens[h.ino] <= 0 {
+			delete(drive.opens, h.ino)
 		}
 		drive.mu.Unlock()
 	})
 	return h.LoopbackFile.Release(ctx)
 }
 
+// openStore opens the store file at rel, counted open by its inode until released; the caller holds rel's lock, so a
+// settle (which takes it too) never removes a file between its check and this open.
 func openStore(rel string, flags uint32, mode uint32) (fs.FileHandle, syscall.Errno) {
 	fd, err := syscall.Open(drive.storePath(rel), int(flags)|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, mode)
 	if err != nil {
 		return nil, fs.ToErrno(err)
 	}
+	var st syscall.Stat_t
+	if err := syscall.Fstat(fd, &st); err != nil {
+		syscall.Close(fd)
+		return nil, fs.ToErrno(err)
+	}
 	drive.mu.Lock()
-	drive.opens[rel]++
+	drive.opens[st.Ino]++
 	drive.mu.Unlock()
-	return &storeHandle{LoopbackFile: fs.NewLoopbackFileFromOS(os.NewFile(uintptr(fd), rel)), rel: rel}, 0
+	return &storeHandle{LoopbackFile: fs.NewLoopbackFileFromOS(os.NewFile(uintptr(fd), rel)), ino: st.Ino}, 0
 }
 
 // remoteHandle reads a Drive file from the cache as its download arrives.
 type remoteHandle struct {
 	c    *cached
+	rel  string
 	once sync.Once
+	seen sync.Once
 }
 
 func (h *remoteHandle) Read(ctx context.Context, dest []byte, off int64) (fuse.ReadResult, syscall.Errno) {
@@ -1280,6 +1472,12 @@ func (h *remoteHandle) Read(ctx context.Context, dest []byte, off int64) (fuse.R
 	if errno != 0 {
 		return nil, errno
 	}
+	// The task has read this version: a rewrite of the file replaces it.
+	h.seen.Do(func() {
+		drive.mu.Lock()
+		drive.read[h.rel] = h.c.version
+		drive.mu.Unlock()
+	})
 	if off >= size {
 		return fuse.ReadResultData(nil), 0
 	}
@@ -1320,8 +1518,32 @@ func (n *dnode) Open(ctx context.Context, flags uint32) (fs.FileHandle, uint32, 
 		return nil, 0, syscall.EISDIR
 	}
 	if r.inStore {
-		fh, errno := openStore(rel, flags&^syscall.O_CREAT, 0)
-		return fh, 0, errno
+		lock := drive.pathLock(rel)
+		lock.Lock()
+		defer lock.Unlock()
+		if r, errno = drive.resolve(rel); errno != 0 {
+			return nil, 0, errno
+		}
+		if r.inStore {
+			fh, errno := openStore(rel, flags&^syscall.O_CREAT, 0)
+			return fh, 0, errno
+		}
+		// Settled away meanwhile: the Drive's copy shows again.
+		if r.kind == "dir" {
+			return nil, 0, syscall.EISDIR
+		}
+		if writing {
+			if errno := drive.copyUp(rel, r.remote, rel, flags&syscall.O_TRUNC != 0); errno != 0 {
+				return nil, 0, errno
+			}
+			fh, errno := openStore(rel, flags&^syscall.O_CREAT, 0)
+			return fh, 0, errno
+		}
+		c, errno := drive.fetchCached(rel, r.remote)
+		if errno != 0 {
+			return nil, 0, errno
+		}
+		return &remoteHandle{c: c, rel: rel}, 0, 0
 	}
 	if writing {
 		lock := drive.pathLock(rel)
@@ -1330,18 +1552,19 @@ func (n *dnode) Open(ctx context.Context, flags uint32) (fs.FileHandle, uint32, 
 		if errno == 0 && !r.inStore {
 			errno = drive.copyUp(rel, r.remote, rel, flags&syscall.O_TRUNC != 0)
 		}
-		lock.Unlock()
-		if errno != 0 {
-			return nil, 0, errno
+		if errno == 0 {
+			fh, openErr := openStore(rel, flags&^syscall.O_CREAT, 0)
+			lock.Unlock()
+			return fh, 0, openErr
 		}
-		fh, errno := openStore(rel, flags&^syscall.O_CREAT, 0)
-		return fh, 0, errno
+		lock.Unlock()
+		return nil, 0, errno
 	}
 	c, errno := drive.fetchCached(rel, r.remote)
 	if errno != 0 {
 		return nil, 0, errno
 	}
-	return &remoteHandle{c: c}, 0, 0
+	return &remoteHandle{c: c, rel: rel}, 0, 0
 }
 
 func (n *dnode) Create(ctx context.Context, name string, flags uint32, mode uint32, out *fuse.EntryOut) (*fs.Inode, fs.FileHandle, uint32, syscall.Errno) {
@@ -1571,6 +1794,10 @@ func (n *dnode) Rename(ctx context.Context, name string, newParent fs.InodeEmbed
 		if err := syscall.Rename(drive.storePath(src), drive.storePath(dst)); err != nil {
 			return fs.ToErrno(err)
 		}
+		drive.mu.Lock()
+		drive.movingLocked(src, dst)
+		drive.saveStateLocked()
+		drive.mu.Unlock()
 		return 0
 	}
 	if exists && to.kind == "dir" {
@@ -1588,7 +1815,12 @@ func (n *dnode) Rename(ctx context.Context, name string, newParent fs.InodeEmbed
 	}
 	drive.mu.Lock()
 	drive.overwritingLocked(dst, to)
+	drive.movingLocked(src, dst)
 	drive.removingLocked(src, from)
+	if _, deleting := drive.j.Deletions[src]; deleting {
+		// The source leaves the Drive only once the destination's bytes are there.
+		drive.j.Moves[src] = dst
+	}
 	drive.saveStateLocked()
 	drive.mu.Unlock()
 	return 0
@@ -1653,7 +1885,12 @@ func runDrive(args []string) {
 	control := flags.String("control", "/run/stella-drive/control.sock", "the executor's socket")
 	owner := flags.Uint("uid", 42424, "the task's user, which owns everything and alone may change it")
 	group := flags.Uint("gid", 42424, "the task's group")
+	runAs := flags.Uint("run-as", 42425, "the daemon's own user, which alone holds the store")
 	flags.Parse(args)
+	if *runAs == 0 || *runAs == *owner {
+		fmt.Fprintln(os.Stderr, "the daemon needs a user of its own")
+		os.Exit(1)
+	}
 	d := &driveFS{
 		store:     filepath.Join(*store, "files"),
 		cacheDir:  filepath.Join(*store, "cache"),
@@ -1663,27 +1900,21 @@ func runDrive(args []string) {
 		lists:     map[string]*driveListing{},
 		urls:      map[string]located{},
 		cache:     map[string]*cached{},
-		opens:     map[string]int{},
+		opens:     map[uint64]int{},
 		pathLocks: map[string]*sync.Mutex{},
+		read:      map[string]int64{},
 	}
 	d.linkCond = sync.NewCond(&d.linkMu)
+	d.room = sync.NewCond(&d.mu)
+	d.j = journal{Bases: map[string]driveBase{}, Deletions: map[string]int64{}, RemovedDirs: map[string]bool{}, Moves: map[string]string{}}
 	drive = d
-	for _, dir := range []string{d.store, d.cacheDir} {
-		if err := os.MkdirAll(dir, 0o700); err != nil {
-			fmt.Fprintf(os.Stderr, "store: %v\n", err)
-			os.Exit(1)
-		}
-		os.Chown(dir, int(d.uid), int(d.gid))
+	// The store is the daemon's alone: a real folder of its own user (made so by the mount script, in /workspace, which
+	// only root changes), so nothing the task does reaches it.
+	var st syscall.Stat_t
+	if err := syscall.Lstat(*store, &st); err != nil || st.Mode&syscall.S_IFMT != syscall.S_IFDIR || st.Uid != uint32(*runAs) || st.Mode&0o077 != 0 {
+		fmt.Fprintf(os.Stderr, "store %s must be a folder of uid %d, mode 0700\n", *store, *runAs)
+		os.Exit(1)
 	}
-	os.Chown(*store, int(d.uid), int(d.gid))
-	os.Chmod(*store, 0o700)
-	// The cache holds nothing a new daemon can trust.
-	if entries, err := os.ReadDir(d.cacheDir); err == nil {
-		for _, entry := range entries {
-			os.Remove(filepath.Join(d.cacheDir, entry.Name()))
-		}
-	}
-	d.loadState()
 	os.Remove(*control)
 	listener, err := net.Listen("unix", *control)
 	if err != nil {
@@ -1713,18 +1944,34 @@ func runDrive(args []string) {
 		fmt.Fprintf(os.Stderr, "mount: %v\n", err)
 		os.Exit(1)
 	}
-	// From here on the daemon is the task's user: whatever it does in the store, the task could do itself.
-	if err := dropPrivileges(d.uid, d.gid); err != nil {
+	// From here on the daemon is its own user (in the task's group, to reach /workspace): the store is set up as it.
+	if err := dropPrivileges(uint32(*runAs), uint32(*runAs), d.gid); err != nil {
 		fmt.Fprintf(os.Stderr, "drop privileges: %v\n", err)
 		server.Unmount()
 		os.Exit(1)
 	}
+	for _, dir := range []string{d.store, d.cacheDir} {
+		if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
+			fmt.Fprintf(os.Stderr, "store: %v\n", err)
+			server.Unmount()
+			os.Exit(1)
+		}
+	}
+	// The cache holds nothing a new daemon can trust.
+	if entries, err := os.ReadDir(d.cacheDir); err == nil {
+		for _, entry := range entries {
+			os.Remove(filepath.Join(d.cacheDir, entry.Name()))
+		}
+	}
+	d.mu.Lock()
+	d.loadState()
+	d.mu.Unlock()
 	go d.serveControl(listener)
 	server.Wait()
 }
 
-func dropPrivileges(uid, gid uint32) error {
-	if err := syscall.Setgroups([]int{}); err != nil {
+func dropPrivileges(uid, gid, group uint32) error {
+	if err := syscall.Setgroups([]int{int(group)}); err != nil {
 		return err
 	}
 	if err := syscall.Setresgid(int(gid), int(gid), int(gid)); err != nil {

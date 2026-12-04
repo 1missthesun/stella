@@ -320,7 +320,8 @@ Text inside is lit with the surface it sits on.
 ### text
 
 - Content: `spans: [{t, w, c, m, bg, i, u, s, st, href}]`. The run fields are: text, weight,
-  colour, mono, background, italic, underline colour, size, strike, and a link (`onLink(href)`).
+  colour, mono, background, italic, underline colour, size, strike, and a link (`onLink(id)`, the id
+  being `l<n>` for the n-th run with an `href`, not the href).
 - Style: `size weight lineHeight tracking color mono family` (a registered font family, `sans`,
   `mono` or `system-mono`), `italic underline strike`. `antialias` only reaches the web build,
   where browser text is otherwise smoothed normally; the engine always draws it so.

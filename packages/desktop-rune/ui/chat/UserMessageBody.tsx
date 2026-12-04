@@ -1,8 +1,11 @@
-import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useT } from "@/shared/i18n";
 import { isUserMessageOverflowing, shouldShowUserMessageToggle } from "@/app/chat/user-message-clamp";
 import { derive, fontSize, mix, radius, useTokens } from "../theme";
 import { modelMentionRuns, USER_MENTION_BOX } from "./ModelMentionText";
+import { normalizedHttpUrl } from "@/features/chat/lib/stella-web-links";
+import { openChatWebLink } from "./Markdown";
+import { bubbleLinkLook, linkHref, withLinkRuns } from "./text-links";
 import { BUBBLE_FEATURES, useChatSurfaceLook } from "./chat-text";
 
 const CLAMP_LINES = 4;
@@ -17,7 +20,14 @@ const bodyLook = (tokens: ReturnType<typeof useTokens>) =>
     mention: { color: k.c.chatUserBubbleText, bg: mix(k.c.chatUserBubbleText, 18, "transparent") },
     toggle: mix(k.c.chatUserBubbleText, 68, "transparent"),
     toggleHover: mix(k.c.chatUserBubbleText, 10, "transparent"),
+    link: bubbleLinkLook(k.c.textInteractive, k.c.chatUserBubbleFill, k.c.chatUserBubbleText),
   }));
+
+/** A web address pressed in a user's message opens as a reply's links do. */
+const openUserMessageLink = (href: string | undefined) => {
+  const url = href ? normalizedHttpUrl(href) : null;
+  if (url) openChatWebLink(url);
+};
 
 /** The Show more row's height under a clamped message: its `mt`, `py` and line. */
 export const USER_MESSAGE_TOGGLE_H = 6 + 2 * 2 + fontSize.sm;
@@ -78,12 +88,13 @@ export function UserMessageBody({ text, ghost = false, standIn = false, overflow
 
   const skipMeasure = canSkipMeasure(text);
   const showToggle = !skipMeasure && shouldShowUserMessageToggle({ overflowing: overflowing ?? overflows ?? false, expanded });
-  const runs = modelMentionRuns(text, c.mention, USER_MENTION_BOX);
+  const runs = useMemo(() => withLinkRuns(modelMentionRuns(text, c.mention, USER_MENTION_BOX), c.link), [c.mention, c.link, text]);
+  const onLink = useCallback((link: string) => openUserMessageLink(linkHref(runs, link)), [runs]);
   const look = { ...useChatSurfaceLook().text, color: tokens.c.chatUserBubbleText, features: BUBBLE_FEATURES, wrapAnywhere: true };
   return (
     <col w="full" minW={0}>
       <col w="full" minW={0} align="stretch">
-        <text {...look} spans={runs} selectable={!ghost && !standIn} hidden={ghost || undefined} inert={ghost || standIn || undefined} maxLines={expanded ? undefined : CLAMP_LINES} truncate={expanded ? undefined : "end"} onSize={skipMeasure ? undefined : onClampedSize} />
+        <text {...look} spans={runs} selectable={!ghost && !standIn} hidden={ghost || undefined} inert={ghost || standIn || undefined} maxLines={expanded ? undefined : CLAMP_LINES} truncate={expanded ? undefined : "end"} onSize={skipMeasure ? undefined : onClampedSize} onLink={ghost || standIn ? undefined : onLink} />
         {expanded || skipMeasure ? null : <text {...look} spans={runs} absolute={{ left: 0, top: 0, right: -1 }} hidden inert onSize={onFullSize} />}
       </col>
       {showToggle && (ghost || standIn) ? (

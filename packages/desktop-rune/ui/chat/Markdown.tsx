@@ -33,7 +33,8 @@ interface MarkdownProps {
   driveOwner?: string | null;
 }
 
-const openWeb = (url: string) => {
+/** Opens a chat web link as a reply's links do: a Safari sheet on a phone, Stella's browser (or the system one) on a computer. */
+export const openChatWebLink = (url: string) => {
   if (maybeHandleCanvasShareUrl(url)) return;
   // A phone opens a reply's web link in a Safari sheet, as packages/mobile's `openWebLink` does.
   if (onPhone()) return void rune().shell.openExternal(url, { inApp: true });
@@ -98,7 +99,7 @@ export const Markdown = memo(function Markdown({ text, cacheKey, hideHorizontalR
         return openLocal(filePath);
       }
       const url = normalizedHttpUrl(href);
-      if (url) return openWeb(url);
+      if (url) return openChatWebLink(url);
       void rune().shell.openExternal(href);
     },
     [driveOwner, openFile],

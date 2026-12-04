@@ -165,4 +165,4 @@ Link URLs in Markdown.
 <!-- when desktop -->
 Link a local file as `[name](</absolute/path>)`.
 <!-- end -->
-A file in the user's Stella Drive (which needs a Stella account) is linked as `[name](<stella://drive/<path in the drive>>)` (`/workspace/world/drive/a/b.png` is `stella://drive/a/b.png`; agents report `drivePath`). It opens with a preview on every device.
+A file in the user's Stella Drive (which needs a Stella account) is linked as `[name](<stella://drive/<path in the drive>>)` (`/workspace/world/drive/a/b.png` is `stella://drive/a/b.png`; agents report `drivePath`). It opens with a preview on every device. Files moved between the user's computers are hidden transfers (`drive_upload` without `forUser`; code goes by git), never linked.

@@ -379,6 +379,7 @@ export const createLinkedFilePublisher = (deps: {
         .update(deviceFileCopyDigestInput(deps.deviceId, sourcePath))
         .digest("hex"),
       fileName: path.basename(sourcePath),
+      contentType,
     });
     // Render the thumbnail concurrently while the main file uploads.
     const needsThumbnail = Boolean(evidenceThumbnailDrivePath(targetDrivePath));
@@ -473,6 +474,7 @@ export const createLinkedFilePublisher = (deps: {
               .update(deviceFileCopyDigestInput(deps.deviceId, sourcePath))
               .digest("hex"),
             fileName: `${path.basename(sourcePath) || "folder"}.folder.json`,
+            contentType: DEVICE_FOLDER_CONTENT_TYPE,
           }),
           manifest,
           DEVICE_FOLDER_CONTENT_TYPE,

@@ -14,6 +14,12 @@ import type { ReadableStream as WebReadableStream } from "node:stream/web";
 import { AGENT_IDS } from "@stella/contracts/agent-runtime";
 import { BackendClient } from "@stella/contracts/backend/client";
 import { driveLinkTarget } from "@stella/contracts/cloud-world-paths";
+import {
+  DRIVE_TRANSFER_RETENTION_DAYS,
+  DRIVE_TRANSFER_RETENTION_MS,
+  driveTransferPath,
+  isHiddenDrivePath,
+} from "@stella/contracts/drive-hidden-paths";
 import { contentTypeFor } from "../../device-files/linked-file-publisher.js";
 import type { ToolContext, ToolDefinition, ToolResult } from "../types.js";
 
@@ -65,10 +71,29 @@ const resolveLocalPath = (
     : path.resolve(context.workingDirectory ?? homedir(), expanded);
 };
 
-const transferDate = (): string => new Date().toISOString().slice(0, 10);
+const userFileName = (fileName: string): string =>
+  fileName.replace(/[\u0000-\u001f\u007f/\\]/g, "-").replace(/^\.+/, "").trim() || "file";
 
-const defaultDrivePath = (fileName: string): string =>
-  `transfers/${transferDate()}/${fileName.replace(/[\u0000-\u001f\u007f/\\]/g, "-")}`;
+const isNotFound = (error: unknown): boolean =>
+  typeof error === "object" && error !== null && (error as { code?: unknown }).code === "NOT_FOUND";
+
+/** `name`, else `name (2).ext`, `name (3).ext` … : the first name at the top of the user's Drive that holds no file yet. */
+const freeUserDrivePath = async (client: BackendClient, fileName: string): Promise<string> => {
+  const name = userFileName(fileName);
+  const dot = name.lastIndexOf(".");
+  const stem = dot > 0 ? name.slice(0, dot) : name;
+  const extension = dot > 0 ? name.slice(dot) : "";
+  for (let attempt = 1; attempt <= 50; attempt += 1) {
+    const candidate = attempt === 1 ? name : `${stem} (${attempt})${extension}`;
+    try {
+      await client.call("drive.fileUrl", { path: candidate });
+    } catch (error) {
+      if (isNotFound(error)) return candidate;
+      throw error;
+    }
+  }
+  return `${stem} (${randomUUID().slice(0, 8)})${extension}`;
+};
 
 const exists = async (target: string): Promise<boolean> =>
   fs.stat(target).then(
@@ -205,7 +230,7 @@ export const createDriveTransferTools = (
     agentTypes: DRIVE_TRANSFER_AGENT_TYPES,
     demoted: { searchTerms: DRIVE_TRANSFER_SEARCH_TERMS },
     description:
-      "Upload a file from this computer into the user's own Stella Drive, which every device signed in to their account can read. Use it to move a file to another of the user's devices: upload here, then on the other device call drive_download with the returned drivePath and sha256. Returns drivePath, sizeBytes, sha256 and a drive link to give the user. Overwrites a drive file at the same drivePath.",
+      `Upload a file from this computer to the user's Stella Drive. By default it is a transfer for another of the user's devices: it goes to a hidden area (.transfers/…) that is not in the user's Files, search or phone and is deleted after ${DRIVE_TRANSFER_RETENTION_DAYS} days; on the other device call drive_download with the returned drivePath and sha256. Use that for everything moving between machines: builds, logs, patches, data, test output, proof bundles. Code itself moves by git (push here, pull there), not through the Drive. Pass forUser: true only for a file the user should open themselves (a picture, video, audio, document or page they asked for): it then lands in their visible Drive and the result has a link to give them. Returns drivePath, sizeBytes and sha256.`,
     parameters: {
       type: "object",
       properties: {
@@ -213,16 +238,22 @@ export const createDriveTransferTools = (
           type: "string",
           description: "Local file to upload. Absolute, or relative to the working directory; `~` expands.",
         },
+        forUser: {
+          type: "boolean",
+          description:
+            "true only when the user should open this file themselves; it then shows in their Files on every device. Default false: a hidden transfer that expires.",
+        },
         drivePath: {
           type: "string",
           description:
-            "Where to put it in the drive, relative to the drive root (`transfers/report.pdf`). Defaults to `transfers/<date>/<file name>`.",
+            "With forUser, where it goes in the user's Drive (`Trips/route.pdf`), replacing a file already there; defaults to the file's name at the top of the Drive, beside any file of that name. Without forUser, a path inside the hidden transfers area (`.transfers/` is put in front); defaults to `.transfers/<date>/<id>/<file name>`.",
         },
       },
       required: ["path"],
     },
     execute: async (args, context) => {
-      const input = (args ?? {}) as { path?: unknown; drivePath?: unknown };
+      const input = (args ?? {}) as { path?: unknown; drivePath?: unknown; forUser?: unknown };
+      const forUser = input.forUser === true;
       if (typeof input.path !== "string" || !input.path.trim()) {
         return failure("drive_upload requires the local file's path.");
       }
@@ -236,16 +267,31 @@ export const createDriveTransferTools = (
           `${localPath} is ${stat.size} bytes, over the ${MAX_TRANSFER_BYTES}-byte limit for one drive transfer.`,
         );
       }
-      const drivePath =
+      const requestedDrivePath =
         typeof input.drivePath === "string" && input.drivePath.trim()
           ? input.drivePath.trim().replace(/^\/+/, "")
-          : defaultDrivePath(path.basename(localPath));
+          : null;
+      if (forUser && requestedDrivePath && isHiddenDrivePath(requestedDrivePath)) {
+        return failure(
+          `${requestedDrivePath} is inside a hidden folder, which the user never sees. Choose a path without a folder or name starting with "." for a file that is for the user.`,
+        );
+      }
+      const transferPath = forUser
+        ? null
+        : driveTransferPath({
+            fileName: path.basename(localPath),
+            ...(requestedDrivePath ? { drivePath: requestedDrivePath } : {}),
+            now: Date.now(),
+            id: randomUUID().slice(0, 8),
+          });
       const contentType = contentTypeFor(localPath);
       const stageDir = context.stellaDataDir
         ? path.join(context.stellaDataDir, "cache", "drive-upload-stage")
         : path.join(tmpdir(), "stella-drive-upload-stage");
       return withClient(options, async (client) => {
         let stagingPath: string | null = null;
+        const drivePath =
+          transferPath ?? requestedDrivePath ?? (await freeUserDrivePath(client, path.basename(localPath)));
         try {
           // Stream and hash the source file once into a private read-only staging
           // snapshot while preparing the upload, so the PUT always transmits the
@@ -295,6 +341,7 @@ export const createDriveTransferTools = (
               `The drive recorded ${record.sizeBytes} bytes for ${record.path}, but ${staged.sizeBytes} were sent.`,
             );
           }
+          const expiresAt = forUser ? null : record.updatedAt + DRIVE_TRANSFER_RETENTION_MS;
           const details = {
             drivePath: record.path,
             name: record.name,
@@ -302,9 +349,13 @@ export const createDriveTransferTools = (
             sizeBytes: record.sizeBytes,
             sha256,
             contentType: record.contentType,
+            forUser,
+            ...(expiresAt !== null ? { expiresAt: new Date(expiresAt).toISOString() } : {}),
           };
           return {
-            result: `Uploaded ${localPath} to drivePath ${record.path} (${record.sizeBytes} bytes, sha256 ${sha256}); link [${record.name}](<${driveLinkTarget(record.path)}>).`,
+            result: forUser
+              ? `Uploaded ${localPath} to the user's Drive at drivePath ${record.path} (${record.sizeBytes} bytes, sha256 ${sha256}); link [${record.name}](<${driveLinkTarget(record.path)}>).`
+              : `Uploaded ${localPath} as a hidden transfer at drivePath ${record.path} (${record.sizeBytes} bytes, sha256 ${sha256}). It is not in the user's Files and is deleted after ${DRIVE_TRANSFER_RETENTION_DAYS} days (${new Date(expiresAt!).toISOString().slice(0, 10)}). On the other device, call drive_download with this drivePath and sha256. Don't link it for the user.`,
             details,
           };
         } finally {

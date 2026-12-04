@@ -20,8 +20,10 @@ import type { Migration } from "./registry.js";
  *    call's wording and would send a saved draft again that this code recorded as sent.
  * 3: Drive's Recently deleted (drive.10-trash): older code hard-deletes the files this code keeps
  *    restorable, and drops the job that empties Recently deleted when it's due.
+ * 4: Drive transfers and hidden device copies (drive.11-hide-device-copies): older code drops the
+ *    jobs that delete expired transfers and move listed device copies out of Files.
  */
-export const OWNER_WRITER_GENERATION = 3;
+export const OWNER_WRITER_GENERATION = 4;
 
 /**
  * Migrations that shipped before `Migration.writerFloor` existed, with the generation their semantics

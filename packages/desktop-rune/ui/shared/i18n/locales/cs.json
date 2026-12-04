@@ -1007,6 +1007,12 @@
         "retry": "Zkusit znovu",
         "retryLabel": "Znovu přepsat hlasovou zprávu",
         "transcribing": "Přepisuji vaši hlasovou zprávu"
+      },
+      "setup": {
+        "title": "Stahuje se diktování · {percent} %",
+        "body": "Co teď řeknete, se přepíše, jakmile bude hotovo.",
+        "failedTitle": "Diktování se nepodařilo stáhnout",
+        "failedBody": "Stella to brzy zkusí znovu."
       }
     },
     "voice": {

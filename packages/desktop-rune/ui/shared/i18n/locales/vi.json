@@ -983,6 +983,12 @@
         "retry": "Thử lại",
         "retryLabel": "Chép lời tin nhắn thoại lại",
         "transcribing": "Đang chép lời tin nhắn thoại của bạn"
+      },
+      "setup": {
+        "title": "Đang tải xuống tính năng đọc chính tả · {percent}%",
+        "body": "Những gì bạn nói bây giờ sẽ được viết ra ngay khi tải xong.",
+        "failedTitle": "Không tải xuống được tính năng đọc chính tả",
+        "failedBody": "Stella sẽ thử lại sau ít phút."
       }
     },
     "voice": {

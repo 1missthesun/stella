@@ -983,6 +983,12 @@
         "retry": "再試行",
         "retryLabel": "ボイスメッセージをもう一度文字起こし",
         "transcribing": "ボイスメッセージを文字起こし中"
+      },
+      "setup": {
+        "title": "音声入力をダウンロード中 · {percent}%",
+        "body": "今話した内容は、完了しだい文字になります。",
+        "failedTitle": "音声入力をダウンロードできませんでした",
+        "failedBody": "Stella がまもなく再試行します。"
       }
     },
     "voice": {

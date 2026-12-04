@@ -999,6 +999,12 @@
         "retry": "Tentar novamente",
         "retryLabel": "Transcrever sua mensagem de voz novamente",
         "transcribing": "Transcrevendo sua mensagem de voz"
+      },
+      "setup": {
+        "title": "A transferir o ditado · {percent}%",
+        "body": "O que disser agora será escrito assim que terminar.",
+        "failedTitle": "Não foi possível transferir o ditado",
+        "failedBody": "A Stella vai tentar novamente em breve."
       }
     },
     "voice": {

@@ -8,6 +8,7 @@ import { runNativeHelper } from "../native-helper.js";
 import { hasOpenRouterDictationKey, transcribeWithOpenRouter, } from "../services/dictation-openrouter.js";
 import { applyShortcutRegistration, } from "./shortcut-registration.js";
 import { OnDeviceDictation, SYSTEM_DICTATION_SETTINGS_URL, } from "../services/on-device-dictation.js";
+import { LocalDictation } from "../services/local-dictation.js";
 import { MicrophoneCapture } from "../../host/services/microphone-capture.ts";
 import { fromWindow, notify, notifyFromWindow, subscribe } from "./define.js";
 import { dictationCaptureAudio, dictationCaptureEvent, dictationToggle } from "./events.js";
@@ -341,7 +342,9 @@ export const createDictationApi = (options) => {
     let openRouterTranscription = null;
 
 
-    const onDevice = new OnDeviceDictation();
+    // macOS: Apple's speech. Linux and Windows: Stella's own Phonon-2.5 model in the engine, which
+    // downloads in the background a while after launch (local-dictation.ts).
+    const onDevice = process.platform === "darwin" ? new OnDeviceDictation() : new LocalDictation();
     const watchedSenders = new Set();
     const watchSender = (sender) => {
         if (watchedSenders.has(sender.id))
@@ -493,6 +496,13 @@ export const createDictationApi = (options) => {
                     /** @type {() => unknown} */ (() => {
                         if (captureReady)
                             capture.warm();
+                    }),
+                ),
+                /** A dictation on this computer is likely soon (the pointer is on the microphone): Linux and Windows load the model now. */
+                onDeviceWarm: notify(
+                    /** @type {() => unknown} */ (() => {
+                        if (onDevice instanceof LocalDictation)
+                            onDevice.warm();
                     }),
                 ),
                 captureArm: notify(

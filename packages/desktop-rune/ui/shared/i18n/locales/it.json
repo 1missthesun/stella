@@ -999,6 +999,12 @@
         "retry": "Riprova",
         "retryLabel": "Trascrivi di nuovo il messaggio vocale",
         "transcribing": "Trascrizione del messaggio vocale in corso"
+      },
+      "setup": {
+        "title": "Download della dettatura · {percent}%",
+        "body": "Quello che dici ora verrà scritto appena è pronta.",
+        "failedTitle": "Impossibile scaricare la dettatura",
+        "failedBody": "Stella riproverà a breve."
       }
     },
     "voice": {

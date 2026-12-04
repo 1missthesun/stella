@@ -991,6 +991,12 @@
         "retry": "Yritä uudelleen",
         "retryLabel": "Litteroi ääniviesti uudelleen",
         "transcribing": "Litteroidaan ääniviestiäsi"
+      },
+      "setup": {
+        "title": "Ladataan sanelua · {percent} %",
+        "body": "Mitä sanot nyt, kirjoitetaan, kun lataus on valmis.",
+        "failedTitle": "Sanelun lataus epäonnistui",
+        "failedBody": "Stella yrittää pian uudelleen."
       }
     },
     "voice": {

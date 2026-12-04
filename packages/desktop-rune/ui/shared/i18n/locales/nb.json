@@ -991,6 +991,12 @@
         "retry": "Prøv igjen",
         "retryLabel": "Transkriber talemeldingen på nytt",
         "transcribing": "Transkriberer talemeldingen"
+      },
+      "setup": {
+        "title": "Laster ned diktering · {percent} %",
+        "body": "Det du sier nå, skrives ut når den er ferdig.",
+        "failedTitle": "Kunne ikke laste ned diktering",
+        "failedBody": "Stella prøver igjen om litt."
       }
     },
     "voice": {

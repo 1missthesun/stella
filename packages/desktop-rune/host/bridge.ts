@@ -222,6 +222,19 @@ export function engineApi(request: <T = void>(cmd: string, args?: Record<string,
       /** Opens the default input ahead of a `start` without starting it (Windows; engines with the `mic-prepare` feature). */
       prepare: () => command({ cmd: "mic.prepare" }),
     },
+    /** Local Phonon-2.5 speech-to-text (Linux, Windows; engine feature `local-dictation`, engine/src/dictation.rs).
+     * One FIFO worker in the engine runs them in order; audio is the `mic` events' base64 16 kHz mono s16le. */
+    dictation: {
+      status: () => request<{ supported: boolean; loaded: boolean; modelPath?: string | null; activeSession?: boolean; sessionGen?: number | null }>("dictation.status"),
+      load: (path: string) => request<{ loaded: true; path: string; tier: string; threads: number; loadMs: number }>("dictation.load", { path }),
+      unload: () => request<{ loaded: false }>("dictation.unload"),
+      start: (gen: number) => request<{ started: true; gen: number }>("dictation.start", { gen }),
+      /** Fire and forget: the worker keeps the order and drops audio for a stale `gen`. */
+      push: (gen: number, pcm: string) => command({ cmd: "dictation.push", gen, pcm }),
+      finish: (gen: number) => request<{ gen: number; text: string; words: Array<{ word: string; startS: number; endS: number }> }>("dictation.finish", { gen }),
+      cancel: (gen: number) => request<{ cancelled: boolean; gen: number }>("dictation.cancel", { gen }),
+      transcribe: (pcm: string) => request<{ text: string; words: Array<{ word: string; startS: number; endS: number }>; audioS: number; decodeMs: number }>("dictation.transcribe", { pcm }),
+    },
     /** Where the device is, from the OS location service (GeoClue on Linux); rejects where there is none. Accuracy in metres. */
     location: (timeoutMs?: number) => request<{ latitude: number; longitude: number; accuracy: number; source: string }>("location.get", timeoutMs ? { timeoutMs } : {}),
     /** Stella Views' programs, each a PsychoScript live run on its own engine thread (engine/src/views.rs); `views` events carry their posts. */

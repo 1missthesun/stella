@@ -983,6 +983,12 @@
         "retry": "Coba lagi",
         "retryLabel": "Transkripsi ulang pesan suara Anda",
         "transcribing": "Mentranskripsi pesan suara Anda"
+      },
+      "setup": {
+        "title": "Mengunduh dikte · {percent}%",
+        "body": "Yang Anda ucapkan sekarang akan ditulis setelah selesai.",
+        "failedTitle": "Tidak dapat mengunduh dikte",
+        "failedBody": "Stella akan mencoba lagi sebentar lagi."
       }
     },
     "voice": {

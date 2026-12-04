@@ -983,6 +983,12 @@
         "retry": "重试",
         "retryLabel": "重新转写你的语音消息",
         "transcribing": "正在转写你的语音消息"
+      },
+      "setup": {
+        "title": "正在下载听写 · {percent}%",
+        "body": "你现在说的话会在下载完成后转成文字。",
+        "failedTitle": "无法下载听写",
+        "failedBody": "Stella 稍后会重试。"
       }
     },
     "voice": {

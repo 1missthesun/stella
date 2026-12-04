@@ -147,12 +147,22 @@ export type OnDeviceDictationUnavailableReason =
   | "no-usage-description"
   | "failed";
 
+export type OnDeviceDictationSetup = {
+  receivedBytes: number;
+  totalBytes: number;
+  error?: string;
+};
+
 export type OnDeviceDictationStatus =
   | {
       available: true;
-      engine: "analyzer" | "sfspeech";
+      /** `phonon`: Stella's own Phonon-2.5 model on Linux and Windows (engine/phonon); the others are Apple's. */
+      engine: "analyzer" | "sfspeech" | "phonon";
       locale: string;
       locales: string[];
+      /** Phonon's model isn't on this computer yet: it's downloading (or waiting to retry, with `error`).
+       * A dictation can start anyway; it's transcribed once the model is here. */
+      setup?: OnDeviceDictationSetup;
     }
   | {
       available: false;

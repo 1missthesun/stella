@@ -1007,6 +1007,12 @@
         "retry": "Spróbuj ponownie",
         "retryLabel": "Przepisz wiadomość głosową ponownie",
         "transcribing": "Przepisywanie wiadomości głosowej"
+      },
+      "setup": {
+        "title": "Pobieranie dyktowania · {percent}%",
+        "body": "To, co teraz powiesz, zostanie zapisane, gdy pobieranie się skończy.",
+        "failedTitle": "Nie udało się pobrać dyktowania",
+        "failedBody": "Stella wkrótce spróbuje ponownie."
       }
     },
     "voice": {

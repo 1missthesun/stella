@@ -7,9 +7,11 @@ import {
 } from "@stella/contracts/request-deadline";
 import {
   invalidateOnDeviceDictation,
+  localModelDictation,
   onDeviceDictationAvailable,
   transcribeOnDevice,
 } from "./on-device-dictation";
+import { readBillingAudience } from "@/global/billing/capabilities";
 
 import { reportDictationReady } from "./native-microphone";
 
@@ -39,6 +41,8 @@ export class DictationRequestError extends Error {
 let managedAvailability: { value: Promise<ManagedAvailability | null>; at: number } | null = null;
 let routeGeneration = 0;
 let lastRoute: DictationRoute | null = null;
+/** The plan `lastRoute` was chosen for: a free account dictates on this computer, a paid one through Stella. */
+let lastRouteAudience: ReturnType<typeof readBillingAudience> = null;
 
 const loadManagedAvailability = (): Promise<ManagedAvailability | null> => {
   if (managedAvailability && steadyNow() - managedAvailability.at < AVAILABILITY_TTL_MS) {
@@ -67,24 +71,34 @@ const loadManagedAvailability = (): Promise<ManagedAvailability | null> => {
 const hasOpenRouterKey = async (): Promise<boolean> =>
   (await window.desktop?.dictation?.hasOpenRouterKey?.().catch(() => false)) ?? false;
 
-export const cachedDictationRoute = (): DictationRoute | null => lastRoute;
+export const cachedDictationRoute = (): DictationRoute | null =>
+  lastRoute !== null && lastRouteAudience !== readBillingAudience() ? null : lastRoute;
 
+/**
+ * Paid accounts dictate through Stella (streaming where it can). Without a paid plan, signed out or
+ * on Free, Linux and Windows dictate with Stella's own model on this computer, free and with no key
+ * (its download may still be under way); macOS keeps Apple's speech after a key someone added.
+ */
 export const resolveDictationRoute = async (): Promise<DictationRoute> => {
   const generation = routeGeneration;
+  const audience = readBillingAudience();
   const token = await getAuthToken().catch(() => null);
-  const managed = token ? await loadManagedAvailability() : null;
+  const localModel = await localModelDictation();
+  const cloud = token !== null && !(localModel && audience === "free");
+  const managed = cloud ? await loadManagedAvailability() : null;
   const route: DictationRoute =
-    token && managed?.streaming
+    cloud && managed?.streaming
       ? "streaming"
-      : token && managed?.available !== false
+      : cloud && managed?.available !== false
         ? "managed"
         : (await hasOpenRouterKey())
           ? "openrouter"
-          : (await onDeviceDictationAvailable())
+          : localModel || (await onDeviceDictationAvailable())
             ? "on-device"
             : "needs-key";
   if (generation === routeGeneration) {
     lastRoute = route;
+    lastRouteAudience = audience;
     void reportDictationReady(route !== "needs-key");
   }
   return route;

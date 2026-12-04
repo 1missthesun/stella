@@ -991,6 +991,12 @@
         "retry": "Retry",
         "retryLabel": "Transcribe your voice message again",
         "transcribing": "Transcribing your voice message"
+      },
+      "setup": {
+        "title": "Downloading dictation · {percent}%",
+        "body": "What you say now is written out once it's done.",
+        "failedTitle": "Couldn't download dictation",
+        "failedBody": "Stella will try again shortly."
       }
     },
     "voice": {

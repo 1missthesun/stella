@@ -999,6 +999,12 @@
         "retry": "Reîncearcă",
         "retryLabel": "Transcrie din nou mesajul vocal",
         "transcribing": "Se transcrie mesajul vocal"
+      },
+      "setup": {
+        "title": "Se descarcă dictarea · {percent}%",
+        "body": "Ce spui acum va fi scris imediat ce se termină.",
+        "failedTitle": "Dictarea nu a putut fi descărcată",
+        "failedBody": "Stella va încerca din nou în curând."
       }
     },
     "voice": {

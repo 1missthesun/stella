@@ -983,6 +983,12 @@
         "retry": "다시 시도",
         "retryLabel": "음성 메시지를 다시 받아쓰기",
         "transcribing": "음성 메시지를 받아쓰는 중"
+      },
+      "setup": {
+        "title": "받아쓰기 다운로드 중 · {percent}%",
+        "body": "지금 말하는 내용은 다운로드가 끝나면 입력됩니다.",
+        "failedTitle": "받아쓰기를 다운로드하지 못했습니다",
+        "failedBody": "Stella가 곧 다시 시도합니다."
       }
     },
     "voice": {

@@ -991,6 +991,12 @@
         "retry": "Tekrar dene",
         "retryLabel": "Sesli mesajını tekrar yazıya dök",
         "transcribing": "Sesli mesajın yazıya dökülüyor"
+      },
+      "setup": {
+        "title": "Dikte indiriliyor · %{percent}",
+        "body": "Şimdi söyledikleriniz, indirme biter bitmez yazılacak.",
+        "failedTitle": "Dikte indirilemedi",
+        "failedBody": "Stella kısa süre içinde yeniden deneyecek."
       }
     },
     "voice": {

@@ -991,6 +991,12 @@
         "retry": "Újra",
         "retryLabel": "Hangüzenet átírása újra",
         "transcribing": "Hangüzenet átírása folyamatban"
+      },
+      "setup": {
+        "title": "Diktálás letöltése · {percent}%",
+        "body": "Amit most mondasz, leírjuk, amint elkészült.",
+        "failedTitle": "Nem sikerült letölteni a diktálást",
+        "failedBody": "A Stella hamarosan újra próbálkozik."
       }
     },
     "voice": {

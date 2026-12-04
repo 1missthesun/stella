@@ -991,6 +991,12 @@
         "retry": "Prøv igen",
         "retryLabel": "Transskriber din talebesked igen",
         "transcribing": "Transskriberer din talebesked"
+      },
+      "setup": {
+        "title": "Henter diktering · {percent} %",
+        "body": "Det, du siger nu, bliver skrevet ud, når den er færdig.",
+        "failedTitle": "Kunne ikke hente diktering",
+        "failedBody": "Stella prøver igen om lidt."
       }
     },
     "voice": {

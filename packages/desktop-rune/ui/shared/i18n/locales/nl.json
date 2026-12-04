@@ -991,6 +991,12 @@
         "retry": "Opnieuw",
         "retryLabel": "Je spraakbericht opnieuw transcriberen",
         "transcribing": "Je spraakbericht wordt getranscribeerd"
+      },
+      "setup": {
+        "title": "Dicteren wordt gedownload · {percent}%",
+        "body": "Wat je nu zegt, wordt uitgeschreven zodra het klaar is.",
+        "failedTitle": "Dicteren kon niet worden gedownload",
+        "failedBody": "Stella probeert het zo opnieuw."
       }
     },
     "voice": {

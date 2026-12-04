@@ -21,6 +21,8 @@ import {
   nativeMicrophoneReady,
 } from "@/features/dictation/services/native-microphone";
 import { prewarmDictationSocket } from "@/features/dictation/services/dictation-stream";
+import { warmOnDeviceDictation } from "@/features/dictation/services/on-device-dictation";
+import { followLocalDictationSetup } from "@/features/dictation/services/local-dictation-setup";
 import type { SpokenEstimate } from "@stella/contracts/dictation-estimate";
 import {
   joinTranscriptOntoBase,
@@ -289,6 +291,11 @@ export const useDictation = ({
       } else {
         route = cached ? Promise.resolve(cached) : resolveDictationRoute();
       }
+      // Linux and Windows before their model has downloaded: the dictation records now, and a notice
+      // shows the download until the model is here to transcribe it.
+      void route.then((resolved) => {
+        if (resolved === "on-device") void followLocalDictationSetup();
+      }, () => undefined);
       if (!warmedRef.current) {
         warmedRef.current = true;
         if (isDictationSuperFastEnabled()) {
@@ -559,6 +566,7 @@ export const useDictation = ({
     const route = cachedDictationRoute();
     if (route === "streaming") prewarmDictationSocket();
     else prewarmDictation();
+    if (route === "on-device" && intent.microphone) warmOnDeviceDictation();
     if (!disabledRef.current && route !== null && route !== "needs-key") {
       warmDictationAudio(intent);
     }

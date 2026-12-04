@@ -27,6 +27,7 @@ const KIND_ICON: Record<ComposerNoticeKind, IconData> = {
   upgrade: Icons.stella.Sparkles,
   limit: Icons.stella.Clock,
   provider: Icons.stella.KeyRound,
+  setup: Icons.stella.Download,
 };
 
 const NARROW_W = 600;

@@ -991,6 +991,12 @@
         "retry": "Erneut versuchen",
         "retryLabel": "Sprachnachricht erneut transkribieren",
         "transcribing": "Sprachnachricht wird transkribiert"
+      },
+      "setup": {
+        "title": "Diktierfunktion wird geladen · {percent} %",
+        "body": "Was du jetzt sagst, wird geschrieben, sobald sie fertig ist.",
+        "failedTitle": "Diktierfunktion konnte nicht geladen werden",
+        "failedBody": "Stella versucht es gleich noch einmal."
       }
     },
     "voice": {

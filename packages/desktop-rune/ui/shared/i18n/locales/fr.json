@@ -999,6 +999,12 @@
         "retry": "Réessayer",
         "retryLabel": "Transcrire à nouveau votre message vocal",
         "transcribing": "Transcription de votre message vocal"
+      },
+      "setup": {
+        "title": "Téléchargement de la dictée · {percent} %",
+        "body": "Ce que vous dites maintenant sera écrit dès que ce sera prêt.",
+        "failedTitle": "Impossible de télécharger la dictée",
+        "failedBody": "Stella réessaiera bientôt."
       }
     },
     "voice": {

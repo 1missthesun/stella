@@ -991,6 +991,12 @@
         "retry": "Försök igen",
         "retryLabel": "Transkribera röstmeddelandet igen",
         "transcribing": "Transkriberar ditt röstmeddelande"
+      },
+      "setup": {
+        "title": "Laddar ned diktering · {percent} %",
+        "body": "Det du säger nu skrivs ut när den är klar.",
+        "failedTitle": "Det gick inte att ladda ned diktering",
+        "failedBody": "Stella försöker igen strax."
       }
     },
     "voice": {

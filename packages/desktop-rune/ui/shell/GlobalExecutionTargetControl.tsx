@@ -10,7 +10,7 @@ import { executionDeviceBlocker, isExecutionDeviceSelectable, type DeviceExecuti
 import { openConnectDialog } from "@/global/integrations/connect-action";
 import { getDeviceIdOrNull } from "@/platform/desktop/device";
 import { platformCapabilities } from "@/platform/capabilities";
-import { SIGN_IN_TOAST_ACTION } from "@/shared/lib/auth-cta";
+import { openSignInDialogFrom } from "@/global/auth/sign-in-from";
 import { useUiState } from "@/context/ui-state";
 import { showToast } from "@/ui/toast";
 import { chosenBrainPlace, conversationBrainAvailable, useConversationBrain } from "@/features/execution-placement/conversation-brain";
@@ -206,7 +206,7 @@ export function ExecutionTargetFooter({ active, onClose }: { active: boolean; on
                 return;
               }
               onClose();
-              SIGN_IN_TOAST_ACTION.onClick();
+              openSignInDialogFrom("capability");
             }}
           >
             Cloud

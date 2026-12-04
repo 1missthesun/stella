@@ -1,10 +1,11 @@
-import { SIGN_IN_TOAST_ACTION } from "@/shared/lib/auth-cta";
+import { openSignInDialogFrom } from "./sign-in-from";
 
 let pending: (() => void) | null = null;
 
 export const signInThen = (action: () => void): void => {
   pending = action;
-  SIGN_IN_TOAST_ACTION.onClick();
+  // A Stella model or feature picked while signed out: it runs once signed in.
+  openSignInDialogFrom("capability");
 };
 
 export const runAfterSignIn = (): void => {

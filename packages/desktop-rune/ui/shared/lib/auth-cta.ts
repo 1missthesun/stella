@@ -1,20 +1,12 @@
 import type { ToastOptions } from '@/ui/toast'
+import { openSignInDialogFrom } from '@/global/auth/sign-in-from'
 
 type ToastAction = NonNullable<ToastOptions['action']>
 
+/** A toast's "Sign in": opens the sign-in dialog, counted as started from an error toast. */
 export const SIGN_IN_TOAST_ACTION: ToastAction = {
   label: 'Sign in',
-  onClick: () => {
-    void import('@/router').then(({ router }) => {
-      void router.navigate({
-        to: '.',
-        search: (prev: { dialog?: 'auth' | 'connect' }) => ({
-          ...prev,
-          dialog: 'auth' as const,
-        }),
-      })
-    })
-  },
+  onClick: () => openSignInDialogFrom('error_toast'),
 }
 
 export const OPEN_SETTINGS_TOAST_ACTION: ToastAction = {

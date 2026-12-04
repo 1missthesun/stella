@@ -1,3 +1,4 @@
+import { waitUntil } from "cloudflare:workers";
 import { isAppIntegrityPurpose } from "@stella/contracts/app-integrity";
 import {
   APP_SIGN_IN_PAGE_PATH,
@@ -391,27 +392,30 @@ export const stellaHandoff = (config: HandoffConfig) => {
 
   /**
    * One more desktop sign-in through the browser at `step`, in the day's totals (UTC), which stay
-   * after the requests themselves are swept: no request ID, account or email goes with it. A count
-   * that can't be written never holds the sign-in up.
+   * after the requests themselves are swept: no request ID, account or email goes with it. Written
+   * after the reply (waitUntil): a count never slows or holds up the sign-in.
    */
-  const countAppSignIn = async (step: AppSignInStep) => {
-    try {
-      await db()
-        .prepare(
-          `INSERT INTO auth_attempt_daily (day, flow, step, attempts) VALUES (?, 'app_browser', ?, 1)
-           ON CONFLICT (day, flow, step) DO UPDATE SET attempts = attempts + 1`,
-        )
-        .bind(new Date().toISOString().slice(0, 10), step)
-        .run();
-    } catch (error) {
-      console.error(
-        JSON.stringify({
-          event: "auth_attempt_count_failed",
-          step,
-          message: error instanceof Error ? error.message : String(error),
-        }),
-      );
-    }
+  const countAppSignIn = (step: AppSignInStep): void => {
+    const write = async () => {
+      try {
+        await db()
+          .prepare(
+            `INSERT INTO auth_attempt_daily (day, flow, step, attempts) VALUES (?, 'app_browser', ?, 1)
+             ON CONFLICT (day, flow, step) DO UPDATE SET attempts = attempts + 1`,
+          )
+          .bind(new Date().toISOString().slice(0, 10), step)
+          .run();
+      } catch (error) {
+        console.error(
+          JSON.stringify({
+            event: "auth_attempt_count_failed",
+            step,
+            message: error instanceof Error ? error.message : String(error),
+          }),
+        );
+      }
+    };
+    waitUntil(write());
   };
 
   const issuedFor = async (kind: IssuedKind, credential: string, row: LinkRow): Promise<IssuedBinding | null> =>
@@ -781,7 +785,7 @@ export const stellaHandoff = (config: HandoffConfig) => {
         const attempts = row.claim_attempts + 1;
         if (attempts > MAX_CLAIM_ATTEMPTS) {
           await db().prepare("DELETE FROM auth_link_requests WHERE request_id = ?").bind(requestId).run();
-          if (isAppBrowserRequest(row)) await countAppSignIn("claim_refused");
+          if (isAppBrowserRequest(row)) countAppSignIn("claim_refused");
           return fail(400, "Unable to claim sign-in");
         }
         const now = Date.now();
@@ -800,12 +804,13 @@ export const stellaHandoff = (config: HandoffConfig) => {
             .prepare("UPDATE auth_link_requests SET claim_attempts = ? WHERE request_id = ?")
             .bind(attempts, requestId)
             .run();
-          if (isAppBrowserRequest(row)) await countAppSignIn("claim_refused");
+          if (isAppBrowserRequest(row)) countAppSignIn("claim_refused");
           return fail(400, "Unable to claim sign-in");
         }
         // The session was made when the browser confirmed; a claim only hands it over. The same
         // proven client asking again inside the claim window (its first reply was lost) gets the
         // same session, never a second one.
+        let firstClaim = false;
         if (row.status === "claimed") {
           console.log(JSON.stringify({ event: "auth_link_claim_repeat" }));
         } else {
@@ -813,11 +818,13 @@ export const stellaHandoff = (config: HandoffConfig) => {
             .prepare("UPDATE auth_link_requests SET status = 'claimed' WHERE request_id = ? AND status = 'completed'")
             .bind(requestId)
             .run();
-          if ((claimed.meta.changes ?? 0) > 0 && isAppBrowserRequest(row)) await countAppSignIn("claimed");
+          firstClaim = (claimed.meta.changes ?? 0) > 0;
         }
         try {
           const token = await symmetricDecrypt({ key: config.cipherKey, data: row.token_enc });
           if (!token.trim()) throw new Error("empty token");
+          // Counted once the app has the session in hand, not when the row merely moved.
+          if (firstClaim && isAppBrowserRequest(row)) countAppSignIn("claimed");
           return reply({ token });
         } catch {
           console.error("[auth] Sign-in claim decryption failed");
@@ -862,7 +869,7 @@ export const stellaHandoff = (config: HandoffConfig) => {
         if (!attemptId) return fail(400, "A valid attemptId is required");
         const request = await startLinkRequest({ attemptId, email: `${APP_BROWSER_PREFIX}${launchHash}`, claimHash });
         if (!request) return reply({ error: "attempt_conflict" }, 409);
-        if (!request.repeat) await countAppSignIn("started");
+        if (!request.repeat) countAppSignIn("started");
         const { requestId, expiresAt } = request;
         const signInURL = new URL(APP_SIGN_IN_PAGE_PATH, config.websiteUrl);
         signInURL.searchParams.set(APP_SIGN_IN_REQUEST_PARAM, requestId);
@@ -886,11 +893,12 @@ export const stellaHandoff = (config: HandoffConfig) => {
           const row = await linkRow(requestId);
           const now = Date.now();
           if (!row || !isAppBrowserRequest(row) || row.expires_at <= now) {
-            await countAppSignIn("refused_expired");
+            // A row of another kind (an email link, a social sign-in) isn't a desktop sign-in that ran out.
+            if (!row || isAppBrowserRequest(row)) countAppSignIn("refused_expired");
             return reply({ error: "expired" }, 410);
           }
           if (row.status !== "pending") {
-            await countAppSignIn("refused_used");
+            countAppSignIn("refused_used");
             return reply({ error: "already_used" }, 409);
           }
           // Only the browser the app opened holds the launch secret (in the page's fragment).
@@ -898,7 +906,7 @@ export const stellaHandoff = (config: HandoffConfig) => {
             ? `${APP_BROWSER_PREFIX}${await sha256Base64Url(launch)}`
             : null;
           if (!marker || !hashesMatch(row.email, marker)) {
-            await countAppSignIn("refused_other_browser");
+            countAppSignIn("refused_other_browser");
             return reply({ error: "other_browser" }, 403);
           }
           const userAgent = ctx.request?.headers.get("user-agent")?.slice(0, 400);
@@ -935,10 +943,10 @@ export const stellaHandoff = (config: HandoffConfig) => {
             .run();
           if ((stored.meta.changes ?? 0) === 0) {
             await revokeIssued(issued);
-            await countAppSignIn("refused_used");
+            countAppSignIn("refused_used");
             return reply({ error: "already_used" }, 409);
           }
-          await countAppSignIn("approved");
+          countAppSignIn("approved");
           return reply({ code, expiresInMs: Math.max(0, row.expires_at - now) });
         },
       ),

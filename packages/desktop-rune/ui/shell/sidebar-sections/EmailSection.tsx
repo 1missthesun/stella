@@ -7,7 +7,7 @@ import { backendClient } from "@/platform/backend/backend-client";
 import { useBackendView } from "@/platform/backend/use-backend-view";
 import { openExternalUrl } from "@/platform/desktop/open-external";
 import { useI18n } from "@/shared/i18n";
-import { SIGN_IN_TOAST_ACTION } from "@/shared/lib/auth-cta";
+import { openSignInDialogFrom } from "@/global/auth/sign-in-from";
 import { EmptyState, Icons } from "../../kit";
 import { lazyScreen, useLazyReady } from "../../kit/lazy";
 
@@ -78,7 +78,7 @@ function EmailSectionBody({ active: selected }: { active: boolean }) {
         title={t("email.section.connectTitle")}
         body={t("email.section.connectBody")}
         detail={t("global.localMode.needsAccount")}
-        action={{ label: t("common.signIn"), icon: Icons.stella.LogIn, onClick: SIGN_IN_TOAST_ACTION.onClick }}
+        action={{ label: t("common.signIn"), icon: Icons.stella.LogIn, onClick: () => openSignInDialogFrom("capability") }}
       />
     );
   }

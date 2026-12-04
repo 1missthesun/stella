@@ -334,6 +334,9 @@ const applyIntent = (state: CountsState, intent: Intent): boolean => {
     case "new-install-once": {
       const key = onceKey(rule.event);
       if (!key || state.recorded[key]) return false;
+      // A sign-in try counts only before the install's first sign-in, checked here against the state it
+      // merges into (a signed_in written down earlier in the same spool comes first).
+      if (rule.event.type === "signin_started" && state.recorded.signed_in) return false;
       if (rule.kind === "new-install-once" && state.firstRunAtMs === undefined) {
         // An install whose first run wasn't counted as new (an update): mark it, never count it.
         if (state.recorded.first_run) state.recorded[key] = true;

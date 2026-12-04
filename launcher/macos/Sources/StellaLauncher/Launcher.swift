@@ -782,6 +782,7 @@ final class Launcher {
         // Stella's own move of the checkout, cut short, is settled first: never shown as a change made
         // outside Stella, never kept as a mix of two versions.
         InterruptedMove.settle(git: git, signer: signer, app: paths.app)
+        excludeMergeTemps(git)
         if let changes = try signer.outsideChanges(git: git, app: paths.app) {
             log("verify: \(changes.files.count) file(s) changed outside Stella since the last signed version (HEAD \(changes.head.prefix(12)), tree \(changes.tree.prefix(12)))")
             throw OutsideChangesFound(changes: changes)
@@ -2056,12 +2057,32 @@ final class Launcher {
         return commit.isEmpty ? nil : commit
     }
 
+    /// Puts git's names for a merge's copies of a file (`.merge_file_` and six characters, at the checkout's root)
+    /// in the checkout's own .git/info/exclude, keeping what is there: copies a merge left never read as changes
+    /// made outside Stella, whatever version is checked out (excludeMergeTemps in node-shared/app-source/git.ts).
+    private func excludeMergeTemps(_ git: GitTool) {
+        let line = "/.merge_file_??????"
+        do {
+            let printed = try git.run(["rev-parse", "--git-path", "info/exclude"], cwd: paths.app)
+            let url = URL(fileURLWithPath: printed, relativeTo: paths.app).standardizedFileURL
+            let text = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
+            if text.split(whereSeparator: \.isNewline).contains(where: { $0.trimmingCharacters(in: .whitespaces) == line }) {
+                return
+            }
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let joined = text + (text.isEmpty || text.hasSuffix("\n") ? "" : "\n") + line + "\n"
+            try Data(joined.utf8).write(to: url, options: .atomic)
+        } catch {
+            log("verify: could not exclude git's merge copies: \(error)")
+        }
+    }
+
     /// A merge of two commits as a tree when it is clean, else nil. With a base, the changes
     /// from base to theirs go onto ours.
     private func cleanMergeTree(_ git: GitTool, base: String?, ours: String, theirs: String) -> String? {
-        // Git's own merge only: a merge driver from the user's global gitattributes (mergiraf, say) stays out, as in
-        // Stella's merges (BUILTIN_MERGE_CONFIG in node-shared/app-source/git.ts).
-        var args = ["-c", "core.attributesFile=/dev/null", "merge-tree", "--write-tree"]
+        // Git's own merge only: a merge driver from the user's global gitattributes (mergiraf, say) or merge.default
+        // stays out, as in Stella's merges (BUILTIN_MERGE_CONFIG in node-shared/app-source/git.ts).
+        var args = ["-c", "core.attributesFile=/dev/null", "-c", "merge.default=text", "merge-tree", "--write-tree"]
         if let base { args += ["--merge-base", base] }
         args += [ours, theirs]
         guard let result = try? git.raw(args, cwd: paths.app), result.code == 0,

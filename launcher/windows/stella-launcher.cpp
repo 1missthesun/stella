@@ -5158,6 +5158,34 @@ static wstring gitPathHere(const string &printed) {
     return absolute ? path : P.app() + L"\\" + path;
 }
 
+// Puts git's names for a merge's copies of a file (".merge_file_" and six characters, at the checkout's root) in
+// the checkout's own .git/info/exclude, keeping what is there: copies a merge left never read as changes made
+// outside Stella, whatever version is checked out (excludeMergeTemps in node-shared/app-source/git.ts).
+static void excludeMergeTemps() {
+    static const string line = "/.merge_file_??????";
+    try {
+        wstring path = gitPathHere(gGit->run({"rev-parse", "--git-path", "info/exclude"}, P.app()));
+        string text;
+        if (!readFile(path, text)) text.clear();
+        size_t at = 0;
+        while (at <= text.size()) {
+            size_t end = text.find('\n', at);
+            string one = text.substr(at, end == string::npos ? string::npos : end - at);
+            while (!one.empty() && (one.back() == '\r' || one.back() == ' ' || one.back() == '\t')) one.pop_back();
+            if (one == line) return;
+            if (end == string::npos) break;
+            at = end + 1;
+        }
+        mkdirs(parentDir(path));
+        string joined = text + (text.empty() || text.back() == '\n' ? "" : "\n") + line + "\n";
+        if (!writeFileAtomic(path, joined)) LOG("verify: could not exclude git's merge copies (error %lu)", GetLastError());
+    } catch (const LauncherError &e) {
+        LOG("verify: could not exclude git's merge copies: %s", e.message.c_str());
+    } catch (const std::exception &e) {
+        LOG("verify: could not exclude git's merge copies: %s", e.what());
+    }
+}
+
 static wstring applyJournalPath() {
     return gitPathHere(gGit->run({"rev-parse", "--git-common-dir"}, P.app())) + L"\\stella-apply-journal.json";
 }
@@ -6355,9 +6383,11 @@ static string refCommit(const string &ref) {
 // A merge of two commits as a tree when it is clean, else "". With a base, the changes
 // from base to theirs go onto ours.
 static string cleanMergeTree(const string &base, const string &ours, const string &theirs) {
-    // Git's own merge only: a merge driver from the user's global gitattributes (mergiraf, say) stays out, as in
-    // Stella's merges (BUILTIN_MERGE_CONFIG in node-shared/app-source/git.ts). Git for Windows reads /dev/null as NUL.
-    vector<string> args = {"-c", "core.attributesFile=/dev/null", "merge-tree", "--write-tree"};
+    // Git's own merge only: a merge driver from the user's global gitattributes (mergiraf, say) or merge.default
+    // stays out, as in Stella's merges (BUILTIN_MERGE_CONFIG in node-shared/app-source/git.ts). Git for Windows reads
+    // /dev/null as NUL.
+    vector<string> args = {"-c", "core.attributesFile=/dev/null", "-c", "merge.default=text", "merge-tree",
+                           "--write-tree"};
     if (!base.empty()) {
         args.push_back("--merge-base");
         args.push_back(base);
@@ -6736,7 +6766,9 @@ static void catchUpStuckUpdate() {
     if (gGit->raw({"merge-base", "--is-ancestor", head, tip}, app).code == 0) {
         to = tip;
     } else {
-        CmdResult merged = gGit->raw({"-c", "core.attributesFile=/dev/null", "merge-tree", "--write-tree", head, tip}, app);
+        CmdResult merged = gGit->raw(
+            {"-c", "core.attributesFile=/dev/null", "-c", "merge.default=text", "merge-tree", "--write-tree", head, tip},
+            app);
         if (merged.code != 0) {
             LOG("catch-up: %s and the published %s don't merge cleanly; leaving it to Stella", short12(head).c_str(),
                 short12(tip).c_str());
@@ -8035,6 +8067,7 @@ static wstring prepareForLaunch() {
     // Stella's own move of the checkout, cut short, is settled first: never shown as a change made
     // outside Stella, never kept as a mix of two versions.
     settleInterruptedMove();
+    excludeMergeTemps();
     if (outsideChanges(gOutside)) {
         LOG("verify: %zu file(s) changed outside Stella since the last signed version (HEAD %s, tree %s)",
             gOutside.files.size(), short12(gOutside.head).c_str(), short12(gOutside.tree).c_str());

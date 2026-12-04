@@ -50,6 +50,7 @@ import {
 import {
   BUILTIN_MERGE_CONFIG,
   DRAFT_REF_PREFIX,
+  excludeMergeTemps,
   git,
   gitRaw,
   isAncestor,
@@ -816,6 +817,15 @@ export class AppSourceService {
       }, TIDY_PACKAGES_DELAY_MS);
       tidy.unref?.();
       this.timers.push(tidy);
+    }
+    // Copies a merge left in the checkout never read as changes made outside Stella, for this launcher too.
+    if (this.options.installed) {
+      const dir = this.options.stellaAppDir;
+      this.queue = this.queue.then(() =>
+        excludeMergeTemps(dir).catch((error: unknown) =>
+          this.options.log("app-source.merge-temps-exclude-failed", { message: errorMessage(error) }),
+        ),
+      );
     }
     // An apply the last run left unfinished is settled before anything else moves or publishes this checkout.
     if (this.options.installed && !options.skipLaunchSettle) {

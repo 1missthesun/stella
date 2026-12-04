@@ -1527,6 +1527,46 @@ static char *newest_signed_ancestor(const char *head) {
     return found;
 }
 
+/* Puts git's names for a merge's copies of a file (".merge_file_" and six characters, at the checkout's root) in
+ * the checkout's own .git/info/exclude, keeping what is there: copies a merge left never read as changes made
+ * outside Stella, whatever version is checked out (excludeMergeTemps in node-shared/app-source/git.ts). */
+static void exclude_merge_temps(void) {
+    static const char line[] = "/.merge_file_??????";
+    char *printed = GIT("rev-parse", "--git-path", "info/exclude"), *path, *dir, *slash, *text, *joined;
+    const char *p;
+    size_t len = 0;
+    int found = 0;
+    if (!printed) {
+        LOG("verify: could not exclude git's merge copies: %s", last_error());
+        return;
+    }
+    path = printed[0] == '/' ? xstrdup(printed) : xasprintf("%s/%s", P.app, printed);
+    free(printed);
+    text = read_file(path, &len);
+    if (!text) text = xstrdup("");
+    for (p = text; *p;) {
+        const char *end = strchr(p, '\n');
+        size_t n = end ? (size_t)(end - p) : strlen(p);
+        while (n > 0 && (p[n - 1] == '\r' || p[n - 1] == ' ' || p[n - 1] == '\t')) n--;
+        if (n == sizeof(line) - 1 && memcmp(p, line, n) == 0) { found = 1; break; }
+        if (!end) break;
+        p = end + 1;
+    }
+    if (!found) {
+        dir = xstrdup(path);
+        slash = strrchr(dir, '/');
+        if (slash) *slash = 0;
+        mkdirs(dir, 0755);
+        free(dir);
+        joined = xasprintf("%s%s%s\n", text, text[0] && text[strlen(text) - 1] != '\n' ? "\n" : "", line);
+        if (write_file_atomic(path, joined, strlen(joined), 0644) != 0)
+            LOG("verify: could not exclude git's merge copies: %s", strerror(errno));
+        free(joined);
+    }
+    free(text);
+    free(path);
+}
+
 static char *working_tree(void) {
     char *index = GIT("rev-parse", "--git-path", "index"), *absolute, *scratch, *slash, *env, *added, *tree = NULL;
     if (!index) return NULL;
@@ -5224,13 +5264,13 @@ static char *ref_commit(const char *ref) {
 static char *clean_merge_tree(const char *base, const char *ours, const char *theirs) {
     CmdResult r;
     char *tree = NULL, *nl;
-    /* Git's own merge only: a merge driver from the user's global gitattributes (mergiraf, say) stays out, as in
-     * Stella's merges (BUILTIN_MERGE_CONFIG in node-shared/app-source/git.ts). */
-    int rc = base ? git_raw((const char *const[]){"-c", "core.attributesFile=/dev/null", "merge-tree", "--write-tree",
-                                                  "--merge-base", base, ours, theirs, NULL},
+    /* Git's own merge only: a merge driver from the user's global gitattributes (mergiraf, say) or merge.default
+     * stays out, as in Stella's merges (BUILTIN_MERGE_CONFIG in node-shared/app-source/git.ts). */
+    int rc = base ? git_raw((const char *const[]){"-c", "core.attributesFile=/dev/null", "-c", "merge.default=text",
+                                                  "merge-tree", "--write-tree", "--merge-base", base, ours, theirs, NULL},
                             P.app, NULL, &r)
-                  : git_raw((const char *const[]){"-c", "core.attributesFile=/dev/null", "merge-tree", "--write-tree",
-                                                  ours, theirs, NULL},
+                  : git_raw((const char *const[]){"-c", "core.attributesFile=/dev/null", "-c", "merge.default=text",
+                                                  "merge-tree", "--write-tree", ours, theirs, NULL},
                             P.app, NULL, &r);
     if (rc != 0) return NULL;
     if (r.code == 0) {
@@ -7963,6 +8003,7 @@ static char *prepare_for_launch_steps(void) {
     /* Stella's own move of the checkout, cut short, is settled first: never shown as a change made
      * outside Stella, never kept as a mix of two versions. */
     settle_interrupted_move();
+    exclude_merge_temps();
     outside_free(&g_outside);
     found = outside_changes(&g_outside);
     if (found < 0) {

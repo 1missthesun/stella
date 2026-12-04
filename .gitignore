@@ -13,8 +13,9 @@ docs/
 DEV-CONTEXT.md
 
 # git's copies of a file's three sides while a merge driver runs (deleted when it ends; left if git is killed
-# mid-merge). Never anyone's work, so they never read as changes made outside Stella.
-.merge_file_*
+# mid-merge). Never anyone's work, so they never read as changes made outside Stella. The app and the launchers
+# also put this line in .git/info/exclude, for checkouts on a version from before it was here.
+/.merge_file_??????
 
 /state/logs/
 **/state/logs/

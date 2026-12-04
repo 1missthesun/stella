@@ -4,6 +4,7 @@ import {
   ensurePrivateDirSync,
   writePrivateFileSync,
 } from "../shared/private-fs.js";
+import { telemetryOptInRequiredHere } from "./telemetry-opt-in-region.js";
 import {
   coerceRealtimeVoiceProvider,
   type RealtimeVoicePreferences,
@@ -94,6 +95,8 @@ export type LocalPreferences = {
    * off meanwhile), then "granted" or "declined". Null elsewhere, or before it was decided.
    */
   telemetryOptIn: TelemetryOptIn | null;
+  /** The account's telemetry was turned off only to hold it for the opt-in question: a yes turns it back on. */
+  telemetryAccountHeld: boolean;
   readAloudEnabled: boolean;
   companionEnabled: boolean;
   companionAnchor: { x: number; y: number } | null;
@@ -169,6 +172,7 @@ const DEFAULT_PREFERENCES: LocalPreferences = {
   telemetryAccountOffPending: false,
   anonymousCountsEnabled: null,
   telemetryOptIn: null,
+  telemetryAccountHeld: false,
   wakeWordEnabled: false,
   onboardingCompleted: false,
   wakeWordThreshold: 0.6,
@@ -317,6 +321,7 @@ const normalizeCurrentPreferences = (
     parsed.telemetryOptIn === "pending" || parsed.telemetryOptIn === "granted" || parsed.telemetryOptIn === "declined"
       ? parsed.telemetryOptIn
       : null,
+  telemetryAccountHeld: parsed.telemetryAccountHeld === true,
   wakeWordEnabled:
     typeof parsed.wakeWordEnabled === "boolean"
       ? parsed.wakeWordEnabled
@@ -824,75 +829,122 @@ export const getMessageSoundPreferences = (
 
 export type TelemetryOptIn = "pending" | "granted" | "declined";
 
+/**
+ * Optional telemetry waits for the user's yes: asked and not answered yet, or not asked yet on a computer in a
+ * place where it needs one (telemetry-opt-in-region.ts), even if that couldn't be written down.
+ */
+const optInHeld = (prefs: Pick<LocalPreferences, "telemetryOptIn">): boolean =>
+  prefs.telemetryOptIn === "pending" || (prefs.telemetryOptIn === null && telemetryOptInRequiredHere());
+
+export const getTelemetryOptInHeld = (stellaDataDir: string): boolean => {
+  try {
+    return optInHeld(loadLocalPreferences(stellaDataDir));
+  } catch {
+    return telemetryOptInRequiredHere();
+  }
+};
+
 export const getTelemetryEnabled = (stellaDataDir: string): boolean => {
   try {
     const prefs = loadLocalPreferences(stellaDataDir);
-    return prefs.telemetryOptIn !== "pending" && prefs.telemetryEnabled;
+    return !optInHeld(prefs) && prefs.telemetryEnabled;
   } catch {
-    return true;
+    return !telemetryOptInRequiredHere();
   }
 };
 
 export const getAnonymousCountsEnabled = (stellaDataDir: string): boolean => {
   try {
     const prefs = loadLocalPreferences(stellaDataDir);
-    return prefs.telemetryOptIn !== "pending" && (prefs.anonymousCountsEnabled ?? prefs.telemetryEnabled);
+    return !optInHeld(prefs) && (prefs.anonymousCountsEnabled ?? prefs.telemetryEnabled);
   } catch {
     return false;
   }
 };
 
-/** Turning one switch on while the opt-in question waits answers it for that switch only. */
+/** Whether either switch is on as the user left it (before any opt-in hold): only then is the question worth asking. */
+export const getTelemetryWanted = (stellaDataDir: string): boolean => {
+  try {
+    const prefs = loadLocalPreferences(stellaDataDir);
+    return prefs.telemetryEnabled || (prefs.anonymousCountsEnabled ?? prefs.telemetryEnabled);
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * Turning counts on while the opt-in question waits answers yes for counts only: diagnostics, and the account's
+ * telemetry, are turned off.
+ */
 export const setAnonymousCountsEnabled = (
   stellaDataDir: string,
   enabled: boolean,
 ): boolean => {
   const prefs = updateLocalPreferences(stellaDataDir, (current) =>
-    enabled && current.telemetryOptIn === "pending"
-      ? { anonymousCountsEnabled: true, telemetryEnabled: false, telemetryOptIn: "granted" }
+    enabled && optInHeld(current)
+      ? {
+          anonymousCountsEnabled: true,
+          telemetryEnabled: false,
+          telemetryAccountOffPending: true,
+          telemetryAccountHeld: false,
+          telemetryOptIn: "granted",
+        }
       : { anonymousCountsEnabled: enabled },
   );
-  return prefs.telemetryOptIn !== "pending" && prefs.anonymousCountsEnabled === true;
+  return !optInHeld(prefs) && prefs.anonymousCountsEnabled === true;
 };
 
-export const getTelemetryOptIn = (stellaDataDir: string): TelemetryOptIn | null => {
-  try {
-    return loadLocalPreferences(stellaDataDir).telemetryOptIn;
-  } catch {
-    return null;
-  }
+/**
+ * The answer to the opt-in question, taken only while it waits (a second, stale answer changes nothing). Yes keeps
+ * both switches as they are and gives back the account's telemetry if it was held off for the question; no turns
+ * both off, and the account's.
+ */
+export const answerTelemetryOptIn = (
+  stellaDataDir: string,
+  allow: boolean,
+): { applied: boolean; restoreAccount: boolean } => {
+  let applied = false;
+  let restoreAccount = false;
+  updateLocalPreferences(stellaDataDir, (current) => {
+    if (!optInHeld(current)) return null;
+    applied = true;
+    restoreAccount = allow && current.telemetryAccountHeld;
+    return allow
+      ? { telemetryOptIn: "granted", telemetryAccountHeld: false }
+      : {
+          telemetryOptIn: "declined",
+          anonymousCountsEnabled: false,
+          telemetryEnabled: false,
+          telemetryAccountOffPending: true,
+          telemetryAccountHeld: false,
+        };
+  });
+  return { applied, restoreAccount };
 };
 
-/** The answer to the opt-in question: yes keeps both switches as they are; no turns both off. */
-export const answerTelemetryOptIn = (stellaDataDir: string, allow: boolean): void => {
-  updateLocalPreferences(stellaDataDir, (current) =>
-    current.telemetryOptIn !== "pending"
-      ? null
-      : allow
-        ? { telemetryOptIn: "granted" }
-        : {
-            telemetryOptIn: "declined",
-            anonymousCountsEnabled: false,
-            telemetryEnabled: false,
-            telemetryAccountOffPending: true,
-          },
-  );
+/** The account's telemetry was turned off to hold it for the opt-in question (TelemetryPreferenceBridge). */
+export const noteTelemetryAccountHeld = (stellaDataDir: string): void => {
+  updateLocalPreferences(stellaDataDir, (current) => (optInHeld(current) ? { telemetryAccountHeld: true } : null));
 };
 
 export type TelemetryState = {
   enabled: boolean;
   accountOffPending: boolean;
+  /** Waiting for the opt-in answer: the account's choice isn't mirrored here meanwhile. */
+  held?: boolean;
 };
 
 export const getTelemetryState = (stellaDataDir: string): TelemetryState => {
   try {
     const prefs = loadLocalPreferences(stellaDataDir);
+    const held = optInHeld(prefs);
     return {
-      enabled: prefs.telemetryOptIn !== "pending" && prefs.telemetryEnabled,
+      enabled: !held && prefs.telemetryEnabled,
       accountOffPending: prefs.telemetryAccountOffPending,
+      held,
     };
   } catch {
-    return { enabled: true, accountOffPending: false };
+    return { enabled: !telemetryOptInRequiredHere(), accountOffPending: false };
   }
 };
 
@@ -903,20 +955,23 @@ export const setTelemetryEnabled = (
 ): TelemetryState => {
   const accountOffPending = !enabled && options.accountOffPending === true;
   const prefs = updateLocalPreferences(stellaDataDir, (current) =>
-    options.mirrorAccount && enabled && current.telemetryAccountOffPending
+    // The account's choice isn't mirrored while the opt-in question waits (it would answer it).
+    options.mirrorAccount && (optInHeld(current) || (enabled && current.telemetryAccountOffPending))
       ? null
       : {
           telemetryEnabled: enabled,
           telemetryAccountOffPending: accountOffPending,
-          // Turned on by the user while the opt-in question waits: a yes for this switch only.
-          ...(enabled && !options.mirrorAccount && current.telemetryOptIn === "pending"
-            ? { telemetryOptIn: "granted" as const, anonymousCountsEnabled: false }
+          // Turned on by the user while the opt-in question waits: a yes for diagnostics only.
+          ...(enabled && !options.mirrorAccount && optInHeld(current)
+            ? { telemetryOptIn: "granted" as const, anonymousCountsEnabled: false, telemetryAccountHeld: false }
             : {}),
         },
   );
+  const held = optInHeld(prefs);
   return {
-    enabled: prefs.telemetryOptIn !== "pending" && prefs.telemetryEnabled,
+    enabled: !held && prefs.telemetryEnabled,
     accountOffPending: prefs.telemetryAccountOffPending,
+    held,
   };
 };
 

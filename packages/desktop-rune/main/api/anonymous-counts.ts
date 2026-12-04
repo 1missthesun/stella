@@ -2,7 +2,6 @@ import type { AnonymousCountRequest } from "@stella/contracts/telemetry/anonymou
 import type { AnonymousCounts } from "../observability/anonymous-counts.js";
 import type { InstallSource } from "../services/install-source.js";
 import { osLabel, releaseLabel } from "../observability/release-info.js";
-import { answerTelemetryOptIn, getTelemetryOptIn } from "@stella/node-shared/preferences/local-preferences";
 import { subscribe } from "./define.js";
 import { telemetryOptInChanged } from "./events.js";
 
@@ -25,16 +24,8 @@ export const createAnonymousCountsApi = (options: AnonymousCountsApiOptions) => 
     }),
     getInstallGuide: () => options.installSource.guide(),
     /** Ask now whether optional telemetry may go: only where it needs a yes first, and once it could go. */
-    getTelemetryOptIn: () => {
-      const dir = options.getStellaAppDir();
-      return { ask: Boolean(dir) && getTelemetryOptIn(dir!) === "pending" && options.counts.couldSend() };
-    },
-    answerTelemetryOptIn: async (allow: boolean) => {
-      const dir = options.getStellaAppDir();
-      if (!dir) return;
-      answerTelemetryOptIn(dir, allow === true);
-      await options.counts.optInAnswered(allow === true);
-    },
+    getTelemetryOptIn: () => ({ ask: options.counts.askOptIn() }),
+    answerTelemetryOptIn: (allow: boolean) => options.counts.optInAnswered(allow === true),
     onTelemetryOptInChanged: subscribe(telemetryOptInChanged),
   },
 });

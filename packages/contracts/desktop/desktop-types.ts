@@ -5,6 +5,8 @@ import type { RealtimeVoicePreferences } from "../local-preferences.js";
 export type DesktopTelemetryState = {
   enabled: boolean;
   accountOffPending: boolean;
+  /** Waiting for the opt-in answer (EU/EEA, UK, Korea, China, Québec): the account's choice isn't mirrored meanwhile. */
+  held?: boolean;
 };
 
 export type DesktopAnonymousCountsState = {

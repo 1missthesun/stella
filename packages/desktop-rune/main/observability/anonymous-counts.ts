@@ -48,7 +48,11 @@ import {
   getOnboardingCompleted,
   loadLocalPreferences,
   setAnonymousCountsEnabled,
+  answerTelemetryOptIn,
+  getTelemetryOptInHeld,
+  getTelemetryWanted,
 } from "@stella/node-shared/preferences/local-preferences";
+import { telemetryOptInRequiredHere } from "@stella/node-shared/preferences/telemetry-opt-in-region";
 import { gitRaw } from "@stella/node-shared/app-source/git.js";
 import { releaseLabel } from "./release-info.js";
 import { ensureInstallIdentity } from "./install-identity.js";
@@ -325,7 +329,8 @@ export const readAnonymousCountsConsent = (stellaDataDir: string): "on" | "off" 
   try {
     text = readFileSync(path.join(stellaDataDir, "preferences.json"), "utf8");
   } catch (error) {
-    return errorCode(error) === "ENOENT" ? "on" : "unknown";
+    if (errorCode(error) !== "ENOENT") return "unknown";
+    return telemetryOptInRequiredHere() ? "off" : "on";
   }
   let parsed: unknown;
   try {
@@ -337,6 +342,7 @@ export const readAnonymousCountsConsent = (stellaDataDir: string): "on" | "off" 
   const prefs = parsed as { anonymousCountsEnabled?: unknown; telemetryEnabled?: unknown; telemetryOptIn?: unknown };
   // Waiting for a yes where telemetry needs one first (telemetry-opt-in.ts).
   if (prefs.telemetryOptIn === "pending") return "off";
+  if (prefs.telemetryOptIn !== "granted" && prefs.telemetryOptIn !== "declined" && telemetryOptInRequiredHere()) return "off";
   if (typeof prefs.anonymousCountsEnabled === "boolean") return prefs.anonymousCountsEnabled ? "on" : "off";
   return prefs.telemetryEnabled === false ? "off" : "on";
 };
@@ -664,7 +670,9 @@ export class AnonymousCounts {
   }
 
   /** The opt-in question was answered: a yes starts counting now; a no turns counts off as Settings does. */
-  async optInAnswered(allow: boolean): Promise<void> {
+  async optInAnswered(allow: boolean): Promise<{ restoreAccount: boolean }> {
+    const answer = answerTelemetryOptIn(this.options.stellaDataDirPath, allow);
+    if (!answer.applied) return { restoreAccount: false };
     if (allow) {
       this.syncLauncherMarker();
       this.start();
@@ -672,11 +680,18 @@ export class AnonymousCounts {
     } else {
       await this.setEnabled(false);
     }
+    this.options.onCouldSendChanged?.();
+    return { restoreAccount: answer.restoreAccount };
   }
 
-  /** Telemetry could go from here now, the user's answers aside (signed in, or using Stella's model). */
-  couldSend(): boolean {
-    return this.available() && this.options.eligibility.eligible();
+  /** Ask whether optional telemetry may go: only where it waits for a yes, and once it could go (signed in, or using Stella's model). */
+  askOptIn(): boolean {
+    return (
+      getTelemetryOptInHeld(this.options.stellaDataDirPath) &&
+      getTelemetryWanted(this.options.stellaDataDirPath) &&
+      this.available() &&
+      this.options.eligibility.eligible()
+    );
   }
 
   /** Counts may be written down and sent now (setting on, this install eligible, generation known). */

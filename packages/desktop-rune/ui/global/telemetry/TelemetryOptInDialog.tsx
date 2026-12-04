@@ -3,6 +3,7 @@ import { useLocalMode } from "../local-mode/local-mode.styles";
 import { useEffect, useState } from "react";
 import { useT } from "@/shared/i18n";
 import { wakeTelemetryAccountSync } from "@/features/cloud/TelemetryPreferenceBridge";
+import { backendClient } from "@/platform/backend/backend-client";
 
 /**
  * Where optional telemetry needs a yes first (main/observability/telemetry-opt-in.ts), asked once it could go:
@@ -21,7 +22,7 @@ export function TelemetryOptInDialog() {
     const check = () =>
       void Promise.resolve(system.getTelemetryOptIn())
         .then((state) => {
-          if (!cancelled && state?.ask) setOpen(true);
+          if (!cancelled) setOpen(Boolean(state?.ask));
         })
         .catch(() => undefined);
     check();
@@ -36,7 +37,9 @@ export function TelemetryOptInDialog() {
   const answer = async (allow: boolean) => {
     setBusy(true);
     try {
-      await window.desktop?.system?.answerTelemetryOptIn?.(allow);
+      const result = await window.desktop?.system?.answerTelemetryOptIn?.(allow);
+      // Yes gives back the account's telemetry if it was held off for this question; no turns it off.
+      if (result?.restoreAccount) await backendClient.call("preferences.set", { telemetryEnabled: true }).catch(() => undefined);
       if (!allow) wakeTelemetryAccountSync();
       setOpen(false);
     } catch {

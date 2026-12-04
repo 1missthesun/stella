@@ -39,6 +39,8 @@ function AccountTelemetryBridge() {
           const local = await system?.getTelemetryEnabled?.();
           if (cancelled || !local || local.enabled) return;
           await backendClient.call("preferences.set", { telemetryEnabled: false });
+          // Off only to wait for the opt-in answer: a yes turns the account back on.
+          if (local.held) await system?.noteTelemetryAccountHeld?.();
           return;
         }
         const state =

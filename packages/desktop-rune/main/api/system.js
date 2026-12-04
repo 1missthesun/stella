@@ -15,7 +15,7 @@ import { resolveBundleFrames } from "../source/bundle-stacks.js";
 import { rendererCacheDir } from "../source/renderer-protocol.js";
 import { exportDesktopDebugLogs, getDesktopDebugPaths } from "../observability/desktop-debug-logging.js";
 import { resolveLogPaths } from "@stella/node-shared/observability/log-paths";
-import { getLocalModelPreferences, getOnboardingCompleted, getPreventComputerSleep, getReadAloudEnabled, setReadAloudEnabled, getTelemetryState, setTelemetryEnabled, loadLocalPreferences, normalizeImageGenerationPreferences, normalizeCodexServiceTier, normalizeRealtimeVoicePreferences, setOnboardingCompleted, updateLocalModelPreferences, updateLocalModelPreferencesAt, updateLocalPreferences, } from "@stella/node-shared/preferences/local-preferences";
+import { getLocalModelPreferences, getOnboardingCompleted, getPreventComputerSleep, getReadAloudEnabled, setReadAloudEnabled, getTelemetryState, noteTelemetryAccountHeld, setTelemetryEnabled, loadLocalPreferences, normalizeImageGenerationPreferences, normalizeCodexServiceTier, normalizeRealtimeVoicePreferences, setOnboardingCompleted, updateLocalModelPreferences, updateLocalModelPreferencesAt, updateLocalPreferences, } from "@stella/node-shared/preferences/local-preferences";
 import { coerceAgentRuntimeEngine } from "@stella/contracts/agent-engine";
 import { normalizeReasoningEffortLevel } from "@stella/contracts/reasoning-effort";
 import { listChatGptModels } from "@stella/contracts/chatgpt-siwc-flows";
@@ -925,6 +925,12 @@ export const createSystemApi = (options) => {
                 if (!stellaAppDir)
                     return { enabled: true, accountOffPending: false };
                 return getTelemetryState(stellaAppDir);
+            },
+            /** The account's telemetry was turned off only to hold it for the opt-in question. */
+            noteTelemetryAccountHeld: () => {
+                const stellaAppDir = options.getStellaAppDir();
+                if (stellaAppDir)
+                    noteTelemetryAccountHeld(stellaAppDir);
             },
             /** @type {(enabled: boolean, setOptions?: { accountOffPending?: boolean; mirrorAccount?: boolean }) => DesktopTelemetryState | Promise<DesktopTelemetryState>} */
             setTelemetryEnabled: async (enabled, setOptions) => {

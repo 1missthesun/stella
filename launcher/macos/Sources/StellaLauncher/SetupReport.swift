@@ -184,6 +184,8 @@ final class SetupReport {
             return missing ? .on : .unsure
         }
         guard let prefs = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return .unsure }
+        // Waiting for the user's yes where telemetry needs one first (the app asks).
+        if let optIn = prefs["telemetryOptIn"] as? String, optIn != "granted" { return .off }
         if let on = prefs["anonymousCountsEnabled"] as? Bool { return on ? .on : .off }
         if let on = prefs["telemetryEnabled"] as? Bool { return on ? .on : .off }
         return .on

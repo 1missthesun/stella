@@ -7258,6 +7258,9 @@ static int setupCountsState() {
         const mj_value *v = mj_get(prefs, "anonymousCountsEnabled");
         if (!v || v->type != MJ_BOOL) v = mj_get(prefs, "telemetryEnabled");
         if (v && v->type == MJ_BOOL && !v->boolean) state = SetupCountsOff;
+        // Waiting for the user's yes where telemetry needs one first (the app asks).
+        v = mj_get(prefs, "telemetryOptIn");
+        if (v && v->type == MJ_STRING && strcmp(v->string, "granted")) state = SetupCountsOff;
     }
     mj_free(prefs);
     return state;

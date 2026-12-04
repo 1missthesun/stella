@@ -1067,6 +1067,7 @@
       },
       "welcomeDescription": "メールでサインインして Stella を使い始めましょう。",
       "welcomeSub": "スマホでもStellaを使えて、すべてのデバイスで同期されます。",
+      "welcomeSubWeb": "無料、カード登録は不要です。",
       "welcomeTitle": "Stella へようこそ"
     },
     "integrations": {

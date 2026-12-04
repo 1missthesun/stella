@@ -1076,6 +1076,7 @@
       },
       "welcomeDescription": "Sign in with your email to start using Stella.",
       "welcomeSub": "Use Stella on your phone and keep everything in sync across your devices.",
+      "welcomeSubWeb": "Free to use, no card needed.",
       "welcomeTitle": "Welcome to Stella"
     },
     "integrations": {

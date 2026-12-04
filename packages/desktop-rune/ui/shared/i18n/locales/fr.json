@@ -1085,6 +1085,7 @@
       },
       "welcomeDescription": "Connectez-vous avec votre e-mail pour commencer à utiliser Stella.",
       "welcomeSub": "Utilisez Stella sur votre téléphone et gardez tout synchronisé sur vos appareils.",
+      "welcomeSubWeb": "Gratuit, sans carte bancaire.",
       "welcomeTitle": "Bienvenue dans Stella"
     },
     "integrations": {

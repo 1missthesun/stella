@@ -1067,6 +1067,7 @@
       },
       "welcomeDescription": "ลงชื่อเข้าใช้ด้วยอีเมลของคุณเพื่อเริ่มใช้ Stella",
       "welcomeSub": "ใช้ Stella บนโทรศัพท์ของคุณ และซิงค์ทุกอย่างให้ตรงกันในทุกอุปกรณ์",
+      "welcomeSubWeb": "ฟรี ไม่ต้องใช้บัตร",
       "welcomeTitle": "ยินดีต้อนรับสู่ Stella"
     },
     "integrations": {

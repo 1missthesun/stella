@@ -1076,6 +1076,7 @@
       },
       "welcomeDescription": "Logga in med din e-post för att börja använda Stella.",
       "welcomeSub": "Använd Stella på mobilen och håll allt synkat mellan dina enheter.",
+      "welcomeSubWeb": "Gratis, inget kort behövs.",
       "welcomeTitle": "Välkommen till Stella"
     },
     "integrations": {

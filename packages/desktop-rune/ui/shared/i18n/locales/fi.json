@@ -1076,6 +1076,7 @@
       },
       "welcomeDescription": "Kirjaudu sisään sähköpostillasi aloittaaksesi Stellan käytön.",
       "welcomeSub": "Käytä Stellaa puhelimellasi ja pidä kaikki ajan tasalla kaikilla laitteillasi.",
+      "welcomeSubWeb": "Ilmainen, eikä korttia tarvita.",
       "welcomeTitle": "Tervetuloa Stellaan"
     },
     "integrations": {

@@ -1067,6 +1067,7 @@
       },
       "welcomeDescription": "用你的邮箱登录即可开始使用 Stella。",
       "welcomeSub": "在手机上也能使用 Stella，所有设备保持同步。",
+      "welcomeSubWeb": "免费使用，无需绑定银行卡。",
       "welcomeTitle": "欢迎使用 Stella"
     },
     "integrations": {

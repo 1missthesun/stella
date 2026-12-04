@@ -101,7 +101,7 @@ function WebAuthMethods() {
     <>
       <col {...s.authDialogHero}>
         <T {...tx(s.authDialogHero)} w="full" {...s.authDialogHeadline}>{t("global.auth.welcomeTitle")}</T>
-        <T {...tx(s.authDialogHero)} w="full" {...s.authDialogSub}>{t("global.auth.welcomeSub")}</T>
+        <T {...tx(s.authDialogHero)} w="full" {...s.authDialogSub}>{t("global.auth.welcomeSubWeb")}</T>
       </col>
       <GoogleAuthButton />
       <PasskeyAuthButton />

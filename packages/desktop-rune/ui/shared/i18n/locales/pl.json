@@ -1094,6 +1094,7 @@
       },
       "welcomeDescription": "Zaloguj się e-mailem, aby zacząć korzystać ze Stelli.",
       "welcomeSub": "Korzystaj ze Stelli na telefonie i miej wszystko zsynchronizowane na swoich urządzeniach.",
+      "welcomeSubWeb": "Za darmo, bez karty płatniczej.",
       "welcomeTitle": "Witamy w Stelli"
     },
     "integrations": {

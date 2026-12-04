@@ -1085,6 +1085,7 @@
       },
       "welcomeDescription": "Inicia sesión con tu correo para empezar a usar Stella.",
       "welcomeSub": "Usa Stella en tu móvil y mantén todo sincronizado en todos tus dispositivos.",
+      "welcomeSubWeb": "Gratis, sin tarjeta.",
       "welcomeTitle": "Te damos la bienvenida a Stella"
     },
     "integrations": {

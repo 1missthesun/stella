@@ -1067,6 +1067,7 @@
       },
       "welcomeDescription": "이메일로 로그인해 Stella를 사용해 보세요.",
       "welcomeSub": "휴대폰에서도 Stella를 쓰고 모든 기기에서 동기화하세요.",
+      "welcomeSubWeb": "무료이며 카드가 필요 없습니다.",
       "welcomeTitle": "Stella에 오신 것을 환영합니다"
     },
     "integrations": {

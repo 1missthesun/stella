@@ -82,6 +82,10 @@ import type {
   LocalHeartbeatUpsertInput,
 } from "@stella/contracts/scheduling";
 import { scheduleGoneText } from "@stella/contracts/agent-waiting";
+import {
+  attachmentContentType,
+  extensionForContentType,
+} from "@stella/contracts/attachment-content-type";
 import type {
   AgentMessageDeviceOutcome,
   AgentStopDeviceOutcome,
@@ -1442,9 +1446,15 @@ export class StellaRuntimeHost {
     for (let index = 0; index < attachments.length; index += 1) {
       const attachment = await this.readPlacedAttachment(attachments[index]!);
       const rawExtension = path.extname(attachment.name).toLowerCase();
+      // A pasted image has no name: its type names it, so Stella's tools there know it is one.
       const extension = /^\.[a-z0-9]{1,10}$/.test(rawExtension)
         ? rawExtension
-        : "";
+        : extensionForContentType(
+            attachmentContentType({
+              declared: attachment.contentType,
+              bytes: attachment.bytes.subarray(0, 16),
+            }),
+          );
       const drivePath = `execution-attachments/${scope}/${String(index + 1).padStart(2, "0")}${extension}`;
       // The path is this dispatch's attachment slot: a retry of the dispatch publishes it again there.
       const record = await uploadDriveFile(

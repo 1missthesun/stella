@@ -30,6 +30,10 @@ import * as RunnerCell from "./session/runner-cell.js";
 import * as RunnerHandle from "./session/runner.js";
 import type * as AgentRuns from "./session/agent-runs.js";
 import type { WorkerInitializationState } from "./types.js";
+import {
+  getConnectorTokenStoreBroker,
+  setConnectorTokenStoreBroker,
+} from "../../kernel/connectors/token-store-broker.js";
 
 const makeLazyAgentRuns = (args: {
   hostBus: HostBus.Interface;
@@ -385,7 +389,10 @@ export const make = (deps: {
         );
         const brokerFinalizers: SessionStorage.SessionFinalizer[] = [];
         const cliBridgeFinalizers: SessionStorage.SessionFinalizer[] = [];
-        const [brokers, cliBridge] = await Promise.all([
+        const tokenStoreBrokerBefore = getConnectorTokenStoreBroker();
+        // Wait for both parallel branches to settle while still holding withSessionLock so
+        // neither branch can leak a listener or mutate global broker hooks after lock release.
+        const [brokersResult, cliBridgeResult] = await Promise.allSettled([
           timedAsync("layerBrokers", () =>
             CredentialBrokers.make({
               hostBus,
@@ -401,8 +408,26 @@ export const make = (deps: {
             }),
           ),
         ]);
+        const ownedTokenStoreBroker = getConnectorTokenStoreBroker();
+        if (ownedTokenStoreBroker && ownedTokenStoreBroker !== tokenStoreBrokerBefore) {
+          addFinalizer(() => {
+            if (getConnectorTokenStoreBroker() === ownedTokenStoreBroker) {
+              setConnectorTokenStoreBroker(null);
+            }
+          });
+        }
+        // Always adopt all acquired finalizers in deterministic LIFO order (brokers first,
+        // then cliBridge so cliBridge stops before global broker hooks clear).
         for (const finalizer of brokerFinalizers) addFinalizer(finalizer);
         for (const finalizer of cliBridgeFinalizers) addFinalizer(finalizer);
+        if (brokersResult.status === "rejected") {
+          throw brokersResult.reason;
+        }
+        if (cliBridgeResult.status === "rejected") {
+          throw cliBridgeResult.reason;
+        }
+        const brokers = brokersResult.value;
+        const cliBridge = cliBridgeResult.value;
         const runner = timedSync("layerRunnerHandle", () =>
           RunnerHandle.make({
             hostBus,

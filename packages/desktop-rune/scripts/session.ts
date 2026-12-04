@@ -74,7 +74,7 @@ import { chmodSync, closeSync, cpSync, existsSync, fstatSync, lstatSync, mkdirSy
 import os from "node:os";
 import path from "node:path";
 import { borrowClaudeLogin, ensureSway, installedAppSharingGit, isolatedXdgEnv, realUserHome, removeBorrowedClaudeLogin } from "../../../.agents/skills/verify-stella/cli/isolation.mjs";
-import { pinnedBunVersion, stellaBun } from "../host/services/stella-bun";
+import { launcherRoot, pinnedBunVersion, stellaBun } from "../host/services/stella-bun";
 import { carrying, descendants, installedStellaPaths, mentions, type Proc, processTable, protectedFrom, same } from "./process-table";
 import { forceRemove, markRunDir, runDirFor, sweepDeadRuns } from "./run-dirs";
 import { noteSinkSurvivors, openRunSink, releaseRunSink } from "./run-sink";
@@ -394,8 +394,11 @@ const homeToolFolders = (realHome: string, pathList: string, { guarded = [], nam
   for (const entry of named) if (entry && existsSync(entry)) add(fromHarness, entry);
   const shared: string[] = [...fromHarness].filter((entry) => entry !== realHome);
   const refused: string[] = [...fromHarness].filter((entry) => entry === realHome);
+  // Stella's own runtimes (git, Bun) are tools wherever the launcher keeps them (on macOS inside ~/Library).
+  const runtimes = canonicalPath(path.join(launcherRoot(), "runtimes"));
   for (const entry of fromPath) {
-    if (entry === realHome || blocked.some((root) => isUnder(root)(entry) || isUnder(entry)(root))) refused.push(entry);
+    if (isUnder(runtimes)(entry) && entry !== runtimes) shared.push(entry);
+    else if (entry === realHome || blocked.some((root) => isUnder(root)(entry) || isUnder(entry)(root))) refused.push(entry);
     else shared.push(entry);
   }
   // Anything inside another shared folder comes with it.

@@ -29,7 +29,7 @@ import {
   runsOn,
 } from "./resident-context.ts";
 import type { StellaAccountState, StellaAgentPromptId, StellaContextSources } from "./context.ts";
-import { SLIM_WORKER_PROMPT } from "./slim-worker-prompt.ts";
+import { SLIM_WORKER_PROMPT, SLIM_WORKER_PROMPT_TOOLS } from "./slim-worker-prompt.ts";
 import { rulesDoc, standingRulesSection, startupDoc } from "./standing-rules.ts";
 
 export const STELLA_PROMPT_EXTENSION = "stella-prompt";
@@ -143,7 +143,13 @@ export function stellaPromptExtension(sources: StellaContextSources, imageBudget
       "preamble",
       async (input, context) => {
         const agent = await role(input, context);
-        if (agent.agentType !== "orchestrator" && slimWorkerHarness()) return SLIM_WORKER_PROMPT;
+        if (agent.agentType !== "orchestrator" && slimWorkerHarness()) {
+          const tools = stellaPromptTools(SLIM_WORKER_PROMPT_TOOLS, {
+            history: (await sources.codeHistory?.(agent.agentType, context)) ?? false,
+            memory: false,
+          });
+          return renderStellaPrompt(SLIM_WORKER_PROMPT, { env: sources.env, tools });
+        }
         const source = await sources.agentPrompt(promptIdFor(agent), context);
         if (source === undefined) return undefined;
         const memoryOn = agent.agentType === "orchestrator" && (await memory(context)).enabled;

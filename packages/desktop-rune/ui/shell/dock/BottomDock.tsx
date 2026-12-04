@@ -469,9 +469,12 @@ export const LeftGlassRail = memo(function LeftGlassRail() {
   const searchMaxH = useViewport((_, h) => Math.min(440, h - 140), openMenu === "search");
   const expanded = openMenu !== null || (near && !hoverHeld);
 
+  /** Whether the zone has said the pointer is on it since the rail closed its menu (see `closeMenuFromRail`). */
+  const heldSeen = useRef(false);
   const onZoneHover = useCallback((inside: boolean) => {
     setNear(inside);
-    if (!inside) setHoverHeld(false);
+    if (inside) heldSeen.current = true;
+    else setHoverHeld(false);
   }, []);
 
   useEffect(() => {
@@ -504,7 +507,21 @@ export const LeftGlassRail = memo(function LeftGlassRail() {
   const closeMenuFromRail = useCallback(() => {
     closeMenu();
     setHoverHeld(true);
+    heldSeen.current = false;
   }, [closeMenu]);
+
+  // The zone was inert under the menu, so it only says the pointer is on it once the menu is gone. If it never
+  // does, the pointer had already left: no leave will come to end the hold, so end it here.
+  useEffect(() => {
+    if (!hoverHeld) return;
+    const check = setTimeout(() => {
+      if (!heldSeen.current) {
+        setHoverHeld(false);
+        setNear(false);
+      }
+    }, 250);
+    return () => clearTimeout(check);
+  }, [hoverHeld]);
 
   const toggleMenu = useCallback((id: RailMenu) => {
     setOpenMenu((current) => {
@@ -609,6 +626,8 @@ export const LeftGlassRail = memo(function LeftGlassRail() {
         id="left-rail-proximity"
         absolute={{ left: RAIL_LEFT - RAIL_PROXIMITY, top: top - RAIL_PROXIMITY }}
         pad={RAIL_PROXIMITY}
+        // Held slim, the zone keeps its wide reach, so the pointer leaving it is a real leave wherever it was.
+        w={hoverHeld ? RAIL_EXPANDED_W + RAIL_PROXIMITY * 2 : undefined}
         raise={3}
         noWindowDrag
         onHover={onZoneHover}

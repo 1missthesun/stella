@@ -2,8 +2,8 @@
 
 import { build } from "esbuild";
 import { createHash } from "node:crypto";
-import { mkdir, rm, writeFile } from "node:fs/promises";
-import { builtinModules } from "node:module";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { builtinModules, createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
@@ -147,6 +147,24 @@ const lazySucrasePlugin = {
   },
 };
 
+// TypeScript stays external, but the view type checker's ES5 lib (packages/views/src/kit-texts.js) is
+// a text import of one of its files: left external, the sandbox's runtime loads that .d.ts as a module
+// ("Missing 'default' export"), so every cloud task's `view` call failed. Inline it as text.
+const typescriptLibTextPlugin = {
+  name: "typescript-lib-text",
+  setup(buildApi) {
+    const require = createRequire(path.join(repoRoot, "packages/views/package.json"));
+    buildApi.onResolve({ filter: /^typescript\/lib\/[\w.]+\.d\.ts$/ }, (args) => ({
+      path: require.resolve(args.path),
+      namespace: "typescript-lib-text",
+    }));
+    buildApi.onLoad({ filter: /.*/, namespace: "typescript-lib-text" }, async (args) => ({
+      contents: await readFile(args.path, "utf8"),
+      loader: "text",
+    }));
+  },
+};
+
 export const buildSandboxCode = async ({
   assetsDirectory = sandboxCodeAssetsDirectory,
 } = {}) => {
@@ -171,7 +189,7 @@ export const buildSandboxCode = async ({
     sourcemap: false,
     write: false,
     logLevel: "warning",
-    plugins: [lazySucrasePlugin],
+    plugins: [lazySucrasePlugin, typescriptLibTextPlugin],
   });
 
   const entries = [

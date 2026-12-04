@@ -1136,7 +1136,7 @@ export class OwnerGate extends OwnerGateCloudDispatch {
   async closeOwner(): Promise<{ pending: string[] }> {
     await this.billingWrite((ctx) => beginOwnerPurge(ctx, "delete"));
     await this.closeBilling();
-    await this.ownerStore().runDueJobs();
+    await this.drainDueJobsSerialized(() => this.ownerStore().runDueJobs());
     const store = this.ownerStore();
     const { purge } = readOwnerState(store.context(null).db);
     store.flush();
@@ -3384,7 +3384,7 @@ export class OwnerGate extends OwnerGateCloudDispatch {
       }
       await this.expirePresence(now);
       await this.expireDispatches(now);
-      await this.ownerStore().onAlarm(now);
+      await this.drainDueJobsSerialized(() => this.ownerStore().onAlarm(now));
       const pendingPolicy = await this.memoryPolicy().pending();
       this.pendingMemoryPolicyCache = pendingPolicy;
       if (pendingPolicy) {

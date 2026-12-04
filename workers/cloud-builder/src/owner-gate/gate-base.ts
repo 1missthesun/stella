@@ -614,17 +614,58 @@ export abstract class OwnerGateBase extends DurableObject<OwnerGateEnv> {
 
   protected invalidateAlarmAndPendingCaches(): void {}
 
-  protected async runDueJobsNow(name: string): Promise<void> {
+  private dueJobsDrain: Promise<void> | null = null;
+  private pendingSoonDrain: Promise<void> | null = null;
+  private pendingSoonRerun = false;
+
+  /**
+   * Serializes every `OwnerStore` due-job drain (`alarm()`, `runDueJobsNow()`, `closeOwner()`)
+   * on this Durable Object so two `runDueJobs()` batch loops never overlap and execute a
+   * snapshotted job twice.
+   */
+  protected async drainDueJobsSerialized<T>(run: () => Promise<T>): Promise<T> {
+    const prior = this.dueJobsDrain;
+    let release!: () => void;
+    const mine = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const tail = prior ? prior.then(() => mine) : mine;
+    this.dueJobsDrain = tail;
+    if (prior) await prior;
     try {
-      await this.ownerStore().runDueJobs();
-    } catch (error) {
-      log("error", "owner_jobs_soon_failed", {
-        name,
-        message: error instanceof Error ? error.message : String(error),
-      });
+      return await run();
     } finally {
-      await this.scheduleAlarm(Date.now());
+      release();
+      if (this.dueJobsDrain === tail) this.dueJobsDrain = null;
     }
+  }
+
+  protected runDueJobsNow(name: string): Promise<void> {
+    if (this.pendingSoonDrain) {
+      this.pendingSoonRerun = true;
+      return this.pendingSoonDrain;
+    }
+    let task: Promise<void> | null = null;
+    task = (async () => {
+      try {
+        do {
+          this.pendingSoonRerun = false;
+          await this.drainDueJobsSerialized(async () => {
+            await this.ownerStore().runDueJobs();
+          });
+        } while (this.pendingSoonRerun);
+      } catch (error) {
+        log("error", "owner_jobs_soon_failed", {
+          name,
+          message: error instanceof Error ? error.message : String(error),
+        });
+      } finally {
+        if (this.pendingSoonDrain === task) this.pendingSoonDrain = null;
+        await this.scheduleAlarm(Date.now());
+      }
+    })();
+    this.pendingSoonDrain = task;
+    return task;
   }
 
   protected async flushScheduledJobs(

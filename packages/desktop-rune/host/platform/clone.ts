@@ -34,7 +34,7 @@ function fastClone(value: unknown, depth: number): unknown {
     return out;
   }
   if (value instanceof Uint8Array) {
-    return Buffer.isBuffer(value) ? Buffer.from(value) : value.slice();
+    return typeof Buffer === "function" && Buffer.isBuffer(value) ? Buffer.from(value) : value.slice();
   }
   if (value instanceof Date) return new Date(value.getTime());
   return structuredClone(value);

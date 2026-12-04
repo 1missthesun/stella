@@ -10,7 +10,11 @@ export const now = () => performance.timeOrigin + performance.now();
 
 const OP = { CREATE: 1, PROPS: 2, APPEND: 4, INSERT: 5, REMOVE: 6, COMMIT: 9, CMD: 10, BLOB: 11, FREE_BLOB: 12, TEXT: 13, FREE_TEXT: 14 } as const;
 
-let buf = Buffer.allocUnsafe(1 << 16);
+const HAS_BUFFER = typeof Buffer === "function";
+const enc = HAS_BUFFER ? null : new TextEncoder();
+const allocBytes = (size: number): Uint8Array => (HAS_BUFFER ? Buffer.allocUnsafe(size) : new Uint8Array(size));
+
+let buf: Uint8Array = allocBytes(1 << 16);
 let view = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
 let len = 4;
 /** Offset up to which bytes in `buf` have already been accounted in `stats.bytes`. */
@@ -22,8 +26,8 @@ function ensure(n: number) {
   if (len + n <= buf.length) return;
   let size = buf.length * 2;
   while (size < len + n) size *= 2;
-  const next = Buffer.allocUnsafe(size);
-  buf.copy(next, 0, 0, len);
+  const next = allocBytes(size);
+  next.set(buf.subarray(0, len));
   buf = next;
   view = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
 }
@@ -44,11 +48,13 @@ const writeU32At = (target: Uint8Array, off: number, v: number) => {
 };
 const f64 = (v: number) => { ensure(8); view.setFloat64(len, v, true); len += 8; };
 function bytes(b: Uint8Array) { ensure(b.length); buf.set(b, len); len += b.length; }
-/** Writes a u32 length-prefixed UTF-8 string directly into `buf` without allocating a subarray. */
+/** Writes a u32 length-prefixed UTF-8 string directly into `buf` without allocating a subarray on Bun/Node. */
 function utf8U32(s: string) {
   const maxBytes = s.length * 3;
   ensure(4 + maxBytes);
-  const written = buf.write(s, len + 4, maxBytes, "utf8");
+  const written = HAS_BUFFER
+    ? (buf as Buffer).write(s, len + 4, maxBytes, "utf8")
+    : enc!.encodeInto(s, buf.subarray(len + 4)).written;
   writeU32At(buf, len, written);
   len += 4 + written;
 }
@@ -57,7 +63,7 @@ const typeBytes = new Map<string, Uint8Array>();
 function utf8U8(s: string) {
   let encoded = typeBytes.get(s);
   if (!encoded) {
-    const raw = Buffer.from(s, "utf8");
+    const raw = HAS_BUFFER ? Buffer.from(s, "utf8") : enc!.encode(s);
     encoded = new Uint8Array(1 + raw.length);
     encoded[0] = raw.length;
     encoded.set(raw, 1);
@@ -114,7 +120,7 @@ function resetBuf() {
   len = 4;
   accountedLen = 4;
   if (buf.length > (1 << 20)) {
-    buf = Buffer.allocUnsafe(1 << 16);
+    buf = allocBytes(1 << 16);
     view = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
   }
 }
@@ -129,12 +135,14 @@ function flushBufNow() {
   }
   const frame = buf.subarray(0, len);
   if (held) {
-    held.push(frame.slice());
+    // Buffer#slice() returns a view aliasing `buf`; Uint8Array.from() makes an owning copy so
+    // subsequent writes into `buf` never overwrite held frames before `releaseFrames()`.
+    held.push(Uint8Array.from(frame));
     if (len > EMPTY_COMMIT_FRAME) heldAt = now();
   } else {
     writeAll(frame);
+    stats.frames++;
   }
-  stats.frames++;
   resetBuf();
 }
 
@@ -142,7 +150,7 @@ function flushBufNow() {
 function joinFrames(q: Uint8Array[]): Uint8Array {
   let body = 0;
   for (let i = 0; i < q.length; i++) body += q[i]!.length - 4;
-  const all = Buffer.allocUnsafe(body + 4);
+  const all = allocBytes(body + 4);
   writeU32At(all, 0, body);
   let at = 4;
   for (let i = 0; i < q.length; i++) {
@@ -178,7 +186,13 @@ export function scheduleDirectCommit() {
 
 /** Keeps every frame back (in order) until `releaseFrames`, so the engine goes on showing what it has. */
 export function holdFrames() {
-  if (!held && len > 4) flushBufNow();
+  if (!held) {
+    if (pendingDirectCommit) {
+      pendingDirectCommit = false;
+      if (uncommittedOps) flushFrame(true);
+    }
+    if (len > 4) flushBufNow();
+  }
   held ??= [];
   heldAt = now();
 }
@@ -191,6 +205,7 @@ export function releaseFrames() {
   held = null;
   if (!q?.length) return;
   writeAll(q.length === 1 ? q[0]! : joinFrames(q));
+  stats.frames++;
 }
 
 /** Whether uncommitted tree/props ops are waiting for a commit. */
@@ -198,6 +213,7 @@ export const opsPending = () => uncommittedOps;
 
 /** Seals the pending ops as one frame (or appends them into the active task's single zero-copy frame). */
 export function flushFrame(commit = true) {
+  const swapCommit = commit && commitCtx.kind === 1;
   if (commit) {
     uncommittedOps = false;
     stats.commits++;
@@ -205,7 +221,7 @@ export function flushFrame(commit = true) {
     commitCtx.ack = 0; commitCtx.t0 = 0; commitCtx.kind = 0;
   }
   if (len === accountedLen) return;
-  if (taskScheduled && !held && len < (1 << 18)) {
+  if (taskScheduled && !held && !swapCommit && len < (1 << 18)) {
     // Account bytes synchronously for `/trace` and `/stats`; microtask seals & writes `buf` once with zero copies.
     stats.bytes += accountedLen === 4 ? len : len - accountedLen;
     accountedLen = len;
@@ -214,13 +230,20 @@ export function flushFrame(commit = true) {
   flushBufNow();
 }
 
-const IMMEDIATE_CMDS = new Set(["quit", "swapfx.begin", "swapfx.warm", "swapfx.cancel", "recStart", "recStop"]);
+const IMMEDIATE_CMDS = new Set(["quit", "swapfx.begin", "swapfx.warm", "swapfx.cancel", "recStart", "recStop", "view.restore"]);
 
 /** Sends an imperative command, coalescing with other commands/commits in the same task unless immediate. */
 export function command(v: Record<string, unknown>) {
+  const immediate = typeof v.cmd === "string" && IMMEDIATE_CMDS.has(v.cmd);
+  if (immediate && !held && pendingDirectCommit) {
+    pendingDirectCommit = false;
+    if (uncommittedOps) flushFrame(true);
+  }
   ops.cmd(v);
-  if (held || (typeof v.cmd === "string" && IMMEDIATE_CMDS.has(v.cmd))) {
-    flushFrame(false);
+  if (held || immediate) {
+    // Physical frame barrier (or isolated held copy while held) even if `taskScheduled` is true,
+    // so controls like `swapfx.begin` never coalesce into a subsequent `commitAsSwap` batch.
+    flushBufNow();
     return;
   }
   joinTask();
@@ -363,21 +386,17 @@ let batchRunner: (fn: () => void) => void = (fn) => fn();
 /** Registers React's `batchedUpdates` so contiguous non-discrete engine events share one batch. */
 export function setBatchRunner(fn: (fn: () => void) => void) { batchRunner = fn; }
 
-const SUPERSEDED_STATE = new Set(["layout", "scroll", "size", "visibleRows", "lines"]);
-const COALESCED_LAYOUT = new Set(["layout", "size"]);
-const DISCRETE_EV = new Set(["press", "doublePress", "dismiss", "input", "submit", "key", "keyRaw", "paste", "link", "linkContextMenu", "contextMenu", "dropFiles", "focus", "focusWithin", "selection"]);
+/** Pure geometry events (`window:resize`, `layout`, `size`) that often arrive in 2-3 rapid pipe
+ *  writes (<1 ms apart) for a single display frame and are safely replaceable within an
+ *  uninterrupted geometry run. Any other event (input, drag, scroll, hover, reply, lifecycle)
+ *  flushes pending geometry synchronously first so causal ordering is never crossed. */
+const isGeometryEvent = (e: EngineEvent): boolean =>
+  (e.t === "window" && e.kind === "resize") || (e.t === "ev" && (e.e === "layout" || e.e === "size"));
 
-const isBatchableStateEvent = (e: EngineEvent): boolean =>
-  (e.t === "ev" && !DISCRETE_EV.has(e.e)) || (e.t === "window" && e.kind === "resize");
-
-/** Geometry/layout events that often arrive in 2-3 rapid pipe writes (<1 ms apart) for a single frame. */
-const armsStateWindow = (e: EngineEvent): boolean =>
-  (e.t === "window" && e.kind === "resize") || (e.t === "ev" && COALESCED_LAYOUT.has(e.e));
-
-function stateCoalesceKey(e: EngineEvent): string | null {
-  if (e.t === "ev" && SUPERSEDED_STATE.has(e.e)) return `${e.n}:${e.e}`;
-  if (e.t === "window" && e.kind === "resize") return `w:${e.id ?? e.n}`;
-  return null;
+function geometryCoalesceKey(e: EngineEvent): string {
+  if (e.t === "ev") return e.e === "layout" ? `l:${e.n}` : `s:${e.n}`;
+  if (e.t === "window") return `w:${e.n}`;
+  return "";
 }
 
 export function dispatchEngineEvent(e: EngineEvent) {
@@ -430,98 +449,52 @@ export async function listen(extra?: (e: EngineEvent) => void) {
     dispatchEngineEvent(e);
     extra?.(e);
   };
-  /** Short (2 ms) coalescing window for resize/layout/size bursts that the engine writes across
-   *  multiple pipe chunks within <1 ms for the same display frame. Any non-state event (discrete
-   *  input, reply, rec, swapfx, window lifecycle) flushes the window synchronously first so event
-   *  ordering and input latency are strictly preserved. */
-  const STATE_COALESCE_MS = 2;
-  let stateQueue: EngineEvent[] = [];
-  let stateTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Short (2 ms) coalescing window strictly for uninterrupted `window:resize`/`layout`/`size`
+   *  geometry runs. Any other event flushes pending geometry synchronously first so pointer, drag,
+   *  scroll, discrete input, reply, and lifecycle ordering are never crossed. */
+  const GEOMETRY_COALESCE_MS = 2;
+  let geoQueue: EngineEvent[] = [];
+  let geoTimer: ReturnType<typeof setTimeout> | null = null;
 
-  const flushStateQueue = () => {
-    if (stateTimer) {
-      clearTimeout(stateTimer);
-      stateTimer = null;
+  const flushGeoQueue = () => {
+    if (geoTimer) {
+      clearTimeout(geoTimer);
+      geoTimer = null;
     }
-    if (stateQueue.length === 0) return;
-    const queued = stateQueue;
-    stateQueue = [];
+    if (geoQueue.length === 0) return;
+    const queued = geoQueue;
+    geoQueue = [];
     const n = queued.length;
     if (n === 1) {
       emit(queued[0]!);
       return;
     }
-    let lastIndex: Map<string, number> | null = null;
-    for (let j = 0; j < n; j++) {
-      const key = stateCoalesceKey(queued[j]!);
-      if (key !== null) (lastIndex ??= new Map()).set(key, j);
-    }
+    const lastIndex = new Map<string, number>();
+    for (let j = 0; j < n; j++) lastIndex.set(geometryCoalesceKey(queued[j]!), j);
     joinTask();
     batchRunner(() => {
       for (let j = 0; j < n; j++) {
         const ev = queued[j]!;
-        if (lastIndex) {
-          const key = stateCoalesceKey(ev);
-          if (key !== null && lastIndex.get(key) !== j) {
-            stats.events++;
-            continue;
-          }
+        if (lastIndex.get(geometryCoalesceKey(ev)) !== j) {
+          stats.events++;
+          continue;
         }
         emit(ev);
       }
     });
   };
 
-  /** Dispatches a chunk of parsed events: preserves exact order for discrete/control events, while
-   *  coalescing resize/layout/size bursts and running contiguous non-discrete runs inside one React
-   *  `batchedUpdates` + `joinTask()`. */
-  const emitBatch = (values: EngineEvent[]) => {
-    const n = values.length;
-    let i = 0;
-    while (i < n) {
-      const ev = values[i]!;
-      if (!isBatchableStateEvent(ev)) {
-        if (stateQueue.length > 0) flushStateQueue();
-        emit(ev);
-        i++;
-        continue;
-      }
-      if (stateTimer !== null || armsStateWindow(ev)) {
-        stateQueue.push(ev);
-        if (stateTimer === null) stateTimer = setTimeout(flushStateQueue, STATE_COALESCE_MS);
-        i++;
-        continue;
-      }
-      // Standalone non-layout state events (e.g. scroll/hover with no pending resize/layout window):
-      // dispatch immediately with zero delay, chunk-batched.
-      let end = i + 1;
-      while (end < n && isBatchableStateEvent(values[end]!) && !armsStateWindow(values[end]!)) end++;
-      if (end - i === 1) {
-        emit(ev);
-      } else {
-        let lastIndex: Map<string, number> | null = null;
-        for (let j = i; j < end; j++) {
-          const key = stateCoalesceKey(values[j]!);
-          if (key !== null) (lastIndex ??= new Map()).set(key, j);
-        }
-        joinTask();
-        batchRunner(() => {
-          for (let j = i; j < end; j++) {
-            const item = values[j]!;
-            if (lastIndex) {
-              const key = stateCoalesceKey(item);
-              if (key !== null && lastIndex.get(key) !== j) {
-                stats.events++;
-                continue;
-              }
-            }
-            emit(item);
-          }
-        });
-      }
-      i = end;
+  /** Single ordered dispatcher used by fast JSONL parsing, error recovery, and fallback decoding. */
+  const emitOrdered = (ev: EngineEvent) => {
+    if (isGeometryEvent(ev)) {
+      geoQueue.push(ev);
+      if (geoTimer === null) geoTimer = setTimeout(flushGeoQueue, GEOMETRY_COALESCE_MS);
+      return;
     }
+    if (geoQueue.length > 0) flushGeoQueue();
+    emit(ev);
   };
+
   if (typeof parseChunk === "function") {
     let pending: Uint8Array[] = [];
     let pendingLength = 0;
@@ -546,15 +519,16 @@ export async function listen(extra?: (e: EngineEvent) => void) {
       pending = nl + 1 < chunk.length ? [chunk.slice(nl + 1)] : [];
       pendingLength = pending[0]?.length ?? 0;
       const res = parseChunk(data);
-      if (res.values.length > 0) emitBatch(res.values);
+      for (let i = 0; i < res.values.length; i++) emitOrdered(res.values[i]!);
       if (!res.error) continue;
       for (const line of dec.decode(data.subarray(res.read)).split("\n")) {
         if (!line) continue;
         let e: EngineEvent;
         try { e = JSON.parse(line); } catch (err) { console.error("[bridge] bad event", line, err); continue; }
-        emit(e);
+        emitOrdered(e);
       }
     }
+    flushGeoQueue();
     process.exit(0);
   }
   let rest = "";
@@ -567,8 +541,9 @@ export async function listen(extra?: (e: EngineEvent) => void) {
       if (!line) continue;
       let e: EngineEvent;
       try { e = JSON.parse(line); } catch (err) { console.error("[bridge] bad event", line, err); continue; }
-      emit(e);
+      emitOrdered(e);
     }
   }
+  flushGeoQueue();
   process.exit(0);
 }

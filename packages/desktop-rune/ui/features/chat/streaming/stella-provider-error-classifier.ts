@@ -264,6 +264,10 @@ const networkMatchers = [
   'econnrefused',
   'econnreset',
   'enotfound',
+  // Bun's fetch, which Stella's runtime runs on.
+  'unable to connect. is the computer able to access the url',
+  'the socket connection was closed unexpectedly',
+  'failedtoopensocket',
 ] as const
 
 const contentBlockedMatchers = [
@@ -708,7 +712,39 @@ const TURN_ERROR_SHAPES: readonly (readonly [string, string])[] = [
   ['that chat is on another computer', 'chat_elsewhere'],
   ['sign in to stella to', 'stella_sign_in_needed'],
   ['not signed in to stella', 'stella_sign_in_needed'],
+  // Bun's fetch, named shortly (the classifier reads these as network failures).
+  ['is the computer able to access the url', 'unable_to_connect'],
+  ['the socket connection was closed unexpectedly', 'socket_closed'],
+  ['failedtoopensocket', 'failed_to_open_socket'],
+  ['so this computer does not answer it', 'chat_runs_elsewhere'],
+  ["couldn't hold this message behind", 'send_queue_unsaved'],
+  ["stella's runtime on this computer isn't responding", 'runtime_not_responding'],
+  ['stella gateway could not resolve', 'model_resolve_failed'],
+  ['models not ready', 'models_not_ready'],
+  ["doesn't run on this computer", 'engine_not_here'],
+  ['takes messages over the device link', 'device_link_refused'],
+  ['bad message id', 'device_link_refused'],
+  // A reply that wasn't JSON (an error page, say), in V8's and Bun's words.
+  ['is not valid json', 'bad_json'],
+  ['json parse error', 'bad_json'],
+  ['unexpected end of json', 'bad_json'],
+  // Bun's own words for a JavaScript TypeError and RangeError.
+  ['is not an object (evaluating', 'typeerror'],
+  ['is not a function', 'typeerror'],
+  ['maximum call stack size exceeded', 'rangeerror'],
+  // SQLite's fixed messages, for the chat's own database.
+  ['database is locked', 'sqlite_busy'],
+  ['database or disk is full', 'sqlite_full'],
+  ['database disk image is malformed', 'sqlite_corrupt'],
+  ['unable to open database file', 'sqlite_cantopen'],
+  ['disk i/o error', 'sqlite_ioerr'],
+  ['attempt to write a readonly database', 'sqlite_readonly'],
 ]
+
+// The operating system's fixed error codes ("EBUSY: resource busy or locked, …"),
+// and SQLite's ("SQLITE_BUSY: …"): only the code is read, never the path after it.
+const SYSTEM_ERROR_CODE =
+  /\b(eacces|eperm|ebusy|enospc|emfile|enfile|eexist|enoent|enotdir|eisdir|erofs|eio|eagain|enotempty|enametoolong|edquot|exdev|eloop|etxtbsy|sqlite_[a-z_]{2,30})(?=:)/
 
 // Generic stream failures (a Responses stream's error event, an incomplete
 // response): read after the classifier's phrases, which name them better.
@@ -753,9 +789,10 @@ export type TurnErrorOrigin = 'start'
  * "mint:429:rate_limited", "relay:402:budget_exhausted",
  * "claude_code:none:process_ended", "chatgpt:none:stream_unterminated".
  * Every failure names one: a known code, the engine's own reason, a fixed
- * sentence, the classifier's phrase, a JavaScript error class, or else
- * "unknown". The message's own words never leave the computer, not even
- * hashed: they can hold a file or project name.
+ * sentence, an operating-system or SQLite error code, the classifier's
+ * phrase, a JavaScript error class, or else "unknown". The message's own
+ * words never leave the computer, not even hashed: they can hold a file or
+ * project name.
  */
 export const turnErrorCause = (
   reason: string | null | undefined,
@@ -788,6 +825,7 @@ export const turnErrorCause = (
     : known ??
       (mark && mark !== 'failed' ? mark : undefined) ??
       TURN_ERROR_SHAPES.find(([phrase]) => normalized.includes(phrase))?.[1] ??
+      SYSTEM_ERROR_CODE.exec(normalized)?.[1] ??
       CLASSIFIER_PHRASES.find((phrase) => normalized.includes(phrase)) ??
       LATE_SHAPES.find(([phrase]) => normalized.includes(phrase))?.[1] ??
       JS_ERROR_CLASS.exec(normalized)?.[0] ??

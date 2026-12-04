@@ -573,6 +573,7 @@ export const savedValuesDomain = {
   views: {
     "savedValues.state": {
       parse: object({}),
+      clock: true,
       tables: ["saved_value_roster", "saved_value_joins", "saved_value_devices", "saved_value_records"],
       read: (ctx) => readState(ctx.db, () => ctx.now),
     },

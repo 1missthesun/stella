@@ -133,7 +133,7 @@ const DEFAULT_VIEW_META: Partial<Record<ViewName, ViewMeta>> = {
     ],
   },
   "memory.preference": { tables: ["home_state"] },
-  "memory.wipeStatus": { tables: ["memory_wipe"] },
+  "memory.wipeStatus": { tables: ["memory_wipe", "home_state"] },
   "skills.heads": { key: "skillId", tables: ["skills", "skill_versions", "skill_files", "home_state"] },
   "media.job": { tables: ["media_jobs"] },
   "media.jobs": { key: "jobId", tables: ["media_jobs"] },

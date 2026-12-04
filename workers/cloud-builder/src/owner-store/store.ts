@@ -58,6 +58,8 @@ const JOB_RETRY_BASE_MS = 5_000;
 // Cloudflare WebSocket Hibernation caps serialized attachments at 2,048 bytes.
 // Keep generous headroom for V8 structured-clone framing and auth updates.
 const LIVE_ATTACHMENT_MAX_JSON_CHARS = 1_350;
+const LIVE_SNAPSHOTS_MAX = 256;
+const LIVE_SNAPSHOTS_PRUNE_INTERVAL = 64;
 
 // Write-only / operational tables not read by any live view. Writing solely to
 // these tables skips cold-wake view flushes; trackingReader removes any table
@@ -190,6 +192,8 @@ type LiveAttachment = {
   closed?: true;
   /** Compact JSON map `{ [subId]: hash }` kept in Hibernation attachment to avoid SQLite hash writes. */
   hashes?: string;
+  /** When true, `owner_live_subs.hash` is the sole authoritative hash store for this socket. */
+  hashesSpilled?: true;
   /** The client takes keyed list views as patches. */
   patch?: true;
 };
@@ -237,7 +241,8 @@ const WEBSOCKET_OPEN = 1;
 const markLiveClosed = (socket: WebSocket, attachment: LiveAttachment): void => {
   if (attachment.closed) return;
   try {
-    socket.serializeAttachment({ ...attachment, closed: true } satisfies LiveAttachment);
+    const { hashes: _dropped, ...rest } = attachment;
+    socket.serializeAttachment({ ...rest, closed: true } satisfies LiveAttachment);
   } catch {
   }
 };
@@ -353,6 +358,8 @@ export const withScopedDb = (db: OwnerDb, scopes: readonly WriteScopeHint[]): Ow
 };
 
 const subKey = (connId: string, subId: string): string => `${connId}\u0000${subId}`;
+const evalKeyOf = (view: string, argsJson: string, subject: string): string =>
+  `${view}\u0000${argsJson}\u0000${subject}`;
 
 export class OwnerStore {
   private readonly ctx: DurableObjectState;
@@ -381,8 +388,9 @@ export class OwnerStore {
   private readonly viewDeps = new Map<string, ViewDeps>();
   private readonly staticTableSets = new Map<string, ReadonlySet<string>>();
   private readonly subScopes = new Map<string, Map<string, Set<string>> | null>();
-  /** `owner_live_snapshots` rows read so far, by eval key (null: none kept). */
+  /** Bounded LRU of `owner_live_snapshots` rows read so far, by eval key (null: none kept). */
   private readonly viewSnapshots = new Map<string, ViewSnapshot | null>();
+  private snapshotWrites = 0;
   private readonly memory = new Map<string, unknown>();
 
   constructor(options: OwnerStoreOptions) {
@@ -1003,7 +1011,7 @@ export class OwnerStore {
         if (caller.expiresAtMs <= attachment.caller.expiresAtMs) {
           const attempt =
             attachment.auth?.phase === "reauth_requested" ? attachment.auth.attempt + 1 : 1;
-          const next: LiveAttachment = {
+          this.writeLiveAttachment(socket, attachment, {
             kind: "live",
             connId: attachment.connId,
             caller: attachment.caller,
@@ -1012,27 +1020,17 @@ export class OwnerStore {
               attempt,
               askAgainAtMs: this.liveReauthRetryAt(attempt, now),
             },
-            ...(attachment.hashes ? { hashes: attachment.hashes } : {}),
             ...(attachment.patch ? { patch: true } : {}),
-          };
-          if (!trySerializeAttachment(socket, next)) {
-            const { hashes: _dropped, ...withoutHashes } = next;
-            socket.serializeAttachment(withoutHashes);
-          }
+          });
           return true;
         }
-        const next: LiveAttachment = {
+        this.writeLiveAttachment(socket, attachment, {
           kind: "live",
           connId: attachment.connId,
           caller,
           auth: { phase: "authenticated" },
-          ...(attachment.hashes ? { hashes: attachment.hashes } : {}),
           ...(attachment.patch ? { patch: true } : {}),
-        };
-        if (!trySerializeAttachment(socket, next)) {
-          const { hashes: _dropped, ...withoutHashes } = next;
-          socket.serializeAttachment(withoutHashes);
-        }
+        });
         return true;
       }
       case "sub": {
@@ -1055,6 +1053,10 @@ export class OwnerStore {
           return true;
         }
         const argsJson = encodeJson(frame.args);
+        const prevEvalKey =
+          existing && (existing.view !== frame.view || existing.args !== argsJson)
+            ? evalKeyOf(existing.view, existing.args, attachment.caller.subject)
+            : null;
         const evaluated = this.evaluateView(frame.view, argsJson, attachment.caller, now);
         const sk = subKey(attachment.connId, frame.id);
         this.viewDeps.set(sk, {
@@ -1063,24 +1065,63 @@ export class OwnerStore {
           at: now,
         });
         this.subScopes.delete(sk);
-        const hashes = parseAttachmentHashes(attachment.hashes);
-        hashes[frame.id] = evaluated.hash;
         const patchable = frame.patch === 1 || attachment.patch === true;
-        const storedInAttachment = trySerializeAttachment(socket, {
-          ...attachment,
+        const { hashes: _prevHashes, hashesSpilled: _prevSpilled, ...baseAttachment } = attachment;
+        const nextBase: Omit<LiveAttachment, "hashes" | "hashesSpilled"> = {
+          ...baseAttachment,
           ...(patchable ? { patch: true } : {}),
-          hashes: JSON.stringify(hashes),
-        });
-        if (!storedInAttachment && patchable && !attachment.patch) {
-          trySerializeAttachment(socket, { ...attachment, patch: true });
+        };
+        let storedInAttachment = false;
+        let hashes: Record<string, string> | null = null;
+        if (!attachment.hashesSpilled) {
+          hashes = parseAttachmentHashes(attachment.hashes);
+          hashes[frame.id] = evaluated.hash;
+          storedInAttachment = trySerializeAttachment(socket, {
+            ...nextBase,
+            hashes: JSON.stringify(hashes),
+          });
+        } else if (patchable && !attachment.patch) {
+          socket.serializeAttachment({ ...nextBase, hashesSpilled: true } satisfies LiveAttachment);
         }
         const sqlHash = storedInAttachment ? null : evaluated.hash;
-        if (
+        const needsUpsert =
           !existing ||
           existing.view !== frame.view ||
           existing.args !== argsJson ||
-          existing.hash !== sqlHash
-        ) {
+          existing.hash !== sqlHash;
+        if (!attachment.hashesSpilled && !storedInAttachment) {
+          this.transaction(() => {
+            if (needsUpsert) {
+              this.sql.exec(
+                `INSERT INTO owner_live_subs (conn_id, sub_id, view, args, hash)
+                   VALUES (?, ?, ?, ?, ?)
+                 ON CONFLICT (conn_id, sub_id) DO UPDATE SET
+                   view = excluded.view, args = excluded.args, hash = excluded.hash`,
+                attachment.connId,
+                frame.id,
+                frame.view,
+                argsJson,
+                sqlHash,
+              );
+            }
+            if (connSubs) {
+              for (const row of connSubs.values()) {
+                if (row.sub_id === frame.id) continue;
+                const hash = row.hash ?? hashes![row.sub_id] ?? null;
+                if (row.hash !== hash) {
+                  row.hash = hash;
+                  this.sql.exec(
+                    "UPDATE owner_live_subs SET hash = ? WHERE conn_id = ? AND sub_id = ?",
+                    hash,
+                    attachment.connId,
+                    row.sub_id,
+                  );
+                }
+              }
+            }
+          });
+          socket.serializeAttachment({ ...nextBase, hashesSpilled: true } satisfies LiveAttachment);
+        } else if (needsUpsert) {
           this.sql.exec(
             `INSERT INTO owner_live_subs (conn_id, sub_id, view, args, hash)
                VALUES (?, ?, ?, ?, ?)
@@ -1104,6 +1145,7 @@ export class OwnerStore {
           args: argsJson,
           hash: sqlHash,
         });
+        if (prevEvalKey) this.forgetUnwatchedSnapshots([prevEvalKey]);
         if (evaluated.ok) {
           this.sendValueFrame(socket, frame.id, evaluated.jsonText);
         } else {
@@ -1111,7 +1153,7 @@ export class OwnerStore {
         }
         const key = patchable ? this.registry.views.get(frame.view)?.key : undefined;
         if (key && evaluated.ok) {
-          const evalKey = `${frame.view}\u0000${argsJson}\u0000${attachment.caller.subject}`;
+          const evalKey = evalKeyOf(frame.view, argsJson, attachment.caller.subject);
           // Skip row-level hashing when the kept snapshot already matches this hash.
           if (this.viewSnapshot(evalKey)?.hash !== evaluated.hash) {
             const rows = rowsSnapshot(evaluated.rawValue, key);
@@ -1125,7 +1167,7 @@ export class OwnerStore {
       case "unsub": {
         const subId = String(frame.id);
         const connSubs = this.loadLiveSubs().get(attachment.connId);
-        const removedView = connSubs?.get(subId)?.view;
+        const removed = connSubs?.get(subId);
         if (connSubs?.delete(subId)) {
           if (connSubs.size === 0) this.liveSubsCache?.delete(attachment.connId);
           this.sql.exec(
@@ -1137,26 +1179,24 @@ export class OwnerStore {
         const sk = subKey(attachment.connId, subId);
         this.viewDeps.delete(sk);
         this.subScopes.delete(sk);
-        if (attachment.hashes) {
+        if (!attachment.hashesSpilled && attachment.hashes) {
           const hashes = parseAttachmentHashes(attachment.hashes);
           if (subId in hashes) {
             delete hashes[subId];
             const encoded = Object.keys(hashes).length > 0 ? JSON.stringify(hashes) : undefined;
-            const next: LiveAttachment = encoded
-              ? { ...attachment, hashes: encoded }
-              : {
-                  kind: "live",
-                  connId: attachment.connId,
-                  caller: attachment.caller,
-                  ...(attachment.auth ? { auth: attachment.auth } : {}),
-                  ...(attachment.closed ? { closed: true } : {}),
-                  ...(attachment.patch ? { patch: true } : {}),
-                };
-            trySerializeAttachment(socket, next);
+            const { hashes: _prevHashes, hashesSpilled: _prevSpilled, ...nextBase } = attachment;
+            const next: LiveAttachment = encoded ? { ...nextBase, hashes: encoded } : nextBase;
+            if (!trySerializeAttachment(socket, next)) {
+              this.spillSocketHashesToSql(socket, nextBase, attachment.connId, hashes);
+            }
           }
         }
-        if (removedView) this.forgetUnwatchedSnapshots([removedView]);
-        return removedView === "devices.list";
+        if (removed) {
+          this.forgetUnwatchedSnapshots([
+            evalKeyOf(removed.view, removed.args, attachment.caller.subject),
+          ]);
+        }
+        return removed?.view === "devices.list";
       }
       default:
         this.closeLive(socket, LIVE_CLOSE.protocol, "bad_frame");
@@ -1168,7 +1208,7 @@ export class OwnerStore {
     const attachment = this.liveAttachment(socket);
     if (attachment) {
       this.ensureSchema();
-      this.dropConnection(attachment.connId);
+      this.dropConnection(attachment.connId, attachment.caller.subject);
       markLiveClosed(socket, attachment);
     }
     try {
@@ -1177,9 +1217,70 @@ export class OwnerStore {
     }
   }
 
-  private dropConnection(connId: string): void {
+  private writeLiveAttachment(
+    socket: WebSocket,
+    current: LiveAttachment,
+    nextBase: Omit<LiveAttachment, "hashes" | "hashesSpilled">,
+  ): void {
+    if (current.hashesSpilled) {
+      socket.serializeAttachment({ ...nextBase, hashesSpilled: true } satisfies LiveAttachment);
+      return;
+    }
+    const withHashes: LiveAttachment = {
+      ...nextBase,
+      ...(current.hashes ? { hashes: current.hashes } : {}),
+    };
+    if (!trySerializeAttachment(socket, withHashes)) {
+      this.spillSocketHashesToSql(
+        socket,
+        nextBase,
+        current.connId,
+        parseAttachmentHashes(current.hashes),
+      );
+    }
+  }
+
+  /**
+   * Transitions a socket out of attachment-hash mode into SQL-authoritative mode: persists the
+   * latest hash for every subscription of `connId` in one transaction, then strips `hashes` from
+   * the WebSocket attachment and marks `hashesSpilled: true` so stale attachment hashes can never
+   * mask subsequent updates or reversals.
+   */
+  private spillSocketHashesToSql(
+    socket: WebSocket,
+    nextBase: Omit<LiveAttachment, "hashes" | "hashesSpilled">,
+    connId: string,
+    latestHashes: Readonly<Record<string, string>>,
+    updatedSubIds?: ReadonlySet<string>,
+  ): void {
+    const connSubs = this.loadLiveSubs().get(connId);
+    if (connSubs && connSubs.size > 0) {
+      this.transaction(() => {
+        for (const row of connSubs.values()) {
+          const hash = updatedSubIds?.has(row.sub_id)
+            ? (latestHashes[row.sub_id] ?? row.hash)
+            : (row.hash ?? latestHashes[row.sub_id] ?? null);
+          if (row.hash !== hash) {
+            row.hash = hash;
+            this.sql.exec(
+              "UPDATE owner_live_subs SET hash = ? WHERE conn_id = ? AND sub_id = ?",
+              hash,
+              connId,
+              row.sub_id,
+            );
+          }
+        }
+      });
+    }
+    socket.serializeAttachment({ ...nextBase, hashesSpilled: true } satisfies LiveAttachment);
+  }
+
+  private dropConnection(connId: string, subject?: string): void {
     const cachedSubs = this.liveSubsCache?.get(connId);
-    const removedViews = cachedSubs ? new Set([...cachedSubs.values()].map((row) => row.view)) : undefined;
+    const removedEvalKeys =
+      cachedSubs && subject !== undefined
+        ? [...cachedSubs.values()].map((row) => evalKeyOf(row.view, row.args, subject))
+        : undefined;
     const hadRows = this.liveSubsCache === null || this.liveSubsCache.delete(connId);
     if (hadRows) {
       this.sql.exec("DELETE FROM owner_live_subs WHERE conn_id = ?", connId);
@@ -1191,13 +1292,26 @@ export class OwnerStore {
     for (const key of this.subScopes.keys()) {
       if (key.startsWith(prefix)) this.subScopes.delete(key);
     }
-    if (hadRows) this.forgetUnwatchedSnapshots(removedViews);
+    if (hadRows) this.forgetUnwatchedSnapshots(removedEvalKeys);
+  }
+
+  private setCachedViewSnapshot(evalKey: string, snapshot: ViewSnapshot | null): void {
+    if (this.viewSnapshots.has(evalKey)) this.viewSnapshots.delete(evalKey);
+    this.viewSnapshots.set(evalKey, snapshot);
+    while (this.viewSnapshots.size > LIVE_SNAPSHOTS_MAX) {
+      const oldest = this.viewSnapshots.keys().next().value;
+      if (oldest === undefined) break;
+      this.viewSnapshots.delete(oldest);
+    }
   }
 
   /** What a keyed list view last went out with to patch-taking clients, or null when nothing is kept. */
   private viewSnapshot(evalKey: string): ViewSnapshot | null {
     const cached = this.viewSnapshots.get(evalKey);
-    if (cached !== undefined) return cached;
+    if (cached !== undefined) {
+      this.setCachedViewSnapshot(evalKey, cached);
+      return cached;
+    }
     const row = this.sql
       .exec<{ hash: string; rows: string }>("SELECT hash, rows FROM owner_live_snapshots WHERE eval_key = ?", evalKey)
       .toArray()[0];
@@ -1209,13 +1323,13 @@ export class OwnerStore {
         snapshot = null;
       }
     }
-    this.viewSnapshots.set(evalKey, snapshot);
+    this.setCachedViewSnapshot(evalKey, snapshot);
     return snapshot;
   }
 
   private keepViewSnapshot(evalKey: string, view: string, snapshot: ViewSnapshot): void {
     if (this.viewSnapshot(evalKey)?.hash === snapshot.hash) return;
-    this.viewSnapshots.set(evalKey, snapshot);
+    this.setCachedViewSnapshot(evalKey, snapshot);
     this.sql.exec(
       `INSERT INTO owner_live_snapshots (eval_key, view, hash, rows) VALUES (?, ?, ?, ?)
        ON CONFLICT (eval_key) DO UPDATE SET view = excluded.view, hash = excluded.hash, rows = excluded.rows`,
@@ -1224,30 +1338,92 @@ export class OwnerStore {
       snapshot.hash,
       JSON.stringify(snapshot.rows),
     );
+    this.snapshotWrites += 1;
+    if (this.snapshotWrites >= LIVE_SNAPSHOTS_PRUNE_INTERVAL) {
+      this.snapshotWrites = 0;
+      this.pruneSnapshotTable();
+    }
   }
 
-  private forgetUnwatchedSnapshots(candidateViews?: Iterable<string>): void {
-    if (candidateViews && this.liveSubsCache !== null) {
-      const watched = new Set<string>();
-      for (const subs of this.liveSubsCache.values()) {
-        for (const row of subs.values()) watched.add(row.view);
-      }
-      const unwatched: string[] = [];
-      for (const view of new Set(candidateViews)) {
-        if (!watched.has(view) && this.registry.views.get(view)?.key) unwatched.push(view);
-      }
-      if (unwatched.length === 0) return;
-      for (const view of unwatched) {
-        const prefix = `${view}\u0000`;
-        for (const key of this.viewSnapshots.keys()) {
-          if (key.startsWith(prefix)) this.viewSnapshots.delete(key);
+  private activeEvalKeys(): Set<string> {
+    const subjectByConn = new Map<string, string>();
+    for (const socket of this.liveSockets()) {
+      const attachment = this.liveAttachment(socket);
+      if (attachment?.patch) subjectByConn.set(attachment.connId, attachment.caller.subject);
+    }
+    const watched = new Set<string>();
+    const subsByConn = this.loadLiveSubs();
+    for (const [connId, subs] of subsByConn) {
+      const subject = subjectByConn.get(connId);
+      if (!subject) continue;
+      for (const row of subs.values()) {
+        if (this.registry.views.get(row.view)?.key) {
+          watched.add(evalKeyOf(row.view, row.args, subject));
         }
-        this.sql.exec("DELETE FROM owner_live_snapshots WHERE view = ?", view);
+      }
+    }
+    return watched;
+  }
+
+  private pruneSnapshotTable(): void {
+    const countRow = this.sql
+      .exec<{ count: number }>("SELECT COUNT(*) AS count FROM owner_live_snapshots")
+      .toArray()[0];
+    if (!countRow || countRow.count <= LIVE_SNAPSHOTS_MAX) return;
+    const watched = this.activeEvalKeys();
+    const rows = this.sql
+      .exec<{ eval_key: string }>("SELECT eval_key FROM owner_live_snapshots ORDER BY rowid ASC")
+      .toArray();
+    let remaining = rows.length;
+    const liveKeys: string[] = [];
+    for (const row of rows) {
+      if (!watched.has(row.eval_key)) {
+        this.viewSnapshots.delete(row.eval_key);
+        this.sql.exec("DELETE FROM owner_live_snapshots WHERE eval_key = ?", row.eval_key);
+        remaining -= 1;
+      } else {
+        liveKeys.push(row.eval_key);
+      }
+    }
+    if (remaining > LIVE_SNAPSHOTS_MAX) {
+      const excess = remaining - LIVE_SNAPSHOTS_MAX;
+      for (let i = 0; i < excess; i += 1) {
+        const evictKey = liveKeys[i]!;
+        this.viewSnapshots.delete(evictKey);
+        this.sql.exec("DELETE FROM owner_live_snapshots WHERE eval_key = ?", evictKey);
+      }
+    }
+  }
+
+  private forgetUnwatchedSnapshots(candidateEvalKeys?: Iterable<string>): void {
+    if (candidateEvalKeys !== undefined) {
+      const candidates = new Set<string>();
+      for (const evalKey of candidateEvalKeys) {
+        const sep = evalKey.indexOf("\u0000");
+        const view = sep >= 0 ? evalKey.slice(0, sep) : evalKey;
+        if (this.registry.views.get(view)?.key) candidates.add(evalKey);
+      }
+      if (candidates.size === 0) return;
+      const watched = this.activeEvalKeys();
+      for (const evalKey of candidates) {
+        if (watched.has(evalKey)) continue;
+        this.viewSnapshots.delete(evalKey);
+        this.sql.exec("DELETE FROM owner_live_snapshots WHERE eval_key = ?", evalKey);
       }
       return;
     }
-    this.viewSnapshots.clear();
-    this.sql.exec("DELETE FROM owner_live_snapshots WHERE view NOT IN (SELECT view FROM owner_live_subs)");
+    const watched = this.activeEvalKeys();
+    const rows = this.sql
+      .exec<{ eval_key: string }>("SELECT eval_key FROM owner_live_snapshots")
+      .toArray();
+    for (const row of rows) {
+      if (watched.has(row.eval_key)) continue;
+      this.viewSnapshots.delete(row.eval_key);
+      this.sql.exec("DELETE FROM owner_live_snapshots WHERE eval_key = ?", row.eval_key);
+    }
+    for (const key of this.viewSnapshots.keys()) {
+      if (!watched.has(key)) this.viewSnapshots.delete(key);
+    }
   }
 
   private staticViewTables(view: string, tables: readonly string[]): ReadonlySet<string> {
@@ -1373,7 +1549,7 @@ export class OwnerStore {
         byConn.set(attachment.connId, {
           socket,
           attachment,
-          hashes: parseAttachmentHashes(attachment.hashes),
+          hashes: attachment.hashesSpilled ? {} : parseAttachmentHashes(attachment.hashes),
           pendingHashUpdates: [],
         });
       }
@@ -1400,7 +1576,7 @@ export class OwnerStore {
         const key = subKey(row.conn_id, row.sub_id);
         if (!this.isSubStale(key, row, written, writtenScopes, now)) continue;
         rerun += 1;
-        const evalKey = `${row.view}\u0000${row.args}\u0000${live.attachment.caller.subject}`;
+        const evalKey = evalKeyOf(row.view, row.args, live.attachment.caller.subject);
         let evaluated = evaluatedCache.get(evalKey);
         if (!evaluated) {
           evaluated = this.evaluateView(row.view, row.args, live.attachment.caller, now, stats);
@@ -1411,9 +1587,13 @@ export class OwnerStore {
           clock: evaluated.clock,
           at: now,
         });
-        const previousHash = live.hashes[row.sub_id] ?? row.hash;
+        const previousHash = live.attachment.hashesSpilled
+          ? row.hash
+          : (row.hash ?? live.hashes[row.sub_id] ?? null);
         if (evaluated.hash === previousHash) continue;
-        live.hashes[row.sub_id] = evaluated.hash;
+        if (!live.attachment.hashesSpilled) {
+          live.hashes[row.sub_id] = evaluated.hash;
+        }
         live.pendingHashUpdates.push({ row, hash: evaluated.hash });
         if (!evaluated.ok) {
           this.send(live.socket, { t: "error", id: row.sub_id, error: evaluated.error });
@@ -1453,20 +1633,34 @@ export class OwnerStore {
     }
     for (const live of byConn.values()) {
       if (live.pendingHashUpdates.length === 0) continue;
+      if (live.attachment.hashesSpilled) {
+        this.transaction(() => {
+          for (const { row, hash } of live.pendingHashUpdates) {
+            row.hash = hash;
+            this.sql.exec(
+              "UPDATE owner_live_subs SET hash = ? WHERE conn_id = ? AND sub_id = ?",
+              hash,
+              row.conn_id,
+              row.sub_id,
+            );
+          }
+        });
+        continue;
+      }
       const saved = trySerializeAttachment(live.socket, {
         ...live.attachment,
         hashes: JSON.stringify(live.hashes),
       });
       if (!saved) {
-        for (const { row, hash } of live.pendingHashUpdates) {
-          row.hash = hash;
-          this.sql.exec(
-            "UPDATE owner_live_subs SET hash = ? WHERE conn_id = ? AND sub_id = ?",
-            hash,
-            row.conn_id,
-            row.sub_id,
-          );
-        }
+        const { hashes: _dropped, hashesSpilled: _spilled, ...nextBase } = live.attachment;
+        const updatedSubIds = new Set(live.pendingHashUpdates.map((u) => u.row.sub_id));
+        this.spillSocketHashesToSql(
+          live.socket,
+          nextBase,
+          live.attachment.connId,
+          live.hashes,
+          updatedSubIds,
+        );
       }
     }
     for (const connId of orphaned) this.dropConnection(connId);
@@ -1555,7 +1749,7 @@ export class OwnerStore {
   private closeLive(socket: WebSocket, code: number, reason: string): void {
     const attachment = this.liveAttachment(socket);
     if (attachment) {
-      this.dropConnection(attachment.connId);
+      this.dropConnection(attachment.connId, attachment.caller.subject);
       markLiveClosed(socket, attachment);
     }
     try {
@@ -1598,18 +1792,15 @@ export class OwnerStore {
       if (expiresAtMs <= now) {
         this.closeLive(socket, LIVE_CLOSE.unauthenticated, "token_expired");
       } else if (liveAuthDeadline(attachment) <= now) {
-        const next: LiveAttachment = {
-          ...attachment,
+        const { hashes: _dropped, hashesSpilled: _spilled, ...base } = attachment;
+        this.writeLiveAttachment(socket, attachment, {
+          ...base,
           auth: {
             phase: "reauth_requested",
             attempt: attachment.auth?.phase === "reauth_requested" ? attachment.auth.attempt : 0,
             askAgainAtMs: expiresAtMs,
           },
-        };
-        if (!trySerializeAttachment(socket, next)) {
-          const { hashes: _dropped, ...withoutHashes } = next;
-          socket.serializeAttachment(withoutHashes);
-        }
+        });
         this.send(socket, { t: "reauth", expiresAtMs });
       }
     }

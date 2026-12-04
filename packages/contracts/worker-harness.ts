@@ -38,25 +38,36 @@ export const SLIM_CODE_HARNESS_TOOLS: readonly string[] = ["spawn_agent", "agent
 
 export type SlimHarnessBridge = (name: string, args: Record<string, unknown>) => Promise<{ text: string; isError: boolean }>;
 
-const bridgeRegistry = (): Map<string, SlimHarnessBridge[]> => {
-  const holder = globalThis as { __stellaSlimHarnessBridges?: Map<string, SlimHarnessBridge[]> };
-  holder.__stellaSlimHarnessBridges ??= new Map();
-  return holder.__stellaSlimHarnessBridges;
+/** Code mode applies to a background worker's calls only; the orchestrator keeps the full code tool whatever the env. */
+export const slimWorkerCodeMode = (agentType: string | undefined): boolean =>
+  agentType === "general" && slimWorkerHarness();
+
+/** One `code` call of one worker: the call's id is the tool context's `requestId` inside the runtime. */
+export type SlimHarnessBridgeKey = Readonly<{ threadId: string; callId: string }>;
+
+const bridgeRegistry = (): Map<string, SlimHarnessBridge> => {
+  const holder = globalThis as { __stellaSlimHarnessCallBridges?: Map<string, SlimHarnessBridge> };
+  holder.__stellaSlimHarnessCallBridges ??= new Map();
+  return holder.__stellaSlimHarnessCallBridges;
 };
 
-/** While a worker's `code` call runs, its harness tools are reachable from the cell through this bridge. */
-export const registerSlimHarnessBridge = (threadId: string, bridge: SlimHarnessBridge): (() => void) => {
+const bridgeKey = (key: SlimHarnessBridgeKey): string => JSON.stringify([key.threadId, key.callId]);
+
+/**
+ * While a worker's `code` call runs, the cells it started reach its harness tools through this bridge, and only
+ * those cells: a cell that outlives its call never borrows another call's bridge.
+ */
+export const registerSlimHarnessBridge = (key: SlimHarnessBridgeKey, bridge: SlimHarnessBridge): (() => void) => {
   const registry = bridgeRegistry();
-  registry.set(threadId, [...(registry.get(threadId) ?? []), bridge]);
+  const id = bridgeKey(key);
+  registry.set(id, bridge);
   return () => {
-    const left = (registry.get(threadId) ?? []).filter((entry) => entry !== bridge);
-    if (left.length > 0) registry.set(threadId, left);
-    else registry.delete(threadId);
+    if (registry.get(id) === bridge) registry.delete(id);
   };
 };
 
-export const slimHarnessBridge = (threadId: string | undefined): SlimHarnessBridge | undefined =>
-  threadId ? bridgeRegistry().get(threadId)?.at(-1) : undefined;
+export const slimHarnessBridge = (key: Partial<SlimHarnessBridgeKey>): SlimHarnessBridge | undefined =>
+  key.threadId && key.callId ? bridgeRegistry().get(bridgeKey({ threadId: key.threadId, callId: key.callId })) : undefined;
 
 const CODE_ENV_KEYS = /^(HOME|USER|LOGNAME|PATH|SHELL|LANG|LANGUAGE|TERM|TMPDIR|TZ|PWD|EDITOR|DISPLAY|WAYLAND_DISPLAY|LC_[A-Z]+|XDG_[A-Z_]+)$/;
 

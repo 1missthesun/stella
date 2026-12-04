@@ -4,7 +4,7 @@ import type {
   NodeReplKernelManagerOptions,
 } from "../../computer-use/kernel.js";
 import { AGENT_IDS } from "@stella/contracts/agent-runtime";
-import { slimWorkerHarness } from "@stella/contracts/worker-harness";
+import { slimWorkerCodeMode } from "@stella/contracts/worker-harness";
 import { TOOL_RESULT_AUTHORIZED_IMAGES, type ToolDefinition } from "../types.js";
 import { CODE_TOOL_NAME } from "../code-tool.js";
 import { browserApiHint } from "../../browser-use/api-hints.js";
@@ -95,6 +95,7 @@ export const createCodeTool = (options: CodeToolOptions): ToolDefinition => {
   const resultForObservation = (
     observation: NodeReplCellObservation,
     stopRequested: boolean,
+    codeMode: boolean,
   ) => {
     const text = modelText(observation);
     if (observation.status === "running") {
@@ -102,7 +103,7 @@ export const createCodeTool = (options: CodeToolOptions): ToolDefinition => {
         {
           result: join(
             text,
-            slimWorkerHarness()
+            codeMode
               ? `[Cell ${observation.cellId} is still running after ${seconds(observation.elapsedMs)} and now runs in the background. You will be notified with its output when it finishes. Do not poll for it, wait on it or rerun it. Keep working on anything that does not depend on it (a new code call runs at once); if you have nothing else to do, end your response and you will be resumed when it finishes.]`
               : `[running · cell_id=${observation.cellId} · ${seconds(observation.elapsedMs)}]`,
           ),
@@ -171,11 +172,6 @@ export const createCodeTool = (options: CodeToolOptions): ToolDefinition => {
           : undefined;
       try {
         const registry = await resolveRegistry();
-        // Code mode: a cell still running carries on as a background job; this one runs at once in a fresh kernel.
-        const detached =
-          hasCode && slimWorkerHarness()
-            ? await registry.runningCellFor(context)
-            : undefined;
         const observation = hasCode
           ? await registry.startCell(args.code as string, context, {
               ...(timeoutMs !== undefined ? { timeoutMs } : {}),
@@ -194,7 +190,10 @@ export const createCodeTool = (options: CodeToolOptions): ToolDefinition => {
         const result = resultForObservation(
           observation,
           hasCellId && args.terminate === true,
+          slimWorkerCodeMode(context.agentType),
         );
+        // Code mode: the cell that was still running carries on as a background job; this one ran in a fresh kernel.
+        const detached = observation.detachedCellId;
         if (!detached) return result;
         const before = `[Cell ${detached} keeps running as a background job; you will be told with its output when it ends. This cell ran in a fresh code session: files are unchanged, but variables from earlier cells are gone.]\n`;
         return "error" in result && result.error !== undefined

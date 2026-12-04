@@ -964,47 +964,43 @@ const nodeReplWorkerMain = async (
     }
     return kernelRequire(specifier);
   };
-  // Code mode's shell: one awaited call per command, with a structured result. Runs through the Bash tool, so its
-  // safety checks, process tracking and timeouts still apply.
-  const SH_MARK = "__STELLA_SH_STDERR_9d41__";
-  const shQuote = (value: unknown): string =>
-    Array.isArray(value)
-      ? value.map(shQuote).join(" ")
-      : `'${String(value).replace(/'/g, `'\\''`)}'`;
+  // Code mode's shell: one awaited call per command, with a structured result. The parent runs it through the Bash
+  // tool in the shell it chose for this OS, so the tool's safety checks, process tracking and timeouts still apply.
+  const shQuote = (value: unknown): string => {
+    if (Array.isArray(value)) return value.map(shQuote).join(" ");
+    const text = String(value);
+    switch (workerData.codeShell?.quoting) {
+      case "powershell":
+        return `'${text.replace(/['\u2018\u2019\u201a\u201b]/g, "$&$&")}'`;
+      case "cmd":
+        return `"${text.replace(/"/g, '""')}"`;
+      default:
+        return `'${text.replace(/'/g, `'\\''`)}'`;
+    }
+  };
   type ShOptions = { cwd?: string; timeout?: number; background?: boolean; check?: boolean };
+  type ShValue = {
+    stdout: string;
+    stderr: string;
+    exitCode: number | null;
+    running?: boolean;
+    sessionId?: string;
+    stopped?: boolean;
+    truncated?: boolean;
+  };
   const runSh = async (command: string, options: ShOptions = {}) => {
-    const wrapped = options.background
-      ? command
-      : `__se=$(mktemp); (\n${command}\n) 2>"$__se"; __sc=$?; printf '\\n${SH_MARK}\\n'; cat "$__se"; rm -f "$__se"; exit $__sc`;
-    const raw = String(
-      await callTool("Bash", {
-        cmd: wrapped,
-        ...(options.cwd ? { workdir: options.cwd } : {}),
-        ...(options.timeout ? { timeout_ms: options.timeout } : {}),
-        ...(options.background ? { run_in_background: true } : {}),
-        max_output_tokens: 250_000,
-      }),
-    );
-    const outputAt = raw.indexOf("\nOutput:\n");
-    let body = outputAt >= 0 ? raw.slice(outputAt + 9) : raw;
-    const hintAt = body.lastIndexOf("\nHint: ");
-    if (hintAt >= 0 && body.lastIndexOf(SH_MARK) < hintAt) body = body.slice(0, hintAt);
-    const exited = /Process exited with code (-?\d+)/.exec(raw);
-    const session = /still running with session ID (\S+?)\./.exec(raw);
-    const markAt = body.lastIndexOf(`\n${SH_MARK}\n`);
-    const stdout = markAt >= 0 ? body.slice(0, markAt) : body;
-    const stderr = markAt >= 0 ? body.slice(markAt + SH_MARK.length + 2).replace(/\n$/, "") : "";
-    const exitCode = exited ? Number(exited[1]) : null;
-    const result = {
-      stdout,
-      stderr,
-      exitCode,
-      ok: exitCode === 0,
-      ...(session ? { running: true, sessionId: session[1] } : {}),
-    };
-    Object.defineProperty(result, "toString", { value: () => stdout, enumerable: false });
-    if (options.check && exitCode !== 0 && !session) {
-      throw new Error(`sh exited ${exitCode}: ${command.slice(0, 200)}\n${stderr || stdout}`.slice(0, 4000));
+    const value = (await callTool("$sh", {
+      command,
+      ...(options.cwd ? { cwd: options.cwd } : {}),
+      ...(options.timeout ? { timeout: options.timeout } : {}),
+      ...(options.background ? { background: true } : {}),
+    })) as ShValue;
+    const result = { ...value, ok: value.exitCode === 0 };
+    Object.defineProperty(result, "toString", { value: () => value.stdout, enumerable: false });
+    if (options.check && value.exitCode !== 0 && !value.running) {
+      throw new Error(
+        `sh exited ${value.exitCode}: ${command.slice(0, 200)}\n${value.stderr || value.stdout}`.slice(0, 4000),
+      );
     }
     return result;
   };
@@ -1353,7 +1349,7 @@ const nodeReplWorkerMain = async (
             ? "UnknownTool"
             : "ExecutionFailure";
     const what = tool
-      ? `${toolAccess(tool.tool)} failed: ${text}`
+      ? `${tool.tool === "$sh" ? "sh" : toolAccess(tool.tool)} failed: ${text}`
       : kind === "ExecutionFailure" || kind === "ParseError"
         ? `${name}: ${text}`
         : text;
@@ -1371,7 +1367,7 @@ const nodeReplWorkerMain = async (
       finished.length > 0
         ? `\n${finished.length} tool call${finished.length === 1 ? "" : "s"} finished before this and ${finished.length === 1 ? "its result is" : "their results are"} kept in lastCalls (in order, each { tool, args, ok, result }): ${finished
             .slice(0, 8)
-            .map((call) => (call.tool === "Bash" ? "sh" : toolAccess(call.tool)))
+            .map((call) => (call.tool === "$sh" ? "sh" : toolAccess(call.tool)))
             .join(", ")}${finished.length > 8 ? ", …" : ""}. Reuse them instead of calling again.`
         : "";
     const typed = new Error(`${kind}${line ? ` at line ${line}` : ""}: ${what}${kept}`);

@@ -61,6 +61,8 @@ export type NodeReplResetReceipt = Readonly<{
   requestedAt: number;
 }>;
 
+export type CodeShellQuoting = "posix" | "powershell" | "cmd";
+
 export type NodeReplWorkerData = {
   cwd: string;
   generation: number;
@@ -78,8 +80,11 @@ export type NodeReplWorkerData = {
   memory: boolean;
   deviceControl: boolean;
   cloudBrowserMethods?: string[];
-  /** Code mode (slim worker harness): an `sh` global and a read-only `process` with `env`. */
-  codeShell?: boolean;
+  /**
+   * Code mode (a slim background worker's kernel): an `sh` global that runs commands through the parent, and a
+   * read-only `process` with `env`. `quoting` is how `sh`'s template interpolations are quoted for the parent's shell.
+   */
+  codeShell?: { quoting: CodeShellQuoting };
   codeEnv?: Record<string, string>;
 };
 

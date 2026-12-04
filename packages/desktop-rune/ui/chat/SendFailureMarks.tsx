@@ -1,6 +1,6 @@
 import { stellaUsageLimitOf, stripStellaUsageLimitMark } from "@stella/contracts/stella-usage-limit";
 import { browserAttachmentUploads, useBrowserAttachmentUploads } from "@/features/cloud/browser-chat-attachments";
-import { cloudSendRecovery } from "@/features/cloud/cloud-send-recovery";
+import { removeNotSent, retryNotSent } from "@/features/chat/not-sent-recovery";
 import { APP_TRACKING } from "../kit/compat";
 import { radius, useTokens } from "../theme";
 
@@ -66,8 +66,8 @@ export function SendFailedMark({ clientMsgId, reason }: { clientMsgId: string; r
       <text {...MARK_TEXT} color={t.c.textMuted}>
         Not sent
       </text>
-      <LinkButton label="Retry" onPress={() => cloudSendRecovery()?.retry(clientMsgId)} />
-      <LinkButton label="Remove" onPress={() => cloudSendRecovery()?.dismiss(clientMsgId)} />
+      <LinkButton label="Retry" onPress={() => retryNotSent(clientMsgId)} />
+      <LinkButton label="Remove" onPress={() => removeNotSent(clientMsgId)} />
     </row>
   );
 }

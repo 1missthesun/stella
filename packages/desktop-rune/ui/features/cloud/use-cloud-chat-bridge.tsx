@@ -60,6 +60,7 @@ import {
 import type { JournalRecord } from "@stella/contracts/conversation-protocol";
 import { pendingPrompts, type PendingPrompt } from "./conversation-outbox";
 import {
+  newClientMsgId,
   useConversation,
   type CloudConversationView,
 } from "./use-conversation";
@@ -76,6 +77,13 @@ import {
 } from "./browser-chat-attachments";
 import { provideCloudSendRecovery } from "./cloud-send-recovery";
 import { rememberSentAttachmentPreviews } from "./drive-attachment-previews";
+import {
+  prepareSentContext,
+  type SendPreview,
+  type SentMessageShown,
+} from "@/features/chat/lib/sent-message-content";
+import { buildAllLocalAttachments, toDisplayAttachments } from "@/features/chat/streaming/message-context";
+import type { MessageMetadata } from "@/features/chat/lib/event-transforms";
 
 const EMPTY_EVENTS: EventRecord[] = [];
 const EMPTY_MESSAGES: MessageRecord[] = [];
@@ -108,12 +116,24 @@ const pendingAttachments = (
   }),
 ];
 
+/**
+ * What a message to a paired computer showed for its files when it was sent, by its id: its bubble
+ * shows these previews (as a message sent here does) rather than bare file chips, for as long as
+ * it waits to be recorded. A send restored from the outbox after a restart shows the chips.
+ */
+const pairedSendPreviews = new Map<string, SentMessageShown["attachments"]>();
+const MAX_PAIRED_SEND_PREVIEWS = 40;
+
+const pairedSendAttachments = (chatContext: SendMessageArgs["chatContext"]): SentMessageShown["attachments"] =>
+  toDisplayAttachments(buildAllLocalAttachments(chatContext));
+
 export const cloudPendingPromptsToEvents = (
   pending: readonly PendingPrompt[],
   uploads: readonly BrowserAttachmentUpload[],
 ): EventRecord[] =>
   pending.map((entry) => {
-    const attachments = pendingAttachments(entry, uploads);
+    const attachments: Attachment[] =
+      pairedSendPreviews.get(entry.clientMsgId) ?? pendingAttachments(entry, uploads);
     return {
       _id: entry.clientMsgId,
       timestamp: entry.createdAtMs,
@@ -193,6 +213,22 @@ export const cloudSendFromSendArgs = (
           ? "Help me with the attached context."
           : "");
   return { prompt, ...(context ? { context } : {}) };
+};
+
+/**
+ * What this route's bubble shows for a message (`cloudPendingPromptsToEvents`): a paired computer's
+ * chat shows the files going with it; the website's tray files show from the tray itself.
+ */
+export const journalSentMessageShown = (
+  sent: Parameters<SendPreview>[0],
+  remote: boolean,
+): SentMessageShown => {
+  const chatContext = prepareSentContext(sent.chatContext);
+  const display = cloudSendFromSendArgs({ ...sent, chatContext, onClear: () => undefined }).context?.display;
+  return {
+    attachments: remote ? pairedSendAttachments(chatContext) : [],
+    ...(display ? { metadata: { context: display } as MessageMetadata } : {}),
+  };
 };
 
 export const shouldUseLocalCloudOverlay = (
@@ -282,6 +318,8 @@ export type CloudChatBridge = {
   pendingUserMessageId: string | null;
   isInitialLoading: boolean;
   sendMessage: (args: SendMessageArgs) => Promise<boolean>;
+  /** What this chat's bubble shows for a message sent with these args. */
+  previewSend: SendPreview;
   cancelCurrentStream: () => void;
   extraTail: ReactNode;
 };
@@ -521,9 +559,15 @@ export function useCloudChatBridge({
     conversation.pending.some((entry) => sendStateInFlight(entry.send));
 
   const { send } = conversation;
+  const previewSend = useCallback<SendPreview>(
+    (sent) => journalSentMessageShown(sent, remote),
+    [remote],
+  );
   const sendMessage = useCallback(
-    async (args: SendMessageArgs): Promise<boolean> => {
+    async (submitted: SendMessageArgs): Promise<boolean> => {
       if (!enabled || !sendsHere || !conversationId) return false;
+      // One prepared context for every part of the send: its files, its words and its bubble.
+      const args: SendMessageArgs = { ...submitted, chatContext: prepareSentContext(submitted.chatContext) };
       let files: RemoteTurnFile[] | undefined;
       if (remote) {
         try {
@@ -539,7 +583,8 @@ export function useCloudChatBridge({
       }
       // Files sent on their own carry the message: no words are made up for the user.
       const { prompt, context } = cloudSendFromSendArgs(args, { filesCarryIt: Boolean(files?.length) });
-      if (!prompt && !files?.length && (remote || !hasUnsentBrowserAttachments())) return false;
+      const carriesUploads = args.uploadIds ? args.uploadIds.length > 0 : hasUnsentBrowserAttachments();
+      if (!prompt && !files?.length && (remote || !carriesUploads)) return false;
       if (context?.text && context.text.length > TURN_CONTEXT_TEXT_MAX_CHARS) {
         showToast({
           title: "That paste is too long to send",
@@ -548,7 +593,17 @@ export function useCloudChatBridge({
         });
         return false;
       }
-      void send(prompt, context, files, args.clientMessageId, args.sentAt);
+      const clientMsgId = args.clientMessageId ?? newClientMsgId();
+      if (remote) {
+        const previews = pairedSendAttachments(args.chatContext);
+        if (previews.length > 0) {
+          pairedSendPreviews.set(clientMsgId, previews);
+          while (pairedSendPreviews.size > MAX_PAIRED_SEND_PREVIEWS) {
+            pairedSendPreviews.delete(pairedSendPreviews.keys().next().value!);
+          }
+        }
+      }
+      void send(prompt, context, files, clientMsgId, args.sentAt, args.uploadIds);
       args.onClear();
       args.onOptimisticStart?.();
       return true;
@@ -654,6 +709,7 @@ export function useCloudChatBridge({
     optimisticEvents,
     isWebShell: webShell,
     sendsThroughJournal: sendsHere,
+    previewSend,
     awaitingAdmission,
     remoteAway,
     activeToolName,

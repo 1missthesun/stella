@@ -151,6 +151,8 @@ export type CloudConversationView = {
     clientMsgId?: string,
     /** When Send was pressed, if that was before now (a sent dictation, once its transcript is in). */
     sentAt?: number,
+    /** The tray's files bound to it at Send; left out, the tray's unsent files when it goes. */
+    uploadIds?: readonly string[],
   ) => Promise<void>;
   retrySend: (clientMsgId: string) => Promise<void>;
   dismissSend: (clientMsgId: string) => void;
@@ -168,7 +170,7 @@ export type CloudConversationView = {
 const noRelease = (): void => {};
 const EMPTY_PENDING_PROMPTS: readonly PendingPrompt[] = [];
 
-const newClientMsgId = (): string =>
+export const newClientMsgId = (): string =>
   typeof crypto !== "undefined" && "randomUUID" in crypto
     ? crypto.randomUUID()
     : `c${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
@@ -809,6 +811,8 @@ export const useConversation = (
       files?: readonly RemoteTurnFile[],
       requestedClientMsgId?: string,
       sentAt?: number,
+      /** The tray's files bound to this message at Send; left out, the tray's unsent files now. */
+      boundUploadIds?: readonly string[],
     ): Promise<void> => {
       if (cloudSelectionUnconfirmed) return;
       if (remote) {
@@ -838,7 +842,7 @@ export const useConversation = (
       if (
         !text &&
         !attachments.length &&
-        !(webShell && hasUnsentBrowserAttachments())
+        !(webShell && (boundUploadIds ? boundUploadIds.length > 0 : hasUnsentBrowserAttachments()))
       ) {
         return;
       }
@@ -847,7 +851,9 @@ export const useConversation = (
         getCloudExecutionSelectionSnapshot() ?? cloudSelection ?? null;
       if (!authority) return;
       const uploadIds = webShell
-        ? browserAttachmentUploads.takeForMessage(clientMsgId)
+        ? boundUploadIds
+          ? [...boundUploadIds]
+          : browserAttachmentUploads.takeForMessage(clientMsgId)
         : [];
       const requestedConversationId =
         conversationId ?? (webShell ? null : newCloudConversationId());

@@ -54,6 +54,7 @@ import {
   voiceSends,
   type VoiceSendTarget,
 } from "@/features/dictation/services/voice-sends";
+import { localSentMessageShown, type SendPreview } from "@/features/chat/lib/sent-message-content";
 import { usePiChat } from "@/features/chat/pi/use-pi-chat";
 import { useDesktopSendOutbox } from "@/features/chat/pi/use-desktop-send-outbox";
 import { remoteTurnRunning } from "@/features/chat/pi/remote-turn-running";
@@ -475,6 +476,12 @@ export function useFullShellChat({
     : cloudChat.sendsThroughJournal ? cloudChat.sendMessage : localSendMessage;
   const sendWhenSignedInRef = useRef(sendWhenSignedIn);
   sendWhenSignedInRef.current = sendWhenSignedIn;
+  // What the bubble of a message sent by `sendWhenSignedIn` shows: a dictation's bubble shows it too.
+  const localSendPreview = useCallback<SendPreview>(
+    (sent) => localSentMessageShown(sent.chatContext, sent.selectedText, undefined, isLocalStorage),
+    [isLocalStorage],
+  );
+  const sendPreview = cloudChat.sendsThroughJournal ? cloudChat.previewSend : localSendPreview;
   const signedOutWebsite =
     platformCapabilities.website && !cloudFeaturesEnabled && !cloudChatPaused && !isAccountScope(accountScope);
   // A message sent once someone signs in, from wherever the composer is by then (the account's chat):
@@ -656,10 +663,14 @@ export function useFullShellChat({
   }, [activeConversationId, optimisticEvents, persistedMessages, voiceEntries]);
   useEffect(() => {
     if (voiceEntries.length === 0) return;
-    const present = new Set(optimisticEvents.map((event) => event._id));
-    for (const message of persistedMessages) present.add(message._id);
+    const recorded = new Set(persistedMessages.map((message) => message._id));
+    const present = new Set(recorded);
+    for (const event of optimisticEvents) present.add(event._id);
     for (const entry of voiceEntries) {
-      if (entry.status === "sending" && present.has(entry.id)) voiceSends.remove(entry.id);
+      // One shown as not sent goes only once it is recorded after all, never for the optimistic
+      // message its failed send is taking away.
+      const shownElsewhere = entry.status === "unsent" ? recorded : entry.status === "sending" ? present : null;
+      if (shownElsewhere?.has(entry.id)) voiceSends.remove(entry.id);
     }
   }, [optimisticEvents, persistedMessages, voiceEntries]);
   const displayMessages = useConversationDisplayMessages({
@@ -827,7 +838,7 @@ export function useFullShellChat({
       conversationId,
       { text: composerMessageStore.getSnapshot(), selectedText, chatContext },
       spoken,
-      isLocalStorage,
+      sendPreview,
     );
     setMessage("");
     setSelectedText(null);
@@ -841,14 +852,16 @@ export function useFullShellChat({
     composerMessageStore,
     followAfterSend,
     getShouldFollowSend,
-    isLocalStorage,
     releaseFollow,
     selectedText,
+    sendPreview,
     setChatContext,
     setMessage,
     setSelectedText,
     voiceSendsHere,
   ]);
+  const composerDraftRef = useRef({ chatContext, selectedText });
+  composerDraftRef.current = { chatContext, selectedText };
   // A sent dictation whose transcript is in goes out from its own chat, under the bubble's id, so
   // the bubble grows into the message in place. One that doesn't go returns to the composer.
   useEffect(() => {
@@ -856,20 +869,37 @@ export function useFullShellChat({
       if (entry.status !== "ready" || entry.conversationId !== activeConversationId) continue;
       voiceSends.sending(entry.id);
       const id = entry.id;
+      // A send that didn't go, before or after its message showed (which lets the entry go): back
+      // in the composer when it's free, else kept in its place as not sent, with Retry. Never lost,
+      // and never over a newer draft.
+      let settled = false;
       const putBack = () => {
-        if (!voiceSends.get(id)) return;
+        if (settled) return;
+        settled = true;
+        const draft = composerDraftRef.current;
+        const composerFree =
+          activeConversationIdRef.current === entry.conversationId &&
+          !composerMessageStore.getSnapshot().trim() &&
+          !draft.chatContext &&
+          !draft.selectedText;
+        if (!composerFree) {
+          voiceSends.unsend(entry, "This message wasn't sent.");
+          return;
+        }
         voiceSends.remove(id);
-        if (activeConversationIdRef.current !== entry.conversationId) return;
-        setMessage((current) => (current.trim() ? current : entry.text));
-        setSelectedText((current) => current ?? entry.draft.selectedText);
-        setChatContext((current) => current ?? entry.draft.chatContext);
+        setMessage(entry.text);
+        setSelectedText(entry.draft.selectedText);
+        setChatContext(entry.draft.chatContext);
       };
       void sendMessage({
         text: entry.text,
         selectedText: entry.draft.selectedText,
-        chatContext: entry.draft.chatContext,
+        chatContext: entry.sentContext,
         clientMessageId: id,
         sentAt: entry.timestamp,
+        // Its tray files were bound at Send: none (a dictation with files in the tray waits in the
+        // composer), so files picked for the next message since then stay with that one.
+        uploadIds: [],
         onClear: () => undefined,
         onRestore: putBack,
       }).then(
@@ -879,7 +909,15 @@ export function useFullShellChat({
         putBack,
       );
     }
-  }, [activeConversationId, sendMessage, setChatContext, setMessage, setSelectedText, voiceEntries]);
+  }, [
+    activeConversationId,
+    composerMessageStore,
+    sendMessage,
+    setChatContext,
+    setMessage,
+    setSelectedText,
+    voiceEntries,
+  ]);
   const hasUnsentAttachments = useHasUnsentBrowserAttachments();
   // The draft's text is left to the composer (it follows the draft anyway): following it here
   // would re-render the whole chat on the first character and on clearing the draft.

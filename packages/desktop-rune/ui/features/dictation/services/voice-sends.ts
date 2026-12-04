@@ -2,15 +2,16 @@ import { useSyncExternalStore } from "react";
 import { chatHead } from "@stella/contracts/chat-head";
 import { serverNow } from "@stella/contracts/server-clock";
 import type { EventRecord } from "@stella/contracts/local-chat";
-import type { MessageMetadata } from "@/features/chat/lib/event-transforms";
 import type { ChatContext } from "@/shared/types/desktop";
 import { resolveComposerContextState } from "@/features/chat/composer-context";
 import { recordMessageArrival } from "@/features/chat/lib/message-entry-animation-state";
 import { sentPlaces } from "@/features/chat/lib/sent-places";
 import { piChatSnapshot } from "@/features/chat/pi/pi-chat-store";
-import { sentMessageContent } from "@/features/chat/lib/sent-message-content";
-import { toDisplayAttachments } from "@/features/chat/streaming/message-context";
-import { expandShowCaptures } from "@/features/show-stella/use-show-stella";
+import {
+  prepareSentContext,
+  type SendPreview,
+  type SentMessageShown,
+} from "@/features/chat/lib/sent-message-content";
 import { spokenLayoutText, type SpokenEstimate } from "@stella/contracts/dictation-estimate";
 
 /**
@@ -25,8 +26,10 @@ import { spokenLayoutText, type SpokenEstimate } from "@stella/contracts/dictati
  * - `ready`: the text is in and waits for its conversation's chat to send it.
  * - `sending`: handed to the chat's send; shown until the real message (same id) takes its place.
  * - `leaving`: nothing was said; the bubble fades and its row closes before it goes.
+ * - `unsent`: its send failed once the message showed, with a newer draft in the composer (or in
+ *   another chat): it stays in its place as not sent, with Retry, rather than being lost.
  */
-export type VoiceSendStatus = "transcribing" | "failed" | "ready" | "sending" | "leaving";
+export type VoiceSendStatus = "transcribing" | "failed" | "ready" | "sending" | "leaving" | "unsent";
 
 export type VoiceSendDraft = {
   /** What was typed before the dictation: the transcript joins onto it. */
@@ -48,8 +51,10 @@ export type VoiceSend = {
    * the message's size (`estimateSpoken`).
    */
   shape: string;
-  /** Its attachments and context chips, shown with the bubble from the frame it appears. */
-  shown: { attachments: ReturnType<typeof toDisplayAttachments>; metadata?: MessageMetadata };
+  /** The context it is sent with, prepared once at Send (`prepareSentContext`). */
+  sentContext: ChatContext | null;
+  /** Its attachments and context chips as its chat's bubble shows them, from the frame it appears. */
+  shown: SentMessageShown;
   timestamp: number;
   error?: string;
 };
@@ -119,7 +124,7 @@ export const voiceSends = {
     conversationId: string | null,
     draft: VoiceSendDraft,
     spoken: SpokenEstimate | null,
-    isLocalStorage: boolean,
+    preview: SendPreview,
   ): { id: string; target: VoiceSendTarget } {
     const id = crypto.randomUUID();
     recordMessageArrival(id);
@@ -132,12 +137,19 @@ export const voiceSends = {
       });
     }
     const shape = joinTranscriptOntoBase(draft.text, spoken ? spokenLayoutText(spoken) : "");
-    const content = sentMessageContent(expandShowCaptures(draft.chatContext), draft.selectedText, undefined, isLocalStorage);
-    const shown = {
-      attachments: toDisplayAttachments(content.attachments),
-      ...(content.metadata ? { metadata: content.metadata } : {}),
-    };
-    entries.set(id, { id, conversationId, status: "transcribing", draft, text: "", shape, shown, timestamp: serverNow() });
+    const sentContext = prepareSentContext(draft.chatContext);
+    const shown = preview({ text: draft.text, selectedText: draft.selectedText, chatContext: sentContext });
+    entries.set(id, {
+      id,
+      conversationId,
+      status: "transcribing",
+      draft,
+      text: "",
+      shape,
+      sentContext,
+      shown,
+      timestamp: serverNow(),
+    });
     publish();
     return {
       id,
@@ -182,6 +194,21 @@ export const voiceSends = {
     if (entries.get(id)?.status === "sending") update(id, { status: "ready" });
   },
 
+  /**
+   * Its send failed after the message showed: it shows again, in its place, as not sent. Takes the
+   * entry itself, since the message showing had already let the entry go.
+   */
+  unsend(entry: VoiceSend, reason: string) {
+    retries.delete(entry.id);
+    entries.set(entry.id, { ...entry, status: "unsent", error: reason });
+    publish();
+  },
+
+  /** Retry on a message that wasn't sent: it goes again, from its own chat. */
+  resend(id: string) {
+    if (entries.get(id)?.status === "unsent") update(id, { status: "ready", error: undefined });
+  },
+
   /** Gone from the chat: sent and shown as its own message, removed, or put back in the composer. */
   remove(id: string) {
     retries.delete(id);
@@ -212,16 +239,20 @@ export const useVoiceSends = (): readonly VoiceSend[] =>
 
 /**
  * The bubble's stand-in message: a user message with no text yet, marked with its voice state,
- * with the attachments and context it is sent with.
+ * with the attachments and context it is sent with; once not sent, its text marked not sent.
  */
 export const voiceSendEvent = (entry: VoiceSend): EventRecord => ({
   _id: entry.id,
   type: "user_message",
   timestamp: entry.timestamp,
   payload: {
-    text: "",
-    voice: entry.status === "failed" ? "failed" : entry.status === "leaving" ? "leaving" : "transcribing",
-    voiceShape: entry.shape,
+    ...(entry.status === "unsent"
+      ? { text: entry.text, sendFailed: entry.error || "Not sent" }
+      : {
+          text: "",
+          voice: entry.status === "failed" ? "failed" : entry.status === "leaving" ? "leaving" : "transcribing",
+          voiceShape: entry.shape,
+        }),
     ...(entry.shown.attachments.length > 0 ? { attachments: entry.shown.attachments } : {}),
     ...(entry.shown.metadata ? { metadata: entry.shown.metadata } : {}),
   },

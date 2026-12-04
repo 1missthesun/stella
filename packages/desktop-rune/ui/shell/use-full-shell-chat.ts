@@ -45,6 +45,7 @@ import {
 import {
   cancelHeldSend,
   dismissHeldSendNotice,
+  hasHeldSend,
   heldSendDraftChanged,
   holdSend,
   presentHeldSendNotice,
@@ -95,6 +96,7 @@ import {
 } from "./composer-tab-memory";
 import { useCloudConversationSession } from "@/global/auth/hooks/use-cloud-conversation-session";
 import { useAuthSessionState } from "@/global/auth/hooks/use-auth-session-state";
+import { useDesktopAuthSession } from "@/global/auth/services/auth-session";
 import { acceptedUserMessageIds } from "@/features/chat/lib/accepted-user-message-ids";
 import { noteChatHead } from "@stella/contracts/chat-head";
 import type { EventRecord } from "@stella/contracts/local-chat";
@@ -165,6 +167,7 @@ export function useFullShellChat({
   const pendingAutoSendTextRef = useRef<string | null>(null);
   const signedInFromSignedOutRef = useRef<string | null>(null);
   // Set once `sendAfterSignIn` exists below: a held message goes out through it.
+  const heldRetryStateRef = useRef({ settled: false, signedIn: false });
   const sendAfterSignInRef = useRef<
     (message: { text: string; selectedText: string | null; chatContext: SendMessageArgs["chatContext"] }) => Promise<boolean>
   >(async () => false);
@@ -259,8 +262,21 @@ export function useFullShellChat({
   } = useStreamingChat({
     conversationId: ownConversationId,
     persistedMessages: localPersistedMessages,
-    retryHeld: (sent) =>
-      sendAfterSignInRef.current({ text: sent.text, selectedText: sent.selectedText, chatContext: sent.chatContext }),
+    retryHeld: async (sent, from) => {
+      // Every retry (a sign-in, an engine change, the core's own) asks here, so none goes into a chat
+      // that is being swapped away or to a chat it wasn't written in. Not now = it stays held.
+      const now = heldRetryStateRef.current;
+      if (!now.settled) return false;
+      const active = activeConversationIdRef.current;
+      // Only signing in moves it: from the signed-out chat to the account's.
+      const movedBySignIn = from.signedOut && now.signedIn && isPrivateConversationId(from.conversationId);
+      if (movedBySignIn ? active === from.conversationId : active !== from.conversationId) return false;
+      return await sendAfterSignInRef.current({
+        text: sent.text,
+        selectedText: sent.selectedText,
+        chatContext: sent.chatContext,
+      });
+    },
   });
   const localTasks = useMemo(
     () => buildActivityTasks(threadActivityRecords),
@@ -567,10 +583,16 @@ export function useFullShellChat({
   // Signing in on the desktop: a message held for it goes once the account's chat is open. The
   // signed-out chat is moved into the account first (SignedOutLocalSync), so sending earlier would
   // go to the chat being swapped away, or land above the messages being moved.
+  // Verified, not just a remembered account: an expired session keeps its account until it signs in again.
   const { hasConnectedAccount } = useAuthSessionState();
-  const signedIn = hasConnectedAccount && isAccountScope(accountScope);
+  const authVerified = useDesktopAuthSession().status === "authenticated";
+  const signedIn = hasConnectedAccount && authVerified && isAccountScope(accountScope);
   const signedOutLocal = useSignedOutLocalMode();
   const localChatMoving = useLocalChatSyncPending();
+  // The signed-out chat is still being moved into the account (kept-local chats never move).
+  const moving = signedIn && (signedOutLocal || (storageMode === "cloud" && localChatMoving));
+  const settled = !sessionIsLoading && !cloudSelectionUnconfirmed && Boolean(activeConversationId) && !moving;
+  heldRetryStateRef.current = { settled, signedIn };
   const heldWaitsForSignInRef = useRef(!signedIn);
   useEffect(() => {
     if (platformCapabilities.website || sessionIsLoading) return;
@@ -578,20 +600,17 @@ export function useFullShellChat({
       heldWaitsForSignInRef.current = true;
       return;
     }
-    if (!heldWaitsForSignInRef.current || cloudSelectionUnconfirmed || !activeConversationId) return;
-    if (signedOutLocal || localChatMoving) return;
-    if (storageMode === "cloud" && isPrivateConversationId(activeConversationId)) return;
-    heldWaitsForSignInRef.current = false;
-    void retryHeldSend({ attempts: 4, spacingMs: 1500 });
-  }, [
-    activeConversationId,
-    cloudSelectionUnconfirmed,
-    localChatMoving,
-    sessionIsLoading,
-    signedIn,
-    signedOutLocal,
-    storageMode,
-  ]);
+    if (!heldWaitsForSignInRef.current || !settled) return;
+    if (!hasHeldSend()) {
+      heldWaitsForSignInRef.current = false;
+      return;
+    }
+    // Tried again whenever the open chat changes: the signed-out chat's id can stay selected for a
+    // moment after the move, and the retry turns that chat down (`retryHeld`).
+    void retryHeldSend({ attempts: 4, spacingMs: 1500 }).then(() => {
+      if (!hasHeldSend()) heldWaitsForSignInRef.current = false;
+    });
+  }, [activeConversationId, sessionIsLoading, settled, signedIn]);
   // Back signed out (the sign-in was left unfinished): the staged message goes back in the composer
   // to send again, never waiting unseen for a later sign-in.
   useEffect(() => {

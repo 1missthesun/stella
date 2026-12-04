@@ -78,7 +78,8 @@ export const cancelHeldSend = (): void => {
 
 /** Whether `text` (the composer now) is no longer the held message's draft, in `conversationId`. */
 export const heldSendDraftChanged = (conversationId: string | null, text: string): boolean => {
-  if (!held || held.draft === undefined || retrying) return false;
+  // While a retry is out, `held` is empty: the composer clearing for it (or getting it back) is not an edit.
+  if (!held || held.draft === undefined) return false;
   if (held.conversationId !== null && held.conversationId !== conversationId) return false;
   return text.trim() !== held.draft.trim();
 };
@@ -131,6 +132,9 @@ export const takeStagedSend = (): StagedSend["message"] | null => {
 };
 
 export const isRetryingHeldSend = (): boolean => quietMisses;
+
+/** Whether a message is held (or out on a retry that may hand it back). */
+export const hasHeldSend = (): boolean => held !== null || retrying;
 
 export const retryHeldSend = async ({ attempts = 1, spacingMs = 1500 } = {}): Promise<void> => {
   if (!held || retrying) return;

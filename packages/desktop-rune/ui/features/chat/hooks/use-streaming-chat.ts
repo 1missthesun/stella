@@ -1,5 +1,6 @@
 import type { MessageRecord } from '@stella/contracts/local-chat'
 import type { SendMessageArgs } from '../streaming/chat-types'
+import type { HeldSendOrigin } from './use-streaming-chat-core'
 import { useLocale } from '@/shared/i18n'
 import { useTierRestrictedModelToast } from './use-tier-restricted-model-toast'
 import {
@@ -9,7 +10,7 @@ import {
 type UseStreamingChatOptions = {
   conversationId: string | null
   persistedMessages: MessageRecord[]
-  retryHeld?: (sent: SendMessageArgs) => Promise<boolean>
+  retryHeld?: (sent: SendMessageArgs, from: HeldSendOrigin) => Promise<boolean>
 }
 
 export function useStreamingChat({

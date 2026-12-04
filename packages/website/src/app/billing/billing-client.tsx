@@ -217,12 +217,16 @@ function Notice({ title, children, action }: { title: string; children: ReactNod
   );
 }
 
+const stellaLinkWorks = () => !/Linux/.test(navigator.userAgent) || /Android|CrOS/.test(navigator.userAgent);
+
 /**
  * Back to where the checkout started. The app opens through its stella:// link (a bare link only
  * brings Stella to the front); the web chat is a page here.
  */
 function BackToStella({ from, primary }: { from: CheckoutFrom; primary?: boolean }) {
   const className = `billing-btn ${primary ? "billing-btn--primary" : "billing-btn--ghost"}`;
+  // Linux installs don't register stella:// links yet, so a button there would do nothing.
+  const linkWorks = useSyncExternalStore(subscribeNever, stellaLinkWorks, () => true);
   if (from === "chat") {
     return (
       <Link className={className} href="/chat">
@@ -230,6 +234,7 @@ function BackToStella({ from, primary }: { from: CheckoutFrom; primary?: boolean
       </Link>
     );
   }
+  if (!linkWorks) return null;
   return (
     <a className={className} href="stella://open">
       Open Stella
@@ -245,7 +250,7 @@ function SignedOut({ boot }: { boot: Boot }) {
     return (
       <Shell>
         <Notice
-          title={paid ? "Payment received" : "Checkout cancelled"}
+          title={paid ? "Checkout complete" : "Checkout cancelled"}
           action={
             <div className="billing-notice-row">
               <BackToStella from={boot.from} primary />
@@ -256,7 +261,7 @@ function SignedOut({ boot }: { boot: Boot }) {
           }
         >
           {paid
-            ? "Your new plan is active on your Stella account. Head back to the app to keep going."
+            ? "Head back to Stella to see your updated plan and keep going."
             : "Nothing changed. You can pick a plan any time from Stella."}
         </Notice>
       </Shell>

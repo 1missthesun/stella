@@ -39,8 +39,11 @@ type UseStreamingChatOptions = {
    * chat is open by then (signing in moves the signed-out chat into the account's); without it the
    * retry goes back through this chat.
    */
-  retryHeld?: (sent: SendMessageArgs) => Promise<boolean>;
+  retryHeld?: (sent: SendMessageArgs, from: HeldSendOrigin) => Promise<boolean>;
 };
+
+/** Where a held message was sent from: its chat, and whether that was before signing in. */
+export type HeldSendOrigin = { conversationId: string; signedOut: boolean };
 
 const createLocalMessageId = () => `local-${crypto.randomUUID()}`;
 
@@ -302,13 +305,17 @@ export function useStreamingChatCore({
           },
         });
         if (!accepted && needsEngine) {
+          const heldSignedIn = signedInRef.current;
           // Held as the composer's draft, in whichever chat is open when it goes: editing the draft
           // lets it go, and signing in carries it into the account's chat.
           holdSend({
             conversationId: null,
             draft: sent.text,
             message: { text: sent.text, selectedText: sent.selectedText },
-            retry: () => (retryHeldRef.current ?? sendMessageRef.current)(sent),
+            retry: () =>
+              retryHeldRef.current
+                ? retryHeldRef.current(sent, { conversationId: resolvedConversationId, signedOut: !heldSignedIn })
+                : sendMessageRef.current(sent),
           });
           if (signedInRef.current) void retryHeldSend({ attempts: 8, spacingMs: 1500 });
         } else {

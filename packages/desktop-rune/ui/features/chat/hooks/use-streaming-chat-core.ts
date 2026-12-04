@@ -34,6 +34,12 @@ type UseStreamingChatOptions = {
   locale: string;
   notifyTierRestrictedModel?: () => void | Promise<void>;
   persistedMessages: MessageRecord[];
+  /**
+   * How a message held for a sign-in or an engine is sent again. The shell sends it to whichever
+   * chat is open by then (signing in moves the signed-out chat into the account's); without it the
+   * retry goes back through this chat.
+   */
+  retryHeld?: (sent: SendMessageArgs) => Promise<boolean>;
 };
 
 const createLocalMessageId = () => `local-${crypto.randomUUID()}`;
@@ -73,8 +79,11 @@ export function useStreamingChatCore({
   locale,
   notifyTierRestrictedModel,
   persistedMessages,
+  retryHeld,
 }: UseStreamingChatOptions) {
   const activeConversationId = conversationId;
+  const retryHeldRef = useRef(retryHeld);
+  retryHeldRef.current = retryHeld;
   const [optimisticEvents, setOptimisticEvents] = useState<EventRecord[]>([]);
   const pendingSendRef = useRef<symbol | null>(null);
   const [isSending, setIsSending] = useState(false);
@@ -190,15 +199,11 @@ export function useStreamingChatCore({
     async () => false,
   );
 
+  // Signing in sends a held message once the account's chat is open: the shell starts that retry
+  // (`useFullShellChat`), since the chat it was held in is swapped for the account's.
   const { hasConnectedAccount } = useAuthSessionState();
   const signedInRef = useRef(hasConnectedAccount);
-  useEffect(() => {
-    const was = signedInRef.current;
-    signedInRef.current = hasConnectedAccount;
-    if (hasConnectedAccount && !was) {
-      void retryHeldSend({ attempts: 8, spacingMs: 1500 });
-    }
-  }, [hasConnectedAccount]);
+  signedInRef.current = hasConnectedAccount;
   useEffect(() => {
     const onEngineChange = () => void retryHeldSend({ attempts: 2 });
     window.addEventListener("stella:local-model-preferences-changed", onEngineChange);
@@ -297,9 +302,13 @@ export function useStreamingChatCore({
           },
         });
         if (!accepted && needsEngine) {
+          // Held as the composer's draft, in whichever chat is open when it goes: editing the draft
+          // lets it go, and signing in carries it into the account's chat.
           holdSend({
-            conversationId: resolvedConversationId,
-            retry: () => sendMessageRef.current(sent),
+            conversationId: null,
+            draft: sent.text,
+            message: { text: sent.text, selectedText: sent.selectedText },
+            retry: () => (retryHeldRef.current ?? sendMessageRef.current)(sent),
           });
           if (signedInRef.current) void retryHeldSend({ attempts: 8, spacingMs: 1500 });
         } else {

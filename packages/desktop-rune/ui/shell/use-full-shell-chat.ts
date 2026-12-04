@@ -38,6 +38,11 @@ import { showToast } from "@/ui/toast";
 import { useTPlural } from "@/shared/i18n";
 import { platformCapabilities } from "@/platform/capabilities";
 import {
+  isPrivateConversationId,
+  useLocalChatSyncPending,
+  useSignedOutLocalMode,
+} from "@/features/chat/services/chat-storage-preference";
+import {
   cancelHeldSend,
   dismissHeldSendNotice,
   heldSendDraftChanged,
@@ -89,6 +94,7 @@ import {
   type TabComposerMemory,
 } from "./composer-tab-memory";
 import { useCloudConversationSession } from "@/global/auth/hooks/use-cloud-conversation-session";
+import { useAuthSessionState } from "@/global/auth/hooks/use-auth-session-state";
 import { acceptedUserMessageIds } from "@/features/chat/lib/accepted-user-message-ids";
 import { noteChatHead } from "@stella/contracts/chat-head";
 import type { EventRecord } from "@stella/contracts/local-chat";
@@ -158,6 +164,10 @@ export function useFullShellChat({
   const previousComposerConversationIdRef = useRef<string | null>(null);
   const pendingAutoSendTextRef = useRef<string | null>(null);
   const signedInFromSignedOutRef = useRef<string | null>(null);
+  // Set once `sendAfterSignIn` exists below: a held message goes out through it.
+  const sendAfterSignInRef = useRef<
+    (message: { text: string; selectedText: string | null; chatContext: SendMessageArgs["chatContext"] }) => Promise<boolean>
+  >(async () => false);
   useLayoutEffect(() => {
     if (sessionIsLoading) return;
     const scope = `${accountScope}\0${storageMode}`;
@@ -249,6 +259,8 @@ export function useFullShellChat({
   } = useStreamingChat({
     conversationId: ownConversationId,
     persistedMessages: localPersistedMessages,
+    retryHeld: (sent) =>
+      sendAfterSignInRef.current({ text: sent.text, selectedText: sent.selectedText, chatContext: sent.chatContext }),
   });
   const localTasks = useMemo(
     () => buildActivityTasks(threadActivityRecords),
@@ -551,6 +563,35 @@ export function useFullShellChat({
     }
     void retryHeldSend();
   }, [activeConversationId, cloudFeaturesEnabled, cloudSelectionUnconfirmed, sendAfterSignIn]);
+  sendAfterSignInRef.current = sendAfterSignIn;
+  // Signing in on the desktop: a message held for it goes once the account's chat is open. The
+  // signed-out chat is moved into the account first (SignedOutLocalSync), so sending earlier would
+  // go to the chat being swapped away, or land above the messages being moved.
+  const { hasConnectedAccount } = useAuthSessionState();
+  const signedIn = hasConnectedAccount && isAccountScope(accountScope);
+  const signedOutLocal = useSignedOutLocalMode();
+  const localChatMoving = useLocalChatSyncPending();
+  const heldWaitsForSignInRef = useRef(!signedIn);
+  useEffect(() => {
+    if (platformCapabilities.website || sessionIsLoading) return;
+    if (!signedIn) {
+      heldWaitsForSignInRef.current = true;
+      return;
+    }
+    if (!heldWaitsForSignInRef.current || cloudSelectionUnconfirmed || !activeConversationId) return;
+    if (signedOutLocal || localChatMoving) return;
+    if (storageMode === "cloud" && isPrivateConversationId(activeConversationId)) return;
+    heldWaitsForSignInRef.current = false;
+    void retryHeldSend({ attempts: 4, spacingMs: 1500 });
+  }, [
+    activeConversationId,
+    cloudSelectionUnconfirmed,
+    localChatMoving,
+    sessionIsLoading,
+    signedIn,
+    signedOutLocal,
+    storageMode,
+  ]);
   // Back signed out (the sign-in was left unfinished): the staged message goes back in the composer
   // to send again, never waiting unseen for a later sign-in.
   useEffect(() => {

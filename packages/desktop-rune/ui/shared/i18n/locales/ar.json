@@ -1494,7 +1494,9 @@
       "statusSignedOut": "تم تسجيل الخروج",
       "subtitle": "استخدم خطة Claude أو ChatGPT التي تدفع مقابلها بالفعل",
       "title": "Claude وChatGPT",
-      "useAccount": "استخدام هذا الحساب"
+      "useAccount": "استخدام هذا الحساب",
+      "signedIn": "تم تسجيل الدخول",
+      "geminiNote": "يستخدم Gemini خطة Google المسجَّل الدخول بها على كل كمبيوتر. سجّل الدخول أو الخروج على ذلك الكمبيوتر من الإعدادات › خطط الذكاء الاصطناعي."
     },
     "login": {
       "appleCompleteFailed": "تعذّر إكمال تسجيل الدخول عبر Apple.",

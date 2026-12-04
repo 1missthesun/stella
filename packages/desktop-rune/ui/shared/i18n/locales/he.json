@@ -1464,7 +1464,9 @@
       "statusSignedOut": "מנותק",
       "subtitle": "שימוש במינוי Claude או ChatGPT שאתם כבר משלמים עליו",
       "title": "Claude ו-ChatGPT",
-      "useAccount": "שימוש בחשבון הזה"
+      "useAccount": "שימוש בחשבון הזה",
+      "signedIn": "מחובר",
+      "geminiNote": "Gemini משתמש בתוכנית Google שמחוברת בכל מחשב. אפשר להתחבר או להתנתק במחשב עצמו, בהגדרות › מינויי AI."
     },
     "login": {
       "appleCompleteFailed": "לא ניתן היה להשלים את ההתחברות עם Apple.",

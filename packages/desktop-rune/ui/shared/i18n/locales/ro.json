@@ -1464,7 +1464,9 @@
       "statusSignedOut": "Deconectat",
       "subtitle": "Folosește abonamentul Claude sau ChatGPT pe care îl plătești deja",
       "title": "Claude și ChatGPT",
-      "useAccount": "Folosește acest cont"
+      "useAccount": "Folosește acest cont",
+      "signedIn": "Conectat",
+      "geminiNote": "Gemini folosește abonamentul Google conectat pe fiecare computer. Conectează-te sau deconectează-te pe acel computer, din Setări › Abonamente AI."
     },
     "login": {
       "appleCompleteFailed": "Conectarea cu Apple nu a putut fi finalizată.",

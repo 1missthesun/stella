@@ -1444,7 +1444,9 @@
       "statusSignedOut": "로그아웃됨",
       "subtitle": "이미 결제 중인 Claude 또는 ChatGPT 요금제를 사용하세요",
       "title": "Claude 및 ChatGPT",
-      "useAccount": "이 계정 사용"
+      "useAccount": "이 계정 사용",
+      "signedIn": "로그인됨",
+      "geminiNote": "Gemini는 각 컴퓨터에 로그인된 Google 요금제를 사용합니다. 해당 컴퓨터의 설정 › AI 요금제에서 로그인하거나 로그아웃하세요."
     },
     "login": {
       "appleCompleteFailed": "Apple 로그인을 완료할 수 없습니다.",

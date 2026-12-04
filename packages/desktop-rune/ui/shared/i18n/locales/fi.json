@@ -1454,7 +1454,9 @@
       "statusSignedOut": "Kirjauduttu ulos",
       "subtitle": "Käytä Claude- tai ChatGPT-tilausta, josta jo maksat",
       "title": "Claude ja ChatGPT",
-      "useAccount": "Käytä tätä tiliä"
+      "useAccount": "Käytä tätä tiliä",
+      "signedIn": "Kirjautunut",
+      "geminiNote": "Gemini käyttää kullakin tietokoneella kirjautunutta Google-tilausta. Kirjaudu sisään tai ulos sillä tietokoneella kohdassa Asetukset › AI-tilaukset."
     },
     "login": {
       "appleCompleteFailed": "Apple-kirjautumista ei voitu viimeistellä.",

@@ -1464,7 +1464,9 @@
       "statusSignedOut": "Disconnesso",
       "subtitle": "Usa il piano Claude o ChatGPT che paghi già",
       "title": "Claude e ChatGPT",
-      "useAccount": "Usa questo account"
+      "useAccount": "Usa questo account",
+      "signedIn": "Accesso effettuato",
+      "geminiNote": "Gemini usa il piano Google con cui è stato effettuato l'accesso su ciascun computer. Accedi o esci su quel computer, in Impostazioni › Piani IA."
     },
     "login": {
       "appleCompleteFailed": "Impossibile completare l'accesso con Apple.",

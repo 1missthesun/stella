@@ -1444,7 +1444,9 @@
       "statusSignedOut": "Sudah keluar",
       "subtitle": "Gunakan paket Claude atau ChatGPT yang sudah Anda bayar",
       "title": "Claude & ChatGPT",
-      "useAccount": "Gunakan akun ini"
+      "useAccount": "Gunakan akun ini",
+      "signedIn": "Sudah masuk",
+      "geminiNote": "Gemini memakai paket Google yang masuk di setiap komputer. Masuk atau keluar di komputer itu, di Pengaturan › Paket AI."
     },
     "login": {
       "appleCompleteFailed": "Proses masuk dengan Apple tidak dapat diselesaikan.",

@@ -1474,7 +1474,9 @@
       "statusSignedOut": "Odhlášeno",
       "subtitle": "Použijte tarif Claude nebo ChatGPT, který už platíte",
       "title": "Claude a ChatGPT",
-      "useAccount": "Použít tento účet"
+      "useAccount": "Použít tento účet",
+      "signedIn": "Přihlášeno",
+      "geminiNote": "Gemini používá tarif Google přihlášený na každém počítači. Přihlaste se nebo odhlaste na tom počítači v Nastavení › Tarify AI."
     },
     "login": {
       "appleCompleteFailed": "Přihlášení přes Apple se nepodařilo dokončit.",

@@ -1454,7 +1454,9 @@
       "statusSignedOut": "साइन आउट है",
       "subtitle": "Claude या ChatGPT का वह प्लान इस्तेमाल करें जिसके लिए आप पहले से भुगतान करते हैं",
       "title": "Claude और ChatGPT",
-      "useAccount": "यह खाता इस्तेमाल करें"
+      "useAccount": "यह खाता इस्तेमाल करें",
+      "signedIn": "साइन इन है",
+      "geminiNote": "Gemini हर कंप्यूटर पर साइन इन किए गए Google प्लान का उपयोग करता है। उसी कंप्यूटर पर सेटिंग्स › AI प्लान में साइन इन या साइन आउट करें।"
     },
     "login": {
       "appleCompleteFailed": "Apple साइन-इन पूरा नहीं हो सका।",

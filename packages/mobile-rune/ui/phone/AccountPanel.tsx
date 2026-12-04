@@ -13,6 +13,7 @@ import { SIGN_IN_TOAST_ACTION } from "@/shared/lib/auth-cta";
 import { useT } from "@/shared/i18n";
 import { setRealtimeVoiceVisible, useRealtimeVoiceAvailable, useRealtimeVoiceSetting } from "../../js/replace/ui/shared/lib/realtime-voice-visibility";
 import { Icon } from "../../../desktop-rune/ui/kit";
+import { AiPlansPage, useAiPlansSummary } from "./account/AiPlansPage";
 import { AppearancePage } from "./account/AppearancePage";
 import { FeedbackSheet } from "./account/FeedbackSheet";
 import { DrawerPage, Rise, tapLight } from "./account/kit";
@@ -36,7 +37,7 @@ import { takeAccountPage, useAccountPageRequest, useDrawerBack } from "./nav";
 // (Memory, Saved logins, Server, Saved sign-ins, Share diagnostics), About and Delete account,
 // and Sign out last. Each setting opens on its own page.
 
-type Page = "root" | "subscription" | "appearance" | "memory" | "saved-logins" | "server";
+type Page = "root" | "subscription" | "ai-plans" | "appearance" | "memory" | "saved-logins" | "server";
 
 const SITE_URL = ((import.meta.env.VITE_STELLA_WEB_URL as string | undefined)?.trim() || "https://stella.sh").replace(/\/+$/, "");
 
@@ -94,6 +95,8 @@ function AccountPages({ showing, open, insets }: { showing: boolean; open: boole
   const pageTitle =
     page === "subscription"
       ? t("billing.mobile.sectionTitle")
+      : page === "ai-plans"
+        ? t("settings.tabs.ai")
       : page === "appearance"
         ? t("mobile.settings.appearanceSection")
         : page === "saved-logins"
@@ -122,6 +125,7 @@ function AccountPages({ showing, open, insets }: { showing: boolean; open: boole
         <DrawerPage key={`sub:${page}`} id={`phone-account-${page}`} insets={insets} enter="right">
           <PanelPageHeader back={t("mobile.nav.account")} onBack={() => go("root")} title={pageTitle} />
           {page === "subscription" ? <SubscriptionPage /> : null}
+          {page === "ai-plans" ? <AiPlansPage /> : null}
           {page === "appearance" ? <AppearancePage /> : null}
           {page === "memory" ? <MemoryPage signedIn={signedIn} onSignIn={signIn} /> : null}
           {page === "saved-logins" ? <SavedLoginsPage /> : null}
@@ -172,6 +176,7 @@ function AccountRoot({
   const busy = signingOut || deleting;
   const savedLogins = useSavedValuesTrust();
   const serverName = useServerName();
+  const aiPlans = useAiPlansSummary(signedIn);
 
   const resetCloudBrowser = async () => {
     const choice = await phoneSheet({
@@ -325,6 +330,13 @@ function AccountRoot({
         <Rise i={i++} play={play} odd={odd}>
           <Hairline space={18} />
           <SubscriptionSummaryCard onPress={() => onOpen("subscription")} />
+        </Rise>
+      ) : null}
+
+      {signedIn ? (
+        <Rise i={i++} play={play} odd={odd}>
+          <Hairline space={18} />
+          <NavRow id="phone-account-ai-plans" label={t("settings.tabs.ai")} trailing={aiPlans} chevron onPress={() => onOpen("ai-plans")} />
         </Rise>
       ) : null}
 

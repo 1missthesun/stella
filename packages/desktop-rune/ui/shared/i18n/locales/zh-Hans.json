@@ -1444,7 +1444,9 @@
       "statusSignedOut": "已退出登录",
       "subtitle": "使用你已付费的 Claude 或 ChatGPT 套餐",
       "title": "Claude 和 ChatGPT",
-      "useAccount": "使用此账号"
+      "useAccount": "使用此账号",
+      "signedIn": "已登录",
+      "geminiNote": "Gemini 使用每台电脑上登录的 Google 方案。请在那台电脑的 设置 › AI 套餐 中登录或退出。"
     },
     "login": {
       "appleCompleteFailed": "无法完成 Apple 登录。",

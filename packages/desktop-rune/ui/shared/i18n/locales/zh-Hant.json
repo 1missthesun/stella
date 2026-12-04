@@ -1444,7 +1444,9 @@
       "statusSignedOut": "已登出",
       "subtitle": "使用你已付費的 Claude 或 ChatGPT 方案",
       "title": "Claude 和 ChatGPT",
-      "useAccount": "使用此帳號"
+      "useAccount": "使用此帳號",
+      "signedIn": "已登入",
+      "geminiNote": "Gemini 使用每台電腦上登入的 Google 方案。請在那台電腦的 設定 › AI 方案 中登入或登出。"
     },
     "login": {
       "appleCompleteFailed": "無法完成 Apple 登入。",

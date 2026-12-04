@@ -1454,7 +1454,9 @@
       "statusSignedOut": "Abgemeldet",
       "subtitle": "Nutze das Claude- oder ChatGPT-Abo, für das du schon bezahlst",
       "title": "Claude & ChatGPT",
-      "useAccount": "Dieses Konto verwenden"
+      "useAccount": "Dieses Konto verwenden",
+      "signedIn": "Angemeldet",
+      "geminiNote": "Gemini nutzt das Google-Abo, das auf dem jeweiligen Computer angemeldet ist. Melde dich dort unter Einstellungen › KI-Abos an oder ab."
     },
     "login": {
       "appleCompleteFailed": "Anmeldung mit Apple konnte nicht abgeschlossen werden.",

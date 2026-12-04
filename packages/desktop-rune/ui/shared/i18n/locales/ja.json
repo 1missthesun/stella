@@ -1444,7 +1444,9 @@
       "statusSignedOut": "サインアウト済み",
       "subtitle": "すでに契約している Claude または ChatGPT のプランを使う",
       "title": "Claude と ChatGPT",
-      "useAccount": "このアカウントを使う"
+      "useAccount": "このアカウントを使う",
+      "signedIn": "サインイン済み",
+      "geminiNote": "Gemini は各コンピュータでサインインしている Google プランを使います。サインインやサインアウトはそのコンピュータの 設定 › AI プラン で行えます。"
     },
     "login": {
       "appleCompleteFailed": "Apple サインインを完了できませんでした。",

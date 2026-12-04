@@ -1469,7 +1469,9 @@
       "statusSignedOut": "Signed out",
       "subtitle": "Use the Claude or ChatGPT plan you already pay for",
       "title": "Claude & ChatGPT",
-      "useAccount": "Use this account"
+      "useAccount": "Use this account",
+      "signedIn": "Signed in",
+      "geminiNote": "Gemini uses the Google plan signed in on each computer. Sign in or out on that computer, in Settings › AI plans."
     },
     "login": {
       "updatedSignInAgain": "Stella was updated. Sign in again to pick up where you left off.",

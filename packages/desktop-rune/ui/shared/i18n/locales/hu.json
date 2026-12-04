@@ -1454,7 +1454,9 @@
       "statusSignedOut": "Kijelentkezve",
       "subtitle": "Használd a Claude- vagy ChatGPT-előfizetést, amiért már fizetsz",
       "title": "Claude és ChatGPT",
-      "useAccount": "Ennek a fióknak a használata"
+      "useAccount": "Ennek a fióknak a használata",
+      "signedIn": "Bejelentkezve",
+      "geminiNote": "A Gemini az egyes számítógépeken bejelentkezett Google-előfizetést használja. Azon a gépen jelentkezz be vagy ki, a Beállítások › AI-csomagok részen."
     },
     "login": {
       "appleCompleteFailed": "Az Apple-bejelentkezést nem sikerült befejezni.",

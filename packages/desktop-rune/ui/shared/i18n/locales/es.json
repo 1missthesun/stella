@@ -1464,7 +1464,9 @@
       "statusSignedOut": "Sesión cerrada",
       "subtitle": "Usa el plan de Claude o ChatGPT que ya pagas",
       "title": "Claude y ChatGPT",
-      "useAccount": "Usar esta cuenta"
+      "useAccount": "Usar esta cuenta",
+      "signedIn": "Sesión iniciada",
+      "geminiNote": "Gemini usa el plan de Google con el que se inició sesión en cada ordenador. Inicia o cierra sesión en ese ordenador, en Ajustes › Planes de IA."
     },
     "login": {
       "appleCompleteFailed": "No se pudo completar el acceso con Apple.",

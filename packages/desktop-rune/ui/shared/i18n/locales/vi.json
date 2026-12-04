@@ -1444,7 +1444,9 @@
       "statusSignedOut": "Đã đăng xuất",
       "subtitle": "Dùng gói Claude hoặc ChatGPT bạn đã trả phí",
       "title": "Claude và ChatGPT",
-      "useAccount": "Dùng tài khoản này"
+      "useAccount": "Dùng tài khoản này",
+      "signedIn": "Đã đăng nhập",
+      "geminiNote": "Gemini dùng gói Google đã đăng nhập trên từng máy tính. Đăng nhập hoặc đăng xuất trên máy tính đó, trong Cài đặt › Gói AI."
     },
     "login": {
       "appleCompleteFailed": "Không thể hoàn tất đăng nhập bằng Apple.",

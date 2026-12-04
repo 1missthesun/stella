@@ -1454,7 +1454,9 @@
       "statusSignedOut": "Logget ut",
       "subtitle": "Bruk Claude- eller ChatGPT-abonnementet du allerede betaler for",
       "title": "Claude og ChatGPT",
-      "useAccount": "Bruk denne kontoen"
+      "useAccount": "Bruk denne kontoen",
+      "signedIn": "Logget inn",
+      "geminiNote": "Gemini bruker Google-abonnementet som er logget inn på hver datamaskin. Logg inn eller ut på den datamaskinen, under Innstillinger › AI-abonnementer."
     },
     "login": {
       "appleCompleteFailed": "Apple-innlogging kunne ikke fullføres.",

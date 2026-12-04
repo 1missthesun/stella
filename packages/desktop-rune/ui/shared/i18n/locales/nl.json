@@ -1454,7 +1454,9 @@
       "statusSignedOut": "Afgemeld",
       "subtitle": "Gebruik het Claude- of ChatGPT-abonnement waarvoor je al betaalt",
       "title": "Claude en ChatGPT",
-      "useAccount": "Dit account gebruiken"
+      "useAccount": "Dit account gebruiken",
+      "signedIn": "Ingelogd",
+      "geminiNote": "Gemini gebruikt het Google-abonnement dat op elke computer is ingelogd. Log in of uit op die computer, via Instellingen › AI-abonnementen."
     },
     "login": {
       "appleCompleteFailed": "Inloggen met Apple kon niet worden voltooid.",

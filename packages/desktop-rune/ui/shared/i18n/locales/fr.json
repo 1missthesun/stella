@@ -1464,7 +1464,9 @@
       "statusSignedOut": "Déconnecté",
       "subtitle": "Utilisez le forfait Claude ou ChatGPT que vous payez déjà",
       "title": "Claude et ChatGPT",
-      "useAccount": "Utiliser ce compte"
+      "useAccount": "Utiliser ce compte",
+      "signedIn": "Connecté",
+      "geminiNote": "Gemini utilise l'abonnement Google connecté sur chaque ordinateur. Connectez-vous ou déconnectez-vous sur cet ordinateur, dans Réglages › Forfaits IA."
     },
     "login": {
       "appleCompleteFailed": "Impossible de finaliser la connexion avec Apple.",

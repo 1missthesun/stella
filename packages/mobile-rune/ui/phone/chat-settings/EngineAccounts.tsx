@@ -1,17 +1,9 @@
 import type { EngineProvider } from "@stella/contracts/backend/engines";
-import { useCloudEngines } from "@/features/cloud/cloud-engines-api";
-import { ChatGptAccountsSection } from "../../../../desktop-rune/ui/global/chatgpt/ChatGptAccountsSection";
-import { ClaudeAccountsSection } from "../../../../desktop-rune/ui/global/claude/ClaudeAccountsSection";
+import { EngineAccountPanel } from "../account/AiPlansPage";
 
-// packages/mobile's EngineAccountSection (embedded="panel"): the desktop's own Claude and ChatGPT
-// account sections, which carry the cloud sign-ins, account choice and plan state as they are.
+// packages/mobile's EngineAccountSection (embedded="panel"): the brain page's Claude or ChatGPT
+// accounts, the same rows as the Account drawer's AI plans page.
 
-export function EngineAccountSection({ provider, inUse }: { provider: EngineProvider; inUse: boolean }) {
-  const connections = useCloudEngines(true);
-  const refreshing = connections === undefined;
-  return provider === "anthropic" ? (
-    <ClaudeAccountsSection settings={connections} refreshing={refreshing} cloudAvailable engineInUse={inUse} />
-  ) : (
-    <ChatGptAccountsSection settings={connections} refreshing={refreshing} cloudAvailable engineInUse={inUse} />
-  );
+export function EngineAccountSection({ provider }: { provider: EngineProvider; inUse: boolean }) {
+  return <EngineAccountPanel provider={provider} />;
 }

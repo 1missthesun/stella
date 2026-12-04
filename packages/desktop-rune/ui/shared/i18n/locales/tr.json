@@ -1454,7 +1454,9 @@
       "statusSignedOut": "Oturum kapatıldı",
       "subtitle": "Zaten ödediğin Claude veya ChatGPT planını kullan",
       "title": "Claude ve ChatGPT",
-      "useAccount": "Bu hesabı kullan"
+      "useAccount": "Bu hesabı kullan",
+      "signedIn": "Oturum açık",
+      "geminiNote": "Gemini, her bilgisayarda oturum açılmış Google planını kullanır. O bilgisayarda Ayarlar › Yapay zekâ planları bölümünden oturum açın veya kapatın."
     },
     "login": {
       "appleCompleteFailed": "Apple ile giriş tamamlanamadı.",

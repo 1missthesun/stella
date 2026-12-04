@@ -93,6 +93,8 @@ export type PanelProps = {
   /** Unified replace-morph (`morphUnified: true`): standalone single button transforms in place into the panel. */
   replace?: boolean;
   radius?: number;
+  /** Laid first in the panel, outside its clip and under its switch targets and content: stand-ins (`absolute` from the panel's origin) for parts of the window its modal makes inert. */
+  behind?: ReactNode;
   children: ReactNode;
 };
 
@@ -107,7 +109,7 @@ export function Panel(props: PanelProps) {
   );
 }
 
-function PanelGlass({ id, anchor, onClose, side = "bottom", align = "end", gap = 8, w, h, maxH, label, onHover, modal = true, focusSelf = false, replace = false, radius: r = POPOVER_GLASS_RADIUS, children }: PanelProps) {
+function PanelGlass({ id, anchor, onClose, side = "bottom", align = "end", gap = 8, w, h, maxH, label, onHover, modal = true, focusSelf = false, replace = false, radius: r = POPOVER_GLASS_RADIUS, behind, children }: PanelProps) {
   const g = menuGlass(useTokens());
   const fx = replace ? g.morphReplace : g.morph;
   return (
@@ -138,6 +140,7 @@ function PanelGlass({ id, anchor, onClose, side = "bottom", align = "end", gap =
         shadows={g.shadows}
         pad={1}
       >
+        {behind}
         {modal ? <MenuSwitchTargets self={anchor} close={onClose} /> : null}
         <col w="full" grow={1} minH={0} shrink clip={r - 1}>
           <DismissLayer.Provider value={onClose}>{children}</DismissLayer.Provider>

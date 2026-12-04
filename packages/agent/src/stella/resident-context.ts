@@ -2,7 +2,14 @@
  * pi-ai sends a system message in the middle of a conversation only to models
  * flagged for it, and merges every other one into the leading system prompt,
  * so any change there would rewrite the top of the request and miss the
- * provider prompt cache for the whole conversation.
+ * provider prompt cache for the whole conversation. The CLI engines (Claude
+ * Code, Antigravity) always send the merged prompt, so they would too.
+ *
+ * So every part of the prompt that changes after the baseline reaches the
+ * model as a change note at the end of the conversation: the resident parts
+ * (memory, board, devices…) and the instructions themselves (the agent prompt,
+ * its identity). The system prompt keeps its baseline wording until the next
+ * compaction or handoff writes a fresh baseline.
  */
 import { GenerationTask, hook } from "@earendil-works/pi-durable";
 import type { Message, ModelThinkingLevel, SystemMessage, UserMessage } from "@earendil-works/pi-ai";
@@ -31,6 +38,9 @@ export const RESIDENT_SECTION_KEYS: ReadonlySet<string> = new Set([
 ]);
 
 export const ENGINE_MODEL_SECTION = "engine-model";
+
+/** The agent prompt itself (orchestrator.md / general.md, rendered): the system prompt the model reads. */
+export const SYSTEM_PROMPT_SECTION = "preamble";
 
 export type RunsOn = { engine: "Stella" | "Claude Code" | "Google Antigravity"; model: string; reasoning?: string };
 
@@ -150,7 +160,12 @@ const lineDiff = (before: readonly string[], after: readonly string[]): DiffLine
 const PATCH_LEAD = (name: string) =>
   `Changed lines of ${name} only (- old line, cut to its start where it ends in …; + new line; a leading space marks an unchanged line, for place).`;
 
-const partName = (key: string, text: string): string => text.match(/<startup_doc path="([^"]+)">/)?.[1] ?? `<${key}>`;
+const partName = (key: string, text: string): string =>
+  key === SYSTEM_PROMPT_SECTION ? "your system prompt" : (text.match(/<startup_doc path="([^"]+)">/)?.[1] ?? `<${key}>`);
+
+/** A whole part as a change note shows it: the system prompt has no tag of its own, so it gets one. */
+const wholePart = (key: string, text: string): string =>
+  key === SYSTEM_PROMPT_SECTION ? `<system-prompt>\n${text}\n</system-prompt>` : text;
 
 const wrapperOf = (lines: readonly string[]): { open: string; close: string } | undefined => {
   const open = lines[0];
@@ -278,7 +293,7 @@ const computeLinePatch = (key: string, text: string, before: string): string | u
 };
 
 const changedText = (key: string, text: string, before: string | undefined, ranOn: RunsOn | undefined): string => {
-  if (key !== ENGINE_MODEL_SECTION) return before === undefined ? text : (linePatch(key, text, before) ?? text);
+  if (key !== ENGINE_MODEL_SECTION) return (before === undefined ? undefined : linePatch(key, text, before)) ?? wholePart(key, text);
   const now = sectionRunsOn(text);
   const told = sectionRunsOn(before);
   const was = ranOn && !(told && sameRun(told, ranOn)) ? ranOn : told;
@@ -312,24 +327,34 @@ const residentText = (
     .filter((entry): entry is [string, string] => entry[1] !== null)
     .map(([key, text]) => (before ? changedText(key, text, before.get(key), ranOn) : text));
   const removed = sections.filter(([, text]) => text === null).map(([key]) => key);
-  const lines = [
-    baseline ? BASELINE_HEADER : CHANGE_HEADER,
-    ...shown,
-    ...(removed.length > 0 ? [`No longer applies: ${removed.join(", ")}.`] : []),
-  ];
-  return wrapSystemReminder(lines.join("\n\n"));
+  return contextText(baseline, shown, removed);
 };
 
+const contextText = (baseline: boolean, shown: readonly string[], removed: readonly string[]): string =>
+  wrapSystemReminder(
+    [
+      baseline ? BASELINE_HEADER : CHANGE_HEADER,
+      ...shown,
+      ...(removed.length > 0 ? [`No longer applies: ${removed.join(", ")}.`] : []),
+    ].join("\n\n"),
+  );
+
 const residentState = new WeakMap<Message, string>();
-const residentStateSnapshots = new WeakMap<Message, ReadonlyMap<string, string>>();
+type StateSnapshot = { seen: ReadonlyMap<string, string>; base: ReadonlyMap<string, string> };
+const residentStateSnapshots = new WeakMap<Message, StateSnapshot>();
 
 const residentOrder = [...RESIDENT_SECTION_KEYS];
 const residentOrderIndex = new Map<string, number>(residentOrder.map((key, idx) => [key, idx]));
 
-const recordState = (message: Message, seen: ReadonlyMap<string, string>) => {
-  residentStateSnapshots.set(message, new Map(seen));
+/** `seen` holds every part as the model now has it; `base` the instruction parts the system prompt still carries. */
+const recordState = (message: Message, seen: ReadonlyMap<string, string>, base: ReadonlyMap<string, string>) => {
+  residentStateSnapshots.set(message, { seen: new Map(seen), base });
 };
 
+/**
+ * The context as of `messages` in one piece, for a session that starts over from it: the resident parts whole, and
+ * the instruction parts changed since the system prompt's baseline as their change, since that prompt still leads.
+ */
 export const residentContextAsOf = (messages: readonly Message[]): string | undefined => {
   const last = messages.findLast((message) => residentContextKind(message) !== undefined);
   if (last === undefined) return undefined;
@@ -337,10 +362,14 @@ export const residentContextAsOf = (messages: readonly Message[]): string | unde
   if (state !== undefined) return state;
   const snapshot = residentStateSnapshots.get(last);
   if (snapshot !== undefined) {
-    const sections = [...snapshot].sort(
-      ([a], [b]) => (residentOrderIndex.get(a) ?? -1) - (residentOrderIndex.get(b) ?? -1),
-    );
-    const rendered = residentText(sections, true);
+    const sections = [...snapshot.seen]
+      .filter(([key]) => RESIDENT_SECTION_KEYS.has(key))
+      .sort(([a], [b]) => (residentOrderIndex.get(a) ?? -1) - (residentOrderIndex.get(b) ?? -1));
+    const changedInstructions = [...snapshot.seen]
+      .filter(([key, text]) => !RESIDENT_SECTION_KEYS.has(key) && snapshot.base.get(key) !== text)
+      .map(([key, text]) => changedText(key, text, snapshot.base.get(key), undefined));
+    const droppedInstructions = [...snapshot.base.keys()].filter((key) => !snapshot.seen.has(key));
+    const rendered = contextText(true, [...sections.map(([, text]) => text), ...changedInstructions], droppedInstructions);
     residentState.set(last, rendered);
     return rendered;
   }
@@ -360,6 +389,7 @@ type ResidentCheckpoint = {
   changed: boolean;
   baselineSeen: boolean;
   seen: ReadonlyMap<string, string>;
+  base: ReadonlyMap<string, string>;
   pending: ReadonlyMap<string, string | null>;
   pendingTimestamp: number;
   forced: ReadonlySet<string>;
@@ -403,6 +433,8 @@ export const withResidentContext = (messages: readonly Message[]): readonly Mess
   const out: Message[] = canResume ? existing.cpOut.slice() : [];
   const residentMessages = new Set<Message>();
   const seen = canResume ? new Map(existing.seen) : new Map<string, string>();
+  // Instruction parts as the system prompt carries them; replaced whole, never changed in place.
+  let base: ReadonlyMap<string, string> = canResume ? existing.base : new Map();
   const pending = canResume ? new Map(existing.pending) : new Map<string, string | null>();
   let pendingTimestamp = canResume ? existing.pendingTimestamp : 0;
   let pendingAt: number | undefined;
@@ -414,6 +446,7 @@ export const withResidentContext = (messages: readonly Message[]): readonly Mess
   let safeOutLen = canResume ? existing.cpOut.length : 0;
   let safeChanged = changed;
   let safeBaselineSeen = baselineSeen;
+  let safeBase = base;
   let safeRanOn = ranOn;
   let safeChecked = checked;
   let safeSeen: Map<string, string> | null = null;
@@ -459,7 +492,7 @@ export const withResidentContext = (messages: readonly Message[]): readonly Mess
     const user: UserMessage = { role: "user", content: residentText(sections, false, before, ranOn), timestamp: pendingTimestamp };
     out.splice(at, 0, user);
     residentMessages.add(user);
-    recordState(user, seen);
+    recordState(user, seen, base);
   };
   for (let idx = startIndex; idx < messages.length; idx += 1) {
     const message = messages[idx]!;
@@ -483,6 +516,7 @@ export const withResidentContext = (messages: readonly Message[]): readonly Mess
         safeOutLen = out.length;
         safeChanged = changed;
         safeBaselineSeen = baselineSeen;
+        safeBase = base;
         safeRanOn = ranOn;
         safeChecked = checked;
         safeSeen = null;
@@ -494,12 +528,28 @@ export const withResidentContext = (messages: readonly Message[]): readonly Mess
     }
     const entries = Object.entries(message.sections);
     const resident = entries.filter(([key]) => RESIDENT_SECTION_KEYS.has(key));
-    if (resident.length === 0) {
+    const instructions = entries.filter(([key]) => !RESIDENT_SECTION_KEYS.has(key));
+    if (!baselineSeen && instructions.length > 0) {
+      preserveSafeState();
+      const next = new Map(base);
+      for (const [key, text] of instructions) {
+        if (text === null) {
+          seen.delete(key);
+          next.delete(key);
+        } else {
+          seen.set(key, text);
+          next.set(key, text);
+        }
+      }
+      base = next;
+    }
+    if (resident.length === 0 && !(baselineSeen && instructions.length > 0)) {
       out.push(message);
       continue;
     }
     changed = true;
-    const staticSections = entries.filter(([key]) => !RESIDENT_SECTION_KEYS.has(key));
+    // After the baseline an instruction change goes as a change note too; the system prompt keeps its wording.
+    const staticSections = baselineSeen ? [] : instructions;
     const { sections: _sections, ...rest } = message;
     const system: SystemMessage =
       staticSections.length > 0 ? { ...rest, sections: Object.fromEntries(staticSections) } : rest;
@@ -516,7 +566,7 @@ export const withResidentContext = (messages: readonly Message[]): readonly Mess
       while (end > 0 && out[end - 1]!.role === "system") end -= 1;
       let at = end;
       while (at > 0 && out[at - 1]!.role === "user" && !residentMessages.has(out[at - 1]!)) at -= 1;
-      hold(resident, message.timestamp);
+      hold(entries, message.timestamp);
       if (at < end) pendingAt = Math.min(pendingAt ?? at, at);
       continue;
     }
@@ -531,7 +581,7 @@ export const withResidentContext = (messages: readonly Message[]): readonly Mess
     };
     out.splice(at, 0, user);
     residentMessages.add(user);
-    recordState(user, seen);
+    recordState(user, seen, base);
     baselineSeen = true;
   }
   place();
@@ -546,6 +596,7 @@ export const withResidentContext = (messages: readonly Message[]): readonly Mess
     changed: safeChanged,
     baselineSeen: safeBaselineSeen,
     seen: safeInputLen > 0 ? (safeSeen ?? new Map(seen)) : new Map(),
+    base: safeInputLen > 0 ? safeBase : new Map(),
     pending: safeInputLen > 0 ? (safePending ?? new Map(pending)) : new Map(),
     pendingTimestamp:
       safeInputLen > 0 ? (safePending !== null ? safePendingTimestamp : pendingTimestamp) : 0,

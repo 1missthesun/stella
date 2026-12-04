@@ -35,6 +35,8 @@ export const toDriveFile = (file: ProducedFileReport) => ({
 
 export const INLINE_LIMIT_BYTES = 8 * 1024 * 1024;
 const MAX_REPORTED_FILES = 25;
+/** Files one report may carry (the owner's DRIVE_MAX_FILES_PER_REPORT). */
+const REPORT_BATCH_MAX_FILES = 50;
 
 const STATE_DIR_SEGMENT = ".stella";
 
@@ -301,7 +303,10 @@ export const reportProducedFiles = async (options: {
       continue;
     }
     const cost = payload.contentBase64 !== undefined ? file.sizeBytes : 0;
-    if (batch.length > 0 && batchBytes + cost > INLINE_LIMIT_BYTES) {
+    if (
+      batch.length > 0 &&
+      (batch.length >= REPORT_BATCH_MAX_FILES || batchBytes + cost > INLINE_LIMIT_BYTES)
+    ) {
       batches.push(batch);
       batch = [];
       batchBytes = 0;

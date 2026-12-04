@@ -2,11 +2,15 @@ import { useSyncExternalStore } from "react";
 import { chatHead } from "@stella/contracts/chat-head";
 import { serverNow } from "@stella/contracts/server-clock";
 import type { EventRecord } from "@stella/contracts/local-chat";
+import type { MessageMetadata } from "@/features/chat/lib/event-transforms";
 import type { ChatContext } from "@/shared/types/desktop";
 import { resolveComposerContextState } from "@/features/chat/composer-context";
 import { recordMessageArrival } from "@/features/chat/lib/message-entry-animation-state";
 import { sentPlaces } from "@/features/chat/lib/sent-places";
 import { piChatSnapshot } from "@/features/chat/pi/pi-chat-store";
+import { sentMessageContent } from "@/features/chat/lib/sent-message-content";
+import { toDisplayAttachments } from "@/features/chat/streaming/message-context";
+import { expandShowCaptures } from "@/features/show-stella/use-show-stella";
 import { spokenLayoutText, type SpokenEstimate } from "@stella/contracts/dictation-estimate";
 
 /**
@@ -44,6 +48,8 @@ export type VoiceSend = {
    * the message's size (`estimateSpoken`).
    */
   shape: string;
+  /** Its attachments and context chips, shown with the bubble from the frame it appears. */
+  shown: { attachments: ReturnType<typeof toDisplayAttachments>; metadata?: MessageMetadata };
   timestamp: number;
   error?: string;
 };
@@ -109,7 +115,12 @@ const settle = (id: string, transcript: string) => {
 
 export const voiceSends = {
   /** A dictation was sent: its bubble shows from this frame, as a sent message's does. */
-  begin(conversationId: string | null, draft: VoiceSendDraft, spoken: SpokenEstimate | null): { id: string; target: VoiceSendTarget } {
+  begin(
+    conversationId: string | null,
+    draft: VoiceSendDraft,
+    spoken: SpokenEstimate | null,
+    isLocalStorage: boolean,
+  ): { id: string; target: VoiceSendTarget } {
     const id = crypto.randomUUID();
     recordMessageArrival(id);
     // Its place in the chat is where it was sent, not where it is once the transcript lets it go.
@@ -121,7 +132,12 @@ export const voiceSends = {
       });
     }
     const shape = joinTranscriptOntoBase(draft.text, spoken ? spokenLayoutText(spoken) : "");
-    entries.set(id, { id, conversationId, status: "transcribing", draft, text: "", shape, timestamp: serverNow() });
+    const content = sentMessageContent(expandShowCaptures(draft.chatContext), draft.selectedText, undefined, isLocalStorage);
+    const shown = {
+      attachments: toDisplayAttachments(content.attachments),
+      ...(content.metadata ? { metadata: content.metadata } : {}),
+    };
+    entries.set(id, { id, conversationId, status: "transcribing", draft, text: "", shape, shown, timestamp: serverNow() });
     publish();
     return {
       id,
@@ -194,10 +210,19 @@ export const voiceSends = {
 export const useVoiceSends = (): readonly VoiceSend[] =>
   useSyncExternalStore(voiceSends.subscribe, voiceSends.getSnapshot, voiceSends.getSnapshot);
 
-/** The bubble's stand-in message: a user message with no text yet, marked with its voice state. */
+/**
+ * The bubble's stand-in message: a user message with no text yet, marked with its voice state,
+ * with the attachments and context it is sent with.
+ */
 export const voiceSendEvent = (entry: VoiceSend): EventRecord => ({
   _id: entry.id,
   type: "user_message",
   timestamp: entry.timestamp,
-  payload: { text: "", voice: entry.status === "failed" ? "failed" : entry.status === "leaving" ? "leaving" : "transcribing", voiceShape: entry.shape },
+  payload: {
+    text: "",
+    voice: entry.status === "failed" ? "failed" : entry.status === "leaving" ? "leaving" : "transcribing",
+    voiceShape: entry.shape,
+    ...(entry.shown.attachments.length > 0 ? { attachments: entry.shown.attachments } : {}),
+    ...(entry.shown.metadata ? { metadata: entry.shown.metadata } : {}),
+  },
 });

@@ -7,7 +7,6 @@ import { getPlatform } from "@/platform/desktop/platform";
 import { useChatStore } from "@/context/chat-store-context";
 import { getOrCreateDeviceId } from "@/platform/desktop/device-id";
 import type { SendMessageArgs } from "../streaming/chat-types";
-import type { MessageMetadata } from "@/features/chat/lib/event-transforms";
 import type { EventRecord } from "@/features/chat/lib/event-transforms";
 import type { MessageRecord } from "@stella/contracts/local-chat";
 import { resolveComposerContextState } from "../composer-context";
@@ -15,9 +14,8 @@ import {
   buildAllLocalAttachments,
   toDisplayAttachments,
 } from "../streaming/message-context";
-import { toPastedTextDescriptor } from "../lib/paste-context";
+import { sentMessageContent } from "../lib/sent-message-content";
 import { rememberSentAttachmentPreviews } from "@/features/cloud/drive-attachment-previews";
-import { getComposerAppSelections } from "../composer-context";
 import { useLocalAgentStream } from "../streaming/use-local-agent-stream";
 import { acceptedUserMessageIds } from "../lib/accepted-user-message-ids";
 import { onPiChatEvents } from "@/features/chat/pi/pi-chat-store";
@@ -40,50 +38,6 @@ type UseStreamingChatOptions = {
 };
 
 const createLocalMessageId = () => `local-${crypto.randomUUID()}`;
-
-const QUOTED_TEXT_PREVIEW_MAX_CHARS = 4_000;
-
-export const buildContextMessageMetadata = (
-  chatContext: SendMessageArgs["chatContext"],
-  selectedText: SendMessageArgs["selectedText"],
-  base?: MessageMetadata,
-): MessageMetadata | undefined => {
-  const appSelectionLabels = getComposerAppSelections(chatContext)
-    .map((selection) => selection.label?.trim() ?? "")
-    .filter((label) => label.length > 0);
-  const appSelectionLabel =
-    appSelectionLabels.length > 0 ? appSelectionLabels.join(", ") : undefined;
-  const activityLabel = chatContext?.activity?.label?.trim();
-  const pastedTexts = (chatContext?.pastedTexts ?? [])
-    .map((text) => text?.trim() ?? "")
-    .filter((text) => text.length > 0)
-    .map(toPastedTextDescriptor);
-  const quotedSource =
-    selectedText?.trim() || chatContext?.selectedText?.trim() || "";
-  const quotedText = quotedSource
-    ? quotedSource.slice(0, QUOTED_TEXT_PREVIEW_MAX_CHARS)
-    : undefined;
-  if (
-    !appSelectionLabel &&
-    !activityLabel &&
-    pastedTexts.length === 0 &&
-    !quotedText
-  ) {
-    return base;
-  }
-
-  return {
-    ...(base ?? {}),
-    context: {
-      ...(base?.context ?? {}),
-      ...(appSelectionLabel ? { appSelectionLabel } : {}),
-      ...(appSelectionLabels.length > 0 ? { appSelectionLabels } : {}),
-      ...(activityLabel ? { activityLabel } : {}),
-      ...(pastedTexts.length > 0 ? { pastedTexts } : {}),
-      ...(quotedText ? { quotedText } : {}),
-    },
-  };
-};
 
 const visibleUserMessageText = (userPrompt: string): string => userPrompt.trim();
 
@@ -265,10 +219,6 @@ export function useStreamingChatCore({
         options.chatContext,
         options.selectedText,
       );
-      const hasAttachments = Boolean(
-        options.chatContext?.regionScreenshots?.length ||
-        options.chatContext?.files?.length,
-      );
 
       if (
         !resolvedConversationId ||
@@ -285,14 +235,11 @@ export function useStreamingChatCore({
       pendingSendRef.current = sendAttempt;
       setIsSending(true);
 
-      const attachments =
-        isLocalStorage && hasAttachments
-          ? buildAllLocalAttachments(options.chatContext)
-          : [];
-      const messageMetadata = buildContextMessageMetadata(
+      const { attachments, metadata: messageMetadata } = sentMessageContent(
         options.chatContext,
         options.selectedText,
         options.metadata,
+        isLocalStorage,
       );
       const platform = getPlatform();
       const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;

@@ -131,7 +131,7 @@ export function useFullShellChat({
   cloudSelectionUnconfirmed: boolean;
   isOnChatRoute: boolean;
 }) {
-  const { cloudFeaturesEnabled, cloudChatPaused, storageMode } = useChatStore();
+  const { cloudFeaturesEnabled, cloudChatPaused, storageMode, isLocalStorage } = useChatStore();
   const remoteChat = isRemoteConversation(activeConversationId);
   const cloudChatShown = remoteChat || cloudFeaturesEnabled || cloudChatPaused;
   const ownConversationId = remoteChat ? null : activeConversationId;
@@ -827,6 +827,7 @@ export function useFullShellChat({
       conversationId,
       { text: composerMessageStore.getSnapshot(), selectedText, chatContext },
       spoken,
+      isLocalStorage,
     );
     setMessage("");
     setSelectedText(null);
@@ -840,6 +841,7 @@ export function useFullShellChat({
     composerMessageStore,
     followAfterSend,
     getShouldFollowSend,
+    isLocalStorage,
     releaseFollow,
     selectedText,
     setChatContext,

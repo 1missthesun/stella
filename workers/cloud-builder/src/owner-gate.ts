@@ -3073,6 +3073,20 @@ export class OwnerGate extends OwnerGateCloudDispatch {
     if (dispatch) await this.dispatchStatus(dispatch.dispatch_id);
   }
 
+  /** The dispatch submitted under this idempotency key, if any (dispatches are kept for good). */
+  async placementByKey(idempotencyKey: string): Promise<ReturnType<typeof dispatchSummary> | null> {
+    this.ensureSchema();
+    const row = this.ctx.storage.sql
+      .exec<DispatchRow>(
+        `SELECT * FROM dispatches WHERE idempotency_key = ?`,
+        idempotencyKey,
+      )
+      .toArray()[0];
+    return row && row.routing_fingerprint !== WITHDRAWN_KEY_FINGERPRINT
+      ? dispatchSummary(row)
+      : null;
+  }
+
   async dispatchStatus(dispatchId: string): Promise<OwnerGateStatusResult> {
     this.ensureSchema();
     let row = this.dispatchRow(dispatchId.trim());

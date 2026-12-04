@@ -17,6 +17,7 @@ import {
   claimFreePiBrain,
   decidePiBrainClaim,
   homePiBrain,
+  piBrainFailoverAllowed,
   piBrainHomeIsBack,
   piBrainPreferredDevice,
   piBrainReturnsTo,
@@ -27,6 +28,7 @@ import {
   renewPiBrainLease,
   takeOverPiBrain,
   type PiBrainClaimDecision,
+  type PiBrainFailoverBasis,
   type PiBrainHome,
   type PiBrainHost,
   type PiBrainRecord,
@@ -160,6 +162,9 @@ export const fallbackHost = (device: DeviceDestination): Extract<PiBrainHost, { 
   const label = device.label?.trim();
   return { host: "device", deviceId: device.deviceId, ...(label ? { label } : {}) };
 };
+
+/** The owner gate's idempotency key for placing a user's message on the computer holding the chat. */
+export const piBrainPlacementKey = (clientMsgId: string): string => `pi-brain:${clientMsgId}`.slice(0, 128);
 
 export abstract class OrchestratorPi extends OrchestratorCloudAgents {
   protected abstract claudeCodeTransport(): import("./claude-code-transport.js").CloudClaudeCodeTransport;
@@ -1654,9 +1659,14 @@ export abstract class OrchestratorPi extends OrchestratorCloudAgents {
     return record;
   }
 
+  /** A computer taking the chat over (`failover: true`), after taking a message its holder didn't. `basis` is what it
+   * saw when it decided: the cloud refuses once the chat has moved since. Either way it moves only by
+   * `piBrainFailoverAllowed` (never off a pick that can still run it) and never ends a connected holder's running
+   * turn. Returns the chat's record as it now stands. */
   protected async failOverPiBrainTo(
     ownerId: string,
     claimant: Extract<PiBrainHost, { host: "device" }>,
+    basis?: PiBrainFailoverBasis,
   ): Promise<PiBrainRecord | null> {
     const prior = (await this.ctx.storage.get<PiBrainRecord>(PI_BRAIN_KEY)) ?? null;
     if (prior && samePiBrainHost(prior, claimant)) {
@@ -1664,6 +1674,18 @@ export abstract class OrchestratorPi extends OrchestratorCloudAgents {
       if (renewed) await this.storePiBrain(renewed);
       return renewed ?? prior;
     }
+    const fenced = (record: PiBrainRecord | null, reason: string) => {
+      log("info", "pi_brain_failover_fenced", {
+        conversationId: this.conversationId(),
+        claimant: claimant.deviceId,
+        seenEpoch: basis ? basis.seenEpoch : null,
+        epoch: record?.epoch ?? null,
+        reason,
+        ...(basis ? {} : { legacy: true }),
+      });
+      return record;
+    };
+    if (basis && basis.seenEpoch !== (prior?.epoch ?? null)) return fenced(prior, "moved_since_seen");
     const from =
       prior?.host === "device"
         ? await this.piBrainHolderState(ownerId, prior.deviceId)
@@ -1671,15 +1693,12 @@ export abstract class OrchestratorPi extends OrchestratorCloudAgents {
     // Fenced on the place it read: a pick, Automatic or another move made while it asked about the holder wins.
     const current = (await this.ctx.storage.get<PiBrainRecord>(PI_BRAIN_KEY)) ?? null;
     if (current?.epoch !== prior?.epoch || (current && prior && !samePiBrainHost(current, prior))) {
-      log("info", "pi_brain_failover_fenced", {
-        conversationId: this.conversationId(),
-        claimant: claimant.deviceId,
-        seenEpoch: prior?.epoch ?? null,
-        epoch: current?.epoch ?? null,
-      });
-      return current;
+      return fenced(current, "moved_while_checking");
     }
-    const back = from !== undefined && from.gone !== true && from.refusal === undefined;
+    const away = from !== undefined && (from.gone === true || from.refusal !== undefined);
+    if (!piBrainFailoverAllowed(prior, prior?.host === "device" ? { away } : undefined, this.current === null)) {
+      return fenced(prior, prior?.host === "cloud" ? "cloud_picked" : "holder_picked");
+    }
     if (
       from !== undefined &&
       from.gone !== true &&
@@ -1688,19 +1707,13 @@ export abstract class OrchestratorPi extends OrchestratorCloudAgents {
     ) {
       // The computer it would leave is still connected (or can't be told from one that is) and still running this
       // chat's turn: it keeps it.
-      log("info", "pi_brain_failover_fenced", {
-        conversationId: this.conversationId(),
-        claimant: claimant.deviceId,
-        seenEpoch: prior.epoch,
-        epoch: prior.epoch,
-        reason: "holder_busy",
-      });
-      return prior;
+      return fenced(prior, "holder_busy");
     }
     // A holder that is up again is not passed over on its connection: the chat goes back to it once the computer that
     // took the message is done.
-    return await this.storeFailover(prior, claimant, back ? { ...from, connectionId: undefined } : from);
+    return await this.storeFailover(prior, claimant, from && !away ? { ...from, connectionId: undefined } : from);
   }
+
 
   /** An automatic move off a place that is away: it lands only while the chat is still where the caller found it
    * (`seen`'s epoch and host, or still no place) and, leaving the cloud, while the cloud is idle, so a pick or another move made while
@@ -2103,12 +2116,15 @@ export abstract class OrchestratorPi extends OrchestratorCloudAgents {
     /** Placed from turn admission, which runs the chat here itself when no computer can take it (see
      * `OwnerGateSubmitInput.cloudRunsHere`): placement then throws instead of starting it in the cloud. */
     cloudRunsHere?: true;
+    /** The place's epoch the chat was placed on (`DispatchPayload.brainEpoch`). */
+    brainEpoch?: number;
   }): Promise<string> {
     const conversationId = this.conversationId();
+    const idempotencyKey = piBrainPlacementKey(args.clientMsgId);
     const placed = await this.ownerGate(args.ownerId).submit({
       request: {
         protocol: PLACEMENT_PROTOCOL,
-        idempotencyKey: `pi-brain:${args.clientMsgId}`.slice(0, 128),
+        idempotencyKey,
         kind: "chat",
         ingress: "cloud",
         subject: "portable",
@@ -2132,6 +2148,7 @@ export abstract class OrchestratorPi extends OrchestratorCloudAgents {
           ...(args.context ? { context: args.context } : {}),
           ...(args.handoff ? { handoff: true as const } : {}),
           ...(args.handoff && args.model ? { model: args.model } : {}),
+          ...(args.brainEpoch !== undefined ? { brainEpoch: args.brainEpoch } : {}),
         },
       },
       ...(args.ownerGeneration
@@ -2139,6 +2156,12 @@ export abstract class OrchestratorPi extends OrchestratorCloudAgents {
         : {}),
       ...(args.cloudRunsHere ? { cloudRunsHere: true as const } : {}),
     });
+    if (!placed.ok && placed.error.code === "conflict") {
+      // This message was placed before under other bytes (an older placement): that placement is this message's.
+      const earlier = await this.ownerGate(args.ownerId).placementByKey(idempotencyKey);
+      if (earlier) return earlier.dispatchId;
+      throw new Error(placed.error.message);
+    }
     if (!placed.ok) throw new PiBrainPlacementRefused(placed.error.message);
     return placed.response.dispatch.dispatchId;
   }

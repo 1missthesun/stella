@@ -1091,6 +1091,11 @@ export class StellaRuntimeHost {
             ...(handoff ? { handoff: true } : {}),
             ...(handoffModel ? { model: handoffModel } : {}),
             ...(failover ? { failover: true } : {}),
+            ...(failover &&
+            typeof payload.brainEpoch === "number" &&
+            Number.isSafeInteger(payload.brainEpoch)
+              ? { brainEpoch: payload.brainEpoch }
+              : {}),
             rejectIfBusy: false,
             executionPlacementRunId: placementLocalChatRunId(
               dispatch.dispatchId,

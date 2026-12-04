@@ -732,11 +732,18 @@ export function desktopChats(options: DesktopChatsOptions) {
     rememberBrain(conversationId, { record: known.record, host, ...(away ? { away } : {}) }, known.at);
     return host;
   };
-  const failOverHere = async (conversationId: string): Promise<void> => {
+  /** Takes the chat over on this computer. `seenEpoch` is the place's epoch the takeover was decided on (null: no
+   * place); the cloud refuses it once the chat has moved since. Without one, the epoch this computer last read. */
+  const failOverHere = async (conversationId: string, seenEpoch?: number | null): Promise<void> => {
     const brain = options.brain?.(conversationId);
     if (!brain || !options.deviceId) return;
+    const known = brains.get(conversationId);
+    const basis = seenEpoch !== undefined ? seenEpoch : known && !known.failed ? (known.record?.epoch ?? null) : undefined;
     try {
-      const record = await brain.set({ host: "device", deviceId: options.deviceId }, { failover: true });
+      const record = await brain.set(
+        { host: "device", deviceId: options.deviceId },
+        { failover: true, ...(basis !== undefined ? { seenEpoch: basis } : {}) },
+      );
       const listed = await options.devices?.(conversationId)?.devices().catch(() => undefined);
       const away = awayOf(record, null, listed);
       rememberBrain(conversationId, { record, host: null, ...(away ? { away } : {}) });
@@ -3153,6 +3160,8 @@ export function desktopChats(options: DesktopChatsOptions) {
       steers?: boolean;
       placementRunId?: string;
       failover?: boolean;
+      /** The place's epoch the conversation saw when it placed this chat (a takeover's basis). */
+      brainEpoch?: number;
       /** A brain move's model, applied here before the brief runs; a refusal reaches Stella as a hidden note. */
       model?: string;
       observe?: (events: PiChatEvent[]) => void;
@@ -3168,7 +3177,7 @@ export function desktopChats(options: DesktopChatsOptions) {
         return { status: "error", finalText: "", error: elsewhere(where), code: PI_BRAIN_ELSEWHERE_CODE };
       }
     } else if (turn.failover) {
-      await failOverHere(conversationId);
+      await failOverHere(conversationId, turn.brainEpoch);
     }
     const placement: Placement = {};
     if (placementRunId) placements.set(placementRunId, placement);

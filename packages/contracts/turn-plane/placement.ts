@@ -226,6 +226,9 @@ export type DispatchPayload = {
   model?: string;
   lineage?: AgentLineage;
   handoff?: true;
+  /** A chat the conversation placed on the computer holding it: the place's epoch it saw then. A computer that takes
+   * the chat over from that one names it, so a pick made since wins (see `PiBrainFailoverBasis`). */
+  brainEpoch?: number;
   /** `ownPlan`: a built-in upkeep task, which runs only on the user's own plan (capability `upkeep`). */
   scheduledAgent?: { description: string; ownPlan?: true };
 };

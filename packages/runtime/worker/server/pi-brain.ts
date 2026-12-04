@@ -31,7 +31,11 @@ export const brainFor = (
     set: async (host, options) => {
       const record = await call({
         method: "POST",
-        body: JSON.stringify(options?.failover ? { ...host, failover: true } : host),
+        body: JSON.stringify(
+          options?.failover
+            ? { ...host, failover: true, ...(options.seenEpoch !== undefined ? { seenEpoch: options.seenEpoch } : {}) }
+            : host,
+        ),
       });
       if (!record) throw new Error("The cloud did not record where Stella runs.");
       return record;

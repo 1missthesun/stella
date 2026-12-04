@@ -48,6 +48,7 @@ import {
   CHAT_WATCHDOG_MS,
   AGENT_RUNTIME_KEY,
   PI_BRAIN_KEY,
+  PI_BRAIN_CLEARED_EPOCH_KEY,
   LOCAL_TURN_LEASE_KEY,
   chatTurnAdmissionKey,
   CONVERSATION_EXECUTION_KEY,
@@ -68,6 +69,7 @@ import {
   sharesUserChat,
   PiBrainPlacementRefused,
 } from "./support.js";
+import { piBrainPlacementKey } from "./pi.js";
 import { OrchestratorLocalTurn } from "./local-turn.js";
 
 const PI_PLACED_LEGACY_KEY = "piPlacedChats";
@@ -91,7 +93,11 @@ type PiPlacedChat = {
 
 /** Kept for good once a user's message was placed on a computer: the same message sent again gets that placement
  * back wherever the chat runs by then, and a different message under its id is refused. */
-type PiPlacedReceipt = { fingerprint: string; deviceId?: string; dispatchId?: string };
+type PiPlacedReceipt = { fingerprint: string; deviceId?: string; brainEpoch?: number; dispatchId?: string };
+/** When this conversation first ran with placement receipts. A message placed before that has none, only its
+ * dispatch under the gate's key, so for a while a user's message without one is looked up there before routing. */
+const PI_PLACED_RECEIPTS_SINCE_KEY = "piPlacedReceiptsSince";
+const PI_PLACED_LEGACY_LOOKUP_MS = 7 * 24 * 60 * 60_000;
 
 function unplacedCancelRequestId(clientMsgId: string): string {
   return `pi-brain-unplaced:${clientMsgId}`.slice(0, 128);
@@ -255,6 +261,21 @@ export abstract class OrchestratorTurnStart extends OrchestratorLocalTurn {
     );
     await response.body?.cancel().catch(() => undefined);
     return response.ok;
+  }
+
+  /** Whether a user's message with no placement receipt may still have been placed before this conversation kept
+   * them: for a week after it first ran with them, in a chat that has had a place. */
+  private async piPlacedLegacyLookup(): Promise<boolean> {
+    let since = await this.ctx.storage.get<number>(PI_PLACED_RECEIPTS_SINCE_KEY);
+    if (since === undefined) {
+      since = (await this.ctx.storage.get<boolean>(CONVERSATION_PROJECTED_KEY)) ? Date.now() : 0;
+      await this.ctx.storage.put(PI_PLACED_RECEIPTS_SINCE_KEY, since);
+    }
+    if (!since || Date.now() - since > PI_PLACED_LEGACY_LOOKUP_MS) return false;
+    return (
+      (await this.ctx.storage.get(PI_BRAIN_KEY)) !== undefined ||
+      (await this.ctx.storage.get(PI_BRAIN_CLEARED_EPOCH_KEY)) !== undefined
+    );
   }
 
   protected async handleTurnStart(
@@ -427,11 +448,13 @@ export abstract class OrchestratorTurnStart extends OrchestratorLocalTurn {
       // anywhere else. A refusal frees the message to run here; not knowing returns a retryable error.
       const placeHere = async (
         deviceId: string,
+        brainEpoch: number | undefined,
       ): Promise<{ response?: Response }> => {
         const key = piPlacedReceiptKey(start.clientMsgId);
         await this.ctx.storage.put(key, {
           fingerprint: admissionFingerprint,
           deviceId,
+          ...(brainEpoch !== undefined ? { brainEpoch } : {}),
         } satisfies PiPlacedReceipt);
         const place = () =>
           this.placeOnPiBrain({
@@ -444,6 +467,7 @@ export abstract class OrchestratorTurnStart extends OrchestratorLocalTurn {
               : {}),
             ...(start.context ? { context: start.context } : {}),
             ...(start.locale ? { locale: start.locale } : {}),
+            ...(brainEpoch !== undefined ? { brainEpoch } : {}),
             cloudRunsHere: true,
           });
         let dispatchId: string | undefined;
@@ -501,12 +525,49 @@ export abstract class OrchestratorTurnStart extends OrchestratorLocalTurn {
         };
       };
       if (
+        userChat &&
+        !handedOn &&
+        !stored &&
+        !placedReceipt &&
+        !following &&
+        (await this.piPlacedLegacyLookup())
+      ) {
+        const earlier = await this.ownerGate(ownerId)
+          .placementByKey(piBrainPlacementKey(start.clientMsgId))
+          .catch((error: unknown) => {
+            log("error", "pi_brain_placement_lookup_failed", { message: errorMessage(error) });
+            return null;
+          });
+        if (earlier) {
+          await this.ctx.storage.put(piPlacedReceiptKey(start.clientMsgId), {
+            fingerprint: admissionFingerprint,
+            dispatchId: earlier.dispatchId,
+          } satisfies PiPlacedReceipt);
+          log("info", "pi_brain_turn_placed", {
+            dispatchId: earlier.dispatchId,
+            replayed: true,
+            before: "receipts",
+          });
+          return json(
+            {
+              protocol: TURN_PLANE_PROTOCOL,
+              conversationId,
+              turnId: `placed:${earlier.dispatchId}`,
+              accepted: true,
+              replayed: true,
+              createdConversation: false,
+            } satisfies CloudTurnStartResponse,
+            202,
+          );
+        }
+      }
+      if (
         !handedOn &&
         placedReceipt &&
         !placedReceipt.dispatchId &&
         placedReceipt.deviceId
       ) {
-        const again = await placeHere(placedReceipt.deviceId);
+        const again = await placeHere(placedReceipt.deviceId, placedReceipt.brainEpoch);
         if (again.response) return again.response;
       }
       const weighsBrain =
@@ -561,7 +622,7 @@ export abstract class OrchestratorTurnStart extends OrchestratorLocalTurn {
             ? claim.record
             : undefined;
         if (placeOn) {
-          const placing = await placeHere(placeOn.deviceId);
+          const placing = await placeHere(placeOn.deviceId, placeOn.epoch);
           if (placing.response) {
             log("info", "pi_brain_turn_placed", {
               deviceId: placeOn.deviceId,
@@ -764,6 +825,9 @@ export abstract class OrchestratorTurnStart extends OrchestratorLocalTurn {
           });
         }
         await this.releaseOwnerGate({ ownerId, turnId });
+        // Nothing of this attempt is left: the message isn't admitted here, so sent again it is routed afresh (to a
+        // computer that can take it by then, say) instead of meeting this refusal for good.
+        if (receipt?.phase === "registering") await this.ctx.storage.delete(receiptKey);
         return turnStartErrorResponse(code, message, retryable);
       };
       const allowed = (candidate: CloudExecutionSelection): boolean =>

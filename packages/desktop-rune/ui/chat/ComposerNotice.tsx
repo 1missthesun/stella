@@ -1,4 +1,4 @@
-import { memo, useEffect, useState, type ReactNode } from "react";
+import { createContext, memo, useContext, useEffect, useState, type ReactNode } from "react";
 import { useT } from "@/shared/i18n";
 import {
   dismissComposerNotice,
@@ -36,6 +36,9 @@ const KIND_ICON: Record<ComposerNoticeKind, IconData> = {
 };
 
 const NARROW_W = 600;
+
+/** A full-size notice on a narrow screen (a phone, a slim window): its text gets the whole width. */
+const NoticeNarrow = createContext(false);
 
 function useNoticeLook() {
   const t = useTokens();
@@ -93,15 +96,17 @@ function NoticeFrame({
       fill={t.c.surfaceInset}
       enter={{ opacity: 0, y: 6, dur: 0.2, bounce: 0 }}
     >
-      {column ? (
-        <col w="full" gap={10} align="stretch">
-          {children}
-        </col>
-      ) : (
-        <row w="full" align={alignStart ? "start" : "center"} gap={compact ? 9 : 12} rowGap={10} wrap={(compact || narrow) && !alignStart}>
-          {children}
-        </row>
-      )}
+      <NoticeNarrow.Provider value={narrow && !compact}>
+        {column ? (
+          <col w="full" gap={10} align="stretch">
+            {children}
+          </col>
+        ) : (
+          <row w="full" align={alignStart ? "start" : "center"} gap={compact ? 9 : 12} rowGap={10} wrap={(compact || narrow) && !alignStart}>
+            {children}
+          </row>
+        )}
+      </NoticeNarrow.Provider>
       <box absolute={{ top: dismiss.inset + 1, right: dismiss.inset + 1 }} w={24} h={24} center radius={radius.full} hoverFill={l.dismissHover} hoverGroup role="button" focusable cursor="pointer" label={dismiss.label} onPress={dismiss.onPress}>
         <icon svg={Icons.stella.X.body} name={Icons.stella.X.name} view={Icons.stella.X.view} size={14} color={t.c.textWeak} hoverColor={t.c.textStrong} />
       </box>
@@ -126,6 +131,11 @@ function NoticeTile({ icon, compact, color, plain }: { icon: IconData; compact: 
   );
 }
 
+/** The notice's kind, drawn beside it; a narrow screen gives its width to the text instead. */
+function KindTile({ icon, compact }: { icon: IconData; compact: boolean }) {
+  return useContext(NoticeNarrow) ? null : <NoticeTile icon={icon} compact={compact} />;
+}
+
 function NoticeTitle({ children, compact, lineHeight }: { children: ReactNode; compact: boolean; lineHeight?: number }) {
   const t = useTokens();
   const size = compact ? 12.5 : 13;
@@ -146,9 +156,22 @@ function NoticeSub({ children, compact, mt = 2, grow }: { children: ReactNode; c
   );
 }
 
+/** On a narrow screen the buttons take their own line under the text, so the title isn't squeezed beside them. */
 function NoticeActions({ compact, children, wide }: { compact: boolean; children: ReactNode; wide?: boolean }) {
+  const narrow = useContext(NoticeNarrow);
+  const ownLine = (compact || narrow) && wide;
+  if (narrow && wide) {
+    // Its own line runs under the close button's column, so the buttons line up with the text's inset.
+    return (
+      <row w="full" justify="end">
+        <row align="center" gap={8} shrink={false} mr={-26}>
+          {children}
+        </row>
+      </row>
+    );
+  }
   return (
-    <row align="center" gap={8} shrink={false} w={compact && wide ? "full" : undefined} justify={compact && wide ? "end" : undefined}>
+    <row align="center" gap={8} shrink={false} w={ownLine ? "full" : undefined} justify={ownLine ? "end" : undefined}>
       {children}
     </row>
   );
@@ -203,7 +226,7 @@ export const ComposerNotice = memo(function ComposerNotice({ compact = false, co
         inset: compact ? 6 : 8,
       }}
     >
-      <NoticeTile icon={KIND_ICON[notice.kind]} compact={compact} />
+      <KindTile icon={KIND_ICON[notice.kind]} compact={compact} />
       <col grow={1} basis={180} minW={0}>
         <NoticeTitle compact={compact}>
           {notice.title}

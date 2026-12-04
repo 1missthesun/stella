@@ -1,8 +1,8 @@
 // The phone's signed-out screen, in place of the desktop's centred sign-in card: the phone app's
 // login layout (packages/mobile app/(auth)/login.tsx). A headline fills the top, and the ways in sit
 // at the bottom within thumb reach, riding up with the keyboard. Nothing is focused on open, so the
-// keyboard stays down until the email field is tapped. Without an account, the phone can use a
-// computer's Stella instead (ui/computer).
+// keyboard stays down until the email field is tapped. Apple, Google and email only; a quiet
+// "Self-host" link at the foot leads to pairing with a computer or a server of one's own.
 import { lazy, Suspense, useCallback, useState } from "react";
 import { useT } from "@/shared/i18n";
 import type { LegalDocument } from "@/global/legal/legal-text";
@@ -12,8 +12,8 @@ import { MagicLinkAuthFlow } from "../../../../../../../desktop-rune/ui/global/a
 import { nativeSignIn, type NativeSignInResult } from "../../../../../../../desktop-rune/ui/global/auth/native-sign-in";
 import { alpha, font, look, sheet, useTokens } from "../../../../../../../desktop-rune/ui/theme";
 import { usePhoneInsets } from "../../../../../../ui/phone/insets";
-import { UseComputerEntry } from "../../../../../../ui/computer/ConnectComputer";
-import { ConnectServerEntry, SignedOutOfServer } from "../../../../../../ui/servers/ConnectServer";
+import { SignedOutOfServer } from "../../../../../../ui/servers/ConnectServer";
+import { SelfHostEntry } from "../../../../../../ui/servers/SelfHostEntry";
 import { launchServer } from "../../../../../../js/servers";
 import { signInAgainAfterUpdate } from "../../../../../../js/migration";
 
@@ -146,7 +146,6 @@ function HostedSignIn() {
               sentMessage={t("mobile.login.checkInbox")}
               styles={{ form: s.form, input: s.input, inputWrapper: s.inputWrapper, button: s.button, extras: s.extras, extrasOpen: s.extrasOpen, extrasInner: s.extrasInner, sent: s.sent, openInbox: s.openInbox, error: s.error }}
             />
-            <UseComputerEntry />
             <T w="full" size={12} lh={17 / 12} textAlign="center" color={muted} mt={4}>
               {t("mobile.login.legalPrefix")}
               <T underline color={tokens.c.foreground} onPress={() => setLegal("terms")}>{t("mobile.login.legalTerms")}</T>
@@ -154,7 +153,7 @@ function HostedSignIn() {
               <T underline color={tokens.c.foreground} onPress={() => setLegal("privacy")}>{t("mobile.login.legalPrivacy")}</T>
               {t("mobile.login.legalSuffix")}
             </T>
-            <ConnectServerEntry />
+            <SelfHostEntry />
           </col>
         </col>
       </col>

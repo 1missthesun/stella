@@ -277,17 +277,3 @@ export function ConnectComputerLayer() {
     </I18nProviderBase>
   ) : null;
 }
-
-/** The sign-in screen's way in without an account. */
-export function UseComputerEntry() {
-  const t = useT();
-  const tokens = useTokens();
-  return (
-    <row id="phone-p2p-entry" role="button" label={t("mobile.p2p.title")} w="full" h={44} center gap={8} radius={CONTROL_RADIUS} pressFill={alpha(tokens.c.foreground, 0.06)} onPress={() => connectComputer.open()}>
-      <Icon icon={Icons.stella.Monitor} size={18} color={tokens.c.foreground} />
-      <text {...look(16, 600, { em: -0.2 / 16 })} color={tokens.c.foreground}>
-        {t("mobile.p2p.title")}
-      </text>
-    </row>
-  );
-}

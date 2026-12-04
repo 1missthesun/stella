@@ -161,6 +161,45 @@ if (typeof window !== "undefined") {
   });
 }
 
+/** Asking again for a provider's list sooner than this reads the runtime's saved list anyway. */
+const PROVIDER_LIST_ASK_COOLDOWN_MS = 60_000;
+const providerListAskedAt = new Map<string, number>();
+
+/**
+ * Fetches the model lists of the providers whose sections the user opened in a model picker.
+ * Nothing else fetches a provider's list: until then the catalog is the bundled one plus the lists
+ * fetched before. `force` is the picker's refresh button.
+ */
+export const loadProviderModelLists = async (
+  providers: readonly string[],
+  options?: { force?: boolean },
+): Promise<void> => {
+  if (typeof window === "undefined" || isWebsiteHost()) return;
+  const now = steadyNow();
+  const due = [...new Set(providers)].filter(
+    (provider) =>
+      provider &&
+      provider !== "stella" &&
+      (options?.force ||
+        now - (providerListAskedAt.get(provider) ?? Number.NEGATIVE_INFINITY) >=
+          PROVIDER_LIST_ASK_COOLDOWN_MS),
+  );
+  const listLlmModels = window.desktop?.system?.listLlmModels;
+  if (due.length === 0 || !listLlmModels) return;
+  for (const provider of due) providerListAskedAt.set(provider, now);
+  try {
+    const snapshot = await listLlmModels({
+      providers: due,
+      ...(options?.force ? { forceRefresh: true } : {}),
+    });
+    if (shouldNormalizeManagedSnapshot(snapshot)) {
+      managedGatewayStore.push("default", normalizeRuntimeCatalogSnapshot(snapshot));
+    }
+  } catch {
+    for (const provider of due) providerListAskedAt.delete(provider);
+  }
+};
+
 function getBillingAudienceKey(
   billingStatus: BillingStatus | undefined,
 ): string | null {

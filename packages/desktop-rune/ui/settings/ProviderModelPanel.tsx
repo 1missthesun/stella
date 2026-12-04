@@ -31,6 +31,7 @@ import {
   type LlmProviderEntry,
 } from "@/global/settings/lib/llm-providers";
 import { findApiKey, findOauthCredential, useLlmCredentials, } from "@/global/settings/hooks/use-llm-credentials";
+import { loadProviderModelLists } from "@/global/settings/hooks/use-model-catalog";
 import { useAuthState } from "@/global/auth/BackendAuthProvider";
 import { useAccountProviders } from "@/features/cloud/cloud-engines-api";
 import { backendClient } from "@/platform/backend/backend-client";
@@ -342,6 +343,29 @@ export function ProviderModelPanel({ value, defaultLabel, currentLabel, groups, 
             return next;
         });
     }, []);
+    // A provider's model list is fetched only once its section is open here, never before.
+    const showsAnotherComputer = linkedProviders !== null;
+    const openProviderKeys = tabs
+        .filter((tab) => tab.key !== STELLA_PROVIDER_KEY && (!collapsibleGroups || openSections.has(tab.key)))
+        .map((tab) => tab.key)
+        .join(",");
+    useEffect(() => {
+        if (showsAnotherComputer || !openProviderKeys)
+            return;
+        void loadProviderModelLists(openProviderKeys.split(","));
+    }, [openProviderKeys, showsAnotherComputer]);
+    const [providerListsRefreshing, setProviderListsRefreshing] = useState(false);
+    const listsRefreshing = refreshing || providerListsRefreshing;
+    const handleRefresh = useMemo(() => onRefresh
+        ? () => {
+            onRefresh();
+            if (showsAnotherComputer || !openProviderKeys)
+                return;
+            setProviderListsRefreshing(true);
+            void loadProviderModelLists(openProviderKeys.split(","), { force: true })
+                .finally(() => setProviderListsRefreshing(false));
+        }
+        : undefined, [onRefresh, openProviderKeys, showsAnotherComputer]);
     const extraSectionKeys = extraSections.map((extra) => extra.key).join("\0");
     const reportedOpenExtrasRef = useRef<Set<string>>(new Set());
     useEffect(() => {
@@ -944,14 +968,14 @@ export function ProviderModelPanel({ value, defaultLabel, currentLabel, groups, 
             {inlineProviderActions ? (<T {...s.modelPickerSearchAction}>
                 {renderGroupActions(getSectionContext(tabs[0]))}
               </T>) : null}
-            {onRefresh ? (<Press {...s.modelPickerRefresh} onPress={onRefresh} disabled={disabled || refreshing} label={t("settings.modelPicker.refresh")} title={t("settings.modelPicker.refresh")} {...((disabled || refreshing) ? s.modelPickerRefreshDisabled : null)}>
-                <RefreshCw size={13} strokeWidth={1.75} data-spinning={refreshing || undefined} color={s.modelPickerRefresh.color} />
+            {onRefresh ? (<Press {...s.modelPickerRefresh} onPress={handleRefresh} disabled={disabled || listsRefreshing} label={t("settings.modelPicker.refresh")} title={t("settings.modelPicker.refresh")} {...((disabled || listsRefreshing) ? s.modelPickerRefreshDisabled : null)}>
+                <RefreshCw size={13} strokeWidth={1.75} data-spinning={listsRefreshing || undefined} color={s.modelPickerRefresh.color} />
               </Press>) : null}
           </row>) : renderSearch()}
 
         {catalogError ? (<row w="full" {...s.modelPickerLoadError} role="status">
             <T {...tx(s.modelPickerLoadError)}>{t("settings.modelPicker.loadFailed")}</T>
-            {onRefresh ? (<Press text={tx(s.modelPickerLoadError)} {...s.modelPickerLoadErrorRetry} onPress={onRefresh} disabled={disabled || refreshing} {...((disabled || refreshing) ? s.modelPickerLoadErrorRetryDisabled : null)}>
+            {onRefresh ? (<Press text={tx(s.modelPickerLoadError)} {...s.modelPickerLoadErrorRetry} onPress={handleRefresh} disabled={disabled || listsRefreshing} {...((disabled || listsRefreshing) ? s.modelPickerLoadErrorRetryDisabled : null)}>
                 {t("settings.modelPicker.retry")}
               </Press>) : null}
           </row>) : null}

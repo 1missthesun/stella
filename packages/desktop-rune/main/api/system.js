@@ -1052,7 +1052,7 @@ export const createSystemApi = (options) => {
                     : null;
                 return await callRuntimeAppService("listClaudeCodeModels", apiKey ? { apiKey } : {});
             },
-            /** @type {(payload?: { forceRefresh?: boolean; discoverLocalModels?: boolean }) => RuntimeModelCatalogSnapshot | Promise<RuntimeModelCatalogSnapshot>} */
+            /** @type {(payload?: { forceRefresh?: boolean; discoverLocalModels?: boolean; providers?: string[] }) => RuntimeModelCatalogSnapshot | Promise<RuntimeModelCatalogSnapshot>} */
             listLlmModels: async (payload) => {
                 const runner = await waitForConnectedRunner(options.getStellaHostRunner, {
                     timeoutMs: 10_000,
@@ -1063,6 +1063,9 @@ export const createSystemApi = (options) => {
                 return await runner.listModels({
                     forceRefresh: request.forceRefresh === true,
                     discoverLocalModels: request.discoverLocalModels === true,
+                    providers: Array.isArray(request.providers)
+                        ? request.providers.filter((provider) => typeof provider === "string")
+                        : [],
                 });
             },
             /** @type {(payload: Partial<LocalModelPreferences>) => LocalModelPreferences | null | Promise<LocalModelPreferences | null>} */

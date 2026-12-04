@@ -73,11 +73,21 @@ export const lifecycleHandlers: WorkerRpcHandlers = {
     const modelRuntime = await ctx.modelCatalog.ensureSubscription();
     const options = (
       Boolean(params) && typeof params === "object" ? params : {}
-    ) as { forceRefresh?: unknown; discoverLocalModels?: unknown };
+    ) as {
+      forceRefresh?: unknown;
+      discoverLocalModels?: unknown;
+      providers?: unknown;
+    };
+    const providers = Array.isArray(options.providers)
+      ? options.providers.filter(
+          (provider): provider is string => typeof provider === "string",
+        )
+      : [];
     return await ModelCatalog.toCatalogWireWithLevels(
       await modelRuntime.getSnapshotForListing({
         forceRefresh: options.forceRefresh === true,
         discoverLocalModels: options.discoverLocalModels === true,
+        providers,
       }),
     );
   },

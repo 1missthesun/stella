@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createChatScrollFlags, type ChatScrollFlagStore } from "@/features/chat/chat-scroll-flags";
-import type { LegendListRef } from "@legendapp/list/react";
-import { AT_BOTTOM_TOLERANCE_PX, NEAR_END_PX, shouldFollowSend } from "@/shell/chat-follow-target";
+import { AT_BOTTOM_TOLERANCE_PX, NEAR_END_PX } from "@/shell/chat-follow-target";
 import {
   ChatHistoryPaginationGate,
   emitChatHistoryPaginationDebug,
@@ -34,52 +33,64 @@ const PHONE_HISTORY_LEAD_MAX_VIEWPORTS = 10;
 const PHONE_HISTORY_MIN_VIEWPORTS = 5;
 /** At most this many such asks in a row add nothing to the list before it stops asking. */
 const PHONE_HISTORY_FILL_TRIES = 4;
-
-
-const SCROLL_BUTTON_THRESHOLD = 180;
-const THUMB_MIN_HEIGHT = 24;
-const THUMB_FADE_MS = 1200;
-const MANUAL_SCROLL_SETTLE_MS = 140;
-const FOLLOW_REARM_THRESHOLD_PX = 24;
-const GESTURE_IDLE_MS = 160;
-const PROGRAMMATIC_MS = 700;
 /** The scroll's speed is its travel over at least this long, and starts over after a pause this long. */
 const SPEED_WINDOW_MS = 48;
 const SPEED_PAUSE_MS = 150;
 /** How long a batch of earlier messages is given to show in the list before more are asked for. */
 const HISTORY_LANDING_MS = 400;
-const AT_END_PX = 1;
 /** How long the list rests before the row at the top of what it shows is noted (`placeRef`). */
 const PLACE_SETTLE_MS = 250;
 /**
- * How long a list that follows its end may stand short of it before it is put back there: longer
- * than a row's growth glide (CHAT_GLIDE) and the engine's eased follow of a send, so this never
- * cuts into a follow still on its way.
+ * How long a phone's list that follows its end may stand short of it before it is put back there:
+ * longer than a row's growth glide (CHAT_GLIDE) and the engine's eased follow of a send, so this
+ * never cuts into a follow still on its way.
  */
 const END_SETTLE_MS = 700;
 /** Scroll reports closer together than this mean the list is still moving: the check waits for it. */
 const STILL_MS = 120;
 /**
- * How long a glide to the end the list asks for on its own (not the reader's jump or send) waits
- * for scroll reports already on their way, and how recently a finger must not have moved the list
- * for it to go. A phone's JS runs behind the engine: a report read late can still show the list
- * near its end after a finger has started taking it up, and a glide sent then pulls the list out
- * from under the finger, or out of the fling it left behind.
+ * How long a glide to the end a phone's list asks for on its own (not the reader's jump or send)
+ * waits for scroll reports already on their way, and how recently a finger must not have moved the
+ * list for it to go. A phone's JS runs behind the engine: a report read late can still show the
+ * list near its end after a finger has started taking it up, and a glide sent then pulls the list
+ * out from under the finger, or out of the fling it left behind.
  */
 const HAND_GRACE_MS = 90;
+
+const SCROLL_BUTTON_THRESHOLD = 180;
+const THUMB_MIN_HEIGHT = 24;
+const THUMB_FADE_MS = 1200;
+const MANUAL_SCROLL_SETTLE_MS = 140;
+const GESTURE_IDLE_MS = 160;
+const PROGRAMMATIC_MS = 700;
+/** Within this of the end, a reader's own scroll counts as being back at the latest message. */
+const AT_END_PX = 2;
 
 let nextListId = 0;
 
 /** A phone's scroll asks for earlier messages as often as it nears them; a wheel's asks once. */
 const newOlderGate = () => new ChatHistoryPaginationGate("start", { oncePerAction: !onPhone() });
 
+/**
+ * Each chat's follow gate, by its `paginationKey`, outliving the hook. A live UI swap re-runs this module
+ * and remounts the chat while the engine keeps the reader's place; a gate that came back on there pinned
+ * the next reply's commit to the end and threw a reader far up the history to the bottom. On `globalThis`
+ * because the swap replaces this module's own state too.
+ */
+const followMemory: Map<string, boolean> = ((globalThis as { __stellaChatFollow?: Map<string, boolean> }).__stellaChatFollow ??= new Map());
+const rememberedFollow = (key: string | null): boolean => (key == null ? true : followMemory.get(key) ?? true);
+
 /** The desktop's overlay thumb. A phone's indicator is the engine's (`scrollIndicator` in ChatColumn). */
 export type ChatScrollThumb = { top: number; height: number; visible: boolean };
 export type ChatScrollThumbHandle = (thumb: ChatScrollThumb) => void;
 
 /** A row the list can bring into view without it being built: `scroll_key_to` in the engine. */
-export type ChatListRef = LegendListRef & {
+export type ChatListRef = {
+  getState: () => { scroll: number; scrollLength: number; contentLength: number; isAtEnd: boolean };
+  scrollToEnd: (options?: { animated?: boolean }) => Promise<void>;
+  scrollToOffset: (options: { offset: number; animated?: boolean }) => Promise<void>;
   scrollToKey: (key: string, viewPosition?: number) => void;
+  getScrollableNode: () => null;
 };
 
 /**
@@ -96,18 +107,31 @@ export type ChatListBinding = {
   flags: ChatScrollFlagStore;
   onViewport: (pos: ScrollPos) => void;
   /**
-   * Set by the timeline while a phone holds a reply's start in view (`followStop`): following then
-   * rests short of the end on purpose. The reader's own navigation (a finger scroll, a jump to a
-   * message or to the latest) takes the list back: `released` tells the timeline, which counts what
-   * came in as seen.
+   * Set by the timeline while the list itself holds the reader at the top of what came in unseen as it
+   * followed (its `followStop`). The reader's own navigation (a wheel or finger scroll, the scrollbar, a
+   * jump) takes the list back: `released` tells the timeline, which counts what came in as seen.
    */
-  replyHeld: { current: boolean };
+  unseenHeld: { current: boolean };
   released: { subscribe: (listener: () => void) => () => void };
   /** A jump to the latest is loading its page: the rows that replace the window are where the reader asked to go, not arrivals. */
   jumpingToLatest: { current: boolean };
-  /** The rows a list kept its place among since the app went away are gone (a replaced window): it follows the latest again. */
+  /** Glides the list to `y` and stops following its end there: the reader is taken to read from that place. */
+  glideTo: (y: number) => void;
+  /**
+   * Stops following and leaves the list at rest where it is, at its end, once its box no longer sticks
+   * there (`stickBottom` off): resolves when the engine has it at rest, so rows added then are laid
+   * out around where the reader is, not windowed as pinned to the new end.
+   */
+  restAtEnd: () => Promise<void>;
+  /** Follows the end again from where the list rests at it (after a stop at what came in unseen let go). */
+  followEnd: () => void;
+  /** The engine's own report of whether the box shows its end (`onAtBottom`), content that grew under a still offset included. */
+  onAtBottom: (atBottom: boolean) => void;
+  /** The last `onAtBottom`, and a subscription to its changes. */
+  atBottom: { get: () => boolean; subscribe: (listener: () => void) => () => void };
+  /** The rows a phone's list kept its place among since the app went away are gone (a replaced window): it follows the latest again. */
   letGoOfPlace: () => void;
-  /** Set by the timeline: the element keys of the rows in view, top to bottom. */
+  /** Set by the timeline: the element keys of the rows in view, top to bottom (a phone notes its place from them). */
   rowsInView: { current: (() => string[]) | null };
 };
 
@@ -118,7 +142,8 @@ type ChatScrollManagementOptions = {
   hasNewerEvents?: boolean;
   isLoadingNewer?: boolean;
   onLoadNewer?: () => boolean | void | Promise<boolean>;
-  onLoadLatest?: () => boolean | void | Promise<boolean>;
+  /** `"busy"`: another read is running; the jump stays pending and is tried again once it ends. */
+  onLoadLatest?: () => boolean | "busy" | void | Promise<boolean>;
   paginationKey?: string | null;
   surface?: "full" | "compact";
 };
@@ -126,7 +151,7 @@ type ChatScrollManagementOptions = {
 type Metrics = { y: number; maxY: number; viewport: number };
 
 const settleLoad = (
-  run: (() => boolean | void | Promise<boolean>) | undefined,
+  run: (() => boolean | "busy" | void | Promise<boolean>) | undefined,
   onRejected: () => void,
   onSettled?: () => void,
 ) => {
@@ -169,12 +194,6 @@ export function useChatScrollManagement({
 }: ChatScrollManagementOptions = {}) {
   const [scrollId] = useState(() => `chat-scroll-${++nextListId}`);
   const metricsRef = useRef<Metrics | null>(null);
-  const replyHeldRef = useRef(false);
-  // Once a held reply has kept the list short of its end, it rests there after the hold lifts (the
-  // turn ends with the reader partway down a long reply) until the reader or a send reaches the end.
-  const restingShortRef = useRef(false);
-  const lastReportAtRef = useRef(0);
-  const endCheckRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const paginationGateRef = useRef(newOlderGate());
   const newerPaginationGateRef = useRef(new ChatHistoryPaginationGate("end"));
   const jumpToLatestPendingRef = useRef(false);
@@ -182,8 +201,39 @@ export function useChatScrollManagement({
   historyOptionsRef.current = { hasOlderEvents, isLoadingOlder, onLoadOlder, hasNewerEvents, isLoadingNewer, onLoadNewer, onLoadLatest };
 
   // Flags flip while the user scrolls: a store, so whoever holds this hook doesn't render with them.
-  const [flags] = useState(createChatScrollFlags);
+  const [flags] = useState(() => {
+    const store = createChatScrollFlags();
+    store.set({ isFollowingLatest: rememberedFollow(paginationKey) });
+    return store;
+  });
   const hasNewerEventsRef = useRef(hasNewerEvents);
+  const unseenHeldRef = useRef(false);
+  // A phone's list, once a hold at what came in unseen has kept it short of its end, rests there after
+  // the hold lifts (the turn ends with the reader partway down a long reply) until the reader or a
+  // send reaches the end.
+  const restingShortRef = useRef(false);
+  const lastReportAtRef = useRef(0);
+  const endCheckRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** When a scroll report last said a finger (or the wheel) moved the list (`byHand`). */
+  const lastHandAtRef = useRef(0);
+  /** Until when a phone's list is rising to an end that grew under it, and the timer for then. */
+  const risingUntilRef = useRef(0);
+  const risingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /**
+   * A phone's scroll's own movement: how far its last report moved it (`last`, px, down positive),
+   * and its speed (`pxPerS`) over the reports since `from`. Reports are a frame apart on the screen
+   * but reach this thread in bursts after it was busy, so speed is taken over a stretch of them.
+   */
+  const speedRef = useRef({ at: 0, last: 0, from: 0, travelled: 0, pxPerS: 0 });
+  /**
+   * A batch of earlier messages has arrived and a phone's list hasn't shown it yet: how far the list
+   * scrolled then, and until when that is waited for. Asking again before it shows would ask from
+   * where the scroll was, for a batch it may not need.
+   */
+  const landingRef = useRef<{ maxY: number; until: number } | null>(null);
+  const wasLoadingOlderRef = useRef(false);
+  /** Asks made for a phone's list too short to scroll far, and how tall the list was at the last one. */
+  const fillRef = useRef({ tries: 0, content: 0 });
   const [releaseListeners] = useState(() => new Set<() => void>());
   const released = useMemo(
     () => ({
@@ -199,30 +249,19 @@ export function useChatScrollManagement({
   const showScrollButtonRef = useRef(false);
   const isUserScrollingRef = useRef(false);
   const manualScrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const followRef = useRef(true);
-  const followRearmBlockedRef = useRef(false);
+  // THE follow gate: the one answer to "may anything move this list toward its end?". The engine's
+  // `stickBottom` mirrors it (FollowingScrollBox), arrivals that grow the list glide only while it holds,
+  // a send goes down only while it holds, and nothing else turns it on. It starts on (a chat opens at its
+  // latest message); the user's own scroll up past `NEAR_END_PX` turns it off; it comes back only when
+  // the user scrolls back to the end, taps the jump button or the reply peek, or opens another chat.
+  // A remount of the same chat (a live UI swap) picks it up where it was: see `followMemory`.
+  const followRef = useRef(rememberedFollow(paginationKey));
+  const followKeyRef = useRef(paginationKey);
+  // Our own scrolls, so their motion isn't read as the hand's. A glide to the end only ever moves down:
+  // anything moving up while one runs is the user, and turns following off at once.
   const programmaticUntilRef = useRef(0);
-  /** When a scroll report last said a finger (or the wheel) moved the list (`byHand`). */
-  const lastHandAtRef = useRef(0);
-  /** Until when a phone's list is rising to an end that grew under it, and the timer for then. */
-  const risingUntilRef = useRef(0);
-  const risingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const programmaticToEndRef = useRef(false);
   const gestureRef = useRef<{ id: number; direction: HistoryScrollDirection; at: number } | null>(null);
-  /**
-   * The scroll's own movement: how far its last report moved it (`last`, px, down positive), and
-   * its speed (`pxPerS`) over the reports since `from`. Reports are a frame apart on the screen but
-   * reach this thread in bursts after it was busy, so speed is taken over a stretch of them.
-   */
-  const speedRef = useRef({ at: 0, last: 0, from: 0, travelled: 0, pxPerS: 0 });
-  /**
-   * A batch of earlier messages has arrived and the list hasn't shown it yet: how far the list
-   * scrolled then, and until when that is waited for. Asking again before it shows would ask from
-   * where the scroll was, for a batch it may not need.
-   */
-  const landingRef = useRef<{ maxY: number; until: number } | null>(null);
-  const wasLoadingOlderRef = useRef(false);
-  /** Asks made for a list too short to scroll far, and how tall the list was at the last one. */
-  const fillRef = useRef({ tries: 0, content: 0 });
   const actionIdRef = useRef(0);
 
   const thumbRef = useRef<ChatScrollThumbHandle | null>(null);
@@ -265,24 +304,29 @@ export function useChatScrollManagement({
    */
   const keepRef = useRef(false);
   const setFollow = useCallback((following: boolean) => {
-    if (following) {
-      followRearmBlockedRef.current = false;
-      keepRef.current = false;
-    }
+    if (following) keepRef.current = false;
+    const key = followKeyRef.current;
+    if (key != null) followMemory.set(key, following);
     if (followRef.current === following) return;
     followRef.current = following;
     flags.set({ isFollowingLatest: following });
   }, [flags]);
-  // The reader navigated: a hold at what came in unseen (or the rest short of the end it left) is
-  // theirs to leave. `following` is where they left it: at the end, the list follows it again;
-  // anywhere else, it stays where they are, and a send from there doesn't take them down.
+  // The reader navigated: a hold at what came in unseen is theirs to leave. `following` is where they
+  // left it (at the end, the list follows it again; anywhere else, it stays where they are).
   const releaseHold = useCallback((following?: boolean) => {
-    if (!replyHeldRef.current && !restingShortRef.current) return;
-    replyHeldRef.current = false;
+    if (!unseenHeldRef.current && !restingShortRef.current) return;
+    unseenHeldRef.current = false;
     restingShortRef.current = false;
     if (following !== undefined) setFollow(following);
     for (const listener of releaseListeners) listener();
   }, [releaseListeners, setFollow]);
+
+  // Every glide to the end goes through here, and only callers that passed the gate call it.
+  const glideToEnd = useCallback(() => {
+    programmaticUntilRef.current = performance.now() + PROGRAMMATIC_MS;
+    programmaticToEndRef.current = true;
+    void engine().scroll.to(scrollId, "end", { animate: true });
+  }, [scrollId]);
 
   useEffect(() => {
     paginationGateRef.current = newOlderGate();
@@ -292,11 +336,14 @@ export function useChatScrollManagement({
     jumpToLatestPendingRef.current = false;
     metricsRef.current = null;
     placeRef.current = null;
+    // Another chat opens at its latest message. The same chat mounting again keeps its gate.
+    if (followKeyRef.current === paginationKey) return;
+    followKeyRef.current = paginationKey;
     setFollow(true);
   }, [paginationKey, setFollow]);
 
   /**
-   * The row at the top of what the list shows and how far below the viewport's top it starts,
+   * The row at the top of what a phone's list shows and how far below the viewport's top it starts,
    * noted each time the list comes to rest. Coming back to the app lands that row there again
    * (`scroll.toKey`): the engine lays the list out afresh then, and an offset alone would land on
    * whatever the fresh layout's first frame puts there.
@@ -331,7 +378,6 @@ export function useChatScrollManagement({
     });
   }, [scrollId]);
   const notePlaceSoon = useCallback(() => {
-    if (!onPhone()) return;
     placeAskedAtRef.current = performance.now();
     if (!placeTimerRef.current) placeTimerRef.current = setTimeout(notePlace, PLACE_SETTLE_MS);
   }, [notePlace]);
@@ -346,7 +392,6 @@ export function useChatScrollManagement({
       if (document.visibilityState !== "visible") {
         awayRef.current += 1;
         keepRef.current = true;
-        followRearmBlockedRef.current = true;
         if (followRef.current) {
           followRef.current = false;
           flags.set({ isFollowingLatest: false });
@@ -444,7 +489,8 @@ export function useChatScrollManagement({
     const atEnd = distFromEnd <= AT_END_PX;
     const nearBottom = atEnd || distFromEnd <= AT_BOTTOM_TOLERANCE_PX;
     chatAtEnd.current = nearBottom;
-    const showButton = distFromEnd > SCROLL_BUTTON_THRESHOLD;
+    // Not following and short of the end: what's below waits behind the jump button instead of moving the view.
+    const showButton = distFromEnd > SCROLL_BUTTON_THRESHOLD || (!followRef.current && !atEnd);
     showScrollButtonRef.current = showButton;
     flags.set({ isAtBottom: atEnd, isNearBottom: nearBottom, showScrollButton: showButton || hasNewerEventsRef.current });
   }, [flags]);
@@ -458,10 +504,10 @@ export function useChatScrollManagement({
   useEffect(() => () => { if (risingTimerRef.current !== null) clearTimeout(risingTimerRef.current); }, []);
 
   /**
-   * A glide to the end the list asks for on its own, never the reader's jump or send. It goes only
-   * once the reports already on their way have been read (`HAND_GRACE_MS`), and not at all when one
-   * of them says a finger moved the list, or the reader is scrolling: the reader's scroll wins over
-   * any end a late report asked for. `follow`: the list follows its end again once it goes.
+   * A glide to the end a phone's list asks for on its own, never the reader's jump or send. It goes
+   * only once the reports already on their way have been read (`HAND_GRACE_MS`), and not at all when
+   * one of them says a finger moved the list, or the reader is scrolling: the reader's scroll wins
+   * over any end a late report asked for. `follow`: the list follows its end again once it goes.
    */
   const endGlideRef = useRef<{ timer: ReturnType<typeof setTimeout>; follow: boolean } | null>(null);
   const glideToEndOnItsOwn = useCallback(
@@ -478,35 +524,37 @@ export function useChatScrollManagement({
           endGlideRef.current = null;
           if (isUserScrollingRef.current || lastHandAtRef.current >= askedAt - HAND_GRACE_MS) return;
           if (entry.follow) setFollow(true);
-          programmaticUntilRef.current = performance.now() + PROGRAMMATIC_MS;
-          void engine().scroll.to(scrollId, "end", { animate: true });
+          glideToEnd();
         }, HAND_GRACE_MS),
       };
       endGlideRef.current = entry;
     },
-    [scrollId, setFollow],
+    [glideToEnd, setFollow],
   );
   useEffect(() => () => { if (endGlideRef.current) clearTimeout(endGlideRef.current.timer); }, []);
 
-  // Content grew below and the view stayed put: the engine wasn't following. A reader near the end
-  // (resting a little short of it) glides down to it and follows again; one reading higher up stays.
-  const pullToEndIfNear = useCallback(
+  // Content grew below a following list and the view stayed put: the engine let go of its end (the
+  // reader nudged it a little up, still within `NEAR_END_PX`, so following held). It glides down to
+  // the end, as the engine would have. A list that isn't following never moves here, however close.
+  const keepFollowing = useCallback(
     (prev: Metrics, next: Metrics) => {
       const grew = next.maxY - prev.maxY;
       if (grew <= 0.5 || next.y - prev.y >= grew - 0.5) return;
-      const before = prev.maxY - prev.y;
-      if (before > NEAR_END_PX) return;
-      if (followRef.current && before <= 0.5) return;
-      // A list following its end on the way there (a send's eased follow, rows gliding open as the
-      // pinned end rises with them) is already going: the engine carries it, and `checkEnd` puts it
-      // back should it stop short. Another glide asked for here would only race the reader's finger.
-      if (followRef.current && performance.now() < programmaticUntilRef.current) return;
-      // A phone holding what just came in at its top stopped there on purpose (`followStop`), as one
-      // keeping its place since the app went away does.
-      if (isUserScrollingRef.current || hasNewerEventsRef.current || replyHeldRef.current || keepRef.current) return;
-      glideToEndOnItsOwn(true);
+      if (!followRef.current || prev.maxY - prev.y <= 0.5) return;
+      // Stopped at the top of what came in unseen on purpose (ChatTimeline's `followStop`).
+      if (isUserScrollingRef.current || hasNewerEventsRef.current || unseenHeldRef.current) return;
+      if (onPhone()) {
+        // A phone's list on its way to the end (a send's eased follow, rows gliding open as the
+        // pinned end rises with them) is already going: the engine carries it, and `checkEnd` puts it
+        // back should it stop short. Another glide asked for here would only race the reader's
+        // finger. One keeping its place since the app went away stays where it is.
+        if (performance.now() < programmaticUntilRef.current || keepRef.current) return;
+        glideToEndOnItsOwn(false);
+        return;
+      }
+      glideToEnd();
     },
-    [glideToEndOnItsOwn],
+    [glideToEnd, glideToEndOnItsOwn],
   );
 
   // The viewport grew taller (the composer below it shrank: dictation's bar went away, an attachment was
@@ -516,21 +564,23 @@ export function useChatScrollManagement({
     (prev: Metrics, next: Metrics) => {
       if (next.viewport <= prev.viewport + 0.5 || next.y <= next.maxY + 0.5) return;
       if (isUserScrollingRef.current) return;
-      glideToEndOnItsOwn(true);
+      // Past the end is at the end: the reader is there already, so following holds.
+      if (onPhone()) return glideToEndOnItsOwn(true);
+      setFollow(true);
+      glideToEnd();
     },
-    [glideToEndOnItsOwn],
+    [glideToEnd, glideToEndOnItsOwn, setFollow],
   );
 
-  // The list follows its end, nobody is scrolling it, and yet once its rows have settled it stands
-  // short of the end: the engine let go of the end without the reader leaving it (rows that landed
-  // around an eased follow, a window trimmed or refilled above). Whatever let go, a reader who never
-  // scrolled away goes back to the latest, as anyone at the bottom of a chat expects. Only a
-  // phone holding a reply's start in view rests short on purpose.
+  // A phone's list follows its end, nobody is scrolling it, and yet once its rows have settled it
+  // stands short of the end: the engine let go of the end without the reader leaving it (rows that
+  // landed around an eased follow, a window trimmed or refilled above). A reader who never scrolled
+  // away goes back to the latest. Only a hold at a reply's start (or the rest short it left) stays.
   const checkEnd = useCallback(() => {
     endCheckRef.current = null;
     const m = metricsRef.current;
     if (!m || !followRef.current || m.maxY - m.y <= AT_END_PX) return;
-    if (isUserScrollingRef.current || hasNewerEventsRef.current || replyHeldRef.current || restingShortRef.current) return;
+    if (isUserScrollingRef.current || hasNewerEventsRef.current || unseenHeldRef.current || restingShortRef.current) return;
     const quietFor = performance.now() - lastReportAtRef.current;
     if (quietFor < STILL_MS) {
       endCheckRef.current = setTimeout(checkEnd, STILL_MS - quietFor);
@@ -543,9 +593,11 @@ export function useChatScrollManagement({
   const handleScroll = useCallback(
     (pos?: ScrollPos) => {
       if (!pos) return;
-      lastReportAtRef.current = performance.now();
-      if (pos.byHand === true) lastHandAtRef.current = lastReportAtRef.current;
-      if (document.visibilityState === "visible") {
+      const now = performance.now();
+      const phone = onPhone();
+      lastReportAtRef.current = now;
+      if (pos.byHand === true) lastHandAtRef.current = now;
+      if (phone && document.visibilityState === "visible") {
         // A place noted before the list moved is no longer where the reader is: until the next is
         // noted, coming back keeps the offset instead.
         const was = metricsRef.current;
@@ -553,71 +605,73 @@ export function useChatScrollManagement({
         notePlaceSoon();
       }
       if (pos.maxY - pos.y <= AT_END_PX) restingShortRef.current = false;
-      else if (replyHeldRef.current) restingShortRef.current = true;
+      else if (phone && unseenHeldRef.current) restingShortRef.current = true;
       const next: Metrics = { y: pos.y, maxY: pos.maxY, viewport: pos.viewport[1] };
       const prev = metricsRef.current;
       metricsRef.current = next;
-      // A phone keeps its keyboard up while the chat scrolls: a finger dragged down onto the
-      // composer takes it down (UIKit's `.interactive` dismissal, RuneView in the iOS app).
-      // The viewport shrank or grew under a list that follows its end (the phone's keyboard rising,
-      // a window resized): it stays on the latest message, frame by frame as the edge moves.
-      if (prev && pos.byHand !== true && Math.abs(next.viewport - prev.viewport) >= 0.5 && followRef.current && prev.maxY - prev.y <= AT_END_PX && next.maxY - next.y > AT_END_PX) {
-        programmaticUntilRef.current = performance.now() + PROGRAMMATIC_MS;
+      // The viewport shrank or grew under a phone's list that follows its end (the keyboard rising):
+      // it stays on the latest message, frame by frame as the edge moves.
+      if (phone && prev && pos.byHand !== true && Math.abs(next.viewport - prev.viewport) >= 0.5 && followRef.current && prev.maxY - prev.y <= AT_END_PX && next.maxY - next.y > AT_END_PX) {
+        programmaticUntilRef.current = now + PROGRAMMATIC_MS;
+        programmaticToEndRef.current = true;
         void engine().scroll.to(scrollId, "end", { animate: false });
       }
-      const now = performance.now();
-      const phone = onPhone();
-      // A phone's list rises to an end that grew under it (a sent message, a reply coming in) as
-      // the rows' heights glide: until it is there those reports are the list's own movement, and it
-      // still counts as on its end (no jump-to-latest button, no peek of the reply it is rising
-      // to). A finger on it ends that: what the list does next (its coast) is the reader's too.
+      // A phone's list rises to an end that grew under it (a sent message, a reply coming in) as the
+      // rows' heights glide: until it is there those reports are the list's own movement, and it
+      // still counts as on its end (no jump-to-latest button, no peek of the reply it is rising to).
+      // A finger on it ends that: what the list does next (its coast) is the reader's too.
       if (phone && prev) {
         if (pos.byHand === true && Math.abs(next.y - prev.y) > 0.5) {
           programmaticUntilRef.current = 0;
           risingUntilRef.current = 0;
-          // Only the engine's word that a finger moved it (`byHand`) takes a hold back: the list's
-          // own eased follow reads as the hand's to the heuristic below.
-          releaseHold(next.maxY - next.y <= AT_END_PX && !hasNewerEventsRef.current);
         } else if (next.maxY - prev.maxY > 0.5 && followRef.current) {
           programmaticUntilRef.current = now + PROGRAMMATIC_MS;
+          programmaticToEndRef.current = true;
           risingUntilRef.current = now + PHONE_RISE_MS;
           if (risingTimerRef.current === null) risingTimerRef.current = setTimeout(settleRise, PHONE_RISE_MS);
         }
       }
-      const rising = phone && now < risingUntilRef.current;
       const distFromEnd = Math.max(0, next.maxY - next.y);
       const atEnd = distFromEnd <= AT_END_PX;
-      if (!rising) noteEndState(next);
       if (prev) {
-        const shifted = next.maxY - prev.maxY;
-        // The offset moves with the scroll, and with content that lands above what shows (earlier
-        // messages, rows above measuring), which the list holds its place through. Of the two
-        // readings of a report whose content changed size (it grew above, or below), the scroll's
-        // own movement is the one that goes on as it was going.
-        const speed = speedRef.current;
-        const going = now - speed.at < SPEED_PAUSE_MS;
-        const expected = going ? speed.last : 0;
         const raw = next.y - prev.y;
-        const moved = shifted !== 0 && Math.abs(raw - shifted - expected) < Math.abs(raw - expected) ? raw - shifted : raw;
-        if (!going) {
-          speed.from = now;
-          speed.travelled = 0;
-          speed.pxPerS = 0;
+        const shifted = next.maxY - prev.maxY;
+        let moved = raw;
+        let byContent = Math.abs(raw - shifted) < 0.5 && shifted !== 0;
+        if (phone) {
+          // The offset moves with the scroll, and with content that lands above what shows (earlier
+          // messages, rows above measuring), which the list holds its place through. Of the two
+          // readings of a report whose content changed size (it grew above, or below), the scroll's
+          // own movement is the one that goes on as it was going.
+          const speed = speedRef.current;
+          const going = now - speed.at < SPEED_PAUSE_MS;
+          const expected = going ? speed.last : 0;
+          moved = shifted !== 0 && Math.abs(raw - shifted - expected) < Math.abs(raw - expected) ? raw - shifted : raw;
+          if (!going) {
+            speed.from = now;
+            speed.travelled = 0;
+            speed.pxPerS = 0;
+          }
+          speed.travelled += Math.abs(moved);
+          if (now - speed.from >= SPEED_WINDOW_MS) {
+            speed.pxPerS = (speed.travelled / (now - speed.from)) * 1000;
+            speed.from = now;
+            speed.travelled = 0;
+          }
+          speed.last = moved;
+          speed.at = now;
+          byContent = Math.abs(moved) < 0.5 && shifted !== 0;
         }
-        speed.travelled += Math.abs(moved);
-        if (now - speed.from >= SPEED_WINDOW_MS) {
-          speed.pxPerS = (speed.travelled / (now - speed.from)) * 1000;
-          speed.from = now;
-          speed.travelled = 0;
-        }
-        speed.last = moved;
-        speed.at = now;
-        const byContent = Math.abs(moved) < 0.5 && shifted !== 0;
         // A viewport that changed height (the composer below it grew or shrank) moved it, not the hand.
         const resized = Math.abs(next.viewport - prev.viewport) > 0.5;
-        const byUser = !byContent && !resized && Math.abs(moved) > 0.5 && now > programmaticUntilRef.current;
+        const ours = now <= programmaticUntilRef.current && !(programmaticToEndRef.current && moved < 0);
+        const byUser = !byContent && !resized && Math.abs(moved) > 0.5 && !ours;
         if (raw !== 0 || shifted !== 0) updateThumb(next);
+        // Only the engine's word that a wheel or finger moved it (`byHand`) takes a hold back: its own
+        // eased follow reads as the hand's to the heuristic below.
+        if (pos.byHand) releaseHold(atEnd && !hasNewerEventsRef.current);
         if (byUser) {
+          programmaticUntilRef.current = 0;
           keepRef.current = false;
           noteManualScroll();
           jumpToLatestPendingRef.current = false;
@@ -626,54 +680,53 @@ export function useChatScrollManagement({
           const gesture = g && g.direction === direction && now - g.at <= GESTURE_IDLE_MS ? g : { id: ++actionIdRef.current, direction, at: now };
           gesture.at = now;
           gestureRef.current = gesture;
-          if (direction === "up") {
-            followRearmBlockedRef.current = true;
-            setFollow(false);
-            attemptHistoryLoad(gesture.id, "up", "older");
-          } else {
-            followRearmBlockedRef.current = false;
-            attemptHistoryLoad(gesture.id, "down", "newer");
-          }
+          // The gate's only user-driven transitions: up past the near-end distance lets go, back at the end follows.
+          if (direction === "up" && distFromEnd > NEAR_END_PX) setFollow(false);
+          if (atEnd && !hasNewerEventsRef.current) setFollow(true);
+          attemptHistoryLoad(gesture.id, direction, direction === "up" ? "older" : "newer");
         }
       }
-      if (!followRearmBlockedRef.current && (atEnd || distFromEnd <= FOLLOW_REARM_THRESHOLD_PX)) setFollow(true);
-      if (prev) pullToEndIfNear(prev, next);
+      if (!(phone && now < risingUntilRef.current)) noteEndState(next);
+      if (prev) keepFollowing(prev, next);
       if (prev) settleOverscrolledEnd(prev, next);
-      if (followRef.current && next.maxY - next.y > AT_END_PX && endCheckRef.current === null) endCheckRef.current = setTimeout(checkEnd, END_SETTLE_MS);
+      if (phone && followRef.current && next.maxY - next.y > AT_END_PX && endCheckRef.current === null) endCheckRef.current = setTimeout(checkEnd, END_SETTLE_MS);
     },
-    [attemptHistoryLoad, checkEnd, flags, noteEndState, noteManualScroll, notePlaceSoon, pullToEndIfNear, releaseHold, scrollId, setFollow, settleOverscrolledEnd, settleRise, updateThumb],
+    [attemptHistoryLoad, checkEnd, keepFollowing, noteEndState, noteManualScroll, notePlaceSoon, releaseHold, scrollId, setFollow, settleOverscrolledEnd, settleRise, updateThumb],
   );
 
-  const markProgrammatic = () => {
+  const markProgrammatic = (toEnd = false) => {
     programmaticUntilRef.current = performance.now() + PROGRAMMATIC_MS;
+    programmaticToEndRef.current = toEnd;
   };
 
   const listRef = useMemo(() => {
     const ref: ChatListRef = {
       getState: () => {
         const m = metricsRef.current ?? { y: 0, maxY: 0, viewport: 0 };
-        return { scroll: m.y, scrollLength: m.viewport, contentLength: m.maxY + m.viewport, isAtEnd: m.maxY - m.y <= AT_END_PX } as ReturnType<LegendListRef["getState"]>;
+        return { scroll: m.y, scrollLength: m.viewport, contentLength: m.maxY + m.viewport, isAtEnd: m.maxY - m.y <= AT_END_PX };
       },
       scrollToEnd: async ({ animated = true } = {}) => {
-        markProgrammatic();
+        markProgrammatic(true);
         // A phone's jump to latest lands as quickly as UIKit's animated scroll does.
         await engine().scroll.to(scrollId, "end", { animate: animated, ...(onPhone() ? { spring: PHONE_JUMP_SPRING } : {}) });
       },
+      // The overlay scrollbar's drag (and the welcome chat's start): the hand's scroll, so its motion goes
+      // through the gate like a wheel's: dragged up past the near-end distance lets go, to the end follows.
       scrollToOffset: async ({ offset, animated = false }: { offset: number; animated?: boolean }) => {
         releaseHold(false);
-        markProgrammatic();
         await engine().scroll.to(scrollId, offset, { animate: animated });
       },
-      // Jumping to a message is reading there: a hold at what came in is let go.
+      // Jumping to a message is reading there: the list stops following its end.
       scrollToKey: (key: string, viewPosition = 0.2) => {
-        releaseHold(false);
+        releaseHold();
+        setFollow(false);
         markProgrammatic();
         void engine().scroll.toKey(scrollId, key, (metricsRef.current?.viewport ?? 0) * viewPosition);
       },
       getScrollableNode: () => null,
-    } as unknown as ChatListRef;
+    };
     return { current: ref as ChatListRef | null };
-  }, [releaseHold, scrollId]);
+  }, [releaseHold, scrollId, setFollow]);
 
   const dataKey = paginationKey ?? undefined;
   const dataKeyRef = useRef(dataKey);
@@ -687,9 +740,56 @@ export function useChatScrollManagement({
     flags.set({ showScrollButton: showScrollButtonRef.current || hasNewerEvents });
   }, [flags, hasNewerEvents]);
 
+  const glideTo = useCallback(
+    (y: number) => {
+      setFollow(false);
+      programmaticUntilRef.current = performance.now() + PROGRAMMATIC_MS;
+      programmaticToEndRef.current = false;
+      void engine().scroll.to(scrollId, Math.max(0, y), { animate: true });
+    },
+    [scrollId, setFollow],
+  );
+
+  // A jump past the end lands at the end, and lands at rest where the box doesn't stick to it: the
+  // engine keeps a viewport pinned after `stickBottom` turns off until something moves it.
+  const restAtEnd = useCallback(async () => {
+    setFollow(false);
+    programmaticUntilRef.current = performance.now() + PROGRAMMATIC_MS;
+    programmaticToEndRef.current = false;
+    await engine().scroll.to(scrollId, Number.MAX_SAFE_INTEGER, { animate: false });
+  }, [scrollId, setFollow]);
+
+  // The engine pins a viewport landing at its end only while its box sticks there, so the request
+  // goes once the follow has reached the box (`stickBottom`), a frame later.
+  const followEnd = useCallback(() => {
+    setFollow(true);
+    requestAnimationFrame(() => {
+      if (followRef.current) glideToEnd();
+    });
+  }, [glideToEnd, setFollow]);
+
+  const [atBottom] = useState(() => {
+    let value = true;
+    const listeners = new Set<() => void>();
+    return {
+      get: () => value,
+      set: (next: boolean) => {
+        if (next === value) return;
+        value = next;
+        for (const listener of listeners) listener();
+      },
+      subscribe: (listener: () => void) => {
+        listeners.add(listener);
+        return () => {
+          listeners.delete(listener);
+        };
+      },
+    };
+  });
+
   const list = useMemo<ChatListBinding>(
-    () => ({ ref: listRef, dataKey, onScroll: handleScroll, onReady: handleListReady, scrollId, flags, onViewport: handleScroll, replyHeld: replyHeldRef, released, jumpingToLatest: jumpToLatestPendingRef, letGoOfPlace, rowsInView: rowsInViewRef }),
-    [dataKey, flags, handleListReady, handleScroll, letGoOfPlace, listRef, released, scrollId],
+    () => ({ ref: listRef, dataKey, onScroll: handleScroll, onReady: handleListReady, scrollId, flags, onViewport: handleScroll, unseenHeld: unseenHeldRef, released, jumpingToLatest: jumpToLatestPendingRef, glideTo, restAtEnd, followEnd, onAtBottom: atBottom.set, atBottom, letGoOfPlace, rowsInView: rowsInViewRef }),
+    [atBottom, dataKey, flags, followEnd, glideTo, handleListReady, handleScroll, letGoOfPlace, listRef, released, restAtEnd, scrollId],
   );
 
   const scrollToBottom = useCallback(
@@ -715,13 +815,8 @@ export function useChatScrollManagement({
     const m = metricsRef.current;
     return m ? Math.max(0, m.maxY - m.y) : null;
   };
-  const getShouldFollowSend = useCallback(() => {
-    // A phone holding a reply's start in view (`followStop`) is on the latest, not reading back up:
-    // a send goes down with it, as one from the end does.
-    if (replyHeldRef.current || restingShortRef.current) return true;
-    const d = distanceFromBottom();
-    return d === null ? followRef.current : shouldFollowSend({ distanceFromBottomPx: d, isFollowingLatest: followRef.current });
-  }, []);
+  // Resting where a stop at what came in unseen left it is still the list's own place, not the reader's.
+  const getShouldFollowSend = useCallback(() => followRef.current || unseenHeldRef.current || restingShortRef.current, []);
   const getIsEffectivelyAtBottom = useCallback(() => {
     const d = distanceFromBottom();
     return d === null ? flags.get().isNearBottom : d <= AT_BOTTOM_TOLERANCE_PX;
@@ -758,7 +853,7 @@ export function useChatScrollManagement({
   }, [hasOlderEvents, isLoadingNewer, isLoadingOlder, paginationKey]);
 
   useEffect(() => {
-    if (wasLoadingOlderRef.current && !isLoadingOlder && metricsRef.current) {
+    if (onPhone() && wasLoadingOlderRef.current && !isLoadingOlder && metricsRef.current) {
       landingRef.current = { maxY: metricsRef.current.maxY, until: performance.now() + HISTORY_LANDING_MS };
     }
     wasLoadingOlderRef.current = isLoadingOlder;
@@ -776,19 +871,16 @@ export function useChatScrollManagement({
   }, [listRef, hasNewerEvents, hasOlderEvents, isLoadingNewer, isLoadingOlder]);
 
   const releaseFollow = useCallback(() => {
-    followRearmBlockedRef.current = true;
     setFollow(false);
   }, [setFollow]);
 
+  // A send goes down with the person when `getShouldFollowSend()` (the gate) said so as it was sent,
+  // or the chat held only Stella's welcome; one reading higher up stays put.
   const followAfterSend = useCallback(() => {
     restingShortRef.current = false;
     setFollow(true);
-    markProgrammatic();
-    // The desktop's send, on a phone too: the pinned list rises as the sent row and the working
-    // indicator glide open (the list's growth), one ease-out movement, never a timed ease restarted
-    // as each row lands.
-    void engine().scroll.to(scrollId, "end", { animate: true });
-  }, [scrollId, setFollow]);
+    glideToEnd();
+  }, [glideToEnd, setFollow]);
 
   return {
     list,

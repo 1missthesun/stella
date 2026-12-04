@@ -39,6 +39,8 @@ type Props = {
   alignItemsAtEnd?: boolean;
 };
 
+const EMPTY_TITLES: ReadonlyMap<string, string> = new Map();
+
 const isMessageRow = (row: EventRowViewModel): boolean =>
   row.kind === "user" || row.kind === "assistant";
 
@@ -72,11 +74,13 @@ function useMessageArrivals(
   messages: readonly MessageRecord[],
   conversationId: string | null | undefined,
   pendingUserMessageId: string | null | undefined,
+  hasNewerMessages = false,
 ): void {
   const seededConversationRef = useRef<string | null | undefined>(undefined);
   const shownRef = useRef<{
     conversationId: string | null | undefined;
     rowIds: ReadonlySet<string>;
+    hasNewer: boolean;
   } | null>(null);
   const sequenceById = useMemo(() => {
     const byId = new Map<string, number>();
@@ -94,32 +98,24 @@ function useMessageArrivals(
   }, [rows]);
 
   // Recorded while rendering, so a message's first frame already carries its entrance rather
-  // than gaining it a commit later. The writes are idempotent. A conversation is seeded once its
-  // rows exist, so what it opens with (a welcome included) is present, not arriving. Rows that
-  // land settled (a reopen's catch-up, a reconnect's sync) are present too: only a message seen
-  // arriving live, while the chat was open and caught up, plays its entrance.
+  // than gaining it a commit later (and no second commit to announce it). The writes are
+  // idempotent: a message keeps the first of arrival or presence it was given. A conversation is
+  // seeded once its rows exist, so what it opens with (a welcome included) is present, not
+  // arriving. Rows that land settled (a reopen's catch-up, a reconnect's sync) are present too,
+  // and so is history the retained window exposes: scrolling up past it trims newer rows off the
+  // bottom (`hasNewerMessages`), and jumping back from an older window lands on rows that were
+  // already there. Only a message seen arriving live, while the chat was open, caught up and at
+  // its newest window, plays its entrance. Never gated on wall-clock timestamps.
   if (seededConversationRef.current !== conversationId) {
     if (rows.length > 0) {
       seededConversationRef.current = conversationId;
       if (tailAssistantId) recordPresentMessage(tailAssistantId);
-    } else if (tailAssistantId) {
-      // Scrolling up past the retained window trims newer rows off the bottom (hasNewerMessages
-      // becomes true and/or the newly exposed tail was already present earlier in the window),
-      // and jumping back from an older window (prevHasNewer) lands on existing history rather than
-      // a live arrival. Never gate on wall-clock timestamps.
-      const isHistoricalExposure =
-        hasNewerMessages ||
-        prevHasNewer ||
-        prevRowIds.has(tailAssistantId);
-      if (isHistoricalExposure) {
-        recordPresentMessage(tailAssistantId);
-      } else {
-        changed = recordMessageArrival(tailAssistantId);
-      }
     }
   } else {
     const last = shownRef.current;
-    const shown = last && last.conversationId === conversationId ? last.rowIds : null;
+    const sameConversation = last !== null && last.conversationId === conversationId;
+    const shown = sameConversation ? last.rowIds : null;
+    const historical = hasNewerMessages || (sameConversation && last.hasNewer);
     const fresh = shown
       ? rows.filter(
           (row) =>
@@ -129,11 +125,12 @@ function useMessageArrivals(
             !messageArrivalKnown(row.id),
         )
       : [];
-    if (fresh.length > 0 && landsSettled(fresh, sequenceById, conversationId)) {
+    if (fresh.length > 0 && (historical || landsSettled(fresh, sequenceById, conversationId))) {
       for (const row of fresh) recordPresentMessage(row.id);
-      recordSettledLanding(conversationId);
+      if (!historical) recordSettledLanding(conversationId);
     } else if (tailAssistantId) {
-      recordMessageArrival(tailAssistantId);
+      if (historical || shown?.has(tailAssistantId)) recordPresentMessage(tailAssistantId);
+      else recordMessageArrival(tailAssistantId);
     }
   }
   if (pendingUserMessageId) recordMessageArrival(pendingUserMessageId);
@@ -141,6 +138,7 @@ function useMessageArrivals(
     shownRef.current = {
       conversationId,
       rowIds: new Set(rows.filter(isMessageRow).map((row) => row.id)),
+      hasNewer: hasNewerMessages,
     };
   }
 }

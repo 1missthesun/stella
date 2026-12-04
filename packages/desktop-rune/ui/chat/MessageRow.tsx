@@ -1,10 +1,10 @@
 import { Surface } from "../looks/seams";
-import { Fragment, memo, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { serverNow } from "@stella/contracts/server-clock";
 import { useBubblePressGuard } from "./bubble-press-guard";
 import { EMAIL_PAGE_CANVAS } from "@stella/contracts/email-page";
 import type { DisplayPayload } from "@stella/contracts/desktop/display-payload";
-import { dropAttachmentOnlyLines, extractDriveTextLinkPaths, extractFileLinkTargets } from "@stella/contracts/local-file-links";
+import { dropAttachmentOnlyLines, extractDriveTextLinkPaths, extractFileLinkTargets, isAbsoluteLocalFilePath } from "@stella/contracts/local-file-links";
 import { driveLinkPath, driveNameHasExtension } from "@stella/contracts/cloud-world-paths";
 import { replyAttachmentPlacement } from "@stella/contracts/reply-attachments";
 import { isHtmlPagePath } from "@stella/contracts/page-preview";
@@ -14,7 +14,10 @@ import type { ReplyRef } from "@stella/contracts/reply-refs";
 import { pastedTextPreview, type PastedTextDescriptor } from "@/features/chat/lib/paste-context";
 import type { Attachment, ChannelEnvelope } from "@/features/chat/lib/event-transforms";
 import { localFilePathForPayload } from "@/features/workspace-display/path-to-viewer";
-import { confirmedDriveEntry, withDriveOwner, type ConversationFileEntry } from "@/features/workspace-display/derive-conversation-files";
+import { cloudDriveEntry, confirmedDriveEntry, withDriveOwner, type ConversationFileEntry } from "@/features/workspace-display/derive-conversation-files";
+import { openConversationFile } from "@/features/cloud/use-cloud-drive-open";
+import { driveAttachmentPath } from "@/features/cloud/drive-attachment-previews";
+import { browserAttachmentUploads } from "@/features/cloud/browser-chat-attachments";
 import { useDrivePathKinds } from "@/features/cloud/drive-folder";
 import { isRemoteConversation } from "@stella/contracts/remote-conversations";
 import { evidenceCardDrivePath, useDriveEvidenceCards } from "@/features/chat/hooks/use-drive-evidence-cards";
@@ -25,7 +28,7 @@ import { useReplyHandoffController } from "@/app/chat/reply-handoff";
 import { truncateChipLabel } from "@/features/chat/composer-context";
 import { primaryCopyAttachment } from "@/app/chat/message-copy-attachment";
 import { messageMenu } from "@/app/chat/message-context-menu";
-import { addContextMenu, contextMenu } from "./context-menu";
+import { addContextMenu } from "./context-menu";
 import { emoteImageUrl, emoteShortcodeName, plainEmoteText } from "@stella/contracts/emotes";
 import { useEmoteLookup } from "@/features/emotes/emotes-store";
 import { withEmoteReports } from "./emote-menu";
@@ -435,15 +438,70 @@ export const UserMessageRow = memo(
         ),
       );
     }, []);
+    // The bubble's insides, shared by the desktop's Surface bubble and the phone's press-and-hold
+    // HeldBubble (which draws a lifted copy of them over its menu: no badge, no entrance there).
+    const reactionBadge = reaction ? (
+      <box
+        key={reaction}
+        absolute={{ top: -14, left: -12 }}
+        raise={1}
+        minW={28}
+        h={reactionEmote || reactionShown === reaction ? 28 : 22}
+        px={reactionEmote ? 4 : reactionShown === reaction ? 5 : 8}
+        center
+        radius={radius.full}
+        fill={reactionLook(tokens).fill}
+        border={reactionLook(tokens).border}
+        borderWidth={2}
+        shadow={[1, 3, "#0000001f"]}
+        role="img"
+        label={t("app.chat.messageRow.stellaReaction", { emoji: reactionShown })}
+        title={t("app.chat.messageRow.stellaReaction", { emoji: reactionShown })}
+        enter={freshReaction ? { opacity: 0, scale: 0.4, dur: 0.32, bounce: 0.15 } : undefined}
+      >
+        {reactionEmote ? (
+          <image src={emoteImageUrl(reactionEmote)} h={20} w={Math.round((20 * reactionEmote.w) / reactionEmote.h)} fit="contain" />
+        ) : (
+          <text size={reactionShown === reaction ? 15 : 12} lineHeight={15} weight={reactionShown === reaction ? undefined : 600}>
+            {reactionShown}
+          </text>
+        )}
+      </box>
+    ) : null;
+    const bubbleContent = (lifted: boolean) =>
+      showsVoice ? (
+        <box key="voice" w="full" minW={0} shrink={false}>
+          <VoicePlaceholder
+            id={row.id}
+            shape={voiceShape}
+            h={sized ? eased.h - surface.user.py * 2 : undefined}
+            overflows={measure?.overflows}
+            failed={failed}
+            onRetrySize={setRetrySize}
+          />
+        </box>
+      ) : (
+        <box key="text" w={sized && natural ? natural.w - surface.user.px * 2 : "full"} minW={0} shrink={false} enter={wasVoice && !lifted ? TEXT_IN : undefined} opacity={growing && !lifted ? 0 : 1} motion={wasVoice ? TEXT_IN_MOTION : undefined}>
+          <ChatTextColor.Provider value={tokens.c.chatUserBubbleText}>
+            <UserMessageBody text={text} overflows={morphing ? measure?.overflows : undefined} />
+          </ChatTextColor.Provider>
+        </box>
+      );
     return (
       <col
         w="full"
         gap={PART_GAP}
         hoverGroup
-        onContextMenu={voice ? undefined : userMenu}
+        // The phone opens a message's menu by press-and-hold on its bubble (HeldBubble), never from the row.
+        onContextMenu={voice || onPhone() ? undefined : userMenu}
       >
         {chips.length > 0 ? <UserContextChips chips={chips} /> : null}
-        {tiles.length > 0 ? <AttachmentTileRow items={tiles} align="end" maxW="85%" /> : null}
+        {tiles.length > 0 ? (
+          // The sent photos page through one viewer (the phone's swipe, pinch and drag-away viewer).
+          <PhotoGallery.Provider value={photoUrls}>
+            <AttachmentTileRow items={tiles} align="end" maxW="85%" />
+          </PhotoGallery.Provider>
+        ) : null}
         {text.trim() || voice || chips.length > 0 || tiles.length > 0 ? (
           <row w="full" minW={0} justify="end" align="start" gap={4}>
             {morphing ? (
@@ -472,55 +530,14 @@ export const UserMessageRow = memo(
                   scale: voice === "leaving" ? 0.84 : 1,
                   origin: USER_POP_ORIGIN,
                   motion: voice === "leaving" ? CHAT_GLIDE : sized ? FRAME_AS_SET : undefined,
-                  onContextMenu: onPhone() || voice ? undefined : userMenu,
                 }}
               >
-                {(lifted) =>
-                  showsVoice ? (
-                    <box key="voice" w="full" minW={0} shrink={false}>
-                      <VoicePlaceholder
-                        id={row.id}
-                        shape={voiceShape}
-                        h={sized ? eased.h - surface.user.py * 2 : undefined}
-                        overflows={measure?.overflows}
-                        failed={failed}
-                        onRetrySize={setRetrySize}
-                      />
-                    </box>
-                  ) : (
-                    <>
-                      {reaction && !lifted ? (
-                        <box
-                          key={reaction}
-                          absolute={{ top: -14, left: -12 }}
-                          raise={1}
-                          minW={28}
-                          h={28}
-                          px={5}
-                          center
-                          radius={radius.full}
-                          fill={reactionLook(tokens).fill}
-                          border={reactionLook(tokens).border}
-                          borderWidth={2}
-                          shadow={[1, 3, "#0000001f"]}
-                          role="img"
-                          label={t("app.chat.messageRow.stellaReaction", { emoji: reaction })}
-                          title={t("app.chat.messageRow.stellaReaction", { emoji: reaction })}
-                          enter={freshReaction ? { opacity: 0, scale: 0.4, dur: 0.32, bounce: 0.15 } : undefined}
-                        >
-                          <text size={15} lineHeight={15}>
-                            {reaction}
-                          </text>
-                        </box>
-                      ) : null}
-                      <box key="text" w={sized && natural ? natural.w - surface.user.px * 2 : "full"} minW={0} shrink={false} enter={wasVoice && !lifted ? TEXT_IN : undefined} opacity={growing && !lifted ? 0 : 1} motion={wasVoice ? TEXT_IN_MOTION : undefined}>
-                        <ChatTextColor.Provider value={tokens.c.chatUserBubbleText}>
-                          <UserMessageBody text={text} overflows={morphing ? measure?.overflows : undefined} />
-                        </ChatTextColor.Provider>
-                      </box>
-                    </>
-                  )
-                }
+                {(lifted) => (
+                  <>
+                    {lifted ? null : reactionBadge}
+                    {bubbleContent(lifted)}
+                  </>
+                )}
               </HeldBubble>
               ) : (
               <Surface slot="bubble.user" as="col" about={{ id: row.id, at: row.timestampMs, last }}
@@ -542,52 +559,8 @@ export const UserMessageRow = memo(
                 onContextMenu={voice ? undefined : userMenu}
                 onPress={voice ? undefined : guardPress}
               >
-                {reaction ? (
-                  <box
-                    key={reaction}
-                    absolute={{ top: -14, left: -12 }}
-                    raise={1}
-                    minW={28}
-                    h={reactionEmote || reactionShown === reaction ? 28 : 22}
-                    px={reactionEmote ? 4 : reactionShown === reaction ? 5 : 8}
-                    center
-                    radius={radius.full}
-                    fill={reactionLook(tokens).fill}
-                    border={reactionLook(tokens).border}
-                    borderWidth={2}
-                    shadow={[1, 3, "#0000001f"]}
-                    role="img"
-                    label={t("app.chat.messageRow.stellaReaction", { emoji: reactionShown })}
-                    title={t("app.chat.messageRow.stellaReaction", { emoji: reactionShown })}
-                    enter={freshReaction ? { opacity: 0, scale: 0.4, dur: 0.32, bounce: 0.15 } : undefined}
-                  >
-                    {reactionEmote ? (
-                      <image src={emoteImageUrl(reactionEmote)} h={20} w={Math.round((20 * reactionEmote.w) / reactionEmote.h)} fit="contain" />
-                    ) : (
-                      <text size={reactionShown === reaction ? 15 : 12} lineHeight={15} weight={reactionShown === reaction ? undefined : 600}>
-                        {reactionShown}
-                      </text>
-                    )}
-                  </box>
-                ) : null}
-                {showsVoice ? (
-                  <box key="voice" w="full" minW={0} shrink={false}>
-                    <VoicePlaceholder
-                      id={row.id}
-                      shape={voiceShape}
-                      h={sized ? eased.h - surface.user.py * 2 : undefined}
-                      overflows={measure?.overflows}
-                      failed={failed}
-                      onRetrySize={setRetrySize}
-                    />
-                  </box>
-                ) : (
-                  <box key="text" w={sized && natural ? natural.w - surface.user.px * 2 : "full"} minW={0} shrink={false} enter={wasVoice ? TEXT_IN : undefined} opacity={growing ? 0 : 1} motion={wasVoice ? TEXT_IN_MOTION : undefined}>
-                    <ChatTextColor.Provider value={tokens.c.chatUserBubbleText}>
-                      <UserMessageBody text={text} overflows={morphing ? measure?.overflows : undefined} />
-                    </ChatTextColor.Provider>
-                  </box>
-                )}
+                {reactionBadge}
+                {bubbleContent(false)}
               </Surface>
               )
             ) : null}
@@ -746,7 +719,10 @@ export const AssistantMessageRow = memo(
     const canvasDrivePath = canvasPage?.driveBacked ? canvasPage.filePath.replace(/^\/+/, "") : null;
     const canvasLocalPath = canvasPage && !canvasPage.driveBacked ? canvasPage.filePath : null;
     const { evidencePaths, linkedDrivePaths, mediaDrivePaths } = useMemo(() => {
-      if (linkTargets.length === 0 && !canvasLocalPath && !canvasDrivePath) {
+      // The Drive files the reply made or linked: its pictures, videos and pages get cards under it
+      // like the ones its text links to (as the RN app shows its artifacts), the rest stay pills.
+      const madeDrivePaths = (row.linkedFiles ?? EMPTY_FILES).flatMap((file) => (file.cloudDriveFile ? [file.cloudDriveFile.path.replace(/^\/+/, "")] : []));
+      if (linkTargets.length === 0 && !canvasLocalPath && !canvasDrivePath && madeDrivePaths.length === 0) {
         return { evidencePaths: EMPTY_STRINGS, linkedDrivePaths: EMPTY_STRINGS, mediaDrivePaths: EMPTY_STRINGS };
       }
       const ev = [...new Set([...linkTargets.filter((target) => !driveLinkPath(target)), ...(canvasLocalPath ? [canvasLocalPath] : [])])];
@@ -757,6 +733,7 @@ export const AssistantMessageRow = memo(
             return drivePath ? [drivePath] : [];
           }),
           ...(canvasDrivePath ? [canvasDrivePath] : []),
+          ...madeDrivePaths,
         ]),
       ];
       const mediaDrv = drv.length > 0 ? drv.filter((drivePath) => replyAttachmentPlacement(drivePath) === "media") : EMPTY_STRINGS;
@@ -765,7 +742,7 @@ export const AssistantMessageRow = memo(
         linkedDrivePaths: drv.length > 0 ? drv : EMPTY_STRINGS,
         mediaDrivePaths: mediaDrv.length > 0 ? mediaDrv : EMPTY_STRINGS,
       };
-    }, [canvasDrivePath, canvasLocalPath, linkTargets]);
+    }, [canvasDrivePath, canvasLocalPath, linkTargets, row.linkedFiles]);
     // A picture, video, recording or page linked from the Drive is a card under the reply. While its
     // card is read, its place in the row is already there: never a pill that turns into a card.
     const { cards: driveCards, pending: pendingDrivePaths } = useDriveEvidenceCards(mediaDrivePaths, driveOwner);

@@ -1,5 +1,5 @@
-import { useLook } from "../looks/seams";
 import { memo, useCallback, useState } from "react";
+import { useLook } from "../looks/seams";
 import { useViewport } from "../kit/viewport";
 import { onPhone, usePhoneViewerRowTop } from "../shell/phone";
 import { AssistantReplyPeek, type AssistantReplyPeekProps } from "./AssistantReplyPeek";

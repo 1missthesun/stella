@@ -42,7 +42,7 @@ function ComposerFileInput({ onPick }: { onPick: () => void }) {
   return <box role="button" label="Choose Files" focusable absolute={{ left: 0, top: 0 }} w={1} h={1} focusRing={{ width: 0, color: "transparent" }} onPress={onPick} />;
 }
 
-export const ComposerAddMenu = memo(function ComposerAddMenu({ setChatContext, conversationId, title, allowCapture = true, insetGlass = false, buttonHidden = false }: ComposerAddMenuProps) {
+export const ComposerAddMenu = memo(function ComposerAddMenu({ setChatContext, conversationId, title, allowCapture = true, outerGlass = false, insetGlass = false, buttonHidden = false }: ComposerAddMenuProps) {
   const t = useT();
   const tokens = useTokens();
   const id = `composer-add:${useId()}`;

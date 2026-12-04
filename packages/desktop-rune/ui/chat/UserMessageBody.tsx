@@ -146,7 +146,6 @@ export const UserMessageBody = memo(function UserMessageBody({ text, ghost = fal
     if (prevTextRef.current === text) return;
     prevTextRef.current = text;
     setExpanded(false);
-    setOverflowing(null);
   }, [text]);
   const needsMeasure = !expanded && clampClass === "maybe";
   useLayoutEffect(() => {
@@ -224,33 +223,6 @@ export const UserMessageBody = memo(function UserMessageBody({ text, ghost = fal
     </col>
   );
 });
-
-export type UserMessageSize = { w: number; h: number; overflows: boolean };
-
-/**
- * `text` laid out as a user bubble shows it, reported (`onMeasure`) without being drawn: the
- * clamped text's width and height and whether it runs past the clamp, all from one layout pass, as
- * the Show more row under it would take another.
- */
-export function UserMessageMeasure({ text, onMeasure }: { text: string; onMeasure: (size: UserMessageSize) => void }) {
-  const tokens = useTokens();
-  const c = bodyLook(tokens);
-  const [clamped, setClamped] = useState<{ w: number; h: number } | null>(null);
-  const [fullH, setFullH] = useState(0);
-  const report = useRef(onMeasure);
-  report.current = onMeasure;
-  useLayoutEffect(() => {
-    if (clamped && fullH > 0) report.current({ w: clamped.w, h: clamped.h, overflows: isUserMessageOverflowing({ scrollHeight: fullH, clientHeight: clamped.h }) });
-  }, [clamped, fullH]);
-  const runs = modelMentionRuns(text, c.mention, USER_MENTION_BOX);
-  const look = { ...useChatSurfaceLook().text, features: BUBBLE_FEATURES, wrapAnywhere: true };
-  return (
-    <col w="fit" minW={0} hidden inert>
-      <text {...look} spans={runs} maxLines={CLAMP_LINES} truncate="end" onSize={(r) => setClamped({ w: r.w, h: r.h })} />
-      <text {...look} spans={runs} absolute={{ left: 0, top: 0, right: -1 }} onSize={(r) => setFullH(r.h)} />
-    </col>
-  );
-}
 
 export type UserMessageSize = { w: number; h: number; overflows: boolean };
 

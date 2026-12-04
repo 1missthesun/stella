@@ -1,4 +1,4 @@
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useState, type ForwardedRef } from "react";
+import { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useMemo, useState, type ForwardedRef } from "react";
 import { readRecentModels, recordRecentModel } from "@/global/settings/lib/recent-models";
 import {
   COMPOSER_ENGINE_MENTION_OPTIONS,
@@ -59,13 +59,13 @@ type ComposerModelMentionMenuProps = {
 };
 
 /** desktop-ui's `ComposerModelMentionMenu`: the engines an `@` mention can pick, above the composer input; the composer forwards its arrow, Enter, Tab and Escape keys. */
-export const ComposerModelMentionMenu = forwardRef<ComposerModelMentionMenuHandle, ComposerModelMentionMenuProps>(function ComposerModelMentionMenu(props, ref) {
+export const ComposerModelMentionMenu = memo(forwardRef<ComposerModelMentionMenuHandle, ComposerModelMentionMenuProps>(function ComposerModelMentionMenu(props, ref) {
   return (
     <AppModeScope>
       <MentionMenuGlass {...props} handle={ref} />
     </AppModeScope>
   );
-});
+}));
 
 /** The menu in Stella's dropdown material (`menuGlass`, legible Liquid Glass, opaque under Reduce Transparency), so chat text behind it never reads through. */
 function MentionMenuGlass({ trigger, anchorTo, onSelect, onDismiss, handle: ref }: ComposerModelMentionMenuProps & { handle: ForwardedRef<ComposerModelMentionMenuHandle> }) {

@@ -71,8 +71,6 @@ import { OwnerGateDeviceSockets } from "./device-sockets.js";
 const SELECTED_DEVICE_BUSY_MESSAGE =
   "The selected computer is online but didn't pick up this message for 2 minutes. It may be overloaded. Send it again.";
 
-const FAILOVER_MAX_DEVICES = 3;
-
 const NEVER_STARTED_STATES: ReadonlySet<DispatchState> = new Set<DispatchState>(["offering", "computer_claimed"]);
 
 export abstract class OwnerGateDispatch extends OwnerGateDeviceSockets {
@@ -522,7 +520,7 @@ export abstract class OwnerGateDispatch extends OwnerGateDeviceSockets {
       .toArray()
       .map((offer) => offer.device_id)
       .filter((deviceId) => deviceId !== row.requested_executor_device_id);
-    if (offered.length >= FAILOVER_MAX_DEVICES) return [];
+    // No cap: every eligible computer is offered once, in rank order, before the cloud.
     const skip = new Set([...offered, row.requested_executor_device_id]);
     const required = JSON.parse(row.required_capabilities) as ExecutionCapability[];
     const pick = snapshot.picked ?? snapshot.execution;

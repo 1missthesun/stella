@@ -1,7 +1,7 @@
-// The release history inside What's New (every release in one scroll, grouped under its day): its
+// The release history inside What's New (a rail of days, the chosen day's releases together): its
 // own module so the release catalogue loads when the dialog opens, not at boot.
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   noteProduct,
   noteText,
@@ -18,17 +18,17 @@ import {
   type StellaReleaseNote,
   type StellaReleaseProduct,
 } from "@stella/contracts/stella-releases";
-import { DialogTitle, T } from "../../kit/compat";
+import { DialogTitle, Press, T, tx } from "../../kit/compat";
 import { Icon, Icons, withStroke } from "../../kit";
 import { useLocale, useT } from "@/shared/i18n";
-import { useWhatsNewSelected } from "@/features/whats-new/whats-new-store";
+import { useWhatsNewSelected, whatsNewDialog } from "@/features/whats-new/whats-new-store";
 import { useSelfHostedServer } from "@/platform/backend/server-discovery";
 import { useInterfacePreferences } from "@/shared/lib/interface-preferences";
 import { prefersReducedMotion } from "@/shared/lib/device-perf";
 import { demoPoster } from "./demo-posters.gen";
 import { usePublishTimes } from "./publish-times";
 import { useTokens } from "../../theme";
-import { DEMO_RADIUS, DETAIL_WIDTH, DETAIL_PADDING, useWhatsNew } from "./whats-new.styles";
+import { DEMO_RADIUS, DETAIL_WIDTH, DETAIL_PADDING, RAIL_WIDTH, useWhatsNew } from "./whats-new.styles";
 
 const PRODUCT_LABEL: Record<StellaReleaseProduct, string> = {
   Mobile: "shell.whatsNew.product.mobile",
@@ -36,12 +36,11 @@ const PRODUCT_LABEL: Record<StellaReleaseProduct, string> = {
   Backend: "shell.whatsNew.product.backend",
 };
 
-const PANE_ID = "whats-new-scroll";
+const LIST_KEYS = ["ArrowDown", "ArrowUp", "Home", "End"];
+const LIST_ID = "whats-new-list";
+const PANE_ID = "whats-new-detail";
+const dayId = (key: string) => `whats-new-day-${key}`;
 const itemId = (key: string) => `whats-new-item-${key}`;
-/** Days drawn when What's New opens; more are added as the scroll nears its end. */
-const FIRST_DAYS = 6;
-const MORE_DAYS = 10;
-const REVEAL_WITHIN_PX = 1200;
 
 const Notes = ({ notes, variant }: { notes: readonly StellaReleaseNote[]; variant: "highlights" | "more" }) => {
   const s = useWhatsNew();
@@ -86,9 +85,9 @@ const ReleaseDemo = ({ demo }: { demo: StellaReleaseDemo }) => {
 
 const DemoFrame = ({ demo, url, theme, reduced }: { demo: StellaReleaseDemo; url: string; theme: "dark" | "light"; reduced: boolean }) => {
   const s = useWhatsNew();
-  // Until the first size notification, use the dialog's 8pt outer margins, its padding and the
-  // frame's hairline so even a narrow opening frame has the right composition.
-  const [width, setWidth] = useState(() => Math.min(DETAIL_WIDTH, window.innerWidth - 16 - 2 * DETAIL_PADDING) - 2);
+  // Until the first size notification, use the dialog's 8pt outer margins, rail,
+  // detail padding and hairline so even a narrow opening frame has the right composition.
+  const [width, setWidth] = useState(() => Math.min(DETAIL_WIDTH, window.innerWidth - 16 - RAIL_WIDTH - 2 * DETAIL_PADDING) - 2);
   const poster = demoPoster(demo.id, theme, reduced, width);
   const [failed, setFailed] = useState(false);
   const [gone, setGone] = useState(false);
@@ -218,7 +217,7 @@ const MoreNotes = ({ notes }: { notes: readonly StellaReleaseNote[] }) => {
   );
 };
 
-/** One release under its day: when it went live, its title, its demo and its notes. */
+/** One release in its day's pane: when it went live, its title, its demo and its notes. */
 const ReleaseEntry = ({ release }: { release: StellaRelease }) => {
   const s = useWhatsNew();
   const locale = useLocale();
@@ -243,47 +242,83 @@ export const ReleaseHistory = () => {
   const s = useWhatsNew();
   const t = useT();
   const locale = useLocale();
+  // A day's key (chosen on the rail) or a release's (opened from its notification).
   const chosen = useWhatsNewSelected();
   const releases = withPublishTimes(stellaReleases, usePublishTimes());
   const days = releaseDays(releases);
-  // A release opened from its notification is drawn (with every day above it) and scrolled to.
-  const chosenDay = chosen ? days.findIndex((day) => day.releases.some((release) => releaseKey(release) === chosen)) : -1;
-  const [shown, setShown] = useState(FIRST_DAYS);
-  const shownDays = Math.min(days.length, Math.max(shown, chosenDay + 1));
-  const chosenShown = chosenDay >= 0 ? chosen : null;
+  const selected =
+    days.find((day) => day.key === chosen || day.releases.some((release) => releaseKey(release) === chosen)) ?? days[0];
+  const selectedKey = selected?.key ?? null;
+  // The release to bring into view in the pane: the one opened, unless it leads its day.
+  const target = selected && chosen && chosen !== selected.key && releaseKey(selected.releases[0]!) !== chosen ? chosen : null;
+  const firstRender = useRef(true);
 
   useEffect(() => {
-    if (chosenShown) void stella.engine.scroll.intoView(itemId(chosenShown)).catch(() => {});
+    if (target) void stella.engine.scroll.intoView(itemId(target)).catch(() => {});
     else void stella.engine.scroll.to(PANE_ID, 0, { spring: 0 });
-  }, [chosenShown]);
+  }, [selectedKey, target]);
 
-  // Each reveal waits for the scroll to grow past the last one, so a burst of scroll events near
-  // the end adds one page, not several.
-  const revealedAt = useRef(-1);
-  const onScroll = useCallback(
-    ({ y, maxY }: { y: number; maxY: number }) => {
-      if (shownDays >= days.length || maxY <= revealedAt.current || maxY - y > REVEAL_WITHIN_PX) return;
-      revealedAt.current = maxY;
-      setShown(shownDays + MORE_DAYS);
-    },
-    [days.length, shownDays],
-  );
+  useEffect(() => {
+    if (!selectedKey) return;
+    if (firstRender.current) {
+      firstRender.current = false;
+      void stella.engine.focus(dayId(selectedKey));
+    }
+    void stella.engine.scroll.intoView(dayId(selectedKey));
+  }, [selectedKey]);
+
+  const move = (key: string) => {
+    if (!selected) return;
+    const index = days.indexOf(selected);
+    const next = days[{ ArrowDown: index + 1, ArrowUp: index - 1, Home: 0, End: days.length - 1 }[key] ?? -1];
+    if (!next) return;
+    whatsNewDialog.select(next.key);
+    void stella.engine.focus(dayId(next.key), true);
+  };
 
   return (
-    <col id={PANE_ID} {...s.whatsNewPane} onScroll={onScroll}>
-      <col {...s.whatsNewColumn} role="feed" label={t("shell.whatsNew.releases")}>
+    <row {...s.whatsNew}>
+      <col {...s.whatsNewRail} role="navigation" label={t("shell.whatsNew.releases")}>
         <DialogTitle {...s.whatsNewTitle}>{t("shell.whatsNew.title")}</DialogTitle>
-        {days.slice(0, shownDays).map((day, index) => (
-          <col key={day.key} {...s.whatsNewDay} {...(index > 0 ? s.whatsNewDayAfter : null)}>
-            <T w="full" {...s.whatsNewDayTitle}>{releaseDayLabel(day, locale)}</T>
-            <col w="full" {...s.whatsNewDayReleases}>
-              {day.releases.map((release) => (
-                <ReleaseEntry key={releaseKey(release)} release={release} />
-              ))}
-            </col>
-          </col>
-        ))}
+        <col id={LIST_ID} w="full" {...s.whatsNewList} role="tablist" keys={LIST_KEYS} onKey={({ key }) => move(key)}>
+          {days.map((day) => {
+            const active = day.key === selectedKey;
+            const date = releaseDayLabel(day, locale, "short");
+            const titles = day.releases.map(releaseHeadline).join(" · ");
+            return (
+              <Press
+                key={day.key}
+                id={dayId(day.key)}
+                role="tab"
+                selected={active}
+                label={`${date}: ${titles}`}
+                tabIndex={active ? 0 : -1}
+                {...s.whatsNewItem}
+                {...(active ? s.whatsNewItemActive : null)}
+                onPress={() => whatsNewDialog.select(day.key)}
+              >
+                <col w="full" gap={2}>
+                  <T w="full" {...tx(s.whatsNewItem, active ? s.whatsNewItemActive : null)} {...s.whatsNewItemTitle}>{date}</T>
+                  <T w="full" {...s.whatsNewItemDate} {...(active ? s.whatsNewItemDateActive : null)}>{titles}</T>
+                </col>
+              </Press>
+            );
+          })}
+        </col>
       </col>
-    </col>
+      <col id={PANE_ID} role="tabpanel" {...s.whatsNewPane}>
+        {selected ? (
+          <col {...s.whatsNewDetail}>
+            <T w="full" {...s.whatsNewDayTitle}>{releaseDayLabel(selected, locale)}</T>
+            {selected.releases.map((release, index) => (
+              <col key={releaseKey(release)} w="full">
+                {index > 0 ? <box {...s.whatsNewDivider} /> : null}
+                <ReleaseEntry release={release} />
+              </col>
+            ))}
+          </col>
+        ) : null}
+      </col>
+    </row>
   );
 };

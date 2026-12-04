@@ -950,6 +950,9 @@ export class ModelRuntime {
           (STELLA_RELAY_PROVIDERS as readonly string[]).includes(providerId)),
     );
     if (requested.length === 0) return;
+    // The error shown is the latest ask's: a provider whose section was closed since keeps no
+    // banner its own retry can't clear.
+    this.providerListFailures.clear();
     let fetched = false;
     await Promise.all(
       requested.map(async (providerId) => {

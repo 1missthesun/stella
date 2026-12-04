@@ -35,7 +35,10 @@ import {
 } from "./connectors/accounts.js";
 import { GOOGLE_WORKSPACE_ACCOUNTS } from "./google-workspace/accounts.js";
 import { AGENT_IDS } from "@stella/contracts/agent-runtime";
-import { canResolveRunnerLlmRoute } from "./runner/model-selection.js";
+import {
+  canResolveRunnerLlmRoute,
+  resolveRunnerLlmRouteWithMetadata,
+} from "./runner/model-selection.js";
 import { sanitizeStellaBase } from "./runner/shared.js";
 import { reconcileComputerAgents } from "./runner/computer-agent-reconcile.js";
 import { loadGoogleWorkspaceTools } from "./google-workspace/load-google-workspace-tools.js";
@@ -333,8 +336,20 @@ export const createStellaHostRunner = (
     }
     return { ready: false, reason: "No usable model route", engine: "pi" };
   };
+  // Warms the route from what is bundled and saved; a model missing there is fetched by the
+  // turn that needs it, never at launch.
   const warmModelCatalog = async (): Promise<void> => {
-    await resolveAgentModelRoute(context, AGENT_IDS.ORCHESTRATOR);
+    await resolveRunnerLlmRouteWithMetadata(
+      context,
+      AGENT_IDS.ORCHESTRATOR,
+      getConfiguredModel(
+        context,
+        AGENT_IDS.ORCHESTRATOR,
+        resolveAgent(context, AGENT_IDS.ORCHESTRATOR),
+      ),
+      undefined,
+      { fetchUnknownModel: false },
+    );
   };
 
   const runtimeInitialization = createRuntimeInitialization(context, {

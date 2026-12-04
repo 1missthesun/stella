@@ -136,6 +136,32 @@ export class WorldStore extends DurableObject<Env> {
     return outcome;
   }
 
+  async beginR2Upload(input: { sha256: string; size: number; partBytes: number }) {
+    // Armed before any part lands, so an upload that never finishes is abandoned by the sweep.
+    await this.scheduleGcAlarm(Date.now() + SAVES_SWEEP_EVERY_MS);
+    const state = await this.world.beginR2Upload(input.sha256, input.size, input.partBytes);
+    if (state.exists) await this.scheduleGcAlarm(this.world.nextGcAlarmAt());
+    return state;
+  }
+
+  r2UploadTarget(sha256: string) {
+    return this.world.r2UploadTarget(sha256);
+  }
+
+  recordR2Part(input: { sha256: string; uploadId: string; partNumber: number; etag: string }) {
+    return this.world.recordR2Part(input.sha256, input.uploadId, input.partNumber, input.etag);
+  }
+
+  async finishR2Upload(input: { sha256: string; uploadId: string }) {
+    const stored = await this.world.finishR2Upload(input.sha256, input.uploadId);
+    await this.scheduleGcAlarm(this.world.nextGcAlarmAt());
+    return stored;
+  }
+
+  discardR2Upload(input: { sha256: string; uploadId: string }) {
+    return this.world.discardR2Upload(input.sha256, input.uploadId);
+  }
+
   mkdir(path: string, options: { mode?: number } = {}) {
     return this.ctx.blockConcurrencyWhile(() =>
       this.world.mkdir(path, options),
@@ -385,7 +411,7 @@ export class WorldStore extends DurableObject<Env> {
     }
     await this.world.collectGarbage(100);
     await this.scheduleGcAlarm(this.world.nextGcAlarmAt());
-    if (this.world.saves().length > 0 || this.world.hasBlobParts() || this.#containerStateKeys().length > 0) {
+    if (this.world.saves().length > 0 || this.world.hasBlobParts() || this.world.hasR2Uploads() || this.#containerStateKeys().length > 0) {
       await this.scheduleGcAlarm(now + SAVES_SWEEP_EVERY_MS);
     }
   }
@@ -395,6 +421,7 @@ export class WorldStore extends DurableObject<Env> {
     const maxAgeMs = saveExpiryMs(this.env.WORKSPACE_SAVE_EXPIRY_DAYS);
     const expired = await this.ctx.blockConcurrencyWhile(() => this.world.expireSaves(maxAgeMs));
     this.world.dropStaleBlobParts();
+    await this.world.dropStaleR2Uploads();
     const stale: StoredDependencyBackup[] = [];
     for (const key of this.#containerStateKeys()) {
       const value = this.ctx.storage.kv.get<ContainerSnapshot | StoredDependencyBackup>(key);

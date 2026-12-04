@@ -3,6 +3,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { Readable } from "node:stream";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import {
   CLOUD_TOOL_HOME,
@@ -854,7 +855,7 @@ const postChanges = async (
       (sha) => typeof sha !== "string" || !/^[0-9a-f]{64}$/u.test(sha),
     )
   ) {
-    throw new Error(`World push failed with HTTP ${response.status}.`);
+    throw new WorldHttpError(response.status, `World push failed with HTTP ${response.status}.`);
   }
   return {
     missingBlobs: value.missingBlobs,
@@ -1088,11 +1089,7 @@ const uploadWithRetry = async (
   access: WorldSyncAccess,
   batch: WorldBlobUploadBatch,
 ): Promise<void> => {
-  try {
-    await uploadBlobBatch(root, access, batch);
-  } catch {
-    await uploadBlobBatch(root, access, batch);
-  }
+  await withWorldRetry(() => uploadBlobBatch(root, access, batch));
 };
 
 const uploadBatches = async (
@@ -1116,6 +1113,166 @@ const uploadBatches = async (
       () => worker(),
     ),
   );
+};
+
+/** Blobs at least this big go straight to R2 in parallel parts instead of through the world's Durable Object. */
+export const WORLD_DIRECT_UPLOAD_MIN_BYTES = 4 * 1024 * 1024;
+export const WORLD_DIRECT_PART_BYTES = 16 * 1024 * 1024;
+/** Parts in flight at once across every blob of a push; enough to fill the sandbox's network. */
+export const WORLD_DIRECT_PART_CONCURRENCY = 12;
+/** Waits between attempts, about a minute in all, so a deploy or restart of the world mid-save is ridden out. */
+const WORLD_RETRY_DELAYS_MS = [500, 1_000, 2_000, 4_000, 8_000, 15_000, 30_000] as const;
+
+class WorldHttpError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+/** Retries what a world restart or a dropped connection interrupts; a refused request (4xx but 408/409/429) is final. */
+const withWorldRetry = async <T>(run: () => Promise<T>): Promise<T> => {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return await run();
+    } catch (error) {
+      const status = error instanceof WorldHttpError ? error.status : 0;
+      const final = status >= 400 && status < 500 && ![408, 409, 429].includes(status);
+      const wait = WORLD_RETRY_DELAYS_MS[attempt];
+      if (final || wait === undefined) throw error;
+      await delay(wait);
+    }
+  }
+};
+
+const worldJson = async (response: Response, what: string): Promise<Record<string, unknown>> => {
+  const value = (await response.json().catch(() => null)) as Record<string, unknown> | null;
+  if (!response.ok || !value || typeof value !== "object") {
+    const detail = typeof value?.error === "string" ? `: ${value.error}` : "";
+    throw new WorldHttpError(response.status, `${what} failed with HTTP ${response.status}${detail}.`);
+  }
+  return value;
+};
+
+const createLimiter = (limit: number) => {
+  let active = 0;
+  const waiting: (() => void)[] = [];
+  return async <T>(run: () => Promise<T>): Promise<T> => {
+    if (active >= limit) await new Promise<void>((resolve) => waiting.push(resolve));
+    active += 1;
+    try {
+      return await run();
+    } finally {
+      active -= 1;
+      waiting.shift()?.();
+    }
+  };
+};
+
+/** Worlds that answered they cannot take direct uploads (a backend from before them), keyed by origin. */
+const directUploadUnsupported = new Set<string>();
+
+const uploadRouteUrl = (access: WorldSyncAccess, sha256: string, query: string): string =>
+  routeUrl(access, `upload/${sha256}?${query}`);
+
+/**
+ * Sends one blob straight to R2: asks which parts the world already holds (none for a new blob, all for one it has),
+ * sends the rest in parallel, and has the world assemble and check it. A send cut off part-way resumes from the parts
+ * that landed; one whose upload was abandoned meanwhile starts over.
+ */
+const uploadBlobDirect = async (
+  root: string,
+  access: WorldSyncAccess,
+  blob: WorldBlobUpload,
+  partSlot: ReturnType<typeof createLimiter>,
+): Promise<"stored" | "unsupported"> => {
+  const partCount = Math.ceil(blob.size / WORLD_DIRECT_PART_BYTES);
+  for (let round = 0; ; round += 1) {
+    try {
+      const started = await withWorldRetry(async () => {
+        const response = await fetch(
+          uploadRouteUrl(access, blob.sha256, `step=start&size=${blob.size}&partBytes=${WORLD_DIRECT_PART_BYTES}`),
+          { method: "POST", headers: headers(access) },
+        );
+        if (response.status === 404 || response.status === 405) return "unsupported" as const;
+        return await worldJson(response, "World blob upload");
+      });
+      if (started === "unsupported") return "unsupported";
+      if (started.exists === true) return "stored";
+      const held = new Set(Array.isArray(started.parts) ? started.parts.map(Number) : []);
+      const parts = Array.from({ length: partCount }, (_, index) => index + 1).filter((n) => !held.has(n));
+      await Promise.all(
+        parts.map((partNumber) =>
+          partSlot(() =>
+            withWorldRetry(async () => {
+              const offset = (partNumber - 1) * WORLD_DIRECT_PART_BYTES;
+              const length = Math.min(WORLD_DIRECT_PART_BYTES, blob.size - offset);
+              const requestHeaders = headers(access);
+              requestHeaders.set("content-type", "application/octet-stream");
+              requestHeaders.set("content-length", String(length));
+              const init: RequestInit & { duplex: "half" } = {
+                method: "PUT",
+                headers: requestHeaders,
+                body: blobBody(root, [{ ...blob, offset, size: length }], false) as never,
+                duplex: "half",
+              };
+              const response = await fetch(uploadRouteUrl(access, blob.sha256, `step=part&n=${partNumber}`), init);
+              await worldJson(response, `World blob part ${partNumber}`);
+            }),
+          ),
+        ),
+      );
+      await withWorldRetry(async () => {
+        const response = await fetch(uploadRouteUrl(access, blob.sha256, "step=complete"), {
+          method: "POST",
+          headers: headers(access),
+        });
+        await worldJson(response, "World blob completion");
+      });
+      return "stored";
+    } catch (error) {
+      // 409: the world dropped this blob's upload (abandoned, or a part it no longer knows); start it again.
+      if (!(error instanceof WorldHttpError && error.status === 409) || round >= 2) throw error;
+    }
+  }
+};
+
+/**
+ * Sends the blobs a push is missing: large ones straight to R2 in parallel parts, small ones batched through the world.
+ * Falls back to the world for every blob when the backend predates direct uploads.
+ */
+const uploadMissingBlobs = async (
+  root: string,
+  access: WorldSyncAccess,
+  uploads: readonly WorldBlobUpload[],
+): Promise<void> => {
+  const direct = directUploadUnsupported.has(access.origin)
+    ? []
+    : uploads.filter((blob) => blob.size >= WORLD_DIRECT_UPLOAD_MIN_BYTES);
+  const batched = uploads.filter((blob) => !direct.includes(blob));
+  const partSlot = createLimiter(WORLD_DIRECT_PART_CONCURRENCY);
+  const blobSlot = createLimiter(WORLD_DIRECT_PART_CONCURRENCY);
+  const fallback: WorldBlobUpload[] = [];
+  await Promise.all([
+    Promise.all(
+      direct.map((blob) =>
+        blobSlot(async () => {
+          if (directUploadUnsupported.has(access.origin)) {
+            fallback.push(blob);
+            return;
+          }
+          if ((await uploadBlobDirect(root, access, blob, partSlot)) === "unsupported") {
+            directUploadUnsupported.add(access.origin);
+            fallback.push(blob);
+          }
+        }),
+      ),
+    ),
+    uploadBatches(root, access, batchWorldBlobUploads(batched)),
+  ]);
+  if (fallback.length > 0) await uploadBatches(root, access, batchWorldBlobUploads(fallback));
 };
 
 export type WorldPushResult = WorldMarker & {
@@ -1167,7 +1324,7 @@ export const pushWorldProjection = async (args: {
           { sha256: entry.sha256, path: entry.path, size: entry.size },
         ]),
     );
-    let pushed = await postChanges(args.access, { entries, deleted });
+    let pushed = await withWorldRetry(() => postChanges(args.access, { entries, deleted }));
     while (pushed.missingBlobs.length > 0) {
       const uploads = pushed.missingBlobs.map((sha256) => {
         const upload = files.get(sha256);
@@ -1175,8 +1332,8 @@ export const pushWorldProjection = async (args: {
           throw new Error(`World requested an unknown blob ${sha256}.`);
         return upload;
       });
-      await uploadBatches(args.root, args.access, batchWorldBlobUploads(uploads));
-      pushed = await postChanges(args.access, { entries, deleted });
+      await uploadMissingBlobs(args.root, args.access, uploads);
+      pushed = await withWorldRetry(() => postChanges(args.access, { entries, deleted }));
     }
     const nextMarker =
       pushed.previousRevision === marker.revision

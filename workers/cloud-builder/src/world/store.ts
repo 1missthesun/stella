@@ -164,6 +164,7 @@ export const WORLD_SCHEMA = [
   "CREATE TABLE IF NOT EXISTS world_changes(fork_id TEXT NOT NULL, revision INTEGER NOT NULL, path TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('upsert','delete')), PRIMARY KEY(fork_id, revision, path))",
   "CREATE TABLE IF NOT EXISTS world_upload_parts(upload_id TEXT NOT NULL, ordinal INTEGER NOT NULL, bytes BLOB NOT NULL, PRIMARY KEY(upload_id, ordinal))",
   "CREATE TABLE IF NOT EXISTS world_blob_pins(sha256 TEXT PRIMARY KEY, expires_at INTEGER NOT NULL)",
+  "CREATE TABLE IF NOT EXISTS world_r2_uploads(sha256 TEXT PRIMARY KEY, size INTEGER NOT NULL, part_bytes INTEGER NOT NULL, r2_key TEXT NOT NULL, upload_id TEXT NOT NULL, parts TEXT NOT NULL, created_at INTEGER NOT NULL)",
   "CREATE INDEX IF NOT EXISTS world_dirents_manifest ON world_dirents(manifest_id)",
   "CREATE INDEX IF NOT EXISTS world_dirents_manifest_path ON world_dirents(manifest_id, CASE WHEN parent_path = '' THEN name ELSE parent_path || '/' || name END)",
   "CREATE INDEX IF NOT EXISTS world_nodes_blob ON world_nodes(blob_sha256)",
@@ -237,6 +238,30 @@ const SAVES_DIRENT_SQL = `(d.parent_path = '${WORLD_SAVES_DIR}' OR substr(d.pare
 const SAVE_ACCESS_META = "save_access:";
 const LEGACY_SAVE_META = "legacy_save";
 const UPLOAD_PART_META = "upload_part:";
+/** R2 multipart parts other than the last must all be one size of at least 5 MiB. */
+export const WORLD_R2_MIN_PART_BYTES = 5 * 1024 * 1024;
+export const WORLD_R2_MAX_PART_BYTES = 96 * 1024 * 1024;
+const WORLD_R2_UPLOAD_TTL_MS = 7 * 86_400_000;
+
+type WorldR2UploadRow = {
+  sha256: string;
+  size: number;
+  part_bytes: number;
+  r2_key: string;
+  upload_id: string;
+  parts: string;
+  created_at: number;
+};
+
+export type WorldR2UploadState = { exists: true } | { exists: false; parts: number[] };
+
+export type WorldR2UploadTarget = {
+  r2Key: string;
+  uploadId: string;
+  size: number;
+  partBytes: number;
+  parts: Record<number, string>;
+};
 const IS_DRIVE_DIRENT_SQL =
   "((d.parent_path = '' AND d.name = 'drive') OR d.parent_path = 'drive' OR substr(d.parent_path, 1, 6) = 'drive/')";
 const SQL_IN_CHUNK_SIZE = 90;
@@ -390,7 +415,7 @@ export class WorldSqlStore implements WorldToolFileApi {
 
   constructor(
     private readonly sql: SqlStorage,
-    private readonly bucket: Pick<R2Bucket, "get" | "put" | "delete">,
+    private readonly bucket: Pick<R2Bucket, "get" | "put" | "delete" | "createMultipartUpload" | "resumeMultipartUpload">,
     private readonly now: () => number = Date.now,
     private readonly worldScope?: string,
   ) {}
@@ -1897,6 +1922,144 @@ export class WorldSqlStore implements WorldToolFileApi {
       this.sql.exec("DELETE FROM world_meta WHERE key = ?", row.key);
     }
     return stale.length;
+  }
+
+  /**
+   * Starts or resumes sending a large blob straight to R2 as a multipart upload. The bytes go from the Worker to R2;
+   * the world keeps only which upload is the blob's and the parts that landed, so a send cut off by a deploy or a
+   * restart picks up where it stopped. A blob the world already has is not sent again.
+   */
+  async beginR2Upload(sha256: string, size: number, partBytes: number): Promise<WorldR2UploadState> {
+    if (
+      !/^[0-9a-f]{64}$/u.test(sha256) ||
+      !Number.isSafeInteger(size) ||
+      size <= 0 ||
+      size > WORLD_FILE_LIMIT_BYTES ||
+      !Number.isSafeInteger(partBytes) ||
+      partBytes < WORLD_R2_MIN_PART_BYTES ||
+      partBytes > WORLD_R2_MAX_PART_BYTES
+    ) {
+      throw new Error("World blob upload is invalid.");
+    }
+    const existing = this.blobRow(sha256);
+    if (existing) {
+      if (existing.size !== size) throw new Error("Stored blob size does not match the upload.");
+      this.pinBlob(sha256);
+      return { exists: true };
+    }
+    const pending = this.r2UploadRow(sha256);
+    if (pending && pending.size === size && pending.part_bytes === partBytes) {
+      return { exists: false, parts: Object.keys(this.r2UploadParts(pending)).map(Number) };
+    }
+    if (pending) await this.abortR2Upload(pending);
+    const r2Key = this.newScopedR2Key(sha256);
+    const upload = await this.bucket.createMultipartUpload(r2Key);
+    const raced = this.r2UploadRow(sha256);
+    if (raced || this.blobRow(sha256)) {
+      // Another start for the same blob finished while this one waited on R2; that one is the blob's upload.
+      await upload.abort().catch(() => undefined);
+      return this.beginR2Upload(sha256, size, partBytes);
+    }
+    this.sql.exec(
+      "INSERT INTO world_r2_uploads(sha256, size, part_bytes, r2_key, upload_id, parts, created_at) VALUES (?, ?, ?, ?, ?, '{}', ?)",
+      sha256,
+      size,
+      partBytes,
+      r2Key,
+      upload.uploadId,
+      this.now(),
+    );
+    return { exists: false, parts: [] };
+  }
+
+  /** Where a part of a blob being sent to R2 goes, or null when the blob has no upload under way. */
+  r2UploadTarget(sha256: string): WorldR2UploadTarget | null {
+    const row = this.r2UploadRow(sha256);
+    if (!row) return null;
+    return {
+      r2Key: row.r2_key,
+      uploadId: row.upload_id,
+      size: row.size,
+      partBytes: row.part_bytes,
+      parts: this.r2UploadParts(row),
+    };
+  }
+
+  /** Records a part that landed in R2, so a resumed send skips it. False when that upload is no longer the blob's. */
+  recordR2Part(sha256: string, uploadId: string, partNumber: number, etag: string): boolean {
+    const row = this.r2UploadRow(sha256);
+    if (!row || row.upload_id !== uploadId) return false;
+    const parts = this.r2UploadParts(row);
+    parts[partNumber] = etag;
+    this.sql.exec(
+      "UPDATE world_r2_uploads SET parts = ? WHERE sha256 = ? AND upload_id = ?",
+      JSON.stringify(parts),
+      sha256,
+      uploadId,
+    );
+    return true;
+  }
+
+  /**
+   * Indexes a blob whose multipart upload the Worker completed and checked against its hash. The blob stays pinned
+   * until the push that names it lands.
+   */
+  async finishR2Upload(sha256: string, uploadId: string): Promise<boolean> {
+    const row = this.r2UploadRow(sha256);
+    if (!row || row.upload_id !== uploadId) return this.blobRow(sha256) !== null;
+    this.sql.exec("DELETE FROM world_r2_uploads WHERE sha256 = ?", sha256);
+    const inserted = this.sql.exec(
+      "INSERT OR IGNORE INTO world_blobs(sha256, size, storage, r2_key) VALUES (?, ?, 'r2', ?)",
+      sha256,
+      row.size,
+      row.r2_key,
+    );
+    if (inserted.rowsWritten === 0) await this.bucket.delete(row.r2_key).catch(() => undefined);
+    this.pinBlob(sha256);
+    return true;
+  }
+
+  /** Drops the upload of a blob whose completed bytes did not match its hash, so the next send starts over. */
+  async discardR2Upload(sha256: string, uploadId: string): Promise<void> {
+    const row = this.r2UploadRow(sha256);
+    if (!row || row.upload_id !== uploadId) return;
+    this.sql.exec("DELETE FROM world_r2_uploads WHERE sha256 = ?", sha256);
+    await this.bucket.delete(row.r2_key).catch(() => undefined);
+    await this.abortR2Upload(row);
+  }
+
+  hasR2Uploads(): boolean {
+    return this.sql.exec("SELECT 1 FROM world_r2_uploads LIMIT 1").toArray().length > 0;
+  }
+
+  /** Abandons uploads to R2 that stopped more than a week ago (R2 itself forgets unfinished uploads after that). */
+  async dropStaleR2Uploads(): Promise<number> {
+    const stale = this.sql
+      .exec<WorldR2UploadRow>(
+        "SELECT * FROM world_r2_uploads WHERE created_at < ?",
+        this.now() - WORLD_R2_UPLOAD_TTL_MS,
+      )
+      .toArray();
+    for (const row of stale) {
+      this.sql.exec("DELETE FROM world_r2_uploads WHERE sha256 = ?", row.sha256);
+      await this.abortR2Upload(row);
+    }
+    return stale.length;
+  }
+
+  private r2UploadRow(sha256: string): WorldR2UploadRow | null {
+    return (
+      this.sql.exec<WorldR2UploadRow>("SELECT * FROM world_r2_uploads WHERE sha256 = ?", sha256).toArray()[0] ?? null
+    );
+  }
+
+  private r2UploadParts(row: WorldR2UploadRow): Record<number, string> {
+    const parsed = JSON.parse(row.parts) as Record<string, string>;
+    return Object.fromEntries(Object.entries(parsed).map(([n, etag]) => [Number(n), etag]));
+  }
+
+  private async abortR2Upload(row: Pick<WorldR2UploadRow, "r2_key" | "upload_id">): Promise<void> {
+    await this.bucket.resumeMultipartUpload(row.r2_key, row.upload_id).abort().catch(() => undefined);
   }
 
   async putBlobs(

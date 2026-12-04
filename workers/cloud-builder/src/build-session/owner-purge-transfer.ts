@@ -438,6 +438,113 @@ const parseWorldPush = (
   return { entries: parsed, deleted: deleted as string[] };
 };
 
+/**
+ * A large blob goes from the sandbox straight to R2 as a multipart upload, its parts in parallel, so a save runs at the
+ * sandbox's network speed instead of through the world's Durable Object, which keeps only the bookkeeping. Parts that
+ * landed are recorded, so a send cut off by a deploy or a restart resumes, and the finished blob is checked against
+ * its hash before anything can point at it.
+ *
+ * - `POST ?step=start&size=&partBytes=`: `{ exists: true }` when the world has the blob, else the parts it holds.
+ * - `PUT ?step=part&n=`: one part; all but the last are `partBytes` long.
+ * - `POST ?step=complete`: assembles, checks and indexes the blob.
+ *
+ * 409 means the blob's upload is gone (abandoned or replaced), and the sender starts it again.
+ */
+const handleWorldUpload = async (
+  request: Request,
+  env: Env,
+  stub: ReturnType<Env["WORLDS"]["getByName"]>,
+  sha256: string,
+): Promise<Response> => {
+  const params = new URL(request.url).searchParams;
+  const step = params.get("step");
+  try {
+    if (step === "start" && request.method === "POST") {
+      const size = Number(params.get("size"));
+      const partBytes = Number(params.get("partBytes"));
+      return json(await stub.beginR2Upload({ sha256, size, partBytes }));
+    }
+    if (step === "part" && request.method === "PUT") {
+      const target = await stub.r2UploadTarget(sha256);
+      if (!target) return json({ error: "World blob upload is gone." }, 409);
+      const partNumber = Number(params.get("n"));
+      const partCount = Math.ceil(target.size / target.partBytes);
+      const length = Number(request.headers.get("content-length"));
+      if (
+        !request.body ||
+        !Number.isSafeInteger(partNumber) ||
+        partNumber < 1 ||
+        partNumber > partCount ||
+        length !== Math.min(target.partBytes, target.size - (partNumber - 1) * target.partBytes)
+      ) {
+        return json({ error: "Malformed world blob part." }, 400);
+      }
+      const upload = env.WORLDS_BUCKET.resumeMultipartUpload(target.r2Key, target.uploadId);
+      let part: R2UploadedPart;
+      try {
+        part = await upload.uploadPart(partNumber, request.body.pipeThrough(new FixedLengthStream(length)));
+      } catch (error) {
+        if (!isMissingMultipartUpload(error)) throw error;
+        await stub.discardR2Upload({ sha256, uploadId: target.uploadId });
+        return json({ error: "World blob upload is gone." }, 409);
+      }
+      const recorded = await stub.recordR2Part({
+        sha256,
+        uploadId: target.uploadId,
+        partNumber,
+        etag: part.etag,
+      });
+      return recorded ? json({ ok: true }) : json({ error: "World blob upload is gone." }, 409);
+    }
+    if (step === "complete" && request.method === "POST") {
+      const target = await stub.r2UploadTarget(sha256);
+      if (!target) {
+        return (await stub.blobLocation(sha256))
+          ? json({ stored: true })
+          : json({ error: "World blob upload is gone." }, 409);
+      }
+      const partCount = Math.ceil(target.size / target.partBytes);
+      const parts: R2UploadedPart[] = [];
+      for (let partNumber = 1; partNumber <= partCount; partNumber += 1) {
+        const etag = target.parts[partNumber];
+        if (!etag) return json({ error: `World blob part ${partNumber} is missing.` }, 409);
+        parts.push({ partNumber, etag });
+      }
+      try {
+        await env.WORLDS_BUCKET.resumeMultipartUpload(target.r2Key, target.uploadId).complete(parts);
+      } catch (error) {
+        // An earlier attempt may have completed it before its answer was lost; the object then already exists.
+        const head = await env.WORLDS_BUCKET.head(target.r2Key);
+        if (!head || head.size !== target.size) {
+          if (!isMissingMultipartUpload(error)) throw error;
+          await stub.discardR2Upload({ sha256, uploadId: target.uploadId });
+          return json({ error: "World blob upload is gone." }, 409);
+        }
+      }
+      const object = await env.WORLDS_BUCKET.get(target.r2Key);
+      const digest = new crypto.DigestStream("SHA-256");
+      if (object) await object.body.pipeTo(digest);
+      const received = object
+        ? [...new Uint8Array(await digest.digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("")
+        : null;
+      if (!object || object.size !== target.size || received !== sha256) {
+        await stub.discardR2Upload({ sha256, uploadId: target.uploadId });
+        return json({ error: "World blob did not match its hash; the file changed while it was sent." }, 422);
+      }
+      await stub.finishR2Upload({ sha256, uploadId: target.uploadId });
+      return json({ stored: true });
+    }
+    return json({ error: "Malformed world blob upload." }, 400);
+  } catch (error) {
+    const message = errorMessage(error);
+    // A refused request is final; anything else (a deploy resetting the world, R2 hiccups) is worth retrying.
+    return json({ error: message }, /is invalid|does not match/u.test(message) ? 400 : 503);
+  }
+};
+
+const isMissingMultipartUpload = (error: unknown): boolean =>
+  /NoSuchUpload|upload does not exist|10024/iu.test(errorMessage(error));
+
 export const handleWorldRoute = async (
   request: Request,
   env: Env,
@@ -446,6 +553,7 @@ export const handleWorldRoute = async (
     | { kind: "export" }
     | { kind: "changes" }
     | { kind: "blob"; sha256: string }
+    | { kind: "upload"; sha256: string }
     | { kind: "push" },
 ): Promise<Response> => {
   const authorization = await verifyWorldCapability({
@@ -468,6 +576,7 @@ export const handleWorldRoute = async (
     }
     return json(released(await stub.changesSince(since, view)));
   }
+  if (action.kind === "upload") return handleWorldUpload(request, env, stub, action.sha256);
   if (action.kind === "blob") {
     if (request.method !== "GET")
       return json({ error: "Method not allowed." }, 405);

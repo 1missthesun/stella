@@ -1045,6 +1045,13 @@ app.all(`/internal/worlds/:world{${WORLD_KEY}}/:op{export|changes|push}`, async 
   const { handleWorldRoute } = await import("./owner-purge-transfer.js");
   return handleWorldRoute(c.req.raw, c.env, c.req.param("world"), { kind: op });
 });
+app.all(`/internal/worlds/:world{${WORLD_KEY}}/upload/:sha256{[0-9a-f]{64}}`, async (c) => {
+  const { handleWorldRoute } = await import("./owner-purge-transfer.js");
+  return handleWorldRoute(c.req.raw, c.env, c.req.param("world"), {
+    kind: "upload",
+    sha256: c.req.param("sha256"),
+  });
+});
 app.all(`/internal/worlds/:world{${WORLD_KEY}}/blob/:sha256{[0-9a-f]{64}}`, async (c) => {
   const { handleWorldRoute } = await import("./owner-purge-transfer.js");
   return handleWorldRoute(c.req.raw, c.env, c.req.param("world"), {

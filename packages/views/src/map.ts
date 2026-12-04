@@ -234,10 +234,42 @@ export function zoomCameraAt(camera: MapCamera, w: number, h: number, zoom: numb
   return { center: unproject(a.x - (x - w / 2), clampWorldY(a.y - (y - h / 2), z), z), zoom: z };
 }
 
+const routeMercatorCache = new WeakMap<readonly LatLng[], { len: number; firstLat: number; firstLng: number; lastLat: number; lastLng: number; xy: Float64Array }>();
+
+/** Unit-world [0..1] Web Mercator coordinates for a route, cached per route array so pan/zoom frames skip all trig. */
+function routeMercator(route: readonly LatLng[]): Float64Array {
+  const len = route.length;
+  const first = route[0]!;
+  const last = route[len - 1]!;
+  const cached = routeMercatorCache.get(route);
+  if (
+    cached &&
+    cached.len === len &&
+    cached.firstLat === first.lat &&
+    cached.firstLng === first.lng &&
+    cached.lastLat === last.lat &&
+    cached.lastLng === last.lng
+  ) {
+    return cached.xy;
+  }
+  const xy = new Float64Array(len * 2);
+  const deg2rad = Math.PI / 180;
+  const inv2Pi = 0.5 / Math.PI;
+  for (let i = 0; i < len; i++) {
+    const p = route[i]!;
+    const lat = Math.max(-MAX_LAT, Math.min(MAX_LAT, p.lat)) * deg2rad;
+    xy[i * 2] = (p.lng + 180) / 360;
+    xy[i * 2 + 1] = 0.5 - Math.log(Math.tan(lat) + 1 / Math.cos(lat)) * inv2Pi;
+  }
+  routeMercatorCache.set(route, { len, firstLat: first.lat, firstLng: first.lng, lastLat: last.lat, lastLng: last.lng, xy });
+  return xy;
+}
+
 /** The route as an SVG path in the box, cut to the stretch near it (a long route at street zoom stays cheap). */
 export function routePath(camera: MapCamera, w: number, h: number, route: readonly LatLng[]): string {
   const len = route.length;
   if (len < 2) return "";
+  const xy = routeMercator(route);
   const margin = Math.max(w, h);
   const scale = TILE * 2 ** camera.zoom;
   const halfWorld = scale * 0.5;
@@ -249,9 +281,6 @@ export function routePath(camera: MapCamera, w: number, h: number, route: readon
   const maxX = w + margin;
   const minY = -margin;
   const maxY = h + margin;
-  const deg2rad = Math.PI / 180;
-  const inv2Pi = 0.5 / Math.PI;
-  const inv360Scale = scale / 360;
   let d = "";
   let pen = false;
   let hasPrev = false;
@@ -259,13 +288,11 @@ export function routePath(camera: MapCamera, w: number, h: number, route: readon
   let prevY = 0;
   let prevIn = false;
   for (let i = 0; i < len; i++) {
-    const p = route[i]!;
-    const lat = Math.max(-MAX_LAT, Math.min(MAX_LAT, p.lat)) * deg2rad;
-    let dx = (p.lng + 180) * inv360Scale - cx;
+    let dx = xy[i * 2]! * scale - cx;
     if (dx > halfWorld) dx -= scale;
     else if (dx < -halfWorld) dx += scale;
     const px = halfW + dx;
-    const py = oy + (0.5 - Math.log(Math.tan(lat) + 1 / Math.cos(lat)) * inv2Pi) * scale;
+    const py = oy + xy[i * 2 + 1]! * scale;
     const curIn = px > minX && px < maxX && py > minY && py < maxY;
     if (curIn || (hasPrev && prevIn)) {
       if (!pen && hasPrev) d += `M${r1(prevX)} ${r1(prevY)}`;
@@ -298,54 +325,69 @@ export function initialCamera(props: Record<string, unknown>, w: number, h: numb
   return { center: center ?? fit.center, zoom: zoom !== undefined ? clampZoom(zoom) : center ? SINGLE_ZOOM : fit.zoom };
 }
 
-function pushCameraPoint(parts: string[], value: unknown): void {
-  if (value && typeof value === "object" && !Array.isArray(value)) {
-    const o = value as { lat?: unknown; lng?: unknown };
-    if (typeof o.lat === "number" && typeof o.lng === "number" && Number.isFinite(o.lat) && Number.isFinite(o.lng) && Math.abs(o.lat) <= 90) {
-      parts.push(`${Math.round(o.lat * 1e5)},${Math.round(o.lng * 1e5)}`);
-      return;
-    }
-  }
-  const p = latLngOf(value);
-  if (p) parts.push(`${Math.round(p.lat * 1e5)},${Math.round(p.lng * 1e5)}`);
-}
+type CameraKeyEntry = {
+  center: unknown;
+  zoom: unknown;
+  markers: unknown;
+  markersLen: number;
+  route: unknown;
+  routeLen: number;
+  userLocation: unknown;
+  key: string;
+};
+const cameraKeyCache = new WeakMap<Record<string, unknown>, CameraKeyEntry>();
 
 /** A key that changes when the view's own camera props (or what they'd fit) change, so the map moves to them; panning alone keeps it. */
 export function cameraKey(props: Record<string, unknown>): string {
-  const center = latLngOf(props.center);
-  if (center) return `c${center.lat},${center.lng},${num(props.zoom) ?? ""}`;
-  const parts: string[] = [];
-  if (Array.isArray(props.markers)) {
-    for (let i = 0; i < props.markers.length; i++) pushCameraPoint(parts, props.markers[i]);
+  const mLen = Array.isArray(props.markers) ? props.markers.length : -1;
+  const rLen = Array.isArray(props.route) ? props.route.length : -1;
+  const cached = cameraKeyCache.get(props);
+  if (
+    cached &&
+    cached.center === props.center &&
+    cached.zoom === props.zoom &&
+    cached.markers === props.markers &&
+    cached.markersLen === mLen &&
+    cached.route === props.route &&
+    cached.routeLen === rLen &&
+    cached.userLocation === props.userLocation
+  ) {
+    return cached.key;
   }
-  const rawRoute = props.route;
-  if (Array.isArray(rawRoute)) {
-    let allArrays = rawRoute.length > 0;
-    for (let i = 0; i < rawRoute.length; i++) {
-      if (!Array.isArray(rawRoute[i])) {
-        allArrays = false;
-        break;
+  const center = latLngOf(props.center);
+  let key: string;
+  if (center) {
+    key = `c${center.lat},${center.lng},${num(props.zoom) ?? ""}`;
+  } else {
+    const markers = mapMarkers(props.markers);
+    const route = mapRoute(props.route);
+    const total = markers.length + route.length;
+    if (total === 0) {
+      const you = latLngOf(props.userLocation);
+      key = you ? `u${Math.round(you.lat * 1e3)},${Math.round(you.lng * 1e3)}` : `z${num(props.zoom) ?? ""}`;
+    } else {
+      const parts = new Array<string>(total);
+      let idx = 0;
+      for (let i = 0; i < markers.length; i++) {
+        const p = markers[i]!;
+        parts[idx++] = `${Math.round(p.lat * 1e5)},${Math.round(p.lng * 1e5)}`;
       }
-    }
-    if (allArrays) {
-      const route = mapRoute(rawRoute);
       for (let i = 0; i < route.length; i++) {
         const p = route[i]!;
-        parts.push(`${Math.round(p.lat * 1e5)},${Math.round(p.lng * 1e5)}`);
+        parts[idx++] = `${Math.round(p.lat * 1e5)},${Math.round(p.lng * 1e5)}`;
       }
-    } else {
-      for (let i = 0; i < rawRoute.length; i++) pushCameraPoint(parts, rawRoute[i]);
-    }
-  } else if (rawRoute !== undefined && rawRoute !== null) {
-    const route = mapRoute(rawRoute);
-    for (let i = 0; i < route.length; i++) {
-      const p = route[i]!;
-      parts.push(`${Math.round(p.lat * 1e5)},${Math.round(p.lng * 1e5)}`);
+      key = `f${total}:${parts.join(";")}:${num(props.zoom) ?? ""}`;
     }
   }
-  if (parts.length === 0) {
-    const you = latLngOf(props.userLocation);
-    return you ? `u${Math.round(you.lat * 1e3)},${Math.round(you.lng * 1e3)}` : `z${num(props.zoom) ?? ""}`;
-  }
-  return `f${parts.length}:${parts.join(";")}:${num(props.zoom) ?? ""}`;
+  cameraKeyCache.set(props, {
+    center: props.center,
+    zoom: props.zoom,
+    markers: props.markers,
+    markersLen: mLen,
+    route: props.route,
+    routeLen: rLen,
+    userLocation: props.userLocation,
+    key,
+  });
+  return key;
 }

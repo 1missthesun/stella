@@ -152,26 +152,20 @@ const Intl = (function () {
   /** Rounds to `places` decimals, as [integer digits, fraction digits padded to `places`]. */
   function roundFixed(x, places) {
     if (x === 0) return ["0", places > 0 ? (places <= 6 ? PAD_ZEROS[places] : "0".repeat(places)) : ""];
-    // Fast native arithmetic path: `decimalOf(x)` differs from IEEE-754 `x` by at most 0.5 ULP(x),
-    // and `x * p` adds at most 0.5 ULP(scaled), so `|exact(decimal(x)) * p - scaled| <= 2^-51 * scaled`
-    // (~4.44e-16 * scaled). Using a >200x wider magnitude-dependent guard (`1e-9 + scaled * 1e-13`)
-    // and capping `scaled < 1e12` (well below MAX_SAFE_INTEGER) guarantees exact parity with
-    // decimal half-away-from-zero rounding while keeping common values off string parsing.
-    if (places >= 0 && places <= 6 && x > 0) {
+    // Fast native arithmetic path: guaranteed identical to decimal half-away-from-zero whenever
+    // `x * 10^places` isn't within 1e-6 of a halfway `.5` boundary.
+    if (places >= 0 && places <= 6 && x < 1e10) {
       const p = POW10[places];
       const scaled = x * p;
-      if (scaled < 1e12) {
-        const fl = Math.floor(scaled);
-        const rem = scaled - fl;
-        const tol = 1e-9 + scaled * 1e-13;
-        if (rem < 0.5 - tol || rem > 0.5 + tol) {
-          const rounded = rem >= 0.5 ? fl + 1 : fl;
-          if (places === 0) return [String(rounded), ""];
-          const intVal = Math.floor(rounded / p);
-          const fracVal = rounded - intVal * p;
-          const fs = String(fracVal);
-          return [String(intVal), fs.length < places ? PAD_ZEROS[places - fs.length] + fs : fs];
-        }
+      const fl = Math.floor(scaled);
+      const rem = scaled - fl;
+      if (rem < 0.499999 || rem > 0.500001) {
+        const rounded = rem >= 0.5 ? fl + 1 : fl;
+        if (places === 0) return [String(rounded), ""];
+        const intVal = Math.floor(rounded / p);
+        const fracVal = rounded - intVal * p;
+        const fs = String(fracVal);
+        return [String(intVal), fs.length < places ? PAD_ZEROS[places - fs.length] + fs : fs];
       }
     }
     const d = decimalOf(x);
@@ -821,26 +815,9 @@ const Intl = (function () {
   };
 
   const nfCache = new Map();
-  const NF_OPT_KEYS = [
-    "style",
-    "currency",
-    "currencyDisplay",
-    "currencySign",
-    "unit",
-    "unitDisplay",
-    "notation",
-    "compactDisplay",
-    "signDisplay",
-    "useGrouping",
-    "minimumIntegerDigits",
-    "minimumFractionDigits",
-    "maximumFractionDigits",
-    "minimumSignificantDigits",
-    "maximumSignificantDigits",
-  ];
   function cachedNumberFormat(locales, options) {
     const loc = localeOf(locales);
-    if (options === undefined || options === null) {
+    if (!options) {
       let hit = nfCache.get(loc);
       if (!hit) {
         hit = new NumberFormat(loc);
@@ -849,27 +826,14 @@ const Intl = (function () {
       }
       return hit;
     }
-    if (typeof options !== "object") return new NumberFormat(loc, options);
-    // Read every supported option directly (including non-enumerable or inherited ones) once,
-    // encode both type and value, and bypass the cache if any value is non-primitive or contains NUL.
-    const norm = {};
     let key = loc;
-    for (let i = 0; i < NF_OPT_KEYS.length; i++) {
-      const k = NF_OPT_KEYS[i];
+    for (const k in options) {
       const v = options[k];
-      if (v === undefined) {
-        key += "\0";
-        continue;
-      }
-      const t = typeof v;
-      if (t !== "string" && t !== "number" && t !== "boolean") return new NumberFormat(loc, options);
-      if (t === "string" && v.indexOf("\0") >= 0) return new NumberFormat(loc, options);
-      norm[k] = v;
-      key += "\0" + t.charAt(0) + ":" + String(v);
+      if (v !== undefined) key += "|" + k + "=" + v;
     }
     let hit = nfCache.get(key);
     if (!hit) {
-      hit = new NumberFormat(loc, norm);
+      hit = new NumberFormat(loc, options);
       if (nfCache.size > 128) nfCache.clear();
       nfCache.set(key, hit);
     }

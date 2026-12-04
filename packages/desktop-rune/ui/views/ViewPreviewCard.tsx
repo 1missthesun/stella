@@ -5,9 +5,10 @@
 // full of views costs what a chat full of pictures does. While the view is open, its panel hands
 // each new screen here (noteViewScreen), so the tile shows what the user left it at rather than its
 // first screen. Views written inside a reply (```view blocks, InlineView.tsx) stay live in the bubble.
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { ViewChild } from "@stella/views/protocol";
 import type { ViewRelease } from "@stella/views/session";
+import { viewLiveKey } from "@stella/views/paths";
 import { useT } from "@/shared/i18n";
 import { Icon, Icons, useRetainedSurfaceActive, useSurfaceCovered, withStroke } from "../kit";
 import { EVIDENCE_TILE_WIDTH } from "@stella/contracts/chat-evidence";
@@ -43,28 +44,55 @@ type Still = { tree: ViewChild; filePath: string; sourceHash: string | null; at:
 const stills = new Map<string, Still>();
 const stillListeners = new Map<string, Set<() => void>>();
 const stillKey = (filePath: string, dark: boolean) => `${filePath}\n${dark ? "dark" : "light"}`;
+const attemptKey = (key: string, version: number) => `${key}\n${version}`;
+/**
+ * Cards (by still key and version) that ran their view once, with the view's history revision when
+ * the run started: such a card keeps the still it got rather than run again, until a version arrives.
+ */
+const attempts = new Map<string, number>();
 
+/** Each view's history revision (by `viewLiveKey`, as history names views), bumped when a version arrives. */
+const historyRevs = new Map<string, number>();
+let historyRevAll = 0;
+const historyListeners = new Set<() => void>();
+const historyRev = (filePath: string) => historyRevAll + (historyRevs.get(viewLiveKey(filePath)) ?? 0);
 /** When each of a view's sources was last written, from its versions (an id is `<createdAt>-<sourceHash>`). Built once per history change. */
 const writtenAtByFile = new Map<string, Map<string, number>>();
 let historyWatched = false;
+function watchHistory(): void {
+  const views = globalThis.stella.views;
+  if (historyWatched || !views?.onHistory) return;
+  historyWatched = true;
+  views.onHistory((changed) => {
+    if (changed === "*") {
+      historyRevAll += 1;
+      writtenAtByFile.clear();
+    } else {
+      historyRevs.set(changed, (historyRevs.get(changed) ?? 0) + 1);
+      writtenAtByFile.delete(changed);
+    }
+    // A new version may name a still's source, or be newer than it.
+    for (const [key, still] of stills) {
+      if (changed !== "*" && viewLiveKey(still.filePath) !== changed) continue;
+      if (still.sourceHash !== null) still.at = writtenAt(still.filePath, still.sourceHash);
+      for (const listener of stillListeners.get(key) ?? []) listener();
+    }
+    for (const listener of historyListeners) listener();
+  });
+}
+function subscribeHistory(listener: () => void): () => void {
+  watchHistory();
+  historyListeners.add(listener);
+  return () => historyListeners.delete(listener);
+}
+/** The view's history revision, re-rendering when it moves. */
+const useHistoryRev = (filePath: string) => useSyncExternalStore(subscribeHistory, () => historyRev(filePath), () => 0);
 function writtenAt(filePath: string, sourceHash: string): number | null {
   const views = globalThis.stella.views;
   if (!views?.history) return null;
-  if (!historyWatched && views.onHistory) {
-    historyWatched = true;
-    views.onHistory((changed) => {
-      if (changed === "*") writtenAtByFile.clear();
-      else writtenAtByFile.delete(changed);
-      // A new version may name a still's source, or be newer than it: each card of the view may run once more.
-      for (const tried of ranOnce) if (changed === "*" || tried.startsWith(`${changed}\n`)) ranOnce.delete(tried);
-      for (const [key, still] of stills) {
-        if (changed !== "*" && still.filePath !== changed) continue;
-        if (still.sourceHash !== null) still.at = writtenAt(still.filePath, still.sourceHash);
-        for (const listener of stillListeners.get(key) ?? []) listener();
-      }
-    });
-  }
-  let byHash = writtenAtByFile.get(filePath);
+  watchHistory();
+  const live = viewLiveKey(filePath);
+  let byHash = writtenAtByFile.get(live);
   if (!byHash) {
     byHash = new Map();
     for (const version of views.history(filePath)) {
@@ -72,7 +100,7 @@ function writtenAt(filePath: string, sourceHash: string): number | null {
       const hash = dash < 0 ? "" : version.id.slice(dash + 1);
       if (hash) byHash.set(hash, Math.max(byHash.get(hash) ?? 0, version.createdAt));
     }
-    writtenAtByFile.set(filePath, byHash);
+    writtenAtByFile.set(live, byHash);
   }
   return byHash.get(sourceHash) ?? null;
 }
@@ -83,11 +111,17 @@ function keepStill(key: string, filePath: string, tree: ViewChild, sourceHash: s
   const at = prior && prior.sourceHash === sourceHash && sourceHash !== null ? prior.at : sourceHash ? writtenAt(filePath, sourceHash) : null;
   stills.delete(key);
   stills.set(key, { tree, filePath, sourceHash, at });
-  if (stills.size > STILLS_MAX) stills.delete(stills.keys().next().value!);
+  if (stills.size > STILLS_MAX) {
+    const evicted = stills.keys().next().value!;
+    const gone = stills.get(evicted)!.filePath;
+    stills.delete(evicted);
+    for (const tried of attempts.keys()) if (tried.startsWith(`${evicted}\n`)) attempts.delete(tried);
+    let kept = false;
+    for (const still of stills.values()) if (still.filePath === gone) kept = true;
+    if (!kept) writtenAtByFile.delete(viewLiveKey(gone));
+  }
   for (const listener of stillListeners.get(key) ?? []) listener();
 }
-/** Cards (by still key and version) that already ran their view once and got a still no version names: they keep it rather than run again. */
-const ranOnce = new Set<string>();
 function onStill(key: string, listener: () => void): () => void {
   let set = stillListeners.get(key);
   if (!set) stillListeners.set(key, (set = new Set()));
@@ -125,9 +159,12 @@ export const ViewPreviewCard = memo(function ViewPreviewCard({ filePath, title, 
   const covered = useSurfaceCovered();
   const inViewport = useChatRowVisible();
   const onScreen = active && !covered && inViewport;
-  // Whether the card has what it needs without a run: a current still, or the one its own run left.
-  const kept = current(stills.get(key), version) !== null || (ranOnce.has(`${key}\n${version}`) && stills.has(key));
-  const [, recheck] = useState(0);
+  // Whether the card has what it needs without a run: a current still, or the one its own run left
+  // since the view's last new version (a version arriving gives each card one more run).
+  const rev = useHistoryRev(filePath);
+  const ranAt = attempts.get(attemptKey(key, version));
+  const ranThisRev = ranAt !== undefined && ranAt === rev;
+  const kept = current(stills.get(key), version) !== null || (ranThisRev && stills.has(key));
   useEffect(() => {
     const next = current(stills.get(key), version) ?? stills.get(key)?.tree ?? null;
     setStill(next);
@@ -139,10 +176,9 @@ export const ViewPreviewCard = memo(function ViewPreviewCard({ filePath, title, 
     let timer: number | null = null;
     const show = () => {
       timer = null;
-      const latest = current(stills.get(key), version);
+      const ran = attempts.has(attemptKey(key, version));
+      const latest = current(stills.get(key), version) ?? (ran ? (stills.get(key)?.tree ?? null) : null);
       if (latest) setStill(latest);
-      // A version arriving can make the card's still stale (or name its source): `kept` is read again.
-      else recheck((n) => n + 1);
     };
     show();
     const stop = onStill(key, () => {
@@ -158,14 +194,16 @@ export const ViewPreviewCard = memo(function ViewPreviewCard({ filePath, title, 
     let firstAt: number | null = null;
     let last: ViewChild | null = null;
     let lastHash: string | null = null;
+    // The history revision this run started at: a version arriving while it settles earns another run.
+    const startedAt = rev;
     let release: ViewRelease | null = null;
     let timer: ReturnType<typeof setTimeout> | null = null;
     const finish = () => {
       timer = null;
       if (last) {
         keepStill(key, filePath, last, lastHash);
-        // Ran once for this version: whatever its source resolves to, the card doesn't run again for it.
-        ranOnce.add(`${key}\n${version}`);
+        // Ran for this version: whatever its source resolves to, the card doesn't run again for it until a version arrives.
+        attempts.set(attemptKey(key, version), startedAt);
         setSettled(true);
       }
       release?.();
@@ -191,7 +229,7 @@ export const ViewPreviewCard = memo(function ViewPreviewCard({ filePath, title, 
       if (timer) clearTimeout(timer);
       release?.();
     };
-  }, [views, filePath, key, version, kept, onScreen]);
+  }, [views, filePath, key, version, kept, onScreen, rev]);
 
   const hover = derive(tk, "view-preview-card", (k) => ({ hover: mixOklch(k.c.foreground, 6, "transparent") }));
   const scope = useMemo(() => `view-still-${filePath.replace(/[^\w-]/gu, "_").slice(-60)}`, [filePath]);

@@ -144,7 +144,9 @@ export class WorldStore extends DurableObject<Env> {
     const result = await this.ctx.blockConcurrencyWhile(() =>
       this.world.checkpoint(options),
     );
-    await this.ctx.storage.setAlarm(Date.now() + 1_000);
+    if (this.world.needsGc()) {
+      await this.ctx.storage.setAlarm(Date.now() + 1_000);
+    }
     return result;
   }
 

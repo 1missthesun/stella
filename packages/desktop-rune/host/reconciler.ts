@@ -28,6 +28,8 @@ class Instance {
   shown?: string;
   /** A `src` whose fetch failed: it shows nothing until given another. */
   failed?: string;
+  /** A `file:` URL `src` and the path the engine was given for it, so its `onLoad` names the URL again. */
+  fileSrc?: { url: string; path: string };
   /** The `src` its `onLoad` last heard about. */
   loaded?: string;
   /** The `<markdown images>` and `<markdown emotes>` targets whose blobs it holds (`srcBlobs`). */
@@ -163,6 +165,29 @@ function payload(e: ElementEvent): unknown[] {
 }
 
 const BYTES_SRC = /^(data:|https?:|blob:[0-9a-f]{8}-)/i;
+const FILE_URL = /^file:\/\/([^/?#]*)([^?#]*)/i;
+const ON_WINDOWS = typeof process !== "undefined" && process.platform === "win32";
+
+/**
+ * A `file:` URL as the path the engine opens (it reads a path, not a URL): percent-escapes decoded,
+ * and on Windows `file:///C:/x` as `C:\x` and `file://server/share` as a UNC path. Asset imports
+ * name app files this way (`pathToFileURL`), so on Windows every bundled picture, What's New's demo
+ * posters among them, reached the engine as `/C:/…` and drew nothing. Anything else is returned as is.
+ */
+function filePathOf(src: string): string {
+  const match = FILE_URL.exec(src);
+  if (!match) return src;
+  let file: string;
+  try {
+    file = decodeURIComponent(match[2] || "/");
+  } catch {
+    return src;
+  }
+  const host = match[1]!.toLowerCase() === "localhost" ? "" : match[1]!;
+  if (!ON_WINDOWS) return host ? src : file;
+  if (host) return `\\\\${host}${file.replaceAll("/", "\\")}`;
+  return (/^\/[A-Za-z]:/.test(file) ? file.slice(1) : file).replaceAll("/", "\\");
+}
 const APP_SCHEME_SRC = /^(?!file:|blob:)[a-z][a-z0-9+.-]*:\/\//i;
 
 async function fetchSrc(src: string): Promise<Response> {
@@ -189,8 +214,11 @@ const IDLE_COUNT = 64;
 function resolveSrc(inst: Instance, src: string): string {
   if (!BYTES_SRC.test(src) && !APP_SCHEME_SRC.test(src)) {
     dropSrc(inst);
-    return src;
+    const local = filePathOf(src);
+    inst.fileSrc = local === src ? undefined : { url: src, path: local };
+    return local;
   }
+  inst.fileSrc = undefined;
   if (inst.src !== src) {
     const was = inst.src;
     inst.failed = undefined;
@@ -336,7 +364,7 @@ function resolveImages(inst: Instance, images: Record<string, unknown>, held: Se
   const out: Record<string, unknown> = {};
   for (const [written, target] of Object.entries(images)) {
     if (typeof target !== "string" || (!BYTES_SRC.test(target) && !APP_SCHEME_SRC.test(target))) {
-      out[written] = target;
+      out[written] = typeof target === "string" ? filePathOf(target) : target;
       continue;
     }
     holdBlob(inst, target);
@@ -774,6 +802,7 @@ setElementDispatch(dispatchElement);
 function dispatchElement(e: ElementEvent) {
   let inst = instances.get(e.n);
   if (!inst && (inst = heir(e))) e = { ...e, n: inst.id };
+  if (e.e === "load" && inst?.fileSrc && e.src === inst.fileSrc.path) e = { ...e, src: inst.fileSrc.url };
   if (inst && e.e === "layout") {
     noteLayout(inst, e);
     // An `onSize`-only element rides `layout` for remount replay; skip React batching if size didn't change.

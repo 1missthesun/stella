@@ -12,6 +12,7 @@ import {
 import { classifyChangeSet, classifyUpdate, installs, type UpdatePlan } from "./update-plan.js";
 import { mergeInBackground, type ModelResolve } from "./update-merge.js";
 import { preparingProgress, type AppSourcePreparing } from "@stella/contracts/desktop/app-source";
+import { launchEnv } from "../../../host/services/ui-env.ts";
 
 export type ResolveLevel = "none" | "rerere" | "model";
 
@@ -35,6 +36,8 @@ export type PreparedUpdate = {
   to: string | null;
   gate: GateResult | null;
   bundles: boolean;
+  /** The version's boot bundles, built by its check for the checkout to take over (update-gate.ts `adoptBootBundles`). */
+  bootBundles?: string;
   depsPureJs?: boolean;
   depsReason?: string;
   dir: string;
@@ -368,6 +371,7 @@ export class UpdatePreparer {
       steps.expect([...(checked || needsHostBuild ? (["check"] as const) : []), ...(install ? (["download"] as const) : [])]);
       let gate: GateResult | null = null;
       let bundles = false;
+      let bootBundles: string | undefined;
       let depsPureJs: boolean | undefined;
       let depsReason: string | undefined;
 
@@ -419,14 +423,19 @@ export class UpdatePreparer {
           }
         }
       } else {
+        // A version that relaunches Stella without new packages: its check builds the boot bundles too.
+        const keepBootBundles =
+          needsHostBuild && !install ? { into: path.join(dir, "boot-bundles"), env: launchEnv(), log: this.log } : undefined;
         if (checked) {
           steps.enter("check");
-          gate = await checkMergedUpdate(cwd, to, this.scratch, this.log, options);
+          gate = await checkMergedUpdate(cwd, to, this.scratch, this.log, { ...options, keepBootBundles });
           bundles = needsHostBuild && !install && gate.ok;
+          if (gate.ok && gate.bootBundles) bootBundles = gate.bootBundles;
         } else if (needsHostBuild && !install) {
           steps.enter("check");
-          const built = await buildOnScratch({ cwd, commit: to, scratch: this.scratch, ...options });
+          const built = await buildOnScratch({ cwd, commit: to, scratch: this.scratch, ...options, keepBootBundles });
           bundles = built.ok;
+          if (built.ok && built.bootBundles) bootBundles = built.bootBundles;
         }
         if (install && (gate?.ok ?? true)) {
           steps.enter("download");
@@ -446,6 +455,7 @@ export class UpdatePreparer {
         to,
         gate,
         bundles,
+        ...(bootBundles ? { bootBundles } : {}),
         ...(depsPureJs !== undefined ? { depsPureJs } : {}),
         ...(depsReason ? { depsReason } : {}),
         ...(resolvedBy ? { resolve: level, resolvedBy } : {}),
@@ -456,6 +466,7 @@ export class UpdatePreparer {
         files: paths.length,
         gate: gate ? gate.ok : null,
         bundles,
+        bootBundles: Boolean(bootBundles),
         install,
         ms: done.ms,
       });

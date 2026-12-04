@@ -17,6 +17,24 @@ export type CloudAppsState = {
 };
 const APPS_REFRESH_MS = 60_000;
 const lastApps = new Map<string, CloudApp[]>();
+
+function sameCloudApps(a: readonly CloudApp[], b: readonly CloudApp[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i]!;
+    const y = b[i]!;
+    if (
+      x.appId !== y.appId ||
+      x.slug !== y.slug ||
+      x.title !== y.title ||
+      x.status !== y.status ||
+      x.revision !== y.revision
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
 export function useCloudApps(): CloudAppsState {
   const {
     isCloudConversationReady,
@@ -60,8 +78,19 @@ export function useCloudApps(): CloudAppsState {
         if (!response.ok) throw new Error("Apps could not be loaded.");
         const data = await response.json();
         const apps = parseWorkspaceApps(data.apps);
-        lastApps.set(accountScope, apps);
-        if (!cancelled) setResult({ scope: accountScope, apps, error: null });
+        const prev = lastApps.get(accountScope);
+        const nextApps = prev && sameCloudApps(prev, apps) ? prev : apps;
+        lastApps.set(accountScope, nextApps);
+        if (!cancelled) {
+          setResult((current) =>
+            current &&
+            current.scope === accountScope &&
+            current.error === null &&
+            current.apps === nextApps
+              ? current
+              : { scope: accountScope, apps: nextApps, error: null },
+          );
+        }
       } catch (e) {
         if (!cancelled)
           setResult((previous) => ({

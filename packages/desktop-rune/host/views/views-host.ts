@@ -45,7 +45,7 @@ import { publicFetch, publicFetchBytes } from "./public-fetch";
 import { HELPER_TOKEN_HEADER, createViewHelpers, type ViewHelpers } from "./view-helpers";
 import { isLoopbackHost } from "@stella/views/network";
 import { VIEW_ASK_SYSTEM, askImageFromBytes, runViewAsk, viewAskPlan, type AskImage } from "@stella/views/ask";
-import { viewFileCapabilities } from "./view-files";
+import { disposeImageWorker, viewFileCapabilities } from "./view-files";
 import { watchDir } from "./dir-watch";
 import { createViewShots, type DrawnViewShot, type ViewShotJob } from "./view-shots";
 import { driveImagePath, type ViewDriveClient } from "@stella/views/picked-files";
@@ -62,6 +62,8 @@ type Engine = typeof BridgeEngine;
 type On = typeof BridgeOn;
 
 const KEEP_ALIVE_MS = 60_000;
+/** One-shot still thumbnail captures (chat cards) release their idle VM promptly instead of keeping 20 preview VMs alive for a minute. */
+const STILL_KEEP_ALIVE_MS = 5_000;
 /** The space a view has in its chat card (640 wide, less its padding), until the card says. */
 const CARD_VIEWPORT = { width: 606, height: 460 };
 /** A frame the engine doesn't answer in time (an engine without `views.frame`) comes from a timer. */
@@ -537,6 +539,8 @@ type Entry = {
   /** How many of the surfaces holding it are on screen: with none, its frames wait (ViewSession.setVisible). */
   shown: number;
   closeTimer: ReturnType<typeof setTimeout> | null;
+  /** Earliest timestamp (epoch ms) this entry may close after a non-still surface held it, so a late still release never cuts a real tab's 60 s warm window. */
+  fullCloseAt: number;
   lastSource: string | null;
   lastData: string | null;
   sourceHash: string;
@@ -670,9 +674,16 @@ type Message = { toolEvents?: readonly ViewToolEvent[] };
 
 export function createViewsHost(engine: Engine, on: On) {
   const entries = new Map<string, Entry>();
+  /** O(1) index from session.id to its Entry for capability calls (`fetch`, `helper`, `pickFolder`, `share`). */
+  const entriesBySessionId = new Map<string, Entry>();
   /** The newest version of each view the open conversations carry, by file path. */
   const known = new Map<string, ConversationView>();
   const scanned = new WeakMap<readonly ViewToolEvent[], Map<string, ConversationView>>();
+  const emptyEvents = new WeakSet<readonly ViewToolEvent[]>();
+  let lastOfferedMessages: readonly Message[] | null = null;
+  let lastOfferedLength = -1;
+  let lastOfferedTail: Message | undefined = undefined;
+  let lastOfferedConversation: string | null | undefined = undefined;
   const sync = new ViewStorageSync(syncedDisk(), (message, detail) => console.error(`[views] ${message}:`, detail instanceof Error ? detail.message : (detail ?? "")));
   const remotes = new WeakMap<ViewStorageBackend, ViewStorageRemote>();
   const remoteFor = (client: ViewStorageBackend): ViewStorageRemote => {
@@ -795,26 +806,21 @@ export function createViewsHost(engine: Engine, on: On) {
     entry.helperHold = helpers.hold(entry.filePath);
   };
   const caps = capabilities(engine, (viewId, kind) => {
-    const entry = [...entries.values()].find((e) => e.session.id === viewId);
+    const entry = entriesBySessionId.get(viewId);
     if (entry) for (const listener of noticeListeners) listener({ filePath: entry.filePath, kind });
   }, () => (backend && "call" in backend ? (backend as unknown as ViewDriveClient) : null), {
     fileOf: (viewId) => {
-      for (const entry of entries.values()) {
-        if (entry.session.id !== viewId) continue;
-        return isLocalApp(entry) ? entry.filePath : null;
-      }
-      return null;
+      const entry = entriesBySessionId.get(viewId);
+      return entry && isLocalApp(entry) ? entry.filePath : null;
     },
     refusal: (viewId) => {
-      for (const entry of entries.values()) {
-        if (entry.session.id !== viewId) continue;
-        return isLocalFile(entry) ? helpers.refusal(entry.filePath) : null;
-      }
-      return null;
+      const entry = entriesBySessionId.get(viewId);
+      return entry && isLocalFile(entry) ? helpers.refusal(entry.filePath) : null;
     },
     helpers,
     claim: (viewId) => {
-      for (const entry of entries.values()) if (entry.session.id === viewId) holdHelper(entry);
+      const entry = entriesBySessionId.get(viewId);
+      if (entry) holdHelper(entry);
     },
   });
   const now = () => performance.now();
@@ -842,7 +848,7 @@ export function createViewsHost(engine: Engine, on: On) {
     void entry.session.load(view.source, basename(entry.filePath), { freshIfStateBreaks: view.by?.kind === "restore" });
   };
 
-  const readSource = (entry: Entry) => {
+  const readSource = (entry: Entry, prefetchedSource?: string | null, skipRemember = false) => {
     if (entry.remote) {
       if (entry.preview !== undefined || !isLocalViewFile(entry.filePath)) return readRemote(entry);
       entry.remote = false;
@@ -850,24 +856,28 @@ export function createViewsHost(engine: Engine, on: On) {
       readData(entry);
     }
     let source: string;
-    try {
-      source = readFileSync(entry.filePath, "utf8");
-    } catch (error) {
-      const gone = (error as NodeJS.ErrnoException).code === "ENOENT";
-      if (gone && known.has(entry.filePath)) {
-        entry.remote = true;
-        return readRemote(entry);
+    if (typeof prefetchedSource === "string") {
+      source = prefetchedSource;
+    } else {
+      try {
+        source = readFileSync(entry.filePath, "utf8");
+      } catch (error) {
+        const gone = (error as NodeJS.ErrnoException).code === "ENOENT";
+        if (gone && known.has(entry.filePath)) {
+          entry.remote = true;
+          return readRemote(entry);
+        }
+        entry.lastSource = null;
+        entry.session.report("file", gone ? "The view's file is gone." : `Can't read the view: ${(error as Error).message}`);
+        return;
       }
-      entry.lastSource = null;
-      entry.session.report("file", gone ? "The view's file is gone." : `Can't read the view: ${(error as Error).message}`);
-      return;
     }
     if (source === entry.lastSource) return;
     entry.lastSource = source;
     entry.sourceHash = viewSourceHash(source);
     // Picked up: the `view` tool can tell this from a host that never saw the file.
     entry.status?.picked(entry.session.current);
-    if (entry.viewId) identities.remember(entry.filePath, entry.viewId, source);
+    if (entry.viewId && !skipRemember) identities.remember(entry.filePath, entry.viewId, source);
     const latest = history.latest(entry.filePath);
     const restoring = entry.restoring === source || (latest?.by.kind === "restore" && latest.source === source);
     entry.restoring = undefined;
@@ -900,23 +910,33 @@ export function createViewsHost(engine: Engine, on: On) {
       existing.closeTimer = null;
       return existing;
     }
-    const remote = !isLocalViewFile(filePath);
-    const named = viewIdentityFromPath(filePath);
+    const inline = isInlineViewPath(filePath);
+    const remote = inline || !isLocalViewFile(filePath);
+    const named = inline ? null : viewIdentityFromPath(filePath);
     const liveNow = named && !elsewhere.has(filePath) ? liveData.current(`${named.conversationId}/${named.slug}`) : null;
     let data: unknown = remote ? (remoteViewData(known.get(filePath), liveNow)?.data ?? null) : null;
-    try {
-      const path = dataPathFor(filePath);
-      if (!remote && existsSync(path)) data = JSON.parse(readFileSync(path, "utf8"));
-    } catch {
-      data = null;
+    let rawDataText: string | null = null;
+    if (!remote) {
+      try {
+        const path = dataPathFor(filePath);
+        if (existsSync(path)) {
+          rawDataText = readFileSync(path, "utf8");
+          data = JSON.parse(rawDataText);
+        }
+      } catch {
+        rawDataText = null;
+        data = null;
+      }
     }
     let source: string | null = null;
-    try {
-      source = readFileSync(filePath, "utf8");
-    } catch {
-      source = null;
+    if (!remote) {
+      try {
+        source = readFileSync(filePath, "utf8");
+      } catch {
+        source = null;
+      }
     }
-    const viewId = identities.lookup(filePath, source);
+    const viewId = inline ? null : identities.lookup(filePath, source);
     const storage = new MovableViewStorage(viewId ? sync.storage(viewId, async () => readLegacy(filePath)) : fileStorage(filePath));
     if (viewId) identities.remember(filePath, viewId, source);
     let self: Entry | null = null;
@@ -928,7 +948,7 @@ export function createViewsHost(engine: Engine, on: On) {
       storage,
       capabilities: caps,
       // A reply's ```view block only draws and answers presses (@stella/views/call-policy).
-      inline: isInlineViewPath(filePath),
+      inline,
       theme,
       data,
       ...(viewport ? { viewport } : {}),
@@ -938,12 +958,16 @@ export function createViewsHost(engine: Engine, on: On) {
         if (process.env.STELLA_VIEWS_LOG === "1" || log.level === "error") console.error(`[view ${basename(filePath)}] ${log.level}: ${log.text}`);
       },
     });
-    const entry: Entry = { session, filePath, storage, viewId, unwatch: null, refs: 0, shown: 0, closeTimer: null, lastSource: null, lastData: data === null ? null : JSON.stringify(data), sourceHash: "", remote, live: null, liveOff: null, liveWrittenAt: 0 };
+    const lastData = !remote ? rawDataText : data === null ? null : JSON.stringify(data);
+    const entry: Entry = { session, filePath, storage, viewId, unwatch: null, refs: 0, shown: 0, closeTimer: null, fullCloseAt: 0, lastSource: null, lastData, sourceHash: "", remote, live: null, liveOff: null, liveWrittenAt: 0 };
     self = entry;
     session.setVisible(false);
-    const status = statusWriter(entry);
-    entry.status = status;
-    session.subscribe(status.write, { passive: true });
+    // Ephemeral inline ```view blocks have no file on disk and no `view` tool polling their status file.
+    if (!inline) {
+      const status = statusWriter(entry);
+      entry.status = status;
+      session.subscribe(status.write, { passive: true });
+    }
     if (process.env.STELLA_VIEWS_LOG === "1") {
       let seen = { first: null as number | null, swap: null as number | null, problem: null as string | null };
       session.subscribe((s) => {
@@ -954,9 +978,10 @@ export function createViewsHost(engine: Engine, on: On) {
       }, { passive: true });
     }
     entries.set(filePath, entry);
+    entriesBySessionId.set(session.id, entry);
     if (!remote) watchFile(entry);
     watchLive(entry);
-    readSource(entry);
+    readSource(entry, source, true);
     return entry;
   };
 
@@ -988,10 +1013,16 @@ export function createViewsHost(engine: Engine, on: On) {
     entry.unwatch = null;
     if (entry.touchTimer) clearTimeout(entry.touchTimer);
     entry.liveOff?.();
+    const hold = entry.helperHold;
+    if (hold) {
+      entry.helperHold = null;
+      hold();
+    }
     entry.session.dispose();
     entries.delete(filePath);
+    if (entriesBySessionId.get(entry.session.id) === entry) entriesBySessionId.delete(entry.session.id);
     if (entry.preview === undefined) helpers.forget(filePath);
-    if (entry.preview === undefined) rmSync(viewStatusPath(filePath), { force: true });
+    if (entry.preview === undefined && !isInlineViewPath(filePath)) rmSync(viewStatusPath(filePath), { force: true });
   };
 
   /**
@@ -1015,9 +1046,10 @@ export function createViewsHost(engine: Engine, on: On) {
     }
     const storage = new MovableViewStorage(previewStorage(live?.storage ?? null));
     const session = new ViewSession({ id: hash(key), title: version.title, vm, features: FEATURES, storage, capabilities: caps, theme, data, requestFrame, now });
-    const entry: Entry = { session, filePath: key, storage, viewId: null, unwatch: null, refs: 0, shown: 0, closeTimer: null, lastSource: null, lastData: null, sourceHash: "", remote: true, preview: version.source, live: null, liveOff: null, liveWrittenAt: 0 };
+    const entry: Entry = { session, filePath: key, storage, viewId: null, unwatch: null, refs: 0, shown: 0, closeTimer: null, fullCloseAt: 0, lastSource: null, lastData: null, sourceHash: "", remote: true, preview: version.source, live: null, liveOff: null, liveWrittenAt: 0 };
     session.setVisible(false);
     entries.set(key, entry);
+    entriesBySessionId.set(session.id, entry);
     readSource(entry);
     return entry;
   };
@@ -1068,6 +1100,7 @@ export function createViewsHost(engine: Engine, on: On) {
     }
     if (!existsSync(filePath)) return;
     const entry = open(filePath, lastTheme, CARD_VIEWPORT);
+    entry.fullCloseAt = Math.max(entry.fullCloseAt, Date.now() + KEEP_ALIVE_MS);
     if (entry.refs === 0 && !entry.closeTimer) {
       entry.closeTimer = setTimeout(() => close(filePath), KEEP_ALIVE_MS);
       entry.closeTimer.unref?.();
@@ -1151,7 +1184,7 @@ export function createViewsHost(engine: Engine, on: On) {
     if (entry) fn(entry);
   };
 
-  const attach = (entry: Entry, theme: ViewTheme, listener: (snapshot: ViewSnapshot) => void, keepAliveMs: number): ViewRelease => {
+  const attach = (entry: Entry, theme: ViewTheme, listener: (snapshot: ViewSnapshot) => void, keepAliveMs: number, initiallyShown = true, isStill = false): ViewRelease => {
     if (entry.closeTimer) clearTimeout(entry.closeTimer);
     entry.closeTimer = null;
     entry.refs += 1;
@@ -1166,15 +1199,18 @@ export function createViewsHost(engine: Engine, on: On) {
       entry.shown += next ? 1 : -1;
       entry.session.setVisible(entry.shown > 0);
     };
-    setShown(true);
+    if (initiallyShown) setShown(true);
     const release = () => {
       if (released) return;
       setShown(false);
       released = true;
       off();
       entry.refs -= 1;
+      const nowMs = Date.now();
+      if (!isStill) entry.fullCloseAt = Math.max(entry.fullCloseAt, nowMs + keepAliveMs);
       if (entry.refs > 0) return;
-      entry.closeTimer = setTimeout(() => close(entry.filePath), keepAliveMs);
+      const delayMs = Math.max(0, Math.max(nowMs + keepAliveMs, entry.fullCloseAt) - nowMs);
+      entry.closeTimer = setTimeout(() => close(entry.filePath), delayMs);
       entry.closeTimer.unref?.();
     };
     return Object.assign(release, { setShown });
@@ -1212,10 +1248,11 @@ export function createViewsHost(engine: Engine, on: On) {
   return {
     isViewPath,
     /** Opens (or shares) the view at `filePath` and calls `listener` with each snapshot; returns the release. */
-    subscribe(filePath: string, theme: ViewTheme, listener: (snapshot: ViewSnapshot) => void, options?: { app?: boolean }): ViewRelease {
+    subscribe(filePath: string, theme: ViewTheme, listener: (snapshot: ViewSnapshot) => void, options?: { app?: boolean; shown?: boolean; still?: boolean }): ViewRelease {
       lastTheme = theme;
       const entry = open(filePath, theme);
-      const release = attach(entry, theme, listener, KEEP_ALIVE_MS);
+      const isStill = Boolean(options?.still);
+      const release = attach(entry, theme, listener, isStill ? STILL_KEEP_ALIVE_MS : KEEP_ALIVE_MS, options?.shown ?? true, isStill);
       // The App open in a full surface (not the chat's still card): its local helper runs while it is.
       if (!options?.app || entry.preview !== undefined) return release;
       entry.appSurfaces = (entry.appSurfaces ?? 0) + 1;
@@ -1254,7 +1291,7 @@ export function createViewsHost(engine: Engine, on: On) {
         listener({ status: "failed", tree: null, rev: 0, problem: { phase: "history", message: "That version isn't in this conversation any more." }, keys: [], firstRenderMs: null, swapMs: null });
         return () => undefined;
       }
-      return attach(openPreview(filePath, version, theme), theme, listener, 5_000);
+      return attach(openPreview(filePath, version, theme), theme, listener, 5_000, true, true);
     },
     restore,
     subscribeCanvas(filePath: string, canvasId: number, listener: ViewCanvasListener): () => void {
@@ -1281,16 +1318,27 @@ export function createViewsHost(engine: Engine, on: On) {
      * across devices.
      */
     offerMessages(messages: readonly Message[], conversationId?: string | null) {
+      const len = messages.length;
+      const tail = len > 0 ? messages[len - 1] : undefined;
+      if (messages === lastOfferedMessages && len === lastOfferedLength && tail === lastOfferedTail && conversationId === lastOfferedConversation) return;
+      lastOfferedMessages = messages;
+      lastOfferedLength = len;
+      lastOfferedTail = tail;
+      lastOfferedConversation = conversationId;
       history.offerMessages(messages, conversationId);
+      const onComputer = isRemoteConversationId(conversationId);
       for (const message of messages) {
         const events = message.toolEvents;
-        if (!events?.length) continue;
+        if (!events?.length || emptyEvents.has(events)) continue;
         let views = scanned.get(events);
         if (!views) {
           views = latestConversationViews(events);
+          if (views.size === 0) {
+            emptyEvents.add(events);
+            continue;
+          }
           scanned.set(events, views);
         }
-        const onComputer = isRemoteConversationId(conversationId);
         for (const view of views.values()) {
           if (!viewOwnedBy(view, conversationId)) continue;
           if (onComputer) elsewhere.add(view.filePath);
@@ -1361,6 +1409,7 @@ export function createViewsHost(engine: Engine, on: On) {
       shots.dispose();
       // Its helpers go with it (a live host swap): the next views host starts its own for the Apps still open.
       helpers.stopAll();
+      disposeImageWorker();
       outputsWatcher = null;
       requestFrame.dispose();
       for (const filePath of [...entries.keys()]) {
@@ -1370,9 +1419,11 @@ export function createViewsHost(engine: Engine, on: On) {
         try { entry.unwatch?.(); } catch {}
         if (entry.touchTimer) clearTimeout(entry.touchTimer);
         try { entry.liveOff?.(); } catch {}
+        entry.helperHold = null;
         try { entry.session.dispose(); } catch {}
         entries.delete(filePath);
       }
+      entriesBySessionId.clear();
       noticeListeners.clear();
       liveData.connect(null);
       sync.connect(null, null);

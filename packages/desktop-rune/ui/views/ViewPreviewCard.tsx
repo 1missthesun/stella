@@ -122,7 +122,7 @@ export const ViewPreviewCard = memo(function ViewPreviewCard({ filePath, title, 
         firstAt = Date.now();
         timer = setTimeout(finish, SETTLE_MS);
       }
-    });
+    }, { still: true });
     if (!running) views.viewport(filePath, DESIGN_W - DESIGN_PAD * 2, DESIGN_H - DESIGN_PAD * 2);
     return () => {
       if (timer) clearTimeout(timer);

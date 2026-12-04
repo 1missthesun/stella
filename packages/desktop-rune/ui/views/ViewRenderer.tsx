@@ -70,22 +70,38 @@ export function paintFor(t: Tokens): Paint {
     border: c.border,
     background: c.background,
   };
+  const parsed = new Map<string, string>();
   const fn: Paint = (value) => {
     if (typeof value !== "string" || !value) return undefined;
     const token = named[value];
     if (token) return token;
+    const hit = parsed.get(value);
+    if (hit !== undefined) return hit;
+    let out: string;
     try {
-      return hex(value);
+      out = hex(value);
     } catch {
-      return value;
+      out = value;
     }
+    if (parsed.size >= 512) parsed.delete(parsed.keys().next().value!);
+    parsed.set(value, out);
+    return out;
   };
   paintCache.set(t, fn);
   return fn;
 }
 
 const RADIUS: Record<string, number> = { sm: radii.sm, md: radii.md, lg: radii.lg, xl: radii.xl, full: radii.full };
-const size = (v: unknown) => (typeof v === "number" || (typeof v === "string" && (v === "full" || v === "fit" || /^\d+(\.\d+)?%$/u.test(v))) ? (v as number | "full" | "fit" | `${number}%`) : undefined);
+const SIZE_PROPS = [
+  ["width", "w"],
+  ["height", "h"],
+  ["minWidth", "minW"],
+  ["maxWidth", "maxW"],
+  ["minHeight", "minH"],
+  ["maxHeight", "maxH"],
+] as const;
+const PERCENT_RE = /^\d+(\.\d+)?%$/u;
+const size = (v: unknown) => (typeof v === "number" || (typeof v === "string" && (v === "full" || v === "fit" || PERCENT_RE.test(v))) ? (v as number | "full" | "fit" | `${number}%`) : undefined);
 
 function boxProps(p: Record<string, unknown>, t: Tokens, paint: Paint): Record<string, unknown> {
   const out: Record<string, unknown> = {};
@@ -101,9 +117,10 @@ function boxProps(p: Record<string, unknown>, t: Tokens, paint: Paint): Record<s
   const grow = viewGrow(p.grow);
   if (grow !== undefined) out.grow = grow;
   if (p.shrink === 0 || p.shrink === false) out.shrink = false;
-  for (const [from, to] of [["width", "w"], ["height", "h"], ["minWidth", "minW"], ["maxWidth", "maxW"], ["minHeight", "minH"], ["maxHeight", "maxH"]] as const) {
-    const v = size(p[from]);
-    if (v !== undefined) out[to] = v;
+  for (let i = 0; i < SIZE_PROPS.length; i++) {
+    const pair = SIZE_PROPS[i]!;
+    const v = size(p[pair[0]]);
+    if (v !== undefined) out[pair[1]] = v;
   }
   if (typeof p.aspect === "number") out.aspect = p.aspect;
   const fill = paint(p.background);
@@ -192,7 +209,12 @@ function ViewText({ node, paint, t }: { node: ViewNode; paint: Paint; t: Tokens 
   const p = node.p ?? {};
   const variant = variants[(p.variant as keyof typeof TEXT_VARIANTS) ?? "body"] ?? variants.body;
   const color = paint(p.color) ?? (p.variant === "caption" ? t.c.textWeak : (bodyColor ?? t.c.foreground));
-  const nested = (node.c ?? []).some((c) => typeof c !== "string");
+  const c = node.c;
+  const singleString = c !== undefined && c.length === 1 && typeof c[0] === "string";
+  const nested = !singleString && c !== undefined && c.some((child) => typeof child !== "string");
+  const grow = viewGrow(p.grow);
+  const width = size(p.width);
+  const maxWidth = size(p.maxWidth);
   const style: Record<string, unknown> = {
     ...variant,
     color,
@@ -205,9 +227,9 @@ function ViewText({ node, paint, t }: { node: ViewNode; paint: Paint; t: Tokens 
     ...(typeof p.align === "string" ? { textAlign: p.align } : {}),
     ...(typeof p.lines === "number" ? { maxLines: p.lines, truncate: true } : {}),
     ...(p.selectable ? { selectable: true } : {}),
-    ...(viewGrow(p.grow) !== undefined ? { grow: viewGrow(p.grow) } : {}),
-    ...(size(p.width) !== undefined ? { w: size(p.width) } : {}),
-    ...(size(p.maxWidth) !== undefined ? { maxW: size(p.maxWidth) } : {}),
+    ...(grow !== undefined ? { grow } : {}),
+    ...(width !== undefined ? { w: width } : {}),
+    ...(maxWidth !== undefined ? { maxW: maxWidth } : {}),
     ...(p.hidden ? { hidden: true } : {}),
   };
   if (nested || typeof p.href === "string") {
@@ -215,7 +237,7 @@ function ViewText({ node, paint, t }: { node: ViewNode; paint: Paint; t: Tokens 
     textRuns([node], paint, {}, runs);
     return <text {...style} spans={runs} onLink={openViewLink} />;
   }
-  return <text {...style}>{(node.c ?? []).join("")}</text>;
+  return <text {...style}>{singleString ? (c[0] as string) : c ? c.join("") : ""}</text>;
 }
 
 /** A web link in a view: the engine opens it where there is one, a page alone (a shared view) in a new tab. */
@@ -241,6 +263,7 @@ const catalogListeners = new Set<() => void>();
 function loadIconCatalog(): void {
   catalogLoad ??= import("@stella/views/icons").then((mod) => {
     catalog = mod;
+    iconNameCache.clear();
     for (const listener of catalogListeners) listener();
   });
 }
@@ -261,8 +284,13 @@ export function useViewIcon(name: string | null | undefined): IconData | null {
 
 let kitIndex: Map<string, IconData> | null = null;
 const lucideIcons = new Map<string, IconData>();
+const iconNameCache = new Map<string, IconData | null>();
 export function iconNamed(name: unknown): IconData | null {
-  if (typeof name !== "string" || !name.trim()) return null;
+  if (typeof name !== "string" || !name) return null;
+  const cached = iconNameCache.get(name);
+  if (cached !== undefined) return cached;
+  const trimmed = name.trim();
+  if (!trimmed) return null;
   if (!kitIndex) {
     kitIndex = new Map();
     for (const group of Object.values(Icons) as Record<string, IconData>[]) {
@@ -274,20 +302,25 @@ export function iconNamed(name: unknown): IconData | null {
       }
     }
   }
-  const key = name.trim().toLowerCase().replace(/[\s_]+/gu, "-");
+  const remember = (result: IconData | null): IconData | null => {
+    if (iconNameCache.size >= 512) iconNameCache.delete(iconNameCache.keys().next().value!);
+    iconNameCache.set(name, result);
+    return result;
+  };
+  const key = trimmed.toLowerCase().replace(/[\s_]+/gu, "-");
   const own = kitIndex.get(key);
-  if (own) return own;
+  if (own) return remember(own);
   if (!catalog) return null;
   const lucide = catalog.viewIconName(name);
-  if (!lucide) return null;
+  if (!lucide) return remember(null);
   const kit = kitIndex.get(lucide);
-  if (kit) return kit;
+  if (kit) return remember(kit);
   let icon = lucideIcons.get(lucide);
   if (!icon) {
     icon = { name: `lucide/${lucide}`, view: 24, body: `<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${catalog.VIEW_ICONS[lucide]}</g>` };
     lucideIcons.set(lucide, icon);
   }
-  return icon;
+  return remember(icon);
 }
 
 // ------------------------------------------------------------------ nodes
@@ -319,16 +352,16 @@ export const ViewNodeView = memo(function ViewNodeView({ node, path }: { node: V
   const fire = (name: string) => (h[name] !== undefined ? (value?: unknown) => dispatch(h[name]!, value) : undefined);
   const id = `${scope}${path}`;
   const inRow = useContext(InRow);
-  const kids = (
-    <InRow.Provider value={node.t === "Row"}>
-      <Children nodes={node.c} path={path} />
-    </InRow.Provider>
-  );
+  const renderKids = () => {
+    const nextInRow = node.t === "Row";
+    const children = <Children nodes={node.c} path={path} />;
+    return nextInRow === inRow ? children : <InRow.Provider value={nextInRow}>{children}</InRow.Provider>;
+  };
   switch (node.t) {
     case "Column":
-      return <col {...boxProps(p, t, paint)}>{kids}</col>;
+      return <col {...boxProps(p, t, paint)}>{renderKids()}</col>;
     case "Row":
-      return <row {...boxProps({ align: "center", ...p }, t, paint)}>{kids}</row>;
+      return <row {...boxProps({ align: "center", ...p }, t, paint)}>{renderKids()}</row>;
     case "Stack":
       return (
         <col {...boxProps(p, t, paint)}>
@@ -346,13 +379,13 @@ export const ViewNodeView = memo(function ViewNodeView({ node, path }: { node: V
     case "Grid":
       return (
         <col {...boxProps(p, t, paint)} columns={Math.max(1, Math.round(Number(p.columns) || 2))} rowGap={typeof p.gap === "number" ? p.gap : undefined}>
-          {kids}
+          {renderKids()}
         </col>
       );
     case "Scroll":
       return (
         <col {...boxProps({ grow: p.height === undefined && p.maxHeight === undefined ? 1 : undefined, ...p }, t, paint)} {...(p.horizontal ? { scrollX: true } : { scrollY: true })} {...(p.stickToBottom ? { stickBottom: true } : {})} minH={0}>
-          {p.horizontal ? <row gap={typeof p.gap === "number" ? p.gap : undefined}>{kids}</row> : kids}
+          {p.horizontal ? <row gap={typeof p.gap === "number" ? p.gap : undefined}>{renderKids()}</row> : renderKids()}
         </col>
       );
     case "Spacer":
@@ -361,19 +394,25 @@ export const ViewNodeView = memo(function ViewNodeView({ node, path }: { node: V
       return p.vertical ? <box w={1} selfAlign="stretch" fill={t.c.border} /> : <box h={1} w="full" fill={t.c.border} />;
     case "Pressable": {
       const press = fire("onPress");
+      const doublePress = fire("onDoublePress");
+      const longPress = fire("onLongPress");
+      const hover = fire("onHover");
+      const drag = fire("onDrag");
+      const hoverBg = paint(p.hoverBackground);
+      const pressBg = paint(p.pressBackground);
       return (
         <col
           {...boxProps(p, t, paint)}
           {...(press && !p.disabled ? { onPress: () => press(), cursor: ((p.cursor as Cursor | undefined) ?? "pointer") } : p.cursor ? { cursor: p.cursor as Cursor } : {})}
-          {...(fire("onDoublePress") ? { onDoublePress: () => fire("onDoublePress")!() } : {})}
-          {...(fire("onLongPress") ? { onContextMenu: () => fire("onLongPress")!() } : {})}
-          {...(fire("onHover") ? { onHover: (inside: boolean) => fire("onHover")!(inside) } : {})}
-          {...(fire("onDrag") ? { onDrag: (d: unknown) => fire("onDrag")!(d) } : {})}
-          {...(paint(p.hoverBackground) ? { hoverFill: paint(p.hoverBackground) } : press ? { hoverFill: mix(t.c.foreground, 5, "transparent") } : {})}
-          {...(paint(p.pressBackground) ? { pressFill: paint(p.pressBackground) } : press ? { pressFill: mix(t.c.foreground, 9, "transparent") } : {})}
+          {...(doublePress ? { onDoublePress: () => doublePress() } : {})}
+          {...(longPress ? { onContextMenu: () => longPress() } : {})}
+          {...(hover ? { onHover: (inside: boolean) => hover(inside) } : {})}
+          {...(drag ? { onDrag: (d: unknown) => drag(d) } : {})}
+          {...(hoverBg ? { hoverFill: hoverBg } : press ? { hoverFill: mix(t.c.foreground, 5, "transparent") } : {})}
+          {...(pressBg ? { pressFill: pressBg } : press ? { pressFill: mix(t.c.foreground, 9, "transparent") } : {})}
           {...(p.disabled ? { opacity: 0.5 } : {})}
         >
-          <InPressable.Provider value={true}>{kids}</InPressable.Provider>
+          <InPressable.Provider value={true}>{renderKids()}</InPressable.Provider>
         </col>
       );
     }
@@ -441,7 +480,7 @@ export const ViewNodeView = memo(function ViewNodeView({ node, path }: { node: V
       return <Tabs id={id} value={String(p.value ?? "")} items={optionList(p.tabs)} onValueChange={(v) => change?.(v)} />;
     }
     case "Disclosure":
-      return <ViewDisclosure p={p} t={t} onToggle={fire("onToggle")}>{kids}</ViewDisclosure>;
+      return <ViewDisclosure p={p} t={t} onToggle={fire("onToggle")}>{renderKids()}</ViewDisclosure>;
     case "Modal": {
       // A still never opens one: a dialog would take the keyboard from the page around the card.
       if (still) return null;
@@ -454,7 +493,7 @@ export const ViewNodeView = memo(function ViewNodeView({ node, path }: { node: V
           </DialogHeader>
           <DialogBody>
             <col px={24} pb={20} gap={14}>
-              {kids}
+              {renderKids()}
             </col>
           </DialogBody>
         </Dialog>
@@ -475,7 +514,7 @@ export const ViewNodeView = memo(function ViewNodeView({ node, path }: { node: V
     case "Canvas":
       return <ViewCanvas p={p} paint={paint} onPointer={fire("onPointer")} subscribeCanvas={subscribeCanvas} sealed={sealed} />;
     default:
-      return kids;
+      return renderKids();
   }
 });
 
@@ -578,7 +617,7 @@ function ViewImage({ id, p, t }: { id: string; p: Record<string, unknown>; t: To
           ))}
         </box>
       ) : null}
-      {zoomable ? <ImageLightbox id={`${id}-zoom`} open={open} onOpenChange={setOpen} src={src} referrer="none" {...(typeof p.alt === "string" ? { alt: p.alt } : {})} /> : null}
+      {zoomable && open ? <ImageLightbox id={`${id}-zoom`} open={open} onOpenChange={setOpen} src={src} referrer="none" {...(typeof p.alt === "string" ? { alt: p.alt } : {})} /> : null}
     </>
   );
 }
@@ -836,6 +875,31 @@ const LIST_MARGIN = 6;
 /** How long a window move may go unanswered before it is asked for again. */
 const LIST_RETRY_MS = 500;
 
+const ViewListRow = memo(function ViewListRow({
+  id,
+  nodes,
+  path,
+  pb,
+  dividerColor,
+  dividerGap,
+  reorderProps,
+}: {
+  id: string;
+  nodes: ViewChild[] | undefined;
+  path: string;
+  pb: number;
+  dividerColor: string | null;
+  dividerGap: number;
+  reorderProps: Record<string, unknown> | null;
+}) {
+  return (
+    <col id={id} w="full" pb={pb} {...(reorderProps ?? undefined)}>
+      {dividerColor ? <box h={1} w="full" fill={dividerColor} mb={dividerGap} /> : null}
+      <Children nodes={nodes} path={path} />
+    </col>
+  );
+});
+
 function ViewList({ id, node, path, t }: { id: string; node: ViewNode; path: string; t: Tokens }) {
   const { dispatch } = useContext(RenderCtx);
   const front = useContext(ListFront);
@@ -915,10 +979,16 @@ function ViewList({ id, node, path, t }: { id: string; node: ViewNode; path: str
   if (!windowed || !seen || (seen.first >= start && seen.last < end) || kept.current?.count !== count) kept.current = { start, rows, keys, count };
   const reorder = useReorder(node, start, keys, gap, count, dispatch);
   const row = (i: number, nodes: ViewChild[] | undefined, key: string) => (
-    <col key={`k${key}`} id={`${id}/r${key}`} w="full" pb={i < count - 1 ? gap : 0} {...(reorder ? reorder.rowProps(i, key, t) : {})}>
-      {p.dividers && i > 0 ? <box h={1} w="full" fill={t.c.border} mb={gap} /> : null}
-      <Children nodes={nodes} path={`${path}.r${key}`} />
-    </col>
+    <ViewListRow
+      key={`k${key}`}
+      id={`${id}/r${key}`}
+      nodes={nodes}
+      path={`${path}.r${key}`}
+      pb={i < count - 1 ? gap : 0}
+      dividerColor={p.dividers && i > 0 ? t.c.border : null}
+      dividerGap={gap}
+      reorderProps={reorder ? reorder.rowProps(i, key, t) : null}
+    />
   );
   const old = kept.current.rows === rows ? null : kept.current;
   const live = old ? new Set(keys.map(String)) : null;

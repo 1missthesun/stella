@@ -3,7 +3,7 @@
 // draws the view in a hidden window and captures it (ui/views/ViewShots.tsx), and this crops the
 // capture to the view's content, scales it to the size a model reads well and writes the answer.
 
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { answerViewShot, viewDataPath, viewShotDir, viewSourceHash, viewStatusPath, type ViewShotAnswer, type ViewShotRequest, type ViewStatusFile } from "@stella/views/files";
@@ -181,12 +181,12 @@ export function createViewShots(dataDir: string, onFolderGone?: () => void) {
           type: "image/jpeg",
           cropHeight: Math.round(VIEW_SHOT_HEIGHT * scale),
           ...(drawn.problem ? {} : { trim: { pad: Math.round(VIEW_SHOT_PAD * scale), minHeight: Math.round(120 * scale) } }),
+          outPath: request.out,
         });
         if (!shrunk) return void (await answer({ id, ok: false, error: "its picture couldn't be read" }));
         const bottom = Math.round(shrunk.height / VIEW_SHOT_SCALE);
         const drawnBottom = shrunk.drawnBottom !== undefined ? shrunk.drawnBottom / scale : null;
         const lowest = Math.max(drawn.contentBottom ?? 0, drawnBottom ?? 0) || null;
-        writeFileSync(request.out, Buffer.from(shrunk.base64, "base64"), { mode: 0o600 });
         await answer({
           id,
           ok: true,

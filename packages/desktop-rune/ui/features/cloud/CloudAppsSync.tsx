@@ -25,11 +25,19 @@ function AccountScopedCloudApps({ state }: { state: CloudAppsState }) {
       state.accountScope,
       state.phase === "ready" ? state.apps : [],
     );
-    return () => cloudAppTitles.clear(state.accountScope);
   }, [state.accountScope, state.apps, state.phase]);
 
   useEffect(() => {
+    const scope = state.accountScope;
+    return () => cloudAppTitles.clear(scope);
+  }, [state.accountScope]);
+
+  useEffect(() => {
     if (state.phase !== "ready") return;
+    const hasAppTabs =
+      sidebarTabs.some((tab) => tab.kind === "apps") ||
+      tabs.some((tab) => tab.kind === "app");
+    if (!hasAppTabs) return;
     const titles = new Map(state.apps.map((app) => [app.appId, app.title]));
     for (const tab of sidebarTabs) {
       if (tab.kind !== "apps") continue;

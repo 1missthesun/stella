@@ -31,6 +31,10 @@ export const HELPER_TOKEN_HEADER = "x-stella-helper-token";
 
 /** How long a helper may take to listen on its port. */
 const START_MS = 20_000;
+/** Stepped poll intervals while waiting for a newly spawned helper to bind its port. */
+const READY_POLL_MS = [10, 15, 25, 40, 60, 100] as const;
+/** How long an idle reaper stays up after its last helper group exits before exiting cleanly. */
+const REAPER_IDLE_MS = 250;
 /** How long a helper outlives the App's last surface (a tab moved or reopened keeps the same one). */
 const GRACE_MS = 5_000;
 /** How long a stopping helper's group has after SIGTERM before SIGKILL. */
@@ -91,12 +95,67 @@ const accepts = (port: number): Promise<boolean> =>
     socket.once("error", () => done(false));
   });
 
-/** When a process started, as the OS says (`ps -o lstart`), to tell it from a later one with the same PID. */
-const startTimeOf = (pid: number): string | null => {
+/** Linux kernel boot UUID, read once to distinguish PID/start-tick records across reboots. */
+const LINUX_BOOT_ID: string | null = (() => {
+  if (process.platform !== "linux") return null;
+  try {
+    const id = readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim();
+    return id || null;
+  } catch {
+    return null;
+  }
+})();
+
+/** Linux `/proc/<pid>/stat` field 22 (process start ticks since boot): instant read, zero subprocess fork. */
+const linuxStartTicksOf = (pid: number): string | null => {
+  try {
+    const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+    const close = stat.lastIndexOf(")");
+    if (close < 0) return null;
+    const fields = stat.slice(close + 2).split(" ");
+    const startTicks = fields[19];
+    return startTicks || null;
+  } catch {
+    return null;
+  }
+};
+
+const linuxStartTimeOf = (pid: number): string | null => {
+  if (!LINUX_BOOT_ID) return null;
+  const ticks = linuxStartTicksOf(pid);
+  return ticks ? `linux:${LINUX_BOOT_ID}:${ticks}` : null;
+};
+
+const psStartTimeOf = (pid: number): string | null => {
   if (process.platform === "win32") return null;
   const out = spawnSync("ps", ["-o", "lstart=", "-p", String(pid)], { encoding: "utf8", timeout: 2_000 });
   const text = out.status === 0 ? out.stdout.trim() : "";
   return text || null;
+};
+
+/** When a process started, to tell it from a later one with the same PID (boot-scoped on Linux). */
+const startTimeOf = (pid: number): string | null => {
+  if (process.platform === "win32") return null;
+  if (process.platform === "linux") return linuxStartTimeOf(pid) ?? psStartTimeOf(pid);
+  return psStartTimeOf(pid);
+};
+
+/**
+ * Whether `pid` is still the exact process whose start time was recorded.
+ * Fails closed on cross-boot or ambiguous legacy `linux:<ticks>` stamps lacking a boot ID.
+ */
+const sameStartTime = (pid: number, expected: string): boolean => {
+  if (expected.startsWith("linux:")) {
+    if (process.platform !== "linux" || !LINUX_BOOT_ID) return false;
+    const rest = expected.slice(6);
+    const sep = rest.indexOf(":");
+    if (sep <= 0) return false;
+    const bootId = rest.slice(0, sep);
+    const ticks = rest.slice(sep + 1);
+    if (!ticks || bootId !== LINUX_BOOT_ID) return false;
+    return linuxStartTicksOf(pid) === ticks;
+  }
+  return psStartTimeOf(pid) === expected;
 };
 
 const groupAlive = (pid: number): boolean => {
@@ -179,6 +238,8 @@ type Helper = {
   /** Resolves with the URL once it listens; settled by each start. */
   ready: { promise: Promise<string>; resolve: (url: string) => void; reject: (error: Error) => void };
   stopTimer: ReturnType<typeof setTimeout> | null;
+  /** Marked by `forget()` while a stop was still in flight, so the entry cleans up once stopped. */
+  forgotten: boolean;
   /** Stops following its file (watchFiles). */
   unwatch: (() => void) | null;
   /** Its file as the running helper was started from it (path, inode, time), to tell a new one after its folder was made again. */
@@ -202,20 +263,67 @@ const deferred = () => {
 export function createViewHelpers(dataDir: () => string) {
   const helpers = new Map<string, Helper>();
   const pidDir = () => join(dataDir(), "views", "helper-pids");
+  /** Per-child recorded start stamps for ownership revalidation before delayed SIGKILL escalation. */
+  const childStamps = new Map<number, string | null>();
+  /** Per-retiring-PID escalation timers so stopping/restarting one child never cancels another's SIGKILL timer. */
+  const retiringTimers = new Map<number, ReturnType<typeof setTimeout>>();
   let reaper: ChildProcess | null = null;
+  const reaperPids = new Set<number>();
+  let reaperIdleTimer: ReturnType<typeof setTimeout> | null = null;
   /** Stopped for good (this host quit or was swapped for a new one): nothing starts again, the reaper finishes the rest. */
   let disposed = false;
 
+  const clearRetiringTimer = (pid: number) => {
+    const timer = retiringTimers.get(pid);
+    if (timer) {
+      clearTimeout(timer);
+      retiringTimers.delete(pid);
+    }
+  };
+
+  const scheduleReaperIdle = () => {
+    if (reaperIdleTimer || !reaper || reaperPids.size > 0 || disposed) return;
+    reaperIdleTimer = setTimeout(() => {
+      reaperIdleTimer = null;
+      if (reaperPids.size > 0 || disposed || !reaper) return;
+      const closing = reaper;
+      reaper = null;
+      try {
+        closing.stdin?.end();
+      } catch {}
+    }, REAPER_IDLE_MS);
+    reaperIdleTimer.unref?.();
+  };
+
   const tellReaper = (line: string) => {
     if (disposed) return;
+    const op = line[0];
+    const space = line.indexOf(" ");
+    const pid = Number(line.slice(1, space < 0 ? undefined : space));
+    if (op === "-") {
+      if (Number.isInteger(pid) && pid > 0) reaperPids.delete(pid);
+      if (reaper) {
+        try {
+          reaper.stdin?.write(`${line}\n`);
+        } catch {}
+        scheduleReaperIdle();
+      }
+      return;
+    }
+    if (reaperIdleTimer) {
+      clearTimeout(reaperIdleTimer);
+      reaperIdleTimer = null;
+    }
+    if (op === "+" && Number.isInteger(pid) && pid > 0) reaperPids.add(pid);
     if (!reaper) {
-      reaper = spawn(process.execPath, ["-e", REAPER], { stdio: ["pipe", "ignore", "ignore"], env: { ...process.env, BUN_BE_BUN: "1" }, windowsHide: true });
-      reaper.unref();
-      reaper.on("exit", () => {
-        reaper = null;
+      const proc = spawn(process.execPath, ["-e", REAPER], { stdio: ["pipe", "ignore", "ignore"], env: { ...process.env, BUN_BE_BUN: "1" }, windowsHide: true });
+      reaper = proc;
+      proc.unref();
+      proc.on("exit", () => {
+        if (reaper === proc) reaper = null;
       });
       // Its pipe is not what keeps this host alive.
-      (reaper.stdin as unknown as { unref?: () => void } | null)?.unref?.();
+      (proc.stdin as unknown as { unref?: () => void } | null)?.unref?.();
     }
     reaper.stdin?.write(`${line}\n`);
   };
@@ -236,10 +344,13 @@ export function createViewHelpers(dataDir: () => string) {
         if (record.host === process.pid) continue;
         const pid = Number(record.pid);
         const alive = Number.isInteger(pid) && pid > 0 && groupAlive(pid);
-        if (alive && record.started && startTimeOf(pid) === record.started) {
+        if (alive && record.started && sameStartTime(pid, record.started)) {
+          const expected = record.started;
           console.error(`[views] stopping a helper an earlier Stella left running (pid ${pid})`);
           signalGroup(pid, "SIGTERM");
-          setTimeout(() => signalGroup(pid, "SIGKILL"), TERM_MS).unref?.();
+          setTimeout(() => {
+            if (groupAlive(pid) && sameStartTime(pid, expected)) signalGroup(pid, "SIGKILL");
+          }, TERM_MS).unref?.();
         }
       } catch {
         // A half-written record.
@@ -250,14 +361,20 @@ export function createViewHelpers(dataDir: () => string) {
   sweep();
 
   const record = (pid: number, helper: Helper) => {
+    const started = startTimeOf(pid);
+    childStamps.set(pid, started);
     try {
       mkdirSync(pidDir(), { recursive: true });
-      writeFileSync(join(pidDir(), `${pid}.json`), JSON.stringify({ pid, started: startTimeOf(pid), host: process.pid, file: helper.file }));
+      writeFileSync(join(pidDir(), `${pid}.json`), JSON.stringify({ pid, started, host: process.pid, file: helper.file }));
     } catch (error) {
       console.error("[views] couldn't record a helper:", error);
     }
   };
-  const unrecord = (pid: number) => rmSync(join(pidDir(), `${pid}.json`), { force: true });
+  const unrecord = (pid: number) => {
+    clearRetiringTimer(pid);
+    childStamps.delete(pid);
+    rmSync(join(pidDir(), `${pid}.json`), { force: true });
+  };
 
   const note = (helper: Helper, text: string) => {
     for (const line of text.split(/\r?\n/u)) {
@@ -273,7 +390,7 @@ export function createViewHelpers(dataDir: () => string) {
     return `${basename(helper.file)} ${why}${tail ? `:\n${tail}` : ""}`;
   };
 
-  /** Why the helper beside this App may not run (null when it may): Stella never saved it here, or it changed since. */
+  /** Why the helper beside this App may not run (null when it may): always verified live against disk so rollbacks/edits take effect immediately. */
   const refusal = (viewFile: string, file: string | null = helperFileFor(viewFile)): string | null => {
     if (!file) return null;
     const verdict = verifyViewHelper(dataDir(), viewFile, file);
@@ -289,21 +406,45 @@ export function createViewHelpers(dataDir: () => string) {
     helper.child = null;
     if (!child?.pid) return Promise.resolve();
     const pid = child.pid;
+    const expectedStamp = childStamps.get(pid) ?? null;
     const exited = child.exitCode !== null || child.signalCode !== null ? Promise.resolve() : new Promise<void>((resolve) => child.once("exit", () => resolve()));
     signalGroup(pid, "SIGTERM");
     // Its record (and the reaper's hold on it) goes only once the group is gone; one still there after
-    // SIGKILL is left to the reaper and the next start's sweep.
+    // SIGKILL is left to the reaper and the next start's sweep. Escalation is tracked per retiring PID.
     const settle = (killed: boolean) => {
+      retiringTimers.delete(pid);
       if (!groupAlive(pid)) {
         tellReaper(`-${pid}`);
         unrecord(pid);
         return;
       }
       if (killed) return;
-      signalGroup(pid, "SIGKILL");
-      setTimeout(() => settle(true), 500).unref?.();
+      // Revalidate ownership before delayed SIGKILL when a process leader is still present.
+      const stillLeader = expectedStamp ? sameStartTime(pid, expectedStamp) : true;
+      const leaderGone = !expectedStamp ? false : (() => {
+        try {
+          process.kill(pid, 0);
+          return false;
+        } catch {
+          return true;
+        }
+      })();
+      if (stillLeader || leaderGone) {
+        signalGroup(pid, "SIGKILL");
+      } else {
+        // PID was recycled by an unrelated process: do not signal it.
+        tellReaper(`-${pid}`);
+        unrecord(pid);
+        return;
+      }
+      const next = setTimeout(() => settle(true), 500);
+      next.unref?.();
+      retiringTimers.set(pid, next);
     };
-    setTimeout(() => settle(false), TERM_MS).unref?.();
+    clearRetiringTimer(pid);
+    const timer = setTimeout(() => settle(false), TERM_MS);
+    timer.unref?.();
+    retiringTimers.set(pid, timer);
     return exited;
   };
 
@@ -371,7 +512,7 @@ export function createViewHelpers(dataDir: () => string) {
           tellReaper(`-${pid}`);
           unrecord(pid);
         } else if (helper.child !== child) {
-          // Stopped by us: kill() finishes it.
+          // Stopped by us: kill() finishes it with its own per-PID timer.
         } else {
           signalGroup(pid, "SIGKILL");
           tellReaper(`-${pid}`);
@@ -402,8 +543,9 @@ export function createViewHelpers(dataDir: () => string) {
       helper.ready = deferred();
       helper.ready.reject(new Error(helper.error));
     });
-    // Ready once it accepts a connection on its port.
+    // Ready once it accepts a connection on its port (stepped backoff so fast helpers become ready in ~15-35 ms).
     const until = Date.now() + START_MS;
+    let pollStep = 0;
     while (helper.child === child && helper.state === "starting") {
       if (await accepts(helper.port)) {
         if (helper.child !== child) return;
@@ -418,7 +560,8 @@ export function createViewHelpers(dataDir: () => string) {
         void kill(helper);
         return;
       }
-      await new Promise((resolve) => setTimeout(resolve, 100));
+      const waitMs = READY_POLL_MS[Math.min(pollStep++, READY_POLL_MS.length - 1)]!;
+      await new Promise((resolve) => setTimeout(resolve, waitMs));
     }
   };
 
@@ -482,6 +625,7 @@ export function createViewHelpers(dataDir: () => string) {
       log: [],
       ready: deferred(),
       stopTimer: null,
+      forgotten: false,
       unwatch: null,
       stamp: null,
       restarts: [],
@@ -492,10 +636,25 @@ export function createViewHelpers(dataDir: () => string) {
     return helper;
   };
 
+  const cleanupForgotten = (helper: Helper) => {
+    if (!helper.forgotten || helper.holds > 0 || helper.child || helper.stopTimer || helper.state === "starting") return;
+    helper.unwatch?.();
+    helper.unwatch = null;
+    helper.generation += 1;
+    helpers.delete(helper.viewFile);
+  };
+
   /** Stops every helper for good: at quit, and when a live host swap replaces this views host. */
   const stopAll = () => {
     if (disposed) return;
     disposed = true;
+    if (reaperIdleTimer) {
+      clearTimeout(reaperIdleTimer);
+      reaperIdleTimer = null;
+    }
+    for (const timer of retiringTimers.values()) clearTimeout(timer);
+    retiringTimers.clear();
+    childStamps.clear();
     for (const helper of helpers.values()) {
       helper.unwatch?.();
       helper.unwatch = null;
@@ -509,9 +668,11 @@ export function createViewHelpers(dataDir: () => string) {
       helper.child = null;
       if (pid) signalGroup(pid, "SIGTERM");
     }
+    reaperPids.clear();
     // The reaper outlives this host: it sends SIGKILL to what is left and deletes each record once its
     // group is gone. A record whose group it couldn't confirm gone stays for the next start's sweep.
     reaper?.stdin?.end();
+    reaper = null;
   };
   process.once("exit", stopAll);
 
@@ -527,6 +688,7 @@ export function createViewHelpers(dataDir: () => string) {
     hold(viewFile: string): () => void {
       const helper = helperFor(viewFile);
       if (!helper) return () => undefined;
+      helper.forgotten = false;
       helper.holds += 1;
       if (helper.stopTimer) clearTimeout(helper.stopTimer);
       helper.stopTimer = null;
@@ -546,7 +708,7 @@ export function createViewHelpers(dataDir: () => string) {
         if (helper.holds > 0) return;
         helper.stopTimer = setTimeout(() => {
           helper.stopTimer = null;
-          if (helper.holds === 0) void stop(helper);
+          if (helper.holds === 0) void stop(helper).then(() => cleanupForgotten(helper));
         }, GRACE_MS);
         helper.stopTimer.unref?.();
       };
@@ -566,11 +728,9 @@ export function createViewHelpers(dataDir: () => string) {
     /** The App's view closed everywhere: a helper that isn't running or held lets go of its file. */
     forget(viewFile: string) {
       const helper = helpers.get(viewFile);
-      if (!helper || helper.holds > 0 || helper.child || helper.stopTimer || helper.state === "starting") return;
-      helper.unwatch?.();
-      helper.unwatch = null;
-      helper.generation += 1;
-      helpers.delete(viewFile);
+      if (!helper) return;
+      helper.forgotten = true;
+      cleanupForgotten(helper);
     },
     /** The helper's port and token, for the App's own fetches to it. */
     endpoint(viewFile: string): { port: number; token: string } | null {

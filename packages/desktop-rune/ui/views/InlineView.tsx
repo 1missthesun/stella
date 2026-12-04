@@ -67,23 +67,29 @@ function InlineViewRun({ filePath, title, source }: { filePath: string; title: s
   const bodyText = useMemo<ViewBodyText>(() => ({ ...surface.text, features: BUBBLE_FEATURES, color: bubbleText }), [surface.text, bubbleText]);
 
   // Out of sight (scrolled away, under the expanded viewer, in a hidden tab), its frames wait.
+  // An inline view that mounts already offscreen defers starting its VM until it enters view once.
   const inViewport = useChatRowVisible();
   const shown = useRetainedSurfaceActive() && !useSurfaceCovered() && inViewport;
+  const [activated, setActivated] = useState(() => shown || views.snapshot(filePath) !== null);
+  useEffect(() => {
+    if (shown && !activated) setActivated(true);
+  }, [shown, activated]);
   const shownRef = useRef(shown);
   shownRef.current = shown;
   const hold = useRef<ViewRelease | null>(null);
   useEffect(() => {
+    if (!activated) return;
     const release = views.subscribe(filePath, themeRef.current, (next) => {
       if (next.tree) rememberTree(filePath, next.tree);
       setSnapshot(next);
-    });
+    }, { shown: shownRef.current });
     if (!shownRef.current) release.setShown?.(false);
     hold.current = release;
     return () => {
       hold.current = null;
       release();
     };
-  }, [views, filePath]);
+  }, [views, filePath, activated]);
   useEffect(() => {
     hold.current?.setShown?.(shown);
   }, [shown]);

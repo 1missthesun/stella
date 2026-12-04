@@ -56,7 +56,7 @@ function ViewSurface({ filePath, shareable = true }: { filePath: string; shareab
     const hold = views.subscribe(filePath, themeRef.current, (snapshot) => {
       setLive(snapshot);
       if (snapshot.tree) noteViewScreen(filePath, themeRef.current.dark, snapshot.tree);
-    }, { app: true });
+    }, { app: true, shown: shownRef.current.live });
     if (!shownRef.current.live) hold.setShown?.(false);
     liveHold.current = hold;
     return () => {

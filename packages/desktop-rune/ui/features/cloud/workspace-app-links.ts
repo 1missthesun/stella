@@ -84,7 +84,7 @@ export function loadCloudAppPreview(
       if (!response.ok) throw new Error("Preview unavailable");
       return URL.createObjectURL(await response.blob());
     })().catch(() => {
-      previews.delete(key);
+      if (previews.get(key) === pending) previews.delete(key);
       return null;
     });
     previews.set(key, pending);

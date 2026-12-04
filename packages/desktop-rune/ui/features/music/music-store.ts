@@ -276,6 +276,11 @@ export const music = {
     makeNext();
   },
 
+  /** Something outside the app (lock screen, headphones, a call) paused or resumed the song: follow it. */
+  followPlayer(playing: boolean): void {
+    if (state.current && state.playing !== playing) set({ playing });
+  },
+
   toggle(): void {
     if (state.current) {
       set({ playing: !state.playing });

@@ -110,12 +110,113 @@ export const presignR2ProxyUrl = async (
 const stripWeakAndQuotes = (etag: string): string =>
   etag.trim().replace(/^W\//i, "").replace(/^"|"$/g, "");
 
-const ifNoneMatchMatches = (header: string | null, httpEtag: string): boolean => {
-  if (!header) return false;
+type ParsedEntityTag = { weak: boolean; opaque: string };
+
+const parseEntityTag = (raw: string): ParsedEntityTag | null => {
+  const trimmed = raw.trim();
+  const weak = trimmed.startsWith("W/") || trimmed.startsWith("w/");
+  const rest = weak ? trimmed.slice(2) : trimmed;
+  if (rest.length < 2 || !rest.startsWith('"') || !rest.endsWith('"')) return null;
+  return { weak, opaque: rest.slice(1, -1) };
+};
+
+/** Parse an HTTP entity-tag list (`*` or comma-separated quoted tags, tolerating commas inside quotes). */
+const parseEntityTagList = (header: string): { wildcard: boolean; tags: ParsedEntityTag[] } => {
   const trimmed = header.trim();
-  if (trimmed === "*") return true;
-  const target = stripWeakAndQuotes(httpEtag);
-  return trimmed.split(",").some((token) => stripWeakAndQuotes(token) === target);
+  if (trimmed === "*") return { wildcard: true, tags: [] };
+  const tags: ParsedEntityTag[] = [];
+  let inQuotes = false;
+  let start = 0;
+  for (let i = 0; i <= trimmed.length; i += 1) {
+    const ch = trimmed[i];
+    if (ch === '"') inQuotes = !inQuotes;
+    if ((ch === "," && !inQuotes) || i === trimmed.length) {
+      const parsed = parseEntityTag(trimmed.slice(start, i));
+      if (parsed) tags.push(parsed);
+      start = i + 1;
+    }
+  }
+  return { wildcard: false, tags };
+};
+
+const strongEtagMatch = (candidate: ParsedEntityTag, target: ParsedEntityTag): boolean =>
+  !candidate.weak && !target.weak && candidate.opaque === target.opaque;
+
+const weakEtagMatch = (candidate: ParsedEntityTag, target: ParsedEntityTag): boolean =>
+  candidate.opaque === target.opaque;
+
+const objectTargetTag = (object: Pick<R2Object, "httpEtag" | "etag">): ParsedEntityTag =>
+  parseEntityTag(object.httpEtag) ?? { weak: false, opaque: stripWeakAndQuotes(object.etag) };
+
+const objectLastModifiedMs = (object: Pick<R2Object, "uploaded">): number | null =>
+  object.uploaded instanceof Date && Number.isFinite(object.uploaded.getTime())
+    ? Math.floor(object.uploaded.getTime() / 1000) * 1000
+    : null;
+
+/**
+ * Evaluate RFC 9110 §13.2.2 conditional request headers in exact precedence for GET/HEAD:
+ * 1. If-Match (strong comparison) -> 412
+ * 2. If-Unmodified-Since (only when If-Match is absent) -> 412
+ * 3. If-None-Match (weak comparison) -> 304
+ * 4. If-Modified-Since (only when If-None-Match is absent) -> 304
+ */
+const evaluatePreconditions = (
+  headers: Headers,
+  object: Pick<R2Object, "httpEtag" | "etag" | "uploaded">,
+): 412 | 304 | null => {
+  const target = objectTargetTag(object);
+  const lastModifiedMs = objectLastModifiedMs(object);
+
+  const ifMatch = headers.get("if-match");
+  if (ifMatch !== null) {
+    const list = parseEntityTagList(ifMatch);
+    const matched = list.wildcard || list.tags.some((tag) => strongEtagMatch(tag, target));
+    if (!matched) return 412;
+  } else {
+    const ifUnmodifiedSince = headers.get("if-unmodified-since");
+    if (ifUnmodifiedSince !== null && lastModifiedMs !== null) {
+      const parsed = Date.parse(ifUnmodifiedSince);
+      if (Number.isFinite(parsed) && lastModifiedMs > parsed) return 412;
+    }
+  }
+
+  const ifNoneMatch = headers.get("if-none-match");
+  if (ifNoneMatch !== null) {
+    const list = parseEntityTagList(ifNoneMatch);
+    const matched = list.wildcard || list.tags.some((tag) => weakEtagMatch(tag, target));
+    if (matched) return 304;
+  } else {
+    const ifModifiedSince = headers.get("if-modified-since");
+    if (ifModifiedSince !== null && lastModifiedMs !== null) {
+      const parsed = Date.parse(ifModifiedSince);
+      if (Number.isFinite(parsed) && lastModifiedMs <= parsed) return 304;
+    }
+  }
+
+  return null;
+};
+
+/**
+ * Evaluate RFC 9110 §13.1.5 If-Range against the served representation:
+ * - Weak entity-tags never satisfy If-Range (returns false -> full 200).
+ * - Strong entity-tag must match via strong comparison.
+ * - HTTP-date must match the representation's exact Last-Modified second.
+ */
+const ifRangeMatches = (
+  header: string,
+  object: Pick<R2Object, "httpEtag" | "etag" | "uploaded">,
+): boolean => {
+  const trimmed = header.trim();
+  if (!trimmed) return false;
+  if (trimmed.startsWith("W/") || trimmed.startsWith("w/")) return false;
+  if (trimmed.startsWith('"')) {
+    const parsed = parseEntityTag(trimmed);
+    return parsed !== null && strongEtagMatch(parsed, objectTargetTag(object));
+  }
+  const lastModifiedMs = objectLastModifiedMs(object);
+  if (lastModifiedMs === null) return false;
+  const parsed = Date.parse(trimmed);
+  return Number.isFinite(parsed) && parsed === lastModifiedMs;
 };
 
 export const copyR2ProxyObject = async (
@@ -239,40 +340,96 @@ export const handleR2ProxyRoute = async (request: Request, env: unknown): Promis
     return new Response(null, { status: 200, headers });
   }
 
+  const respondBody = async (
+    object: R2ObjectBody,
+    useRange: boolean,
+  ): Promise<Response> => {
+    const headers = objectHeaders(object, disposition);
+    const range = useRange ? rangeOf(object.range, object.size) : null;
+    if (range) {
+      if (range.offset < 0 || range.offset >= object.size || range.length <= 0) {
+        await object.body.cancel().catch(() => undefined);
+        headers.set("content-range", `bytes */${object.size}`);
+        return new Response(null, { status: 416, headers });
+      }
+      headers.set("content-range", `bytes ${range.offset}-${range.offset + range.length - 1}/${object.size}`);
+      headers.set("content-length", String(range.length));
+      return new Response(object.body, { status: 206, headers });
+    }
+    headers.set("content-length", String(object.size));
+    return new Response(object.body, { status: 200, headers });
+  };
+
   if (request.method === "HEAD") {
     const head = await signer.binding.head(key);
     if (!head) return problem(404, "Not found.");
     const headers = objectHeaders(head, disposition);
-    if (ifNoneMatchMatches(request.headers.get("if-none-match"), head.httpEtag)) {
-      return new Response(null, { status: 304, headers });
-    }
+    const precondition = evaluatePreconditions(request.headers, head);
+    if (precondition !== null) return new Response(null, { status: precondition, headers });
     headers.set("content-length", String(head.size));
     return new Response(null, { status: 200, headers });
   }
-  const object = await signer.binding.get(key, {
-    range: request.headers,
-    onlyIf: request.headers,
-  });
-  if (!object) return problem(404, "Not found.");
-  const headers = objectHeaders(object, disposition);
-  if (!("body" in object) || !object.body) {
-    const preconditionFailed =
-      (request.headers.has("if-match") || request.headers.has("if-unmodified-since")) &&
-      !request.headers.has("if-none-match") &&
-      !request.headers.has("if-modified-since");
-    return new Response(null, { status: preconditionFailed ? 412 : 304, headers });
+
+  const hasRange = request.headers.has("range");
+  const ifRange = request.headers.get("if-range");
+  const hasIfMatch = request.headers.has("if-match");
+  const hasIfUnmodifiedSince = request.headers.has("if-unmodified-since");
+  const hasIfNoneMatch = request.headers.has("if-none-match");
+  const hasIfModifiedSince = request.headers.has("if-modified-since");
+  const hasAnyPrecondition = hasIfMatch || hasIfUnmodifiedSince || hasIfNoneMatch || hasIfModifiedSince;
+
+  // Fast 1-op path when no conditional headers or If-Range are present.
+  if (!hasAnyPrecondition && !(hasRange && ifRange !== null)) {
+    const object = await signer.binding.get(key, hasRange ? { range: request.headers } : undefined);
+    if (!object) return problem(404, "Not found.");
+    return await respondBody(object, hasRange);
   }
-  const range = request.headers.has("range") ? rangeOf(object.range, object.size) : null;
-  if (range) {
-    if (range.offset < 0 || range.offset >= object.size || range.length <= 0) {
-      await object.body.cancel().catch(() => undefined);
-      headers.set("content-range", `bytes */${object.size}`);
-      return new Response(null, { status: 416, headers });
+
+  // Fast 1-op path for pure If-None-Match cache revalidation without If-Range or competing preconditions.
+  if (hasIfNoneMatch && !hasIfMatch && !hasIfUnmodifiedSince && !hasIfModifiedSince && !(hasRange && ifRange !== null)) {
+    const object = await signer.binding.get(key, {
+      ...(hasRange ? { range: request.headers } : {}),
+      onlyIf: request.headers,
+    });
+    if (!object) return problem(404, "Not found.");
+    if (!("body" in object) || !object.body) {
+      return new Response(null, { status: 304, headers: objectHeaders(object, disposition) });
     }
-    headers.set("content-range", `bytes ${range.offset}-${range.offset + range.length - 1}/${object.size}`);
-    headers.set("content-length", String(range.length));
-    return new Response(object.body, { status: 206, headers });
+    return await respondBody(object as R2ObjectBody, hasRange);
   }
-  headers.set("content-length", String(object.size));
-  return new Response(object.body, { status: 200, headers });
+
+  // Full RFC 9110 evaluation (mixed preconditions, If-Match / If-Unmodified-Since, or Range + If-Range):
+  // inspect metadata first, evaluate exact precedence, then pin GET to the verified ETag so two
+  // revisions can never be spliced across a Range + If-Range download resume.
+  let meta = await signer.binding.head(key);
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    if (!meta) return problem(404, "Not found.");
+    const precondition = evaluatePreconditions(request.headers, meta);
+    if (precondition !== null) {
+      return new Response(null, { status: precondition, headers: objectHeaders(meta, disposition) });
+    }
+    const useRange = hasRange && (ifRange === null || ifRangeMatches(ifRange, meta));
+    const pinnedEtag = stripWeakAndQuotes(meta.etag);
+    const object = await signer.binding.get(key, {
+      ...(useRange ? { range: request.headers } : {}),
+      onlyIf: { etagMatches: pinnedEtag },
+    });
+    if (!object) return problem(404, "Not found.");
+    if ("body" in object && object.body) {
+      return await respondBody(object as R2ObjectBody, useRange);
+    }
+    // Object rotated between HEAD and pinned GET: re-evaluate all preconditions and If-Range against
+    // the new revision returned by R2 so we never return a 206 spliced from a different revision.
+    meta = object;
+  }
+  // If the object rotated twice concurrently, re-evaluate preconditions once more and serve un-ranged 200
+  // (never splicing ranges across a rotating object).
+  if (!meta) return problem(404, "Not found.");
+  const finalPrecondition = evaluatePreconditions(request.headers, meta);
+  if (finalPrecondition !== null) {
+    return new Response(null, { status: finalPrecondition, headers: objectHeaders(meta, disposition) });
+  }
+  const fallback = await signer.binding.get(key);
+  if (!fallback) return problem(404, "Not found.");
+  return await respondBody(fallback, false);
 };

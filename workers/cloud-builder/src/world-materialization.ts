@@ -187,7 +187,21 @@ export const worldMaterializationCommand = (args: {
     `rm -f -- ${shellQuote(restore.pid)} ${shellQuote(restore.ready)} ${shellQuote(restore.seed)} ${shellQuote(restore.pending)} ${shellQuote(restore.failed)}`,
     `rm -f -- ${shellQuote(index)}`,
     "t_wipe=$(date +%s%3N)",
-    `curl --fail --silent --show-error --dump-header "$headers" -H ${shellQuote(`Authorization: Bearer ${args.capability}`)} ${shellQuote(deferredExportUrl(args.exportUrl))} | ${IN_TOOL_TREE} /usr/bin/tar -x -f - -C "$root" --no-same-owner --preserve-permissions`,
+    // A workspace that cannot reach Stella (a network outage in the container, a deploy) fails each try fast and
+    // tries again here, about 8 minutes in all, instead of one 3.5-minute connect wait per restore attempt. Nothing
+    // of a failed try is kept: the tree is emptied before the next.
+    `fetch_tree() { curl --fail --silent --show-error --connect-timeout 10 --speed-limit 1024 --speed-time 60 --dump-header "$headers" -H ${shellQuote(`Authorization: Bearer ${args.capability}`)} ${shellQuote(deferredExportUrl(args.exportUrl))} | ${IN_TOOL_TREE} /usr/bin/tar -x -f - -C "$root" --no-same-owner --preserve-permissions; codes=("\${PIPESTATUS[@]}"); [ "\${codes[0]}" = 0 ] && [ "\${codes[1]}" = 0 ]; }`,
+    // Retried: no connection, timeouts, a stalled or cut transfer, and a server or gateway error. Anything else (a
+    // refused capability, a bad archive) fails at once.
+    `transient() { case "\${codes[0]}" in 5|6|7|18|28|35|52|55|56) return 0;; 22) grep -qE '^HTTP/[0-9.]+ (5[0-9][0-9]|429|408)' "$headers";; *) return 1;; esac; }`,
+    "tries=0",
+    "until fetch_tree; do",
+    "tries=$((tries + 1))",
+    'if [ "$tries" -ge 16 ] || ! transient; then exit 1; fi',
+    'echo "The workspace download failed (try $tries); trying again." >&2',
+    'pause=$((1 << tries)); [ "$pause" -gt 30 ] && pause=30; sleep "$pause"',
+    "in_world_root rm -rf || { in_world_root chmod -R u+rwX && in_world_root rm -rf; }",
+    "done",
     "t_tar=$(date +%s%3N)",
     // Large files come after the archive, straight from R2.
     `deferred=/workspace/.world-deferred.json`,

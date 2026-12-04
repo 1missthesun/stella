@@ -201,6 +201,21 @@ export const releaseTimeLabel = (
 export const stellaReleases: readonly StellaRelease[] = [
   {
     date: "2026-12-03",
+    release: 81,
+    title: "Long Claude Code chats keep going, and smarter fallbacks",
+    summary: "Long chats on Claude Code hand off in the background before they fill up, chats fall back to the computers you use most, and the desktop feels lighter.",
+    tags: ["Fixes", "Improvements"],
+    highlights: [
+      "Long chats on Claude Code no longer stall while the conversation is compacted. Stella hands off in the background first.",
+      "When a computer you picked is offline, Stella tries the computers you picked recently, then any online one, and the cloud only when none is online.",
+      "Show Stella, attachments, and the activity board use far less CPU and memory, and Stella starts faster.",
+    ],
+    more: [
+      "stella.sh/chat opens faster.",
+    ],
+  },
+  {
+    date: "2026-12-03",
     at: "2026-12-04T04:08:49Z",
     release: 80,
     title: "Faster everywhere, and pasted images that just work",

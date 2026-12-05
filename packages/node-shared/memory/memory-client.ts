@@ -15,6 +15,8 @@ export const MEMORY_SYNC_MAX_BYTES = 512 * 1024;
 /** Every agent memory sync starts to merge a conflict has a thread id starting with this. */
 export const MEMORY_MERGE_AGENT_PREFIX = "memory-merge-";
 export const MEMORY_LIST_MAX_FILES = 500;
+/** The most files under memories/ an account keeps in sync: the cloud refuses a new one past it, and every computer syncs up to it. */
+export const MEMORY_SYNC_MAX_FILES = 2_000;
 
 const MAX_PATH_CHARS = 240;
 const MAX_SEGMENT_CHARS = 96;
@@ -222,6 +224,9 @@ const kib = (bytes: number): string =>
 
 export const memorySyncTooLargeMessage = (path: string, bytes: number): string =>
   `${path} is ${kib(bytes)}; memory files over ${kib(MEMORY_SYNC_MAX_BYTES)} don't sync to the cloud or the user's other computers, so it stays on this one.`;
+
+export const memorySyncTooManyMessage = (path: string): string =>
+  `${path} wasn't added to the account's memory: it already holds ${MEMORY_SYNC_MAX_FILES.toLocaleString("en-US")} memory files, the most that sync across the user's devices.`;
 
 const residentRank = (path: string): number =>
   path === MAIN_MEMORY_RELATIVE_PATH ? 0 : path === RULES_MEMORY_RELATIVE_PATH ? 1 : 2;

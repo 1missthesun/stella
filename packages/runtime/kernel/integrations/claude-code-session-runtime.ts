@@ -3912,6 +3912,11 @@ class ClaudeCodeSessionRuntime {
     if (processState.closed || processState.child.stdin.destroyed) {
       throw new ClaudeCodeProcessEndedError("Claude Code stream is closed.");
     }
+    // Stopped while the process was being prepared: the prompt is never written, and the process stays idle.
+    if (request.abortSignal?.aborted) {
+      const reason: unknown = request.abortSignal.reason;
+      throw reason instanceof Error ? reason : new Error("Claude Code run aborted.");
+    }
     return await new Promise<ClaudeCodeStepResult>((resolve, reject) => {
       const pending: PendingStep = {
         request,

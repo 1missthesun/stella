@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
 import { markEmailSeen } from "@/features/email/email-unseen";
-import { useEmailFeature } from "@/features/email/email-feature";
 import { useDisplayPanelOpen } from "@/features/workspace-display/tab-store";
 import { useAuthSessionState } from "@/global/auth/hooks/use-auth-session-state";
 import { backendClient } from "@/platform/backend/backend-client";
@@ -14,11 +13,7 @@ import { lazyScreen, useLazyReady } from "../../kit/lazy";
 const EmailWorkspace = lazyScreen(() => import("./EmailWorkspace"), (module) => module.EmailWorkspace);
 
 /** desktop-ui's `EmailSection`: the sign-in, connect, reconnect and turn-on gates, then the workspace. */
-export function EmailSection({ active }: { active: boolean }) {
-  return useEmailFeature() ? <EmailSectionBody active={active} /> : null;
-}
-
-function EmailSectionBody({ active: selected }: { active: boolean }) {
+export function EmailSection({ active: selected }: { active: boolean }) {
   const panelOpen = useDisplayPanelOpen();
   const active = selected && panelOpen;
   const { t } = useI18n();

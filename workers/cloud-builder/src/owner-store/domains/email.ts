@@ -16,7 +16,6 @@ import {
   type EmailPageUpdate,
 } from "@stella/contracts/email-page";
 import type { OwnerSnapshot } from "@stella/contracts/turn-plane/owner-snapshot";
-import { emailFeatureOnFor } from "@stella/contracts/email-feature";
 import { GoogleApiError, gmailFetcher, type Fetcher } from "../../integrations/google.js";
 import {
   addressEntries,
@@ -3463,7 +3462,7 @@ const changed = async (ctx: OwnerContext, payload: unknown): Promise<{ ok: true 
 const connectedAccounts = (db: OwnerDbReader): string[] =>
   enabled(db) ? db.all<{ email: string }>("SELECT email FROM email_accounts ORDER BY created_at").map((row) => row.email) : [];
 
-const runningEmailDomain = {
+export const emailDomain = {
   name: "email",
   migrations: [
     EMAIL_MIGRATION,
@@ -3499,6 +3498,11 @@ const runningEmailDomain = {
     },
   },
   views: {
+    // Desktops from before Nov 12 still ask before showing Email; it is on for everyone.
+    "email.available": {
+      parse: empty(),
+      read: () => ({ available: true }),
+    },
     "email.page": {
       parse: empty(),
       read: (ctx) => pageState(ctx),
@@ -3593,39 +3597,5 @@ const runningEmailDomain = {
   },
 } satisfies OwnerDomain;
 
-const unavailable = (): never => {
-  throw new RpcError("NOT_FOUND", "Email isn't available.");
-};
-
-type LooseCall = { handler: (ctx: OwnerContext, args: unknown) => unknown };
-type LooseView = { parse: unknown; read: (ctx: OwnerViewContext, args: unknown) => unknown };
-
-const gateEmailDomain = (domain: typeof runningEmailDomain): OwnerDomain => {
-  const on = (value: unknown): boolean => emailFeatureOnFor(value);
-  const calls: Record<string, LooseCall> = {};
-  for (const [name, def] of Object.entries(domain.calls as unknown as Record<string, LooseCall>)) {
-    calls[name] = { ...def, handler: (ctx, args) => (on(ctx.env) ? def.handler(ctx, args) : unavailable()) };
-  }
-  const views: Record<string, LooseView> = {
-    "email.available": { parse: empty(), read: (ctx) => ({ available: on(ctx.env) }) },
-    "email.accounts": { parse: empty(), read: (ctx) => (on(ctx.env) ? domain.views["email.accounts"].read(ctx) : { accounts: [] }) },
-  };
-  for (const [name, def] of Object.entries(domain.views as unknown as Record<string, LooseView>)) {
-    if (views[name]) continue;
-    views[name] = { ...def, read: (ctx, args) => (on(ctx.env) ? def.read(ctx, args) : unavailable()) };
-  }
-  const internal: Record<string, InternalDef> = {};
-  for (const [name, run] of Object.entries(domain.internal as Record<string, InternalDef>)) {
-    internal[name] = (ctx, args) =>
-      on(ctx.env) ? run(ctx, args) : name === "email.changed" ? { ok: true } : name === "email.connected" ? { accounts: [] } : unavailable();
-  }
-  const jobs: Record<string, JobDef> = {};
-  for (const [name, def] of Object.entries(domain.jobs as Record<string, JobDef>)) {
-    jobs[name] = { ...def, run: (ctx, payload) => (on(ctx.env) ? def.run(ctx, payload) : undefined) };
-  }
-  return { ...domain, calls, views, internal, jobs } as unknown as OwnerDomain;
-};
-
-export const emailDomain = gateEmailDomain(runningEmailDomain);
 
 export type { EmailCalls };

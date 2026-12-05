@@ -14,7 +14,6 @@ import type { DisplayTabKind } from "@/features/workspace-display/types";
 import { DisplayTabIcon } from "../../features/workspace-display/icons";
 import { LibraryRows } from "../../apps/LibraryRows";
 import { BUILT_IN_APPS } from "../../apps/built-in-apps";
-import { useEmailFeature } from "@/features/email/email-feature";
 import { useT } from "@/shared/i18n";
 import { openIndexedView } from "../../apps/open-indexed-view";
 import { useIndexedViews, viewKindOf } from "../../apps/view-kind";
@@ -268,9 +267,7 @@ function AppsPopoverBody({ onClose }: { onClose: () => void }) {
   const { tabs: displayItems } = useDisplayTabList();
   const tray = useMinimizedTray();
   const tr = useT();
-  const emailOn = useEmailFeature();
   const activeSection = useActiveSidebarSection();
-  const builtIns = BUILT_IN_APPS.filter((app) => app.section !== "email" || emailOn);
 
   const openPath = useMemo(() => {
     const active = displayItems.find((d) => d.id === viewer.fileId);
@@ -323,7 +320,7 @@ function AppsPopoverBody({ onClose }: { onClose: () => void }) {
         }}
       />
       <col w="full" maxH={320} scrollY gap={1}>
-        {builtIns.map((app) => (
+        {BUILT_IN_APPS.map((app) => (
           <PopoverItem
             key={app.section}
             id={`dock-built-in-${app.section}`}

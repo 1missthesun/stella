@@ -20,7 +20,6 @@ import { attachedFilesText } from "../prompt-context.js";
 import { formatMessageRefTag } from "@stella/contracts/reply-refs";
 import { buildCloudSkillsBlock } from "../cloud-skills.js";
 import { unwrapRpc } from "../owner-store/errors.js";
-import { emailFeatureOnFor } from "@stella/contracts/email-feature";
 import {
   isSlackConversationId,
   renderSlackSystemPrompt,
@@ -967,7 +966,7 @@ export abstract class OrchestratorRunTurn extends OrchestratorCliTurn {
       args.canonicalPromptsWork,
       args.destinationsWork,
       import("../pi-runtime.js"),
-      slackTurn || !emailFeatureOnFor(this.env)
+      slackTurn
         ? null
         : this.ownerGate(turn.ownerId)
             .ownerInternal({ name: "email.connected", args: {}, ownerGeneration: turn.ownerGeneration })

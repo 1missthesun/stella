@@ -63,7 +63,6 @@
     "STELLA_WEBSITE_URL": "https://stella-website-dev.fromyou.workers.dev",
     "TURNSTILE_SITE_KEY": "0x4AAAAAAElT6LwLa_VHN9Qq",
     "GMAIL_PUSH_TOPIC": "projects/fromyou-468223/topics/stella-gmail-dev",
-    "EMAIL_FEATURE": "1",
     "TELEMETRY_ENVIRONMENT": "development",
     "TURN_TIMEOUT_MS": "900000",
     "SANDBOX_IDLE_TIMEOUT_MS": "600000",

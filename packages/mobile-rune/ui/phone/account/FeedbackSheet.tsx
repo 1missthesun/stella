@@ -130,7 +130,7 @@ function FeedbackForm({ insets, onClose }: { insets: PhoneInsets; onClose: () =>
               {...field("message")}
             />
             {text ? null : (
-              <text absolute={{ left: field.px, top: field.py, right: field.px }} {...F.input} color={c.textMuted} inert>
+              <text absolute={{ left: field("message").px, top: field("message").py, right: field("message").px }} {...F.input} color={c.textMuted} inert>
                 {t("shell.sidebar.feedback.placeholder")}
               </text>
             )}

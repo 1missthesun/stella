@@ -23,6 +23,19 @@ import {
 import { contentTypeFor } from "../../device-files/linked-file-publisher.js";
 import type { ToolContext, ToolDefinition, ToolResult } from "../types.js";
 
+/**
+ * A stopped code cell aborts its nested tools' signal. A transfer checks it at
+ * every step and right before it commits (asking the drive to finalize, or
+ * moving the verified file into place), so a stopped transfer never publishes.
+ * Once the commit itself is under way it is left to finish: aborting it then
+ * could leave the change made with nobody told.
+ */
+const stopIfCancelled = (signal: AbortSignal | undefined): void => {
+  if (signal?.aborted) {
+    throw signal.reason instanceof Error ? signal.reason : new Error("The transfer was stopped.");
+  }
+};
+
 export type DriveTransferToolOptions = {
   getCloudBackendAuth?: () => { baseUrl: string; authToken: string } | null;
 };
@@ -78,7 +91,11 @@ const isNotFound = (error: unknown): boolean =>
   typeof error === "object" && error !== null && (error as { code?: unknown }).code === "NOT_FOUND";
 
 /** `name`, else `name (2).ext`, `name (3).ext` … : the first name at the top of the user's Drive that holds no file yet. */
-const freeUserDrivePath = async (client: BackendClient, fileName: string): Promise<string> => {
+const freeUserDrivePath = async (
+  client: BackendClient,
+  fileName: string,
+  signal: AbortSignal | undefined,
+): Promise<string> => {
   const name = userFileName(fileName);
   const dot = name.lastIndexOf(".");
   const stem = dot > 0 ? name.slice(0, dot) : name;
@@ -86,7 +103,7 @@ const freeUserDrivePath = async (client: BackendClient, fileName: string): Promi
   for (let attempt = 1; attempt <= 50; attempt += 1) {
     const candidate = attempt === 1 ? name : `${stem} (${attempt})${extension}`;
     try {
-      await client.call("drive.fileUrl", { path: candidate });
+      await client.call("drive.fileUrl", { path: candidate }, signal ? { signal } : {});
     } catch (error) {
       if (isNotFound(error)) return candidate;
       throw error;
@@ -132,6 +149,7 @@ const stageAndHashLocalFile = async (
   filePath: string,
   stageDir: string,
   maxBytes: number,
+  signal: AbortSignal | undefined,
 ): Promise<{ stagingPath: string; sha256: string; sizeBytes: number }> => {
   await fs.mkdir(stageDir, { recursive: true, mode: 0o700 });
   const stagingPath = path.join(stageDir, `.${randomUUID()}.stage`);
@@ -156,6 +174,7 @@ const stageAndHashLocalFile = async (
         },
       }),
       createWriteStream(stagingPath, { flags: "wx", mode: 0o600 }),
+      ...(signal ? [{ signal }] : []),
     );
     const stagedStat = await fs.stat(stagingPath);
     if (!stagedStat.isFile() || stagedStat.size !== sizeBytes) {
@@ -251,7 +270,8 @@ export const createDriveTransferTools = (
       },
       required: ["path"],
     },
-    execute: async (args, context) => {
+    execute: async (args, context, extras) => {
+      const signal = extras?.signal;
       const input = (args ?? {}) as { path?: unknown; drivePath?: unknown; forUser?: unknown };
       const forUser = input.forUser === true;
       if (typeof input.path !== "string" || !input.path.trim()) {
@@ -301,7 +321,7 @@ export const createDriveTransferTools = (
           // Stream and hash the source file once into a private read-only staging
           // snapshot, so every PUT transmits the exact bytes that were hashed even
           // if the source path changes concurrently.
-          const staged = await stageAndHashLocalFile(localPath, stageDir, MAX_TRANSFER_BYTES);
+          const staged = await stageAndHashLocalFile(localPath, stageDir, MAX_TRANSFER_BYTES, signal);
           stagingPath = staged.stagingPath;
           if (staged.sizeBytes !== stat.size) {
             return failure(
@@ -311,14 +331,21 @@ export const createDriveTransferTools = (
           const sha256 = staged.sha256;
           let record: { path: string; name: string; sizeBytes: number; contentType: string; updatedAt: number } | null = null;
           for (let attempt = 1; attempt <= 5 && !record; attempt += 1) {
+            stopIfCancelled(signal);
             const drivePath =
-              transferPath ?? requestedDrivePath ?? (await freeUserDrivePath(client, path.basename(localPath)));
-            const prepared = await client.call("drive.prepareUpload", {
-              path: drivePath,
-              sizeBytes: stat.size,
-              contentType,
-              ...(autoNamed ? { ifAbsent: true } : {}),
-            });
+              transferPath ??
+              requestedDrivePath ??
+              (await freeUserDrivePath(client, path.basename(localPath), signal));
+            const prepared = await client.call(
+              "drive.prepareUpload",
+              {
+                path: drivePath,
+                sizeBytes: stat.size,
+                contentType,
+                ...(autoNamed ? { ifAbsent: true } : {}),
+              },
+              signal ? { signal } : {},
+            );
             const body = await fileUploadBody(
               staged.stagingPath,
               staged.sizeBytes,
@@ -329,10 +356,14 @@ export const createDriveTransferTools = (
               contentType: prepared.contentType,
               body,
               label: `Uploading ${drivePath}`,
+              signal,
             });
             if (!response.ok) {
               return failure(`Uploading ${drivePath} failed (${response.status}).`);
             }
+            // The commit point: a stop that came before it saves nothing; once asked,
+            // the drive finishes the save whatever happens to this cell.
+            stopIfCancelled(signal);
             const finalized = await client.call("drive.finalizeUpload", {
               path: prepared.path,
               uploadId: prepared.uploadId,
@@ -357,7 +388,8 @@ export const createDriveTransferTools = (
             return failure(
               `The drive recorded ${record.sizeBytes} bytes for ${record.path}, but ${staged.sizeBytes} were sent.`,
             );
-          }          const expiresAt = forUser ? null : record.updatedAt + DRIVE_TRANSFER_RETENTION_MS;
+          }
+          const expiresAt = forUser ? null : record.updatedAt + DRIVE_TRANSFER_RETENTION_MS;
           const details = {
             drivePath: record.path,
             name: record.name,
@@ -411,7 +443,8 @@ export const createDriveTransferTools = (
       },
       required: ["drivePath"],
     },
-    execute: async (args, context) => {
+    execute: async (args, context, extras) => {
+      const signal = extras?.signal;
       const input = (args ?? {}) as {
         drivePath?: unknown;
         path?: unknown;
@@ -434,20 +467,25 @@ export const createDriveTransferTools = (
       }
       const overwrite = input.overwrite === true;
       return withClient(options, async (client) => {
-        const file = await client.call("drive.fileUrl", { path: drivePath });
+        const file = await client.call("drive.fileUrl", { path: drivePath }, signal ? { signal } : {});
         if (file.sizeBytes > MAX_TRANSFER_BYTES) {
           return failure(
             `${file.path} is ${file.sizeBytes} bytes, over the ${MAX_TRANSFER_BYTES}-byte limit for one drive transfer.`,
           );
         }
+        const fileName = path.basename(file.name) || "download";
+        // Without a path the file goes into ~/Downloads, made as a folder when it isn't
+        // there yet; only a path the caller gave may name the file itself.
         const requested =
           typeof input.path === "string" && input.path.trim()
             ? resolveLocalPath(input.path, context)
-            : path.join(homedir(), "Downloads");
-        const requestedStat = await fs.stat(requested).catch(() => null);
-        const destination = requestedStat?.isDirectory()
-          ? path.join(requested, path.basename(file.name) || "download")
-          : requested;
+            : null;
+        const requestedStat = requested ? await fs.stat(requested).catch(() => null) : null;
+        const destination = !requested
+          ? path.join(homedir(), "Downloads", fileName)
+          : requestedStat?.isDirectory()
+            ? path.join(requested, fileName)
+            : requested;
         if (!overwrite && (await exists(destination))) {
           return failure(
             `${destination} already exists. Pass overwrite: true to replace it, or choose another path.`,
@@ -458,7 +496,7 @@ export const createDriveTransferTools = (
           fetch,
           file.url,
           {},
-          { label: `Downloading ${file.path}`, idleMs: REQUEST_BUDGET_MS.transferIdle },
+          { label: `Downloading ${file.path}`, idleMs: REQUEST_BUDGET_MS.transferIdle, signal },
         );
         if (!response.ok || !response.body) {
           return failure(
@@ -486,6 +524,7 @@ export const createDriveTransferTools = (
               },
             }),
             createWriteStream(temporary, { flags: "wx" }),
+            ...(signal ? [{ signal }] : []),
           );
           const sha256 = hash.digest("hex");
           if (sizeBytes !== file.sizeBytes) {
@@ -498,6 +537,8 @@ export const createDriveTransferTools = (
               `sha256 mismatch: expected ${expected}, received ${sha256}`,
             );
           }
+          // The commit point: a stop that came before it leaves the destination untouched.
+          stopIfCancelled(signal);
           if (overwrite) {
             await fs.rename(temporary, destination);
           } else {

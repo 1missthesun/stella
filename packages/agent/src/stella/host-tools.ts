@@ -285,7 +285,8 @@ const register = (role: StellaToolRole, spec: StellaToolSpec, host: StellaToolHo
               // A refusal (a thrown error) leaves no output, only its error diagnostic: that is the reason the cell gets.
               const reasons = nested.diagnostics.filter((note) => note.severity === "error").map((note) => note.message);
               const text = [...new Set([shown, ...reasons].map((part) => part.trim()).filter(Boolean))].join("\n");
-              return { text: text || `${name} failed.`, isError: true };
+              const notes = nested.diagnostics.map((note) => note.message.trim()).filter(Boolean).join("\n");
+              return { text: text || notes || `${name} failed.`, isError: true };
             }
             const text = shown || (value === undefined ? nested.diagnostics.map((note) => note.message).join("\n") : "");
             return { text, isError: false };

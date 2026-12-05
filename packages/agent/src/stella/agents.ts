@@ -2667,12 +2667,12 @@ export function stellaAgents(host: StellaAgentsHost) {
   const sendMessage = defineTool({
     name: "send_message",
     description:
-      'Message an agent or session by thread_id, or "stella". It reads the message before its next step, busy or not. To an agent you started it is an instruction: it steers it, or resumes it if finished or stopped, and its next report comes back to you. To anyone else it is a note from you that they can answer. Delivery is not completion. A message to an agent whose computer is reconnecting waits for it; one whose computer is offline is refused after a few seconds and nothing is queued: run the work somewhere else, or tell the user it has to wait until that computer is back on. With destination, an agent you started whose computer is offline or unavailable continues there instead, with its history: its conversation moves, while its working folder\'s files, unpushed work and running processes stay on the old computer. With model, an agent you started runs on that model or engine from now on, keeping its conversation; a run on its way is interrupted and continues with this message.',
+      'Message an agent or session by thread_id, or "stella". It reads the message before its next step, busy or not. To an agent you started it is an instruction: it steers it, or resumes it if finished or stopped, and its next report comes back to you. To anyone else it is a note from you that they can answer. Delivery is not completion. A message to an agent whose computer is reconnecting waits for it; one whose computer is offline is refused after a few seconds and nothing is queued: run the work somewhere else, or tell the user it has to wait until that computer is back on. With destination, an agent you started whose computer is offline or unavailable continues there instead, with its history: its conversation moves, but its working folder\'s files, unpushed work and running processes are not transferred, so check the old computer before redoing that work. With model, an agent you started runs on that model or engine from now on, keeping its conversation; a run on its way is interrupted and continues with this message.',
     parameters: obj({
       thread_id: str({ description: 'A thread_id from agent_status, or "stella".' }),
       message: str({ description: "The message. To your own agent, only what is new." }),
       destination: opt(
-        str({ description: 'Optional: "cloud" or a device_id. The agent continues there with its conversation and this message as its instruction; its files and processes stay where they were.' }),
+        str({ description: 'Optional: "cloud" or a device_id. The agent continues there with its conversation and this message as its instruction; its files and processes are not transferred.' }),
       ),
       model: opt(
         str({
@@ -3639,7 +3639,7 @@ export function stellaAgents(host: StellaAgentsHost) {
   const stopAgent = defineTool({
     name: "stop_agent",
     description:
-      "Pause or stop an agent at once, with every agent it started, wherever they run. Its conversation and its folder's files are kept, on the computer it ran on, and it sends no report; a later send_message resumes it where it was.",
+      "Pause or stop an agent at once, with every agent it started, wherever they run. It sends no report; its conversation is kept, and a later send_message resumes it where it was. Processes it had running stop, and its files stay on the computer it ran on (a cloud workspace can lose its latest unsaved edits).",
     parameters: obj({
       thread_id: str({ description: "The agent's thread_id." }),
     }),

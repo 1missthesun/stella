@@ -44,10 +44,12 @@
 #include <deque>
 #include <functional>
 #include <map>
+#include <exception>
 #include <set>
 #include <memory>
 #include <future>
 #include <mutex>
+#include <new>
 #include <string>
 #include <thread>
 #include <vector>
@@ -5254,91 +5256,155 @@ static vector<string> changedFiles() {
 }
 
 // The shared sequences (source_keeper.h) run through this launcher: git, the install key, files and its log.
+// No exception leaves a hook into C: each hook's whole body is guarded, and what stopped it becomes the
+// step's error, a fixed text when even that can't be kept (no memory left).
 static thread_local string tSkError;
+static thread_local const char *tSkFixedError; // in place of tSkError when it couldn't be kept
 
-static char *mallocCopy(const string &s) {
-    char *out = (char *)malloc(s.size() + 1);
-    if (!out) abort();
-    memcpy(out, s.data(), s.size());
-    out[s.size()] = 0;
+static void skError(const char *message) noexcept {
+    try {
+        tSkError = message;
+        tSkFixedError = nullptr;
+    } catch (...) {
+        tSkFixedError = "out of memory";
+    }
+}
+
+// In a hook's catch (...): what it caught, as the step's error.
+static void skCaught() noexcept {
+    try {
+        throw;
+    } catch (const LauncherError &e) {
+        skError(e.message.c_str());
+    } catch (const std::bad_alloc &) {
+        tSkFixedError = "out of memory";
+    } catch (const std::exception &e) {
+        skError(e.what());
+    } catch (...) {
+        tSkFixedError = "the launcher stopped the step";
+    }
+}
+
+template <typename R, typename Body> static R guarded(R failed, Body body) noexcept {
+    try {
+        return body();
+    } catch (...) {
+        skCaught();
+        return failed;
+    }
+}
+
+template <typename Body> static void guardedVoid(Body body) noexcept {
+    try {
+        body();
+    } catch (...) {
+        skCaught();
+    }
+}
+
+// A malloc'd copy C takes (and frees); no memory for it fails the hook.
+static char *cCopy(const char *data, size_t size) {
+    char *out = (char *)malloc(size + 1);
+    if (!out) throw std::bad_alloc();
+    memcpy(out, data, size);
+    out[size] = 0;
     return out;
 }
 
-static void hostFail(const SkHost *, const char *message) { tSkError = message; }
-static const char *hostError(const SkHost *) { return tSkError.c_str(); }
+static char *cCopy(const string &s) { return cCopy(s.data(), s.size()); }
+
+static void hostFail(const SkHost *, const char *message) { skError(message); }
+static const char *hostError(const SkHost *) { return tSkFixedError ? tSkFixedError : tSkError.c_str(); }
 
 static int hostGit(const SkHost *, const char *const *args, const char *const *env, SkRun *out) {
-    vector<string> argv;
-    vector<std::pair<wstring, wstring>> extra;
-    for (size_t i = 0; args[i]; i++) argv.push_back(args[i]);
-    for (size_t i = 0; env && env[i]; i++) {
-        const char *eq = strchr(env[i], '=');
-        if (eq) extra.emplace_back(wide(string(env[i], eq - env[i])), wide(eq + 1));
-    }
-    try {
+    return guarded(-1, [&] {
+        vector<string> argv;
+        vector<std::pair<wstring, wstring>> extra;
+        for (size_t i = 0; args[i]; i++) argv.push_back(args[i]);
+        for (size_t i = 0; env && env[i]; i++) {
+            const char *eq = strchr(env[i], '=');
+            if (eq) extra.emplace_back(wide(string(env[i], eq - env[i])), wide(eq + 1));
+        }
         if (!gGit) fail("git is not set up yet.");
         CmdResult r = gGit->raw(argv, P.app(), extra);
+        // The output can be a whole file (cat-file): it goes as soon as C has its copy. A copy that
+        // can't be made fails the hook (sk_git_raw frees what was handed over).
         out->code = (int)r.code;
-        out->out = mallocCopy(r.out);
+        out->out = cCopy(r.out);
         out->out_len = r.out.size();
-        out->err = mallocCopy(r.err);
+        string().swap(r.out);
+        out->err = cCopy(r.err);
         return 0;
-    } catch (const LauncherError &e) {
-        tSkError = e.message;
-        return -1;
-    }
+    });
 }
 
 static char *hostSign(const SkHost *, const char *tree) {
-    try {
+    return guarded<char *>(nullptr, [&] {
         if (!gSigner) fail("Stella's signing key couldn't be read or made.");
-        return mallocCopy(gSigner->signature(tree));
-    } catch (const LauncherError &e) {
-        tSkError = e.message;
-        return nullptr;
-    }
+        return cCopy(gSigner->signature(tree));
+    });
 }
 
-static int hostVerify(const SkHost *, const char *tree, const char *note) { return gSigner && gSigner->verify(tree, note); }
-static void hostLog(const SkHost *, const char *line) { LOG("%s", line); }
-static void hostProgress(const SkHost *, const char *status, double from, double to) { progress(status, from, to); }
+static int hostVerify(const SkHost *, const char *tree, const char *note) {
+    return guarded(0, [&] { return gSigner && gSigner->verify(tree, note) ? 1 : 0; });
+}
+
+static void hostLog(const SkHost *, const char *line) {
+    guardedVoid([&] { LOG("%s", line); });
+}
+
+static void hostProgress(const SkHost *, const char *status, double from, double to) {
+    guardedVoid([&] { progress(status, from, to); });
+}
 
 static char *hostRead(const SkHost *, const char *path, size_t *len) {
-    string text;
-    if (!readFile(wide(path), text)) return nullptr;
-    *len = text.size();
-    return mallocCopy(text);
+    return guarded<char *>(nullptr, [&]() -> char * {
+        string text;
+        if (!readFile(wide(path), text)) return nullptr;
+        *len = text.size();
+        return cCopy(text);
+    });
 }
 
 static int hostWrite(const SkHost *, const char *path, const char *data, size_t len) {
-    if (writeFileAtomic(wide(path), string(data, len))) return 0;
-    tSkError = format("%lu", GetLastError());
-    return -1;
+    return guarded(-1, [&] {
+        if (writeFileAtomic(wide(path), string(data, len))) return 0;
+        skError(format("%lu", GetLastError()).c_str());
+        return -1;
+    });
 }
 
 // MoveFileEx and DeleteFile semantics stay this launcher's own: a read-only file goes too.
 static int hostRemove(const SkHost *, const char *path) {
-    wstring file = wide(path);
-    SetFileAttributesW(file.c_str(), FILE_ATTRIBUTE_NORMAL);
-    if (DeleteFileW(file.c_str())) return 0;
-    DWORD error = GetLastError();
-    if (error == ERROR_FILE_NOT_FOUND) return 1;
-    tSkError = format("%lu", error);
-    return -1;
+    return guarded(-1, [&] {
+        wstring file = wide(path);
+        SetFileAttributesW(file.c_str(), FILE_ATTRIBUTE_NORMAL);
+        if (DeleteFileW(file.c_str())) return 0;
+        DWORD error = GetLastError();
+        if (error == ERROR_FILE_NOT_FOUND) return 1;
+        skError(format("%lu", error).c_str());
+        return -1;
+    });
 }
 
-static int hostRemoveDir(const SkHost *, const char *path) { return RemoveDirectoryW(wide(path).c_str()) ? 0 : -1; }
+static int hostRemoveDir(const SkHost *, const char *path) {
+    return guarded(-1, [&] { return RemoveDirectoryW(wide(path).c_str()) ? 0 : -1; });
+}
 
 static int hostFileKind(const SkHost *, const char *path) {
-    DWORD attributes = GetFileAttributesW(wide(path).c_str());
-    if (attributes == INVALID_FILE_ATTRIBUTES) return SK_FILE_NONE;
-    return attributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT) ? SK_FILE_OTHER : SK_FILE_REGULAR;
+    return guarded((int)SK_FILE_NONE, [&] {
+        DWORD attributes = GetFileAttributesW(wide(path).c_str());
+        if (attributes == INVALID_FILE_ATTRIBUTES) return (int)SK_FILE_NONE;
+        return (int)(attributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT) ? SK_FILE_OTHER : SK_FILE_REGULAR);
+    });
 }
 
 static int hostCopy(const SkHost *, const char *from, const char *to) {
-    if (CopyFileW(wide(from).c_str(), wide(to).c_str(), FALSE)) return 0;
-    tSkError = format("%lu", GetLastError());
-    return -1;
+    return guarded(-1, [&] {
+        if (CopyFileW(wide(from).c_str(), wide(to).c_str(), FALSE)) return 0;
+        skError(format("%lu", GetLastError()).c_str());
+        return -1;
+    });
 }
 
 static double hostNowMs(const SkHost *) { return (double)time(nullptr) * 1000; }
@@ -5348,47 +5414,53 @@ static void noteReturnedFrom(const string &head);
 static void forgetDeps();
 
 static char *hostFetchPublished(const SkHost *) {
-    try {
-        return mallocCopy(fetchPublished());
-    } catch (const LauncherError &e) {
-        tSkError = e.message;
-        return nullptr;
-    }
+    return guarded<char *>(nullptr, [&] { return cCopy(fetchPublished()); });
 }
 
 // A ref read from the git dir itself; a standard one that lacks it has none.
 static int hostRefFast(const SkHost *, const char *ref, char **commit) {
-    string fast = readGitRefFast(P.app(), ref);
-    if (!fast.empty()) {
-        *commit = mallocCopy(fast);
-        return 1;
-    }
-    return isStandardGitDir(P.app()) ? 1 : 0;
+    return guarded(0, [&] {
+        string fast = readGitRefFast(P.app(), ref);
+        if (!fast.empty()) {
+            *commit = cCopy(fast);
+            return 1;
+        }
+        return isStandardGitDir(P.app()) ? 1 : 0;
+    });
 }
 
-static void hostNoteReturnedFrom(const SkHost *, const char *head) { noteReturnedFrom(head); }
-static void hostForgetDeps(const SkHost *) { forgetDeps(); }
-static char *hostIsoNow(const SkHost *) { return mallocCopy(isoNow()); }
+static void hostNoteReturnedFrom(const SkHost *, const char *head) {
+    guardedVoid([&] { noteReturnedFrom(head); });
+}
+
+static void hostForgetDeps(const SkHost *) {
+    guardedVoid([&] { forgetDeps(); });
+}
+
+static char *hostIsoNow(const SkHost *) {
+    return guarded<char *>(nullptr, [&] { return cCopy(isoNow()); });
+}
+
 static bool hasKnownGood();
 static bool returnToKnownGood(bool automatic);
-static int hostHasKnownGood(const SkHost *) { return hasKnownGood(); }
+
+static int hostHasKnownGood(const SkHost *) {
+    return guarded(0, [&] { return hasKnownGood() ? 1 : 0; });
+}
 
 static int hostGoBack(const SkHost *, int automatic) {
-    try {
-        return returnToKnownGood(automatic) ? 0 : 1;
-    } catch (const LauncherError &e) {
-        tSkError = e.message;
-        return -1;
-    }
+    return guarded(-1, [&] { return returnToKnownGood(automatic) ? 0 : 1; });
 }
 
 static void hostRestoring(const SkHost *, const char *status, double from, double to) {
-    gUi->starting(status, from, to, false);
+    guardedVoid([&] { gUi->starting(status, from, to, false); });
 }
 
 static char *hostCommonDir(const SkHost *) {
-    wstring dir = resolveGitCommonDirFast(P.app());
-    return dir.empty() ? nullptr : mallocCopy(utf8(dir));
+    return guarded<char *>(nullptr, [&]() -> char * {
+        wstring dir = resolveGitCommonDirFast(P.app());
+        return dir.empty() ? nullptr : cCopy(utf8(dir));
+    });
 }
 
 static const SkHost *host() {
@@ -5410,7 +5482,7 @@ static const SkHost *host() {
 }
 
 // A shared step that failed, as this launcher's exception.
-[[noreturn]] static void failShared() { fail(tSkError); }
+[[noreturn]] static void failShared() { fail(hostError(nullptr)); }
 
 static string takeShared(char *made) {
     if (!made) failShared();
@@ -5419,7 +5491,12 @@ static string takeShared(char *made) {
     return out;
 }
 
-static bool commitSigned(const string &commit, const string &tree) { return sk_commit_signed(host(), commit.c_str(), tree.c_str()); }
+// A note that couldn't be looked up isn't taken for a missing one.
+static bool commitSigned(const string &commit, const string &tree) {
+    int is = sk_commit_signed(host(), commit.c_str(), tree.c_str());
+    if (is < 0) failShared();
+    return is == 1;
+}
 
 static string newestSignedAncestor(const string &head) {
     string listed = gGit->run({"notes", "--ref", kNotesRef, "list"}, P.app());

@@ -1654,7 +1654,7 @@ static void outside_free(OutsideChanges *c) {
     memset(c, 0, sizeof(*c));
 }
 
-static int commit_signed(const char *commit, const char *tree) { return sk_commit_signed(host(), commit, tree); }
+static int commit_signed(const char *commit, const char *tree) { return sk_commit_signed(host(), commit, tree) == 1; }
 
 static char *newest_signed_ancestor(const char *head) {
     char *listed = GIT("notes", "--ref", NOTES_REF, "list"), *history, *line, *save = NULL, *found = NULL;

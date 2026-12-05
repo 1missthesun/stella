@@ -358,6 +358,11 @@ static char *sk_git(const SkHost *h, const char *const *args, const char *const 
 #define SK_ARGS(...) ((const char *const[]){__VA_ARGS__, NULL})
 #define SK_GIT(h, ...) sk_git(h, SK_ARGS(__VA_ARGS__), NULL)
 
+/* What a git that couldn't run at all answers where git's own answer decides a step: Windows' git
+ * threw there, so the step stops (-1, fail said why) before it changes anything; Linux and macOS
+ * read it as git's no (0). */
+static int sk_raw_failed(const SkHost *h) { return h->kind == SK_HOST_WINDOWS ? -1 : 0; }
+
 static const char *const SK_IDENTITY_ENV[] = {"GIT_AUTHOR_NAME=Stella", "GIT_AUTHOR_EMAIL=stella@localhost",
                                               "GIT_COMMITTER_NAME=Stella", "GIT_COMMITTER_EMAIL=stella@localhost", NULL};
 #define SK_NOTES_REF "stella-signed"
@@ -463,7 +468,7 @@ failed:
 int sk_commit_signed(const SkHost *h, const char *commit, const char *tree) {
     SkRun note;
     int ok;
-    if (sk_git_raw(h, SK_ARGS("notes", "--ref", SK_NOTES_REF, "show", commit), NULL, &note) != 0) return 0;
+    if (sk_git_raw(h, SK_ARGS("notes", "--ref", SK_NOTES_REF, "show", commit), NULL, &note) != 0) return sk_raw_failed(h);
     ok = note.code == 0 && h->verify(h, tree, note.out);
     sk_run_free(&note);
     return ok;
@@ -472,12 +477,14 @@ int sk_commit_signed(const SkHost *h, const char *commit, const char *tree) {
 int sk_commit_is_signed(const SkHost *h, const char *commit) {
     char *spec = sk_fmt("%s^{tree}", commit), *tree;
     SkRun r;
-    int ok = 0;
+    int ok;
     if (sk_git_raw(h, SK_ARGS("rev-parse", "--verify", "--quiet", spec), NULL, &r) == 0) {
         tree = sk_trimmed(r.out);
-        ok = r.code == 0 && *tree && sk_commit_signed(h, commit, tree);
+        ok = r.code == 0 && *tree ? sk_commit_signed(h, commit, tree) : 0;
         free(tree);
         sk_run_free(&r);
+    } else {
+        ok = sk_raw_failed(h);
     }
     free(spec);
     return ok;
@@ -508,9 +515,12 @@ char *sk_sign_commit(const SkHost *h, const char *commit) {
     tree = SK_GIT(h, "rev-parse", spec);
     free(spec);
     if (!tree) goto failed;
-    if (sk_commit_signed(h, resolved, tree)) {
+    switch (sk_commit_signed(h, resolved, tree)) {
+    case 1:
         free(tree);
         return resolved;
+    case -1: /* the note couldn't be looked up: not taken for a missing one */
+        goto failed;
     }
     if (!(note = h->sign(h, tree)) || sk_add_note(h, resolved, note) != 0) goto failed;
     sk_logf(h, "signing: signed %.12s tree %.12s ahead of the move onto it", resolved, tree);
@@ -649,8 +659,20 @@ static int sk_remove_stale_git_locks(const SkHost *h) {
     char *printed = SK_GIT(h, "rev-parse", "--absolute-git-dir"), *branch, *dir;
     const char *names[3];
     size_t i;
+    SkRun r;
     if (!printed) return -1;
-    branch = SK_GIT(h, "symbolic-ref", "-q", "HEAD");
+    if (sk_git_raw(h, SK_ARGS("symbolic-ref", "-q", "HEAD"), NULL, &r) != 0) {
+        if (sk_raw_failed(h) < 0) {
+            free(printed);
+            return -1;
+        }
+        branch = NULL;
+    } else {
+        /* No branch (a detached HEAD) is no branch lock. */
+        branch = r.code == 0 ? sk_trimmed(r.out) : NULL;
+        if (r.code != 0) sk_git_failed(h, "symbolic-ref", &r);
+        sk_run_free(&r);
+    }
     dir = sk_here(h, printed);
     names[0] = "index.lock";
     names[1] = "HEAD.lock";
@@ -760,7 +782,8 @@ out:
 }
 
 /* Whether the file at `path` holds a strict prefix of `blob`'s content as git checks it out
- * (filters applied): a file git was still writing when it was stopped. Its content is in git. */
+ * (filters applied): a file git was still writing when it was stopped. Its content is in git.
+ * 1 or 0, or -1 when git couldn't run to tell (sk_raw_failed). */
 static int sk_partial_write_of(const SkHost *h, const char *path, const char *blob) {
     char *file, *data, *path_arg;
     size_t len = 0;
@@ -777,6 +800,8 @@ static int sk_partial_write_of(const SkHost *h, const char *path, const char *bl
     if (sk_git_raw(h, SK_ARGS("cat-file", "--filters", path_arg, blob), NULL, &r) == 0) {
         partial = r.code == 0 && len < r.out_len && memcmp(data, r.out, len) == 0;
         sk_run_free(&r);
+    } else {
+        partial = sk_raw_failed(h);
     }
     free(path_arg);
     free(data);
@@ -808,8 +833,11 @@ void sk_settle_interrupted_move(const SkHost *h) {
         goto failed;
     }
     step = sk_settle_step(&j, head, -1, -1);
-    if (step == SK_SETTLE_CHECK_SIGNATURES)
-        step = sk_settle_step(&j, head, sk_commit_is_signed(h, j.from), sk_commit_is_signed(h, j.to));
+    if (step == SK_SETTLE_CHECK_SIGNATURES) {
+        int from_signed = sk_commit_is_signed(h, j.from), to_signed;
+        if (from_signed < 0 || (to_signed = sk_commit_is_signed(h, j.to)) < 0) goto failed;
+        step = sk_settle_step(&j, head, from_signed, to_signed);
+    }
     if (step == SK_SETTLE_KEPT) {
         sk_logf(h, "settle: Stella's move %.12s -> %.12s went in; Stella finishes it", j.from, j.to);
         goto out;
@@ -846,9 +874,13 @@ void sk_settle_interrupted_move(const SkHost *h) {
         const char *n = now.items[i];
         const char *in_index = sk_index_blob(&indexed, paths.items[i]);
         SkPathStep what = sk_settle_path(n, t, o, in_index, -1);
-        if (what == SK_PATH_CHECK_PARTIAL)
-            what = sk_settle_path(n, t, o, in_index,
-                                  sk_partial_write_of(h, paths.items[i], o) || sk_partial_write_of(h, paths.items[i], t));
+        if (what == SK_PATH_CHECK_PARTIAL) {
+            int partial = sk_partial_write_of(h, paths.items[i], o);
+            if (partial == 0) partial = sk_partial_write_of(h, paths.items[i], t);
+            /* A prefix that couldn't be checked isn't taken for someone's edit. */
+            if (partial < 0) goto failed;
+            what = sk_settle_path(n, t, o, in_index, partial);
+        }
         if (what == SK_PATH_KEPT || what == SK_PATH_KEPT_RESTORE) {
             sl_add(&kept, paths.items[i]);
             if (what == SK_PATH_KEPT_RESTORE) sl_add(&theirs_restore, paths.items[i]);
@@ -1006,9 +1038,6 @@ static const char *sk_err(const SkHost *h) {
     return e ? e : "";
 }
 
-/* Where git couldn't run at all: Windows' raw git threw, Linux and macOS read it as a no. */
-static int sk_raw_failed(const SkHost *h) { return h->kind == SK_HOST_WINDOWS ? -1 : 0; }
-
 /* 1 when ancestor is one of of's, 0 when not, -1 when git couldn't run (Windows only). */
 static int sk_is_ancestor(const SkHost *h, const char *ancestor, const char *of) {
     SkRun r;
@@ -1115,7 +1144,9 @@ char *sk_pinned_engine(const SkHost *h, const char *rev) {
     }
     if (!text) return NULL;
     json = mj_parse(text, len);
-    if ((v = mj_get_string(mj_get(json, "stellaEngine"), "version"))) version = sk_strdup(v);
+    /* An empty version pins none on Windows (it read the pin as a string, "" for none). */
+    if ((v = mj_get_string(mj_get(json, "stellaEngine"), "version")) && (*v || h->kind != SK_HOST_WINDOWS))
+        version = sk_strdup(v);
     mj_free(json);
     free(text);
     return version;
@@ -1377,6 +1408,7 @@ static int sk_replay_own_changes(const SkHost *h, const char *known, char **out)
     int count = 0, n, a, rc = 0;
     char *published = NULL, *range, *not_published, *list = NULL, *line, *save = NULL, *cur = NULL, *tree = NULL,
          *message = NULL, *base, *ids[64];
+    SkRun r;
     *out = NULL;
     if (sk_ref_commit(h, h->published_ref, &published) < 0) return -1;
     if (!published) return 0;
@@ -1394,8 +1426,17 @@ static int sk_replay_own_changes(const SkHost *h, const char *known, char **out)
             if (a) continue; /* an update */
             /* A merge from elsewhere: merged again, unless it would bring published commits known
              * doesn't have (the version being left). Linux merges it again when they have no merge
-             * base. */
-            if ((base = SK_GIT(h, "merge-base", ids[2], published))) {
+             * base. git that couldn't run is no answer (sk_raw_failed): only one that ran and found
+             * none declines the replay. */
+            if (sk_git_raw(h, SK_ARGS("merge-base", ids[2], published), NULL, &r) != 0) {
+                if (sk_raw_failed(h) < 0) goto failed;
+                base = NULL;
+            } else {
+                base = r.code == 0 ? sk_trimmed(r.out) : NULL;
+                if (r.code != 0) sk_git_failed(h, "merge-base", &r);
+                sk_run_free(&r);
+            }
+            if (base) {
                 a = sk_is_ancestor(h, base, known);
                 free(base);
                 if (a < 0) goto failed;
@@ -1561,7 +1602,8 @@ int sk_recover_start_failure(const SkHost *h, const char *ran_engine) {
         if (h->append_file) {
             h->append_file(h, list_path, line, strlen(line));
         } else {
-            char *now = h->read_file(h, list_path, &len), *whole = sk_fmt("%s%s", now ? now : "", line);
+            /* A list that can't be read again now (briefly locked) is the one read above. */
+            char *now = h->read_file(h, list_path, &len), *whole = sk_fmt("%s%s", now ? now : list ? list : "", line);
             h->write_file(h, list_path, whole, strlen(whole));
             free(now);
             free(whole);

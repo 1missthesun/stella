@@ -90,7 +90,7 @@ final class TreeSigner {
     }
 
     func isSigned(git: GitTool, app: URL, commit: String, tree: String) -> Bool {
-        SharedHost(git: git, signer: self, app: app).call { sk_commit_signed($0, commit, tree) } != 0
+        SharedHost(git: git, signer: self, app: app).call { sk_commit_signed($0, commit, tree) } == 1
     }
 
     private func newestSignedAncestor(git: GitTool, app: URL, head: String) throws -> String? {

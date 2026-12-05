@@ -192,6 +192,8 @@ struct SkHost {
 char *sk_sign_head(const SkHost *h, const char *expected);
 /* `commit`'s tree signed ahead of a move onto it: the commit, malloc'd, or NULL. */
 char *sk_sign_commit(const SkHost *h, const char *commit);
+/* Whether commit (tree) carries a valid note from the install key: 1, 0 (none, or not this key's), or
+ * -1 when git couldn't run to look (Windows only, after fail; Linux and macOS read that as 0). */
 int sk_commit_signed(const SkHost *h, const char *commit, const char *tree);
 int sk_commit_is_signed(const SkHost *h, const char *commit);
 /* The checkout's changes (`git status --porcelain` lines): count, or -1. */

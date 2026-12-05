@@ -3,7 +3,8 @@ import LauncherUI
 
 /// The shared sequences (launcher/common/source_keeper.h) run through this launcher: git, the
 /// signing key, files and its log. One per use; strings it hands C are malloc'd (C frees them),
-/// strings C hands it are borrowed for the call.
+/// strings C hands it are borrowed for the call. No hook traps: a copy there is no memory for
+/// fails the hook instead.
 final class SharedHost {
     let git: GitTool
     let signer: TreeSigner
@@ -47,6 +48,7 @@ final class SharedHost {
         raw.pointee.pid = Int(getpid())
         raw.pointee.git = { h, args, env, out in
             let host = SharedHost.of(h)
+            guard let out else { return -1 }
             var argv: [String] = [], extra: [String: String] = [:]
             var i = 0
             while let arg = args?[i] { argv.append(String(cString: arg)); i += 1 }
@@ -58,10 +60,15 @@ final class SharedHost {
             }
             do {
                 let result = try host.git.raw(argv, cwd: host.app, extraEnv: extra)
-                out!.pointee.code = result.code
-                out!.pointee.out = SharedHost.copy(result.stdoutBytes)
-                out!.pointee.out_len = result.stdoutBytes.count
-                out!.pointee.err = strdup(result.stderr)
+                // sk_git_raw frees what was handed over when the hook fails.
+                out.pointee.code = result.code
+                out.pointee.out = SharedHost.copy(result.stdoutBytes)
+                out.pointee.out_len = result.stdoutBytes.count
+                out.pointee.err = strdup(result.stderr)
+                guard out.pointee.out != nil, out.pointee.err != nil else {
+                    host.error = "out of memory"
+                    return -1
+                }
                 return 0
             } catch {
                 host.error = "\(error)"
@@ -70,26 +77,28 @@ final class SharedHost {
         }
         raw.pointee.sign = { h, tree in
             let host = SharedHost.of(h)
-            do { return strdup(try host.signer.signature(tree: String(cString: tree!))) } catch {
+            do { return strdup(try host.signer.signature(tree: SharedHost.text(tree))) } catch {
                 host.error = "\(error)"
                 return nil
             }
         }
         raw.pointee.verify = { h, tree, note in
-            SharedHost.of(h).signer.verify(tree: String(cString: tree!), note: String(cString: note!)) ? 1 : 0
+            SharedHost.of(h).signer.verify(tree: SharedHost.text(tree), note: SharedHost.text(note)) ? 1 : 0
         }
-        raw.pointee.log = { _, line in log(String(cString: line!)) }
-        raw.pointee.progress = { h, status, from, to in SharedHost.of(h).progress?(String(cString: status!), from, to) }
-        raw.pointee.fail = { h, message in SharedHost.of(h).error = String(cString: message!) }
-        raw.pointee.error = { h in UnsafePointer(SharedHost.of(h).errorText()) }
+        raw.pointee.log = { _, line in log(SharedHost.text(line)) }
+        raw.pointee.progress = { h, status, from, to in SharedHost.of(h).progress?(SharedHost.text(status), from, to) }
+        raw.pointee.fail = { h, message in SharedHost.of(h).error = SharedHost.text(message) }
+        raw.pointee.error = { h in SharedHost.of(h).errorText() }
         raw.pointee.read_file = { _, path, len in
-            guard let data = try? Data(contentsOf: URL(fileURLWithPath: String(cString: path!))) else { return nil }
+            guard let data = try? Data(contentsOf: URL(fileURLWithPath: SharedHost.text(path))),
+                  let copied = SharedHost.copy(data) else { return nil }
             len?.pointee = data.count
-            return SharedHost.copy(data)
+            return copied
         }
         raw.pointee.write_file = { h, path, data, len in
             do {
-                try Data(bytes: data!, count: len).write(to: URL(fileURLWithPath: String(cString: path!)), options: .atomic)
+                try (data.map { Data(bytes: $0, count: len) } ?? Data()).write(to: URL(fileURLWithPath: SharedHost.text(path)),
+                                                                              options: .atomic)
                 return 0
             } catch {
                 SharedHost.of(h).error = "\(error)"
@@ -97,7 +106,7 @@ final class SharedHost {
             }
         }
         raw.pointee.remove_file = { h, path in
-            do { try FileManager.default.removeItem(atPath: String(cString: path!)) } catch let error as NSError {
+            do { try FileManager.default.removeItem(atPath: SharedHost.text(path)) } catch let error as NSError {
                 if error.code == NSFileNoSuchFileError { return 1 }
                 SharedHost.of(h).error = "\(error)"
                 return -1
@@ -105,17 +114,17 @@ final class SharedHost {
             return 0
         }
         raw.pointee.remove_dir = { _, path in
-            let fm = FileManager.default, dir = String(cString: path!)
+            let fm = FileManager.default, dir = SharedHost.text(path)
             return (try? fm.contentsOfDirectory(atPath: dir))?.isEmpty == true && (try? fm.removeItem(atPath: dir)) != nil ? 0 : -1
         }
         raw.pointee.file_kind = { _, path in
-            guard let type = (try? FileManager.default.attributesOfItem(atPath: String(cString: path!)))?[.type]
+            guard let type = (try? FileManager.default.attributesOfItem(atPath: SharedHost.text(path)))?[.type]
                 as? FileAttributeType else { return Int32(SK_FILE_NONE) }
             return Int32(type == .typeRegular ? SK_FILE_REGULAR : SK_FILE_OTHER)
         }
         raw.pointee.copy_file = { h, from, to in
             do {
-                try FileManager.default.copyItem(atPath: String(cString: from!), toPath: String(cString: to!))
+                try FileManager.default.copyItem(atPath: SharedHost.text(from), toPath: SharedHost.text(to))
                 return 0
             } catch {
                 SharedHost.of(h).error = "\(error)"
@@ -134,7 +143,7 @@ final class SharedHost {
                 return nil
             }
         }
-        raw.pointee.note_returned_from = { h, head in SharedHost.of(h).noteReturnedFrom?(String(cString: head!)) }
+        raw.pointee.note_returned_from = { h, head in SharedHost.of(h).noteReturnedFrom?(SharedHost.text(head)) }
         raw.pointee.forget_deps = { h in SharedHost.of(h).forgetDeps?() }
         raw.pointee.iso_now = { _ in strdup(ISO8601DateFormatter().string(from: Date())) }
         raw.pointee.has_known_good = { h in SharedHost.of(h).hasKnownGood?() == true ? 1 : 0 }
@@ -148,7 +157,7 @@ final class SharedHost {
                 return -1
             }
         }
-        raw.pointee.restoring = { h, status, from, to in SharedHost.of(h).restoring?(String(cString: status!), from, to) }
+        raw.pointee.restoring = { h, status, from, to in SharedHost.of(h).restoring?(SharedHost.text(status), from, to) }
     }
 
     deinit {
@@ -161,18 +170,24 @@ final class SharedHost {
     }
 
     private var errorBuffer: UnsafeMutablePointer<CChar>?
-    private func errorText() -> UnsafeMutablePointer<CChar> {
+    private static let outOfMemory: StaticString = "out of memory"
+    private func errorText() -> UnsafePointer<CChar> {
         free(errorBuffer)
         errorBuffer = strdup(error)
-        return errorBuffer!
+        if let errorBuffer { return UnsafePointer(errorBuffer) }
+        return UnsafeRawPointer(SharedHost.outOfMemory.utf8Start).assumingMemoryBound(to: CChar.self)
     }
+
+    /// A string C passed (NUL-terminated, borrowed for the call).
+    private static func text(_ p: UnsafePointer<CChar>?) -> String { p.map { String(cString: $0) } ?? "" }
 
     private static func of(_ h: UnsafePointer<SkHost>?) -> SharedHost {
         Unmanaged<SharedHost>.fromOpaque(h!.pointee.ctx).takeUnretainedValue()
     }
 
-    private static func copy(_ data: Data) -> UnsafeMutablePointer<CChar> {
-        let out = malloc(data.count + 1)!.assumingMemoryBound(to: CChar.self)
+    /// A malloc'd copy for C, or nil when there is no memory for it (git's output can be a whole file).
+    private static func copy(_ data: Data) -> UnsafeMutablePointer<CChar>? {
+        guard let out = malloc(data.count + 1)?.assumingMemoryBound(to: CChar.self) else { return nil }
         data.withUnsafeBytes { bytes in if let base = bytes.baseAddress { memcpy(out, base, data.count) } }
         out[data.count] = 0
         return out

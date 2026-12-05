@@ -908,9 +908,23 @@ g.__fetchEvent = (id: number, kind: string, a?: any, b?: any, c?: any) => {
   }
 };
 
+/**
+ * Answers for URL schemes the app itself serves (js/link-drive.ts's `stella-link-drive:`), set with
+ * `globalThis.__fetchScheme(scheme, answer)`: their requests never reach the network.
+ */
+const ownSchemes = new Map<string, (request: RequestPoly) => Promise<ResponsePoly>>();
+g.__fetchScheme = (scheme: string, answer: (request: RequestPoly) => Promise<ResponsePoly>) => void ownSchemes.set(scheme, answer);
+
 g.fetch = async (input: string | URLPoly | RequestPoly, init: any = {}): Promise<ResponsePoly> => {
   const req = new RequestPoly(input, init);
   const url = String(req.url);
+  const own = ownSchemes.get(url.slice(0, url.indexOf(":") + 1));
+  if (own) {
+    if (req.signal?.aborted) throw req.signal.reason;
+    const response = await own(req);
+    response.url = url;
+    return response;
+  }
   if (url.startsWith("data:")) {
     const m = /^data:([^,]*?)(;base64)?,(.*)$/s.exec(url);
     const raw = m?.[2] ? atob(m[3]!) : decodeURIComponent(m?.[3] ?? "");

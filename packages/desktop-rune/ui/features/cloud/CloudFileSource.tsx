@@ -117,6 +117,18 @@ export const driveFileLink = async (path: string, owner?: DriveOwner): Promise<D
   return await value;
 };
 
+/**
+ * Where a player opens a Drive file: its link, or, where a paired computer's links are answered only
+ * by this device's own fetch (the phone), a copy on this device of that version.
+ */
+const playableCopy = (owner: DriveOwner) => (owner ? remoteConversations()?.driveFileCopy : undefined);
+
+export const driveMediaUrl = async (path: string, owner?: DriveOwner): Promise<string> => {
+  const link = await driveFileLink(path, owner);
+  const copy = playableCopy(owner);
+  return owner && copy ? await copy(owner, link) : link.url;
+};
+
 const download = async (url: string, maxBytes: number): Promise<DriveRead> => {
   const response = await fetchWithInactivity(
     fetch,
@@ -255,9 +267,11 @@ export function CloudFileSource({ path, owner, children }: { path: string; owner
     drivePath: path,
     ...(owner ? { driveOwner: owner } : {}),
     async mediaUrl() {
-      return (await driveFileLink(path, owner)).url;
+      return await driveMediaUrl(path, owner);
     },
     peekMediaUrl() {
+      // A copy is made only when asked for.
+      if (playableCopy(owner)) return null;
       return peekDriveFileLink(path, owner)?.url ?? null;
     },
     async read(filePath: string, maxBytes = 32 * 1024 * 1024) {

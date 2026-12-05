@@ -77,6 +77,7 @@ const RELAUNCH_ANNOUNCE_TIMEOUT_MS = 1_000;
 const RECONNECT_DELAYS_MS = [100, 250, 500, 1_000, 2_000, 5_000];
 const EXIT_POLL_DELAYS_MS = [5, 10, 20, 50];
 const LATE_SHUTDOWN_RPC_TIMEOUT_MS = 1_000;
+const RESTART_SHUTDOWN_RPC_TIMEOUT_MS = 5_000;
 const REAP_POLL_MS = 5;
 
 const awaitWithinBudget = <T>(
@@ -281,6 +282,15 @@ export class RemoteRuntimeHost {
     if (shutdownRequested && remainingMs() > 0) {
       await this.waitForRuntimeExit(remainingMs());
     }
+  }
+
+  /**
+   * Restarts the runtime worker as an app quit ends it (its work sealed, resumed by the next worker), whatever its
+   * code, and stays attached: the connection drops and comes back on a new worker. False with no worker connected.
+   */
+  async restartRuntimeWorker(): Promise<boolean> {
+    if (this.stopped || this.stopping) return false;
+    return await this.requestRuntimeShutdown(false, RESTART_SHUTDOWN_RPC_TIMEOUT_MS);
   }
 
   private async requestRuntimeShutdown(

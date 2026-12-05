@@ -12,7 +12,13 @@ export type Wanted =
       /** The published tip this computer followed when another computer's request came in. */
       upstream?: string | null;
     }
-  | { kind: "draft"; name: string; at: number };
+  | {
+      kind: "draft";
+      name: string;
+      at: number;
+      /** A draft adding itself (never saved as wanted): it stops once automatic updates are off. */
+      auto?: true;
+    };
 
 export type Arrived = {
   sha: string;

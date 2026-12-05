@@ -135,11 +135,23 @@ type AppSourceServiceOptions = {
   initialState?: unknown;
   broadcast: (state: AppSourceState) => void;
   isAnyWindowVisible: () => boolean;
-  requestRuntimeRestart: () => void;
-  /** Swaps edited built-in tools into the running runtime, or restarts it for anything else. */
+  /** `now`: an update going in now changed the runtime: it restarts at once, its running tasks resuming after. */
+  requestRuntimeRestart: (options?: { now?: boolean }) => unknown;
+  /** Swaps edited built-in tools into the running runtime, or restarts it for anything else (`now` as above). */
   applyRuntimeChanges?: (
     paths: string[],
-  ) => Promise<{ mode: "swap" | "restart"; reason?: string } | undefined> | undefined;
+    options?: { now?: boolean },
+  ) => Promise<{ mode: "swap" | "restart"; reason?: string; now?: boolean } | undefined> | undefined;
+  /**
+   * Restarts the runtime worker the way an app quit ends it (its work sealed, resumed by the next worker), whatever
+   * that worker's code: for a runtime from before `now`, which would wait for its tasks to finish.
+   */
+  restartRuntimeWorker?: () => Promise<boolean>;
+  /**
+   * Resolves true once the runtime has restarted (its worker went away and a new one is ready), false if it didn't
+   * within `timeoutMs`. Asked before the restart is: it watches from the call on.
+   */
+  runtimeRestarted?: (timeoutMs: number) => Promise<boolean>;
   applyRendererChanges: (
     paths: string[],
     options?: { reload?: boolean },
@@ -240,15 +252,15 @@ type TakeSource = {
   wantedFrom?: Wanted;
   /**
    * Nobody pressed anything for this try: it was judged to go in at a quiet moment, so that moment is judged again
-   * right before the checkout moves (a build or a held reply can take minutes). "moment" is the automatic-update rule
-   * (`quietMoment`), "quiet" the interface draft's own (no input for a moment, or no Stella window in front).
+   * right before the checkout moves (a build or a held reply can take minutes), on the automatic-update rule
+   * (`quietMoment`).
    */
   recheck?: Recheck;
   /**
-   * Taken only as a fast-forward of HEAD now: an interface draft adding itself goes in exactly as it was made, and one
-   * that no longer fits waits for Update instead of becoming a merge (or a merge task) nobody asked for.
+   * A draft adding itself: taken only as a fast-forward of HEAD now, exactly as it was made; one that no longer fits
+   * waits for Update instead of becoming a merge (or a merge task) nobody asked for.
    */
-  fastForwardOnly?: boolean;
+  withoutTask?: boolean;
   /**
    * The change from another computer this try brings (`takeAccount`): kept with its merge task if it needs one, so
    * the merge's result, whenever and however it goes in, names that change for Undo and nothing else.
@@ -270,7 +282,7 @@ type TakeSource = {
  */
 type MergedChange = { named: string; summary: string; device: string; tip: string; base?: string };
 
-type Recheck = "moment" | "quiet";
+type Recheck = "moment";
 type Moment = "away" | "unfocused" | "idle" | "quiet";
 /** A moment an automatic try may go in at, or what it waits on (`waitingOn` a short key, `detail` for the log). */
 type MomentJudgement = { moment: Moment; detail?: string } | { moment: null; waitingOn: string; detail: string };
@@ -575,6 +587,8 @@ const updateFailureCause = (reason: AppSourceFailure | undefined): UpdateFailure
 
 const RECORDING_HOLD_MAX_MS = 20 * 60_000;
 const REPLY_HOLD_MAX_MS = 3 * 60_000;
+/** How long an update's runtime restart is watched for the runtime to come back on the new code (only logged). */
+const RUNTIME_RESTART_WATCH_MS = 2 * 60_000;
 const HOST_SWAP_QUIET_WAIT_MS = 30_000;
 
 const delay = (ms: number) =>
@@ -1135,8 +1149,9 @@ export class AppSourceService {
       throw new PlainFailure("in-progress", `The draft "${name}" changed while it was being checked.`);
     }
     const tip = checked ?? now;
-    // Adding itself (no one pressed Update on it): only as it was made, and never an Undo's or a refused one.
-    const unasked = recheck === "quiet";
+    // Adding itself (no one pressed Update on it, nor wanted it): never an Undo's or a refused one, and never by a merge
+    // task nobody asked for.
+    const unasked = recheck !== undefined && automatic === undefined;
     if (unasked) {
       if (await this.userApplies(cwd, name)) {
         throw new PlainFailure("nothing", `The draft "${name}" is an Undo the user applies themselves.`);
@@ -1160,7 +1175,7 @@ export class AppSourceService {
       pendingDraft: name,
       pendingDraftExists: true,
       ...(recheck ? { recheck } : {}),
-      ...(unasked ? { fastForwardOnly: true } : {}),
+      ...(unasked ? { withoutTask: true, automatic: { kind: "draft" as const, name, at: Date.now(), auto: true as const } } : {}),
       // The draft's own records (its named change, then its branch and agent) are the receipt: replayed after a crash.
       receipt: { draft: name, draftTip: tip, ...(named ? { change: named } : {}) },
       settle: async (to) => {
@@ -1654,11 +1669,17 @@ export class AppSourceService {
       ...(plan.kind === "conflict" ? { conflicts: plan.conflicts.length } : {}),
     });
     if (plan.kind === "none") throw new PlainFailure("nothing", source.emptyMessage);
-    if (source.fastForwardOnly && plan.kind !== "fast-forward") {
+    // A draft adding itself goes in as it was made: one that no longer sits on the current version waits for Update.
+    if (source.withoutTask && plan.kind !== "fast-forward") {
       throw new PlainFailure("nothing", "It no longer fits the current version, so it waits for Update.");
     }
     let to = plan.kind === "fast-forward" ? plan.tip : "";
-    const handOff = (brief: AgentBrief) => this.dispatchMerge(cwd, source, brief);
+    const handOff = (brief: AgentBrief) => {
+      if (source.withoutTask) {
+        throw new PlainFailure("nothing", "It no longer fits the current version, so it waits for Update.");
+      }
+      return this.dispatchMerge(cwd, source, brief);
+    };
     if (plan.kind === "conflict" && !prepared?.to) {
       return await handOff(source.brief(plan, head));
     }
@@ -1724,7 +1745,7 @@ export class AppSourceService {
             ...((source.change ?? source.receipt?.change) ? { change: source.change ?? source.receipt?.change } : {}),
             // Nobody pressed Update: an interface draft adding itself, or an automatic update.
             automatic:
-              source.recheck === "quiet" ||
+              source.withoutTask === true ||
               [source.wanted, source.automatic].some((entry) => entry?.kind === "version" && entry.auto === true),
           },
         },
@@ -2394,7 +2415,9 @@ export class AppSourceService {
         );
       }
     }
-    if ((restart || mode === "host-swap") && (install || cls.hasRuntime) && (await this.waitForReply())) {
+    // A runtime change restarts the runtime as a relaunch would, so it waits for a reply like one (a tools-only change
+    // that swaps in place waits too: which it is, only the runtime can tell).
+    if ((restart || mode === "host-swap" ? install || cls.hasRuntime : cls.hasRuntime) && (await this.waitForReply())) {
       this.mark("reply");
     }
     // The window's UI watcher stays off while the checkout moves under a restart or host swap: otherwise the running
@@ -2610,27 +2633,10 @@ export class AppSourceService {
       });
       await this.recordApplied(cwd, from, to, meta?.applied, restartsRuntime(paths) ? "runtime" : "in-place");
       if (restartsRuntime(paths)) {
-        const runtimePaths = paths.filter((file) => runtimeChange(file));
-        const applying = this.options.applyRuntimeChanges?.(runtimePaths);
-        if (applying) {
-          void Promise.resolve(applying)
-            .then((result) => {
-              this.options.log("app-source.runtime-applied", {
-                mode: result?.mode ?? "restart",
-                ...(result?.reason ? { reason: result.reason } : {}),
-              });
-              // Swapped into the running runtime: it runs the change now, with no restart to wait for.
-              if (result?.mode === "swap" && this.options.stellaDataDir) {
-                void markStellaUpdateRuntime(this.options.stellaDataDir, to, "running").catch(() => undefined);
-              }
-            })
-            .catch((error: unknown) => {
-              this.options.log("app-source.runtime-apply-failed", { message: errorMessage(error) });
-              this.options.requestRuntimeRestart();
-            });
-        } else {
-          this.options.requestRuntimeRestart();
-        }
+        void this.takeRuntimeChanges(
+          to,
+          paths.filter((file) => runtimeChange(file)),
+        );
       }
       if (outcome.mode === "swap" && outcome.swaps >= SWAPS_BEFORE_RELOAD) this.reloadWhenAway();
       await settled();
@@ -2735,6 +2741,56 @@ export class AppSourceService {
       await noteRunningHead(dataDir, head, wentBackFrom);
     } catch (error) {
       this.options.log("app-source.update-record-failed", { at: "start", message: errorMessage(error) });
+    }
+  }
+
+  /**
+   * The runtime takes a kept change to its files, as a release update's relaunch would: built-in tools swap into the
+   * running worker; anything else restarts it at once (`now`), its running tasks sealed and resumed on the new worker.
+   * The apply judged its moment (Update pressed, or the automatic-update rule) and waited for a reply before the move,
+   * so nothing waits for the tasks to finish: with tasks always running that would be never. `paths` empty: restart.
+   */
+  private async takeRuntimeChanges(to: string, paths: string[]) {
+    const started = Date.now();
+    const short = to.slice(0, 12);
+    // The orchestrator's next note says whether the runtime runs it (`applied-updates.ts`): marked once it does. Left
+    // unmarked meanwhile, the runtime judges it by its own start time, so a restart that never comes reads right too.
+    const dataDir = this.options.stellaDataDir;
+    const running = () => {
+      this.options.log("app-source.runtime-running", { to: short, ms: Date.now() - started });
+      if (dataDir) void markStellaUpdateRuntime(dataDir, to, "running").catch(() => undefined);
+    };
+    const restarted = this.options.runtimeRestarted?.(RUNTIME_RESTART_WATCH_MS) ?? null;
+    const restarting = (answer: unknown) => {
+      this.options.log("app-source.runtime-pending", { to: short });
+      // A runtime from before restarts asked for `now` (it doesn't say so) only waits for its tasks to finish, which
+      // may be never: it is told to restart as a relaunch would end it (its work sealed, resumed on the next one).
+      const acknowledged = Boolean(answer && typeof answer === "object" && (answer as { now?: unknown }).now === true);
+      if (!acknowledged && this.options.restartRuntimeWorker) {
+        this.options.log("app-source.runtime-restart-asked", { to: short, why: "runtime-without-now" });
+        void this.options.restartRuntimeWorker().catch((error: unknown) =>
+          this.options.log("app-source.runtime-restart-failed", { to: short, message: errorMessage(error) }),
+        );
+      }
+      if (!restarted) return;
+      void restarted.then((back) => {
+        if (back) running();
+        else this.options.log("app-source.runtime-still-pending", { to: short, ms: Date.now() - started });
+      });
+    };
+    const restartNow = async () => restarting(await Promise.resolve(this.options.requestRuntimeRestart({ now: true })).catch(() => null));
+    try {
+      const result = paths.length > 0 ? await this.options.applyRuntimeChanges?.(paths, { now: true }) : undefined;
+      if (!result) return await restartNow();
+      this.options.log("app-source.runtime-applied", {
+        mode: result.mode,
+        ...(result.reason ? { reason: result.reason } : {}),
+      });
+      if (result.mode === "restart") restarting(result);
+      else running();
+    } catch (error) {
+      this.options.log("app-source.runtime-apply-failed", { message: errorMessage(error) });
+      await restartNow();
     }
   }
 
@@ -2887,30 +2943,11 @@ export class AppSourceService {
         ui: spec.hasUiChanges,
       });
       if (spec.hasRuntimeChanges || spec.hasDepChanges) {
-        const runtimePaths = spec.paths.filter((file) => runtimeChange(file));
-        const applying =
-          !spec.hasDepChanges && runtimePaths.length > 0
-            ? this.options.applyRuntimeChanges?.(runtimePaths)
-            : undefined;
-        if (applying) {
-          void Promise.resolve(applying)
-            .then((result) => {
-              this.options.log("app-source.runtime-applied", {
-                mode: result?.mode ?? "restart",
-                ...(result?.reason ? { reason: result.reason } : {}),
-              });
-              // Swapped into the running runtime: it runs the change now, with no restart to wait for.
-              if (result?.mode === "swap" && this.options.stellaDataDir) {
-                void markStellaUpdateRuntime(this.options.stellaDataDir, spec.to, "running").catch(() => undefined);
-              }
-            })
-            .catch((error: unknown) => {
-              this.options.log("app-source.runtime-apply-failed", { message: errorMessage(error) });
-              this.options.requestRuntimeRestart();
-            });
-        } else {
-          this.options.requestRuntimeRestart();
-        }
+        // New packages: the runtime restarts onto them, nothing is swapped in.
+        void this.takeRuntimeChanges(
+          spec.to,
+          spec.hasDepChanges ? [] : spec.paths.filter((file) => runtimeChange(file)),
+        );
       }
       this.pushToFork();
       void this.refresh();
@@ -3113,7 +3150,7 @@ export class AppSourceService {
   private autoCandidates(): AutoCandidate[] {
     const state = this.state;
     if (state.busy || state.merging) return [];
-    return [this.draftCandidate(state), this.wantedCandidate(state), this.versionCandidate(), this.accountCandidate()].filter(
+    return [...this.draftCandidates(state), this.wantedCandidate(state), this.versionCandidate(), this.accountCandidate()].filter(
       (candidate): candidate is AutoCandidate => candidate !== null,
     );
   }
@@ -3135,23 +3172,52 @@ export class AppSourceService {
     return moment;
   }
 
-  /** An interface-only draft goes in by itself at a quiet moment. */
-  private draftCandidate(state: AppSourceState): AutoCandidate | null {
+  /**
+   * A finished draft goes in by itself exactly as a published version does (`versionCandidate`): while automatic
+   * updates are on, at the automatic-update rule's moment (`autoMoment`: one that restarts or reloads Stella once no
+   * Stella window is in front or one is left alone, any other after a quiet moment), and it comes back on the new code
+   * the same way (a relaunch, a host swap, or the runtime restarting at once). Each draft is its own candidate, so one
+   * waiting for Stella to be left alone doesn't hold back another that only needs a quiet moment. Never an Undo's or
+   * a refused one, nor while the task that made it still runs; one that no longer sits on the current version waits for
+   * Update (its task brings it up to date, never a merge nobody asked for).
+   */
+  private draftCandidates(state: AppSourceState): AutoCandidate[] {
+    if (!this.autoUpdateOn()) return [];
     const offered = (entry: AppSourceWaiting): entry is AppSourceDraftOffer =>
       entry.kind === "draft" &&
-      entry.interfaceOnly &&
       !entry.stale &&
       !entry.adding &&
       !entry.problem &&
       !entry.userApplies;
-    const offer = state.waiting.find((entry) => offered(entry) && !this.auto.isDone(`draft:${entry.sha}`));
-    if (!offer || !offered(offer)) return null;
+    return state.waiting
+      .filter((entry): entry is AppSourceDraftOffer => offered(entry) && !this.auto.isDone(`draft:${entry.sha}`))
+      .map((offer) => this.draftCandidate(offer, offered));
+  }
+
+  private draftCandidate(
+    offer: AppSourceDraftOffer,
+    offered: (entry: AppSourceWaiting) => entry is AppSourceDraftOffer,
+  ): AutoCandidate {
     const key = `draft:${offer.sha}`;
     return {
       key,
       run: async () => {
         if (!this.state.waiting.some((entry) => offered(entry) && entry.sha === offer.sha) || this.state.merging) return;
-        if (!(await this.autoMoment(key, null, key))) return;
+        if (!this.autoUpdateOn()) return;
+        // Its task may still be at work (reporting, or carrying on with the draft): it goes in once that task let go.
+        if (offer.agentId && (await this.agentRunning({ conversationId: "", threadId: offer.agentId })) === true) {
+          this.auto.wait(key, AUTO_UPDATE_POLL_MS);
+          return;
+        }
+        const restart = await this.draftDisrupts(offer.sha).catch(() => null);
+        if (restart === null) {
+          this.auto.wait(key, AUTO_UPDATE_POLL_MS);
+          return;
+        }
+        const moment = await this.autoMoment(key, restart, key);
+        // Turned off while the moment was judged (that can wait on a reply): this try ends here, nothing counted.
+        if (!moment || !this.autoUpdateOn()) return;
+        this.options.log("app-source.auto-update", { what: key.slice(0, 18), draft: offer.name, restart, moment });
         // The draft as it was judged (its tip then), at a moment judged again right before it goes in.
         const name = offer.name;
         const result = await this.exclusive((cwd) =>
@@ -3160,7 +3226,7 @@ export class AppSourceService {
             name,
             isUpdateDraft(name) ? (to) => this.noteVersionIn(cwd, to) : undefined,
             offer.sha,
-            "quiet",
+            "moment",
           ),
         );
         this.options.log("app-source.auto-applied", {
@@ -3506,9 +3572,9 @@ export class AppSourceService {
   private async momentPassed(recheck: Recheck, disruptive: boolean): Promise<string | null> {
     const activity = await this.activeHostActivityReason();
     if (activity) return activity;
-    if (recheck === "moment" && (await this.options.replying?.().catch(() => true))) return "A reply is arriving.";
+    if (await this.options.replying?.().catch(() => true)) return "A reply is arriving.";
     if (!this.stellaInFront()) return null;
-    if (recheck === "moment" && disruptive) {
+    if (disruptive) {
       const alone = await this.leftAlone();
       return alone.alone ? null : alone.detail;
     }
@@ -5268,8 +5334,10 @@ export class AppSourceService {
    * while automatic updates are on, or once its version was asked for since (Update pressed here or on the account).
    */
   private automaticAllowed(entry: Wanted | undefined, intent = this.intent) {
-    if (!entry || entry.kind !== "version" || !entry.auto) return true;
+    if (!entry || !entry.auto) return true;
     if (this.autoUpdateOn()) return true;
+    // A draft adding itself has no request behind it.
+    if (entry.kind === "draft") return false;
     return Boolean(
       intent?.wanted.some((other) => other.kind === "version" && other.version === entry.version && !other.auto),
     );
@@ -5499,6 +5567,22 @@ export class AppSourceService {
     if (!(cls.mode === "restart" && cls.transient)) {
       this.disruptions.set(key, restart);
     }
+    return restart;
+  }
+
+  /** `disrupts` for a draft: what it changes since it left HEAD's history (its own commits), as it would go in. */
+  private async draftDisrupts(sha: string) {
+    const cwd = this.options.stellaAppDir;
+    const head = await git(cwd, ["rev-parse", "HEAD"]);
+    const key = `draft:${head}:${sha}`;
+    const known = this.disruptions.get(key);
+    if (known !== undefined) return known;
+    const paths = (await git(cwd, ["diff", "--name-only", "-z", "--no-renames", `${head}...${sha}`]))
+      .split("\0")
+      .filter(Boolean);
+    const cls = await classifyChangeSet(cwd, head, sha, paths, undefined, { canonical: false });
+    const restart = cls.mode === "restart" || restartsRuntime(paths) || reloadsWindow(paths);
+    if (!(cls.mode === "restart" && cls.transient)) this.disruptions.set(key, restart);
     return restart;
   }
 

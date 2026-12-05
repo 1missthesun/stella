@@ -149,7 +149,8 @@ export const AppSourceNotifications = memo(function AppSourceNotifications({
         detail:
           offer.problem ??
           (offer.stale ? t("shell.appSource.outdated") : `${t("shell.appSource.title")} · ${shape}`),
-        toast: !offer.interfaceOnly || Boolean(offer.problem) || Boolean(offer.userApplies),
+        // One that goes in by itself (as a published version does, while automatic updates are on) doesn't pop up.
+        toast: !state.autoUpdate || offer.stale || Boolean(offer.problem) || Boolean(offer.userApplies),
         busy: adding,
         busyLabel: t("shell.appSource.updating"),
         actions: [

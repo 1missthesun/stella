@@ -134,12 +134,40 @@ export class RuntimeHostAdapter {
         this.lastHealth = await this.host.healthCheck();
         this.emitAvailabilityChange();
     }
-    requestRuntimeRestart() {
-        return this.host.requestRuntimeRestart();
+    /** `options.now`: an update going in now; the runtime restarts at once, its tasks resuming after. */
+    requestRuntimeRestart(options) {
+        return options ? this.host.requestRuntimeRestart(options) : this.host.requestRuntimeRestart();
     }
-    /** Edited runtime files: built-in tools swap in place, anything else restarts the runtime. */
-    applyRuntimeChanges(paths) {
-        return this.host.applyRuntimeChanges(paths);
+    /** Edited runtime files: built-in tools swap in place, anything else restarts the runtime (`options.now` as above). */
+    applyRuntimeChanges(paths, options) {
+        return options ? this.host.applyRuntimeChanges(paths, options) : this.host.applyRuntimeChanges(paths);
+    }
+    /** Restarts the runtime worker as an app quit ends it (its work resumed by the next one), whatever its code. */
+    restartRuntimeWorker() {
+        return this.host.restartRuntimeWorker();
+    }
+    /**
+     * True once the runtime restarted from now on (its connection dropped and it is ready again), false after
+     * `timeoutMs` without that.
+     */
+    runtimeRestarted(timeoutMs) {
+        return new Promise((resolve) => {
+            let dropped = false;
+            const offs = [];
+            const done = (value) => {
+                clearTimeout(timer);
+                for (const off of offs) off();
+                resolve(value);
+            };
+            const timer = setTimeout(() => done(false), timeoutMs);
+            timer.unref?.();
+            offs.push(this.host.on("runtime-disconnected", () => {
+                dropped = true;
+            }));
+            offs.push(this.onAvailabilityChange((snapshot) => {
+                if (dropped && snapshot.connected && snapshot.ready) done(true);
+            }));
+        });
     }
     async replying() {
         if (!this.started) {

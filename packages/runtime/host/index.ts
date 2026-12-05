@@ -113,6 +113,7 @@ import type { InprocWorkerAttach } from "./inproc-connection.js";
 import { appServiceCalls } from "./app-services/index.js";
 import {
   restartReason,
+  restartsNow,
   staleRecordOf,
   transitionWorkerPhase,
   WORKER_CURRENT,
@@ -209,6 +210,12 @@ const parseDisplayUpdateParams = (params: unknown) => {
   }
   throw new Error("Invalid host display update payload.");
 };
+/** How soon an update's restart held by a send being accepted is tried again. */
+const NOW_RESTART_RETRY_MS = 1_000;
+/** A reply being written: even an update's restart (`now`) waits for it, as an update's relaunch does. */
+export const isWorkerReplyingForRestart = (
+  health: WorkerHealthSnapshot | null | undefined,
+) => health != null && health.piReplying === true;
 export const isWorkerBusyForRestart = (
   health: WorkerHealthSnapshot | null | undefined,
 ) => health != null && health.piBusy === true;
@@ -390,10 +397,18 @@ export class StellaRuntimeHost {
     this.workerPhase = next;
     return true;
   }
-  async requestRuntimeRestart() {
-    this.transitionWorker({ type: "requested" });
+  /**
+   * `now`: an update that was judged to go in now (Update pressed, or an automatic update's moment) changed the
+   * runtime. The worker restarts at once, as it does when Stella relaunches for an update: running tasks are sealed and
+   * resume on the new worker. Without it the restart waits until nothing runs.
+   */
+  async requestRuntimeRestart(options?: unknown) {
+    const now = Boolean(options && typeof options === "object" && (options as { now?: unknown }).now === true);
+    this.transitionWorker({ type: "requested", now });
+    getFileLogger()?.process("host.worker-restart-requested", { now });
     void this.flushWorkerRestart();
-    return { ok: true };
+    // `now` says this runtime restarts at once (one from before it would only wait for its tasks to finish).
+    return { ok: true, now };
   }
   /**
    * Applies changed runtime files (paths relative to the app root): edits to
@@ -401,7 +416,7 @@ export class StellaRuntimeHost {
    * database, runtimes, shells, `code` state and running tasks; anything else
    * restarts the worker as `requestRuntimeRestart` does.
    */
-  async applyRuntimeChanges(paths: unknown) {
+  async applyRuntimeChanges(paths: unknown, options?: unknown) {
     const changed = Array.isArray(paths)
       ? paths.filter((entry): entry is string => typeof entry === "string")
       : [];
@@ -450,8 +465,8 @@ export class StellaRuntimeHost {
       return { mode: "swap" as const, reloaded: result.reloaded, ms: Date.now() - startedAt };
     }
     getFileLogger()?.process("host.runtime-hot-swap-declined", { reason: result.reason });
-    await this.requestRuntimeRestart();
-    return { mode: "restart" as const, reason: result.reason };
+    const { now } = await this.requestRuntimeRestart(options);
+    return { mode: "restart" as const, reason: result.reason, now };
   }
   getRuntimeControlPaths() {
     return resolveRuntimePaths(this.options.initializeParams.stellaAppDir);
@@ -545,15 +560,23 @@ export class StellaRuntimeHost {
     if (!this.transitionWorker({ type: "check_started" })) return;
     let idle = false;
     try {
-      const health = await this.getWorkerHealth({ ensureWorker: false }).catch(
-        () => null,
-      );
-      idle = this.canRestartWorkerNow(health);
+      // An update going in now doesn't wait for running tasks (they resume on the new worker), only for a reply.
+      const health = await this.getWorkerHealth({ ensureWorker: false }).catch(() => null);
+      idle = restartsNow(this.workerPhase)
+        ? !isWorkerReplyingForRestart(health)
+        : this.canRestartWorkerNow(health);
     } finally {
       this.transitionWorker({ type: "check_finished" });
     }
     if (!idle) {
-      this.startStaleWorkerQuiescencePoll();
+      if (restartsNow(this.workerPhase)) {
+        // An update's restart held by a reply: looked at again shortly, not at the 30 s quiescence poll.
+        forkDelayed(NOW_RESTART_RETRY_MS, () => {
+          void this.flushWorkerRestart();
+        });
+      } else {
+        this.startStaleWorkerQuiescencePoll();
+      }
       return;
     }
     this.executeWorkerRestart();
@@ -563,15 +586,16 @@ export class StellaRuntimeHost {
     const phase = this.workerPhase;
     if (phase.kind !== "restarting") return;
     const reason = restartReason(phase.intent);
+    const now = phase.intent.now;
     this.reloadQueue = this.reloadQueue
       .catch(() => undefined)
       .then(async () => {
         let restarted = false;
         try {
           if (!this.started) return;
-          getFileLogger()?.process("host.worker-restart", { reason });
+          getFileLogger()?.process("host.worker-restart", { reason, now });
           console.warn(`[runtime-host] Restarting runtime worker (${reason}).`);
-          restarted = (await this.restartWorker(reason)).ok;
+          restarted = (await this.restartWorker(reason, { now })).ok;
         } finally {
           this.transitionWorker({
             type: restarted ? "restart_finished" : "restart_deferred",
@@ -579,6 +603,11 @@ export class StellaRuntimeHost {
           if (this.workerPhase.kind === "wanted") {
             if (restarted) {
               forkDelayed(0, () => {
+                void this.flushWorkerRestart();
+              });
+            } else if (restartsNow(this.workerPhase)) {
+              // A send being accepted or a reply holds an update's restart: tried again shortly.
+              forkDelayed(NOW_RESTART_RETRY_MS, () => {
                 void this.flushWorkerRestart();
               });
             } else {
@@ -1365,16 +1394,19 @@ export class StellaRuntimeHost {
   }
   async restartWorker(
     reason = "runtime-reload",
+    options: { now?: boolean } = {},
   ): Promise<{ ok: boolean }> {
     const startedAt = Date.now();
     const inproc = this.workerMode === "inproc";
     const stopped = await this.workerController.stop("restart", {
       retire: inproc,
       deferWhileAdmitting: true,
-      stillIdle: async () =>
-        this.canRestartWorkerNow(
-          await this.getWorkerHealth({ ensureWorker: false }),
-        ),
+      // An update going in now restarts over running tasks (sealed, resumed on the new worker), as a relaunch does,
+      // but never over a reply being written.
+      stillIdle: async () => {
+        const health = await this.getWorkerHealth({ ensureWorker: false });
+        return options.now ? !isWorkerReplyingForRestart(health) : this.canRestartWorkerNow(health);
+      },
     });
     if (!stopped) return { ok: false };
     this.events.emit("runtime-reloading", { reason: "worker-restart" });

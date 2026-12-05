@@ -504,8 +504,10 @@ export const registerBootstrapIpcHandlers = (context, resetFlows) => {
                 state.updateOutcomes?.observe();
             },
             isAnyWindowVisible: () => BrowserWindow.getAllWindows().some((window) => !window.isDestroyed() && window.isVisible() && !window.isMinimized()),
-            requestRuntimeRestart: () => state.stellaHostRunner?.requestRuntimeRestart(),
-            applyRuntimeChanges: (paths) => state.stellaHostRunner?.applyRuntimeChanges(paths),
+            requestRuntimeRestart: (options) => state.stellaHostRunner?.requestRuntimeRestart(options),
+            applyRuntimeChanges: (paths, options) => state.stellaHostRunner?.applyRuntimeChanges(paths, options),
+            restartRuntimeWorker: async () => (await state.stellaHostRunner?.restartRuntimeWorker()) ?? false,
+            runtimeRestarted: (timeoutMs) => state.stellaHostRunner?.runtimeRestarted(timeoutMs) ?? Promise.resolve(false),
             applyRendererChanges: (paths, options) => state.rendererSource?.applyChanges(paths, options),
             freshUiBuilder: () => state.rendererSource?.freshBuilder?.(),
             swapHostMain: (req) => hostSwapHooks.swapHostMain(req),

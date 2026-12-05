@@ -254,8 +254,10 @@ export const transcribeCapture = async (wav: ArrayBuffer | null): Promise<ShowSt
     return { source: "on-device", text: result.text, segments: segmentsOf(spread), words: spread, estimated: true };
   }
   // Your own OpenRouter key transcribes one recording at a time (main/api/dictation.js turns down
-  // an overlapping one), so its stretches go one after another; a stretch that fails is tried again.
-  const texts = await mapLimit(clips, route === "openrouter" ? 1 : CONCURRENCY, async (clip) => {
+  // an overlapping one), so its stretches go one after another, and one that fails is tried again
+  // (only there: a managed retry could be charged twice).
+  const ownKey = route === "openrouter";
+  const texts = await mapLimit(clips, ownKey ? 1 : CONCURRENCY, async (clip) => {
     const from = Math.floor((clip.start * SAMPLE_RATE) / 1000);
     const to = Math.min(pcm.length, Math.ceil((clip.end * SAMPLE_RATE) / 1000));
     const wav = wavOf(pcm.subarray(from, to));
@@ -264,7 +266,7 @@ export const transcribeCapture = async (wav: ArrayBuffer | null): Promise<ShowSt
         return (await transcribeDictation(wav)).trim();
       } catch (error) {
         console.warn("[show-stella] a stretch of speech wasn't transcribed:", (error as Error)?.message);
-        if (attempt >= 1) return null;
+        if (!ownKey || attempt >= 1) return null;
       }
     }
   });
@@ -280,6 +282,7 @@ export const transcribeCapture = async (wav: ArrayBuffer | null): Promise<ShowSt
     // Speech that couldn't be transcribed is marked where it was said, never left out silently.
     if (text === null) {
       segments.push({ t0: speechStart, t1: speechEnd, text: UNTRANSCRIBED });
+      words.push({ t0: speechStart, t1: speechEnd, text: UNTRANSCRIBED });
       return;
     }
     if (!text) return;

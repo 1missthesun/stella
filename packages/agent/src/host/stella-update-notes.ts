@@ -21,8 +21,10 @@ export type StellaUpdateNotes = ReturnType<typeof createStellaUpdateNotes>;
 
 const PAGE = 50;
 const MAX_HIGHLIGHTS = 8;
-/** How long a note handed to an input counts as on its way into the conversation. */
-const GIVING_MS = 60_000;
+/** How long a note handed to an input counts as on its way into the conversation (an input can wait in the queue for a long turn). */
+const GIVING_MS = 30 * 60_000;
+/** Past this many entries since an update with no note of it found, it is taken as told: delivery is at the first input after it. */
+const SCAN_MAX_ENTRIES = 2_000;
 
 const textsOf = (message: Message): string[] =>
   message.role !== "user"
@@ -93,9 +95,51 @@ export const createStellaUpdateNotes = (options: {
       update.kind === "version" ? await releaseHighlights(update.release) : undefined,
     );
 
+  /** When the conversation's first message was written, as this computer holds it. */
+  const firstAt = async (root: Conversation, context: Context): Promise<number | undefined> => {
+    const page = await root.entries({ order: "ascending" }, 1, undefined, context);
+    return page.items[0]?.model?.[0]?.timestamp;
+  };
+
   /**
-   * The updates `root` hasn't been told yet: newer than something already in it (a conversation begun after an
-   * update starts from a Stella that already has it) and with no note of them in it since.
+   * Which of `open` `root` was told (a note of it since it went in), and which came before anything in it. Reads back
+   * from the newest entry until each is settled, at most SCAN_MAX_ENTRIES (past that, taken as told).
+   */
+  const scan = async (root: Conversation, open: readonly AppliedStellaUpdate[], context: Context) => {
+    const told = new Set<string>();
+    const before = new Set<string>();
+    const first = await firstAt(root, context);
+    const after = new Set(open.filter((update) => first === undefined || first >= update.at).map((update) => update.id));
+    const pending = open.filter((update) => !after.has(update.id));
+    const done = () => pending.every((update) => before.has(update.id) || told.has(update.id));
+    let cursor: Cursor | undefined;
+    let seen = 0;
+    scan: while (pending.length > 0 && !done()) {
+      const page = await root.entries({}, PAGE, cursor, context);
+      for (const entry of page.items) {
+        seen += 1;
+        for (const message of entry.model ?? []) {
+          for (const update of pending) {
+            if (before.has(update.id) || told.has(update.id)) continue;
+            if (message.timestamp < update.at) before.add(update.id);
+            else if (textsOf(message).some((text) => carriesStellaUpdateNote(text, update))) told.add(update.id);
+          }
+          if (done()) break scan;
+        }
+      }
+      cursor = page.next;
+      if (cursor === undefined) break;
+      if (seen >= SCAN_MAX_ENTRIES) {
+        for (const update of pending) if (!before.has(update.id)) told.add(update.id);
+        break;
+      }
+    }
+    return { told, before, after };
+  };
+
+  /**
+   * The updates `root` hasn't been told yet, for an input it takes now: newer than its first message (a conversation
+   * begun after an update starts from a Stella that already has it) and with no note of them in it since.
    */
   const untold = async (root: Conversation, updates: readonly AppliedStellaUpdate[], context: Context): Promise<AppliedStellaUpdate[]> => {
     const known = settled.get(root) ?? new Set<string>();
@@ -107,44 +151,48 @@ export const createStellaUpdateNotes = (options: {
       return at === undefined || performance.now() - at > GIVING_MS;
     });
     if (open.length === 0) return [];
-    const before = new Set<string>();
-    const told = new Set<string>();
-    const done = () => open.every((update) => before.has(update.id) || told.has(update.id));
-    let cursor: Cursor | undefined;
-    scan: do {
-      const page = await root.entries({}, PAGE, cursor, context);
-      for (const entry of page.items) {
-        for (const message of entry.model ?? []) {
-          for (const update of open) {
-            if (before.has(update.id) || told.has(update.id)) continue;
-            if (message.timestamp < update.at) before.add(update.id);
-            else if (textsOf(message).some((text) => carriesStellaUpdateNote(text, update))) told.add(update.id);
-          }
-          if (done()) break scan;
-        }
-      }
-      cursor = page.next;
-    } while (cursor !== undefined);
-    for (const id of told) known.add(id);
-    // Nothing older in it: it began after these updates (or is empty), so it never needs telling.
-    for (const update of open) if (!before.has(update.id) && !told.has(update.id)) known.add(update.id);
+    const { told, before, after } = await scan(root, open, context);
+    for (const id of [...told, ...after]) known.add(id);
     return open.filter((update) => before.has(update.id) && !told.has(update.id));
+  };
+  /** One at a time per conversation: two inputs at once never both take the same note. */
+  const lanes = new WeakMap<Conversation, Promise<unknown>>();
+  const inLane = <T>(root: Conversation, work: () => Promise<T>): Promise<T> => {
+    const next = (lanes.get(root) ?? Promise.resolve()).then(work, work);
+    lanes.set(root, next.catch(() => undefined));
+    return next;
   };
 
   return {
     news,
     noteText,
-    /** Of `updates`, those `root` (as this computer holds it) hasn't been told and didn't begin after. */
-    untoldIn: (root: Conversation, updates: readonly AppliedStellaUpdate[], context: Context) => untold(root, updates, context),
+    /**
+     * For a conversation whose turns run elsewhere, as this computer holds its copy: the updates it was told
+     * (`told`), and those it should be told now (`due`: something in it is older, and no note of them is in it or on
+     * its way from an input here). Anything else (it seems to begin after them, perhaps only a partial copy) is left
+     * for a later look.
+     */
+    async elsewhere(root: Conversation, updates: readonly AppliedStellaUpdate[], context: Context) {
+      return await inLane(root, async () => {
+        const given = giving.get(root);
+        const { told, before } = await scan(root, updates, context);
+        return {
+          told: updates.filter((update) => told.has(update.id)),
+          due: updates.filter((update) => before.has(update.id) && !told.has(update.id) && !given?.has(update.id)),
+        };
+      });
+    },
     /** The notes `root` gets with the input it takes now (each update once). */
     async forInput(root: Conversation, context: Context): Promise<string[]> {
       const updates = await news();
       if (updates.length === 0) return [];
-      const due = await untold(root, updates, context);
-      if (due.length === 0) return [];
-      const given = giving.get(root) ?? new Map<string, number>();
-      giving.set(root, given);
-      for (const update of due) given.set(update.id, performance.now());
+      const due = await inLane(root, async () => {
+        const found = await untold(root, updates, context);
+        const given = giving.get(root) ?? new Map<string, number>();
+        giving.set(root, given);
+        for (const update of found) given.set(update.id, performance.now());
+        return found;
+      });
       return await Promise.all(due.map(noteText));
     },
   };

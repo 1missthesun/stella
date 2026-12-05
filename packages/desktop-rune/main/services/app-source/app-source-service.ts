@@ -2460,6 +2460,10 @@ export class AppSourceService {
           ...(meta?.undo ? { undo: meta.undo } : {}),
           ...(meta?.label ? { label: meta.label } : {}),
         };
+        // Written by the generation that takes over, once it accepts the move and before it refreshes the runtime: one
+        // writer, and the record is there for whatever says how the runtime took it.
+        const applied = await this.describeApplied(cwd, from, to, meta?.applied, cls.hasRuntime || install ? "runtime" : "in-place");
+        if (applied) settleSpec.applied = applied;
         const swapOutcome = await this.options.swapHostMain({
           reason: meta?.label ?? `apply:${to.slice(0, 12)}`,
           paths,
@@ -2478,7 +2482,6 @@ export class AppSourceService {
         this.mark("host-swap");
         if (swapOutcome.ok) {
           phase = "kept";
-          await this.recordApplied(cwd, from, to, meta?.applied, cls.hasRuntime || install ? "runtime" : "in-place");
           return;
         }
         if (swapOutcome.fallback === "rolled-back") {
@@ -2651,8 +2654,30 @@ export class AppSourceService {
    * the apply: a record that can't be read or written is logged and left out.
    */
   private async recordApplied(cwd: string, from: string, to: string, facts: AppliedFacts | undefined, took: StellaUpdateTook) {
+    const record = await this.describeApplied(cwd, from, to, facts, took);
+    if (record) await this.writeApplied(record);
+  }
+
+  private async writeApplied(record: StellaUpdateRecord) {
     const dataDir = this.options.stellaDataDir;
-    if (!dataDir || !facts) return;
+    if (!dataDir) return;
+    try {
+      await recordStellaUpdate(dataDir, record);
+      this.options.log("app-source.update-recorded", { kind: record.kind, to: record.to.slice(0, 12), took: record.took ?? "" });
+    } catch (error) {
+      this.options.log("app-source.update-record-failed", { to: record.to.slice(0, 12), message: errorMessage(error) });
+    }
+  }
+
+  /** What a kept change brings, as the orchestrator is told it; null when nothing is recorded here. */
+  private async describeApplied(
+    cwd: string,
+    from: string,
+    to: string,
+    facts: AppliedFacts | undefined,
+    took: StellaUpdateTook,
+  ): Promise<StellaUpdateRecord | null> {
+    if (!this.options.stellaDataDir || !facts) return null;
     try {
       const subjects = async (range: string[]) =>
         (await gitRaw(cwd, ["log", "--no-merges", "-n5", "--format=%s", ...range, "--"])).stdout
@@ -2691,10 +2716,10 @@ export class AppSourceService {
       } else {
         record = { ...base, kind: "draft", ...(draft ? { draft } : {}), subjects: await subjects([`${from}..${to}`]) };
       }
-      await recordStellaUpdate(dataDir, record);
-      this.options.log("app-source.update-recorded", { kind: record.kind, to: to.slice(0, 12), took });
+      return record;
     } catch (error) {
       this.options.log("app-source.update-record-failed", { to: to.slice(0, 12), message: errorMessage(error) });
+      return null;
     }
   }
 
@@ -2804,6 +2829,7 @@ export class AppSourceService {
   async finishHotSwappedApply(spec: ApplySettleSpec): Promise<void> {
     const cwd = this.options.stellaAppDir;
     this.acceptedMove = { from: spec.from, to: spec.to };
+    if (spec.applied) await this.writeApplied(spec.applied as StellaUpdateRecord);
     try {
       // A failed kept-write doesn't stop the rest (arrival, runtime restart, fork): the move is accepted either way
       // (`acceptedMove`), and the next settle writes it again.

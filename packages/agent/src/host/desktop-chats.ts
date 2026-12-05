@@ -3021,6 +3021,8 @@ export function desktopChats(options: DesktopChatsOptions) {
   };
 
   const presence = desktopPresenceSource(options.siteAuth, options.account ? () => options.account!() : undefined);
+  /** Writes of the noted ledger, one after another. */
+  let notedWriting: Promise<unknown> = Promise.resolve();
   const stellaUpdates = createStellaUpdateNotes({
     dataDir: options.dataDir,
     computer: () => ({ name: options.computerName ?? "this computer", ...(options.deviceId ? { deviceId: options.deviceId } : {}) }),
@@ -3967,24 +3969,25 @@ export function desktopChats(options: DesktopChatsOptions) {
       const account = options.account?.() ?? null;
       if (updates.length === 0 || !account) return true;
       const notedFile = path.join(options.dataDir, "state", STELLA_UPDATES_NOTED_FILE);
-      const saved = await readFile(notedFile, "utf8").then(
-        (text) => JSON.parse(text) as unknown,
-        () => undefined,
-      );
-      const noted = new Map<string, Set<string>>(
-        updates.map((update) => {
-          const list = saved && typeof saved === "object" ? (saved as Record<string, unknown>)[update.id] : undefined;
-          return [update.id, new Set(Array.isArray(list) ? list.filter((id): id is string => typeof id === "string") : [])];
-        }),
-      );
+      const readNoted = async () => {
+        const saved = await readFile(notedFile, "utf8").then(
+          (text) => JSON.parse(text) as unknown,
+          () => undefined,
+        );
+        return (id: string): Set<string> => {
+          const list = saved && typeof saved === "object" ? (saved as Record<string, unknown>)[id] : undefined;
+          return new Set(Array.isArray(list) ? list.filter((entry): entry is string => typeof entry === "string") : []);
+        };
+      };
+      const notedNow = await readNoted();
+      const newlyNoted: Array<[string, string]> = [];
       let complete = true;
-      let changed = false;
       const owned = Object.entries(await ownerIndex())
         .filter(([conversationId, owner]) => owner.owner === account && !conversationId.startsWith("local_"))
         .map(([conversationId]) => conversationId);
       for (const conversationId of owned) {
-        const due = updates.filter((update) => !noted.get(update.id)?.has(conversationId));
-        if (due.length === 0) continue;
+        const unnoted = updates.filter((update) => !notedNow(update.id).has(conversationId));
+        if (unnoted.length === 0) continue;
         // Only conversations still in use here: one untouched for as long as an update stays news isn't told.
         const touched = await stat(path.join(directory, `${conversationId}.sqlite`)).then((info) => info.mtimeMs, () => 0);
         if (Date.now() - touched > STELLA_UPDATE_NEWS_MS) continue;
@@ -3992,39 +3995,42 @@ export function desktopChats(options: DesktopChatsOptions) {
         if (!(await brainHost(conversationId))) continue;
         const journal = options.journal?.(conversationId);
         if (!journal?.appendNote) continue;
-        // Told already (an input while its turns ran here), or begun after: read from the conversation as synced here.
+        // Told already (an input while its turns ran here, or an earlier note), read from the conversation as synced here.
         const chat = await open(conversationId);
         await caughtUp(chat);
-        const untold = new Set((await stellaUpdates.untoldIn(chat.root, due, context)).map((update) => update.id));
+        const { told, due } = await stellaUpdates.elsewhere(chat.root, unnoted, context);
+        for (const update of told) newlyNoted.push([update.id, conversationId]);
         for (const update of due) {
-          if (!untold.has(update.id)) {
-            noted.get(update.id)!.add(conversationId);
-            changed = true;
-            continue;
-          }
           const text = await stellaUpdates.noteText(update);
+          const payloadJson = JSON.stringify({ role: "user", content: [{ type: "text", text }], timestamp: update.at });
           try {
+            // The id carries the payload: a retry that words it differently (the runtime restarted since) is its own append.
             await journal.appendNote({
-              appendId: `stella-updated-${update.id}`,
-              payloadJson: JSON.stringify({ role: "user", content: [{ type: "text", text }], timestamp: update.at }),
+              appendId: `stella-updated-${update.id}-${createHash("sha256").update(payloadJson).digest("hex").slice(0, 12)}`,
+              payloadJson,
             });
-            noted.get(update.id)!.add(conversationId);
-            changed = true;
+            newlyNoted.push([update.id, conversationId]);
           } catch (error) {
             complete = false;
             options.report(error);
           }
         }
       }
-      if (changed) {
-        await mkdir(path.dirname(notedFile), { recursive: true });
-        const text = JSON.stringify(Object.fromEntries([...noted].map(([id, ids]) => [id, [...ids]])));
-        await writeFile(`${notedFile}.tmp`, text);
-        await rename(`${notedFile}.tmp`, notedFile);
+      if (newlyNoted.length > 0) {
+        const write = notedWriting.then(async () => {
+          const noted = await readNoted();
+          const ledger = Object.fromEntries(updates.map((update) => [update.id, noted(update.id)]));
+          for (const [id, conversationId] of newlyNoted) ledger[id]?.add(conversationId);
+          await mkdir(path.dirname(notedFile), { recursive: true });
+          const temp = `${notedFile}.${process.pid}-${randomUUID()}.tmp`;
+          await writeFile(temp, JSON.stringify(Object.fromEntries(Object.entries(ledger).map(([id, ids]) => [id, [...ids]]))));
+          await rename(temp, notedFile);
+        });
+        notedWriting = write.catch(() => undefined);
+        await write;
       }
       return complete;
-    },
-    async noteRestart(resumed: readonly ResumedChat[], computer: { name: string; deviceId?: string }, at: number): Promise<void> {
+    },    async noteRestart(resumed: readonly ResumedChat[], computer: { name: string; deviceId?: string }, at: number): Promise<void> {
       for (const { conversationId, agents } of resumed) {
         try {
           const chat = await open(conversationId);

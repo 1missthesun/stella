@@ -41,6 +41,8 @@ export type ApplySettleSpec = {
     seenArrived?: { at: number; sha: string; revert?: string } | null;
   };
   label?: string;
+  /** What the move brings, for the orchestrator (app-source `StellaUpdateRecord`): recorded by the generation that takes over. */
+  applied?: unknown;
 };
 
 export type HostHandover = {

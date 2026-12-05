@@ -1,7 +1,6 @@
 import { Children, type ReactNode } from "react";
-import { useContext } from "react";
-import { derive, font, mix, mixOklch, radius, useTokens, type Style, type Tokens } from "../../theme";
-import { SettingsScreenScope } from "../../global/shared/pill.styles";
+import { derive, radius, useTokens, type Style, type Tokens } from "../../theme";
+import { BUTTON_SIZES, DISABLED_OPACITY, buttonLook, type ButtonSize, type ButtonVariant } from "../Button";
 import { domEvent, useFormSubmit, type DomEvent } from "./press";
 import { Ink, T, flowChildren } from "./text";
 import { APP_TEXT, TextScope } from "./scope";
@@ -26,54 +25,45 @@ export type ButtonProps = Omit<Style, "size" | "onPress"> & {
 
 type Look = Style & { text: Style };
 
-const SIZE = {
-  small: { h: 22, px: 8, gap: 4, size: 12, lh: 1.67 },
-  normal: { h: 24, px: 6, gap: 6, size: 12, lh: 2 },
-  large: { h: 32, px: 12, gap: 8, size: 14, lh: 1.43 },
+/** The kit Button's text per size, as compat `T` props. */
+const TEXT = {
+  sm: { size: 12, weight: 600, lh: 1.4, em: -0.005 },
+  md: { size: 13, weight: 600, lh: 1.4, em: -0.01 },
+  lg: { size: 13, weight: 600, lh: 1.4, em: -0.01 },
 } as const;
 
-function buttonLook(t: Tokens, key: string): Look {
-  const [variant, size, pill, lg, active, tone, disabled, inSettings] = key.split(":");
-  const c = t.c;
-  const sz = SIZE[size as keyof typeof SIZE];
+const SIZE_OF = { small: "sm", normal: "md", large: "lg" } as const;
+
+/**
+ * Which kit Button a compat Button is: `pill-btn` classes and `data-tone` choose the variant
+ * (`--primary` primary, `--danger` danger, `data-tone="destructive"` the solid confirm button,
+ * otherwise secondary), `--lg` the large size and every other pill the small one, which is also
+ * Settings' row action; a plain Button keeps its variant and size.
+ */
+export function compatButtonKind(variant: string, size: string, pill: boolean, lg: boolean, tone: string, dataTone: string | undefined): { variant: ButtonVariant; size: ButtonSize } {
+  if (dataTone === "destructive") return { variant: "destructive", size: lg || size === "large" ? "lg" : SIZE_OF[size as keyof typeof SIZE_OF] ?? "md" };
+  if (pill) return { variant: tone === "primary" ? "primary" : tone === "danger" ? "danger" : "secondary", size: lg ? "lg" : "sm" };
+  return { variant: variant === "primary" || variant === "ghost" ? variant : "secondary", size: SIZE_OF[size as keyof typeof SIZE_OF] ?? "md" };
+}
+
+function buttonStyle(t: Tokens, key: string): Look {
+  const [variant, size, active, disabled] = key.split(":") as [ButtonVariant, ButtonSize, string, string];
+  const s = BUTTON_SIZES[size];
+  const l = buttonLook(t, variant);
   const off = disabled === "1";
-  if (pill === "1" && inSettings === "1") {
-    const text = { size: 14.5, weight: 600, em: -0.012, color: c.interactive };
-    const look: Look = { h: 28, py: 5, px: 9, mx: -9, my: -5, gap: sz.gap, radius: 7, text, motion: { dur: 0.15 } };
-    if (tone === "primary") {
-      const primary: Look = { ...look, mx: 0, my: 0, py: 6, px: 14, radius: radius.full, fill: c.interactive, text: { ...text, color: c.interactiveForeground } };
-      return off ? { ...primary, opacity: 0.45 } : { ...primary, hover: mix(c.foreground, 10, c.interactive), press: mix(c.foreground, 16, c.interactive) };
-    }
-    if (off) return { ...look, opacity: 0.45, text: tone === "danger" ? { ...text, color: c.destructive } : text };
-    if (tone === "danger") return { ...look, hover: mixOklch(c.destructive, 9, "transparent"), press: mix(c.foreground, 10, "transparent"), text: { ...text, color: c.destructive } };
-    return { ...look, hover: mixOklch(c.foreground, 6, "transparent"), press: mix(c.foreground, 10, "transparent") };
-  }
-  if (pill === "1") {
-    const large = lg === "1";
-    const look: Look = {
-      h: large || size === "large" ? 32 : 24,
-      px: (large ? 16 : 12) + 1,
-      gap: sz.gap,
-      radius: radius.full,
-      border: c.border,
-      text: { size: large ? 12 : sz.size, weight: 500, em: 0, color: c.textWeak },
-      motion: { dur: 0.15 },
-    };
-    if (off) return { ...look, opacity: 0.45, border: active === "1" ? c.selectBorder : tone === "primary" ? c.interactive : look.border };
-    if (active === "1") return { ...look, fill: c.selectFill, border: c.selectBorder, hover: c.selectFill, hoverBorder: c.selectBorder, text: { ...look.text, color: c.selectText } };
-    if (tone === "primary") {
-      const hover = mix(c.foreground, 10, c.interactive);
-      return { ...look, fill: c.interactive, border: c.interactive, hover, hoverBorder: hover, press: mix(c.foreground, 16, c.interactive), text: { ...look.text, color: c.interactiveForeground } };
-    }
-    if (tone === "danger") return { ...look, hover: mix(c.destructive, 8, "transparent"), hoverBorder: c.destructive, hoverColor: c.destructive, press: mix(c.foreground, 10, "transparent") };
-    return { ...look, hover: mix(c.foreground, 6, "transparent"), press: mix(c.foreground, 10, "transparent"), hoverColor: c.textBase };
-  }
-  const look: Look = { h: sz.h, px: sz.px + 1, gap: sz.gap, radius: radius.md, text: { size: sz.size, weight: font.emphasisWeight, lh: sz.lh, em: -0.01 }, motion: { dur: 0.15 } };
-  if (variant === "primary") return off ? { ...look, fill: c.primary, border: c.border, opacity: 0.5, text: { ...look.text, color: c.primaryForeground } } : { ...look, fill: c.primary, border: c.border, hover: c.primaryHover, press: c.primaryPress, text: { ...look.text, color: c.primaryForeground } };
-  if (variant === "ghost") return off ? { ...look, opacity: 0.7, text: { ...look.text, color: c.mutedForeground } } : { ...look, hover: c.ghostHover, press: c.ghostPress, text: { ...look.text, color: c.foreground } };
-  return off
-    ? { ...look, fill: c.muted, shadows: t.shadow.xsBorder, text: { ...look.text, color: c.mutedForeground } }
-    : { ...look, fill: c.buttonSecondaryBase, hover: c.buttonSecondaryHover, shadows: t.shadow.xsBorder, pressScale: 0.99, text: { ...look.text, color: c.secondaryForeground } };
+  const on = active === "1";
+  const look: Look = {
+    h: s.h,
+    minW: s.h,
+    px: s.px,
+    gap: s.gap,
+    radius: radius.full,
+    fill: on ? t.c.buttonSecondaryHover : l.fill,
+    text: { ...TEXT[size], color: l.text },
+    motion: { dur: 0.15 },
+  };
+  if (off) return { ...look, opacity: DISABLED_OPACITY };
+  return { ...look, hover: on ? t.c.buttonSecondaryHover : l.hover, press: l.press, hoverColor: l.hoverText, pressScale: l.pressScale };
 }
 
 const textual = (children: ReactNode) => {
@@ -88,11 +78,10 @@ const plainLabel = (children: ReactNode): string => {
   return Children.toArray(children).join("");
 };
 
-/** desktop-ui's `Button` with its `pill-btn` classes (`--lg`, `--active`, `--primary`, `--danger`) as they compute in Electron. */
-export function Button({ variant = "secondary", size = "normal", className = "", type, onClick, disabled = false, title, children, "aria-label": ariaLabel, "aria-expanded": expanded, "aria-pressed": pressed, ...rest }: ButtonProps) {
+/** desktop-ui's `Button` (with its `pill-btn` classes), drawn as the kit Button: see `compatButtonKind`. */
+export function Button({ variant = "secondary", size = "normal", className = "", type, onClick, disabled = false, title, children, "aria-label": ariaLabel, "aria-expanded": expanded, "aria-pressed": pressed, "data-tone": dataTone, ...rest }: ButtonProps) {
   const t = useTokens();
   const submit = useFormSubmit();
-  const inSettings = useContext(SettingsScreenScope);
   let pill = false;
   let lg = false;
   let active = false;
@@ -106,8 +95,9 @@ export function Button({ variant = "secondary", size = "normal", className = "",
       tone = classes.includes("pill-btn--primary") ? "primary" : classes.includes("pill-btn--danger") ? "danger" : "";
     }
   }
-  const key = `${variant}:${size}:${pill ? 1 : 0}:${lg ? 1 : 0}:${active ? 1 : 0}:${tone}:${disabled ? 1 : 0}:${inSettings ? 1 : 0}`;
-  const { text, ...look } = derive(t, `compat-button:${key}`, (t) => buttonLook(t, key));
+  const kind = compatButtonKind(variant, size, pill, lg, tone, dataTone);
+  const key = `${kind.variant}:${kind.size}:${active ? 1 : 0}:${disabled ? 1 : 0}`;
+  const { text, ...look } = derive(t, `compat-button:${key}`, (t) => buttonStyle(t, key));
   const focusRing = derive(t, "focus-ring:2:2", (tk) => ({ width: 2, offset: 2, color: tk.c.ring }));
   let style: Style | undefined;
   for (const k in rest) {
@@ -151,9 +141,8 @@ export function Button({ variant = "secondary", size = "normal", className = "",
       </Ink.Provider>
     </TextScope>
   );
-  if (!pill) return <row {...row}>{content}</row>;
   return (
-    <Surface slot="pill" as="row" variant={active ? "active" : tone || "default"} {...row}>
+    <Surface slot="button" as="row" variant={kind.variant} {...row}>
       {content}
     </Surface>
   );

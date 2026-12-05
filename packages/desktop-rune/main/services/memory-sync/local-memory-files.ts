@@ -2,10 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 
-import {
-  MEMORY_LIST_MAX_FILES,
-  isSyncedMemoryPath,
-} from "@stella/node-shared/memory/memory-client.js";
+import { isSyncedMemoryPath } from "@stella/node-shared/memory/memory-client.js";
 import {
   MEMORIES_DIR,
   PERSONALITY_FILE,
@@ -158,9 +155,6 @@ export class LocalMemoryFiles {
       }
     };
     if (before) await walk(MEMORIES_DIR);
-    if (relatives.length > MEMORY_LIST_MAX_FILES + 1) {
-      throw new Error("memories/ holds more files than sync handles.");
-    }
     const files = new Map<string, string>();
     for (const relative of relatives) {
       const sha = await this.sha(relative);

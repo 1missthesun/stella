@@ -37,8 +37,8 @@ const TopBarLeftControls = memo(function TopBarLeftControls({ isMac }: { isMac: 
     <row gap={8} align="center" h="full">
       {isMac && HAS_WINDOW_CONTROLS ? <WindowControls align="start" /> : null}
       <Capsule variant="start" px={CAPSULE_PAD} gap={2}>
-        <NotificationBell align="start" roomy />
-        <TopBarScheduleControl roomy align="start" />
+        <NotificationBell align="start" />
+        <TopBarScheduleControl align="start" />
       </Capsule>
       <ShellTopBarUpdatePill />
     </row>
@@ -85,8 +85,8 @@ const ArrangedTopBar = memo(function ArrangedTopBar({
         center: <ShellTopBarStellaBubble />,
         end: <TopBarRightControls isMac={isMac} onSignIn={onSignIn} />,
         controls: {
-          notifications: <NotificationBell align="start" roomy />,
-          schedule: <TopBarScheduleControl roomy align="start" />,
+          notifications: <NotificationBell align="start" />,
+          schedule: <TopBarScheduleControl align="start" />,
           update: <ShellTopBarUpdatePill />,
           stella: <ShellTopBarStellaBubble />,
           models: <GlobalModelsControl placement="topbar" />,

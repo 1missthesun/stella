@@ -18,7 +18,8 @@ export type EmptyStateMotif =
   | "unavailable"
   | "preview"
   | "blank"
-  | "changes";
+  | "changes"
+  | "meetings";
 
 const TAU = Math.PI * 2;
 const DEG = Math.PI / 180;
@@ -664,6 +665,26 @@ function NotificationsBack(ctx: Ctx) {
   );
 }
 
+/** A meeting: a voice's waveform around the mark, with lines of its notes coming off it. */
+function MeetingsBack(ctx: Ctx) {
+  const { art, s, p, live } = ctx;
+  const side = 120 * s;
+  const off = (art - side) / 2;
+  const heights = [10, 18, 28, 16, 0, 0, 0, 16, 28, 18, 10];
+  const bars = heights
+    .map((h, i) => (h === 0 ? "" : `<rect x="${6 + i * 10.4}" y="${60 - h}" width="3.2" height="${h * 2}" rx="1.6" ${svgColor("fill", i % 2 ? p.lineSoft : p.ring)}/>`))
+    .join("");
+  return (
+    <>
+      <box absolute={{ left: off, top: off }} w={side} h={side} fadeThrough loop={live ? sampled(2.4, 0, (w) => ({ scale: 0.96 + 0.06 * w, opacity: 0.7 + 0.3 * w })) : undefined}>
+        <icon svg={bars} name={`es-v2/meeting-wave/${p.themeKey}`} view={120} size={side} />
+      </box>
+      <PillRow ctx={ctx} cx={26} cy={-44} w={52} dotColor={BRAND[2]} delay={0} />
+      <PillRow ctx={ctx} cx={-24} cy={44} w={44} dotColor={p.line} delay={-2.4} />
+    </>
+  );
+}
+
 function MailBack(ctx: Ctx) {
   const { s, p } = ctx;
   const flapSvg = `${auroraSvgDef("es-flap")}<path d="M8 10 L42 31 L76 10" fill="none" stroke="url(#es-flap)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>`;
@@ -884,6 +905,9 @@ export function MotifArt({ id, motif, layer, art, live }: { id: string; motif: E
         break;
       case "blank":
         content = BlankBack(ctx);
+        break;
+      case "meetings":
+        content = MeetingsBack(ctx);
         break;
       case "changes":
         content = ChangesBack(ctx);

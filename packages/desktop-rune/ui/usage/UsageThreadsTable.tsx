@@ -1,4 +1,5 @@
-import { Press, T, tx, useTextBase } from "../kit/compat";
+import { Button } from "../kit";
+import { Press, T, useTextBase } from "../kit/compat";
 import { useUsage } from "./usage.styles";
 import { memo, useMemo, useState, type ReactNode } from "react";
 import { useLocale, useT } from "@/shared/i18n";
@@ -88,9 +89,9 @@ export const UsageThreadsTable = memo(function UsageThreadsTable({ threads, onSe
       />
       {visible.length < threads.length ? (
         <row {...s.usageTableMore}>
-          <Press {...s.usageTextAction} onPress={() => setVisibleLimit(threads.length)}>
-            <T {...tx(s.usageTextAction)}>{`${t("settings.nav.more")} (${threads.length - visible.length})`}</T>
-          </Press>
+          <Button variant="ghost" size="sm" onPress={() => setVisibleLimit(threads.length)}>
+            {`${t("settings.nav.more")} (${threads.length - visible.length})`}
+          </Button>
         </row>
       ) : null}
     </UsagePanel>

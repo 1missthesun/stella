@@ -2,8 +2,8 @@ import { useEffect, useState } from "react";
 import { useT } from "@/shared/i18n";
 import { invalidateDictationRoute } from "@/features/dictation/services/dictation-transcriber";
 import { invalidateOnDeviceDictation, onDeviceDictationStatus, openSystemDictationSettings } from "@/features/dictation/services/on-device-dictation";
-import { BODY_TEXT, Button, Dialog, DialogBody, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "../kit/compat";
-import { Icon, Icons } from "../kit";
+import { Dialog, DialogBody, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "../kit/compat";
+import { Button, Icon, Icons } from "../kit";
 import { derive, font, fontSize, mixOklch, radius, useTokens } from "../theme";
 
 export const DICTATION_KEY_NEEDED_EVENT = "stella:dictation-key-needed";
@@ -20,16 +20,6 @@ export const requestDictationKey = (): boolean => {
   window.dispatchEvent(new CustomEvent(DICTATION_KEY_NEEDED_EVENT));
   return true;
 };
-
-function LinkButton({ label, color, onPress }: { label: string; color: string; onPress: () => void }) {
-  return (
-    <box role="link" label={label} focusable cursor="pointer" selfAlign="start" onPress={onPress}>
-      <text family={BODY_TEXT.family} size={fontSize.sm} lineHeight={fontSize.sm * 1.5} tracking={0} underline color={color}>
-        {label}
-      </text>
-    </box>
-  );
-}
 
 /** desktop-ui's `DictationKeyDialog`: asks for an OpenRouter key when dictation has no route, or points at the system's dictation setting. */
 export function DictationKeyDialog() {
@@ -117,7 +107,11 @@ export function DictationKeyDialog() {
               <text size={fontSize.sm} lineHeight={fontSize.sm * 1.5} color={c.textBase}>
                 {t("features.dictation.keyDialog.systemDictationOff")}
               </text>
-              <LinkButton label={t("features.dictation.keyDialog.openSystemSettings")} color={c.textStrong} onPress={openSystemDictationSettings} />
+              <box selfAlign="start">
+                <Button variant="secondary" size="sm" onPress={openSystemDictationSettings}>
+                  {t("features.dictation.keyDialog.openSystemSettings")}
+                </Button>
+              </box>
             </row>
           ) : null}
           <row w="full" align="center" gap={8} minH={34} py={3} px={12} radius={radius.full} fill={look.field}>
@@ -140,17 +134,21 @@ export function DictationKeyDialog() {
               onSubmit={() => void save()}
             />
           </row>
-          <LinkButton label={t("features.dictation.keyDialog.getKey")} color={c.textWeak} onPress={() => window.desktop?.system?.openExternal?.(OPENROUTER_KEYS_URL)} />
+          <box selfAlign="start">
+            <Button variant="ghost" size="sm" iconRight={Icons.stella.ExternalLink} onPress={() => window.desktop?.system?.openExternal?.(OPENROUTER_KEYS_URL)}>
+              {t("features.dictation.keyDialog.getKey")}
+            </Button>
+          </box>
           {error ? (
             <text role="alert" w="full" py={8} px={12} radius={8} fill={look.error} size={fontSize.sm} color={c.destructive}>
               {error}
             </text>
           ) : null}
           <row w="full" justify="end" gap={10} mt={6}>
-            <Button variant="ghost" onClick={() => setOpen(false)} disabled={saving}>
+            <Button variant="ghost" onPress={() => setOpen(false)} disabled={saving}>
               {t("common.cancel")}
             </Button>
-            <Button variant="primary" onClick={() => void save()} disabled={!draft.trim() || saving}>
+            <Button variant="primary" onPress={() => void save()} busy={saving} disabled={!draft.trim()}>
               {saving ? t("features.dictation.keyDialog.saving") : t("features.dictation.keyDialog.save")}
             </Button>
           </row>

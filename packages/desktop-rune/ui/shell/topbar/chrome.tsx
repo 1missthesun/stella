@@ -1,78 +1,11 @@
 import { memo, type ReactNode } from "react";
-import { AppModeScope, layer, mixOklch, derive, type Tokens, useTokens } from "../../theme";
+import { AppModeScope, layer, useTokens } from "../../theme";
 import { menuGlass, POPOVER_GLASS_RADIUS } from "../../kit/menu-glass";
 import { MenuCloseProvider } from "./menu-close";
 import { DismissLayer } from "../../kit/dismiss-layer";
-import { MenuSwitchTargets, useMenuAnchor, useMenuTriggerPress } from "../../kit/menu-switch";
+import { MenuSwitchTargets, useMenuAnchor } from "../../kit/menu-switch";
 import { withStroke, type IconData } from "../../kit";
 import { Surface } from "../../looks/seams";
-
-/** Colours of top-bar capsule controls: muted at rest, concentric pill fills on hover/active. */
-export function topbarLook(t: Tokens) {
-  return derive(t, "topbar:controls", (t) => ({
-    rest: t.c.textBase,
-    strong: t.c.textStrong,
-    hover: mixOklch(t.c.foreground, t.dark ? 8 : 5.5, "transparent"),
-    open: mixOklch(t.c.foreground, t.dark ? 13 : 9.5, "transparent"),
-    iconHover: mixOklch(t.c.foreground, 8, "transparent"),
-  }));
-}
-
-type TopbarButtonProps = {
-  id: string;
-  label: string;
-  title?: string;
-  active?: boolean;
-  icon?: boolean;
-  roomy?: boolean;
-  /** Overrides the button's width (icon buttons) and right padding (labelled buttons) for tight segments inside a shared capsule. */
-  w?: number;
-  pr?: number;
-  /** Deepens the fill and shrinks a touch while pressed. */
-  pressFeedback?: boolean;
-  disabled?: boolean;
-  onPress?: () => void;
-  onHover?: (inside: boolean) => void;
-  children: (color: string) => ReactNode;
-};
-
-/** Concentric pill button inside the 32pt (`radius: 16`) top-bar capsules: 26pt tall, 3pt inset, `radius: 13`. */
-export const TopbarButton = memo(function TopbarButton({ id, label, title, active = false, icon = true, roomy = false, w, pr, pressFeedback = false, disabled, onPress, onHover, children }: TopbarButtonProps) {
-  const t = useTokens();
-  const l = topbarLook(t);
-  useMenuTriggerPress(id, disabled ? undefined : onPress);
-  return (
-    <Surface slot="topbar.button" as="row" about={{ id }}
-      id={id}
-      role="button"
-      label={label}
-      title={title}
-      titleSide="bottom"
-      focusable={!disabled}
-      disabled={disabled}
-      noWindowDrag
-      h={26}
-      w={icon ? (w ?? (roomy ? 34 : 26)) : undefined}
-      px={icon ? 0 : 10}
-      pr={icon || pr === undefined ? undefined : pr}
-      gap={6}
-      align="center"
-      justify="center"
-      radius={13}
-      fill={active ? l.open : undefined}
-      hover={active ? l.open : l.hover}
-      press={pressFeedback ? l.open : undefined}
-      pressScale={pressFeedback ? 0.92 : undefined}
-      hoverGroup
-      focusRing={{ width: 2, offset: 0, color: t.c.ring, radius: 13 }}
-      motion={{ dur: 0.12 }}
-      onPress={disabled ? undefined : onPress}
-      onHover={onHover}
-    >
-      {children(active ? l.strong : l.rest)}
-    </Surface>
-  );
-});
 
 export type PanelProps = {
   id: string;

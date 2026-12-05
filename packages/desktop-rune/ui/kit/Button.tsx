@@ -1,7 +1,9 @@
 import { Surface } from "../looks/seams";
+import type { SurfaceAbout, SurfaceSlot } from "../looks/types";
 import type { ReactNode } from "react";
 import { derive, fontSize, look, mix, mixOklch, radius, type Shadow, type Tokens, useTokens } from "../theme";
 import type { FxLayer } from "../../host/rune-jsx/props";
+import type { BoxProps } from "../rune";
 import { chromeGlass } from "./chrome-glass";
 import { Icon, Icons, type IconData } from "./icons";
 
@@ -22,13 +24,23 @@ export type ButtonProps = {
   /** Working: a spinner takes the leading icon's place (or the label's, keeping the width) and presses are ignored. */
   busy?: boolean;
   icon?: IconData;
+  /** A mark drawn where the icon goes when it isn't a catalog icon (a brand's logo, an avatar), at the icon's size. */
+  leading?: ReactNode;
   iconRight?: IconData;
   title?: string;
   label?: string;
   expanded?: boolean;
   selected?: boolean;
   w?: number | "full";
+  /** The widest it grows; a longer label truncates. */
+  maxW?: number;
+  /** Chrome over the window's drag area (the top bar): presses stay with the button. */
+  noWindowDrag?: boolean;
+  /** The look seam it is drawn through (default `button`), for a place a look restyles on its own (`topbar.button`). */
+  slot?: SurfaceSlot;
+  about?: SurfaceAbout;
   onPress?: () => void;
+  onHover?: (inside: boolean) => void;
   children?: ReactNode;
 };
 
@@ -70,14 +82,16 @@ export function ButtonSpinner({ size, color }: { size: number; color: string }) 
   return <Icon icon={Icons.stella.LoaderCircle} size={size} color={color} spin={0.9} />;
 }
 
-export function Button({ id, variant = "secondary", size = "md", disabled = false, busy = false, icon, iconRight, title, label, expanded, selected, w, onPress, children }: ButtonProps) {
+export function Button({ id, variant = "secondary", size = "md", disabled = false, busy = false, icon, leading, iconRight, title, label, expanded, selected, w, maxW, noWindowDrag, slot = "button", about, onPress, onHover, children }: ButtonProps) {
   const t = useTokens();
   const s = BUTTON_SIZES[size];
   const l = buttonLook(t, variant);
   const inert = disabled || busy;
   const hasText = children != null && children !== false;
   return (
-    <Surface slot="button" as="row" variant={variant}
+    <Surface slot={slot} as="row" variant={variant} about={about}
+      noWindowDrag={noWindowDrag}
+      onHover={onHover}
       id={id}
       role="button"
       label={label ?? (typeof children === "string" ? children : title)}
@@ -90,6 +104,7 @@ export function Button({ id, variant = "secondary", size = "md", disabled = fals
       h={s.h}
       minW={s.h}
       w={w}
+      maxW={maxW}
       px={hasText ? s.px : 0}
       gap={s.gap}
       align="center"
@@ -105,14 +120,14 @@ export function Button({ id, variant = "secondary", size = "md", disabled = fals
       motion={MOTION_150}
       onPress={inert ? undefined : onPress}
     >
-      {busy && (icon || !hasText) ? <ButtonSpinner size={s.icon} color={l.text} /> : icon ? <Icon icon={icon} size={s.icon} color={l.text} /> : null}
+      {busy && (icon || leading || !hasText) ? <ButtonSpinner size={s.icon} color={l.text} /> : icon ? <Icon icon={icon} size={s.icon} color={l.text} /> : leading ?? null}
       {hasText ? (
-        <text {...s.text} color={l.text} opacity={busy && !icon ? 0 : undefined} truncate nowrap>
+        <text {...s.text} color={l.text} opacity={busy && !icon && !leading ? 0 : undefined} truncate nowrap shrink={maxW !== undefined} minW={maxW !== undefined ? 0 : undefined}>
           {children}
         </text>
       ) : null}
-      {iconRight ? <Icon icon={iconRight} size={s.icon} color={l.text} opacity={busy && !icon ? 0 : undefined} /> : null}
-      {busy && !icon && hasText ? (
+      {iconRight ? <Icon icon={iconRight} size={s.icon} color={l.text} opacity={busy && !icon && !leading ? 0 : undefined} /> : null}
+      {busy && !icon && !leading && hasText ? (
         <box absolute={{ left: 0, top: 0, right: 0, bottom: 0 }} center inert>
           <ButtonSpinner size={s.icon} color={l.text} />
         </box>
@@ -151,8 +166,23 @@ export type IconButtonProps = {
   expanded?: boolean;
   /** The icon's colour, for a control whose state shows in it (a recording dot). */
   color?: string;
+  /** A tooltip that says more than the label (a shortcut); the label otherwise. */
+  title?: string;
   titleSide?: "top" | "bottom" | "left" | "right";
+  /** A small dot at the top right in this colour (something new behind it). */
+  dot?: string;
+  /** Chrome over the window's drag area (the top bar): presses stay with the button. */
+  noWindowDrag?: boolean;
+  /** The look seam it is drawn through, for a place a look restyles (`composer.control`, `topbar.button`). */
+  slot?: SurfaceSlot;
+  slotVariant?: string;
+  about?: SurfaceAbout;
   onPress?: () => void;
+  onHover?: (inside: boolean) => void;
+  onFocus?: (focused: boolean, keyboard: boolean) => void;
+  onContextMenu?: BoxProps["onContextMenu"];
+  /** Pointer drags on it (a press-and-hold control arms on the drag's start). */
+  onDrag?: BoxProps["onDrag"];
 };
 
 type IconLook = { fill?: string; fx?: FxLayer; border?: string; shadows?: Shadow[]; hover?: string; press?: string; activeFill?: string; icon: string; hoverIcon?: string; activeIcon: string; pressScale?: number };
@@ -176,7 +206,7 @@ export function iconButtonLook(t: Tokens, variant: IconButtonVariant): IconLook 
   });
 }
 
-export function IconButton({ id, icon, label, variant = "ghost", size = "md", diameter, active = false, disabled = false, busy = false, expanded, color, titleSide, onPress }: IconButtonProps) {
+export function IconButton({ id, icon, label, variant = "ghost", size = "md", diameter, active = false, disabled = false, busy = false, expanded, color, title, titleSide, dot, noWindowDrag, slot, slotVariant, about, onPress, onHover, onFocus, onContextMenu, onDrag }: IconButtonProps) {
   const t = useTokens();
   const s = ICON_BUTTON_SIZES[size];
   const d = size === "xl" && diameter ? Math.max(diameter, s.d) : s.d;
@@ -185,13 +215,19 @@ export function IconButton({ id, icon, label, variant = "ghost", size = "md", di
   const inert = disabled || busy;
   const tint = color ?? (active ? l.activeIcon : l.icon);
   const glass = variant === "glass" && l.fx;
+  const dotSize = Math.max(6, Math.round(d * 0.2));
+  // Drawn through a look seam only where one is named, so a look restyles that place's control.
+  const Root = (slot ? Surface : "box") as typeof Surface;
+  const seam = slot ? { slot, as: "box" as const, variant: slotVariant ?? variant, about } : ({} as { slot: SurfaceSlot });
   return (
-    <box
+    <Root
+      {...seam}
       id={id}
       role="button"
       label={label}
-      title={label}
+      title={title ?? label}
       titleSide={titleSide}
+      noWindowDrag={noWindowDrag}
       expanded={expanded}
       selected={active || undefined}
       focusable={!disabled}
@@ -213,9 +249,14 @@ export function IconButton({ id, icon, label, variant = "ghost", size = "md", di
       opacity={disabled ? DISABLED_OPACITY : undefined}
       motion={MOTION_150}
       onPress={inert ? undefined : onPress}
+      onHover={onHover}
+      onFocus={onFocus}
+      onContextMenu={onContextMenu}
+      onDrag={inert ? undefined : onDrag}
     >
       {busy ? <ButtonSpinner size={iconSize} color={tint} /> : <Icon icon={icon} size={iconSize} color={tint} />}
-    </box>
+      {dot ? <box absolute={{ top: Math.round(d * 0.14), right: Math.round(d * 0.14) }} w={dotSize} h={dotSize} radius={radius.full} fill={dot} shadows={[{ spread: 1.5, color: t.c.background }]} inert /> : null}
+    </Root>
   );
 }
 

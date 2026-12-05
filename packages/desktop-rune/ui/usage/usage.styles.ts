@@ -10,7 +10,6 @@ export const usageLayout = (width: number): UsageLayout => ({
 
 export const useUsage = sheet((c, t) => {
   const line = mixOklch(c.foreground, 7, "transparent");
-  const textAction = { py: 5, px: 8, my: -5, mx: -8, gap: 6, align: "center", justify: "center", shrink: false, radius: 7, color: c.interactive, size: 13.5, weight: 600, em: -0.01, motion: { dur: 0.12 }, hover: mixOklch(c.foreground, 6, "transparent") } as const;
   return {
     usageLine: { fill: line },
     usageScreen: { w: "full", pt: 18, pb: 28, align: "stretch" },
@@ -18,9 +17,6 @@ export const useUsage = sheet((c, t) => {
     usageHeader: { w: "full", mb: 16, gap: 14, align: "center", justify: "between" },
     usageHeaderNarrow: { align: "stretch" },
     usageHeaderText: { grow: 1, shrink: true, minW: 0, color: c.textWeak, size: 13, lh: 1.5 },
-    usageTextAction: textAction,
-    usageRefreshing: { opacity: 0.6 },
-    usageRefreshNarrow: { selfAlign: "start" },
     usageFiltersWrap: { w: "full", gap: 12, pb: 18 + 1, mb: 20, border: line, borderSides: [0, 0, 1, 0], align: "stretch" },
     usageRangePicker: { align: "center", gap: 20, rowGap: 20, wrap: true },
     usageRangeItem: { pt: 2, vertical: true, align: "center", color: c.textWeak, size: 14.5, weight: 600, em: -0.015, nowrap: true, motion: { dur: 0.14 }, hoverColor: c.textBase },

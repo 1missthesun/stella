@@ -10,7 +10,7 @@ import { useAuthSessionState } from "@/global/auth/hooks/use-auth-session-state"
 import { useReducedMotion } from "@/shared/lib/interface-preferences";
 import { useMediaSession } from "@/shell/media-session";
 import type { SurfacePointer } from "../../../host/rune-jsx/props";
-import { Button, Icon, Icons, TextField, useRetainedSurfaceActive, useSurfaceCovered, type IconData } from "../../kit";
+import { Button, Icon, IconButton, Icons, TextField, useRetainedSurfaceActive, useSurfaceCovered, type IconData } from "../../kit";
 import { derive, mixOklch, useTokens } from "../../theme";
 
 const TNUM = "'tnum' 1";
@@ -38,10 +38,6 @@ const useMusicLook = () =>
     track: mixOklch(k.c.textBase, 14, "transparent"),
     chipOn: mixOklch(k.c.foreground, 9, "transparent"),
     chipHover: mixOklch(k.c.foreground, 5, "transparent"),
-    control: mixOklch(k.c.foreground, 7, "transparent"),
-    primary: k.c.primary,
-    primaryFg: k.c.primaryForeground,
-    ring: k.c.ring,
     rule: mixOklch(k.c.textBase, 10, "transparent"),
   }));
 
@@ -355,32 +351,6 @@ const Timeline = memo(function Timeline({ time, duration, onSeek }: { time: numb
   );
 });
 
-function RoundButton({ id, icon, label, size, primary, disabled, onPress }: { id: string; icon: IconData; label: string; size: number; primary?: boolean; disabled?: boolean; onPress: () => void }) {
-  const look = useMusicLook();
-  return (
-    <box
-      id={id}
-      role="button"
-      label={label}
-      title={label}
-      focusable={!disabled}
-      disabled={disabled}
-      w={size}
-      h={size}
-      center
-      radius={size / 2}
-      fill={primary && !disabled ? look.primary : look.control}
-      pressScale={disabled ? undefined : 0.96}
-      opacity={disabled ? 0.45 : 1}
-      focusRing={{ color: look.ring, width: 2, offset: 2 }}
-      motion={{ dur: 0.15, bounce: 0 }}
-      onPress={disabled ? undefined : onPress}
-    >
-      <Icon icon={icon} size={Math.round(size * 0.4)} color={primary && !disabled ? look.primaryFg : look.strong} />
-    </box>
-  );
-}
-
 const Transport = memo(function Transport({ loaded, playing, canSkip, onToggle }: { loaded: boolean; playing: boolean; canSkip: boolean; onToggle: () => void }) {
   const t = useT();
   const skip = useCallback(() => music.skip(), []);
@@ -388,9 +358,9 @@ const Transport = memo(function Transport({ loaded, playing, canSkip, onToggle }
   return (
     <row w="full" justify="center" align="center" gap={18}>
       {/* Balances the skip button, so play sits in the middle. */}
-      <box w={40} h={40} />
-      <RoundButton id="music-play" icon={pause ? Icons.stella.Pause : Icons.stella.Play} label={pause ? t("music.pause") : t("music.play")} size={56} primary disabled={!loaded} onPress={onToggle} />
-      <RoundButton id="music-skip" icon={SKIP_ICON} label={t("music.skip")} size={40} disabled={!canSkip} onPress={skip} />
+      <box w={32} h={32} />
+      <IconButton id="music-play" variant="primary" size="xl" diameter={56} icon={pause ? Icons.stella.Pause : Icons.stella.Play} label={pause ? t("music.pause") : t("music.play")} disabled={!loaded} onPress={onToggle} />
+      <IconButton id="music-skip" variant="subtle" size="lg" icon={SKIP_ICON} label={t("music.skip")} disabled={!canSkip} onPress={skip} />
     </row>
   );
 });
@@ -434,26 +404,9 @@ const GenrePicker = memo(function GenrePicker({ selected }: { selected: MusicGen
         {MUSIC_GENRES.map((genre) => {
           const on = genre === selected;
           return (
-            <box
-              key={genre}
-              id={`music-genre-${genre}`}
-              role="button"
-              checked={on}
-              focusable
-              h={34}
-              px={14}
-              center
-              radius={17}
-              fill={on ? look.chipOn : undefined}
-              hover={on ? undefined : look.chipHover}
-              focusRing={{ color: look.ring, width: 2, offset: 1 }}
-              motion={{ dur: 0.15, bounce: 0 }}
-              onPress={() => music.choose(genre)}
-            >
-              <text size={14} weight={on ? 600 : 500} color={on ? look.strong : look.base} nowrap>
-                {genreLabel(t, genre)}
-              </text>
-            </box>
+            <Button key={genre} id={`music-genre-${genre}`} variant={on ? "secondary" : "ghost"} selected={on} onPress={() => music.choose(genre)}>
+              {genreLabel(t, genre)}
+            </Button>
           );
         })}
       </row>
@@ -479,32 +432,20 @@ const SteerField = memo(function SteerField({ steer }: { steer: string }) {
 /** Starts the chosen genre's station (or switches a running one to it). */
 const StartButton = memo(function StartButton({ genre }: { genre: MusicGenre }) {
   const t = useT();
-  const look = useMusicLook();
-  const label = t("music.start", { genre: genreLabel(t, genre) });
   return (
     <row shrink={false}>
-      <box
+      <Button
         id="music-start"
-        role="button"
-        label={label}
-        focusable
-        h={40}
-        px={22}
-        center
-        radius={20}
-        fill={look.primary}
-        pressScale={0.97}
-        focusRing={{ color: look.ring, width: 2, offset: 2 }}
+        variant="primary"
+        size="lg"
         onPress={() => {
           // The button goes once the station starts: let go of focus, so it doesn't land on the field below.
           void stella.engine.blur?.().catch(() => undefined);
           music.start();
         }}
       >
-        <text size={15} weight={600} color={look.primaryFg} nowrap>
-          {label}
-        </text>
-      </box>
+        {t("music.start", { genre: genreLabel(t, genre) })}
+      </Button>
     </row>
   );
 });

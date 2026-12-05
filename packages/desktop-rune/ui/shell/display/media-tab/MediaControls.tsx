@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 import type { Insets, KeyEvent, SurfacePointer } from "../../../../host/rune-jsx/props";
 import { useT } from "@/shared/i18n";
-import { Icon, Icons, useRetainedSurfaceActive } from "../../../kit";
+import { Icon, IconButton, Icons, useRetainedSurfaceActive, type IconData } from "../../../kit";
 import { alpha, look, radius, useTokens } from "../../../theme";
 import { systemFontFamily } from "../../../theme/system-font";
 import { usePlayableAudio } from "./playable-audio";
@@ -498,13 +498,14 @@ function timelineSegments({ current, duration, playing, buffered }: Clock, width
   return { played, loadedLeft, loadedWidth };
 }
 
-const ChromeButton = memo(function ChromeButton({ id, svg, size, label, onPress }: { id?: string; svg: string; size: number; label: string; onPress: () => void }) {
-  return (
-    <box id={id} role="button" label={label} focusable shrink={false} w={40} h={40} center radius={radius.full} onPress={onPress}>
-      <icon svg={svg} view={24} size={size} color="#ffffff" />
-    </box>
-  );
-});
+/** A video-chrome control: the kit icon button, white over the video's dark scrim. */
+const chromeIcon = (name: string, body: string): IconData => ({ name: `media-chrome/${name}`, view: 24, body });
+const ICON_PLAY = chromeIcon("play", CHROME_PLAY);
+const ICON_PAUSE = chromeIcon("pause", CHROME_PAUSE);
+const ICON_FULLSCREEN = chromeIcon("fullscreen", CHROME_FULLSCREEN);
+const ICON_FULLSCREEN_EXIT = chromeIcon("fullscreen-exit", CHROME_FULLSCREEN_EXIT);
+const ICON_MORE = chromeIcon("more", CHROME_MORE);
+const CHROME_INK = "#ffffff";
 
 export type VideoPlayerProps = {
   id: string;
@@ -672,7 +673,7 @@ export function VideoPlayer({ id, src, onFullSize, fullSized, onMore, onError, a
           />
           <box grow={1} />
           <row h={40} align="center" pl={5} pr={4}>
-            <ChromeButton id={`${id}-play`} svg={clock.playing ? CHROME_PAUSE : CHROME_PLAY} size={22} label={clock.playing ? t("shell.audioPlayer.pause") : t("shell.audioPlayer.play")} onPress={press} />
+            <IconButton id={`${id}-play`} size="lg" color={CHROME_INK} icon={clock.playing ? ICON_PAUSE : ICON_PLAY} label={clock.playing ? t("shell.audioPlayer.pause") : t("shell.audioPlayer.play")} onPress={press} />
             {roomy ? (
               <text {...CHROME_LABEL} color="#ffffff" features="'tnum' 1" ml={3} nowrap>
                 {`${formatTime(clock.current)} / ${formatTime(clock.duration)}`}
@@ -683,13 +684,13 @@ export function VideoPlayer({ id, src, onFullSize, fullSized, onMore, onError, a
             {onFullSize ? (
               <>
                 <box w={4} />
-                <ChromeButton id={`${id}-fullscreen`} svg={fullSized ? CHROME_FULLSCREEN_EXIT : CHROME_FULLSCREEN} size={fullSized ? 21 : 19} label={fullSized ? t("shell.audioPlayer.exitFullScreen") : t("shell.audioPlayer.fullScreen")} onPress={onFullSize} />
+                <IconButton id={`${id}-fullscreen`} size="lg" color={CHROME_INK} icon={fullSized ? ICON_FULLSCREEN_EXIT : ICON_FULLSCREEN} label={fullSized ? t("shell.audioPlayer.exitFullScreen") : t("shell.audioPlayer.fullScreen")} onPress={onFullSize} />
               </>
             ) : null}
             {onMore ? (
               <>
                 <box w={4} />
-                <ChromeButton svg={CHROME_MORE} size={21} label="More options" onPress={onMore} />
+                <IconButton id={`${id}-more`} size="lg" color={CHROME_INK} icon={ICON_MORE} label="More options" onPress={onMore} />
               </>
             ) : null}
           </row>

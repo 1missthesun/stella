@@ -18,7 +18,7 @@ import { useViewState } from "@/platform/view-state/view-state";
 import { useLocale, useT } from "@/shared/i18n";
 import { copyTextToClipboard } from "@/shared/lib/clipboard";
 import { dispatchComposeText } from "@/shared/lib/stella-orb-chat";
-import { Button, Icon, IconButton, Icons, Markdown, showContextMenu } from "../../kit";
+import { Button, EmptyState, Icon, IconButton, Icons, Markdown, showContextMenu } from "../../kit";
 import { fontSize, look, mixOklch, useTokens } from "../../theme";
 import { rune } from "../../chat/engine";
 import { useTopInset } from "../top-inset";
@@ -75,11 +75,11 @@ export const MeetingsSection = memo(function MeetingsSection() {
   );
 });
 
-function StartButton({ big = false }: { big?: boolean }) {
+function StartButton() {
   const t = useT();
   const { starting } = useMeetings();
   return (
-    <Button id="meetings-start" variant="primary" size={big ? "lg" : "md"} icon={Icons.stella.Mic} disabled={starting} onPress={() => void startMeeting()}>
+    <Button id="meetings-start" variant="primary" icon={Icons.stella.Mic} busy={starting} onPress={() => void startMeeting()}>
       {starting ? t("meetings.starting") : t("meetings.start")}
     </Button>
   );
@@ -142,21 +142,17 @@ function ListScreen({ list, available, onOpen }: { list: MeetingSummary[] | null
   if (list === null) return null;
   if (list.length === 0) {
     return (
-      <col id="meetings-empty" grow={1} minH={0} align="center" justify="center" px={28} pb={48}>
-        <text role="heading" {...look(fontSize["2xl"], 600, { lh: 1.25 })} color={tk.c.textStrong} textAlign="center" balance>
-          {t("meetings.emptyTitle")}
-        </text>
-        <text {...BODY} color={tk.c.textWeak} textAlign="center" maxW={380} mt={10} mb={22} balance>
-          {t("meetings.emptyBody")}
-        </text>
-        {available === false ? (
-          <text {...SMALL} color={tk.c.textWeak}>
-            {t("meetings.error.unavailable")}
-          </text>
-        ) : (
-          <StartButton big />
-        )}
-        <StartError />
+      <col grow={1} minH={0}>
+        <EmptyState
+          id="meetings-empty"
+          motif="meetings"
+          title={t("meetings.emptyTitle")}
+          body={available === false ? t("meetings.error.unavailable") : t("meetings.emptyBody")}
+          action={available === false ? undefined : { label: t("meetings.start"), icon: Icons.stella.Mic, onClick: () => void startMeeting() }}
+        />
+        <row justify="center" pb={24}>
+          <StartError />
+        </row>
       </col>
     );
   }

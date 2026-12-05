@@ -1,3 +1,4 @@
+import { Button } from "../kit";
 import { Press, T, tx, useTextBase } from "../kit/compat";
 import { useUsage } from "./usage.styles";
 import { memo, useMemo, useState, type ReactNode } from "react";
@@ -123,9 +124,9 @@ export const UsageCallsTable = memo(function UsageCallsTable({ records, onSelect
       />
       {visible.length < cappedTotal ? (
         <row {...s.usageTableMore}>
-          <Press {...s.usageTextAction} onPress={() => setVisibleLimit(MAX_VISIBLE_CALLS)}>
-            <T {...tx(s.usageTextAction)}>{`${t("settings.nav.more")} (${cappedTotal - visible.length})`}</T>
-          </Press>
+          <Button variant="ghost" size="sm" onPress={() => setVisibleLimit(MAX_VISIBLE_CALLS)}>
+            {`${t("settings.nav.more")} (${cappedTotal - visible.length})`}
+          </Button>
         </row>
       ) : null}
       {records.length > MAX_VISIBLE_CALLS ? (

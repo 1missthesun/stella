@@ -4,43 +4,13 @@ import { useLocale, useT } from "@/shared/i18n";
 import { appSourceApi, useAppSourceState, useAutoUpdate } from "@/features/app-source/app-source-store";
 import { whatsNewDialog } from "@/features/whats-new/whats-new-store";
 import { addOffer, ago, describeChange, useAppSourceAction, useNow } from "@/features/app-source/AppSourceCards";
-import { EmptyState, Icon, Icons, Switch } from "../../kit";
+import { Button, EmptyState, Icon, Icons, Switch } from "../../kit";
 import { useDismissLayer } from "../../kit/dismiss-layer";
 import { useTopInset } from "../top-inset";
 import { fontSize, look, mixOklch, useTokens } from "../../theme";
 
 const SMALL = look(fontSize.sm, 400);
 const XS = look(fontSize.xs, 400);
-
-/** `.updates-section__button` (and its `[data-primary]` form). */
-export function UpdateButton({ id, label, primary = false, disabled, onPress }: { id: string; label: string; primary?: boolean; disabled: boolean; onPress: () => void }) {
-  const t = useTokens();
-  return (
-    <box
-      id={id}
-      role="button"
-      label={label}
-      focusable={!disabled}
-      disabled={disabled}
-      h={28}
-      px={12}
-      radius={999}
-      center
-      border={primary ? undefined : t.c.border}
-      fill={primary ? t.c.primary : undefined}
-      hover={disabled ? undefined : primary ? mixOklch(t.c.primary, 88, t.c.foreground) : mixOklch(t.c.foreground, 6, "transparent")}
-      hoverColor={disabled || primary ? undefined : t.c.textStrong}
-      opacity={disabled ? 0.5 : 1}
-      motion={{ dur: 0.12 }}
-      focusRing={{ width: 2, offset: 0, color: t.c.ring, radius: 999 }}
-      onPress={disabled ? undefined : onPress}
-    >
-      <text {...SMALL} color={primary ? t.c.primaryForeground : t.c.textBase} nowrap>
-        {label}
-      </text>
-    </box>
-  );
-}
 
 function Status({ children }: { children: string }) {
   const t = useTokens();
@@ -94,8 +64,8 @@ function WaitingItem({ offer, pending, blocked, bordered, quiet, onAdd, onSkip }
           <Status>{t("shell.appSource.updates.adding")}</Status>
         ) : (
           <>
-            {onSkip ? <UpdateButton id={`updates-skip-${offer.key}`} label={t("shell.appSource.updates.skip")} disabled={blocked} onPress={onSkip} /> : null}
-            <UpdateButton id={`updates-add-${offer.key}`} label={addLabel} primary={Boolean(onSkip)} disabled={blocked} onPress={onAdd} />
+            {onSkip ? <Button id={`updates-skip-${offer.key}`} size="sm" disabled={blocked} onPress={onSkip}>{t("shell.appSource.updates.skip")}</Button> : null}
+            <Button id={`updates-add-${offer.key}`} size="sm" variant={onSkip ? "primary" : "secondary"} disabled={blocked} onPress={onAdd}>{addLabel}</Button>
           </>
         )
       }
@@ -114,7 +84,7 @@ function HistoryItem({ commit, now, pending, blocked, onUndo }: { commit: AppSou
       title={title}
       titleTooltip={title}
       detail={when}
-      actions={commit.kind === "version" || !onUndo ? undefined : pending ? <Status>{t("shell.appSource.updates.undoing")}</Status> : <UpdateButton id={`updates-undo-${commit.sha}`} label={t("shell.appSource.undo")} disabled={blocked} onPress={onUndo} />}
+      actions={commit.kind === "version" || !onUndo ? undefined : pending ? <Status>{t("shell.appSource.updates.undoing")}</Status> : <Button id={`updates-undo-${commit.sha}`} size="sm" disabled={blocked} onPress={onUndo}>{t("shell.appSource.undo")}</Button>}
     />
   );
 }
@@ -151,29 +121,20 @@ function AutoUpdateRow() {
 /** `.updates-section__whats-new`: opens What's new from the history heading. */
 function WhatsNewLink() {
   const t = useT();
-  const tk = useTokens();
   const dismiss = useDismissLayer();
-  const label = t("shell.whatsNew.title");
   return (
-    <box
-      id="updates-whats-new"
-      role="button"
-      label={label}
-      focusable
-      mt={10}
-      mb={4}
-      px={4}
-      radius={6}
-      hoverGroup
-      focusRing={{ width: 2, offset: 0, color: tk.c.ring, radius: 6 }}
-      onPress={() => {
-        dismiss?.();
-        whatsNewDialog.open();
-      }}
-    >
-      <text {...look(fontSize.xs, 400)} color={tk.c.textWeak} hoverColor={tk.c.textStrong} nowrap>
-        {label}
-      </text>
+    <box mt={6}>
+      <Button
+        id="updates-whats-new"
+        variant="ghost"
+        size="sm"
+        onPress={() => {
+          dismiss?.();
+          whatsNewDialog.open();
+        }}
+      >
+        {t("shell.whatsNew.title")}
+      </Button>
     </box>
   );
 }

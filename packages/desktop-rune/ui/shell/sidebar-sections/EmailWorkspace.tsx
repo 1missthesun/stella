@@ -7,7 +7,7 @@ import { getPlatform } from "@/platform/desktop/platform";
 import { openExternalUrl } from "@/platform/desktop/open-external";
 import { useI18n } from "@/shared/i18n";
 import { sendCanvasActionToChat } from "@/shell/display/canvas-tab/use-canvas-actions";
-import { EmptyState, Icon, Icons, type IconData } from "../../kit";
+import { Button, EmptyState, Icon, Icons } from "../../kit";
 import { derive, look, mixOklch, useTokens, type Tokens } from "../../theme";
 import type { Run } from "../../../host/rune-jsx/props";
 
@@ -140,84 +140,6 @@ function UrgentDot({ mt, label }: { mt: number; label?: string }) {
   return <box w={6} h={6} mt={mt} radius={3} shrink={false} fill={t.c.primary} label={label} role={label ? "img" : undefined} />;
 }
 
-type EmailBtnVariant = "primary" | "tonal" | "secondary" | "ghost" | "danger" | "plain";
-
-/** `.email-btn` with its `--primary`, `--tonal`, `--secondary`, `--ghost`, `--danger` and `--compact` forms. */
-function EmailBtn({ id, variant, compact = false, disabled = false, expanded, icon, iconSize, iconStroke = 1.9, label, ml, sendDisabled = false, onPress }: { id?: string; variant: EmailBtnVariant; compact?: boolean; disabled?: boolean; expanded?: boolean; icon?: IconData; iconSize?: number; iconStroke?: number; label: string; ml?: number; sendDisabled?: boolean; onPress: () => void }) {
-  const t = useTokens();
-  const ghost = variant === "ghost";
-  const small = compact || ghost;
-  const weight = variant === "primary" || variant === "tonal" || variant === "danger" ? 600 : 500;
-  const muted = sendDisabled && disabled;
-  const fill = muted
-    ? mixOklch(t.c.foreground, 7.5, "transparent")
-    : variant === "primary"
-      ? t.c.primary
-      : variant === "tonal"
-        ? mixOklch(t.c.foreground, 4.5, "transparent")
-        : variant === "danger"
-          ? mixOklch(t.c.destructive, 10, "transparent")
-          : undefined;
-  const border = variant === "tonal" || variant === "secondary" ? t.c.border : variant === "danger" ? mixOklch(t.c.destructive, 35, "transparent") : undefined;
-  const color = muted
-    ? t.c.textWeaker
-    : variant === "primary"
-      ? t.c.primaryForeground
-      : variant === "tonal"
-        ? t.c.textStrong
-        : variant === "danger"
-          ? t.c.destructive
-          : ghost
-            ? t.c.textWeak
-            : t.c.textBase;
-  const hover = disabled
-    ? undefined
-    : variant === "primary"
-      ? mixOklch(t.c.foreground, 10, t.c.primary)
-      : variant === "tonal"
-        ? mixOklch(t.c.foreground, 8, "transparent")
-        : variant === "secondary"
-          ? mixOklch(t.c.foreground, 4.5, "transparent")
-          : ghost
-            ? mixOklch(t.c.foreground, 5, "transparent")
-            : variant === "danger"
-              ? mixOklch(t.c.destructive, 16, "transparent")
-              : undefined;
-  const hoverColor = disabled || !(variant === "secondary" || ghost) ? undefined : t.c.textStrong;
-  const size = small ? 12.5 : 13;
-  return (
-    <row
-      id={id}
-      role="button"
-      label={label}
-      expanded={expanded}
-      focusable={!disabled}
-      disabled={disabled}
-      h={small ? 30 : 34}
-      px={compact ? 12 : ghost ? 9 : 14}
-      ml={ml}
-      gap={6}
-      align="center"
-      justify="center"
-      shrink={false}
-      radius={8}
-      fill={fill}
-      border={border}
-      hover={hover}
-      hoverGroup
-      opacity={disabled && !muted ? 0.45 : 1}
-      motion={{ dur: 0.12 }}
-      focusRing={{ width: 2, offset: 0, color: t.c.ring, radius: 8 }}
-      onPress={disabled ? undefined : onPress}
-    >
-      {icon ? <Icon icon={icon} size={iconSize ?? (compact ? 12 : 13)} strokeWidth={iconStroke} color={color} /> : null}
-      <text {...look(size, weight)} color={color} hoverColor={hoverColor} nowrap>
-        {label}
-      </text>
-    </row>
-  );
-}
-
 const inlineRuns = (text: string, strong: { c: string; w: number }): Run[] =>
   text
     .split(/(\*\*[^*]+\*\*)/g)
@@ -297,18 +219,14 @@ function TellStellaComposer({ item, value, submitting, canCancel, autoFocus, onC
           {t("email.workspace.tell.sendHint", { keys: sendKeys })}
         </text>
         <row align="center" gap={6}>
-          {canCancel ? <EmailBtn variant="ghost" disabled={submitting} label={t("common.cancel")} onPress={onCancel} /> : null}
-          <EmailBtn
-            id={`email-tell-send-${item.id}`}
-            variant="primary"
-            compact
-            sendDisabled
-            disabled={empty || submitting}
-            label={submitting ? t("userAsk.question.sending") : t("email.digest.send")}
-            onPress={() => {
+          {canCancel ? <Button variant="ghost" size="sm" disabled={submitting} onPress={onCancel}>
+  {t("common.cancel")}
+</Button> : null}
+          <Button id={`email-tell-send-${item.id}`} variant="primary" size="sm" disabled={empty || submitting} onPress={() => {
               if (!empty && !submitting) onSubmit();
-            }}
-          />
+            }}>
+  {submitting ? t("userAsk.question.sending") : t("email.digest.send")}
+</Button>
         </row>
       </row>
     </col>
@@ -385,26 +303,14 @@ function EmailDetailView({ item, accountsCount, locale, pending, tellOpen, tellD
   const actionButtons = (compact: boolean) => (
     <>
       {item.action ? (
-        <EmailBtn
-          id={`email-action-${item.id}`}
-          variant={handled ? "secondary" : "primary"}
-          compact={compact}
-          icon={handled ? Icons.stella.RotateCcw : undefined}
-          iconStroke={2}
-          label={item.action}
-          onPress={() => onPrimaryAction(item)}
-        />
+        <Button id={`email-action-${item.id}`} variant={handled ? "secondary" : "primary"} size={compact ? "sm" : "md"} icon={handled ? Icons.stella.RotateCcw : undefined} onPress={() => onPrimaryAction(item)}>
+  {item.action}
+</Button>
       ) : null}
       {!inlineTell ? (
-        <EmailBtn
-          id={`email-tell-toggle-${item.id}`}
-          variant="secondary"
-          compact={compact}
-          expanded={tellOpen}
-          icon={Icons.stella.MessageSquare}
-          label={t("email.workspace.tell.action")}
-          onPress={() => onToggleTell(item.id, !tellOpen)}
-        />
+        <Button id={`email-tell-toggle-${item.id}`} variant="secondary" size={compact ? "sm" : "md"} icon={Icons.stella.MessageSquare} expanded={tellOpen} onPress={() => onToggleTell(item.id, !tellOpen)}>
+  {t("email.workspace.tell.action")}
+</Button>
       ) : null}
     </>
   );
@@ -604,7 +510,9 @@ function EmailSettingsView({ state, locale, showBack, removingRuleId, turningOff
         <text {...look(18, 600, { em: -0.02 })} color={tk.c.textStrong} role="heading">
           {t("email.workspace.rules.settingsTitle")}
         </text>
-        {showBack ? <EmailBtn id="email-settings-back" variant="ghost" icon={Icons.stella.ArrowLeft} iconSize={13} iconStroke={2} label={t("common.back")} onPress={onBack} /> : null}
+        {showBack ? <Button id="email-settings-back" variant="ghost" size="sm" icon={Icons.stella.ArrowLeft} onPress={onBack}>
+  {t("common.back")}
+</Button> : null}
       </row>
 
       <SettingsGroup first title={t("email.workspace.rules.yours")}>
@@ -615,7 +523,9 @@ function EmailSettingsView({ state, locale, showBack, removingRuleId, turningOff
               return (
                 <SettingsRow key={rule.ruleId}>
                   <RowCopy main={rule.text} sub={RULE_KIND_LABEL_KEY[rule.kind] ? t(RULE_KIND_LABEL_KEY[rule.kind]) : ""} />
-                  <EmailBtn variant="ghost" disabled={removing} label={removing ? t("global.schedule.removing") : t("email.section.remove")} onPress={() => onRemoveRule(rule.ruleId)} />
+                  <Button variant="ghost" size="sm" disabled={removing} onPress={() => onRemoveRule(rule.ruleId)}>
+  {removing ? t("global.schedule.removing") : t("email.section.remove")}
+</Button>
                 </SettingsRow>
               );
             })}
@@ -652,11 +562,17 @@ function EmailSettingsView({ state, locale, showBack, removingRuleId, turningOff
             <RowCopy main={t("email.workspace.off.title")} sub={t("email.workspace.off.body")} />
             {confirmOff ? (
               <row align="center" gap={6} shrink={false}>
-                <EmailBtn variant="ghost" disabled={turningOff} label={t("common.cancel")} onPress={() => setConfirmOff(false)} />
-                <EmailBtn id="email-turn-off-confirm" variant="danger" compact disabled={turningOff} label={turningOff ? t("email.workspace.off.working") : t("email.section.turnOff")} onPress={onTurnOff} />
+                <Button variant="ghost" size="sm" disabled={turningOff} onPress={() => setConfirmOff(false)}>
+  {t("common.cancel")}
+</Button>
+                <Button id="email-turn-off-confirm" variant="danger" size="sm" disabled={turningOff} onPress={onTurnOff}>
+  {turningOff ? t("email.workspace.off.working") : t("email.section.turnOff")}
+</Button>
               </row>
             ) : (
-              <EmailBtn id="email-turn-off" variant="secondary" compact label={t("email.section.turnOff")} onPress={() => setConfirmOff(true)} />
+              <Button id="email-turn-off" variant="secondary" size="sm" onPress={() => setConfirmOff(true)}>
+  {t("email.section.turnOff")}
+</Button>
             )}
           </SettingsRow>
         </SettingsList>
@@ -687,43 +603,6 @@ function IgnoredToggle({ ignored, open, onToggle }: { ignored: EmailPageIgnored;
         </>
       ) : null}
     </>
-  );
-}
-
-function BarButton({ id, icon, label, count, pressed, disabled = false, spinning = false, onPress }: { id: string; icon: IconData; label: string; count?: number; pressed?: boolean; disabled?: boolean; spinning?: boolean; onPress: () => void }) {
-  const tk = useTokens();
-  const text = look(12.5, 500);
-  return (
-    <row
-      id={id}
-      role="button"
-      label={label}
-      checked={pressed}
-      focusable={!disabled}
-      disabled={disabled}
-      h={28}
-      px={10}
-      gap={6}
-      align="center"
-      radius={7}
-      fill={pressed ? mixOklch(tk.c.foreground, 7, "transparent") : undefined}
-      hover={disabled || pressed ? undefined : mixOklch(tk.c.foreground, 5, "transparent")}
-      hoverGroup
-      opacity={disabled ? 0.55 : 1}
-      motion={{ dur: 0.12 }}
-      focusRing={{ width: 2, offset: 0, color: tk.c.ring, radius: 7 }}
-      onPress={disabled ? undefined : onPress}
-    >
-      <Icon icon={icon} size={13} strokeWidth={1.9} spin={spinning ? SPIN : undefined} color={pressed ? tk.c.textStrong : tk.c.textWeak} />
-      <text {...text} color={pressed ? tk.c.textStrong : tk.c.textWeak} hoverColor={disabled ? undefined : tk.c.textStrong} nowrap>
-        {label}
-      </text>
-      {count !== undefined ? (
-        <text {...text} features={TNUM} color={tk.c.textWeaker} nowrap>
-          {String(count)}
-        </text>
-      ) : null}
-    </row>
   );
 }
 
@@ -887,18 +766,16 @@ const CompactItem = memo(function CompactItem({
         <>
           <row wrap align="center" gap={6} rowGap={6} mt={12}>
             {item.action ? (
-              <EmailBtn
-                id={`email-action-${item.id}`}
-                variant={handled ? "secondary" : emphasizeAction ? "primary" : "tonal"}
-                compact
-                icon={handled ? Icons.stella.RotateCcw : undefined}
-                iconStroke={2}
-                label={item.action}
-                onPress={() => onPrimaryAction(item)}
-              />
+              <Button id={`email-action-${item.id}`} variant={handled ? "secondary" : emphasizeAction ? "primary" : "secondary"} size="sm" icon={handled ? Icons.stella.RotateCcw : undefined} onPress={() => onPrimaryAction(item)}>
+  {item.action}
+</Button>
             ) : null}
-            {hasMore ? <EmailBtn id={`email-more-${item.id}`} variant="ghost" expanded={open} label={open ? t("email.brief.hide") : item.draft ? t("email.workspace.draft.read") : t("email.workspace.details")} onPress={() => onToggleOpen(item.id)} /> : null}
-            <EmailBtn id={`email-tell-toggle-${item.id}`} variant="ghost" expanded={tellOpen} label={t("email.workspace.tell.action")} onPress={() => onToggleTell(item.id, !tellOpen)} />
+            {hasMore ? <Button id={`email-more-${item.id}`} variant="ghost" size="sm" expanded={open} onPress={() => onToggleOpen(item.id)}>
+  {open ? t("email.brief.hide") : item.draft ? t("email.workspace.draft.read") : t("email.workspace.details")}
+</Button> : null}
+            <Button id={`email-tell-toggle-${item.id}`} variant="ghost" size="sm" expanded={tellOpen} onPress={() => onToggleTell(item.id, !tellOpen)}>
+  {t("email.workspace.tell.action")}
+</Button>
             {thread ? <box grow={1} /> : null}
             {thread ? (
               <row role="button" label="Gmail" focusable h={30} px={9} gap={6} align="center" radius={8} hover={l.gmailHoverFill} hoverGroup motion={{ dur: 0.12 }} focusRing={{ width: 2, offset: 0, color: tk.c.ring, radius: 8 }} onPress={() => openExternalUrl(gmailThreadUrl(thread))}>
@@ -1309,7 +1186,7 @@ export function EmailWorkspace({ state }: { state: EmailPageState }) {
     </row>
   );
 
-  const checkButton = (id: string) => <BarButton id={id} icon={Icons.stella.RefreshCw} spinning={checking} disabled={checking} label={checking ? t("email.section.checking") : t("email.section.checkNow")} onPress={() => void handleCheckNow()} />;
+  const checkButton = (id: string) => <Button id={id} size="sm" variant="ghost" icon={Icons.stella.RefreshCw} busy={checking} onPress={() => void handleCheckNow()}>{checking ? t("email.section.checking") : t("email.section.checkNow")}</Button>;
 
   const settings = (showBack: boolean) => (
     <EmailSettingsView state={state} locale={locale} showBack={showBack} removingRuleId={removingRuleId} turningOff={turningOff} onBack={toggleSettings} onRemoveRule={(ruleId) => void handleRemoveRule(ruleId)} onTurnOff={() => void handleTurnOff()} />
@@ -1435,7 +1312,7 @@ export function EmailWorkspace({ state }: { state: EmailPageState }) {
         )}
         <row align="center" gap={4} shrink={false}>
           {checkButton("email-check-now")}
-          <BarButton id="email-rules" icon={Icons.stella.SlidersHorizontal} pressed={settingsOpen} label={t("email.workspace.rules.title")} count={rulesCount > 0 ? rulesCount : undefined} onPress={toggleSettings} />
+          <Button id="email-rules" size="sm" variant={settingsOpen ? "secondary" : "ghost"} icon={Icons.stella.SlidersHorizontal} selected={settingsOpen} onPress={toggleSettings}>{rulesCount > 0 ? rulesCount : undefined === undefined ? t("email.workspace.rules.title") : `${t("email.workspace.rules.title")} ${rulesCount > 0 ? rulesCount : undefined}`}</Button>
         </row>
       </row>
 

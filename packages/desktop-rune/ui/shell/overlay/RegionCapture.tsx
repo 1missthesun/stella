@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { fontSize, look, radius, useTokens } from "../../theme";
+import { radius, useTokens } from "../../theme";
+import { Icons, Notice } from "../../kit";
 import type { SurfacePointer } from "../../../host/rune-jsx/props";
-import { systemFontFamily } from "../../theme/system-font";
 import { useWindowKeys } from "../window-keys";
 import { useAuxWindow } from "../aux-window";
 
@@ -27,15 +27,11 @@ const VACUUM_MOTION = { dur: VACUUM_MS / 1000, bounce: 0 } as const;
 
 const InstructionBanner = memo(function InstructionBanner() {
   const tokens = useTokens();
-  const textStyle = useMemo(
-    () => look(fontSize.sm, 400, { em: 0.2 / fontSize.sm, family: systemFontFamily() }),
-    [],
-  );
   return (
-    <box absolute={HINT_INSET} py={8 + 1} px={12 + 1} radius={radius.md} border={tokens.c.border} fill={tokens.c.card} shadows={tokens.shadow.overlay} inert>
-      <text {...textStyle} lineHeight={18} color={tokens.c.textBase} nowrap>
+    <box absolute={HINT_INSET} w={540} pt={2} pb={2} pl={12} pr={12} radius={radius.lg} border={tokens.c.border} fill={tokens.c.card} shadows={tokens.shadow.overlay} inert>
+      <Notice id="region-capture-hint" icon={Icons.stella.Crop} size="sm">
         Click to capture window - drag to capture region - Right-click or Esc to cancel
-      </text>
+      </Notice>
     </box>
   );
 });

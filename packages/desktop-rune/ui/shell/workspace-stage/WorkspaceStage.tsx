@@ -31,7 +31,7 @@ import { useCanvasShare } from "@/features/canvas-share/canvas-share-context";
 import { SharedLinksPopover, ShareTargetPopover } from "../display/canvas-tab/CanvasShareBar";
 import { ViewHistoryButton, ViewUndoMenuItem } from "../../views/ViewHistory";
 import { useViewerShare } from "./viewer-share";
-import { DropdownMenu, Icon, Icons, ManualCopyField, MenuItem, MenuSeparator, RetainedSurface, withStroke, type IconData } from "../../kit";
+import { DropdownMenu, Icon, IconButton, Icons, ManualCopyField, MenuItem, MenuSeparator, RetainedSurface, withStroke, type IconData } from "../../kit";
 import { look, mixOklch, useTokens, derive, type Tokens } from "../../theme";
 import { useHostWindows, HostWindow } from "../../host/HostWindows";
 import { TopInsetContext } from "../top-inset";
@@ -145,29 +145,28 @@ function StageHeader({
       <box grow={1} />
       <row gap={2} align="center" shrink={false} noWindowDrag>
         {activeTab ? (
-          <HeaderButton
+          <IconButton noWindowDrag
             id="workspace-stage-minimize"
             label="Minimize"
             onPress={() => minimizedTray.minimizeSection(activeTab.kind, title)}
             icon={withStroke(Icons.stella.Minus, 1.85)}
           />
         ) : null}
-        <HeaderButton
+        <IconButton noWindowDrag
           id="workspace-stage-mode"
           label={stage ? "Shrink to a floating window" : "Expand"}
           onPress={onToggleMode}
           icon={stage ? MinimizeIcon : withStroke(Icons.stella.Maximize2, 1.75)}
         />
-        <HeaderButton
+        <IconButton noWindowDrag
           id="workspace-stage-close"
           label="Close"
-          shortcut="Esc"
+          title="Close (Esc)"
           onPress={() => {
             if (activeTab) minimizedTray.closeItem(sectionItemId(activeTab.kind));
             else displayTabs.setPanelOpen(false);
           }}
           icon={withStroke(Icons.stella.X, 1.75)}
-          size={16}
         />
       </row>
     </row>
@@ -336,47 +335,6 @@ function TabStage({ visible, activeTab }: { visible: boolean; activeTab: Sidebar
         ))}
       </col>
     </>
-  );
-}
-
-function HeaderButton({ id, label, shortcut, onPress, disabled, pressed, icon, size = 15, text, narrow }: { id: string; label: string; shortcut?: string; onPress: () => void; disabled?: boolean; pressed?: boolean; icon: IconData; size?: number; text?: string; narrow?: boolean }) {
-  const t = useTokens();
-  const l = stageLook(t);
-  const tip = shortcut ? `${label} (${shortcut})` : label;
-  const labelled = Boolean(text) && !narrow;
-  const color = pressed ? t.c.textStrong : t.c.textMuted;
-  return (
-    <row
-      id={id}
-      role="button"
-      label={tip}
-      title={tip}
-      checked={pressed}
-      disabled={disabled}
-      focusable={!disabled}
-      h={28}
-      w={labelled ? undefined : 28}
-      pl={labelled ? 7 : 0}
-      pr={labelled ? 9 : 0}
-      gap={5}
-      align="center"
-      justify="center"
-      radius={6}
-      hover={disabled ? undefined : l.actionHover}
-      hoverGroup
-      opacity={disabled ? 0.35 : 1}
-      focusRing={{ width: 2, offset: 0, color: t.c.ring, radius: 6 }}
-      motion={{ dur: 0.12 }}
-      noWindowDrag
-      onPress={disabled ? undefined : onPress}
-    >
-      <Icon icon={icon} size={size} color={color} />
-      {labelled ? (
-        <text {...look(11, 500)} nowrap color={color} hoverColor={t.c.textStrong}>
-          {text}
-        </text>
-      ) : null}
-    </row>
   );
 }
 
@@ -591,15 +549,15 @@ function ViewerHeader({ item, placement, narrow, onDrag, onMinimize, onDetach, o
             target={shareTarget}
             open={shareOpen}
             onOpenChange={setShareOpen}
-            renderTrigger={(p) => <HeaderButton id={p.id} label={p.label} onPress={p.toggle} pressed={p.open} icon={withStroke(Icons.stella.Share, 1.75)} />}
+            renderTrigger={(p) => <IconButton noWindowDrag id={p.id} label={p.label} onPress={p.toggle} active={p.open} icon={withStroke(Icons.stella.Share, 1.75)} />}
           />
         ) : canShare ? (
-          <HeaderButton id={`${idBase}-share`} label="Share · copy a public link anyone can open" onPress={share} disabled={sharing} icon={withStroke(sharing ? Icons.stella.LoaderCircle : Icons.stella.Share, 1.75)} />
+          <IconButton noWindowDrag id={`${idBase}-share`} label="Share · copy a public link anyone can open" onPress={share} busy={sharing} icon={withStroke(Icons.stella.Share, 1.75)} />
         ) : null}
         {viewPath ? (
-          <ViewHistoryButton filePath={viewPath} scope={idBase} renderTrigger={(p) => <HeaderButton id={p.id} label={p.label} onPress={p.toggle} pressed={p.active} icon={withStroke(Icons.stella.History, 1.75)} />} />
+          <ViewHistoryButton filePath={viewPath} scope={idBase} renderTrigger={(p) => <IconButton noWindowDrag id={p.id} label={p.label} onPress={p.toggle} active={p.active} icon={withStroke(Icons.stella.History, 1.75)} />} />
         ) : canSave ? (
-          <HeaderButton id={`${idBase}-download`} label="Download" onPress={() => void download()} disabled={saving} icon={withStroke(saving ? Icons.stella.LoaderCircle : Icons.stella.Download, 1.75)} />
+          <IconButton noWindowDrag id={`${idBase}-download`} label="Download" onPress={() => void download()} busy={saving} icon={withStroke(Icons.stella.Download, 1.75)} />
         ) : null}
         <SharedLinksPopover
           id={`${idBase}-shared-links`}
@@ -617,22 +575,7 @@ function ViewerHeader({ item, placement, narrow, onDrag, onMinimize, onDetach, o
                 align="end"
                 sideOffset={6}
                 trigger={(trigger) => (
-                  <row
-                    id={trigger.id}
-                    role="button"
-                    label="More"
-                    title="More"
-                    focusable
-                    w={28}
-                    h={28}
-                    center
-                    radius={6}
-                    fill={trigger.open ? l.actionHover : undefined}
-                    hover={l.actionHover}
-                    onPress={trigger.toggle}
-                  >
-                    <Icon icon={withStroke(Icons.stella.MoreHorizontal, 1.75)} size={15} color={trigger.open ? tk.c.textStrong : tk.c.textMuted} />
-                  </row>
+                  <IconButton noWindowDrag id={trigger.id} icon={withStroke(Icons.stella.MoreHorizontal, 1.75)} label="More" active={trigger.open} expanded={trigger.open} onPress={trigger.toggle} />
                 )}
               >
                 {attachment ? (
@@ -688,12 +631,12 @@ function ViewerHeader({ item, placement, narrow, onDrag, onMinimize, onDetach, o
         />
         <box w={1} h={16} mx={4} fill={l.divider} />
         {!detached && onMinimize ? (
-          <HeaderButton id={`${idBase}-minimize`} label="Minimize" onPress={onMinimize} icon={withStroke(Icons.stella.Minus, 1.85)} />
+          <IconButton noWindowDrag id={`${idBase}-minimize`} label="Minimize" onPress={onMinimize} icon={withStroke(Icons.stella.Minus, 1.85)} />
         ) : null}
         {detached ? (
-          <HeaderButton id={`${idBase}-dock`} label={t("contextMenu.dockViewer")} onPress={() => onDock?.()} icon={DockIcon} />
+          <IconButton noWindowDrag id={`${idBase}-dock`} label={t("contextMenu.dockViewer")} onPress={() => onDock?.()} icon={DockIcon} />
         ) : (
-          <HeaderButton
+          <IconButton noWindowDrag
             id={`${idBase}-mode`}
             label={stage ? "Shrink to a floating viewer" : "Expand"}
             onPress={() => fileViewer.toggleMode()}
@@ -701,10 +644,10 @@ function ViewerHeader({ item, placement, narrow, onDrag, onMinimize, onDetach, o
           />
         )}
         {!detached && onDetach && !narrow ? (
-          <HeaderButton id={`${idBase}-detach-btn`} label={t("contextMenu.detachViewer")} onPress={onDetach} icon={PopOutIcon} />
+          <IconButton noWindowDrag id={`${idBase}-detach-btn`} label={t("contextMenu.detachViewer")} onPress={onDetach} icon={PopOutIcon} />
         ) : null}
         {detached && window.desktop?.platform === "darwin" ? null : (
-          <HeaderButton id={`${idBase}-close`} label="Close" {...(detached ? {} : { shortcut: "Esc" })} onPress={onClose} icon={withStroke(Icons.stella.X, 1.75)} size={16} />
+          <IconButton noWindowDrag id={`${idBase}-close`} label="Close" title={detached ? "Close" : "Close (Esc)"} onPress={onClose} icon={withStroke(Icons.stella.X, 1.75)} />
         )}
       </row>
     </row>

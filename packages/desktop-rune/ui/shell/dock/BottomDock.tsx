@@ -21,7 +21,7 @@ import { useT } from "@/shared/i18n";
 import { openIndexedView } from "../../apps/open-indexed-view";
 import { useIndexedViews, viewKindOf } from "../../apps/view-kind";
 import { useViewIcon } from "../../views/ViewRenderer";
-import { EmptyState, Icons, type IconData } from "../../kit";
+import { Button, EmptyState, Icons, PopoverHeader, type IconData } from "../../kit";
 import { useViewport } from "../../kit/viewport";
 import { addMenuAnchor, addMenuTriggerPress } from "../../kit/menu-switch-registry";
 import { derive, look, mixOklch, useTokens, type Tokens } from "../../theme";
@@ -50,8 +50,6 @@ const DOCK_ITEMS: readonly { id: DockSlot; label: string; icon: IconData }[] = [
 ];
 
 const SEARCH_SHORTCUTS = ["mod+k", "mod+t"];
-const POP_HEAD_TEXT = look(11, 600, { em: 0.01 });
-const POP_ACTION_TEXT = look(11, 500);
 const POP_ITEM_TEXT = look(12.5, 450, { lh: 1.3 });
 const POP_META_TEXT = look(11, 400);
 
@@ -77,22 +75,21 @@ function formatAge(ts: number): string {
   return `${days}d ago`;
 }
 
-function PopoverHeader({ title, actionLabel, onAction }: { title: string; actionLabel?: string; onAction?: () => void }) {
-  const t = useTokens();
-  const l = dockLook(t);
+/** A dock popover's header: the kit header, with "Browse all" (or the place's own word) as its one action. */
+function DockPopoverHeader({ title, actionLabel, onAction }: { title: string; actionLabel?: string; onAction?: () => void }) {
   return (
-    <row w="full" px={10} pt={8} pb={6} align="center" justify="between" gap={8}>
-      <text {...POP_HEAD_TEXT} color={t.c.textWeak} nowrap>
-        {title}
-      </text>
-      {actionLabel && onAction ? (
-        <box role="button" focusable px={6} py={2} radius={5} hover={l.hover} hoverGroup onPress={onAction}>
-          <text {...POP_ACTION_TEXT} color={t.c.textWeak} hoverColor={t.c.textStrong} nowrap>
-            {actionLabel}
-          </text>
-        </box>
-      ) : null}
-    </row>
+    <box w="full" pl={10} pr={4} pt={4} pb={4}>
+      <PopoverHeader
+        title={title}
+        trailing={
+          actionLabel && onAction ? (
+            <Button variant="ghost" size="sm" onPress={onAction}>
+              {actionLabel}
+            </Button>
+          ) : null
+        }
+      />
+    </box>
   );
 }
 
@@ -207,7 +204,7 @@ function FilesPopoverBody({ onClose }: { onClose: () => void }) {
 
   return (
     <col w="full" pad={8} gap={1}>
-      <PopoverHeader
+      <DockPopoverHeader
         title="Files"
         actionLabel="Browse all"
         onAction={() => {
@@ -320,7 +317,7 @@ function AppsPopoverBody({ onClose }: { onClose: () => void }) {
 
   return (
     <col w="full" pad={8} gap={1}>
-      <PopoverHeader
+      <DockPopoverHeader
         title="Apps & Views"
         actionLabel="Browse all"
         onAction={() => {
@@ -374,7 +371,7 @@ function BrowserPopoverBody({ browserState, onClose }: { browserState: BrowserVi
 
   return (
     <col w="full" pad={8} gap={1}>
-      <PopoverHeader
+      <DockPopoverHeader
         title="Browser"
         actionLabel={isBrowserOpen ? "Active" : "Open"}
         onAction={() => {

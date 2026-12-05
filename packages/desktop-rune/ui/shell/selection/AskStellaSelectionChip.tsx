@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { dispatchComposeText } from "@/shared/lib/stella-orb-chat";
-import { Icon, Icons, StellaMark } from "../../kit";
+import { Button, IconButton, Icons, StellaMark } from "../../kit";
 import { engine } from "../../kit/engine";
 import { parseColorOr } from "@stella/theme";
-import { derive, fontSize, hex, layer, look, mix, useTokens, type Tokens } from "../../theme";
+import { derive, hex, layer, mix, radius, useTokens, type Tokens } from "../../theme";
 import { useWindowKeys } from "../window-keys";
 
 const PILL_HEIGHT = 28;
@@ -11,7 +11,7 @@ const PILL_OFFSET = 8;
 const PILL_MIN_WIDTH = 88;
 const VIEWPORT_MARGIN = 6;
 const MIN_CHARS = 2;
-const COPY_BUTTON_EXTENT = 28 + 6;
+const COPY_BUTTON_EXTENT = 24 + 2;
 const COPIED_RESET_MS = 1200;
 const SCROLL_PROBE_MS = 100;
 const MAIN_WINDOW = "main";
@@ -62,49 +62,10 @@ const chipLook = (tk: Tokens) =>
     };
   });
 
-const LABEL = look(fontSize.sm, 400, { lh: 1, em: -0.0125 });
-
-function ChipButton({ id, label, title, square, onPress, children }: { id: string; label: string; title: string; square?: boolean; onPress: () => void; children: React.ReactNode }) {
-  const tk = useTokens();
-  const l = chipLook(tk);
-  const [hover, setHover] = useState(false);
-  return (
-    <row
-      id={id}
-      role="button"
-      label={label}
-      title={title}
-      h={PILL_HEIGHT}
-      w={square ? 28 : undefined}
-      px={square ? 0 : 12 + 1}
-      gap={7}
-      align="center"
-      justify={square ? "center" : undefined}
-      radius={999}
-      fill={l.rest}
-      hoverFill={l.hover}
-      pressFill={l.press}
-      border={l.border}
-      hoverBorder={l.borderStrong}
-      pressBorder={l.borderStrong}
-      shadows={tk.shadow.overlayDrop}
-      y={hover ? -1 : 0}
-      focusable={false}
-      motion={{ dur: 0.12 }}
-      onHover={(inside) => {
-        pointerOnChip = inside;
-        setHover(inside);
-      }}
-      onPress={onPress}
-    >
-      {children}
-    </row>
-  );
-}
-
 /** desktop-ui's `AskStellaSelectionChip`: Ask Stella and Copy over the main window's settled text selection, or a canvas page's. */
 export function AskStellaSelectionChip() {
   const tk = useTokens();
+  const l = chipLook(tk);
   const [chip, setChip] = useState<ChipState | null>(null);
   const [copied, setCopied] = useState(false);
   const copiedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -185,17 +146,20 @@ export function AskStellaSelectionChip() {
       absolute={{ left: chip.left, top: chip.top }}
       raise={layer.selectionChip}
       align="center"
-      gap={6}
+      gap={2}
+      pad={2}
+      radius={radius.full}
+      fill={l.rest}
+      border={l.border}
+      shadows={tk.shadow.overlayDrop}
       noWindowDrag
       enter={{ opacity: 0, y: 2, dur: 0.12 }}
+      onHover={(inside) => void (pointerOnChip = inside)}
     >
-      <ChipButton id="ask-stella-selection-chip" label="Ask Stella" title="Ask Stella about this selection" onPress={ask}>
-        <StellaMark size={14} />
-        <text {...LABEL} nowrap color={tk.c.textStrong}>Ask Stella</text>
-      </ChipButton>
-      <ChipButton id="ask-stella-selection-copy" square label={copied ? "Copied" : "Copy"} title={copied ? "Copied" : "Copy"} onPress={() => void copy()}>
-        <Icon icon={copied ? Icons.stella.Check : Icons.stella.Copy} size={14} strokeWidth={2} color={tk.c.textStrong} />
-      </ChipButton>
+      <Button id="ask-stella-selection-chip" variant="ghost" size="sm" leading={<StellaMark size={14} />} title="Ask Stella about this selection" onPress={ask}>
+        Ask Stella
+      </Button>
+      <IconButton id="ask-stella-selection-copy" size="sm" icon={copied ? Icons.stella.Check : Icons.stella.Copy} label={copied ? "Copied" : "Copy"} onPress={() => void copy()} />
     </row>
   );
 }

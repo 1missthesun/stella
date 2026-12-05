@@ -16,7 +16,7 @@ import {
 } from "@stella/contracts/user-ask-deck";
 import { useT } from "@/shared/i18n";
 import { answerUserAsk, recordUserAskAnswer } from "@/features/user-ask/user-ask-store";
-import { Icon, Icons, withStroke, type IconData } from "../../kit";
+import { Icon, IconButton, Icons, withStroke } from "../../kit";
 import { fontSize, useTokens } from "../../theme";
 import { AskTextArea, UserAskError, UserAskFrame, UserAskTiming, useUserAskLook } from "./UserAskCard";
 
@@ -150,29 +150,6 @@ function DeckQuestion({ entry, draft, busy, onPick, onType, onConfirmText, onTex
   );
 }
 
-function PagerButton({ label, icon, disabled, onPress }: { label: string; icon: IconData; disabled: boolean; onPress: () => void }) {
-  const tokens = useTokens();
-  const look = useUserAskLook();
-  return (
-    <box
-      role="button"
-      label={label}
-      focusable={!disabled}
-      disabled={disabled}
-      w={30}
-      h={30}
-      center
-      radius={999}
-      hoverFill={disabled ? undefined : look.navHover}
-      cursor={disabled ? undefined : "pointer"}
-      focusRing={{ width: 2, offset: 2, color: tokens.c.ring }}
-      onPress={disabled ? undefined : onPress}
-    >
-      <Icon icon={icon} size={16} color={disabled ? tokens.c.textWeaker : tokens.c.textBase} />
-    </box>
-  );
-}
-
 export function UserAskDeck({ asks }: { asks: readonly UserAsk[] }) {
   const t = useT();
   const tokens = useTokens();
@@ -265,11 +242,11 @@ export function UserAskDeck({ asks }: { asks: readonly UserAsk[] }) {
         </row>
         {total > 1 ? (
           <row align="center" gap={4} shrink={false}>
-            <PagerButton label={t("userAsk.question.previous")} icon={Icons.stella.ChevronLeft} disabled={index === 0} onPress={() => goTo(index - 1)} />
+            <IconButton icon={Icons.stella.ChevronLeft} label={t("userAsk.question.previous")} disabled={index === 0} onPress={() => goTo(index - 1)} />
             <text minW={58.5} textAlign="center" size={fontSize.base} color={tokens.c.textWeak} features="'tnum' 1">
               {t("userAsk.question.progress", { current: index + 1, total })}
             </text>
-            <PagerButton label={t("userAsk.question.next")} icon={Icons.stella.ChevronRight} disabled={index === total - 1} onPress={() => goTo(index + 1)} />
+            <IconButton icon={Icons.stella.ChevronRight} label={t("userAsk.question.next")} disabled={index === total - 1} onPress={() => goTo(index + 1)} />
           </row>
         ) : null}
         <row grow={1} w={0} minW={0} align="center" justify="end" gap={8}>

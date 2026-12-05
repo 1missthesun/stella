@@ -23,11 +23,12 @@ import { useModelDestination } from "@/features/execution-placement/use-model-de
 import { getDeviceIdOrNull } from "@/platform/desktop/device";
 import { useUiState } from "@/context/ui-state";
 import { useT } from "@/shared/i18n";
-import { PopoverHeader, Switch, type IconData } from "../kit";
+import { PopoverHeader, Button, IconButton, Switch, type IconData } from "../kit";
+import { useMenuTriggerPress } from "../kit/menu-switch";
 import { fontSize, look, useTokens } from "../theme";
 import { lazyScreen, useLazyReady } from "../kit/lazy";
 import { BrandIcon } from "../kit/compat";
-import { GroupIcon, Panel, TopbarButton } from "./topbar/chrome";
+import { Panel } from "./topbar/chrome";
 import { ExecutionTargetFooter } from "./GlobalExecutionTargetControl";
 import { useViewport } from "../kit/viewport";
 import { useChatComputer } from "../global/devices/use-devices";
@@ -261,6 +262,9 @@ export function GlobalModelsControl({ visible = true }: { visible?: boolean; pla
         ? cleanDeviceName(destination.place) || "Computer"
         : localDeviceLabel;
 
+  const toggleModels = () => engineOverlay.setOpen(!open);
+  useMenuTriggerPress(visible ? "work-models-button" : undefined, toggleModels);
+
   if (!visible) return null;
 
   const deviceIcon = destination.kind === "cloud" ? CLOUD_ICON : DEVICE_ICON;
@@ -269,35 +273,42 @@ export function GlobalModelsControl({ visible = true }: { visible?: boolean; pla
 
   return (
     <>
-      <TopbarButton
-        id="work-models-button"
-        label={`${ENGINE_LABEL}, ${modelLabel}, ${deviceLabel}`}
-        title={`${modelLabel} · ${deviceLabel}`}
-        icon={narrow}
-        pr={narrow ? undefined : 15}
-        active={open}
-        onPress={() => engineOverlay.setOpen(!open)}
-        onHover={(inside) => inside && preloadModelsPicker()}
-      >
-        {(color) =>
-          narrow ? (
-            <box inert>
-              <GroupIcon icon={deviceIcon} size={15} strokeWidth={1.75} color={color} hoverColor={t.c.textStrong} />
-              <box absolute={{ top: -4, right: -6 }}>{badgeIcon}</box>
-            </box>
-          ) : (
-            <>
-              <GroupIcon icon={deviceIcon} size={15} strokeWidth={1.75} color={color} hoverColor={t.c.textStrong} />
-              <box inert>
-                <text {...look(fontSize.sm, 500, { lh: 1 })} nowrap color={color} hoverColor={t.c.textStrong}>
-                  {ENGINE_LABEL}
-                </text>
-                <box absolute={{ top: -5, right: -(BADGE_SIZE + 2) }}>{badgeIcon}</box>
-              </box>
-            </>
-          )
-        }
-      </TopbarButton>
+      <box shrink={false}>
+        {narrow ? (
+          <IconButton
+            id="work-models-button"
+            slot="topbar.button"
+            about={{ id: "work-models-button" }}
+            icon={deviceIcon}
+            label={`${ENGINE_LABEL}, ${modelLabel}, ${deviceLabel}`}
+            title={`${modelLabel} · ${deviceLabel}`}
+            titleSide="bottom"
+            noWindowDrag
+            active={open}
+            onPress={toggleModels}
+            onHover={(inside) => inside && preloadModelsPicker()}
+          />
+        ) : (
+          <Button
+            id="work-models-button"
+            slot="topbar.button"
+            about={{ id: "work-models-button" }}
+            variant="ghost"
+            icon={deviceIcon}
+            label={`${ENGINE_LABEL}, ${modelLabel}, ${deviceLabel}`}
+            title={`${modelLabel} · ${deviceLabel}`}
+            expanded={open}
+            noWindowDrag
+            onPress={toggleModels}
+            onHover={(inside) => inside && preloadModelsPicker()}
+          >
+            {ENGINE_LABEL}
+          </Button>
+        )}
+        <box absolute={narrow ? { top: 3, right: 2 } : { top: 3, right: 3 }} inert>
+          {badgeIcon}
+        </box>
+      </box>
       <Panel id="models-popover" anchor="work-models-button" open={open && ready} onClose={close} w={panelW} h={panelH} label={ENGINE_LABEL}>
         <col grow={1} minH={0} pad={12}>
           <row w="full" pl={4} pb={10}>

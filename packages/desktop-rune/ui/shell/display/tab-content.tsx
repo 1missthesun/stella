@@ -13,7 +13,7 @@ import { isPlainTextPath } from "@/features/workspace-display/path-to-viewer";
 import { useRegisterViewerNav, useViewerDetailReporter } from "@/shell/workspace-stage/viewer-item-context";
 import { usePreviewParser } from "./use-preview-parser";
 import { useRetainedSurfaceActive } from "../../kit";
-import { CHAT_TEXT, markdownHasTable } from "../../kit";
+import { Button, CHAT_TEXT, Icons, markdownHasTable, Notice } from "../../kit";
 import { alpha, font, look, mixOklch, derive, useTokens, type Tokens } from "../../theme";
 import { Markdown } from "../../chat/Markdown";
 import { lazyScreen } from "../../kit/lazy";
@@ -28,9 +28,6 @@ const fileName = (filePath: string): string => filePath.split(/[\\/]/).pop() ?? 
 
 const previewLook = (t: Tokens) =>
   derive(t, "display-file-preview", (t) => ({
-    buttonFill: mixOklch(t.c.foreground, 5, "transparent"),
-    buttonHover: mixOklch(t.c.foreground, 8, "transparent"),
-    buttonBorder: mixOklch(t.c.borderBase, 60, "transparent"),
     markerRule: mixOklch(t.c.borderBase, 55, "transparent"),
     add: mixOklch(t.vars["--diff-add"] ?? t.c.success, 13, "transparent"),
     addText: t.vars["--diff-add"] ?? t.c.success,
@@ -42,19 +39,8 @@ const previewLook = (t: Tokens) =>
     rowEdge: alpha(t.c.border, 0.38),
     headerFill: mixOklch(t.c.background, 92, t.c.foreground),
     rowHover: alpha(t.c.foreground, 0.04),
+    buttonBorder: mixOklch(t.c.borderBase, 60, "transparent"),
   }));
-
-function PreviewButton({ id, label, onPress }: { id: string; label: string; onPress: () => void }) {
-  const t = useTokens();
-  const l = previewLook(t);
-  return (
-    <box id={id} role="button" label={label} focusable px={9} py={5} radius={8} fill={l.buttonFill} hover={l.buttonHover} border={l.buttonBorder} focusRing={{ width: 2, offset: 0, color: t.c.ring, radius: 8 }} onPress={onPress}>
-      <text {...look(12, 400)} color={t.c.textBase}>
-        {label}
-      </text>
-    </box>
-  );
-}
 
 /** `.display-file-preview__header`: an eyebrow, the title, and Save / Copy. */
 function PreviewHeader({ id, eyebrow, title, tooltip, actions, status }: { id: string; eyebrow: string; title: string; tooltip?: string; actions?: { label: string; run: () => void }[]; status?: string | null }) {
@@ -72,7 +58,9 @@ function PreviewHeader({ id, eyebrow, title, tooltip, actions, status }: { id: s
       {actions?.length ? (
         <row shrink={false} gap={6} align="center" justify="end" wrap>
           {actions.map((action) => (
-            <PreviewButton key={action.label} id={`${id}-${action.label.toLowerCase()}`} label={action.label} onPress={action.run} />
+            <Button key={action.label} id={`${id}-${action.label.toLowerCase()}`} size="sm" onPress={action.run}>
+              {action.label}
+            </Button>
           ))}
           {status ? (
             <text {...look(11, 400)} color={t.c.textWeak}>
@@ -100,11 +88,12 @@ function Rich({ id, pad = 12, children, fill }: { id: string; pad?: number | "ri
 
 function LimitNotice() {
   const t = useT();
-  const tk = useTokens();
   return (
-    <text role="status" {...look(11, 400)} color={tk.c.textWeak} pt={8} px={2}>
-      {t("shell.display.preview.limited")}
-    </text>
+    <box pt={8} px={2}>
+      <Notice id="display-preview-limited" icon={Icons.stella.AlertCircle} size="sm">
+        {t("shell.display.preview.limited")}
+      </Notice>
+    </box>
   );
 }
 

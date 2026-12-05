@@ -11,12 +11,12 @@ import { useAuthSessionState } from "@/global/auth/hooks/use-auth-session-state"
 import { draftOf, editableScheduleOf, sameTiming, scheduleOf, type EveryUnit, type TimingDraft } from "@/shell/sidebar-sections/schedule-editing";
 import { copyTextToClipboard } from "@/shared/lib/clipboard";
 import { contextMenu } from "../../chat/context-menu";
-import { EmptyState, Icon, Icons, type IconData } from "../../kit";
+import { Button, EmptyState, Icon, IconButton, Icons, type IconData } from "../../kit";
 import { Form, Input, Select } from "../../kit/compat";
 import { derive, fontSize, look, mixOklch, useTokens, type Tokens } from "../../theme";
 import type { Loop } from "../../../host/rune-jsx/props";
 import { useTopInset } from "../top-inset";
-import { UpdateButton, UpdatesHeading } from "./UpdatesSection";
+import { UpdatesHeading } from "./UpdatesSection";
 
 type Translate = ReturnType<typeof useT>;
 
@@ -41,8 +41,6 @@ const scheduleLook = (t: Tokens) =>
     iconBoxFill: mixOklch(k.c.foreground, 5, "transparent"),
     hoverFill: mixOklch(k.c.foreground, 4, "transparent"),
     focusFill: mixOklch(k.c.foreground, 9, "transparent"),
-    btnHover: mixOklch(k.c.foreground, 7, "transparent"),
-    confirmFill: mixOklch(k.c.destructive, 10, k.c.background),
     failedBoxFill: mixOklch(k.c.foreground, 5, "transparent"),
   }));
 
@@ -425,46 +423,24 @@ function ScheduleEditor({
         </text>
       ) : null}
       <row justify="end" gap={6}>
-        <UpdateButton id={`schedule-edit-cancel-${job.id}`} label={t("schedule.edit.cancel")} disabled={saving} onPress={onDone} />
-        <UpdateButton id={`schedule-edit-save-${job.id}`} label={t("schedule.edit.save")} primary disabled={saving} onPress={() => void save()} />
+        <Button id={`schedule-edit-cancel-${job.id}`} size="sm" disabled={saving} onPress={onDone}>{t("schedule.edit.cancel")}</Button>
+        <Button id={`schedule-edit-save-${job.id}`} size="sm" variant="primary" busy={saving} onPress={() => void save()}>{t("schedule.edit.save")}</Button>
       </row>
     </Form>
   );
 }
 
-/** `.schedule-section__icon-button`, with the delete confirmation's words to its left. */
+/** A schedule's row action: a kit icon button, with the delete confirmation's words to its left. */
 function ItemIconButton({ id, label, icon, disabled, confirm = false, confirmLabel, expanded, onPress }: { id: string; label: string; icon: IconData; disabled: boolean; confirm?: boolean; confirmLabel?: string; expanded?: boolean; onPress: () => void }) {
   const t = useTokens();
-  const l = scheduleLook(t);
   return (
-    <row id={id} align="center" shrink={false}>
+    <row align="center" gap={2} shrink={false}>
       {confirm && confirmLabel ? (
-        <row h={26} align="center" pl={8} pr={2} corners={[8, 0, 0, 8]} fill={l.confirmFill} inert>
-          <text {...XS} color={t.c.destructive} nowrap>
-            {confirmLabel}
-          </text>
-        </row>
+        <text {...XS} color={t.c.destructive} pl={4} nowrap inert>
+          {confirmLabel}
+        </text>
       ) : null}
-      <box
-        role="button"
-        label={label}
-        title={label}
-        expanded={expanded}
-        focusable={!disabled}
-        disabled={disabled}
-        h={26}
-        minW={26}
-        px={6}
-        center
-        corners={confirm ? [0, 8, 8, 0] : [8, 8, 8, 8]}
-        fill={confirm ? l.confirmFill : undefined}
-        hover={disabled || confirm ? undefined : l.btnHover}
-        hoverColor={disabled || confirm ? undefined : t.c.textStrong}
-        focusRing={{ width: 2, offset: 0, color: t.c.ring, radius: 8 }}
-        onPress={disabled ? undefined : onPress}
-      >
-        <Icon icon={icon} size={14} strokeWidth={1.75} color={confirm ? t.c.destructive : t.c.textWeak} />
-      </box>
+      <IconButton id={id} icon={icon} label={confirm && confirmLabel ? confirmLabel : label} size="sm" active={confirm} color={confirm ? t.c.destructive : undefined} disabled={disabled} expanded={expanded} onPress={onPress} />
     </row>
   );
 }

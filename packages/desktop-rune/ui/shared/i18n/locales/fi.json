@@ -2179,7 +2179,9 @@
       "loadError": "Couldn't load or change passkeys. Try again.",
       "remove": "Remove",
       "title": "Passkeys",
-      "unnamed": "Passkey"
+      "unnamed": "Passkey",
+      "confirmTitle": "Poistetaanko tämä pääsyavain?",
+      "confirmBody": "Et voi enää kirjautua sillä."
     },
     "sessions": {
       "current": "This device",
@@ -2187,7 +2189,9 @@
       "loadError": "Couldn't load or change sessions. Try again.",
       "revoke": "Sign out",
       "revoking": "Signing out…",
-      "title": "Signed-in devices"
+      "title": "Signed-in devices",
+      "confirmTitle": "Kirjataanko {device} ulos?",
+      "confirmBody": "Laitteen täytyy kirjautua uudelleen käyttääkseen tiliäsi."
     },
     "yourData": {
       "description": "Encrypted in Stella Cloud, never used to train models, sold, or shown in ads. Stella staff have no view of your message content.",
@@ -2502,8 +2506,9 @@
       "signInWith": "Kirjaudu sisään: {provider}",
       "signOut": {
         "ariaLabel": "Kirjaudu ulos: {provider}",
-        "confirmAriaLabel": "Napsauta uudelleen kirjautuaksesi ulos: {provider}",
-        "confirmTitle": "Napsauta uudelleen vahvistaaksesi"
+        "dialogTitle": "Kirjaudutaanko ulos palvelusta {provider}?",
+        "dialogBody": "Sen mallit lakkaavat toimimasta täällä, kunnes yhdistät sen uudelleen.",
+        "confirm": "Kirjaudu ulos"
       },
       "use": "Käytä",
       "starterNote": "Aloitus",
@@ -2615,7 +2620,8 @@
       "done": "Oletukset palautettu. Aiemmat muokkauksesi siirrettiin kansioon ~/.stella/.trash.",
       "error": "Oletuksia ei voitu palauttaa.",
       "none": "Käytät jo Stellan oletuksia.",
-      "title": "Käytä Stellan oletuksia"
+      "title": "Käytä Stellan oletuksia",
+      "confirmTitle": "Palautetaanko Stellan oletukset?"
     },
     "search": {
       "clear": "Tyhjennä haku",
@@ -2694,7 +2700,8 @@
       "saved": "Kehote tallennettu.",
       "title": "Järjestelmäkehote",
       "usingCustom": "Käytössä on tallentamasi kehote.",
-      "usingDefault": "Käytössä on Stellan oletuskehote."
+      "usingDefault": "Käytössä on Stellan oletuskehote.",
+      "confirmDeleteTitle": "Poistetaanko tämä kehote?"
     },
     "tabs": {
       "account": "Tili",
@@ -2777,7 +2784,12 @@
       "waitingFor": "Odotetaan: {name}…",
       "cloudUses": "Pilvitehtävien käyttämät",
       "refused": "Ei annettu",
-      "added": "Lisätty {added}"
+      "added": "Lisätty {added}",
+      "confirmDeleteTitle": "Poistetaanko {label}?",
+      "confirmDeleteAllTitle": "Poistetaanko kaikki tallennetut arvot?",
+      "confirmDeleteBody": "Stella ei voi käyttää sitä, ennen kuin lisäät sen uudelleen.",
+      "confirmRemoveDeviceTitle": "Poistetaanko {name}?",
+      "confirmRemoveDeviceBody": "Se ei enää saa tallennettuja arvojasi."
     },
     "googleComposio": {
       "title": "Käytä Composiota Googlelle",

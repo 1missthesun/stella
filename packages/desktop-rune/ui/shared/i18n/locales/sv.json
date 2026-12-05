@@ -2179,7 +2179,9 @@
       "loadError": "Couldn't load or change passkeys. Try again.",
       "remove": "Remove",
       "title": "Passkeys",
-      "unnamed": "Passkey"
+      "unnamed": "Passkey",
+      "confirmTitle": "Ta bort den här nyckeln?",
+      "confirmBody": "Du kan inte längre logga in med den."
     },
     "sessions": {
       "current": "This device",
@@ -2187,7 +2189,9 @@
       "loadError": "Couldn't load or change sessions. Try again.",
       "revoke": "Sign out",
       "revoking": "Signing out…",
-      "title": "Signed-in devices"
+      "title": "Signed-in devices",
+      "confirmTitle": "Logga ut {device}?",
+      "confirmBody": "Enheten måste logga in igen för att använda ditt konto."
     },
     "yourData": {
       "description": "Encrypted in Stella Cloud, never used to train models, sold, or shown in ads. Stella staff have no view of your message content.",
@@ -2502,8 +2506,9 @@
       "signInWith": "Logga in med {provider}",
       "signOut": {
         "ariaLabel": "Logga ut från {provider}",
-        "confirmAriaLabel": "Klicka igen för att logga ut från {provider}",
-        "confirmTitle": "Klicka igen för att bekräfta"
+        "dialogTitle": "Logga ut från {provider}?",
+        "dialogBody": "Dess modeller slutar fungera här tills du ansluter den igen.",
+        "confirm": "Logga ut"
       },
       "use": "Använd",
       "starterNote": "Start",
@@ -2615,7 +2620,8 @@
       "done": "Standarder återställda. Dina tidigare anpassningar flyttades till ~/.stella/.trash.",
       "error": "Kunde inte återställa standarderna.",
       "none": "Du använder redan Stellas standardinställningar.",
-      "title": "Använd Stellas standardinställningar"
+      "title": "Använd Stellas standardinställningar",
+      "confirmTitle": "Återställa Stellas standardinställningar?"
     },
     "search": {
       "clear": "Rensa sökning",
@@ -2694,7 +2700,8 @@
       "saved": "Prompten sparades.",
       "title": "Systemprompt",
       "usingCustom": "Använder din sparade prompt.",
-      "usingDefault": "Använder Stellas standardprompt."
+      "usingDefault": "Använder Stellas standardprompt.",
+      "confirmDeleteTitle": "Radera den här prompten?"
     },
     "tabs": {
       "account": "Konto",
@@ -2777,7 +2784,12 @@
       "waitingFor": "Väntar på {name}…",
       "cloudUses": "Använda av molnuppgifter",
       "refused": "Inte utlämnad",
-      "added": "Tillagd {added}"
+      "added": "Tillagd {added}",
+      "confirmDeleteTitle": "Radera {label}?",
+      "confirmDeleteAllTitle": "Radera alla sparade värden?",
+      "confirmDeleteBody": "Stella kan inte använda det igen förrän du lägger till det igen.",
+      "confirmRemoveDeviceTitle": "Ta bort {name}?",
+      "confirmRemoveDeviceBody": "Den slutar få dina sparade värden."
     },
     "googleComposio": {
       "title": "Använd Composio för Google",

@@ -2179,7 +2179,9 @@
       "loadError": "Couldn't load or change passkeys. Try again.",
       "remove": "Remove",
       "title": "Passkeys",
-      "unnamed": "Passkey"
+      "unnamed": "Passkey",
+      "confirmTitle": "Eltávolítod ezt a hozzáférési kulcsot?",
+      "confirmBody": "Többé nem tudsz vele bejelentkezni."
     },
     "sessions": {
       "current": "This device",
@@ -2187,7 +2189,9 @@
       "loadError": "Couldn't load or change sessions. Try again.",
       "revoke": "Sign out",
       "revoking": "Signing out…",
-      "title": "Signed-in devices"
+      "title": "Signed-in devices",
+      "confirmTitle": "Kijelentkezteted ezt: {device}?",
+      "confirmBody": "Az eszköznek újra be kell jelentkeznie a fiókod használatához."
     },
     "yourData": {
       "description": "Encrypted in Stella Cloud, never used to train models, sold, or shown in ads. Stella staff have no view of your message content.",
@@ -2502,8 +2506,9 @@
       "signInWith": "Bejelentkezés ezzel: {provider}",
       "signOut": {
         "ariaLabel": "Kijelentkezés innen: {provider}",
-        "confirmAriaLabel": "Kattints újra a kijelentkezéshez innen: {provider}",
-        "confirmTitle": "Kattints újra a megerősítéshez"
+        "dialogTitle": "Kijelentkezel innen: {provider}?",
+        "dialogBody": "A modelljei itt nem működnek, amíg újra nem csatlakoztatod.",
+        "confirm": "Kijelentkezés"
       },
       "use": "Használat",
       "starterNote": "Alap",
@@ -2615,7 +2620,8 @@
       "done": "Alapértelmezések visszaállítva. Korábbi testreszabásaid a ~/.stella/.trash mappába kerültek.",
       "error": "Nem sikerült visszaállítani az alapértelmezéseket.",
       "none": "Már a Stella alapértelmezéseit használod.",
-      "title": "A Stella alapértelmezéseinek használata"
+      "title": "A Stella alapértelmezéseinek használata",
+      "confirmTitle": "Visszaállítod a Stella alapbeállításait?"
     },
     "search": {
       "clear": "Keresés törlése",
@@ -2694,7 +2700,8 @@
       "saved": "Prompt elmentve.",
       "title": "Rendszerprompt",
       "usingCustom": "A mentett promptod van használatban.",
-      "usingDefault": "A Stella alapértelmezett promptja van használatban."
+      "usingDefault": "A Stella alapértelmezett promptja van használatban.",
+      "confirmDeleteTitle": "Törlöd ezt a promptot?"
     },
     "tabs": {
       "account": "Fiók",
@@ -2777,7 +2784,12 @@
       "waitingFor": "Várakozás erre: {name}…",
       "cloudUses": "Felhőfeladatok használták",
       "refused": "Nem adtuk ki",
-      "added": "Hozzáadva: {added}"
+      "added": "Hozzáadva: {added}",
+      "confirmDeleteTitle": "Törlöd: {label}?",
+      "confirmDeleteAllTitle": "Törlöd az összes mentett értéket?",
+      "confirmDeleteBody": "A Stella addig nem használhatja, amíg újra hozzá nem adod.",
+      "confirmRemoveDeviceTitle": "Eltávolítod: {name}?",
+      "confirmRemoveDeviceBody": "Többé nem kapja meg a mentett értékeidet."
     },
     "googleComposio": {
       "title": "Composio használata a Google-hoz",

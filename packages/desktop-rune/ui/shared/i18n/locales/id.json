@@ -2169,7 +2169,9 @@
       "loadError": "Couldn't load or change passkeys. Try again.",
       "remove": "Remove",
       "title": "Passkeys",
-      "unnamed": "Passkey"
+      "unnamed": "Passkey",
+      "confirmTitle": "Hapus passkey ini?",
+      "confirmBody": "Anda tidak akan bisa masuk dengannya lagi."
     },
     "sessions": {
       "current": "This device",
@@ -2177,7 +2179,9 @@
       "loadError": "Couldn't load or change sessions. Try again.",
       "revoke": "Sign out",
       "revoking": "Signing out…",
-      "title": "Signed-in devices"
+      "title": "Signed-in devices",
+      "confirmTitle": "Keluarkan {device}?",
+      "confirmBody": "Perangkat itu perlu masuk lagi untuk menggunakan akun Anda."
     },
     "yourData": {
       "description": "Encrypted in Stella Cloud, never used to train models, sold, or shown in ads. Stella staff have no view of your message content.",
@@ -2492,8 +2496,9 @@
       "signInWith": "Masuk dengan {provider}",
       "signOut": {
         "ariaLabel": "Keluar dari {provider}",
-        "confirmAriaLabel": "Klik lagi untuk keluar dari {provider}",
-        "confirmTitle": "Klik lagi untuk mengonfirmasi"
+        "dialogTitle": "Keluar dari {provider}?",
+        "dialogBody": "Modelnya berhenti berfungsi di sini sampai Anda menghubungkannya lagi.",
+        "confirm": "Keluar"
       },
       "use": "Gunakan",
       "starterNote": "Pemula",
@@ -2605,7 +2610,8 @@
       "done": "Default dipulihkan. Kustomisasi Anda sebelumnya dipindahkan ke ~/.stella/.trash.",
       "error": "Tidak dapat memulihkan default.",
       "none": "Anda sudah menggunakan default Stella.",
-      "title": "Gunakan default Stella"
+      "title": "Gunakan default Stella",
+      "confirmTitle": "Pulihkan setelan bawaan Stella?"
     },
     "search": {
       "clear": "Hapus pencarian",
@@ -2684,7 +2690,8 @@
       "saved": "Prompt disimpan.",
       "title": "Prompt sistem",
       "usingCustom": "Menggunakan prompt tersimpan Anda.",
-      "usingDefault": "Menggunakan prompt bawaan Stella."
+      "usingDefault": "Menggunakan prompt bawaan Stella.",
+      "confirmDeleteTitle": "Hapus prompt ini?"
     },
     "tabs": {
       "account": "Akun",
@@ -2767,7 +2774,12 @@
       "waitingFor": "Menunggu {name}…",
       "cloudUses": "Dipakai tugas cloud",
       "refused": "Tidak diberikan",
-      "added": "Ditambahkan {added}"
+      "added": "Ditambahkan {added}",
+      "confirmDeleteTitle": "Hapus {label}?",
+      "confirmDeleteAllTitle": "Hapus semua nilai tersimpan?",
+      "confirmDeleteBody": "Stella tidak dapat menggunakannya lagi sampai Anda menambahkannya kembali.",
+      "confirmRemoveDeviceTitle": "Hapus {name}?",
+      "confirmRemoveDeviceBody": "Perangkat itu berhenti menerima nilai tersimpan Anda."
     },
     "googleComposio": {
       "title": "Gunakan Composio untuk Google",

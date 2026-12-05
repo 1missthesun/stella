@@ -2169,7 +2169,9 @@
       "loadError": "Couldn't load or change passkeys. Try again.",
       "remove": "Remove",
       "title": "Passkeys",
-      "unnamed": "Passkey"
+      "unnamed": "Passkey",
+      "confirmTitle": "ลบพาสคีย์นี้ไหม",
+      "confirmBody": "คุณจะลงชื่อเข้าใช้ด้วยพาสคีย์นี้ไม่ได้อีก"
     },
     "sessions": {
       "current": "This device",
@@ -2177,7 +2179,9 @@
       "loadError": "Couldn't load or change sessions. Try again.",
       "revoke": "Sign out",
       "revoking": "Signing out…",
-      "title": "Signed-in devices"
+      "title": "Signed-in devices",
+      "confirmTitle": "ออกจากระบบ {device} ไหม",
+      "confirmBody": "อุปกรณ์นั้นต้องลงชื่อเข้าใช้อีกครั้งเพื่อใช้บัญชีของคุณ"
     },
     "yourData": {
       "description": "Encrypted in Stella Cloud, never used to train models, sold, or shown in ads. Stella staff have no view of your message content.",
@@ -2492,8 +2496,9 @@
       "signInWith": "ลงชื่อเข้าใช้ด้วย {provider}",
       "signOut": {
         "ariaLabel": "ออกจากระบบ {provider}",
-        "confirmAriaLabel": "คลิกอีกครั้งเพื่อออกจากระบบ {provider}",
-        "confirmTitle": "คลิกอีกครั้งเพื่อยืนยัน"
+        "dialogTitle": "ออกจากระบบ {provider} ไหม",
+        "dialogBody": "โมเดลของผู้ให้บริการนี้จะใช้ที่นี่ไม่ได้จนกว่าคุณจะเชื่อมต่ออีกครั้ง",
+        "confirm": "ออกจากระบบ"
       },
       "use": "ใช้",
       "starterNote": "เริ่มต้น",
@@ -2605,7 +2610,8 @@
       "done": "คืนค่าเริ่มต้นแล้ว การปรับแต่งก่อนหน้าของคุณถูกย้ายไปที่ ~/.stella/.trash",
       "error": "ไม่สามารถคืนค่าเริ่มต้นได้",
       "none": "คุณใช้ค่าเริ่มต้นของ Stella อยู่แล้ว",
-      "title": "ใช้ค่าเริ่มต้นของ Stella"
+      "title": "ใช้ค่าเริ่มต้นของ Stella",
+      "confirmTitle": "คืนค่าเริ่มต้นของ Stella ไหม"
     },
     "search": {
       "clear": "ล้างการค้นหา",
@@ -2684,7 +2690,8 @@
       "saved": "บันทึกพรอมต์แล้ว",
       "title": "พรอมต์ระบบ",
       "usingCustom": "กำลังใช้พรอมต์ที่คุณบันทึกไว้",
-      "usingDefault": "กำลังใช้พรอมต์เริ่มต้นของ Stella"
+      "usingDefault": "กำลังใช้พรอมต์เริ่มต้นของ Stella",
+      "confirmDeleteTitle": "ลบพรอมต์นี้ไหม"
     },
     "tabs": {
       "account": "บัญชี",
@@ -2767,7 +2774,12 @@
       "waitingFor": "กำลังรอ {name}…",
       "cloudUses": "งานบนคลาวด์ที่ใช้",
       "refused": "ไม่ได้ให้",
-      "added": "เพิ่มเมื่อ {added}"
+      "added": "เพิ่มเมื่อ {added}",
+      "confirmDeleteTitle": "ลบ {label} ไหม",
+      "confirmDeleteAllTitle": "ลบค่าที่บันทึกไว้ทั้งหมดไหม",
+      "confirmDeleteBody": "Stella จะใช้ค่านี้ไม่ได้จนกว่าคุณจะเพิ่มกลับมา",
+      "confirmRemoveDeviceTitle": "นำ {name} ออกไหม",
+      "confirmRemoveDeviceBody": "อุปกรณ์จะหยุดรับค่าที่บันทึกไว้ของคุณ"
     },
     "googleComposio": {
       "title": "ใช้ Composio สำหรับ Google",

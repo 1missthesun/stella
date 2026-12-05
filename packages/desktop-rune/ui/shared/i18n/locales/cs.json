@@ -2199,7 +2199,9 @@
       "loadError": "Couldn't load or change passkeys. Try again.",
       "remove": "Remove",
       "title": "Passkeys",
-      "unnamed": "Passkey"
+      "unnamed": "Passkey",
+      "confirmTitle": "Odebrat tento přístupový klíč?",
+      "confirmBody": "Už se s ním nebudete moct přihlásit."
     },
     "sessions": {
       "current": "This device",
@@ -2207,7 +2209,9 @@
       "loadError": "Couldn't load or change sessions. Try again.",
       "revoke": "Sign out",
       "revoking": "Signing out…",
-      "title": "Signed-in devices"
+      "title": "Signed-in devices",
+      "confirmTitle": "Odhlásit {device}?",
+      "confirmBody": "Toto zařízení se bude muset znovu přihlásit, aby mohlo používat váš účet."
     },
     "yourData": {
       "description": "Encrypted in Stella Cloud, never used to train models, sold, or shown in ads. Stella staff have no view of your message content.",
@@ -2522,8 +2526,9 @@
       "signInWith": "Přihlásit se přes {provider}",
       "signOut": {
         "ariaLabel": "Odhlásit se z {provider}",
-        "confirmAriaLabel": "Klikněte znovu pro odhlášení z {provider}",
-        "confirmTitle": "Klikněte znovu pro potvrzení"
+        "dialogTitle": "Odhlásit se z {provider}?",
+        "dialogBody": "Jeho modely tu přestanou fungovat, dokud ho znovu nepřipojíte.",
+        "confirm": "Odhlásit se"
       },
       "use": "Použít",
       "starterNote": "Startovní",
@@ -2635,7 +2640,8 @@
       "done": "Výchozí nastavení obnoveno. Vaše dřívější úpravy byly přesunuty do ~/.stella/.trash.",
       "error": "Výchozí nastavení se nepodařilo obnovit.",
       "none": "Už používáte výchozí nastavení Stelly.",
-      "title": "Použít výchozí nastavení Stelly"
+      "title": "Použít výchozí nastavení Stelly",
+      "confirmTitle": "Obnovit výchozí nastavení Stelly?"
     },
     "search": {
       "clear": "Vymazat hledání",
@@ -2714,7 +2720,8 @@
       "saved": "Prompt uložen.",
       "title": "Systémový prompt",
       "usingCustom": "Používá se váš uložený prompt.",
-      "usingDefault": "Používá se výchozí prompt Stelly."
+      "usingDefault": "Používá se výchozí prompt Stelly.",
+      "confirmDeleteTitle": "Smazat tento pokyn?"
     },
     "tabs": {
       "account": "Účet",
@@ -2797,7 +2804,12 @@
       "waitingFor": "Čeká se na {name}…",
       "cloudUses": "Použito úlohami v cloudu",
       "refused": "Nevydáno",
-      "added": "Přidáno {added}"
+      "added": "Přidáno {added}",
+      "confirmDeleteTitle": "Smazat {label}?",
+      "confirmDeleteAllTitle": "Smazat všechny uložené hodnoty?",
+      "confirmDeleteBody": "Stella ji nebude moct použít, dokud ji znovu nepřidáte.",
+      "confirmRemoveDeviceTitle": "Odebrat {name}?",
+      "confirmRemoveDeviceBody": "Přestane dostávat vaše uložené hodnoty."
     },
     "googleComposio": {
       "title": "Používat Composio pro Google",

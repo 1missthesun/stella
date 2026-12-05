@@ -2199,7 +2199,9 @@
       "loadError": "Couldn't load or change passkeys. Try again.",
       "remove": "Remove",
       "title": "Passkeys",
-      "unnamed": "Passkey"
+      "unnamed": "Passkey",
+      "confirmTitle": "Удалить этот ключ доступа?",
+      "confirmBody": "Вы больше не сможете входить с ним."
     },
     "sessions": {
       "current": "This device",
@@ -2207,7 +2209,9 @@
       "loadError": "Couldn't load or change sessions. Try again.",
       "revoke": "Sign out",
       "revoking": "Signing out…",
-      "title": "Signed-in devices"
+      "title": "Signed-in devices",
+      "confirmTitle": "Выйти на устройстве {device}?",
+      "confirmBody": "Этому устройству нужно будет снова войти, чтобы пользоваться вашим аккаунтом."
     },
     "yourData": {
       "description": "Encrypted in Stella Cloud, never used to train models, sold, or shown in ads. Stella staff have no view of your message content.",
@@ -2522,8 +2526,9 @@
       "signInWith": "Войти через {provider}",
       "signOut": {
         "ariaLabel": "Выйти из {provider}",
-        "confirmAriaLabel": "Нажмите ещё раз, чтобы выйти из {provider}",
-        "confirmTitle": "Нажмите ещё раз для подтверждения"
+        "dialogTitle": "Выйти из {provider}?",
+        "dialogBody": "Его модели перестанут работать здесь, пока вы не подключите его снова.",
+        "confirm": "Выйти"
       },
       "use": "Использовать",
       "starterNote": "Стартовый",
@@ -2635,7 +2640,8 @@
       "done": "Настройки по умолчанию восстановлены. Ваши прежние изменения перемещены в ~/.stella/.trash.",
       "error": "Не удалось восстановить настройки по умолчанию.",
       "none": "Вы уже используете настройки Stella по умолчанию.",
-      "title": "Использовать настройки Stella по умолчанию"
+      "title": "Использовать настройки Stella по умолчанию",
+      "confirmTitle": "Восстановить настройки Stella по умолчанию?"
     },
     "search": {
       "clear": "Очистить поиск",
@@ -2714,7 +2720,8 @@
       "saved": "Промпт сохранён.",
       "title": "Системный промпт",
       "usingCustom": "Используется ваш сохранённый промпт.",
-      "usingDefault": "Используется стандартный промпт Stella."
+      "usingDefault": "Используется стандартный промпт Stella.",
+      "confirmDeleteTitle": "Удалить этот промпт?"
     },
     "tabs": {
       "account": "Аккаунт",
@@ -2797,7 +2804,12 @@
       "waitingFor": "Ждём {name}…",
       "cloudUses": "Использовано облачными задачами",
       "refused": "Не выдано",
-      "added": "Добавлено {added}"
+      "added": "Добавлено {added}",
+      "confirmDeleteTitle": "Удалить {label}?",
+      "confirmDeleteAllTitle": "Удалить все сохранённые значения?",
+      "confirmDeleteBody": "Stella не сможет использовать его, пока вы не добавите его снова.",
+      "confirmRemoveDeviceTitle": "Удалить {name}?",
+      "confirmRemoveDeviceBody": "Оно перестанет получать ваши сохранённые значения."
     },
     "googleComposio": {
       "title": "Использовать Composio для Google",

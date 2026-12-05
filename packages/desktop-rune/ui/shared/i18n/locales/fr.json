@@ -2189,7 +2189,9 @@
       "loadError": "Couldn't load or change passkeys. Try again.",
       "remove": "Remove",
       "title": "Passkeys",
-      "unnamed": "Passkey"
+      "unnamed": "Passkey",
+      "confirmTitle": "Supprimer cette clé d’accès ?",
+      "confirmBody": "Vous ne pourrez plus vous connecter avec."
     },
     "sessions": {
       "current": "This device",
@@ -2197,7 +2199,9 @@
       "loadError": "Couldn't load or change sessions. Try again.",
       "revoke": "Sign out",
       "revoking": "Signing out…",
-      "title": "Signed-in devices"
+      "title": "Signed-in devices",
+      "confirmTitle": "Déconnecter {device} ?",
+      "confirmBody": "Cet appareil devra se reconnecter pour utiliser votre compte."
     },
     "yourData": {
       "description": "Encrypted in Stella Cloud, never used to train models, sold, or shown in ads. Stella staff have no view of your message content.",
@@ -2512,8 +2516,9 @@
       "signInWith": "Se connecter avec {provider}",
       "signOut": {
         "ariaLabel": "Se déconnecter de {provider}",
-        "confirmAriaLabel": "Cliquez à nouveau pour vous déconnecter de {provider}",
-        "confirmTitle": "Cliquez à nouveau pour confirmer"
+        "dialogTitle": "Se déconnecter de {provider} ?",
+        "dialogBody": "Ses modèles cessent de fonctionner ici jusqu’à ce que vous le reconnectiez.",
+        "confirm": "Se déconnecter"
       },
       "use": "Utiliser",
       "starterNote": "Découverte",
@@ -2625,7 +2630,8 @@
       "done": "Réglages par défaut restaurés. Vos personnalisations précédentes ont été déplacées vers ~/.stella/.trash.",
       "error": "Impossible de restaurer les réglages par défaut.",
       "none": "Vous utilisez déjà les réglages par défaut de Stella.",
-      "title": "Utiliser les réglages par défaut de Stella"
+      "title": "Utiliser les réglages par défaut de Stella",
+      "confirmTitle": "Restaurer les réglages par défaut de Stella ?"
     },
     "search": {
       "clear": "Effacer la recherche",
@@ -2704,7 +2710,8 @@
       "saved": "Prompt enregistré.",
       "title": "Prompt système",
       "usingCustom": "Utilise votre prompt enregistré.",
-      "usingDefault": "Utilise le prompt par défaut de Stella."
+      "usingDefault": "Utilise le prompt par défaut de Stella.",
+      "confirmDeleteTitle": "Supprimer ce prompt ?"
     },
     "tabs": {
       "account": "Compte",
@@ -2787,7 +2794,12 @@
       "waitingFor": "En attente de {name}…",
       "cloudUses": "Utilisés par des tâches cloud",
       "refused": "Non fourni",
-      "added": "Ajouté le {added}"
+      "added": "Ajouté le {added}",
+      "confirmDeleteTitle": "Supprimer {label} ?",
+      "confirmDeleteAllTitle": "Supprimer toutes les valeurs enregistrées ?",
+      "confirmDeleteBody": "Stella ne pourra plus l’utiliser tant que vous ne l’aurez pas ajoutée à nouveau.",
+      "confirmRemoveDeviceTitle": "Retirer {name} ?",
+      "confirmRemoveDeviceBody": "Il ne recevra plus vos valeurs enregistrées."
     },
     "googleComposio": {
       "title": "Utiliser Composio pour Google",

@@ -2169,7 +2169,9 @@
       "loadError": "Couldn't load or change passkeys. Try again.",
       "remove": "Remove",
       "title": "Passkeys",
-      "unnamed": "Passkey"
+      "unnamed": "Passkey",
+      "confirmTitle": "要移除此通行金鑰嗎？",
+      "confirmBody": "你將無法再用它登入。"
     },
     "sessions": {
       "current": "This device",
@@ -2177,7 +2179,9 @@
       "loadError": "Couldn't load or change sessions. Try again.",
       "revoke": "Sign out",
       "revoking": "Signing out…",
-      "title": "Signed-in devices"
+      "title": "Signed-in devices",
+      "confirmTitle": "要登出 {device} 嗎？",
+      "confirmBody": "該裝置需要重新登入才能使用你的帳號。"
     },
     "yourData": {
       "description": "Encrypted in Stella Cloud, never used to train models, sold, or shown in ads. Stella staff have no view of your message content.",
@@ -2492,8 +2496,9 @@
       "signInWith": "使用 {provider} 登入",
       "signOut": {
         "ariaLabel": "登出 {provider}",
-        "confirmAriaLabel": "再次點擊以登出 {provider}",
-        "confirmTitle": "再次點擊以確認"
+        "dialogTitle": "要登出 {provider} 嗎？",
+        "dialogBody": "在你重新連線之前，它的模型在這裡將無法使用。",
+        "confirm": "登出"
       },
       "use": "使用",
       "starterNote": "入門",
@@ -2605,7 +2610,8 @@
       "done": "已還原預設設定。你先前的自訂內容已移至 ~/.stella/.trash。",
       "error": "無法還原預設設定。",
       "none": "你已經在使用 Stella 的預設設定。",
-      "title": "使用 Stella 預設設定"
+      "title": "使用 Stella 預設設定",
+      "confirmTitle": "要還原 Stella 的預設值嗎？"
     },
     "search": {
       "clear": "清除搜尋",
@@ -2684,7 +2690,8 @@
       "saved": "提示詞已儲存。",
       "title": "系統提示詞",
       "usingCustom": "正在使用你儲存的提示詞。",
-      "usingDefault": "正在使用 Stella 的預設提示詞。"
+      "usingDefault": "正在使用 Stella 的預設提示詞。",
+      "confirmDeleteTitle": "要刪除此提示詞嗎？"
     },
     "tabs": {
       "account": "帳戶",
@@ -2767,7 +2774,12 @@
       "waitingFor": "正在等待 {name}…",
       "cloudUses": "雲端任務的使用",
       "refused": "未提供",
-      "added": "新增於 {added}"
+      "added": "新增於 {added}",
+      "confirmDeleteTitle": "要刪除 {label} 嗎？",
+      "confirmDeleteAllTitle": "要刪除所有已儲存的值嗎？",
+      "confirmDeleteBody": "在你重新加入之前，Stella 無法再使用它。",
+      "confirmRemoveDeviceTitle": "要移除 {name} 嗎？",
+      "confirmRemoveDeviceBody": "它將不再接收你已儲存的值。"
     },
     "googleComposio": {
       "title": "Google 使用 Composio",

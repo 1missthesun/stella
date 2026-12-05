@@ -2189,7 +2189,9 @@
       "loadError": "Couldn't load or change passkeys. Try again.",
       "remove": "Remove",
       "title": "Passkeys",
-      "unnamed": "Passkey"
+      "unnamed": "Passkey",
+      "confirmTitle": "¿Quitar esta llave de acceso?",
+      "confirmBody": "Ya no podrás iniciar sesión con ella."
     },
     "sessions": {
       "current": "This device",
@@ -2197,7 +2199,9 @@
       "loadError": "Couldn't load or change sessions. Try again.",
       "revoke": "Sign out",
       "revoking": "Signing out…",
-      "title": "Signed-in devices"
+      "title": "Signed-in devices",
+      "confirmTitle": "¿Cerrar sesión en {device}?",
+      "confirmBody": "Ese dispositivo tendrá que volver a iniciar sesión para usar tu cuenta."
     },
     "yourData": {
       "description": "Encrypted in Stella Cloud, never used to train models, sold, or shown in ads. Stella staff have no view of your message content.",
@@ -2512,8 +2516,9 @@
       "signInWith": "Iniciar sesión con {provider}",
       "signOut": {
         "ariaLabel": "Cerrar sesión en {provider}",
-        "confirmAriaLabel": "Haz clic de nuevo para cerrar sesión en {provider}",
-        "confirmTitle": "Haz clic de nuevo para confirmar"
+        "dialogTitle": "¿Cerrar sesión en {provider}?",
+        "dialogBody": "Sus modelos dejarán de funcionar aquí hasta que lo vuelvas a conectar.",
+        "confirm": "Cerrar sesión"
       },
       "use": "Usar",
       "starterNote": "Inicial",
@@ -2625,7 +2630,8 @@
       "done": "Valores predeterminados restaurados. Tus personalizaciones anteriores se movieron a ~/.stella/.trash.",
       "error": "No se pudieron restaurar los valores predeterminados.",
       "none": "Ya estás usando los valores predeterminados de Stella.",
-      "title": "Usar los valores predeterminados de Stella"
+      "title": "Usar los valores predeterminados de Stella",
+      "confirmTitle": "¿Restaurar los valores predeterminados de Stella?"
     },
     "search": {
       "clear": "Borrar búsqueda",
@@ -2704,7 +2710,8 @@
       "saved": "Prompt guardado.",
       "title": "Prompt del sistema",
       "usingCustom": "Usando tu prompt guardado.",
-      "usingDefault": "Usando el prompt predeterminado de Stella."
+      "usingDefault": "Usando el prompt predeterminado de Stella.",
+      "confirmDeleteTitle": "¿Eliminar este prompt?"
     },
     "tabs": {
       "account": "Cuenta",
@@ -2787,7 +2794,12 @@
       "waitingFor": "Esperando a {name}…",
       "cloudUses": "Usados por tareas en la nube",
       "refused": "No entregado",
-      "added": "Añadido el {added}"
+      "added": "Añadido el {added}",
+      "confirmDeleteTitle": "¿Eliminar {label}?",
+      "confirmDeleteAllTitle": "¿Eliminar todos los valores guardados?",
+      "confirmDeleteBody": "Stella no podrá volver a usarlo hasta que lo agregues de nuevo.",
+      "confirmRemoveDeviceTitle": "¿Quitar {name}?",
+      "confirmRemoveDeviceBody": "Dejará de recibir tus valores guardados."
     },
     "googleComposio": {
       "title": "Usar Composio para Google",

@@ -2219,7 +2219,9 @@
       "loadError": "Couldn't load or change passkeys. Try again.",
       "remove": "Remove",
       "title": "Passkeys",
-      "unnamed": "Passkey"
+      "unnamed": "Passkey",
+      "confirmTitle": "إزالة مفتاح المرور هذا؟",
+      "confirmBody": "لن تتمكن من تسجيل الدخول به بعد الآن."
     },
     "sessions": {
       "current": "This device",
@@ -2227,7 +2229,9 @@
       "loadError": "Couldn't load or change sessions. Try again.",
       "revoke": "Sign out",
       "revoking": "Signing out…",
-      "title": "Signed-in devices"
+      "title": "Signed-in devices",
+      "confirmTitle": "تسجيل الخروج من {device}؟",
+      "confirmBody": "سيحتاج هذا الجهاز إلى تسجيل الدخول مرة أخرى لاستخدام حسابك."
     },
     "yourData": {
       "description": "Encrypted in Stella Cloud, never used to train models, sold, or shown in ads. Stella staff have no view of your message content.",
@@ -2542,8 +2546,9 @@
       "signInWith": "سجّل الدخول عبر {provider}",
       "signOut": {
         "ariaLabel": "تسجيل الخروج من {provider}",
-        "confirmAriaLabel": "انقر مرة أخرى لتسجيل الخروج من {provider}",
-        "confirmTitle": "انقر مرة أخرى للتأكيد"
+        "dialogTitle": "تسجيل الخروج من {provider}؟",
+        "dialogBody": "ستتوقف نماذجه عن العمل هنا حتى تربطه مرة أخرى.",
+        "confirm": "تسجيل الخروج"
       },
       "use": "استخدام",
       "starterNote": "مبدئي",
@@ -2655,7 +2660,8 @@
       "done": "تمت استعادة الإعدادات الافتراضية. نُقلت تخصيصاتك السابقة إلى ~/.stella/.trash.",
       "error": "تعذّرت استعادة الإعدادات الافتراضية.",
       "none": "أنت تستخدم إعدادات Stella الافتراضية بالفعل.",
-      "title": "استخدام إعدادات Stella الافتراضية"
+      "title": "استخدام إعدادات Stella الافتراضية",
+      "confirmTitle": "استعادة إعدادات Stella الافتراضية؟"
     },
     "search": {
       "clear": "مسح البحث",
@@ -2734,7 +2740,8 @@
       "saved": "تم حفظ الموجّه.",
       "title": "موجّه النظام",
       "usingCustom": "يُستخدم موجّهك المحفوظ.",
-      "usingDefault": "يُستخدم موجّه Stella الافتراضي."
+      "usingDefault": "يُستخدم موجّه Stella الافتراضي.",
+      "confirmDeleteTitle": "حذف هذه التعليمات؟"
     },
     "tabs": {
       "account": "الحساب",
@@ -2817,7 +2824,12 @@
       "waitingFor": "بانتظار {name}…",
       "cloudUses": "استخدمتها مهام سحابية",
       "refused": "لم يُمنح",
-      "added": "أُضيف في {added}"
+      "added": "أُضيف في {added}",
+      "confirmDeleteTitle": "حذف {label}؟",
+      "confirmDeleteAllTitle": "حذف كل القيم المحفوظة؟",
+      "confirmDeleteBody": "لن تتمكن Stella من استخدامها مرة أخرى حتى تضيفها من جديد.",
+      "confirmRemoveDeviceTitle": "إزالة {name}؟",
+      "confirmRemoveDeviceBody": "سيتوقف عن تلقي قيمك المحفوظة."
     },
     "googleComposio": {
       "title": "استخدام Composio مع Google",

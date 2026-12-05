@@ -2179,7 +2179,9 @@
       "loadError": "Couldn't load or change passkeys. Try again.",
       "remove": "Remove",
       "title": "Passkeys",
-      "unnamed": "Passkey"
+      "unnamed": "Passkey",
+      "confirmTitle": "Deze passkey verwijderen?",
+      "confirmBody": "Je kunt er niet meer mee inloggen."
     },
     "sessions": {
       "current": "This device",
@@ -2187,7 +2189,9 @@
       "loadError": "Couldn't load or change sessions. Try again.",
       "revoke": "Sign out",
       "revoking": "Signing out…",
-      "title": "Signed-in devices"
+      "title": "Signed-in devices",
+      "confirmTitle": "{device} afmelden?",
+      "confirmBody": "Dat apparaat moet opnieuw inloggen om je account te gebruiken."
     },
     "yourData": {
       "description": "Encrypted in Stella Cloud, never used to train models, sold, or shown in ads. Stella staff have no view of your message content.",
@@ -2502,8 +2506,9 @@
       "signInWith": "Inloggen met {provider}",
       "signOut": {
         "ariaLabel": "Uitloggen bij {provider}",
-        "confirmAriaLabel": "Klik nogmaals om uit te loggen bij {provider}",
-        "confirmTitle": "Klik nogmaals om te bevestigen"
+        "dialogTitle": "Afmelden bij {provider}?",
+        "dialogBody": "De modellen werken hier niet meer tot je hem opnieuw koppelt.",
+        "confirm": "Afmelden"
       },
       "use": "Gebruiken",
       "starterNote": "Starter",
@@ -2615,7 +2620,8 @@
       "done": "Standaarden hersteld. Je eerdere aanpassingen zijn verplaatst naar ~/.stella/.trash.",
       "error": "Kon de standaarden niet herstellen.",
       "none": "Je gebruikt al Stella's standaardinstellingen.",
-      "title": "Stella's standaardinstellingen gebruiken"
+      "title": "Stella's standaardinstellingen gebruiken",
+      "confirmTitle": "Standaardinstellingen van Stella herstellen?"
     },
     "search": {
       "clear": "Zoekopdracht wissen",
@@ -2694,7 +2700,8 @@
       "saved": "Prompt opgeslagen.",
       "title": "Systeemprompt",
       "usingCustom": "Gebruikt je opgeslagen prompt.",
-      "usingDefault": "Gebruikt Stella's standaardprompt."
+      "usingDefault": "Gebruikt Stella's standaardprompt.",
+      "confirmDeleteTitle": "Deze prompt verwijderen?"
     },
     "tabs": {
       "account": "Account",
@@ -2777,7 +2784,12 @@
       "waitingFor": "Wachten op {name}…",
       "cloudUses": "Gebruikt door cloudtaken",
       "refused": "Niet gegeven",
-      "added": "Toegevoegd op {added}"
+      "added": "Toegevoegd op {added}",
+      "confirmDeleteTitle": "{label} verwijderen?",
+      "confirmDeleteAllTitle": "Alle opgeslagen waarden verwijderen?",
+      "confirmDeleteBody": "Stella kan hem pas weer gebruiken als je hem opnieuw toevoegt.",
+      "confirmRemoveDeviceTitle": "{name} verwijderen?",
+      "confirmRemoveDeviceBody": "Het ontvangt je opgeslagen waarden niet meer."
     },
     "googleComposio": {
       "title": "Composio gebruiken voor Google",

@@ -2179,7 +2179,9 @@
       "loadError": "Couldn't load or change passkeys. Try again.",
       "remove": "Remove",
       "title": "Passkeys",
-      "unnamed": "Passkey"
+      "unnamed": "Passkey",
+      "confirmTitle": "Bu geçiş anahtarı kaldırılsın mı?",
+      "confirmBody": "Artık bununla oturum açamayacaksın."
     },
     "sessions": {
       "current": "This device",
@@ -2187,7 +2189,9 @@
       "loadError": "Couldn't load or change sessions. Try again.",
       "revoke": "Sign out",
       "revoking": "Signing out…",
-      "title": "Signed-in devices"
+      "title": "Signed-in devices",
+      "confirmTitle": "{device} oturumu kapatılsın mı?",
+      "confirmBody": "Bu cihazın hesabını kullanmak için yeniden oturum açması gerekecek."
     },
     "yourData": {
       "description": "Encrypted in Stella Cloud, never used to train models, sold, or shown in ads. Stella staff have no view of your message content.",
@@ -2502,8 +2506,9 @@
       "signInWith": "{provider} ile giriş yap",
       "signOut": {
         "ariaLabel": "{provider} oturumunu kapat",
-        "confirmAriaLabel": "{provider} oturumunu kapatmak için tekrar tıklayın",
-        "confirmTitle": "Onaylamak için tekrar tıklayın"
+        "dialogTitle": "{provider} oturumu kapatılsın mı?",
+        "dialogBody": "Yeniden bağlayana kadar modelleri burada çalışmaz.",
+        "confirm": "Oturumu kapat"
       },
       "use": "Kullan",
       "starterNote": "Başlangıç",
@@ -2615,7 +2620,8 @@
       "done": "Varsayılanlar geri yüklendi. Önceki özelleştirmeleriniz ~/.stella/.trash klasörüne taşındı.",
       "error": "Varsayılanlar geri yüklenemedi.",
       "none": "Zaten Stella'nın varsayılanlarını kullanıyorsunuz.",
-      "title": "Stella'nın varsayılanlarını kullan"
+      "title": "Stella'nın varsayılanlarını kullan",
+      "confirmTitle": "Stella varsayılanlarına dönülsün mü?"
     },
     "search": {
       "clear": "Aramayı temizle",
@@ -2694,7 +2700,8 @@
       "saved": "İstem kaydedildi.",
       "title": "Sistem istemi",
       "usingCustom": "Kaydettiğiniz istem kullanılıyor.",
-      "usingDefault": "Stella'nın varsayılan istemi kullanılıyor."
+      "usingDefault": "Stella'nın varsayılan istemi kullanılıyor.",
+      "confirmDeleteTitle": "Bu istem silinsin mi?"
     },
     "tabs": {
       "account": "Hesap",
@@ -2777,7 +2784,12 @@
       "waitingFor": "{name} bekleniyor…",
       "cloudUses": "Bulut görevleri kullandı",
       "refused": "Verilmedi",
-      "added": "Eklendi: {added}"
+      "added": "Eklendi: {added}",
+      "confirmDeleteTitle": "{label} silinsin mi?",
+      "confirmDeleteAllTitle": "Tüm kayıtlı değerler silinsin mi?",
+      "confirmDeleteBody": "Yeniden ekleyene kadar Stella bunu kullanamaz.",
+      "confirmRemoveDeviceTitle": "{name} kaldırılsın mı?",
+      "confirmRemoveDeviceBody": "Artık kayıtlı değerlerini almayacak."
     },
     "googleComposio": {
       "title": "Google için Composio kullan",

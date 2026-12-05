@@ -2179,7 +2179,9 @@
       "loadError": "Couldn't load or change passkeys. Try again.",
       "remove": "Remove",
       "title": "Passkeys",
-      "unnamed": "Passkey"
+      "unnamed": "Passkey",
+      "confirmTitle": "Diesen Passkey entfernen?",
+      "confirmBody": "Du kannst dich damit nicht mehr anmelden."
     },
     "sessions": {
       "current": "This device",
@@ -2187,7 +2189,9 @@
       "loadError": "Couldn't load or change sessions. Try again.",
       "revoke": "Sign out",
       "revoking": "Signing out…",
-      "title": "Signed-in devices"
+      "title": "Signed-in devices",
+      "confirmTitle": "{device} abmelden?",
+      "confirmBody": "Dieses Gerät muss sich erneut anmelden, um dein Konto zu nutzen."
     },
     "yourData": {
       "description": "Encrypted in Stella Cloud, never used to train models, sold, or shown in ads. Stella staff have no view of your message content.",
@@ -2502,8 +2506,9 @@
       "signInWith": "Mit {provider} anmelden",
       "signOut": {
         "ariaLabel": "Von {provider} abmelden",
-        "confirmAriaLabel": "Erneut klicken, um dich von {provider} abzumelden",
-        "confirmTitle": "Zum Bestätigen erneut klicken"
+        "dialogTitle": "Von {provider} abmelden?",
+        "dialogBody": "Seine Modelle funktionieren hier nicht mehr, bis du es wieder verbindest.",
+        "confirm": "Abmelden"
       },
       "use": "Verwenden",
       "starterNote": "Starter",
@@ -2615,7 +2620,8 @@
       "done": "Standards wiederhergestellt. Deine bisherigen Anpassungen wurden nach ~/.stella/.trash verschoben.",
       "error": "Standards konnten nicht wiederhergestellt werden.",
       "none": "Du verwendest bereits Stellas Standardeinstellungen.",
-      "title": "Stellas Standardeinstellungen verwenden"
+      "title": "Stellas Standardeinstellungen verwenden",
+      "confirmTitle": "Stellas Standards wiederherstellen?"
     },
     "search": {
       "clear": "Suche löschen",
@@ -2694,7 +2700,8 @@
       "saved": "Prompt gespeichert.",
       "title": "System-Prompt",
       "usingCustom": "Verwendet deinen gespeicherten Prompt.",
-      "usingDefault": "Verwendet Stellas Standard-Prompt."
+      "usingDefault": "Verwendet Stellas Standard-Prompt.",
+      "confirmDeleteTitle": "Diesen Prompt löschen?"
     },
     "tabs": {
       "account": "Konto",
@@ -2777,7 +2784,12 @@
       "waitingFor": "Warte auf {name}…",
       "cloudUses": "Von Cloud-Aufgaben verwendet",
       "refused": "Nicht freigegeben",
-      "added": "Hinzugefügt {added}"
+      "added": "Hinzugefügt {added}",
+      "confirmDeleteTitle": "{label} löschen?",
+      "confirmDeleteAllTitle": "Alle gespeicherten Werte löschen?",
+      "confirmDeleteBody": "Stella kann ihn erst wieder nutzen, wenn du ihn erneut hinzufügst.",
+      "confirmRemoveDeviceTitle": "{name} entfernen?",
+      "confirmRemoveDeviceBody": "Es erhält deine gespeicherten Werte nicht mehr."
     },
     "googleComposio": {
       "title": "Composio für Google verwenden",

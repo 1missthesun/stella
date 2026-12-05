@@ -2189,7 +2189,9 @@
       "loadError": "Couldn't load or change passkeys. Try again.",
       "remove": "Remove",
       "title": "Passkeys",
-      "unnamed": "Passkey"
+      "unnamed": "Passkey",
+      "confirmTitle": "Elimini această cheie de acces?",
+      "confirmBody": "Nu te vei mai putea conecta cu ea."
     },
     "sessions": {
       "current": "This device",
@@ -2197,7 +2199,9 @@
       "loadError": "Couldn't load or change sessions. Try again.",
       "revoke": "Sign out",
       "revoking": "Signing out…",
-      "title": "Signed-in devices"
+      "title": "Signed-in devices",
+      "confirmTitle": "Deconectezi {device}?",
+      "confirmBody": "Dispozitivul va trebui să se conecteze din nou pentru a-ți folosi contul."
     },
     "yourData": {
       "description": "Encrypted in Stella Cloud, never used to train models, sold, or shown in ads. Stella staff have no view of your message content.",
@@ -2512,8 +2516,9 @@
       "signInWith": "Conectează-te cu {provider}",
       "signOut": {
         "ariaLabel": "Deconectează-te de la {provider}",
-        "confirmAriaLabel": "Dă clic din nou pentru a te deconecta de la {provider}",
-        "confirmTitle": "Dă clic din nou pentru confirmare"
+        "dialogTitle": "Te deconectezi de la {provider}?",
+        "dialogBody": "Modelele sale nu vor mai funcționa aici până nu îl conectezi din nou.",
+        "confirm": "Deconectare"
       },
       "use": "Folosește",
       "starterNote": "Început",
@@ -2625,7 +2630,8 @@
       "done": "Setările implicite au fost restaurate. Personalizările anterioare au fost mutate în ~/.stella/.trash.",
       "error": "Setările implicite nu au putut fi restaurate.",
       "none": "Folosești deja setările implicite Stella.",
-      "title": "Folosește setările implicite Stella"
+      "title": "Folosește setările implicite Stella",
+      "confirmTitle": "Restabilești setările implicite Stella?"
     },
     "search": {
       "clear": "Șterge căutarea",
@@ -2704,7 +2710,8 @@
       "saved": "Prompt salvat.",
       "title": "Prompt de sistem",
       "usingCustom": "Se folosește promptul tău salvat.",
-      "usingDefault": "Se folosește promptul implicit al Stellei."
+      "usingDefault": "Se folosește promptul implicit al Stellei.",
+      "confirmDeleteTitle": "Ștergi acest prompt?"
     },
     "tabs": {
       "account": "Cont",
@@ -2787,7 +2794,12 @@
       "waitingFor": "Se așteaptă {name}…",
       "cloudUses": "Folosite de sarcini din cloud",
       "refused": "Nefurnizat",
-      "added": "Adăugat pe {added}"
+      "added": "Adăugat pe {added}",
+      "confirmDeleteTitle": "Ștergi {label}?",
+      "confirmDeleteAllTitle": "Ștergi toate valorile salvate?",
+      "confirmDeleteBody": "Stella nu o va mai putea folosi până nu o adaugi din nou.",
+      "confirmRemoveDeviceTitle": "Elimini {name}?",
+      "confirmRemoveDeviceBody": "Nu va mai primi valorile tale salvate."
     },
     "googleComposio": {
       "title": "Folosește Composio pentru Google",

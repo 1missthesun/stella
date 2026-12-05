@@ -2199,7 +2199,9 @@
       "loadError": "Couldn't load or change passkeys. Try again.",
       "remove": "Remove",
       "title": "Passkeys",
-      "unnamed": "Passkey"
+      "unnamed": "Passkey",
+      "confirmTitle": "Usunąć ten klucz dostępu?",
+      "confirmBody": "Nie będzie można się już nim logować."
     },
     "sessions": {
       "current": "This device",
@@ -2207,7 +2209,9 @@
       "loadError": "Couldn't load or change sessions. Try again.",
       "revoke": "Sign out",
       "revoking": "Signing out…",
-      "title": "Signed-in devices"
+      "title": "Signed-in devices",
+      "confirmTitle": "Wylogować {device}?",
+      "confirmBody": "To urządzenie będzie musiało zalogować się ponownie, aby korzystać z Twojego konta."
     },
     "yourData": {
       "description": "Encrypted in Stella Cloud, never used to train models, sold, or shown in ads. Stella staff have no view of your message content.",
@@ -2522,8 +2526,9 @@
       "signInWith": "Zaloguj się przez {provider}",
       "signOut": {
         "ariaLabel": "Wyloguj się z {provider}",
-        "confirmAriaLabel": "Kliknij ponownie, aby wylogować się z {provider}",
-        "confirmTitle": "Kliknij ponownie, aby potwierdzić"
+        "dialogTitle": "Wylogować się z {provider}?",
+        "dialogBody": "Jego modele przestaną tu działać, dopóki nie połączysz go ponownie.",
+        "confirm": "Wyloguj się"
       },
       "use": "Użyj",
       "starterNote": "Na start",
@@ -2635,7 +2640,8 @@
       "done": "Przywrócono ustawienia domyślne. Twoje wcześniejsze modyfikacje przeniesiono do ~/.stella/.trash.",
       "error": "Nie udało się przywrócić ustawień domyślnych.",
       "none": "Już korzystasz z domyślnych ustawień Stelli.",
-      "title": "Użyj domyślnych ustawień Stelli"
+      "title": "Użyj domyślnych ustawień Stelli",
+      "confirmTitle": "Przywrócić ustawienia domyślne Stelli?"
     },
     "search": {
       "clear": "Wyczyść wyszukiwanie",
@@ -2714,7 +2720,8 @@
       "saved": "Prompt zapisany.",
       "title": "Prompt systemowy",
       "usingCustom": "Używasz zapisanego promptu.",
-      "usingDefault": "Używasz domyślnego promptu Stelli."
+      "usingDefault": "Używasz domyślnego promptu Stelli.",
+      "confirmDeleteTitle": "Usunąć ten prompt?"
     },
     "tabs": {
       "account": "Konto",
@@ -2797,7 +2804,12 @@
       "waitingFor": "Czekam na {name}…",
       "cloudUses": "Użyte przez zadania w chmurze",
       "refused": "Nie wydano",
-      "added": "Dodano {added}"
+      "added": "Dodano {added}",
+      "confirmDeleteTitle": "Usunąć {label}?",
+      "confirmDeleteAllTitle": "Usunąć wszystkie zapisane wartości?",
+      "confirmDeleteBody": "Stella nie będzie mogła jej używać, dopóki nie dodasz jej ponownie.",
+      "confirmRemoveDeviceTitle": "Usunąć {name}?",
+      "confirmRemoveDeviceBody": "Przestanie otrzymywać Twoje zapisane wartości."
     },
     "googleComposio": {
       "title": "Używaj Composio dla Google",

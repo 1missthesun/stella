@@ -2189,7 +2189,9 @@
       "loadError": "Couldn't load or change passkeys. Try again.",
       "remove": "Remove",
       "title": "Passkeys",
-      "unnamed": "Passkey"
+      "unnamed": "Passkey",
+      "confirmTitle": "להסיר את מפתח הגישה הזה?",
+      "confirmBody": "לא תוכל עוד להתחבר באמצעותו."
     },
     "sessions": {
       "current": "This device",
@@ -2197,7 +2199,9 @@
       "loadError": "Couldn't load or change sessions. Try again.",
       "revoke": "Sign out",
       "revoking": "Signing out…",
-      "title": "Signed-in devices"
+      "title": "Signed-in devices",
+      "confirmTitle": "לנתק את {device}?",
+      "confirmBody": "המכשיר יצטרך להתחבר שוב כדי להשתמש בחשבון שלך."
     },
     "yourData": {
       "description": "Encrypted in Stella Cloud, never used to train models, sold, or shown in ads. Stella staff have no view of your message content.",
@@ -2512,8 +2516,9 @@
       "signInWith": "התחבר עם {provider}",
       "signOut": {
         "ariaLabel": "התנתק מ-{provider}",
-        "confirmAriaLabel": "לחץ שוב כדי להתנתק מ-{provider}",
-        "confirmTitle": "לחץ שוב לאישור"
+        "dialogTitle": "להתנתק מ-{provider}?",
+        "dialogBody": "המודלים שלו יפסיקו לעבוד כאן עד שתחבר אותו שוב.",
+        "confirm": "התנתקות"
       },
       "use": "השתמש",
       "starterNote": "למתחילים",
@@ -2625,7 +2630,8 @@
       "done": "ברירות המחדל שוחזרו. ההתאמות הקודמות שלך הועברו אל ~/.stella/.trash.",
       "error": "לא ניתן היה לשחזר את ברירות המחדל.",
       "none": "אתם כבר משתמשים בברירות המחדל של Stella.",
-      "title": "שימוש בברירות המחדל של Stella"
+      "title": "שימוש בברירות המחדל של Stella",
+      "confirmTitle": "לשחזר את ברירות המחדל של Stella?"
     },
     "search": {
       "clear": "נקה חיפוש",
@@ -2704,7 +2710,8 @@
       "saved": "ההנחיה נשמרה.",
       "title": "הנחיית מערכת",
       "usingCustom": "נעשה שימוש בהנחיה שלכם.",
-      "usingDefault": "נעשה שימוש בהנחיית ברירת המחדל של Stella."
+      "usingDefault": "נעשה שימוש בהנחיית ברירת המחדל של Stella.",
+      "confirmDeleteTitle": "למחוק את ההנחיה הזו?"
     },
     "tabs": {
       "account": "חשבון",
@@ -2787,7 +2794,12 @@
       "waitingFor": "ממתין ל-{name}…",
       "cloudUses": "בשימוש משימות ענן",
       "refused": "לא נמסר",
-      "added": "נוסף ב-{added}"
+      "added": "נוסף ב-{added}",
+      "confirmDeleteTitle": "למחוק את {label}?",
+      "confirmDeleteAllTitle": "למחוק את כל הערכים השמורים?",
+      "confirmDeleteBody": "Stella לא תוכל להשתמש בו שוב עד שתוסיף אותו מחדש.",
+      "confirmRemoveDeviceTitle": "להסיר את {name}?",
+      "confirmRemoveDeviceBody": "הוא יפסיק לקבל את הערכים השמורים שלך."
     },
     "googleComposio": {
       "title": "שימוש ב-Composio עבור Google",

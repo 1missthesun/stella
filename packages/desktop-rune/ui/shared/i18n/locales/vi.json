@@ -2169,7 +2169,9 @@
       "loadError": "Couldn't load or change passkeys. Try again.",
       "remove": "Remove",
       "title": "Passkeys",
-      "unnamed": "Passkey"
+      "unnamed": "Passkey",
+      "confirmTitle": "Xóa khóa truy cập này?",
+      "confirmBody": "Bạn sẽ không thể đăng nhập bằng khóa này nữa."
     },
     "sessions": {
       "current": "This device",
@@ -2177,7 +2179,9 @@
       "loadError": "Couldn't load or change sessions. Try again.",
       "revoke": "Sign out",
       "revoking": "Signing out…",
-      "title": "Signed-in devices"
+      "title": "Signed-in devices",
+      "confirmTitle": "Đăng xuất {device}?",
+      "confirmBody": "Thiết bị đó sẽ cần đăng nhập lại để dùng tài khoản của bạn."
     },
     "yourData": {
       "description": "Encrypted in Stella Cloud, never used to train models, sold, or shown in ads. Stella staff have no view of your message content.",
@@ -2492,8 +2496,9 @@
       "signInWith": "Đăng nhập bằng {provider}",
       "signOut": {
         "ariaLabel": "Đăng xuất khỏi {provider}",
-        "confirmAriaLabel": "Nhấp lần nữa để đăng xuất khỏi {provider}",
-        "confirmTitle": "Nhấp lần nữa để xác nhận"
+        "dialogTitle": "Đăng xuất khỏi {provider}?",
+        "dialogBody": "Các mô hình của nó sẽ ngừng hoạt động ở đây cho đến khi bạn kết nối lại.",
+        "confirm": "Đăng xuất"
       },
       "use": "Dùng",
       "starterNote": "Khởi đầu",
@@ -2605,7 +2610,8 @@
       "done": "Đã khôi phục mặc định. Các tùy chỉnh trước đây của bạn đã được chuyển vào ~/.stella/.trash.",
       "error": "Không thể khôi phục mặc định.",
       "none": "Bạn đang dùng mặc định của Stella rồi.",
-      "title": "Dùng mặc định của Stella"
+      "title": "Dùng mặc định của Stella",
+      "confirmTitle": "Khôi phục mặc định của Stella?"
     },
     "search": {
       "clear": "Xóa tìm kiếm",
@@ -2684,7 +2690,8 @@
       "saved": "Đã lưu lời nhắc.",
       "title": "Lời nhắc hệ thống",
       "usingCustom": "Đang dùng lời nhắc bạn đã lưu.",
-      "usingDefault": "Đang dùng lời nhắc mặc định của Stella."
+      "usingDefault": "Đang dùng lời nhắc mặc định của Stella.",
+      "confirmDeleteTitle": "Xóa lời nhắc này?"
     },
     "tabs": {
       "account": "Tài khoản",
@@ -2767,7 +2774,12 @@
       "waitingFor": "Đang chờ {name}…",
       "cloudUses": "Tác vụ đám mây đã dùng",
       "refused": "Không cấp",
-      "added": "Đã thêm {added}"
+      "added": "Đã thêm {added}",
+      "confirmDeleteTitle": "Xóa {label}?",
+      "confirmDeleteAllTitle": "Xóa tất cả giá trị đã lưu?",
+      "confirmDeleteBody": "Stella không thể dùng lại cho đến khi bạn thêm lại.",
+      "confirmRemoveDeviceTitle": "Xóa {name}?",
+      "confirmRemoveDeviceBody": "Thiết bị sẽ không nhận giá trị đã lưu của bạn nữa."
     },
     "googleComposio": {
       "title": "Dùng Composio cho Google",

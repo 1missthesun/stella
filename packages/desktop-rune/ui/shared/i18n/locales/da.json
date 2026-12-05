@@ -2179,7 +2179,9 @@
       "loadError": "Couldn't load or change passkeys. Try again.",
       "remove": "Remove",
       "title": "Passkeys",
-      "unnamed": "Passkey"
+      "unnamed": "Passkey",
+      "confirmTitle": "Fjern denne adgangsnøgle?",
+      "confirmBody": "Du kan ikke længere logge ind med den."
     },
     "sessions": {
       "current": "This device",
@@ -2187,7 +2189,9 @@
       "loadError": "Couldn't load or change sessions. Try again.",
       "revoke": "Sign out",
       "revoking": "Signing out…",
-      "title": "Signed-in devices"
+      "title": "Signed-in devices",
+      "confirmTitle": "Log {device} ud?",
+      "confirmBody": "Den enhed skal logge ind igen for at bruge din konto."
     },
     "yourData": {
       "description": "Encrypted in Stella Cloud, never used to train models, sold, or shown in ads. Stella staff have no view of your message content.",
@@ -2502,8 +2506,9 @@
       "signInWith": "Log ind med {provider}",
       "signOut": {
         "ariaLabel": "Log ud af {provider}",
-        "confirmAriaLabel": "Klik igen for at logge ud af {provider}",
-        "confirmTitle": "Klik igen for at bekræfte"
+        "dialogTitle": "Log ud af {provider}?",
+        "dialogBody": "Dens modeller holder op med at virke her, indtil du forbinder den igen.",
+        "confirm": "Log ud"
       },
       "use": "Brug",
       "starterNote": "Start",
@@ -2615,7 +2620,8 @@
       "done": "Standarder gendannet. Dine tidligere tilpasninger blev flyttet til ~/.stella/.trash.",
       "error": "Kunne ikke gendanne standarderne.",
       "none": "Du bruger allerede Stellas standardindstillinger.",
-      "title": "Brug Stellas standardindstillinger"
+      "title": "Brug Stellas standardindstillinger",
+      "confirmTitle": "Gendan Stellas standarder?"
     },
     "search": {
       "clear": "Ryd søgning",
@@ -2694,7 +2700,8 @@
       "saved": "Prompten blev gemt.",
       "title": "Systemprompt",
       "usingCustom": "Bruger din gemte prompt.",
-      "usingDefault": "Bruger Stellas standardprompt."
+      "usingDefault": "Bruger Stellas standardprompt.",
+      "confirmDeleteTitle": "Slet denne prompt?"
     },
     "tabs": {
       "account": "Konto",
@@ -2777,7 +2784,12 @@
       "waitingFor": "Venter på {name}…",
       "cloudUses": "Brugt af cloudopgaver",
       "refused": "Ikke udleveret",
-      "added": "Tilføjet {added}"
+      "added": "Tilføjet {added}",
+      "confirmDeleteTitle": "Slet {label}?",
+      "confirmDeleteAllTitle": "Slet alle gemte værdier?",
+      "confirmDeleteBody": "Stella kan ikke bruge den igen, før du tilføjer den igen.",
+      "confirmRemoveDeviceTitle": "Fjern {name}?",
+      "confirmRemoveDeviceBody": "Den holder op med at få dine gemte værdier."
     },
     "googleComposio": {
       "title": "Brug Composio til Google",

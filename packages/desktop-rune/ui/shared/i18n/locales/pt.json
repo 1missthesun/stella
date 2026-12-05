@@ -2189,7 +2189,9 @@
       "loadError": "Couldn't load or change passkeys. Try again.",
       "remove": "Remove",
       "title": "Passkeys",
-      "unnamed": "Passkey"
+      "unnamed": "Passkey",
+      "confirmTitle": "Remover esta chave de acesso?",
+      "confirmBody": "Você não poderá mais entrar com ela."
     },
     "sessions": {
       "current": "This device",
@@ -2197,7 +2199,9 @@
       "loadError": "Couldn't load or change sessions. Try again.",
       "revoke": "Sign out",
       "revoking": "Signing out…",
-      "title": "Signed-in devices"
+      "title": "Signed-in devices",
+      "confirmTitle": "Sair de {device}?",
+      "confirmBody": "Esse dispositivo precisará entrar novamente para usar sua conta."
     },
     "yourData": {
       "description": "Encrypted in Stella Cloud, never used to train models, sold, or shown in ads. Stella staff have no view of your message content.",
@@ -2512,8 +2516,9 @@
       "signInWith": "Entrar com {provider}",
       "signOut": {
         "ariaLabel": "Sair da {provider}",
-        "confirmAriaLabel": "Clique de novo para sair da {provider}",
-        "confirmTitle": "Clique de novo para confirmar"
+        "dialogTitle": "Sair de {provider}?",
+        "dialogBody": "Os modelos dele deixam de funcionar aqui até você conectá-lo de novo.",
+        "confirm": "Sair"
       },
       "use": "Usar",
       "starterNote": "Inicial",
@@ -2625,7 +2630,8 @@
       "done": "Padrões restaurados. Suas personalizações anteriores foram movidas para ~/.stella/.trash.",
       "error": "Não foi possível restaurar os padrões.",
       "none": "Você já está usando os padrões da Stella.",
-      "title": "Usar os padrões da Stella"
+      "title": "Usar os padrões da Stella",
+      "confirmTitle": "Restaurar os padrões da Stella?"
     },
     "search": {
       "clear": "Limpar pesquisa",
@@ -2704,7 +2710,8 @@
       "saved": "Prompt salvo.",
       "title": "Prompt do sistema",
       "usingCustom": "Usando o seu prompt salvo.",
-      "usingDefault": "Usando o prompt padrão da Stella."
+      "usingDefault": "Usando o prompt padrão da Stella.",
+      "confirmDeleteTitle": "Excluir este prompt?"
     },
     "tabs": {
       "account": "Conta",
@@ -2787,7 +2794,12 @@
       "waitingFor": "Aguardando {name}…",
       "cloudUses": "Usados por tarefas na nuvem",
       "refused": "Não fornecido",
-      "added": "Adicionado em {added}"
+      "added": "Adicionado em {added}",
+      "confirmDeleteTitle": "Excluir {label}?",
+      "confirmDeleteAllTitle": "Excluir todos os valores salvos?",
+      "confirmDeleteBody": "A Stella não poderá usá-lo de novo até você adicioná-lo outra vez.",
+      "confirmRemoveDeviceTitle": "Remover {name}?",
+      "confirmRemoveDeviceBody": "Ele deixa de receber seus valores salvos."
     },
     "googleComposio": {
       "title": "Usar Composio para o Google",

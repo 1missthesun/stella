@@ -2179,7 +2179,9 @@
       "loadError": "Couldn't load or change passkeys. Try again.",
       "remove": "Remove",
       "title": "Passkeys",
-      "unnamed": "Passkey"
+      "unnamed": "Passkey",
+      "confirmTitle": "Κατάργηση αυτού του κλειδιού πρόσβασης;",
+      "confirmBody": "Δεν θα μπορείτε πλέον να συνδέεστε με αυτό."
     },
     "sessions": {
       "current": "This device",
@@ -2187,7 +2189,9 @@
       "loadError": "Couldn't load or change sessions. Try again.",
       "revoke": "Sign out",
       "revoking": "Signing out…",
-      "title": "Signed-in devices"
+      "title": "Signed-in devices",
+      "confirmTitle": "Αποσύνδεση της συσκευής {device};",
+      "confirmBody": "Η συσκευή θα πρέπει να συνδεθεί ξανά για να χρησιμοποιήσει τον λογαριασμό σας."
     },
     "yourData": {
       "description": "Encrypted in Stella Cloud, never used to train models, sold, or shown in ads. Stella staff have no view of your message content.",
@@ -2502,8 +2506,9 @@
       "signInWith": "Σύνδεση με {provider}",
       "signOut": {
         "ariaLabel": "Αποσύνδεση από {provider}",
-        "confirmAriaLabel": "Κάντε ξανά κλικ για αποσύνδεση από {provider}",
-        "confirmTitle": "Κάντε ξανά κλικ για επιβεβαίωση"
+        "dialogTitle": "Αποσύνδεση από {provider};",
+        "dialogBody": "Τα μοντέλα του σταματούν να λειτουργούν εδώ μέχρι να το συνδέσετε ξανά.",
+        "confirm": "Αποσύνδεση"
       },
       "use": "Χρήση",
       "starterNote": "Αρχική",
@@ -2615,7 +2620,8 @@
       "done": "Οι προεπιλογές επαναφέρθηκαν. Οι προηγούμενες προσαρμογές σας μεταφέρθηκαν στο ~/.stella/.trash.",
       "error": "Δεν ήταν δυνατή η επαναφορά των προεπιλογών.",
       "none": "Χρησιμοποιείτε ήδη τις προεπιλογές της Stella.",
-      "title": "Χρήση των προεπιλογών της Stella"
+      "title": "Χρήση των προεπιλογών της Stella",
+      "confirmTitle": "Επαναφορά των προεπιλογών της Stella;"
     },
     "search": {
       "clear": "Εκκαθάριση αναζήτησης",
@@ -2694,7 +2700,8 @@
       "saved": "Η προτροπή αποθηκεύτηκε.",
       "title": "Προτροπή συστήματος",
       "usingCustom": "Χρησιμοποιείται η αποθηκευμένη προτροπή σας.",
-      "usingDefault": "Χρησιμοποιείται η προεπιλεγμένη προτροπή της Stella."
+      "usingDefault": "Χρησιμοποιείται η προεπιλεγμένη προτροπή της Stella.",
+      "confirmDeleteTitle": "Διαγραφή αυτής της οδηγίας;"
     },
     "tabs": {
       "account": "Λογαριασμός",
@@ -2777,7 +2784,12 @@
       "waitingFor": "Αναμονή για {name}…",
       "cloudUses": "Χρήση από εργασίες cloud",
       "refused": "Δεν δόθηκε",
-      "added": "Προστέθηκε {added}"
+      "added": "Προστέθηκε {added}",
+      "confirmDeleteTitle": "Διαγραφή του {label};",
+      "confirmDeleteAllTitle": "Διαγραφή όλων των αποθηκευμένων τιμών;",
+      "confirmDeleteBody": "Η Stella δεν μπορεί να τη χρησιμοποιήσει ξανά μέχρι να την προσθέσετε πάλι.",
+      "confirmRemoveDeviceTitle": "Κατάργηση του {name};",
+      "confirmRemoveDeviceBody": "Δεν θα λαμβάνει πλέον τις αποθηκευμένες τιμές σας."
     },
     "googleComposio": {
       "title": "Χρήση Composio για Google",

@@ -2179,7 +2179,9 @@
       "loadError": "Couldn't load or change passkeys. Try again.",
       "remove": "Remove",
       "title": "Passkeys",
-      "unnamed": "Passkey"
+      "unnamed": "Passkey",
+      "confirmTitle": "Remove this passkey?",
+      "confirmBody": "You won't be able to sign in with it anymore."
     },
     "sessions": {
       "current": "This device",
@@ -2187,7 +2189,9 @@
       "loadError": "Couldn't load or change sessions. Try again.",
       "revoke": "Sign out",
       "revoking": "Signing out…",
-      "title": "Signed-in devices"
+      "title": "Signed-in devices",
+      "confirmTitle": "Sign out {device}?",
+      "confirmBody": "That device will need to sign in again to use your account."
     },
     "yourData": {
       "description": "Encrypted in Stella Cloud, never used to train models, sold, or shown in ads. Stella staff have no view of your message content.",
@@ -2502,8 +2506,9 @@
       "signInWith": "Sign in with {provider}",
       "signOut": {
         "ariaLabel": "Sign out of {provider}",
-        "confirmAriaLabel": "Click again to sign out of {provider}",
-        "confirmTitle": "Click again to confirm"
+        "dialogTitle": "Sign out of {provider}?",
+        "dialogBody": "Its models stop working here until you connect it again.",
+        "confirm": "Sign out"
       },
       "use": "Use",
       "starterNote": "Starter",
@@ -2615,7 +2620,8 @@
       "done": "Defaults restored. Your previous customizations were moved to ~/.stella/.trash.",
       "error": "Could not restore defaults.",
       "none": "You're already using Stella's defaults.",
-      "title": "Use Stella's defaults"
+      "title": "Use Stella's defaults",
+      "confirmTitle": "Restore Stella's defaults?"
     },
     "search": {
       "clear": "Clear search",
@@ -2694,7 +2700,8 @@
       "saved": "Prompt saved.",
       "title": "System prompt",
       "usingCustom": "Using your saved prompt.",
-      "usingDefault": "Using Stella's default prompt."
+      "usingDefault": "Using Stella's default prompt.",
+      "confirmDeleteTitle": "Delete this prompt?"
     },
     "tabs": {
       "account": "Account",
@@ -2777,7 +2784,12 @@
       "waitingFor": "Waiting for {name}…",
       "cloudUses": "Used by cloud tasks",
       "refused": "Not given",
-      "added": "Added {added}"
+      "added": "Added {added}",
+      "confirmDeleteTitle": "Delete {label}?",
+      "confirmDeleteAllTitle": "Delete all saved values?",
+      "confirmDeleteBody": "Stella can't use it again until you add it back.",
+      "confirmRemoveDeviceTitle": "Remove {name}?",
+      "confirmRemoveDeviceBody": "It stops getting your saved values."
     },
     "googleComposio": {
       "title": "Use Composio for Google",

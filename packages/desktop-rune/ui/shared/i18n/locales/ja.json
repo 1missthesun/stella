@@ -2169,7 +2169,9 @@
       "loadError": "Couldn't load or change passkeys. Try again.",
       "remove": "Remove",
       "title": "Passkeys",
-      "unnamed": "Passkey"
+      "unnamed": "Passkey",
+      "confirmTitle": "このパスキーを削除しますか？",
+      "confirmBody": "今後このパスキーではサインインできなくなります。"
     },
     "sessions": {
       "current": "This device",
@@ -2177,7 +2179,9 @@
       "loadError": "Couldn't load or change sessions. Try again.",
       "revoke": "Sign out",
       "revoking": "Signing out…",
-      "title": "Signed-in devices"
+      "title": "Signed-in devices",
+      "confirmTitle": "{device} からサインアウトしますか？",
+      "confirmBody": "このデバイスでアカウントを使うには、もう一度サインインが必要になります。"
     },
     "yourData": {
       "description": "Encrypted in Stella Cloud, never used to train models, sold, or shown in ads. Stella staff have no view of your message content.",
@@ -2492,8 +2496,9 @@
       "signInWith": "{provider} でサインイン",
       "signOut": {
         "ariaLabel": "{provider} からサインアウト",
-        "confirmAriaLabel": "もう一度クリックすると {provider} からサインアウトします",
-        "confirmTitle": "もう一度クリックして確定"
+        "dialogTitle": "{provider} からサインアウトしますか？",
+        "dialogBody": "もう一度接続するまで、ここではそのモデルを使えなくなります。",
+        "confirm": "サインアウト"
       },
       "use": "使用",
       "starterNote": "スターター",
@@ -2605,7 +2610,8 @@
       "done": "デフォルトに戻しました。以前のカスタマイズは ~/.stella/.trash に移動されました。",
       "error": "デフォルトに戻せませんでした。",
       "none": "すでに Stella のデフォルトを使用しています。",
-      "title": "Stella のデフォルトを使用"
+      "title": "Stella のデフォルトを使用",
+      "confirmTitle": "Stella をデフォルトに戻しますか？"
     },
     "search": {
       "clear": "検索をクリア",
@@ -2684,7 +2690,8 @@
       "saved": "プロンプトを保存しました。",
       "title": "システムプロンプト",
       "usingCustom": "保存したプロンプトを使用中です。",
-      "usingDefault": "Stella の既定プロンプトを使用中です。"
+      "usingDefault": "Stella の既定プロンプトを使用中です。",
+      "confirmDeleteTitle": "このプロンプトを削除しますか？"
     },
     "tabs": {
       "account": "アカウント",
@@ -2767,7 +2774,12 @@
       "waitingFor": "{name} を待っています…",
       "cloudUses": "クラウドタスクでの使用",
       "refused": "渡していません",
-      "added": "{added} に追加"
+      "added": "{added} に追加",
+      "confirmDeleteTitle": "{label} を削除しますか？",
+      "confirmDeleteAllTitle": "保存済みの値をすべて削除しますか？",
+      "confirmDeleteBody": "もう一度追加するまで、Stella はこれを使えません。",
+      "confirmRemoveDeviceTitle": "{name} を削除しますか？",
+      "confirmRemoveDeviceBody": "保存済みの値を受け取らなくなります。"
     },
     "googleComposio": {
       "title": "Google に Composio を使う",

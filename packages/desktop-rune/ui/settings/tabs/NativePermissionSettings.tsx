@@ -334,7 +334,7 @@ function MacPermissionSettings() {
         </SettingsRow>
       ) : null}
       {pendingReset ? (
-        <ConfirmDialog id="settings-permission-reset-confirm" open={pendingReset.open} onOpenChange={(open) => setPendingReset((current) => (current ? { ...current, open } : null))} title={t(`settings.permissions.resetConfirm.${pendingReset.kind}Title`)} body={t(`settings.permissions.resetConfirm.${pendingReset.kind}Body`)} confirmLabel={pendingReset.kind === "accessibility" ? t("settings.permissions.resetConfirm.resetAndQuit") : t("settings.permissions.reset")} onConfirm={() => handlePermissionReset(pendingReset.kind)} />
+        <ConfirmDialog id="settings-permission-reset-confirm" open={pendingReset.open} onOpenChange={(open) => setPendingReset((current) => (current ? { ...current, open } : null))} title={t(`settings.permissions.resetConfirm.${pendingReset.kind}Title`)} body={t(`settings.permissions.resetConfirm.${pendingReset.kind}Body`)} confirmLabel={pendingReset.kind === "accessibility" ? t("settings.permissions.resetConfirm.resetAndRestart") : t("settings.permissions.reset")} onConfirm={() => handlePermissionReset(pendingReset.kind)} />
       ) : null}
     </SettingsCard>
   );

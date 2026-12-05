@@ -2171,15 +2171,15 @@
       },
       "microphoneDeviceFallback": "ميكروفون {index}",
       "recovery": {
-        "closing": "جارٍ الإغلاق…",
+        "closing": "جارٍ إعادة التشغيل…",
         "manageDescription": "أعد تعيين إذن الميكروفون إذا علق.",
         "manageLabel": "إدارة الوصول إلى الميكروفون",
         "openSettings": "فتح الإعدادات",
-        "recoverDescription": "لن يسأل macOS مرة أخرى. أعد تعيينه ثم أعد فتح Stella.",
+        "recoverDescription": "لن يسأل macOS مرة أخرى حتى تعيد تعيينه.",
         "recoverLabel": "استعادة الوصول إلى الميكروفون",
         "reset": "إعادة التعيين وإعادة التشغيل",
         "confirmTitle": "إعادة تعيين الوصول إلى الميكروفون؟",
-        "confirmBody": "ينسى macOS إذن الميكروفون لـ Stella وتُغلق Stella. افتح Stella مجددًا وستطلب الميكروفون."
+        "confirmBody": "ينسى macOS إذن الميكروفون لـ Stella وتُعاد تشغيل Stella، ثم تطلب الميكروفون من جديد."
       },
       "speaker": {
         "empty": "لم يُعثر على مكبّرات صوت.",
@@ -2621,8 +2621,8 @@
       "resetting": "جارٍ إعادة التعيين…",
       "restart": {
         "action": "إعادة التشغيل",
-        "closing": "جارٍ الإغلاق…",
-        "description": "أعد فتح Stella لإكمال تشغيل تسجيل الشاشة.",
+        "closing": "جارٍ إعادة التشغيل…",
+        "description": "أعد تشغيل Stella لإكمال تشغيل تسجيل الشاشة.",
         "label": "إعادة تشغيل Stella"
       },
       "screen": {
@@ -2632,12 +2632,12 @@
       "title": "الأذونات",
       "resetConfirm": {
         "accessibilityTitle": "إعادة تعيين إذن إمكانية الوصول لـ Stella؟",
-        "accessibilityBody": "ينسى macOS الإذن وتُغلق Stella. افتح Stella مجددًا، ثم فعّل إمكانية الوصول من جديد.",
+        "accessibilityBody": "ينسى macOS الإذن وتُعاد تشغيل Stella. فعّل إمكانية الوصول من جديد بعد ذلك.",
         "screenTitle": "إعادة تعيين إذن تسجيل الشاشة لـ Stella؟",
         "screenBody": "ينسى macOS الإذن ويطلبه مجددًا في المرة القادمة التي تحتاج فيها Stella إلى رؤية شاشتك.",
         "microphoneTitle": "إعادة تعيين إذن الميكروفون لـ Stella؟",
         "microphoneBody": "ينسى macOS الإذن ويطلبه مجددًا في المرة القادمة التي تستخدم فيها Stella الميكروفون.",
-        "resetAndQuit": "إعادة التعيين والإنهاء"
+        "resetAndRestart": "إعادة التعيين وإعادة التشغيل"
       }
     },
     "power": {

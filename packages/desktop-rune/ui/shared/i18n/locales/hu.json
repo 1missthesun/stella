@@ -2131,15 +2131,15 @@
       },
       "microphoneDeviceFallback": "Mikrofon {index}",
       "recovery": {
-        "closing": "Bezárás…",
+        "closing": "Újraindítás…",
         "manageDescription": "Állítsd vissza a mikrofonengedélyt, ha elakad.",
         "manageLabel": "Mikrofon-hozzáférés kezelése",
         "openSettings": "Beállítások megnyitása",
-        "recoverDescription": "A macOS nem kérdez újra. Állítsd vissza, majd nyisd meg újra a Stellát.",
+        "recoverDescription": "A macOS addig nem kérdez újra, amíg vissza nem állítod.",
         "recoverLabel": "Mikrofon-hozzáférés helyreállítása",
         "reset": "Visszaállítás és újraindítás",
         "confirmTitle": "Visszaállítod a mikrofonhozzáférést?",
-        "confirmBody": "A macOS elfelejti a Stella mikrofonengedélyét, és a Stella kilép. Nyisd meg újra a Stellát, és kérni fogja a mikrofont."
+        "confirmBody": "A macOS elfelejti a Stella mikrofonengedélyét, a Stella újraindul, majd újra kéri a mikrofont."
       },
       "speaker": {
         "empty": "Nem található hangszóró.",
@@ -2581,8 +2581,8 @@
       "resetting": "Visszaállítás…",
       "restart": {
         "action": "Újraindítás",
-        "closing": "Bezárás…",
-        "description": "Nyisd meg újra a Stellát a képernyőrögzítés bekapcsolásának befejezéséhez.",
+        "closing": "Újraindítás…",
+        "description": "Indítsd újra a Stellát a képernyőrögzítés bekapcsolásának befejezéséhez.",
         "label": "Stella újraindítása"
       },
       "screen": {
@@ -2592,12 +2592,12 @@
       "title": "Engedélyek",
       "resetConfirm": {
         "accessibilityTitle": "Visszaállítod a(z) Kisegítő lehetőségek engedélyt a Stellának?",
-        "accessibilityBody": "A macOS elfelejti az engedélyt, és a Stella kilép. Nyisd meg újra a Stellát, majd kapcsold be ismét: Kisegítő lehetőségek.",
+        "accessibilityBody": "A macOS elfelejti az engedélyt, és a Stella újraindul. Utána kapcsold be ismét: Kisegítő lehetőségek.",
         "screenTitle": "Visszaállítod a(z) Képernyőrögzítés engedélyt a Stellának?",
         "screenBody": "A macOS elfelejti az engedélyt, és újra rákérdez, amikor a Stellának legközelebb látnia kell a képernyődet.",
         "microphoneTitle": "Visszaállítod a(z) Mikrofon engedélyt a Stellának?",
         "microphoneBody": "A macOS elfelejti az engedélyt, és újra rákérdez, amikor a Stella legközelebb a mikrofont használja.",
-        "resetAndQuit": "Visszaállítás és kilépés"
+        "resetAndRestart": "Visszaállítás és újraindítás"
       }
     },
     "power": {

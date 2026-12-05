@@ -2141,15 +2141,15 @@
       },
       "microphoneDeviceFallback": "Micrófono {index}",
       "recovery": {
-        "closing": "Cerrando…",
+        "closing": "Reiniciando…",
         "manageDescription": "Restablece el permiso del micrófono si se atasca.",
         "manageLabel": "Gestionar el acceso al micrófono",
         "openSettings": "Abrir Ajustes",
-        "recoverDescription": "macOS no volverá a preguntar. Restablécelo y vuelve a abrir Stella.",
+        "recoverDescription": "macOS no volverá a preguntar hasta que lo restablezcas.",
         "recoverLabel": "Recuperar el acceso al micrófono",
         "reset": "Restablecer y reiniciar",
         "confirmTitle": "¿Restablecer el acceso al micrófono?",
-        "confirmBody": "macOS olvida el permiso de micrófono de Stella y Stella se cierra. Vuelve a abrir Stella y te pedirá el micrófono."
+        "confirmBody": "macOS olvida el permiso de micrófono de Stella y Stella se reinicia y vuelve a pedir el micrófono."
       },
       "speaker": {
         "empty": "No se encontraron altavoces.",
@@ -2591,8 +2591,8 @@
       "resetting": "Restableciendo…",
       "restart": {
         "action": "Reiniciar",
-        "closing": "Cerrando…",
-        "description": "Vuelve a abrir Stella para terminar de activar la captura de pantalla.",
+        "closing": "Reiniciando…",
+        "description": "Reinicia Stella para terminar de activar la captura de pantalla.",
         "label": "Reiniciar Stella"
       },
       "screen": {
@@ -2602,12 +2602,12 @@
       "title": "Permisos",
       "resetConfirm": {
         "accessibilityTitle": "¿Restablecer Accesibilidad para Stella?",
-        "accessibilityBody": "macOS olvida el permiso y Stella se cierra. Vuelve a abrir Stella y activa de nuevo Accesibilidad.",
+        "accessibilityBody": "macOS olvida el permiso y Stella se reinicia. Después, activa de nuevo Accesibilidad.",
         "screenTitle": "¿Restablecer Captura de pantalla para Stella?",
         "screenBody": "macOS olvida el permiso y lo volverá a pedir la próxima vez que Stella necesite ver tu pantalla.",
         "microphoneTitle": "¿Restablecer Micrófono para Stella?",
         "microphoneBody": "macOS olvida el permiso y lo volverá a pedir la próxima vez que Stella use el micrófono.",
-        "resetAndQuit": "Restablecer y salir"
+        "resetAndRestart": "Restablecer y reiniciar"
       }
     },
     "power": {

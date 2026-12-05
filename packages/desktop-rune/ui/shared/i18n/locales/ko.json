@@ -2121,15 +2121,15 @@
       },
       "microphoneDeviceFallback": "마이크 {index}",
       "recovery": {
-        "closing": "종료 중…",
+        "closing": "재시작 중…",
         "manageDescription": "마이크 권한이 멈추면 재설정하세요.",
         "manageLabel": "마이크 접근 관리",
         "openSettings": "설정 열기",
-        "recoverDescription": "macOS는 다시 묻지 않습니다. 재설정한 뒤 Stella를 다시 여세요.",
+        "recoverDescription": "재설정하기 전까지 macOS는 다시 묻지 않습니다.",
         "recoverLabel": "마이크 접근 복구",
         "reset": "재설정 후 재시작",
         "confirmTitle": "마이크 접근 권한을 재설정할까요?",
-        "confirmBody": "macOS가 Stella의 마이크 권한을 잊고 Stella가 종료됩니다. Stella를 다시 열면 마이크 권한을 요청합니다."
+        "confirmBody": "macOS가 Stella의 마이크 권한을 잊고 Stella가 재시작된 뒤 마이크 권한을 다시 요청합니다."
       },
       "speaker": {
         "empty": "스피커를 찾을 수 없습니다.",
@@ -2571,8 +2571,8 @@
       "resetting": "재설정 중…",
       "restart": {
         "action": "재시작",
-        "closing": "종료 중…",
-        "description": "화면 기록 켜기를 마치려면 Stella를 다시 여세요.",
+        "closing": "재시작 중…",
+        "description": "화면 기록 켜기를 마치려면 Stella를 재시작하세요.",
         "label": "Stella 재시작"
       },
       "screen": {
@@ -2582,12 +2582,12 @@
       "title": "권한",
       "resetConfirm": {
         "accessibilityTitle": "Stella의 손쉬운 사용 권한을 재설정할까요?",
-        "accessibilityBody": "macOS가 권한을 잊고 Stella가 종료됩니다. Stella를 다시 열고 손쉬운 사용을(를) 다시 켜세요.",
+        "accessibilityBody": "macOS가 권한을 잊고 Stella가 재시작됩니다. 그런 다음 손쉬운 사용을 다시 켜세요.",
         "screenTitle": "Stella의 화면 기록 권한을 재설정할까요?",
         "screenBody": "macOS가 권한을 잊고, 다음에 Stella가 화면을 봐야 할 때 다시 묻습니다.",
         "microphoneTitle": "Stella의 마이크 권한을 재설정할까요?",
         "microphoneBody": "macOS가 권한을 잊고, 다음에 Stella가 마이크를 사용할 때 다시 묻습니다.",
-        "resetAndQuit": "재설정 후 종료"
+        "resetAndRestart": "재설정 후 재시작"
       }
     },
     "power": {

@@ -2131,15 +2131,15 @@
       },
       "microphoneDeviceFallback": "Mikrofon {index}",
       "recovery": {
-        "closing": "Lukker…",
+        "closing": "Starter på nytt…",
         "manageDescription": "Tilbakestill mikrofontillatelsen hvis den henger seg opp.",
         "manageLabel": "Administrer mikrofontilgang",
         "openSettings": "Åpne Innstillinger",
-        "recoverDescription": "macOS spør ikke igjen. Tilbakestill den, og åpne Stella på nytt.",
+        "recoverDescription": "macOS spør ikke igjen før du tilbakestiller den.",
         "recoverLabel": "Gjenopprett mikrofontilgang",
         "reset": "Tilbakestill og start på nytt",
         "confirmTitle": "Tilbakestille mikrofontilgang?",
-        "confirmBody": "macOS glemmer Stellas mikrofontillatelse, og Stella avsluttes. Åpne Stella igjen, så ber hun om mikrofonen."
+        "confirmBody": "macOS glemmer Stellas mikrofontillatelse, og Stella starter på nytt og ber om mikrofonen igjen."
       },
       "speaker": {
         "empty": "Ingen høyttalere funnet.",
@@ -2581,8 +2581,8 @@
       "resetting": "Tilbakestiller…",
       "restart": {
         "action": "Start på nytt",
-        "closing": "Lukker…",
-        "description": "Åpne Stella på nytt for å fullføre aktivering av skjermopptak.",
+        "closing": "Starter på nytt…",
+        "description": "Start Stella på nytt for å fullføre aktivering av skjermopptak.",
         "label": "Start Stella på nytt"
       },
       "screen": {
@@ -2592,12 +2592,12 @@
       "title": "Tillatelser",
       "resetConfirm": {
         "accessibilityTitle": "Tilbakestille Tilgjengelighet for Stella?",
-        "accessibilityBody": "macOS glemmer tillatelsen, og Stella avsluttes. Åpne Stella igjen, og slå på Tilgjengelighet igjen.",
+        "accessibilityBody": "macOS glemmer tillatelsen, og Stella starter på nytt. Slå på Tilgjengelighet igjen etterpå.",
         "screenTitle": "Tilbakestille Skjermopptak for Stella?",
         "screenBody": "macOS glemmer tillatelsen og spør igjen neste gang Stella trenger å se skjermen din.",
         "microphoneTitle": "Tilbakestille Mikrofon for Stella?",
         "microphoneBody": "macOS glemmer tillatelsen og spør igjen neste gang Stella bruker mikrofonen.",
-        "resetAndQuit": "Tilbakestill og avslutt"
+        "resetAndRestart": "Tilbakestill og start på nytt"
       }
     },
     "power": {

@@ -2151,15 +2151,15 @@
       },
       "microphoneDeviceFallback": "Mikrofon {index}",
       "recovery": {
-        "closing": "Zavírání…",
+        "closing": "Restartování…",
         "manageDescription": "Pokud se oprávnění mikrofonu zasekne, resetujte ho.",
         "manageLabel": "Spravovat přístup k mikrofonu",
         "openSettings": "Otevřít Nastavení",
-        "recoverDescription": "macOS se znovu nezeptá. Resetujte ho a znovu otevřete Stellu.",
+        "recoverDescription": "macOS se znovu nezeptá, dokud ho neresetujete.",
         "recoverLabel": "Obnovit přístup k mikrofonu",
         "reset": "Obnovit a restartovat",
         "confirmTitle": "Resetovat přístup k mikrofonu?",
-        "confirmBody": "macOS zapomene oprávnění Stelly k mikrofonu a Stella se ukončí. Znovu otevřete Stellu a požádá o mikrofon."
+        "confirmBody": "macOS zapomene oprávnění Stelly k mikrofonu a Stella se restartuje a znovu požádá o mikrofon."
       },
       "speaker": {
         "empty": "Nebyly nalezeny žádné reproduktory.",
@@ -2601,8 +2601,8 @@
       "resetting": "Obnovování…",
       "restart": {
         "action": "Restartovat",
-        "closing": "Zavírání…",
-        "description": "Znovu otevřete Stellu, aby se dokončilo zapnutí záznamu obrazovky.",
+        "closing": "Restartování…",
+        "description": "Restartujte Stellu, aby se dokončilo zapnutí záznamu obrazovky.",
         "label": "Restartovat Stellu"
       },
       "screen": {
@@ -2612,12 +2612,12 @@
       "title": "Oprávnění",
       "resetConfirm": {
         "accessibilityTitle": "Resetovat Zpřístupnění pro Stellu?",
-        "accessibilityBody": "macOS oprávnění zapomene a Stella se ukončí. Znovu otevřete Stellu a opět zapněte Zpřístupnění.",
+        "accessibilityBody": "macOS oprávnění zapomene a Stella se restartuje. Potom znovu zapněte Zpřístupnění.",
         "screenTitle": "Resetovat Záznam obrazovky pro Stellu?",
         "screenBody": "macOS oprávnění zapomene a zeptá se znovu, až Stella příště bude potřebovat vidět vaši obrazovku.",
         "microphoneTitle": "Resetovat Mikrofon pro Stellu?",
         "microphoneBody": "macOS oprávnění zapomene a zeptá se znovu, až Stella příště použije mikrofon.",
-        "resetAndQuit": "Resetovat a ukončit"
+        "resetAndRestart": "Resetovat a restartovat"
       }
     },
     "power": {

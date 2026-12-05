@@ -2151,15 +2151,15 @@
       },
       "microphoneDeviceFallback": "Mikrofon {index}",
       "recovery": {
-        "closing": "Zamykanie…",
+        "closing": "Ponowne uruchamianie…",
         "manageDescription": "Zresetuj uprawnienie mikrofonu, jeśli się zawiesi.",
         "manageLabel": "Zarządzaj dostępem do mikrofonu",
         "openSettings": "Otwórz Ustawienia",
-        "recoverDescription": "macOS nie zapyta ponownie. Zresetuj je i otwórz Stellę ponownie.",
+        "recoverDescription": "macOS nie zapyta ponownie, dopóki go nie zresetujesz.",
         "recoverLabel": "Przywróć dostęp do mikrofonu",
         "reset": "Resetuj i uruchom ponownie",
         "confirmTitle": "Zresetować dostęp do mikrofonu?",
-        "confirmBody": "macOS zapomni uprawnienie Stelli do mikrofonu, a Stella się zamknie. Otwórz Stellę ponownie, a poprosi o mikrofon."
+        "confirmBody": "macOS zapomni uprawnienie Stelli do mikrofonu, a Stella uruchomi się ponownie i znów poprosi o mikrofon."
       },
       "speaker": {
         "empty": "Nie znaleziono głośników.",
@@ -2601,8 +2601,8 @@
       "resetting": "Resetowanie…",
       "restart": {
         "action": "Uruchom ponownie",
-        "closing": "Zamykanie…",
-        "description": "Otwórz Stellę ponownie, aby dokończyć włączanie nagrywania ekranu.",
+        "closing": "Ponowne uruchamianie…",
+        "description": "Uruchom Stellę ponownie, aby dokończyć włączanie nagrywania ekranu.",
         "label": "Uruchom Stellę ponownie"
       },
       "screen": {
@@ -2612,12 +2612,12 @@
       "title": "Uprawnienia",
       "resetConfirm": {
         "accessibilityTitle": "Zresetować Dostępność dla Stelli?",
-        "accessibilityBody": "macOS zapomni uprawnienie, a Stella się zamknie. Otwórz Stellę ponownie i znów włącz Dostępność.",
+        "accessibilityBody": "macOS zapomni uprawnienie, a Stella uruchomi się ponownie. Potem znów włącz Dostępność.",
         "screenTitle": "Zresetować Przechwytywanie ekranu dla Stelli?",
         "screenBody": "macOS zapomni uprawnienie i zapyta ponownie, gdy Stella następnym razem będzie potrzebować widoku ekranu.",
         "microphoneTitle": "Zresetować Mikrofon dla Stelli?",
         "microphoneBody": "macOS zapomni uprawnienie i zapyta ponownie, gdy Stella następnym razem użyje mikrofonu.",
-        "resetAndQuit": "Zresetuj i zakończ"
+        "resetAndRestart": "Zresetuj i uruchom ponownie"
       }
     },
     "power": {

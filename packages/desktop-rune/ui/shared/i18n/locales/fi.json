@@ -2131,15 +2131,15 @@
       },
       "microphoneDeviceFallback": "Mikrofoni {index}",
       "recovery": {
-        "closing": "Suljetaan…",
+        "closing": "Käynnistetään uudelleen…",
         "manageDescription": "Nollaa mikrofonin käyttöoikeus, jos se jumittaa.",
         "manageLabel": "Hallitse mikrofonin käyttöoikeutta",
         "openSettings": "Avaa Asetukset",
-        "recoverDescription": "macOS ei kysy uudelleen. Nollaa se ja avaa Stella uudelleen.",
+        "recoverDescription": "macOS ei kysy uudelleen ennen kuin nollaat sen.",
         "recoverLabel": "Palauta mikrofonin käyttöoikeus",
         "reset": "Nollaa ja käynnistä uudelleen",
         "confirmTitle": "Nollataanko mikrofonin käyttöoikeus?",
-        "confirmBody": "macOS unohtaa Stellan mikrofoniluvan ja Stella sulkeutuu. Avaa Stella uudelleen, niin se pyytää mikrofonia."
+        "confirmBody": "macOS unohtaa Stellan mikrofoniluvan ja Stella käynnistyy uudelleen ja pyytää mikrofonia taas."
       },
       "speaker": {
         "empty": "Kaiuttimia ei löytynyt.",
@@ -2581,8 +2581,8 @@
       "resetting": "Nollataan…",
       "restart": {
         "action": "Käynnistä uudelleen",
-        "closing": "Suljetaan…",
-        "description": "Avaa Stella uudelleen viimeistelläksesi näytön tallennuksen käyttöönoton.",
+        "closing": "Käynnistetään uudelleen…",
+        "description": "Käynnistä Stella uudelleen viimeistelläksesi näytön tallennuksen käyttöönoton.",
         "label": "Käynnistä Stella uudelleen"
       },
       "screen": {
@@ -2592,12 +2592,12 @@
       "title": "Käyttöoikeudet",
       "resetConfirm": {
         "accessibilityTitle": "Nollataanko Saavutettavuus Stellalle?",
-        "accessibilityBody": "macOS unohtaa luvan ja Stella sulkeutuu. Avaa Stella uudelleen ja ota Saavutettavuus taas käyttöön.",
+        "accessibilityBody": "macOS unohtaa luvan ja Stella käynnistyy uudelleen. Ota Saavutettavuus sen jälkeen taas käyttöön.",
         "screenTitle": "Nollataanko Näytön tallennus Stellalle?",
         "screenBody": "macOS unohtaa luvan ja kysyy sitä uudelleen, kun Stella seuraavan kerran tarvitsee nähdä näyttösi.",
         "microphoneTitle": "Nollataanko Mikrofoni Stellalle?",
         "microphoneBody": "macOS unohtaa luvan ja kysyy sitä uudelleen, kun Stella seuraavan kerran käyttää mikrofonia.",
-        "resetAndQuit": "Nollaa ja lopeta"
+        "resetAndRestart": "Nollaa ja käynnistä uudelleen"
       }
     },
     "power": {

@@ -2131,15 +2131,15 @@
       },
       "microphoneDeviceFallback": "Mikrofon {index}",
       "recovery": {
-        "closing": "Kapatılıyor…",
+        "closing": "Yeniden başlatılıyor…",
         "manageDescription": "Mikrofon izni takılırsa sıfırla.",
         "manageLabel": "Mikrofon erişimini yönet",
         "openSettings": "Ayarları aç",
-        "recoverDescription": "macOS tekrar sormayacak. Sıfırla, sonra Stella'yı yeniden aç.",
+        "recoverDescription": "Sen sıfırlayana kadar macOS tekrar sormayacak.",
         "recoverLabel": "Mikrofon erişimini kurtar",
         "reset": "Sıfırla ve yeniden başlat",
         "confirmTitle": "Mikrofon erişimi sıfırlansın mı?",
-        "confirmBody": "macOS Stella'nın mikrofon iznini unutur ve Stella kapanır. Stella'yı yeniden aç, mikrofon için izin isteyecek."
+        "confirmBody": "macOS Stella'nın mikrofon iznini unutur, Stella yeniden başlar ve mikrofon iznini tekrar ister."
       },
       "speaker": {
         "empty": "Hoparlör bulunamadı.",
@@ -2581,8 +2581,8 @@
       "resetting": "Sıfırlanıyor…",
       "restart": {
         "action": "Yeniden başlat",
-        "closing": "Kapatılıyor…",
-        "description": "Ekran kaydını açmayı tamamlamak için Stella'yı yeniden aç.",
+        "closing": "Yeniden başlatılıyor…",
+        "description": "Ekran kaydını açmayı tamamlamak için Stella'yı yeniden başlat.",
         "label": "Stella'yı yeniden başlat"
       },
       "screen": {
@@ -2592,12 +2592,12 @@
       "title": "İzinler",
       "resetConfirm": {
         "accessibilityTitle": "Stella için Erişilebilirlik sıfırlansın mı?",
-        "accessibilityBody": "macOS izni unutur ve Stella kapanır. Stella'yı yeniden aç, sonra Erişilebilirlik iznini tekrar aç.",
+        "accessibilityBody": "macOS izni unutur ve Stella yeniden başlar. Ardından Erişilebilirlik iznini tekrar aç.",
         "screenTitle": "Stella için Ekran kaydı sıfırlansın mı?",
         "screenBody": "macOS izni unutur ve Stella ekranını bir sonraki görmesi gerektiğinde yeniden sorar.",
         "microphoneTitle": "Stella için Mikrofon sıfırlansın mı?",
         "microphoneBody": "macOS izni unutur ve Stella mikrofonu bir sonraki kullandığında yeniden sorar.",
-        "resetAndQuit": "Sıfırla ve çık"
+        "resetAndRestart": "Sıfırla ve yeniden başlat"
       }
     },
     "power": {

@@ -2121,15 +2121,15 @@
       },
       "microphoneDeviceFallback": "麦克风 {index}",
       "recovery": {
-        "closing": "正在关闭…",
+        "closing": "正在重启…",
         "manageDescription": "麦克风权限卡住时可将其重置。",
         "manageLabel": "管理麦克风访问权限",
         "openSettings": "打开设置",
-        "recoverDescription": "macOS 不会再次询问。请重置后重新打开 Stella。",
+        "recoverDescription": "在你重置之前，macOS 不会再次询问。",
         "recoverLabel": "恢复麦克风访问权限",
         "reset": "重置并重启",
         "confirmTitle": "要重置麦克风访问权限吗？",
-        "confirmBody": "macOS 会忘记 Stella 的麦克风权限，Stella 将退出。重新打开 Stella 后，它会请求使用麦克风。"
+        "confirmBody": "macOS 会忘记 Stella 的麦克风权限，Stella 将重启，然后再次请求使用麦克风。"
       },
       "speaker": {
         "empty": "未找到扬声器。",
@@ -2571,8 +2571,8 @@
       "resetting": "正在重置…",
       "restart": {
         "action": "重启",
-        "closing": "正在关闭…",
-        "description": "重新打开 Stella 以完成屏幕录制的开启。",
+        "closing": "正在重启…",
+        "description": "重启 Stella 以完成屏幕录制的开启。",
         "label": "重启 Stella"
       },
       "screen": {
@@ -2582,12 +2582,12 @@
       "title": "权限",
       "resetConfirm": {
         "accessibilityTitle": "要为 Stella 重置辅助功能吗？",
-        "accessibilityBody": "macOS 会忘记该权限，Stella 将退出。请重新打开 Stella，然后再次开启辅助功能。",
+        "accessibilityBody": "macOS 会忘记该权限，Stella 将重启。之后请再次开启辅助功能。",
         "screenTitle": "要为 Stella 重置屏幕录制吗？",
         "screenBody": "macOS 会忘记该权限，下次 Stella 需要查看你的屏幕时会再次询问。",
         "microphoneTitle": "要为 Stella 重置麦克风吗？",
         "microphoneBody": "macOS 会忘记该权限，下次 Stella 使用麦克风时会再次询问。",
-        "resetAndQuit": "重置并退出"
+        "resetAndRestart": "重置并重启"
       }
     },
     "power": {

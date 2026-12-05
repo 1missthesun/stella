@@ -2121,15 +2121,15 @@
       },
       "microphoneDeviceFallback": "Micrô {index}",
       "recovery": {
-        "closing": "Đang đóng…",
+        "closing": "Đang khởi động lại…",
         "manageDescription": "Đặt lại quyền micrô nếu bị kẹt.",
         "manageLabel": "Quản lý quyền truy cập micrô",
         "openSettings": "Mở Cài đặt",
-        "recoverDescription": "macOS sẽ không hỏi lại. Hãy đặt lại rồi mở lại Stella.",
+        "recoverDescription": "macOS sẽ không hỏi lại cho đến khi bạn đặt lại.",
         "recoverLabel": "Khôi phục quyền truy cập micrô",
         "reset": "Đặt lại & khởi động lại",
         "confirmTitle": "Đặt lại quyền truy cập micrô?",
-        "confirmBody": "macOS quên quyền micrô của Stella và Stella sẽ thoát. Mở lại Stella và nó sẽ xin quyền dùng micrô."
+        "confirmBody": "macOS quên quyền micrô của Stella và Stella sẽ khởi động lại, rồi xin quyền dùng micrô lần nữa."
       },
       "speaker": {
         "empty": "Không tìm thấy loa.",
@@ -2571,8 +2571,8 @@
       "resetting": "Đang đặt lại…",
       "restart": {
         "action": "Khởi động lại",
-        "closing": "Đang đóng…",
-        "description": "Mở lại Stella để hoàn tất bật ghi màn hình.",
+        "closing": "Đang khởi động lại…",
+        "description": "Khởi động lại Stella để hoàn tất bật ghi màn hình.",
         "label": "Khởi động lại Stella"
       },
       "screen": {
@@ -2582,12 +2582,12 @@
       "title": "Quyền",
       "resetConfirm": {
         "accessibilityTitle": "Đặt lại Trợ năng cho Stella?",
-        "accessibilityBody": "macOS quên quyền và Stella sẽ thoát. Mở lại Stella rồi bật lại Trợ năng.",
+        "accessibilityBody": "macOS quên quyền và Stella sẽ khởi động lại. Sau đó bật lại Trợ năng.",
         "screenTitle": "Đặt lại Quay màn hình cho Stella?",
         "screenBody": "macOS quên quyền và sẽ hỏi lại vào lần tới Stella cần xem màn hình của bạn.",
         "microphoneTitle": "Đặt lại Micrô cho Stella?",
         "microphoneBody": "macOS quên quyền và sẽ hỏi lại vào lần tới Stella dùng micrô.",
-        "resetAndQuit": "Đặt lại và thoát"
+        "resetAndRestart": "Đặt lại và khởi động lại"
       }
     },
     "power": {

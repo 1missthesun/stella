@@ -2121,15 +2121,15 @@
       },
       "microphoneDeviceFallback": "ไมโครโฟน {index}",
       "recovery": {
-        "closing": "กำลังปิด…",
+        "closing": "กำลังรีสตาร์ท…",
         "manageDescription": "รีเซ็ตสิทธิ์ไมโครโฟนหากค้าง",
         "manageLabel": "จัดการการเข้าถึงไมโครโฟน",
         "openSettings": "เปิดการตั้งค่า",
-        "recoverDescription": "macOS จะไม่ถามอีก รีเซ็ตแล้วเปิด Stella ใหม่",
+        "recoverDescription": "macOS จะไม่ถามอีกจนกว่าคุณจะรีเซ็ต",
         "recoverLabel": "กู้คืนการเข้าถึงไมโครโฟน",
         "reset": "รีเซ็ตและรีสตาร์ท",
         "confirmTitle": "รีเซ็ตการเข้าถึงไมโครโฟนไหม",
-        "confirmBody": "macOS จะลืมสิทธิ์ไมโครโฟนของ Stella และ Stella จะปิดลง เปิด Stella อีกครั้งแล้วจะขอใช้ไมโครโฟน"
+        "confirmBody": "macOS จะลืมสิทธิ์ไมโครโฟนของ Stella และ Stella จะรีสตาร์ท แล้วขอใช้ไมโครโฟนอีกครั้ง"
       },
       "speaker": {
         "empty": "ไม่พบลำโพง",
@@ -2571,8 +2571,8 @@
       "resetting": "กำลังรีเซ็ต…",
       "restart": {
         "action": "รีสตาร์ท",
-        "closing": "กำลังปิด…",
-        "description": "เปิด Stella ใหม่เพื่อเปิดการบันทึกหน้าจอให้เสร็จ",
+        "closing": "กำลังรีสตาร์ท…",
+        "description": "รีสตาร์ท Stella เพื่อเปิดการบันทึกหน้าจอให้เสร็จ",
         "label": "รีสตาร์ท Stella"
       },
       "screen": {
@@ -2582,12 +2582,12 @@
       "title": "สิทธิ์",
       "resetConfirm": {
         "accessibilityTitle": "รีเซ็ต การช่วยการเข้าถึง สำหรับ Stella ไหม",
-        "accessibilityBody": "macOS จะลืมสิทธิ์และ Stella จะปิดลง เปิด Stella อีกครั้งแล้วเปิด การช่วยการเข้าถึง ใหม่",
+        "accessibilityBody": "macOS จะลืมสิทธิ์และ Stella จะรีสตาร์ท จากนั้นเปิด การช่วยการเข้าถึง อีกครั้ง",
         "screenTitle": "รีเซ็ต การบันทึกหน้าจอ สำหรับ Stella ไหม",
         "screenBody": "macOS จะลืมสิทธิ์และถามอีกครั้งเมื่อ Stella ต้องดูหน้าจอของคุณครั้งถัดไป",
         "microphoneTitle": "รีเซ็ต ไมโครโฟน สำหรับ Stella ไหม",
         "microphoneBody": "macOS จะลืมสิทธิ์และถามอีกครั้งเมื่อ Stella ใช้ไมโครโฟนครั้งถัดไป",
-        "resetAndQuit": "รีเซ็ตและปิด"
+        "resetAndRestart": "รีเซ็ตและรีสตาร์ท"
       }
     },
     "power": {

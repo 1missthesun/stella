@@ -2141,15 +2141,15 @@
       },
       "microphoneDeviceFallback": "מיקרופון {index}",
       "recovery": {
-        "closing": "סוגר…",
+        "closing": "מפעיל מחדש…",
         "manageDescription": "אפסו את הרשאת המיקרופון אם היא נתקעת.",
         "manageLabel": "ניהול גישת מיקרופון",
         "openSettings": "פתח הגדרות",
-        "recoverDescription": "macOS לא ישאל שוב. אפסו אותה ופתחו מחדש את Stella.",
+        "recoverDescription": "macOS לא ישאל שוב עד שתאפסו אותה.",
         "recoverLabel": "שחזור גישת מיקרופון",
         "reset": "אפס והפעל מחדש",
         "confirmTitle": "לאפס את הגישה למיקרופון?",
-        "confirmBody": "macOS ישכח את הרשאת המיקרופון של Stella ו-Stella תיסגר. פתח את Stella שוב והיא תבקש גישה למיקרופון."
+        "confirmBody": "macOS ישכח את הרשאת המיקרופון של Stella ו-Stella תופעל מחדש ותבקש שוב גישה למיקרופון."
       },
       "speaker": {
         "empty": "לא נמצאו רמקולים.",
@@ -2591,8 +2591,8 @@
       "resetting": "מאפס…",
       "restart": {
         "action": "הפעל מחדש",
-        "closing": "סוגר…",
-        "description": "פתחו מחדש את Stella כדי לסיים להפעיל הקלטת מסך.",
+        "closing": "מפעיל מחדש…",
+        "description": "הפעילו מחדש את Stella כדי לסיים להפעיל הקלטת מסך.",
         "label": "הפעל מחדש את Stella"
       },
       "screen": {
@@ -2602,12 +2602,12 @@
       "title": "הרשאות",
       "resetConfirm": {
         "accessibilityTitle": "לאפס את ההרשאה נגישות עבור Stella?",
-        "accessibilityBody": "macOS ישכח את ההרשאה ו-Stella תיסגר. פתח את Stella שוב והפעל מחדש את נגישות.",
+        "accessibilityBody": "macOS ישכח את ההרשאה ו-Stella תופעל מחדש. אחר כך הפעל שוב את נגישות.",
         "screenTitle": "לאפס את ההרשאה צילום מסך עבור Stella?",
         "screenBody": "macOS ישכח את ההרשאה וישאל שוב בפעם הבאה ש-Stella תצטרך לראות את המסך שלך.",
         "microphoneTitle": "לאפס את ההרשאה מיקרופון עבור Stella?",
         "microphoneBody": "macOS ישכח את ההרשאה וישאל שוב בפעם הבאה ש-Stella תשתמש במיקרופון.",
-        "resetAndQuit": "איפוס ויציאה"
+        "resetAndRestart": "אפס והפעל מחדש"
       }
     },
     "power": {

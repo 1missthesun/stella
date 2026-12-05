@@ -2141,15 +2141,15 @@
       },
       "microphoneDeviceFallback": "Microfone {index}",
       "recovery": {
-        "closing": "Fechando…",
+        "closing": "Reiniciando…",
         "manageDescription": "Redefina a permissão do microfone se ela travar.",
         "manageLabel": "Gerenciar o acesso ao microfone",
         "openSettings": "Abrir Ajustes",
-        "recoverDescription": "O macOS não vai perguntar de novo. Redefina e reabra a Stella.",
+        "recoverDescription": "O macOS não vai perguntar de novo até você redefinir.",
         "recoverLabel": "Recuperar o acesso ao microfone",
         "reset": "Redefinir e reiniciar",
         "confirmTitle": "Redefinir o acesso ao microfone?",
-        "confirmBody": "O macOS esquece a permissão de microfone da Stella e a Stella fecha. Abra a Stella de novo e ela pedirá o microfone."
+        "confirmBody": "O macOS esquece a permissão de microfone da Stella e a Stella reinicia e pede o microfone de novo."
       },
       "speaker": {
         "empty": "Nenhum alto-falante encontrado.",
@@ -2591,8 +2591,8 @@
       "resetting": "Redefinindo…",
       "restart": {
         "action": "Reiniciar",
-        "closing": "Fechando…",
-        "description": "Reabra a Stella para terminar de ativar a captura de tela.",
+        "closing": "Reiniciando…",
+        "description": "Reinicie a Stella para terminar de ativar a captura de tela.",
         "label": "Reiniciar a Stella"
       },
       "screen": {
@@ -2602,12 +2602,12 @@
       "title": "Permissões",
       "resetConfirm": {
         "accessibilityTitle": "Redefinir Acessibilidade para a Stella?",
-        "accessibilityBody": "O macOS esquece a permissão e a Stella fecha. Abra a Stella de novo e ative Acessibilidade outra vez.",
+        "accessibilityBody": "O macOS esquece a permissão e a Stella reinicia. Depois, ative Acessibilidade outra vez.",
         "screenTitle": "Redefinir Captura de tela para a Stella?",
         "screenBody": "O macOS esquece a permissão e pede de novo na próxima vez que a Stella precisar ver sua tela.",
         "microphoneTitle": "Redefinir Microfone para a Stella?",
         "microphoneBody": "O macOS esquece a permissão e pede de novo na próxima vez que a Stella usar o microfone.",
-        "resetAndQuit": "Redefinir e sair"
+        "resetAndRestart": "Redefinir e reiniciar"
       }
     },
     "power": {

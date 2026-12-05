@@ -2131,15 +2131,15 @@
       },
       "microphoneDeviceFallback": "Mikrofon {index}",
       "recovery": {
-        "closing": "Wird geschlossen…",
+        "closing": "Wird neu gestartet…",
         "manageDescription": "Setze die Mikrofonberechtigung zurück, wenn sie hängt.",
         "manageLabel": "Mikrofonzugriff verwalten",
         "openSettings": "Einstellungen öffnen",
-        "recoverDescription": "macOS fragt nicht erneut. Setze sie zurück und öffne Stella neu.",
+        "recoverDescription": "macOS fragt erst wieder, wenn du sie zurücksetzt.",
         "recoverLabel": "Mikrofonzugriff wiederherstellen",
         "reset": "Zurücksetzen & neu starten",
         "confirmTitle": "Mikrofonzugriff zurücksetzen?",
-        "confirmBody": "macOS vergisst Stellas Mikrofonberechtigung und Stella wird beendet. Öffne Stella erneut, dann fragt sie nach dem Mikrofon."
+        "confirmBody": "macOS vergisst Stellas Mikrofonberechtigung und Stella startet neu und fragt dann erneut nach dem Mikrofon."
       },
       "speaker": {
         "empty": "Keine Lautsprecher gefunden.",
@@ -2581,8 +2581,8 @@
       "resetting": "Wird zurückgesetzt…",
       "restart": {
         "action": "Neu starten",
-        "closing": "Wird geschlossen…",
-        "description": "Öffne Stella neu, um die Bildschirmaufnahme fertig einzuschalten.",
+        "closing": "Wird neu gestartet…",
+        "description": "Starte Stella neu, um die Bildschirmaufnahme fertig einzuschalten.",
         "label": "Stella neu starten"
       },
       "screen": {
@@ -2592,12 +2592,12 @@
       "title": "Berechtigungen",
       "resetConfirm": {
         "accessibilityTitle": "Bedienungshilfen für Stella zurücksetzen?",
-        "accessibilityBody": "macOS vergisst die Berechtigung und Stella wird beendet. Öffne Stella erneut und schalte Bedienungshilfen wieder ein.",
+        "accessibilityBody": "macOS vergisst die Berechtigung und Stella startet neu. Schalte danach Bedienungshilfen wieder ein.",
         "screenTitle": "Bildschirmaufnahme für Stella zurücksetzen?",
         "screenBody": "macOS vergisst die Berechtigung und fragt erneut, wenn Stella das nächste Mal deinen Bildschirm sehen muss.",
         "microphoneTitle": "Mikrofon für Stella zurücksetzen?",
         "microphoneBody": "macOS vergisst die Berechtigung und fragt erneut, wenn Stella das nächste Mal das Mikrofon nutzt.",
-        "resetAndQuit": "Zurücksetzen und beenden"
+        "resetAndRestart": "Zurücksetzen und neu starten"
       }
     },
     "power": {

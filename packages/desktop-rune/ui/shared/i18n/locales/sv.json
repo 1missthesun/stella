@@ -2131,15 +2131,15 @@
       },
       "microphoneDeviceFallback": "Mikrofon {index}",
       "recovery": {
-        "closing": "Stänger…",
+        "closing": "Startar om…",
         "manageDescription": "Återställ mikrofonbehörigheten om den fastnar.",
         "manageLabel": "Hantera mikrofonåtkomst",
         "openSettings": "Öppna Inställningar",
-        "recoverDescription": "macOS frågar inte igen. Återställ den och öppna Stella igen.",
+        "recoverDescription": "macOS frågar inte igen förrän du återställer den.",
         "recoverLabel": "Återställ mikrofonåtkomst",
         "reset": "Återställ och starta om",
         "confirmTitle": "Återställ mikrofonåtkomst?",
-        "confirmBody": "macOS glömmer Stellas mikrofonbehörighet och Stella avslutas. Öppna Stella igen så frågar hon efter mikrofonen."
+        "confirmBody": "macOS glömmer Stellas mikrofonbehörighet och Stella startar om och frågar efter mikrofonen igen."
       },
       "speaker": {
         "empty": "Inga högtalare hittades.",
@@ -2581,8 +2581,8 @@
       "resetting": "Återställer…",
       "restart": {
         "action": "Starta om",
-        "closing": "Stänger…",
-        "description": "Öppna Stella igen för att slutföra aktiveringen av skärminspelning.",
+        "closing": "Startar om…",
+        "description": "Starta om Stella för att slutföra aktiveringen av skärminspelning.",
         "label": "Starta om Stella"
       },
       "screen": {
@@ -2592,12 +2592,12 @@
       "title": "Behörigheter",
       "resetConfirm": {
         "accessibilityTitle": "Återställ Hjälpmedel för Stella?",
-        "accessibilityBody": "macOS glömmer behörigheten och Stella avslutas. Öppna Stella igen och slå på Hjälpmedel igen.",
+        "accessibilityBody": "macOS glömmer behörigheten och Stella startar om. Slå på Hjälpmedel igen efteråt.",
         "screenTitle": "Återställ Skärminspelning för Stella?",
         "screenBody": "macOS glömmer behörigheten och frågar igen nästa gång Stella behöver se din skärm.",
         "microphoneTitle": "Återställ Mikrofon för Stella?",
         "microphoneBody": "macOS glömmer behörigheten och frågar igen nästa gång Stella använder mikrofonen.",
-        "resetAndQuit": "Återställ och avsluta"
+        "resetAndRestart": "Återställ och starta om"
       }
     },
     "power": {

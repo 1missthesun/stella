@@ -9,6 +9,7 @@ import { fetchWithInactivity, REQUEST_BUDGET_MS } from "@stella/contracts/reques
 import os from "node:os";
 import path from "node:path";
 import { getMainLogger } from "../observability/main-logger.js";
+import { restartApp } from "../launcher-client.js";
 import { visibleDialogParent } from "../windows/dialog-parent.js";
 import { noteAppPainted } from "../observability/app-paint.js";
 import { resolveBundleFrames } from "../source/bundle-stacks.js";
@@ -620,9 +621,10 @@ export const createSystemApi = (options) => {
                 return options.getDeviceId() ?? await options.loadDeviceId();
             },
             /** @type {() => OkResult | Promise<OkResult>} */
-            quitForRestart: () => {
+            restart: () => {
+                // Let the reply reach the renderer before Stella goes down.
                 setTimeout(() => {
-                    app.quit();
+                    restartApp();
                 }, 50);
                 return { ok: true };
             },

@@ -2141,15 +2141,15 @@
       },
       "microphoneDeviceFallback": "Microfon {index}",
       "recovery": {
-        "closing": "Se închide…",
+        "closing": "Se repornește…",
         "manageDescription": "Resetează permisiunea microfonului dacă se blochează.",
         "manageLabel": "Gestionează accesul la microfon",
         "openSettings": "Deschide Setări",
-        "recoverDescription": "macOS nu va mai întreba. Reseteaz-o, apoi redeschide Stella.",
+        "recoverDescription": "macOS nu va mai întreba până nu o resetezi.",
         "recoverLabel": "Recuperează accesul la microfon",
         "reset": "Resetează și repornește",
         "confirmTitle": "Resetezi accesul la microfon?",
-        "confirmBody": "macOS uită permisiunea Stellei pentru microfon și Stella se închide. Deschide din nou Stella și îți va cere microfonul."
+        "confirmBody": "macOS uită permisiunea Stellei pentru microfon, iar Stella repornește și îți cere din nou microfonul."
       },
       "speaker": {
         "empty": "Nu s-au găsit difuzoare.",
@@ -2591,8 +2591,8 @@
       "resetting": "Se resetează…",
       "restart": {
         "action": "Repornește",
-        "closing": "Se închide…",
-        "description": "Redeschide Stella pentru a termina activarea capturii de ecran.",
+        "closing": "Se repornește…",
+        "description": "Repornește Stella pentru a termina activarea capturii de ecran.",
         "label": "Repornește Stella"
       },
       "screen": {
@@ -2602,12 +2602,12 @@
       "title": "Permisiuni",
       "resetConfirm": {
         "accessibilityTitle": "Resetezi Accesibilitate pentru Stella?",
-        "accessibilityBody": "macOS uită permisiunea și Stella se închide. Deschide din nou Stella, apoi reactivează Accesibilitate.",
+        "accessibilityBody": "macOS uită permisiunea și Stella repornește. Apoi reactivează Accesibilitate.",
         "screenTitle": "Resetezi Captură de ecran pentru Stella?",
         "screenBody": "macOS uită permisiunea și o cere din nou data viitoare când Stella trebuie să-ți vadă ecranul.",
         "microphoneTitle": "Resetezi Microfon pentru Stella?",
         "microphoneBody": "macOS uită permisiunea și o cere din nou data viitoare când Stella folosește microfonul.",
-        "resetAndQuit": "Resetează și închide"
+        "resetAndRestart": "Resetează și repornește"
       }
     },
     "power": {

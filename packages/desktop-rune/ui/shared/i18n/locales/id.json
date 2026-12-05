@@ -2121,15 +2121,15 @@
       },
       "microphoneDeviceFallback": "Mikrofon {index}",
       "recovery": {
-        "closing": "Menutup…",
+        "closing": "Memulai ulang…",
         "manageDescription": "Atur ulang izin mikrofon jika macet.",
         "manageLabel": "Kelola akses mikrofon",
         "openSettings": "Buka Pengaturan",
-        "recoverDescription": "macOS tidak akan bertanya lagi. Atur ulang, lalu buka kembali Stella.",
+        "recoverDescription": "macOS tidak akan bertanya lagi sampai Anda mengatur ulangnya.",
         "recoverLabel": "Pulihkan akses mikrofon",
         "reset": "Atur ulang & mulai ulang",
         "confirmTitle": "Reset akses mikrofon?",
-        "confirmBody": "macOS melupakan izin mikrofon Stella dan Stella ditutup. Buka Stella lagi dan ia akan meminta akses mikrofon."
+        "confirmBody": "macOS melupakan izin mikrofon Stella dan Stella dimulai ulang, lalu meminta akses mikrofon lagi."
       },
       "speaker": {
         "empty": "Speaker tidak ditemukan.",
@@ -2571,8 +2571,8 @@
       "resetting": "Mengatur ulang…",
       "restart": {
         "action": "Mulai ulang",
-        "closing": "Menutup…",
-        "description": "Buka kembali Stella untuk menyelesaikan pengaktifan perekaman layar.",
+        "closing": "Memulai ulang…",
+        "description": "Mulai ulang Stella untuk menyelesaikan pengaktifan perekaman layar.",
         "label": "Mulai ulang Stella"
       },
       "screen": {
@@ -2582,12 +2582,12 @@
       "title": "Izin",
       "resetConfirm": {
         "accessibilityTitle": "Reset Aksesibilitas untuk Stella?",
-        "accessibilityBody": "macOS melupakan izin dan Stella ditutup. Buka Stella lagi, lalu aktifkan kembali Aksesibilitas.",
+        "accessibilityBody": "macOS melupakan izin dan Stella dimulai ulang. Setelah itu, aktifkan kembali Aksesibilitas.",
         "screenTitle": "Reset Rekam layar untuk Stella?",
         "screenBody": "macOS melupakan izin dan akan menanyakannya lagi saat Stella berikutnya perlu melihat layarmu.",
         "microphoneTitle": "Reset Mikrofon untuk Stella?",
         "microphoneBody": "macOS melupakan izin dan akan menanyakannya lagi saat Stella berikutnya menggunakan mikrofon.",
-        "resetAndQuit": "Reset dan keluar"
+        "resetAndRestart": "Atur ulang dan mulai ulang"
       }
     },
     "power": {

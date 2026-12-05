@@ -2131,15 +2131,15 @@
       },
       "microphoneDeviceFallback": "Microphone {index}",
       "recovery": {
-        "closing": "Closing…",
+        "closing": "Restarting…",
         "manageDescription": "Reset the mic permission if it gets stuck.",
         "manageLabel": "Manage microphone access",
         "openSettings": "Open Settings",
-        "recoverDescription": "macOS won’t ask again. Reset it, then reopen Stella.",
+        "recoverDescription": "macOS won’t ask again until you reset it.",
         "recoverLabel": "Recover microphone access",
         "reset": "Reset & Restart",
         "confirmTitle": "Reset microphone access?",
-        "confirmBody": "macOS forgets Stella's microphone permission and Stella quits. Open Stella again and it asks for the microphone."
+        "confirmBody": "macOS forgets Stella's microphone permission and Stella restarts, then asks for the microphone again."
       },
       "speaker": {
         "empty": "No speakers found.",
@@ -2581,8 +2581,8 @@
       "resetting": "Resetting…",
       "restart": {
         "action": "Restart",
-        "closing": "Closing…",
-        "description": "Reopen Stella to finish turning on screen capture.",
+        "closing": "Restarting…",
+        "description": "Restart Stella to finish turning on screen capture.",
         "label": "Restart Stella"
       },
       "screen": {
@@ -2592,12 +2592,12 @@
       "title": "Permissions",
       "resetConfirm": {
         "accessibilityTitle": "Reset Accessibility for Stella?",
-        "accessibilityBody": "macOS forgets the permission and Stella quits. Open Stella again, then turn Accessibility back on.",
+        "accessibilityBody": "macOS forgets the permission and Stella restarts. Turn Accessibility back on after.",
         "screenTitle": "Reset Screen Capture for Stella?",
         "screenBody": "macOS forgets the permission and asks again the next time Stella needs to see your screen.",
         "microphoneTitle": "Reset Microphone for Stella?",
         "microphoneBody": "macOS forgets the permission and asks again the next time Stella uses the microphone.",
-        "resetAndQuit": "Reset and quit"
+        "resetAndRestart": "Reset and restart"
       }
     },
     "power": {

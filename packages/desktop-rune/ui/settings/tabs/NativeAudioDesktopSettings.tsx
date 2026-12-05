@@ -89,7 +89,7 @@ function MacMicrophoneRecoveryRow() {
             : t("settings.audio.recovery.reset")}
         </Button>
       </row>
-      <ConfirmDialog id="settings-microphone-reset-confirm" open={confirmReset} onOpenChange={setConfirmReset} title={t("settings.audio.recovery.confirmTitle")} body={t("settings.audio.recovery.confirmBody")} confirmLabel={t("settings.permissions.resetConfirm.resetAndQuit")} onConfirm={microphoneRecovery.resetAndRestart} />
+      <ConfirmDialog id="settings-microphone-reset-confirm" open={confirmReset} onOpenChange={setConfirmReset} title={t("settings.audio.recovery.confirmTitle")} body={t("settings.audio.recovery.confirmBody")} confirmLabel={t("settings.permissions.resetConfirm.resetAndRestart")} onConfirm={microphoneRecovery.resetAndRestart} />
     </SettingsRow>
   );
 }

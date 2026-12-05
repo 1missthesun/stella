@@ -2131,15 +2131,15 @@
       },
       "microphoneDeviceFallback": "Microfoon {index}",
       "recovery": {
-        "closing": "Afsluiten…",
+        "closing": "Opnieuw starten…",
         "manageDescription": "Reset de microfoontoestemming als die vastloopt.",
         "manageLabel": "Microfoontoegang beheren",
         "openSettings": "Instellingen openen",
-        "recoverDescription": "macOS vraagt het niet opnieuw. Reset het en open Stella opnieuw.",
+        "recoverDescription": "macOS vraagt het pas weer als je het reset.",
         "recoverLabel": "Microfoontoegang herstellen",
         "reset": "Resetten en opnieuw starten",
         "confirmTitle": "Microfoontoegang resetten?",
-        "confirmBody": "macOS vergeet Stella's microfoontoestemming en Stella sluit af. Open Stella opnieuw en ze vraagt om de microfoon."
+        "confirmBody": "macOS vergeet Stella's microfoontoestemming en Stella start opnieuw en vraagt daarna weer om de microfoon."
       },
       "speaker": {
         "empty": "Geen luidsprekers gevonden.",
@@ -2581,8 +2581,8 @@
       "resetting": "Opnieuw instellen…",
       "restart": {
         "action": "Opnieuw starten",
-        "closing": "Afsluiten…",
-        "description": "Open Stella opnieuw om schermopname volledig in te schakelen.",
+        "closing": "Opnieuw starten…",
+        "description": "Start Stella opnieuw om schermopname volledig in te schakelen.",
         "label": "Stella opnieuw starten"
       },
       "screen": {
@@ -2592,12 +2592,12 @@
       "title": "Machtigingen",
       "resetConfirm": {
         "accessibilityTitle": "Toegankelijkheid voor Stella resetten?",
-        "accessibilityBody": "macOS vergeet de toestemming en Stella sluit af. Open Stella opnieuw en zet Toegankelijkheid weer aan.",
+        "accessibilityBody": "macOS vergeet de toestemming en Stella start opnieuw. Zet daarna Toegankelijkheid weer aan.",
         "screenTitle": "Schermopname voor Stella resetten?",
         "screenBody": "macOS vergeet de toestemming en vraagt opnieuw wanneer Stella je scherm weer moet zien.",
         "microphoneTitle": "Microfoon voor Stella resetten?",
         "microphoneBody": "macOS vergeet de toestemming en vraagt opnieuw wanneer Stella de microfoon weer gebruikt.",
-        "resetAndQuit": "Resetten en afsluiten"
+        "resetAndRestart": "Resetten en opnieuw starten"
       }
     },
     "power": {

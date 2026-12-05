@@ -3,7 +3,7 @@ import { launcherVault } from "../host/kernel/platform-vault.ts";
 import { runAsKernel } from "../host/kernel/host-scope.ts";
 import type { RestoreOutcome } from "./services/auth-service.js";
 import { createPublicKey, verify as verifySignature } from "node:crypto";
-import { fstatSync } from "node:fs";
+import { fstatSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import { git, gitRaw } from "@stella/node-shared/app-source/git.js";
 
@@ -323,6 +323,25 @@ export const relaunchApp = () => {
   }
   app.relaunch();
   app.quit();
+};
+
+/**
+ * Restart Stella from a user action. A dev run asks its runner to restart
+ * (STELLA_DEV_RESTART_REQUEST_FILE); otherwise the launcher or plain
+ * app.relaunch brings Stella back.
+ */
+export const restartApp = () => {
+  const devRestartRequestFile = process.env.STELLA_DEV_RESTART_REQUEST_FILE;
+  if (process.env.NODE_ENV === "development" && devRestartRequestFile) {
+    try {
+      writeFileSync(devRestartRequestFile, String(Date.now()), "utf8");
+    } catch (error) {
+      console.error("Failed to request dev relaunch:", error);
+    }
+    app.quit();
+    return;
+  }
+  relaunchApp();
 };
 
 export const isRelaunching = () => launcherVault.relaunching;

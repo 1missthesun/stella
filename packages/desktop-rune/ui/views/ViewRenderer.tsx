@@ -339,6 +339,9 @@ const childElements = new WeakMap<ViewNode, { parent: string; el: ReactElement }
 function Children({ nodes, path }: { nodes: ViewChild[] | undefined; path: string }) {
   if (!nodes || nodes.length === 0) return null;
   const out = new Array<ReactElement>(nodes.length);
+  // The view's children arrive flattened: sibling `.map` lists share one key space, and a list may repeat a key.
+  // React needs unique keys, so a repeated one gets a stable "~n" suffix in document order.
+  let seen: Set<string> | undefined;
   for (let i = 0; i < nodes.length; i++) {
     const child = nodes[i]!;
     if (typeof child === "string") {
@@ -349,12 +352,19 @@ function Children({ nodes, path }: { nodes: ViewChild[] | undefined; path: strin
       out[i] = <ViewNodeView key={`${child.t}${i}`} node={child} path={`${path}.${i}`} />;
       continue;
     }
+    let k = `k${String(child.k)}`;
+    seen ??= new Set();
+    if (seen.has(k)) {
+      let n = 1;
+      while (seen.has(`${k}~${n}`)) n++;
+      k = `${k}~${n}`;
+    }
+    seen.add(k);
     const kept = childElements.get(child);
-    if (kept && kept.parent === path) {
+    if (kept && kept.parent === path && kept.el.key === k) {
       out[i] = kept.el;
       continue;
     }
-    const k = `k${String(child.k)}`;
     const el = <ViewNodeView key={k} node={child} path={`${path}.${k}`} />;
     childElements.set(child, { parent: path, el });
     out[i] = el;

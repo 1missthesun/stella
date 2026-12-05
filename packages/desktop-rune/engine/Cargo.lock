@@ -7108,6 +7108,7 @@ dependencies = [
  "serde_json",
  "stella-p2p",
  "stella-phonon",
+ "stella-wake",
  "symphonia",
  "wayland-client",
  "wayland-protocols",
@@ -7150,6 +7151,10 @@ dependencies = [
  "serde",
  "serde_json",
 ]
+
+[[package]]
+name = "stella-wake"
+version = "0.1.0"
 
 [[package]]
 name = "strict-num"

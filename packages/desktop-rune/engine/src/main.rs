@@ -50,6 +50,7 @@ mod trim;
 mod tree;
 mod view;
 mod views;
+mod wake;
 #[cfg(feature = "webview")]
 mod webview;
 #[cfg(feature = "webview")]
@@ -253,11 +254,12 @@ fn pinned_bun(root: &str) -> Option<String> {
 /// capture reports `signal` (mic.rs).
 /// `audio-stream`: `audio.play {stream: true}` plays bytes as `audio.feed` hands them over (audio.rs).
 /// `local-dictation`: `dictation.*` local Phonon-2.5 speech-to-text engine on Windows and Linux (dictation.rs).
-/// `local-dictation-v2`: supports `.sphn` v2 streaming-layer models (<=100 MB RAM, <0.05 s cold load). Space-separated.
+/// `local-dictation-v2`: supports `.sphn` v2 streaming-layer models (<=100 MB RAM, <0.05 s cold load).
+/// `wake-word`: `wake.start`/`wake.stop` listen for "Hey Stella" on the default microphone (wake.rs). Space-separated.
 #[cfg(not(target_os = "macos"))]
-const ENGINE_FEATURES: &str = "layer-pages mic-prepare webview-sync-safe audio-stream local-dictation local-dictation-v2";
+const ENGINE_FEATURES: &str = "layer-pages mic-prepare webview-sync-safe audio-stream local-dictation local-dictation-v2 wake-word";
 #[cfg(target_os = "macos")]
-const ENGINE_FEATURES: &str = "layer-pages mic-prepare webview-sync-safe audio-stream";
+const ENGINE_FEATURES: &str = "layer-pages mic-prepare webview-sync-safe audio-stream wake-word";
 
 /// The Rune app folder (packages/desktop-rune) the host runs from.
 pub fn rune_root() -> String {

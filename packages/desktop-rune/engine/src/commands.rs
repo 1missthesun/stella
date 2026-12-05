@@ -130,6 +130,7 @@ pub fn route(v: Value) {
         "audio.play" | "audio.feed" | "audio.control" | "audio.devices" => crate::audio::command(&cmd, rid, &v),
         "mic.start" | "mic.stop" | "mic.prepare" => crate::mic::command(&cmd, rid, &v),
         c if c.starts_with("dictation.") => crate::dictation::command(c, rid, &v),
+        "wake.start" | "wake.stop" => crate::wake::command(&cmd, rid, &v),
         "media.probe" => crate::media::probe(rid, &v),
         "media.analyze" => crate::analyze::command(rid, &v),
         "views.start" | "views.deliver" | "views.stop" | "views.pause" | "views.resume" => crate::views::command(&cmd, rid, &v),

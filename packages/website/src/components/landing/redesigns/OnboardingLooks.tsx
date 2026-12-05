@@ -408,7 +408,7 @@ function bwBox(m: typeof BW_MATS.paper, u: number): CSSProperties {
 export const BlockWorldLookSkin = memo(function BlockWorldLookSkin({ t, w, h }: SkinProps) {
   const tall = h > w;
   const u = tall ? 1.2 : 1.0;
-  const scene = useMemo(getBlockScene, []);
+  const scene = useMemo(() => getBlockScene(), []);
   const bob = Math.sin(t * 1.4) * 5;
   const cloudShift = ((t * 14) % (w + 300)) - 150;
 

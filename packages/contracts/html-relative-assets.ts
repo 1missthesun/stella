@@ -79,9 +79,15 @@ const attributesOf = (tag: string) => {
   return found;
 };
 
+const COMMENT_RE = /<!--[\s\S]*?-->/g;
+
 const findAssetSlots = (html: string): AssetSlot[] => {
   const slots: AssetSlot[] = [];
+  // A tag inside a comment isn't on the page: its file is never loaded or written in.
+  const comments = [...html.matchAll(COMMENT_RE)].map((m) => [m.index!, m.index! + m[0].length] as const);
+  const commented = (index: number) => comments.some(([start, end]) => index > start && index < end);
   for (const match of html.matchAll(TAG_RE)) {
+    if (commented(match.index!)) continue;
     const tag = match[0];
     const name = match[1]!.toLowerCase();
     const attributes = attributesOf(tag);
@@ -184,6 +190,9 @@ export const embedRelativeHtmlAssets = async (
 
   let output = "";
   let cursor = 0;
+  // A deferred script written in would run where it stands, before the page below it exists, so
+  // it goes at the end of the body, where a deferred script runs.
+  const deferred: string[] = [];
   const contentOf = (slot: AssetSlot) =>
     loaded.get(`${slot.kind}\0${resolveRelativeHtmlAsset(documentPath, slot.ref)}`);
   for (const slot of slots) {
@@ -220,10 +229,21 @@ export const embedRelativeHtmlAssets = async (
         (attribute: string, _space: string, name: string) =>
           name.toLowerCase() === "src" ? "" : attribute,
       );
-      output += `${open}${content.replace(/<\/script/giu, "<\\/script")}</script>`;
+      const script = `${open}${content.replace(/<\/script/giu, "<\\/script")}</script>`;
+      const attributes = attributesOf(slot.tag);
+      const classicDeferred =
+        /\sdefer(?:[\s=>/]|$)/iu.test(slot.tag) &&
+        !/^module$/iu.test(attributes.get("type")?.value?.trim() ?? "");
+      if (classicDeferred) deferred.push(script);
+      else output += script;
     }
   }
-  return output + html.slice(cursor);
+  output += html.slice(cursor);
+  if (deferred.length === 0) return output;
+  const bodyEnd = output.search(/<\/body\s*>(?![\s\S]*<\/body\s*>)/iu);
+  return bodyEnd < 0
+    ? output + deferred.join("")
+    : output.slice(0, bodyEnd) + deferred.join("") + output.slice(bodyEnd);
 };
 
 const DOCUMENT_ASSET_EXTENSIONS = new Set([

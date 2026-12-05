@@ -70,6 +70,8 @@ type Active = {
   sink: RecordingSink | null;
   pending: Uint8Array[];
   state: "starting" | "recording" | "paused" | "stopping" | "done";
+  /** While a stop waits for the microphone: the audio it still hands over belongs to the recording. */
+  draining: boolean;
   bytes: number;
   maxBytes: number;
   name: string;
@@ -86,18 +88,25 @@ const recordingName = (at: Date) => `Recording ${at.getFullYear()}-${two(at.getM
  * `record` and `record.control` for a host, with one recording at a time (a computer has one microphone stream
  * here): `closeView` cancels the one a closing view left running.
  */
-export function createViewRecorders(host: RecordingHost): { capabilities: ViewCapabilities; closeView(viewId: string): void } {
+export function createViewRecorders(host: RecordingHost): { capabilities: ViewCapabilities; closeView(viewId: string): void; stopView(viewId: string): void } {
   let active: Active | null = null;
   const windowSamples = (RECORDING.rate * RECORDING.levelMs) / 1000;
 
   const take = (rec: Active, chunk: Uint8Array) => {
-    if (rec.state !== "recording" || active !== rec) return;
+    // Audio from before the start resolved goes in (pending), and what a stop drains; a pause drops what it hears.
+    if (!(rec.state === "recording" || rec.state === "starting" || (rec.state === "stopping" && rec.draining))) return;
     let usable = chunk.byteLength - (chunk.byteLength % 2);
     if (rec.bytes + usable > rec.maxBytes) usable = rec.maxBytes - rec.bytes;
     if (usable <= 0) return;
     const part = usable === chunk.byteLength ? chunk : chunk.subarray(0, usable);
-    if (rec.sink) rec.sink.write(part);
-    else rec.pending.push(part.slice());
+    if (rec.sink) {
+      try {
+        rec.sink.write(part);
+      } catch (error) {
+        void end(rec, "stop", `The recording couldn't be written (${error instanceof Error ? error.message : String(error)}); what was recorded until then is here`);
+        return;
+      }
+    } else rec.pending.push(part.slice());
     rec.bytes += usable;
     const view = new DataView(part.buffer, part.byteOffset, part.byteLength);
     for (let i = 0; i + 1 < usable; i += 2) {
@@ -110,18 +119,37 @@ export function createViewRecorders(host: RecordingHost): { capabilities: ViewCa
         rec.progress({ level: Math.round(level * 1000) / 1000, ms: Math.round(rec.bytes / BYTES_PER_MS) });
       }
     }
-    if (rec.bytes >= rec.maxBytes) void end(rec, "stop");
+    if (rec.bytes >= rec.maxBytes && rec.state === "recording") void end(rec, "stop");
+  };
+
+  /** Ends a recording whose start went wrong after the microphone opened: closes it and frees the slot. */
+  const abandon = async (rec: Active) => {
+    rec.state = "done";
+    rec.pending.length = 0;
+    await rec.mic.stop().catch(() => undefined);
+    if (active === rec) active = null;
   };
 
   const end = async (rec: Active, how: "stop" | "cancel", interrupted?: string) => {
     if (rec.state === "stopping" || rec.state === "done") return;
     const was = rec.state;
     rec.state = "stopping";
-    if (was !== "starting") await rec.mic.stop().catch(() => undefined);
-    if (active === rec) active = null;
-    rec.state = "done";
-    const sink = rec.sink ?? host.sink(rec.viewId);
-    if (!rec.sink) for (const part of rec.pending.splice(0)) sink.write(part);
+    // A recording ended while its microphone still opens: the start closes it once it is open (record below).
+    if (was === "starting") {
+      rec.pending.length = 0;
+      rec.state = "done";
+      return rec.settle(null);
+    }
+    rec.draining = how === "stop" && was === "recording";
+    try {
+      await rec.mic.stop().catch(() => undefined);
+    } finally {
+      rec.draining = false;
+      if (active === rec) active = null;
+      rec.state = "done";
+    }
+    const sink = rec.sink;
+    if (!sink) return rec.fail(new Error(interrupted ?? "Nothing was recorded"));
     if (how === "cancel" || rec.bytes === 0) {
       sink.discard();
       if (how === "cancel") return rec.settle(null);
@@ -138,12 +166,16 @@ export function createViewRecorders(host: RecordingHost): { capabilities: ViewCa
   return {
     capabilities: {
       record: async ([options], context) => {
-        if (active) throw new Error(active.viewId === context.viewId ? "This view is already recording" : "Another view is recording: stop it first");
+        if (active && active.viewId !== context.viewId) throw new Error("Another view is recording: stop it first");
+        // The same view again (its source changed, or it lost its recorder): the old recording stops first, and its
+        // audio goes to whoever still waits for it.
+        if (active) await end(active, "stop");
+        if (active) throw new Error("This view is already recording");
         const mic = host.mic(context);
         if (!mic) throw new Error(host.unavailable ?? "There's no microphone here");
         const o = (options && typeof options === "object" ? options : {}) as { maxSeconds?: unknown };
         const maxSeconds = Number(o.maxSeconds);
-        const seconds = Number.isFinite(maxSeconds) && maxSeconds > 0 ? Math.min(RECORDING.maxSeconds, maxSeconds) : RECORDING.maxSeconds;
+        const seconds = Number.isFinite(maxSeconds) && maxSeconds > 0 ? Math.max(1, Math.min(RECORDING.maxSeconds, maxSeconds)) : RECORDING.maxSeconds;
         let settle!: (value: unknown) => void;
         let fail!: (error: Error) => void;
         const done = new Promise<unknown>((resolve, reject) => {
@@ -157,8 +189,9 @@ export function createViewRecorders(host: RecordingHost): { capabilities: ViewCa
           sink: null,
           pending: [],
           state: "starting",
+          draining: false,
           bytes: 0,
-          maxBytes: Math.floor(seconds * 1000 * BYTES_PER_MS),
+          maxBytes: Math.floor(seconds * RECORDING.rate) * 2,
           name: recordingName(new Date()),
           progress: context.progress ?? (() => undefined),
           window: { sum: 0, samples: 0 },
@@ -173,11 +206,21 @@ export function createViewRecorders(host: RecordingHost): { capabilities: ViewCa
           rec.state = "done";
           throw error instanceof Error ? error : new Error(String(error));
         }
-        if (rec.state !== "starting") return await done;
+        // Cancelled (or the view closed) while the microphone opened: it is open now, so close it.
+        if (rec.state !== "starting") {
+          await abandon(rec);
+          return await done;
+        }
+        try {
+          rec.sink = host.sink(rec.viewId);
+          for (const part of rec.pending.splice(0)) rec.sink.write(part);
+        } catch (error) {
+          rec.sink?.discard();
+          await abandon(rec);
+          throw error instanceof Error ? error : new Error(String(error));
+        }
         rec.state = "recording";
-        rec.sink = host.sink(rec.viewId);
-        for (const part of rec.pending.splice(0)) rec.sink.write(part);
-        rec.progress({ started: true, id: rec.id, state: "recording", ms: 0 });
+        rec.progress({ started: true, id: rec.id, state: "recording", ms: Math.round(rec.bytes / BYTES_PER_MS) });
         return await done;
       },
       "record.control": async ([id, op], context) => {
@@ -197,6 +240,10 @@ export function createViewRecorders(host: RecordingHost): { capabilities: ViewCa
     },
     closeView(viewId) {
       if (active?.viewId === viewId) void end(active, "cancel");
+    },
+    /** Nothing shows the view anymore: its recording stops (the view, still running a while, gets the audio). */
+    stopView(viewId) {
+      if (active?.viewId === viewId) void end(active, "stop");
     },
   };
 }

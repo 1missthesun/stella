@@ -510,7 +510,7 @@ declare module "@stella/view" {
     /** The same as `move`. */
     rename(from: string, to: string, options?: { overwrite?: boolean }): Promise<FolderEntry>;
     copy(from: string, to: string, options?: { overwrite?: boolean }): Promise<FolderEntry>;
-    /** Moves a file or folder to the system's Trash (the user can put it back). */
+    /** Moves a file or folder to the system's Trash (the user can put it back); not in a browser, which has no Trash. */
     remove(path: string): Promise<void>;
   };
   /** A finished recording: a WAV file (16 kHz mono) for <Audio src>, `keepFile`, `saveFile`, a folder's `writeBytes` or `transcribe`. */
@@ -619,8 +619,8 @@ declare module "@stella/view" {
      * `onLevel` drives a live waveform. One recording at a time.
      */
     record(options?: RecordOptions): Promise<Recorder>;
-    /** Speech to text through Stella's own dictation (no setup): a recording, a picked or folder file (WAV; MP3, M4A and others where the computer can convert them), or WAV bytes. */
-    transcribe(audio: RecordedAudio | PickedFile | Uint8Array | string): Promise<Transcript>;
+    /** Speech to text through Stella's own dictation (no setup): a recording, a picked or folder file, a kept file or its `src`, an https link, or bytes (WAV; MP3, M4A and others where the device can convert them). */
+    transcribe(audio: RecordedAudio | PickedFile | KeptFile | Uint8Array | ArrayBuffer | string): Promise<Transcript>;
     /** Both need the user's press in the view: `readText` within 10 s of it, `writeText` within a minute (a copy may wait on an `ask`). */
     clipboard: { writeText(text: string): Promise<void>; readText(): Promise<string> };
     /** Opens a web, mail or phone link: one per press, within 10 s of it. */

@@ -15,6 +15,9 @@ type Movable = FileSystemHandle & { move?: (dir: FileSystemDirectoryHandle, name
 type Grant = { id: string; name: string; handle: Dir; at: number };
 
 const picker = () => (globalThis as { showDirectoryPicker?: (o?: { mode?: string }) => Promise<Dir> }).showDirectoryPicker;
+/** Entries one `list` call may look at, and that one `copy` may make. */
+const LIST_VISITS = 200_000;
+const COPY_ENTRIES = 20_000;
 const UNSUPPORTED = "This browser can't open folders for a view: use Stella on a computer, or Chrome or Edge";
 
 const isNotFound = (e: unknown) => (e as DOMException)?.name === "NotFoundError";
@@ -92,7 +95,8 @@ export function browserFolderCapabilities(store: BrowserFileStore): ViewCapabili
     await writable.close();
     return await entryOf(handle, folderPath(segments));
   };
-  const copyInto = async (handle: FileSystemHandle, dir: Dir, name: string): Promise<void> => {
+  const copyInto = async (handle: FileSystemHandle, dir: Dir, name: string, budget: { entries: number }): Promise<void> => {
+    if (++budget.entries > COPY_ENTRIES) throw new Error(`A copy can make up to ${COPY_ENTRIES} files and folders`);
     if (handle.kind === "file") {
       const target = await dir.getFileHandle(name, { create: true });
       const writable = await target.createWritable();
@@ -101,7 +105,7 @@ export function browserFolderCapabilities(store: BrowserFileStore): ViewCapabili
       return;
     }
     const sub = (await dir.getDirectoryHandle(name, { create: true })) as Dir;
-    for await (const [child, h] of (handle as Dir).entries()) await copyInto(h, sub, child);
+    for await (const [child, h] of (handle as Dir).entries()) await copyInto(h, sub, child, budget);
   };
 
   return {
@@ -134,11 +138,13 @@ export function browserFolderCapabilities(store: BrowserFileStore): ViewCapabili
           if (found.handle.kind !== "directory") throw new Error(`"${folderPath(start)}" is a file, not a folder`);
           const out: FolderEntry[] = [];
           const queue: Array<{ dir: Dir; rel: string; depth: number }> = [{ dir: found.handle as Dir, rel: folderPath(start), depth: 0 }];
-          while (queue.length && out.length < opts.max) {
+          let visits = 0;
+          while (queue.length && out.length < opts.max && visits < LIST_VISITS) {
             const { dir, rel, depth } = queue.shift()!;
             const rows: FolderEntry[] = [];
             const dirs = new Map<string, Dir>();
             for await (const [name, handle] of dir.entries()) {
+              if (++visits > LIST_VISITS) break;
               if (!opts.hidden && name.startsWith(".")) continue;
               const path = rel ? `${rel}/${name}` : name;
               rows.push(await entryOf(handle, path));
@@ -196,29 +202,36 @@ export function browserFolderCapabilities(store: BrowserFileStore): ViewCapabili
           if (folderPath(from) === folderPath(to)) return await entryOf((await handleAt(grant, to))!.handle, folderPath(to));
           const source = await handleAt(grant, from);
           if (!source) throw new Error(`Nothing is at "${folderPath(from)}" in the folder`);
-          if (source.handle.kind === "directory" && folderPath(to).startsWith(`${folderPath(from)}/`)) throw new Error(`"${folderPath(from)}" can't go inside itself`);
+          const dest = await parentOf(grant, to, true);
+          const name = to[to.length - 1]!;
+          if (source.handle.kind === "directory" && (folderPath(to).startsWith(`${folderPath(from)}/`) || (await (source.handle as Dir).isSameEntry(dest)) || (await (source.handle as Dir).resolve(dest)) !== null)) {
+            throw new Error(`"${folderPath(from)}" can't go inside itself`);
+          }
+          const movable = source.handle as Movable;
           const there = await handleAt(grant, to);
+          // Another spelling of the same entry (letter case on some systems): a copy is already there; a move only renames.
+          if (there && (await there.handle.isSameEntry(source.handle))) {
+            if (op === "copy") return await entryOf(there.handle, folderPath(to));
+            if (typeof movable.move !== "function") throw new Error(`This browser can't rename "${folderPath(from)}" to "${folderPath(to)}"`);
+            await movable.move(dest, name);
+            return await entryOf((await handleAt(grant, to))!.handle, folderPath(to));
+          }
           if (there) {
             if (!overwrite) throw new Error(`"${folderPath(to)}" already exists (pass { overwrite: true } to replace it)`);
             if (there.handle.kind === "directory" || source.handle.kind === "directory") throw new Error(`"${folderPath(to)}" is there already; only a file replaces a file`);
           }
-          const dest = await parentOf(grant, to, true);
-          const name = to[to.length - 1]!;
-          const movable = source.handle as Movable;
           if (op === "move" && typeof movable.move === "function" && !there) await movable.move(dest, name);
           else {
-            await copyInto(source.handle, dest, name);
+            // A folder moves only as itself: copying a tree and deleting the original could lose what changed meanwhile.
+            if (op === "move" && source.handle.kind === "directory") throw new Error(`This browser can't move the folder "${folderPath(from)}"`);
+            await copyInto(source.handle, dest, name, { entries: 0 });
             if (op === "move") await source.parent!.removeEntry(source.handle.name, { recursive: true });
           }
           return await entryOf((await handleAt(grant, to))!.handle, folderPath(to));
         }
-        case "remove": {
-          const s = segs(a);
-          const found = await handleAt(grant, s);
-          if (!found || !found.parent) throw new Error(`Nothing is at "${folderPath(s)}" in the folder`);
-          await found.parent.removeEntry(found.handle.name, { recursive: true });
-          return null;
-        }
+        case "remove":
+          // A browser deletes for good (it has no Trash), and `remove` promises the Trash: views move files instead here.
+          throw new Error("Removing isn't available in a browser, where nothing can go to the Trash: open this in the Stella app, or move it to another folder");
       }
       return null;
     },

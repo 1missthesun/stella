@@ -163,12 +163,13 @@ export type ViewFileStore = ReturnType<typeof viewFileStore>;
 
 export function viewFileStore() {
   const held = new HeldFiles<Held>();
-  const describe = async (path: string, viewId: string, imageSize: number): Promise<PickedFileReply> => {
-    const name = basename(path);
+  /** `as`: the name and path the view sees, when `path` is Stella's private copy of a file (a folder's `file()`). */
+  const describe = async (path: string, viewId: string, imageSize: number, as?: { name: string; path: string; lastModified: number }): Promise<PickedFileReply> => {
+    const name = as?.name ?? basename(path);
     const stat = statSync(path);
     const size = stat.size;
     const type = fileTypeOf(name);
-    const reply: PickedFileReply = { id: held.hold(viewId, { path, name, type, size }), name, type, size, path, lastModified: Math.round(stat.mtimeMs) };
+    const reply: PickedFileReply = { id: held.hold(viewId, { path, name, type, size }), name, type, size, path: as?.path ?? path, lastModified: as?.lastModified ?? Math.round(stat.mtimeMs) };
     if (isTextType(type) || (!type && size <= 1024 * 1024)) {
       const text = readFilePrefix(path, Math.min(size, VIEW_FILE_LIMITS.textBytes)).toString("utf8");
       // An unknown type reads as text only when it looks like text.

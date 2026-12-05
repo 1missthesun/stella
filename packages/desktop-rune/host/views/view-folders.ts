@@ -11,22 +11,48 @@
 //   writes land through a new temporary file renamed into place. Stella's own data (keys, sign-ins, memories) is
 //   never reachable, even inside a picked folder; only its outputs are.
 // - Removing moves to the system's Trash (os-trash.ts).
-import { closeSync, constants, copyFileSync, cpSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync, type Stats } from "node:fs";
+import { chmodSync, closeSync, constants, copyFileSync, createWriteStream, fstatSync, lstatSync, mkdirSync, openSync, opendirSync, readFileSync, readSync, realpathSync, renameSync, rmSync, statSync, writeFileSync, type Dir, type Stats } from "node:fs";
+import { open as openFile } from "node:fs/promises";
+import { pipeline } from "node:stream/promises";
 import { createHash, randomBytes } from "node:crypto";
-import { basename, isAbsolute, join, parse as parsePath, relative, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, parse as parsePath, relative, sep } from "node:path";
 import { FOLDER_LIMITS, folderListOptions, folderPath, folderSegments, isFolderOp, type FolderEntry, type FolderReply } from "@stella/views/folders";
 import { VIEW_FILE_LIMITS, base64Size, fileContentOf, fileTypeOf, pickOptionsOf } from "@stella/views/picked-files";
 import type { ViewCallContext, ViewCapabilities } from "@stella/views/session";
 import type { engine as BridgeEngine } from "../bridge";
 import type { ViewFileStore } from "./view-files";
 import { moveToTrash } from "./os-trash";
+import { scratchName } from "./view-media";
 
 type Engine = typeof BridgeEngine;
-type Grant = { id: string; path: string; name: string; at: number };
+/** `dev` and `ino` (decimal) pin the very folder the user picked: another one put at its path isn't it. */
+type Grant = { id: string; path: string; name: string; at: number; dev: string; ino: string };
 type GrantFile = { file: string; folders: Grant[] };
 
 const WINDOWS = process.platform === "win32";
 const O_NOFOLLOW = (constants as { O_NOFOLLOW?: number }).O_NOFOLLOW ?? 0;
+/** Opening a FIFO or device for reading would wait for a writer: these opens never wait. */
+const O_NONBLOCK = (constants as { O_NONBLOCK?: number }).O_NONBLOCK ?? 0;
+/** Entries one `list` call may look at, whatever it returns. */
+const LIST_VISITS = 200_000;
+/** Entries and bytes one folder `copy` may make. */
+const COPY_ENTRIES = 20_000;
+const COPY_BYTES = 8 * 1024 * 1024 * 1024;
+/** The biggest file `folder.file()` hands a view. */
+const SNAPSHOT_BYTES = 4 * 1024 * 1024 * 1024;
+
+/** A file's identity, the same whatever name or letter case reaches it. */
+type Identity = { dev: bigint; ino: bigint };
+const identityOf = (path: string, follow = true): Identity | null => {
+  try {
+    const st = follow ? statSync(path, { bigint: true }) : lstatSync(path, { bigint: true });
+    return { dev: st.dev, ino: st.ino };
+  } catch {
+    return null;
+  }
+};
+const sameIdentity = (a: Identity | null, b: Identity | null) => a !== null && b !== null && a.dev === b.dev && a.ino === b.ino;
+const samePlace = (a: Stats, b: Identity | null) => b !== null && BigInt(a.dev) === b.dev && BigInt(a.ino) === b.ino;
 
 /** Whether `path` is `root` or inside it (both real paths). */
 export const within = (root: string, path: string): boolean => {
@@ -42,6 +68,8 @@ const outside = (rel: string) => new Error(`"${rel}" leads outside the folder, s
 export type FolderHostOptions = {
   /** Stella's data folder: never reachable from a view, except its outputs. */
   dataDir: () => string;
+  /** A private folder of Stella's for snapshots of files a view holds (`folder.file()`). */
+  scratchDir: () => string;
   /**
    * The view's own file, which its folders are kept for; null when the view can't hold folders (it has no file
    * here, or it is a preview).
@@ -60,7 +88,7 @@ export function viewFolderCapabilities(engine: Engine, store: ViewFileStore, opt
     try {
       const saved = JSON.parse(readFileSync(grantFile(key), "utf8")) as GrantFile;
       if (saved?.file === key && Array.isArray(saved.folders)) {
-        grants.folders = saved.folders.filter((g) => g && typeof g.id === "string" && typeof g.path === "string" && isAbsolute(g.path));
+        grants.folders = saved.folders.filter((g) => g && typeof g.id === "string" && typeof g.path === "string" && isAbsolute(g.path) && typeof g.dev === "string" && typeof g.ino === "string");
       }
     } catch {
       // None yet.
@@ -80,29 +108,63 @@ export function viewFolderCapabilities(engine: Engine, store: ViewFileStore, opt
     return key;
   };
 
-  /** Stella's own data, outside its outputs. */
+  /**
+   * The places a view never reaches, by identity (so another spelling of them, like other letter case on macOS,
+   * is them too): Stella's data, except its outputs, but the Views and Apps among the outputs (their source runs
+   * with the capabilities their grants give).
+   */
+  const fences = () => {
+    let data: string;
+    try {
+      data = real(options.dataDir());
+    } catch {
+      return null;
+    }
+    return { data: identityOf(data), outputs: identityOf(join(data, "outputs")), views: identityOf(join(data, "outputs", "views")) };
+  };
+  /** Whether `path` (a real path) is, or is inside, a place a view never reaches. */
   const protectedAt = (path: string): boolean => {
+    const f = fences();
+    if (!f || !f.data) return false;
+    // Walks up from `path`: the nearest fence decides.
+    for (let at = path; ; ) {
+      const id = identityOf(at);
+      if (id) {
+        if (sameIdentity(id, f.views)) return true;
+        if (sameIdentity(id, f.outputs)) return false;
+        if (sameIdentity(id, f.data)) return true;
+      }
+      const up = dirname(at);
+      if (up === at) return false;
+      at = up;
+    }
+  };
+  /** Whether a folder entry `st` is itself one of the fenced places (checked for each entry a list walks). */
+  const isFence = (st: Stats): boolean => {
+    const f = fences();
+    return f !== null && (samePlace(st, f.data) || samePlace(st, f.views));
+  };
+  /** Whether moving, copying or trashing `path` would carry a fenced place with it. */
+  const holdsData = (path: string): boolean => {
+    const f = fences();
+    const here = identityOf(path, false);
+    if (!f || !here) return false;
     let data: string;
     try {
       data = real(options.dataDir());
     } catch {
       return false;
     }
-    if (!within(data, path)) return false;
-    return !within(join(data, "outputs"), path);
-  };
-  /** Whether moving, copying or trashing `path` would carry Stella's own data with it. */
-  const holdsData = (path: string): boolean => {
-    try {
-      return within(path, real(options.dataDir()));
-    } catch {
-      return false;
+    for (let at = join(data, "outputs", "views"); ; ) {
+      if (sameIdentity(identityOf(at, false), here)) return true;
+      const up = dirname(at);
+      if (up === at) return false;
+      at = up;
     }
   };
   const guard = (path: string, rel: string) => {
     if (protectedAt(path)) throw new Error(`"${rel || "."}" is Stella's own data, which views can't reach`);
   };
-
   /** The folder's real path now, or why it can't be used. */
   const rootOf = (grant: Grant): string => {
     let root: string;
@@ -112,7 +174,9 @@ export function viewFolderCapabilities(engine: Engine, store: ViewFileStore, opt
       throw new Error(`The folder "${grant.name}" isn't there anymore: pick it again`);
     }
     if (root !== grant.path) throw new Error(`The folder "${grant.name}" moved or changed: pick it again`);
-    if (!statSync(root).isDirectory()) throw new Error(`"${grant.name}" isn't a folder anymore`);
+    const st = statSync(root, { bigint: true });
+    if (!st.isDirectory()) throw new Error(`"${grant.name}" isn't a folder anymore`);
+    if (String(st.dev) !== grant.dev || String(st.ino) !== grant.ino) throw new Error(`The folder "${grant.name}" was replaced by another: pick it again`);
     return root;
   };
 
@@ -134,6 +198,7 @@ export function viewFolderCapabilities(engine: Engine, store: ViewFileStore, opt
         st = lstatSync(next);
       } catch {
         if (!how.create) throw notFound(rel);
+        guard(next, rel);
         mkdirSync(next);
         parent = next;
         continue;
@@ -195,7 +260,7 @@ export function viewFolderCapabilities(engine: Engine, store: ViewFileStore, opt
 
   /** Reads a whole file (up to `max` bytes) without following a link at the last step. */
   const readWhole = (path: string, rel: string, max: number): Buffer => {
-    const fd = openSync(path, constants.O_RDONLY | O_NOFOLLOW);
+    const fd = openSync(path, constants.O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
     try {
       const st = fstatSync(fd);
       if (!st.isFile()) throw new Error(`"${rel}" is a folder, not a file`);
@@ -226,6 +291,9 @@ export function viewFolderCapabilities(engine: Engine, store: ViewFileStore, opt
     const tmp = join(spot.parent, `.${basename(spot.abs).slice(0, 80)}.stella-${randomBytes(4).toString("hex")}.tmp`);
     try {
       fill(tmp);
+      // A replaced file keeps its permissions (a private file stays private); a new one gets the usual ones.
+      if (st?.isFile()) chmodSync(tmp, st.mode & 0o7777);
+      // The rename replaces the name itself: a link there is replaced, never followed.
       renameSync(tmp, spot.abs);
     } catch (error) {
       rmSync(tmp, { force: true });
@@ -239,36 +307,47 @@ export function viewFolderCapabilities(engine: Engine, store: ViewFileStore, opt
     const start = locate(grant, relInput ?? "", { allowRoot: true });
     const found = must(start);
     if (!found.st.isDirectory()) throw new Error(`"${start.rel}" is a file, not a folder`);
+    guard(found.path, start.rel);
+    const f = fences();
+    const fenced = (st: Stats) => f !== null && (samePlace(st, f.data) || samePlace(st, f.views));
     const out: FolderEntry[] = [];
+    let visits = 0;
     const queue: Array<{ dir: string; rel: string; depth: number }> = [{ dir: found.path, rel: start.rel, depth: 0 }];
-    while (queue.length && out.length < opts.max) {
+    while (queue.length && out.length < opts.max && visits < LIST_VISITS) {
       const { dir, rel, depth } = queue.shift()!;
-      let names: string[];
+      let handle: Dir;
       try {
-        names = readdirSync(dir);
+        handle = opendirSync(dir);
       } catch {
         continue;
       }
       const rows: Array<{ entry: FolderEntry; abs: string; dirLink: boolean }> = [];
-      for (const name of names) {
-        if (!opts.hidden && name.startsWith(".")) continue;
-        const abs = join(dir, name);
-        if (protectedAt(abs)) continue;
-        let st: Stats;
-        let link = false;
-        try {
-          st = lstatSync(abs);
-          if (st.isSymbolicLink()) {
-            link = true;
-            const target = real(abs);
-            if (!within(start.root, target) || protectedAt(target)) continue;
-            st = statSync(target);
+      try {
+        // Reads the folder a few entries at a time, up to what this call may still look at.
+        for (let dirent = handle.readSync(); dirent && visits < LIST_VISITS; dirent = handle.readSync()) {
+          visits++;
+          const name = dirent.name;
+          if (!opts.hidden && name.startsWith(".")) continue;
+          const abs = join(dir, name);
+          let st: Stats;
+          let link = false;
+          try {
+            st = lstatSync(abs);
+            if (st.isSymbolicLink()) {
+              link = true;
+              const target = real(abs);
+              if (!within(start.root, target) || protectedAt(target)) continue;
+              st = statSync(target);
+            }
+          } catch {
+            continue;
           }
-        } catch {
-          continue;
+          if (fenced(st)) continue;
+          if (!st.isDirectory() && !st.isFile()) continue;
+          rows.push({ entry: entryOf(name, rel ? `${rel}/${name}` : name, st), abs, dirLink: link && st.isDirectory() });
         }
-        if (!st.isDirectory() && !st.isFile()) continue;
-        rows.push({ entry: entryOf(name, rel ? `${rel}/${name}` : name, st), abs, dirLink: link && st.isDirectory() });
+      } finally {
+        handle.closeSync();
       }
       rows.sort((a, b) => (a.entry.kind === b.entry.kind ? a.entry.name.localeCompare(b.entry.name) : a.entry.kind === "folder" ? -1 : 1));
       for (const row of rows) {
@@ -280,7 +359,6 @@ export function viewFolderCapabilities(engine: Engine, store: ViewFileStore, opt
     }
     return out;
   };
-
   const ensureFolder = (spot: Spot): FolderEntry => {
     const found = existing(spot);
     if (found) {
@@ -289,6 +367,50 @@ export function viewFolderCapabilities(engine: Engine, store: ViewFileStore, opt
     }
     mkdirSync(spot.abs);
     return entryAt(spot);
+  };
+
+  /**
+   * Copies a folder's files and folders into a new folder `to`, within budgets. Links aren't carried (a link
+   * means something else in a new place), and nothing fenced is.
+   */
+  const copyTree = (from: string, to: string, root: string, budget: { entries: number; bytes: number }) => {
+    mkdirSync(to);
+    const handle = opendirSync(from);
+    try {
+      for (let dirent = handle.readSync(); dirent; dirent = handle.readSync()) {
+        if (++budget.entries > COPY_ENTRIES) throw new Error(`A copy can make up to ${COPY_ENTRIES} files and folders`);
+        const src = join(from, dirent.name);
+        const st = lstatSync(src);
+        if (st.isSymbolicLink() || isFence(st)) continue;
+        const dest = join(to, dirent.name);
+        if (st.isDirectory()) copyTree(src, dest, root, budget);
+        else if (st.isFile()) {
+          budget.bytes += st.size;
+          if (budget.bytes > COPY_BYTES) throw new Error(`A copy can carry up to ${COPY_BYTES / 1024 / 1024 / 1024} GB`);
+          copyFileSync(src, dest, constants.COPYFILE_EXCL);
+        }
+      }
+    } finally {
+      handle.closeSync();
+    }
+  };
+
+  /** A private copy of the file at `path` in Stella's scratch folder, read without following a link at the last step. */
+  const snapshot = async (path: string, rel: string): Promise<string> => {
+    const source = await openFile(path, constants.O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
+    const dest = join(options.scratchDir(), scratchName(basename(path).split(".").pop()?.toLowerCase().replace(/[^0-9a-z]/gu, "").slice(0, 8) || "bin"));
+    try {
+      const st = await source.stat();
+      if (!st.isFile()) throw new Error(`"${rel}" is a folder, not a file`);
+      if (st.size > SNAPSHOT_BYTES) throw new Error(`"${rel}" is bigger than ${SNAPSHOT_BYTES / 1024 / 1024 / 1024} GB, too big for a view to hold`);
+      await pipeline(source.createReadStream({ autoClose: false }), createWriteStream(dest, { flags: "wx", mode: 0o600 }));
+      return dest;
+    } catch (error) {
+      rmSync(dest, { force: true });
+      throw error;
+    } finally {
+      await source.close().catch(() => undefined);
+    }
   };
 
   const moveOrCopy = (grant: Grant, fromRel: unknown, toRel: unknown, raw: unknown, copy: boolean): FolderEntry => {
@@ -320,16 +442,18 @@ export function viewFolderCapabilities(engine: Engine, store: ViewFileStore, opt
       if (there.isDirectory() || st.isDirectory()) throw new Error(`"${to.rel}" is there already; only a file replaces a file`);
     }
     if (copy) {
-      if (st.isDirectory()) cpSync(source, to.abs, { recursive: true, errorOnExist: true, force: false, verbatimSymlinks: true });
-      else copyFileSync(source, to.abs, overwrite ? 0 : constants.COPYFILE_EXCL);
-      return entryAt(to);
+      if (st.isDirectory()) {
+        copyTree(source, to.abs, to.root, { entries: 0, bytes: 0 });
+        return entryAt(to);
+      }
+      // Into a new file renamed into place: a link or a hard link already at the name is replaced, never written through.
+      return replaceFile(to, overwrite, (tmp) => copyFileSync(source, tmp, constants.COPYFILE_EXCL));
     }
     try {
       renameSync(from.abs, to.abs);
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EXDEV") throw error;
-      cpSync(from.abs, to.abs, { recursive: true, errorOnExist: !overwrite, force: overwrite, verbatimSymlinks: true });
-      rmSync(from.abs, { recursive: true, force: true });
+      if ((error as NodeJS.ErrnoException).code === "EXDEV") throw new Error(`"${from.rel}" and "${to.rel}" are on different disks: copy it, then remove the original`);
+      throw error;
     }
     return entryAt(to);
   };
@@ -353,14 +477,19 @@ export function viewFolderCapabilities(engine: Engine, store: ViewFileStore, opt
       } catch {
         throw new Error(`${picked} isn't there`);
       }
-      if (!statSync(path).isDirectory()) throw new Error(`${picked} isn't a folder`);
+      const st = statSync(path, { bigint: true });
+      if (!st.isDirectory()) throw new Error(`${picked} isn't a folder`);
       if (parsePath(path).root === path) throw new Error("A whole disk can't be a view's folder: pick a folder on it");
       if (protectedAt(path)) throw new Error("That's Stella's own data, which views can't reach: pick another folder");
       const grants = load(key);
-      let grant = grants.folders.find((g) => g.path === path);
+      const dev = String(st.dev);
+      const ino = String(st.ino);
+      let grant = grants.folders.find((g) => g.path === path && g.dev === dev && g.ino === ino);
       if (grant) grant.at = Date.now();
       else {
-        grant = { id: randomBytes(9).toString("base64url"), path, name: basename(path) || path, at: Date.now() };
+        // A new folder at a path the view had before is a new grant: the old one stays the old folder's.
+        grants.folders = grants.folders.filter((g) => g.path !== path);
+        grant = { id: randomBytes(9).toString("base64url"), path, name: basename(path) || path, at: Date.now(), dev, ino };
         grants.folders.push(grant);
         grants.folders.sort((a, b) => b.at - a.at);
         grants.folders.splice(FOLDER_LIMITS.grantsPerView);
@@ -374,7 +503,8 @@ export function viewFolderCapabilities(engine: Engine, store: ViewFileStore, opt
       return load(key)
         .folders.filter((g) => {
           try {
-            return real(g.path) === g.path && statSync(g.path).isDirectory();
+            const st = statSync(g.path, { bigint: true });
+            return real(g.path) === g.path && st.isDirectory() && String(st.dev) === g.dev && String(st.ino) === g.ino;
           } catch {
             return false;
           }
@@ -407,7 +537,15 @@ export function viewFolderCapabilities(engine: Engine, store: ViewFileStore, opt
             const found = must(spot);
             if (!found.st.isFile()) throw new Error(`"${spot.rel}" is a folder, not a file`);
             const size = pickOptionsOf(b, false).imageSize;
-            return await store.describe(found.path, context.viewId, size);
+            // A copy of it, read through what was checked just now: the view's handle keeps naming what it was given,
+            // whatever happens to the folder after.
+            const copy = await snapshot(found.path, spot.rel);
+            try {
+              return await store.describe(copy, context.viewId, size, { name: basename(spot.abs), path: found.path, lastModified: Math.round(found.st.mtimeMs) });
+            } catch (error) {
+              rmSync(copy, { force: true });
+              throw error;
+            }
           }
           case "writeText": {
             const spot = locate(grant, a, { create: true });

@@ -255,6 +255,7 @@ export function createWebViewsHost(options: WebViewsHostOptions = {}) {
       off();
       entry.refs -= 1;
       if (entry.refs > 0) return;
+      (capabilityModule as { hideBrowserView?: (viewId: string) => void }).hideBrowserView?.(entry.session.id);
       entry.closeTimer = setTimeout(() => close(entry.filePath), keepAliveMs);
     };
     return Object.assign(release, { setShown });

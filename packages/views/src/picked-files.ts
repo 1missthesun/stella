@@ -353,6 +353,31 @@ export function driveImagePath(src: string): string | null {
   return driveLinkPath(src);
 }
 
+/**
+ * Where an audio `src` a view hands `transcribe` points: a file views kept in the user's Drive (`stella://drive/Views/…`)
+ * or a public web address. Null for anything else (data: URIs and recordings go as their bytes).
+ */
+export function audioSourceOf(raw: unknown): { kind: "drive"; path: string } | { kind: "url"; url: URL } | null {
+  if (typeof raw !== "string" || raw.startsWith("data:")) return null;
+  const linked = driveImagePath(raw);
+  if (linked !== null) {
+    const path = safeDriveRelativePath(linked) ? viewDrivePath(linked) : null;
+    if (!path) throw new Error("transcribe reads Drive files views kept (in Views/), not other Drive files");
+    return { kind: "drive", path };
+  }
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== "https:" && url.protocol !== "http:") throw new Error("transcribe takes a recording, a picked file, audio bytes, a kept file's src or an https link");
+  return { kind: "url", url };
+}
+
+/** The most audio `transcribe` downloads from a link (about 9 hours of 16 kHz WAV, far more as MP3). */
+export const TRANSCRIBE_DOWNLOAD_BYTES = 512 * 1024 * 1024;
+
 /** The Drive path `removeFile(src)` may delete: only files views kept. */
 export function keptFileDrivePath(src: unknown): string {
   const path = typeof src === "string" ? driveImagePath(src) : null;

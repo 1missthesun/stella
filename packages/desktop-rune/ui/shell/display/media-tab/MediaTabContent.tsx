@@ -380,13 +380,25 @@ function usePlaybackFailure(url: string | null) {
   return [failed?.url === url ? failed.message : null, onError] as const;
 }
 
+/**
+ * The engine's answer when this device's build has no video player (Rune's Android engine so far).
+ * Once a clip gets it, every video in this run is known to end there: the viewer shows it at once
+ * and a video paging in previews as that, not as a poster and play button that turn into it.
+ */
+const NO_VIDEO_PLAYER = "video playback isn't supported on this platform yet";
+let noVideoPlayer: string | null = null;
+
 function VideoView({ filePath }: { filePath: string }) {
   const t = useT();
   const insets = useViewerInsets();
   const phoneViewer = onPhone();
   const { url, failure: loadFailure } = useMediaStream(filePath, "video");
-  const [playFailure, onError] = usePlaybackFailure(url);
-  const failure = loadFailure ?? playFailure;
+  const [playFailure, onPlayError] = usePlaybackFailure(url);
+  const onError = useCallback((message: string) => {
+    if (message === NO_VIDEO_PLAYER) noVideoPlayer = message;
+    onPlayError(message);
+  }, [onPlayError]);
+  const failure = noVideoPlayer ?? loadFailure ?? playFailure;
   const id = `media-video-${filePath}`;
   usePauseWhenHidden(id);
   const remote = url && !url.startsWith("stella-media:") ? url : null;
@@ -548,17 +560,22 @@ function VideoPoster({ filePath }: { filePath: string }) {
 
 /** A video paging in: its poster where `VideoView` puts the picture, under the play button it shows when stopped. */
 function VideoPagePreview({ filePath }: { filePath: string }) {
+  const t = useT();
   const insets = useViewerInsets();
   // Asks for the stream's address now, so the player that takes over has it at once.
   useMediaStream(filePath, "video");
   return (
     <col grow={1} minH={0} w="full" pt={insets.safeTop + 6} pb={insets.mediaBottom}>
-      <box grow={1} minH={0} w="full" center>
-        <VideoPoster filePath={filePath} />
-        <box absolute={{ left: 0, right: 0, top: 0, bottom: 40 }} center>
-          <VideoPlayFace />
+      {noVideoPlayer ? (
+        <EmptyState motif="unavailable" title={t("shell.display.media.videoUnavailable")} body={noVideoPlayer} />
+      ) : (
+        <box grow={1} minH={0} w="full" center>
+          <VideoPoster filePath={filePath} />
+          <box absolute={{ left: 0, right: 0, top: 0, bottom: 40 }} center>
+            <VideoPlayFace />
+          </box>
         </box>
-      </box>
+      )}
     </col>
   );
 }

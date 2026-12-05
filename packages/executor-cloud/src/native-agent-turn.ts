@@ -1913,7 +1913,7 @@ const runNativeAgentTurnSignedIn = async (options: {
   claudeToolHost?: CloudClaudeToolHost;
   onStreamEvent?: (event: ClaudeStreamJsonEvent) => void;
   /** Told after each stream event; `read` gives the turn's settled steps so far (see `createNativeTranscript`). */
-  onSteps?: (read: () => AgentMessage[]) => void;
+  onSteps?: (read: (options: { openCall?: boolean }) => AgentMessage[]) => void;
   cancellation?: NativeTurnCancellation;
   inbox?: AgentInbox;
   quietEnd?: CloudClaudeQuietEnd;
@@ -2038,7 +2038,8 @@ const runNativeAgentTurnSignedIn = async (options: {
   const onStreamEvent = (event: ClaudeStreamJsonEvent) => {
     record.observe(event);
     options.onStreamEvent?.(event);
-    options.onSteps?.(() => record.steps());
+    // Only whole messages change the turn's steps, not partial-message events.
+    if (event.type === "assistant" || event.type === "user") options.onSteps?.((stepOptions) => record.steps(stepOptions));
   };
   const run = () =>
     runCloudClaude({

@@ -1,3 +1,4 @@
+import { trimmedTurnNote } from "./cloud-activity-protocol.js";
 import { stellaToolNameFromClaudeCode } from "@stella/contracts/claude-code-tool-names";
 import { isClaudeCodeApiErrorMessage } from "@stella/runtime/kernel/integrations/claude-code-session-runtime.js";
 import type { CloudExecutionSelection } from "@stella/contracts/agent-engine";
@@ -135,7 +136,7 @@ export const fitTurnToHistory = (turn: AgentMessage[], max: number): AgentMessag
   if (dropped === 0) return out as AgentMessage[];
   const note = {
     role: "user",
-    content: [{ type: "text", text: `[${dropped} earlier messages of this long turn were left out of its history to fit.]` }],
+    content: [{ type: "text", text: trimmedTurnNote(dropped) }],
     timestamp: (out[1] as { timestamp?: number } | undefined)?.timestamp ?? Date.now(),
   } as AgentMessage;
   return [out[0] as AgentMessage, note, ...(out.slice(1) as AgentMessage[])];
@@ -245,11 +246,14 @@ export const createNativeTranscript = (args: {
      * The turn so far as it will be recorded, its prompt first, without a last answer that may still grow: one that
      * ends in a tool call waits on that tool and is kept.
      */
-    steps(): AgentMessage[] {
+    steps(options: { openCall?: boolean } = {}): AgentMessage[] {
       const shown = messages.filter((message) => message.role !== "assistant" || (message.content as unknown as Block[]).length > 0);
       const last = shown.at(-1);
+      // A last answer is complete once something follows it. One ending in a tool call is kept when `openCall` (the
+      // stream has been quiet a while, so no parallel call is still coming): it waits on that tool.
       const growing =
-        last?.role === "assistant" && !(last.content as unknown as Block[]).some((part) => part.type === "toolCall");
+        last?.role === "assistant" &&
+        !(options.openCall === true && (last.content as unknown as Block[]).some((part) => part.type === "toolCall"));
       return [promptMessage, ...(growing ? shown.slice(0, -1) : shown)];
     },
     observe(event: Record<string, unknown>): void {

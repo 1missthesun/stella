@@ -9,6 +9,7 @@ import {
 } from "@stella/contracts/backend/agent-logs";
 import type { RpcResponse } from "@stella/contracts/backend/protocol";
 import { parseAuthoritativeAgentHistory } from "@stella/executor-cloud/agent-history";
+import { stepKey, TRIMMED_TURN_NOTE } from "@stella/executor-cloud/cloud-activity-protocol";
 import { ownerGateStub } from "../rpc-release.js";
 import { appendThreadMessages, type ThreadMessageInput } from "../thread-transcript.js";
 import { log } from "./shared/keys.js";
@@ -216,45 +217,37 @@ export const importAgentLogIntoThread = async (
   return imported;
 };
 
-/**
- * A step's identity within its turn, the same whether it is sent while the turn runs (`/api/cloud/steps`) or with
- * the whole turn after its state is saved, where ordinals can shift when a long turn is trimmed: an answer by its
- * response id, a tool result by its call, a message that arrived by when and its size, the prompt first, anything
- * else by its ordinal.
- */
-const stepKey = (message: ThreadMessageInput): string => {
-  if (message.ordinal === 0 && message.role === "user") return "0";
+/** The note a trimmed turn's history carries for the steps it left out, which the log holds whole. */
+const isTrimmedTurnNote = (message: ThreadMessageInput): boolean => {
+  if (message.role !== "user") return false;
   try {
-    const payload = JSON.parse(message.payloadJson) as { responseId?: unknown; toolCallId?: unknown; timestamp?: unknown };
-    // A message that reached the task during its turn: when it arrived, and its size.
-    if (message.role === "user" && typeof payload.timestamp === "number") {
-      return `u:${payload.timestamp}:${message.payloadJson.length}`;
-    }
-    if (message.role === "assistant" && typeof payload.responseId === "string" && payload.responseId) {
-      return `a:${payload.responseId}`;
-    }
-    if (message.role === "toolResult" && typeof payload.toolCallId === "string" && payload.toolCallId) {
-      return `r:${payload.toolCallId}`;
-    }
+    const content = (JSON.parse(message.payloadJson) as { content?: unknown }).content;
+    const text = Array.isArray(content) && content.length === 1 ? (content[0] as { text?: unknown }).text : undefined;
+    return typeof text === "string" && TRIMMED_TURN_NOTE.test(text);
   } catch {
-    // Keyed by its ordinal below.
+    return false;
   }
-  return `${message.ordinal}`;
 };
 
+/**
+ * Appends a turn's steps to the thread's log in Stella's cloud; whether they are all in it (a thread moved elsewhere
+ * counts, as its log is no longer this one's to write). Stops before each append once `signal` aborts.
+ */
 export const writeThreadToAgentLog = async (
   bridge: Pick<Bridge, "env">,
   turn: TurnRequest,
   messages: readonly ThreadMessageInput[],
-): Promise<void> => {
-  if (turn.kind !== "agent" || !turn.threadId || turn.agentRole === "orchestrator" || messages.length === 0) return;
+  signal?: AbortSignal,
+): Promise<boolean> => {
+  if (turn.kind !== "agent" || !turn.threadId || turn.agentRole === "orchestrator" || messages.length === 0) return true;
   const conversationId = turn.conversationId ?? turn.originConversationId;
-  if (!conversationId) return;
+  if (!conversationId) return true;
   const internal = internalOf(bridge.env, turn);
   const generation = turn.attemptGeneration ?? 1;
   const drafts: AgentLogRecordDraft[] = [];
   for (const message of messages) {
     if (message.role !== "user" && message.role !== "assistant" && message.role !== "toolResult") continue;
+    if (isTrimmedTurnNote(message)) continue;
     drafts.push({
       key: `${CLOUD_RECORD_PREFIX}${turn.turnId}:${generation}:${stepKey(message)}`,
       role: message.role,
@@ -270,6 +263,7 @@ export const writeThreadToAgentLog = async (
     let batchBytes = 0;
     const send = async () => {
       if (batch.length === 0) return;
+      signal?.throwIfAborted();
       await internal("agentLogs.cloudAppend", { threadId: turn.threadId, conversationId, records: batch });
       bytes += batchBytes;
       batch = [];
@@ -283,12 +277,15 @@ export const writeThreadToAgentLog = async (
     }
     await send();
     log("info", "agent_log_appended", { threadId: turn.threadId, records: drafts.length, bytes, ms: Date.now() - started });
+    return true;
   } catch (error) {
     const reason = (error as { reason?: unknown }).reason;
-    if (reason === AGENT_LOG_MOVED_REASON) return;
+    if (reason === AGENT_LOG_MOVED_REASON) return true;
+    if (signal?.aborted) return false;
     log("error", "agent_log_append_failed", {
       threadId: turn.threadId,
       message: error instanceof Error ? error.message : String(error),
     });
+    return false;
   }
 };

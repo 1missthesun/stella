@@ -1196,8 +1196,9 @@ const handleBrokerLocalRequest = async (
       if (body.conversationId !== turn.threadId || !Array.isArray(body.messages)) return brokerFailure(400);
       await host.assertTurnWritable(turn);
       signal.throwIfAborted();
-      await writeThreadToAgentLog(host, turn, body.messages as ThreadMessageInput[]);
-      return Response.json({ ok: true }, { headers: { "cache-control": "no-store" } });
+      // Not all written: the executor sends the same steps again (the log keeps one copy of each) before later ones.
+      const written = await writeThreadToAgentLog(host, turn, body.messages as ThreadMessageInput[], signal);
+      return Response.json({ ok: written }, { status: written ? 200 : 503, headers: { "cache-control": "no-store" } });
     }
     if (target.kind === "turn-event") {
       if (

@@ -9,6 +9,8 @@ export type TaskClip = {
   w: number;
   h: number;
   phone?: boolean;
+  /** A still to show before it plays, in the clip's folder (default poster.jpg). Comparisons show the finished result. Phone clips also need <name>-phone.jpg, cut from clip-phone.mp4. */
+  poster?: string;
 };
 
 export const TASK_CLIPS = {

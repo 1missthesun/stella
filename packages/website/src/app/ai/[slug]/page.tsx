@@ -2,7 +2,6 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { DownloadButton, HeroAlso } from "@/components/download-button";
-import { TaskClips } from "@/components/task-clip";
 import { Backdrop } from "@/components/landing/backdrop";
 import { Finale } from "@/components/landing/closing";
 import { LandingFooter } from "@/components/landing/landing-footer";
@@ -19,8 +18,8 @@ import {
   type AnswerPage as AnswerPageData,
 } from "@/lib/answers";
 import { getSiteUrl } from "@/lib/site-url";
-import { CLIP_SETS } from "@/lib/task-clips";
 import a from "./answer.module.css";
+import { CompareAnswerPage } from "./compare-page";
 import { ModelAnswerPage } from "./model-page";
 import { PlanMatrix } from "./plan-matrix";
 import { SelfChangeProof } from "./self-change-proof";
@@ -192,9 +191,11 @@ export default async function AnswerPage({
       <main>
         {page.demo ? (
           <ModelAnswerPage page={page} />
+        ) : page.kind === "compare" ? (
+          <CompareAnswerPage page={page} />
         ) : (
           <>
-        <section className={a.hero} data-tone="light" data-bg="#ffffff" aria-labelledby="answer-title" data-clip={page.kind === "compare" ? "" : undefined}>
+        <section className={a.hero} data-tone="light" data-bg="#ffffff" aria-labelledby="answer-title">
           <h1 id="answer-title" className={a.title} data-long={page.headline.length > 34 ? "" : undefined}>
             {page.headline}
           </h1>
@@ -202,7 +203,6 @@ export default async function AnswerPage({
             <DownloadButton desktopOnly={page.desktopOnly ?? false} />
             {page.compare ? <HeroAlso href="#side-by-side">Side by side</HeroAlso> : null}
           </div>
-          {page.kind === "compare" ? <TaskClips clips={CLIP_SETS.compare} className={a.heroClip} /> : null}
         </section>
 
         <section className={a.short} data-tone="light" data-bg="#ffffff" aria-labelledby="short-title">
@@ -216,12 +216,11 @@ export default async function AnswerPage({
 
         {page.visual === "change-card" ? <SelfChangeProof /> : null}
 
-        {page.kind === "compare" ? <Points page={page} /> : null}
         <Compare page={page} />
         {page.planMatrix ? <PlanMatrix /> : null}
         <Steps page={page} />
 
-        {page.kind === "compare" ? null : <Points page={page} />}
+        <Points page={page} />
 
         <section className={a.qa} data-tone="light" data-bg="#ffffff" aria-labelledby="answer-questions">
           <h2 id="answer-questions" className={a.qaTitle}>

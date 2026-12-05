@@ -206,7 +206,11 @@ export const ANSWER_PAGES: AnswerPage[] = [
       "Same ChatGPT plan, two apps. OpenAI’s has Chat, Work and Codex on Mac and Windows, and Sites for apps you publish. Stella also runs on Linux, switches to Claude or Gemini, and makes small apps that stay on your computer.",
     compare: {
       them: "ChatGPT app",
-      proof: { ...appClip("textexpander", "Recorded in Stella: the Support Replies app Stella made. Type ;refund, fill in the order number and ETA, and copy the finished reply. The wait while Stella made the app is cut."), poster: "result.jpg" },
+      proof: {
+        ...TASK_CLIPS.chatgptPlan,
+        poster: "result.jpg",
+        caption: "Recorded in Stella: tap ChatGPT, finish OpenAI’s sign-in in your browser, and Stella runs on your ChatGPT plan. Asked which model it’s on, it answers gpt-6.2-sol. The browser step is cut.",
+      },
       rows: [
         { label: "Your ChatGPT plan", stella: "Yes. Sign in with ChatGPT and Stella runs on your plan.", them: "Yes" },
         { label: "Which AI it runs on", stella: "ChatGPT, Claude, Gemini, your own API keys or local models", them: "OpenAI’s models" },
@@ -219,8 +223,8 @@ export const ANSWER_PAGES: AnswerPage[] = [
         "You want to publish small sites with Sites, or run Codex Cloud while your computer sleeps.",
       ],
       stellaBetter: [
-        "You want small tools of your own, like the reply app above, kept on your computer.",
-        "You’re on Linux, or want Claude and Gemini in the same app.",
+        "You want your ChatGPT plan in an app that also runs on Linux and switches to Claude or Gemini.",
+        "You want small tools of your own, kept on your computer.",
       ],
       checked: CHECKED_DEC2,
       sources: [
@@ -683,9 +687,9 @@ export const ANSWER_PAGES: AnswerPage[] = [
       them: "Perplexity Teammates",
       pickThem: "Pick Perplexity Teammates if",
       proof: {
-        ...GUIDE_CLIPS["files-folders/merge-pdf-files"],
+        ...TASK_CLIPS.invoiceWatch,
         poster: "result.jpg",
-        caption: "Recorded in Stella: five PDFs in a local folder, combined into one packet in the order asked, in 40 seconds. A one-off task, not a schedule.",
+        caption: "Recorded in Stella: one ask sets up a watch that checks Downloads/Invoices every five minutes on this computer. A new invoice PDF lands, and the next check adds its date, vendor and total to Invoices.xlsx. Waits are cut; the invoices are made up.",
       },
       visual: {
         kind: "cost",
@@ -709,7 +713,7 @@ export const ANSWER_PAGES: AnswerPage[] = [
       ],
       stellaBetter: [
         "You already pay for ChatGPT, Claude or Gemini and don’t want a $200 plan on top.",
-        "You want jobs done on your own computer, on Windows and Linux too.",
+        "You want scheduled jobs on your own computer, like the invoice watch above, on Windows and Linux too.",
       ],
       checked: CHECKED_DEC5,
       sources: [

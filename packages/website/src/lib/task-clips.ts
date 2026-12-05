@@ -28,6 +28,20 @@ export const TASK_CLIPS = {
     h: 960,
     phone: true,
   },
+  chatgptPlan: {
+    id: "chatgpt-plan",
+    caption: "Sign in with the ChatGPT plan you already pay for, then ask.",
+    w: 1280,
+    h: 960,
+    phone: true,
+  },
+  invoiceWatch: {
+    id: "invoice-watch",
+    caption: "A watch that adds each new invoice PDF to a spreadsheet, every five minutes.",
+    w: 1280,
+    h: 960,
+    phone: true,
+  },
   self: {
     id: "self-modification",
     caption: "Stella changes its own app when you ask. Keep it or undo it.",

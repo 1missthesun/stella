@@ -1,5 +1,6 @@
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { MediaAsset } from "@stella/contracts/desktop/display-payload";
+import { chatAttachmentDisplayName } from "@stella/contracts/chat-attachments";
 import { displayTabs } from "@/features/workspace-display/tab-store";
 import { fileViewer } from "@/features/workspace-display/file-viewer-store";
 import type { DisplayTabKind } from "@/features/workspace-display/types";
@@ -392,6 +393,12 @@ function VideoView({ filePath }: { filePath: string }) {
   );
 }
 
+/** What the system's media controls show for a clip: its name as the person gave it (a chat upload's stored name drops its hash prefix), without the extension. */
+const audioTitleOf = (filePath: string): string => {
+  const name = chatAttachmentDisplayName(filePath.replace(/\\/gu, "/"));
+  return name.replace(/\.[^.]+$/u, "") || name;
+};
+
 function AudioView({ filePath }: { filePath: string }) {
   const t = useT();
   const { url, failure: loadFailure } = useMediaStream(filePath, "audio file");
@@ -405,7 +412,7 @@ function AudioView({ filePath }: { filePath: string }) {
       {failure ? (
         <EmptyState motif="unavailable" size="compact" title={t("shell.display.media.audioUnavailable")} body={failure} />
       ) : url ? (
-        <AudioPlayer key={url} id={id} src={remote ?? filePath} onError={onError} nowPlaying={{ title: filenameOf(filePath).replace(/\.[^.]+$/u, "") || filenameOf(filePath) }} />
+        <AudioPlayer key={url} id={id} src={remote ?? filePath} onError={onError} nowPlaying={{ title: audioTitleOf(filePath) }} />
       ) : null}
     </col>
   );

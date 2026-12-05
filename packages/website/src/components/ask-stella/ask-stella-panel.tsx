@@ -1,6 +1,6 @@
 "use client";
 
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type AnimationEvent, type KeyboardEvent, type MouseEvent, type RefObject } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type AnimationEvent, type KeyboardEvent, type MouseEvent } from "react";
 import { DownloadButton, usePlatform } from "@/components/download-button";
 import { isPhonePlatform } from "@/lib/platform";
 import { Rich, manrope } from "@/components/stella-demo/demo-view";
@@ -192,7 +192,8 @@ const Row = memo(function Row({ item, gap, fresh, onPopped }: { item: Shown; gap
 const GREETING_ITEM: Shown = { kind: "assistant", id: "greeting", key: "greeting", text: GREETING };
 
 /** On a phone the sheet fits the visible viewport, so the keyboard never covers the composer. */
-function useVisualViewportFit(panel: RefObject<HTMLDivElement | null>) {
+function useVisualViewportFit() {
+  const panel = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const root = panel.current?.parentElement;
     const vv = window.visualViewport;
@@ -221,7 +222,8 @@ function useVisualViewportFit(panel: RefObject<HTMLDivElement | null>) {
       root.style.removeProperty("height");
       root.style.removeProperty("bottom");
     };
-  }, [panel]);
+  }, []);
+  return panel;
 }
 
 export default function AskStellaPanel({ onClose, closing = false }: { onClose: () => void; closing?: boolean }) {
@@ -229,17 +231,12 @@ export default function AskStellaPanel({ onClose, closing = false }: { onClose: 
   const [draft, setDraft] = useState("");
   /** Messages just sent, drawn at once, until the engine has them in the chat. */
   const [pending, setPending] = useState<Pending[]>([]);
-  const panel = useRef<HTMLDivElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const column = useRef<HTMLDivElement>(null);
-  const field = useRef<HTMLTextAreaElement>(null);
-  const form = useRef<HTMLDivElement>(null);
-  const shell = useRef<HTMLDivElement>(null);
-  const shellContent = useRef<HTMLDivElement>(null);
   const shown = useRef(0);
   const scroll = useFollowScroll(scroller, column);
-  const expanded = useComposerShell(field, form, shell, shellContent, draft);
-  useVisualViewportFit(panel);
+  const { field, form, shell, content: shellContent } = useComposerShell(draft);
+  const panel = useVisualViewportFit();
 
   useEffect(() => {
     // A phone's keyboard would cover half the sheet before the visitor has read it.
@@ -249,34 +246,46 @@ export default function AskStellaPanel({ onClose, closing = false }: { onClose: 
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  }, [onClose, field]);
 
   const engineUsers = useMemo(() => state.items.filter((item) => item.kind === "user").map((item) => item.text), [state.items]);
   // Worked out in render, so a message the engine has just placed is never drawn twice for a frame.
   const livePending = useMemo(() => unplaced(pending, engineUsers), [pending, engineUsers]);
-  useEffect(() => {
-    if (livePending.length !== pending.length) setPending(livePending);
-  }, [livePending, pending.length]);
+  // The ones it has placed are let go in the same render.
+  if (livePending !== pending) setPending(livePending);
 
   // Rows hold the order they first appeared in, as the desktop chat does (`keepRepliesBelowQueuedMessages`):
   // a message sent while Stella was answering stays where it was drawn, and that reply lands below it,
   // though the engine records the reply first.
-  const appeared = useRef(new Map<string, number>());
-  const rows = useMemo<Shown[]>(() => {
+  const [appeared, setAppeared] = useState<ReadonlyMap<string, number>>(() => new Map());
+  const unordered = useMemo<Shown[]>(() => {
     const list = keyed(state.items);
     livePending.forEach((sent, i) => list.push({ kind: "user", id: `pending-${sent.id}`, key: `user-${engineUsers.length + i}`, text: sent.text }));
-    const order = appeared.current;
-    for (const row of list) if (!order.has(row.key)) order.set(row.key, order.size);
-    return list.map((row, i) => ({ row, i })).sort((a, b) => order.get(a.row.key)! - order.get(b.row.key)! || a.i - b.i).map(({ row }) => row);
+    return list;
   }, [state.items, livePending, engineUsers.length]);
+  const order = useMemo(() => {
+    let next: Map<string, number> | null = null;
+    for (const row of unordered) {
+      const known = next ?? appeared;
+      if (known.has(row.key)) continue;
+      next ??= new Map(appeared);
+      next.set(row.key, next.size);
+    }
+    return next ?? appeared;
+  }, [unordered, appeared]);
+  if (order !== appeared) setAppeared(order);
+  const rows = useMemo(
+    () => unordered.map((row, i) => ({ row, i })).sort((a, b) => order.get(a.row.key)! - order.get(b.row.key)! || a.i - b.i).map(({ row }) => row),
+    [unordered, order],
+  );
 
-  // Rows already there when the chat opens (or loads back in) appear as they are; rows that arrive pop in.
+  // Rows already there when the chat opens (or loads back in) appear as they are; rows that arrive pop in once.
   const ready = engine !== null;
-  const initial = useRef<Set<string> | null>(null);
-  const popped = useRef(new Set<string>());
-  if (ready && initial.current === null) initial.current = new Set(rows.map((row) => row.key));
-  const onPopped = useCallback((key: string) => void popped.current.add(key), []);
-  const isFresh = (key: string) => initial.current !== null && !initial.current.has(key) && !popped.current.has(key);
+  const [initial, setInitial] = useState<ReadonlySet<string> | null>(null);
+  const [popped, setPopped] = useState<ReadonlySet<string>>(() => new Set());
+  if (ready && initial === null) setInitial(new Set(rows.map((row) => row.key)));
+  const onPopped = useCallback((key: string) => setPopped((done) => (done.has(key) ? done : new Set(done).add(key))), []);
+  const isFresh = (key: string) => initial !== null && !initial.has(key) && !popped.has(key);
 
   // The chat opens at its end, with no glide.
   useLayoutEffect(() => {
@@ -321,13 +330,13 @@ export default function AskStellaPanel({ onClose, closing = false }: { onClose: 
   const reset = useCallback(() => {
     if (!engine) return;
     // A new chat: everything in it arrives fresh.
-    initial.current = new Set();
-    popped.current.clear();
-    appeared.current.clear();
+    setInitial(new Set());
+    setPopped(new Set());
+    setAppeared(new Map());
     setPending([]);
     void engine.reset();
     field.current?.focus({ preventScroll: true });
-  }, [engine]);
+  }, [engine, field]);
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
@@ -408,9 +417,9 @@ export default function AskStellaPanel({ onClose, closing = false }: { onClose: 
             send(draft);
           }}
         >
-          <div ref={shell} className={`composer-shell ${styles.shell}`} data-expanded={expanded ? "" : undefined}>
+          <div ref={shell} className={`composer-shell ${styles.shell}`}>
             <div ref={shellContent} className="composer-shell-content">
-              <div ref={form} className={`composer-form${expanded ? " expanded" : ""}`}>
+              <div ref={form} className="composer-form">
                 <div className="composer-model-mention-field">
                   <textarea
                     ref={field}

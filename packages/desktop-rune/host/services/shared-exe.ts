@@ -233,16 +233,26 @@ async function runSharedExeBuild(reason: string): Promise<void> {
   building = true;
   const startedAt = Date.now();
   try {
-    const child = spawn(bun, [script], { cwd: REPO_ROOT, stdio: ["ignore", "ignore", "pipe"], env: { ...process.env, STELLA_BUN_PATH: bun }, windowsHide: true });
+    const child = spawn(bun, [script], { cwd: REPO_ROOT, stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, STELLA_BUN_PATH: bun }, windowsHide: true });
     try { if (child.pid) setPriority(child.pid, 10); } catch {}
     let err = "";
     child.stderr?.on("data", (chunk) => { if (err.length < 4000) err += chunk; });
+    let out = "";
+    child.stdout?.on("data", (chunk) => { out = (out + chunk).slice(-2000); });
     const code = await new Promise<number | null>((resolve) => {
-      child.once("exit", (exitCode) => resolve(exitCode));
+      child.once("close", (exitCode) => resolve(exitCode)); // after its output is read
       child.once("error", () => resolve(null));
     });
     const now = readSharedExeRecord(REPO_ROOT);
-    console.error(`[host] one executable ${code === 0 && hostPartCurrent(REPO_ROOT, now) ? `built (${now?.file})` : `not built (exit ${code})${err ? `: ${err.trim().slice(-400)}` : ""}`} for ${reason} in ${Date.now() - startedAt} ms`);
+    // Exit 0 without a current host part: the builder skipped, and says why ("busy": another build, the
+    // worker's own, holds the lock and makes the host part).
+    const skipped = /not built: (\S+)/.exec(out)?.[1];
+    const outcome =
+      code !== 0 ? `not built (exit ${code})${err ? `: ${err.trim().slice(-400)}` : ""}`
+      : hostPartCurrent(REPO_ROOT, now) ? `built (${now?.file})`
+      : skipped === "busy" ? "left to the build in progress"
+      : `skipped (${skipped ?? "nothing to build"})`;
+    console.error(`[host] one executable ${outcome} for ${reason} in ${Date.now() - startedAt} ms`);
   } finally {
     building = false;
   }

@@ -12,6 +12,9 @@ export const stellaHostKind = (): StellaHostKind => {
 
 export const isWebsiteHost = (): boolean => stellaHostKind() === "website";
 
+/** The phone app (Mobile Rune), which runs this UI as a web build. */
+export const isMobileRuneHost = (): boolean => mobileRuneBuild;
+
 const browserCanSelectSpeaker = (): boolean =>
   typeof HTMLMediaElement !== "undefined" &&
   "setSinkId" in HTMLMediaElement.prototype;

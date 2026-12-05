@@ -25,7 +25,6 @@ const en = {
   units: "UNITS",
   active: "ACTIVE",
   working: "WORKING",
-  hold: "HOLD",
   done: "DONE",
   noUnits: "NO UNITS DEPLOYED",
   log: "TRANSMISSION LOG",

@@ -34,7 +34,6 @@ const sharedAcrossWindows = (changes: UiStateChanges): UiStateChanges =>
 const KEPT_AFTER_CRASH = new Set([
   "composer.owner",
   "composer.tabs",
-  "composer-inbox-seen-ids",
   "chat.attachmentsExpanded",
   "showStella.hintsShown",
   "settings.tab",

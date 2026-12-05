@@ -4,7 +4,7 @@ import {
 } from "@stella/contracts/stella-usage-limit";
 import type { OwnerKeks } from "./secret-rotation.js";
 import type { AgentMessage } from "@stella/runtime/kernel/agent-core/types.js";
-import { formatMessageRefTag } from "@stella/contracts/reply-refs";
+import { formatMessageRefTag, splitReplyRefs } from "@stella/contracts/reply-refs";
 import {
   parseSafeguardBlockInfo,
   type SafeguardBlockInfo,
@@ -2512,6 +2512,63 @@ export class Journal {
       if (text) return { text: text.slice(0, maxChars), role: row.role ?? "" };
     }
     return null;
+  }
+
+  /**
+   * Stella's turns between `since` and `until` that the user didn't start (a task report, message or
+   * scheduled run came in hidden), and how many of those posted text the user sees (a reply that is only
+   * `<no-reply/>` or a reaction posts nothing).
+   */
+  backgroundTurnsBetween(since: number, until: number, limit = 5_000): { background: number; posted: number } {
+    const rows = this.sql
+      .exec<{ kind: string; turn_id: string; role: string | null; hidden: number; lane: string | null; payload_json: string; spill_key: string | null }>(
+        `SELECT kind, turn_id, role, hidden, lane, payload_json, spill_key FROM journal
+          WHERE ((kind = 'message' AND role IN ('user', 'assistant')) OR (kind = 'turn' AND lane IS NOT NULL))
+            AND created_at > ? AND created_at <= ?
+          ORDER BY seq ASC LIMIT ?`,
+        since,
+        until,
+        limit,
+      )
+      .toArray();
+    const turns = new Map<string, { woke: boolean; hiddenInput: boolean; userInput: boolean; posted: boolean }>();
+    for (const row of rows) {
+      let turn = turns.get(row.turn_id);
+      if (!turn) turns.set(row.turn_id, (turn = { woke: false, hiddenInput: false, userInput: false, posted: false }));
+      if (row.kind === "turn") {
+        // A task's report or message, or a scheduled run, woke Stella here.
+        if (row.lane !== "chat") turn.woke = true;
+        continue;
+      }
+      if (row.role === "user") {
+        if (row.hidden) turn.hiddenInput = true;
+        else turn.userInput = true;
+        continue;
+      }
+      if (row.hidden || turn.posted) continue;
+      // A reply too big to keep inline was long text: posted.
+      if (row.spill_key) {
+        turn.posted = true;
+        continue;
+      }
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(this.decodePayload(row.payload_json));
+      } catch {
+        continue;
+      }
+      if (splitReplyRefs(extractMessageText(parsed)).text.trim()) turn.posted = true;
+    }
+    let background = 0;
+    let posted = 0;
+    for (const turn of turns.values()) {
+      // A turn answering the user is neither held nor told: only what they didn't start counts (a
+      // computer's turns arrive as chat turns, where what came in hidden is what the user didn't send).
+      if (!turn.woke && (!turn.hiddenInput || turn.userInput)) continue;
+      background += 1;
+      if (turn.posted) posted += 1;
+    }
+    return { background, posted };
   }
 
   hotStats(): { rows: number; bytes: number; tokens: number } {

@@ -250,9 +250,6 @@ const createHost = (): ToolHost => {
         if (!body.ok) throw new Error(body.error);
         return { steps: body.steps };
       },
-      board: async () => {
-        throw new Error("The board is Stella's.");
-      },
     },
     agentHistoryQuery: async (args) => {
       const turn = live("history");

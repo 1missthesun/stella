@@ -112,7 +112,6 @@ export const surfaces: NonNullable<LookDefinition["surfaces"]> = {
   "composer.control": (props, { t, variant }) => {
     const k = kit(t);
     if (variant === "add") return { props: { fx: undefined, fill: k.p.tiles[0], border: undefined, shadows: k.tileLips[0], pressScale: 0.88, pressMotion: SQUASH } };
-    if (variant === "inbox") return { props: { fx: undefined, fill: k.p.tiles[2], border: undefined, radius: 14, shadows: k.tileLips[2], pressScale: 0.88, pressMotion: SQUASH } };
     if (variant === "send") return { props: { shadows: k.tealLip, pressScale: 0.86, pressMotion: SQUASH } };
     if (variant === "scroll") return { props: { fx: undefined, fill: k.p.cream, border: k.p.lip, borderWidth: 2, shadows: k.lipSmall, pressScale: 0.88, pressMotion: SQUASH, enter: BLOOM, exit: "fade" } };
     if (typeof props.id === "string" && props.id.startsWith("composer-add")) return { props: { fill: k.p.tiles[0], hoverFill: k.p.tiles[0], shadows: k.tileLips[0], pressScale: 0.86, pressMotion: SQUASH } };

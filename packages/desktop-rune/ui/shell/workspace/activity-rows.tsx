@@ -43,10 +43,8 @@ export type ActivityScale = {
   /** Space above a section label after the first, and under it. */
   sectionMt: number;
   sectionMb: number;
-  /** The board's own padding inside the menu. */
+  /** The list's own padding inside the menu. */
   pad: { top: number; x: number; bottom: number };
-  /** A row's dismiss control shows under the pointer (its slot is always kept); on a touch screen it always shows. */
-  hoverControls: boolean;
 };
 
 export const ACTIVITY_SCALE = {
@@ -72,7 +70,6 @@ export const ACTIVITY_SCALE = {
     sectionMt: 12,
     sectionMb: 3,
     pad: { top: 12, x: 14, bottom: 14 },
-    hoverControls: true,
   },
   // 20% wider and 10% taller than `compact`, each size a step up.
   desktop: {
@@ -97,7 +94,6 @@ export const ACTIVITY_SCALE = {
     sectionMt: 14,
     sectionMb: 4,
     pad: { top: 12, x: 14, bottom: 14 },
-    hoverControls: true,
   },
   // The phone's menu (mobile-rune StatusPill), still a floating glass menu: the screen's width less
   // 8 pt a side, 10% taller than before at most, with the React Native activity sheet's row and text
@@ -125,7 +121,6 @@ export const ACTIVITY_SCALE = {
     sectionMt: 12,
     sectionMb: 1,
     pad: { top: 12, x: 10, bottom: 12 },
-    hoverControls: false,
   },
 } as const satisfies Record<string, ActivityScale>;
 

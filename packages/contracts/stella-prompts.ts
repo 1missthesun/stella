@@ -27,6 +27,7 @@ export type StellaPromptRenderContext = Readonly<{
 export const STELLA_PROMPT_FENCE_TOOLS = [
   "TaskCreate",
   "ask_user",
+  // No longer a tool; kept so a prompt an older backend serves still renders its board fences.
   "board",
   "code",
   "history",

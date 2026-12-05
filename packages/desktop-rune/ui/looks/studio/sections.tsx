@@ -47,7 +47,7 @@ const RAIL_SCALE: ActivityScale = {
   pad: { top: 0, x: 8, bottom: 2 },
 };
 
-/** Running and recent tasks: the activity board's own Working and Done, so a row unfolds its steps and opens its task exactly as the board does. */
+/** The running tasks: Activity's own rows, so a row unfolds its steps and opens its task exactly as Activity does. */
 export const TasksList = memo(function TasksList({ any }: { any: boolean }) {
   const words = useLookText(WORDS);
   if (!any) return <QuietLine id="studio-tasks-empty">{words.nothingRunning}</QuietLine>;

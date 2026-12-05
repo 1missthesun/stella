@@ -25,28 +25,34 @@ import { useDocumentVisible } from "@/shared/hooks/use-document-visible";
 import { openIndexedView } from "../apps/open-indexed-view";
 import { useIndexedViews, viewKindOf } from "../apps/view-kind";
 import { useMinimizedTray } from "../shell/dock/minimized-tray-store";
-import { useActivityBoard } from "../shell/workspace/ActivityBoard";
-import { hiddenTaskIds, useBoardDismissals } from "../shell/workspace/board-dismissals";
+import { useActivity } from "../shell/workspace/ActivityParts";
 
 const RECENTLY_DONE_MS = 30 * 60 * 1000;
 
-/** What the Tasks section counts and whether it has anything to list: the board's topics and the conversation's own task rows. */
+/** What the Tasks section counts and whether it has anything to list: the conversation's running tasks (paused and waiting ones too). */
 export function useTasksSummary(): { running: number; any: boolean } {
   const chat = useChatRuntime();
   const conversationId = useUiState().state.conversationId;
   const tasks = chat.conversation.tasks;
-  const board = useActivityBoard(conversationId, tasks);
-  const dismissals = useBoardDismissals();
+  const running = useActivity(conversationId, tasks).workingEntries.length;
+  const any = useMemo(() => deriveTopLevelActivityTasks(tasks).some((task) => task.status === "running"), [tasks]);
+  return { running, any };
+}
+
+export type DoneTask = { id: string; title: string; at: number };
+
+/** The conversation's tasks that finished well in the last half hour, newest first: what a look ticks off or stamps. */
+export function useRecentlyDoneTasks(): DoneTask[] {
+  const tasks = useChatRuntime().conversation.tasks;
   const now = useMinute();
-  return useMemo(() => {
-    void dismissals;
-    const hidden = conversationId ? hiddenTaskIds(conversationId) : new Set<string>();
-    const rows = deriveTopLevelActivityTasks(tasks).some(
-      (task) => !hidden.has(task.id) && (task.status === "running" || now - (task.completedAtMs ?? now) <= RECENTLY_DONE_MS),
-    );
-    const shown = board.board.working.length + board.board.done.length + board.board.earlierDone.length;
-    return { running: board.workingEntries.length, any: rows || shown > 0 };
-  }, [board, conversationId, dismissals, now, tasks]);
+  return useMemo(
+    () =>
+      deriveTopLevelActivityTasks(tasks)
+        .filter((task) => task.status === "completed" && task.completedAtMs !== undefined && now - task.completedAtMs <= RECENTLY_DONE_MS)
+        .map((task) => ({ id: task.id, title: task.description.trim() || task.agentType || "Task", at: task.completedAtMs! }))
+        .sort((a, b) => b.at - a.at),
+    [now, tasks],
+  );
 }
 
 export type AppRow = { key: string; title: string; icon: string | null; lit: boolean; open: () => void };

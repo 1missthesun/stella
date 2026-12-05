@@ -11,7 +11,7 @@ import { useMenuTriggerPress } from "../../kit/menu-switch";
 import { look, useTokens } from "../../theme";
 import { chromeGlass, GlassSheen } from "../glass";
 import { ActivityOverview } from "../sidebar-sections/HomeSection";
-import { useActivityBoard } from "../workspace/ActivityBoard";
+import { useActivity } from "../workspace/ActivityParts";
 import { ACTIVITY_SCALE, ActivityScaleScope, activityMenuSize } from "../workspace/activity-rows";
 import { Panel } from "./chrome";
 import { stellaBubbleMenu } from "./stella-bubble-menu";
@@ -117,14 +117,14 @@ const StellaBubblePopover = memo(function StellaBubblePopover() {
 });
 
 /**
- * The Stella bubble counts the running rows of its Working and Done popover.
+ * The Stella bubble counts the running rows of its Progress popover.
  * Trigger and popover are memoized separately so chat/task updates that keep `runningCount`
  * unchanged never cascade through the bubble surface or popover chrome.
  */
 export const ShellTopBarStellaBubble = memo(function ShellTopBarStellaBubble() {
   const { state: uiState } = useUiState();
   const chat = useChatRuntime();
-  const runningCount = useActivityBoard(uiState.conversationId, chat.conversation.tasks).workingEntries.length;
+  const runningCount = useActivity(uiState.conversationId, chat.conversation.tasks).workingEntries.length;
   const voiceActive = Boolean(uiState.isVoiceRtcActive);
 
   return (

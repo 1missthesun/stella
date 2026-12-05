@@ -1414,6 +1414,7 @@ export const piPlacedChat = async (
     prompt: run.userPrompt,
     content,
     visible: true,
+    ...(run.scheduled ? { background: true } : {}),
     ...(run.scheduled || run.handoff ? {} : { steers: true }),
     placementRunId: run.placementRunId,
     ...(run.handoff && run.model ? { model: run.model } : {}),

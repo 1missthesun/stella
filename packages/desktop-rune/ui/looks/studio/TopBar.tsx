@@ -8,7 +8,7 @@ import { useMenuTriggerPress } from "../../kit/menu-switch";
 import { StellaCharacter } from "../../kit/StellaCharacter";
 import { STELLA_OPTIONS_MENU_W, StellaOptionsMenuBody } from "../../shell/dock/StellaOptionsMenu";
 import { Panel } from "../../shell/topbar/chrome";
-import { useActivityBoard } from "../../shell/workspace/ActivityBoard";
+import { useActivity } from "../../shell/workspace/ActivityParts";
 import { look, useTokens } from "../../theme";
 import { useLookText } from "../seams";
 import type { TopBarParts } from "../types";
@@ -36,7 +36,7 @@ const RailHeading = memo(function RailHeading() {
   const lead = strip ? 8 : 6;
   const { state } = useUiState();
   const chat = useChatRuntime();
-  const running = useActivityBoard(state.conversationId, chat.conversation.tasks).workingEntries.length;
+  const running = useActivity(state.conversationId, chat.conversation.tasks).workingEntries.length;
   const windowVisible = useDocumentVisible();
   const [open, setOpen] = useState(false);
   const close = useCallback(() => setOpen(false), []);

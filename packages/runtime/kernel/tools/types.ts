@@ -189,7 +189,7 @@ export type ToolHostOptions = {
   shootView?: import("./defs/view.js").ViewShooter;
   /** The chat a cloud task's views belong to (its tools otherwise name its own thread). */
   viewConversationId?: string;
-  /** Where the host can't write a task's steps or the board through a Stella Cloud session (the cloud sandbox). */
+  /** Where the host can't write a task's steps through a Stella Cloud session (the cloud sandbox). */
   activityWriter?: import("./defs/activity.js").ActivityWriter;
   codeConnectClient?: import("../connectors/connect-service.js").ReplConnectClient;
   codeHistoryQuery?: (

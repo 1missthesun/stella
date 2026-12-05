@@ -28,7 +28,6 @@ import { ComposerContextRow } from "./ComposerContextRow";
 import { ComposerLeadRow } from "./ComposerLeadRow";
 import type { AssistantReplyPeekProps } from "./AssistantReplyPeek";
 import { ComposerAddMenu } from "./ComposerAddMenu";
-import { COMPOSER_INBOX_SIZE, ComposerInboxButton } from "./ComposerActivityRow";
 import { ComposerMicButton, ComposerRealtimeVoiceButton, ComposerSubmitButton, ComposerTextarea } from "./ComposerPrimitives";
 import { ScreenshotPreviewOverlay, useScreenshotPreview } from "./ScreenshotPreview";
 import { BrowserAttachmentTray } from "./BrowserAttachmentTray";
@@ -675,9 +674,6 @@ function ComposerImpl({
     <col w="full" shrink={false} align="center" justify="end" {...column} onSize={onColumnSize}>
       <ComposerLeadRow replyPeek={replyPeek} maxW={shellMaxW} />
       <row w="full" maxW={shellMaxW} align="end" gap={10}>
-        <box key="outer-inbox" shrink={false} pb={(MIN_COMPOSER_SHELL_HEIGHT - COMPOSER_INBOX_SIZE) / 2}>
-          <ComposerInboxButton />
-        </box>
         <Surface slot="composer" as="col"
           id={COMPOSER_GLASS_ID}
           grow={1}

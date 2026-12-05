@@ -9,10 +9,6 @@ import { area, draw, hatch, nib, noise, rng, type Pt } from "./rough";
 const ABOVE = 13;
 const BELOW = 44;
 const SHADE = 7;
-/** The inbox button and the gap after it, which the composer's row begins with. */
-const ROW_LEAD = 50;
-/** From the inbox button's top to the composer's foot: the button, centred on the composer at its smallest. */
-const INBOX_FOOT = 43;
 
 function torn(p: Page, w: number, h: number): VectorPath[] {
   const rand = rng(23);
@@ -72,16 +68,16 @@ export function WritingLine({ p }: { p: Page }) {
 
 /**
  * The composer as a strip of lighter paper torn across its top and running off the foot of the
- * page. It is laid from under the inbox button, the first thing in the composer's row, so the
- * whole row stands on it. In a narrow window it runs from the binding to the far edge.
+ * page, laid under the composer's own surface. In a narrow window it runs from the binding to the
+ * far edge.
  */
 export function Strip({ p }: { p: Page }) {
   const size = useSyncExternalStore(watch, () => foot);
   const narrow = useNarrowFoot();
   const lead = narrow ? 12 : 24;
-  const w = size ? lead + ROW_LEAD + size.w + (narrow ? 40 : 24) : 0;
+  const w = size ? lead + size.w + (narrow ? 40 : 24) : 0;
   const h = size ? size.h + ABOVE + BELOW : 0;
   const paths = useMemo(() => (size ? torn(p, w, h) : []), [p, w, h, size]);
   if (!size) return null;
-  return <vector absolute={{ left: -lead, top: INBOX_FOOT - size.h - ABOVE }} w={w + SHADE} h={h} viewBox={[w + SHADE, h]} paths={paths} cache inert noLook enter="none" />;
+  return <vector absolute={{ left: -lead, top: -ABOVE }} w={w + SHADE} h={h} viewBox={[w + SHADE, h]} paths={paths} cache inert noLook enter="none" />;
 }

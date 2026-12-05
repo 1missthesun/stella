@@ -1,6 +1,7 @@
 import { journalPromptMetadata } from "@stella/contracts/pasted-text";
 import { modelUnavailableNotice } from "@stella/contracts/gateway/model-unavailable";
-import { boardContextBlock, type ActivitySnapshot } from "@stella/contracts/backend/activity";
+import { presenceAwayLine, type UserPresence } from "@stella/contracts/backend/presence";
+import { wrapSystemReminder } from "@stella/contracts/system-reminders";
 import {
   BILLING_UNAVAILABLE_CODE,
   BILLING_UNAVAILABLE_MESSAGE,
@@ -960,7 +961,7 @@ export abstract class OrchestratorRunTurn extends OrchestratorCliTurn {
     const { turn, turnCancellation, executionSignal, assertExactTurnActive } =
       args;
     const slackTurn = isSlackConversationId(turn.conversationId);
-    const [home, canonicalPrompts, destinations, pi, emailAccounts, emotes, board] = await Promise.all([
+    const [home, canonicalPrompts, destinations, pi, emailAccounts, emotes, presence] = await Promise.all([
       args.homeWork,
       args.canonicalPromptsWork,
       args.destinationsWork,
@@ -984,11 +985,13 @@ export abstract class OrchestratorRunTurn extends OrchestratorCliTurn {
               ),
             ),
           ),
-      slackTurn
+      // A turn the user didn't start (a task's report or message, a scheduled run) says how long
+      // they've been away, as a desktop's does.
+      slackTurn || turn.lane === "chat"
         ? undefined
         : this.ownerGate(turn.ownerId)
-            .ownerInternal({ name: "activity.get", args: { conversationId: turn.conversationId }, ownerGeneration: turn.ownerGeneration })
-            .then((response) => boardContextBlock(unwrapRpc(response) as ActivitySnapshot, Date.now()))
+            .ownerInternal({ name: "presence.get", args: {}, ownerGeneration: turn.ownerGeneration })
+            .then((response) => unwrapRpc(response) as UserPresence | null)
             .catch(() => undefined),
     ]);
     await assertExactTurnActive();
@@ -1036,7 +1039,6 @@ export abstract class OrchestratorRunTurn extends OrchestratorCliTurn {
             skillsCatalog: buildCloudSkillsBlock(skillCatalog) || undefined,
             executionContext,
             locale,
-            ...(board ? { board } : {}),
           };
     const modelSpec = (
       agentType: "orchestrator" | "general",
@@ -1173,6 +1175,7 @@ export abstract class OrchestratorRunTurn extends OrchestratorCliTurn {
       ]);
       const { root } = await runtime.open();
       const stamp = await clockStamp(root, Date.now(), turn.timeZone, context);
+      const away = presenceAwayLine(presence, Date.now());
       const text = turn.hiddenMessage
         ? report.prompt
         : `${report.prompt.replace(/\s+$/u, "")}\n\n${formatMessageRefTag(promptSeq)}`;
@@ -1185,6 +1188,7 @@ export abstract class OrchestratorRunTurn extends OrchestratorCliTurn {
           content: [
             { type: "text", text, ...(turn.hiddenMessage ? hidden : {}) },
             ...(stamp ? [{ type: "text" as const, text: stamp, ...hidden }] : []),
+            ...(away ? [{ type: "text" as const, text: wrapSystemReminder(away), ...hidden }] : []),
             ...(turn.context?.text
               ? [{ type: "text" as const, text: turn.context.text, ...hidden }]
               : []),

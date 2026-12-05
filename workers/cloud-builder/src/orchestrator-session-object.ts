@@ -30,6 +30,7 @@ import {
 import { OrchestratorTurnStart } from "./orchestrator/turn-start.js";
 import { fallbackHost } from "./orchestrator/pi.js";
 import { AGENT_REPORT_TARGET_PATH } from "./agent-report-target.js";
+import { CONVERSATION_BACKGROUND_TURNS_PATH } from "./conversation-background-turns.js";
 import type { AgentReportTarget } from "./owner-store/registry.js";
 import type { PiBrainRecord } from "@stella/contracts/turn-plane/pi-brain";
 import { PI_BRAIN_KEY } from "./orchestrator/constants.js";
@@ -170,6 +171,23 @@ export class OrchestratorSessionObject extends OrchestratorTurnStart {
     await this.releaseOwnerGate(turn);
     await this.ensureQueueAlarm();
     await this.finalizeTerminalTurn(turn);
+  }
+
+  /** Stella's turns between `since` and `until` that the user didn't start, and how many posted something: what she held while they were away. */
+  private async handleBackgroundTurns(request: Request): Promise<Response> {
+    const ownerId = request.headers.get(HEADER_OWNER)?.trim() ?? "";
+    if (!ownerId || request.headers.get(HEADER_TURN_AUTH_KIND)?.trim() !== "service") {
+      return json({ error: "Service callers only." }, 403);
+    }
+    if (this.journal.isDeleted()) return json({ code: "deleted" }, 410);
+    const bound = this.journal.ownerId();
+    if (!bound) return json({ background: 0, posted: 0 });
+    if (bound !== ownerId) return json({ error: "Not this conversation's owner." }, 403);
+    const body = (await request.json().catch(() => null)) as { since?: unknown; until?: unknown } | null;
+    const since = typeof body?.since === "number" ? body.since : NaN;
+    const until = typeof body?.until === "number" ? body.until : NaN;
+    if (!Number.isFinite(since) || !Number.isFinite(until)) return json({ error: "since and until are times." }, 400);
+    return json(this.journal.backgroundTurnsBetween(since, until));
   }
 
   private async handleAgentReportTarget(request: Request): Promise<Response> {
@@ -350,6 +368,9 @@ export class OrchestratorSessionObject extends OrchestratorTurnStart {
     }
     if (url.pathname === AGENT_REPORT_TARGET_PATH) {
       return this.handleAgentReportTarget(request);
+    }
+    if (url.pathname === CONVERSATION_BACKGROUND_TURNS_PATH) {
+      return this.handleBackgroundTurns(request);
     }
     if (url.pathname === "/pi-turn-broker") {
       if (

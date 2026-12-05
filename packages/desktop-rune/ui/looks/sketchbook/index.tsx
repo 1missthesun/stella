@@ -94,7 +94,15 @@ const onSheet: SurfaceStyler = (_props, { t }) => {
 const surfaces: LookDefinition["surfaces"] = {
   "topbar.capsule": (props, ctx) => (ctx.variant === "window" ? onSheet(props, ctx) : pill(props, ctx)),
   "topbar.stella": round,
-  composer: (_props, { t }) => ({ props: BARE, under: <WritingLine p={page(t)} /> }),
+  composer: (_props, { t }) => ({
+    props: BARE,
+    under: (
+      <>
+        <Strip p={page(t)} />
+        <WritingLine p={page(t)} />
+      </>
+    ),
+  }),
   "composer.control": (props, ctx) => {
     const p = page(ctx.t);
     switch (ctx.variant) {
@@ -107,18 +115,6 @@ const surfaces: LookDefinition["surfaces"] = {
         return { props: { ...BARE, pressScale: 0.9, pressMotion: PAPER_PRESS }, under: <Ink shape="round" ink={p.ink} weight={1.3} /> };
       case "tool":
         return { props: { hoverFill: undefined, fill: undefined, hoverGroup: true, pressScale: 0.9, pressMotion: PAPER_PRESS }, under: <Marker color={p.marker} opacity={p.markerOpacity} inset={3} /> };
-      case "activity":
-        return pill(props, ctx);
-      case "inbox":
-        return {
-          props: { ...BARE, pressScale: 0.92, pressMotion: PAPER_PRESS },
-          under: (
-            <>
-              <Strip p={p} />
-              <Ink shape="round" ink={p.ink} weight={1.4} />
-            </>
-          ),
-        };
       default:
         return round(props, ctx);
     }

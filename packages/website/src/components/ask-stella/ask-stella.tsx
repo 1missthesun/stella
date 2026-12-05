@@ -43,7 +43,7 @@ const subscribeOpen = (listener: () => void) => {
   return () => openListeners.delete(listener);
 };
 
-/** "Ask Stella": a floating chat with Stella herself, on every page of the site. */
+/** "Ask about Stella": a floating chat that answers questions about Stella, on every page of the site. */
 export function AskStella() {
   const pathname = usePathname() ?? "/";
   const open = useSyncExternalStore(subscribeOpen, () => readOpen() || memoryOpen, () => false);
@@ -69,7 +69,7 @@ export function AskStella() {
   useEffect(() => () => window.clearTimeout(timer.current), []);
   if (HIDDEN.test(pathname)) return null;
   return (
-    <div className={styles.root} data-open={open ? "" : undefined}>
+    <div className={styles.root} data-open={open ? "" : undefined} data-closing={closing ? "" : undefined}>
       {open ? <Panel onClose={close} closing={closing} /> : null}
       {open ? null : (
         <button
@@ -81,7 +81,7 @@ export function AskStella() {
           onFocus={warm}
         >
           <StellaMark size={20} />
-          <span>Ask Stella</span>
+          <span>Ask about Stella</span>
         </button>
       )}
     </div>

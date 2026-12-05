@@ -26,6 +26,7 @@ import {
   SITE_GUIDE_PAGE_HEADER,
   SITE_GUIDE_REFUSAL_MESSAGES,
   SITE_GUIDE_TOOLS,
+  type SiteGuideRefusalCode,
 } from "@stella/contracts/site-guide";
 import { readPage, searchSite, warmSiteSearch } from "./site-search";
 
@@ -77,9 +78,14 @@ const storedConversationId = (): string => {
   }
 };
 
-/** The visitor-facing text of a failed model request: the backend's own words when it refused. */
+/**
+ * The visitor-facing text of a failed model request. A refusal is shown in this site's own words for its
+ * code, so the wording follows the website even while the backend still sends an older one.
+ */
 const failureText = (message: string | undefined): string => {
   const raw = message ?? "";
+  const code = /"code"\s*:\s*"([a-z_]+)"/u.exec(raw)?.[1];
+  if (code && Object.hasOwn(SITE_GUIDE_REFUSAL_MESSAGES, code)) return SITE_GUIDE_REFUSAL_MESSAGES[code as SiteGuideRefusalCode];
   const json = raw.slice(raw.indexOf("{"));
   try {
     const parsed = JSON.parse(json) as { error?: { message?: unknown } };

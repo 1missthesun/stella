@@ -70,12 +70,12 @@ export type SiteGuideRefusalBody = {
   error: { code: SiteGuideRefusalCode; message: string };
 };
 
-/** What the visitor sees for each refusal. Short, in Stella's voice. */
+/** What the visitor sees for each refusal. Short, in the site guide's voice (it talks about Stella, it isn't Stella). */
 export const SITE_GUIDE_REFUSAL_MESSAGES: Record<SiteGuideRefusalCode, string> = {
-  off: "I'm not taking questions here right now. Download me and ask me there.",
+  off: "I'm not taking questions here right now. Download Stella and ask it there.",
   bad_request: "I couldn't read that message. Try sending it again.",
-  rate_limited: "That's a lot of questions from one place. Give me a few minutes, or download me and keep going there.",
-  conversation_limit: "We've covered a lot here. Download me and pick this up in the app, where I can actually do it.",
-  paused: "I've answered a lot of questions here today. Download me and ask me there.",
+  rate_limited: "That's a lot of questions from one place. Give it a few minutes, or download Stella and keep going there.",
+  conversation_limit: "We've covered a lot here. Download Stella and pick this up in the app, where it can actually do the work.",
+  paused: "I've answered a lot of questions here today. Download Stella and ask it there.",
   unavailable: "I couldn't answer just now. Try again in a moment.",
 };

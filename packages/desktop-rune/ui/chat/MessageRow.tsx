@@ -44,7 +44,8 @@ import { ReplyBody } from "./ReplyBody";
 import { hasInlineViews, splitInlineViews, stripInlineViews } from "./inline-views";
 import { MessageActions } from "./MessageActions";
 import { USER_MESSAGE_TOGGLE_H, UserMessageBody, UserMessageMeasure, type UserMessageSize } from "./UserMessageBody";
-import { STAND_IN_INK, useVoiceMorph, VOICE_TEXT_BLUR, VoiceFailedMark, VoicePlaceholder } from "./VoiceSendBubble";
+import type { HostElement } from "../../host/reconciler";
+import { HUNT_MOTION, REVEAL_MOTION, STAND_IN_INK, useHeldDictationText, useVoiceMorph, VOICE_TEXT_BLUR, VoiceFailedMark, VoicePlaceholder } from "./VoiceSendBubble";
 import { CHAT_GLIDE } from "./glide";
 import { isBrowserUploadId, SendFailedMark, UploadFailedMark } from "./SendFailureMarks";
 import { ReplyPreview } from "./ReplyPreview";
@@ -282,15 +283,21 @@ function AttachmentImage({ attachment, index, safeUrl }: { attachment: Attachmen
 
 /** desktop-ui pops a sent bubble from its bottom right (`transform-origin: right bottom`) and a reply from its bottom left. */
 const USER_POP_ORIGIN: [number, number] = [1, 1];
-/** A sent dictation's text taking its stand-in's place at the same blur and ink, and sharpening. */
-const TEXT_IN = { opacity: STAND_IN_INK, blur: VOICE_TEXT_BLUR, dur: 0.24, bounce: 0 } as const;
 /** A sent dictation's bubble settling from its expected size to its text's (`useVoiceMorph`). */
 const VOICE_RESIZE_MS = 320;
 /** How long a dictated bubble rests at its text's size before it stops being one (its measure may still land late). */
 const SETTLE_GRACE_MS = 200;
-/** How far from its size a growing bubble still is when its text starts to fade in (px). */
+/** How far from its size a growing bubble still is when its text starts to come in (px). */
 const TEXT_WAITS_PX = 24;
-const TEXT_IN_MOTION = { dur: 0.2, bounce: 0 } as const;
+/**
+ * How close to its text's size the bubble is when the text comes sharp (px across, half that
+ * down): just before it settles, so the text never shows while the bubble is still visibly moving.
+ */
+const REVEAL_PX = 8;
+/** The text comes sharp by this long after the transcript at the latest, whatever its measure. */
+const REVEAL_BY_MS = 900;
+/** The stand-in goes within a frame: its text takes its place at the same blur and ink, where a fade would double them. */
+const STAND_IN_GONE = { opacity: 0, dur: 0.01 } as const;
 /** Its frame follows the size it is given each frame rather than springing to it again. */
 const FRAME_AS_SET = { dur: 0, bounce: 0 } as const;
 const ASSISTANT_POP_ORIGIN: [number, number] = [0, 1];
@@ -317,8 +324,11 @@ export const UserMessageRow = memo(
     const { wasVoice, showsVoice } = useVoiceMorph(voice);
     // Its size comes from a copy of its contents measured beside it (`UserMessageMeasure`), of the
     // text from when the transcript lands: the bubble starts settling as the text sharpens, and
-    // its size is known before the text shows.
-    const [measure, setMeasure] = useState<UserMessageSize | null>(null);
+    // its size is known before the text shows. The text holds blurred until the bubble has (nearly)
+    // settled, then sharpens (`useHeldDictationText`).
+    const [measure, setMeasure] = useState<(UserMessageSize & { of: string }) | null>(null);
+    // Keyed by its text, so a transcript laid out exactly as its stand-in still reports (the engine sends no size that didn't change).
+    const measured = voice ? voiceShape || "message" : row.text;
     // A failed one is never smaller than its Retry.
     const [retrySize, setRetrySize] = useState<{ w: number; h: number } | null>(null);
     // Once the text's bubble has settled at its size, the row is an ordinary message: no copy
@@ -330,7 +340,10 @@ export const UserMessageRow = memo(
     const fit = measure ? { w: measure.w + surface.user.px * 2, h: measure.h + (measure.overflows ? USER_MESSAGE_TOGGLE_H : 0) + surface.user.py * 2 } : null;
     const natural = fit && failed && retrySize ? { w: Math.max(fit.w, retrySize.w + surface.user.px * 2), h: Math.max(fit.h, retrySize.h + surface.user.py * 2) } : fit;
     const eased = useEasedSize(morphing && natural ? natural : undefined, reducedMotion ? 0 : VOICE_RESIZE_MS);
-    const sized = eased !== undefined && (showsVoice || eased.moving);
+    // Until the text is measured (a frame or so after it lands), the bubble keeps the size it had,
+    // rather than taking the text's own size for a frame and then easing to it from where it was.
+    const textSized = measure?.of === row.text;
+    const sized = eased !== undefined && (showsVoice || eased.moving || (wasVoice && !settled && !textSized));
     const atRest = morphing && !showsVoice && eased !== undefined && !eased.moving;
     useEffect(() => {
       if (!atRest) return undefined;
@@ -340,6 +353,18 @@ export const UserMessageRow = memo(
     // Growing to its text, the bubble would cut the text off at its edge: the text waits until the
     // bubble is nearly its size, then fades in as it gets there.
     const growing = !showsVoice && sized && natural !== null && (natural.w - eased.w > TEXT_WAITS_PX || natural.h - eased.h > TEXT_WAITS_PX / 4);
+    // Its text holds blurred, as the stand-in was, until the bubble is (nearly) at the text's own
+    // size: text coming sharp while the bubble still resizes around it reads as stretching.
+    const nearRest = !sized || (natural !== null && Math.abs(natural.w - eased.w) <= REVEAL_PX && Math.abs(natural.h - eased.h) <= REVEAL_PX / 2);
+    const [revealed, setRevealed] = useState(!wasVoice);
+    if (wasVoice && !revealed && !showsVoice && textSized && nearRest) setRevealed(true);
+    useEffect(() => {
+      if (!wasVoice || revealed || showsVoice) return undefined;
+      const timer = setTimeout(() => setRevealed(true), REVEAL_BY_MS);
+      return () => clearTimeout(timer);
+    }, [wasVoice, revealed, showsVoice]);
+    const textEl = useRef<HostElement | null>(null);
+    useHeldDictationText(textEl, !wasVoice || showsVoice ? null : revealed ? "shown" : growing ? "hidden" : "held");
     const reply = useMessageReply();
     const emoteLookup = useEmoteLookup();
     const guardPress = useBubblePressGuard();
@@ -417,7 +442,7 @@ export const UserMessageRow = memo(
           <row w="full" minW={0} justify="end" align="start" gap={4}>
             {morphing ? (
               <col absolute={{ top: 0, right: 0 }} maxW={surface.user.maxW} w="fit" minW={0} px={surface.user.px} hidden inert>
-                <UserMessageMeasure text={voice ? voiceShape || "message" : text} onMeasure={setMeasure} />
+                <UserMessageMeasure key={measured} text={measured} onMeasure={(size) => setMeasure({ ...size, of: measured })} />
               </col>
             ) : null}
             {showsVoice ? null : <MessageActions text={text} messageKey={row.id} align="end" timestampMs={row.timestampMs} copyAttachment={copyAttachment ?? undefined} onReply={reply ?? undefined} />}
@@ -436,6 +461,7 @@ export const UserMessageRow = memo(
                 origin={USER_POP_ORIGIN}
                 motion={voice === "leaving" ? CHAT_GLIDE : sized ? FRAME_AS_SET : undefined}
                 w={sized ? eased.w : "fit"}
+                align={sized && !showsVoice ? "end" : undefined}
                 h={sized ? eased.h : undefined}
                 clip={sized && !reaction ? surface.user.radius : undefined}
                 onContextMenu={voice ? undefined : userMenu}
@@ -470,7 +496,7 @@ export const UserMessageRow = memo(
                   </box>
                 ) : null}
                 {showsVoice ? (
-                  <box key="voice" w="full" minW={0} shrink={false}>
+                  <box key="voice" w="full" minW={0} shrink={false} exit={STAND_IN_GONE}>
                     <VoicePlaceholder
                       id={row.id}
                       shape={voiceShape}
@@ -481,7 +507,7 @@ export const UserMessageRow = memo(
                     />
                   </box>
                 ) : (
-                  <box key="text" w={sized && natural ? natural.w - surface.user.px * 2 : "full"} minW={0} shrink={false} enter={wasVoice ? TEXT_IN : undefined} opacity={growing ? 0 : 1} motion={wasVoice ? TEXT_IN_MOTION : undefined}>
+                  <box key="text" ref={textEl} w={sized ? (textSized && natural ? natural.w - surface.user.px * 2 : "fit") : "full"} minW={0} shrink={false} blur={wasVoice ? VOICE_TEXT_BLUR : undefined} opacity={wasVoice ? STAND_IN_INK : undefined} motion={!wasVoice || reducedMotion ? undefined : revealed ? REVEAL_MOTION : HUNT_MOTION}>
                     <ChatTextColor.Provider value={tokens.c.chatUserBubbleText}>
                       <UserMessageBody text={text} overflows={morphing ? measure?.overflows : undefined} />
                     </ChatTextColor.Provider>

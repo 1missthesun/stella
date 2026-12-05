@@ -117,7 +117,7 @@ function CloudProjectsCardImpl() {
             <text w="full" {...s.settingsRowSublabel}>
               Enter the connect code GitHub showed you.
             </text>
-            <TextField id="cloud-projects-connect-code" code value={connectCode} onValueChange={setConnectCode} onSubmit={() => { if (connectCode.trim() && !busy) void handleFinishConnect(); }} placeholder="XXXX-XXXX-XXXX" label="Connect code" hideLabel spellcheck={false} />
+            <TextField id="cloud-projects-connect-code" code value={connectCode} onValueChange={setConnectCode} placeholder="XXXX-XXXX-XXXX" label="Connect code" hideLabel spellcheck={false} />
           </col>
           <row {...s.settingsRowControl}>
             <Button size="sm" onPress={() => void handleFinishConnect()} disabled={busy || !connectCode.trim()}>Finish

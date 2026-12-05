@@ -38,8 +38,9 @@ export interface ViewVm {
     /**
      * `preludeBytes`: UTF-8 bytes at the start of `program` that are the runtime (trusted, compiled once per process),
      * which the VM's program-size limit, `maxProgramBytes`, leaves out so a view's budget doesn't shrink as the runtime grows.
+     * `head`: that runtime's key (`VIEW_HEADS`) and length in `program`, for a VM that keeps runtimes by key.
      */
-    limits: { sliceMs: number; heapBytes: number; preludeBytes: number; maxProgramBytes: number },
+    limits: { sliceMs: number; heapBytes: number; preludeBytes: number; maxProgramBytes: number; head?: { key: string; length: number } },
   ): Promise<ViewRun>;
 }
 
@@ -628,7 +629,7 @@ export class ViewSession {
           },
           warning: (message) => this.log("warn", message),
         },
-        { sliceMs: VIEW_LIMITS.sliceBudgetMs, heapBytes: VIEW_LIMITS.maxHeapBytes, preludeBytes: view.headBytes, maxProgramBytes: VIEW_LIMITS.maxProgramBytes },
+        { sliceMs: VIEW_LIMITS.sliceBudgetMs, heapBytes: VIEW_LIMITS.maxHeapBytes, preludeBytes: view.headBytes, maxProgramBytes: VIEW_LIMITS.maxProgramBytes, head: { key: view.headKey, length: view.headLength } },
       );
       if (token !== this.runToken) {
         run.stop();

@@ -27,6 +27,8 @@ export type CompiledView = {
   headLength: number;
   /** UTF-8 bytes of the program before the view's module: the runtime, which a VM's program-size limit leaves out. */
   headBytes: number;
+  /** Names the head (`VIEW_HEADS`), so an engine that registered it gets only what comes after (`views.prelude`). */
+  headKey: string;
   /** The imports the compiler added to the start of the view's first line (`autoImports`), "" when none. */
   prelude: string;
   /** What "@stella/view" names the view used without importing them, which the compiler imported for it. */
@@ -84,12 +86,72 @@ const hashStep = (text: string, a = 0x811c9dc5, b = 0x01000193): [number, number
 };
 const PLAIN_HEAD_HASH = hashStep(plainHead);
 const INTL_HEAD_HASH = hashStep(intlHead);
+const headKeyOf = (hash: readonly [number, number], bytes: number): string => `${(hash[0] >>> 0).toString(36)}${(hash[1] >>> 0).toString(36)}-${bytes}`;
+const PLAIN_HEAD_KEY = headKeyOf(PLAIN_HEAD_HASH, PLAIN_HEAD_BYTES);
+const INTL_HEAD_KEY = headKeyOf(INTL_HEAD_HASH, INTL_HEAD_BYTES);
+/** What a view's program begins with: the runtime, with `Intl` or without. Every program is one of these and the view's own module. */
+export type ViewHead = { key: string; text: string; bytes: number };
+export const VIEW_HEADS: readonly ViewHead[] = [
+  { key: PLAIN_HEAD_KEY, text: plainHead, bytes: PLAIN_HEAD_BYTES },
+  { key: INTL_HEAD_KEY, text: intlHead, bytes: INTL_HEAD_BYTES },
+];
+/** Completes a head into a program that compiles (it ends inside the call a view's module continues), so an engine can compile the runtime before any view starts. */
+export const VIEW_HEAD_PROBE = "}, {});\n";
 const hashTail = (headHash: readonly [number, number], tail: string): string => {
   const [a, b] = hashStep(tail, headHash[0], headHash[1]);
   return (a >>> 0).toString(36) + (b >>> 0).toString(36);
 };
 
 const cache = new Map<string, CompiledView>();
+
+/**
+ * Where a host keeps compiled views between runs (the desktop: files under its cache folder), so the first open of a
+ * view after a restart skips Sucrase. `variant` is what else changes the output (the row-site pass on or off). The
+ * store keys on the compiler's own code; `compileView` checks a record's source before using it.
+ */
+export type ViewCompileStore = {
+  read(fileName: string, source: string, variant: string): string | null;
+  write(fileName: string, source: string, variant: string, record: string): void;
+};
+let store: ViewCompileStore | null = null;
+export function setViewCompileStore(next: ViewCompileStore | null): void {
+  store = next;
+}
+
+/** What a store keeps of a compiled view: the view's own module and how it maps to the source; the head is rebuilt. */
+type StoredView = { v: 1; fileName: string; source: string; variant: string; tail: string; intl: boolean; lines: number; inserts: Array<[number, number]>; prelude: string; autoImported: string[] };
+
+function viewOf(source: string, fileName: string, usesIntl: boolean, tail: string, parts: { lines: number; inserts: Array<[number, number]>; prelude: string; autoImported: string[] }): CompiledView {
+  return {
+    program: (usesIntl ? intlHead : plainHead) + tail,
+    sourceLine: (usesIntl ? INTL_HEAD_LINES : PLAIN_HEAD_LINES) + 1,
+    hash: hashTail(usesIntl ? INTL_HEAD_HASH : PLAIN_HEAD_HASH, tail),
+    source,
+    fileName,
+    lines: parts.lines,
+    inserts: parts.inserts,
+    headLength: (usesIntl ? intlHead : plainHead).length,
+    headBytes: usesIntl ? INTL_HEAD_BYTES : PLAIN_HEAD_BYTES,
+    headKey: usesIntl ? INTL_HEAD_KEY : PLAIN_HEAD_KEY,
+    prelude: parts.prelude,
+    autoImported: parts.autoImported,
+  };
+}
+
+function storedView(text: string | null, source: string, fileName: string, variant: string): CompiledView | null {
+  if (!text) return null;
+  try {
+    const r = JSON.parse(text) as Partial<StoredView>;
+    const strings = (list: unknown): list is string[] => Array.isArray(list) && list.every((s) => typeof s === "string");
+    const pairs = (list: unknown): list is Array<[number, number]> => Array.isArray(list) && list.every((p) => Array.isArray(p) && p.length === 2 && Number.isInteger(p[0]) && Number.isInteger(p[1]));
+    if (r.v !== 1 || r.source !== source || r.fileName !== fileName || r.variant !== variant || typeof r.tail !== "string" || typeof r.intl !== "boolean") return null;
+    if (typeof r.lines !== "number" || typeof r.prelude !== "string" || !pairs(r.inserts) || !strings(r.autoImported)) return null;
+    if (r.intl !== USES_INTL_RE.test(source) || overBytes(r.tail, VIEW_LIMITS.maxProgramBytes)) return null;
+    return viewOf(source, fileName, r.intl, r.tail, { lines: r.lines, inserts: r.inserts, prelude: r.prelude, autoImported: r.autoImported });
+  } catch {
+    return null;
+  }
+}
 
 const transformOptions = (fileName: string) => ({
   transforms: (/\.jsx?$/i.test(fileName) ? ["jsx", "imports"] : ["typescript", "jsx", "imports"]) as Array<"jsx" | "imports" | "typescript">,
@@ -118,6 +180,12 @@ export function compileView(source: string, fileName = "view.tsx"): { ok: true; 
   const key = fileName + "\0" + source;
   const hit = cache.get(key);
   if (hit) return { ok: true, view: hit };
+  const variant = rowSitesOn() ? "rows" : "plain";
+  const kept = store ? storedView(store.read(fileName, source, variant), source, fileName, variant) : null;
+  if (kept) {
+    remember(key, kept);
+    return { ok: true, view: kept };
+  }
   const first = transform(source, fileName, "");
   if (!first.ok) return first;
   // Names from "@stella/view" the view uses without importing them are imported for it, at the start of
@@ -129,32 +197,27 @@ export function compileView(source: string, fileName = "view.tsx"): { ok: true; 
   if (!out.ok) return out;
   // Hooks are stamped first, so a hook's signature never holds what the row-site pass inserts.
   const hooked = stampHooks(out.code);
-  const rows = rowSitesOn() ? markRowSites(hooked.code) : null;
+  const rows = variant === "rows" ? markRowSites(hooked.code) : null;
   const stamped = rows ? composeInserts(hooked.inserts, rows) : hooked;
   const usesIntl = USES_INTL_RE.test(source);
-  const head = usesIntl ? intlHead : plainHead;
   // The tail tells the runtime which lucide-react icons the view imports and the catalog name of each (the VM has no Proxy to answer any name).
   const meta = { lucide: Object.fromEntries(lucideIconImports(source, imports).map((icon) => [icon.name, viewIconName(icon.name) ?? icon.name])) };
   const tail = `${stamped.code}\n}, ${JSON.stringify(meta)});\n`;
   // What every VM compiles past the runtime (`maxProgramBytes`): refused here too, so a check that never runs the view agrees.
   if (overBytes(tail, VIEW_LIMITS.maxProgramBytes)) return { ok: false, error: { message: `The view compiles to more than ${VIEW_LIMITS.maxProgramBytes / (1024 * 1024)} MB.` } };
-  const program = head + tail;
-  const view: CompiledView = {
-    program,
-    sourceLine: (usesIntl ? INTL_HEAD_LINES : PLAIN_HEAD_LINES) + 1,
-    hash: hashTail(usesIntl ? INTL_HEAD_HASH : PLAIN_HEAD_HASH, tail),
-    source,
-    fileName,
-    lines: countNewlines(stamped.code) + 1,
-    inserts: stamped.inserts,
-    headLength: head.length,
-    headBytes: usesIntl ? INTL_HEAD_BYTES : PLAIN_HEAD_BYTES,
-    prelude,
-    autoImported: [...missing.names, ...(missing.react ? ["React"] : [])],
-  };
+  const parts = { lines: countNewlines(stamped.code) + 1, inserts: stamped.inserts, prelude, autoImported: [...missing.names, ...(missing.react ? ["React"] : [])] };
+  const view = viewOf(source, fileName, usesIntl, tail, parts);
+  remember(key, view);
+  if (store) {
+    const record: StoredView = { v: 1, fileName, source, variant, tail, intl: usesIntl, ...parts };
+    store.write(fileName, source, variant, JSON.stringify(record));
+  }
+  return { ok: true, view };
+}
+
+function remember(key: string, view: CompiledView) {
   cache.set(key, view);
   if (cache.size > 64) cache.delete(cache.keys().next().value!);
-  return { ok: true, view };
 }
 
 /** Kit names that are also the language's own globals. */

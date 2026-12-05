@@ -503,7 +503,7 @@ class JSRuntime(private val context: Context) {
     @V8Function(name = "requestFrame")
     fun requestFrame() {
       if (stopped) return
-      mainHandler.post { App.rune?.wantAnimationFrame() }
+      mainHandler.post { RuneView.wantAnimationFrame() }
     }
 
     @V8Function(name = "log")

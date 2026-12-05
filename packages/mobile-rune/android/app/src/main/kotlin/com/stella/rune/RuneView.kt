@@ -70,9 +70,6 @@ class RuneView(context: Context, private val dark: () -> Boolean) : SurfaceView(
     }
   }
 
-  /** True when JS requested a Choreographer-synced `requestAnimationFrame` callback. */
-  private var rafWanted = false
-
   /** Active touch pointers: keep Choreographer ticking while a finger is down so LTPO / VRR stays high. */
   private val fingers = HashSet<Long>()
   private val downAt = HashMap<Int, Pair<Float, Float>>()
@@ -194,13 +191,6 @@ class RuneView(context: Context, private val dark: () -> Boolean) : SurfaceView(
     contentDrawn = false
   }
 
-  /** Schedules one Choreographer-synced JS `requestAnimationFrame` callback. Main thread. */
-  fun wantAnimationFrame() {
-    if (backgrounded) return
-    rafWanted = true
-    wake()
-  }
-
   override fun dispatchHoverEvent(event: MotionEvent): Boolean =
     accessibility.dispatchHoverEvent(event) || super.dispatchHoverEvent(event)
 
@@ -287,7 +277,7 @@ class RuneView(context: Context, private val dark: () -> Boolean) : SurfaceView(
     keyboardMoving = false
     keyboardAnimating = false
     main.removeCallbacks(keyboardWatchdog)
-    rafWanted = false
+    // A requested animation frame stays wanted (rafWanted): it fires on the first frame back.
     if (host != 0L) Engine.nativeRest(host, true)
     rested = true
   }
@@ -562,6 +552,19 @@ class RuneView(context: Context, private val dark: () -> Boolean) : SurfaceView(
   }
 
   companion object {
+    /**
+     * True when JS requested a Choreographer-synced `requestAnimationFrame` callback not fired yet.
+     * The process's, as the JS is: it waits out the background and an activity recreated meanwhile
+     * (the JS asks again only once its callback ran: js/boot-dom.ts), and fires on the next frame drawn.
+     */
+    private var rafWanted = false
+
+    /** Schedules one Choreographer-synced JS `requestAnimationFrame` callback. Main thread. */
+    fun wantAnimationFrame() {
+      rafWanted = true
+      App.rune?.wake()
+    }
+
     private const val REST_AFTER_MS = 10_000L
     private const val FAST_TAIL_MS = 750L
     private const val KEYBOARD_WATCHDOG_MS = 50L

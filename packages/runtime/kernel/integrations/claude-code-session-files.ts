@@ -38,13 +38,20 @@ export const claudeSessionFileAbsolutePath = (
   relativePath: string,
 ): string => path.join(projectDir, ...relativePath.split("/"));
 
+/** The name a restore moves a file it replaces to (`<file>.pre-restore-<time>`). */
+export const claudeRestoreBackupPath = (absolute: string, now: number): string => `${absolute}.pre-restore-${now}`;
+const CLAUDE_RESTORE_BACKUP = /\.pre-restore-\d+$/;
+
+/** Sidecar files a session uploads: the cloud keeps CLAUDE_SESSION_MAX_FILES in all, one of them the transcript. */
+const MAX_SIDECAR_FILES = CLAUDE_SESSION_MAX_FILES - 1;
+
 const walkSidecar = async (
   root: string,
   relative: string,
   depth: number,
   out: string[],
 ): Promise<void> => {
-  if (depth > MAX_SIDECAR_DEPTH || out.length >= CLAUDE_SESSION_MAX_FILES) return;
+  if (depth > MAX_SIDECAR_DEPTH || out.length >= MAX_SIDECAR_FILES) return;
   let entries: import("node:fs").Dirent[];
   try {
     entries = await fs.readdir(path.join(root, ...relative.split("/")), {
@@ -55,7 +62,9 @@ const walkSidecar = async (
   }
   entries.sort((left, right) => left.name.localeCompare(right.name));
   for (const entry of entries) {
-    if (out.length >= CLAUDE_SESSION_MAX_FILES) return;
+    if (out.length >= MAX_SIDECAR_FILES) return;
+    // A restore's copy of the file it replaced is a local backup, not session data.
+    if (CLAUDE_RESTORE_BACKUP.test(entry.name)) continue;
     const child = `${relative}/${entry.name}`;
     if (entry.isDirectory()) {
       await walkSidecar(root, child, depth + 1, out);
@@ -78,9 +87,10 @@ export const listClaudeSessionFiles = async (
   } catch {
     hasMain = false;
   }
+  // The transcript first: the session's files share one cloud quota, and without it the rest can't be resumed.
   return [
-    ...sidecar.filter((entry) => isClaudeSessionFilePath(sessionId, entry)),
     ...(hasMain ? [main] : []),
+    ...sidecar.filter((entry) => isClaudeSessionFilePath(sessionId, entry)),
   ];
 };
 

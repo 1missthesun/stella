@@ -29,6 +29,7 @@ import {
   claudeSessionFileAbsolutePath,
   claudeSessionProjectDir,
   claudeSessionReplyHashes,
+  claudeRestoreBackupPath,
   listClaudeSessionFiles,
   resolveClaudeWorkingFolder,
   writeFileAtomically,
@@ -1053,7 +1054,7 @@ export const createClaudeSessionSync = (options: {
       }
       const content = await downloadFile(backend, manifest, file);
       try {
-        await fs.rename(absolute, `${absolute}.pre-restore-${Date.now()}`);
+        await fs.rename(absolute, claudeRestoreBackupPath(absolute, Date.now()));
       } catch {}
       await writeFileAtomically(absolute, content);
       bytes += content.length;

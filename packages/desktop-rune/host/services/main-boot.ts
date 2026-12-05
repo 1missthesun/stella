@@ -57,6 +57,28 @@ export async function bootMain(options: MainBootOptions): Promise<void> {
       if (useCached && cached) {
         nativeTheme.setSystemAppearance(cached.appearance);
       }
+      if (!useCached && process.platform === "win32") {
+        try {
+          const ffi = require("bun:ffi") as {
+            dlopen: (p: string, s: Record<string, { args: string[]; returns: string }>) => { symbols: Record<string, (...a: unknown[]) => number> };
+            ptr: (b: ArrayBufferView) => number;
+          };
+          const advapi = ffi.dlopen("advapi32.dll", {
+            RegGetValueW: { args: ["u64", "ptr", "ptr", "u32", "ptr", "ptr", "ptr"], returns: "i32" },
+          });
+          const HKEY_CURRENT_USER = 0xFFFFFFFF80000001n;
+          const RRF_RT_REG_DWORD = 0x00000010;
+          const subKey = Buffer.from("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize\0", "utf16le");
+          const valName = Buffer.from("AppsUseLightTheme\0", "utf16le");
+          const outVal = new Uint32Array(1);
+          const outSize = new Uint32Array([4]);
+          const rc = advapi.symbols.RegGetValueW!(HKEY_CURRENT_USER, ffi.ptr(subKey), ffi.ptr(valName), RRF_RT_REG_DWORD, 0, ffi.ptr(outVal), ffi.ptr(outSize));
+          if (rc === 0) {
+            nativeTheme.setSystemAppearance({ dark: outVal[0] === 0, reducedMotion: false });
+          }
+        } catch {}
+      }
+
       const settled = useCached
         ? refreshDisplays()
         : Promise.all([
@@ -79,9 +101,19 @@ export async function bootMain(options: MainBootOptions): Promise<void> {
   if (!isSwap) bootMark("main-entry-imported");
 
   if (engineSettled) {
-    const timedOut = await engineSettled;
-    if (timedOut) console.error("[host] the engine did not answer displays/appearance within 3 s; booting with defaults");
-    bootMark("engine-settled");
+    // On Windows, screen.ts seeds the primary display synchronously via Win32 FFI and the engine
+    // already sizes/places the main window natively. Don't stall JS/React boot for 135-312 ms
+    // waiting for DX12 GPU initialization to answer displays/appearance; let them settle async.
+    if (process.platform === "win32") {
+      void engineSettled.then((timedOut) => {
+        if (timedOut) console.error("[host] the engine did not answer displays/appearance within 3 s; booting with defaults");
+      });
+      bootMark("engine-settled-async");
+    } else {
+      const timedOut = await engineSettled;
+      if (timedOut) console.error("[host] the engine did not answer displays/appearance within 3 s; booting with defaults");
+      bootMark("engine-settled");
+    }
   }
 
   const entryReady = waitMainEntryReady();

@@ -49,7 +49,7 @@ import { app as platformApp } from "../platform/app";
 import { releaseSessionGeneration } from "../platform/session";
 import { updateHostModule } from "../services/host-modules";
 import { buildHostBundle } from "../services/host-bundle";
-import { stampOfSync } from "../services/source-stamps";
+import { invalidateBootVerifiedHead, stampOfSync } from "../services/source-stamps";
 
 export type HostRuntimeExports = {
   HANDOVER_SCHEMA: number;
@@ -949,6 +949,7 @@ async function rollbackAndRecover(args: {
 }
 
 export function swapHostMain(req: SwapHostMainRequest): Promise<HostSwapOutcome> {
+  invalidateBootVerifiedHead();
   // Only the running generation may swap itself out. A replaced one asking (work it still had queued when it was
   // swapped out) would tear down the generation that replaced it and move the checkout on what it remembers.
   const caller = currentHostScope();

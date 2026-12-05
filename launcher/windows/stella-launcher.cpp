@@ -585,6 +585,7 @@ static std::recursive_mutex gStateLock;
 
 struct State {
     string bunLockHash, preparedHead, installedAt, caughtUpTo;
+    string healedCheckedHead;
     // Set while the app folder is a first install's app bundle (no git, no
     // packages): the commit it was built from, which hydration checks out.
     string bundleCommit;
@@ -607,6 +608,7 @@ struct State {
         if (const char *v = mj_get_string(json, "bundleHistory")) s.bundleHistory = v;
         if (const char *v = mj_get_string(json, "bundleHistorySha256")) s.bundleHistorySha256 = v;
         if (const char *v = mj_get_string(json, "bundleReadyAt")) s.bundleReadyAt = v;
+        if (const char *v = mj_get_string(json, "healedCheckedHead")) s.healedCheckedHead = v;
         mj_free(json);
         return s;
     }
@@ -630,6 +632,7 @@ struct State {
         add("bundleReadyAt", bundleReadyAt);
         add("caughtUpTo", caughtUpTo);
         add("installedAt", installedAt);
+        add("healedCheckedHead", healedCheckedHead);
         add("preparedHead", preparedHead);
         out += "\n}\n";
         if (writeFileDurable(P.stateFile(), out, 10)) return true;
@@ -1719,7 +1722,10 @@ static const vector<std::pair<wstring, wstring>> kIdentityEnv = {
 
 struct GitTool {
     wstring root;
-    wstring bin() const { return root + L"\\cmd\\git.exe"; }
+    wstring bin() const {
+        wstring direct = root + L"\\mingw64\\bin\\git.exe";
+        return exists(direct) ? direct : root + L"\\cmd\\git.exe";
+    }
 
     vector<std::pair<wstring, wstring>> runtimeEnv() const {
         return {
@@ -1782,6 +1788,103 @@ struct GitTool {
 
 static std::unique_ptr<GitTool> gGit;
 static std::unique_ptr<TreeSigner> gSigner;
+static string gVerifiedHead;
+
+static bool isHexSha(const string &s) {
+    if (s.size() != 40 && s.size() != 64) return false;
+    for (char c : s) {
+        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'))) return false;
+    }
+    return true;
+}
+
+static wstring resolveGitDirFast(const wstring &app) {
+    wstring dotGit = app + L"\\.git";
+    DWORD attr = GetFileAttributesW(dotGit.c_str());
+    if (attr == INVALID_FILE_ATTRIBUTES) return L"";
+    if (attr & FILE_ATTRIBUTE_DIRECTORY) return dotGit;
+    string text;
+    if (!readFile(dotGit, text)) return L"";
+    string line = trim(text);
+    if (line.rfind("gitdir:", 0) != 0) return L"";
+    string target = trim(line.substr(7));
+    for (char &c : target) if (c == '/') c = '\\';
+    wstring wt = wide(target);
+    if (wt.size() >= 2 && (wt[1] == L':' || (wt[0] == L'\\' && wt[1] == L'\\'))) return wt;
+    return app + L"\\" + wt;
+}
+
+static wstring resolveGitCommonDirFast(const wstring &app) {
+    wstring gitDir = resolveGitDirFast(app);
+    if (gitDir.empty()) return L"";
+    string commondir;
+    if (readFile(gitDir + L"\\commondir", commondir)) {
+        string target = trim(commondir);
+        if (!target.empty()) {
+            for (char &c : target) if (c == '/') c = '\\';
+            wstring wt = wide(target);
+            if (wt.size() >= 2 && (wt[1] == L':' || (wt[0] == L'\\' && wt[1] == L'\\'))) return wt;
+            return gitDir + L"\\" + wt;
+        }
+    }
+    return gitDir;
+}
+
+static string readGitRefFast(const wstring &app, const string &refName, int depth = 0) {
+    if (depth >= 8) return string();
+    wstring gitDir = resolveGitDirFast(app);
+    if (gitDir.empty()) return string();
+    wstring commonDir = resolveGitCommonDirFast(app);
+    string rel = refName;
+    for (char &c : rel) if (c == '/') c = '\\';
+    wstring wrel = wide(rel);
+    string loose;
+    bool gotLoose = readFile(gitDir + L"\\" + wrel, loose);
+    if (!gotLoose && !commonDir.empty() && commonDir != gitDir) {
+        gotLoose = readFile(commonDir + L"\\" + wrel, loose);
+    }
+    if (gotLoose) {
+        string val = trim(loose);
+        if (isHexSha(val)) return val;
+        if (val.rfind("ref:", 0) == 0) return readGitRefFast(app, trim(val.substr(4)), depth + 1);
+    }
+    wstring packedPath = (!commonDir.empty() ? commonDir : gitDir) + L"\\packed-refs";
+    string packed;
+    if (readFile(packedPath, packed)) {
+        for (const string &rawLine : splitLines(packed)) {
+            if (rawLine.empty() || rawLine[0] == '#' || rawLine[0] == '^') continue;
+            size_t sp = rawLine.find(' ');
+            if (sp == string::npos) continue;
+            string sha = rawLine.substr(0, sp);
+            string name = trim(rawLine.substr(sp + 1));
+            if (name == refName && isHexSha(sha)) return sha;
+        }
+    }
+    return string();
+}
+
+static bool isStandardGitDir(const wstring &app) {
+    wstring gitDir = resolveGitDirFast(app);
+    if (gitDir.empty()) return false;
+    return resolveGitCommonDirFast(app) == gitDir && !exists(gitDir + L"\\commondir");
+}
+
+static string readGitHeadFast(const wstring &app) {
+    wstring gitDir = resolveGitDirFast(app);
+    if (gitDir.empty()) return string();
+    string headText;
+    if (!readFile(gitDir + L"\\HEAD", headText)) return string();
+    string line = trim(headText);
+    if (isHexSha(line)) return line;
+    if (line.rfind("ref:", 0) == 0) return readGitRefFast(app, trim(line.substr(4)));
+    return string();
+}
+
+static string readGitHead(const wstring &app) {
+    string fast = readGitHeadFast(app);
+    if (!fast.empty()) return fast;
+    return gGit->run({"rev-parse", "HEAD"}, app);
+}
 static wstring gBunBin;
 static string gBunVersion;
 
@@ -4971,8 +5074,10 @@ static void fallBack(const string &message) {
 // rather than shown or waited on.
 static bool updateBeforeStart(bool quiet = false) {
     if (quiet) {
-        ULONGLONG deadline = GetTickCount64() + 1500;
-        while (!hasStagedUpdate() && GetTickCount64() < deadline && firstCheckPending()) Sleep(100);
+        if (!exists(P.app())) {
+            ULONGLONG deadline = GetTickCount64() + 1500;
+            while (!hasStagedUpdate() && GetTickCount64() < deadline && firstCheckPending()) Sleep(100);
+        }
         if (hasStagedUpdate()) {
             progress("Starting the updated Stella…", 0.95, 1);
             if (handOverToUpdate(true)) return true;
@@ -5085,6 +5190,10 @@ static void removeOldLauncher() {
 
 static vector<string> changedFiles() {
     vector<string> out;
+    // Fast clean-tree check (--untracked-files=normal produces identical empty output on a clean
+    // checkout without walking into untracked subdirectories); only expand with =all when dirty.
+    string quick = gGit->run({"status", "--porcelain=v1", "--untracked-files=normal"}, P.app());
+    if (quick.empty()) return out;
     for (auto &line : splitLines(gGit->run({"status", "--porcelain=v1", "--untracked-files=all"}, P.app())))
         if (!line.empty()) out.push_back(line);
     return out;
@@ -5130,11 +5239,30 @@ static string workingTree() {
 
 static bool outsideChanges(OutsideChanges &out) {
     out = OutsideChanges();
-    string head = gGit->run({"rev-parse", "HEAD"}, P.app());
-    string headTree = gGit->run({"rev-parse", "HEAD^{tree}"}, P.app());
+    gVerifiedHead.clear();
+    string head = readGitHead(P.app());
+    // Fetch HEAD^{tree} and the signed note in one git invocation, always verifying with the live key.
+    string headTree;
+    bool headSigned = false;
+    CmdResult show = gGit->raw({"show", "-s", "--format=%T%n%N", string("--notes=refs/notes/") + kNotesRef, "HEAD"}, P.app());
+    if (show.code == 0) {
+        size_t nl = show.out.find('\n');
+        string first = trim(nl == string::npos ? show.out : show.out.substr(0, nl));
+        if (isHexSha(first)) {
+            headTree = first;
+            string note = nl == string::npos ? string() : show.out.substr(nl + 1);
+            headSigned = !note.empty() && gSigner->verify(headTree, note);
+        }
+    }
+    if (headTree.empty()) {
+        headTree = gGit->run({"rev-parse", "HEAD^{tree}"}, P.app());
+        headSigned = commitSigned(head, headTree);
+    }
     bool clean = changedFiles().empty();
-    bool headSigned = commitSigned(head, headTree);
-    if (clean && headSigned) return false;
+    if (clean && headSigned) {
+        gVerifiedHead = head;
+        return false;
+    }
     out.head = head;
     out.tree = clean ? headTree : workingTree();
     string base = headSigned ? head : newestSignedAncestor(head);
@@ -5231,7 +5359,9 @@ static wstring gitPathHere(const string &printed) {
 static void excludeMergeTemps() {
     static const string line = "/.merge_file_??????";
     try {
-        wstring path = gitPathHere(gGit->run({"rev-parse", "--git-path", "info/exclude"}, P.app()));
+        wstring commonDir = resolveGitCommonDirFast(P.app());
+        wstring path = !commonDir.empty() ? (commonDir + L"\\info\\exclude")
+                                          : gitPathHere(gGit->run({"rev-parse", "--git-path", "info/exclude"}, P.app()));
         string text;
         if (!readFile(path, text)) text.clear();
         size_t at = 0;
@@ -5254,6 +5384,8 @@ static void excludeMergeTemps() {
 }
 
 static wstring applyJournalPath() {
+    wstring commonDir = resolveGitCommonDirFast(P.app());
+    if (!commonDir.empty()) return commonDir + L"\\" + wide(SK_APPLY_JOURNAL_FILE);
     return gitPathHere(gGit->run({"rev-parse", "--git-common-dir"}, P.app())) + L"\\" + wide(SK_APPLY_JOURNAL_FILE);
 }
 
@@ -5613,13 +5745,16 @@ static DepsDebt readDepsDebt() {
     wstring app = P.app();
     // Not a checkout yet (hydration places .git last): nothing an apply could owe.
     if (!exists(app + L"\\.git")) return d;
-    CmdResult dir = gGit->raw({"rev-parse", "--absolute-git-dir"}, app);
-    if (dir.code != 0 || trim(dir.out).empty()) {
-        d.owed = true;
-        d.why = "its git dir can't be found";
-        return d;
+    wstring gitDir = resolveGitDirFast(app);
+    if (gitDir.empty()) {
+        CmdResult dir = gGit->raw({"rev-parse", "--absolute-git-dir"}, app);
+        if (dir.code != 0 || trim(dir.out).empty()) {
+            d.owed = true;
+            d.why = "its git dir can't be found";
+            return d;
+        }
+        gitDir = gitPathHere(trim(dir.out));
     }
-    wstring gitDir = gitPathHere(trim(dir.out));
     if (recoverDepsClaims(gitDir)) {
         // Still aside: owed, and nothing here may clear it.
         d.owed = true;
@@ -5782,7 +5917,7 @@ static wstring prepare(bool rune, bool quiet = false) {
         knownHead = S.preparedHead;
     }
 
-    string head = gGit->run({"rev-parse", "HEAD"}, app);
+    string head = readGitHead(app);
     wstring script = app + L"\\packages\\desktop\\scripts\\prepare-install.mjs";
     if (knownHead != head && exists(script)) {
         if (!quiet) progress("Finishing up…", 0.82, 0.94);
@@ -5981,6 +6116,7 @@ public:
             env.erase(L"BUN_RUNTIME_TRANSPILER_CACHE_PATH");
             env[L"MIMALLOC_PURGE_DELAY"] = L"0";
             if (!gBunBin.empty()) env[L"STELLA_RUNE_BUN"] = gBunBin;
+            if (!gBundleStage && !gVerifiedHead.empty()) env[L"STELLA_LAUNCHER_VERIFIED_HEAD"] = wide(gVerifiedHead);
         }
         // A stella:// link waiting for Stella goes with this start: the engine hands its launch
         // links to Stella (Rune's on_open_url), Electron reads its arguments.
@@ -6260,7 +6396,7 @@ static Outcome supervise(const wstring &electron) {
     const char *child = isEngine(electron) ? "stella-engine" : "Electron";
     string spawnedHead;
     if (!gBundleStage)
-        try { spawnedHead = gGit->run({"rev-parse", "HEAD"}, P.app()); } catch (const LauncherError &) {}
+        try { spawnedHead = readGitHead(P.app()); } catch (const LauncherError &) {}
     if (setupActive(0)) {
         string release;
         if (O.source.empty() && !O.backendOverride && !O.backendArg && !gHasServer) {
@@ -6487,7 +6623,10 @@ static Outcome supervise(const wstring &electron) {
 }
 
 static bool hasKnownGood() {
-    if (!gGit || !exists(P.app())) return false;
+    if (!exists(P.app())) return false;
+    if (!readGitRefFast(P.app(), kKnownGoodRef).empty()) return true;
+    if (isStandardGitDir(P.app())) return false;
+    if (!gGit) return false;
     try {
         return gGit->raw({"rev-parse", "--verify", "--quiet", string(kKnownGoodRef) + "^{commit}"}, P.app()).code == 0;
     } catch (const LauncherError &) {
@@ -6620,6 +6759,9 @@ static string fetchPublished() {
 
 // The commit a ref names, or "" when there is none.
 static string refCommit(const string &ref) {
+    string fast = readGitRefFast(P.app(), ref);
+    if (!fast.empty()) return fast;
+    if (isStandardGitDir(P.app())) return string();
     CmdResult r = gGit->raw({"rev-parse", "--verify", "--quiet", ref + "^{commit}"}, P.app());
     return r.code == 0 ? trim(r.out) : string();
 }
@@ -6776,6 +6918,11 @@ static string replayOwnChanges(const string &known, bool &ok) {
 // commit (kHealedReturnRef), whatever the outcome.
 static void healReturnedVersion() {
     wstring app = P.app();
+    string currentHead = readGitHead(app);
+    {
+        std::lock_guard<std::recursive_mutex> lock(gStateLock);
+        if (!currentHead.empty() && S.healedCheckedHead == currentHead) return;
+    }
     string ret, parent;
     {
         char *r = nullptr, *p = nullptr;
@@ -6787,7 +6934,15 @@ static void healReturnedVersion() {
         free(r);
         free(p);
     }
-    if (ret.empty() || refCommit(kHealedReturnRef) == ret || !changedFiles().empty()) return;
+    if (ret.empty() || refCommit(kHealedReturnRef) == ret) {
+        if (!currentHead.empty()) {
+            std::lock_guard<std::recursive_mutex> lock(gStateLock);
+            S.healedCheckedHead = currentHead;
+            S.save();
+        }
+        return;
+    }
+    if (!changedFiles().empty()) return;
     string head = gGit->run({"rev-parse", "HEAD"}, app);
     string tip = fetchPublished();
     if (isAncestor(tip, parent)) {
@@ -6824,7 +6979,10 @@ static void healReturnedVersion() {
 static string pinnedEngine(const string &rev) {
     string version;
     try {
-        string text = gGit->run({"show", rev + ":packages/desktop/launcher.json"}, P.app());
+        string text;
+        if (rev != "HEAD" || !readFile(P.app() + L"\\packages\\desktop\\launcher.json", text)) {
+            text = gGit->run({"show", rev + ":packages/desktop/launcher.json"}, P.app());
+        }
         mj_value *json = mj_parse(text.data(), text.size());
         const char *v = mj_get_string(mj_get(json, "stellaEngine"), "version");
         if (v) version = v;
@@ -6948,7 +7106,13 @@ static bool hasPath(const string &commit, const char *path) {
 static void catchUpStuckUpdate() {
     if (O.selfTest && trim(utf8(envVar(L"STELLA_LAUNCHER_TEST_CATCH_UP"))) != "1") return;
     wstring app = P.app();
-    if (!hasPath("HEAD", kBrokenUpdateCheck) || hasPath("HEAD", kFixedUpdateCheck)) return;
+    // Working tree was just verified clean against HEAD by outsideChanges(): check disk directly.
+    auto relWin = [](const char *p) {
+        string s(p);
+        for (char &c : s) if (c == '/') c = '\\';
+        return wide(s);
+    };
+    if (!exists(app + L"\\" + relWin(kBrokenUpdateCheck)) || exists(app + L"\\" + relWin(kFixedUpdateCheck))) return;
     string head = gGit->run({"rev-parse", "HEAD"}, app);
     string upstream = string("refs/remotes/") + kUpstreamRemoteName + "/" + kUpstreamBranch;
     string testRef = trim(utf8(envVar(L"STELLA_LAUNCHER_CATCH_UP_REF")));
@@ -7012,11 +7176,16 @@ static int gRecoveryCount = 0;
 
 static void refreshInstallInfo() {
     string version;
-    if (gGit && exists(P.app() + L"\\.git")) {
-        try {
-            CmdResult r = gGit->raw({"rev-parse", "--short=7", "HEAD"}, P.app());
-            if (r.code == 0) version = trim(r.out);
-        } catch (const LauncherError &) {
+    if (exists(P.app() + L"\\.git")) {
+        string fast = readGitHeadFast(P.app());
+        if (fast.size() >= 7) {
+            version = fast.substr(0, 7);
+        } else if (gGit) {
+            try {
+                CmdResult r = gGit->raw({"rev-parse", "--short=7", "HEAD"}, P.app());
+                if (r.code == 0) version = trim(r.out);
+            } catch (const LauncherError &) {
+            }
         }
     }
     gUi->installInfo(version, hasKnownGood());

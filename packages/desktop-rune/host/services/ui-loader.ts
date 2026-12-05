@@ -17,7 +17,7 @@ import type { ReactNode } from "react";
 import type { UiBuildReply, UiBuildRequest } from "./ui-build-child";
 import { evaluateInScope, type UiScope } from "./ui-scope";
 import { uiCacheKey, validUiCache } from "./ui-cache";
-import { holdBuild } from "./source-stamps";
+import { holdBuild, invalidateBootVerifiedHead } from "./source-stamps";
 import { bootMark } from "./boot-trace";
 import { uiBuildMode } from "./ui-mode";
 import { createUiRegistry, type SwapResult, type UiRegistry } from "./ui-registry";
@@ -329,9 +329,16 @@ export function createUiLoader(options: UiLoaderOptions) {
       bootBundle = options.bootCache ? validUiCache().catch(() => null) : Promise.resolve(null);
       void bootBundle.then((found) => { if (!found && loads <= 1 && !registry && !liveScope) child ??= spawnChild(); });
     },
+    async hasBootBundle(): Promise<boolean> {
+      if (loads > 0) return false;
+      if (!bootBundle) this.warm();
+      const found = await bootBundle;
+      return Boolean(found && found.key === uiCacheKey({ ...options, modules: bootModules }));
+    },
     async load(): Promise<UiModule> {
       if (loads === 0 && !bootBundle) this.warm();
       const booting = loads++ === 0;
+      if (!booting) invalidateBootVerifiedHead();
       const found = booting ? await bootBundle : null;
       const boot = found && found.key === uiCacheKey({ ...options, modules: bootModules }) ? found.file : null;
       if (boot && bootModules) {

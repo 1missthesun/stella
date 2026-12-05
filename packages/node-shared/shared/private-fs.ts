@@ -30,18 +30,21 @@ const restrictModeSync = (targetPath: string, mode: number) => {
   }
 };
 
-// Each icacls spawn is Defender-scanned.
+// Each icacls spawn is Defender-scanned (~50-150 ms on Windows). Deduplicate in-flight
+// grants and never block synchronous startup on defensive icacls hardening.
 const grantedWindowsDirs = new Set<string>();
+const pendingWindowsDirs = new Set<string>();
 
 const windowsDirGrant = (dirPath: string) => {
   const username = process.env.USERNAME;
   if (!IS_WINDOWS || !username) return null;
   const resolved = path.resolve(dirPath);
-  if (grantedWindowsDirs.has(resolved)) return null;
+  if (grantedWindowsDirs.has(resolved) || pendingWindowsDirs.has(resolved)) return null;
   return { resolved, args: [resolved, "/grant", `${username}:(OI)(CI)F`] };
 };
 
 const noteWindowsGrant = (resolved: string, exitCode: number | null) => {
+  pendingWindowsDirs.delete(resolved);
   if (exitCode === 0) {
     grantedWindowsDirs.add(resolved);
   } else {
@@ -52,6 +55,7 @@ const noteWindowsGrant = (resolved: string, exitCode: number | null) => {
 const grantWindowsDir = async (dirPath: string) => {
   const grant = windowsDirGrant(dirPath);
   if (!grant) return;
+  pendingWindowsDirs.add(grant.resolved);
   const exitCode = await new Promise<number | null>((resolve) => {
     const child = spawn("icacls", grant.args, { stdio: "ignore", windowsHide: true });
     child.on("close", (code) => resolve(code));
@@ -60,23 +64,59 @@ const grantWindowsDir = async (dirPath: string) => {
   noteWindowsGrant(grant.resolved, exitCode);
 };
 
-const grantWindowsDirSync = (dirPath: string) => {
+const scheduleWindowsDirGrant = (dirPath: string, existed: boolean) => {
   const grant = windowsDirGrant(dirPath);
   if (!grant) return;
+  pendingWindowsDirs.add(grant.resolved);
+  const timer = setTimeout(() => {
+    const child = spawn("icacls", grant.args, { stdio: "ignore", windowsHide: true });
+    child.on("close", (code) => noteWindowsGrant(grant.resolved, code));
+    child.on("error", () => noteWindowsGrant(grant.resolved, null));
+  }, existed ? 2500 : 250);
+  timer.unref?.();
+};
+
+const isWindowsDirAccessibleSync = (dirPath: string): boolean => {
+  try {
+    fs.accessSync(dirPath, fs.constants.R_OK | fs.constants.W_OK);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+const grantWindowsDirSyncNow = (dirPath: string) => {
+  const grant = windowsDirGrant(dirPath);
+  if (!grant) return;
+  pendingWindowsDirs.add(grant.resolved);
   const result = spawnSync("icacls", grant.args, { stdio: "ignore", windowsHide: true });
   noteWindowsGrant(grant.resolved, result.error ? null : result.status);
 };
 
 export const ensurePrivateDir = async (dirPath: string) => {
+  const existed = IS_WINDOWS ? fs.existsSync(dirPath) : false;
   await fsPromises.mkdir(dirPath, { recursive: true, mode: PRIVATE_DIR_MODE });
   await restrictMode(dirPath, PRIVATE_DIR_MODE);
-  await grantWindowsDir(dirPath);
+  if (IS_WINDOWS) {
+    if (isWindowsDirAccessibleSync(dirPath)) {
+      scheduleWindowsDirGrant(dirPath, existed);
+    } else {
+      await grantWindowsDir(dirPath);
+    }
+  }
 };
 
 export const ensurePrivateDirSync = (dirPath: string) => {
+  const existed = IS_WINDOWS ? fs.existsSync(dirPath) : false;
   fs.mkdirSync(dirPath, { recursive: true, mode: PRIVATE_DIR_MODE });
   restrictModeSync(dirPath, PRIVATE_DIR_MODE);
-  grantWindowsDirSync(dirPath);
+  if (IS_WINDOWS) {
+    if (isWindowsDirAccessibleSync(dirPath)) {
+      scheduleWindowsDirGrant(dirPath, existed);
+    } else {
+      grantWindowsDirSyncNow(dirPath);
+    }
+  }
 };
 
 const tempPathFor = (filePath: string) =>

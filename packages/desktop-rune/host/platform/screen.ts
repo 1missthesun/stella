@@ -7,7 +7,55 @@ import { attachHostScopeToEmitter, runAsKernel } from "../kernel/host-scope";
 
 type Point = { x: number; y: number };
 
+const win32PrimaryDisplay = (): EngineDisplay | null => {
+  if (process.platform !== "win32" || typeof (globalThis as Record<string, unknown>).Bun === "undefined") return null;
+  try {
+    const ffi = require("bun:ffi") as {
+      dlopen: (p: string, s: Record<string, { args: string[]; returns: string }>) => { symbols: Record<string, (...a: unknown[]) => number> };
+      ptr: (b: ArrayBufferView) => number;
+    };
+    const user32 = ffi.dlopen("user32.dll", {
+      GetSystemMetrics: { args: ["i32"], returns: "i32" },
+      SystemParametersInfoW: { args: ["u32", "u32", "ptr", "u32"], returns: "i32" },
+      GetDpiForSystem: { args: [], returns: "u32" },
+      SetThreadDpiAwarenessContext: { args: ["i64"], returns: "i64" },
+    });
+    // Temporarily switch this thread to PER_MONITOR_AWARE_V2 (-4) so physical pixels and DPI
+    // match engine/src/windows.rs even when the Bun host process is DPI-unaware.
+    const prevCtx = user32.symbols.SetThreadDpiAwarenessContext!(-4n);
+    let physW = 0, physH = 0, dpi = 96, ok = 0;
+    const rectBuf = new Int32Array(4);
+    try {
+      physW = user32.symbols.GetSystemMetrics!(0); // SM_CXSCREEN
+      physH = user32.symbols.GetSystemMetrics!(1); // SM_CYSCREEN
+      dpi = user32.symbols.GetDpiForSystem!();
+      ok = user32.symbols.SystemParametersInfoW!(0x0030 /* SPI_GETWORKAREA */, 0, ffi.ptr(rectBuf), 0);
+    } finally {
+      if (prevCtx) user32.symbols.SetThreadDpiAwarenessContext!(prevCtx);
+    }
+    if (physW <= 0 || physH <= 0) return null;
+    const scaleFactor = dpi >= 96 ? dpi / 96 : 1;
+    const width = Math.round(physW / scaleFactor);
+    const height = Math.round(physH / scaleFactor);
+    const workArea = ok
+      ? {
+          x: Math.round(rectBuf[0]! / scaleFactor),
+          y: Math.round(rectBuf[1]! / scaleFactor),
+          width: Math.round((rectBuf[2]! - rectBuf[0]!) / scaleFactor),
+          height: Math.round((rectBuf[3]! - rectBuf[1]!) / scaleFactor),
+        }
+      : { x: 0, y: 0, width, height };
+    return { id: 1, label: "Display", primary: true, bounds: { x: 0, y: 0, width, height }, workArea, scaleFactor };
+  } catch {
+    return null;
+  }
+};
+
 const fallbackDisplay = (): EngineDisplay => {
+  if (!process.env.STELLA_RUNE_SCREEN_W && !process.env.STELLA_RUNE_SCREEN_H) {
+    const native = win32PrimaryDisplay();
+    if (native) return native;
+  }
   const width = Number(process.env.STELLA_RUNE_SCREEN_W ?? 1920);
   const height = Number(process.env.STELLA_RUNE_SCREEN_H ?? 1080);
   return { id: 1, label: "Display", primary: true, bounds: { x: 0, y: 0, width, height }, workArea: { x: 0, y: 0, width, height }, scaleFactor: 1 };

@@ -199,19 +199,41 @@ class App extends EventEmitter {
     // The holder answers "ACK" once it has taken the message (exit 0). A holder that accepts the
     // connection but never answers (stuck, or a host whose engine is gone) is exit 2: this
     // instance can't start either, and says so (bootstrap reports it to the launcher).
-    const probe = Bun.spawnSync([process.execPath, "-e", `
-      let connected = false, got = "";
-      const s = require("node:net").connect(${JSON.stringify(lockPath)});
-      s.setEncoding("utf8");
-      s.on("connect", () => { connected = true; s.write(${JSON.stringify(`${message}\n`)}); });
-      s.on("data", (d) => { got += d; if (got.includes("ACK")) process.exit(0); });
-      s.on("error", () => process.exit(connected ? 2 : 1));
-      s.on("close", () => process.exit(connected ? 2 : 1));
-      setTimeout(() => process.exit(connected ? 2 : 1), 4000);
-    `], { stdout: "ignore", stderr: "ignore", env: process.env });
-    if (probe.exitCode === 0 || probe.exitCode === 2) {
-      this.singleInstanceHolder = probe.exitCode === 0 ? "answered" : "silent";
-      return false;
+    // Atomic in-process probe: FILE_FLAG_FIRST_PIPE_INSTANCE succeeds iff no other instance
+    // owns this pipe (zero GetLastError dependency, zero timeout, zero connection to a live server).
+    let pipeAbsent = false;
+    try {
+      const ffi = require("bun:ffi") as {
+        dlopen: (p: string, s: Record<string, { args: string[]; returns: string }>) => { symbols: Record<string, (...a: unknown[]) => bigint | number> };
+        ptr: (b: ArrayBufferView) => number;
+      };
+      const k32 = ffi.dlopen("kernel32.dll", {
+        CreateNamedPipeW: { args: ["ptr", "u32", "u32", "u32", "u32", "u32", "u32", "ptr"], returns: "i64" },
+        CloseHandle: { args: ["i64"], returns: "i32" },
+      });
+      const wideName = Buffer.from(`${lockPath}\0`, "utf16le");
+      // PIPE_ACCESS_DUPLEX (0x3) | FILE_FLAG_FIRST_PIPE_INSTANCE (0x00080000)
+      const h = k32.symbols.CreateNamedPipeW!(ffi.ptr(wideName), 0x00080003, 0, 1, 0, 0, 0, 0) as bigint;
+      if (h !== -1n && h !== 0n) {
+        k32.symbols.CloseHandle!(h);
+        pipeAbsent = true;
+      }
+    } catch {}
+    if (!pipeAbsent) {
+      const probe = Bun.spawnSync([process.execPath, "-e", `
+        let connected = false, got = "";
+        const s = require("node:net").connect(${JSON.stringify(lockPath)});
+        s.setEncoding("utf8");
+        s.on("connect", () => { connected = true; s.write(${JSON.stringify(`${message}\n`)}); });
+        s.on("data", (d) => { got += d; if (got.includes("ACK")) process.exit(0); });
+        s.on("error", () => process.exit(connected ? 2 : 1));
+        s.on("close", () => process.exit(connected ? 2 : 1));
+        setTimeout(() => process.exit(connected ? 2 : 1), 4000);
+      `], { stdout: "ignore", stderr: "ignore", env: process.env });
+      if (probe.exitCode === 0 || probe.exitCode === 2) {
+        this.singleInstanceHolder = probe.exitCode === 0 ? "answered" : "silent";
+        return false;
+      }
     }
     const server = net.createServer((socket) => {
       let body = "";

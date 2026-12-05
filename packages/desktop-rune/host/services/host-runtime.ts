@@ -37,7 +37,7 @@ import {
   uiHostVault,
   viewsHostVault,
 } from "../kernel/platform-vault";
-import { currentHostScope } from "../kernel/host-scope";
+import { currentHostScope, runInHostScope } from "../kernel/host-scope";
 
 export const HANDOVER_SCHEMA = HOST_HANDOVER_SCHEMA;
 
@@ -65,6 +65,8 @@ export type HostRuntimeStarted = {
 };
 
 let activeGeneration = 0;
+let deferredStartTimer: ReturnType<typeof setImmediate> | null = null;
+let tornDown = false;
 let activeUiHost: UiHost | null = null;
 let activeViewsHost: ViewsHost | null = null;
 let activeApi: DesktopApi | null = null;
@@ -84,6 +86,8 @@ function wireKernelDomHooks(): void {
 
 export async function start(options: HostRuntimeStartOptions): Promise<HostRuntimeStarted> {
   activeGeneration = options.generation;
+  tornDown = false;
+  if (deferredStartTimer) { clearImmediate(deferredStartTimer); deferredStartTimer = null; }
   const scope = currentHostScope();
   wireKernelDomHooks();
 
@@ -106,8 +110,23 @@ export async function start(options: HostRuntimeStartOptions): Promise<HostRunti
   const api = desktopApiFor(win.webContents);
   activeApi = api;
 
-  startLocalOwner();
-  if (options.withEngine) startP2p(api);
+  if (process.platform === "win32" && !options.handover) {
+    deferredStartTimer = setImmediate(() => {
+      deferredStartTimer = null;
+      if (tornDown || activeGeneration !== options.generation) return;
+      runInHostScope(scope, () => {
+        try {
+          startLocalOwner();
+          if (options.withEngine) startP2p(api);
+        } catch (error) {
+          console.error("[host-runtime] deferred background services failed:", error);
+        }
+      });
+    });
+  } else {
+    startLocalOwner();
+    if (options.withEngine) startP2p(api);
+  }
 
   const uiHost = createUiHost();
   const viewsHost = createViewsHost(bridgeEngine, onEngineEvent);
@@ -225,6 +244,8 @@ export async function finishHotSwappedApply(spec: ApplySettleSpec): Promise<void
 }
 
 export async function teardown(options: { keepRuntime?: boolean; settle?: ApplySettleSpec | null } = {}): Promise<HostHandover> {
+  tornDown = true;
+  if (deferredStartTimer) { clearImmediate(deferredStartTimer); deferredStartTimer = null; }
   const ctx = mainContext();
   const state = ctx?.state ?? {};
   const services = ctx?.services ?? {};

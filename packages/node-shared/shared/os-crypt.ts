@@ -1,3 +1,4 @@
+import { createRequire } from "node:module";
 // safeStorage with Chromium os_crypt's formats, so values Electron Stella encrypted stay readable
 // outside Electron (Rune's host, the launcher's Repair runner):
 // Linux "v11" (AES-128-CBC, key from the Secret Service item "<app> Safe Storage"),
@@ -166,7 +167,72 @@ const macBackend = (name: string): Backend | null => {
   return { prefix: "v10", ...cbc(pbkdf2Sync(password, SALT, 1003, 16, "sha1")) };
 };
 
+type DpapiFfi = {
+  protect: (data: Buffer) => Buffer | null;
+  unprotect: (data: Buffer) => Buffer | null;
+};
+
+let cachedDpapiFfi: DpapiFfi | null | undefined;
+
+const loadDpapiFfi = (): DpapiFfi | null => {
+  if (cachedDpapiFfi !== undefined) return cachedDpapiFfi;
+  if (process.platform !== "win32" || process.arch === "ia32" || typeof (globalThis as Record<string, unknown>).Bun === "undefined") {
+    cachedDpapiFfi = null;
+    return null;
+  }
+  try {
+    // Dynamic require so Node.js / non-Bun runtimes never choke on bun:ffi.
+    const req = createRequire(import.meta.url);
+    const ffi = req("bun:ffi") as {
+      dlopen: (path: string, symbols: Record<string, { args: string[]; returns: string }>) => { symbols: Record<string, (...args: unknown[]) => unknown> };
+      ptr: (buf: ArrayBufferView) => number;
+      toBuffer: (pointer: number, byteOffset: number, byteLength: number) => Buffer;
+    };
+    const crypt32 = ffi.dlopen("crypt32.dll", {
+      CryptProtectData: { args: ["ptr", "ptr", "ptr", "ptr", "ptr", "u32", "ptr"], returns: "i32" },
+      CryptUnprotectData: { args: ["ptr", "ptr", "ptr", "ptr", "ptr", "u32", "ptr"], returns: "i32" },
+    });
+    const kernel32 = ffi.dlopen("kernel32.dll", {
+      LocalFree: { args: ["ptr"], returns: "ptr" },
+    });
+    const CRYPTPROTECT_UI_FORBIDDEN = 0x1;
+    const call = (fn: (...args: unknown[]) => unknown, data: Buffer): Buffer | null => {
+      // Win64 DATA_BLOB: { u32 cbData; u32 pad; u64 pbData } = 16 bytes.
+      const inBlob = new Uint8Array(16);
+      const inView = new DataView(inBlob.buffer);
+      const inputBuf = data.length > 0 ? data : Buffer.alloc(1);
+      inView.setUint32(0, data.length, true);
+      inView.setBigUint64(8, data.length > 0 ? BigInt(ffi.ptr(inputBuf)) : 0n, true);
+      const outBlob = new Uint8Array(16);
+      const ok = fn(ffi.ptr(inBlob), 0, 0, 0, 0, CRYPTPROTECT_UI_FORBIDDEN, ffi.ptr(outBlob)) as number;
+      if (!ok) return null;
+      const outView = new DataView(outBlob.buffer);
+      const outLen = outView.getUint32(0, true);
+      const outPtr = outView.getBigUint64(8, true);
+      if (outPtr === 0n) return outLen === 0 ? Buffer.alloc(0) : null;
+      const outAddr = Number(outPtr);
+      try {
+        return outLen === 0 ? Buffer.alloc(0) : Buffer.from(ffi.toBuffer(outAddr, 0, outLen));
+      } finally {
+        kernel32.symbols.LocalFree!(outAddr);
+      }
+    };
+    cachedDpapiFfi = {
+      protect: (data) => call(crypt32.symbols.CryptProtectData!, data),
+      unprotect: (data) => call(crypt32.symbols.CryptUnprotectData!, data),
+    };
+    return cachedDpapiFfi;
+  } catch {
+    cachedDpapiFfi = null;
+    return null;
+  }
+};
+
 const dpapi = (mode: "Protect" | "Unprotect", data: Buffer): Buffer | null => {
+  const native = loadDpapiFfi();
+  if (native) {
+    return mode === "Protect" ? native.protect(data) : native.unprotect(data);
+  }
   const script = `Add-Type -AssemblyName System.Security; $b=[Convert]::FromBase64String([Console]::In.ReadToEnd()); [Convert]::ToBase64String([Security.Cryptography.ProtectedData]::${mode}($b,$null,'CurrentUser'))`;
   const result = run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script], data.toString("base64"));
   return result.ok ? Buffer.from(result.out.trim(), "base64") : null;

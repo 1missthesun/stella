@@ -94,9 +94,19 @@ export async function runHost(options: { bundled?: boolean; runtimeBootFile?: st
     gSym[APPEARANCE_REV_SYMBOL] = Number(gSym[APPEARANCE_REV_SYMBOL] ?? 0) + 1;
   });
 
-  // The launch screen before anything slow, so the window's first frame is never empty.
-  render(await launchFrame(engine), { t0: t_boot });
-  bootMark("launch-frame");
+  // On Windows when a valid UI boot bundle is ready, skip the intermediate splash screen so
+  // the very first painted frame is the real loaded chat + composer UI (the window stays
+  // DWM-cloaked until first content commits). If no boot bundle exists (slow source rebuild),
+  // keep launchFrame so the main window still exists while building.
+  if (process.platform === "win32" && process.env.STELLA_RUNE_LAUNCH_FRAME !== "1" && (await ui.hasBootBundle())) {
+    const monaSans = join(import.meta.dir, "../ui/theme/fonts/mona-sans.ttf");
+    void engine.fonts({ files: [monaSans] }).catch(() => {});
+    bootMark("launch-frame-skipped");
+  } else {
+    // The launch screen before anything slow, so the window's first frame is never empty.
+    render(await launchFrame(engine), { t0: t_boot });
+    bootMark("launch-frame");
+  }
 
   let servicesBooted = false;
   if (SERVICES) {

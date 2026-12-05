@@ -1316,6 +1316,32 @@ const nodeReplWorkerMain = async (
     }
     return result;
   };
+  // Options as models write them: `timeout_ms`/`timeoutMs` and `run_in_background` are the Bash tool's own names.
+  const shOptions = (value: unknown): ShOptions => {
+    if (typeof value === "number") return { timeout: value };
+    if (!value || typeof value !== "object") return {};
+    const fields = value as Record<string, unknown>;
+    const timeout = [fields.timeout, fields.timeout_ms, fields.timeoutMs].find((entry) => typeof entry === "number");
+    const background = [fields.background, fields.run_in_background, fields.runInBackground].find(
+      (entry) => typeof entry === "boolean",
+    );
+    return {
+      ...(typeof fields.cwd === "string" ? { cwd: fields.cwd } : {}),
+      ...(typeof timeout === "number" ? { timeout } : {}),
+      ...(typeof background === "boolean" ? { background } : {}),
+      ...(typeof fields.check === "boolean" ? { check: fields.check } : {}),
+    };
+  };
+  // An argv as one command line. PowerShell runs a quoted name only through `&`; cmd.exe expands %VAR% even inside
+  // quotes, so an argv part holding % can't pass there literally and is refused rather than changed.
+  const argvCommand = (parts: unknown[]): string => {
+    if (workerData.codeShell?.quoting === "cmd" && parts.some((part) => String(part).includes("%"))) {
+      throw new TypeError("sh: cmd.exe expands %…% even in quotes, so an argv part with % can't pass literally; write the command as a string.");
+    }
+    return (workerData.codeShell?.quoting === "powershell" ? "& " : "") + shQuote(parts);
+  };
+  const noShCommand = () =>
+    new TypeError("sh needs a command: sh`cmd`, sh(\"cmd\", { cwd, timeout, background, check }) or sh({ cmd, ...options }).");
   const sh = (first: unknown, ...rest: unknown[]) => {
     if (Array.isArray(first) && "raw" in (first as object)) {
       const parts = first as unknown as string[];
@@ -1325,7 +1351,34 @@ const nodeReplWorkerMain = async (
       );
       return runSh(command);
     }
-    return runSh(String(first), (rest[0] ?? {}) as ShOptions);
+    // sh(["git", "status"]): an argv, each part quoted.
+    if (Array.isArray(first)) {
+      try {
+        return runSh(argvCommand(first), shOptions(rest[0]));
+      } catch (error) {
+        return Promise.reject(error);
+      }
+    }
+    // sh({ cmd, timeout }): the shape models guess first, which used to run as the command "[object Object]".
+    if (first && typeof first === "object") {
+      const fields = first as Record<string, unknown>;
+      const command = [fields.cmd, fields.command, fields.script].find((entry) => typeof entry === "string" || Array.isArray(entry));
+      if (command === undefined) {
+        return Promise.reject(noShCommand());
+      }
+      try {
+        return runSh(Array.isArray(command) ? argvCommand(command) : (command as string), {
+          ...shOptions(fields),
+          ...shOptions(rest[0]),
+        });
+      } catch (error) {
+        return Promise.reject(error);
+      }
+    }
+    if (typeof first !== "string" || first.trim() === "") {
+      return Promise.reject(noShCommand());
+    }
+    return runSh(first, shOptions(rest[0]));
   };
   const codeProcess = workerData.codeShell
     ? Object.freeze({

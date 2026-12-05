@@ -2731,7 +2731,8 @@ const controlAgent = async (
       executor: executor.kind,
       ...(deviceId ? { deviceId } : {}),
     });
-  } else {
+  } else if (inputSender(input) !== "other") {
+    // Only the user or the agent's starter overrides a held stop; automatic and teammate input waits behind it.
     supersedeHeldStops(ctx, input.thread.thread_id, input.commandId);
   }
   let routed: Routed;
@@ -3256,6 +3257,7 @@ const routeCommand = async (
   deviceId: string | null,
 ): Promise<Routed> => {
   if (input.kind === "stop") return await routeStop(ctx, input, executor, deviceId);
+  if (inputSender(input) === "other" && stopPending(ctx.db, input.thread.thread_id, input.commandId)) return { hold: "stopped" };
   const stopped = stoppedByStop(input.thread);
   if (
     (stopped && input.kind === "message" && agentInputAction("stopped", inputSender(input)) === "hold") ||
@@ -3601,7 +3603,9 @@ const commandResult = async (
     : "that computer";
   if ("hold" in routed && routed.hold === "stopped") {
     outcome = "held";
-    note = `${threadId} is stopped, so this waits and reaches it when someone resumes it with send_message. It does not start it again.`;
+    note = stoppedByStop(current)
+      ? `${threadId} is stopped, so this waits and reaches it when someone resumes it with send_message. It does not start it again.`
+      : `${threadId} has a stop on its way, so this waits behind it and reaches it when someone resumes it with send_message. It does not start it again.`;
   } else if ("hold" in routed && routed.hold === "between_runs") {
     outcome = "queued";
     note = `It is between runs ${where} (starting up, reconnecting or just finishing), so the message waits and reaches it at its next step, or starts its next run if this one ended. No need to send it again.`;

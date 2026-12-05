@@ -1,6 +1,8 @@
 import { useContext, useMemo, useSyncExternalStore } from "react";
 import type { DisplayTabPayload } from "@stella/contracts/desktop/display-payload";
 import { ChatMessagesContext } from "@/context/chat-messages-context";
+import { ChatRuntimeContext } from "@/context/chat-runtime-context";
+import { isRemoteConversation } from "@stella/contracts/remote-conversations";
 import type { EventRecord } from "@/features/chat/lib/event-transforms";
 import { deriveConversationFiles } from "@/features/workspace-display/derive-conversation-files";
 import { minimizedTray } from "@/shell/dock/minimized-tray-store";
@@ -137,17 +139,21 @@ const useConversationStripEntries = (): StripEntry[] => {
     ChatMessagesContext,
   ) as ReadonlyArray<EventRecord> | null;
   const events = messages ?? EMPTY_MESSAGES;
+  // A paired computer's chat links files in that computer's own Drive: its neighbours are read from
+  // there (and shown as such), never from the account Drive's file at the same path.
+  const conversationId = useContext(ChatRuntimeContext)?.conversation.conversationId ?? null;
+  const driveOwner = isRemoteConversation(conversationId) ? conversationId : null;
   return useMemo(() => {
     const entries: StripEntry[] = [];
     for (const file of deriveConversationFiles(events)) {
       const drive = file.cloudDriveFile;
       if (drive?.stored === false) continue;
       const payload: DisplayTabPayload = drive
-        ? { ...file.payload, cloudDrivePath: drive.path }
+        ? { ...file.payload, cloudDrivePath: drive.path, ...(driveOwner ? { cloudDriveOwner: driveOwner } : {}) }
         : file.payload;
       const localId = stripIdFor(payload);
       if (!localId) continue;
-      const id = drive ? `drive:${localId}` : localId;
+      const id = drive ? (driveOwner ? `drive:${driveOwner}:${localId}` : `drive:${localId}`) : localId;
       entries.push({
         source: "artifact",
         id,
@@ -162,7 +168,7 @@ const useConversationStripEntries = (): StripEntry[] => {
       });
     }
     return entries;
-  }, [events]);
+  }, [driveOwner, events]);
 };
 
 const NO_SETS: StripSet[] = [];

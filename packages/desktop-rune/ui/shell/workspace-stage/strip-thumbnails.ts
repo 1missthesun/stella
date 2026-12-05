@@ -3,7 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { useEffect, useRef, useState } from "react";
 import { useDriveFileVersion } from "@/features/cloud/drive-file-versions";
-import { driveFileLink } from "@/features/cloud/CloudFileSource";
+import { driveFileLink, peekDriveFileLink } from "@/features/cloud/CloudFileSource";
+import { subscribeBackendAccount } from "@/platform/backend/backend-client";
 import { onPhone, phoneDrivePicture, phoneDriveThumbnail } from "../phone";
 import { base64ToBytes } from "../../host/base64";
 
@@ -27,6 +28,8 @@ let timer: ReturnType<typeof setTimeout> | null = null;
 
 const keyOf = (kind: StripThumbKind, filePath: string) => `${kind}\0${filePath}`;
 const driveKeyOf = (kind: StripThumbKind, drivePath: string, version: string) => `drive\0${kind}\0${drivePath}\0${version}`;
+/** A paired computer's file: kept apart from the account Drive's file at the same path. */
+const peerDriveKeyOf = (kind: StripThumbKind, owner: string, drivePath: string, version: string) => `peer\0${owner}\0${kind}\0${drivePath}\0${version}`;
 
 /** A video's poster frame, rasterized by main's evidence cards (ffmpeg / Quick Look) off the UI thread. */
 const videoThumb = async (filePath: string): Promise<string | null> => {
@@ -59,22 +62,37 @@ const pdfThumb = async (filePath: string): Promise<string | null> => {
   }
 };
 
-const driveThumb = async (kind: StripThumbKind, drivePath: string): Promise<string | null> => {
+/**
+ * A Drive file's strip picture. `owner`: the file is in a paired computer's own Drive (that
+ * computer's chat), at `version` as it named it; its picture comes only from that computer, never
+ * from the account's Drive, which may hold an unrelated file at the same path.
+ */
+const driveThumb = async (kind: StripThumbKind, drivePath: string, owner: string | null, version: string): Promise<string | null> => {
   const host = window.desktop?.chatEvidence;
   if (!host?.driveCards) {
     // The phone has no evidence host: its Files tab's thumbnails stand in (a picture, a video's
     // poster, a PDF's first page), else a picture shows as the file itself.
     if (!onPhone()) return null;
-    const made = phoneDriveThumbnail(kind, drivePath);
+    const made = phoneDriveThumbnail(kind, drivePath, owner ? { owner, version } : null);
     if (made) {
       const path = await made.catch(() => null);
       if (path || kind !== "image") return path;
     }
-    if (kind !== "image") return null;
+    // A paired computer's picture has no link this phone can draw from: none rather than the account's.
+    if (kind !== "image" || owner) return null;
     return phoneDrivePicture(drivePath) ?? (await driveFileLink(drivePath)).url;
   }
-  const link = await driveFileLink(drivePath);
-  const [card] = await host.driveCards([{ drivePath: link.path, url: link.url, sizeBytes: link.sizeBytes, contentType: link.contentType, version: link.version }]);
+  const link = await driveFileLink(drivePath, owner);
+  const [card] = await host.driveCards([
+    {
+      drivePath: link.path,
+      url: link.url,
+      sizeBytes: link.sizeBytes,
+      contentType: link.contentType,
+      version: link.version,
+      ...(owner ? { scope: `computer:${owner}`, owner } : {}),
+    },
+  ]);
   return card?.thumbnail ?? null;
 };
 
@@ -133,6 +151,15 @@ const pump = () => {
       });
   }
 };
+
+// Another account's Drive pictures are never shown for this one's (a phone's account switch removes their files too).
+subscribeBackendAccount(() => {
+  for (const [key, thumb] of thumbs) {
+    if (!key.startsWith("drive\0") && !key.startsWith("peer\0")) continue;
+    keptBytes = Math.max(0, keptBytes - thumb.bytes);
+    thumbs.delete(key);
+  }
+});
 
 export const deferStripThumbnails = () => {
   delayUntil = performance.now() + START_DELAY_MS;
@@ -196,9 +223,47 @@ export const useStripThumbnail = (kind: StripThumbKind, filePath: string, wanted
   return wanted && kind === "image" ? filePath : local;
 };
 
-export const useDriveStripThumbnail = (kind: StripThumbKind, drivePath: string, wanted: boolean): string | null => {
-  const version = useDriveFileVersion(wanted ? drivePath : null);
-  return useThumb(wanted && version !== null ? driveKeyOf(kind, drivePath, version ?? "") : null, () => driveThumb(kind, drivePath));
+/**
+ * The version a paired computer's Drive names for its file now (its `drive.fileUrl`): undefined
+ * while asking, null when that computer can't be reached or has no such file.
+ */
+const usePeerDriveVersion = (drivePath: string | null, owner: string | null): string | null | undefined => {
+  const key = drivePath && owner ? `${owner}\0${drivePath}` : null;
+  const [known, setKnown] = useState<{ key: string; version: string | null } | null>(null);
+  useEffect(() => {
+    if (!key || !drivePath || !owner) return;
+    let live = true;
+    void driveFileLink(drivePath, owner).then(
+      (link) => {
+        if (live) setKnown({ key, version: link.version || null });
+      },
+      () => {
+        if (live) setKnown({ key, version: null });
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, [drivePath, key, owner]);
+  if (!key || !drivePath || !owner) return null;
+  if (known?.key === key) return known.version;
+  return peekDriveFileLink(drivePath, owner)?.version ?? undefined;
+};
+
+/** `owner`: the file is in that paired computer's own Drive (its chat), not the account's. */
+export const useDriveStripThumbnail = (kind: StripThumbKind, drivePath: string, wanted: boolean, owner: string | null = null): string | null => {
+  const accountVersion = useDriveFileVersion(wanted && !owner ? drivePath : null);
+  const peerVersion = usePeerDriveVersion(wanted && owner ? drivePath : null, owner);
+  const key = !wanted
+    ? null
+    : owner
+      ? peerVersion
+        ? peerDriveKeyOf(kind, owner, drivePath, peerVersion)
+        : null
+      : accountVersion !== null
+        ? driveKeyOf(kind, drivePath, accountVersion ?? "")
+        : null;
+  return useThumb(key, () => driveThumb(kind, drivePath, owner, owner ? (peerVersion ?? "") : (accountVersion ?? "")));
 };
 
 /** Height over width of a `data:image/png` thumbnail, from its IHDR. */

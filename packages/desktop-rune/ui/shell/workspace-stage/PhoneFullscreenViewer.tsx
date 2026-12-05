@@ -159,14 +159,16 @@ function useViewerChatAttachment(item: DisplayTab): { added: boolean; toggle: ()
   return { added, toggle };
 }
 
-type ThumbSource = { kind: "image" | "video" | "pdf"; filePath: string; drivePath: string | null };
+/** `owner`: a Drive file in a paired computer's own Drive (its chat), whose picture comes only from there. */
+type ThumbSource = { kind: "image" | "video" | "pdf"; filePath: string; drivePath: string | null; owner: string | null };
 
 const thumbSourceOf = (entry: FileEntry): ThumbSource | null => {
   const payload = entry.payload;
   const drivePath = payload.cloudDrivePath ?? null;
-  if (payload.kind === "media" && payload.asset.kind === "image" && payload.asset.filePaths[0]) return { kind: "image", filePath: payload.asset.filePaths[0], drivePath };
-  if (payload.kind === "media" && payload.asset.kind === "video") return { kind: "video", filePath: payload.asset.filePath, drivePath };
-  if (payload.kind === "pdf") return { kind: "pdf", filePath: payload.filePath, drivePath };
+  const owner = drivePath ? (payload.cloudDriveOwner ?? null) : null;
+  if (payload.kind === "media" && payload.asset.kind === "image" && payload.asset.filePaths[0]) return { kind: "image", filePath: payload.asset.filePaths[0], drivePath, owner };
+  if (payload.kind === "media" && payload.asset.kind === "video") return { kind: "video", filePath: payload.asset.filePath, drivePath, owner };
+  if (payload.kind === "pdf") return { kind: "pdf", filePath: payload.filePath, drivePath, owner };
   return null;
 };
 
@@ -184,13 +186,13 @@ function ThumbImage({ url }: { url: string | null }) {
 
 function Thumb({ source }: { source: ThumbSource }) {
   const local = useStripThumbnail(source.kind, source.filePath, !source.drivePath);
-  const drive = useDriveStripThumbnail(source.kind, source.drivePath ?? "", Boolean(source.drivePath));
+  const drive = useDriveStripThumbnail(source.kind, source.drivePath ?? "", Boolean(source.drivePath), source.owner);
   return <ThumbImage url={source.drivePath ? drive : local} />;
 }
 
 function PageThumb({ source, size }: { source: ThumbSource; size: number }) {
   const local = useStripThumbnail(source.kind, source.filePath, !source.drivePath);
-  const drive = useDriveStripThumbnail(source.kind, source.drivePath ?? "", Boolean(source.drivePath));
+  const drive = useDriveStripThumbnail(source.kind, source.drivePath ?? "", Boolean(source.drivePath), source.owner);
   const url = source.drivePath ? drive : local;
   if (!url) return null;
   const aspect = pngAspect(url);

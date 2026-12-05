@@ -25,6 +25,7 @@ import type { PagePreviewShape } from "@stella/contracts/page-preview";
 import { backendClient } from "@/platform/backend/backend-client";
 import { phoneRequest } from "../ui/native/app";
 import { EVIDENCE_PEAK_COUNT, EVIDENCE_TILE_HEIGHT, EVIDENCE_TILE_WIDTH } from "@stella/contracts/chat-evidence";
+import { deviceFilesCurrent, deviceFilesGeneration } from "@/features/workspace-display/device-files-generation";
 
 const IMAGE_MAX_BYTES = 16 * 1024 * 1024;
 /** packages/mobile's chat-evidence-previews: a recording up to this size gets its waveform. */
@@ -44,6 +45,8 @@ type Kept = Omit<EvidenceCard, "thumbnail"> & { file?: string };
 let kept: Map<string, Kept> | null = null;
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
 const inFlight = new Map<string, Promise<EvidenceCard | null>>();
+/** The downloads of cards being made, stopped when the account's files go (forgetChatEvidence). */
+const downloads = new Set<AbortController>();
 
 const keptCards = (): Map<string, Kept> => {
   if (kept) return kept;
@@ -93,10 +96,10 @@ const digestOf = (key: string) => {
   return hex;
 };
 
-const fileName = (key: string, extension: string) => `${folder()}/${digestOf(key)}.${extension}`;
+const namedFile = (key: string, extension: string) => `${folder()}/${digestOf(key)}.${extension}`;
 
-const download = async (url: string, out: string, maxBytes: number): Promise<boolean> => {
-  const response = await fetch(url);
+const download = async (url: string, out: string, maxBytes: number, signal?: AbortSignal): Promise<boolean> => {
+  const response = await fetch(url, signal ? { signal } : {});
   if (!response.ok) return false;
   const bytes = new Uint8Array(await response.arrayBuffer());
   return bytes.byteLength > 0 && bytes.byteLength <= maxBytes && __native.writeFile(out, bytes);
@@ -138,12 +141,14 @@ const extensionOf = (path: string) => {
   return dot > path.lastIndexOf("/") ? path.slice(dot + 1).toLowerCase() : "img";
 };
 
-const build = async (key: string, file: DriveEvidenceSource): Promise<EvidenceCard | null> => {
+const build = async (key: string, file: DriveEvidenceSource, signal: AbortSignal, started: number): Promise<EvidenceCard | null> => {
+  // Named by the account generation too, so a stale card's clean-up never removes a newer card's picture.
+  const fileName = (cardKey: string, extension: string) => namedFile(`${cardKey}\u0000${started}`, extension);
   const kind = evidenceSourceKind(file.drivePath, false);
   const owner = file.owner ?? null;
   // The file's bytes, from its own Drive only: a paired computer's over the link, the account's from its signed link.
   const fetchFile = (out: string, maxBytes: number) =>
-    owner ? readFromComputer(owner, file.drivePath, file.version, out, maxBytes) : download(file.url, out, maxBytes);
+    owner ? readFromComputer(owner, file.drivePath, file.version, out, maxBytes) : download(file.url, out, maxBytes, signal);
   const base = {
     id: `drive:${digestOf(key)}`,
     title: humanTitleFor(file.drivePath, kind),
@@ -165,7 +170,7 @@ const build = async (key: string, file: DriveEvidenceSource): Promise<EvidenceCa
     const out = fileName(key, "jpg");
     const fetched = owner
       ? await readFromComputer(owner, preview.path, preview.version, out, IMAGE_MAX_BYTES, "card")
-      : await download(preview.url, out, IMAGE_MAX_BYTES);
+      : await download(preview.url, out, IMAGE_MAX_BYTES, signal);
     if (!fetched) return null;
     return { ...base, kind: "page", thumbnail: out, subtitle: formatByteSize(file.sizeBytes) };
   }
@@ -224,15 +229,41 @@ const cardFor = (file: DriveEvidenceSource): Promise<EvidenceCard | null> => {
   if (card) return Promise.resolve(card);
   const pending = inFlight.get(key);
   if (pending) return pending;
-  const work = limited(() => build(key, file))
+  // A card that finishes after its account has gone (a sign-out, another account signing in) is
+  // neither kept nor shown, and its picture is removed: device-files-generation.
+  const started = deviceFilesGeneration();
+  const controller = new AbortController();
+  downloads.add(controller);
+  const work: Promise<EvidenceCard | null> = limited(() => (deviceFilesCurrent(started) ? build(key, file, controller.signal, started) : Promise.resolve(null)))
     .catch(() => null)
     .then((made) => {
+      if (!deviceFilesCurrent(started)) {
+        if (made?.thumbnail) __native.removeFile(made.thumbnail);
+        return null;
+      }
       if (made) keep(key, made);
       return made;
     })
-    .finally(() => inFlight.delete(key));
+    .finally(() => {
+      downloads.delete(controller);
+      if (inFlight.get(key) === work) inFlight.delete(key);
+    });
   inFlight.set(key, work);
   return work;
+};
+
+/**
+ * Leaving an account or server (ui/servers/account-files.ts, after `retireDeviceFiles`): the cards'
+ * pictures of its Drive go from the phone, and cards still being made keep nothing.
+ */
+export const forgetChatEvidence = (): void => {
+  for (const controller of downloads) controller.abort();
+  downloads.clear();
+  inFlight.clear();
+  keptCards().clear();
+  if (saveTimer) clearTimeout(saveTimer);
+  saveTimer = null;
+  for (const name of __native.listFiles?.(folder()) ?? []) __native.removeFile(`${folder()}/${name}`);
 };
 
 export const phoneChatEvidence = {

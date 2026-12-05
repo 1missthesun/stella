@@ -114,13 +114,17 @@ export const setPhoneDrivePictures = (find: (drivePath: string) => string | null
 export const phoneDrivePicture = (drivePath: string): string | null => cachedDrivePicture?.(drivePath) ?? null;
 
 // The phone's Files tab also makes a video's poster and a PDF's first page (packages/mobile-rune
-// ui/phone/pages/files/thumbnails.ts), kept in the same caches: the strip asks it for those.
-type PhoneDriveThumbnails = (kind: "image" | "video" | "pdf", drivePath: string) => Promise<string | null>;
+// ui/phone/pages/files/thumbnails.ts), kept in the same caches: the strip asks it for those. `peer`:
+// the file is in a paired computer's own Drive (that computer's chat, and the version it names), read
+// only from that computer and kept apart from the account Drive's file at the same path.
+export type PhonePeerDriveFile = { owner: string; version: string };
+type PhoneDriveThumbnails = (kind: "image" | "video" | "pdf", drivePath: string, peer?: PhonePeerDriveFile | null) => Promise<string | null>;
 let driveThumbnails: PhoneDriveThumbnails | null = null;
 export const setPhoneDriveThumbnails = (make: PhoneDriveThumbnails) => {
   driveThumbnails = make;
 };
-export const phoneDriveThumbnail = (kind: "image" | "video" | "pdf", drivePath: string): Promise<string | null> | null => driveThumbnails?.(kind, drivePath) ?? null;
+export const phoneDriveThumbnail = (kind: "image" | "video" | "pdf", drivePath: string, peer?: PhonePeerDriveFile | null): Promise<string | null> | null =>
+  driveThumbnails?.(kind, drivePath, peer) ?? null;
 
 // Saving a file the viewer shows: the phone hands it to the system (packages/mobile-rune
 // ui/phone/save-file.ts), iOS's share sheet (Save to Files, Save Image, AirDrop) and Android's

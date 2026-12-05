@@ -551,9 +551,11 @@ function ImagePagePreview({ filePath }: { filePath: string }) {
 
 /** A video's poster frame (the Files tab's and filmstrip's thumbnail), fitted as the player fits the clip. */
 function VideoPoster({ filePath }: { filePath: string }) {
-  const drivePath = useContext(DisplayFileSourceContext)?.drivePath ?? null;
+  const source = useContext(DisplayFileSourceContext);
+  const drivePath = source?.drivePath ?? null;
   const local = useStripThumbnail("video", filePath, !drivePath);
-  const drive = useDriveStripThumbnail("video", drivePath ?? "", Boolean(drivePath));
+  // A paired computer's video: its poster only from that computer, never the account's file at that path.
+  const drive = useDriveStripThumbnail("video", drivePath ?? "", Boolean(drivePath), source?.driveOwner ?? null);
   const poster = drivePath ? drive : local;
   return poster ? <image src={poster} fit="contain" w="full" h="full" /> : null;
 }

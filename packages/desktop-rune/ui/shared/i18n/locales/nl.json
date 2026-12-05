@@ -4226,22 +4226,26 @@
   "music": {
     "title": "Muziek",
     "genresHeading": "Genres",
-    "pickGenre": "Kies een genre en de muziek blijft komen.",
+    "pickGenre": "Kies een genre en druk op Start.",
     "makingFirst": "Je eerste nummer wordt gemaakt…",
     "makingNext": "Het volgende nummer wordt gemaakt…",
     "play": "Afspelen",
     "pause": "Pauzeren",
     "skip": "Volgend nummer",
+    "start": "{genre} starten",
+    "seek": "Positie in nummer",
     "steerLabel": "Sturen",
     "steerPlaceholder": "Regenachtige nacht, meer piano, geen zang…",
-    "recent": "Afgespeeld",
+    "library": "Bibliotheek",
+    "libraryEmpty": "Nummers die je maakt, verschijnen hier.",
     "problem": {
       "signIn": "Log in om de muziek te starten. Stella maakt elk nummer voor je.",
       "plan": "Muziek zit in een betaald abonnement.",
       "limit": "Je hebt je gebruikslimiet voorlopig bereikt.",
       "seePlans": "Abonnementen bekijken",
       "failed": "Het volgende nummer kwam niet door.",
-      "retry": "Opnieuw proberen"
+      "retry": "Opnieuw proberen",
+      "unavailable": "Dat nummer is niet meer beschikbaar."
     },
     "genres": {
       "lofi": "Lo-fi",

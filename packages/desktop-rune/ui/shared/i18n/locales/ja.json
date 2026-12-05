@@ -4165,22 +4165,26 @@
   "music": {
     "title": "ミュージック",
     "genresHeading": "ジャンル",
-    "pickGenre": "ジャンルを選ぶと音楽が流れ続けます。",
+    "pickGenre": "ジャンルを選んで「開始」を押してください。",
     "makingFirst": "最初の曲を作っています…",
     "makingNext": "次の曲を作っています…",
     "play": "再生",
     "pause": "一時停止",
     "skip": "次の曲",
+    "start": "{genre}を開始",
+    "seek": "再生位置",
     "steerLabel": "方向づけ",
     "steerPlaceholder": "雨の夜、ピアノ多め、ボーカルなし…",
-    "recent": "再生済み",
+    "library": "ライブラリ",
+    "libraryEmpty": "作った曲がここに表示されます。",
     "problem": {
       "signIn": "サインインすると音楽が始まります。Stella があなたのために一曲ずつ作ります。",
       "plan": "音楽は有料プランで使えます。",
       "limit": "現在、利用上限に達しています。",
       "seePlans": "プランを見る",
       "failed": "次の曲が届きませんでした。",
-      "retry": "再試行"
+      "retry": "再試行",
+      "unavailable": "この曲はもう利用できません。"
     },
     "genres": {
       "lofi": "ローファイ",

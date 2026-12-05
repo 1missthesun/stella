@@ -4165,22 +4165,26 @@
   "music": {
     "title": "Âm nhạc",
     "genresHeading": "Thể loại",
-    "pickGenre": "Chọn một thể loại và nhạc sẽ phát liên tục.",
+    "pickGenre": "Chọn một thể loại rồi nhấn Bắt đầu.",
     "makingFirst": "Đang tạo bài hát đầu tiên của bạn…",
     "makingNext": "Đang tạo bài hát tiếp theo…",
     "play": "Phát",
     "pause": "Tạm dừng",
     "skip": "Bài tiếp theo",
+    "start": "Bắt đầu {genre}",
+    "seek": "Vị trí trong bài",
     "steerLabel": "Định hướng",
     "steerPlaceholder": "Đêm mưa, thêm piano, không lời…",
-    "recent": "Đã phát",
+    "library": "Thư viện",
+    "libraryEmpty": "Các bài hát bạn tạo sẽ hiện ở đây.",
     "problem": {
       "signIn": "Đăng nhập để bắt đầu nghe nhạc. Stella tạo từng bài hát cho bạn.",
       "plan": "Âm nhạc có trong gói trả phí.",
       "limit": "Bạn đã đạt giới hạn sử dụng lúc này.",
       "seePlans": "Xem các gói",
       "failed": "Bài hát tiếp theo chưa đến.",
-      "retry": "Thử lại"
+      "retry": "Thử lại",
+      "unavailable": "Bài hát này không còn nữa."
     },
     "genres": {
       "lofi": "Lo-fi",

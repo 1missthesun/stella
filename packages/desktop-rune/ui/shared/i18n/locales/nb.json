@@ -4226,22 +4226,26 @@
   "music": {
     "title": "Musikk",
     "genresHeading": "Sjangre",
-    "pickGenre": "Velg en sjanger, så fortsetter musikken.",
+    "pickGenre": "Velg en sjanger, og trykk på Start.",
     "makingFirst": "Lager den første sangen din…",
     "makingNext": "Lager neste sang…",
     "play": "Spill av",
     "pause": "Pause",
     "skip": "Neste sang",
+    "start": "Start {genre}",
+    "seek": "Posisjon i sangen",
     "steerLabel": "Styr den",
     "steerPlaceholder": "Regnfull natt, mer piano, ingen vokal…",
-    "recent": "Spilt",
+    "library": "Bibliotek",
+    "libraryEmpty": "Sangene du lager, vises her.",
     "problem": {
       "signIn": "Logg inn for å starte musikken. Stella lager hver sang for deg.",
       "plan": "Musikk følger med et betalt abonnement.",
       "limit": "Du har nådd bruksgrensen din foreløpig.",
       "seePlans": "Se abonnementer",
       "failed": "Neste sang kom ikke gjennom.",
-      "retry": "Prøv igjen"
+      "retry": "Prøv igjen",
+      "unavailable": "Den sangen er ikke lenger tilgjengelig."
     },
     "genres": {
       "lofi": "Lo-fi",

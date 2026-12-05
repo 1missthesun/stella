@@ -4226,22 +4226,26 @@
   "music": {
     "title": "Musiikki",
     "genresHeading": "Tyylilajit",
-    "pickGenre": "Valitse tyylilaji, niin musiikki jatkuu.",
+    "pickGenre": "Valitse tyylilaji ja paina Aloita.",
     "makingFirst": "Teen ensimmäistä kappalettasi…",
     "makingNext": "Teen seuraavaa kappaletta…",
     "play": "Toista",
     "pause": "Tauko",
     "skip": "Seuraava kappale",
+    "start": "Aloita: {genre}",
+    "seek": "Kohta kappaleessa",
     "steerLabel": "Ohjaa",
     "steerPlaceholder": "Sateinen yö, enemmän pianoa, ei laulua…",
-    "recent": "Soitetut",
+    "library": "Kirjasto",
+    "libraryEmpty": "Tekemäsi kappaleet näkyvät tässä.",
     "problem": {
       "signIn": "Kirjaudu sisään aloittaaksesi musiikin. Stella tekee jokaisen kappaleen sinulle.",
       "plan": "Musiikki kuuluu maksullisiin tilauksiin.",
       "limit": "Olet saavuttanut käyttörajasi toistaiseksi.",
       "seePlans": "Katso tilaukset",
       "failed": "Seuraava kappale ei tullut perille.",
-      "retry": "Yritä uudelleen"
+      "retry": "Yritä uudelleen",
+      "unavailable": "Kappale ei ole enää saatavilla."
     },
     "genres": {
       "lofi": "Lo-fi",

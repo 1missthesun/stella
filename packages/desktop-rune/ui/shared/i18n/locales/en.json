@@ -4303,22 +4303,26 @@
   "music": {
     "title": "Music",
     "genresHeading": "Genres",
-    "pickGenre": "Pick a genre and the music keeps coming.",
+    "pickGenre": "Pick a genre, then press Start.",
     "makingFirst": "Making your first song…",
     "makingNext": "Making the next song…",
     "play": "Play",
     "pause": "Pause",
     "skip": "Next song",
+    "start": "Start {genre}",
+    "seek": "Song position",
     "steerLabel": "Guide it",
     "steerPlaceholder": "Rainy night, more piano, no vocals…",
-    "recent": "Played",
+    "library": "Library",
+    "libraryEmpty": "Songs you make show up here.",
     "problem": {
       "signIn": "Sign in to start the music. Stella makes every song for you.",
       "plan": "Music comes with a paid plan.",
       "limit": "You’ve reached your usage limit for now.",
       "seePlans": "See plans",
       "failed": "The next song didn’t come through.",
-      "retry": "Try again"
+      "retry": "Try again",
+      "unavailable": "That song isn’t available anymore."
     },
     "genres": {
       "lofi": "Lo-fi",

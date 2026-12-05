@@ -4285,22 +4285,26 @@
   "music": {
     "title": "Música",
     "genresHeading": "Gêneros",
-    "pickGenre": "Escolha um gênero e a música não para.",
+    "pickGenre": "Escolha um gênero e toque em Iniciar.",
     "makingFirst": "Criando sua primeira música…",
     "makingNext": "Criando a próxima música…",
     "play": "Tocar",
     "pause": "Pausar",
     "skip": "Próxima música",
+    "start": "Iniciar {genre}",
+    "seek": "Posição na música",
     "steerLabel": "Direcione",
     "steerPlaceholder": "Noite chuvosa, mais piano, sem voz…",
-    "recent": "Tocadas",
+    "library": "Biblioteca",
+    "libraryEmpty": "As músicas que você cria aparecem aqui.",
     "problem": {
       "signIn": "Entre para começar a música. A Stella cria cada música para você.",
       "plan": "A música vem com um plano pago.",
       "limit": "Você atingiu seu limite de uso por enquanto.",
       "seePlans": "Ver planos",
       "failed": "A próxima música não chegou.",
-      "retry": "Tentar de novo"
+      "retry": "Tentar de novo",
+      "unavailable": "Essa música não está mais disponível."
     },
     "genres": {
       "lofi": "Lo-fi",

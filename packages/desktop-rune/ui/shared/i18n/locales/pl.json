@@ -4344,22 +4344,26 @@
   "music": {
     "title": "Muzyka",
     "genresHeading": "Gatunki",
-    "pickGenre": "Wybierz gatunek, a muzyka będzie grać dalej.",
+    "pickGenre": "Wybierz gatunek i naciśnij Start.",
     "makingFirst": "Tworzę twój pierwszy utwór…",
     "makingNext": "Tworzę kolejny utwór…",
     "play": "Odtwórz",
     "pause": "Pauza",
     "skip": "Następny utwór",
+    "start": "Uruchom: {genre}",
+    "seek": "Pozycja w utworze",
     "steerLabel": "Pokieruj",
     "steerPlaceholder": "Deszczowa noc, więcej pianina, bez wokalu…",
-    "recent": "Odtworzone",
+    "library": "Biblioteka",
+    "libraryEmpty": "Tu pojawią się utworzone przez Ciebie utwory.",
     "problem": {
       "signIn": "Zaloguj się, aby włączyć muzykę. Stella tworzy każdy utwór dla ciebie.",
       "plan": "Muzyka jest dostępna w płatnym planie.",
       "limit": "Na razie osiągnięto limit użycia.",
       "seePlans": "Zobacz plany",
       "failed": "Kolejny utwór nie dotarł.",
-      "retry": "Spróbuj ponownie"
+      "retry": "Spróbuj ponownie",
+      "unavailable": "Ten utwór nie jest już dostępny."
     },
     "genres": {
       "lofi": "Lo-fi",

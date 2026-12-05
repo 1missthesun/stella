@@ -4165,22 +4165,26 @@
   "music": {
     "title": "Musik",
     "genresHeading": "Genre",
-    "pickGenre": "Pilih genre dan musik terus mengalir.",
+    "pickGenre": "Pilih genre, lalu tekan Mulai.",
     "makingFirst": "Membuat lagu pertamamu…",
     "makingNext": "Membuat lagu berikutnya…",
     "play": "Putar",
     "pause": "Jeda",
     "skip": "Lagu berikutnya",
+    "start": "Mulai {genre}",
+    "seek": "Posisi lagu",
     "steerLabel": "Arahkan",
     "steerPlaceholder": "Malam hujan, lebih banyak piano, tanpa vokal…",
-    "recent": "Diputar",
+    "library": "Pustaka",
+    "libraryEmpty": "Lagu yang kamu buat muncul di sini.",
     "problem": {
       "signIn": "Masuk untuk memulai musik. Stella membuat setiap lagu untukmu.",
       "plan": "Musik tersedia dengan paket berbayar.",
       "limit": "Kamu sudah mencapai batas penggunaan untuk saat ini.",
       "seePlans": "Lihat paket",
       "failed": "Lagu berikutnya tidak masuk.",
-      "retry": "Coba lagi"
+      "retry": "Coba lagi",
+      "unavailable": "Lagu itu sudah tidak tersedia."
     },
     "genres": {
       "lofi": "Lo-fi",

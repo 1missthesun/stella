@@ -4285,22 +4285,26 @@
   "music": {
     "title": "Musica",
     "genresHeading": "Generi",
-    "pickGenre": "Scegli un genere e la musica continua.",
+    "pickGenre": "Scegli un genere, poi premi Avvia.",
     "makingFirst": "Creo la tua prima canzone…",
     "makingNext": "Creo la prossima canzone…",
     "play": "Riproduci",
     "pause": "Pausa",
     "skip": "Prossima canzone",
+    "start": "Avvia {genre}",
+    "seek": "Posizione nel brano",
     "steerLabel": "Guidala",
     "steerPlaceholder": "Notte di pioggia, più piano, niente voce…",
-    "recent": "Ascoltate",
+    "library": "Libreria",
+    "libraryEmpty": "Qui compaiono i brani che crei.",
     "problem": {
       "signIn": "Accedi per avviare la musica. Stella crea ogni canzone per te.",
       "plan": "La musica è inclusa nei piani a pagamento.",
       "limit": "Hai raggiunto il limite di utilizzo per ora.",
       "seePlans": "Vedi i piani",
       "failed": "La prossima canzone non è arrivata.",
-      "retry": "Riprova"
+      "retry": "Riprova",
+      "unavailable": "Questo brano non è più disponibile."
     },
     "genres": {
       "lofi": "Lo-fi",

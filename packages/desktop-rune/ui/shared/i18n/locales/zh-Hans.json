@@ -4165,22 +4165,26 @@
   "music": {
     "title": "音乐",
     "genresHeading": "风格",
-    "pickGenre": "选一个风格，音乐就会一直播放。",
+    "pickGenre": "选一个风格，然后点“开始”。",
     "makingFirst": "正在制作你的第一首歌…",
     "makingNext": "正在制作下一首歌…",
     "play": "播放",
     "pause": "暂停",
     "skip": "下一首",
+    "start": "开始{genre}",
+    "seek": "播放位置",
     "steerLabel": "引导",
     "steerPlaceholder": "雨夜，多点钢琴，不要人声…",
-    "recent": "已播放",
+    "library": "资料库",
+    "libraryEmpty": "你做的歌会显示在这里。",
     "problem": {
       "signIn": "登录即可开始播放音乐。Stella 为你创作每一首歌。",
       "plan": "音乐功能包含在付费方案中。",
       "limit": "你暂时已达到使用上限。",
       "seePlans": "查看方案",
       "failed": "下一首歌没有送达。",
-      "retry": "重试"
+      "retry": "重试",
+      "unavailable": "这首歌已无法播放。"
     },
     "genres": {
       "lofi": "低保真",

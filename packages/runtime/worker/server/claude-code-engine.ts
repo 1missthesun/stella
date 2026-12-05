@@ -239,6 +239,9 @@ const desktopTransport = (session: OpenSession): ClaudeCodeTransport => {
       const effortLevel = getClaudeCodeRuntimeEffortLevel(dataDir(), effort);
       const cliBridgeSocketPath = runner()?.piTools.cliBridgeSocketPath;
       const compaction = createClaudeCodeCompactionDetector();
+      // The session belongs to the account signed in as the turn begins; a sign-in to another account mid-turn
+      // never moves its bytes there.
+      const sessionOwner = syncs(ref) ? (claudeSessionSyncSink()?.accountScope() ?? null) : null;
       const result = await runClaudeCodeTurn({
         sessionKey: ref.sessionKey,
         ...(spec.resumeSessionId ? { persistedSessionId: spec.resumeSessionId } : {}),
@@ -300,7 +303,7 @@ const desktopTransport = (session: OpenSession): ClaudeCodeTransport => {
           noteClaudeCodeBackground(session.config.get().stellaDataDirPath, ref, tasks);
         },
         ...(spec.backgroundWake ? { backgroundWake: true } : {}),
-        ...(syncs(ref)
+        ...(sessionOwner
           ? {
               onSessionCheckpoint: (checkpoint: { sessionId: string; configDir: string | null; cwd: string; final: boolean }) => {
                 const journalSeq = latestPromptSeq(ref.conversationId);
@@ -312,6 +315,7 @@ const desktopTransport = (session: OpenSession): ClaudeCodeTransport => {
                   engine: SESSION_ENGINE,
                   configDir: checkpoint.configDir,
                   cwd: checkpoint.cwd,
+                  ownerScope: sessionOwner,
                   final: checkpoint.final,
                   ...(journalSeq !== undefined ? { journalSeq } : {}),
                   ...(epoch !== null ? { leaseEpoch: epoch } : {}),

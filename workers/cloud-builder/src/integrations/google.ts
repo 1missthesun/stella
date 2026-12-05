@@ -517,8 +517,9 @@ const timeOf = (value: unknown, timeZone?: string, allDay?: boolean): JsonObject
 const eventBody = (input: JsonObject): JsonObject => {
   const timeZone = str(input, "time_zone");
   const allDay = input.all_day === true;
-  // A list that is passed, even an empty one, replaces the event's attendees; leaving it out keeps them.
-  const attendees = input.attendees === undefined || input.attendees === null ? undefined : strList(input, "attendees");
+  // An explicitly empty list clears the event's attendees; leaving it out (or passing only blanks) keeps them.
+  const listed = strList(input, "attendees");
+  const attendees = listed.length > 0 ? listed : Array.isArray(input.attendees) && input.attendees.length === 0 ? [] : undefined;
   const start = timeOf(input.start, timeZone, allDay);
   const end = timeOf(input.end, timeZone, allDay);
   return {

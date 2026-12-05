@@ -25,6 +25,8 @@ export type CompiledView = {
   inserts: Array<[number, number]>;
   /** Length of the program before the view's module. */
   headLength: number;
+  /** UTF-8 bytes of the program before the view's module: the runtime, which a VM's program-size limit leaves out. */
+  headBytes: number;
   /** The imports the compiler added to the start of the view's first line (`autoImports`), "" when none. */
   prelude: string;
   /** What "@stella/view" names the view used without importing them, which the compiler imported for it. */
@@ -50,6 +52,23 @@ const countNewlines = (text: string): number => {
   for (let i = text.indexOf("\n"); i >= 0; i = text.indexOf("\n", i + 1)) n++;
   return n;
 };
+/** UTF-8 length of a string (what a VM counts a program's size in), without TextEncoder (not every host has it). */
+const utf8Length = (text: string): number => {
+  let n = text.length;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    if (c >= 0xd800 && c <= 0xdbff && i + 1 < text.length && (text.charCodeAt(i + 1) & 0xfc00) === 0xdc00) {
+      n += 2;
+      i++;
+    } else if (c >= 0x800) n += 2;
+    else if (c >= 0x80) n += 1;
+  }
+  return n;
+};
+/** Whether `text` takes more than `max` UTF-8 bytes (a UTF-16 unit is 1 to 3 of them, so most texts need no count). */
+const overBytes = (text: string, max: number): boolean => text.length > max || (text.length * 3 > max && utf8Length(text) > max);
+const PLAIN_HEAD_BYTES = utf8Length(plainHead);
+const INTL_HEAD_BYTES = utf8Length(intlHead);
 const PLAIN_HEAD_LINES = countNewlines(plainHead);
 const INTL_HEAD_LINES = countNewlines(intlHead);
 /** Views that format numbers or dates get the `Intl` layer (the VM has none); the rest skip its startup cost. */
@@ -95,7 +114,7 @@ function transform(source: string, fileName: string, prelude: string): { ok: tru
 }
 
 export function compileView(source: string, fileName = "view.tsx"): { ok: true; view: CompiledView } | { ok: false; error: ViewCompileError } {
-  if (source.length > VIEW_LIMITS.maxSourceBytes) return { ok: false, error: { message: `The view is bigger than ${VIEW_LIMITS.maxSourceBytes / 1024} KB.` } };
+  if (overBytes(source, VIEW_LIMITS.maxSourceBytes)) return { ok: false, error: { message: `The view is bigger than ${VIEW_LIMITS.maxSourceBytes / 1024} KB.` } };
   const key = fileName + "\0" + source;
   const hit = cache.get(key);
   if (hit) return { ok: true, view: hit };
@@ -117,6 +136,8 @@ export function compileView(source: string, fileName = "view.tsx"): { ok: true; 
   // The tail tells the runtime which lucide-react icons the view imports and the catalog name of each (the VM has no Proxy to answer any name).
   const meta = { lucide: Object.fromEntries(lucideIconImports(source, imports).map((icon) => [icon.name, viewIconName(icon.name) ?? icon.name])) };
   const tail = `${stamped.code}\n}, ${JSON.stringify(meta)});\n`;
+  // What every VM compiles past the runtime (`maxProgramBytes`): refused here too, so a check that never runs the view agrees.
+  if (overBytes(tail, VIEW_LIMITS.maxProgramBytes)) return { ok: false, error: { message: `The view compiles to more than ${VIEW_LIMITS.maxProgramBytes / (1024 * 1024)} MB.` } };
   const program = head + tail;
   const view: CompiledView = {
     program,
@@ -127,6 +148,7 @@ export function compileView(source: string, fileName = "view.tsx"): { ok: true; 
     lines: countNewlines(stamped.code) + 1,
     inserts: stamped.inserts,
     headLength: head.length,
+    headBytes: usesIntl ? INTL_HEAD_BYTES : PLAIN_HEAD_BYTES,
     prelude,
     autoImported: [...missing.names, ...(missing.react ? ["React"] : [])],
   };

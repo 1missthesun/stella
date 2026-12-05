@@ -132,7 +132,7 @@ export function createWasmVm(options: { keepSpare?: boolean } = {}): ViewVm & { 
     });
   };
   return {
-    async start(program: string, input: ViewInput, events: Events, limits: { sliceMs: number; heapBytes: number }): Promise<ViewRun> {
+    async start(program: string, input: ViewInput, events: Events, limits: Parameters<ViewVm["start"]>[3]): Promise<ViewRun> {
       const worker = await takeWorker();
       let done = false;
       const finish = (exit: ViewExit) => {
@@ -186,7 +186,15 @@ export function createWasmVm(options: { keepSpare?: boolean } = {}): ViewVm & { 
             reject(new Error(message));
           } else finish({ kind: "failed", message });
         };
-        worker.postMessage({ t: "start", program, input: JSON.stringify(input), sliceMs: limits.sliceMs, heapBytes: limits.heapBytes } satisfies ToViewWorker);
+        worker.postMessage({
+          t: "start",
+          program,
+          input: JSON.stringify(input),
+          sliceMs: limits.sliceMs,
+          heapBytes: limits.heapBytes,
+          preludeBytes: limits.preludeBytes,
+          maxProgramBytes: limits.maxProgramBytes,
+        } satisfies ToViewWorker);
       });
     },
     pause: (run) => toggle(run, "pause"),
@@ -207,7 +215,7 @@ export function createEngineViews(emit: (event: EngineViewsEvent) => void) {
   const runs = new Map<string, { run: ViewRun; gen: number }>();
   let generation = 0;
   return {
-    async start(o: { id: string; program: string; input: unknown; sliceMs?: number; heapBytes?: number }): Promise<{ gen: number }> {
+    async start(o: { id: string; program: string; input: unknown; sliceMs?: number; heapBytes?: number; preludeBytes?: number; maxProgramBytes?: number }): Promise<{ gen: number }> {
       const gen = ++generation;
       const run = await vm.start(
         o.program,
@@ -220,7 +228,7 @@ export function createEngineViews(emit: (event: EngineViewsEvent) => void) {
             emit({ t: "views", id: o.id, gen, kind: "exit", exit: exit.kind, ...(exit.message ? { message: exit.message } : {}) });
           },
         },
-        { sliceMs: o.sliceMs ?? 100, heapBytes: o.heapBytes ?? 64 * 1024 * 1024 },
+        { sliceMs: o.sliceMs ?? 100, heapBytes: o.heapBytes ?? 64 * 1024 * 1024, preludeBytes: o.preludeBytes ?? 0, maxProgramBytes: o.maxProgramBytes ?? 0 },
       );
       runs.get(o.id)?.run.stop();
       runs.set(o.id, { run, gen });

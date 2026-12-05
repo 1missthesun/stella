@@ -139,4 +139,9 @@ export const VIEW_LIMITS = {
   maxHeapBytes: 64 * 1024 * 1024,
   /** Biggest view source the hosts accept. */
   maxSourceBytes: 1024 * 1024,
+  /**
+   * Biggest compiled view module (UTF-8 bytes after the runtime) a VM compiles. Compiling grows a view's source by up to
+   * about a fifth (JSX calls, hook stamps), so this sits well above `maxSourceBytes`; the runtime itself never counts.
+   */
+  maxProgramBytes: 2 * 1024 * 1024,
 } as const;

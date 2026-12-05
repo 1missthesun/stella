@@ -101,7 +101,7 @@ function engineVm(engine: Engine, on: On): ViewVm {
         }
       });
       try {
-        await engine.views.start({ id, program, input, sliceMs: limits.sliceMs, heapBytes: limits.heapBytes });
+        await engine.views.start({ id, program, input, sliceMs: limits.sliceMs, heapBytes: limits.heapBytes, preludeBytes: limits.preludeBytes, maxProgramBytes: limits.maxProgramBytes });
       } catch (error) {
         off();
         throw error;

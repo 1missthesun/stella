@@ -3,7 +3,8 @@
 export type ToViewWorker =
   | { t: "init"; module: WebAssembly.Module }
   /** `input` is the run's input as JSON (`__input()`). */
-  | { t: "start"; program: string; input: string; sliceMs: number; heapBytes: number }
+  /** `preludeBytes`: the runtime at the program's start, which the size limit (`maxProgramBytes`, 0 = the VM's own) leaves out. */
+  | { t: "start"; program: string; input: string; sliceMs: number; heapBytes: number; preludeBytes: number; maxProgramBytes: number }
   | { t: "deliver"; messages: unknown[] }
   | { t: "pause" }
   | { t: "resume" }

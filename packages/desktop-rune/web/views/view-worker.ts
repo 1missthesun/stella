@@ -122,7 +122,10 @@ scope.onmessage = (event) => {
       sliceMs = message.sliceMs;
       heapBytes = message.heapBytes;
       try {
-        program = new Program(message.program, "__input");
+        program =
+          message.preludeBytes > 0 || message.maxProgramBytes > 0
+            ? Program.withPrelude(message.program, message.preludeBytes, message.maxProgramBytes > 0 ? message.maxProgramBytes : null, "__input")
+            : new Program(message.program, "__input");
         run = program.startLive(message.input, { sliceBudgetMs: message.sliceMs });
       } catch (caught) {
         program?.free();

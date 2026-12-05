@@ -2196,7 +2196,7 @@
       "wakeWord": {
         "action": {
           "dictate": "إملاء",
-          "dictateDescription": "تُرسل عندما تتوقف عن الكلام، أو فورًا عندما تنهي بـ «{phrase}».",
+          "dictateDescription": "قل «{phrase}» لإرسالها. وإلا تبقى مسودة.",
           "label": "‏«Hey Stella» يبدأ",
           "voice": "محادثة"
         },

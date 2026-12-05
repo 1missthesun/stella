@@ -2146,7 +2146,7 @@
       "wakeWord": {
         "action": {
           "dictate": "Đọc chính tả",
-          "dictateDescription": "Tin nhắn được gửi khi bạn ngừng nói, hoặc gửi ngay khi bạn kết thúc bằng “{phrase}”.",
+          "dictateDescription": "Nói “{phrase}” để gửi. Nếu không, tin nhắn sẽ được giữ làm bản nháp.",
           "label": "“Hey Stella” sẽ bắt đầu",
           "voice": "Trò chuyện"
         },

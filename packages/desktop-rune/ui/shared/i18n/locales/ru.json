@@ -2176,7 +2176,7 @@
       "wakeWord": {
         "action": {
           "dictate": "Диктовку",
-          "dictateDescription": "Отправляется, когда вы замолкаете, или сразу, если закончить словами «{phrase}».",
+          "dictateDescription": "Скажите «{phrase}», чтобы отправить. Иначе останется черновиком.",
           "label": "«Hey Stella» запускает",
           "voice": "Разговор"
         },

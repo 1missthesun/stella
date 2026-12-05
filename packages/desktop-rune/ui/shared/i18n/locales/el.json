@@ -2156,7 +2156,7 @@
       "wakeWord": {
         "action": {
           "dictate": "Υπαγόρευση",
-          "dictateDescription": "Στέλνεται όταν σταματήσετε να μιλάτε ή αμέσως όταν τελειώσετε με «{phrase}».",
+          "dictateDescription": "Πείτε «{phrase}» για να σταλεί. Αλλιώς μένει ως πρόχειρο.",
           "label": "Το «Hey Stella» ξεκινά",
           "voice": "Συνομιλία"
         },

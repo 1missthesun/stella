@@ -2146,7 +2146,7 @@
       "wakeWord": {
         "action": {
           "dictate": "口述",
-          "dictateDescription": "你停止说话时发送；以「{phrase}」结尾则立即发送。",
+          "dictateDescription": "说「{phrase}」即可发送，否则保留为草稿。",
           "label": "「Hey Stella」开始",
           "voice": "对话"
         },

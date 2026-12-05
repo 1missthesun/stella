@@ -2166,7 +2166,7 @@
       "wakeWord": {
         "action": {
           "dictate": "Ditado",
-          "dictateDescription": "É enviada quando você para de falar, ou na hora se terminar com “{phrase}”.",
+          "dictateDescription": "Diga “{phrase}” para enviar. Caso contrário, fica como rascunho.",
           "label": "“Hey Stella” inicia",
           "voice": "Conversa"
         },

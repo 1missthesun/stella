@@ -2146,7 +2146,7 @@
       "wakeWord": {
         "action": {
           "dictate": "Dikte",
-          "dictateDescription": "Terkirim saat kamu berhenti bicara, atau langsung saat kamu mengakhiri dengan “{phrase}”.",
+          "dictateDescription": "Ucapkan “{phrase}” untuk mengirimnya. Jika tidak, tetap jadi draf.",
           "label": "“Hey Stella” memulai",
           "voice": "Percakapan"
         },

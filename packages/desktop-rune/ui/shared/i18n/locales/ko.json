@@ -2146,7 +2146,7 @@
       "wakeWord": {
         "action": {
           "dictate": "받아쓰기",
-          "dictateDescription": "말을 멈추면 전송되고, “{phrase}”(으)로 끝내면 바로 전송됩니다.",
+          "dictateDescription": "“{phrase}”라고 말하면 전송됩니다. 그렇지 않으면 초안으로 남습니다.",
           "label": "“Hey Stella”로 시작",
           "voice": "대화"
         },

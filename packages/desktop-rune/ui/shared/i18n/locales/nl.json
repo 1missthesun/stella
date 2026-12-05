@@ -2156,7 +2156,7 @@
       "wakeWord": {
         "action": {
           "dictate": "Dicteren",
-          "dictateDescription": "Het wordt verstuurd als je stopt met praten, of meteen als je eindigt met “{phrase}”.",
+          "dictateDescription": "Zeg “{phrase}” om het te versturen. Anders blijft het een concept.",
           "label": "“Hey Stella” start",
           "voice": "Gesprek"
         },

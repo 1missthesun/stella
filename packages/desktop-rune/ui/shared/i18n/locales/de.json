@@ -2156,7 +2156,7 @@
       "wakeWord": {
         "action": {
           "dictate": "Diktat",
-          "dictateDescription": "Sie wird gesendet, wenn du aufhörst zu sprechen, oder sofort, wenn du mit „{phrase}“ endest.",
+          "dictateDescription": "Sag „{phrase}“, um sie zu senden. Sonst bleibt sie als Entwurf.",
           "label": "„Hey Stella“ startet",
           "voice": "Gespräch"
         },

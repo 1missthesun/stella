@@ -2176,7 +2176,7 @@
       "wakeWord": {
         "action": {
           "dictate": "Diktování",
-          "dictateDescription": "Odešle se, když přestanete mluvit, nebo hned, když skončíte slovy „{phrase}“.",
+          "dictateDescription": "Odešlete ji slovy „{phrase}“. Jinak zůstane jako koncept.",
           "label": "„Hey Stella“ spustí",
           "voice": "Konverzaci"
         },

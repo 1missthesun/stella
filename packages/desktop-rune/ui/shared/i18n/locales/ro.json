@@ -2166,7 +2166,7 @@
       "wakeWord": {
         "action": {
           "dictate": "Dictare",
-          "dictateDescription": "Se trimite când te oprești din vorbit sau imediat când închei cu „{phrase}”.",
+          "dictateDescription": "Spune „{phrase}” ca să o trimiți. Altfel rămâne ciornă.",
           "label": "„Hey Stella” pornește",
           "voice": "Conversație"
         },

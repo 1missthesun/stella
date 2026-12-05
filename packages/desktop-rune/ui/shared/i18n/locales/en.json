@@ -2156,7 +2156,7 @@
       "wakeWord": {
         "action": {
           "dictate": "Dictation",
-          "dictateDescription": "It sends when you stop talking, or at once when you end with “{phrase}”.",
+          "dictateDescription": "Say “{phrase}” to send it. Otherwise it stays as a draft.",
           "label": "Hey Stella starts",
           "voice": "Conversation"
         },

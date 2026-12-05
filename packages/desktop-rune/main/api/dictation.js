@@ -129,9 +129,15 @@ export const createDictationApi = (options) => {
         const stellaDataDir = options.getStellaDataDir();
         return stellaDataDir ? getDictationSoundEffectsEnabled(stellaDataDir) : true;
     };
+    /** The same sound asked for twice at once (the shortcut and the window both ending a dictation) plays once. */
+    let lastDictationSound = { sound: "", at: 0 };
     const playEnabledDictationSound = (sound) => {
         if (!areDictationSoundsEnabled())
             return;
+        const now = Date.now();
+        if (lastDictationSound.sound === sound && now - lastDictationSound.at < 400)
+            return;
+        lastDictationSound = { sound, at: now };
         playDictationSound(options.stellaAppDir, sound);
     };
     const muteOutputForDictation = () => {
@@ -246,7 +252,7 @@ export const createDictationApi = (options) => {
             return focused;
         return null;
     };
-    /** The dictation shortcut, or "Hey Stella" (`handsFree`: only ever starts, and the dictation sends itself). */
+    /** The dictation shortcut, or "Hey Stella" (`handsFree`: only ever starts a dictation, which watches for its own end). */
     const toggleDictation = (/** @type {{ handsFree?: boolean }} */ request = {}) => {
         const handsFree = request.handsFree === true;
         const target = pickFocusedStellaWindow();

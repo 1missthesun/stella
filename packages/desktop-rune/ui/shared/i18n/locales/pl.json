@@ -2176,7 +2176,7 @@
       "wakeWord": {
         "action": {
           "dictate": "Dyktowanie",
-          "dictateDescription": "Wysyła się, gdy przestaniesz mówić, albo od razu, gdy zakończysz słowami „{phrase}”.",
+          "dictateDescription": "Powiedz „{phrase}”, aby wysłać. W przeciwnym razie zostanie jako szkic.",
           "label": "„Hey Stella” uruchamia",
           "voice": "Rozmowę"
         },

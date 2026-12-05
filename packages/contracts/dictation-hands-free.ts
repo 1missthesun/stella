@@ -1,15 +1,15 @@
-// Hands-free dictation, started by "Hey Stella" (Settings → Audio): the message sends itself once the
-// speaker stops, after a pause long enough that a thinking pause mid-sentence doesn't send half a
-// thought, or at once when it ends with the closing phrase, which is taken off the message.
+// Hands-free dictation, started by "Hey Stella" (Settings → Audio): the message sends when it ends
+// with the closing phrase, which is taken off the message. A pause never sends: a long silence stops
+// listening and leaves what was said in the composer as a draft.
 
 import { SPEECH_TUNING, type SpeechTuning } from "./dictation-estimate.js";
 
 /**
- * Quiet after the last speech that ends the message. Measured on 5.5 h of conversational podcast
- * speech (Rev16) by word timings: thinking pauses inside a sentence this long come 0.057 times a
- * minute, so 1.9% of 20 s messages would be cut (2 s: 4.2%, 3 s: 0.6%); on TED talks 0.5%.
+ * Silence after the last speech that stops listening and leaves the draft. Word gaps in 5.5 h of
+ * conversational podcasts (Rev16): every gap over 6.7 s was a show break (intro, ad, applause), the
+ * longest pause inside speech about 5 s; TED talks (2.2 h) had none over 2.6 s. Twice the longest.
  */
-export const HANDS_FREE_END_PAUSE_MS = 2_500;
+export const HANDS_FREE_DRAFT_SILENCE_MS = 12_000;
 /** Quiet after the closing phrase before it sends: speech going on after it means the phrase was part of a sentence. */
 export const HANDS_FREE_PHRASE_QUIET_MS = 500;
 /** Nothing said this long after the wake: the dictation is dropped without a sound. */

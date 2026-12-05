@@ -2156,7 +2156,7 @@
       "wakeWord": {
         "action": {
           "dictate": "डिक्टेशन",
-          "dictateDescription": "आपके बोलना बंद करते ही यह भेज दिया जाता है, या “{phrase}” बोलकर ख़त्म करने पर तुरंत।",
+          "dictateDescription": "भेजने के लिए “{phrase}” बोलें। नहीं तो यह ड्राफ़्ट के रूप में रहता है।",
           "label": "“Hey Stella” से शुरू होता है",
           "voice": "बातचीत"
         },

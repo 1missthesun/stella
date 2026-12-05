@@ -2166,7 +2166,7 @@
       "wakeWord": {
         "action": {
           "dictate": "Dettatura",
-          "dictateDescription": "Parte quando smetti di parlare, o subito se finisci con «{phrase}».",
+          "dictateDescription": "Di’ «{phrase}» per inviarlo. Altrimenti resta come bozza.",
           "label": "«Hey Stella» avvia",
           "voice": "Conversazione"
         },

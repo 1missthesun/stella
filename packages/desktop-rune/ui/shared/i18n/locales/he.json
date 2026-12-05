@@ -2166,7 +2166,7 @@
       "wakeWord": {
         "action": {
           "dictate": "הכתבה",
-          "dictateDescription": "ההודעה נשלחת כשמפסיקים לדבר, או מיד כשמסיימים ב-“{phrase}”.",
+          "dictateDescription": "אומרים “{phrase}” כדי לשלוח. אחרת ההודעה נשארת כטיוטה.",
           "label": "“Hey Stella” מתחיל",
           "voice": "שיחה"
         },

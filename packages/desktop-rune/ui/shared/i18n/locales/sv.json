@@ -2156,7 +2156,7 @@
       "wakeWord": {
         "action": {
           "dictate": "Diktering",
-          "dictateDescription": "Det skickas när du slutar prata, eller direkt när du avslutar med ”{phrase}”.",
+          "dictateDescription": "Säg ”{phrase}” för att skicka det. Annars blir det kvar som utkast.",
           "label": "”Hey Stella” startar",
           "voice": "Samtal"
         },

@@ -187,11 +187,11 @@ export type DictationToggle = {
   startId?: string;
   action?: "toggle" | "start" | "stop" | "cancel";
   source?: "companion";
-  /** Started by "Hey Stella": the dictation sends itself when the speaker stops (contracts dictation-hands-free.ts). */
+  /** Started by "Hey Stella": the dictation sends on its closing phrase, and a long silence leaves a draft (contracts dictation-hands-free.ts). */
   handsFree?: boolean;
 };
 
-/** What "Hey Stella" starts: a voice conversation, or a hands-free dictation that sends itself. */
+/** What "Hey Stella" starts: a voice conversation, or a hands-free dictation. */
 export type WakeWordAction = "voice" | "dictate";
 
 export type RuntimeAvailabilitySnapshot = {

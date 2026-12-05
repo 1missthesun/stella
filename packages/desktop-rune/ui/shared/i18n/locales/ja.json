@@ -2146,7 +2146,7 @@
       "wakeWord": {
         "action": {
           "dictate": "音声入力",
-          "dictateDescription": "話し終えると送信されます。「{phrase}」で締めくくるとすぐに送信します。",
+          "dictateDescription": "「{phrase}」と言うと送信します。言わなければ下書きとして残ります。",
           "label": "「Hey Stella」で開始",
           "voice": "会話"
         },

@@ -46,7 +46,7 @@ type DictationSurface = {
   isActive: () => boolean;
   canStart: () => boolean;
   hasFocus: () => boolean;
-  /** `handsFree`: "Hey Stella" (only ever starts; the dictation sends itself). */
+  /** `handsFree`: "Hey Stella" (only ever starts; the dictation watches for its closing phrase). */
   toggle: (startId: string, request?: { handsFree?: boolean }) => void;
 };
 
@@ -315,8 +315,14 @@ export const useDictation = ({
       sessionRef.current = session;
       const handsFree = options.handsFree
         ? new HandsFreeEnd(session, {
-            end: () => {
+            send: () => {
               if (sessionRef.current === session) commitAndSendRef.current();
+            },
+            // A long silence keeps what was said in the composer, unsent.
+            silence: () => {
+              if (sessionRef.current !== session) return;
+              dictationApiOf(apiRef)?.playSound({ sound: "stopRecording" });
+              void stop();
             },
             nothingSaid: () => {
               if (sessionRef.current === session) cancel();
@@ -408,7 +414,7 @@ export const useDictation = ({
         setShowRecordingBar(false);
       }
     },
-    [cancel, disabled, fireCommitIfPending, showNeedsKey, t],
+    [cancel, disabled, fireCommitIfPending, showNeedsKey, stop, t],
   );
 
   useEffect(() => {
@@ -571,6 +577,13 @@ export const useDictation = ({
             } else {
               discardNativeCapture(startId);
             }
+            return;
+          }
+          // The shortcut during a hands-free dictation sends it, like Enter or the Send button.
+          const session = sessionRef.current;
+          if (session && handsFreeRef.current.has(session) && (current === "starting" || current === "listening")) {
+            discardNativeCapture(startId);
+            commitAndSendRef.current();
             return;
           }
           if (current === "starting" || current === "listening") {

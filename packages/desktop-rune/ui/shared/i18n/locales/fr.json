@@ -2166,7 +2166,7 @@
       "wakeWord": {
         "action": {
           "dictate": "Dictée",
-          "dictateDescription": "Il part quand vous arrêtez de parler, ou tout de suite si vous finissez par « {phrase} ».",
+          "dictateDescription": "Dites « {phrase} » pour l’envoyer. Sinon, il reste en brouillon.",
           "label": "« Hey Stella » lance",
           "voice": "Conversation"
         },

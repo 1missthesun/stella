@@ -2156,7 +2156,7 @@
       "wakeWord": {
         "action": {
           "dictate": "Dikte",
-          "dictateDescription": "Konuşmayı bıraktığında, ya da “{phrase}” diyerek bitirdiğinde hemen gönderilir.",
+          "dictateDescription": "Göndermek için “{phrase}” de. Aksi halde taslak olarak kalır.",
           "label": "“Hey Stella” başlatır",
           "voice": "Konuşma"
         },

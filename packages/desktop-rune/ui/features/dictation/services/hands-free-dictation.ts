@@ -1,5 +1,5 @@
 import {
-  HANDS_FREE_END_PAUSE_MS,
+  HANDS_FREE_DRAFT_SILENCE_MS,
   HANDS_FREE_MIN_SPEECH_MS,
   HANDS_FREE_NOTHING_SAID_MS,
   HANDS_FREE_PHRASE_QUIET_MS,
@@ -12,9 +12,9 @@ import type { VoiceSendTarget } from "./voice-sends";
 const TICK_MS = 100;
 
 /**
- * Watches a dictation "Hey Stella" started for its end: a pause long enough not to be a thinking
- * pause (`end("pause")`), or the closing phrase with a short quiet after it (`end("phrase")`).
- * Nothing said for a few seconds after the wake is `nothingSaid`.
+ * Watches a dictation "Hey Stella" started: the closing phrase with a short quiet after it sends
+ * (`send`); a silence far longer than a thinking pause stops listening and keeps the draft
+ * (`silence`). Nothing said for a few seconds after the wake is `nothingSaid`.
  */
 export class HandsFreeEnd {
   private timer: ReturnType<typeof setInterval> | null = null;
@@ -23,7 +23,7 @@ export class HandsFreeEnd {
 
   constructor(
     private readonly session: DictationSession,
-    private readonly on: { end: (why: "pause" | "phrase") => void; nothingSaid: () => void },
+    private readonly on: { send: () => void; silence: () => void; nothingSaid: () => void },
   ) {}
 
   start(): void {
@@ -54,9 +54,9 @@ export class HandsFreeEnd {
       return;
     }
     const quietMs = audioMs - lastSpeechEndMs;
-    if (quietMs >= HANDS_FREE_END_PAUSE_MS) {
-      this.finish(() => this.on.end("pause"));
-      console.info(`[dictation] hands-free end: pause ${Math.round(quietMs)} ms at ${Math.round(audioMs)} ms`);
+    if (quietMs >= HANDS_FREE_DRAFT_SILENCE_MS) {
+      this.finish(this.on.silence);
+      console.info(`[dictation] hands-free end: silence ${Math.round(quietMs)} ms at ${Math.round(audioMs)} ms, kept as a draft`);
       return;
     }
     if (quietMs >= HANDS_FREE_PHRASE_QUIET_MS && !this.listening) void this.listenForPhrase(lastSpeechEndMs);
@@ -70,7 +70,7 @@ export class HandsFreeEnd {
       // Speech that started again while the words were on their way belongs to the message.
       if (this.session.speechSoFar().lastSpeechEndMs !== speechEndMs) return;
       const { audioMs } = this.session.speechSoFar();
-      this.finish(() => this.on.end("phrase"));
+      this.finish(this.on.send);
       console.info(`[dictation] hands-free end: closing phrase ${Math.round(audioMs - speechEndMs)} ms after speech, at ${Math.round(audioMs)} ms`);
     } finally {
       this.listening = false;

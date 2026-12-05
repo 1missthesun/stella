@@ -2146,7 +2146,7 @@
       "wakeWord": {
         "action": {
           "dictate": "การบอกให้พิมพ์",
-          "dictateDescription": "ข้อความจะส่งเมื่อคุณหยุดพูด หรือส่งทันทีเมื่อคุณจบด้วย “{phrase}”",
+          "dictateDescription": "พูด “{phrase}” เพื่อส่ง ไม่อย่างนั้นข้อความจะอยู่เป็นฉบับร่าง",
           "label": "“Hey Stella” จะเริ่ม",
           "voice": "การสนทนา"
         },

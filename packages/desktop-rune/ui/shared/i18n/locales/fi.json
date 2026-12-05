@@ -2156,7 +2156,7 @@
       "wakeWord": {
         "action": {
           "dictate": "Sanelun",
-          "dictateDescription": "Viesti lähtee, kun lopetat puhumisen, tai heti, kun lopetat sanoihin ”{phrase}”.",
+          "dictateDescription": "Sano ”{phrase}”, niin viesti lähtee. Muuten se jää luonnokseksi.",
           "label": "”Hey Stella” aloittaa",
           "voice": "Keskustelun"
         },

@@ -2156,7 +2156,7 @@
       "wakeWord": {
         "action": {
           "dictate": "Diktálás",
-          "dictateDescription": "Elküldi, amikor abbahagyod a beszédet, vagy azonnal, ha így fejezed be: „{phrase}”.",
+          "dictateDescription": "Mondd, hogy „{phrase}”, és elküldi. Különben piszkozat marad.",
           "label": "A „Hey Stella” indítja:",
           "voice": "Beszélgetés"
         },

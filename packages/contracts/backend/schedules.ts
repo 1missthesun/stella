@@ -167,7 +167,6 @@ export type ScheduleCalls = {
 };
 
 export type ScheduleViews = {
-  "schedules.zone": { args: Record<string, never>; result: ScheduleZone };
   "schedules.list": { args: Record<string, never>; result: ScheduleRow[] };
   "schedules.reminders": { args: Record<string, never>; result: ReminderFire[] };
 };

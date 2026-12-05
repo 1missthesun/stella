@@ -41,19 +41,7 @@ export type MediaJob = {
   completedAt?: number;
 };
 
-export type MediaModelListing = {
-  id: string;
-  name: string;
-  kind: MediaModelKind;
-  does: string;
-  docsUrl: string;
-};
-
 export type MediaCalls = {
-  "media.models": {
-    args: Record<string, never>;
-    result: { data: MediaModelListing[]; docsUrl: string };
-  };
   "media.generate": {
     args: MediaGenerateRequest;
     result: MediaGenerateAccepted;

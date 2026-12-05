@@ -117,14 +117,6 @@ export const isGoogleIntegration = (id: string): boolean => {
 };
 
 export type IntegrationCalls = {
-  "integrations.catalog": {
-    args: Record<string, never>;
-    result: { integrations: IntegrationCatalogEntry[] };
-  };
-  "integrations.actions": {
-    args: { id: string; action?: string; query?: string; cursor?: string; limit?: number };
-    result: IntegrationActionsPage;
-  };
   "integrations.connections": {
     args: Record<string, never>;
     result: { connections: IntegrationConnection[] };

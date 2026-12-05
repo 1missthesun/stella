@@ -142,7 +142,6 @@ const DEFAULT_VIEW_META: Partial<Record<ViewName, ViewMeta>> = {
   "projects.list": { key: "projectId", tables: ["projects"] },
   "projects.github": { tables: ["github_installations"] },
   "providers.get": { tables: ["provider_credentials", "provider_oauth_flows"] },
-  "schedules.zone": { tables: ["schedule_zone"] },
   "schedules.list": {
     key: "scheduleId",
     clock: true,

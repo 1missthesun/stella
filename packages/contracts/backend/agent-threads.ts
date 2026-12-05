@@ -204,12 +204,6 @@ export type AgentThreadSummary = {
   updatedAt: number;
 };
 
-export type DeviceAgentThread = AgentThreadSummary & {
-  originDeviceId: string;
-  originConversationId: string;
-  ownerGeneration: string;
-};
-
 export type AgentThreadControl = {
   threadId: string;
   conversationId: string;
@@ -291,15 +285,6 @@ export type AgentThreadCalls = {
     };
     result: AgentStopResult;
   };
-  "agentThreads.pause": {
-    args: {
-      ownerGeneration: string;
-      conversationId: string;
-      threadId: string;
-      controlRequestId: string;
-    };
-    result: Omit<AgentStopResult, "outcome"> & { outcome: "paused" | "held" | "not_running" };
-  };
   "agentThreads.control": {
     args: {
       ownerGeneration: string;
@@ -348,26 +333,6 @@ export type AgentThreadCalls = {
       model?: string;
     };
     result: AgentMoveResult;
-  };
-  "agentThreads.cancel": {
-    args: Origin & {
-      ownerGeneration: string;
-      threadId: string;
-      expectedAttemptGeneration: number;
-      expectedThreadUpdatedAt: number;
-      controlRequestId: string;
-    };
-    result: { canceled: boolean; control: AgentThreadControl };
-  };
-  "agentThreads.acknowledgeDelivery": {
-    args: {
-      threadId: string;
-      originDeviceId: string;
-      ownerGeneration: string;
-      attemptGeneration: number;
-      terminalUpdatedAt: number;
-    };
-    result: { acknowledged: boolean; superseded: boolean };
   };
   "computerThreads.start": {
     args: {
@@ -471,10 +436,6 @@ export type AgentThreadViews = {
   "agentThreads.get": {
     args: { conversationId: string; threadId: string };
     result: AgentThreadSummary | null;
-  };
-  "agentThreads.forDevice": {
-    args: { originDeviceId: string; ownerGeneration: string; limit?: number };
-    result: DeviceAgentThread[];
   };
 };
 

@@ -89,7 +89,6 @@ const IDEMPOTENT_CALLS = new Set<string>([
   "devices.register",
   "devices.identity",
   "agentReports.acknowledge",
-  "agentThreads.acknowledgeDelivery",
   "usageLimits.note",
   "schedules.reportZone",
   "engines.reportClaudeLogins",

@@ -38,7 +38,6 @@ import {
   type AgentThreadControl,
   type AgentThreadSummary,
   type ComputerThreadRecord,
-  type DeviceAgentThread,
   INTERRUPTED_AGENT_REASON,
 } from "@stella/contracts/backend/agent-threads";
 import {
@@ -4682,128 +4681,12 @@ const stopReplay = (db: OwnerDbReader, commandId: string): StopResult | null => 
   return receipt ? readAgentStopResult(JSON.parse(receipt.result_json) as StopResult) : null;
 };
 
-const legacyPauseAgent = async (
-  ctx: OwnerContext,
-  args: AgentThreadCalls["agentThreads.pause"]["args"],
-): Promise<AgentThreadCalls["agentThreads.pause"]["result"]> => {
-  const { descendants: _descendants, ...stopped } = await stopAgent(ctx, args);
-  return { ...stopped, outcome: stopped.outcome === "stopped" ? "paused" : stopped.outcome };
-};
-
 const conversationControls = (
   thread: ThreadRow,
   args: { ownerGeneration: string; conversationId: string },
 ): boolean =>
   thread.owner_generation === args.ownerGeneration &&
   (thread.conversation_id === args.conversationId || thread.origin_conversation_id === args.conversationId);
-
-type CancelArgs = AgentThreadCalls["agentThreads.cancel"]["args"];
-type CancelResult = AgentThreadCalls["agentThreads.cancel"]["result"];
-
-const cancelThread = async (ctx: OwnerContext, args: CancelArgs): Promise<CancelResult> => {
-  if (!CONTROL_REQUEST_ID_PATTERN.test(args.controlRequestId)) {
-    throw new RpcError("BAD_REQUEST", "That stop request could not be sent. Try again.");
-  }
-  const commandId = `cancel:${args.controlRequestId}`;
-  const command = readCommand(ctx.db, commandId);
-  const receipt =
-    command?.result_json && command.state !== "failed"
-      ? { thread_id: command.thread_id, result_json: null }
-      : ctx.db.one<{ thread_id: string; result_json: string }>(
-          "SELECT thread_id, result_json FROM agent_cancel_receipts WHERE cancel_request_id = ?",
-          args.controlRequestId,
-        );
-  if (receipt) {
-    if (receipt.thread_id !== args.threadId) {
-      throw new RpcError("CONFLICT", "That request id was already used for a different thread.");
-    }
-    if (receipt.result_json) return JSON.parse(receipt.result_json) as CancelResult;
-    return { canceled: true, control: control(readThread(ctx.db, args.threadId)!) };
-  }
-  await assertGeneration(ctx, args.ownerGeneration);
-  enforceOwnerRateLimit(
-    ctx.db,
-    ctx.now,
-    "agentThreads.cancel",
-    { count: 30, windowMs: 10 * 60_000 },
-    "Too many stop requests. Wait a moment and try again.",
-  );
-  const thread = readThread(ctx.db, args.threadId);
-  if (
-    !thread ||
-    !conversationControls(thread, { ownerGeneration: args.ownerGeneration, conversationId: args.originConversationId })
-  ) {
-    throw new RpcError("NOT_FOUND", "That cloud thread no longer exists.");
-  }
-  if (!ACTIVE_STATUSES.has(thread.status)) {
-    return { canceled: true, control: control(thread) };
-  }
-  if (
-    thread.attempt_generation !== args.expectedAttemptGeneration ||
-    thread.updated_at !== args.expectedThreadUpdatedAt
-  ) {
-    throw threadChanged(thread.thread_id);
-  }
-  await stopTree(ctx, {
-    commandId,
-    thread,
-    ownerGeneration: args.ownerGeneration,
-    text: "",
-    source: `device:${args.originDeviceId}`,
-    detail: { requester: args.originConversationId, via: "agentThreads.cancel" },
-  });
-  return { canceled: true, control: control(readThread(ctx.db, thread.thread_id)!) };
-};
-
-const acknowledgeDelivery = (
-  ctx: OwnerContext,
-  args: AgentThreadCalls["agentThreads.acknowledgeDelivery"]["args"],
-): AgentThreadCalls["agentThreads.acknowledgeDelivery"]["result"] => {
-  const thread = readThread(ctx.db, args.threadId);
-  if (
-    !thread ||
-    thread.origin_device_id !== args.originDeviceId ||
-    thread.owner_generation !== args.ownerGeneration
-  ) {
-    throw new RpcError("NOT_FOUND", "That thread is not waiting for this device.");
-  }
-  if (
-    thread.attempt_generation !== args.attemptGeneration ||
-    thread.updated_at !== args.terminalUpdatedAt
-  ) {
-    return { acknowledged: false, superseded: true };
-  }
-  if (!TERMINAL_STATUSES.has(thread.status) && thread.status !== "waiting_for_user") {
-    throw new RpcError("CONFLICT", "That thread is still running.");
-  }
-  if (thread.origin_delivery_ack_at !== null) return { acknowledged: false, superseded: false };
-  recordAgentChange(
-    ctx.db,
-    {
-      threadId: thread.thread_id,
-      kind: "delivery_acknowledged",
-      source: `device:${args.originDeviceId}`,
-      now: ctx.now,
-    },
-    () =>
-      ctx.db.run(
-        "UPDATE agent_threads SET origin_delivery_ack_at = ? WHERE thread_id = ?",
-        ctx.now,
-        thread.thread_id,
-      ),
-  );
-  const reportId = agentReportId(thread.thread_id, thread.attempt_generation);
-  ctx.db.run(
-    `UPDATE agent_report_outbox SET state = 'delivered', delivered_via = ?, updated_at = ?, delivered_at = ?
-      WHERE report_id = ? AND state IN ('pending', 'offered')`,
-    `device-ack:${args.originDeviceId}`,
-    ctx.now,
-    ctx.now,
-    reportId,
-  );
-  ctx.jobs.cancel(`agent-report:${reportId}`);
-  return { acknowledged: true, superseded: false };
-};
 
 export const AGENT_HOSTED_TURNS_MIGRATION = {
   id: "agent-threads.17-hosted-turns",
@@ -6377,27 +6260,6 @@ const runningThreads = (db: OwnerDbReader, ownerId: string, conversationId: stri
   return live.map((row) => presentedSummary(db, row, ownerId, resolvedDevices));
 };
 
-const deviceThreads = (
-  db: OwnerDbReader,
-  ownerId: string,
-  args: { originDeviceId: string; ownerGeneration: string; limit?: number },
-): DeviceAgentThread[] =>
-  db
-    .all<ThreadRow>(
-      `SELECT * FROM agent_threads
-        WHERE origin_device_id = ? AND owner_generation = ? AND origin_delivery_ack_at IS NULL
-        ORDER BY updated_at DESC LIMIT ?`,
-      args.originDeviceId,
-      args.ownerGeneration,
-      Math.min(Math.max(args.limit ?? 100, 1), 100),
-    )
-    .map((row) => ({
-      ...summary(row, ownerId),
-      originDeviceId: row.origin_device_id!,
-      originConversationId: row.origin_conversation_id ?? row.conversation_id,
-      ownerGeneration: row.owner_generation!,
-    }));
-
 const id = (max = 128) => string({ min: 1, max });
 const generation = id(512);
 
@@ -6433,12 +6295,6 @@ const messageParser = object({
   from: senderParser,
   framed: optional(boolean()),
   model: optional(string({ max: 200 })),
-});
-const pauseParser = object({
-  ownerGeneration: generation,
-  conversationId: id(256),
-  threadId: id(256),
-  controlRequestId: id(),
 });
 const stopParser = object({
   ownerGeneration: generation,
@@ -6725,11 +6581,6 @@ export const agentThreadsDomain = {
       parse: stopParser,
       handler: stopAgent,
     },
-    "agentThreads.pause": {
-      scope: "owner",
-      parse: pauseParser,
-      handler: legacyPauseAgent,
-    },
     "agentThreads.control": {
       scope: "owner",
       parse: controlParser,
@@ -6777,29 +6628,6 @@ export const agentThreadsDomain = {
       scope: "owner",
       parse: settleMoveParser,
       handler: settleMove,
-    },
-    "agentThreads.cancel": {
-      scope: "owner",
-      parse: object({
-        ...origin,
-        ownerGeneration: generation,
-        threadId: id(),
-        expectedAttemptGeneration: number({ int: true, min: 1 }),
-        expectedThreadUpdatedAt: number({ int: true, min: 0 }),
-        controlRequestId: id(),
-      }),
-      handler: cancelThread,
-    },
-    "agentThreads.acknowledgeDelivery": {
-      scope: "owner",
-      parse: object({
-        threadId: id(),
-        originDeviceId: id(256),
-        ownerGeneration: generation,
-        attemptGeneration: number({ int: true, min: 1 }),
-        terminalUpdatedAt: number({ int: true, min: 0 }),
-      }),
-      handler: acknowledgeDelivery,
     },
     "computerThreads.start": {
       scope: "owner",
@@ -6945,17 +6773,6 @@ export const agentThreadsDomain = {
           : null;
       },
     },
-    "agentThreads.forDevice": {
-      parse: object({
-        originDeviceId: id(256),
-        ownerGeneration: generation,
-        limit: optional(number({ int: true, min: 1, max: 100 })),
-      }),
-      key: "threadId",
-      tables: ["agent_threads"],
-      scopes: (args) => [{ table: "agent_threads", key: `device:${args.originDeviceId}` }],
-      read: (ctx, args) => deviceThreads(ctx.db, ctx.ownerId, args),
-    },
   },
   internal: {
     "agentThreads.holdForUsageLimit": holdConversationForUsageLimit,
@@ -7017,7 +6834,6 @@ export const agentThreadsDomain = {
       ),
     "agentThreads.move": async (ctx, raw) => await moveFromOutside(ctx, moveParser(raw)),
     "agentThreads.stop": async (ctx, raw) => await stopAgent(ctx, stopParser(raw)),
-    "agentThreads.pause": async (ctx, raw) => await legacyPauseAgent(ctx, pauseParser(raw)),
     "agentThreads.flushDeviceMessages": flushDeviceCommands,
     "agentThreads.deviceReady": deviceReady,
     "agentThreads.control": async (ctx, raw) => await controlRequest(ctx, controlParser(raw)),

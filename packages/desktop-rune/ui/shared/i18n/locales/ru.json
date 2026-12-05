@@ -3542,7 +3542,13 @@
           "few": "Каждые {count} дня",
           "many": "Каждые {count} дней",
           "other": "Каждые {count} дня"
-        }
+        },
+        "everyHourAt": "Каждый час в {minute} мин",
+        "everyOnDays": "{every}, {days}",
+        "between": "{every} с {from} до {to}",
+        "betweenOnDays": "{every} с {from} до {to}, {days}",
+        "monthly": "Каждый месяц, {days} числа, в {time}",
+        "yearly": "Каждый год, {dates}, в {time}"
       },
       "group": {
         "count": {

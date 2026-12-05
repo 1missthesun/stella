@@ -3542,7 +3542,13 @@
           "few": "Co {count} dni",
           "many": "Co {count} dni",
           "other": "Co {count} dnia"
-        }
+        },
+        "everyHourAt": "Co godzinę w minucie {minute}",
+        "everyOnDays": "{every}, {days}",
+        "between": "{every} od {from} do {to}",
+        "betweenOnDays": "{every} od {from} do {to}, {days}",
+        "monthly": "Co miesiąc, dnia {days}, o {time}",
+        "yearly": "Co roku, {dates}, o {time}"
       },
       "group": {
         "count": {

@@ -3500,7 +3500,13 @@
         "everyDays": {
           "one": "Her gün",
           "other": "{count} günde bir"
-        }
+        },
+        "everyHourAt": "Her saat {minute}. dakikada",
+        "everyOnDays": "{every}, {days}",
+        "between": "{every}, {from}–{to} arası",
+        "betweenOnDays": "{every}, {from}–{to} arası, {days}",
+        "monthly": "Her ayın {days}. günü saat {time}",
+        "yearly": "Her yıl {dates} saat {time}"
       },
       "group": {
         "count": {

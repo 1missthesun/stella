@@ -3500,7 +3500,13 @@
         "everyDays": {
           "one": "Κάθε μέρα",
           "other": "Κάθε {count} μέρες"
-        }
+        },
+        "everyHourAt": "Κάθε ώρα στο λεπτό {minute}",
+        "everyOnDays": "{every}, {days}",
+        "between": "{every} από {from} έως {to}",
+        "betweenOnDays": "{every} από {from} έως {to}, {days}",
+        "monthly": "Κάθε μήνα, ημέρα {days}, στις {time}",
+        "yearly": "Κάθε χρόνο, {dates}, στις {time}"
       },
       "group": {
         "count": {

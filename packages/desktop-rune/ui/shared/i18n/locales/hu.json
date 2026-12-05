@@ -3500,7 +3500,13 @@
         "everyDays": {
           "one": "Naponta",
           "other": "{count} naponta"
-        }
+        },
+        "everyHourAt": "Minden órában a(z) {minute}. percben",
+        "everyOnDays": "{every}, {days}",
+        "between": "{every} {from} és {to} között",
+        "betweenOnDays": "{every} {from} és {to} között, {days}",
+        "monthly": "Havonta a(z) {days}. napon, {time}",
+        "yearly": "Évente: {dates}, {time}"
       },
       "group": {
         "count": {

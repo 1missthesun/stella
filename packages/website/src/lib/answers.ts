@@ -156,6 +156,9 @@ const CHECKED = "Checked on 10 November 2026 against each company’s own pages.
 const CHECKED_DEC2 =
   "Checked on 2 December 2026 against each company’s own help, docs and pricing pages. Features, plans and prices change; tell us at stella.sh if something here is out of date.";
 
+const CHECKED_DEC5 =
+  "Checked on 5 December 2026 against each company’s own help, docs and pricing pages. Features, plans and prices change; tell us at stella.sh if something here is out of date.";
+
 const SELF_CHANGE_ROW = (them: string): CompareRow => ({
   label: "Changes itself",
   stella: "Ask in the chat and it changes its own installed app. Keep the change or undo it.",
@@ -511,6 +514,236 @@ export const ANSWER_PAGES: AnswerPage[] = [
     ],
   },
   {
+    slug: "stella-vs-meta-muse",
+    kind: "compare",
+    queries: ["Meta Muse alternative", "Stella vs Muse", "Muse AI agent alternative", "Muse for Windows"],
+    metaTitle: "Stella vs Meta Muse: an honest comparison",
+    metaDescription:
+      "Muse is Meta’s personal agent, on Meta’s own models in a cloud computer Meta runs. Stella (stella.sh) runs on the ChatGPT, Claude or Gemini plan you already pay for and does real jobs on your own Mac, Windows or Linux computer.",
+    eyebrow: "Stella vs Muse",
+    headline: "Stella vs Meta Muse.",
+    answer: `Muse is Meta’s personal agent. It runs on Meta’s own models in a cloud computer Meta keeps for you, and you reach it from its phone and Mac apps, the web and WhatsApp; on a Mac it can also work with your files and apps. Stella (stella.sh) runs on the ChatGPT, Claude or Gemini plan you already pay for and does real jobs with your files, browser and apps on Mac, Windows and Linux, from your computer or your phone. It can also change its own app when you ask, with Undo. ${PRICE_LINE}`,
+    points: COMPARE_POINTS,
+    compare: {
+      them: "Muse",
+      pickThem: "Pick Muse if",
+      rows: [
+        { label: "Price", stella: `${PRICE_LINE} Paid Stella plans from $20 a month.`, them: "Free with a usage limit Meta doesn’t publish. Power is $20 a month and Maximum $100." },
+        { label: "Which AI it runs on", stella: "Claude, ChatGPT, Gemini, your own API keys or local models", them: "Meta’s own models" },
+        { label: "Your AI plan", stella: "Your ChatGPT, Claude or Gemini plan", them: "Meta doesn’t document using your own AI plan" },
+        { label: "Where it works", stella: "On your own computer. Paid plans add tasks in Stella’s cloud.", them: "In a cloud computer Meta runs for you" },
+        { label: "Works in your apps", stella: "Yes, on Mac, Windows and Linux (Hyprland desktops like Omarchy)", them: "On a Mac: your files, iMessage, Notes, Reminders, Mail and Calendar, with a setting for each" },
+        { label: "Your signed-in browser", stella: "Its own browser, or your Chrome through an extension", them: "A browser in its cloud computer, or your Chrome through an extension" },
+        { label: "Computers", stella: "Mac, Windows and Linux", them: "Mac. No Windows or Linux app today." },
+        { label: "Phone and web", stella: "iPhone, Android and the web", them: "iPhone, the web and WhatsApp" },
+        SELF_CHANGE_ROW("Edits its own agent setup, and builds tools and views when you ask"),
+        { label: "Open source", stella: "Yes, MIT", them: "No" },
+      ],
+      themBetter: [
+        "You want your agent inside WhatsApp.",
+        "You live in your Mac’s own apps, like iMessage, Notes and Reminders.",
+        "You’re in the US or Canada and want Meta’s free tier to start.",
+      ],
+      stellaBetter: [
+        "You already pay for ChatGPT, Claude or Gemini and want that plan doing the work.",
+        "You’re on Windows or Linux.",
+        "You want jobs done on your own computer, with your own files and apps.",
+        "You want an app you can reshape by asking, then keep the change or undo it.",
+        "You want open source you can read.",
+      ],
+      checked: CHECKED_DEC5,
+      sources: [
+        { label: "Meta Help: What is Muse", href: "https://www.meta.com/help/superintelligence/1331373868832401/" },
+        { label: "Meta Help: Muse subscriptions", href: "https://www.meta.com/help/subscriptions/1021145227643680/" },
+        { label: "Meta Help: Muse on your Mac", href: "https://www.meta.com/help/superintelligence/1126304576638594/" },
+        { label: "Meta Help: Muse in Chrome", href: "https://www.meta.com/help/superintelligence/2124746764949121/" },
+        { label: "Meta Help: Muse’s cloud computer", href: "https://www.meta.com/help/superintelligence/1047255454427887/" },
+        { label: "Muse for business", href: "https://muse.ai/business" },
+      ],
+    },
+    questions: [
+      {
+        q: "Can I use my ChatGPT or Claude plan with Muse?",
+        a: "Not as far as Meta documents it. Muse runs on Meta’s own models, on Meta’s plans: free with a limit, Power at $20 a month or Maximum at $100. Stella runs on the ChatGPT, Claude or Gemini plan you already pay for.",
+      },
+      {
+        q: "Is Muse on Windows or Linux?",
+        a: "Not today. Muse has a Mac app, and there’s no Windows or Linux app yet. Stella has apps for Mac, Windows and Linux.",
+      },
+      faq("Is Stella free?"),
+    ],
+  },
+  {
+    slug: "stella-vs-grok-bot",
+    kind: "compare",
+    queries: ["Grok Bot alternative", "Stella vs Grok Bot", "Grok Bot pricing", "Grok Bot use my own computer"],
+    metaTitle: "Stella vs Grok Bot: an honest comparison",
+    metaDescription:
+      "Grok Bot is a team of AI Bots on one shared cloud computer, included in the X Subscription from its $30-a-month Premium plan. Stella (stella.sh) runs on the ChatGPT, Claude or Gemini plan you already pay for and works on your own computer.",
+    eyebrow: "Stella vs Grok Bot",
+    headline: "Stella vs Grok Bot.",
+    answer: `Grok Bot gives you a team of AI “Bots” that share one cloud computer, and you talk to them from desktop and phone apps, Slack, Teams and X. It comes with the X Subscription from Premium ($30 a month) up, and it picks the model for each task. Stella (stella.sh) runs on the ChatGPT, Claude or Gemini plan you already pay for and does real jobs with your files, browser and apps on your own computer, from your computer or your phone. It can also change its own app when you ask, with Undo. ${PRICE_LINE}`,
+    points: COMPARE_POINTS,
+    compare: {
+      them: "Grok Bot",
+      pickThem: "Pick Grok Bot if",
+      rows: [
+        { label: "Price", stella: `${PRICE_LINE} Paid Stella plans from $20 a month.`, them: "Included in the X Subscription: Premium $30 a month, Super $100 and Ultra $200. Not in Free or Plus." },
+        { label: "Which AI it runs on", stella: "Claude, ChatGPT, Gemini, your own API keys or local models", them: "It picks the model for each task. There’s no model picker." },
+        { label: "Your AI plan", stella: "Your ChatGPT, Claude or Gemini plan", them: "Not offered" },
+        { label: "Where it works", stella: "On your own computer. Paid plans add tasks in Stella’s cloud.", them: "On one cloud computer all your Bots share. It runs commands on your desktop only if you allow it." },
+        { label: "Your signed-in browser", stella: "Its own browser, or your Chrome through an extension", them: "A browser on its cloud computer, where you sign in again" },
+        { label: "Works in your apps", stella: "Yes, on Mac, Windows and Linux (Hyprland desktops like Omarchy)", them: "Commands on your desktop, if you allow them" },
+        { label: "Apps", stella: "Mac, Windows, Linux, iPhone, Android and the web", them: "Mac, Windows, Linux, iPhone and Android, plus Slack, Teams and X" },
+        SELF_CHANGE_ROW("Bots save what you show them as skills and suggest improvements"),
+        { label: "Open source", stella: "Yes, MIT", them: "No public source code documented" },
+      ],
+      themBetter: [
+        "Your team works in Slack or Teams and wants AI teammates there.",
+        "You want several named Bots, each with its own job and memory.",
+        "You already pay for the X Subscription at Premium or above.",
+      ],
+      stellaBetter: [
+        "You already pay for ChatGPT, Claude or Gemini and want to choose which one does the work.",
+        "You want jobs done on your own computer, with your files, apps and signed-in browser.",
+        "You want an app you can reshape by asking, then keep the change or undo it.",
+        "You want open source you can read.",
+      ],
+      checked: CHECKED_DEC5,
+      sources: [
+        { label: "Grok Bot docs: FAQ", href: "https://docs.x.ai/grok-bot/faq" },
+        { label: "Grok Bot docs: Bots", href: "https://docs.x.ai/grok-bot/bots" },
+        { label: "Grok Bot docs: Approvals, security and privacy", href: "https://docs.x.ai/grok-bot/approvals-security-and-privacy" },
+        { label: "Grok Bot docs: Computer and apps", href: "https://docs.x.ai/grok-bot/computer-and-apps" },
+        { label: "X Subscription pricing", href: "https://docs.grok.com/x-subscription/pricing" },
+      ],
+    },
+    questions: [
+      {
+        q: "Can I pick the model in Grok Bot?",
+        a: "No. Grok Bot’s docs say it picks the model for each task and there’s no model picker, and you can’t bring a ChatGPT, Claude or Gemini plan. In Stella you pick ChatGPT, Claude or Gemini, and your own plan pays for it.",
+      },
+      {
+        q: "Does Grok Bot work on my own computer?",
+        a: "Its work runs on a cloud computer. A Bot runs a command on your desktop only if you allow it, and by default it asks each time. Stella works on your own computer: your files, apps and browser.",
+      },
+      faq("Is Stella free?"),
+    ],
+  },
+  {
+    slug: "stella-vs-t3-code",
+    kind: "compare",
+    queries: ["T3 Code alternative", "Stella vs T3 Code", "T3 Code for non developers", "use Claude Code plan in an app"],
+    metaTitle: "Stella vs T3 Code: an honest comparison",
+    metaDescription:
+      "T3 Code is a free, open-source app for driving coding agents like Claude Code and Codex. Stella (stella.sh) also runs on the plan you already pay for, and does everyday jobs with your files, browser and apps.",
+    eyebrow: "Stella vs T3 Code",
+    headline: "Stella vs T3 Code.",
+    answer: `T3 Code is a free, open-source app for running coding agents like Claude Code and Codex on your own machine, from your desktop, browser or phone. Like Stella, it runs on the plan you already pay for. The difference is the job: T3 Code is built for developers, with threads, Git worktrees and diffs. Stella (stella.sh) is for everyday jobs with your files, browser and apps, from your computer or your phone, and it can change its own app when you ask, with Undo. ${PRICE_LINE}`,
+    points: COMPARE_POINTS,
+    compare: {
+      them: "T3 Code",
+      pickThem: "Pick T3 Code if",
+      rows: [
+        { label: "Price", stella: `${PRICE_LINE} Paid Stella plans from $20 a month.`, them: "Free. You pay your own AI providers. Remote access is free for 3 machines." },
+        { label: "Your AI plan", stella: "Your ChatGPT, Claude or Gemini plan, or your own API keys", them: "Yes: ChatGPT through Codex, Claude through Claude Code, Gemini through Google’s coding agent, or API keys" },
+        { label: "Made for", stella: "Everyday jobs on your computer", them: "Developers" },
+        { label: "What it works on", stella: "Your files, folders, apps and browser", them: "Code projects on your machine or server, with a terminal and a preview browser" },
+        { label: "Your signed-in browser", stella: "Its own browser, or your Chrome through an extension", them: "Its own preview browser. On desktop it can copy sign-ins once from a supported browser." },
+        { label: "Local models", stella: "Yes", them: "No" },
+        { label: "Phone and web", stella: "iPhone, Android and the web", them: "iPhone, Android and the web, as remotes for the machine running the agents" },
+        SELF_CHANGE_ROW("Fork the code and change it yourself"),
+        { label: "Open source", stella: "Yes, MIT", them: "Yes, MIT" },
+      ],
+      themBetter: [
+        "You write code and want one fast window for Claude Code, Codex and other coding agents.",
+        "You want Git worktrees, diffs and pull requests built into the app.",
+        "You run agents on a server and want to drive them from anywhere.",
+      ],
+      stellaBetter: [
+        "Your jobs aren’t code: files, spreadsheets, photos, your apps and your browser.",
+        "You want your own signed-in browser, not a copy of its cookies.",
+        "You want to reshape the app by asking, not by forking it.",
+      ],
+      checked: CHECKED_DEC5,
+      sources: [
+        { label: "T3 Code", href: "https://t3.codes/" },
+        { label: "T3 Code docs", href: "https://t3.codes/docs" },
+        { label: "T3 Code docs: FAQ", href: "https://t3.codes/docs/faq" },
+        { label: "T3 Code docs: Browser import", href: "https://t3.codes/docs/browser-import" },
+        { label: "T3 Code on GitHub", href: "https://github.com/pingdotgg/t3code" },
+      ],
+    },
+    questions: [
+      {
+        q: "Can I use my Claude or ChatGPT plan with T3 Code?",
+        a: "Yes. T3 Code drives coding agents you already have, like Claude Code and Codex, signed in with your own plan. Stella runs on your plan too: pick ChatGPT, Claude or Gemini and sign in.",
+      },
+      {
+        q: "Is T3 Code an AI assistant?",
+        a: "Not on its own. Its docs call it a control plane: it drives coding agents you install, and it doesn’t work without one. Stella is the assistant: you ask, and it does the job on your computer.",
+      },
+      faq("Is Stella free?"),
+    ],
+  },  {
+    slug: "stella-vs-perplexity-teammates",
+    kind: "compare",
+    queries: ["Perplexity Teammates alternative", "Stella vs Perplexity Teammates", "Perplexity Computer alternative", "Perplexity Teammates pricing"],
+    metaTitle: "Stella vs Perplexity Teammates: an honest comparison",
+    metaDescription:
+      "Perplexity Teammates are cloud agents for work, on Perplexity Max at $200 a month, Enterprise Pro or Enterprise Max. Stella (stella.sh) runs on the ChatGPT, Claude or Gemini plan you already pay for and does real jobs on your own computer.",
+    eyebrow: "Stella vs Perplexity Teammates",
+    headline: "Stella vs Perplexity Teammates.",
+    answer: `Perplexity Teammates are agents for work: each gets a role and a brief, works on its own cloud computer and keeps one long thread. They come with Perplexity Max ($200 a month), Enterprise Pro or Enterprise Max, and you pick the model for each one. Stella (stella.sh) runs on the ChatGPT, Claude or Gemini plan you already pay for and does real jobs with your files, browser and apps on your own computer, from your computer or your phone. It can also change its own app when you ask, with Undo. ${PRICE_LINE}`,
+    points: COMPARE_POINTS,
+    compare: {
+      them: "Perplexity Teammates",
+      pickThem: "Pick Perplexity Teammates if",
+      rows: [
+        { label: "Price", stella: `${PRICE_LINE} Paid Stella plans from $20 a month.`, them: "Perplexity Max at $200 a month, Enterprise Pro or Enterprise Max. On Max, free use for a promotional period, then credits." },
+        { label: "Which AI it runs on", stella: "Claude, ChatGPT, Gemini, your own API keys or local models", them: "You pick a model for each teammate; Claude Opus 5.5 by default" },
+        { label: "Your AI plan", stella: "Your ChatGPT, Claude or Gemini plan", them: "Not offered" },
+        { label: "Where it works", stella: "On your own computer. Paid plans add tasks in Stella’s cloud.", them: "Each teammate on its own cloud computer" },
+        { label: "Works in your apps", stella: "Yes, on Mac, Windows and Linux (Hyprland desktops like Omarchy)", them: "Teammates work on their own cloud desktops. Perplexity Computer, through its Personal Computer app, works with your files on Mac and Windows and your apps on Mac." },
+        { label: "Your signed-in browser", stella: "Its own browser, or your Chrome through an extension", them: "Each teammate has its own cloud browser. Perplexity Computer, not documented for Teammates, can use your Chrome through an extension." },
+        { label: "Schedules and triggers", stella: "Scheduled tasks and watches", them: "Teammates watch Slack, GitHub and Linear. Perplexity’s scheduled tasks run as often as every 15 minutes, with triggers from Gmail, Outlook, Slack, Calendar, Drive and Linear." },
+        { label: "Apps", stella: "Mac, Windows, Linux, iPhone, Android and the web", them: "Web, iPhone and Mac, with voice on Android. Windows is announced." },
+        SELF_CHANGE_ROW("Its Brain memory turns what it learns into skills (US Max users)"),
+        { label: "Open source", stella: "Yes, MIT", them: "No" },
+      ],
+      themBetter: [
+        "Your team wants agents with roles that watch Slack, email and Linear and act on their own.",
+        "You want one big job split across several agents and models.",
+        "You already pay for Perplexity Max, Enterprise Pro or Enterprise Max.",
+      ],
+      stellaBetter: [
+        "You already pay for ChatGPT, Claude or Gemini and don’t want a $200 plan on top.",
+        "You want jobs done on your own computer, with your files, apps and browser, on Windows and Linux too.",
+        "You want an app you can reshape by asking, then keep the change or undo it.",
+        "You want open source you can read.",
+      ],
+      checked: CHECKED_DEC5,
+      sources: [
+        { label: "Perplexity: Teammates", href: "https://www.perplexity.ai/hub/products/teammates" },
+        { label: "Perplexity Help: Teammates", href: "https://www.perplexity.ai/help-center/en/articles/2026102601-perplexity-teammates" },
+        { label: "Perplexity Help: Perplexity Max", href: "https://www.perplexity.ai/help-center/en/articles/11680686-perplexity-max" },
+        { label: "Perplexity Help: What is Computer", href: "https://www.perplexity.ai/help-center/en/articles/13837784-what-is-computer" },
+        { label: "Perplexity Help: Using your ChatGPT or Claude account", href: "https://www.perplexity.ai/help-center/en/articles/10354971-can-i-use-my-chatgpt-or-claude-ai-account-with-perplexity" },
+        { label: "Perplexity changelog: Teammates on mobile and the Chrome extension", href: "https://www.perplexity.ai/changelog/multiagent-teammates-on-mobile-and-chrome-extension" },
+      ],
+    },
+    questions: [
+      {
+        q: "Can I use my ChatGPT or Claude plan with Perplexity Teammates?",
+        a: "No. Perplexity’s help center says it runs separately from ChatGPT and Claude accounts. Teammates come with Perplexity Max, Enterprise Pro or Enterprise Max, and you pick from Perplexity’s models. Stella runs on the ChatGPT, Claude or Gemini plan you already pay for.",
+      },
+      {
+        q: "How much do Perplexity Teammates cost?",
+        a: "They’re in a research preview on Max ($200 a month or $2,000 a year), Enterprise Pro and Enterprise Max, not Pro. Max includes free teammate use for a promotional period; after that, use comes from credits, 10,000 a month on Max.",
+      },
+      faq("Is Stella free?"),
+    ],
+  },  {
     slug: "use-your-claude-plan-on-your-computer",
     kind: "guide",
     queries: [

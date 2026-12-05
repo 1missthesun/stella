@@ -132,7 +132,7 @@ import type {
   TurnRequest,
 } from "./shared/types.js";
 import type { ExecutionSession } from "../sandbox-client.js";
-import type { CloudCliTurnRoleInput } from "@stella/contracts/cloud-orchestrator-cli";
+import { CLOUD_CLI_SESSION_LOST_MARK, type CloudCliTurnRoleInput } from "@stella/contracts/cloud-orchestrator-cli";
 import {
   CLOUD_TURN_ATTEMPT_ANCHOR,
   CLOUD_TURN_ATTEMPT_DIRECTORY_FLAG,
@@ -1917,9 +1917,9 @@ export const attachAgentWorld = async (
         turnExecution.assertActive();
       };
       await clear();
-      if (hydrateSession && turn.conversationId) {
+      if (hydrateSession) {
         const hydrateStarted = performance.now();
-        adoptedSession = await writeHydratedClaudeSession({
+        adoptedSession = turn.conversationId ? await writeHydratedClaudeSession({
           bucket: host.env.BACKUP_BUCKET,
           ownerId: turn.ownerId,
           conversationId: turn.conversationId,
@@ -1932,9 +1932,16 @@ export const attachAgentWorld = async (
             message: errorMessage(error),
           });
           return undefined;
-        });
-        if (!adoptedSession) await clear();
+        }) : undefined;
         nativeRestoreMs = phaseMs(hydrateStarted);
+        if (!adoptedSession) {
+          // The conversation handed over did not load: answering in an empty session would forget it, so the turn
+          // fails as session lost and Stella stages the conversation again.
+          await clear();
+          throw new AgentTurnError(
+            `${CLOUD_CLI_SESSION_LOST_MARK} The conversation handed to Claude Code in the cloud could not be loaded.`,
+          );
+        }
       } else if (adopt) {
         const adoptStarted = performance.now();
         adoptedSession = await writeAdoptedClaudeSession({

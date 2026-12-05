@@ -2078,8 +2078,10 @@ const agentDirectory = async (
   const agents = [...rows.values()].map((row): AgentDirectoryAgentRow => {
     const deviceId = threadDeviceId(row);
     const device = deviceId ? devices.get(resolveDevice(deviceId)) : undefined;
-    const waitingFor = endedWaiting(row) ? resultWaitingFor(row.result_json) : undefined;
-    const wakers = waitingFor !== undefined ? resultWakers(row.result_json) : undefined;
+    // A running thread between turns, waiting on something that will wake it, is waiting too.
+    const between = row.status === "running" ? threadIdleWaitOf(row) : undefined;
+    const waitingFor = endedWaiting(row) ? resultWaitingFor(row.result_json) : between?.waitingFor;
+    const wakers = endedWaiting(row) ? (waitingFor !== undefined ? resultWakers(row.result_json) : undefined) : between?.wakers;
     const status = waitingFor !== undefined ? "waiting" : normalizeAgentDirectoryStatus(row.status);
     const live = isLiveAgentStatus(status);
     return {
@@ -5941,6 +5943,22 @@ const threadIdleOf = (thread: Pick<ThreadRow, "idle_json">): { idle: boolean; at
   try {
     const parsed = JSON.parse(thread.idle_json) as { idle?: unknown; at?: unknown };
     return typeof parsed.at === "number" ? { idle: parsed.idle === true, at: parsed.at } : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+/** What a running thread idle between turns of this attempt waits for, from its idle marker. */
+const threadIdleWaitOf = (
+  thread: Pick<ThreadRow, "idle_json" | "attempt_generation">,
+): { waitingFor: string; wakers?: string[] } | undefined => {
+  if (!thread.idle_json) return undefined;
+  try {
+    const parsed = JSON.parse(thread.idle_json) as { idle?: unknown; attempt?: unknown; waitingFor?: unknown; wakers?: unknown };
+    if (parsed.idle !== true || parsed.attempt !== thread.attempt_generation) return undefined;
+    if (typeof parsed.waitingFor !== "string" || !parsed.waitingFor.trim()) return undefined;
+    const wakers = Array.isArray(parsed.wakers) ? parsed.wakers.filter((waker): waker is string => typeof waker === "string") : [];
+    return { waitingFor: parsed.waitingFor, ...(wakers.length ? { wakers } : {}) };
   } catch {
     return undefined;
   }

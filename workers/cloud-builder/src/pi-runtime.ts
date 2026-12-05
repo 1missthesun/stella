@@ -2474,7 +2474,7 @@ export class PiConversationRuntime {
   }
 
   async scheduledAgent(
-    request: { threadId: string; description?: string },
+    request: { threadId: string; description?: string; model?: string },
     prompt: string,
     turnId: string,
     context: Context,
@@ -2494,6 +2494,7 @@ export class PiConversationRuntime {
         description: request.description ?? request.threadId,
         prompt,
         threadId: request.threadId,
+        ...(request.model ? { requestedModel: request.model } : {}),
       },
       context,
     );

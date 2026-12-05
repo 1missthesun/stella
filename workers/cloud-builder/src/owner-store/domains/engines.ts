@@ -1881,6 +1881,16 @@ const sharedAccess = async (ctx: OwnerContext): Promise<EngineAccessResult> => {
   return await run;
 };
 
+/** The models the account's ChatGPT plan offers, or none when they can't be read (then a pick is taken as it is). */
+export const chatGptPlanModels = async (ctx: OwnerContext): Promise<readonly { id: string }[]> => {
+  try {
+    const access = await sharedAccess(ctx);
+    return access && !("needsSignIn" in access) ? await listChatGptModels(access.accessToken) : [];
+  } catch {
+    return [];
+  }
+};
+
 const engineAccess = async (ctx: OwnerContext, raw: unknown): Promise<EngineAccessResult> => {
   object({ provider: literal("chatgpt") })(raw);
   return await sharedAccess(ctx);

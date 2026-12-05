@@ -102,6 +102,8 @@ export type OpenStellaHarness = {
       thinkingLevel?: ModelThinkingLevel;
       catchUp?: boolean;
       lineage?: AgentLineage;
+      /** A model as spawn_agent names one, chosen as spawn_agent's is. */
+      requestedModel?: string;
     },
     context: Context,
   ): Promise<{ threadId: string; existing: boolean }>;

@@ -3735,6 +3735,8 @@ export function stellaAgents(host: StellaAgentsHost) {
       thinkingLevel?: ModelThinkingLevel;
       catchUp?: boolean;
       lineage?: AgentLineage;
+      /** A model as spawn_agent names one, chosen as spawn_agent's is, instead of where this host starts agents. */
+      requestedModel?: string;
     },
     context: Context,
   ): Promise<{ threadId: string; existing: boolean }> => {
@@ -3742,14 +3744,16 @@ export function stellaAgents(host: StellaAgentsHost) {
     const rootAgent = await root.agent(context);
     // Like spawn_agent: where this conversation's model starts its agents on an engine of their own (Claude Code in
     // the cloud runs them as agent threads in containers), an agent the host starts goes there too.
-    const requested = args.model ? undefined : host.defaultAgentModel?.(rootAgent);
+    const requested = args.model ? undefined : (args.requestedModel ?? host.defaultAgentModel?.(rootAgent));
     const choice = requested ? await chooseAgentModel(requested, rootAgent, undefined, context) : undefined;
     if (requested && choice && "engine" in choice) {
       return await startOnEngine(harness, root.id, { ...args, model: requested, engine: choice.engine }, context);
     }
     const runsOn: RunsOn = args.model
       ? { model: args.model, ...(args.thinkingLevel ? { thinkingLevel: args.thinkingLevel } : {}) }
-      : childRun(rootAgent);
+      : choice && "runsOn" in choice
+        ? choice.runsOn
+        : childRun(rootAgent);
     if (args.model) await host.ensureModel?.(args.model, context);
     return await harness.commit(async (tx) => {
       const created = await createAgent(tx, {

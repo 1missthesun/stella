@@ -170,8 +170,11 @@ export type ScheduledTurnStart = {
   title: string;
   targetDeviceId?: string;
   computerOnly?: { ownDevice: boolean };
-  /** `ownPlan`: a built-in upkeep task; a computer runs it only on the user's own plan. */
-  agent?: { description: string; ownPlan?: true };
+  /**
+   * `ownPlan`: a built-in upkeep task; a computer runs it only on the user's own plan. `cloudModel`: the model it runs
+   * on in the cloud, as spawn_agent names one (a computer picks its own).
+   */
+  agent?: { description: string; ownPlan?: true; cloudModel?: string };
 };
 
 export type ScheduledTurnStarted = {

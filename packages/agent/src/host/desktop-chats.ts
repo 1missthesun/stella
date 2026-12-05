@@ -178,6 +178,7 @@ import { agentLogSync, importAgentLog, type AgentLogTransport } from "../stella/
 import { agentMoveModel } from "../stella/agent-move-model.ts";
 import { moveEnds, movedAgentBrief, switchedAgentBrief, switchedBrainBrief, type AgentMove } from "../stella/execution.ts";
 import { fetchWithDeadline, REQUEST_BUDGET_MS, withDeadline } from "@stella/contracts/request-deadline";
+import { UPKEEP_MODELS, UPKEEP_REASONING } from "@stella/contracts/upkeep";
 import { boundedReplay } from "../stella/doc-checkpoint.ts";
 import { applyViewRestore } from "@stella/runtime/kernel/tools/view-restore";
 import { endTaskProcesses } from "@stella/runtime/kernel/shared/task-processes";
@@ -1525,18 +1526,25 @@ export function desktopChats(options: DesktopChatsOptions) {
   };
 
   /**
-   * The model a built-in upkeep task runs on: the user's own Claude, ChatGPT or Gemini plan Stella is on here. It never
-   * stands in with another model, so upkeep costs the user nothing on Stella's models.
+   * The model a built-in upkeep task runs on: the upkeep model (`UPKEEP_MODELS`) of the user's own Claude, ChatGPT or
+   * Gemini plan Stella is on here, fitted to what that plan offers as every turn on it is. It never stands in with
+   * another model, so upkeep costs the user nothing on Stella's models.
    */
-  const ownPlanModel = async (): Promise<{ model: ModelRef } | { refused: string }> => {
-    const pick = parseModelPick(options.stellaModel?.());
+  const ownPlanModel = async (): Promise<{ model: ModelRef; thinkingLevel: ModelThinkingLevel } | { refused: string }> => {
+    const picked = parseModelPick(options.stellaModel?.());
     const ownPlan =
-      pick?.kind === "engine" ||
-      (pick?.kind === "direct" && pick.provider === CHATGPT_PROVIDER_ID && !(await hasOwnKey(pick.provider, pick.modelId)));
-    if (!pick || !ownPlan) return { refused: "Stella isn't on the user's own Claude, ChatGPT or Gemini plan on this computer." };
+      picked?.kind === "engine" ||
+      (picked?.kind === "direct" && picked.provider === CHATGPT_PROVIDER_ID && !(await hasOwnKey(picked.provider, picked.modelId)));
+    if (!picked || !ownPlan) return { refused: "Stella isn't on the user's own Claude, ChatGPT or Gemini plan on this computer." };
+    const pick =
+      picked.kind === "engine"
+        ? { ...picked, modelId: UPKEEP_MODELS[picked.engine] ?? picked.modelId }
+        : picked.kind === "direct"
+          ? { ...picked, modelId: UPKEEP_MODELS[picked.provider] ?? picked.modelId }
+          : picked;
     const problem = await pickProblem(pick);
     if (problem) return { refused: problem };
-    return { model: await modelOfPick(pick, "general") };
+    return { model: await modelOfPick(pick, "general"), thinkingLevel: UPKEEP_REASONING };
   };
 
   const agentModel = async (
@@ -3686,7 +3694,10 @@ export function desktopChats(options: DesktopChatsOptions) {
     const plan = ownPlan ? await ownPlanModel() : undefined;
     if (plan && "refused" in plan) throw new OwnPlanRefused(plan.refused);
     const chat = await ready(conversationId);
-    const { threadId } = await chat.startAgent({ ...start, ...(plan ? { model: plan.model } : {}) }, context);
+    const { threadId } = await chat.startAgent(
+      { ...start, ...(plan ? { model: plan.model, thinkingLevel: plan.thinkingLevel } : {}) },
+      context,
+    );
     return { threadId };
   };
 

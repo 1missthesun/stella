@@ -1,6 +1,8 @@
 // Built-in memory upkeep: after enough memory changed (wherever it was written: a computer's sync or the cloud),
 // and no sooner than once a day, Stella tidies the account's memory in one quiet task on the user's own plan.
-import { MEMORY_UPKEEP_DESCRIPTION } from "@stella/contracts/upkeep";
+import { MEMORY_UPKEEP_DESCRIPTION, UPKEEP_MODELS, UPKEEP_REASONING } from "@stella/contracts/upkeep";
+import type { CloudExecutionSelection } from "@stella/contracts/agent-engine";
+import { fitChatGptModel } from "@stella/contracts/engine-model-catalog";
 import type { MemoryFileInfo } from "@stella/node-shared/memory/memory-client.js";
 import { runsOnOwnAccountPlan } from "@stella/contracts/agent-engine";
 import type { Migration, OwnerContext, OwnerDb, OwnerDbReader, ScheduledTurnStarted } from "../registry.js";
@@ -8,6 +10,7 @@ import { ScheduledTurnError, scheduledAgentThreadId } from "../scheduled-turn.js
 import { agentChangeHooks } from "./agent-events.js";
 import { readMainConversationId } from "./conversations.js";
 import { resolveCurrentDeviceId } from "./devices.js";
+import { chatGptPlanModels } from "./engines.js";
 
 export const MEMORY_UPKEEP_JOB = "home.memoryUpkeep";
 const JOB_ID = "home.memoryUpkeep";
@@ -221,6 +224,17 @@ const placeUpkeep = async (
   return { skipped: target?.kind === "device" ? "stella_computer_not_on_own_plan" : "not_on_own_plan" };
 };
 
+/**
+ * The model a tidy runs on in the cloud, as spawn_agent names one: the upkeep model of the account's plan there, fitted
+ * to what a ChatGPT plan offers (as a pick of that plan is when it is connected).
+ */
+const cloudUpkeepModel = async (ctx: OwnerContext, execution: CloudExecutionSelection): Promise<string | undefined> => {
+  if (execution.engine === "anthropic") return `claude-code/${UPKEEP_MODELS["claude-code"]}:${UPKEEP_REASONING}`;
+  if (execution.engine !== "chatgpt") return undefined;
+  const wanted = UPKEEP_MODELS.chatgpt ?? execution.model;
+  return `codex/${fitChatGptModel(wanted, await chatGptPlanModels(ctx))}:${UPKEEP_REASONING}`;
+};
+
 export const runMemoryUpkeepCheck = async (
   ctx: OwnerContext,
   files: readonly MemoryFileInfo[] | null,
@@ -271,6 +285,7 @@ export const runMemoryUpkeepCheck = async (
     check_at: pendingUntil,
   });
   ctx.jobs.schedule(MEMORY_UPKEEP_JOB, pendingUntil, {}, { id: JOB_ID });
+  const cloudModel = place.kind === "cloud" ? await cloudUpkeepModel(ctx, snapshot.execution) : undefined;
   let started: ScheduledTurnStarted;
   try {
     started = await ctx.host.startScheduledTurn({
@@ -280,7 +295,11 @@ export const runMemoryUpkeepCheck = async (
       prompt: memoryUpkeepBrief(changed),
       title: MEMORY_UPKEEP_DESCRIPTION,
       ...(place.kind === "device" ? { targetDeviceId: place.deviceId } : {}),
-      agent: { description: MEMORY_UPKEEP_DESCRIPTION, ownPlan: true },
+      agent: {
+        description: MEMORY_UPKEEP_DESCRIPTION,
+        ownPlan: true,
+        ...(cloudModel ? { cloudModel } : {}),
+      },
     });
   } catch (error) {
     const admission = error instanceof ScheduledTurnError ? error.admission : "unknown";
@@ -301,12 +320,13 @@ export const runMemoryUpkeepCheck = async (
 
 const memoryUpkeepBrief = (changed: number): string => `Routine upkeep of Stella's memory, started by Stella on her own because about ${Math.round(changed / 1000)} KB of it changed since it was last tidied. Nobody is waiting on it and the user isn't watching.
 
-Stella's memory is the Markdown files in ~/.stella/memories: main.md (read on every turn, so it stays short), rules.md (the user's standing rules, which reach every task; at most 6,000 characters) and the area files in ~/.stella/memories/areas (one per area of the user's work or life). Tidy them:
+Stella's memory is the Markdown files in ~/.stella/memories: main.md (read on every turn), rules.md (the user's standing rules, which reach every task; at most 6,000 characters) and the area files in ~/.stella/memories/areas (one per area of the user's work or life). In code, \`history.search(text, { thread: "stella" })\` and \`history.read(from, to, { thread: "stella" })\` read the user's conversation with Stella. Tidy them:
 
 1. First copy ~/.stella/memories to ~/.stella/backups/memory-upkeep/<YYYY-MM-DD-HHMM>/, and delete all but the newest 4 copies there.
-2. Merge duplicate lines, and rewrite lines that contradict each other into one current line (the newer one wins when it is clear which is newer).
-3. Compress long progress logs into a short record of what lasts. Before dropping something as finished or out of date, make sure it is; never drop a fact that may still be true. When unsure, keep it.
-4. Move detail that crept into main.md or rules.md down to the area file it belongs in, and keep main.md's list of area files (if it has one) matching the files. Split an area file over about 32,000 characters by topic rather than cutting facts.
-5. Keep each file's layout and the user's own wording of their rules and preferences. Touch nothing outside ~/.stella/memories except the backup. Read a file just before you rewrite it and write it in one go from that read, since Stella and other tasks write memory too; if the write says the file changed since you read it, read it again and redo that file.
+2. Every turn pays for main.md, so keep it under about 7,000 characters: who the user is, how they want Stella to work, what is open now, and its list of area files (matching the files). Move other detail in main.md or rules.md down to the area file it belongs in. Split an area file over about 32,000 characters by topic rather than cutting facts.
+3. Merge duplicate lines, rewrite lines that contradict each other into one current line (the newer one wins when it is clear which is newer), and compress long progress logs into a short record of what lasts.
+4. Lines saying something is pending, held, waiting on the user, in review, paused or not shipped go stale quietly, and a stale one misleads Stella more than a missing one. Check each against the latest word on it (Stella's history, newest first, then the repo or live state) and rewrite it to what is true now.
+5. Before dropping something as finished or out of date, make sure it is; never drop a fact that may still be true. When unsure, keep it.
+6. Keep each file's layout and the user's own wording of their rules and preferences. Touch nothing outside ~/.stella/memories except the backup. Read a file just before you rewrite it and write it in one go from that read, since Stella and other tasks write memory too; if the write says the file changed since you read it, read it again and redo that file.
 
-Finish with send_message to "stella" and done: true, in one line: what you merged, moved or removed, or that nothing needed changing. It is routine upkeep: mention something that needs the user only if something does, such as a contradiction only they can settle.`;
+Finish with send_message to "stella" and done: true, in one line: what you merged, moved, corrected or removed, or that nothing needed changing. It is routine upkeep: mention something that needs the user only if something does, such as a contradiction only they can settle.`;

@@ -70,6 +70,8 @@ export type CloudPiAgentRequest = {
   description?: string;
   /** A built-in upkeep task: admitted only when the turn runs on the user's own Claude or ChatGPT plan. */
   ownPlan?: true;
+  /** The model it runs on, as spawn_agent names one (`claude-code/opus:medium`); else where agents start here. */
+  model?: string;
 };
 
 export const PI_AGENT_THREAD_ID_PATTERN = /^[A-Za-z0-9._-]{1,128}$/;

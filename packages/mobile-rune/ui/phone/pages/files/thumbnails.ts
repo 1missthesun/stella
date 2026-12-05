@@ -5,7 +5,7 @@ import { fileExtension, type ThumbnailKind } from "./model";
 import { phoneRequest } from "../../../native/app";
 import { diagnosticsOwner } from "../../../../js/diagnostics";
 import { remoteConversations } from "@stella/contracts/remote-conversations";
-import { deviceFilesCurrent, deviceFilesGeneration } from "@/features/workspace-display/device-files-generation";
+import { deviceFilesCurrent, deviceFilesGeneration, deviceFilesToken } from "@/features/workspace-display/device-files-generation";
 
 // packages/mobile's file-thumbnails in Rune: a Drive file's picture, a video's poster frame, a
 // recording's waveform, a document's first page (Quick Look's, as RN renders PDFs and Office
@@ -190,7 +190,7 @@ const QUICK_LOOK_IMAGES = new Set(["heic", "heif", "avif", "tif", "tiff"]);
 const quickLook = async (work: Work, source: string, id: string, version: number): Promise<{ path: string; aspect: number } | null> => {
   const out = writing(work, pathFor(work, id, version, "jpg"));
   try {
-    const result = await phoneRequest<{ path: string; width: number; height: number }>("media.thumbnail", { path: source, out, ...TILE });
+    const result = await phoneRequest<{ path: string; width: number; height: number }>("media.thumbnail", { path: source, out, token: deviceFilesToken(work.started), ...TILE });
     return { path: result.path, aspect: result.height > 0 ? result.width / result.height : 1 };
   } catch {
     return null;
@@ -219,7 +219,7 @@ const load = async (work: Work, kind: ThumbnailKind, drivePath: string, id: stri
   if (kind === "video") {
     // Streamed: AVFoundation reads only what the frame needs from the signed link.
     const url = await fileUrl(work, drivePath);
-    const poster = await phoneRequest<{ path: string }>("media.videoPoster", { url, out: writing(work, pathFor(work, id, version, "jpg")), ...TILE });
+    const poster = await phoneRequest<{ path: string }>("media.videoPoster", { url, out: writing(work, pathFor(work, id, version, "jpg")), token: deviceFilesToken(work.started), ...TILE });
     return { kind: "image", path: poster.path };
   }
   if (kind === "audio") {
@@ -445,6 +445,18 @@ export const forgetFileThumbnails = (): void => {
   saveTimer = null;
   dropUnownedPictures();
   save();
+};
+
+/**
+ * Once the phone's native writers have retired the old account's token (account-files.ts): any
+ * picture one of them committed for it before then, which no index entry or work of today names, goes.
+ */
+export const sweepFileThumbnails = (): void => {
+  const keep = new Set<string>(["index.json"]);
+  for (const entry of keptEntries().values()) if (entry.thumbnail.kind === "image") keep.add(entry.thumbnail.file);
+  for (const work of working) for (const path of work.wrote) keep.add(path.slice(path.lastIndexOf("/") + 1));
+  // A dot file is a native write under way (Android's `.<name>.tmp`): its own writer renames or removes it.
+  for (const name of __native.listFiles?.(folder()) ?? []) if (!keep.has(name) && !name.startsWith(".")) __native.removeFile(`${folder()}/${name}`);
 };
 
 setPhoneDrivePictures(keptDrivePicture);

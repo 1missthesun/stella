@@ -46,6 +46,8 @@ final class FileThumbs {
     let scale = UIScreen.main.scale
     let fileURL = URL(fileURLWithPath: path)
     let ext = fileURL.pathExtension.lowercased()
+    // Whose caches `out` is in: nothing is written once that account has gone (DeviceFilesGate).
+    let token = m["token"] as? String
 
     if ext == "pdf" || PickedImages.isImage(fileURL) {
       thumbQueue.async {
@@ -53,9 +55,9 @@ final class FileThumbs {
         defer { self.thumbLimit.signal() }
         let fast: (width: Double, height: Double)? = autoreleasepool {
           if ext == "pdf" {
-            return Self.renderPdfThumb(fileURL, size: size, scale: scale, out: out)
+            return Self.renderPdfThumb(fileURL, size: size, scale: scale, out: out, token: token)
           }
-          return Self.renderImageThumb(fileURL, size: size, scale: scale, out: out)
+          return Self.renderImageThumb(fileURL, size: size, scale: scale, out: out, token: token)
         }
         if let fast {
           DispatchQueue.main.async { PhoneRequests.reply(m, ["path": out, "width": fast.width, "height": fast.height]) }
@@ -69,7 +71,7 @@ final class FileThumbs {
     quickLookThumbnail(m, fileURL: fileURL, size: size, scale: scale, out: out)
   }
 
-  private static func renderPdfThumb(_ src: URL, size: CGSize, scale: CGFloat, out: String) -> (width: Double, height: Double)? {
+  private static func renderPdfThumb(_ src: URL, size: CGSize, scale: CGFloat, out: String, token: String?) -> (width: Double, height: Double)? {
     guard let doc = PDFDocument(url: src), let page = doc.page(at: 0) else { return nil }
     let box = page.bounds(for: .cropBox)
     let turned = page.rotation % 180 != 0
@@ -94,15 +96,14 @@ final class FileThumbs {
     guard let jpeg = flat.jpegData(compressionQuality: 0.85) else { return nil }
     let url = URL(fileURLWithPath: out)
     do {
-      try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-      try jpeg.write(to: url, options: .atomic)
+      try DeviceFilesGate.shared.write(jpeg, to: url, token: token)
       return (Double(target.width), Double(target.height))
     } catch {
       return nil
     }
   }
 
-  private static func renderImageThumb(_ src: URL, size: CGSize, scale: CGFloat, out: String) -> (width: Double, height: Double)? {
+  private static func renderImageThumb(_ src: URL, size: CGSize, scale: CGFloat, out: String, token: String?) -> (width: Double, height: Double)? {
     guard let source = CGImageSourceCreateWithURL(src as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary) else { return nil }
     let maxPx = max(1, Int(max(size.width * scale, size.height * scale).rounded()))
     let opts: [CFString: Any] = [
@@ -135,8 +136,7 @@ final class FileThumbs {
     guard let jpeg else { return nil }
     let url = URL(fileURLWithPath: out)
     do {
-      try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-      try jpeg.write(to: url, options: .atomic)
+      try DeviceFilesGate.shared.write(jpeg, to: url, token: token)
       return (Double(cg.width), Double(cg.height))
     } catch {
       return nil
@@ -167,8 +167,7 @@ final class FileThumbs {
         }
         do {
           let url = URL(fileURLWithPath: out)
-          try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-          try jpeg.write(to: url, options: .atomic)
+          try DeviceFilesGate.shared.write(jpeg, to: url, token: m["token"] as? String)
           let px = CGSize(width: image.size.width * image.scale, height: image.size.height * image.scale)
           DispatchQueue.main.async { PhoneRequests.reply(m, ["path": out, "width": px.width, "height": px.height]) }
         } catch {

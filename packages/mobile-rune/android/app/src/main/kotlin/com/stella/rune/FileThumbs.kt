@@ -61,11 +61,8 @@ object FileThumbs {
       null
     } ?: return fail(m, "This file has no picture to show.", "none")
     try {
-      val dest = File(out)
-      dest.parentFile?.mkdirs()
-      val tmp = File(dest.parentFile, ".${dest.name}.tmp")
-      tmp.outputStream().use { picture.compress(Bitmap.CompressFormat.JPEG, 85, it) }
-      if (!tmp.renameTo(dest)) throw IllegalStateException("rename failed")
+      // Not once the account it was made for has gone (DeviceFilesGate).
+      DeviceFilesGate.write(File(out), m.optString("token")) { picture.compress(Bitmap.CompressFormat.JPEG, 85, it) }
       reply(m, JSONObject().put("path", out).put("width", picture.width).put("height", picture.height))
     } catch (e: Throwable) {
       fail(m, "The picture couldn't be saved.")

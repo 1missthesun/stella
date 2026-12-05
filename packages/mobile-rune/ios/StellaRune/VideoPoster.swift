@@ -16,6 +16,7 @@ final class VideoPoster {
       return true
     }
     let scale = UIScreen.main.scale
+    let token = m["token"] as? String
     let box = CGSize(width: (m["width"] as? Double ?? 176) * scale, height: (m["height"] as? Double ?? 132) * scale)
     Task.detached(priority: .utility) {
       let asset = AVURLAsset(url: url)
@@ -34,8 +35,8 @@ final class VideoPoster {
         let dims = try autoreleasepool { () -> (Int, Int) in
           let image = UIImage(cgImage: frame)
           guard let jpeg = image.jpegData(compressionQuality: 0.82) else { throw CocoaError(.fileWriteUnknown) }
-          try FileManager.default.createDirectory(at: URL(fileURLWithPath: out).deletingLastPathComponent(), withIntermediateDirectories: true)
-          try jpeg.write(to: URL(fileURLWithPath: out), options: .atomic)
+          // Not once the account it was made for has gone (DeviceFilesGate).
+          try DeviceFilesGate.shared.write(jpeg, to: URL(fileURLWithPath: out), token: token)
           return (frame.width, frame.height)
         }
         let ms = seconds > 0 ? Int((seconds * 1000).rounded()) : 0

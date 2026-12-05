@@ -114,4 +114,9 @@ const resolve = (remembered: string): string | null => {
   return path && __native.fileSize(path) >= 0 ? path : null;
 };
 
+/** Deletes every file this saved (leaving an account: the next one never opens the last one's). */
+export const forgetMediaOutputs = (): void => {
+  for (const name of __native.listFiles?.(folder()) ?? []) __native.removeFile(`${folder()}/${name}`);
+};
+
 export const phoneMediaOutputs = { saveOutput, read, resolve };

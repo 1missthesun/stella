@@ -3,6 +3,7 @@ import { backendClient } from "@/platform/backend/backend-client";
 import { setPhoneDrivePictures, setPhoneDriveThumbnails } from "../../../../../desktop-rune/ui/shell/phone";
 import { fileExtension, type ThumbnailKind } from "./model";
 import { phoneRequest } from "../../../native/app";
+import { diagnosticsOwner } from "../../../../js/diagnostics";
 
 // packages/mobile's file-thumbnails in Rune: a Drive file's picture, a video's poster frame, a
 // recording's waveform, a document's first page (Quick Look's, as RN renders PDFs and Office
@@ -27,7 +28,8 @@ const CONCURRENCY = 3;
 const RETRY_AFTER_MS = 60_000;
 const MAX_KEPT = 600;
 const SAVE_AFTER_MS = 1_500;
-const INDEX_VERSION = 3;
+/** 4: keys carry the server and account they were made under (thumbnailOwner). */
+const INDEX_VERSION = 4;
 
 const PENDING: ThumbnailState = { status: "pending" };
 const NONE: ThumbnailState = { status: "none" };
@@ -54,9 +56,23 @@ const keptEntries = (): Map<string, Kept> => {
   try {
     const parsed = JSON.parse(__native.readText(indexPath()) ?? "{}") as { version?: number; entries?: [string, Kept][] };
     if (parsed.version === INDEX_VERSION && Array.isArray(parsed.entries)) for (const [id, entry] of parsed.entries) kept.set(id, entry);
+    else if (parsed.version !== undefined) dropUnownedPictures();
   } catch {}
   return kept;
 };
+
+/** An older index's pictures were kept by Drive path alone, whoever's they were: gone, never shown to whoever signs in next. */
+const dropUnownedPictures = () => {
+  for (const name of __native.listFiles?.(folder()) ?? []) if (name !== "index.json") __native.removeFile(`${folder()}/${name}`);
+};
+
+/**
+ * Whose Drive a thumbnail is of: this server and its signed-in account (diagnostics' owner tag).
+ * Two accounts on one phone can have files at the same path; a picture is only ever found again
+ * under the account it was made for. Null while the session is unknown or signed out: no Drive.
+ */
+const thumbnailOwner = (): string | null => diagnosticsOwner() ?? null;
+const thumbnailId = (owner: string, kind: ThumbnailKind, drivePath: string) => `${owner}|${kind}|${drivePath}`;
 
 const save = () => {
   saveTimer = null;
@@ -72,7 +88,9 @@ const restored = (thumbnail: Stored): Thumbnail => (thumbnail.kind === "image" ?
 
 /** The picture this cache keeps for a Drive image, if any (the file viewer's strip shows it). */
 export const keptDrivePicture = (drivePath: string): string | null => {
-  const known = keptEntries().get(`image|${drivePath}`)?.thumbnail;
+  const owner = thumbnailOwner();
+  if (!owner) return null;
+  const known = keptEntries().get(thumbnailId(owner, "image", drivePath))?.thumbnail;
   return known?.kind === "image" ? `${folder()}/${known.file}` : null;
 };
 
@@ -210,8 +228,7 @@ const pump = () => {
   }
 };
 
-const request = (kind: ThumbnailKind, drivePath: string, version: number, extension: string) => {
-  const id = `${kind}|${drivePath}`;
+const request = (id: string, kind: ThumbnailKind, drivePath: string, version: number, extension: string) => {
   if (running.has(id) || queue.some((job) => job.id === id)) return;
   const known = keptEntries().get(id);
   if (known && known.version === version) {
@@ -270,13 +287,14 @@ export function useThumbnailFade(ready: boolean): typeof FADE_IN | undefined {
 }
 
 export function useFileThumbnail(kind: ThumbnailKind, drivePath: string, version: number, extension: string, wanted: boolean): ThumbnailState {
-  const id = `${kind}|${drivePath}`;
-  const loadable = kind !== "none";
+  const owner = thumbnailOwner();
+  const id = owner ? thumbnailId(owner, kind, drivePath) : "";
+  const loadable = kind !== "none" && !!owner;
   const state = useSyncExternalStore(subscriberFor(id), () => (loadable && drivePath ? stateOf(id, version) : NONE));
   useEffect(() => {
     if (!loadable || !drivePath || !wanted) return;
-    request(kind, drivePath, version, extension);
-  }, [drivePath, extension, kind, loadable, version, wanted]);
+    request(id, kind, drivePath, version, extension);
+  }, [drivePath, extension, id, kind, loadable, version, wanted]);
   return state;
 }
 
@@ -289,13 +307,28 @@ const STRIP_VERSION = -1;
  */
 const stripThumbnail = async (stripKind: "image" | "video" | "pdf", drivePath: string): Promise<string | null> => {
   const kind: ThumbnailKind = stripKind === "pdf" ? "document" : stripKind;
-  const id = `${kind}|${drivePath}`;
+  const owner = thumbnailOwner();
+  if (!owner) return null;
+  const id = thumbnailId(owner, kind, drivePath);
   const known = keptEntries().get(id)?.thumbnail;
   if (known?.kind === "image") return `${folder()}/${known.file}`;
   const thumbnail = await load(kind, drivePath, id, STRIP_VERSION, fileExtension(drivePath));
   if (thumbnail?.kind !== "image") return null;
   if (!keptEntries().has(id)) keep(id, STRIP_VERSION, thumbnail);
   return thumbnail.path;
+};
+
+/** Leaving an account or server: its pictures go from the phone, not only out of reach. */
+export const forgetFileThumbnails = (): void => {
+  keptEntries().clear();
+  states.clear();
+  failed.clear();
+  pictureless.clear();
+  queue.length = 0;
+  if (saveTimer) clearTimeout(saveTimer);
+  saveTimer = null;
+  dropUnownedPictures();
+  save();
 };
 
 setPhoneDrivePictures(keptDrivePicture);

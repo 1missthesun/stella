@@ -189,6 +189,14 @@ const hashText = (text: string): string => {
   return (hash >>> 0).toString(36);
 };
 
+/** Forgets every generated file this device lists (a phone's sign-out: the next account never sees the last one's pictures or prompts). */
+export const forgetGeneratedMediaItems = (): void => {
+  generatedMediaItems.length = 0;
+  generatedMediaItemIds.clear();
+  refreshGeneratedMediaSnapshot();
+  persistGeneratedMediaItems();
+};
+
 export const idForMediaPayload = (
   payload: Extract<DisplayPayload, { kind: "media" }>,
 ): string => {

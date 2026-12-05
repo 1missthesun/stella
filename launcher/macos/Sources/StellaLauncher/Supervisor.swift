@@ -192,7 +192,10 @@ final class ElectronProcess {
 
         let events = self.events
         let fd = channelFd
+        // The exit waits (briefly) for the channel's last lines: an announced exit is read before the exit.
+        let channelDone = DispatchSemaphore(value: 0)
         Thread.detachNewThread {
+            defer { channelDone.signal() }
             var buffer = [UInt8](repeating: 0, count: 8192)
             var pending = Data()
             while true {
@@ -215,6 +218,7 @@ final class ElectronProcess {
             var status: Int32 = 0
             while waitpid(child, &status, 0) == -1 && errno == EINTR {}
             self?.markReaped()
+            _ = channelDone.wait(timeout: .now() + 1)
             let exitCode = (status & 0x7f) == 0 ? (status >> 8) & 0xff : -1
             let signal = (status & 0x7f) != 0 ? status & 0x7f : 0
             events.post(.exited(code: exitCode, signal: signal))

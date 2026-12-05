@@ -1,4 +1,3 @@
-import { Dialog, T, tx } from "../../kit/compat";
 import { useScheduleDetailsDialog } from "./schedule-details-dialog.styles";
 import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import type {
@@ -17,7 +16,7 @@ import {
 } from "@stella/contracts/schedule-triggers";
 import { copyTextToClipboard } from "@/shared/lib/clipboard";
 import { useT, useTPlural } from "@/shared/i18n";
-import { Button, Button as KitButton, Icons } from "../../kit";
+import { Button, Button as KitButton, ConfirmDialog, Dialog, DialogBody, DialogCloseButton, DialogDescription, DialogHeader, DialogTitle, Icons } from "../../kit";
 
 const MINUTE_MS = 60_000;
 const HOUR_MS = 60 * MINUTE_MS;
@@ -216,6 +215,7 @@ const ScheduleDialogRow = memo(function ScheduleDialogRow({
   const s = useScheduleDetailsDialog();
   const t = useT();
   const [state, setState] = useState<RowActionsState>(initialActionState);
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const api = window.desktop?.schedule;
 
   const callMutation = async (
@@ -266,9 +266,10 @@ const ScheduleDialogRow = memo(function ScheduleDialogRow({
     );
   };
 
-  const onDelete = () => {
+  const onDelete = async () => {
     if (!api || row.kind !== "cron") return;
-    void callMutation("delete", () => api.removeCronJob({ jobId: row.id }));
+    await api.removeCronJob({ jobId: row.id });
+    onMutation();
   };
 
   const badge = row.enabled
@@ -279,18 +280,18 @@ const ScheduleDialogRow = memo(function ScheduleDialogRow({
   return (
     <col {...s.scheduleDetailsDialogRow} {...(row.enabled ? null : s.scheduleDetailsDialogRowEnabledFalse)}>
       <col {...s.scheduleDetailsDialogRowMain}>
-        <T {...s.scheduleDetailsDialogRowName}>{row.name}</T>
+        <text {...s.scheduleDetailsDialogRowName}>{row.name}</text>
         <row {...s.scheduleDetailsDialogRowMeta}>
           {row.recurrence ? (
             <>
-              <T {...tx(s.scheduleDetailsDialogRowMeta)}>{row.recurrence}</T>
-              {badge ? <T {...tx(s.scheduleDetailsDialogRowMeta)} {...s.scheduleDetailsDialogRowMetaSep}>·</T> : null}
+              <text {...s.scheduleDetailsDialogRowMetaText}>{row.recurrence}</text>
+              {badge ? <text {...s.scheduleDetailsDialogRowMetaText} {...s.scheduleDetailsDialogRowMetaSep}>·</text> : null}
             </>
           ) : null}
-          {badge ? <T {...tx(s.scheduleDetailsDialogRowMeta)}>{badge}</T> : null}
+          {badge ? <text {...s.scheduleDetailsDialogRowMetaText}>{badge}</text> : null}
         </row>
         {webhook?.url ? <WebhookUrl url={webhook.url} /> : null}
-        {webhook?.verify ? <T {...tx(s.scheduleDetailsDialogRowMeta)}>{describeWebhookVerify(webhook.verify)}</T> : null}
+        {webhook?.verify ? <text {...s.scheduleDetailsDialogRowMetaText}>{describeWebhookVerify(webhook.verify)}</text> : null}
       </col>
       <row {...s.scheduleDetailsDialogRowActions}>
         {row.on ? null : (
@@ -306,15 +307,14 @@ const ScheduleDialogRow = memo(function ScheduleDialogRow({
                 ? t("global.schedule.pause")
                 : t("global.schedule.resume")}</Button>
         {row.kind === "cron" ? (
-          <Button variant="danger" size="sm" disabled={state.busy !== "none"} onPress={onDelete}>{state.busy === "delete"
-              ? t("global.schedule.removing")
-              : t("global.schedule.delete")}</Button>
+          <Button variant="danger" size="sm" disabled={state.busy !== "none"} onPress={() => setConfirmDelete(true)}>{t("global.schedule.delete")}</Button>
         ) : null}
       </row>
+      <ConfirmDialog id={`schedule-details-delete-${row.id}`} open={confirmDelete} onOpenChange={setConfirmDelete} title={t("schedule.deleteTitle", { name: row.name })} body={t("schedule.deleteBody")} confirmLabel={t("schedule.delete")} onConfirm={onDelete} />
       {state.error && (
-        <T w="full" {...s.scheduleDetailsDialogRowError} role="alert">
+        <text w="full" {...s.scheduleDetailsDialogRowError} role="alert">
           {state.error}
-        </T>
+        </text>
       )}
     </col>
   );
@@ -326,9 +326,9 @@ function WebhookUrl({ url }: { url: string }) {
   const [copied, setCopied] = useState(false);
   return (
     <row {...s.scheduleDetailsDialogRowUrl}>
-      <T {...tx(s.scheduleDetailsDialogRowMeta)} mono selectable nowrap truncate grow={1} minW={0} title={url}>
+      <text {...s.scheduleDetailsDialogRowMetaText} mono selectable nowrap truncate grow={1} minW={0} title={url}>
         {url}
-      </T>
+      </text>
       <KitButton size="sm" icon={copied ? Icons.stella.Check : Icons.stella.Copy} onPress={() => void copyTextToClipboard(url).then(setCopied)}>
         {t("common.copy")}
       </KitButton>
@@ -362,20 +362,17 @@ export function ScheduleDetailsDialog({
   }, [rows, t, tPlural]);
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <Dialog.Content size="md" fit {...s.scheduleDetailsDialog}>
-        <Dialog.Header {...s.scheduleDetailsDialog_dialogHeader}>
-          <Dialog.Title>{title}</Dialog.Title>
-          <Dialog.CloseButton />
-        </Dialog.Header>
-        {summary && (
-          <Dialog.Description {...s.scheduleDetailsDialog_dialogDescription}>{summary}</Dialog.Description>
-        )}
-        <Dialog.Body {...s.scheduleDetailsDialog_dialogBody}>
+    <Dialog id="schedule-details-dialog" open={open} onOpenChange={onOpenChange} fit>
+        <DialogHeader>
+          <DialogTitle>{title}</DialogTitle>
+          <DialogCloseButton />
+        </DialogHeader>
+        {summary ? <DialogDescription>{summary}</DialogDescription> : null}
+        <DialogBody><col w="full" {...s.scheduleDetailsDialog_dialogBody}>
           {rows.length === 0 ? (
-            <T w="full" {...s.scheduleDetailsDialogEmpty}>
+            <text w="full" {...s.scheduleDetailsDialogEmpty}>
               {t("global.schedule.missing")}
-            </T>
+            </text>
           ) : (
             <col {...s.scheduleDetailsDialogRows}>
               {rows.map((row) => (
@@ -383,8 +380,7 @@ export function ScheduleDetailsDialog({
               ))}
             </col>
           )}
-        </Dialog.Body>
-      </Dialog.Content>
+        </col></DialogBody>
     </Dialog>
   );
 }

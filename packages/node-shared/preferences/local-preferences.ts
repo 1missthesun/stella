@@ -700,10 +700,24 @@ type ModelPreferencesChange =
   | Partial<LocalModelPreferencesSnapshot>
   | ((current: LocalModelPreferencesSnapshot) => Partial<LocalModelPreferencesSnapshot>);
 
+const MODEL_CHOICE_FIELDS = [
+  "agentRuntimeEngine",
+  "defaultModels",
+  "modelOverrides",
+  "reasoningEfforts",
+  "stellaConversationModelOverrides",
+  "stellaConversationReasoningEfforts",
+  "codexModel",
+  "codexReasoningEffort",
+  "claudeCodeModel",
+  "claudeCodeReasoningEffort",
+] as const satisfies ReadonlyArray<keyof LocalModelPreferencesSnapshot>;
+
 const writeModelPreferences = (
   stellaDataDir: string,
   change: ModelPreferencesChange,
   ifRevision?: number,
+  changedAt?: number,
 ): { applied: boolean; preferences: LocalModelPreferencesSnapshot } => {
   let applied = true;
   const written = updateLocalPreferences(stellaDataDir, (prefs) => {
@@ -795,12 +809,12 @@ const writeModelPreferences = (
     const before = modelPreferencesOf(prefs);
     const after = modelPreferencesOf({ ...prefs, ...next });
     if (JSON.stringify(after) === JSON.stringify(before)) return next;
-    // modelChangedAt dates the model choice itself (what the account's pick is compared with), not voice or memory.
-    const choiceOf = ({ imageGeneration, realtimeVoice, memoryEnabled, memoryChoice, maxAgentConcurrency, ...choice }: LocalModelPreferencesSnapshot) => JSON.stringify(choice);
+    // modelChangedAt dates the model choice itself (what the account's pick is compared with), nothing else.
+    const choiceOf = (snapshot: LocalModelPreferencesSnapshot) => JSON.stringify(MODEL_CHOICE_FIELDS.map((key) => snapshot[key]));
     return {
       ...next,
       modelRevision: prefs.modelRevision + 1,
-      modelChangedAt: choiceOf(after) === choiceOf(before) ? prefs.modelChangedAt : Date.now(),
+      modelChangedAt: choiceOf(after) === choiceOf(before) ? prefs.modelChangedAt : (changedAt ?? Date.now()),
     };
   });
   return { applied, preferences: modelPreferencesOf(written) };
@@ -812,13 +826,17 @@ export const updateLocalModelPreferences = (
   change: ModelPreferencesChange,
 ): LocalModelPreferencesSnapshot => writeModelPreferences(stellaDataDir, change).preferences;
 
-/** Writes only while the preferences are still at `revision`: a write since then is newer and stays. */
+/**
+ * Writes only while the preferences are still at `revision`: a write since then is newer and stays. `changedAt`
+ * dates the choice when it is one made elsewhere (the account's pick), instead of now.
+ */
 export const updateLocalModelPreferencesAt = (
   stellaDataDir: string,
   revision: number,
   change: ModelPreferencesChange,
+  changedAt?: number,
 ): { applied: boolean; preferences: LocalModelPreferencesSnapshot } =>
-  writeModelPreferences(stellaDataDir, change, revision);
+  writeModelPreferences(stellaDataDir, change, revision, changedAt);
 
 export const getPreventComputerSleep = (stellaDataDir: string): boolean => {
   return loadLocalPreferences(stellaDataDir).preventComputerSleep;

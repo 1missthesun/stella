@@ -10,7 +10,7 @@ import {
 } from "./cloud-engines-api";
 import { runAfterSignIn } from "@/global/auth/sign-in-then";
 import { BackendRequestError } from "@stella/contracts/backend/client";
-import { toServerTime } from "@stella/contracts/server-clock";
+import { toDeviceTime, toServerTime } from "@stella/contracts/server-clock";
 import { publishCloudExecutionSelection } from "./cloud-execution-store";
 import {
   cloudExecutionFromLocal,
@@ -58,6 +58,8 @@ const createSelectionController = () => {
   let retryAttempts = 0;
   /** The preferences revision whose choice the account refused: it stays on this computer only. */
   let refusedRevision: number | null = null;
+  /** The choice date this mirror last saw here: a change it didn't make since then is newer than the account's pick. */
+  let seenChangedAt: number | null = null;
 
   const enqueue = <T,>(step: () => Promise<T>): Promise<T | undefined> => {
     const run = queue.then(() => (disposed ? undefined : step()));
@@ -112,23 +114,34 @@ const createSelectionController = () => {
     const account = server;
     const local = account && !account.unreadable ? await readLocal() : null;
     if (!account || !local || disposed) return;
+    // A change seen arriving here is newer whatever the clocks say; one made while this mirror wasn't
+    // listening is compared by date.
+    const changedSinceSeen = seenChangedAt !== null && local.modelChangedAt !== seenChangedAt;
+    seenChangedAt = local.modelChangedAt;
     const own = derive(local);
     if (account.selectedAt === null) {
-      if (own && !isStellaDefault(own)) await seed(own);
+      if (own && !isStellaDefault(own) && (await seed(own)) === "unsupported") await push(own, local.modelRevision);
       return;
     }
     // What this computer holds when it follows the account's pick.
     const patch = localPatchForCloudExecution(local, account.execution);
     const target = derive({ ...local, ...patch });
     if (own && target && sameCloudExecution(own, target)) return;
-    if (local.modelChangedAt > 0 && toServerTime(local.modelChangedAt) > (account.selectedAt ?? 0)) {
+    if (changedSinceSeen || (local.modelChangedAt > 0 && toServerTime(local.modelChangedAt) > (account.selectedAt ?? 0))) {
       // Chosen here since the account's pick: it becomes the account's.
       if (own && refusedRevision !== local.modelRevision) await push(own, local.modelRevision);
       return;
     }
-    // Only while nothing changed here since `local` was read: a change made meanwhile is newer and wins.
-    const written = await system()?.setLocalModelPreferencesAt?.(patch, local.modelRevision);
-    if (written?.applied) window.dispatchEvent(new CustomEvent(LOCAL_PREFERENCES_CHANGED_EVENT));
+    // Only while nothing changed here since `local` was read (a change made meanwhile is newer and wins), dated
+    // as the account's pick so a later one still wins over it.
+    const written = await system()?.setLocalModelPreferencesAt?.(
+      patch,
+      local.modelRevision,
+      account.selectedAt ? toDeviceTime(account.selectedAt) : undefined,
+    );
+    if (!written?.applied) return;
+    seenChangedAt = written.preferences.modelChangedAt;
+    window.dispatchEvent(new CustomEvent(LOCAL_PREFERENCES_CHANGED_EVENT));
   };
 
   const schedule = () => {
@@ -164,8 +177,14 @@ const createSelectionController = () => {
         const target = local && patch ? derive({ ...local, ...patch }) : null;
         if (!local || !patch || !target) return "kept";
         const seeded = await seed(target);
-        if (seeded === "seeded" && (await system()?.setLocalModelPreferencesAt?.(patch, local.modelRevision))?.applied) {
+        if (seeded !== "seeded") return seeded;
+        const written = await system()?.setLocalModelPreferencesAt?.(patch, local.modelRevision);
+        if (written?.applied) {
           window.dispatchEvent(new CustomEvent(LOCAL_PREFERENCES_CHANGED_EVENT));
+        } else if (written) {
+          // A choice made here while the default went out is the user's: it replaces the default.
+          const own = derive(written.preferences);
+          if (own) await push(own, written.preferences.modelRevision);
         }
         return seeded;
       });

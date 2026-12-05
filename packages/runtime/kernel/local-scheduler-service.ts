@@ -26,6 +26,7 @@ import {
   runScheduleScript,
   scheduleScriptsDir,
   scriptBaselinePath,
+  SCRIPT_RUN_TIMEOUT_MS,
 } from './shared/schedule-scripts.js'
 import {
   assertValidEventSource,
@@ -1644,8 +1645,8 @@ export class LocalSchedulerService {
     return path.join(this.options.stellaDataDir, WATCH_CHECKPOINTS_DIRNAME, name)
   }
 
-  /** Saved once the check's script has started: the baseline it started from first, then what it is for. */
-  private writeWatchCheckpoint(checkpoint: WatchCheckpoint, baseline: Buffer | null) {
+  /** Saved before the check's script starts (the baseline it starts from first), and again with its process id. */
+  private writeWatchCheckpoint(checkpoint: WatchCheckpoint, baseline?: Buffer | null) {
     const base = this.watchCheckpointPath(checkpoint.jobId)
     if (baseline) writePrivateFileSync(`${base}.state`, baseline)
     writePrivateFileSync(`${base}.json`, JSON.stringify(checkpoint))
@@ -1692,12 +1693,11 @@ export class LocalSchedulerService {
     if (checkpoint) {
       const now = Date.now()
       const sinceBoot = now - os.uptime() * 1000
-      if (
-        checkpoint.pid !== process.pid &&
-        checkpoint.startedAtMs > sinceBoot &&
-        now - checkpoint.startedAtMs < ORPHAN_CHECK_MAX_WAIT_MS &&
-        isProcessAlive(checkpoint.pid)
-      ) {
+      const mayRun =
+        checkpoint.pid === 0
+          ? now - checkpoint.startedAtMs < SCRIPT_RUN_TIMEOUT_MS * 2
+          : checkpoint.pid !== process.pid && isProcessAlive(checkpoint.pid)
+      if (checkpoint.startedAtMs > sinceBoot && now - checkpoint.startedAtMs < ORPHAN_CHECK_MAX_WAIT_MS && mayRun) {
         return false
       }
       const recorded = job.occurrence?.key !== checkpoint.key || job.pendingEscalation !== undefined
@@ -1744,7 +1744,9 @@ export class LocalSchedulerService {
         for (const attempt of readdirQuietly(path.join(root, jobDir))) {
           const attemptDir = path.join(root, jobDir, attempt)
           try {
-            if (fs.lstatSync(path.join(attemptDir, LEGACY_ATTEMPT_MARKER)).isFile()) removeTreeNoFollow(attemptDir)
+            const marker = path.join(attemptDir, LEGACY_ATTEMPT_MARKER)
+            const named = fs.lstatSync(marker).isFile() && JSON.parse(fs.readFileSync(marker, 'utf-8'))
+            if (named?.stella === 'watch-check' && named.id === attempt) removeTreeNoFollow(attemptDir)
           } catch {
           }
         }
@@ -3218,15 +3220,27 @@ export class LocalSchedulerService {
     let checkpointError: unknown
     let escalation: WatchEscalation | undefined
     let noChange: { kept: boolean } | undefined
+    const checkpoint: WatchCheckpoint = {
+      v: 2,
+      jobId: active.id,
+      scriptPath,
+      key: occurrence.key,
+      pid: 0,
+      startedAtMs: startedAt,
+      existed: baseline !== null,
+    }
+    try {
+      this.writeWatchCheckpoint(checkpoint, baseline)
+    } catch (error) {
+      this.dropWatchCheckpoint(active.id)
+      throw new Error(`Could not save this check's checkpoint: ${errorText(error)}`)
+    }
     const runResult = await runScheduleScript(scriptPath, {
       ...(authEnv ? { env: authEnv } : {}),
       signal: abort.signal,
       onSpawn: (pid) => {
         try {
-          this.writeWatchCheckpoint(
-            { v: 2, jobId: active.id, scriptPath, key: occurrence.key, pid, startedAtMs: startedAt, existed: baseline !== null },
-            baseline,
-          )
+          this.writeWatchCheckpoint({ ...checkpoint, pid })
         } catch (error) {
           // A check never runs without its checkpoint.
           checkpointError = error

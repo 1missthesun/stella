@@ -1080,16 +1080,17 @@ export const createSystemApi = (options) => {
                     preferences: updateLocalModelPreferences(stellaAppDir, patch),
                 })).preferences;
             },
-            /** Saves `payload` only while the preferences are still at `revision`.
-             * @type {(payload: Partial<LocalModelPreferences>, revision: number) => { applied: boolean; preferences: LocalModelPreferences } | null | Promise<{ applied: boolean; preferences: LocalModelPreferences } | null>} */
-            setLocalModelPreferencesAt: (payload, revision) => {
+            /** Saves `payload` only while the preferences are still at `revision`; `changedAt` dates a choice made elsewhere.
+             * @type {(payload: Partial<LocalModelPreferences>, revision: number, changedAt?: number) => { applied: boolean; preferences: LocalModelPreferences } | null | Promise<{ applied: boolean; preferences: LocalModelPreferences } | null>} */
+            setLocalModelPreferencesAt: (payload, revision, changedAt) => {
                 if (typeof revision !== "number" || !Number.isSafeInteger(revision) || revision < 0) {
                     throw new Error("Invalid model preferences revision.");
                 }
                 const stellaAppDir = options.getStellaAppDir();
                 if (!stellaAppDir)
                     return null;
-                return savedModelPreferences(stellaAppDir, payload, (patch) => updateLocalModelPreferencesAt(stellaAppDir, revision, patch));
+                const at = typeof changedAt === "number" && Number.isFinite(changedAt) && changedAt > 0 ? changedAt : undefined;
+                return savedModelPreferences(stellaAppDir, payload, (patch) => updateLocalModelPreferencesAt(stellaAppDir, revision, patch, at));
             },
             /** @type {() => LocalLlmCredentialSummary[] | Promise<LocalLlmCredentialSummary[]>} */
             listLlmCredentials: () => {

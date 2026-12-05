@@ -26,7 +26,10 @@ import {
 import { releaseAgentContainerSlot } from "../agent-container.js";
 import { ownerGateStub } from "../rpc-release.js";
 import { agentSandboxId, agentTurnSessionId } from "../workspace.js";
-import { claimAgentSpare, orchestratorContainer, prepareAgentSpare, returnAgentSpare } from "./session-sandbox.js";
+import { orchestratorContainer, returnAgentSpare } from "./session-sandbox.js";
+import { agentContainerSize } from "../agent-container.js";
+import { initialInstanceSize } from "../instance-size.js";
+import type { AgentSpareClaim } from "../owner-gate/types.js";
 import type { BuildSessionInternals } from "./host.js";
 import { AgentTurnAuthorityLostError } from "./shared/errors.js";
 import {
@@ -34,6 +37,7 @@ import {
   AGENT_THREAD_SANDBOX_KEY,
   AGENT_TURN_HEARTBEAT_MS,
   AGENT_WATCHDOG_DEADLINE_KEY,
+  BUILD_SESSION_CONTAINER_SIZE_KEYS,
   LAST_ACCEPTED_TURN_KEY,
   type LastAcceptedTurn,
   agentLivenessWindowMs,
@@ -373,6 +377,32 @@ const projectAgentTurnStart = async (
   await host.deliverOwnerEventsDurable(events);
 };
 
+/**
+ * A new agent thread's first turn asks for the owner's spare, unless the owner gate already did at the dispatch. The
+ * gate decides whether it fits and, as a task is starting, keeps the next one booting.
+ */
+const claimTaskSpare = async (
+  host: Pick<BuildSessionInternals, "ctx" | "env">,
+  turn: TurnRequest,
+): Promise<AgentSpareClaim | null> => {
+  // A thread raised to a larger size after running out of memory keeps that size.
+  const asked = initialInstanceSize({ workspace: turn.workspace });
+  const size =
+    asked === initialInstanceSize({})
+      ? await agentContainerSize(host.ctx.storage, BUILD_SESSION_CONTAINER_SIZE_KEYS, asked)
+      : asked;
+  const conversationId = turn.conversationId ?? turn.originConversationId;
+  return await ownerGateStub(host.env.OWNER_GATES, turn.ownerId)
+    .claimSpare({
+      purpose: "task",
+      ...(conversationId ? { conversationId } : {}),
+      size,
+      attempt: turn.attemptGeneration ?? 1,
+      userInitiated: true,
+    })
+    .catch(() => null);
+};
+
 export const acceptAgentTurn = async (
   host: AdmissionHost,
   turn: TurnRequest,
@@ -415,7 +445,7 @@ export const acceptAgentTurn = async (
   const spareClaim = claimsSpare
     ? turn.preclaimed?.spareAttemptedByCaller
       ? (turn.preclaimed.spareClaim ?? null)
-      : await claimAgentSpare(host, turn)
+      : await claimTaskSpare(host, turn)
     : null;
   const spareClaimMs = Math.round(performance.now() - spareStarted);
   const spareContainerId = spareClaim?.sandboxId ?? null;
@@ -571,12 +601,9 @@ export const acceptAgentTurn = async (
     admission.sandboxId === candidateSpareClaim!.sandboxId;
   let confirmSpare: Promise<unknown> | undefined;
   if (!isReplayAccepted) {
-    // A task starting boots the owner's next spare (the owner gate allows it: this task just made them a recent task
-    // user). Booting one takes 7-20 s, so one first booted at the user's next message would come too late for it.
-    const started = "kind" in admission && admission.kind === "start" && claimsSpare;
     if (spareUsed && candidateSpareClaim) {
       confirmSpare = ownerGateStub(host.env.OWNER_GATES, turn.ownerId)
-        .confirmAgentSpareClaim(candidateSpareClaim)
+        .confirmSpare(candidateSpareClaim)
         .catch(() => false);
     } else if (candidateSpareClaim) {
       host.ctx.waitUntil(
@@ -584,9 +611,6 @@ export const acceptAgentTurn = async (
           () => undefined,
         ),
       );
-    }
-    if (started) {
-      host.ctx.waitUntil(prepareAgentSpare(host.env, turn.ownerId, "claim").catch(() => undefined));
     }
   }
   const releasePreclaimedSlot = async () => {

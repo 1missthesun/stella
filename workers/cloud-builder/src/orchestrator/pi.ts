@@ -142,10 +142,9 @@ import {
 import { crewScopeForConversation } from "../slack/scope.js";
 import { OrchestratorCloudAgents } from "./cloud-agents.js";
 import { resolveCloudSpawnExecution } from "../cloud-spawn-model.js";
-import { prepareOrchestratorAgentSpare } from "../orchestrator-cli-turn.js";
+import type { SpareTrigger } from "../owner-gate/types.js";
+import type { InstanceSize } from "../instance-size.js";
 
-const AGENT_SPARE_PREPARE_INTERVAL_MS = 60_000;
-const AGENT_SPARE_INELIGIBLE_RECHECK_MS = 10 * 60_000;
 
 const WAKE_SCHEDULE_LIST_MS = 15_000;
 
@@ -160,12 +159,6 @@ export const piBrainPlacementKey = (clientMsgId: string): string => `pi-brain:${
 export abstract class OrchestratorPi extends OrchestratorCloudAgents {
   protected abstract claudeCodeTransport(): import("./claude-code-transport.js").CloudClaudeCodeTransport;
 
-  private agentSparePreparedAt = 0;
-  private agentSpareIneligibleUntil = 0;
-
-  /** Bumped by each ask and each task start, so an older ask's answer never overrides a newer state. */
-  private agentSpareGeneration = 0;
-
   /** Scheduled agents' threads (and when they started): nobody waits on their next task, so they boot no spare. */
   protected readonly scheduledAgentThreads = new Map<string, number>();
 
@@ -176,95 +169,72 @@ export abstract class OrchestratorPi extends OrchestratorCloudAgents {
   }
 
   /**
-   * A task just started in this chat. One the user started boots the owner's next spare now: booting a new one takes
-   * 7-20 s, longer than the model takes to start a task, so a spare first booted at the user's next message would come
-   * too late for it, while waking this one later takes about a second. A scheduled agent boots none.
+   * A task just started in this chat without the spare. One the user started boots the owner's next spare now:
+   * booting a new one takes 7-20 s, longer than the model takes to start a task, so a spare first booted at the user's
+   * next message would come too late for it, while waking this one later takes about a second. A scheduled agent boots
+   * none.
    */
-  private afterTaskStarted(owner: { ownerId: string; conversationId: string }, threadId: string): void {
-    this.agentSpareGeneration += 1;
-    this.agentSpareIneligibleUntil = 0;
-    this.agentSparePreparedAt = 0;
-    if (this.scheduledAgentThreads.has(threadId)) return;
-    this.prepareAgentSpareFor(owner.ownerId, owner.conversationId, "pi_claim");
-  }
-
-  /** False while the owner's last ask showed they may not have a spare agent container (plan, or no recent task). */
-  protected agentSpareMayBeEligible(): boolean {
-    return Date.now() >= this.agentSpareIneligibleUntil;
+  private afterTaskStarted(ownerId: string, threadId: string): void {
+    if (!this.scheduledAgentThreads.has(threadId)) this.prepareAgentSpareFor(ownerId, "task");
   }
 
   /**
-   * Boots the owner's spare agent container for an orchestrator that runs here without a container of its own
-   * (pi), so its next cloud task starts in a running container, as a Claude Code orchestrator's prewarm does.
-   * At most once a minute (the spare stays awake for minutes after each). Typing in a chat whose owner may not have
-   * one (no cloud task lately) asks again only after a while; the user's own message always asks, since a task they
-   * started anywhere (another chat, a Claude Code child) makes them eligible without this chat knowing.
+   * Has the owner gate keep the owner's spare agent container booting or awake, for an orchestrator that runs here
+   * without a container of its own (pi), so its next cloud task starts in a running container, as a Claude Code
+   * orchestrator's prewarm does. The gate decides whether the owner may have one (a cloud task lately) and how often
+   * it is woken.
    */
-  protected prepareAgentSpareFor(
-    ownerId: string,
-    conversationId: string,
-    source: "pi_composer" | "pi_turn" | "pi_claim",
-  ): void {
-    const now = Date.now();
-    if (!conversationId) return;
-    if (source === "pi_composer" && !this.agentSpareMayBeEligible()) return;
-    if (now - this.agentSparePreparedAt < AGENT_SPARE_PREPARE_INTERVAL_MS) return;
-    this.agentSparePreparedAt = now;
-    const generation = ++this.agentSpareGeneration;
+  protected prepareAgentSpareFor(ownerId: string, trigger: SpareTrigger): void {
     const startedAt = performance.now();
     this.ctx.waitUntil(
-      prepareOrchestratorAgentSpare({ env: this.env, ownerId, conversationId, source }).then((result) => {
-        // A task that started meanwhile (afterTaskStarted) outranks this older answer.
-        const current = generation === this.agentSpareGeneration;
-        if (current && (result.eligible === false || result.status === 403 || result.status === 409)) {
-          this.agentSpareIneligibleUntil = Date.now() + AGENT_SPARE_INELIGIBLE_RECHECK_MS;
-          this.agentSparePreparedAt = 0;
-        } else if (current && !result.ok) {
-          this.agentSparePreparedAt = 0;
-        }
-        log("info", "orchestrator_agent_spare_requested", {
-          conversationId,
-          source,
-          ok: result.ok,
-          status: result.status ?? null,
-          eligible: result.eligible ?? null,
-          elapsedMs: Math.round(performance.now() - startedAt),
-        });
-      }),
+      this.ownerGate(ownerId)
+        .warmSpare({ purpose: "pi", trigger })
+        .then(
+          (result) => ({ eligible: result.eligible }),
+          (error: unknown) => ({ error: error instanceof Error ? error.message : String(error) }),
+        )
+        .then((result) => {
+          log("info", "orchestrator_agent_spare_requested", {
+            trigger,
+            ok: "eligible" in result,
+            ...result,
+            elapsedMs: Math.round(performance.now() - startedAt),
+          });
+        }),
     );
   }
 
   /**
-   * A new pi agent thread's first container: the owner's spare when one is reserved (the owner gate hands it out
-   * once), and the next one starts booting unless a scheduled agent took it.
+   * A new pi agent thread's first container: the owner's spare when it fits (the owner gate decides and hands it out
+   * once, its slot taken in the same step), and the next one starts booting unless a scheduled agent took it.
    */
   protected async claimPiAgentSpare(
     owner: import("../pi-agent-compute.js").PiComputeOwner,
     threadId: string,
-    holder?: string,
+    ask: { holder: string; size: InstanceSize; attempt: number },
   ): Promise<{ sandboxId: string; slotAcquired?: boolean } | null> {
-    if (this.env.AGENT_SPARES !== "1") return null;
     const claimed = await this.ownerGate(owner.ownerId)
-      .claimAgentSpareLease({
-        requireReady: true,
-        ...(holder ? { acquireHolder: holder } : {}),
+      .claimSpare({
+        purpose: "pi",
+        conversationId: owner.conversationId,
+        size: ask.size,
+        attempt: ask.attempt,
+        userInitiated: !this.scheduledAgentThreads.has(threadId),
+        holder: ask.holder,
       })
       .catch(() => null);
-    if (claimed) {
-      this.afterTaskStarted(owner, threadId);
-      log("info", "agent_spare_claimed", {
-        conversationId: owner.conversationId,
-        threadId,
-        sandbox: claimed.sandboxId.slice(0, 16),
-        orchestrator: "pi",
-        ...(claimed.slotAcquired ? { slotAcquired: true } : {}),
-      });
-      return {
-        sandboxId: claimed.sandboxId,
-        ...(claimed.slotAcquired ? { slotAcquired: true } : {}),
-      };
-    }
-    return null;
+    if (!claimed) return null;
+    log("info", "agent_spare_claimed", {
+      conversationId: owner.conversationId,
+      threadId,
+      sandbox: claimed.sandboxId.slice(0, 16),
+      orchestrator: "pi",
+      ...(claimed.slotAcquired ? { slotAcquired: true } : {}),
+    });
+    return {
+      sandboxId: claimed.sandboxId,
+      ...(claimed.slotAcquired ? { slotAcquired: true } : {}),
+    };
   }
 
   protected async acquireOwnerModelGrant(
@@ -436,9 +406,8 @@ export abstract class OrchestratorPi extends OrchestratorCloudAgents {
               );
             }
           },
-          claimAgentSpare: (owner, threadId, holder) =>
-            this.claimPiAgentSpare(owner, threadId, holder),
-          afterContainerSlotAcquired: (owner, threadId) => this.afterTaskStarted(owner, threadId),
+          claimAgentSpare: (owner, threadId, ask) => this.claimPiAgentSpare(owner, threadId, ask),
+          afterContainerSlotAcquired: (owner, threadId) => this.afterTaskStarted(owner.ownerId, threadId),
           agentStarted: (event) =>
             this.publishAgentLifecycleCard(event.turnId, Date.now(), {
               type: "agent-lifecycle",

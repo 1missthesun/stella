@@ -45,7 +45,7 @@ import { egressForConversation, prepareSlackEnvironment, slackEnvironmentsEnable
 import { isSlackConversationId } from "./slack/conversation-id.js";
 import { conversationWorldName } from "./slack/scope.js";
 import { startTurnExecution } from "./turn-cancellation.js";
-import { initialInstanceSize, type InstanceSize } from "./instance-size.js";
+import type { InstanceSize } from "./instance-size.js";
 import { issueWorldCapability } from "./world-capability.js";
 import { agentSandboxId, turnSaveKey, WORLD_ROOT, worldName } from "./workspace.js";
 import { CLOUD_DRIVE_VIEW_MISSING_ERROR } from "@stella/contracts/cloud-tool-home";
@@ -63,12 +63,12 @@ export type PiComputeHost = {
   env: PiComputeEnv;
   storage: DurableObjectStorage;
   log(event: string, fields: Record<string, unknown>): void;
-  /** Takes the owner's running spare agent container for a new agent thread, and starts booting the next one. */
+  /** Takes the owner's running spare agent container for a new agent thread when it fits, and boots the next one. */
   claimAgentSpare?(
     owner: PiComputeOwner,
     threadId: string,
-    holder?: string,
-  ): Promise<{ sandboxId: string; slotAcquired?: boolean } | string | null>;
+    ask: { holder: string; size: InstanceSize; attempt: number },
+  ): Promise<{ sandboxId: string; slotAcquired?: boolean } | null>;
   /** Called once a cold agent container slot is acquired: the owner just started a task. */
   afterContainerSlotAcquired?(owner: PiComputeOwner, threadId: string): void;
 };
@@ -203,8 +203,8 @@ export const releasePiCompute = async (
 };
 
 /**
- * The thread's container: the owner's spare it started in, else one named for the thread. Only a new thread's first
- * attempt at the spare's size takes the spare (a Slack conversation's agents use their crew's world instead), and it
+ * The thread's container: the owner's spare it started in, else one named for the thread. The owner gate decides
+ * whether the spare fits (a new thread's first attempt at the spare's size, in the owner's own world), and the thread
  * keeps it for every later run.
  */
 const piAgentSandboxId = async (
@@ -222,17 +222,12 @@ const piAgentSandboxId = async (
   const pinnedKey = piAgentThreadSandboxKey(threadId);
   const pinned = await host.storage.get<string>(pinnedKey);
   if (pinned) return { sandboxId: pinned, spare: false };
-  if (host.claimAgentSpare && !slack && args.attemptGeneration === 1 && args.size === initialInstanceSize({})) {
-    const claimed = await host.claimAgentSpare(owner, threadId, args.holder).catch(() => null);
-    const spare = typeof claimed === "string" ? claimed : claimed?.sandboxId ?? null;
-    if (spare) {
-      await host.storage.put(pinnedKey, spare);
-      return {
-        sandboxId: spare,
-        spare: true,
-        slotAcquired: typeof claimed === "object" && claimed !== null ? Boolean(claimed.slotAcquired) : false,
-      };
-    }
+  const claimed = await host
+    .claimAgentSpare?.(owner, threadId, { holder: args.holder, size: args.size, attempt: args.attemptGeneration })
+    .catch(() => null);
+  if (claimed) {
+    await host.storage.put(pinnedKey, claimed.sandboxId);
+    return { sandboxId: claimed.sandboxId, spare: true, slotAcquired: Boolean(claimed.slotAcquired) };
   }
   return {
     sandboxId: await agentSandboxId(

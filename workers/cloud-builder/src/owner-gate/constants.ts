@@ -16,6 +16,8 @@ export const HOSTING_DAY_KEY = "hostingDay";
 export const CODE_RESTART_KEY = "codeRestartedAt";
 export const AGENT_SPARE_KEY = "agentSpare";
 export const AGENT_SPARE_UNREADY_TTL_MS = 30_000;
+/** A running spare is woken at most this often (it sleeps only after minutes idle). */
+export const AGENT_SPARE_WAKE_INTERVAL_MS = 60_000;
 export const WORLD_MEMORY_EMPTY_KEY = "worldMemoryEmpty";
 export const AGENT_SPARE_CLAIM_PREFIX = "agentSpareClaim:";
 /** A claimed spare's return can be replayed for this long, which outlasts any claimer's retries. */

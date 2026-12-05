@@ -172,7 +172,7 @@ import {
   MAX_DISPATCH_PAYLOAD_BYTES,
 } from "./dispatch-policy.js";
 import type { OwnerModelGrant } from "./owner-model-grants.js";
-import { ownerModeEnabled } from "./selfhost/owner-mode.js";
+import { cloudAgentCaps, ownerModeEnabled } from "./selfhost/owner-mode.js";
 import { gatewayCapabilities } from "./selfhost/discovery.js";
 import { MemoryPolicyError } from "./memory-policy.js";
 import type {
@@ -194,6 +194,11 @@ import { readMemoryPolicy } from "./owner-store/domains/home.js";
 import { EMPTY_NATIVE_HISTORY_CURSOR } from "./native-state-checkpoint.js";
 import type { ResolvedTurnState } from "./turn-state-registry.js";
 import { agentSandboxId, agentTurnSessionId } from "./workspace.js";
+import { newAgentThreadId } from "@stella/contracts/backend/agent-threads";
+import { containerCapsEnabled } from "./container-cap.js";
+import { initialInstanceSize } from "./instance-size.js";
+import { sandboxClient } from "./sandbox-client.js";
+import { isSlackConversationId } from "./slack/conversation-id.js";
 import type {
   TurnStateOwnerOp,
   TurnStateOwnerResult,
@@ -213,9 +218,14 @@ import type {
   OwnerGateWithdrawKeyInput,
   OwnerGateDispatchResult,
   OwnerGateStatusResult,
+  AgentSpareBoot,
   AgentSpareClaim,
   AgentSpareClaudePrewarm,
   AgentSpareReturnDisposition,
+  ReservedAgentSpare,
+  SpareClaimRequest,
+  SparePurpose,
+  SpareTrigger,
 } from "./owner-gate/types.js";
 import {
   HEADER_PRESENCE_DEVICE_ID,
@@ -228,6 +238,7 @@ import {
   AGENT_SPARE_UNREADY_TTL_MS,
   AGENT_SPARE_CLAIM_PREFIX,
   AGENT_SPARE_CLAIM_RETENTION_MS,
+  AGENT_SPARE_WAKE_INTERVAL_MS,
   AGENT_START_PREFIX,
   AGENT_START_RETENTION_MS,
   AGENT_CONTAINER_USED_KEY,
@@ -344,6 +355,7 @@ export class OwnerGate extends OwnerGateCloudDispatch {
   private readonly holderTurns = new Map<string, Promise<unknown>>();
   private lastAgentStartPrunedAt = 0;
   private lastAgentSpareClaimPrunedAt = 0;
+  private agentSpareWokenAt: { sandboxId: string; at: number } | undefined;
 
   /** Runs `work` after any earlier work for the same holder in this object has finished. */
   private async serialByHolder<T>(holder: string, work: () => Promise<T>): Promise<T> {
@@ -1675,38 +1687,114 @@ export class OwnerGate extends OwnerGateCloudDispatch {
   }
 
   /**
-   * Names the owner's one spare agent container, booted ahead of its next agent thread: the one already named, else
-   * `candidate`. Null for an owner whose plan has no cloud containers or whose last cloud task is older than
-   * AGENT_SPARE_RECENT_USE_MS: chat turns, typing and the chat's own container never make an owner eligible.
+   * The one rule for which work may take the owner's spare: spares on, a first attempt at the spare's (default) size,
+   * in the world the spare booted into. That is the owner's own; a Slack crew's work never gets the owner's files.
    */
-  async reserveAgentSpare(input: {
-    candidate: string;
-    threadId?: string;
-    now?: number;
-  }): Promise<{
-    sandboxId: string;
-    threadId?: string;
-    ownerGeneration: string;
-    existing: boolean;
-    ready: boolean;
-    claudePrewarm?: AgentSpareClaudePrewarm;
-  } | null> {
+  private spareFits(input: Pick<SpareClaimRequest, "conversationId" | "size" | "attempt">): boolean {
+    return (
+      this.env.AGENT_SPARES === "1" &&
+      input.attempt === 1 &&
+      input.size === initialInstanceSize({}) &&
+      !(input.conversationId && isSlackConversationId(input.conversationId))
+    );
+  }
+
+  /**
+   * Takes the owner's ready spare for work starting now, when it fits, and for work the user started keeps the next
+   * one booting: booting a new one takes 7-20 s, longer than the model takes to start a task, while waking a booted one
+   * takes about a second. The claim names this one handout, so only its claimer can give the spare back.
+   */
+  async claimSpare(input: SpareClaimRequest & { now?: number }): Promise<AgentSpareClaim | null> {
     this.ensureSchema();
-    const now = input.now ?? Date.now();
-    const candidate = input.candidate?.trim() ?? "";
-    if (!candidate) throw new TypeError("reserveAgentSpare needs a sandbox id.");
+    const claimed = await this.claimFromPool(input, input.now ?? Date.now());
+    if (input.userInitiated) this.refillSpareLater(input.purpose, "task");
+    return claimed;
+  }
+
+  private async claimFromPool(ask: SpareClaimRequest, now: number): Promise<AgentSpareClaim | null> {
+    const fits = this.spareFits(ask);
+    const claimed = fits ? await this.takeSpare(ask, now) : null;
+    log("info", "agent_spare_claim", {
+      purpose: ask.purpose,
+      outcome: claimed ? "claimed" : fits ? "none_ready" : "unfit",
+      userInitiated: ask.userInitiated,
+      ...(claimed ? { sandbox: claimed.sandboxId.slice(0, 16) } : {}),
+      ...(claimed?.slotAcquired ? { slotAcquired: true } : {}),
+    });
+    return claimed;
+  }
+
+  /**
+   * Keeps the owner's spare booting or awake, ahead of a task the user may be about to start. `eligible: false` for an
+   * owner who may not have one, so the caller stops asking for a while.
+   */
+  async warmSpare(input: { purpose: SparePurpose; trigger: SpareTrigger }): Promise<{ eligible: boolean }> {
+    this.ensureSchema();
+    return { eligible: await this.refillSpare(input.purpose, input.trigger) };
+  }
+
+  private refillSpareLater(purpose: SparePurpose, trigger: SpareTrigger): void {
+    this.ctx.waitUntil(this.refillSpare(purpose, trigger).catch(() => false));
+  }
+
+  /**
+   * Names the owner's spare and has its boot (or keepalive) run in the spare thread's build session, which the spare
+   * warms anyway. False for an owner who may not have one.
+   */
+  private async refillSpare(purpose: SparePurpose, trigger: SpareTrigger): Promise<boolean> {
+    const spare = await this.reserveSpare();
+    if (!spare) return false;
+    // Another boot is already under way for this spare (within the unready time limit), or it was booted or woken
+    // within the last minute: it stays awake for minutes after each.
+    if (spare.existing && !spare.ready) return true;
+    const now = Date.now();
+    const woken = this.agentSpareWokenAt;
+    if (spare.existing && woken?.sandboxId === spare.sandboxId && now - woken.at < AGENT_SPARE_WAKE_INTERVAL_MS) {
+      return true;
+    }
+    const sessions = this.env.BUILD_SESSIONS;
+    if (!sessions) return true;
+    this.agentSpareWokenAt = { sandboxId: spare.sandboxId, at: now };
+    const response = await sessions
+      .getByName(spare.threadId ?? `spare:${spare.sandboxId}`)
+      .fetch("https://build-session/agent-spare/boot", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ ownerId: this.ownerId(), purpose, trigger, spare } satisfies AgentSpareBoot),
+      })
+      .catch((error: unknown) => {
+        // The unready reservation lapses after its time limit, so the next ask boots one again.
+        log("error", "agent_spare_boot_unsent", { purpose, trigger, message: error instanceof Error ? error.message : String(error) });
+        return null;
+      });
+    await response?.body?.cancel().catch(() => undefined);
+    return true;
+  }
+
+  /**
+   * Names the owner's one spare agent container: the one already named, else a new one. Null for an owner whose plan
+   * has no cloud containers, on a server that allows only one agent container at a time, or whose last cloud task is
+   * older than AGENT_SPARE_RECENT_USE_MS: chat turns, typing and the chat's own container never make an owner
+   * eligible.
+   */
+  private async reserveSpare(): Promise<ReservedAgentSpare | null> {
+    if (this.env.AGENT_SPARES !== "1") return null;
+    if (containerCapsEnabled(this.env) && cloudAgentCaps(this.env).maxConcurrent === 1) return null;
+    const now = Date.now();
     const kv = this.ctx.storage.kv;
     const usedAt = kv.get<number>(AGENT_CONTAINER_USED_KEY);
     if (usedAt === undefined || now - usedAt > AGENT_SPARE_RECENT_USE_MS) return null;
     await this.ensureTestClaude();
     const storeCtx = this.ownerStore().context(null, now);
-    if (!PLAN_CATALOG[billingPlan(storeCtx).plan].cloudContainers) return null;
+    if (!PLAN_CATALOG[billingPlan(storeCtx).plan].cloudContainers || !cloudSandboxAccess(storeCtx).enabled) {
+      return null;
+    }
     const ownerGeneration = readOwnerState(storeCtx.db).generation;
-    const current = kv.get<AgentSpare>(AGENT_SPARE_KEY);
-    if (
-      current &&
-      (current.readyAt !== undefined || now - current.reservedAt <= AGENT_SPARE_UNREADY_TTL_MS)
-    ) {
+    const named = (): ReservedAgentSpare | null => {
+      const current = kv.get<AgentSpare>(AGENT_SPARE_KEY);
+      if (!current || (current.readyAt === undefined && Date.now() - current.reservedAt > AGENT_SPARE_UNREADY_TTL_MS)) {
+        return null;
+      }
       return {
         sandboxId: current.sandboxId,
         ...(current.threadId ? { threadId: current.threadId } : {}),
@@ -1714,7 +1802,10 @@ export class OwnerGate extends OwnerGateCloudDispatch {
         existing: true,
         ready: current.readyAt !== undefined,
       };
-    }
+    };
+    const existing = named();
+    if (existing) return existing;
+    const candidate = await agentSandboxId(this.ownerId(), `spare:${crypto.randomUUID()}`);
     let claudePrewarm: AgentSpareClaudePrewarm | undefined;
     try {
       const engines = snapshotEngines(storeCtx.db, {
@@ -1755,31 +1846,14 @@ export class OwnerGate extends OwnerGateCloudDispatch {
         }
       }
     } catch {}
-    // Re-check AGENT_SPARE_KEY synchronously after awaits so a concurrent reserve/ready
-    // cannot be overwritten by a slower caller.
-    const writeNow = input.now ?? Date.now();
-    const latest = kv.get<AgentSpare>(AGENT_SPARE_KEY);
-    if (
-      latest &&
-      (latest.readyAt !== undefined || writeNow - latest.reservedAt <= AGENT_SPARE_UNREADY_TTL_MS)
-    ) {
-      return {
-        sandboxId: latest.sandboxId,
-        ...(latest.threadId ? { threadId: latest.threadId } : {}),
-        ownerGeneration,
-        existing: true,
-        ready: latest.readyAt !== undefined,
-      };
-    }
-    const threadId = input.threadId?.trim() || undefined;
-    kv.put(AGENT_SPARE_KEY, {
-      sandboxId: candidate,
-      reservedAt: writeNow,
-      ...(threadId ? { threadId } : {}),
-    } satisfies AgentSpare);
+    // Re-checked after the awaits, so a concurrent reserve or ready mark is never overwritten by a slower caller.
+    const latest = named();
+    if (latest) return latest;
+    const threadId = newAgentThreadId();
+    kv.put(AGENT_SPARE_KEY, { sandboxId: candidate, reservedAt: Date.now(), threadId } satisfies AgentSpare);
     return {
       sandboxId: candidate,
-      ...(threadId ? { threadId } : {}),
+      threadId,
       ownerGeneration,
       existing: false,
       ready: false,
@@ -1787,6 +1861,7 @@ export class OwnerGate extends OwnerGateCloudDispatch {
     };
   }
 
+  /** Keeps the booting spare's reservation inside its unready time limit; false once another took its place. */
   async renewAgentSpare(input: { sandboxId: string; now?: number }): Promise<boolean> {
     this.ensureSchema();
     const sandboxId = input.sandboxId?.trim() ?? "";
@@ -1827,29 +1902,29 @@ export class OwnerGate extends OwnerGateCloudDispatch {
   }
 
   /**
-   * Takes the owner's spare for a new agent thread; the caller boots the next one. The claim names this one handout,
-   * so only its claimer can give the spare back, and a replayed return answers as the first did.
+   * Hands out the owner's ready spare once. With a holder, the container slot is taken in the same step and the claim
+   * is final; otherwise the claimer confirms it once its work runs there, or returns it.
    */
-  async claimAgentSpareLease(
-    input: { now?: number; requireReady?: boolean; acquireHolder?: string } = {},
+  private async takeSpare(
+    input: Pick<SpareClaimRequest, "holder">,
+    now: number,
   ): Promise<AgentSpareClaim | null> {
-    this.ensureSchema();
-    const now = input.now ?? Date.now();
     const kv = this.ctx.storage.kv;
     this.pruneAgentSpareClaims(now);
     const current = kv.get<AgentSpare>(AGENT_SPARE_KEY);
     if (!current) return null;
-    if (current.readyAt === undefined && now - current.reservedAt > AGENT_SPARE_UNREADY_TTL_MS) {
-      kv.delete(AGENT_SPARE_KEY);
+    if (current.readyAt === undefined) {
+      // A spare that never got ready within its time limit was abandoned mid-boot.
+      if (now - current.reservedAt > AGENT_SPARE_UNREADY_TTL_MS) kv.delete(AGENT_SPARE_KEY);
       return null;
     }
-    if (input.requireReady && current.readyAt === undefined) return null;
     let slotAcquired = false;
-    if (input.acquireHolder) {
+    if (input.holder) {
+      // Only a pi task claims with a holder: the next spare need not pre-boot a Claude Code child's keeper.
       kv.delete(AGENT_SPARE_CLAUDE_CHILD_KEY);
       const slot = await this.acquireAgentContainer({
         sandboxId: current.sandboxId,
-        holder: input.acquireHolder,
+        holder: input.holder,
         now,
       });
       if (!slot.ok) return null;
@@ -1874,14 +1949,14 @@ export class OwnerGate extends OwnerGateCloudDispatch {
 
   /**
    * Gives back a claimed spare its claimer did not use. It is the owner's spare again unless a newer one was reserved
-   * meanwhile; then nobody holds it and the claimer stops it ("displaced"). A claim this gate doesn't know is
-   * "unrecognized": its container may be in use, so it is never stopped.
+   * meanwhile; then nobody holds it and the gate stops it ("displaced"). A claim this gate doesn't know is
+   * "unrecognized": its container may be in use, so it is never stopped. A replayed return answers as the first did.
    */
-  async returnAgentSpareLease(input: AgentSpareClaim & { now?: number }): Promise<AgentSpareReturnDisposition> {
+  async returnSpare(input: AgentSpareClaim & { now?: number }): Promise<AgentSpareReturnDisposition> {
     this.ensureSchema();
     const sandboxId = input.sandboxId?.trim() ?? "";
     const claim = input.claim?.trim() ?? "";
-    if (!sandboxId || !claim) throw new TypeError("returnAgentSpareLease needs a sandbox id and its claim.");
+    if (!sandboxId || !claim) throw new TypeError("returnSpare needs a sandbox id and its claim.");
     const now = input.now ?? Date.now();
     const kv = this.ctx.storage.kv;
     const key = AGENT_SPARE_CLAIM_PREFIX + claim;
@@ -1902,6 +1977,14 @@ export class OwnerGate extends OwnerGateCloudDispatch {
       disposition = current.sandboxId === sandboxId ? "kept" : "displaced";
     }
     kv.put(key, { ...record, disposition } satisfies AgentSpareClaimRecord);
+    log("info", "agent_spare_returned", { sandbox: sandboxId.slice(0, 16), disposition });
+    if (disposition === "displaced" && this.env.Sandbox) {
+      this.ctx.waitUntil(
+        sandboxClient(this.env.Sandbox, sandboxId, { size: initialInstanceSize({}), workload: "world" })
+          .destroy({ keepSnapshot: true })
+          .catch(() => undefined),
+      );
+    }
     return disposition;
   }
 
@@ -1909,7 +1992,7 @@ export class OwnerGate extends OwnerGateCloudDispatch {
    * Marks a claimed spare as durably adopted by a live thread/turn so no late or ambiguous
    * rollback can ever re-advertise it in AGENT_SPARE_KEY or return "displaced" to destroy it.
    */
-  async confirmAgentSpareClaim(input: AgentSpareClaim): Promise<boolean> {
+  async confirmSpare(input: AgentSpareClaim): Promise<boolean> {
     this.ensureSchema();
     const sandboxId = input.sandboxId?.trim() ?? "";
     const claim = input.claim?.trim() ?? "";
@@ -1925,7 +2008,6 @@ export class OwnerGate extends OwnerGateCloudDispatch {
     } satisfies AgentSpareClaimRecord);
     return true;
   }
-
   /**
    * Single-RPC fast path for starting a child agent turn: combines OwnerGate admission,
    * ready-spare claim (with optional pre-warmed BuildSession threadId), container slot
@@ -2037,22 +2119,25 @@ export class OwnerGate extends OwnerGateCloudDispatch {
     } else {
       worldMemoryEmpty = this.isWorldMemoryEmpty();
       slotHolder = agentTurnSessionId(turnId);
-      spareAttemptedByCaller = Boolean(input.claimSpare);
-      const spareEligible = Boolean(
-        input.claimSpare &&
-          input.spareEligibleWorld &&
-          input.workspace === undefined &&
-          this.env.AGENT_SPARES === "1",
-      );
-      const claimed = spareEligible
-        ? await this.claimAgentSpareLease({ requireReady: true, now })
-        : null;
-      spareClaim = claimed ?? undefined;
+      // Only a first attempt takes the spare or its container's slot here; a retry's build session does that itself.
+      spareAttemptedByCaller = attemptGeneration === 1;
+      spareClaim = spareAttemptedByCaller
+        ? ((await this.claimFromPool(
+            {
+              purpose: "task",
+              conversationId: input.originConversationId ?? input.conversationId,
+              size: initialInstanceSize({ workspace: input.workspace }),
+              attempt: attemptGeneration,
+              userInitiated: true,
+            },
+            now,
+          )) ?? undefined)
+        : undefined;
       threadId =
         input.allowSpareThreadId && spareClaim?.threadId
           ? spareClaim.threadId
           : input.fallbackThreadId;
-      if (input.claimSpare) {
+      if (spareAttemptedByCaller) {
         const candidateSandboxId =
           spareClaim?.sandboxId ?? (await agentSandboxId(this.ownerId(), threadId));
         const slot = await this.acquireAgentContainer({
@@ -2061,7 +2146,7 @@ export class OwnerGate extends OwnerGateCloudDispatch {
           now,
         });
         if (!slot.ok) {
-          if (spareClaim) await this.returnAgentSpareLease({ ...spareClaim, now });
+          if (spareClaim) await this.returnSpare({ ...spareClaim, now });
           await this.release({ turnId: input.turnId });
           return {
             ok: false,
@@ -2094,7 +2179,7 @@ export class OwnerGate extends OwnerGateCloudDispatch {
               holder: slotHolder,
             });
           }
-          if (spareClaim) await this.returnAgentSpareLease({ ...spareClaim, now });
+          if (spareClaim) await this.returnSpare({ ...spareClaim, now });
           await this.release({ turnId: input.turnId });
           return { ok: false, fenceRefused: leaseOutcome };
         }
@@ -2118,6 +2203,8 @@ export class OwnerGate extends OwnerGateCloudDispatch {
         worldMemoryEmpty,
         createdAt: now,
       } satisfies AgentStartAllocation);
+      // The task holds its container now, so the owner counts as a recent task user and the next spare may boot.
+      if (spareAttemptedByCaller) this.refillSpareLater("task", "task");
     }
     const store = this.ownerStore();
     const [claudeAccountResp, generalSkills, agentLogResp, resolvedTurnStateResp] =

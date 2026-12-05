@@ -991,7 +991,7 @@ export abstract class OrchestratorTurnStart extends OrchestratorLocalTurn {
             this.prewarmCliContainer(turn.ownerId, turn.conversationId, true, { noSpare: !userChat });
           }
         } else if (snapshotAllowsCloudSandbox(snapshot) && userChat) {
-          this.prepareAgentSpareFor(turn.ownerId, turn.conversationId, "pi_turn");
+          this.prepareAgentSpareFor(turn.ownerId, "message");
         }
         if (admittedSpareThreadId) {
           this.ctx.waitUntil(

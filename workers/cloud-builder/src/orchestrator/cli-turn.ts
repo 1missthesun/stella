@@ -210,9 +210,6 @@ export abstract class OrchestratorCliTurn extends OrchestratorTools {
     const ownerId = this.journal.ownerId();
     const conversationId = this.conversationId();
     if (!ownerId || !conversationId) return;
-    if (request.execution && request.execution.engine !== "anthropic" && !this.agentSpareMayBeEligible()) {
-      return;
-    }
     this.composerPrewarmCheckedAt = now;
     this.ctx.waitUntil(
       this.composerPrewarmPlan(ownerId, request)
@@ -231,7 +228,7 @@ export abstract class OrchestratorCliTurn extends OrchestratorTools {
             ...(plan.kind === "agent_spare" ? { agentSpareOnly: true } : {}),
           });
           if (plan.kind === "agent_spare") {
-            this.prepareAgentSpareFor(ownerId, conversationId, "pi_composer");
+            this.prepareAgentSpareFor(ownerId, "typing");
           } else {
             this.prewarmCliContainer(ownerId, conversationId);
           }

@@ -30,7 +30,6 @@ import { releaseAgentContainerSlot } from "./agent-container.js";
 import { ownerFenceClient } from "./owner-fence-client.js";
 import { ownerGateStub } from "./rpc-release.js";
 import { agentTurnSessionId } from "./workspace.js";
-import { isSlackConversationId } from "./slack/conversation-id.js";
 import { HEADER_GATE_ADMITTED } from "./turn-start-request.js";
 import { parseCloudExecutionSelection } from "./turn-start-request.js";
 import { sha256Hex } from "./hash.js";
@@ -440,9 +439,6 @@ export const dispatchCloudAgentTurn = async (args: {
   let chosenThreadId = attempt.threadId;
   let preclaimed: PreclaimedAgentStart | undefined;
   let admissionReplayed = false;
-  const spareEligibleWorld = !isSlackConversationId(
-    attempt.originConversationId ?? caller.conversationId,
-  );
   if (dependencies.admitAgentStart && !runsAsPiAgent(attempt.execution)) {
     const started = await dependencies.admitAgentStart({
       turnId: attempt.turnId,
@@ -452,8 +448,7 @@ export const dispatchCloudAgentTurn = async (args: {
       execution: attempt.execution,
       fallbackThreadId: attempt.threadId,
       ...(attempt.allowSpareThreadId ? { allowSpareThreadId: true } : {}),
-      claimSpare: attempt.attemptGeneration === 1,
-      spareEligibleWorld,
+      ...(attempt.originConversationId ? { originConversationId: attempt.originConversationId } : {}),
       ...(attempt.workspace ? { workspace: attempt.workspace } : {}),
       leaseId: crypto.randomUUID(),
     });
@@ -538,7 +533,7 @@ export const dispatchCloudAgentTurn = async (args: {
       if (preclaimed.spareClaim) {
         tasks.push(
           ownerGateStub(gates, caller.ownerId)
-            .returnAgentSpareLease(preclaimed.spareClaim)
+            .returnSpare(preclaimed.spareClaim)
             .catch(() => undefined),
         );
       }

@@ -4,6 +4,7 @@ import type { OwnerHomeContext } from "../owner-home-context.js";
 import type { ResolvedTurnState } from "../turn-state-registry.js";
 import type { OwnerSnapshot } from "@stella/contracts/turn-plane/owner-snapshot";
 import type { AgentWorkspaceSize } from "@stella/contracts/turn-plane/turn-start";
+import type { InstanceSize } from "../instance-size.js";
 import type {
   DispatchState,
   DevicesResponse,
@@ -26,6 +27,8 @@ export type OwnerGateEnv = Pick<
       Cloudflare.Env,
       | "AGENT_HOME"
       | "AGENT_SPARES"
+      | "Sandbox"
+      | "DB"
       | "TURN_TIMEOUT_MS"
       | "ORCHESTRATOR_SESSIONS"
       | "BUILD_SESSIONS"
@@ -215,6 +218,47 @@ export type AgentSpareClaim = {
 
 export type AgentSpareReturnDisposition = "kept" | "displaced" | "consumed" | "unrecognized";
 
+/**
+ * What takes or wakes the owner's spare: a task's container (a Claude Code child or any agent turn a session admits),
+ * a pi orchestrator's task, or a Claude Code orchestrator's own container. Logged with the trigger so spare cost
+ * splits by path.
+ */
+export type SparePurpose = "task" | "pi" | "orchestrator";
+/** Why the next spare is wanted: a task just started, the user sent a message, or the user is typing. */
+export type SpareTrigger = "task" | "message" | "typing";
+
+/** The owner's spare as the gate named it, for the build session that boots or wakes it. */
+export type ReservedAgentSpare = {
+  sandboxId: string;
+  threadId?: string;
+  ownerGeneration: string;
+  /** Already named: a boot is under way (not ready) or it is running (ready). */
+  existing: boolean;
+  ready: boolean;
+  claudePrewarm?: AgentSpareClaudePrewarm;
+};
+
+/** The gate's request to boot or wake the named spare. */
+export type AgentSpareBoot = {
+  ownerId: string;
+  purpose: SparePurpose;
+  trigger: SpareTrigger;
+  spare: ReservedAgentSpare;
+};
+
+/** One ask for the owner's spare; the owner gate decides whether it fits and keeps the next one booting. */
+export type SpareClaimRequest = {
+  purpose: SparePurpose;
+  /** The conversation the work belongs to: a Slack crew's works in its crew's world, which the spare never holds. */
+  conversationId?: string;
+  size: InstanceSize;
+  attempt: number;
+  /** The user started this work (not a schedule or wake): the next spare boots for the task they may start next. */
+  userInitiated: boolean;
+  /** Takes the container slot for this holder in the same step, making the claim final (pi). */
+  holder?: string;
+};
+
 export type AgentSpareClaudePrewarm = {
   accountKey: string;
   model: string;
@@ -253,8 +297,8 @@ export type OwnerGateAdmitAgentStartInput = {
   execution: CloudExecutionSelection;
   fallbackThreadId: string;
   allowSpareThreadId?: boolean;
-  claimSpare?: boolean;
-  spareEligibleWorld?: boolean;
+  /** The conversation the agent works for, when it is not `conversationId` (the spare only fits its owner's world). */
+  originConversationId?: string;
   workspace?: AgentWorkspaceSize;
   leaseId?: string;
   now?: number;

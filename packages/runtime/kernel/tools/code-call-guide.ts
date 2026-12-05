@@ -1,14 +1,9 @@
-import { appendFile, mkdir } from "node:fs/promises";
-import path from "node:path";
-
 import { renderToolSignature, schemaToTs } from "./code-catalog.js";
-import { sanitizeToolVisibleText } from "./safety.js";
-import { redactSecureValuesInText } from "../shared/secure-value-redaction.js";
 
 /**
  * What `code` does with a call a model guessed: run it when the guess clearly means a real tool (another
  * harness's name, a parameter spelled another way, one string instead of an object), otherwise fail with
- * an error that names the fix. Every guess is logged so the SDK can grow toward what models write.
+ * an error that names the fix.
  */
 
 /** Globals models reach for instead of `tools`: OpenAI's `functions.<name>`, Gemini's `default_api.<name>`. */
@@ -587,39 +582,3 @@ export const codeRuntimeErrorHint = (
   return undefined;
 };
 
-export type CodeWrongCall = {
-  kind: "alias" | "unknown_tool" | "direct_tool" | "args_repaired" | "args_invalid" | "runtime_error";
-  called: string;
-  resolved?: string;
-  detail?: string;
-  model?: string;
-  agentType?: string;
-};
-
-/** The file every wrong or guessed call is appended to, one JSON object per line. */
-export const codeWrongCallLogPath = (stellaDataDir: string): string =>
-  path.join(stellaDataDir, "state", "code-wrong-calls.jsonl");
-
-const JSON_PARSE_ERROR_RE =
-  /is not valid JSON|Unexpected token .* in JSON|JSON Parse error|JSON\.parse/;
-
-/** Appends a wrong or guessed call to the log (sanitized); never fails the call it describes. */
-export const logCodeWrongCall = async (file: string | undefined, entry: CodeWrongCall): Promise<void> => {
-  if (!file) return;
-  try {
-    const clean = async (value: string | undefined): Promise<string | undefined> =>
-      value === undefined ? undefined : await redactSecureValuesInText(sanitizeToolVisibleText(value));
-    const rawCalled =
-      entry.kind === "runtime_error" && JSON_PARSE_ERROR_RE.test(entry.called)
-        ? entry.called.replace(/"(?:\\.|[^"\\])*"/g, '"[REDACTED]"')
-        : entry.called;
-    const sanitizedEntry: CodeWrongCall = {
-      ...entry,
-      called: (await clean(rawCalled)) ?? "",
-      ...(entry.resolved !== undefined ? { resolved: await clean(entry.resolved) } : {}),
-      ...(entry.detail !== undefined ? { detail: await clean(entry.detail) } : {}),
-    };
-    await mkdir(path.dirname(file), { recursive: true });
-    await appendFile(file, `${JSON.stringify({ at: new Date().toISOString(), ...sanitizedEntry })}\n`);
-  } catch {}
-};

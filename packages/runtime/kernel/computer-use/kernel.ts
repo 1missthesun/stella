@@ -74,7 +74,6 @@ import {
   CODE_POSITIONAL_ARG_KEY,
   codeRuntimeErrorHint,
   directCodeToolMessage,
-  logCodeWrongCall,
   repairCodeToolArgs,
   resolveCodeToolName,
   teachArgumentError,
@@ -357,8 +356,6 @@ export type NodeReplKernelManagerOptions = {
   ) => Promise<unknown> | unknown;
   /** A tool's input schema, for fitting guessed arguments to it and teaching its shape. */
   toolParameters?: (name: string) => Record<string, unknown> | undefined;
-  /** Where wrong or guessed calls inside `code` are logged (JSON lines). */
-  wrongCallLogPath?: string;
   queryHistory?: (
     args: Record<string, unknown>,
     context: ToolContext,
@@ -1012,7 +1009,6 @@ class NodeReplKernel {
   private readonly searchTools?: NodeReplKernelManagerOptions["searchTools"];
   private readonly describeTool?: NodeReplKernelManagerOptions["describeTool"];
   private readonly toolParameters?: NodeReplKernelManagerOptions["toolParameters"];
-  private readonly wrongCallLogPath?: string;
   private readonly queryHistory?: NodeReplKernelManagerOptions["queryHistory"];
   private readonly memory?: NodeReplMemoryHost;
   private readonly deviceControl: boolean;
@@ -1072,7 +1068,6 @@ class NodeReplKernel {
       searchTools?: NodeReplKernelManagerOptions["searchTools"];
       describeTool?: NodeReplKernelManagerOptions["describeTool"];
       toolParameters?: NodeReplKernelManagerOptions["toolParameters"];
-      wrongCallLogPath?: string;
       queryHistory?: NodeReplKernelManagerOptions["queryHistory"];
       memory?: NodeReplMemoryHost;
       deviceControl: boolean;
@@ -1094,7 +1089,6 @@ class NodeReplKernel {
     this.searchTools = options.searchTools;
     this.describeTool = options.describeTool;
     this.toolParameters = options.toolParameters;
-    this.wrongCallLogPath = options.wrongCallLogPath;
     this.queryHistory = options.queryHistory;
     this.memory = options.memory;
     this.deviceControl = options.deviceControl;
@@ -1685,12 +1679,6 @@ class NodeReplKernel {
         active.code,
       );
       if (hint) {
-        void logCodeWrongCall(this.wrongCallLogPath, {
-          kind: "runtime_error",
-          called: sanitizeToolVisibleText(error.message).slice(0, 200),
-          detail: hint,
-          agentType: active.context.agentType,
-        });
         error.message = `${error.message}\n${hint}`;
       }
       if (active.resetRequestedAt !== undefined) {
@@ -2784,14 +2772,6 @@ class NodeReplKernel {
         const callable = new Set([...(active.context.allowedToolNames ?? []), ...active.connectorToolNames]);
         const bare = name.trim().replace(/^(?:tools|functions|default_api)\s*(?:\.|\[\s*["'])/, "").replace(/["']\s*\]$/, "");
         const meant = callable.has(bare) ? bare : (resolveCodeToolName(bare, callable)?.name ?? name);
-        if (meant !== name) {
-          void logCodeWrongCall(this.wrongCallLogPath, {
-            kind: "alias",
-            called: `$describe(${name})`,
-            resolved: meant,
-            agentType: active.context.agentType,
-          });
-        }
         const result = await this.describeTool(
           meant,
           active.context,
@@ -2971,14 +2951,6 @@ class NodeReplKernel {
           this.toolParameters?.(message.toolName),
           result.error,
         );
-        if (taught !== result.error) {
-          void logCodeWrongCall(this.wrongCallLogPath, {
-            kind: "args_invalid",
-            called: message.toolName,
-            detail: result.error.slice(0, 300),
-            agentType: active.context.agentType,
-          });
-        }
         throw new Error(taught);
       }
       if (
@@ -3015,7 +2987,6 @@ class NodeReplKernel {
     }
     if (this.codeMode && CODE_AGENT_TOOLS.includes(message.toolName)) return message;
     let toolName: string;
-    const agentType = active.context.agentType;
     // Fast path: exact match against already-known allowed or connector tool names (no Set/array rebuild).
     if (
       active.allowedToolNameSet.has(message.toolName) ||
@@ -3035,23 +3006,10 @@ class NodeReplKernel {
           unknownCodeToolMessage(message.toolName, [...callableSet], (name) =>
             this.toolParameters?.(name),
           );
-        void logCodeWrongCall(this.wrongCallLogPath, {
-          kind: direct ? "direct_tool" : "unknown_tool",
-          called: message.toolName,
-          agentType,
-        });
         this.postToolError(message.callId, new TypeError(text));
         return undefined;
       }
       toolName = resolved.name;
-      if (resolved.via !== "exact") {
-        void logCodeWrongCall(this.wrongCallLogPath, {
-          kind: "alias",
-          called: message.toolName,
-          resolved: toolName,
-          agentType,
-        });
-      }
     }
     let args = message.args;
     if (toolName === NODE_REPL_TOOL_SEARCH_NAME) {
@@ -3064,13 +3022,6 @@ class NodeReplKernel {
     }
     const { args: fitted, repairs } = repairCodeToolArgs(this.toolParameters?.(toolName), args);
     if (repairs.length > 0) {
-      void logCodeWrongCall(this.wrongCallLogPath, {
-        kind: "args_repaired",
-        called: message.toolName,
-        resolved: toolName,
-        detail: repairs.join(", "),
-        agentType,
-      });
       args = fitted;
     }
     return toolName === message.toolName && args === message.args ? message : { ...message, toolName, args };
@@ -4366,7 +4317,6 @@ export class NodeReplKernelRegistry {
           searchTools: this.options.searchTools,
           describeTool: this.options.describeTool,
           toolParameters: this.options.toolParameters,
-          ...(this.options.wrongCallLogPath ? { wrongCallLogPath: this.options.wrongCallLogPath } : {}),
           queryHistory: this.options.queryHistory,
           ...(this.options.memory?.available(context)
             ? { memory: this.options.memory }

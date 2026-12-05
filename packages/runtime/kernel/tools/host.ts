@@ -1,5 +1,6 @@
-import { codeWrongCallLogPath, directCodeToolMessage } from "./code-call-guide.js";
+import { directCodeToolMessage } from "./code-call-guide.js";
 import { createHash } from "node:crypto";
+import { rm } from "node:fs/promises";
 import path from "node:path";
 import { AGENT_IDS, getAgentDefinition } from "@stella/contracts/agent-runtime";
 import { CHAT_SHOWN_TOOLS } from "@stella/contracts/code-nested-tools";
@@ -527,9 +528,6 @@ export const createToolHost = ({
           return view ? historyReadView(result, view) : result;
         },
         toolParameters: (name) => toolCatalog.get(name)?.parameters,
-        ...(stellaDataDir
-          ? { wrongCallLogPath: codeWrongCallLogPath(stellaDataDir) }
-          : {}),
         describeTool: async (name, context, cursor) => {
           const allowedNames = new Set(context.allowedToolNames ?? []);
           const connectorProvider = context.connectorDeliveryTarget?.provider;
@@ -616,6 +614,8 @@ export const createToolHost = ({
   };
 
   if (recoverStaleSecrets) {
+    // Builds before Dec 2026 logged every guessed call inside `code` here, unbounded and never read.
+    if (stellaDataDir) void rm(path.join(stellaDataDir, "state", "code-wrong-calls.jsonl"), { force: true }).catch(() => undefined);
     void recoverStaleSecretFiles(stateRoot)
       .then((result) => {
         if (result.recovered > 0 || result.skipped > 0) {

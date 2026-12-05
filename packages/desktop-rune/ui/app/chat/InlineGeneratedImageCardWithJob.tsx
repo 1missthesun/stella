@@ -32,7 +32,16 @@ const mediaPayloadFromJob = async (
   job: Exclude<MediaJobLookup, null>,
 ): Promise<InlineGeneratedImagePayload | null> => {
   if (job.output === undefined) return null;
-  const extracted = extractOutput(job.output);
+  // `media.job` keeps the week-long links signed when the job finished: sign them
+  // now, so an older image still downloads on a computer that never saved it.
+  const fresh = await backendClient
+    .call("media.links", { jobId: job.jobId })
+    .catch(() => null);
+  const extracted = extractOutput(
+    fresh?.status === "succeeded" && fresh.output !== undefined
+      ? fresh.output
+      : job.output,
+  );
   if (extracted.kind === "unknown") return null;
   const saved = await saveOutputToStella(extracted, job.jobId);
   switch (saved.kind) {

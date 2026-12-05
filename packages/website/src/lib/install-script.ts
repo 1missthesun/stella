@@ -104,6 +104,19 @@ verify() {
   fi
 }
 
+# stella_app_or_none <path>: another app can be called Stella.app (the Atari 2600
+# emulator is). Replace only Stella's own bundle; stop on anything else, or one
+# whose identity can't be read, leaving it as it is.
+stella_app_or_none() {
+  if [ -e "$1" ] || [ -L "$1" ]; then
+    existing="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$1/Contents/Info.plist" 2>/dev/null)" || existing=""
+    case "$existing" in
+      com.stella.launcher|com.stella.app|com.stella.desktop) ;;
+      *) die "$1 is a different app\${existing:+ ($existing)}; it was left as it is. Move or rename it, then run this again." ;;
+    esac
+  fi
+}
+
 install_macos() {
   apps="\${STELLA_APPS_DIR:-/Applications}"
   if ! { mkdir -p "$apps" 2>/dev/null && [ -w "$apps" ]; }; then
@@ -111,16 +124,7 @@ install_macos() {
     mkdir -p "$apps" || die "could not create $apps."
   fi
 
-  # Another app can be called Stella.app (the Atari 2600 emulator is). Replace
-  # only Stella's own bundle; anything else, or one we can't read, stays put.
-  if [ -e "$apps/Stella.app" ] || [ -L "$apps/Stella.app" ]; then
-    existing="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$apps/Stella.app/Contents/Info.plist" 2>/dev/null)" || existing=""
-    case "$existing" in
-      com.stella.launcher|com.stella.app|com.stella.desktop) ;;
-      *) die "$apps/Stella.app is a different app\${existing:+ ($existing)}; it was left as it is. Move or rename it, then run this again." ;;
-    esac
-  fi
-
+  stella_app_or_none "$apps/Stella.app"
   make_tmpdir
   zip="$tmpdir/Stella-macos.zip"
   echo "Downloading Stella for macOS..."
@@ -132,6 +136,7 @@ install_macos() {
   if [ ! -d "$tmpdir/unpacked/Stella.app" ]; then
     die "Stella-macos.zip does not contain Stella.app."
   fi
+  stella_app_or_none "$apps/Stella.app"
   rm -rf "$apps/Stella.app" || die "could not replace $apps/Stella.app. Quit Stella and try again."
   ditto "$tmpdir/unpacked/Stella.app" "$apps/Stella.app" || die "could not write $apps/Stella.app."
 

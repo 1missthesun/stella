@@ -9,10 +9,12 @@ import {
   mkdir,
   open,
   readdir,
+  readFile,
   readlink,
   rename,
   rm,
   rmdir,
+  stat,
   symlink,
   utimes,
 } from "node:fs/promises";
@@ -588,13 +590,68 @@ const lstatOrNull = async (target: string) => {
 };
 
 /**
+ * Files some process in the sandbox holds open for writing, as `dev:ino`, read from /proc (the tools run as this
+ * helper's user, so their descriptors are visible). A file open for writing is in use: a write still to come would
+ * land in a replaced file's old inode, which no save sees, so a pull leaves it as it is. Read again at most every
+ * 50 ms.
+ */
+class OpenWriters {
+  private seen = new Set<string>();
+  private readAt = -Infinity;
+
+  async holds(stat: Readonly<{ dev: number; ino: number }>): Promise<boolean> {
+    if (performance.now() - this.readAt > 50) await this.read();
+    return this.seen.has(`${stat.dev}:${stat.ino}`);
+  }
+
+  private async read(): Promise<void> {
+    const seen = new Set<string>();
+    for (const pid of await readdir("/proc").catch(() => [] as string[])) {
+      if (!/^\d+$/u.test(pid)) continue;
+      for (const fd of await readdir(`/proc/${pid}/fd`).catch(() => [] as string[])) {
+        const info = await readFile(`/proc/${pid}/fdinfo/${fd}`, "utf8").catch(() => "");
+        const flags = /^flags:\s*([0-7]+)/mu.exec(info);
+        // O_WRONLY or O_RDWR.
+        if (!flags || (Number.parseInt(flags[1]!, 8) & 3) === 0) continue;
+        const target = await stat(`/proc/${pid}/fd/${fd}`).catch(() => null);
+        if (target?.isFile()) seen.add(`${target.dev}:${target.ino}`);
+      }
+    }
+    this.seen = seen;
+    this.readAt = performance.now();
+  }
+}
+
+/**
+ * Whether every folder above a path is a real folder (no link or file in its place): "missing" when one is gone.
+ * Checked before a pull reads or changes a path, so a folder a tool swapped for a link never leads a pull elsewhere.
+ */
+const ancestorsOf = async (root: string, relative: string): Promise<"held" | "missing" | "changed"> => {
+  let current = root;
+  for (const segment of relative.split("/").slice(0, -1)) {
+    current = path.join(current, segment);
+    const stat = await lstatOrNull(current);
+    if (!stat) return "missing";
+    if (!stat.isDirectory()) return "changed";
+  }
+  return "held";
+};
+
+/**
  * Whether a path still holds what the last sync left there. A file is judged by the inode and change time it was
- * listed at (any write moves them); an entry without them is read and compared by its sum.
+ * listed at (any write moves them; an entry without them is read and compared by its sum), and one a process holds
+ * open for writing never counts as held.
  */
 const holdsExpected = async (
-  destination: string,
+  root: string,
+  relative: string,
   expected: WorldExpectation,
+  writers: OpenWriters,
 ): Promise<boolean> => {
+  const ancestors = await ancestorsOf(root, relative);
+  if (ancestors === "changed") return false;
+  if (ancestors === "missing") return expected === null;
+  const destination = absoluteWorldPath(root, relative);
   const stat = await lstatOrNull(destination);
   if (expected === null) return stat === null;
   if (!stat) return false;
@@ -605,7 +662,8 @@ const holdsExpected = async (
   if (
     !stat.isFile() ||
     stat.size !== expected.size ||
-    Math.abs(Math.trunc(stat.mtimeMs) - expected.mtime) > 1
+    Math.abs(Math.trunc(stat.mtimeMs) - expected.mtime) > 1 ||
+    (await writers.holds(stat))
   ) {
     return false;
   }
@@ -627,11 +685,17 @@ type WantedEntry = Readonly<{
   target?: string;
 }>;
 
+type FileIdentity = { ino: number; ctimeMs: number };
+
 /** The identity of a path that already holds exactly what a pull would put there (a tool wrote the same), else null. */
 const holdsWanted = async (
-  destination: string,
+  root: string,
+  relative: string,
   wanted: WantedEntry,
-): Promise<{ ino: number; ctimeMs: number } | null> => {
+  writers: OpenWriters,
+): Promise<FileIdentity | null> => {
+  if ((await ancestorsOf(root, relative)) !== "held") return null;
+  const destination = absoluteWorldPath(root, relative);
   const stat = await lstatOrNull(destination);
   if (!stat || Math.abs(Math.trunc(stat.mtimeMs) - wanted.mtime) > 1) return null;
   if (wanted.kind === "symlink") {
@@ -639,7 +703,14 @@ const holdsWanted = async (
       ? { ino: stat.ino, ctimeMs: stat.ctimeMs }
       : null;
   }
-  if (!stat.isFile() || stat.size !== wanted.size || (stat.mode & 0o7777) !== (wanted.mode & 0o7777)) return null;
+  if (
+    !stat.isFile() ||
+    stat.size !== wanted.size ||
+    (stat.mode & 0o7777) !== (wanted.mode & 0o7777) ||
+    (await writers.holds(stat))
+  ) {
+    return null;
+  }
   if ((await fileSha256(destination, stat.size).catch(() => null)) !== wanted.sha256) return null;
   const again = await lstatOrNull(destination);
   return again && again.ino === stat.ino && again.ctimeMs === stat.ctimeMs && again.size === stat.size
@@ -647,7 +718,10 @@ const holdsWanted = async (
     : null;
 };
 
-/** Creates the missing folders above a path; false when something other than a folder is in the way (left alone). */
+/**
+ * Creates the missing folders above a path for an entry the last sync didn't have; false when something other than
+ * a folder is in the way (left alone).
+ */
 const guardedParents = async (root: string, relative: string): Promise<boolean> => {
   const parent = path.posix.dirname(relative);
   if (parent === ".") return true;
@@ -677,12 +751,20 @@ const clearExpectedDirectory = async (destination: string): Promise<boolean> => 
   }
 };
 
-const fileIdentity = async (
+/**
+ * The identity of the file a pull just put in place: only while the path is still the inode it installed with the
+ * size and time it gave it, after its last change of its own (so the staged name is already gone).
+ */
+const installedIdentity = async (
   destination: string,
+  ino: number,
   entry: Readonly<{ size: number; mtime: number }>,
-): Promise<{ ino: number; ctimeMs: number } | undefined> => {
+): Promise<FileIdentity | undefined> => {
   const stat = await lstatOrNull(destination);
-  return stat?.isFile() && stat.size === entry.size && Math.abs(Math.trunc(stat.mtimeMs) - entry.mtime) <= 1
+  return stat?.isFile() &&
+    stat.ino === ino &&
+    stat.size === entry.size &&
+    Math.abs(Math.trunc(stat.mtimeMs) - entry.mtime) <= 1
     ? { ino: stat.ino, ctimeMs: stat.ctimeMs }
     : undefined;
 };
@@ -690,8 +772,9 @@ const fileIdentity = async (
 /**
  * Puts a pulled file or link in place, but only over what the last sync left there (or where nothing was and nothing
  * is). Anything else at the path is the workspace's own change since, so it stays and the path is reported as kept.
- * `staged` is the file's bytes beside the tree; null when the workspace already holds them (only its times and mode
- * move). Returns the installed file's identity, "placed" for a link, or "kept".
+ * `staged` is the file's bytes beside the tree (consumed: moved or linked in, then its name removed); null when the
+ * last sync's copy already holds them (only its mode and time may move). Returns the installed file's identity,
+ * "placed" for a link, or "kept".
  */
 const placeEntry = async (
   root: string,
@@ -699,92 +782,166 @@ const placeEntry = async (
   wanted: WantedEntry,
   expected: WorldExpectation,
   staged: string | null,
-): Promise<{ ino: number; ctimeMs: number } | "placed" | "kept"> => {
+  writers: OpenWriters,
+): Promise<FileIdentity | "placed" | "kept"> => {
   const destination = absoluteWorldPath(root, relative);
   const already = async () => {
-    const held = await holdsWanted(destination, wanted);
+    const held = await holdsWanted(root, relative, wanted, writers);
     return held ? (wanted.kind === "file" ? held : "placed") : "kept";
   };
-  if (!(await holdsExpected(destination, expected))) return await already();
-  if (expected?.kind === "dir" && !(await clearExpectedDirectory(destination))) return "kept";
-  if (!(await guardedParents(root, relative))) return "kept";
-  const fresh = expected === null || expected.kind === "dir";
-  if (wanted.kind === "symlink") {
+  if (!(await holdsExpected(root, relative, expected, writers))) return await already();
+  if (wanted.kind === "file" && staged === null && wanted.sha256 !== expected?.sha256) return await already();
+  // Folders are checked before anything goes, so a path is never left empty for want of its parent.
+  if (expected === null && !(await guardedParents(root, relative))) return "kept";
+  const replacedDirectory = expected?.kind === "dir";
+  if (replacedDirectory && !(await clearExpectedDirectory(destination))) return "kept";
+  const fresh = expected === null || replacedDirectory;
+  try {
+    if (wanted.kind === "symlink") {
+      if (fresh) {
+        try {
+          await symlink(wanted.target ?? "", destination);
+        } catch (error) {
+          if (isErrno(error, "EEXIST")) return await already();
+          throw error;
+        }
+      } else {
+        await ensureDirectoryPath(root, STAGING);
+        const aside = path.join(absoluteWorldPath(root, STAGING), randomUUID());
+        await symlink(wanted.target ?? "", aside);
+        await rename(aside, destination);
+      }
+      await lutimes(destination, wanted.mtime / 1_000, wanted.mtime / 1_000);
+      return "placed";
+    }
+    if (staged === null) {
+      // The last sync's copy already holds these bytes; only a mode or time the save changed moves.
+      const held = await lstat(destination);
+      if ((held.mode & 0o7777) !== (wanted.mode & 0o7777)) await chmod(destination, wanted.mode & 0o7777);
+      if (Math.abs(Math.trunc(held.mtimeMs) - wanted.mtime) > 1) {
+        await utimes(destination, wanted.mtime / 1_000, wanted.mtime / 1_000);
+      }
+      return (await installedIdentity(destination, held.ino, wanted)) ?? "kept";
+    }
+    const { ino } = await lstat(staged);
     if (fresh) {
+      // A tool that creates the same path at the same moment keeps its file: link never replaces one.
       try {
-        await symlink(wanted.target ?? "", destination);
+        await link(staged, destination);
       } catch (error) {
         if (isErrno(error, "EEXIST")) return await already();
         throw error;
+      } finally {
+        await rm(staged, { force: true });
       }
     } else {
-      const aside = path.join(absoluteWorldPath(root, STAGING), randomUUID());
-      await ensureDirectoryPath(root, STAGING);
-      await symlink(wanted.target ?? "", aside);
-      await rename(aside, destination);
+      await rename(staged, destination);
     }
-    await lutimes(destination, wanted.mtime / 1_000, wanted.mtime / 1_000);
-    return "placed";
+    return (await installedIdentity(destination, ino, wanted)) ?? "kept";
+  } catch (error) {
+    // A folder this emptied for the entry comes back, so a failed pull never reads as the workspace deleting it.
+    if (replacedDirectory) await mkdir(destination, { mode: expected.mode & 0o7777 }).catch(() => undefined);
+    throw error;
   }
-  if (staged === null) {
-    // The workspace already holds these bytes (the last sync's); only a mode or time the save changed moves.
-    if (expected?.kind !== "file") return "kept";
-    if ((expected.mode & 0o7777) === (wanted.mode & 0o7777) && Math.abs(expected.mtime - wanted.mtime) <= 1) {
-      return expected.ino !== undefined && expected.ctimeMs !== undefined
-        ? { ino: expected.ino, ctimeMs: expected.ctimeMs }
-        : ((await fileIdentity(destination, wanted)) ?? "kept");
-    }
-    await chmod(destination, wanted.mode & 0o7777);
-    await utimes(destination, wanted.mtime / 1_000, wanted.mtime / 1_000);
-  } else if (fresh) {
-    // A tool that creates the same path at the same moment keeps its file: link never replaces one.
-    try {
-      await link(staged, destination);
-    } catch (error) {
-      if (isErrno(error, "EEXIST")) return await already();
-      throw error;
-    }
-  } else {
-    await rename(staged, destination);
-  }
-  return (await fileIdentity(destination, wanted)) ?? "kept";
 };
 
-const emptyApplyResult = (): WorldApplyResult => ({ applied: 0, kept: [], identities: {} });
+/**
+ * Makes a pulled folder exist. An existing folder stays, its mode moving only when the save changed it and the
+ * workspace didn't; a missing one is made only when the last sync had none (else the workspace deleted it); a file
+ * or link in the way goes only when it is what the last sync left there. Returns "created" for a folder this made,
+ * "held" for one already there, or "kept".
+ */
+const placeDirectory = async (
+  root: string,
+  relative: string,
+  expected: WorldExpectation,
+  mode: number,
+  writers: OpenWriters,
+): Promise<"created" | "held" | "kept"> => {
+  const ancestors = await ancestorsOf(root, relative);
+  if (ancestors === "changed" || (ancestors === "missing" && expected !== null)) return "kept";
+  const destination = absoluteWorldPath(root, relative);
+  const stat = ancestors === "held" ? await lstatOrNull(destination) : null;
+  if (stat?.isDirectory()) {
+    if (
+      expected?.kind === "dir" &&
+      (expected.mode & 0o7777) !== (mode & 0o7777) &&
+      (stat.mode & 0o7777) === (expected.mode & 0o7777)
+    ) {
+      await chmod(destination, mode & 0o7777);
+    }
+    return "held";
+  }
+  if (stat) {
+    if (!(await holdsExpected(root, relative, expected, writers))) return "kept";
+    await rm(destination, { force: true });
+  } else if (expected !== null) {
+    return "kept";
+  }
+  if (!(await guardedParents(root, relative))) return "kept";
+  await mkdir(destination, { mode: (mode & 0o7777) | 0o700 }).catch((error: unknown) => {
+    if (!isErrno(error, "EEXIST")) throw error;
+  });
+  return (await lstat(destination)).isDirectory() ? "created" : "kept";
+};
+
+/** Removes a path the save no longer has, only while it holds what the last sync left there. */
+const removeExpected = async (
+  root: string,
+  relative: string,
+  expected: WorldExpectation,
+  writers: OpenWriters,
+): Promise<boolean> => {
+  if (!(await holdsExpected(root, relative, expected, writers))) {
+    return (await ancestorsOf(root, relative)) === "missing" || !(await lstatOrNull(absoluteWorldPath(root, relative)));
+  }
+  const destination = absoluteWorldPath(root, relative);
+  const stat = await lstatOrNull(destination);
+  if (stat?.isDirectory()) return await clearExpectedDirectory(destination);
+  if (stat) await rm(destination, { force: true });
+  return true;
+};
+
+/** Staged copies a pull cut off left behind (its helper killed): pulls run one at a time, so any found are stale. */
+const freshStaging = async (root: string): Promise<string> => {
+  const staging = absoluteWorldPath(root, STAGING);
+  if (await lstatOrNull(staging)) await removeTree(staging);
+  await ensureDirectoryPath(root, STAGING);
+  return staging;
+};
 
 export const applyWorldOperations = async (
   root: string,
   input: AsyncIterable<Buffer>,
 ): Promise<WorldApplyResult> => {
   const reader = new ExactReader(input[Symbol.asyncIterator]());
-  const staging = absoluteWorldPath(root, STAGING);
-  const result = emptyApplyResult();
+  const staging = await freshStaging(root);
+  const writers = new OpenWriters();
+  const result: WorldApplyResult = { applied: 0, kept: [], identities: {} };
   for (;;) {
     const line = await reader.line(WORLD_PATH_LIMIT_BYTES * 8 + 4_096);
     if (line === null) return result;
     const operation = parseOperation(line);
-    const destination = absoluteWorldPath(root, operation.path);
     let outcome: "applied" | "kept" = "applied";
     if (operation.op === "delete") {
-      if (await holdsExpected(destination, operation.expect)) {
-        const stat = await lstatOrNull(destination);
-        if (stat?.isDirectory()) {
-          if (!(await clearExpectedDirectory(destination))) outcome = "kept";
-        } else if (stat) {
-          await rm(destination, { force: true });
-        }
-      } else if (await lstatOrNull(destination)) {
+      if (!(await removeExpected(root, operation.path, operation.expect, writers))) outcome = "kept";
+    } else if (operation.op === "dir") {
+      if ((await placeDirectory(root, operation.path, operation.expect, operation.mode, writers)) === "kept") {
         outcome = "kept";
       }
-    } else if (operation.op === "dir") {
-      outcome = (await placeDirectory(root, operation.path, operation.expect, operation.mode)) ? "applied" : "kept";
-      if (outcome === "applied") await chmod(destination, operation.mode & 0o7777);
     } else if (operation.op === "file") {
       await ensureDirectoryPath(root, STAGING);
       const staged = path.join(staging, randomUUID());
       try {
         await writeStagedFile(staged, operation, reader.exactly(operation.size));
-        const placed = await placeEntry(root, operation.path, { ...operation, kind: "file" }, operation.expect, staged);
+        const placed = await placeEntry(
+          root,
+          operation.path,
+          { ...operation, kind: "file" },
+          operation.expect,
+          staged,
+          writers,
+        );
         if (placed === "kept") outcome = "kept";
         else if (placed !== "placed") result.identities[operation.path] = placed;
       } finally {
@@ -797,40 +954,19 @@ export const applyWorldOperations = async (
         { kind: "symlink", mode: 0o777, mtime: operation.mtime, size: 0, target: operation.target },
         operation.expect,
         null,
+        writers,
       );
       if (placed === "kept") outcome = "kept";
-    } else if ((await lstatOrNull(destination))?.isDirectory()) {
-      await utimes(destination, operation.mtime / 1_000, operation.mtime / 1_000);
+    } else if ((await ancestorsOf(root, operation.path)) === "held") {
+      const destination = absoluteWorldPath(root, operation.path);
+      if ((await lstatOrNull(destination))?.isDirectory()) {
+        await utimes(destination, operation.mtime / 1_000, operation.mtime / 1_000);
+      }
     }
     if (outcome === "kept") result.kept.push(operation.path);
     else result.applied += 1;
   }
 };
-
-/**
- * Makes a pulled folder exist: an existing folder stays as it is, and a file or link in the way goes only when it is
- * what the last sync left there. False when something the workspace changed is in the way.
- */
-const placeDirectory = async (
-  root: string,
-  relative: string,
-  expected: WorldExpectation,
-  mode: number,
-): Promise<boolean> => {
-  const destination = absoluteWorldPath(root, relative);
-  const stat = await lstatOrNull(destination);
-  if (stat?.isDirectory()) return true;
-  if (stat) {
-    if (!(await holdsExpected(destination, expected))) return false;
-    await rm(destination, { force: true });
-  }
-  if (!(await guardedParents(root, relative))) return false;
-  await mkdir(destination, { mode: (mode & 0o7777) | 0o700 }).catch((error: unknown) => {
-    if (!isErrno(error, "EEXIST")) throw error;
-  });
-  return (await lstat(destination)).isDirectory();
-};
-
 /** A tar entry's size field: octal, or base-256 when its first byte has the high bit (files past 8 GiB). */
 const tarNumber = (field: Buffer): number => {
   if ((field[0]! & 0x80) !== 0) {
@@ -867,12 +1003,83 @@ const paxRecords = (payload: Buffer): Record<string, string> => {
 };
 
 const paxMtime = (value: string): number => {
-  const [seconds = "", fraction = ""] = value.split(".");
-  const whole = Number(seconds);
-  if (!/^\d+$/u.test(seconds) || !/^\d*$/u.test(fraction) || !Number.isSafeInteger(whole)) {
-    throw new Error("World export has an invalid PAX time.");
+  const match = /^(-?)(\d+)(?:\.(\d*))?$/u.exec(value);
+  const whole = Number(match?.[2]);
+  if (!match || !Number.isSafeInteger(whole)) throw new Error("World export has an invalid PAX time.");
+  const milliseconds = whole * 1_000 + Number((match[3] ?? "").padEnd(3, "0").slice(0, 3));
+  return match[1] ? -milliseconds : milliseconds;
+};
+
+/**
+ * Reads one archived file's bytes. When the workspace's last synced copy has the same size, the bytes are compared
+ * with it as they arrive and nothing is written while they match, so an unchanged file (most of a save) takes no
+ * disk; from the first difference on, the copy's matching start (checked against what arrived) and the rest go to a
+ * staged file. Returns the bytes' sum and whether a staged file holds them.
+ */
+const stageArchivedFile = async (
+  staged: string,
+  entry: Readonly<{ path: string; mode: number; mtime: number; size: number }>,
+  bytes: AsyncIterable<Buffer>,
+  local: string | null,
+): Promise<{ sha256: string; staged: boolean }> => {
+  if (local === null) {
+    return { sha256: await writeStagedFile(staged, entry, bytes), staged: true };
   }
-  return whole * 1_000 + Number(fraction.padEnd(3, "0").slice(0, 3));
+  const source = await open(local, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW);
+  const hasher = createHash("sha256");
+  let matched = 0;
+  let size = 0;
+  let out: Awaited<ReturnType<typeof open>> | null = null;
+  const write = async (chunk: Buffer) => {
+    let offset = 0;
+    while (offset < chunk.byteLength) {
+      offset += (await out!.write(chunk, offset, chunk.byteLength - offset)).bytesWritten;
+    }
+  };
+  try {
+    for await (const chunk of bytes) {
+      size += chunk.byteLength;
+      if (out === null) {
+        const held = Buffer.allocUnsafe(chunk.byteLength);
+        const { bytesRead } = await source.read(held, 0, chunk.byteLength, matched);
+        if (bytesRead === chunk.byteLength && held.equals(chunk)) {
+          hasher.update(chunk);
+          matched += chunk.byteLength;
+          continue;
+        }
+        const arrived = hasher.copy().digest("hex");
+        out = await open(
+          staged,
+          fsConstants.O_CREAT | fsConstants.O_EXCL | fsConstants.O_WRONLY | fsConstants.O_NOFOLLOW,
+          0o600,
+        );
+        const copied = createHash("sha256");
+        const buffer = Buffer.allocUnsafe(1024 * 1024);
+        for (let at = 0; at < matched; ) {
+          const { bytesRead: got } = await source.read(buffer, 0, Math.min(buffer.byteLength, matched - at), at);
+          if (got === 0) break;
+          const part = buffer.subarray(0, got);
+          copied.update(part);
+          await write(part);
+          at += got;
+        }
+        if (copied.digest("hex") !== arrived) {
+          throw new Error(`${entry.path} changed while the save was compared with it; the next pull tries again.`);
+        }
+      }
+      hasher.update(chunk);
+      await write(chunk);
+    }
+    if (out !== null) {
+      await out.chmod(entry.mode & 0o7777);
+      await out.utimes(entry.mtime / 1_000, entry.mtime / 1_000);
+    }
+  } finally {
+    await out?.close();
+    await source.close();
+  }
+  if (size !== entry.size) throw new Error(`World export size mismatch for ${entry.path}.`);
+  return { sha256: hasher.digest("hex"), staged: out !== null };
 };
 
 type ExportMember = WorldListingEntry & { staged?: string };
@@ -882,9 +1089,10 @@ const TAR_META_LIMIT_BYTES = 1024 * 1024;
 /**
  * Reads a save's archive (cloud-builder world store export: ustar headers, PAX path/linkpath/mtime records) to its end
  * without touching the tree. A file whose bytes differ from the workspace's last synced copy is kept beside the tree;
- * one with the same sum is only noted. An archive cut off before its end throws, leaving the tree as it was.
+ * one with the same bytes is only noted. An archive cut off before its end throws, leaving the tree as it was.
  */
 const stageWorldExport = async (
+  root: string,
   staging: string,
   base: WorldIndex,
   input: AsyncIterable<Buffer>,
@@ -938,13 +1146,27 @@ const stageWorldExport = async (
       members.push({ path: relative, kind, mode, mtime, size: 0, ...(kind === "symlink" ? { target } : {}) });
       continue;
     }
-    const staged = path.join(staging, String(members.length));
-    const sha256 = await writeStagedFile(staged, { path: relative, mode, mtime, size }, reader.exactly(size));
-    await skip(padding);
     const prior = base[relative];
-    const unchanged = prior?.kind === "file" && prior.sha256 === sha256 && prior.size === size;
-    if (unchanged) await rm(staged, { force: true });
-    members.push({ path: relative, kind, mode, mtime, size, sha256, ...(unchanged ? {} : { staged }) });
+    let local: string | null = null;
+    if (prior?.kind === "file" && prior.size === size && (await ancestorsOf(root, relative)) === "held") {
+      const candidate = absoluteWorldPath(root, relative);
+      const held = await lstatOrNull(candidate);
+      if (held?.isFile() && held.size === size) local = candidate;
+    }
+    const staged = path.join(staging, String(members.length));
+    const read = await stageArchivedFile(staged, { path: relative, mode, mtime, size }, reader.exactly(size), local);
+    await skip(padding);
+    const unchanged = prior?.kind === "file" && prior.sha256 === read.sha256 && prior.size === size;
+    if (read.staged && unchanged) await rm(staged, { force: true });
+    members.push({
+      path: relative,
+      kind,
+      mode,
+      mtime,
+      size,
+      sha256: read.sha256,
+      ...(read.staged && !unchanged ? { staged } : {}),
+    });
   }
   // The rest is the archive's closing zeros.
   while (await reader.bytes(512)) {
@@ -953,59 +1175,64 @@ const stageWorldExport = async (
   return members;
 };
 
+const within = (relative: string, folders: ReadonlySet<string>): boolean => {
+  for (let at = relative.lastIndexOf("/"); at > 0; at = relative.lastIndexOf("/", at - 1)) {
+    if (folders.has(relative.slice(0, at))) return true;
+  }
+  return false;
+};
+
 /**
  * Brings the workspace to a whole save while tools may still be writing in it: every path changes only where it
  * still holds what the last sync left there (`base`), so a file a tool wrote, changed or deleted since stays as the
- * tool left it and is reported as kept. The archive is read to its end before the tree is touched, so one cut off
- * changes nothing. Returns the save's own listing (what the workspace now has in sync with it, with the identity of
- * each file in place) and the kept paths.
+ * tool left it and is reported as kept (with everything under a folder kept that way). The archive is read to its
+ * end before the tree is touched, so one cut off changes nothing. Returns the save's own listing (what the workspace
+ * now has in sync with it, with the identity of each file in place) and the kept paths.
  */
 export const mergeWorldExport = async (
   root: string,
   base: WorldIndex,
   input: AsyncIterable<Buffer>,
 ): Promise<{ index: WorldIndex; kept: string[] }> => {
-  await ensureDirectoryPath(root, STAGING);
-  const staging = path.join(absoluteWorldPath(root, STAGING), randomUUID());
+  const staging = path.join(await freshStaging(root), randomUUID());
   await mkdir(staging, { mode: 0o700 });
+  const writers = new OpenWriters();
   try {
-    const members = await stageWorldExport(staging, base, input);
+    const members = await stageWorldExport(root, staging, base, input);
     const exported = new Set(members.map((member) => member.path));
     const kept: string[] = [];
+    const keptFolders = new Set<string>();
     const index: WorldIndex = {};
     // What the save no longer has goes first (deepest first), so a folder it turned into a file is empty by then.
     const gone = Object.keys(base)
       .filter((entryPath) => !exported.has(entryPath) && isSyncedPath(entryPath))
       .sort((left, right) => right.length - left.length);
-    for (const entryPath of gone) {
-      const destination = absoluteWorldPath(root, entryPath);
-      if (!(await holdsExpected(destination, base[entryPath]!))) continue;
-      const stat = await lstatOrNull(destination);
-      if (stat?.isDirectory()) await clearExpectedDirectory(destination);
-      else if (stat) await rm(destination, { force: true });
-    }
-    const placedDirectories: ExportMember[] = [];
+    for (const entryPath of gone) await removeExpected(root, entryPath, base[entryPath]!, writers);
+    const createdDirectories: ExportMember[] = [];
     for (const member of members) {
       const { staged, path: entryPath, ...entry } = member;
       const expected = base[entryPath] ?? null;
-      if (entry.kind === "dir") {
-        if (await placeDirectory(root, entryPath, expected, entry.mode)) placedDirectories.push(member);
-        else kept.push(entryPath);
-        index[entryPath] = entry;
+      index[entryPath] = entry;
+      if (within(entryPath, keptFolders)) {
+        kept.push(entryPath);
+        if (entry.kind === "dir") keptFolders.add(entryPath);
         continue;
       }
-      const placed = await placeEntry(
-        root,
-        entryPath,
-        entry as WantedEntry,
-        expected,
-        entry.kind === "file" ? (staged ?? null) : null,
-      );
+      if (entry.kind === "dir") {
+        const placed = await placeDirectory(root, entryPath, expected, entry.mode, writers);
+        if (placed === "created") createdDirectories.push(member);
+        if (placed === "kept") {
+          kept.push(entryPath);
+          keptFolders.add(entryPath);
+        }
+        continue;
+      }
+      const placed = await placeEntry(root, entryPath, entry as WantedEntry, expected, staged ?? null, writers);
       if (placed === "kept") kept.push(entryPath);
-      index[entryPath] = typeof placed === "object" ? { ...entry, ...placed } : entry;
+      else if (typeof placed === "object") index[entryPath] = { ...entry, ...placed };
     }
-    // Folder modes and times last, deepest first: writing inside a folder moves its time.
-    for (const member of placedDirectories.reverse()) {
+    // Modes and times of the folders this made last, deepest first: writing inside a folder moves its time.
+    for (const member of createdDirectories.reverse()) {
       const destination = absoluteWorldPath(root, member.path);
       if (!(await lstatOrNull(destination))?.isDirectory()) continue;
       await chmod(destination, member.mode & 0o7777);

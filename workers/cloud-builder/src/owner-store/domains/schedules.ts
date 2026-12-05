@@ -3195,6 +3195,24 @@ const retryRun = (ctx: OwnerContext, row: Row, run: RunRecord): boolean => {
     row.schedule_id,
     run.revision,
   );
+  // A clock watch's finding that never started is carried again, so whichever fire comes next (this retry, or one
+  // after waiting for its computer) delivers it instead of checking past the change. A run that carried a failure
+  // notice leaves failing_since set, and one a newer run followed has a newer last_finding: both check again.
+  if (
+    toScheduleKind(row.kind) === "watch" &&
+    !isEventRow(row) &&
+    row.last_finding &&
+    row.pending_finding === null &&
+    row.failing_since === null &&
+    !laterRun(ctx.db, row.schedule_id, run.first_fire_id)
+  ) {
+    ctx.db.run(
+      "UPDATE schedules SET pending_finding = ? WHERE schedule_id = ? AND pending_finding IS NULL AND revision = ?",
+      row.last_finding,
+      row.schedule_id,
+      run.revision,
+    );
+  }
   arm(ctx, row.schedule_id, { ...row, status: "active", next_run_at: retryAt });
   log("info", "schedule_run_retry", {
     scheduleId: row.schedule_id,
@@ -4176,6 +4194,17 @@ const drainEvents = async (ctx: OwnerContext, row: Row, fireId: string): Promise
   }
   return { stop: false, found: clipFinding(parts.join("\n\n"), room), failure };
 };
+
+/** Whether a run of this schedule began after the one `firstFireId` retries (its last_finding may be that run's). */
+const laterRun = (db: OwnerDbReader, scheduleId: string, firstFireId: string): boolean =>
+  db.one<{ found: number }>(
+    `SELECT 1 AS found FROM schedule_runs r, schedule_runs first
+      WHERE first.fire_id = ? AND r.schedule_id = ? AND r.first_fire_id <> ? AND r.created_at > first.created_at LIMIT 1`,
+    firstFireId,
+    scheduleId,
+    firstFireId,
+  ) !== null ||
+  db.one<{ found: number }>("SELECT 1 AS found FROM schedule_runs WHERE fire_id = ?", firstFireId) === null;
 
 const fireWatch = async (
   ctx: OwnerContext,

@@ -236,6 +236,80 @@ export const antigravityWireModel = (available: readonly string[], model: string
   return available.find((id) => id.startsWith(model));
 };
 
+/** How long a model whose quota ran out rests before Stella tries it again, when Google's message names no reset. */
+const QUOTA_RETRY_AFTER_MS = 30 * 60_000;
+const QUOTA_RETRY_MIN_MS = 60_000;
+const QUOTA_RETRY_MAX_MS = 7 * 24 * 60 * 60_000;
+const QUOTA_UNIT_MS: Record<string, number> = { d: 86_400_000, h: 3_600_000, m: 60_000, s: 1_000, ms: 1 };
+
+/**
+ * When Google says the quota resets ("Your quota will reset after 2h13m5s.", a RetryInfo `retryDelay`, or a reset time), in
+ * ms from now.
+ */
+export const antigravityQuotaResetMs = (error: unknown, now = Date.now()): number | undefined => {
+  const { message, data } = (error ?? {}) as { message?: unknown; data?: unknown };
+  const text = `${String(message ?? "")} ${data === undefined ? "" : typeof data === "string" ? data : JSON.stringify(data)}`;
+  const after =
+    /resets?\s+(?:after|in)\s+((?:\d+(?:\.\d+)?\s*(?:ms|[dhms])\s*)+)/iu.exec(text)?.[1] ??
+    /retry_?delay"?\s*[:=]\s*"(\d+(?:\.\d+)?s)"/iu.exec(text)?.[1];
+  if (after) {
+    let total = 0;
+    for (const [, amount, unit] of after.matchAll(/(\d+(?:\.\d+)?)\s*(ms|[dhms])/giu)) total += Number(amount) * QUOTA_UNIT_MS[unit!.toLowerCase()]!;
+    if (total > 0) return total;
+  }
+  const at = /reset_?time(?:_?stamp)?"?\s*[:=]\s*"([^"]+)"/iu.exec(text)?.[1];
+  const parsed = at ? Date.parse(at) : Number.NaN;
+  return Number.isFinite(parsed) && parsed > now ? parsed - now : undefined;
+};
+
+/**
+ * The models whose Google quota ran out on this computer's account (Google's limits are per model: "You have exhausted
+ * your quota on this model."), each resting until its quota resets. A turn on one runs on another the account lists.
+ */
+const createQuotaLimits = () => {
+  const until = new Map<string, number>();
+  const told = new Map<string, Set<string>>();
+  const limited = (base: string): boolean => {
+    const at = until.get(base);
+    if (at === undefined) return false;
+    if (Date.now() < at) return true;
+    until.delete(base);
+    told.delete(base);
+    return false;
+  };
+  return {
+    note(wire: string, error: unknown) {
+      const base = antigravityModelBase(wire);
+      const wait = antigravityQuotaResetMs(error) ?? QUOTA_RETRY_AFTER_MS;
+      until.set(base, Date.now() + Math.min(Math.max(wait, QUOTA_RETRY_MIN_MS), QUOTA_RETRY_MAX_MS));
+      told.delete(base);
+    },
+    /** Another model the account lists to run `wire`'s turn on while `wire`'s quota rests; undefined when it isn't resting. */
+    otherThan(available: readonly string[], wire: string, level: ModelThinkingLevel): string | undefined {
+      const base = antigravityModelBase(wire);
+      if (!limited(base)) return undefined;
+      for (const model of antigravityModelsOf(available)) {
+        if (model === base || limited(model)) continue;
+        const other = antigravityWireModel(available, model, level);
+        if (other) return other;
+      }
+      return undefined;
+    },
+    /** Says so once in each conversation per rest; a task's own turns switch quietly. */
+    tell(request: AntigravityTurnRequest, from: string, to: string) {
+      if (request.ref.role !== "orchestrator") return;
+      const base = antigravityModelBase(from);
+      const sessions = told.get(base) ?? new Set<string>();
+      if (sessions.has(request.ref.sessionKey)) return;
+      sessions.add(request.ref.sessionKey);
+      told.set(base, sessions);
+      request.onModelFallback(
+        `${antigravityModelName(base)} reached its usage limit on your Google account, so Stella uses ${antigravityModelName(antigravityModelBase(to))} until Google resets it.`,
+      );
+    },
+  };
+};
+
 /** The longest start of `text` that fits in `bytes` of UTF-8, ending on a whole character. */
 const startWithin = (text: string, bytes: number): string => {
   const encoded = Buffer.from(text.slice(0, bytes), "utf8");
@@ -289,6 +363,7 @@ export const createAntigravityCliRuntime = (config: AntigravityCliConfig) => {
   /** Conversation copies made for a session key, waiting for its turn's process. */
   const forks = new Map<string, { sessionId: string; home: string }>();
   const profile = createAntigravityProfile(config.home);
+  const quotaLimits = createQuotaLimits();
 
   let stopNetworkWatch: (() => void) | undefined;
 
@@ -897,25 +972,34 @@ export const createAntigravityCliRuntime = (config: AntigravityCliConfig) => {
     stopIfStopped(proc);
     const sessionId = proc.sessionId!;
     request.onSessionId(sessionId);
-    const { wire, replaced } = resolveModel(proc.models, request.model, request.thinkingLevel);
-    if (replaced && request.ref.role === "orchestrator" && claimAntigravityRemovalNotice(config.home(), request.model)) {
-      const [gone, runs] = [antigravityModelName(antigravityModelBase(request.model)), antigravityModelName(replaced)];
+    const fitted = resolveModel(proc.models, request.model, request.thinkingLevel);
+    if (fitted.replaced && request.ref.role === "orchestrator" && claimAntigravityRemovalNotice(config.home(), request.model)) {
+      const [gone, runs] = [antigravityModelName(antigravityModelBase(request.model)), antigravityModelName(fitted.replaced)];
       request.onModelFallback(
         antigravityModelRemoved(request.model)
           ? `Google is retiring ${gone}, so Stella now uses ${runs} instead.`
           : `Your Google account doesn't have ${gone}, so Stella uses ${runs} instead.`,
       );
     }
-    if (wire && wire !== proc.currentModel) {
-      await proc.rpc.request("session/set_model", { sessionId, modelId: wire });
-      proc.currentModel = wire;
-      stopIfStopped(proc);
+    const live = proc;
+    let wire = fitted.wire;
+    const useModel = async (model: string | undefined) => {
+      if (!model || model === live.currentModel) return;
+      await live.rpc.request("session/set_model", { sessionId, modelId: model });
+      live.currentModel = model;
+      stopIfStopped(live);
+    };
+    // A model whose quota ran out earlier runs as another the account has until Google resets it.
+    const limited = wire ? quotaLimits.otherThan(proc.models, wire, request.thinkingLevel) : undefined;
+    if (wire && limited) {
+      quotaLimits.tell(request, wire, limited);
+      wire = limited;
     }
+    await useModel(wire);
     const text = opened !== "new" || !request.resumeSessionId ? request.prompt : request.resumeFallbackPrompt;
     // A prompt opening with `/` is one of the CLI's commands, which the note would turn into text.
     const said = opened === "restarted" && !text.startsWith("/") ? `${CLI_RESTARTED}\n\n${text}` : text;
     const prompts = promptsOf(said || (request.images.length > 0 ? "" : "Continue."), request.images);
-    const live = proc;
     const turn: TurnState & { reject?: (error: Error) => void } = {
       request,
       messageOpen: false,
@@ -933,14 +1017,16 @@ export const createAntigravityCliRuntime = (config: AntigravityCliConfig) => {
     live.turn = turn;
     const onAbort = () => live.rpc.notify("session/cancel", { sessionId });
     request.signal.addEventListener("abort", onAbort, { once: true });
-    try {
-      const result = await new Promise<any>((resolve, reject) => {
+    // The prompts in flight and how to add one to them, for the attempt running now (inject joins it).
+    let open = 0;
+    let taken: (() => void) | undefined;
+    let send: ((content: unknown[], onFailed?: () => void) => void) | undefined;
+    const attempt = () =>
+      new Promise<any>((resolve, reject) => {
         turn.reject = reject;
-        let open = 0;
-        let taken: (() => void) | undefined;
         // A prompt sent while one runs joins it: the CLI reads it after the calls in flight, answers the running
         // prompt at once, and the turn ends with the last one.
-        const send = (content: unknown[], onFailed?: () => void) => {
+        send = (content, onFailed) => {
           open += 1;
           live.rpc.request("session/prompt", { sessionId, prompt: content }).then(
             (reply) => {
@@ -957,29 +1043,55 @@ export const createAntigravityCliRuntime = (config: AntigravityCliConfig) => {
           );
         };
         for (const prompt of prompts) send(prompt);
-        request.onControl({
-          inject: (message) => {
-            if (open === 0 || live.turn !== turn || live.exited || request.signal.aborted) return false;
-            turn.given.add(message);
-            turn.taking = new Promise((done) => {
-              const before = taken;
-              const stopTimer = forkTimeoutFiber(TAKE_IN_LIMIT_MS, () => taken?.());
-              taken = () => {
-                stopTimer();
-                taken = undefined;
-                before?.();
-                done();
-              };
-            });
-            for (const prompt of promptsOf(message.text, message.images)) {
-              send(prompt, () => {
-                if (turn.given.delete(message)) message.onDropped?.();
-              });
-            }
-            return true;
-          },
-        });
+        if (!controlled) {
+          controlled = true;
+          request.onControl(control);
+        }
       });
+    let controlled = false;
+    const control = {
+      inject: (message: AntigravityMessage) => {
+        if (open === 0 || !send || live.turn !== turn || live.exited || request.signal.aborted) return false;
+        turn.given.add(message);
+        turn.taking = new Promise((done) => {
+          const before = taken;
+          const stopTimer = forkTimeoutFiber(TAKE_IN_LIMIT_MS, () => taken?.());
+          taken = () => {
+            stopTimer();
+            taken = undefined;
+            before?.();
+            done();
+          };
+        });
+        for (const prompt of promptsOf(message.text, message.images)) {
+          send(prompt, () => {
+            if (turn.given.delete(message)) message.onDropped?.();
+          });
+        }
+        return true;
+      },
+    };
+    try {
+      let result: any;
+      for (;;) {
+        try {
+          result = await attempt();
+          break;
+        } catch (error) {
+          // Google's quota is per model: when it ran out before Gemini said or did anything, the turn runs again on
+          // another model the account has. Once any answer or tool call came, it fails as it is.
+          const answered = turn.messageOpen || turn.blockIndex >= 0 || turn.calls.size > 0;
+          if (!wire || answered || !isAntigravityUsageLimit(error) || request.signal.aborted || live.turn !== turn || live.exited) throw error;
+          quotaLimits.note(wire, error);
+          const other = quotaLimits.otherThan(live.models, wire, request.thinkingLevel);
+          if (!other) throw error;
+          console.warn("[antigravity-cli] model quota used up; running the turn on another model", { from: wire, to: other });
+          quotaLimits.tell(request, wire, other);
+          wire = other;
+          await useModel(wire);
+          if (live.turn !== turn || live.exited) throw error;
+        }
+      }
       const usage = result?.usage;
       const finalStop = result?.stopReason === "max_tokens" ? "max_tokens" : result?.stopReason === "refusal" ? "refusal" : "end_turn";
       // A refusal or cut-off with no message open still reaches the engine as the turn's last stop reason.

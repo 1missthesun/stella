@@ -38,7 +38,16 @@ const modelName = (model: string) =>
     .split("-")
     .map((part) => (/^\d/.test(part) ? part : part[0]!.toUpperCase() + part.slice(1)))
     .join(" ");
-const AVAILABLE_MODELS = MODELS.flatMap((model) => TIERS.map((tier) => ({ modelId: `${model}-${tier}`, name: `${modelName(model)} (${TIER_NAMES[tier]})` })));
+const ALL_MODELS = MODELS.flatMap((model) => TIERS.map((tier) => ({ modelId: `${model}-${tier}`, name: `${modelName(model)} (${TIER_NAMES[tier]})` })));
+/** What agy lists for the account the script's `antigravity.models` names (every model when it names none, as on Ultra). */
+const availableModels = () => {
+  const listed = readScript()?.antigravity?.models;
+  return listed ? ALL_MODELS.filter((model) => listed.includes(baseModel(model.modelId))) : ALL_MODELS;
+};
+/** The model's quota is used up on the account the script describes (`antigravity.exhausted`). */
+const exhausted = (modelId: string) => readScript()?.antigravity?.exhausted?.includes(baseModel(modelId)) === true;
+/** Google's words when a model's quota is used up, as agy passes them on. */
+const QUOTA_EXHAUSTED = "You have exhausted your quota on this model. Your quota will reset after 2h0m0s.";
 const MCP_DISCOVER_WAIT_MS = 2_000;
 const HOOK_TIMEOUT_MS = 20_000;
 
@@ -358,7 +367,7 @@ const openStore = (id: string, create: boolean): { store: Store; row?: { model?:
       return null;
     }
     const now = new Date().toISOString();
-    db.prepare("INSERT INTO conversation (id, cwd, model, used, created_at, updated_at) VALUES (?, ?, ?, 0, ?, ?)").run(id, process.cwd(), AVAILABLE_MODELS[0]!.modelId, now, now);
+    db.prepare("INSERT INTO conversation (id, cwd, model, used, created_at, updated_at) VALUES (?, ?, ?, 0, ?, ?)").run(id, process.cwd(), availableModels()[0]?.modelId ?? "", now, now);
   }
   const save = db.prepare("UPDATE conversation SET model = ?, used = ?, cwd = ?, updated_at = ? WHERE id = ?");
   const note = db.prepare("INSERT INTO steps (kind, text, at) VALUES (?, ?, ?)");
@@ -418,7 +427,7 @@ const openSession = (id: string, params: Json, create: boolean): Session | null 
       id,
       cwd: typeof params?.cwd === "string" ? params.cwd : (kept.row?.cwd ?? process.cwd()),
       systemPrompt: systemPromptOf(params),
-      model: AVAILABLE_MODELS.some((model) => model.modelId === kept.row?.model) ? kept.row!.model! : AVAILABLE_MODELS[0]!.modelId,
+      model: availableModels().some((model) => model.modelId === kept.row?.model) ? kept.row!.model! : (availableModels()[0]?.modelId ?? ""),
       inbox: [],
       running: false,
       abort: new AbortController(),
@@ -438,7 +447,7 @@ const openSession = (id: string, params: Json, create: boolean): Session | null 
 const whole = (inbox: Inbound[]): boolean => inbox.length > 0 && !inbox.at(-1)!.text.endsWith(CONTINUED);
 const sessionResult = (session: Session) => ({
   sessionId: session.id,
-  models: { availableModels: AVAILABLE_MODELS, currentModelId: session.model },
+  models: { availableModels: availableModels(), currentModelId: session.model },
 });
 
 const baseModel = (id: string) => id.replace(/-(?:minimal|low|medium|high|xhigh)$/u, "");
@@ -450,7 +459,7 @@ const configOptions = (session: Session) => [
     category: "model",
     type: "select",
     currentValue: baseModel(session.model),
-    options: MODELS.map((model) => ({ value: model, name: modelName(model) })),
+    options: [...new Set(availableModels().map((model) => baseModel(model.modelId)))].map((model) => ({ value: model, name: modelName(model) })),
   },
 ];
 
@@ -571,7 +580,7 @@ const run = async (session: Session) => {
         const answer = standInAnswer({ script: readScript(), trigger, system: session.systemPrompt, stepIndex: step, result });
         const tools = answer.step.tools ?? [];
         log(
-          `${STAND_IN_LOG_PREFIX} engine=antigravity rule=${answer.rule ?? "fallback"} step=${step} tools=${tools.map((tool) => tool.name).join(",") || "-"} session=${session.id}`,
+          `${STAND_IN_LOG_PREFIX} engine=antigravity model=${session.model} rule=${answer.rule ?? "fallback"} step=${step} tools=${tools.map((tool) => tool.name).join(",") || "-"} session=${session.id}`,
         );
         if (answer.step.thinking) stream(session, "agent_thought_chunk", answer.step.thinking);
         if (answer.step.text) stream(session, "agent_message_chunk", answer.step.text);
@@ -644,7 +653,7 @@ const handle = (message: Json) => {
     case "session/set_model": {
       const session = sessions.get(params?.sessionId);
       if (!session) return replyError(id, -32602, "Unknown session");
-      if (!AVAILABLE_MODELS.some((model) => model.modelId === params.modelId)) return replyError(id, -32602, `Unknown model ${params.modelId}`);
+      if (!availableModels().some((model) => model.modelId === params.modelId)) return replyError(id, -32602, `Unknown model ID: ${params.modelId}`);
       session.model = params.modelId;
       session.store.save(session.model, session.used, session.cwd);
       return reply(id, {});
@@ -667,6 +676,11 @@ const handle = (message: Json) => {
       const session = sessions.get(params?.sessionId);
       if (!session) return replyError(id, -32602, "Unknown session");
       session.inbox.push({ id, text: textOf(params.prompt) });
+      if (!session.running && whole(session.inbox) && exhausted(session.model)) {
+        log(`${STAND_IN_LOG_PREFIX} engine=antigravity quota-exhausted model=${session.model} session=${session.id}`);
+        for (const message of session.inbox.splice(0)) replyError(message.id, -32603, QUOTA_EXHAUSTED);
+        return;
+      }
       if (!session.running && whole(session.inbox)) void run(session);
       return;
     }

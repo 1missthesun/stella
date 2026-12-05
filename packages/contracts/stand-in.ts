@@ -23,6 +23,11 @@
  * {{trigger}} is the trigger, {{result}} the latest tool result's text, and {{starter}} the thread_id of whoever started
  * this agent (where its report goes; "stella" when the prompt names none). A report quotes the brief it answers, so a
  * rule meant for the brief can match the report too: key rules on words only the message they answer has.
+ *
+ * `"antigravity": { "models": ["gemini-4-hydrogen"], "exhausted": ["gemini-4-neon"] }` (both optional) makes the
+ * stand-in `agy` act as a Google account on a given plan: it lists only `models` (all of them when absent, as on Google
+ * AI Ultra; a free account lists Gemini 4 Hydrogen only) and fails a prompt on a model in `exhausted` the way Google
+ * does when that model's quota is used up.
  */
 
 /** The harness identity session.ts sets and installed launchers strip (launcher/*: base_environment). */
@@ -39,7 +44,9 @@ export const STAND_IN_LOG_PREFIX = "[stand-in]";
 export type StandInTool = { name: string; args?: Record<string, unknown> };
 export type StandInStep = { text?: string; thinking?: string; tools?: StandInTool[] };
 export type StandInRule = { when?: string; system?: string; steps: StandInStep[] };
-export type StandInScript = { rules: StandInRule[]; fallback?: string };
+/** The Google account the stand-in `agy` acts as: the models its plan lists, and those whose quota is used up. */
+export type StandInAntigravity = { models?: string[]; exhausted?: string[] };
+export type StandInScript = { rules: StandInRule[]; fallback?: string; antigravity?: StandInAntigravity };
 
 type Env = Record<string, string | undefined>;
 
@@ -76,14 +83,23 @@ export const parseStandInScript = (text: string): StandInScript | null => {
     return null;
   }
   if (!value || typeof value !== "object") return null;
-  const raw = value as { rules?: unknown; fallback?: unknown };
+  const raw = value as { rules?: unknown; fallback?: unknown; antigravity?: unknown };
   const rules = (Array.isArray(raw.rules) ? raw.rules : []).flatMap((rule): StandInRule[] => {
     if (!rule || typeof rule !== "object") return [];
     const r = rule as Record<string, unknown>;
     const steps = (Array.isArray(r.steps) ? r.steps : []).map(asStep).filter((step): step is StandInStep => step !== null);
     return [{ ...(typeof r.when === "string" ? { when: r.when } : {}), ...(typeof r.system === "string" ? { system: r.system } : {}), steps }];
   });
-  return { rules, ...(typeof raw.fallback === "string" ? { fallback: raw.fallback } : {}) };
+  const strings = (list: unknown): string[] | undefined =>
+    Array.isArray(list) ? list.filter((item): item is string => typeof item === "string") : undefined;
+  const plan = raw.antigravity && typeof raw.antigravity === "object" ? (raw.antigravity as Record<string, unknown>) : undefined;
+  const models = strings(plan?.models);
+  const exhausted = strings(plan?.exhausted);
+  return {
+    rules,
+    ...(typeof raw.fallback === "string" ? { fallback: raw.fallback } : {}),
+    ...(plan ? { antigravity: { ...(models ? { models } : {}), ...(exhausted ? { exhausted } : {}) } } : {}),
+  };
 };
 
 const matches = (pattern: string | undefined, text: string): boolean => {

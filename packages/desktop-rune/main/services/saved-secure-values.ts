@@ -192,7 +192,8 @@ const macKeychain = {
         ["find-generic-password", "-s", KEYCHAIN_SERVICE, "-a", keychainAccount(id, index), "-w", ...loginKeychain()],
         "",
       );
-      if (result.code === KEYCHAIN_ITEM_NOT_FOUND) return { kind: "missing" };
+      // Only a missing first chunk means there's no item; a missing later one leaves a damaged payload.
+      if (result.code === KEYCHAIN_ITEM_NOT_FOUND && index === 0) return { kind: "missing" };
       if (result.code !== 0) return { kind: "failed" };
       payload += result.stdout.replace(/\r?\n$/, "");
     }
@@ -396,12 +397,12 @@ export class SavedSecureValues {
       return (error as NodeJS.ErrnoException | null)?.code === "ENOENT";
     }
     if (!legacy) return true;
-    let complete = true;
+    const left: Record<string, Record<string, unknown>> = {};
     for (const [handle, entry] of Object.entries(legacy)) {
       if (typeof entry?.valueProtected !== "string") continue;
       const read = readProtectedValue(`${LEGACY_SCOPE_PREFIX}:${handle}`, entry.valueProtected);
       if (!read.ok) {
-        complete = false;
+        left[handle] = entry;
         continue;
       }
       const fieldId = typeof entry.fieldId === "string" && entry.fieldId ? entry.fieldId : "value";
@@ -423,8 +424,15 @@ export class SavedSecureValues {
         });
       }, dir);
     }
-    if (complete) fs.rmSync(legacyPath, { force: true });
-    return complete;
+    if (Object.keys(left).length === 0) {
+      fs.rmSync(legacyPath, { force: true });
+      return true;
+    }
+    if (Object.keys(left).length < Object.keys(legacy).length) {
+      // What was copied leaves the old file, so a value deleted later isn't copied back on the next try.
+      writePrivateFileSync(legacyPath, JSON.stringify({ version: 1, secrets: left }));
+    }
+    return false;
   }
 
   private async storeKinds(): Promise<SecureValueStoreKind[]> {
@@ -596,9 +604,8 @@ export class SavedSecureValues {
   ): Promise<{ entry: SavedEntry; handles: Record<string, string> }> {
     const service = normalizeSavedValuePart(input.service);
     const account = normalizeSavedValuePart(input.account);
-    const existing = input.existingId
-      ? (this.loadIndex(dir).entries[input.existingId] ?? null)
-      : null;
+    const current = this.loadIndex(dir);
+    const existing = input.existingId ? (current.entries[input.existingId] ?? null) : null;
     const fields: SavedField[] = existing
       ? existing.fields.map((field) => ({ ...field }))
       : [];
@@ -862,11 +869,13 @@ export class SavedSecureValues {
     this.writeIndex(dir, index);
   }
 
-  async removeSynced(id: string): Promise<void> {
+  /** Removes a record sync was told to delete; with `deletedAt`, a copy saved here after that deletion stays. */
+  async removeSynced(id: string, deletedAt?: number): Promise<void> {
     await this.commit(async (dir) => {
       const index = this.loadIndex(dir);
       const entry = index.entries[id];
       if (!entry) return;
+      if (deletedAt !== undefined && entry.updatedAt > deletedAt) return;
       await this.removePayload(entry);
       delete index.entries[id];
       this.writeIndex(dir, index);

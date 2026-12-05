@@ -1080,7 +1080,7 @@ export class SavedValuesSync {
       if (head.deleted) {
         const signed = deletionValid({ id: head.id, updatedAt: head.updatedAt, by: head.updatedBy, sig: head.deleteSig, roster });
         if (signed && mine !== undefined && mine <= head.updatedAt) {
-          await this.options.saved.removeSynced(head.id);
+          await this.options.saved.removeSynced(head.id, head.updatedAt);
           local.delete(head.id);
           delete signers[head.id];
           changedHere = true;

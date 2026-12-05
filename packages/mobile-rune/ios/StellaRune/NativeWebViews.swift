@@ -58,12 +58,22 @@ final class NativeWebViews: NSObject, WKNavigationDelegate, WKUIDelegate, WKScri
       if g.state == .ended { lastTap = CACurrentMediaTime() }
     }
 
+    /// How long after the user's last tap a keyboard up for a field in the page still counts: the
+    /// keyboard types into WebKit's own text view, which this view can't watch, so the page's
+    /// Enter-to-submit is taken as the user's for a while after they tapped into the field, but a
+    /// field the page keeps focused doesn't grant it forever.
+    private static let typing: CFTimeInterval = 60
+
+    /// A new page starts with no tap of the user's behind it.
+    func forgetInput() { lastTap = 0 }
+
     /// Whether what the page posts now comes from the user: a tap on it in the last few seconds,
-    /// or the keyboard is up for a field in it (typing reaches WebKit's own text view, and only
-    /// the user's tap raises the keyboard for a page).
+    /// or the keyboard is up for a field in it that the user tapped into within [typing].
     var activated: Bool {
-      if lastTap > 0 && CACurrentMediaTime() - lastTap <= Self.activation { return true }
-      return KeyboardWatch.shared.liveValue > 0 && Self.holdsFirstResponder(self)
+      guard lastTap > 0 else { return false }
+      let since = CACurrentMediaTime() - lastTap
+      if since <= Self.activation { return true }
+      return since <= Self.typing && KeyboardWatch.shared.liveValue > 0 && Self.holdsFirstResponder(self)
     }
 
     private static func holdsFirstResponder(_ v: UIView) -> Bool {
@@ -349,6 +359,7 @@ final class NativeWebViews: NSObject, WKNavigationDelegate, WKUIDelegate, WKScri
 
   func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
     guard let view = webView as? PageView else { return }
+    view.forgetInput()
     event(view.n, ["e": "load", "phase": "started", "url": webView.url?.absoluteString ?? "about:blank"])
   }
 

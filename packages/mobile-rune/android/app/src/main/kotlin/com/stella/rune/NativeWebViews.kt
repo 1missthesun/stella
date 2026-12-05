@@ -12,6 +12,9 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputConnection
+import android.view.inputmethod.InputConnectionWrapper
 import android.webkit.JavascriptInterface
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceRequest
@@ -20,8 +23,8 @@ import android.webkit.WebViewClient
 import android.webkit.WebChromeClient
 import android.widget.FrameLayout
 import androidx.core.view.ViewCompat
-import androidx.core.view.WindowInsetsCompat
 import androidx.webkit.ScriptHandler
+import androidx.webkit.WebMessageCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import org.json.JSONArray
@@ -106,14 +109,33 @@ object NativeWebViews {
     }
 
     /**
-     * Whether what the page posts now comes from the user: a tap or key in it in the last
-     * [ACTIVATION_MS], or the keyboard is up for a field in it (typing reaches the page through the
-     * keyboard, not as key events this view sees, and only the user's tap raises it for a page).
+     * The keyboard types into the page through this connection, not as key events: what it sends
+     * (text, a deletion, its Enter / Go action) is the user's input too.
      */
-    fun activated(): Boolean {
-      if (lastInput != 0L && SystemClock.uptimeMillis() - lastInput <= ACTIVATION_MS) return true
-      return hasFocus() && ViewCompat.getRootWindowInsets(this)?.isVisible(WindowInsetsCompat.Type.ime()) == true
+    override fun onCreateInputConnection(attrs: EditorInfo): InputConnection? {
+      val inner = super.onCreateInputConnection(attrs) ?: return null
+      return object : InputConnectionWrapper(inner, true) {
+        private fun input() { lastInput = SystemClock.uptimeMillis() }
+        override fun commitText(text: CharSequence?, pos: Int): Boolean { input(); return super.commitText(text, pos) }
+        override fun setComposingText(text: CharSequence?, pos: Int): Boolean { input(); return super.setComposingText(text, pos) }
+        override fun deleteSurroundingText(before: Int, after: Int): Boolean { input(); return super.deleteSurroundingText(before, after) }
+        override fun performEditorAction(action: Int): Boolean { input(); return super.performEditorAction(action) }
+        override fun sendKeyEvent(event: KeyEvent): Boolean {
+          if (event.action == KeyEvent.ACTION_DOWN) input()
+          return super.sendKeyEvent(event)
+        }
+      }
     }
+
+    /** A new page starts with no input of the user's behind it. */
+    fun forgetInput() { lastInput = 0L; tapping = false }
+
+    /**
+     * Whether what the page posts now comes from the user: a tap, a key or keyboard input in it in
+     * the last [ACTIVATION_MS]. A keyboard merely being up for it is not: the page may keep a
+     * field focused long after the user last touched it.
+     */
+    fun activated(): Boolean = lastInput != 0L && SystemClock.uptimeMillis() - lastInput <= ACTIVATION_MS
   }
 
   /**
@@ -402,11 +424,13 @@ object NativeWebViews {
     view.isHorizontalScrollBarEnabled = false
     // The page's `StellaWebHost.postMessage(json)`. A message listener says which frame posted, so
     // only the page's own (main) frame is heard; a WebView too old for one gets the plain interface,
-    // which every frame shares.
+    // which every frame shares, so what comes through it is never taken as the user's.
     if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
       WebViewCompat.addWebMessageListener(view, "StellaWebHost", setOf("*")) { _, msg, _, isMainFrame, _ ->
-        val body = msg.data
-        if (isMainFrame && body != null) message(n, body)
+        // Only text: reading `data` of an ArrayBuffer message throws, in the app's own callback.
+        if (!isMainFrame || msg.type != WebMessageCompat.TYPE_STRING) return@addWebMessageListener
+        val body = try { msg.data } catch (_: Throwable) { null } ?: return@addWebMessageListener
+        message(n, body, mainFrame = true)
       }
     } else {
       view.addJavascriptInterface(Host(n), "StellaWebHost")
@@ -424,11 +448,11 @@ object NativeWebViews {
   private class Host(val n: Int) {
     @JavascriptInterface
     fun postMessage(body: String) {
-      main.post { message(n, body) }
+      main.post { message(n, body, mainFrame = false) }
     }
   }
 
-  private fun message(n: Int, body: String) {
+  private fun message(n: Int, body: String, mainFrame: Boolean) {
     val page = pages[n] ?: return
     val v = try { JSONObject(body) } catch (_: Throwable) { return }
     val payload = v.optJSONObject("data")
@@ -441,8 +465,9 @@ object NativeWebViews {
     }
     // Only what the page may say: its fields can't stand for the event's own (its node, its kind).
     val out = JSONObject().put("e", "message").put("data", v.opt("data") ?: JSONObject.NULL).put("targetOrigin", v.optString("targetOrigin", "*"))
-    // A view whose renderer ended has no user input behind it: not activated.
-    out.put("activated", page.view?.activated() == true)
+    // A view whose renderer ended has no user input behind it, and the shared interface of an old
+    // WebView can't say the main frame posted: not activated.
+    out.put("activated", mainFrame && page.view?.activated() == true)
     event(n, out)
   }
 
@@ -462,6 +487,7 @@ object NativeWebViews {
 
   private class Client(val n: Int) : WebViewClient() {
     override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
+      (view as? PageView)?.forgetInput()
       event(n, JSONObject().put("e", "load").put("phase", "started").put("url", url ?: "about:blank"))
     }
 

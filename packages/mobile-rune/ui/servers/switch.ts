@@ -19,10 +19,7 @@ import { HOSTED_SERVER_ID, launchServer, removeSelfHostedServer, setActiveServer
 import { tearDownPush } from "../native/push";
 import { forgetDiagnosticsOwner } from "../../js/diagnostics";
 import { forgetConversationCache } from "../../js/conversation-cache";
-import { forgetMediaOutputs } from "../../js/media-outputs";
-import { forgetGeneratedMediaItems } from "../../../desktop-rune/ui/shell/display/payload-to-tab-spec";
-import { forgetCanvasHtmlItems } from "../../../desktop-rune/ui/shell/display/canvas-tab/canvas-items";
-import { forgetFileThumbnails } from "../phone/pages/files/thumbnails";
+import { forgetAccountFiles } from "./account-files";
 import { SAVED_VALUES_ITEMS, phoneName } from "../saved-values/device";
 import { withdrawSavedValuesDevice } from "../saved-values/saved-values";
 
@@ -47,12 +44,7 @@ const fetchWithin = async (url: string, init: RequestInit, timeoutMs: number): P
 const leaveActiveServer = async (): Promise<void> => {
   await within(tearDownPush().catch(() => undefined), PUSH_TEARDOWN_BUDGET_MS);
   forgetConversationCache();
-  // What the Files tab lists and shows from this phone itself: generated pictures (and their
-  // prompts), pages, Drive thumbnails. Kept by server, not by account, so they go with it.
-  forgetGeneratedMediaItems();
-  forgetCanvasHtmlItems();
-  forgetMediaOutputs();
-  forgetFileThumbnails();
+  forgetAccountFiles();
 };
 
 /**

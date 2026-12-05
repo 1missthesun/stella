@@ -14,9 +14,10 @@ import { onPhoneEvent, phonePost } from "../../../../../../../ui/native/app";
 export type PlayOptions = { onEnded?: () => void };
 
 type TtsEvent = { key: string; kind: "playing" | "ended" | "stopped" | "failed"; message?: string };
-type MediaEvent = { kind: string; n?: number; advancing?: boolean; error?: string | null };
+type MediaEvent = { kind: string; n?: number; playing?: boolean; advancing?: boolean; error?: string | null };
 
-type Current = { key: string; n: number; path: string; onEnded?: () => void };
+/** `started`: Android's player has said the clip plays (asked to play, not held back). */
+type Current = { key: string; n: number; path: string; onEnded?: () => void; started?: boolean };
 
 const ios = __native.env.platform === "ios";
 const folder = () => `${__native.env.caches}/read-aloud`;
@@ -68,10 +69,16 @@ const listen = () => {
     onPhoneEvent<MediaEvent>("media", (e) => {
       const c = current;
       if (!c || e.n !== c.n) return;
-      if (e.kind === "ended") finished(c);
+      // Paused from outside (dictation, a call, another clip, the notification, a refused start):
+      // the manual player has no resume, so the clip is over and its file let go.
+      if (e.kind === "ended" || e.kind === "pause") finished(c);
       else if (e.kind === "state") {
         if (e.error) finished(c, e.error);
-        else if (e.advancing) setPlaying(true);
+        else if (e.playing === false && c.started) finished(c);
+        else {
+          if (e.playing) c.started = true;
+          if (e.advancing) setPlaying(true);
+        }
       }
     });
   }

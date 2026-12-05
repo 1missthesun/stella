@@ -215,6 +215,8 @@ object Playback {
     if (blocked()) {
       item.player.pause()
       report(item)
+      // Its page hears it was held back, as when a call pauses it mid-play.
+      event("pause", item)
       return
     }
     for (other in items.values) if (other !== item && other.player.playWhenReady) {

@@ -1,6 +1,7 @@
 import { DictationIngressQueue } from "@stella/contracts/dictation-ingress";
 import { createDictationLevelMeter } from "@stella/contracts/dictation-waveform";
-import { createSpeechTracker, estimateSpoken, type SpokenEstimate } from "@stella/contracts/dictation-estimate";
+import { createSpeechTracker, estimateSpoken, type SpeechTracker, type SpokenEstimate } from "@stella/contracts/dictation-estimate";
+import { HANDS_FREE_SPEECH_TUNING } from "@stella/contracts/dictation-hands-free";
 import { uiState } from "@/platform/ui-state";
 import {
   acquireSharedMicrophone,
@@ -92,6 +93,8 @@ const analyzePcm = (pcm: Int16Array): { rms: number; nonZero: boolean } => {
 const rmsOf = (pcm: Int16Array): number => analyzePcm(pcm).rms;
 
 const NATIVE_ROOM_RMS = 0.02;
+/** How much of the end of the recording `tailText` transcribes on this computer: enough for the closing phrase and the words before it. */
+const TAIL_TEXT_SAMPLES = 4 * TARGET_SAMPLE_RATE;
 
 const retryable = (error: unknown): boolean =>
   !(error instanceof DictationRequestError) ||
@@ -415,6 +418,9 @@ export function disarmBrowserMicrophone(): void {
 }
 
 export class DictationSession {
+  /** `handsFree`: "Hey Stella" started it, and `speechSoFar` tells where it ends. */
+  constructor(private readonly options: { handsFree?: boolean } = {}) {}
+
   private state: DictationSessionState = "idle";
   private capture: CaptureHandle | null = null;
   private live: Promise<void> = Promise.resolve();
@@ -428,6 +434,8 @@ export class DictationSession {
   private recording = new PcmRecording();
   /** Where in the recording someone was speaking, for how long the transcript will be (`spoken`). */
   private speech = createSpeechTracker();
+  /** A hands-free dictation's speech, for its end (`HANDS_FREE_SPEECH_TUNING`). */
+  private endSpeech: SpeechTracker | null = null;
   private transcription: AbortController | null = null;
   private streaming = false;
   private onDevice: OnDeviceDictationStream | null = null;
@@ -454,6 +462,8 @@ export class DictationSession {
    */
   private recordingId = "";
   private failedRecordingId = "";
+  /** The on-device transcript of the recording's end at a pause (`tailText`), by where the speech before the pause ended. */
+  private tailPeek: { speechEndMs: number; text: Promise<string | null> } | null = null;
 
   isActive(): boolean {
     return (
@@ -483,6 +493,8 @@ export class DictationSession {
     this.streaming = false;
     this.recording = new PcmRecording();
     this.speech = createSpeechTracker();
+    this.endSpeech = this.options.handsFree ? createSpeechTracker(HANDS_FREE_SPEECH_TUNING) : null;
+    this.tailPeek = null;
     this.unrouted = [];
     this.meter.reset();
     this.resetStream();
@@ -659,6 +671,36 @@ export class DictationSession {
    */
   spoken(): SpokenEstimate {
     return estimateSpoken(this.speech, this.stream?.progress ?? null, this.ingress?.sentMs);
+  }
+
+  /** Speech so far, for a hands-free dictation's end (`HandsFreeEnd`): ms of audio heard, of speech in it, and where the latest speech ended (-1 before any). */
+  speechSoFar(): { audioMs: number; speechMs: number; lastSpeechEndMs: number } {
+    const speech = this.endSpeech ?? this.speech;
+    return {
+      audioMs: speech.audioMs,
+      speechMs: speech.speechMs(),
+      lastSpeechEndMs: speech.lastSpeechEndMs(),
+    };
+  }
+
+  /**
+   * The words at the end of what was said so far, to hear a closing phrase: the relay's live
+   * transcript, or the on-device transcriber's (on Linux and Windows a transcript of the last
+   * seconds of the recording). Null without one.
+   */
+  async tailText(): Promise<string | null> {
+    if (this.state !== "listening") return null;
+    if (this.onDevice) {
+      // macOS keeps a live transcript to read; Linux and Windows transcribe the end of the recording, once per pause.
+      if (window.desktop?.platform === "darwin") return await this.onDevice.peek(new Int16Array(0));
+      const speechEndMs = this.speechSoFar().lastSpeechEndMs;
+      if (this.tailPeek?.speechEndMs !== speechEndMs) {
+        this.tailPeek = { speechEndMs, text: this.onDevice.peek(this.recording.tail(TAIL_TEXT_SAMPLES)) };
+      }
+      return await this.tailPeek.text;
+    }
+    if (this.stream) return this.stream.partial;
+    return null;
   }
 
   /** Transcribes the recording whose transcription failed again; null when none was kept. */
@@ -882,6 +924,7 @@ export class DictationSession {
   private record(pcm: Int16Array): void {
     this.recording.append(pcm);
     this.speech.push(pcm);
+    this.endSpeech?.push(pcm);
     if (this.unrouted) this.unrouted.push(pcm);
     else this.forward(pcm);
   }

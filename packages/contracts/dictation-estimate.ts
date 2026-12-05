@@ -69,6 +69,8 @@ export type SpeechTracker = {
   readonly voiceNow: boolean;
   /** Milliseconds of the speaker's speech between two points of the recording. */
   speechMs(fromMs?: number, toMs?: number): number;
+  /** Where the speaker's latest stretch of speech ended, in ms of audio; -1 before any. */
+  lastSpeechEndMs(): number;
 };
 
 /**
@@ -169,6 +171,11 @@ export function createSpeechTracker(tuning: SpeechTuning = SPEECH_TUNING): Speec
       const join = Math.round(tuning.joinMs / WINDOW_MS);
       for (let i = windows - 1; i >= Math.max(0, windows - join); i -= 1) if (flags[i]) return true;
       return false;
+    },
+    lastSpeechEndMs() {
+      const flags = judge();
+      for (let i = windows - 1; i >= 0; i -= 1) if (flags[i]) return (i + 1) * WINDOW_MS;
+      return -1;
     },
     speechMs(fromMs = 0, toMs = Infinity) {
       const flags = judge();

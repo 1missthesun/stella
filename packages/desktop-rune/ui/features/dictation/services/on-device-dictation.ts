@@ -113,6 +113,15 @@ export class OnDeviceDictationStream {
     api()?.onDeviceAudio?.({ sessionId: this.sessionId, pcm: exactBuffer(pcm) });
   }
 
+  /** The words at the end of what was said so far: macOS's live partial, or on Linux and Windows a transcript of `tail` (the last seconds of the recording). Null when there's none yet. */
+  async peek(tail: Int16Array): Promise<string | null> {
+    if (!this.ready || this.cancelled) return null;
+    const peek = api()?.onDevicePeek;
+    if (!peek) return null;
+    const result = await peek({ sessionId: this.sessionId, pcm: exactBuffer(tail) }).catch(() => null);
+    return result?.text ?? null;
+  }
+
   async finish(): Promise<OnDeviceTranscript> {
     await this.opened;
     const finish = api()?.onDeviceFinish;

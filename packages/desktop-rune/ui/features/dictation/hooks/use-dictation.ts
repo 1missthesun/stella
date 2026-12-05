@@ -28,6 +28,8 @@ import {
   joinTranscriptOntoBase,
   type VoiceSendTarget,
 } from "@/features/dictation/services/voice-sends";
+import { HandsFreeEnd, handsFreeTarget } from "@/features/dictation/services/hands-free-dictation";
+import { handsFreeMessage } from "@stella/contracts/dictation-hands-free";
 import {
   DICTATION_KEY_SAVED_EVENT,
   requestDictationKey,
@@ -44,7 +46,8 @@ type DictationSurface = {
   isActive: () => boolean;
   canStart: () => boolean;
   hasFocus: () => boolean;
-  toggle: (startId: string) => void;
+  /** `handsFree`: "Hey Stella" (only ever starts; the dictation sends itself). */
+  toggle: (startId: string, request?: { handsFree?: boolean }) => void;
 };
 
 type DictationApi = NonNullable<Window["desktop"]>["dictation"];
@@ -74,7 +77,7 @@ const onToggleEvent = (event: Event): void => {
   const detail = (event as CustomEvent<DictationToggleEventDetail | undefined>).detail;
   const startId = detail?.startId ?? crypto.randomUUID();
   const surface = surfaceForShortcut(detail?.scope ?? DEFAULT_DICTATION_SCOPE);
-  if (surface) surface.toggle(startId);
+  if (surface) surface.toggle(startId, { handsFree: detail?.handsFree === true });
   else discardNativeCapture(startId);
 };
 
@@ -166,6 +169,9 @@ export const useDictation = ({
   onSendVoiceRef.current = onSendVoice;
   /** Sessions handed to a voice bubble: what they do next is no longer this composer's. */
   const handedOffRef = useRef(new WeakSet<DictationSession>());
+  /** Dictations "Hey Stella" started, each watched for its end (`HandsFreeEnd`). */
+  const handsFreeRef = useRef(new WeakMap<DictationSession, HandsFreeEnd>());
+  const commitAndSendRef = useRef<() => void>(() => undefined);
   const commitOnShortcutStopRef = useRef(commitOnShortcutStop);
   const stateRef = useRef<DictationSessionState>("idle");
   const disabledRef = useRef(disabled);
@@ -234,6 +240,7 @@ export const useDictation = ({
     if (pendingStartRef.current) pendingStartRef.current.stopRequested = true;
     const session = sessionRef.current;
     if (!session) return;
+    handsFreeRef.current.get(session)?.stop();
     setShowControls(false);
     setShowRecordingBar(false);
     void session.cancel().catch((err: Error) => {
@@ -265,7 +272,7 @@ export const useDictation = ({
   }, [t]);
 
   const start = useCallback(
-    async (source: "button" | "shortcut", captureId: string) => {
+    async (source: "button" | "shortcut", captureId: string, options: { handsFree?: boolean } = {}) => {
       if (sessionRef.current || pendingStartRef.current || disabled) {
         discardNativeCapture(captureId);
         return;
@@ -302,11 +309,22 @@ export const useDictation = ({
           void ensureDictationSuperFastWarm().catch(() => undefined);
         }
       }
-      const session = new DictationSession();
+      const session = new DictationSession({ handsFree: options.handsFree });
       sessionRef.current = session;
+      const handsFree = options.handsFree
+        ? new HandsFreeEnd(session, {
+            end: () => {
+              if (sessionRef.current === session) commitAndSendRef.current();
+            },
+            nothingSaid: () => {
+              if (sessionRef.current === session) cancel();
+            },
+          })
+        : null;
+      if (handsFree) handsFreeRef.current.set(session, handsFree);
       setError(null);
       setElapsedMs(0);
-      setShowControls(source === "button");
+      setShowControls(source === "button" || handsFree !== null);
       setShowRecordingBar(true);
 
       try {
@@ -316,6 +334,9 @@ export const useDictation = ({
             setState(next);
             if (next === "listening") {
               dictationApiOf(apiRef)?.playSound({ sound: "startRecording" });
+              handsFree?.start();
+            } else if (next !== "starting") {
+              handsFree?.stop();
             }
             dictationApiOf(apiRef)?.activeChanged({
               active: next !== "idle" && next !== "error",
@@ -356,9 +377,12 @@ export const useDictation = ({
             }
           },
           onFinalTranscript: (transcript) => {
-            setMessageRef.current((current) =>
-              joinTranscriptOntoBase(current, transcript),
-            );
+            const text = handsFree ? handsFreeMessage(transcript) : transcript;
+            if (text) {
+              setMessageRef.current((current) =>
+                joinTranscriptOntoBase(current, text),
+              );
+            }
             onTranscriptCommittedRef.current?.();
           },
         }, { route, captureId });
@@ -373,7 +397,7 @@ export const useDictation = ({
         setShowRecordingBar(false);
       }
     },
-    [disabled, fireCommitIfPending, showNeedsKey, t],
+    [cancel, disabled, fireCommitIfPending, showNeedsKey, t],
   );
 
   useEffect(() => {
@@ -446,8 +470,11 @@ export const useDictation = ({
     const current = stateRef.current;
     if (!session || pendingStartRef.current) return false;
     if (current !== "starting" && current !== "listening" && current !== "transcribing") return false;
-    const target = onSendVoiceRef.current?.(session.spoken());
-    if (!target) return false;
+    const sent = onSendVoiceRef.current?.(session.spoken());
+    if (!sent) return false;
+    const handsFree = handsFreeRef.current.get(session);
+    handsFree?.stop();
+    const target = handsFree ? handsFreeTarget(sent) : sent;
     handedOffRef.current.add(session);
     let settled = false;
     session.handOff({
@@ -507,6 +534,7 @@ export const useDictation = ({
     }
     onCommitRef.current?.();
   }, [handOffToVoiceBubble, stop]);
+  commitAndSendRef.current = commitAndSend;
 
   useEffect(
     () =>
@@ -522,8 +550,18 @@ export const useDictation = ({
           return Boolean(element?.checkVisibility() && !element.closest("[inert]"));
         },
         hasFocus: () => surfaceRef?.current?.contains(document.activeElement) === true,
-        toggle: (startId) => {
+        toggle: (startId, request) => {
           const current = stateRef.current;
+          if (request?.handsFree) {
+            if (current === "idle" || current === "error") {
+              sendAfterCommitRef.current = false;
+              setSendPending(false);
+              void start("shortcut", startId, { handsFree: true });
+            } else {
+              discardNativeCapture(startId);
+            }
+            return;
+          }
           if (current === "starting" || current === "listening") {
             discardNativeCapture(startId);
             sendAfterCommitRef.current = commitOnShortcutStopRef.current;
@@ -550,6 +588,7 @@ export const useDictation = ({
       if (pendingStartRef.current) pendingStartRef.current.stopRequested = true;
       const session = sessionRef.current;
       if (session) {
+        handsFreeRef.current.get(session)?.stop();
         dictationApiOf(apiRef)?.activeChanged({ active: false });
         void session.cancel().catch(() => undefined);
         sessionRef.current = null;

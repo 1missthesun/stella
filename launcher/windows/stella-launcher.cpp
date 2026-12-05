@@ -1248,6 +1248,8 @@ static const unsigned char kP256SpkiPrefix[] = {0x30, 0x59, 0x30, 0x13, 0x06, 0x
                                                 0x06, 0x08, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07, 0x03, 0x42, 0x00};
 static const unsigned char kP256CurveOidDer[] = {0x06, 0x08, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07};
 
+static const char kSigningKeyEntropy[] = "stella-launcher-tree-signing";
+
 class TreeSigner {
 public:
     TreeSigner() {
@@ -1339,8 +1341,7 @@ private:
     }
 
     void loadOrCreateProtectedKey() {
-        static const char kEntropy[] = "stella-launcher-tree-signing";
-        DATA_BLOB entropy = {(DWORD)strlen(kEntropy), (BYTE *)kEntropy};
+        DATA_BLOB entropy = {(DWORD)strlen(kSigningKeyEntropy), (BYTE *)kSigningKeyEntropy};
         string stored;
         if (readFile(P.signingKey(), stored)) {
             DATA_BLOB in = {(DWORD)stored.size(), (BYTE *)stored.data()}, out = {0, nullptr};
@@ -6666,13 +6667,39 @@ static void resetInstallState() {
     S.save();
 }
 
+// The DPAPI-protected signing key is there but this Windows account can't unlock it (launcher data
+// restored into another account, or its DPAPI keys lost to a password reset): every start fails on it.
+static bool signingKeyLocked() {
+    if (!trim(utf8(envVar(L"STELLA_LAUNCHER_KEY_FILE"))).empty()) return false;
+    string stored;
+    if (!readFile(P.signingKey(), stored)) return false;
+    DATA_BLOB entropy = {(DWORD)strlen(kSigningKeyEntropy), (BYTE *)kSigningKeyEntropy};
+    DATA_BLOB in = {(DWORD)stored.size(), (BYTE *)stored.data()}, out = {0, nullptr};
+    if (CryptUnprotectData(&in, nullptr, &entropy, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &out)) {
+        SecureZeroMemory(out.pbData, out.cbData);
+        LocalFree(out.pbData);
+        return false;
+    }
+    LOG("signing: the signing key can't be unlocked here (error %lu)", GetLastError());
+    return true;
+}
+
 static void reinstall() {
     if (hydrationRunning()) fail("Stella is still finishing setup. Try again once it has finished.");
+    const wstring stamp = std::to_wstring((long long)time(nullptr));
     if (exists(P.app())) {
-        wstring aside = P.installRoot() + L"\\app.previous-" + std::to_wstring((long long)time(nullptr));
+        wstring aside = P.installRoot() + L"\\app.previous-" + stamp;
         if (!MoveFileExW(P.app().c_str(), aside.c_str(), 0))
             fail(format("could not move the old checkout aside (error %lu)", GetLastError()));
         LOG("recovery: moved the old checkout to %s", utf8(aside).c_str());
+    }
+    // A signing key this account can't unlock would stop the clean install too. It goes aside with
+    // the old checkout, and the new install gets a new key: the old checkout is never trusted with it.
+    if (!gSigner && signingKeyLocked()) {
+        wstring keyAside = P.signingKey() + L".previous-" + stamp;
+        if (!MoveFileExW(P.signingKey().c_str(), keyAside.c_str(), 0))
+            fail(format("could not move the signing key aside (error %lu)", GetLastError()));
+        LOG("recovery: moved the signing key this account can't unlock to %s", utf8(keyAside).c_str());
     }
     // Let the normal first-install path select the bundle rather than fetching
     // a new checkout here. The previous checkout is still beside the new one.

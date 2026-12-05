@@ -671,8 +671,10 @@ final class Launcher {
             try? fm.removeItem(at: gitDir)
         }
         let firstInstall = !fm.fileExists(atPath: gitDir.path)
-        // A first install, or trying one again after it failed: counted until Stella is ready.
-        if firstInstall && (!fm.fileExists(atPath: paths.app.path) || setup.installFailed) {
+        // A first install, trying one again after it failed, or starting again from its bundle before Stella
+        // was ever ready from it (the last start stopped or failed first): counted until Stella is ready.
+        let bundleBeforeReady = state.current.bundleCommit != nil && state.current.bundleReadyAt == nil
+        if firstInstall && (!fm.fileExists(atPath: paths.app.path) || setup.installFailed || bundleBeforeReady) {
             setup.begin(.install, step: "bootstrap")
         }
         if firstInstall {
@@ -1175,6 +1177,7 @@ final class Launcher {
             $0.bundleCommit = nil
             $0.bundleHistory = nil
             $0.bundleHistorySha256 = nil
+            $0.bundleReadyAt = nil
         }
         placed = false
         hydrationSigned = true
@@ -1418,20 +1421,18 @@ final class Launcher {
         let spawnedHead = bundleStage ? "" : (try? git?.run(["rev-parse", "HEAD"], cwd: paths.app)) ?? ""
         // Its commit, marked known-good once it has run stable.
         let spawnedBundle = bundleStage ? state.current.bundleCommit : nil
-        if setup.active(.install) {
-            var release: String?
-            if options.source == nil, options.backend == nil, paths.server == nil {
-                if bundleStage && setupPublishedBundle { release = state.current.bundleCommit }
-                else if let git, !spawnedHead.isEmpty,
-                        refCommit(git, "refs/remotes/\(Pins.upstreamRemoteName)/\(Pins.upstreamBranch)") == spawnedHead {
-                    release = spawnedHead
-                }
+        // Every start's ending is kept (a first install's and any other start's counts carry it, and a version
+        // Stella goes back from, returnToKnownGood). Only a published version is named: the release and its engine
+        // pin, for a start of the published channel's own commit; else "other".
+        var release: String?
+        if options.source == nil, options.backend == nil, paths.server == nil {
+            if bundleStage && setupPublishedBundle { release = state.current.bundleCommit }
+            else if let git, !spawnedHead.isEmpty,
+                    refCommit(git, "refs/remotes/\(Pins.upstreamRemoteName)/\(Pins.upstreamBranch)") == spawnedHead {
+                release = spawnedHead
             }
-            setupStartup = SetupStartup(appRelease: release, engineVersion: engine.map { release == nil ? "other" : $0.version })
-        } else {
-            // Every start's ending is kept too: a version Stella goes back from carries it (returnToKnownGood).
-            setupStartup = SetupStartup(appRelease: nil, engineVersion: engine?.version)
         }
+        setupStartup = SetupStartup(appRelease: release, engineVersion: engine.map { release == nil ? "other" : $0.version })
         setupStartup?.head = spawnedHead
         let countsStart = !setup.active(.install)
         let startVersion = SetupReport.startVersion(commit: spawnedHead.isEmpty ? spawnedBundle ?? "" : spawnedHead,
@@ -1462,12 +1463,12 @@ final class Launcher {
             }
         } catch {
             setupStartup?.termination = "spawn-failed"
-            if countsStart { setup.beginStart(version: startVersion) }
+            if countsStart { setup.beginStart(version: startVersion, readyFile: paths.startReadyFile) }
             return .failed("Stella could not be started: \(error)", [])
         }
         setupStartup?.spawned()
         if countsStart {
-            setup.beginStart(version: startVersion)
+            setup.beginStart(version: startVersion, readyFile: paths.startReadyFile)
             process.after(SetupReport.startTouchSeconds, "start-touch")
         }
         current = process
@@ -1518,8 +1519,17 @@ final class Launcher {
                         setup.end(.install, "done")
                         setup.flushLater()
                     }
-                    setup.startReady(version: startVersion)
-                    if bundleStage { startHydration() }
+                    setup.startReady(version: startVersion, readyFile: paths.startReadyFile)
+                    if bundleStage {
+                        if state.current.bundleCommit != nil && state.current.bundleReadyAt == nil {
+                            state.update(paths) {
+                                if $0.bundleCommit != nil && $0.bundleReadyAt == nil {
+                                    $0.bundleReadyAt = ISO8601DateFormatter().string(from: Date())
+                                }
+                            }
+                        }
+                        startHydration()
+                    }
                     hold.hide(after: 0.25)
                     ui.update(show: .hide) {
                         $0.phase = .running
@@ -1552,6 +1562,8 @@ final class Launcher {
                     if (message["expected"] as? Bool) == true { expectedExit = true }
                     log("supervisor: \(child) is exiting with \(code)")
                     process.after(10, "exit-grace")
+                    // A launch handed to the Stella already running, or an update's restart: meant, not counted.
+                    if expectedExit || code == Launcher.relaunchExitCode { setup.end(.start, nil) }
                 case "failed":
                     let reason = (message["reason"] as? String) ?? "unknown"
                     log("supervisor: \(child) reported failure: \(reason)")
@@ -1571,7 +1583,8 @@ final class Launcher {
                     // launcher is stopped meanwhile is counted with about how long it waited.
                     setup.touch(.start)
                     process.after(SetupReport.startTouchSeconds, "start-touch")
-                case "ready-timeout" where readyAt == nil && pending == nil:
+                // Not once Stella announced its exit: that run ends as it says (exit-grace bounds it).
+                case "ready-timeout" where readyAt == nil && pending == nil && announcedExit == nil:
                     log("supervisor: no ready within \(Int(options.readyTimeout))s")
                     setupStartup?.termination = "timeout"
                     pending = ("Stella didn't finish starting within \(Int(options.readyTimeout)) seconds.", process.output.lastLines)

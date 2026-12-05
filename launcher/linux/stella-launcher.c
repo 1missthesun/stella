@@ -599,6 +599,9 @@ typedef struct {
     /* The manifest's `history` for that commit (a git pack on the CDN), if it has one. */
     char *bundle_history_url;
     char *bundle_history_sha256;
+    /* When Stella first came up from that bundle: until then a start from it is still the first
+     * install, counted as one (an earlier start stopped or failed before it was ready). */
+    char *bundle_ready_at;
 } State;
 
 static State S;
@@ -670,6 +673,7 @@ static void state_load(void) {
         if ((v = mj_get_string(json, "installedAt"))) S.installed_at = xstrdup(v);
         if ((v = mj_get_string(json, "keyStore"))) S.key_store = xstrdup(v);
         if ((v = mj_get_string(json, "bundleCommit"))) S.bundle_commit = xstrdup(v);
+        if ((v = mj_get_string(json, "bundleReadyAt"))) S.bundle_ready_at = xstrdup(v);
         if ((v = mj_get_string(json, "bundleHistory"))) S.bundle_history_url = xstrdup(v);
         if ((v = mj_get_string(json, "bundleHistorySha256"))) S.bundle_history_sha256 = xstrdup(v);
     }
@@ -678,10 +682,10 @@ static void state_load(void) {
 }
 
 static void state_save(void) {
-    const char *names[] = {"bunLockHash", "bundleCommit", "bundleHistory", "bundleHistorySha256",
+    const char *names[] = {"bunLockHash", "bundleCommit", "bundleHistory", "bundleHistorySha256", "bundleReadyAt",
                            "installedAt", "keyStore", "preparedHead"};
     const char *values[] = {S.bun_lock_hash, S.bundle_commit, S.bundle_history_url, S.bundle_history_sha256,
-                            S.installed_at, S.key_store, S.prepared_head};
+                            S.bundle_ready_at, S.installed_at, S.key_store, S.prepared_head};
     char *out;
     int first = 1;
     size_t i;
@@ -715,6 +719,7 @@ static void state_reset_install(void) {
     free(S.bundle_commit);
     free(S.bundle_history_url);
     free(S.bundle_history_sha256);
+    free(S.bundle_ready_at);
     memset(&S, 0, sizeof(S));
     S.key_store = key_store;
     S.installed_at = iso_now();
@@ -5212,6 +5217,37 @@ static void setup_start_ready(const char *version);
 static void setup_start_unready(const Outcome *result, int shutdown_requested);
 static void setup_stage_touch(int stage);
 
+/* An exit Stella announced on its channel that wasn't read before the exit was seen: its code, and
+ * whether it was meant. 1 when there was one. */
+static int late_exit_notice(Electron *e, int *code, int *expected) {
+    char buf[4096];
+    ssize_t n;
+    size_t off = 0;
+    int found = 0;
+    if (e->chan < 0) return 0;
+    fcntl(e->chan, F_SETFL, O_NONBLOCK);
+    while ((n = read(e->chan, buf, sizeof(buf))) > 0 || (n < 0 && errno == EINTR))
+        if (n > 0) append_buf(&e->chan_buf, &e->chan_len, buf, (size_t)n);
+    while (e->chan_buf && off < e->chan_len) {
+        char *nl = memchr(e->chan_buf + off, '\n', e->chan_len - off);
+        size_t len = nl ? (size_t)(nl - (e->chan_buf + off)) : e->chan_len - off;
+        mj_value *msg = mj_parse(e->chan_buf + off, len);
+        const char *op = mj_get_string(msg, "op");
+        if (op && !strcmp(op, "exiting")) {
+            double c = 0;
+            const mj_value *meant = mj_get(msg, "expected");
+            mj_get_number(msg, "code", &c);
+            *code = (int)c;
+            if (meant && meant->type == MJ_BOOL && meant->boolean) *expected = 1;
+            found = 1;
+        }
+        mj_free(msg);
+        off += len + 1;
+    }
+    e->chan_len = 0;
+    return found;
+}
+
 static Outcome supervise(const char *electron_bin) {
     Outcome result;
     Electron *e;
@@ -5237,7 +5273,10 @@ static Outcome supervise(const char *electron_bin) {
     /* A first install runs its app bundle before hydration gives it a checkout: that commit is
      * the one to mark known-good once it has run stable. */
     spawned_bundle = g_bundle_stage && S.bundle_commit ? xstrdup(S.bundle_commit) : NULL;
-    if (setup_active(SETUP_INSTALL)) {
+    {
+        /* Every start's ending is kept (a first install's and any other start's counts carry it, and a
+         * version Stella goes back from, return_to_known_good). Only a published version is named: the
+         * release and its engine pin, for a start of the published channel's own commit; else "other". */
         int published_channel = !O.source && !O.backend && !g_server;
         char *published = published_channel && !g_bundle_stage && *spawned_head
                               ? GIT("rev-parse", "--verify", PUBLISHED_REF "^{commit}") : NULL;
@@ -5249,10 +5288,6 @@ static Outcome supervise(const char *electron_bin) {
         }
         setup_startup_begin(&g_setup_startup, release, rune ? (release && g_engine_version ? g_engine_version : "other") : NULL);
         free(published);
-    } else {
-        /* Every start's ending is kept too: a version Stella goes back from carries it (return_to_known_good). */
-        int rune = g_engine_bin && !strcmp(electron_bin, g_engine_bin);
-        setup_startup_begin(&g_setup_startup, NULL, rune ? (g_engine_version ? g_engine_version : "other") : NULL);
     }
     setup_startup_head(&g_setup_startup, spawned_head);
     counts_start = !setup_active(SETUP_INSTALL);
@@ -5342,7 +5377,17 @@ static Outcome supervise(const char *electron_bin) {
                                 setup_counts_flush_later();
                             }
                             setup_start_ready(start_version);
-                            if (g_bundle_stage) hydrate_start();
+                            if (g_bundle_stage) {
+                                int first = 0;
+                                pthread_mutex_lock(&state_lock);
+                                if (S.bundle_commit && !S.bundle_ready_at) {
+                                    S.bundle_ready_at = iso_now();
+                                    first = 1;
+                                }
+                                pthread_mutex_unlock(&state_lock);
+                                if (first) state_save();
+                                hydrate_start();
+                            }
                             timers[T_STABLE] = ready_at + O.stable_seconds;
                             ui_set(PHASE_RUNNING, NULL);
                             if (O.self_test && g_ui && O.capture_dir) {
@@ -5380,6 +5425,8 @@ static Outcome supervise(const char *electron_bin) {
                         announced_code = (int)code;
                         LOG("supervisor: %s is exiting with %d", child, announced_code);
                         timers[T_EXIT_GRACE] = now_seconds() + 10;
+                        /* A launch handed to the Stella already running, or an update's restart: meant, not counted. */
+                        if (expected_exit || announced_code == RELAUNCH_EXIT_CODE) setup_end(SETUP_START, NULL, NULL);
                     } else if (op && !strcmp(op, "failed")) {
                         const char *reason = mj_get_string(msg, "reason");
                         LOG("supervisor: %s reported failure: %s", child, reason ? reason : "unknown");
@@ -5440,7 +5487,8 @@ static Outcome supervise(const char *electron_bin) {
             timers[i] = 0;
             switch (i) {
             case T_READY_TIMEOUT:
-                if (ready_at == 0 && !pending_reason) {
+                /* Not once Stella announced its exit: that run ends as it says (T_EXIT_GRACE bounds it). */
+                if (ready_at == 0 && !pending_reason && !announced) {
                     LOG("supervisor: no ready within %ds", (int)O.ready_timeout);
                     g_setup_startup.termination = "timeout";
                     pending_reason = xasprintf("Stella didn't finish starting within %d seconds.", (int)O.ready_timeout);
@@ -5508,6 +5556,11 @@ static Outcome supervise(const char *electron_bin) {
                 while ((n = read(e->out, buf, sizeof(buf))) > 0 || (n < 0 && errno == EINTR))
                     if (n > 0) output_append(e, buf, (size_t)n);
                 if (n < 0) LOG("supervisor: %s's output pipe is still held open by processes it started", child);
+            }
+            /* The exit can be seen before its announcement on the channel was read. */
+            if (!announced && late_exit_notice(e, &announced_code, &expected_exit)) {
+                announced = 1;
+                LOG("supervisor: %s announced its exit with %d as it exited", child, announced_code);
             }
         }
     }
@@ -7450,10 +7503,15 @@ static void setup_stage_touch(int stage) {
 
 /* ---- A start that doesn't reach the window (setup_report.h) ---- */
 
-static char *setup_start_ready_file(void) { return xasprintf("%s/" SETUP_START_READY_FILE, P.root); }
+/* Per install (the default one, or a self-hosted server's): each has its own versions. */
+static char *setup_start_ready_file(void) { return xasprintf("%s/" SETUP_START_READY_FILE, P.install_root); }
 
+/* Only while counts may be made: off (or not sure), not even its stage file is written. */
 static void setup_start_begin(const char *version) {
-    char *file = setup_start_ready_file(), *ready = read_file(file, NULL);
+    char *file, *ready;
+    if (!setup_counts_noted(setup_counts_state())) return;
+    file = setup_start_ready_file();
+    ready = read_file(file, NULL);
     setup_begin(SETUP_START, setup_start_kind(ready, version));
     free(ready);
     free(file);
@@ -7467,13 +7525,14 @@ static void setup_start_ready(const char *version) {
     pthread_mutex_lock(&setup_lock);
     after_update = g_setup[SETUP_START].active && !strcmp(g_setup[SETUP_START].step, "after_update");
     pthread_mutex_unlock(&setup_lock);
-    setup_end(SETUP_START, after_update ? "done" : NULL, NULL);
     const char *kind = setup_start_kind(ready, version);
+    /* Before its done is counted: a launcher stopped in between never counts a second one. */
     if (!kind || strcmp(kind, "ordinary")) {
         line = xasprintf("%s\n", version);
         if (write_file_atomic(file, line, strlen(line), 0644) != 0) LOG("counts: could not save which version reached ready");
         free(line);
     }
+    setup_end(SETUP_START, after_update ? "done" : NULL, NULL);
     free(ready);
     free(file);
 }
@@ -7948,7 +8007,8 @@ static int hydrate(int rune) {
     free(S.bundle_commit);
     free(S.bundle_history_url);
     free(S.bundle_history_sha256);
-    S.bundle_commit = S.bundle_history_url = S.bundle_history_sha256 = NULL;
+    free(S.bundle_ready_at);
+    S.bundle_commit = S.bundle_history_url = S.bundle_history_sha256 = S.bundle_ready_at = NULL;
     pthread_mutex_unlock(&state_lock);
     state_save();
     placed = 0;
@@ -8132,8 +8192,16 @@ static char *prepare_for_launch_steps(void) {
         LOG("hydrate: an earlier hydration stopped before signing its checkout; hydrating again");
         remove_tree(git_dir);
     }
-    /* A first install, or trying one again after it failed: counted until Stella is ready. */
-    if (!file_exists(git_dir) && (!file_exists(P.app) || g_install_failed)) setup_begin(SETUP_INSTALL, "bootstrap");
+    /* A first install, trying one again after it failed, or starting again from its bundle before
+     * Stella was ever ready from it (the last start stopped or failed first): counted until ready. */
+    {
+        int bundle_before_ready;
+        pthread_mutex_lock(&state_lock);
+        bundle_before_ready = S.bundle_commit && !S.bundle_ready_at;
+        pthread_mutex_unlock(&state_lock);
+        if (!file_exists(git_dir) && (!file_exists(P.app) || g_install_failed || bundle_before_ready))
+            setup_begin(SETUP_INSTALL, "bootstrap");
+    }
     if (!file_exists(git_dir) && !file_exists(P.app) && !electron_forced()) {
         /* A first install: from the app bundle when there is one. */
         const char *manifest = getenv("STELLA_LAUNCHER_BUNDLE_MANIFEST");

@@ -37,6 +37,8 @@ struct LauncherPaths {
     var installLog: URL { logs.appendingPathComponent("install.log") }
     var signingPub: URL { root.appendingPathComponent("signing.pub") }
     var stateFile: URL { installRoot.appendingPathComponent("launcher-state.json") }
+    /// The version the last start that reached ready ran, per install (SETUP_START_READY_FILE).
+    var startReadyFile: URL { installRoot.appendingPathComponent("start-ready") }
     var lockFile: URL { root.appendingPathComponent("launcher.lock") }
     var isolatedUserData: URL { root.appendingPathComponent("user-data") }
     var isolatedHome: URL { root.appendingPathComponent("stella-home") }
@@ -870,6 +872,9 @@ struct LauncherState: Codable {
     /// The manifest's `history` for that commit (a git pack on the CDN), if it has one.
     var bundleHistory: String?
     var bundleHistorySha256: String?
+    /// When Stella first came up from that bundle: until then a start from it is still the first install,
+    /// counted as one (an earlier start stopped or failed before it was ready).
+    var bundleReadyAt: String?
 
     static func load(_ paths: LauncherPaths) -> LauncherState {
         guard let data = try? Data(contentsOf: paths.stateFile),

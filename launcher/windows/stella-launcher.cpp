@@ -6119,6 +6119,7 @@ public:
         if (pipe_ == INVALID_HANDLE_VALUE) fail(format("could not create the launcher pipe (error %lu)", GetLastError()));
         writeEvent_ = CreateEventW(nullptr, TRUE, FALSE, nullptr);
         stopEvent_ = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        channelDone_ = CreateEventW(nullptr, TRUE, FALSE, nullptr);
 
         SECURITY_ATTRIBUTES sa = {sizeof(sa), nullptr, TRUE};
         HANDLE outRead = nullptr, outWrite = nullptr;
@@ -6163,9 +6164,14 @@ public:
             while (ReadFile(outRead, buf, sizeof(buf), &n, nullptr) && n > 0) capture->append(buf, n);
             CloseHandle(outRead);
         }).detach();
-        threads_.emplace_back([this]() { readChannel(); });
+        threads_.emplace_back([this]() {
+            readChannel();
+            SetEvent(channelDone_);
+        });
         threads_.emplace_back([this]() {
             WaitForSingleObject(process_, INFINITE);
+            // The exit waits (briefly) for the channel's last lines: an announced exit is read before the exit.
+            WaitForSingleObject(channelDone_, 1000);
             DWORD code = 0;
             GetExitCodeProcess(process_, &code);
             {
@@ -6183,6 +6189,7 @@ public:
             if (t.joinable()) t.join();
         CloseHandle(pipe_);
         CloseHandle(writeEvent_);
+        CloseHandle(channelDone_);
         CloseHandle(stopEvent_);
         CloseHandle(process_);
     }
@@ -6226,7 +6233,8 @@ public:
 
 private:
     wstring pipeName_;
-    HANDLE pipe_ = INVALID_HANDLE_VALUE, process_ = nullptr, writeEvent_ = nullptr, stopEvent_ = nullptr;
+    HANDLE pipe_ = INVALID_HANDLE_VALUE, process_ = nullptr, writeEvent_ = nullptr, stopEvent_ = nullptr,
+           channelDone_ = nullptr;
     DWORD pid_ = 0;
     bool engine_ = false;
     std::mutex writeLock_, exitLock_;
@@ -6443,7 +6451,10 @@ static Outcome superviseRun(const wstring &electron) {
         std::lock_guard<std::recursive_mutex> lock(gStateLock);
         spawnedBundle = S.bundleCommit;
     }
-    if (setupActive(0)) {
+    {
+        // Every start's ending is kept (a first install's and any other start's counts carry it, and a version
+        // Stella goes back from, returnToKnownGood). Only a published version is named: the release and its
+        // engine pin, for a start of the published channel's own commit; else "other".
         string release;
         if (O.source.empty() && !O.backendOverride && !O.backendArg && !gHasServer) {
             if (gBundleStage && gSetupPublishedBundle) {
@@ -6459,9 +6470,6 @@ static Outcome superviseRun(const wstring &electron) {
         }
         setup_startup_begin(&gSetupStartup, release.c_str(),
                             isEngine(electron) ? (release.empty() ? "other" : gEngineVersion.c_str()) : nullptr);
-    } else {
-        // Every start's ending is kept too: a version Stella goes back from carries it (returnToKnownGood).
-        setup_startup_begin(&gSetupStartup, "", isEngine(electron) ? gEngineVersion.c_str() : nullptr);
     }
     setup_startup_head(&gSetupStartup, spawnedHead.c_str());
     const bool countsStart = !setupActive(SetupInstall);
@@ -6567,6 +6575,8 @@ static Outcome superviseRun(const wstring &electron) {
                 announcedCode = (DWORD)code;
                 LOG("supervisor: %s is exiting with %lu", child, announcedCode);
                 process->events.after(10, "exit-grace");
+                // A launch handed to the Stella already running, or an update's restart: meant, not counted.
+                if (expectedExit || announcedCode == kRelaunchExitCode) setupEnd(SetupStart, nullptr, string());
             } else if (op && !strcmp(op, "profile-in-use")) {
                 const char *reason = mj_get_string(message, "reason");
                 LOG("supervisor: %s found another Stella in this profile that doesn't answer", child);
@@ -6599,7 +6609,8 @@ static Outcome superviseRun(const wstring &electron) {
                 // launcher is stopped meanwhile is counted with about how long it waited.
                 setupStageTouch(SetupStart);
                 process->events.after(SETUP_START_TOUCH_SECONDS, "start-touch");
-            } else if (name == "ready-timeout" && !ready && !pending) {
+            } else if (name == "ready-timeout" && !ready && !pending && !announced) {
+                // (Not once Stella announced its exit: that run ends as it says, exit-grace bounds it.)
                 LOG("supervisor: no ready within %ds", (int)O.readyTimeout);
                 gSetupStartup.termination = "timeout";
                 pending = true;
@@ -7646,14 +7657,17 @@ static void setupEnd(int stage, const char *outcome, const string &failure = str
 
 // ---- A start that doesn't reach the window (setup_report.h) ----
 
-static wstring setupStartReadyFile() { return P.root + L"\\" + wide(SETUP_START_READY_FILE); }
+// Per install (the default one, or a self-hosted server's): each has its own versions.
+static wstring setupStartReadyFile() { return P.installRoot() + L"\\" + wide(SETUP_START_READY_FILE); }
 
 static const char *setupStartKind(const string &version, string &ready) {
     if (!readFile(setupStartReadyFile(), ready)) return nullptr;
     return setup_start_kind(ready.c_str(), version.c_str());
 }
 
+// Only while counts may be made: off (or not sure), not even its stage file is written.
 static void setupStartBegin(const string &version) {
+    if (!setupCountsNoted(setupCountsState())) return;
     string ready;
     setupBegin(SetupStart, setupStartKind(version, ready));
 }
@@ -7666,11 +7680,12 @@ static void setupStartReady(const string &version) {
         std::lock_guard<std::mutex> lock(gSetupLock);
         afterUpdate = gSetup[SetupStart].active && gSetup[SetupStart].step == "after_update";
     }
-    setupEnd(SetupStart, afterUpdate ? "done" : nullptr, string());
     string ready;
     const char *kind = setupStartKind(version, ready);
+    // Before its done is counted: a launcher stopped in between never counts a second one.
     if ((!kind || strcmp(kind, "ordinary")) && !writeFileAtomic(setupStartReadyFile(), version + "\n"))
         LOG("counts: could not save which version reached ready");
+    setupEnd(SetupStart, afterUpdate ? "done" : nullptr, string());
 }
 
 // At start: a stage file left by an earlier launcher is a stage it never finished, unless

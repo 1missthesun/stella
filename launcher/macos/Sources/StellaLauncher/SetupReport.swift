@@ -537,35 +537,39 @@ final class SetupReport {
     // ---- A start that doesn't reach the window (launcher/common/setup_report.h has the rules) ----
 
     static let startTouchSeconds: TimeInterval = 5
-    private var startReadyFile: URL { root.appendingPathComponent("start-ready") }
-
     /// The version a start runs: its commit (or app bundle's) and its engine.
     static func startVersion(commit: String, engine: String?) -> String {
         "\(commit.prefix(80)) \((engine ?? "electron").prefix(40))"
     }
 
-    /// The start's kind (SETUP_START_KINDS); nil when no start has reached ready since start-ready was kept.
-    private func startKind(_ version: String) -> String? {
-        guard let text = try? String(contentsOf: startReadyFile, encoding: .utf8) else { return nil }
+    /// The start's kind (SETUP_START_KINDS) from readyFile (per install: LauncherPaths.startReadyFile); nil when no
+    /// start has reached ready since it was kept.
+    private func startKind(_ version: String, _ readyFile: URL) -> String? {
+        guard let text = try? String(contentsOf: readyFile, encoding: .utf8) else { return nil }
         let ready = text.trimmingCharacters(in: .newlines)
         if ready.isEmpty { return nil }
         return ready == version ? "ordinary" : "after_update"
     }
 
-    func beginStart(version: String) { begin(.start, step: startKind(version) ?? "other") }
+    /// Only while counts may be made: off (or not sure), not even its stage file is written.
+    func beginStart(version: String, readyFile: URL) {
+        guard countsState.noted else { return }
+        begin(.start, step: startKind(version, readyFile) ?? "other")
+    }
 
     /// Stella is ready: the start ends (counted only as the first start of a version after an update), and its
     /// version is the one the next start compares with.
-    func startReady(version: String) {
+    func startReady(version: String, readyFile: URL) {
         lock.lock()
         let afterUpdate = runs[.start]?.step == "after_update"
         lock.unlock()
-        end(.start, afterUpdate ? "done" : nil)
-        if startKind(version) != "ordinary" {
-            do { try (version + "\n").write(to: startReadyFile, atomically: true, encoding: .utf8) } catch {
+        // Before its done is counted: a launcher stopped in between never counts a second one.
+        if startKind(version, readyFile) != "ordinary" {
+            do { try (version + "\n").write(to: readyFile, atomically: true, encoding: .utf8) } catch {
                 log("counts: could not save which version reached ready")
             }
         }
+        end(.start, afterUpdate ? "done" : nil)
     }
 
     /// At start: a stage file left by an earlier launcher is a stage it never finished, unless its ending

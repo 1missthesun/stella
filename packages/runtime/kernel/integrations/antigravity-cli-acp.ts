@@ -200,6 +200,8 @@ type Proc = {
   idle?: () => void;
   networkLost?: { at: number; quietSince: number; cancelCheck: () => void };
   exited: boolean;
+  /** Set once kill has closed its MCP host and, if it was still running, asked it to stop. */
+  closed?: boolean;
   stderr: string;
   context?: { used: number; size: number };
 };
@@ -280,6 +282,8 @@ const resultText = (update: Record<string, any>): string => {
 
 export const createAntigravityCliRuntime = (config: AntigravityCliConfig) => {
   const procs = new Map<string, Proc>();
+  /** Processes kill asked to stop that have not exited yet (e.g. a start that timed out). */
+  const stopping = new Set<Proc>();
   /** Conversation copies made for a session key, waiting for its turn's process. */
   const forks = new Map<string, { sessionId: string; home: string }>();
   const profile = createAntigravityProfile(config.home);
@@ -319,17 +323,27 @@ export const createAntigravityCliRuntime = (config: AntigravityCliConfig) => {
     }
     networkKept(proc);
     proc.idle?.();
-    proc.mcp.server.close();
-    void rm(proc.mcp.socketPath, { force: true }).catch(() => undefined);
-    void proc.mcp.host.close().catch(() => undefined);
-    if (!proc.exited) {
-      try {
-        proc.child.stdin?.end();
-      } catch {}
-      const child = proc.child;
-      forkTimeoutFiber(2_000, () => {
-        if (child.exitCode === null && child.signalCode === null) child.kill("SIGTERM");
-      });
+    if (!proc.closed) {
+      proc.closed = true;
+      proc.mcp.server.close();
+      void rm(proc.mcp.socketPath, { force: true }).catch(() => undefined);
+      void proc.mcp.host.close().catch(() => undefined);
+      if (!proc.exited) {
+        // Still running: kept in `stopping` until it really exits, so closeAll can still reach it.
+        stopping.add(proc);
+        try {
+          proc.child.stdin?.end();
+        } catch {}
+        const child = proc.child;
+        const alive = () => child.exitCode === null && child.signalCode === null;
+        forkTimeoutFiber(2_000, () => {
+          if (!alive()) return;
+          child.kill("SIGTERM");
+          forkTimeoutFiber(5_000, () => {
+            if (alive()) child.kill("SIGKILL");
+          });
+        });
+      }
     }
     if (proc.turn) failTurn(proc, new Error(reason));
   };
@@ -649,10 +663,12 @@ export const createAntigravityCliRuntime = (config: AntigravityCliConfig) => {
     const closeOnSignOut = () => {
       if (antigravitySignedOutSince(home, startedAt)) kill(proc, "This computer signed out of Gemini.");
     };
+    let startFailed = false;
     const exited = (detail: string) => {
       if (proc.exited) return;
       proc.exited = true;
-      if (!started) antigravityCliKeeper.noteLaunchFailed(launch.executable);
+      stopping.delete(proc);
+      if (!started && !startFailed) antigravityCliKeeper.noteLaunchFailed(launch.executable);
       unwatchFile(signInRecord, closeOnSignOut);
       if (proc.fork) void removeAntigravityFork(proc.fork);
       for (const waiting of pending.values()) waiting.reject(new Error(`Gemini stopped (${detail}).`));
@@ -662,7 +678,16 @@ export const createAntigravityCliRuntime = (config: AntigravityCliConfig) => {
     child.on("exit", (code, signal) => exited(signal ?? String(code)));
     child.on("error", (error) => exited(error.message));
     proc.ready = (async () => {
-      const cancelStartTimeout = forkTimeoutFiber(START_TIMEOUT_MS, () => exited("did not start"));
+      // A start that never answers fails the turn, and the child, still running, is stopped (kill) rather than forgotten.
+      const cancelStartTimeout = forkTimeoutFiber(START_TIMEOUT_MS, () => {
+        if (proc.exited) return;
+        startFailed = true;
+        if (!started) antigravityCliKeeper.noteLaunchFailed(launch.executable);
+        const detail = `Gemini stopped (did not start).${proc.stderr.trim() ? ` ${proc.stderr.trim().slice(-500)}` : ""}`;
+        for (const waiting of pending.values()) waiting.reject(new Error(detail));
+        pending.clear();
+        kill(proc, detail);
+      });
       try {
         await rpc.request("initialize", ACP_INITIALIZE);
       } finally {
@@ -1003,6 +1028,9 @@ export const createAntigravityCliRuntime = (config: AntigravityCliConfig) => {
     closeAll() {
       for (const key of [...forks.keys()]) dropFork(key);
       for (const proc of [...procs.values()]) kill(proc, "Closed.");
+      for (const proc of [...stopping]) {
+        if (proc.child.exitCode === null && proc.child.signalCode === null) proc.child.kill("SIGTERM");
+      }
     },
     liveSessionId(sessionKey: string): string | undefined {
       const proc = procs.get(sessionKey);

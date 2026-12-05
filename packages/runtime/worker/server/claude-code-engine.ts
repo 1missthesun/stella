@@ -211,8 +211,14 @@ const desktopTransport = (session: OpenSession): ClaudeCodeTransport => {
     return await sink.restoreForResume({ threadId: ref.sessionKey, configDir, cwd, atJournalSeq });
   };
 
+  /** The account signed in when each session's latest turn began (preflight, before resume or hydration write anything). */
+  const turnOwners = new Map<string, string | null>();
+
   return {
     forks: true,
+    preflight: async (ref) => {
+      if (syncs(ref)) turnOwners.set(ref.sessionKey, claudeSessionSyncSink()?.accountScope() ?? null);
+    },
     resume: async (ref, { held, lastReply }) => {
       const cwd = cwdOf(ref);
       const live = claudeCodeResumableSessionId(ref.sessionKey, cwd);
@@ -239,9 +245,13 @@ const desktopTransport = (session: OpenSession): ClaudeCodeTransport => {
       const effortLevel = getClaudeCodeRuntimeEffortLevel(dataDir(), effort);
       const cliBridgeSocketPath = runner()?.piTools.cliBridgeSocketPath;
       const compaction = createClaudeCodeCompactionDetector();
-      // The session belongs to the account signed in as the turn begins; a sign-in to another account mid-turn
+      // The session belongs to the account signed in as the turn began; a sign-in to another account mid-turn
       // never moves its bytes there.
-      const sessionOwner = syncs(ref) ? (claudeSessionSyncSink()?.accountScope() ?? null) : null;
+      const sessionOwner = syncs(ref)
+        ? turnOwners.has(ref.sessionKey)
+          ? (turnOwners.get(ref.sessionKey) ?? null)
+          : (claudeSessionSyncSink()?.accountScope() ?? null)
+        : null;
       const result = await runClaudeCodeTurn({
         sessionKey: ref.sessionKey,
         ...(spec.resumeSessionId ? { persistedSessionId: spec.resumeSessionId } : {}),

@@ -9,11 +9,10 @@ import { useCallback, useState, useSyncExternalStore } from "react";
 import type { P2pComputer } from "@stella/contracts/p2p";
 import { useT } from "@/shared/i18n";
 import { I18nProviderBase } from "@/shared/i18n/I18nProvider";
-import { Form, TextField } from "../../../desktop-rune/ui/kit/compat";
 import { Icon, Icons } from "../../../desktop-rune/ui/kit";
 import { useDevices } from "../../../desktop-rune/ui/global/devices/use-devices";
 import { alpha, font, look, radius, sheet, ThemeProvider, useTokens } from "../../../desktop-rune/ui/theme";
-import { BackButton, DISABLED, PrimaryButton } from "../phone/kit";
+import { BackButton, DISABLED, disabledPrimary, Field, PrimaryButton } from "../phone/kit";
 import { onEngineEvent } from "../../../desktop-rune/host/bridge";
 import { PhoneRequestError } from "../native/app";
 import { scanQrCode } from "../native/scanner";
@@ -63,13 +62,11 @@ export function listenForPairingLinks() {
   });
 }
 
-const useLook = sheet((c, t) => ({
+const useLook = sheet((c) => ({
   scan: { w: "full", h: CONTROL_H, radius: CONTROL_RADIUS, fill: c.primary, align: "center", justify: "center", gap: 10 },
   divider: { w: "full", align: "center", gap: 10, py: 2 },
   dividerLine: { grow: 1, h: 1, fill: c.border },
   form: { gap: 12, w: "full" },
-  input: { size: 17, h: CONTROL_H, radius: CONTROL_RADIUS, px: 18 },
-  inputWrapper: { w: "full", h: CONTROL_H, radius: CONTROL_RADIUS },
   button: { w: "full", h: CONTROL_H, radius: CONTROL_RADIUS, justify: "center", size: 17, weight: 600 },
   row: { w: "full", h: 60, align: "center", gap: 14, px: 16, radius: CONTROL_RADIUS, border: c.border },
 }));
@@ -168,6 +165,7 @@ function ConnectComputerSheet({ initialCode }: { initialCode: string | null }) {
   };
 
   const ink = tokens.c.primaryForeground;
+  const offLook = disabledPrimary(tokens);
   // Above the keyboard, moving with it frame by frame (the engine applies `keyboard`).
   const bottom = insets.bottom + 16;
   return (
@@ -210,9 +208,9 @@ function ConnectComputerSheet({ initialCode }: { initialCode: string | null }) {
             ) : null}
           </col>
           <col w="full" gap={12}>
-            <box id="phone-p2p-scan" role="button" label={t("mobile.p2p.scan")} {...s.scan} opacity={busy ? DISABLED : 1} pressFill={alpha(tokens.c.primaryForeground, 0.18)} onPress={busy ? undefined : () => void scan()}>
-              <icon svg={SCAN_ICON} name="p2p/scan" view={24} size={20} color={ink} inert />
-              <text {...look(17, 600, { em: -0.3 / 17 })} color={ink}>
+            <box id="phone-p2p-scan" role="button" label={t("mobile.p2p.scan")} {...s.scan} fill={busy ? offLook.fill : s.scan.fill} disabled={busy} pressFill={busy ? undefined : alpha(tokens.c.primaryForeground, 0.18)} onPress={busy ? undefined : () => void scan()}>
+              <icon svg={SCAN_ICON} name="p2p/scan" view={24} size={20} color={busy ? offLook.text : ink} inert />
+              <text {...look(17, 600, { em: -0.3 / 17 })} color={busy ? offLook.text : ink}>
                 {t("mobile.p2p.scan")}
               </text>
             </box>
@@ -223,29 +221,22 @@ function ConnectComputerSheet({ initialCode }: { initialCode: string | null }) {
               </text>
               <box {...s.dividerLine} />
             </row>
-            <Form
-              w="full"
-              {...s.form}
-              onSubmit={(event) => {
-                event.preventDefault();
-                void pair(text);
-              }}
-            >
-              <TextField
+            <col {...s.form}>
+              <Field
+                frameId="phone-p2p-pairing-field"
                 id="phone-p2p-pairing"
                 label={t("devices.enter.label")}
-                hideLabel
                 placeholder="K7M-49PX"
                 value={text}
-                spellCheck={false}
-                autoComplete="off"
-                onChange={(event) => setText(event.target.value)}
+                h={CONTROL_H}
+                px={18}
+                error={!!error}
                 disabled={busy}
-                wrapperStyle={s.inputWrapper}
-                inputStyle={s.input}
+                onChange={setText}
+                onSubmit={() => void pair(text)}
               />
               <PrimaryButton id="phone-p2p-connect-button" label={busy ? t("devices.enter.connecting") : t("devices.enter.connect")} disabled={busy || !text.trim()} onPress={() => void pair(text)} />
-            </Form>
+            </col>
             {error ? (
               <text id="phone-p2p-error" role="alert" w="full" textAlign="center" {...look(15, 400, { lh: 21 / 15 })} color={tokens.c.destructive}>
                 {error}

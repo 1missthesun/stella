@@ -12,7 +12,7 @@ import { useMagicLinkAuth } from "@/global/auth/useMagicLinkAuth";
 import { detectEmailProvider, openEmailProvider } from "@/global/auth/lib/email-providers";
 import { nativeSignIn, type NativeSignInResult } from "../../../../../../desktop-rune/ui/global/auth/native-sign-in";
 import { alpha, font, look, radius, sheet, useTokens } from "../../../../../../desktop-rune/ui/theme";
-import { appleColors, CapsLabel, PrimaryButton, DISABLED } from "../../../../../ui/phone/kit";
+import { appleColors, CapsLabel, Field, PrimaryButton, DISABLED } from "../../../../../ui/phone/kit";
 import { usePhoneInsets } from "../../../../../ui/phone/insets";
 import { SignedOutOfServer } from "../../../../../ui/servers/ConnectServer";
 import { SelfHostEntry } from "../../../../../ui/servers/SelfHostEntry";
@@ -25,7 +25,7 @@ const SIDE = 28;
 /** How far the screen's text follows a larger system text size. */
 const TEXT_SCALE = 1.6;
 const CONTROL_H = 54;
-/** Every control here is a pill, as the phone kit's buttons. */
+/** Every button here is a pill, as the phone kit's buttons (the email field is the kit's rounded Field). */
 const CONTROL_RADIUS = radius.full;
 
 const GOOGLE_G =
@@ -156,7 +156,6 @@ function EmailSignIn() {
   const t = useT();
   const tokens = useTokens();
   const c = tokens.c;
-  const [focused, setFocused] = useState(false);
   const { email, setEmail, status, sentToEmail, error, handleMagicLinkSubmit, resend, resendCooldownSeconds, isResending } = useMagicLinkAuth();
   const normalized = email.trim().toLowerCase();
   const matchesSent = sentToEmail !== null && normalized === sentToEmail;
@@ -183,34 +182,18 @@ function EmailSignIn() {
   };
   return (
     <col w="full" gap={12}>
-      <row
-        id="phone-sign-in-email-field"
-        w="full"
+      <Field
+        frameId="phone-sign-in-email-field"
+        id="phone-sign-in-email"
         h={CONTROL_H}
-        px={22}
-        radius={CONTROL_RADIUS}
-        align="center"
-        fill={tokens.dark ? alpha(c.foreground, 0.06) : c.background}
-        border={focused ? c.primary : c.border}
-        borderWidth={focused ? 1.5 : 1}
-      >
-        <input
-          id="phone-sign-in-email"
-          grow={1}
-          minW={0}
-          value={email}
-          placeholder={t("mobile.login.emailPlaceholder")}
-          placeholderColor={c.mutedForeground}
-          label={t("global.auth.emailLabel")}
-          spellcheck={false}
-          {...look(17, 400, { em: -0.2 / 17 })}
-          color={c.foreground}
-          caretColor={c.primary}
-          onFocus={setFocused}
-          onInput={setEmail}
-          onSubmit={submit}
-        />
-      </row>
+        px={20}
+        value={email}
+        placeholder={t("mobile.login.emailPlaceholder")}
+        label={t("global.auth.emailLabel")}
+        error={!!error}
+        onChange={setEmail}
+        onSubmit={submit}
+      />
       <PrimaryButton id="phone-sign-in-continue" label={submitText} disabled={submitDisabled} onPress={submit} />
       {showExtras ? (
         <col w="full" gap={12} mt={4} enter={{ opacity: 0, dur: 0.28 }}>

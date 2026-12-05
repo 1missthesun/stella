@@ -3,7 +3,7 @@ import type { Run } from "../../../../../desktop-rune/host/rune-jsx/props";
 import { Icon } from "../../../../../desktop-rune/ui/kit";
 import { alpha, derive, radius, useTokens, type TextLook } from "../../../../../desktop-rune/ui/theme";
 import { glyph, type GlyphName } from "../../icons";
-import { rt, Spinner, tapLight } from "../../kit";
+import { disabledPrimary, rt, Spinner, tapLight } from "../../kit";
 
 export { Spinner, tapLight };
 
@@ -125,6 +125,7 @@ export function Btn({
   children?: ReactNode;
 }) {
   const c = useEmailColors();
+  const tokens = useTokens();
   const box =
     variant === "primary"
       ? { minH: compact ? 30 : 34, px: compact ? 13 : 14, radius: radius.full, gap: 6, fill: c.accent }
@@ -136,7 +137,9 @@ export function Btn({
             ? { h: 32, px: 10, radius: radius.full, gap: 5, fill: c.subtleFill }
             : { minH: 32, px: 8, radius: 8 };
   const look = variant === "primary" || variant === "tonal" ? T.primaryBtnText : variant === "header" ? T.headerBtnText : T.secondaryBtnText;
-  const color = textColor ?? (variant === "primary" ? c.accentForeground : variant === "tonal" || variant === "secondary" ? c.textStrong : variant === "header" ? c.textBase : c.textMuted);
+  // A primary that can't be pressed yet is the kit's neutral grey, not a washed-out blue.
+  const greyed = variant === "primary" && dim ? disabledPrimary(tokens) : null;
+  const color = greyed ? greyed.text : textColor ?? (variant === "primary" ? c.accentForeground : variant === "tonal" || variant === "secondary" ? c.textStrong : variant === "header" ? c.textBase : c.textMuted);
   return (
     <row
       id={id}
@@ -148,7 +151,8 @@ export function Btn({
       justify="center"
       shrink={false}
       {...box}
-      opacity={dim ? 0.45 : 1}
+      {...(greyed ? { fill: greyed.fill } : null)}
+      opacity={dim && !greyed ? 0.45 : 1}
       pressScale={disabled ? undefined : PRESSED}
       onPress={disabled ? undefined : onPress}
     >

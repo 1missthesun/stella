@@ -3,7 +3,7 @@ import { useT } from "@/shared/i18n";
 import { Icon, Icons } from "../../../../../desktop-rune/ui/kit";
 import { alpha } from "../../../../../desktop-rune/ui/theme";
 import { glyph } from "../../icons";
-import { Button, haptic, Segmented } from "../../kit";
+import { Button, haptic, WordPicker } from "../../kit";
 import { Actions, Card, CARD_TEXT, SettledCard, useOnboardingColors } from "../card";
 import { useAppVisible } from "../use-app-visible";
 import { AUTO_ADVANCE_HOLD_MS, CHAPTERS, chapterKey, chapterStartAt, type ChapterSpec } from "./chapters";
@@ -128,10 +128,11 @@ export function ShowcaseCard({ active, answered, onScreen, onContinue }: { activ
         ) : null}
       </box>
 
-      <Segmented
+      <WordPicker
         id="phone-onboarding-showcase-tabs"
         role="tablist"
         size="sm"
+        spread
         label={t("mobile.onboarding.showcase.tablist")}
         options={CHAPTERS.map((spec) => ({ value: spec.id, label: t(chapterKey(spec.id, "word")) }))}
         value={CHAPTERS[chapterIndex]?.id ?? null}

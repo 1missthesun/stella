@@ -1,4 +1,4 @@
-import { showToast } from '@/kit/compat'
+import { showToast } from '@/kit'
 import { classifyStellaProviderError } from '@/features/chat/streaming/stella-provider-error-classifier'
 import {
   buildCapabilityRestrictionToast,

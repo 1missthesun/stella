@@ -7695,8 +7695,8 @@ static long long setup_counts_round(void) {
     free(marker);
     int production = LAUNCHER_PUBLISHED && LAUNCHER_VERSION != 0 && !P.isolated && !internal;
     char gen[SETUP_GEN_MAX + 1], gen_now[SETUP_GEN_MAX + 1];
-    int fd, state, dropped = 0, stale = 0, removed = 0, deferred = 0, status, verdict, stripped = 0, known;
-    long long now = wall_ms(), wake = 0, retry_after = 0, next;
+    int fd, state, dropped = 0, stale = 0, removed = 0, deferred = 0, status, verdict, known;
+    long long now = wall_ms(), retry_after = 0, next;
     memset(&b, 0, sizeof b);
     pthread_mutex_lock(&setup_send_lock);
     if (!s->seed) s->seed = (unsigned)now ^ (unsigned)getpid();
@@ -7732,11 +7732,11 @@ static long long setup_counts_round(void) {
         free(text);
         goto out;
     }
-    setup_queue_pick(text, gen, s, now, &b, &wake);
+    setup_queue_pick(text, gen, &b);
     free(text);
     setup_queue_unlock(fd);
     if (!b.count) {
-        next = wake ? wake - now : -1;
+        next = -1;
         goto out;
     }
     /* Looked at again just before anything leaves, with the install id: still on, and not
@@ -7754,13 +7754,6 @@ static long long setup_counts_round(void) {
                            : production ? "https://stella-v2-telemetry.fromyou.workers.dev/v1/counts"
                                         : "https://stella-v2-telemetry-dev.fromyou.workers.dev/v1/counts");
     status = setup_counts_post(endpoint, payload, &answer, &retry_after);
-    /* A worker from before the attempt number or startup details: the same events without them. */
-    if (status == 400 && setup_counts_state() == SETUP_COUNTS_ON && setup_counts_gen(gen_now) && !strcmp(gen, gen_now) &&
-        setup_strip_newer(payload)) {
-        free(answer);
-        stripped = 1;
-        status = setup_counts_post(endpoint, payload, &answer, &retry_after);
-    }
     verdict = setup_queue_answer(status, answer, &b, removed_ids, &removed, &deferred);
     if (removed) {
         fd = setup_queue_lock();
@@ -7771,11 +7764,9 @@ static long long setup_counts_round(void) {
         setup_queue_unlock(fd);
         free(text);
     }
-    next = setup_queue_after(s, verdict, &b, removed, deferred, retry_after, wall_ms());
-    LOG("counts: %d setup event(s) to %s: HTTP %d%s; %d done%s%s, next try %s%llds", b.count, endpoint, status,
-        stripped ? " (sent again without newer fields)" : "", removed, deferred ? ", some deferred" : "",
-        verdict == SETUP_QUEUE_REFUSED ? (b.count > 1 ? ", refused: split" : ", refused: held back") : "",
-        next == 0 ? "now " : "in ", next > 0 ? (next + 500) / 1000 : 0);
+    next = setup_queue_after(s, verdict, &b, removed, retry_after);
+    LOG("counts: %d setup event(s) to %s: HTTP %d; %d done%s, next try %s%llds", b.count, endpoint, status, removed,
+        deferred ? ", some deferred" : "", next == 0 ? "now " : "in ", next > 0 ? (next + 500) / 1000 : 0);
 out:
     setup_queue_batch_free(&b);
     free(endpoint); free(answer); free(payload); free(id); free(queue);

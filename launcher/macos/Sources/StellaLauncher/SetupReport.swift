@@ -72,12 +72,6 @@ struct SetupStartup {
             + "\"termination\":\"\(startup?.termination ?? "none")\","
             + "\"phase\":\"\(startup?.phase ?? "not-started")\"}"
     }
-
-    // An old counts worker refuses unrecognized keys. Keep the old count and its event ID.
-    static func withoutDetails(_ line: String) -> String {
-        guard let start = line.range(of: key), let end = line[start.upperBound...].firstIndex(of: "}") else { return line }
-        return String(line[..<start.lowerBound]) + line[line.index(after: end)...]
-    }
 }
 
 /// How a new install's setup ended, counted by the launcher itself in Stella's anonymous counts
@@ -91,7 +85,7 @@ struct SetupStartup {
 /// telemetry worker takes them, by the rules in launcher/common/setup_queue.h (the Linux and Windows launchers' shared queue):
 /// saved to disk first under a stable eventId, removed only for what the worker lists as stored or rejected (or any 2xx from a
 /// worker before those lists), retried with backoff while the launcher runs and again at every launch, and never dropped for a
-/// 400. A stage's ending and its stage file change together under the queue's lock, so however the launcher is stopped a stage
+/// failed send. A stage's ending and its stage file change together under the queue's lock, so however the launcher is stopped a stage
 /// is counted once. They go under the install id Stella's own counts use (creating
 /// it on a first install), honour its opt-out, count as development for test roots and
 /// unpublished launchers as Stella does, and are never sent for a self-hosted server. The Linux
@@ -121,8 +115,7 @@ final class SetupReport {
     private let lock = NSLock()
     private let sendLock = NSLock() // one sender at a time; it also guards the sender's state below
     private let queueLock = NSLock() // with a flock on <root>/setup-counts.lock; order: lock, then the queue
-    private var senderLimit = 0, senderFailures = 0, loneRefusals = 0
-    private var holds: [String: (until: Int64, strikes: Int)] = [:]
+    private var senderFailures = 0
     private let senderWake = NSCondition()
     private var senderRunning = false, senderKicked = false
     private var runs: [Stage: Run] = [:]
@@ -393,13 +386,6 @@ final class SetupReport {
         return Self.attemptsMax
     }
 
-    /// Drops the attempt number (digits only) for a legacy worker's 400.
-    static func withoutAttempt(_ line: String) -> String {
-        guard let start = line.range(of: ",\"attempt\":") else { return line }
-        let end = line[start.upperBound...].firstIndex { !$0.isNumber } ?? line.endIndex
-        return String(line[..<start.lowerBound]) + line[end...]
-    }
-
     /// pending: an install's `started` line, kept in the stage file until it is in the queue.
     private func save(_ stage: Stage, _ run: Run, pending: String? = nil) {
         var body = "{\"step\":\"\(run.step)\",\"startedAtMs\":\(run.startedMs),\"atMs\":\(Self.nowMs()),\"pid\":\(getpid()),"
@@ -536,7 +522,6 @@ final class SetupReport {
     private static let maxAgeMs: Int64 = 30 * 24 * 60 * 60 * 1000
     private static let maxBytes = 2 * 1024 * 1024
     private static let retryMinMs: Int64 = 5000, retryMaxMs: Int64 = 15 * 60 * 1000, retryAfterMaxMs: Int64 = 60 * 60 * 1000
-    private static let holdMinMs: Int64 = 60 * 1000, holdMaxMs: Int64 = 6 * 60 * 60 * 1000
 
     /// Holds the queue against this launcher's other threads and any other launcher on this root.
     private func withQueueLock<T>(_ body: () -> T) -> T {
@@ -666,19 +651,13 @@ final class SetupReport {
         return "{\"eventId\":\"\(eventId)\",\"occurredAtMs\":\(Self.nowMs()),\"event\":\(event)}"
     }
 
-    /// Up to the sender's limit of the oldest events of generation gen not held back, all `started` or none,
-    /// within the worker's body size (only the events: the generation stays here); wake is when a held one
-    /// can go (0 if none is held).
-    private func pick(_ lines: [String], gen: String, now: Int64) -> (lines: [String], ids: [String], wake: Int64) {
-        let limit = senderLimit > 0 && senderLimit < Self.maxEvents ? senderLimit : Self.maxEvents
-        var out: [String] = [], ids: [String] = [], wake: Int64 = 0, size = 0, started: Bool?
-        for tagged in lines where out.count < limit {
+    /// Up to maxEvents of the oldest events of generation gen, all `started` or none, within the worker's
+    /// body size (only the events: the generation stays here).
+    private func pick(_ lines: [String], gen: String) -> (lines: [String], ids: [String]) {
+        var out: [String] = [], ids: [String] = [], size = 0, started: Bool?
+        for tagged in lines where out.count < Self.maxEvents {
             let (line, lineGen) = Self.split(tagged)
             guard lineGen == gen, let id = Self.lineId(line) else { continue }
-            if let hold = holds[id], hold.until > now {
-                if wake == 0 || hold.until < wake { wake = hold.until }
-                continue
-            }
             let isStarted = Self.isStarted(line)
             if let started, started != isStarted { continue }
             let n = line.utf8.count + (out.isEmpty ? 0 : 1)
@@ -691,10 +670,10 @@ final class SetupReport {
             size += n
             started = isStarted
         }
-        return (out, ids, wake)
+        return (out, ids)
     }
 
-    private enum Verdict { case answered, refused, untaken }
+    private enum Verdict { case answered, untaken }
 
     /// What the worker's answer means for a batch: for .answered, the ids to remove and how many it deferred.
     private static func answer(_ status: Int, _ body: Data?, ids: [String]) -> (Verdict, removed: [String], deferred: Int) {
@@ -708,12 +687,7 @@ final class SetupReport {
             let gone = listed("stored").union(listed("rejected")), later = listed("deferred")
             return (.answered, ids.filter { gone.contains($0) }, ids.filter { !gone.contains($0) && later.contains($0) }.count)
         }
-        if status == 413 { return (.refused, [], 0) }
-        if status == 400 {
-            // Only a refusal of what was sent is split; a worker on another environment refuses every event the same.
-            let error = json?["error"] as? String
-            return (error == nil || error == "invalid_payload" || error == "invalid_json" ? .refused : .untaken, [], 0)
-        }
+        // The worker rejects an event it can't take inside its 2xx answer: a 400 or 413 waits like any failure.
         return (.untaken, [], 0)
     }
 
@@ -731,20 +705,13 @@ final class SetupReport {
         return max(min(retryAfterMs, Self.retryAfterMaxMs), d)
     }
 
-    private func hold(_ id: String, now: Int64) {
-        let strikes = holds[id]?.strikes ?? 0
-        var d = Self.holdMinMs
-        for _ in 0..<strikes where d < Self.holdMaxMs { d *= 4 }
-        holds[id] = (now + Self.jitter(min(d, Self.holdMaxMs)), strikes + 1)
-    }
-
     /// One round of sending: the oldest batch that can go, then what the worker answered removed from the
     /// queue. How long until the next round: 0 at once, nil when nothing waits.
     private func round() -> Int64? {
         sendLock.lock()
         defer { sendLock.unlock() }
         let now = Self.nowMs(), state = countsState
-        var batch: [String] = [], ids: [String] = [], wake: Int64 = 0, waits = false, gen: String?
+        var batch: [String] = [], ids: [String] = [], waits = false, gen: String?
         withQueueLock {
             let text = try? String(contentsOf: queueFile, encoding: .utf8)
             if state == .off {
@@ -763,14 +730,14 @@ final class SetupReport {
                 logDropped(dropped, stale: stale)
             }
             waits = !kept.isEmpty
-            if waits && state == .on, let gen { (batch, ids, wake) = pick(kept, gen: gen, now: now) }
+            if waits && state == .on, let gen { (batch, ids) = pick(kept, gen: gen) }
         }
         guard waits else { return nil }
         guard state == .on, let gen else {
             log("counts: can't read whether anonymous counts are on\(gen == nil ? " (or since when)" : ""); setup events wait")
             return backoff(0)
         }
-        guard !batch.isEmpty else { return wake > 0 ? wake - now : nil }
+        guard !batch.isEmpty else { return nil }
         // Looked at again just before anything leaves, with the install id: still on, and not turned off (and
         // maybe on again) since the batch was picked.
         guard let id = installId(), countsState == .on, countsGen == gen else { return backoff(0) }
@@ -803,12 +770,7 @@ final class SetupReport {
             guard done.wait(timeout: .now() + 12) == .success else { return (0, nil, 0) }
             return (status, answer, retryAfter)
         }
-        var result = post(batch), stripped = false
-        // A worker from before the attempt number or startup details: the same events without them.
-        if result.status == 400, countsState == .on, countsGen == gen, batch.contains(where: { $0.contains(SetupStartup.key) || $0.contains(",\"attempt\":") }) {
-            stripped = true
-            result = post(batch.map { Self.withoutAttempt(SetupStartup.withoutDetails($0)) })
-        }
+        let result = post(batch)
         let (verdict, removed, deferred) = Self.answer(result.status, result.body, ids: ids)
         if !removed.isEmpty {
             let gone = Set(removed)
@@ -818,40 +780,15 @@ final class SetupReport {
             }
         }
         var next: Int64
-        switch verdict {
-        case .answered:
-            loneRefusals = 0
-            if removed.isEmpty {
-                next = backoff(result.retryAfterMs)
-            } else {
-                senderFailures = 0
-                if senderLimit > 0 { senderLimit = senderLimit * 2 >= Self.maxEvents ? 0 : senderLimit * 2 }
-                // What it deferred (ahead of its clock) or didn't list waits; the rest may go now.
-                next = removed.count < ids.count ? backoff(result.retryAfterMs) : 0
-            }
-        case .refused:
-            if ids.count > 1 {
-                senderLimit = ids.count / 2
-                next = 0
-            } else {
-                // Refused on its own: held back so the others go on, never dropped. Several in a row is the
-                // batch's own fault (or the worker's), not the events'.
-                hold(ids[0], now: Self.nowMs())
-                senderLimit = 0
-                loneRefusals += 1
-                if loneRefusals >= 3 {
-                    loneRefusals = 0
-                    next = backoff(result.retryAfterMs)
-                } else {
-                    next = 0
-                }
-            }
-        case .untaken:
+        if verdict == .answered, !removed.isEmpty {
+            senderFailures = 0
+            // What it deferred (ahead of its clock) or didn't list waits; the rest may go now.
+            next = removed.count < ids.count ? backoff(result.retryAfterMs) : 0
+        } else {
             next = backoff(result.retryAfterMs)
         }
-        let what = verdict == .refused ? (ids.count > 1 ? ", refused: split" : ", refused: held back") : ""
-        log("counts: \(ids.count) setup event(s) to \(endpoint): HTTP \(result.status)\(stripped ? " (sent again without newer fields)" : ""); "
-            + "\(removed.count) done\(deferred > 0 ? ", some deferred" : "")\(what), next try \(next == 0 ? "now" : "in \((next + 500) / 1000)s")")
+        log("counts: \(ids.count) setup event(s) to \(endpoint): HTTP \(result.status); "
+            + "\(removed.count) done\(deferred > 0 ? ", some deferred" : ""), next try \(next == 0 ? "now" : "in \((next + 500) / 1000)s")")
         return next
     }
 

@@ -19,10 +19,8 @@
  * - Removed only when the worker says so: listed in `stored` or `rejected` of a
  *   2xx, or any 2xx from a worker that predates those lists (it answers
  *   {"accepted":n}). `deferred`, unlisted ids and every other answer keep it.
- * - A 400 is a legacy worker refusing something: the launcher first resends the
- *   same ids without the newer fields (setup_strip_newer), then halves the
- *   batch, and an event refused on its own is held back a while (this process
- *   only) so the rest go on. Nothing is dropped for a 400.
+ * - The worker rejects an event it can't take inside its 2xx answer, so a 400 or
+ *   413 (a body it can't read at all) keeps the batch and waits like any failure.
  * - Kept up to SETUP_QUEUE_MAX_BYTES (oldest dropped past that) and for 30 days
  *   from when it happened, as long as the worker takes it.
  * - Retried while the launcher runs, SETUP_QUEUE_RETRY_MIN_MS doubling to
@@ -50,9 +48,6 @@
 #define SETUP_QUEUE_RETRY_MIN_MS 5000LL
 #define SETUP_QUEUE_RETRY_MAX_MS (15LL * 60 * 1000)
 #define SETUP_QUEUE_RETRY_AFTER_MAX_MS (60LL * 60 * 1000)
-#define SETUP_QUEUE_HOLD_MIN_MS (60LL * 1000)
-#define SETUP_QUEUE_HOLD_MAX_MS (6LL * 60 * 60 * 1000)
-#define SETUP_QUEUE_HOLDS 64
 #define SETUP_GEN_MAX 64                               /* Stella's generations are UUIDs */
 #define SETUP_GEN_TAG "\tgen="
 #define SETUP_GEN_UNKNOWN "?"                          /* counted while the generation couldn't be read: never sent */
@@ -233,18 +228,8 @@ static char *setup_queue_without(const char *text, char (*ids)[37], int count) {
 
 /* A sender's state between rounds (one per process, used under its send lock). */
 typedef struct {
-    char id[37];
-    long long until;
-    int strikes;
-} SetupQueueHold;
-
-typedef struct {
-    int limit;          /* events per batch (0: SETUP_QUEUE_MAX_EVENTS); halved by a legacy worker's 400 */
     int failures;       /* rounds in a row the worker didn't answer for anything */
-    int lone_refusals;  /* events refused on their own in a row: past a few it's the batch, not them */
     unsigned seed;
-    SetupQueueHold holds[SETUP_QUEUE_HOLDS];
-    int holds_count;
 } SetupQueueSender;
 
 typedef struct {
@@ -254,39 +239,24 @@ typedef struct {
     char *events;  /* the lines joined with commas, malloc'd */
 } SetupQueueBatch;
 
-static long long setup_queue_held_until(const SetupQueueSender *s, const char *id) {
-    int i;
-    for (i = 0; i < s->holds_count; i++)
-        if (!strcmp(s->holds[i].id, id)) return s->holds[i].until;
-    return 0;
-}
-
-/* Up to the sender's limit of the oldest events of generation gen not held back, all
- * `started` or none, within the worker's body size. 0 when none can go now; *wake_at
- * is then when a held one can (0 if none is held). */
-static int setup_queue_pick(const char *text, const char *gen, const SetupQueueSender *s, long long now,
-                            SetupQueueBatch *b, long long *wake_at) {
+/* Up to SETUP_QUEUE_MAX_EVENTS of the oldest events of generation gen, all `started` or
+ * none, within the worker's body size. 0 when none waits. */
+static int setup_queue_pick(const char *text, const char *gen, SetupQueueBatch *b) {
     const char *p = text ? text : "", *line;
     size_t len, off = 0, room = SETUP_QUEUE_MAX_BODY - SETUP_QUEUE_ENVELOPE;
-    int limit = s->limit > 0 && s->limit < SETUP_QUEUE_MAX_EVENTS ? s->limit : SETUP_QUEUE_MAX_EVENTS;
+    int limit = SETUP_QUEUE_MAX_EVENTS;
     char id[37];
     memset(b, 0, sizeof(*b));
     b->started = -1;
     b->events = (char *)malloc(room + 1);
     if (!b->events) abort();
     b->events[0] = 0;
-    *wake_at = 0;
     while (b->count < limit && setup_queue_next(&p, &line, &len)) {
-        long long held;
         int started;
         const char *line_gen;
         size_t gen_len;
         if (!setup_queue_line_id(line, len, id) || !setup_queue_line_in(line, len, gen)) continue;
         len = setup_queue_line_body(line, len, &line_gen, &gen_len); /* the tag stays here */
-        if ((held = setup_queue_held_until(s, id)) > now) {
-            if (!*wake_at || held < *wake_at) *wake_at = held;
-            continue;
-        }
         started = setup_queue_find(line, len, SETUP_STARTED_MARK) != NULL;
         if (b->started >= 0 && started != b->started) continue;
         if (off + len + 1 > room) {
@@ -310,8 +280,7 @@ static void setup_queue_batch_free(SetupQueueBatch *b) {
 
 enum {
     SETUP_QUEUE_ANSWERED = 0, /* the worker answered for the batch: remove what it listed */
-    SETUP_QUEUE_REFUSED = 1,  /* a legacy worker's 400 or a 413: split it */
-    SETUP_QUEUE_UNTAKEN = 2   /* not taken (unreachable, 5xx, 429, ...): keep it all and wait */
+    SETUP_QUEUE_UNTAKEN = 2   /* not taken (unreachable, 4xx, 5xx, 429, ...): keep it all and wait */
 };
 
 static int setup_queue_listed(const mj_value *list, const char *id) {
@@ -350,16 +319,6 @@ static int setup_queue_answer(int status, const char *body, const SetupQueueBatc
         mj_free(json);
         return SETUP_QUEUE_ANSWERED;
     }
-    if (status == 413) return SETUP_QUEUE_REFUSED;
-    if (status == 400) {
-        /* Only a refusal of what was sent is split; a worker on another environment
-         * (environment_mismatch) refuses every event the same and just waits. */
-        mj_value *json = body && *body ? mj_parse(body, strlen(body)) : NULL;
-        const char *error = mj_get_string(json, "error");
-        int refused = !error || !strcmp(error, "invalid_payload") || !strcmp(error, "invalid_json");
-        mj_free(json);
-        return refused ? SETUP_QUEUE_REFUSED : SETUP_QUEUE_UNTAKEN;
-    }
     return SETUP_QUEUE_UNTAKEN;
 }
 
@@ -386,54 +345,13 @@ static long long setup_queue_backoff(SetupQueueSender *s, long long retry_after_
     return retry_after_ms > d ? retry_after_ms : d;
 }
 
-static void setup_queue_hold(SetupQueueSender *s, const char *id, long long now) {
-    int i, slot = -1;
-    long long d = SETUP_QUEUE_HOLD_MIN_MS;
-    for (i = 0; i < s->holds_count && slot < 0; i++)
-        if (!strcmp(s->holds[i].id, id)) slot = i;
-    if (slot < 0) {
-        if (s->holds_count < SETUP_QUEUE_HOLDS) slot = s->holds_count++;
-        else {
-            for (slot = 0, i = 1; i < s->holds_count; i++)
-                if (s->holds[i].until < s->holds[slot].until) slot = i;
-        }
-        memcpy(s->holds[slot].id, id, 37);
-        s->holds[slot].strikes = 0;
-    }
-    for (i = 0; i < s->holds[slot].strikes && d < SETUP_QUEUE_HOLD_MAX_MS; i++) d *= 4;
-    if (d > SETUP_QUEUE_HOLD_MAX_MS) d = SETUP_QUEUE_HOLD_MAX_MS;
-    s->holds[slot].strikes++;
-    s->holds[slot].until = now + setup_queue_jitter(s, d);
-}
-
 /* After a round: how long until the next (0: at once, more may go now). */
 static long long setup_queue_after(SetupQueueSender *s, int verdict, const SetupQueueBatch *b, int removed,
-                                   int deferred, long long retry_after_ms, long long now) {
-    if (verdict == SETUP_QUEUE_ANSWERED) {
-        s->lone_refusals = 0;
-        if (removed > 0) {
-            s->failures = 0;
-            if (s->limit > 0) s->limit = s->limit * 2 >= SETUP_QUEUE_MAX_EVENTS ? 0 : s->limit * 2;
-            /* What it deferred (ahead of its clock) or didn't list waits; the rest may go now. */
-            return removed < b->count ? setup_queue_backoff(s, retry_after_ms) : 0;
-        }
-        (void)deferred;
-        return setup_queue_backoff(s, retry_after_ms);
-    }
-    if (verdict == SETUP_QUEUE_REFUSED) {
-        if (b->count > 1) {
-            s->limit = b->count / 2;
-            return 0;
-        }
-        /* Refused on its own: held back so the others go on, never dropped. Several in
-         * a row is the batch's own fault (or the worker's), not the events'. */
-        setup_queue_hold(s, b->ids[0], now);
-        s->limit = 0;
-        if (++s->lone_refusals >= 3) {
-            s->lone_refusals = 0;
-            return setup_queue_backoff(s, retry_after_ms);
-        }
-        return 0;
+                                   long long retry_after_ms) {
+    if (verdict == SETUP_QUEUE_ANSWERED && removed > 0) {
+        s->failures = 0;
+        /* What it deferred (ahead of its clock) or didn't list waits; the rest may go now. */
+        return removed < b->count ? setup_queue_backoff(s, retry_after_ms) : 0;
     }
     return setup_queue_backoff(s, retry_after_ms);
 }

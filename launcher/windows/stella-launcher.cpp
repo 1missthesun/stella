@@ -7472,7 +7472,7 @@ static bool gSetupSenderRunning, gSetupSenderKicked;
 static long long setupCountsRound() {
     std::lock_guard<std::mutex> send(gSetupSendLock);
     SetupQueueSender *s = &gSetupSender;
-    long long now = wallMs(), wake = 0, retryAfter = 0;
+    long long now = wallMs(), retryAfter = 0;
     if (!s->seed) s->seed = (unsigned)now ^ (unsigned)GetCurrentProcessId();
     int state = setupCountsState();
     string gen;
@@ -7510,9 +7510,9 @@ static long long setupCountsRound() {
             LOG("counts: can't read whether anonymous counts are on%s; setup events wait", known ? "" : " (or since when)");
             return setup_queue_backoff(s, 0);
         }
-        setup_queue_pick(queued.c_str(), gen.c_str(), s, now, &b, &wake);
+        setup_queue_pick(queued.c_str(), gen.c_str(), &b);
     }
-    if (!b.count) return wake ? wake - now : -1;
+    if (!b.count) return -1;
     // Looked at again just before anything leaves, with the install id: still on, and not
     // turned off (and maybe on again) since the batch was picked.
     string id = setupInstallId(), genNow;
@@ -7531,14 +7531,6 @@ static long long setupCountsRound() {
                               : L"https://stella-v2-telemetry-dev.fromyou.workers.dev/v1/counts";
     string answer;
     DWORD status = setupPost(endpoint, payload, &answer, &retryAfter);
-    bool stripped = false;
-    // A worker from before the attempt number or startup details: the same events without them.
-    if (status == 400 && setupCountsState() == SetupCountsOn && setupCountsGen(genNow) && genNow == gen &&
-        setup_strip_newer(&payload[0])) {
-        payload.resize(strlen(payload.c_str()));
-        stripped = true;
-        status = setupPost(endpoint, payload, &answer, &retryAfter);
-    }
     char removedIds[SETUP_QUEUE_MAX_EVENTS][37];
     int removed = 0, deferred = 0;
     int verdict = setup_queue_answer((int)status, answer.c_str(), &b, removedIds, &removed, &deferred);
@@ -7550,11 +7542,9 @@ static long long setupCountsRound() {
         setupWriteDurable(setupQueueFile(), kept);
         free(kept);
     }
-    long long next = setup_queue_after(s, verdict, &b, removed, deferred, retryAfter, wallMs());
-    LOG("counts: %d setup event(s) to %s: HTTP %lu%s; %d done%s%s, next try %s%llds", b.count, utf8(endpoint).c_str(), status,
-        stripped ? " (sent again without newer fields)" : "", removed, deferred ? ", some deferred" : "",
-        verdict == SETUP_QUEUE_REFUSED ? (b.count > 1 ? ", refused: split" : ", refused: held back") : "",
-        next == 0 ? "now " : "in ", next > 0 ? (next + 500) / 1000 : 0LL);
+    long long next = setup_queue_after(s, verdict, &b, removed, retryAfter);
+    LOG("counts: %d setup event(s) to %s: HTTP %lu; %d done%s, next try %s%llds", b.count, utf8(endpoint).c_str(), status,
+        removed, deferred ? ", some deferred" : "", next == 0 ? "now " : "in ", next > 0 ? (next + 500) / 1000 : 0LL);
     return next;
 }
 

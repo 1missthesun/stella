@@ -172,20 +172,6 @@ static const char *setup_startup_signal(int signal_number) {
 #define SETUP_STARTUP_FORMAT SETUP_STARTUP_MARK "\"appRelease\":\"%s\",\"engineVersion\":\"%s\"," \
                              "\"termination\":\"%s\",\"phase\":\"%s\"}"
 
-/* Generated startup objects contain only the values above, not escaped strings or nested objects.
- * Drop just the optional object on a legacy worker's 400; keep the old event and its dedupe ID. */
-static int setup_strip_startup(char *json) {
-    int stripped = 0;
-    char *start = json;
-    while ((start = strstr(start, SETUP_STARTUP_MARK))) {
-        char *end = strchr(start, '}');
-        if (!end) break;
-        memmove(start, end + 1, strlen(end + 1) + 1);
-        stripped = 1;
-    }
-    return stripped;
-}
-
 /* ---- The install id and setup attempts ----
  *
  * The anonymous counts' install id is a random v4 UUID, nothing derived from the
@@ -238,25 +224,6 @@ static int setup_install_id_text(const char *text, size_t len, char out[37]) {
     memcpy(out, text, 36);
     out[36] = 0;
     return setup_is_install_id(out);
-}
-
-/* Drops the attempt number from generated lines (digits only) for a legacy worker's 400. */
-static int setup_strip_attempt(char *json) {
-    int stripped = 0;
-    char *start = json;
-    while ((start = strstr(start, SETUP_ATTEMPT_MARK))) {
-        char *end = start + strlen(SETUP_ATTEMPT_MARK);
-        while (*end >= '0' && *end <= '9') end++;
-        memmove(start, end, strlen(end) + 1);
-        stripped = 1;
-    }
-    return stripped;
-}
-
-/* Everything a legacy worker refuses: the startup object and the attempt number. */
-static int setup_strip_newer(char *json) {
-    int startup = setup_strip_startup(json);
-    return setup_strip_attempt(json) | startup;
 }
 
 #endif

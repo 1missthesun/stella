@@ -37,6 +37,11 @@ export function desktopAgentsHost(
     directory?: StellaAgentsHost["directory"];
     dataDir?: string;
     endAgentShells?: (threadId: string) => Promise<number>;
+    /**
+     * Stops the agent's engine turn (its Claude Code or Gemini CLI run) before its processes end. The CLI is one of
+     * them: ended under a turn still running, it reads to the engine as a crash, which relaunches it to recover.
+     */
+    stopAgentTurn?: (threadId: string) => void;
     endedCommands?: StellaAgentsHost["endedCommands"];
     runningCommands?: StellaAgentsHost["runningCommands"];
     wakeSources?: StellaAgentsHost["wakeSources"];
@@ -63,6 +68,7 @@ export function desktopAgentsHost(
     ...(options.dataDir
       ? {
           endAgentProcesses: async (threadId: string) => {
+            options.stopAgentTurn?.(threadId);
             const shells = (await options.endAgentShells?.(threadId).catch(() => 0)) ?? 0;
             return shells + (await endTaskProcesses({ owner: threadId, stellaDataDir: options.dataDir! }));
           },

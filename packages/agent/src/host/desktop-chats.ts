@@ -2146,6 +2146,9 @@ export function desktopChats(options: DesktopChatsOptions) {
                 directory: directoryFor(conversationId),
                 dataDir: options.dataDir,
                 ...(options.endAgentShells ? { endAgentShells: options.endAgentShells } : {}),
+                stopAgentTurn: (threadId) => {
+                  for (const engine of cliEngines) engine.stop(conversationId, threadId);
+                },
                 ...(options.endedCommands ? { endedCommands: options.endedCommands } : {}),
                 ...(options.runningCommands ? { runningCommands: options.runningCommands } : {}),
                 ...(options.wakeSources ? { wakeSources: options.wakeSources } : {}),

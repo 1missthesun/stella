@@ -156,7 +156,6 @@ export const launcherVault = {
   relaunchRequested: false,
   relaunching: false,
   appDir: null as string | null,
-  heldForHandover: null as Record<string, unknown> | null,
   windowReadyHookInstalled: false,
   activeHandler: null as LauncherMessageHandler | null,
   queuedMessages: [] as Record<string, unknown>[],

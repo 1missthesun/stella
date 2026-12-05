@@ -919,8 +919,7 @@ static const char *USAGE =
     "STELLA_LAUNCHER_BACKEND_URL (wins over <root>/server.json), STELLA_LAUNCHER_STABLE_SECONDS,\n"
     "STELLA_LAUNCHER_READY_TIMEOUT_SECONDS, STELLA_LAUNCHER_PREPARE_TIMEOUT_SECONDS,\n"
     "STELLA_LAUNCHER_PACKAGED=1 (a distribution package provides the menu entry and icon),\n"
-    "STELLA_LAUNCHER_ENGINE=rune|electron or the file <root>/rune-engine or <root>/electron-engine\n"
-    "(the engine; by default Rune wherever the source pins a stella-engine build for this platform),\n"
+    "STELLA_LAUNCHER_ENGINE=rune|electron (the engine; by default Rune wherever this computer can run it),\n"
     "STELLA_LAUNCHER_ENGINE_BIN (a local stella-engine binary; implies rune),\n"
     "STELLA_LAUNCHER_MIRROR_URL (where GitHub runtime downloads are tried first; \"off\" for none),\n"
     "STELLA_LAUNCHER_REPAIR_SECONDS (how long Repair may run; 600 by default),\n"
@@ -3326,7 +3325,7 @@ static StrList electron_environment(void) {
     env_set(&env, "STELLA_LAUNCHER_PUBLISHED", LAUNCHER_PUBLISHED ? "1" : "0");
     env_set(&env, "STELLA_LAUNCHER_STARTUP_INFO", "1");
     /* Moves onto a staged launcher itself before every start (update_before_restart):
-     * Stella hands over for launchers without this (launcher-handover.ts). */
+     * main's Electron versions hand over for launchers without this. */
     env_set(&env, "STELLA_LAUNCHER_HANDOVER", "1");
     /* Answers {"op":"sign-commit"}: Stella signs where it moves before moving (moveHead), and
      * this launcher settles a move cut short before its outside-changes check. */
@@ -3984,7 +3983,7 @@ static int wayland_session(void) {
 
 /* A source without the Electron app (its entry packages/desktop/electron/start.mjs
  * is gone) and with the Rune app starts only on the Rune engine: nothing else
- * can run it, whatever the session, the flags or <root>/electron-engine say. */
+ * can run it, whatever the session or the flags say. */
 static int source_is_rune_only(void) {
     char *electron = xasprintf("%s/packages/desktop/electron/start.mjs", P.app);
     char *host = xasprintf("%s/packages/desktop-rune/host/main.tsx", P.app);
@@ -4029,65 +4028,19 @@ static int rune_only_unmet(void) {
     return 0;
 }
 
-/* <root>/electron-fallback: the tree of a version stella-engine couldn't start
- * (recover_start_failure), which then runs on Electron. Only while HEAD is that
- * tree: the next version is tried on stella-engine again. */
-static char *electron_fallback_tree(void) {
-    char *path = xasprintf("%s/electron-fallback", P.root), *text = read_file(path, NULL), *end;
-    free(path);
-    if (!text) return NULL;
-    for (end = text + strlen(text); end > text && (end[-1] == '\n' || end[-1] == '\r' || end[-1] == ' '); end--) end[-1] = 0;
-    if (!*text) { free(text); return NULL; }
-    return text;
-}
-
-static int on_electron_fallback(void) {
-    char *tree = electron_fallback_tree(), *git_dir, *head_tree = NULL;
-    int on = 0;
-    if (!tree) return 0;
-    git_dir = xasprintf("%s/.git", P.app);
-    if (g_git && file_exists(git_dir) && (head_tree = GIT("rev-parse", "HEAD^{tree}"))) on = !strcmp(tree, head_tree);
-    free(git_dir);
-    free(head_tree);
-    free(tree);
-    return on;
-}
-
-/* Rune is the engine wherever the source supports it. --engine, the
- * environment and the files <root>/electron-engine and <root>/rune-engine
- * choose one by hand, for sources that still have Electron. A version
- * stella-engine couldn't start runs on Electron (on_electron_fallback). */
+/* Decided once per computer: Rune wherever this computer can run it (an engine published for it, a
+ * Wayland session and WebKitGTK 4.1), and always for a source without Electron. Elsewhere main's last
+ * version runs on Electron, a frozen tier. --engine and the environment choose by hand. */
 static int engine_requested(void) {
     static int electron_logged;
-    char *flag;
-    int on;
     if (source_is_rune_only()) return 1;
     if (O.engine) return !strcmp(O.engine, "rune");
     if (O.engine_bin) return 1;
-    flag = xasprintf("%s/electron-engine", P.root);
-    on = file_exists(flag);
-    free(flag);
-    if (on) return 0;
-    flag = xasprintf("%s/rune-engine", P.root);
-    on = file_exists(flag);
-    free(flag);
-    if (on) return 1;
-    if (on_electron_fallback()) {
-        static char logged_tree[64];
-        char *tree = GIT("rev-parse", "HEAD^{tree}");
-        if (tree && strncmp(logged_tree, tree, sizeof(logged_tree) - 1) != 0) {
-            LOG("launcher: this version couldn't start on stella-engine here; it runs on Electron until the next one");
-            snprintf(logged_tree, sizeof(logged_tree), "%s", tree);
-        }
-        free(tree);
-        return 0;
-    }
     if (engine_available() && wayland_session() && engine_libraries_present()) return 1;
-    if (!electron_logged) LOG("launcher: this version keeps Electron here");
+    if (!electron_logged) LOG("launcher: this computer can't run stella-engine; Stella runs on Electron here");
     electron_logged = 1;
     return 0;
 }
-
 static int install_engine_asset(const char *version, const char *url, const char *sha, const char *member, int show_progress);
 
 /* launcher.json "stellaEngine": {"version", "assets": {<platform>: {"url", "sha256", "member"?}}};
@@ -4245,12 +4198,9 @@ static void note_rune_branch_missing(void) {
  * would start a version without Electron on Rune. Elsewhere (an X11 session, no WebKitGTK 4.1,
  * no engine for this computer, or Electron chosen by hand) it follows main, whose last version
  * still runs on Electron, so no update leaves it on a version that can't start here. A source
- * already without Electron keeps following rune: main has nothing newer for it.
- * A version on the Electron fallback (on_electron_fallback) still follows rune: the fallback
- * chooses the engine for that one tree only, and main may never move again, so following it
- * would leave that version in place for good. A rune version that can't start here either
- * goes back to the last working version and is kept out by RETURNED_FROM_REF until a newer one
- * is published. */
+ * already without Electron keeps following rune: main has nothing newer for it. A rune version
+ * that can't start here goes back to the last working version and is kept out by RETURNED_FROM_REF
+ * until a newer one is published. */
 static int follows_rune(void) {
     char *git_dir;
     int has_source;
@@ -8562,20 +8512,12 @@ static void hydrate_start(void) {
     }
 }
 
-/* Electron chosen by hand (engine_requested's flag, environment or <root>/electron-engine):
- * a first install then clones, since the app bundle is for Rune. */
+/* Electron chosen by hand (--engine or the environment): a first install then clones, since the app
+ * bundle is for Rune. */
 static int electron_forced(void) {
-    char *flag;
-    int on;
     if (source_is_rune_only()) return 0;
-    if (O.engine) return strcmp(O.engine, "rune") != 0;
-    if (O.engine_bin) return 0;
-    flag = xasprintf("%s/electron-engine", P.root);
-    on = file_exists(flag);
-    free(flag);
-    return on;
+    return O.engine && strcmp(O.engine, "rune") != 0;
 }
-
 
 static char *prepare_for_launch_steps(void);
 
@@ -8912,45 +8854,20 @@ out:
     free(to);
 }
 
-/* Whether a version that couldn't start on stella-engine can run on Electron
- * instead: it still has the Electron app, and no engine was chosen by hand
- * (--engine, --engine-bin, the environment, <root>/electron-engine or
- * <root>/rune-engine). */
-static int electron_fallback_possible(void) {
-    char *flag, *start = xasprintf("%s/packages/desktop/electron/start.mjs", P.app);
-    int ok = file_exists(start) && !O.engine && !O.engine_bin;
-    free(start);
-    if (ok) {
-        flag = xasprintf("%s/electron-engine", P.root);
-        ok = !file_exists(flag);
-        free(flag);
-    }
-    if (ok) {
-        flag = xasprintf("%s/rune-engine", P.root);
-        ok = !file_exists(flag);
-        free(flag);
-    }
-    return ok;
-}
-
 /* A start that failed (Stella stopped before it was ready, reported a failure,
  * or crashed twice right after) heals without asking: the recovery window
  * would leave the person with no Stella until they find the button, and a
  * version that can't start can't update itself. In order:
  *  1. back to the last working version (refs/stella/known-good), with this
  *     install's own changes since then on top when they apply again onto it;
- *  2. this version on Electron, when it ran on stella-engine and still has
- *     Electron: a Rune-only gap (the engine, or Electron API Rune's shim
- *     lacks) leaves it working, own changes and all;
- *  3. back to the last working version without those own changes when they
+ *  2. back to the last working version without those own changes when they
  *     didn't apply again (they stay under RETURNED_FROM_REF).
  * Once per broken version: <root>/engine-fallback lists the trees already
- * left ("<tree> <engine|electron>"), <root>/electron-fallback the one on
- * Electron, so a version taken again and failing again goes on to the next
+ * left ("<tree> <engine|electron>"), so a version taken again and failing again goes on to the next
  * step, then to a newer published version, then to the window. 1 when
  * something changed and Stella should start again. */
 static int recover_start_failure(const char *ran_engine) {
-    char *head_tree = NULL, *known_tree = NULL, *list_path = NULL, *list = NULL, *on_electron = NULL, *git_dir;
+    char *head_tree = NULL, *known_tree = NULL, *list_path = NULL, *list = NULL, *git_dir;
     int go = 0, declined = 0, rc;
     if (!g_git) return 0;
     git_dir = xasprintf("%s/.git", P.app);
@@ -8981,23 +8898,6 @@ static int recover_start_failure(const char *ran_engine) {
         if (rc < 0) LOG("recovery: going back failed: %s", last_error());
         else declined = 1;
     }
-    on_electron = electron_fallback_tree();
-    if (ran_engine && electron_fallback_possible() && !(on_electron && !strcmp(on_electron, head_tree))) {
-        char *path = xasprintf("%s/electron-fallback", P.root);
-        FILE *f = fopen(path, "w");
-        if (f) {
-            fprintf(f, "%s\n", head_tree);
-            fclose(f);
-            LOG("recovery: stella-engine %s could not start this version (tree %.12s); starting it on Electron until "
-                "the next version",
-                ran_engine, head_tree);
-            go = 1;
-        } else {
-            LOG("recovery: could not write %s: %s", path, strerror(errno));
-        }
-        free(path);
-        if (go) goto out;
-    }
     if (declined) {
         LOG("recovery: going back to the last working version without this install's own changes since it; they "
             "stay under %s",
@@ -9016,7 +8916,6 @@ static int recover_start_failure(const char *ran_engine) {
         }
     }
 out:
-    free(on_electron);
     free(list);
     free(list_path);
     free(known_tree);

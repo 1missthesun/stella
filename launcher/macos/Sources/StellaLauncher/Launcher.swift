@@ -813,13 +813,11 @@ final class Launcher {
         return electron
     }
 
-    /// Electron chosen by hand (engineRequested's flag, environment or <root>/electron-engine):
-    /// a first install then clones, since the app bundle is for Rune.
+    /// Electron chosen by hand (--engine or the environment): a first install then clones, since the
+    /// app bundle is for Rune.
     private var electronForced: Bool {
         if sourceIsRuneOnly { return false }
-        if let engine = options.engine { return engine != "rune" }
-        if options.engineBin != nil { return false }
-        return FileManager.default.fileExists(atPath: paths.root.appendingPathComponent("electron-engine").path)
+        return options.engine.map { $0 != "rune" } ?? false
     }
 
     // MARK: - Hydration (stage 2 of a first install from an app bundle)
@@ -1218,43 +1216,29 @@ final class Launcher {
     }
 
     /// A source without the Electron app (its entry packages/desktop/electron/start.mjs is gone) and
-    /// with the Rune app starts only on the Rune engine, whatever the flags or <root>/electron-engine say.
+    /// with the Rune app starts only on the Rune engine, whatever the flags say.
     private var sourceIsRuneOnly: Bool {
         let fm = FileManager.default
         return !fm.fileExists(atPath: paths.app.appendingPathComponent("packages/desktop/electron/start.mjs").path)
             && fm.fileExists(atPath: paths.app.appendingPathComponent("packages/desktop-rune/host/main.tsx").path)
     }
 
-    /// Rune is the engine wherever the source supports it; --engine, the environment and the files
-    /// <root>/electron-engine and <root>/rune-engine choose one by hand, for sources that still have Electron.
-    /// A version stella-engine couldn't start runs on Electron (onElectronFallback).
+    /// Decided once per Mac: Rune wherever this Mac can run it (an engine published for it), and
+    /// always for a source without Electron. Elsewhere main's last version runs on Electron, a frozen
+    /// tier. --engine and the environment choose by hand.
     private var engineRequested: Bool {
         if sourceIsRuneOnly { return true }
         if let engine = options.engine { return engine == "rune" }
         if options.engineBin != nil { return true }
-        let fm = FileManager.default
-        if fm.fileExists(atPath: paths.root.appendingPathComponent("electron-engine").path) { return false }
-        if fm.fileExists(atPath: paths.root.appendingPathComponent("rune-engine").path) { return true }
-        if onElectronFallback {
-            if let tree = electronFallbackTree, loggedElectronFallback != tree {
-                log("launcher: this version couldn't start on stella-engine here; it runs on Electron until the next one")
-                loggedElectronFallback = tree
-            }
-            return false
-        }
         return Install.engineAvailable(paths: paths)
     }
-
-    private var loggedElectronFallback: String?
 
     /// Whether this install follows rune, whose versions have no Electron (UpstreamChannel): only
     /// where a version without Electron starts on Rune. Electron chosen by hand or a source whose
     /// launcher.json has no engine for this Mac keeps main, whose last version still runs on
     /// Electron. A source already without Electron keeps rune: main has nothing newer for it.
-    /// A version on the Electron fallback (onElectronFallback) still follows rune: the fallback
-    /// chooses the engine for that one tree only, and main may never move again, so following it
-    /// would leave that version in place for good. A rune version that can't start here either goes
-    /// back to the last working version and is kept out by returned-from until a newer one is published.
+    /// A rune version that can't start here goes back to the last working version and is kept out
+    /// by returned-from until a newer one is published.
     var followsRune: Bool {
         if sourceIsRuneOnly { return true }
         if electronForced { return false }
@@ -1263,25 +1247,6 @@ final class Launcher {
         }
         return true
     }
-
-    /// <root>/electron-fallback: the tree of a version stella-engine couldn't start
-    /// (recoverStartFailure), which then runs on Electron.
-    private var electronFallbackTree: String? {
-        let text = (try? String(contentsOf: paths.root.appendingPathComponent("electron-fallback"), encoding: .utf8))?
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        return text?.isEmpty == false ? text : nil
-    }
-
-    /// Whether HEAD is the version on the Electron fallback: only while HEAD is that tree, so the
-    /// next version is tried on stella-engine again.
-    private var onElectronFallback: Bool {
-        guard let tree = electronFallbackTree,
-              FileManager.default.fileExists(atPath: paths.app.appendingPathComponent(".git").path),
-              let (git, _) = try? tools(quiet: true),
-              let head = try? git.run(["rev-parse", "HEAD^{tree}"], cwd: paths.app) else { return false }
-        return head == tree
-    }
-
     /// quiet: hydration's (Stella is already open; the launcher window stays hidden).
     private func tools(quiet: Bool = false) throws -> (GitTool, TreeSigner) {
         for dir in [paths.root, paths.logs, paths.runtimes, paths.bundles] {
@@ -1352,7 +1317,7 @@ final class Launcher {
         env["STELLA_LAUNCHER_PUBLISHED"] = Deployment.published ? "1" : "0"
         env["STELLA_LAUNCHER_STARTUP_INFO"] = "1"
         // Moves onto a staged launcher itself before every start (updateBeforeRestart): Stella
-        // hands over for launchers without this (launcher-handover.ts).
+        // main's Electron versions hand over for launchers without this.
         env["STELLA_LAUNCHER_HANDOVER"] = "1"
         // Answers {"op":"sign-commit"}: Stella signs where it moves before moving (moveHead), and
         // this launcher settles a move cut short before its outside-changes check.
@@ -1865,30 +1830,16 @@ final class Launcher {
         return engine["version"] as? String
     }
 
-    /// Whether a version that couldn't start on stella-engine can run on Electron instead: it
-    /// still has the Electron app, and no engine was chosen by hand (--engine, --engine-bin, the
-    /// environment, <root>/electron-engine or <root>/rune-engine).
-    private var electronFallbackPossible: Bool {
-        let fm = FileManager.default
-        return fm.fileExists(atPath: paths.app.appendingPathComponent("packages/desktop/electron/start.mjs").path)
-            && options.engine == nil && options.engineBin == nil
-            && !fm.fileExists(atPath: paths.root.appendingPathComponent("electron-engine").path)
-            && !fm.fileExists(atPath: paths.root.appendingPathComponent("rune-engine").path)
-    }
-
     /// A start that failed (Stella stopped before it was ready, reported a failure, or crashed
     /// twice right after) heals without asking: the recovery window would leave the person with
     /// no Stella until they find the button, and a version that can't start can't update itself.
     /// In order:
     ///  1. back to the last working version (refs/stella/known-good), with this install's own
     ///     changes since then on top when they apply again onto it;
-    ///  2. this version on Electron, when it ran on stella-engine and still has Electron: a
-    ///     Rune-only gap (the engine, or Electron API Rune's shim lacks) leaves it working, own
-    ///     changes and all;
-    ///  3. back to the last working version without those own changes when they didn't apply
+    ///  2. back to the last working version without those own changes when they didn't apply
     ///     again (they stay under returnedFromRef).
     /// Once per broken version: <root>/engine-fallback lists the trees already left
-    /// ("<tree> <engine|electron>"), <root>/electron-fallback the one on Electron, so a version
+    /// ("<tree> <engine|electron>"), so a version
     /// taken again and failing again goes on to the next step, then to a newer published
     /// version, then to the window. True when something changed and Stella should start again.
     private func recoverStartFailure() -> Bool {
@@ -1925,15 +1876,6 @@ final class Launcher {
                 declined = true
             } catch {
                 log("recovery: going back failed: \(error)")
-            }
-        }
-        if let ran, electronFallbackPossible, electronFallbackTree != headTree {
-            do {
-                try "\(headTree)\n".write(to: paths.root.appendingPathComponent("electron-fallback"), atomically: true, encoding: .utf8)
-                log("recovery: stella-engine \(ran) could not start this version (tree \(headTree.prefix(12))); starting it on Electron until the next version")
-                return true
-            } catch {
-                log("recovery: could not write electron-fallback: \(error)")
             }
         }
         if declined {

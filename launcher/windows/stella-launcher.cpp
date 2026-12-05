@@ -819,8 +819,7 @@ static const char *kUsage =
     "STELLA_LAUNCHER_UPDATE_SKIP_SIGNATURE=1 (with an update URL; for testing),\n"
     "STELLA_LAUNCHER_MIRROR_URL (where GitHub runtime downloads are tried first; \"off\" for none),\n"
     "STELLA_LAUNCHER_REPAIR_SECONDS (how long Repair may run; 600 by default),\n"
-    "STELLA_LAUNCHER_ENGINE=rune|electron or the file <root>\\rune-engine or <root>\\electron-engine\n"
-    "(the engine; by default Rune wherever the source pins a stella-engine build for this platform),\n"
+    "STELLA_LAUNCHER_ENGINE=rune|electron (the engine; by default Rune wherever this computer can run it),\n"
     "STELLA_LAUNCHER_ENGINE_BIN (a local stella-engine.exe; implies rune).\n";
 
 // A stella:// link as the system passes it: the scheme, then printable characters only (never
@@ -1838,7 +1837,7 @@ static Env electronEnvironment(const wstring &pipeName) {
     env[L"STELLA_LAUNCHER_PUBLISHED"] = STELLA_LAUNCHER_PUBLISHED_BUILD ? L"1" : L"0";
     env[L"STELLA_LAUNCHER_STARTUP_INFO"] = L"1";
     // Moves onto a staged launcher itself before every start (updateBeforeRestart): Stella
-    // hands over for launchers without this (launcher-handover.ts).
+    // main's Electron versions hand over for launchers without this.
     env[L"STELLA_LAUNCHER_HANDOVER"] = L"1";
     // Understands {"op":"profile-in-use"}: another Stella holds this profile and doesn't answer,
     // which is shown without going back to another version or switching engine.
@@ -3738,35 +3737,15 @@ static bool engineAvailable() {
 }
 
 // A source without the Electron app (its entry packages\desktop\electron\start.mjs is gone) and
-// with the Rune app starts only on the Rune engine, whatever the flags or <root>\electron-engine say.
+// with the Rune app starts only on the Rune engine, whatever the flags say.
 static bool sourceIsRuneOnly() {
     return !exists(P.app() + L"\\packages\\desktop\\electron\\start.mjs") &&
            exists(P.app() + L"\\packages\\desktop-rune\\host\\main.tsx");
 }
 
-// <root>\electron-fallback: the tree of a version stella-engine couldn't start (recoverStartFailure),
-// which then runs on Electron. "" when there is none.
-static string electronFallbackTree() {
-    string text;
-    if (!readFile(P.root + L"\\electron-fallback", text)) return string();
-    return trim(text);
-}
-
-// Whether HEAD is the version on the Electron fallback: only while HEAD is that tree, so the next
-// version is tried on stella-engine again.
-static bool onElectronFallback() {
-    string tree = electronFallbackTree();
-    if (tree.empty() || !gGit || !exists(P.app() + L"\\.git")) return false;
-    try {
-        return gGit->run({"rev-parse", "HEAD^{tree}"}, P.app()) == tree;
-    } catch (const LauncherError &) {
-        return false;
-    }
-}
-
-// Rune is the engine wherever the source supports it; --engine, the environment and the files
-// <root>\electron-engine and <root>\rune-engine choose one by hand, for sources that still have Electron.
-// A version stella-engine couldn't start runs on Electron (onElectronFallback).
+// Decided once per computer: Rune wherever this computer can run it (an engine published for it), and
+// always for a source without Electron. Elsewhere main's last version runs on Electron, a frozen tier.
+// --engine and the environment choose by hand.
 static bool engineRequested() {
     if (sourceIsRuneOnly()) {
         if (!O.engine.empty() && O.engine != L"rune")
@@ -3775,20 +3754,8 @@ static bool engineRequested() {
     }
     if (!O.engine.empty()) return O.engine == L"rune";
     if (!O.engineBin.empty()) return true;
-    if (exists(P.root + L"\\electron-engine")) return false;
-    if (exists(P.root + L"\\rune-engine")) return true;
-    if (onElectronFallback()) {
-        static string logged;
-        string tree = electronFallbackTree();
-        if (logged != tree) {
-            LOG("launcher: this version couldn't start on stella-engine here; it runs on Electron until the next one");
-            logged = tree;
-        }
-        return false;
-    }
     return engineAvailable();
 }
-
 static bool isEngine(const wstring &exe) { return !gEngineBin.empty() && exe == gEngineBin; }
 
 static void installEngineAsset(const string &version, const string &url, const string &sha, const string &member,
@@ -3908,10 +3875,8 @@ static bool electronForced();
 // Electron starts on Rune. Electron chosen by hand or a source whose launcher.json has no engine for
 // this computer keeps main, whose last version still runs on Electron, so no update leaves it on a
 // version that can't start here. A source already without Electron keeps rune: main has nothing
-// newer for it. A version on the Electron fallback (onElectronFallback) still follows rune: the
-// fallback chooses the engine for that one tree only, and main may never move again, so following
-// it would leave that version in place for good. A rune version that can't start here either goes
-// back to the last working version and is kept out by kReturnedFromRef until a newer one is published.
+// newer for it. A rune version that can't start here goes back to the last working version and is
+// kept out by kReturnedFromRef until a newer one is published.
 static bool followsRune() {
     if (sourceIsRuneOnly()) return true;
     if (electronForced()) return false;
@@ -6942,25 +6907,15 @@ static void takePublishedEngineVersion() {
     }
 }
 
-// Whether a version that couldn't start on stella-engine can run on Electron instead: it still
-// has the Electron app, and no engine was chosen by hand (--engine, --engine-bin, the environment,
-// <root>\electron-engine or <root>\rune-engine).
-static bool electronFallbackPossible() {
-    return exists(P.app() + L"\\packages\\desktop\\electron\\start.mjs") && O.engine.empty() && O.engineBin.empty() &&
-           !exists(P.root + L"\\electron-engine") && !exists(P.root + L"\\rune-engine");
-}
-
 // A start that failed (Stella stopped before it was ready, reported a failure, or crashed twice
 // right after) heals without asking: the recovery window would leave the person with no Stella
 // until they find the button, and a version that can't start can't update itself. In order:
 //  1. back to the last working version (refs/stella/known-good), with this install's own changes
 //     since then on top when they apply again onto it;
-//  2. this version on Electron, when it ran on stella-engine and still has Electron: a Rune-only
-//     gap (the engine, or Electron API Rune's shim lacks) leaves it working, own changes and all;
-//  3. back to the last working version without those own changes when they didn't apply again
+//  2. back to the last working version without those own changes when they didn't apply again
 //     (they stay under kReturnedFromRef).
 // Once per broken version: <root>\engine-fallback lists the trees already left
-// ("<tree> <engine|electron>"), <root>\electron-fallback the one on Electron, so a version taken
+// ("<tree> <engine|electron>"), so a version taken
 // again and failing again goes on to the next step, then to a newer published version, then to
 // the window. True when something changed and Stella should start again.
 static bool recoverStartFailure(const string &ran) {
@@ -7000,15 +6955,6 @@ static bool recoverStartFailure(const string &ran) {
         }
     } catch (const LauncherError &e) {
         LOG("recovery: going back failed: %s", e.message.c_str());
-    }
-    if (!ran.empty() && electronFallbackPossible() && electronFallbackTree() != headTree) {
-        if (writeFileAtomic(P.root + L"\\electron-fallback", headTree + "\n")) {
-            LOG("recovery: stella-engine %s could not start this version (tree %s); starting it on Electron until the "
-                "next version",
-                ran.c_str(), short12(headTree).c_str());
-            return true;
-        }
-        LOG("recovery: could not write electron-fallback");
     }
     if (declined) {
         LOG("recovery: going back to the last working version without this install's own changes since it; they stay "
@@ -8379,13 +8325,11 @@ static void hydrateStart() {
     std::thread(hydrateMain).detach();
 }
 
-// Electron chosen by hand (engineRequested's flag, environment or <root>\electron-engine):
-// a first install then clones, since the app bundle is for Rune.
+// Electron chosen by hand (--engine or the environment): a first install then clones, since the app
+// bundle is for Rune.
 static bool electronForced() {
     if (sourceIsRuneOnly()) return false;
-    if (!O.engine.empty()) return O.engine != L"rune";
-    if (!O.engineBin.empty()) return false;
-    return exists(P.root + L"\\electron-engine");
+    return !O.engine.empty() && O.engine != L"rune";
 }
 
 static wstring prepareForLaunch() {

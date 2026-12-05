@@ -6,18 +6,16 @@ import { parseColorOr } from "@stella/theme";
 import { derive, hex, layer, mix, radius, useTokens, type Tokens } from "../../theme";
 import { useWindowKeys } from "../window-keys";
 
-const PILL_HEIGHT = 28;
 const PILL_OFFSET = 8;
-const PILL_MIN_WIDTH = 88;
 const VIEWPORT_MARGIN = 6;
 const MIN_CHARS = 2;
-const COPY_BUTTON_EXTENT = 24 + 2;
 const COPIED_RESET_MS = 1200;
 const SCROLL_PROBE_MS = 100;
 const MAIN_WINDOW = "main";
 
 type Rect = { x: number; y: number; w: number; h: number };
-type ChipState = { n: number | null; text: string; rect: Rect; left: number; top: number; clearCanvas?: () => void };
+type ChipState = { n: number | null; text: string; rect: Rect; clearCanvas?: () => void };
+type Size = { w: number; h: number };
 
 let pointerOnChip = false;
 
@@ -29,18 +27,18 @@ export function publishCanvasSelection(selection: CanvasSelection): void {
   for (const listener of canvasListeners) listener(selection);
 }
 
-const computePillPosition = (r: Rect) => {
-  const pillWidth = Math.max(PILL_MIN_WIDTH, r.w * 0.5);
-  const maxLeft = window.innerWidth - (pillWidth + COPY_BUTTON_EXTENT) - VIEWPORT_MARGIN;
-  const left = Math.max(VIEWPORT_MARGIN, Math.min(r.x + r.w / 2 - pillWidth / 2, maxLeft));
-  const naturalTop = r.y - PILL_HEIGHT - PILL_OFFSET;
+/** Centred over the selection (below it when there's no room above), kept inside the window by the group's own measured size. */
+const placeGroup = (r: Rect, size: Size) => {
+  const maxLeft = window.innerWidth - size.w - VIEWPORT_MARGIN;
+  const left = Math.max(VIEWPORT_MARGIN, Math.min(r.x + r.w / 2 - size.w / 2, maxLeft));
+  const naturalTop = r.y - size.h - PILL_OFFSET;
   const top = naturalTop < VIEWPORT_MARGIN ? r.y + r.h + PILL_OFFSET : naturalTop;
-  return { left, top: top < VIEWPORT_MARGIN ? VIEWPORT_MARGIN : Math.min(top, window.innerHeight - PILL_HEIGHT - VIEWPORT_MARGIN) };
+  return { left, top: Math.max(VIEWPORT_MARGIN, Math.min(top, window.innerHeight - size.h - VIEWPORT_MARGIN)) };
 };
 
 const chipState = (n: number | null, text: string, rect: Rect | undefined, clearCanvas?: () => void): ChipState | null => {
   if (!rect || text.trim().length < MIN_CHARS || (rect.w === 0 && rect.h === 0)) return null;
-  return { n, text, rect, ...computePillPosition(rect), clearCanvas };
+  return { n, text, rect, clearCanvas };
 };
 
 const over = (fg: string, bg: string) => {
@@ -68,6 +66,8 @@ export function AskStellaSelectionChip() {
   const l = chipLook(tk);
   const [chip, setChip] = useState<ChipState | null>(null);
   const [copied, setCopied] = useState(false);
+  // The group's laid-out size; until its first layout it is drawn unseen, then placed.
+  const [size, setSize] = useState<Size | null>(null);
   const copiedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const chipRef = useRef(chip);
   chipRef.current = chip;
@@ -138,12 +138,16 @@ export function AskStellaSelectionChip() {
   }, []);
 
   if (!chip) return null;
+  const at = size ? placeGroup(chip.rect, size) : { left: 0, top: 0 };
   return (
     <row
-      key={`${chip.n ?? "canvas"}:${chip.left}:${chip.top}`}
+      key={`${chip.n ?? "canvas"}:${chip.rect.x}:${chip.rect.y}:${size ? "placed" : "measuring"}`}
       id="ask-stella-selection-chip-group"
       fixed
-      absolute={{ left: chip.left, top: chip.top }}
+      absolute={{ left: at.left, top: at.top }}
+      opacity={size ? undefined : 0}
+      inert={size ? undefined : true}
+      onSize={(s) => setSize((cur) => (cur && cur.w === s.w && cur.h === s.h ? cur : s))}
       raise={layer.selectionChip}
       align="center"
       gap={2}
@@ -153,7 +157,7 @@ export function AskStellaSelectionChip() {
       border={l.border}
       shadows={tk.shadow.overlayDrop}
       noWindowDrag
-      enter={{ opacity: 0, y: 2, dur: 0.12 }}
+      enter={size ? { opacity: 0, y: 2, dur: 0.12 } : undefined}
       onHover={(inside) => void (pointerOnChip = inside)}
     >
       <Button id="ask-stella-selection-chip" variant="ghost" size="sm" leading={<StellaMark size={14} />} title="Ask Stella about this selection" onPress={ask}>

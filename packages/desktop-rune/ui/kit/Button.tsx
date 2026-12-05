@@ -61,10 +61,11 @@ export const DISABLED_OPACITY = 0.45;
 
 /**
  * A filled control (primary, destructive) while disabled in light mode: a neutral grey fill with grey
- * ink, since 45% of a saturated fill reads as pale blue or pink on white. Dark mode keeps the 45% look.
+ * ink, since 45% of a saturated fill reads as pale blue or pink on white. The ink keeps at least 3:1
+ * against that fill (a disabled control stays legible). Dark mode keeps the 45% look.
  */
 export function disabledFilledLook(t: Tokens) {
-  return derive(t, "kit-disabled-filled", (t) => ({ fill: mix(t.c.foreground, 8, t.c.card), text: mix(t.c.foreground, 38, t.c.card) }));
+  return derive(t, "kit-disabled-filled", (t) => ({ fill: mix(t.c.foreground, 8, t.c.card), text: mix(t.c.foreground, 56, t.c.card) }));
 }
 
 export function buttonLook(t: Tokens, variant: ButtonVariant): ButtonLook {

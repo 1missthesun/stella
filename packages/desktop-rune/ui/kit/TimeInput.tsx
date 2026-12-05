@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { font, fontSize, layer, look, mix, radius, useTokens } from "../theme";
 import { DISABLED_OPACITY } from "./Button";
 import { Icon, Icons } from "./icons";
@@ -41,7 +41,21 @@ export function TimeInput({ id, value, onValueChange, label, disabled }: TimeInp
   const f = fieldLook(t);
   const auto = useId();
   const base = id ?? `time${auto}`;
-  const [focus, setFocus] = useState<Segment | null>(null);
+  // The segment being edited, and the segment element the engine has focused. Typing a full hour
+  // moves both on to the minute, but the halo follows only the engine's focus, so it goes as soon
+  // as focus leaves the field whatever segment the edit had reached.
+  const [focus, setFocusState] = useState<Segment | null>(null);
+  const [owner, setOwner] = useState<Segment | null>(null);
+  const focusRef = useRef<Segment | null>(null);
+  const setFocus = (next: Segment) => {
+    focusRef.current = next;
+    setFocusState(next);
+  };
+  const moveTo = (next: Segment) => {
+    setTyped("");
+    setFocus(next);
+    void stella.engine.focus(`${base}-${next}`);
+  };
   const [typed, setTyped] = useState("");
   const [open, setOpen] = useState(false);
   const pickerRaise = useOverlayRaise(layer.popover);
@@ -63,25 +77,21 @@ export function TimeInput({ id, value, onValueChange, label, disabled }: TimeInp
       const n = Math.max(1, Math.min(12, +next));
       const pm = cur.h >= 12;
       set((n % 12) + (pm ? 12 : 0), cur.m);
-      if (next.length >= 2 || +next > 1) {
-        setTyped("");
-        setFocus("minute");
-      } else setTyped(next);
+      if (next.length >= 2 || +next > 1) moveTo("minute");
+      else setTyped(next);
     } else if (segment === "minute") {
       set(cur.h, Math.min(59, +next));
-      if (next.length >= 2 || +next > 5) {
-        setTyped("");
-        setFocus("period");
-      } else setTyped(next);
+      if (next.length >= 2 || +next > 5) moveTo("period");
+      else setTyped(next);
     }
   };
   const onKey = (key: string) => {
-    if (disabled || !focus) return;
+    if (disabled || !focus || !owner) return;
     const i = SEGMENTS.indexOf(focus);
     if (key === "ArrowUp") step(focus, 1);
     else if (key === "ArrowDown") step(focus, -1);
-    else if (key === "ArrowRight") setFocus(SEGMENTS[Math.min(2, i + 1)]);
-    else if (key === "ArrowLeft") setFocus(SEGMENTS[Math.max(0, i - 1)]);
+    else if (key === "ArrowRight") moveTo(SEGMENTS[Math.min(2, i + 1)]);
+    else if (key === "ArrowLeft") moveTo(SEGMENTS[Math.max(0, i - 1)]);
     else if (DIGITS.includes(key)) typeDigit(focus, key);
     else if (focus === "period" && /^[ap]$/i.test(key)) {
       const cur = time ?? { h: 0, m: 0 };
@@ -97,16 +107,17 @@ export function TimeInput({ id, value, onValueChange, label, disabled }: TimeInp
       keys={KEYS}
       onKey={(k) => onKey(k.key)}
       onFocus={(focused) => {
-        setTyped("");
-        setFocus((cur) => (focused ? name : cur === name ? null : cur));
+        setOwner((cur) => (focused ? name : cur === name ? null : cur));
+        if (focused && focusRef.current !== name) {
+          setTyped("");
+          setFocus(name);
+        }
       }}
       onPress={() => {
-        if (disabled) return;
-        setFocus(name);
-        void stella.engine.focus(`${base}-${name}`);
+        if (!disabled) moveTo(name);
       }}
-      fill={focus === name && !disabled ? c.selectFill : undefined}
-      color={focus === name && !disabled ? c.selectText : c.textStrong}
+      fill={owner && focus === name && !disabled ? c.selectFill : undefined}
+      color={owner && focus === name && !disabled ? c.selectText : c.textStrong}
       radius={radius.xs}
       {...SEGMENT_TEXT}
       features="'tnum' 1"
@@ -117,7 +128,7 @@ export function TimeInput({ id, value, onValueChange, label, disabled }: TimeInp
   );
 
   return (
-    <row id={base} dir="ltr" w={120} shrink={false} h={FIELD_H} pl={12} pr={4} align="center" radius={FIELD_RADIUS} fill={f.fill} {...fieldEdge(t, { focused: focus !== null && !disabled, disabled })} motion={FIELD_MOTION} opacity={disabled ? DISABLED_OPACITY : undefined} label={label}>
+    <row id={base} dir="ltr" w={120} shrink={false} h={FIELD_H} pl={12} pr={4} align="center" radius={FIELD_RADIUS} fill={f.fill} {...fieldEdge(t, { focused: owner !== null && !disabled, disabled })} motion={FIELD_MOTION} opacity={disabled ? DISABLED_OPACITY : undefined} label={label}>
       <row grow={1} shrink minW={0} align="center">
         {segment("hour", h12 === null ? "--" : pad(h12))}
         <text {...SEGMENT_TEXT} color={c.textStrong} px={1}>

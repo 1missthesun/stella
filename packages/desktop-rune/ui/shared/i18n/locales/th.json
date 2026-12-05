@@ -3483,7 +3483,8 @@
         "between": "{every} ตั้งแต่ {from} ถึง {to}",
         "betweenOnDays": "{every} ตั้งแต่ {from} ถึง {to}, {days}",
         "monthly": "ทุกเดือนวันที่ {days} เวลา {time}",
-        "yearly": "ทุกปีวันที่ {dates} เวลา {time}"
+        "yearly": "ทุกปีวันที่ {dates} เวลา {time}",
+        "inZone": "{when} ({zone})"
       },
       "group": {
         "count": {

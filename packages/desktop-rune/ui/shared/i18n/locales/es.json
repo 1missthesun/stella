@@ -3527,7 +3527,8 @@
         "between": "{every} de {from} a {to}",
         "betweenOnDays": "{every} de {from} a {to}, {days}",
         "monthly": "Cada mes el día {days} a las {time}",
-        "yearly": "Cada año el {dates} a las {time}"
+        "yearly": "Cada año el {dates} a las {time}",
+        "inZone": "{when} ({zone})"
       },
       "group": {
         "count": {

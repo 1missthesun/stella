@@ -3483,7 +3483,8 @@
         "between": "{every} từ {from} đến {to}",
         "betweenOnDays": "{every} từ {from} đến {to}, {days}",
         "monthly": "Hằng tháng vào ngày {days} lúc {time}",
-        "yearly": "Hằng năm vào {dates} lúc {time}"
+        "yearly": "Hằng năm vào {dates} lúc {time}",
+        "inZone": "{when} ({zone})"
       },
       "group": {
         "count": {

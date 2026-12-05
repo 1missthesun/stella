@@ -3506,7 +3506,8 @@
         "between": "{every} {from} és {to} között",
         "betweenOnDays": "{every} {from} és {to} között, {days}",
         "monthly": "Havonta a(z) {days}. napon, {time}",
-        "yearly": "Évente: {dates}, {time}"
+        "yearly": "Évente: {dates}, {time}",
+        "inZone": "{when} ({zone})"
       },
       "group": {
         "count": {

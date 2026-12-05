@@ -3506,7 +3506,8 @@
         "between": "{every}, {from} से {to} तक",
         "betweenOnDays": "{every}, {from} से {to} तक, {days}",
         "monthly": "हर महीने की {days} तारीख को {time} बजे",
-        "yearly": "हर साल {dates} को {time} बजे"
+        "yearly": "हर साल {dates} को {time} बजे",
+        "inZone": "{when} ({zone})"
       },
       "group": {
         "count": {

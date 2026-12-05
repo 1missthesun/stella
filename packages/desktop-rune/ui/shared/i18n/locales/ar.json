@@ -3584,7 +3584,13 @@
           "few": "كل {count} أيام",
           "many": "كل {count} يومًا",
           "other": "كل {count} يوم"
-        }
+        },
+        "everyHourAt": "كل ساعة عند الدقيقة {minute}",
+        "everyOnDays": "{every}، {days}",
+        "between": "{every} من {from} إلى {to}",
+        "betweenOnDays": "{every} من {from} إلى {to}، {days}",
+        "monthly": "كل شهر في اليوم {days} الساعة {time}",
+        "yearly": "كل عام في {dates} الساعة {time}"
       },
       "group": {
         "count": {

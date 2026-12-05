@@ -3577,7 +3577,13 @@
         "everyDays": {
           "one": "Every day",
           "other": "Every {count} days"
-        }
+        },
+        "everyHourAt": "Every hour at :{minute}",
+        "everyOnDays": "{every}, {days}",
+        "between": "{every} from {from} to {to}",
+        "betweenOnDays": "{every} from {from} to {to}, {days}",
+        "monthly": "Every month on the {days} at {time}",
+        "yearly": "Every year on {dates} at {time}"
       },
       "group": {
         "count": {

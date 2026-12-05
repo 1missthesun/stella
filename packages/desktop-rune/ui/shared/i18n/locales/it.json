@@ -3521,7 +3521,13 @@
           "one": "Ogni giorno",
           "many": "Ogni {count} giorni",
           "other": "Ogni {count} giorni"
-        }
+        },
+        "everyHourAt": "Ogni ora al minuto {minute}",
+        "everyOnDays": "{every}, {days}",
+        "between": "{every} dalle {from} alle {to}",
+        "betweenOnDays": "{every} dalle {from} alle {to}, {days}",
+        "monthly": "Ogni mese il giorno {days} alle {time}",
+        "yearly": "Ogni anno il {dates} alle {time}"
       },
       "group": {
         "count": {

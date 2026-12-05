@@ -3521,7 +3521,13 @@
           "one": "În fiecare zi",
           "few": "La fiecare {count} zile",
           "other": "La fiecare {count} de zile"
-        }
+        },
+        "everyHourAt": "În fiecare oră la minutul {minute}",
+        "everyOnDays": "{every}, {days}",
+        "between": "{every} de la {from} la {to}",
+        "betweenOnDays": "{every} de la {from} la {to}, {days}",
+        "monthly": "În fiecare lună, în ziua {days}, la {time}",
+        "yearly": "În fiecare an, pe {dates}, la {time}"
       },
       "group": {
         "count": {

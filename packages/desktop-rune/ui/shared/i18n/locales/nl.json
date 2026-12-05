@@ -3500,7 +3500,13 @@
         "everyDays": {
           "one": "Elke dag",
           "other": "Elke {count} dagen"
-        }
+        },
+        "everyHourAt": "Elk uur op minuut {minute}",
+        "everyOnDays": "{every}, {days}",
+        "between": "{every} van {from} tot {to}",
+        "betweenOnDays": "{every} van {from} tot {to}, {days}",
+        "monthly": "Elke maand op dag {days} om {time}",
+        "yearly": "Elk jaar op {dates} om {time}"
       },
       "group": {
         "count": {

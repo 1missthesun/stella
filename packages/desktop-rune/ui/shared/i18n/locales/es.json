@@ -3521,7 +3521,13 @@
           "one": "Cada día",
           "many": "Cada {count} días",
           "other": "Cada {count} días"
-        }
+        },
+        "everyHourAt": "Cada hora en el minuto {minute}",
+        "everyOnDays": "{every}, {days}",
+        "between": "{every} de {from} a {to}",
+        "betweenOnDays": "{every} de {from} a {to}, {days}",
+        "monthly": "Cada mes el día {days} a las {time}",
+        "yearly": "Cada año el {dates} a las {time}"
       },
       "group": {
         "count": {

@@ -1,6 +1,6 @@
 import { SettingsRow } from "../../settings/parts";
-import { Avatar, Check, Press, T, tx } from "../../kit/compat";
-import { DropdownMenu, IconButton, Icons, MenuItem, MenuSeparator } from "../../kit";
+import { Avatar, DropdownMenu, Icon, IconButton, Icons, MenuItem, MenuSeparator, focusRingFor } from "../../kit";
+import { useTokens } from "../../theme";
 import { useEngineAccounts } from "./engine-accounts.styles";
 import { useSettings } from "../../settings/settings.styles";
 import { useState, type ReactNode } from "react";
@@ -44,9 +44,9 @@ export function EngineAccountPlaces({ places }: { places: EngineAccountPlace[] }
           { place: place.label },
         );
         return (
-          <T {...tx(s.engineAccountPlaces)} {...s.engineAccountPlace} key={place.key} label={label} title={label} {...((place.inUse || undefined) ? s.engineAccountPlaceInUse : null)}>
+          <text {...s.engineAccountPlace} key={place.key} label={label} title={label} {...((place.inUse || undefined) ? s.engineAccountPlaceInUse : null)}>
             {place.label}
-          </T>
+          </text>
         );
       })}
     </row>
@@ -66,10 +66,10 @@ export function EngineAccountHeader({
   return (
     <SettingsRow>
       <col {...sSettings.settingsRowInfo}>
-        <T w="full" {...sSettings.settingsRowLabel}>{title}</T>
-        {description ? <T w="full" {...sSettings.settingsRowSublabel}>{description}</T> : null}
+        <text w="full" {...sSettings.settingsRowLabel}>{title}</text>
+        {description ? (typeof description === "string" ? <text w="full" {...sSettings.settingsRowSublabel}>{description}</text> : description) : null}
       </col>
-      {control ? <T {...sSettings.settingsRowControl}>{control}</T> : null}
+      {control ? <row {...sSettings.settingsRowControl}>{control}</row> : null}
     </SettingsRow>
   );
 }
@@ -105,12 +105,13 @@ export function EngineAccountRowView({
   const sSettings = useSettings();
   const t = useT();
   const [menuOpen, setMenuOpen] = useState(false);
+  const focusRing = focusRingFor(useTokens());
   const identity = (
     <>
       {leading ?? <Avatar fallback={initials} size="small" />}
       <col w="full" {...s.engineAccountIdentityText}>
-        <T w="full" {...sSettings.settingsRowLabel}>{title}</T>
-        {subtitle ? <T w="full" {...sSettings.settingsRowSublabel}>{subtitle}</T> : null}
+        <text w="full" {...sSettings.settingsRowLabel}>{title}</text>
+        {subtitle ? <text w="full" {...sSettings.settingsRowSublabel}>{subtitle}</text> : null}
         <EngineAccountPlaces places={places} />
       </col>
     </>
@@ -118,17 +119,17 @@ export function EngineAccountRowView({
   return (
     <SettingsRow>
       {onPick && !active ? (
-        <Press {...sSettings.settingsRowInfo} {...s.engineAccountIdentity} {...s.engineAccountIdentityPick} onPress={onPick} disabled={busy} title={t(`${K}.useAccount`)} label={`${t(`${K}.useAccount`)}: ${title}`} {...((busy) ? s.engineAccountIdentityPickDisabled : null)}>
+        <row role="button" focusable={!busy} focusRing={focusRing} {...sSettings.settingsRowInfo} {...s.engineAccountIdentity} {...s.engineAccountIdentityPick} onPress={busy ? undefined : onPick} disabled={busy} title={t(`${K}.useAccount`)} label={`${t(`${K}.useAccount`)}: ${title}`} {...((busy) ? s.engineAccountIdentityPickDisabled : null)}>
           {identity}
-        </Press>
+        </row>
       ) : (
-        <T {...sSettings.settingsRowInfo} {...s.engineAccountIdentity}>{identity}</T>
+        <row {...sSettings.settingsRowInfo} {...s.engineAccountIdentity}>{identity}</row>
       )}
       <row {...s.engineAccountControls} {...sSettings.settingsRowControl}>
         {active ? (
           <row {...s.engineAccountBadge}>
-            <Check size={14} color={s.engineAccountBadge.color} />
-            {activeLabel ?? t(`${K}.active`)}
+            <Icon icon={Icons.stella.Check} size={14} color={s.engineAccountBadge.color} />
+            <text {...s.engineAccountBadgeText}>{activeLabel ?? t(`${K}.active`)}</text>
           </row>
         ) : null}
         {items.length + tail.length > 0 ? (

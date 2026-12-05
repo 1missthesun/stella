@@ -1,5 +1,4 @@
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../../kit/compat";
-import { Button, showToast } from "../../kit";
+import { Button, showToast, DropdownMenu, MenuItem } from "../../kit";
 import { useCallback, useState } from "react";
 import type {
   ChatGptSharedRegistration,
@@ -126,6 +125,7 @@ export function ChatGptAccountsSection({
   const connect = useEngineConnect();
   const { computers } = useOtherComputers();
   const [busy, setBusy] = useState(false);
+  const [addOpen, setAddOpen] = useState(false);
   const { signIn } = chatgpt;
   const { start } = connect;
 
@@ -221,21 +221,16 @@ export function ChatGptAccountsSection({
 
   const addChatGpt = (label?: string) =>
     chatgpt.available ? (
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <ContinueWithChatGptButton label={label} disabled={disabled} loading={adding} />
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" sideOffset={6} collisionPadding={12}>
-          <DropdownMenuItem onSelect={() => void signInHere()}>
-            {t(`${K}.addOnComputer`)}
-          </DropdownMenuItem>
-          <DropdownMenuItem disabled={!cloudAvailable} onSelect={() => void signInCloud()}>
-            {t(`${K}.addInCloud`)}
-          </DropdownMenuItem>
-        </DropdownMenuContent>
+      <DropdownMenu id="chatgpt-add-account" open={addOpen} onOpenChange={setAddOpen} align="end" sideOffset={6} trigger={({ id, open, toggle }) => <ContinueWithChatGptButton id={id} expanded={open} label={label} disabled={disabled} loading={adding} onPress={toggle} />}>
+        <MenuItem onSelect={() => void signInHere()}>
+          {t(`${K}.addOnComputer`)}
+        </MenuItem>
+        <MenuItem disabled={!cloudAvailable} onSelect={() => void signInCloud()}>
+          {t(`${K}.addInCloud`)}
+        </MenuItem>
       </DropdownMenu>
     ) : (
-      <ContinueWithChatGptButton label={label} onClick={() => void signInCloud()} disabled={disabled} loading={adding} />
+      <ContinueWithChatGptButton label={label} onPress={() => void signInCloud()} disabled={disabled} loading={adding} />
     );
 
   const views = accounts.map((account) => {

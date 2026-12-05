@@ -1,5 +1,4 @@
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../../kit/compat";
-import { Button, showToast } from "../../kit";
+import { Button, showToast, DropdownMenu, MenuItem } from "../../kit";
 import { serverNow } from "@stella/contracts/server-clock";
 import { useCallback, useEffect, useState } from "react";
 import type {
@@ -95,6 +94,7 @@ export function ClaudeAccountsSection({
   const locale = useLocale();
   const [deviceId, setDeviceId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [addOpen, setAddOpen] = useState(false);
   const { reload: reloadLocal } = local;
   const devicesList = useBackendValue("devices.list", cloudAvailable ? {} : "skip");
 
@@ -385,19 +385,14 @@ export function ClaudeAccountsSection({
   ];
   const addControl = (label: string) =>
     addTargets.length > 1 ? (
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <Button size="sm" disabled={disabled || login.open || install.installing}>{label}</Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" sideOffset={6} collisionPadding={12}>
-          {addTargets.map((entry) => (
-            <DropdownMenuItem key={entry.key} disabled={!entry.target && !entry.run} onSelect={() =>
-                entry.target ? startLogin(entry.target) : entry.run?.()
-              }>
-              {entry.label}
-            </DropdownMenuItem>
-          ))}
-        </DropdownMenuContent>
+      <DropdownMenu id="claude-add-account" open={addOpen} onOpenChange={setAddOpen} align="end" sideOffset={6} trigger={({ id, open, toggle }) => <Button id={id} size="sm" expanded={open} disabled={disabled || login.open || install.installing} onPress={toggle}>{label}</Button>}>
+        {addTargets.map((entry) => (
+          <MenuItem key={entry.key} disabled={!entry.target && !entry.run} onSelect={() =>
+              entry.target ? startLogin(entry.target) : entry.run?.()
+            }>
+            {entry.label}
+          </MenuItem>
+        ))}
       </DropdownMenu>
     ) : (
       <Button size="sm" disabled={

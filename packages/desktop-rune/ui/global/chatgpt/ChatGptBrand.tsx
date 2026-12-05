@@ -1,4 +1,4 @@
-import { domEvent, useInk, type DomEvent } from "../../kit/compat";
+import { useTokens } from "../../theme";
 import { Button, Notice, type IconData, showToast } from "../../kit";
 import { CHATGPT_SIWC } from "@stella/contracts/chatgpt-siwc";
 import { openExternalUrl } from "@/platform/desktop/open-external";
@@ -16,15 +16,16 @@ const LOGO_PATH =
 /** The ChatGPT mark as an icon, for kit buttons and notices. */
 export const CHATGPT_MARK: IconData = { name: "brand/chatgpt-mark", view: 21, body: `<path fill="currentColor" d="${LOGO_PATH}"/>` };
 
-export function ChatGptMark({ size = 18 }: { size?: number }) {
-  const ink = useInk();
+export function ChatGptMark({ size = 18, color }: { size?: number; color?: string }) {
+  const tokens = useTokens();
+  const ink = color ?? tokens.c.foreground;
   return <icon svg={CHATGPT_MARK.body} name={CHATGPT_MARK.name} view={CHATGPT_MARK.view} size={size} color={ink} inert />;
 }
 
 /** "Continue with ChatGPT": the kit Button (secondary) with the ChatGPT mark. */
-export function ContinueWithChatGptButton({ id, expanded, disabled, loading, label, onClick, onPress }: { id?: string; expanded?: boolean; disabled?: boolean; loading?: boolean; label?: string; onClick?: (e: DomEvent) => void; onPress?: (e: DomEvent) => void; type?: "button" }) {
+export function ContinueWithChatGptButton({ id, expanded, disabled, loading, label, onPress }: { id?: string; expanded?: boolean; disabled?: boolean; loading?: boolean; label?: string; onPress?: () => void }) {
   return (
-    <Button id={id} size="sm" icon={CHATGPT_MARK} expanded={expanded} disabled={disabled} busy={loading} onPress={() => (onPress ?? onClick)?.(domEvent())}>
+    <Button id={id} size="sm" icon={CHATGPT_MARK} expanded={expanded} disabled={disabled} busy={loading} onPress={onPress}>
       {label ?? "Continue with ChatGPT"}
     </Button>
   );

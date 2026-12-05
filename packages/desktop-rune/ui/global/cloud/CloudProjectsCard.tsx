@@ -1,6 +1,5 @@
 import { SettingsCard, SettingsRow } from "../../settings/parts";
-import { Input, T } from "../../kit/compat";
-import { Button, showToast } from "../../kit";
+import { Button, showToast, TextField } from "../../kit";
 import { useSettings } from "../../settings/settings.styles";
 import { useCallback, useState } from "react";
 import { useAuthState } from "@/global/auth/BackendAuthProvider";
@@ -94,11 +93,11 @@ function CloudProjectsCardImpl() {
 
   return (
     <SettingsCard>
-      <T role="heading" {...s.settingsCardTitle}>Cloud projects</T>
+      <text role="heading" {...s.settingsCardTitle}>Cloud projects</text>
       <SettingsRow>
         <col {...s.settingsRowInfo}>
-          <T w="full" {...s.settingsRowLabel}>GitHub</T>
-          <T w="full" {...s.settingsRowSublabel}>
+          <text w="full" {...s.settingsRowLabel}>GitHub</text>
+          <text w="full" {...s.settingsRowSublabel}>
             {connections.length
               ? `Connected as ${connections
                   .map((connection) => connection.accountLogin)
@@ -106,7 +105,7 @@ function CloudProjectsCardImpl() {
               : github && !github.appConfigured
                 ? "GitHub projects aren't configured on this deployment yet."
                 : "Give cloud tasks access to your repositories."}
-          </T>
+          </text>
         </col>
         <row {...s.settingsRowControl}>
           <Button size="sm" onPress={() => void handleConnect()} disabled={busy || github?.appConfigured === false}>{connections.length ? "Manage" : "Connect"}</Button>
@@ -115,10 +114,10 @@ function CloudProjectsCardImpl() {
       {awaitingCode ? (
         <SettingsRow>
           <col {...s.settingsRowInfo} grow={1} shrink minW={0}>
-            <T w="full" {...s.settingsRowSublabel}>
+            <text w="full" {...s.settingsRowSublabel}>
               Enter the connect code GitHub showed you.
-            </T>
-            <Input type="text" value={connectCode} onChange={(event) => setConnectCode(event.target.value)} placeholder="XXXX-XXXX-XXXX" autoComplete="off" spellCheck={false} {...s.settingsInlineInput} />
+            </text>
+            <TextField id="cloud-projects-connect-code" code value={connectCode} onValueChange={setConnectCode} onSubmit={() => { if (connectCode.trim() && !busy) void handleFinishConnect(); }} placeholder="XXXX-XXXX-XXXX" label="Connect code" hideLabel spellcheck={false} />
           </col>
           <row {...s.settingsRowControl}>
             <Button size="sm" onPress={() => void handleFinishConnect()} disabled={busy || !connectCode.trim()}>Finish
@@ -129,24 +128,23 @@ function CloudProjectsCardImpl() {
       {(projects ?? []).map((project) => (
         <SettingsRow key={project.projectId}>
           <col {...s.settingsRowInfo}>
-            <T w="full" {...s.settingsRowLabel}>{project.name}</T>
-            <T w="full" {...s.settingsRowSublabel}>
-              {PROVIDER_LABEL[project.provider] ?? project.provider} ·{" "}
-              {project.remoteUrl ?? `project:${project.slug}`}
-            </T>
+            <text w="full" {...s.settingsRowLabel}>{project.name}</text>
+            <text w="full" {...s.settingsRowSublabel}>
+              {`${PROVIDER_LABEL[project.provider] ?? project.provider} · ${project.remoteUrl ?? `project:${project.slug}`}`}
+            </text>
           </col>
           <row {...s.settingsRowControl}>
-            <T {...s.settingsRowSublabel}>{project.status}</T>
+            <text {...s.settingsRowSublabel}>{project.status}</text>
           </row>
         </SettingsRow>
       ))}
       <SettingsRow>
         <col {...s.settingsRowInfo} grow={1} shrink minW={0}>
-          <T w="full" {...s.settingsRowSublabel}>
+          <text w="full" {...s.settingsRowSublabel}>
             New project
-          </T>
-          <Input type="text" value={name} onChange={(event) => setName(event.target.value)} placeholder="Project name" autoComplete="off" spellCheck={false} {...s.settingsInlineInput} />
-          <Input type="text" value={remoteUrl} onChange={(event) => setRemoteUrl(event.target.value)} placeholder="GitHub repository URL (optional)" autoComplete="off" spellCheck={false} {...s.settingsInlineInput} />
+          </text>
+          <TextField id="cloud-projects-name" value={name} onValueChange={setName} placeholder="Project name" label="Project name" hideLabel spellcheck={false} />
+          <TextField id="cloud-projects-remote" value={remoteUrl} onValueChange={setRemoteUrl} onSubmit={() => { if (name.trim() && !busy) void handleCreate(); }} placeholder="GitHub repository URL (optional)" label="GitHub repository URL" hideLabel spellcheck={false} />
         </col>
         <row {...s.settingsRowControl}>
           <Button size="sm" onPress={() => void handleCreate()} disabled={busy || !name.trim()}>Add

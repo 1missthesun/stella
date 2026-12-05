@@ -63,6 +63,7 @@ import {
 import { removeWorktree } from "@stella/node-shared/app-source/dir-links.js";
 import { DRAFT_AGENTS_DIR, installCheckoutGuard } from "./checkout-guard.js";
 import { ReleaseChannel } from "./release-channel.js";
+import { AutoTaker, type AutoCandidate } from "./auto-taker.js";
 import { watchGitState } from "./git-watch.js";
 import {
   MERGE_START_GRACE_MS,
@@ -675,7 +676,7 @@ export class AppSourceService {
   private offers = new Map<string, Offer>();
   /**
    * What the account's own Stella (the fork every computer shares) holds that this checkout doesn't, once it is
-   * prepared: one account is one Stella on every computer, so it comes in by itself (`considerAccountChange`).
+   * prepared: one account is one Stella on every computer, so it comes in by itself (`accountCandidate`).
    */
   private accountChange: {
     head: string;
@@ -689,14 +690,6 @@ export class AppSourceService {
     summary: string;
     device: string;
   } | null = null;
-  /**
-   * `head:tip`s that went in, went to a merge task, or were refused for good: not tried again by themselves (a merge
-   * task or a newer change starts the next try). A temporary failure is retried with backoff (`accountRetry`).
-   */
-  private readonly accountDone = new Set<string>();
-  private readonly accountRetry = new Map<string, { failures: number; at: number }>();
-  private accountTimer: { key: string; timer: NodeJS.Timeout } | null = null;
-  private accountTaking: string | null = null;
   /** Ready merges of this checkout with the account's Stella (`merge-<sha12>` drafts its merge tasks finished). */
   private readyMergeDrafts = new Set<string>();
   /** The account's automatic-updates choice from `appSource.update`: null while nobody set it, undefined unheard. */
@@ -706,7 +699,17 @@ export class AppSourceService {
   private caughtUp = new Set<string>();
   private skipped: Set<string> | null = null;
   private offeredKeys: string[] = [];
-  private disposed = false;
+  /** This host generation's lifetime: ended by `dispose` (quit) and `handOver` (a host swap). */
+  private readonly life = new AbortController();
+  private get disposed() {
+    return this.life.signal.aborted;
+  }
+  /**
+   * Every automatic try (interface drafts, saved requests, the account's Stella, versions): one timer, one claim, one
+   * keyed backoff and done-ledger, ended with this generation. Keys: `draft:<sha>` and `account:<head>:<tip>` (done
+   * for the session once they went in or were refused), `wanted:<label>`, `version:<sha>` (done lives in the intent).
+   */
+  private readonly auto = new AutoTaker(this.life.signal, () => this.autoCandidates(), retryInMs);
   /**
    * Handed over to the next host generation (a host swap): that generation's own service owns the checkout from then
    * on. Whatever this one still had in flight or queued must not move it, since what it remembers (its apply journal,
@@ -725,18 +728,10 @@ export class AppSourceService {
   private readonly rejected = new Map<string, string>();
   /** Bases a fork's change tag named that aren't ancestors of the tagged commit: never kept. */
   private readonly refusedBases = new Set<string>();
-  /** Interface-only drafts applied by themselves this session (or refused for good); a temporary failure backs off. */
-  private readonly autoApplied = new Set<string>();
-  private readonly autoApplyRetry = new Map<string, { failures: number; at: number }>();
-  /** The version an automatic update is taking now, and the backoff of versions that failed only for a while. */
-  private autoTaking: string | null = null;
   /** `setAutoUpdate(false)` calls not yet saved: automatic updates count as off meanwhile. */
   private autoUpdateTurningOff = 0;
-  private readonly autoRetry = new Map<string, { failures: number; at: number }>();
   private readonly toldTasks = new Set<string>();
-  private autoTimer: NodeJS.Timeout | null = null;
   private autoVersion: string | null = null;
-  private autoUpdateTimer: NodeJS.Timeout | null = null;
   private readonly disruptions = new Map<string, boolean>();
   private reloadTimer: NodeJS.Timeout | null = null;
   private announceTimer: NodeJS.Timeout | null = null;
@@ -774,15 +769,6 @@ export class AppSourceService {
   /** The safety poll's settle is queued or running: a tick adds no second one. */
   private pollSettling = false;
   private resultUnusable: string | null = null;
-  private wantTimer: NodeJS.Timeout | null = null;
-  /**
-   * A wanted entry's try is being judged or run. Its awaits let state publications in, and each considers the wanted
-   * entries again: without this a second try of the same entry started beside the first (2026-12-01, a merged update
-   * applied twice at once; the second failed on the draft the first had just taken).
-   */
-  private wantRunning = false;
-  /** Temporary failures in a row of each wanted entry (`version:`/`draft:` label), for its backoff. */
-  private readonly wantRetry = new Map<string, number>();
   /** What each automatic try (`version:`/`draft:`/`account:` label) last waited on, for `quietMoment`'s log. */
   private readonly waits = new Map<string, { on: string; since: number; loggedAt: number }>();
   private versionReady: string | null = null;
@@ -1026,7 +1012,8 @@ export class AppSourceService {
   }
 
   dispose() {
-    this.disposed = true;
+    this.life.abort();
+    this.auto.stop();
     this.preparer.pause();
     this.options.systemIdle?.dispose();
     app.removeListener("browser-window-focus", this.onFocus);
@@ -1038,18 +1025,10 @@ export class AppSourceService {
     this.timers = [];
     if (this.syncTimer) clearTimeout(this.syncTimer);
     this.syncTimer = null;
-    if (this.autoTimer) clearTimeout(this.autoTimer);
-    this.autoTimer = null;
     if (this.announceTimer) clearTimeout(this.announceTimer);
     this.announceTimer = null;
     if (this.incomingTimer) clearTimeout(this.incomingTimer);
     this.incomingTimer = null;
-    if (this.autoUpdateTimer) clearTimeout(this.autoUpdateTimer);
-    this.autoUpdateTimer = null;
-    if (this.accountTimer) clearTimeout(this.accountTimer.timer);
-    this.accountTimer = null;
-    if (this.wantTimer) clearTimeout(this.wantTimer);
-    this.wantTimer = null;
     this.updateWatch?.stop();
     this.updateWatch = null;
     if (this.reloadTimer) clearInterval(this.reloadTimer);
@@ -1542,7 +1521,7 @@ export class AppSourceService {
 
   /**
    * Takes the account's own Stella (the fork every computer shares) into this checkout. One account is one
-   * Stella on every computer, so nobody asks for this: `considerAccountChange` does it at a quiet moment. A
+   * Stella on every computer, so nobody asks for this: `accountCandidate` does it at a quiet moment. A
    * clash with changes made here (or a merge that doesn't build) goes to a merge task, whose result goes in
    * by itself and then reaches every computer like any change.
    */
@@ -2995,70 +2974,73 @@ export class AppSourceService {
     this.reloadTimer = timer;
   }
 
-  private considerAutoApply(state: AppSourceState) {
-    if (this.autoTimer || this.disposed || state.busy || state.merging) return;
-    const offer = state.waiting.find(
-      (entry): entry is AppSourceDraftOffer =>
-        entry.kind === "draft" &&
-        entry.interfaceOnly &&
-        !entry.stale &&
-        !entry.adding &&
-        !entry.problem &&
-        !entry.userApplies &&
-        !this.autoApplied.has(entry.sha),
+  /** Every automatic try that may be due, in the order they go (see `auto`). */
+  private autoCandidates(): AutoCandidate[] {
+    const state = this.state;
+    if (state.busy || state.merging) return [];
+    return [this.draftCandidate(state), this.wantedCandidate(state), this.versionCandidate(), this.accountCandidate()].filter(
+      (candidate): candidate is AutoCandidate => candidate !== null,
     );
-    if (!offer) return;
-    const wait = Math.max(0, (this.autoApplyRetry.get(offer.sha)?.at ?? 0) - steadyNow());
-    const attempt = async () => {
-      this.autoTimer = null;
-      if (this.disposed) return;
-      const current = this.state.waiting.find(
-        (entry) =>
-          entry.kind === "draft" &&
-          entry.sha === offer.sha &&
-          !entry.adding &&
-          entry.interfaceOnly &&
-          !entry.stale &&
-          !entry.problem &&
-          !entry.userApplies,
-      );
-      if (!current || this.state.merging) return;
+  }
+
+  /**
+   * The one quiet-moment gate of automatic tries. `restart` null: anything that goes in without restarting or
+   * reloading, after a short quiet moment; otherwise the automatic-update rule (`quietMoment`). No moment: `key` is
+   * looked at again shortly, nothing counted.
+   */
+  private async autoMoment(key: string, restart: boolean | null, what: string): Promise<Moment | null> {
+    if (restart === null) {
       const quiet = this.busy ? 0 : ((await this.options.userQuietFor?.()) ?? Infinity);
-      if (quiet < AUTO_APPLY_QUIET_MS) {
-        this.autoTimer = setTimeout(() => void attempt(), AUTO_APPLY_RETRY_MS);
-        this.autoTimer.unref?.();
-        return;
-      }
-      // The draft as it was judged (its tip then), at a moment judged again right before it goes in.
-      const name = offer.name;
-      const result = await this.exclusive((cwd) =>
-        this.takeDraft(
-          cwd,
-          name,
-          isUpdateDraft(name) ? (to) => this.noteVersionIn(cwd, to) : undefined,
-          offer.sha,
-          "quiet",
-        ),
-      );
-      this.options.log("app-source.auto-applied", {
-        draft: offer.name,
-        ok: result.ok,
-        ...(result.ok ? {} : { error: result.error }),
-      });
-      if (!result.ok && RETRYABLE.has(result.reason ?? "unexpected")) {
-        const failures = (this.autoApplyRetry.get(offer.sha)?.failures ?? 0) + 1;
-        const inMs = retryInMs(failures);
-        if (this.autoApplyRetry.size > 64) this.autoApplyRetry.clear();
-        this.autoApplyRetry.set(offer.sha, { failures, at: steadyNow() + inMs });
-        this.options.log("app-source.auto-apply-retry", { draft: offer.name, failures, inMs });
-      } else {
-        this.autoApplyRetry.delete(offer.sha);
-        if (this.autoApplied.size > 64) this.autoApplied.clear();
-        this.autoApplied.add(offer.sha);
-      }
-      this.considerAutoApply(this.state);
+      if (quiet >= AUTO_APPLY_QUIET_MS) return "quiet";
+      this.auto.wait(key, AUTO_APPLY_RETRY_MS);
+      return null;
+    }
+    const moment = await this.quietMoment(restart, what);
+    if (!moment) this.auto.wait(key, AUTO_UPDATE_POLL_MS);
+    return moment;
+  }
+
+  /** An interface-only draft goes in by itself at a quiet moment. */
+  private draftCandidate(state: AppSourceState): AutoCandidate | null {
+    const offered = (entry: AppSourceWaiting): entry is AppSourceDraftOffer =>
+      entry.kind === "draft" &&
+      entry.interfaceOnly &&
+      !entry.stale &&
+      !entry.adding &&
+      !entry.problem &&
+      !entry.userApplies;
+    const offer = state.waiting.find((entry) => offered(entry) && !this.auto.isDone(`draft:${entry.sha}`));
+    if (!offer || !offered(offer)) return null;
+    const key = `draft:${offer.sha}`;
+    return {
+      key,
+      run: async () => {
+        if (!this.state.waiting.some((entry) => offered(entry) && entry.sha === offer.sha) || this.state.merging) return;
+        if (!(await this.autoMoment(key, null, key))) return;
+        // The draft as it was judged (its tip then), at a moment judged again right before it goes in.
+        const name = offer.name;
+        const result = await this.exclusive((cwd) =>
+          this.takeDraft(
+            cwd,
+            name,
+            isUpdateDraft(name) ? (to) => this.noteVersionIn(cwd, to) : undefined,
+            offer.sha,
+            "quiet",
+          ),
+        );
+        this.options.log("app-source.auto-applied", {
+          draft: offer.name,
+          ok: result.ok,
+          ...(result.ok ? {} : { error: result.error }),
+        });
+        if (!result.ok && RETRYABLE.has(result.reason ?? "unexpected")) {
+          const { failures, inMs } = this.auto.retry(key);
+          this.options.log("app-source.auto-apply-retry", { draft: offer.name, failures, inMs });
+        } else {
+          this.auto.finish(key);
+        }
+      },
     };
-    this.autoTimer = setTimeout(() => void attempt(), wait);
   }
 
   /**
@@ -3575,10 +3557,7 @@ export class AppSourceService {
             ...(this.heldForRecording ? { heldForRecording: true } : {}),
             ...(this.heldForReply ? { heldForReply: true } : {}),
           });
-          this.considerAutoApply(this.state);
-          this.considerWanted(this.state);
-          this.considerAutoUpdate(this.state);
-          this.considerAccountChange(this.state);
+          this.auto.consider();
         } catch (error) {
           this.options.log("app-source.refresh-failed", {
             message: errorMessage(error),
@@ -4662,10 +4641,10 @@ export class AppSourceService {
     this.announceTimer.unref?.();
   }
 
-  private considerWanted(state: AppSourceState) {
-    if (this.wantTimer || this.wantRunning || this.disposed || state.busy || state.merging) return;
+  /** What was asked for (here, on another computer, or a merge with the account's Stella), first one first. */
+  private wantedCandidate(state: AppSourceState): AutoCandidate | null {
     const intent = this.intent;
-    if (!intent || intent.wanted.length === 0) return;
+    if (!intent || intent.wanted.length === 0) return null;
     // Called with what an automatic moment was judged on (see `TakeSource.approved`).
     let action: ((approved: string | null | undefined) => Promise<AppSourceActionResult>) | null = null;
     let chosen: Wanted | null = null;
@@ -4733,46 +4712,34 @@ export class AppSourceService {
         break;
       }
     }
-    if (!action || !chosen) return;
+    if (!action || !chosen) return null;
     const run = action;
     const tried = chosen;
     // An automatic merge (shown as nothing, `byItself`) whose task keeps failing to start is given up, so Update and
     // the clash show for the user. The version stays in `autoDone`: it isn't tried by itself again.
     const givesUp = dispatches && auto;
     const lands = auto || unasked ? applies : null;
-    const attempt = async () => {
-      this.wantTimer = null;
-      if (this.wantRunning) return;
-      this.wantRunning = true;
-      try {
-        await tryOnce();
-      } finally {
-        this.wantRunning = false;
-      }
+    const key = `wanted:${label}`;
+    const drop = async () => {
+      await this.saveIntent((intent) => {
+        intent.wanted = intent.wanted.filter((entry) => !sameWanted(entry, tried));
+      });
+      void this.refresh();
     };
     const tryOnce = async () => {
-      if (this.disposed || this.state.merging) return;
+      if (this.state.merging) return;
       if (auto && !this.autoUpdateOn()) return;
       let approved: string | null | undefined;
       if (lands) {
         const to = await lands().catch(() => null);
         approved = to;
         const restart = to ? await this.disrupts(to).catch(() => true) : true;
-        const moment = await this.quietMoment(restart, label);
+        const moment = await this.autoMoment(key, restart, label);
         if (auto && !this.automaticAllowed(tried)) return;
-        if (!moment) {
-          this.wantTimer = setTimeout(() => void attempt(), AUTO_UPDATE_POLL_MS);
-          this.wantTimer.unref?.();
-          return;
-        }
+        if (!moment) return;
         this.options.log("app-source.auto-update", { what: label, restart, moment });
-      } else {
-        const quiet = this.busy ? 0 : ((await this.options.userQuietFor?.()) ?? Infinity);
-        if (quiet < AUTO_APPLY_QUIET_MS) {
-          this.wantTimer = setTimeout(() => void attempt(), AUTO_APPLY_RETRY_MS);
-          this.wantTimer.unref?.();
-          return;
-        }
+      } else if (!(await this.autoMoment(key, null, label))) {
+        return;
       }
       const result = await run(approved);
       this.options.log("app-source.wanted-applied", {
@@ -4783,39 +4750,25 @@ export class AppSourceService {
       // Automatic updates were turned off while it ran: stopped, not failed (the switch already dropped the entry).
       if (!result.ok && auto && !this.automaticAllowed(tried)) return;
       if (result.ok) {
-        this.wantRetry.delete(label);
+        this.auto.forget(key);
       } else if (RETRYABLE.has(result.reason ?? "unexpected")) {
-        const failures = (this.wantRetry.get(label) ?? 0) + 1;
-        const inMs = retryInMs(failures);
-        if (this.wantRetry.size > 64) this.wantRetry.clear();
-        this.wantRetry.set(label, failures);
+        const { failures, inMs } = this.auto.retry(key);
         if (givesUp && failures >= AUTO_SHOWN_AFTER_FAILURES) {
-          this.wantRetry.delete(label);
+          this.auto.forget(key);
           if (tried.kind === "version") this.options.onUpdateFailed?.(tried.version, "gave_up");
-          await this.saveIntent((intent) => {
-            intent.wanted = intent.wanted.filter((entry) => !sameWanted(entry, tried));
-          });
           this.options.log("app-source.auto-merge-given-up", { what: label, failures });
-          void this.refresh();
+          await drop();
           return;
         }
         this.options.log("app-source.wanted-retry", { what: label, failures, inMs });
-        this.wantTimer = setTimeout(() => {
-          this.wantTimer = null;
-          void this.refresh();
-        }, inMs);
-        this.wantTimer.unref?.();
       } else {
-        this.wantRetry.delete(label);
+        this.auto.forget(key);
         if (tried.kind === "version") this.options.onUpdateFailed?.(tried.version, updateFailureCause(result.reason));
         // Refused for good: that entry goes, and only it (one asked for since stays).
-        await this.saveIntent((intent) => {
-          intent.wanted = intent.wanted.filter((entry) => !sameWanted(entry, tried));
-        });
-        void this.refresh();
+        await drop();
       }
     };
-    this.wantTimer = setTimeout(() => void attempt(), 0);
+    return { key, run: tryOnce };
   }
 
   private versionNeedsTask(entry: Extract<Wanted, { kind: "version" }>) {
@@ -4872,7 +4825,7 @@ export class AppSourceService {
     const cause = ((): UpdateWaitCause => {
       if (!asked && !this.autoUpdateOn()) return "auto_off";
       const label = `version:${version.slice(0, 12)}`;
-      if ((this.autoRetry.get(version)?.failures ?? 0) > 0 || (this.wantRetry.get(label) ?? 0) > 0) return "retrying";
+      if (this.auto.failures(`version:${version}`) > 0 || this.auto.failures(`wanted:${label}`) > 0) return "retrying";
       if (this.state.merging?.from === "upstream" || asked?.task || offer?.byItself || offer?.conflicts) return "merge";
       if (this.offeredPhase === "merge" || this.offeredPhase === "preparing") return this.offeredPhase;
       if (asked || offer?.draft || (this.offeredPhase === "ready" && !intent?.autoDone.includes(version))) {
@@ -4899,19 +4852,27 @@ export class AppSourceService {
     );
   }
 
-  private considerAutoUpdate(state: AppSourceState) {
+  /** The published version offered here, taken by itself while automatic updates are on and nothing else is wanted. */
+  private versionCandidate(): AutoCandidate | null {
     const version = this.autoVersion;
-    if (!version || this.autoUpdateTimer || this.disposed || state.busy || state.merging) return;
-    if (!this.autoOffer(version)) return;
+    if (!version || !this.autoOffer(version)) return null;
     const intent = this.intent;
-    if (!intent || !this.autoUpdateOn() || intent.wanted.length > 0 || intent.autoDone.includes(version)) return;
-    if (this.autoTaking === version) return;
-    const wait = Math.max(0, (this.autoRetry.get(version)?.at ?? 0) - steadyNow());
-    this.autoUpdateTimer = setTimeout(() => this.runAutoUpdate(version), wait);
-    this.autoUpdateTimer.unref?.();
+    if (!intent || !this.autoUpdateOn() || intent.wanted.length > 0 || intent.autoDone.includes(version)) return null;
+    return {
+      key: `version:${version}`,
+      // An attempt that throws is a temporary failure like any other: retried with backoff, never left blocking.
+      run: () =>
+        this.attemptAutoUpdate(version)
+          .catch((error: unknown) =>
+            this.settleAuto(version, { ok: false, reason: "unexpected", error: errorMessage(error) }),
+          )
+          .catch((error: unknown) =>
+            this.options.log("app-source.auto-update-failed", { message: errorMessage(error) }),
+          ),
+    };
   }
 
-  /** An automatic update will start merging `version` by itself (see `considerAutoUpdate`), and hasn't given up on it. */
+  /** An automatic update will start merging `version` by itself (see `versionCandidate`), and hasn't given up on it. */
   private autoMergesSoon(version: string | null, intent: UpdateIntent) {
     return (
       version !== null &&
@@ -4919,7 +4880,7 @@ export class AppSourceService {
       this.autoUpdateOn() &&
       intent.wanted.length === 0 &&
       !intent.autoDone.includes(version) &&
-      (this.autoRetry.get(version)?.failures ?? 0) < AUTO_SHOWN_AFTER_FAILURES
+      this.auto.failures(`version:${version}`) < AUTO_SHOWN_AFTER_FAILURES
     );
   }
 
@@ -4931,76 +4892,38 @@ export class AppSourceService {
     return offer && !offer.adding ? offer : null;
   }
 
-  /** An attempt that throws is a temporary failure like any other: retried with backoff, never left blocking. */
-  private runAutoUpdate(version: string) {
-    void this.attemptAutoUpdate(version)
-      .catch((error: unknown) =>
-        this.settleAuto(version, { ok: false, reason: "unexpected", error: errorMessage(error) }),
-      )
-      .catch((error: unknown) =>
-        this.options.log("app-source.auto-update-failed", { message: errorMessage(error) }),
-      );
-  }
-
+  /** Claimed by `auto` before it starts: a refresh landing while this try is judged starts no second one (#74). */
   private async attemptAutoUpdate(version: string) {
-    this.autoUpdateTimer = null;
-    if (this.disposed || this.autoVersion !== version) return;
-    const intent = this.intent;
-    if (
-      this.busy ||
-      this.state.merging ||
-      !intent ||
-      !this.autoUpdateOn() ||
-      intent.wanted.length > 0 ||
-      intent.autoDone.includes(version) ||
-      this.autoTaking === version
-    ) {
-      return;
-    }
     const offer = this.autoOffer(version);
-    if (!offer) return;
-    // Claimed before the first await: a refresh landing while this try is judged would otherwise start a second try of
-    // the same version (#74, 2026-12-03: it queued behind the first, ran on the generation the first swapped out, and
-    // took the update back). Released below when this try ends up not taking it.
-    this.autoTaking = version;
-    let taking = false;
-    try {
-      const cwd = this.options.stellaAppDir;
-      const head = await git(cwd, ["rev-parse", "HEAD"]);
-      // What Update would take: the version, or a merge of it made elsewhere (`updateTarget`), prepared under its tip.
-      const target = offer.draft ? null : await this.updateTarget(cwd, head, version);
-      const record = target ? await this.preparer.peek(head, target.tip) : null;
-      // Not prepared yet (or its preparation keeps failing): judged again once it is.
-      if (!offer.draft && !record) return;
-      // A merge made elsewhere that can't go in as prepared is never merged again from here unasked.
-      if (target && target.ref !== UPSTREAM_REF && !installsItself(record)) return;
-      taking = await this.takeAutoUpdate(version, offer, record);
-    } finally {
-      if (!taking && this.autoTaking === version) this.autoTaking = null;
-    }
+    if (this.busy || this.state.merging || this.autoVersion !== version || !offer) return;
+    const cwd = this.options.stellaAppDir;
+    const head = await git(cwd, ["rev-parse", "HEAD"]);
+    // What Update would take: the version, or a merge of it made elsewhere (`updateTarget`), prepared under its tip.
+    const target = offer.draft ? null : await this.updateTarget(cwd, head, version);
+    const record = target ? await this.preparer.peek(head, target.tip) : null;
+    // Not prepared yet (or its preparation keeps failing): judged again once it is.
+    if (!offer.draft && !record) return;
+    // A merge made elsewhere that can't go in as prepared is never merged again from here unasked.
+    if (target && target.ref !== UPSTREAM_REF && !installsItself(record)) return;
+    await this.takeAutoUpdate(version, offer, record);
   }
 
-  /** True once the try went ahead (settleAuto then ends it); false when it waits for a better moment. */
+  /** The try goes ahead (settleAuto then ends it), or waits for a better moment. */
   private async takeAutoUpdate(
     version: string,
     offer: Extract<AppSourceWaiting, { kind: "version" }>,
     record: PreparedUpdate | null,
-  ): Promise<boolean> {
+  ) {
     const entry: Wanted = { kind: "version", version, from: null, at: Date.now(), auto: true };
     if (installsItself(record)) {
-      const restart = await this.disrupts(record.to).catch(() => null);
-      const moment = restart === null ? null : await this.quietMoment(restart, `version:${version.slice(0, 12)}`);
-      // Turned off while the moment was judged (that can wait on a reply): this try ends here, nothing counted.
-      if (!this.autoUpdateOn()) return false;
-      if (!moment) {
-        if (!this.disposed) {
-          this.autoUpdateTimer = setTimeout(() => this.runAutoUpdate(version), AUTO_UPDATE_POLL_MS);
-          this.autoUpdateTimer.unref?.();
-        }
-        return false;
-      }
-      this.options.log("app-source.auto-update", { version: version.slice(0, 12), restart, moment });
       const key = `version:${version}`;
+      const restart = await this.disrupts(record.to).catch(() => null);
+      let moment: Moment | null = null;
+      if (restart === null) this.auto.wait(key, AUTO_UPDATE_POLL_MS);
+      else moment = await this.autoMoment(key, restart, `version:${version.slice(0, 12)}`);
+      // Turned off while the moment was judged (that can wait on a reply): this try ends here, nothing counted.
+      if (!this.autoUpdateOn() || !moment) return;
+      this.options.log("app-source.auto-update", { version: version.slice(0, 12), restart, moment });
       this.publish({
         ...this.state,
         waiting: this.state.waiting.map((other) => (other.key === key ? { ...other, adding: true } : other)),
@@ -5017,9 +4940,9 @@ export class AppSourceService {
         ...(result.ok ? { background: result.background === true } : { reason: result.reason, error: result.error }),
       });
       await this.settleAuto(version, result);
-      return true;
+      return;
     }
-    if (!this.autoUpdateOn()) return false;
+    if (!this.autoUpdateOn()) return;
     this.options.log("app-source.auto-merge", { version: version.slice(0, 12), draft: offer.draft ?? null });
     if (offer.draft) {
       const saved = await this.want(entry).catch(() => "unsaved" as const);
@@ -5028,7 +4951,7 @@ export class AppSourceService {
         saved === "saved" ? { ok: true } : { ok: false, reason: "in-progress", error: "Another update was wanted meanwhile." },
       );
       void this.refresh();
-      return true;
+      return;
     }
     const result = await this.exclusive((cwd) => this.startUpstream(cwd, true));
     this.options.log("app-source.auto-merge-started", {
@@ -5037,7 +4960,6 @@ export class AppSourceService {
       ...(result.ok ? { background: result.background === true } : { reason: result.reason, error: result.error }),
     });
     await this.settleAuto(version, result);
-    return true;
   }
 
   /**
@@ -5051,32 +4973,23 @@ export class AppSourceService {
       // looks temporary from a torn-down generation, and Stella would take the same broken update again.
       return;
     }
-    if (!this.autoUpdateOn() && (!result.ok || result.background === true)) {
-      // Stopped by the switch, failed while it went off, or only handed to a merge task whose entry the switch then
-      // dropped: neither done nor a failure. Taken up afresh once automatic updates are on again.
-      this.options.log("app-source.auto-update-stopped", { version: version.slice(0, 12), at: "settle" });
-      if (this.intent?.autoTaking === version) {
-        await this.saveIntent((intent) => {
-          if (intent.autoTaking === version) intent.autoTaking = null;
-        });
+    const key = `version:${version}`;
+    const stopped = !this.autoUpdateOn() && (!result.ok || result.background === true);
+    // Stopped by the switch, failed while it went off, or only handed to a merge task whose entry the switch then
+    // dropped: neither done nor a failure. Taken up afresh once automatic updates are on again.
+    if (stopped) this.options.log("app-source.auto-update-stopped", { version: version.slice(0, 12), at: "settle" });
+    if (stopped || (!result.ok && RETRYABLE.has(result.reason ?? "unexpected"))) {
+      if (!stopped) {
+        const { failures, inMs } = this.auto.retry(key);
+        this.options.log("app-source.auto-update-retry", { version: version.slice(0, 12), failures, inMs });
       }
-      this.autoTaking = null;
-      void this.refresh();
-      return;
-    }
-    if (!result.ok && RETRYABLE.has(result.reason ?? "unexpected")) {
-      const failures = (this.autoRetry.get(version)?.failures ?? 0) + 1;
-      const inMs = retryInMs(failures);
-      if (this.autoRetry.size > 64) this.autoRetry.clear();
-      this.autoRetry.set(version, { failures, at: steadyNow() + inMs });
-      this.options.log("app-source.auto-update-retry", { version: version.slice(0, 12), failures, inMs });
       if (this.intent?.autoTaking === version) {
         await this.saveIntent((intent) => {
           if (intent.autoTaking === version) intent.autoTaking = null;
         });
       }
     } else {
-      this.autoRetry.delete(version);
+      this.auto.forget(key);
       if (!result.ok) this.options.onUpdateFailed?.(version, updateFailureCause(result.reason));
       await this.saveIntent((intent) => {
         intent.autoDone = [...intent.autoDone.filter((done) => done !== version), version];
@@ -5084,10 +4997,8 @@ export class AppSourceService {
         if (intent.autoCutShort?.version === version) intent.autoCutShort = null;
       });
     }
-    this.autoTaking = null;
     // A failure can end `byItself` (given up, or failed too often): the next state shows Update for the user.
-    if (!result.ok) void this.refresh();
-    this.considerAutoUpdate(this.state);
+    if (!result.ok || stopped) void this.refresh();
   }
 
   /**
@@ -5165,8 +5076,6 @@ export class AppSourceService {
     // meanwhile stops at its next step rather than going in after the user said no.
     if (!on) {
       this.autoUpdateTurningOff += 1;
-      if (this.autoUpdateTimer) clearTimeout(this.autoUpdateTimer);
-      this.autoUpdateTimer = null;
     }
     let ok = false;
     const run = this.autoUpdateWrites.then(async (): Promise<AppSourceActionResult> => {
@@ -5244,8 +5153,6 @@ export class AppSourceService {
         intent.wanted = intent.wanted.filter((entry) => !(entry.kind === "version" && entry.auto));
         intent.autoDone = intent.autoDone.filter((version) => !stopped.includes(version));
       });
-      if (this.autoUpdateTimer) clearTimeout(this.autoUpdateTimer);
-      this.autoUpdateTimer = null;
     }
     this.publish({ ...this.state, autoUpdate: this.autoUpdateOn() });
     void this.refresh();
@@ -5270,20 +5177,14 @@ export class AppSourceService {
       );
   }
 
-  private considerAccountChange(state: AppSourceState) {
+  /** The account's own Stella, brought in on the automatic-update rule (`attemptAccountChange`). */
+  private accountCandidate(): AutoCandidate | null {
     const change = this.accountChange;
-    if (!change || this.disposed || state.busy || state.merging) return;
-    const key = `${change.head}:${change.tip}`;
-    if (this.accountTimer?.key === key || this.accountTaking === key || this.accountDone.has(key)) return;
-    if (this.accountTimer) clearTimeout(this.accountTimer.timer);
-    const wait = Math.max(0, (this.accountRetry.get(key)?.at ?? 0) - steadyNow());
-    this.scheduleAccountChange(change, wait);
-  }
-
-  private scheduleAccountChange(change: NonNullable<AppSourceService["accountChange"]>, wait: number) {
-    const timer = setTimeout(() => void this.attemptAccountChange(change), wait);
-    timer.unref?.();
-    this.accountTimer = { key: `${change.head}:${change.tip}`, timer };
+    if (!change) return null;
+    // Done once it went in, went to a merge task, or was refused for good: a merge task or a newer change starts the
+    // next try.
+    const key = `account:${change.head}:${change.tip}`;
+    return { key, run: () => this.attemptAccountChange(change, key) };
   }
 
   /**
@@ -5291,52 +5192,37 @@ export class AppSourceService {
    * quiet moment, one that restarts or reloads Stella only while no Stella window is in front. A merge that needs
    * a task starts at once (it changes nothing here until its result goes in, on the same rule).
    */
-  private async attemptAccountChange(change: NonNullable<AppSourceService["accountChange"]>) {
-    this.accountTimer = null;
+  private async attemptAccountChange(change: NonNullable<AppSourceService["accountChange"]>, key: string) {
     const current = this.accountChange;
-    if (this.disposed || current?.tip !== change.tip || current.head !== change.head) return;
+    if (current?.tip !== change.tip || current.head !== change.head) return;
     if (this.busy || this.state.merging) return;
-    const key = `${change.head}:${change.tip}`;
-    if (this.accountDone.has(key)) return;
     const record = await this.preparer.peek(change.head, change.tip);
     const installs = installsItself(record);
     let restart: boolean | null = null;
     let moment: Moment | null = null;
     if (installs) {
       restart = await this.disrupts(record.to).catch(() => true);
-      moment = await this.quietMoment(restart, `account:${change.tip.slice(0, 12)}`);
-      if (!moment) {
-        this.scheduleAccountChange(change, AUTO_UPDATE_POLL_MS);
-        return;
-      }
+      moment = await this.autoMoment(key, restart, `account:${change.tip.slice(0, 12)}`);
+      if (!moment) return;
     }
     this.options.log("app-source.account-change", {
       tip: change.tip.slice(0, 12),
       ...(installs ? { restart, moment } : { merge: true }),
     });
-    this.accountTaking = key;
     // What was judged above goes in, or (not installing itself) only a merge task starts: never anything else.
     const approved = installs ? record.to : false;
     const result = await this.exclusive((cwd) => this.takeAccount(cwd, change, approved));
-    const retry = !result.ok && RETRYABLE.has(result.reason ?? "unexpected");
-    if (retry) {
-      const failures = (this.accountRetry.get(key)?.failures ?? 0) + 1;
-      const inMs = retryInMs(failures);
-      this.accountRetry.set(key, { failures, at: steadyNow() + inMs });
+    if (!result.ok && RETRYABLE.has(result.reason ?? "unexpected")) {
+      const { failures, inMs } = this.auto.retry(key);
       this.options.log("app-source.account-change-retry", { tip: change.tip.slice(0, 12), failures, inMs });
     } else {
-      if (this.accountDone.size > 64) this.accountDone.clear();
-      this.accountDone.add(key);
-      this.accountRetry.delete(key);
+      this.auto.finish(key);
     }
-    if (this.accountRetry.size > 64) this.accountRetry.clear();
-    this.accountTaking = null;
     this.options.log("app-source.account-change-done", {
       tip: change.tip.slice(0, 12),
       ok: result.ok,
       ...(result.ok ? { background: result.background === true } : { reason: result.reason, error: result.error }),
     });
-    if (retry) this.considerAccountChange(this.state);
   }
 
   /**

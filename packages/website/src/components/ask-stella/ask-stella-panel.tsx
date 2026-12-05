@@ -14,8 +14,9 @@ import { useFollowScroll } from "./use-follow-scroll";
 import { useComposerShell } from "./use-composer-shell";
 import styles from "./ask-stella.module.css";
 
-const SUGGESTIONS = ["Can you sort out my Downloads folder?", "Do you work with my ChatGPT plan?", "What do you cost?"];
-const GREETING = "Hi, I'm Stella. Ask me anything about what I can do for you, how I work, or what I cost.";
+const SUGGESTIONS = ["What can Stella do?", "Does it work with my ChatGPT plan?", "How much does Stella cost?"];
+/** The chat answers questions about Stella; it isn't the app, so it never offers to do the work itself. */
+const GREETING = "Hi, I can answer your questions about Stella: what it can do, how it works with your AI plan, pricing, privacy and devices.";
 
 declare global {
   interface Window {
@@ -85,9 +86,9 @@ function HandOff({ ask }: { ask: string }) {
       void keepRequest(ask).then((copied) =>
         setNote(
           platform !== "linux"
-            ? "I'll have it ready when I first open."
+            ? "Stella will have it ready when it first opens."
             : copied
-              ? "It's copied. Paste it as your first message when I open."
+              ? "It's copied. Paste it as your first message when Stella opens."
               : null,
         ),
       );
@@ -97,12 +98,12 @@ function HandOff({ ask }: { ask: string }) {
   // The link itself opens Stella (the system hands stella:// to the app); this keeps a copy in case.
   const open = useCallback(() => {
     void keepRequest(ask).then((copied) =>
-      setNote(copied ? "If I didn't open, paste it there as your first message. It's copied." : "If I didn't open, start me and ask again."),
+      setNote(copied ? "If Stella didn't open, paste it there as your first message. It's copied." : "If Stella didn't open, start it and ask there."),
     );
   }, [ask]);
   return (
     <div className={styles.handoff}>
-      <p className={styles.handoffLabel}>Ask me in the app</p>
+      <p className={styles.handoffLabel}>Ask Stella in the app</p>
       <p className={styles.handoffAsk}>{ask}</p>
       <div className={styles.handoffActions} onClickCapture={download}>
         <DownloadButton desktopOnly ask={ask} />
@@ -191,41 +192,171 @@ const Row = memo(function Row({ item, gap, fresh, onPopped }: { item: Shown; gap
 
 const GREETING_ITEM: Shown = { kind: "assistant", id: "greeting", key: "greeting", text: GREETING };
 
-/** On a phone the sheet fits the visible viewport, so the keyboard never covers the composer. */
-function useVisualViewportFit() {
+/** Where the keyboard's last measured height is kept, so the next open sizes the sheet right at once. */
+const KEYBOARD_KEY = "ask-stella:keyboard";
+/** More than this much of the layout viewport hidden means the keyboard is up (not just a toolbar). */
+const KEYBOARD_MIN = 120;
+
+/**
+ * On a phone the chat is a full-screen sheet over an opaque backing (ask-stella.module.css), so the page
+ * behind can't show through while the keyboard slides in or out.
+ * - The page is held still under it (body fixed at its scroll position, put back on close), so the page
+ *   never scrolls when the keyboard opens.
+ * - The sheet follows the visual viewport (`--ask-vv-top`, `--ask-vv-height`), at most once a frame and
+ *   only when it moved.
+ * - iOS Safari reports the keyboard only once it has finished sliding in, and on focus pans the whole sheet
+ *   up to show the field; the sheet then snapped back when the size arrived (the jump). So the field is
+ *   focused here, from the tap, while it sits far above the screen for one frame (as React Aria's
+ *   usePreventScroll does): Safari finds nothing to reveal and doesn't pan. In the same moment the sheet
+ *   takes the keyboard's height (the last one measured on this device, or a guess), so the composer is
+ *   already above the keyboard and the real size only nudges it. On blur the sheet takes the full height
+ *   again while the keyboard slides away.
+ */
+function usePhoneSheet() {
   const panel = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const root = panel.current?.parentElement;
     const vv = window.visualViewport;
-    if (!root || !vv) return;
+    if (!root) return;
     const phone = matchMedia("(max-width: 600px)");
-    const fit = () => {
-      if (!phone.matches) {
-        root.style.removeProperty("top");
-        root.style.removeProperty("height");
-        root.style.removeProperty("bottom");
+    let frame = 0;
+    let top = -1;
+    let height = -1;
+    let typing = false;
+    let locked: { y: number; body: string; html: string } | null = null;
+
+    const lock = () => {
+      if (locked) return;
+      const body = document.body;
+      const html = document.documentElement;
+      locked = { y: window.scrollY, body: body.getAttribute("style") ?? "", html: html.style.overflow };
+      html.style.overflow = "hidden";
+      body.style.position = "fixed";
+      body.style.top = `${-locked.y}px`;
+      body.style.left = "0";
+      body.style.right = "0";
+    };
+    const unlock = () => {
+      if (!locked) return;
+      const { y, body, html } = locked;
+      locked = null;
+      if (body) document.body.setAttribute("style", body);
+      else document.body.removeAttribute("style");
+      document.documentElement.style.overflow = html;
+      // `html { scroll-behavior: smooth }` would glide the page back; it has to be where it was at once.
+      window.scrollTo({ top: y, behavior: "instant" });
+    };
+
+    const keyboardGuess = (full: number): number => {
+      try {
+        const kept = Number(localStorage.getItem(KEYBOARD_KEY));
+        if (kept > KEYBOARD_MIN && kept < full - 120) return kept;
+      } catch {
+        // Storage blocked: guess.
+      }
+      // About half a phone's height in portrait (keyboard, Safari's bar above it); too much is safer than too little.
+      return Math.round(full * 0.5);
+    };
+
+    const write = (nextTop: number, nextHeight: number) => {
+      if (nextTop !== top) root.style.setProperty("--ask-vv-top", `${(top = nextTop)}px`);
+      if (nextHeight !== height) root.style.setProperty("--ask-vv-height", `${(height = nextHeight)}px`);
+    };
+    const apply = () => {
+      frame = 0;
+      if (!phone.matches) return;
+      // The layout viewport, which the sheet's fixed root fills. Not innerHeight: Safari shrinks that with the keyboard.
+      const full = root.clientHeight;
+      if (!vv) {
+        write(0, full);
         return;
       }
-      root.style.top = `${vv.offsetTop}px`;
-      root.style.height = `${vv.height}px`;
-      root.style.bottom = "auto";
+      const hidden = full - vv.height;
+      const keyboard = hidden > KEYBOARD_MIN;
+      if (typing && keyboard) {
+        try {
+          localStorage.setItem(KEYBOARD_KEY, String(Math.round(hidden)));
+        } catch {
+          // Storage blocked: the guess serves next time too.
+        }
+      }
+      // Typing before the keyboard is reported: the guessed height. Not typing: the full height, even while
+      // the keyboard is still sliding away.
+      const nextHeight = typing ? (keyboard ? vv.height : full - keyboardGuess(full)) : keyboard ? full : vv.height;
+      write(Math.round(vv.offsetTop), Math.round(nextHeight));
     };
-    fit();
-    vv.addEventListener("resize", fit);
-    vv.addEventListener("scroll", fit);
-    phone.addEventListener("change", fit);
+    const schedule = () => {
+      if (!frame) frame = requestAnimationFrame(apply);
+    };
+    const isField = (target: EventTarget | null): target is HTMLTextAreaElement | HTMLInputElement =>
+      target instanceof HTMLTextAreaElement || target instanceof HTMLInputElement;
+    /** Safari scrolls a newly focused field into view; one far above the screen it leaves where it is. */
+    const hideForFocus = (field: HTMLElement) => {
+      const before = field.style.transform;
+      field.style.transform = "translateY(-2000px)";
+      requestAnimationFrame(() => {
+        field.style.transform = before;
+      });
+    };
+    // A tap that would bring the keyboard up focuses the field from here, before Safari's own focus.
+    const onTouchEnd = (event: TouchEvent) => {
+      const field = event.target;
+      if (!phone.matches || !isField(field) || field === document.activeElement || field.disabled) return;
+      event.preventDefault();
+      typing = true;
+      apply();
+      hideForFocus(field);
+      field.focus({ preventScroll: true });
+    };
+    const onFocusIn = (event: FocusEvent) => {
+      if (!isField(event.target)) return;
+      if (!typing && phone.matches) hideForFocus(event.target);
+      typing = true;
+      apply();
+    };
+    const onFocusOut = (event: FocusEvent) => {
+      if (!isField(event.target)) return;
+      typing = false;
+      apply();
+    };
+    const clear = () => {
+      top = -1;
+      height = -1;
+      root.style.removeProperty("--ask-vv-top");
+      root.style.removeProperty("--ask-vv-height");
+    };
+    const sync = () => {
+      if (phone.matches) {
+        lock();
+        apply();
+      } else {
+        unlock();
+        clear();
+      }
+    };
+
+    typing = isField(document.activeElement) && root.contains(document.activeElement);
+    sync();
+    vv?.addEventListener("resize", schedule);
+    vv?.addEventListener("scroll", schedule);
+    root.addEventListener("touchend", onTouchEnd, { passive: false });
+    root.addEventListener("focusin", onFocusIn);
+    root.addEventListener("focusout", onFocusOut);
+    phone.addEventListener("change", sync);
     return () => {
-      vv.removeEventListener("resize", fit);
-      vv.removeEventListener("scroll", fit);
-      phone.removeEventListener("change", fit);
-      root.style.removeProperty("top");
-      root.style.removeProperty("height");
-      root.style.removeProperty("bottom");
+      cancelAnimationFrame(frame);
+      vv?.removeEventListener("resize", schedule);
+      vv?.removeEventListener("scroll", schedule);
+      root.removeEventListener("touchend", onTouchEnd);
+      root.removeEventListener("focusin", onFocusIn);
+      root.removeEventListener("focusout", onFocusOut);
+      phone.removeEventListener("change", sync);
+      unlock();
+      clear();
     };
   }, []);
   return panel;
 }
-
 export default function AskStellaPanel({ onClose, closing = false }: { onClose: () => void; closing?: boolean }) {
   const { engine, state, failed } = useEngine();
   const [draft, setDraft] = useState("");
@@ -236,7 +367,7 @@ export default function AskStellaPanel({ onClose, closing = false }: { onClose: 
   const shown = useRef(0);
   const scroll = useFollowScroll(scroller, column);
   const { field, form, shell, content: shellContent } = useComposerShell(draft);
-  const panel = useVisualViewportFit();
+  const panel = usePhoneSheet();
 
   useEffect(() => {
     // A phone's keyboard would cover half the sheet before the visitor has read it.
@@ -348,10 +479,10 @@ export default function AskStellaPanel({ onClose, closing = false }: { onClose: 
   const empty = rows.length === 0;
   const lastKind = last?.kind ?? "assistant";
   return (
-    <div ref={panel} className={styles.panel} role="dialog" aria-label="Ask Stella" data-closing={closing ? "" : undefined}>
+    <div ref={panel} className={styles.panel} role="dialog" aria-label="Ask about Stella" data-closing={closing ? "" : undefined}>
       <header className={styles.header}>
         <StellaMark size={22} />
-        <span className={styles.title}>Stella</span>
+        <span className={styles.title}>Ask about Stella</span>
         <button type="button" className={styles.iconButton} onClick={reset} disabled={!engine || empty} aria-label="New chat" title="New chat">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <path d="M12 20h9" />
@@ -386,7 +517,7 @@ export default function AskStellaPanel({ onClose, closing = false }: { onClose: 
               ))}
               {failed ? (
                 <Row
-                  item={{ kind: "error", id: "failed", key: "failed", text: "I can't answer here right now. Download me and ask me there." }}
+                  item={{ kind: "error", id: "failed", key: "failed", text: "I can't answer questions right now. Try again later, or download Stella and ask it there." }}
                   gap={gapBefore(lastKind, "assistant")}
                   fresh={false}
                   onPopped={onPopped}
@@ -426,11 +557,11 @@ export default function AskStellaPanel({ onClose, closing = false }: { onClose: 
                     className={`composer-input chat-composer-field chat-composer-textarea ${styles.field}`}
                     rows={1}
                     maxLength={2000}
-                    placeholder="Ask me anything"
+                    placeholder="Ask about Stella"
                     value={draft}
                     onChange={(event) => setDraft(event.target.value)}
                     onKeyDown={onKeyDown}
-                    aria-label="Message Stella"
+                    aria-label="Your question about Stella"
                     enterKeyHint="send"
                   />
                 </div>

@@ -1,6 +1,7 @@
 import { AGENT_IDS } from "@stella/contracts/agent-runtime";
 import { ORCHESTRATOR_CODE_ONLY_TOOLS } from "@stella/contracts/code-nested-tools";
 import {
+  type CodeAgentToolSpec,
   WORKER_CODE_DESCRIPTION,
   WORKER_MODEL_TOOLS,
   workerCodeMode,
@@ -53,6 +54,8 @@ export type PiToolCall = {
   agentId?: string;
   cwd?: string;
   withheld?: readonly string[];
+  /** A code-mode worker's `code` call: the agent tools its cells reach, for `tools.$describe` and `tools.$search`. */
+  agentTools?: readonly CodeAgentToolSpec[];
   signal?: AbortSignal;
   onHeld?: (held: boolean) => void;
 };
@@ -218,6 +221,7 @@ export const createRunnerPiTools = (context: RunnerContext): RunnerPiTools => {
             await context.toolHost.executeTool(toolName, toolArgs, toolContext, signal, onUpdate, onHeld),
           hookEmitter: context.hookEmitter,
           allowedToolNames,
+          ...(call.agentTools && call.name === CODE_TOOL_NAME ? { codeAgentTools: call.agentTools } : {}),
           ...(model
             ? { imageCapTarget: { provider: model.provider, api: model.api, modelId: model.id, acceptsImages: model.input.includes("image") } }
             : {}),

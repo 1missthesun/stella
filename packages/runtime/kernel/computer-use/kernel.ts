@@ -2769,7 +2769,11 @@ class NodeReplKernel {
         }
         // Models pass the access expression ("tools.email", "functions.Read") or another harness's name: describe
         // the tool they mean.
-        const callable = new Set([...(active.context.allowedToolNames ?? []), ...active.connectorToolNames]);
+        const callable = new Set([
+          ...(active.context.allowedToolNames ?? []),
+          ...active.connectorToolNames,
+          ...(active.context.codeAgentTools ?? []).map((tool) => tool.name),
+        ]);
         const bare = name.trim().replace(/^(?:tools|functions|default_api)\s*(?:\.|\[\s*["'])/, "").replace(/["']\s*\]$/, "");
         const meant = callable.has(bare) ? bare : (resolveCodeToolName(bare, callable)?.name ?? name);
         const result = await this.describeTool(

@@ -2,6 +2,7 @@ import type { TaskLifecycleStatus } from "@stella/contracts/agent-runtime";
 import type {
   AgentModelConfigSnapshot,
 } from "@stella/contracts/agent-engine";
+import type { CodeAgentToolSpec } from "@stella/contracts/worker-code-mode";
 import type {
   LocalCronJobCreateInput,
   LocalCronJobRecord,
@@ -60,6 +61,12 @@ export type ToolContext = {
   fromUser?: boolean;
   modelConfigSnapshot?: AgentModelConfigSnapshot;
   allowedToolNames?: string[];
+  /**
+   * A code-mode worker's `code` call: the agent tools its cells reach as `tools.<name>` (spawn_agent, switch_to, ...).
+   * They run through the agent harness, not this host, so they are in no tool catalog here; `$describe` and `$search`
+   * read them from this list.
+   */
+  codeAgentTools?: readonly CodeAgentToolSpec[];
   deferImageDeliveryAck?: boolean;
   connectorDeliveryTarget?: {
     requestId: string;

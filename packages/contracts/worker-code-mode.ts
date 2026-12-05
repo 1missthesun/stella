@@ -38,6 +38,12 @@ export const CODE_AGENT_TOOLS: readonly string[] = [
   "handoff",
 ];
 
+/**
+ * One agent tool a worker's cells reach, as the agent harness defines it: what `tools.$describe` and `tools.$search`
+ * show for it. The code call that runs the cell lists the ones its agent can call (ToolContext `codeAgentTools`).
+ */
+export type CodeAgentToolSpec = Readonly<{ name: string; description: string; parameters: Record<string, unknown> }>;
+
 export type CodeAgentToolBridge = (name: string, args: Record<string, unknown>) => Promise<{ text: string; isError: boolean }>;
 
 /** One `code` call of one worker: the call's id is the tool context's `requestId` inside the runtime. */

@@ -1,5 +1,5 @@
 import { CONTEXT_HANDOFF_TOOL } from "@stella/contracts/context-handoff";
-import { WORKER_CODE_DESCRIPTION } from "@stella/contracts/worker-code-mode";
+import { type CodeAgentToolSpec, WORKER_CODE_DESCRIPTION } from "@stella/contracts/worker-code-mode";
 import { resolveClaudeCodeToolSet } from "@stella/runtime/kernel/integrations/claude-code-native-tools.js";
 import { buildDemotedCodeSuffix, fitCodeDescriptionForClaudeCode } from "@stella/runtime/kernel/tools/code-catalog.js";
 import { createToolHost, type ToolHost } from "@stella/runtime/kernel/tools/host.js";
@@ -12,6 +12,7 @@ import {
 import { cloudGeneralToolNames } from "./cloud-general-tools.js";
 import { cloudAgentMessageTool } from "./cloud-agent-message.js";
 import { cloudAgentHandoffTool } from "./cloud-agent-handoff.js";
+import { cloudAgentMoveTool } from "./cloud-agent-move.js";
 import { CLOUD_HOST_STATE } from "./cloud-process-isolation.js";
 import { resolveOfficeBinPath } from "./cloud-tool-workspace.js";
 import { WORLD_ROOT } from "./workspace-paths.js";
@@ -102,6 +103,10 @@ export const resolveCloudAgentToolCatalog = (toolHost: Pick<ToolHost, "getToolCa
     cloudToolMetadata: fitted.tools,
     /** Every tool a cell may call as `tools.<name>`; the agent tools among them run in the executor. */
     codeToolNames: [...cloudGeneralToolNames(), ...CLOUD_CODE_AGENT_TOOLS],
+    /** The agent tools among them, with their schemas: `tools.$describe` and `tools.$search` read them from here. */
+    codeAgentTools: [cloudAgentMessageTool, cloudAgentMoveTool, cloudAgentHandoffTool].map(
+      (tool): CodeAgentToolSpec => ({ name: tool.name, description: tool.description, parameters: tool.parameters }),
+    ),
     codePrompt: fitted.systemPrompt.trim(),
   };
 };

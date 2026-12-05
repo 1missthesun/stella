@@ -5,7 +5,12 @@ import type { ImageContent, TextContent } from "@earendil-works/pi-ai";
 import { validateToolArguments } from "@earendil-works/pi-ai/utils/validation";
 import path from "node:path";
 import { AgentDoc, defineExtension, type Extension, type ToolRegistration, UsageDoc, type Wrap, wrapTool } from "@earendil-works/pi-durable";
-import { CODE_AGENT_TOOLS, registerCodeAgentToolBridge, workerCodeMode } from "@stella/contracts/worker-code-mode";
+import {
+  CODE_AGENT_TOOLS,
+  type CodeAgentToolSpec,
+  registerCodeAgentToolBridge,
+  workerCodeMode,
+} from "@stella/contracts/worker-code-mode";
 import {
   needsProviderToolSchemaNormalization,
   normalizeProviderToolInputSchema,
@@ -68,6 +73,8 @@ export type StellaToolCall = {
   threadId?: string;
   cwd?: string;
   withheld?: readonly string[];
+  /** A code-mode worker's `code` call: the agent tools its cells reach (`tools.spawn_agent`, ...), with their schemas. */
+  agentTools?: readonly CodeAgentToolSpec[];
 };
 
 export type StellaToolOutcome = {
@@ -198,6 +205,21 @@ const workerMeter = async (
   return `[meter · call ${start.calls} · ${elapsed} · in ${compact(fresh + cached)} (${compact(cached)} cached) · out ${compact(output)}${cost > 0 ? ` · $${cost.toFixed(2)}` : ""}]`;
 };
 
+/**
+ * The agent tools a code-mode worker's cells reach, as its agent resolves them now (spawn_agent and stop_agent are gone
+ * at the nesting limit, switch_to where nothing can move it). They run through this harness, not the tool host, so the
+ * host's `tools.$describe` and `tools.$search` know them only from this list.
+ */
+const codeAgentToolSpecs = async (api: Parameters<ToolRegistration["execute"]>[1], context: Context): Promise<CodeAgentToolSpec[]> =>
+  (await api.agent(context)).callable
+    .filter((tool) => CODE_AGENT_TOOLS.includes(tool.name))
+    .map((tool) => ({
+      name: tool.name,
+      description: tool.description,
+      // A plain JSON copy: the schema crosses into the code runtime, and on the cloud into the workspace container.
+      parameters: JSON.parse(JSON.stringify(tool.parameters ?? {})) as Record<string, unknown>,
+    }));
+
 const register = (role: StellaToolRole, spec: StellaToolSpec, host: StellaToolHost): ToolRegistration => ({
   name: spec.name,
   description: spec.description,
@@ -216,6 +238,8 @@ const register = (role: StellaToolRole, spec: StellaToolSpec, host: StellaToolHo
       };
     }
     const codeMode = workerCodeMode(role);
+    const agentTools =
+      codeMode && spec.name === STELLA_CODE_TOOL_NAME ? await codeAgentToolSpecs(api, context).catch(() => undefined) : undefined;
     // A code-mode worker on a CLI engine runs with no built-ins, so it has no native search: Stella's own `web` stands in.
     const nativeOff = codeMode && (provider === CLAUDE_CODE_PROVIDER_ID || provider === ANTIGRAVITY_CLI_PROVIDER_ID);
     const withheld = provider && !nativeOff ? WITHHELD_BY_PROVIDER[provider] : undefined;
@@ -275,6 +299,7 @@ const register = (role: StellaToolRole, spec: StellaToolSpec, host: StellaToolHo
           ...(agent?.threadId ? { threadId: agent.threadId } : {}),
           ...(api.env?.cwd ? { cwd: api.env.cwd } : {}),
           ...(withheld ? { withheld } : {}),
+          ...(agentTools ? { agentTools } : {}),
         },
         withAbortSignal(controller.signal, withoutAbortSignal(context)),
         onHeld,

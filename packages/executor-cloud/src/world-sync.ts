@@ -694,6 +694,53 @@ const applyChanges = async (
   Object.assign(base, next);
 };
 
+/** A tar entry's size field: octal, or base-256 when its first byte has the high bit (the store's files past 8 GiB). */
+const tarEntrySize = (header: Buffer): number => {
+  if ((header[124]! & 0x80) !== 0) {
+    let value = 0n;
+    for (let index = 125; index < 136; index += 1) value = (value << 8n) | BigInt(header[index]!);
+    return Number(value);
+  }
+  const text = header.subarray(124, 136).toString("latin1").replace(/[\0 ]+$/u, "").trim();
+  const value = text ? Number.parseInt(text, 8) : 0;
+  if (!Number.isSafeInteger(value) || value < 0) throw new Error("World export has an invalid tar header.");
+  return value;
+};
+
+/**
+ * Follows the archive's framing to see its end (a zero block where a header is due). tar accepts a stream cut off
+ * between two files as whole, so the archive's own end is the proof that every file arrived.
+ */
+class TarEndWatch {
+  private readonly header = Buffer.alloc(512);
+  private headerBytes = 0;
+  private skip = 0;
+  ended = false;
+
+  feed(chunk: Uint8Array): void {
+    let at = 0;
+    while (at < chunk.byteLength && !this.ended) {
+      if (this.skip > 0) {
+        const skipped = Math.min(this.skip, chunk.byteLength - at);
+        this.skip -= skipped;
+        at += skipped;
+        continue;
+      }
+      const taken = Math.min(512 - this.headerBytes, chunk.byteLength - at);
+      this.header.set(chunk.subarray(at, at + taken), this.headerBytes);
+      this.headerBytes += taken;
+      at += taken;
+      if (this.headerBytes < 512) return;
+      this.headerBytes = 0;
+      if (this.header.every((byte) => byte === 0)) {
+        this.ended = true;
+        return;
+      }
+      this.skip = Math.ceil(tarEntrySize(this.header) / 512) * 512;
+    }
+  }
+}
+
 /**
  * Replaces the workspace with the whole save. The marker and the listing of the tree being replaced go before the tree
  * is touched: a restore cut off partway leaves neither, so no save, tool call or base takes the partial tree for the
@@ -722,9 +769,12 @@ const restoreWorldExport = async (
   );
   await withWorldTree(root, async (tree) => {
     await sendToWorldTree(tree, "Q", Buffer.from(JSON.stringify({ op: "extract" })));
+    const end = new TarEndWatch();
     for await (const chunk of response.body as unknown as AsyncIterable<Uint8Array>) {
+      end.feed(chunk);
       await sendDataToWorldTree(tree, chunk);
     }
+    if (!end.ended) throw new Error("The world export ended before the whole workspace arrived.");
     await sendToWorldTree(tree, "Z");
     await worldTreeResult(tree);
   });

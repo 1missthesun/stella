@@ -22,6 +22,8 @@ export type TextFieldProps = {
   rows?: number;
   /** A fixed width (a short number field in a row of controls); the field fills its row otherwise. */
   width?: number;
+  /** The longest text it takes; typing past it is cut off. */
+  maxLength?: number;
   secure?: boolean;
   readOnly?: boolean;
   autoFocus?: boolean;
@@ -53,7 +55,7 @@ export function fieldLook(t: Tokens) {
 }
 
 /** Stella's one text field: label, a 32 tall boxed field (8 corner) that trades its edge for the focus ring, description, error. */
-export function TextField({ id, value, placeholder, label, hideLabel, description, error, variant = "boxed", icon, trailing, multiline, rows, width, secure, readOnly, autoFocus, disabled, onValueChange, onSubmit, onEscape, maxLength, spellcheck, code }: TextFieldProps) {
+export function TextField({ id, value, placeholder, label, hideLabel, description, error, variant = "boxed", icon, trailing, multiline, rows, width, maxLength, secure, readOnly, autoFocus, disabled, onValueChange, onSubmit, onEscape, maxLength, spellcheck, code }: TextFieldProps) {
   const t = useTokens();
   const c = t.c;
   const f = fieldLook(t);

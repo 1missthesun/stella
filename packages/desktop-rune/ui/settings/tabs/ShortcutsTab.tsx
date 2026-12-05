@@ -1,6 +1,5 @@
 import { SettingsCard, SettingsCardDesc, SettingsRow, SettingsTabContent } from "../parts";
-import { Keybind, T, showToast } from "../../kit/compat";
-import { Button } from "../../kit";
+import { Button, Keybind, showToast } from "../../kit";
 import { useSettings } from "../settings.styles";
 import { SettingsTabHeader } from "../AiryControls";
 import { useCallback, useEffect, useState } from "react";
@@ -187,8 +186,8 @@ export function ShortcutsTab() {
   const renderShortcutRow = (action: ShortcutAction, description: string) => (
     <SettingsRow>
       <col {...s.settingsRowInfo}>
-        <T w="full" {...s.settingsRowLabel}>{actionLabel(action)}</T>
-        <T w="full" {...s.settingsRowSublabel}>{description}</T>
+        <text w="full" {...s.settingsRowLabel}>{actionLabel(action)}</text>
+        <text w="full" {...s.settingsRowSublabel}>{description}</text>
       </col>
       <row {...s.settingsRowControl}>
         <Keybind keys={formatShortcutForDisplay(

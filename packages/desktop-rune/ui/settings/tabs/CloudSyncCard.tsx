@@ -1,5 +1,4 @@
 import { SettingsCard, SettingsRow } from "../parts";
-import { T } from "../../kit/compat";
 import { Button } from "../../kit";
 import { useSettings } from "../settings.styles";
 import { SettingsCardTitle } from "../settings-card-targets";
@@ -116,10 +115,10 @@ export function CloudSyncCard() {
       <SettingsCardTitle titleKey="settings.account.cloudHome.title" />
       <SettingsRow>
         <col {...s.settingsRowInfo}>
-          <T w="full" {...s.settingsRowLabel}>
+          <text w="full" {...s.settingsRowLabel}>
             {t("settings.memory.title")}
-          </T>
-          <T w="full" {...s.settingsRowSublabel} role="status">
+          </text>
+          <text w="full" {...s.settingsRowSublabel} role="status">
             {memorySync?.phase === "synced" &&
             memorySync.merging === 0 &&
             memorySync.lastSyncedAt
@@ -127,9 +126,9 @@ export function CloudSyncCard() {
                   time: syncedAtLabel(locale, memorySync.lastSyncedAt),
                 })
               : memorySyncSummary(t, memorySync)}
-          </T>
+          </text>
           {memorySync?.phase === "error" && memorySync.failure ? (
-            <T w="full" {...s.settingsRowSublabel} role="alert">
+            <text w="full" {...s.settingsRowSublabel} role="alert">
               {[
                 memorySync.failure.files.length > 0
                   ? t("settings.account.cloudHome.memory.failedFiles", {
@@ -145,39 +144,39 @@ export function CloudSyncCard() {
               ]
                 .filter(Boolean)
                 .join(" · ")}
-            </T>
+            </text>
           ) : null}
           {memorySync && memorySync.refused.length > 0 ? (
-            <T w="full" {...s.settingsRowSublabel} role="alert">
+            <text w="full" {...s.settingsRowSublabel} role="alert">
               {t("settings.account.cloudHome.memory.refused", {
                 files: memorySync.refused.join(", "),
               })}
-            </T>
+            </text>
           ) : null}
         </col>
       </SettingsRow>
       <SettingsRow>
         <col {...s.settingsRowInfo}>
-          <T w="full" {...s.settingsRowLabel}>
+          <text w="full" {...s.settingsRowLabel}>
             {t("settings.account.cloudHome.skillsLabel")}
-          </T>
-          <T w="full" {...s.settingsRowSublabel} role="status">
+          </text>
+          <text w="full" {...s.settingsRowSublabel} role="status">
             {cloudHomeSummary}
-          </T>
+          </text>
           {cloudHomeStatus.issues
             // Waiting for the person to pick this account is what the Import button says; nothing differs yet.
             .filter((issue) => issue.code !== "import_confirmation_required")
             .slice(0, 4)
             .map((issue, index) => (
-              <T w="full" {...s.settingsRowSublabel} role="alert" key={`${issue.code}:${issue.item ?? "general"}:${index}`}>
+              <text w="full" {...s.settingsRowSublabel} role="alert" key={`${issue.code}:${issue.item ?? "general"}:${index}`}>
                 {issue.item ? `${issue.item}: ` : ""}
                 {issue.message}
-              </T>
+              </text>
             ))}
           {cloudHomeStatus.warnings.slice(0, 3).map((warning, index) => (
-            <T w="full" {...s.settingsRowSublabel} key={`${warning.code}:${warning.path}:${index}`}>
+            <text w="full" {...s.settingsRowSublabel} key={`${warning.code}:${warning.path}:${index}`}>
               {warning.path}: {warning.message}
-            </T>
+            </text>
           ))}
         </col>
         <row {...s.settingsRowControl}>

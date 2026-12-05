@@ -1,6 +1,5 @@
 import { SettingsCard, SettingsCardDesc, SettingsRow } from "../parts";
-import { T } from "../../kit/compat";
-import { Button } from "../../kit";
+import { Button, ConfirmDialog } from "../../kit";
 import { useSettings } from "../settings.styles";
 import { SettingsCardTitle } from "../settings-card-targets";
 import { useCallback, useEffect, useState } from "react";
@@ -64,16 +63,21 @@ export function PasskeysCard() {
       .finally(() => setBusy(false));
   }, [load, t]);
 
+  const [confirming, setConfirming] = useState<string | null>(null);
   const remove = useCallback(
-    (id: string) => {
+    async (id: string) => {
       setBusy(true);
-      void passkeyFetch()("/passkey/delete-passkey", {
-        method: "POST",
-        body: { id },
-      })
-        .then(load)
-        .catch(() => setError(t("settings.passkeys.loadError")))
-        .finally(() => setBusy(false));
+      try {
+        await passkeyFetch()("/passkey/delete-passkey", {
+          method: "POST",
+          body: { id },
+        });
+        await load();
+      } catch {
+        throw new Error(t("settings.passkeys.loadError"));
+      } finally {
+        setBusy(false);
+      }
     },
     [load, t],
   );
@@ -94,25 +98,36 @@ export function PasskeysCard() {
       {passkeys?.map((passkey) => (
         <SettingsRow key={passkey.id}>
           <col {...s.settingsRowInfo}>
-            <T w="full" {...s.settingsRowLabel}>
+            <text w="full" {...s.settingsRowLabel}>
               {passkey.name || t("settings.passkeys.unnamed")}
-            </T>
-            <T w="full" {...s.settingsRowSublabel}>
+            </text>
+            <text w="full" {...s.settingsRowSublabel}>
               {passkey.createdAt
                 ? getCachedDateTimeFormat(undefined, "passkeys:date", {
                     dateStyle: "short",
                   }).format(new Date(passkey.createdAt))
                 : ""}
-            </T>
+            </text>
           </col>
           <row {...s.settingsRowControl}>
-            <Button variant="danger" size="sm" disabled={busy} onPress={() => remove(passkey.id)}>{t("settings.passkeys.remove")}</Button>
+            <Button variant="danger" size="sm" disabled={busy} onPress={() => setConfirming(passkey.id)}>{t("settings.passkeys.remove")}</Button>
           </row>
         </SettingsRow>
       ))}
       <row {...s.settingsRowControl}>
         <Button size="sm" disabled={busy} onPress={add}>{t("settings.passkeys.add")}</Button>
       </row>
+      <ConfirmDialog
+        id="settings-passkey-remove"
+        open={confirming !== null}
+        onOpenChange={(open) => {
+          if (!open) setConfirming(null);
+        }}
+        title={t("settings.passkeys.confirmTitle")}
+        body={t("settings.passkeys.confirmBody")}
+        confirmLabel={t("settings.passkeys.remove")}
+        onConfirm={() => (confirming ? remove(confirming) : undefined)}
+      />
     </SettingsCard>
   );
 }

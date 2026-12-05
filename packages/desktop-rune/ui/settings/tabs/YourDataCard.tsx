@@ -1,6 +1,5 @@
 import { SettingsCard, SettingsCardDesc, SettingsRow } from "../parts";
-import { T, showToast } from "../../kit/compat";
-import { Button } from "../../kit";
+import { Button, showToast } from "../../kit";
 import { useSettings } from "../settings.styles";
 import { SettingsCardTitle } from "../settings-card-targets";
 import { useCallback, useState } from "react";
@@ -102,9 +101,9 @@ export function YourDataCard() {
       </SettingsCardDesc>
       <SettingsRow>
         <col {...s.settingsRowInfo}>
-          <T w="full" {...s.settingsRowLabel}>
+          <text w="full" {...s.settingsRowLabel}>
             {t("settings.yourData.exportLabel")}
-          </T>
+          </text>
         </col>
         <row {...s.settingsRowControl}>
           <Button size="sm" disabled={exporting} onPress={download}>{exporting
@@ -114,14 +113,14 @@ export function YourDataCard() {
       </SettingsRow>
       <SettingsRow>
         <col {...s.settingsRowInfo}>
-          <T w="full" {...s.settingsRowLabel}>
+          <text w="full" {...s.settingsRowLabel}>
             {t("settings.yourData.supportLabel")}
-          </T>
-          <T w="full" {...s.settingsRowSublabel}>
+          </text>
+          <text w="full" {...s.settingsRowSublabel}>
             {until
               ? `${t("settings.yourData.supportActive")} ${new Date(until).toLocaleString()}`
               : t("settings.yourData.supportOff")}
-          </T>
+          </text>
         </col>
         <row {...s.settingsRowControl}>
           <Button size="sm" disabled={supportSaving} onPress={() => setGrant(!until)}>{until

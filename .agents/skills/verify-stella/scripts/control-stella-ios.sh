@@ -27,7 +27,9 @@ Commands:
   boot [udid] [--except <categories>] [--stock]
                       slims the device with simslim (ios-sim-profile.json) before booting it
   sign-in [--plan pro|plus|max|free] [--email <name>@test.stella.local] [--bundle <id>]
-                      mints a dev test account and relaunches the Rune app (com.stella.rune.dev) signed in with STELLA_OTT
+                      mints a dev test account and relaunches the installed Rune dev app (com.stella.rune.dev) with STELLA_OTT;
+                      the app signs in after launch, so check the screen before relying on it
+  logs                the Rune app's system log and its Documents/engine.log (tokens redacted)
   info
   app-status [bundle-id]
   uninstall [bundle-id]
@@ -40,7 +42,6 @@ Commands:
   open-url <stella-rune://… | stella://…>
                       only while the app is closed: on a running app iOS asks "Open in …?" and blocks input
   launch [bundle-id]
-  logs
   shutdown
 EOF
 }
@@ -328,10 +329,16 @@ REMOTE
     # The app reads STELLA_OTT from its launch environment (js/boot-dom.ts) and drops it after signing in.
     run_zsh "$bundle_id" "$(target_udid)" "$ott" <<'REMOTE'
 set -eu
+/usr/bin/xcrun simctl get_app_container "$2" "$1" >/dev/null 2>&1 || {
+  printf '%s is not installed on %s: build-ios.sh --install <udid> first.\n' "$1" "$2" >&2
+  exit 2
+}
 /usr/bin/xcrun simctl terminate "$2" "$1" >/dev/null 2>&1 || true
 SIMCTL_CHILD_STELLA_OTT="$3" /usr/bin/xcrun simctl launch "$2" "$1" >/dev/null
 REMOTE
-    printf '%s' "$minted" | node -e 'const p = JSON.parse(require("fs").readFileSync(0, "utf8")); process.stdout.write(`email=${p.email}\nowner_id=${p.ownerId}\nplan=${p.plan}\n`)'
+    # The app redeems the token after launch (dev builds only), so this reports the launch, not the sign-in:
+    # confirm the account in the app (screen) or in its log (logs) before relying on it.
+    printf '%s' "$minted" | node -e 'const p = JSON.parse(require("fs").readFileSync(0, "utf8")); process.stdout.write(`launched_with_token=yes\nsigned_in=unverified\nemail=${p.email}\nowner_id=${p.ownerId}\nplan=${p.plan}\n`)'
     ;;
   info)
     printf 'mac_repo=%s\n' "$mac_repo"
@@ -520,10 +527,17 @@ set -eu
 REMOTE
     ;;
   logs)
-    run_zsh "$(target_udid)" <<'REMOTE'
+    run_zsh "$(target_udid)" "$rune_bundle_id" <<'REMOTE'
 set -eu
-/usr/bin/xcrun simctl spawn "$1" log show --last 5m --style compact --predicate 'process == "Stella"' \
-  | /usr/bin/tail -n 300 \
+{
+  /usr/bin/xcrun simctl spawn "$1" log show --last 5m --style compact --predicate 'process == "StellaRune"' | /usr/bin/tail -n 200
+  # The app's own log (engine reports and the JS app log) is Documents/engine.log in its data container.
+  data="$(/usr/bin/xcrun simctl get_app_container "$1" "$2" data 2>/dev/null || true)"
+  if test -n "$data" && test -f "$data/Documents/engine.log"; then
+    printf -- '--- %s Documents/engine.log ---\n' "$2"
+    /usr/bin/tail -n 200 "$data/Documents/engine.log"
+  fi
+} \
   | /usr/bin/sed -E 's/(ott=)[^[:space:]"<>]+/\1[REDACTED]/g; s/([Bb]earer )[A-Za-z0-9._~+/-]+=*/\1[REDACTED]/g; s/("?(oneTimeToken|token|accessToken|refreshToken|sessionToken)"?[=:] ?"?)[A-Za-z0-9._~+/-]{8,}/\1[REDACTED]/g'
 REMOTE
     ;;

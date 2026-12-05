@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { DisplayTabPayload } from "@stella/contracts/desktop/display-payload";
 import { driveLinkTarget } from "@stella/contracts/cloud-world-paths";
 import { chatAttachmentDisplayName } from "@stella/contracts/chat-attachments";
@@ -17,6 +17,7 @@ import { openExternalUrl } from "@/platform/desktop/open-external";
 import { ViewerItemContext, ViewerSurfaceContext } from "@/shell/workspace-stage/viewer-item-context";
 import { showSibling, useViewerSiblings, type StripSet } from "@/shell/workspace-stage/viewer-siblings";
 import { useGeometry } from "./viewer-geometry";
+import { PhoneViewerPager, type PagerBody } from "./PhoneViewerPager";
 import { DisplayTabIcon } from "../../features/workspace-display/icons";
 import { Icon, Icons, RetainedSurface, withStroke, type IconData } from "../../kit";
 import { setViewKind, useIndexedView, viewKindOf } from "../../apps/view-kind";
@@ -47,6 +48,7 @@ const CHROME_RAISE = 46;
 /** The viewer appears and goes in the frame it's asked to, with no slide; only a pull let go short of dismissing springs back. */
 const INSTANT = { dur: 0 };
 const SNAP_BACK = { dur: 0.28, bounce: 0 };
+const closeViewer = () => fileViewer.close();
 /** Mounting by a tap would fade in on Rune's default presence; the viewer and its chrome show whole instead. */
 const NO_PRESENCE = { opacity: 1 };
 /** How long after an item opens everything the viewer mounts lands at once (Rune fades each new element in on its own). */
@@ -1029,7 +1031,8 @@ function ViewVersionsPage({ filePath, versions, preview, onPicked }: { filePath:
   );
 }
 
-function ViewerBody({ item, surface, active }: { item: DisplayTab; surface: ViewerSurface; active: boolean }) {
+/** Memoized: the pager moves its slot every frame of a drag without the content inside re-rendering. */
+const ViewerBody = memo(function ViewerBody({ item, surface, active }: { item: DisplayTab; surface: ViewerSurface; active: boolean }) {
   useLayoutEffect(() => () => viewerItems.setMenu(item.id, null), [item.id]);
   return (
     <RetainedSurface id={`file-viewer-item-${surface === DOCKED ? "docked" : "window"}-${item.id}`} active={active} layered>
@@ -1040,7 +1043,9 @@ function ViewerBody({ item, surface, active }: { item: DisplayTab; surface: View
       </ViewerSurfaceContext>
     </RetainedSurface>
   );
-}
+});
+
+const renderDockedBody = (body: PagerBody) => <ViewerBody item={body.item} surface={DOCKED} active={body.active} />;
 
 /**
  * Full-bleed edge-to-edge Mobile Rune viewer for every file and Stella View (V4 thumb-zone layout),
@@ -1069,8 +1074,10 @@ export function PhoneFullscreenViewer({ item, bodies, onContextMenu }: { item: D
   // The item just opened (or swapped) mounts whole, bar and composer included; after that the
   // menu and filmstrip keep their motion.
   const [landedId, setLandedId] = useState<string | null>(null);
+  // An item the pager turned to slid in on the finger and its spring: it doesn't land at once.
+  const [pagedTo, setPagedTo] = useState<string | null>(null);
   const shownId = shown?.id ?? null;
-  const justOpened = shownId !== null && landedId !== shownId;
+  const justOpened = shownId !== null && landedId !== shownId && pagedTo !== shownId;
   const wasOpen = useRef(open);
   useLayoutEffect(() => {
     if (wasOpen.current !== open) notePhoneMoment("viewer", 0.8);
@@ -1084,6 +1091,9 @@ export function PhoneFullscreenViewer({ item, bodies, onContextMenu }: { item: D
     const timer = setTimeout(() => setLandedId(shownId), OPEN_LANDS_MS);
     return () => clearTimeout(timer);
   }, [shownId]);
+  useEffect(() => {
+    if (pagedTo && landedId === pagedTo) setPagedTo(null);
+  }, [landedId, pagedTo]);
 
   // Where the bottom row starts, for the chat's new-reply peek to sit above (ChatColumn); none
   // while the viewer is closed. The row and the composer stay up the whole time a file is open:
@@ -1098,6 +1108,9 @@ export function PhoneFullscreenViewer({ item, bodies, onContextMenu }: { item: D
   const { detail: meta } = useViewerItem(shown?.id ?? null);
   const { items: siblings, index: siblingIndex, sets: siblingSets, set: siblingSet } = useViewerSiblings(shown?.id ?? "", shown?.kind ?? "text");
   const hasSiblings = siblingIndex !== -1 && siblings.length > 1;
+  // A pull down on the page: away from full screen (the backdrop and row go), and until it is home or gone.
+  const [pulled, setPulled] = useState({ away: false, uncovered: false });
+  const onPulled = useCallback((next: { away: boolean; uncovered: boolean }) => setPulled((was) => (was.away === next.away && was.uncovered === next.uncovered ? was : next)), []);
 
   // Collapse filmstrip and options menu whenever the viewer closes so every open starts completely uncluttered.
   useEffect(() => {
@@ -1119,6 +1132,7 @@ export function PhoneFullscreenViewer({ item, bodies, onContextMenu }: { item: D
   }, [status]);
 
   const placed = bodies;
+  const dockedBodies = useMemo<PagerBody[]>(() => placed.filter((body) => body.surface === DOCKED).map((body) => ({ item: body.item, active: body.active })), [placed]);
   // The row rides the chat's composer (painted over the viewer from ChatColumn), whatever its height
   // (several lines, attachments, cards above it), with the same keyboard lift.
   const barBase = phoneBottomBarBase(safeBottom);
@@ -1179,7 +1193,7 @@ export function PhoneFullscreenViewer({ item, bodies, onContextMenu }: { item: D
   const corner = dragging && pull > 2 ? Math.min(34, pull * 0.45) : 0;
   // The viewer opens at y=0 with opaque background and instant presence, so it covers the screen
   // immediately on frame 0 (no 150 ms window drawing chat + top-bar glass underneath it).
-  const covers = open && !dragging && !settling;
+  const covers = open && !dragging && !settling && !pulled.uncovered;
   useLayoutEffect(() => setPhoneViewerCovers(covers), [covers]);
   useEffect(() => () => setPhoneViewerCovers(false), []);
   const flashStatus = useCallback((msg: string) => setStatus(msg), []);
@@ -1197,7 +1211,8 @@ export function PhoneFullscreenViewer({ item, bodies, onContextMenu }: { item: D
       enter={NO_PRESENCE}
       exit={NO_PRESENCE}
       raise={VIEWER_RAISE}
-      fill={t.c.background}
+      // The pager draws the backdrop while a page is pulled, thinning it toward the chat under it.
+      fill={pulled.uncovered ? "transparent" : t.c.background}
       radius={corner}
       clip={corner}
       shadows={dragging ? [{ y: -4, blur: 28, color: alpha("#000000", 0.24) }] : undefined}
@@ -1208,13 +1223,17 @@ export function PhoneFullscreenViewer({ item, bodies, onContextMenu }: { item: D
     >
       {/* 1. Edge-to-edge full-screen content canvas (top of viewport stays 100% clear of floating pills). */}
       <ViewerInsetsContext.Provider value={viewerInsets}>
-        <col id="file-viewer-docked-body" grow={1} minW={0} minH={0} w="full" h="full" clip={0}>
-          {placed
-            .filter((body) => body.surface === DOCKED)
-            .map((body) => (
-              <ViewerBody key={body.item.id} {...body} />
-            ))}
-        </col>
+        <PhoneViewerPager
+          shownId={shownId}
+          kind={shown?.kind}
+          bodies={dockedBodies}
+          siblings={siblings}
+          background={t.c.background}
+          renderBody={renderDockedBody}
+          onPaged={setPagedTo}
+          onDismiss={closeViewer}
+          onPulled={onPulled}
+        />
       </ViewerInsetsContext.Provider>
 
       {/* 1b. Whisper-soft status-bar-only feather on native scrollable documents (never on photos or WebViews). */}
@@ -1223,6 +1242,8 @@ export function PhoneFullscreenViewer({ item, bodies, onContextMenu }: { item: D
           absolute={{ left: 0, top: 0, right: 0 }}
           h={featherH}
           raise={CHROME_RAISE - 1}
+          enter={NO_PRESENCE}
+          exit={NO_PRESENCE}
           inert
           gradient={{ angle: 180, stops: [[0, t.c.background], [0.5, alpha(t.c.background, 0.84)], [1, alpha(t.c.background, 0)]] }}
         />
@@ -1272,6 +1293,8 @@ export function PhoneFullscreenViewer({ item, bodies, onContextMenu }: { item: D
           w={rowAnchor ? geo.viewportWidth : "full"}
           ml={rowAnchor ? -8 : undefined}
           motion={justOpened ? INSTANT : { dur: 0.22, bounce: 0 }}
+          opacity={pulled.away ? 0 : 1}
+          inert={pulled.away}
           onLayout={noteRowTop}
         >
           {stripOpen && hasSiblings ? <FloatingFilmstrip item={shown} items={siblings} index={siblingIndex} sets={siblingSets} set={siblingSet} viewportWidth={geo.viewportWidth} /> : null}

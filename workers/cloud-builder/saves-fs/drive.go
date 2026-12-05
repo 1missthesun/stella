@@ -1391,10 +1391,19 @@ func (n *dnode) Lookup(ctx context.Context, name string, out *fuse.EntryOut) (*f
 	return n.child(ctx, name, r, out), 0
 }
 
+// Getattr answers in one shape however it is asked (a path, or an open file's handle): fillAttr's, with the node's own
+// inode. An open store file gives its live size, mode and time; its inode and finer times would otherwise differ from
+// the path's, and a writer checking that the file it holds is the one at its path would see it change.
 func (n *dnode) Getattr(ctx context.Context, fh fs.FileHandle, out *fuse.AttrOut) syscall.Errno {
 	if getter, ok := fh.(fs.FileGetattrer); ok {
 		if errno := getter.Getattr(ctx, out); errno == 0 {
-			out.Uid, out.Gid = drive.uid, drive.gid
+			fillAttr(&out.Attr, resolved{
+				kind:    "file",
+				size:    int64(out.Size),
+				mtimeMs: int64(out.Mtime)*1000 + int64(out.Mtimensec)/1_000_000,
+				mode:    out.Mode & 0o7777,
+			})
+			out.Ino = n.StableAttr().Ino
 			out.SetTimeout(attrFresh)
 			return 0
 		}
@@ -1404,6 +1413,7 @@ func (n *dnode) Getattr(ctx context.Context, fh fs.FileHandle, out *fuse.AttrOut
 		return errno
 	}
 	fillAttr(&out.Attr, r)
+	out.Ino = n.StableAttr().Ino
 	out.SetTimeout(attrFresh)
 	return 0
 }

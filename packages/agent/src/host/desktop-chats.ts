@@ -3319,16 +3319,11 @@ export function desktopChats(options: DesktopChatsOptions) {
     const content: UserInput =
       turn.content ??
       (turn.visible ? turn.prompt : [{ type: "text", text: turn.prompt, stella: { hidden: true } } as TextContent]);
-    const stamped = await withClockStamp(chat.root, content, undefined, turn.background === true);
-    // A message the user sent from another device while Stella was answering keeps the place it was
-    // sent at, as one sent here does (`submit`): its record comes after the reply she finished
-    // meanwhile, which every device keeps below it.
-    const input = turn.steers && turn.visible && !turn.background ? await withQueuedPlace(chat, stamped) : stamped;
     try {
       submission = await chat.root.submit(
         {
           type: "input",
-          content: input,
+          content: await withClockStamp(chat.root, content, undefined, turn.background === true),
           requestId: turn.requestId,
           whenBusy: turn.rejectIfBusy ? "reject" : turn.steers ? "steer" : "followUp",
         },

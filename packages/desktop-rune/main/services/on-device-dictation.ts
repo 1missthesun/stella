@@ -40,23 +40,40 @@ const usesSpeechAnalyzer = (): boolean =>
 let usageDescriptionPresent: boolean | null = null;
 
 /**
+ * The Info.plist of the app TCC holds responsible for the helper. The host runs on Bun or
+ * Stella's one executable, outside any bundle; the responsible app is the bundled engine
+ * (Stella.app), whose executable path the engine hands down as `STELLA_RUNE_KEYCHAIN_HELPER`
+ * (engine/src/main.rs, set only when it runs from an .app bundle).
+ */
+const responsibleAppPlists = (): string[] => {
+  const plists: string[] = [];
+  const engine = process.env.STELLA_RUNE_KEYCHAIN_HELPER?.trim();
+  if (engine && engine.includes(".app/Contents/MacOS/")) {
+    plists.push(path.resolve(path.dirname(engine), "..", "Info.plist"));
+  }
+  plists.push(path.resolve(path.dirname(process.execPath), "..", "Info.plist"));
+  return plists;
+};
+
+/**
  * Before macOS 26 the Speech Recognition prompt is charged to the app that is
  * responsible for the helper (Stella.app), and TCC kills a requester whose
  * responsible app has no NSSpeechRecognitionUsageDescription.
  */
 const appHasSpeechUsageDescription = (): boolean => {
   if (usageDescriptionPresent !== null) return usageDescriptionPresent;
-  const plist = path.resolve(path.dirname(process.execPath), "..", "Info.plist");
-  try {
-    const value = execFileSync(
-      "/usr/bin/plutil",
-      ["-extract", "NSSpeechRecognitionUsageDescription", "raw", "-o", "-", plist],
-      { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] },
-    );
-    usageDescriptionPresent = value.trim().length > 0;
-  } catch {
-    usageDescriptionPresent = false;
-  }
+  usageDescriptionPresent = responsibleAppPlists().some((plist) => {
+    try {
+      const value = execFileSync(
+        "/usr/bin/plutil",
+        ["-extract", "NSSpeechRecognitionUsageDescription", "raw", "-o", "-", plist],
+        { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] },
+      );
+      return value.trim().length > 0;
+    } catch {
+      return false;
+    }
+  });
   return usageDescriptionPresent;
 };
 

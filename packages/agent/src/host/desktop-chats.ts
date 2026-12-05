@@ -555,6 +555,8 @@ export function desktopChats(options: DesktopChatsOptions) {
   };
   const placedIn = new Map<string, string>();
   const placedRuns = new Map<string, { runKey: string; cancel: AbortController; ended: Promise<void> }>();
+  /** A placed task's thread id by its placement key, once a run of it has said. */
+  const placedThreads = new Map<string, string>();
   const directory = path.join(options.dataDir, "agent");
   const historyIndex = historyIndexes(path.join(directory, "history-index"));
 
@@ -1210,18 +1212,44 @@ export function desktopChats(options: DesktopChatsOptions) {
    * A task that finished or failed keeps nothing running here: its engine CLI, shells, background commands and code
    * runtime close, and a later message resumes it from its saved conversation. The task's next run waits for this.
    */
-  const taskTeardowns = new Map<string, Promise<void>>();
-  const endTaskHere = (conversationId: string, threadId: string): Promise<void> => {
-    const pending = taskTeardowns.get(threadId);
-    if (pending) return pending;
+  const taskTeardowns = new Map<string, Promise<number>>();
+  /** The runs of each task live here now (a run of its reporter, a placed run): a task's end tears nothing down under one. */
+  const liveRuns = new Map<string, Set<string>>();
+  const runStarted = (threadId: string, runKey: string) => {
+    const runs = liveRuns.get(threadId) ?? new Set<string>();
+    runs.add(runKey);
+    liveRuns.set(threadId, runs);
+  };
+  const runEnded = (threadId: string, runKey: string) => {
+    const runs = liveRuns.get(threadId);
+    runs?.delete(runKey);
+    if (runs?.size === 0) liveRuns.delete(threadId);
+  };
+  /** Before a task's next run starts (or a message steers it): whatever its last end or stop is closing has closed. */
+  const teardownSettled = async (threadId: string | undefined) => {
+    if (threadId) await taskTeardowns.get(threadId)?.catch(() => 0);
+  };
+  /**
+   * Closes everything of a task here: its engine CLI, shells, background commands, code runtime and any process it
+   * started. "ended" (it finished or failed) is skipped while another run of it is live (a queued input started after
+   * a failed run); "stopped" always goes through. One at a time per task, and its next run waits for it.
+   */
+  const endTaskHere = (conversationId: string, threadId: string, why: "ended" | "stopped"): Promise<number> => {
+    const before = taskTeardowns.get(threadId);
     const teardown = (async () => {
-      for (const engine of cliEngines) engine.release(conversationId, threadId);
+      await before?.catch(() => 0);
+      if (why === "ended" && (liveRuns.get(threadId)?.size ?? 0) > 0) return 0;
+      for (const engine of cliEngines) {
+        if (why === "stopped") engine.stop(conversationId, threadId);
+        else engine.release(conversationId, threadId);
+      }
       const shells = (await options.endAgentShells?.(threadId).catch(() => 0)) ?? 0;
       const runtimes = (await options.endAgentCodeRuntime?.(threadId).catch(() => 0)) ?? 0;
       const processes = await endTaskProcesses({ owner: threadId, stellaDataDir: options.dataDir }).catch(() => 0);
       if (shells + runtimes + processes > 0) {
-        console.info("[agents] a task ended: closed what it left running", { threadId, shells, runtimes, processes });
+        console.info("[agents] a task's end closed what it left running", { threadId, why, shells, runtimes, processes });
       }
+      return shells + runtimes + processes;
     })().finally(() => {
       if (taskTeardowns.get(threadId) === teardown) taskTeardowns.delete(threadId);
     });
@@ -1894,7 +1922,7 @@ export function desktopChats(options: DesktopChatsOptions) {
     const chat = await ready(conversationId);
     const stopped = await chat.stopAgent(threadId, context, stopKey);
     if (!stopped) return "not_found";
-    for (const local of stopped.local) for (const engine of cliEngines) engine.stop(conversationId, local);
+    // Each local task's CLI closed with the rest of it (`endTask`); a later stop here would hit the CLI of a resume.
     return { root: stopped.root, local: stopped.local, elsewhere: stopped.elsewhere, missed: stopped.missed };
   };
 
@@ -2195,6 +2223,7 @@ export function desktopChats(options: DesktopChatsOptions) {
                 stopAgentTurn: (threadId) => {
                   for (const engine of cliEngines) engine.stop(conversationId, threadId);
                 },
+                endTask: (threadId) => endTaskHere(conversationId, threadId, "stopped"),
                 ...(options.endedCommands ? { endedCommands: options.endedCommands } : {}),
                 ...(options.runningCommands ? { runningCommands: options.runningCommands } : {}),
                 ...(options.wakeSources ? { wakeSources: options.wakeSources } : {}),
@@ -2223,7 +2252,8 @@ export function desktopChats(options: DesktopChatsOptions) {
                   if (fit.fit !== "fits") console.info("[stella-handover] task", { agentConversationId, to: model, ...fit });
                 },
                 beginAgentRun: async (run) => {
-                  await taskTeardowns.get(run.threadId);
+                  runStarted(run.threadId, run.runId);
+                  await teardownSettled(run.threadId);
                   if (!opened) return;
                   if (run.parentThreadId) subagentThreads.add(run.threadId);
                   if (run.parentConversationId !== opened.root.id) {
@@ -2252,10 +2282,11 @@ export function desktopChats(options: DesktopChatsOptions) {
                 ...(agentRunEnded || agentRecord
                   ? {
                       endAgentRun: async (run, _context, end) => {
+                        runEnded(run.threadId, run.runId);
                         const outcome = agentRunOutcome(end);
                         // A task that is done keeps nothing running (a CLI is ~120-400 MB, a code runtime 30-110 MB).
                         if (!end?.waiting && (end?.finished || end?.error !== undefined)) {
-                          void endTaskHere(conversationId, run.threadId);
+                          void endTaskHere(conversationId, run.threadId, "ended");
                         }
                         agentRunEnded?.({
                           conversationId,
@@ -3729,6 +3760,7 @@ export function desktopChats(options: DesktopChatsOptions) {
     },
   ): ReturnType<OpenStellaHarness["runPlacedAgent"]> => {
     placedIn.set(run.agentKey, conversationId);
+    const placedRunKey = `placed:${run.runKey}`;
     let end = () => {};
     const placed = { runKey: run.runKey, cancel: new AbortController(), ended: new Promise<void>((resolve) => (end = resolve)) };
     // A newer attempt for the same task (a model switch, a resume) supersedes the run still here.
@@ -3764,6 +3796,10 @@ export function desktopChats(options: DesktopChatsOptions) {
       await modelsSettled(await open(conversationId), PLACED_MODELS_WAIT_MS);
       const chat = await ready(conversationId);
       const engineModel = runsOn?.model ?? (await chat.root.agent(context)).model;
+      if (run.threadId) {
+        runStarted(run.threadId, placedRunKey);
+        await teardownSettled(run.threadId);
+      }
       if (onClaudeCode(engineModel)) {
         const problem = await options.claudeCodeProblem?.().catch(() => undefined);
         if (problem) {
@@ -3788,8 +3824,11 @@ export function desktopChats(options: DesktopChatsOptions) {
       if (result.status !== "moved") await noteAgentThread(result.threadId, conversationId).catch((error: unknown) => options.report(error));
       if (result.status !== "moved") {
         const record = (await chat.harness.snapshot(StellaAgentsDoc, chat.root.id, context).catch(() => undefined))?.agents[result.threadId];
+        if (run.threadId) runEnded(run.threadId, placedRunKey);
+        placedThreads.set(run.agentKey, result.threadId);
         if (result.status === "error" || (result.status === "ok" && result.waitingFor === undefined && record?.finished === true)) {
-          void endTaskHere(conversationId, result.threadId);
+          // Settled before this run counts as ended, so the task's next placed run starts after it.
+          await endTaskHere(conversationId, result.threadId, "ended");
         }
         options.agentRunEnded?.({
           conversationId,
@@ -3802,6 +3841,7 @@ export function desktopChats(options: DesktopChatsOptions) {
       }
       return result;
     } finally {
+      if (run.threadId) runEnded(run.threadId, placedRunKey);
       signal?.removeEventListener("abort", stop);
       if (placedRuns.get(run.agentKey) === placed) placedRuns.delete(run.agentKey);
       end();
@@ -3823,6 +3863,7 @@ export function desktopChats(options: DesktopChatsOptions) {
   const steerPlacedAgent = async (message: { key: string; agentKey: string; message: string }): Promise<boolean> => {
     const conversationId = placedIn.get(message.agentKey);
     if (!conversationId) return false;
+    await teardownSettled(placedThreads.get(message.agentKey));
     return await (await open(conversationId)).steerPlacedAgent(message, context);
   };
 
@@ -3871,8 +3912,7 @@ export function desktopChats(options: DesktopChatsOptions) {
         .then(() => chat.stopAgent(threadId, context));
       const pending = stopsLanding.get(conversationId) ?? new Set<Promise<unknown>>();
       stopsLanding.set(conversationId, pending.add(stop));
-      const ended = await stop.finally(() => pending.delete(stop));
-      for (const local of ended?.local ?? []) for (const engine of cliEngines) engine.stop(conversationId, local);
+      await stop.finally(() => pending.delete(stop));
       return true;
     }
     return true;

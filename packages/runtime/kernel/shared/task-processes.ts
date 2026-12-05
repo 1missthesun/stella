@@ -45,6 +45,7 @@ const BASH_HOOK_FILE = "bash-env.sh";
 const CLAUDE_HOOK_FILE = "claude-env.sh";
 const END_SUFFIX = ".end";
 const TIME_SLACK_MS = 1_000;
+const WINDOWS_TIME_SLACK_MS = 20;
 const GRACE_MS = 1_500;
 const KILL_CONFIRM_MS = 1_000;
 const POLL_MS = 50;
@@ -302,7 +303,10 @@ const forgetEntry = (ledger: string, pgid: number) => {
 const entryHolds = (entry: GroupEntry, rows: readonly ProcessRow[], groupKeyed: boolean): ProcessRow[] => {
   const leader = rows.find((row) => row.pid === entry.pgid);
   if (leader && Number.isFinite(leader.startedMs)) {
-    return leader.startedMs <= entry.startedMs + TIME_SLACK_MS ? [leader] : [];
+    // Windows gives creation times to the millisecond and Stella writes the entry after the process exists, so a
+    // process that reused the id is later than the entry; `ps` elsewhere counts whole seconds.
+    const slack = process.platform === "win32" ? WINDOWS_TIME_SLACK_MS : TIME_SLACK_MS;
+    return leader.startedMs <= entry.startedMs + slack ? [leader] : [];
   }
   if (!groupKeyed) return [];
   const members = rows.filter((row) => row.pgid === entry.pgid);
@@ -484,10 +488,14 @@ const endWindows = async (ledger: string | undefined): Promise<number> => {
   }
   const targets = new Set<number>([...roots, ...orphans, ...descendantsOf(rows, [...roots, ...orphans])]);
   for (const pid of kept) targets.delete(pid);
-  await Promise.all(
-    [...targets].map((pid) => run("taskkill", ["/F", "/PID", String(pid)])),
-  );
-  return targets.size;
+  if (targets.size === 0) return 0;
+  // taskkill names a process only by id: kill only those still the process that was chosen (same creation time).
+  const chosen = new Map(rows.filter((row) => targets.has(row.pid)).map((row) => [row.pid, row.startedMs]));
+  const now = await listWindows();
+  if (!now) return 0;
+  const still = now.filter((row) => chosen.has(row.pid) && chosen.get(row.pid) === row.startedMs).map((row) => row.pid);
+  await Promise.all(still.map((pid) => run("taskkill", ["/F", "/PID", String(pid)])));
+  return still.length;
 };
 
 export const endTaskProcesses = async (args: { owner: string; stellaDataDir?: string }): Promise<number> => {

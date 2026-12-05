@@ -169,9 +169,10 @@ export const setInstallationOwner = async (
     .bind(teamId)
     .first<{ owner_id: string | null; setup_owner_id: string | null }>();
   // Disconnecting (ownerId null) only pauses the workspace: its repo setup stays, bound to the account it
-  // belongs to and unreachable until an account connects. Connecting a different account purges it.
+  // belongs to and unreachable until an account connects. Connecting any other account purges it, including
+  // when nobody holds it (setup left from before setup_owner_id existed); a new workspace has nothing to purge.
   const holder = prior?.owner_id ?? prior?.setup_owner_id ?? null;
-  const ownerChanges = Boolean(ownerId && holder && holder !== ownerId);
+  const ownerChanges = Boolean(ownerId && holder !== ownerId);
   await db.batch([
     ...(ownerChanges ? workspaceRepoDeletes(db, teamId) : []),
     db

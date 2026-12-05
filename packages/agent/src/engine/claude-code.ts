@@ -1138,6 +1138,8 @@ export function createClaudeCodeEngine(options: ClaudeCodeEngineOptions) {
     session: Session,
     request: TurnRequest,
     relaunched = false,
+    /** The generation's own signal: a Stop that lands while the turn is prepared reaches the turn before dispatch. */
+    signal?: AbortSignal,
   ): Promise<Turn> => {
     const binding = session.binding;
     await options.transport.preflight?.(binding.session);
@@ -1321,6 +1323,13 @@ export function createClaudeCodeEngine(options: ClaudeCodeEngineOptions) {
       void saveRecord(session);
     };
     const fitted = fitCodeDescriptionForClaudeCode(request.tools, request.systemPrompt);
+    if (signal?.aborted) {
+      // Stopped while the session was being prepared: the prompt is never sent.
+      abort.abort(new Error("Stopped."));
+      finish(turn, { ok: false, error: new Error("Stopped.") });
+      return turn;
+    }
+    signal?.addEventListener("abort", () => abortTurn(turn, "Stopped."), { once: true });
     void options.transport
       .runTurn({
         session: binding.session,
@@ -1574,7 +1583,7 @@ export function createClaudeCodeEngine(options: ClaudeCodeEngineOptions) {
             record.seen = [];
             await saveRecord(turn.session);
             try {
-              turn = await startTurn(turn.session, lostRequest, true);
+              turn = await startTurn(turn.session, lostRequest, true, signal);
             } catch (error) {
               fail("error", markedError(error, flavor));
               return;
@@ -1591,7 +1600,7 @@ export function createClaudeCodeEngine(options: ClaudeCodeEngineOptions) {
           if (owed.length > 0 && request) {
             const steer = userPrompt(owed);
             try {
-              turn = await startTurn(turn.session, { ...request, prompt: steer, steered: owed });
+              turn = await startTurn(turn.session, { ...request, prompt: steer, steered: owed }, false, signal);
             } catch (error) {
               fail("error", markedError(error, flavor));
               return;
@@ -1906,7 +1915,7 @@ export function createClaudeCodeEngine(options: ClaudeCodeEngineOptions) {
         clearTimeout(timer);
       }
       try {
-        turn = await startTurn(session, request);
+        turn = await startTurn(session, request, false, streamOptions?.signal);
       } catch (error) {
         fail(markedError(error, flavor));
         return;

@@ -823,7 +823,17 @@ export const createAntigravityCliRuntime = (config: AntigravityCliConfig) => {
     if (request.signal.aborted) throw new Error("Stopped.");
     if (await antigravityCliProblem(config)) throw errorWith(ANTIGRAVITY_LOGIN_REQUIRED, ANTIGRAVITY_SIGN_IN_NEEDED);
     const launch = await config.launch(request.signal);
+    if (request.signal.aborted) throw new Error("Stopped.");
     const key = request.ref.sessionKey;
+    // Stopped while the process or session was being prepared: the prompt is never sent, and the process idles as usual.
+    const stopIfStopped = (prepared: Proc) => {
+      if (!request.signal.aborted) return;
+      if (procs.get(key) === prepared && !prepared.exited && !prepared.turn) {
+        prepared.idle?.();
+        prepared.idle = forkTimeoutFiber(IDLE_CLOSE_MS, () => kill(prepared, "Idle."));
+      }
+      throw new Error("Stopped.");
+    };
     let proc = procs.get(key);
     if (proc && proc.binary.identity !== launch.identity) {
       kill(proc, "Gemini was updated.");
@@ -859,6 +869,7 @@ export const createAntigravityCliRuntime = (config: AntigravityCliConfig) => {
     proc ??= await spawnProc(request, launch);
     proc.idle?.();
     await proc.ready;
+    stopIfStopped(proc);
     const opening = proc;
     const opened = await ensureSession(opening, request).catch(async (error: unknown) => {
       if (!isAntigravityAuthRequired(error)) throw error;
@@ -867,6 +878,7 @@ export const createAntigravityCliRuntime = (config: AntigravityCliConfig) => {
       throw errorWith(ANTIGRAVITY_LOGIN_REQUIRED, ANTIGRAVITY_SIGN_IN_NEEDED);
     });
     noteAntigravitySignIn(config.home(), true);
+    stopIfStopped(proc);
     const sessionId = proc.sessionId!;
     request.onSessionId(sessionId);
     const { wire, replaced } = resolveModel(proc.models, request.model, request.thinkingLevel);
@@ -881,6 +893,7 @@ export const createAntigravityCliRuntime = (config: AntigravityCliConfig) => {
     if (wire && wire !== proc.currentModel) {
       await proc.rpc.request("session/set_model", { sessionId, modelId: wire });
       proc.currentModel = wire;
+      stopIfStopped(proc);
     }
     const text = opened !== "new" || !request.resumeSessionId ? request.prompt : request.resumeFallbackPrompt;
     // A prompt opening with `/` is one of the CLI's commands, which the note would turn into text.

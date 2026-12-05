@@ -8,6 +8,7 @@ import { frameFill } from "./FileThumbnail";
 import type { FolderEntry, FolderPeek } from "./model";
 import { TextThumbnail } from "./TextThumbnail";
 import { useFileThumbnail, useThumbnailFade } from "./thumbnails";
+import { radius } from "../../../../../desktop-rune/ui/theme";
 
 // packages/mobile's files/FolderShelf: the open folder's subfolders in a sideways row, each a soft
 // well with up to three of its files fanned out as small pages, its name and its file count.
@@ -26,8 +27,8 @@ const FAN = [
   { rotate: 0, left: (TILE_WIDTH - SHEET_WIDTH) / 2, top: 20 },
 ];
 
-const NAME = rt(16, 600, -0.3, 21);
-const COUNT = rt(13.5, 500, 0, 18);
+const NAME = rt(17, 600, -0.3, 21);
+const COUNT = rt(14, 500, 0, 18);
 const EXTENSION = rt(11, 700, -0.2);
 
 function Peek({ peek, front }: { peek: FolderPeek; front: boolean }) {
@@ -85,8 +86,8 @@ const FolderTile = memo(function FolderTile({
           {peeks.map((peek, index) => {
             const slot = FAN.at(index - peeks.length)!;
             return (
-              <box key={peek.key} absolute={{ left: slot.left, top: slot.top }} w={SHEET_WIDTH} h={SHEET_HEIGHT} rotate={slot.rotate * DEG} radius={7} fill={page} shadows={[{ x: 0, y: 3, blur: 7, color: c.dark ? "rgba(0,0,0,0.45)" : "rgba(0,0,0,0.14)" }]}>
-                <col w="full" h="full" radius={7} clip={7} fill={page}>
+              <box key={peek.key} absolute={{ left: slot.left, top: slot.top }} w={SHEET_WIDTH} h={SHEET_HEIGHT} rotate={slot.rotate * DEG} radius={radius.sm} fill={page} shadows={[{ x: 0, y: 3, blur: 7, color: c.dark ? "rgba(0,0,0,0.45)" : "rgba(0,0,0,0.14)" }]}>
+                <col w="full" h="full" radius={radius.sm} clip={7} fill={page}>
                   <Peek peek={peek} front={index === peeks.length - 1} />
                 </col>
               </box>

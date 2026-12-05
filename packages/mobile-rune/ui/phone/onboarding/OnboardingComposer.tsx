@@ -1,12 +1,12 @@
 import { useState } from "react";
 import { useT } from "@/shared/i18n";
 import { Icon } from "../../../../desktop-rune/ui/kit";
-import { useTokens } from "../../../../desktop-rune/ui/theme";
+import { useTokens, radius } from "../../../../desktop-rune/ui/theme";
 import { GlassSheen } from "../../../../desktop-rune/ui/shell/glass";
 import { phoneGlass, rt } from "../kit";
 import { onboardingGlyph } from "./glyphs";
 
-const FIELD = rt(16, 400, -0.1);
+const FIELD = rt(17, 400, -0.1);
 
 /** "Or just ask me something": whatever is sent here ends the onboarding as the chat's first message. */
 export function OnboardingComposer({ disabled, onSend }: { disabled: boolean; onSend: (text: string) => void }) {
@@ -23,8 +23,8 @@ export function OnboardingComposer({ disabled, onSend }: { disabled: boolean; on
   };
 
   return (
-    <row w="full" minH={50} pl={18} pr={9} gap={8} align="center" radius={25} fx={m.fx} fill={m.fill} border={m.border}>
-      <GlassSheen radius={25} />
+    <row w="full" minH={50} pl={18} pr={9} gap={8} align="center" radius={radius.full} fx={m.fx} fill={m.fill} border={m.border}>
+      <GlassSheen radius={radius.full} />
       <input
         id="phone-onboarding-composer"
         grow={1}
@@ -47,7 +47,7 @@ export function OnboardingComposer({ disabled, onSend }: { disabled: boolean; on
         focusable={ready}
         w={32}
         h={32}
-        radius={16}
+        radius={radius.full}
         center
         shrink={false}
         fill={tokens.c.primary}

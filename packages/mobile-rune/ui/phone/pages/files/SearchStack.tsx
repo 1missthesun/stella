@@ -18,7 +18,7 @@ const BUTTON_ID = "phone-files-filter";
 
 type Choice = PhoneMenuItem & { onPress: () => void };
 
-const SEARCH_LOOK = rt(16, 500, -0.2);
+const SEARCH_LOOK = rt(17, 500, -0.2);
 
 function FilterButton({ open, narrowed, onPress }: { open: boolean; narrowed: boolean; onPress: () => void }) {
   const t = useTokens();

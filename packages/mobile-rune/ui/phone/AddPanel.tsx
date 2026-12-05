@@ -24,7 +24,7 @@ const RADIUS = 30;
 const ROW_H = 60;
 const ICON_SLOT = 28;
 const ICON_SIZE = 22;
-const LABEL = rt(19, 500, -0.3);
+const LABEL = rt(20, 500, -0.3);
 
 type Source = "camera" | "photos" | "files";
 type Row = { source: Source; label: string; icon: IconData };

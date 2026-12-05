@@ -22,6 +22,7 @@ import { phoneAlert, phoneMenu, phoneSheet, usePhoneMenuSource, type PhoneMenuIt
 import { glyph } from "../icons";
 import { Button, Dot, Hairline, PRESS, rt, SectionLabel, useRn } from "../kit";
 import { Dimmed, errorText, LineField, Note, notifySuccess, PrimaryButton, Spinner, tapLight } from "../kit";
+import { radius } from "../../../../desktop-rune/ui/theme";
 
 // packages/mobile's EngineAccountsSettings + ClaudeAccountsPanel (the Account drawer's "AI plans"
 // page, and the Claude/ChatGPT block on a chat-settings brain page): add a Claude or ChatGPT
@@ -31,14 +32,13 @@ import { Dimmed, errorText, LineField, Note, notifySuccess, PrimaryButton, Spinn
 const C = "settings.engineAccounts.claude";
 const M = "mobile.engineAccounts";
 
-type T = ReturnType<typeof useT>;
 
 const LOOK = {
   account: rt(17, 600, -0.3),
-  detail: rt(13.5, 500, 0, 19),
-  place: rt(16, 600, -0.2),
+  detail: rt(14, 500, 0, 19),
+  place: rt(17, 600, -0.2),
   placeAccount: rt(14, 500),
-  add: rt(16, 600, -0.2),
+  add: rt(17, 600, -0.2),
   pill: rt(14, 600),
   initials: rt(14, 700, -0.2),
 } as const;
@@ -333,7 +333,7 @@ function Radio({ on }: { on: boolean }) {
   const c = useRn();
   return (
     <box w={20} h={20} radius={10} border={on ? c.accent : c.textWeaker} borderWidth={1.5} center shrink={false}>
-      {on ? <box w={10} h={10} radius={5} fill={c.accent} /> : null}
+      {on ? <box w={10} h={10} radius={radius.full} fill={c.accent} /> : null}
     </box>
   );
 }
@@ -578,7 +578,7 @@ const reusableRegistrations = (settings: EngineSettings | undefined): ReusableRe
 function Monogram({ text, children }: { text?: string; children?: ReactNode }) {
   const c = useRn();
   return (
-    <box w={38} h={38} radius={19} fill={c.surfaceInset} center shrink={false}>
+    <box w={38} h={38} radius={radius.full} fill={c.surfaceInset} center shrink={false}>
       {text ? (
         <text {...LOOK.initials} color={c.text} maxLines={1}>
           {text}

@@ -8,7 +8,7 @@ import { useBubblePop } from "../../../../desktop-rune/ui/chat/bubble-pop";
 import { InlineWorkingIndicator } from "../../../../desktop-rune/ui/chat/InlineWorkingIndicator";
 import { rune } from "../../../../desktop-rune/ui/chat/engine";
 import { StellaCharacter } from "../../../../desktop-rune/ui/kit/StellaCharacter";
-import { font, useTokens } from "../../../../desktop-rune/ui/theme";
+import { font, useTokens, radius } from "../../../../desktop-rune/ui/theme";
 import { GlassSheen } from "../../../../desktop-rune/ui/shell/glass";
 import type { Layout, Loop, ScrollPos } from "../../../../desktop-rune/host/rune-jsx/props";
 import { useComputerMode } from "../../computer/computer-mode";
@@ -258,7 +258,7 @@ function Hero() {
       <box w={HERO_SIZE} h={HERO_SIZE} center enter={{ opacity: 0, scale: 0.6, y: 8, dur: 0.5, bounce: 0.35 }}>
         <StellaCharacter size={HERO_SIZE} state="idle" eyeColor={tokens.c.background} paused={!onScreen} />
       </box>
-      <text {...rt(26, 600, -0.6, undefined, font.display)} color={tokens.c.textStrong} loop={WORDMARK_ENTER}>
+      <text {...rt(24, 600, -0.6, undefined, font.display)} color={tokens.c.textStrong} loop={WORDMARK_ENTER}>
         Stella
       </text>
     </col>
@@ -282,7 +282,7 @@ function AssistantBubble({ text, step, fresh }: { text: string; step: Onboarding
   const [arrivedAt] = useState(() => (fresh ? performance.now() : undefined));
   const pop = useBubblePop(arrivedAt, [0, 1]);
   return (
-    <col selfAlign="start" maxW="92%" px={14} py={9} radius={22} clip={22} fill={tokens.c.chatAssistantBubbleFillTop} gradient={tokens.gradient.assistantBubble} loop={pop.loop}>
+    <col selfAlign="start" maxW="92%" px={14} py={9} radius={radius["4xl"]} clip={radius["4xl"]} fill={tokens.c.chatAssistantBubbleFillTop} gradient={tokens.gradient.assistantBubble} loop={pop.loop}>
       <ChatTextColor.Provider value={tokens.c.chatAssistantBubbleText}>
         <Markdown text={text} cacheKey={`onboarding-phone:${step}`} hideHorizontalRules />
       </ChatTextColor.Provider>
@@ -295,7 +295,7 @@ function UserBubble({ text, fresh }: { text: string; fresh: boolean }) {
   const [arrivedAt] = useState(() => (fresh ? performance.now() : undefined));
   const pop = useBubblePop(arrivedAt, [1, 1]);
   return (
-    <col selfAlign="end" maxW="80%" px={14} py={9} radius={22} fill={tokens.c.chatUserBubbleFill} loop={pop.loop}>
+    <col selfAlign="end" maxW="80%" px={14} py={9} radius={radius["4xl"]} fill={tokens.c.chatUserBubbleFill} loop={pop.loop}>
       <text {...USER_TEXT} color={tokens.c.chatUserBubbleText}>
         {text}
       </text>
@@ -307,8 +307,8 @@ function ProgressTrack({ value, label }: { value: number; label: string }) {
   const tokens = useTokens();
   const pct = Math.round(Math.max(0.04, Math.min(1, value)) * 1000) / 10;
   return (
-    <box role="progressbar" label={label} w={96} h={4} radius={2} clip={2} fill={tokens.c.muted}>
-      <box h={4} radius={2} w={`${pct}%`} fill={tokens.c.primary} motion={{ dur: 0.42, bounce: 0.1 }} />
+    <box role="progressbar" label={label} w={96} h={4} radius={radius.full} clip={2} fill={tokens.c.muted}>
+      <box h={4} radius={radius.full} w={`${pct}%`} fill={tokens.c.primary} motion={{ dur: 0.42, bounce: 0.1 }} />
     </box>
   );
 }

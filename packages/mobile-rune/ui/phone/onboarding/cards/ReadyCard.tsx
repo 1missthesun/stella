@@ -4,6 +4,7 @@ import { glyph } from "../../icons";
 import { onboardingGlyph } from "../glyphs";
 import { Button } from "../../kit";
 import { Card, CardLabel, CARD_TEXT, IconTile, rowEnter, useOnboardingColors } from "../card";
+import { radius } from "../../../../../desktop-rune/ui/theme";
 
 const STARTERS: { key: string; icon: () => IconData }[] = [
   { key: "plan", icon: () => glyph("clock") },
@@ -34,7 +35,7 @@ export function ReadyCard({ active, fresh, onStart }: { active: boolean; fresh: 
               gap={11}
               px={12}
               py={11}
-              radius={16}
+              radius={radius["2xl"]}
               fill={c.background}
               border={c.border}
               borderWidth={0.5}
@@ -42,7 +43,7 @@ export function ReadyCard({ active, fresh, onStart }: { active: boolean; fresh: 
               loop={fresh ? rowEnter(index, 200) : undefined}
               onPress={active ? () => onStart(prompt) : undefined}
             >
-              <IconTile icon={starter.icon()} size={28} radius={9} iconSize={14} />
+              <IconTile icon={starter.icon()} size={28} radius={radius.md} iconSize={14} />
               <col grow={1} minW={0} gap={1}>
                 <text {...CARD_TEXT.rowTitle} color={c.text} maxLines={1}>
                   {title}

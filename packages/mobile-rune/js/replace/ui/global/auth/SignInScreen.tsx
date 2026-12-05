@@ -12,7 +12,7 @@ import { useMagicLinkAuth } from "@/global/auth/useMagicLinkAuth";
 import { detectEmailProvider, openEmailProvider } from "@/global/auth/lib/email-providers";
 import { nativeSignIn, type NativeSignInResult } from "../../../../../../desktop-rune/ui/global/auth/native-sign-in";
 import { alpha, font, look, radius, sheet, useTokens } from "../../../../../../desktop-rune/ui/theme";
-import { CapsLabel, PrimaryButton } from "../../../../../ui/phone/kit";
+import { appleColors, CapsLabel, PrimaryButton, DISABLED } from "../../../../../ui/phone/kit";
 import { usePhoneInsets } from "../../../../../ui/phone/insets";
 import { SignedOutOfServer } from "../../../../../ui/servers/ConnectServer";
 import { SelfHostEntry } from "../../../../../ui/servers/SelfHostEntry";
@@ -35,7 +35,7 @@ const APPLE_LOGO =
 
 const useSignInLook = sheet((c, t) => ({
   social: { w: "full", h: CONTROL_H, radius: CONTROL_RADIUS, border: c.border, fill: t.dark ? alpha(c.foreground, 0.06) : c.background, align: "center", justify: "center", gap: 10, color: c.textStrong },
-  apple: { w: "full", h: CONTROL_H, radius: CONTROL_RADIUS, fill: t.dark ? "#ffffff" : "#000000", align: "center", justify: "center", gap: 10, color: t.dark ? "#000000" : "#ffffff" },
+  apple: { w: "full", h: CONTROL_H, radius: CONTROL_RADIUS, fill: appleColors(t.dark).fill, align: "center", justify: "center", gap: 10, color: appleColors(t.dark).text },
   divider: { w: "full", align: "center", gap: 10, py: 2 },
   dividerLine: { grow: 1, h: 1, fill: c.border },
   sent: { family: "sans", textAlign: "center", size: 15, lh: 1.4, color: c.mutedForeground },
@@ -99,15 +99,15 @@ function HostedSignIn() {
           </col>}
           <col w="full" gap={12}>
             {apple && !editingCompact ? (
-              <box id="phone-sign-in-apple" role="button" label={t("mobile.login.continueWithApple")} {...s.apple} opacity={busy && pending !== "apple" ? 0.6 : 1} pressFill={tokens.dark ? "#e6e6e6" : "#222222"} onPress={busy ? undefined : () => void run("apple", apple)}>
-                <icon svg={APPLE_LOGO} name="auth/apple-logo" view={24} size={19} color={tokens.dark ? "#000000" : "#ffffff"} inert />
-                <text {...look(17, 600, { em: -0.3 / 17 })} color={tokens.dark ? "#000000" : "#ffffff"}>
+              <box id="phone-sign-in-apple" role="button" label={t("mobile.login.continueWithApple")} {...s.apple} opacity={busy && pending !== "apple" ? DISABLED : 1} pressFill={appleColors(tokens.dark).press} onPress={busy ? undefined : () => void run("apple", apple)}>
+                <icon svg={APPLE_LOGO} name="auth/apple-logo" view={24} size={19} color={appleColors(tokens.dark).text} inert />
+                <text {...look(17, 600, { em: -0.3 / 17 })} color={appleColors(tokens.dark).text}>
                   {pending === "apple" ? t("mobile.login.openingApple") : t("mobile.login.continueWithApple")}
                 </text>
               </box>
             ) : null}
             {google && !editingCompact ? (
-              <box id="phone-sign-in-google" role="button" label={t("mobile.login.continueWithGoogle")} {...s.social} opacity={busy && pending !== "google" ? 0.6 : 1} pressFill={alpha(tokens.c.foreground, 0.08)} onPress={busy ? undefined : () => void run("google", () => google(null))}>
+              <box id="phone-sign-in-google" role="button" label={t("mobile.login.continueWithGoogle")} {...s.social} opacity={busy && pending !== "google" ? DISABLED : 1} pressFill={alpha(tokens.c.foreground, 0.08)} onPress={busy ? undefined : () => void run("google", () => google(null))}>
                 <icon svg={GOOGLE_G} name="auth/google-g" view={18} size={18} inert />
                 <text {...look(17, 600, { em: -0.3 / 17 })} color={tokens.c.textStrong}>
                   {pending === "google" ? t("mobile.login.openingGoogle") : t("mobile.login.continueWithGoogle")}

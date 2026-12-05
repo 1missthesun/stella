@@ -27,8 +27,6 @@ const CONTROL_H = 54;
 /** Every control here is a pill (the phone kit's buttons and fields). */
 const CONTROL_RADIUS = radius.full;
 /** Cards and notices keep a soft corner. */
-const CARD_RADIUS = radius["2xl"];
-const BUTTON = 44;
 
 const SCAN_ICON =
   '<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8.5V6.5A2.5 2.5 0 0 1 6.5 4h2M15.5 4h2A2.5 2.5 0 0 1 20 6.5v2M20 15.5v2a2.5 2.5 0 0 1-2.5 2.5h-2M8.5 20h-2A2.5 2.5 0 0 1 4 17.5v-2M7.5 12h9"/></g>';
@@ -212,7 +210,7 @@ function ConnectComputerSheet({ initialCode }: { initialCode: string | null }) {
             ) : null}
           </col>
           <col w="full" gap={12}>
-            <box id="phone-p2p-scan" role="button" label={t("mobile.p2p.scan")} {...s.scan} opacity={busy ? 0.6 : 1} pressFill={tokens.dark ? "#e6e6e6" : "#222222"} onPress={busy ? undefined : () => void scan()}>
+            <box id="phone-p2p-scan" role="button" label={t("mobile.p2p.scan")} {...s.scan} opacity={busy ? DISABLED : 1} pressFill={alpha(tokens.c.primaryForeground, 0.18)} onPress={busy ? undefined : () => void scan()}>
               <icon svg={SCAN_ICON} name="p2p/scan" view={24} size={20} color={ink} inert />
               <text {...look(17, 600, { em: -0.3 / 17 })} color={ink}>
                 {t("mobile.p2p.scan")}

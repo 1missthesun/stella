@@ -30,6 +30,7 @@ import type { PhoneInsets } from "./insets";
 import { Button, DISABLED, DrawerPage, DrawerTitle, Hairline, NavRow, PanelPageHeader, PRESS, Rise, SectionLabel, SettingsRow, TEXT, tapLight, Toggle, useRn } from "./kit";
 import { useWarmMount } from "./stage";
 import { takeAccountPage, useAccountPageRequest, useDrawerBack, useDrawerSubpage } from "./nav";
+import { radius } from "../../../desktop-rune/ui/theme";
 
 // packages/mobile's SettingsContent in the left drawer: who is signed in, the plan, Appearance and
 // Voice up front, then a "More" fold (collapsed on every opening) holding the technical rows
@@ -285,7 +286,7 @@ function AccountRoot({
         <box h={22} />
         {signedIn ? (
           <row id="phone-account-identity" minH={48} py={4} gap={12} align="center">
-            <box w={38} h={38} radius={19} fill={c.surfaceInset} center shrink={false}>
+            <box w={38} h={38} radius={radius.full} fill={c.surfaceInset} center shrink={false}>
               <text {...TEXT.monogram} color={c.text} maxLines={1}>
                 {initialFor(userName, email)}
               </text>
@@ -323,7 +324,7 @@ function AccountRoot({
               signIn();
             }}
           >
-            <box w={38} h={38} radius={19} fill={c.surfaceInset} center shrink={false}>
+            <box w={38} h={38} radius={radius.full} fill={c.surfaceInset} center shrink={false}>
               <Icon icon={glyph("person-circle")} size={18} color={c.accent} />
             </box>
             <text {...TEXT.navLabel} color={c.accent} grow={1} maxLines={1}>
@@ -356,7 +357,7 @@ function AccountRoot({
             id="phone-account-appearance"
             label={t("mobile.settings.appearanceSection")}
             trailing={appearanceValue}
-            trailingDot={activePrimary ? <box w={10} h={10} radius={5} fill={activePrimary} shrink={false} /> : undefined}
+            trailingDot={activePrimary ? <box w={10} h={10} radius={radius.full} fill={activePrimary} shrink={false} /> : undefined}
             onPress={() => onOpen("appearance")}
           />
           {voiceAvailable ? (

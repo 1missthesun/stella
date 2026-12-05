@@ -2,7 +2,7 @@ import { createContext, useContext, useState, type ReactNode } from "react";
 import type { SavedValuesListedDevice } from "@stella/contracts/saved-values";
 import { useT } from "@/shared/i18n";
 import { Icon, Icons } from "../../../../desktop-rune/ui/kit";
-import { useTokens } from "../../../../desktop-rune/ui/theme";
+import { useTokens, radius } from "../../../../desktop-rune/ui/theme";
 import { floatingCard } from "../../../../desktop-rune/ui/chat/surfaces";
 import { removeSavedValuesDevice } from "../../saved-values/saved-values";
 import {
@@ -28,12 +28,12 @@ type Waiting = Extract<SavedValuesTrustView, { standing: "waiting" }>;
 type Run = (action: () => Promise<void>) => void;
 
 const LOOK = {
-  title: rt(15.5, 600, -0.2, 21),
-  body: rt(13.5, 400, 0, 19.5),
+  title: rt(15, 600, -0.2, 21),
+  body: rt(14, 400, 0, 19.5),
   codeLine: rt(15, 400, 0, 30),
-  action: rt(13.5, 600),
-  secondary: rt(13.5, 500),
-  link: rt(13.5, 500, 0, 19),
+  action: rt(14, 600),
+  secondary: rt(14, 500),
+  link: rt(14, 500, 0, 19),
 } as const;
 
 const errorText = (e: unknown): string => (e instanceof Error && e.message ? e.message : String(e));
@@ -290,7 +290,7 @@ function Action({ label, onPress, disabled, primary = false }: { label: string; 
       disabled={disabled}
       minH={34}
       px={primary ? 14 : 13}
-      radius={9}
+      radius={radius.md}
       center
       fill={primary ? c.accent : c.dark ? "rgba(255,255,255,0.09)" : "rgba(0,0,0,0.06)"}
       opacity={disabled ? 0.48 : 1}

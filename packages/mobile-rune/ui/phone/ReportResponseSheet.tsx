@@ -40,11 +40,11 @@ const subscribe = (l: () => void) => {
 const read = () => target;
 
 const F = {
-  title: rt(18, 600, -0.4),
-  close: rt(16, 600),
+  title: rt(17, 600, -0.4),
+  close: rt(17, 600),
   lede: rt(14, 400, 0, 20),
   section: rt(13, 600, 0, 18),
-  reason: rt(16, 400, -0.2),
+  reason: rt(17, 400, -0.2),
   input: rt(15, 400, 0, 21),
   error: rt(13, 400, 0, 18),
   send: rt(15, 600, -0.3),

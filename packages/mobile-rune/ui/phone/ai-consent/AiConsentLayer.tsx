@@ -22,13 +22,13 @@ const PAGE_GAP = 10;
 
 const F = {
   title: rt(20, 600, -0.45, 26),
-  body: rt(16, 400, -0.15, 23),
+  body: rt(17, 400, -0.15, 23),
   note: rt(14, 400, -0.05, 20),
   link: rt(14, 500, -0.05, 20),
   agree: rt(17, 600, -0.3),
   decline: rt(15, 500),
-  pageTitle: rt(18, 600, -0.4),
-  pageDone: rt(16, 600),
+  pageTitle: rt(17, 600, -0.4),
+  pageDone: rt(17, 600),
   policy: rt(14, 400, 0, 21),
 } as const;
 

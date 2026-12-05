@@ -14,7 +14,7 @@ import { useBackendValue } from "@/platform/backend/use-backend-view";
 import { openExternalUrl } from "@/platform/desktop/open-external";
 import { useLocale, useT } from "@/shared/i18n";
 import { Icon } from "../../../../desktop-rune/ui/kit";
-import { alpha, fontSize } from "../../../../desktop-rune/ui/theme";
+import { alpha, fontSize, radius } from "../../../../desktop-rune/ui/theme";
 import { currentStorefront, isUsStorefront, refreshStorefront, useStorefront, US_STOREFRONT } from "../../../js/replace/ui/global/billing/store-checkout";
 import { glyph } from "../icons";
 import { Button, Dot, Hairline, PrimaryButton, rt, SectionLabel, Spinner, TEXT, TNUM, tapLight, useRn, type RnColors } from "../kit";
@@ -148,7 +148,7 @@ function UsageTrack({ metrics, height, danger }: { metrics: Metrics; height: num
 }
 
 function StatusDot({ color }: { color: string }) {
-  return <box w={6} h={6} radius={3} fill={color} shrink={false} />;
+  return <box w={6} h={6} radius={radius.full} fill={color} shrink={false} />;
 }
 
 /** SubscriptionSummaryCard: the drawer's plan, usage bar and reset line, opening the Subscription page. */

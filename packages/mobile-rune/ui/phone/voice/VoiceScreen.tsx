@@ -15,10 +15,10 @@ import { STELLA_SEND_MESSAGE_EVENT, type StellaSendMessageDetail } from "@/share
 import type { MessageRecord } from "@stella/contracts/local-chat";
 import { Icon } from "../../../../desktop-rune/ui/kit";
 import { StellaCharacter } from "../../../../desktop-rune/ui/kit/StellaCharacter";
-import { alpha } from "../../../../desktop-rune/ui/theme";
+import { alpha, radius } from "../../../../desktop-rune/ui/theme";
 import { computerMode } from "../../computer/computer-mode";
 import { useAppVisible } from "../../saved-values/visible";
-import { tapLight } from "../kit";
+import { Button, tapLight } from "../kit";
 import { glyph } from "../icons";
 import { usePhoneInsets } from "../insets";
 import { rt, useRn } from "../kit";
@@ -36,7 +36,6 @@ const LOOK = {
   transcript: rt(17, 400, -0.25, 25),
   hint: rt(14, 400, 0, 21),
   error: rt(15, 400, 0, 22),
-  action: rt(14, 600),
   end: rt(12, 500),
 } as const;
 
@@ -181,11 +180,9 @@ function VoiceCall({ call }: { call: PhoneVoiceCall }) {
             <text id="phone-voice-error" {...LOOK.error} color={c.text} textAlign="center" maxW={380}>
               {error}
             </text>
-            <row id="phone-voice-action" role="button" label={action.label} focusable mt={16} px={20} py={10} radius={18} fill={c.accent} pressScale={0.97} onPress={action.onPress}>
-              <text {...LOOK.action} color={c.accentForeground}>
-                {action.label}
-              </text>
-            </row>
+            <box mt={16}>
+              <Button id="phone-voice-action" variant="primary" label={action.label} onPress={action.onPress} />
+            </box>
           </>
         ) : snapshot.transcript ? (
           <text id="phone-voice-transcript" {...LOOK.transcript} color={c.text} textAlign="center" maxW={420} maxLines={3}>
@@ -206,7 +203,7 @@ function VoiceCall({ call }: { call: PhoneVoiceCall }) {
           focusable
           w={54}
           h={54}
-          radius={27}
+          radius={radius.full}
           center
           fill={alpha(c.text, 0.08)}
           pressFill={alpha(c.text, 0.14)}

@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import type { ScheduleRow } from "@stella/contracts/backend/schedules";
 import type { LocalCronSchedule } from "@stella/contracts/scheduling";
-import { describeScheduleTiming, formatNextRun, summarizeRunError, summarizeSchedule } from "@stella/contracts/schedule-format";
+import { describeScheduleTiming } from "@stella/contracts/schedule-format";
 import { scheduleTimingText } from "@stella/contracts/schedule-notice";
 import { backendClient } from "@/platform/backend/backend-client";
 import { useBackendView } from "@/platform/backend/use-backend-view";
@@ -9,7 +9,7 @@ import { useAuthSessionState } from "@/global/auth/hooks/use-auth-session-state"
 import { useScheduleFocus } from "@/features/schedule/schedule-focus";
 import { useLocale, useT, useTPlural } from "@/shared/i18n";
 import { Icon } from "../../../../desktop-rune/ui/kit";
-import { alpha } from "../../../../desktop-rune/ui/theme";
+import { alpha, radius } from "../../../../desktop-rune/ui/theme";
 import { glyph, type GlyphName } from "../icons";
 import { phoneAlert, phoneMenu, phoneSheet, useStartChatWith } from "../ask";
 import { GUTTER, TEXT, useRn } from "../kit";
@@ -77,7 +77,7 @@ const ScheduleListRow = memo(function ScheduleListRow({ schedule, when, failed, 
       pressScale={0.985}
       onPress={busy ? undefined : () => onPress(schedule)}
     >
-      {highlighted ? <box absolute={{ left: -12, right: -12, top: 0, bottom: 0 }} radius={16} fill={alpha(c.text, 0.07)} inert enter={{ opacity: 0, dur: 0.2 }} exit={{ opacity: 0, dur: 0.5 }} /> : null}
+      {highlighted ? <box absolute={{ left: -12, right: -12, top: 0, bottom: 0 }} radius={radius["2xl"]} fill={alpha(c.text, 0.07)} inert enter={{ opacity: 0, dur: 0.2 }} exit={{ opacity: 0, dur: 0.5 }} /> : null}
       <box w={28} center shrink={false}>
         <Icon icon={glyph(iconOf(schedule))} size={23} color={schedule.enabled ? c.accent : c.textMuted} />
       </box>

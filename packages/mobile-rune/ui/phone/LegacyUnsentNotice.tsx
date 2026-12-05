@@ -23,11 +23,11 @@ const SHEET_GAP = 10;
 const SHEET_RADIUS = 12;
 
 const F = {
-  title: rt(18, 600, -0.4),
-  close: rt(16, 600),
+  title: rt(17, 600, -0.4),
+  close: rt(17, 600),
   lede: rt(14, 400, 0, 20),
   meta: rt(13, 500, 0, 18),
-  body: rt(16, 400, -0.2, 22),
+  body: rt(17, 400, -0.2, 22),
   file: rt(13, 400, 0, 18),
   action: rt(15, 600, -0.2),
 } as const;
@@ -180,12 +180,12 @@ function LegacyUnsentSheet({ items, onPutBack, onClose }: { items: readonly Lega
                     </text>
                   ) : null}
                   <row gap={10} mt={4}>
-                    <box id={`phone-legacy-unsent-put-${item.id}`} role="button" focusable grow={1} h={40} center radius={20} fill={c.accent} pressScale={0.98} label={t("mobile.legacyUnsent.putBack")} onPress={() => putBack(item)}>
+                    <box id={`phone-legacy-unsent-put-${item.id}`} role="button" focusable grow={1} h={40} center radius={radius.full} fill={c.accent} pressScale={0.98} label={t("mobile.legacyUnsent.putBack")} onPress={() => putBack(item)}>
                       <text {...F.action} color={c.accentForeground} nowrap>
                         {t("mobile.legacyUnsent.putBack")}
                       </text>
                     </box>
-                    <box id={`phone-legacy-unsent-discard-${item.id}`} role="button" focusable px={18} h={40} center radius={20} fill={alpha(c.text, 0.06)} pressScale={0.98} label={t("mobile.legacyUnsent.discard")} onPress={() => legacyUnsent.discard(item.id)}>
+                    <box id={`phone-legacy-unsent-discard-${item.id}`} role="button" focusable px={18} h={40} center radius={radius.full} fill={alpha(c.text, 0.06)} pressScale={0.98} label={t("mobile.legacyUnsent.discard")} onPress={() => legacyUnsent.discard(item.id)}>
                       <text {...F.action} color={c.text} nowrap>
                         {t("mobile.legacyUnsent.discard")}
                       </text>

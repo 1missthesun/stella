@@ -219,6 +219,7 @@ pub fn host_gone() {
     };
     eprintln!("stella-engine: the TS host ended without quitting ({code}); exiting with its status");
     crate::p2p::close();
+    let _ = rune::render::shutdown_gpu();
     #[cfg(unix)]
     crate::end_host_group();
     std::process::exit(code);
@@ -241,6 +242,7 @@ fn exit_code(status: std::process::ExitStatus) -> i32 {
 
 pub fn quit(code: i32) {
     crate::p2p::close();
+    let _ = rune::render::shutdown_gpu();
     if let Some(mut c) = engine::with(|e| e.child.take()) {
         let pid = c.id();
         let _ = c.kill();

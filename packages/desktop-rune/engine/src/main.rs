@@ -341,9 +341,9 @@ fn process_alive(pid: u32) -> bool {
 /// `local-dictation-v2`: supports `.sphn` v2 streaming-layer models (<=100 MB RAM, <0.05 s cold load).
 /// `wake-word`: `wake.start`/`wake.stop` listen for "Hey Stella" on the default microphone (wake.rs). Space-separated.
 #[cfg(not(target_os = "macos"))]
-const ENGINE_FEATURES: &str = "layer-pages mic-prepare webview-sync-safe audio-stream local-dictation local-dictation-v2 wake-word";
+const ENGINE_FEATURES: &str = "layer-pages mic-prepare webview-sync-safe audio-stream local-dictation local-dictation-v2 wake-word fx-prewarm";
 #[cfg(target_os = "macos")]
-const ENGINE_FEATURES: &str = "layer-pages mic-prepare webview-sync-safe audio-stream wake-word";
+const ENGINE_FEATURES: &str = "layer-pages mic-prepare webview-sync-safe audio-stream wake-word fx-prewarm";
 
 /// The Rune app folder (packages/desktop-rune) the host runs from.
 pub fn rune_root() -> String {
@@ -480,6 +480,17 @@ fn hidden_until_content(mut options: rune::WindowOptions, p: &props::Props) -> r
 }
 
 fn main() {
+    // Headless background pre-warm for staged Windows updates: warms Windows Defender binary
+    // scan and populates the D3D12 per-exe shader cache DB without opening a window or Bun host.
+    #[cfg(windows)]
+    if std::env::args().nth(1).as_deref() == Some("--warm-gpu-cache") {
+        mod dxbc {
+            include!("dxbc/wgpu_dxbc_table.rs");
+        }
+        rune::render::add_precompiled_dxbc(dxbc::SPANS, include_bytes!("dxbc/wgpu_dxbc.bin"));
+        let ok = rune::warm_gpu_cache().is_ok();
+        std::process::exit(if ok { 0 } else { 1 });
+    }
     // The web host: the same binary, run as a child that owns every web frame on Linux, so a page,
     // WebKit or display fault ends that process and never the app (see webhost/mod.rs).
     #[cfg(all(target_os = "linux", feature = "webview"))]
@@ -532,6 +543,20 @@ fn main() {
     }
     // Start the TS host before the window and GPU: Bun boots while Rune prewarms the GPU.
     let boot = spawn_ts();
+    // On Windows, prewarm the DX12 GPU device, Rune's WarmRenderer, and FxRenderer (frosted
+    // glass) on a background thread during the ~300 ms idle window while Bun boots, so Host::open()
+    // takes them ready instead of stalling ~150 ms between commit applied and Frame 1.
+    #[cfg(windows)]
+    {
+        rune::render::warm_gpu(wgpu::Features::empty());
+        let root = rune_root();
+        for rel in ["ui/theme/fonts/manrope.ttf", "ui/theme/fonts/mona-sans.ttf"] {
+            if let Ok(bytes) = std::fs::read(format!("{root}/{rel}")) {
+                let shared: std::sync::Arc<[u8]> = bytes.into();
+                let _ = rune::text::add_font(shared);
+            }
+        }
+    }
     display_watch::start();
     engine::set_out(boot.to_host);
     engine::with(|e| {

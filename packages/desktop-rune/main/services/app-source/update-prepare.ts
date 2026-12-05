@@ -55,6 +55,144 @@ const RETRY_MAX_MS = 30 * 60_000;
 /** Failures in a row after which a version is shown anyway (Update classifies it afresh); nothing takes it by itself. */
 const SHOW_AFTER_FAILURES = 3;
 
+
+const warmedEngineVersions = new Set<string>();
+const RELEASE_VERSION_RE = /^[0-9a-f]{12,64}$/i;
+const TRUSTED_RELEASE_ORIGINS = new Set(["https://dl.stella.sh", "https://releases.stella.sh"]);
+
+function isTrustedReleaseUrl(raw: string): boolean {
+  try {
+    const u = new URL(raw);
+    return u.protocol === "https:" && TRUSTED_RELEASE_ORIGINS.has(u.origin);
+  } catch {
+    return false;
+  }
+}
+
+async function runBoundedChild(
+  cmd: string[],
+  signal: AbortSignal,
+  lowPriority = false,
+): Promise<number> {
+  if (signal.aborted) return -1;
+  const proc = Bun.spawn(cmd, { stdout: "ignore", stderr: "ignore", windowsHide: true });
+  if (lowPriority) {
+    try {
+      const osMod = await import("node:os");
+      osMod.setPriority(proc.pid, 10);
+    } catch {}
+  }
+  const stop = () => { try { proc.kill(); } catch {} };
+  signal.addEventListener("abort", stop, { once: true });
+  try {
+    return await proc.exited;
+  } finally {
+    signal.removeEventListener("abort", stop);
+  }
+}
+
+/**
+ * Background update pre-warming on Windows (non-blocking, fired after an upstream release is
+ * marked prepared): when a trusted upstream release pins a new `stella-engine` that supports
+ * `--warm-gpu-cache`, download + sha256-verify + extract `stella-engine.exe` into
+ * `<launcherRoot>/runtimes/stella-engine-<v>` while the old window stays open, then run
+ * `stella-engine.exe --warm-gpu-cache` at low priority so Windows Defender and D3D12's per-exe
+ * shader cache DB finish before switching.
+ */
+async function prewarmStagedEngine(
+  cwd: string,
+  commit: string,
+  ref: string,
+  log: Log,
+  parentSignal: AbortSignal,
+): Promise<void> {
+  if (process.platform !== "win32" || parentSignal.aborted) return;
+  if (!ref.startsWith("refs/remotes/stella-upstream/")) return;
+  const launcherRoot = process.env.STELLA_LAUNCHER_DATA_DIR?.trim();
+  if (!launcherRoot) return;
+  const started = Date.now();
+  const signal = AbortSignal.any([parentSignal, AbortSignal.timeout(45_000)]);
+  try {
+    const [manifestText, engineMain] = await Promise.all([
+      git(cwd, ["show", `${commit}:packages/desktop/launcher.json`], { signal }),
+      git(cwd, ["show", `${commit}:packages/desktop-rune/engine/src/main.rs`], { signal }).catch(() => ""),
+    ]);
+    // Only prewarm engines whose source explicitly implements headless --warm-gpu-cache.
+    if (!engineMain.includes("--warm-gpu-cache")) return;
+    const manifest = JSON.parse(manifestText) as {
+      stellaEngine?: {
+        version?: string;
+        assets?: Record<string, { url?: string; sha256?: string; member?: string }>;
+      };
+    };
+    const eng = manifest.stellaEngine;
+    const version = eng?.version?.trim() ?? "";
+    if (!RELEASE_VERSION_RE.test(version) || warmedEngineVersions.has(version)) return;
+    const key = process.arch === "arm64" ? "win-arm64" : "win-x64";
+    const asset = eng?.assets?.[key];
+    const member = asset?.member?.trim() || "stella-engine.exe";
+    if (!asset?.url || !asset?.sha256 || !isTrustedReleaseUrl(asset.url) || member !== "stella-engine.exe") return;
+
+    const runtimes = path.join(launcherRoot, "runtimes");
+    const targetDir = path.join(runtimes, `stella-engine-${version}`);
+    const targetBin = path.join(targetDir, "stella-engine.exe");
+    let downloaded = false;
+
+    const exists = await fs.access(targetBin).then(() => true, () => false);
+    if (!exists) {
+      await fs.mkdir(runtimes, { recursive: true });
+      const dlFile = path.join(runtimes, `.stella-engine-${version}.${process.pid}.download`);
+      const stageDir = path.join(runtimes, `.stella-engine-${version}.${process.pid}.partial`);
+      try {
+        const res = await fetch(asset.url, { signal });
+        if (!res.ok) return;
+        const buf = Buffer.from(await res.arrayBuffer());
+        const hash = new Bun.CryptoHasher("sha256").update(buf).digest("hex");
+        if (hash.toLowerCase() !== asset.sha256.toLowerCase()) {
+          log("app-source.engine-prewarm-skip", { version, reason: "sha256-mismatch" });
+          return;
+        }
+        await fs.writeFile(dlFile, buf);
+        await fs.rm(stageDir, { recursive: true, force: true }).catch(() => {});
+        await fs.mkdir(stageDir, { recursive: true });
+        const tarCode = await runBoundedChild(["tar.exe", "-xf", dlFile, "-C", stageDir, member], signal);
+        if (tarCode !== 0 || signal.aborted) return;
+        const extracted = path.join(stageDir, member);
+        const st = await fs.lstat(extracted).catch(() => null);
+        if (!st || !st.isFile() || st.isSymbolicLink()) return;
+        await fs.mkdir(targetDir, { recursive: true });
+        try {
+          await fs.rename(extracted, targetBin);
+          downloaded = true;
+        } catch {
+          // Do not execute an unverified pre-existing file if rename failed.
+          return;
+        }
+      } finally {
+        await fs.rm(dlFile, { force: true }).catch(() => {});
+        await fs.rm(stageDir, { recursive: true, force: true }).catch(() => {});
+      }
+    }
+
+    if (signal.aborted) return;
+    const exitCode = await runBoundedChild([targetBin, "--warm-gpu-cache"], signal, true);
+    if (exitCode === 0) warmedEngineVersions.add(version);
+    log("app-source.engine-prewarmed", {
+      version,
+      downloaded,
+      warmed: exitCode === 0,
+      ms: Date.now() - started,
+    });
+  } catch (error) {
+    if (!signal.aborted) {
+      log("app-source.engine-prewarm-failed", {
+        error: error instanceof Error ? error.message : String(error),
+        ms: Date.now() - started,
+      });
+    }
+  }
+}
+
 export const prepareKey = (head: string, tip: string) => `${head}:${tip}`;
 
 const dirName = (head: string, tip: string) => `${head.slice(0, 20)}-${tip.slice(0, 20)}`;
@@ -470,6 +608,10 @@ export class UpdatePreparer {
         install,
         ms: done.ms,
       });
+      // Fire-and-forget background engine pre-warming (never blocks update readiness).
+      if ((gate?.ok ?? true) && paths.includes("packages/desktop/launcher.json")) {
+        void prewarmStagedEngine(cwd, to, job.ref, this.log, signal);
+      }
       return done;
     } catch (error) {
       await fs.rm(dir, { recursive: true, force: true }).catch(() => undefined);

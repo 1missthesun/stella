@@ -25,8 +25,16 @@ const fromAppearance = (a: Appearance): MaterialPrefs => {
 // On Windows when the splash screen is skipped, render frame 1 with solid matching glass
 // surfaces so the real chat + composer paints immediately AND triggers engine/src/fx.rs's
 // off-thread `gpu_ahead` shader prewarm instead of stalling the draw thread for ~4.6 s.
+const ENGINE_HAS_FX_PREWARM = (() => {
+  try {
+    return typeof process !== "undefined" && (process.env?.STELLA_RUNE_ENGINE_FEATURES ?? "").split(/[\s,]+/).includes("fx-prewarm");
+  } catch {
+    return false;
+  }
+})();
 let deferGlassOnFirstFrame =
   !FORCE_SOLID &&
+  !ENGINE_HAS_FX_PREWARM &&
   typeof process !== "undefined" &&
   process.platform === "win32" &&
   process.env?.STELLA_RUNE_LAUNCH_FRAME !== "1";

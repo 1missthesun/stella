@@ -61,9 +61,12 @@ type IoAnswer = {
 type Frame<T> = T & { id: number; bytes: number };
 
 const HELPER_IDLE_MS = 30_000;
+/** A call the helper hasn't answered by then ends it (and every call it holds); nothing is retried. */
+const HELPER_CALL_DEADLINE_MS = 120_000;
 const FRAME_HEADER_MAX_BYTES = 4 * 1024 * 1024;
 const MAX_LISTED_ENTRIES = 2_000;
-const SEARCH_ANSWER_MAX_BYTES = 4 * 1024 * 1024;
+/** Search lines in one answer, as serialized: well under FRAME_HEADER_MAX_BYTES. */
+const SEARCH_ANSWER_MAX_BYTES = 2 * 1024 * 1024;
 
 const budgetOf = (limit: FileReadLimit): ReadBudget =>
   limit.imageMaxBytes === undefined
@@ -109,10 +112,59 @@ export const taskChildEnv = (identity: ToolProcessIdentity): Record<string, stri
   HOME: identity.home,
 });
 
+/** Bytes from a pipe, kept as the chunks that came (never re-copied as they arrive), taken out in frames. */
+class ChunkQueue {
+  private chunks: Buffer[] = [];
+  private head = 0;
+  length = 0;
+  push(chunk: Buffer): void {
+    this.chunks.push(chunk);
+    this.length += chunk.length;
+  }
+  /** The offset of the first newline, or -1. */
+  indexOfNewline(): number {
+    let offset = 0;
+    for (let index = 0; index < this.chunks.length; index += 1) {
+      const chunk = this.chunks[index]!;
+      const start = index === 0 ? this.head : 0;
+      const found = chunk.indexOf(10, start);
+      if (found >= 0) return offset + found - start;
+      offset += chunk.length - start;
+    }
+    return -1;
+  }
+  take(count: number): Buffer {
+    const out = Buffer.allocUnsafe(count);
+    let filled = 0;
+    while (filled < count) {
+      const chunk = this.chunks[0]!;
+      const available = chunk.length - this.head;
+      const used = Math.min(available, count - filled);
+      chunk.copy(out, filled, this.head, this.head + used);
+      filled += used;
+      this.head += used;
+      if (this.head === chunk.length) {
+        chunk.fill(0);
+        this.chunks.shift();
+        this.head = 0;
+      }
+    }
+    this.length -= count;
+    return out;
+  }
+  clear(): void {
+    for (const chunk of this.chunks) chunk.fill(0);
+    this.chunks = [];
+    this.head = 0;
+    this.length = 0;
+  }
+}
+
 type Pending = {
   resolve: (value: { answer: IoAnswer; body: Buffer }) => void;
   reject: (error: Error) => void;
   maxBodyBytes: number;
+  deadline: ReturnType<typeof setTimeout>;
 };
 
 type Helper = {
@@ -145,7 +197,7 @@ const startHelper = (key: string, identity: ToolProcessIdentity): Helper => {
   let nextId = 1;
   let ended = false;
   let stderr = "";
-  let buffered: Buffer = Buffer.alloc(0);
+  const buffered = new ChunkQueue();
   let frame: { header: Frame<IoAnswer> } | null = null;
   let idle: ReturnType<typeof setTimeout> | null = null;
 
@@ -154,10 +206,12 @@ const startHelper = (key: string, identity: ToolProcessIdentity): Helper => {
     ended = true;
     if (helpers.get(key) === helper) helpers.delete(key);
     if (idle) clearTimeout(idle);
-    buffered.fill(0);
-    buffered = Buffer.alloc(0);
+    buffered.clear();
     const error = new Error(reason);
-    for (const waiting of pending.values()) waiting.reject(error);
+    for (const waiting of pending.values()) {
+      clearTimeout(waiting.deadline);
+      waiting.reject(error);
+    }
     pending.clear();
     if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
   };
@@ -181,18 +235,24 @@ const startHelper = (key: string, identity: ToolProcessIdentity): Helper => {
 
   child.stdout.on("data", (chunk: Buffer) => {
     if (ended) return;
-    buffered = buffered.length ? Buffer.concat([buffered, chunk]) : chunk;
+    buffered.push(chunk);
     for (;;) {
       if (!frame) {
-        const newline = buffered.indexOf(10);
-        if (newline < 0) {
-          if (buffered.length > FRAME_HEADER_MAX_BYTES) finish("The file helper sent an answer that is too large.");
+        const newline = buffered.indexOfNewline();
+        if (newline < 0 ? buffered.length > FRAME_HEADER_MAX_BYTES : newline + 1 > FRAME_HEADER_MAX_BYTES) {
+          finish("The file helper sent an answer that is too large.");
           return;
         }
-        let header: Frame<IoAnswer>;
+        if (newline < 0) return;
+        // The helper runs as the task, so its answers are checked before anything here relies on them.
+        let header: Frame<IoAnswer> | null = null;
         try {
-          header = JSON.parse(buffered.subarray(0, newline).toString("utf8")) as Frame<IoAnswer>;
+          const parsed: unknown = JSON.parse(buffered.take(newline + 1).subarray(0, newline).toString("utf8"));
+          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) header = parsed as Frame<IoAnswer>;
         } catch {
+          header = null;
+        }
+        if (!header || typeof header.ok !== "boolean" || !Number.isSafeInteger(header.id)) {
           finish("The file helper sent an unreadable answer.");
           return;
         }
@@ -202,22 +262,21 @@ const startHelper = (key: string, identity: ToolProcessIdentity): Helper => {
           finish("The file helper sent more than the request allows.");
           return;
         }
-        buffered = buffered.subarray(newline + 1);
         frame = { header };
       }
       if (buffered.length < frame.header.bytes) return;
       const { header } = frame;
-      const body = Buffer.from(buffered.subarray(0, header.bytes));
-      buffered = buffered.subarray(header.bytes);
+      const body = buffered.take(header.bytes);
       frame = null;
       const waiting = pending.get(header.id)!;
       pending.delete(header.id);
+      clearTimeout(waiting.deadline);
       if (header.ok === true) {
         waiting.resolve({ answer: header, body });
       } else {
         body.fill(0);
-        const error = new Error(header.error ?? "The file helper failed.");
-        if (header.code) (error as NodeJS.ErrnoException).code = header.code;
+        const error = new Error(typeof header.error === "string" ? header.error : "The file helper failed.");
+        if (typeof header.code === "string") (error as NodeJS.ErrnoException).code = header.code;
         waiting.reject(error);
       }
       settleIdle();
@@ -240,7 +299,11 @@ const startHelper = (key: string, identity: ToolProcessIdentity): Helper => {
           return;
         }
         const id = nextId++;
-        pending.set(id, { resolve, reject, maxBodyBytes: options.maxBodyBytes ?? 0 });
+        const deadline = setTimeout(
+          () => finish(`The file helper didn't answer within ${HELPER_CALL_DEADLINE_MS / 1000} s, so it was stopped.`),
+          HELPER_CALL_DEADLINE_MS,
+        );
+        pending.set(id, { resolve, reject, maxBodyBytes: options.maxBodyBytes ?? 0, deadline });
         settleIdle();
         const input = options.input ? Buffer.from(options.input) : Buffer.alloc(0);
         child.stdin.write(Buffer.concat([Buffer.from(`${JSON.stringify({ id, bytes: input.length, ...request })}\n`), input]));
@@ -426,6 +489,7 @@ const answerFor = async (request: IoRequest, input: Buffer): Promise<{ answer: I
     case "stat":
       return { answer: { ok: true, kind: kindOf(await fs.stat(request.filePath)) } };
     case "readdir":
+      // ≤ 2,000 names of ≤ 255 bytes each (≤ 6× escaped): under FRAME_HEADER_MAX_BYTES.
       return { answer: { ok: true, entries: (await fs.readdir(request.dirPath)).slice(0, MAX_LISTED_ENTRIES) } };
     case "search": {
       const searched = await searchFilesInProcess(request.search);
@@ -434,7 +498,7 @@ const answerFor = async (request: IoRequest, input: Buffer): Promise<{ answer: I
         let size = 0;
         const kept: string[] = [];
         for (const line of searched.results) {
-          size += line.length + 1;
+          size += Buffer.byteLength(JSON.stringify(line)) + 1;
           if (size > SEARCH_ANSWER_MAX_BYTES) break;
           kept.push(line);
         }
@@ -447,7 +511,7 @@ const answerFor = async (request: IoRequest, input: Buffer): Promise<{ answer: I
 
 /** The helper: frames in on stdin, answered in any order on stdout; it ends when stdin does. */
 export const runIdentityFileIoCli = async (): Promise<void> => {
-  let buffered: Buffer = Buffer.alloc(0);
+  const buffered = new ChunkQueue();
   let header: Frame<IoRequest> | null = null;
   let running = 0;
   let inputEnded = false;
@@ -480,17 +544,15 @@ export const runIdentityFileIoCli = async (): Promise<void> => {
     }
   };
   process.stdin.on("data", (chunk: Buffer) => {
-    buffered = buffered.length ? Buffer.concat([buffered, chunk]) : chunk;
+    buffered.push(chunk);
     for (;;) {
       if (!header) {
-        const newline = buffered.indexOf(10);
+        const newline = buffered.indexOfNewline();
         if (newline < 0) return;
-        header = JSON.parse(buffered.subarray(0, newline).toString("utf8")) as Frame<IoRequest>;
-        buffered = buffered.subarray(newline + 1);
+        header = JSON.parse(buffered.take(newline + 1).subarray(0, newline).toString("utf8")) as Frame<IoRequest>;
       }
       if (buffered.length < header.bytes) return;
-      const input = Buffer.from(buffered.subarray(0, header.bytes));
-      buffered = buffered.subarray(header.bytes);
+      const input = buffered.take(header.bytes);
       const request = header;
       header = null;
       void serve(request, input);

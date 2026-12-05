@@ -154,7 +154,12 @@ export const writeTextFile = async (
     } else {
       try {
         previous = await readTextForEdit(filePath, context);
-      } catch {
+      } catch (error) {
+        // In a scoped workspace only a missing file is absent: a file the bounded read refuses (too large, a link,
+        // not the task's) is not replaced as if it were new.
+        if (access && (error as NodeJS.ErrnoException).code !== "ENOENT") {
+          throw new Error(`Error reading file: ${(error as Error).message}`);
+        }
         previous = null;
       }
     }

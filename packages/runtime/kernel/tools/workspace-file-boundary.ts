@@ -24,6 +24,8 @@ import {
 import path from "node:path";
 
 const NO_FOLLOW = fsConstants.O_NOFOLLOW ?? 0;
+// A FIFO (or device) named like a workspace file would block the open before the regular-file check could refuse it.
+const NON_BLOCKING = process.platform === "linux" ? (fsConstants.O_NONBLOCK ?? 0) : 0;
 const DIRECTORY = fsConstants.O_DIRECTORY ?? 0;
 const PROC_FD_ROOT = "/proc/self/fd";
 
@@ -266,7 +268,7 @@ const openWorkspaceFile = async (args: {
   const entryPath = path.join(anchored.entryParent, basename);
   let handle: FileHandle | undefined;
   try {
-    handle = await open(entryPath, args.flags | NO_FOLLOW, args.mode);
+    handle = await open(entryPath, args.flags | NO_FOLLOW | NON_BLOCKING, args.mode);
     const metadata = await handle.stat();
     if (
       !metadata.isFile() ||

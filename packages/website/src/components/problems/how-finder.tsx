@@ -28,6 +28,7 @@ export function HowFinder({ total, niches }: { total: number; niches: NicheChip[
   const inputId = useId();
   const count = useRef<HTMLSpanElement>(null);
   const filtering = Boolean(query.trim()) || niche !== null;
+  const touched = typedQuery !== undefined || pickedNiche !== undefined;
 
   useEffect(() => {
     const words = deferredQuery.toLowerCase().split(/\s+/).filter(Boolean);
@@ -48,13 +49,15 @@ export function HowFinder({ total, niches }: { total: number; niches: NicheChip[
     // The cards are filtered on the page itself, so their count is written there too.
     if (count.current) count.current.textContent = shown === 0 ? "No guide for that yet. Stella can still do it: just ask." : `${shown} ${shown === 1 ? "guide" : "guides"}`;
 
+    // The address follows the visitor's own choices; until then it is the link they came in on.
+    if (!touched) return;
     const url = new URL(window.location.href);
     if (deferredQuery.trim()) url.searchParams.set("q", deferredQuery.trim());
     else url.searchParams.delete("q");
     if (niche) url.searchParams.set("topic", niche);
     else url.searchParams.delete("topic");
     if (url.href !== window.location.href) window.history.replaceState(window.history.state, "", url);
-  }, [deferredQuery, niche, filtering]);
+  }, [deferredQuery, niche, filtering, touched]);
 
   const clear = () => {
     setQuery("");

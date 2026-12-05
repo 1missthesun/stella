@@ -359,18 +359,19 @@ const recordOf = (row: FileRow): DriveFileRecord => ({
   updatedAt: row.updated_at,
 });
 
-/** A page of the Drive's files: under `prefix` in path order, past `after` when given (a path, or a folder ending in `/` to skip); without a prefix, the newest first. */
+/** A page of the Drive's files: under `prefix` in path order, past `after` when given (a path, or a folder ending in `/` to skip); the whole Drive newest first unless `order` asks for path order. */
 const listFiles = (db: OwnerDbReader, args: { prefix?: string; limit?: number; after?: string }): DriveFile[] => listPage(db, args, 0).files;
 
-const listPage = (db: OwnerDbReader, args: { prefix?: string; limit?: number; after?: string }, extra: 0 | 1): { files: DriveFile[]; more: boolean } => {
+const listPage = (db: OwnerDbReader, args: { prefix?: string; limit?: number; after?: string; order?: "path" }, extra: 0 | 1): { files: DriveFile[]; more: boolean } => {
   const prefix = normalizePrefix(args.prefix);
+  const byPath = Boolean(prefix) || args.after !== undefined || args.order === "path";
   const pageLimit = Math.min(MAX_LIST_LIMIT, Math.max(1, Math.floor(args.limit ?? DEFAULT_LIST_LIMIT)));
   const limit = pageLimit + extra;
   const range = driveListRangeSql(driveListRange(prefix, args.after));
   // Stella's own dot-folder files are left out before the limit unless the listing asks for them (drive-hidden-paths).
   const hideInternal = listingHidesInternalFiles(prefix);
   const hidden = hideInternal ? ` AND ${NOT_HIDDEN_DRIVE_PATH_SQL}` : "";
-  const rows = prefix
+  const rows = byPath
     ? db.all<FileRow>(
         `SELECT * FROM local_drive_files WHERE ${range.sql}${hidden} ORDER BY path LIMIT ?`,
         ...range.values,
@@ -889,7 +890,7 @@ export const createLocalDrive = (blobs: LocalDriveBlobs): CoreDomain => ({
     },
     "drive.list": {
       scope: "owner",
-      parse: object({ prefix: optional(string({ max: 4_000 })), limit: optional(number({ min: 1, max: MAX_LIST_LIMIT })), after: optional(string({ max: 4_000 })) }),
+      parse: object({ prefix: optional(string({ max: 4_000 })), limit: optional(number({ min: 1, max: MAX_LIST_LIMIT })), after: optional(string({ max: 4_000 })), order: optional(literal("path")) }),
       handler: (ctx, args) => listPage(ctx.db, args, 1),
     },
   },

@@ -111,8 +111,12 @@ export const readSharedExeRecord = (stellaRoot: string): { file?: string; host?:
   }
 };
 
-/** Whether the build holds the host's boot bundles as they are now (or there are none to hold yet). */
+/**
+ * Whether the build holds the host's boot bundles as they are now (or there are none to hold yet,
+ * or none are wanted: with STELLA_AOT_HOST=0 the engine ignores a host part, so one is no reason to build).
+ */
 export const hostPartCurrent = (stellaRoot: string, build: { host?: RuntimeAotHostPart } | null): boolean => {
+  if (process.env.STELLA_AOT_HOST === "0") return true;
   const want = currentHostBootFiles(stellaRoot);
   if (!want) return true;
   const have = build?.host?.files;
@@ -191,10 +195,8 @@ const pidRuns = (pid: number, file: string): boolean => {
   if (process.platform === "win32") {
     const image = windowsImageName(pid);
     if (typeof image === "string") return image.toLowerCase() === file.toLowerCase();
-    if (image === undefined) {
-      // Not openable: gone, or another user's process (which is no host of this user's).
-      return false;
-    }
+    // Not openable (gone, or denied) or not answerable: tasklist below decides. That costs a child
+    // process, but only for a marker whose process isn't plainly running: once per crashed host.
   }
   if (process.platform === "linux") {
     try {

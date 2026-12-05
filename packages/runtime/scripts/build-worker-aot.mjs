@@ -363,6 +363,8 @@ const prune = (currentFile) => {
       (name.startsWith(".host-stale-") && !isKept(name.slice(".host-stale-".length))) ||
       // So does a start marker a dead engine left on a file a newer build replaced.
       (name.startsWith(".host-try-") && !isKept(name.slice(".host-try-".length))) ||
+      // An engine stages its start marker as .host-tmp-<file>-<pid> and links it in; one that died in between leaves it.
+      (name.startsWith(".host-tmp-") && ageMs(name) > 3600_000) ||
       (name.startsWith("failed-hostpart-")
         ? ageMs(name) > 7 * 24 * 3600_000
         : name.startsWith("failed-") && !currentFile.includes(name.slice("failed-".length)));

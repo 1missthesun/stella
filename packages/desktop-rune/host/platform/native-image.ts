@@ -55,7 +55,13 @@ export class NativeImage {
       this.bytes = fromIco;
       return Buffer.from(fromIco);
     }
-    const img = this.photonImage()!;
+    let img: PhotonImage | null;
+    try {
+      img = this.photonImage();
+    } catch {
+      return Buffer.alloc(0); // bytes photon can't decode either: an empty image, as Electron gives
+    }
+    if (!img) return Buffer.alloc(0);
     try { return Buffer.from(img.get_bytes()); } finally { img.free(); }
   }
 

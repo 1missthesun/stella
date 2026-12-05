@@ -421,8 +421,22 @@ fn shared_exe(root: &str) -> Option<std::path::PathBuf> {
         eprintln!("[engine] the host did not start from {file} last time: it runs on Bun");
         return None;
     }
-    std::fs::write(&tried, std::process::id().to_string()).ok()?;
-    Some(exe)
+    // Publish the marker with its pid already in it, and never over another engine's: a second
+    // launch reading a half-written marker would take a healthy start for a failed one.
+    let staged = dir.join(format!(".host-tmp-{plain}-{}", std::process::id()));
+    std::fs::write(&staged, std::process::id().to_string()).ok()?;
+    let published = std::fs::hard_link(&staged, &tried);
+    let _ = std::fs::remove_file(&staged);
+    match published {
+        Ok(()) => Some(exe),
+        // Another engine published first: its start is under way.
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Some(exe),
+        // No hard links on this volume: a plain write.
+        Err(_) => {
+            std::fs::write(&tried, std::process::id().to_string()).ok()?;
+            Some(exe)
+        }
+    }
 }
 
 /// Whether process `pid` still runs (the engine that wrote a `.host-try-` marker).

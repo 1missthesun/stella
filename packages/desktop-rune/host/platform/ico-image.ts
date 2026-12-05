@@ -1,8 +1,10 @@
-// Windows .ico files read without photon: the entry photon's decoder would pick (the largest, then
-// the deepest), as PNG bytes. Its PNG entries pass through; 32-bit BMP entries become PNG through
-// node:zlib. Anything else (palette or 24-bit entries) returns null and the caller decodes with
-// photon. The tray reads the app's .ico at every Windows start: this keeps photon's WebAssembly
-// (compiled and run without a JIT in Stella's one executable) off the boot path.
+// Windows .ico files read without photon: the entry photon's decoder (image-rs) picks, as PNG
+// bytes, decoded the way it decodes it. Its RGBA PNG entries pass through; 32-bit BMP entries
+// become PNG through node:zlib, with the AND mask applied as image-rs applies it. Anything this
+// isn't sure of (palette, 24-bit or bitfield entries, a colour table, all-zero alpha, sizes that
+// disagree, truncated data) returns null and the caller decodes with photon, which then picks the
+// same entry. The tray reads the app's .ico at every Windows start: this keeps photon's
+// WebAssembly (compiled and run without a JIT in Stella's one executable) off the boot path.
 
 import { crc32, deflateSync } from "node:zlib";
 
@@ -11,37 +13,64 @@ type Entry = { width: number; height: number; bitCount: number; offset: number; 
 
 const isIco = (b: Uint8Array): boolean => b.length >= 22 && b[0] === 0 && b[1] === 0 && b[2] === 1 && b[3] === 0;
 
-const largestEntry = (b: Uint8Array): Entry | null => {
+/** The entry image-rs's `best_entry` picks: the highest bit count, then the largest area; of equals, the last. */
+const bestEntry = (b: Uint8Array): Entry | null => {
   if (!isIco(b)) return null;
   const view = new DataView(b.buffer, b.byteOffset, b.byteLength);
   const count = view.getUint16(4, true);
-  let best: Entry | null = null;
+  if (count === 0 || 6 + 16 * count > b.length) return null;
+  const entries: Entry[] = [];
   for (let i = 0; i < count; i++) {
     const at = 6 + 16 * i;
-    if (at + 16 > b.length) return null;
-    const entry: Entry = {
+    entries.push({
       width: b[at] || 256,
       height: b[at + 1] || 256,
       bitCount: view.getUint16(at + 6, true),
       length: view.getUint32(at + 8, true),
       offset: view.getUint32(at + 12, true),
-    };
-    if (entry.offset + entry.length > b.length || entry.length < 8) return null;
-    if (!best || entry.width * entry.height > best.width * best.height || (entry.width * entry.height === best.width * best.height && entry.bitCount > best.bitCount)) best = entry;
+    });
   }
-  return best;
+  let best = entries.pop()!;
+  for (const entry of entries) {
+    if (entry.bitCount > best.bitCount || (entry.bitCount === best.bitCount && entry.width * entry.height > best.width * best.height)) best = entry;
+  }
+  return best.offset + best.length <= b.length && best.length >= 8 ? best : null;
 };
 
-const isPng = (b: Uint8Array): boolean => b.length > 24 && b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47;
+const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+const startsLikePng = (b: Uint8Array): boolean => b.length >= 8 && PNG_SIGNATURE.every((byte, i) => b[i] === byte);
 
-/** The size of the entry an .ico shows at its largest, or null when the bytes aren't an .ico. */
+/**
+ * A whole 8-bit RGBA PNG (the only kind image-rs accepts in an .ico): signature, IHDR first, chunks
+ * that fit, IEND last. Its size, or null.
+ */
+const rgbaPngSize = (b: Uint8Array): Size | null => {
+  if (!startsLikePng(b) || b.length < 8 + 25 + 12) return null;
+  const view = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  const type = (at: number) => String.fromCharCode(b[at + 4]!, b[at + 5]!, b[at + 6]!, b[at + 7]!);
+  if (view.getUint32(8) !== 13 || type(8) !== "IHDR" || b[24] !== 8 || b[25] !== 6) return null;
+  let at = 8;
+  for (;;) {
+    if (at + 12 > b.length) return null;
+    const next = at + 12 + view.getUint32(at);
+    if (next > b.length) return null;
+    if (type(at) === "IEND") break;
+    at = next;
+  }
+  return { width: view.getUint32(16), height: view.getUint32(20) };
+};
+
+/** Whether a decoded image's size is the entry's (image-rs refuses an entry whose sizes disagree). */
+const matchesEntry = (entry: Entry, size: Size): boolean => entry.width === Math.min(size.width, 256) && entry.height === Math.min(size.height, 256) && size.width > 0 && size.height > 0;
+
+/** The size of the entry an .ico shows (the one photon would decode), or null when the bytes aren't an .ico. */
 export const icoSize = (b: Uint8Array): Size | null => {
-  const entry = largestEntry(b);
+  const entry = bestEntry(b);
   if (!entry) return null;
   const data = b.subarray(entry.offset, entry.offset + entry.length);
-  if (isPng(data)) {
-    const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
-    return { width: view.getUint32(16), height: view.getUint32(20) };
+  if (startsLikePng(data)) {
+    const size = rgbaPngSize(data);
+    return size && matchesEntry(entry, size) ? size : null;
   }
   return { width: entry.width, height: entry.height };
 };
@@ -66,15 +95,19 @@ export const encodePngRgba = (pixels: Uint8Array, width: number, height: number)
   header[8] = 8; // bit depth
   header[9] = 6; // RGBA
   return Buffer.concat([
-    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    Buffer.from(PNG_SIGNATURE),
     chunk("IHDR", header),
     chunk("IDAT", deflateSync(raw)),
     chunk("IEND", new Uint8Array(0)),
   ]);
 };
 
-/** A 32-bit BI_RGB icon bitmap (BITMAPINFOHEADER, bottom-up BGRA, then the AND mask) as RGBA. */
-const dib32ToRgba = (d: Uint8Array): { pixels: Uint8Array; width: number; height: number } | null => {
+/**
+ * A 32-bit BI_RGB icon bitmap (BITMAPINFOHEADER, no colour table, bottom-up BGRA, then the AND
+ * mask) as RGBA, as image-rs decodes it: the colour bits' alpha, then every pixel the mask sets
+ * made transparent. The mask is there whole or not at all; anything else is null.
+ */
+const dib32ToRgba = (entry: Entry, d: Uint8Array): { pixels: Uint8Array; width: number; height: number } | null => {
   if (d.length < 40) return null;
   const view = new DataView(d.buffer, d.byteOffset, d.byteLength);
   const headerSize = view.getUint32(0, true);
@@ -82,13 +115,18 @@ const dib32ToRgba = (d: Uint8Array): { pixels: Uint8Array; width: number; height
   const fullHeight = view.getInt32(8, true);
   const bitCount = view.getUint16(14, true);
   const compression = view.getUint32(16, true);
+  const colorsUsed = view.getUint32(32, true);
   // Icon bitmaps are bottom-up with the AND mask counted in their height.
-  if (headerSize < 40 || bitCount !== 32 || compression !== 0 || width <= 0 || fullHeight <= 0 || fullHeight % 2 !== 0) return null;
+  if (headerSize < 40 || headerSize > d.length || bitCount !== 32 || compression !== 0 || colorsUsed !== 0) return null;
+  if (width <= 0 || fullHeight <= 0 || fullHeight % 2 !== 0) return null;
   const height = fullHeight / 2;
+  if (!matchesEntry(entry, { width, height })) return null;
   const stride = width * 4;
   const maskStride = Math.ceil(width / 32) * 4;
   const start = headerSize;
-  if (start + stride * height > d.length) return null;
+  const imageEnd = start + stride * height;
+  const withMask = imageEnd + maskStride * height <= d.length;
+  if (!withMask && imageEnd !== d.length) return null;
   const pixels = new Uint8Array(stride * height);
   let anyAlpha = false;
   for (let y = 0; y < height; y++) {
@@ -103,27 +141,28 @@ const dib32ToRgba = (d: Uint8Array): { pixels: Uint8Array; width: number; height
       if (alpha !== 0) anyAlpha = true;
     }
   }
-  if (!anyAlpha) {
-    // No alpha in the color bits: the AND mask says which pixels are transparent.
-    const mask = start + stride * height;
-    const haveMask = mask + maskStride * height <= d.length;
+  // All-zero alpha (an old icon that relies on its mask alone): photon decides.
+  if (!anyAlpha) return null;
+  if (withMask) {
     for (let y = 0; y < height; y++) {
-      const row = mask + (height - 1 - y) * maskStride;
+      const row = imageEnd + (height - 1 - y) * maskStride;
       for (let x = 0; x < width; x++) {
-        const transparent = haveMask && ((d[row + (x >> 3)]! >> (7 - (x & 7))) & 1) === 1;
-        pixels[y * stride + x * 4 + 3] = transparent ? 0 : 255;
+        if ((d[row + (x >> 3)]! >> (7 - (x & 7))) & 1) pixels[y * stride + x * 4 + 3] = 0;
       }
     }
   }
   return { pixels, width, height };
 };
 
-/** The .ico's largest entry as PNG bytes, or null when it isn't an .ico this reads (decode it with photon then). */
+/** The .ico's entry (the one photon would pick) as PNG bytes, or null when this can't be sure of it (decode it with photon then). */
 export const icoToPng = (b: Uint8Array): Buffer | null => {
-  const entry = largestEntry(b);
+  const entry = bestEntry(b);
   if (!entry) return null;
   const data = b.subarray(entry.offset, entry.offset + entry.length);
-  if (isPng(data)) return Buffer.from(data);
-  const rgba = dib32ToRgba(data);
+  if (startsLikePng(data)) {
+    const size = rgbaPngSize(data);
+    return size && matchesEntry(entry, size) ? Buffer.from(data) : null;
+  }
+  const rgba = dib32ToRgba(entry, data);
   return rgba ? encodePngRgba(rgba.pixels, rgba.width, rgba.height) : null;
 };

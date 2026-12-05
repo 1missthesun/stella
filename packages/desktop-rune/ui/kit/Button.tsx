@@ -34,6 +34,8 @@ export type ButtonProps = {
   w?: number | "full";
   /** The widest it grows; a longer label truncates. */
   maxW?: number;
+  /** Take focus when it appears (a dialog's one action). */
+  autoFocus?: boolean;
   /** Chrome over the window's drag area (the top bar): presses stay with the button. */
   noWindowDrag?: boolean;
   /** The look seam it is drawn through (default `button`), for a place a look restyles on its own (`topbar.button`). */
@@ -82,7 +84,7 @@ export function ButtonSpinner({ size, color }: { size: number; color: string }) 
   return <Icon icon={Icons.stella.LoaderCircle} size={size} color={color} spin={0.9} />;
 }
 
-export function Button({ id, variant = "secondary", size = "md", disabled = false, busy = false, icon, leading, iconRight, title, label, expanded, selected, w, maxW, noWindowDrag, slot = "button", about, onPress, onHover, children }: ButtonProps) {
+export function Button({ id, variant = "secondary", size = "md", disabled = false, busy = false, icon, leading, iconRight, title, label, expanded, selected, w, maxW, autoFocus, noWindowDrag, slot = "button", about, onPress, onHover, children }: ButtonProps) {
   const t = useTokens();
   const s = BUTTON_SIZES[size];
   const l = buttonLook(t, variant);
@@ -99,6 +101,7 @@ export function Button({ id, variant = "secondary", size = "md", disabled = fals
       expanded={expanded}
       selected={selected}
       focusable={!disabled}
+      autoFocus={autoFocus || undefined}
       disabled={disabled}
       focusRing={focusRingFor(t)}
       h={s.h}

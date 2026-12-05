@@ -1,6 +1,5 @@
 import { SettingsCard, SettingsRow } from "../../settings/parts";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, T } from "../../kit/compat";
-import { Button, showToast } from "../../kit";
+import { Button, ConfirmDialog, showToast } from "../../kit";
 import { useSettings } from "../../settings/settings.styles";
 import { SettingsCardTitle } from "../../settings/settings-card-targets";
 import { useState } from "react";
@@ -41,9 +40,9 @@ function CloudBrowserDataCardImpl() {
         <SettingsRow>
           <col {...s.settingsRowInfo}>
             <SettingsCardTitle titleKey="cloudBrowser.settings.title" variant="row" />
-            <T w="full" {...s.settingsRowSublabel}>
+            <text w="full" {...s.settingsRowSublabel}>
               {t("cloudBrowser.settings.description")}
-            </T>
+            </text>
           </col>
           <row {...s.settingsRowControl}>
             <Button variant="danger" size="sm" disabled={busy} onPress={() => setConfirming(true)}>{busy
@@ -53,22 +52,7 @@ function CloudBrowserDataCardImpl() {
         </SettingsRow>
       </SettingsCard>
 
-      <Dialog open={confirming} onOpenChange={setConfirming}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>{t("cloudBrowser.settings.confirmTitle")}</DialogTitle>
-            <DialogDescription>
-              {t("cloudBrowser.settings.confirmBody")}
-            </DialogDescription>
-          </DialogHeader>
-          <row justify="end" gap={8} mt={20}>
-            <Button size="lg" disabled={busy} onPress={() => setConfirming(false)}>{t("common.cancel")}</Button>
-            <Button variant="destructive" size="lg" disabled={busy} onPress={() => void reset()}>{busy
-                ? t("cloudBrowser.settings.resetting")
-                : t("cloudBrowser.settings.reset")}</Button>
-          </row>
-        </DialogContent>
-      </Dialog>
+      <ConfirmDialog id="cloud-browser-data-reset" open={confirming} onOpenChange={setConfirming} title={t("cloudBrowser.settings.confirmTitle")} body={t("cloudBrowser.settings.confirmBody")} confirmLabel={t("cloudBrowser.settings.reset")} onConfirm={reset} />
     </>
   );
 }

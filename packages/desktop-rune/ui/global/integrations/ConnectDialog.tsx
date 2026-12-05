@@ -1,5 +1,4 @@
-import { Dialog, DialogBody, DialogCloseButton, DialogContent, DialogHeader, DialogTitle, T } from "../../kit/compat";
-import { Button } from "../../kit";
+import { Button, Dialog, DialogBody, DialogCloseButton, DialogHeader, DialogTitle } from "../../kit";
 import { useConnectDialog } from "./ConnectDialog.styles";
 import { useCallback } from "react";
 import { useNavigate } from "../../app/route-store";
@@ -32,34 +31,32 @@ export const ConnectDialog = ({ open, onOpenChange }: ConnectDialogProps) => {
   }, [navigate]);
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent fit frame={{ w: 440 }} maxH={720}>
+    <Dialog id="connect-dialog" open={open} onOpenChange={onOpenChange} size="sm" fit>
         <DialogHeader>
           <DialogTitle>{t("global.integrations.connectStellaApp")}</DialogTitle>
           <DialogCloseButton />
         </DialogHeader>
-        <DialogBody {...s.connectDialog_dialogBody}>
+        <DialogBody><col w="full" {...s.connectDialog_dialogBody}>
           <col {...s.connectSection}>
-            <T role="heading" {...s.connectSectionTitle}>
+            <text role="heading" {...s.connectSectionTitle}>
               {t("global.integrations.getApp.title")}
-            </T>
+            </text>
             <row {...s.connectPanel}>
               <GetTheApp />
             </row>
           </col>
 
           <col {...s.connectSection}>
-            <T role="heading" {...s.connectSectionTitle}>
+            <text role="heading" {...s.connectSectionTitle}>
               {t("settings.executionDevices.title")}
-            </T>
+            </text>
             {hasConnectedAccount ? (
               <ExecutionDevicesCard />
             ) : (
               <Button onPress={handleSignIn}>{t("global.integrations.signInToConnect")}</Button>
             )}
           </col>
-        </DialogBody>
-      </DialogContent>
+        </col></DialogBody>
     </Dialog>
   );
 };

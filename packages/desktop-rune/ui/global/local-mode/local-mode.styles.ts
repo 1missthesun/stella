@@ -14,5 +14,6 @@ export const useLocalMode = sheet((c, t) => ({
   signOutChoice_signOutChoiceText: { ...look(fontSize.md, font.sansWeight, { lh: 1.5 }), pad: 0, pl: 0, pr: 0, pb: 0, mt: 0, color: c.textBase },
   signOutChoiceCheck: { ...look(fontSize.base, font.sansWeight, { lh: 1.45 }), py: 12, px: 13, gap: 10, align: "start", border: c.border, radius: radius.md, color: c.textBase, cursor: "pointer" },
   signOutChoiceCheck_input: { mt: 2 },
+  signOutChoiceCheckText: { ...look(fontSize.base, font.sansWeight, { lh: 1.45 }), color: c.textBase },
   signOutChoiceCheck_small: { ...look(fontSize.sm, font.sansWeight), mt: 2, color: c.mutedForeground },
 }));

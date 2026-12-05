@@ -1,5 +1,4 @@
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, Press, T } from "../../kit/compat";
-import { Button, Icons } from "../../kit";
+import { Button, Icons, Dialog, DialogHeader, DialogTitle } from "../../kit";
 import { useSelfHost } from "../self-host/self-host.styles";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { copyTextToClipboard } from "@/shared/lib/clipboard";
@@ -104,19 +103,18 @@ export function PairDeviceDialog({ onClose }: { onClose: () => void }) {
   }, []);
 
   return (
-    <Dialog open onOpenChange={(open) => (!open ? onClose() : undefined)}>
-      <DialogContent fit {...s.dialog_selfHostDialog}>
-        <DialogHeader {...s.selfHostDialog_dialogHeader}>
+    <Dialog id="pair-device-dialog" open onOpenChange={(open) => (!open ? onClose() : undefined)} fit>
+        <DialogHeader>
           <DialogTitle>{t("selfHost.device.title")}</DialogTitle>
         </DialogHeader>
         <col {...s.selfHostDialogBody}>
-          <DialogDescription {...s.selfHostDialogDescription}>
+          <text w="full" {...s.selfHostDialogDescription}>
             {state.kind === "paired"
               ? t("selfHost.device.claimedNamed", { name: state.name })
               : state.kind === "accepted"
                 ? t("devices.pair.finishing", { name: state.name })
                 : t("devices.pair.intro")}
-          </DialogDescription>
+          </text>
 
           {state.kind === "ready" ? (
             <>
@@ -125,44 +123,44 @@ export function PairDeviceDialog({ onClose }: { onClose: () => void }) {
               </col>
               {state.short ? (
                 <col w="full" {...d.shortBlock}>
-                  <T {...d.shortCode} selectable label={t("devices.pair.shortLabel")}>
+                  <text {...d.shortCode} selectable label={t("devices.pair.shortLabel")}>
                     {state.short}
-                  </T>
-                  <T w="full" {...s.selfHostDialogMeta}>
+                  </text>
+                  <text w="full" {...s.selfHostDialogMeta}>
                     {t("selfHost.device.expires", { time: remaining(state.pairing.expiresAt, now) })}
-                  </T>
+                  </text>
                 </col>
               ) : null}
               {offline ? (
                 <col w="full" {...d.offlineBlock}>
                   {!state.short ? (
-                    <T w="full" {...s.selfHostDialogMeta}>
+                    <text w="full" {...s.selfHostDialogMeta}>
                       {t("devices.pair.noShort")}
-                    </T>
+                    </text>
                   ) : null}
                   <row {...s.selfHostLink}>
-                    <T {...s.selfHostLinkText}>{state.pairing.code}</T>
+                    <text {...s.selfHostLinkText}>{state.pairing.code}</text>
                     <Button size="sm" icon={Icons.stella.Copy} onPress={() => void copyCode(state.pairing.code)}>
                       {copied ? t("selfHost.device.copied") : t("devices.pair.copy")}
                     </Button>
                   </row>
                 </col>
               ) : (
-                <Press {...d.quietLink} onPress={() => setOffline(true)}>
-                  <T {...d.quietLinkText}>{t("devices.pair.useOffline")}</T>
-                </Press>
+                <row {...d.quietLink}>
+                  <Button variant="ghost" size="sm" onPress={() => setOffline(true)}>{t("devices.pair.useOffline")}</Button>
+                </row>
               )}
             </>
           ) : state.kind === "starting" ? (
             <col w="full" {...s.selfHostQr} {...s.selfHostQrPlaceholder} />
           ) : state.kind === "expired" ? (
-            <T w="full" {...s.selfHostDialogError} role="status">
+            <text w="full" {...s.selfHostDialogError} role="status">
               {t("selfHost.device.expired")}
-            </T>
+            </text>
           ) : state.kind === "failed" ? (
-            <T w="full" {...s.selfHostDialogError} role="alert">
+            <text w="full" {...s.selfHostDialogError} role="alert">
               {localizeP2pError(state.error, { t, tPlural })}
-            </T>
+            </text>
           ) : null}
 
           <row {...s.selfHostDialogActions}>
@@ -172,7 +170,6 @@ export function PairDeviceDialog({ onClose }: { onClose: () => void }) {
             <Button variant="primary" size="lg" onPress={onClose}>{t("selfHost.device.done")}</Button>
           </row>
         </col>
-      </DialogContent>
     </Dialog>
   );
 }

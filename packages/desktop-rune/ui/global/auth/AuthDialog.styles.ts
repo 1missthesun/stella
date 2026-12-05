@@ -22,9 +22,9 @@ export const useAuthDialog = sheet((c, t) => ({
   authScreenCard: { pt: 37, pb: 29, px: 33, gap: 24, border: c.borderWeak, radius: radius["4xl"], fill: c.glassTop, gradient: t.gradient.glass },
   authRememberedAccount: { py: 13, px: 15, align: "center", gap: 12, border: c.border, radius: radius.xl },
   authRememberedAvatar: { ...look(fontSize.md, 600), align: "center", justify: "center", w: 32, h: 32, radius: radius.full, fill: c.primary, color: c.primaryForeground },
+  authRememberedAvatarText: { ...look(fontSize.md, 600), color: c.primaryForeground },
   authRememberedWho: { grow: 1, shrink: true, minW: 0, gap: 1 },
   authRememberedName: { ...look(fontSize.md, 600), color: c.textBase, truncate: true, nowrap: true },
   authRememberedEmail: { ...look(fontSize.sm, font.sansWeight), color: c.mutedForeground, truncate: true, nowrap: true },
   authRememberedLinks: { mt: -8, justify: "center", gap: 18 },
-  authRememberedLink: { ...look(fontSize.base, font.sansWeight), pad: 0, color: c.mutedForeground, underline: true, cursor: "pointer", hoverColor: c.textBase },
 }));

@@ -1,5 +1,4 @@
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, T } from "../../kit/compat";
-import { Button, Icons } from "../../kit";
+import { Button, Icons, Dialog, DialogHeader, DialogTitle } from "../../kit";
 import { useSelfHost } from "./self-host.styles";
 import { serverNow } from "@stella/contracts/server-clock";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -97,22 +96,21 @@ export function ConnectDeviceDialog({ onClose }: { onClose: () => void }) {
   }, []);
 
   return (
-    <Dialog open onOpenChange={(open) => (!open ? onClose() : undefined)}>
-      <DialogContent fit {...s.dialog_selfHostDialog}>
-        <DialogHeader {...s.selfHostDialog_dialogHeader}>
+    <Dialog id="connect-device-dialog" open onOpenChange={(open) => (!open ? onClose() : undefined)} fit>
+        <DialogHeader>
           <DialogTitle>{t("selfHost.device.title")}</DialogTitle>
         </DialogHeader>
         <col {...s.selfHostDialogBody}>
           {state.kind === "claimed" ? (
-            <DialogDescription {...s.selfHostDialogDescription}>
+            <text w="full" {...s.selfHostDialogDescription}>
               {state.deviceName
                 ? t("selfHost.device.claimedNamed", { name: state.deviceName })
                 : t("selfHost.device.claimed")}
-            </DialogDescription>
+            </text>
           ) : (
-            <DialogDescription {...s.selfHostDialogDescription}>
+            <text w="full" {...s.selfHostDialogDescription}>
               {t("selfHost.device.intro")}
-            </DialogDescription>
+            </text>
           )}
 
           {state.kind === "ready" ? (
@@ -121,25 +119,25 @@ export function ConnectDeviceDialog({ onClose }: { onClose: () => void }) {
                 <image src={state.pairing.qr} label={t("selfHost.device.qrAlt")} />
               </col>
               <row {...s.selfHostLink}>
-                <T {...s.selfHostLinkText}>{state.pairing.link}</T>
+                <text {...s.selfHostLinkText}>{state.pairing.link}</text>
                 <Button size="sm" icon={Icons.stella.Copy} onPress={() => void copyLink(state.pairing.link)}>
                   {copied ? t("selfHost.device.copied") : t("selfHost.device.copy")}
                 </Button>
               </row>
-              <T w="full" {...s.selfHostDialogMeta}>
+              <text w="full" {...s.selfHostDialogMeta}>
                 {t("selfHost.device.expires", { time: remaining(state.pairing.expiresAt, now) })}
-              </T>
+              </text>
             </>
           ) : state.kind === "starting" ? (
             <col w="full" {...s.selfHostQr} {...s.selfHostQrPlaceholder} />
           ) : state.kind === "expired" ? (
-            <T w="full" {...s.selfHostDialogError} role="status">
+            <text w="full" {...s.selfHostDialogError} role="status">
               {t("selfHost.device.expired")}
-            </T>
+            </text>
           ) : state.kind === "failed" ? (
-            <T w="full" {...s.selfHostDialogError} role="alert">
+            <text w="full" {...s.selfHostDialogError} role="alert">
               {state.error}
-            </T>
+            </text>
           ) : null}
 
           <row {...s.selfHostDialogActions}>
@@ -149,7 +147,6 @@ export function ConnectDeviceDialog({ onClose }: { onClose: () => void }) {
             <Button variant="primary" size="lg" onPress={onClose}>{t("selfHost.device.done")}</Button>
           </row>
         </col>
-      </DialogContent>
     </Dialog>
   );
 }

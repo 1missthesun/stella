@@ -5,9 +5,9 @@ import { OverlayFloor, useOverlayRaise } from "./overlay-floor";
 import { useT } from "../i18n";
 import { IconButton } from "./Button";
 import { Icon, Icons } from "./icons";
-import { DismissLayer } from "./dismiss-layer";
+import { DismissLayer, useDismissLayer } from "./dismiss-layer";
 
-const SIZES = { md: { w: 480, h: 512 }, lg: { w: 720, h: 512 }, xl: { w: 860, h: 640 }, page: { w: 1120, h: 820 } } as const;
+const SIZES = { sm: { w: 420, h: 360 }, md: { w: 480, h: 512 }, lg: { w: 720, h: 512 }, xl: { w: 860, h: 640 }, page: { w: 1120, h: 820 } } as const;
 const SCRIM_ENTER = { opacity: 0, dur: 0.25 } as const;
 const SCRIM_EXIT = { opacity: 0, dur: 0.15 } as const;
 const DIALOG_ENTER = { opacity: 0, scale: 0.96, dur: 0.3 } as const;
@@ -128,9 +128,11 @@ export function DialogBody({ id, children }: { id?: string; children: ReactNode 
   );
 }
 
-export function DialogCloseButton({ id, onPress }: { id?: string; onPress: () => void }) {
+/** The dialog's ×: closes the dialog it sits in, or runs `onPress` instead. */
+export function DialogCloseButton({ id, onPress }: { id?: string; onPress?: () => void }) {
   const t = useT();
-  return <IconButton id={id} icon={Icons.stella.X} label={t("common.close")} size="md" onPress={onPress} />;
+  const dismiss = useDismissLayer();
+  return <IconButton id={id} icon={Icons.stella.X} label={t("common.close")} size="md" onPress={onPress ?? dismiss ?? undefined} />;
 }
 
 export type ImageLightboxProps = { id: string; open: boolean; onOpenChange: (open: boolean) => void; src: string; alt?: string; referrer?: "none" };

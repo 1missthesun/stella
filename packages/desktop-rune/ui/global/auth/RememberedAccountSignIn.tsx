@@ -1,5 +1,4 @@
-import { Button as CompatButton, Dialog, DialogBody, DialogContent, DialogDescription, DialogHeader, DialogTitle, Press, T, tx } from "../../kit/compat";
-import { Button, showToast } from "../../kit";
+import { Button, showToast, Dialog, DialogBody, DialogHeader, DialogTitle } from "../../kit";
 import { useLocalMode } from "../local-mode/local-mode.styles";
 import { useAuthDialog } from "./AuthDialog.styles";
 import { useState } from "react";
@@ -25,23 +24,21 @@ function SwitchAccountDialog({
   const t = useT();
   const tPlural = useTPlural();
   return (
-    <Dialog open onOpenChange={(next) => !next && !busy && onCancel()}>
-      <DialogContent fit {...s.signOutChoice}>
+    <Dialog id="remembered-account-sign-in" open onOpenChange={(next) => !next && !busy && onCancel()} size="sm" fit>
         <DialogHeader>
           <DialogTitle>{t("global.switchAccount.title")}</DialogTitle>
         </DialogHeader>
-        <DialogBody {...s.signOutChoiceBody}>
-          <DialogDescription {...s.signOutChoice_signOutChoiceText}>
+        <DialogBody><col w="full" {...s.signOutChoiceBody}>
+          <text w="full" {...s.signOutChoice_signOutChoiceText}>
             {unsent > 0
               ? tPlural("global.switchAccount.bodyUnsent", unsent, { account })
               : t("global.switchAccount.body", { account })}
-          </DialogDescription>
+          </text>
           <row {...s.localModeChoiceActions}>
             <Button size="lg" disabled={busy} onPress={onCancel}>{t("common.cancel")}</Button>
             <Button variant="primary" size="lg" disabled={busy} onPress={onConfirm}>{t("global.switchAccount.confirm")}</Button>
           </row>
-        </DialogBody>
-      </DialogContent>
+        </col></DialogBody>
     </Dialog>
   );
 }
@@ -80,28 +77,28 @@ export function RememberedAccountSignIn({
   return (
     <>
       <col {...sAuthDialog.authDialogHero}>
-        <T {...tx(sAuthDialog.authDialogHero)} w="full" {...sAuthDialog.authDialogHeadline}>{t("global.signedOut.title")}</T>
-        <T {...tx(sAuthDialog.authDialogHero)} w="full" {...sAuthDialog.authDialogSub}>{t("global.signedOut.body")}</T>
+        <text w="full" textAlign="center" {...sAuthDialog.authDialogHeadline}>{t("global.signedOut.title")}</text>
+        <text w="full" textAlign="center" {...sAuthDialog.authDialogSub}>{t("global.signedOut.body")}</text>
       </col>
       <row {...sAuthDialog.authRememberedAccount}>
         <row {...sAuthDialog.authRememberedAvatar}>
-          <T {...tx(sAuthDialog.authRememberedAvatar)}>{(hint.name ?? account).trim().charAt(0).toUpperCase()}</T>
+          <text {...sAuthDialog.authRememberedAvatarText}>{(hint.name ?? account).trim().charAt(0).toUpperCase()}</text>
         </row>
         <col {...sAuthDialog.authRememberedWho}>
-          {hint.name ? <T {...sAuthDialog.authRememberedName}>{hint.name}</T> : null}
-          <T {...sAuthDialog.authRememberedEmail}>{account}</T>
+          {hint.name ? <text {...sAuthDialog.authRememberedName}>{hint.name}</text> : null}
+          <text {...sAuthDialog.authRememberedEmail}>{account}</text>
         </col>
-        <CompatButton variant="primary" className="pill-btn pill-btn--primary" autoFocus onClick={onSignIn}>
+        <Button variant="primary" size="sm" autoFocus onPress={onSignIn}>
           {t("common.signIn")}
-        </CompatButton>
+        </Button>
       </row>
       <row {...sAuthDialog.authRememberedLinks}>
-        <Press {...sAuthDialog.authRememberedLink} onPress={() => setConfirmSwitch(true)}>
+        <Button variant="ghost" size="sm" onPress={() => setConfirmSwitch(true)}>
           {t("global.signedOut.differentAccount")}
-        </Press>
-        <Press {...sAuthDialog.authRememberedLink} onPress={onDismiss}>
+        </Button>
+        <Button variant="ghost" size="sm" onPress={onDismiss}>
           {t("global.signedOut.withoutAccount")}
-        </Press>
+        </Button>
       </row>
       {confirmSwitch ? (
         <SwitchAccountDialog account={account} unsent={waitingMessages(`account:${hint.userId}`).length} busy={busy} onCancel={() => setConfirmSwitch(false)} onConfirm={() => void switchAccount()} />

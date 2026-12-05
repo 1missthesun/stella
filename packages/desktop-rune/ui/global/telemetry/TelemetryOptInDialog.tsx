@@ -1,5 +1,4 @@
-import { Dialog, DialogBody, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "../../kit/compat";
-import { Button } from "../../kit";
+import { Button, Dialog, DialogBody, DialogHeader, DialogTitle } from "../../kit";
 import { useLocalMode } from "../local-mode/local-mode.styles";
 import { useEffect, useState } from "react";
 import { useT } from "@/shared/i18n";
@@ -50,19 +49,17 @@ export function TelemetryOptInDialog() {
     }
   };
   return (
-    <Dialog open onOpenChange={(next) => !next && !busy && setOpen(false)}>
-      <DialogContent fit {...s.signOutChoice}>
+    <Dialog id="telemetry-opt-in-dialog" open onOpenChange={(next) => !next && !busy && setOpen(false)} size="sm" fit>
         <DialogHeader>
           <DialogTitle>{t("global.telemetryOptIn.title")}</DialogTitle>
         </DialogHeader>
-        <DialogBody {...s.signOutChoiceBody}>
-          <DialogDescription {...s.signOutChoice_signOutChoiceText}>{t("global.telemetryOptIn.body")}</DialogDescription>
+        <DialogBody><col w="full" {...s.signOutChoiceBody}>
+          <text w="full" {...s.signOutChoice_signOutChoiceText}>{t("global.telemetryOptIn.body")}</text>
           <row {...s.localModeChoiceActions}>
             <Button size="lg" disabled={busy} onPress={() => void answer(false)}>{t("global.telemetryOptIn.decline")}</Button>
             <Button variant="primary" size="lg" disabled={busy} onPress={() => void answer(true)}>{t("global.telemetryOptIn.allow")}</Button>
           </row>
-        </DialogBody>
-      </DialogContent>
+        </col></DialogBody>
     </Dialog>
   );
 }

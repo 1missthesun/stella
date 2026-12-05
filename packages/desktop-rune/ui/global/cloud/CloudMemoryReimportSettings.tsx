@@ -1,6 +1,5 @@
 import { SettingsCard, SettingsCardDesc, SettingsRow } from "../../settings/parts";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, T } from "../../kit/compat";
-import { Button } from "../../kit";
+import { Button, Dialog, DialogDescription, DialogHeader, DialogTitle } from "../../kit";
 import { useSettings } from "../../settings/settings.styles";
 import { useCallback, useLayoutEffect, useState } from "react";
 import { useT } from "@/shared/i18n";
@@ -95,12 +94,12 @@ export function CloudMemoryReimportSettings() {
   return (
     <>
       <SettingsCard>
-        <T role="heading" {...s.settingsCardTitle}>Memory from before the erase</T>
+        <text role="heading" {...s.settingsCardTitle}>Memory from before the erase</text>
         <SettingsRow>
           <col {...s.settingsRowInfo}>
-            <T w="full" {...s.settingsRowLabel}>
+            <text w="full" {...s.settingsRowLabel}>
               Upload Memory kept on computers
-            </T>
+            </text>
             {phase === "error" ? (
               <SettingsCardDesc error role="alert">
                 {issueCopy(issueCode)}
@@ -118,10 +117,10 @@ export function CloudMemoryReimportSettings() {
         {heldHere ? (
           <SettingsRow>
             <col {...s.settingsRowInfo}>
-              <T w="full" {...s.settingsRowLabel}>This computer</T>
-              <T w="full" {...s.settingsRowSublabel} role="status">
+              <text w="full" {...s.settingsRowLabel}>This computer</text>
+              <text w="full" {...s.settingsRowSublabel} role="status">
                 Sync paused. Erase to start from the cloud's Memory.
-              </T>
+              </text>
               {eraseState.kind === "failed" ? (
                 <SettingsCardDesc error role="alert">
                   {eraseState.error}
@@ -137,46 +136,42 @@ export function CloudMemoryReimportSettings() {
         ) : null}
       </SettingsCard>
 
-      <Dialog open={confirmation === "upload"} onOpenChange={(open) => {
+      <Dialog id="cloud-memory-reimport-settings" open={confirmation === "upload"} onOpenChange={(open) => {
           if (!open) setConfirmation(null);
-        }}>
-        <DialogContent data-cloud-memory-reimport-confirmation>
+        }} fit>
           <DialogHeader>
             <DialogTitle>Allow Memory upload for this account?</DialogTitle>
-            <DialogDescription>
+        </DialogHeader>
+          <DialogDescription>
               Every computer signed in to this account that kept Memory from
               before the erase merges it into the cloud's new Memory. This
               computer starts right away. What was erased from the cloud stays
               erased. Skills are unaffected.
             </DialogDescription>
-          </DialogHeader>
-          <row justify="end" gap={8} mt={20}>
+          <row w="full" justify="end" gap={8} px={24} pb={20}>
             <Button size="lg" onPress={() => setConfirmation(null)}>{t("common.cancel")}</Button>
             <Button variant="primary" size="lg" onPress={confirmImport} disabled={disabled}>Allow upload
             </Button>
           </row>
-        </DialogContent>
       </Dialog>
 
-      <Dialog open={confirmation === "erase"} onOpenChange={(open) => {
+      <Dialog id="cloud-memory-reimport-settings-2" open={confirmation === "erase"} onOpenChange={(open) => {
           if (!open) setConfirmation(null);
-        }}>
-        <DialogContent data-erase-local-memory-confirmation>
+        }} fit>
           <DialogHeader>
             <DialogTitle>Erase this computer's Memory?</DialogTitle>
-            <DialogDescription>
+        </DialogHeader>
+          <DialogDescription>
               Deletes PERSONALITY.md and the Markdown files
               under memories/ in this computer's Stella folder, then syncs with
               the cloud's Memory. Other computers keep theirs. This cannot be
               undone.
             </DialogDescription>
-          </DialogHeader>
-          <row justify="end" gap={8} mt={20}>
+          <row w="full" justify="end" gap={8} px={24} pb={20}>
             <Button size="lg" onPress={() => setConfirmation(null)}>{t("common.cancel")}</Button>
             <Button variant="destructive" size="lg" onPress={confirmErase}>Erase
             </Button>
           </row>
-        </DialogContent>
       </Dialog>
     </>
   );

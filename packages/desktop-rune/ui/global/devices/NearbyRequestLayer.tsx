@@ -1,5 +1,4 @@
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, T } from "../../kit/compat";
-import { Button } from "../../kit";
+import { Button, Dialog, DialogHeader, DialogTitle } from "../../kit";
 import { useSelfHost } from "../self-host/self-host.styles";
 import { useState, useSyncExternalStore } from "react";
 import { useT } from "@/shared/i18n";
@@ -30,21 +29,20 @@ export function NearbyRequestLayer() {
   };
   const deny = () => answer(false);
   return (
-    <Dialog open onOpenChange={(open) => (!open ? deny() : undefined)}>
-      <DialogContent fit {...s.dialog_selfHostDialog}>
-        <DialogHeader {...s.selfHostDialog_dialogHeader}>
+    <Dialog id="nearby-request-layer" open onOpenChange={(open) => (!open ? deny() : undefined)} fit>
+        <DialogHeader>
           <DialogTitle>{t("devices.nearby.requestTitle", { name })}</DialogTitle>
         </DialogHeader>
         <col {...s.selfHostDialogBody}>
           {request.code ? (
             <>
-              <DialogDescription {...s.selfHostDialogDescription}>{t("devices.nearby.requestIntro", { name })}</DialogDescription>
-              <T w="full" {...d.confirmDigits} label={t("devices.nearby.digitsLabel")}>
+              <text w="full" {...s.selfHostDialogDescription}>{t("devices.nearby.requestIntro", { name })}</text>
+              <text w="full" {...d.confirmDigits} label={t("devices.nearby.digitsLabel")}>
                 {`${request.code.slice(0, 3)} ${request.code.slice(3)}`}
-              </T>
+              </text>
             </>
           ) : (
-            <DialogDescription {...s.selfHostDialogDescription}>{t("devices.nearby.allowIntro", { name })}</DialogDescription>
+            <text w="full" {...s.selfHostDialogDescription}>{t("devices.nearby.allowIntro", { name })}</text>
           )}
           <row {...s.selfHostDialogActions}>
             <Button size="lg" onPress={deny} disabled={answering}>{t("devices.nearby.deny")}</Button>
@@ -53,7 +51,6 @@ export function NearbyRequestLayer() {
             )}
           </row>
         </col>
-      </DialogContent>
     </Dialog>
   );
 }

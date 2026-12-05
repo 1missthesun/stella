@@ -63,7 +63,7 @@ export function ScheduleCard({
       motion={{ dur: 0.12, bounce: 0 }}
       onPress={onPress}
     >
-      <box w={32} h={32} radius={9} fill={l.tile} center shrink={false}>
+      <box w={32} h={32} radius={radius.md} fill={l.tile} center shrink={false}>
         <Icon icon={icon} size={16} strokeWidth={1.9} color={iconColor ?? t.c.textWeak} />
       </box>
       <col grow={1} shrink gap={1} minW={0}>

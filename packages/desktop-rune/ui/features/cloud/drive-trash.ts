@@ -3,7 +3,7 @@ import type { DriveTrashEntry } from "@stella/contracts/backend/drive";
 import { backendClient } from "@/platform/backend/backend-client";
 import { displayTabs } from "@/features/workspace-display/tab-store";
 import { showInViewer } from "@/features/workspace-display/open-payload";
-import { showToast } from "@/kit/compat";
+import { showToast } from "@/kit";
 import { forgetDrivePathKinds } from "./drive-folder";
 
 /**

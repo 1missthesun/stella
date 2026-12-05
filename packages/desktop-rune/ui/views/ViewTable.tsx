@@ -4,7 +4,7 @@ import { memo, useMemo, useState, type ReactNode } from "react";
 import type { ViewChild, ViewNode } from "@stella/views/protocol";
 import { TABLE_CELL_PAD_X, tableCellText, tableColumnWidths, tableColumns, tableLayout } from "@stella/views/format";
 import { Icon, Icons } from "../kit";
-import { font, fontSize, look, mix, useTokens } from "../theme";
+import { font, fontSize, look, mix, useTokens, radius } from "../theme";
 import type { Paint } from "./ViewRenderer";
 
 
@@ -155,7 +155,7 @@ export function ViewTable({ id, node, paint, onRowPress, renderSlot }: { id: str
   );
 
   return (
-    <col id={id} w="full" onSize={(size) => setRoom(Math.floor(size.w))} scrollX {...(p.maxHeight !== undefined ? { maxH: p.maxHeight as number, scrollY: true } : {})} radius={8} border={t.c.border} borderWidth={1} clip={8}>
+    <col id={id} w="full" onSize={(size) => setRoom(Math.floor(size.w))} scrollX {...(p.maxHeight !== undefined ? { maxH: p.maxHeight as number, scrollY: true } : {})} radius={radius.md} border={t.c.border} borderWidth={1} clip={radius.md}>
       <col minW="full" w="fit">
       {header}
       {order.map((r, position) => {

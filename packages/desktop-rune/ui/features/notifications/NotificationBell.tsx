@@ -16,9 +16,9 @@ import {
 import { useWindowFocus } from "@/shared/hooks/use-window-focus";
 import { whatsNewDialog } from "@/features/whats-new/whats-new-store";
 import { Button, EmptyState, IconButton, Icons, PopoverHeader, type IconData } from "../../kit";
-import { BODY_TEXT } from "../../kit/compat";
 import { useViewport } from "../../kit/viewport";
 import { derive, fontSize, layer, mixOklch, radius, useTokens } from "../../theme";
+import { systemFontFamily } from "../../theme/system-font";
 import { useMenuTriggerPress } from "../../kit/menu-switch";
 import { GroupIcon, Panel } from "../../shell/topbar/chrome";
 
@@ -41,7 +41,8 @@ const PANEL_INSET = 32;
 const PANEL_GUTTER = 16;
 const ROW_INSET = PANEL_INSET - PANEL_GUTTER;
 
-const body = (size: number, weight: number, lineHeight = size * BODY_TEXT.lh, em = 0) => ({ family: BODY_TEXT.family, size, weight, lineHeight, tracking: size * em });
+/** The notification panel's text: the system face, line-height 1.5, no tracking. */
+const body = (size: number, weight: number, lineHeight = size * 1.5, em = 0) => ({ family: systemFontFamily(), size, weight, lineHeight, tracking: size * em });
 const TITLE = body(fontSize.base, 600, fontSize.base * 1.35);
 const DETAIL = body(fontSize.sm, 400, fontSize.sm * 1.4);
 const TIME = body(fontSize.xs, 400);
@@ -262,8 +263,8 @@ const NotificationRow = memo(function NotificationRow({
       onHover={panel ? setHovered : undefined}
       onFocusWithin={panel ? setFocusWithin : undefined}
     >
-      {unread ? <box absolute={{ top: 23, left: 0 }} w={6} h={6} radius={3} fill={tk.c.ring} inert /> : null}
-      <box w={28} h={28} radius={8} center shrink={false} fill={panel && !unread ? l.iconFillRead : l.iconFill}>
+      {unread ? <box absolute={{ top: 23, left: 0 }} w={6} h={6} radius={radius.full} fill={tk.c.ring} inert /> : null}
+      <box w={28} h={28} radius={radius.md} center shrink={false} fill={panel && !unread ? l.iconFillRead : l.iconFill}>
         <GroupIcon icon={KIND_ICON[item.kind]} size={15} strokeWidth={1.9} color={tk.c.textWeak} />
       </box>
       <col grow={1} shrink minW={0}>

@@ -1,5 +1,4 @@
 import { Button } from "../kit";
-import { Press, T, useTextBase } from "../kit/compat";
 import { useUsage } from "./usage.styles";
 import { memo, useMemo, useState, type ReactNode } from "react";
 import { useLocale, useT } from "@/shared/i18n";
@@ -28,7 +27,6 @@ export const UsageThreadsTable = memo(function UsageThreadsTable({ threads, onSe
   const s = useUsage();
   const t = useT();
   const locale = useLocale();
-  const lh = useTextBase().lh;
   const [prevThreads, setPrevThreads] = useState(threads);
   const [visibleLimit, setVisibleLimit] = useState(INITIAL_THREADS);
   if (prevThreads !== threads) {
@@ -38,7 +36,7 @@ export const UsageThreadsTable = memo(function UsageThreadsTable({ threads, onSe
   const effectiveLimit = prevThreads !== threads ? INITIAL_THREADS : visibleLimit;
   const visible = useMemo(() => threads.slice(0, effectiveLimit), [threads, effectiveLimit]);
   const link = s.usageThreadLink;
-  const rowContentH = (link.py as number) * 2 + (link.gap as number) * 2 + ((s.usageThreadLinkKind.size as number) + (s.usageThreadLinkName.size as number) + (s.usageThreadLinkId.size as number)) * lh;
+  const rowContentH = (link.py as number) * 2 + (link.gap as number) * 2 + (s.usageThreadLinkKind.lineHeight as number) + (s.usageThreadLinkName.lineHeight as number) + (s.usageThreadLinkId.lineHeight as number);
 
   const columns = useMemo<UsageColumn[]>(() => {
     const execCells: ReactNode[] = new Array(visible.length);
@@ -52,13 +50,13 @@ export const UsageThreadsTable = memo(function UsageThreadsTable({ threads, onSe
       const thread = visible[i];
       const modelList = thread.models.join(", ");
       execCells[i] = (
-        <Press {...link} vertical onPress={() => onSelectThread(thread.conversationId, thread.threadId)}>
-          <T {...s.usageThreadLinkKind}>{executionLabel(thread)}</T>
-          <T {...s.usageThreadLinkName}>{threadLabel(thread)}</T>
-          <T {...s.usageThreadLinkId} title={thread.threadId}>
+        <col role="button" focusable focusRing={s.usageFocusRing.focusRing} {...link} onPress={() => onSelectThread(thread.conversationId, thread.threadId)}>
+          <text {...s.usageThreadLinkKind}>{executionLabel(thread)}</text>
+          <text {...s.usageThreadLinkName}>{threadLabel(thread)}</text>
+          <text {...s.usageThreadLinkId} title={thread.threadId}>
             {shortId(thread.threadId)}
-          </T>
-        </Press>
+          </text>
+        </col>
       );
       modelCells[i] = <UsageCellText title={modelList}>{modelList}</UsageCellText>;
       callsCells[i] = <UsageCellText>{thread.calls}</UsageCellText>;

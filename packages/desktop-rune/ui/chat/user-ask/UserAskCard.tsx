@@ -6,13 +6,11 @@ import { useT } from "@/shared/i18n";
 import { settingsPlace } from "@/global/settings/settings-place";
 import { answerUserAsk, declineUserAsk, recordUserAskAnswer, useUserAskRemainingMs } from "@/features/user-ask/user-ask-store";
 import { formatRemaining } from "@/features/user-ask/format-remaining";
-import { APP_TRACKING, Button, Form, Select, T, TextField } from "../../kit/compat";
-import { Checkbox, Icon, Icons } from "../../kit";
-import { derive, fontSize, mix, mixOklch, useTokens } from "../../theme";
+import { Button, Checkbox, Icon, Icons, Select, TextField } from "../../kit";
+import { APP_TRACKING, derive, fontSize, mix, mixOklch, radius, useTokens } from "../../theme";
 import { floatingCard } from "../surfaces";
 
 const NARROW_W = 600;
-const ACTION_TEXT = { size: fontSize.md, weight: 500, lineHeight: 24, tracking: 0 };
 
 export const useUserAskLook = () => {
   const t = useTokens();
@@ -23,9 +21,6 @@ export const useUserAskLook = () => {
     navHover: mixOklch(k.c.foreground, 7, "transparent"),
     skipHover: mixOklch(k.c.foreground, 6, "transparent"),
     submitHover: mix(k.c.foreground, 10, k.c.interactive),
-    declineFill: mix(k.c.foreground, 7, "transparent"),
-    declineHover: mix(k.c.foreground, 11, "transparent"),
-    declinePress: mix(k.c.foreground, 15, "transparent"),
   }));
 };
 
@@ -57,7 +52,7 @@ export function UserAskFrame({ label, gap = 12, onLayoutNarrow, keys, onKey, chi
         pt={narrow ? 16 + 1 : 18 + 1}
         pb={narrow ? 10 + 1 : 12 + 1}
         px={narrow ? 14 + 1 : 18 + 1}
-        radius={22}
+        radius={radius["4xl"]}
         fx={surface.fx}
         fill={surface.fill}
         border={surface.border}
@@ -149,7 +144,7 @@ const UserAskHeader = memo(function UserAskHeader({ ask, title, detail, narrow }
   const look = useUserAskLook();
   return (
     <row w="full" align="start" wrap gap={12} rowGap={6}>
-      <box w={32} h={32} radius={10} fill={look.iconFill} center shrink={false}>
+      <box w={32} h={32} radius={radius.lg} fill={look.iconFill} center shrink={false}>
         <Icon icon={Icons.stella.Lock} size={16} color={tokens.c.textStrong} />
       </box>
       <col grow={1} minW={0}>
@@ -189,7 +184,7 @@ function PrivacyBadge({ sensitive, relayed }: { sensitive: boolean; relayed: boo
   );
 }
 
-function UserAskFieldRow({ field, value, busy, relayed, onValueChange }: { field: UserAskField; value: string; busy: boolean; relayed: boolean; onValueChange: (next: string) => void }) {
+function UserAskFieldRow({ field, value, busy, relayed, onValueChange, onSubmit }: { field: UserAskField; value: string; busy: boolean; relayed: boolean; onValueChange: (next: string) => void; onSubmit: () => void }) {
   const t = useT();
   const tokens = useTokens();
   const label = field.optional ? `${field.label} · ${t("userAsk.secureInput.optional")}` : field.label;
@@ -204,7 +199,9 @@ function UserAskFieldRow({ field, value, busy, relayed, onValueChange }: { field
       </row>
       {field.type === "choice" ? (
         <Select
-          aria-label={label}
+          id={`user-ask-field-${field.id}`}
+          label={label}
+          hideLabel
           value={value}
           placeholder={t("userAsk.secureInput.choosePlaceholder")}
           disabled={busy}
@@ -215,18 +212,19 @@ function UserAskFieldRow({ field, value, busy, relayed, onValueChange }: { field
       ) : (
         <box w="full" maxW={field.type === "code" ? 176 : undefined}>
           <TextField
+            id={`user-ask-field-${field.id}`}
             label={label}
             hideLabel
-            aria-label={label}
             description={field.hint}
-            type={input.type}
+            secure={input.type === "password"}
             maxLength={input.maxLength}
-            spellCheck={false}
+            spellcheck={false}
             placeholder={field.placeholder}
             value={value}
             disabled={busy}
-            inputStyle={field.type === "code" ? { family: "mono", em: 0.14 } : undefined}
-            onChange={(event) => onValueChange(event.target.value)}
+            code={field.type === "code"}
+            onValueChange={onValueChange}
+            onSubmit={onSubmit}
           />
         </box>
       )}
@@ -280,7 +278,6 @@ function UserAskSecureInputBody({
 }) {
   const t = useT();
   const tokens = useTokens();
-  const look = useUserAskLook();
   const [values, setValues] = useState<Record<string, string>>({});
   const offersRemember = userAskOffersRemember(detail);
   const [remember, setRemember] = useState(true);
@@ -314,7 +311,7 @@ function UserAskSecureInputBody({
       : null;
 
   return (
-    <Form onSubmit={submit}>
+    <col w="full">
       <col w="full" gap={10} pl={narrow ? 0 : 44}>
         {saveNote ? (
           <row role="note" align="center" gap={6}>
@@ -333,11 +330,12 @@ function UserAskSecureInputBody({
               relayed={relayed}
               value={values[field.id] ?? ""}
               onValueChange={(next) => setValues((current) => ({ ...current, [field.id]: next }))}
+              onSubmit={submit}
             />
           ))}
         </row>
         {missing ? <UserAskError size={12}>{missing}</UserAskError> : null}
-        <row w="full" minH={36} mt={-2} px={12} radius={12} fill={noteFocused || noteHovered ? tokens.c.selectFill : undefined} onHover={setNoteHovered} motion={{ dur: 0.12, bounce: 0 }}>
+        <row w="full" minH={36} mt={-2} px={12} radius={radius.xl} fill={noteFocused || noteHovered ? tokens.c.selectFill : undefined} onHover={setNoteHovered} motion={{ dur: 0.12, bounce: 0 }}>
           <AskTextArea value={note} placeholder={t("userAsk.secureInput.note")} disabled={busy} maxLength={USER_ASK_MAX_NOTE} size={fontSize.base} py={8} onChange={setNote} onEnter={submit} onFocus={setNoteFocused} />
         </row>
         <row w="full" align="center" justify="end" gap={6} wrap>
@@ -358,34 +356,16 @@ function UserAskSecureInputBody({
             </row>
           ) : null}
           <row align="center" gap={6} shrink={false}>
-            <Button
-              type="button"
-              variant="ghost"
-              className="pill-btn user-ask__decline-btn"
-              disabled={busy}
-              minH={32}
-              h={32}
-              px={16 + 1}
-              border="transparent"
-              fill={look.declineFill}
-              hover={look.declineHover}
-              press={look.declinePress}
-              color={tokens.c.textBase}
-              onClick={() => onDecline(note.trim())}
-            >
-              <T {...ACTION_TEXT} nowrap>
-                {t("userAsk.secureInput.decline")}
-              </T>
+            <Button variant="secondary" size="lg" disabled={busy} onPress={() => onDecline(note.trim())}>
+              {t("userAsk.secureInput.decline")}
             </Button>
-            <Button type="submit" variant="primary" className="pill-btn pill-btn--primary" disabled={busy} minH={32} h={32} px={16 + 1}>
-              <T {...ACTION_TEXT} nowrap>
-                {busy ? t("userAsk.secureInput.submitting") : t("userAsk.secureInput.submit")}
-              </T>
+            <Button variant="primary" size="lg" disabled={busy} onPress={submit}>
+              {busy ? t("userAsk.secureInput.submitting") : t("userAsk.secureInput.submit")}
             </Button>
           </row>
         </row>
       </col>
-    </Form>
+    </col>
   );
 }
 

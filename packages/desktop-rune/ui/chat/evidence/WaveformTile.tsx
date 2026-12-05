@@ -3,7 +3,7 @@ import { driveLinkPath } from "@stella/contracts/cloud-world-paths";
 import { driveFileLink, type DriveOwner } from "@/features/cloud/CloudFileSource";
 import { useLocalMediaFailure } from "@/shared/hooks/use-local-media-failure";
 import { Icon, Icons } from "../../kit";
-import { radius, useTokens } from "../../theme";
+import { radius, useTokens, fontSize } from "../../theme";
 import { rune } from "../engine";
 
 const PLOT_HEIGHT = 44;
@@ -168,11 +168,11 @@ export const WaveformTile = memo(function WaveformTile({
         <box absolute={{ left: 0, top: 0, bottom: 0 }} w={1.5} fill={tokens.c.primary} x={progress * roundedPlotW} />
       </box>
       {failure ? (
-        <text shrink={false} size={10} features="'tnum' 1" color={tokens.c.mutedForeground} title={failure} role="status">
+        <text shrink={false} size={fontSize["2xs"]} features="'tnum' 1" color={tokens.c.mutedForeground} title={failure} role="status">
           Unavailable
         </text>
       ) : durationLabel ? (
-        <text size={10} features="'tnum' 1" color={tokens.c.mutedForeground}>
+        <text size={fontSize["2xs"]} features="'tnum' 1" color={tokens.c.mutedForeground}>
           {durationLabel}
         </text>
       ) : null}

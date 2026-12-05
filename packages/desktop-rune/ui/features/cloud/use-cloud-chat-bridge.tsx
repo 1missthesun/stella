@@ -33,7 +33,7 @@ import {
   TURN_PROMPT_MAX_CHARS,
   type CloudTurnContext,
 } from "@stella/contracts/turn-plane/turn-start";
-import { showToast } from "@/kit/compat";
+import { showToast } from "@/kit";
 import {
   cloudAttachmentsStore,
   isWebShell,

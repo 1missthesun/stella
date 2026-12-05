@@ -8,7 +8,7 @@ import { VIEW_CENTRE_PROP, centreViewContent, viewGrow } from "@stella/views/lay
 import { viewHrefUrl } from "@stella/views/links";
 import { isContainedSource, markdownContained } from "@stella/views/call-policy";
 import { Button, Checkbox, DISABLED_OPACITY, Dialog, DialogBody, DialogCloseButton, DialogHeader, DialogTitle, Icon, Icons, ImageLightbox, Markdown, Segmented, Select, Switch, Tabs, TextField, type IconData } from "../kit";
-import { font, fontSize, hex, layer, look, mix, radius as radii, useTokens, type TextLook, type Tokens } from "../theme";
+import { font, fontSize, hex, layer, look, mix, radius as radii, useTokens, type TextLook, type Tokens, fixed } from "../theme";
 import type { Cursor } from "../rune";
 import { ViewCanvas, type SubscribeCanvas } from "./ViewCanvas";
 import { ViewChart, ViewSparkline } from "./ViewChart";
@@ -696,7 +696,7 @@ function ViewVideo({ id, p }: { id: string; p: Record<string, unknown> }) {
   const w = size(p.width);
   const h = size(p.height);
   const aspect = typeof p.aspect === "number" && p.aspect > 0 ? p.aspect : h === undefined ? 16 / 9 : undefined;
-  if (sealed && !src) return <box w={w ?? "full"} {...(h !== undefined ? { h } : {})} {...(aspect !== undefined ? { aspect } : {})} maxW="full" shrink={false} fill="#000000" {...(r !== undefined ? { radius: r } : {})} />;
+  if (sealed && !src) return <box w={w ?? "full"} {...(h !== undefined ? { h } : {})} {...(aspect !== undefined ? { aspect } : {})} maxW="full" shrink={false} fill={fixed.black} {...(r !== undefined ? { radius: r } : {})} />;
   return (
     <box w={w ?? "full"} {...(h !== undefined ? { h } : {})} {...(aspect !== undefined ? { aspect } : {})} maxW="full" shrink={false}>
       <VideoPlayer
@@ -712,7 +712,7 @@ function ViewVideo({ id, p }: { id: string; p: Record<string, unknown> }) {
         {...(controls ? { onFullSize: toggleFull, fullSized: full } : {})}
         frame={
           full
-            ? { fixed: true, inset: 0, raise: layer.lightbox, fill: "#000000", modal: { clickOutside: false }, onDismiss: leave }
+            ? { fixed: true, inset: 0, raise: layer.lightbox, fill: fixed.black, modal: { clickOutside: false }, onDismiss: leave }
             : { w: "full", h: "full", ...(r !== undefined ? { radius: r, clip: r } : {}) }
         }
       />
@@ -802,10 +802,10 @@ function ViewSlider({ id, p, t, onChange }: { id: string; p: Record<string, unkn
               },
             })}
       >
-        <box w="full" h={4} radius={2} fill={mix(t.c.foreground, 12, "transparent")}>
-          <box w={`${Math.round(frac * 1000) / 10}%`} h={4} radius={2} fill={t.c.primary} />
+        <box w="full" h={4} radius={radii.full} fill={mix(t.c.foreground, 12, "transparent")}>
+          <box w={`${Math.round(frac * 1000) / 10}%`} h={4} radius={radii.full} fill={t.c.primary} />
         </box>
-        <box absolute={{ left: Math.max(0, frac * width - 8), top: 2 }} w={16} h={16} radius={8} fill={t.c.background} border={t.c.border} borderWidth={1} shadows={t.shadow.sm} />
+        <box absolute={{ left: Math.max(0, frac * width - 8), top: 2 }} w={16} h={16} radius={radii.full} fill={t.c.background} border={t.c.border} borderWidth={1} shadows={t.shadow.sm} />
       </box>
     </col>
   );

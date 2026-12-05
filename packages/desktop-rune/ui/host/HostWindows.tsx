@@ -9,6 +9,7 @@ import type { WindowSnapshot } from "../../host/platform/browser-window";
 import { MessageBoxes } from "./MessageBoxes";
 import { PopupMenus } from "./PopupMenus";
 import { MediaWindow } from "./MediaWebView";
+import { fixed } from "@/theme";
 
 const noWindows: WindowSnapshot[] = [];
 const noSubscribe = () => () => {};
@@ -135,7 +136,7 @@ export function HostWindow({ window: w, chrome, children }: { window: WindowSnap
       forwardMouse={w.forwardMouseEvents}
       visible={w.visible}
       activate={w.activate}
-      bg={w.transparent ? "#00000000" : w.backgroundColor}
+      bg={w.transparent ? fixed.clear : w.backgroundColor}
       zoom={w.zoom === 1 ? undefined : w.zoom}
       {...chrome}
     >
@@ -187,7 +188,7 @@ export function HostBrowserView({ contentsId, ...layout }: { contentsId: number 
     <surface
       src={src}
       fit="stretch"
-      fill="#ffffff"
+      fill={fixed.white}
       focusable
       onPointer={(pointer) => browser?.surface(contentsId, { pointer })}
       onWheel={(wheel) => browser?.surface(contentsId, { wheel })}

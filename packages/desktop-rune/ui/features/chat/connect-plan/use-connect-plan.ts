@@ -4,7 +4,7 @@ import { isEngineConnectionUsable } from "@stella/contracts/backend/engines";
 import { isPaidBillingPlan, PAID_BILLING_PLANS, PLAN_CATALOG, type PaidBillingPlan } from "@stella/contracts/billing-plans";
 import { DEFAULT_REASONING_EFFORT } from "@stella/contracts/reasoning-effort";
 import type { MessageRecord } from "@stella/contracts/local-chat";
-import { showToast } from "@/kit/compat";
+import { showToast } from "@/kit";
 import { useLocale, useT } from "@/shared/i18n";
 import { ChatMessagesContext } from "@/context/chat-messages-context";
 import { useAuthState } from "@/global/auth/BackendAuthProvider";

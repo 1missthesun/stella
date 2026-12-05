@@ -35,7 +35,7 @@ import { useT } from "@/shared/i18n";
 import { eventRowEqual } from "@/features/chat/lib/row-equality";
 import { assistantRowHasVisibleContent, shownAgentLabelIds } from "@/features/chat/lib/assistant-row-content";
 import type { AssistantRowViewModel, UserRowViewModel } from "@/features/chat/conversation-row-types";
-import { derive, fontSize, radius, useTokens } from "../theme";
+import { derive, fontSize, radius, useTokens, fixed } from "../theme";
 import { markdownHasTable } from "../kit";
 import { ContextPill, FileAttachmentChip, ImageAttachmentChip, fileAttachmentTypeLabelKey } from "./ComposerContextChips";
 import { AttachmentTileRow, PastedTextTile, type AttachmentTileItem } from "./AttachmentTiles";
@@ -70,6 +70,8 @@ import { openDisplayPayloadTab } from "@/features/workspace-display/open-payload
 import { previewCard, pillColors } from "./surfaces";
 import { useBubblePop } from "./bubble-pop";
 import { ChatColumnWidthContext, ChatRowLastContext } from "./row-visibility";
+
+const REACTION_SHADOW = fixed.shade(0.12);
 
 const EMPTY_STRINGS: string[] = [];
 const EMPTY_FILES: ConversationFileEntry[] = [];
@@ -160,7 +162,7 @@ function HoverChip({ kind, label, title, children, previewW, previewMaxH, previe
     <box id={`hover-chip:${id}`} maxW={340} minW={0} onHover={children ? hover.onHover : undefined} onFocus={children ? hover.onFocus : undefined} focusable={Boolean(children)}>
       <ContextPill kind={kind} label={label} title={children ? undefined : title} hovered={hover.open} />
       {children ? (
-        <ChipPreview anchor={`hover-chip:${id}`} open={hover.open} interactive={kind === "selected-text"} onHover={hover.onHover} w={previewW} maxH={previewMaxH} py={previewPad?.[0]} px={previewPad?.[1]} radius={12} clip={12} {...previewCard(tokens)}>
+        <ChipPreview anchor={`hover-chip:${id}`} open={hover.open} interactive={kind === "selected-text"} onHover={hover.onHover} w={previewW} maxH={previewMaxH} py={previewPad?.[0]} px={previewPad?.[1]} radius={radius.xl} clip={radius.xl} {...previewCard(tokens)}>
           {children}
         </ChipPreview>
       ) : null}
@@ -261,7 +263,7 @@ function UserContextChips({ chips }: { chips: ContextChip[] }) {
               {`+${hidden.length}`}
             </text>
           </box>
-          <ChipPreview anchor={`chips-more:${id}`} open={hover.open} align="start" gap={6} pad={8 + 1} radius={12} maxW={360} {...previewCard(tokens)}>
+          <ChipPreview anchor={`chips-more:${id}`} open={hover.open} align="start" gap={6} pad={8 + 1} radius={radius.xl} maxW={360} {...previewCard(tokens)}>
             <col align="start" gap={6}>
               {hidden.map((chip) => (
                 <Fragment key={chip.key}>{chip.node}</Fragment>
@@ -454,7 +456,7 @@ export const UserMessageRow = memo(
                     fill={reactionLook(tokens).fill}
                     border={reactionLook(tokens).border}
                     borderWidth={2}
-                    shadow={[1, 3, "#0000001f"]}
+                    shadow={[1, 3, REACTION_SHADOW]}
                     role="img"
                     label={t("app.chat.messageRow.stellaReaction", { emoji: reactionShown })}
                     title={t("app.chat.messageRow.stellaReaction", { emoji: reactionShown })}

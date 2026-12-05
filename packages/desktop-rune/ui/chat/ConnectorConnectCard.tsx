@@ -2,11 +2,9 @@ import { useCallback, useState, type ReactNode } from "react";
 import { respondToConnectorConnect, useConnectorConnectRequest } from "@/features/chat/connector-connect-store";
 import { useCloudConnectRequestActions, useCurrentConversationConnectRequest } from "@/features/cloud/use-cloud-connector-connect";
 import { openExternalUrl } from "@/platform/desktop/open-external";
-import { showToast } from "@/kit/compat";
 import { useT } from "@/shared/i18n";
-import { APP_TRACKING, Button } from "../kit/compat";
-import { Icon, Icons } from "../kit";
-import { derive, mixOklch, radius, useTokens } from "../theme";
+import { showToast, Button, Icon, Icons } from "../kit";
+import { APP_TRACKING, derive, mixOklch, radius, useTokens } from "../theme";
 
 type Phase = "offer" | "connecting" | "connected" | "error";
 
@@ -129,15 +127,15 @@ export const ConnectorConnectCard = ({ compact = false, conversationId }: { comp
   const actions =
     request.phase === "offer" ? (
       <>
-        <Button type="button" variant="ghost" className="pill-btn connector-connect-card__decline" onClick={() => respondToConnectorConnect(request.requestId, "decline")}>
+        <Button variant="secondary" size="sm" onPress={() => respondToConnectorConnect(request.requestId, "decline")}>
           {t("app.chat.connectorConnect.notNow")}
         </Button>
-        <Button type="button" variant="primary" className="pill-btn pill-btn--primary connector-connect-card__accept" onClick={() => respondToConnectorConnect(request.requestId, "accept")}>
+        <Button variant="primary" size="sm" onPress={() => respondToConnectorConnect(request.requestId, "accept")}>
           {isBrowserExtension ? t("app.chat.connectorConnect.install") : t("app.chat.connectorConnect.connect")}
         </Button>
       </>
     ) : request.phase === "connecting" ? (
-      <Button type="button" variant="ghost" className="pill-btn connector-connect-card__decline" onClick={() => respondToConnectorConnect(request.requestId, "cancel")}>
+      <Button variant="secondary" size="sm" onPress={() => respondToConnectorConnect(request.requestId, "cancel")}>
         {t("app.chat.connectorConnect.cancel")}
       </Button>
     ) : null;
@@ -193,11 +191,11 @@ export const CloudConnectorConnectCard = ({ compact = false, conversationId }: {
       sub={sub}
       actions={
         <>
-          <Button type="button" variant="ghost" className="pill-btn connector-connect-card__decline" disabled={Boolean(busy)} onClick={() => void answer("decline")}>
+          <Button variant="secondary" size="sm" disabled={Boolean(busy)} onPress={() => void answer("decline")}>
             {connecting ? t("app.chat.connectorConnect.cancel") : t("app.chat.connectorConnect.notNow")}
           </Button>
           {!connecting || failed ? (
-            <Button type="button" variant="primary" className="pill-btn pill-btn--primary connector-connect-card__accept" disabled={Boolean(busy)} onClick={() => void answer("connect")}>
+            <Button variant="primary" size="sm" disabled={Boolean(busy)} onPress={() => void answer("connect")}>
               {t("app.chat.connectorConnect.connect")}
             </Button>
           ) : null}

@@ -1,8 +1,7 @@
 import { useT } from "@/shared/i18n";
 import type { InputKeyEvent } from "../../host/rune-jsx/props";
 import { IconButton, Icons } from "../kit";
-import { APP_TRACKING } from "../kit/compat";
-import { fontSize, useTokens } from "../theme";
+import { APP_TRACKING, fontSize, useTokens } from "../theme";
 
 type ButtonBase = {
   id?: string;

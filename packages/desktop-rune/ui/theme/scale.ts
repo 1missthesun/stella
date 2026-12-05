@@ -25,6 +25,9 @@ export const font = {
   emphasisWeight: 600,
 } as const;
 
+/** `.app`'s letter-spacing as a length (Manrope 15 at -0.01em): text of any size in the app keeps it unchanged. */
+export const APP_TRACKING = fontSize.lg * font.sansTrackingEm;
+
 export const layer = { dialog: 50, lightbox: 60, toast: 1000, selectionChip: 1300, preview: 9000, popover: 9999, menu: 10000 } as const;
 
 export type TextLook = { size: number; weight: number; lineHeight: number; tracking: number; family?: string };

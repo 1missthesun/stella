@@ -111,7 +111,7 @@ export function withLinkRuns(runs: Run[], look: { c: string; u: string }): Run[]
 
 /**
  * The address a `<text onLink>` press means. The engine reports a span link by its id, `l<n>` for the
- * n-th run with an `href` (as `kit/compat/text.tsx` relies on), not by the href itself; an href passes through.
+ * n-th run with an `href`, not by the href itself; an href passes through.
  */
 export function linkHref(runs: Run[], link: string): string | undefined {
   const m = /^l(\d+)$/.exec(link);

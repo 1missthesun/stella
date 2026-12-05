@@ -12,8 +12,7 @@ import { contextMenu } from "./context-menu";
 import { translateNow, useT, useTPlural } from "@/shared/i18n";
 import { Icon, Icons, withStroke } from "../kit";
 import { Surface } from "../looks/seams";
-import { APP_TRACKING } from "../kit/compat";
-import { derive, fontSize, mix, radius, useTokens } from "../theme";
+import { APP_TRACKING, derive, fontSize, mix, radius, useTokens } from "../theme";
 import { useChatTextColor } from "./chat-text";
 import { OpenWithMenu } from "./OpenWithMenu";
 
@@ -122,7 +121,7 @@ export const FilePills = memo(function FilePills({ files, variant = "row" }: { f
           gap={4}
           py={2}
           px={4}
-          radius={6}
+          radius={radius.sm}
           hoverGroup
           focusRing={{ color: tokens.c.ring, width: 2, offset: 0 }}
           onPress={() => setExpanded((value) => !value)}

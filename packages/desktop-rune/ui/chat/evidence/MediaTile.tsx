@@ -9,8 +9,11 @@ import { buildPayloadFromBarePath } from "@/features/chat/lib/derive-turn-resour
 import { displayPayloadForStellaFile } from "@/features/chat/lib/stella-file-links";
 import { fileMenu } from "@/platform/context-menu";
 import { contextMenu } from "../context-menu";
-import { derive, fontSize, mixOklch, radius, useTokens } from "../../theme";
+import { derive, fontSize, mixOklch, radius, useTokens, fixed } from "../../theme";
 import { WaveformTile } from "./WaveformTile";
+
+const DURATION_FILL = fixed.shade(0.55);
+const DURATION_INK = fixed.light(0.92);
 
 export const MEDIA_TILE_HEIGHT = 132;
 
@@ -53,7 +56,7 @@ export const MediaTile = memo(function MediaTile({ card, driveOwner }: { card: E
         { claims: ["image"] },
       )}
     >
-      <box h={MEDIA_TILE_HEIGHT} w="full" clip={radius.lg} radius={radius.lg} fill={page ? "#ffffff" : tokens.c.surfaceInset} hoverGroup>
+      <box h={MEDIA_TILE_HEIGHT} w="full" clip={radius.lg} radius={radius.lg} fill={page ? fixed.white : tokens.c.surfaceInset} hoverGroup>
         <box
           absolute={{ left: 0, top: 0, right: 0, bottom: 0 }}
           role="button"
@@ -65,13 +68,13 @@ export const MediaTile = memo(function MediaTile({ card, driveOwner }: { card: E
           onPress={() => openCardSource(card, driveOwner)}
         >
           {!peaks && card.thumbnail ? (
-            <box absolute={{ left: 0, top: 0, right: 0, bottom: 0 }} hoverOpacity={[1, 0.9]} fill="#000000">
+            <box absolute={{ left: 0, top: 0, right: 0, bottom: 0 }} hoverOpacity={[1, 0.9]} fill={fixed.black}>
               <image src={card.thumbnail} fit="cover" w="full" h="full" />
             </box>
           ) : null}
           {!peaks && card.kind === "video" && card.durationMs && card.subtitle ? (
-            <box absolute={{ right: 6, bottom: 6 }} py={1} px={6} radius={radius.full} fill="rgba(0,0,0,0.55)" inert>
-              <text size={9.5} features="'tnum' 1" color="rgba(255,255,255,0.92)">
+            <box absolute={{ right: 6, bottom: 6 }} py={1} px={6} radius={radius.full} fill={DURATION_FILL} inert>
+              <text size={fontSize["2xs"]} features="'tnum' 1" color={DURATION_INK}>
                 {card.subtitle}
               </text>
             </box>
@@ -98,7 +101,7 @@ export const PendingMediaTile = memo(function PendingMediaTile({ drivePath }: { 
   const kind = pendingCardKind(drivePath);
   return (
     <col w={EVIDENCE_TILE_WIDTH[kind]} gap={5} inert>
-      <box h={MEDIA_TILE_HEIGHT} w="full" radius={radius.lg} fill={kind === "page" ? "#ffffff" : tokens.c.surfaceInset} border={tokens.c.panelSurfaceBorder} />
+      <box h={MEDIA_TILE_HEIGHT} w="full" radius={radius.lg} fill={kind === "page" ? fixed.white : tokens.c.surfaceInset} border={tokens.c.panelSurfaceBorder} />
       {VISUAL_KINDS.has(kind) ? null : (
         <text size={fontSize.xs} lineHeight={fontSize.xs * 1.3} color={tokens.c.mutedForeground} nowrap truncate>
           {humanTitleFor(drivePath, kind === "audio" ? "audio" : "page")}

@@ -2,7 +2,7 @@ import { useState, type ReactNode } from "react";
 import { useT } from "@/shared/i18n";
 import { useAppSourceState } from "@/features/app-source/app-source-store";
 import { Button, Icon, Icons, withStroke } from "../../kit";
-import { derive, mixOklch, radius, useTokens } from "../../theme";
+import { derive, mixOklch, radius, useTokens, fontSize } from "../../theme";
 
 export type UpdateCardTone = "update" | "done" | "attention";
 
@@ -78,19 +78,19 @@ export const UpdateCard = ({
       gradient={composer ? undefined : tokens.gradient.assistantBubble}
       enter={composer ? undefined : { opacity: 0, y: 6, dur: 0.22, bounce: 0 }}
     >
-      <box shrink={false} w={32} h={32} center radius={9} fill={icon.fill} motion={{ dur: 0.32, bounce: 0 }}>
+      <box shrink={false} w={32} h={32} center radius={radius.md} fill={icon.fill} motion={{ dur: 0.32, bounce: 0 }}>
         <Swap value={tone} variant="icon">
           <Icon icon={tone === "done" ? CHECK : withStroke(tone === "update" ? Icons.stella.RefreshCw : Icons.stella.AlertCircle, 2)} size={16} color={icon.color} />
         </Swap>
       </box>
       <col grow={1} minW={0}>
-        <text size={14} weight={600} lineHeight={18.2} color={tokens.c.textStrong} title={title} nowrap truncate>
+        <text size={fontSize.md} weight={600} lineHeight={18.2} color={tokens.c.textStrong} title={title} nowrap truncate>
           {title}
         </text>
         {shownDetail === undefined ? null : (
           <box mt={1}>
             <Swap value={shownDetail} variant="text">
-              <text size={12.5} lineHeight={16.875} color={tokens.c.textWeak}>
+              <text size={fontSize.sm} lineHeight={16.875} color={tokens.c.textWeak}>
                 {shownDetail}
               </text>
             </Swap>

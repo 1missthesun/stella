@@ -1,4 +1,6 @@
 export { BUTTON_SIZES, Button, ButtonSpinner, DISABLED_OPACITY, ICON_BUTTON_SIZES, IconButton, buttonLook, iconButtonLook, type ButtonLook, type ButtonProps, type ButtonSize, type ButtonVariant, type IconButtonProps, type IconButtonSize, type IconButtonVariant } from "./Button";
+export { BrandIcon } from "./BrandIcon";
+export { ConfirmDialog, type ConfirmDialogProps } from "./ConfirmDialog";
 export { Checkbox, type CheckboxProps } from "./Checkbox";
 export { Notice, type NoticeAction, type NoticeProps } from "./Notice";
 export { Segmented, type SegmentedItem, type SegmentedProps, type SegmentedSize } from "./Segmented";

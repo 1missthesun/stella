@@ -26,11 +26,18 @@ export type TextFieldProps = {
   onSubmit?: (value: string) => void;
   /** Escape while typing (clear a search before the dialog closes). */
   onEscape?: () => void;
+  /** The most characters it takes; longer input is cut. */
+  maxLength?: number;
+  /** Spell checking (on by default). */
+  spellcheck?: boolean;
+  /** A code (one-time code, card number): monospaced and widely spaced. */
+  code?: boolean;
 };
 
 /** A field's text: 13 regular. */
 export const FIELD_TEXT = look(fontSize.base, font.sansWeight, { lh: 1.45 });
 export const FIELD_H = 32;
+const CODE_TEXT = { family: "mono", tracking: Math.round(fontSize.base * 0.14 * 1000) / 1000 } as const;
 const META_TEXT = look(fontSize.sm, font.sansWeight, { lh: 1.5 });
 const LABEL_TEXT = look(fontSize.sm, font.emphasisWeight, { lh: 1.5 });
 const MOTION_120 = { dur: 0.12 } as const;
@@ -42,7 +49,7 @@ export function fieldLook(t: Tokens) {
 }
 
 /** Stella's one text field: label, a 32 tall boxed field (8 corner) that trades its edge for the focus ring, description, error. */
-export function TextField({ id, value, placeholder, label, hideLabel, description, error, variant = "boxed", icon, trailing, multiline, secure, readOnly, autoFocus, disabled, onValueChange, onSubmit, onEscape }: TextFieldProps) {
+export function TextField({ id, value, placeholder, label, hideLabel, description, error, variant = "boxed", icon, trailing, multiline, secure, readOnly, autoFocus, disabled, onValueChange, onSubmit, onEscape, maxLength, spellcheck, code }: TextFieldProps) {
   const t = useTokens();
   const c = t.c;
   const f = fieldLook(t);
@@ -59,13 +66,15 @@ export function TextField({ id, value, placeholder, label, hideLabel, descriptio
       autoFocus={autoFocus}
       label={label ?? placeholder}
       {...FIELD_TEXT}
+      {...(code ? CODE_TEXT : null)}
+      spellcheck={spellcheck}
       color={c.textStrong}
       w="full"
       grow={1}
       shrink
       minW={0}
       onFocus={setFocused}
-      onInput={onValueChange}
+      onInput={maxLength && onValueChange ? (next: string) => onValueChange(next.slice(0, maxLength)) : onValueChange}
       onSubmit={onSubmit}
       keys={onEscape ? ESCAPE : undefined}
       onKey={onEscape ? () => onEscape() : undefined}

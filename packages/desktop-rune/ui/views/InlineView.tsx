@@ -10,7 +10,7 @@ import type { ViewChild } from "@stella/views/protocol";
 import type { ViewRelease, ViewSnapshot } from "@stella/views/session";
 import { useT } from "@/shared/i18n";
 import { Icon, IconButton, Icons, showToast, useRetainedSurfaceActive, useSurfaceCovered } from "../kit";
-import { fontSize, look, mix, useTokens } from "../theme";
+import { fontSize, look, mix, useTokens, radius } from "../theme";
 import { useChatRowVisible } from "../chat/row-visibility";
 import { BUBBLE_FEATURES, useChatSurfaceLook, useChatTextColor } from "../chat/chat-text";
 import { inlineViewPath } from "../chat/inline-views";
@@ -139,9 +139,9 @@ export function InlineViewPending() {
   const pulse = { kind: "opacity" as const, period: 1.6, low: 0.55, high: 1 };
   return (
     <col w="full" h={PENDING_H} py={6} gap={10} justify="center" loop={pulse} role="status" title="Loading">
-      <box w="38%" h={10} radius={5} fill={bar} />
-      <box w="full" h={28} radius={8} fill={bar} />
-      <box w="62%" h={10} radius={5} fill={bar} />
+      <box w="38%" h={10} radius={radius.xs} fill={bar} />
+      <box w="full" h={28} radius={radius.md} fill={bar} />
+      <box w="62%" h={10} radius={radius.xs} fill={bar} />
     </col>
   );
 }

@@ -23,9 +23,8 @@ import { AntigravitySignInPrompt } from "@/global/antigravity/AntigravitySignInP
 import { ClaudeLoginPrompt } from "@/global/claude/ClaudeLoginPrompt";
 import { ClaudeCliInstallStatus } from "@/global/claude/ClaudeCliInstallStatus";
 import { EngineConnectPrompt } from "@/global/cloud/EngineConnectPrompt";
-import { APP_TRACKING, BrandIcon } from "../kit/compat";
-import { Button, Icon, IconButton, Icons, Notice, type IconData, type NoticeAction } from "../kit";
-import { derive, fontSize, look, mixOklch, radius, useTokens } from "../theme";
+import { BrandIcon, Button, Icon, IconButton, Icons, Notice, type IconData, type NoticeAction } from "../kit";
+import { APP_TRACKING, derive, fontSize, look, mixOklch, radius, useTokens } from "../theme";
 
 const KIND_ICON: Record<ComposerNoticeKind, IconData> = {
   "sign-in": Icons.stella.LogIn,

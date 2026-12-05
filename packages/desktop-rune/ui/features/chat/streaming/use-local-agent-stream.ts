@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { showToast } from "@/kit/compat";
+import { showToast } from "@/kit";
 import { resolveAgentNotReadyToast } from "./agent-stream-errors";
 import {
   isStellaLimitOrAuthReason,

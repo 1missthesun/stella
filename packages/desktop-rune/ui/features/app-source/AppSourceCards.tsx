@@ -5,7 +5,7 @@ import type {
   AppSourceFailure,
   AppSourceWaiting,
 } from "@stella/contracts/desktop/app-source";
-import { showToast } from "@/kit/compat";
+import { showToast } from "@/kit";
 import { useLocale, useT, useTPlural } from "@/shared/i18n";
 import {
   agentChange,

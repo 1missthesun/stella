@@ -9,7 +9,7 @@ import {
   type ComposerModelMentionTrigger,
 } from "@/app/chat/ComposerModelMentionMenu";
 import { useT } from "@/shared/i18n";
-import { BrandIcon } from "../kit/compat";
+import { BrandIcon } from "@/kit";
 import { MENU_GLASS_RADIUS, menuGlass } from "../kit/menu-glass";
 import { Surface } from "../looks/seams";
 import { AppModeScope, fontSize, layer, look, useTokens } from "../theme";

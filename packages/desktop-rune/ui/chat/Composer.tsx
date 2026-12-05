@@ -22,8 +22,7 @@ import { platformCapabilities } from "@/platform/capabilities";
 import { useRealtimeVoiceOffered } from "@/shared/lib/realtime-voice-visibility";
 import { useT } from "@/shared/i18n";
 import type { InputKeyEvent } from "../../host/rune-jsx/props";
-import { derive, fontSize, mixOklch, useTokens } from "../theme";
-import { APP_TRACKING } from "../kit/compat";
+import { APP_TRACKING, derive, fontSize, mixOklch, useTokens, radius } from "../theme";
 import { ComposerContextRow } from "./ComposerContextRow";
 import { ComposerLeadRow } from "./ComposerLeadRow";
 import type { AssistantReplyPeekProps } from "./AssistantReplyPeek";
@@ -118,7 +117,7 @@ const useMentionMarks = (message: string, tokens: ReturnType<typeof useTokens>):
     if (!message || !message.includes("@")) return EMPTY_MARKS;
     const mentions = findDelegatedModelMentions(message);
     if (mentions.length === 0) return EMPTY_MARKS;
-    return mentions.map((mention) => ({ start: mention.start, end: mention.end, color: look.color, bg: look.bg, radius: 3, pad: 0, vpad: 0 }));
+    return mentions.map((mention) => ({ start: mention.start, end: mention.end, color: look.color, bg: look.bg, radius: radius.xs, pad: 0, vpad: 0 }));
   }, [look.bg, look.color, message]);
 };
 

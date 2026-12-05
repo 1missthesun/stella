@@ -4,9 +4,8 @@ import { useReducedMotion } from "@/shared/lib/interface-preferences";
 import type { VoiceRowState } from "@/features/chat/conversation-row-types";
 import { voiceSends } from "@/features/dictation/services/voice-sends";
 import { useT } from "@/shared/i18n";
-import { Icon, Icons } from "../kit";
-import { APP_TRACKING } from "../kit/compat";
-import { useTokens } from "../theme";
+import { Button, Icon, Icons } from "../kit";
+import { APP_TRACKING, useTokens, fontSize } from "../theme";
 import { useChatSurfaceLook } from "./chat-text";
 import { UserMessageBody } from "./UserMessageBody";
 
@@ -95,7 +94,7 @@ export function VoiceRetry({ id }: { id: string }) {
   );
 }
 
-const MARK_TEXT = { size: 12, lineHeight: 17.4, tracking: APP_TRACKING };
+const MARK_TEXT = { size: fontSize.sm, lineHeight: 17.4, tracking: APP_TRACKING };
 
 /** Under a failed dictation's bubble: what happened, and the way to let it go. */
 export function VoiceFailedMark({ id }: { id: string }) {
@@ -106,11 +105,9 @@ export function VoiceFailedMark({ id }: { id: string }) {
       <text {...MARK_TEXT} color={tokens.c.textMuted}>
         {t("features.dictation.voiceBubble.failed")}
       </text>
-      <box role="button" focusable cursor="pointer" onPress={() => voiceSends.dismiss(id)}>
-        <text {...MARK_TEXT} color={tokens.c.textMuted} hoverColor={tokens.c.foreground} underline>
-          {t("features.dictation.voiceBubble.remove")}
-        </text>
-      </box>
+      <Button variant="ghost" size="sm" onPress={() => voiceSends.dismiss(id)}>
+        {t("features.dictation.voiceBubble.remove")}
+      </Button>
     </row>
   );
 }

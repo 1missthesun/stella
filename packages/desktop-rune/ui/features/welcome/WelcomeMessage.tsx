@@ -8,7 +8,7 @@ import { Markdown } from "../../chat/Markdown";
 import { FilePillButton } from "../../chat/FilePills";
 import { ConnectPlanChoices } from "../connect-plan/ConnectPlanChoices";
 import { Icons } from "../../kit";
-import { derive, mixOklch, radius, useTokens } from "../../theme";
+import { derive, mixOklch, radius, useTokens, fontSize } from "../../theme";
 
 function useStarterLook() {
   const t = useTokens();
@@ -42,7 +42,7 @@ function GuideStarter({ prompt }: { prompt: string }) {
       cursor="pointer"
       onPress={() => window.dispatchEvent(new CustomEvent(STELLA_SEND_MESSAGE_EVENT, { detail: { text: prompt } }))}
     >
-      <text grow={1} minW={0} size={13} lineHeight={18} color={tokens.c.textStrong}>
+      <text grow={1} minW={0} size={fontSize.base} lineHeight={18} color={tokens.c.textStrong}>
         {prompt}
       </text>
       <icon svg={Icons.stella.ArrowUp.body} name={Icons.stella.ArrowUp.name} view={Icons.stella.ArrowUp.view} size={15} color={tokens.c.textWeak} />

@@ -10,7 +10,7 @@ import {
   stepDictationWaveform,
 } from "@stella/contracts/dictation-waveform";
 import { IconButton, Icons, withStroke } from "../kit";
-import { derive, mixOklch, useTokens } from "../theme";
+import { derive, mixOklch, useTokens, fontSize } from "../theme";
 import type { HostElement } from "../../host/reconciler";
 import type { VectorPath } from "../../host/rune-jsx/props";
 
@@ -48,7 +48,7 @@ export const DictationRecordingBar = memo(function DictationRecordingBar({ readL
     <col grow={1} minW={0} gap={7} py={1}>
       <row minW={0} minH={36} align="center" gap={8}>
         <DictationWaveform readLevel={readLevel} color={look.wave} />
-        <text shrink={false} px={4} size={12} features={TNUM} color={look.wave} role="status">
+        <text shrink={false} px={4} size={fontSize.sm} features={TNUM} color={look.wave} role="status">
           {formatElapsed(elapsedMs)}
         </text>
         {showControls ? (

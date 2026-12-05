@@ -19,7 +19,6 @@ import {
   type StellaReleaseNote,
   type StellaReleaseProduct,
 } from "@stella/contracts/stella-releases";
-import { DialogTitle, Press, T, tx } from "../../kit/compat";
 import { Icon, Icons, withStroke } from "../../kit";
 import { useLocale, useT } from "@/shared/i18n";
 import { useWhatsNewSelected, whatsNewDialog } from "@/features/whats-new/whats-new-store";
@@ -77,10 +76,11 @@ const Notes = memo(function Notes({ notes, variant }: { notes: readonly StellaRe
         return (
           <row key={index} {...s.whatsNewNote} role="listitem">
             <box {...(variant === "highlights" ? s.whatsNewDotHighlight : s.whatsNewDotMore)} />
-            <T {...text}>
-              {product ? <T {...s.whatsNewProduct}>{`${t(PRODUCT_LABEL[product])} `}</T> : null}
-              {noteText(note)}
-            </T>
+            {product ? (
+              <text {...text} spans={[{ t: `${t(PRODUCT_LABEL[product])} `, w: s.whatsNewProduct.weight as number, c: s.whatsNewProduct.color as string }, { t: noteText(note) }]} />
+            ) : (
+              <text {...text}>{noteText(note)}</text>
+            )}
           </row>
         );
       })}
@@ -242,8 +242,8 @@ const MoreNotes = memo(function MoreNotes({ notes }: { notes: readonly StellaRel
         {...s.whatsNewMoreToggle}
         onPress={() => setOpen((value) => !value)}
       >
-        <T {...s.whatsNewMoreTitle}>{t("shell.whatsNew.moreInRelease")}</T>
-        <T {...s.whatsNewMoreCount}>{String(notes.length)}</T>
+        <text {...s.whatsNewMoreTitle}>{t("shell.whatsNew.moreInRelease")}</text>
+        <text {...s.whatsNewMoreCount}>{String(notes.length)}</text>
         <box shrink={false} rotate={open ? Math.PI : 0} motion={{ dur: 0.2, bounce: 0 }}>
           <Icon icon={withStroke(Icons.stella.ChevronDown, 2)} size={13} color={s.whatsNewMoreCount.color} />
         </box>
@@ -274,8 +274,8 @@ const ReleaseEntry = memo(function ReleaseEntry({
   const time = releaseTimeLabel(release, locale);
   return (
     <col id={itemId(releaseKey(release))} w="full" {...s.whatsNewRelease}>
-      {time ? <T {...s.whatsNewReleaseTime}>{time}</T> : null}
-      <T w="full" {...s.whatsNewReleaseTitle}>{releaseHeadline(release)}</T>
+      {time ? <text {...s.whatsNewReleaseTime}>{time}</text> : null}
+      <text w="full" {...s.whatsNewReleaseTitle}>{releaseHeadline(release)}</text>
       {demos.map((demo) => (
         <ReleaseDemo key={`${releaseKey(release)}:${demo.id}`} demo={demo} />
       ))}
@@ -299,21 +299,23 @@ const DayRailRow = memo(function DayRailRow({
   const titles = cachedDayTitles(day);
   const handlePress = useCallback(() => whatsNewDialog.select(day.key), [day.key]);
   return (
-    <Press
+    <row
       id={dayId(day.key)}
       role="tab"
       selected={active}
       label={`${date}: ${titles}`}
-      tabIndex={active ? 0 : -1}
+      focusable
+      hoverGroup
+      align="center"
       {...s.whatsNewItem}
       {...(active ? s.whatsNewItemActive : null)}
       onPress={handlePress}
     >
       <col w="full" gap={2}>
-        <T w="full" {...tx(s.whatsNewItem, active ? s.whatsNewItemActive : null)} {...s.whatsNewItemTitle}>{date}</T>
-        <T w="full" {...s.whatsNewItemDate} {...(active ? s.whatsNewItemDateActive : null)}>{titles}</T>
+        <text w="full" {...s.whatsNewItemTitle} {...(active ? s.whatsNewItemTitleActive : null)}>{date}</text>
+        <text w="full" {...s.whatsNewItemDate} {...(active ? s.whatsNewItemDateActive : null)}>{titles}</text>
       </col>
-    </Press>
+    </row>
   );
 });
 
@@ -408,7 +410,7 @@ export const ReleaseHistory = () => {
   return (
     <row {...s.whatsNew}>
       <col {...s.whatsNewRail} role="navigation" label={t("shell.whatsNew.releases")}>
-        <DialogTitle {...s.whatsNewTitle}>{t("shell.whatsNew.title")}</DialogTitle>
+        <text {...s.whatsNewTitle}>{t("shell.whatsNew.title")}</text>
         <col id={LIST_ID} w="full" {...s.whatsNewList} role="tablist" keys={LIST_KEYS} onKey={({ key }) => move(key)}>
           {visibleDays.map((day) => (
             <DayRailRow key={day.key} day={day} locale={locale} active={day.key === selectedKey} />
@@ -418,7 +420,7 @@ export const ReleaseHistory = () => {
       <col id={PANE_ID} role="tabpanel" {...s.whatsNewPane}>
         {selected ? (
           <col {...s.whatsNewDetail}>
-            <T w="full" {...s.whatsNewDayTitle}>{selectedDayTitle}</T>
+            <text w="full" {...s.whatsNewDayTitle}>{selectedDayTitle}</text>
             {selected.releases.map((release, index) => (
               <col key={releaseKey(release)} w="full">
                 {index > 0 ? <box {...s.whatsNewDivider} /> : null}

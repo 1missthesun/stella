@@ -4,7 +4,7 @@ import { planUsageDialog } from "@/global/billing/plan-usage-dialog-store";
 import { isWebsiteHost } from "@/platform/capabilities";
 import { presentComposerNotice } from "@/features/chat/composer-notice-store";
 import { translateNow } from "@/shared/i18n/active-translator";
-import type { ToastOptions } from "@/kit/compat";
+import type { ToastOptions } from "@/kit";
 import { classifyStellaProviderError } from "@/features/chat/streaming/stella-provider-error-classifier";
 import type { ConnectPlanNoticeState, ConnectPlanReason } from "./connect-plan-types";
 

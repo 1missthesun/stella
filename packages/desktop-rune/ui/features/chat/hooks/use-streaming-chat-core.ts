@@ -20,7 +20,7 @@ import { useLocalAgentStream } from "../streaming/use-local-agent-stream";
 import { acceptedUserMessageIds } from "../lib/accepted-user-message-ids";
 import { onPiChatEvents } from "@/features/chat/pi/pi-chat-store";
 import { desktopSendOutbox } from "@/features/chat/pi/desktop-send-outbox";
-import { showToast } from "@/kit/compat";
+import { showToast } from "@/kit";
 import {
   clearHeldSend,
   dismissHeldSendNotice,

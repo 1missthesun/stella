@@ -28,7 +28,7 @@ import { STARTER_CHIPS_AVAILABLE, StarterChips } from "@/features/welcome/Starte
 import { useLookState } from "../looks/store";
 import { TryOnRow } from "../looks/TryOnPill";
 import { Icon, Icons, withStroke } from "../kit";
-import { derive, mix, useTokens } from "../theme";
+import { derive, mix, useTokens, radius } from "../theme";
 import { TimelineEndClearanceContext, UnderGlassContext, type LegendContentStyle } from "./ChatTimeline";
 import { CHAT_GLIDE } from "./glide";
 import { SHELL_TOPBAR_HEIGHT } from "../shell/metrics";
@@ -238,7 +238,7 @@ const ChatScrollbar = memo(function ChatScrollbar({ bind, onDrag }: { bind: (han
           absolute={{ top: t.top, right: wide ? 1 : 2 }}
           w={wide ? 8 : 6}
           h={t.height}
-          radius={999}
+          radius={radius.full}
           fill={dragging ? look.active : look.rest}
           opacity={t.visible || wide ? 1 : 0}
           motion={SCROLLBAR_MOTION}

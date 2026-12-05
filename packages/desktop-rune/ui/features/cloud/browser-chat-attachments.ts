@@ -18,6 +18,7 @@ import {
   retryIdempotent,
   transferBudgetMs,
 } from "@stella/contracts/request-deadline";
+import { fixed } from "@/theme";
 
 export const BROWSER_ATTACHMENT_MAX_FILES = 10;
 const BROWSER_IMAGE_SOURCE_MAX_BYTES = 100 * 1024 * 1024;
@@ -263,7 +264,7 @@ export const fitBrowserChatImage = async (file: File): Promise<File> => {
       const context = canvas.getContext("2d");
       if (!context) throw new Error("Image resizing isn’t available.");
       if (output === "image/jpeg") {
-        context.fillStyle = "#fff";
+        context.fillStyle = fixed.white;
         context.fillRect(0, 0, canvas.width, canvas.height);
       }
       context.imageSmoothingQuality = "high";

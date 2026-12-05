@@ -1,9 +1,8 @@
 import { useEffect, useState } from "react";
 import type { MemoryPreference, MemorySyncFile } from "@stella/contracts/backend/home";
 import { useT } from "@/shared/i18n";
-import { APP_TRACKING } from "../kit/compat";
 import { CHAT_TEXT_COMPACT, Dialog, DialogBody, DialogCloseButton, DialogHeader, DialogTitle, EmptyState, Icon, Icons, Markdown, Switch } from "../kit";
-import { font, fontSize, look, radius, useTokens } from "../theme";
+import { APP_TRACKING, font, fontSize, look, radius, useTokens } from "../theme";
 
 /** Another computer's store, reached through one of its chats. */
 const ownerOf = (conversationId: string) => globalThis.stella?.host?.p2p?.conversations.owner(conversationId)?.client ?? null;
@@ -122,7 +121,7 @@ export function ComputerMemoryDialog({ conversationId, name, onClose }: { conver
                         onPress={() => expand(file.path)}
                       >
                         <Icon icon={expanded ? Icons.stella.ChevronDown : Icons.stella.ChevronRight} size={14} color={tokens.c.textWeak} />
-                        <text grow={1} shrink minW={0} size={13} tracking={APP_TRACKING} color={tokens.c.textBase} nowrap truncate>
+                        <text grow={1} shrink minW={0} size={fontSize.base} tracking={APP_TRACKING} color={tokens.c.textBase} nowrap truncate>
                           {fileLabel(file.path)}
                         </text>
                       </row>

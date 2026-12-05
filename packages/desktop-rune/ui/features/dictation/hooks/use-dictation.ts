@@ -33,7 +33,7 @@ import {
   requestDictationKey,
 } from "@/chat/DictationKeyDialog";
 import { isMicrophoneEnabled } from "@/features/voice/services/shared-microphone";
-import { showToast } from "@/kit/compat";
+import { showToast } from "@/kit";
 import { SIGN_IN_TOAST_ACTION } from "@/shared/lib/auth-cta";
 import { presentComposerNotice } from "@/features/chat/composer-notice-store";
 import { useT } from "@/shared/i18n";

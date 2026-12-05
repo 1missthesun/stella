@@ -24,7 +24,7 @@ import {
   type MapCamera,
 } from "@stella/views/map";
 import { Icon, Icons } from "../kit";
-import { fontSize, look, mix, radius as radii, useTokens } from "../theme";
+import { fontSize, look, mix, radius as radii, useTokens, fixed } from "../theme";
 import type { SurfacePointer, SurfaceWheel } from "../rune";
 import { iconNamed, type Paint } from "./ViewRenderer";
 
@@ -85,11 +85,11 @@ const MapMarkersLayer = memo(function MapMarkersLayer({
           {...(markerPress ? { onPress: () => markerPress(m.index), cursor: "pointer" as const } : {})}
           {...(m.label && !m.showLabel ? { title: m.label } : {})}
         >
-          <box w={m.size} h={m.size} radius={m.size / 2} fill={m.color} border={ring} borderWidth={2} shadows={shadowSm} center>
-            {m.icon ? <Icon icon={m.icon} size={m.size * 0.55} color="#ffffff" /> : null}
+          <box w={m.size} h={m.size} radius={radii.full} fill={m.color} border={ring} borderWidth={2} shadows={shadowSm} center>
+            {m.icon ? <Icon icon={m.icon} size={m.size * 0.55} color={fixed.white} /> : null}
           </box>
           {m.showLabel ? (
-            <col px={6} py={2} radius={6} fill={labelFill} shadows={shadowSm}>
+            <col px={6} py={2} radius={radii.sm} fill={labelFill} shadows={shadowSm}>
               <text {...LABEL} weight={m.chosen ? 600 : 500} color={foreground} nowrap>
                 {m.label}
               </text>
@@ -189,11 +189,11 @@ export function ViewMap({ id, p, paint, fire, tiles: withTiles = true }: { id: s
   const width = typeof p.width === "number" || p.width === "full" || (typeof p.width === "string" && /%$/u.test(p.width)) ? (p.width as number | "full") : "full";
   const accent = t.c.interactive;
   const routeColor = paint(p.routeColor) ?? accent;
-  const ring = t.dark ? "#0d0f12" : "#ffffff";
+  const ring = t.c.background;
   // Hoist OKLCH theme mixes once per theme instead of per-marker on every pan frame.
   const mapColors = useMemo(
     () => ({
-      youHalo: mix("#2f80ed", 22, "transparent"),
+      youHalo: mix(accent, 22, "transparent"),
       labelFill: mix(t.c.background, 88, "transparent"),
       ctrlFill: mix(t.c.background, 92, "transparent"),
       ctrlHover: mix(t.c.foreground, 6, "transparent"),
@@ -390,8 +390,8 @@ export function ViewMap({ id, p, paint, fire, tiles: withTiles = true }: { id: s
         ? (() => {
             const at = mapPoint(cam, w, h, you);
             return (
-              <box absolute={{ left: at.x - 14, top: at.y - 14 }} w={28} h={28} radius={14} fill={mapColors.youHalo} center inert>
-                <box w={14} h={14} radius={7} fill="#2f80ed" border={ring} borderWidth={2.5} shadows={t.shadow.sm} />
+              <box absolute={{ left: at.x - 14, top: at.y - 14 }} w={28} h={28} radius={radii.full} fill={mapColors.youHalo} center inert>
+                <box w={14} h={14} radius={radii.full} fill={accent} border={ring} borderWidth={2.5} shadows={t.shadow.sm} />
               </box>
             );
           })()
@@ -409,7 +409,7 @@ export function ViewMap({ id, p, paint, fire, tiles: withTiles = true }: { id: s
           />
         </box>
       ) : null}
-      <col absolute={{ right: 8, top: 8 }} raise={3} radius={8} fill={mapColors.ctrlFill} border={t.c.border} shadows={t.shadow.sm} clip={8}>
+      <col absolute={{ right: 8, top: 8 }} raise={3} radius={radii.md} fill={mapColors.ctrlFill} border={t.c.border} shadows={t.shadow.sm} clip={radii.md}>
         <box id={`${id}-zoom-in`} w={28} h={28} center cursor="pointer" hoverFill={mapColors.ctrlHover} role="button" label="Zoom in" onPress={() => zoomBy(1)}>
           <Icon icon={Icons.stella.Plus} size={14} color={t.c.foreground} />
         </box>
@@ -419,7 +419,7 @@ export function ViewMap({ id, p, paint, fire, tiles: withTiles = true }: { id: s
         </box>
       </col>
       {withTiles ? <col absolute={{ right: 0, bottom: 0 }} raise={3} px={5} py={1} corners={[4, 0, 0, 0]} fill={mapColors.attrFill} inert>
-        <text size={9} lineHeight={12} color={t.c.textWeak} nowrap>
+        <text size={fontSize["2xs"]} lineHeight={12} color={t.c.textWeak} nowrap>
           {MAP_ATTRIBUTION}
         </text>
       </col> : null}

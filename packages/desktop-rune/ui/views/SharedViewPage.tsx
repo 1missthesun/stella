@@ -6,7 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ViewSnapshot } from "@stella/views/session";
 import { useT } from "@/shared/i18n";
 import { Button, IconButton, Icons, StellaMark } from "../kit";
-import { font, fontSize, look, mix, ThemeScope, useTokens } from "../theme";
+import { font, fontSize, look, mix, ThemeScope, useTokens, radius } from "../theme";
 import { ViewRoot } from "./ViewRenderer";
 
 const FOOTER = look(fontSize.xs, 400);
@@ -107,7 +107,7 @@ function SharedView({ filePath, title, isPrivate }: { filePath: string; title: s
           {snapshot?.tree ? <ViewRoot tree={snapshot.tree} dispatch={dispatch} scope="shared-view" onSize={onSize} subscribeCanvas={subscribeCanvas} /> : null}
         </col>
         {problem ? (
-          <row role="alert" shrink={false} mx={20} px={12} py={8} gap={8} align="start" radius={10} fill={mix(tk.c.destructive, 8, tk.c.background)} border={mix(tk.c.destructive, 30, tk.c.background)}>
+          <row role="alert" shrink={false} mx={20} px={12} py={8} gap={8} align="start" radius={radius.lg} fill={mix(tk.c.destructive, 8, tk.c.background)} border={mix(tk.c.destructive, 30, tk.c.background)}>
             <text {...PROBLEM} color={tk.c.foreground} grow={1} selectable maxLines={6} truncate>
               {problem.message}
             </text>

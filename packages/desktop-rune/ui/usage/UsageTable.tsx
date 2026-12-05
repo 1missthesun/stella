@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { T, useTextBase } from "../kit/compat";
+import type { TextProps } from "../rune";
 import { useUsage } from "./usage.styles";
 
 export type UsageColumn = { head: string; end?: boolean; cells: ReactNode[] };
@@ -12,7 +12,6 @@ const EMPTY_WIDTHS: (number | undefined)[] = [];
  */
 export function UsageTable({ columns, rows, rowContentH, measureKey = "" }: { columns: UsageColumn[]; rows: number; rowContentH: number; measureKey?: string }) {
   const s = useUsage();
-  const lh = useTextBase().lh;
   const colCount = columns.length;
   const columnHeadsKey = columns.map((column) => column.head).join("\0");
   const effectiveKey = `${measureKey}|${rows}|${columnHeadsKey}`;
@@ -40,7 +39,7 @@ export function UsageTable({ columns, rows, rowContentH, measureKey = "" }: { co
   }
 
   const widths = measured.key === effectiveKey ? measured.widths : EMPTY_WIDTHS;
-  const headH = (s.usageTableHead.size as number) * lh + 20.5;
+  const headH = (s.usageTableHeadText.lineHeight as number) + 20.5;
   const rowH = (last: boolean) => rowContentH + (last ? 20.5 : 21);
 
   const measure = useCallback(
@@ -94,7 +93,7 @@ export function UsageTable({ columns, rows, rowContentH, measureKey = "" }: { co
               align={column.end ? "end" : "start"}
             >
               <col h={headH} {...s.usageTableHead} {...edge} align={column.end ? "end" : "start"}>
-                <T {...s.usageTableHead} px={0}>{column.head}</T>
+                <text {...s.usageTableHeadText}>{column.head}</text>
               </col>
               {column.cells.map((cell, row) => (
                 <col key={row} h={rowH(row === rows - 1)} {...s.usageTableCell} {...edge} align={column.end ? "end" : "start"}>
@@ -110,12 +109,12 @@ export function UsageTable({ columns, rows, rowContentH, measureKey = "" }: { co
 }
 
 /** A table cell's plain text: the table's tabular figures. */
-export function UsageCellText({ children, ...style }: { children: ReactNode } & Parameters<typeof T>[0]) {
+export function UsageCellText({ children, ...style }: { children: string | number } & Omit<TextProps, "children">) {
   const s = useUsage();
   return (
-    <T size={s.usageTableCell.size} features={s.usageTableCell.features} nowrap {...style}>
-      {children}
-    </T>
+    <text {...s.usageTableCellText} {...style}>
+      {String(children)}
+    </text>
   );
 }
 
@@ -126,8 +125,8 @@ export function UsagePanel({ title, description, afterSummary = false, children 
     <col {...s.usagePanel} {...(afterSummary ? s.usagePanelAfterSummary : null)}>
       <row {...s.usagePanelHeading}>
         <col shrink minW={0}>
-          <T role="heading" {...s.usagePanelTitle}>{title}</T>
-          {description ? <T {...s.usagePanelDescription}>{description}</T> : null}
+          <text role="heading" {...s.usagePanelTitle}>{title}</text>
+          {description ? <text {...s.usagePanelDescription}>{description}</text> : null}
         </col>
       </row>
       {children}

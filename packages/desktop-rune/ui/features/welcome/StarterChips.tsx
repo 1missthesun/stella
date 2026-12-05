@@ -7,7 +7,7 @@ import { useT } from "@/shared/i18n";
 import { Icon, Icons, type IconData } from "../../kit";
 import { preloadFirstLook, startTryOn } from "../../looks/store";
 import { TRY_ON_MATCH } from "../../looks/TryOnPill";
-import { derive, mixOklch, radius, useTokens } from "../../theme";
+import { derive, mixOklch, radius, useTokens, fontSize } from "../../theme";
 
 /**
  * Three starts over the composer of a chat the user hasn't written in yet. Each is something a
@@ -78,7 +78,7 @@ export const StarterChips = memo(function StarterChips({ conversationId }: { con
               onPress={() => sendStarter(t(`app.chat.starters.${starter.id}.prompt`))}
             >
               <Icon icon={starter.icon} size={14} strokeWidth={1.75} color={tokens.c.textWeak} hoverColor={tokens.c.textStrong} />
-              <text size={13} lineHeight={17} weight={500} color={tokens.c.textBase} hoverColor={tokens.c.textStrong} nowrap>
+              <text size={fontSize.base} lineHeight={17} weight={500} color={tokens.c.textBase} hoverColor={tokens.c.textStrong} nowrap>
                 {label}
               </text>
             </Surface>
@@ -110,7 +110,7 @@ export const StarterChips = memo(function StarterChips({ conversationId }: { con
           onPress={() => void startTryOn()}
         >
           <Icon icon={Icons.stella.Palette} size={14} strokeWidth={1.75} color={tokens.c.textWeak} hoverColor={tokens.c.textStrong} />
-          <text size={13} lineHeight={17} weight={500} color={tokens.c.textBase} hoverColor={tokens.c.textStrong} nowrap>
+          <text size={fontSize.base} lineHeight={17} weight={500} color={tokens.c.textBase} hoverColor={tokens.c.textStrong} nowrap>
             {lookLabel}
           </text>
         </Surface>

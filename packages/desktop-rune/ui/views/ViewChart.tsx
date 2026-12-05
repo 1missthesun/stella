@@ -61,7 +61,7 @@ function Tip({ t, title, rows, x, y, width }: { t: Tokens; title: string; rows: 
       <text {...TIP} weight={600} color={t.c.foreground} nowrap>{title}</text>
       {rows.map((r) => (
         <row key={r.name} gap={6} align="center">
-          <box w={7} h={7} radius={4} fill={r.color} />
+          <box w={7} h={7} radius={radii.full} fill={r.color} />
           {rows.length > 1 ? <text {...TIP} weight={400} color={t.c.textWeak} nowrap>{r.name}</text> : null}
           <text {...TIP} color={t.c.foreground} nowrap>{r.value}</text>
         </row>
@@ -134,7 +134,7 @@ export function ViewChart({ p, paint }: { p: Record<string, unknown>; paint: Pai
           <row gap={12} wrap>
             {series.map((s, i) => (
               <row key={s} gap={6} align="center">
-                <box w={8} h={8} radius={4} fill={colors[i % colors.length]} />
+                <box w={8} h={8} radius={radii.full} fill={colors[i % colors.length]} />
                 <text {...LABEL} color={t.c.textWeak}>{s}</text>
               </row>
             ))}
@@ -352,7 +352,7 @@ export function ViewChart({ p, paint }: { p: Record<string, unknown>; paint: Pai
         <col gap={6} grow={1}>
           {data.map((row, i) => (
             <row key={i} gap={8} align="center">
-              <box w={8} h={8} radius={4} fill={colors[i % colors.length]} />
+              <box w={8} h={8} radius={radii.full} fill={colors[i % colors.length]} />
               <text {...LABEL} size={fontSize.sm} color={t.c.foreground} grow={1}>{String(row[xKey] ?? "")}</text>
               <text {...LABEL} size={fontSize.sm} color={t.c.textWeak}>{`${Math.round((Math.max(0, num(row[key])) / total) * 100)}%`}</text>
             </row>

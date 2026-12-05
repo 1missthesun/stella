@@ -16,11 +16,10 @@ import { useAntigravity } from "@/features/antigravity/use-antigravity";
 import { buildRecentModelRows, createKnownModelIdPredicate, readRecentModels, recordRecentModel } from "@/global/settings/lib/recent-models";
 import { modelBlockedAt, planOfModel, useModelDestination } from "@/features/execution-placement/use-model-destination";
 import { enginePlaceBadge } from "@/global/execution-placement/EnginePlace";
-import { showToast } from "@/kit/compat";
 import { useT } from "@/shared/i18n";
-import { APP_TRACKING, BODY_TEXT, BrandIcon, Popover, PopoverContent, PopoverTrigger } from "../kit/compat";
-import { Icon, Icons } from "../kit";
-import { derive, fontSize, look, mixOklch, radius, useTokens } from "../theme";
+import { showToast, BrandIcon, Icon, Icons, Popover } from "../kit";
+import { APP_TRACKING, derive, fontSize, look, mixOklch, radius, useTokens } from "../theme";
+import { systemFontFamily } from "../theme/system-font";
 import { panelSurface } from "./surfaces";
 import { modelPreferences } from "../settings/model-preferences";
 
@@ -29,7 +28,8 @@ type RecentRow = ReturnType<typeof buildRecentModelRows>[number];
 
 const ASSISTANT_AGENT_KEYS = ["orchestrator", "general"];
 const NO_EXCLUDED_IDS = new Set<string>();
-const XS_MEDIUM = look(fontSize.xs, 500, { em: BODY_TEXT.em, lh: BODY_TEXT.lh, family: BODY_TEXT.family });
+/** Popover text: the system face at line-height 1.5, no tracking. */
+const XS_MEDIUM = look(fontSize.xs, 500, { em: 0, lh: 1.5, family: systemFontFamily() });
 const TRIGGER_LABEL = { ...look(fontSize.xs, 400), tracking: APP_TRACKING };
 const TRIGGER_MAX_W = 180;
 const POPOVER_W = 292;
@@ -161,9 +161,20 @@ export const MiniModelPicker = memo(function MiniModelPicker() {
   const triggerBrand = isStellaPlanModel ? "stella" : getModelBrandKey(currentId || defaultModelId, modelProvidersById);
 
   return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
+    <Popover
+      id="chat-mini-model-picker"
+      open={open}
+      onOpenChange={setOpen}
+      side="top"
+      align="end"
+      sideOffset={8}
+      width={POPOVER_W}
+      pad={6 + 1}
+      label={t("app.chat.miniModelPicker.popoverLabel")}
+      trigger={({ id, toggle }) => (
         <row
+          id={id}
+          onPress={toggle}
           role="button"
           label={t("app.chat.miniModelPicker.triggerLabel", { model: triggerLabel })}
           title={triggerLabel}
@@ -191,7 +202,8 @@ export const MiniModelPicker = memo(function MiniModelPicker() {
             {triggerLabel}
           </text>
         </row>
-      </PopoverTrigger>
+      )}
+    >
       {open ? (
         <MiniModelPickerPopoverBody
           preferences={preferences}
@@ -304,7 +316,7 @@ function MiniModelPickerPopoverBody({
   const reasoningDisabled = !preferences || pending;
 
   return (
-    <PopoverContent side="top" align="end" sideOffset={8} aria-label={t("app.chat.miniModelPicker.popoverLabel")} w={POPOVER_W} minW={0} maxW={POPOVER_W} pad={6 + 1}>
+    <>
       {!isStellaPlanModel && reasoningEffortOptions.length > 0 ? (
         <row w="full" align="center" gap={6} py={2} px={4}>
           <Icon icon={Icons.stella.Lightbulb} size={14} strokeWidth={1.75} color={c.textWeak} />
@@ -371,7 +383,7 @@ function MiniModelPickerPopoverBody({
       <col w="full" mt={5} pt={5 + 1} borderSides={[1, 0, 0, 0]} border={c.borderWeak} align="stretch">
         <ModelRow label={t("app.chat.miniModelPicker.moreModels")} more onPress={handleOpenFullPicker} />
       </col>
-    </PopoverContent>
+    </>
   );
 }
 

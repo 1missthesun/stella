@@ -7,9 +7,9 @@ import type { IndexedView } from "@stella/contracts/backend/view-index";
 import { backendClient } from "@/platform/backend/backend-client";
 import { contextMenu } from "@/platform/context-menu";
 import { translateNow, useT } from "@/shared/i18n";
-import { showToast } from "@/kit/compat";
-import { Icon, IconButton, Icons, type IconData } from "../kit";
-import { Press, T, tx } from "../kit/compat";
+import { showToast, Icon, IconButton, Icons, type IconData } from "../kit";
+import { useTokens } from "../theme";
+import { useAppsText } from "./apps-text.styles";
 import { useAppsSection } from "../global/shared/apps-section.styles";
 import { iconNamed, useViewIcon } from "../views/ViewRenderer";
 import { LibraryRows } from "./LibraryRows";
@@ -34,8 +34,8 @@ type AppsStyles = ReturnType<typeof useAppsSection>;
 const ViewCard = memo(function ViewCard({
   view,
   s,
-  cardText,
   labelText,
+  focusRing,
   isApp,
   moveIcon,
   moveLabel,
@@ -43,8 +43,8 @@ const ViewCard = memo(function ViewCard({
 }: {
   view: IndexedView;
   s: AppsStyles;
-  cardText: ReturnType<typeof tx>;
-  labelText: ReturnType<typeof tx>;
+  labelText: ReturnType<typeof useAppsText>["cardLabel"];
+  focusRing: { width: number; offset: number; color: string };
   isApp: boolean;
   moveIcon: IconData;
   moveLabel: string;
@@ -69,12 +69,10 @@ const ViewCard = memo(function ViewCard({
   );
   return (
     <row {...s.appsSectionCard} onHover={setHovered} onContextMenu={onContextMenu}>
-      <Press id={`apps-view-${key}`} text={cardText} {...s.appsSectionCardOpen} label={view.title} title={view.conversationTitle ?? undefined} onPress={handleOpen}>
+      <row id={`apps-view-${key}`} role="button" focusable focusRing={focusRing} {...s.appsSectionCardOpen} label={view.title} title={view.conversationTitle ?? undefined} onPress={handleOpen}>
         <Icon icon={icon} size={16} strokeWidth={1.7} color={s.appsSectionCardIcon.color} />
-        <T {...labelText} {...s.appsSectionCardLabel}>
-          {view.title}
-        </T>
-      </Press>
+        <text {...labelText}>{view.title}</text>
+      </row>
       <box {...s.appsSectionCardAction} opacity={hovered ? 1 : 0} motion={{ dur: 0.12 }}>
         <IconButton id={`apps-view-move-${key}`} icon={moveIcon} label={moveLabel} size="sm" onPress={handleMove} />
       </box>
@@ -93,8 +91,9 @@ export function ViewsLibrary({ views }: { views: readonly IndexedView[] }) {
   const removeIcon = minusFromCatalog ?? Icons.stella.Minus;
   const addLabel = t("app.apps.addToApps");
   const removeLabel = t("app.apps.removeView");
-  const cardText = useMemo(() => tx(s.appsSectionCard), [s.appsSectionCard]);
-  const labelText = useMemo(() => tx(s.appsSectionCard, s.appsSectionCardOpen), [s.appsSectionCard, s.appsSectionCardOpen]);
+  const labelText = useAppsText().cardLabel;
+  const ring = useTokens().c.ring;
+  const focusRing = useMemo(() => ({ width: 2, offset: 2, color: ring }), [ring]);
   const cards = useMemo(
     () =>
       views.map((view) => {
@@ -104,8 +103,8 @@ export function ViewsLibrary({ views }: { views: readonly IndexedView[] }) {
             key={view.id}
             view={view}
             s={s}
-            cardText={cardText}
             labelText={labelText}
+            focusRing={focusRing}
             isApp={isApp}
             moveIcon={isApp ? removeIcon : addIcon}
             moveLabel={isApp ? removeLabel : addLabel}
@@ -113,7 +112,7 @@ export function ViewsLibrary({ views }: { views: readonly IndexedView[] }) {
           />
         );
       }),
-    [views, s, cardText, labelText, addIcon, removeIcon, addLabel, removeLabel, catalogReady],
+    [views, s, labelText, focusRing, addIcon, removeIcon, addLabel, removeLabel, catalogReady],
   );
   if (views.length === 0) return null;
   return (

@@ -6,13 +6,16 @@ import { Icon, Icons } from "../kit";
 import { AttachmentTileRow, type AttachmentTileItem } from "./AttachmentTiles";
 import { FileAttachmentChip, ImageAttachmentChip } from "./ComposerContextChips";
 import { UploadFailedMark } from "./SendFailureMarks";
+import { radius, fixed } from "@/theme";
+
+const PLAY_FILL = fixed.shade(0.45);
 
 /** Round play mark over a video's poster frame. */
 function PlayBadge() {
   return (
     <box absolute={{ left: 0, top: 0, right: 0, bottom: 0 }} center inert>
-      <box w={22} h={22} radius={11} fill="rgba(0,0,0,0.45)" center>
-        <Icon icon={Icons.stella.Play} size={11} color="#ffffff" />
+      <box w={22} h={22} radius={radius.full} fill={PLAY_FILL} center>
+        <Icon icon={Icons.stella.Play} size={11} color={fixed.white} />
       </box>
     </box>
   );

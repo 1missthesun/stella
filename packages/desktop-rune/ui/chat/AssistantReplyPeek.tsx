@@ -1,8 +1,7 @@
 import { useT } from "@/shared/i18n";
 import { Icon, Icons, withStroke } from "../kit";
-import { APP_TRACKING } from "../kit/compat";
 import { chromeGlass, GlassSheen } from "../shell/glass";
-import { derive, fontSize, mixOklch, useTokens } from "../theme";
+import { APP_TRACKING, derive, fontSize, mixOklch, useTokens } from "../theme";
 
 export type AssistantReplyPeekProps = { text: string; onJumpToBottom: () => void; onDismiss: () => void };
 

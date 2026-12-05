@@ -10,7 +10,9 @@ import type { PhoneInsets } from "./insets";
 // The phone's one kit: its colours (the theme's tokens under packages/mobile's names), its text
 // styles, and every shared part its drawers, pages, sheets and onboarding are built from. Buttons
 // are pills: PrimaryButton (50 tall, full width) and Button (compact, in cards and rows). One
-// Segmented, one back control (BackButton, a round glass ‹) and one close (CloseButton, ×).
+// Segmented (short mode switches), one WordPicker (words with a dot: filters, Thinking), one boxed
+// Field (a rounded rectangle, never a pill), one back control (BackButton, a round glass ‹) and one
+// close (CloseButton, ×).
 
 // ── Colours ─────────────────────────────────────────────────────────────────────────────────────
 
@@ -201,8 +203,20 @@ const BUTTON_SIZES = {
   lg: { h: 50, px: 22, gap: 8, icon: 17, text: rt(fontSize.xl, 600, -0.2) },
 } as const;
 
-function buttonColors(t: Tokens, variant: ButtonVariant) {
+/**
+ * A primary action that can't be taken yet: a neutral grey pill with grey ink, not the blue washed
+ * out (which reads as a lighter blue button). The composers' send circles use it too.
+ */
+export function disabledPrimary(t: Tokens) {
+  return derive(t, "rn-disabled-primary", (t) => ({ fill: alpha(t.c.textStrong, t.dark ? 0.12 : 0.08), text: alpha(t.c.textStrong, t.dark ? 0.38 : 0.34) }));
+}
+
+function buttonColors(t: Tokens, variant: ButtonVariant, disabled = false) {
   const c = rnColors(t);
+  if (variant === "primary" && disabled) {
+    const d = disabledPrimary(t);
+    return { fill: d.fill, press: undefined, text: d.text };
+  }
   if (variant === "primary") return { fill: c.accent, press: mix(c.accent, 86, t.dark ? "#ffffff" : "#000000"), text: c.accentForeground };
   if (variant === "apple") return appleColors(t.dark);
   if (variant === "secondary") return { fill: c.pill, press: alpha(c.text, t.dark ? 0.18 : 0.12), text: c.text };
@@ -211,7 +225,8 @@ function buttonColors(t: Tokens, variant: ButtonVariant) {
 
 /**
  * The phone's button: a pill. `primary` is the screen's one blue action, `secondary` a quiet grey
- * pill beside or under it, `ghost` text on nothing until pressed. Disabled is the same look at 45 %;
+ * pill beside or under it, `ghost` text on nothing until pressed. Disabled is the same look at 45 %
+ * (a disabled primary is a neutral grey pill instead: see disabledPrimary);
  * busy swaps the label's icon (or the label, without one) for a spinner, holding the width.
  */
 export function Button({
@@ -247,8 +262,9 @@ export function Button({
 }) {
   const t = useTokens();
   const s = BUTTON_SIZES[size];
-  const k = buttonColors(t, variant);
-  const ink = color ?? k.text;
+  const k = buttonColors(t, variant, disabled);
+  const greyPrimary = variant === "primary" && disabled;
+  const ink = greyPrimary ? k.text : (color ?? k.text);
   const off = disabled || busy;
   return (
     <row
@@ -270,7 +286,7 @@ export function Button({
       radius={radius.full}
       fill={k.fill}
       pressFill={off ? undefined : k.press}
-      opacity={disabled ? DISABLED : 1}
+      opacity={disabled && !greyPrimary ? DISABLED : 1}
       pressScale={0.97}
       onPress={off ? undefined : onPress}
     >
@@ -379,6 +395,7 @@ function segmentedLook(t: Tokens) {
 /**
  * The phone's one segmented control (the desktop's Segmented at phone sizes): a grey track and the
  * chosen segment on a raised thumb that slides between them. `w="full"` shares the width evenly.
+ * Disabled keeps its track and thumb and dims only the words.
  */
 export function Segmented<T extends string>({
   id,
@@ -407,7 +424,7 @@ export function Segmented<T extends string>({
   const l = segmentedLook(t);
   const stretch = w === "full";
   return (
-    <row id={id} role={role} label={label} w={stretch ? "full" : undefined} selfAlign={stretch ? undefined : "start"} h={s.h} pad={2} gap={0} align="center" shrink={false} radius={radius.full} fill={l.track} opacity={disabled ? DISABLED : 1}>
+    <row id={id} role={role} label={label} w={stretch ? "full" : undefined} selfAlign={stretch ? undefined : "start"} h={s.h} pad={2} gap={0} align="center" shrink={false} radius={radius.full} fill={l.track}>
       {options.map((o) => {
         const on = o.value === value;
         return (
@@ -427,7 +444,7 @@ export function Segmented<T extends string>({
             onPress={disabled || on ? undefined : () => onChange(o.value)}
           >
             {on ? <box absolute={{ left: 0, top: 0, right: 0, bottom: 0 }} radius={radius.full} fill={l.thumb} shadows={l.shadows} matched={`${id}-thumb`} matchedInPlace motion={{ dur: 0.3, bounce: 0.14 }} inert /> : null}
-            <text {...s.text} color={on ? l.selected : l.text} maxLines={1}>
+            <text {...s.text} color={on ? l.selected : l.text} opacity={disabled ? DISABLED : 1} maxLines={1}>
               {o.label}
             </text>
           </box>
@@ -437,10 +454,179 @@ export function Segmented<T extends string>({
   );
 }
 
+// ── WordPicker ──────────────────────────────────────────────────────────────────────────────────
+
+const WORD_SIZES = {
+  /** Inside a card (the onboarding demo's chapters). */
+  sm: { text: rt(fontSize.lg, 600, -0.2), gap: 18 },
+  md: { text: rt(fontSize.xl, 600, -0.3), gap: 22 },
+} as const;
+const WORD_DOT = 5;
+
+/**
+ * The phone's word picker: the choices as words, the chosen one at full strength with a small
+ * accent dot under it that slides to the next pick. For a value with more than three choices or
+ * a filter (Files' types, Thinking); a short two- or three-way mode switch is a Segmented.
+ * `spread` shares the row's width between the words; otherwise they sit side by side.
+ */
+export function WordPicker<T extends string>({
+  id,
+  label,
+  options,
+  value,
+  onChange,
+  spread = false,
+  size = "md",
+  role = "radiogroup",
+}: {
+  id: string;
+  label: string;
+  options: readonly SegmentedOption<T>[];
+  value: T | null;
+  onChange: (next: T) => void;
+  spread?: boolean;
+  size?: "sm" | "md";
+  /** `tablist` when the words switch what's shown below (a filter); `radiogroup` when they pick a value. */
+  role?: "radiogroup" | "tablist";
+}) {
+  const c = useRn();
+  const s = WORD_SIZES[size];
+  return (
+    <row id={id} role={role} label={label} w={spread ? "full" : undefined} justify={spread ? "between" : undefined} gap={spread ? 0 : s.gap} align="center" shrink={false}>
+      {options.map((o) => {
+        const on = o.value === value;
+        return (
+          <col
+            key={o.value}
+            id={`${id}-${o.value}`}
+            role={role === "tablist" ? "tab" : "radio"}
+            label={o.label}
+            selected={on}
+            focusable
+            minH={44}
+            minW={34}
+            align="center"
+            justify="center"
+            gap={5}
+            shrink={false}
+            pressScale={on ? undefined : 0.96}
+            onPress={on ? undefined : () => onChange(o.value)}
+          >
+            <text {...s.text} color={on ? c.text : c.textMuted} maxLines={1}>
+              {o.label}
+            </text>
+            <box w={WORD_DOT} h={WORD_DOT}>
+              {on ? <box w={WORD_DOT} h={WORD_DOT} radius={radius.full} fill={c.accent} matched={`${id}-dot`} matchedInPlace motion={{ dur: 0.3, bounce: 0.14 }} inert /> : null}
+            </box>
+          </col>
+        );
+      })}
+    </row>
+  );
+}
 // ── Fields ──────────────────────────────────────────────────────────────────────────────────────
 
-const FIELD_TEXT = rt(fontSize.xl, 600);
+/** Every boxed field's corners: a rounded rectangle, never a pill (buttons are the pills). */
+export const FIELD_RADIUS = radius.xl;
+const FIELD_INPUT = rt(fontSize.xl, 400, -0.2);
 
+/**
+ * A boxed field's frame: a 1 pt hairline at rest; focused, the hairline turns accent with a soft
+ * 3 pt accent halo around it; with an error the hairline is tinted red (the message goes under the
+ * field in red), never a pink fill. Spread it on the field's frame (or on a bare `<input>`).
+ */
+export function fieldFrame(t: Tokens, { focused = false, error = false, fill }: { focused?: boolean; error?: boolean; fill?: string } = {}) {
+  const l = derive(t, "rn-field-frame", (t) => ({
+    fill: t.dark ? alpha(t.c.foreground, 0.06) : t.c.background,
+    border: t.c.border,
+    focus: t.c.primary,
+    focusHalo: [{ spread: 3, color: alpha(t.c.primary, t.dark ? 0.3 : 0.18) }],
+    error: alpha(t.c.destructive, t.dark ? 0.6 : 0.5),
+    errorFocus: alpha(t.c.destructive, t.dark ? 0.85 : 0.75),
+    errorHalo: [{ spread: 3, color: alpha(t.c.destructive, t.dark ? 0.22 : 0.12) }],
+  }));
+  return {
+    radius: FIELD_RADIUS,
+    fill: fill ?? l.fill,
+    borderWidth: 1,
+    border: error ? (focused ? l.errorFocus : l.error) : focused ? l.focus : l.border,
+    shadows: focused ? (error ? l.errorHalo : l.focusHalo) : undefined,
+  };
+}
+
+/**
+ * The phone's boxed text field (sign-in email, pairing links and codes, pasted logins): a rounded
+ * rectangle `h` tall with the text inset `px`, an optional trailing control inside it, and
+ * fieldFrame's focus and error looks. `error` only tints the frame: show the message under it.
+ */
+export function Field({
+  id,
+  frameId,
+  value,
+  onChange,
+  placeholder,
+  label,
+  secure = false,
+  error = false,
+  disabled = false,
+  h = 50,
+  px = 16,
+  text = FIELD_INPUT,
+  fill,
+  trailing,
+  onSubmit,
+  onFocus,
+}: {
+  id?: string;
+  /** The frame's id (the input carries `id`). */
+  frameId?: string;
+  value: string;
+  onChange: (next: string) => void;
+  placeholder: string;
+  label?: string;
+  secure?: boolean;
+  error?: boolean;
+  disabled?: boolean;
+  h?: number;
+  px?: number;
+  text?: TextLook;
+  fill?: string;
+  trailing?: ReactNode;
+  onSubmit?: () => void;
+  onFocus?: (focused: boolean) => void;
+}) {
+  const t = useTokens();
+  const [focused, setFocused] = useState(false);
+  return (
+    <row id={frameId} w="full" h={h} pl={px} pr={trailing ? Math.max(6, px - 6) : px} gap={10} align="center" opacity={disabled ? DISABLED : 1} {...fieldFrame(t, { focused, error, fill })}>
+      <input
+        id={id}
+        grow={1}
+        minW={0}
+        h="full"
+        value={value}
+        placeholder={placeholder}
+        placeholderColor={t.c.textWeaker}
+        label={label ?? placeholder}
+        secure={secure}
+        spellcheck={false}
+        readOnly={disabled}
+        {...text}
+        color={t.c.textStrong}
+        caretColor={t.c.primary}
+        onFocus={(next) => {
+          setFocused(next);
+          onFocus?.(next);
+        }}
+        onInput={onChange}
+        onSubmit={onSubmit ? () => onSubmit() : undefined}
+      />
+      {trailing ? <box center shrink={false}>{trailing}</box> : null}
+    </row>
+  );
+}
+
+const FIELD_TEXT = rt(fontSize.xl, 600);
 /** The underlined text field (LineField). */
 export function LineField({
   id,

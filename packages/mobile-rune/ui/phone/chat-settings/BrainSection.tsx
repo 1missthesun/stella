@@ -5,7 +5,7 @@ import { useBackendValue } from "@/platform/backend/use-backend-view";
 import { useT } from "@/shared/i18n";
 import { Icon } from "../../../../desktop-rune/ui/kit";
 import { glyph } from "../icons";
-import { Button, ChoiceRow, rt, SectionLabel, TEXT, useRn, Segmented } from "../kit";
+import { Button, ChoiceRow, rt, SectionLabel, TEXT, useRn, WordPicker } from "../kit";
 import { Note, openMenu, Spinner, Switcher, tapLight, type MenuChoice } from "../kit";
 import { ProviderMark } from "./ProviderMark";
 import { REASONING_OPTIONS, type Brain, type ModelSettings } from "./use-model-settings";
@@ -207,12 +207,12 @@ export function EngineAccountRow({ provider, onPress }: { provider: EngineProvid
 
 export function ThinkingRow({ settings }: { settings: ModelSettings }) {
   return (
-    <col w="full" gap={6}>
+    <col w="full">
       <SectionLabel>Thinking</SectionLabel>
-      <Segmented
+      <WordPicker
         id="phone-chat-settings-effort"
         label="Thinking"
-        size="sm"
+        spread
         options={REASONING_OPTIONS.map((option) => ({ value: option.id, label: option.label }))}
         value={settings.effort}
         onChange={(next) => {

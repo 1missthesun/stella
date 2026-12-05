@@ -4,7 +4,7 @@ import { StellaCharacter } from "../../../../../desktop-rune/ui/kit/StellaCharac
 import { alpha, font, useTokens } from "../../../../../desktop-rune/ui/theme";
 import type { Presence } from "../../../../../desktop-rune/host/rune-jsx/props";
 import { glyph } from "../../icons";
-import { rt } from "../../kit";
+import { disabledPrimary, rt } from "../../kit";
 import { onboardingGlyph } from "../glyphs";
 import { useOnboardingColors } from "../card";
 import type { ShowcaseIcon } from "./chapters";
@@ -146,6 +146,7 @@ export function MiniConfirm({ title, detail, amount, action, doneLabel, pressed,
 
 export const MiniComposer = memo(function MiniComposer({ text, placeholder, sent }: { text: string; placeholder: string; sent: boolean }) {
   const c = useOnboardingColors();
+  const off = disabledPrimary(useTokens());
   const ready = !sent;
   return (
     <row h={36} mx={8} my={8} pl={12} pr={5} gap={6} align="center" radius={18} fill={c.card} border={c.border} borderWidth={0.5}>
@@ -160,8 +161,8 @@ export const MiniComposer = memo(function MiniComposer({ text, placeholder, sent
           </text>
         )}
       </row>
-      <box w={26} h={26} radius={13} center fill={c.accent} opacity={ready ? 1 : 0.35} scale={ready ? 1 : 0.86} motion={SNAPPY}>
-        <Icon icon={onboardingGlyph("arrow-up")} size={11} color={c.accentForeground} />
+      <box w={26} h={26} radius={13} center fill={ready ? c.accent : off.fill} scale={ready ? 1 : 0.86} motion={SNAPPY}>
+        <Icon icon={onboardingGlyph("arrow-up")} size={11} color={ready ? c.accentForeground : off.text} />
       </box>
     </row>
   );

@@ -4,7 +4,8 @@ import { FEEDBACK_CONTACT_MAX_CHARS, FEEDBACK_MAX_CHARS } from "@stella/contract
 import { useCurrentUser } from "@/global/auth/hooks/use-current-user";
 import { backendClient } from "@/platform/backend/backend-client";
 import { useT } from "@/shared/i18n";
-import { rt, useRn, CloseButton, PrimaryButton } from "../kit";
+import { useTokens } from "../../../../desktop-rune/ui/theme";
+import { fieldFrame, rt, useRn, CloseButton, PrimaryButton } from "../kit";
 import type { PhoneInsets } from "../insets";
 
 // packages/mobile's FeedbackSheet: a page sheet over the drawer with the message, a contact
@@ -68,6 +69,8 @@ function FeedbackForm({ insets, onClose }: { insets: PhoneInsets; onClose: () =>
   const [text, setText] = useState("");
   const [contact, setContact] = useState("");
   const [status, setStatus] = useState<Status>({ kind: "editing" });
+  const [focus, setFocus] = useState<string | null>(null);
+  const tokens = useTokens();
   const [platform] = useState(appPlatform);
 
   const sentWith = [accountEmail ?? (contact.trim() || null), platform].filter(Boolean).join(" · ");
@@ -86,7 +89,7 @@ function FeedbackForm({ insets, onClose }: { insets: PhoneInsets; onClose: () =>
     }
   };
 
-  const field = { fill: c.surface, border: c.border, borderWidth: 0.5, radius: 12, px: 14, py: 12, ...F.input, color: c.text, placeholderColor: c.textMuted, caretColor: c.accent } as const;
+  const field = (key: string) => ({ ...fieldFrame(tokens, { focused: focus === key, fill: c.surface }), px: 14, py: 12, ...F.input, color: c.text, placeholderColor: c.textMuted, caretColor: c.accent, onFocus: (on: boolean) => setFocus((cur) => (on ? key : cur === key ? null : cur)) });
   const off = sending || !trimmed;
 
   return (
@@ -124,7 +127,7 @@ function FeedbackForm({ insets, onClose }: { insets: PhoneInsets; onClose: () =>
             multiline
             autoFocus
             minH={160}
-              {...field}
+              {...field("message")}
             />
             {text ? null : (
               <text absolute={{ left: field.px, top: field.py, right: field.px }} {...F.input} color={c.textMuted} inert>
@@ -144,7 +147,7 @@ function FeedbackForm({ insets, onClose }: { insets: PhoneInsets; onClose: () =>
               onInput={(v) => setContact(v.slice(0, FEEDBACK_CONTACT_MAX_CHARS))}
               readOnly={sending}
               spellcheck={false}
-              {...field}
+              {...field("contact")}
             />
           )}
           <text id="phone-feedback-sent-with" {...F.sentWith} color={c.textMuted}>

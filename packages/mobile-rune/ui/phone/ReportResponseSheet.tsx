@@ -5,10 +5,10 @@ import { backendClient } from "@/platform/backend/backend-client";
 import { useT } from "@/shared/i18n";
 import { I18nProviderBase } from "@/shared/i18n/I18nProvider";
 import { Icon } from "../../../desktop-rune/ui/kit";
-import { alpha, ThemeProvider, radius } from "../../../desktop-rune/ui/theme";
+import { alpha, ThemeProvider, radius, useTokens } from "../../../desktop-rune/ui/theme";
 import { glyph } from "./icons";
 import { usePhoneInsets } from "./insets";
-import { CloseButton, PrimaryButton, rt, useRn } from "./kit";
+import { CloseButton, fieldFrame, PrimaryButton, rt, useRn } from "./kit";
 
 // Report response (Google Play's AI-generated content policy): from a reply's press-and-hold menu,
 // a page sheet asks why (optional) and sends the reply's ids and its text as shown to
@@ -80,6 +80,8 @@ function ReportResponseSheet({ target: report }: { target: ReportTarget }) {
   const [reason, setReason] = useState<ResponseReportReason | null>(null);
   const [note, setNote] = useState("");
   const [status, setStatus] = useState<Status>({ kind: "editing" });
+  const [noteFocused, setNoteFocused] = useState(false);
+  const tokens = useTokens();
   const sending = status.kind === "sending";
   const top = insets.top + SHEET_GAP;
   const close = () => responseReport.close();
@@ -104,7 +106,7 @@ function ReportResponseSheet({ target: report }: { target: ReportTarget }) {
     }
   };
 
-  const field = { fill: c.surface, border: c.border, borderWidth: 0.5, radius: 12, px: 14, py: 12, ...F.input, color: c.text, placeholderColor: c.textMuted, caretColor: c.accent } as const;
+  const field = { ...fieldFrame(tokens, { focused: noteFocused, fill: c.surface }), px: 14, py: 12, ...F.input, color: c.text, placeholderColor: c.textMuted, caretColor: c.accent, onFocus: setNoteFocused };
 
   return (
     <>

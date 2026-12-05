@@ -9,10 +9,9 @@ import { parsePairingLink, type PairingLink, type ServerCompatibility, type Serv
 import { useT } from "@/shared/i18n";
 import { I18nProviderBase } from "@/shared/i18n/I18nProvider";
 import { openExternalUrl } from "@/platform/desktop/open-external";
-import { Form, TextField } from "../../../desktop-rune/ui/kit/compat";
 import { Icon } from "../../../desktop-rune/ui/kit";
 import { alpha, font, look, radius, sheet, ThemeProvider, useTokens } from "../../../desktop-rune/ui/theme";
-import { BackButton, Button, DISABLED, PrimaryButton } from "../phone/kit";
+import { BackButton, Button, DISABLED, disabledPrimary, Field, PrimaryButton } from "../phone/kit";
 import { onEngineEvent } from "../../../desktop-rune/host/bridge";
 import { PhoneRequestError } from "../native/app";
 import { scanQrCode } from "../native/scanner";
@@ -81,8 +80,6 @@ const hostOf = (origin: string): string => {
 const useLook = sheet((c, t) => ({
   primary: { w: "full", h: CONTROL_H, radius: CONTROL_RADIUS, fill: c.primary, align: "center", justify: "center", gap: 10 },
   secondary: { w: "full", h: CONTROL_H, radius: CONTROL_RADIUS, fill: c.overlaySurface, border: c.border, align: "center", justify: "center", gap: 10 },
-  input: { size: 15, h: CONTROL_H, radius: CONTROL_RADIUS, px: 16 },
-  inputWrapper: { w: "full", h: CONTROL_H, radius: CONTROL_RADIUS },
   notice: { w: "full", gap: 10, align: "start", fill: alpha(t.c.textWeak, 0.08), radius: CARD_RADIUS, pad: 14 },
   card: { w: "full", gap: 12, radius: CARD_RADIUS, border: c.border, pad: 16 },
 }));
@@ -93,6 +90,7 @@ function ConnectServerScreen({ initialLink, signedOutHost = null }: { initialLin
   const tokens = useTokens();
   const insets = usePhoneInsets();
   const s = useLook();
+  const offLook = disabledPrimary(tokens);
   const [step, setStep] = useState<Step>({ kind: "input", error: null });
   const [pasted, setPasted] = useState("");
   const handled = useRef<string | null>(null);
@@ -222,8 +220,8 @@ function ConnectServerScreen({ initialLink, signedOutHost = null }: { initialLin
             {(() => {
               const blocked = connecting || (step.kind === "confirm" && step.compatibility !== "ok");
               return (
-                <box id="phone-connect-server-confirm" role="button" label={t("mobile.selfHost.connectButton")} {...s.primary} disabled={blocked} opacity={blocked ? DISABLED : 1} pressScale={0.98} onPress={blocked ? undefined : () => void connect()}>
-                  <text {...look(17, 600, { em: -0.3 / 17 })} color={ink}>
+                <box id="phone-connect-server-confirm" role="button" label={t("mobile.selfHost.connectButton")} {...s.primary} fill={blocked ? offLook.fill : s.primary.fill} disabled={blocked} pressScale={0.98} onPress={blocked ? undefined : () => void connect()}>
+                  <text {...look(17, 600, { em: -0.3 / 17 })} color={blocked ? offLook.text : ink}>
                     {connecting ? t("mobile.selfHost.connecting") : t("mobile.selfHost.connectButton")}
                   </text>
                 </box>
@@ -249,48 +247,29 @@ function ConnectServerScreen({ initialLink, signedOutHost = null }: { initialLin
             {t("mobile.selfHost.connectBody")}
           </text>
           <col w="full" gap={12} mt={10}>
-            <box id="phone-connect-server-scan" role="button" label={t("mobile.selfHost.scanQr")} {...s.primary} disabled={checking} opacity={checking ? DISABLED : 1} pressScale={0.98} onPress={checking ? undefined : () => void scan()}>
-              <icon svg={SCAN_ICON} name="p2p/scan" view={24} size={20} color={ink} inert />
-              <text {...look(17, 600, { em: -0.3 / 17 })} color={ink}>
+            <box id="phone-connect-server-scan" role="button" label={t("mobile.selfHost.scanQr")} {...s.primary} fill={checking ? offLook.fill : s.primary.fill} disabled={checking} pressScale={0.98} onPress={checking ? undefined : () => void scan()}>
+              <icon svg={SCAN_ICON} name="p2p/scan" view={24} size={20} color={checking ? offLook.text : ink} inert />
+              <text {...look(17, 600, { em: -0.3 / 17 })} color={checking ? offLook.text : ink}>
                 {t("mobile.selfHost.scanQr")}
               </text>
             </box>
             <text {...look(11, 600, { em: 0.6 / 11 })} textCase="upper" color={tokens.c.mutedForeground} mt={8}>
               {t("mobile.selfHost.pasteLabel")}
             </text>
-            <Form
-              w="full"
-              gap={10}
-              onSubmit={(event) => {
-                event.preventDefault();
-                void startWithLink(pasted);
-              }}
-            >
-              <row w="full" gap={10} align="center">
-                <col grow={1} minW={0}>
-                  <TextField
-                    id="phone-connect-server-link"
-                    label={t("mobile.selfHost.pasteLabel")}
-                    hideLabel
-                    placeholder="stella://pair?…"
-                    value={pasted}
-                    spellCheck={false}
-                    autoComplete="off"
-                    autoCapitalize="none"
-                    inputMode="url"
-                    onChange={(event) => setPasted(event.target.value)}
-                    disabled={checking}
-                    wrapperStyle={s.inputWrapper}
-                    inputStyle={s.input}
-                  />
-                </col>
-                <box id="phone-connect-server-paste" role="button" label={t("mobile.selfHost.paste")} h={CONTROL_H} px={16} gap={8} radius={CONTROL_RADIUS} align="center" justify="center" fill={tokens.c.overlaySurface} border={tokens.c.border} shrink={false} pressScale={0.97} onPress={() => void paste()}>
-                  <Icon icon={glyph("copy")} size={16} color={tokens.c.textStrong} />
-                  <text {...look(15, 600)} color={tokens.c.textStrong}>
-                    {t("mobile.selfHost.paste")}
-                  </text>
-                </box>
-              </row>
+            <col w="full" gap={10}>
+              <Field
+                frameId="phone-connect-server-link-field"
+                id="phone-connect-server-link"
+                label={t("mobile.selfHost.pasteLabel")}
+                placeholder="stella://pair?…"
+                value={pasted}
+                h={CONTROL_H}
+                error={step.kind === "input" && !!step.error}
+                disabled={checking}
+                onChange={setPasted}
+                onSubmit={() => void startWithLink(pasted)}
+                trailing={<Button id="phone-connect-server-paste" size="sm" icon={glyph("copy")} label={t("mobile.selfHost.paste")} onPress={() => void paste()} />}
+              />
               {(() => {
                 const off = !pasted.trim() || checking;
                 return (
@@ -301,7 +280,7 @@ function ConnectServerScreen({ initialLink, signedOutHost = null }: { initialLin
                   </box>
                 );
               })()}
-            </Form>
+            </col>
             {step.kind === "input" && step.error ? (
               <text id="phone-connect-server-error" role="alert" {...noticeText} color={tokens.c.destructive}>
                 {step.error}

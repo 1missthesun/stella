@@ -7,7 +7,7 @@ import { nativeSignIn, type NativeSignInResult } from "../../../../../desktop-ru
 import { rune } from "../../../../../desktop-rune/ui/chat/engine";
 import { Icon, Icons, type IconData } from "../../../../../desktop-rune/ui/kit";
 import { alpha, radius } from "../../../../../desktop-rune/ui/theme";
-import { APPLE_LOGO, errorText, notifySuccess, Spinner, tapLight, Button } from "../../kit";
+import { APPLE_LOGO, errorText, Field, notifySuccess, Spinner, tapLight, Button } from "../../kit";
 import { glyph } from "../../icons";
 import { rt } from "../../kit";
 import { onboardingGlyph } from "../glyphs";
@@ -38,6 +38,9 @@ const ENGINES: EngineSpec[] = [
 
 const LINK = rt(13, 600, -0.1);
 const FIELD = rt(14, 400);
+const PASTE_H = 44;
+/** The onboarding composer floats over the scroll's last ~70 pt: a focused field scrolls in above it. */
+const COMPOSER_CLEARANCE = 84;
 
 const openAuthorizePage = (url: string) => void rune().shell.openExternal(url, { inApp: true });
 
@@ -112,7 +115,8 @@ function TextLink({ id, label, onPress, disabled = false, strong = false }: { id
   const c = useOnboardingColors();
   return (
     <col id={id} role="button" label={label} focusable={!disabled} minH={32} justify="center" opacity={disabled ? 0.5 : 1} pressScale={0.96} onPress={disabled ? undefined : onPress}>
-      <text {...LINK} color={strong ? c.textInteractive : c.textMuted}>
+      {/* Disabled is grey, never a washed-out blue. */}
+      <text {...LINK} color={strong && !disabled ? c.textInteractive : c.textMuted}>
         {label}
       </text>
     </col>
@@ -160,28 +164,26 @@ function EngineRow({ spec, connection, disabled }: { spec: EngineSpec; connectio
           <text {...CARD_TEXT.rowDesc} color={c.textMuted}>
             {t(spec.pasteHintKey)}
           </text>
-          <row w="full" minH={40} align="center" gap={10} px={12} radius={12} fill={c.background} border={c.border} borderWidth={0.5}>
-            <input
+          <col w="full">
+            <box id={`phone-onboarding-paste-anchor-${spec.provider}`} absolute={{ left: 0, right: 0, top: 0 }} h={PASTE_H + COMPOSER_CLEARANCE} inert />
+            <Field
               id={`phone-onboarding-paste-${spec.provider}`}
-              grow={1}
-              minW={0}
-              py={10}
+              h={PASTE_H}
+              px={14}
+              text={FIELD}
+              fill={c.background}
               value={link.pasted}
               placeholder={t(spec.placeholderKey)}
-              placeholderColor={c.textWeaker}
-              spellcheck={false}
-              {...FIELD}
-              color={c.text}
-              caretColor={c.accent}
-              onInput={link.setPasted}
+              error={!!link.error}
+              onChange={link.setPasted}
               onFocus={(focused) => {
-                // The keyboard shrinks the scroll after focus lands; bring the field back above it.
-                if (focused) setTimeout(() => void rune().scroll.intoView(`phone-onboarding-paste-${spec.provider}`).catch(() => undefined), 350);
+                // The keyboard shrinks the scroll after focus lands; bring the field back above it and the composer.
+                if (focused) setTimeout(() => void rune().scroll.intoView(`phone-onboarding-paste-anchor-${spec.provider}`).catch(() => undefined), 350);
               }}
               onSubmit={() => void link.finish()}
+              trailing={<TextLink label={t("mobile.engineAccounts.pasteFromClipboard")} onPress={() => void link.paste()} strong />}
             />
-            <TextLink label={t("mobile.engineAccounts.pasteFromClipboard")} onPress={() => void link.paste()} strong />
-          </row>
+          </col>
           {link.error ? (
             <text role="alert" {...CARD_TEXT.rowDesc} color={c.danger}>
               {link.error}

@@ -39,6 +39,7 @@ export const createPrivateConversation = async () => {
   });
   return id;
 };
+const onPhone = () => Boolean((globalThis as { stella?: { phone?: unknown } }).stella?.phone);
 /** Another computer's chat, by its id alone: the device link may not have listed its computers yet. */
 const isRemoteConversation = (id: string | null | undefined): boolean => parseRemoteConversationId(id) !== null;
 
@@ -47,6 +48,12 @@ export const selectPrivateConversation = async (requested: string | null) => {
   if (requested && isPrivateConversationId(requested) && isRemoteConversation(requested)) return requested;
   const cached =
     await window.desktop!.localChat.getOrCreateDefaultConversationId();
+  // A phone's private chats are only ever a paired computer's (mobile-rune computer-mode.ts), so
+  // the computer's own chat is the one to open: never a chat made here, which nothing could serve.
+  if (onPhone()) {
+    if (isPrivateConversationId(cached) && isRemoteConversation(cached)) return cached;
+    throw new Error("Your computer hasn't said which chat is its own yet. Try again once it's awake.");
+  }
   const id = isPrivateConversationId(requested)
     ? requested
     : isPrivateConversationId(cached) && !isRemoteConversation(cached)

@@ -22,7 +22,7 @@ import {
   type AnchoredEditResult,
 } from "./hashline.js";
 import { isBlockedPath } from "./command-safety.js";
-import { writeWorkspaceFileAsIdentity } from "./identity-file-write.js";
+import { scopedFileAccess } from "./identity-file-io.js";
 import { sanitizeToolVisibleText } from "./safety.js";
 import { replaceFileText, withFileWriteLock } from "./file-write-lock.js";
 import {
@@ -44,10 +44,6 @@ import {
   isSkillInstructionPath,
   recordFullSkillRead,
 } from "./skill-read-dedup.js";
-import {
-  readWorkspaceFileNoFollow,
-  writeWorkspaceFileNoFollow,
-} from "./workspace-file-boundary.js";
 import { decodeAndValidateImage } from "./image-decode-validation.js";
 import { READ_IMAGE_CAPS, READ_IMAGE_MAX_SOURCE_BYTES } from "../shared/image-caps.js";
 import type { SupportedImageMediaType } from "../shared/image-payload.js";
@@ -102,13 +98,26 @@ export const resolveFilePath = (
   return resolvedPath;
 };
 
-/** Whether the file is written as the task's user (a folder in `toolIdentityWriteRoots`: the cloud Drive view). */
-const writesAsIdentity = (filePath: string, context: ToolContext | undefined): boolean =>
+/** Whether the file is in a folder whose filesystem admits only the task's user (`toolIdentityWriteRoots`: the cloud Drive view). */
+const inIdentityWriteRoot = (filePath: string, context: ToolContext | undefined): boolean =>
   Boolean(
     context?.toolWorkspaceRoot?.trim() &&
       context.toolProcessIdentity &&
       context.toolIdentityWriteRoots?.some((root) => isPathInsideRoot(filePath, root)),
   );
+
+/** Largest file an edit rewrites in a scoped workspace (Read shows at most MAX_FILE_BYTES of it). */
+const MAX_EDIT_FILE_BYTES = 16 * 1024 * 1024;
+
+/**
+ * The text an edit starts from. In a scoped workspace it is read the way Read reads (no-follow, bounded, as the task's
+ * user when that is not this process), so a link swapped in can't make an edit copy another file's bytes.
+ */
+const readTextForEdit = async (filePath: string, context: ToolContext | undefined): Promise<string> => {
+  const access = scopedFileAccess(context);
+  if (!access) return await fs.readFile(filePath, "utf-8");
+  return (await access.read(filePath, { maxBytes: MAX_EDIT_FILE_BYTES })).bytes.toString("utf8");
+};
 
 const writeToolFile = async (
   filePath: string,
@@ -118,16 +127,9 @@ const writeToolFile = async (
 ): Promise<void> => {
   assertMemoryWriter(context, filePath);
   assertMemoryWithinLimit(context, filePath, expected, content);
-  const scopedRoot = context?.toolWorkspaceRoot?.trim();
-  if (scopedRoot && writesAsIdentity(filePath, context)) {
-    await writeWorkspaceFileAsIdentity(filePath, scopedRoot, content, context!.toolProcessIdentity!);
-  } else if (scopedRoot) {
-    await writeWorkspaceFileNoFollow(
-      filePath,
-      scopedRoot,
-      content,
-      context?.toolProcessIdentity ? { owner: context.toolProcessIdentity } : {},
-    );
+  const access = scopedFileAccess(context);
+  if (access) {
+    await access.write(filePath, content);
   } else {
     await replaceFileText(filePath, content, { expected });
   }
@@ -148,13 +150,14 @@ export const writeTextFile = async (
   return withFileWriteLock(filePath, async () => {
     let previous: string | null = null;
     let existed = false;
-    if (writesAsIdentity(filePath, context)) {
+    const access = scopedFileAccess(context);
+    if (access && inIdentityWriteRoot(filePath, context)) {
       // Not read: on the Drive view a read counts as the task having seen the file, and a Write over an upload the
       // task never read is saved beside it, not over it.
-      existed = await fs.lstat(filePath).then(() => true, () => false);
+      existed = await access.exists(filePath);
     } else {
       try {
-        previous = await fs.readFile(filePath, "utf-8");
+        previous = await readTextForEdit(filePath, context);
       } catch {
         previous = null;
       }
@@ -195,7 +198,7 @@ export const replaceTextInFile = async (
   return withFileWriteLock(filePath, async () => {
     let rawContent: string;
     try {
-      rawContent = await fs.readFile(filePath, "utf-8");
+      rawContent = await readTextForEdit(filePath, context);
     } catch (error) {
       throw new Error(`Error reading file: ${(error as Error).message}`);
     }
@@ -246,7 +249,7 @@ export const applyAnchoredEditToFile = async (
   return withFileWriteLock(filePath, async () => {
     let rawContent: string;
     try {
-      rawContent = await fs.readFile(filePath, "utf-8");
+      rawContent = await readTextForEdit(filePath, context);
     } catch (error) {
       throw new Error(`Error reading file: ${(error as Error).message}`);
     }
@@ -286,7 +289,7 @@ export const applyEditsToFile = async (
   return withFileWriteLock(filePath, async () => {
     let rawContent: string;
     try {
-      rawContent = await fs.readFile(filePath, "utf-8");
+      rawContent = await readTextForEdit(filePath, context);
     } catch (error) {
       throw new Error(`Error reading file: ${(error as Error).message}`);
     }
@@ -410,15 +413,13 @@ export const handleRead = async (
       imageMimeTypeFromPath(filePath!) || detectImageMimeTypeFromBytes(head)
         ? READ_IMAGE_MAX_SOURCE_BYTES
         : MAX_FILE_BYTES;
-    const scopedRoot = context?.toolWorkspaceRoot?.trim();
-    const opened = scopedRoot
-      ? await readWorkspaceFileNoFollow(
+    const access = scopedFileAccess(context);
+    const opened = access
+      ? await access.read(
           filePath,
-          scopedRoot,
-          readBudget,
-          context?.toolProcessIdentity
-            ? { owner: context.toolProcessIdentity }
-            : undefined,
+          imageMimeTypeFromPath(filePath)
+            ? { maxBytes: READ_IMAGE_MAX_SOURCE_BYTES }
+            : { maxBytes: MAX_FILE_BYTES, imageMaxBytes: READ_IMAGE_MAX_SOURCE_BYTES },
         )
       : await readFileWithinBudget(filePath, readBudget);
     const stat = opened.stat;

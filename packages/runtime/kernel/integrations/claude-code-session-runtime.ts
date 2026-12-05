@@ -66,6 +66,7 @@ import {
 import { getClaudeCodeConfig } from "../storage/local-llm-credential-access.js";
 import { isStandInActive, STAND_IN_LOG_PREFIX } from "@stella/contracts/stand-in";
 import { prepareClaudeHostLogin, CLAUDE_HOST_LOGIN_FD, type ClaudeHostLogin } from "./claude-code-host-login.js";
+import { claudeCliCommand } from "./stand-in/claude-cli-launch.js";
 import {
   claudeCliHasOption,
   claudeCliTakesSystemPromptFile,
@@ -3340,7 +3341,10 @@ class ClaudeCodeSessionRuntime {
     }
     // On macOS Stella hands Claude Code that login itself (on a private pipe),
     // so the Mac's Keychain search list never decides whether it is signed in.
-    const hostLogin = await prepareClaudeHostLogin(childEnv.CLAUDE_CONFIG_DIR || null);
+    // A stand-in copy's Claude Code needs no login, and is never handed a real one.
+    const hostLogin = isStandInActive(childEnv)
+      ? null
+      : await prepareClaudeHostLogin(childEnv.CLAUDE_CONFIG_DIR || null);
     if (hostLogin) Object.assign(childEnv, hostLogin.env);
     if (effortLevel) {
       childEnv.CLAUDE_CODE_EFFORT_LEVEL = effortLevel;
@@ -3378,7 +3382,8 @@ class ClaudeCodeSessionRuntime {
     session.resumeAtNextSpawn = undefined;
     let child: ClaudeCodeChild;
     try {
-      child = spawn(
+      // A stand-in copy's Claude Code is a script Stella's Bun runs (stand-in/claude-cli-launch.ts).
+      const command = claudeCliCommand(
         executablePath,
         [
           ...this.buildClaudeCodeArgs(
@@ -3392,6 +3397,11 @@ class ClaudeCodeSessionRuntime {
           ),
           ...(resumeAt ? ["--resume-session-at", resumeAt] : []),
         ],
+        childEnv,
+      );
+      child = spawn(
+        command.command,
+        command.args,
         {
           stdio: hostLogin?.stdio ?? ["pipe", "pipe", "pipe"],
           detached: process.platform !== "win32",

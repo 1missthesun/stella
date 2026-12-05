@@ -13,7 +13,8 @@
  */
 import { spawn, type ChildProcess } from "node:child_process";
 import crypto from "node:crypto";
-import { readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import path from "node:path";
 import {
   isStandInActive,
@@ -51,8 +52,9 @@ const flag = (name: string): string | undefined => {
 
 const log = (line: string) => process.stderr.write(`${line}\n`);
 
+// Before anything else, version included: outside a stand-in copy it answers nothing at all.
 if (!isStandInActive(process.env)) {
-  log("This is the stand-in Antigravity CLI of a Stella draft copy; it runs only there (STELLA_DRAFT_COPY=1, STELLA_DRAFT_AI=stand-in).");
+  log("This is the stand-in Antigravity CLI of a Stella draft copy; it runs only there.");
   process.exit(1);
 }
 if (args.includes("--version") || args[0] === "version") {
@@ -322,6 +324,63 @@ const preToolUse = async (name: string, input: Record<string, unknown>): Promise
 
 // Sessions and the agent loop --------------------------------------------------------------------------------------
 
+/**
+ * Each conversation is kept as agy keeps it: one SQLite file, <gemini dir>/<app data dir>/conversations/<id>.db, so a
+ * process that starts later resumes it (Stella's restart note), Stella's fork copies it into a home of its own
+ * (antigravity-session-fork.ts, which reads it through SQLite), and an id with no file is an ACP error, after which
+ * Stella opens a new session and reseeds it. It holds the session's settings and what was said, never anything real.
+ */
+const SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9_-]*$/u;
+const conversationsDir = path.join(path.resolve(geminiDir, flag("--app-data-dir") ?? "antigravity-acp"), "conversations");
+const conversationFile = (id: string) => path.join(conversationsDir, `${id}.db`);
+
+type Statement = { run(...values: unknown[]): unknown; get(...values: unknown[]): unknown };
+type Database = { exec(sql: string): unknown; prepare(sql: string): Statement; close(): unknown };
+const { Database } = createRequire(import.meta.url)("bun:sqlite") as {
+  Database: new (file: string, options?: Record<string, boolean>) => Database;
+};
+
+type Store = { save(model: string, used: number, cwd: string): void; note(kind: string, text: string): void; close(): void };
+
+const openStore = (id: string, create: boolean): { store: Store; row?: { model?: string; used?: number; cwd?: string } } | null => {
+  const file = conversationFile(id);
+  if (!create && !existsSync(file)) return null;
+  mkdirSync(conversationsDir, { recursive: true, mode: 0o700 });
+  const db = new Database(file, { create: true, readwrite: true });
+  db.exec("PRAGMA journal_mode = WAL");
+  db.exec("PRAGMA busy_timeout = 5000");
+  db.exec("CREATE TABLE IF NOT EXISTS conversation (id TEXT PRIMARY KEY, cwd TEXT, model TEXT, used INTEGER, created_at TEXT, updated_at TEXT)");
+  db.exec("CREATE TABLE IF NOT EXISTS steps (idx INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, text TEXT NOT NULL, at TEXT NOT NULL)");
+  const row = db.prepare("SELECT cwd, model, used FROM conversation WHERE id = ?").get(id) as { cwd?: string; model?: string; used?: number } | null;
+  if (!row) {
+    if (!create) {
+      db.close();
+      return null;
+    }
+    const now = new Date().toISOString();
+    db.prepare("INSERT INTO conversation (id, cwd, model, used, created_at, updated_at) VALUES (?, ?, ?, 0, ?, ?)").run(id, process.cwd(), AVAILABLE_MODELS[0]!.modelId, now, now);
+  }
+  const save = db.prepare("UPDATE conversation SET model = ?, used = ?, cwd = ?, updated_at = ? WHERE id = ?");
+  const note = db.prepare("INSERT INTO steps (kind, text, at) VALUES (?, ?, ?)");
+  let open = true;
+  return {
+    store: {
+      save: (model, used, cwd) => {
+        if (open) save.run(model, used, cwd, new Date().toISOString(), id);
+      },
+      note: (kind, text) => {
+        if (open) note.run(kind, text, new Date().toISOString());
+      },
+      close: () => {
+        if (!open) return;
+        open = false;
+        db.close();
+      },
+    },
+    ...(row ? { row } : {}),
+  };
+};
+
 type Inbound = { id: unknown; text: string };
 type Session = {
   id: string;
@@ -333,6 +392,7 @@ type Session = {
   abort: AbortController;
   used: number;
   calls: number;
+  store: Store;
 };
 
 const sessions = new Map<string, Session>();
@@ -342,25 +402,40 @@ const systemPromptOf = (params: Json): string => {
   return typeof append === "string" ? append : "";
 };
 
-const openSession = (id: string, params: Json): Session => {
+/** The session `id`: open in this process, kept on disk (resumed), or new (`create`); null when there is none. */
+const openSession = (id: string, params: Json, create: boolean): Session | null => {
   const existing = sessions.get(id);
-  const session: Session = {
-    id,
-    cwd: typeof params?.cwd === "string" ? params.cwd : (existing?.cwd ?? process.cwd()),
-    systemPrompt: systemPromptOf(params),
-    model: existing?.model ?? AVAILABLE_MODELS[0]!.modelId,
-    inbox: existing?.inbox ?? [],
-    running: existing?.running ?? false,
-    abort: existing?.abort ?? new AbortController(),
-    used: existing?.used ?? 0,
-    calls: existing?.calls ?? 0,
-  };
-  sessions.set(id, session);
+  let session: Session;
+  if (existing) {
+    existing.cwd = typeof params?.cwd === "string" ? params.cwd : existing.cwd;
+    existing.systemPrompt = systemPromptOf(params);
+    session = existing;
+  } else {
+    if (!SESSION_ID.test(id)) return null;
+    const kept = openStore(id, create);
+    if (!kept) return null;
+    session = {
+      id,
+      cwd: typeof params?.cwd === "string" ? params.cwd : (kept.row?.cwd ?? process.cwd()),
+      systemPrompt: systemPromptOf(params),
+      model: AVAILABLE_MODELS.some((model) => model.modelId === kept.row?.model) ? kept.row!.model! : AVAILABLE_MODELS[0]!.modelId,
+      inbox: [],
+      running: false,
+      abort: new AbortController(),
+      used: kept.row?.used ?? 0,
+      calls: 0,
+      store: kept.store,
+    };
+    sessions.set(id, session);
+  }
+  session.store.save(session.model, session.used, session.cwd);
   mcpRoot = session.cwd;
   void mcp();
   return session;
 };
 
+/** A prompt Stella cut into messages ends with CONTINUED on each but the last: the trigger is whole once one doesn't. */
+const whole = (inbox: Inbound[]): boolean => inbox.length > 0 && !inbox.at(-1)!.text.endsWith(CONTINUED);
 const sessionResult = (session: Session) => ({
   sessionId: session.id,
   models: { availableModels: AVAILABLE_MODELS, currentModelId: session.model },
@@ -480,7 +555,8 @@ const run = async (session: Session) => {
   try {
     update(session.id, { sessionUpdate: "config_option_update", configOptions: configOptions(session) });
     update(session.id, { sessionUpdate: "usage_update", used: session.used, size: CONTEXT_SIZE });
-    trigger: while (session.inbox.length > 0 && !signal.aborted) {
+    // Only a whole trigger is answered: the messages of a prompt Stella cut up wait for its last one.
+    trigger: while (whole(session.inbox) && !signal.aborted) {
       const taken = session.inbox.splice(0);
       // The prompts answered so far end now; the newest one stays open until its turn ends.
       for (const id of open) reply(id, { stopReason: "end_turn", usage: ZERO_USAGE });
@@ -489,6 +565,7 @@ const run = async (session: Session) => {
       open = open.slice(-1);
       const trigger = taken.map((message) => (message.text.endsWith(CONTINUED) ? message.text.slice(0, -CONTINUED.length) : `${message.text}\n`)).join("").trimEnd();
       session.used += Math.ceil(trigger.length / 4);
+      session.store.note("user", trigger);
       let result = "";
       for (let step = 0; !signal.aborted; step += 1) {
         const answer = standInAnswer({ script: readScript(), trigger, system: session.systemPrompt, stepIndex: step, result });
@@ -498,6 +575,7 @@ const run = async (session: Session) => {
         );
         if (answer.step.thinking) stream(session, "agent_thought_chunk", answer.step.thinking);
         if (answer.step.text) stream(session, "agent_message_chunk", answer.step.text);
+        if (answer.step.text || tools.length) session.store.note("agent", [answer.step.text ?? "", ...tools.map((tool) => `[${tool.name}]`)].filter(Boolean).join("\n"));
         update(session.id, { sessionUpdate: "usage_update", used: session.used, size: CONTEXT_SIZE });
         if (tools.length === 0) break;
         const { tools: known } = await mcp();
@@ -505,7 +583,7 @@ const run = async (session: Session) => {
         const results = await Promise.all(tools.map((tool) => callTool(session, tool, known, native, signal)));
         result = results.at(-1)?.text ?? "";
         update(session.id, { sessionUpdate: "usage_update", used: session.used, size: CONTEXT_SIZE });
-        if (session.inbox.length > 0) continue trigger;
+        if (whole(session.inbox)) continue trigger;
       }
     }
   } catch (error) {
@@ -513,9 +591,10 @@ const run = async (session: Session) => {
   } finally {
     const stopReason = signal.aborted ? "cancelled" : "end_turn";
     for (const id of open) reply(id, { stopReason, usage: ZERO_USAGE });
-    // Prompts that came in after a cancel are answered as cancelled too.
-    for (const message of session.inbox.splice(0)) reply(message.id, { stopReason: "cancelled", usage: ZERO_USAGE });
+    // Prompts that came in after a cancel are answered as cancelled too; the start of a prompt still coming waits.
+    if (signal.aborted) for (const message of session.inbox.splice(0)) reply(message.id, { stopReason: "cancelled", usage: ZERO_USAGE });
     if (signal.aborted) session.abort = new AbortController();
+    session.store.save(session.model, session.used, session.cwd);
     session.running = false;
   }
 };
@@ -541,28 +620,46 @@ const handle = (message: Json) => {
     case "authenticate":
     case "logout":
       return reply(id, {});
-    case "session/list":
-      return reply(id, { sessions: [...sessions.values()].map((session) => ({ sessionId: session.id, cwd: session.cwd })) });
+    case "session/list": {
+      const kept = (() => {
+        try {
+          return readdirSync(conversationsDir).flatMap((name) => (name.endsWith(".db") ? [name.slice(0, -3)] : []));
+        } catch {
+          return [];
+        }
+      })();
+      const ids = [...new Set([...sessions.keys(), ...kept])];
+      return reply(id, { sessions: ids.map((sessionId) => ({ sessionId, cwd: sessions.get(sessionId)?.cwd ?? process.cwd() })) });
+    }
     case "session/new":
-      return reply(id, sessionResult(openSession(crypto.randomUUID(), params ?? {})));
+      return reply(id, sessionResult(openSession(crypto.randomUUID(), params ?? {}, true)!));
     case "session/resume":
-    case "session/load":
+    case "session/load": {
       if (typeof params?.sessionId !== "string" || !params.sessionId) return replyError(id, -32602, "sessionId is required");
-      return reply(id, sessionResult(openSession(params.sessionId, params)));
+      // Only a conversation this home keeps (or this process has open): any other id is an error, as agy's is.
+      const session = openSession(params.sessionId, params, false);
+      if (!session) return replyError(id, -32602, `Session not found: ${params.sessionId}`);
+      return reply(id, sessionResult(session));
+    }
     case "session/set_model": {
       const session = sessions.get(params?.sessionId);
       if (!session) return replyError(id, -32602, "Unknown session");
       if (!AVAILABLE_MODELS.some((model) => model.modelId === params.modelId)) return replyError(id, -32602, `Unknown model ${params.modelId}`);
       session.model = params.modelId;
+      session.store.save(session.model, session.used, session.cwd);
       return reply(id, {});
     }
     case "session/set_config_option":
     case "session/set_mode":
       return reply(id, {});
-    case "session/close":
-      sessions.get(params?.sessionId)?.abort.abort();
+    case "session/close": {
+      const session = sessions.get(params?.sessionId);
+      session?.abort.abort();
       sessions.delete(params?.sessionId);
+      // A turn still ending writes nothing after this.
+      session?.store.close();
       return reply(id, {});
+    }
     case "session/cancel":
       sessions.get(params?.sessionId)?.abort.abort();
       return;
@@ -570,7 +667,7 @@ const handle = (message: Json) => {
       const session = sessions.get(params?.sessionId);
       if (!session) return replyError(id, -32602, "Unknown session");
       session.inbox.push({ id, text: textOf(params.prompt) });
-      if (!session.running) void run(session);
+      if (!session.running && whole(session.inbox)) void run(session);
       return;
     }
     default:
@@ -601,7 +698,10 @@ process.stdin.on("data", (data: string) => {
   }
 });
 process.stdin.on("end", () => {
-  for (const session of sessions.values()) session.abort.abort();
+  for (const session of sessions.values()) {
+    session.abort.abort();
+    session.store.close();
+  }
   void mcpStart?.then(({ servers }) => {
     for (const server of servers.values()) server.child.stdin?.end();
   });

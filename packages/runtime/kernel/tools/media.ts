@@ -17,6 +17,7 @@ import {
 import { runLocalImageGeneration } from "./local-image-generation.js";
 import { pruneImageOperationLedger } from "./image-operation-store.js";
 import { stellaImageRequest } from "@stella/contracts/media-models";
+import { isStandInActive, standInRefusedMessage } from "@stella/contracts/stand-in";
 
 export const IMAGE_GEN_TOOL_NAME = "image_gen";
 
@@ -62,6 +63,13 @@ const createImageGenHandler =
     context: ToolContext,
     extras?: ToolHandlerExtras,
   ): Promise<ToolResult> => {
+    // A stand-in copy (contracts/stand-in.ts) reaches no real provider: refused before any key or sign-in is looked up.
+    if (isStandInActive(process.env)) {
+      return {
+        error: standInRefusedMessage("image generation"),
+        details: { status: "failed", error: { code: "stand_in_copy" } },
+      };
+    }
     const prompt = asNonEmptyString(args.prompt);
     if (!prompt) {
       return { error: "prompt is required." };

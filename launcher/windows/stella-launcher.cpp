@@ -1898,7 +1898,9 @@ static Env baseEnvironment() {
         env.erase(key);
     if (!(P.isolated && usesTestKey))
         for (const wchar_t *key : {L"STELLA_DEV_HARNESS", L"STELLA_DEV_HARNESS_STORAGE_KEY", L"STELLA_V2_DEV_USER_DATA_DIR",
-                                   L"STELLA_REMOTE_DEBUG_PORT", L"STELLA_DEV_HARNESS_SESSION_TOKEN"})
+                                   L"STELLA_REMOTE_DEBUG_PORT", L"STELLA_DEV_HARNESS_SESSION_TOKEN",
+                                   // A draft copy's AI (packages/contracts/stand-in.ts, lent-ai.ts): never the product's.
+                                   L"STELLA_DRAFT_COPY", L"STELLA_DRAFT_AI", L"STELLA_STAND_IN_SCRIPT", L"STELLA_LENT_AI_FILE"})
             env.erase(key);
     if (P.isolated) env.erase(L"STELLA_DATA_DIR");
     if (env.find(L"STELLA_RELEASES_URL") == env.end()) env[L"STELLA_RELEASES_URL"] = STELLA_WIDEN(STELLA_RELEASES_URL);

@@ -1073,16 +1073,53 @@ const readStandInScript = (file: string): string => {
   return text;
 };
 
+/** Where a stand-in copy's script is, under the run folder: from RUN_DIR, never from the run record (the copy can
+ * rewrite its run folder, run.json included). */
+const STAND_IN_PARTS = ["data", ...STAND_IN_SCRIPT_PARTS] as const;
+
+/**
+ * Writes `text` to `parts` under RUN_DIR, which the copy can write into: every folder on the way must be a real
+ * folder (no link) inside RUN_DIR, and a link or anything but a file where the file goes is replaced, never followed.
+ * The text goes into a new file of a random name (created exclusively, never through a link), checked to be where it
+ * was meant to be, then renamed over the old one in one step.
+ */
+const writeInRunDir = (parts: readonly string[], text: string): string => {
+  const root = canonicalPath(RUN_DIR);
+  let dir = RUN_DIR;
+  for (const part of ["", ...parts.slice(0, -1)]) {
+    dir = part ? path.join(dir, part) : dir;
+    let info;
+    try { info = lstatSync(dir); } catch (error) { fail(`${dir} can't be read (${(error as Error).message}).`); }
+    if (info!.isSymbolicLink() || !info!.isDirectory()) fail(`${dir} isn't a folder of run ${runName} (a link or a file is there); not writing through it.`);
+  }
+  if (canonicalPath(dir) !== path.join(root, ...parts.slice(0, -1))) fail(`${dir} leads out of run ${runName}'s folder; not writing there.`);
+  const target = path.join(dir, parts.at(-1)!);
+  const temp = path.join(dir, `.${parts.at(-1)}.${randomBytes(12).toString("hex")}.tmp`);
+  const fd = openSync(temp, fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | (fsConstants.O_NOFOLLOW ?? 0), 0o600);
+  try {
+    writeFileSync(fd, text);
+    const written = fstatSync(fd);
+    const there = lstatSync(temp);
+    if (canonicalPath(path.dirname(temp)) !== canonicalPath(dir) || there.ino !== written.ino || there.dev !== written.dev) {
+      rmSync(temp, { force: true });
+      fail(`run ${runName}'s folder changed while ${target} was written; not writing there.`);
+    }
+  } finally {
+    closeSync(fd);
+  }
+  renameSync(temp, target);
+  return target;
+};
+
 /** `stand-in <file>`: the running stand-in copy's script, replaced (the copy reads it on its next model call). */
 async function standInCommand(file: string | undefined) {
   if (!file) fail("usage: session.ts stand-in <script.json>");
   const run = readRun();
-  if (run.account?.mode !== "stand-in" || !run.standIn) fail(`run ${runName} isn't on the stand-in AI (start it with --ai stand-in).`);
+  if (run.account?.mode !== "stand-in") fail(`run ${runName} isn't on the stand-in AI (start it with --ai stand-in).`);
   const text = readStandInScript(file!);
-  writeFileSync(`${run.standIn}.next`, text);
-  renameSync(`${run.standIn}.next`, run.standIn!);
+  const standIn = writeInRunDir(STAND_IN_PARTS, text);
   const script = parseStandInScript(text)!;
-  console.log(JSON.stringify({ standIn: run.standIn, rules: script.rules.length, fallback: script.fallback !== undefined }));
+  console.log(JSON.stringify({ standIn, rules: script.rules.length, fallback: script.fallback !== undefined }));
 }
 
 async function startRun() {
@@ -1179,8 +1216,10 @@ async function startRun() {
     writeFileSync(path.join(dataDir, "preferences.json"), JSON.stringify(prefs));
   }
   // The stand-in's script: the one given, else the kept one, else a fallback-only starter.
-  const standInScript = standInMode ? path.join(dataDir, ...STAND_IN_SCRIPT_PARTS) : undefined;
-  if (standInScript && (givenScriptText !== undefined || !existsSync(standInScript))) writeFileSync(standInScript, givenScriptText ?? STARTER_STAND_IN);
+  // A kept one only when it is a file of its own: a link (the copy could have left one) is replaced, never followed.
+  const standInScript = standInMode ? path.join(RUN_DIR, ...STAND_IN_PARTS) : undefined;
+  const keptScript = (() => { try { return !!standInScript && lstatSync(standInScript).isFile(); } catch { return false; } })();
+  if (standInScript && (givenScriptText !== undefined || !keptScript)) writeInRunDir(STAND_IN_PARTS, givenScriptText ?? STARTER_STAND_IN);
   const headless = has("--headless");
   const engineChoice = headless ? undefined : await resolveEngine();
   let muted = !has("--audible");
@@ -1282,6 +1321,12 @@ async function startRun() {
   if (lent) {
     env[LENT_AI_FILE_ENV] = lent.file;
     if (lent.antigravityHome && !env.STELLA_ANTIGRAVITY_CLI_HOME) env.STELLA_ANTIGRAVITY_CLI_HOME = lent.antigravityHome;
+  }
+  // A stand-in copy's Antigravity is the stand-in in a home of its own (under its data dir): never this shell's agy or
+  // its home, whose sign-in the copy's sign-out would delete.
+  if (standInMode) {
+    delete env.STELLA_ANTIGRAVITY_CLI_HOME;
+    delete env.STELLA_ANTIGRAVITY_CLI_BIN;
   }
   const privateBus = !MAC && !WIN && !has("--real-desktop");
   // What of the real home the run is handed by path (read-only): its tools, the engine, Bun and the checkout's git folder.

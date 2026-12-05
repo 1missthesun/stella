@@ -6,8 +6,10 @@
  * CLIs' own behaviour, prompt wording and real provider calls need the real AI (`--ai real`, lent by the Stella that
  * started the copy, pinned to each provider's smallest model with a cap on calls).
  *
- * It is only ever active in a draft copy: both STELLA_DRAFT_COPY=1 and STELLA_DRAFT_AI=stand-in, which session.ts
- * sets and a user's own Stella never has.
+ * It is only ever active in a copy session.ts starts: STELLA_DEV_HARNESS=1 (the harness identity every installed
+ * launcher strips from the environment it starts Stella with, so a caller's environment can't carry it into the
+ * product) with both STELLA_DRAFT_COPY=1 and STELLA_DRAFT_AI=stand-in, which the launchers strip too. Every process of
+ * the copy (desktop main, the runtime worker, the stand-in CLIs) inherits all three.
  *
  * Script (JSON, re-read on every model call, so it can be edited while the copy runs):
  *   { "rules": [ { "when": "start a task", "steps": [ { "text": "On it.", "tools": [ { "name": "…", "args": { … } } ] },
@@ -22,6 +24,8 @@
  * rule meant for the brief can match the report too: key rules on words only the message they answer has.
  */
 
+/** The harness identity session.ts sets and installed launchers strip (launcher/*: base_environment). */
+export const DEV_HARNESS_ENV = "STELLA_DEV_HARNESS";
 export const DRAFT_COPY_ENV = "STELLA_DRAFT_COPY";
 /** "stand-in" (a draft copy's default) or "real" (the lent AI). */
 export const DRAFT_AI_ENV = "STELLA_DRAFT_AI";
@@ -38,7 +42,12 @@ export type StandInScript = { rules: StandInRule[]; fallback?: string };
 
 type Env = Record<string, string | undefined>;
 
-export const isStandInActive = (env: Env): boolean => env[DRAFT_COPY_ENV] === "1" && env[DRAFT_AI_ENV] === "stand-in";
+export const isStandInActive = (env: Env): boolean =>
+  env[DEV_HARNESS_ENV] === "1" && env[DRAFT_COPY_ENV] === "1" && env[DRAFT_AI_ENV] === "stand-in";
+
+/** Why something that reaches a real provider (voice, media) is refused in a stand-in copy. */
+export const standInRefusedMessage = (what: string): string =>
+  `This copy's AI is the stand-in, which answers from its script and reaches no real provider: ${what} isn't available here (start the copy with --ai real to use it).`;
 
 const asStep = (value: unknown): StandInStep | null => {
   if (!value || typeof value !== "object") return null;

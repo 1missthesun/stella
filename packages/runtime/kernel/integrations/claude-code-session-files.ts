@@ -9,6 +9,7 @@ import {
   isClaudeSessionFilePath,
 } from "@stella/contracts/backend/claude-sessions";
 import { selectClaudeCli, type ClaudeCliLaunch } from "./claude-cli-launch.js";
+import { claudeCliCommand } from "./stand-in/claude-cli-launch.js";
 
 const MAX_SIDECAR_DEPTH = 4;
 const REPLY_HASH_LIMIT = 400;
@@ -117,9 +118,10 @@ export const claudeCliVersion = async (given?: SelectedCli | null): Promise<stri
 const claudeCliHelp = perCliBinary<string>(
   (executable) =>
     new Promise((resolve) => {
+      const command = claudeCliCommand(executable, ["--help"]);
       execFile(
-        executable,
-        ["--help"],
+        command.command,
+        command.args,
         { timeout: 15_000, maxBuffer: 4 * 1024 * 1024, windowsHide: true },
         (error, stdout) => resolve(error ? "" : String(stdout ?? "")),
       );

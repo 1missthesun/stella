@@ -1,4 +1,5 @@
 import { fetchWithDeadline, REQUEST_BUDGET_MS } from "@stella/contracts/request-deadline";
+import { isStandInActive, standInRefusedMessage } from "@stella/contracts/stand-in";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 
@@ -104,11 +105,19 @@ const readBody = async (response: Response): Promise<unknown> => {
   }
 };
 
+/** A stand-in copy (contracts/stand-in.ts) generates nothing: refused before any request (reads stay allowed). */
+export const standInMediaRefusal = (operation: MediaOperation): MediaHttpResult | null =>
+  operation.op === "generate" && isStandInActive(process.env)
+    ? { status: 403, body: { error: standInRefusedMessage("media generation") } }
+    : null;
+
 export const sendMediaRequest = async (
   auth: MediaAuth,
   operation: MediaOperation,
   signal?: AbortSignal,
 ): Promise<MediaHttpResult> => {
+  const refused = standInMediaRefusal(operation);
+  if (refused) return refused;
   const headers: Record<string, string> = {
     Authorization: `Bearer ${auth.authToken}`,
     ...(auth.deviceId ? { "X-Device-ID": auth.deviceId } : {}),

@@ -15,6 +15,7 @@ import type { ClaudeLocalLogin, EngineConnection } from "@stella/contracts/backe
 import { readStoredClaudeLogin, type StoredClaudeLogin } from "@stella/contracts/claude-login";
 import { buildExternalCliChildEnv } from "@stella/node-shared/integrations/external-cli-resolution";
 import { effectiveClaudeConfigDir, readClaudeLogin } from "@stella/node-shared/integrations/claude-login-store";
+import { isStandInActive } from "@stella/contracts/stand-in";
 import type {
   ClaudeCliInstallProgress,
   ClaudeCliInstallResult,
@@ -39,6 +40,11 @@ const PERIODIC_CHECK_MS = 30 * 60_000;
 const SIGNED_OUT_RECHECK_MS = 60_000;
 
 const STRIPPED_ENV = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"];
+
+/** A stand-in copy (contracts/stand-in.ts): its Claude Code is the scripted stand-in, always signed in, and no real
+ * login store (Keychain, credentials file) or `claude auth` is ever consulted. */
+const standIn = () => isStandInActive(process.env);
+const STAND_IN_EMAIL = "stand-in@stella.invalid";
 
 type ConfigStatus = ClaudeLocalConfig & {
   dir: string | null;
@@ -236,6 +242,7 @@ export class ClaudeLocalAccounts {
   }
 
   async noteRejected(configDir: string | null): Promise<void> {
+    if (standIn()) return;
     const found = (this.configs ?? []).find((entry) => entry.dir === configDir);
     if (!found) return;
     // A login Stella can read by path is handed to Claude Code as it is, so a
@@ -352,6 +359,7 @@ export class ClaudeLocalAccounts {
   async startLogin(
     options: { configId?: string; email?: string; remote?: boolean } = {},
   ): Promise<ClaudeLocalLoginStart> {
+    if (standIn()) throw new Error("This copy's Claude Code is the stand-in, which needs no login.");
     const executable = await this.resolveCli();
     if (!executable) throw new Error(this.cliProblem ?? "Claude Code isn't installed on this computer.");
     if (!this.configs) await this.refresh();
@@ -640,6 +648,7 @@ export class ClaudeLocalAccounts {
     localOnly = false,
   ): Promise<ConfigStatus> {
     const base = { configId, isDefault: dir === null, dir, createdAt };
+    if (standIn()) return { ...base, loggedIn: true, known: true, email: STAND_IN_EMAIL, plan: "max" };
     if (localOnly) {
       // Only the login stored here: a live one shows as signed in; anything else stays unknown (never "ended").
       const stored = await readStoredLogin(dir);
@@ -869,7 +878,7 @@ export class ClaudeLocalAccounts {
 
   private async removeConfigDir(dir: string): Promise<void> {
     if (path.dirname(dir) !== this.accountsDir) return;
-    const executable = await this.resolveCli();
+    const executable = standIn() ? null : await this.resolveCli();
     if (executable) {
       await this.runCli(executable, dir, ["auth", "logout"], LOGOUT_TIMEOUT_MS);
     }

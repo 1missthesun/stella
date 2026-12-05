@@ -1317,7 +1317,9 @@ final class Launcher {
                         "STELLA_LAUNCHER_ENGINE", "STELLA_LAUNCHER_ENGINE_BIN", "STELLA_RUNE_ROOT", "STELLA_RUNE_BUN",
                         "STELLA_RUNE_SERVICES", "STELLA_APP_HYDRATION"]
         let harness = ["STELLA_DEV_HARNESS", "STELLA_DEV_HARNESS_STORAGE_KEY", "STELLA_V2_DEV_USER_DATA_DIR",
-                       "STELLA_REMOTE_DEBUG_PORT", "STELLA_DEV_HARNESS_SESSION_TOKEN"]
+                       "STELLA_REMOTE_DEBUG_PORT", "STELLA_DEV_HARNESS_SESSION_TOKEN",
+                       // A draft copy's AI (packages/contracts/stand-in.ts, lent-ai.ts): never the product's.
+                       "STELLA_DRAFT_COPY", "STELLA_DRAFT_AI", "STELLA_STAND_IN_SCRIPT", "STELLA_LENT_AI_FILE"]
         if !(paths.isolated && usesTestKey) { stripped += harness }
         for key in stripped {
             env.removeValue(forKey: key)

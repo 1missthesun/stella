@@ -1330,6 +1330,8 @@ export function desktopChats(options: DesktopChatsOptions) {
    */
   let chatGptListed: { token: string; models: Promise<readonly { id: string }[]> } | undefined;
   const chatGptModelFor = async (modelId: string): Promise<string> => {
+    // A stand-in copy reads no account's catalog: the picked model is the one that answers.
+    if (standInActive()) return modelId;
     const token = (await options.credentials?.oauthToken(CHATGPT_PROVIDER_ID).catch(() => null))?.trim();
     if (!token) return modelId;
     if (chatGptListed?.token !== token) {
@@ -1418,9 +1420,20 @@ export function desktopChats(options: DesktopChatsOptions) {
     return problem;
   };
 
+  /**
+   * Whether this computer can't run a ChatGPT (or Codex) pick: it isn't signed in to ChatGPT and has no key. A stand-in
+   * copy always can: it holds no login and needs none, since ChatGPT is registered there with the stand-in's own auth
+   * (provider/stand-in.ts standInModels) and answers from the script, so the model being tested is the one that runs.
+   */
+  const chatGptUnavailable = async (pick: ModelPick | undefined): Promise<boolean> =>
+    pick?.kind === "direct" &&
+    pick.provider === CHATGPT_PROVIDER_ID &&
+    !standInActive() &&
+    !(await hasOwnKey(pick.provider, pick.modelId));
+
   const pickProblem = async (pick: ModelPick | undefined): Promise<string | undefined> => {
     if (pick?.kind === "engine") return await engineProblem(pick.engine);
-    if (pick?.kind === "direct" && pick.provider === CHATGPT_PROVIDER_ID && !(await hasOwnKey(pick.provider, pick.modelId))) {
+    if (await chatGptUnavailable(pick)) {
       return "This computer isn't signed in to ChatGPT.";
     }
     return undefined;
@@ -1483,7 +1496,7 @@ export function desktopChats(options: DesktopChatsOptions) {
         `"${requested}" isn't a model agents run on here. Name a Stella model ("stella/<model>"), a model on your own key or plan ("<provider>/<model>", such as "codex/<model>"), or Claude Code ("claude-code" or "claude-code/<model>").`,
       );
     }
-    if (pick?.kind === "direct" && pick.provider === CHATGPT_PROVIDER_ID && !(await hasOwnKey(pick.provider, pick.modelId))) {
+    if (await chatGptUnavailable(pick)) {
       throw new Error(
         `"${reference}" runs on your ChatGPT plan, and this computer isn't signed in to ChatGPT. Sign in with ChatGPT in Settings › AI plans on this computer, or pick another model.`,
       );

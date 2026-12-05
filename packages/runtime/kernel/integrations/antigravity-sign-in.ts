@@ -13,7 +13,7 @@ import {
   noteAntigravitySignedOut,
   noteAntigravitySignIn,
 } from "./antigravity-cli-status.js";
-import { antigravityCommand } from "./stand-in/antigravity-cli-launch.js";
+import { antigravityCommand, isAntigravityStandIn } from "./stand-in/antigravity-cli-launch.js";
 
 const URL_TIMEOUT_MS = 45_000;
 const FINISH_TIMEOUT_MS = 60_000;
@@ -148,6 +148,8 @@ export const signOutAntigravity = async (home: string): Promise<void> => {
     { method: "initialize", params: ACP_INITIALIZE },
     { method: "logout", params: {} },
   ]);
+  // A stand-in copy's agy keeps no token; its home is never one whose sign-in this should end.
+  if (isAntigravityStandIn()) return;
   await rm(antigravityTokenFile(home), { force: true });
   const answer = await askAntigravityCli(executable, home);
   if (answer.ok && !answer.signedIn) return;

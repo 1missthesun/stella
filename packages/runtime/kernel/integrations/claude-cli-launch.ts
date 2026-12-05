@@ -281,10 +281,10 @@ export const noteClaudeCliLaunchFailed = claudeCliKeeper.noteLaunchFailed;
 /** The Claude Code Stella runs: in a stand-in draft copy (contracts/stand-in.ts) always the stand-in CLI, never the real one. */
 export const selectClaudeCli = async (options: SelectCliOptions = {}): Promise<ClaudeCliLaunch> =>
   isStandInActive(options.env ?? process.env)
-    ? await standInClaudeCliLaunch(options.env ?? process.env)
+    ? await standInClaudeCliLaunch()
     : await claudeCliKeeper.select(options);
 
 export const inspectClaudeCli = async (
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<{ install: ClaudeCliInstall; check: Awaited<ReturnType<typeof standInClaudeCliInspect>>["check"] } | null> =>
-  isStandInActive(env) ? await standInClaudeCliInspect<ClaudeCliInstallMethod>(env, "other") : await claudeCliKeeper.inspect(env);
+  isStandInActive(env) ? await standInClaudeCliInspect<ClaudeCliInstallMethod>("other") : await claudeCliKeeper.inspect(env);

@@ -2,4 +2,5 @@
 // before anything main-process.js imports can start a process or a request.
 import "./bootstrap/windows-hidden-spawns.js";
 import "@stella/node-shared/shared/http-proxy.js";
+import "./bootstrap/stand-in-guard.js";
 import "./main-process.js";

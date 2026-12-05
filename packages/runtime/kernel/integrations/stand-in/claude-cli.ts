@@ -89,6 +89,12 @@ const log = (line: string) => {
   process.stderr.write(`${STAND_IN_LOG_PREFIX} ${line}\n`);
 };
 
+// Before anything else, version and auth included: outside a stand-in copy it answers nothing at all.
+if (!isStandInActive(process.env)) {
+  process.stderr.write("This is the stand-in Claude Code of a Stella draft copy; it answers only there.\n");
+  process.exit(1);
+}
+
 if (has("--version") || has("-v")) {
   process.stdout.write(`${VERSION} (Claude Code)\n`);
   process.exit(0);
@@ -119,11 +125,6 @@ if (has("--help") || has("-h") || !(has("-p") || has("--print"))) {
   process.stdout.write(HELP);
   process.exit(0);
 }
-if (!isStandInActive(process.env)) {
-  process.stderr.write("This is the stand-in Claude Code of a Stella draft copy; it answers only there.\n");
-  process.exit(1);
-}
-
 // ── The session ───────────────────────────────────────────────────────────────
 
 const cwd = process.cwd();

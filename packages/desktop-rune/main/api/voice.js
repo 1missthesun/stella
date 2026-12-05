@@ -7,6 +7,7 @@ import { resolveLlmOAuthApiKeyInRuntime } from "../services/runtime-app-services
 import { requireMatchingCloudConversationId, requireRequestedCloudConversationId, } from "../cloud-conversation-mode.js";
 import { randomUUID } from "node:crypto";
 import { isVoiceSessionFailure } from "@stella/contracts/voice-failure";
+import { isStandInActive, standInRefusedMessage } from "@stella/contracts/stand-in";
 import { notify, subscribe } from "./define.js";
 import { displayUpdate, voiceOrchestratorActivity, voicePreferencesChanged, voiceRuntimeState, voiceSessionError, voiceSessionErrorState } from "./events.js";
 /** @typedef {import("@stella/contracts/desktop/desktop-types").RealtimeVoiceSession} RealtimeVoiceSession */
@@ -20,6 +21,10 @@ const ACCOUNT_SETUP_STATUSES = new Set([401, 402, 403, 429]);
 const voiceSetupRefusal = (message) => ({
     failure: { message, action: /** @type {const} */ ("settings") },
 });
+/** A stand-in copy (contracts/stand-in.ts) reaches no real provider: voice refuses before any key is looked up. */
+const standInVoiceRefusal = () => isStandInActive(process.env)
+    ? /** @type {VoiceProviderSessionRefusal} */ ({ failure: { message: standInRefusedMessage("voice"), action: null } })
+    : null;
 const DEFAULT_OPENAI_REALTIME_MODEL = "gpt-realtime-2.1";
 const DEFAULT_XAI_REALTIME_MODEL = "grok-voice-think-fast-1.0";
 /** @type {import("@stella/contracts").VoiceRuntimeSnapshot} */
@@ -207,6 +212,9 @@ export const createVoiceApi = (options) => {
                 getRtcShortcut: () => currentVoiceRtcShortcut,
                 /** @type {(payload: { instructions?: string }) => | Extract<RealtimeVoiceSession, { provider: "openai" }> | VoiceProviderSessionRefusal | Promise<| Extract<RealtimeVoiceSession, { provider: "openai" }> | VoiceProviderSessionRefusal>} */
                 createOpenAISession: async (payload) => {
+                    const standIn = standInVoiceRefusal();
+                    if (standIn)
+                        return standIn;
                     const preferences = getRealtimeVoicePreferences(options.stellaAppDir);
                     if (preferences.provider !== "openai") {
                         throw new Error("OpenAI is not selected for voice.");
@@ -273,6 +281,9 @@ export const createVoiceApi = (options) => {
                 },
                 /** @type {(_payload: { instructions?: string }) => | Extract<RealtimeVoiceSession, { provider: "xai" }> | VoiceProviderSessionRefusal | Promise<| Extract<RealtimeVoiceSession, { provider: "xai" }> | VoiceProviderSessionRefusal>} */
                 createXaiSession: async (_payload) => {
+                    const standIn = standInVoiceRefusal();
+                    if (standIn)
+                        return standIn;
                     const preferences = getRealtimeVoicePreferences(options.stellaAppDir);
                     if (preferences.provider !== "xai") {
                         throw new Error("xAI is not selected for voice.");

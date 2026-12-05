@@ -2969,7 +2969,9 @@ static StrList base_environment(void) {
                               "STELLA_RUNE_SERVICES",
                               NULL};
     const char *harness[] = {"STELLA_DEV_HARNESS", "STELLA_DEV_HARNESS_STORAGE_KEY", "STELLA_V2_DEV_USER_DATA_DIR",
-                             "STELLA_REMOTE_DEBUG_PORT", "STELLA_DEV_HARNESS_SESSION_TOKEN", NULL};
+                             "STELLA_REMOTE_DEBUG_PORT", "STELLA_DEV_HARNESS_SESSION_TOKEN",
+                             /* a draft copy's AI (packages/contracts/stand-in.ts, lent-ai.ts): never the product's */
+                             "STELLA_DRAFT_COPY", "STELLA_DRAFT_AI", "STELLA_STAND_IN_SCRIPT", "STELLA_LENT_AI_FILE", NULL};
     const char *key_file = getenv("STELLA_LAUNCHER_KEY_FILE");
     int uses_test_key = key_file && *key_file;
     const char *existing;

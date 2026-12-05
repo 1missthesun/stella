@@ -24,6 +24,7 @@ import {
   type ClaudeStoredLogin,
 } from "@stella/node-shared/integrations/claude-login-store.js";
 import { forkDelayed, sleep } from "@stella/node-shared/shared/effect-timers.js";
+import { isStandInActive } from "@stella/contracts/stand-in";
 
 /** The descriptor Claude Code reads its token from (`CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR`). */
 export const CLAUDE_HOST_LOGIN_FD = 3;
@@ -163,7 +164,8 @@ export type ClaudeHostLogin = {
  * to let Claude Code find it itself: off macOS, or with no usable stored login.
  */
 export const prepareClaudeHostLogin = async (configDir: string | null): Promise<ClaudeHostLogin | null> => {
-  if (process.platform !== "darwin") return null;
+  // A stand-in copy's Claude Code (contracts/stand-in.ts) needs no login and is never handed a real one.
+  if (process.platform !== "darwin" || isStandInActive(process.env)) return null;
   const first = await currentLogin(configDir).catch(() => null);
   if (!first || !usable(first)) return null;
   let held = first.oauth.accessToken;

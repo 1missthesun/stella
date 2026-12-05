@@ -15,6 +15,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { forkDelayed, forkEvery, sleep } from "../shared/effect-timers.js";
+import { isStandInActive } from "@stella/contracts/stand-in";
 
 const SECURITY = "/usr/bin/security";
 const SECURITY_TIMEOUT_MS = 10_000;
@@ -202,6 +203,8 @@ export const readClaudeLogin = async (
   configDir: string | null,
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<ClaudeStoredLogin | null> => {
+  // A stand-in copy (contracts/stand-in.ts) holds no real login and never reads one: not the Keychain, not a file.
+  if (isStandInActive(process.env) || isStandInActive(env)) return null;
   if (process.platform === "darwin") {
     const service = claudeCredentialsService(configDir);
     const account = claudeCredentialsAccount(env);

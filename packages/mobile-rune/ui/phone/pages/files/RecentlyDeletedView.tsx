@@ -11,7 +11,7 @@ import { Icon, Icons } from "../../../../../desktop-rune/ui/kit";
 import { alpha, useTokens } from "../../../../../desktop-rune/ui/theme";
 import { phoneSheet } from "../../ask";
 import { glyph } from "../../icons";
-import { GUTTER, PRESS, rt, TEXT, useRn } from "../../kit";
+import { Button, DISABLED, GUTTER, PRESS, rt, TEXT, useRn } from "../../kit";
 import { EmptyState } from "../EmptyState";
 
 const SPINNER = `<circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-opacity="0.22" stroke-width="2.4"/><path d="M12 3a9 9 0 0 1 9 9" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>`;
@@ -161,24 +161,14 @@ const TrashRow = memo(function TrashRow({
       </row>
 
       <row shrink={false} gap={8} align="center">
-        <box
+        <Button
           id={`phone-trash-restore-${entry.id}`}
-          role="button"
-          label={t("mobile.activityHub.files.restoreItemLabel", { name: entry.name })}
-          focusable={!rowDisabled}
-          h={34}
-          px={12}
-          radius={17}
-          fill={alpha(c.text, c.dark ? 0.12 : 0.07)}
-          center
-          opacity={rowDisabled ? 0.45 : 1}
-          {...PRESS}
+          size="sm"
+          label={t("mobile.activityHub.files.restore")}
+          accessibilityLabel={t("mobile.activityHub.files.restoreItemLabel", { name: entry.name })}
+          disabled={rowDisabled}
           onPress={runRestore}
-        >
-          <text {...ACTION_LOOK} color={c.text} maxLines={1}>
-            {t("mobile.activityHub.files.restore")}
-          </text>
-        </box>
+        />
         <box
           id={`phone-trash-forget-${entry.id}`}
           role="button"
@@ -187,13 +177,13 @@ const TrashRow = memo(function TrashRow({
           w={34}
           h={34}
           radius={17}
-          fill={alpha(tk.c.destructive, c.dark ? 0.16 : 0.1)}
+          fill={c.pill}
           center
-          opacity={rowDisabled ? 0.45 : 1}
+          opacity={rowDisabled ? DISABLED : 1}
           {...PRESS}
           onPress={runDeleteForever}
         >
-          <Icon icon={glyph("trash")} size={16} color={tk.c.destructive} />
+          <Icon icon={glyph("trash")} size={16} color={c.textMuted} />
         </box>
       </row>
     </row>
@@ -341,25 +331,14 @@ export function RecentlyDeletedView({
             {retentionNote}
           </text>
           {entries.length > 0 ? (
-            <box
+            <Button
               id="phone-trash-empty"
-              role="button"
-              label={t("mobile.activityHub.files.emptyTrashLabel")}
-              focusable={!emptying && trashWritable}
-              shrink={false}
-              h={34}
-              px={14}
-              radius={17}
-              fill={alpha(tk.c.destructive, c.dark ? 0.16 : 0.1)}
-              center
-              opacity={emptying || !trashWritable ? 0.45 : 1}
-              {...PRESS}
+              size="sm"
+              label={emptying ? t("mobile.activityHub.files.emptyingTrash") : t("mobile.activityHub.files.emptyTrash")}
+              accessibilityLabel={t("mobile.activityHub.files.emptyTrashLabel")}
+              disabled={emptying || !trashWritable}
               onPress={() => void handleEmpty()}
-            >
-              <text {...EMPTY_BTN_LOOK} color={tk.c.destructive} maxLines={1}>
-                {emptying ? t("mobile.activityHub.files.emptyingTrash") : t("mobile.activityHub.files.emptyTrash")}
-              </text>
-            </box>
+            />
           ) : null}
         </row>
         {!trashWritable && listing ? (

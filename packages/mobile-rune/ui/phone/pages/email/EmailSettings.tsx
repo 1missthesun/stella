@@ -6,6 +6,7 @@ import { Icon } from "../../../../../desktop-rune/ui/kit";
 import { phoneSheet } from "../../ask";
 import { glyph } from "../../icons";
 import { GUTTER } from "../../kit";
+import { BackButton } from "../../kit";
 import { Btn, formatWhen, HAIR, T, tapLight, useEmailColors } from "./parts";
 
 const RULE_KIND_LABEL_KEY: Record<EmailRuleKind, string> = {
@@ -100,12 +101,7 @@ export function EmailSettings({ state, bottom, onBack }: { state: EmailPageState
   return (
     <col id="phone-email-settings" grow={1} minH={0} scrollY px={GUTTER} pt={TOP} pb={bottom + 32}>
       <row align="center" gap={12} pb={14} borderSides={[0, 0, HAIR, 0]} border={c.borderWeak}>
-        <Btn id="phone-email-settings-back" variant="header" label={t("email.workspace.a11y.back")} onPress={onBack}>
-          <Icon icon={glyph("chevron-left")} size={16} color={c.textStrong} />
-          <text {...T.backText} color={c.textStrong}>
-            {t("common.back")}
-          </text>
-        </Btn>
+        <BackButton id="phone-email-settings-back" label={t("email.workspace.a11y.back")} onPress={onBack} />
         <text role="heading" {...T.settingsTitle} color={c.textStrong} shrink minW={0} maxLines={1}>
           {t("email.workspace.rules.settingsTitle")}
         </text>

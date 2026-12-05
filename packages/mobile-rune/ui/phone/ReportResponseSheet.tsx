@@ -5,10 +5,10 @@ import { backendClient } from "@/platform/backend/backend-client";
 import { useT } from "@/shared/i18n";
 import { I18nProviderBase } from "@/shared/i18n/I18nProvider";
 import { Icon } from "../../../desktop-rune/ui/kit";
-import { alpha, ThemeProvider } from "../../../desktop-rune/ui/theme";
+import { alpha, ThemeProvider, radius } from "../../../desktop-rune/ui/theme";
 import { glyph } from "./icons";
 import { usePhoneInsets } from "./insets";
-import { rt, useRn } from "./kit";
+import { CloseButton, PrimaryButton, rt, useRn } from "./kit";
 
 // Report response (Google Play's AI-generated content policy): from a reply's press-and-hold menu,
 // a page sheet asks why (optional) and sends the reply's ids and its text as shown to
@@ -126,15 +126,11 @@ function ReportResponseSheet({ target: report }: { target: ReportTarget }) {
         enter={{ y: 900, dur: 0.42, bounce: 0 }}
       >
         <col grow={1} minH={0} pb={insets.bottom} keyboard={{ pad: [insets.bottom, 0] }}>
-          <row align="center" justify="between" px={20} py={14} borderSides={[0, 0, 1, 0]} border={c.border} shrink={false}>
+          <row align="center" justify="between" pl={20} pr={12} py={10} shrink={false}>
             <text role="heading" {...F.title} color={c.text}>
               {t("mobile.reportResponse.title")}
             </text>
-            <box id="phone-report-close" role="button" focusable px={8} py={4} pressScale={0.97} onPress={close}>
-              <text {...F.close} color={c.accent}>
-                {status.kind === "sent" ? t("mobile.common.done") : t("common.cancel")}
-              </text>
-            </box>
+            <CloseButton id="phone-report-close" label={status.kind === "sent" ? t("mobile.common.done") : t("common.cancel")} onPress={close} />
           </row>
           {status.kind === "sent" ? (
             <col id="phone-report-sent" pad={20} pb={40} gap={12}>
@@ -154,7 +150,7 @@ function ReportResponseSheet({ target: report }: { target: ReportTarget }) {
                 <text {...F.section} color={c.textMuted}>
                   {t("mobile.reportResponse.reasonLabel")}
                 </text>
-                <col role="radiogroup" fill={c.surface} border={c.border} borderWidth={0.5} radius={12} clip={12}>
+                <col role="radiogroup" fill={c.surface} border={c.border} borderWidth={0.5} radius={radius.xl} clip={radius.xl}>
                   {RESPONSE_REPORT_REASONS.map((key, index) => {
                     const on = reason === key;
                     const label = t(`mobile.reportResponse.reasons.${key}`);
@@ -199,26 +195,9 @@ function ReportResponseSheet({ target: report }: { target: ReportTarget }) {
                   {`${t("mobile.reportResponse.failed")}: ${status.message}`}
                 </text>
               ) : null}
-              <row
-                id="phone-report-send"
-                role="button"
-                label={sending ? t("mobile.reportResponse.sending") : t("mobile.reportResponse.send")}
-                focusable={!sending}
-                disabled={sending}
-                mt={4}
-                minH={44}
-                px={24}
-                py={12}
-                radius={22}
-                fill={c.danger}
-                center
-                opacity={sending ? 0.65 : 1}
-                onPress={sending ? undefined : () => void submit()}
-              >
-                <text {...F.send} color="#ffffff">
-                  {sending ? t("mobile.reportResponse.sending") : t("mobile.reportResponse.send")}
-                </text>
-              </row>
+              <col mt={4}>
+                <PrimaryButton id="phone-report-send" label={sending ? t("mobile.reportResponse.sending") : t("mobile.reportResponse.send")} busy={sending} onPress={() => void submit()} />
+              </col>
             </col>
           )}
         </col>

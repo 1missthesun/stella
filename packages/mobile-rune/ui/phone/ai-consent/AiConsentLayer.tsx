@@ -5,7 +5,7 @@ import { I18nProviderBase } from "@/shared/i18n/I18nProvider";
 import { ThemeProvider, useTokens } from "../../../../desktop-rune/ui/theme";
 import { isSelfHostedLaunch } from "../../../js/servers";
 import { usePhoneInsets } from "../insets";
-import { rt, useRn } from "../kit";
+import { CloseButton, PrimaryButton, rt, useRn } from "../kit";
 import { aiConsent, useAiConsentAsking, useAiConsentRoute } from "./ai-consent";
 
 // The AI data-sharing ask (App Review 5.1.1(i)/5.1.2(i)) as a short sheet from the bottom: what is
@@ -92,16 +92,8 @@ function AiConsentSheet() {
           </text>
         </row>
         <col w="full" gap={4} mt={24}>
-          <box id="phone-ai-consent-agree" role="button" label={t("mobile.aiConsent.agree")} w="full" h={52} radius={14} fill={c.accent} center pressScale={0.98} onPress={aiConsent.agree}>
-            <text {...F.agree} color={c.accentForeground}>
-              {t("mobile.aiConsent.agree")}
-            </text>
-          </box>
-          <box id="phone-ai-consent-decline" role="button" label={t("mobile.aiConsent.decline")} w="full" h={46} center onPress={aiConsent.decline}>
-            <text {...F.decline} color={c.textMuted}>
-              {t("mobile.aiConsent.decline")}
-            </text>
-          </box>
+          <PrimaryButton id="phone-ai-consent-agree" label={t("mobile.aiConsent.agree")} onPress={aiConsent.agree} />
+          <PrimaryButton id="phone-ai-consent-decline" variant="ghost" label={t("mobile.aiConsent.decline")} onPress={aiConsent.decline} />
         </col>
       </col>
       {privacyOpen ? <PrivacyPage onClose={() => setPrivacyOpen(false)} /> : null}
@@ -135,11 +127,7 @@ function PrivacyPage({ onClose }: { onClose: () => void }) {
         <text role="heading" {...F.pageTitle} color={c.text}>
           {t("global.legal.privacy.title")}
         </text>
-        <box id="phone-ai-consent-privacy-done" role="button" label={t("mobile.common.done")} focusable px={8} py={4} pressScale={0.97} onPress={onClose}>
-          <text {...F.pageDone} color={c.accent}>
-            {t("mobile.common.done")}
-          </text>
-        </box>
+        <CloseButton id="phone-ai-consent-privacy-done" label={t("mobile.common.done")} onPress={onClose} />
       </row>
       <col grow={1} minH={0} scrollY px={20} pt={16} pb={insets.bottom + 24}>
         <text {...F.policy} color={c.text} selectable>

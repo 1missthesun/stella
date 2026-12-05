@@ -6,7 +6,7 @@ import { connectServer } from "../../servers/ConnectServer";
 import { removeServer, switchToServer } from "../../servers/switch";
 import { phoneSheet } from "../ask";
 import { glyph } from "../icons";
-import { Dot, Hairline, TEXT, TextAction, useRn } from "../kit";
+import { Button, Dot, Hairline, TEXT, useRn } from "../kit";
 import { tapLight } from "../kit";
 
 // packages/mobile's ServerSection (the drawer's Server page): Stella's own servers and each
@@ -122,15 +122,20 @@ export function ServerPage({ shown }: { shown: boolean }) {
 
       <Hairline space={18} />
 
-      <TextAction
+      <row>
+      <Button
+        id="phone-account-add-server"
+        size="sm"
         label={t("mobile.selfHost.addServer")}
-        icon={Icons.stella.Plus}
+        icon={glyph("plus")}
+        disabled={busy}
         onPress={() => {
           if (busy) return;
           tapLight();
           connectServer.open();
         }}
       />
+      </row>
     </col>
   );
 }

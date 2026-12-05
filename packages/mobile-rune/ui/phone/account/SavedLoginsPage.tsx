@@ -17,7 +17,7 @@ import {
   type SavedValuesTrustView,
 } from "../../saved-values/trust";
 import { phoneAlert, phoneSheet } from "../ask";
-import { rt, TEXT, useRn } from "../kit";
+import { Button, rt, TEXT, useRn } from "../kit";
 import { tapLight } from "../kit";
 
 // packages/mobile's SavedLoginsSection (the drawer's Saved logins page) and SavedLoginsCards: the
@@ -128,19 +128,7 @@ function DeviceRow({ device, sameName, busy, onRemove }: { device: SavedValuesLi
         ) : null}
       </col>
       {device.thisDevice ? null : (
-        <box
-          role="button"
-          label={t("mobile.savedLogins.removeTitle", { name: device.name })}
-          focusable={!busy}
-          disabled={busy}
-          opacity={busy ? 0.5 : 1}
-          pressScale={0.97}
-          onPress={busy ? undefined : onRemove}
-        >
-          <text {...TEXT.textAction} color={c.danger}>
-            {t("mobile.savedLogins.remove")}
-          </text>
-        </box>
+        <Button size="sm" label={t("mobile.savedLogins.remove")} accessibilityLabel={t("mobile.savedLogins.removeTitle", { name: device.name })} disabled={busy} onPress={onRemove} />
       )}
     </row>
   );
@@ -317,12 +305,5 @@ function Action({ label, onPress, disabled, primary = false }: { label: string; 
 }
 
 function LinkAction({ label, onPress, disabled }: { label: string; onPress: () => void; disabled: boolean }) {
-  const c = useRn();
-  return (
-    <row role="button" label={label} focusable={!disabled} disabled={disabled} grow={1} shrink minH={34} align="center" pressScale={0.97} opacity={disabled ? 0.48 : 1} onPress={disabled ? undefined : onPress}>
-      <text {...LOOK.link} color={c.textMuted}>
-        {label}
-      </text>
-    </row>
-  );
+  return <Button size="sm" label={label} disabled={disabled} onPress={onPress} />;
 }

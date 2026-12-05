@@ -5,7 +5,7 @@ import { useBackendValue } from "@/platform/backend/use-backend-view";
 import { useT } from "@/shared/i18n";
 import { Icon } from "../../../../desktop-rune/ui/kit";
 import { glyph } from "../icons";
-import { ChoiceRow, Dot, rt, SectionLabel, TEXT, TextAction, useRn } from "../kit";
+import { Button, ChoiceRow, Dot, rt, SectionLabel, TEXT, useRn, Segmented } from "../kit";
 import { Note, openMenu, Spinner, Switcher, tapLight, type MenuChoice } from "../kit";
 import { ProviderMark } from "./ProviderMark";
 import { REASONING_OPTIONS, type Brain, type ModelSettings } from "./use-model-settings";
@@ -102,7 +102,7 @@ export function BrainSection({ settings, active, onOpenProviders, onOpenBrain }:
             />
           ))
         )}
-        {current && moreLabel ? <TextAction label={moreLabel} onPress={() => onOpenBrain(current.id)} /> : null}
+        {current && moreLabel ? <Button size="sm" selfAlign="start" label={moreLabel} onPress={() => onOpenBrain(current.id)} /> : null}
       </col>
     </col>
   );
@@ -204,47 +204,21 @@ export function EngineAccountRow({ provider, onPress }: { provider: EngineProvid
   );
 }
 
-const EFFORT_LABEL = rt(16, 600, -0.3);
-
 export function ThinkingRow({ settings }: { settings: ModelSettings }) {
-  const c = useRn();
-  const effort = settings.effort;
   return (
-    <col w="full">
+    <col w="full" gap={6}>
       <SectionLabel>Thinking</SectionLabel>
-      <row w="full" justify="between" pr={6} role="radiogroup">
-        {REASONING_OPTIONS.map((option) => {
-          const picked = option.id === effort;
-          return (
-            <col
-              key={option.id}
-              id={`phone-chat-settings-effort-${option.id}`}
-              role="radio"
-              label={`Thinking ${option.label}`}
-              selected={picked}
-              focusable
-              align="center"
-              justify="center"
-              gap={4}
-              minH={40}
-              minW={34}
-              pressScale={picked ? undefined : 0.96}
-              onPress={() => {
-                if (picked) return;
-                tapLight();
-                settings.selectEffort(option.id);
-              }}
-            >
-              <text {...EFFORT_LABEL} color={picked ? c.text : c.textMuted} maxLines={1}>
-                {option.label}
-              </text>
-              <box w={6} h={6}>
-                {picked ? <Dot size={6} /> : null}
-              </box>
-            </col>
-          );
-        })}
-      </row>
+      <Segmented
+        id="phone-chat-settings-effort"
+        label="Thinking"
+        size="sm"
+        options={REASONING_OPTIONS.map((option) => ({ value: option.id, label: option.label }))}
+        value={settings.effort}
+        onChange={(next) => {
+          tapLight();
+          settings.selectEffort(next);
+        }}
+      />
     </col>
   );
 }

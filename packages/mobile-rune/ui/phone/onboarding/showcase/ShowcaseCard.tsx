@@ -4,7 +4,7 @@ import { Icon, Icons } from "../../../../../desktop-rune/ui/kit";
 import { alpha } from "../../../../../desktop-rune/ui/theme";
 import type { Loop } from "../../../../../desktop-rune/host/rune-jsx/props";
 import { glyph } from "../../icons";
-import { rt, Button, haptic } from "../../kit";
+import { rt, Button, haptic, Segmented } from "../../kit";
 import { Actions, Card, CARD_TEXT, SettledCard, useOnboardingColors } from "../card";
 import { useAppVisible } from "../use-app-visible";
 import { AUTO_ADVANCE_HOLD_MS, CHAPTERS, chapterDuration, chapterKey, chapterStartAt, type ChapterSpec } from "./chapters";
@@ -132,20 +132,15 @@ export function ShowcaseCard({ active, answered, onScreen, onContinue }: { activ
         ) : null}
       </box>
 
-      <row w="full" gap={6} role="tablist" label={t("mobile.onboarding.showcase.tablist")}>
-        {CHAPTERS.map((spec, index) => (
-          <ChapterTab
-            key={spec.id}
-            label={t(chapterKey(spec.id, "word"))}
-            active={index === chapterIndex}
-            complete={played.has(spec.id)}
-            durationMs={chapterDuration(spec)}
-            playing={playing}
-            runKey={runKey}
-            onPress={() => showChapter(index)}
-          />
-        ))}
-      </row>
+      <Segmented
+        id="phone-onboarding-showcase-tabs"
+        role="tablist"
+        size="sm"
+        label={t("mobile.onboarding.showcase.tablist")}
+        options={CHAPTERS.map((spec) => ({ value: spec.id, label: t(chapterKey(spec.id, "word")) }))}
+        value={CHAPTERS[chapterIndex]?.id ?? null}
+        onChange={(id) => showChapter(CHAPTERS.findIndex((spec) => spec.id === id))}
+      />
 
       <text key={`caption:${chapter.id}`} {...CARD_TEXT.body} color={c.textMuted} enter={FADE(0.3)}>
         {t(chapterKey(chapter.id, "caption"))}
@@ -216,61 +211,3 @@ function ThreadStage({ children }: { children: ReactNode }) {
   );
 }
 
-type Segment = { id: number; from: number };
-
-/**
- * A chapter tab whose track fills over the chapter's length while it plays: a full-width fill
- * slid left by what is still to play, then slid back by a one-shot linear loop over that time.
- */
-function ChapterTab({ label, active, complete, durationMs, playing, runKey, onPress }: { label: string; active: boolean; complete: boolean; durationMs: number; playing: boolean; runKey: string; onPress: () => void }) {
-  const c = useOnboardingColors();
-  const [width, setWidth] = useState(0);
-  const [progress, setProgress] = useState(complete ? 1 : 0);
-  const [segment, setSegment] = useState<Segment | null>(null);
-  const progressRef = useRef(progress);
-  const runRef = useRef(runKey);
-
-  if (runRef.current !== runKey) {
-    runRef.current = runKey;
-    if (active) {
-      progressRef.current = 0;
-      if (progress !== 0) setProgress(0);
-    }
-  }
-
-  const running = active && playing;
-  useEffect(() => {
-    if (!running) return;
-    const startedAt = performance.now();
-    const from = progressRef.current;
-    setSegment((previous) => ({ id: (previous?.id ?? 0) + 1, from }));
-    return () => {
-      setSegment(null);
-      if (runRef.current !== runKey) return;
-      const next = Math.min(1, from + (performance.now() - startedAt) / Math.max(1, durationMs));
-      progressRef.current = next;
-      setProgress(next);
-    };
-  }, [running, runKey, durationMs]);
-
-  const shown = active ? (segment ? segment.from : progress) : complete ? 1 : 0;
-  const rest = (1 - shown) * width;
-  const loop = useMemo<Loop | undefined>(
-    () =>
-      segment && width > 0
-        ? { kind: "sequence", period: Math.max(0.01, ((1 - segment.from) * durationMs) / 1000), times: 1, ease: "linear", frames: [{ at: 0, x: 0 }, { at: 1, x: (1 - segment.from) * width }] }
-        : undefined,
-    [segment, width, durationMs],
-  );
-
-  return (
-    <col role="tab" label={label} selected={active} grow={1} basis={0} minW={0} gap={6} pt={2} pressScale={0.94} onPress={onPress}>
-      <text {...rt(12, active ? 600 : 500, -0.1)} color={active ? c.text : complete ? c.textMuted : alpha(c.textMuted, 0.8)} textAlign="center" maxLines={1}>
-        {label}
-      </text>
-      <box w="full" h={3} radius={1.5} clip={1.5} fill={c.muted} onSize={(size) => setWidth(size.w)}>
-        <box key={segment ? `run:${segment.id}` : "still"} w="full" h={3} radius={1.5} fill={active ? c.accent : c.textWeaker} x={-rest} motion={segment ? undefined : { dur: 0.24, bounce: 0 }} loop={loop} />
-      </box>
-    </col>
-  );
-}

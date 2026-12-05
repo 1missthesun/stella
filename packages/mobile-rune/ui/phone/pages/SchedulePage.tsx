@@ -11,7 +11,7 @@ import { useLocale, useT, useTPlural } from "@/shared/i18n";
 import { Icon } from "../../../../desktop-rune/ui/kit";
 import { alpha } from "../../../../desktop-rune/ui/theme";
 import { glyph, type GlyphName } from "../icons";
-import { phoneAlert, phoneSheet, useStartChatWith } from "../ask";
+import { phoneAlert, phoneMenu, phoneSheet, useStartChatWith } from "../ask";
 import { GUTTER, TEXT, useRn } from "../kit";
 import { EmptyState } from "./EmptyState";
 import { timeOfDay, upcomingSection } from "./list-sections";
@@ -163,20 +163,16 @@ export function SchedulePage({ active, bottom }: { active: boolean; bottom: numb
   const openActions = useCallback(
     async (s: PhoneSchedule) => {
       if (busyKey) return;
-      const cadence = summarizeSchedule(s.schedule, undefined, s.nextRunAtMs, s.zone) || t("mobile.activityHub.schedule.customCadence");
-      const status = !s.enabled ? t("mobile.activityHub.schedule.paused") : s.waitingSinceMs !== undefined ? t("schedule.waiting") : t("mobile.activityHub.schedule.next", { when: formatNextRun(s.nextRunAtMs, Date.now()) });
-      const message = [[cadence, status].join(" · "), s.lastError ? t("mobile.activityHub.schedule.lastRunFailed", { error: summarizeRunError(s.lastError) }) : null].filter(Boolean).join("\n");
-      const picked = await phoneSheet({
-        title: s.title,
-        message,
-        actions: [
+      // A native menu growing out of the tapped row; Delete is red inside it and asks again.
+      const picked = await phoneMenu(
+        `phone-schedule-${s.id}`,
+        [
           { id: "toggle", label: s.enabled ? t("mobile.activityHub.schedule.pauseSchedule") : t("mobile.activityHub.schedule.resumeSchedule") },
           { id: "edit", label: t("schedule.edit.title") },
-          { id: "delete", label: t("mobile.activityHub.schedule.deleteSchedule") },
+          { id: "delete", label: t("mobile.activityHub.schedule.deleteSchedule"), destructive: true },
         ],
-        destructive: "delete",
-        cancel: t("mobile.common.cancel"),
-      });
+        t("mobile.common.cancel"),
+      );
       if (picked === "toggle") void run(s, s.enabled ? "pause" : "resume");
       else if (picked === "edit") startChatWith(t("mobile.activityHub.schedule.editPrompt", { title: s.title }));
       else if (picked === "delete") void remove(s);

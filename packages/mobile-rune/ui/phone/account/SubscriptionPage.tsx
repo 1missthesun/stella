@@ -14,11 +14,10 @@ import { useBackendValue } from "@/platform/backend/use-backend-view";
 import { openExternalUrl } from "@/platform/desktop/open-external";
 import { useLocale, useT } from "@/shared/i18n";
 import { Icon } from "../../../../desktop-rune/ui/kit";
-import { alpha } from "../../../../desktop-rune/ui/theme";
+import { alpha, fontSize } from "../../../../desktop-rune/ui/theme";
 import { currentStorefront, isUsStorefront, refreshStorefront, useStorefront, US_STOREFRONT } from "../../../js/replace/ui/global/billing/store-checkout";
 import { glyph } from "../icons";
-import { Dot, Hairline, rt, SectionLabel, TextAction, useRn, type RnColors } from "../kit";
-import { Button, PrimaryButton, Spinner, TNUM, tapLight } from "../kit";
+import { Button, Dot, Hairline, PrimaryButton, rt, SectionLabel, Spinner, TEXT, TNUM, tapLight, useRn, type RnColors } from "../kit";
 
 // packages/mobile's SubscriptionSection.jsx: the drawer's summary (the plan, a usage bar and when
 // it resets) and the Subscription page (current plan and usage, then every plan with its price,
@@ -27,24 +26,25 @@ import { Button, PrimaryButton, Spinner, TNUM, tapLight } from "../kit";
 type Translate = ReturnType<typeof useT>;
 
 const S = {
-  heroPlan: rt(28, 700, -1, 34),
-  heroMeta: rt(14, 600, 0, 19),
-  heroMetaDanger: rt(14, 600),
-  overviewRenewal: rt(14, 600),
-  usageLabel: rt(15, 600),
-  usageValue: rt(16, 600),
-  usageMuted: rt(13.5, 500),
-  noticeTitle: rt(16, 600),
-  noticeBody: rt(14, 500, 0, 20),
-  plansLede: rt(14, 500, 0, 20),
-  planName: rt(22, 700, -0.6),
-  planTag: rt(13.5, 600),
-  planAmount: rt(20, 700, -0.5),
-  planPer: rt(13, 500),
-  planDetails: rt(14, 500, 0, 20),
-  manage: rt(19, 600, -0.4),
-  error: rt(14, 500),
-  footnote: rt(13.5, 500, 0, 19),
+  heroPlan: rt(fontSize["2xl"], 700, -0.4, 26),
+  pagePlan: rt(fontSize["3xl"], 700, -0.6, 30),
+  heroMeta: rt(fontSize.md, 600, 0, 19),
+  heroMetaDanger: rt(fontSize.md, 600),
+  overviewRenewal: rt(fontSize.md, 600),
+  usageLabel: rt(fontSize.lg, 600),
+  usageValue: rt(fontSize.lg, 600),
+  usageMuted: rt(fontSize.md, 500),
+  noticeTitle: rt(fontSize.lg, 600),
+  noticeBody: rt(fontSize.md, 500, 0, 20),
+  plansLede: rt(fontSize.md, 500, 0, 20),
+  planName: rt(fontSize["2xl"], 700, -0.5),
+  planTag: rt(fontSize.md, 600),
+  planAmount: rt(fontSize["2xl"], 700, -0.5),
+  planPer: rt(fontSize.base, 500),
+  planDetails: rt(fontSize.md, 500, 0, 20),
+  manage: TEXT.rowLabel,
+  error: rt(fontSize.md, 500),
+  footnote: rt(fontSize.md, 500, 0, 19),
 } as const;
 
 const RECOMMENDED_PLAN: PaidBillingPlan = "pro";
@@ -92,7 +92,7 @@ function formatDate(ms: number | null | undefined): string {
 function planIncludes(plan: BillingPlan, t: Translate): string[] {
   const def = PLAN_CATALOG[plan];
   if (!def.interval) return [t("billing.v3.includes.voice"), t("billing.v3.includes.byok")];
-  return def.mediaGeneration ? [t("billing.v3.includes.media")] : [];
+  return def.mediaGeneration ? [t("billing.v3.includes.mediaIncluded")] : [];
 }
 
 type Metrics = {
@@ -335,7 +335,7 @@ export function SubscriptionPage() {
       <text {...S.noticeBody} color={c.textMuted}>
         {body}
       </text>
-      {action}
+      {action ? <row mt={4}>{action}</row> : null}
     </col>
   );
 
@@ -407,9 +407,9 @@ export function SubscriptionPage() {
         <Spinner color={c.text} />,
         t("billing.mobile.pendingTitle"),
         t("billing.mobile.pendingBody"),
-        <TextAction
+        <Button
+          size="sm"
           label={t("billing.mobile.pendingDismiss")}
-          tone="muted"
           onPress={() => {
             tapLight();
             checkout.reset();
@@ -427,7 +427,8 @@ export function SubscriptionPage() {
               null,
               checkout.error.code === "CONFLICT" ? t("billing.mobile.alreadySubscribedTitle") : t("errors.generic"),
               checkout.error.message,
-              <TextAction
+              <Button
+                size="sm"
                 label={t("billing.mobile.errorRetry")}
                 onPress={() => {
                   tapLight();
@@ -492,7 +493,7 @@ export function SubscriptionPage() {
       <col gap={16}>
         <col>
           <SectionLabel>{t("billing.mobile.currentPlanLabel")}</SectionLabel>
-          <text {...S.heroPlan} color={c.text} mt={2}>
+          <text {...S.pagePlan} color={c.text} mt={2}>
             {t("billing.mobile.planValue", { plan: planLabel(plan) })}
           </text>
           {renewalDate ? (
@@ -545,7 +546,8 @@ export function SubscriptionPage() {
               <StatusDot color={c.ok} />,
               t("billing.mobile.successTitle", { plan: planLabel(justSubscribed) }),
               t("billing.mobile.successBody"),
-              <TextAction
+              <Button
+                size="sm"
                 label={t("mobile.common.done")}
                 onPress={() => {
                   tapLight();

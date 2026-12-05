@@ -20,7 +20,7 @@ import { rune } from "../../../../desktop-rune/ui/chat/engine";
 import { Icon } from "../../../../desktop-rune/ui/kit";
 import { phoneAlert, phoneMenu, phoneSheet, usePhoneMenuSource, type PhoneMenuItem } from "../ask";
 import { glyph } from "../icons";
-import { Dot, Hairline, PRESS, rt, SectionLabel, TextAction, useRn } from "../kit";
+import { Button, Dot, Hairline, PRESS, rt, SectionLabel, useRn } from "../kit";
 import { Dimmed, errorText, LineField, Note, notifySuccess, PrimaryButton, Spinner, tapLight } from "../kit";
 
 // packages/mobile's EngineAccountsSettings + ClaudeAccountsPanel (the Account drawer's "AI plans"
@@ -274,13 +274,13 @@ function PasteStep({ provider, connect, placeName }: { provider: EngineProvider;
         onChange={connect.setPasted}
         placeholder={chatgpt ? t(`${M}.pastePlaceholderUrl`) : t(`${M}.pastePlaceholder`)}
         onSubmit={() => connect.finish()}
-        trailing={connect.pasted ? null : <TextAction label={t(`${M}.pasteFromClipboard`)} onPress={() => void connect.paste()} />}
+        trailing={connect.pasted ? null : <Button size="sm" selfAlign="start" label={t(`${M}.pasteFromClipboard`)} onPress={() => void connect.paste()} />}
       />
       <PrimaryButton id={`phone-ai-plans-connect-${provider}`} label={connect.busy ? t(`${M}.connecting`) : t(`${M}.finish`)} busy={connect.busy} disabled={!connect.pasted.trim()} onPress={() => connect.finish()} />
       <row gap={20} wrap>
-        <TextAction label={chatgpt ? t(`${M}.openChatgptAgain`) : t(`${M}.openClaudeAgain`)} icon={glyph("arrow-up-right")} tone="muted" onPress={connect.reopen} />
+        <Button size="sm" selfAlign="start" label={chatgpt ? t(`${M}.openChatgptAgain`) : t(`${M}.openClaudeAgain`)} icon={glyph("arrow-up-right")} onPress={connect.reopen} />
         <Dimmed off={connect.busy}>
-          <TextAction label={t("mobile.common.cancel")} tone="muted" onPress={connect.cancel} />
+          <Button size="sm" selfAlign="start" label={t("mobile.common.cancel")} onPress={connect.cancel} />
         </Dimmed>
       </row>
     </col>
@@ -340,28 +340,16 @@ function Radio({ on }: { on: boolean }) {
 
 /** A row's "+ Add …": accent glyph and label, as packages/mobile's addRow. */
 function AddRow({ id, label, disabled, onPress }: { id: string; label: string; disabled: boolean; onPress: () => void }) {
-  const c = useRn();
-  const out = usePhoneMenuSource(id);
   return (
-    <row id={id} role="button" label={label} focusable={!disabled} hidden={out} selfAlign="start" minH={44} mt={4} align="center" gap={8} opacity={disabled ? 0.45 : 1} {...PRESS} onPress={disabled ? undefined : onPress}>
-      <Icon icon={glyph("plus")} size={16} color={c.textInteractive} />
-      <text {...LOOK.add} color={c.textInteractive} maxLines={1}>
-        {label}
-      </text>
+    <row mt={6}>
+      <Button id={id} size="sm" icon={glyph("plus")} label={label} disabled={disabled} onPress={onPress} />
     </row>
   );
 }
 
 /** A small hairline pill ("Sign in") at a place's end. */
 function PillButton({ id, label, disabled, onPress }: { id: string; label: string; disabled: boolean; onPress: () => void }) {
-  const c = useRn();
-  return (
-    <box id={id} role="button" label={label} focusable={!disabled} selfAlign="center" px={14} py={7} radius={16} border={c.borderStrong} borderWidth={1} shrink={false} opacity={disabled ? 0.45 : 1} {...PRESS} onPress={disabled ? undefined : onPress}>
-      <text {...LOOK.pill} color={c.text} maxLines={1}>
-        {label}
-      </text>
-    </box>
-  );
+  return <Button id={id} size="sm" label={label} disabled={disabled} onPress={onPress} />;
 }
 
 function PlaceIcon({ cloud }: { cloud: boolean }) {
@@ -728,7 +716,7 @@ function ChatGptPanel({ settings }: { settings: EngineSettings | undefined }) {
           }}
         />
       )}
-      {accounts.length > 0 ? <TextAction label={t(`${M}.manageUsage`)} icon={glyph("arrow-up-right")} tone="muted" onPress={openChatGptUsage} /> : null}
+      {accounts.length > 0 ? <Button size="sm" selfAlign="start" label={t(`${M}.manageUsage`)} icon={glyph("arrow-up-right")} onPress={openChatGptUsage} /> : null}
     </col>
   );
 }

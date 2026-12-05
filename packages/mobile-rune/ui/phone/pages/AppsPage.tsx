@@ -13,6 +13,7 @@ import { setViewKind, useIndexedViews, viewKindOf } from "../../../../desktop-ru
 import { contextMenu } from "../../../../desktop-rune/ui/chat/context-menu";
 import { useViewIcon } from "../../../../desktop-rune/ui/views/ViewRenderer";
 import { glyph } from "../icons";
+import { fontSize } from "../../../../desktop-rune/ui/theme";
 import { useStartChatWith } from "../ask";
 import { Dot, GUTTER, rt, TEXT, useRn } from "../kit";
 import { topBarOverride } from "../topbar-override";
@@ -26,10 +27,10 @@ import { emailTarget as emailTargetStore, useEmailTarget } from "./email/email-t
 // orbiting empty state. Other views (reports, comparisons, one-offs) live in the Files tab;
 // holding an app here moves it back there.
 
-const TITLE = rt(28, 700, -1, 34);
-const ROW_H = 72;
-const ICON = 27;
-const EMOJI = rt(30, 400, 0, 38);
+const TITLE = TEXT.rowLabel;
+const ROW_H = 56;
+const ICON = 22;
+const EMOJI = rt(fontSize["2xl"], 400, 0, 26);
 
 const openView = (view: IndexedView) => {
   openIndexedView(view).catch(() => showToast(translateNow("app.apps.viewOpenFailed")));
@@ -44,8 +45,8 @@ const viewMenuFor = (view: IndexedView) =>
 const AppRow = memo(function AppRow({ id, title, glyphNode, quiet = false, error, disabled = false, onPress, onContextMenu }: { id: string; title: string; glyphNode: ReactNode; quiet?: boolean; error?: string; disabled?: boolean; onPress: () => void; onContextMenu?: ReturnType<typeof contextMenu> }) {
   const c = useRn();
   return (
-    <row id={id} role="button" label={title} focusable={!disabled} minH={ROW_H} py={9} gap={16} align="center" pressScale={0.985} onPress={disabled ? undefined : onPress} onContextMenu={onContextMenu}>
-      <box w={36} center shrink={false}>
+    <row id={id} role="button" label={title} focusable={!disabled} minH={ROW_H} py={9} gap={14} align="center" pressScale={0.985} onPress={disabled ? undefined : onPress} onContextMenu={onContextMenu}>
+      <box w={28} center shrink={false}>
         {glyphNode}
       </box>
       <col grow={1} minW={0} gap={2}>
@@ -58,6 +59,7 @@ const AppRow = memo(function AppRow({ id, title, glyphNode, quiet = false, error
           </text>
         ) : null}
       </col>
+      <Icon icon={glyph("chevron-right")} size={15} color={c.textWeaker} />
     </row>
   );
 });
@@ -74,8 +76,8 @@ function EmailEntry({ onPress }: { onPress: () => void }) {
   const unseen = useEmailUnseenCount();
   const title = t("email.title");
   return (
-    <row id="phone-apps-email" role="button" label={unseen > 0 ? `${title}, ${unseen}` : title} focusable minH={ROW_H} py={9} gap={16} align="center" pressScale={0.985} onPress={onPress}>
-      <box w={36} center shrink={false}>
+    <row id="phone-apps-email" role="button" label={unseen > 0 ? `${title}, ${unseen}` : title} focusable minH={ROW_H} py={9} gap={14} align="center" pressScale={0.985} onPress={onPress}>
+      <box w={28} center shrink={false}>
         <Icon icon={glyph("mail")} size={ICON} color={c.text} />
       </box>
       <row grow={1} minW={0} gap={10} align="center">
@@ -89,6 +91,7 @@ function EmailEntry({ onPress }: { onPress: () => void }) {
           {unseen > 99 ? "99+" : String(unseen)}
         </text>
       ) : null}
+      <Icon icon={glyph("chevron-right")} size={15} color={c.textWeaker} />
     </row>
   );
 }

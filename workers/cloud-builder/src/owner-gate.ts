@@ -1700,14 +1700,14 @@ export class OwnerGate extends OwnerGateCloudDispatch {
   }
 
   /**
-   * Takes the owner's ready spare for work starting now, when it fits, and for work the user started keeps the next
-   * one booting: booting a new one takes 7-20 s, longer than the model takes to start a task, while waking a booted one
-   * takes about a second. The claim names this one handout, so only its claimer can give the spare back.
+   * Takes the owner's ready spare for work starting now, when it fits, and with `refill` keeps the next one booting:
+   * booting a new one takes 7-20 s, longer than the model takes to start a task, while waking a booted one takes about
+   * a second. The claim names this one handout, so only its claimer can give the spare back.
    */
   async claimSpare(input: SpareClaimRequest & { now?: number }): Promise<AgentSpareClaim | null> {
     this.ensureSchema();
     const claimed = await this.claimFromPool(input, input.now ?? Date.now());
-    if (input.userInitiated) this.refillSpareLater(input.purpose, "task");
+    if (input.refill) this.refillSpareLater(input.purpose, "task");
     return claimed;
   }
 
@@ -1717,7 +1717,7 @@ export class OwnerGate extends OwnerGateCloudDispatch {
     log("info", "agent_spare_claim", {
       purpose: ask.purpose,
       outcome: claimed ? "claimed" : fits ? "none_ready" : "unfit",
-      userInitiated: ask.userInitiated,
+      refill: Boolean(ask.refill),
       ...(claimed ? { sandbox: claimed.sandboxId.slice(0, 16) } : {}),
       ...(claimed?.slotAcquired ? { slotAcquired: true } : {}),
     });
@@ -1950,7 +1950,7 @@ export class OwnerGate extends OwnerGateCloudDispatch {
   /**
    * Gives back a claimed spare its claimer did not use. It is the owner's spare again unless a newer one was reserved
    * meanwhile; then nobody holds it and the gate stops it ("displaced"). A claim this gate doesn't know is
-   * "unrecognized": its container may be in use, so it is never stopped. A replayed return answers as the first did.
+   * "unrecognized": its container may be in use, so it is never stopped. A replayed return answers as the first did, and a replayed "displaced" tries the stop again.
    */
   async returnSpare(input: AgentSpareClaim & { now?: number }): Promise<AgentSpareReturnDisposition> {
     this.ensureSchema();
@@ -1962,7 +1962,11 @@ export class OwnerGate extends OwnerGateCloudDispatch {
     const key = AGENT_SPARE_CLAIM_PREFIX + claim;
     const record = kv.get<AgentSpareClaimRecord>(key);
     if (!record || record.sandboxId !== sandboxId) return "unrecognized";
-    if (record.disposition) return record.disposition;
+    if (record.disposition) {
+      // The first answer's stop may never have run (the gate reset after saving it), so a replay tries it again.
+      if (record.disposition === "displaced") await this.stopDisplacedSpare(sandboxId);
+      return record.disposition;
+    }
     const current = kv.get<AgentSpare>(AGENT_SPARE_KEY);
     let disposition: AgentSpareReturnDisposition;
     if (!current) {
@@ -1978,14 +1982,21 @@ export class OwnerGate extends OwnerGateCloudDispatch {
     }
     kv.put(key, { ...record, disposition } satisfies AgentSpareClaimRecord);
     log("info", "agent_spare_returned", { sandbox: sandboxId.slice(0, 16), disposition });
-    if (disposition === "displaced" && this.env.Sandbox) {
-      this.ctx.waitUntil(
-        sandboxClient(this.env.Sandbox, sandboxId, { size: initialInstanceSize({}), workload: "world" })
-          .destroy({ keepSnapshot: true })
-          .catch(() => undefined),
-      );
-    }
+    if (disposition === "displaced") await this.stopDisplacedSpare(sandboxId);
     return disposition;
+  }
+
+  /** Stops a returned spare nobody holds; stopping one already stopped does nothing. */
+  private async stopDisplacedSpare(sandboxId: string): Promise<void> {
+    if (!this.env.Sandbox) return;
+    await sandboxClient(this.env.Sandbox, sandboxId, { size: initialInstanceSize({}), workload: "world" })
+      .destroy({ keepSnapshot: true })
+      .catch((error: unknown) => {
+        log("error", "agent_spare_stop_failed", {
+          sandbox: sandboxId.slice(0, 16),
+          error: error instanceof Error ? error.message : String(error),
+        });
+      });
   }
 
   /**
@@ -2128,7 +2139,6 @@ export class OwnerGate extends OwnerGateCloudDispatch {
               conversationId: input.originConversationId ?? input.conversationId,
               size: initialInstanceSize({ workspace: input.workspace }),
               attempt: attemptGeneration,
-              userInitiated: true,
             },
             now,
           )) ?? undefined)
@@ -2203,8 +2213,6 @@ export class OwnerGate extends OwnerGateCloudDispatch {
         worldMemoryEmpty,
         createdAt: now,
       } satisfies AgentStartAllocation);
-      // The task holds its container now, so the owner counts as a recent task user and the next spare may boot.
-      if (spareAttemptedByCaller) this.refillSpareLater("task", "task");
     }
     const store = this.ownerStore();
     const [claudeAccountResp, generalSkills, agentLogResp, resolvedTurnStateResp] =

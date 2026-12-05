@@ -23,10 +23,10 @@ import {
   type TurnExecution,
   type TurnExecutionContext,
 } from "../turn-cancellation.js";
-import { releaseAgentContainerSlot } from "../agent-container.js";
+import { releaseAgentContainerSlot, returnAgentSpare } from "../agent-container.js";
 import { ownerGateStub } from "../rpc-release.js";
 import { agentSandboxId, agentTurnSessionId } from "../workspace.js";
-import { orchestratorContainer, returnAgentSpare } from "./session-sandbox.js";
+import { orchestratorContainer } from "./session-sandbox.js";
 import { agentContainerSize } from "../agent-container.js";
 import { initialInstanceSize } from "../instance-size.js";
 import type { AgentSpareClaim } from "../owner-gate/types.js";
@@ -379,7 +379,7 @@ const projectAgentTurnStart = async (
 
 /**
  * A new agent thread's first turn asks for the owner's spare, unless the owner gate already did at the dispatch. The
- * gate decides whether it fits and, as a task is starting, keeps the next one booting.
+ * gate decides whether it fits; the next one boots once the turn is accepted.
  */
 const claimTaskSpare = async (
   host: Pick<BuildSessionInternals, "ctx" | "env">,
@@ -398,7 +398,6 @@ const claimTaskSpare = async (
       ...(conversationId ? { conversationId } : {}),
       size,
       attempt: turn.attemptGeneration ?? 1,
-      userInitiated: true,
     })
     .catch(() => null);
 };
@@ -442,9 +441,40 @@ export const acceptAgentTurn = async (
     turn.agentRole !== "orchestrator" &&
     !pinnedContainerId &&
     !existingTurn;
+  const releasePreclaimedSlot = async () => {
+    if (turn.preclaimed?.acquiredSandboxId) {
+      await releaseAgentContainerSlot(
+        host.env,
+        turn.ownerId,
+        turn.preclaimed.acquiredSandboxId,
+        turn.preclaimed.slotHolder ?? agentTurnSessionId(turn.turnId),
+      );
+    }
+  };
+  // A spare the dispatch claimed is run on only once the gate confirms it. The gate refuses once the dispatch gave the
+  // spare back (it gave up on this turn after an ambiguous send, and the gate may have stopped the spare or offered it
+  // again), so the turn is refused too. If the gate can't be asked, the turn starts as if no spare were ready and leaves
+  // the claim alone: an unused spare stops on its own when idle.
+  const preclaimedSpare =
+    claimsSpare && turn.preclaimed?.spareAttemptedByCaller ? (turn.preclaimed.spareClaim ?? null) : null;
+  const preclaimedConfirm = preclaimedSpare
+    ? await ownerGateStub(host.env.OWNER_GATES, turn.ownerId)
+        .confirmSpare(preclaimedSpare)
+        .then((confirmed) => (confirmed ? ("confirmed" as const) : ("returned" as const)), () => "unknown" as const)
+    : undefined;
+  if (preclaimedConfirm === "returned") {
+    await host.unregisterTurn(turn);
+    await releasePreclaimedSlot();
+    await host.releaseOwnerGate(turn);
+    log("info", "agent_turn_spare_returned", { threadId: turn.threadId ?? null, turnId: turn.turnId });
+    return json({ accepted: false, reason: "spare_returned" }, 409);
+  }
+  const spareConfirmed = preclaimedConfirm === "confirmed";
   const spareClaim = claimsSpare
     ? turn.preclaimed?.spareAttemptedByCaller
-      ? (turn.preclaimed.spareClaim ?? null)
+      ? spareConfirmed
+        ? preclaimedSpare
+        : null
       : await claimTaskSpare(host, turn)
     : null;
   const spareClaimMs = Math.round(performance.now() - spareStarted);
@@ -592,7 +622,8 @@ export const acceptAgentTurn = async (
       };
     },
   );
-  const candidateSpareClaim = spareClaim ?? turn.preclaimed?.spareClaim ?? null;
+  const candidateSpareClaim =
+    spareClaim ?? (preclaimedConfirm === "unknown" ? null : (turn.preclaimed?.spareClaim ?? null));
   const isReplayAccepted = "response" in admission && admission.response.ok;
   const spareUsed =
     Boolean(candidateSpareClaim) &&
@@ -602,9 +633,12 @@ export const acceptAgentTurn = async (
   let confirmSpare: Promise<unknown> | undefined;
   if (!isReplayAccepted) {
     if (spareUsed && candidateSpareClaim) {
-      confirmSpare = ownerGateStub(host.env.OWNER_GATES, turn.ownerId)
-        .confirmSpare(candidateSpareClaim)
-        .catch(() => false);
+      // A spare the dispatch claimed was confirmed before admission.
+      if (!spareConfirmed) {
+        confirmSpare = ownerGateStub(host.env.OWNER_GATES, turn.ownerId)
+          .confirmSpare(candidateSpareClaim)
+          .catch(() => false);
+      }
     } else if (candidateSpareClaim) {
       host.ctx.waitUntil(
         returnAgentSpare(host.env, turn.ownerId, candidateSpareClaim).catch(
@@ -612,17 +646,17 @@ export const acceptAgentTurn = async (
         ),
       );
     }
-  }
-  const releasePreclaimedSlot = async () => {
-    if (turn.preclaimed?.acquiredSandboxId) {
-      await releaseAgentContainerSlot(
-        host.env,
-        turn.ownerId,
-        turn.preclaimed.acquiredSandboxId,
-        turn.preclaimed.slotHolder ?? agentTurnSessionId(turn.turnId),
+    // A task starting boots the owner's next spare (the gate allows it: this task just made them a recent task user),
+    // whether or not it got this one. Only here, once the turn is accepted: a dispatch that never gets this far boots
+    // none.
+    if ("kind" in admission && admission.kind === "start" && claimsSpare) {
+      host.ctx.waitUntil(
+        ownerGateStub(host.env.OWNER_GATES, turn.ownerId)
+          .warmSpare({ purpose: "task", trigger: "task" })
+          .catch(() => undefined),
       );
     }
-  };
+  }
   if ("response" in admission) {
     if (!admission.response.ok) {
       await host.unregisterTurn(turn);

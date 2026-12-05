@@ -20,6 +20,7 @@ import {
   type SandboxHandle,
   type SandboxNormalizeWorkspace,
 } from "./sandbox-client.js";
+import type { AgentSpareClaim } from "./owner-gate/types.js";
 import type { Sandbox, SandboxReleaseOptions } from "./sandbox-container.js";
 import { sandboxLifecycleFailureFields } from "./sandbox-lifecycle.js";
 import { issueWorldCapability } from "./world-capability.js";
@@ -100,6 +101,39 @@ export const releaseAgentContainerSlot = async (
   await ownerGateStub(env.OWNER_GATES, ownerId)
     .releaseAgentContainer({ sandboxId, ...(holder ? { holder } : {}) })
     .catch(() => undefined);
+};
+
+const AGENT_SPARE_RETURN_ATTEMPTS = 4;
+const AGENT_SPARE_RETURN_RETRY_MS = 1_000;
+
+/**
+ * Hands an unused claimed spare back to the owner gate, which keeps it as the owner's spare or stops it when a newer
+ * one took its place. Only the gate's answer can stop it: a return whose answer was lost may already have made it the
+ * owner's spare, which another thread can be running in, so the return is retried and an unanswered one leaves the
+ * container to sleep on its idle timeout.
+ */
+export const returnAgentSpare = async (env: GateEnv, ownerId: string, spare: AgentSpareClaim): Promise<void> => {
+  const sandbox = spare.sandboxId.slice(0, 16);
+  for (let attempt = 1; attempt <= AGENT_SPARE_RETURN_ATTEMPTS; attempt += 1) {
+    if (attempt > 1) await scheduler.wait(AGENT_SPARE_RETURN_RETRY_MS * 2 ** (attempt - 2));
+    const answered = await ownerGateStub(env.OWNER_GATES, ownerId)
+      .returnSpare(spare)
+      .then(() => true)
+      .catch((error: unknown) => {
+        console.error(
+          JSON.stringify({
+            service: "stella-v2-cloud-builder",
+            event: "agent_spare_return_failed",
+            timestamp: new Date().toISOString(),
+            sandbox,
+            attempt,
+            message: error instanceof Error ? error.message : String(error),
+          }),
+        );
+        return false;
+      });
+    if (answered) return;
+  }
 };
 
 export const openAgentSession = async (

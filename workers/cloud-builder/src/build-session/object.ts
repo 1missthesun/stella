@@ -25,10 +25,9 @@ import { retryOwnerEventDebt } from "./session-core.js";
 import {
   bootOwnerSpare,
   prewarmOrchestratorContainer,
-  returnAgentSpare,
   retryDueSandboxDestroyDebts,
 } from "./session-sandbox.js";
-import { releaseAgentContainerSlot } from "../agent-container.js";
+import { releaseAgentContainerSlot, returnAgentSpare } from "../agent-container.js";
 import { agentTurnSessionId } from "../workspace.js";
 import type { PreclaimedAgentStart } from "../owner-gate/types.js";
 import type { Env } from "./shared/env.js";

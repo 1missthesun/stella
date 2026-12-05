@@ -26,7 +26,7 @@ import {
   snapshotAllowsCloudSandbox,
   snapshotAllowsExecution,
 } from "./owner-gate.js";
-import { releaseAgentContainerSlot } from "./agent-container.js";
+import { releaseAgentContainerSlot, returnAgentSpare } from "./agent-container.js";
 import { ownerFenceClient } from "./owner-fence-client.js";
 import { ownerGateStub } from "./rpc-release.js";
 import { agentTurnSessionId } from "./workspace.js";
@@ -531,11 +531,7 @@ export const dispatchCloudAgentTurn = async (args: {
         );
       }
       if (preclaimed.spareClaim) {
-        tasks.push(
-          ownerGateStub(gates, caller.ownerId)
-            .returnSpare(preclaimed.spareClaim)
-            .catch(() => undefined),
-        );
+        tasks.push(returnAgentSpare({ OWNER_GATES: gates }, caller.ownerId, preclaimed.spareClaim));
       }
       await Promise.all(tasks);
     }

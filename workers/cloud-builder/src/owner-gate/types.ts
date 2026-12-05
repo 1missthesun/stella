@@ -253,8 +253,11 @@ export type SpareClaimRequest = {
   conversationId?: string;
   size: InstanceSize;
   attempt: number;
-  /** The user started this work (not a schedule or wake): the next spare boots for the task they may start next. */
-  userInitiated: boolean;
+  /**
+   * Boot the next spare now, for work the user started that has no later point where it is accepted (pi). A build
+   * session refills once it accepts its turn instead, so work that never starts boots none.
+   */
+  refill?: boolean;
   /** Takes the container slot for this holder in the same step, making the claim final (pi). */
   holder?: string;
 };

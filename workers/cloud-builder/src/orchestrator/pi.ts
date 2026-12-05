@@ -219,7 +219,7 @@ export abstract class OrchestratorPi extends OrchestratorCloudAgents {
         conversationId: owner.conversationId,
         size: ask.size,
         attempt: ask.attempt,
-        userInitiated: !this.scheduledAgentThreads.has(threadId),
+        refill: !this.scheduledAgentThreads.has(threadId),
         holder: ask.holder,
       })
       .catch(() => null);

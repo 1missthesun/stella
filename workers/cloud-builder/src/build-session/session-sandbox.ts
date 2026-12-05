@@ -23,6 +23,7 @@ import {
   materializeAgentWorld,
   openAgentSession,
   releaseAgentContainer,
+  returnAgentSpare,
 } from "../agent-container.js";
 import { CloudHomeStore, gateHomeControl } from "../cloud-home-store.js";
 import {
@@ -233,12 +234,14 @@ const bootAgentSpare = async (env: Env, boot: AgentSpareBoot): Promise<void> => 
     spare: true,
   });
   const started = performance.now();
-  const gate = ownerGateStub(env.OWNER_GATES, ownerId);
+  // Each lifecycle call gets a fresh stub: one whose call failed may stay broken (see sandbox-client.ts), and a broken
+  // renewal must not turn every later one into "unknown" while this spare keeps running.
+  const gate = () => ownerGateStub(env.OWNER_GATES, ownerId);
   const fields = { sandbox: sandboxId.slice(0, 16), ...source };
   const warmSessionId = `spare-warm-${crypto.randomUUID().slice(0, 8)}`;
   // A failed boot is stopped only while the gate still names it, so a spare another call took over keeps running.
   const failed = async (error: unknown): Promise<void> => {
-    const cleared = await gate.clearAgentSpare({ sandboxId }).catch(() => false);
+    const cleared = await gate().clearAgentSpare({ sandboxId }).catch(() => false);
     if (cleared) await spare.destroy().catch(() => undefined);
     log("error", "agent_spare_prepare_failed", { ...fields, retired: cleared, ...sandboxLifecycleFailureFields(error) });
   };
@@ -304,7 +307,7 @@ const bootAgentSpare = async (env: Env, boot: AgentSpareBoot): Promise<void> => 
   }
 
   // The boot can approach the unready time limit, so the reservation is renewed after it.
-  if (await superseded("post_boot", await gate.renewAgentSpare({ sandboxId }).catch(() => "unknown" as const))) return;
+  if (await superseded("post_boot", await gate().renewAgentSpare({ sandboxId }).catch(() => "unknown" as const))) return;
 
   let worldMaterialized = false;
   let skillsMaterialized = false;
@@ -375,7 +378,7 @@ const bootAgentSpare = async (env: Env, boot: AgentSpareBoot): Promise<void> => 
   let keeperReason: string | undefined;
   let warmSpareMs = 0;
   if (worldMaterialized || (threadId && reserved.claudePrewarm)) {
-    if (await superseded("pre_warm", await gate.renewAgentSpare({ sandboxId }).catch(() => "unknown" as const))) return;
+    if (await superseded("pre_warm", await gate().renewAgentSpare({ sandboxId }).catch(() => "unknown" as const))) return;
     const warmSpareStarted = performance.now();
     try {
       const warmInputPath = "/home/stella-host-state/claude-keepers/prewarm-input.json";
@@ -437,7 +440,7 @@ const bootAgentSpare = async (env: Env, boot: AgentSpareBoot): Promise<void> => 
     warmSpareMs = Math.round(performance.now() - warmSpareStarted);
   }
   await spare.deleteSession(warmSessionId).catch(() => undefined);
-  if (await superseded("mark_ready", await gate.markAgentSpareReady({ sandboxId }).catch(() => "unknown" as const))) return;
+  if (await superseded("mark_ready", await gate().markAgentSpareReady({ sandboxId }).catch(() => "unknown" as const))) return;
   log("info", "agent_spare_prepared", {
     ...fields,
     ownerId,
@@ -500,7 +503,6 @@ const claimOrchestratorSpare = async (
         : {}),
       size,
       attempt: 1,
-      userInitiated: false,
     })
     .catch(() => null);
   log("info", claimed ? "orchestrator_spare_claimed" : "orchestrator_spare_missing", {
@@ -586,30 +588,6 @@ const pinThreadToSpare = async (
     await txn.put(AGENT_THREAD_SANDBOX_KEY, spare);
     return true;
   });
-
-const AGENT_SPARE_RETURN_ATTEMPTS = 4;
-const AGENT_SPARE_RETURN_RETRY_MS = 1_000;
-
-/**
- * Hands an unused claimed spare back to the owner gate, which keeps it as the owner's spare or stops it when a newer
- * one took its place. Only the gate's answer can stop it: a return whose answer was lost may already have made it the
- * owner's spare, which another thread can be running in, so the return is retried and an unanswered one leaves the
- * container to sleep on its idle timeout.
- */
-export const returnAgentSpare = async (env: Env, ownerId: string, spare: AgentSpareClaim): Promise<void> => {
-  const sandbox = spare.sandboxId.slice(0, 16);
-  for (let attempt = 1; attempt <= AGENT_SPARE_RETURN_ATTEMPTS; attempt += 1) {
-    if (attempt > 1) await scheduler.wait(AGENT_SPARE_RETURN_RETRY_MS * 2 ** (attempt - 2));
-    const answered = await ownerGateStub(env.OWNER_GATES, ownerId)
-      .returnSpare(spare)
-      .then(() => true)
-      .catch((error: unknown) => {
-        log("error", "agent_spare_return_failed", { sandbox, attempt, message: errorMessage(error) });
-        return false;
-      });
-    if (answered) return;
-  }
-};
 
 /**
  * The owner a prewarm request for this session may act for: its stored turn's owner (or none yet), with a plan that

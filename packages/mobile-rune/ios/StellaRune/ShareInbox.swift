@@ -3,13 +3,15 @@ import Foundation
 /// The app's end of the share extension (ios/Extensions/StellaShareExtension): what was shared to
 /// Stella from another app waits in the App Group (ios/Shared/ShareHandoff.swift) until a composer
 /// has taken it (`ui/phone/ShareInbox.tsx`). Two steps, so a share is never lost on the way:
-/// `share.take` answers the oldest waiting share as `{id, text, paths, failed}` (null when none
-/// waits), its files copied into the picked files' staging (Pickers.stagingRoot, where the add
-/// button's picks wait until sent; images made small enough to send as picked photos are,
-/// `PickedImages`), and leaves it in the App Group; `share.ack {shareId}` deletes it once the
-/// composer has it. A take that's never acknowledged (no composer after all, the app ended) is
-/// answered again the next time, into the same staging folder. `phone.share` tells TS one
-/// arrived: the extension opening the app (`stella-rune://share`), or the app coming to the front.
+/// `share.take` answers the oldest waiting share as `{id, text, paths, failed, total, noSpace}`
+/// (null when none waits), its files copied into the picked files' staging (Pickers.stagingRoot,
+/// where the add button's picks wait until sent; images made small enough to send as picked
+/// photos are, `PickedImages`), and leaves it in the App Group; `share.ack {shareId}` deletes it once the
+/// composer has it whole. A take that's never acknowledged (no composer after all, the app ended,
+/// a file that couldn't be copied) is answered again the next time, into the same staging folder,
+/// copying only what the last one didn't. `share.discard {shareId}` deletes a share the user gave
+/// up on, with its staged copies. `phone.share` tells TS one arrived: the extension opening the
+/// app (`stella-rune://share`), or the app coming to the front.
 /// Without an App Group (the com.stella.rune TestFlight build, which has no share extension)
 /// nothing ever waits.
 final class ShareInbox {
@@ -27,6 +29,12 @@ final class ShareInbox {
       let id = m["shareId"] as? String ?? ""
       queue.async {
         let done = Self.acknowledge(id)
+        DispatchQueue.main.async { PhoneRequests.reply(m, done) }
+      }
+    case "share.discard":
+      let id = m["shareId"] as? String ?? ""
+      queue.async {
+        let done = Self.discard(id)
         DispatchQueue.main.async { PhoneRequests.reply(m, done) }
       }
     default:
@@ -63,39 +71,81 @@ final class ShareInbox {
         try? fm.removeItem(at: share)
         continue
       }
-      // Its own staging folder, emptied first: a take that was never acknowledged left its copies here.
-      let staged = Pickers.stagingRoot.appendingPathComponent("share-\(id)", isDirectory: true)
-      try? fm.removeItem(at: staged)
+      // Its own staging folder, kept across takes: each file is staged once, whole (built aside
+      // and renamed into place), so a take after one that failed part-way (the phone out of space)
+      // copies only what's missing, and the paths it answers are the same every time.
+      let staged = Self.staged(id)
       var paths: [String] = []
       var failed = 0
+      var noSpace = false
       for (index, file) in manifest.files.enumerated() {
+        let dir = staged.appendingPathComponent("\(index)", isDirectory: true)
+        if let done = Self.stagedFile(in: dir) {
+          paths.append(done.path)
+          continue
+        }
         let src = share.appendingPathComponent((file.name as NSString).lastPathComponent)
         guard fm.fileExists(atPath: src.path) else { failed += 1; continue }
         // Each in a folder of its own, as picks are, under the name it was shared with.
-        let dir = staged.appendingPathComponent("\(index)", isDirectory: true)
-        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
-        let base = Self.displayName(file.name)
-        if file.image, let fitted = PickedImages.fit(src, into: dir, base: base) {
-          paths.append(fitted.path)
-          continue
-        }
-        let dest = dir.appendingPathComponent(base).appendingPathExtension(src.pathExtension)
-        if (try? fm.copyItem(at: src, to: dest)) != nil {
-          paths.append(dest.path)
-        } else {
-          try? fm.removeItem(at: dir)
+        let part = staged.appendingPathComponent(".\(index)-part", isDirectory: true)
+        try? fm.removeItem(at: part)
+        try? fm.removeItem(at: dir)
+        do {
+          try fm.createDirectory(at: part, withIntermediateDirectories: true)
+          let base = Self.displayName(file.name)
+          let made: URL
+          if file.image, let fitted = PickedImages.fit(src, into: part, base: base) {
+            made = fitted
+          } else {
+            made = part.appendingPathComponent(base).appendingPathExtension(src.pathExtension)
+            try fm.copyItem(at: src, to: made)
+          }
+          try fm.moveItem(at: part, to: dir)
+          paths.append(dir.appendingPathComponent(made.lastPathComponent).path)
+        } catch {
+          try? fm.removeItem(at: part)
           failed += 1
+          if Self.outOfSpace(error) { noSpace = true }
         }
       }
       let text = manifest.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-      return ["id": id, "text": text, "paths": paths, "failed": failed]
+      return ["id": id, "text": text, "paths": paths, "failed": failed, "total": manifest.files.count, "noSpace": noSpace]
     }
     return nil
   }
 
+  private static func staged(_ id: String) -> URL {
+    Pickers.stagingRoot.appendingPathComponent("share-\(id)", isDirectory: true)
+  }
+
+  /// The file a take already staged in `dir`, if one did.
+  private static func stagedFile(in dir: URL) -> URL? {
+    let entries = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.isRegularFileKey])) ?? []
+    return entries.first { !$0.lastPathComponent.hasPrefix(".") && (try? $0.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true }
+  }
+
+  private static func outOfSpace(_ error: Error) -> Bool {
+    let ns = error as NSError
+    if ns.domain == NSCocoaErrorDomain && ns.code == NSFileWriteOutOfSpaceError { return true }
+    if ns.domain == NSPOSIXErrorDomain && ns.code == Int(ENOSPC) { return true }
+    if let under = ns.userInfo[NSUnderlyingErrorKey] as? Error { return outOfSpace(under) }
+    return false
+  }
+
+  /// Deletes a share the user gave up on (one that couldn't be taken whole), and its staged copies.
+  private static func discard(_ id: String) -> Bool {
+    guard let inbox = ShareHandoff.inbox, Self.validId(id) else { return false }
+    try? FileManager.default.removeItem(at: Self.staged(id))
+    let share = inbox.appendingPathComponent(id, isDirectory: true)
+    guard FileManager.default.fileExists(atPath: share.path) else { return true }
+    return (try? FileManager.default.removeItem(at: share)) != nil
+  }
+
+  private static func validId(_ id: String) -> Bool { !id.isEmpty && !id.hasPrefix(".") && !id.contains("/") }
+
   /// Deletes a share the composer has taken; its staged copies stay for the draft.
   private static func acknowledge(_ id: String) -> Bool {
-    guard let inbox = ShareHandoff.inbox, !id.isEmpty, !id.hasPrefix("."), !id.contains("/") else { return false }
+    guard let inbox = ShareHandoff.inbox, Self.validId(id) else { return false }
     let share = inbox.appendingPathComponent(id, isDirectory: true)
     guard FileManager.default.fileExists(atPath: share.path) else { return true }
     return (try? FileManager.default.removeItem(at: share)) != nil

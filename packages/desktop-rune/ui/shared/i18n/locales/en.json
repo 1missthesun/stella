@@ -1945,6 +1945,13 @@
       "toComputer": "To {name}",
       "toYourComputer": "To your computer"
     },
+    "share": {
+      "discard": "Discard",
+      "failedOne": "Couldn't add the shared file",
+      "failedSome": "Couldn't add {count} of {total} shared files",
+      "noSpace": "Not enough space for what you shared",
+      "retry": "Retry"
+    },
     "reportResponse": {
       "action": "Report response",
       "failed": "Couldn't send the report",

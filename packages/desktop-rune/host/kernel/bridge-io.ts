@@ -338,6 +338,7 @@ export type EngineEvent =
   | ({ t: "inputhook"; type: InputHookType } & InputHookEvent)
   | { t: "audio"; id: string; kind: "ended" | "error"; message?: string }
   | { t: "mic"; gen: number; kind: "live" | "signal" | "audio" | "ended" | "failed"; ms?: number; pcm?: string; message?: string }
+  | { t: "wake"; gen: number; kind: "listening" | "wake" | "failed" | "ended"; score?: number; device?: string; isa?: string; message?: string }
   | { t: "views"; id: string; gen: number; kind: "posts" | "warning" | "exit"; posts?: unknown[]; message?: string; exit?: "finished" | "failed" | "stopped" }
   | { t: "views"; id: ""; kind: "frame"; at: number; started?: number; presentsAt?: number; hz?: number }
   | ({ t: "p2p" } & P2pNodeEvent);

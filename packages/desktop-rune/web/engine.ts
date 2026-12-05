@@ -203,6 +203,7 @@ export const webEngine: Engine = {
   capture: { sources: async () => [], start: () => unsupported("capture"), stop: () => unsupported("capture") },
   audio: { play: () => unsupported("audio"), feed: () => unsupported("audio"), control: () => unsupported("audio"), devices: async () => [] },
   mic: { start: () => {}, stop: () => {}, prepare: () => {} },
+  wake: { start: () => {}, stop: () => {} },
   dictation: {
     status: async () => ({ supported: false, loaded: false }),
     load: () => unsupported("dictation"),

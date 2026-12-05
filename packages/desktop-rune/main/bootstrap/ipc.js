@@ -17,6 +17,7 @@ import { createSystemIdle } from "../../host/platform/system-idle.ts";
 import { mediaPage, voicePage } from "../../host/media/media-page.ts";
 import { toggleRealtimeVoice, } from "../services/realtime-voice-control.js";
 import { WakewordService } from "../services/wakeword-service.js";
+import { EngineWakeWord, engineHasWakeWord } from "../services/engine-wake-word.js";
 import { loadLocalPreferences, } from "@stella/node-shared/preferences/local-preferences";
 import { appSourceState, browserViewState } from "../api/events.js";
 import { createAuxWindowsApi } from "../api/aux-windows.js";
@@ -651,15 +652,22 @@ export const registerBootstrapIpcHandlers = (context, resetFlows) => {
             const effectiveThreshold = typeof threshold === "number"
                 ? threshold
                 : (lifecycle.getStellaDataDir() ? loadLocalPreferences(lifecycle.getStellaDataDir()).wakeWordThreshold : 0.6);
-            wakeword = new WakewordService({
-                threshold: effectiveThreshold,
-                onWake: (event) => {
-                    if (services.uiStateService.state.isVoiceRtcActive)
-                        return;
-                    console.log(`[wakeword] detected "${event.model}" (score=${event.score.toFixed(3)})`);
-                    toggleRealtimeVoiceImpl();
-                },
-            });
+            const onWake = () => {
+                if (services.uiStateService.state.isVoiceRtcActive)
+                    return;
+                toggleRealtimeVoiceImpl();
+            };
+            // Engines with the wake word run it themselves on every platform (engine-wake-word.ts);
+            // older ones fall back to the wakeword_listener helper (macOS and Windows).
+            wakeword = engineHasWakeWord()
+                ? new EngineWakeWord({ onWake })
+                : new WakewordService({
+                    threshold: effectiveThreshold,
+                    onWake: (event) => {
+                        console.log(`[wakeword] detected "${event.model}" (score=${event.score.toFixed(3)})`);
+                        onWake();
+                    },
+                });
             syncWakewordPause();
         }
         return wakeword;

@@ -222,6 +222,12 @@ export function engineApi(request: <T = void>(cmd: string, args?: Record<string,
       /** Opens the default input ahead of a `start` without starting it (Windows; engines with the `mic-prepare` feature). */
       prepare: () => command({ cmd: "mic.prepare" }),
     },
+    /** "Hey Stella" on the default microphone (engine feature `wake-word`, engine/src/wake.rs): `wake` events per generation.
+     * `testMic` is a test copy's stand-in (RUNE_TEST_MIC), heard instead of any device. */
+    wake: {
+      start: (o: { gen: number; stage1: string; stage2: string; testMic?: string }) => command({ cmd: "wake.start", ...o }),
+      stop: (gen: number) => command({ cmd: "wake.stop", gen }),
+    },
     /** Local Phonon-2.5 speech-to-text (Linux, Windows; engine feature `local-dictation`, engine/src/dictation.rs).
      * One FIFO worker in the engine runs them in order; audio is the `mic` events' base64 16 kHz mono s16le. */
     dictation: {

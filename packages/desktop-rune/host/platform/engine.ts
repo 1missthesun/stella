@@ -48,6 +48,7 @@ export type EngineEventOf = {
   inputhook: Extract<import("../bridge").EngineEvent, { t: "inputhook" }>;
   audio: Extract<import("../bridge").EngineEvent, { t: "audio" }>;
   mic: Extract<import("../bridge").EngineEvent, { t: "mic" }>;
+  wake: Extract<import("../bridge").EngineEvent, { t: "wake" }>;
 };
 
 import { onEngineEvent as kernelOnEngineEvent } from "../kernel/bridge-io";

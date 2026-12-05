@@ -101,6 +101,22 @@ static const Asset BUN_ASSETS[] = {
      "68e2666982f28702d445157f031a7fcaebca568ddb35ce7418732461baf070e9", "bun-linux-aarch64/bun"},
 };
 
+/* The oldest git Stella runs on: its updater and this launcher's recovery merge with
+ * `merge-tree --write-tree --merge-base` (git 2.40). Raise it with any newer git feature they use.
+ * Ubuntu 22.04 ships 2.34 and Debian 12 2.39; Ubuntu 24.04 (2.43), Debian 13, Fedora and Arch keep
+ * their own git. */
+#define GIT_MINIMUM_MAJOR 2
+#define GIT_MINIMUM_MINOR 40
+/* Stella's git (launcher/linux/git-runtime/build.sh makes and publishes these), used when the
+ * machine's git is missing or older than GIT_MINIMUM: the 2.53 series macOS and Windows pin. */
+#define GIT_VERSION "2.53.1"
+static const Asset GIT_ASSETS[] = {
+    {"linux-x64", RELEASES_URL "/git-runtime/objects/eec1f96a182dca404a8b7e927530c58299633208e8f631ff8d3b8e7229202c4e.tar.gz",
+     "eec1f96a182dca404a8b7e927530c58299633208e8f631ff8d3b8e7229202c4e", NULL},
+    {"linux-arm64", RELEASES_URL "/git-runtime/objects/1072372d4286d9603b5e70fd2b7da995c614aa48e887d85cd571fedcf7b3eb03.tar.gz",
+     "1072372d4286d9603b5e70fd2b7da995c614aa48e887d85cd571fedcf7b3eb03", NULL},
+};
+
 static const char *platform_key(void) {
 #if defined(__aarch64__)
     return "linux-arm64";
@@ -1474,6 +1490,8 @@ static int signer_verify(Signer *s, const char *tree, const char *note) {
 
 typedef struct {
     char *bin;
+    /* Stella's own git (runtimes/git-<GIT_VERSION>): its bin folder goes first on Stella's PATH. */
+    int runtime;
 } Git;
 
 static Git *g_git;
@@ -1542,22 +1560,142 @@ static char *git_net(const char *const *args, const char *cwd, const char *const
     return out;
 }
 
+static int extract_tar_gz(const char *archive, const char *dir);
+static int download(const char *url, const char *dest, const char *sha256);
+
+/* The "git version X.Y…" bin prints, as X * 1000 + Y; 0 when it doesn't run. */
+static int git_series(const char *bin, char **printed) {
+    char *argv[] = {(char *)bin, "--version", NULL};
+    CmdResult r;
+    int major = 0, minor = 0, series = 0;
+    StrList env = base_environment();
+    *printed = NULL;
+    if (run_cmd(argv, NULL, env.items, NULL, 30, &r) == 0) {
+        if (r.code == 0) {
+            *printed = trimmed(r.out);
+            if (sscanf(*printed, "git version %d.%d", &major, &minor) == 2) series = major * 1000 + minor;
+        }
+        cmd_free(&r);
+    }
+    sl_free(&env);
+    return series;
+}
+
+static int runtime_git_series(void) {
+    int major = 0, minor = 0;
+    sscanf(GIT_VERSION, "%d.%d", &major, &minor);
+    return major * 1000 + minor;
+}
+
+/* Stella's git into runtimes/git-<GIT_VERSION> (bin/git, libexec/git-core, …; it finds its helpers
+ * beside itself). *bin is its git, or NULL with the error set. */
+static int install_git_runtime(char **bin) {
+    const char *key =
+#if defined(__aarch64__)
+        "linux-arm64";
+#else
+        "linux-x64";
+#endif
+    const Asset *asset = NULL;
+    char *dir = xasprintf("%s/git-%s", P.runtimes, GIT_VERSION);
+    char *want = xasprintf("%s/bin/git", dir);
+    char *archive = xasprintf("%s/git-%s.tar.gz", P.runtimes, GIT_VERSION);
+    char *staging = xasprintf("%s/.git-%s.partial", P.runtimes, GIT_VERSION);
+    char *staged = NULL, *printed = NULL;
+    size_t i;
+    int rc = -1;
+    *bin = NULL;
+    if (is_executable(want)) { rc = 0; goto out; }
+    for (i = 0; i < sizeof(GIT_ASSETS) / sizeof(GIT_ASSETS[0]); i++)
+        if (!strcmp(GIT_ASSETS[i].key, key)) asset = &GIT_ASSETS[i];
+    if (!asset) {
+        set_error("Stella has no git for %s.", key);
+        goto out;
+    }
+    mkdirs(P.runtimes, 0755);
+    LOG("install: downloading git %s from %s", GIT_VERSION, asset->url);
+    if (download(asset->url, archive, asset->sha256) != 0) goto out;
+    remove_tree(staging);
+    if (extract_tar_gz(archive, staging) != 0) goto out;
+    staged = xasprintf("%s/bin/git", staging);
+    if (git_series(staged, &printed) != runtime_git_series()) {
+        set_error("Stella's git %s didn't run here%s%s.", GIT_VERSION, printed ? ": " : "", printed ? printed : "");
+        goto out;
+    }
+    remove_tree(dir);
+    if (rename(staging, dir) != 0) {
+        set_error("could not put git in %s: %s", dir, strerror(errno));
+        goto out;
+    }
+    LOG("install: git ready: %s", printed);
+    rc = 0;
+out:
+    if (rc == 0) { *bin = want; want = NULL; }
+    if (rc != 0) remove_tree(staging);
+    unlink(archive);
+    free(dir); free(want); free(archive); free(staging); free(staged); free(printed);
+    return rc;
+}
+
+/* Hydration's thread and the launcher's may both want git. */
+static pthread_mutex_t g_git_lock = PTHREAD_MUTEX_INITIALIZER;
+
+/* The machine's git when it is at least GIT_MINIMUM, else Stella's own (downloaded once); the
+ * machine's older git only when Stella's can't be had right now (the next start tries again). */
 static int ensure_git(void) {
-    char *bin;
-    if (g_git) return 0;
-    bin = which("git");
-    if (!bin) {
-        set_error("Stella needs git. Install it (for example `sudo pacman -S git`) and try again.");
-        return -1;
+    char *system_bin = NULL, *printed = NULL, *runtime_bin = NULL;
+    int series, rc = 0;
+    pthread_mutex_lock(&g_git_lock);
+    if (g_git) goto out;
+    system_bin = which("git");
+    series = system_bin ? git_series(system_bin, &printed) : 0;
+    if (system_bin && !printed) {
+        /* A git that doesn't run (a missing library, a stale wrapper) is no git at all. */
+        LOG("install: %s doesn't run; not using it", system_bin);
+        free(system_bin);
+        system_bin = NULL;
     }
-    g_git = calloc(1, sizeof(*g_git));
-    g_git->bin = bin;
+    if (system_bin && series >= GIT_MINIMUM_MAJOR * 1000 + GIT_MINIMUM_MINOR) {
+        LOG("install: using %s (%s)", system_bin, printed ? printed : "unknown version");
+        g_git = calloc(1, sizeof(*g_git));
+        g_git->bin = system_bin;
+        system_bin = NULL;
+        goto out;
+    }
+    if (system_bin)
+        LOG("install: %s (%s) is older than git %d.%d; using Stella's git %s", system_bin,
+            printed ? printed : "unknown version", GIT_MINIMUM_MAJOR, GIT_MINIMUM_MINOR, GIT_VERSION);
+    else
+        LOG("install: no git on PATH; using Stella's git %s", GIT_VERSION);
+    if (install_git_runtime(&runtime_bin) == 0) {
+        LOG("install: using %s", runtime_bin);
+        g_git = calloc(1, sizeof(*g_git));
+        g_git->bin = runtime_bin;
+        g_git->runtime = 1;
+        goto out;
+    }
+    if (system_bin) {
+        LOG("install: Stella's git isn't available (%s); using %s for now", last_error(), system_bin);
+        g_git = calloc(1, sizeof(*g_git));
+        g_git->bin = system_bin;
+        system_bin = NULL;
+        goto out;
+    }
     {
-        char *version = git_run((const char *const[]){"--version", NULL}, NULL, NULL);
-        LOG("install: using %s (%s)", bin, version ? version : "unknown version");
-        free(version);
+        /* The download's own failure, worded for here: a network one is still waited out (net_wait). */
+        int kind = last_error_transient();
+        char *url = g_error_url ? xstrdup(g_error_url) : NULL;
+        set_error("Stella couldn't get git (%s). Check the connection and try again, or install git %d.%d or "
+                  "newer.", last_error(), GIT_MINIMUM_MAJOR, GIT_MINIMUM_MINOR);
+        if (kind) mark_error_retry(kind, url);
+        free(url);
     }
-    return 0;
+    rc = -1;
+out:
+    pthread_mutex_unlock(&g_git_lock);
+    free(system_bin);
+    free(printed);
+    return rc;
 }
 
 static int changed_files(StrList *out) {
@@ -2847,13 +2985,23 @@ static StrList base_environment(void) {
     {
         char *path;
         const char *rest = existing && *existing ? existing : "/usr/local/bin:/usr/bin:/bin";
-        if (g_bun_bin) {
-            char *dir = xstrdup(g_bun_bin), *slash = strrchr(dir, '/');
+        path = xstrdup(rest);
+        /* Stella's git (when it is the one in use) and Bun come first for everything Stella runs. */
+        if (g_git && g_git->runtime) {
+            char *dir = xstrdup(g_git->bin), *slash = strrchr(dir, '/'), *joined;
             if (slash) *slash = 0;
-            path = xasprintf("%s:%s", dir, rest);
+            joined = xasprintf("%s:%s", dir, path);
+            free(path);
+            path = joined;
             free(dir);
-        } else {
-            path = xstrdup(rest);
+        }
+        if (g_bun_bin) {
+            char *dir = xstrdup(g_bun_bin), *slash = strrchr(dir, '/'), *joined;
+            if (slash) *slash = 0;
+            joined = xasprintf("%s:%s", dir, path);
+            free(path);
+            path = joined;
+            free(dir);
         }
         env_set(&env, "PATH", path);
         free(path);

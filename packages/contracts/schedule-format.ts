@@ -86,13 +86,11 @@ export const formatNextRun = (nextRunAtMs: number, nowMs: number): string => {
   const delta = nextRunAtMs - nowMs;
   if (delta <= -MINUTE_MS) return "due";
   if (delta < MINUTE_MS) return "now";
-  if (delta < HOUR_MS) {
-    const mins = Math.round(delta / MINUTE_MS);
-    return `in ${mins}m`;
-  }
-  if (delta < 6 * HOUR_MS) {
-    const hours = Math.floor(delta / HOUR_MS);
-    const mins = Math.round((delta - hours * HOUR_MS) / MINUTE_MS);
+  const totalMins = Math.round(delta / MINUTE_MS);
+  if (totalMins < 60) return `in ${totalMins}m`;
+  if (totalMins < 6 * 60) {
+    const hours = Math.floor(totalMins / 60);
+    const mins = totalMins % 60;
     return mins > 0 ? `in ${hours}h ${mins}m` : `in ${hours}h`;
   }
 

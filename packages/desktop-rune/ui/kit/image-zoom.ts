@@ -27,6 +27,7 @@ export function useImageZoom(resetKey: unknown) {
   current.current = view;
   const pinching = useRef(false);
   const panFrom = useRef<ZoomView | null>(null);
+  const overflow = useRef(0);
 
   useEffect(() => {
     setView(FIT);
@@ -71,6 +72,7 @@ export function useImageZoom(resetKey: unknown) {
   const onDrag = (d: Drag): boolean => {
     if (pinching.current) return true;
     if (d.phase === "start") {
+      overflow.current = 0;
       panFrom.current = current.current.scale > 1 ? current.current : null;
       if (panFrom.current) setLive(true);
       return Boolean(panFrom.current);
@@ -78,6 +80,8 @@ export function useImageZoom(resetKey: unknown) {
     const from = panFrom.current;
     if (!from) return false;
     const next = clampPan({ scale: from.scale, x: from.x + d.dx, y: from.y + d.dy }, image.current);
+    // How far the finger has gone on sideways past where the picture's edge stopped it.
+    overflow.current = from.x + d.dx - next.x;
     if (d.phase === "end") {
       panFrom.current = null;
       settle(next);
@@ -104,5 +108,7 @@ export function useImageZoom(resetKey: unknown) {
   const onImage = (s: Size) => {
     image.current = s;
   };
-  return { view, live, onMagnify, onDrag, toggle, onFrame, onImage };
+  /** How far the current one-finger pan of a zoomed image has gone on past its left or right edge (0 at its fit), for a pager to take over. */
+  const overflowX = () => overflow.current;
+  return { view, live, onMagnify, onDrag, overflowX, toggle, onFrame, onImage };
 }

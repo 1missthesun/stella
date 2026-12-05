@@ -4,13 +4,16 @@ import { engine } from "../../../desktop-rune/ui/kit/engine";
 import { onPhoneEvent } from "../native/app";
 import { phoneNav } from "./nav";
 
-/** packages/mobile's startChatWith: back to the chat with `text` waiting in the composer. */
+/** packages/mobile's startChatWith: back to the chat with `text` waiting in the composer, over any unsent draft. */
 export function useStartChatWith(): (text: string) => void {
   const chat = useChatRuntime();
   const composer = chat.composer;
   return useCallback(
     (text: string) => {
-      composer.setMessage(text);
+      // What's already being written stays, below the suggestion (as desktop's Ask Stella does).
+      const draft = composer.messageStore.getSnapshot();
+      const kept = draft.trim();
+      composer.setMessage(!kept ? text : kept.includes(text) ? draft : `${text}\n\n${draft}`);
       phoneNav.selectTab("chat");
       composer.requestFocus();
     },

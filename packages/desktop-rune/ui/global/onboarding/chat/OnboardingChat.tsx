@@ -1,7 +1,8 @@
-import { Button, Press, Select, T, tx } from "../../../kit/compat";
+import { Button } from "../../../kit";
 import { lazyScreen, useLazyReady } from "../../../kit/lazy";
+import { SettingsSelect } from "../../../settings/parts";
 import { useOnboardingChat as useOnboardingChatSheet } from "./onboarding-chat.styles";
-import { useTokens, type Style } from "../../../theme";
+import { radius, useTokens } from "../../../theme";
 import { useFullShellChat } from "../../shared/full-shell.chat.styles";
 import { useFullShellLayout } from "../../shared/full-shell.layout.styles";
 import {
@@ -68,28 +69,18 @@ const LegalLine = memo(function LegalLine({
   const s = useOnboardingChatSheet();
   const t = useT();
   const parts = t("onboarding.legalFooter").split(/\{(\w+)\}/);
-  const slots: Record<string, ReactNode> = {
-    terms: (
-      <Press {...s.obcLegalLink} onPress={() => onOpen("terms")}>
-        {t("onboarding.termsOfService")}
-      </Press>
-    ),
-    privacy: (
-      <Press {...s.obcLegalLink} onPress={() => onOpen("privacy")}>
-        {t("onboarding.privacyPolicy")}
-      </Press>
-    ),
-  };
+  const links: Record<string, string> = { terms: t("onboarding.termsOfService"), privacy: t("onboarding.privacyPolicy") };
   return (
-    <T w="full" {...s.obcLegal}>
-      {parts.map((part, index) =>
-        index % 2 === 0 ? (
-          <T {...tx(s.obcLegal)} key={index}>{part}</T>
-        ) : (
-          <T {...tx(s.obcLegal)} key={index}>{slots[part] ?? `{${part}}`}</T>
-        ),
+    <text
+      w="full"
+      {...s.obcLegal}
+      spans={parts.map((part, index) =>
+        index % 2 === 0 || !links[part]
+          ? { t: index % 2 === 0 ? part : `{${part}}` }
+          : { t: links[part], href: part, c: s.obcLegalLink.color, u: s.obcLegalLink.color },
       )}
-    </T>
+      onLink={(href) => onOpen(href as LegalDocument)}
+    />
   );
 });
 
@@ -325,16 +316,16 @@ export function OnboardingChat({ isAuthenticated, onComplete }: OnboardingChatPr
               const state = index < progressCount ? "done" : index === progressCount ? "current" : undefined;
               return (
                 <row {...s.obcProgressSeg} key={step}>
-                  <box h="full" radius={999} fill={tokens.c.primary} w={state === "done" ? "full" : state === "current" ? "35%" : 0} opacity={state === "current" ? 0.55 : 1} layout={0.7} motion={{ dur: 0.7 }} />
+                  <box h="full" radius={radius.full} fill={tokens.c.primary} w={state === "done" ? "full" : state === "current" ? "35%" : 0} opacity={state === "current" ? 0.55 : 1} layout={0.7} motion={{ dur: 0.7 }} />
                 </row>
               );
             })}
           </row>
         </row>
         <col {...s.obcDragbarLang}>
-          <Select value={locale} aria-label={t("common.language")} onValueChange={(value) => setLocale(value)} options={localeOptions} />
+          <SettingsSelect id="onboarding-language" value={locale} aria-label={t("common.language")} onValueChange={(value) => setLocale(value)} options={localeOptions} />
         </col>
-        <Button {...(s.obcDragbarSkip as Omit<Style, "size">)} size="small" variant="ghost" disabled={exiting} onClick={handleSkipAll}>
+        <Button size="sm" variant="ghost" disabled={exiting} onPress={handleSkipAll}>
           {t("onboarding.chat.skipSetup")}
         </Button>
       </row>

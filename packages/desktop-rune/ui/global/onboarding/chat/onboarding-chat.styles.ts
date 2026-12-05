@@ -1,4 +1,4 @@
-import { mixOklch, sheet, look, fontSize, font, radius } from "../../../theme";
+import { fixed, mixOklch, sheet, look, fontSize, font, radius } from "../../../theme";
 
 export const useOnboardingChat = sheet((c, t) => ({
   obcSurface: { grow: 1, shrink: true, minW: 0, minH: 0, opacity: 1, motion: { dur: 0.32 } },
@@ -18,7 +18,7 @@ export const useOnboardingChat = sheet((c, t) => ({
   obcRowAfter: { mt: 30 },
   obcItemAssistant: { w: "full", gap: 8 },
   obcLegal: { ...look(fontSize.xs, font.sansWeight, { lh: 1.5, em: -0.15 / 11 }), mt: 10, color: c.textWeaker },
-  obcLegalLink: { pad: 0, color: c.textWeak, underline: true, hoverColor: c.textStrong },
+  obcLegalLink: { color: c.textWeak },
   obcCard: { py: 19, px: 21, gap: 14, radius: radius["3xl"], border: c.panelSurfaceBorder, gradient: t.gradient.panel, shadows: [...t.shadow.sm, { x: 0, y: 1, blur: 0, spread: 0, color: c.panelSurfaceHighlight, inset: true }], motion: { dur: 0.26 } },
   obcCardSettled: { py: 13, px: 17, align: "center", gap: 12 },
   obcCardTitle: { ...look(fontSize.lg, 600, { lh: 1.3, em: -0.01 }), color: c.textStrong },
@@ -57,11 +57,12 @@ export const useOnboardingChat = sheet((c, t) => ({
   obcSigninDesc: { ...look(fontSize.sm, font.sansWeight), color: c.textWeak, nowrap: true, truncate: true },
   obcSigninKeyForm: { mt: 10, align: "center", gap: 8 },
   obcSigninKeyForm_select: { w: 150, shrink: true, minW: 0 },
-  obcSigninKeyInput: { ...look(fontSize.sm, font.sansWeight), py: 1, px: 11, grow: 1, shrink: true, minW: 0, h: 32, radius: radius.md, border: mixOklch(c.foreground, 14, "transparent"), fill: c.background, color: c.textStrong },
   obcSigninState: { align: "center" },
-  obcSigninAction: { ...look(fontSize.sm, 500), px: 14, align: "center", gap: 6, h: 30, radius: radius.full, color: c.textStrong, fill: mixOklch(c.foreground, 6, "transparent"), motion: { dur: 0.16 } },
-  obcSigninBadge: { ...look(fontSize.xs, 600), pr: 11, pl: 9, align: "center", gap: 5, h: 26, radius: radius.full, color: mixOklch(c.success, 80, c.foreground), fill: mixOklch(c.success, 13, "transparent") },
-  obcSigninRowInUse: { border: "#00000000", fill: "#00000000" },
+  obcSigninActionText: { ...look(fontSize.sm, 500), color: c.textStrong },
+  obcSigninAction: { px: 14, align: "center", gap: 6, h: 30, radius: radius.full, fill: mixOklch(c.foreground, 6, "transparent"), motion: { dur: 0.16 } },
+  obcSigninBadgeText: look(fontSize.xs, 600),
+  obcSigninBadge: { pr: 11, pl: 9, align: "center", gap: 5, h: 26, radius: radius.full, color: mixOklch(c.success, 80, c.foreground), fill: mixOklch(c.success, 13, "transparent") },
+  obcSigninRowInUse: { border: fixed.clear, fill: fixed.clear },
   obcSigninRowInUse_obcSigninBadge: { color: c.primaryForeground, fill: c.primary },
   obcSigninSpinner: { pad: 2, mr: 8, w: 18, h: 18, radius: radius.full, border: mixOklch(c.foreground, 12, "transparent"), borderWidth: 2 },
   obcCardFineError: { color: c.danger },

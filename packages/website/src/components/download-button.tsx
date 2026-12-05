@@ -3,6 +3,7 @@
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { cleanAskText, isInstallGuideId } from "@stella/contracts/install-source";
+import { showAfterDownload } from "@/components/after-download";
 import { installCommand } from "@/lib/downloads";
 import { detectPlatform, isPhonePlatform, type PhonePlatform, type Platform } from "@/lib/platform";
 
@@ -437,6 +438,7 @@ export function DownloadButton({
     <a
       className="button button--primary button--download"
       href={url}
+      onClick={() => showAfterDownload(platform, url)}
       aria-label={ariaLabels[platform]}
       title={ariaLabels[platform]}
     >

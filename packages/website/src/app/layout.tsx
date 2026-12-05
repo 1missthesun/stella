@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { PLAN_CATALOG, PLAN_ORDER } from "@/lib/plans";
 import { IBM_Plex_Mono, Manrope, Mona_Sans } from "next/font/google";
 import { getSiteUrl } from "@/lib/site-url";
+import { AfterDownloadHost } from "@/components/after-download";
 import { AskStella } from "@/components/ask-stella/ask-stella";
 import { SignInDialogHost } from "@/components/auth/sign-in-dialog-host";
 import { EmbeddedInitScript } from "@/components/embedded/embedded-init-script";
@@ -196,6 +197,7 @@ export default function RootLayout({
         />
         {children}
         <SignInDialogHost />
+        <AfterDownloadHost />
         <AskStella />
         <EmbeddedThemeBridge />
         <SmoothScroll />

@@ -36,8 +36,9 @@ export function useComposerShell(draft: string) {
       outer.toggleAttribute("data-expanded", expanded);
     };
     if (!draft) {
-      fit(el);
+      // Empty is always the pill: measured as one.
       shape(false);
+      fit(el);
       return;
     }
     // Measured as the pill: does the text still fit on the one line beside the button?

@@ -1,17 +1,33 @@
 // What a view can ask the phone for (`stella.*` in a view), in place of the browser's
 // (web/views/capabilities.ts), whose name the shared web views host imports: the app's own fetch
 // (no CORS here), clipboard, links, share sheet and haptics through the engine's app commands, the
-// camera, photos and Files for picked files (view-files.ts), Stella's backend for `ask` (pictures
-// included), and the chat for `send`.
+// camera, photos and Files for picked files (view-files.ts), the app's microphone for `record` and the
+// dictation routes for `transcribe` (view-media.ts), Stella's backend for `ask` (pictures included), and the
+// chat for `send`. Folders (`pickFolder`) aren't on phones yet: they answer with that.
 import type { ViewCapabilities } from "@stella/views/session";
 import type { ViewDriveClient } from "@stella/views/picked-files";
 import { ViewAskRouteMissing, askStellaBackend, backendAskImages, runViewAsk, viewAskPlan } from "@stella/views/ask";
 import { STELLA_SEND_MESSAGE_EVENT, type StellaSendMessageDetail } from "@/shared/lib/stella-send-message";
 import { VIEW_ASK_LIMITS, VIEW_SEND_TRIGGER, type ViewFetchArgs, type ViewFetchResult } from "@stella/contracts/backend/views";
 import { command, engine } from "../../../../../desktop-rune/host/bridge";
-import { browserFileCapabilities } from "./view-files";
+import { browserFileCapabilities, phoneFileStore } from "./view-files";
+import { phoneMediaCapabilities } from "./view-media";
 import { requestAiConsent } from "../../../../ui/phone/ai-consent/ai-consent";
 import { chooseViewLocation, placeLocation } from "../../../../ui/phone/view-location/view-location";
+
+/** What closes with a view: its recordings (the shared views host, web/views/views-host.ts, calls `closeBrowserView` as a view goes). */
+const closers = new Set<(viewId: string) => void>();
+/** A view went away: a recording it left running is cancelled and the recordings it made are removed. */
+export const closeBrowserView = (viewId: string): void => {
+  for (const close of closers) close(viewId);
+};
+const stoppers = new Set<(viewId: string) => void>();
+/** Nothing shows a view anymore: a recording it runs stops (the view gets what was recorded while it still runs). */
+export const hideBrowserView = (viewId: string): void => {
+  for (const stop of stoppers) stop(viewId);
+};
+
+const NO_FOLDERS = "Folders aren't available on phones yet";
 
 /** The web's relay for sites a browser can't read (CORS); the phone's own fetch has no such limit, so it goes unused here. */
 export type RelayFetch = (request: ViewFetchArgs) => Promise<ViewFetchResult>;
@@ -74,6 +90,11 @@ export function browserCapabilities(
   options: { relayFetch?: RelayFetch; drive?: () => ViewDriveClient | null } = {},
 ): ViewCapabilities {
   const asked = new Map<string, number[]>();
+  const drive = options.drive ?? (() => null);
+  const files = phoneFileStore();
+  const media = phoneMediaCapabilities(files, drive);
+  closers.add(media.closeView);
+  stoppers.add(media.stopView);
   return {
     ask: async (args, context) => {
       if (!(await requestAiConsent())) throw new Error("The person hasn't agreed to share data with AI services");
@@ -172,7 +193,15 @@ export function browserCapabilities(
       });
       if (!accepted) throw new Error("The chat didn't take the message");
     },
-    ...browserFileCapabilities(options.drive ?? (() => null)),
+    ...browserFileCapabilities(drive, files),
+    ...media.capabilities,
+    pickFolder: async () => {
+      throw new Error(NO_FOLDERS);
+    },
+    folders: async () => [],
+    folder: async () => {
+      throw new Error(NO_FOLDERS);
+    },
     location: async (_args, context) => {
       const choice = await chooseViewLocation({ viewId: context.viewId, title: context.title });
       if (choice.kind === "declined") throw new Error("The person didn't share their location");

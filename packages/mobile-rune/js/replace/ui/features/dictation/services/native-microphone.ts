@@ -38,6 +38,13 @@ const subscribe = () => {
   onPhoneEvent<MicEvent>("mic", (e) => captures.get(e.gen)?.handle(e));
 };
 
+/**
+ * Whether a capture holds the app's microphone now: dictation's, or a Stella View's recording (`stella.record`,
+ * web/views/view-media.ts), which share it one at a time. A view doesn't start over dictation; dictation, which
+ * the person pressed for, takes the microphone from a view (its recording ends with what it had).
+ */
+export const nativeMicrophoneBusy = (): boolean => captures.size > 0;
+
 /** Both apps answer `mic.*`. */
 export const nativeMicrophoneSupported = (): boolean => __native.env.platform === "ios" || __native.env.platform === "android";
 
@@ -68,6 +75,8 @@ export const discardNativeCapture = (_captureId: string): void => {};
 export class NativeCapture {
   private settleDrain: (() => void) | null = null;
   private over = false;
+  /** A newer capture started while this one ran: the app ended this one for it. */
+  private takenOver = false;
 
   private constructor(
     private readonly gen: number,
@@ -78,6 +87,8 @@ export class NativeCapture {
   static async open(_captureId: string, handlers: NativeCaptureHandlers): Promise<NativeCapture | null> {
     subscribe();
     const gen = (generation += 1);
+    // The app runs one capture: starting this one ends any other (Mic.swift / Mic.kt `start`).
+    for (const other of captures.values()) other.takenOver = true;
     const capture = new NativeCapture(gen, handlers);
     captures.set(gen, capture);
     try {
@@ -100,7 +111,7 @@ export class NativeCapture {
     if (e.kind === "live") return;
     const expected = this.settleDrain !== null;
     this.finish();
-    if (!expected) this.handlers.onFailed(e.message ?? "The microphone stopped.");
+    if (!expected) this.handlers.onFailed(e.message ?? (this.takenOver ? "Another recording took the microphone." : "The microphone stopped."));
   }
 
   async drain(): Promise<void> {

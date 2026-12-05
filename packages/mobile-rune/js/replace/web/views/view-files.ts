@@ -28,7 +28,12 @@ import { engine } from "../../../../../desktop-rune/host/bridge";
 import { phoneRequest } from "../../../../ui/native/app";
 import { handFileToSystem, savedFileName, savedFolder } from "../../../../ui/native/save-file";
 
-type Held = { path: string; name: string; type: string; size: number };
+/** A file a view holds on the phone, by its path: a picked file, or a recording (view-media.ts). */
+export type Held = { path: string; name: string; type: string; size: number };
+/** The files each view holds, shared by `pickFile`, `file.read`, `saveFile`, `keepFile` and the recordings `transcribe` reads. */
+export type PhoneFileStore = { held: HeldFiles<Held> };
+
+export const phoneFileStore = (): PhoneFileStore => ({ held: new HeldFiles<Held>() });
 type Preview = { base64: string; type: string; width: number; height: number; fullWidth: number; fullHeight: number };
 
 const string = (v: unknown) => (typeof v === "string" ? v : String(v ?? ""));
@@ -53,8 +58,8 @@ function scratch(body: Uint8Array, name: string): string | null {
   return __native.writeFile(path, body) ? path : null;
 }
 
-export function browserFileCapabilities(drive: () => ViewDriveClient | null): ViewCapabilities {
-  const held = new HeldFiles<Held>();
+export function browserFileCapabilities(drive: () => ViewDriveClient | null, files: PhoneFileStore = phoneFileStore()): ViewCapabilities {
+  const { held } = files;
 
   const describe = async (path: string, viewId: string, imageSize: number): Promise<PickedFileReply | null> => {
     // Its size from disk, and only as much of it as the view's text gets: a picked video is never read.

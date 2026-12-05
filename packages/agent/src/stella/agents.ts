@@ -51,7 +51,7 @@ import {
   type AgentStanding,
 } from "@stella/contracts/agent-rules";
 import { helperStoppedText, helperWaker, isUnlistedWaker, quietEndVerdict, starterMessageSender, teammateWaker, unansweredTeammates, UNLISTED_WORK_WAKER } from "@stella/contracts/agent-waiting";
-import { AGENT_REPORT_MAX_CHARS, parseAgentReportId } from "@stella/contracts/backend/agent-reports";
+import { AGENT_REPORT_MAX_CHARS, agentReportBody, parseAgentReportId } from "@stella/contracts/backend/agent-reports";
 import {
   DONE_ACCEPTED_TEXT,
   DONE_ALREADY_SENT,
@@ -3928,7 +3928,7 @@ export function stellaAgents(host: StellaAgentsHost) {
       const back = reports.filter(({ text }) => text.includes(`\nthread_id: ${threadId}\n`));
       const at = (back[0]?.entry.model?.[0] as { timestamp?: number } | undefined)?.timestamp;
       const said = back
-        .map(({ text }) => /\n(?:result|error): ([\s\S]*?)(?=\n(?:agent_state|routing|presentation): |$)/.exec(text)?.[1]?.trim() ?? "")
+        .map(({ text }) => agentReportBody(text) ?? "")
         .filter((text) => text && text !== "(no reply)")
         .reverse()
         .slice(-5);

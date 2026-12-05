@@ -1,7 +1,7 @@
 import { steadyNow } from "@stella/contracts/server-clock";
 import { parseHandoffTokens } from "@stella/contracts/context-handoff";
 import { REQUEST_BUDGET_MS } from "@stella/contracts/request-deadline";
-import { AGENT_REPORT_MAX_CHARS } from "@stella/contracts/backend/agent-reports";
+import { AGENT_REPORT_MAX_CHARS, agentReportBody } from "@stella/contracts/backend/agent-reports";
 import { AGENT_STOPPED_REASON, isAgentStopReason } from "@stella/contracts/agent-status";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { STELLA_UPDATES_FILE } from "@stella/contracts/stella-updates";
@@ -295,7 +295,7 @@ const computerAgentEnd = (record: AgentRecord) => {
           ? { status: "error" as const, error: (record.text || "The agent failed.").slice(0, 10_000) }
           : { status: "canceled" as const, error: (record.text || AGENT_STOPPED_REASON).slice(0, 10_000) };
     case "reported": {
-      const body = /\n(?:result|error): ([\s\S]*?)(?=\n(?:agent_state|routing|presentation): |$)/.exec(record.report)?.[1]?.trim();
+      const body = agentReportBody(record.report);
       const status = record.status === "failed" ? ("error" as const) : record.status;
       return {
         status,

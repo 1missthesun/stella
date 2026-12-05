@@ -11,6 +11,14 @@ export const AGENT_REPORT_RECEIPT_MAX_CHARS = 64;
 export const AGENT_REPORT_MAX_CHARS = 200_000;
 export const AGENT_REPORT_NOTE_MAX_CHARS = 1_000;
 
+/**
+ * The result or error a rendered report carries: everything after its first `result: `/`error: ` line, less the
+ * `routing: `/`presentation: `/`agent_state: ` lines that trail it. Only a run of such lines at the very end is a
+ * footer; the same words inside the result (a quoted config, say) are part of it.
+ */
+export const agentReportBody = (report: string): string | undefined =>
+  /\n(?:result|error): ([\s\S]*?)(?:\n+(?:agent_state|routing|presentation): [^\n]*)*\s*$/.exec(report)?.[1]?.trim();
+
 const TWO_32 = 0x1_0000_0000;
 
 const fnv1a64 = (text: string): string => {

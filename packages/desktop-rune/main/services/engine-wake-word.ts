@@ -5,7 +5,7 @@
 
 import { getFileLogger } from "@stella/node-shared/observability/file-logger";
 import { engine, onEngine } from "../../host/platform/engine.ts";
-import { ensureWakeModels } from "./wake-word-model.js";
+import { discardWakeModels, ensureWakeModels } from "./wake-word-model.js";
 
 export const engineHasWakeWord = (): boolean =>
   (process.env.STELLA_RUNE_ENGINE_FEATURES ?? "").split(/[\s,]+/).includes("wake-word");
@@ -23,7 +23,11 @@ export class EngineWakeWord {
   private disposed = false;
   private generation: number | null = null;
   private models: Promise<{ stage1: string; stage2: string }> | null = null;
-  private readonly downloads = new AbortController();
+  /** The models' download for this time the wake word is on: turning it off or disposing aborts it (a pause doesn't). */
+  private downloads: AbortController | null = null;
+  /** Damaged-model downloads again in a row; a model that keeps failing to load stops the retries. */
+  private reloads = 0;
+  private reloadTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly unsubscribe: () => void;
 
   constructor(private readonly options: Options) {
@@ -33,6 +37,7 @@ export class EngineWakeWord {
   setEnabled(enabled: boolean): void {
     if (this.enabled === enabled) return;
     this.enabled = enabled;
+    if (!enabled) this.abortDownloads();
     this.sync();
   }
 
@@ -50,9 +55,17 @@ export class EngineWakeWord {
 
   dispose(): void {
     this.disposed = true;
-    this.downloads.abort();
+    this.abortDownloads();
     this.stop();
     this.unsubscribe();
+  }
+
+  private abortDownloads(): void {
+    this.downloads?.abort();
+    this.downloads = null;
+    this.models = null;
+    if (this.reloadTimer) clearTimeout(this.reloadTimer);
+    this.reloadTimer = null;
   }
 
   private get wanted(): boolean {
@@ -67,8 +80,12 @@ export class EngineWakeWord {
     if (this.generation !== null) return;
     const generation = (generations.last += 1);
     this.generation = generation;
-    this.models ??= ensureWakeModels(this.downloads.signal);
-    void this.models.then(
+    if (!this.models) {
+      this.downloads = new AbortController();
+      this.models = ensureWakeModels(this.downloads.signal);
+    }
+    const models = this.models;
+    void models.then(
       (models) => {
         // Paused, turned off or restarted while the models came.
         if (this.generation !== generation || !this.wanted) return;
@@ -77,8 +94,9 @@ export class EngineWakeWord {
         engine()?.wake.start({ gen: generation, ...models, ...(test && test !== "real" ? { testMic: test } : {}) });
       },
       (error) => {
-        this.models = null;
-        if (this.disposed) return;
+        if (this.models === models) this.models = null;
+        if (this.generation === generation) this.generation = null;
+        if (this.disposed || !this.enabled) return;
         getFileLogger()?.warn("wake-word.unavailable", { error: error instanceof Error ? error.message : String(error) });
       },
     );
@@ -102,10 +120,22 @@ export class EngineWakeWord {
         console.warn("[wake-word] onWake threw:", error);
       }
     } else if (event.kind === "listening") {
+      this.reloads = 0;
       getFileLogger()?.process("wake-word.listening", { device: event.device, isa: event.isa });
     } else if (event.kind === "failed") {
       getFileLogger()?.warn("wake-word.failed", { message: event.message });
       console.warn(`[wake-word] ${event.message}`);
+      // The listener ended without a model (a microphone failure keeps it running and retrying):
+      // fetch the models again and start over, a few times at most.
+      if (event.message?.startsWith("The wake word model") && this.reloads < 3) {
+        this.reloads += 1;
+        this.generation = null;
+        this.models = null;
+        this.reloadTimer = setTimeout(() => {
+          this.reloadTimer = null;
+          void discardWakeModels().catch(() => undefined).then(() => this.sync());
+        }, 5_000);
+      }
     }
   }
 }

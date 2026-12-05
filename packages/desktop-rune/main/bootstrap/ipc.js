@@ -660,6 +660,12 @@ export const registerBootstrapIpcHandlers = (context, resetFlows) => {
             };
             // Engines with the wake word run it themselves on every platform (engine-wake-word.ts);
             // older ones fall back to the wakeword_listener helper (macOS and Windows).
+            const testMic = process.env.RUNE_TEST_MIC?.trim();
+            if (!engineHasWakeWord() && testMic && testMic !== "real") {
+                // The helper would open the real microphone; a test copy only hears its stand-in.
+                console.warn("[wakeword] this engine has no wake-word feature, and the helper never runs with a stand-in microphone");
+                return null;
+            }
             wakeword = engineHasWakeWord()
                 ? new EngineWakeWord({ onWake })
                 : new WakewordService({

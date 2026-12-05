@@ -43,13 +43,40 @@ const installRoot = (): string => {
 export const wakeModelPath = (file: WakeModelFile): string =>
   path.join(installRoot(), "models", "wake", `${file.name}-${file.sha256.slice(0, 12)}.stwk`);
 
-const installed = (file: WakeModelFile): boolean => {
+const sizeMatches = (file: WakeModelFile): boolean => {
   try {
     return statSync(wakeModelPath(file)).size === file.bytes;
   } catch {
     return false;
   }
 };
+
+/** Files whose content was checked in this process (a check reads 22 MB once). */
+const verified = new Set<string>();
+
+/** The installed file is whole and right; a wrong one is removed so it downloads again. */
+const installed = async (file: WakeModelFile): Promise<boolean> => {
+  const target = wakeModelPath(file);
+  if (verified.has(target)) return sizeMatches(file);
+  if (!sizeMatches(file)) return false;
+  const hash = createHash("sha256");
+  hash.update(await fs.readFile(target));
+  if (hash.digest("hex") === file.sha256) {
+    verified.add(target);
+    return true;
+  }
+  getFileLogger()?.warn("wake-word.model-damaged", { name: file.name });
+  await fs.rm(target, { force: true });
+  return false;
+};
+
+/** Forgets the installed models (the engine said one is damaged), so the next start fetches them again. */
+export async function discardWakeModels(): Promise<void> {
+  for (const file of [WAKE_STAGE1, WAKE_STAGE2]) {
+    verified.delete(wakeModelPath(file));
+    await fs.rm(wakeModelPath(file), { force: true });
+  }
+}
 
 /** Windows: an antivirus scanning the file it just saw written holds it for a moment. */
 const renameWithRetry = async (from: string, to: string): Promise<void> => {
@@ -70,6 +97,7 @@ const STALL_MS = 30_000;
 const download = async (file: WakeModelFile, signal: AbortSignal): Promise<void> => {
   const target = wakeModelPath(file);
   await fs.mkdir(path.dirname(target), { recursive: true });
+  signal.throwIfAborted();
   // A name of its own: two Stellas on this computer can fetch at once, and the first rename wins.
   const partial = `${target}.${process.pid}-${randomUUID().slice(0, 8)}.partial`;
   const stall = new AbortController();
@@ -89,14 +117,18 @@ const download = async (file: WakeModelFile, signal: AbortSignal): Promise<void>
         received += chunk.byteLength;
         if (received > file.bytes) throw new Error(`more than ${file.bytes} bytes`);
         hash.update(chunk);
-        await handle.write(chunk);
+        for (let at = 0; at < chunk.byteLength; ) {
+          const { bytesWritten } = await handle.write(chunk, at, chunk.byteLength - at);
+          at += bytesWritten;
+        }
       }
     } finally {
       await handle.close();
     }
     const sha = hash.digest("hex");
     if (received !== file.bytes || sha !== file.sha256) throw new Error(`got ${received} bytes with SHA-256 ${sha}`);
-    if (!installed(file)) await renameWithRetry(partial, target);
+    if (!(await installed(file))) await renameWithRetry(partial, target);
+    verified.add(target);
   } finally {
     clearTimeout(stallTimer);
     signal.removeEventListener("abort", abort);
@@ -114,16 +146,18 @@ const RETRY_MAX_MS = 15 * 60_000;
 export async function ensureWakeModels(signal: AbortSignal): Promise<{ stage1: string; stage2: string }> {
   let wait = RETRY_MIN_MS;
   for (;;) {
+    signal.throwIfAborted();
     try {
       for (const file of [WAKE_STAGE1, WAKE_STAGE2]) {
-        if (installed(file)) continue;
+        signal.throwIfAborted();
+        if (await installed(file)) continue;
         const started = performance.now();
         await download(file, signal);
         getFileLogger()?.process("wake-word.model-downloaded", { name: file.name, bytes: file.bytes, ms: Math.round(performance.now() - started) });
       }
       return { stage1: wakeModelPath(WAKE_STAGE1), stage2: wakeModelPath(WAKE_STAGE2) };
     } catch (error) {
-      if (signal.aborted) throw error;
+      if (signal.aborted) throw signal.reason ?? error;
       const message = error instanceof Error ? error.message : String(error);
       getFileLogger()?.warn("wake-word.model-download-failed", { error: message, retryInMs: wait });
       console.warn(`[wake-word] model download failed (${message}); trying again in ${Math.round(wait / 1000)} s`);

@@ -49,6 +49,9 @@ const runtimeStateEquals = (a: RuntimeVoiceState, b: RuntimeVoiceState) =>
   Math.abs(a.micLevel - b.micLevel) < 0.01 &&
   Math.abs(a.outputLevel - b.outputLevel) < 0.01;
 
+/** The engine runs the wake word on its own microphone (feature `wake-word`). */
+const engineListensForWakeWord = (process.env.STELLA_RUNE_ENGINE_FEATURES ?? "").split(/[\s,]+/).includes("wake-word");
+
 export function VoiceRuntimeRoot() {
   const { state } = useUiState();
   const [bootConversationId, setBootConversationId] = useState<string | null>(
@@ -149,7 +152,9 @@ export function VoiceRuntimeRoot() {
   useEffect(() => {
     let cancelled = false;
 
-    if (!wakeWordEnabled) {
+    // An engine with the wake word listens itself (engine/src/wake.rs); holding a second capture
+    // open all the time would only light the microphone (and, in a test copy, a real one).
+    if (!wakeWordEnabled || engineListensForWakeWord) {
       warmMicLeaseRef.current?.release();
       warmMicLeaseRef.current = null;
       return;

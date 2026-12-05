@@ -1,4 +1,10 @@
-import { useSyncExternalStore } from "react";
+import { useCallback, useSyncExternalStore } from "react";
+import {
+  createComposerNoticeStore,
+  selectComposerNotice,
+  type ComposerNoticeBase,
+  type ComposerNoticeInputOf,
+} from "@stella/contracts/composer-notice";
 import {
   STELLA_USAGE_LIMIT_DESCRIPTIONS,
   STELLA_USAGE_LIMIT_CODE,
@@ -25,9 +31,7 @@ export type ComposerNoticeKind =
   | "server"
   | "send-failed";
 
-export type ComposerNotice = {
-  id: string;
-  conversationId: string | null;
+export type ComposerNotice = ComposerNoticeBase & {
   kind: ComposerNoticeKind;
   title: string;
   description?: string;
@@ -35,70 +39,22 @@ export type ComposerNotice = {
   connectPlan?: boolean;
 };
 
-export type ComposerNoticeInput = Omit<ComposerNotice, "id"> & { id?: string };
+export type ComposerNoticeInput = ComposerNoticeInputOf<ComposerNotice>;
 
-let notices: ComposerNotice[] = [];
-const listeners = new Set<() => void>();
-let nextId = 0;
+const store = createComposerNoticeStore<ComposerNotice>();
 
-const emit = () => {
-  for (const listener of listeners) listener();
-};
-
-const subscribe = (listener: () => void) => {
-  listeners.add(listener);
-  return () => {
-    listeners.delete(listener);
-  };
-};
-
-const getSnapshot = () => notices;
-
-export function showComposerNotice(input: ComposerNoticeInput): string {
-  const id = input.id ?? `composer-notice-${++nextId}`;
-  notices = [
-    ...notices.filter((entry) => entry.conversationId !== input.conversationId),
-    { ...input, id },
-  ];
-  emit();
-  return id;
-}
-
-export function dismissComposerNotice(id: string): void {
-  if (!notices.some((entry) => entry.id === id)) return;
-  notices = notices.filter((entry) => entry.id !== id);
-  emit();
-}
-
-export function clearComposerNotices(
-  conversationId: string | null | undefined,
-): void {
-  const remaining = notices.filter(
-    (entry) =>
-      entry.conversationId !== null &&
-      entry.conversationId !== (conversationId ?? null),
-  );
-  if (remaining.length === notices.length) return;
-  notices = remaining;
-  emit();
-}
-
-export function selectComposerNotice(
-  entries: readonly ComposerNotice[],
-  conversationId: string | null | undefined,
-): ComposerNotice | null {
-  const scoped = conversationId
-    ? entries.find((entry) => entry.conversationId === conversationId)
-    : undefined;
-  if (scoped) return scoped;
-  return entries.find((entry) => entry.conversationId === null) ?? null;
-}
+export const showComposerNotice = store.show;
+export const dismissComposerNotice = store.dismiss;
+export const clearComposerNotices = store.clear;
 
 export function useComposerNotice(
   conversationId: string | null | undefined,
 ): ComposerNotice | null {
-  const entries = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
-  return selectComposerNotice(entries, conversationId);
+  const getScopedSnapshot = useCallback(
+    () => selectComposerNotice(store.snapshot(), conversationId),
+    [conversationId],
+  );
+  return useSyncExternalStore(store.subscribe, getScopedSnapshot, getScopedSnapshot);
 }
 
 type NoticeCopy = Omit<ComposerNoticeInput, "conversationId">;

@@ -11,8 +11,8 @@ import {
   dismissUsageLimitCard,
   presentUsageLimitPaused,
   presentUsageLimitResumed,
-  usageLimitCardId,
 } from "@/features/chat/usage-limit-card";
+import { usageLimitNoticeId } from "@stella/contracts/claude-usage-limit";
 import { presentSafeguardBlock } from "@/features/chat/safeguard-card";
 import {
   classifyStellaProviderError,
@@ -100,7 +100,7 @@ const clearStaleNotices = (
   conversationId: string,
   options: { keepVoiceFailure?: boolean } = {},
 ) => {
-  const usageLimit = usageLimitCardId(conversationId);
+  const usageLimit = usageLimitNoticeId(conversationId);
   clearComposerNotices(
     conversationId,
     (notice) =>

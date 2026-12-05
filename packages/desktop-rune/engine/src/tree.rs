@@ -131,7 +131,7 @@ impl Tree {
     pub fn find_key(&self, key: &str) -> Option<u32> {
         let mut detached = None;
         for (id, n) in &self.nodes {
-            if n.props.id.as_deref() == Some(key) {
+            if n.props.id.as_deref() == Some(key) && !crate::last_frame::is_ours(*id) {
                 match self.window_of(*id) {
                     Some(w) if self.nodes.get(&w).is_some_and(|w| w.props.isolated) => {}
                     Some(_) => return Some(*id),
@@ -149,7 +149,7 @@ impl Tree {
 
     /// The window whose `id` is `key`.
     pub fn find_window(&self, key: &str) -> Option<u32> {
-        self.nodes.get(&0)?.children.iter().copied().find(|w| self.nodes.get(w).is_some_and(|n| n.props.id.as_deref() == Some(key)))
+        self.nodes.get(&0)?.children.iter().copied().find(|w| !crate::last_frame::is_ours(*w) && self.nodes.get(w).is_some_and(|n| n.props.id.as_deref() == Some(key)))
     }
 
     /// Recomputes `live_above` after the tree's shape changed.

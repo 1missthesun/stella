@@ -121,6 +121,9 @@ export const createBootstrapServices = (options) => {
             browserSignInResult.broadcast(options.getAllWindows(), result);
         },
     });
+    // The main window's last frame is kept only while this install's account record is as it was
+    // (engine last_frame.rs); its paths are known once the app is ready.
+    void app.whenReady().then(() => authService.keepLastFrame());
     selfHostService = new SelfHostService({
         getBackendUrl: () => authService.getBackendUrl(),
         getAuthToken: () => authService.getAuthToken(),

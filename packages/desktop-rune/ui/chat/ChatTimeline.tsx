@@ -1,4 +1,5 @@
 import { LookEmptyChat } from "../looks/LookRuntime";
+import { reportCloudReadiness } from "@/features/cloud/cloud-readiness-timing";
 import { createContext, memo, useCallback, useContext, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { ChatVariantContext, type ChatVariant } from "./chat-text";
 import type { ChatListBinding } from "./use-chat-scroll-management";
@@ -464,6 +465,11 @@ export const ChatTimeline = memo(function ChatTimeline({
   const t = useT();
   const tokens = useTokens();
   const { rows, pending, olderPending } = useShownRows(incomingRows, conversationId);
+  const hasRows = rows.length > 0;
+  // The launch's last frame gives the window over to the interface once its messages are drawn.
+  useEffect(() => {
+    if (hasRows) reportCloudReadiness("cloud.transcript-shown");
+  }, [hasRows]);
   const [replyHandoffController] = useState(createReplyHandoffController);
   const askRecords = useConversationUserAskRecords(conversationId);
   const [indicatorVacated, setIndicatorVacated] = useState(false);

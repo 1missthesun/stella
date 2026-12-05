@@ -844,7 +844,10 @@ fn windows_changed(added: Vec<u32>, removed: Vec<u32>) {
             e.windows.remove(&node)
         });
         if let Some(slot) = slot {
-            window_event(node, "closed", json!({}));
+            if !crate::last_frame::is_ours(node) {
+                window_event(node, "closed", json!({}));
+            }
+            crate::last_frame::removed(node);
             freed.push((node, slot));
         }
     }
@@ -854,6 +857,11 @@ fn windows_changed(added: Vec<u32>, removed: Vec<u32>) {
             let main = e.main_node.is_none() && matches!(p.kind.as_deref(), None | Some("main"));
             (p, main)
         });
+        // The host's main window while the last frame holds the native window: it takes it over
+        // once its interface is live (`last_frame::due`).
+        if crate::last_frame::hold_live(node, props.id.as_deref(), matches!(props.kind.as_deref(), None | Some("main"))) {
+            continue;
+        }
         let key = baked(&props);
         let same = |s: &engine::WinSlot| s.handle.is_some() && if bind_main { s.is_main } else { !s.is_main && key.is_some() && s.baked == key };
         if let Some(i) = freed.iter().position(|(_, s)| same(s)) {
@@ -861,7 +869,8 @@ fn windows_changed(added: Vec<u32>, removed: Vec<u32>) {
             slot.dirty = true;
             slot.committed = false;
             slot.size = None;
-            let dropped_cmds = std::mem::take(&mut slot.cmds);
+            // The host's commands for its main window ran in the last frame's slot: they stay.
+            let dropped_cmds = if crate::last_frame::is_ours(old) { Vec::new() } else { std::mem::take(&mut slot.cmds) };
             let (focused, waker) = (slot.focused, slot.waker.clone());
             engine::with(|e| {
                 if slot.is_main {
@@ -894,6 +903,9 @@ fn windows_changed(added: Vec<u32>, removed: Vec<u32>) {
         if bind_main {
             let swap_view = freed.iter_mut().find(|(_, s)| s.is_main).and_then(|(_, s)| s.swap_view.take());
             MAIN_BOUND.store(true, std::sync::atomic::Ordering::Release);
+            if crate::last_frame::is_ours(node) {
+                crate::last_frame::showing(node, props.id.clone());
+            }
             engine::with(|e| {
                 e.main_node = Some(node);
                 let handle = e.main_handle.clone();
@@ -909,6 +921,16 @@ fn windows_changed(added: Vec<u32>, removed: Vec<u32>) {
                 slot.applied = Applied { dark: Some(None), size: opened.map(|o| o.0), size_limits: opened.map(|o| o.1), ..Applied::default() };
                 slot.swap_view = swap_view;
             });
+            // The last frame's focused field takes the keyboard as the window opens, so what is
+            // typed before the host's interface takes over goes into it (`last_frame::replay`).
+            if crate::last_frame::is_ours(node) {
+                let field = engine::read(|e| {
+                    e.tree.nodes.iter().find(|(n, x)| crate::last_frame::is_ours(**n) && x.kind == crate::props::Kind::Input && x.props.auto_focus && e.tree.window_of(**n) == Some(node)).map(|(n, _)| *n)
+                });
+                if let Some(n) = field {
+                    self::queue(node, None, json!({ "cmd": "focus", "n": n }));
+                }
+            }
         } else {
             open(node, &props);
         }
@@ -982,7 +1004,7 @@ fn drain_bridge(polling: u32) -> bool {
         eprintln!("stella-engine: TS host disconnected");
     }
     let mut held = HELD.take();
-    if held.is_empty() && batches.is_empty() {
+    if held.is_empty() && batches.is_empty() && !crate::last_frame::active() {
         return host_left;
     }
     held.extend(batches);
@@ -1052,8 +1074,30 @@ fn drain_bridge(polling: u32) -> bool {
         }
         crate::trim::schedule();
     }
+    // The host's interface is live and its main window asked to be shown: it takes the native
+    // window over from the last frame as a hot swap's remount does, with what was typed, the
+    // focused field and scroll positions carried across.
+    let handed = engine::with(|e| {
+        let (shown, live) = crate::last_frame::due(e)?;
+        crate::swap_view::remember_in(e, Some(shown));
+        crate::swapfx::landed();
+        crate::swapfx::note_ops();
+        e.swap_settle = Some((std::time::Instant::now() + SWAP_SETTLE, crate::swap_view::USER_INPUT.load(std::sync::atomic::Ordering::Relaxed)));
+        e.tree.apply(Op::Remove { parent: 0, child: shown });
+        crate::last_frame::forget_images(e);
+        Some((shown, live))
+    });
+    if let Some((shown, live)) = handed {
+        gone.push(shown);
+        added.retain(|a| *a != live);
+        added.push(live);
+    }
     engine::with(|e| e.tree.settle());
     windows_changed(added, gone);
+    if let Some((_, live)) = handed {
+        self::queue(live, None, json!({ "cmd": "view.restore" }));
+        self::queue(live, None, json!({ "cmd": "lastFrame.replay" }));
+    }
     let removed = engine::with(|e| {
         let removed = std::mem::take(&mut e.tree.removed);
         for n in &removed {
@@ -1089,6 +1133,9 @@ fn drain_bridge(polling: u32) -> bool {
 fn wake_dirty(polling: u32) {
     let dirty: Vec<u32> = engine::with(|e| {
         let d: Vec<u32> = e.tree.dirty.drain().collect();
+        if e.main_node.is_some_and(|m| d.contains(&m) && !crate::last_frame::is_ours(m)) {
+            crate::last_frame::touched();
+        }
         for w in &d {
             if let Some(slot) = e.windows.get_mut(w) {
                 slot.dirty = true;
@@ -1099,6 +1146,17 @@ fn wake_dirty(polling: u32) {
     for w in dirty.into_iter().filter(|w| *w != polling) {
         engine::wake(w);
     }
+}
+
+/// The main window's last frame (`last_frame::load`), applied as the bridge's first batch.
+pub fn preload(ops: Vec<Op>) {
+    HELD.set(vec![Msg::Batch(ops, crate::metrics::epoch_ms())]);
+}
+
+/// Applies what waits on the bridge now, on the UI thread with no window polling.
+pub fn drain_now() {
+    flush_outbox();
+    drain(0);
 }
 
 /// The bridge drained and the outbox written with no window polling (`pump.rs`): a shown window
@@ -1550,6 +1608,7 @@ fn sync_webviews(node: u32) {
 
 /// Queues a command for the window showing `node` and wakes it.
 pub fn queue(window: u32, rid: Option<u64>, v: serde_json::Value) -> bool {
+    let window = crate::last_frame::window_for(window);
     let ok = engine::with(|e| match e.windows.get_mut(&window) {
         Some(slot) => {
             slot.cmds.push(WinCmd::Req(rid, v));

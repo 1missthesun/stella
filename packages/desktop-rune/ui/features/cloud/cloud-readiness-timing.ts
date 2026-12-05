@@ -1,3 +1,5 @@
+import { noteReadiness } from "@/shell/last-frame";
+
 export type CloudReadinessOutcome = "hit" | "miss" | "success" | "unavailable";
 
 const reported = new Set<string>();
@@ -10,6 +12,7 @@ export const reportCloudReadiness = (
   options: { startedAt?: number; outcome?: CloudReadinessOutcome } = {},
 ): void => {
   if (reported.has(phase)) return;
+  noteReadiness(phase, options.outcome);
   const elapsedMs = cloudReadinessNow();
   const startedAt = options.startedAt;
   const durationMs =

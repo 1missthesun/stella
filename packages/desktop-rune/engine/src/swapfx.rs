@@ -55,6 +55,10 @@ pub const WANT_MAX: Duration = Duration::from_millis(120);
 /// follow a swap's first frame), or this long after it landed at the latest.
 const QUIET: Duration = Duration::from_millis(24);
 const SETTLE_MAX: Duration = Duration::from_millis(250);
+/// A takeover (`begin_takeover`): quiet for as long as a row's entrance runs, within a bound.
+const TAKEOVER_QUIET: Duration = Duration::from_millis(260);
+const TAKEOVER_SETTLE_MAX: Duration = Duration::from_millis(1_000);
+pub const TAKEOVER_WANT_MAX: Duration = Duration::from_millis(1_000);
 /// How long into the run a late commit can still settle what transitions.
 const FOLLOW_SECONDS: f64 = 0.35;
 const MIPS: u32 = 7;
@@ -83,6 +87,11 @@ thread_local! {
     static LAST_OPS: Cell<Option<Instant>> = const { Cell::new(None) };
     /// A swap is coming (`swapfx.warm`): the main window's compositor builds the pipelines.
     static WARM: Cell<bool> = const { Cell::new(false) };
+    /// The swap is a launch's last frame giving way to the live interface (`begin_takeover`).
+    static TAKEOVER: Cell<bool> = const { Cell::new(false) };
+    /// `swap_view::USER_INPUT` when the takeover began: a key or press since shows the live
+    /// interface at once, so what is typed is seen as it is typed.
+    static TAKEOVER_INPUT: Cell<u64> = const { Cell::new(0) };
 }
 
 /// A batch with tree ops was applied.
@@ -102,6 +111,9 @@ pub fn stage() -> Option<Stage> {
 
 fn set(stage: Option<Stage>) {
     let was = STAGE.get().map(|s| s.0);
+    if stage.is_none() {
+        TAKEOVER.set(false);
+    }
     STAGE.set(stage.map(|s| (s, Instant::now())));
     if was.is_none() != stage.is_none() {
         REBUILD.set(true);
@@ -125,6 +137,16 @@ pub fn begin(e: &mut Engine) {
     }
     set(Some(Stage::Want));
     touch_main(e);
+}
+
+/// A launch's last frame (`last_frame`) giving the window over to the live interface: a swap whose
+/// after lays out a round trip or two late (its lists measure, then their rows mount and enter), so
+/// it holds the before until the new tree has been quiet as long as an entrance takes. The two
+/// are the same interface, so what then differs is only what changed while the app was closed.
+pub fn begin_takeover(e: &mut Engine) {
+    TAKEOVER.set(true);
+    TAKEOVER_INPUT.set(crate::swap_view::USER_INPUT.load(std::sync::atomic::Ordering::Relaxed));
+    begin(e);
 }
 
 /// `swapfx.warm`: the host saw a change and is building it. The transition's pipelines start
@@ -151,6 +173,17 @@ pub fn cancel(e: &mut Engine) {
 /// A swap commit arrived before the before was kept: the bridge holds it back a frame.
 pub fn hold_commit() -> bool {
     stage() == Some(Stage::Want) && since() < WANT_MAX
+}
+
+/// A launch's last frame may give the window over (`last_frame::due`): the before is kept, or the
+/// window drew nothing for `TAKEOVER_WANT_MAX` (a slow first frame after an update), or no swap
+/// holds it. Unlike a hot swap's `WANT_MAX`, a frame or two late here only means the last frame
+/// shows a little longer, where giving up shows the live interface half laid out.
+pub fn takeover_ready() -> bool {
+    match stage() {
+        Some(Stage::Want) => since() >= TAKEOVER_WANT_MAX,
+        _ => true,
+    }
 }
 
 /// A hot swap's commit is being applied (its ops are in this batch).
@@ -1213,7 +1246,16 @@ impl Swap {
                 // A remount paints its lists a round trip after its first frame: a new tree
                 // with a fraction of the old shapes has not arrived yet.
                 let arriving = snap.len() * 4 < self.old.len();
-                if (now - last_ops() >= QUIET && !arriving) || now - landed >= SETTLE_MAX {
+                let (quiet, settle_max) = if TAKEOVER.get() { (TAKEOVER_QUIET, TAKEOVER_SETTLE_MAX) } else { (QUIET, SETTLE_MAX) };
+                // Typing reaches the live interface: it shows once it has arrived, not before.
+                let acted = TAKEOVER.get() && !arriving && crate::swap_view::USER_INPUT.load(std::sync::atomic::Ordering::Relaxed) != TAKEOVER_INPUT.get();
+                if ((now - last_ops() >= quiet && !arriving) || now - landed >= settle_max || acted) && TAKEOVER.get() {
+                    // The same interface on both sides: the settled live frame replaces the last
+                    // one as it is, with no transition to blur what didn't change.
+                    set(None);
+                    crate::engine::with(touch_main);
+                    Plan::Nothing
+                } else if (now - last_ops() >= quiet && !arriving) || now - landed >= settle_max {
                     self.start(f, scale, now - landed, snap)
                 } else {
                     Plan::Cover

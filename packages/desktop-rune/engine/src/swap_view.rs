@@ -124,7 +124,7 @@ pub fn scrolled(n: u32, pos: [f32; 4], by_user: bool) {
 }
 
 /// dom-state.ts `recordable`: never a field that may hold a secret (its `SECRET_HINT`).
-fn recordable(p: &Props) -> bool {
+pub(crate) fn recordable(p: &Props) -> bool {
     let hint = format!("{} {} {}", p.id.as_deref().unwrap_or(""), p.placeholder.as_deref().unwrap_or(""), p.label.as_deref().unwrap_or("")).to_lowercase();
     let api_key = hint.match_indices("api").any(|(i, _)| {
         let rest = &hint[i + 3..];
@@ -215,17 +215,26 @@ fn input_in(e: &Engine, window: u32, n: u32) -> Option<&Props> {
 
 /// Before a hot swap's ops land: each window's typed fields and focused field.
 pub fn remember(e: &mut Engine) {
+    remember_in(e, None);
+}
+
+/// `remember`, for `only` that window when given. The main window's last frame (`last_frame`)
+/// has no host to give its fields' text back as their `value`: what was typed there is the text.
+pub fn remember_in(e: &mut Engine, only: Option<u32>) {
     let views: Vec<(u32, View)> = e
         .windows
         .iter()
+        .filter(|(w, _)| only.is_none_or(|o| o == **w))
         .map(|(w, slot)| {
+            let typed_wins = crate::last_frame::is_ours(*w);
             let fields: Vec<Field> = slot
                 .typed
                 .iter()
                 .filter_map(|(n, typed)| {
                     let p = input_in(e, *w, *n)?;
-                    let value = p.value.clone().unwrap_or_else(|| typed.clone());
-                    (!value.is_empty() && value.len() <= MAX_FIELD_CHARS).then_some(())?;
+                    let value = if typed_wins { typed.clone() } else { p.value.clone().unwrap_or_else(|| typed.clone()) };
+                    // A field cleared on the last frame is cleared on the live one too.
+                    ((typed_wins || !value.is_empty()) && value.len() <= MAX_FIELD_CHARS).then_some(())?;
                     Some(Field { steps: path(e, *w, *n)?, mark: mark(p), value })
                 })
                 .collect();
@@ -289,6 +298,7 @@ pub fn place(s: &mut Win, tx: &mut rune::Tx, changed: bool) {
         return;
     };
     if interrupted {
+        crate::last_frame::replay(s, true);
         return;
     }
     let View { fields, focus, scroll, armed } = view;
@@ -338,6 +348,10 @@ pub fn place(s: &mut Win, tx: &mut rune::Tx, changed: bool) {
     let done = now - armed.at >= DEADLINE || armed.quiet.is_some_and(|since| now - since >= quiet);
     if !done {
         tx.wake_after(TICK);
+    }
+    // What was submitted or pasted on the last frame, once the text it went with is back.
+    if done || left.is_empty() {
+        crate::last_frame::replay(s, done);
     }
     engine::with(|e| {
         if let Some(slot) = e.windows.get_mut(&window) {

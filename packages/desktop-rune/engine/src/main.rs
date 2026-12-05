@@ -23,6 +23,7 @@ mod engine;
 mod fx;
 mod input;
 mod keys;
+mod last_frame;
 #[cfg(target_os = "macos")]
 mod keychain;
 mod location;
@@ -347,13 +348,10 @@ fn pinned_bun_version(root: &str) -> Option<String> {
     Some(pins.get("bun")?.get("version")?.as_str()?.to_owned())
 }
 
-/// Stella's pinned Bun, where the launchers install it: `<launcher root>/runtimes/bun-<version>/bun[.exe]`.
-/// Only used when STELLA_RUNE_BUN is unset; the host itself refuses any other version
-/// (host/services/stella-bun.ts).
-fn pinned_bun(root: &str) -> Option<String> {
-    let version = pinned_bun_version(root)?;
+/// The launchers' folder: `STELLA_LAUNCHER_ROOT`, else where they install Stella.
+fn launcher_root() -> Option<std::path::PathBuf> {
     let home = || std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(std::path::PathBuf::from);
-    let launcher_root = match std::env::var_os("STELLA_LAUNCHER_ROOT").filter(|r| !r.is_empty()) {
+    Some(match std::env::var_os("STELLA_LAUNCHER_ROOT").filter(|r| !r.is_empty()) {
         Some(r) => std::path::PathBuf::from(r),
         None if cfg!(windows) => std::env::var_os("LOCALAPPDATA").map(std::path::PathBuf::from).or_else(|| home().map(|h| h.join("AppData/Local")))?.join("Stella"),
         None if cfg!(target_os = "macos") => home()?.join("Library/Application Support/Stella"),
@@ -361,8 +359,15 @@ fn pinned_bun(root: &str) -> Option<String> {
             Some(x) => std::path::PathBuf::from(x).join("stella"),
             None => home()?.join(".local/share/stella"),
         },
-    };
-    let bin = launcher_root.join("runtimes").join(format!("bun-{version}")).join(if cfg!(windows) { "bun.exe" } else { "bun" });
+    })
+}
+
+/// Stella's pinned Bun, where the launchers install it: `<launcher root>/runtimes/bun-<version>/bun[.exe]`.
+/// Only used when STELLA_RUNE_BUN is unset; the host itself refuses any other version
+/// (host/services/stella-bun.ts).
+fn pinned_bun(root: &str) -> Option<String> {
+    let version = pinned_bun_version(root)?;
+    let bin = launcher_root()?.join("runtimes").join(format!("bun-{version}")).join(if cfg!(windows) { "bun.exe" } else { "bun" });
     bin.is_file().then(|| bin.to_string_lossy().into_owned())
 }
 
@@ -660,6 +665,13 @@ fn main() {
         rune::render::add_precompiled_dxbc(dxbc::SPANS, include_bytes!("dxbc/wgpu_dxbc.bin"));
     }
     metrics::mark_process_start();
+    // The main window's last frame, read while everything else starts: the window opens on it
+    // (`last_frame`). Not for a launch that opens no window, or one the host sizes up itself.
+    let last_frame = (cfg!(any(windows, target_os = "linux"))
+        && windows::quiet_relaunch().is_none()
+        && std::env::var_os("RUNE_UNSEEN").is_none()
+        && std::env::var("STELLA_RUNE_WINDOW").map_or(true, |j| !j.contains("\"visible\"")))
+    .then(|| std::thread::spawn(last_frame::load));
     // A measured run counts from the start, before any window's GPU device is made: the device
     // then asks for the timestamps that time each frame on the GPU.
     std::sync::LazyLock::force(&metrics::METRICS);
@@ -806,6 +818,20 @@ fn main() {
     #[cfg(not(windows))]
     let app = app.on_displays(display_watch::changed);
     let _ = services::APP.set(app.handle());
+    if let Some(kept) = last_frame.and_then(|t| t.join().ok()).flatten() {
+        if let Some(fonts) = kept.fonts {
+            // Loaded as the host's own fonts command loads them, and kept for the next frame.
+            last_frame::note_fonts(&fonts);
+            let _ = commands::fonts(&fonts);
+        }
+        windows::preload(kept.ops);
+        if let Some(app) = services::APP.get() {
+            app.update_if(|_, _| {
+                windows::drain_now();
+                false
+            });
+        }
+    }
     // Electron opens the full window centred in the primary work area (full-window.js) when no
     // place is given; the system's default would cascade it. Windows made it there already.
     let place = std::cell::Cell::new((p.position.is_none() && made_at.is_none()).then_some(open));
@@ -853,6 +879,7 @@ fn main() {
         engine::send(msg);
     })
     .on_quit(|_s: &mut Win, _| {
+        last_frame::write_now(true);
         p2p::close();
         to_host::flush(std::time::Duration::from_millis(200));
         if let Some(c) = engine::with(|e| e.child.take()) {

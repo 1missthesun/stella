@@ -289,6 +289,16 @@ class App extends EventEmitter {
     void engine()?.app.setBadge(label || null, count, description).catch((error: Error) => warnOnce("app.setBadge", `engine app.setBadge failed: ${error.message}`));
   }
 
+  /** The files that say who is signed in: the engine keeps the main window's last frame, shown at the next launch, only while they are unchanged (engine `last_frame`). */
+  keepLastFrame(witness: { hash: string[]; exists: string[] }) {
+    engine()?.command({ cmd: "lastFrame.config", ...witness });
+  }
+
+  /** The signed-in account is about to change: the kept last frame goes before anything else is drawn or stored. */
+  forgetLastFrame() {
+    engine()?.command({ cmd: "lastFrame.forget" });
+  }
+
   getAppMetrics() {
     const usage = process.resourceUsage();
     return [{

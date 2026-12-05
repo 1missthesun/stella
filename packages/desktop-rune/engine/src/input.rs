@@ -117,6 +117,12 @@ pub fn build(s: &Win, n: u32, p: &Props) -> El {
     if p.listens("submit") {
         e = e.on_submit(move |s: &mut Win, tx: &mut Tx| {
             let v = state(s, n).edit.text.clone();
+            // A submit on the last frame's field is the host's to carry out once it takes over
+            // (`last_frame::replay`): the field empties as the host's own would.
+            if crate::last_frame::is_ours(n) {
+                state(s, n).restore("");
+                crate::swap_view::typed(s.node, n, "");
+            }
             element_event(n, "submit", json!({ "value": v }), Some(tx));
         });
     }

@@ -109,6 +109,23 @@ fn splice_json(j: &[u8]) -> Option<Vec<u8>> {
     Some(out)
 }
 
+/// `j` with each `{"$json": id}` written in (`last_frame`), or `None` when it has none.
+pub(crate) fn splice_shared_json(j: &[u8]) -> Option<Vec<u8>> {
+    splice_json(j)
+}
+
+/// The text a `{"$text": id}` value refers to.
+pub(crate) fn shared_text_of(v: &serde_json::Value) -> Option<Arc<str>> {
+    shared_text(v).map(|(_, t)| t)
+}
+
+/// A kept last frame's ops, read strictly (`decode_with`).
+pub(crate) fn decode_kept(frame: &[u8]) -> Option<Vec<Op>> {
+    let ops = decode_with(frame, true)?;
+    let read: usize = ops.len();
+    (read > 0).then_some(ops)
+}
+
 fn has(j: &[u8], needle: &[u8]) -> bool {
     j.windows(needle.len()).any(|w| w == needle)
 }
@@ -235,9 +252,18 @@ fn array_end(j: &[u8], mut i: usize) -> Option<usize> {
 }
 
 fn decode(frame: &[u8]) -> Vec<Op> {
+    decode_with(frame, false).unwrap_or_default()
+}
+
+/// `strict`: a kept last frame (`last_frame`), which holds only nodes, their props and links, and
+/// images: anything else, or a frame cut short, reads as nothing.
+fn decode_with(frame: &[u8], strict: bool) -> Option<Vec<Op>> {
     let mut c = Cur { b: frame, i: 0 };
     let mut ops = Vec::new();
     while let Some(code) = c.u8() {
+        if strict && !matches!(code, 1 | 2 | 4 | 11) {
+            return None;
+        }
         let op = match code {
             1 => {
                 let (Some(id), Some(n)) = (c.u32(), c.u8()) else { break };
@@ -253,6 +279,9 @@ fn decode(frame: &[u8]) -> Vec<Op> {
                 }));
                 if props.drawing_rest == 0 && (props.svg.is_some() || props.paths.is_some()) {
                     props.drawing_rest = drawing_rest_hash(j);
+                }
+                if crate::last_frame::enabled() {
+                    props.raw = Some(j.into());
                 }
                 Op::Props { id, props }
             }
@@ -313,7 +342,10 @@ fn decode(frame: &[u8]) -> Vec<Op> {
         };
         ops.push(op);
     }
-    ops
+    if strict && c.i != frame.len() {
+        return None;
+    }
+    Some(ops)
 }
 
 /// Largest frame the host sends (blobs included); anything bigger is a corrupted stream.

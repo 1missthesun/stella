@@ -173,6 +173,12 @@ pub fn element_event(node: u32, name: &str, extra: serde_json::Value, tx: Option
     if input.is_some() {
         crate::swap_view::USER_INPUT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
+    // The last frame's elements were never the host's: what only the host can carry out (a submit,
+    // a paste) waits for the field that takes their place, the rest goes nowhere.
+    let Some(node) = crate::last_frame::host_node(node, name) else {
+        crate::last_frame::queue_event(node, name, &extra);
+        return;
+    };
     let now = epoch_ms();
     let seq = {
         let mut m = METRICS.lock().unwrap_or_else(|e| e.into_inner());
@@ -219,6 +225,8 @@ pub fn reply(rid: Option<u64>, result: Result<serde_json::Value, String>) {
 
 /// A window lifecycle event keyed by the window's `id` prop (and node).
 pub fn window_event(node: u32, kind: &str, extra: serde_json::Value) {
+    // The last frame's window speaks for the host's main window waiting to take it over.
+    let Some(node) = crate::last_frame::host_node(node, kind) else { return };
     let id = read(|e| e.tree.get(node).and_then(|n| n.props.id.clone()));
     let mut v = serde_json::json!({ "t": "window", "id": id, "n": node, "kind": kind });
     if let (Some(o), serde_json::Value::Object(extra)) = (v.as_object_mut(), extra) {

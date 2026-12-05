@@ -49,7 +49,7 @@ pub fn target(v: &Value) -> Option<u32> {
 
 fn window_named(v: &Value) -> Option<u32> {
     if let Some(w) = v.get("window").and_then(|w| w.as_str()) {
-        return engine::read(|e| e.tree.find_window(w).filter(|n| e.windows.contains_key(n)));
+        return engine::read(|e| e.tree.find_window(w).map(crate::last_frame::window_for).filter(|n| e.windows.contains_key(n)));
     }
     if let Some(w) = v.get("window").and_then(|w| w.as_u64()) {
         return Some(w as u32);
@@ -71,7 +71,25 @@ pub fn route(v: Value) {
     let cmd = s(&v, "cmd").to_owned();
     let rid = rid_of(&v);
     match cmd.as_str() {
-        "fonts" => reply(rid, fonts(&v)),
+        "fonts" => {
+            crate::last_frame::note_fonts(&v);
+            reply(rid, fonts(&v));
+        }
+        // The account's files the main window's last frame is kept against (`last_frame`).
+        "lastFrame.config" => {
+            crate::last_frame::configure(&v);
+            reply(rid, Ok(Value::Null));
+        }
+        // The interface is live (its launch splash gone): it takes the main window over.
+        // The signed-in account is about to change: the kept frame goes first.
+        "lastFrame.forget" => {
+            crate::last_frame::forget();
+            reply(rid, Ok(Value::Null));
+        }
+        "lastFrame.live" => {
+            crate::last_frame::host_live();
+            reply(rid, Ok(Value::Null));
+        }
         #[cfg(feature = "webview")]
         "webview.respond" => reply(rid, crate::webview::command(&cmd, 0, &v, webview_blob(&v))),
         #[cfg(feature = "webview")]
@@ -243,6 +261,7 @@ fn exit_code(status: std::process::ExitStatus) -> i32 {
 
 pub fn quit(code: i32) {
     crate::exit_deadline(crate::EXIT_DEADLINE, code);
+    crate::last_frame::write_now(true);
     crate::p2p::close();
     let _ = rune::render::shutdown_gpu();
     if let Some(mut c) = engine::with(|e| e.child.take()) {
@@ -256,7 +275,7 @@ pub fn quit(code: i32) {
     std::process::exit(code);
 }
 
-fn fonts(v: &Value) -> Result<Value, String> {
+pub(crate) fn fonts(v: &Value) -> Result<Value, String> {
     let mut families = Vec::new();
     let mut errors = Vec::new();
     let files: Vec<String> = v.get("files").and_then(|f| f.as_array()).map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_owned)).collect()).unwrap_or_default();
@@ -518,6 +537,11 @@ pub fn run(st: &mut Win, tx: &mut Tx, rid: Option<u64>, v: Value) {
                 None => return Ok(json!(false)),
             },
             "view.restore" => crate::swap_view::arm(st, tx),
+            "lastFrame.replay" => {
+                if !crate::swap_view::waiting(st.node) {
+                    crate::last_frame::replay(st, true);
+                }
+            }
             "blur" => tx.blur(),
             "selectText" => {
                 let key = tkey.clone().ok_or("no target")?;

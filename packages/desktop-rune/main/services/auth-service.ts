@@ -575,6 +575,29 @@ export class AuthService {
     return null;
   }
 
+  /**
+   * Names the files that say who is signed in, so the engine keeps the main window's last frame
+   * (shown at the next launch until the interface is live) only while they are byte for byte as
+   * they were: a sign-in, sign-out or account switch, here or by anything else, leaves nothing of
+   * the previous account on screen.
+   */
+  keepLastFrame() {
+    try {
+      app.keepLastFrame({ hash: [this.getAccountHintPath()], exists: [this.getAuthStoragePath()] });
+    } catch (error) {
+      console.warn("[auth] Couldn't name the account record for the last frame.", (error as Error).message);
+    }
+  }
+
+  /** The account is about to change: the engine drops the kept frame and keeps none until named again. */
+  private forgetLastFrame() {
+    try {
+      app.forgetLastFrame();
+    } catch (error) {
+      console.warn("[auth] Couldn't drop the last frame.", (error as Error).message);
+    }
+  }
+
   private getAccountHintPath() {
     return path.join(path.dirname(this.getAuthStoragePath()), ACCOUNT_HINT_FILE);
   }
@@ -603,6 +626,7 @@ export class AuthService {
 
   private writeAccountHint(hint: AccountHint | null) {
     if (isDraftCopy()) return;
+    this.forgetLastFrame();
     const target = this.getAccountHintPath();
     if (!hint) {
       fs.rmSync(target, { force: true });
@@ -636,6 +660,7 @@ export class AuthService {
     }
     try {
       this.writeAccountHint(next);
+      this.keepLastFrame();
     } catch (error) {
       console.warn("[auth] Couldn't record the signed-in account.", (error as Error).message);
     }
@@ -1001,6 +1026,7 @@ export class AuthService {
   }
 
   async signOut(options: SignOutOptions = {}) {
+    this.forgetLastFrame();
     const response = await this.authFetch("/sign-out", {
       method: "POST",
       headers: {
@@ -1214,6 +1240,7 @@ export class AuthService {
     if (isDraftCopy()) {
       throw new Error(DRAFT_COPY_SIGN_IN_REFUSED);
     }
+    this.forgetLastFrame();
     this.setIdentityIntent("connected");
     this.setAuthStorageItem(BETTER_AUTH_TOKEN_STORAGE_KEY, normalized);
     this.lastSessionSnapshot = {

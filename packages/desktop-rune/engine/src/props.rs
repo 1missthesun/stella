@@ -858,6 +858,10 @@ pub struct Props {
     /// the window (`media::redraw_vector`). 0 when it has neither.
     #[serde(skip)]
     pub drawing_rest: u64,
+    /// The props JSON as the host sent it (shared texts by reference), kept for the main
+    /// window's last frame (`last_frame`).
+    #[serde(skip)]
+    pub raw: Option<std::sync::Arc<[u8]>>,
     pub name: Option<String>,
     pub view: Option<f32>,
     pub view_box: Option<[f32; 2]>,

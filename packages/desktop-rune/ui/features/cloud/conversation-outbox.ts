@@ -846,7 +846,8 @@ const createPendingPrompts = (
       // Its place is where Send was pressed: the record may come in after a reply that finished while
       // it went (its files uploading, or waiting behind an earlier message), and that reply showed
       // below it. The place follows it to the id it is recorded under (`recordedAs`).
-      if (conversationId && sentAfterSequence !== undefined) {
+      // One already kept (a dictation's, from when its recording started) stays.
+      if (conversationId && sentAfterSequence !== undefined && !sentPlaces.of(conversationId)?.has(clientMsgId)) {
         sentPlaces.keep(conversationId, clientMsgId, { sequence: sentAfterSequence });
       }
       const { entry, current } = persistNew(
@@ -998,8 +999,9 @@ const createPendingPrompts = (
       const acknowledged = pending.filter(
         (entry) =>
           ownsPending(entry, authority) &&
-          ((clientMsgId !== undefined && entry.clientMsgId === clientMsgId) ||
-            (clientMsgId !== undefined && entry.sendKey === clientMsgId) ||
+          // By the key it went under now: a record of an earlier attempt (before a Retry under a fresh
+          // key) isn't this send's.
+          ((clientMsgId !== undefined && sendKeyOf(entry) === clientMsgId) ||
             (clientMsgId !== undefined && entry.dispatchId === clientMsgId) ||
             (entry.turnId !== null && entry.turnId === record.turnId)),
       );

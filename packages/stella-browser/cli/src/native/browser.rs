@@ -1678,29 +1678,17 @@ impl BrowserManager {
         Ok(())
     }
 
-    pub async fn upload_files(&self, selector: &str, files: &[String]) -> Result<(), String> {
+    pub async fn upload_files(
+        &self,
+        selector: &str,
+        files: &[String],
+        ref_map: &super::element::RefMap,
+    ) -> Result<(), String> {
         let session_id = self.active_session_id()?;
-
-        let result: EvaluateResult = self
-            .client
-            .send_command_typed(
-                "Runtime.evaluate",
-                &EvaluateParams {
-                    expression: format!(
-                        "document.querySelector({})",
-                        serde_json::to_string(selector).unwrap_or_default()
-                    ),
-                    return_by_value: Some(false),
-                    await_promise: Some(false),
-                },
-                Some(session_id),
-            )
-            .await?;
-
-        let object_id = result
-            .result
-            .object_id
-            .ok_or("File input element not found")?;
+        // Any locator a page command takes (CSS, a Stella role/label/text selector, a snapshot ref).
+        let (object_id, session_id) =
+            super::element::resolve_element_object_id(&self.client, session_id, ref_map, selector)
+                .await?;
 
         let describe: Value = self
             .client

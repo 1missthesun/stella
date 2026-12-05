@@ -22,6 +22,7 @@ import {
 } from "@stella/contracts/drive-hidden-paths";
 import { contentTypeFor } from "../../device-files/linked-file-publisher.js";
 import type { ToolContext, ToolDefinition, ToolResult } from "../types.js";
+import { taskIoIdentity } from "../identity-file-io.js";
 
 /**
  * A stopped code cell aborts its nested tools' signal. A transfer checks it at
@@ -276,6 +277,11 @@ export const createDriveTransferTools = (
       const forUser = input.forUser === true;
       if (typeof input.path !== "string" || !input.path.trim()) {
         return failure("drive_upload requires the local file's path.");
+      }
+      // This reads the file as this process: for a task whose tools run more privileged than it (a cloud sandbox),
+      // that would read what the task itself can't.
+      if (taskIoIdentity(context)) {
+        return failure("drive_upload isn't available in a sandboxed workspace.");
       }
       const localPath = resolveLocalPath(input.path, context);
       const stat = await fs.stat(localPath).catch(() => null);

@@ -58,6 +58,8 @@ import {
   scheduledThreadMessage,
   type ScheduledThreadFire,
 } from "@stella/contracts/schedule-thread";
+import { AGENT_MESSAGE_MAX_CHARS } from "@stella/contracts/agent-directory";
+import { TURN_PROMPT_MAX_CHARS } from "@stella/contracts/turn-plane/turn-start";
 import { runWatchCheck, watchScriptRevision, type WatchBundleSource, type WatchRun } from "../watch-runner.js";
 import {
   EVENT_IDLE_AT_MS,
@@ -1550,8 +1552,8 @@ const createSchedule = async (
   let madeSecret: string | undefined;
   if (on?.source === "webhook" && !replay) {
     const hook = await mintHookToken();
-    const secret=***
-    madeSecret=***
+    const secret = withVerifySecret(on);
+    madeSecret = secret.made;
     trigger = { source: "webhook", ...hook, ...(secret.verify ? { verify: secret.verify } : {}) };
     await hookIndex(ctx)
       .prepare("INSERT INTO event_hooks (token_hash, owner_id, schedule_id, created_at) VALUES (?, ?, ?, ?)")
@@ -1697,8 +1699,8 @@ const updateSchedule = async (
   let trigger: StoredTrigger | undefined;
   let madeSecret: string | undefined;
   if (on?.source === "webhook" && held?.source === "webhook") {
-    const secret=*** held.verify);
-    madeSecret=***
+    const secret = withVerifySecret(on, held.verify);
+    madeSecret = secret.made;
     trigger = { source: "webhook", token: held.token, tokenHash: held.tokenHash, ...(secret.verify ? { verify: secret.verify } : {}) };
   } else if (on && on.source !== "webhook") {
     trigger = on;
@@ -2445,13 +2447,13 @@ const reminderPushDeliveries = (ctx: OwnerContext, fireId: string): Map<string, 
  * re-sends to a phone that already took it. `pushed_at` is set once every live phone has settled.
  */
 const pushReminder = async (ctx: OwnerContext, fire: FireRow): Promise<{ settled: boolean; awaited: boolean }> => {
-  const tokens=***
+  const tokens = livePushTokens(ctx);
   if (tokens.length === 0) {
     ctx.db.run("UPDATE reminder_fires SET pushed_at = ? WHERE fire_id = ? AND pushed_at IS NULL", ctx.now, fire.fire_id);
     return { settled: true, awaited: false };
   }
   const before = reminderPushDeliveries(ctx, fire.fire_id);
-  const dueTokens=*** => !reminderPushSettled(before.get(entry.token)));
+  const dueTokens = tokens.filter((entry) => !reminderPushSettled(before.get(entry.token)));
   let awaited = false;
   if (dueTokens.length > 0) {
     awaited = true;
@@ -3598,7 +3600,7 @@ const waitForComputer = async (
   if (!waited || row.waiting_since !== null) return;
   queueNotice(ctx, waited, "waiting");
   if (agentFollowUp(row)) return;
-  const tokens=***
+  const tokens = livePushTokens(ctx);
   if (tokens.length === 0) return;
   const computer = device?.label?.trim() || "your computer";
   const body = `"${row.description}" is due, but ${computer} is off or asleep. It runs as soon as ${computer} is back.`;
@@ -3979,8 +3981,33 @@ const checkWatch = async (
 
 type Drained = { stop: true } | { stop: false; found: string; failure: string };
 
-const clipFinding = (value: string): string =>
-  value.length > FINDING_MAX_CHARS ? `${value.slice(0, FINDING_MAX_CHARS - 1)}…` : value;
+const clipFinding = (value: string, max = FINDING_MAX_CHARS): string =>
+  value.length > max ? `${value.slice(0, max - 1)}…` : value;
+
+/** What a fallback to Stella can put before a thread's wake (scheduledThreadFallbackNote and its reason). */
+const FALLBACK_NOTE_ROOM = 1_000;
+const FINDING_ROOM_MIN = 500;
+
+/**
+ * Room for a watch's finding in the prompt it wakes: the receiver's limit less its instructions and every heading
+ * around the finding. A finding past it would be refused, so events beyond it wait for the next delivery.
+ */
+const findingRoom = (row: Row): number => {
+  const trigger = triggerOf(row);
+  const framed = trigger ? outsideData(EVENT_SOURCE_WORDS[trigger.source], "") : "";
+  const cloudFrame = Math.max(watchFoundPrompt(row, framed).length, watchAgentPrompt(row, framed).length);
+  const threadFrame = row.target_thread_id
+    ? scheduledThreadMessage(
+        { scheduleId: row.schedule_id, name: row.description },
+        { kind: "finding", found: framed, instructions: row.prompt, once: row.once === 1, ...(trigger ? { listening: true } : {}) },
+      ).length
+    : 0;
+  const room = Math.min(
+    TURN_PROMPT_MAX_CHARS - cloudFrame - (row.target_thread_id ? FALLBACK_NOTE_ROOM : 0),
+    AGENT_MESSAGE_MAX_CHARS - threadFrame,
+  );
+  return Math.max(FINDING_ROOM_MIN, room);
+};
 
 /**
  * An event watch's check: every event it holds goes through its script (or, without one, straight on), oldest
@@ -3990,7 +4017,9 @@ const clipFinding = (value: string): string =>
  */
 const drainEvents = async (ctx: OwnerContext, row: Row, fireId: string): Promise<Drained> => {
   const scheduleId = row.schedule_id;
+  const room = findingRoom(row);
   const parts = row.pending_finding ? [row.pending_finding] : [];
+  const joinedLength = (): number => parts.reduce((sum, part, index) => sum + part.length + (index ? 2 : 0), 0);
   let stateJson = row.state_json;
   let failure = "";
   // Given to the script by a check the store never heard back from: it may have acted on them, so they aren't
@@ -4032,10 +4061,12 @@ const drainEvents = async (ctx: OwnerContext, row: Row, fireId: string): Promise
       } catch {
         event = null;
       }
+      const part = event ? renderEvent(event) : "";
+      // An event whose text doesn't fit what this delivery has room for stays pending for the next one.
+      if (part && parts.length > 0 && joinedLength() + 2 + part.length > room) break;
       doneIds.push(entry.event_id);
       if (!event) continue;
       renderedAny = true;
-      const part = renderEvent(event);
       if (part) parts.push(part);
     }
     if (doneIds.length > 0) {
@@ -4047,7 +4078,7 @@ const drainEvents = async (ctx: OwnerContext, row: Row, fireId: string): Promise
         ...doneIds,
       );
     }
-    const found = clipFinding(parts.join("\n\n"));
+    const found = clipFinding(parts.join("\n\n"), room);
     if (renderedAny) {
       if (found) {
         ctx.db.run(
@@ -4064,6 +4095,9 @@ const drainEvents = async (ctx: OwnerContext, row: Row, fireId: string): Promise
     return { stop: false, found, failure };
   }
   for (const entry of events) {
+    // A script's finding can be up to FINDING_MAX_CHARS: once this delivery has no room for one more, the events
+    // left stay pending for the next delivery rather than run now and be cut out of it.
+    if (parts.length > 0 && joinedLength() + 2 + FINDING_MAX_CHARS > room) break;
     let event: (WatchEvent & { truncated?: true }) | null = null;
     try {
       event = entry.payload_json ? (JSON.parse(entry.payload_json) as WatchEvent) : null;
@@ -4097,7 +4131,7 @@ const drainEvents = async (ctx: OwnerContext, row: Row, fireId: string): Promise
       if (run.ok || !run.notRun) done(entry.event_id);
       else ctx.db.run("UPDATE schedule_events SET state = 'pending' WHERE schedule_id = ? AND event_id = ?", scheduleId, entry.event_id);
       if (run.ok && run.found) {
-        const found = clipFinding([...parts, run.found].join("\n\n"));
+        const found = clipFinding([...parts, run.found].join("\n\n"), room);
         ctx.db.run("UPDATE schedules SET pending_finding = ?, last_finding = ? WHERE schedule_id = ?", found, found, scheduleId);
       }
       finishFire(ctx, scheduleId, fireId, {});
@@ -4125,7 +4159,7 @@ const drainEvents = async (ctx: OwnerContext, row: Row, fireId: string): Promise
     done(entry.event_id);
     if (part) {
       parts.push(part);
-      const found = clipFinding(parts.join("\n\n"));
+      const found = clipFinding(parts.join("\n\n"), room);
       if (stateJson !== prevStateJson) {
         ctx.db.run(
           "UPDATE schedules SET state_json = ?, last_check_at = ?, failing_since = NULL, repair_sent_at = NULL, pending_finding = ?, last_finding = ? WHERE schedule_id = ?",
@@ -4159,7 +4193,7 @@ const drainEvents = async (ctx: OwnerContext, row: Row, fireId: string): Promise
       );
     }
   }
-  return { stop: false, found: clipFinding(parts.join("\n\n")), failure };
+  return { stop: false, found: clipFinding(parts.join("\n\n"), room), failure };
 };
 
 const fireWatch = async (
@@ -4281,6 +4315,8 @@ const fireWatch = async (
       failure = run.error;
     }
   }
+  // A clock check's finding (up to FINDING_MAX_CHARS) is fitted to what its wake can carry beside long instructions.
+  if (found) found = clipFinding(found, findingRoom(row));
   // What an event carries was written by its sender: a model gets it marked as data.
   const shown = trigger && found ? outsideData(EVENT_SOURCE_WORDS[trigger.source], found) : found;
   let spent = retrying;

@@ -2666,6 +2666,33 @@ export const deliverBackgroundWake = async (
     source: `background-exit:${args.threadId}`,
   });
 
+/**
+ * A cloud task's end-of-turn save failed and its container was kept for a retry: once the retry saved the changes, or
+ * they were kept in a saved copy of its workspace (or lost with the container), the conversation that was told the
+ * save failed hears it (as a note, without waking the task); with none known, the task itself is told.
+ */
+export const deliverWorkspaceSaveNotice = async (
+  ctx: OwnerContext,
+  args: { ownerGeneration: string; threadId: string; conversationId?: string; eventId: string; text: string },
+): Promise<AgentControlResult> => {
+  const conversation =
+    args.conversationId !== undefined &&
+    ctx.db.one<{ conversation_id: string }>(
+      "SELECT conversation_id FROM conversations WHERE conversation_id = ? AND deleted_at IS NULL",
+      args.conversationId,
+    );
+  return await deliverAgentMessage(ctx, {
+    ownerGeneration: args.ownerGeneration,
+    commandId: args.eventId,
+    to: conversation ? args.conversationId! : args.threadId,
+    text: args.text,
+    framed: true,
+    from: { threadId: `workspace:${args.threadId}`, label: "the task's cloud workspace" },
+    kind: "message",
+    source: `workspace-save:${args.threadId}`,
+  });
+};
+
 /** A user's answer to a question a task already continued past, owed to that task like any other message. */
 export const deliverLateAskAnswer = async (
   ctx: OwnerContext,
@@ -6903,6 +6930,17 @@ export const agentThreadsDomain = {
           threadId: id(256),
           eventId: id(256),
           text: string({ max: AGENT_MESSAGE_MAX_CHARS * 2 }),
+        })(raw),
+      ),
+    "agentThreads.workspaceSave": async (ctx, raw) =>
+      await deliverWorkspaceSaveNotice(
+        ctx,
+        object({
+          ownerGeneration: generation,
+          threadId: id(256),
+          conversationId: optional(id(256)),
+          eventId: id(256),
+          text: string({ max: AGENT_MESSAGE_MAX_CHARS }),
         })(raw),
       ),
     "agentThreads.move": async (ctx, raw) => await moveFromOutside(ctx, moveParser(raw)),

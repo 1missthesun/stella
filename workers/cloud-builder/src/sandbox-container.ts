@@ -62,6 +62,8 @@ import {
 import { ownerGateStub } from "./rpc-release.js";
 import type { RpcResponse } from "@stella/contracts/backend/protocol";
 import { stoppedBackgroundWorkText } from "@stella/executor-cloud/code-wake-protocol";
+import { builderServiceSecret } from "./secret-rotation.js";
+import { issueWorldCapability, WORLD_CAPABILITY_TTL_MS } from "./world-capability.js";
 import type { CostOutcome } from "@stella/contracts/billing-tariffs";
 
 export type SandboxInstanceSize = InstanceSize;
@@ -136,7 +138,47 @@ export type SandboxReleaseOptions = {
   sessionId?: string;
   /** The released turn left background work running: hold the container for it (see `BACKGROUND_HOLD_KEY`). */
   background?: SandboxBackgroundHold;
+  /** The released turn could not save its changes: keep the container, the only copy, and retry (see `UNSAVED_HOLD_KEY`). */
+  unsaved?: SandboxUnsavedHold;
+  /** The released turn saved the whole workspace, so a hold for an earlier turn's unsaved changes is settled. */
+  saved?: boolean;
 };
+
+/** A task's changes its turn's end could not save: they exist only in this container. */
+export type SandboxUnsavedHold = {
+  ownerId: string;
+  ownerGeneration: string;
+  threadId: string;
+  /** This container's name and the owner-slot holder the released turn had: the hold keeps that slot until it ends. */
+  sandboxId: string;
+  holder: string;
+  /** The world save the hold retries, under the task's own view, as the turn that failed. */
+  worldName: string;
+  view: string;
+  turnId: string;
+  attemptGeneration: number;
+  /** Why the world save failed; the hold retries it. */
+  worldError?: string;
+  /** Why the Drive write-back failed; only a later run of the task can send it (it needs the run's credentials). */
+  driveError?: string;
+  /** The user's conversation that was told the save failed: it hears what became of the changes. */
+  conversationId?: string;
+};
+
+type StoredUnsavedHold = SandboxUnsavedHold & {
+  /** When the first unsaved turn was released (the changes the task is told about date from it). */
+  since: number;
+  until: number;
+  checkAt: number;
+  attempts: number;
+  /** The released turn's session generation: only a later session's clean save settles the hold. */
+  generation: number;
+  /** Snapshots tried once the hold ran out. */
+  snapshotAttempts?: number;
+};
+
+/** Unsaved changes kept in a container snapshot when the hold ran out: the container's next start restores it. */
+type StoredUnsavedSnapshot = ContainerSnapshot & { hold: StoredUnsavedHold };
 
 /** A task's background work (code jobs, background commands) its last turn left running in this container. */
 export type SandboxBackgroundHold = {
@@ -300,6 +342,19 @@ const BACKGROUND_SETTLED_KEY = "backgroundSettled";
 const BACKGROUND_HOLD_MAX_MS = 6 * 60 * 60_000;
 const BACKGROUND_HOLD_CHECK_MS = 5 * 60_000;
 const BACKGROUND_HOLD_RETRY_MS = 60_000;
+// A turn whose end could not save its changes (the world save or Drive write-back failed, even after the turn's own
+// retries) keeps its container, the only copy of them, for at most UNSAVED_HOLD_MAX_MS: the hold retries the world save
+// (UNSAVED_RETRY_MS apart) until it lands, and a later run of the task in this container saves everything with its own
+// end. A hold that runs out keeps the changes in a container snapshot that the next start restores (snapshots are
+// otherwise off), and the task is told each outcome. No stop but an owner's budget stop (which snapshots first) ends it.
+const UNSAVED_HOLD_KEY = "unsavedHold";
+const UNSAVED_SNAPSHOT_KEY = "unsavedSnapshot";
+const UNSAVED_HOLD_MAX_MS = 2 * 60 * 60_000;
+const UNSAVED_RETRY_MS = [60_000, 2 * 60_000, 5 * 60_000] as const;
+const UNSAVED_SNAPSHOT_ATTEMPTS = 3;
+const UNSAVED_SAVE_TIMEOUT_MS = 10 * 60_000;
+// A snapshot that holds unsaved changes is worth waiting for (a stalled restore otherwise falls back to a fresh boot).
+const UNSAVED_RESTORE_DEADLINE_MS = 3 * 60_000;
 const CODE_KEEPER_CONTROL = "/opt/stella/bin/stella-executor";
 const DEFAULT_CWD = "/workspace";
 const EGRESS_KEY = "egress";
@@ -827,10 +882,12 @@ export class Sandbox extends DurableObject<Env> {
     const world = this.#world(boot);
     const sizeClass = diskClass(boot.size);
     const snapshotLookupStartedAt = Date.now();
-    const stored =
-      this.#snapshotsEnabled && world
+    const unsavedSnapshot = this.ctx.storage.kv.get<StoredUnsavedSnapshot>(UNSAVED_SNAPSHOT_KEY);
+    const stored: ContainerSnapshot | null =
+      unsavedSnapshot ??
+      (this.#snapshotsEnabled && world
         ? await (prefetched?.snapshot ?? world.containerSnapshot(sizeClass, this.ctx.id.toString()).catch(() => null))
-        : null;
+        : null);
     const snapshotLookupMs = Date.now() - snapshotLookupStartedAt;
     const dependencyBackupPromise =
       prefetched?.dependencyBackup ??
@@ -845,7 +902,11 @@ export class Sandbox extends DurableObject<Env> {
     if (snapshot) {
       try {
         this.#bootPhase = "snapshot_restore";
-        bootDetail = await this.#boot(boot, { containerSnapshot: { id: snapshot.id } });
+        bootDetail = await this.#boot(
+          boot,
+          { containerSnapshot: { id: snapshot.id } },
+          unsavedSnapshot ? UNSAVED_RESTORE_DEADLINE_MS : undefined,
+        );
         restored = true;
       } catch (error) {
         if (error instanceof SnapshotRestoreTimeoutError) {
@@ -1020,6 +1081,9 @@ export class Sandbox extends DurableObject<Env> {
     this.#startedProcesses = new Set();
     this.#saveRuntimeHints();
     this.ctx.storage.kv.delete(BOOT_INCOMPLETE_KEY);
+    // Only a start that finished settles the unsaved snapshot: one that failed after restoring it tries it again.
+    if (unsavedSnapshot) await this.#afterUnsavedRestore(unsavedSnapshot, restored && snapshot !== undefined);
+    else await this.#unsavedLostToFreshStart();
     console.log(
       JSON.stringify({
         level: "info",
@@ -1112,6 +1176,7 @@ export class Sandbox extends DurableObject<Env> {
   async #boot(
     boot: SandboxBoot,
     from: { image: string } | { containerSnapshot: { id: string } },
+    snapshotDeadlineMs?: number,
   ): Promise<{ configureMs: number; readyProbeMs: number; readyAttempts: number }> {
     const container = this.#container;
     await this.#awaitUnsettledConfigure();
@@ -1135,7 +1200,7 @@ export class Sandbox extends DurableObject<Env> {
     else this.ctx.storage.kv.delete(BOOTED_EGRESS_KEY);
     const isSnapshot = "containerSnapshot" in from;
     const deadlineMs = isSnapshot
-      ? SNAPSHOT_RESTORE_DEADLINE_MS
+      ? (snapshotDeadlineMs ?? SNAPSHOT_RESTORE_DEADLINE_MS)
       : boot.spare
         ? 25_000
         : READY_DEADLINE_MS;
@@ -1729,9 +1794,15 @@ export class Sandbox extends DurableObject<Env> {
 
   // The platform has no snapshot delete; an unreferenced one expires in 30 days.
   async destroy(options: { keepSnapshot?: boolean } = {}): Promise<void> {
+    // A restart (a network policy change) keeps unsaved changes in a snapshot the new start restores.
+    const unsavedHold = this.ctx.storage.kv.get<StoredUnsavedHold>(UNSAVED_HOLD_KEY);
+    if (options.keepSnapshot && unsavedHold && this.ctx.container?.running) await this.#preserveUnsaved(unsavedHold, true);
     if (!options.keepSnapshot) {
       this.#clearPendingRelease();
       this.#clearPendingStop();
+      // Destroyed on purpose (an account purge): what it held is discarded with it.
+      this.ctx.storage.kv.delete(UNSAVED_HOLD_KEY);
+      this.ctx.storage.kv.delete(UNSAVED_SNAPSHOT_KEY);
       await this.#world(this.ctx.storage.kv.get<SandboxBoot>("boot"))
         ?.forgetContainerSnapshot({ sandbox: this.ctx.id.toString() })
         .catch(() => undefined);
@@ -1756,8 +1827,10 @@ export class Sandbox extends DurableObject<Env> {
       const key = `${SESSION_PREFIX}${options.sessionId}`;
       generation = kv.get<SandboxSessionConfig>(key)?.generation ?? 0;
       kv.delete(key);
-      if (this.#newerSession(generation)) return;
     }
+    // Before anything that returns early: unsaved changes are kept even when a newer session already has the container.
+    await this.#noteUnsavedRelease(options, generation);
+    if (options.sessionId !== undefined && this.#newerSession(generation)) return;
     const work = options.background;
     // Background work whose container stops now (already gone, or released cold for a resize) never reports: the task
     // is told now, durably, under the id the keeper's own restart notice would use.
@@ -1777,7 +1850,7 @@ export class Sandbox extends DurableObject<Env> {
         .releaseAgentContainer({ sandboxId: work.sandboxId, holder: work.holder })
         .catch(() => undefined);
     }
-    const warmMs =
+    const releasedWarmMs =
       options.warm === false
         ? 0
         : held
@@ -1785,6 +1858,11 @@ export class Sandbox extends DurableObject<Env> {
           : Number.isSafeInteger(options.warmMs) && options.warmMs! >= 0
             ? Math.min(options.warmMs!, MAX_IDLE_TIMEOUT_MS)
             : WARM_WINDOW_MS;
+    // Unsaved changes keep the container, even from a release that would stop it: the hold's end releases it.
+    const unsavedHold = kv.get<StoredUnsavedHold>(UNSAVED_HOLD_KEY);
+    const warmMs = unsavedHold
+      ? Math.max(releasedWarmMs, unsavedHold.until - now + WARM_WINDOW_MS)
+      : releasedWarmMs;
     kv.delete(STOP_ATTEMPTS_KEY);
     if (options.snapshot === false) {
       this.#clearPendingRelease();
@@ -1806,6 +1884,299 @@ export class Sandbox extends DurableObject<Env> {
   #heldForBackground(): boolean {
     const hold = this.ctx.storage.kv.get<StoredBackgroundHold>(BACKGROUND_HOLD_KEY);
     return hold !== undefined && hold.until > Date.now() && Boolean(this.ctx.container?.running);
+  }
+
+  /** Whether a hold keeps this container from its idle stop: background work, or changes not saved yet. */
+  #held(): boolean {
+    return (
+      this.#heldForBackground() ||
+      (this.ctx.storage.kv.get<StoredUnsavedHold>(UNSAVED_HOLD_KEY) !== undefined && Boolean(this.ctx.container?.running))
+    );
+  }
+
+  #logUnsaved(level: "info" | "warn" | "error", event: string, hold: SandboxUnsavedHold, fields: Record<string, unknown> = {}): void {
+    console.log(
+      JSON.stringify({
+        level,
+        event,
+        sandbox: this.ctx.id.toString().slice(0, 12),
+        threadId: hold.threadId,
+        turnId: hold.turnId,
+        ...(hold.worldError ? { worldError: hold.worldError.slice(0, 300) } : {}),
+        ...(hold.driveError ? { driveError: hold.driveError.slice(0, 300) } : {}),
+        ...fields,
+      }),
+    );
+  }
+
+  /**
+   * A released turn that could not save its changes holds the container for them; one that saved the whole workspace
+   * (a later session than the hold's) settles the hold, since its save carried the earlier changes too.
+   */
+  async #noteUnsavedRelease(options: SandboxReleaseOptions, generation: number): Promise<void> {
+    const kv = this.ctx.storage.kv;
+    const now = Date.now();
+    const previous = kv.get<StoredUnsavedHold>(UNSAVED_HOLD_KEY);
+    const unsaved = options.unsaved;
+    if (unsaved) {
+      if (!this.ctx.container?.running) {
+        // Already gone (stopped under the turn): nothing is left to keep.
+        const lost: StoredUnsavedHold = {
+          ...unsaved,
+          since: previous?.since ?? now,
+          until: now,
+          checkAt: now,
+          attempts: 0,
+          generation,
+        };
+        this.#logUnsaved("error", "unsaved_hold_container_gone", lost);
+        if (previous) kv.delete(UNSAVED_HOLD_KEY);
+        await this.#tellUnsaved(lost, "lost").catch(() => false);
+        await this.#gate(unsaved.ownerId)
+          .releaseAgentContainer({ sandboxId: unsaved.sandboxId, holder: unsaved.holder })
+          .catch(() => undefined);
+        return;
+      }
+      // The newer turn's reasons stand: its save already sent what the older one could.
+      const newer = !previous || generation >= previous.generation;
+      const hold: StoredUnsavedHold = {
+        ...(newer ? unsaved : previous!),
+        since: previous?.since ?? now,
+        // The first unresolved failure sets the deadline; a later (or duplicate) release doesn't extend it.
+        until: previous?.until ?? now + UNSAVED_HOLD_MAX_MS,
+        checkAt: now + UNSAVED_RETRY_MS[0],
+        attempts: previous?.attempts ?? 0,
+        generation: Math.max(generation, previous?.generation ?? 0),
+      };
+      kv.put(UNSAVED_HOLD_KEY, hold);
+      // The hold keeps one owner slot: the newest unsaved turn's.
+      const dropped = previous && previous.holder !== hold.holder ? previous : !newer ? unsaved : undefined;
+      if (dropped) {
+        await this.#gate(dropped.ownerId)
+          .releaseAgentContainer({ sandboxId: dropped.sandboxId, holder: dropped.holder })
+          .catch(() => undefined);
+      }
+      this.#logUnsaved("error", "unsaved_hold_registered", hold, { until: hold.until });
+      await this.#armAlarm();
+      return;
+    }
+    if (previous && options.saved && generation > previous.generation) {
+      await this.#endUnsavedHold(previous);
+      this.#logUnsaved("info", "unsaved_hold_saved_by_turn", previous);
+      await this.#tellUnsaved(previous, "saved").catch(() => false);
+    }
+  }
+
+  async #endUnsavedHold(hold: StoredUnsavedHold): Promise<void> {
+    const current = this.ctx.storage.kv.get<StoredUnsavedHold>(UNSAVED_HOLD_KEY);
+    if (current && current.since === hold.since && current.generation === hold.generation) {
+      this.ctx.storage.kv.delete(UNSAVED_HOLD_KEY);
+    }
+    await this.#gate(hold.ownerId)
+      .releaseAgentContainer({ sandboxId: hold.sandboxId, holder: hold.holder })
+      .catch(() => undefined);
+  }
+
+  // The hold that ended released a container no turn took back: it stops after the usual warm window.
+  #releaseAfterUnsaved(): void {
+    const kv = this.ctx.storage.kv;
+    // Background work still running keeps its own (longer) stop time.
+    if (!kv.get<boolean>(STOP_PENDING_KEY) || !this.ctx.container?.running || this.#heldForBackground()) return;
+    kv.delete(STOP_ATTEMPTS_KEY);
+    kv.put(STOP_DUE_KEY, Date.now() + WARM_WINDOW_MS);
+  }
+
+  /** Tells the task what became of its unsaved changes (durably, in the owner store, once per outcome). */
+  async #tellUnsaved(hold: StoredUnsavedHold, outcome: "saved" | "kept" | "lost"): Promise<boolean> {
+    const when = new Date(hold.since).toISOString().slice(0, 16).replace("T", " ");
+    const reason = hold.worldError ?? hold.driveError ?? "";
+    const task = `task ${hold.threadId}'s`;
+    const text =
+      outcome === "saved"
+        ? `[SAVED: ${task} workspace changes from ${when} UTC, which could not be saved then, are saved now. Tell the user.]`
+        : outcome === "kept"
+          ? `[NOT SAVED: ${task} workspace changes from ${when} UTC still could not be saved (${reason.slice(0, 300)}). They are kept in a saved copy of its workspace, which its next run starts from and saves. Tell the user.]`
+          : `[LOST: ${task} workspace changes from ${when} UTC could not be saved, and its container stopped before a retry could save them, so they are lost (${reason.slice(0, 300)}). Tell the user.]`;
+    const response = (await this.#gate(hold.ownerId).ownerInternal({
+      name: "agentThreads.workspaceSave",
+      args: {
+        ownerGeneration: hold.ownerGeneration,
+        threadId: hold.threadId,
+        ...(hold.conversationId ? { conversationId: hold.conversationId } : {}),
+        eventId: `workspace-save:${this.ctx.id.toString().slice(0, 24)}:${hold.since}:${outcome}`,
+        text,
+      },
+      ownerGeneration: hold.ownerGeneration,
+    })) as RpcResponse<unknown>;
+    // A task that is gone has nothing left to tell.
+    return response.ok || response.error.code === "NOT_FOUND";
+  }
+
+  /** Runs the world save the hold owes in the container, as the turn that failed it. Returns the failure, if any. */
+  async #retryUnsavedWorld(hold: StoredUnsavedHold): Promise<string | undefined> {
+    const origin = (this.env.CLOUD_BUILDER_PUBLIC_URL as string | undefined)?.replace(/\/+$/u, "");
+    if (!origin) return "Cloud containers are not configured.";
+    const capability = await issueWorldCapability({
+      secret: builderServiceSecret(this.env),
+      worldName: hold.worldName,
+      turnId: hold.turnId,
+      attemptGeneration: hold.attemptGeneration,
+      now: Date.now(),
+      ttlMs: WORLD_CAPABILITY_TTL_MS,
+      view: hold.view,
+    });
+    const result = await this.#run([...timeoutArgv(UNSAVED_SAVE_TIMEOUT_MS), CODE_KEEPER_CONTROL, "--world-save"], {
+      cwd: "/",
+      env: { STELLA_WORLD_ORIGIN: origin, STELLA_WORLD_NAME: hold.worldName, STELLA_WORLD_CAPABILITY: capability },
+    });
+    if (result.success) return undefined;
+    const answer = (() => {
+      try {
+        return JSON.parse(result.stdout.trim().split("\n").at(-1) ?? "") as { error?: unknown };
+      } catch {
+        return undefined;
+      }
+    })();
+    return (
+      (typeof answer?.error === "string" ? answer.error : "") ||
+      result.stderr.trim().slice(-500) ||
+      `The save exited with ${result.exitCode}.`
+    );
+  }
+
+  async #checkUnsavedHold(hold: StoredUnsavedHold): Promise<void> {
+    const kv = this.ctx.storage.kv;
+    const current = () => {
+      const now = kv.get<StoredUnsavedHold>(UNSAVED_HOLD_KEY);
+      return now !== undefined && now.since === hold.since && now.generation === hold.generation ? now : undefined;
+    };
+    const later = (next: Partial<StoredUnsavedHold> = {}) => {
+      const latest = current();
+      if (!latest) return;
+      const attempts = latest.attempts + 1;
+      kv.put(UNSAVED_HOLD_KEY, {
+        ...latest,
+        ...next,
+        attempts,
+        checkAt: (() => {
+          const next = Date.now() + UNSAVED_RETRY_MS[Math.min(attempts, UNSAVED_RETRY_MS.length - 1)]!;
+          return latest.until > Date.now() ? Math.min(latest.until, next) : next;
+        })(),
+      });
+    };
+    // The container went away under the hold (a platform restart): the changes went with it.
+    if (!this.ctx.container?.running) {
+      if (await this.#tellUnsaved(hold, "lost")) {
+        await this.#endUnsavedHold(hold);
+        this.#logUnsaved("error", "unsaved_hold_container_gone", hold);
+      } else {
+        later();
+      }
+      return;
+    }
+    // A run has the container now: its own end saves everything, or holds again (never a snapshot under it).
+    if (this.#newerSession(hold.generation) || this.#inflight > 0) {
+      later();
+      return;
+    }
+    if (Date.now() >= hold.until) {
+      await this.#preserveUnsaved(hold);
+      return;
+    }
+    let worldError = hold.worldError;
+    if (worldError) {
+      worldError = await this.#retryUnsavedWorld(hold).catch((error: unknown) => errorText(error));
+      if (!current()) return;
+      this.#logUnsaved(worldError ? "warn" : "info", worldError ? "unsaved_hold_retry_failed" : "unsaved_hold_world_saved", hold, {
+        attempts: hold.attempts + 1,
+        ...(worldError ? { error: worldError.slice(0, 500) } : {}),
+      });
+    }
+    if (!worldError && !hold.driveError) {
+      if (await this.#tellUnsaved(hold, "saved")) {
+        await this.#endUnsavedHold(hold);
+        this.#releaseAfterUnsaved();
+      } else {
+        later({ worldError: undefined });
+      }
+      return;
+    }
+    // Drive changes only a run of the task can send: kept here until one does, or until the hold runs out.
+    later(worldError ? { worldError } : { worldError: undefined });
+  }
+
+  /**
+   * The hold ran out (or the owner's budget stops the container): the changes are kept in a container snapshot that
+   * the container's next start restores, and the task is told. A snapshot that keeps failing loses them.
+   */
+  async #preserveUnsaved(hold: StoredUnsavedHold, budget = false): Promise<void> {
+    const kv = this.ctx.storage.kv;
+    const container = this.ctx.container;
+    let kept = false;
+    let failure = "";
+    if (container?.running) {
+      try {
+        const info = await container.inspect();
+        const snapshot = await container.snapshotContainer({ name: "stella-unsaved" });
+        kv.put(UNSAVED_SNAPSHOT_KEY, {
+          id: snapshot.id,
+          size: snapshot.size,
+          image: info?.image ?? container.images.sandbox!,
+          takenAt: Date.now(),
+          sandbox: this.ctx.id.toString(),
+          hold,
+        } satisfies StoredUnsavedSnapshot);
+        kept = true;
+      } catch (error) {
+        failure = errorText(error);
+      }
+    }
+    const tried = (hold.snapshotAttempts ?? 0) + 1;
+    if (!kept && !budget && container?.running && tried < UNSAVED_SNAPSHOT_ATTEMPTS) {
+      this.#logUnsaved("warn", "unsaved_hold_snapshot_failed", hold, { message: failure.slice(0, 500), tried });
+      const latest = kv.get<StoredUnsavedHold>(UNSAVED_HOLD_KEY);
+      if (latest && latest.since === hold.since) {
+        kv.put(UNSAVED_HOLD_KEY, { ...latest, snapshotAttempts: tried, checkAt: Date.now() + UNSAVED_RETRY_MS[1] });
+      }
+      return;
+    }
+    this.#logUnsaved(kept ? "warn" : "error", kept ? "unsaved_hold_kept_in_snapshot" : "unsaved_hold_lost", hold, {
+      ...(budget ? { budget: true } : {}),
+      ...(failure ? { message: failure.slice(0, 500) } : {}),
+    });
+    await this.#tellUnsaved(hold, kept ? "kept" : "lost").catch(() => false);
+    await this.#endUnsavedHold(hold);
+    if (!budget) this.#releaseAfterUnsaved();
+  }
+
+  /** A hold whose container started fresh (it stopped under the hold, with no snapshot) lost what it held. */
+  async #unsavedLostToFreshStart(): Promise<void> {
+    const hold = this.ctx.storage.kv.get<StoredUnsavedHold>(UNSAVED_HOLD_KEY);
+    if (!hold) return;
+    this.#logUnsaved("error", "unsaved_hold_container_gone", hold, { freshStart: true });
+    await this.#tellUnsaved(hold, "lost").catch(() => false);
+    await this.#endUnsavedHold(hold);
+  }
+
+  /** A start from the unsaved snapshot holds the container for those changes again; one that could not restore lost them. */
+  async #afterUnsavedRestore(stored: StoredUnsavedSnapshot, restored: boolean): Promise<void> {
+    const kv = this.ctx.storage.kv;
+    kv.delete(UNSAVED_SNAPSHOT_KEY);
+    if (!restored) {
+      this.#logUnsaved("error", "unsaved_snapshot_restore_failed", stored.hold, { snapshotId: stored.id });
+      await this.#tellUnsaved(stored.hold, "lost").catch(() => false);
+      return;
+    }
+    const now = Date.now();
+    kv.put(UNSAVED_HOLD_KEY, {
+      ...stored.hold,
+      until: now + UNSAVED_HOLD_MAX_MS,
+      checkAt: now + UNSAVED_RETRY_MS[0],
+      attempts: 0,
+      // Before the session this start is for, so that session's clean save settles it.
+      generation: kv.get<number>(SESSION_GENERATION_KEY) ?? 0,
+    } satisfies StoredUnsavedHold);
+    this.#logUnsaved("info", "unsaved_snapshot_restored", stored.hold, { snapshotId: stored.id });
   }
 
   // The hold still in storage is this one (nothing replaced or settled it while a check awaited).
@@ -2042,6 +2413,7 @@ export class Sandbox extends DurableObject<Env> {
       stopDue === undefined ? undefined : Math.max(stopDue, releaseDue ?? stopDue),
       kv.get<number>(CAP_DUE_KEY),
       kv.get<StoredBackgroundHold>(BACKGROUND_HOLD_KEY)?.checkAt,
+      kv.get<StoredUnsavedHold>(UNSAVED_HOLD_KEY)?.checkAt,
       kv.get<ContainerMeter>(METER_KEY) ||
       kv.get<unknown[]>(METER_CLOSING_KEY)?.length ||
       kv.get<string>(ADOPTING_KEY) !== undefined ||
@@ -2105,6 +2477,14 @@ export class Sandbox extends DurableObject<Env> {
         );
         const current = kv.get<StoredBackgroundHold>(BACKGROUND_HOLD_KEY);
         if (current) kv.put(BACKGROUND_HOLD_KEY, { ...current, checkAt: Date.now() + BACKGROUND_HOLD_RETRY_MS });
+      });
+    }
+    const unsaved = kv.get<StoredUnsavedHold>(UNSAVED_HOLD_KEY);
+    if (unsaved && unsaved.checkAt <= Date.now() + ALARM_COALESCE_WINDOW_MS) {
+      await this.#checkUnsavedHold(unsaved).catch((error: unknown) => {
+        this.#logUnsaved("error", "unsaved_hold_check_failed", unsaved, { message: errorText(error) });
+        const current = kv.get<StoredUnsavedHold>(UNSAVED_HOLD_KEY);
+        if (current) kv.put(UNSAVED_HOLD_KEY, { ...current, checkAt: Date.now() + UNSAVED_RETRY_MS[0] });
       });
     }
     const stopDue = kv.get<number>(STOP_DUE_KEY);
@@ -2209,7 +2589,7 @@ export class Sandbox extends DurableObject<Env> {
     }
     const boot = kv.get<SandboxBoot>("boot");
     const idleMs = boot ? resolvedIdleTimeoutMs(boot) : DEFAULT_IDLE_TIMEOUT_MS;
-    if (this.#inflight === 0 && Date.now() - this.#lastActiveAt >= idleMs && !this.#heldForBackground()) {
+    if (this.#inflight === 0 && Date.now() - this.#lastActiveAt >= idleMs && !this.#held()) {
       await this.#stopReleased("idle");
       if (!this.ctx.container?.running) {
         if (kv.get(CAP_DUE_KEY) !== undefined) kv.delete(CAP_DUE_KEY);
@@ -2510,7 +2890,7 @@ export class Sandbox extends DurableObject<Env> {
     const boot = kv.get<SandboxBoot>("boot");
     const idleMs = boot ? resolvedIdleTimeoutMs(boot) : DEFAULT_IDLE_TIMEOUT_MS;
     const lastActive = this.#lastActiveAt;
-    if (this.#inflight === 0 && now - lastActive >= idleMs && !this.#heldForBackground()) {
+    if (this.#inflight === 0 && now - lastActive >= idleMs && !this.#held()) {
       if (kv.get(METER_DUE_KEY) !== undefined) kv.delete(METER_DUE_KEY);
       await this.#stopReleased("idle");
       return;
@@ -2558,7 +2938,7 @@ export class Sandbox extends DurableObject<Env> {
       kv.put(METER_KEY, current);
     }
     const idleDue =
-      this.#inflight === 0 && !this.#heldForBackground() ? lastActive + idleMs + 1_000 : Number.POSITIVE_INFINITY;
+      this.#inflight === 0 && !this.#held() ? lastActive + idleMs + 1_000 : Number.POSITIVE_INFINITY;
     kv.put(METER_DUE_KEY, Math.max(now + 5_000, Math.min(now + METER_TICK_MS, idleDue)));
   }
 
@@ -2613,6 +2993,14 @@ export class Sandbox extends DurableObject<Env> {
   async #stopContainer(reason: "released" | "idle" | "budget"): Promise<void> {
     const cpuUsec = await this.#readCpu();
     if (reason === "idle" && this.#inflight > 0) return;
+    // Changes not saved yet hold every stop but the owner's budget stop, which keeps them in a snapshot first.
+    const unsaved = this.ctx.storage.kv.get<StoredUnsavedHold>(UNSAVED_HOLD_KEY);
+    if (unsaved && reason !== "budget") {
+      this.#logUnsaved("info", "sandbox_stop_waits_for_save", unsaved, { reason });
+      await this.#armAlarm();
+      return;
+    }
+    if (unsaved) await this.#preserveUnsaved(unsaved, true);
     // A snapshot still owed a retry holds every stop: the release alarm retries it and stops the container after it
     // is saved or its retries are used up. Nothing yields between this check and the destroy call below, so a release
     // that registers new edits can't slip in between.
@@ -3014,6 +3402,26 @@ export class Sandbox extends DurableObject<Env> {
     kv.put(SESSION_GENERATION_KEY, generation);
     kv.put(`${SESSION_PREFIX}${config.id}`, { ...config, generation });
     if (kv.get<boolean>(STOP_PENDING_KEY)) this.#clearPendingStop();
+    // A turn on the running container works on newer files than an unsaved snapshot taken from it: a later cold start
+    // must never restore that snapshot over what this turn saves.
+    // The running container still holds those changes, so the hold goes back on it (settled by this turn's clean save).
+    if (this.ctx.container?.running && kv.get<StoredUnsavedSnapshot>(UNSAVED_SNAPSHOT_KEY)) {
+      const stale = kv.get<StoredUnsavedSnapshot>(UNSAVED_SNAPSHOT_KEY)!;
+      kv.delete(UNSAVED_SNAPSHOT_KEY);
+      if (!kv.get<StoredUnsavedHold>(UNSAVED_HOLD_KEY)) {
+        const now = Date.now();
+        kv.put(UNSAVED_HOLD_KEY, {
+          ...stale.hold,
+          until: now + UNSAVED_HOLD_MAX_MS,
+          checkAt: now + UNSAVED_RETRY_MS[0],
+          attempts: 0,
+          snapshotAttempts: 0,
+          generation: generation - 1,
+        } satisfies StoredUnsavedHold);
+        await this.#armAlarm();
+      }
+      this.#logUnsaved("info", "unsaved_snapshot_superseded", stale.hold, { snapshotId: stale.id });
+    }
     // A new turn has the container now (and its own slot); its end decides whether background work holds it.
     const hold = kv.get<StoredBackgroundHold>(BACKGROUND_HOLD_KEY);
     if (hold) await this.#endBackgroundHold(hold);

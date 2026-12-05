@@ -150,7 +150,7 @@ export const runScheduleScript = (
     cwd?: string
     /** Only what a program needs to start (PATH, home, temp, locale), none of Stella's own environment. */
     bareEnv?: boolean
-    /** Called with the script's process id as soon as it has one. */
+    /** Called with the script's process id as soon as it has one. A throw stops the script; the run still resolves once it has ended. */
     onSpawn?: (pid: number) => void
   },
 ): Promise<ScriptRunResult> =>
@@ -167,7 +167,13 @@ export const runScheduleScript = (
       stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: true,
     })
-    if (child.pid !== undefined) options?.onSpawn?.(child.pid)
+    if (child.pid !== undefined) {
+      try {
+        options?.onSpawn?.(child.pid)
+      } catch {
+        child.kill('SIGKILL')
+      }
+    }
 
     let stdout = ''
     const stderr = new ErrorOutputCapture()

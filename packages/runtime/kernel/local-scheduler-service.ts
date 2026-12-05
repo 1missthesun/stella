@@ -13,6 +13,7 @@ import {
   Fiber,
   Layer,
   ManagedRuntime,
+  Option,
   Scope,
 } from 'effect'
 import {
@@ -205,24 +206,19 @@ type LocalSchedulerServiceOptions = {
 
 const SCRIPT_AUTH_ENV_TIMEOUT_MS = 5_000
 
-const resolveScriptAuthEnv = async (
+/** The script's sign-in environment, or none when there's no getter, it fails, or it takes over SCRIPT_AUTH_ENV_TIMEOUT_MS. */
+const resolveScriptAuthEnv = (
   getter: LocalSchedulerServiceOptions['getScriptAuthEnv'],
-): Promise<Record<string, string> | null> => {
-  if (!getter) return null
-  let timeout: NodeJS.Timeout | null = null
-  try {
-    return await Promise.race([
-      getter(),
-      new Promise<null>((resolve) => {
-        timeout = setTimeout(() => resolve(null), SCRIPT_AUTH_ENV_TIMEOUT_MS)
-      }),
-    ])
-  } catch {
-    return null
-  } finally {
-    if (timeout) clearTimeout(timeout)
-  }
-}
+): Promise<Record<string, string> | null> =>
+  getter
+    ? schedulerRuntime.runPromise(
+        Effect.tryPromise(() => getter()).pipe(
+          Effect.timeoutOption(SCRIPT_AUTH_ENV_TIMEOUT_MS),
+          Effect.map(Option.getOrNull),
+          Effect.orElseSucceed(() => null),
+        ),
+      )
+    : Promise.resolve(null)
 
 type LocalSchedulerRunner = ReturnType<StellaHostRunnerTarget['getRunner']>
 
@@ -3229,7 +3225,6 @@ export class LocalSchedulerService {
       else fs.rmSync(baselinePath, { force: true })
     }
     const authEnv = await resolveScriptAuthEnv(this.options.getScriptAuthEnv)
-    const abort = new AbortController()
     let checkpointError: unknown
     let escalation: WatchEscalation | undefined
     let noChange: { kept: boolean } | undefined
@@ -3250,14 +3245,13 @@ export class LocalSchedulerService {
     }
     const runResult = await runScheduleScript(scriptPath, {
       ...(authEnv ? { env: authEnv } : {}),
-      signal: abort.signal,
       onSpawn: (pid) => {
         try {
           this.writeWatchCheckpoint({ ...checkpoint, pid })
         } catch (error) {
-          // A check never runs without its checkpoint.
+          // A check never runs without its checkpoint: the throw stops the script.
           checkpointError = error
-          abort.abort()
+          throw error
         }
       },
     })

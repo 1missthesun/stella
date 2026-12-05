@@ -1,6 +1,6 @@
 import type { SqliteDatabase } from "./shared.js";
 
-export const SCHEMA_VERSION = 13;
+export const SCHEMA_VERSION = 14;
 
 // Local Files reads the newest messages containing a Markdown link. Index just the sequence
 // numbers worth checking, not copies of the replies. Keep nonstandard JSON in the candidate set:
@@ -169,13 +169,15 @@ CREATE INDEX IF NOT EXISTS idx_cloud_journal_admission_receipts_created
   ON cloud_journal_admission_receipts(created_at, id);
 `;
 
+const addColumnTo = (db: SqliteDatabase, table: string, column: string) => {
+  const name = column.split(" ")[0];
+  const columns = db.prepare(`SELECT name FROM pragma_table_info(?)`).all(table) as Array<{ name: string }>;
+  if (columns.length === 0 || columns.some((existing) => existing.name === name)) return;
+  db.exec(`ALTER TABLE ${table} ADD COLUMN ${column};`);
+};
+
 const applyCloudColumnBackfills = (db: SqliteDatabase): void => {
-  const addColumn = (table: string, column: string) => {
-    const name = column.split(" ")[0];
-    const columns = db.prepare(`SELECT name FROM pragma_table_info(?)`).all(table) as Array<{ name: string }>;
-    if (columns.length === 0 || columns.some((existing) => existing.name === name)) return;
-    db.exec(`ALTER TABLE ${table} ADD COLUMN ${column};`);
-  };
+  const addColumn = (table: string, column: string) => addColumnTo(db, table, column);
   addColumn("cloud_transcript_outbox", "owner_generation TEXT");
   addColumn("cloud_transcript_outbox", "recovery_json TEXT");
   addColumn("cloud_transcript_outbox", "last_error TEXT");
@@ -224,6 +226,7 @@ CREATE TABLE IF NOT EXISTS claude_session_sync_files (
   acked_chain TEXT NOT NULL,
   content_sha256 TEXT,
   pending_end INTEGER,
+  file_id TEXT,
   updated_at INTEGER NOT NULL,
   PRIMARY KEY (thread_id, session_id, path)
 );
@@ -314,6 +317,12 @@ const MIGRATIONS: Migration[] = [
     apply: (db) => {
       db.exec(`CREATE INDEX IF NOT EXISTS idx_entry_file_candidate_seq
         ON entry(conversation_id, seq) WHERE ${FILE_ENTRY_CANDIDATE};`);
+    },
+  },
+  {
+    version: 14,
+    apply: (db) => {
+      addColumnTo(db, "claude_session_sync_files", "file_id TEXT");
     },
   },
 ];

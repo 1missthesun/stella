@@ -127,6 +127,8 @@ type FileState = {
   ackedChain: string;
   contentSha256: string | null;
   pendingEnd: number | null;
+  /** Which file on disk the acknowledged bytes came from (device and inode); null when not yet known. */
+  fileId: string | null;
 };
 
 type RestoreRecord = {
@@ -373,7 +375,7 @@ class ClaudeSessionSyncRepo {
   getFile(threadId: string, sessionId: string, path: string): FileState | null {
     const row = this.statement(
         `SELECT generation, acked_length AS ackedLength, acked_chain AS ackedChain,
-                content_sha256 AS contentSha256, pending_end AS pendingEnd
+                content_sha256 AS contentSha256, pending_end AS pendingEnd, file_id AS fileId
            FROM claude_session_sync_files
           WHERE thread_id = ? AND session_id = ? AND path = ?`,
       )
@@ -385,14 +387,15 @@ class ClaudeSessionSyncRepo {
     this.statement(
         `INSERT INTO claude_session_sync_files (
            thread_id, session_id, path, generation, acked_length, acked_chain,
-           content_sha256, pending_end, updated_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+           content_sha256, pending_end, file_id, updated_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(thread_id, session_id, path) DO UPDATE SET
            generation = excluded.generation,
            acked_length = excluded.acked_length,
            acked_chain = excluded.acked_chain,
            content_sha256 = excluded.content_sha256,
            pending_end = excluded.pending_end,
+           file_id = excluded.file_id,
            updated_at = excluded.updated_at`,
       )
       .run(
@@ -404,6 +407,7 @@ class ClaudeSessionSyncRepo {
         state.ackedChain,
         state.contentSha256,
         state.pendingEnd,
+        state.fileId,
         Date.now(),
       );
   }
@@ -578,6 +582,12 @@ const readRange = async (
   return buffer.subarray(0, filled);
 };
 
+/** A file's identity on disk (device and inode), or null where the file system gives none. */
+const fileIdOf = (stat: { dev: bigint; ino: bigint }): string | null => (stat.ino === 0n ? null : `${stat.dev}:${stat.ino}`);
+
+const fileIdAt = async (absolute: string): Promise<string | null> =>
+  await fs.stat(absolute, { bigint: true }).then(fileIdOf, () => null);
+
 const appendChunkEnd = async (
   handle: FileHandle,
   start: number,
@@ -674,25 +684,36 @@ export const createClaudeSessionSync = (options: {
       return;
     }
     try {
-      const size = (await handle.stat()).size;
+      const stat = await handle.stat({ bigint: true });
+      const size = Number(stat.size);
       if (size === 0) return;
+      const fileId = fileIdOf(stat);
       let state: FileState = repo.getFile(row.threadId, row.sessionId, path) ?? {
         generation: 1,
         ackedLength: 0,
         ackedChain: CLAUDE_SESSION_CHAIN_GENESIS,
         contentSha256: null,
         pendingEnd: null,
+        fileId,
       };
       const save = () => repo.putFile(row.threadId, row.sessionId, path, state);
       if (claudeSessionFileMode(path) === "append") {
-        if (size < state.ackedLength) {
+        // A shorter file, or another file put in its place (a repaired transcript is written anew and renamed over
+        // it), no longer starts with the bytes the cloud holds: it goes up again as a new generation.
+        const sent = state.ackedLength > 0 || state.pendingEnd !== null;
+        const replaced = sent && state.fileId !== null && fileId !== null && state.fileId !== fileId;
+        if (size < state.ackedLength || replaced) {
           state = {
             generation: state.generation + 1,
             ackedLength: 0,
             ackedChain: CLAUDE_SESSION_CHAIN_GENESIS,
             contentSha256: null,
             pendingEnd: null,
+            fileId,
           };
+          save();
+        } else if (state.fileId !== fileId && fileId !== null) {
+          state = { ...state, fileId };
           save();
         }
         while (!outbox.stopped && state.ackedLength < size) {
@@ -728,6 +749,7 @@ export const createClaudeSessionSync = (options: {
           ackedChain: CLAUDE_SESSION_CHAIN_GENESIS,
           contentSha256,
           pendingEnd: null,
+          fileId,
         };
         save();
       }
@@ -1048,6 +1070,7 @@ export const createClaudeSessionSync = (options: {
             ackedChain: file.chain,
             contentSha256: null,
             pendingEnd: null,
+            fileId: await fileIdAt(absolute),
           },
         });
         continue;
@@ -1067,6 +1090,7 @@ export const createClaudeSessionSync = (options: {
           ackedChain: file.chain,
           contentSha256: mode === "replace" ? sha256Hex(content) : null,
           pendingEnd: null,
+          fileId: await fileIdAt(absolute),
         },
       });
     }

@@ -2146,7 +2146,14 @@
       },
       "systemDefault": "시스템 기본값",
       "wakeWord": {
+        "action": {
+          "dictate": "받아쓰기",
+          "dictateDescription": "말을 멈추면 전송되고, “{phrase}”(으)로 끝내면 바로 전송됩니다.",
+          "label": "“Hey Stella”로 시작",
+          "voice": "대화"
+        },
         "description": "“Hey Stella”라고 말해 음성 대화를 시작하세요.",
+        "descriptionDictate": "“Hey Stella”라고 말해 손을 쓰지 않고 메시지를 받아쓰게 하세요.",
         "label": "호출어 “Hey Stella”"
       }
     },
@@ -2647,7 +2654,7 @@
         "permissions": "macOS에서 손쉬운 사용, 화면 기록, 마이크 접근을 허용합니다.",
         "shortcuts": "받아쓰기 및 음성 단축키를 변경합니다.",
         "speaker": "Stella의 음성이 재생되는 스피커 또는 헤드폰을 선택합니다.",
-        "wakeWord": "“Hey Stella”를 듣고 음성 대화를 시작합니다."
+        "wakeWord": "“Hey Stella”를 듣고 음성 대화나 받아쓰기를 시작합니다."
       },
       "noResultsBody": "더 짧거나 다른 단어로 시도해 보세요.",
       "noResultsTitle": "“{query}”와(과) 일치하는 설정이 없습니다",

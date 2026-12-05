@@ -2156,7 +2156,14 @@
       },
       "systemDefault": "Järjestelmän oletus",
       "wakeWord": {
+        "action": {
+          "dictate": "Sanelun",
+          "dictateDescription": "Viesti lähtee, kun lopetat puhumisen, tai heti, kun lopetat sanoihin ”{phrase}”.",
+          "label": "”Hey Stella” aloittaa",
+          "voice": "Keskustelun"
+        },
         "description": "Sano ”Hey Stella” aloittaaksesi puhekeskustelun.",
+        "descriptionDictate": "Sano ”Hey Stella” sanellaksesi viestin käsiä käyttämättä.",
         "label": "Herätyssana ”Hey Stella”"
       }
     },
@@ -2657,7 +2664,7 @@
         "permissions": "Myönnä macOS:ssä käyttöoikeudet saavutettavuuteen, näytön tallennukseen ja mikrofoniin.",
         "shortcuts": "Muuta sanelun ja puheen pikanäppäimiä.",
         "speaker": "Valitse kaiutin tai kuulokkeet, joiden kautta Stellan ääni toistetaan.",
-        "wakeWord": "Kuuntelee ”Hey Stella” -sanaa ja aloittaa puhekeskustelun."
+        "wakeWord": "Kuuntelee ”Hey Stella” -sanaa ja aloittaa puhekeskustelun tai sanelun."
       },
       "noResultsBody": "Kokeile lyhyempää tai toista sanaa.",
       "noResultsTitle": "Mikään asetus ei vastaa hakua ”{query}”",

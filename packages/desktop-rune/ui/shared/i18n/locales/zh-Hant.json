@@ -2146,7 +2146,14 @@
       },
       "systemDefault": "系統預設",
       "wakeWord": {
+        "action": {
+          "dictate": "口述",
+          "dictateDescription": "你停止說話時傳送；以「{phrase}」結尾則立即傳送。",
+          "label": "「Hey Stella」開始",
+          "voice": "對話"
+        },
         "description": "說「Hey Stella」即可開始語音對話。",
+        "descriptionDictate": "說「Hey Stella」即可免動手口述訊息。",
         "label": "喚醒詞「Hey Stella」"
       }
     },
@@ -2647,7 +2654,7 @@
         "permissions": "在 macOS 上授予輔助使用、螢幕錄製和麥克風存取權。",
         "shortcuts": "變更聽寫與語音快速鍵。",
         "speaker": "選擇播放 Stella 語音的喇叭或耳機。",
-        "wakeWord": "監聽「Hey Stella」並開始語音對話。"
+        "wakeWord": "監聽「Hey Stella」並開始語音對話或口述。"
       },
       "noResultsBody": "請嘗試更短或不同的字詞。",
       "noResultsTitle": "沒有與「{query}」相符的設定",

@@ -2156,7 +2156,14 @@
       },
       "systemDefault": "System default",
       "wakeWord": {
+        "action": {
+          "dictate": "Dictation",
+          "dictateDescription": "It sends when you stop talking, or at once when you end with “{phrase}”.",
+          "label": "Hey Stella starts",
+          "voice": "Conversation"
+        },
         "description": "Say “Hey Stella” to start a voice conversation.",
+        "descriptionDictate": "Say “Hey Stella” to dictate a message hands-free.",
         "label": "Hey Stella wake word"
       }
     },
@@ -2657,7 +2664,7 @@
         "permissions": "Grant accessibility, screen capture, and microphone access on macOS.",
         "shortcuts": "Change dictation and voice shortcuts.",
         "speaker": "Pick the speaker or headphones Stella's voice plays through.",
-        "wakeWord": "Listen for “Hey Stella” and start a voice conversation."
+        "wakeWord": "Listen for “Hey Stella” to start a voice conversation or a dictation."
       },
       "noResultsBody": "Try a shorter or different word.",
       "noResultsTitle": "No settings match “{query}”",

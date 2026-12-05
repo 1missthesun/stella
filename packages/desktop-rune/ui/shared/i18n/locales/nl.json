@@ -2156,7 +2156,14 @@
       },
       "systemDefault": "Systeemstandaard",
       "wakeWord": {
+        "action": {
+          "dictate": "Dicteren",
+          "dictateDescription": "Het wordt verstuurd als je stopt met praten, of meteen als je eindigt met “{phrase}”.",
+          "label": "“Hey Stella” start",
+          "voice": "Gesprek"
+        },
         "description": "Zeg “Hey Stella” om een spraakgesprek te starten.",
+        "descriptionDictate": "Zeg “Hey Stella” om handsfree een bericht te dicteren.",
         "label": "Wekwoord “Hey Stella”"
       }
     },
@@ -2657,7 +2664,7 @@
         "permissions": "Verleen toegang tot toegankelijkheid, schermopname en microfoon op macOS.",
         "shortcuts": "Wijzig de sneltoetsen voor dicteren en spraak.",
         "speaker": "Kies de luidspreker of koptelefoon waardoor Stella's stem klinkt.",
-        "wakeWord": "Luistert naar “Hey Stella” en start een spraakgesprek."
+        "wakeWord": "Luistert naar “Hey Stella” en start een spraakgesprek of dicteren."
       },
       "noResultsBody": "Probeer een korter of ander woord.",
       "noResultsTitle": "Geen instelling komt overeen met “{query}”",

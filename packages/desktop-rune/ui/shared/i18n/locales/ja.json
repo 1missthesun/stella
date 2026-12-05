@@ -2146,7 +2146,14 @@
       },
       "systemDefault": "システムのデフォルト",
       "wakeWord": {
+        "action": {
+          "dictate": "音声入力",
+          "dictateDescription": "話し終えると送信されます。「{phrase}」で締めくくるとすぐに送信します。",
+          "label": "「Hey Stella」で開始",
+          "voice": "会話"
+        },
         "description": "「Hey Stella」と話しかけると音声会話を始めます。",
+        "descriptionDictate": "「Hey Stella」と話しかけると、手を使わずにメッセージを音声入力できます。",
         "label": "ウェイクワード「Hey Stella」"
       }
     },
@@ -2647,7 +2654,7 @@
         "permissions": "macOS でアクセシビリティ・画面収録・マイクへのアクセスを許可します。",
         "shortcuts": "音声入力と音声のショートカットを変更します。",
         "speaker": "Stella の声を再生するスピーカーまたはヘッドフォンを選びます。",
-        "wakeWord": "「Hey Stella」を待ち受けて音声会話を開始します。"
+        "wakeWord": "「Hey Stella」を待ち受けて音声会話または音声入力を開始します。"
       },
       "noResultsBody": "より短い、または別の言葉でお試しください。",
       "noResultsTitle": "「{query}」に一致する設定はありません",

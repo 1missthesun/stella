@@ -2166,7 +2166,14 @@
       },
       "systemDefault": "Predefinito di sistema",
       "wakeWord": {
+        "action": {
+          "dictate": "Dettatura",
+          "dictateDescription": "Parte quando smetti di parlare, o subito se finisci con «{phrase}».",
+          "label": "«Hey Stella» avvia",
+          "voice": "Conversazione"
+        },
         "description": "Di’ «Hey Stella» per avviare una conversazione vocale.",
+        "descriptionDictate": "Di’ «Hey Stella» per dettare un messaggio a mani libere.",
         "label": "Parola di attivazione «Hey Stella»"
       }
     },
@@ -2667,7 +2674,7 @@
         "permissions": "Concedi l'accesso ad accessibilità, cattura schermo e microfono su macOS.",
         "shortcuts": "Modifica le scorciatoie per dettatura e voce.",
         "speaker": "Scegli l'altoparlante o le cuffie attraverso cui viene riprodotta la voce di Stella.",
-        "wakeWord": "Ascolta «Hey Stella» e avvia una conversazione vocale."
+        "wakeWord": "Ascolta «Hey Stella» e avvia una conversazione vocale o una dettatura."
       },
       "noResultsBody": "Prova una parola più breve o diversa.",
       "noResultsTitle": "Nessuna impostazione corrisponde a «{query}»",

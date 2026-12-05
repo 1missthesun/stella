@@ -2166,7 +2166,14 @@
       },
       "systemDefault": "Réglage système par défaut",
       "wakeWord": {
+        "action": {
+          "dictate": "Dictée",
+          "dictateDescription": "Il part quand vous arrêtez de parler, ou tout de suite si vous finissez par « {phrase} ».",
+          "label": "« Hey Stella » lance",
+          "voice": "Conversation"
+        },
         "description": "Dites « Hey Stella » pour lancer une conversation vocale.",
+        "descriptionDictate": "Dites « Hey Stella » pour dicter un message sans les mains.",
         "label": "Mot d'activation « Hey Stella »"
       }
     },
@@ -2667,7 +2674,7 @@
         "permissions": "Accordez l'accès à l'accessibilité, à la capture d'écran et au microphone sur macOS.",
         "shortcuts": "Modifiez les raccourcis de dictée et de voix.",
         "speaker": "Choisissez le haut-parleur ou le casque par lequel la voix de Stella est diffusée.",
-        "wakeWord": "Écoute « Hey Stella » et démarre une conversation vocale."
+        "wakeWord": "Écoute « Hey Stella » et démarre une conversation vocale ou une dictée."
       },
       "noResultsBody": "Essayez un mot plus court ou différent.",
       "noResultsTitle": "Aucun réglage ne correspond à « {query} »",

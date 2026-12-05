@@ -2156,7 +2156,14 @@
       },
       "systemDefault": "Sistem varsayılanı",
       "wakeWord": {
+        "action": {
+          "dictate": "Dikte",
+          "dictateDescription": "Konuşmayı bıraktığında, ya da “{phrase}” diyerek bitirdiğinde hemen gönderilir.",
+          "label": "“Hey Stella” başlatır",
+          "voice": "Konuşma"
+        },
         "description": "Sesli konuşma başlatmak için “Hey Stella” de.",
+        "descriptionDictate": "Eller serbest bir mesaj dikte etmek için “Hey Stella” de.",
         "label": "Uyandırma sözcüğü “Hey Stella”"
       }
     },
@@ -2657,7 +2664,7 @@
         "permissions": "macOS'te erişilebilirlik, ekran kaydı ve mikrofon erişimi verin.",
         "shortcuts": "Dikte ve ses kısayollarını değiştirin.",
         "speaker": "Stella'nın sesinin çalındığı hoparlörü veya kulaklığı seçin.",
-        "wakeWord": "“Hey Stella” ifadesini dinler ve sesli bir konuşma başlatır."
+        "wakeWord": "“Hey Stella” ifadesini dinler ve sesli bir konuşma ya da dikte başlatır."
       },
       "noResultsBody": "Daha kısa veya farklı bir sözcük deneyin.",
       "noResultsTitle": "“{query}” ile eşleşen ayar yok",

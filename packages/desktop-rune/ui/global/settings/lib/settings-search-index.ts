@@ -470,11 +470,10 @@ export const SETTINGS_SEARCH_ENTRY_DEFS: SettingsSearchEntryDef[] = [
   {
     tab: "audio",
     availability: "native",
-    requires: "realtimeVoice",
     titleKey: "settings.audio.wakeWord.label",
     cardTitleKey: "settings.audio.microphone.title",
     descriptionKey: "settings.search.descriptions.wakeWord",
-    keywords: ["hey stella", "wake", "always listening", "voice trigger"],
+    keywords: ["hey stella", "wake", "always listening", "voice trigger", "hands-free", "dictate"],
   },
   {
     tab: "audio",

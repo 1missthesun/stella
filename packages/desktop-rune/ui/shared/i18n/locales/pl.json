@@ -2176,7 +2176,14 @@
       },
       "systemDefault": "Domyślny systemowy",
       "wakeWord": {
+        "action": {
+          "dictate": "Dyktowanie",
+          "dictateDescription": "Wysyła się, gdy przestaniesz mówić, albo od razu, gdy zakończysz słowami „{phrase}”.",
+          "label": "„Hey Stella” uruchamia",
+          "voice": "Rozmowę"
+        },
         "description": "Powiedz „Hey Stella”, aby rozpocząć rozmowę głosową.",
+        "descriptionDictate": "Powiedz „Hey Stella”, aby podyktować wiadomość bez użycia rąk.",
         "label": "Słowo aktywujące „Hey Stella”"
       }
     },
@@ -2677,7 +2684,7 @@
         "permissions": "Przyznaj dostęp do dostępności, przechwytywania ekranu i mikrofonu w macOS.",
         "shortcuts": "Zmień skróty dyktowania i głosu.",
         "speaker": "Wybierz głośnik lub słuchawki, przez które odtwarzany jest głos Stelli.",
-        "wakeWord": "Nasłuchuje „Hey Stella” i rozpoczyna rozmowę głosową."
+        "wakeWord": "Nasłuchuje „Hey Stella” i rozpoczyna rozmowę głosową lub dyktowanie."
       },
       "noResultsBody": "Spróbuj krótszego lub innego słowa.",
       "noResultsTitle": "Żadne ustawienie nie pasuje do „{query}”",

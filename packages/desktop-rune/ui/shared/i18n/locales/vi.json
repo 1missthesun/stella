@@ -2146,7 +2146,14 @@
       },
       "systemDefault": "Mặc định hệ thống",
       "wakeWord": {
+        "action": {
+          "dictate": "Đọc chính tả",
+          "dictateDescription": "Tin nhắn được gửi khi bạn ngừng nói, hoặc gửi ngay khi bạn kết thúc bằng “{phrase}”.",
+          "label": "“Hey Stella” sẽ bắt đầu",
+          "voice": "Trò chuyện"
+        },
         "description": "Nói “Hey Stella” để bắt đầu trò chuyện bằng giọng nói.",
+        "descriptionDictate": "Nói “Hey Stella” để đọc chính tả tin nhắn mà không cần dùng tay.",
         "label": "Từ đánh thức “Hey Stella”"
       }
     },
@@ -2647,7 +2654,7 @@
         "permissions": "Cấp quyền trợ năng, quay màn hình và micrô trên macOS.",
         "shortcuts": "Thay đổi phím tắt đọc chính tả và giọng nói.",
         "speaker": "Chọn loa hoặc tai nghe phát giọng nói của Stella.",
-        "wakeWord": "Lắng nghe “Hey Stella” và bắt đầu cuộc trò chuyện bằng giọng nói."
+        "wakeWord": "Lắng nghe “Hey Stella” và bắt đầu trò chuyện bằng giọng nói hoặc đọc chính tả."
       },
       "noResultsBody": "Hãy thử một từ ngắn hơn hoặc khác.",
       "noResultsTitle": "Không có cài đặt nào khớp với “{query}”",

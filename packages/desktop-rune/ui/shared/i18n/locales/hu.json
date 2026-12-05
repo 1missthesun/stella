@@ -2156,7 +2156,14 @@
       },
       "systemDefault": "Rendszer alapértelmezett",
       "wakeWord": {
+        "action": {
+          "dictate": "Diktálás",
+          "dictateDescription": "Elküldi, amikor abbahagyod a beszédet, vagy azonnal, ha így fejezed be: „{phrase}”.",
+          "label": "A „Hey Stella” indítja:",
+          "voice": "Beszélgetés"
+        },
         "description": "Mondd: „Hey Stella”, és indul a hangbeszélgetés.",
+        "descriptionDictate": "Mondd: „Hey Stella”, és kéz nélkül diktálhatsz egy üzenetet.",
         "label": "Ébresztőszó: „Hey Stella”"
       }
     },
@@ -2657,7 +2664,7 @@
         "permissions": "Adj hozzáférést a kisegítő lehetőségekhez, a képernyőrögzítéshez és a mikrofonhoz macOS-en.",
         "shortcuts": "Módosítsd a diktálás és a hang gyorsbillentyűit.",
         "speaker": "Válaszd ki azt a hangszórót vagy fejhallgatót, amelyen a Stella hangja megszólal.",
-        "wakeWord": "Figyel a „Hey Stella” szóra, és hangbeszélgetést indít."
+        "wakeWord": "Figyel a „Hey Stella” szóra, és hangbeszélgetést vagy diktálást indít."
       },
       "noResultsBody": "Próbálj rövidebb vagy más szót.",
       "noResultsTitle": "Nincs „{query}” kifejezésre illő beállítás",

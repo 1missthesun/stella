@@ -2146,7 +2146,14 @@
       },
       "systemDefault": "Default sistem",
       "wakeWord": {
+        "action": {
+          "dictate": "Dikte",
+          "dictateDescription": "Terkirim saat kamu berhenti bicara, atau langsung saat kamu mengakhiri dengan “{phrase}”.",
+          "label": "“Hey Stella” memulai",
+          "voice": "Percakapan"
+        },
         "description": "Ucapkan “Hey Stella” untuk memulai percakapan suara.",
+        "descriptionDictate": "Ucapkan “Hey Stella” untuk mendikte pesan tanpa tangan.",
         "label": "Kata pemicu “Hey Stella”"
       }
     },
@@ -2647,7 +2654,7 @@
         "permissions": "Berikan akses ke aksesibilitas, rekam layar, dan mikrofon di macOS.",
         "shortcuts": "Ubah pintasan dikte dan suara.",
         "speaker": "Pilih speaker atau headphone tempat suara Stella diputar.",
-        "wakeWord": "Mendengarkan “Hey Stella” dan memulai percakapan suara."
+        "wakeWord": "Mendengarkan “Hey Stella” dan memulai percakapan suara atau dikte."
       },
       "noResultsBody": "Coba kata yang lebih pendek atau berbeda.",
       "noResultsTitle": "Tidak ada pengaturan yang cocok dengan “{query}”",

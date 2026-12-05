@@ -2156,7 +2156,14 @@
       },
       "systemDefault": "Systemstandard",
       "wakeWord": {
+        "action": {
+          "dictate": "Diktat",
+          "dictateDescription": "Sie wird gesendet, wenn du aufhörst zu sprechen, oder sofort, wenn du mit „{phrase}“ endest.",
+          "label": "„Hey Stella“ startet",
+          "voice": "Gespräch"
+        },
         "description": "Sag „Hey Stella“, um ein Sprachgespräch zu starten.",
+        "descriptionDictate": "Sag „Hey Stella“, um freihändig eine Nachricht zu diktieren.",
         "label": "Aktivierungswort „Hey Stella“"
       }
     },
@@ -2657,7 +2664,7 @@
         "permissions": "Erteile unter macOS Zugriff auf Bedienungshilfen, Bildschirmaufnahme und Mikrofon.",
         "shortcuts": "Ändere die Tastenkürzel für Diktat und Sprache.",
         "speaker": "Wähle den Lautsprecher oder Kopfhörer, über den Stellas Stimme wiedergegeben wird.",
-        "wakeWord": "Hört auf „Hey Stella“ und startet ein Sprachgespräch."
+        "wakeWord": "Hört auf „Hey Stella“ und startet ein Sprachgespräch oder ein Diktat."
       },
       "noResultsBody": "Versuche ein kürzeres oder anderes Wort.",
       "noResultsTitle": "Keine Einstellung passt zu „{query}“",

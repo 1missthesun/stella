@@ -2166,7 +2166,14 @@
       },
       "systemDefault": "Implicit de sistem",
       "wakeWord": {
+        "action": {
+          "dictate": "Dictare",
+          "dictateDescription": "Se trimite când te oprești din vorbit sau imediat când închei cu „{phrase}”.",
+          "label": "„Hey Stella” pornește",
+          "voice": "Conversație"
+        },
         "description": "Spune „Hey Stella” pentru a începe o conversație vocală.",
+        "descriptionDictate": "Spune „Hey Stella” ca să dictezi un mesaj fără mâini.",
         "label": "Cuvânt de activare „Hey Stella”"
       }
     },
@@ -2667,7 +2674,7 @@
         "permissions": "Acordă acces la accesibilitate, captură de ecran și microfon pe macOS.",
         "shortcuts": "Modifică scurtăturile pentru dictare și voce.",
         "speaker": "Alege difuzorul sau căștile prin care se redă vocea Stellei.",
-        "wakeWord": "Ascultă „Hey Stella” și pornește o conversație vocală."
+        "wakeWord": "Ascultă „Hey Stella” și pornește o conversație vocală sau o dictare."
       },
       "noResultsBody": "Încearcă un cuvânt mai scurt sau diferit.",
       "noResultsTitle": "Nicio setare nu se potrivește cu „{query}”",

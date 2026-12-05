@@ -2176,7 +2176,14 @@
       },
       "systemDefault": "Výchozí systémové",
       "wakeWord": {
+        "action": {
+          "dictate": "Diktování",
+          "dictateDescription": "Odešle se, když přestanete mluvit, nebo hned, když skončíte slovy „{phrase}“.",
+          "label": "„Hey Stella“ spustí",
+          "voice": "Konverzaci"
+        },
         "description": "Řekněte „Hey Stella“ a zahajte hlasovou konverzaci.",
+        "descriptionDictate": "Řekněte „Hey Stella“ a nadiktujte zprávu bez použití rukou.",
         "label": "Aktivační slovo „Hey Stella“"
       }
     },
@@ -2677,7 +2684,7 @@
         "permissions": "Udělte v systému macOS přístup ke zpřístupnění, záznamu obrazovky a mikrofonu.",
         "shortcuts": "Změňte klávesové zkratky pro diktování a hlas.",
         "speaker": "Vyberte reproduktor nebo sluchátka, kterými se přehrává hlas Stelly.",
-        "wakeWord": "Naslouchá „Hey Stella“ a zahájí hlasovou konverzaci."
+        "wakeWord": "Naslouchá „Hey Stella“ a zahájí hlasovou konverzaci nebo diktování."
       },
       "noResultsBody": "Zkuste kratší nebo jiné slovo.",
       "noResultsTitle": "Žádné nastavení neodpovídá „{query}“",

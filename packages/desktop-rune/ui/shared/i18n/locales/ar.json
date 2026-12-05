@@ -2196,7 +2196,14 @@
       },
       "systemDefault": "افتراضي النظام",
       "wakeWord": {
+        "action": {
+          "dictate": "إملاء",
+          "dictateDescription": "تُرسل عندما تتوقف عن الكلام، أو فورًا عندما تنهي بـ «{phrase}».",
+          "label": "‏«Hey Stella» يبدأ",
+          "voice": "محادثة"
+        },
         "description": "قل «Hey Stella» لبدء محادثة صوتية.",
+        "descriptionDictate": "قل «Hey Stella» لتملي رسالة دون استخدام يديك.",
         "label": "كلمة التنبيه «Hey Stella»"
       }
     },
@@ -2697,7 +2704,7 @@
         "permissions": "امنح الوصول إلى إمكانية الوصول وتسجيل الشاشة والميكروفون على macOS.",
         "shortcuts": "غيّر اختصارات الإملاء والصوت.",
         "speaker": "اختر مكبّر الصوت أو السماعات التي يُشغَّل من خلالها صوت Stella.",
-        "wakeWord": "يستمع إلى «Hey Stella» ويبدأ محادثة صوتية."
+        "wakeWord": "يستمع إلى «Hey Stella» لبدء محادثة صوتية أو إملاء."
       },
       "noResultsBody": "جرّب كلمة أقصر أو مختلفة.",
       "noResultsTitle": "لا توجد إعدادات تطابق «{query}»",

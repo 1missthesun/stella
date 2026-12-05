@@ -2156,7 +2156,14 @@
       },
       "systemDefault": "Systemstandard",
       "wakeWord": {
+        "action": {
+          "dictate": "Diktering",
+          "dictateDescription": "Den sendes, når du holder op med at tale, eller med det samme, når du slutter med “{phrase}”.",
+          "label": "“Hey Stella” starter",
+          "voice": "Samtale"
+        },
         "description": "Sig “Hey Stella” for at starte en stemmesamtale.",
+        "descriptionDictate": "Sig “Hey Stella” for at diktere en besked håndfrit.",
         "label": "Aktiveringsord “Hey Stella”"
       }
     },
@@ -2657,7 +2664,7 @@
         "permissions": "Giv adgang til tilgængelighed, skærmoptagelse og mikrofon på macOS.",
         "shortcuts": "Skift genveje til diktering og stemme.",
         "speaker": "Vælg den højttaler eller de hovedtelefoner, Stellas stemme afspilles gennem.",
-        "wakeWord": "Lytter efter “Hey Stella” og starter en stemmesamtale."
+        "wakeWord": "Lytter efter “Hey Stella” og starter en stemmesamtale eller en diktering."
       },
       "noResultsBody": "Prøv et kortere eller andet ord.",
       "noResultsTitle": "Ingen indstilling matcher “{query}”",

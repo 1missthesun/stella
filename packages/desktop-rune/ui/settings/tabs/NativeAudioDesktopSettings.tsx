@@ -1,6 +1,9 @@
 import { SettingsRow } from "../parts";
 import { Button, ConfirmDialog, Switch } from "../../kit";
 import { useSettings } from "../settings.styles";
+import { AiryWordPicker } from "../AiryControls";
+import type { WakeWordAction } from "@stella/contracts/desktop/desktop-types";
+import { HANDS_FREE_CLOSING_PHRASE } from "@stella/contracts/dictation-hands-free";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { useMicrophoneRecovery } from "@/global/permissions/use-microphone-recovery";
 import { useT } from "@/shared/i18n";
@@ -100,7 +103,30 @@ export function NativeWakeWordRow({ micEnabled }: { micEnabled: boolean }) {
   const voiceVisible = useRealtimeVoiceVisible();
   const voiceOffered = useRealtimeVoiceOffered();
   const [wakeWordEnabled, setWakeWordEnabled] = useState(false);
+  const [wakeWordAction, setWakeWordAction] = useState<WakeWordAction>("voice");
 
+  useEffect(() => {
+    let cancelled = false;
+    void window.desktop?.system
+      ?.getWakeWordAction?.()
+      .then((action) => {
+        if (!cancelled && action) setWakeWordAction(action);
+      })
+      .catch(() => undefined);
+    const off = window.desktop?.system?.onWakeWordActionChanged?.((action) => setWakeWordAction(action));
+    return () => {
+      cancelled = true;
+      off?.();
+    };
+  }, []);
+
+  const handleWakeWordAction = useCallback((next: WakeWordAction) => {
+    const previous = wakeWordAction;
+    setWakeWordAction(next);
+    void window.desktop?.system?.setWakeWordAction?.(next).catch(() => setWakeWordAction(previous));
+  }, [wakeWordAction]);
+
+  // With voice conversations off, the wake word keeps working by dictating.
   useEffect(() => {
     if (voiceVisible) return;
     let cancelled = false;
@@ -109,7 +135,9 @@ export function NativeWakeWordRow({ micEnabled }: { micEnabled: boolean }) {
         if (cancelled || visible) return;
         const enabled = await window.desktop?.system?.getWakeWordEnabled?.();
         if (cancelled || !enabled) return;
-        await window.desktop?.system?.setWakeWordEnabled?.(false);
+        const action = await window.desktop?.system?.getWakeWordAction?.();
+        if (cancelled || action === "dictate") return;
+        await window.desktop?.system?.setWakeWordAction?.("dictate");
       })
       .catch(() => undefined);
     return () => {
@@ -142,28 +170,65 @@ export function NativeWakeWordRow({ micEnabled }: { micEnabled: boolean }) {
   }, [micEnabled, wakeWordEnabled]);
 
   const handleWakeWordToggle = useCallback((checked: boolean) => {
+    if (checked && !voiceOffered && wakeWordAction !== "dictate") handleWakeWordAction("dictate");
     setWakeWordEnabled(checked);
     void window.desktop?.system?.setWakeWordEnabled?.(checked).catch(() => {
       setWakeWordEnabled(!checked);
     });
-  }, []);
+  }, [voiceOffered, wakeWordAction, handleWakeWordAction]);
 
-  if (!micEnabled || !voiceOffered) return null;
+  if (!micEnabled) return null;
 
+  const dictates = wakeWordAction === "dictate";
+  // Without live voice there is nothing to choose: the wake word dictates.
+  const showActionPicker = wakeWordEnabled && (voiceOffered || !dictates);
+  const describeDictate = showActionPicker ? dictates : dictates || !voiceOffered;
+  const sendsDescription = t("settings.audio.wakeWord.action.dictateDescription", { phrase: HANDS_FREE_CLOSING_PHRASE });
   return (
-    <SettingsRow>
-      <col {...s.settingsRowInfo}>
-        <text w="full" {...s.settingsRowLabel}>
-          {t("settings.audio.wakeWord.label")}
-        </text>
-        <text w="full" {...s.settingsRowSublabel}>
-          {t("settings.audio.wakeWord.description")}
-        </text>
-      </col>
-      <row {...s.settingsRowControl}>
-        <Switch id="nativeaudiodesktopsettings-switch-1" checked={wakeWordEnabled} onCheckedChange={handleWakeWordToggle} label={t("settings.audio.wakeWord.label")} hideLabel />
-      </row>
-    </SettingsRow>
+    <>
+      <SettingsRow>
+        <col {...s.settingsRowInfo}>
+          <text w="full" {...s.settingsRowLabel}>
+            {t("settings.audio.wakeWord.label")}
+          </text>
+          <text w="full" {...s.settingsRowSublabel}>
+            {describeDictate
+              ? showActionPicker
+                ? t("settings.audio.wakeWord.descriptionDictate")
+                : `${t("settings.audio.wakeWord.descriptionDictate")} ${sendsDescription}`
+              : t("settings.audio.wakeWord.description")}
+          </text>
+        </col>
+        <row {...s.settingsRowControl}>
+          <Switch id="nativeaudiodesktopsettings-switch-1" checked={wakeWordEnabled} onCheckedChange={handleWakeWordToggle} label={t("settings.audio.wakeWord.label")} hideLabel />
+        </row>
+      </SettingsRow>
+      {showActionPicker ? (
+        <SettingsRow>
+          <col {...s.settingsRowInfo}>
+            <text w="full" {...s.settingsRowLabel}>
+              {t("settings.audio.wakeWord.action.label")}
+            </text>
+            {dictates ? (
+              <text w="full" {...s.settingsRowSublabel}>
+                {sendsDescription}
+              </text>
+            ) : null}
+          </col>
+          <row {...s.settingsRowControl}>
+            <AiryWordPicker
+              value={wakeWordAction}
+              ariaLabel={t("settings.audio.wakeWord.action.label")}
+              onChange={handleWakeWordAction}
+              options={[
+                { value: "voice", label: t("settings.audio.wakeWord.action.voice") },
+                { value: "dictate", label: t("settings.audio.wakeWord.action.dictate") },
+              ]}
+            />
+          </row>
+        </SettingsRow>
+      ) : null}
+    </>
   );
 }
 

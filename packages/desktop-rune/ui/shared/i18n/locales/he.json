@@ -2166,7 +2166,14 @@
       },
       "systemDefault": "ברירת מחדל של המערכת",
       "wakeWord": {
+        "action": {
+          "dictate": "הכתבה",
+          "dictateDescription": "ההודעה נשלחת כשמפסיקים לדבר, או מיד כשמסיימים ב-“{phrase}”.",
+          "label": "“Hey Stella” מתחיל",
+          "voice": "שיחה"
+        },
         "description": "אמרו “Hey Stella” כדי להתחיל שיחה קולית.",
+        "descriptionDictate": "אמרו “Hey Stella” כדי להכתיב הודעה בלי ידיים.",
         "label": "מילת הפעלה “Hey Stella”"
       }
     },
@@ -2667,7 +2674,7 @@
         "permissions": "הענק גישה לנגישות, צילום מסך ומיקרופון ב-macOS.",
         "shortcuts": "שנה את קיצורי הדרך להכתבה ולקול.",
         "speaker": "בחר את הרמקול או האוזניות שדרכם מושמע קולה של Stella.",
-        "wakeWord": "מאזין ל-“Hey Stella” ומתחיל שיחה קולית."
+        "wakeWord": "מאזין ל-“Hey Stella” ומתחיל שיחה קולית או הכתבה."
       },
       "noResultsBody": "נסה מילה קצרה יותר או שונה.",
       "noResultsTitle": "אין הגדרות שתואמות ל-“{query}”",

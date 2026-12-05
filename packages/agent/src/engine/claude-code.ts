@@ -1526,7 +1526,7 @@ export function createClaudeCodeEngine(options: ClaudeCodeEngineOptions) {
       out.push({ type: "error", reason, error: output });
       out.end(output);
     };
-    const stop = (reason: "stop" | "toolUse") => {
+    const stop = (reason: "stop" | "length" | "toolUse") => {
       finalUsage();
       markContext();
       output.stopReason = reason;
@@ -1605,7 +1605,12 @@ export function createClaudeCodeEngine(options: ClaudeCodeEngineOptions) {
             out.push({ type: "text_delta", contentIndex: index, delta: outcome.text, partial: output });
             out.push({ type: "text_end", contentIndex: index, content: outcome.text, partial: output });
           }
-          stop("stop");
+          // Gemini's last stop reason is the turn's end state: a refusal is a blocked reply, a cut-off one a length stop.
+          if (flavor === ANTIGRAVITY_CLI_FLAVOR && messageStop === "refusal") {
+            fail("error", 'The model refused to complete the request (stop_reason "refusal").');
+            return;
+          }
+          stop(flavor === ANTIGRAVITY_CLI_FLAVOR && messageStop === "max_tokens" ? "length" : "stop");
           return;
         }
         const event = item.event;

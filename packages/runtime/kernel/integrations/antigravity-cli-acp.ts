@@ -952,9 +952,12 @@ export const createAntigravityCliRuntime = (config: AntigravityCliConfig) => {
         });
       });
       const usage = result?.usage;
+      const finalStop = result?.stopReason === "max_tokens" ? "max_tokens" : result?.stopReason === "refusal" ? "refusal" : "end_turn";
+      // A refusal or cut-off with no message open still reaches the engine as the turn's last stop reason.
+      if (finalStop !== "end_turn" && !request.signal.aborted) openMessage(turn, live.currentModel);
       closeMessage(
         turn,
-        result?.stopReason === "max_tokens" ? "max_tokens" : result?.stopReason === "refusal" ? "refusal" : "end_turn",
+        finalStop,
         usage
           ? {
               input_tokens: Math.max(0, Number(usage.inputTokens ?? 0) - Number(usage.cachedReadTokens ?? 0)),

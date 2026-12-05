@@ -20,7 +20,8 @@
  * form) matches the system prompt gives the reply: step N is the Nth answer since the trigger, so a step with tools is
  * followed by the next step once their results are in. Past the last step, or with no rule matching, the reply is
  * text only (`fallback`, else "Done." past a rule's steps or a line naming the trigger), which ends the turn. In text and string args,
- * {{trigger}} is the trigger and {{result}} the latest tool result's text. A report quotes the brief it answers, so a
+ * {{trigger}} is the trigger, {{result}} the latest tool result's text, and {{starter}} the thread_id of whoever started
+ * this agent (where its report goes; "stella" when the prompt names none). A report quotes the brief it answers, so a
  * rule meant for the brief can match the report too: key rules on words only the message they answer has.
  */
 
@@ -98,8 +99,10 @@ const matches = (pattern: string | undefined, text: string): boolean => {
   return text.toLowerCase().includes(pattern.toLowerCase());
 };
 
-const fill = (value: unknown, vars: { trigger: string; result: string }): unknown => {
-  if (typeof value === "string") return value.replaceAll("{{trigger}}", vars.trigger).replaceAll("{{result}}", vars.result);
+const fill = (value: unknown, vars: { trigger: string; result: string; starter: string }): unknown => {
+  if (typeof value === "string") {
+    return value.replaceAll("{{trigger}}", vars.trigger).replaceAll("{{result}}", vars.result).replaceAll("{{starter}}", vars.starter);
+  }
   if (Array.isArray(value)) return value.map((item) => fill(item, vars));
   if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, fill(item, vars)]));
   return value;
@@ -123,7 +126,9 @@ export const standInAnswer = (args: {
   stepIndex: number;
   result?: string;
 }): StandInAnswer => {
-  const vars = { trigger: args.trigger, result: args.result ?? "" };
+  // Whoever started this agent, as its own prompt names them; a task's report goes there.
+  const starter = /started you; its thread_id is ([\w-]+)/.exec(args.system ?? "")?.[1] ?? "stella";
+  const vars = { trigger: args.trigger, result: args.result ?? "", starter };
   const rules = args.script?.rules ?? [];
   const index = rules.findIndex((rule) => matches(rule.when, args.trigger) && matches(rule.system, args.system ?? ""));
   const rule = index >= 0 ? rules[index]! : null;

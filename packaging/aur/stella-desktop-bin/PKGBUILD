@@ -1,5 +1,5 @@
 # Maintainer: FROMYOU, LLC <contact@fromyou.ai>
-# Source of truth: https://github.com/1missthesun/stella/tree/master/packaging/aur
+# Source of truth: https://github.com/stella-sh/stella/tree/master/packaging/aur
 # (bump with packaging/aur/bump.sh there, not by hand).
 
 pkgname=stella-desktop-bin
@@ -27,7 +27,7 @@ optdepends=('xdg-utils: open links in your browser'
 install=stella-desktop-bin.install
 options=('!strip' '!debug')
 _base="https://dl.stella.sh/launcher/releases/${pkgver}"
-_raw="https://raw.githubusercontent.com/1missthesun/stella/${_commit}"
+_raw="https://raw.githubusercontent.com/stella-sh/stella/${_commit}"
 source=("stella-desktop-icon-${_commit:0:12}.png::${_raw}/packages/desktop/build/icon.png"
         "LICENSE-${_commit:0:12}::${_raw}/LICENSE"
         'stella-desktop.sh'

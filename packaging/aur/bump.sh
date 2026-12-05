@@ -54,7 +54,7 @@ fi
 repo="$(git -C "$here" rev-parse --show-toplevel)"
 git -C "$repo" fetch -q origin master
 commit="$(git -C "$repo" rev-parse origin/master)"
-raw="https://raw.githubusercontent.com/1missthesun/stella/$commit"
+raw="https://raw.githubusercontent.com/stella-sh/stella/$commit"
 curl -fsSL "$raw/packages/desktop/build/icon.png" -o "$tmp/icon.png"
 curl -fsSL "$raw/LICENSE" -o "$tmp/LICENSE"
 icon="$(sha256sum "$tmp/icon.png" | cut -d' ' -f1)"

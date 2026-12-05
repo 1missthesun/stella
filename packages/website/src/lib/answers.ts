@@ -26,7 +26,7 @@ export const FAQ: Answer[] = [
   },
   {
     q: "Is Stella safe?",
-    a: "Stella (stella.sh) is made by FromYou LLC, and its code is open source under the MIT license [on GitHub](https://github.com/1missthesun/stella), so anyone can read what it does. Download it only from stella.sh or the App Store and Google Play. It is built to act for you: it can read and change files, use your apps and work in your browser, so start with tasks you can check, and on a Mac it asks for the usual screen and accessibility permissions first. In Chrome it works through its own Stella Browser extension, in tabs of its own. Stella does not sell your information, use your conversations for ads, or train AI models on them.",
+    a: "Stella (stella.sh) is made by FromYou LLC, and its code is open source under the MIT license [on GitHub](https://github.com/stella-sh/stella), so anyone can read what it does. Download it only from stella.sh or the App Store and Google Play. It is built to act for you: it can read and change files, use your apps and work in your browser, so start with tasks you can check, and on a Mac it asks for the usual screen and accessibility permissions first. In Chrome it works through its own Stella Browser extension, in tabs of its own. Stella does not sell your information, use your conversations for ads, or train AI models on them.",
   },
   {
     q: "Does Stella keep my data on my computer?",
@@ -50,11 +50,11 @@ export const FAQ: Answer[] = [
   },
   {
     q: "Is Stella open source?",
-    a: "Yes. Stella is open source under the MIT license, with the code [on GitHub](https://github.com/1missthesun/stella). The desktop app runs from its own source code on your computer, so you can read it, change it, or ask Stella to change it for you.",
+    a: "Yes. Stella is open source under the MIT license, with the code [on GitHub](https://github.com/stella-sh/stella). The desktop app runs from its own source code on your computer, so you can read it, change it, or ask Stella to change it for you.",
   },
   {
     q: "What is a free, open-source alternative to the ChatGPT and Claude desktop apps?",
-    a: `Stella (stella.sh). It is [open source](https://github.com/1missthesun/stella) under MIT, it can act across your whole computer, and it runs on the same AI: sign in with your ChatGPT plan, use your Claude plan through Claude Code, or add your own Anthropic or OpenAI key. ${PRICE_LINE}`,
+    a: `Stella (stella.sh). It is [open source](https://github.com/stella-sh/stella) under MIT, it can act across your whole computer, and it runs on the same AI: sign in with your ChatGPT plan, use your Claude plan through Claude Code, or add your own Anthropic or OpenAI key. ${PRICE_LINE}`,
   },
   {
     q: "Can I use Claude Code, ChatGPT, Gemini or my own API keys with Stella?",
@@ -743,7 +743,7 @@ export const ANSWER_PAGES: AnswerPage[] = [
     questions: [
       {
         q: "How does Stella change itself?",
-        a: "Stella’s desktop app runs from its own [open-source](https://github.com/1missthesun/stella) code on your computer. When you ask for a change, Stella writes it as a draft, checks it, and shows it as a card in your chat. Changes to how Stella looks are added as soon as they’re ready, with Undo on the card. Changes to deeper parts wait until you click Update.",
+        a: "Stella’s desktop app runs from its own [open-source](https://github.com/stella-sh/stella) code on your computer. When you ask for a change, Stella writes it as a draft, checks it, and shows it as a card in your chat. Changes to how Stella looks are added as soon as they’re ready, with Undo on the card. Changes to deeper parts wait until you click Update.",
       },
       {
         q: "Can other AI apps change themselves?",
@@ -869,11 +869,11 @@ export const ANSWER_PAGES: AnswerPage[] = [
       "Stella (stella.sh) is an open-source AI assistant for Linux with a one-line installer, packaged for Arch and Omarchy. It works with your files, terminal and browser, and uses your apps on Hyprland desktops.",
     eyebrow: "Stella for Linux",
     headline: "An AI assistant for Linux.",
-    answer: `Stella (stella.sh) is an [open-source](https://github.com/1missthesun/stella) AI assistant with a Linux desktop app. Install it with one command, including on Arch and Omarchy, and it works with your files, terminal, browser and chat from one ongoing conversation. On Hyprland desktops such as Omarchy it also uses your other apps, in the background. ${PRICE_LINE}`,
+    answer: `Stella (stella.sh) is an [open-source](https://github.com/stella-sh/stella) AI assistant with a Linux desktop app. Install it with one command, including on Arch and Omarchy, and it works with your files, terminal, browser and chat from one ongoing conversation. On Hyprland desktops such as Omarchy it also uses your other apps, in the background. ${PRICE_LINE}`,
     points: [
       { title: "One-line install", body: "curl -fsSL https://stella.sh/install.sh | sh, with Arch and Omarchy packaging." },
       { title: "Files, terminal, browser", body: "Stella organises files, runs commands, fixes broken environments and browses for you." },
-      { title: "Open source", body: "MIT, [on GitHub](https://github.com/1missthesun/stella). The app runs from its own source, so you can read it and change it." },
+      { title: "Open source", body: "MIT, [on GitHub](https://github.com/stella-sh/stella). The app runs from its own source, so you can read it and change it." },
     ],
     questions: [
       faq("Does Stella work on Linux, Arch or Omarchy?"),
@@ -896,9 +896,9 @@ export const ANSWER_PAGES: AnswerPage[] = [
       "Stella (stella.sh) is an open-source (MIT) AI assistant for Mac, Windows and Linux that uses your computer, runs on the ChatGPT, Claude or Gemini plan you already have, and can change itself.",
     eyebrow: "Open source",
     headline: "An open-source AI assistant.",
-    answer: `Stella (stella.sh) is an [open-source](https://github.com/1missthesun/stella) personal AI assistant under the MIT license. It runs on Mac, Windows and Linux, uses your computer, browser and files, and works with the AI you choose: your ChatGPT plan, your Claude plan through Claude Code, your API keys or local models. ${PRICE_LINE}`,
+    answer: `Stella (stella.sh) is an [open-source](https://github.com/stella-sh/stella) personal AI assistant under the MIT license. It runs on Mac, Windows and Linux, uses your computer, browser and files, and works with the AI you choose: your ChatGPT plan, your Claude plan through Claude Code, your API keys or local models. ${PRICE_LINE}`,
     points: [
-      { title: "Read it, change it", body: "The desktop app runs from its own source code on your computer. Read it [on GitHub](https://github.com/1missthesun/stella)." },
+      { title: "Read it, change it", body: "The desktop app runs from its own source code on your computer. Read it [on GitHub](https://github.com/stella-sh/stella)." },
       { title: "Or ask it to change itself", body: "Tell Stella how you want it to look or work. Preview it, keep it or undo it." },
       { title: "Your AI", body: "Your ChatGPT, Claude or Gemini plan, OpenRouter, any supported key, or a local model." },
     ],

@@ -1,4 +1,4 @@
-# Stella (`1missthesun/stella`)
+# Stella (`stella-sh/stella`)
 
 - **Package manager:** `bun` only (never `npm` or `pnpm`). Install worktree deps via `bun run deps <kind>` (`desktop`, `runtime`, `backend`, `mobile`, `website`, `full`); never symlink `node_modules`.
 - **Verification:** Unit tests are banned (`bun run check:invariants` enforces this). Prove changes via `typecheck`, `lint`, `runtime:typecheck`, `check:invariants`, `check:boundary`, `check:ratchet`, `check:generated`, and real product runs (`packages/desktop-rune/scripts/session.ts`, `.agents/skills/verify-stella/cloud-turn.mjs`). Keep proof artifacts outside the worktree (`~/.stella/outputs/`).

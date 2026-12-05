@@ -1,6 +1,7 @@
 import { sha256BytesHex } from "../hash.js";
 import { serveAgentMoveRequest } from "./agent-move.js";
 import { serveAgentMessageRequest } from "./agent-message.js";
+import { serveAgentHelpersRequest } from "./agent-helpers.js";
 import { serveAgentViewRequest } from "./agent-view.js";
 import { serveAgentActivityRequest } from "./agent-activity.js";
 import { serveAgentCodeConnectRequest } from "./agent-connect.js";
@@ -1124,6 +1125,9 @@ const handleBrokerLocalRequest = async (
     if (target.kind === "agent-message") {
       return await serveAgentMessageRequest(host.env, turn, body);
     }
+    if (target.kind === "agent-helpers") {
+      return await serveAgentHelpersRequest(host.env, turn, body);
+    }
     if (target.kind === "view") {
       return await serveAgentViewRequest(host.env, turn, body);
     }
@@ -1373,6 +1377,7 @@ export const handleTurnBroker = async (
       claimed.target.kind === "activity" ||
       claimed.target.kind === "agent-move" ||
       claimed.target.kind === "agent-message" ||
+      claimed.target.kind === "agent-helpers" ||
       claimed.target.kind === "code-connect" ||
       claimed.target.kind === "cloud-browser" ||
       claimed.target.kind === "claude-login" ||

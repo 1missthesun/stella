@@ -16,6 +16,7 @@ import type {
   PiThreadSteerResult,
 } from "./cloud-agent-dispatch.js";
 import type { OwnerModelGrantFreezeRequest } from "./owner-model-grants.js";
+import type { TaskHelperToolRequest, TaskHelperToolResult } from "./orchestrator/task-helpers.js";
 import type { SessionRevocations } from "./session-revocation.js";
 import type { Env } from "./build-session/shared/env.js";
 
@@ -79,6 +80,11 @@ export class OrchestratorSession extends DurableObject<Env> {
 
   async startPiThread(input: PiThreadStart): Promise<void> {
     await (await this.loadImplementation()).startPiThread(input);
+  }
+
+  /** A helper tool call (spawn_agent, agent_status, stop_agent) of a task in this conversation running in a container. */
+  async taskHelperTool(input: TaskHelperToolRequest): Promise<TaskHelperToolResult> {
+    return await (await this.loadImplementation()).taskHelperTool(input);
   }
 
   async steerPiThread(input: PiThreadSteer): Promise<PiThreadSteerResult> {

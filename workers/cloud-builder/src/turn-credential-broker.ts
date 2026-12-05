@@ -1,5 +1,6 @@
 import { CLOUD_AGENT_MOVE_PATH } from "@stella/executor-cloud/cloud-agent-move-protocol";
 import { CLOUD_AGENT_MESSAGE_PATH } from "@stella/executor-cloud/cloud-agent-message-protocol";
+import { CLOUD_AGENT_HELPERS_PATH } from "@stella/executor-cloud/cloud-agent-helpers-protocol";
 import { CLOUD_VIEW_PATH } from "@stella/executor-cloud/cloud-view-protocol";
 import { CLOUD_DRIVE_CALL_PATH } from "@stella/executor-cloud/cloud-drive-protocol";
 import { CLOUD_ACTIVITY_PATH } from "@stella/executor-cloud/cloud-activity-protocol";
@@ -65,6 +66,8 @@ export const TURN_BROKER_AGENT_MOVE_PATH = CLOUD_AGENT_MOVE_PATH;
 
 export const TURN_BROKER_AGENT_MESSAGE_PATH = CLOUD_AGENT_MESSAGE_PATH;
 
+export const TURN_BROKER_AGENT_HELPERS_PATH = CLOUD_AGENT_HELPERS_PATH;
+
 export const TURN_BROKER_CODE_CONNECT_PATH = CLOUD_CODE_CONNECT_PATH;
 
 export const TURN_BROKER_CLOUD_BROWSER_PATH = CLOUD_BROWSER_BROKER_PATH;
@@ -114,6 +117,7 @@ export type TurnBrokerTarget = {
     | "activity"
     | "agent-move"
     | "agent-message"
+    | "agent-helpers"
     | "code-connect"
     | "cloud-browser"
     | "agent-tool"
@@ -503,6 +507,15 @@ export const validateTurnBrokerTarget = (
       method: "POST",
       path: parsed.pathname,
       maxBodyBytes: MAX_CONTROL_BODY_BYTES,
+    };
+  }
+  if (parsed.pathname === TURN_BROKER_AGENT_HELPERS_PATH) {
+    return {
+      kind: "agent-helpers",
+      method: "POST",
+      path: parsed.pathname,
+      // A helper's brief, up to AGENT_PROMPT_MAX_CHARS, travels in it.
+      maxBodyBytes: MAX_CALLBACK_BODY_BYTES,
     };
   }
   if (parsed.pathname === PI_AGENT_TOOL_PATH) {

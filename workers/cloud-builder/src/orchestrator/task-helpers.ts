@@ -1,0 +1,259 @@
+import type { CloudExecutionSelection } from "@stella/contracts/agent-engine";
+import { MAX_AGENT_DEPTH } from "@stella/contracts/agent-depth";
+import { agentDirectoryEntry, buildAgentDirectoryResult } from "@stella/contracts/agent-directory";
+import { AGENT_PROMPT_MAX_CHARS, agentStopText } from "@stella/contracts/backend/agent-threads";
+import { findDeviceDestination, type DevicesResponse } from "@stella/contracts/turn-plane/placement";
+import {
+  AGENT_WORKSPACE_CHOICES,
+  agentWorkspaceSize,
+  type AgentWorkspaceChoice,
+} from "@stella/contracts/turn-plane/turn-start";
+import type { CloudAgentHelperTool } from "@stella/executor-cloud/cloud-agent-helpers-protocol";
+import { readAgentDirectory, stopAgentThread, type AgentMessagingCaller } from "../agent-messaging.js";
+import {
+  CLOUD_AGENT_DEPTH_LIMIT_ERROR,
+  CloudAgentDispatchRefused,
+  dispatchCloudAgentTurn,
+  toolScopedId,
+  type CloudAgentControlReceipt,
+  type CloudAgentDispatchDependencies,
+} from "../cloud-agent-dispatch.js";
+import { resolveCloudSpawnExecution } from "../cloud-spawn-model.js";
+import { spawnDeviceAgent } from "../device-agent-tools.js";
+
+/**
+ * A helper tool call (`spawn_agent`, `agent_status`, `stop_agent`) of a task running in Stella's cloud, which its
+ * BuildSession forwards here from the task's turn broker: its conversation's Stella in the cloud owns the dispatch
+ * receipts and the pi threads its helpers may run as.
+ */
+export type TaskHelperToolRequest = {
+  ownerId: string;
+  ownerGeneration: string;
+  conversationId: string;
+  task: {
+    threadId: string;
+    turnId: string;
+    attemptGeneration: number;
+    /** The task's own depth: Stella's helpers are 1. */
+    depth: number;
+    /** Whoever started the task, when an agent did. */
+    parentThreadId?: string;
+    label: string;
+    execution?: CloudExecutionSelection;
+  };
+  callId: string;
+  name: CloudAgentHelperTool;
+  args: Record<string, unknown>;
+};
+
+export type TaskHelperToolResult = { ok: true; text: string } | { ok: false; error: string };
+
+export type TaskHelperHost = Readonly<{
+  storage: DurableObjectStorage;
+  owner: AgentMessagingCaller;
+  devices: () => Promise<DevicesResponse | undefined>;
+  dispatch: CloudAgentDispatchDependencies;
+  rememberReceipt: (receipt: CloudAgentControlReceipt) => Promise<unknown>;
+}>;
+
+const text = (value: unknown): string => (typeof value === "string" ? value.trim() : "");
+
+const errorMessage = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+
+/** The model a task's helper on a computer runs on when it names none: the task's own, as `switch_to` carries it. */
+const deviceModelOf = (execution: CloudExecutionSelection | undefined): string | undefined =>
+  execution?.engine === "anthropic"
+    ? execution.model && execution.model !== "default"
+      ? `claude-code/${execution.model}`
+      : "claude-code"
+    : undefined;
+
+const spawn = async (host: TaskHelperHost, input: TaskHelperToolRequest): Promise<TaskHelperToolResult> => {
+  const { task, args } = input;
+  const description = text(args.description);
+  const prompt = text(args.prompt);
+  const model = text(args.model) || undefined;
+  const destination = text(args.destination);
+  const workspaceArg = text(args.workspace);
+  if (!description) return { ok: false, error: "description is required: the agent's name, the work it is given." };
+  if (!prompt) return { ok: false, error: "prompt is required: the agent's brief." };
+  if (prompt.length > AGENT_PROMPT_MAX_CHARS) {
+    return { ok: false, error: `The brief can be at most ${AGENT_PROMPT_MAX_CHARS} characters; put the rest in a file it can read.` };
+  }
+  if (workspaceArg && !(AGENT_WORKSPACE_CHOICES as readonly string[]).includes(workspaceArg)) {
+    return { ok: false, error: `workspace must be one of ${AGENT_WORKSPACE_CHOICES.map((choice) => `"${choice}"`).join(", ")}, or omitted.` };
+  }
+  if (task.depth + 1 > MAX_AGENT_DEPTH) return { ok: false, error: CLOUD_AGENT_DEPTH_LIMIT_ERROR };
+  const workspace = workspaceArg ? agentWorkspaceSize(workspaceArg as AgentWorkspaceChoice) : undefined;
+  const scoped = (purpose: "thread" | "turn" | "message") =>
+    toolScopedId({
+      ownerGeneration: input.ownerGeneration,
+      parentTurnId: `task:${task.threadId}`,
+      purpose,
+      toolCallId: `${task.turnId}:${task.attemptGeneration}:${input.callId}`,
+    });
+
+  if (destination && destination.toLowerCase() !== "cloud") {
+    if (workspace) return { ok: false, error: "workspace is for agents in the cloud only; leave it out to start one on a computer." };
+    const listed = await host.devices();
+    if (!listed) return { ok: false, error: "Couldn't read the connected devices list right now, so nothing started. Try again in a moment." };
+    const device = findDeviceDestination(listed.devices, destination);
+    if (!device) {
+      return {
+        ok: false,
+        error: `No connected device has the device_id or name ${destination}, so nothing started. Use a device_id from the connected devices list, or "cloud".`,
+      };
+    }
+    const name = device.label?.trim() || device.deviceId;
+    if (!device.online) {
+      return {
+        ok: false,
+        error: `${name} is offline, so the agent can't start there now and nothing is queued. Start it in the cloud, or tell your starter it has to wait until ${name} is back on.`,
+      };
+    }
+    const runsOn = model ?? deviceModelOf(task.execution);
+    if (runsOn && /^claude-code(?:[/:]|$)/u.test(runsOn) && device.availability && !device.availability.capabilities.includes("claude-code")) {
+      return {
+        ok: false,
+        error: `${name} isn't signed in to Claude Code, so a Claude Code agent can't run there. Ask your starter to have the user sign in to Claude on ${name} (Settings › AI plans there), or start the agent in the cloud.`,
+      };
+    }
+    const started = await spawnDeviceAgent(
+      {
+        ...host.owner,
+        conversationId: input.conversationId,
+        parentTurnId: task.turnId,
+        parentThreadId: task.threadId,
+      },
+      {
+        clientMsgId: await scoped("message"),
+        targetDeviceId: device.deviceId,
+        description,
+        prompt,
+        ...(runsOn ? { model: runsOn } : {}),
+      },
+    );
+    return {
+      ok: true,
+      text: [
+        `Started ${started.threadId} (${name} [device ${device.deviceId}]). Its report comes to you as a new message after your turn ends.`,
+        started.waitingForDevice
+          ? `${name} can't take it yet (not ready, or waiting for the user to allow work from other devices there), so it starts once it can (it waits for that, up to a week). Tell your starter.`
+          : "",
+      ]
+        .filter(Boolean)
+        .join("\n"),
+    };
+  }
+
+  if (!task.execution) return { ok: false, error: "This task's own model isn't known here, so pass model to start an agent." };
+  const execution = resolveCloudSpawnExecution(model, task.execution);
+  const spawnThreadKey = `taskSpawnThread:${task.threadId}:${task.turnId}:${task.attemptGeneration}:${input.callId}`;
+  const stored = await host.storage.get<string>(spawnThreadKey);
+  const threadId = stored ?? (await scoped("thread"));
+  const turnId = await scoped("turn");
+  const receipt = await dispatchCloudAgentTurn({
+    dependencies: host.dispatch,
+    caller: {
+      ownerId: input.ownerId,
+      ownerGeneration: input.ownerGeneration,
+      conversationId: input.conversationId,
+      parentTurnId: task.turnId,
+      parentThreadId: task.threadId,
+      parentLabel: task.label,
+      agentDepth: task.depth,
+    },
+    attempt: {
+      threadId,
+      attemptGeneration: 1,
+      turnId,
+      clientMsgId: turnId,
+      description,
+      prompt,
+      execution,
+      ...(workspace ? { workspace } : {}),
+      ...(stored
+        ? {}
+        : {
+            allowSpareThreadId: true,
+            onThreadIdSelected: async (selected: string) => {
+              await host.storage.put(spawnThreadKey, selected);
+            },
+          }),
+    },
+  });
+  await host.rememberReceipt(receipt);
+  return {
+    ok: true,
+    text: `Started ${receipt.threadId} (cloud, on a machine of its own). Its report comes to you as a new message after your turn ends.`,
+  };
+};
+
+const status = async (host: TaskHelperHost, input: TaskHelperToolRequest): Promise<TaskHelperToolResult> => {
+  const threadId = text(input.args.thread_id);
+  const directory = await readAgentDirectory(host.owner, input.conversationId, threadId ? [threadId] : undefined);
+  if (!threadId) {
+    return {
+      ok: true,
+      text: buildAgentDirectoryResult({
+        caller: {
+          conversationId: input.conversationId,
+          threadId: input.task.threadId,
+          ...(input.task.parentThreadId ? { parentThreadId: input.task.parentThreadId } : {}),
+        },
+        agents: directory.agents,
+        sessions: directory.sessions,
+      }),
+    };
+  }
+  const row = directory.agents.find((agent) => agent.threadId === threadId);
+  if (!row) return { ok: false, error: `No agent ${threadId} here. agent_status without a thread_id lists who you can reach.` };
+  return {
+    ok: true,
+    text: JSON.stringify({
+      ...agentDirectoryEntry(row),
+      ...(row.threadId === input.task.threadId ? { relation: "you" } : row.parentThreadId === input.task.threadId ? { relation: "started by you" } : {}),
+    }),
+  };
+};
+
+const stop = async (host: TaskHelperHost, input: TaskHelperToolRequest): Promise<TaskHelperToolResult> => {
+  const threadId = text(input.args.thread_id);
+  if (!threadId) return { ok: false, error: "thread_id is required: the agent to stop." };
+  if (threadId === input.task.threadId) return { ok: false, error: "That thread_id is you. To stop, end your turn." };
+  const controlRequestId = `task-stop:${(
+    await toolScopedId({
+      ownerGeneration: input.ownerGeneration,
+      parentTurnId: `task:${input.task.threadId}`,
+      purpose: "message",
+      toolCallId: `stop:${input.task.turnId}:${input.task.attemptGeneration}:${input.callId}`,
+    })
+  ).replaceAll("-", "")}`;
+  // The owner stops only agents this task started, at any depth, with every agent they started.
+  const stopped = await stopAgentThread(host.owner, {
+    conversationId: input.conversationId,
+    threadId,
+    controlRequestId,
+    requesterThreadId: input.task.threadId,
+  });
+  return { ok: true, text: agentStopText(stopped) };
+};
+
+export const runTaskHelperTool = async (
+  host: TaskHelperHost,
+  input: TaskHelperToolRequest,
+): Promise<TaskHelperToolResult> => {
+  try {
+    switch (input.name) {
+      case "spawn_agent":
+        return await spawn(host, input);
+      case "agent_status":
+        return await status(host, input);
+      case "stop_agent":
+        return await stop(host, input);
+    }
+  } catch (error) {
+    if (error instanceof CloudAgentDispatchRefused) return { ok: false, error: error.message };
+    return { ok: false, error: errorMessage(error).slice(0, 2_000) };
+  }
+};

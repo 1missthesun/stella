@@ -142,6 +142,8 @@ import {
 import { crewScopeForConversation } from "../slack/scope.js";
 import { OrchestratorCloudAgents } from "./cloud-agents.js";
 import { resolveCloudSpawnExecution } from "../cloud-spawn-model.js";
+import { deliverOwnerEvents } from "../owner-events.js";
+import { runTaskHelperTool, type TaskHelperToolRequest, type TaskHelperToolResult } from "./task-helpers.js";
 import type { SpareTrigger } from "../owner-gate/types.js";
 import type { InstanceSize } from "../instance-size.js";
 
@@ -853,6 +855,54 @@ export abstract class OrchestratorPi extends OrchestratorCloudAgents {
         }
       },
     };
+  }
+
+  /**
+   * A helper tool call of a task running in Stella's cloud (its BuildSession forwards it from the task's turn broker):
+   * its helpers start with the task as their parent, so their reports come back to it and wake it, and its own
+   * descendants are all it lists as its own and can stop.
+   */
+  async taskHelperTool(input: TaskHelperToolRequest): Promise<TaskHelperToolResult> {
+    if (this.purged()) return { ok: false, error: "This conversation was deleted." };
+    const owner = this.journal.meta().owner_id;
+    if (owner && owner !== input.ownerId) return { ok: false, error: "This conversation belongs to another account." };
+    this.worldMemoryKnownEmpty = false;
+    return await runTaskHelperTool(
+      {
+        storage: this.ctx.storage,
+        owner: {
+          ownerGeneration: input.ownerGeneration,
+          ownerInternal: async (name, args) =>
+            unwrapRpc(
+              await this.ownerGate(input.ownerId).ownerInternal({ name, args, ownerGeneration: input.ownerGeneration }),
+            ),
+        },
+        devices: async () =>
+          await this.ownerGate(input.ownerId)
+            .devices()
+            .catch(() => undefined),
+        dispatch: {
+          env: this.env,
+          admitAgentStart: async (admit) => await this.ownerGate(input.ownerId).admitAgentStart(admit),
+          ownerGateAdmit: async (admit) =>
+            await this.ownerGateAdmit(admit.ownerId, {
+              lane: "agent",
+              turnId: admit.turnId,
+              conversationId: admit.conversationId,
+              expectedGeneration: admit.expectedGeneration,
+            }),
+          releaseOwnerGate: async (release) => await this.releaseOwnerGate(release),
+          // Recorded before the tool returns, so the task's "what can still wake me" check at its turn's end finds
+          // the helper; kept as debt and retried when the owner can't take it now.
+          deliverOwnerEvents: async (events) => {
+            await deliverOwnerEvents(this.env, [...events]).catch(async () => await this.deferOwnerEvents([...events]));
+          },
+          startPiThread: async (start) => await this.startPiThread(start),
+        },
+        rememberReceipt: async (receipt) => await this.rememberCloudAgentControlReceipt(receipt),
+      },
+      input,
+    );
   }
 
   protected async deliverPiAgentNote(

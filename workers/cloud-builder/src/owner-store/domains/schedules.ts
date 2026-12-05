@@ -1550,8 +1550,8 @@ const createSchedule = async (
   let madeSecret: string | undefined;
   if (on?.source === "webhook" && !replay) {
     const hook = await mintHookToken();
-    const secret = withVerifySecret(on);
-    madeSecret = secret.made;
+    const secret=***
+    madeSecret=***
     trigger = { source: "webhook", ...hook, ...(secret.verify ? { verify: secret.verify } : {}) };
     await hookIndex(ctx)
       .prepare("INSERT INTO event_hooks (token_hash, owner_id, schedule_id, created_at) VALUES (?, ?, ?, ?)")
@@ -1697,8 +1697,8 @@ const updateSchedule = async (
   let trigger: StoredTrigger | undefined;
   let madeSecret: string | undefined;
   if (on?.source === "webhook" && held?.source === "webhook") {
-    const secret = withVerifySecret(on, held.verify);
-    madeSecret = secret.made;
+    const secret=*** held.verify);
+    madeSecret=***
     trigger = { source: "webhook", token: held.token, tokenHash: held.tokenHash, ...(secret.verify ? { verify: secret.verify } : {}) };
   } else if (on && on.source !== "webhook") {
     trigger = on;
@@ -2445,13 +2445,13 @@ const reminderPushDeliveries = (ctx: OwnerContext, fireId: string): Map<string, 
  * re-sends to a phone that already took it. `pushed_at` is set once every live phone has settled.
  */
 const pushReminder = async (ctx: OwnerContext, fire: FireRow): Promise<{ settled: boolean; awaited: boolean }> => {
-  const tokens = livePushTokens(ctx);
+  const tokens=***
   if (tokens.length === 0) {
     ctx.db.run("UPDATE reminder_fires SET pushed_at = ? WHERE fire_id = ? AND pushed_at IS NULL", ctx.now, fire.fire_id);
     return { settled: true, awaited: false };
   }
   const before = reminderPushDeliveries(ctx, fire.fire_id);
-  const dueTokens = tokens.filter((entry) => !reminderPushSettled(before.get(entry.token)));
+  const dueTokens=*** => !reminderPushSettled(before.get(entry.token)));
   let awaited = false;
   if (dueTokens.length > 0) {
     awaited = true;
@@ -3598,7 +3598,7 @@ const waitForComputer = async (
   if (!waited || row.waiting_since !== null) return;
   queueNotice(ctx, waited, "waiting");
   if (agentFollowUp(row)) return;
-  const tokens = livePushTokens(ctx);
+  const tokens=***
   if (tokens.length === 0) return;
   const computer = device?.label?.trim() || "your computer";
   const body = `"${row.description}" is due, but ${computer} is off or asleep. It runs as soon as ${computer} is back.`;
@@ -3743,16 +3743,22 @@ const startRun = async (
     } catch (error) {
       if (!(error instanceof ScheduledTurnError) || !error.conversationGone || !row.conversation_id) throw error;
       conversationId = crypto.randomUUID();
-      started = await start(conversationId);
+      // Kept before the start: a retry of this fire after an unknown answer goes to the same conversation, whose
+      // receipt for this fire's key is what dedupes it.
       const current = readRow(ctx.db, scheduleId);
       if (current && current.active_fire_id === fireId) {
         ctx.db.run("UPDATE schedules SET conversation_id = ? WHERE schedule_id = ?", conversationId, scheduleId);
       }
+      started = await start(conversationId);
     }
   } catch (error) {
-    runNotHandedOver(ctx, fireId);
+    // An `unknown` admission (a 5xx) may already have a run under this fire's key: the retry keeps the same fire, so
+    // the receiver's dedupe on that key answers instead of a second run starting, and the run's record stays so
+    // that run's start and end still find it.
+    const unknown = error instanceof ScheduledTurnError && error.admission === "unknown";
+    if (!unknown) runNotHandedOver(ctx, fireId);
     const message = error instanceof Error ? error.message : String(error);
-    const definite = error instanceof ScheduledTurnError;
+    const definite = error instanceof ScheduledTurnError && !unknown;
     return {
       ok: false,
       computerAway: definite && error.computerAway,
@@ -4168,7 +4174,10 @@ const fireWatch = async (
   let found = row.pending_finding ?? "";
   let failure = "";
   if (trigger) {
-    const drained = await drainEvents(ctx, row, fireId);
+    // The same fire tried again carries exactly what it had (its key may already have run with it); events that
+    // came since go to the next fire.
+    const drained: Drained =
+      retrying && row.pending_finding ? { stop: false, found: row.pending_finding, failure: "" } : await drainEvents(ctx, row, fireId);
     if (drained.stop) return;
     found = drained.found;
     // A finding goes out now; the event that broke the script is reported by the run that follows it.

@@ -402,9 +402,14 @@ const safeIssue = (
 const skillIdempotencyKey = async (
   accountScope: string,
   skill: LocalCloudSkillPackage,
+  base: CloudSkillHead | null,
 ): Promise<string> =>
   `desktop-skill-${(
-    await sha256Text(`${accountScope}\0${skill.slug}\0${skill.treeSha256}`)
+    await sha256Text(
+      `${accountScope}\0${skill.slug}\0${skill.treeSha256}${
+        base ? `\0${base.revision}\0${base.versionId ?? ""}` : ""
+      }`,
+    )
   ).slice(0, 48)}`;
 
 const scanIsComplete = (scan: LocalCloudHomeScan): boolean =>
@@ -432,6 +437,24 @@ const mayDeleteMirror = (
       known.localTreeSha256 === cloud.treeSha256 &&
       known.cloudRevision === cloud.revision &&
       known.cloudVersionId === cloud.versionId,
+  );
+};
+
+/**
+ * The cloud still holds the very version this computer last had in common with it (the same tree at
+ * that version and revision), so a local change since is an edit made here on top of it.
+ */
+const cloudAtSyncedBase = (
+  cursor: CloudHomeSyncCursor,
+  cloud: CloudSkillHead,
+): boolean => {
+  const prior = cursor.skills[cloud.slug];
+  return Boolean(
+    prior &&
+      cloud.treeSha256 !== undefined &&
+      prior.localTreeSha256 === cloud.treeSha256 &&
+      prior.cloudRevision === cloud.revision &&
+      prior.cloudVersionId === cloud.versionId,
   );
 };
 
@@ -618,7 +641,8 @@ export const runCloudHomeSync = async (
       publishStatus();
       continue;
     }
-    if (cloud) {
+    const base = cloud && cloudAtSyncedBase(cursor, cloud) ? cloud : null;
+    if (cloud && !base) {
       if (cursorMatchesSkill(cursor, local, cloud)) {
         status = { ...status, skipped: status.skipped + 1 };
       } else {
@@ -659,13 +683,13 @@ export const runCloudHomeSync = async (
           description: local.description,
           source: local.source,
           availability: local.availability,
-          expectedRevision: 0,
+          expectedRevision: base?.revision ?? 0,
           files: local.files.map(({ path, contentType, base64 }) => ({
             path,
             contentType,
             base64,
           })),
-          idempotencyKey: await skillIdempotencyKey(accountScope, local),
+          idempotencyKey: await skillIdempotencyKey(accountScope, local, base),
         },
         signal: options.signal,
       });
@@ -688,6 +712,23 @@ export const runCloudHomeSync = async (
         };
         status = { ...status, skillsUploaded: status.skillsUploaded + 1 };
         persistCursor();
+      } else if (
+        base &&
+        verified?.revision === base.revision &&
+        verified.versionId === base.versionId
+      ) {
+        // The upload didn't land and the cloud still holds the base: the next sync tries it again.
+        status = {
+          ...status,
+          issues: [
+            ...status.issues,
+            safeIssue(
+              "verification_failed",
+              local.slug,
+              "The edited skill could not be uploaded. It will be tried again.",
+            ),
+          ],
+        };
       } else if (verified) {
         status = {
           ...status,

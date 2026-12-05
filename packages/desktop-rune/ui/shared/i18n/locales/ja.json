@@ -1042,6 +1042,7 @@
       "browserOpenFailed": "Stella がブラウザを開けませんでした。",
       "browserStale": "このサインインは期限切れか、別の場所で開始されました。ここからもう一度サインインしてください。",
       "browserBadCode": "このコードは使えませんでした。確認して、もう一度お試しください。",
+      "draftCopy": "この Stella の下書きコピーではサインインできません。",
       "magicLinkFailed": "マジックリンクを送信できませんでした。",
       "magicLinkSentDesktop": "サインインリンクを送信しました。このデバイスで開いて完了してください。",
       "nicknameDescription": "Stella がアプリ全体で使う名前を決めてください。",

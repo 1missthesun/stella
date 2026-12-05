@@ -1058,6 +1058,7 @@
       "browserOpenFailed": "Stella nu a putut deschide browserul.",
       "browserStale": "Această conectare a expirat sau a fost pornită în altă parte. Conectează-te din nou de aici.",
       "browserBadCode": "Codul nu a funcționat. Verifică-l și încearcă din nou.",
+      "draftCopy": "Această copie de ciornă a Stella nu se poate conecta.",
       "magicLinkFailed": "Trimiterea linkului magic a eșuat.",
       "magicLinkSentDesktop": "Am trimis un link de conectare. Deschide-l pe acest dispozitiv pentru a finaliza.",
       "nicknameDescription": "Alege un nume pe care Stella să-l folosească în toată aplicația.",

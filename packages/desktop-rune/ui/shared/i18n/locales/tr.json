@@ -1050,6 +1050,7 @@
       "browserOpenFailed": "Stella tarayıcını açamadı.",
       "browserStale": "Bu giriş süresi doldu veya başka bir yerde başlatıldı. Buradan tekrar giriş yap.",
       "browserBadCode": "Bu kod çalışmadı. Kontrol edip tekrar dene.",
+      "draftCopy": "Stella'nın bu taslak kopyası oturum açamaz.",
       "magicLinkFailed": "Sihirli bağlantı gönderilemedi.",
       "magicLinkSentDesktop": "Bir giriş bağlantısı gönderdik. Tamamlamak için bu cihazda açın.",
       "nicknameDescription": "Stella'nın uygulama genelinde kullanacağı bir ad seçin.",

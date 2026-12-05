@@ -1058,6 +1058,7 @@
       "browserOpenFailed": "Stella לא הצליחה לפתוח את הדפדפן.",
       "browserStale": "ההתחברות הזו פגה או התחילה במקום אחר. התחברו שוב מכאן.",
       "browserBadCode": "הקוד לא עבד. בדקו אותו ונסו שוב.",
+      "draftCopy": "עותק הטיוטה הזה של Stella לא יכול להתחבר.",
       "magicLinkFailed": "שליחת הקישור הקסום נכשלה.",
       "magicLinkSentDesktop": "שלחנו קישור להתחברות. פתח אותו במכשיר הזה כדי לסיים.",
       "nicknameDescription": "בחר שם ש-Stella תשתמש בו בכל האפליקציה.",

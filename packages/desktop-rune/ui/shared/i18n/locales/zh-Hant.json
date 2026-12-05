@@ -1042,6 +1042,7 @@
       "browserOpenFailed": "Stella 無法開啟你的瀏覽器。",
       "browserStale": "此登入已過期，或是在其他地方發起的。請從這裡重新登入。",
       "browserBadCode": "此代碼無效。請檢查後再試一次。",
+      "draftCopy": "Stella 的這個草稿副本無法登入。",
       "magicLinkFailed": "傳送魔法連結失敗。",
       "magicLinkSentDesktop": "我們已傳送登入連結。請在此裝置上開啟以完成登入。",
       "nicknameDescription": "選一個名字，Stella 會在整個 App 中使用它。",

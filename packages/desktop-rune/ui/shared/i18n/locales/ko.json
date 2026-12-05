@@ -1042,6 +1042,7 @@
       "browserOpenFailed": "Stella가 브라우저를 열지 못했습니다.",
       "browserStale": "이 로그인은 만료되었거나 다른 곳에서 시작되었습니다. 여기서 다시 로그인하세요.",
       "browserBadCode": "코드가 맞지 않습니다. 확인 후 다시 시도하세요.",
+      "draftCopy": "이 Stella 초안 사본은 로그인할 수 없습니다.",
       "magicLinkFailed": "매직 링크를 보내지 못했습니다.",
       "magicLinkSentDesktop": "로그인 링크를 보냈습니다. 이 기기에서 열어 마무리하세요.",
       "nicknameDescription": "Stella가 앱 전반에서 사용할 이름을 정하세요.",

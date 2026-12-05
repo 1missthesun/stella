@@ -1050,6 +1050,7 @@
       "browserOpenFailed": "Stella kunne ikke åpne nettleseren.",
       "browserStale": "Denne innloggingen har utløpt eller ble startet et annet sted. Logg inn igjen herfra.",
       "browserBadCode": "Koden fungerte ikke. Sjekk den og prøv igjen.",
+      "draftCopy": "Denne utkastkopien av Stella kan ikke logge på.",
       "magicLinkFailed": "Kunne ikke sende magisk lenke.",
       "magicLinkSentDesktop": "Vi sendte en påloggingslenke. Åpne den på denne enheten for å fullføre.",
       "nicknameDescription": "Velg et navn Stella kan bruke i hele appen.",

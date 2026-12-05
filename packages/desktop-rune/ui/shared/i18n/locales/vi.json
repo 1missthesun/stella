@@ -1042,6 +1042,7 @@
       "browserOpenFailed": "Stella không thể mở trình duyệt của bạn.",
       "browserStale": "Lần đăng nhập này đã hết hạn hoặc được bắt đầu ở nơi khác. Hãy đăng nhập lại từ đây.",
       "browserBadCode": "Mã đó không hoạt động. Hãy kiểm tra và thử lại.",
+      "draftCopy": "Bản sao nháp này của Stella không thể đăng nhập.",
       "magicLinkFailed": "Không gửi được liên kết đăng nhập nhanh.",
       "magicLinkSentDesktop": "Chúng tôi đã gửi một liên kết đăng nhập. Hãy mở nó trên thiết bị này để hoàn tất.",
       "nicknameDescription": "Hãy chọn một cái tên để Stella dùng trong toàn ứng dụng.",

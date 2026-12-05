@@ -1050,6 +1050,7 @@
       "browserOpenFailed": "Stella kon je browser niet openen.",
       "browserStale": "Deze inlogpoging is verlopen of ergens anders gestart. Log hier opnieuw in.",
       "browserBadCode": "Die code werkte niet. Controleer hem en probeer het opnieuw.",
+      "draftCopy": "Deze conceptkopie van Stella kan niet inloggen.",
       "magicLinkFailed": "Versturen van de magic link mislukt.",
       "magicLinkSentDesktop": "We hebben een inloglink gestuurd. Open die op dit apparaat om af te ronden.",
       "nicknameDescription": "Kies een naam die Stella overal in de app gebruikt.",

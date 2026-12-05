@@ -1050,6 +1050,7 @@
       "browserOpenFailed": "A Stella nem tudta megnyitni a böngésződet.",
       "browserStale": "Ez a bejelentkezés lejárt, vagy máshol indították. Jelentkezz be újra innen.",
       "browserBadCode": "A kód nem működött. Ellenőrizd, és próbáld újra.",
+      "draftCopy": "A Stella ezen piszkozatpéldánya nem tud bejelentkezni.",
       "magicLinkFailed": "Nem sikerült elküldeni a varázshivatkozást.",
       "magicLinkSentDesktop": "Küldtünk egy bejelentkezési hivatkozást. Nyisd meg ezen az eszközön a befejezéshez.",
       "nicknameDescription": "Válassz nevet, amelyet a Stella az egész alkalmazásban használ.",

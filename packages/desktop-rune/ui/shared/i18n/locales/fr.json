@@ -1058,6 +1058,7 @@
       "browserOpenFailed": "Stella n'a pas pu ouvrir votre navigateur.",
       "browserStale": "Cette connexion a expiré ou a été lancée ailleurs. Reconnectez-vous depuis ici.",
       "browserBadCode": "Ce code n'a pas fonctionné. Vérifiez-le et réessayez.",
+      "draftCopy": "Cette copie brouillon de Stella ne peut pas se connecter.",
       "magicLinkFailed": "Échec de l’envoi du lien magique.",
       "magicLinkSentDesktop": "Nous avons envoyé un lien de connexion. Ouvrez-le sur cet appareil pour terminer.",
       "nicknameDescription": "Choisissez un nom que Stella utilisera dans toute l’app.",

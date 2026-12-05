@@ -1050,6 +1050,7 @@
       "browserOpenFailed": "Stella konnte deinen Browser nicht öffnen.",
       "browserStale": "Diese Anmeldung ist abgelaufen oder wurde woanders gestartet. Melde dich hier erneut an.",
       "browserBadCode": "Dieser Code hat nicht funktioniert. Prüf ihn und versuch es erneut.",
+      "draftCopy": "Diese Entwurfskopie von Stella kann sich nicht anmelden.",
       "magicLinkFailed": "Magic Link konnte nicht gesendet werden.",
       "magicLinkSentDesktop": "Wir haben einen Anmeldelink gesendet. Öffne ihn auf diesem Gerät, um fertigzustellen.",
       "nicknameDescription": "Wähle einen Namen, den Stella in der ganzen App verwendet.",

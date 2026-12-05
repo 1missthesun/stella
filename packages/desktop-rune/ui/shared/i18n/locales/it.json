@@ -1058,6 +1058,7 @@
       "browserOpenFailed": "Stella non è riuscita ad aprire il browser.",
       "browserStale": "Questo accesso è scaduto o è stato avviato altrove. Accedi di nuovo da qui.",
       "browserBadCode": "Il codice non ha funzionato. Controllalo e riprova.",
+      "draftCopy": "Questa copia di bozza di Stella non può accedere.",
       "magicLinkFailed": "Invio del magic link non riuscito.",
       "magicLinkSentDesktop": "Ti abbiamo inviato un link di accesso. Aprilo su questo dispositivo per completare.",
       "nicknameDescription": "Scegli un nome che Stella userà in tutta l'app.",

@@ -1050,6 +1050,7 @@
       "browserOpenFailed": "Stella ei voinut avata selaintasi.",
       "browserStale": "Tämä kirjautuminen on vanhentunut tai aloitettu muualla. Kirjaudu uudelleen täältä.",
       "browserBadCode": "Koodi ei toiminut. Tarkista se ja yritä uudelleen.",
+      "draftCopy": "Tämä Stellan luonnoskopio ei voi kirjautua sisään.",
       "magicLinkFailed": "Taikalinkin lähetys epäonnistui.",
       "magicLinkSentDesktop": "Lähetimme kirjautumislinkin. Avaa se tällä laitteella viimeistelläksesi.",
       "nicknameDescription": "Valitse nimi, jota Stella käyttää kaikkialla sovelluksessa.",

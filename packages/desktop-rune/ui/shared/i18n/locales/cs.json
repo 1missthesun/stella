@@ -1066,6 +1066,7 @@
       "browserOpenFailed": "Stella nemohla otevřít prohlížeč.",
       "browserStale": "Toto přihlášení vypršelo nebo bylo zahájeno jinde. Přihlaste se znovu odsud.",
       "browserBadCode": "Kód nefungoval. Zkontrolujte ho a zkuste to znovu.",
+      "draftCopy": "Tato zkušební kopie Stella se nemůže přihlásit.",
       "magicLinkFailed": "Magický odkaz se nepodařilo odeslat.",
       "magicLinkSentDesktop": "Poslali jsme přihlašovací odkaz. Otevřete ho na tomto zařízení a dokončete přihlášení.",
       "nicknameDescription": "Vyberte jméno, které bude Stella používat v celé aplikaci.",

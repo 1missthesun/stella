@@ -1066,6 +1066,7 @@
       "browserOpenFailed": "Stella nie może otworzyć przeglądarki.",
       "browserStale": "To logowanie wygasło lub zostało rozpoczęte gdzie indziej. Zaloguj się ponownie stąd.",
       "browserBadCode": "Ten kod nie zadziałał. Sprawdź go i spróbuj ponownie.",
+      "draftCopy": "Ta kopia robocza Stella nie może się zalogować.",
       "magicLinkFailed": "Nie udało się wysłać magicznego linku.",
       "magicLinkSentDesktop": "Wysłaliśmy link do logowania. Otwórz go na tym urządzeniu, aby zakończyć.",
       "nicknameDescription": "Wybierz imię, którego Stella będzie używać w całej aplikacji.",

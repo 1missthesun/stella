@@ -1042,6 +1042,7 @@
       "browserOpenFailed": "Stella tidak dapat membuka browser Anda.",
       "browserStale": "Proses masuk ini sudah kedaluwarsa atau dimulai di tempat lain. Masuk lagi dari sini.",
       "browserBadCode": "Kode itu tidak berhasil. Periksa dan coba lagi.",
+      "draftCopy": "Salinan draf Stella ini tidak bisa masuk.",
       "magicLinkFailed": "Gagal mengirim magic link.",
       "magicLinkSentDesktop": "Kami mengirim tautan masuk. Buka di perangkat ini untuk menyelesaikannya.",
       "nicknameDescription": "Pilih nama yang akan dipakai Stella di seluruh aplikasi.",

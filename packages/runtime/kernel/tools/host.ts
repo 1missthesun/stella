@@ -28,6 +28,7 @@ import {
 import { log, logError, recoverStaleSecretFiles } from "./utils.js";
 import type { TraceUpdate } from "@stella/contracts/backend/activity";
 import { cloudSessionActivityWriter, type ActivityWriter } from "./defs/activity.js";
+import { readLocalOwnerEndpoint } from "../local-owner-endpoint.js";
 import {
   buildAgentShellEnvironment,
   createShellState,
@@ -938,6 +939,7 @@ export const createToolHost = ({
 
   const extensionToolNames = new Set<string>();
   let traceWriter: ActivityWriter | undefined;
+  let privateTraceWriter: ActivityWriter | undefined;
 
   return {
     executeTool,
@@ -1005,9 +1007,18 @@ export const createToolHost = ({
     },
     /**
      * Keeps what a task is doing (its line and actions, read off its calls by the agent host) in the
-     * account while signed in, else in this computer's own store. Fire and forget.
+     * account while signed in, else in this computer's own store. A chat kept on this computer (`local_`)
+     * keeps its tasks' traces in this computer's store even while signed in. Fire and forget.
      */
     traceTask: (args: { conversationId: string; agentId: string } & TraceUpdate): void => {
+      if (args.conversationId.startsWith("local_")) {
+        privateTraceWriter ??= cloudSessionActivityWriter(() => {
+          const local = readLocalOwnerEndpoint(stellaDataDir);
+          return local ? { baseUrl: local.baseUrl, authToken: local.token } : null;
+        });
+        void privateTraceWriter.trace(args).catch(() => undefined);
+        return;
+      }
       const auth = getOwnerBackendAuth ?? getCloudBackendAuth;
       const writer = activityWriter ?? (auth ? (traceWriter ??= cloudSessionActivityWriter(auth)) : undefined);
       void writer?.trace(args).catch(() => undefined);

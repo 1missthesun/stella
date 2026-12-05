@@ -1,6 +1,8 @@
 import { memo, useEffect, useState, type ReactNode } from "react";
 import type { ActivitySnapshot, TaskTrace } from "@stella/contracts/backend/activity";
-import { useBackendView } from "@/platform/backend/use-backend-view";
+import { useBackendView, useLocalOwnerMode } from "@/platform/backend/use-backend-view";
+import { localOwnerHost } from "@/platform/backend/local-owner-transport";
+import { isPrivateConversationId } from "@/features/chat/services/chat-storage-preference";
 import { deriveRunningActivityIndicatorEntries, type TaskItem } from "@/features/chat/lib/event-transforms";
 import type { ActivityIndicatorEntry } from "@stella/contracts/activity-indicator";
 import { Icon, Icons, type IconData } from "../../kit";
@@ -58,10 +60,26 @@ const computeActivity = (snapshot: ActivitySnapshot | undefined, tasks: readonly
   return model;
 };
 
+/** A chat kept on this computer: its tasks' traces stay in this computer's own store, signed in or not. */
+const useKeptActivity = (conversationId: string | null): ActivitySnapshot | undefined => {
+  const [held, setHeld] = useState<{ conversationId: string; snapshot: ActivitySnapshot } | undefined>();
+  useEffect(() => {
+    const owner = conversationId ? localOwnerHost() : null;
+    if (!owner || !conversationId) return;
+    return owner.watch("activity.get", { conversationId }, (frame) => {
+      if (frame.t === "value") setHeld({ conversationId, snapshot: frame.value as ActivitySnapshot });
+    });
+  }, [conversationId]);
+  return held && held.conversationId === conversationId ? held.snapshot : undefined;
+};
+
 /** The conversation's running tasks and what each is doing (`activity.get`), overlaid with this device's own view of its tasks. */
 export function useActivity(conversationId: string | null | undefined, tasks: readonly TaskItem[]): ActivityModel {
-  const view = useBackendView("activity.get", conversationId ? { conversationId } : "skip", { keepPreviousValue: true });
-  return computeActivity(view.value, tasks, conversationId);
+  const localOwnerMode = useLocalOwnerMode();
+  const kept = conversationId && isPrivateConversationId(conversationId) && !localOwnerMode && localOwnerHost() ? conversationId : null;
+  const view = useBackendView("activity.get", conversationId && !kept ? { conversationId } : "skip", { keepPreviousValue: true });
+  const keptSnapshot = useKeptActivity(kept);
+  return computeActivity(kept ? keptSnapshot : view.value, tasks, conversationId);
 }
 /**
  * Sleeps until wall-clock `deadlineMs` (`Date.now() >= deadlineMs`), rearming if a long delay was

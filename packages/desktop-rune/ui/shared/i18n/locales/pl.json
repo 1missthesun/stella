@@ -1817,6 +1817,8 @@
         "relative": "Względne",
         "strong": "Mocne"
       },
+      "backgroundColorLabel": "Kolor tła",
+      "backgroundLabel": "Tło",
       "chatStorage": {
         "description": "Korzystaj ze swoich czatów na wszystkich urządzeniach. Wyłącz, aby zachować osobną historię czatów tylko na tym urządzeniu. Po ponownym włączeniu te czaty nie zostaną przesłane. Dostawcy AI nadal przetwarzają Twoje wiadomości."
       },

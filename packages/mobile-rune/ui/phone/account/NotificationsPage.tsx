@@ -1,10 +1,10 @@
 // Android notification permission belongs to this installation; the server determines ask urgency.
 import { useEffect, useState } from "react";
 import { useT } from "@/shared/i18n";
-import { NavRow } from "../rn";
+import { NavRow } from "../kit";
 import { phoneRequest } from "../../native/app";
 import { useAppVisible } from "../../saved-values/visible";
-import { tapLight } from "./kit";
+import { tapLight } from "../kit";
 
 export function AndroidPermissionRow() {
   const t = useT();

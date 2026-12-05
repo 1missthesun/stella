@@ -3,7 +3,8 @@ import { useT } from "@/shared/i18n";
 import type { LegalDocument } from "@/global/legal/legal-text";
 import { glyph, type GlyphName } from "../../icons";
 import { onboardingGlyph } from "../glyphs";
-import { Card, CARD_TEXT, IconTile, PrimaryAction, rowEnter, SettledCard, useOnboardingColors } from "../kit";
+import { Card, CARD_TEXT, IconTile, rowEnter, SettledCard, useOnboardingColors } from "../card";
+import { Button } from "../../kit";
 import { T } from "../../../../../desktop-rune/ui/kit/compat";
 
 const LegalDialog = lazy(() => import("../../../../../desktop-rune/ui/global/legal/LegalDialog").then((m) => ({ default: m.LegalDialog })));
@@ -49,7 +50,7 @@ export function HelloCard({ active, answered, fresh, onContinue }: { active: boo
         ))}
       </col>
 
-      <PrimaryAction id="phone-onboarding-hello-cta" label={t("mobile.onboarding.hello.cta")} onPress={onContinue} disabled={!active} grow={false} />
+      <Button variant="primary" id="phone-onboarding-hello-cta" label={t("mobile.onboarding.hello.cta")} onPress={onContinue} disabled={!active}  />
 
       <T w="full" size={12} lh={17 / 12} textAlign="center" color={c.textMuted}>
         {t("mobile.login.legalPrefix")}

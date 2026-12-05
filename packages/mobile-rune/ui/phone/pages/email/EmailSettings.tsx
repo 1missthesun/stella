@@ -5,8 +5,8 @@ import { useLocale, useT } from "@/shared/i18n";
 import { Icon } from "../../../../../desktop-rune/ui/kit";
 import { phoneSheet } from "../../ask";
 import { glyph } from "../../icons";
-import { GUTTER } from "../../rn";
-import { Btn, formatWhen, HAIR, T, tapLight, useEmailColors } from "./kit";
+import { GUTTER } from "../../kit";
+import { Btn, formatWhen, HAIR, T, tapLight, useEmailColors } from "./parts";
 
 const RULE_KIND_LABEL_KEY: Record<EmailRuleKind, string> = {
   wake: "email.workspace.rules.wake",

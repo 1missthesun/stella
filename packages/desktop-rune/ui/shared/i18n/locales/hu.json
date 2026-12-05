@@ -1797,6 +1797,8 @@
         "relative": "Relatív",
         "strong": "Erős"
       },
+      "backgroundColorLabel": "Háttérszín",
+      "backgroundLabel": "Háttér",
       "chatStorage": {
         "description": "Érd el a beszélgetéseidet minden eszközödön. Kikapcsolva külön beszélgetési előzmény marad csak ezen az eszközön. Visszakapcsoláskor ezek a beszélgetések nem töltődnek fel. Az MI-szolgáltatók továbbra is feldolgozzák az üzeneteidet."
       },

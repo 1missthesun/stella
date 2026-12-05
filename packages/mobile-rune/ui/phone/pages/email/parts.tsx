@@ -3,7 +3,9 @@ import type { Run } from "../../../../../desktop-rune/host/rune-jsx/props";
 import { Icon } from "../../../../../desktop-rune/ui/kit";
 import { alpha, derive, useTokens, type TextLook } from "../../../../../desktop-rune/ui/theme";
 import { glyph, type GlyphName } from "../../icons";
-import { rt } from "../../rn";
+import { rt, Spinner, tapLight } from "../../kit";
+
+export { Spinner, tapLight };
 
 /** StyleSheet.hairlineWidth on a 3x screen. */
 export const HAIR = 1 / 3;
@@ -76,8 +78,6 @@ export const T = {
 
 export const PRESSED = 0.97;
 
-/** packages/mobile's tapLight. */
-export const tapLight = (): void => __native.post(JSON.stringify({ cmd: "haptic", kind: "light" }));
 
 export function formatWhen(at: number | undefined, locale: string): string {
   if (!at) return "";
@@ -91,10 +91,6 @@ export function formatWhen(at: number | undefined, locale: string): string {
   }
 }
 
-/** iOS's small UIActivityIndicatorView. */
-export function Spinner({ color, size = 20 }: { color: string; size?: number }) {
-  return <Icon icon={glyph("activity")} size={size} color={color} spin={1} />;
-}
 
 export type BtnVariant = "primary" | "tonal" | "secondary" | "ghost" | "header";
 

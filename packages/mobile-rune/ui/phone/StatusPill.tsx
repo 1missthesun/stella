@@ -15,7 +15,7 @@ import { useViewport } from "../../../desktop-rune/ui/kit/viewport";
 import { Panel } from "../../../desktop-rune/ui/shell/topbar/chrome";
 import { GlassSheen } from "../../../desktop-rune/ui/shell/glass";
 import { CHAT_ACTIVITY_SHIMMER_GROUP, TextShimmer } from "../../../desktop-rune/ui/chat/TextShimmer";
-import { phoneGlass, rt } from "./rn";
+import { phoneGlass, rt } from "./kit";
 
 // packages/mobile's StellaStatusHeader: Stella's mark in a round glass pill in the middle of the
 // top bar, which widens into `✦ N tasks in progress` while she works (StatusPill: 44 pt tall, the

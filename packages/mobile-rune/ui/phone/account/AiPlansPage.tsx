@@ -20,8 +20,8 @@ import { rune } from "../../../../desktop-rune/ui/chat/engine";
 import { Icon } from "../../../../desktop-rune/ui/kit";
 import { phoneAlert, phoneMenu, phoneSheet, usePhoneMenuSource, type PhoneMenuItem } from "../ask";
 import { glyph } from "../icons";
-import { Dot, Hairline, PRESS, rt, SectionLabel, TextAction, useRn } from "../rn";
-import { Dimmed, errorText, LineField, Note, notifySuccess, PrimaryButton, Spinner, tapLight } from "../chat-settings/kit";
+import { Dot, Hairline, PRESS, rt, SectionLabel, TextAction, useRn } from "../kit";
+import { Dimmed, errorText, LineField, Note, notifySuccess, PrimaryButton, Spinner, tapLight } from "../kit";
 
 // packages/mobile's EngineAccountsSettings + ClaudeAccountsPanel (the Account drawer's "AI plans"
 // page, and the Claude/ChatGPT block on a chat-settings brain page): add a Claude or ChatGPT

@@ -1,12 +1,11 @@
-import { useDrawerBack } from "./nav";
+import { useDrawerBack, useDrawerSubpage } from "./nav";
 import { memo, useEffect, useRef, useState, type ReactNode } from "react";
 import { useAuthSessionState } from "@/global/auth/hooks/use-auth-session-state";
 import { useT } from "@/shared/i18n";
 import type { PhoneInsets } from "./insets";
-import { BRAND_TOP, DrawerTitle, GUTTER, Hairline, PanelPageHeader, SectionLabel } from "./rn";
+import { BRAND_TOP, DrawerTitle, GUTTER, Hairline, PanelPageHeader, Rise, SectionLabel, tapLight } from "./kit";
 import { accountsEngine, BrainSection, EngineAccountRow, ThinkingRow } from "./chat-settings/BrainSection";
 import { EngineAccountSection } from "./chat-settings/EngineAccounts";
-import { Rise, tapLight } from "./chat-settings/kit";
 import { useWarmMount } from "./stage";
 import { usePhoneDestination } from "./chat-settings/destination";
 import { PlaceSwitcher } from "./chat-settings/PlaceSwitcher";
@@ -60,6 +59,7 @@ function Panel({ open, width, insets }: { open: boolean; width: number; insets: 
   const title = t("mobile.nav.chatSettingsLabel");
   const home = route.name === "home" || !settings || (route.name === "accounts" && !accountsFor);
   useDrawerBack("chat-settings", open && !home, back);
+  useDrawerSubpage("chat-settings", !home);
   let i = 0;
   const rise = (children: ReactNode) => (
     <Rise key={i} i={i++} open={open} fromClosed={firstMount.current}>
@@ -113,7 +113,7 @@ function Panel({ open, width, insets }: { open: boolean; width: number; insets: 
     page = (
       <>
         <PanelPageHeader
-          back={route.name === "brain" && route.from === "providers" ? "Providers" : title}
+          backLabel={t("mobile.common.back")}
           onBack={back}
           title={route.name === "providers" ? "Providers" : route.name === "accounts" ? "Accounts" : (brain?.label ?? "")}
           mark={mark ? <ProviderMark provider={mark} size={28} /> : undefined}

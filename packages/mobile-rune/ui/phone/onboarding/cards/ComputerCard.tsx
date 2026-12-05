@@ -6,10 +6,10 @@ import { alpha } from "../../../../../desktop-rune/ui/theme";
 import type { Frame, Loop } from "../../../../../desktop-rune/host/rune-jsx/props";
 import { useComputerMode } from "../../../computer/computer-mode";
 import { useAccountComputers, usePairedComputers } from "../../chat-settings/destination";
-import { tapLight } from "../../chat-settings/kit";
+import { tapLight, Button } from "../../kit";
 import { glyph } from "../../icons";
 import { onboardingGlyph } from "../glyphs";
-import { Actions, Card, CARD_TEXT, PrimaryAction, SecondaryAction, SettledCard, useOnboardingColors } from "../kit";
+import { Actions, Card, CARD_TEXT, SettledCard, useOnboardingColors } from "../card";
 import { useAppVisible } from "../use-app-visible";
 
 const SITE_URL = ((import.meta.env.VITE_STELLA_WEB_URL as string | undefined)?.trim() || "https://stella.sh").replace(/\/+$/, "");
@@ -141,10 +141,10 @@ export function ComputerCard({ active, answered, onScreen, onAnswer }: { active:
       )}
       <Actions>
         {connected ? (
-          <PrimaryAction id="phone-onboarding-computer-continue" label={t("mobile.common.continue")} onPress={() => onAnswer("done")} disabled={!active} />
+          <Button variant="primary" grow id="phone-onboarding-computer-continue" label={t("mobile.common.continue")} onPress={() => onAnswer("done")} disabled={!active} />
         ) : (
           <>
-            <PrimaryAction
+            <Button variant="primary" grow
               id="phone-onboarding-computer-get"
               label={t("mobile.onboarding.computer.getDesktop")}
               icon={glyph("arrow-up-right")}
@@ -154,7 +154,7 @@ export function ComputerCard({ active, answered, onScreen, onAnswer }: { active:
                 openExternalUrl(SITE_URL);
               }}
             />
-            <SecondaryAction id="phone-onboarding-computer-later" label={t("mobile.onboarding.computer.later")} onPress={() => onAnswer("skipped")} disabled={!active} />
+            <Button variant="secondary" id="phone-onboarding-computer-later" label={t("mobile.onboarding.computer.later")} onPress={() => onAnswer("skipped")} disabled={!active} />
           </>
         )}
       </Actions>

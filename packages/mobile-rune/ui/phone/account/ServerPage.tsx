@@ -6,8 +6,8 @@ import { connectServer } from "../../servers/ConnectServer";
 import { removeServer, switchToServer } from "../../servers/switch";
 import { phoneSheet } from "../ask";
 import { glyph } from "../icons";
-import { Dot, Hairline, TEXT, TextAction, useRn } from "../rn";
-import { tapLight } from "./kit";
+import { Dot, Hairline, TEXT, TextAction, useRn } from "../kit";
+import { tapLight } from "../kit";
 
 // packages/mobile's ServerSection (the drawer's Server page): Stella's own servers and each
 // self-hosted one this phone has paired with, the one in use marked; tap another to move the app

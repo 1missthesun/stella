@@ -4,8 +4,8 @@ import { Icon, Icons } from "../../../../../desktop-rune/ui/kit";
 import { alpha } from "../../../../../desktop-rune/ui/theme";
 import type { Loop } from "../../../../../desktop-rune/host/rune-jsx/props";
 import { glyph } from "../../icons";
-import { rt } from "../../rn";
-import { Actions, Card, CARD_TEXT, haptic, PrimaryAction, SettledCard, useOnboardingColors } from "../kit";
+import { rt, Button, haptic } from "../../kit";
+import { Actions, Card, CARD_TEXT, SettledCard, useOnboardingColors } from "../card";
 import { useAppVisible } from "../use-app-visible";
 import { AUTO_ADVANCE_HOLD_MS, CHAPTERS, chapterDuration, chapterKey, chapterStartAt, type ChapterSpec } from "./chapters";
 import { MiniAssistantBubble, MiniComposer, MiniConfirm, MiniReceipt, MiniUserBubble, MiniWorking, SOFT } from "./MiniChat";
@@ -152,7 +152,7 @@ export function ShowcaseCard({ active, answered, onScreen, onContinue }: { activ
       </text>
 
       <Actions>
-        <PrimaryAction id="phone-onboarding-showcase-continue" label={t("mobile.common.continue")} onPress={onContinue} disabled={!active} />
+        <Button variant="primary" grow id="phone-onboarding-showcase-continue" label={t("mobile.common.continue")} onPress={onContinue} disabled={!active} />
       </Actions>
     </Card>
   );

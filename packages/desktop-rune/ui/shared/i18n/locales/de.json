@@ -1797,6 +1797,8 @@
         "relative": "Relativ",
         "strong": "Kräftig"
       },
+      "backgroundColorLabel": "Hintergrundfarbe",
+      "backgroundLabel": "Hintergrund",
       "chatStorage": {
         "description": "Greife auf all deinen Geräten auf deine Chats zu. Deaktiviere die Option, um einen separaten Chatverlauf nur auf diesem Gerät zu behalten. Beim Zurückschalten werden diese Chats nicht hochgeladen. KI-Anbieter verarbeiten deine Nachrichten weiterhin."
       },

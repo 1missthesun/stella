@@ -5,7 +5,7 @@ import { alpha, useTokens } from "../../../../../desktop-rune/ui/theme";
 import { chromeGlass, GlassSheen } from "../../../../../desktop-rune/ui/shell/glass";
 import { phoneMenu, type PhoneMenuItem } from "../../ask";
 import { glyph } from "../../icons";
-import { rt, useRn } from "../../rn";
+import { rt, useRn } from "../../kit";
 import type { SortOrder, SourceFilter } from "./model";
 
 // packages/mobile FilesPage's bottom stack: the glass search field and the round filter button

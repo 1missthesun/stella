@@ -4,7 +4,7 @@ import { openExternalUrl } from "@/platform/desktop/open-external";
 import { useLocale, useT, useTPlural } from "@/shared/i18n";
 import { Icon } from "../../../../../desktop-rune/ui/kit";
 import { glyph } from "../../icons";
-import { Btn, formatWhen, HAIR, RichText, Spinner, T, tapLight, useEmailColors } from "./kit";
+import { Btn, formatWhen, HAIR, RichText, Spinner, T, tapLight, useEmailColors } from "./parts";
 
 export type PendingKind = "working" | "sent";
 

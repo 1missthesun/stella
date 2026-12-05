@@ -5,8 +5,8 @@ import { useBackendValue } from "@/platform/backend/use-backend-view";
 import { useT } from "@/shared/i18n";
 import { Icon } from "../../../../desktop-rune/ui/kit";
 import { glyph } from "../icons";
-import { ChoiceRow, Dot, rt, SectionLabel, TEXT, TextAction, useRn } from "../rn";
-import { Note, openMenu, Spinner, Switcher, tapLight, type MenuChoice } from "./kit";
+import { ChoiceRow, Dot, rt, SectionLabel, TEXT, TextAction, useRn } from "../kit";
+import { Note, openMenu, Spinner, Switcher, tapLight, type MenuChoice } from "../kit";
 import { ProviderMark } from "./ProviderMark";
 import { REASONING_OPTIONS, type Brain, type ModelSettings } from "./use-model-settings";
 

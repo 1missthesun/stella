@@ -20,7 +20,7 @@ import { phoneSheet, type SheetAction } from "../ask";
 import { glyph } from "../icons";
 import { topBarOverride } from "../topbar-override";
 import { useWindowSize } from "../stage";
-import { GUTTER, PRESS, rt, TEXT, useRn } from "../rn";
+import { GUTTER, PRESS, rt, TEXT, useRn } from "../kit";
 import { EmptyState } from "./EmptyState";
 import { FileThumbnail, frameFill } from "./files/FileThumbnail";
 import { FolderShelf } from "./files/FolderShelf";

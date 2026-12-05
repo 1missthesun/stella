@@ -1787,6 +1787,8 @@
         "relative": "相対",
         "strong": "強め"
       },
+      "backgroundColorLabel": "背景色",
+      "backgroundLabel": "背景",
       "chatStorage": {
         "description": "すべてのデバイスからチャットを利用できます。オフにすると、このデバイスだけに別のチャット履歴が保存されます。オンに戻しても、その履歴はアップロードされません。AI プロバイダーは引き続きメッセージを処理します。"
       },

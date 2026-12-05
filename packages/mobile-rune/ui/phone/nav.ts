@@ -61,6 +61,31 @@ export function useDrawerBack(drawer: NonNullable<PhoneDrawer>, enabled: boolean
   }, [drawer, enabled, back]);
 }
 
+// Which drawers show one of their inner pages: those pages carry their own back control, so the
+// drawer's floating chevron steps aside while one is up.
+const subpages = new Set<NonNullable<PhoneDrawer>>();
+const subpageListeners = new Set<() => void>();
+export function useDrawerSubpage(drawer: NonNullable<PhoneDrawer>, on: boolean) {
+  useLayoutEffect(() => {
+    if (!on) return;
+    subpages.add(drawer);
+    for (const l of subpageListeners) l();
+    return () => {
+      subpages.delete(drawer);
+        for (const l of subpageListeners) l();
+    };
+  }, [drawer, on]);
+}
+const subscribeSubpage = (l: () => void) => {
+  subpageListeners.add(l);
+  return () => {
+    subpageListeners.delete(l);
+  };
+};
+/** Whether `drawer` shows one of its inner pages (useDrawerSubpage). */
+export const useDrawerOnSubpage = (drawer: NonNullable<PhoneDrawer>): boolean =>
+  useSyncExternalStore(subscribeSubpage, () => subpages.has(drawer), () => subpages.has(drawer));
+
 function open(drawer: Exclude<PhoneDrawer, null>) {
   if (settleTimer) clearTimeout(settleTimer);
   settleTimer = null;

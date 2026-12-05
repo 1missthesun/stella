@@ -1,12 +1,11 @@
 import { useMemo, type ReactNode } from "react";
 import { Icon, type IconData } from "../../../../desktop-rune/ui/kit";
-import { alpha, useTokens } from "../../../../desktop-rune/ui/theme";
+import { alpha, fontSize, radius, useTokens } from "../../../../desktop-rune/ui/theme";
 import type { Loop } from "../../../../desktop-rune/host/rune-jsx/props";
-import { Spinner } from "../chat-settings/kit";
-import { rt, useRn, type RnColors } from "../rn";
+import { CapsLabel, rt, useRn, type RnColors } from "../kit";
 
 // packages/mobile's onboarding/OnboardingCard.tsx: the card under each of Stella's lines, its
-// settled one-line form once answered, its buttons and its text styles.
+// settled one-line form once answered and its text styles. Its buttons are the kit's Button.
 
 export type OnboardingColors = RnColors & {
   /** packages/mobile's accentSoft (selectFill): the icon tiles behind accent glyphs. */
@@ -42,19 +41,17 @@ export function useOnboardingColors(): OnboardingColors {
 }
 
 export const CARD_TEXT = {
-  title: rt(17, 600, -0.35, 22),
-  body: rt(14.5, 400, -0.1, 21),
-  label: rt(11.5, 600, 0.6),
-  primary: rt(15, 600, -0.2),
-  secondary: rt(15, 500, -0.25),
-  rowTitle: rt(14.5, 600, -0.2),
-  rowDesc: rt(13, 400, -0.1, 18),
-  pillarTitle: rt(15, 600, -0.25),
+  title: rt(fontSize.xl, 600, -0.35, 22),
+  body: rt(fontSize.lg, 400, -0.1, 21),
+  primary: rt(fontSize.lg, 600, -0.2),
+  secondary: rt(fontSize.lg, 500, -0.25),
+  rowTitle: rt(fontSize.lg, 600, -0.2),
+  rowDesc: rt(fontSize.base, 400, -0.1, 18),
+  pillarTitle: rt(fontSize.lg, 600, -0.25),
 } as const;
 
 export const SPRING_LAYOUT = 0.42;
 
-export const haptic = (kind: "selection" | "medium"): void => __native.post(JSON.stringify({ cmd: "haptic", kind }));
 
 /** A card's later rows: each fades up a little after the one before, as packages/mobile's rowEntering. */
 export function rowEnter(index: number, baseMs: number): Loop {
@@ -76,7 +73,7 @@ export function rowEnter(index: number, baseMs: number): Loop {
 export function Card({ children, gap = 14 }: { children: ReactNode; gap?: number }) {
   const c = useOnboardingColors();
   return (
-    <col w="full" fill={c.surface} border={c.border} borderWidth={0.5} radius={24} pad={18} gap={gap} shadows={[{ x: 0, y: 10, blur: 24, color: alpha("#000000", 0.07) }]} layout={SPRING_LAYOUT}>
+    <col w="full" fill={c.surface} border={c.border} borderWidth={0.5} radius={radius["4xl"]} pad={18} gap={gap} shadows={[{ x: 0, y: 10, blur: 24, color: alpha("#000000", 0.07) }]} layout={SPRING_LAYOUT}>
       {children}
     </col>
   );
@@ -85,9 +82,9 @@ export function Card({ children, gap = 14 }: { children: ReactNode; gap?: number
 export function SettledCard({ icon, leading, title, description, tone = "neutral" }: { icon?: IconData; leading?: ReactNode; title: string; description?: string; tone?: "neutral" | "success" }) {
   const c = useOnboardingColors();
   return (
-    <row w="full" align="center" gap={12} fill={c.surface} border={c.border} borderWidth={0.5} radius={24} px={18} py={12} shadows={[{ x: 0, y: 10, blur: 24, color: alpha("#000000", 0.04) }]} enter={{ opacity: 0, dur: 0.26, bounce: 0 }}>
+    <row w="full" align="center" gap={12} fill={c.surface} border={c.border} borderWidth={0.5} radius={radius["4xl"]} px={18} py={12} shadows={[{ x: 0, y: 10, blur: 24, color: alpha("#000000", 0.04) }]} enter={{ opacity: 0, dur: 0.26, bounce: 0 }}>
       {leading ?? (
-        <box w={32} h={32} radius={16} center shrink={false} fill={tone === "success" ? alpha(c.ok, 0.14) : c.muted}>
+        <box w={32} h={32} radius={radius.full} center shrink={false} fill={tone === "success" ? alpha(c.ok, 0.14) : c.muted}>
           {icon ? <Icon icon={icon} size={15} color={tone === "success" ? c.ok : c.text} /> : null}
         </box>
       )}
@@ -105,74 +102,6 @@ export function SettledCard({ icon, leading, title, description, tone = "neutral
   );
 }
 
-export function PrimaryAction({ id, label, onPress, disabled = false, busy = false, icon, grow = true }: { id?: string; label: string; onPress: () => void; disabled?: boolean; busy?: boolean; icon?: IconData; grow?: boolean }) {
-  const c = useOnboardingColors();
-  const off = disabled || busy;
-  return (
-    <row
-      id={id}
-      role="button"
-      label={label}
-      focusable={!off}
-      disabled={off}
-      grow={grow ? 1 : undefined}
-      minW={0}
-      minH={44}
-      px={20}
-      radius={22}
-      align="center"
-      justify="center"
-      gap={7}
-      fill={c.accent}
-      opacity={off ? 0.5 : 1}
-      motion={{ dur: 0.2, bounce: 0 }}
-      pressScale={0.97}
-      onPress={off ? undefined : onPress}
-    >
-      {busy ? (
-        <Spinner color={c.accentForeground} size={18} />
-      ) : (
-        <>
-          {icon ? <Icon icon={icon} size={15} color={c.accentForeground} /> : null}
-          <text {...CARD_TEXT.primary} color={c.accentForeground} maxLines={1}>
-            {label}
-          </text>
-        </>
-      )}
-    </row>
-  );
-}
-
-export function SecondaryAction({ id, label, onPress, disabled = false, grow = false }: { id?: string; label: string; onPress: () => void; disabled?: boolean; grow?: boolean }) {
-  const c = useOnboardingColors();
-  return (
-    <row
-      id={id}
-      role="button"
-      label={label}
-      focusable={!disabled}
-      disabled={disabled}
-      grow={grow ? 1 : undefined}
-      minW={0}
-      minH={44}
-      px={18}
-      radius={22}
-      align="center"
-      justify="center"
-      border={c.border}
-      borderWidth={0.5}
-      opacity={disabled ? 0.5 : 1}
-      motion={{ dur: 0.2, bounce: 0 }}
-      pressScale={0.97}
-      onPress={disabled ? undefined : onPress}
-    >
-      <text {...CARD_TEXT.secondary} color={c.text} maxLines={1}>
-        {label}
-      </text>
-    </row>
-  );
-}
-
 export function Actions({ children }: { children: ReactNode }) {
   return (
     <row w="full" gap={10} align="center">
@@ -182,12 +111,7 @@ export function Actions({ children }: { children: ReactNode }) {
 }
 
 export function CardLabel({ children }: { children: string }) {
-  const c = useOnboardingColors();
-  return (
-    <text {...CARD_TEXT.label} textCase="upper" color={c.textMuted}>
-      {children}
-    </text>
-  );
+  return <CapsLabel>{children}</CapsLabel>;
 }
 
 /** A 30 pt accent glyph on its soft tile (the hello pillars, the starters). */

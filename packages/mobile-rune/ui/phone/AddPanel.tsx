@@ -10,7 +10,7 @@ import { PHONE_HIT_PAD } from "../../../desktop-rune/ui/chat/ComposerPrimitives"
 import { currentBrowserAttachmentOwner } from "@/features/cloud/browser-chat-attachments";
 import { rune } from "../../../desktop-rune/ui/chat/engine";
 import { glyph } from "./icons";
-import { phoneGlass, rt, useRn } from "./rn";
+import { phoneGlass, rt, useRn } from "./kit";
 
 // The composer's + as Messages' on iOS 26: a glass button that opens, in its own place, into one
 // large glass panel over the chat, which stays sharp behind it as under the desktop's popovers. Its

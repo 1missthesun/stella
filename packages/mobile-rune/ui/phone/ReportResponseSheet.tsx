@@ -8,7 +8,7 @@ import { Icon } from "../../../desktop-rune/ui/kit";
 import { alpha, ThemeProvider } from "../../../desktop-rune/ui/theme";
 import { glyph } from "./icons";
 import { usePhoneInsets } from "./insets";
-import { rt, useRn } from "./rn";
+import { rt, useRn } from "./kit";
 
 // Report response (Google Play's AI-generated content policy): from a reply's press-and-hold menu,
 // a page sheet asks why (optional) and sends the reply's ids and its text as shown to

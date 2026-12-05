@@ -12,8 +12,9 @@ import { AskStellaSelectionChip } from "../../../../desktop-rune/ui/shell/select
 import { connectComputer } from "../../computer/ConnectComputer";
 import { useComputerMode } from "../../computer/computer-mode";
 import { connectServer } from "../../servers/ConnectServer";
-import { CARD_TEXT, PrimaryAction, useOnboardingColors } from "./kit";
+import { CARD_TEXT, useOnboardingColors } from "./card";
 import { OnboardingScreen } from "./OnboardingScreen";
+import { Button } from "../kit";
 import { phoneOnboarding, usePhoneOnboardingPending } from "./state";
 
 /** Wait before showing neutral slow-startup feedback on a fresh signed-out launch. */
@@ -108,11 +109,11 @@ function StartupFallback({ mode }: { mode: Exclude<StartupFallbackMode, "none"> 
         </text>
       </col>
       <col w="full" gap={12}>
-        <PrimaryAction
+        <Button variant="primary"
           id="phone-offline-retry"
           label={retrying ? t("mobile.selfHost.checking") : t("mobile.desktop.retryLabel")}
           busy={retrying}
-          grow={false}
+          
           onPress={() => runRetry(true)}
         />
         <col

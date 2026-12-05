@@ -1161,6 +1161,7 @@
         "one": "Signed in. 1 waiting message sent.",
         "other": "Signed in. {count} waiting messages sent."
       },
+      "signInToSend": "Sign in to send this. Only text up to 8,000 characters can wait for sign-in.",
       "title": "Signed out.",
       "waiting": "Sends when you sign in"
     },

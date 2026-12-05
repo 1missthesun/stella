@@ -1151,6 +1151,7 @@
         "one": "Đã đăng nhập. Đã gửi 1 tin nhắn đang chờ.",
         "other": "Đã đăng nhập. Đã gửi {count} tin nhắn đang chờ."
       },
+      "signInToSend": "Đăng nhập để gửi tin này. Chỉ văn bản tối đa 8.000 ký tự mới có thể chờ đăng nhập.",
       "title": "Đã đăng xuất.",
       "waiting": "Sẽ gửi khi bạn đăng nhập"
     },

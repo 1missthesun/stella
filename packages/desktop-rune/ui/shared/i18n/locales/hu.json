@@ -1161,6 +1161,7 @@
         "one": "Bejelentkezve. 1 várakozó üzenet elküldve.",
         "other": "Bejelentkezve. {count} várakozó üzenet elküldve."
       },
+      "signInToSend": "Jelentkezz be a küldéshez. Csak legfeljebb 8000 karakteres szöveg várhat a bejelentkezésre.",
       "title": "Kijelentkezve.",
       "waiting": "Bejelentkezéskor elküldjük"
     },

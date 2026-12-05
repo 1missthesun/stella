@@ -1161,6 +1161,7 @@
         "one": "Angemeldet. 1 wartende Nachricht gesendet.",
         "other": "Angemeldet. {count} wartende Nachrichten gesendet."
       },
+      "signInToSend": "Melde dich an, um das zu senden. Nur Text bis 8.000 Zeichen kann auf die Anmeldung warten.",
       "title": "Abgemeldet.",
       "waiting": "Wird gesendet, sobald du dich anmeldest"
     },

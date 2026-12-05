@@ -1161,6 +1161,7 @@
         "one": "Logget ind. 1 ventende besked sendt.",
         "other": "Logget ind. {count} ventende beskeder sendt."
       },
+      "signInToSend": "Log ind for at sende dette. Kun tekst på op til 8.000 tegn kan vente på login.",
       "title": "Logget ud.",
       "waiting": "Sendes, når du logger ind"
     },

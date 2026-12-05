@@ -1161,6 +1161,7 @@
         "one": "Kirjauduttu sisään. 1 odottava viesti lähetetty.",
         "other": "Kirjauduttu sisään. {count} odottavaa viestiä lähetetty."
       },
+      "signInToSend": "Kirjaudu sisään lähettääksesi tämän. Vain enintään 8 000 merkin teksti voi odottaa kirjautumista.",
       "title": "Kirjauduttu ulos.",
       "waiting": "Lähetetään, kun kirjaudut sisään"
     },

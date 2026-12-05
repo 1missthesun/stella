@@ -1171,6 +1171,7 @@
         "one": "Accesso effettuato. 1 messaggio in attesa inviato.",
         "other": "Accesso effettuato. {count} messaggi in attesa inviati."
       },
+      "signInToSend": "Accedi per inviarlo. Solo un testo fino a 8.000 caratteri può attendere l'accesso.",
       "title": "Disconnesso.",
       "waiting": "Verrà inviato quando accedi"
     },

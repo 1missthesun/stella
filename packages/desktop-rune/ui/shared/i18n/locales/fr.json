@@ -1171,6 +1171,7 @@
         "one": "Connecté. 1 message en attente envoyé.",
         "other": "Connecté. {count} messages en attente envoyés."
       },
+      "signInToSend": "Connectez-vous pour envoyer ceci. Seul un texte de 8 000 caractères maximum peut attendre la connexion.",
       "title": "Déconnecté.",
       "waiting": "Envoyé dès que vous vous connectez"
     },

@@ -10,7 +10,8 @@ const ACTIVE_CONVERSATION_PREFIX = "stella:activeCloudConversationId:";
 const LAST_ACCOUNT_SCOPE_KEY = "stella:lastAccountScope";
 const SIGNED_OUT_SCOPE = "signed-out";
 const MAX_WAITING = 20;
-const MAX_TEXT = 8_000;
+/** The longest message that can wait for sign-in; a longer one stays in the composer. */
+export const MAX_WAITING_TEXT = 8_000;
 
 const scopeKey = (prefix: string, accountScope: string) =>
   `${prefix}${encodeURIComponent(accountScope)}`;
@@ -41,7 +42,12 @@ export const forgetOwnerResume = (accountScope: string): void => {
   uiState.removeItem(scopeKey(ACTIVE_CONVERSATION_PREFIX, accountScope));
 };
 
-export type WaitingMessage = { id: string; text: string; createdAtMs: number };
+/**
+ * A text-only message sent while the account's sign-in is paused, kept to send once it signs in
+ * again, and only into the chat it was written in (`conversationId`). Rows saved before that field
+ * existed have none and go to the chat open then, as they always did.
+ */
+export type WaitingMessage = { id: string; text: string; createdAtMs: number; conversationId?: string };
 
 const EMPTY: readonly WaitingMessage[] = Object.freeze([]);
 const snapshots = new Map<string, readonly WaitingMessage[]>();
@@ -58,7 +64,8 @@ const parseWaiting = (raw: string | null): readonly WaitingMessage[] => {
         Boolean(entry) &&
         typeof entry.id === "string" &&
         typeof entry.text === "string" &&
-        typeof entry.createdAtMs === "number",
+        typeof entry.createdAtMs === "number" &&
+        (entry.conversationId === undefined || typeof entry.conversationId === "string"),
     );
     return messages.length ? Object.freeze(messages) : EMPTY;
   } catch {
@@ -99,17 +106,26 @@ const writeWaiting = (accountScope: string, messages: readonly WaitingMessage[])
   window.dispatchEvent(new Event(OUTBOX_EVENT));
 };
 
-export const addWaitingMessage = (accountScope: string, text: string): boolean => {
-  const trimmed = text.trim().slice(0, MAX_TEXT);
-  if (!isAccountScope(accountScope) || !trimmed) return false;
+/** Keeps the text as typed or refuses it: never shortened. */
+export const addWaitingMessage = (
+  accountScope: string,
+  conversationId: string,
+  text: string,
+): boolean => {
+  const trimmed = text.trim();
+  if (!isAccountScope(accountScope) || !conversationId || !trimmed || trimmed.length > MAX_WAITING_TEXT) return false;
   const current = waitingMessages(accountScope);
   if (current.length >= MAX_WAITING) return false;
   writeWaiting(accountScope, [
     ...current,
-    { id: crypto.randomUUID(), text: trimmed, createdAtMs: Date.now() },
+    { id: crypto.randomUUID(), text: trimmed, createdAtMs: Date.now(), conversationId },
   ]);
   return true;
 };
+
+/** Whether a waiting message goes into this chat. */
+export const waitsFor = (message: WaitingMessage, conversationId: string | null): boolean =>
+  Boolean(conversationId) && (message.conversationId === undefined || message.conversationId === conversationId);
 
 export const removeWaitingMessage = (accountScope: string, id: string): void => {
   const current = waitingMessages(accountScope);

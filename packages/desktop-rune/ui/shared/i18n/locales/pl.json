@@ -1181,6 +1181,7 @@
         "one": "Zalogowano. Wysłano 1 oczekującą wiadomość.",
         "other": "Zalogowano. Wysłano oczekujące wiadomości: {count}."
       },
+      "signInToSend": "Zaloguj się, aby to wysłać. Na zalogowanie może czekać tylko tekst do 8000 znaków.",
       "title": "Wylogowano.",
       "waiting": "Zostanie wysłana po zalogowaniu"
     },

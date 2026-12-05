@@ -1151,6 +1151,7 @@
         "one": "Sudah masuk. 1 pesan yang menunggu terkirim.",
         "other": "Sudah masuk. {count} pesan yang menunggu terkirim."
       },
+      "signInToSend": "Masuk untuk mengirim ini. Hanya teks hingga 8.000 karakter yang bisa menunggu masuk.",
       "title": "Sudah keluar.",
       "waiting": "Terkirim saat kamu masuk"
     },

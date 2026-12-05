@@ -1171,6 +1171,7 @@
         "one": "Conectat. A fost trimis 1 mesaj în așteptare.",
         "other": "Conectat. Au fost trimise {count} mesaje în așteptare."
       },
+      "signInToSend": "Conectează-te pentru a trimite. Doar textul de până la 8.000 de caractere poate aștepta conectarea.",
       "title": "Deconectat.",
       "waiting": "Se trimite când te conectezi"
     },

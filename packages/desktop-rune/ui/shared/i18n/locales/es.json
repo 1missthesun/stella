@@ -1171,6 +1171,7 @@
         "one": "Sesión iniciada. Se envió 1 mensaje pendiente.",
         "other": "Sesión iniciada. Se enviaron {count} mensajes pendientes."
       },
+      "signInToSend": "Inicia sesión para enviar esto. Solo el texto de hasta 8000 caracteres puede esperar al inicio de sesión.",
       "title": "Sesión cerrada.",
       "waiting": "Se enviará cuando inicies sesión"
     },

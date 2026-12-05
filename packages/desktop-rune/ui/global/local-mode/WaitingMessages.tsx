@@ -1,3 +1,4 @@
+import { useMemo } from "react";
 import { Button } from "../../kit";
 import { useLocalMode } from "./local-mode.styles";
 import { useT } from "@/shared/i18n";
@@ -5,13 +6,16 @@ import { useCloudConversationSession } from "@/global/auth/hooks/use-cloud-conve
 import {
   removeWaitingMessage,
   useWaitingMessages,
+  waitsFor,
 } from "@/features/cloud/paused-account";
 
-export function WaitingMessages() {
+/** The messages waiting for sign-in that go into this chat. */
+export function WaitingMessages({ conversationId }: { conversationId: string | null }) {
   const s = useLocalMode();
   const t = useT();
   const { accountScope, isCloudConversationReady } = useCloudConversationSession();
-  const waiting = useWaitingMessages(accountScope);
+  const all = useWaitingMessages(accountScope);
+  const waiting = useMemo(() => all.filter((message) => waitsFor(message, conversationId)), [all, conversationId]);
   if (!waiting.length) return null;
   return (
     <col {...s.waitingMessages}>

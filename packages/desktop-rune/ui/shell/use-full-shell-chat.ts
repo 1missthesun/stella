@@ -6,7 +6,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { deriveComposerState } from "@/features/chat/composer-context";
+import { deriveComposerState, hasAttachedComposerChips } from "@/features/chat/composer-context";
 import { canSubmitDraft } from "@/features/chat/chat-column-types";
 import { newestSequence, placeInConversation } from "@/features/chat/lib/message-order";
 import { useConversationDisplayMessages } from "@/features/chat/hooks/use-conversation-display-messages";
@@ -30,12 +30,14 @@ import { useChatStore } from "@/context/chat-store-context";
 import type { SendMessageArgs } from "@/features/chat/streaming/chat-types";
 import {
   addWaitingMessage,
+  MAX_WAITING_TEXT,
+  waitsFor,
   isAccountScope,
   removeWaitingMessage,
   useWaitingMessages,
 } from "@/features/cloud/paused-account";
 import { showToast } from "@/kit";
-import { useTPlural } from "@/shared/i18n";
+import { useT, useTPlural } from "@/shared/i18n";
 import { platformCapabilities } from "@/platform/capabilities";
 import {
   isPrivateConversationId,
@@ -146,6 +148,7 @@ export function useFullShellChat({
   const remoteChat = isRemoteConversation(activeConversationId);
   const cloudChatShown = remoteChat || cloudFeaturesEnabled || cloudChatPaused;
   const ownConversationId = remoteChat ? null : activeConversationId;
+  const t = useT();
   const tPlural = useTPlural();
   const {
     accountScope,
@@ -509,13 +512,22 @@ export function useFullShellChat({
   const pendingUserMessageId = cloudChat.sendsThroughJournal
     ? cloudChat.pendingUserMessageId
     : localPendingUserMessageId;
+  // Only plain text waits for sign-in, kept whole and bound to this chat: a message with chips or
+  // tray files, or longer than a waiting message holds, stays in the composer to send once signed in.
   const queueWhilePaused = useCallback(
     async (args: SendMessageArgs) => {
-      const queued = addWaitingMessage(accountScope, args.text);
+      const withAttachments =
+        hasAttachedComposerChips(args.chatContext, args.selectedText) ||
+        (args.uploadIds ? args.uploadIds.length > 0 : hasUnsentBrowserAttachments());
+      if (withAttachments || args.text.trim().length > MAX_WAITING_TEXT) {
+        showToast({ title: t("global.sessionPaused.signInToSend"), variant: "default" });
+        return false;
+      }
+      const queued = activeConversationId !== null && addWaitingMessage(accountScope, activeConversationId, args.text);
       if (queued) args.onClear();
       return queued;
     },
-    [accountScope],
+    [accountScope, activeConversationId, t],
   );
   const sendWhenSignedIn = cloudSelectionUnconfirmed
     ? keepDraft
@@ -644,7 +656,7 @@ export function useFullShellChat({
   const flushedWaitingCountRef = useRef(0);
   useEffect(() => {
     if (!cloudFeaturesEnabled || cloudChatPaused || cloudSelectionUnconfirmed || !activeConversationId) return;
-    const next = waitingMessages[0];
+    const next = waitingMessages.find((message) => waitsFor(message, activeConversationId));
     if (!next) {
       if (flushedWaitingCountRef.current > 0) {
         showToast({

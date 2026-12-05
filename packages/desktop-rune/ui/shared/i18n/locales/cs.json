@@ -1181,6 +1181,7 @@
         "one": "Přihlášeno. Odeslána 1 čekající zpráva.",
         "other": "Přihlášeno. Odeslané čekající zprávy: {count}."
       },
+      "signInToSend": "Pro odeslání se přihlaste. Na přihlášení může počkat jen text do 8 000 znaků.",
       "title": "Odhlášeno.",
       "waiting": "Odešle se po přihlášení"
     },

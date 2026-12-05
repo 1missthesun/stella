@@ -1161,6 +1161,7 @@
         "one": "Aangemeld. 1 wachtend bericht verstuurd.",
         "other": "Aangemeld. {count} wachtende berichten verstuurd."
       },
+      "signInToSend": "Log in om dit te versturen. Alleen tekst tot 8.000 tekens kan op het inloggen wachten.",
       "title": "Afgemeld.",
       "waiting": "Wordt verstuurd zodra je je aanmeldt"
     },

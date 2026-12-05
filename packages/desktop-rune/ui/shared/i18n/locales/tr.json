@@ -1161,6 +1161,7 @@
         "one": "Oturum açıldı. Bekleyen 1 mesaj gönderildi.",
         "other": "Oturum açıldı. Bekleyen {count} mesaj gönderildi."
       },
+      "signInToSend": "Bunu göndermek için oturum açın. Yalnızca 8.000 karaktere kadar metin oturum açmayı bekleyebilir.",
       "title": "Oturum kapatıldı.",
       "waiting": "Oturum açtığında gönderilecek"
     },

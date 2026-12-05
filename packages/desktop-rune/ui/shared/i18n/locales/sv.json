@@ -1161,6 +1161,7 @@
         "one": "Inloggad. 1 väntande meddelande skickat.",
         "other": "Inloggad. {count} väntande meddelanden skickade."
       },
+      "signInToSend": "Logga in för att skicka detta. Bara text på upp till 8 000 tecken kan vänta på inloggning.",
       "title": "Utloggad.",
       "waiting": "Skickas när du loggar in"
     },

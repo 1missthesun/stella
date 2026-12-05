@@ -97,7 +97,7 @@ export const quotedTextContextText = (quoted: string): string =>
 export const normalizePastedText = (text: string): string =>
   text.replace(/\s+$/, "");
 
-export type ChatSendParts = {
+type ChatSendParts = {
   prompt: string;
   displayText: string;
   pastedTexts: string[];

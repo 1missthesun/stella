@@ -11,7 +11,7 @@ type Translate = (key: string, params?: Record<string, string | number>) => stri
 const HOUR = 60 * 60 * 1000;
 
 /** A reset time as people say it: "8:20 PM" today, "Friday 3:00 PM" this week, else "Dec 12". */
-export const formatResetWhen = (ms: number, now: number, locale: string): string => {
+const formatResetWhen = (ms: number, now: number, locale: string): string => {
   const options: Intl.DateTimeFormatOptions =
     ms - now < 24 * HOUR
       ? { hour: "numeric", minute: "2-digit" }
@@ -22,7 +22,7 @@ export const formatResetWhen = (ms: number, now: number, locale: string): string
 };
 
 /** Whole percent used: never shows 0% once something is used, nor 100% before the limit. */
-export const formatUsedShare = (share: number, locale: string): string => {
+const formatUsedShare = (share: number, locale: string): string => {
   const pct = !(share > 0) ? 0 : share >= 1 ? 100 : Math.min(99, Math.max(1, Math.floor(share * 100)));
   return new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 0 }).format(pct / 100);
 };

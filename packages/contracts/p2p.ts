@@ -156,9 +156,6 @@ export type P2pNearbyComputer = { id: string; name: string; platform: string; pa
  */
 export type P2pConfirmRequest = { request: number; code: string | null; device: { id: string; name: string; platform: string } };
 
-/** Who a full pairing code names, as that computer answered before any pairing (`pair.preview`). */
-export type P2pComputerPreview = { id: string; name: string; platform: string; paired: boolean };
-
 export type P2pPairResult = { computer: P2pComputer; conversationId: string | null };
 
 export type P2pStatus = { id: string; name: string; platform: string; relay: string | null; addrs: string[]; localNetwork?: boolean };

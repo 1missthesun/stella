@@ -45,27 +45,6 @@ const insertionIndex = (rows: readonly { place: ChatRowPlace }[], place: ChatRow
   return rows.length;
 };
 
-export class ChatRowAnchors {
-  private readonly anchors = new Map<string, string | null>();
-
-  insert<T>(rows: readonly T[], extras: readonly T[], idOf: (row: T) => string): T[] {
-    const out = [...rows];
-    for (const extra of extras) {
-      const id = idOf(extra);
-      const anchor = this.anchors.get(id);
-      let at = anchor === null ? 0 : out.findIndex((row) => idOf(row) === anchor) + 1;
-      if (anchor === undefined || (anchor !== null && at === 0)) {
-        const newest = out.at(-1);
-        this.anchors.set(id, newest === undefined ? null : idOf(newest));
-        at = out.length;
-      }
-      while (at < out.length && this.anchors.get(idOf(out[at]!)) === anchor && anchor !== undefined) at += 1;
-      out.splice(at, 0, extra);
-    }
-    return out;
-  }
-}
-
 /**
  * Where a message the user sent while Stella was busy was sent, as Stella numbers the chat: after a
  * runtime entry (a computer's runtime marks it), after a record of the chat (the cloud marks it,

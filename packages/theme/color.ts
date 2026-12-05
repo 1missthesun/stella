@@ -226,7 +226,7 @@ export function hexToOklch(color: string): OklchColor {
   return rgbToOklch(r / 255, g / 255, b / 255);
 }
 
-export function oklchToHex(oklch: OklchColor): string {
+function oklchToHex(oklch: OklchColor): string {
   const { r, g, b } = oklchToRgb(oklch);
   return toHex({ r: r * 255, g: g * 255, b: b * 255, a: 1 });
 }

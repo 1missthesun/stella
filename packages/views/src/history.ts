@@ -24,7 +24,7 @@ export type ViewVersion = {
   by: ViewAuthor;
 };
 
-export const viewVersionId = (createdAt: number, source: string): string => `${Math.max(0, Math.round(createdAt)).toString(36)}-${viewSourceHash(source)}`;
+const viewVersionId = (createdAt: number, source: string): string => `${Math.max(0, Math.round(createdAt)).toString(36)}-${viewSourceHash(source)}`;
 
 const slugOf = (filePath: string) => (filePath.split(/[\\/]/u).pop() ?? filePath).replace(/\.view\.(tsx|ts|jsx|js)$/iu, "");
 

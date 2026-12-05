@@ -139,16 +139,6 @@ export const readMobileSessionPhone = (
   return { mobileDeviceId, ...(desktopDeviceId ? { desktopDeviceId } : {}) };
 };
 
-export const mobileSessionPhoneHeaders = (phone: {
-  mobileDeviceId: string;
-  desktopDeviceId?: string;
-}): Record<string, string> => ({
-  [MOBILE_PAIRING_HEADERS.mobileDeviceId]: phone.mobileDeviceId,
-  ...(phone.desktopDeviceId
-    ? { [MOBILE_PAIRING_HEADERS.desktopDeviceId]: phone.desktopDeviceId }
-    : {}),
-});
-
 export const readMobilePairingProofHeaders = (
   headers: Headers,
 ): MobilePairingProofFields | null => {

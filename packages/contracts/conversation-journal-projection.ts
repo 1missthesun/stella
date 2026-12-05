@@ -10,14 +10,9 @@ import { wakePromptOf } from "./agent-wake-prompt.js";
 import { EMAIL_CARD_TYPE } from "./email-card.js";
 import { REMINDER_CARD_TYPE } from "./reminders.js";
 import { WELCOME_CARD_TYPE } from "./welcome-message.js";
-import { splitMessageReplyRefs, type ReplyRef } from "./reply-refs.js";
+import { splitMessageReplyRefs } from "./reply-refs.js";
 import { SAFEGUARD_CARD_TYPE } from "./safeguard-block.js";
 import { SCHEDULE_NOTICE_CARD_TYPE } from "./schedule-notice.js";
-
-const asRecord = (value: unknown): Record<string, unknown> | null =>
-  value && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
 
 const recordReactions = new WeakMap<
   JournalMessageRecord,
@@ -196,41 +191,4 @@ const readTurnAgent = (
   if (wake) return { threadId: wake.threadId, ...(wake.description ? { title: wake.description } : {}) };
   const note = agentNoteSender(messageText(prompt.payload));
   return note ? { threadId: note.threadId, title: note.title } : null;
-};
-
-export const storedJournalReplyRefs = (
-  payload: Record<string, unknown>,
-): ReplyRef[] => {
-  const runtime = asRecord(asRecord(payload.metadata)?.runtime);
-  if (!runtime || !Array.isArray(runtime.replyRefs)) return [];
-  return runtime.replyRefs.flatMap((entry: unknown): ReplyRef[] => {
-    const ref = asRecord(entry);
-    if (!ref) return [];
-    if (ref.kind === "agent" && typeof ref.threadId === "string") {
-      return [
-        {
-          kind: "agent",
-          threadId: ref.threadId,
-          title: typeof ref.title === "string" ? ref.title : "",
-        },
-      ];
-    }
-    if (
-      ref.kind === "message" &&
-      typeof ref.id === "string" &&
-      typeof ref.sequence === "number" &&
-      (ref.role === "user" || ref.role === "assistant")
-    ) {
-      return [
-        {
-          kind: "message",
-          id: ref.id,
-          sequence: ref.sequence,
-          role: ref.role,
-          preview: typeof ref.preview === "string" ? ref.preview : "",
-        },
-      ];
-    }
-    return [];
-  });
 };

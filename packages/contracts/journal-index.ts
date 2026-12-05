@@ -342,22 +342,3 @@ export const nextJournalIndex = (
   if (prior.records === records) return prior;
   return derive(prior, records) ?? build(records, prior);
 };
-
-const latest = new Map<string, JournalIndex>();
-const MAX_CACHED_CONVERSATIONS = 4;
-
-/** `nextJournalIndex` from the last index made under `key` (one conversation's window), for the few newest keys. */
-export const journalIndex = (
-  key: string,
-  records: readonly JournalRecord[],
-): JournalIndex => {
-  const next = nextJournalIndex(latest.get(key) ?? null, records);
-  latest.delete(key);
-  latest.set(key, next);
-  while (latest.size > MAX_CACHED_CONVERSATIONS) {
-    const oldest = latest.keys().next().value;
-    if (oldest === undefined) break;
-    latest.delete(oldest);
-  }
-  return next;
-};

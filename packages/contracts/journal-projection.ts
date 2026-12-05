@@ -45,7 +45,7 @@ export type JournalRowRef =
   | { kind: "agent"; threadId: string; title: string }
   | { kind: "message"; sequence: number; record: JournalMessageRecord; role: "user" | "assistant"; preview: string };
 
-export type JournalToolCall = {
+type JournalToolCall = {
   id: string;
   name: string;
   args: Record<string, unknown> | undefined;
@@ -107,7 +107,7 @@ export type JournalTurnRows = {
 const asRecord = (value: unknown): Record<string, unknown> | null =>
   value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
 
-export const journalToolCalls = (record: JournalMessageRecord): JournalToolCall[] => {
+const journalToolCalls = (record: JournalMessageRecord): JournalToolCall[] => {
   if (!Array.isArray(record.payload.content)) return [];
   const calls: JournalToolCall[] = [];
   record.payload.content.forEach((value: unknown, index: number) => {

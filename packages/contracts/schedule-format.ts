@@ -41,14 +41,6 @@ const formatClock12 = (h: number, m: number): string => {
 
 let deviceHourCycle: () => "h12" | "h23" | null = () => null;
 
-/**
- * Hermes on iOS reports only the locale's default and ignores the 24-Hour Time
- * switch.
- */
-export const setDeviceHourCycle = (read: () => "h12" | "h23" | null): void => {
-  deviceHourCycle = read;
-};
-
 const chosenHourCycle = (): "h12" | "h23" | null => {
   try {
     return deviceHourCycle();

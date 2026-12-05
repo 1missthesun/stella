@@ -52,7 +52,7 @@ export const emotePageUrl = (emote: Pick<Emote, "provider" | "id">): string =>
   emote.provider === "7tv" ? `https://7tv.app/emotes/${emote.id}` : `https://betterttv.com/emotes/${emote.id}`;
 
 /** A `:name:` shortcode as rune-kit Markdown finds them: ASCII letters, digits and `_` between two colons. */
-export const EMOTE_SHORTCODE_RE = /:([A-Za-z0-9_]{2,32}):/g;
+const EMOTE_SHORTCODE_RE = /:([A-Za-z0-9_]{2,32}):/g;
 
 /** `:catJAM:` → `catJAM`; anything else → null. */
 export const emoteShortcodeName = (value: string): string | null => {

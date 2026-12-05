@@ -27,7 +27,7 @@ export const LIGHTER_MODEL_AT_USED_SHARE = 0.85;
 /** One of a plan's spending limits, as the usage screens and notices name it. */
 export type UsageLimitKind = "rolling" | "weekly" | "monthly" | "lifetime";
 
-export type UsageLimitShare = {
+type UsageLimitShare = {
   kind: UsageLimitKind;
   /** Exact share of the limit used, 0 to 1, from real cost. */
   share: number;
@@ -53,7 +53,7 @@ const shareOf = (used: number, limit: number): number =>
   limit > 0 && Number.isFinite(used) ? Math.min(1, Math.max(0, used / limit)) : 0;
 
 /** The monthly allowance (or Free's one-time one), then the 5-hour and weekly limits. */
-export const usageLimitShares = (usage: UsageWindows): UsageLimitShare[] => {
+const usageLimitShares = (usage: UsageWindows): UsageLimitShare[] => {
   if (usage.lifetimeLimitUsd !== null) {
     return [{ kind: "lifetime", share: shareOf(usage.lifetimeUsedUsd, usage.lifetimeLimitUsd), resetsAt: null }];
   }

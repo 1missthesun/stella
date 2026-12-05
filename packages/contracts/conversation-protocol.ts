@@ -404,10 +404,6 @@ export const messageText = (payload: Record<string, unknown>): string => {
   return parts.join("\n").trim();
 };
 
-export const hasToolCalls = (payload: Record<string, unknown>): boolean =>
-  Array.isArray(payload.content) &&
-  payload.content.some((entry) => asRecord(entry)?.type === "toolCall");
-
 export const decodeServerFrame = (data: string): ServerFrame | null => {
   let parsed: unknown;
   try {

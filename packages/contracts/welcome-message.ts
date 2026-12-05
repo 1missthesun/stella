@@ -19,10 +19,8 @@ export type WelcomeMark = { version: number; guide?: InstallGuide };
 // fallback for Electron (./meet-stella-guide).
 export const MEET_STELLA_GUIDE_SLUG = "meet-stella";
 export const MEET_STELLA_GUIDE_TITLE = "Meet Stella";
-// Where a client that opens files by path (the phone) finds the guide.
-export const MEET_STELLA_GUIDE_PATH = "stella-guide:meet-stella";
 
-export const WELCOME_TEXT = [
+const WELCOME_TEXT = [
   "Hey, I'm Stella. Unlike a normal chatbot, I can actually do things on your computer and the web for you while we talk.",
   "Tell me whatever you want off your plate, or open the guide below to see what I can do.",
 ].join("\n\n");

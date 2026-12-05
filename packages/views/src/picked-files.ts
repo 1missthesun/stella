@@ -42,7 +42,7 @@ export type PickedFileReply = {
   lastModified?: number;
 };
 
-export type KeptFileReply = { src: string; name: string; type: string; size: number; width?: number; height?: number };
+type KeptFileReply = { src: string; name: string; type: string; size: number; width?: number; height?: number };
 
 const EXTRA_TYPES: Record<string, string> = {
   tsv: "text/tab-separated-values",
@@ -115,7 +115,7 @@ const ACCEPT_WORDS: Record<string, string> = {
   text: "text/*", spreadsheet: ".csv,.tsv,.xlsx,.xls", document: ".pdf,.docx,.doc,.txt,.md,.rtf",
 };
 
-export type AcceptSpec = {
+type AcceptSpec = {
   /** Patterns as browsers take them: "image/*", "text/csv", ".csv". Empty: anything. */
   patterns: string[];
   /** Only images (so phones open the photo library). */
@@ -328,7 +328,7 @@ const safeSegment = (value: string, fallback: string): string => {
 };
 
 /** A new Drive path for a file a view keeps: `Views/<view title>/<name>-<id>.<ext>`. */
-export function keptFilePath(viewTitle: string, name: string, type: string): string {
+function keptFilePath(viewTitle: string, name: string, type: string): string {
   const base = safeSegment(name.split(/[\\/]/u).pop() ?? "", "file");
   const dot = base.lastIndexOf(".");
   const stem = (dot > 0 ? base.slice(0, dot) : base).slice(0, 60) || "file";
@@ -345,7 +345,7 @@ const TYPE_EXTENSIONS: Record<string, string> = {
 export const extensionForType = (type: string): string => TYPE_EXTENSIONS[type] ?? "";
 
 /** The `src` a kept file goes by: `stella://drive/<path>`, which `<Image>` shows on the user's devices. */
-export const keptFileSrc = (drivePath: string): string => `${DRIVE_LINK_SCHEME}${drivePath.split("/").map(encodeURIComponent).join("/")}`;
+const keptFileSrc = (drivePath: string): string => `${DRIVE_LINK_SCHEME}${drivePath.split("/").map(encodeURIComponent).join("/")}`;
 
 /** The Drive path of an Image `src` in the user's Drive (`stella://drive/...`); null for any other src. */
 export function driveImagePath(src: string): string | null {

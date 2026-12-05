@@ -4,7 +4,7 @@ export const USER_ASK_KINDS = ["question", "secure_input"] as const;
 
 export type UserAskKind = (typeof USER_ASK_KINDS)[number];
 
-export const USER_ASK_STATES = [
+const USER_ASK_STATES = [
   "pending",
   "answered",
   "defaulted",

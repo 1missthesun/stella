@@ -302,39 +302,3 @@ export const relativeMarkdownImagePaths = (
   }
   return [...paths];
 };
-
-export const rewriteRelativeMarkdownImages = async (
-  markdown: string,
-  documentPath: string,
-  load: (path: string) => Promise<string | null>,
-  signal?: AbortSignal,
-): Promise<string> => {
-  const paths = [
-    ...new Set(
-      [...markdown.matchAll(MARKDOWN_IMAGE_RE)].flatMap((match) => {
-        const resolved = resolveRelativeHtmlAsset(documentPath, markdownImageRef(match[2]!));
-        return resolved ? [resolved] : [];
-      }),
-    ),
-  ].slice(0, MAX_ASSETS);
-  if (paths.length === 0) return markdown;
-  const loaded = new Map<string, string>();
-  let next = 0;
-  const worker = async () => {
-    while (next < paths.length && !signal?.aborted) {
-      const assetPath = paths[next++]!;
-      const uri = await load(assetPath).catch(() => null);
-      if (uri) loaded.set(assetPath, uri);
-    }
-  };
-  await Promise.all(Array.from({ length: CONCURRENCY }, worker));
-  if (signal?.aborted || loaded.size === 0) return markdown;
-  return markdown.replace(
-    MARKDOWN_IMAGE_RE,
-    (whole, open: string, destination: string, close: string) => {
-      const resolved = resolveRelativeHtmlAsset(documentPath, markdownImageRef(destination));
-      const uri = resolved ? loaded.get(resolved) : undefined;
-      return uri ? `${open}<${uri.replace(/[<>\n]/gu, encodeURIComponent)}>${close}` : whole;
-    },
-  );
-};

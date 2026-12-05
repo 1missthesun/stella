@@ -184,6 +184,7 @@ export type RunnerContext = {
     ) => Record<string, string>;
     setToolCallHooks: (hooks: Pick<HookEmitter, "emit"> | undefined) => void;
     releaseAgentComputerSessions: (agentId: string) => Promise<number>;
+    endAgentCodeRuntime: (agentId: string) => Promise<number>;
     browserTaskStarted: (agentId: string) => void;
     browserTaskEnded: (agentId: string, keepTabs: boolean, report?: string) => void;
     registerExtensionTools: (tools: ToolDefinition[]) => void;

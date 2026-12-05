@@ -180,6 +180,7 @@ import { moveEnds, movedAgentBrief, switchedAgentBrief, switchedBrainBrief, type
 import { fetchWithDeadline, REQUEST_BUDGET_MS, withDeadline } from "@stella/contracts/request-deadline";
 import { boundedReplay } from "../stella/doc-checkpoint.ts";
 import { applyViewRestore } from "@stella/runtime/kernel/tools/view-restore";
+import { endTaskProcesses } from "@stella/runtime/kernel/shared/task-processes";
 
 const HISTORY_PAGE = 200;
 const CLIENT_PAGE_BYTES = 2 * 1024 * 1024;
@@ -377,6 +378,8 @@ export type DesktopChatsOptions = {
   /** How an attempt of a task in a cloud-kept chat ended, for its cloud record. */
   agentRecord?(record: AgentRecord): void;
   endAgentShells?(threadId: string): Promise<number>;
+  /** The task ended: closes its code runtimes; how many closed. */
+  endAgentCodeRuntime?(threadId: string): Promise<number>;
   endedCommands?(threadId: string): Promise<string | undefined>;
   runningCommands?(threadId: string): Promise<{ id: string; command: string }[]>;
   handoffAtTokens?: number;
@@ -1203,6 +1206,28 @@ export function desktopChats(options: DesktopChatsOptions) {
     heldThreads.has(threadId) || (usageLimitPauses.get(conversationId)?.held.has(threadId) ?? false);
   const claudeCodeEngine = options.claudeCodeEngine;
   const antigravityCliEngine = options.antigravityCliEngine;
+  /**
+   * A task that finished or failed keeps nothing running here: its engine CLI, shells, background commands and code
+   * runtime close, and a later message resumes it from its saved conversation. The task's next run waits for this.
+   */
+  const taskTeardowns = new Map<string, Promise<void>>();
+  const endTaskHere = (conversationId: string, threadId: string): Promise<void> => {
+    const pending = taskTeardowns.get(threadId);
+    if (pending) return pending;
+    const teardown = (async () => {
+      for (const engine of cliEngines) engine.release(conversationId, threadId);
+      const shells = (await options.endAgentShells?.(threadId).catch(() => 0)) ?? 0;
+      const runtimes = (await options.endAgentCodeRuntime?.(threadId).catch(() => 0)) ?? 0;
+      const processes = await endTaskProcesses({ owner: threadId, stellaDataDir: options.dataDir }).catch(() => 0);
+      if (shells + runtimes + processes > 0) {
+        console.info("[agents] a task ended: closed what it left running", { threadId, shells, runtimes, processes });
+      }
+    })().finally(() => {
+      if (taskTeardowns.get(threadId) === teardown) taskTeardowns.delete(threadId);
+    });
+    taskTeardowns.set(threadId, teardown);
+    return teardown;
+  };
   const cliEngines: ClaudeCodeEngine[] = [claudeCodeEngine, antigravityCliEngine].filter(
     (engine): engine is ClaudeCodeEngine => engine !== undefined,
   );
@@ -2166,6 +2191,7 @@ export function desktopChats(options: DesktopChatsOptions) {
                 directory: directoryFor(conversationId),
                 dataDir: options.dataDir,
                 ...(options.endAgentShells ? { endAgentShells: options.endAgentShells } : {}),
+                ...(options.endAgentCodeRuntime ? { endAgentCodeRuntime: options.endAgentCodeRuntime } : {}),
                 stopAgentTurn: (threadId) => {
                   for (const engine of cliEngines) engine.stop(conversationId, threadId);
                 },
@@ -2197,6 +2223,7 @@ export function desktopChats(options: DesktopChatsOptions) {
                   if (fit.fit !== "fits") console.info("[stella-handover] task", { agentConversationId, to: model, ...fit });
                 },
                 beginAgentRun: async (run) => {
+                  await taskTeardowns.get(run.threadId);
                   if (!opened) return;
                   if (run.parentThreadId) subagentThreads.add(run.threadId);
                   if (run.parentConversationId !== opened.root.id) {
@@ -2226,9 +2253,9 @@ export function desktopChats(options: DesktopChatsOptions) {
                   ? {
                       endAgentRun: async (run, _context, end) => {
                         const outcome = agentRunOutcome(end);
-                        // A task that is done keeps no CLI process (each is ~120-220 MB); a later message resumes it.
+                        // A task that is done keeps nothing running (a CLI is ~120-400 MB, a code runtime 30-110 MB).
                         if (!end?.waiting && (end?.finished || end?.error !== undefined)) {
-                          for (const engine of cliEngines) engine.release(conversationId, run.threadId);
+                          void endTaskHere(conversationId, run.threadId);
                         }
                         agentRunEnded?.({
                           conversationId,
@@ -3761,6 +3788,9 @@ export function desktopChats(options: DesktopChatsOptions) {
       if (result.status !== "moved") await noteAgentThread(result.threadId, conversationId).catch((error: unknown) => options.report(error));
       if (result.status !== "moved") {
         const record = (await chat.harness.snapshot(StellaAgentsDoc, chat.root.id, context).catch(() => undefined))?.agents[result.threadId];
+        if (result.status === "error" || (result.status === "ok" && result.waitingFor === undefined && record?.finished === true)) {
+          void endTaskHere(conversationId, result.threadId);
+        }
         options.agentRunEnded?.({
           conversationId,
           threadId: result.threadId,

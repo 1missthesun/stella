@@ -994,6 +994,13 @@ export const createToolHost = ({
       }
       releaseShellExit(shellState, sessionId);
     },
+    endAgentCodeRuntime: (agentId: string): Promise<number> =>
+      nodeReplRegistryPromise
+        ? nodeReplRegistryPromise.then(
+            (registry) => registry.endAgent(agentId),
+            () => 0,
+          )
+        : Promise.resolve(0),
     releaseAgentComputerSessions: (agentId: string) =>
       nodeReplRegistryPromise
         ? nodeReplRegistryPromise.then(

@@ -2303,14 +2303,21 @@ class ClaudeCodeSessionRuntime {
     this.closeSession(sessionKey, session);
   }
   /**
-   * A task's run is over: closes its process unless anything of it may still be going (a turn, Claude Code's own
-   * background commands or monitors, a wake it is answering, any live child process). Those are left to the idle close,
-   * which keeps checking.
+   * The task is over (it finished or failed): its process closes now unless a turn is on it. Nothing of it may wake the
+   * task any more, so neither Claude Code's own background commands nor a wake it held keep the process: the task's
+   * commands end with it (`endTaskProcesses`), and the next message resumes the session.
    */
   releaseSession(sessionKey: string) {
     const session = this.sessions.get(sessionKey);
-    if (!session?.process || session.running || session.queue.length > 0) return;
-    void this.closeIfIdle(sessionKey, session, "finished");
+    if (!session?.process || session.running || session.queue.length > 0 || session.process.pending.length > 0) return;
+    // Its background commands end with the task: their ends wake nobody.
+    session.process.backgroundTold = true;
+    console.info("[claude-code] closed a session's process", {
+      sessionKey,
+      why: "finished",
+      idleMs: steadyNow() - session.lastUsedAt,
+    });
+    this.closeSession(sessionKey, session);
   }
   scheduleSessionCloseWhenIdle(sessionKey: string, timeoutMs: number) {
     this.clearIdleCloseTimer(sessionKey);
@@ -4459,7 +4466,7 @@ export const wakeClaudeCodeUsageLimitHolds = (select?: (sessionKey: string) => b
 export const closeClaudeCodeSessionWhenIdle = (sessionKey: string) => {
   runtime.closeSessionWhenIdle(sessionKey);
 };
-/** Closes a finished task's process now unless Claude Code still runs its own background commands, which its idle close waits out. */
+/** Closes a finished or failed task's process now, unless a turn is on it. */
 export const releaseClaudeCodeSession = (sessionKey: string) => {
   runtime.releaseSession(sessionKey);
 };

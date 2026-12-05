@@ -861,6 +861,8 @@ export const piChatsFor = (
       },
       endAgentShells: async (threadId) =>
         (await session.runnerCell.get()?.backgroundExits.endAgentSessions(threadId)) ?? 0,
+      endAgentCodeRuntime: async (threadId) =>
+        (await session.runnerCell.get()?.piTools.endAgentCodeRuntime(threadId)) ?? 0,
       endedCommands: async (threadId) => await session.runnerCell.get()?.backgroundExits.takeEnded(threadId),
       runningCommands: async (threadId) =>
         (session.runnerCell.get()?.runningTaskShells() ?? [])

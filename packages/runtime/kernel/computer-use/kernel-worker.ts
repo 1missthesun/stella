@@ -62,6 +62,11 @@ const nodeReplWorkerMain = async (
             ipcProcess.on("message", listener),
         }
       : null);
+  // A child process: its parent (Stella's runtime) going away ends it, whatever a cell left scheduled.
+  if (!workerThreads.parentPort && typeof ipcProcess.send === "function") {
+    const exitProcess = ipcProcess.exit.bind(ipcProcess);
+    ipcProcess.once("disconnect", () => exitProcess(0));
+  }
   const workerData =
     workerThreads.workerData ??
     (ipcProcess.env.STELLA_NODE_REPL_WORKER_DATA

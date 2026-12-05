@@ -52,6 +52,8 @@ const LIST_TIMEOUT_MS = 4_000;
 const EMPTY_LEDGER_KEEP_MS = 7 * 24 * 60 * 60 * 1000;
 
 const ownerName = (owner: string) => owner.replace(/[^A-Za-z0-9_.-]/g, "_");
+/** The value `STELLA_TASK_PROCESS_OWNER` holds for a task. */
+export const taskProcessOwnerName = ownerName;
 
 export const taskProcessLedgerDir = (stellaDataDir: string, owner: string) =>
   path.join(path.resolve(stellaDataDir), LEDGER_DIRECTORY, ownerName(owner));
@@ -153,7 +155,7 @@ export const recordTaskProcess = (
   return () => touch(`${pid}${END_SUFFIX}`);
 };
 
-type ProcessRow = { pid: number; ppid: number; pgid: number; startedMs: number };
+type ProcessRow = { pid: number; ppid: number; pgid: number; startedMs: number; name?: string };
 type GroupEntry = { pgid: number; startedMs: number; endedMs: number };
 
 const run = (file: string, args: string[]): Promise<string | null> =>
@@ -211,14 +213,20 @@ const listWindows = async (): Promise<ProcessRow[] | null> => {
     "-NoProfile",
     "-NonInteractive",
     "-Command",
-    "Get-CimInstance Win32_Process | ForEach-Object { \"$($_.ProcessId) $($_.ParentProcessId) $([DateTimeOffset]::new($_.CreationDate).ToUnixTimeMilliseconds())\" }",
+    "Get-CimInstance Win32_Process | ForEach-Object { \"$($_.ProcessId) $($_.ParentProcessId) $([DateTimeOffset]::new($_.CreationDate).ToUnixTimeMilliseconds()) $($_.Name)\" }",
   ]);
   if (stdout === null) return null;
   const rows: ProcessRow[] = [];
   for (const line of stdout.split(/\r?\n/)) {
-    const match = /^\s*(\d+)\s+(\d+)\s+(\d+)\s*$/.exec(line);
+    const match = /^\s*(\d+)\s+(\d+)\s+(\d+)(?:\s+(.+?))?\s*$/.exec(line);
     if (!match) continue;
-    rows.push({ pid: Number(match[1]), ppid: Number(match[2]), pgid: 0, startedMs: Number(match[3]) });
+    rows.push({
+      pid: Number(match[1]),
+      ppid: Number(match[2]),
+      pgid: 0,
+      startedMs: Number(match[3]),
+      ...(match[4] ? { name: match[4].toLowerCase() } : {}),
+    });
   }
   return rows;
 };
@@ -492,13 +500,30 @@ export const endTaskProcesses = async (args: { owner: string; stellaDataDir?: st
 };
 
 /**
+ * The console host Windows gives every console program started without a window (each claude.exe and code runtime
+ * has one for its whole life): part of the program itself, not work it started.
+ */
+const isConsoleHost = (row: ProcessRow) => row.name === "conhost.exe";
+
+/**
  * Whether `pid` still has a live child process (a command an engine CLI runs in the background, a monitor, a server it
  * started). Null when the process list can't be read.
  */
 export const hasChildProcesses = async (pid: number): Promise<boolean | null> => {
   try {
     const rows = process.platform === "win32" ? await listWindows() : await listPosix();
-    return rows === null ? null : rows.some((row) => row.ppid === pid && row.pid !== pid);
+    if (rows === null) return null;
+    // A process that is gone holds nothing; Windows keeps a dead parent's id on its orphans and reuses ids, so only
+    // children started after this process count.
+    const self = rows.find((row) => row.pid === pid);
+    if (!self) return false;
+    return rows.some(
+      (row) =>
+        row.ppid === pid &&
+        row.pid !== pid &&
+        !isConsoleHost(row) &&
+        !(Number.isFinite(self.startedMs) && Number.isFinite(row.startedMs) && row.startedMs + TIME_SLACK_MS < self.startedMs),
+    );
   } catch {
     return null;
   }

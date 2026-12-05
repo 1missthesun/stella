@@ -67,6 +67,8 @@ export type RunnerPiTools = {
   agentBrowserStarted: (agentId: string) => void;
   agentBrowserEnded: (agentId: string, keepTabs: boolean, report?: string) => void;
   releaseAgentComputerUse: (agentId: string) => Promise<void>;
+  /** The task ended: closes its code runtimes. How many closed. */
+  endAgentCodeRuntime: (agentId: string) => Promise<number>;
   cliBridgeSocketPath?: string;
 };
 
@@ -167,6 +169,7 @@ export const createRunnerPiTools = (context: RunnerContext): RunnerPiTools => {
     releaseAgentComputerUse: async (agentId) => {
       await context.toolHost.releaseAgentComputerSessions(agentId);
     },
+    endAgentCodeRuntime: async (agentId) => await context.toolHost.endAgentCodeRuntime(agentId),
     specs: (agentType) => {
       const entry = getCachedOffered(agentType, false);
       if (entry.specs) return entry.specs;

@@ -41,6 +41,7 @@ import {
   type ToolUpdateCallback,
 } from "../tools/types.js";
 import { isolateToolProcessLaunch } from "../tools/process-isolation.js";
+import { recordTaskProcess, TASK_PROCESS_OWNER_ENV, taskProcessOwnerName } from "../shared/task-processes.js";
 import { resolveToolProcessIdentity } from "../tools/shell.js";
 import { toolStateEnvironment } from "@stella/contracts/cloud-tool-home";
 import { acquireAbortLatch } from "../agent-core/abort-bridge.js";
@@ -167,6 +168,12 @@ const DEFAULT_COMMAND_TIMEOUT_MS = 30_000;
 /** Code mode: a cell waits this long before handing back, longer than `sh`'s own 2-minute foreground wait. */
 const CODE_MODE_CELL_YIELD_MS = 150_000;
 const DEFAULT_IDLE_TIMEOUT_MS = 4 * 60 * 60_000;
+/**
+ * A task's code runtime closes after this long with no cell (it waits on a helper, a schedule or a reply); its next
+ * cell starts a new one in about a tenth of a second, told that earlier bindings are gone. A running cell or code job
+ * keeps it. When the task ends (finished, failed or stopped) its runtime closes at once (`endAgent`).
+ */
+const TASK_IDLE_TIMEOUT_MS = 30 * 60_000;
 const DEFAULT_KERNEL_DISPOSE_TIMEOUT_MS = 10_000;
 const DEFAULT_COMPLETED_CELL_RETENTION_MS = 5 * 60_000;
 const DEFAULT_MAX_RETAINED_CELLS = 128;
@@ -872,10 +879,22 @@ export type NodeReplProcessIsolation = Readonly<{
   stateRoot?: string;
 }>;
 
+/**
+ * Who a code runtime process belongs to, so a leftover one can always be attributed: `label` goes on its command line
+ * (`--stella-code-runtime=task-<thread>` or the chat's session id), and a task's runtime also carries the task's
+ * process owner, which ends it with the task's other processes.
+ */
+export type NodeReplProcessOwner = Readonly<{
+  label: string;
+  taskOwner?: string;
+  stellaDataDir?: string;
+}>;
+
 type ExternalNodeReplTransportOptions = Readonly<{
   env?: NodeJS.ProcessEnv;
   spawnProcess?: typeof spawn;
   isolation?: NodeReplProcessIsolation;
+  owner?: NodeReplProcessOwner;
 }>;
 
 const isolatedNodeReplEnvironment = (
@@ -903,19 +922,24 @@ export const createExternalNodeReplTransport = (
   const env = options.env ?? process.env;
   const executable = nodeReplExecutable(env);
   const isolation = options.isolation;
+  const owner = options.owner;
+  const commandArgs = owner
+    ? ["-", `--stella-code-runtime=${owner.label.replace(/[^\w.:-]/g, "_").slice(0, 120)}`]
+    : ["-"];
   const launch = isolation
     ? isolateToolProcessLaunch({
         command: executable,
-        commandArgs: ["-"],
+        commandArgs,
         identity: isolation.identity,
       })
-    : { command: executable, args: ["-"] };
+    : { command: executable, args: commandArgs };
   const child = (options.spawnProcess ?? spawn)(launch.command, launch.args, {
     env: {
       ...(isolation ? isolatedNodeReplEnvironment(isolation) : env),
       ...(nodeReplChildUsesElectronRuntime(env)
         ? { ELECTRON_RUN_AS_NODE: "1" }
         : {}),
+      ...(owner?.taskOwner ? { [TASK_PROCESS_OWNER_ENV]: taskProcessOwnerName(owner.taskOwner) } : {}),
       STELLA_NODE_REPL_WORKER_DATA: JSON.stringify(workerData),
     },
     ...(isolation ? { cwd: isolation.cwd } : {}),
@@ -938,6 +962,11 @@ export const createExternalNodeReplTransport = (
 
   child.on("error", forwardError);
   child.stdin?.on("error", forwardError);
+  // Windows hides every process's environment: the task's ledger is what names and ends its runtime there.
+  if (owner?.taskOwner && process.platform === "win32") {
+    const ended = recordTaskProcess({ [TASK_PROCESS_OWNER_ENV]: owner.taskOwner }, child.pid, owner.stellaDataDir);
+    child.once("exit", ended);
+  }
   try {
     if (!child.stdin) {
       forwardError(new Error("Code worker child stdin is unavailable."));
@@ -989,15 +1018,15 @@ const createNodeReplTransport = (
   workerData: NodeReplWorkerData,
   name: string,
   isolation?: NodeReplProcessIsolation,
+  owner?: NodeReplProcessOwner,
 ): NodeReplTransport => {
   if (!isolation && !isBunNodeReplRuntime()) {
     return new Worker(source, { eval: true, workerData, name });
   }
-  return createExternalNodeReplTransport(
-    source,
-    workerData,
-    isolation ? { isolation } : {},
-  );
+  return createExternalNodeReplTransport(source, workerData, {
+    ...(isolation ? { isolation } : {}),
+    ...(owner ? { owner } : {}),
+  });
 };
 
 class NodeReplKernel {
@@ -1039,6 +1068,10 @@ class NodeReplKernel {
   private closePromise?: Promise<void>;
   private readonly workingDirectory: string;
   readonly generationStartedAt = Date.now();
+  /** How long it may sit with no cell before it closes. */
+  readonly idleTimeoutMs: number;
+  /** Told once, with the first cell's result: why an earlier runtime of this owner is gone. */
+  private notice?: string;
 
   private get sky(): SkyClient {
     return (this.skyInstance ??= this.createSky());
@@ -1089,9 +1122,13 @@ class NodeReplKernel {
       browserSessionId: string;
       generation: number;
       onIdle: (kernel: NodeReplKernel) => void;
+      owner?: NodeReplProcessOwner;
+      notice?: string;
     },
   ) {
     this.onTerminated = options.onIdle;
+    this.idleTimeoutMs = options.idleTimeoutMs;
+    if (options.notice) this.notice = options.notice;
     this.requestBrowserExtensionConnect =
       options.requestBrowserExtensionConnect;
     this.executeTool = options.executeTool;
@@ -1161,6 +1198,7 @@ class NodeReplKernel {
               : {}),
           }
         : undefined,
+      options.owner,
     );
     this.worker.on("message", (message: unknown) =>
       this.handleMessage(message),
@@ -1380,11 +1418,17 @@ class NodeReplKernel {
     return task;
   }
 
+  /** It sat with no cell for its idle time: its owner's next runtime says so. */
+  idleClosed = false;
+
   private scheduleIdle(
     timeoutMs: number,
     onIdle: (kernel: NodeReplKernel) => void,
   ) {
-    this.cancelIdleTimer = forkCancelableTimeout(timeoutMs, () => onIdle(this));
+    this.cancelIdleTimer = forkCancelableTimeout(timeoutMs, () => {
+      this.idleClosed = true;
+      onIdle(this);
+    });
   }
 
   private evaluate(
@@ -3400,6 +3444,10 @@ class NodeReplKernel {
       (activity.terminalLifecycle || Boolean(activity.presentationAction));
     if (needsPresentation) active.cancelTimeout();
     const content: NodeReplContentItem[] = [...(workerContent ?? [])];
+    if (this.notice) {
+      content.push({ type: "text", text: this.notice });
+      this.notice = undefined;
+    }
     if (!error) {
       for (const attachment of activity.screenshotAttachments) {
         content.push({
@@ -3721,6 +3769,8 @@ export class NodeReplKernelRegistry {
   private readonly runningCellByOwner = new Map<string, string>();
   private readonly nativeUseEpochs = new Map<string, number>();
   private readonly sessionIdsByAgent = new Map<string, Set<string>>();
+  /** Per owner whose runtime closed by itself (idle) or with its task: told with the next runtime's first cell. */
+  private readonly closedNotices = new Map<string, string>();
   private cancelCellCleanup?: () => void;
   private scheduledCellCleanupAt?: number;
   private cellCleanupEpoch = 0;
@@ -4310,6 +4360,12 @@ export class NodeReplKernelRegistry {
       });
       const processIdentity = resolveToolProcessIdentity(context);
       const toolStateRoot = context.toolStateRoot?.trim();
+      const taskAgentId =
+        context.agentId && context.agentType !== AGENT_IDS.ORCHESTRATOR
+          ? context.agentId
+          : undefined;
+      const notice = this.closedNotices.get(id);
+      this.closedNotices.delete(id);
       const generation = (this.generations.get(id) ?? 0) + 1;
       this.generations.set(id, generation);
       try {
@@ -4345,9 +4401,17 @@ export class NodeReplKernelRegistry {
           generation,
           evalTimeoutMs: this.evalTimeoutMs,
           commandTimeoutMs: this.commandTimeoutMs,
-          idleTimeoutMs: this.idleTimeoutMs,
+          idleTimeoutMs: taskAgentId
+            ? Math.min(this.idleTimeoutMs, TASK_IDLE_TIMEOUT_MS)
+            : this.idleTimeoutMs,
           toolDrainTimeoutMs: this.toolDrainTimeoutMs,
           onIdle: (candidate) => void this.disposeKernel(id, candidate),
+          owner: {
+            label: id,
+            ...(taskAgentId ? { taskOwner: taskAgentId } : {}),
+            ...(context.stellaDataDir ? { stellaDataDir: context.stellaDataDir } : {}),
+          },
+          ...(notice ? { notice } : {}),
         });
       } catch (error) {
         void browser.release().catch(() => undefined);
@@ -4406,7 +4470,7 @@ export class NodeReplKernelRegistry {
         options,
         {
           evalTimeoutMs: this.evalTimeoutMs,
-          idleTimeoutMs: this.idleTimeoutMs,
+          idleTimeoutMs: kernel.idleTimeoutMs,
         },
         (candidate) => void this.disposeKernel(id, candidate),
       );
@@ -4657,6 +4721,30 @@ export class NodeReplKernelRegistry {
     return await kernel.fillSecureField(context, target);
   }
 
+  /**
+   * The task ended (finished, failed or stopped): closes every code runtime it has, its current one and any still
+   * running a code job, which ends as stopped with the task. Returns how many closed. Its next cell (a later message
+   * resumes the task) starts a new runtime and is told earlier bindings are gone.
+   */
+  async endAgent(agentId: string): Promise<number> {
+    const owners = new Set(this.sessionIdsByAgent.get(agentId) ?? []);
+    this.sessionIdsByAgent.delete(agentId);
+    const targets: Array<[string, NodeReplKernel]> = [];
+    for (const [id, kernel] of this.kernels) if (owners.has(id)) targets.push([id, kernel]);
+    for (const kernel of this.detachedKernels) if (owners.has(kernel.id)) targets.push([kernel.id, kernel]);
+    for (const job of this.jobs.values()) {
+      if (job.agentId === agentId && !job.exit) job.stoppedWithTask = true;
+    }
+    for (const [id] of targets) {
+      this.closedNotices.set(
+        id,
+        "[This code runtime is new: the previous one closed when your task last ended, so earlier bindings are gone.]",
+      );
+    }
+    await Promise.all(targets.map(([id, kernel]) => this.disposeKernel(id, kernel)));
+    return targets.length;
+  }
+
   async releaseAgentNativeSessions(agentId: string): Promise<number> {
     const ids = [...(this.sessionIdsByAgent.get(agentId) ?? [])];
     this.sessionIdsByAgent.delete(agentId);
@@ -4686,6 +4774,12 @@ export class NodeReplKernelRegistry {
   }
 
   private disposeKernel(id: string, kernel: NodeReplKernel): Promise<void> {
+    if (kernel.idleClosed && this.kernels.get(id) === kernel) {
+      this.closedNotices.set(
+        id,
+        `[This code runtime is new: the previous one closed after ${Math.round(kernel.idleTimeoutMs / 60_000)} minutes with no cell, so earlier bindings are gone.]`,
+      );
+    }
     this.detachedKernels.delete(kernel);
     const kernelClose = kernel.close();
     let sessionCleanup = Promise.resolve();

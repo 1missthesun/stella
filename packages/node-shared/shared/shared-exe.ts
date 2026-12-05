@@ -140,12 +140,62 @@ const engineLives = (marker: string): boolean => {
   }
 };
 
+type Kernel32 = {
+  OpenProcess: (access: number, inherit: number, pid: number) => unknown;
+  QueryFullProcessImageNameW: (process: unknown, flags: number, name: unknown, size: unknown) => number;
+  CloseHandle: (handle: unknown) => number;
+};
+let kernel32: { symbols: Kernel32; ptr: (value: ArrayBufferView) => unknown } | null | undefined;
+
+/**
+ * Windows: the image file name process `pid` runs, from the kernel (no `tasklist` child: a host
+ * reads its markers on its boot path, where a child process costs 100-200 ms). `undefined` when
+ * the process can't be opened (gone, or not this user's), null when the API isn't there (not Bun).
+ */
+const windowsImageName = (pid: number): string | null | undefined => {
+  if (kernel32 === undefined) {
+    try {
+      // bun:ffi only here: this module otherwise loads with Node built-ins alone.
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const ffi = require("bun:ffi") as typeof import("bun:ffi");
+      const lib = ffi.dlopen("kernel32.dll", {
+        OpenProcess: { args: [ffi.FFIType.u32, ffi.FFIType.i32, ffi.FFIType.u32], returns: ffi.FFIType.ptr },
+        QueryFullProcessImageNameW: { args: [ffi.FFIType.ptr, ffi.FFIType.u32, ffi.FFIType.ptr, ffi.FFIType.ptr], returns: ffi.FFIType.i32 },
+        CloseHandle: { args: [ffi.FFIType.ptr], returns: ffi.FFIType.i32 },
+      });
+      kernel32 = { symbols: lib.symbols as unknown as Kernel32, ptr: ffi.ptr as (value: ArrayBufferView) => unknown };
+    } catch {
+      kernel32 = null;
+    }
+  }
+  if (!kernel32) return null;
+  const PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
+  const handle = kernel32.symbols.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+  if (!handle) return undefined;
+  try {
+    const name = new Uint16Array(1024);
+    const size = new Uint32Array([name.length]);
+    if (!kernel32.symbols.QueryFullProcessImageNameW(handle, 0, kernel32.ptr(name), kernel32.ptr(size))) return null;
+    return path.win32.basename(String.fromCharCode(...name.subarray(0, size[0])));
+  } finally {
+    kernel32.symbols.CloseHandle(handle);
+  }
+};
+
 /**
  * Whether process `pid` runs `file`, by its image (a crashed host's pid may be reused): Linux reads
- * /proc, macOS and Windows ask `ps` and `tasklist` (markers are few and read only by builds and
+ * /proc, Windows asks the kernel, macOS asks `ps` (markers are few and read only by builds and
  * worker starts). When the image can't be read, a live pid counts.
  */
 const pidRuns = (pid: number, file: string): boolean => {
+  if (process.platform === "win32") {
+    const image = windowsImageName(pid);
+    if (typeof image === "string") return image.toLowerCase() === file.toLowerCase();
+    if (image === undefined) {
+      // Not openable: gone, or another user's process (which is no host of this user's).
+      return false;
+    }
+  }
   if (process.platform === "linux") {
     try {
       return path.basename(readlinkSync(`/proc/${pid}/exe`).replace(/ \(deleted\)$/, "")) === file;

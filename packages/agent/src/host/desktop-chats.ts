@@ -153,6 +153,8 @@ import {
 } from "@stella/contracts/turn-plane/pi-brain";
 import type { LiveProviderModel } from "@stella/contracts/provider-live-models";
 import { journalMirror, journalTurnGate, placedTaskGate, type DesktopJournal, type JournalMirror } from "./desktop-journal.ts";
+import { createStellaUpdateNotes } from "./stella-update-notes.ts";
+import { STELLA_UPDATE_NEWS_MS, STELLA_UPDATES_NOTED_FILE } from "@stella/contracts/stella-updates";
 import { StellaAgentDoc } from "../stella/agent-doc.ts";
 import { localLogMirror, type DesktopLocalLog, type LocalLogMirror } from "./desktop-local-log.ts";
 import { desktopGatewayAccess, resolveStellaModels } from "./desktop-gateway.ts";
@@ -3019,20 +3021,32 @@ export function desktopChats(options: DesktopChatsOptions) {
   };
 
   const presence = desktopPresenceSource(options.siteAuth, options.account ? () => options.account!() : undefined);
+  const stellaUpdates = createStellaUpdateNotes({
+    dataDir: options.dataDir,
+    computer: () => ({ name: options.computerName ?? "this computer", ...(options.deviceId ? { deviceId: options.deviceId } : {}) }),
+    report: options.report,
+  });
 
   /**
    * `content` with the hidden date-and-time line added when the last one Stella saw is five or more minutes old,
    * and, for a turn the user didn't start (`background`), how long they've been away when they are.
    */
   const withClockStamp = async (root: Conversation, content: UserInput, timezone?: string, background = false): Promise<UserInput> => {
-    const [stamp, away] = await Promise.all([
+    const [stamp, away, updates] = await Promise.all([
       clockStamp(root, Date.now(), timezone, context).catch((error: unknown) => {
         options.report(error);
         return undefined;
       }),
       background ? presence().then((current) => presenceAwayLine(current, Date.now()), () => undefined) : undefined,
+      // Stella changed on this computer since this conversation last heard: it learns with this message, once.
+      stellaUpdates.forInput(root, context).catch((error: unknown) => {
+        options.report(error);
+        return [];
+      }),
     ]);
-    const facts = [stamp, away ? wrapSystemReminder(away) : undefined].filter((text): text is string => text !== undefined);
+    const facts = [stamp, ...updates.map(wrapSystemReminder), away ? wrapSystemReminder(away) : undefined].filter(
+      (text): text is string => text !== undefined,
+    );
     if (facts.length === 0) return content;
     const hidden = facts.map((text): TextContent & { stella: { hidden: true } } => ({ type: "text", text, stella: { hidden: true } }));
     return typeof content === "string" ? [{ type: "text", text: content }, ...hidden] : [...content, ...hidden];
@@ -3942,6 +3956,73 @@ export function desktopChats(options: DesktopChatsOptions) {
         if (agents.length > 0) resumed.push({ conversationId, agents });
       }
       return resumed;
+    },
+    /**
+     * Stella's updates on this computer, for the account's conversations whose turns run elsewhere (the cloud or
+     * another computer): a hidden note in each, which its next turn reads with whatever message starts it. One whose
+     * turns run here gets it with its next input instead (`withClockStamp`). False when one couldn't be told yet.
+     */
+    async noteStellaUpdates(): Promise<boolean> {
+      const updates = await stellaUpdates.news();
+      const account = options.account?.() ?? null;
+      if (updates.length === 0 || !account) return true;
+      const notedFile = path.join(options.dataDir, "state", STELLA_UPDATES_NOTED_FILE);
+      const saved = await readFile(notedFile, "utf8").then(
+        (text) => JSON.parse(text) as unknown,
+        () => undefined,
+      );
+      const noted = new Map<string, Set<string>>(
+        updates.map((update) => {
+          const list = saved && typeof saved === "object" ? (saved as Record<string, unknown>)[update.id] : undefined;
+          return [update.id, new Set(Array.isArray(list) ? list.filter((id): id is string => typeof id === "string") : [])];
+        }),
+      );
+      let complete = true;
+      let changed = false;
+      const owned = Object.entries(await ownerIndex())
+        .filter(([conversationId, owner]) => owner.owner === account && !conversationId.startsWith("local_"))
+        .map(([conversationId]) => conversationId);
+      for (const conversationId of owned) {
+        const due = updates.filter((update) => !noted.get(update.id)?.has(conversationId));
+        if (due.length === 0) continue;
+        // Only conversations still in use here: one untouched for as long as an update stays news isn't told.
+        const touched = await stat(path.join(directory, `${conversationId}.sqlite`)).then((info) => info.mtimeMs, () => 0);
+        if (Date.now() - touched > STELLA_UPDATE_NEWS_MS) continue;
+        // Turns that run here: the next input carries it. Unknown (the cloud didn't answer): asked again later.
+        if (!(await brainHost(conversationId))) continue;
+        const journal = options.journal?.(conversationId);
+        if (!journal?.appendNote) continue;
+        // Told already (an input while its turns ran here), or begun after: read from the conversation as synced here.
+        const chat = await open(conversationId);
+        await caughtUp(chat);
+        const untold = new Set((await stellaUpdates.untoldIn(chat.root, due, context)).map((update) => update.id));
+        for (const update of due) {
+          if (!untold.has(update.id)) {
+            noted.get(update.id)!.add(conversationId);
+            changed = true;
+            continue;
+          }
+          const text = await stellaUpdates.noteText(update);
+          try {
+            await journal.appendNote({
+              appendId: `stella-updated-${update.id}`,
+              payloadJson: JSON.stringify({ role: "user", content: [{ type: "text", text }], timestamp: update.at }),
+            });
+            noted.get(update.id)!.add(conversationId);
+            changed = true;
+          } catch (error) {
+            complete = false;
+            options.report(error);
+          }
+        }
+      }
+      if (changed) {
+        await mkdir(path.dirname(notedFile), { recursive: true });
+        const text = JSON.stringify(Object.fromEntries([...noted].map(([id, ids]) => [id, [...ids]])));
+        await writeFile(`${notedFile}.tmp`, text);
+        await rename(`${notedFile}.tmp`, notedFile);
+      }
+      return complete;
     },
     async noteRestart(resumed: readonly ResumedChat[], computer: { name: string; deviceId?: string }, at: number): Promise<void> {
       for (const { conversationId, agents } of resumed) {

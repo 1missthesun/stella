@@ -3,7 +3,8 @@ import { parseHandoffTokens } from "@stella/contracts/context-handoff";
 import { REQUEST_BUDGET_MS } from "@stella/contracts/request-deadline";
 import { AGENT_REPORT_MAX_CHARS } from "@stella/contracts/backend/agent-reports";
 import { AGENT_STOPPED_REASON, isAgentStopReason } from "@stella/contracts/agent-status";
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { STELLA_UPDATES_FILE } from "@stella/contracts/stella-updates";
 import os from "node:os";
 import path from "node:path";
 import type { PiChatAgent, PiChatRequest, PiChatUsageRequest, PiJournalRequest } from "@stella/contracts/pi-chat";
@@ -328,6 +329,7 @@ export const piChatsReplying = async (session: OpenSession): Promise<boolean> =>
   (await loadedBySession.get(session)?.replying().catch(() => false)) ?? false;
 
 export const closePiChats = async (session: OpenSession): Promise<void> => {
+  stopStellaUpdateWatch(session);
   const chats = chatsBySession.get(session);
   chatsBySession.delete(session);
   loadedBySession.delete(session);
@@ -557,6 +559,7 @@ export const trackTaskShells = (
 };
 
 export const quitPiChats = async (session: OpenSession, stop: () => Promise<unknown> | undefined): Promise<void> => {
+  stopStellaUpdateWatch(session);
   markClaudeCodeQuitting();
   quittingSessions.add(session);
   try {
@@ -966,6 +969,60 @@ export const resumePiChats = async (
 };
 
 const RESTART_NOTE_WAIT_MS = 60_000;
+
+const STELLA_UPDATES_CHECK_MS = 15_000;
+/** Asked again this often while an update is news, for conversations whose turns moved elsewhere since. */
+const STELLA_UPDATES_RECHECK_MS = 5 * 60_000;
+const stellaUpdateWatches = new WeakMap<OpenSession, { cancel(): void }>();
+
+const stopStellaUpdateWatch = (session: OpenSession) => {
+  stellaUpdateWatches.get(session)?.cancel();
+  stellaUpdateWatches.delete(session);
+};
+
+/**
+ * Stella's updates on this computer (recorded by the host in `<data>/state/stella-updates.json`) reach the account's
+ * conversations whose turns run elsewhere as a hidden note: checked at start and whenever the record changes. Those
+ * whose turns run here get theirs with their next input, signed in or not.
+ */
+export const watchStellaUpdates = (session: OpenSession, hostBus: HostBus.Interface): void => {
+  if (stellaUpdateWatches.has(session)) return;
+  const file = path.join(session.config.get().stellaDataDirPath, "state", STELLA_UPDATES_FILE);
+  let told = "";
+  let toldAt = 0;
+  let timer: { cancel(): void } | undefined;
+  let stopped = false;
+  const check = async () => {
+    let signature: string;
+    try {
+      const info = statSync(file);
+      signature = `${info.mtimeMs}:${info.size}`;
+    } catch {
+      return;
+    }
+    if (signature === told && steadyNow() - toldAt < STELLA_UPDATES_RECHECK_MS) return;
+    if (!session.runnerCell.get()?.getStellaSiteAuth()) return;
+    const complete = await (await piChatsFor(session, hostBus)).noteStellaUpdates();
+    told = complete ? signature : "";
+    toldAt = steadyNow();
+  };
+  const next = (delayMs: number) => {
+    timer = forkDelayed(delayMs, () => {
+      void check()
+        .catch((error: unknown) => console.warn("[pi-chat] noting Stella's updates failed", error))
+        .finally(() => {
+          if (!stopped) next(STELLA_UPDATES_CHECK_MS);
+        });
+    });
+  };
+  stellaUpdateWatches.set(session, {
+    cancel: () => {
+      stopped = true;
+      timer?.cancel();
+    },
+  });
+  next(0);
+};
 const SIGN_IN_WAIT_MS = 10 * 60_000;
 
 const signedIn = async (session: OpenSession, maxMs: number): Promise<void> => {

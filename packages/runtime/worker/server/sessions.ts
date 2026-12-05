@@ -531,6 +531,7 @@ export const make = (deps: {
                 );
               });
               if (builtRunner && currentSession === session) {
+                piChats.watchStellaUpdates(session, hostBus);
                 void piChats
                   .resumePiChats(session, hostBus)
                   .catch((error) => {

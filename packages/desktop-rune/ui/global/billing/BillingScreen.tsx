@@ -1,5 +1,4 @@
 import { getBillingReturnUrl } from "@/global/billing/billing-return-url";
-import { Ink, Input, T, TextScope, tx, useInk, useTextBase } from "../../kit/compat";
 import { Button, Segmented } from "../../kit";
 import { useBillingScreen } from "./BillingScreen.styles";
 import { mixOklch, useTokens, type Style } from "../../theme";
@@ -112,23 +111,13 @@ export const planIncludesLines = (plan: BillingPlan, t: Translate): string[] => 
 
 type Layout = { narrow: boolean };
 
-function Inherit({ size, color, children }: { size?: number; color?: string; children: ReactNode }) {
-  const base = useTextBase();
-  const ink = useInk();
-  return (
-    <TextScope base={size === undefined ? base : { ...base, size }}>
-      <Ink.Provider value={color ?? ink}>{children}</Ink.Provider>
-    </TextScope>
-  );
-}
-
 function Row({ label, hint, children }: { label: string; hint?: ReactNode; children: ReactNode }) {
   const s = useBillingScreen();
   return (
     <row {...s.billingRow}>
       <col {...s.billingRowText}>
-        <T {...s.billingRowLabel}>{label}</T>
-        {hint ? <T {...s.billingRowHint}>{hint}</T> : null}
+        <text {...s.billingRowLabel}>{label}</text>
+        {hint ? <text {...s.billingRowHint}>{hint}</text> : null}
       </col>
       <row {...s.billingRowControl}>{children}</row>
     </row>
@@ -184,8 +173,8 @@ function Section({ id, title, lede, first = false, children, ...style }: { id?: 
     <col {...s.billingSection} {...style} {...(first ? s.billingSectionFirst : null)} id={id}>
       {title ? (
         <col {...s.billingSectionHead}>
-          <T role="heading" {...s.billingSectionTitle}>{title}</T>
-          {lede ? <T {...s.billingSectionLede}>{lede}</T> : null}
+          <text role="heading" {...s.billingSectionTitle}>{title}</text>
+          {lede ? <text {...s.billingSectionLede}>{lede}</text> : null}
         </col>
       ) : null}
       {children}
@@ -277,15 +266,15 @@ export function BillingPanel() {
   if (!hasConnectedAccount) {
     return (
       <col {...s.billingPanel} onLayout={measure}>
-        <Inherit size={s.billingPanelText.size} color={s.billingPanelText.color}>
+        <>
           <col {...s.billingEmpty} role="status">
-            <T {...s.billingEmptyTitle}>{t("billing.v3.signIn.title")}</T>
-            <T {...s.billingEmptyBody}>{t("billing.v3.signIn.body")}</T>
+            <text {...s.billingEmptyTitle}>{t("billing.v3.signIn.title")}</text>
+            <text {...s.billingEmptyBody}>{t("billing.v3.signIn.body")}</text>
             <Button variant="primary" size="lg" onPress={openSignInDialog}>
               {t("common.signIn")}
             </Button>
           </col>
-        </Inherit>
+        </>
       </col>
     );
   }
@@ -297,21 +286,21 @@ export function BillingPanel() {
 
   return (
     <col {...s.billingPanel} onLayout={measure}>
-      <Inherit size={s.billingPanelText.size} color={s.billingPanelText.color}>
+      <>
         {error ? (
-          <T {...s.billingBanner} {...s.billingBannerError} role="alert">
+          <text {...s.billingBanner} {...s.billingBannerError} role="alert">
             {error}
-          </T>
+          </text>
         ) : null}
         {notice ? (
-          <T {...s.billingBanner} role="status">
+          <text {...s.billingBanner} role="status">
             {notice}
-          </T>
+          </text>
         ) : null}
         <UsageSection status={status} plan={plan} now={now} f={f} t={t} busy={busy} layout={layout} onCheckout={checkout} onPortal={portal} />
         <PlanSection status={status} plan={plan} f={f} t={t} busy={busy} layout={layout} first={!usageShown} onCheckout={checkout} onPortal={portal} />
         <CreditSection status={status} f={f} t={t} busy={busy} layout={layout} onBuy={buyCredit} />
-      </Inherit>
+      </>
     </col>
   );
 }
@@ -321,10 +310,10 @@ function UsageWindow({ label, used, limit, resetsAt, f, t, resets }: { label: st
   return (
     <col {...s.billingWindow}>
       <row {...s.billingWindowHead}>
-        <T {...s.billingWindowLabel}>{label}</T>
+        <text {...s.billingWindowLabel}>{label}</text>
         <row {...s.billingWindowMeta}>
-          <T {...s.billingWindowMetaText}>{t("billing.v3.usage.percentUsed", { percent: f.percent(used, limit) })}</T>
-          <T {...s.billingWindowMetaText} {...s.billingMuted}>{used > 0 ? resets(resetsAt) : t("billing.v3.usage.startsNext")}</T>
+          <text {...s.billingWindowMetaText}>{t("billing.v3.usage.percentUsed", { percent: f.percent(used, limit) })}</text>
+          <text {...s.billingWindowMetaText} {...s.billingMuted}>{used > 0 ? resets(resetsAt) : t("billing.v3.usage.startsNext")}</text>
         </row>
       </row>
       <MeterTrack compact label={label} used={used} limit={limit} />
@@ -380,15 +369,15 @@ function UsageSection({
     <col {...s.billingSection} {...s.billingSectionFirst} {...s.billingSectionUsage}>
       <row {...s.billingUsageHeader}>
         <row {...s.billingUsageIdentity}>
-          <T role="heading" {...s.billingUsageTitle}>Stella {def.label}</T>
+          <text role="heading" {...s.billingUsageTitle}>Stella {def.label}</text>
           <row {...s.billingUsageSummary}>
-            <T {...s.billingUsagePct}>{f.percent(mainUsed, mainLimit)}</T>
-            <T {...s.billingUsageSummaryText} {...s.billingMuted}>
+            <text {...s.billingUsagePct}>{f.percent(mainUsed, mainLimit)}</text>
+            <text {...s.billingUsageSummaryText} {...s.billingMuted}>
               {oneTime ? t("billing.v3.usage.usedOneTime") : t("billing.v3.usage.usedMonth")}
-            </T>
+            </text>
           </row>
         </row>
-        {resetText ? <T {...s.billingUsageReset}>{resetText}</T> : null}
+        {resetText ? <text {...s.billingUsageReset}>{resetText}</text> : null}
       </row>
 
       <MeterTrack label={t("billing.v3.usage.title")} used={mainUsed} limit={mainLimit} reserved={reserved} />
@@ -397,11 +386,11 @@ function UsageSection({
         <row {...s.billingMeterCaption}>
           <row {...s.billingLegend}>
             <row {...s.billingLegendSwatch} {...s.billingLegendUsed} />
-            <T {...s.billingLegendText}>{t("billing.v3.usage.used")}</T>
+            <text {...s.billingLegendText}>{t("billing.v3.usage.used")}</text>
             <row {...s.billingLegendSwatch} {...s.billingLegendHeld}>
               <HeldStripes band={2} size={8} />
             </row>
-            <T {...s.billingLegendText}>{t("billing.v3.usage.held")}</T>
+            <text {...s.billingLegendText}>{t("billing.v3.usage.held")}</text>
           </row>
         </row>
       ) : null}
@@ -409,7 +398,7 @@ function UsageSection({
       {lighterText ? (
         <row {...s.billingCallout} role="status">
           <col {...s.billingCalloutText}>
-            <T {...s.billingCalloutBody}>{lighterText}</T>
+            <text {...s.billingCalloutBody}>{lighterText}</text>
           </col>
         </row>
       ) : null}
@@ -417,8 +406,8 @@ function UsageSection({
       {blocked ? (
         <row {...s.billingCallout} role="status">
           <col {...s.billingCalloutText}>
-            <T {...s.billingCalloutTitle}>{oneTime ? t("billing.v3.usage.freeOutTitle") : (out?.title ?? t("billing.v3.usage.outTitle"))}</T>
-            <T {...s.billingCalloutBody}>
+            <text {...s.billingCalloutTitle}>{oneTime ? t("billing.v3.usage.freeOutTitle") : (out?.title ?? t("billing.v3.usage.outTitle"))}</text>
+            <text {...s.billingCalloutBody}>
               {oneTime
                 ? connectPlanOfferEnabled()
                   ? connectPlanCopy("allowance").description
@@ -426,7 +415,7 @@ function UsageSection({
                 : resumesAt
                   ? t("billing.v3.usage.outBody", { date: f.when(resumesAt, now) })
                   : t("billing.v3.usage.outBodyNoDate")}
-            </T>
+            </text>
           </col>
           <row {...s.billingCalloutActions}>
             {next ? (
@@ -449,8 +438,8 @@ function UsageSection({
       ) : resumesAt !== null && credit > 0 ? (
         <row {...s.billingCallout} role="status">
           <col {...s.billingCalloutText}>
-            <T {...s.billingCalloutTitle}>{t("billing.v3.usage.creditTitle")}</T>
-            <T {...s.billingCalloutBody}>{t("billing.v3.usage.creditBody", { date: f.when(resumesAt, now) })}</T>
+            <text {...s.billingCalloutTitle}>{t("billing.v3.usage.creditTitle")}</text>
+            <text {...s.billingCalloutBody}>{t("billing.v3.usage.creditBody", { date: f.when(resumesAt, now) })}</text>
           </col>
         </row>
       ) : null}
@@ -531,13 +520,13 @@ function PlanSection({
               pr={column === cols - 1 ? 0 : s.billingPlan.px}
             >
               <row {...s.billingPlanTop}>
-                <T {...s.billingPlanName}>{def.label}</T>
-                {recommended ? <T {...s.billingPlanTag}>{t("billing.v3.plan.recommended")}</T> : null}
+                <text {...s.billingPlanName}>{def.label}</text>
+                {recommended ? <text {...s.billingPlanTag}>{t("billing.v3.plan.recommended")}</text> : null}
               </row>
-              <T {...s.billingPlanTagline}>{planTagline(id, t)}</T>
+              <text {...s.billingPlanTagline}>{planTagline(id, t)}</text>
               <row {...s.billingPlanPrice}>
-                <T {...s.billingPlanAmount}>{f.amount(def.monthlyPriceCents / 100)}</T>
-                <T {...s.billingPlanPer}>{def.interval ? t("billing.v3.plan.month") : t("billing.v3.plan.noCard")}</T>
+                <text {...s.billingPlanAmount}>{f.amount(def.monthlyPriceCents / 100)}</text>
+                <text {...s.billingPlanPer}>{def.interval ? t("billing.v3.plan.month") : t("billing.v3.plan.noCard")}</text>
               </row>
               <row {...s.billingPlanCta}>
                 {action ? (
@@ -547,13 +536,13 @@ function PlanSection({
                 ) : (
                   <row {...s.billingPlanCurrent} aria-current="true">
                     <box {...s.billingPlanCurrentDot} />
-                    <T {...tx(s.billingPlanCurrent)}>{t("billing.v3.plan.currentPlan")}</T>
+                    <text {...s.billingPlanCurrentText}>{t("billing.v3.plan.currentPlan")}</text>
                   </row>
                 )}
               </row>
               <col {...s.billingPlanFeatures}>
                 {planIncludesLines(id, t).map((line) => (
-                  <T key={line} {...s.billingPlanFeature}>{line}</T>
+                  <text key={line} {...s.billingPlanFeature}>{line}</text>
                 ))}
               </col>
             </col>
@@ -561,7 +550,7 @@ function PlanSection({
         })}
       </row>
       {busy === "checkout" || busy === "portal" ? (
-        <T {...s.billingPlansNote}>{t("billing.v3.opening")}</T>
+        <text {...s.billingPlansNote}>{t("billing.v3.opening")}</text>
       ) : null}
       {isPaid ? (
         <col {...s.billingRows}>
@@ -573,7 +562,7 @@ function PlanSection({
                 : t("billing.v3.plan.renewsHint", { price: priceOf(plan) })
             }
           >
-            <T {...s.billingValue}>{periodEnd ?? "—"}</T>
+            <text {...s.billingValue}>{periodEnd ?? "—"}</text>
           </Row>
           <Row label={t("billing.v3.plan.manage")} hint={t("billing.v3.plan.manageHint")}>
             <Button size="sm" disabled={busy !== null} busy={busy === "portal"} onPress={onPortal}>
@@ -629,10 +618,10 @@ function CreditSection({
       <row {...s.billingCreditLayout}>
         <col {...s.billingCreditCopy}>
           <row {...s.billingCreditHead}>
-            <T role="heading" {...s.billingSectionTitle}>{t("billing.v3.credit.title")}</T>
-            <T {...s.billingBalanceInline}>{f.usd(status.credits.balanceUsd)}</T>
+            <text role="heading" {...s.billingSectionTitle}>{t("billing.v3.credit.title")}</text>
+            <text {...s.billingBalanceInline}>{f.usd(status.credits.balanceUsd)}</text>
           </row>
-          <T {...s.billingSectionLede}>{t("billing.v3.credit.lede")}</T>
+          <text {...s.billingSectionLede}>{t("billing.v3.credit.lede")}</text>
         </col>
         <col {...s.billingTopup} {...(layout.narrow ? s.billingTopupNarrow : null)}>
           <row {...s.billingCredit} {...(layout.narrow ? s.billingCreditNarrow : null)}>
@@ -648,19 +637,21 @@ function CreditSection({
               }}
             />
             <row {...s.billingInputWrap} {...(focused ? s.billingInputWrapFocused : null)}>
-              <T {...s.billingInputDollar}>$</T>
-              <Input
+              <text {...s.billingInputDollar}>$</text>
+              <input
+                id="billing-credit-amount"
                 {...s.billingInput}
-                inputMode="decimal"
                 placeholder={t("billing.v3.credit.other")}
-                aria-label={t("billing.v3.credit.other")}
-                aria-invalid={inputError ? true : undefined}
+                placeholderColor={s.billingInputDollar.color}
+                label={t("billing.v3.credit.other")}
                 value={custom}
-                onFocus={() => setFocused(true)}
-                onBlur={() => setFocused(false)}
-                onChange={(event) => {
-                  setCustom(event.target.value);
+                onFocus={setFocused}
+                onInput={(next: string) => {
+                  setCustom(next);
                   setInputError(null);
+                }}
+                onSubmit={() => {
+                  if (busy === null && amountCents !== null) void submit();
                 }}
               />
             </row>
@@ -672,7 +663,7 @@ function CreditSection({
                   : t("billing.v3.credit.add")}
             </Button>
           </row>
-          {inputError ? <T {...s.billingFieldError}>{inputError}</T> : null}
+          {inputError ? <text {...s.billingFieldError}>{inputError}</text> : null}
         </col>
       </row>
     </Section>

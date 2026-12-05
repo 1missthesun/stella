@@ -12,7 +12,7 @@ import {
 } from "@stella/contracts/claude-usage-limit";
 import { getBackendClient } from "./backend";
 import { dismissComposerNotice, showComposerNotice } from "./composer-notice";
-import type { JournalView } from "./journal-index";
+import type { JournalView } from "@stella/contracts/journal-index";
 
 const RESUMED_VISIBLE_MS = 3_500;
 const noticeId = (conversationId: string) => `claude-usage-limit:${conversationId}`;

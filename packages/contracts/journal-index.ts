@@ -1,5 +1,5 @@
-import { journalTurnSeq } from "@stella/contracts/conversation-journal-projection";
-import type { JournalRecord } from "@stella/contracts/conversation-protocol";
+import { journalTurnSeq } from "./conversation-journal-projection.js";
+import type { JournalRecord } from "./conversation-protocol.js";
 
 export type JournalTurn = {
   readonly turnId: string;
@@ -307,18 +307,28 @@ const mergeBySeq = (
   return merged;
 };
 
-const latest = new Map<string, Index>();
+/**
+ * The index of `records`, built from `previous` (the index of an earlier window of the same conversation) where it
+ * can be: unchanged turns keep their objects and memos. `previous` is used up: keep only the result.
+ */
+export const nextJournalIndex = (
+  previous: JournalIndex | null,
+  records: readonly JournalRecord[],
+): JournalIndex => {
+  if (previous?.records === records) return previous;
+  const prior = previous instanceof Index ? previous : null;
+  return (prior && derive(prior, records)) ?? build(records, prior);
+};
+
+const latest = new Map<string, JournalIndex>();
 const MAX_CACHED_CONVERSATIONS = 4;
 
+/** `nextJournalIndex` from the last index made under `key` (one conversation's window), for the few newest keys. */
 export const journalIndex = (
   key: string,
   records: readonly JournalRecord[],
 ): JournalIndex => {
-  const previous = latest.get(key);
-  if (previous?.records === records) return previous;
-  const next =
-    (previous && derive(previous, records)) ??
-    build(records, previous ?? null);
+  const next = nextJournalIndex(latest.get(key) ?? null, records);
   latest.delete(key);
   latest.set(key, next);
   while (latest.size > MAX_CACHED_CONVERSATIONS) {

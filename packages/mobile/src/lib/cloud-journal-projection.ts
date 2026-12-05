@@ -19,7 +19,7 @@ import {
   type JournalIndex,
   type JournalTurn,
   type JournalView,
-} from "./journal-index";
+} from "@stella/contracts/journal-index";
 import { cloudFileArtifact } from "./cloud-file-payload";
 import type { ChatArtifact, ChatMessage, ChatViewRef } from "../types";
 import { splitMessageReplyRefs } from "@stella/contracts/reply-refs";

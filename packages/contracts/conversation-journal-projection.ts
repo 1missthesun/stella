@@ -149,44 +149,39 @@ export const journalMirroredWake = (
   return wake;
 };
 
-export const hasIncompleteLeadingJournalTurn = (
-  records: readonly JournalRecord[],
-  hasOlder: boolean,
-  options: { dropCardOnly?: boolean } = {},
-): boolean => {
-  if (!hasOlder || records.length === 0) return false;
-  const leadingTurnId = records[0]!.turnId;
-  const leadingTurn = records.filter(
-    (record) => record.turnId === leadingTurnId,
-  );
-  const hasPrompt = leadingTurn.some(
-    (record) =>
-      (record.kind === "message" && record.role === "user") ||
-      (record.kind === "card" &&
-        (record.card.type === "reminder" ||
-          record.card.type === "schedule-notice" ||
-          record.card.type === "email")),
-  );
-  if (hasPrompt) return false;
-  if (options.dropCardOnly) return true;
-  return leadingTurn.some(
-    (record) =>
-      (record.kind === "message" && record.role !== "user") ||
-      record.kind === "turn",
-  );
-};
-
+/**
+ * The window without its leading turn when that turn's prompt is in the older records not loaded yet (the rule
+ * `journalLeadingTurnCut` keeps for the chat's rows).
+ */
 export const completeJournalWindowRecords = (
   records: readonly JournalRecord[],
   hasOlder: boolean,
-  options: { dropCardOnly?: boolean } = {},
 ): JournalRecord[] => {
-  if (!hasIncompleteLeadingJournalTurn(records, hasOlder, options)) {
-    return [...records];
-  }
-  const incompleteTurnId = records[0]!.turnId;
-  return records.filter((record) => record.turnId !== incompleteTurnId);
+  const leadingTurnId = hasOlder ? records[0]?.turnId : undefined;
+  if (leadingTurnId === undefined) return [...records];
+  const leadingTurn = records.filter((record) => record.turnId === leadingTurnId);
+  return journalTurnLacksPrompt(leadingTurn)
+    ? records.filter((record) => record.turnId !== leadingTurnId)
+    : [...records];
 };
+
+const PROMPT_CARD_TYPES: ReadonlySet<string> = new Set([
+  REMINDER_CARD_TYPE,
+  SCHEDULE_NOTICE_CARD_TYPE,
+  EMAIL_CARD_TYPE,
+  WELCOME_CARD_TYPE,
+]);
+
+/**
+ * A turn whose replies show with nothing above them: it has replies or a status but no prompt (a user message or a
+ * card that stands for one). A turn of cards alone stands on its own.
+ */
+export const journalTurnLacksPrompt = (turnRecords: readonly JournalRecord[]): boolean =>
+  !turnRecords.some(
+    (record) =>
+      (record.kind === "message" && record.role === "user") ||
+      (record.kind === "card" && PROMPT_CARD_TYPES.has(record.card.type)),
+  ) && turnRecords.some((record) => (record.kind === "message" && record.role !== "user") || record.kind === "turn");
 
 export const journalTerminalNotice = (
   turnRecords: readonly JournalRecord[],

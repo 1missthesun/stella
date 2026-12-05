@@ -1,4 +1,3 @@
-import type { DriveSyncResult } from "./drive-sync.js";
 import { CLOUD_SAVES_ROOT } from "@stella/contracts/cloud-tool-home";
 import { WORLD_ROOT } from "./workspace-paths.js";
 
@@ -19,67 +18,6 @@ export type GeneralAgentPromptSkills = {
 export type GeneralAgentPromptOptions = {
   threadId?: string;
   skills?: GeneralAgentPromptSkills;
-};
-
-const driveSection = (
-  drive: DriveSyncResult | undefined,
-  workspaceRoot: string,
-): string => {
-  const driveSentences: string[] = [];
-  if (drive) {
-    const loaded = drive.materialized.length;
-    const held = drive.skipped.map((entry) => entry.path);
-    if (held.length > 0) {
-      // Only part of the drive is on disk: never let a listing of the folder pass for the whole drive.
-      driveSentences.push(
-        `${workspaceRoot}/drive holds only ${loaded} of the user's drive files (the most recent), not the whole drive: list every file with the \`drive\` tool before you conclude one isn't there, and fetch one you need by its path.`,
-        `Some of the drive's files that are not on disk: ${held.slice(0, 10).join(", ")}${held.length > 10 ? ", …" : ""}.`,
-      );
-    } else {
-      driveSentences.push(`${workspaceRoot}/drive is the user's drive.`);
-    }
-    if (loaded > 0) {
-      driveSentences.push(
-        held.length > 0
-          ? `The ${loaded} ${loaded === 1 ? "file" : "files"} there ${loaded === 1 ? "is" : "are"} at the drive ${loaded === 1 ? "path" : "paths"} the user knows ${loaded === 1 ? "it" : "them"} by.`
-          : `The ${loaded} ${loaded === 1 ? "file" : "files"} in it — everything the user uploaded and everything earlier turns produced — ${loaded === 1 ? "is" : "are"} already on disk at the drive ${loaded === 1 ? "path" : "paths"} the user knows ${loaded === 1 ? "it" : "them"} by.`,
-        "Read a file before you rewrite it: writing over a name one of the user's own uploads already holds is refused, and your version is saved beside it instead.",
-      );
-    }
-    const stale = drive.stale;
-    if (stale.length > 0) {
-      driveSentences.push(
-        `The user deleted these from their drive, but a changed copy is still on disk here: ${stale.slice(0, 10).join(", ")}${stale.length > 10 ? ", …" : ""}.`,
-        "They are not the user's files any more — say so before you use one, and do not save one back to the drive unless the user asks for it.",
-      );
-    }
-    const untracked = drive.untracked;
-    if (untracked.length > 0) {
-      driveSentences.push(
-        `These are on disk under drive but the drive has no file at their paths — the user deleted them, or an earlier turn wrote them and they never reached the user: ${untracked.slice(0, 10).join(", ")}${untracked.length > 10 ? ", …" : ""}.`,
-        "Do not treat them as the user's current files: say so before you use one, and do not save one back to the drive unless the user asks for it.",
-      );
-    }
-    const unsaved = drive.conflicts
-      .filter((entry) => !entry.driveMoved)
-      .map((entry) => entry.path);
-    if (unsaved.length > 0) {
-      driveSentences.push(
-        `These are on disk in a version the drive does not have — an earlier turn changed them and the change never reached the user: ${unsaved.slice(0, 10).join(", ")}${unsaved.length > 10 ? ", …" : ""}.`,
-        "What is on disk is the only copy of that work, so do not rebuild one from scratch, and link it in your final message when the task calls for it, which saves it to the drive.",
-      );
-    }
-    const diverged = drive.conflicts
-      .filter((entry) => entry.driveMoved)
-      .map((entry) => entry.path);
-    if (diverged.length > 0) {
-      driveSentences.push(
-        `These changed in the drive and on disk since this world last read them, so the copy on disk is neither the user's current version nor saved anywhere: ${diverged.slice(0, 10).join(", ")}${diverged.length > 10 ? ", …" : ""}.`,
-        "Tell the user which one you used before you use it, and expect a version you save to be filed beside the drive's copy rather than over it.",
-      );
-    }
-  }
-  return driveSentences.length > 0 ? `\n\n${driveSentences.join(" ")}` : "";
 };
 
 /**
@@ -108,11 +46,6 @@ export const driveViewNotice = (
   }
   return sentences.join(" ");
 };
-
-export const driveHydrationNotice = (
-  drive: DriveSyncResult,
-  workspaceRoot: string = WORLD_ROOT,
-): string => driveSection(drive, workspaceRoot).trim();
 
 // The sandbox copy keeps each version apart; the agent reads the one mirrored into its home, as a
 // desktop task reads ~/.stella/skills. (Claude Code's own Bash may not see the sandbox's /tmp.)

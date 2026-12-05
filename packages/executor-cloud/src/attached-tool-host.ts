@@ -86,8 +86,6 @@ export type AttachedToolHostInput = Readonly<{
   turnId: string;
   attemptGeneration: number;
   threadId: string;
-  prompt: string;
-  workspaceRestored: boolean;
   turnBroker: TurnBrokerInput;
   world: Readonly<{
     origin: string;
@@ -173,8 +171,6 @@ export const parseAttachedToolHostInput = (
     !Number.isSafeInteger(row.attemptGeneration) ||
     Number(row.attemptGeneration) < 1 ||
     !boundedText(row.threadId, 256) ||
-    typeof row.prompt !== "string" ||
-    typeof row.workspaceRestored !== "boolean" ||
     !broker ||
     typeof broker !== "object" ||
     !boundedText(broker.credentialsPath, 4096) ||
@@ -205,8 +201,6 @@ export const parseAttachedToolHostInput = (
     turnId: row.turnId,
     attemptGeneration: Number(row.attemptGeneration),
     threadId: row.threadId,
-    prompt: row.prompt,
-    workspaceRestored: row.workspaceRestored,
     turnBroker: row.turnBroker as TurnBrokerInput,
     world: {
       origin: world.origin,
@@ -767,17 +761,12 @@ export const runAttachedToolHost = (
       const driveReady = (async () => {
         const prepared = await prepareTurnDrive({
           turnId: input.turnId,
-          prompt: input.prompt,
           workspaceRoot,
           workspaceStateDir,
           toolHome: CLOUD_TOOL_HOME,
-          workspaceRestored: input.workspaceRestored,
-          owner: CLOUD_TOOL_PROCESS_IDENTITY,
           post: postJson,
         });
         return {
-          driveSync: prepared.driveSync,
-          driveBefore: prepared.driveBefore,
           turnDrive: prepared,
           bootNotices: prepared.notice ? [prepared.notice] : ([] as string[]),
         };
@@ -786,7 +775,7 @@ export const runAttachedToolHost = (
       // The whole-Drive view answers through this turn until it ends.
       yield* Effect.addFinalizer(() =>
         Effect.promise(async () => {
-          (await driveReady.catch(() => null))?.turnDrive.view?.link.close();
+          (await driveReady.catch(() => null))?.turnDrive.view.link.close();
         }),
       );
 
@@ -1027,15 +1016,11 @@ export const runAttachedToolHost = (
       const deliverDrive = async (
         linkedPaths: readonly string[],
       ): Promise<AttachedToolHostReport> => {
-        const { driveSync, driveBefore, turnDrive, bootNotices } = await driveReady;
+        const { turnDrive, bootNotices } = await driveReady;
         const writeBack = await writeBackDrive({
           turnId: input.turnId,
-          driveRoot: turnDrive.saveRoot,
-          stateDir: driveWorkspace.stateDir,
-          ...(turnDrive.view ? { view: turnDrive.view } : {}),
+          view: turnDrive.view,
           identity: { ...CLOUD_TOOL_PROCESS_IDENTITY, home: workspaceRoot },
-          sync: driveSync,
-          before: driveBefore,
           linked: linkedPaths,
           post: postJson,
         }).catch((error) => {

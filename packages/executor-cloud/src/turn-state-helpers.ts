@@ -24,8 +24,6 @@ export type AgentTurnInput = CloudCliTurnRoleInput & {
   turnId: string;
   attemptGeneration: number;
   prompt: string;
-  workspaceRestored: boolean;
-  driveEmpty?: boolean;
   nativeStateIntegrityKey: string;
   nativeStatePreviousIntegrityKeys?: string[];
   rebuildNativeSession?: boolean;

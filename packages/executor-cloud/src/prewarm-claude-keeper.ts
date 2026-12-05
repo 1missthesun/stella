@@ -50,10 +50,8 @@ import {
 } from "./secure-value-fingerprints.js";
 import {
   toolStateDir,
-  worldDriveWorkspace,
   WORLD_ROOT,
 } from "./workspace-paths.js";
-import { driveViewMounted } from "./drive-view.js";
 import { ensureWorldBaseIndex } from "./world-sync.js";
 
 export type WarmSpareClaudeConfig = {
@@ -351,21 +349,15 @@ export const runWarmSpareCli = async (argv: readonly string[]): Promise<void> =>
 
   const workspaceRoot = WORLD_ROOT;
   const workspaceStateDir = toolStateDir(workspaceRoot);
-  const driveWorkspace = worldDriveWorkspace(workspaceRoot);
 
   let toolFsReady = false;
   let worldIndexReady = false;
   await Promise.all([
-    driveViewMounted()
-      .then((viewMounted) =>
-        prepareCloudToolFilesystem({
-          workspaceRoot,
-          workspaceStateDir,
-          // The whole-Drive view keeps no state in the drive folder.
-          ...(viewMounted ? {} : { driveStateDir: driveWorkspace.stateDir }),
-          toolHome: CLOUD_TOOL_HOME,
-        }),
-      )
+    prepareCloudToolFilesystem({
+      workspaceRoot,
+      workspaceStateDir,
+      toolHome: CLOUD_TOOL_HOME,
+    })
       .then(() => {
         toolFsReady = true;
       })

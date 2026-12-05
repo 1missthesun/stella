@@ -249,7 +249,6 @@ export const collectProducedFiles = async (options: {
 
 export type ProducedFileDelivery = {
   stored: Set<string>;
-  versions: Map<string, number>;
   skipped: Array<{ path: string; reason: string }>;
   renamed: Array<{ from: string; to: string; reason: string }>;
   replaced: Array<{ path: string; reason: string }>;
@@ -269,7 +268,6 @@ export const reportProducedFiles = async (options: {
   };
   const delivery: ProducedFileDelivery = {
     stored: new Set<string>(),
-    versions: new Map<string, number>(),
     skipped: [],
     renamed: [],
     replaced: [],
@@ -346,7 +344,7 @@ export const reportProducedFiles = async (options: {
       continue;
     }
     const payload = (await response.json().catch(() => ({}))) as {
-      files?: Array<{ path?: string; stored?: boolean; updatedAt?: number }>;
+      files?: Array<{ path?: string; stored?: boolean }>;
       skipped?: Array<{ path?: string; reason?: string }>;
       renamed?: Array<{ from?: string; to?: string; reason?: string }>;
       replaced?: Array<{ path?: string; reason?: string }>;
@@ -354,9 +352,6 @@ export const reportProducedFiles = async (options: {
     for (const file of payload.files ?? []) {
       if (!file.stored || !file.path) continue;
       delivery.stored.add(file.path);
-      if (typeof file.updatedAt === "number") {
-        delivery.versions.set(file.path, file.updatedAt);
-      }
     }
     for (const entry of payload.skipped ?? []) {
       if (entry.path) {

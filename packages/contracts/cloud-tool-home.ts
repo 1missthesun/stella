@@ -79,3 +79,11 @@ export const taskSaveKey = (threadId: string): string => {
 
 export const isTaskSaveKey = (value: string): boolean =>
   value === "" || /^[a-z0-9_][a-z0-9._-]{0,99}$/u.test(value);
+
+/**
+ * What a task's turn answers when its container has no whole-Drive view at `/workspace/world/drive` (the mount failed,
+ * or the VM booted before it had one). The turn never runs without the user's Drive, and the backend moves the task's
+ * thread to a fresh sandbox (container-turn.ts) so the next try boots there.
+ */
+export const CLOUD_DRIVE_VIEW_MISSING_ERROR =
+  "This task's cloud sandbox could not open your Drive, so the task did not run. Try again: it starts in a fresh sandbox.";

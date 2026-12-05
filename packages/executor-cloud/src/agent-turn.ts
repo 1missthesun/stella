@@ -34,9 +34,8 @@ import {
   type CloudAgentMessageRequest,
   type CloudAgentMessageResponse,
 } from "./cloud-agent-message-protocol.js";
-import type { DriveSyncResult } from "./drive-sync.js";
 import { toDriveFile, type ProducedFileReport } from "./produced-files.js";
-import { snapshotDriveTree, writeBackDrive } from "./drive-writeback.js";
+import { writeBackDrive } from "./drive-writeback.js";
 import {
   buildGeneralAgentPrompt,
   type GeneralAgentPromptSkills,
@@ -145,14 +144,12 @@ import { openClaudeKeeper } from "./claude-keeper-client.js";
 const ADMITTED_RESULT_MAX = 200;
 
 import {
-  hydrateDriveForAgentTurn,
   prepareCloudToolFilesystem,
   prepareTurnDrive,
   resolveOfficeBinPath,
   type TurnDrive,
 } from "./cloud-tool-workspace.js";
 export {
-  hydrateDriveForAgentTurn,
   prepareCloudToolFilesystem,
   resolveOfficeBinPath,
 };
@@ -334,42 +331,24 @@ export const runAgentTurn = (
           (error: unknown) => ({ ok: false as const, error: asError(error) }),
         );
       const toolFsAndDrivePromise: Promise<
-        | {
-            ok: true;
-            driveSync: DriveSyncResult;
-            driveBefore: Awaited<ReturnType<typeof snapshotDriveTree>>;
-            turnDrive: TurnDrive;
-          }
-        | { ok: false; error: Error }
+        { ok: true; turnDrive: TurnDrive } | { ok: false; error: Error }
       > = (async () => {
         try {
           const prepared = await prepareTurnDrive({
             turnId: input.turnId,
-            prompt: input.prompt,
             workspaceRoot,
             workspaceStateDir,
             toolHome,
-            workspaceRestored: input.workspaceRestored,
-            ...(input.driveEmpty === true ? { driveEmpty: true } : {}),
-            owner: CLOUD_TOOL_PROCESS_IDENTITY,
             post: postJson,
-            onProgress: (message) => emitEvent("progress", { message }),
           });
-          driveViewLink = prepared.view?.link;
+          driveViewLink = prepared.view.link;
           markTurnStep("driveSnapshotted");
-          return {
-            ok: true as const,
-            driveSync: prepared.driveSync,
-            driveBefore: prepared.driveBefore,
-            turnDrive: prepared,
-          };
+          return { ok: true as const, turnDrive: prepared };
         } catch (error) {
           return { ok: false as const, error: asError(error) };
         }
       })();
       let workspacePreparationError: Error | undefined;
-      let driveSync: DriveSyncResult | undefined;
-      let driveBefore: Awaited<ReturnType<typeof snapshotDriveTree>> = new Map();
       let turnDrive: TurnDrive | undefined;
       const awaitWorkspacePreparation = async (): Promise<string | undefined> => {
         const [pulled, hydrated] = await Promise.all([
@@ -384,8 +363,6 @@ export const runAgentTurn = (
           workspacePreparationError = hydrated.error;
           throw hydrated.error;
         }
-        driveSync = hydrated.driveSync;
-        driveBefore = hydrated.driveBefore;
         turnDrive = hydrated.turnDrive;
         return turnDrive.notice || undefined;
       };
@@ -734,15 +711,11 @@ export const runAgentTurn = (
           checkpointPolicy: "preserve_prior",
         };
       }
-      if (!driveSync) {
+      if (!turnDrive) {
         const [, hydrated] = yield* Effect.promise(() =>
           Promise.all([worldPullPromise, toolFsAndDrivePromise]),
         );
-        if (hydrated.ok) {
-          driveSync = hydrated.driveSync;
-          driveBefore = hydrated.driveBefore;
-          turnDrive = hydrated.turnDrive;
-        }
+        if (hydrated.ok) turnDrive = hydrated.turnDrive;
       }
       if (!nativeOutcome.ok) {
         forceBuilderFallback = true;
@@ -867,17 +840,13 @@ export const runAgentTurn = (
           notice: string;
         }> => {
           try {
-            if (!driveSync) {
+            if (!turnDrive) {
               return { files: [], stored: new Set<string>(), notice: "" };
             }
             const writeBack = await writeBackDrive({
               turnId: input.turnId,
-              driveRoot: turnDrive?.saveRoot ?? driveWorkspace.root,
-              stateDir: driveWorkspace.stateDir,
-              ...(turnDrive?.view ? { view: turnDrive.view } : {}),
+              view: turnDrive.view,
               identity: { ...CLOUD_TOOL_PROCESS_IDENTITY, home: workspaceRoot },
-              sync: driveSync,
-              before: driveBefore,
               linked: messenger.sent().flatMap((text) => [
                 ...extractLocalFileLinkPaths(text),
                 ...extractDriveLinkPaths(text).map((drivePath) =>

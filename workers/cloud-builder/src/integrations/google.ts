@@ -517,7 +517,8 @@ const timeOf = (value: unknown, timeZone?: string, allDay?: boolean): JsonObject
 const eventBody = (input: JsonObject): JsonObject => {
   const timeZone = str(input, "time_zone");
   const allDay = input.all_day === true;
-  const attendees = strList(input, "attendees");
+  // A list that is passed, even an empty one, replaces the event's attendees; leaving it out keeps them.
+  const attendees = input.attendees === undefined || input.attendees === null ? undefined : strList(input, "attendees");
   const start = timeOf(input.start, timeZone, allDay);
   const end = timeOf(input.end, timeZone, allDay);
   return {
@@ -526,7 +527,7 @@ const eventBody = (input: JsonObject): JsonObject => {
     ...(typeof input.location === "string" ? { location: input.location } : {}),
     ...(start ? { start } : {}),
     ...(end ? { end } : {}),
-    ...(attendees.length ? { attendees: attendees.map((email) => ({ email })) } : {}),
+    ...(attendees ? { attendees: attendees.map((email) => ({ email })) } : {}),
     ...(input.add_meet_link === true
       ? { conferenceData: { createRequest: { requestId: crypto.randomUUID(), conferenceSolutionKey: { type: "hangoutsMeet" } } } }
       : {}),
@@ -970,7 +971,7 @@ const ACTIONS: Record<string, ActionSpec[]> = {
           all_day: B("All-day event."),
           description: S("Description."),
           location: S("Location."),
-          attendees: SA("Attendee emails (replaces the list)."),
+          attendees: SA("Attendee emails; replaces the list ([] removes everyone)."),
           send_updates: B("Email attendees about the change."),
         },
         ["event_id"],

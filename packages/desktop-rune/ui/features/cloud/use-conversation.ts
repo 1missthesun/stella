@@ -58,6 +58,7 @@ import {
   REMOTE_OUTBOX_AUTHORITY,
   remoteSendStops,
   withdrawRemoteSend,
+  sendKeyOf,
   type CloudConversationOutboxAuthority,
   type PendingCloudTurnSubmission,
   type PendingPrompt,
@@ -564,6 +565,8 @@ export const useConversation = (
       };
       const sendAuthorityKey = `${entry.accountScope}\u0000${entry.ownerGeneration}`;
       const clientMsgId = entry.clientMsgId;
+      // What Stella knows it by: a Retry after its dispatch ended gives it a fresh one (`prepareRetry`).
+      const sendKey = sendKeyOf(entry);
       if (!pendingPrompts.claimDispatch(sendAuthority, clientMsgId)) return;
       const isCurrentAuthority = () =>
         activeAuthorityKeyRef.current === sendAuthorityKey;
@@ -625,7 +628,7 @@ export const useConversation = (
           // A failure goes through the catch below, which puts it back to withdrawing after a pause.
           result = await withdrawDispatchKey({
             httpOrigin: placementOrigin,
-            idempotencyKey: clientMsgId,
+            idempotencyKey: sendKey,
             conversationId: requestedConversationId,
             getToken: (options) => getAuthToken(options ?? {}),
           });
@@ -642,7 +645,7 @@ export const useConversation = (
             return;
           }
           const submitArgs = await browserExecutionSubmitArgs({
-            clientMsgId,
+            clientMsgId: sendKey,
             conversationId: requestedConversationId,
             submission,
           });
@@ -761,7 +764,9 @@ export const useConversation = (
               isSafeguardBlockText(settled.dispatch.errorMessage))
           ) {
             pendingPrompts.drop(sendAuthority, clientMsgId);
-          } else if (settled.dispatch.state === "failed") {
+          } else if (settled.dispatch.state === "failed" || settled.dispatch.state === "blocked") {
+            // Turned away (blocked: the computer it has to run on is away or starting up) is not sent
+            // too, and says why: settled with no turn, it would look sent and never arrive.
             // Stella's own plan refusal is known by its code alone, never by its words.
             const failure = stellaRefusalText(
               settled.dispatch.errorCode,
@@ -770,7 +775,9 @@ export const useConversation = (
             pendingPrompts.transition(sendAuthority, clientMsgId, {
               type: "failed",
               reason: "turn_failed",
-              message: failure || "That cloud turn failed.",
+              message:
+                failure ||
+                (settled.dispatch.state === "blocked" ? "Stella couldn't take that message right now." : "That cloud turn failed."),
             });
             presentCloudUsageLimit(failure, settled.dispatch.conversationId || null);
           }
@@ -952,6 +959,23 @@ export const useConversation = (
       const retry = queue.prepareRetry(authority, clientMsgId);
       if (!retry) return;
       await dispatch(retry);
+      // Offered again under its old id, Stella answered with how that dispatch ended (it failed, or
+      // was turned away while the computer restarted, say): that id is spent, so the Retry goes on
+      // under a fresh one now rather than needing a second tap to get past the old ending.
+      const after = queue.find(authority, clientMsgId);
+      const sameKey = sendKeyOf(retry) === sendKeyOf(entry);
+      if (
+        !sameKey ||
+        !after ||
+        sendKeyOf(after) !== sendKeyOf(retry) ||
+        after.send.kind !== "not_sent" ||
+        after.send.reason !== "turn_failed" ||
+        !dispatchAllowedRef.current
+      ) {
+        return;
+      }
+      const fresh = queue.prepareRetry(authority, clientMsgId);
+      if (fresh) await dispatch(fresh);
     },
     [authority, dispatch, pending, queue],
   );
@@ -1125,6 +1149,11 @@ const classifySendFailure = (
   }
   if (error instanceof AttachmentUploadFailedError) {
     return { reason: "attachment", message };
+  }
+  // Stella already holds a dispatch under this send's id with other contents: that id is spent, as
+  // one whose dispatch ended is, and a Retry goes under a fresh one.
+  if (error instanceof PlacementClientError && error.code === "conflict") {
+    return { reason: "turn_failed", message };
   }
   return { reason: "rejected", message };
 };

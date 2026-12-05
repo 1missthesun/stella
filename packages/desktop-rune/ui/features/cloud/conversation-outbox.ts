@@ -51,10 +51,21 @@ export type PendingPrompt = {
   conversationId: string | null;
   turnId: string | null;
   dispatchId: string | null;
+  /**
+   * The id Stella knows this send by, when it isn't `clientMsgId`: a Retry of a send whose
+   * dispatch already ended (failed, or refused) goes out under a fresh one, since its old id
+   * would only be answered with that same ending again. The message keeps `clientMsgId` here,
+   * so its bubble, files and place in the chat stay as they were.
+   */
+  sendKey?: string;
   send: SendState;
   durable: boolean;
   submission: PendingCloudTurnSubmission;
 };
+
+/** The id this send goes to Stella under (its idempotency key and the message id in its payload). */
+export const sendKeyOf = (entry: Pick<PendingPrompt, "clientMsgId" | "sendKey">): string =>
+  entry.sendKey ?? entry.clientMsgId;
 
 export type CloudConversationOutboxStorage = Pick<
   Storage,
@@ -270,6 +281,10 @@ const parseEnvelope = (raw: string): PendingPrompt | null => {
   ) {
     return null;
   }
+  const sendKey =
+    typeof candidate.sendKey === "string" && CLIENT_MSG_ID_PATTERN.test(candidate.sendKey)
+      ? candidate.sendKey
+      : undefined;
   return {
     accountScope: candidate.accountScope,
     ownerGeneration: candidate.ownerGeneration,
@@ -280,6 +295,7 @@ const parseEnvelope = (raw: string): PendingPrompt | null => {
     conversationId: candidate.conversationId,
     turnId: candidate.turnId,
     dispatchId: candidate.dispatchId,
+    ...(sendKey ? { sendKey } : {}),
     send,
     durable: true,
     submission: candidate.submission,
@@ -309,6 +325,7 @@ const persistedEntry = (entry: PendingPrompt): PersistedPendingPrompt => ({
   conversationId: entry.conversationId,
   turnId: entry.turnId,
   dispatchId: entry.dispatchId,
+  ...(entry.sendKey ? { sendKey: entry.sendKey } : {}),
   send: entry.send,
   submission: entry.submission,
 });
@@ -826,6 +843,12 @@ const createPendingPrompts = (
         durable: false,
         submission: frozenSubmission(submission),
       };
+      // Its place is where Send was pressed: the record may come in after a reply that finished while
+      // it went (its files uploading, or waiting behind an earlier message), and that reply showed
+      // below it. The place follows it to the id it is recorded under (`recordedAs`).
+      if (conversationId && sentAfterSequence !== undefined) {
+        sentPlaces.keep(conversationId, clientMsgId, { sequence: sentAfterSequence });
+      }
       const { entry, current } = persistNew(
         base,
         activePendingAuthorityReady &&
@@ -938,14 +961,20 @@ const createPendingPrompts = (
       const found = this.find(authority, clientMsgId);
       const send = found && transitionSend(found.send, { type: "retry" });
       if (!found || !send) return null;
-      const candidate = { ...found, send };
+      // A send whose dispatch ended (it failed, or Stella turned it away) has spent its id: offered
+      // again under it, Stella only answers with that same ending. It goes under a fresh one, never
+      // offered before; the message itself (its bubble, files and place) is unchanged.
+      const spent = found.send.kind === "not_sent" && found.send.reason === "turn_failed";
+      const candidate: PendingPrompt = spent
+        ? { ...found, sendKey: crypto.randomUUID(), dispatchId: null, turnId: null, send: { kind: "persisting" } }
+        : { ...found, send };
       if (!found.durable) {
         const { entry, current } = persistNew(candidate, null);
         emitPending(current);
         replacePending(authority, clientMsgId, entry);
         return entry.send.kind === "queued" ? entry : null;
       }
-      const queued = transitionSend(send, { type: "persisted" })!;
+      const queued = transitionSend(candidate.send, { type: "persisted" })!;
       try {
         const durable = outbox.update({ ...candidate, send: queued });
         if (!durable) return null;
@@ -970,6 +999,7 @@ const createPendingPrompts = (
         (entry) =>
           ownsPending(entry, authority) &&
           ((clientMsgId !== undefined && entry.clientMsgId === clientMsgId) ||
+            (clientMsgId !== undefined && entry.sendKey === clientMsgId) ||
             (clientMsgId !== undefined && entry.dispatchId === clientMsgId) ||
             (entry.turnId !== null && entry.turnId === record.turnId)),
       );
@@ -1141,7 +1171,8 @@ export const pendingPrompts = createPendingPrompts(cloudConversationOutbox, isWe
   pendingStops.add({
     accountScope: entry.accountScope,
     ownerGeneration: entry.ownerGeneration,
-    clientMsgId: entry.clientMsgId,
+    // Withdrawn by the id Stella knows it by.
+    clientMsgId: sendKeyOf(entry),
     conversationId: entry.conversationId ?? entry.submission.requestedConversationId,
     dispatchId: entry.dispatchId,
   }),

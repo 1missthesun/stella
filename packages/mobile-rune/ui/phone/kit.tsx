@@ -205,10 +205,11 @@ const BUTTON_SIZES = {
 
 /**
  * A primary action that can't be taken yet: a neutral grey pill with grey ink, not the blue washed
- * out (which reads as a lighter blue button). The composers' send circles use it too.
+ * out (which reads as a lighter blue button). The composers' send circles use it too. The ink keeps
+ * at least 3:1 against the grey it sits on (light: #7d7d7d over #ededed, 3.5:1; dark stays above 3:1 even over a raised dark surface).
  */
 export function disabledPrimary(t: Tokens) {
-  return derive(t, "rn-disabled-primary", (t) => ({ fill: alpha(t.c.textStrong, t.dark ? 0.12 : 0.08), text: alpha(t.c.textStrong, t.dark ? 0.38 : 0.34) }));
+  return derive(t, "rn-disabled-primary", (t) => ({ fill: alpha(t.c.textStrong, t.dark ? 0.12 : 0.08), text: alpha(t.c.textStrong, t.dark ? 0.48 : 0.54) }));
 }
 
 function buttonColors(t: Tokens, variant: ButtonVariant, disabled = false) {

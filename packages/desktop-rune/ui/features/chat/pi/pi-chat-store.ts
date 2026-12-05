@@ -16,6 +16,7 @@ import { usageLimitNoticeId } from "@stella/contracts/claude-usage-limit";
 import { presentSafeguardBlock } from "@/features/chat/safeguard-card";
 import {
   classifyStellaProviderError,
+  heldTurnCause,
   turnErrorCause,
 } from "@/features/chat/streaming/stella-provider-error-classifier";
 import { recordAnonymousCount } from "@/features/anonymous-counts/record-anonymous-count";
@@ -179,12 +180,12 @@ const presentEvents = (conversationId: string, events: readonly PiChatEvent[], r
     }
     if (event.type === "engine_status" && (event.state === "usage-limit" || event.state === "usage-limit-end")) {
       // Counted once, on the computer whose engine was paused: every open desktop shows the pause.
-      if (event.state === "usage-limit" && event.here) recordAnonymousCount({ type: "turn_error", kind: "usage-limit-paused" });
+      if (event.state === "usage-limit" && event.here) recordAnonymousCount({ type: "turn_error", kind: "usage-limit-paused", cause: heldTurnCause("usage-limit") });
       presentUsageLimit(conversationId, event);
       continue;
     }
     if (event.type === "engine_status" && event.state === "login-required") {
-      recordAnonymousCount({ type: "turn_error", kind: "login-required" });
+      recordAnonymousCount({ type: "turn_error", kind: "login-required", cause: heldTurnCause("login-required", event.cause) });
       presentClaudeLoginHeld(conversationId, event.email, event.cause);
       continue;
     }

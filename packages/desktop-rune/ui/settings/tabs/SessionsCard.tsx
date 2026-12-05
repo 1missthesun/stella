@@ -1,6 +1,5 @@
 import { SettingsCard, SettingsCardDesc, SettingsRow } from "../parts";
-import { T } from "../../kit/compat";
-import { Button } from "../../kit";
+import { Button, ConfirmDialog } from "../../kit";
 import { useSettings } from "../settings.styles";
 import { SettingsCardTitle } from "../settings-card-targets";
 import { useCallback, useEffect, useState } from "react";
@@ -33,6 +32,7 @@ export function SessionsCard() {
   );
   const [error, setError] = useState<string | null>(null);
   const [revoking, setRevoking] = useState<string | null>(null);
+  const [confirming, setConfirming] = useState<AccountSessionSummary | null>(null);
 
   const load = useCallback(async () => {
     setError(null);
@@ -54,12 +54,16 @@ export function SessionsCard() {
   }, [load]);
 
   const revoke = useCallback(
-    (sessionId: string) => {
+    async (sessionId: string) => {
       setRevoking(sessionId);
-      void revokeAccountSession(sessionId)
-        .then(load)
-        .catch(() => setError(t("settings.sessions.loadError")))
-        .finally(() => setRevoking(null));
+      try {
+        await revokeAccountSession(sessionId);
+        await load();
+      } catch {
+        throw new Error(t("settings.sessions.loadError"));
+      } finally {
+        setRevoking(null);
+      }
     },
     [load, t],
   );
@@ -85,14 +89,14 @@ export function SessionsCard() {
       {sessions?.map((session) => (
         <SettingsRow key={session.id}>
           <col {...s.settingsRowInfo}>
-            <T w="full" {...s.settingsRowLabel}>
+            <text w="full" {...s.settingsRowLabel}>
               {session.current && !session.userAgent
                 ? t("settings.sessions.current")
                 : session.current
                   ? `${deviceLabel(session)} · ${t("settings.sessions.current")}`
                   : deviceLabel(session)}
-            </T>
-            <T w="full" {...s.settingsRowSublabel}>
+            </text>
+            <text w="full" {...s.settingsRowSublabel}>
               {[
                 session.ipAddress,
                 session.updatedAt
@@ -104,17 +108,28 @@ export function SessionsCard() {
               ]
                 .filter(Boolean)
                 .join(" · ")}
-            </T>
+            </text>
           </col>
           <row {...s.settingsRowControl}>
             {!session.current ? (
-              <Button variant="danger" size="sm" disabled={revoking === session.id} onPress={() => revoke(session.id)}>{revoking === session.id
+              <Button variant="danger" size="sm" disabled={revoking === session.id} onPress={() => setConfirming(session)}>{revoking === session.id
                   ? t("settings.sessions.revoking")
                   : t("settings.sessions.revoke")}</Button>
             ) : null}
           </row>
         </SettingsRow>
       ))}
+      <ConfirmDialog
+        id="settings-session-revoke"
+        open={confirming !== null}
+        onOpenChange={(open) => {
+          if (!open) setConfirming(null);
+        }}
+        title={t("settings.sessions.confirmTitle", { device: confirming ? deviceLabel(confirming) : "" })}
+        body={t("settings.sessions.confirmBody")}
+        confirmLabel={t("settings.sessions.revoke")}
+        onConfirm={() => (confirming ? revoke(confirming.id) : undefined)}
+      />
     </SettingsCard>
   );
 }

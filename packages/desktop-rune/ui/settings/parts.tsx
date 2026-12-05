@@ -1,6 +1,5 @@
 import { Children, Fragment, cloneElement, createContext, isValidElement, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type ReactElement, type ReactNode } from "react";
-import { mixOklch, useTokens, type Style } from "../theme";
-import { T } from "../kit/compat";
+import { mixOklch, radius, useTokens, type Style } from "../theme";
 import { Select } from "../kit";
 import { SettingsCardTitle, forgetCardPlace, noteCardPlace, usePulsingCard } from "./settings-card-targets";
 import { useSettings } from "./settings.styles";
@@ -141,7 +140,7 @@ export function SettingsCard({ children, ...style }: Style & { children?: ReactN
       w="full"
       {...s.settingsCard}
       {...divider}
-      radius={pulse?.key === titleKey && titleKey ? 10 : 0}
+      radius={pulse?.key === titleKey && titleKey ? radius.lg : 0}
       {...style}
       onLayout={(r) => {
         y.current = r.y;
@@ -161,7 +160,7 @@ export function SearchTargetGlow({ lit, fill, ring, spread }: { lit: boolean; fi
     <box
       absolute={{ top: 0, right: 0, bottom: 0, left: 0 }}
       inert
-      radius={10}
+      radius={radius.lg}
       fill={fill}
       shadows={[{ x: 0, y: 0, blur: 0, spread, color: ring }]}
       opacity={lit ? 1 : 0}
@@ -187,7 +186,7 @@ const RowSlotCtx = createContext<RowSlotHost | null>(null);
 
 /** A component child that may render `SettingsRow`s (or nothing); the rows it mounts take their slots in layout order. */
 const isRowHost = (el: ReactElement) =>
-  typeof el.type !== "string" && el.type !== Fragment && el.type !== T && el.type !== SettingsCardTitle && el.type !== SettingsCardHeader && el.type !== SettingsCardDesc && el.type !== SettingsCard && el.type !== SettingsTabItem;
+  typeof el.type !== "string" && el.type !== Fragment && el.type !== SettingsCardTitle && el.type !== SettingsCardHeader && el.type !== SettingsCardDesc && el.type !== SettingsCard && el.type !== SettingsTabItem;
 const keyOf = (child: ReactNode, i: number) => (isValidElement(child) && child.key != null ? child.key : `row-host-${i}`);
 
 /** `.settings-row`: info on the left, control on the right (`--stacked`: one above the other); its card decides edge padding. */
@@ -225,9 +224,9 @@ export function SettingsRow({ children, stacked = false, first: firstProp, divid
 export function SettingsCardDesc({ error = false, children, ...style }: Style & { error?: boolean; children?: ReactNode }) {
   const s = useSettings();
   return (
-    <T w="full" {...s.settingsCardDesc} {...(error ? s.settingsCardDescError : null)} role={error ? "alert" : undefined} {...style}>
+    <text w="full" {...s.settingsCardDesc} {...(error ? s.settingsCardDescError : null)} role={error ? "alert" : undefined} {...style}>
       {children}
-    </T>
+    </text>
   );
 }
 

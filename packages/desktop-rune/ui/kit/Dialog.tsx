@@ -28,6 +28,10 @@ export type DialogProps = {
   fit?: boolean;
   label?: string;
   closeOnBackdrop?: boolean;
+  /** Focus the panel itself on open (a dialog with no field to focus first, like Settings). */
+  focusSelf?: boolean;
+  /** Appear and leave at once, without the scale-in (a full-page dialog). */
+  instant?: boolean;
   children: ReactNode;
 };
 
@@ -41,7 +45,7 @@ export function Scrim({ id, color, onPress }: { id: string; color: string; onPre
  * 860×640 (xl) or 1120×820 (page), shrinking with the window. The panel hangs from the top of its
  * box and grows to its content (`fit` centres it instead); Escape and the scrim close it.
  */
-export function Dialog({ id, open, onOpenChange, size = "md", fit = false, label, closeOnBackdrop = true, children }: DialogProps) {
+export function Dialog({ id, open, onOpenChange, size = "md", fit = false, label, closeOnBackdrop = true, focusSelf = false, instant = false, children }: DialogProps) {
   const t = useTokens();
   const onOpenChangeRef = useRef(onOpenChange);
   onOpenChangeRef.current = onOpenChange;
@@ -57,6 +61,9 @@ export function Dialog({ id, open, onOpenChange, size = "md", fit = false, label
             id={id}
             role="dialog"
             label={label}
+            focusable={focusSelf || undefined}
+            tabIndex={focusSelf ? -1 : undefined}
+            autoFocus={focusSelf || undefined}
             modal={closeOnBackdrop ? MODAL_CLICK_OUTSIDE : MODAL_NO_OUTSIDE}
             onDismiss={close}
             w="full"
@@ -71,8 +78,8 @@ export function Dialog({ id, open, onOpenChange, size = "md", fit = false, label
             shadows={t.shadow.xl}
             clip={radius["2xl"]}
             pad={1}
-            enter={DIALOG_ENTER}
-            exit={DIALOG_EXIT}
+            enter={instant ? undefined : DIALOG_ENTER}
+            exit={instant ? undefined : DIALOG_EXIT}
             onPress={NOOP}
           >
             <DismissLayer.Provider value={close}>{children}</DismissLayer.Provider>

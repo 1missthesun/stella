@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import { openTrashDisplayTab } from "@/shell/display/default-tabs";
 import { settingsDialog } from "@/shell/settings-dialog-store";
-import { T } from "../../kit/compat";
 import { Button } from "../../kit";
 import { SettingsCard, SettingsRow } from "../parts";
 import { useSettings } from "../settings.styles";
@@ -40,13 +39,13 @@ export function TrashSettingsCard() {
     <SettingsCard>
       <SettingsRow>
         <col {...s.settingsRowInfo}>
-          <T w="full" {...s.settingsRowLabel}>
+          <text w="full" {...s.settingsRowLabel}>
             Trash
-          </T>
+          </text>
           {detail ? (
-            <T w="full" {...s.settingsRowSublabel}>
+            <text w="full" {...s.settingsRowSublabel}>
               {detail}
-            </T>
+            </text>
           ) : null}
         </col>
         <row {...s.settingsRowControl}>

@@ -412,7 +412,7 @@ export function freshHostBuilder(): void {
 /** Set once any dependency/zod swap runs after boot, so boot-time lazy chunks are never reused after a dep change. */
 let depSwappedSinceBoot = false;
 
-const LAZY_CHUNK_SENSITIVE_PATH = /(?:^|\/)(?:bun\.lock|package\.json|sucrase-loader\.ts|host-bundle-plugin\.ts)$/;
+const LAZY_CHUNK_SENSITIVE_PATH = /(?:^|\/)(?:bun\.lock|package\.json|sucrase-loader\.ts|sucrase-chunk\.ts|host-bundle-plugin\.ts)$/;
 
 function hasValidLazyHostChunks(root: string, changedPaths: readonly string[]): boolean {
   if (depSwappedSinceBoot) return false;

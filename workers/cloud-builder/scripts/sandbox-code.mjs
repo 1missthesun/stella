@@ -142,7 +142,7 @@ const lazySucrasePlugin = {
       { filter: /packages[/\\]views[/\\]src[/\\]sucrase-loader\.ts$/ },
       () => ({
         contents:
-          'import { createRequire } from "node:module";\nlet _fn;\nexport const loadSucraseTransform = () => (_fn ??= createRequire(import.meta.url)("sucrase").transform);\n',
+          'import { createRequire } from "node:module";\nlet _fn;\nlet _parse;\nexport const loadSucraseTransform = () => (_fn ??= createRequire(import.meta.url)("sucrase").transform);\nexport const loadSucraseParse = () => (_parse ??= createRequire(import.meta.url)("sucrase/dist/parser").parse);\n',
         loader: "js",
       }),
     );

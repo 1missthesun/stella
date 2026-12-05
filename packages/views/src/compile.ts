@@ -3,6 +3,7 @@
 // a fixed offset. It is pure JavaScript, so every device compiles its own copy in a millisecond or
 // two (Bun on the desktop, Hermes on phones, a browser on the web): no build step or artifact.
 import { loadSucraseTransform } from "./sucrase-loader";
+import { markRowSites } from "./rows";
 import { VIEW_INTL, VIEW_RUNTIME } from "./runtime.gen";
 import { VIEW_LIMITS, VIEW_MODULE_EXPORTS, VIEW_REACT_EXTRAS } from "./protocol";
 import { nearIconNames, viewIconName } from "./icons";
@@ -35,7 +36,7 @@ export type ViewCompileError = { message: string; line?: number; column?: number
 const FACTORY_PARAMS = [
   "require", "exports", "module", "console", "stella",
   "setTimeout", "clearTimeout", "setInterval", "clearInterval",
-  "requestAnimationFrame", "cancelAnimationFrame", "__h", "__F", "__hk",
+  "requestAnimationFrame", "cancelAnimationFrame", "__h", "__F", "__hk", "__rows",
 ].join(", ");
 
 /** The web's globals a view has under their usual names (runtime/dialect.js `webGlobals`); its own declarations shadow them. */
@@ -107,7 +108,8 @@ export function compileView(source: string, fileName = "view.tsx"): { ok: true; 
   const prelude = missing.names.length || missing.react ? `${missing.names.length ? `import { ${missing.names.join(", ")} } from "@stella/view"; ` : ""}${missing.react ? `import * as React from "@stella/view"; ` : ""}` : "";
   const out = prelude ? transform(source, fileName, prelude) : first;
   if (!out.ok) return out;
-  const stamped = stampHooks(out.code);
+  const rows = rowSitesOn() ? markRowSites(out.code) : null;
+  const stamped = mergeInserts(rows, stampHooks(rows ? rows.code : out.code));
   const usesIntl = USES_INTL_RE.test(source);
   const head = usesIntl ? intlHead : plainHead;
   // The tail tells the runtime which lucide-react icons the view imports and the catalog name of each (the VM has no Proxy to answer any name).
@@ -441,4 +443,29 @@ export function lintView(source: string): ViewCompileError[] {
     problems.push({ message: "A view must `export default` its root component." });
   }
   return problems;
+}
+
+/** Whether the compiler marks row sites (`STELLA_VIEWS_ROWS=0` turns it off, to compare). */
+const rowSitesOn = (): boolean => typeof process === "undefined" || process.env?.STELLA_VIEWS_ROWS !== "0";
+
+/**
+ * The inserts of the row-site pass (made first, at offsets in its own output) and of `stampHooks`
+ * (made on that output), as one list at offsets in the module as run, in order.
+ */
+function mergeInserts(rows: { inserts: Array<[number, number]> } | null, stamped: { code: string; inserts: Array<[number, number]> }): { code: string; inserts: Array<[number, number]> } {
+  if (!rows || rows.inserts.length === 0) return stamped;
+  const out: Array<[number, number]> = [];
+  let s = 0;
+  let shift = 0;
+  // A stamp insert sits at `at` in the final text; before it, `shift` of stamp text came first.
+  for (const [at, length] of rows.inserts) {
+    while (s < stamped.inserts.length && stamped.inserts[s]![0] - shift <= at) {
+      out.push(stamped.inserts[s]!);
+      shift += stamped.inserts[s]![1];
+      s++;
+    }
+    out.push([at + shift, length]);
+  }
+  for (; s < stamped.inserts.length; s++) out.push(stamped.inserts[s]!);
+  return { code: stamped.code, inserts: out };
 }

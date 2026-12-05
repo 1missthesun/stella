@@ -88,7 +88,8 @@ const startedAt = Date.now();
 const externals = new Set<string>();
 const pageInputs = new Set<string>();
 const folder = await buildFolder(HOST_CACHE_DIR);
-const sucraseEntry = Bun.resolveSync("sucrase", path.join(REPO_ROOT, "packages/views"));
+// The lazy sucrase chunk: its transform and parser (packages/views/src/sucrase-chunk.ts).
+const sucraseEntry = path.join(REPO_ROOT, "packages/views/src/sucrase-chunk.ts");
 const zodEntry = Bun.resolveSync("zod", path.join(REPO_ROOT, "packages/desktop-rune"));
 
 const runtimeFile = path.join(folder.path, "host-runtime.js");
@@ -224,6 +225,7 @@ renameSync(mapFile, `${mapFile}.offline`);
 const lazyChunkInputs = [
   path.join(REPO_ROOT, "bun.lock"),
   path.join(REPO_ROOT, "packages/views/src/sucrase-loader.ts"),
+  path.join(REPO_ROOT, "packages/views/src/sucrase-chunk.ts"),
   path.join(REPO_ROOT, "packages/desktop-rune/host/services/host-bundle-plugin.ts"),
   sucraseEntry,
   zodEntry,

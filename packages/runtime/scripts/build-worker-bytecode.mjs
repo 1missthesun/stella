@@ -210,7 +210,8 @@ const fileUrlOf = (pathExpr) => `require("node:url").pathToFileURL(${pathExpr}).
  * All sit inside `chunks-<stamp>/` so two-stage first-install app bundles carry them with zero `node_modules`.
  */
 const buildLazyChunks = async (chunksDir) => {
-  const sucraseEntry = Bun.resolveSync("sucrase", path.join(repoRoot, "packages", "views"));
+  // The sucrase chunk: its transform and parser (packages/views/src/sucrase-chunk.ts).
+  const sucraseEntry = path.join(repoRoot, "packages", "views", "src", "sucrase-chunk.ts");
   const viewsCompileEntry = path.join(repoRoot, "packages", "views", "src", "compile.ts");
   const ajvEntry = Bun.resolveSync("ajv", path.join(repoRoot, "packages", "runtime"));
   const piAiDistDir = path.dirname(
@@ -261,7 +262,7 @@ const buildLazyChunks = async (chunksDir) => {
           name: "stella-views-compile-chunk",
           setup(build) {
             build.onLoad({ filter: /packages[/\\]views[/\\]src[/\\]sucrase-loader\.ts$/ }, () => ({
-              contents: `let _fn; export const loadSucraseTransform = () => (_fn ??= require(${CHUNK_LOAD_EXPR("sucrase.js")}).transform);`,
+              contents: `let _m; const _load = () => (_m ??= require(${CHUNK_LOAD_EXPR("sucrase.js")})); export const loadSucraseTransform = () => _load().transform; export const loadSucraseParse = () => _load().parse;`,
               loader: "js",
             }));
             build.onLoad({ filter: /packages[/\\]views[/\\]src[/\\]icons\.ts$/ }, () => ({
@@ -341,7 +342,7 @@ const bundle = async (stagingDir) => {
               loader: "js",
             }));
             build.onLoad({ filter: /packages[/\\]views[/\\]src[/\\]sucrase-loader\.ts$/ }, () => ({
-              contents: `let _fn; export const loadSucraseTransform = () => (_fn ??= require(${CHUNK_LOAD_EXPR("sucrase.js")}).transform);`,
+              contents: `let _m; const _load = () => (_m ??= require(${CHUNK_LOAD_EXPR("sucrase.js")})); export const loadSucraseTransform = () => _load().transform; export const loadSucraseParse = () => _load().parse;`,
               loader: "js",
             }));
             build.onLoad({ filter: /@earendil-works[/\\]pi-ai[/\\]dist[/\\]providers[/\\]([a-z0-9-]+)\.models\.js$/ }, (args) => {

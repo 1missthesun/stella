@@ -30,7 +30,7 @@ const SHARED_WITH_UI = /^(react|react-dom|react-reconciler|scheduler)(\/|$)/;
 const ZOD_LOCALES = /[\\/]node_modules[\\/]zod[\\/]v4[\\/]locales[\\/]index\.js$/;
 const ZOD_LOCALE = /^zod\/v4\/locales\/[\w-]+\.cjs$/;
 const SUCRASE_LOADER = /[\\/]packages[\\/]views[\\/]src[\\/]sucrase-loader\.ts$/;
-const LAZY_SUCRASE_SOURCE = `let _fn; export const loadSucraseTransform = () => (_fn ??= require(require("node:path").join(globalThis.__stellaHostBundleDir, "lazy-sucrase.js")).transform);`;
+const LAZY_SUCRASE_SOURCE = `let _m; const _load = () => (_m ??= require(require("node:path").join(globalThis.__stellaHostBundleDir, "lazy-sucrase.js"))); export const loadSucraseTransform = () => _load().transform; export const loadSucraseParse = () => _load().parse;`;
 /** Lazy CJS facade for sibling `lazy-zod.js`: keeps ~300 KB of zod out of app.js + app.js.jsc and unparsed at boot. */
 const LAZY_ZOD_SOURCE = `const _path = require("node:path");
 let _z;

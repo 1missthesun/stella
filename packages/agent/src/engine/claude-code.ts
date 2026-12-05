@@ -2117,6 +2117,14 @@ export function createClaudeCodeEngine(options: ClaudeCodeEngineOptions) {
             afterTool: (call, result) => {
               const record = calls.get(call.id);
               if (!record || record.native || record.truncated || record.turn.done) return undefined;
+              // Aborted from outside (a Stop, stop_agent, a model switch, a withdrawn run; the engine's own abandoned calls
+              // end as errors, not aborts): the run is over, so the CLI turn waiting on this call ends too. Between rounds no
+              // generation is live to carry the stop to it, and it would wait on a result that never comes.
+              if (result.diagnostics?.some((diagnostic) => diagnostic.code === "aborted")) {
+                calls.delete(call.id);
+                abortTurn(record.turn, "Stopped.");
+                return undefined;
+              }
               if (result.control || !builtinWaits(record.turn, call.id)) return undefined;
               calls.delete(call.id);
               const content = (result.output ?? []).filter((part): part is TextContent | ImageContent => part.type === "text" || part.type === "image");

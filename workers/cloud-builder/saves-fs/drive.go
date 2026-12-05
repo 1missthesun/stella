@@ -397,11 +397,18 @@ func (d *driveFS) serveConn(conn net.Conn) {
 						old.fail()
 					}
 					// A new turn sees the Drive as it is now, and has read none of it yet: a rewrite of a file only an earlier
-					// turn read is saved beside it (its staged edits keep their own bases in the journal).
+					// turn read is saved beside it. A file an earlier turn read and changed (staged, with its base in the
+					// journal) keeps that read, so continuing the edit still replaces the version it came from.
 					d.mu.Lock()
 					d.lists = map[string]*driveListing{}
 					d.urls = map[string]located{}
-					d.read = map[string]int64{}
+					kept := map[string]int64{}
+					for rel, base := range d.j.Bases {
+						if version, ok := d.read[rel]; ok && version == base.UpdatedAt {
+							kept[rel] = version
+						}
+					}
+					d.read = kept
 					d.retireRemovedDirsLocked()
 					d.mu.Unlock()
 					link.send(map[string]any{"t": "attached"})
@@ -2055,6 +2062,9 @@ func runDrive(args []string) {
 		UID:             d.uid,
 		GID:             d.gid,
 		NullPermissions: true,
+		// Inode numbers a JavaScript number holds exactly (go-fuse starts at 2^63), so the tools' same-file checks
+		// never take two files for one.
+		FirstAutomaticIno: 1 << 32,
 		MountOptions: fuse.MountOptions{
 			AllowOther:   true,
 			FsName:       "stella-drive",

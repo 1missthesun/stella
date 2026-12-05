@@ -102,6 +102,14 @@ export const resolveFilePath = (
   return resolvedPath;
 };
 
+/** Whether the file is written as the task's user (a folder in `toolIdentityWriteRoots`: the cloud Drive view). */
+const writesAsIdentity = (filePath: string, context: ToolContext | undefined): boolean =>
+  Boolean(
+    context?.toolWorkspaceRoot?.trim() &&
+      context.toolProcessIdentity &&
+      context.toolIdentityWriteRoots?.some((root) => isPathInsideRoot(filePath, root)),
+  );
+
 const writeToolFile = async (
   filePath: string,
   content: string,
@@ -111,13 +119,8 @@ const writeToolFile = async (
   assertMemoryWriter(context, filePath);
   assertMemoryWithinLimit(context, filePath, expected, content);
   const scopedRoot = context?.toolWorkspaceRoot?.trim();
-  const identity = context?.toolProcessIdentity;
-  if (
-    scopedRoot &&
-    identity &&
-    context?.toolIdentityWriteRoots?.some((root) => isPathInsideRoot(filePath, root))
-  ) {
-    await writeWorkspaceFileAsIdentity(filePath, scopedRoot, content, identity);
+  if (scopedRoot && writesAsIdentity(filePath, context)) {
+    await writeWorkspaceFileAsIdentity(filePath, scopedRoot, content, context!.toolProcessIdentity!);
   } else if (scopedRoot) {
     await writeWorkspaceFileNoFollow(
       filePath,
@@ -144,10 +147,17 @@ export const writeTextFile = async (
 
   return withFileWriteLock(filePath, async () => {
     let previous: string | null = null;
-    try {
-      previous = await fs.readFile(filePath, "utf-8");
-    } catch {
-      previous = null;
+    let existed = false;
+    if (writesAsIdentity(filePath, context)) {
+      // Not read: on the Drive view a read counts as the task having seen the file, and a Write over an upload the
+      // task never read is saved beside it, not over it.
+      existed = await fs.lstat(filePath).then(() => true, () => false);
+    } else {
+      try {
+        previous = await fs.readFile(filePath, "utf-8");
+      } catch {
+        previous = null;
+      }
     }
     assertMemoryRewriteFresh(context, filePath, previous);
 
@@ -161,7 +171,7 @@ export const writeTextFile = async (
 
     await writeToolFile(filePath, finalContent, context, previous);
 
-    return { path: filePath, created: previous === null };
+    return { path: filePath, created: previous === null && !existed };
   });
 };
 

@@ -1,10 +1,10 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { ThemeBackdrop, ThemeScope, fontSize, look, radius, radiusUnset, useTokens } from "../theme";
 import {
+  ConfirmDialog,
   Avatar,
   Button,
   Checkbox,
-  ConfirmDialog,
   Dialog,
   DialogBody,
   DialogCloseButton,
@@ -422,11 +422,16 @@ function PopoverPage() {
 }
 
 function DialogPage() {
-  const [open, setOpen] = useState(true);
+  const [open, setOpen] = useState(process.env.STELLA_RUNE_GALLERY_CONFIRM !== "1");
+  const [confirm, setConfirm] = useState(process.env.STELLA_RUNE_GALLERY_CONFIRM === "1");
   const t = useTokens();
   return (
     <col gap={16} w="full" align="start">
-      <Button id="open-dialog" variant="danger" onPress={() => setOpen(true)}>Delete account…</Button>
+      <row gap={8}>
+        <Button id="open-dialog" variant="danger" onPress={() => setOpen(true)}>Delete account…</Button>
+        <Button id="open-confirm" variant="danger" size="sm" onPress={() => setConfirm(true)}>Sign out</Button>
+      </row>
+      <ConfirmDialog id="confirm" open={confirm} onOpenChange={setConfirm} title="Sign out of this session?" body="That device will need to sign in again." confirmLabel="Sign out" onConfirm={() => undefined} />
       <Dialog id="dlg" open={open} onOpenChange={setOpen} label="Delete account">
         <DialogHeader>
           <DialogTitle>Delete your account?</DialogTitle>

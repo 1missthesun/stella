@@ -56,9 +56,6 @@ const emailLook = (t: Tokens) =>
   derive(t, "email-workspace", (k) => ({
     rowSelectedFill: mixOklch(k.c.foreground, 7, "transparent"),
     rowHoverFill: mixOklch(k.c.foreground, 3.8, "transparent"),
-    ignoredActiveFill: mixOklch(k.c.foreground, 7.5, "transparent"),
-    ignoredHoverFill: mixOklch(k.c.foreground, 5, "transparent"),
-    gmailHoverFill: mixOklch(k.c.foreground, 5, "transparent"),
   }));
 
 type EmailDayContext = { year: number; month: number; date: number; tzKey: string };
@@ -333,12 +330,11 @@ function EmailDetailView({ item, accountsCount, locale, pending, tellOpen, tellD
           </text>
         </row>
         {thread ? (
-          <row role="button" label={t("email.section.openInGmail")} focusable align="center" gap={5} py={4} px={8} mr={-8} radius={radius.sm} hover={mixOklch(tk.c.foreground, 5, "transparent")} hoverGroup motion={{ dur: 0.12 }} focusRing={{ width: 2, offset: 0, color: tk.c.ring, radius: radius.sm }} onPress={() => openExternalUrl(gmailThreadUrl(thread))}>
-            <text {...context} color={tk.c.textWeak} hoverColor={tk.c.textStrong} nowrap>
+          <box mr={-12} shrink={false}>
+            <Button variant="ghost" size="sm" iconRight={Icons.stella.ExternalLink} onPress={() => openExternalUrl(gmailThreadUrl(thread))}>
               {t("email.section.openInGmail")}
-            </text>
-            <Icon icon={Icons.stella.ExternalLink} size={12} strokeWidth={1.9} color={tk.c.textMuted} />
-          </row>
+            </Button>
+          </box>
         ) : null}
       </row>
 
@@ -482,9 +478,11 @@ function RowCopy({ main, sub }: { main: string; sub: string }) {
       <text {...look(fontSize.base, 500, { lh: 1.4 })} color={tk.c.textStrong}>
         {main}
       </text>
-      <text {...look(fontSize.sm, 400)} color={tk.c.textWeak}>
-        {sub}
-      </text>
+      {sub ? (
+        <text {...look(fontSize.sm, 400)} color={tk.c.textWeak}>
+          {sub}
+        </text>
+      ) : null}
     </col>
   );
 }
@@ -525,7 +523,7 @@ function EmailSettingsView({ state, locale, showBack, removingRuleId, turningOff
               return (
                 <SettingsRow key={rule.ruleId}>
                   <RowCopy main={rule.text} sub={RULE_KIND_LABEL_KEY[rule.kind] ? t(RULE_KIND_LABEL_KEY[rule.kind]) : ""} />
-                  <Button variant="ghost" size="sm" disabled={removing} onPress={() => setPendingRule({ ruleId: rule.ruleId, text: rule.text, open: true })}>
+                  <Button variant="danger" size="sm" disabled={removing} onPress={() => setPendingRule({ ruleId: rule.ruleId, text: rule.text, open: true })}>
                     {removing ? t("global.schedule.removing") : t("email.section.remove")}
                   </Button>
                 </SettingsRow>
@@ -715,7 +713,6 @@ const CompactItem = memo(function CompactItem({
 }) {
   const { t, tPlural } = useI18n();
   const tk = useTokens();
-  const l = emailLook(tk);
   const hasMore = Boolean(item.detail || item.draft);
   const thread = item.threads?.[0];
   const time = formatWhen(item.mailAt ?? item.at, locale, dayCtx);
@@ -773,12 +770,9 @@ const CompactItem = memo(function CompactItem({
             </Button>
             {thread ? <box grow={1} /> : null}
             {thread ? (
-              <row role="button" label="Gmail" focusable h={30} px={9} gap={6} align="center" radius={radius.md} hover={l.gmailHoverFill} hoverGroup motion={{ dur: 0.12 }} focusRing={{ width: 2, offset: 0, color: tk.c.ring, radius: radius.md }} onPress={() => openExternalUrl(gmailThreadUrl(thread))}>
-                <text {...look(fontSize.sm, 500)} color={tk.c.textWeak} hoverColor={tk.c.textStrong} nowrap>
-                  Gmail
-                </text>
-                <Icon icon={Icons.stella.ExternalLink} size={11} strokeWidth={1.9} color={tk.c.textMuted} />
-              </row>
+              <Button variant="ghost" size="sm" iconRight={Icons.stella.ExternalLink} onPress={() => openExternalUrl(gmailThreadUrl(thread))}>
+                Gmail
+              </Button>
             ) : null}
           </row>
           {tellOpen ? <TellStellaComposer item={item} value={tellDraft} submitting={tellSending} canCancel autoFocus onChange={(v) => onTellChange(item.id, v)} onSubmit={() => onTellSubmit(item)} onCancel={() => onToggleTell(item.id, false)} /> : null}
@@ -797,7 +791,6 @@ type EmailVirtualEntry =
 export function EmailWorkspace({ state }: { state: EmailPageState }) {
   const { locale, t, tPlural } = useI18n();
   const tk = useTokens();
-  const l = emailLook(tk);
   const [width, setWidth] = useState(0);
   const [dayCtx, setDayCtx] = useState<EmailDayContext>(readDayContext);
   const [selection, setSelection] = useState<Selection | null>(null);
@@ -1307,7 +1300,7 @@ export function EmailWorkspace({ state }: { state: EmailPageState }) {
         )}
         <row align="center" gap={4} shrink={false}>
           {checkButton("email-check-now")}
-          <Button id="email-rules" size="sm" variant={settingsOpen ? "secondary" : "ghost"} icon={Icons.stella.SlidersHorizontal} selected={settingsOpen} onPress={toggleSettings}>{rulesCount > 0 ? rulesCount : undefined === undefined ? t("email.workspace.rules.title") : `${t("email.workspace.rules.title")} ${rulesCount > 0 ? rulesCount : undefined}`}</Button>
+          <Button id="email-rules" size="sm" variant={settingsOpen ? "secondary" : "ghost"} icon={Icons.stella.SlidersHorizontal} selected={settingsOpen} onPress={toggleSettings}>{rulesCount > 0 ? `${t("email.workspace.rules.title")} ${rulesCount}` : t("email.workspace.rules.title")}</Button>
         </row>
       </row>
 
@@ -1482,28 +1475,18 @@ export function EmailWorkspace({ state }: { state: EmailPageState }) {
             {hasIgnored || state.nextReadAt ? (
               <row id="email-rail-foot" align="center" justify={hasIgnored ? "between" : "end"} gap={8} shrink={false} minH={40} pt={7} pb={6} px={10} borderSides={[1, 0, 0, 0]} border={line(tk)}>
                 {hasIgnored ? (
-                  <row
-                    id="email-ignored-trigger"
-                    role="button"
-                    label={t("email.workspace.ignored.short", { count: state.page.ignored.count })}
-                    focusable
-                    h={26}
-                    px={8}
-                    gap={4}
-                    align="center"
-                    radius={radius.sm}
-                    fill={activeSelection?.kind === "ignored" ? l.ignoredActiveFill : undefined}
-                    hover={activeSelection?.kind === "ignored" ? undefined : l.ignoredHoverFill}
-                    hoverGroup
-                    motion={{ dur: 0.12 }}
-                    focusRing={{ width: 2, offset: 0, color: tk.c.ring, radius: radius.sm }}
-                    onPress={() => setSelection({ kind: "ignored" })}
-                  >
-                    <text {...look(fontSize.sm, 500)} features={TNUM} color={activeSelection?.kind === "ignored" ? tk.c.textStrong : tk.c.textWeak} hoverColor={tk.c.textStrong} nowrap>
+                  <box ml={-6} shrink={false}>
+                    <Button
+                      id="email-ignored-trigger"
+                      variant={activeSelection?.kind === "ignored" ? "secondary" : "ghost"}
+                      size="sm"
+                      selected={activeSelection?.kind === "ignored"}
+                      iconRight={Icons.stella.ChevronRight}
+                      onPress={() => setSelection({ kind: "ignored" })}
+                    >
                       {t("email.workspace.ignored.short", { count: state.page.ignored.count })}
-                    </text>
-                    <Icon icon={Icons.stella.ChevronRight} size={12} strokeWidth={2} color={activeSelection?.kind === "ignored" ? tk.c.textStrong : tk.c.textWeak} />
-                  </row>
+                    </Button>
+                  </box>
                 ) : null}
                 {state.nextReadAt ? (
                   <row align="center" gap={5} px={6} shrink={false}>

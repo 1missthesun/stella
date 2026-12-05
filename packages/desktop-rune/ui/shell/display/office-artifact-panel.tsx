@@ -7,7 +7,7 @@ import { useOfficePreview } from "@/features/chat/office-preview-store";
 import { useFilePreviewActions } from "@/features/chat/hooks/use-file-preview-actions";
 import { getViewerViewState, patchViewerViewState } from "@/features/workspace-display/tab-store";
 import { useRegisterViewerNav, useViewerDetailReporter, ViewerItemContext } from "@/shell/workspace-stage/viewer-item-context";
-import { Icon, Icons, Select, type IconData } from "../../kit";
+import { Icon, IconButton, Icons, Select, type IconData } from "../../kit";
 import { derive, fontSize, look, mixOklch, radius, useTokens, type Tokens } from "../../theme";
 import type { WebviewMessage } from "../../../host/rune-jsx/props";
 import { PreviewProblem } from "./preview-states";
@@ -72,13 +72,7 @@ function StatusPanel({ error, loading }: { error?: string | null; loading?: bool
 const kindIcon = (kind: ArtifactKind) => (kind === "spreadsheet" ? Icons.stella.FileSpreadsheet : kind === "presentation" ? Icons.stella.Presentation : Icons.stella.FileText);
 
 function HeaderAction({ id, label, icon, onPress }: { id: string; label: string; icon: IconData; onPress: () => void }) {
-  const tokens = useTokens();
-  const tone = officeLook(tokens);
-  return (
-    <box id={id} role="button" label={label} title={label} focusable w={28} h={28} center shrink={false} radius={radius.md} border={tokens.c.border} fill={tokens.c.surfaceInset} hover={tone.hover} focusRing={{ color: tokens.c.ring, width: 2, offset: 0 }} onPress={onPress}>
-      <Icon icon={icon} size={14} color={tokens.c.textBase} />
-    </box>
-  );
+  return <IconButton id={id} variant="subtle" size="sm" icon={icon} label={label} onPress={onPress} />;
 }
 
 function OfficeOutlineRail({ entries, kind, current, onJump }: { entries: OfficeOutlineEntry[]; kind: OfficeOutlineKind; current: number; onJump: (index: number) => void }) {

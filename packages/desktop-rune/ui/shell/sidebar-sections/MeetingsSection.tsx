@@ -278,11 +278,10 @@ function RecordingScreen({ record, onStopped }: { record: MeetingRecord; onStopp
         <text {...XS} color={tk.c.textWeak} grow={1} minW={0} nowrap truncate>
           {sourcesLabel(t, record)}
         </text>
-        <IconButton id="meetings-pause" icon={paused ? Icons.stella.Play : Icons.stella.Pause} label={paused ? t("meetings.resume") : t("meetings.pause")} size="md" onPress={paused ? resumeMeeting : pauseMeeting} />
+        <IconButton id="meetings-pause" icon={paused ? Icons.stella.Play : Icons.stella.Pause} label={paused ? t("meetings.resume") : t("meetings.pause")} size="lg" onPress={paused ? resumeMeeting : pauseMeeting} />
         <Button
           id="meetings-stop"
           variant="secondary"
-          size="lg"
           icon={Icons.stella.Square}
           disabled={stopping}
           onPress={() => {
@@ -443,14 +442,11 @@ function MeetingScreen({ id, onBack }: { id: string; onBack: () => void }) {
   return (
     <col id="meetings-detail" grow={1} minH={0} scrollY px={24} pb={32}>
       <row align="center" justify="between" gap={8} pt={10} pb={8} mx={-8}>
-        <row id="meetings-back" role="button" label={t("meetings.title")} focusable cursor="pointer" align="center" gap={2} h={28} px={6} radius={radius.md} hoverGroup hover={mixOklch(tk.c.foreground, 4, "transparent")} focusRing={{ width: 2, offset: 0, color: tk.c.ring, radius: radius.md }} onPress={onBack}>
-          <Icon icon={Icons.stella.ChevronLeft} size={14} color={tk.c.textMuted} hoverColor={tk.c.textStrong} />
-          <text {...SMALL} color={tk.c.textWeak} hoverColor={tk.c.textStrong} nowrap>
-            {t("meetings.title")}
-          </text>
-        </row>
+        <Button id="meetings-back" variant="ghost" size="sm" icon={Icons.stella.ChevronLeft} onPress={onBack}>
+          {t("meetings.title")}
+        </Button>
         <row align="center" gap={4}>
-          <Button id="meetings-ask" variant="ghost" size="lg" icon={Icons.stella.MessageSquare} onPress={ask}>
+          <Button id="meetings-ask" variant="ghost" icon={Icons.stella.MessageSquare} onPress={ask}>
             {t("meetings.askStella")}
           </Button>
           <IconButton id="meetings-more" icon={Icons.stella.MoreHorizontal} label={t("meetings.more")} size="lg" onPress={more} />
@@ -517,7 +513,7 @@ function Status({ record, transcribeError }: { record: MeetingRecord; transcribe
         <text {...SMALL} color={tk.c.textBase} grow={1} minW={0}>
           {record.error ? t("meetings.failedWithReason", { reason: record.error }) : t("meetings.notWritten")}
         </text>
-        <Button id="meetings-retry" variant="secondary" size="lg" onPress={() => rewriteNotes(record.id)}>
+        <Button id="meetings-retry" variant="secondary" onPress={() => rewriteNotes(record.id)}>
           {t("meetings.tryAgain")}
         </Button>
       </row>

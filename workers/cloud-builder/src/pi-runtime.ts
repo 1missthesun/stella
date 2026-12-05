@@ -187,6 +187,7 @@ import {
   piBrokerSessionId,
   piComputeKey,
   releasePiCompute,
+  replayPiUnsaved,
   type PiComputeHost,
   type PiComputeLease,
   type PiComputeOwner,
@@ -581,6 +582,11 @@ const keeperWakersOf = (work: AgentBackgroundWork): string[] => {
 };
 const LEASE_STOP_WAIT_MS = 30_000;
 const deliveredFilesKey = (threadId: string) => `piAgentFiles:${threadId}`;
+/** What Stella is told when a task's run ended without saving its changes (its report was already written). */
+const unsavedNote = (threadId: string, unsaved: { world?: string; drive?: string }): string => {
+  const reason = (unsaved.world ?? unsaved.drive ?? "").replace(/\s+/gu, " ").slice(0, 300);
+  return `[NOT SAVED: task ${threadId}'s ${unsaved.world ? "workspace" : "Drive"} changes from its last run could not be saved (${reason}). They are kept in its cloud workspace and the save is retried; you are told when they are saved or if they are lost. Tell the user.]`;
+};
 const REPORT_FILES_WAIT_MS = 15 * 60_000;
 
 const answerLinkedPaths = (answer: string): string[] => [
@@ -1898,11 +1904,37 @@ export class PiConversationRuntime {
         const linked = [...new Set([...held.linked, ...answerLinkedPaths(end.answer ?? "")])];
         const quiesced = await lease.quiesce(linked);
         background = quiesced.background;
-        this.#options.log(quiesced.settled ? "pi_agent_quiesced" : "pi_agent_quiesce_unsettled", {
-          threadId: held.threadId,
-          delivered: quiesced.deliveredFiles.length,
-          ...(background ? { background: background.running } : {}),
-        });
+        this.#options.log(
+          quiesced.unsaved ? "pi_agent_save_failed" : quiesced.settled ? "pi_agent_quiesced" : "pi_agent_quiesce_unsettled",
+          {
+            threadId: held.threadId,
+            delivered: quiesced.deliveredFiles.length,
+            ...(background ? { background: background.running } : {}),
+            ...(quiesced.unsaved
+              ? {
+                  ...(quiesced.unsaved.world ? { worldError: quiesced.unsaved.world.slice(0, 500) } : {}),
+                  ...(quiesced.unsaved.drive ? { driveError: quiesced.unsaved.drive.slice(0, 500) } : {}),
+                }
+              : {}),
+          },
+        );
+        // Stella hears of it (a durable note into the conversation, as an agent's note), not only the logs.
+        if (quiesced.unsaved && !options.renewing) {
+          const unsaved = quiesced.unsaved;
+          await Promise.all([this.#agentState(), this.open()])
+            .then(([{ authority }, { root }]) =>
+              this.#options.deliverNote(
+                {
+                  rootConversationId: root.id,
+                  threadId: held.threadId,
+                  text: unsavedNote(held.threadId, unsaved),
+                  requestId: `unsaved:${record.turnId}:${record.attemptGeneration}`,
+                },
+                authority,
+              ),
+            )
+            .catch((error: unknown) => this.#options.report(error));
+        }
       } catch (error) {
         this.#options.report(error);
       }
@@ -1967,6 +1999,8 @@ export class PiConversationRuntime {
   }
 
   async #sweepLeases(): Promise<void> {
+    // Run ends whose save failed go to their containers' holds first, so the cold releases below can't stop them.
+    await replayPiUnsaved(this.#computeHost()).catch((error: unknown) => this.#options.report(error));
     const now = Date.now();
     const left = await this.#options.storage.list<PiComputeRecord>({ prefix: "piCompute:" });
     for (const [key, record] of left) {

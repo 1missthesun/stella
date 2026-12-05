@@ -1,7 +1,11 @@
 import { builderServiceSecret } from "./secret-rotation.js";
 import { CODE_WAKE_PATH, type AgentBackgroundWork } from "@stella/executor-cloud/code-wake-protocol";
 import { issueCodeWakeCapability } from "./code-wake-capability.js";
-import type { SerializedAgentToolResult } from "@stella/executor-cloud/attached-tool-protocol";
+import type {
+  AttachedToolControlResponse,
+  AttachedToolUnsaved,
+  SerializedAgentToolResult,
+} from "@stella/executor-cloud/attached-tool-protocol";
 import {
   ATTACHED_TOOL_MAX_LINKED_PATHS,
   ATTACHED_TOOL_PROTOCOL_VERSION,
@@ -99,11 +103,14 @@ export type PiComputeLease = {
   /**
    * `settled: false` means calls may still be changing the workspace; release then discards it. `background` is the
    * work the thread's code keeper carries on with past this run (it holds the container when released with it).
+   * `unsaved` means the run's changes could not all be saved, even after retrying: release then keeps the container
+   * (its files are the only copy) under a hold that retries the save (see `SandboxUnsavedHold`).
    */
   quiesce(linkedPaths: readonly string[]): Promise<{
     deliveredFiles: readonly string[];
     settled: boolean;
     background?: AgentBackgroundWork;
+    unsaved?: AttachedToolUnsaved;
   }>;
   /** What the thread's code keeper still runs, as wakers for the run's end; undefined when the workspace can't say. */
   codeWakers(): Promise<readonly string[] | undefined>;
@@ -120,12 +127,49 @@ const generationKey = (agentConversationId: number) => `piComputeGen:${agentConv
 
 export const piComputeKey = (agentConversationId: number) => `piCompute:${agentConversationId}`;
 
+/**
+ * A run's end whose save failed, kept until its container's Sandbox object holds the changes (see `SandboxUnsavedHold`):
+ * written before the end's own retries, so a restart of this object (which sweeps the lease without a quiesce) hands
+ * the changes to the hold instead of releasing the container cold.
+ */
+export type PiUnsavedRecord = { record: PiComputeRecord; unsaved: AttachedToolUnsaved };
+export const PI_UNSAVED_PREFIX = "piUnsaved:";
+const piUnsavedKey = (record: PiComputeRecord) => `${PI_UNSAVED_PREFIX}${record.sessionId}`;
+
+/** Hands every unsaved run end this object still owes to its container's hold (after a restart). */
+export const replayPiUnsaved = async (host: PiComputeHost): Promise<void> => {
+  const owed = await host.storage.list<PiUnsavedRecord>({ prefix: PI_UNSAVED_PREFIX });
+  for (const [key, { record, unsaved }] of owed) {
+    try {
+      await releasePiCompute(host, record, { warm: true, unsaved });
+      await host.storage.delete(key);
+      host.log("pi_agent_unsaved_replayed", { threadId: record.threadId, turnId: record.turnId });
+    } catch (error) {
+      host.log("pi_agent_unsaved_replay_failed", {
+        threadId: record.threadId,
+        message: error instanceof Error ? error.message.slice(0, 500) : String(error).slice(0, 500),
+      });
+    }
+  }
+};
+
 const CREDENTIAL_TTL_MS = Math.min(TURN_BROKER_MAX_TTL_MS, 30 * 60_000);
 const COMMAND_TIMEOUT_MS = 15 * 60_000;
 // A duplicate delivery joins the original call for at most as long as that
 // call may run, polling its stored outcome.
 const PENDING_JOIN_MS = COMMAND_TIMEOUT_MS + 60_000;
 const PENDING_POLL_MS = 1_000;
+// A run's end that could not save its changes tries again after these waits (a minute in all) before it hands the
+// container to a hold that keeps retrying (the report waits for this).
+const SAVE_RETRY_WAITS_MS = [5_000, 15_000, 40_000] as const;
+
+/** What a quiesce answer says was not saved; a failed or lost answer could have saved anything, so both count. */
+const unsavedOf = (response: AttachedToolControlResponse): AttachedToolUnsaved | undefined => {
+  if (response.status === "quiesced") return response.unsaved;
+  if (response.status !== "failed") return undefined;
+  const reason = `The workspace did not confirm its save: ${response.error}`.slice(0, 4_000);
+  return { world: reason, drive: reason };
+};
 
 const hex = async (value: string): Promise<string> =>
   [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value)))]
@@ -160,7 +204,14 @@ const piWorldName = async (host: PiComputeHost, owner: PiComputeOwner): Promise<
 export const releasePiCompute = async (
   host: PiComputeHost,
   record: PiComputeRecord,
-  options: { warm?: boolean; snapshot?: boolean; background?: AgentBackgroundWork } = {},
+  options: {
+    warm?: boolean;
+    snapshot?: boolean;
+    background?: AgentBackgroundWork;
+    unsaved?: AttachedToolUnsaved;
+    /** The run's end saved the whole workspace (settles a hold for an earlier run's unsaved changes). */
+    saved?: boolean;
+  } = {},
 ) => {
   const background =
     options.background && record.threadId
@@ -176,13 +227,31 @@ export const releasePiCompute = async (
           revision: options.background.revision,
         }
       : undefined;
+  const world = await piWorldName(host, record.owner);
+  const unsaved =
+    options.unsaved && record.threadId
+      ? {
+          ownerId: record.owner.ownerId,
+          ownerGeneration: record.owner.ownerGeneration,
+          threadId: record.threadId,
+          sandboxId: record.sandboxId,
+          holder: record.sessionId,
+          worldName: world,
+          view: turnSaveKey({ threadId: record.threadId }),
+          turnId: record.turnId,
+          attemptGeneration: record.attemptGeneration,
+          conversationId: record.owner.conversationId,
+          ...(options.unsaved.world ? { worldError: options.unsaved.world } : {}),
+          ...(options.unsaved.drive ? { driveError: options.unsaved.drive } : {}),
+        }
+      : undefined;
   await releaseAgentContainer({
     env: host.env,
     ownerId: record.owner.ownerId,
     sandbox: sandboxFor(host, {
       sandboxId: record.sandboxId,
       size: record.size ?? "small",
-      world: await piWorldName(host, record.owner),
+      world,
       owner: record.owner.ownerId,
     }),
     sandboxId: record.sandboxId,
@@ -192,6 +261,8 @@ export const releasePiCompute = async (
       warm: options.warm === true,
       ...(options.snapshot === false ? { snapshot: false } : {}),
       ...(background ? { background } : {}),
+      ...(unsaved ? { unsaved } : {}),
+      ...(options.saved && !unsaved ? { saved: true } : {}),
     },
     holder: record.sessionId,
     log: piLog(host),
@@ -337,6 +408,8 @@ export const openPiComputeLease = async (
   let releaseWarm = false;
   let releaseBackground: AgentBackgroundWork | undefined;
   let unsettled = false;
+  let unsaved: AttachedToolUnsaved | undefined;
+  let saved = false;
   let workspaceEnv: Record<string, string> = {};
   let environmentNotice: string | undefined;
 
@@ -522,15 +595,23 @@ export const openPiComputeLease = async (
       });
     },
     // An unsettled workspace is neither kept warm nor snapshotted: the container stops and the next lease starts
-    // from the world's last clean sync.
-    release: async () =>
+    // from the world's last clean sync. One whose save failed is kept, under a hold that retries the save.
+    release: async () => {
       await releasePiCompute(
         host,
         record,
         unsettled
           ? { warm: false, snapshot: false }
-          : { warm: releaseWarm, ...(releaseBackground ? { background: releaseBackground } : {}) },
-      ),
+          : {
+              warm: releaseWarm,
+              ...(releaseBackground ? { background: releaseBackground } : {}),
+              ...(unsaved ? { unsaved } : {}),
+              ...(saved ? { saved: true } : {}),
+            },
+      );
+      // Held now (a release that failed throws, and the record stays for the sweep to hand over).
+      if (unsaved && !unsettled) await host.storage.delete(piUnsavedKey(record));
+    },
     destroy: async (target) => {
       await releaseAgentContainerSlot(host.env, owner.ownerId, target.sandboxId);
       await sandboxFor(host, { sandboxId: target.sandboxId, size, world, owner: owner.ownerId })
@@ -573,7 +654,12 @@ export const openPiComputeLease = async (
   })();
   ready.catch(() => undefined);
   let quiesced:
-    | Promise<{ deliveredFiles: readonly string[]; settled: boolean; background?: AgentBackgroundWork }>
+    | Promise<{
+        deliveredFiles: readonly string[];
+        settled: boolean;
+        background?: AgentBackgroundWork;
+        unsaved?: AttachedToolUnsaved;
+      }>
     | undefined;
   let releasing: Promise<void> | undefined;
 
@@ -636,19 +722,48 @@ export const openPiComputeLease = async (
     },
     quiesce: (linkedPaths) =>
       (quiesced ??= (async () => {
-        const response = await attachment.control({
-          sandboxId: record.sandboxId,
-          control: "quiesce",
-          // The links only name files to show on the report; past the frame's limit the workspace would refuse the
-          // whole quiesce, and with it the turn's Drive write-back, so a report with more links shows the first ones.
-          linkedPaths: linkedPaths.slice(0, ATTACHED_TOOL_MAX_LINKED_PATHS),
-          ...identity,
-        });
+        const ask = async (): Promise<AttachedToolControlResponse> =>
+          await attachment
+            .control({
+              sandboxId: record.sandboxId,
+              control: "quiesce",
+              // The links only name files to show on the report; past the frame's limit the workspace would refuse the
+              // whole quiesce, and with it the turn's Drive write-back, so a report with more links shows the first ones.
+              linkedPaths: linkedPaths.slice(0, ATTACHED_TOOL_MAX_LINKED_PATHS),
+              ...identity,
+            })
+            // A quiesce that threw (the bridge gone) could have saved anything: never taken for a clean one.
+            .catch((error: unknown) => ({
+              version: ATTACHED_TOOL_PROTOCOL_VERSION,
+              status: "failed" as const,
+              error: error instanceof Error ? error.message : String(error),
+            }));
+        let response = await ask();
+        // Durable before the retries: a restart from here on still hands the changes to the container's hold.
+        const first = unsavedOf(response);
+        if (first) await host.storage.put(piUnsavedKey(record), { record, unsaved: first } satisfies PiUnsavedRecord);
+        // Quiescing again retries only the part of the save that failed (the workspace keeps what it delivered).
+        for (const wait of SAVE_RETRY_WAITS_MS) {
+          const failed = unsavedOf(response);
+          if (!failed) break;
+          host.log("pi_agent_save_retrying", { threadId, turnId, attemptGeneration, waitMs: wait, ...failed });
+          const waited = await context.cancellation.sleep(wait).then(
+            () => true,
+            () => false,
+          );
+          if (!waited) break;
+          response = await ask();
+        }
         if (response.status === "unsettled") unsettled = true;
+        unsaved = unsavedOf(response);
+        saved = response.status === "quiesced" && !unsaved;
+        if (first && unsaved) await host.storage.put(piUnsavedKey(record), { record, unsaved } satisfies PiUnsavedRecord);
+        else if (first) await host.storage.delete(piUnsavedKey(record));
         return {
           deliveredFiles: response.status === "quiesced" ? response.deliveredFiles : [],
           settled: response.status !== "unsettled",
           ...(response.status === "quiesced" && response.background ? { background: response.background } : {}),
+          ...(unsaved ? { unsaved } : {}),
         };
       })()),
     codeWakers: async () => {

@@ -302,11 +302,14 @@ export const releaseAgentContainer = async (args: {
           : undefined,
       );
   await Promise.all([
-    // Background work that holds the container keeps its slot (the hold gives it back when it ends).
-    args.ownerId && !args.release.background
+    // Background work or unsaved changes that hold the container keep its slot (the hold gives it back when it ends).
+    args.ownerId && !args.release.background && !args.release.unsaved
       ? releaseAgentContainerSlot(args.env, args.ownerId, args.sandboxId, args.holder)
       : Promise.resolve(),
     teardown,
   ]);
-  await sandbox.release({ ...args.release, sessionId: args.sessionId }).catch(() => undefined);
+  const released = sandbox.release({ ...args.release, sessionId: args.sessionId });
+  // Unsaved changes are only safe once the container's object holds them: that failure is the caller's to retry.
+  if (args.release.unsaved) await released;
+  else await released.catch(() => undefined);
 };

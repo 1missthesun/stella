@@ -1,4 +1,6 @@
 import type { AgentMessage } from "@stella/runtime/kernel/agent-core/types.js";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 
 import { CLOUD_STEPS_PATH, type CloudStepsRequest } from "./cloud-activity-protocol.js";
 
@@ -6,6 +8,13 @@ import { CLOUD_STEPS_PATH, type CloudStepsRequest } from "./cloud-activity-proto
 const SETTLE_MS = 2_000;
 const MAX_WAIT_MS = 10_000;
 const BATCH_BYTES = 1024 * 1024;
+
+const scheduleTimer = (ms: number, onFire: () => void): (() => void) => {
+  const fiber = Effect.runFork(Effect.sleep(ms).pipe(Effect.andThen(Effect.sync(onFire))));
+  return () => {
+    void Effect.runFork(Fiber.interrupt(fiber));
+  };
+};
 
 /** The same step's identity in every post of the turn (its log key is built from the same fields by the broker). */
 const identity = (message: AgentMessage, index: number): string => {
@@ -23,15 +32,15 @@ const identity = (message: AgentMessage, index: number): string => {
  */
 export const liveThreadSteps = (post: (route: string, body: unknown) => Promise<Response>, threadId: string) => {
   let read: (() => AgentMessage[]) | undefined;
-  let timer: ReturnType<typeof setTimeout> | undefined;
+  let cancelTimer: (() => void) | undefined;
   let waitingSince: number | undefined;
   let chain: Promise<void> = Promise.resolve();
   let closed = false;
   const sent = new Set<string>();
 
   const flush = (): Promise<void> => {
-    if (timer) clearTimeout(timer);
-    timer = undefined;
+    cancelTimer?.();
+    cancelTimer = undefined;
     waitingSince = undefined;
     chain = chain
       .then(async () => {
@@ -73,8 +82,8 @@ export const liveThreadSteps = (post: (route: string, body: unknown) => Promise<
         void flush();
         return;
       }
-      if (timer) clearTimeout(timer);
-      timer = setTimeout(() => void flush(), SETTLE_MS);
+      cancelTimer?.();
+      cancelTimer = scheduleTimer(SETTLE_MS, () => void flush());
     },
     /** The run ended: posts what settled since the last post, then stops. */
     async close(): Promise<void> {

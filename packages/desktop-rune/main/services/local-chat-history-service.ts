@@ -20,6 +20,7 @@ import type {
   CloudConversationCacheLifecycleAuthority,
   CloudConversationCachePurgeResult,
   CloudConversationCacheReplaceResult,
+  CloudConversationCacheSerializedSnapshot,
   CloudConversationCacheSnapshot,
 } from "@stella/contracts/cloud-conversation-cache";
 import type {
@@ -306,6 +307,22 @@ export class LocalChatHistoryService {
     payload: unknown,
   ): Promise<CloudConversationCacheSnapshot | null> {
     return this.getCloudConversationCacheStore().request("read", payload);
+  }
+
+  readCloudConversationCacheSerialized(
+    payload: unknown,
+  ): Promise<CloudConversationCacheSerializedSnapshot | null> {
+    return this.getCloudConversationCacheStore().request(
+      "read-serialized",
+      payload,
+    );
+  }
+
+  /** The launch prefetch's read: needs no active authority and changes none. */
+  peekCloudConversationCache(
+    payload: unknown,
+  ): Promise<CloudConversationCacheSerializedSnapshot | null> {
+    return this.getCloudConversationCacheStore().request("peek", payload);
   }
 
   replaceCloudConversationCache(

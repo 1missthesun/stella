@@ -28,6 +28,18 @@ export type CloudConversationCacheSnapshot = CloudConversationCacheAuthority &
     records: unknown[];
   };
 
+/**
+ * A cached window as the desktop's cache worker hands it over: the stored records' JSON joined into
+ * one array text (`recordsJson`), which the UI parses once instead of a clone of every record.
+ */
+export type CloudConversationCacheSerializedSnapshot = CloudConversationCacheAuthority &
+  CloudConversationCacheVersion & {
+    title: string;
+    cachedAtMs: number;
+    recordCount: number;
+    recordsJson: string;
+  };
+
 export type CloudConversationCacheReplaceInput =
   CloudConversationCacheAuthority & {
     expected: CloudConversationCacheVersion | null;

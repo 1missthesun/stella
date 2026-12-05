@@ -4,7 +4,15 @@ import {
   type CloudConversationCacheLifecycleAuthority,
 } from "@stella/contracts/cloud-conversation-cache";
 
-type Operation = "retain" | "activate" | "read" | "replace" | "purge" | "close";
+type Operation =
+  | "retain"
+  | "activate"
+  | "read"
+  | "read-serialized"
+  | "peek"
+  | "replace"
+  | "purge"
+  | "close";
 
 export class CloudConversationCacheClient {
   private readonly worker: Worker;

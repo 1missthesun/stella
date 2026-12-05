@@ -1,3 +1,5 @@
+// First: starts the launch read of the open chat before the rest of the UI evaluates.
+import "./features/cloud/launch-transcript-prefetch";
 import { Root as StellaRoot } from "./app/Root";
 import { lazyScreen } from "./kit/lazy";
 

@@ -7,6 +7,7 @@ import type { CloudTurnContext } from "@stella/contracts/turn-plane/turn-start";
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useSyncExternalStore,
@@ -506,6 +507,18 @@ export const useConversation = (
     store?.getSnapshot ?? idleSnapshot,
     idleSnapshot,
   );
+  // Once per launch: the commit that first carries the chat's rows (its generation goes with the
+  // report, read here in the commit itself), so the window can be shown on the frame that has them.
+  const hasRecords = !remote && state.records.length > 0;
+  const recordsCached = state.recordsSource === "cached-stale";
+  useLayoutEffect(() => {
+    if (hasRecords) {
+      reportCloudReadiness("cloud.transcript-committed", {
+        outcome: recordsCached ? "hit" : "success",
+      });
+    }
+    // Only the first commit with rows counts; their source then is what it was in that commit.
+  }, [hasRecords]);
   const allPending = useSyncExternalStore(
     queue.subscribe,
     queue.getSnapshot,

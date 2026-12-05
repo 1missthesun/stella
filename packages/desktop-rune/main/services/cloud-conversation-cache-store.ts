@@ -9,6 +9,7 @@ import {
   type CloudConversationCachePurgeResult,
   type CloudConversationCacheReplaceInput,
   type CloudConversationCacheReplaceResult,
+  type CloudConversationCacheSerializedSnapshot,
   type CloudConversationCacheSnapshot,
   type CloudConversationCacheVersion,
 } from "@stella/contracts/cloud-conversation-cache";
@@ -1041,6 +1042,121 @@ export class CloudConversationCacheStore {
     });
   }
 
+  /**
+   * The cached window with its records checked as `read` checks them (here, off the UI's thread),
+   * handed over as their stored JSON joined into one array text: the UI parses that once instead of
+   * receiving a structured clone of every record and copying it again. `requireActive` false is
+   * the launch prefetch: a look that neither needs nor changes the active authority, and leaves even
+   * a damaged window as it is (the regular read, once the authority is active, removes that).
+   */
+  readSerialized(
+    value: unknown,
+    requireActive = true,
+  ): CloudConversationCacheSerializedSnapshot | null {
+    const authority = parseCloudConversationCacheAuthority(value);
+    if (requireActive && !this.isActive(authority)) return null;
+    const decode = <T>(work: () => T): T | null => {
+      if (requireActive) return this.decodeStored(authority, work);
+      try {
+        return work();
+      } catch {
+        return null;
+      }
+    };
+    const storedMeta = this.selectMeta(authority);
+    if (storedMeta === undefined) return null;
+    const row = decode(() => parseMetaRow(storedMeta, authority));
+    if (!row) return null;
+    const recordRows = this.cached
+      .prepare(
+        `SELECT seq, record_json, record_bytes
+         FROM cloud_conversation_cache_records
+         WHERE account_scope = ?
+           AND owner_generation = ?
+           AND conversation_id = ?
+           AND epoch = ?
+         ORDER BY seq ASC`,
+      )
+      .all(
+        authority.accountScope,
+        authority.ownerGeneration,
+        authority.conversationId,
+        row.epoch,
+      ) as Array<{
+      seq?: unknown;
+      record_json?: unknown;
+      record_bytes?: unknown;
+    }>;
+    return decode(() => {
+      if (recordRows.length !== row.record_count) {
+        throw new TypeError(
+          "Stored cloud cache record count does not match metadata.",
+        );
+      }
+      let totalBytes = Buffer.byteLength(row.title, "utf8");
+      const parts = new Array<string>(recordRows.length);
+      let prevSeq = -1;
+      for (let index = 0; index < recordRows.length; index += 1) {
+        const record = recordRows[index]!;
+        if (typeof record.record_json !== "string") {
+          throw new TypeError(`Stored record ${index} is not text.`);
+        }
+        const storedSeq = safeInteger(
+          record.seq,
+          `stored record ${index} seq`,
+          0,
+        );
+        const storedBytes = safeInteger(
+          record.record_bytes,
+          `stored record ${index} bytes`,
+          0,
+        );
+        if (storedBytes > MAX_CLOUD_CONVERSATION_CACHE_RECORD_BYTES) {
+          throw new RangeError(`records[${index}] is too large.`);
+        }
+        if (Buffer.byteLength(record.record_json, "utf8") !== storedBytes) {
+          throw new TypeError(`Stored record ${index} byte count is invalid.`);
+        }
+        if (index === 0) {
+          if (storedSeq < row.floor_seq) {
+            throw new TypeError(
+              "Cloud conversation cache records must be a canonical suffix ending at headSeq.",
+            );
+          }
+        } else if (storedSeq !== prevSeq + 1) {
+          throw new TypeError("Cloud conversation cache records must be gapless.");
+        }
+        prevSeq = storedSeq;
+        totalBytes += storedBytes;
+        if (totalBytes > MAX_CLOUD_CONVERSATION_CACHE_TOTAL_BYTES) {
+          throw new RangeError("Cloud conversation cache window is too large.");
+        }
+        const decoded = JSON.parse(record.record_json) as unknown;
+        if (!isObject(decoded) || decoded.seq !== storedSeq) {
+          throw new TypeError(`Stored record ${index} sequence is invalid.`);
+        }
+        validateJournalRecordShape(decoded, index, true);
+        parts[index] = record.record_json;
+      }
+      if (parts.length === 0) {
+        if (row.head_seq !== -1) {
+          throw new TypeError("A non-empty cloud journal head requires records.");
+        }
+      } else if (prevSeq !== row.head_seq) {
+        throw new TypeError(
+          "Cloud conversation cache records must be a canonical suffix ending at headSeq.",
+        );
+      }
+      return {
+        ...authority,
+        ...versionOf(row),
+        title: row.title,
+        cachedAtMs: row.cached_at_ms,
+        recordCount: parts.length,
+        recordsJson: `[${parts.join(",")}]`,
+      };
+    });
+  }
   private decodeStored<T>(
     authority: CloudConversationCacheAuthority,
     decode: () => T,

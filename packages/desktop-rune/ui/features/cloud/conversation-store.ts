@@ -39,7 +39,11 @@ import {
 } from "./conversation-outbox";
 import { remoteConversations } from "@stella/contracts/remote-conversations";
 import type { CloudConversationCacheAuthority } from "@stella/contracts/cloud-conversation-cache";
-import { cloudConversationCacheClient } from "./cloud-conversation-cache-client";
+import {
+  cloudConversationCacheClient,
+  type CloudConversationCachePrefetch,
+  type RenderableCloudConversationCacheSnapshot,
+} from "./cloud-conversation-cache-client";
 import { ConversationCachePersister } from "./conversation-cache-persister";
 import {
   cloudReadinessNow,
@@ -92,6 +96,10 @@ class ConversationStore {
   private cacheHydrationStarted = false;
   private cacheHydrated = false;
   private cacheContainsUnverifiedRecords = false;
+  /** The launch prefetch of this exact authority's cached window, until the cache hydrates from it. */
+  private prefetch: CloudConversationCachePrefetch | null = null;
+  /** The prefetched snapshot whose rows the state shows (before the cache was activated). */
+  private shownPrefetch: RenderableCloudConversationCacheSnapshot | null = null;
   /** Focus views reading this conversation's history; while any is open, records read back stay. */
   private readBackHolds = 0;
   /** The oldest record the chat itself held when the first focus view opened. */
@@ -134,6 +142,73 @@ class ConversationStore {
             }
           : null,
     });
+    if (!this.remote) this.takePrefetch();
+  }
+
+  /**
+   * The launch prefetch, when it read exactly this store's authority: its rows are the state from
+   * the start (so the first live commit carries them), or as soon as the read lands.
+   */
+  private takePrefetch(): void {
+    const prefetch = cloudConversationCacheClient.takePrefetch(this.cacheAuthority);
+    if (!prefetch) return;
+    this.prefetch = prefetch;
+    if (prefetch.settled) {
+      this.showPrefetch(prefetch, false);
+      return;
+    }
+    void prefetch.promise.then(() => {
+      if (this.prefetch === prefetch) this.showPrefetch(prefetch, true);
+    });
+  }
+
+  private showPrefetch(
+    prefetch: CloudConversationCachePrefetch,
+    emit: boolean,
+  ): void {
+    const cached = prefetch.snapshot;
+    if (
+      !cached ||
+      !prefetch.valid ||
+      this.authorityRetired ||
+      this.cacheHydrated ||
+      this.state.recordsSource !== "none" ||
+      this.state.epoch !== null ||
+      cached.records.length === 0
+    ) {
+      return;
+    }
+    this.shownPrefetch = cached;
+    this.cacheContainsUnverifiedRecords = true;
+    this.state = {
+      ...this.state,
+      title: cached.title,
+      epoch: cached.epoch,
+      headSeq: cached.headSeq,
+      floorSeq: cached.floorSeq,
+      records: cached.records,
+      recordsSource: "cached-stale",
+      hasOlder: (cached.records[0]?.seq ?? cached.floorSeq) > cached.floorSeq,
+      loadingOlder: false,
+      olderNotice: null,
+      live: null,
+    };
+    if (emit) this.emit();
+  }
+
+  /** What the cache hydrates from: the prefetch while it is still valid (in the client's queue), else a read. */
+  private readCache(): Promise<RenderableCloudConversationCacheSnapshot | null> {
+    const prefetch = this.prefetch;
+    this.prefetch = null;
+    return prefetch
+      ? cloudConversationCacheClient.readPrefetched(this.cacheAuthority, prefetch)
+      : this.cache.read();
+  }
+
+  private dropPrefetch(): void {
+    this.prefetch?.release();
+    this.prefetch = null;
+    this.shownPrefetch = null;
   }
 
   subscribe = (listener: () => void): (() => void) => {
@@ -163,8 +238,7 @@ class ConversationStore {
     this.cacheHydrationStarted = true;
     const cacheReadStartedAt = cloudReadinessNow();
     const generation = this.cache.generation;
-    void this.cache
-      .read()
+    void this.readCache()
       .then((cached) => {
         if (this.authorityRetired || generation !== this.cache.generation) {
           return;
@@ -175,6 +249,24 @@ class ConversationStore {
           startedAt: cacheReadStartedAt,
           outcome: cached ? "hit" : "miss",
         });
+        const shown = this.shownPrefetch;
+        this.shownPrefetch = null;
+        const showingPrefetch =
+          shown !== null &&
+          this.state.recordsSource === "cached-stale" &&
+          this.state.records === shown.records;
+        if (showingPrefetch) {
+          // The rows on screen are already this snapshot's.
+          if (cached === shown) return;
+          // The cache changed since the prefetch read it (nothing in a launch does that, but if
+          // anything did): its rows go, and what the cache holds now decides what is shown.
+          this.cacheContainsUnverifiedRecords = false;
+          this.state = initialState(this.conversationId);
+          if (!cached) {
+            this.emit();
+            return;
+          }
+        }
         if (this.state.recordsSource === "canonical") {
           const incompatible =
             cached !== null &&
@@ -293,6 +385,7 @@ class ConversationStore {
 
   retireAuthority(): void {
     this.authorityRetired = true;
+    this.dropPrefetch();
     this.socket?.stop();
     this.socket = null;
     this.baseUrl = null;
@@ -472,6 +565,7 @@ class ConversationStore {
   }
 
   evict(): void {
+    this.dropPrefetch();
     if (this.teardownTimer) {
       clearTimeout(this.teardownTimer);
       this.teardownTimer = null;

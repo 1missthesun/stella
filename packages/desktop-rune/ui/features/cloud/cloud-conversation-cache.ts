@@ -1,11 +1,31 @@
 import { uiState } from "@/platform/ui-state";
 
-const STORAGE_KEY_PREFIX = "stella:activeCloudConversationId:";
+export const ACTIVE_CONVERSATION_PREFIX = "stella:activeCloudConversationId:";
+export const OWNER_GENERATION_PREFIX = "stella:cloudOwnerGeneration:";
+export const LAST_ACCOUNT_SCOPE_KEY = "stella:lastAccountScope";
 const MAX_ID_LENGTH = 64;
 const ID_PATTERN = /^[A-Za-z0-9_-]+$/;
 
+export const accountScopedKey = (prefix: string, accountScope: string): string =>
+  `${prefix}${encodeURIComponent(accountScope)}`;
+
 const storageKey = (accountScope: string): string =>
-  `${STORAGE_KEY_PREFIX}${encodeURIComponent(accountScope)}`;
+  accountScopedKey(ACTIVE_CONVERSATION_PREFIX, accountScope);
+
+export const isAccountScope = (scope: string | null | undefined): scope is string =>
+  Boolean(scope?.startsWith("account:"));
+
+/** The account this computer was last signed in to, as its cache scope. */
+export const lastAccountScope = (): string | null => {
+  const value = uiState.getItem(LAST_ACCOUNT_SCOPE_KEY);
+  return isAccountScope(value) ? value : null;
+};
+
+/** The owner generation the account's cache was last confirmed under. */
+export const readOwnerGeneration = (accountScope: string): string | null =>
+  isAccountScope(accountScope)
+    ? uiState.getItem(accountScopedKey(OWNER_GENERATION_PREFIX, accountScope))
+    : null;
 
 const validConversationId = (value: string | null): value is string =>
   Boolean(value && value.length <= MAX_ID_LENGTH && ID_PATTERN.test(value));

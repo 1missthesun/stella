@@ -760,7 +760,7 @@ export const createSystemApi = (options) => {
                 }),
             ),
             reportTiming: notifyFromWindow(
-                /** @type {(caller: Caller, payload: { phase: string; elapsedMs: number; durationMs?: number; outcome?: "hit" | "miss" | "success" | "unavailable"; }) => unknown} */ ((caller, payload) => {
+                /** @type {(caller: Caller, payload: { phase: string; elapsedMs: number; durationMs?: number; outcome?: "hit" | "miss" | "success" | "unavailable"; generation?: number; }) => unknown} */ ((caller, payload) => {
                     const phase = typeof payload?.phase === "string" ? payload.phase : "";
                     const elapsedMs = Number(payload?.elapsedMs);
                     if (phase === "app.first-paint") {
@@ -782,11 +782,14 @@ export const createSystemApi = (options) => {
                         (outcome !== undefined && !["hit", "miss", "success", "unavailable"].includes(outcome))) {
                         return;
                     }
+                    // The UI commit generation sealed when this was reported (the engine acks commits by it).
+                    const generation = Number.isSafeInteger(payload?.generation) && payload.generation >= 0 ? payload.generation : undefined;
                     getMainLogger()?.process("renderer.cloud_readiness", {
                         phase,
                         elapsedMs: Math.round(elapsedMs),
                         ...(durationMs === undefined ? {} : { durationMs: Math.round(durationMs) }),
                         ...(outcome === undefined ? {} : { outcome }),
+                        ...(generation === undefined ? {} : { generation }),
                     });
                 }),
             ),

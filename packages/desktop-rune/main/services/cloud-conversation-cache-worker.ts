@@ -22,6 +22,12 @@ port.on("message", ({ id, operation, payload }) => {
       case "read":
         result = store.read(payload);
         break;
+      case "read-serialized":
+        result = store.readSerialized(payload);
+        break;
+      case "peek":
+        result = store.readSerialized(payload, false);
+        break;
       case "replace":
         result = store.replace(payload);
         break;

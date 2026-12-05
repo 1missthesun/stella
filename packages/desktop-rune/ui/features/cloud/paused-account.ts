@@ -3,21 +3,24 @@ import { uiState } from "@/platform/ui-state";
 import { pendingPrompts } from "./conversation-outbox";
 import { cloudConversationCacheClient } from "./cloud-conversation-cache-client";
 import { forgetNotificationHistory } from "@/features/notifications/notification-store";
+import {
+  ACTIVE_CONVERSATION_PREFIX,
+  LAST_ACCOUNT_SCOPE_KEY,
+  OWNER_GENERATION_PREFIX as GENERATION_PREFIX,
+  accountScopedKey as scopeKey,
+  isAccountScope,
+  lastAccountScope,
+  readOwnerGeneration,
+} from "./cloud-conversation-cache";
 
-const GENERATION_PREFIX = "stella:cloudOwnerGeneration:";
+export { isAccountScope, lastAccountScope, readOwnerGeneration };
+
 const OUTBOX_PREFIX = "stella:paused-outbox:";
-const ACTIVE_CONVERSATION_PREFIX = "stella:activeCloudConversationId:";
-const LAST_ACCOUNT_SCOPE_KEY = "stella:lastAccountScope";
 const SIGNED_OUT_SCOPE = "signed-out";
 const MAX_WAITING = 20;
 /** The longest message that can wait for sign-in; a longer one stays in the composer. */
 export const MAX_WAITING_TEXT = 8_000;
 
-const scopeKey = (prefix: string, accountScope: string) =>
-  `${prefix}${encodeURIComponent(accountScope)}`;
-
-export const isAccountScope = (scope: string | null | undefined): scope is string =>
-  Boolean(scope?.startsWith("account:"));
 
 export const rememberOwnerGeneration = (
   accountScope: string,
@@ -31,10 +34,6 @@ export const rememberOwnerGeneration = (
   uiState.setItem(key, ownerGeneration);
 };
 
-export const readOwnerGeneration = (accountScope: string): string | null =>
-  isAccountScope(accountScope)
-    ? uiState.getItem(scopeKey(GENERATION_PREFIX, accountScope))
-    : null;
 
 export const forgetOwnerResume = (accountScope: string): void => {
   if (!isAccountScope(accountScope)) return;
@@ -140,10 +139,6 @@ export const useWaitingMessages = (accountScope: string | null) =>
     () => EMPTY,
   );
 
-export const lastAccountScope = (): string | null => {
-  const value = uiState.getItem(LAST_ACCOUNT_SCOPE_KEY);
-  return isAccountScope(value) ? value : null;
-};
 
 export const rememberAccountScope = (accountScope: string): void => {
   if (isAccountScope(accountScope) && lastAccountScope() !== accountScope) {

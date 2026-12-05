@@ -25,6 +25,11 @@ declare global {
     modalOpen?: () => boolean;
     /** Whether the main window is on screen: false while a launch holds it hidden for the live shell. Absent on a host from before it. */
     presented?: () => boolean;
+    /**
+     * The generation of the last commit sent to the engine (its COMMIT op; the engine acks frames by
+     * it). In a layout effect, the commit that carries what that render drew. Absent on a host from before it.
+     */
+    commitGeneration?: () => number;
     /** The runtime's default conversation, when the host runs Stella's services. */
     chat?: { conversationId: string; send(text: string): Promise<void> };
     /** Main's windows, their desktop API and message boxes, when the host runs Stella's services. */

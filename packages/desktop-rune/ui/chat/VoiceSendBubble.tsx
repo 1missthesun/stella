@@ -23,11 +23,15 @@ const HUNT_DELAY_MS = 300;
  */
 const HUNT_FPS = 10;
 export const HUNT_MOTION = { dur: 1.3 / HUNT_FPS, bounce: 0 } as const;
-/** How much sharper and softer than `VOICE_TEXT_BLUR` the hunt draws the words at its ends (px): never sharp enough to read. */
+/**
+ * How much sharper and softer than `VOICE_TEXT_BLUR` the hunt draws the words at its ends (px):
+ * never sharp enough to read, never so soft the words melt into the bubble.
+ */
 const HUNT_SHARPER = 0.8;
-const HUNT_SOFTER = 4;
-/** How much darker and lighter the words' ink gets as they come sharper and go softer. */
-const HUNT_INK = 0.12;
+const HUNT_SOFTER = 1.6;
+/** How much more ink the words take at the hunt's ends: blur spreads ink thin, so the softer end takes the most to stay plainly there. */
+const HUNT_INK_SHARPER = 0.04;
+const HUNT_INK_SOFTER = 0.16;
 /** The hunt reaches its full swing over its first this many ms. */
 const HUNT_EASE_IN_MS = 400;
 
@@ -44,7 +48,7 @@ function huntLook(ms: number): HuntLook {
   const s = swing * p * p * (3 - 2 * p);
   return {
     blur: Math.round((VOICE_TEXT_BLUR - (s > 0 ? HUNT_SHARPER : HUNT_SOFTER) * s) * 10) / 10,
-    opacity: Math.round((STAND_IN_INK + HUNT_INK * s) * 100) / 100,
+    opacity: Math.round((STAND_IN_INK + (s > 0 ? HUNT_INK_SHARPER : -HUNT_INK_SOFTER) * s) * 100) / 100,
   };
 }
 

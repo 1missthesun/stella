@@ -108,6 +108,7 @@ final class App {
     if LegacyMigration.run() == .waiting {
       LegacyMigration.retryWhenUnlocked { [weak self] in self?.reload() }
     }
+    DeviceLink.keepOutOfBackups()
     js.start(bundle: bundleDir.appendingPathComponent("app.js"), env: env, preloaded: launch.appJsData)
     Ota.shared.started()
     // Register bundled fonts for UIKit text fields off the launch critical path while JS and the
@@ -796,3 +797,19 @@ enum Trace {
   }
 }
 #endif
+
+enum DeviceLink {
+  /// The direct device link's key and paired computers (`Application Support/p2p`, js/p2p.ts) stay
+  /// on this phone: out of iCloud and computer backups, so a phone restored from this one's backup
+  /// pairs again instead of posing as this one to its computers. Made here before the JS can start
+  /// the link, so a fresh install's key is never in a backup either.
+  static func keepOutOfBackups() {
+    let fm = FileManager.default
+    var dir = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("p2p", isDirectory: true)
+    try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+    if (try? dir.resourceValues(forKeys: [.isExcludedFromBackupKey]))?.isExcludedFromBackup == true { return }
+    var values = URLResourceValues()
+    values.isExcludedFromBackup = true
+    do { try dir.setResourceValues(values) } catch { AppLog.shared.write("warn", "p2p folder not kept out of backups: \(error)") }
+  }
+}

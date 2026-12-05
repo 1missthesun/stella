@@ -1,6 +1,5 @@
 import { SettingsCard, SettingsCardDesc, SettingsRow, SettingsSelect } from "./parts";
-import { Input, T } from "../kit/compat";
-import { Button } from "../kit";
+import { Button, TextField, ConfirmDialog, DISABLED_OPACITY } from "../kit";
 import { useSettings } from "./settings.styles";
 import { usePromptPresetCard } from "./PromptPresetCard.styles";
 import { SettingsCardTitle } from "./settings-card-targets";
@@ -174,6 +173,7 @@ export function PromptPresetCard() {
     }
   }, [agentId, editing, refresh, t]);
 
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const handleDelete = useCallback(async () => {
     const systemApi = api();
     if (!systemApi?.deletePromptPreset || selectedId === DEFAULT_PRESET_ID) {
@@ -210,9 +210,9 @@ export function PromptPresetCard() {
 
       <SettingsRow>
         <col {...s.settingsRowInfo}>
-          <T w="full" {...s.settingsRowLabel}>
+          <text w="full" {...s.settingsRowLabel}>
             {t("settings.systemPrompt.agentLabel")}
-          </T>
+          </text>
         </col>
         <row {...s.settingsRowControl}>
           <SettingsSelect value={agentId} disabled={busy} aria-label={t("settings.systemPrompt.agentLabel")} onValueChange={(value) => {
@@ -228,9 +228,9 @@ export function PromptPresetCard() {
 
       <SettingsRow>
         <col {...s.settingsRowInfo}>
-          <T w="full" {...s.settingsRowLabel}>
+          <text w="full" {...s.settingsRowLabel}>
             {t("settings.systemPrompt.activeLabel")}
-          </T>
+          </text>
         </col>
         <row {...s.settingsRowControl}>
           <SettingsSelect value={selectedId} disabled={busy} aria-label={t("settings.systemPrompt.activeLabel")} onValueChange={(value) => void handleSelect(value)} options={[
@@ -248,12 +248,8 @@ export function PromptPresetCard() {
 
       {editing ? (
         <col {...sPromptPresetCard.promptPresetEditor}>
-          <Input {...sPromptPresetCard.promptPresetNameInput} value={editing.name} disabled={busy} label={t("settings.systemPrompt.nameLabel")} placeholder={t("settings.systemPrompt.nameLabel")} onChange={(event) =>
-              setEditing({ ...editing, name: event.target.value })
-            } />
-          <Input {...sPromptPresetCard.promptPresetTextarea} multiline value={editing.content} disabled={busy} spellCheck={false} label={t("settings.systemPrompt.title")} onChange={(event) =>
-              setEditing({ ...editing, content: event.target.value })
-            } />
+          <TextField id="prompt-preset-name" value={editing.name} disabled={busy} label={t("settings.systemPrompt.nameLabel")} hideLabel placeholder={t("settings.systemPrompt.nameLabel")} onValueChange={(name) => setEditing({ ...editing, name })} />
+          <input id="prompt-preset-content" {...sPromptPresetCard.promptPresetTextarea} multiline value={editing.content} readOnly={busy} opacity={busy ? DISABLED_OPACITY : undefined} spellcheck={false} label={t("settings.systemPrompt.title")} onInput={(content) => setEditing({ ...editing, content })} />
           <row {...sPromptPresetCard.promptPresetActions}>
             <Button size="sm" disabled={busy} onPress={() => void handleSave()}>{t("settings.systemPrompt.save")}</Button>
             <Button size="sm" disabled={busy} onPress={() => setEditing(null)}>{t("settings.systemPrompt.cancel")}</Button>
@@ -267,11 +263,19 @@ export function PromptPresetCard() {
               <Button size="sm" disabled={busy} onPress={() => void openEditor("edit")}>{t("settings.systemPrompt.edit")}</Button>
               <Button size="sm" disabled={busy} onPress={() => void openEditor("duplicate")}>{t("settings.systemPrompt.duplicate")}</Button>
               <row {...sPromptPresetCard.promptPresetActionsSpacer} />
-              <Button size="sm" disabled={busy} onPress={() => void handleDelete()}>{t("settings.systemPrompt.delete")}</Button>
+              <Button variant="danger" size="sm" disabled={busy} onPress={() => setConfirmDelete(true)}>{t("settings.systemPrompt.delete")}</Button>
             </>
           ) : null}
         </row>
       )}
+      <ConfirmDialog
+        id="prompt-preset-delete"
+        open={confirmDelete}
+        onOpenChange={setConfirmDelete}
+        title={t("settings.systemPrompt.confirmDeleteTitle")}
+        confirmLabel={t("settings.systemPrompt.delete")}
+        onConfirm={handleDelete}
+      />
     </SettingsCard>
   );
 }

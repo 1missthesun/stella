@@ -1,6 +1,5 @@
 import { SettingsRow } from "../parts";
-import { Switch, T } from "../../kit/compat";
-import { Button } from "../../kit";
+import { Button, Switch } from "../../kit";
 import { useSettings } from "../settings.styles";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { useMicrophoneRecovery } from "@/global/permissions/use-microphone-recovery";
@@ -68,16 +67,16 @@ function MacMicrophoneRecoveryRow() {
   return (
     <SettingsRow>
       <col {...s.settingsRowInfo}>
-        <T w="full" {...s.settingsRowLabel}>
+        <text w="full" {...s.settingsRowLabel}>
           {microphoneDenied
             ? t("settings.audio.recovery.recoverLabel")
             : t("settings.audio.recovery.manageLabel")}
-        </T>
-        <T w="full" {...s.settingsRowSublabel}>
+        </text>
+        <text w="full" {...s.settingsRowSublabel}>
           {microphoneDenied
             ? t("settings.audio.recovery.recoverDescription")
             : t("settings.audio.recovery.manageDescription")}
-        </T>
+        </text>
       </col>
       <row {...s.settingsRowControl} {...s.settingsRowControlStacked}>
         <Button size="sm" disabled={microphoneRecovery.isResetting} onPress={() => void microphoneRecovery.openSettings()}>
@@ -152,15 +151,15 @@ export function NativeWakeWordRow({ micEnabled }: { micEnabled: boolean }) {
   return (
     <SettingsRow>
       <col {...s.settingsRowInfo}>
-        <T w="full" {...s.settingsRowLabel}>
+        <text w="full" {...s.settingsRowLabel}>
           {t("settings.audio.wakeWord.label")}
-        </T>
-        <T w="full" {...s.settingsRowSublabel}>
+        </text>
+        <text w="full" {...s.settingsRowSublabel}>
           {t("settings.audio.wakeWord.description")}
-        </T>
+        </text>
       </col>
       <row {...s.settingsRowControl}>
-        <Switch checked={wakeWordEnabled} onCheckedChange={handleWakeWordToggle} label={t("settings.audio.wakeWord.label")} hideLabel />
+        <Switch id="nativeaudiodesktopsettings-switch-1" checked={wakeWordEnabled} onCheckedChange={handleWakeWordToggle} label={t("settings.audio.wakeWord.label")} hideLabel />
       </row>
     </SettingsRow>
   );
@@ -209,15 +208,15 @@ export function NativeDictationSoundsRow() {
   return (
     <SettingsRow>
       <col {...s.settingsRowInfo}>
-        <T w="full" {...s.settingsRowLabel}>
+        <text w="full" {...s.settingsRowLabel}>
           {t("settings.audio.dictationSounds.label")}
-        </T>
-        <T w="full" {...s.settingsRowSublabel}>
+        </text>
+        <text w="full" {...s.settingsRowSublabel}>
           {t("settings.audio.dictationSounds.description")}
-        </T>
+        </text>
       </col>
       <row {...s.settingsRowControl}>
-        <Switch checked={dictationSoundEffects} disabled={savingDictationSoundEffects} onCheckedChange={(checked) =>
+        <Switch id="nativeaudiodesktopsettings-switch-2" checked={dictationSoundEffects} disabled={savingDictationSoundEffects} onCheckedChange={(checked) =>
             handleDictationSoundEffectsToggle(Boolean(checked))
           } label={t("settings.audio.dictationSounds.label")} hideLabel />
       </row>

@@ -1,5 +1,4 @@
 import { SettingsCard, SettingsCardDesc, SettingsRow } from "../parts";
-import { T } from "../../kit/compat";
 import { Button } from "../../kit";
 import { useSettings } from "../settings.styles";
 import { SettingsCardTitle } from "../settings-card-targets";
@@ -267,12 +266,12 @@ function MacPermissionSettings() {
       ) : null}
       <SettingsRow>
         <col {...s.settingsRowInfo}>
-          <T w="full" {...s.settingsRowLabel}>
+          <text w="full" {...s.settingsRowLabel}>
             {t("settings.permissions.accessibility.label")}
-          </T>
-          <T w="full" {...s.settingsRowSublabel}>
+          </text>
+          <text w="full" {...s.settingsRowSublabel}>
             {t("settings.permissions.accessibility.description")}
-          </T>
+          </text>
         </col>
         <row {...s.settingsRowControl}>
           <Button size="sm" disabled={
@@ -294,12 +293,12 @@ function MacPermissionSettings() {
       </SettingsRow>
       <SettingsRow>
         <col {...s.settingsRowInfo}>
-          <T w="full" {...s.settingsRowLabel}>
+          <text w="full" {...s.settingsRowLabel}>
             {t("settings.permissions.screen.label")}
-          </T>
-          <T w="full" {...s.settingsRowSublabel}>
+          </text>
+          <text w="full" {...s.settingsRowSublabel}>
             {t("settings.permissions.screen.description")}
-          </T>
+          </text>
         </col>
         <row {...s.settingsRowControl}>
           <Button size="sm" disabled={
@@ -315,12 +314,12 @@ function MacPermissionSettings() {
       </SettingsRow>
       <SettingsRow>
         <col {...s.settingsRowInfo}>
-          <T w="full" {...s.settingsRowLabel}>
+          <text w="full" {...s.settingsRowLabel}>
             {t("settings.permissions.microphone.label")}
-          </T>
-          <T w="full" {...s.settingsRowSublabel}>
+          </text>
+          <text w="full" {...s.settingsRowSublabel}>
             {t("settings.permissions.microphone.description")}
-          </T>
+          </text>
         </col>
         <row {...s.settingsRowControl}>
           <Button size="sm" disabled={
@@ -339,12 +338,12 @@ function MacPermissionSettings() {
       {screenRestartRecommended ? (
         <SettingsRow>
           <col {...s.settingsRowInfo}>
-            <T w="full" {...s.settingsRowLabel}>
+            <text w="full" {...s.settingsRowLabel}>
               {t("settings.permissions.restart.label")}
-            </T>
-            <T w="full" {...s.settingsRowSublabel}>
+            </text>
+            <text w="full" {...s.settingsRowSublabel}>
               {t("settings.permissions.restart.description")}
-            </T>
+            </text>
           </col>
           <row {...s.settingsRowControl}>
             <Button variant="danger" size="sm" disabled={isRestartingAfterPermissions} onPress={() => void handlePermissionRestart()}>{isRestartingAfterPermissions

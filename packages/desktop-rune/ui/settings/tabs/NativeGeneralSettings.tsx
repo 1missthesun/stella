@@ -1,6 +1,5 @@
 import { SettingsCard, SettingsCardDesc, SettingsCardHeader } from "../parts";
-import { Switch } from "../../kit/compat";
-import { Button } from "../../kit";
+import { Button, Switch, ConfirmDialog } from "../../kit";
 import { SettingsCardTitle } from "../settings-card-targets";
 import { useCallback, useEffect, useState } from "react";
 import { PromptPresetCard } from "../PromptPresetCard";
@@ -107,6 +106,7 @@ export function NativeDesktopGeneralSettings() {
     [preventComputerSleep, t],
   );
 
+  const [confirmReset, setConfirmReset] = useState(false);
   const handleResetCustomizations = useCallback(async () => {
     const systemApi = window.desktop?.system;
     if (!systemApi?.resetCustomizations) {
@@ -181,7 +181,7 @@ export function NativeDesktopGeneralSettings() {
       <SettingsCard>
         <SettingsCardHeader>
           <SettingsCardTitle titleKey="settings.developerPreviews.title" variant="row" />
-          <Switch checked={developerResourcePreviewsEnabled} onCheckedChange={(checked) =>
+          <Switch id="nativegeneralsettings-switch-1" checked={developerResourcePreviewsEnabled} onCheckedChange={(checked) =>
               setDeveloperResourcePreviewsEnabled(Boolean(checked))
             } label={t("settings.developerPreviews.title")} hideLabel />
         </SettingsCardHeader>
@@ -194,12 +194,21 @@ export function NativeDesktopGeneralSettings() {
       <SettingsCard>
         <SettingsCardHeader>
           <SettingsCardTitle titleKey="settings.resetCustomizations.title" variant="row" />
-          <Button size="sm" disabled={isResettingCustomizations} onPress={() => void handleResetCustomizations()}>{t("settings.resetCustomizations.action")}</Button>
+          <Button size="sm" disabled={isResettingCustomizations} onPress={() => setConfirmReset(true)}>{t("settings.resetCustomizations.action")}</Button>
         </SettingsCardHeader>
         <SettingsCardDesc error={resetCustomizationsStatus?.kind === "error"}>
           {resetCustomizationsStatus?.message ??
             t("settings.resetCustomizations.description")}
         </SettingsCardDesc>
+        <ConfirmDialog
+          id="settings-reset-customizations"
+          open={confirmReset}
+          onOpenChange={setConfirmReset}
+          title={t("settings.resetCustomizations.confirmTitle")}
+          body={t("settings.resetCustomizations.description")}
+          confirmLabel={t("settings.resetCustomizations.action")}
+          onConfirm={handleResetCustomizations}
+        />
       </SettingsCard>
     </>
   );

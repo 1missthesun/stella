@@ -1,4 +1,4 @@
-import type { VectorPath } from "../../../rune";
+import type { VectorPath } from "../../vector-path";
 import type { Scene, Season } from "../palette";
 
 /** The island's drawings: each returns an SVG document (or paths) in the scene's colours. */

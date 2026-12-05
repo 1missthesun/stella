@@ -1,4 +1,4 @@
-import type { VectorPath } from "../../rune";
+import type { VectorPath } from "../vector-path";
 import { C, hash, hexPath, pad } from "./palette";
 import { advance, letters, outline, plate, tilePaths, tileWall, type Tile } from "./project";
 

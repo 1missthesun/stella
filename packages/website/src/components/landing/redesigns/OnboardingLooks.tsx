@@ -4,8 +4,8 @@ import { memo, useMemo, type CSSProperties, type ReactNode } from "react";
 import { makeCanvas, makePalette, paintModel, artOf, sizeOf, type Art as BlockArt } from "@stella/looks/block-world/scene/iso";
 import { makeCloud, makeIsland, makeIslet } from "@stella/looks/block-world/scene/land";
 import { C as OPS_C } from "@stella/looks/command-center/palette";
-import { REST as OPS_REST } from "./onboarding-art/ops-programs";
-import { CLOCK_VIEW, clockPath } from "./onboarding-art/ops-segments";
+import { REST as OPS_REST } from "@stella/looks/command-center/programs";
+import { CLOCK_VIEW, clockPath } from "@stella/looks/command-center/segments";
 import { PAPER as COZY_PAPER, SCENE as COZY_SCENE } from "@stella/looks/cozy-island/palette";
 import {
   CLOUD as COZY_CLOUD,
@@ -28,7 +28,7 @@ import {
   signSvg,
   treeSvg,
   wavePaths,
-} from "./onboarding-art/cozy-art";
+} from "@stella/looks/cozy-island/scene/art";
 import { CLOUDS as HORIZON_CLOUDS, GROUND as HORIZON_GROUND, GROUND_PATH, LAND as HORIZON_LAND, RIDGE_PATHS } from "@stella/looks/horizon/land";
 import { skyAt } from "@stella/looks/horizon/sky";
 import { ALL_DOODLES } from "@stella/looks/sketchbook/doodles";

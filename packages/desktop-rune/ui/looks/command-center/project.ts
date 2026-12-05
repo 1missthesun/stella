@@ -1,4 +1,4 @@
-import type { VectorPath } from "../../rune";
+import type { VectorPath } from "../vector-path";
 import { C } from "./palette";
 
 export type Point = [number, number];

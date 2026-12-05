@@ -4182,22 +4182,26 @@
   "music": {
     "title": "Musik",
     "genresHeading": "Genres",
-    "pickGenre": "Wähle ein Genre, und die Musik läuft weiter.",
+    "pickGenre": "Wähle ein Genre und tippe auf Starten.",
     "makingFirst": "Dein erster Song entsteht…",
     "makingNext": "Der nächste Song entsteht…",
     "play": "Abspielen",
     "pause": "Pause",
     "skip": "Nächster Song",
+    "start": "{genre} starten",
+    "seek": "Position im Song",
     "steerLabel": "Lenken",
     "steerPlaceholder": "Regennacht, mehr Klavier, kein Gesang…",
-    "recent": "Gespielt",
+    "library": "Mediathek",
+    "libraryEmpty": "Deine Songs erscheinen hier.",
     "problem": {
       "signIn": "Melde dich an, um die Musik zu starten. Stella macht jeden Song für dich.",
       "plan": "Musik gibt es mit einem kostenpflichtigen Plan.",
       "limit": "Du hast dein Nutzungslimit vorerst erreicht.",
       "seePlans": "Pläne ansehen",
       "failed": "Der nächste Song ist nicht angekommen.",
-      "retry": "Erneut versuchen"
+      "retry": "Erneut versuchen",
+      "unavailable": "Dieser Song ist nicht mehr verfügbar."
     },
     "genres": {
       "lofi": "Lo-Fi",

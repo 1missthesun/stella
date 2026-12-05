@@ -4182,22 +4182,26 @@
   "music": {
     "title": "Zene",
     "genresHeading": "Műfajok",
-    "pickGenre": "Válassz műfajt, és a zene csak jön.",
+    "pickGenre": "Válassz műfajt, majd nyomd meg az Indítást.",
     "makingFirst": "Készül az első dalod…",
     "makingNext": "Készül a következő dal…",
     "play": "Lejátszás",
     "pause": "Szünet",
     "skip": "Következő dal",
+    "start": "{genre} indítása",
+    "seek": "Pozíció a dalban",
     "steerLabel": "Irányítsd",
     "steerPlaceholder": "Esős éjszaka, több zongora, ének nélkül…",
-    "recent": "Lejátszott",
+    "library": "Könyvtár",
+    "libraryEmpty": "Az általad készített dalok itt jelennek meg.",
     "problem": {
       "signIn": "Jelentkezz be a zene indításához. Stella minden dalt neked készít.",
       "plan": "A zene fizetős csomaggal érhető el.",
       "limit": "Egyelőre elérted a használati korlátot.",
       "seePlans": "Csomagok",
       "failed": "A következő dal nem érkezett meg.",
-      "retry": "Újra"
+      "retry": "Újra",
+      "unavailable": "Ez a dal már nem érhető el."
     },
     "genres": {
       "lofi": "Lo-fi",

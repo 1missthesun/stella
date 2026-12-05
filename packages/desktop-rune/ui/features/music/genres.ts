@@ -152,6 +152,8 @@ const GENRES: Record<MusicGenre, GenreSpec> = {
 const VOCALS_ASKED = /\b(vocals?|voice|sing(?:s|ing|er)?|lyrics?|rap(?:s|ping)?|choir|duet)\b/i;
 const INSTRUMENTAL_ASKED = /\b(instrumental|no (?:vocals?|voice|singing|lyrics))\b/i;
 
+const STEER_LEAD = "Direction from the listener, which wins over the rest: ";
+
 /** What BlueMetal is asked for: the genre, one of its moods, and the user's steer on top. */
 export const musicPrompt = (genre: MusicGenre, steer: string, pick: number = Math.random()): string => {
   const spec = GENRES[genre];
@@ -160,9 +162,27 @@ export const musicPrompt = (genre: MusicGenre, steer: string, pick: number = Mat
   const instrumental = INSTRUMENTAL_ASKED.test(hint) || (!spec.vocals && !VOCALS_ASKED.test(hint));
   return [
     `${spec.base}: ${mood}.`,
-    hint ? `Direction from the listener, which wins over the rest: ${hint}.` : "",
+    hint ? `${STEER_LEAD}${hint}.` : "",
     instrumental ? "Instrumental, no vocals." : "",
   ]
     .filter(Boolean)
     .join(" ");
+};
+
+
+/**
+ * Reads a song's genre and steer back from the prompt `musicPrompt` made for it, so songs listed by
+ * the server (made on another device, or before this one kept a library) show like the rest.
+ * Anything not made by the Music app gives null.
+ */
+export const parseMusicPrompt = (prompt: unknown): { genre: MusicGenre; steer: string } | null => {
+  if (typeof prompt !== "string") return null;
+  const genre = MUSIC_GENRES.find((id) => prompt.startsWith(`${GENRES[id].base}: `));
+  if (!genre) return null;
+  const at = prompt.indexOf(STEER_LEAD);
+  if (at < 0) return { genre, steer: "" };
+  let steer = prompt.slice(at + STEER_LEAD.length);
+  if (steer.endsWith(" Instrumental, no vocals.")) steer = steer.slice(0, -" Instrumental, no vocals.".length);
+  if (steer.endsWith(".")) steer = steer.slice(0, -1);
+  return { genre, steer: steer.trim() };
 };

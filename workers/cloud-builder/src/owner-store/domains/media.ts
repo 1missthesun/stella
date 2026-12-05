@@ -1289,6 +1289,13 @@ export const mediaDomain = {
       parse: lookupArgs,
       handler: cancelJob,
     },
+    // A finished job with links signed now: `media.job` keeps the week-long links made when it
+    // finished, so playing an older song (the Music app's library) asks for fresh ones.
+    "media.links": {
+      scope: "owner",
+      parse: object({ jobId: string({ min: 1, max: 100 }) }),
+      handler: (ctx: OwnerContext, args: { jobId: string }) => lookup(ctx, args),
+    },
   },
   views: {
     "media.job": {

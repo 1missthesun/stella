@@ -4182,22 +4182,26 @@
   "music": {
     "title": "Musik",
     "genresHeading": "Genrer",
-    "pickGenre": "Välj en genre så fortsätter musiken.",
+    "pickGenre": "Välj en genre och tryck på Starta.",
     "makingFirst": "Skapar din första låt…",
     "makingNext": "Skapar nästa låt…",
     "play": "Spela",
     "pause": "Pausa",
     "skip": "Nästa låt",
+    "start": "Starta {genre}",
+    "seek": "Position i låten",
     "steerLabel": "Styr",
     "steerPlaceholder": "Regnig natt, mer piano, ingen sång…",
-    "recent": "Spelade",
+    "library": "Bibliotek",
+    "libraryEmpty": "Låtar du skapar visas här.",
     "problem": {
       "signIn": "Logga in för att starta musiken. Stella gör varje låt åt dig.",
       "plan": "Musik ingår i en betalplan.",
       "limit": "Du har nått din användningsgräns för tillfället.",
       "seePlans": "Se planer",
       "failed": "Nästa låt kom inte fram.",
-      "retry": "Försök igen"
+      "retry": "Försök igen",
+      "unavailable": "Den låten finns inte längre."
     },
     "genres": {
       "lofi": "Lo-fi",

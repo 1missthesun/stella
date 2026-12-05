@@ -4182,22 +4182,26 @@
   "music": {
     "title": "Müzik",
     "genresHeading": "Türler",
-    "pickGenre": "Bir tür seç, müzik gelmeye devam etsin.",
+    "pickGenre": "Bir tür seç, sonra Başlat’a bas.",
     "makingFirst": "İlk şarkın hazırlanıyor…",
     "makingNext": "Sıradaki şarkı hazırlanıyor…",
     "play": "Çal",
     "pause": "Duraklat",
     "skip": "Sonraki şarkı",
+    "start": "{genre} başlat",
+    "seek": "Şarkıdaki konum",
     "steerLabel": "Yönlendir",
     "steerPlaceholder": "Yağmurlu gece, daha çok piyano, vokalsiz…",
-    "recent": "Çalınanlar",
+    "library": "Kitaplık",
+    "libraryEmpty": "Yaptığın şarkılar burada görünür.",
     "problem": {
       "signIn": "Müziği başlatmak için giriş yap. Stella her şarkıyı senin için yapar.",
       "plan": "Müzik ücretli bir planla gelir.",
       "limit": "Şimdilik kullanım sınırına ulaştın.",
       "seePlans": "Planları gör",
       "failed": "Sonraki şarkı gelmedi.",
-      "retry": "Tekrar dene"
+      "retry": "Tekrar dene",
+      "unavailable": "Bu şarkı artık kullanılamıyor."
     },
     "genres": {
       "lofi": "Lo-fi",

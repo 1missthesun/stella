@@ -4300,22 +4300,26 @@
   "music": {
     "title": "Hudba",
     "genresHeading": "Žánry",
-    "pickGenre": "Vyberte žánr a hudba bude hrát dál.",
+    "pickGenre": "Vyberte žánr a stiskněte Spustit.",
     "makingFirst": "Vytvářím vaši první skladbu…",
     "makingNext": "Vytvářím další skladbu…",
     "play": "Přehrát",
     "pause": "Pozastavit",
     "skip": "Další skladba",
+    "start": "Spustit {genre}",
+    "seek": "Pozice ve skladbě",
     "steerLabel": "Usměrnit",
     "steerPlaceholder": "Deštivá noc, víc klavíru, bez zpěvu…",
-    "recent": "Přehrané",
+    "library": "Knihovna",
+    "libraryEmpty": "Tady se objeví skladby, které vytvoříte.",
     "problem": {
       "signIn": "Přihlaste se a spusťte hudbu. Stella vytvoří každou skladbu pro vás.",
       "plan": "Hudba je součástí placeného tarifu.",
       "limit": "Prozatím jste dosáhli limitu využití.",
       "seePlans": "Zobrazit tarify",
       "failed": "Další skladba nedorazila.",
-      "retry": "Zkusit znovu"
+      "retry": "Zkusit znovu",
+      "unavailable": "Tato skladba už není k dispozici."
     },
     "genres": {
       "lofi": "Lo-fi",

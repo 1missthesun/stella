@@ -4182,22 +4182,26 @@
   "music": {
     "title": "Musik",
     "genresHeading": "Genrer",
-    "pickGenre": "Vælg en genre, så bliver musikken ved.",
+    "pickGenre": "Vælg en genre, og tryk på Start.",
     "makingFirst": "Laver din første sang…",
     "makingNext": "Laver den næste sang…",
     "play": "Afspil",
     "pause": "Pause",
     "skip": "Næste sang",
+    "start": "Start {genre}",
+    "seek": "Position i sangen",
     "steerLabel": "Styr den",
     "steerPlaceholder": "Regnfuld nat, mere klaver, ingen vokal…",
-    "recent": "Afspillet",
+    "library": "Bibliotek",
+    "libraryEmpty": "De sange, du laver, vises her.",
     "problem": {
       "signIn": "Log ind for at starte musikken. Stella laver hver sang til dig.",
       "plan": "Musik følger med et betalt abonnement.",
       "limit": "Du har nået din forbrugsgrænse indtil videre.",
       "seePlans": "Se abonnementer",
       "failed": "Den næste sang kom ikke igennem.",
-      "retry": "Prøv igen"
+      "retry": "Prøv igen",
+      "unavailable": "Den sang er ikke længere tilgængelig."
     },
     "genres": {
       "lofi": "Lo-fi",

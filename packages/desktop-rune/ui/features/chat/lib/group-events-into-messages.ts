@@ -26,7 +26,9 @@ const toMessageRecord = (event: EventRecord): MessageRecord => ({
   toolEvents: [],
 });
 
+/** `continuesRun`: a user message taken into the run of its turn's earlier prompt (`groupChatTurns`). */
 export const groupEventsIntoMessages = (
   events: readonly EventRecord[],
+  continuesRun?: (event: EventRecord) => boolean,
 ): MessageRecord[] =>
-  groupChatTurns(events, toMessageRecord, isTurnDecorationEvent).messages;
+  groupChatTurns(events, toMessageRecord, isTurnDecorationEvent, continuesRun).messages;

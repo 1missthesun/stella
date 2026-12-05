@@ -183,6 +183,7 @@ const piLocalLog = (
             ...(userMessageId ? { userMessageId } : {}),
             ...(attachments.length > 0 ? { attachments } : {}),
             ...(message.role === "assistant" && message.notice ? { source: "pi-turn-notice" } : {}),
+            ...(message.role === "user" && message.continuesRun ? { continuesRun: true } : {}),
             metadata:
               message.role === "user"
                 ? {

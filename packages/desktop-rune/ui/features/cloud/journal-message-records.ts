@@ -11,6 +11,7 @@ import { welcomeMarkOf } from "@stella/contracts/welcome-message";
 import { welcomeTextHere } from "@/features/welcome/welcome-text";
 import { viewCardQuiet, viewCardToolEvents } from "@stella/contracts/view-card";
 import { withoutSafeguardRemoved } from "@stella/contracts/safeguard-block";
+import { isUiHiddenChatMessagePayload } from "@stella/contracts/chat-event-visibility";
 import { assistantOwnerId, placeInConversation } from "@/features/chat/lib/message-order";
 import { groupEventsIntoMessages } from "@/features/chat/lib/group-events-into-messages";
 import {
@@ -216,6 +217,7 @@ const turnMessages = ({ turnId, rows }: JournalTurnRows): MessageRecord[] => {
             ...textPayload(!row.shown && !record.hidden ? { ...record, hidden: true } : record, message.text),
             ...(attachments.length > 0 ? { attachments } : {}),
             ...(row.reaction ? { reaction: row.reaction } : {}),
+            ...(row.continuesRun ? { continuesRun: true } : {}),
           },
         });
         break;
@@ -313,7 +315,92 @@ const turnMessages = ({ turnId, rows }: JournalTurnRows): MessageRecord[] => {
         break;
     }
   }
-  return groupEventsIntoMessages(events);
+  return groupEventsIntoMessages(events, continuesRun);
+};
+
+/** A user message taken into the run its turn's (or the turn before's) earlier prompt started. */
+const continuesRun = (message: { type: string; payload?: Record<string, unknown> }): boolean =>
+  message.type === "user_message" && message.payload?.continuesRun === true;
+
+const continuedRows = new WeakMap<MessageRecord, MessageRecord>();
+
+/** The prompt marked as taken into the run before it (`continuesRun`), the same object each time. */
+const asContinuing = (message: MessageRecord): MessageRecord => {
+  if (continuesRun(message)) return message;
+  let marked = continuedRows.get(message);
+  if (!marked) {
+    marked = { ...message, payload: { ...message.payload, continuesRun: true } };
+    continuedRows.set(message, marked);
+  }
+  return marked;
+};
+
+const isVisibleReply = (message: MessageRecord): boolean =>
+  message.type === "assistant_message" && !isUiHiddenChatMessagePayload(message.payload ?? null);
+
+/**
+ * Where a turn's tools went that no reply of the turn shows them under: its last prompt, when no reply follows it
+ * (`groupChatTurns` leaves them there).
+ */
+const unshownToolsAt = (messages: readonly MessageRecord[]): number => {
+  const at = messages.findLastIndex((message) => message.type === "user_message");
+  if (at < 0 || messages[at]!.toolEvents.length === 0) return -1;
+  return messages.slice(at + 1).some(isVisibleReply) ? -1 : at;
+};
+
+const withToolEvents = new WeakMap<MessageRecord, { tools: readonly EventRecord[]; message: MessageRecord }>();
+
+/** The message with `tools` before its own tool events (or with none, for `tools` empty), the same object for the same tools. */
+const withTools = (message: MessageRecord, tools: readonly EventRecord[], before: boolean): MessageRecord => {
+  const kept = withToolEvents.get(message);
+  if (kept?.tools === tools) return kept.message;
+  const next: MessageRecord = {
+    ...message,
+    toolEvents: before ? [...tools, ...message.toolEvents] : [...tools],
+  };
+  withToolEvents.set(message, { tools, message: next });
+  return next;
+};
+
+const NO_TOOLS: readonly EventRecord[] = [];
+
+/**
+ * A turn that stopped mid-run for the next turn's prompt (`runsOn`: a message sent while Stella worked opens a turn
+ * of its own): that prompt is marked as continuing the run, so the run's cards go under its last reply
+ * (`moveTurnCardsToReply`), and the tools the turn used with no reply of its own to show them under (a view say)
+ * go where they would have gone had it stayed one turn: under the next turn's first reply, or with its prompt until
+ * that reply comes. Before, they stayed with the earlier prompt, so a view an agent's hidden report woke Stella to
+ * show was never drawn.
+ */
+const linkContinuedRuns = (turns: readonly JournalTurnRows[], messages: MessageRecord[][]): void => {
+  const laterPrompt = new Array<boolean>(turns.length);
+  for (let index = turns.length - 1, later = false; index >= 0; index -= 1) {
+    laterPrompt[index] = later;
+    later ||= messages[index]!.some((message) => message.type === "user_message");
+  }
+  let runningOn = false;
+  let carried: readonly EventRecord[] | undefined;
+  for (let index = 0; index < turns.length; index += 1) {
+    let turn = messages[index]!;
+    const prompt = turn.findIndex((message) => message.type === "user_message");
+    if (prompt < 0) continue;
+    if (runningOn) {
+      turn = turn.map((message, at) => (at === prompt ? asContinuing(message) : message));
+      if (carried) {
+        const reply = turn.findIndex((message, at) => at > prompt && isVisibleReply(message));
+        const target = reply >= 0 ? reply : turn.findLastIndex((message) => message.type === "user_message");
+        turn = turn.map((message, at) => (at === target ? withTools(message, carried!, true) : message));
+      }
+    }
+    carried = undefined;
+    runningOn = turns[index]!.runsOn;
+    const unshown = runningOn && laterPrompt[index] ? unshownToolsAt(turn) : -1;
+    if (unshown >= 0) {
+      carried = turn[unshown]!.toolEvents;
+      turn = turn.map((message, at) => (at === unshown ? withTools(message, NO_TOOLS, false) : message));
+    }
+    messages[index] = turn;
+  }
 };
 
 /** What a turn's messages read beyond its rows: the ids this window sent messages under, and the notice wording. */
@@ -357,9 +444,12 @@ export const createJournalMessageProjection = (): ((
       return last.messages;
     }
     index = nextJournalIndex(index, withoutSafeguardRemoved(journaled));
+    const turns = projectJournal(index, { hasOlder });
+    const byTurn = turns.map((turn) => messagesOf(turn, key));
+    if (turns.some((turn) => turn.runsOn)) linkContinuedRuns(turns, byTurn);
     const messages: MessageRecord[] = [];
-    for (const turn of projectJournal(index, { hasOlder })) {
-      for (const message of messagesOf(turn, key)) messages.push(message);
+    for (const turnMessages of byTurn) {
+      for (const message of turnMessages) messages.push(message);
     }
     last = { journaled, stamp: journalWindowStamp(journaled), hasOlder, key, messages };
     return messages;

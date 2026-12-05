@@ -1,6 +1,7 @@
 import { withCodeShownCalls } from "./code-nested-tools.js";
 import { agentToolResultThreadId, bareToolName } from "./conversation-agent-activity.js";
 import {
+  journalEndsMidRun,
   journalMessageTimestamp,
   journalMirroredWake,
   journalRecordReactions,
@@ -61,6 +62,8 @@ export type JournalChatRow =
       /** Not hidden, blank or an agent's own message. */
       shown: boolean;
       reaction?: MessageReaction;
+      /** Taken into the run of the turn's earlier prompt, which stopped mid-run for it (`journalEndsMidRun`). */
+      continuesRun?: true;
     }
   /** An agent's outcome a hidden wake prompt carries without a lifecycle card, after each prompt of its turn. */
   | { kind: "wake"; wake: JournalMirroredWake }
@@ -102,6 +105,11 @@ export type JournalTurnRows = {
   /** The turn's records with each chat-shown call made inside `code` written out (`withCodeShownCalls`). */
   readonly records: readonly JournalRecord[];
   readonly rows: readonly JournalChatRow[];
+  /**
+   * The turn stops mid-run (`journalEndsMidRun`): the next turn's prompt was taken into its run, so what it made
+   * without a reply to show it under belongs with that turn's reply.
+   */
+  readonly runsOn: boolean;
 };
 
 const asRecord = (value: unknown): Record<string, unknown> | null =>
@@ -252,6 +260,7 @@ const turnRows = (turnId: string, records: readonly JournalRecord[], context: Tu
   const beforePrompt: JournalChatRow[] = [];
   let prompt: JournalMessageRecord | undefined;
   let quiet = false;
+  let midRun = false;
   for (const record of records) {
     if (record.kind === "card") {
       const card = record.card;
@@ -294,6 +303,8 @@ const turnRows = (turnId: string, records: readonly JournalRecord[], context: Tu
     if (record.kind !== "message") continue;
     const at = journalMessageTimestamp(record, prompt);
     if (record.role === "user") {
+      const continuesRun = prompt !== undefined && midRun;
+      midRun = false;
       prompt = record;
       const message = journalUserMessage(record.payload);
       quiet = isPiAskFirstText(message.text);
@@ -305,6 +316,7 @@ const turnRows = (turnId: string, records: readonly JournalRecord[], context: Tu
         message,
         shown: !record.hidden && !message.blank && !isPiAgentText(message.text),
         ...(reaction ? { reaction } : {}),
+        ...(continuesRun ? { continuesRun: true as const } : {}),
       });
       if (wake) rows.push({ kind: "wake", wake });
       rows.push(...beforePrompt.splice(0));
@@ -313,6 +325,7 @@ const turnRows = (turnId: string, records: readonly JournalRecord[], context: Tu
     if (record.role === "assistant") {
       const { text, refs } = splitMessageReplyRefs(record.payload);
       const calls = journalToolCalls(record);
+      midRun = calls.length > 0;
       rows.push({
         kind: "reply",
         record,
@@ -326,6 +339,7 @@ const turnRows = (turnId: string, records: readonly JournalRecord[], context: Tu
       });
       continue;
     }
+    midRun = true;
     const threadId = quiet ? null : spawnThreadId(record);
     const toolCallId = record.payload.toolCallId;
     const callId = typeof toolCallId === "string" ? toolCallId : `cloud:${turnId}:tool-result:${record.seq}`;
@@ -464,6 +478,7 @@ const rowsOf = (turn: JournalTurn, context: TurnContext): JournalTurnRows => {
     turn,
     records,
     rows: turnRows(turn.turnId, records, recording(context, reads)),
+    runsOn: journalEndsMidRun(turn.records),
     reads,
   };
   memo.rows = projected;

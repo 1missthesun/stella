@@ -68,10 +68,16 @@ export function assembleMessageWindow(rows: LocalChatEventRecord[]): {
   messages: ChatMessageRecord[];
   visibleMessageCount: number;
 } {
-  return groupChatTurns(rows, (row): ChatMessageRecord => ({
-    ...row,
-    toolEvents: [],
-  }));
+  return groupChatTurns(
+    rows,
+    (row): ChatMessageRecord => ({
+      ...row,
+      toolEvents: [],
+    }),
+    undefined,
+    // A message sent while Stella worked, taken into that run (desktop-local-log `continuesRun`).
+    (row) => (row.payload as { continuesRun?: unknown } | undefined)?.continuesRun === true,
+  );
 }
 
 function trimMessageWindow(

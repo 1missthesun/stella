@@ -167,6 +167,31 @@ export const journalTerminalNotice = (
   return alreadyReplied ? null : { ...terminal, notice };
 };
 
+/**
+ * Records that stop mid-run: the model's last step called tools and nothing after it ended the run (no reply after the
+ * results, no stop, failure or timeout). A prompt written after such records (a message sent while Stella worked, or
+ * the note a restart resumes with) was taken into that same run, so what the run made before it, a view say, belongs
+ * with the reply after it. A run that just went quiet ends on a reply, so it never counts.
+ */
+export const journalEndsMidRun = (records: readonly JournalRecord[]): boolean => {
+  let midRun = false;
+  for (const record of records) {
+    if (record.kind === "turn") {
+      if (record.phase !== "started" && record.phase !== "completed") return false;
+      continue;
+    }
+    if (record.kind !== "message") continue;
+    if (record.role === "toolResult") midRun = true;
+    else if (record.role === "assistant") {
+      const content: unknown = record.payload.content;
+      midRun =
+        Array.isArray(content) &&
+        content.some((block) => (block as { type?: unknown } | null)?.type === "toolCall");
+    } else midRun = false;
+  }
+  return midRun;
+};
+
 type TurnAgent = { threadId: string; title?: string } | null;
 
 const turnAgents = new WeakMap<object, TurnAgent>();

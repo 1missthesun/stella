@@ -1,7 +1,7 @@
 import { canvasActionDisplay } from "@stella/contracts/canvas-actions";
 import { assistantRowHasOwnContent, eventRowRendersContent } from "../lib/assistant-row-content";
 import { withReplyContext } from "../lib/reply-context";
-import { isUiHiddenChatMessagePayload } from "@stella/contracts/chat-event-visibility";
+import { isUiDisplayableChatEvent, isUiHiddenChatMessagePayload } from "@stella/contracts/chat-event-visibility";
 import {
   deriveConversationFiles,
   type ConversationFileEntry,
@@ -366,6 +366,13 @@ const isOwnTurnToolEvent = (event: EventRecord): boolean => {
   return !agentType || agentType === "orchestrator";
 };
 
+/** A hidden prompt holding views its turn made with no reply after them: they still get their cards. */
+const isHiddenPromptWithViews = (message: MessageRecord): boolean =>
+  message.type === "user_message" &&
+  message.toolEvents.length > 0 &&
+  isUiHiddenChatMessagePayload(message.payload ?? null) &&
+  deriveTurnViewPayloads(message.toolEvents.filter(isOwnTurnToolEvent)).length > 0;
+
 export const projectAgentCompletionSections = (
   toolEvents: readonly EventRecord[],
   lifecycleIndex: BackgroundTaskLifecycleIndex,
@@ -465,18 +472,42 @@ const moveConnectPlanToTurnEnd = (rows: EventRowViewModel[]): EventRowViewModel[
   return out ?? rows;
 };
 
+const NO_RUNS: ReadonlyMap<string, string> = new Map();
+
+/**
+ * Each prompt taken into a run an earlier prompt started (`continuesRun`: a message sent while Stella
+ * worked), by the first prompt of that run; hidden prompts included, since replies name them too.
+ */
+const promptRuns = (messages: readonly MessageRecord[]): ReadonlyMap<string, string> => {
+  let runs: Map<string, string> | undefined;
+  let previous: string | undefined;
+  for (const message of messages) {
+    if (message.type !== "user_message") continue;
+    if (previous !== undefined && message.payload?.continuesRun === true) {
+      (runs ??= new Map()).set(message._id, runs.get(previous) ?? previous);
+    }
+    previous = message._id;
+  }
+  return runs ?? NO_RUNS;
+};
+
 /**
  * What a turn made (views, images, the file or document it produced) sits under the turn's last
- * reply, as when the reply comes after the tools. A turn that says something first ("On it…")
+ * reply, as when the reply comes after the tools. A message sent while Stella worked doesn't end the
+ * turn: the run goes on with it, so what the run made goes under the reply after it. A turn that says something first ("On it…")
  * and makes it after would otherwise show it under that line, above the reply that presents it.
  * Rows left with nothing to show are dropped. The same rule holds live and when the chat is
  * reopened, since both build their rows here.
  */
-const moveTurnCardsToReply = (rows: EventRowViewModel[]): EventRowViewModel[] => {
+const moveTurnCardsToReply = (
+  rows: EventRowViewModel[],
+  runOf: ReadonlyMap<string, string> = NO_RUNS,
+): EventRowViewModel[] => {
+  const runKey = (userMessageId: string) => runOf.get(userMessageId) ?? userMessageId;
   const lastOfTurn = new Map<string, number>();
   rows.forEach((row, index) => {
     if (row.kind === "assistant" && row.replyToUserMessageId && row.text.trim() && !row.reminder && !row.welcome) {
-      lastOfTurn.set(row.replyToUserMessageId, index);
+      lastOfTurn.set(runKey(row.replyToUserMessageId), index);
     }
   });
   if (lastOfTurn.size === 0) return rows;
@@ -484,7 +515,7 @@ const moveTurnCardsToReply = (rows: EventRowViewModel[]): EventRowViewModel[] =>
   const emptied = new Set<number>();
   rows.forEach((row, index) => {
     if (row.kind !== "assistant" || !row.replyToUserMessageId) return;
-    const target = lastOfTurn.get(row.replyToUserMessageId);
+    const target = lastOfTurn.get(runKey(row.replyToUserMessageId));
     if (target === undefined || target <= index) return;
     const end = (out ?? rows)[target] as AssistantRowViewModel;
     const views = row.viewPayloads ?? [];
@@ -614,9 +645,13 @@ export function useEventRows(opts: UseEventRowsOptions): UseEventRowsResult {
   const { messages, maxItems, agentTitles, agentParents } = opts;
 
   const displayMessages = useMemo(
-    () => filterMessagesForUiDisplay(messages),
+    () =>
+      messages.some(isHiddenPromptWithViews)
+        ? messages.filter((message) => isUiDisplayableChatEvent(message) || isHiddenPromptWithViews(message))
+        : filterMessagesForUiDisplay(messages),
     [messages],
   );
+  const runs = useMemo(() => promptRuns(messages), [messages]);
 
   const lifecycleCacheRef = useRef<{
     lifecycleEvents: EventRecord[];
@@ -731,7 +766,22 @@ export function useEventRows(opts: UseEventRowsOptions): UseEventRowsResult {
 
       const produced: EventRowViewModel[] = [];
 
-      if (isUserMessage(message)) {
+      if (isHiddenPromptWithViews(message)) {
+        // A hidden prompt (an agent's report, a schedule) whose turn showed a view with no reply to put it under.
+        const viewsKey = `assistant-views-${message._id}`;
+        produced.push({
+          kind: "assistant",
+          id: viewsKey,
+          text: "",
+          cacheKey: viewsKey,
+          replyToUserMessageId: message._id,
+          viewPayloads: deriveTurnViewPayloads(message.toolEvents.filter(isOwnTurnToolEvent)),
+          sourceMessageId: message._id,
+          ...(typeof message.sequence === "number"
+            ? { sourceMessageSequence: message.sequence }
+            : {}),
+        });
+      } else if (isUserMessage(message)) {
         const contextMetadata = getMessagePayload(message)?.metadata?.context;
         const windowLabel =
           typeof contextMetadata?.windowLabel === "string" &&
@@ -1142,11 +1192,11 @@ export function useEventRows(opts: UseEventRowsOptions): UseEventRowsResult {
 
     return withReplyContext(
       coalesceScheduleNoticeRows(
-        coalesceVoiceSessionRows(coalesceInlineImageRows(moveTurnCardsToReply(moveConnectPlanToTurnEnd(visible)))),
+        coalesceVoiceSessionRows(coalesceInlineImageRows(moveTurnCardsToReply(moveConnectPlanToTurnEnd(visible), runs))),
       ),
       { agentTitles, agentParents },
     );
-  }, [agentParents, agentTitles, developerResourcePreviewsEnabled, displayMessages, lifecycleIndex]);
+  }, [agentParents, agentTitles, developerResourcePreviewsEnabled, displayMessages, lifecycleIndex, runs]);
 
   const rowsStableRef = useRef<StableTurnRowsState<EventRowViewModel> | null>(
     null,

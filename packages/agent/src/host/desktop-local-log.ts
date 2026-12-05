@@ -58,6 +58,11 @@ export type LocalLogWrite =
       timestamp: number;
       clientMsgId?: string;
       display?: PiUserDisplay;
+      /**
+       * Taken into a run still under way (a message sent while Stella worked): its last step called tools and nothing
+       * ended it, so the tools before this row belong with the run's next reply, not the message before.
+       */
+      continuesRun?: true;
     }
   | {
       key: string;
@@ -119,6 +124,10 @@ const LocalLogSyncDoc = defineDoc<{ importedSeq?: number; mirrored?: number; rep
 });
 
 const PAGE = 200;
+
+/** An assistant step that called tools and wasn't stopped or failed: its run goes on after their results. */
+const endsOnTools = (message: AssistantMessage): boolean =>
+  message.content.some((part) => part.type === "toolCall") && piTerminalNotice(message) === undefined;
 const RELAY_SCAN_PAGE = 4;
 const IMPORT_PAGE = 1000;
 type Imported = { message: LocalLogMessage; text: string };
@@ -329,6 +338,25 @@ export async function localLogMirror(args: {
     // Track the most recent pi.user or assistant reply seen in this mirror pass so relayedReport
     // avoids a separate SQLite commit/scan on every assistant reply.
     let lastPreceding: { kind: "user"; ended: LocalLogWrite | undefined } | { kind: "reply" } | undefined;
+    // Whether the run is mid-way after the entries mirrored so far (its last step called tools and nothing ended it);
+    // unknown until an entry of this pass says, and then read back from the entries before.
+    let midRun: boolean | undefined;
+    const midRunBefore = async (entryId: number): Promise<boolean> => {
+      const items = await harness.commit(
+        async (tx) =>
+          (await tx.scanEntries({ conversationId: root.id, maxEntryId: (entryId - 1) as EntryId, order: "descending" }, 20))
+            .items,
+        context,
+      );
+      for (const earlier of items) {
+        const said = earlier.model?.[0];
+        if (!said || fromLog(earlier)) continue;
+        if (earlier.kind === "pi.tool-result") return true;
+        if (earlier.kind === "pi.user") return false;
+        if (earlier.kind === "pi.assistant" && said.role === "assistant") return endsOnTools(said);
+      }
+      return false;
+    };
     for (;;) {
       const page = await harness.commit(
         async (tx) =>
@@ -381,6 +409,7 @@ export async function localLogMirror(args: {
             }
             if (text.trim() && !hidden) {
               const { clientMsgId } = piJournalUserMessage(message as PiUserMessage);
+              const continuesRun = midRun ?? (await midRunBefore(entry.id));
               const row = await log.write({
                 key,
                 role: "user",
@@ -388,12 +417,15 @@ export async function localLogMirror(args: {
                 timestamp: message.timestamp,
                 ...(clientMsgId ? { clientMsgId } : {}),
                 ...(display ? { display } : {}),
+                ...(continuesRun ? { continuesRun: true as const } : {}),
               });
               replyTo = row.id;
               if (clientMsgId) await recordMessageId(harness, root.id, clientMsgId, row.seq ?? NO_MESSAGE_ID, context);
             }
             lastPreceding = { kind: "user", ended };
+            midRun = false;
           } else if (entry.kind === "pi.assistant" && message.role === "assistant") {
+            midRun = endsOnTools(message);
             const split = splitMessageReplyRefs(message);
             const text = split.text.trim();
             const calls = message.content.flatMap((part) => (part.type === "toolCall" ? [part] : []));
@@ -455,6 +487,7 @@ export async function localLogMirror(args: {
               });
             }
           } else if (entry.kind === "pi.tool-result" && message.role === "toolResult") {
+            midRun = true;
             const text = piMessageText(message);
             await log.write({
               key,

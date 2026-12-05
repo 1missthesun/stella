@@ -1,5 +1,5 @@
+import { showToast } from "../../kit";
 import { useCallback, useEffect, useRef } from "react";
-import { showToast } from "../../kit/compat";
 import { useT } from "@/shared/i18n";
 import {
   clearLocalChatSync,

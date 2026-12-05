@@ -1,3 +1,4 @@
+import { showToast } from "../../kit";
 import {
   driveLinkPath,
   driveLinkTarget,
@@ -13,7 +14,6 @@ import {
   openUrlInStellaBrowser,
 } from "@/features/chat/lib/stella-web-links";
 import { sidebarSections } from "@/features/workspace-display/sidebar-sections";
-import { showToast } from "@/kit/compat";
 import { revealInFolder, revealLabel } from "@/shared/lib/reveal-in-folder";
 export { revealLabel };
 

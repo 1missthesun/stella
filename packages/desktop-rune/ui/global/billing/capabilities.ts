@@ -12,7 +12,7 @@ import {
   type ManagedModelAudience,
 } from "./audience";
 import { i18nFallback } from "@/shared/i18n/I18nProvider";
-import type { ToastOptions } from "@/kit/compat";
+import type { ToastOptions } from "@/kit";
 import { openSignInDialogFrom } from "@/global/auth/sign-in-from";
 
 export {

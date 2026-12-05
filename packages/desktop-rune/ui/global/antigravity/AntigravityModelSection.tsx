@@ -1,4 +1,3 @@
-import { T } from "../../kit/compat";
 import { Button } from "../../kit";
 import { useAntigravity as useAntigravitySheet } from "./antigravity.styles";
 import type { ReactNode } from "react";
@@ -56,13 +55,13 @@ function AntigravityHere({
   const elsewhere = computers.filter((computer) => computer.signedIn.includes("antigravity"));
   return (
     <row {...s.antigravityPickerSignIn}>
-      <T {...s.antigravityPickerSignInHint}>
+      <text {...s.antigravityPickerSignInHint}>
         {elsewhere.length > 0
           ? t("settings.modelPlace.signedInElsewhere", {
               places: elsewhere.map((computer) => computer.label).join(", "),
             })
           : t(`${K}.antigravityHint`)}
-      </T>
+      </text>
       <Button size="sm" onPress={() => void start()}>{elsewhere.length > 0 ? t(`${K}.signInComputer`) : t(`${K}.antigravitySignIn`)}</Button>
     </row>
   );

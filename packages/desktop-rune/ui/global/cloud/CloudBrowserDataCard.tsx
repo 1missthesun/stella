@@ -1,6 +1,6 @@
 import { SettingsCard, SettingsRow } from "../../settings/parts";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, T, showToast } from "../../kit/compat";
-import { Button } from "../../kit";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, T } from "../../kit/compat";
+import { Button, showToast } from "../../kit";
 import { useSettings } from "../../settings/settings.styles";
 import { SettingsCardTitle } from "../../settings/settings-card-targets";
 import { useState } from "react";

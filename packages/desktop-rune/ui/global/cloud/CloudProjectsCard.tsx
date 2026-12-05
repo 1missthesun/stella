@@ -1,6 +1,6 @@
 import { SettingsCard, SettingsRow } from "../../settings/parts";
-import { Input, T, showToast } from "../../kit/compat";
-import { Button } from "../../kit";
+import { Input, T } from "../../kit/compat";
+import { Button, showToast } from "../../kit";
 import { useSettings } from "../../settings/settings.styles";
 import { useCallback, useState } from "react";
 import { useAuthState } from "@/global/auth/BackendAuthProvider";

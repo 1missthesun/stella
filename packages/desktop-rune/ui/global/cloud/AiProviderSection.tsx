@@ -1,8 +1,31 @@
 import { SettingsCard } from "../../settings/parts";
-import { ChevronRight, Flow, Press, T, tx } from "../../kit/compat";
-import { Button, DropdownMenu, IconButton, Icons, MenuItem } from "../../kit";
+import { Button, DropdownMenu, Icon, IconButton, Icons, MenuItem, focusRingFor } from "../../kit";
+import { useTokens, type Style } from "../../theme";
 import { useAiAccounts } from "./ai-accounts.styles";
-import { useId, useState, type ReactNode } from "react";
+import { Children, Fragment, isValidElement, useId, useState, type ReactNode } from "react";
+
+/** Mixed children as a row or column lays them out: each run of strings becomes one text in `look`; elements stay as they are. */
+function textRuns(children: ReactNode, look: Style): ReactNode[] {
+  const out: ReactNode[] = [];
+  let run = "";
+  const flush = () => {
+    if (run) out.push(<text key={`t${out.length}`} {...look} shrink minW={0}>{run}</text>);
+    run = "";
+  };
+  const walk = (nodes: ReactNode) =>
+    Children.forEach(nodes, (child) => {
+      if (child === null || child === undefined || typeof child === "boolean") return;
+      if (typeof child === "string" || typeof child === "number") run += String(child);
+      else if (isValidElement(child) && child.type === Fragment) walk((child.props as { children?: ReactNode }).children);
+      else {
+        flush();
+        out.push(child);
+      }
+    });
+  walk(children);
+  flush();
+  return out;
+}
 import { SettingsCardTitle } from "../../settings/settings-card-targets";
 import { useViewState } from "@/platform/view-state/view-state";
 
@@ -24,6 +47,7 @@ export function AiProviderSection({
   detailsLabel?: string;
 }) {
   const s = useAiAccounts();
+  const focusRing = focusRingFor(useTokens());
   const [open, setOpen] = useViewState<boolean>(
     `settings.ai.${id}.open`,
     false,
@@ -33,17 +57,19 @@ export function AiProviderSection({
     <SettingsCard>
       <row {...s.aiProviderHead}>
         <SettingsCardTitle titleKey={titleKey} variant="provider" flush />
-        {action ? <Flow shrink={false} minH={24} align="center">{action}</Flow> : null}
+        {action ? <row shrink={false} minH={24} align="center">{action}</row> : null}
       </row>
       {children}
       {notes}
       {details && detailsLabel ? (
         <>
-          <Press {...s.aiProviderMore} expanded={open} onPress={() => setOpen(!open)}>
-            <ChevronRight size={14} {...s.aiProviderChevron} color={s.aiProviderMore.color} />
-            {detailsLabel}
-          </Press>
-          {open ? <Flow vertical w="full" {...s.aiProviderDetails}>{details}</Flow> : null}
+          <row role="button" focusable focusRing={focusRing} {...s.aiProviderMore} expanded={open} onPress={() => setOpen(!open)}>
+            <box shrink={false} rotate={open ? Math.PI / 2 : 0} motion={s.aiProviderChevron.motion}>
+              <Icon icon={Icons.stella.ChevronRight} size={14} color={s.aiProviderMoreText.color} />
+            </box>
+            <text {...s.aiProviderMoreText}>{detailsLabel}</text>
+          </row>
+          {open ? <col w="full" {...s.aiProviderDetails}>{textRuns(details, s.aiProviderDetailsText)}</col> : null}
         </>
       ) : null}
     </SettingsCard>
@@ -70,10 +96,10 @@ export function AiPrimaryAccount({
   return (
     <row {...s.aiPrimary}>
       <col {...s.aiPrimaryText}>
-        <T w="full" {...s.aiPrimaryName}>{name}</T>
-        {meta ? <Flow w="full" {...s.aiPrimaryMeta}>{meta}</Flow> : null}
+        {typeof name === "string" || typeof name === "number" ? <text w="full" {...s.aiPrimaryName}>{String(name)}</text> : name}
+        {meta ? <row w="full" {...s.aiPrimaryMeta}>{textRuns(meta, s.aiPrimaryMetaText)}</row> : null}
       </col>
-      {status ? <Flow shrink={false} {...s.aiPrimaryStatus}>{status}</Flow> : null}
+      {status ? <row shrink={false} {...s.aiPrimaryStatus}>{textRuns(status, s.aiPrimaryMetaText)}</row> : null}
       {trailing}
       {menu.length > 0 ? <AiMoreMenu label={menuLabel ?? ""} items={menu} /> : null}
     </row>
@@ -83,20 +109,20 @@ export function AiPrimaryAccount({
 export function AiInUse({ label }: { label: string }) {
   const s = useAiAccounts();
   return (
-    <Flow shrink={false} {...s.aiInUse}>
+    <row shrink={false} {...s.aiInUse}>
       <box {...s.aiInUseDot} />
-      {label}
-    </Flow>
+      <text {...s.aiInUseText}>{label}</text>
+    </row>
   );
 }
 
 export function AiNote({ children, action }: { children: ReactNode; action?: ReactNode }) {
   const s = useAiAccounts();
   return (
-    <Flow {...s.aiNote} role="note">
-      <T {...tx(s.aiNote)} {...s.aiNoteText}>{children}</T>
+    <row {...s.aiNote} role="note">
+      <col {...s.aiNoteText}>{textRuns(children, s.aiNoteTextLook)}</col>
       {action}
-    </Flow>
+    </row>
   );
 }
 
@@ -104,7 +130,7 @@ export function AiDetailsGroup({ label, children }: { label: string; children: R
   const s = useAiAccounts();
   return (
     <col>
-      <T w="full" {...s.aiDetailsGroupLabel}>{label}</T>
+      <text w="full" {...s.aiDetailsGroupLabel}>{label}</text>
       {children}
     </col>
   );
@@ -161,8 +187,8 @@ export function AiRow({
   return (
     <row {...s.aiRow}>
       <col {...s.aiRowText}>
-        <T w="full" {...s.aiRowName} title={name}>{name}</T>
-        {meta ? <Flow w="full" {...s.aiRowMeta}>{meta}</Flow> : null}
+        <text w="full" {...s.aiRowName} title={name}>{name}</text>
+        {meta ? <row w="full" {...s.aiRowMeta}>{textRuns(meta, s.aiRowMetaText)}</row> : null}
         {extra}
       </col>
       <row {...s.aiRowControls}>
@@ -180,5 +206,5 @@ export function AiRow({
 /** desktop-ui's `<span data-empty>` inside an `ai-primary__name`. */
 export function AiEmptyName({ children }: { children?: ReactNode }) {
   const s = useAiAccounts();
-  return <T {...s.aiPrimaryNameEmpty}>{children}</T>;
+  return <text w="full" {...s.aiPrimaryName} {...s.aiPrimaryNameEmpty}>{Children.toArray(children).filter((c) => typeof c === "string" || typeof c === "number").join("")}</text>;
 }

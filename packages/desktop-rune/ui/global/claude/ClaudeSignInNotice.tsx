@@ -1,5 +1,4 @@
-import { showToast } from "../../kit/compat";
-import { Icons, Notice, type NoticeAction } from "../../kit";
+import { Icons, Notice, type NoticeAction, showToast } from "../../kit";
 import { font, fontSize, look, useTokens } from "../../theme";
 import { useT } from "@/shared/i18n";
 import type { ComposerNotice } from "@/features/chat/composer-notice-store";

@@ -1,4 +1,4 @@
-import type { ToastOptions } from '@/kit/compat'
+import type { ToastOptions } from "@/kit";
 import { openSignInDialogFrom } from '@/global/auth/sign-in-from'
 
 type ToastAction = NonNullable<ToastOptions['action']>

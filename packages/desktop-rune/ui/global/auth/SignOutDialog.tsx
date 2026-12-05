@@ -1,5 +1,5 @@
-import { Dialog, DialogBody, DialogContent, DialogDescription, DialogHeader, DialogTitle, T, showToast, tx } from "../../kit/compat";
-import { Button, Checkbox } from "../../kit";
+import { Dialog, DialogBody, DialogContent, DialogDescription, DialogHeader, DialogTitle, T, tx } from "../../kit/compat";
+import { Button, Checkbox, showToast } from "../../kit";
 import { useLocalMode } from "../local-mode/local-mode.styles";
 import { useState, useSyncExternalStore } from "react";
 import { useT } from "@/shared/i18n";

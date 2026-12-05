@@ -1,4 +1,3 @@
-import { T } from "../../kit/compat";
 import { Button } from "../../kit";
 import { useSelfHost } from "./self-host.styles";
 import { useState } from "react";
@@ -14,12 +13,12 @@ export function SelfHostPairScreen() {
   return (
     <row {...s.selfHostScreen}>
       <col {...s.selfHostScreenCard}>
-        <T role="heading" {...s.selfHostScreenTitle}>
+        <text role="heading" {...s.selfHostScreenTitle}>
           {t("selfHost.screen.title", { name: state?.name ?? t("selfHost.screen.yourServer") })}
-        </T>
-        <T w="full" {...s.selfHostDialogText}>{t("selfHost.screen.body", {
+        </text>
+        <text w="full" {...s.selfHostDialogText}>{t("selfHost.screen.body", {
           place: settingsPlace(t, "settings.tabs.account", "selfHost.settings.title", "selfHost.settings.connectDevice"),
-        })}</T>
+        })}</text>
         <row {...s.selfHostDialogActions}>
           {state?.canSwitch ? (
             <Button size="sm" disabled={switching} onPress={() => {

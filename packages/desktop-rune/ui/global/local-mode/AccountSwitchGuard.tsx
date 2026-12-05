@@ -1,6 +1,6 @@
+import { showToast } from "../../kit";
 import { useEffect } from "react";
 import { useT } from "@/shared/i18n";
-import { showToast } from "@/kit/compat";
 import { useCloudConversationSession } from "@/global/auth/hooks/use-cloud-conversation-session";
 import { accountHintChanged } from "@/global/auth/hooks/use-account-hint";
 import {

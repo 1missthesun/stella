@@ -1,5 +1,5 @@
-import { domEvent, showToast, useInk, type DomEvent } from "../../kit/compat";
-import { Button, Notice, type IconData } from "../../kit";
+import { domEvent, useInk, type DomEvent } from "../../kit/compat";
+import { Button, Notice, type IconData, showToast } from "../../kit";
 import { CHATGPT_SIWC } from "@stella/contracts/chatgpt-siwc";
 import { openExternalUrl } from "@/platform/desktop/open-external";
 import { translateNow } from "@/shared/i18n/active-translator";

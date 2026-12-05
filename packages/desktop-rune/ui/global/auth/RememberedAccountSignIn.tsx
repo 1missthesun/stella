@@ -1,5 +1,5 @@
-import { Button as CompatButton, Dialog, DialogBody, DialogContent, DialogDescription, DialogHeader, DialogTitle, Press, T, showToast, tx } from "../../kit/compat";
-import { Button } from "../../kit";
+import { Button as CompatButton, Dialog, DialogBody, DialogContent, DialogDescription, DialogHeader, DialogTitle, Press, T, tx } from "../../kit/compat";
+import { Button, showToast } from "../../kit";
 import { useLocalMode } from "../local-mode/local-mode.styles";
 import { useAuthDialog } from "./AuthDialog.styles";
 import { useState } from "react";

@@ -1,4 +1,4 @@
-import { Button, showToast } from "../../kit/compat";
+import { showToast, Button } from "../../kit";
 import { useCallback, useState } from "react";
 import { useT } from "@/shared/i18n";
 import { AiEmptyName, AiPrimaryAccount, AiProviderSection, AiRow } from "../cloud/AiProviderSection";
@@ -53,13 +53,7 @@ export function AntigravityAccountSection({ engineInUse = false }: { engineInUse
                 : t(`${K}.notConnected`)}
             </AiEmptyName>
           } meta={t(`${K}.antigravityHint`)} trailing={
-            <Button
-              type="button"
-              variant="ghost"
-              className="pill-btn"
-              disabled={signIn.state === "running"}
-              onClick={onStart}
-            >
+            <Button size="sm" disabled={signIn.state === "running"} onPress={onStart}>
               {elsewhere.length > 0 ? t(`${K}.signInComputer`) : t(`${K}.antigravitySignIn`)}
             </Button>
           } />

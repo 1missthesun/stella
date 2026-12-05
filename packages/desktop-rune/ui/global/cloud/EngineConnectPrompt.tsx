@@ -1,5 +1,4 @@
-import { Input, T } from "../../kit/compat";
-import { Button } from "../../kit";
+import { Button, TextField } from "../../kit";
 import { useEngineConnectPrompt } from "./EngineConnectPrompt.styles";
 import { useState } from "react";
 import { useT } from "@/shared/i18n";
@@ -15,16 +14,14 @@ export function EngineConnectPrompt({ connect }: { connect: EngineConnect }) {
   if (flow.kind === "paste") {
     return (
       <col {...s.engineConnectPrompt} role="group">
-        <T w="full" {...s.engineConnectPromptHint}>
+        <text w="full" {...s.engineConnectPromptHint}>
           {t("settings.engineAccounts.pasteHintChatgpt")}
-        </T>
-        <Input {...s.engineConnectPromptInput} type="url" value={pasted} onChange={(event) => setPasted(event.target.value)} onKeyDown={(event) => {
-            if (event.key === "Enter") void connect.finish(pasted);
-          }} placeholder={t("settings.engineAccounts.pastePlaceholderUrl")} label={t("settings.engineAccounts.pastePlaceholderUrl")} autoComplete="off" spellCheck={false} disabled={busy} />
+        </text>
+        <TextField id="engine-connect-paste" value={pasted} onValueChange={setPasted} onSubmit={() => void connect.finish(pasted)} placeholder={t("settings.engineAccounts.pastePlaceholderUrl")} label={t("settings.engineAccounts.pastePlaceholderUrl")} hideLabel spellcheck={false} disabled={busy} />
         {error ? (
-          <T w="full" {...s.engineConnectPromptError} role="alert">
+          <text w="full" {...s.engineConnectPromptError} role="alert">
             {error}
-          </T>
+          </text>
         ) : null}
         <row {...s.engineConnectPromptActions}>
           <Button variant="ghost" onPress={connect.cancel}>{t("common.cancel")}</Button>
@@ -37,9 +34,9 @@ export function EngineConnectPrompt({ connect }: { connect: EngineConnect }) {
 
   return (
     <row w="full" py={4} align="center" justify="between" gap={12} role="group">
-      <T grow={1} minW={0} {...s.engineConnectPromptHint}>
+      <text grow={1} minW={0} {...s.engineConnectPromptHint}>
         {t("settings.engineAccounts.chatgptBrowserWaiting")}
-      </T>
+      </text>
       <Button variant="ghost" size="sm" onPress={connect.cancel}>{t("common.cancel")}</Button>
     </row>
   );

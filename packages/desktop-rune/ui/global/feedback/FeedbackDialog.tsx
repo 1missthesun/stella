@@ -1,5 +1,5 @@
-import { Dialog, DialogCloseButton, DialogContent, DialogHeader, DialogTitle, T, TextField, showToast } from "../../kit/compat";
-import { Button } from "../../kit";
+import { Dialog, DialogCloseButton, DialogContent, DialogHeader, DialogTitle, T, TextField } from "../../kit/compat";
+import { Button, showToast } from "../../kit";
 import { useAccountDialogs } from "./account-dialogs.styles";
 import { useCallback, useEffect, useState } from "react";
 import {

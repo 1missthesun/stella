@@ -1,5 +1,4 @@
 import { memo } from "react";
-import { T } from "../../kit/compat";
 import { Notice } from "../../kit";
 import { useLocalMode } from "./local-mode.styles";
 import { useT } from "@/shared/i18n";
@@ -21,10 +20,7 @@ export const SessionPausedBanner = memo(function SessionPausedBanner() {
   return (
     <row {...s.localModeBanner}>
       <Notice size="sm" actions={[{ label: t("common.signIn"), variant: "primary", onPress: () => SIGN_IN_TOAST_ACTION.onClick() }]}>
-        <T {...s.localModeBannerText}>
-          <T {...s.localModeBannerLead}>{t("global.sessionPaused.title")}</T>{" "}
-          {account ? t("global.sessionPaused.bodyAs", { account }) : t("global.sessionPaused.body")}
-        </T>
+        <text {...s.localModeBannerText} spans={[{ t: t("global.sessionPaused.title"), w: 600, c: s.localModeBannerLead.color }, { t: ` ${account ? t("global.sessionPaused.bodyAs", { account }) : t("global.sessionPaused.body")}` }]} />
       </Notice>
     </row>
   );

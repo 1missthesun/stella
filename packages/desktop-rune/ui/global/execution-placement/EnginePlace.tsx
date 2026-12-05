@@ -1,4 +1,3 @@
-import { T } from "../../kit/compat";
 import { Button } from "../../kit";
 import { useDismissLayer } from "../../kit/dismiss-layer";
 import { useEnginePlace } from "./engine-place.styles";
@@ -47,7 +46,7 @@ export function EnginePlace({
   return (
     <>
       <row {...s.enginePlaceNote} role="note">
-        <T>
+        <text {...s.enginePlaceNote_p}>
           {inCloud && plan === "antigravity"
             ? t(`${P}.computersOnly`)
             : `${t(`${K}.claude.noteSignedOut`, { place: destination.placeStart })} ${
@@ -57,7 +56,7 @@ export function EnginePlace({
                       settings: settingsPlace(t, "settings.tabs.ai"),
                     })
               }`.trim()}
-        </T>
+        </text>
         {plan === "antigravity" || (plan === "chatgpt" && !inCloud) || destination.linked ? null : (
           <Button size="sm" onPress={() => {
               dismiss?.();

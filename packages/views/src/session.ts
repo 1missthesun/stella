@@ -411,6 +411,10 @@ export class ViewSession {
   private unsubscribeStorageProblems: (() => void) | null = null;
   /** Storage changes heard while no run was there to take them (one is starting), newest per key. */
   private storageWhileStarting = new Map<string, unknown>();
+  /** Counts the view's own storage changes, so a refused one goes back only where no later change replaced it. */
+  private storageEdits = 0;
+  private storageEditOf = new Map<string, number>();
+  private storageClearedAt = 0;
   /**
    * Replies (and progress) for calls the starting run made before `vm.start` handed it over: its first render
    * and effects run inside the start, and a call answered at once (a refusal) would otherwise find no run.
@@ -793,17 +797,8 @@ export class ViewSession {
     };
     try {
       let value: unknown;
-      const storage = this.options.storage;
-      if (method === "storage.set") {
-        const [key, v] = args as [string, unknown];
-        if (this.storageCache) this.storageCache[key] = v;
-        value = await storage.set(key, v);
-      } else if (method === "storage.remove") {
-        if (this.storageCache) delete this.storageCache[args[0] as string];
-        value = await storage.remove(args[0] as string);
-      } else if (method === "storage.clear") {
-        this.storageCache = {};
-        value = await storage.clear();
+      if (method === "storage.set" || method === "storage.remove" || method === "storage.clear") {
+        value = await this.changeStorage(method, args);
       } else {
         if (this.options.inline && !INLINE_VIEW_METHODS.has(method)) throw new Error(inlineViewRefusal(method));
         const capability = this.options.capabilities[method];
@@ -814,6 +809,58 @@ export class ViewSession {
       toCaller({ t: "reply", id, ok: true, v: value === undefined ? null : value });
     } catch (caught) {
       toCaller({ t: "reply", id, ok: false, e: caught instanceof Error ? caught.message : String(caught) });
+    }
+  }
+
+  /**
+   * A storage change made by the view. The run and the cache show it at once; when the storage
+   * refuses it (the view is full), both go back to what's kept and the view shows why, as a refusal
+   * from the server does.
+   */
+  private async changeStorage(method: "storage.set" | "storage.remove" | "storage.clear", args: unknown[]): Promise<void> {
+    const storage = this.options.storage;
+    const edit = ++this.storageEdits;
+    const key = method === "storage.clear" ? null : String(args[0]);
+    if (key === null) {
+      this.storageCache = {};
+      this.storageEditOf.clear();
+      this.storageClearedAt = edit;
+    } else {
+      this.storageEditOf.set(key, edit);
+      if (this.storageCache) {
+        if (method === "storage.set") this.storageCache[key] = args[1];
+        else delete this.storageCache[key];
+      }
+    }
+    try {
+      if (method === "storage.set") return await storage.set(key!, args[1]);
+      if (method === "storage.remove") return await storage.remove(key!);
+      return await storage.clear();
+    } catch (caught) {
+      const message = caught instanceof Error && caught.message ? caught.message : String(caught);
+      const kept = await storage.load().catch(() => null);
+      if (kept) {
+        // Only what no later change of the view has replaced since goes back.
+        const stale = (k: string) => (this.storageEditOf.get(k) ?? this.storageClearedAt) <= edit;
+        const keys = key === null ? new Set([...Object.keys(this.storageCache ?? {}), ...Object.keys(kept)]) : [key];
+        const back: ViewMessage[] = [];
+        for (const k of keys) {
+          if (!stale(k)) continue;
+          const v = Object.prototype.hasOwnProperty.call(kept, k) ? kept[k] : null;
+          if (this.storageCache) {
+            if (v === null || v === undefined) delete this.storageCache[k];
+            else this.storageCache[k] = v;
+          }
+          back.push({ t: "storage", key: k, value: v });
+        }
+        if (back.length > 0) {
+          if (this.run) this.run.deliver(back);
+          else for (const m of back) if (m.t === "storage") this.storageWhileStarting.set(m.key, m.value);
+        }
+      }
+      this.log("error", `storage: ${message}`);
+      this.publish({ problem: { phase: "storage", message: `A change to this view's saved data wasn't kept (${message}); it's back to what was saved.` } });
+      throw caught;
     }
   }
 

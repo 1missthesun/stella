@@ -341,7 +341,8 @@ const tarHeader = (
     tarSize(options.size ?? (entry.kind === "file" ? entry.size : 0)),
     124,
   );
-  header.set(tarOctal(Math.floor(entry.mtime / 1000), 12), 136);
+  // A time before 1970 has no ustar form; its PAX record carries it.
+  header.set(tarOctal(Math.max(0, Math.floor(entry.mtime / 1000)), 12), 136);
   header.fill(0x20, 148, 156);
   header[156] =
     options.typeFlag ??
@@ -389,9 +390,16 @@ const paxPayload = (entry: WorldEntry): Uint8Array | null => {
   ) {
     records.push(paxRecord("linkpath", entry.target ?? ""));
   }
-  // The ustar header holds whole seconds; milliseconds ride in a PAX record so a restore keeps them.
-  if (entry.mtime % 1000 !== 0) {
-    records.push(paxRecord("mtime", `${Math.floor(entry.mtime / 1000)}.${String(entry.mtime % 1000).padStart(3, "0")}`));
+  // The ustar header holds whole seconds; milliseconds ride in a PAX record so a restore keeps them, and so does a
+  // time before 1970 (a signed decimal: -1 ms is "-0.001").
+  if (entry.mtime % 1000 !== 0 || entry.mtime < 0) {
+    const magnitude = Math.abs(entry.mtime);
+    records.push(
+      paxRecord(
+        "mtime",
+        `${entry.mtime < 0 ? "-" : ""}${Math.floor(magnitude / 1000)}.${String(magnitude % 1000).padStart(3, "0")}`,
+      ),
+    );
   }
   if (records.length === 0) return null;
   const payload = new Uint8Array(

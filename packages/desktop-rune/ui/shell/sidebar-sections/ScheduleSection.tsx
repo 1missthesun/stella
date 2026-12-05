@@ -88,7 +88,10 @@ const nextScheduleTickDelayMs = (jobs: readonly LocalCronJobRecord[], nowMs: num
 };
 
 // Bounded TZ/DST-safe cache for a schedule's timing in words (avoids constructing Intl formatters per row per render).
+// Scoped to the translator too: while a language's catalog loads, words come out in the fallback language, and the
+// loaded catalog brings a new translator, so those words are never kept under the new language.
 let cachedSummaryKey = "";
+let cachedTranslator: TimingI18n["t"] | null = null;
 const summaryCache = new Map<string, string>();
 const SUMMARY_CACHE_MAX = 2000;
 
@@ -96,8 +99,9 @@ type TimingI18n = Parameters<typeof scheduleTimingText>[1];
 
 const cachedScheduleTiming = (job: LocalCronJobRecord, tzKey: string, nowMs: number, i18n: TimingI18n): string => {
   const scope = `${tzKey}|${i18n.locale}`;
-  if (scope !== cachedSummaryKey) {
+  if (scope !== cachedSummaryKey || i18n.t !== cachedTranslator) {
     cachedSummaryKey = scope;
+    cachedTranslator = i18n.t;
     summaryCache.clear();
   }
   const s = job.schedule;

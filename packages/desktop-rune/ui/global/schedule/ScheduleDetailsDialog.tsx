@@ -2,6 +2,7 @@ import { useScheduleDetailsDialog } from "./schedule-details-dialog.styles";
 import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import type {
   LocalCronJobRecord,
+  LocalCronSchedule,
   LocalHeartbeatConfigRecord,
   ScheduleToolAffectedRef,
 } from "@stella/contracts/scheduling";
@@ -49,7 +50,9 @@ type DialogRow = {
   name: string;
   enabled: boolean;
   nextRunAtMs: number;
-  recurrence: string;
+  /** Its timing, put in words as it renders: "Tomorrow at 9 AM" turns into "Today at 9 AM" at midnight. */
+  schedule?: LocalCronSchedule;
+  zone?: string;
   on?: ScheduleEventSource;
   conversationId?: string;
 };
@@ -57,7 +60,20 @@ type DialogRow = {
 type Translate = ReturnType<typeof useT>;
 type TimingI18n = Parameters<typeof scheduleTimingText>[1];
 
-const cronToRow = (record: LocalCronJobRecord, t: Translate, i18n: TimingI18n): DialogRow => {
+const recurrenceText = (row: DialogRow, nowMs: number, i18n: TimingI18n): string => {
+  if (row.on) return describeEventSource(row.on);
+  if (!row.schedule) return "";
+  return scheduleTimingText(
+    describeScheduleTiming(row.schedule, {
+      nowMs,
+      nextRunAtMs: row.nextRunAtMs,
+      ...(row.zone ? { zone: row.zone } : {}),
+    }),
+    i18n,
+  );
+};
+
+const cronToRow = (record: LocalCronJobRecord, t: Translate): DialogRow => {
   const on = record.payload.kind === "watch" ? record.payload.on : undefined;
   return {
     kind: "cron",
@@ -65,17 +81,8 @@ const cronToRow = (record: LocalCronJobRecord, t: Translate, i18n: TimingI18n): 
     name: record.name?.trim() || t("global.schedule.untitledTask"),
     enabled: record.enabled,
     nextRunAtMs: record.nextRunAtMs,
-    recurrence: on
-      ? describeEventSource(on)
-      : scheduleTimingText(
-          describeScheduleTiming(record.schedule, {
-            nowMs: Date.now(),
-            nextRunAtMs: record.nextRunAtMs,
-            ...(record.zone ? { zone: record.zone } : {}),
-          }),
-          i18n,
-        ),
-    ...(on ? { on } : {}),
+    ...(on ? { on } : { schedule: record.schedule }),
+    ...(record.zone ? { zone: record.zone } : {}),
     conversationId: record.conversationId,
   };
 };
@@ -83,7 +90,6 @@ const cronToRow = (record: LocalCronJobRecord, t: Translate, i18n: TimingI18n): 
 const heartbeatToRow = (
   record: LocalHeartbeatConfigRecord,
   t: Translate,
-  i18n: TimingI18n,
 ): DialogRow => ({
   kind: "heartbeat",
   id: record.id,
@@ -94,10 +100,7 @@ const heartbeatToRow = (
   })(),
   enabled: record.enabled,
   nextRunAtMs: record.nextRunAtMs,
-  recurrence:
-    record.intervalMs > 0
-      ? scheduleTimingText(describeScheduleTiming({ kind: "every", everyMs: record.intervalMs }, { nowMs: Date.now() }), i18n)
-      : "",
+  ...(record.intervalMs > 0 ? { schedule: { kind: "every" as const, everyMs: record.intervalMs } } : {}),
   conversationId: record.conversationId,
 });
 
@@ -105,7 +108,7 @@ function useResolvedRows(
   affectedRefs: ReadonlyArray<ScheduleToolAffectedRef>,
   open: boolean,
 ): { rows: DialogRow[]; refreshTick: number; bumpRefresh: () => void } {
-  const { t, tPlural, locale } = useI18n();
+  const t = useT();
   const [rows, setRows] = useState<DialogRow[]>([]);
   const [refreshTick, setRefreshTick] = useState(0);
 
@@ -131,11 +134,11 @@ function useResolvedRows(
         for (const ref of affectedRefs) {
           if (ref.kind === "cron") {
             const found = cronById.get(ref.id);
-            if (found) next.push(cronToRow(found, t, { t, tPlural, locale }));
+            if (found) next.push(cronToRow(found, t));
             continue;
           }
           const found = heartbeatById.get(ref.id);
-          if (found) next.push(heartbeatToRow(found, t, { t, tPlural, locale }));
+          if (found) next.push(heartbeatToRow(found, t));
         }
         setRows(next);
       } catch {
@@ -151,7 +154,7 @@ function useResolvedRows(
       cancelled = true;
       unsubscribe();
     };
-  }, [open, affectedRefs, refreshTick, t, tPlural, locale]);
+  }, [open, affectedRefs, refreshTick, t]);
 
   const bumpRefresh = useCallback(() => setRefreshTick((tick) => tick + 1), []);
   return { rows, refreshTick, bumpRefresh };
@@ -221,7 +224,8 @@ const ScheduleDialogRow = memo(function ScheduleDialogRow({
   onMutation: () => void;
 }) {
   const s = useScheduleDetailsDialog();
-  const t = useT();
+  const { t, tPlural, locale } = useI18n();
+  const recurrence = useMemo(() => recurrenceText(row, nowMs, { t, tPlural, locale }), [row, nowMs, t, tPlural, locale]);
   const [state, setState] = useState<RowActionsState>(initialActionState);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const api = window.desktop?.schedule;
@@ -290,9 +294,9 @@ const ScheduleDialogRow = memo(function ScheduleDialogRow({
       <col {...s.scheduleDetailsDialogRowMain}>
         <text {...s.scheduleDetailsDialogRowName}>{row.name}</text>
         <row {...s.scheduleDetailsDialogRowMeta}>
-          {row.recurrence ? (
+          {recurrence ? (
             <>
-              <text {...s.scheduleDetailsDialogRowMetaText}>{row.recurrence}</text>
+              <text {...s.scheduleDetailsDialogRowMetaText}>{recurrence}</text>
               {badge ? <text {...s.scheduleDetailsDialogRowMetaText} {...s.scheduleDetailsDialogRowMetaSep}>·</text> : null}
             </>
           ) : null}

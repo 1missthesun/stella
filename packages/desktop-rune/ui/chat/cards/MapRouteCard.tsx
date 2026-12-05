@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { appleMapsUrl, mapsEmbedUrl, type MapRouteArtifact as MapArtifact } from "@stella/contracts/map-artifact";
 import { useI18n, type useT, type useTPlural } from "@/shared/i18n";
 import { useSelfHostedServer } from "@/platform/backend/server-discovery";
+import { regionUsesMiles } from "@/shared/lib/regional-units";
 import { Button, Icon, Icons } from "../../kit";
 import { APP_TRACKING, derive, mixOklch, radius, useTokens, fontSize } from "../../theme";
 import { rune } from "../engine";
@@ -16,18 +17,6 @@ const MODE_LABEL_KEYS = {
   transit: "app.chat.mapCard.modeTransit",
 } as const;
 
-/** Where road distances are in miles. */
-const MILE_REGIONS = new Set(["US", "GB", "LR", "MM"]);
-
-const usesMiles = (locale: string) => {
-  try {
-    const region = new Intl.Locale(locale).maximize().region;
-    return region !== undefined && MILE_REGIONS.has(region);
-  } catch {
-    return false;
-  }
-};
-
 const unitText = (locale: string, value: number, unit: "meter" | "kilometer" | "foot" | "mile" | "hour" | "minute", digits = 0) => {
   try {
     return new Intl.NumberFormat(locale, { style: "unit", unit, unitDisplay: "short", maximumFractionDigits: digits }).format(value);
@@ -36,9 +25,10 @@ const unitText = (locale: string, value: number, unit: "meter" | "kilometer" | "
   }
 };
 
+/** Units from the computer's region; numbers and unit names in the app's language. */
 const formatDistance = (meters: number, locale: string) => {
   if (!Number.isFinite(meters) || meters <= 0) return "";
-  if (usesMiles(locale)) {
+  if (regionUsesMiles()) {
     const miles = meters / 1609.344;
     if (miles < 0.1) return unitText(locale, Math.round(meters * 3.28084), "foot");
     return unitText(locale, miles, "mile", miles >= 100 ? 0 : 1);
@@ -122,7 +112,7 @@ const MapCard = ({ map }: { map: MapArtifact }) => {
             {summary}
           </text>
         </row>
-        <Button size="sm" iconRight={Icons.stella.ExternalLink} title={t("app.chat.mapCard.appleMapsTitle")} onPress={() => void rune().shell.openExternal(handoffUrl)}>
+        <Button size="sm" role="link" iconRight={Icons.stella.ExternalLink} title={t("app.chat.mapCard.appleMapsTitle")} onPress={() => void rune().shell.openExternal(handoffUrl)}>
           {t("app.chat.mapCard.appleMapsLabel")}
         </Button>
       </row>

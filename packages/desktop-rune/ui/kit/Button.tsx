@@ -22,8 +22,10 @@ export type ButtonProps = {
   variant?: ButtonVariant;
   size?: ButtonSize;
   disabled?: boolean;
-  /** Working: a spinner takes the leading icon's place (or the label's, keeping the width) and presses are ignored. */
+  /** Working: a spinner takes the leading icon's place (or the label's, keeping the width); presses are ignored and assistive tech and the keyboard treat it as unavailable until it's done. */
   busy?: boolean;
+  /** `link`: it opens a page (a site, another app) rather than acting here, and assistive tech says so. */
+  role?: "button" | "link";
   icon?: IconData;
   /** A mark drawn where the icon goes when it isn't a catalog icon (a brand's logo, an avatar), at the icon's size. */
   leading?: ReactNode;
@@ -94,7 +96,7 @@ export function ButtonSpinner({ size, color }: { size: number; color: string }) 
   return <Icon icon={Icons.stella.LoaderCircle} size={size} color={color} spin={0.9} />;
 }
 
-export function Button({ id, variant = "secondary", size = "md", disabled = false, busy = false, icon, leading, iconRight, title, label, expanded, selected, w, maxW, autoFocus, noWindowDrag, slot = "button", about, onPress, onHover, children }: ButtonProps) {
+export function Button({ id, variant = "secondary", size = "md", disabled = false, busy = false, role = "button", icon, leading, iconRight, title, label, expanded, selected, w, maxW, autoFocus, noWindowDrag, slot = "button", about, onPress, onHover, children }: ButtonProps) {
   const t = useTokens();
   const s = BUTTON_SIZES[size];
   const filled = variant === "primary" || variant === "destructive";
@@ -107,14 +109,14 @@ export function Button({ id, variant = "secondary", size = "md", disabled = fals
       noWindowDrag={noWindowDrag}
       onHover={onHover}
       id={id}
-      role="button"
+      role={role}
       label={label ?? (typeof children === "string" ? children : title)}
       title={title}
       expanded={expanded}
       selected={selected}
-      focusable={!disabled}
+      focusable={!inert}
       autoFocus={autoFocus || undefined}
-      disabled={disabled}
+      disabled={inert}
       focusRing={focusRingFor(t)}
       h={s.h}
       minW={s.h}
@@ -248,8 +250,8 @@ export function IconButton({ id, icon, label, variant = "ghost", size = "md", di
       noWindowDrag={noWindowDrag}
       expanded={expanded}
       selected={active || undefined}
-      focusable={!disabled}
-      disabled={disabled}
+      focusable={!inert}
+      disabled={inert}
       focusRing={focusRingFor(t)}
       w={d}
       h={d}

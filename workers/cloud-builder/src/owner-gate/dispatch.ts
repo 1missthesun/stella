@@ -16,6 +16,7 @@ import {
   DISPATCH_BUSY_COMPUTER_GRACE_MS,
   DISPATCH_CLAIM_LEASE_MS,
   DISPATCH_OFFER_WINDOW_MS,
+  DISPATCH_PAYLOAD_TTL_MS,
   DISPATCH_RECONNECT_GRACE_MS,
   DEVICE_PRESENCE_RECONNECT_GRACE_MS,
   type DispatchError,
@@ -28,14 +29,17 @@ import {
   type DeviceRegistration,
   FAILOVER_REASON_PREFIX,
   failsOverToDevices,
+  HANDED_BACK_REASON,
   isDispatchTransition,
   isEligibleDevice,
   isOwnScheduledWork,
   isOwnSend,
   runsExecutionOn,
   isTerminalDispatchState,
+  MAX_DISPATCH_PAYLOAD_BYTES,
   MAX_OFFERS_PER_DISPATCH,
 } from "../dispatch-policy.js";
+import { sha256Hex } from "@stella/contracts/turn-plane/pairing-proof";
 import type {
   DispatchPatch,
   DispatchRow,
@@ -858,6 +862,10 @@ export abstract class OwnerGateDispatch extends OwnerGateDeviceSockets {
       await this.handleClaim(socket, attachment, row, frame, now);
       return;
     }
+    if (frame.type === "return") {
+      await this.handleReturn(socket, attachment, row, frame, now);
+      return;
+    }
     if (
       row.executor_device_id !== attachment.deviceId ||
       row.executor_presence_session_id !== attachment.presenceSessionId
@@ -1038,6 +1046,144 @@ export abstract class OwnerGateDispatch extends OwnerGateDeviceSockets {
       return;
     }
     this.closeSocket(socket, DEVICE_PRESENCE_CLOSE.protocol, "bad_request");
+  }
+
+  /** A computer that took a chat over for its selected computer hands it back unstarted (its takeover was refused): the
+   * same dispatch, with the payload it accepted, is offered to the selected computer again, or settled the way an
+   * unaccepted one is when that computer can't take it. A repeated return is answered with the dispatch as it stands. */
+  protected async handleReturn(
+    socket: WebSocket,
+    attachment: PresenceAttachment,
+    row: DispatchRow,
+    frame: Extract<DevicePresenceDeviceFrame, { type: "return" }>,
+    now: number,
+    rechecked = false,
+  ): Promise<void> {
+    const answer = (current: DispatchRow) =>
+      this.send(socket, { type: "dispatch", dispatch: dispatchSummary(current) });
+    const deny = (code: string, message: string, retryable = false) =>
+      this.send(socket, { type: "error", code, message, retryable });
+    if (
+      row.executor_device_id !== attachment.deviceId ||
+      row.executor_presence_session_id !== attachment.presenceSessionId
+    ) {
+      const returned = this.ctx.storage.sql
+        .exec(
+          `SELECT 1 FROM dispatch_offers WHERE dispatch_id = ? AND device_id = ? AND status = 'returned'`,
+          row.dispatch_id,
+          attachment.deviceId,
+        )
+        .toArray()[0];
+      if (returned) answer(row);
+      else deny("forbidden", "This runtime session does not own the dispatch.");
+      return;
+    }
+    if (isTerminalDispatchState(row.state)) {
+      answer(row);
+      return;
+    }
+    if (
+      (row.state !== "computer_accepted" &&
+        row.state !== "computer_running" &&
+        row.state !== "reconciliation_required") ||
+      row.cancel_request_id ||
+      !failsOverToDevices(row) ||
+      row.requested_executor_device_id === attachment.deviceId
+    ) {
+      deny("conflict", "Only a chat taken over for another computer can be handed back.");
+      return;
+    }
+    const payloadJson = JSON.stringify(frame.payload ?? null);
+    if (
+      new TextEncoder().encode(payloadJson).byteLength > MAX_DISPATCH_PAYLOAD_BYTES ||
+      (await sha256Hex(payloadJson)) !== row.payload_hash
+    ) {
+      deny("bad_request", "A handed-back chat must carry the payload it was accepted with.");
+      return;
+    }
+    const snapshot = await this.snapshot({ now }).catch(() => null);
+    if (!snapshot) {
+      deny("unavailable", "The chat can't be handed back yet.", true);
+      return;
+    }
+    // A stop or another change may have landed while this waited: decide again on the dispatch as it is now.
+    const fresh = this.dispatchRow(row.dispatch_id);
+    if (!fresh || fresh.revision !== row.revision) {
+      if (fresh && !rechecked) await this.handleReturn(socket, attachment, fresh, frame, now, true);
+      else deny("conflict", "The dispatch changed while it was handed back.", true);
+      return;
+    }
+    const deviceId = row.requested_executor_device_id!;
+    const ownWork = isOwnScheduledWork(row, deviceId);
+    const kind = row.kind as ExecutionKind;
+    const requiredCapabilities = JSON.parse(row.required_capabilities) as ExecutionCapability[];
+    let target = this.eligibleDevices({
+      snapshot,
+      deviceIds: this.offerCandidateIds(row, snapshot),
+      kind,
+      requiredCapabilities,
+      now,
+      ...(ownWork ? { ownWorkOf: deviceId } : {}),
+    })[0];
+    let deadline = now + DISPATCH_OFFER_WINDOW_MS;
+    if (!target) {
+      const reconnecting = this.reconnectingDevice({
+        snapshot,
+        deviceId,
+        kind,
+        requiredCapabilities,
+        now,
+        ownWork,
+      });
+      if (reconnecting) {
+        target = reconnecting;
+        deadline = Math.max(now + DISPATCH_RECONNECT_GRACE_MS, presenceGraceEndsAt(reconnecting) ?? 0);
+      }
+    }
+    const moved = await this.transitionDispatch(
+      row,
+      "offering",
+      {
+        placement: null,
+        executor_device_id: null,
+        executor_presence_session_id: null,
+        lease_expires_at: null,
+        started_at: null,
+        offer_deadline_at: target ? deadline : now,
+        payload_json: payloadJson,
+        payload_expires_at: now + DISPATCH_PAYLOAD_TTL_MS,
+        fallback_reason: HANDED_BACK_REASON,
+      },
+      now,
+      { notifyExecutor: false },
+    );
+    if (!moved.applied) {
+      answer(moved.row);
+      return;
+    }
+    this.ctx.storage.sql.exec(
+      `UPDATE dispatch_offers SET status = 'returned', updated_at = ?
+        WHERE dispatch_id = ? AND device_id = ?`,
+      now,
+      row.dispatch_id,
+      attachment.deviceId,
+    );
+    log("info", "dispatch_handed_back", {
+      dispatchId: row.dispatch_id,
+      fromDeviceId: attachment.deviceId,
+      deviceId,
+      offered: Boolean(target),
+      ...(frame.reason ? { reason: frame.reason.slice(0, 160) } : {}),
+    });
+    let current = moved.row;
+    if (target) {
+      this.openOffer(row.dispatch_id, target, deadline, now);
+      this.pushOffer(current, deviceId, deadline);
+    } else {
+      current = await this.resolveUnaccepted(current, now, "selected-device-unavailable");
+    }
+    answer(current);
+    await this.scheduleAlarm(now);
   }
 
   protected async handleClaim(

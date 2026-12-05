@@ -71,6 +71,7 @@ export const runsHandlers: WorkerRpcHandlers = {
       brainEpoch?: number;
       attachments?: RuntimeAttachmentRef[];
       context?: unknown;
+      locale?: string;
     };
     if (automation.executionPlacementRunId) {
       const placementRunId = automation.executionPlacementRunId;
@@ -94,6 +95,7 @@ export const runsHandlers: WorkerRpcHandlers = {
         ...(automation.failover && Number.isSafeInteger(automation.brainEpoch)
           ? { brainEpoch: automation.brainEpoch }
           : {}),
+        ...(typeof automation.locale === "string" && automation.locale ? { locale: automation.locale } : {}),
       });
     }
     return await (await piChatsFor(session, ctx.hostBus)).automation(

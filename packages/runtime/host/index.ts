@@ -1000,7 +1000,7 @@ export class StellaRuntimeHost {
           ...(antigravity && antigravity.models.length > 0 ? { antigravityModels: antigravity.models } : {}),
         };
       },
-      runExecution: async ({ dispatch, payload, ownerGeneration }) => {
+      runExecution: async ({ dispatch, payload, ownerGeneration, returnable }) => {
         const prompt =
           typeof payload.prompt === "string" ? payload.prompt.trim() : "";
         const contextOnly =
@@ -1163,6 +1163,9 @@ export class StellaRuntimeHost {
             ...(userAuthored && payload.context !== undefined
               ? { context: payload.context }
               : {}),
+            ...(userAuthored && typeof payload.locale === "string" && payload.locale.trim()
+              ? { locale: payload.locale.trim() }
+              : {}),
           },
           {
             ensureWorker: true,
@@ -1175,8 +1178,11 @@ export class StellaRuntimeHost {
           return { status: "ok", finalText: result.finalText };
         }
         if (failover && result.status === "error" && result.code === PI_BRAIN_ELSEWHERE_CODE) {
-          // The takeover was refused (its computer is only restarting or came back): Stella there gets this turn
-          // instead of two computers answering it. Named after the dispatch, so a retry cannot leave two.
+          // The takeover was refused (its computer is only restarting or came back) before anything ran here: the
+          // whole turn goes back to that computer under the same dispatch.
+          if (returnable) return { status: "returned", error: result.error };
+          // An owner gate that can't take it back: Stella there hears the prompt instead of two computers answering
+          // it. Named after the dispatch, so a retry cannot leave two.
           const client = this.getConfiguredHostAuthToken() ? this.ensureHostBackendClient() : null;
           if (client) {
             await client.call("schedules.tellStella", {

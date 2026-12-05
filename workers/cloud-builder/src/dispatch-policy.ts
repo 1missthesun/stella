@@ -105,6 +105,8 @@ export const isOwnSend = (
   row.requesting_device_id === deviceId;
 
 export const FAILOVER_REASON_PREFIX = "holder-failover:";
+/** A chat the computer it failed over to handed back unstarted, offered again to its selected computer. */
+export const HANDED_BACK_REASON = `${FAILOVER_REASON_PREFIX}handed-back`;
 
 export const failsOverToDevices = (row: {
   kind: string;
@@ -213,12 +215,13 @@ export const DISPATCH_TRANSITIONS: Readonly<
     "canceled",
   ],
   computer_accepted: [
+    "offering",
     "computer_running",
     "cancel_pending",
     "reconciliation_required",
     ...ENDED,
   ],
-  computer_running: ["cancel_pending", "reconciliation_required", ...ENDED],
+  computer_running: ["offering", "cancel_pending", "reconciliation_required", ...ENDED],
   cloud_committed: [
     "cloud_running",
     "cancel_pending",
@@ -228,6 +231,7 @@ export const DISPATCH_TRANSITIONS: Readonly<
   cloud_running: ["cancel_pending", ...ENDED],
   cancel_pending: ["reconciliation_required", ...ENDED],
   reconciliation_required: [
+    "offering",
     "computer_accepted",
     "computer_running",
     "cloud_running",

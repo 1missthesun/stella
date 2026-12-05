@@ -35,6 +35,7 @@ import {
   turnStartErrorResponse,
 } from "../turn-start-request.js";
 import { sha256Hex } from "../hash.js";
+import { HANDED_BACK_REASON } from "../dispatch-policy.js";
 import { HEADER_OWNER } from "../conversation-types.js";
 import { normalizeOwnerGeneration } from "../owner-generation.js";
 import type {
@@ -183,11 +184,16 @@ export abstract class OrchestratorTurnStart extends OrchestratorLocalTurn {
       let settled =
         (!status.ok && status.error.code === "not_found") ||
         givenUp(dispatch?.state);
+      // A chat handed back by the computer it failed over to is offered afresh: its wait starts again then.
+      const offeredAt =
+        dispatch?.fallbackReason === HANDED_BACK_REASON
+          ? Math.max(placed.placedAt, dispatch.updatedAt)
+          : placed.placedAt;
       if (
         !settled &&
         (dispatch?.state === "offering" ||
           dispatch?.state === "computer_claimed") &&
-        Date.now() - placed.placedAt >= PI_PLACED_GIVE_UP_MS
+        Date.now() - offeredAt >= PI_PLACED_GIVE_UP_MS
       ) {
         const withdrawn = await this.ownerGate(placed.ownerId)
           .cancelDispatch({

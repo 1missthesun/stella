@@ -306,6 +306,7 @@ export abstract class OwnerGateDeviceSockets extends OwnerGateBase {
         dispatchUpdates: true,
         reauth: true,
         restartNotice: true,
+        returns: true,
       });
       if (attachment.availability?.ready) {
         await this.offerAgainTo(attachment, now);

@@ -385,6 +385,8 @@ export type DevicePresenceServerFrame =
       reauth?: true;
       /** The gate takes a `restarting` frame: however this connection then ends, the device reads as updating. */
       restartNotice?: true;
+      /** The gate takes a `return` frame for a chat this device took over for another computer and was refused. */
+      returns?: true;
     }
   | { type: "auth.ok"; authExpiresAtMs: number }
   | {
@@ -455,6 +457,10 @@ export type DevicePresenceDeviceFrame =
   | { type: "availability"; availability: DeviceAvailability }
   | { type: "claim"; dispatchId: string; claimRequestId: string }
   | { type: "release"; dispatchId: string; reason?: string }
+  /** An accepted chat this device took over for its selected computer, handed back unstarted with its payload as the
+   * device accepted it, because the takeover was refused (that computer is back or only restarting). The gate offers
+   * it to that computer again under the same dispatch (only when `connected.returns`). */
+  | { type: "return"; dispatchId: string; payload: unknown; reason?: string }
   | { type: "ack"; dispatchId: string }
   | {
       type: "steer.ack";

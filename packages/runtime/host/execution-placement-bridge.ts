@@ -135,7 +135,8 @@ const remoteEnded = (
     : fallback;
 
 export type ExecutionPlacementRunResult = {
-  status: "ok" | "error" | "canceled";
+  /** `returned`: nothing ran here; the chat goes back to the computer it was sent to (see `returnable`). */
+  status: "ok" | "error" | "canceled" | "returned";
   stopped?: boolean;
   interrupted?: boolean;
   finalText?: string;
@@ -182,6 +183,8 @@ type PlacementBridgeOptions = {
     dispatch: DispatchSummary;
     payload: Record<string, unknown>;
     ownerGeneration: string;
+    /** The owner gate takes a chat back unstarted (`connected.returns`), so a refused takeover may return `returned`. */
+    returnable: boolean;
   }) => Promise<ExecutionPlacementRunResult>;
   cancelExecution: (args: {
     dispatchId: string;
@@ -364,6 +367,10 @@ type PendingFrameWait<T> = {
   timer: HostTimerHandle;
 };
 
+type PendingSettle = PendingFrameWait<DispatchSummary> & {
+  settles: (dispatch: DispatchSummary) => boolean;
+};
+
 export type DispatchWatchHandle = { unsubscribe(): void };
 
 type ServerFrameHandlers = {
@@ -403,6 +410,8 @@ export class ExecutionPlacementBridge {
   private socketReauth = false;
   /** The gate takes a `restarting` frame on this connection (`connected.restartNotice`). */
   private socketRestartNotice = false;
+  /** The owner gate last said it takes chats back (`connected.returns`); kept across reconnects. */
+  private gateTakesReturns = false;
   private restartNoticeSent = false;
   private pendingReauth: { socket: ExecutionPlacementSocket; token: string } | null = null;
   private reauthAckTimer: HostTimerHandle | null = null;
@@ -414,10 +423,7 @@ export class ExecutionPlacementBridge {
   private readonly executionTasks = new Map<string, Promise<void>>();
   private readonly terminalFlushes = new Map<string, Promise<void>>();
   private readonly pendingClaims = new Map<string, PendingFrameWait<number>>();
-  private readonly pendingCompletes = new Map<
-    string,
-    PendingFrameWait<DispatchSummary>
-  >();
+  private readonly pendingCompletes = new Map<string, PendingSettle>();
   private readonly dispatchWatchers = new Map<
     string,
     Set<(dispatch: DispatchSummary) => void>
@@ -1080,6 +1086,7 @@ export class ExecutionPlacementBridge {
       this.socketProven = true;
       this.socketReauth = frame.reauth === true;
       this.socketRestartNotice = frame.restartNotice === true;
+      this.gateTakesReturns = frame.returns === true;
       this.restartNoticeSent = false;
       this.dispatchUpdatesAt = frame.dispatchUpdates === true ? this.steady() : null;
       this.leases.resetReconnectBackoff();
@@ -1288,14 +1295,25 @@ export class ExecutionPlacementBridge {
     });
   }
 
-  private waitForCompletion(dispatchId: string): Promise<DispatchSummary> {
+  private waitForCompletion(
+    dispatchId: string,
+    settles: (dispatch: DispatchSummary) => boolean,
+  ): Promise<DispatchSummary> {
     return new Promise<DispatchSummary>((resolve, reject) => {
       const timer = forkDelayed(COMPLETE_ACK_TIMEOUT_MS, () => {
         this.pendingCompletes.delete(dispatchId);
         reject(new Error("The owner gate did not acknowledge the outcome."));
       });
-      this.pendingCompletes.set(dispatchId, { resolve, reject, timer });
+      this.pendingCompletes.set(dispatchId, { resolve, reject, timer, settles });
     });
+  }
+
+  /** A chat handed back is settled once this device no longer runs it: offered again, taken elsewhere, or ended. */
+  private handedBack(dispatch: DispatchSummary): boolean {
+    return (
+      isTerminalState(dispatch.state) ||
+      dispatch.executorDeviceId !== this.options.deviceIdentity.deviceId
+    );
   }
 
   private async applyDispatchUpdate(value: unknown) {
@@ -1308,7 +1326,7 @@ export class ExecutionPlacementBridge {
     }
     this.notifyDispatchWatchers(dispatch);
     const pending = this.pendingCompletes.get(dispatch.dispatchId);
-    if (pending && isTerminalState(dispatch.state)) {
+    if (pending?.settles(dispatch)) {
       this.pendingCompletes.delete(dispatch.dispatchId);
       pending.timer.cancel();
       pending.resolve(dispatch);
@@ -1337,8 +1355,10 @@ export class ExecutionPlacementBridge {
     }
     if (
       dispatch.placement === "computer" &&
+      dispatch.executorDeviceId === this.options.deviceIdentity.deviceId &&
       (dispatch.state === "computer_accepted" ||
         dispatch.state === "computer_running") &&
+      (local.state === "claimed" || local.state === "accepted" || local.state === "running") &&
       !this.executing.has(dispatch.dispatchId) &&
       !local.cancelRpcPending
     ) {
@@ -2268,6 +2288,17 @@ export class ExecutionPlacementBridge {
         }
         return;
       }
+      if (result.status === "returned") {
+        this.inbox.markTerminalPending(row.dispatchId, {
+          outcome: "returned",
+          ...(result.error ? { errorMessage: boundedResult(result.error) } : {}),
+          now: this.now(),
+        });
+        await this.flushTerminal(this.inbox.get(row.dispatchId)!).catch((error) =>
+          this.log("warn", "Handing the chat back to the owner gate was deferred.", error),
+        );
+        return;
+      }
       const stopped = result.status === "canceled" && result.stopped === true;
       const canceled = result.status === "canceled";
       const failed = result.status === "error";
@@ -2346,6 +2377,7 @@ export class ExecutionPlacementBridge {
           dispatch: remote,
           payload,
           ownerGeneration: row.ownerGeneration,
+          returnable: this.gateTakesReturns,
         });
         if (row.kind === "agent" && !this.isLiveEpoch(epoch)) return null;
         if (firstLostAt !== undefined) {
@@ -2444,16 +2476,39 @@ export class ExecutionPlacementBridge {
     }
     row = current;
     const outcome = current.terminalOutcome;
-    const acknowledged = this.waitForCompletion(row.dispatchId);
+    const returning = outcome === "returned";
+    if (returning && !this.gateTakesReturns) {
+      if (!this.socketProven) throw new Error("The presence socket is not connected.");
+      // An owner gate that no longer takes chats back: it ends here unstarted, so whoever placed it answers it.
+      this.inbox.markTerminalPending(row.dispatchId, {
+        outcome: "failed",
+        errorCode: "LOCAL_TAKEOVER_REFUSED",
+        errorMessage: row.errorMessage ?? "The computer this chat failed over to was refused it.",
+        now: this.now(),
+      });
+      await this.flushTerminalOnce(this.inbox.get(row.dispatchId)!);
+      return;
+    }
+    const settles = returning ? (dispatch: DispatchSummary) => this.handedBack(dispatch) : (dispatch: DispatchSummary) => isTerminalState(dispatch.state);
+    const acknowledged = this.waitForCompletion(row.dispatchId, settles);
     if (
-      !this.send({
-        type: "complete",
-        dispatchId: row.dispatchId,
-        outcome,
-        ...(row.resultJson ? { resultJson: row.resultJson } : {}),
-        ...(row.errorCode ? { errorCode: row.errorCode } : {}),
-        ...(row.errorMessage ? { errorMessage: row.errorMessage } : {}),
-      })
+      !this.send(
+        returning
+          ? {
+              type: "return",
+              dispatchId: row.dispatchId,
+              payload: JSON.parse(row.payloadJson) as unknown,
+              ...(row.errorMessage ? { reason: row.errorMessage.slice(0, 160) } : {}),
+            }
+          : {
+              type: "complete",
+              dispatchId: row.dispatchId,
+              outcome: outcome as Exclude<typeof outcome, "returned">,
+              ...(row.resultJson ? { resultJson: row.resultJson } : {}),
+              ...(row.errorCode ? { errorCode: row.errorCode } : {}),
+              ...(row.errorMessage ? { errorMessage: row.errorMessage } : {}),
+            },
+      )
     ) {
       const pending = this.pendingCompletes.get(row.dispatchId);
       this.pendingCompletes.delete(row.dispatchId);
@@ -2484,14 +2539,23 @@ export class ExecutionPlacementBridge {
         );
         return;
       }
-      if (dispatch && !isTerminalState(dispatch.state)) dispatch = null;
+      if (dispatch && !settles(dispatch)) dispatch = null;
     }
     if (!dispatch) {
       throw new Error(
         "The owner gate has not acknowledged the terminal receipt yet.",
       );
     }
-    this.inbox.markTerminal(row.dispatchId, dispatch, this.now());
+    if (returning && !isTerminalState(dispatch.state)) {
+      this.inbox.markOrphaned(row.dispatchId, this.now());
+      this.options.event?.("placement.handed-back", {
+        dispatchId: row.dispatchId,
+        state: dispatch.state,
+        ...(dispatch.requestedExecutorDeviceId ? { to: dispatch.requestedExecutorDeviceId } : {}),
+      });
+    } else {
+      this.inbox.markTerminal(row.dispatchId, dispatch, this.now());
+    }
     void this.publishAvailability().catch(() => undefined);
   }
 }

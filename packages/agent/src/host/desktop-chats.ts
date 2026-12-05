@@ -3079,6 +3079,19 @@ export function desktopChats(options: DesktopChatsOptions) {
     }
   };
 
+  /** The sender's reply language becomes the chat's, as each send from a client says it. */
+  const followLocale = async (chat: Chat, locale: string | undefined) => {
+    if (!locale || chat.locale === locale) return;
+    const storedLocale = (await chat.harness.snapshot(LocaleDoc, chat.root.id, context))?.locale;
+    if (storedLocale !== locale) {
+      await chat.harness.commit(async (tx) => {
+        (await tx.doc(LocaleDoc, chat.root.id)).locale = locale;
+        return undefined;
+      }, context);
+    }
+    chat.locale = locale;
+  };
+
   const submit = async (
     conversationId: string,
     requestId: string,
@@ -3096,17 +3109,7 @@ export function desktopChats(options: DesktopChatsOptions) {
     return await pinChat(chat, async () => {
       await followPickedModel(chat);
       chat.refreshTools();
-      const locale = sent.locale;
-      if (locale && chat.locale !== locale) {
-        const storedLocale = (await chat.harness.snapshot(LocaleDoc, chat.root.id, context))?.locale;
-        if (storedLocale !== locale) {
-          await chat.harness.commit(async (tx) => {
-            (await tx.doc(LocaleDoc, chat.root.id)).locale = locale;
-            return undefined;
-          }, context);
-        }
-        chat.locale = locale;
-      }
+      await followLocale(chat, sent.locale);
       await markActive(conversationId, true);
       await caughtUp(chat);
       if (sent.followSender && (await transcriptHasPrompt(chat, requestId))) {
@@ -3413,6 +3416,8 @@ export function desktopChats(options: DesktopChatsOptions) {
       observe?: (events: PiChatEvent[]) => void;
       /** The user didn't start this turn (a schedule, a hidden automation), so it carries how long they've been away. */
       background?: boolean;
+      /** The sending client's reply language (a user's message placed here from another device). */
+      locale?: string;
     },
   ): Promise<
     | { status: "ok"; finalText: string }
@@ -3435,6 +3440,7 @@ export function desktopChats(options: DesktopChatsOptions) {
       return await pinChat(chat, async () => {
         await modelsSettled(chat);
         chat.refreshTools();
+        await followLocale(chat, turn.locale);
         await markActive(conversationId, true);
         placement.chat = chat;
         const unswitched = turn.model

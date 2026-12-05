@@ -70,7 +70,8 @@ export type MediaViews = {
     result: MediaJob | null;
   };
   "media.jobs": {
-    args: { since: number; status?: MediaJobStatus; limit?: number };
+    /** `kind` filters before `limit`: the newest jobs of that kind. */
+    args: { since: number; status?: MediaJobStatus; kind?: MediaModelKind; limit?: number };
     result: MediaJob[];
   };
 };

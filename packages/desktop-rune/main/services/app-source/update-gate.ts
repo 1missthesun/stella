@@ -214,9 +214,11 @@ export type ScratchBuild =
 
 /**
  * Where a check that passed keeps the version's boot bundles for `adoptBootBundles`, and the
- * environment the next start runs with (their keys hold its VITE_ settings).
+ * environment the next start runs with (their keys hold its VITE_ settings). `bun` is the Bun the
+ * next start runs on (update-prepare.ts `nextVersionBun`) when it isn't this one: the bundles' keys
+ * hold Bun's version, so ones built on this Bun would be built again at that start.
  */
-export type KeepBootBundles = { into: string; env: Record<string, string | undefined>; log: Log };
+export type KeepBootBundles = { into: string; env: Record<string, string | undefined>; log: Log; bun?: string };
 
 const BOOT_BUNDLES = path.join("packages", "desktop-rune", "scripts", "build-boot-bundles.ts");
 const ADOPT_BOOT_BUNDLES = path.join("packages", "desktop-rune", "scripts", "adopt-boot-bundles.ts");
@@ -251,8 +253,10 @@ const keepBootBundlesFrom = async (
   const startedAt = Date.now();
   const script = path.join(scratch, BOOT_BUNDLES);
   if (!(await isFile(script))) return undefined;
+  // On another Bun the host bundle the check just built (on this one) is built again too.
+  const bun = keep.bun ?? process.execPath;
   try {
-    const result = await run(process.execPath, [script, "--ui-only", "--record"], {
+    const result = await run(bun, [script, ...(bun === process.execPath ? ["--ui-only"] : []), "--record"], {
       cwd: scratch,
       env: keep.env,
       timeoutMs: BOOT_BUNDLES_TIMEOUT_MS,
@@ -342,13 +346,24 @@ export const buildOnScratch = async (args: {
   background?: boolean;
   signal?: AbortSignal;
   keepBootBundles?: KeepBootBundles;
+  /**
+   * The commit brings new packages: they are installed into the scratch tree (as the apply will
+   * install them into the checkout) instead of linking the checkout's. Its own workspace packages
+   * then link to its own sources, which a build run from the tree (the boot bundles') imports.
+   */
+  installPackages?: boolean;
 }): Promise<ScratchBuild> => {
   const { cwd, commit, scratch } = args;
   const options = { background: args.background, signal: args.signal };
   const startedAt = Date.now();
   const runAttempt = async (filter: boolean) => {
     const { skipped } = await writeTree(cwd, commit, scratch, { ...options, filter });
-    await linkNodeModules(args.nodeModulesSource ?? cwd, scratch);
+    if (args.installPackages) {
+      const installed = await installPackagesIn(scratch, args.signal);
+      if (installed.code !== 0) return { result: installed, skipped, filter };
+    } else {
+      await linkNodeModules(args.nodeModulesSource ?? cwd, scratch);
+    }
     await copyEnvFiles(cwd, scratch);
     const builder = path.join(scratch, RUNE_HOST_BUILDER);
     const result = await run(process.execPath, [builder], {
@@ -529,6 +544,21 @@ const lockedPackages = (text: string) => {
   return found;
 };
 
+/** The packages of the manifests in `dir` installed there without their scripts, as staging and warming do. */
+const installPackagesIn = (dir: string, signal?: AbortSignal) =>
+  run(process.env.STELLA_BUN_PATH?.trim() || "bun", ["install", "--frozen-lockfile", "--ignore-scripts", "--no-summary", "--filter", "!./"], {
+    cwd: dir,
+    timeoutMs: 10 * 60_000,
+    background: true,
+    signal,
+  });
+
+/** The commit's package manifests installed into `scratch`. */
+const installManifests = async (cwd: string, to: string, scratch: string, signal?: AbortSignal) => {
+  await writeManifests(cwd, to, scratch, signal);
+  return installPackagesIn(scratch, signal);
+};
+
 export const warmDependencies = async (args: {
   cwd: string;
   from: string;
@@ -547,15 +577,9 @@ export const warmDependencies = async (args: {
     const before = lockedPackages(beforeRaw);
     const added = [...lockedPackages(afterRaw)].filter((spec) => !before.has(spec));
     if (added.length === 0) return;
-    const bun = process.env.STELLA_BUN_PATH?.trim() || "bun";
     // Only what the install will fetch (packages/desktop/scripts/lib/install-set.mjs): the
     // new commit's manifests installed the same way, into a throwaway folder.
-    await writeManifests(cwd, to, scratch, signal);
-    const install = await run(
-      bun,
-      ["install", "--frozen-lockfile", "--ignore-scripts", "--no-summary", "--filter", "!./"],
-      { cwd: scratch, timeoutMs: 10 * 60_000, background: true, signal },
-    );
+    const install = await installManifests(cwd, to, scratch, signal);
     log("app-source.prepare-deps", { packages: added.length, code: install.code, ms: Date.now() - startedAt });
   } catch (error) {
     log("app-source.prepare-deps", {

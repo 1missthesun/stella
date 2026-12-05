@@ -103,6 +103,7 @@ import {
   stageAndClassifyDependencies,
 } from "./update-gate.js";
 import {
+  nextVersionBun,
   UpdatePreparer,
   type PrepareJob,
   type PreparedUpdate,
@@ -2317,8 +2318,8 @@ export class AppSourceService {
     // If the preparer already ran Stage-2 dependency inspection on `to`, reuse its result.
     const preparedMatches = Boolean(prepared && prepared.to === to);
     const checked = Boolean(preparedMatches && prepared?.bundles);
-    // The version's boot bundles, built by its check, for a relaunch without new packages to take over.
-    let bootBundles = !install && preparedMatches ? prepared?.bootBundles : undefined;
+    // The version's boot bundles, built while it was prepared (with new packages, against those), for the relaunch to take over.
+    let bootBundles = preparedMatches ? prepared?.bootBundles : undefined;
     if (mode === "host-swap" && install && preparedMatches && prepared?.depsPureJs === false) {
       mode = "restart";
       restartReason = prepared.depsReason ?? "non-pure-js-dependency";
@@ -2368,12 +2369,21 @@ export class AppSourceService {
         }
       }
     } else if ((mode === "restart" || mode === "host-swap") && !checked) {
+      // Its boot bundles on the Bun the relaunch runs on, when that one is here already (none is fetched now).
+      const nextBun = mode === "restart" && !install ? await nextVersionBun(cwd, to, null, this.options.log) : null;
       const built = await buildOnScratch({
         cwd,
         commit: to,
         scratch: `${this.options.updateScratchDir}-apply`,
-        ...(mode === "restart" && !install
-          ? { keepBootBundles: { into: `${this.options.updateScratchDir}-boot-bundles`, env: launchEnv(), log: this.options.log } }
+        ...(nextBun
+          ? {
+              keepBootBundles: {
+                into: `${this.options.updateScratchDir}-boot-bundles`,
+                env: launchEnv(),
+                log: this.options.log,
+                ...(nextBun === process.execPath ? {} : { bun: nextBun }),
+              },
+            }
           : {}),
       });
       if (built.ok && built.bootBundles) bootBundles = built.bootBundles;
@@ -2573,9 +2583,10 @@ export class AppSourceService {
         // Written before the relaunch: the runtime that comes back tells the orchestrator.
         await this.recordApplied(cwd, from, to, meta?.applied, "relaunch");
         const settling = settled();
-        // The checkout takes over the boot bundles its check built, beside the launcher's prepare, so the
-        // relaunch opens from them; with new packages they were built against the old ones and are left.
-        const adopting = bootBundles && !install ? adoptBootBundles(cwd, bootBundles, this.options.log) : null;
+        // The checkout takes over the boot bundles built for the version, beside the launcher's prepare, so
+        // the relaunch opens from them. With new packages, once they are installed above: the bundles were
+        // built against the same ones (update-prepare.ts), which bun.lock stamps.
+        const adopting = bootBundles ? adoptBootBundles(cwd, bootBundles, this.options.log) : null;
         const setUp = this.options.launcherPreparesOnRelaunch
           ? await prepareInstallAhead(cwd, this.options.log)
           : false;

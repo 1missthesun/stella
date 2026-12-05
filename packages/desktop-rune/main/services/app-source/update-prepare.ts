@@ -1,5 +1,6 @@
-import { existsSync, promises as fs } from "node:fs";
+import { existsSync, promises as fs, readFileSync } from "node:fs";
 import path from "node:path";
+import { dlopen, FFIType } from "bun:ffi";
 import { removeScratchDir } from "@stella/node-shared/app-source/dir-links.js";
 import { git, gitRaw } from "@stella/node-shared/app-source/git.js";
 import {
@@ -8,6 +9,7 @@ import {
   stageAndClassifyDependencies,
   warmDependencies,
   type GateResult,
+  type KeepBootBundles,
 } from "./update-gate.js";
 import { classifyChangeSet, classifyUpdate, installs, type UpdatePlan } from "./update-plan.js";
 import { mergeInBackground, type ModelResolve } from "./update-merge.js";
@@ -145,7 +147,12 @@ async function fileContains(file: string, needle: Buffer): Promise<boolean> {
 
 /** Unpacks `member` of a zip: Windows' tar.exe, or as the Linux launcher does (`extract_zip`): unzip, bsdtar, then Python's zipfile. */
 async function extractZip(archive: string, dir: string, member: string, signal: AbortSignal): Promise<boolean> {
-  if (process.platform === "win32") return (await runBoundedChild(["tar.exe", "-xf", archive, "-C", dir, member], signal)) === 0;
+  // Windows' own tar.exe (bsdtar, which reads zips), as the launcher runs it: the first tar.exe on PATH
+  // can be Git's GNU tar, which can't.
+  if (process.platform === "win32") {
+    const tar = path.join(process.env.SystemRoot || process.env.windir || "C:\\Windows", "System32", "tar.exe");
+    return (await runBoundedChild([tar, "-xf", archive, "-C", dir, member], signal)) === 0;
+  }
   for (const cmd of [
     ["unzip", "-q", "-o", archive, member, "-d", dir],
     ["bsdtar", "-xf", archive, "-C", dir, member],
@@ -265,6 +272,117 @@ async function prewarmStagedEngine(
   }
 }
 
+/** The launchers' key for Bun's archive on this computer (launcher/windows bunPlatformKey, launcher/linux platform_key, macOS Pins.platformKey); null when it can't be told. */
+function bunAssetKey(): string | null {
+  const arch = process.arch;
+  if (process.platform === "darwin") return arch === "arm64" ? "darwin-arm64" : arch === "x64" ? "darwin-x64" : null;
+  if (process.platform !== "linux" && process.platform !== "win32") return null;
+  const os = process.platform === "win32" ? "win" : "linux";
+  if (arch === "arm64") return `${os}-arm64`;
+  if (arch !== "x64") return null;
+  // Bun's default x64 build needs AVX2; the launchers take the baseline build without it.
+  const avx2 = cpuHasAvx2();
+  return avx2 === null ? null : avx2 ? `${os}-x64` : `${os}-x64-baseline`;
+}
+
+/** Whether the CPU has AVX2 as the launchers ask (IsProcessorFeaturePresent, __builtin_cpu_supports); null when unknown. */
+function cpuHasAvx2(): boolean | null {
+  try {
+    if (process.platform === "linux") {
+      const flags = /^flags\s*:(.*)$/m.exec(readFileSync("/proc/cpuinfo", "utf8"))?.[1];
+      return flags === undefined ? null : flags.split(/\s+/).includes("avx2");
+    }
+    if (process.platform === "win32") {
+      const kernel32 = dlopen("kernel32.dll", { IsProcessorFeaturePresent: { args: [FFIType.u32], returns: FFIType.i32 } });
+      try {
+        return kernel32.symbols.IsProcessorFeaturePresent(40 /* PF_AVX2_INSTRUCTIONS_AVAILABLE */) !== 0;
+      } finally {
+        kernel32.close();
+      }
+    }
+  } catch {}
+  return null;
+}
+
+const BUN_ORIGINS = ["https://dl.stella.sh/", "https://releases.stella.sh/", "https://github.com/oven-sh/bun/releases/download/"];
+
+/**
+ * The Bun the version \`commit\` will run on (its packages/desktop/launcher.json pin), to build its boot
+ * bundles with: this Bun when it pins the same version; else, under a launcher, its
+ * \`<launcher root>/runtimes/bun-<version>\`, fetched now (sha256-checked, the archive the launcher would
+ * fetch at the relaunch, and where it takes it as installed) for an upstream version that doesn't have
+ * it yet (`ref` null: only one already there). Null when there's none to build with: the version's first
+ * start builds them as before.
+ */
+export async function nextVersionBun(
+  cwd: string,
+  commit: string,
+  ref: string | null,
+  log: Log,
+  parentSignal?: AbortSignal,
+): Promise<string | null> {
+  const started = Date.now();
+  const skip = (reason: string, version?: string) => {
+    log("app-source.bun-stage-skip", { ...(version ? { version } : {}), reason });
+    return null;
+  };
+  let pin: { version?: string; assets?: Record<string, { url?: string; sha256?: string; member?: string }> } | undefined;
+  try {
+    pin = (JSON.parse(await git(cwd, ["show", `${commit}:packages/desktop/launcher.json`], { signal: parentSignal })) as { bun?: typeof pin }).bun;
+  } catch {
+    return skip("no launcher.json pin");
+  }
+  const version = pin?.version?.trim() ?? "";
+  if (!/^\d+\.\d+\.\d+[\w.+-]*$/.test(version)) return skip("no bun version pinned");
+  if (version === Bun.version) return process.execPath;
+  const root = process.env.STELLA_LAUNCHER_DATA_DIR?.trim();
+  if (!root) return skip("not under a launcher", version);
+  const exe = process.platform === "win32" ? "bun.exe" : "bun";
+  const dir = path.join(root, "runtimes", `bun-${version}`);
+  const bin = path.join(dir, exe);
+  if (existsSync(bin)) return bin;
+  if (!ref?.startsWith("refs/remotes/stella-upstream/")) return skip(ref ? "not an upstream version" : "not fetched while applying", version);
+  const key = bunAssetKey();
+  const asset = key ? pin?.assets?.[key] : undefined;
+  if (!asset?.url || !/^[0-9a-f]{64}$/i.test(asset.sha256 ?? "") || !BUN_ORIGINS.some((origin) => asset.url!.startsWith(origin))) {
+    return skip(`no trusted bun archive for ${key ?? "this computer"}`, version);
+  }
+  const member = asset.member?.trim() || exe;
+  const timeout = AbortSignal.timeout(5 * 60_000);
+  const signal = parentSignal ? AbortSignal.any([parentSignal, timeout]) : timeout;
+  const runtimes = path.dirname(dir);
+  const download = path.join(runtimes, `.bun-${version}.${process.pid}.download`);
+  const staging = path.join(runtimes, `.bun-${version}.${process.pid}.partial`);
+  try {
+    await fs.mkdir(runtimes, { recursive: true });
+    const res = await fetch(asset.url, { signal });
+    if (!res.ok) return skip(`download answered ${res.status}`, version);
+    const buf = Buffer.from(await res.arrayBuffer());
+    if (new Bun.CryptoHasher("sha256").update(buf).digest("hex") !== asset.sha256!.toLowerCase()) return skip("sha256 mismatch", version);
+    await fs.writeFile(download, buf);
+    await fs.rm(staging, { recursive: true, force: true });
+    await fs.mkdir(staging, { recursive: true });
+    if (!(await extractZip(download, staging, member, signal)) || signal.aborted) return skip("could not unpack the archive", version);
+    const extracted = path.join(staging, member);
+    const st = await fs.lstat(extracted).catch(() => null);
+    if (!st?.isFile() || st.isSymbolicLink()) return skip(`the archive has no ${member}`, version);
+    if (process.platform !== "win32") await fs.chmod(extracted, 0o755);
+    // It must run here and be the version pinned, as the launcher checks a Bun it reuses.
+    const probe = Bun.spawn([extracted, "--version"], { stdout: "pipe", stderr: "ignore", windowsHide: true });
+    const said = (await new Response(probe.stdout).text()).trim();
+    if ((await probe.exited) !== 0 || said !== version) return skip(`the archive's bun says ${said || "nothing"}`, version);
+    await fs.mkdir(dir, { recursive: true });
+    if (existsSync(bin)) return bin;
+    await fs.rename(extracted, bin);
+    log("app-source.bun-staged", { version, key, ms: Date.now() - started });
+    return bin;
+  } catch (error) {
+    return parentSignal?.aborted ? null : skip(error instanceof Error ? error.message : String(error), version);
+  } finally {
+    await fs.rm(download, { force: true }).catch(() => {});
+    await fs.rm(staging, { recursive: true, force: true }).catch(() => {});
+  }
+}
 export const prepareKey = (head: string, tip: string) => `${head}:${tip}`;
 
 const dirName = (head: string, tip: string) => `${head.slice(0, 20)}-${tip.slice(0, 20)}`;
@@ -633,12 +751,16 @@ export class UpdatePreparer {
           }
         }
       } else {
-        // A version that relaunches Stella without new packages: its check builds the boot bundles too.
-        const keepBootBundles =
-          cls.mode === "restart" && !install ? { into: path.join(dir, "boot-bundles"), env: launchEnv(), log: this.log } : undefined;
+        // A version that relaunches Stella: its boot bundles, built on the Bun it will run on (fetched
+        // now when it pins another), so its first start opens from them instead of building the UI.
+        const nextBun = cls.mode === "restart" ? await nextVersionBun(cwd, to, job.ref, this.log, signal) : null;
+        const keepBootBundles: KeepBootBundles | undefined = nextBun
+          ? { into: path.join(dir, "boot-bundles"), env: launchEnv(), log: this.log, ...(nextBun === process.execPath ? {} : { bun: nextBun }) }
+          : undefined;
+        // Without new packages the check builds them; with new packages they are built below, against those.
         if (checked) {
           steps.enter("check");
-          gate = await checkMergedUpdate(cwd, to, this.scratch, this.log, { ...options, keepBootBundles });
+          gate = await checkMergedUpdate(cwd, to, this.scratch, this.log, { ...options, keepBootBundles: install ? undefined : keepBootBundles });
           bundles = needsHostBuild && !install && gate.ok;
           if (gate.ok && gate.bootBundles) bootBundles = gate.bootBundles;
         } else if (needsHostBuild && !install) {
@@ -649,14 +771,21 @@ export class UpdatePreparer {
         }
         if (install && (gate?.ok ?? true)) {
           steps.enter("download");
-          await warmDependencies({
-            cwd,
-            from: job.head,
-            to,
-            scratch: `${this.scratch}-deps`,
-            log: this.log,
-            signal,
-          });
+          if (keepBootBundles) {
+            // The version built with its new packages installed, as the apply will install them: a check
+            // of what will run, and its boot bundles (taken over once the apply has installed the same
+            // packages: a boot bundle's packages are stamped by bun.lock). The install fetches them too.
+            const built = await buildOnScratch({ cwd, commit: to, scratch: this.scratch, installPackages: true, ...options, keepBootBundles });
+            if (built.ok) {
+              bundles = needsHostBuild;
+              if (built.bootBundles) bootBundles = built.bootBundles;
+            } else {
+              // Not a gate here: the apply checks the version as before.
+              this.log("app-source.prepare-build-failed", { tip: job.tip.slice(0, 12), output: built.output.slice(-2_000) });
+            }
+          } else {
+            await warmDependencies({ cwd, from: job.head, to, scratch: `${this.scratch}-deps`, log: this.log, signal });
+          }
         }
       }
       if (signal.aborted) throw new Error("Stopped.");

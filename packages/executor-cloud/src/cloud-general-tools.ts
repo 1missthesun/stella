@@ -13,7 +13,6 @@ const CLOUD_GENERAL_TOOLS = [
   "request_secure_input",
   "use_secure_value",
   "code",
-  "steps",
 ] as const;
 
 export const cloudGeneralToolNames = (): readonly string[] =>

@@ -234,6 +234,7 @@ export async function openStellaHarness(options: StellaHarnessOptions, context: 
       specs: (role) => (role === "orchestrator" ? orchSpecs : genSpecs),
       ...(readsImages !== undefined ? { readsImages } : {}),
       run: (call, runContext, onHeld) => host.run(call, runContext, onHeld),
+      ...(host.trace ? { trace: (threadId, update) => host.trace?.(threadId, update) } : {}),
     };
     for (const extension of stellaToolExtensions(cachedHost)) registry.install(extension);
   };

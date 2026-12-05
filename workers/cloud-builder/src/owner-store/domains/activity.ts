@@ -1,7 +1,7 @@
 // The account's activity (`@stella/owner-store/domains/activity`, shared with a computer's own
-// store): in the cloud it also says what the account knows of the tasks with checklists.
+// store): in the cloud it also says what the account knows of the tasks with traces.
 import type { ActivitySnapshot, ActivityTaskStatus } from "@stella/contracts/backend/activity";
-import { applySteps, createActivityDomain, readActivity as readStoredActivity, type ActivityTaskSource } from "@stella/owner-store/domains/activity";
+import { applyTrace, createActivityDomain, readActivity as readStoredActivity, type ActivityTaskSource } from "@stella/owner-store/domains/activity";
 import { isPlacementThreadId, placementRemoteThreadAgentId } from "@stella/contracts/placement-thread-id";
 import type { OwnerContext, OwnerDbReader, OwnerDomain } from "../registry.js";
 import { withWriteScope } from "../store.js";
@@ -9,7 +9,7 @@ import { endedWaiting, resultTextOf } from "./agent-reports.js";
 
 export {
   ACTIVITY_MIGRATION,
-  applySteps,
+  applyTrace,
   deleteConversationActivity,
 } from "@stella/owner-store/domains/activity";
 
@@ -47,7 +47,7 @@ const lastReportAt = (db: OwnerDbReader, threadId: string): number | undefined =
   db.one<{ at: number | null }>("SELECT MAX(created_at) AS at FROM agent_report_outbox WHERE thread_id = ? AND kind = 'report'", threadId)?.at ?? undefined;
 
 /**
- * What the account knows of the tasks the checklists name, by thread id or its device alias. Each is
+ * What the account knows of the tasks the traces name, by thread id or its device alias. Each is
  * read by its id, however long ago it ran or however many tasks the chat had since.
  */
 const readTasks = (db: OwnerDbReader, conversationId: string, wanted: ReadonlySet<string>): ActivitySnapshot["tasks"] => {
@@ -97,43 +97,44 @@ export const readActivity = (db: OwnerDbReader, conversationId: string, now: num
   readStoredActivity(db, conversationId, now, accountTasks);
 
 const baseActivityDomain = createActivityDomain<OwnerContext>(accountTasks);
-const baseStepsCall = baseActivityDomain.calls["activity.steps"];
-const baseStepsInternal = baseActivityDomain.internal["activity.steps"];
+const baseTraceCall = baseActivityDomain.calls["activity.trace"];
+const baseTraceInternal = baseActivityDomain.internal["activity.trace"];
 const baseActivityView = baseActivityDomain.views["activity.get"];
-const baseStepsHandler = baseStepsCall.handler as (ctx: OwnerContext, args: { conversationId: string; agentId: string; ops: unknown[] }) => ReturnType<typeof applySteps>;
+type TraceCallArgs = { conversationId: string; agentId: string; line?: string; times: number[] };
+const baseTraceHandler = baseTraceCall.handler as (ctx: OwnerContext, args: TraceCallArgs) => ReturnType<typeof applyTrace>;
 
 export const activityDomain = {
   ...baseActivityDomain,
   calls: {
     ...baseActivityDomain.calls,
-    "activity.steps": {
-      ...baseStepsCall,
-      handler: ((ctx: OwnerContext, args: { conversationId: string; agentId: string; ops: unknown[] }) =>
-        withWriteScope(ctx.db, [{ table: "activity_steps", keys: [`conv:${args.conversationId}`] }], () =>
-          baseStepsHandler(ctx, args),
+    "activity.trace": {
+      ...baseTraceCall,
+      handler: ((ctx: OwnerContext, args: TraceCallArgs) =>
+        withWriteScope(ctx.db, [{ table: "activity_trace", keys: [`conv:${args.conversationId}`] }], () =>
+          baseTraceHandler(ctx, args),
         )) as never,
     },
   },
   internal: {
     ...baseActivityDomain.internal,
-    "activity.steps": (ctx, args) => {
+    "activity.trace": (ctx, args) => {
       const conversationId = typeof (args as { conversationId?: unknown } | null)?.conversationId === "string"
         ? (args as { conversationId: string }).conversationId
         : null;
       return conversationId
-        ? withWriteScope(ctx.db, [{ table: "activity_steps", keys: [`conv:${conversationId}`] }], () =>
-            baseStepsInternal(ctx, args),
+        ? withWriteScope(ctx.db, [{ table: "activity_trace", keys: [`conv:${conversationId}`] }], () =>
+            baseTraceInternal(ctx, args),
           )
-        : baseStepsInternal(ctx, args);
+        : baseTraceInternal(ctx, args);
     },
   },
   views: {
     ...baseActivityDomain.views,
     "activity.get": {
       ...baseActivityView,
-      tables: ["activity_steps", "agent_threads", "agent_report_outbox"],
+      tables: ["activity_trace", "agent_threads", "agent_report_outbox"],
       clock: true,
-      scopes: (args) => [{ table: "activity_steps", key: `conv:${args.conversationId}` }],
+      scopes: (args) => [{ table: "activity_trace", key: `conv:${args.conversationId}` }],
     },
   },
 } satisfies OwnerDomain;

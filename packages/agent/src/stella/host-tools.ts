@@ -4,7 +4,7 @@ import { withAbortSignal, withoutAbortSignal } from "@earendil-works/chord/conte
 import type { ImageContent, TextContent } from "@earendil-works/pi-ai";
 import { validateToolArguments } from "@earendil-works/pi-ai/utils/validation";
 import path from "node:path";
-import { AgentDoc, defineExtension, type Extension, type ToolRegistration, UsageDoc, type Wrap, wrapTool } from "@earendil-works/pi-durable";
+import { AgentDoc, defineExtension, GenerationTask, hook, type Extension, type HookRegistration, type ToolRegistration, UsageDoc, type Wrap, wrapTool } from "@earendil-works/pi-durable";
 import {
   CODE_AGENT_TOOLS,
   type CodeAgentToolSpec,
@@ -22,7 +22,8 @@ import { StellaAgentDoc } from "./agent-doc.ts";
 import { ANTIGRAVITY_CLI_PROVIDER_ID, CLAUDE_CODE_PROVIDER_ID } from "../engine/selection.ts";
 import { CHATGPT_PROVIDER_ID } from "../provider/chatgpt.ts";
 import { STELLA_PROVIDER_ID } from "../provider/stella.ts";
-import { CLAUDE_CODE_TASK_TOOLS, claudeTaskStepOps } from "@stella/runtime/kernel/integrations/claude-code-native-tools";
+import type { TraceUpdate } from "@stella/contracts/backend/activity";
+import { createTaskTracer, type TaskTracer } from "@stella/contracts/task-line";
 
 const WITHHELD_BY_PROVIDER: Readonly<Record<string, readonly string[]>> = {
   [CLAUDE_CODE_PROVIDER_ID]: ["web"],
@@ -87,6 +88,8 @@ export interface StellaToolHost {
   readsImages?: boolean;
   /** `onHeld` is told while the call waits on the user or a held media call inside it. */
   run(call: StellaToolCall, context: Context, onHeld?: (held: boolean) => void): Promise<StellaToolOutcome>;
+  /** Keeps what a task is doing (its line and actions) where its chat's devices see it. Fire and forget. */
+  trace?(threadId: string, update: TraceUpdate): void;
 }
 
 const cloneJsonValue = (
@@ -354,36 +357,46 @@ const imageRead = (host: StellaToolHost): Wrap =>
     return wrapped;
   });
 
-const STEPS_TOOL = "steps";
+/** Tracers of the tasks this host ran lately, by thread; the oldest go past this many. */
+const MAX_TRACERS = 200;
 
 /**
- * Claude Code's own task tools (TaskCreate / TaskUpdate / TodoWrite) keep a task's step checklist:
- * each finished call goes on as step ops to the host's `steps`, which Claude itself never sees.
+ * Each task's model responses become its activity line and trace (`@stella/contracts/task-line`):
+ * read off what the model wrote and called, after the response, never as a call of the task's own.
  */
-const claudeTaskSteps = (host: StellaToolHost, name: string): Wrap =>
-  wrapTool({ name } as ToolRegistration, (tool) => ({
-    ...tool,
-    async execute(args, api, context) {
-      const result = await tool.execute(args, api, context);
+const taskTrace = (host: StellaToolHost): HookRegistration => {
+  const tracers = new Map<string, TaskTracer>();
+  const tracerOf = (threadId: string, send: (update: TraceUpdate) => void): TaskTracer => {
+    let tracer = tracers.get(threadId);
+    if (tracer) {
+      tracers.delete(threadId);
+    } else {
+      tracer = createTaskTracer(send);
+      while (tracers.size >= MAX_TRACERS) tracers.delete(tracers.keys().next().value!);
+    }
+    tracers.set(threadId, tracer);
+    return tracer;
+  };
+  return hook(GenerationTask, {
+    afterResponse: async (message, api, context) => {
+      const calls = message.content.filter((part) => part.type === "toolCall");
+      if (calls.length === 0 || !host.trace) return;
       try {
-        const text = (result?.output ?? [])
-          .map((part) => (part.type === "text" ? part.text : ""))
+        const role = await api.snapshot(StellaAgentDoc, api.conversationId, context);
+        const threadId = role?.threadId;
+        if (!threadId || role.agentType === "orchestrator") return;
+        const text = message.content
+          .filter((part) => part.type === "text")
+          .map((part) => part.text)
           .join("\n");
-        const ops = claudeTaskStepOps(name, (args ?? {}) as Record<string, unknown>, text, result?.isError === true);
-        const agent = ops ? await api.snapshot(StellaAgentDoc, api.conversationId, context) : undefined;
-        if (ops && agent?.threadId) {
-          // The checklist is shown, never needed by the call: it never holds the call up or fails it.
-          void host
-            .run(
-              { role: "general", name: STEPS_TOOL, callId: `${api.callId}:steps`, args: { ops }, threadId: agent.threadId },
-              withoutAbortSignal(context),
-            )
-            .catch(() => undefined);
-        }
+        tracerOf(threadId, (update) => host.trace?.(threadId, update)).response(
+          text,
+          calls.map((call) => ({ name: call.name, args: call.arguments })),
+        );
       } catch {}
-      return result;
     },
-  }));
+  });
+};
 
 export function stellaToolExtensions(host: StellaToolHost | undefined): Extension[] {
   const build = (role: StellaToolRole, name: string) => {
@@ -396,8 +409,8 @@ export function stellaToolExtensions(host: StellaToolHost | undefined): Extensio
         ? {
             wraps: [
               ...(host.readsImages ? [imageRead(host)] : []),
-              ...(specs.some((spec) => spec.name === STEPS_TOOL) ? CLAUDE_CODE_TASK_TOOLS.map((name) => claudeTaskSteps(host, name)) : []),
             ],
+            ...(host.trace ? { hooks: [taskTrace(host)] } : {}),
           }
         : {}),
     });

@@ -185,6 +185,7 @@ export type RunnerContext = {
     setToolCallHooks: (hooks: Pick<HookEmitter, "emit"> | undefined) => void;
     releaseAgentComputerSessions: (agentId: string) => Promise<number>;
     endAgentCodeRuntime: (agentId: string) => Promise<number>;
+    traceTask: (args: { conversationId: string; agentId: string } & import("@stella/contracts/backend/activity").TraceUpdate) => void;
     browserTaskStarted: (agentId: string) => void;
     browserTaskEnded: (agentId: string, keepTabs: boolean, report?: string) => void;
     registerExtensionTools: (tools: ToolDefinition[]) => void;

@@ -32,7 +32,6 @@ const RAIL_SCALE: ActivityScale = {
   title: 13,
   meta: 11.5,
   label: 11.5,
-  step: 12,
   icon: 14,
   iconBox: 16,
   rowPy: 5,
@@ -46,7 +45,7 @@ const RAIL_SCALE: ActivityScale = {
   pad: { top: 0, x: 8, bottom: 2 },
 };
 
-/** The running tasks: Activity's own rows, so a row unfolds its steps and opens its task exactly as Activity does. */
+/** The running tasks: Activity's own rows, so a row unfolds and opens its task exactly as Activity does. */
 export const TasksList = memo(function TasksList({ any }: { any: boolean }) {
   const words = useLookText(WORDS);
   if (!any) return <QuietLine id="studio-tasks-empty">{words.nothingRunning}</QuietLine>;

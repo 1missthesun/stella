@@ -1,16 +1,17 @@
-// A conversation's activity (`@stella/contracts/backend/activity`): each task's step checklist
-// (`activity.steps`, from a task's `steps` tool or Claude Code's own task tools). Devices watch
+// A conversation's activity (`@stella/contracts/backend/activity`): what each running task is doing
+// (`activity.trace`, sent by the host it runs on from the task's own calls). Devices watch
 // `activity.get`. Shared by the account's cloud store, which also says what it knows of those
 // tasks, and a computer's own store when no one is signed in, whose UI overlays its own tasks.
-// The conversation board this domain also kept is gone: `activity.board` answers apps from before
-// its removal and stores nothing, and its old rows were cleared.
+// The board and the step checklists this domain also kept are gone: `activity.board` and
+// `activity.steps` answer apps from before their removal and store nothing, and their rows were cleared.
 import {
-  applyStepOps,
+  addTraceTimes,
   LEGACY_BOARD_REMOVED,
-  STEP_LIMITS,
+  plainLine,
+  TRACE_LIMITS,
   type ActivitySnapshot,
   type LegacyBoardOpResult,
-  type TaskStep,
+  type TaskTrace,
 } from "@stella/contracts/backend/activity";
 import { array, json, number, object, optional, string } from "../args.js";
 import { enforceOwnerRateLimit } from "../rate-limit.js";
@@ -54,11 +55,31 @@ export const ACTIVITY_BOARD_REMOVED_MIGRATION = {
   statements: ["DELETE FROM activity_boards"],
 };
 
+/**
+ * Each task's trace replaces its step checklist: the checklists are cleared, and the table stays
+ * (empty, never read) so a store rolled back to code from before still opens.
+ */
+export const ACTIVITY_TRACE_MIGRATION = {
+  id: "activity.5-trace",
+  statements: [
+    "DELETE FROM activity_steps",
+    `CREATE TABLE activity_trace (
+       conversation_id TEXT NOT NULL,
+       agent_id TEXT NOT NULL,
+       trace_json TEXT NOT NULL,
+       updated_at INTEGER NOT NULL,
+       PRIMARY KEY (conversation_id, agent_id)
+     )`,
+    "CREATE INDEX activity_trace_recent ON activity_trace (conversation_id, updated_at DESC)",
+  ],
+};
+
 const CONVERSATION_PATTERN = /^[\w.:-]{1,160}$/u;
-const STEPS_RATE = { count: 600, windowMs: 60_000 };
-/** Checklists of tasks this old are no longer shown or kept. */
-const STEPS_KEEP_MS = 14 * 24 * 60 * 60 * 1000;
-const MAX_STEP_ROWS = 60;
+/** A host sends a running task's trace every 10 seconds at most; this leaves room for 50 at once. */
+const TRACE_RATE = { count: 300, windowMs: 60_000 };
+/** A trace older than its whole strip shows nothing; a day keeps a paused task's line. */
+const TRACE_KEEP_MS = 24 * 60 * 60 * 1000;
+const MAX_TRACE_ROWS = 60;
 /** The most ops an old app's board call is answered for. */
 const LEGACY_BOARD_MAX_OPS = 20;
 
@@ -73,20 +94,21 @@ export const parseJson = <T>(text: string | null | undefined, fallback: T): T =>
   }
 };
 
-const readSteps = (db: OwnerDbReader, conversationId: string, now: number): ActivitySnapshot["steps"] => {
-  const steps: ActivitySnapshot["steps"] = {};
-  for (const row of db.all<{ agent_id: string; steps_json: string; updated_at: number }>(
-    "SELECT agent_id, steps_json, updated_at FROM activity_steps WHERE conversation_id = ? AND updated_at > ? ORDER BY updated_at DESC LIMIT ?",
+const readTrace = (db: OwnerDbReader, conversationId: string, now: number): ActivitySnapshot["trace"] => {
+  const trace: ActivitySnapshot["trace"] = {};
+  for (const row of db.all<{ agent_id: string; trace_json: string }>(
+    "SELECT agent_id, trace_json FROM activity_trace WHERE conversation_id = ? AND updated_at > ? ORDER BY updated_at DESC LIMIT ?",
     conversationId,
-    now - STEPS_KEEP_MS,
-    MAX_STEP_ROWS,
+    now - TRACE_KEEP_MS,
+    MAX_TRACE_ROWS,
   )) {
-    steps[row.agent_id] = { steps: parseJson<TaskStep[]>(row.steps_json, []), updatedAt: row.updated_at };
+    const parsed = parseJson<TaskTrace | null>(row.trace_json, null);
+    if (parsed) trace[row.agent_id] = parsed;
   }
-  return steps;
+  return trace;
 };
 
-/** What a store knows of the tasks with checklists: their status. */
+/** What a store knows of the tasks with traces: their status. */
 export type ActivityTaskSource = {
   tasks(db: OwnerDbReader, conversationId: string, wanted: ReadonlySet<string>): ActivitySnapshot["tasks"];
 };
@@ -99,8 +121,8 @@ export const readActivity = (
   now: number,
   source: ActivityTaskSource = NO_TASKS,
 ): ActivitySnapshot => {
-  const steps = readSteps(db, conversationId, now);
-  return { items: [], steps, tasks: source.tasks(db, conversationId, new Set(Object.keys(steps))) };
+  const trace = readTrace(db, conversationId, now);
+  return { items: [], steps: {}, trace, tasks: source.tasks(db, conversationId, new Set(Object.keys(trace))) };
 };
 
 /** An old app's `board` call (its orchestrator's tool, a person's Dismiss): nothing is kept. */
@@ -112,32 +134,34 @@ export const legacyBoard = (args: { ops: unknown[] }): { results: LegacyBoardOpR
   items: [],
 });
 
-export const applySteps = (
+/** A task's trace with a host's update counted in. */
+export const applyTrace = (
   ctx: OwnerCoreContext,
-  args: { conversationId: string; agentId: string; ops: unknown[] },
-): { steps: TaskStep[] } => {
-  const current = parseJson<TaskStep[]>(
-    ctx.db.one<{ steps_json: string }>(
-      "SELECT steps_json FROM activity_steps WHERE conversation_id = ? AND agent_id = ?",
+  args: { conversationId: string; agentId: string; line?: string; times: number[] },
+): { ok: true } => {
+  const current = parseJson<TaskTrace | null>(
+    ctx.db.one<{ trace_json: string }>(
+      "SELECT trace_json FROM activity_trace WHERE conversation_id = ? AND agent_id = ?",
       args.conversationId,
       args.agentId,
-    )?.steps_json,
-    [],
+    )?.trace_json,
+    null,
   );
-  const steps = applyStepOps(current, args.ops);
-  const text = JSON.stringify(steps);
-  if (text !== JSON.stringify(current)) {
-    ctx.db.run(
-      `INSERT INTO activity_steps (conversation_id, agent_id, steps_json, updated_at) VALUES (?, ?, ?, ?)
-       ON CONFLICT (conversation_id, agent_id) DO UPDATE SET steps_json = excluded.steps_json, updated_at = excluded.updated_at`,
-      args.conversationId,
-      args.agentId,
-      text,
-      ctx.now,
-    );
-    ctx.db.run("DELETE FROM activity_steps WHERE updated_at < ?", ctx.now - STEPS_KEEP_MS);
-  }
-  return { steps };
+  const line = args.line === undefined ? undefined : plainLine(args.line).slice(0, TRACE_LIMITS.maxLineChars);
+  const next: TaskTrace = {
+    ...(line ? { line, lineAt: ctx.now } : current?.line ? { line: current.line, ...(current.lineAt ? { lineAt: current.lineAt } : {}) } : {}),
+    ...addTraceTimes(current ?? undefined, args.times, ctx.now),
+  };
+  ctx.db.run(
+    `INSERT INTO activity_trace (conversation_id, agent_id, trace_json, updated_at) VALUES (?, ?, ?, ?)
+     ON CONFLICT (conversation_id, agent_id) DO UPDATE SET trace_json = excluded.trace_json, updated_at = excluded.updated_at`,
+    args.conversationId,
+    args.agentId,
+    JSON.stringify(next),
+    ctx.now,
+  );
+  ctx.db.run("DELETE FROM activity_trace WHERE updated_at < ?", ctx.now - TRACE_KEEP_MS);
+  return { ok: true };
 };
 
 const legacyBoardArgs = object({
@@ -146,22 +170,32 @@ const legacyBoardArgs = object({
   defaultSeq: optional(number({ int: true, min: 0 })),
 });
 
-const stepsArgs = object({
+const legacyStepsArgs = object({
   conversationId: conversationArg,
   agentId: string({ min: 1, max: 200 }),
-  ops: array(json({ maxBytes: 8192 }), { max: STEP_LIMITS.maxOpsPerCall }),
+  ops: array(json({ maxBytes: 8192 }), { max: 20 }),
 });
 
-type StepsArgs = { conversationId: string; agentId: string; ops: unknown[] };
+const traceArgs = object({
+  conversationId: conversationArg,
+  agentId: string({ min: 1, max: 200 }),
+  line: optional(string({ min: 0, max: 400 })),
+  times: array(number({ min: 0 }), { max: TRACE_LIMITS.maxTimesPerCall }),
+});
 
-const stepsLimited = (ctx: OwnerCoreContext, args: StepsArgs) => {
-  enforceOwnerRateLimit(ctx.db, ctx.now, "activity.steps", STEPS_RATE, "Steps were updated too often. Please wait a moment.");
-  return applySteps(ctx, args);
+type TraceArgs = { conversationId: string; agentId: string; line?: string; times: number[] };
+
+const traceLimited = (ctx: OwnerCoreContext, args: TraceArgs) => {
+  enforceOwnerRateLimit(ctx.db, ctx.now, "activity.trace", TRACE_RATE, "Activity was updated too often. Please wait a moment.");
+  return applyTrace(ctx, args);
 };
 
-/** Forgets a deleted conversation's checklists. */
+/** An old app's `steps` call (its tasks' checklist tool): nothing is kept. */
+const legacySteps = (): { steps: readonly never[] } => ({ steps: [] });
+
+/** Forgets a deleted conversation's traces. */
 export const deleteConversationActivity = (db: OwnerDb, conversationId: string): void => {
-  db.run("DELETE FROM activity_steps WHERE conversation_id = ?", conversationId);
+  db.run("DELETE FROM activity_trace WHERE conversation_id = ?", conversationId);
 };
 
 /** The activity domain, with what this store knows of the tasks. */
@@ -170,7 +204,7 @@ export const createActivityDomain = <C extends OwnerCoreContext = OwnerCoreConte
 ) =>
   ({
     name: "activity",
-    migrations: [ACTIVITY_MIGRATION, ACTIVITY_BOARD_IDS_MIGRATION, ACTIVITY_STEPS_RECENT_MIGRATION, ACTIVITY_BOARD_REMOVED_MIGRATION],
+    migrations: [ACTIVITY_MIGRATION, ACTIVITY_BOARD_IDS_MIGRATION, ACTIVITY_STEPS_RECENT_MIGRATION, ACTIVITY_BOARD_REMOVED_MIGRATION, ACTIVITY_TRACE_MIGRATION],
     calls: {
       "activity.board": {
         scope: "owner",
@@ -179,8 +213,13 @@ export const createActivityDomain = <C extends OwnerCoreContext = OwnerCoreConte
       },
       "activity.steps": {
         scope: "owner",
-        parse: stepsArgs as never,
-        handler: stepsLimited as never,
+        parse: legacyStepsArgs as never,
+        handler: legacySteps as never,
+      },
+      "activity.trace": {
+        scope: "owner",
+        parse: traceArgs as never,
+        handler: traceLimited as never,
       },
     },
     views: {
@@ -190,11 +229,11 @@ export const createActivityDomain = <C extends OwnerCoreContext = OwnerCoreConte
       },
     },
     internal: {
-      // A cloud task's `steps` tool (turn broker).
-      "activity.steps": (ctx: C, args: unknown) => stepsLimited(ctx, stepsArgs(args) as StepsArgs),
+      // A cloud task's trace (turn broker).
+      "activity.trace": (ctx: C, args: unknown) => traceLimited(ctx, traceArgs(args) as TraceArgs),
     },
     purge: (ctx: C) => {
-      ctx.db.run("DELETE FROM activity_steps");
+      ctx.db.run("DELETE FROM activity_trace");
       return { pending: false };
     },
   }) satisfies CoreDomain<C, V>;

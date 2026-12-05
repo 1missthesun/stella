@@ -13,7 +13,6 @@ import { createExecCommandTool } from "./exec-command.js";
 import { grepTool } from "./grep.js";
 import { createHtmlTool } from "./html.js";
 import { cloudSessionViewDataSetter, cloudSessionViewIndexer, cloudSessionViewKindSetter, cloudSessionViewLookup, cloudSessionViewPublisher, createViewTool, hostRendersViews } from "./view.js";
-import { cloudSessionActivityWriter, createStepsTool } from "./activity.js";
 import { createDriveTool } from "./drive.js";
 import { createDriveTransferTools } from "./drive-transfer.js";
 import { createImageGenTool } from "./image-gen.js";
@@ -166,14 +165,6 @@ export const buildBuiltinTools = (
           : {}),
       }),
     );
-  }
-  // A task's step checklist lives in the account, so every device shows it; with no one signed in,
-  // in this computer's own store, which its UI reads.
-  const activityAuth = options.getOwnerBackendAuth ?? options.getCloudBackendAuth;
-  const activityWriter =
-    options.activityWriter ?? (activityAuth ? cloudSessionActivityWriter(activityAuth) : undefined);
-  if (activityWriter) {
-    tools.push(createStepsTool(activityWriter));
   }
   tools.push(
     createMapTool({

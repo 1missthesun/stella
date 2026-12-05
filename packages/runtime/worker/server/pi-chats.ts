@@ -709,6 +709,7 @@ export const piChatsFor = (
       tools: (conversationId) => ({
         specs: (role) => session.runnerCell.get()?.piTools.specs(role) ?? [],
         readsImages: true,
+        trace: (threadId, update) => session.runnerCell.get()?.piTools.traceTask({ conversationId, agentId: threadId, ...update }),
         run: async (call, context, onHeld) => {
           const runner = session.runnerCell.get();
           if (!runner) throw new Error("Stella's runtime is restarting; try again.");

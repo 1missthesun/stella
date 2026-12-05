@@ -1,34 +1,20 @@
 import { memo, useEffect, useState, type ReactNode } from "react";
-import { plainLine, settleFinishedSteps, stepOutcomeShown, taskFinished, type ActivitySnapshot, type TaskStep } from "@stella/contracts/backend/activity";
+import type { ActivitySnapshot, TaskTrace } from "@stella/contracts/backend/activity";
 import { useBackendView } from "@/platform/backend/use-backend-view";
 import { deriveRunningActivityIndicatorEntries, type TaskItem } from "@/features/chat/lib/event-transforms";
 import type { ActivityIndicatorEntry } from "@stella/contracts/activity-indicator";
 import { Icon, Icons, type IconData } from "../../kit";
 import { useTokens } from "../../theme";
 import { stripLook, useActivityScale, useActivityText } from "./activity-rows";
-import { ROW_GLYPHS, STATUS_GLYPHS } from "./status-glyphs";
+import { ROW_GLYPHS } from "./status-glyphs";
 
-// The parts the Activity menu draws a task with (its step checklist, the Open line, the row's
-// unfold control), and what Activity knows of the conversation's tasks: their checklists
-// (`activity.get`) and the running tasks the activity pill counts.
+// The parts the Activity menu draws a task with (the Open line, the row's unfold control), and what
+// Activity knows of the conversation's tasks: what each is doing (`activity.get`, its line and
+// trace) and the running tasks the activity pill counts.
 
-const EMPTY_STEPS_RECORD: Readonly<Record<string, readonly TaskStep[]>> = {};
+const EMPTY_TRACE: Readonly<Record<string, TaskTrace>> = {};
 const EMPTY_WORKING_ENTRIES: readonly ActivityIndicatorEntry[] = [];
 const MAX_TIMEOUT_MS = 2_147_483_647;
-
-const sameTaskSteps = (a: readonly TaskStep[] | undefined, b: readonly TaskStep[] | undefined): boolean => {
-  if (a === b) return true;
-  if (!a || !b || a.length !== b.length) return false;
-  for (let i = 0; i < a.length; i += 1) {
-    const sa = a[i]!;
-    const sb = b[i]!;
-    if (sa === sb) continue;
-    if (sa.key !== sb.key || sa.subject !== sb.subject || sa.activeForm !== sb.activeForm || sa.status !== sb.status || sa.outcome !== sb.outcome) {
-      return false;
-    }
-  }
-  return true;
-};
 
 const sameWorkingEntries = (a: readonly ActivityIndicatorEntry[], b: readonly ActivityIndicatorEntry[]): boolean => {
   if (a === b) return true;
@@ -39,8 +25,8 @@ const sameWorkingEntries = (a: readonly ActivityIndicatorEntry[], b: readonly Ac
   return true;
 };
 export type ActivityModel = {
-  /** Step checklists per task id; a finished task's never spins on a step it left marked running. */
-  steps: Readonly<Record<string, readonly TaskStep[]>>;
+  /** What each task is doing: its line and its trace of the last minutes, by task id. */
+  trace: Readonly<Record<string, TaskTrace>>;
   /** The running tasks, as the activity pill counts and names them. */
   workingEntries: readonly ActivityIndicatorEntry[];
 };
@@ -48,7 +34,7 @@ export type ActivityModel = {
 type CachedModel = { snapshot: ActivitySnapshot | undefined; tasks: readonly TaskItem[]; model: ActivityModel };
 
 // Shared by every `useActivity` caller (top bar pill, Stella bubble, open popover, looks) so one
-// commit builds the model once, and unchanged checklists and entries keep their identity.
+// commit builds the model once, and unchanged entries keep their identity.
 const modelCache = new Map<string, CachedModel>();
 const MAX_CACHED_CONVERSATIONS = 6;
 
@@ -56,37 +42,12 @@ const computeActivity = (snapshot: ActivitySnapshot | undefined, tasks: readonly
   const cacheKey = conversationId ?? "__none__";
   const prev = modelCache.get(cacheKey);
   if (prev && prev.snapshot === snapshot && prev.tasks === tasks) return prev.model;
-
-  const finished = new Set<string>();
-  for (const [id, task] of Object.entries(snapshot?.tasks ?? {})) if (taskFinished(task)) finished.add(id);
-  // A finish heard from either side stands: a device that missed the end still holds the task as running.
-  for (let i = 0; i < tasks.length; i += 1) {
-    const task = tasks[i]!;
-    if (task.status !== "running") finished.add(task.id);
-  }
-
-  const prevSteps = prev?.model.steps ?? EMPTY_STEPS_RECORD;
-  let stepsChanged = false;
-  const nextSteps: Record<string, readonly TaskStep[]> = {};
-  let count = 0;
-  for (const [id, entry] of Object.entries(snapshot?.steps ?? {})) {
-    if (entry.steps.length === 0) continue;
-    count += 1;
-    const settled = finished.has(id) ? settleFinishedSteps(entry.steps) : entry.steps;
-    const before = prevSteps[id];
-    if (before && sameTaskSteps(before, settled)) nextSteps[id] = before;
-    else {
-      nextSteps[id] = settled;
-      stepsChanged = true;
-    }
-  }
-  const steps = !stepsChanged && count === Object.keys(prevSteps).length ? prevSteps : count === 0 ? EMPTY_STEPS_RECORD : nextSteps;
-
+  // An app from before the trace talks to a store that has none: the field is missing there.
+  const trace = snapshot?.trace ?? EMPTY_TRACE;
   const rawEntries = deriveRunningActivityIndicatorEntries(tasks);
   const workingEntries =
     prev && sameWorkingEntries(prev.model.workingEntries, rawEntries) ? prev.model.workingEntries : rawEntries.length === 0 ? EMPTY_WORKING_ENTRIES : rawEntries;
-
-  const model = prev && prev.model.steps === steps && prev.model.workingEntries === workingEntries ? prev.model : { steps, workingEntries };
+  const model = prev && prev.model.trace === trace && prev.model.workingEntries === workingEntries ? prev.model : { trace, workingEntries };
   modelCache.delete(cacheKey);
   modelCache.set(cacheKey, { snapshot, tasks, model });
   while (modelCache.size > MAX_CACHED_CONVERSATIONS) {
@@ -97,7 +58,7 @@ const computeActivity = (snapshot: ActivitySnapshot | undefined, tasks: readonly
   return model;
 };
 
-/** The conversation's running tasks and their step checklists (`activity.get`), overlaid with this device's own view of its tasks. */
+/** The conversation's running tasks and what each is doing (`activity.get`), overlaid with this device's own view of its tasks. */
 export function useActivity(conversationId: string | null | undefined, tasks: readonly TaskItem[]): ActivityModel {
   const view = useBackendView("activity.get", conversationId ? { conversationId } : "skip", { keepPreviousValue: true });
   return computeActivity(view.value, tasks, conversationId);
@@ -150,13 +111,6 @@ export const scheduleWallDeadline = (deadlineMs: number, onDue: () => void): (()
   };
 };
 
-const STEP_ICON: Record<TaskStep["status"], IconData> = {
-  done: STATUS_GLYPHS.done,
-  in_progress: STATUS_GLYPHS.working,
-  pending: STATUS_GLYPHS.pending,
-  skipped: STATUS_GLYPHS.skipped,
-};
-
 const REVEAL_S = 0.24;
 
 /**
@@ -178,46 +132,6 @@ export const Reveal = memo(function Reveal({ open, children }: { open: boolean; 
     </col>
   );
 });
-/** A task's step checklist: what's done, what runs now, what's left. An outcome shows only when it adds to its step. */
-export const StepChecklist = memo(function StepChecklist({ steps }: { steps: readonly TaskStep[] }) {
-  const t = useTokens();
-  const s = useActivityScale();
-  const text = useActivityText();
-  const rowText = text.step;
-  return (
-    <col role="list" label="Steps" gap={s.stepGap} minW={0}>
-      {steps.map((step) => {
-        const running = step.status === "in_progress";
-        const quiet = step.status === "pending" || step.status === "skipped";
-        const outcome = step.status === "done" ? stepOutcomeShown(step) : undefined;
-        return (
-          <row key={step.key} gap={s.stepGapX} align="start" minW={0}>
-            <box w={s.stepIconBox} h={Math.round(s.step * 1.35)} center shrink={false} inert>
-              <Icon
-                icon={STEP_ICON[step.status]}
-                size={running ? s.stepIcon + 1 : step.status === "done" ? s.stepIcon + 0.5 : s.stepIcon}
-                color={running ? t.c.interactive : t.c.textWeak}
-                opacity={quiet ? 0.38 : step.status === "done" ? 0.78 : undefined}
-                spin={running ? 1.4 : undefined}
-              />
-            </box>
-            <col grow={1} minW={0} gap={1}>
-              <text {...rowText} weight={running ? 500 : 400} color={running ? t.c.textStrong : quiet ? t.c.textWeak : t.c.textBase} maxLines={2} truncate>
-                {plainLine(running && step.activeForm ? step.activeForm : step.subject)}
-              </text>
-              {outcome ? (
-                <text {...text.meta} color={t.c.textWeak} maxLines={2} truncate>
-                  {outcome}
-                </text>
-              ) : null}
-            </col>
-          </row>
-        );
-      })}
-    </col>
-  );
-});
-
 /** The Open line under an unfolded row: where its work and report are, in focus. */
 export const OpenAction = memo(function OpenAction({ label, onPress }: { label: string; onPress: () => void }) {
   const t = useTokens();

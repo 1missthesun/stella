@@ -48,7 +48,6 @@ export const cloudCatalogToolHost = (conversationId: string): ToolHost => {
     publishView: async () => notHere(),
     setViewData: async () => notHere(),
     lookupView: async () => notHere(),
-    activityWriter: { steps: async () => notHere() },
     agentHistoryQuery: async () => notHere(),
     webSearch: async () => notHere(),
   });

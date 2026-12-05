@@ -31,7 +31,6 @@ import type { ShellExitSnapshot } from "@stella/runtime/kernel/tools/shell.js";
 import type { ToolDefinition } from "@stella/runtime/kernel/extensions/types.js";
 import { toolCallIdentity, type ToolResult } from "@stella/runtime/kernel/tools/types.js";
 import { CLOUD_DRIVE_CALL_PATH, type CloudDriveCallResponse } from "./cloud-drive-protocol.js";
-import { CLOUD_ACTIVITY_PATH, type CloudStepsRequest, type CloudStepsResponse } from "./cloud-activity-protocol.js";
 import { createBrokerCloudBrowser, type BrokerCloudBrowser } from "./cloud-browser-client.js";
 import { createBrokerConnectClient } from "./cloud-code-services.js";
 import { CLOUD_HOST_STATE, CLOUD_TOOL_PROCESS_IDENTITY } from "./cloud-process-isolation.js";
@@ -238,18 +237,6 @@ const createHost = (): ToolHost => {
       if (!body) throw new Error(`the chat didn't answer (${response.status})`);
       if (!body.ok) throw new Error(body.error);
       return body.view;
-    },
-    // A task's step checklist goes into the account (every device shows it) through the turn broker.
-    activityWriter: {
-      steps: async ({ ops }) => {
-        const turn = live("steps");
-        const request: CloudStepsRequest = { turnId: turn.turnId, ops };
-        const response = await postThrough(turn)(CLOUD_ACTIVITY_PATH, request);
-        const body = (await response.json().catch(() => null)) as CloudStepsResponse | null;
-        if (!body) throw new Error(`the chat didn't answer (${response.status})`);
-        if (!body.ok) throw new Error(body.error);
-        return { steps: body.steps };
-      },
     },
     agentHistoryQuery: async (args) => {
       const turn = live("history");

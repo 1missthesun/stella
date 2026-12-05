@@ -1,5 +1,5 @@
 import type { CloudTurnAttemptPaths } from "@stella/contracts/cloud-turn-attempt";
-import { claudeTaskStepIngester } from "@stella/runtime/kernel/integrations/claude-code-native-tools.js";
+import { claudeStreamTracer } from "@stella/runtime/kernel/integrations/claude-code-native-tools.js";
 import {
   readFile,
   mkdir,
@@ -42,7 +42,7 @@ import {
 } from "./general-agent-prompt.js";
 import type { DriveViewLink } from "./drive-view.js";
 import { cloudGeneralToolNames } from "./cloud-general-tools.js";
-import { CLOUD_ACTIVITY_PATH, type CloudStepsRequest } from "./cloud-activity-protocol.js";
+import { CLOUD_ACTIVITY_PATH, type CloudTraceRequest } from "./cloud-activity-protocol.js";
 import { cloudCatalogToolHost, resolveCloudAgentToolCatalog, withCodePrompt } from "./cloud-agent-tools-catalog.js";
 import { attachCodeKeeper, type CodeKeeperClient } from "./code-keeper-client.js";
 import {
@@ -615,14 +615,14 @@ export const runAgentTurn = (
               claudeToolHost: claudeToolMcpHost,
               onStreamEvent: (() => {
                 const progress = cloudAgentProgressFromStream(emitEvent);
-                // Claude's own TaskCreate / TaskUpdate / TodoWrite keep this task's step checklist.
-                const steps = claudeTaskStepIngester((ops) => {
-                  const request: CloudStepsRequest = { turnId: input.turnId, ops };
+                // What this task is doing (its line and actions), read off Claude's own stream.
+                const trace = claudeStreamTracer((update) => {
+                  const request: CloudTraceRequest = { turnId: input.turnId, trace: update };
                   void postJson(CLOUD_ACTIVITY_PATH, request).catch(() => undefined);
                 });
                 return (event: Parameters<typeof progress>[0]) => {
                   progress(event);
-                  steps(event);
+                  trace(event);
                 };
               })(),
               inbox: {

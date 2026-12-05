@@ -26,6 +26,8 @@ import {
 } from "./types.js";
 
 import { log, logError, recoverStaleSecretFiles } from "./utils.js";
+import type { TraceUpdate } from "@stella/contracts/backend/activity";
+import { cloudSessionActivityWriter, type ActivityWriter } from "./defs/activity.js";
 import {
   buildAgentShellEnvironment,
   createShellState,
@@ -935,6 +937,7 @@ export const createToolHost = ({
   };
 
   const extensionToolNames = new Set<string>();
+  let traceWriter: ActivityWriter | undefined;
 
   return {
     executeTool,
@@ -999,6 +1002,15 @@ export const createToolHost = ({
         return;
       }
       releaseShellExit(shellState, sessionId);
+    },
+    /**
+     * Keeps what a task is doing (its line and actions, read off its calls by the agent host) in the
+     * account while signed in, else in this computer's own store. Fire and forget.
+     */
+    traceTask: (args: { conversationId: string; agentId: string } & TraceUpdate): void => {
+      const auth = getOwnerBackendAuth ?? getCloudBackendAuth;
+      const writer = activityWriter ?? (auth ? (traceWriter ??= cloudSessionActivityWriter(auth)) : undefined);
+      void writer?.trace(args).catch(() => undefined);
     },
     endAgentCodeRuntime: (agentId: string): Promise<number> =>
       nodeReplRegistryPromise

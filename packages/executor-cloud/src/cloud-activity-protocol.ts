@@ -1,9 +1,9 @@
-// A cloud task's `steps` tool hands its step ops to its turn broker, which keeps them in the account's
-// activity store (`activity.steps`) for every device showing the task.
-import type { StepOp, TaskStep } from "@stella/contracts/backend/activity";
+// A cloud task's trace (its line and actions, read off its own calls by the executor) goes to its turn
+// broker, which keeps it in the account's activity store (`activity.trace`) for every device showing the task.
+import type { TraceUpdate } from "@stella/contracts/backend/activity";
 
 export const CLOUD_ACTIVITY_PATH = "/api/cloud/activity";
 
-export type CloudStepsRequest = { turnId: string; ops: StepOp[] };
+export type CloudTraceRequest = { turnId: string; trace: TraceUpdate };
 
-export type CloudStepsResponse = { ok: true; steps: TaskStep[] } | { ok: false; error: string };
+export type CloudTraceResponse = { ok: true } | { ok: false; error: string };

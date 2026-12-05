@@ -1,0 +1,455 @@
+// What a running task is doing, in a few words, read off its own calls: no model, no call of its own.
+// Each model response gives one line: the words it wrote before its tool calls, else a description
+// the call already carries (a shell command's `description`, a code cell's opening comment), else
+// what the call itself does ("Reading notes.md", "Searching the web for ferry times").
+
+import { plainLine, type TraceUpdate } from "./backend/activity.js";
+
+export const TASK_LINE_MAX = 90;
+
+type Call = { name: string; args?: unknown };
+
+const asRecord = (value: unknown): Record<string, unknown> =>
+  value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+
+const str = (value: unknown): string | undefined => (typeof value === "string" && value.trim() ? value.trim() : undefined);
+
+const clip = (text: string, max = TASK_LINE_MAX): string => (text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text);
+
+const baseName = (file: string): string => {
+  const clean = file.replace(/^["'`]+|["'`]+$/gu, "").replace(/[?#].*$/u, "").replace(/\/+$/u, "");
+  return clean.slice(clean.lastIndexOf("/") + 1) || clean;
+};
+
+const hostOf = (url: string): string | undefined => {
+  try {
+    const host = new URL(url).hostname.replace(/^www\./u, "");
+    return host || undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+const quoted = (text: string, max = 48): string => `“${clip(text.replace(/\s+/gu, " "), max)}”`;
+
+/**
+ * The first sentence of what the model wrote before its calls, when it reads as a status: a short
+ * line, not a paragraph, a list or code.
+ */
+export const preambleLine = (text: string | undefined): string | undefined => {
+  if (!text) return undefined;
+  const flat = plainLine(text);
+  if (!flat) return undefined;
+  const sentence = /^(.{8,}?[.!?…:])(?:\s|$)/u.exec(flat)?.[1] ?? flat;
+  const line = sentence.replace(/[.:]$/u, "").trim();
+  if (line.length < 6 || line.length > 160) return line.length > 160 ? clip(line) : undefined;
+  return clip(line);
+};
+
+// ---------------------------------------------------------------- shell commands
+
+const BUILD_TOOLS = new Set(["cargo", "make", "cmake", "ninja", "gradle", "gradlew", "xcodebuild", "swift", "go", "dotnet", "mvn", "tsc", "vite", "webpack", "esbuild"]);
+const PACKAGE_RUNNERS = new Set(["bun", "npm", "pnpm", "yarn", "npx", "bunx", "uv", "uvx", "pip", "pip3", "poetry"]);
+
+const GIT_WORDS: Record<string, string> = {
+  commit: "Committing",
+  push: "Pushing",
+  pull: "Pulling",
+  fetch: "Fetching",
+  rebase: "Rebasing",
+  merge: "Merging",
+  clone: "Cloning",
+  checkout: "Switching branch",
+  switch: "Switching branch",
+  worktree: "Setting up a worktree",
+  stash: "Stashing",
+  cherry: "Picking a commit",
+  "cherry-pick": "Picking a commit",
+  log: "Reading history",
+  show: "Reading a commit",
+  diff: "Reading the diff",
+  status: "Checking changes",
+  blame: "Reading history",
+  grep: "Searching the code",
+  add: "Staging changes",
+  reset: "Resetting",
+  tag: "Checking tags",
+};
+
+const SHELL_WORDS: Record<string, string> = {
+  grep: "Searching",
+  rg: "Searching",
+  ag: "Searching",
+  find: "Looking for files",
+  fd: "Looking for files",
+  ls: "Looking around",
+  tree: "Looking around",
+  du: "Checking sizes",
+  df: "Checking disk space",
+  curl: "Fetching",
+  wget: "Downloading",
+  ssh: "On another computer",
+  scp: "Copying files",
+  rsync: "Copying files",
+  cp: "Copying files",
+  mv: "Moving files",
+  rm: "Removing files",
+  mkdir: "Making folders",
+  tar: "Packing files",
+  unzip: "Unpacking",
+  zip: "Packing files",
+  ffmpeg: "Processing video",
+  ffprobe: "Inspecting media",
+  magick: "Processing images",
+  convert: "Processing images",
+  docker: "Running containers",
+  kubectl: "Checking the cluster",
+  psql: "Querying the database",
+  sqlite3: "Querying the database",
+  "nvidia-smi": "Checking the GPU",
+  ps: "Checking processes",
+  kill: "Stopping a process",
+  sleep: "Waiting",
+  gh: "Checking GitHub",
+  wrangler: "Working with Cloudflare",
+  jq: "Reading data",
+  awk: "Reading data",
+  diff: "Comparing files",
+};
+
+const READ_COMMANDS = new Set(["cat", "head", "tail", "less", "wc", "bat", "file", "stat"]);
+const RUN_FILES = /\.(?:py|ts|tsx|mjs|cjs|js|sh|rb|swift|go)$/u;
+
+/** A command's words, quotes taken off: `grep -n "a b" x` is grep, -n, a b, x. */
+const shellWords = (text: string): string[] => {
+  const words: string[] = [];
+  for (const match of text.matchAll(/"((?:\\.|[^"\\])*)"|'([^']*)'|(\S+)/gu)) words.push(match[1] ?? match[2] ?? match[3]!);
+  return words;
+};
+
+/** The words of a command's first real step: no `cd … &&`, env assignments, sudo, timeouts. */
+const commandWords = (command: string): string[] => {
+  const parts = command
+    .replace(/\\\n/gu, " ")
+    .split(/&&|\|\||;|\n/u)
+    .map((part) => part.trim())
+    .filter(Boolean);
+  for (const part of parts) {
+    const words = shellWords(part.replace(/^[(\s]+|[)\s]+$/gu, ""));
+    while (words.length > 0 && (/^[A-Z_][A-Z0-9_]*=/u.test(words[0]!) || ["sudo", "env", "time", "nice", "exec", "command"].includes(words[0]!))) words.shift();
+    if (words[0] === "timeout") words.splice(0, words[1] && /^\d/u.test(words[1]) ? 2 : 1);
+    if (words.length === 0) continue;
+    if (["cd", "export", "set", "source", ".", "echo", "true", "printf", "pushd", "popd"].includes(words[0]!)) continue;
+    return words;
+  }
+  return [];
+};
+
+/** A shell command as a few words: "Building", "Pushing", "Reading notes.md". */
+export const shellLine = (command: string): string | undefined => {
+  const words = commandWords(command);
+  const program = words[0] ? baseName(words[0].replace(/^["'(]+|["')]+$/gu, "")) : undefined;
+  if (!program || !/^[\w.+-]+$/u.test(program)) return "Running a command";
+  const args = words.slice(1).filter((word) => !word.startsWith("-"));
+  if (program === "git") {
+    const sub = args.find((word) => !word.includes("/") && !word.includes("=")) ?? "";
+    return GIT_WORDS[sub] ?? "Working in git";
+  }
+  if (program === "ssh") {
+    const host = args[0]?.replace(/^.*@/u, "");
+    const rest = words.slice(words.indexOf(args[0] ?? "") + 1).join(" ").replace(/^["']|["']$/gu, "");
+    const inner = rest ? shellLine(rest) : undefined;
+    return host ? (inner ? `${inner} on ${host}` : `On ${host}`) : "On another computer";
+  }
+  if (READ_COMMANDS.has(program) || (program === "sed" && words.includes("-n"))) {
+    const file = [...args].reverse().find((word) => /[./]/u.test(word) && !/^['"]/u.test(word));
+    return file ? `Reading ${baseName(file)}` : "Reading";
+  }
+  if (program === "curl" || program === "wget") {
+    const url = words.find((word) => /^['"]?https?:\/\//u.test(word))?.replace(/^['"]|['"]$/gu, "");
+    const host = url ? hostOf(url) : undefined;
+    return host ? `${SHELL_WORDS[program]} ${host}` : SHELL_WORDS[program];
+  }
+  if (program === "grep" || program === "rg" || program === "ag") {
+    const pattern = args.find((word) => !/^[./~]/u.test(word) || /^['"]/u.test(word))?.replace(/^['"]|['"]$/gu, "");
+    const plain = pattern?.split(/\\\||\|/u)[0]!.replace(/\\(.)/gu, "$1").replace(/[\^$]|\.\*|\[[^\]]*\]/gu, "").trim();
+    return plain && plain.length >= 2 ? `Searching for ${quoted(plain, 32)}` : "Searching the files";
+  }
+  if (program === "sed" && words.some((word) => /^-i/u.test(word))) {
+    const file = [...args].reverse().find((word) => /[./]/u.test(word) && !/^['"]/u.test(word));
+    return file ? `Editing ${baseName(file)}` : "Editing";
+  }
+  if (SHELL_WORDS[program]) return SHELL_WORDS[program];
+  if (BUILD_TOOLS.has(program)) {
+    const sub = args[0] ?? "";
+    if (/^test/u.test(sub)) return "Running tests";
+    if (/^(?:run)$/u.test(sub)) return "Running it";
+    if (/^(?:check|clippy|vet|lint)$/u.test(sub)) return "Checking the code";
+    return "Building";
+  }
+  if (PACKAGE_RUNNERS.has(program)) {
+    const sub = args[0] === "run" ? (args[1] ?? "") : (args[0] ?? "");
+    if (/typecheck|tsc/u.test(sub)) return "Typechecking";
+    if (/lint|eslint/u.test(sub)) return "Linting";
+    if (/build|bundle|compile/u.test(sub)) return "Building";
+    if (/^(?:install|add|i|sync)$/u.test(sub)) return "Installing packages";
+    if (/test/u.test(sub)) return "Running tests";
+    if (/deploy|publish|release/u.test(sub)) return "Deploying";
+    if (RUN_FILES.test(sub)) return `Running ${baseName(sub)}`;
+    return sub ? `Running ${clip(baseName(sub).replace(/@[^@/]*$/u, ""), 32)}` : "Running it";
+  }
+  if (/^python3?(?:\.\d+)?$|^node$|^deno$|^ruby$|^bash$|^sh$|^zsh$/u.test(program)) {
+    const script = args.find((word) => RUN_FILES.test(word));
+    return script ? `Running ${baseName(script)}` : "Running a script";
+  }
+  if (RUN_FILES.test(program)) return `Running ${program}`;
+  return `Running ${clip(program, 32)}`;
+};
+
+// ---------------------------------------------------------------- tool calls
+
+const toolKey = (name: string): string =>
+  name
+    .replace(/^mcp__.+?__/u, "")
+    .replace(/^agy_/u, "")
+    .replace(/([a-z0-9])([A-Z])/gu, "$1_$2")
+    .toLowerCase();
+
+const FIXED: Record<string, string> = {
+  agent_status: "Checking on its helpers",
+  stop_agent: "Stopping a helper",
+  look_at_stella: "Looking at Stella",
+  ask_user: "Waiting for you",
+  request_secure_input: "Waiting for you",
+  request_credential: "Waiting for you",
+  use_secure_value: "Filling in a saved value",
+  switch_to: "Moving to another computer",
+  tool_search: "Finding a tool",
+  write_stdin: "Answering a command",
+  task_stop: "Stopping a command",
+  monitor: "Watching a command",
+  schedule_list: "Checking schedules",
+  computer_use: "Using the computer",
+  image_gen: "Making an image",
+  video_gen: "Making a video",
+  memory: "Checking its notes",
+  remember: "Making a note",
+  history: "Looking back through history",
+};
+
+/** What one call does, in a few words. */
+export const callLine = (name: string, rawArgs?: unknown): string | undefined => {
+  const args = asRecord(rawArgs);
+  const own = str(args.description) ?? str(args.toolSummary) ?? str(args.activeForm);
+  if (own && !/^\{/u.test(own)) return clip(plainLine(own));
+  const key = toolKey(name);
+  const file = str(args.file_path) ?? str(args.path) ?? str(args.filePath) ?? str(args.notebook_path);
+  switch (key) {
+    case "read":
+    case "read_file":
+    case "view_image":
+      return file ? (/\.(?:png|jpe?g|gif|webp|pdf)$/iu.test(file) ? `Looking at ${baseName(file)}` : `Reading ${baseName(file)}`) : "Reading";
+    case "edit":
+    case "multi_edit":
+    case "str_replace":
+    case "edit_file":
+    case "apply_patch": {
+      const patched = file ?? /\*\*\* (?:Update|Add) File: (\S+)/u.exec(str(args.patch) ?? str(args.input) ?? "")?.[1];
+      return patched ? `Editing ${baseName(patched)}` : "Editing";
+    }
+    case "write":
+    case "write_file":
+      return file ? `Writing ${baseName(file)}` : "Writing";
+    case "grep": {
+      const pattern = str(args.pattern);
+      return pattern ? `Searching for ${quoted(pattern, 32)}` : "Searching";
+    }
+    case "glob":
+      return "Looking for files";
+    case "bash":
+    case "exec_command":
+    case "shell":
+    case "powershell": {
+      const command = str(args.command) ?? str(args.cmd) ?? (Array.isArray(args.command) ? args.command.join(" ") : undefined);
+      return command ? shellLine(command) : "Running a command";
+    }
+    case "web_search":
+    case "search_web":
+      return str(args.query) ? `Searching the web for ${quoted(str(args.query)!)}` : "Searching the web";
+    case "web_fetch":
+    case "read_url_content": {
+      const host = hostOf(str(args.url) ?? "");
+      return host ? `Reading ${host}` : "Reading a page";
+    }
+    case "web": {
+      if (str(args.query)) return `Searching the web for ${quoted(str(args.query)!)}`;
+      const host = hostOf(str(args.url) ?? "");
+      return host ? `Reading ${host}` : "Searching the web";
+    }
+    case "spawn_agent":
+      return str(args.description) ? `Starting a helper: ${clip(str(args.description)!, 60)}` : "Starting a helper";
+    case "send_message": {
+      if (args.done === true) return "Reporting back";
+      const to = str(args.thread_id) ?? str(args.to);
+      return to?.toLowerCase() === "stella" ? "Messaging Stella" : "Messaging another task";
+    }
+    case "view":
+      return str(args.title) ? `Building ${quoted(str(args.title)!)}` : "Building a view";
+    case "schedule_add":
+    case "schedule_update":
+    case "schedule_remove":
+      return "Scheduling";
+    case "drive_upload":
+      return file ? `Uploading ${baseName(file)}` : "Uploading to Drive";
+    case "drive_download":
+      return "Downloading from Drive";
+    case "code":
+    case "node_repl":
+    case "js":
+      return codeLine(str(args.code) ?? str(args.source) ?? "");
+    case "task_create":
+    case "task_update":
+    case "todo_write":
+    case "steps":
+      return undefined;
+  }
+  return FIXED[key] ?? undefined;
+};
+
+// ---------------------------------------------------------------- code cells
+
+/** A cell's opening `//` comment, when it says what the cell is for. */
+const leadingComment = (code: string): string | undefined => {
+  for (const raw of code.split("\n")) {
+    const line = raw.trim();
+    if (!line) continue;
+    const comment = /^\/\/\s*(.+)$/u.exec(line)?.[1];
+    if (!comment || comment.startsWith("@input")) return undefined;
+    return comment.split(/\s+/u).length >= 3 ? clip(comment.replace(/[.:]$/u, "")) : undefined;
+  }
+  return undefined;
+};
+
+/** A call made inside the cell: `tools.web({ query })`, `sh\`git push\``, `browser.…`. */
+const CELL_CALLS: ReadonlyArray<readonly [RegExp, (match: RegExpExecArray, code: string) => string | undefined]> = [
+  [/\btools\.(?!steps\b|Read\b|\$)(\w+)\s*\(\s*(\{[^]*?\})\s*\)/u, (m) => callLine(m[1]!, looseArgs(m[2]!))],
+  [/\btools\.Read\s*\(\s*\{\s*file_path\s*:\s*['"`]([^'"`]+)['"`]/u, (m) => callLine("Read", { file_path: m[1] })],
+  [/\bsh\s*`([^`]+)`/u, (m) => shellLine(m[1]!.replace(/\$\{[^}]*\}/gu, "x"))],
+  [/\bsh\s*\(\s*['"`]([^'"`]+)['"`]/u, (m) => shellLine(m[1]!.replace(/\$\{[^}]*\}/gu, "x"))],
+  [/\b(?:browser|tab)\.[^;]*?\b(?:goto|new)\s*\(\s*['"`](https?:\/\/[^'"`]+)/u, (m) => (hostOf(m[1]!) ? `Browsing ${hostOf(m[1]!)}` : "Using the browser")],
+  [/\b(?:browser|tab)\s*\.\s*\w+/u, () => "Using the browser"],
+  [/\bsky\s*\./u, () => "Using the computer"],
+  [/\bhistory\s*\.\s*\w+/u, () => "Looking back through history"],
+  [/\bfs\s*\.\s*readFileSync\s*\(\s*['"`]([^'"`]+)['"`]/u, (m) => `Reading ${baseName(m[1]!)}`],
+  [/\bfs\s*\.\s*writeFileSync\s*\(\s*['"`]([^'"`]+)['"`]/u, (m) => `Writing ${baseName(m[1]!)}`],
+];
+
+/** Plain string fields of a literal object the cell passes a tool, enough to name what it does. */
+const looseArgs = (literal: string): Record<string, string | boolean> => {
+  const out: Record<string, string | boolean> = {};
+  for (const m of literal.matchAll(/(\w+)\s*:\s*(?:(['"`])((?:\\.|(?!\2)[^\\])*)\2|(true|false))/gu)) {
+    out[m[1]!] = m[4] !== undefined ? m[4] === "true" : m[3]!;
+  }
+  return out;
+};
+
+export const codeLine = (code: string): string | undefined => {
+  const comment = leadingComment(code);
+  if (comment) return comment;
+  let best: { at: number; line: string } | undefined;
+  for (const [pattern, describe] of CELL_CALLS) {
+    const match = pattern.exec(code);
+    if (!match) continue;
+    const line = describe(match, code);
+    if (line && (!best || match.index < best.at)) best = { at: match.index, line };
+  }
+  return best?.line;
+};
+
+/**
+ * One model response as a line: its own words before its calls, else its first call that says
+ * something. Undefined when nothing in it does, so the line before stands.
+ */
+export const responseLine = (text: string | undefined, calls: readonly Call[]): TaskLine | undefined => {
+  if (calls.length === 0) return undefined;
+  const said = preambleLine(text);
+  if (said) return { text: said, named: true };
+  let first: TaskLine | undefined;
+  for (const call of calls) {
+    const line = callLine(call.name, call.args);
+    if (!line) continue;
+    const named = Boolean(ownWords(call)) || NAMES_SOMETHING.test(line);
+    if (named) return { text: line, named };
+    first ??= { text: line, named };
+  }
+  return first;
+};
+
+/**
+ * A line and whether it names what the task works on (its own words, a file, a site, a search) or
+ * only the kind of action ("Searching"): the second never covers the first for long.
+ */
+export type TaskLine = { text: string; named: boolean };
+
+const NAMES_SOMETHING = /[“.:]|\b(?:on|for|from)\s\S/u;
+
+const ownWords = (call: Call): string | undefined => {
+  const args = asRecord(call.args);
+  return str(args.description) ?? str(args.toolSummary) ?? str(args.activeForm) ?? (typeof args.code === "string" ? leadingComment(args.code) : undefined);
+};
+// ---------------------------------------------------------------- a task's tracer
+
+/** How often a host sends a task's trace at most: the strip's slots are 20 seconds. */
+export const TRACE_SEND_MS = 10_000;
+/** How long a line that names what the task works on holds against one that only says the kind of action. */
+const NAMED_HOLD_MS = 60_000;
+
+/**
+ * Follows one task's model responses and hands `send` its newest line and its actions' times, at
+ * most every `TRACE_SEND_MS` (the first at once). It never holds up the task: sending is the host's,
+ * fire and forget.
+ */
+export const createTaskTracer = (send: (update: TraceUpdate) => void, sendEveryMs = TRACE_SEND_MS) => {
+  let line: TaskLine | undefined;
+  let lineAt = 0;
+  let unsent: string | undefined;
+  let times: number[] = [];
+  let lastSent = 0;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const flush = () => {
+    timer = undefined;
+    if (times.length === 0 && unsent === undefined) return;
+    const update: TraceUpdate = { ...(unsent !== undefined ? { line: unsent } : {}), times };
+    unsent = undefined;
+    times = [];
+    lastSent = Date.now();
+    send(update);
+  };
+  return {
+    /** One model response: what it wrote before its calls, and the calls. */
+    response(text: string | undefined, calls: readonly Call[], now = Date.now()): void {
+      if (calls.length === 0) return;
+      for (let i = 0; i < calls.length; i += 1) times.push(now);
+      const next = responseLine(text, calls);
+      if (next && (next.named || !line?.named || now - lineAt > NAMED_HOLD_MS) && next.text !== line?.text) {
+        line = next;
+        lineAt = now;
+        unsent = next.text;
+      } else if (next?.named) lineAt = now;
+      if (timer) return;
+      const wait = lastSent + sendEveryMs - Date.now();
+      if (wait <= 0) flush();
+      else {
+        timer = setTimeout(flush, wait);
+        (timer as { unref?: () => void }).unref?.();
+      }
+    },
+    /** Sends what is waiting now (the task's turn ended). */
+    flush(): void {
+      if (timer) clearTimeout(timer);
+      flush();
+    },
+  };
+};
+
+export type TaskTracer = ReturnType<typeof createTaskTracer>;

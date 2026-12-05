@@ -1,4 +1,5 @@
 import { AGENT_IDS } from "@stella/contracts/agent-runtime";
+import type { TraceUpdate } from "@stella/contracts/backend/activity";
 import { ORCHESTRATOR_CODE_ONLY_TOOLS } from "@stella/contracts/code-nested-tools";
 import {
   type CodeAgentToolSpec,
@@ -68,6 +69,8 @@ export type RunnerPiTools = {
   releaseAgentComputerUse: (agentId: string) => Promise<void>;
   /** The task ended: closes its code runtimes. How many closed. */
   endAgentCodeRuntime: (agentId: string) => Promise<number>;
+  /** Keeps what a task is doing where its chat's devices see it (`activity.trace`). */
+  traceTask: (args: { conversationId: string; agentId: string } & TraceUpdate) => void;
   cliBridgeSocketPath?: string;
 };
 
@@ -169,6 +172,7 @@ export const createRunnerPiTools = (context: RunnerContext): RunnerPiTools => {
       await context.toolHost.releaseAgentComputerSessions(agentId);
     },
     endAgentCodeRuntime: async (agentId) => await context.toolHost.endAgentCodeRuntime(agentId),
+    traceTask: (args) => context.toolHost.traceTask(args),
     specs: (agentType) => {
       const entry = getCachedOffered(agentType, false);
       if (entry.specs) return entry.specs;

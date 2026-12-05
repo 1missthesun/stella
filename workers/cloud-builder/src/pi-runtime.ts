@@ -975,6 +975,12 @@ export class PiConversationRuntime {
   #tools(): StellaToolHost {
     return {
       specs: (role) => (role === "orchestrator" ? this.#state?.tools : this.#state?.agentTools) ?? [],
+      // What a running task is doing goes to its chat's activity (`activity.trace`); never in its way.
+      trace: (threadId, update) => {
+        const active = this.#runOf(threadId);
+        if (!active) return;
+        void this.#ownerCall(active.authority, "activity.trace", { conversationId: active.authority.conversationId, agentId: threadId, ...update }).catch(() => undefined);
+      },
       run: async (call, context) => {
         // A worker's `code` runs in its thread's code keeper, in its workspace container.
         if (call.role !== "orchestrator" && call.name === ATTACHED_CODE_TOOL_NAME) return await this.#workerCode(call, context);

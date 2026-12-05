@@ -127,7 +127,7 @@ function Key({ m, children, px = 4 }: { m: Mats; children: ReactNode; px?: numbe
   );
 }
 
-const QUEST_SCALE: ActivityScale = { ...ACTIVITY_SCALE.compact, title: 13, meta: 11.5, label: 11.5, step: 12, icon: 14, iconBox: 16, rowPy: 5, rowPx: 8, rowGap: 9, radius: 0, chevron: 22, chevronIcon: 12, sectionMt: 6, sectionMb: 2, pad: { top: 0, x: 4, bottom: 4 } };
+const QUEST_SCALE: ActivityScale = { ...ACTIVITY_SCALE.compact, title: 13, meta: 11.5, label: 11.5, icon: 14, iconBox: 16, rowPy: 5, rowPx: 8, rowGap: 9, radius: 0, chevron: 22, chevronIcon: 12, sectionMt: 6, sectionMb: 2, pad: { top: 0, x: 4, bottom: 4 } };
 
 /** What Stella is working on, pinned to the corner as a game pins its objectives: Activity's own rows. */
 const Quests = memo(function Quests({ m }: { m: Mats }) {

@@ -17,11 +17,10 @@ import { STATUS_GLYPHS } from "./status-glyphs";
 export type ActivityScale = {
   /** The menu's widest, its gap to the window's sides (both together), its tallest and its share of the window's height. */
   menu: { w: number; margin: number; maxH: number; vh: number };
-  /** Text sizes: a row's title, its one line under it, section and fold labels, checklist steps. */
+  /** Text sizes: a row's title, its one line under it, section and fold labels. */
   title: number;
   meta: number;
   label: number;
-  step: number;
   /** A row's status glyph and the column it sits in; the unread dot. */
   icon: number;
   iconBox: number;
@@ -34,17 +33,12 @@ export type ActivityScale = {
   /** The unfold control's square and glyph (a row's other controls take the same square). */
   chevron: number;
   chevronIcon: number;
-  /** A checklist step's glyph, its column, the gap to its text and between steps. */
-  stepIcon: number;
-  stepIconBox: number;
-  stepGapX: number;
-  stepGap: number;
   /** Space above a section label after the first, and under it. */
   sectionMt: number;
   sectionMb: number;
   /** The list's own padding inside the menu. */
   pad: { top: number; x: number; bottom: number };
-  /** Letter-spacing of row and step text: the app's under the shell, none in a popover menu. */
+  /** Letter-spacing of row text: the app's under the shell, none in a popover menu. */
   tracking: number;
 };
 
@@ -54,7 +48,6 @@ export const ACTIVITY_SCALE = {
     title: fontSize.base,
     meta: fontSize.xs,
     label: fontSize.xs,
-    step: fontSize.sm,
     icon: 14,
     iconBox: 16,
     dot: 6,
@@ -64,10 +57,6 @@ export const ACTIVITY_SCALE = {
     radius: radius.md,
     chevron: 24,
     chevronIcon: 13,
-    stepIcon: 12,
-    stepIconBox: 14,
-    stepGapX: 9,
-    stepGap: 5,
     sectionMt: 12,
     sectionMb: 3,
     pad: { top: 12, x: 14, bottom: 14 },
@@ -79,7 +68,6 @@ export const ACTIVITY_SCALE = {
     title: 14,
     meta: 12,
     label: 12,
-    step: 13,
     icon: 15,
     iconBox: 18,
     dot: 7,
@@ -89,10 +77,6 @@ export const ACTIVITY_SCALE = {
     radius: radius.md,
     chevron: 28,
     chevronIcon: 14,
-    stepIcon: 13,
-    stepIconBox: 15,
-    stepGapX: 10,
-    stepGap: 6,
     sectionMt: 14,
     sectionMb: 4,
     pad: { top: 12, x: 14, bottom: 14 },
@@ -107,7 +91,6 @@ export const ACTIVITY_SCALE = {
     title: 15.5,
     meta: 13,
     label: 12.5,
-    step: 14,
     icon: 14,
     iconBox: 16,
     dot: 6,
@@ -117,10 +100,6 @@ export const ACTIVITY_SCALE = {
     radius: radius.lg,
     chevron: 30,
     chevronIcon: 13,
-    stepIcon: 12,
-    stepIconBox: 14,
-    stepGapX: 9,
-    stepGap: 6,
     sectionMt: 12,
     sectionMb: 1,
     pad: { top: 12, x: 10, bottom: 12 },
@@ -143,14 +122,13 @@ export const activityMenuSize = (scale: ActivityScale, windowW: number, windowH:
   maxH: Math.min(windowH * scale.menu.vh, scale.menu.maxH),
 });
 
-/** The activity rows' text looks at the scale in effect: `row` and `step` take the letter-spacing the menu inherits (`.app`'s under the shell, `body`'s in a portal), `meta` and `label` their own. */
+/** The activity rows' text looks at the scale in effect: `row` takes the letter-spacing the menu inherits (`.app`'s under the shell, `body`'s in a portal), `meta` and `label` their own. */
 export function useActivityText() {
   const s = useActivityScale();
   const tracking = s.tracking;
   return useMemo(
     () => ({
       row: { ...look(s.title, 400, { lh: 1.35 }), tracking },
-      step: { ...look(s.step, 400, { lh: 1.35 }), tracking },
       meta: look(s.meta, 400, { lh: 1.4, em: 0.01 }),
       label: look(s.label, 500, { lh: 1.35, em: 0.01 }),
     }),

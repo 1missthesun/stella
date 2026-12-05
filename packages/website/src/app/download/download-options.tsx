@@ -12,6 +12,7 @@ import {
   useDownloadHref,
   usePageGuide,
 } from "@/components/download-button";
+import { showAfterDownload, type InstallerOs } from "@/components/after-download";
 import pg from "@/components/landing/page.module.css";
 import { installCommand } from "@/lib/downloads";
 import { detectPlatform, isPhonePlatform, type Platform } from "@/lib/platform";
@@ -26,12 +27,13 @@ type Row = {
   action: React.ReactNode;
 };
 
-function DesktopLink({ href: path, label }: { href: string; label: string }) {
+function DesktopLink({ href: path, label, os }: { href: string; label: string; os?: InstallerOs }) {
   const href = useDownloadHref(path);
   return (
     <a
       className={d.action}
       href={href}
+      onClick={os ? () => showAfterDownload(os, href) : undefined}
     >
       {label}
     </a>
@@ -76,7 +78,7 @@ export function DownloadOptions() {
       detail: "Apple silicon and Intel",
       platforms: ["mac"],
       desktop: true,
-      action: <DesktopLink href="/download/mac" label="Download" />,
+      action: <DesktopLink href="/download/mac" label="Download" os="mac" />,
     },
     {
       id: "windows",
@@ -84,7 +86,7 @@ export function DownloadOptions() {
       detail: "Signed by FromYou, LLC. Open the .exe; the first launch takes about 10 to 15 seconds.",
       platforms: ["windows"],
       desktop: true,
-      action: <DesktopLink href="/download/windows" label="Download" />,
+      action: <DesktopLink href="/download/windows" label="Download" os="windows" />,
     },
     {
       id: "linux",

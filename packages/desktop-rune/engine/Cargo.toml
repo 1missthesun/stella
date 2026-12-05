@@ -98,7 +98,9 @@ wayland-server = { version = "0.31", optional = true }
 wayland-protocols = { version = "0.32", optional = true, features = ["client", "server", "unstable"] }
 
 [features]
-default = ["webview"]
+default = ["webview", "views-bytecode-cache"]
+# Views' disk cache of compiled runtimes and programs (PsychoScript program bytes, fork branch stella-views-bytecode-cache).
+views-bytecode-cache = []
 webview = ["dep:wry", "dep:webview2-com", "dep:gtk", "dep:webkit2gtk", "dep:wayland-client", "dep:wayland-server", "dep:wayland-protocols"]
 
 [patch.crates-io]

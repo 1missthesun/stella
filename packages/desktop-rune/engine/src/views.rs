@@ -524,7 +524,7 @@ fn register(v: &Value) -> Result<Value, String> {
 fn warm(prelude: &Prelude, probe: &str) {
     let program = format!("{}{probe}", prelude.text);
     let name = disk::prelude_name(&prelude.text);
-    let imported = disk::read(&name).is_some_and(|bytes| match psychoscript_mobile::prelude_import(&bytes, &program) {
+    let imported = disk::read(&name).is_some_and(|bytes| match disk::import_prelude(&bytes, &program) {
         Ok(_) => true,
         Err(error) => {
             eprintln!("stella-engine: views: compiled runtime on disk not used ({error})");
@@ -533,7 +533,7 @@ fn warm(prelude: &Prelude, probe: &str) {
         }
     });
     if !imported && Program::with_prelude(program.clone(), prelude.text.len() as u64, None, "__input".to_owned()).is_ok() {
-        if let Some(bytes) = psychoscript_mobile::prelude_export(&program) {
+        if let Some(bytes) = disk::export_prelude(&program) {
             disk::write(&name, &bytes);
         }
     }
@@ -719,7 +719,7 @@ fn compile(prelude: Option<&Prelude>, key: &Key) -> Result<Program, String> {
     // Kept bytes skip the compiler's size check, so they're only read for a program within its limit.
     let fits = key.text.len() as u64 <= key.size.max.unwrap_or(DEFAULT_MAX_PROGRAM_BYTES);
     if fits && let Some(bytes) = disk::read(&name) {
-        match Program::from_bytes(program.clone(), &bytes, "__input".to_owned()) {
+        match disk::program_from(&program, &bytes) {
             Ok(compiled) => return Ok(compiled),
             Err(_) => disk::remove(&name),
         }
@@ -727,7 +727,7 @@ fn compile(prelude: Option<&Prelude>, key: &Key) -> Result<Program, String> {
     let compiled = Program::with_prelude(program, prelude.text.len() as u64, key.size.max, "__input".to_owned()).map_err(|e| message(&e))?;
     if fits
         && disk::on()
-        && let Some(bytes) = compiled.to_bytes()
+        && let Some(bytes) = disk::program_bytes(&compiled)
     {
         disk::write(&name, &bytes);
     }
@@ -738,14 +738,32 @@ fn compile(prelude: Option<&Prelude>, key: &Key) -> Result<Program, String> {
 /// bytecode build and layout, so another build's files are never read (and are deleted); file names hash what they
 /// were compiled from (a program's also its runtime key and size limits), and the bytes themselves name their
 /// runtime and program, so a stale or damaged file fails to load and is replaced by compiling. Kept under `CAP`
-/// bytes, least recently used first out.
+/// bytes, least recently used first out. Built with the engine's `views-bytecode-cache` feature (PsychoScript's
+/// program bytes); without it (an engine on an older PsychoScript) nothing is kept and every runtime and view compiles.
+#[cfg(feature = "views-bytecode-cache")]
 mod disk {
     use std::hash::{Hash, Hasher};
     use std::path::{Path, PathBuf};
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicU64, Ordering};
 
-    use super::Size;
+    use super::{Program, Size};
+
+    pub(super) fn import_prelude(bytes: &[u8], program: &str) -> Result<(), String> {
+        psychoscript_mobile::prelude_import(bytes, program).map(|_| ())
+    }
+
+    pub(super) fn export_prelude(program: &str) -> Option<Vec<u8>> {
+        psychoscript_mobile::prelude_export(program)
+    }
+
+    pub(super) fn program_from(program: &str, bytes: &[u8]) -> Result<Program, String> {
+        Program::from_bytes(program.to_owned(), bytes, "__input".to_owned())
+    }
+
+    pub(super) fn program_bytes(program: &Program) -> Option<Vec<u8>> {
+        program.to_bytes()
+    }
 
     /// This file's layout of names and folders; bump to leave older caches behind.
     const LAYOUT: u32 = 1;
@@ -932,6 +950,39 @@ fn deliver(v: &Value) -> Result<Value, String> {
         }
     }
     Ok(Value::Null)
+}
+
+#[cfg(not(feature = "views-bytecode-cache"))]
+mod disk {
+    use super::{Program, Size};
+
+    pub(super) fn configure(_base: &str) {}
+    pub(super) fn on() -> bool {
+        false
+    }
+    pub(super) fn prelude_name(_text: &str) -> String {
+        String::new()
+    }
+    pub(super) fn program_name(_prelude: &str, _text: &str, _size: Size) -> String {
+        String::new()
+    }
+    pub(super) fn read(_name: &str) -> Option<Vec<u8>> {
+        None
+    }
+    pub(super) fn remove(_name: &str) {}
+    pub(super) fn write(_name: &str, _bytes: &[u8]) {}
+    pub(super) fn import_prelude(_bytes: &[u8], _program: &str) -> Result<(), String> {
+        Err("no bytecode cache".into())
+    }
+    pub(super) fn export_prelude(_program: &str) -> Option<Vec<u8>> {
+        None
+    }
+    pub(super) fn program_from(_program: &str, _bytes: &[u8]) -> Result<Program, String> {
+        Err("no bytecode cache".into())
+    }
+    pub(super) fn program_bytes(_program: &Program) -> Option<Vec<u8>> {
+        None
+    }
 }
 
 fn message_of(error: &PsychoScriptError) -> String {

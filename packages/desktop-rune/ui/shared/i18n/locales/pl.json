@@ -1237,6 +1237,12 @@
       "body": "Wysyłaj anonimowe liczniki użycia i diagnostykę, aby pomóc ulepszać Stellę. Nigdy Twoich wiadomości ani plików. Możesz to zmienić w Ustawieniach.",
       "decline": "Nie udostępniaj",
       "title": "Udostępnić dane o użyciu?"
+    },
+    "upkeepOptIn": {
+      "body": "Będzie usuwać pliki tymczasowe z ukończonych zadań i dbać o porządek w notatkach pamięci. Możesz to zmienić w Ustawieniach › Prywatność.",
+      "notNow": "Nie teraz",
+      "title": "Pozwolić Stelli sprzątać automatycznie?",
+      "turnOn": "Włącz"
     }
   },
   "mobile": {
@@ -2478,6 +2484,11 @@
     "memory": {
       "description": "Używaj zapisanych wspomnień w odpowiedziach. Wyłączenie ich nie usuwa.",
       "title": "Pamięć"
+    },
+    "upkeep": {
+      "description": "Usuwa pliki tymczasowe z ukończonych zadań i dba o porządek w notatkach pamięci Stelli.",
+      "error": "Nie udało się zapisać tego ustawienia.",
+      "title": "Sprzątanie w tle"
     },
     "modelPicker": {
       "accountKey": "Konto",

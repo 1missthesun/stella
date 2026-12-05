@@ -449,6 +449,12 @@ export class RuntimeHostAdapter {
     async killAllShells() {
         await this.host.killAllShells();
     }
+    async resumeUpkeep() {
+        await this.host.resumeUpkeep();
+    }
+    onUpkeepChoiceChanged(listener) {
+        return this.host.on("upkeep-choice-changed", listener);
+    }
     googleWorkspaceGetAuthStatus() {
         return this.host.googleWorkspaceGetAuthStatus();
     }

@@ -32,6 +32,7 @@ import type { createSystemApi } from "./system.js";
 import type { createThemeApi } from "./theme.js";
 import type { createUiApi } from "./ui.js";
 import type { createUiStateKvApi } from "./ui-state.js";
+import type { createUpkeepApi } from "./upkeep.js";
 import type { createVoiceApi } from "./voice.js";
 import type { createWakeWordApi } from "./wake-word.js";
 import type { createWebsiteApi } from "./website.js";
@@ -69,6 +70,7 @@ export type DesktopModules = {
   theme: ApiOf<typeof createThemeApi>;
   ui: ApiOf<typeof createUiApi>;
   uiState: ApiOf<typeof createUiStateKvApi>;
+  upkeep: ApiOf<typeof createUpkeepApi>;
   voice: ApiOf<typeof createVoiceApi>;
   wakeWord: ApiOf<typeof createWakeWordApi>;
   website: ApiOf<typeof createWebsiteApi>;

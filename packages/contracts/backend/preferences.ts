@@ -1,3 +1,4 @@
+import type { BackgroundUpkeepAnswer, BackgroundUpkeepChoice } from "../upkeep.js";
 export const PREFERENCE_LOCALES = [
   "en",
   "es",
@@ -62,6 +63,8 @@ export type Preferences = {
   emotesAvailable: boolean;
   supportAccessUntil: number | null;
   supportAccessLog: SupportAccessEntry[];
+  /** Built-in Computer cleanup and Memory upkeep (contracts/upkeep.ts); null until decided. Older servers leave it out. */
+  backgroundUpkeep?: BackgroundUpkeepChoice | null;
 };
 
 export type SupportAccessEntry = {
@@ -77,6 +80,7 @@ export type PreferenceCalls = {
       preferredBrowser?: PreferredBrowser;
       telemetryEnabled?: boolean;
       emotesEnabled?: boolean;
+      backgroundUpkeep?: BackgroundUpkeepAnswer;
     };
     result: Preferences;
   };

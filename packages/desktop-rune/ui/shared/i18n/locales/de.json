@@ -1217,6 +1217,12 @@
       "body": "Sende anonyme Nutzungszahlen und Diagnosedaten, um Stella zu verbessern. Niemals deine Nachrichten oder Dateien. Du kannst das in den Einstellungen ändern.",
       "decline": "Nicht teilen",
       "title": "Nutzungsdaten teilen?"
+    },
+    "upkeepOptIn": {
+      "body": "Sie entfernt temporäre Dateien abgeschlossener Aufgaben und hält ihre Gedächtnisnotizen geordnet. Du kannst das unter Einstellungen › Datenschutz ändern.",
+      "notNow": "Jetzt nicht",
+      "title": "Soll Stella automatisch aufräumen?",
+      "turnOn": "Einschalten"
     }
   },
   "mobile": {
@@ -2458,6 +2464,11 @@
     "memory": {
       "description": "Gespeicherte Erinnerungen in Antworten nutzen. Ausschalten löscht sie nicht.",
       "title": "Erinnerung"
+    },
+    "upkeep": {
+      "description": "Entfernt temporäre Dateien abgeschlossener Aufgaben und hält Stellas Gedächtnisnotizen geordnet.",
+      "error": "Die Einstellung konnte nicht gespeichert werden.",
+      "title": "Im Hintergrund aufräumen"
     },
     "modelPicker": {
       "accountKey": "Konto",

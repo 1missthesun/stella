@@ -1207,6 +1207,12 @@
       "body": "Gửi số liệu sử dụng và chẩn đoán ẩn danh để giúp cải thiện Stella. Không bao giờ gồm tin nhắn hay tệp của bạn. Bạn có thể thay đổi trong Cài đặt.",
       "decline": "Không chia sẻ",
       "title": "Chia sẻ dữ liệu sử dụng?"
+    },
+    "upkeepOptIn": {
+      "body": "Cô ấy sẽ xóa các tệp tạm của những việc đã xong và giữ ghi chú bộ nhớ gọn gàng. Bạn có thể đổi lại trong Cài đặt › Quyền riêng tư.",
+      "notNow": "Để sau",
+      "title": "Để Stella tự động dọn dẹp nhé?",
+      "turnOn": "Bật"
     }
   },
   "mobile": {
@@ -2448,6 +2454,11 @@
     "memory": {
       "description": "Dùng ký ức đã lưu trong câu trả lời. Tắt sẽ không xóa chúng.",
       "title": "Bộ nhớ"
+    },
+    "upkeep": {
+      "description": "Xóa các tệp tạm của những việc đã xong và giữ ghi chú bộ nhớ của Stella gọn gàng.",
+      "error": "Không thể lưu cài đặt này.",
+      "title": "Dọn dẹp trong nền"
     },
     "modelPicker": {
       "accountKey": "Tài khoản",

@@ -1217,6 +1217,12 @@
       "body": "Lähetä nimettömiä käyttömääriä ja diagnostiikkaa Stellan parantamiseksi. Ei koskaan viestejäsi tai tiedostojasi. Voit muuttaa tämän asetuksissa.",
       "decline": "Älä jaa",
       "title": "Jaetaanko käyttötietoja?"
+    },
+    "upkeepOptIn": {
+      "body": "Hän poistaa valmiiden tehtävien väliaikaiset tiedostot ja pitää muistiinpanonsa järjestyksessä. Voit muuttaa tätä kohdassa Asetukset › Yksityisyys.",
+      "notNow": "Ei nyt",
+      "title": "Saako Stella siivota automaattisesti?",
+      "turnOn": "Ota käyttöön"
     }
   },
   "mobile": {
@@ -2458,6 +2464,11 @@
     "memory": {
       "description": "Käytä tallennettuja muistoja vastauksissa. Poistaminen käytöstä ei poista niitä.",
       "title": "Muisti"
+    },
+    "upkeep": {
+      "description": "Poistaa valmiiden tehtävien väliaikaiset tiedostot ja pitää Stellan muistiinpanot järjestyksessä.",
+      "error": "Asetusta ei voitu tallentaa.",
+      "title": "Siivoa taustalla"
     },
     "modelPicker": {
       "accountKey": "Tili",

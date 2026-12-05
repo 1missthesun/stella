@@ -122,6 +122,20 @@ export const SETTINGS_SEARCH_ENTRY_DEFS: SettingsSearchEntryDef[] = [
     ],
   },
   {
+    tab: "privacy",
+    titleKey: "settings.upkeep.title",
+    descriptionKey: "settings.upkeep.description",
+    keywords: [
+      "upkeep",
+      "cleanup",
+      "clean up",
+      "tidy",
+      "scratch",
+      "background",
+      "maintenance",
+    ],
+  },
+  {
     tab: "general",
     availability: "native",
     titleKey: "settings.developerPreviews.title",

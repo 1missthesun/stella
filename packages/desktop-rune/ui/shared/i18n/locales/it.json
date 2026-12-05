@@ -1227,6 +1227,12 @@
       "body": "Invia conteggi di utilizzo e diagnostica anonimi per aiutare a migliorare Stella. Mai i tuoi messaggi o file. Puoi cambiarlo nelle Impostazioni.",
       "decline": "Non condividere",
       "title": "Condividere i dati di utilizzo?"
+    },
+    "upkeepOptIn": {
+      "body": "Eliminerà i file temporanei delle attività concluse e terrà in ordine le sue note di memoria. Puoi cambiarlo in Impostazioni › Privacy.",
+      "notNow": "Non ora",
+      "title": "Lasci che Stella faccia ordine in automatico?",
+      "turnOn": "Attiva"
     }
   },
   "mobile": {
@@ -2468,6 +2474,11 @@
     "memory": {
       "description": "Usa i ricordi salvati nelle risposte. Disattivarlo non li elimina.",
       "title": "Memoria"
+    },
+    "upkeep": {
+      "description": "Elimina i file temporanei delle attività concluse e tiene in ordine le note di memoria di Stella.",
+      "error": "Impossibile salvare questa impostazione.",
+      "title": "Riordino in background"
     },
     "modelPicker": {
       "accountKey": "Account",

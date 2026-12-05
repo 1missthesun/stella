@@ -1217,6 +1217,12 @@
       "body": "Stella'yı geliştirmeye yardımcı olmak için anonim kullanım sayıları ve tanılama verileri gönderin. Mesajlarınız veya dosyalarınız asla gönderilmez. Bunu Ayarlar'dan değiştirebilirsiniz.",
       "decline": "Paylaşma",
       "title": "Kullanım verileri paylaşılsın mı?"
+    },
+    "upkeepOptIn": {
+      "body": "Biten görevlerin geçici dosyalarını temizleyip hafıza notlarını düzenli tutacak. Bunu Ayarlar › Gizlilik bölümünden değiştirebilirsin.",
+      "notNow": "Şimdi değil",
+      "title": "Stella otomatik olarak toparlasın mı?",
+      "turnOn": "Aç"
     }
   },
   "mobile": {
@@ -2458,6 +2464,11 @@
     "memory": {
       "description": "Kayıtlı anıları yanıtlarda kullan. Kapatmak onları silmez.",
       "title": "Bellek"
+    },
+    "upkeep": {
+      "description": "Biten görevlerin geçici dosyalarını temizler ve Stella'nın hafıza notlarını düzenli tutar.",
+      "error": "Bu ayar kaydedilemedi.",
+      "title": "Arka planda toparla"
     },
     "modelPicker": {
       "accountKey": "Hesap",

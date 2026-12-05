@@ -1227,6 +1227,12 @@
       "body": "Trimite numărători de utilizare și diagnostice anonime pentru a ajuta la îmbunătățirea Stella. Niciodată mesajele sau fișierele tale. Poți schimba asta în Setări.",
       "decline": "Nu partaja",
       "title": "Partajezi datele de utilizare?"
+    },
+    "upkeepOptIn": {
+      "body": "Va șterge fișierele temporare ale sarcinilor încheiate și își va ține notițele de memorie organizate. Poți schimba asta în Setări › Confidențialitate.",
+      "notNow": "Nu acum",
+      "title": "O lași pe Stella să facă ordine automat?",
+      "turnOn": "Activează"
     }
   },
   "mobile": {
@@ -2468,6 +2474,11 @@
     "memory": {
       "description": "Folosește amintirile salvate în răspunsuri. Dezactivarea nu le șterge.",
       "title": "Memorie"
+    },
+    "upkeep": {
+      "description": "Șterge fișierele temporare ale sarcinilor încheiate și ține organizate notițele de memorie ale Stellei.",
+      "error": "Setarea nu a putut fi salvată.",
+      "title": "Ordine în fundal"
     },
     "modelPicker": {
       "accountKey": "Cont",

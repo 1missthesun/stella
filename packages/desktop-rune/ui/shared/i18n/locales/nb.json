@@ -1217,6 +1217,12 @@
       "body": "Send anonyme brukstall og diagnostikk for å hjelpe med å forbedre Stella. Aldri meldingene eller filene dine. Du kan endre dette i Innstillinger.",
       "decline": "Ikke del",
       "title": "Dele bruksdata?"
+    },
+    "upkeepOptIn": {
+      "body": "Hun fjerner midlertidige filer fra ferdige oppgaver og holder minnenotatene sine organisert. Du kan endre dette i Innstillinger › Personvern.",
+      "notNow": "Ikke nå",
+      "title": "Skal Stella rydde opp automatisk?",
+      "turnOn": "Slå på"
     }
   },
   "mobile": {
@@ -2458,6 +2464,11 @@
     "memory": {
       "description": "Bruk lagrede minner i svar. Å slå av sletter dem ikke.",
       "title": "Minne"
+    },
+    "upkeep": {
+      "description": "Fjerner midlertidige filer fra ferdige oppgaver og holder Stellas minnenotater organisert.",
+      "error": "Kunne ikke lagre innstillingen.",
+      "title": "Rydd opp i bakgrunnen"
     },
     "modelPicker": {
       "accountKey": "Konto",

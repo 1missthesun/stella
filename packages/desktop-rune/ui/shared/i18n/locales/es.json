@@ -1227,6 +1227,12 @@
       "body": "Envía recuentos de uso y diagnósticos anónimos para ayudar a mejorar Stella. Nunca tus mensajes ni archivos. Puedes cambiarlo en Ajustes.",
       "decline": "No compartir",
       "title": "¿Compartir datos de uso?"
+    },
+    "upkeepOptIn": {
+      "body": "Borrará los archivos temporales de las tareas terminadas y mantendrá ordenadas sus notas de memoria. Puedes cambiarlo en Ajustes › Privacidad.",
+      "notNow": "Ahora no",
+      "title": "¿Dejas que Stella ordene automáticamente?",
+      "turnOn": "Activar"
     }
   },
   "mobile": {
@@ -2468,6 +2474,11 @@
     "memory": {
       "description": "Usa los recuerdos guardados en las respuestas. Desactivarlo no los borra.",
       "title": "Memoria"
+    },
+    "upkeep": {
+      "description": "Borra los archivos temporales de las tareas terminadas y mantiene ordenadas las notas de memoria de Stella.",
+      "error": "No se pudo guardar este ajuste.",
+      "title": "Ordenar en segundo plano"
     },
     "modelPicker": {
       "accountKey": "Cuenta",

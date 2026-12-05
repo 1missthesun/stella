@@ -1237,6 +1237,12 @@
       "body": "Odesílat anonymní počty používání a diagnostiku, které pomáhají zlepšovat Stellu. Nikdy vaše zprávy ani soubory. Můžete to změnit v Nastavení.",
       "decline": "Nesdílet",
       "title": "Sdílet údaje o používání?"
+    },
+    "upkeepOptIn": {
+      "body": "Bude mazat dočasné soubory z dokončených úkolů a udržovat své poznámky v paměti v pořádku. Změnit to můžete v Nastavení › Soukromí.",
+      "notNow": "Teď ne",
+      "title": "Má Stella uklízet automaticky?",
+      "turnOn": "Zapnout"
     }
   },
   "mobile": {
@@ -2478,6 +2484,11 @@
     "memory": {
       "description": "Používat uložené vzpomínky v odpovědích. Vypnutí je nesmaže.",
       "title": "Paměť"
+    },
+    "upkeep": {
+      "description": "Maže dočasné soubory z dokončených úkolů a udržuje poznámky v paměti Stelly v pořádku.",
+      "error": "Nastavení se nepodařilo uložit.",
+      "title": "Úklid na pozadí"
     },
     "modelPicker": {
       "accountKey": "Účet",

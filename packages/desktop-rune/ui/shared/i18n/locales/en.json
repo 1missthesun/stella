@@ -1217,6 +1217,12 @@
       "body": "Send anonymous usage counts and diagnostics to help improve Stella. Never your messages or files. You can change this in Settings.",
       "decline": "Don't share",
       "title": "Share usage data?"
+    },
+    "upkeepOptIn": {
+      "body": "She’ll clear temporary files from finished tasks and keep her memory notes organized. You can change this in Settings › Privacy.",
+      "notNow": "Not now",
+      "title": "Let Stella tidy up automatically?",
+      "turnOn": "Turn on"
     }
   },
   "mobile": {
@@ -2458,6 +2464,11 @@
     "memory": {
       "description": "Use saved memories in replies. Turning off doesn’t delete them.",
       "title": "Memory"
+    },
+    "upkeep": {
+      "description": "Clears temporary files from finished tasks and keeps Stella’s memory notes organized.",
+      "error": "Couldn't save this setting.",
+      "title": "Tidy up in the background"
     },
     "modelPicker": {
       "accountKey": "Account",

@@ -1207,6 +1207,12 @@
       "body": "Kirim hitungan penggunaan dan diagnostik anonim untuk membantu meningkatkan Stella. Tidak pernah pesan atau file Anda. Anda dapat mengubahnya di Pengaturan.",
       "decline": "Jangan bagikan",
       "title": "Bagikan data penggunaan?"
+    },
+    "upkeepOptIn": {
+      "body": "Ia akan menghapus file sementara dari tugas yang sudah selesai dan menjaga catatan memorinya tetap rapi. Kamu bisa mengubahnya di Setelan › Privasi.",
+      "notNow": "Nanti saja",
+      "title": "Biarkan Stella beres-beres otomatis?",
+      "turnOn": "Aktifkan"
     }
   },
   "mobile": {
@@ -2448,6 +2454,11 @@
     "memory": {
       "description": "Gunakan memori tersimpan dalam balasan. Menonaktifkan tidak menghapusnya.",
       "title": "Memori"
+    },
+    "upkeep": {
+      "description": "Menghapus file sementara dari tugas yang sudah selesai dan menjaga catatan memori Stella tetap rapi.",
+      "error": "Setelan ini tidak bisa disimpan.",
+      "title": "Beres-beres di latar belakang"
     },
     "modelPicker": {
       "accountKey": "Akun",

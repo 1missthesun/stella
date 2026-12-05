@@ -1217,6 +1217,12 @@
       "body": "Névtelen használati számok és diagnosztika küldése a Stella fejlesztéséhez. Soha nem az üzeneteid vagy fájljaid. Ezt a Beállításokban módosíthatod.",
       "decline": "Nem osztom meg",
       "title": "Megosztod a használati adatokat?"
+    },
+    "upkeepOptIn": {
+      "body": "Törli a befejezett feladatok ideiglenes fájljait, és rendben tartja a memóriajegyzeteit. Ezt a Beállítások › Adatvédelem részben módosíthatod.",
+      "notNow": "Most nem",
+      "title": "Rendet rakhat Stella automatikusan?",
+      "turnOn": "Bekapcsolás"
     }
   },
   "mobile": {
@@ -2458,6 +2464,11 @@
     "memory": {
       "description": "Mentett emlékek használata a válaszokban. A kikapcsolás nem törli őket.",
       "title": "Memória"
+    },
+    "upkeep": {
+      "description": "Törli a befejezett feladatok ideiglenes fájljait, és rendben tartja Stella memóriajegyzeteit.",
+      "error": "Nem sikerült menteni a beállítást.",
+      "title": "Rendrakás a háttérben"
     },
     "modelPicker": {
       "accountKey": "Fiók",

@@ -1227,6 +1227,12 @@
       "body": "Envoyer des statistiques d’utilisation et des diagnostics anonymes pour aider à améliorer Stella. Jamais vos messages ni vos fichiers. Vous pouvez changer cela dans les Réglages.",
       "decline": "Ne pas partager",
       "title": "Partager les données d’utilisation ?"
+    },
+    "upkeepOptIn": {
+      "body": "Elle supprimera les fichiers temporaires des tâches terminées et gardera ses notes de mémoire en ordre. Tu peux changer cela dans Réglages › Confidentialité.",
+      "notNow": "Pas maintenant",
+      "title": "Laisser Stella faire le ménage automatiquement ?",
+      "turnOn": "Activer"
     }
   },
   "mobile": {
@@ -2468,6 +2474,11 @@
     "memory": {
       "description": "Utilise les souvenirs enregistrés dans les réponses. Désactiver ne les supprime pas.",
       "title": "Mémoire"
+    },
+    "upkeep": {
+      "description": "Supprime les fichiers temporaires des tâches terminées et garde les notes de mémoire de Stella en ordre.",
+      "error": "Impossible d’enregistrer ce réglage.",
+      "title": "Ménage en arrière-plan"
     },
     "modelPicker": {
       "accountKey": "Compte",

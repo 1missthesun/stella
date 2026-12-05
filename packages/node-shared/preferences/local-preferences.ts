@@ -29,6 +29,7 @@ import {
   parseReasoningEffortLevel,
   type ReasoningEffortLevel,
 } from "@stella/contracts/reasoning-effort";
+import { backgroundUpkeepChoiceOf, type BackgroundUpkeepChoice } from "@stella/contracts/upkeep";
 import {
   DEFAULT_MESSAGE_SOUND,
   normalizeMessageSound,
@@ -113,6 +114,8 @@ export type LocalPreferences = {
   promptPresetSelections: Record<string, string>;
   /** Whether questions may show a banner or reach the phone; off only by the user's choice. */
   userAskNotifications: boolean;
+  /** Computer cleanup and Memory upkeep on this computer (contracts/upkeep.ts); null until decided. */
+  backgroundUpkeep: BackgroundUpkeepChoice | null;
 };
 
 export type LocalModelPreferencesSnapshot = Pick<
@@ -189,6 +192,7 @@ const DEFAULT_PREFERENCES: LocalPreferences = {
   chroniclePendingEnable: false,
   promptPresetSelections: {},
   userAskNotifications: true,
+  backgroundUpkeep: null,
 };
 
 /** "Chat only" under the old four-level settings (a ceiling of 1) carries over as off. */
@@ -351,6 +355,7 @@ const normalizeCurrentPreferences = (
     parsed.promptPresetSelections,
   ),
   userAskNotifications: normalizeUserAskNotifications(parsed),
+  backgroundUpkeep: backgroundUpkeepChoiceOf(parsed.backgroundUpkeep),
 });
 
 const normalizeStoredPreferences = (
@@ -1039,6 +1044,24 @@ export const setCompanionEnabled = (
   if (loadLocalPreferences(stellaDataDir).companionEnabled === enabled) return;
   updateLocalPreferences(stellaDataDir, { companionEnabled: enabled });
 };
+
+export const getBackgroundUpkeep = (stellaDataDir: string): BackgroundUpkeepChoice | null =>
+  loadLocalPreferences(stellaDataDir).backgroundUpkeep;
+
+/**
+ * Sets this computer's upkeep choice and returns the one now stored. `whenUndecided` writes only while nothing
+ * is decided yet ("ask" counts as undecided), so an answer is never overwritten by a question.
+ */
+export const setBackgroundUpkeep = (
+  stellaDataDir: string,
+  choice: BackgroundUpkeepChoice,
+  options: { whenUndecided?: boolean } = {},
+): BackgroundUpkeepChoice | null =>
+  updateLocalPreferences(stellaDataDir, (current) => {
+    if (current.backgroundUpkeep === choice) return null;
+    if (options.whenUndecided && (current.backgroundUpkeep === "on" || current.backgroundUpkeep === "off")) return null;
+    return { backgroundUpkeep: choice };
+  }).backgroundUpkeep;
 
 export const getUserAskNotifications = (stellaDataDir: string): boolean =>
   loadLocalPreferences(stellaDataDir).userAskNotifications;

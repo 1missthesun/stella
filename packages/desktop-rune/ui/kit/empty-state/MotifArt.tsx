@@ -19,7 +19,8 @@ export type EmptyStateMotif =
   | "preview"
   | "blank"
   | "changes"
-  | "meetings";
+  | "meetings"
+  | "tidy";
 
 const TAU = Math.PI * 2;
 const DEG = Math.PI / 180;
@@ -849,6 +850,110 @@ function ChangesBack(ctx: Ctx) {
   );
 }
 
+const smoothstep = (a: number, b: number, t: number) => {
+  const x = Math.min(1, Math.max(0, (t - a) / (b - a)));
+  return x * x * (3 - 2 * x);
+};
+
+/** How neat the tidy motif is over its loop: loose, settling into a neat stack, holding, then loosening again. */
+const tidyNeat = (t: number) => smoothstep(0.04, 0.28, t) * (1 - smoothstep(0.84, 1, t));
+
+const TIDY_PERIOD = 9;
+
+/** A card drifting from loose (offset by `dx, dy, dRot`) to its neat place and back, on the tidy loop. */
+function tidyLoop(s: number, dx: number, dy: number, dRotDeg: number): Loop {
+  return cachedLoop(`td:${s.toFixed(3)}:${dx}:${dy}:${dRotDeg}`, () =>
+    sampledRaw(TIDY_PERIOD, (t) => {
+      const loose = 1 - tidyNeat(t);
+      return { x: dx * s * loose, y: dy * s * loose, rotate: dRotDeg * DEG * loose };
+    }, 72),
+  );
+}
+
+/** A speck of clutter: there while things are loose, drifting off and fading as they settle. */
+function speckLoop(s: number, dx: number, dy: number): Loop {
+  return cachedLoop(`tds:${s.toFixed(3)}:${dx}:${dy}`, () =>
+    sampledRaw(TIDY_PERIOD, (t) => {
+      const neat = tidyNeat(t);
+      return { x: dx * s * neat, y: dy * s * neat, opacity: 1 - neat, scale: 1 - 0.5 * neat };
+    }, 72),
+  );
+}
+
+/** The sparkle: quiet while things are loose, brightening once they're neat. */
+function sparkleLoop(s: number): Loop {
+  return cachedLoop(`tdk:${s.toFixed(3)}`, () =>
+    sampledRaw(TIDY_PERIOD, (t) => {
+      const neat = tidyNeat((t + 0.94) % 1);
+      return { y: -2.5 * s * neat, scale: 0.86 + 0.14 * neat, opacity: 0.55 + 0.45 * neat };
+    }, 72),
+  );
+}
+
+const TIDY_SPECKS = [
+  { cx: -60, cy: -46, r: 2.4, dx: -7, dy: -5 },
+  { cx: -62, cy: 2, r: 1.8, dx: -8, dy: 3 },
+  { cx: 60, cy: -16, r: 2.2, dx: 8, dy: -2 },
+  { cx: 50, cy: 20, r: 1.6, dx: 6, dy: 5 },
+] as const;
+
+/** Background upkeep: loose notes settle into a neat stack while specks of clutter drift away. */
+function TidyBack(ctx: Ctx) {
+  const { art, s, p, live } = ctx;
+  const badge = 18 * s;
+  const sparkleSvg =
+    `${auroraSvgDef("es-tidy", true)}` +
+    `<path d="M12 4.2 C12.5 8.6 13.4 10.6 19.8 12 C13.4 13.4 12.5 15.4 12 19.8 C11.5 15.4 10.6 13.4 4.2 12 C10.6 10.6 11.5 8.6 12 4.2 Z" fill="url(#es-tidy)"/>`;
+  return (
+    <>
+      <Card ctx={ctx} cx={-13} cy={-17} w={52} h={62} r={8} rot={-7} loop={live ? tidyLoop(s, -11, 5, -9) : undefined}>
+        <col pad={7 * s} gap={4 * s}>
+          <Bar s={s} w={18} h={3.5} fill={p.lineSoft} />
+          <Bar s={s} w={34} fill={p.lineSoft} />
+          <Bar s={s} w={28} fill={p.lineSoft} />
+        </col>
+      </Card>
+      <Card ctx={ctx} cx={13} cy={-19} w={52} h={62} r={8} rot={6} loop={live ? tidyLoop(s, 12, 3, 10) : undefined}>
+        <col pad={7 * s} gap={4 * s}>
+          <Bar s={s} w={18} h={3.5} fill={p.lineSoft} />
+          <Bar s={s} w={32} fill={p.lineSoft} />
+          <Bar s={s} w={36} fill={p.lineSoft} />
+        </col>
+      </Card>
+      <Card ctx={ctx} cx={0} cy={-22} w={56} h={66} r={9} rot={0} loop={live ? tidyLoop(s, 3, -4, -5) : undefined}>
+        <col pad={7 * s} gap={4.5 * s}>
+          <Bar s={s} w={20} h={4} gradient={AURORA_DIAG} opacity={0.86} />
+          <box h={1 * s} />
+          <Bar s={s} w={40} fill={p.line} />
+          <Bar s={s} w={34} fill={p.line} />
+          <Bar s={s} w={38} fill={p.line} />
+        </col>
+      </Card>
+      {TIDY_SPECKS.map((speck, i) => (
+        <box
+          key={i}
+          absolute={{ left: art / 2 + (speck.cx - speck.r) * s, top: art / 2 + (speck.cy - speck.r) * s }}
+          w={speck.r * 2 * s}
+          h={speck.r * 2 * s}
+          radius={speck.r * s}
+          fill={p.tickMajor}
+          opacity={live ? undefined : 0}
+          loop={live ? speckLoop(s, speck.dx, speck.dy) : undefined}
+        />
+      ))}
+      <box
+        absolute={{ left: art / 2 + 36 * s - badge / 2, top: art / 2 - 50 * s - badge / 2 }}
+        w={badge}
+        h={badge}
+        center
+        loop={live ? sparkleLoop(s) : undefined}
+      >
+        <icon svg={sparkleSvg} name="es-v2/tidy-sparkle" view={24} size={badge} />
+      </box>
+    </>
+  );
+}
+
 /** Native Rune empty-state motif art around (back) or over (front) the Stella mark. */
 export function MotifArt({ id, motif, layer, art, live }: { id: string; motif: EmptyStateMotif; layer: "back" | "front"; art: number; live: boolean }) {
   const t = useTokens();
@@ -911,6 +1016,9 @@ export function MotifArt({ id, motif, layer, art, live }: { id: string; motif: E
         break;
       case "changes":
         content = ChangesBack(ctx);
+        break;
+      case "tidy":
+        content = TidyBack(ctx);
         break;
     }
   }

@@ -7,7 +7,7 @@ export { Segmented, type SegmentedItem, type SegmentedProps, type SegmentedSize 
 export { Dialog, DialogBody, DialogCloseButton, DialogDescription, DialogHeader, DialogTitle, ImageLightbox, Lightbox, Scrim, type DialogProps, type DialogSize } from "./Dialog";
 export { DropdownMenu, MenuCheckboxItem, MenuItem, MenuLabel, MenuRadioItem, MenuSeparator, Popover, PopoverHeader, Select, menuSurface, useMenuClose, type MenuTrigger, type SelectOption } from "./Menu";
 export { type EmptyStateMotif } from "./empty-state/MotifArt";
-export { Avatar, EmptyState, Keybind, MANROPE_CH, ManualCopyField, CoveredSurface, RetainedSurface, StellaMark, Tabs, WorkingDots, useRetainedSurfaceActive, useSurfaceCovered, type EmptyStateAction, type TabItem } from "./Misc";
+export { Avatar, EmptyState, MotifIllustration, Keybind, MANROPE_CH, ManualCopyField, CoveredSurface, RetainedSurface, StellaMark, Tabs, WorkingDots, useRetainedSurfaceActive, useSurfaceCovered, type EmptyStateAction, type TabItem } from "./Misc";
 export { Markdown, markdownStyle, codeAction as markdownCodeAction, useCodeActions, CHAT_TEXT, CHAT_TEXT_COMPACT, type ChatText } from "./Markdown";
 export { markdownHasTable, tableWidthStyle } from "./markdown-table-width";
 export { TABLE_ACTIONS, useTableActions } from "./table-actions";

@@ -17,9 +17,11 @@ import {
 import { CLIENT_MSG_ID_PATTERN, parseCloudTurnContext } from "@stella/contracts/turn-plane/turn-start";
 import {
   getAgentRuntimeEngine,
+  getBackgroundUpkeep,
   getModelOverride,
   getReasoningEffort,
   loadLocalPreferences,
+  setBackgroundUpkeep,
   updateLocalModelPreferences,
   conversationModelPatch,
 } from "@stella/node-shared/preferences/local-preferences.js";
@@ -58,7 +60,13 @@ import {
   HOST_DEVICE_SIGNING_METHOD,
 } from "../../host/device-signing-method.js";
 import type * as HostBus from "./host-bus.js";
-import { noteTaskStarted, type TaskStatusHere } from "../../kernel/upkeep/computer-cleanup.js";
+import {
+  heldCleanupConversation,
+  noteTaskStarted,
+  resumeHeldCleanup,
+  type CleanupHost,
+  type TaskStatusHere,
+} from "../../kernel/upkeep/computer-cleanup.js";
 import type { OpenSession } from "./sessions.js";
 import { tokenSubject } from "../../kernel/runner/backend-session.js";
 
@@ -602,39 +610,50 @@ const UPKEEP_STATUS: Record<PiChatAgent["status"], TaskStatusHere> = {
   error: "finished",
 };
 
+const cleanupHost = (session: OpenSession, hostBus: HostBus.Interface, conversationId: string): CleanupHost => {
+  const dataDir = session.config.get().stellaDataDirPath;
+  return {
+    dataDir,
+    conversationId,
+    now: () => Date.now(),
+    choice: () => getBackgroundUpkeep(dataDir),
+    setChoiceWhenUndecided: (choice) => setBackgroundUpkeep(dataDir, choice, { whenUndecided: true }),
+    asked: () => hostBus.notify(NOTIFICATION_NAMES.UPKEEP_CHOICE_CHANGED),
+    ownPlanProblem: async () => await (await piChatsFor(session, hostBus)).ownPlanProblem(),
+    taskStatuses: async (threadIds) => {
+      const chats = await piChatsFor(session, hostBus);
+      const { agents } = await chats.agents(conversationId);
+      const statuses = new Map<string, TaskStatusHere>(
+        agents.map((task) => [task.threadId, task.waitingFor ? "waiting" : UPKEEP_STATUS[task.status]] as const),
+      );
+      for (const threadId of threadIds) {
+        if (statuses.has(threadId)) continue;
+        const here = await chats.agentStatus(threadId).catch(() => undefined);
+        if (here) statuses.set(threadId, here.status === "running" || here.status === "waiting" ? here.status : "finished");
+      }
+      return statuses;
+    },
+    start: async (brief) =>
+      await (await piChatsFor(session, hostBus)).startAgent(conversationId, {
+        key: `upkeep:cleanup:${crypto.randomUUID()}`,
+        ...brief,
+        ownPlan: true,
+      }),
+    log: (event, data) => console.info(`[${event}]`, data ?? {}),
+  };
+};
+
 const computerCleanupAfter = (
   session: OpenSession,
   hostBus: HostBus.Interface,
   agent: { conversationId: string; description: string },
-): Promise<void> =>
-  noteTaskStarted(
-    {
-      dataDir: session.config.get().stellaDataDirPath,
-      now: () => Date.now(),
-      ownPlanProblem: async () => await (await piChatsFor(session, hostBus)).ownPlanProblem(),
-      taskStatuses: async (threadIds) => {
-        const chats = await piChatsFor(session, hostBus);
-        const { agents } = await chats.agents(agent.conversationId);
-        const statuses = new Map<string, TaskStatusHere>(
-          agents.map((task) => [task.threadId, task.waitingFor ? "waiting" : UPKEEP_STATUS[task.status]] as const),
-        );
-        for (const threadId of threadIds) {
-          if (statuses.has(threadId)) continue;
-          const here = await chats.agentStatus(threadId).catch(() => undefined);
-          if (here) statuses.set(threadId, here.status === "running" || here.status === "waiting" ? here.status : "finished");
-        }
-        return statuses;
-      },
-      start: async (brief) =>
-        await (await piChatsFor(session, hostBus)).startAgent(agent.conversationId, {
-          key: `upkeep:cleanup:${crypto.randomUUID()}`,
-          ...brief,
-          ownPlan: true,
-        }),
-      log: (event, data) => console.info(`[${event}]`, data ?? {}),
-    },
-    agent,
-  );
+): Promise<void> => noteTaskStarted(cleanupHost(session, hostBus, agent.conversationId), agent);
+
+/** The upkeep choice changed on this computer: start or let go of a cleanup held for it. */
+export const resumeComputerCleanup = async (session: OpenSession, hostBus: HostBus.Interface): Promise<void> => {
+  const conversationId = heldCleanupConversation(session.config.get().stellaDataDirPath);
+  if (conversationId) await resumeHeldCleanup(cleanupHost(session, hostBus, conversationId));
+};
 
 export const piChatsFor = (
   session: OpenSession,

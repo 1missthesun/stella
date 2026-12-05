@@ -7,10 +7,15 @@ import {
   type PreferredBrowser,
   type SupportAccessEntry,
 } from "@stella/contracts/backend/preferences";
+import {
+  BACKGROUND_UPKEEP_PREFERENCE_KEY,
+  backgroundUpkeepChoiceOf,
+} from "@stella/contracts/upkeep";
 import { boolean, empty, literal, object, optional } from "../args.js";
 import { RpcError } from "../errors.js";
 import { enforceOwnerRateLimit } from "../rate-limit.js";
 import type { OwnerContext, OwnerDbReader, OwnerDomain } from "../registry.js";
+import { wakeMemoryUpkeep } from "./memory-upkeep.js";
 
 const LOCALE_KEY = "locale";
 const PREFERRED_BROWSER_KEY = "preferred_browser";
@@ -87,6 +92,7 @@ const readPreferences = (db: OwnerDbReader, emotesAvailable = false): Preference
     supportAccessUntil:
       Number.isSafeInteger(untilRaw) && untilRaw > Date.now() ? untilRaw : null,
     supportAccessLog,
+    backgroundUpkeep: backgroundUpkeepChoiceOf(values.get(BACKGROUND_UPKEEP_PREFERENCE_KEY)),
   };
 };
 
@@ -161,6 +167,7 @@ const setPreferences = (
   let telemetryEnabled = current.telemetryEnabled;
   let telemetrySet = current.telemetrySet;
   let emotesEnabled = current.emotesEnabled;
+  let backgroundUpkeep = current.backgroundUpkeep ?? null;
   if (args.locale !== undefined && args.locale !== current.locale) {
     write(LOCALE_KEY, args.locale);
     locale = args.locale;
@@ -182,6 +189,13 @@ const setPreferences = (
     emotesEnabled = args.emotesEnabled;
     changed = true;
   }
+  if (args.backgroundUpkeep !== undefined && args.backgroundUpkeep !== current.backgroundUpkeep) {
+    write(BACKGROUND_UPKEEP_PREFERENCE_KEY, args.backgroundUpkeep);
+    backgroundUpkeep = args.backgroundUpkeep;
+    changed = true;
+    // A memory tidy held for the question (or turned off) runs now rather than after the next memory change.
+    if (args.backgroundUpkeep === "on") wakeMemoryUpkeep(ctx);
+  }
   if (!changed) return current;
   return {
     ...current,
@@ -190,6 +204,7 @@ const setPreferences = (
     telemetryEnabled,
     telemetrySet,
     emotesEnabled,
+    backgroundUpkeep,
   };
 };
 
@@ -211,6 +226,7 @@ export const preferencesDomain = {
         preferredBrowser: optional(literal(...PREFERRED_BROWSERS)),
         telemetryEnabled: optional(boolean()),
         emotesEnabled: optional(boolean()),
+        backgroundUpkeep: optional(literal("on", "off")),
       }),
       handler: (ctx: OwnerContext, args: PreferenceCalls["preferences.set"]["args"]) =>
         setPreferences(ctx, args),

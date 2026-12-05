@@ -1217,6 +1217,12 @@
       "body": "Stuur anonieme gebruikstellingen en diagnostiek om Stella te verbeteren. Nooit je berichten of bestanden. Je kunt dit wijzigen in Instellingen.",
       "decline": "Niet delen",
       "title": "Gebruiksgegevens delen?"
+    },
+    "upkeepOptIn": {
+      "body": "Ze wist tijdelijke bestanden van afgeronde taken en houdt haar geheugennotities overzichtelijk. Je kunt dit wijzigen in Instellingen › Privacy.",
+      "notNow": "Niet nu",
+      "title": "Mag Stella automatisch opruimen?",
+      "turnOn": "Inschakelen"
     }
   },
   "mobile": {
@@ -2458,6 +2464,11 @@
     "memory": {
       "description": "Gebruik opgeslagen herinneringen in antwoorden. Uitzetten verwijdert ze niet.",
       "title": "Geheugen"
+    },
+    "upkeep": {
+      "description": "Wist tijdelijke bestanden van afgeronde taken en houdt de geheugennotities van Stella overzichtelijk.",
+      "error": "Kan deze instelling niet opslaan.",
+      "title": "Opruimen op de achtergrond"
     },
     "modelPicker": {
       "accountKey": "Account",

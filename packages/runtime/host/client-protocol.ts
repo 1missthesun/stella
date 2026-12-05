@@ -72,6 +72,7 @@ export const RUNTIME_HOST_CALLS = [
   "runHeartbeat",
   "listConversationEvents",
   "killAllShells",
+  "resumeUpkeep",
   "googleWorkspaceGetAuthStatus",
   "googleWorkspaceConnect",
   "googleWorkspaceDisconnect",

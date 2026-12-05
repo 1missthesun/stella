@@ -1,6 +1,13 @@
 // Built-in memory upkeep: after enough memory changed (wherever it was written: a computer's sync or the cloud),
 // and no sooner than once a day, Stella tidies the account's memory in one quiet task on the user's own plan.
-import { MEMORY_UPKEEP_DESCRIPTION, UPKEEP_MODELS, UPKEEP_REASONING } from "@stella/contracts/upkeep";
+import {
+  BACKGROUND_UPKEEP_PREFERENCE_KEY,
+  backgroundUpkeepChoiceOf,
+  MEMORY_UPKEEP_DESCRIPTION,
+  UPKEEP_MODELS,
+  UPKEEP_REASONING,
+  type BackgroundUpkeepChoice,
+} from "@stella/contracts/upkeep";
 import type { CloudExecutionSelection } from "@stella/contracts/agent-engine";
 import { fitChatGptModel } from "@stella/contracts/engine-model-catalog";
 import type { MemoryFileInfo } from "@stella/node-shared/memory/memory-client.js";
@@ -173,6 +180,38 @@ export const noteMemoryActivity = (ctx: Pick<OwnerContext, "db" | "jobs" | "now"
   ctx.jobs.schedule(MEMORY_UPKEEP_JOB, at, {}, { id: JOB_ID });
 };
 
+/** Turned on: look at memory in a minute, so a tidy held for the question runs without waiting for new memory activity. */
+export const wakeMemoryUpkeep = (ctx: Pick<OwnerContext, "db" | "jobs" | "now">): void => {
+  const row = readRow(ctx);
+  if (row.pending_job !== null) return;
+  const at = ctx.now + 60_000;
+  if (row.check_at !== null && row.check_at > ctx.now && row.check_at <= at) return;
+  writeRow(ctx, { ...row, check_at: at });
+  ctx.jobs.schedule(MEMORY_UPKEEP_JOB, at, {}, { id: JOB_ID });
+};
+
+/**
+ * The account's choice (contracts/upkeep.ts). The first tidy that would start for an account that hasn't decided waits
+ * as "ask" for the user's answer; an account whose memory was tidied before the question existed counts as on.
+ */
+const upkeepChoice = (ctx: Pick<OwnerContext, "db" | "now">, ranBefore: boolean): BackgroundUpkeepChoice => {
+  const stored = backgroundUpkeepChoiceOf(
+    ctx.db.one<{ value: string }>("SELECT value FROM preferences WHERE key = ?", BACKGROUND_UPKEEP_PREFERENCE_KEY)?.value,
+  );
+  if (stored) return stored;
+  const choice = ranBefore ? "on" : "ask";
+  ctx.db.run(
+    `INSERT INTO preferences (key, value, updated_at) VALUES (?, ?, ?)
+     ON CONFLICT (key) DO NOTHING`,
+    BACKGROUND_UPKEEP_PREFERENCE_KEY,
+    choice,
+    ctx.now,
+  );
+  return backgroundUpkeepChoiceOf(
+    ctx.db.one<{ value: string }>("SELECT value FROM preferences WHERE key = ?", BACKGROUND_UPKEEP_PREFERENCE_KEY)?.value,
+  ) ?? choice;
+};
+
 const baselineOf = (files: readonly MemoryFileInfo[]): Baseline =>
   Object.fromEntries(files.map((file) => [file.path, { sha: file.sha, size: file.size }]));
 
@@ -273,6 +312,13 @@ export const runMemoryUpkeepCheck = async (
   if (!conversationId || "skipped" in place) {
     writeRow(ctx, row);
     log("memory_upkeep_skipped", { owner, changed, reason: "skipped" in place ? place.skipped : "no_chat" });
+    return;
+  }
+  // Held, not dropped: the baseline stays, so turning it on (preferences.set wakes this check) tidies these changes.
+  const choice = upkeepChoice(ctx, row.ran_at !== null);
+  if (choice !== "on") {
+    writeRow(ctx, row);
+    log("memory_upkeep_skipped", { owner, changed, reason: choice === "ask" ? "waiting_for_choice" : "turned_off" });
     return;
   }
   const clientMsgId = `${UPKEEP_JOB_PREFIX}${crypto.randomUUID()}`;

@@ -18,7 +18,7 @@ import { deliverAppServiceProgress, resolveLlmOAuthApiKeyInRuntime, } from "../s
 import { getLocalLlmCredential, listLocalLlmCredentials, } from "@stella/node-shared/storage/llm-credentials";
 import { getLocalLlmOAuthApiKey, listLocalLlmOAuthCredentials, } from "@stella/node-shared/storage/llm-oauth-credentials";
 import { getChatGptAccessToken, hasUsableChatGptProfile, } from "@stella/node-shared/storage/chatgpt-profiles";
-import { displayUpdate, executionRemoteRequest, executionTargetSet, piChatEvents } from "../api/events.js";
+import { displayUpdate, executionRemoteRequest, executionTargetSet, piChatEvents, upkeepChoiceChanged } from "../api/events.js";
 export const loadStellaDeviceIdentity = async (context) => {
     const { state } = context;
     const stellaDataDirPath = state.stellaDataDirPath;
@@ -293,6 +293,8 @@ const clearHostRunnerSubscriptions = (context) => {
     state.piChatEventsUnsubscribe = null;
     state.scheduleUpdateUnsubscribe?.();
     state.scheduleUpdateUnsubscribe = null;
+    state.upkeepChoiceUnsubscribe?.();
+    state.upkeepChoiceUnsubscribe = null;
 };
 /**
  * Whether this computer keeps chats in the cloud (Settings: chat storage), from the window's saved state. A fresh main
@@ -348,6 +350,9 @@ const connectHostRunner = async (context) => {
     });
     state.piChatEventsUnsubscribe = runner.onPiChatEvents((payload) => {
         piChatEvents.broadcast(getAllWindows(context), payload);
+    });
+    state.upkeepChoiceUnsubscribe = runner.onUpkeepChoiceChanged(() => {
+        upkeepChoiceChanged.broadcast(getAllWindows(context));
     });
     const logger = getMainLogger();
     const connectBeganAt = Math.round(process.uptime() * 1000);

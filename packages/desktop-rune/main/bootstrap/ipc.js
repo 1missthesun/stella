@@ -40,6 +40,8 @@ import { createExternalOpenerApi } from "../api/external-opener.js";
 import { createUiApi } from "../api/ui.js";
 import { createChatAlertApi } from "../api/chat-alert.js";
 import { createAnonymousCountsApi } from "../api/anonymous-counts.js";
+import { createUpkeepApi } from "../api/upkeep.js";
+import { upkeepChoiceChanged } from "../api/events.js";
 import { createUiStateKvApi } from "../api/ui-state.js";
 import { createVoiceApi } from "../api/voice.js";
 import { createDictationApi } from "../api/dictation.js";
@@ -824,6 +826,11 @@ export const registerBootstrapIpcHandlers = (context, resetFlows) => {
         theme: themeApi,
         ui: uiApi,
         uiState: uiStateKv.api,
+        upkeep: createUpkeepApi({
+            getStellaDataDir: lifecycle.getStellaDataDir,
+            getRunner: lifecycle.getRunner,
+            changed: () => upkeepChoiceChanged.broadcast(getAllWindows(context)),
+        }),
         voice: voice.api,
         wakeWord: createWakeWordApi({
             getStellaDataDir: lifecycle.getStellaDataDir,

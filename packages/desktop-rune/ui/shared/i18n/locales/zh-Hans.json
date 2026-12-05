@@ -1207,6 +1207,12 @@
       "body": "发送匿名使用计数和诊断信息，帮助改进 Stella。绝不包含你的消息或文件。你可以在设置中更改。",
       "decline": "不共享",
       "title": "共享使用数据？"
+    },
+    "upkeepOptIn": {
+      "body": "她会清理已完成任务留下的临时文件，并让记忆笔记保持有序。你可以在“设置 › 隐私”中更改。",
+      "notNow": "暂不",
+      "title": "让 Stella 自动整理吗？",
+      "turnOn": "开启"
     }
   },
   "mobile": {
@@ -2448,6 +2454,11 @@
     "memory": {
       "description": "在回复中使用已保存的记忆。关闭不会删除它们。",
       "title": "记忆"
+    },
+    "upkeep": {
+      "description": "清理已完成任务留下的临时文件，并让 Stella 的记忆笔记保持有序。",
+      "error": "无法保存此设置。",
+      "title": "后台整理"
     },
     "modelPicker": {
       "accountKey": "账户",

@@ -206,6 +206,7 @@ const MARK_SPOT: Partial<Record<EmptyStateMotif, [number, number]>> = {
   blank: [17, 16],
   changes: [17, 16],
   trash: [0, 6],
+  tidy: [0, 17],
 };
 
 function makeMarkSweep(art: number): Loop {
@@ -241,6 +242,55 @@ const EMPTY_DETAIL_TEXT = look(fontSize.xs, 500, { lh: 1.6 });
 const EMPTY_BODY_COMPACT = look(fontSize.sm, font.sansWeight, { lh: 1.45 });
 const EMPTY_BODY_REGULAR = look(fontSize.base, font.sansWeight, { lh: 1.45 });
 
+/** An empty state's art: native GPU motif art around the live Stella mark (140pt, or 96pt compact). */
+export function MotifIllustration({
+  id,
+  motif,
+  size = "regular",
+  live = true,
+  searching = false,
+}: {
+  id: string;
+  motif: EmptyStateMotif;
+  size?: "regular" | "compact";
+  live?: boolean;
+  searching?: boolean;
+}) {
+  const t = useTokens();
+  // Motion runs only when the surface is actually on screen and Reduce motion allows it:
+  // hidden retained tabs, covered surfaces, minimized windows, and reduced-motion users pay zero frames.
+  const shown = useRetainedSurfaceActive();
+  const covered = useSurfaceCovered();
+  const windowVisible = useDocumentVisible();
+  const reducedMotion = useReducedMotion();
+  const animate = live && shown && !covered && windowVisible && !reducedMotion;
+  const compact = size === "compact";
+  const art = compact ? 96 : 140;
+  const mark = Math.round((compact ? 38 : 54) * (motif === "search" ? 0.78 : 1));
+  const spot = MARK_SPOT[motif] ?? [0, 0];
+  const markLoop = useMemo(() => {
+    if (!animate) return undefined;
+    if (motif === "search") return makeMarkSweep(art);
+    if (motif === "trash") return makeMarkPeek(art);
+    return undefined;
+  }, [animate, art, motif]);
+  return (
+    <box w={art} h={art} shrink={false} inert>
+      <MotifArt id={`${id}-back`} motif={motif} layer="back" art={art} live={animate} />
+      <box
+        absolute={{ left: (art * spot[0]) / 100, top: (art * spot[1]) / 100 }}
+        w={art}
+        h={art}
+        center
+        loop={markLoop}
+      >
+        <StellaCharacter size={mark} state={searching ? "searching" : "idle"} eyeColor={t.c.surfaceBase} paused={!animate} />
+      </box>
+      <MotifArt id={`${id}-front`} motif={motif} layer="front" art={art} live={animate} />
+    </box>
+  );
+}
+
 /** Rune's `EmptyState`: native GPU motif art around the live Stella mark, then concise copy and optional actions. */
 export function EmptyState({
   id = "empty-state",
@@ -266,24 +316,9 @@ export function EmptyState({
   searching?: boolean;
 }) {
   const t = useTokens();
-  // Motion runs only when the surface is actually on screen and Reduce motion allows it:
-  // hidden retained tabs, covered surfaces, minimized windows, and reduced-motion users pay zero frames.
-  const shown = useRetainedSurfaceActive();
-  const covered = useSurfaceCovered();
-  const windowVisible = useDocumentVisible();
   const reducedMotion = useReducedMotion();
-  const animate = live && shown && !covered && windowVisible && !reducedMotion;
   const compact = size === "compact";
-  const art = compact ? 96 : 140;
-  const mark = Math.round((compact ? 38 : 54) * (motif === "search" ? 0.78 : 1));
-  const spot = MARK_SPOT[motif] ?? [0, 0];
   const detailFill = derive(t, "empty-detail", (t) => mixOklch(t.c.foreground, 5, "transparent"));
-  const markLoop = useMemo(() => {
-    if (!animate) return undefined;
-    if (motif === "search") return makeMarkSweep(art);
-    if (motif === "trash") return makeMarkPeek(art);
-    return undefined;
-  }, [animate, art, motif]);
   return (
     <col
       id={id}
@@ -297,19 +332,7 @@ export function EmptyState({
       pb={compact ? 22 : 36}
       enter={reducedMotion ? "none" : EMPTY_ENTER}
     >
-      <box w={art} h={art} shrink={false} inert>
-        <MotifArt id={`${id}-back`} motif={motif} layer="back" art={art} live={animate} />
-        <box
-          absolute={{ left: (art * spot[0]) / 100, top: (art * spot[1]) / 100 }}
-          w={art}
-          h={art}
-          center
-          loop={markLoop}
-        >
-          <StellaCharacter size={mark} state={searching ? "searching" : "idle"} eyeColor={t.c.surfaceBase} paused={!animate} />
-        </box>
-        <MotifArt id={`${id}-front`} motif={motif} layer="front" art={art} live={animate} />
-      </box>
+      <MotifIllustration id={id} motif={motif} size={size} live={live} searching={searching} />
       <col align="center" gap={compact ? 4 : 6} maxW="100%" mt={compact ? 10 : 16}>
         <text {...(compact ? EMPTY_TITLE_COMPACT : EMPTY_TITLE_REGULAR)} color={t.c.textStrong} textAlign="center" balance>
           {title}

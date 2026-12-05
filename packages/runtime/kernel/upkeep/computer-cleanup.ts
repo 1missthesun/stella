@@ -1,4 +1,8 @@
-import { COMPUTER_CLEANUP_DESCRIPTION, MEMORY_UPKEEP_DESCRIPTION } from "@stella/contracts/upkeep";
+import {
+  COMPUTER_CLEANUP_DESCRIPTION,
+  MEMORY_UPKEEP_DESCRIPTION,
+  type BackgroundUpkeepChoice,
+} from "@stella/contracts/upkeep";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 
@@ -16,14 +20,30 @@ const LISTED_TASKS = 40;
 const LISTED_PIDS = 20;
 const CHILDREN_LOOKED_AT = 400;
 
-type CleanupState = { tasks: number; ranAt: number | null; refusedAt: number | null };
+/**
+ * `heldFor`: the conversation a cleanup waits in for the user's answer to the upkeep question. `asked`: the
+ * question's arrival was looked at, so a computer that cleaned up before it (`ranAt` then) counts as turned on once.
+ */
+type CleanupState = {
+  tasks: number;
+  ranAt: number | null;
+  refusedAt: number | null;
+  heldFor: string | null;
+  asked: boolean;
+};
 
 const statePath = (dataDir: string) => path.join(dataDir, "state", "upkeep", "computer-cleanup.json");
 
 const readState = (dataDir: string): CleanupState => {
   const value = readPrivateJsonValueSync(statePath(dataDir), "computer cleanup state") as Partial<CleanupState> | undefined;
   const number = (field: unknown) => (typeof field === "number" && Number.isFinite(field) ? field : null);
-  return { tasks: number(value?.tasks) ?? 0, ranAt: number(value?.ranAt), refusedAt: number(value?.refusedAt) };
+  return {
+    tasks: number(value?.tasks) ?? 0,
+    ranAt: number(value?.ranAt),
+    refusedAt: number(value?.refusedAt),
+    heldFor: typeof value?.heldFor === "string" && value.heldFor ? value.heldFor : null,
+    asked: value?.asked === true,
+  };
 };
 
 const writeState = (dataDir: string, state: CleanupState) =>
@@ -33,7 +53,15 @@ export type TaskStatusHere = "running" | "waiting" | "finished";
 
 export type CleanupHost = {
   dataDir: string;
+  /** The conversation the cleanup task starts in. */
+  conversationId: string;
   now(): number;
+  /** This computer's upkeep choice (contracts/upkeep.ts). */
+  choice(): BackgroundUpkeepChoice | null;
+  /** Writes the choice only while nothing is decided; returns the choice now stored. */
+  setChoiceWhenUndecided(choice: BackgroundUpkeepChoice): BackgroundUpkeepChoice | null;
+  /** The question is waiting: tell the app, which asks the user. */
+  asked(): void;
   /** Why Stella isn't on the user's own plan here (no upkeep then), or undefined. */
   ownPlanProblem(): Promise<string | undefined>;
   /** What this computer's own records say of its tasks, these among them, by thread id. */
@@ -57,31 +85,74 @@ export const noteTaskStarted = (host: CleanupHost, task: { description: string }
   return next;
 };
 
+/** The conversation a cleanup waits in for the user's answer, if one does. */
+export const heldCleanupConversation = (dataDir: string): string | null => readState(dataDir).heldFor;
+
+/**
+ * The user answered the upkeep question (or changed it in Settings): a cleanup held for it starts now when the
+ * answer is on, and is let go when it is off.
+ */
+export const resumeHeldCleanup = (host: CleanupHost): Promise<void> => {
+  const next = queue.then(async () => {
+    const state = readState(host.dataDir);
+    if (!state.heldFor) return;
+    const choice = host.choice();
+    if (choice === "on") return await clean(host, state);
+    if (choice === "off") writeState(host.dataDir, { ...state, heldFor: null });
+  }).catch((error: unknown) =>
+    host.log("upkeep.cleanup_failed", { message: error instanceof Error ? error.message : String(error) }),
+  );
+  queue = next;
+  return next;
+};
+
 const countAndMaybeClean = async (host: CleanupHost, task: { description: string }): Promise<void> => {
   if (task.description === COMPUTER_CLEANUP_DESCRIPTION || task.description === MEMORY_UPKEEP_DESCRIPTION) return;
   const now = host.now();
   const state = readState(host.dataDir);
   state.tasks += 1;
+  if (!state.asked) {
+    // Cleanups ran here before Stella asked about them: this computer already had them on.
+    if (state.ranAt !== null) host.setChoiceWhenUndecided("on");
+    state.asked = true;
+  }
   const due =
     state.tasks >= CLEANUP_EVERY_TASKS &&
     (state.ranAt === null || now - state.ranAt >= CLEANUP_COOLDOWN_MS) &&
     (state.refusedAt === null || now - state.refusedAt >= REFUSED_RETRY_MS);
   writeState(host.dataDir, state);
   if (!due) return;
+  await clean(host, state);
+};
+
+const clean = async (host: CleanupHost, state: CleanupState): Promise<void> => {
+  const now = host.now();
+  const choice = host.choice();
+  // Off, or already waiting for the answer: nothing to look at until it changes.
+  if (choice === "off" || choice === "ask") return;
   const problem = await host.ownPlanProblem();
   if (problem) {
     writeState(host.dataDir, { ...state, refusedAt: now });
     host.log("upkeep.cleanup_skipped", { tasks: state.tasks, reason: problem });
     return;
   }
-  writeState(host.dataDir, { tasks: 0, ranAt: now, refusedAt: null });
   const [folders, processes] = await Promise.all([staleScratch(host.dataDir, now), leftoverTaskProcesses(host.dataDir)]);
   const statuses = await host.taskStatuses([...new Set([...processes.keys(), ...folders.map((folder) => folder.name)])]);
   const leftovers = [...processes].filter(([owner]) => statuses.get(owner) !== "running" && statuses.get(owner) !== "waiting");
+  const cleaned: CleanupState = { tasks: 0, ranAt: now, refusedAt: null, heldFor: null, asked: true };
   if (folders.length === 0 && leftovers.length === 0) {
+    writeState(host.dataDir, cleaned);
     host.log("upkeep.cleanup_nothing", { tasks: state.tasks });
     return;
   }
+  // The first cleanup that would start before the user decided waits for their answer instead, asked once.
+  if (choice === null && host.setChoiceWhenUndecided("ask") !== "on") {
+    writeState(host.dataDir, { ...state, heldFor: host.conversationId });
+    host.asked();
+    host.log("upkeep.cleanup_held", { tasks: state.tasks, folders: folders.length, taskProcesses: leftovers.length });
+    return;
+  }
+  writeState(host.dataDir, cleaned);
   const { threadId } = await host.start({
     description: COMPUTER_CLEANUP_DESCRIPTION,
     prompt: cleanupBrief({ dataDir: host.dataDir, tasks: state.tasks, folders, leftovers, statuses }),

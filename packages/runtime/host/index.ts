@@ -2540,6 +2540,14 @@ export class StellaRuntimeHost {
       { ensureWorker: false, recordActivity: true },
     );
   }
+  /** The upkeep choice changed: a cleanup held for the question starts or is let go (kernel/upkeep/computer-cleanup.ts). */
+  async resumeUpkeep() {
+    return await this.requestWorker(
+      METHOD_NAMES.INTERNAL_WORKER_UPKEEP_RESUME,
+      undefined,
+      { ensureWorker: false, recordActivity: false },
+    );
+  }
   ensureScheduler() {
     if (!this.schedulerService) {
       throw createRuntimeUnavailableError("Local scheduler is not available.");
@@ -3194,6 +3202,12 @@ export class StellaRuntimeHost {
       (params) => {
         const payload = params;
         this.events.emit("local-chat-updated", payload);
+      },
+    );
+    peer.registerNotificationHandler(
+      NOTIFICATION_NAMES.UPKEEP_CHOICE_CHANGED,
+      () => {
+        this.events.emit("upkeep-choice-changed", undefined);
       },
     );
     peer.registerNotificationHandler(

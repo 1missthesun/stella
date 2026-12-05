@@ -1217,6 +1217,12 @@
       "body": "Send anonyme brugstællinger og diagnosticering for at hjælpe med at forbedre Stella. Aldrig dine beskeder eller filer. Du kan ændre det i Indstillinger.",
       "decline": "Del ikke",
       "title": "Del brugsdata?"
+    },
+    "upkeepOptIn": {
+      "body": "Hun fjerner midlertidige filer fra færdige opgaver og holder sine hukommelsesnoter organiseret. Du kan ændre det i Indstillinger › Privatliv.",
+      "notNow": "Ikke nu",
+      "title": "Skal Stella rydde op automatisk?",
+      "turnOn": "Slå til"
     }
   },
   "mobile": {
@@ -2458,6 +2464,11 @@
     "memory": {
       "description": "Brug gemte minder i svar. Slås det fra, slettes de ikke.",
       "title": "Hukommelse"
+    },
+    "upkeep": {
+      "description": "Fjerner midlertidige filer fra færdige opgaver og holder Stellas hukommelsesnoter organiseret.",
+      "error": "Indstillingen kunne ikke gemmes.",
+      "title": "Ryd op i baggrunden"
     },
     "modelPicker": {
       "accountKey": "Konto",

@@ -115,6 +115,8 @@ export const METHOD_NAMES = {
     "internal.worker.voice.orchestratorConfig",
   INTERNAL_WORKER_VOICE_EXECUTE_TOOL: "internal.worker.voice.executeTool",
   INTERNAL_WORKER_KILL_ALL_SHELLS: "internal.worker.killAllShells",
+  /** The upkeep choice changed on this computer: start or let go of a cleanup held for it. */
+  INTERNAL_WORKER_UPKEEP_RESUME: "internal.worker.upkeep.resume",
   INTERNAL_WORKER_MCP_DEVICE_REQUEST: "internal.worker.mcp.deviceRequest",
   INTERNAL_WORKER_LOCAL_CHAT_GET_OR_CREATE_DEFAULT:
     "internal.worker.localChat.getOrCreateDefaultConversationId",
@@ -155,6 +157,8 @@ export const NOTIFICATION_NAMES = {
   SCHEDULE_UPDATED: "schedule.updated",
   MODEL_CATALOG_UPDATED: "modelCatalog.updated",
   ONE_SHOT_DELTA: "oneShot.delta",
+  /** A cleanup is waiting for the user's answer to the upkeep question (contracts/upkeep.ts). */
+  UPKEEP_CHOICE_CHANGED: "upkeep.choiceChanged",
 } as const;
 
 /** The values of Node's `process.platform`, spelled out so browser builds need no Node types. */

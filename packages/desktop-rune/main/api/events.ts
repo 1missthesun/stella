@@ -78,6 +78,8 @@ export const preferencesWakeWordActionChanged = uiEvent<WakeWordAction>("prefere
 export const preferencesModelsUpdated = uiEvent<RuntimeModelCatalogSnapshot>("preferencesModelsUpdated");
 export const preferencesLocalModelsChanged = uiEvent<void>("preferencesLocalModelsChanged");
 export const telemetryOptInChanged = uiEvent<void>("telemetryOptInChanged");
+/** This computer's upkeep choice changed, or a cleanup is waiting for the question (contracts/upkeep.ts). */
+export const upkeepChoiceChanged = uiEvent<void>("upkeepChoiceChanged");
 export const claudeAccountsChanged = uiEvent<void>("claudeAccountsChanged");
 export const antigravitySignInProgress = uiEvent<AntigravitySignInProgress>("antigravitySignInProgress");
 export const claudeAccountsInstallProgress = uiEvent<ClaudeCliInstallProgress>("claudeAccountsInstallProgress");

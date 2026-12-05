@@ -1217,6 +1217,12 @@
       "body": "Skicka anonyma användningsräkningar och diagnostik för att hjälpa till att förbättra Stella. Aldrig dina meddelanden eller filer. Du kan ändra detta i Inställningar.",
       "decline": "Dela inte",
       "title": "Dela användningsdata?"
+    },
+    "upkeepOptIn": {
+      "body": "Hon rensar tillfälliga filer från avslutade uppgifter och håller sina minnesanteckningar ordnade. Du kan ändra det i Inställningar › Integritet.",
+      "notNow": "Inte nu",
+      "title": "Ska Stella städa automatiskt?",
+      "turnOn": "Slå på"
     }
   },
   "mobile": {
@@ -2458,6 +2464,11 @@
     "memory": {
       "description": "Använd sparade minnen i svar. Att stänga av raderar dem inte.",
       "title": "Minne"
+    },
+    "upkeep": {
+      "description": "Rensar tillfälliga filer från avslutade uppgifter och håller Stellas minnesanteckningar ordnade.",
+      "error": "Det gick inte att spara inställningen.",
+      "title": "Städa i bakgrunden"
     },
     "modelPicker": {
       "accountKey": "Konto",

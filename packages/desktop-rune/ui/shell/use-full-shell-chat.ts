@@ -165,6 +165,8 @@ export function useFullShellChat({
   const { chatContext, setChatContext, selectedText, setSelectedText } =
     useCapturedChatContext();
   useShowStellaRecordings();
+  const composerContextRef = useRef({ chatContext, selectedText });
+  composerContextRef.current = { chatContext, selectedText };
   const activeConversationIdRef = useRef(activeConversationId);
   activeConversationIdRef.current = activeConversationId;
   // Null at first, so the open chat's kept draft comes back when Stella starts.
@@ -192,6 +194,16 @@ export function useFullShellChat({
       (isSignedOutScope(previousAccountScope) ||
         (previousAccountScope === accountScope && signedInFromSignedOutRef.current === accountScope));
     signedInFromSignedOutRef.current = keepDraft && previousAccountScope !== accountScope ? accountScope : null;
+    // The same account's chats in another place (a phone moving between its account and a paired
+    // computer, a computer turning sync on or off) is a switch of chats, not of person: the open
+    // chat's draft is kept under it and every chat's kept draft stays, for the next chat to restore
+    // only its own.
+    const keptDrafts = !keepDraft && previousAccountScope === accountScope ? composerTabMemory.entries() : null;
+    const leaving = previousComposerConversationIdRef.current;
+    const leavingDraft = { message: composerMessageStore.getSnapshot(), ...composerContextRef.current };
+    if (keptDrafts && leaving && (leavingDraft.message || leavingDraft.selectedText || leavingDraft.chatContext)) {
+      keptDrafts.push([leaving, leavingDraft]);
+    }
     discardViewState();
     composerOwner.set(scope);
     closeOpenItems();
@@ -202,6 +214,7 @@ export function useFullShellChat({
       });
     }
     composerTabMemory.clear();
+    for (const [conversationId, memory] of keptDrafts ?? []) composerTabMemory.set(conversationId, memory);
     previousComposerConversationIdRef.current = null;
     if (keepDraft) return;
     setMessage("");
@@ -210,6 +223,7 @@ export function useFullShellChat({
     cloudAttachmentsStore.clear();
   }, [
     accountScope,
+    composerMessageStore,
     sessionIsLoading,
     storageMode,
     setChatContext,

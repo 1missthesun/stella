@@ -17,6 +17,8 @@ import { useFileThumbnail, useThumbnailFade } from "./thumbnails";
 const SLIDES = new Set(["ppt", "pptx"]);
 const SLIDE_ASPECT = 9 / 16;
 const PAGE_INK = "#8b8c92";
+/** The hairline round a picture's thumbnail, points: the kit's Hairline weight. */
+const THUMB_EDGE = 0.5;
 /** RN's Wave: 26 bars on a tile, 9 in a row, at a third and a half of the frame's height. */
 const BARS = { tile: 26, row: 9 } as const;
 
@@ -73,6 +75,9 @@ export const FileThumbnail = memo(function FileThumbnail({ kind, drivePath, vers
     return (
       <box w={width} h={height} radius={radius} clip={radius} fill={fill} shrink={false}>
         {still ? <image src={still.path} w={width} h={height} fit="cover" enter={fade} /> : state.status === "none" ? <Extension extension={extension} row={row} /> : null}
+        {/* A hairline over the picture's edge, so a white picture keeps its shape on the white page
+            (and a black one on the dark page). Only over a picture: the empty frame is its own fill. */}
+        {still ? <box absolute={{ left: 0, top: 0, right: 0, bottom: 0 }} radius={radius} border={c.border} borderWidth={THUMB_EDGE} inert enter={fade} /> : null}
         {kind === "video" && still ? (
           <box absolute={{ left: row ? 4 : 10, bottom: row ? 4 : 10 }} w={row ? 18 : 28} h={row ? 18 : 28} radius={row ? 9 : 14} center fill="rgba(0,0,0,0.5)">
             <Icon icon={glyph("play")} size={row ? 9 : 13} color="#ffffff" />

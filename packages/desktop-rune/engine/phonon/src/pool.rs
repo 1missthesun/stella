@@ -4,6 +4,11 @@
 //! and hybrid P-core + E-core laptops (Intel Core Ultra / 12th-14th gen):
 //! - Short spin window before parking eliminates ~30-50 us OS futex latency across ~150 barriers/clip.
 //! - Dynamic atomic tile stealing keeps P-cores fed without waiting on slower E-cores.
+//! - A dispatch never waits for a worker that hasn't started on it: once the caller has taken the
+//!   last chunk it closes the dispatch, workers that arrive later skip it, and the caller waits only
+//!   for workers already inside. A worker the OS hasn't scheduled (background load, a thread still
+//!   parked, a low-power core) no longer holds up every one of a clip's ~150 steps; on a shared
+//!   Core Ultra 5 115U that made 1 in 4 first encodes take 1-3 s instead of ~0.1 s.
 
 use std::any::Any;
 use std::cell::Cell;
@@ -13,6 +18,9 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 
 type JobFn = unsafe fn(*const (), usize);
+
+/// `Shared::open` when no dispatch accepts workers (generations start at 1).
+const CLOSED: usize = 0;
 
 thread_local! {
     /// Address of the `Shared` allocation currently executing a job on this thread (0 if none),
@@ -45,8 +53,10 @@ struct Shared {
     n_threads: usize,
     /// Generation counter incremented on each dispatch.
     epoch: AtomicUsize,
-    /// Number of workers that have finished the current generation.
-    done_count: AtomicUsize,
+    /// The generation workers may still join (`CLOSED` once its caller has finished its share).
+    open: AtomicUsize,
+    /// Workers inside a job now.
+    active: AtomicUsize,
     /// Current work function and context pointer.
     job_fn: AtomicPtr<()>,
     job_ctx: AtomicPtr<()>,
@@ -275,7 +285,8 @@ impl ThreadPool {
         let shared = Arc::new(Shared {
             n_threads,
             epoch: AtomicUsize::new(0),
-            done_count: AtomicUsize::new(0),
+            open: AtomicUsize::new(CLOSED),
+            active: AtomicUsize::new(0),
             job_fn: AtomicPtr::new(std::ptr::null_mut()),
             job_ctx: AtomicPtr::new(std::ptr::null_mut()),
             has_worker_panic: AtomicBool::new(false),
@@ -319,10 +330,12 @@ impl ThreadPool {
         ACTIVE_POOL.with(|c| c.get() == id)
     }
 
-    /// Execute `f(tid)` across all `n_threads` (caller runs `tid = 0`).
-    /// Blocks until all threads complete. Concurrent callers serialize cleanly,
-    /// reentrant calls run sequentially on the current thread, and panics on either
-    /// caller or worker threads always rendezvous before unwinding.
+    /// Run `f(tid)` on the caller (`tid = 0`) and on the workers that start before the caller's own
+    /// `f(0)` returns. A worker that arrives after that skips the dispatch, so `f` must be a
+    /// work-stealing loop whose `f(0)` alone finishes all the work (every user is). Blocks until every
+    /// worker that started has finished. Concurrent callers serialize cleanly, reentrant calls run
+    /// sequentially on the current thread, and panics on either caller or worker threads always
+    /// rendezvous before unwinding.
     pub fn broadcast<F: Fn(usize) + Sync>(&self, f: &F) {
         if self.shared.n_threads == 1 {
             f(0);
@@ -348,13 +361,16 @@ impl ThreadPool {
         if self.shared.has_worker_panic.swap(false, Ordering::Relaxed) {
             *self.shared.worker_panic.lock().unwrap_or_else(|e| e.into_inner()) = None;
         }
-        self.shared.done_count.store(0, Ordering::Relaxed);
         self.shared.job_fn.store(fn_ptr, Ordering::Relaxed);
         self.shared.job_ctx.store(ctx_ptr, Ordering::Relaxed);
 
         // SeqCst pairs with worker_loop's `parked.fetch_add(1, SeqCst)` + `epoch.load(SeqCst)`
         // to make lost wakeups impossible without taking `park_mu` on the hot spinning path.
-        let next_gen = self.shared.epoch.fetch_add(1, Ordering::SeqCst) + 1;
+        // `open` goes first: a worker that sees the new epoch can join it.
+        // Never 0, which is CLOSED (a wrapped counter on 32-bit targets).
+        let next_gen = self.shared.epoch.load(Ordering::Relaxed).wrapping_add(1).max(1);
+        self.shared.open.store(next_gen, Ordering::SeqCst);
+        self.shared.epoch.store(next_gen, Ordering::SeqCst);
 
         if self.shared.parked.load(Ordering::SeqCst) > 0 {
             let mut g = self.shared.park_mu.lock().unwrap_or_else(|e| e.into_inner());
@@ -369,10 +385,12 @@ impl ThreadPool {
             catch_unwind(AssertUnwindSafe(|| f(0)))
         };
 
-        // Wait for all worker threads (n_threads - 1) to finish before releasing borrowed state.
-        let target = self.shared.n_threads - 1;
+        // The caller's loop took the last of the work: close the dispatch, then wait only for workers
+        // already inside it before releasing borrowed state. SeqCst pairs with the worker's
+        // `active.fetch_add` then `open.load`: either it sees CLOSED or this sees it active.
+        self.shared.open.store(CLOSED, Ordering::SeqCst);
         let mut spins = 0u32;
-        while self.shared.done_count.load(Ordering::Acquire) < target {
+        while self.shared.active.load(Ordering::SeqCst) > 0 {
             if spins < 2000 {
                 std::hint::spin_loop();
                 spins += 1;
@@ -475,6 +493,12 @@ fn worker_loop(shared: Arc<Shared>, tid: usize) {
         }
 
         last_gen = cur_gen;
+        shared.active.fetch_add(1, Ordering::SeqCst);
+        if shared.open.load(Ordering::SeqCst) != cur_gen {
+            // Arrived after the caller finished this dispatch's work: nothing left to do.
+            shared.active.fetch_sub(1, Ordering::Release);
+            continue;
+        }
         let fn_ptr = shared.job_fn.load(Ordering::Acquire);
         let ctx_ptr = shared.job_ctx.load(Ordering::Acquire);
         let func: JobFn = unsafe { std::mem::transmute(fn_ptr) };
@@ -489,7 +513,7 @@ fn worker_loop(shared: Arc<Shared>, tid: usize) {
             }
             shared.has_worker_panic.store(true, Ordering::Release);
         }
-        shared.done_count.fetch_add(1, Ordering::Release);
+        shared.active.fetch_sub(1, Ordering::Release);
     }
 }
 

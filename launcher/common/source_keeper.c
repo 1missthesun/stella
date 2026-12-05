@@ -1480,14 +1480,33 @@ int sk_return_to_known_good(const SkHost *h, int automatic) {
     at = SK_GIT(h, "rev-parse", "HEAD");
     if (!at && !on_linux) goto out;
     if (known && at && strcmp(known, at) != 0) {
-        if ((a = sk_is_ancestor(h, known, at)) < 0) goto out;
+        /* Undo chosen by the user goes back to the last working version itself: put again on top,
+         * the change it undoes (one made here since) would be the one to start again. */
+        if ((a = automatic ? sk_is_ancestor(h, known, at) : 0) < 0) goto out;
         if (a) {
             if (sk_replay_own_changes(h, known, &replayed) < 0) goto out;
-            if (!replayed && automatic) {
+            if (!replayed) {
                 sk_logf(h, "recovery: this install's own changes since %.12s don't go again onto it; not going back by itself",
                         known);
                 rc = 1;
                 goto out;
+            }
+            if (strcmp(replayed, known) != 0) {
+                /* Nothing but the own changes came since: with them on top it is the tree that just
+                 * failed, so going back with them would start it again. */
+                char *spec = sk_fmt("%s^{tree}", replayed), *replayed_tree = SK_GIT(h, "rev-parse", spec),
+                     *failed_tree = replayed_tree ? SK_GIT(h, "rev-parse", "HEAD^{tree}") : NULL;
+                int same = failed_tree && !strcmp(replayed_tree, failed_tree);
+                free(spec);
+                free(replayed_tree);
+                if (!failed_tree) goto out;
+                free(failed_tree);
+                if (same) {
+                    sk_logf(h, "recovery: this install's own changes since %.12s are the version that failed to start; "
+                               "not going back with them", known);
+                    rc = 1;
+                    goto out;
+                }
             }
         }
     }

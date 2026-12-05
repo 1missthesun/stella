@@ -214,8 +214,10 @@ int sk_pull_forward_after_failure(const SkHost *h);
  * per such commit: 1 when there is nothing to heal (no return, or healed already), 0 when it moved
  * or left it, -1 when a step failed (Windows, macOS; Linux carries on). */
 int sk_heal_returned_version(const SkHost *h);
-/* Back to SK_KNOWN_GOOD_REF (it exists), this install's own changes on top. Automatic: not when
- * they wouldn't come along (1). 0 when it went back, -1 when a step failed. */
+/* Back to SK_KNOWN_GOOD_REF (it exists). Automatic (a start that failed): this install's own changes
+ * on top, and not when they wouldn't come along or would make the very tree that failed (1).
+ * Chosen by the user (not automatic): the last working version itself; the own changes stay under
+ * SK_RETURNED_FROM_REF. 0 when it went back, -1 when a step failed. */
 int sk_return_to_known_good(const SkHost *h, int automatic);
 /* The stella-engine version rev's packages/desktop/launcher.json pins (malloc'd), or NULL for none. */
 char *sk_pinned_engine(const SkHost *h, const char *rev);

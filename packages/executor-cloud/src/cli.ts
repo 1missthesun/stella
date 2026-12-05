@@ -59,6 +59,31 @@ if (keeperControl >= 0) {
   process.exit(0);
 }
 
+// `--world-save`: the container's owner saves the world changes a run's end could not (its access comes in the
+// environment, never the command line). Push only: a pull here could restore over the very changes it is saving.
+// Prints one JSON line; exits 1 when the save failed.
+if (process.argv.includes("--world-save")) {
+  const access = {
+    origin: process.env.STELLA_WORLD_ORIGIN ?? "",
+    name: process.env.STELLA_WORLD_NAME ?? "",
+    capability: process.env.STELLA_WORLD_CAPABILITY ?? "",
+  };
+  if (!access.origin || !access.name || !access.capability) {
+    console.error("usage: STELLA_WORLD_ORIGIN, STELLA_WORLD_NAME and STELLA_WORLD_CAPABILITY must be set");
+    process.exit(2);
+  }
+  const [{ pushWorldProjection }, { WORLD_ROOT }] = await Promise.all([
+    import("./world-sync.js"),
+    import("./workspace-paths.js"),
+  ]);
+  const saved = await pushWorldProjection({ root: WORLD_ROOT, access }).then(
+    (pushed) => ({ saved: true as const, ...(pushed.notSaved?.length ? { notSaved: pushed.notSaved.slice(0, 20) } : {}) }),
+    (error: unknown) => ({ saved: false as const, error: (error instanceof Error ? error.message : String(error)).slice(0, 2_000) }),
+  );
+  process.stdout.write(`${JSON.stringify(saved)}\n`);
+  process.exit(saved.saved ? 0 : 1);
+}
+
 if (!process.argv.includes("--agent-turn")) {
   throw new Error("executor-cloud requires a supported command.");
 }

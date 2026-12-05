@@ -252,6 +252,8 @@ export type ProducedFileDelivery = {
   skipped: Array<{ path: string; reason: string }>;
   renamed: Array<{ from: string; to: string; reason: string }>;
   replaced: Array<{ path: string; reason: string }>;
+  /** Files whose save request failed (no answer, or an error), so a later try can still save them. */
+  failed: string[];
 };
 
 export const reportProducedFiles = async (options: {
@@ -271,6 +273,7 @@ export const reportProducedFiles = async (options: {
     skipped: [],
     renamed: [],
     replaced: [],
+    failed: [],
   };
   const batches: Payload[][] = [];
   let batch: Payload[] = [];
@@ -340,6 +343,7 @@ export const reportProducedFiles = async (options: {
           path: entry.path,
           reason: `${entry.path} could not be saved to the drive, so it is only in this sandbox.`,
         });
+        delivery.failed.push(entry.path);
       }
       continue;
     }

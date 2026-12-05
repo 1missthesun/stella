@@ -625,8 +625,7 @@ export const billingPaying = (ctx: { db: OwnerDbReader; now: number }): boolean 
 /** What free-computer.ts needs to settle this account's free allowance with its computer. */
 export const freeComputerStanding = (ctx: { db: OwnerDbReader; env: Cloudflare.Env; now: number }): FreeComputerStanding => {
   const row = readAccount(ctx.db, ctx.now);
-  const eligible = !billingOff(ctx.env) && plan(row) === "free" && !isPaying(row) && row.usage_mode !== "unlimited";
-  return { eligible, started: includedLifetimeUsed(row) > 0 };
+  return { eligible: !billingOff(ctx.env) && plan(row) === "free" && !isPaying(row) && row.usage_mode !== "unlimited" };
 };
 
 const billingOff = (env: Cloudflare.Env): boolean => {

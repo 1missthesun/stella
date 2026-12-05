@@ -853,21 +853,26 @@ export class OwnerGate extends OwnerGateCloudDispatch {
     if (!admission.ok) return admission;
     const { ownerGeneration, identityLevel } = admission.body;
     if (!paying) {
-      // Free's allowance is the computer's: settled before the grant is sized from it.
-      await this.billingWrite((ctx) =>
-        settleFreeComputer(ctx, {
-          deviceKeyHash: request.deviceKeyHash,
-          ...(request.machine ? { machine: request.machine } : {}),
-          standing: freeComputerStanding(ctx),
-          final: true,
-          source: "session",
-        }),
-      ).catch((error: unknown) => {
+      // Free's allowance is the computer's: settled before the grant is sized
+      // from it. An undecided account whose claim can't be made now is asked
+      // to retry rather than given an allowance unsettled.
+      try {
+        await this.billingWrite((ctx) =>
+          settleFreeComputer(ctx, {
+            deviceKeyHash: request.deviceKeyHash,
+            ...(request.machine ? { machine: request.machine } : {}),
+            standing: freeComputerStanding(ctx),
+            final: true,
+            source: "session",
+          }),
+        );
+      } catch (error) {
         log("error", "free_computer_settle_failed", {
           ownerId: this.ownerId(),
           message: error instanceof Error ? error.message.slice(0, 200) : String(error).slice(0, 200),
         });
-      });
+        return { ok: false, status: null, code: null, retryable: true };
+      }
     }
     const jti = crypto.randomUUID();
     const expiresAt =

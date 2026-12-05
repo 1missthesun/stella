@@ -270,8 +270,9 @@ const identity = async (
 /**
  * A desktop signing in to a Free account finds out at once (in the cloud too,
  * before its first message) when its computer's free allowance went to
- * another account. Only the device key is known here, so this never gives the
- * allowance; the session mint does.
+ * another account. Only an unproven device key is known here, so this never
+ * claims or gives anything; the session mint does. Runs after the
+ * registration itself is accepted.
  */
 const settleRegisteredComputer = async (ctx: OwnerContext, devicePublicKey: string): Promise<void> => {
   try {
@@ -297,7 +298,6 @@ const register = async (
   args: DeviceCalls["devices.register"]["args"],
 ): Promise<DeviceCalls["devices.register"]["result"]> => {
   const snapshot = await ctx.host.snapshot();
-  await settleRegisteredComputer(ctx, args.devicePublicKey);
   const capabilities = JSON.stringify(knownExecutionCapabilities(args.capabilities ?? []).sort());
   const existing = ctx.db.one<DeviceRow>("SELECT * FROM devices WHERE device_id = ?", args.deviceId);
   if (!existing) {
@@ -317,6 +317,7 @@ const register = async (
       ctx.now,
       ctx.now,
     );
+    await settleRegisteredComputer(ctx, args.devicePublicKey);
     return {
       deviceId: args.deviceId,
       ownerGeneration: snapshot.ownerGeneration,
@@ -338,6 +339,7 @@ const register = async (
     ctx.now,
     args.deviceId,
   );
+  await settleRegisteredComputer(ctx, args.devicePublicKey);
   return {
     deviceId: args.deviceId,
     ownerGeneration: snapshot.ownerGeneration,

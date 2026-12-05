@@ -7,7 +7,6 @@ import {
   useRef,
   useState,
   type Dispatch,
-  type FormEvent,
   type ReactNode,
   type SetStateAction,
 } from "react";
@@ -68,7 +67,7 @@ interface UseMagicLinkAuthResult {
   status: Status;
   sentToEmail: string | null;
   error: string | null;
-  handleMagicLinkSubmit: (event: FormEvent) => Promise<void>;
+  handleMagicLinkSubmit: () => Promise<void>;
   resend: () => Promise<void>;
   resendCooldownSeconds: number;
   isResending: boolean;
@@ -195,8 +194,7 @@ function useMagicLinkAuthState(): MagicLinkAuthState {
     }
   };
 
-  const handleMagicLinkSubmit = async (event: FormEvent) => {
-    event.preventDefault();
+  const handleMagicLinkSubmit = async () => {
     const trimmed = email.trim();
 
     if (!trimmed) {

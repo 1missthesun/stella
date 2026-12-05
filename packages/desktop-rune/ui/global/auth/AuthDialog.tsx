@@ -103,7 +103,7 @@ function WebAuthMethods() {
         <text {...s.authDialogMethodDividerText}>{t("global.auth.orUseEmail")}</text>
         <box {...s.authDialogMethodDividerLine} />
       </row>
-      <MagicLinkAuthFlow hideEmailLabel inputVariant="normal" emailPlaceholder={t("global.auth.emailPlaceholder")} autoFocus buttonClassName="pill-btn pill-btn--primary pill-btn--lg auth-dialog-cta" buttonVariant="primary" buttonSize="large" submitLabel={t("common.continue")} sendingLabel={t("global.auth.sending")} resendLabel={t("global.auth.resendEmail")} sentMessage={t("global.auth.magicLinkSentDesktop")} openInboxClassName="pill-btn pill-btn--primary pill-btn--lg auth-dialog-open-inbox" styles={{ form: s.authDialogForm, button: s.authDialogCta, extras: s.authDialogExtras, extrasOpen: s.authDialogExtrasOpen, extrasInner: s.authDialogExtrasInner, sent: s.authDialogSent, openInbox: s.authDialogOpenInbox, error: s.authDialogError }} />
+      <MagicLinkAuthFlow hideEmailLabel emailPlaceholder={t("global.auth.emailPlaceholder")} autoFocus buttonVariant="primary" buttonSize="lg" submitLabel={t("common.continue")} sendingLabel={t("global.auth.sending")} resendLabel={t("global.auth.resendEmail")} sentMessage={t("global.auth.magicLinkSentDesktop")} styles={{ form: s.authDialogForm, extras: s.authDialogExtras, extrasOpen: s.authDialogExtrasOpen, extrasInner: s.authDialogExtrasInner, sent: s.authDialogSent, error: s.authDialogError }} />
     </>
   );
 }

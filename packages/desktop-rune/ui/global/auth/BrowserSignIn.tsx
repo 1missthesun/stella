@@ -1,5 +1,4 @@
-import { Form, T, TextField, tx, type DomEvent } from "../../kit/compat";
-import { Button } from "../../kit";
+import { Button, TextField } from "../../kit";
 import { useAuthDialog } from "./AuthDialog.styles";
 import { useCallback, useEffect, useState } from "react";
 import type { BrowserSignInFailure, BrowserSignInResult } from "@stella/contracts/desktop/browser-sign-in";
@@ -83,8 +82,7 @@ export function BrowserSignIn({ autoStart = false, from: shownFrom }: { autoStar
     [settle],
   );
 
-  const submitCode = (event?: DomEvent) => {
-    event?.preventDefault();
+  const submitCode = () => {
     if (!code.trim() || phase === "finishing") return;
     setFailure(null);
     setPhase("finishing");
@@ -93,14 +91,14 @@ export function BrowserSignIn({ autoStart = false, from: shownFrom }: { autoStar
       .then((result) => settle(result, "waiting"));
   };
 
-  const error = failure ? <T w="full" {...s.authDialogError}>{t(FAILURE_KEYS[failure])}</T> : null;
+  const error = failure ? <text w="full" {...s.authDialogError}>{t(FAILURE_KEYS[failure])}</text> : null;
 
   if (phase === "idle") {
     return (
       <>
         <col {...s.authDialogHero}>
-          <T {...tx(s.authDialogHero)} w="full" {...s.authDialogHeadline}>{t("global.auth.welcomeTitle")}</T>
-          <T {...tx(s.authDialogHero)} w="full" {...s.authDialogSub}>{t("global.auth.welcomeSub")}</T>
+          <text w="full" textAlign="center" {...s.authDialogHeadline}>{t("global.auth.welcomeTitle")}</text>
+          <text w="full" textAlign="center" {...s.authDialogSub}>{t("global.auth.welcomeSub")}</text>
         </col>
         <col {...s.authDialogForm}>
           <Button variant="primary" size="lg" w="full" onPress={open}>
@@ -115,7 +113,7 @@ export function BrowserSignIn({ autoStart = false, from: shownFrom }: { autoStar
   return (
     <>
       <col {...s.authDialogHero}>
-        <T {...tx(s.authDialogHero)} w="full" {...s.authDialogHeadline}>{t("global.auth.browserWaitingTitle")}</T>
+        <text w="full" textAlign="center" {...s.authDialogHeadline}>{t("global.auth.browserWaitingTitle")}</text>
       </col>
       <col {...s.authDialogGoogleWrap}>
         <Button size="lg" w="full" disabled={phase !== "waiting"} onPress={open}>
@@ -124,24 +122,16 @@ export function BrowserSignIn({ autoStart = false, from: shownFrom }: { autoStar
       </col>
       <row {...s.authDialogMethodDivider}>
         <box {...s.authDialogMethodDividerLine} />
-        <T {...tx(s.authDialogMethodDivider)}>{t("global.auth.browserOrCode")}</T>
+        <text {...s.authDialogMethodDividerText}>{t("global.auth.browserOrCode")}</text>
         <box {...s.authDialogMethodDividerLine} />
       </row>
-      <Form w="full" {...s.authDialogForm} onSubmit={submitCode}>
-        <TextField
-          label={t("global.auth.browserCodeLabel")}
-          hideLabel
-          placeholder={t("global.auth.browserCodeLabel")}
-          value={code}
-          onChange={(event) => setCode(event.target.value)}
-          autoComplete="one-time-code"
-          spellCheck={false}
-        />
+      <col w="full" {...s.authDialogForm}>
+        <TextField id="browser-sign-in-code" code label={t("global.auth.browserCodeLabel")} hideLabel placeholder={t("global.auth.browserCodeLabel")} value={code} onValueChange={setCode} onSubmit={submitCode} spellcheck={false} />
         <Button variant="primary" size="lg" w="full" disabled={!code.trim()} busy={phase === "finishing"} onPress={() => submitCode()}>
           {phase === "finishing" ? t("global.auth.signingIn") : t("global.auth.browserCodeSubmit")}
         </Button>
         {error}
-      </Form>
+      </col>
     </>
   );
 }

@@ -190,6 +190,51 @@ const deleteShareObjects = async (
 const visibilityOf = (row: Pick<ShareRow, "visibility">): ShareVisibility =>
   row.visibility === "private" ? "private" : "public";
 
+/**
+ * A link has two copies of the truth: its row, which is what the owner sees and changes, and its
+ * public copy, whose body and `visibility` metadata are what the link serves. Every write of a
+ * copy (with its row) runs one at a time per account and reads its row inside, so a slower writer
+ * never puts back a body or a visibility a newer write already replaced, nor a copy a revoke removed.
+ */
+const shareWrites = new Map<string, Promise<unknown>>();
+
+const exclusive = async <T>(ctx: OwnerContext, run: () => Promise<T>): Promise<T> => {
+  const key = ctx.ownerId;
+  const mine = (shareWrites.get(key) ?? Promise.resolve()).then(run);
+  const tail = mine.catch(() => {});
+  shareWrites.set(key, tail);
+  try {
+    return await mine;
+  } finally {
+    if (shareWrites.get(key) === tail) shareWrites.delete(key);
+  }
+};
+
+/**
+ * Writes a link's copy at `visibility` and records it on the row in the order that never leaves the
+ * row more private than the copy, even if the write stops halfway: going public, the row first (put
+ * back if the copy can't be written); going private, the copy first.
+ */
+const putAtVisibility = async (
+  ctx: OwnerContext,
+  slug: string,
+  previous: ShareVisibility,
+  visibility: ShareVisibility,
+  put: () => Promise<void>,
+): Promise<void> => {
+  const opening = visibility === "public" && previous !== "public";
+  if (opening) ctx.db.run("UPDATE shares SET visibility = 'public' WHERE slug = ?", slug);
+  try {
+    await put();
+  } catch (error) {
+    if (opening) ctx.db.run("UPDATE shares SET visibility = ? WHERE slug = ?", previous, slug);
+    throw error;
+  }
+  if (!opening && visibility !== previous) {
+    ctx.db.run("UPDATE shares SET visibility = ? WHERE slug = ?", visibility, slug);
+  }
+};
+
 const validateDocument = (html: string, rawTitle: string | undefined) => {
   const bytes = new TextEncoder().encode(html);
   if (bytes.byteLength === 0) throw new RpcError("BAD_REQUEST", "Canvas HTML is required.");
@@ -430,60 +475,61 @@ const save = async (ctx: OwnerContext, args: SaveArgs): Promise<SavedCanvasShare
     SAVE_RATE_LIMIT,
     "Too many canvases saved. Please wait a moment.",
   );
-  const expiresAt = ctx.now + SHARE_TTL_MS;
-  const existing = rowForPage(ctx.db, identity);
+  return await exclusive(ctx, async () => {
+    const expiresAt = ctx.now + SHARE_TTL_MS;
+    const existing = rowForPage(ctx.db, identity);
 
-  if (existing) {
-    const visibility = args.visibility ?? visibilityOf(existing);
-    ctx.db.run(
-      "UPDATE shares SET title = ?, expires_at = ? WHERE slug = ?",
-      title ?? existing.title,
-      expiresAt,
-      existing.slug,
-    );
-    ctx.jobs.schedule(EXPIRE_JOB, expiresAt, { slug: existing.slug }, { id: expireJobId(existing.slug) });
-    try {
-      await putObject(ctx, existing.r2_key, bytes, { expiresAt, visibility });
-      if (existing.asset_count > 0) {
-        await deleteAssets(bucketOf(ctx.env), existing.slug);
-        ctx.db.run("UPDATE shares SET asset_count = 0 WHERE slug = ?", existing.slug);
+    if (existing) {
+      const visibility = args.visibility ?? visibilityOf(existing);
+      ctx.db.run(
+        "UPDATE shares SET title = ?, expires_at = ? WHERE slug = ?",
+        title ?? existing.title,
+        expiresAt,
+        existing.slug,
+      );
+      ctx.jobs.schedule(EXPIRE_JOB, expiresAt, { slug: existing.slug }, { id: expireJobId(existing.slug) });
+      try {
+        await putAtVisibility(ctx, existing.slug, visibilityOf(existing), visibility, () =>
+          putObject(ctx, existing.r2_key, bytes, { expiresAt, visibility }),
+        );
+        if (existing.asset_count > 0) {
+          await deleteAssets(bucketOf(ctx.env), existing.slug);
+          ctx.db.run("UPDATE shares SET asset_count = 0 WHERE slug = ?", existing.slug);
+        }
+      } catch (error) {
+        console.error(JSON.stringify({
+          event: "share_save_failed",
+          message: error instanceof Error ? error.message : String(error),
+        }));
+        throw unavailable();
       }
+      return { url: buildCanvasShareUrl(base, existing.slug), slug: existing.slug, visibility, expiresAt };
+    }
+
+    const visibility = args.visibility ?? "private";
+    const slug = generateSlug();
+    const key = keyForSlug(slug);
+    ctx.db.run(
+      `INSERT INTO shares (slug, title, r2_key, created_at, expires_at, canvas, visibility, document)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      slug,
+      title,
+      key,
+      ctx.now,
+      expiresAt,
+      canvasAliasFor(ctx.db, identity),
+      visibility,
+      identity.id,
+    );
+    ctx.jobs.schedule(EXPIRE_JOB, expiresAt, { slug }, { id: expireJobId(slug) });
+    try {
+      await putObject(ctx, key, bytes, { expiresAt, visibility });
     } catch (error) {
-      console.error(JSON.stringify({
-        event: "share_save_failed",
-        message: error instanceof Error ? error.message : String(error),
-      }));
+      await forgetFailedPut(ctx, slug, key, error);
       throw unavailable();
     }
-    if (visibility !== visibilityOf(existing)) {
-      ctx.db.run("UPDATE shares SET visibility = ? WHERE slug = ?", visibility, existing.slug);
-    }
-    return { url: buildCanvasShareUrl(base, existing.slug), slug: existing.slug, visibility, expiresAt };
-  }
-
-  const visibility = args.visibility ?? "private";
-  const slug = generateSlug();
-  const key = keyForSlug(slug);
-  ctx.db.run(
-    `INSERT INTO shares (slug, title, r2_key, created_at, expires_at, canvas, visibility, document)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-    slug,
-    title,
-    key,
-    ctx.now,
-    expiresAt,
-    canvasAliasFor(ctx.db, identity),
-    visibility,
-    identity.id,
-  );
-  ctx.jobs.schedule(EXPIRE_JOB, expiresAt, { slug }, { id: expireJobId(slug) });
-  try {
-    await putObject(ctx, key, bytes, { expiresAt, visibility });
-  } catch (error) {
-    await forgetFailedPut(ctx, slug, key, error);
-    throw unavailable();
-  }
-  return { url: buildCanvasShareUrl(base, slug), slug, visibility, expiresAt };
+    return { url: buildCanvasShareUrl(base, slug), slug, visibility, expiresAt };
+  });
 };
 
 const setVisibility = async (
@@ -499,53 +545,62 @@ const setVisibility = async (
     RATE_LIMIT,
     "Too many changes to shares. Please wait a moment.",
   );
-  const row = ctx.db.one<ShareRow>(
-    "SELECT * FROM shares WHERE slug = ? AND expires_at > ?",
-    args.slug,
-    ctx.now,
-  );
-  if (!row) throw new RpcError("NOT_FOUND", "Share not found.");
-  if (row.file_path) {
-    throw new RpcError("BAD_REQUEST", "A shared file's link is always public. Revoke it to stop sharing.");
-  }
-  // A page's link (or one kept by a file's name before links carried their page) changes only for
-  // the page it was saved for; a view's link and an unnamed published one are their slug's alone.
-  if (row.document !== null || row.canvas !== null) {
-    if (args.document === undefined) throw documentRequired();
-    if (row.document === null || row.document !== identityOf(args.document).id) {
-      throw new RpcError("NOT_FOUND", "This link belongs to another page.");
+  return await exclusive(ctx, async () => {
+    const row = ctx.db.one<ShareRow>(
+      "SELECT * FROM shares WHERE slug = ? AND expires_at > ?",
+      args.slug,
+      ctx.now,
+    );
+    if (!row) throw new RpcError("NOT_FOUND", "Share not found.");
+    if (row.file_path) {
+      throw new RpcError("BAD_REQUEST", "A shared file's link is always public. Revoke it to stop sharing.");
     }
-  }
-  const result = (visibility: ShareVisibility): SavedCanvasShare => ({
-    url: buildCanvasShareUrl(base, row.slug),
-    slug: row.slug,
-    visibility,
-    expiresAt: row.expires_at,
-  });
-  if (visibilityOf(row) === args.visibility) return result(args.visibility);
-
-  const object = await bucket.get(row.r2_key);
-  if (!object) {
-    dropRow(ctx, row.slug);
-    throw new RpcError("NOT_FOUND", "Share not found.");
-  }
-  const body = await object.arrayBuffer();
-  try {
-    await putObject(ctx, row.r2_key, body, {
+    // A page's link (or one kept by a file's name before links carried their page) changes only for
+    // the page it was saved for; a view's link and an unnamed published one are their slug's alone.
+    if (row.document !== null || row.canvas !== null) {
+      if (args.document === undefined) throw documentRequired();
+      if (row.document === null || row.document !== identityOf(args.document).id) {
+        throw new RpcError("NOT_FOUND", "This link belongs to another page.");
+      }
+    }
+    const result = (visibility: ShareVisibility): SavedCanvasShare => ({
+      url: buildCanvasShareUrl(base, row.slug),
+      slug: row.slug,
+      visibility,
       expiresAt: row.expires_at,
-      visibility: args.visibility,
-      assets: row.asset_count > 0,
-      view: row.view_id !== null,
     });
-  } catch (error) {
-    console.error(JSON.stringify({
-      event: "share_visibility_failed",
-      message: error instanceof Error ? error.message : String(error),
-    }));
-    throw unavailable();
-  }
-  ctx.db.run("UPDATE shares SET visibility = ? WHERE slug = ?", args.visibility, row.slug);
-  return result(args.visibility);
+    // Asked again for what the row already says: the copy is checked too, and put right if it differs.
+    if (visibilityOf(row) === args.visibility) {
+      const head = await bucket.head(row.r2_key);
+      if (head && head.customMetadata?.visibility === args.visibility) return result(args.visibility);
+    }
+
+    const object = await bucket.get(row.r2_key);
+    if (!object) {
+      dropRow(ctx, row.slug);
+      throw new RpcError("NOT_FOUND", "Share not found.");
+    }
+    // A view's link is written from the account's newest version of it, like every refresh.
+    const view = row.view_id !== null ? readIndexedViewRow(ctx.db, row.view_id) : null;
+    const body = view ? viewPayloadBytes(view) : await object.arrayBuffer();
+    try {
+      await putAtVisibility(ctx, row.slug, visibilityOf(row), args.visibility, () =>
+        putObject(ctx, row.r2_key, body, {
+          expiresAt: row.expires_at,
+          visibility: args.visibility,
+          assets: row.asset_count > 0,
+          view: row.view_id !== null,
+        }),
+      );
+    } catch (error) {
+      console.error(JSON.stringify({
+        event: "share_visibility_failed",
+        message: error instanceof Error ? error.message : String(error),
+      }));
+      throw unavailable();
+    }
+    return result(args.visibility);
+  });
 };
 
 const viewLink = async (ctx: OwnerContext, args: { slug: string }): Promise<{ url: string }> => {
@@ -610,65 +665,67 @@ const shareFile = async (
   );
   const drive = ctx.env.DRIVE;
   if (!drive) throw unavailable();
-  const source = await drive.get(file.r2_key);
-  if (!source) throw new RpcError("NOT_FOUND", "That file is not in your drive.");
-  if (!stillInDrive(ctx, path)) throw fileGone();
+  return await exclusive(ctx, async () => {
+    const source = await drive.get(file.r2_key);
+    if (!source) throw new RpcError("NOT_FOUND", "That file is not in your drive.");
+    if (!stillInDrive(ctx, path)) throw fileGone();
 
-  const stale = ctx.db.one<ShareRow>("SELECT * FROM shares WHERE file_path = ?", path);
-  const slug = stale?.slug ?? generateSlug();
-  const key = fileKeyForSlug(slug);
-  const expiresAt = ctx.now + SHARE_TTL_MS;
-  if (stale) {
-    ctx.db.run(
-      "UPDATE shares SET title = ?, expires_at = ?, visibility = 'public' WHERE slug = ?",
-      file.name,
-      expiresAt,
-      slug,
-    );
-  } else {
-    ctx.db.run(
-      `INSERT INTO shares (slug, title, r2_key, created_at, expires_at, visibility, file_path)
-         VALUES (?, ?, ?, ?, ?, 'public', ?)`,
-      slug,
-      file.name,
-      key,
-      ctx.now,
-      expiresAt,
-      path,
-    );
-  }
-  ctx.jobs.schedule(EXPIRE_JOB, expiresAt, { slug }, { id: expireJobId(slug) });
-  const contentType = file.content_type || "application/octet-stream";
-  try {
-    await shares.put(key, source.body, {
-      httpMetadata: {
-        contentType,
-        contentDisposition: `${inlineContentType(contentType) ? "inline" : "attachment"}; filename*=UTF-8''${encodeURIComponent(file.name)}`,
-        cacheControl: "public, max-age=300",
-      },
-      customMetadata: {
-        "expires-at": String(expiresAt),
-        visibility: "public",
-        owner: await canvasOwnerTag(ctx.ownerId),
-      },
-    });
-  } catch (error) {
+    const stale = ctx.db.one<ShareRow>("SELECT * FROM shares WHERE file_path = ?", path);
+    const slug = stale?.slug ?? generateSlug();
+    const key = fileKeyForSlug(slug);
+    const expiresAt = ctx.now + SHARE_TTL_MS;
     if (stale) {
-      console.error(JSON.stringify({
-        event: "share_file_failed",
-        message: error instanceof Error ? error.message : String(error),
-      }));
+      ctx.db.run(
+        "UPDATE shares SET title = ?, expires_at = ?, visibility = 'public' WHERE slug = ?",
+        file.name,
+        expiresAt,
+        slug,
+      );
     } else {
-      await forgetFailedPut(ctx, slug, key, error);
+      ctx.db.run(
+        `INSERT INTO shares (slug, title, r2_key, created_at, expires_at, visibility, file_path)
+           VALUES (?, ?, ?, ?, ?, 'public', ?)`,
+        slug,
+        file.name,
+        key,
+        ctx.now,
+        expiresAt,
+        path,
+      );
     }
-    throw unavailable();
-  }
-  if (!stillInDrive(ctx, path)) return withdrawPublish(ctx, slug, key);
-  // Edited meanwhile: the copy is of the old bytes, so the next share copies again.
-  if (getFile(ctx.db, PERSONAL_DRIVE_SPACE, path)?.r2_key === file.r2_key) {
-    ctx.db.run("UPDATE shares SET file_source_key = ? WHERE slug = ?", file.r2_key, slug);
-  }
-  return { url: buildFileShareUrl(base, slug, file.name), slug, expiresAt };
+    ctx.jobs.schedule(EXPIRE_JOB, expiresAt, { slug }, { id: expireJobId(slug) });
+    const contentType = file.content_type || "application/octet-stream";
+    try {
+      await shares.put(key, source.body, {
+        httpMetadata: {
+          contentType,
+          contentDisposition: `${inlineContentType(contentType) ? "inline" : "attachment"}; filename*=UTF-8''${encodeURIComponent(file.name)}`,
+          cacheControl: "public, max-age=300",
+        },
+        customMetadata: {
+          "expires-at": String(expiresAt),
+          visibility: "public",
+          owner: await canvasOwnerTag(ctx.ownerId),
+        },
+      });
+    } catch (error) {
+      if (stale) {
+        console.error(JSON.stringify({
+          event: "share_file_failed",
+          message: error instanceof Error ? error.message : String(error),
+        }));
+      } else {
+        await forgetFailedPut(ctx, slug, key, error);
+      }
+      throw unavailable();
+    }
+    if (!stillInDrive(ctx, path)) return withdrawPublish(ctx, slug, key);
+    // Edited meanwhile: the copy is of the old bytes, so the next share copies again.
+    if (getFile(ctx.db, PERSONAL_DRIVE_SPACE, path)?.r2_key === file.r2_key) {
+      ctx.db.run("UPDATE shares SET file_source_key = ? WHERE slug = ?", file.r2_key, slug);
+    }
+    return { url: buildFileShareUrl(base, slug, file.name), slug, expiresAt };
+  });
 };
 
 const megabytes = (bytes: number): string => {
@@ -791,82 +848,81 @@ const saveDriveDocument = async (
     );
   }
 
-  const expiresAt = ctx.now + SHARE_TTL_MS;
-  const existing = rowForPage(ctx.db, identity);
-  const visibility = args.visibility ?? (existing ? visibilityOf(existing) : "private");
-  const slug = existing?.slug ?? generateSlug();
-  const key = existing?.r2_key ?? keyForSlug(slug);
-  if (existing) {
-    ctx.db.run(
-      "UPDATE shares SET title = ?, expires_at = ? WHERE slug = ?",
-      title ?? existing.title,
-      expiresAt,
-      slug,
-    );
-  } else {
-    ctx.db.run(
-      `INSERT INTO shares (slug, title, r2_key, created_at, expires_at, canvas, visibility, document)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-      slug,
-      title,
-      key,
-      ctx.now,
-      expiresAt,
-      null,
-      visibility,
-      identity.id,
-    );
-  }
-  ctx.jobs.schedule(EXPIRE_JOB, expiresAt, { slug }, { id: expireJobId(slug) });
-
-  const kept = new Set<string>();
-  try {
-    let next = 0;
-    const copy = async () => {
-      while (next < assets.length) {
-        const asset = assets[next++]!;
-        const object = await drive.get(asset.r2Key);
-        if (!object) {
-          missingAssets.push(asset.relative);
-          continue;
-        }
-        const assetKey = `${assetPrefixForSlug(slug)}${asset.relative}`;
-        await bucket.put(assetKey, object.body, {
-          httpMetadata: { contentType: asset.contentType },
-        });
-        kept.add(assetKey);
-      }
-    };
-    await Promise.all(Array.from({ length: ASSET_COPY_CONCURRENCY }, copy));
-    await putObject(ctx, key, html, { expiresAt, visibility, assets: kept.size > 0 });
-    await deleteAssets(bucket, slug, kept);
-  } catch (error) {
+  return await exclusive(ctx, async () => {
+    const expiresAt = ctx.now + SHARE_TTL_MS;
+    const existing = rowForPage(ctx.db, identity);
+    const visibility = args.visibility ?? (existing ? visibilityOf(existing) : "private");
+    const slug = existing?.slug ?? generateSlug();
+    const key = existing?.r2_key ?? keyForSlug(slug);
     if (existing) {
-      console.error(JSON.stringify({
-        event: "share_save_failed",
-        message: error instanceof Error ? error.message : String(error),
-      }));
+      ctx.db.run(
+        "UPDATE shares SET title = ?, expires_at = ? WHERE slug = ?",
+        title ?? existing.title,
+        expiresAt,
+        slug,
+      );
     } else {
-      await deleteAssets(bucket, slug).catch(() => {});
-      await forgetFailedPut(ctx, slug, key, error);
+      ctx.db.run(
+        `INSERT INTO shares (slug, title, r2_key, created_at, expires_at, canvas, visibility, document)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        slug,
+        title,
+        key,
+        ctx.now,
+        expiresAt,
+        null,
+        visibility,
+        identity.id,
+      );
     }
-    throw unavailable();
-  }
-  if (!stillInDrive(ctx, path)) return withdrawPublish(ctx, slug, key);
-  ctx.db.run(
-    "UPDATE shares SET asset_count = ?, visibility = ? WHERE slug = ?",
-    kept.size,
-    visibility,
-    slug,
-  );
-  return {
-    url: buildCanvasShareUrl(base, slug),
-    slug,
-    visibility,
-    expiresAt,
-    assets: kept.size,
-    missingAssets,
-  };
+    ctx.jobs.schedule(EXPIRE_JOB, expiresAt, { slug }, { id: expireJobId(slug) });
+
+    const kept = new Set<string>();
+    try {
+      let next = 0;
+      const copy = async () => {
+        while (next < assets.length) {
+          const asset = assets[next++]!;
+          const object = await drive.get(asset.r2Key);
+          if (!object) {
+            missingAssets.push(asset.relative);
+            continue;
+          }
+          const assetKey = `${assetPrefixForSlug(slug)}${asset.relative}`;
+          await bucket.put(assetKey, object.body, {
+            httpMetadata: { contentType: asset.contentType },
+          });
+          kept.add(assetKey);
+        }
+      };
+      await Promise.all(Array.from({ length: ASSET_COPY_CONCURRENCY }, copy));
+      const put = () => putObject(ctx, key, html, { expiresAt, visibility, assets: kept.size > 0 });
+      if (existing) await putAtVisibility(ctx, slug, visibilityOf(existing), visibility, put);
+      else await put();
+      await deleteAssets(bucket, slug, kept);
+    } catch (error) {
+      if (existing) {
+        console.error(JSON.stringify({
+          event: "share_save_failed",
+          message: error instanceof Error ? error.message : String(error),
+        }));
+      } else {
+        await deleteAssets(bucket, slug).catch(() => {});
+        await forgetFailedPut(ctx, slug, key, error);
+      }
+      throw unavailable();
+    }
+    if (!stillInDrive(ctx, path)) return withdrawPublish(ctx, slug, key);
+    ctx.db.run("UPDATE shares SET asset_count = ? WHERE slug = ?", kept.size, slug);
+    return {
+      url: buildCanvasShareUrl(base, slug),
+      slug,
+      visibility,
+      expiresAt,
+      assets: kept.size,
+      missingAssets,
+    };
+  });
 };
 
 type ViewIndexRow = {
@@ -926,73 +982,80 @@ const saveView = async (
     SAVE_RATE_LIMIT,
     "Too many canvases saved. Please wait a moment.",
   );
-  const view = readIndexedViewRow(ctx.db, args.viewId);
-  if (!view) {
-    throw new RpcError("NOT_FOUND", "This view hasn't reached your account yet. Try again in a moment.");
-  }
-  const title = view.title.slice(0, SHARE_MAX_TITLE_CHARS) || null;
-  const bytes = viewPayloadBytes(view);
-  const expiresAt = ctx.now + SHARE_TTL_MS;
-  const existing = ctx.db.one<ShareRow>("SELECT * FROM shares WHERE view_id = ?", args.viewId);
-  const visibility = args.visibility ?? (existing ? visibilityOf(existing) : "private");
-  const slug = existing?.slug ?? generateSlug();
-  const key = existing?.r2_key ?? keyForSlug(slug);
-  if (existing) {
-    ctx.db.run("UPDATE shares SET title = ?, expires_at = ? WHERE slug = ?", title, expiresAt, slug);
-  } else {
-    ctx.db.run(
-      `INSERT INTO shares (slug, title, r2_key, created_at, expires_at, visibility, view_id)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
-      slug,
-      title,
-      key,
-      ctx.now,
-      expiresAt,
-      visibility,
-      args.viewId,
-    );
-  }
-  ctx.jobs.schedule(EXPIRE_JOB, expiresAt, { slug }, { id: expireJobId(slug) });
-  try {
-    await putObject(ctx, key, bytes, { expiresAt, visibility, view: true });
-  } catch (error) {
-    if (existing) {
-      console.error(JSON.stringify({
-        event: "share_save_failed",
-        message: error instanceof Error ? error.message : String(error),
-      }));
-    } else {
-      await forgetFailedPut(ctx, slug, key, error);
+  return await exclusive(ctx, async () => {
+    const view = readIndexedViewRow(ctx.db, args.viewId);
+    if (!view) {
+      throw new RpcError("NOT_FOUND", "This view hasn't reached your account yet. Try again in a moment.");
     }
-    throw unavailable();
-  }
-  if (existing && visibility !== visibilityOf(existing)) {
-    ctx.db.run("UPDATE shares SET visibility = ? WHERE slug = ?", visibility, slug);
-  }
-  return { url: buildCanvasShareUrl(base, slug), slug, visibility, expiresAt };
+    const title = view.title.slice(0, SHARE_MAX_TITLE_CHARS) || null;
+    const bytes = viewPayloadBytes(view);
+    const expiresAt = ctx.now + SHARE_TTL_MS;
+    const existing = ctx.db.one<ShareRow>("SELECT * FROM shares WHERE view_id = ?", args.viewId);
+    const visibility = args.visibility ?? (existing ? visibilityOf(existing) : "private");
+    const slug = existing?.slug ?? generateSlug();
+    const key = existing?.r2_key ?? keyForSlug(slug);
+    if (existing) {
+      ctx.db.run("UPDATE shares SET title = ?, expires_at = ? WHERE slug = ?", title, expiresAt, slug);
+    } else {
+      ctx.db.run(
+        `INSERT INTO shares (slug, title, r2_key, created_at, expires_at, visibility, view_id)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        slug,
+        title,
+        key,
+        ctx.now,
+        expiresAt,
+        visibility,
+        args.viewId,
+      );
+    }
+    ctx.jobs.schedule(EXPIRE_JOB, expiresAt, { slug }, { id: expireJobId(slug) });
+    const put = () => putObject(ctx, key, bytes, { expiresAt, visibility, view: true });
+    try {
+      if (existing) await putAtVisibility(ctx, slug, visibilityOf(existing), visibility, put);
+      else await put();
+    } catch (error) {
+      if (existing) {
+        console.error(JSON.stringify({
+          event: "share_save_failed",
+          message: error instanceof Error ? error.message : String(error),
+        }));
+      } else {
+        await forgetFailedPut(ctx, slug, key, error);
+      }
+      throw unavailable();
+    }
+    return { url: buildCanvasShareUrl(base, slug), slug, visibility, expiresAt };
+  });
 };
 
 /** A shared view's link follows its newest version (and, like a canvas saved again, lives 90 days from it). */
-export const refreshViewShare = async (ctx: OwnerContext, view: ShareableView): Promise<void> => {
-  const row = ctx.db.one<ShareRow>(
-    "SELECT * FROM shares WHERE view_id = ? AND expires_at > ?",
-    view.id,
-    ctx.now,
-  );
-  if (!row || !ctx.env.CANVAS_SHARES) return;
-  const expiresAt = ctx.now + SHARE_TTL_MS;
-  await putObject(ctx, row.r2_key, viewPayloadBytes(view), {
-    expiresAt,
-    visibility: visibilityOf(row),
-    view: true,
+export const refreshViewShare = async (ctx: OwnerContext, changed: ShareableView): Promise<void> => {
+  if (!ctx.env.CANVAS_SHARES) return;
+  await exclusive(ctx, async () => {
+    // Read inside the turn: the link's visibility and the view's newest version as they are now, not
+    // as they were when this change began (a Make private or a newer version may have come since).
+    const row = ctx.db.one<ShareRow>(
+      "SELECT * FROM shares WHERE view_id = ? AND expires_at > ?",
+      changed.id,
+      ctx.now,
+    );
+    if (!row) return;
+    const view = readIndexedViewRow(ctx.db, changed.id) ?? changed;
+    const expiresAt = ctx.now + SHARE_TTL_MS;
+    await putObject(ctx, row.r2_key, viewPayloadBytes(view), {
+      expiresAt,
+      visibility: visibilityOf(row),
+      view: true,
+    });
+    ctx.db.run(
+      "UPDATE shares SET title = ?, expires_at = ? WHERE slug = ?",
+      view.title.slice(0, SHARE_MAX_TITLE_CHARS) || row.title,
+      expiresAt,
+      row.slug,
+    );
+    ctx.jobs.schedule(EXPIRE_JOB, expiresAt, { slug: row.slug }, { id: expireJobId(row.slug) });
   });
-  ctx.db.run(
-    "UPDATE shares SET title = ?, expires_at = ? WHERE slug = ?",
-    view.title.slice(0, SHARE_MAX_TITLE_CHARS) || row.title,
-    expiresAt,
-    row.slug,
-  );
-  ctx.jobs.schedule(EXPIRE_JOB, expiresAt, { slug: row.slug }, { id: expireJobId(row.slug) });
 };
 
 const readViewShare = (
@@ -1030,20 +1093,24 @@ const revoke = async (ctx: OwnerContext, args: { slug: string }): Promise<{ revo
     RATE_LIMIT,
     "Too many changes to shares. Please wait a moment.",
   );
-  const row = ctx.db.one<ShareRow>("SELECT * FROM shares WHERE slug = ?", args.slug);
-  if (!row) throw new RpcError("NOT_FOUND", "Share not found.");
-  await deleteShareObjects(bucketOf(ctx.env), row);
-  dropRow(ctx, args.slug);
-  return { revoked: true };
+  return await exclusive(ctx, async () => {
+    const row = ctx.db.one<ShareRow>("SELECT * FROM shares WHERE slug = ?", args.slug);
+    if (!row) throw new RpcError("NOT_FOUND", "Share not found.");
+    await deleteShareObjects(bucketOf(ctx.env), row);
+    dropRow(ctx, args.slug);
+    return { revoked: true as const };
+  });
 };
 
 const expire = async (ctx: OwnerContext, payload: unknown): Promise<void> => {
   const slug = (payload as { slug?: unknown } | null)?.slug;
   if (typeof slug !== "string") return;
-  const row = ctx.db.one<ShareRow>("SELECT * FROM shares WHERE slug = ?", slug);
-  if (!row) return;
-  await deleteShareObjects(bucketOf(ctx.env), row);
-  ctx.db.run("DELETE FROM shares WHERE slug = ?", slug);
+  await exclusive(ctx, async () => {
+    const row = ctx.db.one<ShareRow>("SELECT * FROM shares WHERE slug = ?", slug);
+    if (!row) return;
+    await deleteShareObjects(bucketOf(ctx.env), row);
+    ctx.db.run("DELETE FROM shares WHERE slug = ?", slug);
+  });
 };
 
 /**
@@ -1081,35 +1148,41 @@ export const endDriveFileShares = (
 export const removeEndedShareCopies = async (ctx: OwnerContext, rows: readonly ShareRow[]): Promise<void> => {
   if (rows.length === 0) return;
   const bucket = bucketOf(ctx.env);
-  await Promise.all(
-    rows.map(async (row) => {
-      try {
-        await deleteShareObjects(bucket, row);
-        dropRow(ctx, row.slug);
-      } catch (error) {
-        console.error(JSON.stringify({
-          event: "share_end_copy_failed",
-          message: error instanceof Error ? error.message : String(error),
-        }));
-      }
-    }),
+  await exclusive(ctx, () =>
+    Promise.all(
+      rows.map(async (ended) => {
+        // A write that was already running when these ended may have moved the row; drop what's there now.
+        const row = ctx.db.one<ShareRow>("SELECT * FROM shares WHERE slug = ?", ended.slug);
+        if (!row || row.expires_at > ctx.now) return;
+        try {
+          await deleteShareObjects(bucket, row);
+          dropRow(ctx, row.slug);
+        } catch (error) {
+          console.error(JSON.stringify({
+            event: "share_end_copy_failed",
+            message: error instanceof Error ? error.message : String(error),
+          }));
+        }
+      }),
+    ),
   );
 };
 
-const purgeShares = async (ctx: OwnerContext): Promise<{ pending: boolean }> => {
-  const rows = ctx.db.all<{ slug: string; r2_key: string; asset_count: number }>(
-    "SELECT slug, r2_key, asset_count FROM shares LIMIT ?",
-    PURGE_BATCH,
-  );
-  if (rows.length === 0) return { pending: false };
-  const bucket = bucketOf(ctx.env);
-  await bucket.delete(rows.map((row) => row.r2_key));
-  for (const row of rows) {
-    if (row.asset_count > 0) await deleteAssets(bucket, row.slug);
-  }
-  for (const row of rows) dropRow(ctx, row.slug);
-  return { pending: rows.length === PURGE_BATCH };
-};
+const purgeShares = (ctx: OwnerContext): Promise<{ pending: boolean }> =>
+  exclusive(ctx, async () => {
+    const rows = ctx.db.all<{ slug: string; r2_key: string; asset_count: number }>(
+      "SELECT slug, r2_key, asset_count FROM shares LIMIT ?",
+      PURGE_BATCH,
+    );
+    if (rows.length === 0) return { pending: false };
+    const bucket = bucketOf(ctx.env);
+    await bucket.delete(rows.map((row) => row.r2_key));
+    for (const row of rows) {
+      if (row.asset_count > 0) await deleteAssets(bucket, row.slug);
+    }
+    for (const row of rows) dropRow(ctx, row.slug);
+    return { pending: rows.length === PURGE_BATCH };
+  });
 
 export const sharesDomain = {
   name: "shares",

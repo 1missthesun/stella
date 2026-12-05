@@ -43,6 +43,7 @@ import {
 import type { DriveViewLink } from "./drive-view.js";
 import { cloudGeneralToolNames } from "./cloud-general-tools.js";
 import { CLOUD_ACTIVITY_PATH, type CloudTraceRequest } from "./cloud-activity-protocol.js";
+import { liveThreadSteps } from "./live-steps.js";
 import { cloudCatalogToolHost, resolveCloudAgentToolCatalog, withCodePrompt } from "./cloud-agent-tools-catalog.js";
 import { attachCodeKeeper, type CodeKeeperClient } from "./code-keeper-client.js";
 import {
@@ -300,6 +301,8 @@ export const runAgentTurn = (
         route: string,
         body: unknown,
       ): Promise<Response> => await broker.postJson(route, body);
+
+      const liveSteps = liveThreadSteps(postJson, input.threadId);
 
       let eventChain: Promise<unknown> = Promise.resolve();
       const emitEvent = (kind: string, payload: unknown): void => {
@@ -625,6 +628,7 @@ export const runAgentTurn = (
                   trace(event);
                 };
               })(),
+              onSteps: liveSteps.changed,
               inbox: {
                 take: async () => {
                   const taken = await inbox.take();
@@ -714,6 +718,7 @@ export const runAgentTurn = (
           return { ok: false as const, error: asError(error) };
         }
       });
+      yield* Effect.promise(() => liveSteps.close());
       if (workspacePreparationError) {
         yield* Effect.promise(() => inbox.close().catch(() => []));
         return {

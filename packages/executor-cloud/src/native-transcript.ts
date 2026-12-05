@@ -238,7 +238,20 @@ export const createNativeTranscript = (args: {
     }
   };
 
+  const promptMessage = { role: "user", content: [{ type: "text", text: args.prompt }], timestamp: Date.now() } as AgentMessage;
+
   return {
+    /**
+     * The turn so far as it will be recorded, its prompt first, without a last answer that may still grow: one that
+     * ends in a tool call waits on that tool and is kept.
+     */
+    steps(): AgentMessage[] {
+      const shown = messages.filter((message) => message.role !== "assistant" || (message.content as unknown as Block[]).length > 0);
+      const last = shown.at(-1);
+      const growing =
+        last?.role === "assistant" && !(last.content as unknown as Block[]).some((part) => part.type === "toolCall");
+      return [promptMessage, ...(growing ? shown.slice(0, -1) : shown)];
+    },
     observe(event: Record<string, unknown>): void {
       if (isClaudeCodeApiErrorMessage(event)) return;
       if (event.type === "assistant" && event.parent_tool_use_id == null) assistant(event);

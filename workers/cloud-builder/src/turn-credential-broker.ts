@@ -3,7 +3,7 @@ import { CLOUD_AGENT_MESSAGE_PATH } from "@stella/executor-cloud/cloud-agent-mes
 import { CLOUD_AGENT_HELPERS_PATH } from "@stella/executor-cloud/cloud-agent-helpers-protocol";
 import { CLOUD_VIEW_PATH } from "@stella/executor-cloud/cloud-view-protocol";
 import { CLOUD_DRIVE_CALL_PATH } from "@stella/executor-cloud/cloud-drive-protocol";
-import { CLOUD_ACTIVITY_PATH } from "@stella/executor-cloud/cloud-activity-protocol";
+import { CLOUD_ACTIVITY_PATH, CLOUD_STEPS_PATH } from "@stella/executor-cloud/cloud-activity-protocol";
 import { CLOUD_WORLD_CAPABILITY_PATH } from "@stella/executor-cloud/cloud-world-capability-protocol";
 import { CLOUD_CODE_CONNECT_PATH } from "@stella/executor-cloud/cloud-code-connect-protocol";
 import { CLOUD_BROWSER_BROKER_PATH } from "@stella/executor-cloud/cloud-browser-broker-protocol";
@@ -61,6 +61,7 @@ export const TURN_BROKER_USER_ASK_PATH = "/api/cloud/user-ask";
 export const TURN_BROKER_VIEW_PATH = CLOUD_VIEW_PATH;
 
 export const TURN_BROKER_ACTIVITY_PATH = CLOUD_ACTIVITY_PATH;
+export const TURN_BROKER_STEPS_PATH = CLOUD_STEPS_PATH;
 
 export const TURN_BROKER_AGENT_MOVE_PATH = CLOUD_AGENT_MOVE_PATH;
 
@@ -111,6 +112,7 @@ export type TurnBrokerTarget = {
     | "search"
     | "turn-event"
     | "thread-messages"
+    | "thread-steps"
     | "thread-history"
     | "user-ask"
     | "view"
@@ -448,6 +450,14 @@ export const validateTurnBrokerTarget = (
   if (parsed.pathname === TURN_BROKER_EVENTS_PATH) {
     return {
       kind: "turn-event",
+      method: "POST",
+      path: parsed.pathname,
+      maxBodyBytes: MAX_CALLBACK_BODY_BYTES,
+    };
+  }
+  if (parsed.pathname === TURN_BROKER_STEPS_PATH) {
+    return {
+      kind: "thread-steps",
       method: "POST",
       path: parsed.pathname,
       maxBodyBytes: MAX_CALLBACK_BODY_BYTES,

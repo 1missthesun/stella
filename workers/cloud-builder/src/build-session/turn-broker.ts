@@ -16,6 +16,7 @@ import { answerOwnHistory, withoutThinking, type OwnHistoryRow } from "@stella/c
 
 const THREAD_HISTORY_QUERY_ROWS = 100_000;
 import type { ThreadMessageInput } from "../thread-transcript.js";
+import { writeThreadToAgentLog } from "./agent-log-bridge.js";
 import {
   TurnBrokerBodyTooLargeError,
   claimTurnBrokerRequest,
@@ -1189,6 +1190,15 @@ const handleBrokerLocalRequest = async (
     if (target.kind === "drive") {
       return await serveTurnDriveRequest(host.env, turn, target.path, body);
     }
+    if (target.kind === "thread-steps") {
+      // Steps of the running turn go only to its log in Stella's cloud (read as its thread); its own history here is
+      // written with the whole turn once its state is saved.
+      if (body.conversationId !== turn.threadId || !Array.isArray(body.messages)) return brokerFailure(400);
+      await host.assertTurnWritable(turn);
+      signal.throwIfAborted();
+      await writeThreadToAgentLog(host, turn, body.messages as ThreadMessageInput[]);
+      return Response.json({ ok: true }, { headers: { "cache-control": "no-store" } });
+    }
     if (target.kind === "turn-event") {
       if (
         body.attemptGeneration !== undefined &&
@@ -1384,6 +1394,7 @@ export const handleTurnBroker = async (
     if (
       claimed.target.kind === "turn-event" ||
       claimed.target.kind === "thread-messages" ||
+      claimed.target.kind === "thread-steps" ||
       claimed.target.kind === "thread-history" ||
       claimed.target.kind === "drive" ||
       claimed.target.kind === "search" ||

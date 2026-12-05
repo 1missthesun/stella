@@ -216,6 +216,32 @@ export const importAgentLogIntoThread = async (
   return imported;
 };
 
+/**
+ * A step's identity within its turn, the same whether it is sent while the turn runs (`/api/cloud/steps`) or with
+ * the whole turn after its state is saved, where ordinals can shift when a long turn is trimmed: an answer by its
+ * response id, a tool result by its call, a message that arrived by when and its size, the prompt first, anything
+ * else by its ordinal.
+ */
+const stepKey = (message: ThreadMessageInput): string => {
+  if (message.ordinal === 0 && message.role === "user") return "0";
+  try {
+    const payload = JSON.parse(message.payloadJson) as { responseId?: unknown; toolCallId?: unknown; timestamp?: unknown };
+    // A message that reached the task during its turn: when it arrived, and its size.
+    if (message.role === "user" && typeof payload.timestamp === "number") {
+      return `u:${payload.timestamp}:${message.payloadJson.length}`;
+    }
+    if (message.role === "assistant" && typeof payload.responseId === "string" && payload.responseId) {
+      return `a:${payload.responseId}`;
+    }
+    if (message.role === "toolResult" && typeof payload.toolCallId === "string" && payload.toolCallId) {
+      return `r:${payload.toolCallId}`;
+    }
+  } catch {
+    // Keyed by its ordinal below.
+  }
+  return `${message.ordinal}`;
+};
+
 export const writeThreadToAgentLog = async (
   bridge: Pick<Bridge, "env">,
   turn: TurnRequest,
@@ -230,7 +256,7 @@ export const writeThreadToAgentLog = async (
   for (const message of messages) {
     if (message.role !== "user" && message.role !== "assistant" && message.role !== "toolResult") continue;
     drafts.push({
-      key: `${CLOUD_RECORD_PREFIX}${turn.turnId}:${generation}:${message.ordinal}`,
+      key: `${CLOUD_RECORD_PREFIX}${turn.turnId}:${generation}:${stepKey(message)}`,
       role: message.role,
       // Kept whole up to the large-record cap (without its images); the owner store keeps
       // one over the inline cap beside the log. Before, a row over the inline cap was skipped.

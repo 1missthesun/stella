@@ -22,6 +22,7 @@ import {
   type AnchoredEditResult,
 } from "./hashline.js";
 import { isBlockedPath } from "./command-safety.js";
+import { writeWorkspaceFileAsIdentity } from "./identity-file-write.js";
 import { sanitizeToolVisibleText } from "./safety.js";
 import { replaceFileText, withFileWriteLock } from "./file-write-lock.js";
 import {
@@ -110,7 +111,14 @@ const writeToolFile = async (
   assertMemoryWriter(context, filePath);
   assertMemoryWithinLimit(context, filePath, expected, content);
   const scopedRoot = context?.toolWorkspaceRoot?.trim();
-  if (scopedRoot) {
+  const identity = context?.toolProcessIdentity;
+  if (
+    scopedRoot &&
+    identity &&
+    context?.toolIdentityWriteRoots?.some((root) => isPathInsideRoot(filePath, root))
+  ) {
+    await writeWorkspaceFileAsIdentity(filePath, scopedRoot, content, identity);
+  } else if (scopedRoot) {
     await writeWorkspaceFileNoFollow(
       filePath,
       scopedRoot,

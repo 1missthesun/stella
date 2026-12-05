@@ -48,6 +48,8 @@ export type ToolContext = {
   toolWorkspaceRoot?: string;
   agentWorkingDirectory?: string;
   toolProcessIdentity?: ToolProcessIdentity;
+  /** Folders whose files the file tools write as `toolProcessIdentity`, not as this process (a mount that admits only it). */
+  toolIdentityWriteRoots?: readonly string[];
   toolStateRoot?: string;
   storageMode?: "cloud" | "local";
   ownerGeneration?: string;

@@ -159,19 +159,66 @@ final class SetupReport {
     private func stageFile(_ stage: Stage) -> URL { root.appendingPathComponent("setup-\(stage.rawValue).json") }
     private var queueFile: URL { root.appendingPathComponent("setup-counts.jsonl") }
 
-    private enum CountsState { case on, off, unsure }
+    /// `hold`: counted and written down, sent only once it is on (see countsState).
+    private enum CountsState {
+        case on, off, unsure, hold
+        var noted: Bool { self == .on || self == .hold }
+    }
 
-    /// Off when the user turned Stella's anonymous counts off, for a self-hosted server, and while Stella
-    /// hasn't left telemetry/counts-allowed (ANONYMOUS_COUNTS_ALLOWED_FILE): it is there only while this Mac
-    /// is signed in to a Stella account or uses Stella's model, so a new install, or one signed out on its
-    /// own AI, counts and sends nothing. Unsure while preferences.json is there but can't be read or parsed
-    /// (being written, held by another program): nothing is sent or made then, and what waits is kept.
+    /// Where optional telemetry needs a yes first (opt-in): the EU and EEA, the UK, South Korea, China and
+    /// Québec, read from this Mac's time zone and locale as the app does
+    /// (packages/node-shared/preferences/telemetry-opt-in-region.ts; keep the lists the same).
+    private static let optInCountries: Set<String> = [
+        "AT", "BE", "BG", "HR", "CY", "CZ", "DK", "EE", "FI", "FR", "DE", "GR", "HU", "IE", "IT", "LV", "LT", "LU", "MT",
+        "NL", "PL", "PT", "RO", "SK", "SI", "ES", "SE", "IS", "LI", "NO", "GB", "GG", "JE", "IM", "GI", "KR", "CN",
+    ]
+    private static let optInTimeZones: Set<String> = [
+        "Europe/Amsterdam", "Europe/Athens", "Europe/Berlin", "Europe/Bratislava", "Europe/Brussels", "Europe/Bucharest",
+        "Europe/Budapest", "Europe/Busingen", "Europe/Copenhagen", "Europe/Dublin", "Europe/Helsinki", "Europe/Lisbon",
+        "Europe/Ljubljana", "Europe/Luxembourg", "Europe/Madrid", "Europe/Malta", "Europe/Mariehamn", "Europe/Nicosia",
+        "Europe/Oslo", "Europe/Paris", "Europe/Prague", "Europe/Riga", "Europe/Rome", "Europe/Sofia", "Europe/Stockholm",
+        "Europe/Tallinn", "Europe/Vaduz", "Europe/Vienna", "Europe/Vilnius", "Europe/Warsaw", "Europe/Zagreb",
+        "Europe/London", "Europe/Belfast", "Europe/Guernsey", "Europe/Isle_of_Man", "Europe/Jersey", "Europe/Gibraltar",
+        "Asia/Nicosia", "Asia/Famagusta", "Atlantic/Azores", "Atlantic/Canary", "Atlantic/Madeira", "Atlantic/Reykjavik",
+        "Africa/Ceuta", "Arctic/Longyearbyen", "America/Cayenne", "America/Guadeloupe", "America/Martinique",
+        "America/Marigot", "Indian/Reunion", "Indian/Mayotte",
+        "Eire", "GB", "GB-Eire", "Iceland", "Poland", "Portugal", "CET", "EET", "MET", "WET",
+        "Asia/Seoul", "ROK",
+        "Asia/Shanghai", "Asia/Chongqing", "Asia/Chungking", "Asia/Harbin", "Asia/Urumqi", "Asia/Kashgar", "PRC",
+        "America/Montreal", "America/Toronto", "America/Blanc-Sablon", "America/Nipigon", "America/Thunder_Bay",
+    ]
+
+    private static var optInRegion: Bool {
+        if optInTimeZones.contains(TimeZone.current.identifier) { return true }
+        let locale = Locale.current
+        let region = (locale.regionCode ?? "").uppercased()
+        if optInCountries.contains(region) { return true }
+        return locale.languageCode == "fr" && region == "CA"
+    }
+
+    /// Off when the user turned Stella's anonymous counts off, for a self-hosted server, and while Stella has
+    /// left telemetry/counts-off (ANONYMOUS_COUNTS_OFF_FILE: the opt-in question unanswered, or signed out on
+    /// the user's own AI after its first reply). While neither that nor telemetry/counts-allowed is there (a new
+    /// install before Stella's first start, or a Stella from before counts-off) counts are on, as nothing is
+    /// chosen yet, except in a place that asks first: held there, counted and kept, sent once Stella leaves
+    /// counts-allowed (the user said yes), dropped once it leaves counts-off. Unsure while preferences.json is
+    /// there but can't be read or parsed (being written, held by another program): nothing is sent or made
+    /// then, and what waits is kept.
     private var countsState: CountsState {
         if selfHosted() { return .off }
-        var allowed = stat()
-        if stat(dataDir.appendingPathComponent("telemetry/counts-allowed").path, &allowed) != 0 {
-            return errno == ENOENT || errno == ENOTDIR ? .off : .unsure
+        var marker = stat()
+        if stat(dataDir.appendingPathComponent("telemetry/counts-off").path, &marker) == 0 { return .off }
+        if errno != ENOENT && errno != ENOTDIR { return .unsure }
+        var held = false
+        if stat(dataDir.appendingPathComponent("telemetry/counts-allowed").path, &marker) != 0 {
+            if errno != ENOENT && errno != ENOTDIR { return .unsure }
+            held = true
         }
+        let state = preferencesCountsState
+        return state == .on && held && Self.optInRegion ? .hold : state
+    }
+
+    private var preferencesCountsState: CountsState {
         var missing = false
         guard let data = Self.readBytes(dataDir.appendingPathComponent("preferences.json").path, missing: &missing) else {
             return missing ? .on : .unsure
@@ -210,7 +257,7 @@ final class SetupReport {
     /// then is never sent: it can't be shown to be from after a turn-off).
     private func stageGen() -> String {
         // Started while counts may not go (off, or not sure): never counted, whatever comes later.
-        guard countsState == .on else { return Self.genUnknown }
+        guard countsState.noted else { return Self.genUnknown }
         for _ in 0..<4 {
             if let gen = countsGen { return gen }
             usleep(50_000)
@@ -412,10 +459,10 @@ final class SetupReport {
             // The install id Stella will count under, from the start, and which start this is.
             let state = countsState
             var attempt: Int?
-            if state == .on { attempt = claimAttempt(id: installId()) }
+            if state.noted { attempt = claimAttempt(id: installId()) }
             // Counted as it starts, so an install that never says how it ended still shows: the stage
             // file holds the line until it is queued, all under the queue's lock.
-            let line = state != .on ? nil : countLine(UUID().uuidString.lowercased(), stage.rawValue, "started", step: nil,
+            let line = !state.noted ? nil : countLine(UUID().uuidString.lowercased(), stage.rawValue, "started", step: nil,
                                                        cause: nil, ms: 0, attempt: attempt)
             withQueueLock {
                 if let line {
@@ -458,7 +505,7 @@ final class SetupReport {
             return
         }
         if stage == .install && outcome == "failed" { installFailed = true }
-        let line = countsState != .on ? nil : countLine(run.eventId, stage.rawValue, outcome,
+        let line = !countsState.noted ? nil : countLine(run.eventId, stage.rawValue, outcome,
                                                          step: outcome == "done" ? nil : run.step,
                                                          cause: outcome == "failed" ? Self.cause(failure ?? "") : nil,
                                                          ms: Self.nowMs() - run.startedMs, startup: startup)
@@ -479,7 +526,7 @@ final class SetupReport {
             for stage in Stage.allCases {
                 let file = stageFile(stage)
                 guard let data = try? Data(contentsOf: file) else { continue }
-                if state == .on, let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
+                if state.noted, let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
                     let started = (json["startedAtMs"] as? NSNumber)?.int64Value ?? 0
                     let at = (json["atMs"] as? NSNumber)?.int64Value ?? started
                     // The generation it started in (none: a stage file from before them, the first); nothing is

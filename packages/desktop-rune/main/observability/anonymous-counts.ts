@@ -255,9 +255,9 @@ type AnonymousCountsOptions = {
   hasAccount: () => boolean;
   isSelfHosted: () => boolean;
   getStellaAppDir?: () => string | null | undefined;
-  /** Signed in, or using Stella's model: otherwise the counts read as off (see TelemetryEligibility). */
+  /** Signed in, on Stella's model or nothing chosen, or own AI before its first reply: otherwise the counts read as off (see TelemetryEligibility). */
   eligibility: TelemetryEligibility;
-  /** Whether telemetry could go may have changed (a message, the account, the model): the opt-in question looks again. */
+  /** Whether telemetry could go may have changed (a first reply, the account, the model): the opt-in question looks again. */
   onCouldSendChanged?: () => void;
 };
 
@@ -287,7 +287,7 @@ const SPOOL_DIR = "anonymous-counts-spool";
 const CONSENT_FILE = "anonymous-counts-consent";
 /**
  * Written when Stella first starts on a computer before setup is done (local only, never sent), holding when
- * (ms): an install that is first counted later, once it signs in or uses Stella's model, still counts as a new
+ * (ms): an install that is first counted later (once the opt-in question is answered, or it signs in), still counts as a new
  * install, and its first day is still the day it was installed.
  */
 const NEW_INSTALL_FILE = "new-install";
@@ -634,7 +634,7 @@ export class AnonymousCounts {
   }
 
   /**
-   * The setting, and off while this install may not send (signed out and not using Stella's model): then
+   * The setting, and off while this install may not send (signed out on its own AI after the first reply): then
    * nothing is written down or sent, and what waits is dropped, as when the setting is turned off.
    */
   private consent(): "on" | "off" | "unknown" {
@@ -684,7 +684,7 @@ export class AnonymousCounts {
     return { restoreAccount: answer.restoreAccount };
   }
 
-  /** Ask whether optional telemetry may go: only where it waits for a yes, and once it could go (signed in, or using Stella's model). */
+  /** Ask whether optional telemetry may go: only where it waits for a yes, and while it could go (see TelemetryEligibility). */
   askOptIn(): boolean {
     return (
       getTelemetryOptInHeld(this.options.stellaDataDirPath) &&
@@ -699,10 +699,9 @@ export class AnonymousCounts {
     return !this.stopped && this.active();
   }
 
-  /** The model choice changed (any writer): a switch away from Stella's model, signed out, stops counts at once. */
+  /** The model choice changed (any writer): signed out after the first reply, a switch to the user's own AI stops counts at once. */
   async modelChanged(): Promise<void> {
     if (this.stopped) return;
-    this.options.eligibility.modelChanged();
     this.options.onCouldSendChanged?.();
     this.syncLauncherMarker();
     if (this.activeGeneration() === null) await this.discardIfOff();
@@ -786,21 +785,40 @@ export class AnonymousCounts {
 
   async record(request: AnonymousCountRequest): Promise<void> {
     if (this.stopped) return;
-    // Signed out, a message sent to Stella's model is where its use starts: that message counts.
-    if (request?.type === "message_sent") {
-      this.options.eligibility.noteMessageSent();
-      this.options.onCouldSendChanged?.();
-    }
+    const firstReply = request?.type === "first_reply" && !this.options.eligibility.firstReplySeen();
     this.syncLauncherMarker();
     const gen = this.activeGeneration();
-    if (gen === null) return void this.discardIfOff();
+    if (gen === null) {
+      if (firstReply) this.firstReplySeen();
+      return void this.discardIfOff();
+    }
     const queued = await this.note(async () => [
       ...this.firstRunIntents(),
       ...this.planIntents(),
       ...this.signedInIntents(),
       ...(await this.requestIntents(request)),
     ], gen);
-    if (queued) void this.flush();
+    if (!firstReply) {
+      if (queued) void this.flush();
+      return;
+    }
+    // The first answer is the last count of an install signed out on its own AI: what waits (its plan, first
+    // message, first reply) goes now, and only then do the counts stop.
+    await this.flushNow();
+    this.firstReplySeen();
+    this.syncLauncherMarker();
+    if (this.activeGeneration() === null) await this.discardIfOff();
+  }
+
+  /** Sends what waits, waiting for a send already on its way to finish first. */
+  private async flushNow(): Promise<void> {
+    for (let i = 0; i < 40 && this.sending && !this.stopped; i++) await new Promise((r) => setTimeout(r, 250));
+    await this.flush().catch(() => undefined);
+  }
+
+  private firstReplySeen(): void {
+    this.options.eligibility.noteFirstReply();
+    this.options.onCouldSendChanged?.();
   }
 
   /** The account changed: count a new install's first sign-in as it happens. */
@@ -976,8 +994,8 @@ export class AnonymousCounts {
   private async discardIfOff(): Promise<void> {
     if (!this.available() || this.consent() !== "off") return;
     if (!this.offSeen) {
-      // Turned off outside Settings (preferences.json edited), off at start, or no longer eligible (signed out,
-      // moved off Stella's model): a new generation as Settings makes, so nothing from before can go if it is
+      // Turned off outside Settings (preferences.json edited), off at start, or no longer eligible (signed out on
+      // the user's own AI after its first reply): a new generation as Settings makes, so nothing from before can go if it is
       // turned on again, and nothing waiting or on its way leaves.
       this.offSeen = true;
       this.pendingGen ??= randomUUID();

@@ -3,7 +3,7 @@ import { ANONYMOUS_COUNTS_ENABLED } from "./telemetry/anonymous-counts.js";
 export type LegalDocument = "terms" | "privacy";
 
 const SIGNED_OUT_TELEMETRY_LINE = ANONYMOUS_COUNTS_ENABLED
-  ? "While you are signed out, only the anonymous usage counts in section 9 are sent, and only while you use Stella's own AI."
+  ? "While you are signed out, only the anonymous usage counts in section 9 are sent."
   : "Telemetry is not sent while you are signed out (see section 9).";
 const SIGNED_OUT_SECTION_9_LINE = ANONYMOUS_COUNTS_ENABLED
   ? "Apart from the anonymous usage counts below, the desktop app does not send telemetry while you are signed out."
@@ -11,12 +11,12 @@ const SIGNED_OUT_SECTION_9_LINE = ANONYMOUS_COUNTS_ENABLED
 const ANONYMOUS_COUNTS_PARAGRAPH = ANONYMOUS_COUNTS_ENABLED
   ? `
 
-Anonymous usage counts. While you are signed in, or using Stella's own AI, the desktop app and its installer send a few anonymous counts: installs, updates and setup progress, which stella.sh page it was downloaded from, which kind of AI you use, first and failed replies, how many messages you send on the first day, paid plan and credit purchases, days the app is opened, and your answer to the optional "How did you find Stella?" question. Each count carries the app version, operating system, and a random identifier created on your computer, which we hash before storing. Counts never include your messages, files, or account identifiers; your IP address is used only briefly to limit abuse and is not stored. In the EU, the UK, and a few other places, we ask before sending. You can turn counts off in Settings → Privacy.`
+Anonymous usage counts. The desktop app and its installer send a few anonymous counts from when Stella is first installed. If you are signed out and choose your own AI (a Claude, ChatGPT, or Gemini plan, an API key, or a local model), they stop once it has answered your first message; signing in or using Stella's own AI starts them again. The counts are: installs, updates and setup progress, which stella.sh page it was downloaded from, which kind of AI you use, first and failed replies, how many messages you send on the first day, paid plan and credit purchases, days the app is opened, and your answer to the optional "How did you find Stella?" question. Each count carries the app version, operating system, and a random identifier created on your computer, which we hash before storing. Counts never include your messages, files, or account identifiers; your IP address is used only briefly to limit abuse and is not stored. In the EU, the UK, and a few other places, we ask before sending. You can turn counts off in Settings → Privacy.`
   : "";
 
 export const LEGAL_TITLES: Record<LegalDocument, string> = { terms: "Terms of Service", privacy: "Privacy Policy" };
 export const LEGAL_LAST_UPDATED = "November 22, 2026";
-export const PRIVACY_LAST_UPDATED = "December 4, 2026";
+export const PRIVACY_LAST_UPDATED = "December 5, 2026";
 
 export const TERMS_OF_SERVICE = `Stella — FROMYOU, LLC
 Last updated: November 30, 2026

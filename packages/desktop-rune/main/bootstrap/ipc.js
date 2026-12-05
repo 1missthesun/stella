@@ -323,7 +323,7 @@ export const registerBootstrapIpcHandlers = (context, resetFlows) => {
     });
     const externalOpenerApi = createExternalOpenerApi();
     const systemApi = createSystemApi({
-        // Moving off Stella's model, signed out, stops the anonymous counts at once (any writer of the choice).
+        // Moving to the user's own AI, signed out after the first reply, stops the anonymous counts at once (any writer).
         onModelPreferencesChanged: () => void services.anonymousCounts?.modelChanged(),
         discardTelemetry: () => services.telemetry?.discardQueued(),
         getDeviceId: () => state.deviceId,

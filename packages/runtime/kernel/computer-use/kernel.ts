@@ -750,10 +750,20 @@ export const NODE_REPL_EXCLUDED_TOOL_NAMES: ReadonlySet<string> = new Set([
   "multi_tool_use_parallel",
 ]);
 
-const replToolNamesForContext = (context: ToolContext): string[] =>
-  [...new Set(context.allowedToolNames ?? [])].filter(
+// The names a cell sees as `tools.<name>` ($list, `in tools`, Object.keys): a worker's agent tools are the ones its
+// host says it has now (none past the nesting limit, say); without that list the context's own names stand.
+const replToolNamesForContext = (context: ToolContext): string[] => {
+  const agentTools = context.codeAgentTools;
+  const names = agentTools
+    ? [
+        ...(context.allowedToolNames ?? []).filter((name) => !CODE_AGENT_TOOLS.includes(name)),
+        ...agentTools.map((tool) => tool.name),
+      ]
+    : (context.allowedToolNames ?? []);
+  return [...new Set(names)].filter(
     (name) => !NODE_REPL_EXCLUDED_TOOL_NAMES.has(name) && !name.startsWith("$"),
   );
+};
 
 const JAVASCRIPT_IDENTIFIER_RE = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
 

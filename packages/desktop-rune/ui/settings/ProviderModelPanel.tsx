@@ -1,5 +1,6 @@
-import { BrandIcon, Check, ChevronDown, DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger, Input, KeyRound, Lightbulb, LogIn, LogOut, Press, RefreshCw, Search, Star, T, X, tx } from "../kit/compat";
+import { BrandIcon, Check, ChevronDown, DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger, Input, KeyRound, Lightbulb, LogIn, LogOut, Press, RefreshCw, Star, T, tx } from "../kit/compat";
 import { useViewport } from "../kit/viewport";
+import { IconButton, Icons, TextField } from "../kit";
 import { useProviderModelPicker } from "./ProviderModelPicker.styles";
 import { useAgentModelPicker } from "./AgentModelPicker.styles";
 import { InAgentModelPicker } from "./model-picker-scope";
@@ -551,20 +552,14 @@ export function ProviderModelPanel({ value, defaultLabel, currentLabel, groups, 
     const trimmedQuery = deferredQuery.trim();
     const isDefaultSelected = !value;
     const inlineProviderActions = searchVisible && hideSelectedTitle && hideProviderLabel && tabs.length === 1;
-    const renderSearchBar = () => (<row {...s.modelPickerSearch} {...(inlineProviderActions || onRefresh ? s.modelPickerSearchRow_modelPickerSearch : null)}>
-        <Search size={13} strokeWidth={1.75} color={s.modelPickerSearch.color} />
-        <Input id={searchInputId} type="text" value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => {
-            if (e.key === "Escape") {
-                setQuery("");
-                onRequestSearchClose?.();
-            }
-        }} placeholder={t("settings.modelPicker.searchPlaceholder")} spellCheck={false} autoComplete="off" label={t("settings.modelPicker.searchAriaLabel")} disabled={disabled} {...s.modelPickerSearch_input} />
-        {onRequestSearchClose ? (<Press text={tx(s.modelPickerSearch)} {...s.modelPickerSearchClose} label={t("settings.modelPicker.closeSearch")} onPress={() => {
+    const renderSearchBar = () => (<row w="full" grow={1} shrink minW={0} opacity={disabled ? 0.45 : undefined}>
+        <TextField id={searchInputId} icon={Icons.stella.Search} value={query} onValueChange={setQuery} onEscape={() => {
+            setQuery("");
+            onRequestSearchClose?.();
+        }} placeholder={t("settings.modelPicker.searchPlaceholder")} label={t("settings.modelPicker.searchAriaLabel")} hideLabel readOnly={disabled} trailing={onRequestSearchClose ? (<IconButton icon={Icons.stella.X} size="sm" label={t("settings.modelPicker.closeSearch")} onPress={() => {
                 setQuery("");
                 onRequestSearchClose();
-            }}>
-            <X size={13} strokeWidth={1.75} color={s.modelPickerSearchClose.color} />
-          </Press>) : null}
+            }} />) : null} />
       </row>);
     const getSectionContext = (tab: ProviderTab) => {
         const isStella = tab.key === STELLA_PROVIDER_KEY;

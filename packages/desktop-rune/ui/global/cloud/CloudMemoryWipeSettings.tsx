@@ -1,5 +1,6 @@
 import { SettingsCard, SettingsCardDesc, SettingsRow } from "../../settings/parts";
-import { Button, Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, T, TextField } from "../../kit/compat";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, T, TextField } from "../../kit/compat";
+import { Button } from "../../kit";
 import { useSettings } from "../../settings/settings.styles";
 import { useCallback, useLayoutEffect, useMemo, useState } from "react";
 import { useT } from "@/shared/i18n";
@@ -116,8 +117,7 @@ export function CloudMemoryWipeSettings() {
               ) : null}
             </col>
             <row {...s.settingsRowControl}>
-              <Button variant="ghost" className="pill-btn" onClick={() => void refresh()}>
-                Refresh status
+              <Button size="sm" onPress={() => void refresh()}>Refresh status
               </Button>
             </row>
           </SettingsRow>
@@ -142,9 +142,7 @@ export function CloudMemoryWipeSettings() {
               </SettingsCardDesc>
             </col>
             <row {...s.settingsRowControl}>
-              <Button variant="ghost" className="pill-btn" onClick={() => void retry()}>
-                {t("common.tryAgain")}
-              </Button>
+              <Button size="sm" onPress={() => void retry()}>{t("common.tryAgain")}</Button>
             </row>
           </SettingsRow>
         ) : null}
@@ -156,9 +154,7 @@ export function CloudMemoryWipeSettings() {
             </T>
           </col>
           <row {...s.settingsRowControl}>
-            <Button variant="ghost" className="pill-btn pill-btn--danger" data-action="open-cloud-memory-wipe" onClick={() => setConfirmationStep(1)} disabled={disabled}>
-              {phase === "starting" ? "Starting…" : "Erase cloud Memory"}
-            </Button>
+            <Button variant="danger" size="sm" onPress={() => setConfirmationStep(1)} disabled={disabled}>{phase === "starting" ? "Starting…" : "Erase cloud Memory"}</Button>
           </row>
         </SettingsRow>
       </SettingsCard>
@@ -177,12 +173,8 @@ export function CloudMemoryWipeSettings() {
             </DialogDescription>
           </DialogHeader>
           <row justify="end" gap={8} mt={20}>
-            <Button variant="ghost" className="pill-btn" onClick={closeConfirmation}>
-              {t("common.cancel")}
-            </Button>
-            <Button variant="ghost" className="pill-btn pill-btn--danger" data-action="continue-cloud-memory-wipe" onClick={() => setConfirmationStep(2)}>
-              {t("common.continue")}
-            </Button>
+            <Button size="lg" onPress={closeConfirmation}>{t("common.cancel")}</Button>
+            <Button variant="destructive" size="lg" onPress={() => setConfirmationStep(2)}>{t("common.continue")}</Button>
           </row>
         </DialogContent>
       </Dialog>
@@ -200,11 +192,8 @@ export function CloudMemoryWipeSettings() {
           </DialogHeader>
           <TextField label="Type ERASE to confirm" value={confirmationText} onChange={(event) => setConfirmationText(event.target.value)} autoComplete="off" spellCheck={false} />
           <row justify="end" gap={8} mt={20}>
-            <Button variant="ghost" className="pill-btn" onClick={closeConfirmation}>
-              {t("common.cancel")}
-            </Button>
-            <Button variant="ghost" className="pill-btn pill-btn--danger" data-action="confirm-cloud-memory-wipe" onClick={confirmWipe} disabled={confirmationText !== "ERASE" || disabled}>
-              Erase permanently
+            <Button size="lg" onPress={closeConfirmation}>{t("common.cancel")}</Button>
+            <Button variant="destructive" size="lg" onPress={confirmWipe} disabled={confirmationText !== "ERASE" || disabled}>Erase permanently
             </Button>
           </row>
         </DialogContent>

@@ -1,4 +1,5 @@
-import { Button, Dialog, DialogBody, DialogCloseButton, DialogContent, DialogDescription, DialogHeader, DialogTitle, T } from "../../kit/compat";
+import { Dialog, DialogBody, DialogCloseButton, DialogContent, DialogDescription, DialogHeader, DialogTitle, T } from "../../kit/compat";
+import { Button } from "../../kit";
 import { useRemoteExecutionConsent } from "./remote-execution-consent.styles";
 import { steadyNow } from "@stella/contracts/server-clock";
 import { useCallback, useEffect, useState } from "react";
@@ -154,12 +155,8 @@ export const DeviceWorkOfferLayer = () => {
             <T w="full" {...s.remoteExecutionConsentError}>{t("global.deviceWorkOffer.failed")}</T>
           ) : null}
           <row {...s.remoteExecutionConsentActions}>
-            <Button variant="ghost" disabled={answering} className="pill-btn pill-btn--lg" data-offer-action="later" onClick={finish}>
-              {t("global.deviceWorkOffer.later")}
-            </Button>
-            <Button variant="primary" disabled={answering} className="pill-btn pill-btn--primary pill-btn--lg" data-offer-action="allow" onClick={() => void allow()}>
-              {t("global.deviceWorkOffer.allow")}
-            </Button>
+            <Button size="lg" disabled={answering} onPress={finish}>{t("global.deviceWorkOffer.later")}</Button>
+            <Button variant="primary" size="lg" disabled={answering} onPress={() => void allow()}>{t("global.deviceWorkOffer.allow")}</Button>
           </row>
         </DialogBody>
       </DialogContent>

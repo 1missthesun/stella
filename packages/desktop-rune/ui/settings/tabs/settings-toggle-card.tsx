@@ -1,5 +1,6 @@
 import { SettingsCard, SettingsCardDesc, SettingsCardHeader } from "../parts";
-import { Button, Switch } from "../../kit/compat";
+import { Switch } from "../../kit/compat";
+import { Button } from "../../kit";
 import { SettingsCardTitle } from "../settings-card-targets";
 import { useT } from "@/shared/i18n";
 
@@ -36,9 +37,7 @@ export function SettingsToggleCard({
             {error}
           </SettingsCardDesc>
           {retry && retryLabel ? (
-            <Button variant="ghost" className="pill-btn" onClick={retry}>
-              {retryLabel}
-            </Button>
+            <Button size="sm" onPress={retry}>{retryLabel}</Button>
           ) : null}
         </>
       ) : null}

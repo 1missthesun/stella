@@ -1,5 +1,6 @@
 import { SettingsCard, SettingsCardDesc, SettingsRow } from "../../settings/parts";
-import { Button, Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, T } from "../../kit/compat";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, T } from "../../kit/compat";
+import { Button } from "../../kit";
 import { useSettings } from "../../settings/settings.styles";
 import { useCallback, useLayoutEffect, useState } from "react";
 import { useT } from "@/shared/i18n";
@@ -108,13 +109,9 @@ export function CloudMemoryReimportSettings() {
           </col>
           <row {...s.settingsRowControl}>
             {phase === "error" ? (
-              <Button variant="ghost" className="pill-btn" data-action="retry-cloud-memory-reimport" onClick={() => void retry()}>
-                {t("common.tryAgain")}
-              </Button>
+              <Button size="sm" onPress={() => void retry()}>{t("common.tryAgain")}</Button>
             ) : (
-              <Button variant="ghost" className="pill-btn" data-action="open-cloud-memory-reimport" onClick={() => setConfirmation("upload")} disabled={disabled}>
-                {phase === "authorizing" ? "Allowing…" : "Allow upload"}
-              </Button>
+              <Button size="sm" onPress={() => setConfirmation("upload")} disabled={disabled}>{phase === "authorizing" ? "Allowing…" : "Allow upload"}</Button>
             )}
           </row>
         </SettingsRow>
@@ -132,11 +129,9 @@ export function CloudMemoryReimportSettings() {
               ) : null}
             </col>
             <row {...s.settingsRowControl}>
-              <Button variant="ghost" className="pill-btn pill-btn--danger" data-action="open-erase-local-memory" onClick={() => setConfirmation("erase")} disabled={eraseState.kind === "erasing"}>
-                {eraseState.kind === "erasing"
+              <Button variant="danger" size="sm" onPress={() => setConfirmation("erase")} disabled={eraseState.kind === "erasing"}>{eraseState.kind === "erasing"
                   ? "Erasing…"
-                  : "Erase on this computer"}
-              </Button>
+                  : "Erase on this computer"}</Button>
             </row>
           </SettingsRow>
         ) : null}
@@ -156,11 +151,8 @@ export function CloudMemoryReimportSettings() {
             </DialogDescription>
           </DialogHeader>
           <row justify="end" gap={8} mt={20}>
-            <Button variant="ghost" className="pill-btn" onClick={() => setConfirmation(null)}>
-              {t("common.cancel")}
-            </Button>
-            <Button variant="ghost" className="pill-btn" data-action="confirm-cloud-memory-reimport" onClick={confirmImport} disabled={disabled}>
-              Allow upload
+            <Button size="lg" onPress={() => setConfirmation(null)}>{t("common.cancel")}</Button>
+            <Button variant="primary" size="lg" onPress={confirmImport} disabled={disabled}>Allow upload
             </Button>
           </row>
         </DialogContent>
@@ -180,11 +172,8 @@ export function CloudMemoryReimportSettings() {
             </DialogDescription>
           </DialogHeader>
           <row justify="end" gap={8} mt={20}>
-            <Button variant="ghost" className="pill-btn" onClick={() => setConfirmation(null)}>
-              {t("common.cancel")}
-            </Button>
-            <Button variant="ghost" className="pill-btn pill-btn--danger" data-action="confirm-erase-local-memory" onClick={confirmErase}>
-              Erase
+            <Button size="lg" onPress={() => setConfirmation(null)}>{t("common.cancel")}</Button>
+            <Button variant="destructive" size="lg" onPress={confirmErase}>Erase
             </Button>
           </row>
         </DialogContent>

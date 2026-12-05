@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { useT } from "@/shared/i18n";
 import { mixOklch, useTokens } from "../theme";
 import { Press, T, tx } from "../kit/compat";
+import { Segmented } from "../kit";
 import { forgetCardPlace, noteCardPlace, usePulsingCard } from "./settings-card-targets";
 import { useSettings } from "./settings.styles";
 import { SearchTargetGlow } from "./parts";
@@ -11,7 +12,7 @@ export interface AiryWordOption<T extends string> {
   label: string;
 }
 
-/** desktop-ui's `AiryWordPicker`: words in a row, the chosen one strong with a dot under it. */
+/** A few words picked in place (Reduce motion System / On / Off, the Theme menu's words): the kit Segmented, small. `theme` stretches it across the Theme menu. */
 export function AiryWordPicker<V extends string>({
   value,
   options,
@@ -27,26 +28,14 @@ export function AiryWordPicker<V extends string>({
   ariaLabel: string;
   theme?: boolean;
 }) {
-  const s = useSettings();
-  return (
-    <row {...s.airyWordPicker} {...(theme ? s.themePickerWordPicker : null)} {...(disabled ? s.airyWordPickerDisabled : null)} role="radiogroup" label={ariaLabel}>
-      {options.map((option) => {
-        const active = option.value === value;
-        return (
-          <AiryDotItem
-            key={option.value}
-            label={option.label}
-            active={active}
-            disabled={disabled}
-            role="radio"
-            theme={theme}
-            onPress={() => {
-              if (!disabled && option.value !== value) onChange(option.value);
-            }}
-          />
-        );
-      })}
+  const id = `word-picker-${useId().replace(/[^a-zA-Z0-9]/g, "")}`;
+  const picker = <Segmented id={id} size="sm" label={ariaLabel} value={value} items={options} disabled={disabled} w={theme ? "full" : undefined} onValueChange={(next) => onChange(next)} />;
+  return theme ? (
+    <row w="full" px={8} pt={2} pb={4}>
+      {picker}
     </row>
+  ) : (
+    picker
   );
 }
 

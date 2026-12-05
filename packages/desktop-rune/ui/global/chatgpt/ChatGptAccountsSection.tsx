@@ -1,4 +1,5 @@
-import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, showToast } from "../../kit/compat";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, showToast } from "../../kit/compat";
+import { Button } from "../../kit";
 import { useCallback, useState } from "react";
 import type {
   ChatGptSharedRegistration,
@@ -16,7 +17,6 @@ import {
   AiEmptyName,
   AiDetailsGroup,
   AiInUse,
-  AiLink,
   AiNote,
   AiPrimaryAccount,
   AiProviderSection,
@@ -120,9 +120,7 @@ export function ChatGptAccountsSection({
 }) {
   const t = useT();
   const useEngineButton = onUseEngine ? (
-    <Button variant="ghost" className="pill-btn" disabled={useEngineDisabled} onClick={onUseEngine}>
-      {t("settings.engineAccounts.use")}
-    </Button>
+    <Button size="sm" disabled={useEngineDisabled} onPress={onUseEngine}>{t("settings.engineAccounts.use")}</Button>
   ) : null;
   const chatgpt = useChatGptProfiles();
   const connect = useEngineConnect();
@@ -380,9 +378,7 @@ export function ChatGptAccountsSection({
             {chatgpt.signingIn ? (
               <AiNote
                 action={
-                  <Button variant="ghost" className="pill-btn" onClick={chatgpt.cancelSignIn}>
-                    {t("common.cancel")}
-                  </Button>
+                  <Button size="sm" onPress={chatgpt.cancelSignIn}>{t("common.cancel")}</Button>
                 }
               >
                 {t(`${K}.chatgptBrowserWaiting`)}
@@ -392,12 +388,7 @@ export function ChatGptAccountsSection({
           </>
         }>
         {connected && primary ? (
-          <AiPrimaryAccount name={primary.account.title} meta={
-              <>
-                {[formatPlan(primary.account.plan), primary.where].filter(Boolean).join(" · ")}
-                <AiLink label={t(`${K}.manageUsage`)} onClick={openChatGptUsage} external />
-              </>
-            } {...(engineInUse && primary.active
+          <AiPrimaryAccount name={primary.account.title} meta={[formatPlan(primary.account.plan), primary.where].filter(Boolean).join(" · ")} menuLabel={t(`${K}.moreLabel`, { name: primary.account.title })} menu={[{ key: "usage", label: t(`${K}.manageUsage`), onSelect: openChatGptUsage, external: true }]} {...(engineInUse && primary.active
               ? { status: <AiInUse label={t(`${K}.inUse`)} /> }
               : useEngineButton
                 ? { status: useEngineButton }

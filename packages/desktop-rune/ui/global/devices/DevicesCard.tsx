@@ -1,6 +1,6 @@
 import { SettingsCard, SettingsCardHeader, SettingsRow } from "../../settings/parts";
-import { Button, Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, Monitor, MoreHorizontal, Plus, Press, Smartphone, Switch, T, tx } from "../../kit/compat";
-import { DropdownMenu, MenuItem } from "../../kit";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, Monitor, Press, Smartphone, Switch, T, tx } from "../../kit/compat";
+import { Button, DropdownMenu, IconButton, Icons, MenuItem } from "../../kit";
 import { useSelfHost } from "../self-host/self-host.styles";
 import { useSettings } from "../../settings/settings.styles";
 import { SettingsCardTitle } from "../../settings/settings-card-targets";
@@ -113,11 +113,7 @@ export function DevicesCard() {
       open={menu === id}
       onOpenChange={(open) => setMenu(open ? id : null)}
       align="end"
-      trigger={(trigger) => (
-        <Press id={trigger.id} {...s.serverListRemove} label={t("devices.more", { name })} title={t("devices.more", { name })} onPress={trigger.toggle}>
-          <MoreHorizontal size={16} color={s.serverListRemove.color} />
-        </Press>
-      )}
+      trigger={(trigger) => <IconButton id={trigger.id} icon={Icons.stella.MoreHorizontal} size="sm" label={t("devices.more", { name })} expanded={trigger.open} onPress={trigger.toggle} />}
     >
       <MenuItem onSelect={item.onSelect}>{item.label}</MenuItem>
     </DropdownMenu>
@@ -127,9 +123,7 @@ export function DevicesCard() {
     <SettingsCard>
       <SettingsCardHeader>
         <SettingsCardTitle titleKey="devices.title" />
-        <Button variant="ghost" className="pill-btn" onClick={() => setDialog("pair")}>
-          {t("selfHost.device.title")}
-        </Button>
+        <Button size="sm" onPress={() => setDialog("pair")}>{t("selfHost.device.title")}</Button>
       </SettingsCardHeader>
       <col role="list">
         {devices.map((device) => {
@@ -165,13 +159,10 @@ export function DevicesCard() {
             </row>
           );
         })}
-        <row {...s.serverListRow} role="listitem">
-          <Press {...s.serverListMain} {...s.serverListMainAdd} onPress={() => setDialog("enter")}>
-            <Plus size={18} {...s.serverListIcon} {...s.serverListMainAdd_serverListIcon} color={s.serverListMainAdd_serverListIcon.color} />
-            <T {...tx(s.serverListMain)} {...s.serverListName} {...s.serverListMainAdd_serverListName} {...s.serverListNameHover}>
-              {t("devices.enter.title")}
-            </T>
-          </Press>
+        <row pt={6} pb={16} role="listitem">
+          <Button id="devices-use-another" size="sm" icon={Icons.stella.Plus} onPress={() => setDialog("enter")}>
+            {t("devices.enter.title")}
+          </Button>
         </row>
       </col>
       <SettingsRow>
@@ -219,12 +210,8 @@ export function DevicesCard() {
             </T>
           ) : null}
           <row {...sSettings.settingsConfirmActions}>
-            <Button variant="ghost" size="large" className="pill-btn pill-btn--lg" onClick={() => ask(null)} disabled={busy}>
-              {t("common.cancel")}
-            </Button>
-            <Button variant="primary" size="large" data-tone="destructive" className="pill-btn pill-btn--danger pill-btn--lg" onClick={() => void confirm()} disabled={busy}>
-              {pending?.kind === "unpair" ? t("devices.unpair") : t("devices.forget")}
-            </Button>
+            <Button size="lg" onPress={() => ask(null)} disabled={busy}>{t("common.cancel")}</Button>
+            <Button variant="destructive" size="lg" onPress={() => void confirm()} disabled={busy}>{pending?.kind === "unpair" ? t("devices.unpair") : t("devices.forget")}</Button>
           </row>
         </DialogContent>
       </Dialog>

@@ -1,4 +1,5 @@
-import { Button, Input, Press, T, tx } from "../../kit/compat";
+import { Input, Press, T, tx } from "../../kit/compat";
+import { Button } from "../../kit";
 import { useEngineConnectPrompt } from "../cloud/EngineConnectPrompt.styles";
 import { useEffect, useState } from "react";
 import { useT } from "@/shared/i18n";
@@ -58,9 +59,7 @@ export function ClaudeLoginPrompt({ login }: { login: ClaudeLogin }) {
           )}
         </T>
         {inlineCancel ? (
-          <Button variant="ghost" size="small" onClick={login.cancel}>
-            {t("common.cancel")}
-          </Button>
+          <Button variant="ghost" size="sm" onPress={login.cancel}>{t("common.cancel")}</Button>
         ) : null}
       </row>
       {approving || starting ? null : (
@@ -75,17 +74,11 @@ export function ClaudeLoginPrompt({ login }: { login: ClaudeLogin }) {
       ) : null}
       {inlineCancel ? null : (
         <row {...s.engineConnectPromptActions}>
-          <Button variant="ghost" onClick={login.cancel}>
-            {t("common.cancel")}
-          </Button>
+          <Button variant="ghost" onPress={login.cancel}>{t("common.cancel")}</Button>
           {failed ? (
-            <Button variant="primary" onClick={login.restart}>
-              {t(`${K}.startAgain`)}
-            </Button>
+            <Button variant="primary" onPress={login.restart}>{t(`${K}.startAgain`)}</Button>
           ) : (
-            <Button variant="primary" onClick={() => void login.submit(code)} disabled={!flow || submitting || !code.trim()}>
-              {submitting ? t(`${K}.submitting`) : t(`${K}.submit`)}
-            </Button>
+            <Button variant="primary" onPress={() => void login.submit(code)} disabled={!flow || submitting || !code.trim()}>{submitting ? t(`${K}.submitting`) : t(`${K}.submit`)}</Button>
           )}
         </row>
       )}

@@ -12,8 +12,8 @@ import { ViewsLibrary } from "../../apps/ViewsLibrary";
 import { BuiltInApps } from "../../apps/BuiltInApps";
 import { TopInsetContext, useTopInset } from "../top-inset";
 import { useIndexedViews, viewKindOf } from "../../apps/view-kind";
-import { EmptyState, Icon, Icons } from "../../kit";
-import { Press, T, tx } from "../../kit/compat";
+import { EmptyState, Icon, Icons, Notice, Segmented } from "../../kit";
+import { T, tx } from "../../kit/compat";
 import { useAppsSection } from "../../global/shared/apps-section.styles";
 
 const LOADING_REVEAL_MS = 400;
@@ -57,29 +57,7 @@ function ShelfTabs({ shelf, onChange }: { shelf: Shelf; onChange: (shelf: Shelf)
   ];
   return (
     <row {...s.appsShelfTabsWrap}>
-      <row id="apps-shelf-tabs" role="tablist" {...s.appsShelfTabs} focusGroup>
-        {tabs.map((tab) => {
-          const on = tab.id === shelf;
-          return (
-            <box
-              key={tab.id}
-              id={`apps-shelf-${tab.id}`}
-              role="tab"
-              checked={on}
-              focusable
-              cursor="pointer"
-              {...s.appsShelfTab}
-              {...(on ? s.appsShelfTab_on : {})}
-              onPress={() => (on ? undefined : onChange(tab.id))}
-              motion={{ dur: 0.2, bounce: 0 }}
-            >
-              <T {...tx(s.appsShelfTabLabel, on && s.appsShelfTabLabel_on)} nowrap>
-                {tab.label}
-              </T>
-            </box>
-          );
-        })}
-      </row>
+      <Segmented id="apps-shelf-tabs" role="tablist" size="sm" w="full" value={shelf} items={tabs.map((tab) => ({ value: tab.id, label: tab.label }))} onValueChange={onChange} />
     </row>
   );
 }
@@ -114,11 +92,10 @@ function AppsLibraryBody({ state, owned, views, viewsFailed, shelf }: { state: C
         <ViewsLibrary views={listed} />
         {cloudApps.length > 0 ? <CloudAppsLibrary state={{ ...state, phase: "ready" } as CloudAppsState} heading={t("app.apps.cloudAppsHeading")} /> : null}
         {state.phase === "error" ? (
-          <row {...s.appsSectionRefreshError} role="alert">
-            <T {...tx(s.appsSectionRefreshError)}>{t("app.apps.refreshError")}</T>
-            <Press text={tx(s.appsSectionRefreshError, s.appsSectionRetry)} {...s.appsSectionRetry} onPress={state.retry}>
-              {t("app.apps.retry")}
-            </Press>
+          <row {...s.appsSectionRefreshError}>
+            <Notice size="sm" role="alert" actions={[{ label: t("app.apps.retry"), onPress: state.retry }]}>
+              {t("app.apps.refreshError")}
+            </Notice>
           </row>
         ) : null}
       </>

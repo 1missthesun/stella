@@ -1,4 +1,5 @@
-import { Button, Input, Press, T, tx } from "../../kit/compat";
+import { Input, Press, T, tx } from "../../kit/compat";
+import { Button } from "../../kit";
 import { useEngineConnectPrompt } from "../cloud/EngineConnectPrompt.styles";
 import { useEffect, useState } from "react";
 import { openExternalUrl } from "@/platform/desktop/open-external";
@@ -66,17 +67,11 @@ export function AntigravitySignInPrompt({
         </T>
       ) : null}
       <row {...s.engineConnectPromptActions}>
-        <Button variant="ghost" onClick={antigravity.cancel}>
-          {t("common.cancel")}
-        </Button>
+        <Button variant="ghost" onPress={antigravity.cancel}>{t("common.cancel")}</Button>
         {signIn.state === "failed" ? (
-          <Button variant="primary" onClick={onStart}>
-            {t(`${LOGIN}.startAgain`)}
-          </Button>
+          <Button variant="primary" onPress={onStart}>{t(`${LOGIN}.startAgain`)}</Button>
         ) : page ? (
-          <Button variant="primary" onClick={submit} disabled={submitting || !code.trim()}>
-            {submitting ? t(`${LOGIN}.submitting`) : t(`${LOGIN}.submit`)}
-          </Button>
+          <Button variant="primary" onPress={submit} disabled={submitting || !code.trim()}>{submitting ? t(`${LOGIN}.submitting`) : t(`${LOGIN}.submit`)}</Button>
         ) : null}
       </row>
     </col>

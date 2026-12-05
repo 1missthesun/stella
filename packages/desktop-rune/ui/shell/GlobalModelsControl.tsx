@@ -23,7 +23,7 @@ import { useModelDestination } from "@/features/execution-placement/use-model-de
 import { getDeviceIdOrNull } from "@/platform/desktop/device";
 import { useUiState } from "@/context/ui-state";
 import { useT } from "@/shared/i18n";
-import { Switch, type IconData } from "../kit";
+import { PopoverHeader, Switch, type IconData } from "../kit";
 import { fontSize, look, useTokens } from "../theme";
 import { lazyScreen, useLazyReady } from "../kit/lazy";
 import { BrandIcon } from "../kit/compat";
@@ -300,14 +300,18 @@ export function GlobalModelsControl({ visible = true }: { visible?: boolean; pla
       </TopbarButton>
       <Panel id="models-popover" anchor="work-models-button" open={open && ready} onClose={close} w={panelW} h={panelH} label={ENGINE_LABEL}>
         <col grow={1} minH={0} pad={12}>
-          <row w="full" pl={4} pb={10} gap={8} align="center">
-            <text {...look(fontSize.sm, 600, { lh: 1.4 })} color={t.c.textStrong} grow={1} shrink minW={0} truncate>
-              {tr("shell.models.title")}
-            </text>
-            <text {...look(fontSize.sm, 400, { lh: 1.4 })} color={t.c.textWeak} nowrap onPress={() => composerModelPin.toggle()}>
-              {tr("shell.models.showInComposer")}
-            </text>
-            <Switch id="work-models-pin-switch" label={tr("shell.models.showInComposer")} hideLabel checked={modelPinned} onCheckedChange={() => composerModelPin.toggle()} />
+          <row w="full" pl={4} pb={10}>
+            <PopoverHeader
+              title={tr("shell.models.title")}
+              trailing={
+                <row gap={8} align="center">
+                  <text {...look(fontSize.sm, 400, { lh: 1.4 })} color={t.c.textWeak} nowrap onPress={() => composerModelPin.toggle()}>
+                    {tr("shell.models.showInComposer")}
+                  </text>
+                  <Switch id="work-models-pin-switch" label={tr("shell.models.showInComposer")} hideLabel checked={modelPinned} onCheckedChange={() => composerModelPin.toggle()} />
+                </row>
+              }
+            />
           </row>
           <col grow={1} minH={0} minW={0} clip={0}>
             <AgentModelPicker active={open} focusSection={focus} />

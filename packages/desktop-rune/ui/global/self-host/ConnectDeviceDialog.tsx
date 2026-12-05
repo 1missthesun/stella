@@ -1,6 +1,6 @@
-import { Button, Copy, Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, T } from "../../kit/compat";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, T } from "../../kit/compat";
+import { Button, Icons } from "../../kit";
 import { useSelfHost } from "./self-host.styles";
-import { usePill } from "../shared/pill.styles";
 import { serverNow } from "@stella/contracts/server-clock";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { copyTextToClipboard } from "@/shared/lib/clipboard";
@@ -25,7 +25,6 @@ const remaining = (expiresAt: number, now: number) => {
 
 export function ConnectDeviceDialog({ onClose }: { onClose: () => void }) {
   const s = useSelfHost();
-  const sPill = usePill();
   const t = useT();
   const [state, setState] = useState<State>({ kind: "starting" });
   const [now, setNow] = useState(() => serverNow());
@@ -123,8 +122,7 @@ export function ConnectDeviceDialog({ onClose }: { onClose: () => void }) {
               </col>
               <row {...s.selfHostLink}>
                 <T {...s.selfHostLinkText}>{state.pairing.link}</T>
-                <Button variant="ghost" size="small" className="pill-btn" onClick={() => void copyLink(state.pairing.link)}>
-                  <Copy size={13} color={sPill.pillBtn.color} />
+                <Button size="sm" icon={Icons.stella.Copy} onPress={() => void copyLink(state.pairing.link)}>
                   {copied ? t("selfHost.device.copied") : t("selfHost.device.copy")}
                 </Button>
               </row>
@@ -146,13 +144,9 @@ export function ConnectDeviceDialog({ onClose }: { onClose: () => void }) {
 
           <row {...s.selfHostDialogActions}>
             {state.kind === "expired" || state.kind === "failed" ? (
-              <Button variant="ghost" className="pill-btn" onClick={() => void start()}>
-                {t("selfHost.device.newCode")}
-              </Button>
+              <Button size="lg" onPress={() => void start()}>{t("selfHost.device.newCode")}</Button>
             ) : null}
-            <Button variant="primary" className="pill-btn" onClick={onClose}>
-              {t("selfHost.device.done")}
-            </Button>
+            <Button variant="primary" size="lg" onPress={onClose}>{t("selfHost.device.done")}</Button>
           </row>
         </col>
       </DialogContent>

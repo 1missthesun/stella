@@ -1,5 +1,6 @@
 import { SettingsCard, SettingsRow } from "../parts";
-import { Button, T } from "../../kit/compat";
+import { T } from "../../kit/compat";
+import { Button } from "../../kit";
 import { useSettings } from "../settings.styles";
 import { SettingsCardTitle } from "../settings-card-targets";
 import { useCallback, useState, useSyncExternalStore } from "react";
@@ -180,13 +181,12 @@ export function CloudSyncCard() {
           ))}
         </col>
         <row {...s.settingsRowControl}>
-          <Button variant="ghost" className="pill-btn" onClick={() => void handleCloudHomeAction()} disabled={
+          <Button size="sm" onPress={() => void handleCloudHomeAction()} disabled={
               cloudHomeBusy ||
               isConfirmingCloudHome ||
               cloudHomeOwnerMismatch ||
               cloudHomeOwnerInvalid
-            }>
-            {cloudHomeBusy || isConfirmingCloudHome
+            }>{cloudHomeBusy || isConfirmingCloudHome
               ? t("settings.account.cloudHome.actions.syncing")
               : cloudHomeNeedsConfirmation
                 ? t("settings.account.cloudHome.actions.import")
@@ -194,8 +194,7 @@ export function CloudSyncCard() {
                   ? t("settings.account.cloudHome.actions.boundElsewhere")
                   : cloudHomeOwnerInvalid
                     ? t("settings.account.cloudHome.actions.blocked")
-                    : t("settings.account.cloudHome.actions.sync")}
-          </Button>
+                    : t("settings.account.cloudHome.actions.sync")}</Button>
         </row>
       </SettingsRow>
     </SettingsCard>

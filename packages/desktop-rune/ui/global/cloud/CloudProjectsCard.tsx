@@ -1,5 +1,6 @@
 import { SettingsCard, SettingsRow } from "../../settings/parts";
-import { Button, Input, T, showToast } from "../../kit/compat";
+import { Input, T, showToast } from "../../kit/compat";
+import { Button } from "../../kit";
 import { useSettings } from "../../settings/settings.styles";
 import { useCallback, useState } from "react";
 import { useAuthState } from "@/global/auth/BackendAuthProvider";
@@ -108,9 +109,7 @@ function CloudProjectsCardImpl() {
           </T>
         </col>
         <row {...s.settingsRowControl}>
-          <Button variant="ghost" className="pill-btn" onClick={() => void handleConnect()} disabled={busy || github?.appConfigured === false}>
-            {connections.length ? "Manage" : "Connect"}
-          </Button>
+          <Button size="sm" onPress={() => void handleConnect()} disabled={busy || github?.appConfigured === false}>{connections.length ? "Manage" : "Connect"}</Button>
         </row>
       </SettingsRow>
       {awaitingCode ? (
@@ -122,8 +121,7 @@ function CloudProjectsCardImpl() {
             <Input type="text" value={connectCode} onChange={(event) => setConnectCode(event.target.value)} placeholder="XXXX-XXXX-XXXX" autoComplete="off" spellCheck={false} {...s.settingsInlineInput} />
           </col>
           <row {...s.settingsRowControl}>
-            <Button variant="ghost" className="pill-btn" onClick={() => void handleFinishConnect()} disabled={busy || !connectCode.trim()}>
-              Finish
+            <Button size="sm" onPress={() => void handleFinishConnect()} disabled={busy || !connectCode.trim()}>Finish
             </Button>
           </row>
         </SettingsRow>
@@ -151,8 +149,7 @@ function CloudProjectsCardImpl() {
           <Input type="text" value={remoteUrl} onChange={(event) => setRemoteUrl(event.target.value)} placeholder="GitHub repository URL (optional)" autoComplete="off" spellCheck={false} {...s.settingsInlineInput} />
         </col>
         <row {...s.settingsRowControl}>
-          <Button variant="ghost" className="pill-btn" onClick={() => void handleCreate()} disabled={busy || !name.trim()}>
-            Add
+          <Button size="sm" onPress={() => void handleCreate()} disabled={busy || !name.trim()}>Add
           </Button>
         </row>
       </SettingsRow>

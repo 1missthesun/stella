@@ -1,15 +1,10 @@
 import { mixOklch, sheet } from "../../theme";
 
-export const useAppsSection = sheet((c, t) => ({
+export const useAppsSection = sheet((c) => ({
   appsSectionBody: { grow: 1, shrink: true, minW: 0, minH: 0 },
   appsSectionLibrary: { absolute: { left: 0, top: 0, right: 0, bottom: 0 }, clip: 0, minH: 0 },
   appsSectionScroll: { grow: 1, shrink: true, minH: 0, clip: 0 },
-  appsShelfTabsWrap: { shrink: false, pt: 12, pb: 4, px: 10, justify: "center" },
-  appsShelfTabs: { w: "full", maxW: 320, pad: 2, gap: 2, radius: 8, fill: mixOklch(c.foreground, 6, c.background) },
-  appsShelfTab: { grow: 1, h: 26, px: 10, center: true, radius: 6, hoverFill: mixOklch(c.foreground, 5, "transparent") },
-  appsShelfTab_on: { fill: c.background, shadows: t.shadow.xsBorder, hoverFill: undefined },
-  appsShelfTabLabel: { color: c.textWeak, size: 12, weight: 500 },
-  appsShelfTabLabel_on: { color: c.textStrong },
+  appsShelfTabsWrap: { shrink: false, pt: 12, pb: 4, px: 10, justify: "center", maxW: 340, w: "full", selfAlign: "center" },
   appsSectionCardAction: { pr: 6, shrink: false },
   appsSectionGrid: { gap: 2 },
   cloudAppsLibrary: { pt: 8, pb: 7, px: 10, border: c.borderWeak, borderSides: [0, 0, 1, 0] },
@@ -25,6 +20,5 @@ export const useAppsSection = sheet((c, t) => ({
   persistentUserAppStatus_strong: { color: c.textStrong, size: 13 },
   persistentCloudAppSurface: { absolute: { left: 0, top: 0, right: 0, bottom: 0 }, shrink: true, minW: 0, minH: 0 },
   appsSectionLoading: { pad: 24, grow: 1, shrink: true, minW: 0, align: "center", justify: "center", gap: 7, color: c.textWeak, size: 12 },
-  appsSectionRefreshError: { py: 10, px: 14, align: "center", justify: "center", gap: 8, color: c.textWeak, size: 12 },
-  appsSectionRetry: { pad: 0, color: c.textBase, weight: 500, underline: true },
+  appsSectionRefreshError: { py: 10, px: 14 },
 }));

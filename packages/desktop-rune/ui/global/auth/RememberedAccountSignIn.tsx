@@ -1,4 +1,5 @@
-import { Button, Dialog, DialogBody, DialogContent, DialogDescription, DialogHeader, DialogTitle, Press, T, showToast, tx } from "../../kit/compat";
+import { Button as CompatButton, Dialog, DialogBody, DialogContent, DialogDescription, DialogHeader, DialogTitle, Press, T, showToast, tx } from "../../kit/compat";
+import { Button } from "../../kit";
 import { useLocalMode } from "../local-mode/local-mode.styles";
 import { useAuthDialog } from "./AuthDialog.styles";
 import { useState } from "react";
@@ -36,12 +37,8 @@ function SwitchAccountDialog({
               : t("global.switchAccount.body", { account })}
           </DialogDescription>
           <row {...s.localModeChoiceActions}>
-            <Button variant="ghost" size="large" className="pill-btn pill-btn--lg" disabled={busy} onClick={onCancel}>
-              {t("common.cancel")}
-            </Button>
-            <Button variant="primary" size="large" className="pill-btn pill-btn--primary pill-btn--lg" disabled={busy} onClick={onConfirm}>
-              {t("global.switchAccount.confirm")}
-            </Button>
+            <Button size="lg" disabled={busy} onPress={onCancel}>{t("common.cancel")}</Button>
+            <Button variant="primary" size="lg" disabled={busy} onPress={onConfirm}>{t("global.switchAccount.confirm")}</Button>
           </row>
         </DialogBody>
       </DialogContent>
@@ -94,9 +91,9 @@ export function RememberedAccountSignIn({
           {hint.name ? <T {...sAuthDialog.authRememberedName}>{hint.name}</T> : null}
           <T {...sAuthDialog.authRememberedEmail}>{account}</T>
         </col>
-        <Button variant="primary" className="pill-btn pill-btn--primary" autoFocus onClick={onSignIn}>
+        <CompatButton variant="primary" className="pill-btn pill-btn--primary" autoFocus onClick={onSignIn}>
           {t("common.signIn")}
-        </Button>
+        </CompatButton>
       </row>
       <row {...sAuthDialog.authRememberedLinks}>
         <Press {...sAuthDialog.authRememberedLink} onPress={() => setConfirmSwitch(true)}>

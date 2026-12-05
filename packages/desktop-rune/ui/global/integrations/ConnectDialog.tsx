@@ -1,4 +1,5 @@
-import { Button, Dialog, DialogBody, DialogCloseButton, DialogContent, DialogHeader, DialogTitle, T } from "../../kit/compat";
+import { Dialog, DialogBody, DialogCloseButton, DialogContent, DialogHeader, DialogTitle, T } from "../../kit/compat";
+import { Button } from "../../kit";
 import { useConnectDialog } from "./ConnectDialog.styles";
 import { useCallback } from "react";
 import { useNavigate } from "../../app/route-store";
@@ -54,9 +55,7 @@ export const ConnectDialog = ({ open, onOpenChange }: ConnectDialogProps) => {
             {hasConnectedAccount ? (
               <ExecutionDevicesCard />
             ) : (
-              <Button variant="secondary" onClick={handleSignIn}>
-                {t("global.integrations.signInToConnect")}
-              </Button>
+              <Button onPress={handleSignIn}>{t("global.integrations.signInToConnect")}</Button>
             )}
           </col>
         </DialogBody>

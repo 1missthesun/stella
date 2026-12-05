@@ -1,7 +1,7 @@
 import { SettingsCard, SettingsCardDesc, SettingsRow } from "../parts";
-import { Button, T } from "../../kit/compat";
+import { T } from "../../kit/compat";
+import { Button } from "../../kit";
 import { useSettings } from "../settings.styles";
-import { usePill } from "../../global/shared/pill.styles";
 import { SettingsCardTitle } from "../settings-card-targets";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
@@ -275,16 +275,14 @@ function MacPermissionSettings() {
           </T>
         </col>
         <row {...s.settingsRowControl}>
-          <Button variant="ghost" className="pill-btn" disabled={
+          <Button size="sm" disabled={
               !permissionsLoaded ||
               permissionStatus.accessibility ||
               activePermissionAction === "accessibility"
-            } onClick={() => void handlePermissionEnable("accessibility")}>
-            {permissionStatusLabel(
+            } onPress={() => void handlePermissionEnable("accessibility")}>{permissionStatusLabel(
               permissionStatus.accessibility,
               activePermissionAction === "accessibility",
-            )}
-          </Button>
+            )}</Button>
           <PermissionResetButton disabled={
               !permissionsLoaded || resettingPermission === "accessibility"
             } onClick={() => void handlePermissionReset("accessibility")} label={
@@ -304,16 +302,14 @@ function MacPermissionSettings() {
           </T>
         </col>
         <row {...s.settingsRowControl}>
-          <Button variant="ghost" className="pill-btn" disabled={
+          <Button size="sm" disabled={
               !permissionsLoaded ||
               permissionStatus.screen ||
               activePermissionAction === "screen"
-            } onClick={() => void handlePermissionEnable("screen")}>
-            {permissionStatusLabel(
+            } onPress={() => void handlePermissionEnable("screen")}>{permissionStatusLabel(
               permissionStatus.screen,
               activePermissionAction === "screen",
-            )}
-          </Button>
+            )}</Button>
           <PermissionResetButton disabled={!permissionsLoaded || resettingPermission === "screen"} onClick={() => void handlePermissionReset("screen")} label={t("settings.permissions.reset")} />
         </row>
       </SettingsRow>
@@ -327,16 +323,14 @@ function MacPermissionSettings() {
           </T>
         </col>
         <row {...s.settingsRowControl}>
-          <Button variant="ghost" className="pill-btn" disabled={
+          <Button size="sm" disabled={
               !permissionsLoaded ||
               permissionStatus.microphone ||
               requestingMicrophonePermission
-            } onClick={() => void handlePermissionEnable("microphone")}>
-            {permissionStatusLabel(
+            } onPress={() => void handlePermissionEnable("microphone")}>{permissionStatusLabel(
               permissionStatus.microphone,
               requestingMicrophonePermission,
-            )}
-          </Button>
+            )}</Button>
           <PermissionResetButton disabled={
               !permissionsLoaded || resettingPermission === "microphone"
             } onClick={() => void handlePermissionReset("microphone")} label={t("settings.permissions.reset")} />
@@ -353,11 +347,9 @@ function MacPermissionSettings() {
             </T>
           </col>
           <row {...s.settingsRowControl}>
-            <Button variant="ghost" className="pill-btn pill-btn--danger" disabled={isRestartingAfterPermissions} onClick={() => void handlePermissionRestart()}>
-              {isRestartingAfterPermissions
+            <Button variant="danger" size="sm" disabled={isRestartingAfterPermissions} onPress={() => void handlePermissionRestart()}>{isRestartingAfterPermissions
                 ? t("settings.permissions.restart.closing")
-                : t("settings.permissions.restart.action")}
-            </Button>
+                : t("settings.permissions.restart.action")}</Button>
           </row>
         </SettingsRow>
       ) : null}
@@ -374,9 +366,8 @@ function PermissionResetButton({
   onClick: () => void;
   label: string;
 }) {
-  const sPill = usePill();
   return (
-    <Button variant="ghost" className="pill-btn pill-btn--quiet pill-btn--danger" ml={sPill.pillBtnAfterPill.ml} disabled={disabled} onClick={onClick} aria-label={label} title={label}>
+    <Button variant="danger" size="sm" disabled={disabled} onPress={onClick} label={label} title={label}>
       {label}
     </Button>
   );

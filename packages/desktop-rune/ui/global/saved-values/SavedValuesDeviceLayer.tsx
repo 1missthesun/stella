@@ -1,4 +1,5 @@
-import { Button, Dialog, DialogBody, DialogCloseButton, DialogContent, DialogDescription, DialogHeader, DialogTitle, T } from "../../kit/compat";
+import { Dialog, DialogBody, DialogCloseButton, DialogContent, DialogDescription, DialogHeader, DialogTitle, T } from "../../kit/compat";
+import { Button } from "../../kit";
 import { useRemoteExecutionConsent } from "../execution/remote-execution-consent.styles";
 import { useSavedValuesDevice } from "./saved-values-device.styles";
 import { useEffect, useState } from "react";
@@ -173,17 +174,11 @@ export const SavedValuesDeviceLayer = () => {
             )}
             {failed ? <T w="full" {...s.remoteExecutionConsentError}>{t("global.savedValuesDevices.failed")}</T> : null}
             <row {...s.remoteExecutionConsentActions}>
-              <Button variant="ghost" disabled={busy} className="pill-btn pill-btn--lg" onClick={decline}>
-                {t("global.savedValuesDevices.notNow")}
-              </Button>
+              <Button size="lg" disabled={busy} onPress={decline}>{t("global.savedValuesDevices.notNow")}</Button>
               {request.code ? (
-                <Button variant="primary" disabled={busy} className="pill-btn pill-btn--primary pill-btn--lg" onClick={() => void run(allow, () => dismiss(request.joinId))}>
-                  {t("global.savedValuesDevices.matches")}
-                </Button>
+                <Button variant="primary" size="lg" disabled={busy} onPress={() => void run(allow, () => dismiss(request.joinId))}>{t("global.savedValuesDevices.matches")}</Button>
               ) : request.answered ? null : (
-                <Button variant="primary" disabled={busy} className="pill-btn pill-btn--primary pill-btn--lg" onClick={() => void run(() => act({ action: "answer", joinId: request.joinId }))}>
-                  {t("global.savedValuesDevices.allow")}
-                </Button>
+                <Button variant="primary" size="lg" disabled={busy} onPress={() => void run(() => act({ action: "answer", joinId: request.joinId }))}>{t("global.savedValuesDevices.allow")}</Button>
               )}
             </row>
           </DialogBody>
@@ -225,13 +220,9 @@ export const SavedValuesDeviceLayer = () => {
           ) : null}
           {failed ? <T w="full" {...s.remoteExecutionConsentError}>{t("global.savedValuesDevices.failed")}</T> : null}
           <row {...s.remoteExecutionConsentActions}>
-            <Button variant="ghost" disabled={busy} className="pill-btn pill-btn--lg" onClick={skip}>
-              {t("global.savedValuesDevices.notNow")}
-            </Button>
+            <Button size="lg" disabled={busy} onPress={skip}>{t("global.savedValuesDevices.notNow")}</Button>
             {waiting.code ? (
-              <Button variant="primary" disabled={busy} className="pill-btn pill-btn--primary pill-btn--lg" onClick={() => void run(() => act({ action: "confirm" }))}>
-                {t("global.savedValuesDevices.matches")}
-              </Button>
+              <Button variant="primary" size="lg" disabled={busy} onPress={() => void run(() => act({ action: "confirm" }))}>{t("global.savedValuesDevices.matches")}</Button>
             ) : null}
           </row>
         </DialogBody>

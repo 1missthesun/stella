@@ -1,4 +1,4 @@
-import { Button, Dialog, T, tx } from "../../kit/compat";
+import { Dialog, T, tx } from "../../kit/compat";
 import { useScheduleDetailsDialog } from "./schedule-details-dialog.styles";
 import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import type {
@@ -17,7 +17,7 @@ import {
 } from "@stella/contracts/schedule-triggers";
 import { copyTextToClipboard } from "@/shared/lib/clipboard";
 import { useT, useTPlural } from "@/shared/i18n";
-import { Button as KitButton, Icons } from "../../kit";
+import { Button, Button as KitButton, Icons } from "../../kit";
 
 const MINUTE_MS = 60_000;
 const HOUR_MS = 60 * MINUTE_MS;
@@ -294,27 +294,21 @@ const ScheduleDialogRow = memo(function ScheduleDialogRow({
       </col>
       <row {...s.scheduleDetailsDialogRowActions}>
         {row.on ? null : (
-          <Button className="pill-btn" disabled={state.busy !== "none" || !row.enabled} onClick={onRunNow}>
-            {state.busy === "run"
+          <Button size="sm" disabled={state.busy !== "none" || !row.enabled} onPress={onRunNow}>{state.busy === "run"
               ? t("global.schedule.running")
-              : t("global.schedule.runNow")}
-          </Button>
+              : t("global.schedule.runNow")}</Button>
         )}
-        <Button className="pill-btn" disabled={state.busy !== "none"} onClick={onTogglePause}>
-          {state.busy === "pause"
+        <Button size="sm" disabled={state.busy !== "none"} onPress={onTogglePause}>{state.busy === "pause"
             ? t("global.schedule.pausing")
             : state.busy === "resume"
               ? t("global.schedule.resuming")
               : row.enabled
                 ? t("global.schedule.pause")
-                : t("global.schedule.resume")}
-        </Button>
+                : t("global.schedule.resume")}</Button>
         {row.kind === "cron" ? (
-          <Button className="pill-btn pill-btn--danger" disabled={state.busy !== "none"} onClick={onDelete}>
-            {state.busy === "delete"
+          <Button variant="danger" size="sm" disabled={state.busy !== "none"} onPress={onDelete}>{state.busy === "delete"
               ? t("global.schedule.removing")
-              : t("global.schedule.delete")}
-          </Button>
+              : t("global.schedule.delete")}</Button>
         ) : null}
       </row>
       {state.error && (

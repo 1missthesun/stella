@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { openTrashDisplayTab } from "@/shell/display/default-tabs";
 import { settingsDialog } from "@/shell/settings-dialog-store";
-import { Button, T } from "../../kit/compat";
+import { T } from "../../kit/compat";
+import { Button } from "../../kit";
 import { SettingsCard, SettingsRow } from "../parts";
 import { useSettings } from "../settings.styles";
 
@@ -49,15 +50,10 @@ export function TrashSettingsCard() {
           ) : null}
         </col>
         <row {...s.settingsRowControl}>
-          <Button
-            variant="ghost"
-            className="pill-btn"
-            onClick={() => {
+          <Button size="sm" onPress={() => {
               settingsDialog.close();
               openTrashDisplayTab();
-            }}
-          >
-            Open Trash
+            }}>Open Trash
           </Button>
         </row>
       </SettingsRow>

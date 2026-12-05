@@ -1,5 +1,6 @@
 import { SettingsCard, SettingsCardDesc, SettingsRow } from "../parts";
-import { Button, T, showToast } from "../../kit/compat";
+import { T, showToast } from "../../kit/compat";
+import { Button } from "../../kit";
 import { useSettings } from "../settings.styles";
 import { SettingsCardTitle } from "../settings-card-targets";
 import { useCallback, useState } from "react";
@@ -106,11 +107,9 @@ export function YourDataCard() {
           </T>
         </col>
         <row {...s.settingsRowControl}>
-          <Button variant="ghost" className="pill-btn" disabled={exporting} onClick={download}>
-            {exporting
+          <Button size="sm" disabled={exporting} onPress={download}>{exporting
               ? t("settings.yourData.exporting")
-              : t("settings.yourData.exportAction")}
-          </Button>
+              : t("settings.yourData.exportAction")}</Button>
         </row>
       </SettingsRow>
       <SettingsRow>
@@ -125,11 +124,9 @@ export function YourDataCard() {
           </T>
         </col>
         <row {...s.settingsRowControl}>
-          <Button variant="ghost" className="pill-btn" disabled={supportSaving} onClick={() => setGrant(!until)}>
-            {until
+          <Button size="sm" disabled={supportSaving} onPress={() => setGrant(!until)}>{until
               ? t("settings.yourData.supportRevoke")
-              : t("settings.yourData.supportGrant")}
-          </Button>
+              : t("settings.yourData.supportGrant")}</Button>
         </row>
       </SettingsRow>
       {log.length > 0 ? (

@@ -1,4 +1,5 @@
-import { Button, Dialog, DialogCloseButton, DialogContent, DialogHeader, DialogTitle, T, TextField, showToast } from "../../kit/compat";
+import { Dialog, DialogCloseButton, DialogContent, DialogHeader, DialogTitle, T, TextField, showToast } from "../../kit/compat";
+import { Button } from "../../kit";
 import { useAccountDialogs } from "./account-dialogs.styles";
 import { useCallback, useEffect, useState } from "react";
 import {
@@ -111,16 +112,12 @@ const FeedbackForm = ({ onCancel, onSubmitted }: FeedbackFormProps) => {
         ) : null}
       </col>
       <row {...s.sidebarConfirmActions}>
-        <Button variant="ghost" size="large" className="pill-btn pill-btn--lg" onClick={onCancel} disabled={submitting}>
-          {t("common.cancel")}
-        </Button>
-        <Button variant="primary" size="large" className="pill-btn pill-btn--primary pill-btn--lg" onClick={() => {
+        <Button size="lg" onPress={onCancel} disabled={submitting}>{t("common.cancel")}</Button>
+        <Button variant="primary" size="lg" onPress={() => {
             void handleSubmit();
-          }} disabled={submitting || text.trim().length === 0}>
-          {submitting
+          }} disabled={submitting || text.trim().length === 0}>{submitting
             ? t("shell.sidebar.feedback.sending")
-            : t("shell.sidebar.feedback.send")}
-        </Button>
+            : t("shell.sidebar.feedback.send")}</Button>
       </row>
     </>
   );

@@ -1,6 +1,6 @@
-import { Button, Copy, Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, Press, T } from "../../kit/compat";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, Press, T } from "../../kit/compat";
+import { Button, Icons } from "../../kit";
 import { useSelfHost } from "../self-host/self-host.styles";
-import { usePill } from "../shared/pill.styles";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { copyTextToClipboard } from "@/shared/lib/clipboard";
 import { useT, useTPlural } from "@/shared/i18n";
@@ -30,7 +30,6 @@ const qrFor = (url: string) => qrSvgDataUrl(url, { width: 400, margin: 1, errorC
 export function PairDeviceDialog({ onClose }: { onClose: () => void }) {
   const s = useSelfHost();
   const d = useDevicesStyles();
-  const sPill = usePill();
   const t = useT();
   const tPlural = useTPlural();
   const [state, setState] = useState<State>({ kind: "starting" });
@@ -143,8 +142,7 @@ export function PairDeviceDialog({ onClose }: { onClose: () => void }) {
                   ) : null}
                   <row {...s.selfHostLink}>
                     <T {...s.selfHostLinkText}>{state.pairing.code}</T>
-                    <Button variant="ghost" size="small" className="pill-btn" onClick={() => void copyCode(state.pairing.code)}>
-                      <Copy size={13} color={sPill.pillBtn.color} />
+                    <Button size="sm" icon={Icons.stella.Copy} onPress={() => void copyCode(state.pairing.code)}>
                       {copied ? t("selfHost.device.copied") : t("devices.pair.copy")}
                     </Button>
                   </row>
@@ -169,13 +167,9 @@ export function PairDeviceDialog({ onClose }: { onClose: () => void }) {
 
           <row {...s.selfHostDialogActions}>
             {state.kind === "expired" || state.kind === "failed" ? (
-              <Button variant="ghost" className="pill-btn" onClick={() => void start()}>
-                {t("selfHost.device.newCode")}
-              </Button>
+              <Button size="lg" onPress={() => void start()}>{t("selfHost.device.newCode")}</Button>
             ) : null}
-            <Button variant="primary" className="pill-btn" onClick={onClose}>
-              {t("selfHost.device.done")}
-            </Button>
+            <Button variant="primary" size="lg" onPress={onClose}>{t("selfHost.device.done")}</Button>
           </row>
         </col>
       </DialogContent>

@@ -1,4 +1,5 @@
-import { BrandIcon, Button, Check, KeyRound, LogIn, Press, T, TextField, tx } from "../kit/compat";
+import { BrandIcon, Check, KeyRound, LogIn, Press, T, TextField, tx } from "../kit/compat";
+import { Button } from "../kit";
 import { useProviderOnlyPicker } from "./ProviderOnlyPicker.styles";
 import { useCallback, useState } from "react";
 import { findApiKey, findOauthCredential, findOauthProvider, useLlmCredentials, } from "@/global/settings/hooks/use-llm-credentials";
@@ -107,11 +108,9 @@ export function ProviderOnlyPicker({ providers, value, onSelect, disabled = fals
             {expanded ? (<col {...s.providerOnlyRowAuth}>
                 {supportsOAuth ? (<row {...s.providerOnlyRowAuthLine}>
                     <LogIn size={13} />
-                    <Button variant="ghost" onClick={() => void handleLoginOAuth(provider.key)} disabled={oauthInFlight !== null || disabled}>
-                      {oauthInFlight === provider.key
+                    <Button variant="ghost" onPress={() => void handleLoginOAuth(provider.key)} disabled={oauthInFlight !== null || disabled}>{oauthInFlight === provider.key
                             ? t("settings.providerPicker.opening")
-                            : t("settings.modelPicker.signInWith", { provider: provider.label })}
-                    </Button>
+                            : t("settings.modelPicker.signInWith", { provider: provider.label })}</Button>
                   </row>) : null}
                 {supportsApiKey ? (<row {...s.providerOnlyRowAuthLine}>
                     <KeyRound size={13} />
@@ -120,13 +119,11 @@ export function ProviderOnlyPicker({ providers, value, onSelect, disabled = fals
                                 void handleSaveKey(provider.key, provider.label);
                             }
                         }} autoFocus={!supportsOAuth} disabled={disabled} />
-                    <Button variant="primary" onClick={() => void handleSaveKey(provider.key, provider.label)} disabled={!draftKey.trim() ||
+                    <Button variant="primary" onPress={() => void handleSaveKey(provider.key, provider.label)} disabled={!draftKey.trim() ||
                             savingProvider === provider.key ||
-                            disabled}>
-                      {savingProvider === provider.key
+                            disabled}>{savingProvider === provider.key
                         ? t("settings.modelPicker.saving")
-                        : t("common.save")}
-                    </Button>
+                        : t("common.save")}</Button>
                   </row>) : null}
                 {authError ? (<T w="full" {...s.providerOnlyRowAuthError} role="alert">
                     {authError}

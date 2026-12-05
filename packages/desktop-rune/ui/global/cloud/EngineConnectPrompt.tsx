@@ -1,4 +1,5 @@
-import { Button, Input, T } from "../../kit/compat";
+import { Input, T } from "../../kit/compat";
+import { Button } from "../../kit";
 import { useEngineConnectPrompt } from "./EngineConnectPrompt.styles";
 import { useState } from "react";
 import { useT } from "@/shared/i18n";
@@ -26,15 +27,9 @@ export function EngineConnectPrompt({ connect }: { connect: EngineConnect }) {
           </T>
         ) : null}
         <row {...s.engineConnectPromptActions}>
-          <Button variant="ghost" onClick={connect.cancel}>
-            {t("common.cancel")}
-          </Button>
-          <Button variant="ghost" onClick={connect.openAuthorizePage}>
-            {t("settings.engineAccounts.openChatgptAgain")}
-          </Button>
-          <Button variant="primary" onClick={() => void connect.finish(pasted)} disabled={busy || !pasted.trim()}>
-            {busy ? t("settings.engineAccounts.connecting") : t("settings.engineAccounts.finish")}
-          </Button>
+          <Button variant="ghost" onPress={connect.cancel}>{t("common.cancel")}</Button>
+          <Button variant="ghost" onPress={connect.openAuthorizePage}>{t("settings.engineAccounts.openChatgptAgain")}</Button>
+          <Button variant="primary" onPress={() => void connect.finish(pasted)} disabled={busy || !pasted.trim()}>{busy ? t("settings.engineAccounts.connecting") : t("settings.engineAccounts.finish")}</Button>
         </row>
       </col>
     );
@@ -45,9 +40,7 @@ export function EngineConnectPrompt({ connect }: { connect: EngineConnect }) {
       <T grow={1} minW={0} {...s.engineConnectPromptHint}>
         {t("settings.engineAccounts.chatgptBrowserWaiting")}
       </T>
-      <Button variant="ghost" size="small" onClick={connect.cancel}>
-        {t("common.cancel")}
-      </Button>
+      <Button variant="ghost" size="sm" onPress={connect.cancel}>{t("common.cancel")}</Button>
     </row>
   );
 }

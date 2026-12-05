@@ -1,4 +1,5 @@
-import { Button, Dialog, DialogBody, DialogCloseButton, DialogContent, DialogDescription, DialogHeader, DialogTitle, T } from "../../kit/compat";
+import { Dialog, DialogBody, DialogCloseButton, DialogContent, DialogDescription, DialogHeader, DialogTitle, T } from "../../kit/compat";
+import { Button } from "../../kit";
 import { useRemoteExecutionConsent } from "./remote-execution-consent.styles";
 import { useCallback, useEffect, useState } from "react";
 import { getDesktopApi } from "@/platform/desktop/api";
@@ -83,12 +84,8 @@ export const RemoteExecutionConsentLayer = () => {
             </T>
           ) : null}
           <row {...s.remoteExecutionConsentActions}>
-            <Button variant="ghost" disabled={answering} className="pill-btn pill-btn--lg" data-consent-action="decline" onClick={() => void answer(false)}>
-              {t("global.remoteExecutionConsent.decline")}
-            </Button>
-            <Button variant="primary" disabled={answering} className="pill-btn pill-btn--primary pill-btn--lg" data-consent-action="allow" onClick={() => void answer(true)}>
-              {t("global.remoteExecutionConsent.allow")}
-            </Button>
+            <Button size="lg" disabled={answering} onPress={() => void answer(false)}>{t("global.remoteExecutionConsent.decline")}</Button>
+            <Button variant="primary" size="lg" disabled={answering} onPress={() => void answer(true)}>{t("global.remoteExecutionConsent.allow")}</Button>
           </row>
         </DialogBody>
       </DialogContent>

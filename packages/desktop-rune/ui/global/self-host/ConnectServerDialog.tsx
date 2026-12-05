@@ -1,4 +1,5 @@
-import { Button, Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, Form, Input, T } from "../../kit/compat";
+import { Button as CompatButton, Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, Form, Input, T } from "../../kit/compat";
+import { Button } from "../../kit";
 import { useSelfHost } from "./self-host.styles";
 import { useCallback, useEffect, useState } from "react";
 import type { ServerDiscovery } from "@stella/contracts/self-host";
@@ -116,12 +117,10 @@ export function ConnectServerDialog({
               </T>
             ) : null}
             <row {...s.selfHostDialogActions}>
-              <Button variant="ghost" className="pill-btn" onClick={onClose}>
-                {t("common.cancel")}
-              </Button>
-              <Button type="submit" variant="primary" className="pill-btn" disabled={busy || !text.trim()}>
+              <Button size="lg" onPress={onClose}>{t("common.cancel")}</Button>
+              <CompatButton type="submit" variant="primary" className="pill-btn pill-btn--primary pill-btn--lg" disabled={busy || !text.trim()}>
                 {step.kind === "checking" ? t("selfHost.connect.checking") : t("common.continue")}
-              </Button>
+              </CompatButton>
             </row>
           </Form>
         ) : step.kind === "confirm" || step.kind === "connecting" ? (
@@ -147,12 +146,8 @@ export function ConnectServerDialog({
               </T>
             ) : null}
             <row {...s.selfHostDialogActions}>
-              <Button variant="ghost" className="pill-btn" onClick={onClose} disabled={step.kind === "connecting"}>
-                {t("common.cancel")}
-              </Button>
-              <Button variant="primary" className="pill-btn" onClick={() => void connect()} disabled={step.kind === "connecting"}>
-                {step.kind === "connecting" ? t("selfHost.connect.connecting") : t("selfHost.connect.connect")}
-              </Button>
+              <Button size="lg" onPress={onClose} disabled={step.kind === "connecting"}>{t("common.cancel")}</Button>
+              <Button variant="primary" size="lg" onPress={() => void connect()} disabled={step.kind === "connecting"}>{step.kind === "connecting" ? t("selfHost.connect.connecting") : t("selfHost.connect.connect")}</Button>
             </row>
           </col>
         ) : (

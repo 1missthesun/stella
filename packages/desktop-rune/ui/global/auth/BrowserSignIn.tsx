@@ -1,4 +1,5 @@
-import { Button, Form, Press, T, TextField, tx, type DomEvent } from "../../kit/compat";
+import { Form, T, TextField, tx, type DomEvent } from "../../kit/compat";
+import { Button } from "../../kit";
 import { useAuthDialog } from "./AuthDialog.styles";
 import { useCallback, useEffect, useState } from "react";
 import type { BrowserSignInFailure, BrowserSignInResult } from "@stella/contracts/desktop/browser-sign-in";
@@ -82,8 +83,8 @@ export function BrowserSignIn({ autoStart = false, from: shownFrom }: { autoStar
     [settle],
   );
 
-  const submitCode = (event: DomEvent) => {
-    event.preventDefault();
+  const submitCode = (event?: DomEvent) => {
+    event?.preventDefault();
     if (!code.trim() || phase === "finishing") return;
     setFailure(null);
     setPhase("finishing");
@@ -102,7 +103,7 @@ export function BrowserSignIn({ autoStart = false, from: shownFrom }: { autoStar
           <T {...tx(s.authDialogHero)} w="full" {...s.authDialogSub}>{t("global.auth.welcomeSub")}</T>
         </col>
         <col {...s.authDialogForm}>
-          <Button {...s.authDialogCta} type="button" variant="primary" size="large" className="pill-btn pill-btn--primary pill-btn--lg auth-dialog-cta" onClick={open}>
+          <Button variant="primary" size="lg" w="full" onPress={open}>
             {t("global.auth.browserContinue")}
           </Button>
           {error}
@@ -117,9 +118,9 @@ export function BrowserSignIn({ autoStart = false, from: shownFrom }: { autoStar
         <T {...tx(s.authDialogHero)} w="full" {...s.authDialogHeadline}>{t("global.auth.browserWaitingTitle")}</T>
       </col>
       <col {...s.authDialogGoogleWrap}>
-        <Press {...s.authDialogGoogle} onPress={open} disabled={phase !== "waiting"} {...(phase !== "waiting" ? s.authDialogGoogleDisabled : null)}>
+        <Button size="lg" w="full" disabled={phase !== "waiting"} onPress={open}>
           {t("global.auth.browserOpenAgain")}
-        </Press>
+        </Button>
       </col>
       <row {...s.authDialogMethodDivider}>
         <box {...s.authDialogMethodDividerLine} />
@@ -136,7 +137,7 @@ export function BrowserSignIn({ autoStart = false, from: shownFrom }: { autoStar
           autoComplete="one-time-code"
           spellCheck={false}
         />
-        <Button {...s.authDialogCta} type="submit" variant="primary" size="large" className="pill-btn pill-btn--primary pill-btn--lg auth-dialog-cta" disabled={!code.trim() || phase === "finishing"}>
+        <Button variant="primary" size="lg" w="full" disabled={!code.trim()} busy={phase === "finishing"} onPress={() => submitCode()}>
           {phase === "finishing" ? t("global.auth.signingIn") : t("global.auth.browserCodeSubmit")}
         </Button>
         {error}

@@ -1,5 +1,6 @@
 import { SettingsCard, SettingsCardDesc, SettingsRow } from "../parts";
-import { Button, T } from "../../kit/compat";
+import { T } from "../../kit/compat";
+import { Button } from "../../kit";
 import { useSettings } from "../settings.styles";
 import { SettingsCardTitle } from "../settings-card-targets";
 import { useCallback, useEffect, useState } from "react";
@@ -75,9 +76,7 @@ export function SessionsCard() {
             {error}
           </SettingsCardDesc>
           <row {...s.settingsRowControl}>
-            <Button variant="ghost" className="pill-btn" onClick={() => void load()}>
-              {t("common.tryAgain")}
-            </Button>
+            <Button size="sm" onPress={() => void load()}>{t("common.tryAgain")}</Button>
           </row>
         </SettingsRow>
       ) : sessions === null ? (
@@ -109,11 +108,9 @@ export function SessionsCard() {
           </col>
           <row {...s.settingsRowControl}>
             {!session.current ? (
-              <Button variant="ghost" className="pill-btn pill-btn--danger" disabled={revoking === session.id} onClick={() => revoke(session.id)}>
-                {revoking === session.id
+              <Button variant="danger" size="sm" disabled={revoking === session.id} onPress={() => revoke(session.id)}>{revoking === session.id
                   ? t("settings.sessions.revoking")
-                  : t("settings.sessions.revoke")}
-              </Button>
+                  : t("settings.sessions.revoke")}</Button>
             ) : null}
           </row>
         </SettingsRow>

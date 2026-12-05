@@ -1,5 +1,6 @@
 import { SettingsCard, SettingsCardDesc, SettingsCardHeader } from "../parts";
-import { Button, Switch } from "../../kit/compat";
+import { Switch } from "../../kit/compat";
+import { Button } from "../../kit";
 import { SettingsCardTitle } from "../settings-card-targets";
 import { useCallback, useEffect, useState } from "react";
 import { PromptPresetCard } from "../PromptPresetCard";
@@ -170,9 +171,7 @@ export function NativeDesktopGeneralSettings() {
       <SettingsCard>
         <SettingsCardHeader>
           <SettingsCardTitle titleKey="settings.browserExtension.title" variant="row" />
-          <Button variant="ghost" className="pill-btn" onClick={() => openExternalUrl(STELLA_BROWSER_EXTENSION_STORE_URL)}>
-            {t("settings.browserExtension.action")}
-          </Button>
+          <Button size="sm" onPress={() => openExternalUrl(STELLA_BROWSER_EXTENSION_STORE_URL)}>{t("settings.browserExtension.action")}</Button>
         </SettingsCardHeader>
         <SettingsCardDesc>
           {t("settings.browserExtension.description")}
@@ -195,9 +194,7 @@ export function NativeDesktopGeneralSettings() {
       <SettingsCard>
         <SettingsCardHeader>
           <SettingsCardTitle titleKey="settings.resetCustomizations.title" variant="row" />
-          <Button variant="ghost" className="pill-btn" disabled={isResettingCustomizations} onClick={() => void handleResetCustomizations()}>
-            {t("settings.resetCustomizations.action")}
-          </Button>
+          <Button size="sm" disabled={isResettingCustomizations} onPress={() => void handleResetCustomizations()}>{t("settings.resetCustomizations.action")}</Button>
         </SettingsCardHeader>
         <SettingsCardDesc error={resetCustomizationsStatus?.kind === "error"}>
           {resetCustomizationsStatus?.message ??

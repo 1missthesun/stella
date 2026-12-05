@@ -1,4 +1,5 @@
 import { Lightbulb, Press, Switch, T, showToast, tx } from "../kit/compat";
+import { Notice, Segmented } from "../kit";
 import { useAgentModelPicker } from "./AgentModelPicker.styles";
 import { useEnginePlace } from "../global/execution-placement/engine-place.styles";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -1017,39 +1018,36 @@ function DesktopAgentModelPicker({ active = true, onSelected, surface = "sidebar
     // Free accounts and signed-out trials run on Stella's starter models; a paid plan's own pick isn't "Starter".
     const { isAuthenticated } = useAuthState();
     const starterTier = restrictedStellaPicks || (!isAuthenticated && !isSelfHostedServer());
-    const tabButton = (key: string, label: string, title: string, isActive: boolean) => (<Press {...s.agentModelPickerToggleBtn} {...(surface === "settings" ? s.agentModelPickerToggleSurfaceSettings_agentModelPickerToggleBtn : null)} key={key} role="tab" selected={isActive} onPress={() => {
-            if (oauthPendingProvider) {
-                void cancelPendingOAuth();
-            }
-            setActiveAgent(key);
-        }} disabled={pendingAgent !== null && !oauthPendingProvider} title={title} {...((isActive || undefined) ? s.agentModelPickerToggleBtnActive : null)} {...((pendingAgent !== null && !oauthPendingProvider) ? s.agentModelPickerToggleBtnDisabled : null)}>
-      {label}
-    </Press>);
-    const engineCatalogError = (onRetry: () => void) => (<row w="full" {...s.agentModelPickerLoadError} role="status">
-        <T {...tx(s.agentModelPickerLoadError)}>{t("settings.modelPicker.loadFailed")}</T>
-        <Press text={tx(s.agentModelPickerLoadError)} {...s.agentModelPickerLoadErrorRetry} onPress={onRetry} disabled={pendingAgent !== null} {...((pendingAgent !== null) ? s.agentModelPickerLoadErrorRetryDisabled : null)}>
-          {t("settings.modelPicker.retry")}
-        </Press>
+    const tabItem = (key: string, label: string, title: string, isActive: boolean) => ({ value: key, label, title, isActive });
+    const pickTab = (key: string) => {
+        if (oauthPendingProvider) {
+            void cancelPendingOAuth();
+        }
+        setActiveAgent(key);
+    };
+    const engineCatalogError = (onRetry: () => void) => (<row w="full" {...s.agentModelPickerLoadError}>
+        <Notice size="sm" actions={[{ label: t("settings.modelPicker.retry"), onPress: onRetry, disabled: pendingAgent !== null }]}>{t("settings.modelPicker.loadFailed")}</Notice>
       </row>);
     return (<col {...s.agentModelPicker}>
       <row {...s.agentModelPickerHeader}>
-          <row {...s.agentModelPickerToggle} {...(surface === "settings" ? s.agentModelPickerToggleSurfaceSettings : null)} role="tablist" label={t("settings.agentModelPicker.surfaceAriaLabel")}>
-            {surface === "settings"
+          {(() => {
+            const tabs = surface === "settings"
             ? [
-                ...configurableAgents.map((agent) => tabButton(agent.key, agent.label, agent.desc, agent.key === activeAgent)),
-                tabButton(IMAGE_TARGET, t("settings.agentModelPicker.tabs.image"), t("settings.agentModelPicker.tabs.imageTitle"), activeImage),
+                ...configurableAgents.map((agent) => tabItem(agent.key, agent.label, agent.desc, agent.key === activeAgent)),
+                tabItem(IMAGE_TARGET, t("settings.agentModelPicker.tabs.image"), t("settings.agentModelPicker.tabs.imageTitle"), activeImage),
                 ...(voiceVisible
-                    ? [tabButton(VOICE_TARGET, t("settings.agentModelPicker.tabs.voice"), t("settings.agentModelPicker.tabs.voiceTitle"), activeVoice)]
+                    ? [tabItem(VOICE_TARGET, t("settings.agentModelPicker.tabs.voice"), t("settings.agentModelPicker.tabs.voiceTitle"), activeVoice)]
                     : []),
             ]
             : [
-                tabButton(ASSISTANT_TARGET, t("settings.agentModelPicker.tabs.assistant"), t("settings.agentModelPicker.tabs.assistantTitle"), activeAssistant),
-                tabButton(IMAGE_TARGET, t("settings.agentModelPicker.tabs.image"), t("settings.agentModelPicker.tabs.imageTitle"), activeImage),
+                tabItem(ASSISTANT_TARGET, t("settings.agentModelPicker.tabs.assistant"), t("settings.agentModelPicker.tabs.assistantTitle"), activeAssistant),
+                tabItem(IMAGE_TARGET, t("settings.agentModelPicker.tabs.image"), t("settings.agentModelPicker.tabs.imageTitle"), activeImage),
                 ...(voiceVisible
-                    ? [tabButton(VOICE_TARGET, t("settings.agentModelPicker.tabs.voice"), t("settings.agentModelPicker.tabs.voiceTitle"), activeVoice)]
+                    ? [tabItem(VOICE_TARGET, t("settings.agentModelPicker.tabs.voice"), t("settings.agentModelPicker.tabs.voiceTitle"), activeVoice)]
                     : []),
-            ]}
-          </row>
+            ];
+            return <Segmented id="agent-model-picker-surface" role="tablist" size="sm" w={surface === "settings" ? undefined : "full"} label={t("settings.agentModelPicker.surfaceAriaLabel")} value={tabs.find((tab) => tab.isActive)?.value ?? ""} items={tabs.map(({ value, label, title }) => ({ value, label, title }))} disabled={pendingAgent !== null && !oauthPendingProvider} onValueChange={pickTab} />;
+          })()}
         </row>
 
       <InAgentModelPicker.Provider value>

@@ -1,5 +1,6 @@
 import { SettingsCard, SettingsRow } from "../../settings/parts";
-import { Button, Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, T, showToast } from "../../kit/compat";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, T, showToast } from "../../kit/compat";
+import { Button } from "../../kit";
 import { useSettings } from "../../settings/settings.styles";
 import { SettingsCardTitle } from "../../settings/settings-card-targets";
 import { useState } from "react";
@@ -45,11 +46,9 @@ function CloudBrowserDataCardImpl() {
             </T>
           </col>
           <row {...s.settingsRowControl}>
-            <Button variant="ghost" className="pill-btn pill-btn--danger" disabled={busy} onClick={() => setConfirming(true)}>
-              {busy
+            <Button variant="danger" size="sm" disabled={busy} onPress={() => setConfirming(true)}>{busy
                 ? t("cloudBrowser.settings.resetting")
-                : t("cloudBrowser.settings.reset")}
-            </Button>
+                : t("cloudBrowser.settings.reset")}</Button>
           </row>
         </SettingsRow>
       </SettingsCard>
@@ -63,14 +62,10 @@ function CloudBrowserDataCardImpl() {
             </DialogDescription>
           </DialogHeader>
           <row justify="end" gap={8} mt={20}>
-            <Button variant="ghost" className="pill-btn" disabled={busy} onClick={() => setConfirming(false)}>
-              {t("common.cancel")}
-            </Button>
-            <Button variant="ghost" className="pill-btn pill-btn--danger" disabled={busy} onClick={() => void reset()}>
-              {busy
+            <Button size="lg" disabled={busy} onPress={() => setConfirming(false)}>{t("common.cancel")}</Button>
+            <Button variant="destructive" size="lg" disabled={busy} onPress={() => void reset()}>{busy
                 ? t("cloudBrowser.settings.resetting")
-                : t("cloudBrowser.settings.reset")}
-            </Button>
+                : t("cloudBrowser.settings.reset")}</Button>
           </row>
         </DialogContent>
       </Dialog>

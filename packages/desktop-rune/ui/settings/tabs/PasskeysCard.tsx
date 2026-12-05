@@ -1,5 +1,6 @@
 import { SettingsCard, SettingsCardDesc, SettingsRow } from "../parts";
-import { Button, T } from "../../kit/compat";
+import { T } from "../../kit/compat";
+import { Button } from "../../kit";
 import { useSettings } from "../settings.styles";
 import { SettingsCardTitle } from "../settings-card-targets";
 import { useCallback, useEffect, useState } from "react";
@@ -105,16 +106,12 @@ export function PasskeysCard() {
             </T>
           </col>
           <row {...s.settingsRowControl}>
-            <Button variant="ghost" className="pill-btn pill-btn--danger" disabled={busy} onClick={() => remove(passkey.id)}>
-              {t("settings.passkeys.remove")}
-            </Button>
+            <Button variant="danger" size="sm" disabled={busy} onPress={() => remove(passkey.id)}>{t("settings.passkeys.remove")}</Button>
           </row>
         </SettingsRow>
       ))}
       <row {...s.settingsRowControl}>
-        <Button variant="ghost" className="pill-btn" disabled={busy} onClick={add}>
-          {t("settings.passkeys.add")}
-        </Button>
+        <Button size="sm" disabled={busy} onPress={add}>{t("settings.passkeys.add")}</Button>
       </row>
     </SettingsCard>
   );

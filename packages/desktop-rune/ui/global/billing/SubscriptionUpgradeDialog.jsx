@@ -1,6 +1,6 @@
-import { Button, Dialog, DialogBody, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "../../kit/compat";
+import { Dialog, DialogBody, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "../../kit/compat";
+import { Button } from "../../kit";
 import { useSubscriptionUpgradeDialog } from "./SubscriptionUpgradeDialog.styles";
-import { usePill } from "../shared/pill.styles";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useBackendValue } from "@/platform/backend/use-backend-view";
 import { useAuthSessionState } from "@/global/auth/hooks/use-auth-session-state";
@@ -73,9 +73,7 @@ export function SubscriptionUpgradeDialog() {
         </DialogHeader>
         <DialogBody {...s.subscriptionUpgradeDialog_dialogBody} {...s.subscriptionUpgradeDialogBody}>
           <row {...s.subscriptionUpgradeActions}>
-            <Button variant="primary" className="pill-btn pill-btn--primary" onClick={onClose}>
-              {t("billing.upgradeDialog.cta")}
-            </Button>
+            <Button variant="primary" size="lg" onPress={onClose}>{t("billing.upgradeDialog.cta")}</Button>
           </row>
         </DialogBody>
       </DialogContent>

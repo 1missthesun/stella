@@ -1,5 +1,6 @@
 import { SettingsCard, SettingsRow, SettingsTabContent, SettingsTabItem } from "../parts";
-import { Button, Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, Press, T, showToast, tx } from "../../kit/compat";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, Press, T, showToast, tx } from "../../kit/compat";
+import { Button } from "../../kit";
 import { useSettings } from "../settings.styles";
 import { useAiAccounts } from "../../global/cloud/ai-accounts.styles";
 import { SettingsTabHeader } from "../AiryControls";
@@ -177,8 +178,7 @@ export function AccountTab({ onSignOut, onOpenLegal }: AccountTabProps) {
             </T>
           </col>
           <row {...s.settingsRowControl}>
-            <Button variant="ghost" className="pill-btn" onClick={() => settingsDialog.openAt("ai")}>
-              Manage
+            <Button size="sm" onPress={() => settingsDialog.openAt("ai")}>Manage
             </Button>
           </row>
         </SettingsRow>
@@ -193,9 +193,7 @@ export function AccountTab({ onSignOut, onOpenLegal }: AccountTabProps) {
             </T>
           </col>
           <row {...s.settingsRowControl}>
-            <Button variant="ghost" className="pill-btn" onClick={onSignOut}>
-              {t("settings.account.signOut.thisComputer")}
-            </Button>
+            <Button size="sm" onPress={onSignOut}>{t("settings.account.signOut.thisComputer")}</Button>
           </row>
         </SettingsRow>
         <SettingsRow>
@@ -205,11 +203,9 @@ export function AccountTab({ onSignOut, onOpenLegal }: AccountTabProps) {
             </T>
           </col>
           <row {...s.settingsRowControl}>
-            <Button variant="ghost" className="pill-btn pill-btn--danger" onClick={() => setPendingDeleteAction("data")} disabled={isDeleting}>
-              {isDeleting && pendingDeleteAction === "data"
+            <Button variant="danger" size="sm" onPress={() => setPendingDeleteAction("data")} disabled={isDeleting}>{isDeleting && pendingDeleteAction === "data"
                 ? t("settings.account.deleteData.working")
-                : t("settings.account.deleteData.action")}
-            </Button>
+                : t("settings.account.deleteData.action")}</Button>
           </row>
         </SettingsRow>
         {/* The owner of a self-hosted server can't delete it from here. */}
@@ -221,11 +217,9 @@ export function AccountTab({ onSignOut, onOpenLegal }: AccountTabProps) {
               </T>
             </col>
             <row {...s.settingsRowControl}>
-              <Button variant="ghost" className="pill-btn pill-btn--danger" onClick={() => setPendingDeleteAction("account")} disabled={isDeleting || !hasConnectedAccount}>
-                {isDeleting && pendingDeleteAction === "account"
+              <Button variant="danger" size="sm" onPress={() => setPendingDeleteAction("account")} disabled={isDeleting || !hasConnectedAccount}>{isDeleting && pendingDeleteAction === "account"
                   ? t("settings.account.deleteAccount.working")
-                  : t("settings.account.deleteAccount.action")}
-              </Button>
+                  : t("settings.account.deleteAccount.action")}</Button>
             </row>
           </SettingsRow>
         )}
@@ -257,14 +251,10 @@ export function AccountTab({ onSignOut, onOpenLegal }: AccountTabProps) {
             {deleteDialogDescription}
           </DialogDescription>
           <row {...s.settingsConfirmActions}>
-            <Button variant="ghost" size="large" className="pill-btn pill-btn--lg" onClick={() => setPendingDeleteAction(null)} disabled={isDeleting}>
-              {t("common.cancel")}
-            </Button>
-            <Button variant="primary" size="large" data-tone="destructive" className="pill-btn pill-btn--danger pill-btn--lg" onClick={() => void handleConfirmDelete()} disabled={isDeleting}>
-              {isDeleting
+            <Button size="lg" onPress={() => setPendingDeleteAction(null)} disabled={isDeleting}>{t("common.cancel")}</Button>
+            <Button variant="destructive" size="lg" onPress={() => void handleConfirmDelete()} disabled={isDeleting}>{isDeleting
                 ? t("settings.account.dialog.working")
-                : deleteDialogButton}
-            </Button>
+                : deleteDialogButton}</Button>
           </row>
         </DialogContent>
       </Dialog>

@@ -733,8 +733,8 @@ function ViewProgress({ p, t, paint }: { p: Record<string, unknown>; t: Tokens; 
   const value = typeof p.value === "number" ? Math.max(0, Math.min(1, p.value)) : null;
   const color = paint(p.color) ?? t.c.interactive;
   return (
-    <box {...fillMain(p.width, inRow)} h={4} radius={2} fill={mix(t.c.foreground, 10, "transparent")} clip={2}>
-      {value === null ? <box w="30%" h={4} radius={2} fill={color} loop={{ kind: "sequence", period: 1.4, ease: "easeInOut", frames: [{ at: 0, x: -120 }, { at: 1, x: 420 }] }} /> : <box w={`${Math.round(value * 1000) / 10}%`} h={4} radius={2} fill={color} motion={{ dur: 0.25, bounce: 0 }} />}
+    <box {...fillMain(p.width, inRow)} h={4} radius={radii.full} fill={mix(t.c.foreground, 10, "transparent")} clip={radii.full}>
+      {value === null ? <box w="30%" h={4} radius={radii.full} fill={color} loop={{ kind: "sequence", period: 1.4, ease: "easeInOut", frames: [{ at: 0, x: -120 }, { at: 1, x: 420 }] }} /> : <box w={`${Math.round(value * 1000) / 10}%`} h={4} radius={radii.full} fill={color} motion={{ dur: 0.25, bounce: 0 }} />}
     </box>
   );
 }

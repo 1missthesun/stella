@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { derive, font, fontSize, look, mix, radius, useTokens, type Tokens } from "../theme";
 import { DISABLED_OPACITY } from "./Button";
 import { Icon, type IconData } from "./icons";
@@ -15,6 +15,8 @@ export type TextFieldProps = {
   variant?: "boxed" | "bare";
   /** A leading icon (search fields). */
   icon?: IconData;
+  /** A small control at the field's end (a search field's clear ×). */
+  trailing?: ReactNode;
   multiline?: boolean;
   secure?: boolean;
   readOnly?: boolean;
@@ -22,6 +24,8 @@ export type TextFieldProps = {
   disabled?: boolean;
   onValueChange?: (value: string) => void;
   onSubmit?: (value: string) => void;
+  /** Escape while typing (clear a search before the dialog closes). */
+  onEscape?: () => void;
 };
 
 /** A field's text: 13 regular. */
@@ -30,6 +34,7 @@ export const FIELD_H = 32;
 const META_TEXT = look(fontSize.sm, font.sansWeight, { lh: 1.5 });
 const LABEL_TEXT = look(fontSize.sm, font.emphasisWeight, { lh: 1.5 });
 const MOTION_120 = { dur: 0.12 } as const;
+const ESCAPE = ["Escape"];
 
 /** The boxed field's colours (also the compat field's and the select's). */
 export function fieldLook(t: Tokens) {
@@ -37,7 +42,7 @@ export function fieldLook(t: Tokens) {
 }
 
 /** Stella's one text field: label, a 32 tall boxed field (8 corner) that trades its edge for the focus ring, description, error. */
-export function TextField({ id, value, placeholder, label, hideLabel, description, error, variant = "boxed", icon, multiline, secure, readOnly, autoFocus, disabled, onValueChange, onSubmit }: TextFieldProps) {
+export function TextField({ id, value, placeholder, label, hideLabel, description, error, variant = "boxed", icon, trailing, multiline, secure, readOnly, autoFocus, disabled, onValueChange, onSubmit, onEscape }: TextFieldProps) {
   const t = useTokens();
   const c = t.c;
   const f = fieldLook(t);
@@ -62,6 +67,8 @@ export function TextField({ id, value, placeholder, label, hideLabel, descriptio
       onFocus={setFocused}
       onInput={onValueChange}
       onSubmit={onSubmit}
+      keys={onEscape ? ESCAPE : undefined}
+      onKey={onEscape ? () => onEscape() : undefined}
     />
   );
   if (variant === "bare") return <col w="full" opacity={disabled ? DISABLED_OPACITY : undefined}>{input}</col>;
@@ -90,6 +97,7 @@ export function TextField({ id, value, placeholder, label, hideLabel, descriptio
       >
         {icon ? <Icon icon={icon} size={16} color={c.textWeak} /> : null}
         {input}
+        {trailing}
       </row>
       {description ? (
         <text {...META_TEXT} color={c.textWeak}>

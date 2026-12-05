@@ -1,7 +1,7 @@
 import { SettingsRow } from "../parts";
-import { Press, Switch, T } from "../../kit/compat";
+import { Switch, T } from "../../kit/compat";
+import { Button } from "../../kit";
 import { useSettings } from "../settings.styles";
-import { usePill } from "../../global/shared/pill.styles";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { useMicrophoneRecovery } from "@/global/permissions/use-microphone-recovery";
 import { useT } from "@/shared/i18n";
@@ -48,7 +48,6 @@ export function NativeMicrophoneRecoveryRow() {
 
 function MacMicrophoneRecoveryRow() {
   const s = useSettings();
-  const sPill = usePill();
   const t = useT();
   const microphoneRecovery = useMicrophoneRecovery();
   const [microphoneStatus, setMicrophoneStatus] =
@@ -81,14 +80,14 @@ function MacMicrophoneRecoveryRow() {
         </T>
       </col>
       <row {...s.settingsRowControl} {...s.settingsRowControlStacked}>
-        <Press {...sPill.pillBtn} disabled={microphoneRecovery.isResetting} onPress={microphoneRecovery.openSettings} {...((microphoneRecovery.isResetting) ? sPill.pillBtnDisabled : null)}>
+        <Button size="sm" disabled={microphoneRecovery.isResetting} onPress={() => void microphoneRecovery.openSettings()}>
           {t("settings.audio.recovery.openSettings")}
-        </Press>
-        <Press {...sPill.pillBtn} {...sPill.pillBtnDanger} {...sPill.pillBtnAfterPill} disabled={microphoneRecovery.isResetting} onPress={() => void microphoneRecovery.resetAndRestart()} {...((microphoneRecovery.isResetting) ? sPill.pillBtnDisabled : null)}>
+        </Button>
+        <Button variant="danger" size="sm" disabled={microphoneRecovery.isResetting} onPress={() => void microphoneRecovery.resetAndRestart()}>
           {microphoneRecovery.isResetting
             ? t("settings.audio.recovery.closing")
             : t("settings.audio.recovery.reset")}
-        </Press>
+        </Button>
       </row>
     </SettingsRow>
   );

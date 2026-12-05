@@ -1,4 +1,5 @@
-import { AppWindowMac, Button, Check, Eye, Globe, LoaderCircle, T } from "../../../../kit/compat";
+import { Button as CompatButton, AppWindowMac, Check, Eye, Globe, LoaderCircle, T } from "../../../../kit/compat";
+import { Button } from "../../../../kit";
 import extensionIcon from "../../../../../public/stella-extension-icon-128.png";
 import { useOnboardingChat } from "../onboarding-chat.styles";
 import { usePrimitives } from "../../../shared/primitives.styles";
@@ -160,7 +161,7 @@ export function ExtrasCard({ active, answered, canConnectGmail, onAnswer }: Extr
                 {t("onboarding.chat.gmail.connected")}
               </row>
             ) : (
-              <Button size="small" disabled={!active || gmail.phase === "connecting"} onClick={() => void gmail.connect()}>
+              <CompatButton size="small" disabled={!active || gmail.phase === "connecting"} onClick={() => void gmail.connect()}>
                 {gmail.phase === "connecting" ? (
                   <>
                     <LoaderCircle {...sPrimitives.stellaLoaderCircle} size={14} strokeWidth={2} color={sPrimitives.stellaLoaderCircle.color} />
@@ -169,7 +170,7 @@ export function ExtrasCard({ active, answered, canConnectGmail, onAnswer }: Extr
                 ) : (
                   t("onboarding.chat.gmail.connect")
                 )}
-              </Button>
+              </CompatButton>
             )}
           </row>
         ) : null}
@@ -192,12 +193,10 @@ export function ExtrasCard({ active, answered, canConnectGmail, onAnswer }: Extr
               {t("onboarding.chat.extras.extensionOpened")}
             </row>
           ) : (
-            <Button size="small" disabled={!active} onClick={() => {
+            <Button size="sm" disabled={!active} onPress={() => {
                 openExternalUrl(STELLA_BROWSER_EXTENSION_STORE_URL);
                 setExtensionOpened(true);
-              }}>
-              {t("onboarding.chat.extras.getExtension")}
-            </Button>
+              }}>{t("onboarding.chat.extras.getExtension")}</Button>
           )}
         </row>
 
@@ -220,9 +219,7 @@ export function ExtrasCard({ active, answered, canConnectGmail, onAnswer }: Extr
                       {t("onboarding.chat.extras.enabled")}
                     </row>
                   ) : (
-                    <Button size="small" disabled={!active || busy} onClick={() => handleEnable(row.kind)}>
-                      {busy ? t("common.loading") : t("onboarding.chat.extras.enable")}
-                    </Button>
+                    <Button size="sm" disabled={!active || busy} onPress={() => handleEnable(row.kind)}>{busy ? t("common.loading") : t("onboarding.chat.extras.enable")}</Button>
                   )}
                 </row>
               );
@@ -240,16 +237,12 @@ export function ExtrasCard({ active, answered, canConnectGmail, onAnswer }: Extr
         <row {...s.obcActions}>
           <T {...s.obcActionsHint}>{t("onboarding.chat.extras.restartHint")}</T>
           <row {...s.obcActionsSpacer} />
-          <Button size="small" variant="ghost" disabled={permissions.isRestarting} onClick={() => void permissions.restart()}>
-            {t("onboarding.chat.extras.restart")}
-          </Button>
+          <Button variant="ghost" size="sm" disabled={permissions.isRestarting} onPress={() => void permissions.restart()}>{t("onboarding.chat.extras.restart")}</Button>
         </row>
       ) : null}
 
       <row {...s.obcActions}>
-        <Button variant="primary" size="large" disabled={!active} onClick={() => onAnswer("done")}>
-          {t("onboarding.chat.extras.start")}
-        </Button>
+        <Button variant="primary" size="lg" disabled={!active} onPress={() => onAnswer("done")}>{t("onboarding.chat.extras.start")}</Button>
         <row {...s.obcActionsSpacer} />
         <T {...s.obcActionsHint}>{t("onboarding.chat.extras.hint")}</T>
       </row>

@@ -1,4 +1,5 @@
-import { Button, Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, Form, Input, Monitor, T } from "../../kit/compat";
+import { Button as CompatButton, Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, Form, Input, Monitor, T } from "../../kit/compat";
+import { Button } from "../../kit";
 import { useSelfHost } from "../self-host/self-host.styles";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useT, useTPlural } from "@/shared/i18n";
@@ -136,12 +137,10 @@ export function EnterCodeDialog({ initialCode, onClose, onPaired }: { initialCod
               </T>
             ) : null}
             <row {...s.selfHostDialogActions}>
-              <Button variant="ghost" className="pill-btn" onClick={back} disabled={busy !== null}>
-                {t("common.back")}
-              </Button>
-              <Button type="submit" variant="primary" className="pill-btn" disabled={busy !== null || digits.length !== 6}>
+              <Button size="lg" onPress={back} disabled={busy !== null}>{t("common.back")}</Button>
+              <CompatButton type="submit" variant="primary" className="pill-btn pill-btn--primary pill-btn--lg" disabled={busy !== null || digits.length !== 6}>
                 {busy ? t("devices.enter.connecting") : t("devices.enter.connect")}
-              </Button>
+              </CompatButton>
             </row>
           </Form>
         ) : (
@@ -161,9 +160,7 @@ export function EnterCodeDialog({ initialCode, onClose, onPaired }: { initialCod
                     <row key={computer.id} w="full" {...d.nearbyRow} role="listitem">
                       <Monitor size={18} {...s.serverListIcon} />
                       <T {...d.nearbyName}>{computer.name}</T>
-                      <Button variant="ghost" size="small" className="pill-btn" label={t("devices.nearby.connectTo", { name: computer.name })} onClick={() => ask(computer)} disabled={busy !== null}>
-                        {busy === computer.id ? t("devices.enter.connecting") : t("devices.enter.connect")}
-                      </Button>
+                      <Button size="sm" label={t("devices.nearby.connectTo", { name: computer.name })} onPress={() => ask(computer)} disabled={busy !== null}>{busy === computer.id ? t("devices.enter.connecting") : t("devices.enter.connect")}</Button>
                     </row>
                   ))}
                 </col>
@@ -187,12 +184,10 @@ export function EnterCodeDialog({ initialCode, onClose, onPaired }: { initialCod
               </T>
             ) : null}
             <row {...s.selfHostDialogActions}>
-              <Button variant="ghost" className="pill-btn" onClick={waitingOn ? stopWaiting : close} disabled={busy !== null && !waitingOn}>
-                {t("common.cancel")}
-              </Button>
-              <Button type="submit" variant="primary" className="pill-btn" disabled={busy !== null || !text.trim()}>
+              <Button size="lg" onPress={waitingOn ? stopWaiting : close} disabled={busy !== null && !waitingOn}>{t("common.cancel")}</Button>
+              <CompatButton type="submit" variant="primary" className="pill-btn pill-btn--primary pill-btn--lg" disabled={busy !== null || !text.trim()}>
                 {busy === "code" ? t("devices.enter.connecting") : t("devices.enter.connect")}
-              </Button>
+              </CompatButton>
             </row>
           </Form>
         )}

@@ -1,4 +1,5 @@
-import { Button, Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, T } from "../../kit/compat";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, T } from "../../kit/compat";
+import { Button } from "../../kit";
 import { useSelfHost } from "../self-host/self-host.styles";
 import { useState, useSyncExternalStore } from "react";
 import { useT } from "@/shared/i18n";
@@ -46,13 +47,9 @@ export function NearbyRequestLayer() {
             <DialogDescription {...s.selfHostDialogDescription}>{t("devices.nearby.allowIntro", { name })}</DialogDescription>
           )}
           <row {...s.selfHostDialogActions}>
-            <Button variant="ghost" className="pill-btn" onClick={deny} disabled={answering}>
-              {t("devices.nearby.deny")}
-            </Button>
+            <Button size="lg" onPress={deny} disabled={answering}>{t("devices.nearby.deny")}</Button>
             {request.code ? null : (
-              <Button variant="primary" className="pill-btn" onClick={() => answer(true)} disabled={answering}>
-                {t("devices.nearby.allow")}
-              </Button>
+              <Button variant="primary" size="lg" onPress={() => answer(true)} disabled={answering}>{t("devices.nearby.allow")}</Button>
             )}
           </row>
         </col>

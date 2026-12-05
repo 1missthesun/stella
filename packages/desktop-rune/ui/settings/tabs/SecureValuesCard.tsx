@@ -1,5 +1,6 @@
 import { SettingsCard, SettingsCardDesc, SettingsRow } from "../parts";
-import { Button, Form, Switch, T, TextField, type DomEvent } from "../../kit/compat";
+import { Form, Switch, T, TextField, type DomEvent } from "../../kit/compat";
+import { Button } from "../../kit";
 import { useSettings } from "../settings.styles";
 import { SettingsTabHeader } from "../AiryControls";
 import { useCallback, useEffect, useState } from "react";
@@ -114,8 +115,8 @@ export function SecureValuesCard() {
   );
 
   const rename = useCallback(
-    async (event: DomEvent) => {
-      event.preventDefault();
+    async (event?: DomEvent) => {
+      event?.preventDefault();
       const bridge = getDesktopApi()?.userAsk;
       if (!bridge?.secureValuesRename || !renaming) return;
       const label = renaming.label.trim();
@@ -205,23 +206,15 @@ export function SecureValuesCard() {
             <row {...s.settingsRowControl}>
               {editing ? (
                 <>
-                  <Button variant="ghost" className="pill-btn" disabled={busy !== null} onClick={() => setRenaming(null)}>
-                    {t("settings.secureValues.renameCancel")}
-                  </Button>
-                  <Button variant="ghost" className="pill-btn" disabled={busy !== null || !renaming.label.trim()} onClick={(event) => void rename(event)}>
-                    {t("settings.secureValues.renameSave")}
-                  </Button>
+                  <Button size="sm" disabled={busy !== null} onPress={() => setRenaming(null)}>{t("settings.secureValues.renameCancel")}</Button>
+                  <Button size="sm" disabled={busy !== null || !renaming.label.trim()} onPress={() => void rename()}>{t("settings.secureValues.renameSave")}</Button>
                 </>
               ) : (
                 <>
-                  <Button variant="ghost" className="pill-btn" disabled={busy !== null} onClick={() =>
+                  <Button size="sm" disabled={busy !== null} onPress={() =>
                       setRenaming({ id: value.id, label: value.label })
-                    }>
-                    {t("settings.secureValues.rename")}
-                  </Button>
-                  <Button variant="ghost" className="pill-btn pill-btn--danger" disabled={busy !== null} onClick={() => void remove({ id: value.id })}>
-                    {t("settings.secureValues.delete")}
-                  </Button>
+                    }>{t("settings.secureValues.rename")}</Button>
+                  <Button variant="danger" size="sm" disabled={busy !== null} onPress={() => void remove({ id: value.id })}>{t("settings.secureValues.delete")}</Button>
                 </>
               )}
             </row>
@@ -232,9 +225,7 @@ export function SecureValuesCard() {
         <SettingsRow>
           <col {...s.settingsRowInfo} />
           <row {...s.settingsRowControl}>
-            <Button variant="ghost" className="pill-btn pill-btn--danger" disabled={busy !== null} onClick={() => void remove({ all: true })}>
-              {t("settings.secureValues.deleteAll")}
-            </Button>
+            <Button variant="danger" size="sm" disabled={busy !== null} onPress={() => void remove({ all: true })}>{t("settings.secureValues.deleteAll")}</Button>
           </row>
         </SettingsRow>
       ) : null}
@@ -320,9 +311,7 @@ function SyncDevices({
           </col>
           {"action" in state && state.action ? (
             <row {...s.settingsRowControl}>
-              <Button variant="ghost" className="pill-btn" disabled={busy !== null || (justAsked && state.action === "askAgain")} onClick={() => void onAction("standing", { action: state.action })}>
-                {state.button}
-              </Button>
+              <Button size="sm" disabled={busy !== null || (justAsked && state.action === "askAgain")} onPress={() => void onAction("standing", { action: state.action })}>{state.button}</Button>
             </row>
           ) : null}
         </SettingsRow>
@@ -345,9 +334,7 @@ function SyncDevices({
               </col>
               {device.thisDevice ? null : (
                 <row {...s.settingsRowControl}>
-                  <Button variant="ghost" className="pill-btn pill-btn--danger" disabled={busy !== null} onClick={() => void onAction(`device:${device.deviceId}`, { action: "remove", deviceId: device.deviceId })}>
-                    {t("settings.secureValues.removeDevice")}
-                  </Button>
+                  <Button variant="danger" size="sm" disabled={busy !== null} onPress={() => void onAction(`device:${device.deviceId}`, { action: "remove", deviceId: device.deviceId })}>{t("settings.secureValues.removeDevice")}</Button>
                 </row>
               )}
             </SettingsRow>

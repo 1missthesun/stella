@@ -1,4 +1,5 @@
-import { BrandIcon, Button, Check, Form, Input, Press, Select, T, tx } from "../../../../kit/compat";
+import { Button as CompatButton, BrandIcon, Check, Form, Input, Press, Select, T, tx } from "../../../../kit/compat";
+import { Button } from "../../../../kit";
 import { lazyScreen, useLazyReady } from "../../../../kit/lazy";
 import { useOnboardingChat } from "../onboarding-chat.styles";
 import { mixOklch, useTokens } from "../../../../theme";
@@ -55,9 +56,9 @@ function SignInApiKeyForm({
           onChange={(event) => keyForm.setDraft(event.target.value)}
           disabled={!active || keyForm.saving}
         />
-        <Button type="submit" variant="primary" disabled={!active || keyForm.saving || !keyForm.draft.trim()}>
+        <CompatButton type="submit" variant="primary" disabled={!active || keyForm.saving || !keyForm.draft.trim()}>
           {t("common.save")}
-        </Button>
+        </CompatButton>
       </row>
     </Form>
   );
@@ -197,9 +198,7 @@ export function SignInCard({ active, answered, onAnswer, onStartChat }: SignInCa
           <T grow={1} shrink minW={0} {...s.obcCardFine}>
             {t("onboarding.chat.signin.chatgptWaiting")}
           </T>
-          <Button size="small" variant="ghost" onClick={card.handleCancel}>
-            {t("common.cancel")}
-          </Button>
+          <Button variant="ghost" size="sm" onPress={card.handleCancel}>{t("common.cancel")}</Button>
         </row>
       ) : card.error ? (
         <T w="full" {...s.obcCardFine} {...s.obcCardFineError} role="alert">
@@ -208,13 +207,9 @@ export function SignInCard({ active, answered, onAnswer, onStartChat }: SignInCa
       ) : null}
 
       <row {...s.obcActions}>
-        <Button variant="primary" size="large" disabled={!active || busyOption !== null} onClick={card.selfHosted ? card.openExtras : () => card.startChatting(onStartChat)}>
-          {t(card.selfHosted ? "common.continue" : "onboarding.chat.extras.start")}
-        </Button>
+        <Button variant="primary" size="lg" disabled={!active || busyOption !== null} onPress={card.selfHosted ? card.openExtras : () => card.startChatting(onStartChat)}>{t(card.selfHosted ? "common.continue" : "onboarding.chat.extras.start")}</Button>
         {!card.selfHosted ? (
-          <Button variant="ghost" size="small" disabled={!active || busyOption !== null} onClick={card.openExtras}>
-            {t("onboarding.chat.signin.setupExtras")}
-          </Button>
+          <Button variant="ghost" size="sm" disabled={!active || busyOption !== null} onPress={card.openExtras}>{t("onboarding.chat.signin.setupExtras")}</Button>
         ) : null}
         <row {...s.obcActionsSpacer} />
         {card.apiKeysAvailable ? (

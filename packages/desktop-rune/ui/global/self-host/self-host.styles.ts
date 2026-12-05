@@ -31,13 +31,9 @@ export const useSelfHost = sheet((c, t) => ({
   serverListMain: { py: 10, pr: 4, pl: 0, grow: 1, shrink: true, minW: 0, align: "center", gap: 14, textAlign: "start", cursor: "pointer", radius: 8, hoverGroup: true, focusRing: { width: 2, offset: 1, color: c.interactive } },
   serverListMainDisabled: { cursor: "default", hoverGroup: false },
   serverListNameHover: { hoverColor: c.interactive },
-  serverListRemove: { pad: 0, align: "center", justify: "center", w: 30, h: 30, radius: 8, color: mixOklch(c.textBase, 70, c.textWeak), cursor: "pointer", motion: { dur: 0.12 }, hoverColor: c.destructive, hover: mixOklch(c.destructive, 10, "transparent") },
   serverListIcon: { color: c.textWeak },
   serverListCopy: { grow: 1, shrink: true, minW: 0, gap: 2 },
   serverListName: { truncate: true, nowrap: true, size: 16, weight: 600, em: -0.018, lh: 1.3, color: c.textStrong, motion: { dur: 0.12 } },
   serverListHost: { truncate: true, nowrap: true, size: 13, lh: 1.45, color: c.textWeak },
   serverListDot: { w: 6, h: 6, radius: 999, fill: c.primary, shrink: false },
-  serverListMainAdd_serverListIcon: { color: c.interactive },
-  serverListMainAdd_serverListName: { color: c.interactive },
-  serverListMainAdd: { grow: 1, shrink: true, minW: 0 },
 }));

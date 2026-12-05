@@ -1,5 +1,6 @@
 import { memo } from "react";
-import { Press, T, tx } from "../../kit/compat";
+import { T } from "../../kit/compat";
+import { Notice } from "../../kit";
 import { useLocalMode } from "./local-mode.styles";
 import { useT } from "@/shared/i18n";
 import { SIGN_IN_TOAST_ACTION } from "@/shared/lib/auth-cta";
@@ -8,6 +9,7 @@ import { useAuthBootstrapState } from "@/global/auth/BackendAuthProvider";
 import { useAuthSessionState } from "@/global/auth/hooks/use-auth-session-state";
 import { accountLabel } from "@/global/auth/hooks/use-account-hint";
 
+/** "Session paused": a kit Notice on a small floating surface over the chat, with Sign in. */
 export const SessionPausedBanner = memo(function SessionPausedBanner() {
   const s = useLocalMode();
   const t = useT();
@@ -17,16 +19,13 @@ export const SessionPausedBanner = memo(function SessionPausedBanner() {
   if (status !== "reauth_required" || storageMode !== "cloud") return null;
   const account = accountLabel(user);
   return (
-    <row {...s.localModeBanner} role="status">
-      <T {...tx(s.localModeBanner)} {...s.localModeBannerText}>
-        <T {...tx(s.localModeBanner)} weight={700} {...s.localModeBannerLead}>{t("global.sessionPaused.title")}</T>{" "}
-        {account
-          ? t("global.sessionPaused.bodyAs", { account })
-          : t("global.sessionPaused.body")}
-      </T>
-      <Press text={tx(s.localModeBanner)} {...s.localModeBannerAction} onPress={SIGN_IN_TOAST_ACTION.onClick}>
-        {t("common.signIn")}
-      </Press>
+    <row {...s.localModeBanner}>
+      <Notice size="sm" actions={[{ label: t("common.signIn"), variant: "primary", onPress: () => SIGN_IN_TOAST_ACTION.onClick() }]}>
+        <T {...s.localModeBannerText}>
+          <T {...s.localModeBannerLead}>{t("global.sessionPaused.title")}</T>{" "}
+          {account ? t("global.sessionPaused.bodyAs", { account }) : t("global.sessionPaused.body")}
+        </T>
+      </Notice>
     </row>
   );
 });

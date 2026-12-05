@@ -1,5 +1,6 @@
 import { getBillingReturnUrl } from "@/global/billing/billing-return-url";
-import { Ink, Input, Press, T, TextScope, tx, useInk, useTextBase } from "../../kit/compat";
+import { Ink, Input, T, TextScope, tx, useInk, useTextBase } from "../../kit/compat";
+import { Button, Segmented } from "../../kit";
 import { useBillingScreen } from "./BillingScreen.styles";
 import { mixOklch, useTokens, type Style } from "../../theme";
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
@@ -118,15 +119,6 @@ function Inherit({ size, color, children }: { size?: number; color?: string; chi
     <TextScope base={size === undefined ? base : { ...base, size }}>
       <Ink.Provider value={color ?? ink}>{children}</Ink.Provider>
     </TextScope>
-  );
-}
-
-function BillingButton({ primary = false, disabled = false, onPress, children, ...style }: { primary?: boolean; disabled?: boolean; onPress: () => void; children: ReactNode } & Style) {
-  const s = useBillingScreen();
-  return (
-    <Press {...s.billingBtn} {...(primary ? s.billingBtnPrimary : null)} {...style} {...(disabled ? s.billingBtnDisabled : null)} disabled={disabled} onPress={onPress}>
-      {children}
-    </Press>
   );
 }
 
@@ -289,9 +281,9 @@ export function BillingPanel() {
           <col {...s.billingEmpty} role="status">
             <T {...s.billingEmptyTitle}>{t("billing.v3.signIn.title")}</T>
             <T {...s.billingEmptyBody}>{t("billing.v3.signIn.body")}</T>
-            <BillingButton primary onPress={openSignInDialog}>
+            <Button variant="primary" size="lg" onPress={openSignInDialog}>
               {t("common.signIn")}
-            </BillingButton>
+            </Button>
           </col>
         </Inherit>
       </col>
@@ -438,19 +430,19 @@ function UsageSection({
           </col>
           <row {...s.billingCalloutActions}>
             {next ? (
-              <BillingButton primary disabled={busy !== null} onPress={() => (plan === "free" ? onCheckout(next) : onPortal())}>
+              <Button variant="primary" size="lg" disabled={busy !== null} onPress={() => (plan === "free" ? onCheckout(next) : onPortal())}>
                 {t("billing.v3.usage.upgradeTo", { plan: PLAN_CATALOG[next].label })}
-              </BillingButton>
+              </Button>
             ) : null}
             {offerConnect ? (
-              <BillingButton
+              <Button size="lg"
                 onPress={() => {
                   planUsageDialog.close();
                   openConnectPlan({ conversationId: null, reason: "no-engine" });
                 }}
               >
                 {connectPlanActionLabel()}
-              </BillingButton>
+              </Button>
             ) : null}
           </row>
         </row>
@@ -549,9 +541,9 @@ function PlanSection({
               </row>
               <row {...s.billingPlanCta}>
                 {action ? (
-                  <BillingButton {...s.billingPlanBtn} primary={action.primary} disabled={busy !== null} onPress={action.onClick}>
+                  <Button variant={action.primary ? "primary" : "secondary"} size="lg" w="full" disabled={busy !== null} onPress={action.onClick}>
                     {action.label}
-                  </BillingButton>
+                  </Button>
                 ) : (
                   <row {...s.billingPlanCurrent} aria-current="true">
                     <box {...s.billingPlanCurrentDot} />
@@ -584,9 +576,9 @@ function PlanSection({
             <T {...s.billingValue}>{periodEnd ?? "—"}</T>
           </Row>
           <Row label={t("billing.v3.plan.manage")} hint={t("billing.v3.plan.manageHint")}>
-            <Press {...s.billingTextAction} {...(busy !== null ? s.billingTextActionDisabled : null)} disabled={busy !== null} onPress={onPortal}>
-              {busy === "portal" ? t("billing.v3.opening") : t("billing.v3.plan.manageButton")}
-            </Press>
+            <Button size="sm" disabled={busy !== null} busy={busy === "portal"} onPress={onPortal}>
+              {t("billing.v3.plan.manageButton")}
+            </Button>
           </Row>
         </col>
       ) : null}
@@ -644,29 +636,17 @@ function CreditSection({
         </col>
         <col {...s.billingTopup} {...(layout.narrow ? s.billingTopupNarrow : null)}>
           <row {...s.billingCredit} {...(layout.narrow ? s.billingCreditNarrow : null)}>
-            <row {...s.billingWordPicker} role="radiogroup" label={t("billing.v3.credit.add")}>
-              {options.presetAmountCents.map((cents) => {
-                const on = !custom.trim() && preset === cents;
-                return (
-                  <Press
-                    key={cents}
-                    {...s.billingWordPickerOption}
-                    {...(on ? s.billingWordPickerOptionOn : null)}
-                    vertical
-                    role="radio"
-                    checked={on}
-                    onPress={() => {
-                      setPreset(cents);
-                      setCustom("");
-                      setInputError(null);
-                    }}
-                  >
-                    <T {...tx(s.billingWordPickerOption, on ? s.billingWordPickerOptionOn : null)}>{f.amount(cents / 100)}</T>
-                    <box {...s.billingWordPickerDot} opacity={on ? 1 : 0} scale={on ? 1 : 0} />
-                  </Press>
-                );
-              })}
-            </row>
+            <Segmented
+              id="billing-credit-preset"
+              label={t("billing.v3.credit.add")}
+              value={custom.trim() || preset === null ? "" : String(preset)}
+              items={options.presetAmountCents.map((cents) => ({ value: String(cents), label: f.amount(cents / 100) }))}
+              onValueChange={(value) => {
+                setPreset(Number(value));
+                setCustom("");
+                setInputError(null);
+              }}
+            />
             <row {...s.billingInputWrap} {...(focused ? s.billingInputWrapFocused : null)}>
               <T {...s.billingInputDollar}>$</T>
               <Input
@@ -684,13 +664,13 @@ function CreditSection({
                 }}
               />
             </row>
-            <BillingButton primary disabled={busy !== null || amountCents === null} onPress={submit}>
+            <Button variant="primary" size="lg" disabled={busy !== null || amountCents === null} onPress={submit}>
               {busy === "credit"
                 ? t("billing.v3.opening")
                 : amountCents
                   ? t("billing.v3.credit.addAmount", { amount: f.usd(amountCents / 100) })
                   : t("billing.v3.credit.add")}
-            </BillingButton>
+            </Button>
           </row>
           {inputError ? <T {...s.billingFieldError}>{inputError}</T> : null}
         </col>

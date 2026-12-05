@@ -1,6 +1,7 @@
 import { Children, Fragment, cloneElement, createContext, isValidElement, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type ReactElement, type ReactNode } from "react";
 import { mixOklch, useTokens, type Style } from "../theme";
-import { Select, T, type SelectProps } from "../kit/compat";
+import { T } from "../kit/compat";
+import { Select } from "../kit";
 import { SettingsCardTitle, forgetCardPlace, noteCardPlace, usePulsingCard } from "./settings-card-targets";
 import { useSettings } from "./settings.styles";
 
@@ -230,13 +231,36 @@ export function SettingsCardDesc({ error = false, children, ...style }: Style & 
   );
 }
 
-/** A Select in a settings row control: the quiet trigger (`.settings-screen .settings-row-control [data-slot="select-trigger"]`). */
-export function SettingsSelect<V extends string = string>(props: SelectProps<V>) {
-  const s = useSettings();
-  const t = useTokens();
-  const trigger = useMemo(
-    () => ({ h: 32, pl: 10, pr: 6, border: "#00000000", fill: "#00000000", color: t.c.textBase, hover: mixOklch(t.c.foreground, 5.5, "transparent"), hoverColor: t.c.textStrong, size: 14.5, weight: 600, tracking: -0.17 }),
-    [t],
+/** A Select in a settings row control: the kit Select, small and as wide as its choice (120–240). */
+export function SettingsSelect<V extends string = string>({ id, value, onValueChange, options, disabled, placeholder, "aria-label": aria }: SettingsSelectProps<V>) {
+  const auto = useId();
+  const [open, setOpen] = useState(false);
+  return (
+    <Select
+      id={id ?? `settings-select${auto.replace(/[^a-zA-Z0-9]/g, "")}`}
+      size="sm"
+      w="fit"
+      minW={120}
+      maxW={240}
+      value={value}
+      onValueChange={onValueChange}
+      options={options.map((o) => ({ value: o.value, label: typeof o.label === "string" ? o.label : String(o.label ?? o.value), disabled: o.disabled }))}
+      open={open}
+      onOpenChange={setOpen}
+      disabled={disabled}
+      placeholder={placeholder}
+      label={aria}
+      hideLabel
+    />
   );
-  return <Select {...s.settingsRuntimeSelect} trigger={trigger} {...props} />;
 }
+
+type SettingsSelectProps<V extends string> = {
+  id?: string;
+  value: V;
+  onValueChange?: (value: V) => void;
+  options: ReadonlyArray<{ value: V; label?: ReactNode; disabled?: boolean }>;
+  disabled?: boolean;
+  placeholder?: string;
+  "aria-label"?: string;
+};

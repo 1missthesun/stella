@@ -1,5 +1,6 @@
 import { SettingsCard, SettingsCardDesc, SettingsRow, SettingsSelect } from "./parts";
-import { Button, Input, T } from "../kit/compat";
+import { Input, T } from "../kit/compat";
+import { Button } from "../kit";
 import { useSettings } from "./settings.styles";
 import { usePromptPresetCard } from "./PromptPresetCard.styles";
 import { SettingsCardTitle } from "./settings-card-targets";
@@ -254,31 +255,19 @@ export function PromptPresetCard() {
               setEditing({ ...editing, content: event.target.value })
             } />
           <row {...sPromptPresetCard.promptPresetActions}>
-            <Button className="pill-btn" disabled={busy} onClick={() => void handleSave()}>
-              {t("settings.systemPrompt.save")}
-            </Button>
-            <Button variant="ghost" className="pill-btn" disabled={busy} onClick={() => setEditing(null)}>
-              {t("settings.systemPrompt.cancel")}
-            </Button>
+            <Button size="sm" disabled={busy} onPress={() => void handleSave()}>{t("settings.systemPrompt.save")}</Button>
+            <Button size="sm" disabled={busy} onPress={() => setEditing(null)}>{t("settings.systemPrompt.cancel")}</Button>
           </row>
         </col>
       ) : (
         <row {...sPromptPresetCard.promptPresetActions}>
-          <Button variant="ghost" className="pill-btn" disabled={busy} onClick={() => void openEditor("new")}>
-            {t("settings.systemPrompt.newFromDefault")}
-          </Button>
+          <Button size="sm" disabled={busy} onPress={() => void openEditor("new")}>{t("settings.systemPrompt.newFromDefault")}</Button>
           {!usingDefault ? (
             <>
-              <Button variant="ghost" className="pill-btn" disabled={busy} onClick={() => void openEditor("edit")}>
-                {t("settings.systemPrompt.edit")}
-              </Button>
-              <Button variant="ghost" className="pill-btn" disabled={busy} onClick={() => void openEditor("duplicate")}>
-                {t("settings.systemPrompt.duplicate")}
-              </Button>
+              <Button size="sm" disabled={busy} onPress={() => void openEditor("edit")}>{t("settings.systemPrompt.edit")}</Button>
+              <Button size="sm" disabled={busy} onPress={() => void openEditor("duplicate")}>{t("settings.systemPrompt.duplicate")}</Button>
               <row {...sPromptPresetCard.promptPresetActionsSpacer} />
-              <Button variant="ghost" className="pill-btn" disabled={busy} onClick={() => void handleDelete()}>
-                {t("settings.systemPrompt.delete")}
-              </Button>
+              <Button size="sm" disabled={busy} onPress={() => void handleDelete()}>{t("settings.systemPrompt.delete")}</Button>
             </>
           ) : null}
         </row>

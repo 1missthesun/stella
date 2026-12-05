@@ -1,4 +1,5 @@
-import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, showToast } from "../../kit/compat";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, showToast } from "../../kit/compat";
+import { Button } from "../../kit";
 import { serverNow } from "@stella/contracts/server-clock";
 import { useCallback, useEffect, useState } from "react";
 import type {
@@ -21,7 +22,6 @@ import {
   AiEmptyName,
   AiDetailsGroup,
   AiInUse,
-  AiLink,
   AiNote,
   AiPrimaryAccount,
   AiProviderSection,
@@ -89,9 +89,7 @@ export function ClaudeAccountsSection({
 }) {
   const t = useT();
   const useEngineButton = onUseEngine ? (
-    <Button variant="ghost" className="pill-btn" disabled={useEngineDisabled} onClick={onUseEngine}>
-      {t("settings.engineAccounts.use")}
-    </Button>
+    <Button size="sm" disabled={useEngineDisabled} onPress={onUseEngine}>{t("settings.engineAccounts.use")}</Button>
   ) : null;
   const local = useClaudeLocalAccounts();
   const locale = useLocale();
@@ -389,9 +387,7 @@ export function ClaudeAccountsSection({
     addTargets.length > 1 ? (
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <Button variant="ghost" className="pill-btn" disabled={disabled || login.open || install.installing}>
-            {label}
-          </Button>
+          <Button size="sm" disabled={disabled || login.open || install.installing}>{label}</Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" sideOffset={6} collisionPadding={12}>
           {addTargets.map((entry) => (
@@ -404,16 +400,14 @@ export function ClaudeAccountsSection({
         </DropdownMenuContent>
       </DropdownMenu>
     ) : (
-      <Button variant="ghost" className="pill-btn" disabled={
+      <Button size="sm" disabled={
           disabled ||
           login.open ||
           install.installing ||
           (!addTargets[0]?.target && !addTargets[0]?.run)
-        } onClick={() =>
+        } onPress={() =>
           addTargets[0]?.target ? startLogin(addTargets[0].target) : addTargets[0]?.run?.()
-        }>
-        {label}
-      </Button>
+        }>{label}</Button>
     );
 
   const accountMenu = (account: EngineConnection): AiMenuItem[] => {
@@ -514,15 +508,11 @@ export function ClaudeAccountsSection({
   const installNote = thisPlace?.cliInstalled === false && offerInstall;
   const signInButton = (target: ClaudeLoginTarget | null) =>
     target ? (
-      <Button variant="ghost" className="pill-btn" disabled={disabled || login.open} onClick={() => startLogin(target)}>
-        {t(`${K}.signIn`)}
-      </Button>
+      <Button size="sm" disabled={disabled || login.open} onPress={() => startLogin(target)}>{t(`${K}.signIn`)}</Button>
     ) : null;
   const installButton =
     !install.installing && install.state.status !== "error" ? (
-      <Button variant="ghost" className="pill-btn" disabled={disabled || login.open} onClick={installHere}>
-        {t("claudeInstall.install")}
-      </Button>
+      <Button size="sm" disabled={disabled || login.open} onPress={installHere}>{t("claudeInstall.install")}</Button>
     ) : null;
 
   const connected = Boolean(primaryEmail);
@@ -640,12 +630,7 @@ export function ClaudeAccountsSection({
           </>
         }>
         {connected ? (
-          <AiPrimaryAccount name={primaryEmail} meta={
-              <>
-                {[primaryPlan, where].filter(Boolean).join(" · ") || null}
-                <AiLink label={t(`${K}.manageUsage`)} onClick={openClaudeUsage} external />
-              </>
-            } {...(engineInUse
+          <AiPrimaryAccount name={primaryEmail} meta={[primaryPlan, where].filter(Boolean).join(" · ") || null} menuLabel={t(`${K}.moreLabel`, { name: primaryEmail ?? "" })} menu={[{ key: "usage", label: t(`${K}.manageUsage`), onSelect: openClaudeUsage, external: true }]} {...(engineInUse
               ? { status: <AiInUse label={t(`${K}.inUse`)} /> }
               : useEngineButton
                 ? { status: useEngineButton }

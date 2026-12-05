@@ -1,8 +1,8 @@
 import { SettingsCard } from "../../settings/parts";
-import { Button, ChevronRight, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, ExternalLink, Flow, MoreHorizontal, Press, T, tx } from "../../kit/compat";
+import { ChevronRight, Flow, Press, T, tx } from "../../kit/compat";
+import { Button, DropdownMenu, IconButton, Icons, MenuItem } from "../../kit";
 import { useAiAccounts } from "./ai-accounts.styles";
-import { usePill } from "../shared/pill.styles";
-import type { ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
 import { SettingsCardTitle } from "../../settings/settings-card-targets";
 import { useViewState } from "@/platform/view-state/view-state";
 
@@ -55,11 +55,16 @@ export function AiPrimaryAccount({
   meta,
   status,
   trailing,
+  menu = [],
+  menuLabel,
 }: {
   name: ReactNode;
   meta?: ReactNode;
   status?: ReactNode;
   trailing?: ReactNode;
+  /** The row's other actions (Manage usage), behind a ⋯. */
+  menu?: AiMenuItem[];
+  menuLabel?: string;
 }) {
   const s = useAiAccounts();
   return (
@@ -70,6 +75,7 @@ export function AiPrimaryAccount({
       </col>
       {status ? <Flow shrink={false} {...s.aiPrimaryStatus}>{status}</Flow> : null}
       {trailing}
+      {menu.length > 0 ? <AiMoreMenu label={menuLabel ?? ""} items={menu} /> : null}
     </row>
   );
 }
@@ -94,26 +100,6 @@ export function AiNote({ children, action }: { children: ReactNode; action?: Rea
   );
 }
 
-export function AiLink({
-  label,
-  onClick,
-  external,
-  disabled,
-}: {
-  label: string;
-  onClick: () => void;
-  external?: boolean;
-  disabled?: boolean;
-}) {
-  const s = useAiAccounts();
-  return (
-    <Press {...s.aiLink} onPress={onClick} disabled={disabled}>
-      {label}
-      {external ? <ExternalLink size={12} color={s.aiLink.color} /> : null}
-    </Press>
-  );
-}
-
 export function AiDetailsGroup({ label, children }: { label: string; children: ReactNode }) {
   const s = useAiAccounts();
   return (
@@ -124,7 +110,29 @@ export function AiDetailsGroup({ label, children }: { label: string; children: R
   );
 }
 
-export type AiMenuItem = { key: string; label: string; onSelect: () => void };
+export type AiMenuItem = { key: string; label: string; onSelect: () => void; destructive?: boolean; external?: boolean };
+
+/** A row's other actions behind a ⋯ (kit IconButton, ghost sm). */
+export function AiMoreMenu({ label, items, disabled }: { label: string; items: AiMenuItem[]; disabled?: boolean }) {
+  const id = `ai-more-${useId().replace(/[^a-zA-Z0-9]/g, "")}`;
+  const [open, setOpen] = useState(false);
+  return (
+    <DropdownMenu
+      id={id}
+      open={open}
+      onOpenChange={setOpen}
+      align="end"
+      sideOffset={6}
+      trigger={(trigger) => <IconButton id={trigger.id} icon={Icons.stella.MoreHorizontal} size="sm" label={label} expanded={trigger.open} disabled={disabled} onPress={trigger.toggle} />}
+    >
+      {items.map((item) => (
+        <MenuItem key={item.key} icon={item.external ? Icons.stella.ExternalLink : undefined} destructive={item.destructive} onSelect={item.onSelect}>
+          {item.label}
+        </MenuItem>
+      ))}
+    </DropdownMenu>
+  );
+}
 
 export function AiRow({
   name,
@@ -150,7 +158,6 @@ export function AiRow({
   extra?: ReactNode;
 }) {
   const s = useAiAccounts();
-  const sPill = usePill();
   return (
     <row {...s.aiRow}>
       <col {...s.aiRowText}>
@@ -161,27 +168,10 @@ export function AiRow({
       <row {...s.aiRowControls}>
         {inUseLabel ? <AiInUse label={inUseLabel} /> : null}
         {onUse && useLabel ? (
-          <Button variant="ghost" className="pill-btn" onClick={onUse} disabled={busy}>
-            {useLabel}
-          </Button>
+          <Button size="sm" onPress={onUse} disabled={busy}>{useLabel}</Button>
         ) : null}
         {children}
-        {menu.length > 0 ? (
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button variant="ghost" className="pill-btn" aria-label={menuLabel} disabled={busy}>
-                <MoreHorizontal size={16} color={sPill.pillBtn.color} />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" sideOffset={6} collisionPadding={12}>
-              {menu.map((item) => (
-                <DropdownMenuItem key={item.key} onSelect={item.onSelect}>
-                  {item.label}
-                </DropdownMenuItem>
-              ))}
-            </DropdownMenuContent>
-          </DropdownMenu>
-        ) : null}
+        {menu.length > 0 ? <AiMoreMenu label={menuLabel ?? ""} items={menu} disabled={busy} /> : null}
       </row>
     </row>
   );

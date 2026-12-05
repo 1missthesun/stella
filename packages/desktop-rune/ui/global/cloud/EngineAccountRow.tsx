@@ -1,8 +1,8 @@
 import { SettingsRow } from "../../settings/parts";
-import { Avatar, Check, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger, MoreHorizontal, Press, T, tx } from "../../kit/compat";
+import { Avatar, Check, Press, T, tx } from "../../kit/compat";
+import { DropdownMenu, IconButton, Icons, MenuItem, MenuSeparator } from "../../kit";
 import { useEngineAccounts } from "./engine-accounts.styles";
 import { useSettings } from "../../settings/settings.styles";
-import { usePill } from "../shared/pill.styles";
 import { useState, type ReactNode } from "react";
 import { useT } from "@/shared/i18n";
 
@@ -75,6 +75,7 @@ export function EngineAccountHeader({
 }
 
 export function EngineAccountRowView({
+  id,
   title,
   initials,
   subtitle,
@@ -102,7 +103,6 @@ export function EngineAccountRowView({
 }) {
   const s = useEngineAccounts();
   const sSettings = useSettings();
-  const sPill = usePill();
   const t = useT();
   const [menuOpen, setMenuOpen] = useState(false);
   const identity = (
@@ -132,25 +132,25 @@ export function EngineAccountRowView({
           </row>
         ) : null}
         {items.length + tail.length > 0 ? (
-          <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
-            <DropdownMenuTrigger asChild>
-              <Press {...sPill.pillBtn} label={t(`${K}.moreLabel`, { name: title })} disabled={busy} {...((busy) ? sPill.pillBtnDisabled : null)}>
-                <MoreHorizontal size={16} color={sPill.pillBtn.color} />
-              </Press>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" sideOffset={6} collisionPadding={12}>
-              {items.map((item) => (
-                <DropdownMenuItem key={item.key} onSelect={item.onSelect}>
-                  {item.label}
-                </DropdownMenuItem>
-              ))}
-              {items.length > 0 && tail.length > 0 ? <DropdownMenuSeparator /> : null}
-              {tail.map((item) => (
-                <DropdownMenuItem key={item.key} onSelect={item.onSelect}>
-                  {item.label}
-                </DropdownMenuItem>
-              ))}
-            </DropdownMenuContent>
+          <DropdownMenu
+            id={`engine-account-more:${id}`}
+            open={menuOpen}
+            onOpenChange={setMenuOpen}
+            align="end"
+            sideOffset={6}
+            trigger={(trigger) => <IconButton id={trigger.id} icon={Icons.stella.MoreHorizontal} size="sm" label={t(`${K}.moreLabel`, { name: title })} expanded={trigger.open} disabled={busy} onPress={trigger.toggle} />}
+          >
+            {items.map((item) => (
+              <MenuItem key={item.key} onSelect={item.onSelect}>
+                {item.label}
+              </MenuItem>
+            ))}
+            {items.length > 0 && tail.length > 0 ? <MenuSeparator /> : null}
+            {tail.map((item) => (
+              <MenuItem key={item.key} onSelect={item.onSelect}>
+                {item.label}
+              </MenuItem>
+            ))}
           </DropdownMenu>
         ) : null}
       </row>

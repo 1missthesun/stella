@@ -44,6 +44,7 @@ import {
   type SerializedAgentToolResult,
   type SerializedAuthorizedImage,
 } from "./attached-tool-protocol.js";
+import type { AttachedToolUnsaved } from "./attached-tool-protocol.js";
 import { attachCodeKeeper, type CodeKeeperClient } from "./code-keeper-client.js";
 import {
   backgroundWakers,
@@ -367,6 +368,8 @@ const writeFrame = (socket: Socket, frame: unknown): Promise<void> =>
 export type AttachedToolHostReport = Readonly<{
   bootNotices: readonly string[];
   deliveredFiles: readonly string[];
+  /** The part of the end-of-turn save that failed: those changes exist only in this container until a retry. */
+  unsaved?: AttachedToolUnsaved;
 }>;
 
 export type AttachedToolDispatcher = Readonly<{
@@ -387,7 +390,8 @@ const CLOSING =
  * call to settle, including its own world push, before `reconcile` syncs the
  * workspace back. When calls are still unsettled at the bound it answers
  * "unsettled" and syncs nothing, so a clean quiesce always means no admitted
- * call can still change the workspace.
+ * call can still change the workspace. A save that failed answers "quiesced"
+ * with `unsaved`; quiescing again retries the save (only the failed part).
  */
 export const createAttachedToolDispatcher = (args: {
   identity: Readonly<{ turnId: string; attemptGeneration: number }>;
@@ -419,14 +423,12 @@ export const createAttachedToolDispatcher = (args: {
   const admitted = new Set<Promise<unknown>>();
   let quiescing:
     | Promise<
-        | Readonly<{
-            settled: true;
-            report: AttachedToolHostReport;
-            background: AgentBackgroundWork | undefined;
-          }>
+        | Readonly<{ settled: true; background: AgentBackgroundWork | undefined }>
         | Readonly<{ settled: false; running: number }>
       >
     | undefined;
+  // The last save's report; one that left changes unsaved is tried again by the next quiesce.
+  let saving: Promise<AttachedToolHostReport> | undefined;
 
   const settle = async (): Promise<number> => {
     if (admitted.size > 0) {
@@ -624,12 +626,21 @@ export const createAttachedToolDispatcher = (args: {
         console.error(`code keeper detach failed: ${asError(error).message}`);
         return undefined;
       });
-      return {
-        settled: true,
-        report: await args.reconcile(request.linkedPaths),
-        background,
-      } as const;
+      return { settled: true, background } as const;
     })());
+    if (outcome.settled) {
+      // One save at a time: a quiesce that arrives while one runs joins it, and only the first to see a failed one
+      // starts the retry (the others join that).
+      const observed = saving;
+      const last = observed ? await observed.catch(() => undefined) : undefined;
+      if (saving === observed && (!observed || !last || last.unsaved)) {
+        saving = args.reconcile(request.linkedPaths).then((report) =>
+          // A retry that saved what failed keeps the files the first save delivered.
+          last ? { ...report, deliveredFiles: [...new Set([...last.deliveredFiles, ...report.deliveredFiles])] } : report,
+        );
+      }
+    }
+    const report = outcome.settled ? await saving! : undefined;
     if (!outcome.settled) {
       return {
         version: ATTACHED_TOOL_PROTOCOL_VERSION,
@@ -641,9 +652,10 @@ export const createAttachedToolDispatcher = (args: {
     return {
       version: ATTACHED_TOOL_PROTOCOL_VERSION,
       status: "quiesced",
-      deliveredFiles: outcome.report.deliveredFiles,
+      deliveredFiles: report!.deliveredFiles.slice(0, ATTACHED_TOOL_MAX_DELIVERED_FILES),
       worldSync: takeWorldSyncTiming(),
       ...(outcome.background ? { background: outcome.background } : {}),
+      ...(report!.unsaved ? { unsaved: report!.unsaved } : {}),
     };
   };
 
@@ -1020,37 +1032,67 @@ export const runAttachedToolHost = (
         return serialized;
       };
 
+      // The end-of-turn save: the world save, then the Drive write-back. A part that failed is reported, never thrown,
+      // and only that part runs again on a retry (a Drive write-back that saved its files has nothing left to send).
+      let worldSaved = false;
+      let worldTried = false;
+      let driveSaved: Readonly<{ bootNotices: readonly string[]; deliveredFiles: readonly string[] }> | undefined;
+      let driveAttempts = 0;
       const reconcile = async (
         linkedPaths: readonly string[],
       ): Promise<AttachedToolHostReport> => {
-        await pullWorldProjection({
-          root: workspaceRoot,
-          access: input.world,
-        }).catch((error) => {
-          console.error(`world pull failed: ${asError(error).message}`);
-        });
-        const worldPushError = await pushWorldProjection({
-          root: workspaceRoot,
-          access: input.world,
-        }).then(
-          (pushed) => {
-            // The task has answered by now; the same notice reaches it on its next call in this workspace.
-            if (pushed.notSaved?.length) {
-              console.error(JSON.stringify({ event: "world_files_not_saved", paths: pushed.notSaved.slice(0, 20) }));
-            }
-            return null;
-          },
-          (error: unknown) => asError(error),
-        );
-        const report = await deliverDrive(linkedPaths);
-        if (worldPushError) throw worldPushError;
-        return report;
+        let worldError: string | undefined;
+        if (!worldSaved) {
+          // Only the first try pulls: a retry pushes the changes it holds, never letting a pull replace them first.
+          if (!worldTried) {
+            worldTried = true;
+            await pullWorldProjection({
+              root: workspaceRoot,
+              access: input.world,
+            }).catch((error) => {
+              console.error(`world pull failed: ${asError(error).message}`);
+            });
+          }
+          worldError = await pushWorldProjection({
+            root: workspaceRoot,
+            access: input.world,
+          }).then(
+            (pushed) => {
+              // The task has answered by now; the same notice reaches it on its next call in this workspace.
+              if (pushed.notSaved?.length) {
+                console.error(JSON.stringify({ event: "world_files_not_saved", paths: pushed.notSaved.slice(0, 20) }));
+              }
+              worldSaved = true;
+              return undefined;
+            },
+            (error: unknown) => {
+              const message = asError(error).message;
+              console.error(`world push failed: ${message}`);
+              return message.slice(0, 4_000) || "The world save failed.";
+            },
+          );
+        }
+        const drive: Readonly<{ bootNotices: readonly string[]; deliveredFiles: readonly string[]; unsaved?: string }> =
+          driveSaved ?? (await deliverDrive(linkedPaths));
+        if (drive.unsaved === undefined) driveSaved = drive;
+        const unsaved = {
+          ...(worldError ? { world: worldError } : {}),
+          ...(drive.unsaved !== undefined ? { drive: drive.unsaved } : {}),
+        };
+        return {
+          bootNotices: drive.bootNotices,
+          deliveredFiles: drive.deliveredFiles,
+          ...(unsaved.world !== undefined || unsaved.drive !== undefined ? { unsaved } : {}),
+        };
       };
 
       const deliverDrive = async (
         linkedPaths: readonly string[],
-      ): Promise<AttachedToolHostReport> => {
+      ): Promise<
+        Readonly<{ bootNotices: readonly string[]; deliveredFiles: readonly string[]; unsaved?: string }>
+      > => {
         const { driveSync, driveBefore, turnDrive, bootNotices } = await driveReady;
+        let driveError: string | undefined;
         const writeBack = await writeBackDrive({
           turnId: input.turnId,
           driveRoot: turnDrive.saveRoot,
@@ -1062,12 +1104,17 @@ export const runAttachedToolHost = (
           linked: linkedPaths,
           post: postJson,
         }).catch((error) => {
-          console.error(`drive write-back failed: ${asError(error).message}`);
+          driveError = asError(error).message.slice(0, 4_000) || "The Drive write-back failed.";
+          console.error(`drive write-back failed: ${driveError}`);
           return null;
         });
-        const notice = writeBack
-          ? writeBack.notice.trim()
-          : "Saving this turn's drive changes failed, so they are only in this sandbox.";
+        // A failed write-back goes to the run's end (which keeps this container and tells the user), not a notice here.
+        if (!writeBack) return { bootNotices, deliveredFiles: [], unsaved: driveError ?? "The Drive write-back failed." };
+        const pending = writeBack.unsaved.length
+          ? `${writeBack.unsaved.slice(0, 5).join(", ")}${writeBack.unsaved.length > 5 ? ` and ${writeBack.unsaved.length - 5} more` : ""} could not be saved to the Drive`
+          : undefined;
+        // A retry tells only what it changed: the first write-back already gave its notice.
+        const notice = driveAttempts++ === 0 ? writeBack.notice.trim() : "";
         if (notice) {
           await postJson("/api/cloud/events", {
             turnId: input.turnId,
@@ -1120,7 +1167,7 @@ export const runAttachedToolHost = (
               );
             });
           }
-          return { bootNotices, deliveredFiles: [] };
+          return { bootNotices, deliveredFiles: [], ...(pending ? { unsaved: pending } : {}) };
         }
         await postJson("/api/cloud/events", {
           turnId: input.turnId,
@@ -1142,6 +1189,7 @@ export const runAttachedToolHost = (
           deliveredFiles: delivered
             .slice(0, ATTACHED_TOOL_MAX_DELIVERED_FILES)
             .map((file) => file.path),
+          ...(pending ? { unsaved: pending } : {}),
         };
       };
 
@@ -1161,7 +1209,8 @@ export const runAttachedToolHost = (
         },
         reconcile: async (linkedPaths) => {
           const report = await reconcile(linkedPaths);
-          await Effect.runPromise(Deferred.succeed(done, report));
+          // A save that left changes unsaved keeps this host serving, so the run's end can quiesce again to retry it.
+          if (!report.unsaved) await Effect.runPromise(Deferred.succeed(done, report));
           return report;
         },
         settleMs: QUIESCE_SETTLE_MS,

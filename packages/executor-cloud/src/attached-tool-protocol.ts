@@ -262,6 +262,19 @@ const worldSyncTimingOf = (value: unknown): WorldSyncTiming => {
   return timing;
 };
 
+/** What part of a run's end-of-turn save failed, and why. */
+export type AttachedToolUnsaved = Readonly<{ world?: string; drive?: string }>;
+
+const unsavedOf = (value: unknown): AttachedToolUnsaved => {
+  const row = record(value, "unsaved");
+  exactKeys(row, ["world", "drive"], "unsaved");
+  if (row.world === undefined && row.drive === undefined) throw new AttachedToolProtocolError("unsaved");
+  return {
+    ...(row.world === undefined ? {} : { world: boundedError(row.world, "unsaved") }),
+    ...(row.drive === undefined ? {} : { drive: boundedError(row.drive, "unsaved") }),
+  };
+};
+
 export type AttachedToolControlResponse =
   | Readonly<{
       version: typeof ATTACHED_TOOL_PROTOCOL_VERSION;
@@ -275,6 +288,11 @@ export type AttachedToolControlResponse =
       worldSync?: WorldSyncTiming;
       /** Background work the code keeper carries on with after this run: it holds the container until it ends. */
       background?: AgentBackgroundWork;
+      /**
+       * Why this run's changes are not all saved (the world save or the Drive write-back failed): they exist only in
+       * this container, so it must be kept until a retry saves them. Quiesce again to retry the failed part.
+       */
+      unsaved?: AttachedToolUnsaved;
     }>
   | Readonly<{
       version: typeof ATTACHED_TOOL_PROTOCOL_VERSION;
@@ -599,7 +617,7 @@ export const parseAttachedToolControlResponse = (
   if (row.status === "quiesced") {
     exactKeys(
       row,
-      ["version", "status", "deliveredFiles", "worldSync", "background"],
+      ["version", "status", "deliveredFiles", "worldSync", "background", "unsaved"],
       "control",
     );
     return {
@@ -616,6 +634,7 @@ export const parseAttachedToolControlResponse = (
       ...(row.background === undefined
         ? {}
         : { background: backgroundWorkOf(row.background) }),
+      ...(row.unsaved === undefined ? {} : { unsaved: unsavedOf(row.unsaved) }),
     };
   }
   if (row.status === "code_status") {

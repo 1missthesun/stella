@@ -157,6 +157,8 @@ export type DriveWriteBack = {
   notice: string;
   saved: string[];
   deleted: string[];
+  /** Changed files a failed request left unsaved (still in the view's store, so a later write-back sends them). */
+  unsaved: string[];
 };
 
 type LargeFile = {
@@ -208,6 +210,7 @@ export const writeBackDrive = async (options: {
   const savedEntries = new Map<string, DriveLedgerEntry>();
   const removedEntries = new Set<string>();
   const reasons: string[] = [];
+  const unsaved: string[] = [];
   const after = await walkDriveTree(root);
 
   const linked = linkedDrivePaths(options.linked, view ? path.resolve(view.root) : root);
@@ -303,6 +306,7 @@ export const writeBackDrive = async (options: {
       ...delivery.skipped.map((entry) => entry.reason),
       ...delivery.replaced.map((entry) => entry.reason),
     );
+    unsaved.push(...delivery.failed);
   };
 
   const toSave = savable.slice(0, saveMax);
@@ -392,6 +396,7 @@ export const writeBackDrive = async (options: {
     if (!staged) {
       for (const file of group) {
         reasons.push(`${file.path} could not be saved to the drive, so it is only in this sandbox.`);
+        unsaved.push(file.path);
       }
       continue;
     }
@@ -455,6 +460,7 @@ export const writeBackDrive = async (options: {
         reasons.push(
           `${file.path} changed or failed while it was being saved, so the drive does not have this version.`,
         );
+        unsaved.push(file.path);
         continue;
       }
       ready.push({
@@ -647,5 +653,5 @@ export const writeBackDrive = async (options: {
     shown.length > 0
       ? `\n\nHeads up: ${shown.join(" ")}${hidden > 0 ? ` (${hidden} more not listed.)` : ""}`
       : "";
-  return { files, notice, saved: savedPaths, deleted };
+  return { files, notice, saved: savedPaths, deleted, unsaved };
 };

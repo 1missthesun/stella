@@ -22,6 +22,10 @@ export type DeliveryAccounts = { row: string | null; current: string | null };
 export const otherAccountsRow = (accounts: DeliveryAccounts): boolean =>
   accounts.current !== null && Boolean(accounts.row) && accounts.row !== accounts.current;
 
+/** A not-found answer is final only while the signed-in account can be read and the row is that account's own. */
+export const notFoundIsFinal = (accounts: DeliveryAccounts): boolean =>
+  accounts.current !== null && !otherAccountsRow(accounts);
+
 /**
  * Sorts one failed send. `error` is a backend error (`code`, `retryable`, `reason`), a `ConversationGoneError`, or an
  * HTTP answer as `{ status, code }`. With `accounts`, a not-found is final only while the signed-in account can be read
@@ -42,9 +46,8 @@ export const deliveryVerdict = (error: unknown, accounts?: DeliveryAccounts): De
   }
   const status = typeof failure?.status === "number" ? failure.status : 0;
   if (isConversationGone(error) || conversationGoneStatus(status) !== null || failure?.code === "NOT_FOUND") {
-    if (!accounts) return "gone";
-    if (accounts.current === null) return "retry";
-    return otherAccountsRow(accounts) ? "hold" : "gone";
+    if (!accounts || notFoundIsFinal(accounts)) return "gone";
+    return accounts.current === null ? "retry" : "hold";
   }
   if (status === 401 || failure?.code === "UNAUTHENTICATED") return "signin";
   if (failure?.retryable !== true && (failure?.code === "FORBIDDEN" || failure?.code === "BAD_REQUEST")) {

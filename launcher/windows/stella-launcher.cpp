@@ -5258,10 +5258,123 @@ static vector<string> changedFiles() {
     return out;
 }
 
-static bool commitSigned(const string &commit, const string &tree) {
-    CmdResult note = gGit->raw({"notes", "--ref", kNotesRef, "show", commit}, P.app());
-    return note.code == 0 && gSigner->verify(tree, note.out);
+// The shared sequences (source_keeper.h) run through this launcher: git, the install key, files and its log.
+static thread_local string tSkError;
+
+static char *mallocCopy(const string &s) {
+    char *out = (char *)malloc(s.size() + 1);
+    if (!out) abort();
+    memcpy(out, s.data(), s.size());
+    out[s.size()] = 0;
+    return out;
 }
+
+static void hostFail(const SkHost *, const char *message) { tSkError = message; }
+static const char *hostError(const SkHost *) { return tSkError.c_str(); }
+
+static int hostGit(const SkHost *, const char *const *args, const char *const *env, SkRun *out) {
+    vector<string> argv;
+    vector<std::pair<wstring, wstring>> extra;
+    for (size_t i = 0; args[i]; i++) argv.push_back(args[i]);
+    for (size_t i = 0; env && env[i]; i++) {
+        const char *eq = strchr(env[i], '=');
+        if (eq) extra.emplace_back(wide(string(env[i], eq - env[i])), wide(eq + 1));
+    }
+    try {
+        if (!gGit) fail("git is not set up yet.");
+        CmdResult r = gGit->raw(argv, P.app(), extra);
+        out->code = (int)r.code;
+        out->out = mallocCopy(r.out);
+        out->out_len = r.out.size();
+        out->err = mallocCopy(r.err);
+        return 0;
+    } catch (const LauncherError &e) {
+        tSkError = e.message;
+        return -1;
+    }
+}
+
+static char *hostSign(const SkHost *, const char *tree) {
+    try {
+        if (!gSigner) fail("Stella's signing key couldn't be read or made.");
+        return mallocCopy(gSigner->signature(tree));
+    } catch (const LauncherError &e) {
+        tSkError = e.message;
+        return nullptr;
+    }
+}
+
+static int hostVerify(const SkHost *, const char *tree, const char *note) { return gSigner && gSigner->verify(tree, note); }
+static void hostLog(const SkHost *, const char *line) { LOG("%s", line); }
+static void hostProgress(const SkHost *, const char *status, double from, double to) { progress(status, from, to); }
+
+static char *hostRead(const SkHost *, const char *path, size_t *len) {
+    string text;
+    if (!readFile(wide(path), text)) return nullptr;
+    *len = text.size();
+    return mallocCopy(text);
+}
+
+static int hostWrite(const SkHost *, const char *path, const char *data, size_t len) {
+    if (writeFileAtomic(wide(path), string(data, len))) return 0;
+    tSkError = format("%lu", GetLastError());
+    return -1;
+}
+
+// MoveFileEx and DeleteFile semantics stay this launcher's own: a read-only file goes too.
+static int hostRemove(const SkHost *, const char *path) {
+    wstring file = wide(path);
+    SetFileAttributesW(file.c_str(), FILE_ATTRIBUTE_NORMAL);
+    if (DeleteFileW(file.c_str())) return 0;
+    DWORD error = GetLastError();
+    if (error == ERROR_FILE_NOT_FOUND) return 1;
+    tSkError = format("%lu", error);
+    return -1;
+}
+
+static int hostRemoveDir(const SkHost *, const char *path) { return RemoveDirectoryW(wide(path).c_str()) ? 0 : -1; }
+
+static int hostFileKind(const SkHost *, const char *path) {
+    DWORD attributes = GetFileAttributesW(wide(path).c_str());
+    if (attributes == INVALID_FILE_ATTRIBUTES) return SK_FILE_NONE;
+    return attributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT) ? SK_FILE_OTHER : SK_FILE_REGULAR;
+}
+
+static int hostCopy(const SkHost *, const char *from, const char *to) {
+    if (CopyFileW(wide(from).c_str(), wide(to).c_str(), FALSE)) return 0;
+    tSkError = format("%lu", GetLastError());
+    return -1;
+}
+
+static double hostNowMs(const SkHost *) { return (double)time(nullptr) * 1000; }
+
+static char *hostCommonDir(const SkHost *) {
+    wstring dir = resolveGitCommonDirFast(P.app());
+    return dir.empty() ? nullptr : mallocCopy(utf8(dir));
+}
+
+static const SkHost *host() {
+    static thread_local string app;
+    static thread_local SkHost h = {nullptr, SK_HOST_WINDOWS, nullptr, '\\', 0, hostGit, hostSign, hostVerify, hostLog,
+                                    hostProgress, hostFail, hostError, hostRead, hostWrite, hostRemove, hostRemoveDir,
+                                    hostFileKind, hostCopy, hostNowMs, hostCommonDir};
+    app = utf8(P.app());
+    h.app = app.c_str();
+    h.pid = (long)GetCurrentProcessId();
+    return &h;
+}
+
+// A shared step that failed, as this launcher's exception.
+[[noreturn]] static void failShared() { fail(tSkError); }
+
+static string takeShared(char *made) {
+    if (!made) failShared();
+    string out = made;
+    free(made);
+    return out;
+}
+
+static bool commitSigned(const string &commit, const string &tree) { return sk_commit_signed(host(), commit.c_str(), tree.c_str()); }
 
 static string newestSignedAncestor(const string &head) {
     string listed = gGit->run({"notes", "--ref", kNotesRef, "list"}, P.app());
@@ -5360,48 +5473,9 @@ static void acceptOutsideChanges(const OutsideChanges &seen) {
     LOG("outside: accepted %zu file(s) as %s", seen.files.size(), short12(head).c_str());
 }
 
-static string signHead(const string &expected) {
-    string head = gGit->run({"rev-parse", "HEAD"}, P.app());
-    if (!expected.empty() && expected != head) fail("HEAD is " + short12(head) + ", not " + short12(expected) + ".");
-    vector<string> dirty = changedFiles();
-    if (!dirty.empty()) fail("The checkout has uncommitted changes: " + trim(dirty[0]) + (dirty.size() > 1 ? ", ..." : "."));
-    string tree = gGit->run({"rev-parse", "HEAD^{tree}"}, P.app());
-    string note = gSigner->signature(tree);
-    gGit->run({"notes", "--ref", kNotesRef, "add", "-f", "-m", note, head}, P.app(), kIdentityEnv);
-    LOG("signing: signed %s tree %s", short12(head).c_str(), short12(tree).c_str());
-    return head;
-}
+static string signHead(const string &expected) { return takeShared(sk_sign_head(host(), expected.c_str())); }
 
-// Signs `commit`'s tree ahead of a move onto it (Stella's sign-commit, advanceHead): once HEAD gets
-// there the version is already signed, so a move cut short after git moved the branch never reads
-// as changed outside Stella. Same trust as signHead: what Stella is about to move to.
-static string signCommit(const string &commit) {
-    if (commit.empty() || commit[0] == '-') fail("No commit to sign.");
-    CmdResult resolved = gGit->raw({"rev-parse", "--verify", "--quiet", commit + "^{commit}"}, P.app());
-    string sha = trim(resolved.out);
-    if (resolved.code != 0 || sha.empty()) fail(short12(commit) + " is not a commit here.");
-    string tree = gGit->run({"rev-parse", sha + "^{tree}"}, P.app());
-    if (commitSigned(sha, tree)) return sha;
-    string note = gSigner->signature(tree);
-    gGit->run({"notes", "--ref", kNotesRef, "add", "-f", "-m", note, sha}, P.app(), kIdentityEnv);
-    LOG("signing: signed %s tree %s ahead of the move onto it", short12(sha).c_str(), short12(tree).c_str());
-    return sha;
-}
-
-// ---- Moves of the checkout cut short ----
-// <git common dir>\stella-apply-journal.json (app-source-service.ts ApplyJournal) is written before a
-// move of HEAD starts, {"from","to","phase","dirty","at"[,"receipt"]}, and removed once the move was
-// kept or put back. Stella (and advanceHead) sign `to` before writing it, so a move they made runs
-// between two signed versions. One cut short (Stella ended mid-move, the computer shut down) leaves
-// the journal and a checkout part `from`, part `to`: the launcher settles it (settleInterruptedMove)
-// before it looks for changes made outside Stella, so Stella's own half-done move is never offered
-// as one, nor kept as a mix of two versions.
-struct ApplyJournal : SkJournal {
-    ApplyJournal() : SkJournal() {}
-    ApplyJournal(const ApplyJournal &) = delete;
-    ApplyJournal &operator=(const ApplyJournal &) = delete;
-    ~ApplyJournal() { sk_journal_free(this); }
-};
+static string signCommit(const string &commit) { return takeShared(sk_sign_commit(host(), commit.c_str())); }
 
 // A path git printed (forward slashes, maybe relative to the checkout) as a Windows path.
 static wstring gitPathHere(const string &printed) {
@@ -5442,270 +5516,11 @@ static void excludeMergeTemps() {
     }
 }
 
-static wstring applyJournalPath() {
-    wstring commonDir = resolveGitCommonDirFast(P.app());
-    if (!commonDir.empty()) return commonDir + L"\\" + wide(SK_APPLY_JOURNAL_FILE);
-    return gitPathHere(gGit->run({"rev-parse", "--git-common-dir"}, P.app())) + L"\\" + wide(SK_APPLY_JOURNAL_FILE);
-}
+// A move of the checkout cut short is settled before the outside-changes check (source_keeper.h).
+static void settleInterruptedMove() { sk_settle_interrupted_move(host()); }
 
-// True with the journal; false when there is none (or it can't be read: Stella logs and drops it too).
-static bool readApplyJournal(ApplyJournal &j) {
-    sk_journal_free(&j);
-    string text;
-    if (!readFile(applyJournalPath(), text)) return false;
-    if (sk_journal_parse(text.data(), text.size(), &j)) return true;
-    LOG("settle: the apply journal can't be read; leaving it to Stella");
-    return false;
-}
-
-static void writeApplyJournal(const string &from, const string &to) {
-    char *made = sk_journal_text(from.c_str(), to.c_str(), (double)time(nullptr) * 1000);
-    string text = made;
-    free(made);
-    wstring path = applyJournalPath();
-    if (!writeFileAtomic(path, text)) fail("could not write " + utf8(path));
-}
-
-static void removeApplyJournal() {
-    wstring path = applyJournalPath();
-    if (!DeleteFileW(path.c_str()) && GetLastError() != ERROR_FILE_NOT_FOUND)
-        LOG("settle: could not remove %s (error %lu)", utf8(path).c_str(), GetLastError());
-}
-
-static bool commitIsSigned(const string &commit) {
-    CmdResult tree = gGit->raw({"rev-parse", "--verify", "--quiet", commit + "^{tree}"}, P.app());
-    return tree.code == 0 && !trim(tree.out).empty() && commitSigned(commit, trim(tree.out));
-}
-
-// git with paths after "--" in batches (no stdin here, and a command line has a length limit).
-static void gitPaths(const vector<string> &head, const vector<string> &paths,
-                     const vector<std::pair<wstring, wstring>> &env = {}) {
-    size_t at = 0;
-    while (at < paths.size()) {
-        vector<string> args = head;
-        args.push_back("--");
-        size_t length = 0;
-        for (; at < paths.size() && length < 16000; at++) {
-            args.push_back(paths[at]);
-            length += paths[at].size() + 3;
-        }
-        gGit->run(args, P.app(), env);
-    }
-}
-
-// git's -z output split at its NULs.
-static vector<string> gitNulList(const vector<string> &args, const vector<std::pair<wstring, wstring>> &env = {}) {
-    CmdResult r = gGit->raw(args, P.app(), env);
-    if (r.code != 0) fail("git " + args[0] + " failed: " + trim(r.err));
-    vector<string> out;
-    size_t at = 0;
-    while (at < r.out.size()) {
-        size_t end = r.out.find('\0', at);
-        if (end == string::npos) end = r.out.size();
-        out.push_back(r.out.substr(at, end - at));
-        at = end + 1;
-    }
-    return out;
-}
-
-// A move cut short can leave git's lock files behind (git ended mid-write): nothing else runs git
-// here now (the launcher holds Stella's lock), and they would make every git step fail.
-static void removeStaleGitLocks() {
-    wstring gitDir = gitPathHere(gGit->run({"rev-parse", "--absolute-git-dir"}, P.app()));
-    CmdResult branch = gGit->raw({"symbolic-ref", "-q", "HEAD"}, P.app());
-    vector<wstring> locks = {gitDir + L"\\index.lock", gitDir + L"\\HEAD.lock"};
-    if (branch.code == 0 && !trim(branch.out).empty()) {
-        wstring ref = wide(trim(branch.out));
-        for (auto &c : ref)
-            if (c == L'/') c = L'\\';
-        locks.push_back(gitDir + L"\\" + ref + L".lock");
-    }
-    for (auto &lock : locks)
-        if (exists(lock) && DeleteFileW(lock.c_str()))
-            LOG("settle: removed %s left by the interrupted move", utf8(lock).c_str());
-}
-
-// Each index entry's blob by path, from `ls-files -s -z` output.
-static std::map<string, string> indexBlobs(const vector<string> &listed) {
-    std::map<string, string> blobs;
-    for (auto &line : listed) {
-        char blob[65];
-        const char *path;
-        if (sk_index_entry(line.c_str(), blob, &path)) blobs[path] = blob;
-    }
-    return blobs;
-}
-
-// What each of `paths` holds in the working tree now, as git would store it (filters applied): a
-// scratch copy of the index takes them in. Absent files get "".
-static vector<string> workingBlobs(const vector<string> &paths) {
-    wstring index = gitPathHere(gGit->run({"rev-parse", "--git-path", "index"}, P.app()));
-    wstring scratch = index + L".stella-settle-" + std::to_wstring(GetCurrentProcessId());
-    DeleteFileW(scratch.c_str());
-    if (exists(index) && !CopyFileW(index.c_str(), scratch.c_str(), FALSE))
-        fail(format("could not copy the git index (error %lu)", GetLastError()));
-    vector<std::pair<wstring, wstring>> env = {{L"GIT_INDEX_FILE", scratch}};
-    vector<string> listed;
-    try {
-        gitPaths({"update-index", "--add", "--remove", "--replace"}, paths, env);
-        listed = gitNulList({"ls-files", "-s", "-z"}, env);
-    } catch (...) {
-        DeleteFileW(scratch.c_str());
-        throw;
-    }
-    DeleteFileW(scratch.c_str());
-    std::map<string, string> blobs = indexBlobs(listed);
-    vector<string> out;
-    for (auto &path : paths) {
-        auto found = blobs.find(path);
-        out.push_back(found == blobs.end() ? string() : found->second);
-    }
-    return out;
-}
-
-// Whether the file at `path` holds a strict prefix of `blob`'s content as git checks it out
-// (filters applied): a file git was still writing when it was stopped. Its content is in git.
-static bool partialWriteOf(const string &path, const string &blob) {
-    if (blob.empty()) return false;
-    wstring full = gitPathHere(path);
-    DWORD attributes = GetFileAttributesW(full.c_str());
-    if (attributes == INVALID_FILE_ATTRIBUTES ||
-        (attributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)))
-        return false;
-    string data;
-    if (!readFile(full, data)) return false;
-    CmdResult r = gGit->raw({"cat-file", "--filters", "--path=" + path, blob}, P.app());
-    return r.code == 0 && data.size() < r.out.size() && r.out.compare(0, data.size(), data) == 0;
-}
-
-// Settles a move of the checkout that was cut short, before the outside-changes check. Only a move
-// between two signed versions (both ends verified now) is settled: every path it touches that holds
-// exactly one end's content (or is missing) goes to the end the move settles on (`from` for a torn
-// or half-taken-back move, `to` once the branch got there); a path holding anything else is
-// someone's edit and is kept, so the check shows it; paths that had edits of their own before the
-// move ("dirty") are never touched. The journal goes once the move is settled, unless Stella still
-// owes its receipt (it writes that at launch, then drops it).
-static void settleInterruptedMove() {
-    ApplyJournal j;
-    try {
-        if (!readApplyJournal(j)) return;
-        string head = gGit->run({"rev-parse", "HEAD"}, P.app());
-        SkSettleStep step = sk_settle_step(&j, head.c_str(), -1, -1);
-        if (step == SK_SETTLE_CHECK_SIGNATURES)
-            step = sk_settle_step(&j, head.c_str(), commitIsSigned(j.from), commitIsSigned(j.to));
-        if (step == SK_SETTLE_KEPT) {
-            LOG("settle: Stella's move %s -> %s went in; Stella finishes it", short12(j.from).c_str(), short12(j.to).c_str());
-            return;
-        }
-        if (step == SK_SETTLE_NOT_AN_END) {
-            LOG("settle: HEAD %s is neither end of the move %s -> %s; nothing of it to settle", short12(head).c_str(),
-                short12(j.from).c_str(), short12(j.to).c_str());
-            return;
-        }
-        if (step == SK_SETTLE_UNSIGNED) {
-            LOG("settle: the move %s -> %s isn't between two signed versions; leaving it to the check",
-                short12(j.from).c_str(), short12(j.to).c_str());
-            return;
-        }
-        bool targetIsFrom = step == SK_SETTLE_ON_FROM;
-        string target = targetIsFrom ? j.from : j.to;
-        removeStaleGitLocks();
-        vector<string> raw = gitNulList({"diff", "--raw", "-z", "--no-abbrev", "--no-renames", j.from, j.to});
-        vector<string> paths, fromBlobs, toBlobs;
-        // ":<mode> <mode> <from blob> <to blob> <status>", then the path.
-        for (size_t i = 0; i + 1 < raw.size(); i += 2) {
-            char fb[65] = "", tb[65] = "";
-            if (!sk_raw_diff_blobs(raw[i].c_str(), fb, tb)) continue;
-            if (sk_journal_dirty(&j, raw[i + 1].c_str())) continue;
-            paths.push_back(raw[i + 1]);
-            fromBlobs.push_back(fb);
-            toBlobs.push_back(tb);
-        }
-        vector<string> now = paths.empty() ? vector<string>() : workingBlobs(paths);
-        std::map<string, string> indexed = indexBlobs(gitNulList({"ls-files", "-s", "-z"}));
-        vector<string> ours, oursRestore, oursRemove, theirsRestore, kept;
-        for (size_t i = 0; i < paths.size(); i++) {
-            const string &t = targetIsFrom ? fromBlobs[i] : toBlobs[i];
-            const string &o = targetIsFrom ? toBlobs[i] : fromBlobs[i];
-            const string &n = now[i];
-            auto inIndex = indexed.find(paths[i]);
-            const char *indexBlob = inIndex == indexed.end() ? nullptr : inIndex->second.c_str();
-            SkPathStep what = sk_settle_path(n.c_str(), t.c_str(), o.c_str(), indexBlob, -1);
-            if (what == SK_PATH_CHECK_PARTIAL)
-                what = sk_settle_path(n.c_str(), t.c_str(), o.c_str(), indexBlob,
-                                      partialWriteOf(paths[i], o) || partialWriteOf(paths[i], t));
-            if (what == SK_PATH_KEPT || what == SK_PATH_KEPT_RESTORE) {
-                kept.push_back(paths[i]);
-                if (what == SK_PATH_KEPT_RESTORE) theirsRestore.push_back(paths[i]);
-                continue;
-            }
-            ours.push_back(paths[i]);
-            if (what == SK_PATH_OURS_RESTORE) oursRestore.push_back(paths[i]);
-            else if (what == SK_PATH_OURS_REMOVE) oursRemove.push_back(paths[i]);
-        }
-        if (head != target) gGit->run({"reset", "--quiet", "--soft", target}, P.app());
-        vector<std::pair<wstring, wstring>> literal = {{L"GIT_LITERAL_PATHSPECS", L"1"}};
-        gitPaths({"restore", "--source=" + target, "--staged", "--worktree"}, oursRestore, literal);
-        gitPaths({"restore", "--source=" + target, "--staged"}, theirsRestore, literal);
-        for (auto &file : oursRemove) {
-            wstring full = gitPathHere(file);
-            SetFileAttributesW(full.c_str(), FILE_ATTRIBUTE_NORMAL);
-            if (!DeleteFileW(full.c_str()) && GetLastError() != ERROR_FILE_NOT_FOUND)
-                fail(format("could not remove %s (error %lu)", file.c_str(), GetLastError()));
-            // Folders the move made for it, now empty.
-            for (wstring dir = parentDir(full); dir.size() > P.app().size() && RemoveDirectoryW(dir.c_str());
-                 dir = parentDir(dir)) {
-            }
-        }
-        // Settled once HEAD is the target, every touched path's index entry is the target's, and every
-        // path of ours holds the target's content.
-        vector<string> off;
-        bool settled = gGit->run({"rev-parse", "HEAD"}, P.app()) == target;
-        if (settled && !paths.empty()) {
-            std::set<string> touched(paths.begin(), paths.end()), oursSet(ours.begin(), ours.end());
-            for (auto &f : gitNulList({"diff", "--cached", "--name-only", "-z", "--no-renames", target}))
-                if (touched.count(f)) off.push_back(f);
-            for (auto &f : gitNulList({"diff", "--name-only", "-z", "--no-renames"}))
-                if (oursSet.count(f)) off.push_back(f);
-            for (auto &file : oursRemove)
-                if (exists(gitPathHere(file))) off.push_back(file);
-        }
-        if (!settled || !off.empty()) {
-            LOG("settle: the move %s -> %s is still not settled%s%s; leaving it to the check", short12(j.from).c_str(),
-                short12(j.to).c_str(), off.empty() ? "" : ": ", off.empty() ? "" : off[0].c_str());
-            return;
-        }
-        LOG("settle: Stella's move %s -> %s (%s) was cut short; settled on %s %s: %zu file(s) put back, %zu already "
-            "there, %zu with other edits kept",
-            short12(j.from).c_str(), short12(j.to).c_str(), j.phase, targetIsFrom ? "from" : "to",
-            short12(target).c_str(), oursRestore.size() + oursRemove.size(),
-            ours.size() - oursRestore.size() - oursRemove.size(), kept.size());
-        if (!kept.empty()) LOG("settle: kept edits in %s%s", kept[0].c_str(), kept.size() > 1 ? " and more" : "");
-        if (sk_settle_drops_journal(step, j.has_receipt)) removeApplyJournal();
-    } catch (const LauncherError &e) {
-        LOG("settle: could not settle the move %s -> %s: %s", short12(j.from ? j.from : "").c_str(),
-            short12(j.to ? j.to : "").c_str(),
-            e.message.c_str());
-    }
-}
-
-// Fast-forwards HEAD to `to` (a descendant) and signs it. `to` is signed and the move journaled
-// before git touches a file, as Stella's own moves are: one cut short is settled at the next start
-// (settleInterruptedMove). Not while an earlier move is still unsettled (its journal would be lost).
 static void advanceHead(const string &to) {
-    ApplyJournal earlier;
-    if (readApplyJournal(earlier)) fail("An earlier move of Stella's files is still being finished.");
-    string from = gGit->run({"rev-parse", "HEAD"}, P.app());
-    signCommit(to);
-    writeApplyJournal(from, to);
-    CmdResult moved = gGit->raw({"merge", "--ff-only", "--quiet", to}, P.app());
-    if (moved.code != 0) {
-        // git refused before or after writing files: put back what it wrote.
-        settleInterruptedMove();
-        fail("git merge failed: " + trim(moved.err));
-    }
-    signHead(to);
-    removeApplyJournal();
+    if (sk_advance_head(host(), to.c_str()) != 0) failShared();
 }
 
 // The cache says which bun.lock node_modules was installed for. It goes,

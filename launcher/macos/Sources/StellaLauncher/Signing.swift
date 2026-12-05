@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import LauncherUI
 import Security
 
 /// The keychain's default ACL trusts only the creating app, so other programs
@@ -41,20 +42,8 @@ final class TreeSigner {
 
     @discardableResult
     func signHead(git: GitTool, app: URL, expected: String?) throws -> String {
-        let head = try git.run(["rev-parse", "HEAD"], cwd: app)
-        if let expected, !expected.isEmpty, expected != head {
-            throw LauncherError("HEAD is \(head.prefix(12)), not \(expected.prefix(12)).")
-        }
-        let dirty = try changedFiles(git: git, app: app)
-        guard dirty.isEmpty else {
-            throw LauncherError("The checkout has uncommitted changes: \(dirty.prefix(5).joined(separator: ", ")).")
-        }
-        let tree = try git.run(["rev-parse", "HEAD^{tree}"], cwd: app)
-        let note = try signature(tree: tree)
-        try git.run(["notes", "--ref", TreeSigner.notesRef, "add", "-f", "-m", note, head],
-                    cwd: app, extraEnv: GitTool.identityEnv)
-        log("signing: signed \(head.prefix(12)) tree \(tree.prefix(12))")
-        return head
+        let host = SharedHost(git: git, signer: self, app: app)
+        return try host.take(host.call { sk_sign_head($0, expected) })
     }
 
     func outsideChanges(git: GitTool, app: URL) throws -> OutsideChanges? {
@@ -101,10 +90,7 @@ final class TreeSigner {
     }
 
     func isSigned(git: GitTool, app: URL, commit: String, tree: String) -> Bool {
-        guard let note = try? git.raw(["notes", "--ref", TreeSigner.notesRef, "show", commit], cwd: app),
-              note.code == 0
-        else { return false }
-        return verify(tree: tree, note: note.stdout)
+        SharedHost(git: git, signer: self, app: app).call { sk_commit_signed($0, commit, tree) } != 0
     }
 
     private func newestSignedAncestor(git: GitTool, app: URL, head: String) throws -> String? {

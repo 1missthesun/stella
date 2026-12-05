@@ -1572,34 +1572,54 @@ static int changed_files(StrList *out) {
     return 0;
 }
 
-static char *sign_head(const char *expected) {
-    char *head = GIT("rev-parse", "HEAD"), *tree, *note, *added;
-    StrList dirty = {0};
-    if (!head) return NULL;
-    if (expected && *expected && strcmp(expected, head) != 0) {
-        set_error("HEAD is %.12s, not %.12s.", head, expected);
-        free(head);
-        return NULL;
-    }
-    if (changed_files(&dirty) != 0) { free(head); return NULL; }
-    if (dirty.count) {
-        set_error("The checkout has uncommitted changes: %s%s", dirty.items[0], dirty.count > 1 ? ", ..." : ".");
-        sl_free(&dirty);
-        free(head);
-        return NULL;
-    }
-    tree = GIT("rev-parse", "HEAD^{tree}");
-    note = tree ? signer_sign(signer(), tree) : NULL;
-    if (!note) { free(tree); free(head); return NULL; }
-    added = git_run((const char *const[]){"notes", "--ref", NOTES_REF, "add", "-f", "-m", note, head, NULL},
-                    P.app, IDENTITY_ENV);
-    if (!added) { free(note); free(tree); free(head); return NULL; }
-    LOG("signing: signed %.12s tree %.12s", head, tree);
-    free(added);
-    free(note);
-    free(tree);
-    return head;
+/* The shared sequences (source_keeper.h) run through this launcher: git, the install key, files and its log. */
+static int host_git(const SkHost *h, const char *const *args, const char *const *env, SkRun *out) {
+    CmdResult r;
+    if (git_raw(args, P.app, env, &r) != 0) return -1;
+    out->code = r.code;
+    out->out = r.out;
+    out->err = r.err;
+    out->out_len = r.out_len;
+    return 0;
 }
+static char *host_sign(const SkHost *h, const char *tree) { return signer_sign(signer(), tree); }
+static int host_verify(const SkHost *h, const char *tree, const char *note) { return signer_verify(signer(), tree, note); }
+static void host_log(const SkHost *h, const char *line) { LOG("%s", line); }
+static void progress_show(const char *status, double from, double to);
+static void host_progress(const SkHost *h, const char *status, double from, double to) { progress_show(status, from, to); }
+static void host_fail(const SkHost *h, const char *message) { set_error("%s", message); }
+static const char *host_error(const SkHost *h) { return last_error(); }
+static char *host_read(const SkHost *h, const char *path, size_t *len) { return read_file(path, len); }
+static int host_write(const SkHost *h, const char *path, const char *data, size_t len) {
+    if (write_file_atomic(path, data, len, 0644) == 0) return 0;
+    set_error("%s", strerror(errno));
+    return -1;
+}
+static int host_remove(const SkHost *h, const char *path) {
+    if (unlink(path) == 0) return 0;
+    if (errno == ENOENT) return 1;
+    set_error("%s", strerror(errno));
+    return -1;
+}
+static int host_remove_dir(const SkHost *h, const char *path) { return rmdir(path) == 0 ? 0 : -1; }
+static int host_file_kind(const SkHost *h, const char *path) {
+    struct stat st;
+    if (lstat(path, &st) != 0) return SK_FILE_NONE;
+    return S_ISREG(st.st_mode) ? SK_FILE_REGULAR : SK_FILE_OTHER;
+}
+static int host_copy(const SkHost *h, const char *from, const char *to) { return copy_file(from, to, 0644); }
+static double host_now_ms(const SkHost *h) { return now_seconds() * 1000; }
+
+static const SkHost *host(void) {
+    static SkHost h = {NULL, SK_HOST_LINUX, NULL, '/', 0, host_git, host_sign, host_verify, host_log, host_progress,
+                       host_fail, host_error, host_read, host_write, host_remove, host_remove_dir, host_file_kind,
+                       host_copy, host_now_ms, NULL};
+    h.app = P.app;
+    h.pid = (long)getpid();
+    return &h;
+}
+
+static char *sign_head(const char *expected) { return sk_sign_head(host(), expected); }
 
 typedef struct {
     char *head, *tree;
@@ -1614,15 +1634,7 @@ static void outside_free(OutsideChanges *c) {
     memset(c, 0, sizeof(*c));
 }
 
-static int commit_signed(const char *commit, const char *tree) {
-    CmdResult note;
-    int ok;
-    if (git_raw((const char *const[]){"notes", "--ref", NOTES_REF, "show", commit, NULL}, P.app, NULL, &note) != 0)
-        return 0;
-    ok = note.code == 0 && signer_verify(signer(), tree, note.out);
-    cmd_free(&note);
-    return ok;
-}
+static int commit_signed(const char *commit, const char *tree) { return sk_commit_signed(host(), commit, tree); }
 
 static char *newest_signed_ancestor(const char *head) {
     char *listed = GIT("notes", "--ref", NOTES_REF, "list"), *history, *line, *save = NULL, *found = NULL;
@@ -1786,425 +1798,10 @@ static int accept_outside_changes(const OutsideChanges *seen) {
     return 0;
 }
 
-/* Signs `commit`'s tree ahead of a move onto it (Stella's sign-commit, advance_head): once HEAD
- * gets there the version is already signed, so a move cut short after git moved the branch never
- * reads as changed outside Stella. Same trust as sign_head: what Stella is about to move to. */
-static char *sign_commit(const char *commit) {
-    char *spec, *resolved, *tree, *note, *added;
-    if (!commit || !*commit || commit[0] == '-') {
-        set_error("No commit to sign.");
-        return NULL;
-    }
-    spec = xasprintf("%s^{commit}", commit);
-    resolved = GIT("rev-parse", "--verify", "--quiet", spec);
-    free(spec);
-    if (!resolved || !*resolved) {
-        free(resolved);
-        set_error("%.12s is not a commit here.", commit);
-        return NULL;
-    }
-    spec = xasprintf("%s^{tree}", resolved);
-    tree = GIT("rev-parse", spec);
-    free(spec);
-    if (!tree) { free(resolved); return NULL; }
-    if (commit_signed(resolved, tree)) {
-        free(tree);
-        return resolved;
-    }
-    note = signer_sign(signer(), tree);
-    if (!note) { free(tree); free(resolved); return NULL; }
-    added = git_run((const char *const[]){"notes", "--ref", NOTES_REF, "add", "-f", "-m", note, resolved, NULL},
-                    P.app, IDENTITY_ENV);
-    free(note);
-    if (!added) { free(tree); free(resolved); return NULL; }
-    free(added);
-    LOG("signing: signed %.12s tree %.12s ahead of the move onto it", resolved, tree);
-    free(tree);
-    return resolved;
-}
+static char *sign_commit(const char *commit) { return sk_sign_commit(host(), commit); }
 
-/* ---- Moves of the checkout cut short ----
- * <git common dir>/stella-apply-journal.json (app-source-service.ts ApplyJournal) is written before
- * a move of HEAD starts, {"from","to","phase","dirty","at"[,"receipt"]}, and removed once the move
- * was kept or put back. Stella (and advance_head) sign `to` before writing it, so a move they made
- * runs between two signed versions. One cut short (Stella killed or quit mid-move, the computer
- * shut down) leaves the journal and a checkout part `from`, part `to`: the launcher settles it
- * (settle_interrupted_move) before it looks for changes made outside Stella, so Stella's own
- * half-done move is never offered as one, nor kept as a mix of two versions. */
-static char *apply_journal_path(void) {
-    char *dir = GIT("rev-parse", "--git-common-dir"), *path;
-    if (!dir) return NULL;
-    path = dir[0] == '/' ? xasprintf("%s/%s", dir, SK_APPLY_JOURNAL_FILE) : xasprintf("%s/%s/%s", P.app, dir, SK_APPLY_JOURNAL_FILE);
-    free(dir);
-    return path;
-}
-
-/* 1 with the journal, 0 when there is none (or it can't be read: Stella logs and drops it too). */
-static int read_apply_journal(SkJournal *j) {
-    char *path = apply_journal_path(), *text;
-    size_t len = 0;
-    int ok;
-    memset(j, 0, sizeof(*j));
-    if (!path) return 0;
-    text = read_file(path, &len);
-    free(path);
-    if (!text) return 0;
-    ok = sk_journal_parse(text, len, j);
-    free(text);
-    if (!ok) LOG("settle: the apply journal can't be read; leaving it to Stella");
-    return ok;
-}
-
-static int write_apply_journal(const char *from, const char *to) {
-    char *path = apply_journal_path(), *text;
-    int rc;
-    if (!path) return -1;
-    text = sk_journal_text(from, to, now_seconds() * 1000);
-    rc = write_file_atomic(path, text, strlen(text), 0644);
-    if (rc != 0) set_error("could not write %s: %s", path, strerror(errno));
-    free(text);
-    free(path);
-    return rc;
-}
-
-static void remove_apply_journal(void) {
-    char *path = apply_journal_path();
-    if (path && unlink(path) != 0 && errno != ENOENT) LOG("settle: could not remove %s: %s", path, strerror(errno));
-    free(path);
-}
-
-static int commit_is_signed(const char *commit) {
-    char *spec = xasprintf("%s^{tree}", commit), *tree = GIT("rev-parse", "--verify", "--quiet", spec);
-    int ok = tree && *tree && commit_signed(commit, tree);
-    free(spec);
-    free(tree);
-    return ok;
-}
-
-/* git with paths after "--" in batches (no stdin here); 0 when every batch succeeded. */
-static int git_paths(const char *const *head_args, const StrList *paths, const char *const *extra_env) {
-    size_t at = 0;
-    while (at < paths->count) {
-        StrList argv = {0};
-        size_t i, n = 0;
-        char *out;
-        for (i = 0; head_args[i]; i++) sl_push(&argv, head_args[i]);
-        sl_push(&argv, "--");
-        for (; at < paths->count && n < 64 * 1024; at++) {
-            sl_push(&argv, paths->items[at]);
-            n += strlen(paths->items[at]) + 1;
-        }
-        out = git_run((const char *const *)argv.items, P.app, extra_env);
-        sl_free(&argv);
-        if (!out) return -1;
-        free(out);
-    }
-    return 0;
-}
-
-/* git's -z output split at its NULs. */
-static int git_nul_list(const char *const *args, const char *const *extra_env, StrList *out) {
-    CmdResult r;
-    size_t at = 0;
-    if (git_raw(args, P.app, extra_env, &r) != 0) return -1;
-    if (r.code != 0) {
-        char *detail = trimmed(r.err);
-        set_error("git %s failed: %s", args[0], *detail ? detail : "no output");
-        free(detail);
-        cmd_free(&r);
-        return -1;
-    }
-    while (at < r.out_len) {
-        size_t n = strlen(r.out + at);
-        sl_push(out, r.out + at);
-        at += n + 1;
-    }
-    cmd_free(&r);
-    return 0;
-}
-
-static int str_ptr_cmp(const void *a, const void *b) { return strcmp(*(char *const *)a, *(char *const *)b); }
-
-static int sorted_has(const StrList *sorted, const char *s) {
-    return sorted->count && bsearch(&s, sorted->items, sorted->count, sizeof(char *), str_ptr_cmp) != NULL;
-}
-
-/* A move cut short can leave git's lock files behind (git killed mid-write): nothing else runs
- * git here now (the launcher holds Stella's lock), and they would make every git step fail. */
-static void remove_stale_git_locks(void) {
-    char *git_dir = GIT("rev-parse", "--absolute-git-dir"), *branch = GIT("symbolic-ref", "-q", "HEAD");
-    const char *names[3];
-    size_t i;
-    if (!git_dir) { free(branch); return; }
-    names[0] = "index.lock";
-    names[1] = "HEAD.lock";
-    names[2] = branch && *branch ? branch : NULL;
-    for (i = 0; i < 3; i++) {
-        char *lock;
-        if (!names[i]) continue;
-        lock = i == 2 ? xasprintf("%s/%s.lock", git_dir, names[i]) : xasprintf("%s/%s", git_dir, names[i]);
-        if (file_exists(lock) && unlink(lock) == 0) LOG("settle: removed %s left by the interrupted move", lock);
-        free(lock);
-    }
-    free(git_dir);
-    free(branch);
-}
-
-/* An index's entries (`ls-files -s`), sorted by path. */
-typedef struct {
-    char *path;
-    char blob[65];
-} IndexEntry;
-
-typedef struct {
-    IndexEntry *items;
-    size_t count;
-} IndexList;
-
-static int index_entry_cmp(const void *a, const void *b) {
-    return strcmp(((const IndexEntry *)a)->path, ((const IndexEntry *)b)->path);
-}
-
-static void index_list_free(IndexList *l) {
-    size_t i;
-    for (i = 0; i < l->count; i++) free(l->items[i].path);
-    free(l->items);
-    memset(l, 0, sizeof(*l));
-}
-
-static int index_entries(const char *const *extra_env, IndexList *out) {
-    const char *const args[] = {"ls-files", "-s", "-z", NULL};
-    StrList listed = {0};
-    size_t i;
-    memset(out, 0, sizeof(*out));
-    if (git_nul_list(args, extra_env, &listed) != 0) return -1;
-    out->items = calloc(listed.count ? listed.count : 1, sizeof(IndexEntry));
-    if (!out->items) abort();
-    for (i = 0; i < listed.count; i++) {
-        IndexEntry *e = &out->items[out->count];
-        const char *path;
-        if (!sk_index_entry(listed.items[i], e->blob, &path)) continue;
-        e->path = xstrdup(path);
-        out->count++;
-    }
-    sl_free(&listed);
-    qsort(out->items, out->count, sizeof(IndexEntry), index_entry_cmp);
-    return 0;
-}
-
-static const char *index_blob(const IndexList *l, const char *path) {
-    IndexEntry key = {(char *)path, ""}, *found;
-    if (!l->count) return NULL;
-    found = bsearch(&key, l->items, l->count, sizeof(IndexEntry), index_entry_cmp);
-    return found ? found->blob : NULL;
-}
-
-/* What each of `paths` holds in the working tree now, as git would store it (filters applied,
- * a symlink as its target): a scratch copy of the index takes them in. Absent files get "". */
-static int working_blobs(const StrList *paths, StrList *blobs) {
-    char *index = GIT("rev-parse", "--git-path", "index"), *absolute, *scratch, *env;
-    IndexList listed = {0};
-    int rc = -1;
-    size_t i;
-    if (!index) return -1;
-    absolute = index[0] == '/' ? xstrdup(index) : xasprintf("%s/%s", P.app, index);
-    free(index);
-    scratch = xasprintf("%s.stella-settle-%d", absolute, (int)getpid());
-    unlink(scratch);
-    env = xasprintf("GIT_INDEX_FILE=%s", scratch);
-    if (file_exists(absolute) && copy_file(absolute, scratch, 0644) != 0) {
-        set_error("could not copy the git index");
-        goto out;
-    }
-    {
-        const char *const extra[] = {env, NULL};
-        const char *const update[] = {"update-index", "--add", "--remove", "--replace", NULL};
-        if (git_paths(update, paths, extra) != 0) goto out;
-        if (index_entries(extra, &listed) != 0) goto out;
-    }
-    for (i = 0; i < paths->count; i++) {
-        const char *blob = index_blob(&listed, paths->items[i]);
-        sl_push(blobs, blob ? blob : "");
-    }
-    rc = 0;
-out:
-    unlink(scratch);
-    free(scratch);
-    free(env);
-    free(absolute);
-    index_list_free(&listed);
-    return rc;
-}
-
-/* Whether the file at `path` holds a strict prefix of `blob`'s content as git checks it out
- * (filters applied): a file git was still writing when it was stopped. Its content is in git. */
-static int partial_write_of(const char *path, const char *blob) {
-    char *file = xasprintf("%s/%s", P.app, path), *data, *path_arg;
-    struct stat st;
-    size_t len = 0;
-    CmdResult r;
-    int partial = 0;
-    if (!*blob || lstat(file, &st) != 0 || !S_ISREG(st.st_mode)) { free(file); return 0; }
-    data = read_file(file, &len);
-    free(file);
-    if (!data) return 0;
-    path_arg = xasprintf("--path=%s", path);
-    if (git_raw((const char *const[]){"cat-file", "--filters", path_arg, blob, NULL}, P.app, NULL, &r) == 0) {
-        partial = r.code == 0 && len < r.out_len && memcmp(data, r.out, len) == 0;
-        cmd_free(&r);
-    }
-    free(path_arg);
-    free(data);
-    return partial;
-}
-
-/* Settles a move of the checkout that was cut short, before the outside-changes check.
- * Only a move between two signed versions (both ends verified now) is settled: every path it
- * touches that holds exactly one end's content (or is missing) goes to the end the move settles
- * on (`from` for a torn or half-taken-back move, `to` once the branch got there); a path holding
- * anything else is someone's edit and is kept, so the check shows it; paths that had edits of
- * their own before the move ("dirty") are never touched. The journal goes once the move is
- * settled, unless Stella still owes its receipt (it writes that at launch, then drops it). */
-static void settle_interrupted_move(void) {
-    SkJournal j;
-    SkSettleStep step;
-    char *head = NULL;
-    const char *target;
-    StrList raw = {0}, paths = {0}, from_blobs = {0}, to_blobs = {0}, now = {0};
-    IndexList indexed = {0};
-    StrList ours = {0}, ours_restore = {0}, ours_remove = {0}, theirs_restore = {0}, kept = {0};
-    size_t i;
-    int target_is_from;
-    if (!read_apply_journal(&j)) return;
-    if (!(head = GIT("rev-parse", "HEAD"))) goto out;
-    step = sk_settle_step(&j, head, -1, -1);
-    if (step == SK_SETTLE_CHECK_SIGNATURES) step = sk_settle_step(&j, head, commit_is_signed(j.from), commit_is_signed(j.to));
-    if (step == SK_SETTLE_KEPT) {
-        LOG("settle: Stella's move %.12s -> %.12s went in; Stella finishes it", j.from, j.to);
-        goto out;
-    }
-    if (step == SK_SETTLE_NOT_AN_END) {
-        LOG("settle: HEAD %.12s is neither end of the move %.12s -> %.12s; nothing of it to settle", head, j.from, j.to);
-        goto out;
-    }
-    if (step == SK_SETTLE_UNSIGNED) {
-        LOG("settle: the move %.12s -> %.12s isn't between two signed versions; leaving it to the check", j.from, j.to);
-        goto out;
-    }
-    target_is_from = step == SK_SETTLE_ON_FROM;
-    target = target_is_from ? j.from : j.to;
-    remove_stale_git_locks();
-    {
-        const char *const args[] = {"diff", "--raw", "-z", "--no-abbrev", "--no-renames", j.from, j.to, NULL};
-        if (git_nul_list(args, NULL, &raw) != 0) goto failed;
-    }
-    /* ":<mode> <mode> <from blob> <to blob> <status>", then the path. */
-    for (i = 0; i + 1 < raw.count; i += 2) {
-        char fb[65] = "", tb[65] = "";
-        if (!sk_raw_diff_blobs(raw.items[i], fb, tb)) continue;
-        if (sk_journal_dirty(&j, raw.items[i + 1])) continue;
-        sl_push(&paths, raw.items[i + 1]);
-        sl_push(&from_blobs, fb);
-        sl_push(&to_blobs, tb);
-    }
-    if (paths.count && working_blobs(&paths, &now) != 0) goto failed;
-    if (index_entries(NULL, &indexed) != 0) goto failed;
-    for (i = 0; i < paths.count; i++) {
-        const char *t = target_is_from ? from_blobs.items[i] : to_blobs.items[i];
-        const char *o = target_is_from ? to_blobs.items[i] : from_blobs.items[i];
-        const char *n = now.items[i];
-        const char *in_index = index_blob(&indexed, paths.items[i]);
-        SkPathStep what = sk_settle_path(n, t, o, in_index, -1);
-        if (what == SK_PATH_CHECK_PARTIAL)
-            what = sk_settle_path(n, t, o, in_index,
-                                  partial_write_of(paths.items[i], o) || partial_write_of(paths.items[i], t));
-        if (what == SK_PATH_KEPT || what == SK_PATH_KEPT_RESTORE) {
-            sl_push(&kept, paths.items[i]);
-            if (what == SK_PATH_KEPT_RESTORE) sl_push(&theirs_restore, paths.items[i]);
-            continue;
-        }
-        sl_push(&ours, paths.items[i]);
-        if (what == SK_PATH_OURS_RESTORE) sl_push(&ours_restore, paths.items[i]);
-        else if (what == SK_PATH_OURS_REMOVE) sl_push(&ours_remove, paths.items[i]);
-    }
-    if (strcmp(head, target) != 0) {
-        char *reset = GIT("reset", "--quiet", "--soft", target);
-        if (!reset) goto failed;
-        free(reset);
-    }
-    {
-        const char *const literal[] = {"GIT_LITERAL_PATHSPECS=1", NULL};
-        char *source = xasprintf("--source=%s", target);
-        const char *const both[] = {"restore", source, "--staged", "--worktree", NULL};
-        const char *const staged[] = {"restore", source, "--staged", NULL};
-        int rc = git_paths(both, &ours_restore, literal);
-        if (rc == 0) rc = git_paths(staged, &theirs_restore, literal);
-        free(source);
-        if (rc != 0) goto failed;
-    }
-    for (i = 0; i < ours_remove.count; i++) {
-        char *file = xasprintf("%s/%s", P.app, ours_remove.items[i]), *slash;
-        if (unlink(file) != 0 && errno != ENOENT) {
-            set_error("could not remove %s: %s", ours_remove.items[i], strerror(errno));
-            free(file);
-            goto failed;
-        }
-        /* Folders the move made for it, now empty. */
-        while ((slash = strrchr(file, '/')) && slash > file + strlen(P.app)) {
-            *slash = 0;
-            if (rmdir(file) != 0) break;
-        }
-        free(file);
-    }
-    /* Settled once HEAD is the target, every touched path's index entry is the target's, and every
-     * path of ours holds the target's content. */
-    {
-        StrList off = {0}, staged = {0}, unstaged = {0};
-        char *at = GIT("rev-parse", "HEAD");
-        int settled = at && !strcmp(at, target);
-        free(at);
-        if (settled && paths.count) {
-            const char *const cached[] = {"diff", "--cached", "--name-only", "-z", "--no-renames", target, NULL};
-            const char *const worktree[] = {"diff", "--name-only", "-z", "--no-renames", NULL};
-            if (git_nul_list(cached, NULL, &staged) != 0 || git_nul_list(worktree, NULL, &unstaged) != 0) settled = 0;
-            qsort(paths.items, paths.count, sizeof(char *), str_ptr_cmp);
-            qsort(ours.items, ours.count, sizeof(char *), str_ptr_cmp);
-            for (i = 0; i < staged.count; i++)
-                if (sorted_has(&paths, staged.items[i])) sl_push(&off, staged.items[i]);
-            for (i = 0; i < unstaged.count; i++)
-                if (sorted_has(&ours, unstaged.items[i])) sl_push(&off, unstaged.items[i]);
-            for (i = 0; i < ours_remove.count; i++) {
-                char *file = xasprintf("%s/%s", P.app, ours_remove.items[i]);
-                struct stat st;
-                if (lstat(file, &st) == 0) sl_push(&off, ours_remove.items[i]);
-                free(file);
-            }
-        }
-        sl_free(&staged);
-        sl_free(&unstaged);
-        if (!settled || off.count) {
-            LOG("settle: the move %.12s -> %.12s is still not settled%s%s; leaving it to the check", j.from, j.to,
-                off.count ? ": " : "", off.count ? off.items[0] : "");
-            sl_free(&off);
-            goto out;
-        }
-        sl_free(&off);
-    }
-    LOG("settle: Stella's move %.12s -> %.12s (%s) was cut short; settled on %s %.12s: %zu file(s) put back, %zu "
-        "already there, %zu with other edits kept",
-        j.from, j.to, j.phase, target_is_from ? "from" : "to", target, ours_restore.count + ours_remove.count,
-        ours.count - ours_restore.count - ours_remove.count, kept.count);
-    if (kept.count) LOG("settle: kept edits in %s%s", kept.items[0], kept.count > 1 ? " and more" : "");
-    if (sk_settle_drops_journal(step, j.has_receipt)) remove_apply_journal();
-    goto out;
-failed:
-    LOG("settle: could not settle the move %.12s -> %.12s: %s", j.from, j.to, last_error());
-out:
-    free(head);
-    sk_journal_free(&j);
-    sl_free(&raw); sl_free(&paths); sl_free(&from_blobs); sl_free(&to_blobs); sl_free(&now); index_list_free(&indexed);
-    sl_free(&ours); sl_free(&ours_restore); sl_free(&ours_remove); sl_free(&theirs_restore); sl_free(&kept);
-}
+/* A move of the checkout cut short is settled before the outside-changes check (source_keeper.h). */
+static void settle_interrupted_move(void) { sk_settle_interrupted_move(host()); }
 
 typedef enum { PHASE_IDLE, PHASE_STARTING, PHASE_RUNNING, PHASE_STOPPING, PHASE_FAILED, PHASE_CHANGED } Phase;
 
@@ -5926,38 +5523,7 @@ static int checkout_clean(void) {
     return clean;
 }
 
-/* Fast-forwards HEAD to `to` (a descendant) and signs it. `to` is signed and the move journaled
- * before git touches a file, as Stella's own moves are: one cut short is settled at the next
- * start (settle_interrupted_move). Not while an earlier move is still unsettled (its journal
- * would be lost). */
-static int advance_head(const char *to) {
-    SkJournal earlier;
-    char *from = GIT("rev-parse", "HEAD"), *presigned, *out, *signed_head;
-    if (!from) return -1;
-    if (read_apply_journal(&earlier)) {
-        sk_journal_free(&earlier);
-        free(from);
-        set_error("An earlier move of Stella's files is still being finished.");
-        return -1;
-    }
-    if (!(presigned = sign_commit(to))) { free(from); return -1; }
-    free(presigned);
-    if (write_apply_journal(from, to) != 0) { free(from); return -1; }
-    out = GIT("merge", "--ff-only", "--quiet", to);
-    if (!out) {
-        /* git refused before or after writing files: put back what it wrote. */
-        settle_interrupted_move();
-        free(from);
-        return -1;
-    }
-    free(out);
-    free(from);
-    signed_head = sign_head(to);
-    if (!signed_head) return -1;
-    free(signed_head);
-    remove_apply_journal();
-    return 0;
-}
+static int advance_head(const char *to) { return sk_advance_head(host(), to); }
 
 /* Stella didn't start. When a newer version of Stella has been published, move
  * to it and start that before asking anything: a version that can't start

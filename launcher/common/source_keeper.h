@@ -121,6 +121,67 @@ void sk_early_crashes_reset(SkEarlyCrashes *c);
  * committed by Stella) and its parent, malloc'd; 0 when there is none. */
 int sk_find_return(const char *log, char **ret, char **parent);
 
+/* ---- The sequences around those decisions ----
+ * What a launcher runs (git, its signing key, files, its log) for the steps above, written once here
+ * and run through the launcher's host: each launcher keeps only spawning processes, its key store,
+ * its files and its window. Every string a hook returns is malloc'd and freed here; every string
+ * passed to a hook is borrowed for the call. A sequence that fails says why through host->fail, and
+ * each launcher keeps its own way of reporting it (Linux's last_error, an exception on Windows and
+ * macOS). Where the launchers did a step differently, host->kind keeps each one's way. */
+typedef enum { SK_HOST_LINUX, SK_HOST_WINDOWS, SK_HOST_MACOS } SkHostKind;
+enum { SK_FILE_NONE, SK_FILE_REGULAR, SK_FILE_OTHER };
+
+typedef struct {
+    int code;       /* git's exit code */
+    char *out, *err; /* malloc'd, NUL-terminated; out may hold NULs (git's -z output) */
+    size_t out_len;
+} SkRun;
+void sk_run_free(SkRun *r);
+
+typedef struct SkHost SkHost;
+struct SkHost {
+    void *ctx;
+    SkHostKind kind;
+    const char *app; /* the checkout, UTF-8 */
+    char sep;        /* the path separator files here are named with */
+    long pid;
+    /* git in the checkout, with "KEY=value" env on top of the launcher's: 0 with out filled (freed
+     * here), -1 when git couldn't run (fail said why). */
+    int (*git)(const SkHost *h, const char *const *args, const char *const *env, SkRun *out);
+    /* The install key: a note for a tree (NULL after fail), and whether a note is one. */
+    char *(*sign)(const SkHost *h, const char *tree);
+    int (*verify)(const SkHost *h, const char *tree, const char *note);
+    void (*log)(const SkHost *h, const char *line);
+    void (*progress)(const SkHost *h, const char *status, double from, double to);
+    void (*fail)(const SkHost *h, const char *message);
+    const char *(*error)(const SkHost *h);
+    /* Files by UTF-8 path. A failing write, remove or copy says only what went wrong (fail), and the
+     * step it belongs to is put around it here. */
+    char *(*read_file)(const SkHost *h, const char *path, size_t *len); /* NULL when there is none */
+    int (*write_file)(const SkHost *h, const char *path, const char *data, size_t len); /* atomic; 0 or -1 */
+    int (*remove_file)(const SkHost *h, const char *path); /* 0 removed, 1 wasn't there, -1 */
+    int (*remove_dir)(const SkHost *h, const char *path); /* 0 when it was empty and went */
+    int (*file_kind)(const SkHost *h, const char *path); /* SK_FILE_*, a link not followed */
+    int (*copy_file)(const SkHost *h, const char *from, const char *to); /* 0 or -1 */
+    double (*now_ms)(const SkHost *h); /* the journal's "at" */
+    /* Optional: git's common dir as this host finds it without git (malloc'd), or NULL to ask git. */
+    char *(*common_dir)(const SkHost *h);
+};
+
+/* HEAD signed with the install key once the checkout is clean (and HEAD is `expected`, unless NULL
+ * or ""): HEAD, malloc'd, or NULL. */
+char *sk_sign_head(const SkHost *h, const char *expected);
+/* `commit`'s tree signed ahead of a move onto it: the commit, malloc'd, or NULL. */
+char *sk_sign_commit(const SkHost *h, const char *commit);
+int sk_commit_signed(const SkHost *h, const char *commit, const char *tree);
+int sk_commit_is_signed(const SkHost *h, const char *commit);
+/* The checkout's changes (`git status --porcelain` lines): count, or -1. */
+int sk_changed_files(const SkHost *h, char ***lines);
+void sk_lines_free(char **lines, int count);
+/* Settles a move of the checkout cut short (the decisions above), logging what it did. */
+void sk_settle_interrupted_move(const SkHost *h);
+/* HEAD fast-forwarded to `to` (signed and journaled first, settled when git refuses): 0, or -1. */
+int sk_advance_head(const SkHost *h, const char *to);
 #ifdef __cplusplus
 }
 #endif

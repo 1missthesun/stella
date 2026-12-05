@@ -344,6 +344,9 @@ export const fakeGmailFetcher = (db: OwnerDb, inbox: string, clock: () => number
     }
     if (path === "/messages" && method === "GET") {
       const q = parsed.searchParams.get("q") ?? "";
+      // Test hook: a search naming `stellatest:unavailable-until-<epoch ms>` fails like a Gmail outage until then.
+      const outage = /stellatest:unavailable-until-(\d+)/u.exec(q);
+      if (outage && now < Number(outage[1])) throw new GoogleApiError(503, "The fake Gmail search is unavailable (test hook).");
       const max = Math.min(Number(parsed.searchParams.get("maxResults") ?? 100) || 100, 500);
       const offset = Number(parsed.searchParams.get("pageToken") ?? 0);
       if (!Number.isInteger(offset) || offset < 0) throw new GoogleApiError(400, "Invalid pageToken.");

@@ -2117,16 +2117,19 @@ export const hasMailWatches = (db: OwnerDbReader): boolean => activeMailWatches(
 /**
  * A new incoming message, offered to every Gmail watch. Sender and subject are matched here; a watch's Gmail
  * search is answered by Gmail itself through `matchesQuery`. No model is involved before a watch's own script.
+ * Returns false when a watch that may want the message could not be settled (its search failed, or its queue of
+ * events is full): the caller offers the message again later, and watches that already took it drop the repeat.
  */
 export const offerMailEvent = async (
   ctx: OwnerContext,
   mail: GmailEventData,
   matchesQuery: (query: string) => Promise<boolean>,
-): Promise<void> => {
+): Promise<boolean> => {
   const watches = activeMailWatches(ctx.db);
-  if (watches.length === 0) return;
+  if (watches.length === 0) return true;
   // Watches with the same Gmail search share one answer per mail, so many of them cost one search, not one each.
-  const answers = new Map<string, Promise<boolean>>();
+  const answers = new Map<string, Promise<boolean | null>>();
+  let settled = true;
   let mailEvent: WatchEvent | undefined;
   let mailEventJson: string | undefined;
   for (const watch of watches) {
@@ -2139,19 +2142,25 @@ export const offerMailEvent = async (
             scheduleId: watch.schedule_id,
             message: error instanceof Error ? error.message : String(error),
           });
-          return false;
+          return null;
         });
         answers.set(watch.trigger.query, answer);
       }
-      if (!(await answer)) continue;
+      const matched = await answer;
+      if (matched === null) settled = false;
+      if (!matched) continue;
     }
     const current = readWakeRow(ctx.db, watch.schedule_id);
     if (!current || current.status !== "active" || current.trigger_json !== watch.trigger_json) continue;
-    if (pendingEventCount(ctx.db, watch.schedule_id) >= EVENT_PENDING_MAX) continue;
+    if (pendingEventCount(ctx.db, watch.schedule_id) >= EVENT_PENDING_MAX) {
+      settled = false;
+      continue;
+    }
     mailEvent ??= gmailEvent(mail, ctx.now);
     mailEventJson ??= JSON.stringify(mailEvent);
     takeEvent(ctx, watch.schedule_id, mailEvent, { eventJson: mailEventJson, wakeRow: current });
   }
+  return settled;
 };
 
 const toolParser = object({

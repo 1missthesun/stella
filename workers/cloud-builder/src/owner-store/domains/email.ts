@@ -681,6 +681,14 @@ class StaleEmailRun extends Error {
   }
 }
 
+/** A watch that may want this message couldn't be offered it yet; the message stays queued and is offered again. */
+class MailOfferUnsettled extends Error {
+  constructor() {
+    super("A Gmail watch could not be offered this message yet.");
+    this.name = "MailOfferUnsettled";
+  }
+}
+
 type Fence = { generation: number };
 
 const generationOf = (db: OwnerDbReader): number =>
@@ -1049,7 +1057,7 @@ const gateOne = async (
   let inputTokens: number | null = null;
   try {
     const verdict = await checkWake(accessOf(ctx, snapshot), input);
-    inputTokens=***
+    inputTokens = verdict.inputTokens;
     return { state: "done", urgentP: verdict.urgentP, ...(verdict.ruleId ? { ruleId: verdict.ruleId } : {}) };
   } catch (error) {
     if (error instanceof DecisionRefused) return { state: "denied" };
@@ -1449,7 +1457,10 @@ type QueueSource = "history" | "resync" | "backfill";
 const mailKnown = (db: OwnerDbReader, account: string, messageId: string): boolean =>
   Boolean(db.one("SELECT 1 AS present FROM email_mail WHERE account = ? AND message_id = ?", account, messageId));
 
-/** `later`: another run holds this message's decision; the queue keeps it. */
+/**
+ * `later`: another run holds this message's decision; the queue keeps it. Throws `MailOfferUnsettled` while a
+ * watch couldn't be offered the message, except on `lastTry`, when the message goes on to the inbox regardless.
+ */
 const processMessage = async (
   ctx: OwnerContext,
   fence: Fence,
@@ -1459,6 +1470,7 @@ const processMessage = async (
   get: Fetcher,
   messageId: string,
   source: QueueSource,
+  lastTry: boolean,
 ): Promise<"done" | "later"> => {
   if (mailKnown(ctx.db, account, messageId)) return "done";
   const mail = await gmailReadMail(get, messageId);
@@ -1474,7 +1486,7 @@ const processMessage = async (
   if (gated && hasMailWatches(ctx.db)) {
     // Watches set off by new mail get it here, before any model reads it. A message offered twice is one event.
     const at = Math.floor(mail.receivedAt / 1000);
-    await offerMailEvent(
+    const settled = await offerMailEvent(
       ctx,
       {
         account,
@@ -1490,9 +1502,21 @@ const processMessage = async (
         labels: mail.labelIds,
         attachments: mail.attachments.map((attachment) => attachment.filename),
       },
-      async (query) => (await gmailListMessageIds(get, `(${query}) after:${at - 120} before:${at + 120}`)).ids.includes(mail.id),
+      async (query) => {
+        try {
+          return (await gmailListMessageIds(get, `(${query}) after:${at - 120} before:${at + 120}`)).ids.includes(mail.id);
+        } catch (error) {
+          // Gmail refused the search itself, which no retry changes.
+          if (error instanceof GoogleApiError && error.status === 400) return false;
+          throw error;
+        }
+      },
     );
     hold(ctx, fence);
+    if (!settled) {
+      if (!lastTry) throw new MailOfferUnsettled();
+      log("watch_offer_abandoned", { owner: ctx.ownerId.slice(0, 12) });
+    }
   }
   const gate: GateOutcome = gated ? await gateOne(ctx, snapshot, zone, account, mail) : { state: "skipped" };
   hold(ctx, fence);
@@ -1558,11 +1582,34 @@ const drainQueue = async (
     );
     let outcome: "done" | "later";
     try {
-      outcome = await processMessage(ctx, fence, snapshot, zone, account, get, next.message_id, next.source);
+      outcome = await processMessage(
+        ctx,
+        fence,
+        snapshot,
+        zone,
+        account,
+        get,
+        next.message_id,
+        next.source,
+        next.attempts + 1 >= QUEUE_MAX_ATTEMPTS,
+      );
     } catch (error) {
       if (error instanceof StaleEmailRun) throw error;
       hold(ctx, fence);
       const attempts = next.attempts + 1;
+      if (error instanceof MailOfferUnsettled) {
+        // Not a sync failure: this message waits its backoff while the rest of the queue moves on.
+        ctx.db.run(
+          "UPDATE email_sync_queue SET attempts = ?, lease_until = NULL, next_at = ? WHERE account = ? AND message_id = ?",
+          attempts,
+          Date.now() + SYNC_RETRY_MS * 2 ** (attempts - 1),
+          account,
+          next.message_id,
+        );
+        log("watch_offer_retry", { owner: ctx.ownerId.slice(0, 12), attempts });
+        scheduleQueueRetry(ctx, account);
+        continue;
+      }
       const parked = attempts >= QUEUE_MAX_ATTEMPTS;
       const delay = parked
         ? QUEUE_PARK_MS[Math.min(attempts - QUEUE_MAX_ATTEMPTS, QUEUE_PARK_MS.length - 1)]!
@@ -2189,7 +2236,7 @@ const deliverPush = async (ctx: OwnerContext, pushId: string): Promise<PushState
   if (!item?.urgent) {
     return settlePush(ctx, pushId, row.attempts, { state: "canceled", accepted: [], unknown: unanswered, nextAt: row.next_at }) ?? "canceled";
   }
-  const tokens=*** => !accepted.includes(token.token));
+  const tokens = livePushTokens(ctx).filter((token) => !accepted.includes(token.token));
   if (tokens.length === 0) {
     const state: PushState = accepted.length > 0 ? "accepted" : unanswered.length > 0 ? "unknown" : "no_phone";
     return settlePush(ctx, pushId, row.attempts, { state, accepted: [], unknown: unanswered, nextAt: row.next_at }) ?? state;

@@ -12,7 +12,7 @@ import { normalizedHttpUrl } from "@/features/chat/lib/stella-web-links";
 import agentCursor from "../../../public/stella-agent-cursor.png";
 import { contextMenu } from "../../chat/context-menu";
 import { Button, EmptyState, Icon, IconButton, Icons, MANROPE_CH, Notice, type IconData } from "../../kit";
-import { fontSize, look, mixOklch, useTokens } from "../../theme";
+import { fontSize, look, mixOklch, useTokens, radius } from "../../theme";
 
 const MANUAL_OWNER_ID = "stella:manual";
 const SIGN_IN_HINT_DISMISSED_KEY = "stella-browser-sign-in-hint-dismissed";
@@ -100,7 +100,7 @@ function StatusBlock({ role, icon, boxedIcon = false, title, body, children }: {
   return (
     <col role={role} grow={1} minH={0} align="center" justify="center" gap={10} py={28} px={22}>
       {boxedIcon ? (
-        <box w={38} h={38} center radius={12} border={tk.c.borderWeak} fill={mixOklch(tk.c.foreground, 3, "transparent")}>
+        <box w={38} h={38} center radius={radius.xl} border={tk.c.borderWeak} fill={mixOklch(tk.c.foreground, 3, "transparent")}>
           <Icon icon={icon} size={21} strokeWidth={1.75} color={tk.c.textBase} />
         </box>
       ) : (
@@ -198,7 +198,7 @@ function BrowserTabShell({ tab, active, frozenWidth, others, onLayout, onClose }
         ];
       })}
     >
-      <row role="tab" label={title} selected={active} title={tab.title || tab.url || "New tab"} focusable grow={1} minW={0} align="center" gap={6} pl={8} pr={25} focusRing={{ width: 2, offset: 0, color: tk.c.ring, radius: 7 }} onPress={() => void browserViewApi()?.selectTab({ tabId: tab.id, ownerId: tab.ownerId, activate: true })}>
+      <row role="tab" label={title} selected={active} title={tab.title || tab.url || "New tab"} focusable grow={1} minW={0} align="center" gap={6} pl={8} pr={25} focusRing={{ width: 2, offset: 0, color: tk.c.ring, radius: radius.sm }} onPress={() => void browserViewApi()?.selectTab({ tabId: tab.id, ownerId: tab.ownerId, activate: true })}>
         {tab.faviconUrl ? <image src={tab.faviconUrl} label="" w={13} h={13} fit="contain" shrink={false} /> : <Icon icon={Icons.stella.Globe} size={13} strokeWidth={1.75} color={active ? tk.c.textStrong : tk.c.textWeak} />}
         <text {...SM} minW={0} shrink color={active ? tk.c.textStrong : tk.c.textWeak} hoverColor={tk.c.textStrong} nowrap truncate>
           {title}
@@ -217,11 +217,11 @@ function BrowserTabShell({ tab, active, frozenWidth, others, onLayout, onClose }
         w={17}
         h={17}
         center
-        radius={4}
+        radius={radius.xs}
         opacity={active ? 1 : undefined}
         hoverOpacity={active ? undefined : [0, 1]}
         hover={mixOklch(tk.c.foreground, 8, "transparent")}
-        focusRing={{ width: 2, offset: 0, color: tk.c.ring, radius: 4 }}
+        focusRing={{ width: 2, offset: 0, color: tk.c.ring, radius: radius.xs }}
         onPress={() => onClose(tab)}
       >
         <Icon icon={Icons.stella.X} size={12} strokeWidth={1.8} color={active ? tk.c.textStrong : tk.c.textWeak} />
@@ -468,7 +468,7 @@ export function BrowserSection() {
                 h={27}
                 ml={3}
                 px={9}
-                radius={8}
+                radius={radius.md}
                 border={addressFocused ? mixOklch(tk.c.primary, 38, tk.c.borderWeak) : tk.c.borderWeak}
                 fill={addressFocused ? tk.c.background : mixOklch(tk.c.foreground, 3.5, "transparent")}
                 shadows={addressFocused ? [{ x: 0, y: 0, blur: 0, spread: 2, color: tk.c.ring }] : undefined}
@@ -480,7 +480,7 @@ export function BrowserSection() {
             </row>
             {activeTab.loading && barWidth > 0 ? (
               <box absolute={{ left: 0, right: 0, bottom: -1 }} h={2} clip={0} inert>
-                <box w={barWidth} h="full" radius={999} fill={tk.c.primary} loop={{ kind: "slide", essential: true, period: 1.15, from: [-1.1 * barWidth, 0], to: [3.65 * barWidth, 0] }} />
+                <box w={barWidth} h="full" radius={radius.full} fill={tk.c.primary} loop={{ kind: "slide", essential: true, period: 1.15, from: [-1.1 * barWidth, 0], to: [3.65 * barWidth, 0] }} />
               </box>
             ) : null}
           </col>

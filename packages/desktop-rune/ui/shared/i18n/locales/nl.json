@@ -2923,6 +2923,8 @@
       "addAccount": "Nog een account toevoegen",
       "setPrimary": "Als primair instellen",
       "primary": "Primair",
+      "removeAccountBody": "Stella gebruikt dit account dan niet meer voor {connector}.",
+      "removeAccountTitle": "{account} verwijderen?",
       "removeAccount": "Verwijderen"
     },
     "display": {
@@ -2993,6 +2995,8 @@
         "publicLink": "Openbare canvaslink",
         "publishFailed": "Kon dit canvas niet publiceren. Probeer het opnieuw.",
         "publishing": "Canvas publiceren…",
+        "revokeConfirmBody": "De link werkt dan voor niemand meer.",
+        "revokeConfirmTitle": "Deellink intrekken?",
         "revoke": "Delen intrekken",
         "share": "Delen",
         "shared": "Gedeeld {date}",
@@ -3104,6 +3108,9 @@
         "deleteNow": "Nu verwijderen",
         "deleting": "Verwijderen…",
         "empty": "Hier is nu niets.",
+        "confirmBody": "Het wordt definitief verwijderd en kan niet worden teruggezet.",
+        "deleteConfirmTitle": "“{name}” nu verwijderen?",
+        "emptyConfirmTitle": "Prullenbak legen?",
         "emptyTrash": "Prullenmand legen",
         "emptying": "Legen…",
         "itemsAutoDeleted": {
@@ -3370,7 +3377,8 @@
     "pause": "Pauzeren",
     "resume": "Hervatten",
     "delete": "Verwijderen",
-    "deleteConfirm": "Verwijderen?",
+    "deleteBody": "Hij wordt niet meer uitgevoerd en dit kan niet ongedaan worden gemaakt.",
+    "deleteTitle": "“{name}” verwijderen?",
     "emptyTitle": "Niets gepland",
     "emptyBody": "Vraag Stella om je te herinneren, iets in de gaten te houden of regelmatig iets te doen.",
     "signedOutTitle": "Log in om je planning te zien",

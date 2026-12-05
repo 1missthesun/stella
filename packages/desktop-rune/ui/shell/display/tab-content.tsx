@@ -14,7 +14,7 @@ import { useRegisterViewerNav, useViewerDetailReporter } from "@/shell/workspace
 import { usePreviewParser } from "./use-preview-parser";
 import { useRetainedSurfaceActive } from "../../kit";
 import { Button, CHAT_TEXT, Icons, markdownHasTable, Notice } from "../../kit";
-import { alpha, font, look, mixOklch, derive, useTokens, type Tokens } from "../../theme";
+import { alpha, font, look, mixOklch, derive, useTokens, type Tokens, fontSize, radius } from "../../theme";
 import { Markdown } from "../../chat/Markdown";
 import { lazyScreen } from "../../kit/lazy";
 import { useViewport } from "../../kit/viewport";
@@ -48,10 +48,10 @@ function PreviewHeader({ id, eyebrow, title, tooltip, actions, status }: { id: s
   return (
     <row id={`${id}-header`} shrink={false} align="center" gap={12} minH={46} px={2} pb={10}>
       <col grow={1} minW={0} gap={2}>
-        <text size={10} weight={600} tracking={0.8} textCase="upper" color={t.c.textWeak}>
+        <text size={fontSize["2xs"]} weight={600} tracking={0.8} textCase="upper" color={t.c.textWeak}>
           {eyebrow}
         </text>
-        <text {...look(13, 600, { lh: 1.25 })} color={t.c.textStrong} nowrap truncate title={tooltip}>
+        <text {...look(fontSize.base, 600, { lh: 1.25 })} color={t.c.textStrong} nowrap truncate title={tooltip}>
           {title}
         </text>
       </col>
@@ -63,7 +63,7 @@ function PreviewHeader({ id, eyebrow, title, tooltip, actions, status }: { id: s
             </Button>
           ))}
           {status ? (
-            <text {...look(11, 400)} color={t.c.textWeak}>
+            <text {...look(fontSize.xs, 400)} color={t.c.textWeak}>
               {status}
             </text>
           ) : null}
@@ -101,7 +101,7 @@ function Loading({ label }: { label: string }) {
   const tk = useTokens();
   return (
     <col grow={1} center>
-      <text {...look(13, 400)} color={tk.c.textWeak}>
+      <text {...look(fontSize.base, 400)} color={tk.c.textWeak}>
         {label}
       </text>
     </col>
@@ -186,8 +186,8 @@ const TABLE_ROW_OVERSCAN = 16;
 const TABLE_ROW_HYSTERESIS = 4;
 const TABLE_COL_OVERSCAN = 4;
 const TABLE_COL_HYSTERESIS = 2;
-const TABLE_HEADER_LOOK = look(12, 600, { lh: 17 / 12 });
-const TABLE_CELL_LOOK = look(12, 400, { lh: 17 / 12 });
+const TABLE_HEADER_LOOK = look(fontSize.sm, 600, { lh: 17 / 12 });
+const TABLE_CELL_LOOK = look(fontSize.sm, 400, { lh: 17 / 12 });
 const EMPTY_ROWS: string[][] = [];
 
 export const DelimitedTableTabContent = (props: { filePath: string; title?: string }) => {
@@ -367,7 +367,7 @@ function DelimitedTableView({ filePath, title, onRetry }: { filePath: string; ti
       ) : rows.length === 0 ? (
         <PreviewEmpty title={t("shell.display.preview.emptyTitle")} />
       ) : (
-        <col id="display-table-scroll" shrink minH={0} h={Math.min(480, (body.length + 1) * TABLE_ROW) + 2} pad={1} scrollX scrollY fill={tk.c.card} border={tk.c.border} radius={8} clip={8} onSize={(r) => setTableW((w) => (Math.abs(w - (r.w - 2)) < 0.5 ? w : r.w - 2))} onScroll={onTableScroll}>
+        <col id="display-table-scroll" shrink minH={0} h={Math.min(480, (body.length + 1) * TABLE_ROW) + 2} pad={1} scrollX scrollY fill={tk.c.card} border={tk.c.border} radius={radius.md} clip={radius.md} onSize={(r) => setTableW((w) => (Math.abs(w - (r.w - 2)) < 0.5 ? w : r.w - 2))} onScroll={onTableScroll}>
           <col w={columnCount * columnW}>
             <row sticky="top" fill={l.headerFill} pl={colStart * columnW} borderSides={[0, 0, 1, 0]} border={l.rowEdge}>
               {headerCells}
@@ -450,7 +450,7 @@ function MarkdownView({ filePath, title, onRetry }: { filePath: string; title?: 
           ) : markdown.trim().length === 0 ? (
             <PreviewEmpty title={t("shell.display.preview.emptyTitle")} />
           ) : plainText ? (
-            <text size={12} lineHeight={19.2} family={font.mono} color={tk.c.textBase} selectable>
+            <text size={fontSize.sm} lineHeight={19.2} family={font.mono} color={tk.c.textBase} selectable>
               {markdown}
             </text>
           ) : (
@@ -494,7 +494,7 @@ const DiffLineRow = memo(function DiffLineRow({
   if (line.kind === "header") {
     return (
       <row id={id} h={DIFF_HEADER_H} shrink={false} align="center" px={10} borderSides={[0, 0, 1, 0]} border={tk.c.borderBase} fill={tk.c.card}>
-        <text size={12} weight={600} family={font.mono} color={tk.c.textStrong} nowrap truncate>
+        <text size={fontSize.sm} weight={600} family={font.mono} color={tk.c.textStrong} nowrap truncate>
           {line.text}
         </text>
       </row>
@@ -503,11 +503,11 @@ const DiffLineRow = memo(function DiffLineRow({
   return (
     <row id={id} h={DIFF_LINE_H} shrink={false} align="center" fill={line.kind === "add" ? l.add : line.kind === "delete" ? l.del : undefined}>
       <box w={28} shrink={false} center borderSides={[0, 1, 0, 0]} border={l.markerRule}>
-        <text size={11} lineHeight={17} family={font.mono} color={line.kind === "add" ? l.addText : line.kind === "delete" ? l.delText : tk.c.textWeak}>
+        <text size={fontSize.xs} lineHeight={17} family={font.mono} color={line.kind === "add" ? l.addText : line.kind === "delete" ? l.delText : tk.c.textWeak}>
           {line.kind === "add" ? "+" : line.kind === "delete" ? "-" : line.kind === "meta" ? "@" : " "}
         </text>
       </box>
-      <text size={11} lineHeight={17} family={font.mono} color={tk.c.textBase} px={10} nowrap selectable>
+      <text size={fontSize.xs} lineHeight={17} family={font.mono} color={tk.c.textBase} px={10} nowrap selectable>
         {line.text || " "}
       </text>
     </row>
@@ -645,17 +645,17 @@ function SourceDiffBatchFooter({ batches, activeBatchId, active }: { batches: Re
             gap={6}
             px={9}
             py={4}
-            radius={999}
+            radius={radius.full}
             align="center"
             fill={isActive ? l.navCurrent : undefined}
             hover={l.navHover}
             border={l.buttonBorder}
             onPress={() => sourceDiffBatches.select(batch.id)}
           >
-            <text {...look(11, 500)} color={isActive ? tk.c.textStrong : tk.c.textBase}>
+            <text {...look(fontSize.xs, 500)} color={isActive ? tk.c.textStrong : tk.c.textBase}>
               {label}
             </text>
-            <text {...look(11, 400)} color={tk.c.textWeak}>
+            <text {...look(fontSize.xs, 400)} color={tk.c.textWeak}>
               {formatRelativeTime(batch.createdAt, now)}
             </text>
           </row>
@@ -699,7 +699,7 @@ function SourceDiffBatchFiles({ payloads, wide }: { payloads: SourceDiffPayload[
   const blocks = (
     <col id="display-diff-files" grow={1} minW={0} minH={0} scrollY gap={10}>
       {payloads.map((payload) => (
-        <col key={payload.filePath} id={`display-diff-file-${payload.filePath}`} shrink={false} border={tk.c.borderBase} radius={10} clip={10}>
+        <col key={payload.filePath} id={`display-diff-file-${payload.filePath}`} shrink={false} border={tk.c.borderBase} radius={radius.lg} clip={radius.lg}>
           <SourceDiffFileBlock payload={payload} id={`display-diff-${payload.filePath}`} />
         </col>
       ))}
@@ -710,7 +710,7 @@ function SourceDiffBatchFiles({ payloads, wide }: { payloads: SourceDiffPayload[
     <row grow={1} minH={0} gap={12}>
       {wide ? (
         <col role="navigation" label="Changed files" w={196} shrink={false} gap={1} minH={0} scrollY>
-          <text {...look(11, 400)} color={tk.c.textWeak} pt={4} px={8} pb={8}>
+          <text {...look(fontSize.xs, 400)} color={tk.c.textWeak} pt={4} px={8} pb={8}>
             {payloads.length} files changed
           </text>
           {payloads.map((payload) => (
@@ -722,12 +722,12 @@ function SourceDiffBatchFiles({ payloads, wide }: { payloads: SourceDiffPayload[
               title={payload.filePath}
               py={6}
               px={8}
-              radius={6}
+              radius={radius.sm}
               fill={payload.filePath === current ? l.navCurrent : undefined}
               hover={l.navHover}
               onPress={() => jumpTo(payload.filePath)}
             >
-              <text size={11} family={font.mono} color={payload.filePath === current ? tk.c.textStrong : tk.c.textBase} nowrap truncate>
+              <text size={fontSize.xs} family={font.mono} color={payload.filePath === current ? tk.c.textStrong : tk.c.textBase} nowrap truncate>
                 {fileName(payload.filePath)}
               </text>
             </box>

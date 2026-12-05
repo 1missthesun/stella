@@ -2934,6 +2934,8 @@
       "addAccount": "Añadir otra cuenta",
       "setPrimary": "Establecer como principal",
       "primary": "Principal",
+      "removeAccountBody": "Stella dejará de usar esta cuenta para {connector}.",
+      "removeAccountTitle": "¿Quitar {account}?",
       "removeAccount": "Quitar"
     },
     "display": {
@@ -3006,6 +3008,8 @@
         "publicLink": "Enlace público del lienzo",
         "publishFailed": "No se pudo publicar este lienzo. Inténtalo de nuevo.",
         "publishing": "Publicando el lienzo…",
+        "revokeConfirmBody": "El enlace dejará de funcionar para todos los que lo tengan.",
+        "revokeConfirmTitle": "¿Revocar este enlace?",
         "revoke": "Revocar el uso compartido",
         "share": "Compartir",
         "shared": "Compartido el {date}",
@@ -3119,6 +3123,9 @@
         "deleteNow": "Eliminar ahora",
         "deleting": "Eliminando…",
         "empty": "Ahora mismo no hay nada aquí.",
+        "confirmBody": "Se elimina para siempre y no se puede recuperar.",
+        "deleteConfirmTitle": "¿Eliminar «{name}» ahora?",
+        "emptyConfirmTitle": "¿Vaciar la papelera?",
         "emptyTrash": "Vaciar la papelera",
         "emptying": "Vaciando…",
         "itemsAutoDeleted": {
@@ -3388,7 +3395,8 @@
     "pause": "Pausar",
     "resume": "Reanudar",
     "delete": "Eliminar",
-    "deleteConfirm": "¿Eliminar?",
+    "deleteBody": "Dejará de ejecutarse y no se puede deshacer.",
+    "deleteTitle": "¿Eliminar «{name}»?",
     "emptyTitle": "Nada programado",
     "emptyBody": "Pídele a Stella que te recuerde algo, que vigile algo o que haga algo con regularidad.",
     "signedOutTitle": "Inicia sesión para ver tu programación",

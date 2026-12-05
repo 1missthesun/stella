@@ -18,8 +18,8 @@ import { useViewState } from "@/platform/view-state/view-state";
 import { useLocale, useT } from "@/shared/i18n";
 import { copyTextToClipboard } from "@/shared/lib/clipboard";
 import { dispatchComposeText } from "@/shared/lib/stella-orb-chat";
-import { Button, EmptyState, Icon, IconButton, Icons, Markdown, showContextMenu } from "../../kit";
-import { fontSize, look, mixOklch, useTokens } from "../../theme";
+import { Button, ConfirmDialog, EmptyState, Icon, IconButton, Icons, Markdown, showContextMenu } from "../../kit";
+import { fontSize, look, mixOklch, useTokens, radius } from "../../theme";
 import { rune } from "../../chat/engine";
 import { useTopInset } from "../top-inset";
 
@@ -205,9 +205,9 @@ function MeetingRow({ item, onOpen }: { item: MeetingSummary; onOpen: () => void
       cursor="pointer"
       px={10}
       py={9}
-      radius={10}
+      radius={radius.lg}
       hover={mixOklch(tk.c.foreground, 4, "transparent")}
-      focusRing={{ width: 2, offset: 0, color: tk.c.ring, radius: 10 }}
+      focusRing={{ width: 2, offset: 0, color: tk.c.ring, radius: radius.lg }}
       motion={{ dur: 0.12 }}
       onPress={onOpen}
     >
@@ -246,7 +246,7 @@ function LevelMeter() {
   return (
     <row id="meetings-level" align="center" gap={2} h={14} inert>
       {bars.map((scale, i) => (
-        <box key={i} w={2} radius={1} h={Math.max(3, Math.round(14 * Math.min(1, level * scale * 1.2)))} fill={tk.c.textWeak} motion={{ dur: 0.18, bounce: 0 }} />
+        <box key={i} w={2} radius={radius.full} h={Math.max(3, Math.round(14 * Math.min(1, level * scale * 1.2)))} fill={tk.c.textWeak} motion={{ dur: 0.18, bounce: 0 }} />
       ))}
     </row>
   );
@@ -270,7 +270,7 @@ function RecordingScreen({ record, onStopped }: { record: MeetingRecord; onStopp
   return (
     <col id="meetings-recording" grow={1} minH={0} px={24} pb={14}>
       <row align="center" gap={10} pt={14} pb={4} minH={44}>
-        <box w={8} h={8} radius={4} fill={paused ? tk.c.textWeak : tk.c.destructive} shrink={false} />
+        <box w={8} h={8} radius={radius.full} fill={paused ? tk.c.textWeak : tk.c.destructive} shrink={false} />
         <text id="meetings-clock" {...look(fontSize.md, 500)} color={tk.c.textStrong} nowrap shrink={false}>
           {paused ? `${meetingClock(elapsed)} · ${t("meetings.paused")}` : meetingClock(elapsed)}
         </text>
@@ -344,11 +344,11 @@ function Disclosure({ id, label, detail, defaultOpen = false, children }: { id: 
         h={30}
         px={6}
         mx={-6}
-        radius={8}
+        radius={radius.md}
         selfAlign="start"
         hoverGroup
         hover={mixOklch(tk.c.foreground, 4, "transparent")}
-        focusRing={{ width: 2, offset: 0, color: tk.c.ring, radius: 8 }}
+        focusRing={{ width: 2, offset: 0, color: tk.c.ring, radius: radius.md }}
         onPress={() => setOpen(!open)}
       >
         <text {...SMALL_STRONG} color={tk.c.textBase} hoverColor={tk.c.textStrong} nowrap>
@@ -443,7 +443,7 @@ function MeetingScreen({ id, onBack }: { id: string; onBack: () => void }) {
   return (
     <col id="meetings-detail" grow={1} minH={0} scrollY px={24} pb={32}>
       <row align="center" justify="between" gap={8} pt={10} pb={8} mx={-8}>
-        <row id="meetings-back" role="button" label={t("meetings.title")} focusable cursor="pointer" align="center" gap={2} h={28} px={6} radius={8} hoverGroup hover={mixOklch(tk.c.foreground, 4, "transparent")} focusRing={{ width: 2, offset: 0, color: tk.c.ring, radius: 8 }} onPress={onBack}>
+        <row id="meetings-back" role="button" label={t("meetings.title")} focusable cursor="pointer" align="center" gap={2} h={28} px={6} radius={radius.md} hoverGroup hover={mixOklch(tk.c.foreground, 4, "transparent")} focusRing={{ width: 2, offset: 0, color: tk.c.ring, radius: radius.md }} onPress={onBack}>
           <Icon icon={Icons.stella.ChevronLeft} size={14} color={tk.c.textWeak} hoverColor={tk.c.textStrong} />
           <text {...SMALL} color={tk.c.textWeak} hoverColor={tk.c.textStrong} nowrap>
             {t("meetings.title")}
@@ -456,27 +456,14 @@ function MeetingScreen({ id, onBack }: { id: string; onBack: () => void }) {
           <IconButton id="meetings-more" icon={Icons.stella.MoreHorizontal} label={t("meetings.more")} size="lg" onPress={more} />
         </row>
       </row>
-      {confirmDelete ? (
-        <row id="meetings-confirm-delete" align="center" gap={8} py={8} wrap>
-          <text {...SMALL} color={tk.c.textBase} grow={1}>
-            {t("meetings.deleteConfirm")}
-          </text>
-          <Button id="meetings-delete-cancel" variant="ghost" size="lg" onPress={() => setConfirmDelete(false)}>
-            {t("meetings.cancel")}
-          </Button>
-          <Button
-            id="meetings-delete-confirm"
-            variant="secondary"
-            size="lg"
-            onPress={() => {
-              setConfirmDelete(false);
-              void deleteMeeting(id).then(onBack);
-            }}
-          >
-            {t("meetings.deleteAction")}
-          </Button>
-        </row>
-      ) : null}
+      <ConfirmDialog
+        id="meetings-confirm-delete"
+        open={confirmDelete}
+        onOpenChange={setConfirmDelete}
+        title={t("meetings.deleteConfirm")}
+        confirmLabel={t("meetings.deleteAction")}
+        onConfirm={() => deleteMeeting(id).then(onBack)}
+      />
       <text id="meetings-title" role="heading" {...look(fontSize["2xl"], 600, { lh: 1.25 })} color={tk.c.textStrong} pt={8} selectable>
         {title}
       </text>

@@ -34,7 +34,7 @@ import {
   removeWaitingMessage,
   useWaitingMessages,
 } from "@/features/cloud/paused-account";
-import { showToast } from "@/kit/compat";
+import { showToast } from "@/kit";
 import { useTPlural } from "@/shared/i18n";
 import { platformCapabilities } from "@/platform/capabilities";
 import {

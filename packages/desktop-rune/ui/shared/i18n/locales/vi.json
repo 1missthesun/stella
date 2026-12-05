@@ -2912,6 +2912,8 @@
       "addAccount": "Thêm tài khoản khác",
       "setPrimary": "Đặt làm chính",
       "primary": "Chính",
+      "removeAccountBody": "Stella sẽ ngừng dùng tài khoản này cho {connector}.",
+      "removeAccountTitle": "Xóa {account}?",
       "removeAccount": "Xóa"
     },
     "display": {
@@ -2978,6 +2980,8 @@
         "publicLink": "Liên kết canvas công khai",
         "publishFailed": "Không đăng được canvas này. Vui lòng thử lại.",
         "publishing": "Đang đăng canvas…",
+        "revokeConfirmBody": "Liên kết sẽ ngừng hoạt động với mọi người có nó.",
+        "revokeConfirmTitle": "Thu hồi chia sẻ này?",
         "revoke": "Thu hồi chia sẻ",
         "share": "Chia sẻ",
         "shared": "Chia sẻ {date}",
@@ -3087,6 +3091,9 @@
         "deleteNow": "Xóa ngay",
         "deleting": "Đang xóa…",
         "empty": "Hiện chưa có gì ở đây.",
+        "confirmBody": "Mục này sẽ bị xóa vĩnh viễn và không thể khôi phục.",
+        "deleteConfirmTitle": "Xóa “{name}” ngay?",
+        "emptyConfirmTitle": "Dọn sạch thùng rác?",
         "emptyTrash": "Dọn thùng rác",
         "emptying": "Đang dọn…",
         "itemsAutoDeleted": {
@@ -3350,7 +3357,8 @@
     "pause": "Tạm dừng",
     "resume": "Tiếp tục",
     "delete": "Xóa",
-    "deleteConfirm": "Xóa?",
+    "deleteBody": "Lịch này sẽ ngừng chạy và không thể hoàn tác.",
+    "deleteTitle": "Xóa “{name}”?",
     "emptyTitle": "Chưa có lịch nào",
     "emptyBody": "Hãy nhờ Stella nhắc bạn, theo dõi điều gì đó hoặc làm việc gì đó định kỳ.",
     "signedOutTitle": "Đăng nhập để xem lịch của bạn",

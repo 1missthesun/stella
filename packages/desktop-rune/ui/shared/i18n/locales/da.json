@@ -2923,6 +2923,8 @@
       "addAccount": "Tilføj en anden konto",
       "setPrimary": "Gør til primær",
       "primary": "Primær",
+      "removeAccountBody": "Stella stopper med at bruge denne konto til {connector}.",
+      "removeAccountTitle": "Fjern {account}?",
       "removeAccount": "Fjern"
     },
     "display": {
@@ -2993,6 +2995,8 @@
         "publicLink": "Offentligt canvas-link",
         "publishFailed": "Kunne ikke udgive dette canvas. Prøv igen.",
         "publishing": "Udgiver canvas…",
+        "revokeConfirmBody": "Linket holder op med at virke for alle, der har det.",
+        "revokeConfirmTitle": "Tilbagekald deling?",
         "revoke": "Tilbagekald deling",
         "share": "Del",
         "shared": "Delt {date}",
@@ -3104,6 +3108,9 @@
         "deleteNow": "Slet nu",
         "deleting": "Sletter…",
         "empty": "Der er ikke noget her lige nu.",
+        "confirmBody": "Det slettes for altid og kan ikke gendannes.",
+        "deleteConfirmTitle": "Slet “{name}” nu?",
+        "emptyConfirmTitle": "Tøm papirkurven?",
         "emptyTrash": "Tøm papirkurven",
         "emptying": "Tømmer…",
         "itemsAutoDeleted": {
@@ -3370,7 +3377,8 @@
     "pause": "Sæt på pause",
     "resume": "Genoptag",
     "delete": "Slet",
-    "deleteConfirm": "Slet?",
+    "deleteBody": "Den stopper med at køre, og det kan ikke fortrydes.",
+    "deleteTitle": "Slet “{name}”?",
     "emptyTitle": "Intet planlagt",
     "emptyBody": "Bed Stella om at minde dig om noget, holde øje med noget eller gøre noget regelmæssigt.",
     "signedOutTitle": "Log ind for at se din tidsplan",

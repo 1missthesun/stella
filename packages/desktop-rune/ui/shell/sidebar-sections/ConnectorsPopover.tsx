@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import type { NativeIntegration } from "@/shared/types/desktop";
 import { useT } from "@/shared/i18n";
-import { Button, EmptyState, Icon, Icons, PopoverHeader, TextField } from "../../kit";
-import { Popover, PopoverBody, PopoverContent } from "../../kit/compat";
+import { Button, ConfirmDialog, EmptyState, Icon, Icons, Popover, PopoverHeader, TextField } from "../../kit";
 import { fontSize, look, mix, mixOklch, radius, useTokens, weight, derive, type Tokens } from "../../theme";
 
 const connectorsLook = (t: Tokens) =>
@@ -18,7 +17,7 @@ type Phase = "idle" | "loading" | "ready" | "error";
 type NativeIntegrationsApi = NonNullable<typeof window.desktop>["nativeIntegrations"];
 
 const SM = look(fontSize.sm, weight.regular);
-const META = look(11, weight.regular);
+const META = look(fontSize.xs, weight.regular);
 const MAX_H = 420;
 const HEAD_H = 2 + 26 + 8;
 const LIST_MAX_H = MAX_H - 2 - 12 * 2 - HEAD_H;
@@ -44,6 +43,7 @@ export function ConnectorsPopover({
   const [busyIds, setBusyIds] = useState<ReadonlySet<string>>(new Set());
   const [accountErrors, setAccountErrors] = useState<Readonly<Record<string, string>>>({});
   const [query, setQuery] = useState("");
+  const [removing, setRemoving] = useState<{ connector: NativeIntegration; key: string; account: string; label: string } | null>(null);
 
   const load = useCallback(async () => {
     const api = window.desktop?.nativeIntegrations;
@@ -149,12 +149,11 @@ export function ConnectorsPopover({
     border: enabled ? enabledPill.border : tk.c.border,
     fill: enabled ? enabledPill.fill : undefined,
   });
-  const pillText = (enabled: boolean) => ({ ...look(11, weight.medium), color: enabled ? enabledPill.color : tk.c.textWeak });
+  const pillText = (enabled: boolean) => ({ ...look(fontSize.xs, weight.medium), color: enabled ? enabledPill.color : tk.c.textWeak });
 
   return (
-    <Popover open={open} onOpenChange={onOpenChange}>
-      <PopoverContent id="connectors-popover" w={320} minW={320} maxW={320} maxH={MAX_H} side={side} align={align} anchorTo={anchor} sideOffset={8} collisionPadding={8}>
-        <PopoverBody pr={0}>
+    <Popover id="connectors-popover" open={open} onOpenChange={onOpenChange} anchorTo={anchor} side={side} align={align} sideOffset={8} width={320} maxH={MAX_H} padded={false}>
+        <col w="full" pad={12} pr={0}>
           <box shrink={false} pt={2} pr={12} pb={8} pl={6}>
             <PopoverHeader
               id="connectors-popover-head"
@@ -192,12 +191,12 @@ export function ConnectorsPopover({
                   <col key={connector.id} role="listitem">
                     <row align="center" gap={10} minH={40} py={5} px={6} radius={radius.md} hoverFill={l.rowHover}>
                       {connector.iconUrl ? (
-                        <box w={22} h={22} shrink={false} radius={6} clip={6}>
+                        <box w={22} h={22} shrink={false} radius={radius.sm} clip={radius.sm}>
                           <image src={connector.iconUrl} w={22} h={22} fit="contain" />
                         </box>
                       ) : (
-                        <box w={22} h={22} shrink={false} center radius={6} fill={l.iconFallbackFill} inert>
-                          <text {...look(11, weight.semibold)} color={tk.c.textWeak}>
+                        <box w={22} h={22} shrink={false} center radius={radius.sm} fill={l.iconFallbackFill} inert>
+                          <text {...look(fontSize.xs, weight.semibold)} color={tk.c.textWeak}>
                             {connector.name.slice(0, 1).toUpperCase()}
                           </text>
                         </box>
@@ -230,7 +229,7 @@ export function ConnectorsPopover({
                           return (
                             <row key={account.id} role="listitem" align="center" gap={8} minH={24}>
                               <text
-                                {...look(12, weight.regular)}
+                                {...look(fontSize.sm, weight.regular)}
                                 color={account.connected ? tk.c.textStrong : tk.c.textWeaker}
                                 strike={!account.connected}
                                 grow={1}
@@ -244,7 +243,7 @@ export function ConnectorsPopover({
                               </text>
                               {account.primary ? (
                                 <box shrink={false} py={1} px={7} radius={radius.full} fill={l.primaryBadgeFill}>
-                                  <text {...look(10.5, weight.medium)} color={tk.c.textStrong}>
+                                  <text {...look(fontSize["2xs"], weight.medium)} color={tk.c.textStrong}>
                                     {t("shell.connectors.primary")}
                                   </text>
                                 </box>
@@ -253,7 +252,7 @@ export function ConnectorsPopover({
                                     {t("shell.connectors.setPrimary")}
                                   </Button>
                               )}
-                              <Button size="sm" variant="danger" busy={accountBusy} onPress={() => void changeAccounts(connector, key, (api) => api.removeAccount({ id: connector.id, account: accountRef }))}>
+                              <Button size="sm" variant="danger" busy={accountBusy} onPress={() => setRemoving({ connector, key, account: accountRef, label: account.email ?? account.label })}>
                                   {t("shell.connectors.removeAccount")}
                                 </Button>
                             </row>
@@ -265,7 +264,7 @@ export function ConnectorsPopover({
                           </Button>
                         </row>
                         {accountErrors[connector.id] ? (
-                          <text role="alert" {...look(11, weight.regular, { lh: 1.35 })} color={tk.c.danger}>
+                          <text role="alert" {...look(fontSize.xs, weight.regular, { lh: 1.35 })} color={tk.c.danger}>
                             {accountErrors[connector.id]}
                           </text>
                         ) : null}
@@ -276,8 +275,18 @@ export function ConnectorsPopover({
               })}
             </col>
           )}
-        </PopoverBody>
-      </PopoverContent>
+        </col>
+        <ConfirmDialog
+          id="connectors-remove-account-confirm"
+          open={removing !== null}
+          onOpenChange={(next) => {
+            if (!next) setRemoving(null);
+          }}
+          title={removing ? t("shell.connectors.removeAccountTitle", { account: removing.label }) : ""}
+          body={removing ? t("shell.connectors.removeAccountBody", { connector: removing.connector.name }) : undefined}
+          confirmLabel={t("shell.connectors.removeAccount")}
+          onConfirm={() => (removing ? changeAccounts(removing.connector, removing.key, (api) => api.removeAccount({ id: removing.connector.id, account: removing.account })) : undefined)}
+        />
     </Popover>
   );
 }

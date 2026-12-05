@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useReducer, useRef, type Dispatch } from "react";
-import { mix, useTokens } from "../../theme";
+import { mix, useTokens, radius } from "../../theme";
 import { useAuxWindow } from "../aux-window";
 import { RegionCapture } from "./RegionCapture";
 import { ShowStellaOverlay } from "./ShowStellaOverlay";
@@ -82,7 +82,7 @@ const WindowRing = memo(function WindowRing({ bounds, tone }: { bounds: WindowBo
       absolute={{ left: bounds.x, top: bounds.y }}
       w={bounds.width}
       h={bounds.height}
-      radius={10}
+      radius={radius.lg}
       border={borderColor}
       borderWidth={3}
       shadows={glow}

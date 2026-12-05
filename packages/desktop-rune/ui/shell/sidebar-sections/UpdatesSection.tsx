@@ -7,7 +7,7 @@ import { addOffer, ago, describeChange, useAppSourceAction, useNow } from "@/fea
 import { Button, EmptyState, Icon, Icons, Switch } from "../../kit";
 import { useDismissLayer } from "../../kit/dismiss-layer";
 import { useTopInset } from "../top-inset";
-import { fontSize, look, mixOklch, useTokens } from "../../theme";
+import { fontSize, look, mixOklch, useTokens, radius } from "../../theme";
 
 const SMALL = look(fontSize.sm, 400);
 const XS = look(fontSize.xs, 400);
@@ -25,7 +25,7 @@ function Status({ children }: { children: string }) {
 function Item({ id, title, titleTooltip, detail, detailTooltip, bordered = false, quietTitle = false, actions }: { id: string; title: string; titleTooltip?: string; detail?: string; detailTooltip?: string; bordered?: boolean; quietTitle?: boolean; actions?: ReactNode }) {
   const t = useTokens();
   return (
-    <row id={id} role="listitem" align="center" gap={12} minH={44} pt={8} pb={8} pl={10} pr={6} mb={bordered ? 6 : 0} radius={12} border={bordered ? t.c.border : undefined} hover={mixOklch(t.c.foreground, 4, "transparent")} motion={{ dur: 0.12 }}>
+    <row id={id} role="listitem" align="center" gap={12} minH={44} pt={8} pb={8} pl={10} pr={6} mb={bordered ? 6 : 0} radius={radius.xl} border={bordered ? t.c.border : undefined} hover={mixOklch(t.c.foreground, 4, "transparent")} motion={{ dur: 0.12 }}>
       <col grow={1} minW={0}>
         <text {...look(fontSize.sm, quietTitle ? 400 : 500)} color={quietTitle ? t.c.textBase : t.c.textStrong} nowrap truncate title={titleTooltip}>
           {title}

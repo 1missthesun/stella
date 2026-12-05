@@ -5,7 +5,7 @@ import { dispatchComposeText } from "@/shared/lib/stella-orb-chat";
 import { useViewerWindow } from "@/shell/workspace-stage/viewer-item-context";
 import type { Layout, WebviewMessage, WebviewRequest } from "../../../../host/rune-jsx/props";
 import { useRetainedSurfaceActive } from "../../../kit";
-import { useTokens } from "../../../theme";
+import { useTokens, fixed } from "../../../theme";
 import { publishCanvasSelection } from "../../selection/AskStellaSelectionChip";
 
 export type CanvasFrameSource = { src: string } | { html: string };
@@ -100,7 +100,7 @@ const pageBackdrop = (scheme: string | null, appDark: boolean): string | undefin
   const offered = scheme.split(/\s+/).filter((s) => s === "light" || s === "dark");
   const used = offered.includes(appDark ? "dark" : "light") ? (appDark ? "dark" : "light") : (offered[0] ?? "light");
   if ((used === "dark") === appDark) return undefined;
-  return used === "dark" ? "#121212" : "#ffffff";
+  return used === "dark" ? fixed.page.dark : fixed.page.light;
 };
 
 const scrollMemory = new Map<string, { x: number; y: number }>();

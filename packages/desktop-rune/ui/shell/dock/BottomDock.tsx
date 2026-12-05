@@ -24,7 +24,7 @@ import { useViewIcon } from "../../views/ViewRenderer";
 import { Button, EmptyState, Icons, PopoverHeader, type IconData } from "../../kit";
 import { useViewport } from "../../kit/viewport";
 import { addMenuAnchor, addMenuTriggerPress } from "../../kit/menu-switch-registry";
-import { derive, look, mixOklch, useTokens, type Tokens } from "../../theme";
+import { derive, look, mixOklch, useTokens, type Tokens, fontSize, radius } from "../../theme";
 import { GroupIcon, Panel } from "../topbar/chrome";
 import { chromeGlass, GlassSheen } from "../glass";
 import { WorkList } from "../sidebar-sections/FilesSection";
@@ -50,8 +50,8 @@ const DOCK_ITEMS: readonly { id: DockSlot; label: string; icon: IconData }[] = [
 ];
 
 const SEARCH_SHORTCUTS = ["mod+k", "mod+t"];
-const POP_ITEM_TEXT = look(12.5, 450, { lh: 1.3 });
-const POP_META_TEXT = look(11, 400);
+const POP_ITEM_TEXT = look(fontSize.sm, 450, { lh: 1.3 });
+const POP_META_TEXT = look(fontSize.xs, 400);
 
 function dockLook(t: Tokens) {
   return derive(t, "bottom-dock", (t) => ({
@@ -122,10 +122,10 @@ function PopoverItem({
       px={8}
       gap={8}
       align="center"
-      radius={8}
+      radius={radius.md}
       hover={l.hover}
       hoverGroup
-      focusRing={{ width: 2, offset: 0, color: t.c.ring, radius: 8 }}
+      focusRing={{ width: 2, offset: 0, color: t.c.ring, radius: radius.md }}
       onPress={onPress}
     >
       <box w={16} h={16} center shrink={false}>
@@ -412,7 +412,7 @@ const RAIL_GAP = 4;
 const RAIL_W = RAIL_ITEM + RAIL_PAD * 2;
 const RAIL_EXPANDED_W = 124;
 const RAIL_RADIUS = RAIL_W / 2;
-const RAIL_LABEL_TEXT = look(13, 500, { lh: 1.3, em: -0.008 });
+const RAIL_LABEL_TEXT = look(fontSize.base, 500, { lh: 1.3, em: -0.008 });
 
 /** Left rail slots: the dock categories plus the Stella options menu (the Inbox lives beside the composer). */
 type RailSlot = DockSlot;

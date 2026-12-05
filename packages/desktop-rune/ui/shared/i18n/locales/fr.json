@@ -2934,6 +2934,8 @@
       "addAccount": "Ajouter un autre compte",
       "setPrimary": "Définir comme principal",
       "primary": "Principal",
+      "removeAccountBody": "Stella n'utilisera plus ce compte pour {connector}.",
+      "removeAccountTitle": "Retirer {account} ?",
       "removeAccount": "Retirer"
     },
     "display": {
@@ -3006,6 +3008,8 @@
         "publicLink": "Lien public du canvas",
         "publishFailed": "Impossible de publier ce canvas. Veuillez réessayer.",
         "publishing": "Publication du canvas…",
+        "revokeConfirmBody": "Le lien ne fonctionnera plus pour personne.",
+        "revokeConfirmTitle": "Révoquer ce partage ?",
         "revoke": "Révoquer le partage",
         "share": "Partager",
         "shared": "Partagé le {date}",
@@ -3119,6 +3123,9 @@
         "deleteNow": "Supprimer maintenant",
         "deleting": "Suppression…",
         "empty": "Rien ici pour le moment.",
+        "confirmBody": "Il est supprimé définitivement et ne pourra pas être récupéré.",
+        "deleteConfirmTitle": "Supprimer « {name} » maintenant ?",
+        "emptyConfirmTitle": "Vider la corbeille ?",
         "emptyTrash": "Vider la corbeille",
         "emptying": "Vidage…",
         "itemsAutoDeleted": {
@@ -3388,7 +3395,8 @@
     "pause": "Mettre en pause",
     "resume": "Reprendre",
     "delete": "Supprimer",
-    "deleteConfirm": "Supprimer ?",
+    "deleteBody": "Il ne s'exécutera plus, et c'est irréversible.",
+    "deleteTitle": "Supprimer « {name} » ?",
     "emptyTitle": "Rien de planifié",
     "emptyBody": "Demandez à Stella de vous rappeler quelque chose, de surveiller quelque chose ou de faire quelque chose régulièrement.",
     "signedOutTitle": "Connectez-vous pour voir votre planning",

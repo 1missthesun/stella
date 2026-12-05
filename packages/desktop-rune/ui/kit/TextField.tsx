@@ -18,6 +18,10 @@ export type TextFieldProps = {
   /** A small control at the field's end (a search field's clear ×). */
   trailing?: ReactNode;
   multiline?: boolean;
+  /** A multiline field's height in lines at rest (it still grows with its text). */
+  rows?: number;
+  /** A fixed width (a short number field in a row of controls); the field fills its row otherwise. */
+  width?: number;
   secure?: boolean;
   readOnly?: boolean;
   autoFocus?: boolean;
@@ -49,7 +53,7 @@ export function fieldLook(t: Tokens) {
 }
 
 /** Stella's one text field: label, a 32 tall boxed field (8 corner) that trades its edge for the focus ring, description, error. */
-export function TextField({ id, value, placeholder, label, hideLabel, description, error, variant = "boxed", icon, trailing, multiline, secure, readOnly, autoFocus, disabled, onValueChange, onSubmit, onEscape, maxLength, spellcheck, code }: TextFieldProps) {
+export function TextField({ id, value, placeholder, label, hideLabel, description, error, variant = "boxed", icon, trailing, multiline, rows, width, secure, readOnly, autoFocus, disabled, onValueChange, onSubmit, onEscape, maxLength, spellcheck, code }: TextFieldProps) {
   const t = useTokens();
   const c = t.c;
   const f = fieldLook(t);
@@ -73,6 +77,7 @@ export function TextField({ id, value, placeholder, label, hideLabel, descriptio
       grow={1}
       shrink
       minW={0}
+      minH={multiline && rows ? rows * FIELD_TEXT.lineHeight : undefined}
       onFocus={setFocused}
       onInput={maxLength && onValueChange ? (next: string) => onValueChange(next.slice(0, maxLength)) : onValueChange}
       onSubmit={onSubmit}
@@ -80,9 +85,9 @@ export function TextField({ id, value, placeholder, label, hideLabel, descriptio
       onKey={onEscape ? () => onEscape() : undefined}
     />
   );
-  if (variant === "bare") return <col w="full" opacity={disabled ? DISABLED_OPACITY : undefined}>{input}</col>;
+  if (variant === "bare") return <col w={width ?? "full"} opacity={disabled ? DISABLED_OPACITY : undefined}>{input}</col>;
   return (
-    <col w="full" gap={6} align="start" opacity={disabled ? DISABLED_OPACITY : undefined}>
+    <col w={width ?? "full"} gap={6} align="start" opacity={disabled ? DISABLED_OPACITY : undefined}>
       {label && !hideLabel ? (
         <text {...LABEL_TEXT} color={c.textWeak}>
           {label}

@@ -13,8 +13,10 @@ import { BuiltInApps } from "../../apps/BuiltInApps";
 import { TopInsetContext, useTopInset } from "../top-inset";
 import { useIndexedViews, viewKindOf } from "../../apps/view-kind";
 import { EmptyState, Icon, Icons, Notice, Segmented } from "../../kit";
-import { T, tx } from "../../kit/compat";
+import { font, fontSize, look } from "../../theme";
 import { useAppsSection } from "../../global/shared/apps-section.styles";
+
+const LOADING_TEXT = look(fontSize.sm, font.sansWeight);
 
 const LOADING_REVEAL_MS = 400;
 
@@ -114,7 +116,9 @@ function AppsLibraryBody({ state, owned, views, viewsFailed, shelf }: { state: C
   return (
     <row {...s.appsSectionLoading} role="status" opacity={showLoading ? 1 : 0} motion={{ dur: 0.2 }}>
       <Icon icon={Icons.stella.LoaderCircle} size={15} strokeWidth={2} color={s.appsSectionLoading.color} spin={1.1} />
-      <T {...tx(s.appsSectionLoading)}>{t("app.apps.loading")}</T>
+      <text {...LOADING_TEXT} color={s.appsSectionLoading.color}>
+        {t("app.apps.loading")}
+      </text>
     </row>
   );
 }

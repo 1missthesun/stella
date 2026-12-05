@@ -2923,6 +2923,8 @@
       "addAccount": "Másik fiók hozzáadása",
       "setPrimary": "Beállítás elsődlegesként",
       "primary": "Elsődleges",
+      "removeAccountBody": "A Stella többé nem használja ezt a fiókot ehhez: {connector}.",
+      "removeAccountTitle": "Eltávolítod: {account}?",
       "removeAccount": "Eltávolítás"
     },
     "display": {
@@ -2993,6 +2995,8 @@
         "publicLink": "Nyilvános vászonhivatkozás",
         "publishFailed": "Nem sikerült közzétenni ezt a vásznat. Próbáld újra.",
         "publishing": "Vászon közzététele…",
+        "revokeConfirmBody": "A link senkinek sem fog többé működni.",
+        "revokeConfirmTitle": "Visszavonod a megosztást?",
         "revoke": "Megosztás visszavonása",
         "share": "Megosztás",
         "shared": "Megosztva: {date}",
@@ -3104,6 +3108,9 @@
         "deleteNow": "Törlés most",
         "deleting": "Törlés…",
         "empty": "Most nincs itt semmi.",
+        "confirmBody": "Véglegesen törlődik, és nem állítható vissza.",
+        "deleteConfirmTitle": "Most törlöd: „{name}”?",
+        "emptyConfirmTitle": "Kiüríted a kukát?",
         "emptyTrash": "Kuka ürítése",
         "emptying": "Ürítés…",
         "itemsAutoDeleted": {
@@ -3370,7 +3377,8 @@
     "pause": "Szüneteltetés",
     "resume": "Folytatás",
     "delete": "Törlés",
-    "deleteConfirm": "Törlöd?",
+    "deleteBody": "Többé nem fut le, és nem vonható vissza.",
+    "deleteTitle": "Törlöd: „{name}”?",
     "emptyTitle": "Nincs semmi ütemezve",
     "emptyBody": "Kérd meg Stellát, hogy emlékeztessen, figyeljen valamit, vagy rendszeresen elvégezzen valamit.",
     "signedOutTitle": "Jelentkezz be az ütemezéseid megtekintéséhez",

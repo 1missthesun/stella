@@ -8,7 +8,7 @@ import { font, fontSize, look, radius, useTokens, type Style } from "../../theme
 import { domEvent, useFormSubmit, type DomEvent } from "./press";
 import { T, useInk } from "./text";
 import { useTextBase } from "./scope";
-import { TimeInput } from "./time-input";
+import { TimeInput } from "../TimeInput";
 import { useDismissLayer } from "../dismiss-layer";
 
 export type SwitchProps = Omit<Style, "id"> & {
@@ -167,14 +167,11 @@ export function Input({ field = false, value, defaultValue, type, disabled, read
   if (type === "time")
     return (
       <TimeInput
-        {...box}
-        textSize={size}
-        textWeight={weight}
         id={id}
         value={current}
         disabled={disabled}
         label={aria ?? placeholder}
-        onValue={(next) => {
+        onValueChange={(next) => {
           if (value === undefined) setOwn(next);
           const e = domEvent(next);
           onChange?.(e);

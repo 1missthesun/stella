@@ -2923,6 +2923,8 @@
       "addAccount": "Lisää toinen tili",
       "setPrimary": "Aseta ensisijaiseksi",
       "primary": "Ensisijainen",
+      "removeAccountBody": "Stella lopettaa tämän tilin käytön palvelussa {connector}.",
+      "removeAccountTitle": "Poistetaanko {account}?",
       "removeAccount": "Poista"
     },
     "display": {
@@ -2993,6 +2995,8 @@
         "publicLink": "Julkinen kanvaslinkki",
         "publishFailed": "Tätä kanvasta ei voitu julkaista. Yritä uudelleen.",
         "publishing": "Julkaistaan kanvasta…",
+        "revokeConfirmBody": "Linkki lakkaa toimimasta kaikille, joilla se on.",
+        "revokeConfirmTitle": "Perutaanko jako?",
         "revoke": "Peruuta jako",
         "share": "Jaa",
         "shared": "Jaettu {date}",
@@ -3104,6 +3108,9 @@
         "deleteNow": "Poista nyt",
         "deleting": "Poistetaan…",
         "empty": "Täällä ei ole nyt mitään.",
+        "confirmBody": "Se poistetaan pysyvästi, eikä sitä voi palauttaa.",
+        "deleteConfirmTitle": "Poistetaanko ”{name}” nyt?",
+        "emptyConfirmTitle": "Tyhjennetäänkö roskakori?",
         "emptyTrash": "Tyhjennä roskakori",
         "emptying": "Tyhjennetään…",
         "itemsAutoDeleted": {
@@ -3370,7 +3377,8 @@
     "pause": "Keskeytä",
     "resume": "Jatka",
     "delete": "Poista",
-    "deleteConfirm": "Poistetaanko?",
+    "deleteBody": "Se lakkaa toimimasta, eikä poistoa voi perua.",
+    "deleteTitle": "Poistetaanko ”{name}”?",
     "emptyTitle": "Ei ajastuksia",
     "emptyBody": "Pyydä Stellaa muistuttamaan, seuraamaan jotain tai tekemään jotain säännöllisesti.",
     "signedOutTitle": "Kirjaudu sisään nähdäksesi ajastuksesi",

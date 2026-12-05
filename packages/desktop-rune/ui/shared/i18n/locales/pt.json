@@ -2934,6 +2934,8 @@
       "addAccount": "Adicionar outra conta",
       "setPrimary": "Definir como principal",
       "primary": "Principal",
+      "removeAccountBody": "A Stella deixa de usar esta conta no {connector}.",
+      "removeAccountTitle": "Remover {account}?",
       "removeAccount": "Remover"
     },
     "display": {
@@ -3006,6 +3008,8 @@
         "publicLink": "Link público do canvas",
         "publishFailed": "Não foi possível publicar este canvas. Tente novamente.",
         "publishing": "Publicando o canvas…",
+        "revokeConfirmBody": "O link deixa de funcionar para todos que o têm.",
+        "revokeConfirmTitle": "Revogar este compartilhamento?",
         "revoke": "Revogar o compartilhamento",
         "share": "Compartilhar",
         "shared": "Compartilhado em {date}",
@@ -3119,6 +3123,9 @@
         "deleteNow": "Excluir agora",
         "deleting": "Excluindo…",
         "empty": "Não há nada aqui agora.",
+        "confirmBody": "Ele é excluído de vez e não pode ser recuperado.",
+        "deleteConfirmTitle": "Excluir “{name}” agora?",
+        "emptyConfirmTitle": "Esvaziar a lixeira?",
         "emptyTrash": "Esvaziar a lixeira",
         "emptying": "Esvaziando…",
         "itemsAutoDeleted": {
@@ -3388,7 +3395,8 @@
     "pause": "Pausar",
     "resume": "Retomar",
     "delete": "Excluir",
-    "deleteConfirm": "Excluir?",
+    "deleteBody": "Ele deixa de ser executado e não dá para desfazer.",
+    "deleteTitle": "Excluir “{name}”?",
     "emptyTitle": "Nada agendado",
     "emptyBody": "Peça à Stella para lembrar você, acompanhar algo ou fazer algo regularmente.",
     "signedOutTitle": "Entre para ver seus agendamentos",

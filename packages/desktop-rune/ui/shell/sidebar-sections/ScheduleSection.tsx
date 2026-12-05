@@ -11,9 +11,8 @@ import { useAuthSessionState } from "@/global/auth/hooks/use-auth-session-state"
 import { draftOf, editableScheduleOf, sameTiming, scheduleOf, type EveryUnit, type TimingDraft } from "@/shell/sidebar-sections/schedule-editing";
 import { copyTextToClipboard } from "@/shared/lib/clipboard";
 import { contextMenu } from "../../chat/context-menu";
-import { Button, EmptyState, Icon, IconButton, Icons, type IconData } from "../../kit";
-import { Form, Input, Select } from "../../kit/compat";
-import { derive, fontSize, look, mixOklch, useTokens, type Tokens } from "../../theme";
+import { Button, ConfirmDialog, EmptyState, Icon, IconButton, Icons, Select, TextField, TimeInput, type IconData } from "../../kit";
+import { derive, fontSize, look, mixOklch, useTokens, type Tokens, radius } from "../../theme";
 import type { Loop } from "../../../host/rune-jsx/props";
 import { useTopInset } from "../top-inset";
 import { useViewState } from "@/platform/view-state/view-state";
@@ -23,7 +22,7 @@ type Translate = ReturnType<typeof useT>;
 
 const SUNDAY_MS = Date.UTC(2023, 0, 1, 12);
 const SCROLL_ID = "schedule-section";
-const XS = look(12, 400);
+const XS = look(fontSize.sm, 400);
 const TITLE_LOOK = look(fontSize.sm, 500);
 const WINDOW_THRESHOLD = 32;
 const OVERSCAN_PX = 420;
@@ -215,28 +214,9 @@ const withText = (payload: LocalCronPayload, text: string): LocalCronPayload | n
 
 const textLabel = (payload: LocalCronPayload, t: Translate): string => (payload.kind === "notify" ? t("schedule.edit.message") : payload.kind === "watch" ? t("schedule.edit.onFound") : t("schedule.edit.task"));
 
-/** `.schedule-edit__input`. */
-function EditInput({ value, label, onChange, short = false, multiline = false, rows }: { value: string; label?: string; onChange: (value: string) => void; short?: boolean; multiline?: boolean; rows?: number }) {
-  const t = useTokens();
-  return (
-    <Input
-      value={value}
-      aria-label={label}
-      multiline={multiline}
-      rows={rows}
-      w={short ? undefined : "full"}
-      minW={short ? 72 : undefined}
-      minH={30}
-      py={5}
-      px={9}
-      radius={8}
-      border={t.c.border}
-      color={t.c.textStrong}
-      size={fontSize.sm}
-      focusRing={{ width: 2, offset: 0, color: t.c.ring, radius: 8 }}
-      onChange={(event) => onChange(event.target.value)}
-    />
-  );
+/** A field of the schedule editor: the kit field, Enter saves (single line). */
+function EditInput({ id, value, label, onChange, onSubmit, short = false, multiline = false, rows }: { id: string; value: string; label?: string; onChange: (value: string) => void; onSubmit?: () => void; short?: boolean; multiline?: boolean; rows?: number }) {
+  return <TextField id={id} value={value} label={label} hideLabel multiline={multiline} rows={rows} width={short ? 72 : undefined} onValueChange={onChange} onSubmit={multiline || !onSubmit ? undefined : () => onSubmit()} />;
 }
 
 function Hint({ children }: { children: string }) {
@@ -253,8 +233,9 @@ const splitLocal = (local: string): [string, string] => {
   return [date, time.slice(0, 5)];
 };
 
-function TimingFields({ draft, onChange }: { draft: TimingDraft; onChange: (draft: TimingDraft) => void }) {
+function TimingFields({ id, draft, onChange, onSubmit }: { id: string; draft: TimingDraft; onChange: (draft: TimingDraft) => void; onSubmit: () => void }) {
   const { t, locale } = useI18n();
+  const [unitOpen, setUnitOpen] = useState(false);
   const tk = useTokens();
   const letters = useMemo(() => weekdayNames(locale, "narrow"), [locale]);
   const names = useMemo(() => weekdayNames(locale, "long"), [locale]);
@@ -262,8 +243,8 @@ function TimingFields({ draft, onChange }: { draft: TimingDraft; onChange: (draf
     const [date, time] = splitLocal(draft.local);
     return (
       <row align="center" gap={6}>
-        <EditInput value={date} label={t("schedule.edit.when")} onChange={(next) => onChange({ ...draft, local: `${next}T${time}` })} />
-        <Input type="time" value={time} aria-label={t("schedule.edit.time")} onChange={(event) => onChange({ ...draft, local: `${date}T${event.target.value}` })} />
+        <EditInput id={`${id}-date`} value={date} label={t("schedule.edit.when")} onSubmit={onSubmit} onChange={(next) => onChange({ ...draft, local: `${next}T${time}` })} />
+        <TimeInput id={`${id}-time`} value={time} label={t("schedule.edit.time")} onValueChange={(next) => onChange({ ...draft, local: `${date}T${next}` })} />
       </row>
     );
   }
@@ -271,10 +252,14 @@ function TimingFields({ draft, onChange }: { draft: TimingDraft; onChange: (draf
     return (
       <row align="center" gap={6}>
         <Hint>{t("schedule.edit.every")}</Hint>
-        <EditInput short value={draft.amount} label={t("schedule.edit.every")} onChange={(amount) => onChange({ kind: "every", unit: draft.unit, amount: amount.replace(/[^\d]/g, "") })} />
+        <EditInput id={`${id}-amount`} short value={draft.amount} onSubmit={onSubmit} label={t("schedule.edit.every")} onChange={(amount) => onChange({ kind: "every", unit: draft.unit, amount: amount.replace(/[^\d]/g, "") })} />
         <Select<EveryUnit>
+          id={`${id}-unit`}
           value={draft.unit}
-          aria-label={t("schedule.edit.unit")}
+          label={t("schedule.edit.unit")}
+          hideLabel
+          open={unitOpen}
+          onOpenChange={setUnitOpen}
           minW={72}
           onValueChange={(unit) => onChange({ kind: "every", amount: draft.amount, unit })}
           options={[
@@ -301,11 +286,11 @@ function TimingFields({ draft, onChange }: { draft: TimingDraft; onChange: (draf
                 focusable
                 w={28}
                 h={28}
-                radius={999}
+                radius={radius.full}
                 center
                 border={on ? undefined : tk.c.border}
                 fill={on ? tk.c.primary : undefined}
-                focusRing={{ width: 2, offset: 0, color: tk.c.ring, radius: 999 }}
+                focusRing={{ width: 2, offset: 0, color: tk.c.ring, radius: radius.full }}
                 onPress={() => onChange({ ...draft, days: on ? draft.days.filter((value) => value !== day) : [...draft.days, day] })}
               >
                 <text {...XS} color={on ? tk.c.primaryForeground : tk.c.textBase}>
@@ -316,13 +301,13 @@ function TimingFields({ draft, onChange }: { draft: TimingDraft; onChange: (draf
           })}
         </row>
         <row>
-          <Input type="time" value={draft.time} aria-label={t("schedule.edit.time")} onChange={(event) => onChange({ ...draft, time: event.target.value })} />
+          <TimeInput id={`${id}-time`} value={draft.time} label={t("schedule.edit.time")} onValueChange={(time) => onChange({ ...draft, time })} />
         </row>
         {draft.tz ? <Hint>{t("schedule.edit.zone", { zone: draft.tz })}</Hint> : null}
       </col>
     );
   }
-  return <EditInput value={draft.expr} label={t("schedule.edit.cron")} onChange={(expr) => onChange({ ...draft, expr })} />;
+  return <EditInput id={`${id}-cron`} value={draft.expr} label={t("schedule.edit.cron")} onSubmit={onSubmit} onChange={(expr) => onChange({ ...draft, expr })} />;
 }
 
 function EditField({ label, children }: { label: string; children: React.ReactNode }) {
@@ -405,18 +390,18 @@ function ScheduleEditor({
   };
 
   return (
-    <Form gap={10} mt={10} mb={4} ml={40} w={undefined} onSubmit={() => void save()}>
+    <col gap={10} mt={10} mb={4} ml={40}>
       <EditField label={t("schedule.edit.name")}>
-        <EditInput value={name} label={t("schedule.edit.name")} onChange={setName} />
+        <EditInput id={`schedule-edit-name-${job.id}`} value={name} label={t("schedule.edit.name")} onChange={setName} onSubmit={() => void save()} />
       </EditField>
       {job.payload.kind !== "script" ? (
         <EditField label={textLabel(job.payload, t)}>
-          <EditInput multiline rows={3} value={text} label={textLabel(job.payload, t)} onChange={setText} />
+          <EditInput id={`schedule-edit-text-${job.id}`} multiline rows={3} value={text} label={textLabel(job.payload, t)} onChange={setText} />
         </EditField>
       ) : null}
       {draft ? (
         <EditField label={t("schedule.edit.when")}>
-          <TimingFields draft={draft} onChange={setDraft} />
+          <TimingFields id={`schedule-edit-${job.id}`} draft={draft} onChange={setDraft} onSubmit={() => void save()} />
         </EditField>
       ) : null}
       {error ? (
@@ -428,23 +413,13 @@ function ScheduleEditor({
         <Button id={`schedule-edit-cancel-${job.id}`} size="sm" disabled={saving} onPress={onDone}>{t("schedule.edit.cancel")}</Button>
         <Button id={`schedule-edit-save-${job.id}`} size="sm" variant="primary" busy={saving} onPress={() => void save()}>{t("schedule.edit.save")}</Button>
       </row>
-    </Form>
+    </col>
   );
 }
 
-/** A schedule's row action: a kit icon button, with the delete confirmation's words to its left. */
-function ItemIconButton({ id, label, icon, disabled, confirm = false, confirmLabel, expanded, onPress }: { id: string; label: string; icon: IconData; disabled: boolean; confirm?: boolean; confirmLabel?: string; expanded?: boolean; onPress: () => void }) {
-  const t = useTokens();
-  return (
-    <row align="center" gap={2} shrink={false}>
-      {confirm && confirmLabel ? (
-        <text {...XS} color={t.c.destructive} pl={4} nowrap inert>
-          {confirmLabel}
-        </text>
-      ) : null}
-      <IconButton id={id} icon={icon} label={confirm && confirmLabel ? confirmLabel : label} size="sm" active={confirm} color={confirm ? t.c.destructive : undefined} disabled={disabled} expanded={expanded} onPress={onPress} />
-    </row>
-  );
+/** A schedule's row action: a kit icon button. */
+function ItemIconButton({ id, label, icon, disabled, expanded, onPress }: { id: string; label: string; icon: IconData; disabled: boolean; expanded?: boolean; onPress: () => void }) {
+  return <IconButton id={id} icon={icon} label={label} size="sm" disabled={disabled} expanded={expanded} onPress={onPress} />;
 }
 
 /**
@@ -470,8 +445,8 @@ function FailedRun({ id, error, open, onToggle }: { id: string; error: string; o
         gap={3}
         h={18}
         maxW="full"
-        radius={4}
-        focusRing={{ width: 2, offset: 1, color: tk.c.ring, radius: 4 }}
+        radius={radius.xs}
+        focusRing={{ width: 2, offset: 1, color: tk.c.ring, radius: radius.xs }}
         onPress={onToggle}
       >
         <text {...XS} color={tk.c.destructive} nowrap truncate>
@@ -486,8 +461,8 @@ function FailedRun({ id, error, open, onToggle }: { id: string; error: string; o
               {summary}
             </text>
           ) : null}
-          <col w="full" maxH={160} scrollY minW={0} px={10} py={8} radius={8} fill={l.failedBoxFill}>
-            <text family="mono" size={11} lineHeight={16} color={tk.c.textWeak} selectable>
+          <col w="full" maxH={160} scrollY minW={0} px={10} py={8} radius={radius.md} fill={l.failedBoxFill}>
+            <text family="mono" size={fontSize.xs} lineHeight={16} color={tk.c.textWeak} selectable>
               {raw}
             </text>
           </col>
@@ -574,12 +549,6 @@ const ScheduleItem = memo(function ScheduleItem({
   const once = job.payload.kind === "watch" && job.payload.once ? t("schedule.once") : null;
   const detail = [kindLabel(job, t), cadence, waiting ? t("schedule.waiting") : !job.enabled ? t("schedule.paused") : nextRun ? t("schedule.next", { when: nextRun }) : null, where, route, once].filter(Boolean).join(" · ");
 
-  useEffect(() => {
-    if (!confirmDelete) return;
-    const timer = setTimeout(() => setConfirmDelete(false), 4_000);
-    return () => clearTimeout(timer);
-  }, [confirmDelete]);
-
   const api = useContext(ScheduleApiContext);
   const act = async (action: () => Promise<unknown> | undefined) => {
     setBusy(true);
@@ -614,7 +583,7 @@ const ScheduleItem = memo(function ScheduleItem({
       pb={8}
       pl={10}
       pr={6}
-      radius={12}
+      radius={radius.xl}
       hover={l.hoverFill}
       hoverGroup
       motion={{ dur: 0.12 }}
@@ -632,9 +601,9 @@ const ScheduleItem = memo(function ScheduleItem({
         [{ label: t("schedule.delete"), enabled: !busy, run: () => setConfirmDelete(true) }],
       ])}
     >
-      {flash !== null ? <box key={flash} absolute={{ left: 0, top: 0, right: 0, bottom: 0 }} radius={12} fill={l.focusFill} inert loop={FOCUS_PULSE} /> : null}
+      {flash !== null ? <box key={flash} absolute={{ left: 0, top: 0, right: 0, bottom: 0 }} radius={radius.xl} fill={l.focusFill} inert loop={FOCUS_PULSE} /> : null}
       <row align="center" gap={12} minH={28}>
-        <box w={28} h={28} radius={9} center shrink={false} fill={l.iconBoxFill}>
+        <box w={28} h={28} radius={radius.md} center shrink={false} fill={l.iconBoxFill}>
           <Icon icon={KIND_ICON[kind] ?? Icons.stella.Clock} size={15} strokeWidth={1.75} color={tk.c.textBase} />
         </box>
         <col grow={1} minW={0}>
@@ -649,21 +618,7 @@ const ScheduleItem = memo(function ScheduleItem({
           {hookUrl ? <ItemIconButton id={`schedule-copy-link-${job.id}`} label={t("contextMenu.copyLink")} icon={copied ? Icons.stella.Check : Icons.stella.Copy} disabled={false} onPress={copyHookUrl} /> : null}
           <ItemIconButton id={`schedule-pause-${job.id}`} label={pauseLabel} icon={job.enabled ? Icons.stella.Pause : Icons.stella.Play} disabled={busy} onPress={toggle} />
           <ItemIconButton id={`schedule-edit-${job.id}`} label={t("schedule.edit.title")} icon={Icons.stella.Pencil} disabled={busy} expanded={editing} onPress={editing ? onEditDone : startEdit} />
-          <ItemIconButton
-            id={`schedule-delete-${job.id}`}
-            label={confirmDelete ? t("schedule.deleteConfirm") : t("schedule.delete")}
-            icon={Icons.stella.Trash2}
-            disabled={busy}
-            confirm={confirmDelete}
-            confirmLabel={t("schedule.deleteConfirm")}
-            onPress={() => {
-              if (!confirmDelete) {
-                setConfirmDelete(true);
-                return;
-              }
-              void act(() => api.remove(job.id));
-            }}
-          />
+          <ItemIconButton id={`schedule-delete-${job.id}`} label={t("schedule.delete")} icon={Icons.stella.Trash2} disabled={busy} onPress={() => setConfirmDelete(true)} />
         </row>
       </row>
       {job.lastError ? <FailedRun id={`schedule-failed-${job.id}`} error={job.lastError} open={failedOpen} onToggle={() => onToggleFailed(job.id)} /> : null}
@@ -672,6 +627,15 @@ const ScheduleItem = memo(function ScheduleItem({
           {error}
         </text>
       ) : null}
+      <ConfirmDialog
+        id={`schedule-delete-dialog-${job.id}`}
+        open={confirmDelete}
+        onOpenChange={setConfirmDelete}
+        title={t("schedule.deleteTitle", { name: job.name })}
+        body={t("schedule.deleteBody")}
+        confirmLabel={t("schedule.delete")}
+        onConfirm={() => api.remove(job.id)}
+      />
       {editing ? <ScheduleEditor job={job} initialDraft={editorDraft} onDraftChange={onEditorDraftChange} onDone={onEditDone} /> : null}
     </col>
   );

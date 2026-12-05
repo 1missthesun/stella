@@ -2912,6 +2912,8 @@
       "addAccount": "เพิ่มบัญชีอื่น",
       "setPrimary": "ตั้งเป็นบัญชีหลัก",
       "primary": "บัญชีหลัก",
+      "removeAccountBody": "Stella จะหยุดใช้บัญชีนี้กับ {connector}",
+      "removeAccountTitle": "นำ {account} ออกไหม",
       "removeAccount": "ลบ"
     },
     "display": {
@@ -2978,6 +2980,8 @@
         "publicLink": "ลิงก์แคนวาสสาธารณะ",
         "publishFailed": "เผยแพร่แคนวาสนี้ไม่สำเร็จ โปรดลองอีกครั้ง",
         "publishing": "กำลังเผยแพร่แคนวาส…",
+        "revokeConfirmBody": "ลิงก์จะใช้ไม่ได้อีกสำหรับทุกคนที่มี",
+        "revokeConfirmTitle": "เพิกถอนการแชร์นี้ไหม",
         "revoke": "เพิกถอนการแชร์",
         "share": "แชร์",
         "shared": "แชร์เมื่อ {date}",
@@ -3087,6 +3091,9 @@
         "deleteNow": "ลบตอนนี้",
         "deleting": "กำลังลบ…",
         "empty": "ตอนนี้ยังไม่มีอะไรที่นี่",
+        "confirmBody": "จะถูกลบถาวรและกู้คืนไม่ได้",
+        "deleteConfirmTitle": "ลบ “{name}” ตอนนี้ไหม",
+        "emptyConfirmTitle": "ล้างถังขยะไหม",
         "emptyTrash": "ล้างถังขยะ",
         "emptying": "กำลังล้าง…",
         "itemsAutoDeleted": {
@@ -3350,7 +3357,8 @@
     "pause": "หยุดชั่วคราว",
     "resume": "ทำต่อ",
     "delete": "ลบ",
-    "deleteConfirm": "ลบไหม",
+    "deleteBody": "จะหยุดทำงานและเลิกทำไม่ได้",
+    "deleteTitle": "ลบ “{name}” ไหม",
     "emptyTitle": "ไม่มีกำหนดการ",
     "emptyBody": "ขอให้ Stella เตือนคุณ คอยติดตามบางอย่าง หรือทำบางอย่างเป็นประจำ",
     "signedOutTitle": "ลงชื่อเข้าใช้เพื่อดูกำหนดการของคุณ",

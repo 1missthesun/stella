@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { radius, useTokens } from "../../theme";
+import { radius, useTokens, fixed } from "../../theme";
 import { Icons, Notice } from "../../kit";
 import type { SurfacePointer } from "../../../host/rune-jsx/props";
 import { useWindowKeys } from "../window-keys";
@@ -20,7 +20,7 @@ const HOVER_PREVIEW_DEBOUNCE_MS = 100;
 const HOVER_PREVIEW_MOVE_THRESHOLD_PX = 6;
 const DRAG_COALESCE_MS = 16;
 const VACUUM_MS = 650;
-const DIM = "#0000001f";
+const DIM = fixed.shade(0.12);
 const FULL_INSET = { left: 0, top: 0, right: 0, bottom: 0 } as const;
 const HINT_INSET = { left: 16, top: 16 } as const;
 const VACUUM_MOTION = { dur: VACUUM_MS / 1000, bounce: 0 } as const;
@@ -43,7 +43,7 @@ const SelectionMask = memo(function SelectionMask({ selection }: { selection: Bo
       <box absolute={{ left: 0, top: selection.y + selection.height, right: 0, bottom: 0 }} fill={DIM} inert />
       <box absolute={{ left: 0, top: selection.y }} w={selection.x} h={selection.height} fill={DIM} inert />
       <box absolute={{ left: selection.x + selection.width, top: selection.y, right: 0 }} h={selection.height} fill={DIM} inert />
-      <box absolute={{ left: selection.x, top: selection.y }} w={selection.width} h={selection.height} border="#ffffffb3" borderWidth={1} inert />
+      <box absolute={{ left: selection.x, top: selection.y }} w={selection.width} h={selection.height} border={fixed.light(0.7)} borderWidth={1} inert />
     </>
   );
 });
@@ -306,7 +306,7 @@ export const RegionCapture = memo(function RegionCapture() {
 
   return (
     <box absolute={FULL_INSET} cursor="crosshair">
-      <surface absolute={FULL_INSET} fill="#00000003" cursor="crosshair" focusable autoFocus onPointer={onPointer} />
+      <surface absolute={FULL_INSET} fill={fixed.shade(0.01)} cursor="crosshair" focusable autoFocus onPointer={onPointer} />
       {!selection && !vacuum && !isPreparingCapture && !dimSuppressedAfterVacuum ? <box absolute={FULL_INSET} fill={DIM} inert /> : null}
       {selection ? <SelectionMask selection={selection} /> : null}
       {vacuum ? <Vacuum key={vacuum.thumbnail} vacuum={vacuum} onDone={finishVacuum} /> : null}

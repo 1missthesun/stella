@@ -2,7 +2,7 @@ import { memo, useCallback, useEffect, useRef, useState } from "react";
 import type { Insets, KeyEvent, SurfacePointer } from "../../../../host/rune-jsx/props";
 import { useT } from "@/shared/i18n";
 import { Icon, IconButton, Icons, useRetainedSurfaceActive, type IconData } from "../../../kit";
-import { alpha, look, radius, useTokens } from "../../../theme";
+import { alpha, look, radius, useTokens, fontSize, fixed } from "../../../theme";
 import { systemFontFamily } from "../../../theme/system-font";
 import { usePlayableAudio } from "./playable-audio";
 
@@ -398,7 +398,7 @@ export function AudioPlayer({ id, src, onError, title, autoplay, loop, muted: st
       pl={18}
       pr={10}
       py={16}
-      radius={16}
+      radius={radius["2xl"]}
       fill={alpha(tk.c.foreground, 0.04)}
       keys={PLAYER_KEYS}
       onKey={({ key }: KeyEvent) => playerKey(key, { clock, toggle: press, seekTo, seekBy, volume })}
@@ -425,7 +425,7 @@ export function AudioPlayer({ id, src, onError, title, autoplay, loop, muted: st
       </box>
       <col grow={1} minW={0} gap={9}>
         {title ? (
-          <text {...look(13, 500)} color={tk.c.textStrong} truncate>
+          <text {...look(fontSize.base, 500)} color={tk.c.textStrong} truncate>
             {title}
           </text>
         ) : null}
@@ -463,10 +463,10 @@ export function AudioPlayer({ id, src, onError, title, autoplay, loop, muted: st
           />
         </box>
         <row justify="between">
-          <text {...look(11, 400, { em: 0.01 })} features="'tnum' 1" color={tk.c.textWeak}>
+          <text {...look(fontSize.xs, 400, { em: 0.01 })} features="'tnum' 1" color={tk.c.textWeak}>
             {formatTime(clock.current)}
           </text>
-          <text {...look(11, 400, { em: 0.01 })} features="'tnum' 1" color={tk.c.textWeak}>
+          <text {...look(fontSize.xs, 400, { em: 0.01 })} features="'tnum' 1" color={tk.c.textWeak}>
             -{formatTime(remaining)}
           </text>
         </row>
@@ -476,7 +476,7 @@ export function AudioPlayer({ id, src, onError, title, autoplay, loop, muted: st
   );
 }
 
-const CHROME_LABEL = look(13.2, 400, { family: systemFontFamily() });
+const CHROME_LABEL = look(fontSize.base, 400, { family: systemFontFamily() });
 const CHROME_THUMB_RADIUS = 6;
 const CENTER_PLAY = 56;
 
@@ -505,7 +505,7 @@ const ICON_PAUSE = chromeIcon("pause", CHROME_PAUSE);
 const ICON_FULLSCREEN = chromeIcon("fullscreen", CHROME_FULLSCREEN);
 const ICON_FULLSCREEN_EXIT = chromeIcon("fullscreen-exit", CHROME_FULLSCREEN_EXIT);
 const ICON_MORE = chromeIcon("more", CHROME_MORE);
-const CHROME_INK = "#ffffff";
+const CHROME_INK = fixed.white;
 
 export type VideoPlayerProps = {
   id: string;
@@ -613,7 +613,7 @@ export function VideoPlayer({ id, src, onFullSize, fullSized, onMore, onError, a
       id={`${id}-player`}
       role="group"
       label={t("shell.audioPlayer.video")}
-      {...(frame ?? { grow: 1, minH: 0, w: "full", radius: 8, clip: 8 })}
+      {...(frame ?? { grow: 1, minH: 0, w: "full", radius: radius.md, clip: 8 })}
       onSize={(r: { w: number; h: number }) => setBox((b) => (b.w === r.w && b.h === r.h ? b : { w: r.w, h: r.h }))}
       {...(controls
         ? {
@@ -653,15 +653,15 @@ export function VideoPlayer({ id, src, onFullSize, fullSized, onMore, onError, a
           h={CENTER_PLAY}
           center
           radius={radius.full}
-          fill="rgba(0,0,0,0.55)"
-          hoverFill="rgba(0,0,0,0.7)"
+          fill={fixed.shade(0.55)}
+          hoverFill={fixed.shade(0.7)}
           pressScale={0.94}
           motion={EASE}
           enter="fade"
           exit="fade"
           onPress={press}
         >
-          <icon svg={PLAY_FILLED} view={24} size={26} color="#ffffff" x={1.5} />
+          <icon svg={PLAY_FILLED} view={24} size={26} color={CHROME_INK} x={1.5} />
         </box>
       ) : null}
       {controls ? (
@@ -669,18 +669,18 @@ export function VideoPlayer({ id, src, onFullSize, fullSized, onMore, onError, a
           <box
             absolute={{ left: 0, right: 0, top: 0, bottom: 0 }}
             inert
-            gradient={{ angle: 180, stops: [[0, "rgba(0,0,0,0)"], [0.43, "rgba(0,0,0,0.45)"], [0.62, "rgba(0,0,0,0.74)"], [0.81, "rgba(0,0,0,0.94)"], [1, "rgba(0,0,0,0.99)"]] }}
+            gradient={{ angle: 180, stops: [[0, fixed.clear], [0.43, fixed.shade(0.45)], [0.62, fixed.shade(0.74)], [0.81, fixed.shade(0.94)], [1, fixed.shade(0.99)]] }}
           />
           <box grow={1} />
           <row h={40} align="center" pl={5} pr={4}>
             <IconButton id={`${id}-play`} size="lg" color={CHROME_INK} icon={clock.playing ? ICON_PAUSE : ICON_PLAY} label={clock.playing ? t("shell.audioPlayer.pause") : t("shell.audioPlayer.play")} onPress={press} />
             {roomy ? (
-              <text {...CHROME_LABEL} color="#ffffff" features="'tnum' 1" ml={3} nowrap>
+              <text {...CHROME_LABEL} color={CHROME_INK} features="'tnum' 1" ml={3} nowrap>
                 {`${formatTime(clock.current)} / ${formatTime(clock.duration)}`}
               </text>
             ) : null}
             <box grow={1} />
-            <VolumeControl id={id} volume={volume} color="#ffffff" track="rgba(255,255,255,0.3)" />
+            <VolumeControl id={id} volume={volume} color={CHROME_INK} track={fixed.light(0.3)} />
             {onFullSize ? (
               <>
                 <box w={4} />
@@ -703,12 +703,12 @@ export function VideoPlayer({ id, src, onFullSize, fullSized, onMore, onError, a
             mb={compact ? 14 : 20}
             h={4}
             radius={radius.full}
-            fill="rgba(255,255,255,0.3)"
+            fill={fixed.light(0.3)}
             onSize={(r) => setBarWidth((prev) => (prev === r.w ? prev : r.w))}
           >
-            <box absolute={{ left: Math.max(0, loadedLeft * barWidth - 2), top: 0, bottom: 0 }} w={loadedWidth * barWidth + Math.min(2, loadedLeft * barWidth)} corners={loadedLeft * barWidth > 2 ? [0, 2, 2, 0] : [2, 2, 2, 2]} fill="rgba(255,255,255,0.54)" instant />
-            <box absolute={{ left: 0, top: 0, bottom: 0 }} w={`${played * 100}%`} radius={radius.full} fill="#ffffff" instant />
-            <box absolute={{ left: 0, top: -4 }} x={played * barWidth - CHROME_THUMB_RADIUS} w={CHROME_THUMB_RADIUS * 2} h={CHROME_THUMB_RADIUS * 2} radius={radius.full} fill="#ffffff" instant />
+            <box absolute={{ left: Math.max(0, loadedLeft * barWidth - 2), top: 0, bottom: 0 }} w={loadedWidth * barWidth + Math.min(2, loadedLeft * barWidth)} corners={loadedLeft * barWidth > 2 ? [0, 2, 2, 0] : [2, 2, 2, 2]} fill={fixed.light(0.54)} instant />
+            <box absolute={{ left: 0, top: 0, bottom: 0 }} w={`${played * 100}%`} radius={radius.full} fill={CHROME_INK} instant />
+            <box absolute={{ left: 0, top: -4 }} x={played * barWidth - CHROME_THUMB_RADIUS} w={CHROME_THUMB_RADIUS * 2} h={CHROME_THUMB_RADIUS * 2} radius={radius.full} fill={CHROME_INK} instant />
             <ScrubArea
               inset={{ left: 0, right: 0, top: -12, bottom: -12 }}
               onScrub={(x, phase) => {

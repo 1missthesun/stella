@@ -2923,6 +2923,8 @@
       "addAccount": "Başka bir hesap ekle",
       "setPrimary": "Birincil yap",
       "primary": "Birincil",
+      "removeAccountBody": "Stella bu hesabı {connector} için artık kullanmaz.",
+      "removeAccountTitle": "{account} kaldırılsın mı?",
       "removeAccount": "Kaldır"
     },
     "display": {
@@ -2993,6 +2995,8 @@
         "publicLink": "Herkese açık tuval bağlantısı",
         "publishFailed": "Bu tuval yayımlanamadı. Lütfen tekrar deneyin.",
         "publishing": "Tuval yayımlanıyor…",
+        "revokeConfirmBody": "Bağlantı, sahip olan herkes için çalışmayı durdurur.",
+        "revokeConfirmTitle": "Paylaşım iptal edilsin mi?",
         "revoke": "Paylaşımı iptal et",
         "share": "Paylaş",
         "shared": "{date} tarihinde paylaşıldı",
@@ -3104,6 +3108,9 @@
         "deleteNow": "Şimdi sil",
         "deleting": "Siliniyor…",
         "empty": "Şu anda burada bir şey yok.",
+        "confirmBody": "Kalıcı olarak silinir ve geri getirilemez.",
+        "deleteConfirmTitle": "“{name}” şimdi silinsin mi?",
+        "emptyConfirmTitle": "Çöp boşaltılsın mı?",
         "emptyTrash": "Çöp kutusunu boşalt",
         "emptying": "Boşaltılıyor…",
         "itemsAutoDeleted": {
@@ -3370,7 +3377,8 @@
     "pause": "Duraklat",
     "resume": "Devam et",
     "delete": "Sil",
-    "deleteConfirm": "Silinsin mi?",
+    "deleteBody": "Artık çalışmaz ve bu geri alınamaz.",
+    "deleteTitle": "“{name}” silinsin mi?",
     "emptyTitle": "Planlanmış bir şey yok",
     "emptyBody": "Stella'dan size bir şey hatırlatmasını, bir şeyi takip etmesini ya da düzenli olarak bir şey yapmasını isteyin.",
     "signedOutTitle": "Zamanlamalarınızı görmek için giriş yapın",

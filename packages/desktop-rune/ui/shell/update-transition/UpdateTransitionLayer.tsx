@@ -9,7 +9,7 @@ import {
   type TransitionScene,
 } from "../../../host/services/update-transition-scene";
 import { StellaMark } from "../../kit";
-import { look } from "../../theme";
+import { look, fontSize, fixed, alpha } from "../../theme";
 import { systemFontFamily } from "../../theme/system-font";
 import { useLaunchSplashPhase } from "../launch-splash";
 
@@ -19,7 +19,7 @@ const APPEAR = { opacity: 0, blur: 6, scale: 0.96, dur: 0.4, bounce: 0 };
 const LEAVE = { opacity: 0, blur: 6, scale: 0.97, dur: 0.16, bounce: 0 };
 const AT_ONCE = {};
 const HOLD_FADE = { dur: 0.3, bounce: 0 };
-const LABEL = look(13, 600, { em: -0.01, family: systemFontFamily() });
+const LABEL = look(fontSize.base, 600, { em: -0.01, family: systemFontFamily() });
 const SWEEP_MS = 1800;
 
 const useTransition = () => {
@@ -96,8 +96,8 @@ function Hold({ scene, leaving }: { scene: Extract<TransitionScene, { kind: "hol
     const timer = setTimeout(() => setLabelShown(true), delayMs);
     return () => clearTimeout(timer);
   }, [delayMs, labelShown]);
-  const fg = scene.dark ? "#f5f5f7" : "#1d1d1f";
-  const dim = scene.dark ? "#f5f5f773" : "#1d1d1f73";
+  const fg = scene.dark ? fixed.update.dark : fixed.update.light;
+  const dim = alpha(fg, 0.45);
   const sweepAtMs = scene.kind === "hold" ? scene.heldMs + scene.labelDelayMs : 0;
   return (
     <col absolute={{ left: 0, top: 0, right: 0, bottom: 0 }} enter={AT_ONCE} opacity={leaving ? 0 : 1} motion={HOLD_FADE}>

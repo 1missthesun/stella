@@ -102,8 +102,8 @@ function OfficeOutlineRail({ entries, kind, current, onJump }: { entries: Office
             py={6}
             pr={8}
             pl={entry.level === 3 ? 28 : entry.level === 2 ? 18 : 8}
-            radius={6}
-            clip={6}
+            radius={radius.sm}
+            clip={radius.sm}
             fill={isCurrent ? tone.railCurrent : undefined}
             hover={isCurrent ? undefined : tone.railHover}
             onPress={() => onJump(index)}
@@ -307,7 +307,7 @@ export function OfficeArtifactPanel({ previewRef }: { previewRef: OfficePreviewR
           {meta.sheets.map((tab) => {
             const selected = tab.index === sheet;
             return (
-              <box key={tab.index} role="tab" selected={selected} focusable shrink={false} maxW={224} py={4} px={10} radius={6} fill={selected ? tone.sheetSelected : undefined} hover={selected ? undefined : tone.hover} focusRing={{ color: tokens.c.ring, width: 2, offset: 0 }} onPress={() => setChosenSheet(tab.index)}>
+              <box key={tab.index} role="tab" selected={selected} focusable shrink={false} maxW={224} py={4} px={10} radius={radius.sm} fill={selected ? tone.sheetSelected : undefined} hover={selected ? undefined : tone.hover} focusRing={{ color: tokens.c.ring, width: 2, offset: 0 }} onPress={() => setChosenSheet(tab.index)}>
                 <text {...look(fontSize.xs, selected ? 600 : 400)} nowrap truncate color={selected ? tokens.c.textBase : tokens.c.textWeak}>
                   {tab.name}
                 </text>

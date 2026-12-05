@@ -4,11 +4,10 @@ import { useChatRuntime } from "@/context/use-chat-runtime";
 import { useUiState } from "@/context/ui-state";
 import { useDocumentVisible } from "@/shared/hooks/use-document-visible";
 import { useT, useTPlural } from "@/shared/i18n";
-import { BODY_TEXT, TextScope } from "../../kit/compat";
 import { StellaCharacter } from "../../kit/StellaCharacter";
 import { useViewport } from "../../kit/viewport";
 import { useMenuTriggerPress } from "../../kit/menu-switch";
-import { look, useTokens } from "../../theme";
+import { look, useTokens, fontSize } from "../../theme";
 import { chromeGlass, GlassSheen } from "../glass";
 import { ActivityOverview } from "../sidebar-sections/HomeSection";
 import { useActivity } from "../workspace/ActivityParts";
@@ -20,7 +19,7 @@ import { stellaBubbleMenu } from "./stella-bubble-menu";
 const BUBBLE_SIZE = 38;
 const MARK_SIZE = 22;
 const COMPACT_MAX_W = 480;
-const COUNT_TEXT = look(13, 500, { lh: 1.3, em: -0.008 });
+const COUNT_TEXT = look(fontSize.base, 500, { lh: 1.3, em: -0.008 });
 
 const StellaBubbleTrigger = memo(function StellaBubbleTrigger({
   runningCount,
@@ -106,11 +105,9 @@ const StellaBubblePopover = memo(function StellaBubblePopover() {
       label="Progress"
     >
       <col w="full" maxH={menuMaxH} shrink minH={0} clip={0}>
-        <TextScope base={BODY_TEXT}>
-          <ActivityScaleScope scale={ACTIVITY_SCALE.desktop}>
-            <ActivityOverview onNavigate={close} focus="progress" />
-          </ActivityScaleScope>
-        </TextScope>
+        <ActivityScaleScope scale={ACTIVITY_SCALE.desktop}>
+          <ActivityOverview onNavigate={close} focus="progress" />
+        </ActivityScaleScope>
       </col>
     </Panel>
   );

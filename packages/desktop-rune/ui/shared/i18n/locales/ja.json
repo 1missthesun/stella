@@ -2912,6 +2912,8 @@
       "addAccount": "別のアカウントを追加",
       "setPrimary": "メインに設定",
       "primary": "メイン",
+      "removeAccountBody": "Stella は {connector} でこのアカウントを使わなくなります。",
+      "removeAccountTitle": "{account} を削除しますか？",
       "removeAccount": "削除"
     },
     "display": {
@@ -2978,6 +2980,8 @@
         "publicLink": "キャンバスの公開リンク",
         "publishFailed": "このキャンバスを公開できませんでした。もう一度お試しください。",
         "publishing": "キャンバスを公開中…",
+        "revokeConfirmBody": "リンクを持っている全員がアクセスできなくなります。",
+        "revokeConfirmTitle": "この共有を取り消しますか？",
         "revoke": "共有を取り消す",
         "share": "共有",
         "shared": "共有日 {date}",
@@ -3087,6 +3091,9 @@
         "deleteNow": "今すぐ削除",
         "deleting": "削除中…",
         "empty": "今は何もありません。",
+        "confirmBody": "完全に削除され、元に戻せません。",
+        "deleteConfirmTitle": "「{name}」を今すぐ削除しますか？",
+        "emptyConfirmTitle": "ゴミ箱を空にしますか？",
         "emptyTrash": "ゴミ箱を空にする",
         "emptying": "空にしています…",
         "itemsAutoDeleted": {
@@ -3350,7 +3357,8 @@
     "pause": "一時停止",
     "resume": "再開",
     "delete": "削除",
-    "deleteConfirm": "削除しますか？",
+    "deleteBody": "実行されなくなり、元に戻せません。",
+    "deleteTitle": "「{name}」を削除しますか？",
     "emptyTitle": "予定はありません",
     "emptyBody": "リマインド、何かの見守り、定期的な作業をStellaに頼んでみましょう。",
     "signedOutTitle": "サインインしてスケジュールを表示",

@@ -8,7 +8,7 @@ import { fileMenu } from "@/platform/context-menu";
 import { showSibling, useViewerSiblings, type StripEntry, type StripSet, type ViewerSiblingsState } from "@/shell/workspace-stage/viewer-siblings";
 import { DisplayTabIcon } from "../../features/workspace-display/icons";
 import { Icon, Icons } from "../../kit";
-import { mixOklch, derive, useTokens, type Tokens } from "../../theme";
+import { mixOklch, derive, useTokens, type Tokens, fixed, radius as radiusScale, fontSize } from "../../theme";
 import { addContextMenu } from "@/chat/context-menu";
 import { registerSiblingNav } from "./sibling-nav";
 import { FLUSH_SET_GAP, FlushSheetEdge, FlushTileMarks, flushCorners, flushRadius, shortWhen, type Corners } from "./flush-cuts";
@@ -69,7 +69,7 @@ function PageThumb({ source, size }: { source: ThumbSource; size: number }) {
   if (!url) return null;
   const aspect = pngAspect(url);
   return (
-    <box absolute={{ left: 0, top: 0, right: 0, bottom: 0 }} fill="#ffffff" clip={0}>
+    <box absolute={{ left: 0, top: 0, right: 0, bottom: 0 }} fill={fixed.page.light} clip={0}>
       {aspect && aspect > 1 ? <image src={url} w={size} h={size * aspect} /> : <image src={url} fit="cover" w="full" h="full" />}
     </box>
   );
@@ -105,7 +105,7 @@ const StripItem = memo(function StripItem({ entry, current, fromId, tooltip, siz
       clip={0}
       opacity={current ? 1 : 0.88}
       hoverFill={l.item}
-      focusRing={{ width: 2, offset: -2, color: t.c.ring, radius: 2 }}
+      focusRing={{ width: 2, offset: -2, color: t.c.ring, radius: radiusScale.xs }}
       motion={{ dur: 0.12 }}
       onPress={current ? undefined : () => showSibling(fromId, entry)}
       onContextMenu={(at) => addContextMenu(at, async () => {
@@ -121,7 +121,7 @@ const StripItem = memo(function StripItem({ entry, current, fromId, tooltip, siz
         <col align="center" gap={2}>
           <DisplayTabIcon kind={entry.kind} size={16} color={t.c.textWeak} />
           {ext ? (
-            <text size={8.5} weight={600} tracking={0.34} lineHeight={8.5} color={t.c.textWeak}>
+            <text size={fontSize["2xs"]} weight={600} tracking={0.34} lineHeight={fontSize["2xs"]} color={t.c.textWeak}>
               {ext}
             </text>
           ) : null}
@@ -129,8 +129,8 @@ const StripItem = memo(function StripItem({ entry, current, fromId, tooltip, siz
       )}
       {source?.kind === "pdf" && near ? <PageThumb source={source} size={size} /> : null}
       {source?.kind === "video" ? (
-        <box absolute={{ right: 3, bottom: 3 }} w={15} h={15} radius={8} center fill="#0000008c">
-          <Icon icon={Icons.stella.Play} size={9} color="#ffffff" />
+        <box absolute={{ right: 3, bottom: 3 }} w={15} h={15} radius={radiusScale.full} center fill={fixed.shade(0.55)}>
+          <Icon icon={Icons.stella.Play} size={9} color={fixed.white} />
         </box>
       ) : null}
       <FlushTileMarks t={t} current={current} corners={corners} cut={cut} vertical={vertical} />
@@ -450,7 +450,7 @@ function ViewerStripInner({ item, vertical, visible, siblings }: { item: Display
       </List>
       {caption ? (
         <row id="viewer-strip-when" shrink={false} minW={vertical ? undefined : 52} justify={vertical ? "center" : "start"} inert>
-          <text size={10} weight={500} lineHeight={12} color={tk.c.textWeak} nowrap>
+          <text size={fontSize["2xs"]} weight={500} lineHeight={12} color={tk.c.textWeak} nowrap>
             {caption}
           </text>
         </row>

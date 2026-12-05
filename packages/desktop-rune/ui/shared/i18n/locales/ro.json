@@ -2934,6 +2934,8 @@
       "addAccount": "Adaugă alt cont",
       "setPrimary": "Setează ca principal",
       "primary": "Principal",
+      "removeAccountBody": "Stella nu va mai folosi acest cont pentru {connector}.",
+      "removeAccountTitle": "Elimini {account}?",
       "removeAccount": "Elimină"
     },
     "display": {
@@ -3006,6 +3008,8 @@
         "publicLink": "Link public către canvas",
         "publishFailed": "Acest canvas nu a putut fi publicat. Încearcă din nou.",
         "publishing": "Se publică canvasul…",
+        "revokeConfirmBody": "Linkul nu va mai funcționa pentru nimeni.",
+        "revokeConfirmTitle": "Revoci partajarea?",
         "revoke": "Revocă partajarea",
         "share": "Partajează",
         "shared": "Partajat {date}",
@@ -3119,6 +3123,9 @@
         "deleteNow": "Șterge acum",
         "deleting": "Se șterge…",
         "empty": "Momentan nu e nimic aici.",
+        "confirmBody": "Se șterge definitiv și nu mai poate fi recuperat.",
+        "deleteConfirmTitle": "Ștergi „{name}” acum?",
+        "emptyConfirmTitle": "Golești coșul?",
         "emptyTrash": "Golește coșul",
         "emptying": "Se golește…",
         "itemsAutoDeleted": {
@@ -3388,7 +3395,8 @@
     "pause": "Pauză",
     "resume": "Reia",
     "delete": "Șterge",
-    "deleteConfirm": "Ștergi?",
+    "deleteBody": "Nu va mai rula, iar acțiunea nu poate fi anulată.",
+    "deleteTitle": "Ștergi „{name}”?",
     "emptyTitle": "Nimic programat",
     "emptyBody": "Cere-i Stellei să-ți amintească ceva, să urmărească ceva sau să facă ceva regulat.",
     "signedOutTitle": "Conectează-te ca să-ți vezi programul",

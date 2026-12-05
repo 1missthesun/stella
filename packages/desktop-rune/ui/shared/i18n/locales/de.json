@@ -2923,6 +2923,8 @@
       "addAccount": "Weiteres Konto hinzufügen",
       "setPrimary": "Als primär festlegen",
       "primary": "Primär",
+      "removeAccountBody": "Stella nutzt dieses Konto dann nicht mehr für {connector}.",
+      "removeAccountTitle": "{account} entfernen?",
       "removeAccount": "Entfernen"
     },
     "display": {
@@ -2993,6 +2995,8 @@
         "publicLink": "Öffentlicher Canvas-Link",
         "publishFailed": "Dieses Canvas konnte nicht veröffentlicht werden. Bitte versuch es erneut.",
         "publishing": "Canvas wird veröffentlicht…",
+        "revokeConfirmBody": "Der Link funktioniert dann für niemanden mehr.",
+        "revokeConfirmTitle": "Freigabe widerrufen?",
         "revoke": "Freigabe widerrufen",
         "share": "Teilen",
         "shared": "Geteilt {date}",
@@ -3104,6 +3108,9 @@
         "deleteNow": "Jetzt löschen",
         "deleting": "Wird gelöscht…",
         "empty": "Hier ist gerade nichts.",
+        "confirmBody": "Es wird endgültig gelöscht und lässt sich nicht wiederherstellen.",
+        "deleteConfirmTitle": "„{name}“ jetzt löschen?",
+        "emptyConfirmTitle": "Papierkorb leeren?",
         "emptyTrash": "Papierkorb leeren",
         "emptying": "Wird geleert…",
         "itemsAutoDeleted": {
@@ -3370,7 +3377,8 @@
     "pause": "Pausieren",
     "resume": "Fortsetzen",
     "delete": "Löschen",
-    "deleteConfirm": "Löschen?",
+    "deleteBody": "Er läuft dann nicht mehr. Das lässt sich nicht rückgängig machen.",
+    "deleteTitle": "„{name}“ löschen?",
     "emptyTitle": "Nichts geplant",
     "emptyBody": "Bitte Stella, dich zu erinnern, etwas im Blick zu behalten oder regelmäßig etwas zu erledigen.",
     "signedOutTitle": "Melde dich an, um deinen Zeitplan zu sehen",

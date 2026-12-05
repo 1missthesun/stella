@@ -3,7 +3,7 @@ import { readAloudPrefStore, setReadAloudEnabled } from "@/features/voice/servic
 import { setRealtimeVoiceVisible, useRealtimeVoiceVisible } from "@/shared/lib/realtime-voice-visibility";
 import { platformCapabilities } from "@/platform/capabilities";
 import { Icon, Icons, Switch, withStroke, type IconData } from "../../kit";
-import { derive, fontSize, look, mixOklch, useTokens, type Tokens } from "../../theme";
+import { derive, fontSize, look, mixOklch, useTokens, type Tokens, radius } from "../../theme";
 
 export const STELLA_OPTIONS_MENU_W = 240;
 
@@ -58,11 +58,11 @@ function ToggleRow({
       gap={10}
       align="center"
       justify="between"
-      radius={10}
+      radius={radius.lg}
       hover={disabled ? undefined : l.hover}
       opacity={disabled ? 0.5 : 1}
       hoverGroup
-      focusRing={{ width: 2, offset: 0, color: tk.c.ring, radius: 10 }}
+      focusRing={{ width: 2, offset: 0, color: tk.c.ring, radius: radius.lg }}
       onPress={disabled ? undefined : onToggle}
     >
       <row align="center" gap={10} minW={0} shrink>

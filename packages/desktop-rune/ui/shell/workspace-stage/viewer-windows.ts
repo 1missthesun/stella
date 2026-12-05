@@ -3,6 +3,7 @@ import { detachedWindows } from "../../features/workspace-display/detached-windo
 import { connectViewerWindows, fileViewer, type FileViewerRect } from "@/features/workspace-display/file-viewer-store";
 import { displayTabs } from "@/features/workspace-display/tab-store";
 import { viewAtom } from "@/platform/view-state/view-state";
+import { fixed } from "@/theme";
 import type { ViewerWindowTicket } from "@stella/contracts/desktop/viewer-window";
 
 const POP_OUT_OFFSET = 24;
@@ -17,7 +18,7 @@ const fullWindowId = () => stella.host?.windows.snapshot().find((w) => w.mode ==
 
 export const canDetachViewer = (): boolean => viewerWindowApi() !== null && Boolean(stella.host);
 
-let viewerBackground = "#101016";
+let viewerBackground: string = fixed.viewerWindow;
 
 /** The colour a new viewer window paints before its first frame (the viewer's own background). */
 export const setViewerWindowBackground = (color: string): void => {

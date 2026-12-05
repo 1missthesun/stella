@@ -1,6 +1,6 @@
 import { useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 import { copyTextToClipboard } from "@/shared/lib/clipboard";
-import { showToast } from "@/kit/compat";
+import { showToast } from "@/kit";
 import { useCanvasShare, useDocumentLink, useSharedCanvasLinks, useViewLink, type CanvasLinkVisibility, type SharedCanvasLink } from "@/features/canvas-share/canvas-share-context";
 import { useCanvasShareDocument } from "./canvas-share-document";
 import type { CanvasHtmlItem } from "@/shell/display/canvas-tab/canvas-items";
@@ -8,7 +8,7 @@ import { useT } from "@/shared/i18n";
 import { deviceFileMissingMessage } from "@stella/contracts/device-files";
 import { SHARE_MAX_HTML_BYTES } from "@stella/contracts/backend/shares";
 import { DisplayFileSourceContext, type DisplayFileSource } from "@/shared/hooks/display-file-source";
-import { Button, Icon, IconButton, Icons, Popover } from "../../../kit";
+import { Button, ConfirmDialog, Icon, IconButton, Icons, Popover } from "../../../kit";
 import { derive, fontSize, look, mixOklch, radius, useTokens, type Tokens } from "../../../theme";
 import type { ViewerShareTarget } from "../../workspace-stage/viewer-share";
 
@@ -250,6 +250,7 @@ function SharedLinksPanel() {
   const links = live.value ? live.value.filter(isPublicLink) : null;
   const error = live.status === "error" && links === null;
   const [busy, setBusy] = useState<string | null>(null);
+  const [revoking, setRevoking] = useState<SharedCanvasLink | null>(null);
   const { copied, copy } = useCopyLink();
 
   const onTakeDown = useCallback(
@@ -309,13 +310,24 @@ function SharedLinksPanel() {
                 </col>
                 <row shrink={false} align="center" gap={4}>
                   <IconButton id={`canvas-share-copy-${link.slug}`} icon={copied === link.url ? Icons.stella.Check : Icons.stella.Copy} label={t("shell.display.canvasShare.copyLink")} size="sm" onPress={() => void copy(link.url)} />
-                  <IconButton id={`canvas-share-take-down-${link.slug}`} icon={keeps ? Icons.stella.Lock : Icons.stella.Trash2} label={takeDown} size="sm" disabled={busy === link.slug} busy={busy === link.slug} onPress={() => void onTakeDown(link)} />
+                  <IconButton id={`canvas-share-take-down-${link.slug}`} icon={keeps ? Icons.stella.Lock : Icons.stella.Trash2} label={takeDown} size="sm" disabled={busy === link.slug} busy={busy === link.slug} onPress={() => (keeps ? void onTakeDown(link) : setRevoking(link))} />
                 </row>
               </row>
             );
           })}
         </col>
       )}
+      <ConfirmDialog
+        id="canvas-share-revoke-confirm"
+        open={revoking !== null}
+        onOpenChange={(open) => {
+          if (!open) setRevoking(null);
+        }}
+        title={t("shell.display.canvasShare.revokeConfirmTitle")}
+        body={t("shell.display.canvasShare.revokeConfirmBody")}
+        confirmLabel={t("shell.display.canvasShare.revoke")}
+        onConfirm={() => (revoking ? onTakeDown(revoking) : undefined)}
+      />
     </col>
   );
 }

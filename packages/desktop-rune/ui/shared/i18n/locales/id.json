@@ -2912,6 +2912,8 @@
       "addAccount": "Tambahkan akun lain",
       "setPrimary": "Jadikan utama",
       "primary": "Utama",
+      "removeAccountBody": "Stella berhenti memakai akun ini untuk {connector}.",
+      "removeAccountTitle": "Hapus {account}?",
       "removeAccount": "Hapus"
     },
     "display": {
@@ -2978,6 +2980,8 @@
         "publicLink": "Tautan kanvas publik",
         "publishFailed": "Tidak dapat menerbitkan kanvas ini. Silakan coba lagi.",
         "publishing": "Menerbitkan kanvas…",
+        "revokeConfirmBody": "Tautan berhenti berfungsi untuk semua orang yang memilikinya.",
+        "revokeConfirmTitle": "Cabut bagikan ini?",
         "revoke": "Cabut berbagi",
         "share": "Bagikan",
         "shared": "Dibagikan {date}",
@@ -3087,6 +3091,9 @@
         "deleteNow": "Hapus sekarang",
         "deleting": "Menghapus…",
         "empty": "Belum ada apa pun di sini saat ini.",
+        "confirmBody": "Ini dihapus permanen dan tidak bisa dikembalikan.",
+        "deleteConfirmTitle": "Hapus “{name}” sekarang?",
+        "emptyConfirmTitle": "Kosongkan sampah?",
         "emptyTrash": "Kosongkan sampah",
         "emptying": "Mengosongkan…",
         "itemsAutoDeleted": {
@@ -3350,7 +3357,8 @@
     "pause": "Jeda",
     "resume": "Lanjutkan",
     "delete": "Hapus",
-    "deleteConfirm": "Hapus?",
+    "deleteBody": "Jadwal ini berhenti berjalan dan tidak bisa dibatalkan.",
+    "deleteTitle": "Hapus “{name}”?",
     "emptyTitle": "Tidak ada jadwal",
     "emptyBody": "Minta Stella untuk mengingatkan Anda, memantau sesuatu, atau melakukan sesuatu secara rutin.",
     "signedOutTitle": "Masuk untuk melihat jadwal Anda",

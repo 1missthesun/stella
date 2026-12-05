@@ -2934,6 +2934,8 @@
       "addAccount": "הוספת חשבון נוסף",
       "setPrimary": "הגדרה כראשי",
       "primary": "ראשי",
+      "removeAccountBody": "Stella תפסיק להשתמש בחשבון הזה עבור {connector}.",
+      "removeAccountTitle": "להסיר את {account}?",
       "removeAccount": "הסרה"
     },
     "display": {
@@ -3006,6 +3008,8 @@
         "publicLink": "קישור ציבורי לקנבס",
         "publishFailed": "לא ניתן היה לפרסם את הקנבס הזה. נסה שוב.",
         "publishing": "מפרסם קנבס…",
+        "revokeConfirmBody": "הקישור יפסיק לעבוד לכל מי שיש לו אותו.",
+        "revokeConfirmTitle": "לבטל את השיתוף?",
         "revoke": "בטל שיתוף",
         "share": "שתף",
         "shared": "שותף ב-{date}",
@@ -3119,6 +3123,9 @@
         "deleteNow": "מחק עכשיו",
         "deleting": "מוחק…",
         "empty": "אין כאן שום דבר כרגע.",
+        "confirmBody": "הוא יימחק לצמיתות ולא יהיה אפשר לשחזר אותו.",
+        "deleteConfirmTitle": "למחוק את „{name}” עכשיו?",
+        "emptyConfirmTitle": "לרוקן את האשפה?",
         "emptyTrash": "רוקן את האשפה",
         "emptying": "מרוקן…",
         "itemsAutoDeleted": {
@@ -3388,7 +3395,8 @@
     "pause": "השהיה",
     "resume": "המשך",
     "delete": "מחיקה",
-    "deleteConfirm": "למחוק?",
+    "deleteBody": "הוא יפסיק לפעול ואי אפשר לבטל את זה.",
+    "deleteTitle": "למחוק את „{name}”?",
     "emptyTitle": "אין שום דבר מתוזמן",
     "emptyBody": "בקשו מ-Stella להזכיר לכם, לעקוב אחרי משהו או לעשות משהו באופן קבוע.",
     "signedOutTitle": "התחברו כדי לראות את התזמונים שלכם",

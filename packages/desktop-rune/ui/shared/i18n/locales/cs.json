@@ -2945,6 +2945,8 @@
       "addAccount": "Přidat další účet",
       "setPrimary": "Nastavit jako hlavní",
       "primary": "Hlavní",
+      "removeAccountBody": "Stella přestane tento účet používat pro {connector}.",
+      "removeAccountTitle": "Odebrat {account}?",
       "removeAccount": "Odebrat"
     },
     "display": {
@@ -3019,6 +3021,8 @@
         "publicLink": "Veřejný odkaz na plátno",
         "publishFailed": "Toto plátno se nepodařilo publikovat. Zkuste to prosím znovu.",
         "publishing": "Publikování plátna…",
+        "revokeConfirmBody": "Odkaz přestane fungovat pro každého, kdo ho má.",
+        "revokeConfirmTitle": "Zrušit sdílení?",
         "revoke": "Zrušit sdílení",
         "share": "Sdílet",
         "shared": "Sdíleno {date}",
@@ -3134,6 +3138,9 @@
         "deleteNow": "Smazat nyní",
         "deleting": "Mazání…",
         "empty": "Teď tu nic není.",
+        "confirmBody": "Smaže se natrvalo a nepůjde obnovit.",
+        "deleteConfirmTitle": "Smazat „{name}“ hned?",
+        "emptyConfirmTitle": "Vysypat koš?",
         "emptyTrash": "Vysypat koš",
         "emptying": "Vysypávání…",
         "itemsAutoDeleted": {
@@ -3406,7 +3413,8 @@
     "pause": "Pozastavit",
     "resume": "Pokračovat",
     "delete": "Smazat",
-    "deleteConfirm": "Smazat?",
+    "deleteBody": "Přestane běžet a nelze to vrátit.",
+    "deleteTitle": "Smazat „{name}“?",
     "emptyTitle": "Nic naplánováno",
     "emptyBody": "Požádejte Stellu, ať vám něco připomene, něco hlídá nebo něco pravidelně dělá.",
     "signedOutTitle": "Přihlaste se a uvidíte svůj plán",

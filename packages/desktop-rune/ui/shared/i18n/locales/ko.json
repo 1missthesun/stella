@@ -2912,6 +2912,8 @@
       "addAccount": "다른 계정 추가",
       "setPrimary": "기본으로 설정",
       "primary": "기본",
+      "removeAccountBody": "Stella가 {connector}에서 이 계정을 더 이상 사용하지 않아요.",
+      "removeAccountTitle": "{account}을(를) 삭제할까요?",
       "removeAccount": "제거"
     },
     "display": {
@@ -2978,6 +2980,8 @@
         "publicLink": "공개 캔버스 링크",
         "publishFailed": "이 캔버스를 게시하지 못했습니다. 다시 시도해 주세요.",
         "publishing": "캔버스 게시 중…",
+        "revokeConfirmBody": "링크를 가진 모든 사람이 더 이상 열 수 없어요.",
+        "revokeConfirmTitle": "이 공유를 취소할까요?",
         "revoke": "공유 취소",
         "share": "공유",
         "shared": "{date} 공유됨",
@@ -3087,6 +3091,9 @@
         "deleteNow": "지금 삭제",
         "deleting": "삭제 중…",
         "empty": "지금은 아무것도 없습니다.",
+        "confirmBody": "영구적으로 삭제되며 되돌릴 수 없어요.",
+        "deleteConfirmTitle": "‘{name}’을(를) 지금 삭제할까요?",
+        "emptyConfirmTitle": "휴지통을 비울까요?",
         "emptyTrash": "휴지통 비우기",
         "emptying": "비우는 중…",
         "itemsAutoDeleted": {
@@ -3350,7 +3357,8 @@
     "pause": "일시 중지",
     "resume": "재개",
     "delete": "삭제",
-    "deleteConfirm": "삭제할까요?",
+    "deleteBody": "더 이상 실행되지 않으며 되돌릴 수 없어요.",
+    "deleteTitle": "‘{name}’을(를) 삭제할까요?",
     "emptyTitle": "예약된 항목 없음",
     "emptyBody": "Stella에게 알림, 무언가 지켜보기, 정기적인 작업을 요청해 보세요.",
     "signedOutTitle": "로그인하여 일정 보기",

@@ -31,8 +31,8 @@ import { useCanvasShare } from "@/features/canvas-share/canvas-share-context";
 import { SharedLinksPopover, ShareTargetPopover } from "../display/canvas-tab/CanvasShareBar";
 import { ViewHistoryButton, ViewUndoMenuItem } from "../../views/ViewHistory";
 import { useViewerShare } from "./viewer-share";
-import { DropdownMenu, Icon, IconButton, Icons, ManualCopyField, MenuItem, MenuSeparator, RetainedSurface, withStroke, type IconData } from "../../kit";
-import { look, mixOklch, useTokens, derive, type Tokens } from "../../theme";
+import { ConfirmDialog, DropdownMenu, Icon, IconButton, Icons, ManualCopyField, MenuItem, MenuSeparator, RetainedSurface, withStroke, type IconData } from "../../kit";
+import { look, mixOklch, useTokens, derive, type Tokens, fontSize, radius } from "../../theme";
 import { useHostWindows, HostWindow } from "../../host/HostWindows";
 import { TopInsetContext } from "../top-inset";
 import { useWindowKeys } from "../window-keys";
@@ -139,7 +139,7 @@ function StageHeader({
       onDoublePress={onToggleMode}
     >
       <Icon icon={withStroke(icon, 1.65)} size={15} color={tk.c.textWeak} />
-      <text {...look(12, 600)} color={tk.c.textStrong} nowrap truncate shrink minW={0}>
+      <text {...look(fontSize.sm, 600)} color={tk.c.textStrong} nowrap truncate shrink minW={0}>
         {title}
       </text>
       <box grow={1} />
@@ -383,7 +383,7 @@ function ViewerHeader({ item, placement, narrow, onDrag, onMinimize, onDetach, o
   const [manualLink, setManualLink] = useState<string | null>(null);
   const [sharing, setSharing] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [armed, setArmed] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
   const [linksOpen, setLinksOpen] = useState(false);
@@ -395,7 +395,7 @@ function ViewerHeader({ item, placement, narrow, onDrag, onMinimize, onDetach, o
   useEffect(() => {
     setStatus(null);
     setManualLink(null);
-    setArmed(false);
+    setConfirmDelete(false);
     setShareOpen(false);
     setLinksOpen(false);
   }, [item.id]);
@@ -525,7 +525,7 @@ function ViewerHeader({ item, placement, narrow, onDrag, onMinimize, onDetach, o
       onDoublePress={detached ? undefined : () => fileViewer.toggleMode()}
     >
       <DisplayTabIcon kind={item.kind} size={15} color={tk.c.textWeak} />
-      <text {...look(12, 600)} color={tk.c.textStrong} nowrap truncate shrink minW={0} maxW={34 * 7} title={title}>
+      <text {...look(fontSize.sm, 600)} color={tk.c.textStrong} nowrap truncate shrink minW={0} maxW={34 * 7} title={title}>
         {item.title}
       </text>
       {manualLink ? (
@@ -533,11 +533,11 @@ function ViewerHeader({ item, placement, narrow, onDrag, onMinimize, onDetach, o
           <ManualCopyField id={`${idBase}-manual-copy`} value={manualLink} label="Couldn't copy. Select this and copy it." />
         </box>
       ) : status ? (
-        <text {...look(11, 400)} color={tk.c.textWeak} nowrap truncate shrink minW={0} role="status" enter="fade">
+        <text {...look(fontSize.xs, 400)} color={tk.c.textWeak} nowrap truncate shrink minW={0} role="status" enter="fade">
           {status}
         </text>
       ) : meta ? (
-        <text {...look(11, 400)} color={tk.c.textWeak} nowrap shrink={false}>
+        <text {...look(fontSize.xs, 400)} color={tk.c.textWeak} nowrap shrink={false}>
           {meta}
         </text>
       ) : null}
@@ -570,7 +570,6 @@ function ViewerHeader({ item, placement, narrow, onDrag, onMinimize, onDetach, o
                 open={menuOpen}
                 onOpenChange={(open) => {
                   setMenuOpen(open);
-                  if (!open) setArmed(false);
                 }}
                 align="end"
                 sideOffset={6}
@@ -609,19 +608,8 @@ function ViewerHeader({ item, placement, narrow, onDrag, onMinimize, onDetach, o
                 {remove ? (
                   <>
                     <MenuSeparator />
-                    <MenuItem
-                      icon={Icons.stella.Trash2}
-                      destructive
-                      keepOpen={!armed}
-                      onSelect={() => {
-                        if (!armed) {
-                          setArmed(true);
-                          return;
-                        }
-                        remove();
-                      }}
-                    >
-                      {armed ? "Click again to delete" : "Delete"}
+                    <MenuItem icon={Icons.stella.Trash2} destructive onSelect={() => setConfirmDelete(true)}>
+                      Delete
                     </MenuItem>
                   </>
                 ) : null}
@@ -629,6 +617,7 @@ function ViewerHeader({ item, placement, narrow, onDrag, onMinimize, onDetach, o
             </box>
           )}
         />
+        {remove ? <ConfirmDialog id={`${idBase}-delete-confirm`} open={confirmDelete} onOpenChange={setConfirmDelete} title={`Delete “${item.title}”?`} confirmLabel="Delete" onConfirm={remove} /> : null}
         <box w={1} h={16} mx={4} fill={l.divider} />
         {!detached && onMinimize ? (
           <IconButton noWindowDrag id={`${idBase}-minimize`} label="Minimize" onPress={onMinimize} icon={withStroke(Icons.stella.Minus, 1.85)} />
@@ -671,7 +660,7 @@ function EdgeArrows({ nav, idBase }: { nav: ViewerNav | null; idBase: string }) 
         focusable={enabled}
         w={36}
         h={36}
-        radius={18}
+        radius={radius.full}
         center
         fill={l.edgeFill}
         hover={tk.c.background}

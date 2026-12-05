@@ -2923,6 +2923,8 @@
       "addAccount": "Add another account",
       "setPrimary": "Set as primary",
       "primary": "Primary",
+      "removeAccountBody": "Stella stops using this account for {connector}.",
+      "removeAccountTitle": "Remove {account}?",
       "removeAccount": "Remove"
     },
     "display": {
@@ -2993,6 +2995,8 @@
         "publicLink": "Public canvas link",
         "publishFailed": "Couldn't publish this canvas. Please try again.",
         "publishing": "Publishing canvas…",
+        "revokeConfirmBody": "The link stops working for everyone who has it.",
+        "revokeConfirmTitle": "Revoke this share?",
         "revoke": "Revoke share",
         "share": "Share",
         "shared": "Shared {date}",
@@ -3104,6 +3108,9 @@
         "deleteNow": "Delete now",
         "deleting": "Deleting…",
         "empty": "Nothing here right now.",
+        "confirmBody": "It's deleted for good and can't be brought back.",
+        "deleteConfirmTitle": "Delete “{name}” now?",
+        "emptyConfirmTitle": "Empty trash?",
         "emptyTrash": "Empty trash",
         "emptying": "Emptying…",
         "itemsAutoDeleted": {
@@ -3370,7 +3377,8 @@
     "pause": "Pause",
     "resume": "Resume",
     "delete": "Delete",
-    "deleteConfirm": "Delete?",
+    "deleteBody": "It stops running and can't be undone.",
+    "deleteTitle": "Delete “{name}”?",
     "emptyTitle": "Nothing scheduled",
     "emptyBody": "Ask Stella to remind you, check on something, or do something regularly.",
     "signedOutTitle": "Sign in to see your schedule",

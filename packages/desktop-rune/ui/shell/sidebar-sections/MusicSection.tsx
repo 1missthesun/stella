@@ -11,7 +11,7 @@ import { useReducedMotion } from "@/shared/lib/interface-preferences";
 import { useMediaSession } from "@/shell/media-session";
 import type { SurfacePointer } from "../../../host/rune-jsx/props";
 import { Button, Icon, IconButton, Icons, TextField, useRetainedSurfaceActive, useSurfaceCovered, type IconData } from "../../kit";
-import { derive, mixOklch, useTokens } from "../../theme";
+import { derive, mixOklch, useTokens, fontSize, radius } from "../../theme";
 
 const TNUM = "'tnum' 1";
 const FIELD_H = 200;
@@ -179,7 +179,7 @@ export function MusicSection({ active, onOpenLibrary }: { active: boolean; onOpe
         <LibraryEntry count={state.library.length} onPress={onOpenLibrary} />
       ) : !sidebar && width > 0 && state.library.length > 0 ? (
         <col w="full" gap={6}>
-          <text size={13} weight={600} color={look.weak}>
+          <text size={fontSize.base} weight={600} color={look.weak}>
             {t("music.library")}
           </text>
           <MusicLibraryList />
@@ -192,7 +192,7 @@ export function MusicSection({ active, onOpenLibrary }: { active: boolean; onOpe
     <row id="music-section" grow={1} minH={0} w="full" onSize={(size) => setWidth(size.w)}>
       {sidebar ? (
         <col id="music-library" w={SIDEBAR_W} shrink={false} h="full" borderSides={[0, 1, 0, 0]} border={look.rule}>
-          <text size={13} weight={600} color={look.weak} px={20} pt={20} pb={8}>
+          <text size={fontSize.base} weight={600} color={look.weak} px={20} pt={20} pb={8}>
             {t("music.library")}
           </text>
           <col grow={1} minH={0} w="full" scrollY px={8} pb={16}>
@@ -233,11 +233,11 @@ const NowPlaying = memo(function NowPlaying({ song, genre, making, waiting, prob
   return (
     // The line's room is kept, so the page doesn't jump as it comes and goes.
     <col grow={1} minW={0} minH={56} gap={4}>
-      <text id="music-now-title" size={26} weight={650} lineHeight={32} tracking={-0.3} color={look.strong} truncate>
+      <text id="music-now-title" size={fontSize["3xl"]} weight={650} lineHeight={32} tracking={-0.3} color={look.strong} truncate>
         {title}
       </text>
       {line ? (
-        <text id="music-now-line" size={14} lineHeight={20} color={look.weak} truncate role="status">
+        <text id="music-now-line" size={fontSize.md} lineHeight={20} color={look.weak} truncate role="status">
           {line}
         </text>
       ) : null}
@@ -298,15 +298,15 @@ const Timeline = memo(function Timeline({ time, duration, onSeek }: { time: numb
           else if (key === "End") onSeek(duration);
         }}
       >
-        <box w="full" h={lifted ? 4 : 2} radius={2} fill={look.track} motion={{ dur: 0.15, bounce: 0 }}>
-          <box absolute={{ left: 0, top: 0, bottom: 0 }} w={`${progress * 100}%`} radius={2} fill={look.strong} instant />
+        <box w="full" h={lifted ? 4 : 2} radius={radius.xs} fill={look.track} motion={{ dur: 0.15, bounce: 0 }}>
+          <box absolute={{ left: 0, top: 0, bottom: 0 }} w={`${progress * 100}%`} radius={radius.xs} fill={look.strong} instant />
           {seekable ? (
             <box
               absolute={{ left: 0, top: lifted ? -4 : -4 }}
               x={progress * trackW.current - 6}
               w={12}
               h={12}
-              radius={6}
+              radius={radius.full}
               fill={look.strong}
               scale={lifted ? 1 : 0.7}
               instant={scrub !== null}
@@ -344,8 +344,8 @@ const Timeline = memo(function Timeline({ time, duration, onSeek }: { time: numb
         ) : null}
       </box>
       <row w="full" justify="between">
-        <text size={12} features={TNUM} color={look.weak}>{clockTime(shownTime)}</text>
-        <text size={12} features={TNUM} color={look.weak}>{seekable ? clockTime(duration) : ""}</text>
+        <text size={fontSize.sm} features={TNUM} color={look.weak}>{clockTime(shownTime)}</text>
+        <text size={fontSize.sm} features={TNUM} color={look.weak}>{seekable ? clockTime(duration) : ""}</text>
       </row>
     </col>
   );
@@ -380,7 +380,7 @@ function ProblemRow({ problem }: { problem: MusicProblem }) {
             : { text: t("music.problem.failed"), action: t("music.problem.retry"), run: () => music.retry() };
   return (
     <col id="music-problem" w="full" align="center" gap={12} role="alert">
-      <text size={14} lineHeight={20} color={look.base} textAlign="center" balance>
+      <text size={fontSize.md} lineHeight={20} color={look.base} textAlign="center" balance>
         {content.text}
       </text>
       {content.action ? (
@@ -397,7 +397,7 @@ const GenrePicker = memo(function GenrePicker({ selected }: { selected: MusicGen
   const look = useMusicLook();
   return (
     <col w="full" gap={12}>
-      <text size={13} weight={600} color={look.weak}>
+      <text size={fontSize.base} weight={600} color={look.weak}>
         {t("music.genresHeading")}
       </text>
       <row id="music-genres" w="full" wrap gap={6} rowGap={6} focusGroup>
@@ -455,12 +455,12 @@ function LibraryEntry({ count, onPress }: { count: number; onPress: () => void }
   const t = useT();
   const look = useMusicLook();
   return (
-    <row id="music-library-entry" role="button" focusable w="full" h={48} align="center" gap={12} px={4} radius={8} hover={look.chipHover} borderSides={[1, 0, 1, 0]} border={look.rule} onPress={onPress}>
-      <text grow={1} size={15} weight={550} color={look.strong}>
+    <row id="music-library-entry" role="button" focusable w="full" h={48} align="center" gap={12} px={4} radius={radius.md} hover={look.chipHover} borderSides={[1, 0, 1, 0]} border={look.rule} onPress={onPress}>
+      <text grow={1} size={fontSize.lg} weight={550} color={look.strong}>
         {t("music.library")}
       </text>
       {count > 0 ? (
-        <text size={14} features={TNUM} color={look.weak}>
+        <text size={fontSize.md} features={TNUM} color={look.weak}>
           {String(count)}
         </text>
       ) : null}
@@ -488,7 +488,7 @@ export const MusicLibraryList = memo(function MusicLibraryList({ onPicked }: { o
   const { library, current, opening, playing } = useMusic();
   if (library.length === 0) {
     return (
-      <text id="music-library-empty" size={13} lineHeight={18} color={look.weak} px={12} py={8}>
+      <text id="music-library-empty" size={fontSize.base} lineHeight={18} color={look.weak} px={12} py={8}>
         {t("music.libraryEmpty")}
       </text>
     );
@@ -510,7 +510,7 @@ export const MusicLibraryList = memo(function MusicLibraryList({ onPicked }: { o
             align="center"
             gap={10}
             px={12}
-            radius={8}
+            radius={radius.md}
             fill={on ? look.chipOn : undefined}
             hover={on ? undefined : look.chipHover}
             onPress={() => {
@@ -519,10 +519,10 @@ export const MusicLibraryList = memo(function MusicLibraryList({ onPicked }: { o
             }}
           >
             <col grow={1} minW={0} gap={2}>
-              <text size={14} weight={on ? 600 : 500} color={look.strong} truncate>
+              <text size={fontSize.md} weight={on ? 600 : 500} color={look.strong} truncate>
                 {genreLabel(t, song.genre)}
               </text>
-              <text size={12} color={look.weak} truncate>
+              <text size={fontSize.sm} color={look.weak} truncate>
                 {song.steer || madeAt(song.at)}
               </text>
             </col>
@@ -531,7 +531,7 @@ export const MusicLibraryList = memo(function MusicLibraryList({ onPicked }: { o
             ) : on && playing ? (
               <Icon icon={Icons.stella.Music} size={14} color={look.strong} />
             ) : (
-              <text size={12} features={TNUM} color={look.weak} nowrap>
+              <text size={fontSize.sm} features={TNUM} color={look.weak} nowrap>
                 {song.duration ? clockTime(song.duration) : ""}
               </text>
             )}

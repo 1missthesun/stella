@@ -2923,6 +2923,8 @@
       "addAccount": "Legg til en annen konto",
       "setPrimary": "Angi som primær",
       "primary": "Primær",
+      "removeAccountBody": "Stella slutter å bruke denne kontoen til {connector}.",
+      "removeAccountTitle": "Fjerne {account}?",
       "removeAccount": "Fjern"
     },
     "display": {
@@ -2993,6 +2995,8 @@
         "publicLink": "Offentlig canvas-lenke",
         "publishFailed": "Kunne ikke publisere dette canvaset. Prøv igjen.",
         "publishing": "Publiserer canvas…",
+        "revokeConfirmBody": "Lenken slutter å virke for alle som har den.",
+        "revokeConfirmTitle": "Trekke tilbake delingen?",
         "revoke": "Opphev deling",
         "share": "Del",
         "shared": "Delt {date}",
@@ -3104,6 +3108,9 @@
         "deleteNow": "Slett nå",
         "deleting": "Sletter…",
         "empty": "Ingenting her akkurat nå.",
+        "confirmBody": "Den slettes for godt og kan ikke hentes tilbake.",
+        "deleteConfirmTitle": "Slette «{name}» nå?",
+        "emptyConfirmTitle": "Tømme papirkurven?",
         "emptyTrash": "Tøm papirkurven",
         "emptying": "Tømmer…",
         "itemsAutoDeleted": {
@@ -3370,7 +3377,8 @@
     "pause": "Sett på pause",
     "resume": "Fortsett",
     "delete": "Slett",
-    "deleteConfirm": "Slette?",
+    "deleteBody": "Den slutter å kjøre, og det kan ikke angres.",
+    "deleteTitle": "Slette «{name}»?",
     "emptyTitle": "Ingenting planlagt",
     "emptyBody": "Be Stella om å minne deg på noe, følge med på noe eller gjøre noe regelmessig.",
     "signedOutTitle": "Logg på for å se tidsplanen din",

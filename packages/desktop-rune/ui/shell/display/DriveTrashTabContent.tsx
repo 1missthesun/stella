@@ -5,18 +5,17 @@ import { useBackendView, useLocalOwnerMode } from "@/platform/backend/use-backen
 import { kindForPath } from "@/features/workspace-display/path-to-viewer";
 import { deleteFromDriveForever, restoreToDrive } from "@/features/cloud/drive-trash";
 import { DisplayTabIcon } from "../../features/workspace-display/icons";
-import { Button, EmptyState, Icon, Icons, withStroke } from "../../kit";
-import { derive, look, mixOklch, useTokens, type Tokens } from "../../theme";
+import { Button, ConfirmDialog, EmptyState, Icon, IconButton, Icons } from "../../kit";
+import { derive, look, mixOklch, useTokens, type Tokens, fontSize } from "../../theme";
 import { PreviewProblem } from "./preview-states";
 
 const TRASH_ARGS = { limit: 500 };
-const ROW_NAME = look(13, 500, { em: -0.005 });
-const ROW_META = look(12, 400);
+const ROW_NAME = look(fontSize.base, 500, { em: -0.005 });
+const ROW_META = look(fontSize.sm, 400);
 
 const trashLook = (t: Tokens) =>
   derive(t, "drive-trash-tab", (k) => ({
     rule: mixOklch(k.c.foreground, 6, "transparent"),
-    actionHover: mixOklch(k.c.foreground, 8, "transparent"),
   }));
 
 const formatSize = (bytes: number): string => {
@@ -51,29 +50,24 @@ const folderOf = (path: string): string => {
   return slash > 0 ? path.slice(0, slash) : "";
 };
 
-/** One deleted file or folder: where it was, its size, and Restore or Delete forever (armed on the first click). */
+/** One deleted file or folder: where it was, its size, and Restore or Delete forever (after a confirmation). */
 const TrashRow = memo(function TrashRow({ entry, now, last }: { entry: DriveTrashEntry; now: number; last: boolean }) {
   const tk = useTokens();
   const l = trashLook(tk);
   const [busy, setBusy] = useState(false);
-  const [armed, setArmed] = useState(false);
-  useEffect(() => {
-    if (!armed) return;
-    const timer = setTimeout(() => setArmed(false), 4_000);
-    return () => clearTimeout(timer);
-  }, [armed]);
+  const [confirming, setConfirming] = useState(false);
   const restore = useCallback(() => {
     setBusy(true);
     void restoreToDrive([entry.id]).finally(() => setBusy(false));
   }, [entry.id]);
-  const forget = useCallback(() => {
-    if (!armed) {
-      setArmed(true);
-      return;
-    }
+  const forget = useCallback(async () => {
     setBusy(true);
-    void deleteFromDriveForever([entry.id]).finally(() => setBusy(false));
-  }, [armed, entry.id]);
+    try {
+      await deleteFromDriveForever([entry.id]);
+    } finally {
+      setBusy(false);
+    }
+  }, [entry.id]);
   const folder = folderOf(entry.path);
   const meta = [
     entry.kind === "folder" ? `${entry.files} file${entry.files === 1 ? "" : "s"}` : null,
@@ -98,28 +92,9 @@ const TrashRow = memo(function TrashRow({ entry, now, last }: { entry: DriveTras
         <Button id={`drive-trash-restore-${entry.id}`} size="sm" disabled={busy} onPress={restore}>
           Restore
         </Button>
-        {armed ? (
-          <Button id={`drive-trash-forget-${entry.id}`} size="sm" variant="ghost" disabled={busy} onPress={forget}>
-            Delete forever
-          </Button>
-        ) : (
-          <row
-            id={`drive-trash-forget-${entry.id}`}
-            role="button"
-            label={`Delete ${entry.name} forever`}
-            title="Delete forever"
-            focusable
-            w={24}
-            h={24}
-            center
-            radius={6}
-            hover={l.actionHover}
-            onPress={forget}
-          >
-            <Icon icon={withStroke(Icons.stella.Trash2, 1.75)} size={14} color={tk.c.textMuted} />
-          </row>
-        )}
+        <IconButton id={`drive-trash-forget-${entry.id}`} icon={Icons.stella.Trash2} label="Delete forever" size="sm" disabled={busy} onPress={() => setConfirming(true)} />
       </row>
+      <ConfirmDialog id={`drive-trash-confirm-${entry.id}`} open={confirming} onOpenChange={setConfirming} title={`Delete “${entry.name}” forever?`} body="It's removed from Stella Drive for good and can't be restored." confirmLabel="Delete forever" onConfirm={forget} />
     </row>
   );
 });
@@ -157,10 +132,10 @@ export const DriveTrashTabContent = () => {
   const header = (
     <row id="drive-trash-header" shrink={false} align="center" justify="between" gap={12}>
       <col minW={0}>
-        <text role="heading" {...look(15, 600, { em: -0.01 })} color={tk.c.textStrong}>
+        <text role="heading" {...look(fontSize.lg, 600, { em: -0.01 })} color={tk.c.textStrong}>
           Recently deleted
         </text>
-        <text {...look(12, 400, { lh: 1.4 })} pt={2} color={tk.c.textWeak}>
+        <text {...look(fontSize.sm, 400, { lh: 1.4 })} pt={2} color={tk.c.textWeak}>
           {listing && listing.files > 0
             ? `${listing.files} file${listing.files === 1 ? "" : "s"} · ${formatSize(listing.sizeBytes)} · kept ${DRIVE_TRASH_RETENTION_DAYS} days, then deleted for good`
             : `Kept ${DRIVE_TRASH_RETENTION_DAYS} days, then deleted for good`}
@@ -178,7 +153,7 @@ export const DriveTrashTabContent = () => {
     view.error && !listing ? (
       <PreviewProblem title="Couldn't load Recently deleted" error={view.error.message} />
     ) : !listing ? (
-      <text {...look(12, 400)} color={tk.c.textWeak}>
+      <text {...look(fontSize.sm, 400)} color={tk.c.textWeak}>
         Loading…
       </text>
     ) : entries.length === 0 ? (

@@ -12,7 +12,7 @@ import { getDeviceIdOrNull } from "@/platform/desktop/device";
 import { platformCapabilities } from "@/platform/capabilities";
 import { openSignInDialogFrom } from "@/global/auth/sign-in-from";
 import { useUiState } from "@/context/ui-state";
-import { showToast } from "@/kit/compat";
+import { showToast } from "@/kit";
 import { chosenBrainPlace, conversationBrainAvailable, useConversationBrain } from "@/features/execution-placement/conversation-brain";
 import { useCloudConversationBrain } from "@/features/execution-placement/cloud-conversation-brain";
 import { Button, DropdownMenu, Icon, Icons, MenuItem, type IconData } from "../kit";

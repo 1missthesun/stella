@@ -1,12 +1,15 @@
 import { useId, useState } from "react";
-import { layer, mix, radius, useTokens, type Style } from "../../theme";
-import { Icon, Icons } from "../icons";
-import { T } from "./text";
+import { font, fontSize, layer, look, mix, radius, useTokens } from "../theme";
+import { DISABLED_OPACITY } from "./Button";
+import { Icon, Icons } from "./icons";
+import { FIELD_H, fieldLook } from "./TextField";
 
 type Segment = "hour" | "minute" | "period";
 const SEGMENTS: Segment[] = ["hour", "minute", "period"];
 const DIGITS = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"];
 const KEYS = ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Backspace", "Delete", "a", "p", "A", "P", ...DIGITS];
+const SEGMENT_TEXT = look(fontSize.base, font.sansWeight, { lh: 1.43 });
+const OPTION_TEXT = look(fontSize.base, font.sansWeight);
 
 const parse = (value: string) => {
   const m = value.match(/^(\d{1,2}):(\d{2})/);
@@ -15,10 +18,24 @@ const parse = (value: string) => {
 const pad = (n: number) => String(n).padStart(2, "0");
 const toValue = (h: number, m: number) => `${pad(h)}:${pad(m)}`;
 
-/** Chromium's `<input type="time">` in an en-US 12-hour locale: `hh : mm AM` segments edited with arrows and digits, and a clock button that opens hour / minute / AM-PM columns. Its fields stay left to right in an RTL page. */
-export function TimeInput({ value, onValue, disabled, label, id, textSize = 14, textWeight, ...style }: Style & { value: string; onValue: (next: string) => void; disabled?: boolean; label?: string; id?: string; textSize?: number; textWeight?: number }) {
+export type TimeInputProps = {
+  id?: string;
+  /** `HH:MM`, 24-hour. */
+  value: string;
+  onValueChange: (next: string) => void;
+  label?: string;
+  disabled?: boolean;
+};
+
+/**
+ * Stella's time field: the boxed field's look (32 tall, 8 corner, 13 text) holding `hh : mm AM`
+ * segments edited with arrows and digits, and a clock button that opens hour / minute / AM-PM
+ * columns. Its segments stay left to right in an RTL page.
+ */
+export function TimeInput({ id, value, onValueChange, label, disabled }: TimeInputProps) {
   const t = useTokens();
   const c = t.c;
+  const f = fieldLook(t);
   const auto = useId();
   const base = id ?? `time${auto}`;
   const [focus, setFocus] = useState<Segment | null>(null);
@@ -28,7 +45,7 @@ export function TimeInput({ value, onValue, disabled, label, id, textSize = 14, 
   const h12 = time ? time.h % 12 || 12 : null;
   const period = time ? (time.h < 12 ? "AM" : "PM") : null;
 
-  const set = (h: number, m: number) => onValue(toValue(((h % 24) + 24) % 24, ((m % 60) + 60) % 60));
+  const set = (h: number, m: number) => onValueChange(toValue(((h % 24) + 24) % 24, ((m % 60) + 60) % 60));
   const step = (segment: Segment, delta: number) => {
     const cur = time ?? { h: 0, m: 0 };
     if (segment === "hour") set(cur.h + delta, cur.m);
@@ -70,7 +87,7 @@ export function TimeInput({ value, onValue, disabled, label, id, textSize = 14, 
   };
 
   const segment = (name: Segment, text: string) => (
-    <T
+    <text
       id={`${base}-${name}`}
       focusable={!disabled}
       keys={KEYS}
@@ -85,31 +102,29 @@ export function TimeInput({ value, onValue, disabled, label, id, textSize = 14, 
         void stella.engine.focus(`${base}-${name}`);
       }}
       fill={focus === name && !disabled ? c.selectFill : undefined}
-      color={focus === name && !disabled ? c.selectText : c.foreground}
-      radius={2}
-      size={textSize}
-      weight={textWeight}
-      lh={1.43}
-      em={-0.01}
-      family="sans"
+      color={focus === name && !disabled ? c.selectText : c.textStrong}
+      radius={radius.xs}
+      {...SEGMENT_TEXT}
       features="'tnum' 1"
       nowrap
     >
       {text}
-    </T>
+    </text>
   );
 
   return (
-    <row id={base} dir="ltr" w={120} h={34} pl={13} pr={5} align="center" radius={radius.md} fill={c.background} border={c.border} opacity={disabled ? 0.5 : undefined} label={label} {...style}>
+    <row id={base} dir="ltr" w={120} h={FIELD_H} pl={12} pr={4} align="center" radius={radius.md} fill={f.fill} border={f.edge} hoverBorder={disabled ? undefined : f.hoverEdge} opacity={disabled ? DISABLED_OPACITY : undefined} label={label}>
       <row grow={1} shrink minW={0} align="center">
         {segment("hour", h12 === null ? "--" : pad(h12))}
-        <T size={textSize} weight={textWeight} lh={1.43} family="sans" color={c.foreground} px={1}>:</T>
+        <text {...SEGMENT_TEXT} color={c.textStrong} px={1}>
+          :
+        </text>
         {segment("minute", time ? pad(time.m) : "--")}
-        <T size={textSize} family="sans"> </T>
+        <text {...SEGMENT_TEXT}> </text>
         {segment("period", period ?? "--")}
       </row>
-      <box id={`${base}-picker`} w={24} h={24} center radius={radius.sm} hover={disabled ? undefined : mix(c.foreground, 8, "transparent")} onPress={disabled ? undefined : () => setOpen(!open)} label={label}>
-        <Icon icon={Icons.stella.Clock} size={15} color={c.foreground} />
+      <box id={`${base}-picker`} role="button" w={24} h={24} center radius={radius.full} hover={disabled ? undefined : t.c.ghostHover} onPress={disabled ? undefined : () => setOpen(!open)} label={label}>
+        <Icon icon={Icons.stella.Clock} size={14} color={c.textWeak} />
       </box>
       {open ? (
         <row anchor={{ to: `${base}-picker`, side: "bottom", align: "end", gap: 4 }} raise={layer.popover} modal={{ clickOutside: true }} onDismiss={() => setOpen(false)} fill={c.popover} border={c.border} radius={radius.md} shadows={t.shadow.lg} pad={5} gap={2} h={220}>
@@ -128,7 +143,9 @@ function TimeColumn({ values, selected, onPick }: { values: string[]; selected: 
     <col w={44} h="full" scrollY gap={1}>
       {values.map((v) => (
         <row key={v} h={26} center radius={radius.sm} fill={v === selected ? c.selectFill : undefined} hover={v === selected ? undefined : mix(c.foreground, 7, "transparent")} onPress={() => onPick(v)}>
-          <T size={13} family="sans" color={v === selected ? c.selectText : c.foreground}>{v}</T>
+          <text {...OPTION_TEXT} color={v === selected ? c.selectText : c.foreground}>
+            {v}
+          </text>
         </row>
       ))}
     </col>

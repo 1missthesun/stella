@@ -2912,6 +2912,8 @@
       "addAccount": "新增其他帳號",
       "setPrimary": "設為主要帳號",
       "primary": "主要帳號",
+      "removeAccountBody": "Stella 將不再為 {connector} 使用此帳號。",
+      "removeAccountTitle": "移除 {account}？",
       "removeAccount": "移除"
     },
     "display": {
@@ -2978,6 +2980,8 @@
         "publicLink": "畫布公開連結",
         "publishFailed": "無法發布此畫布。請再試一次。",
         "publishing": "正在發布畫布…",
+        "revokeConfirmBody": "所有擁有此連結的人都將無法開啟。",
+        "revokeConfirmTitle": "撤銷此分享？",
         "revoke": "撤銷分享",
         "share": "分享",
         "shared": "{date}分享",
@@ -3087,6 +3091,9 @@
         "deleteNow": "立即刪除",
         "deleting": "正在刪除…",
         "empty": "目前這裡沒有東西。",
+        "confirmBody": "將被永久刪除，無法復原。",
+        "deleteConfirmTitle": "立即刪除「{name}」？",
+        "emptyConfirmTitle": "清空垃圾桶？",
         "emptyTrash": "清空垃圾桶",
         "emptying": "正在清空…",
         "itemsAutoDeleted": {
@@ -3350,7 +3357,8 @@
     "pause": "暫停",
     "resume": "繼續",
     "delete": "刪除",
-    "deleteConfirm": "刪除？",
+    "deleteBody": "它將停止執行，且無法復原。",
+    "deleteTitle": "刪除「{name}」？",
     "emptyTitle": "沒有排程",
     "emptyBody": "請 Stella 提醒你、幫你留意某件事，或定期做某件事。",
     "signedOutTitle": "登入以查看你的排程",

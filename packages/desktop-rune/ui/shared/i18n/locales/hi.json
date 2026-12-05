@@ -2923,6 +2923,8 @@
       "addAccount": "एक और खाता जोड़ें",
       "setPrimary": "प्राथमिक बनाएं",
       "primary": "प्राथमिक",
+      "removeAccountBody": "Stella {connector} के लिए इस खाते का उपयोग बंद कर देगी।",
+      "removeAccountTitle": "{account} हटाएं?",
       "removeAccount": "हटाएं"
     },
     "display": {
@@ -2993,6 +2995,8 @@
         "publicLink": "सार्वजनिक कैनवास लिंक",
         "publishFailed": "यह कैनवास प्रकाशित नहीं हो सका। कृपया फिर कोशिश करें।",
         "publishing": "कैनवास प्रकाशित हो रहा है…",
+        "revokeConfirmBody": "यह लिंक हर किसी के लिए काम करना बंद कर देगा।",
+        "revokeConfirmTitle": "यह शेयर रद्द करें?",
         "revoke": "साझा करना रद्द करें",
         "share": "साझा करें",
         "shared": "{date} को साझा किया गया",
@@ -3104,6 +3108,9 @@
         "deleteNow": "अभी मिटाएँ",
         "deleting": "मिटाया जा रहा है…",
         "empty": "अभी यहाँ कुछ नहीं है।",
+        "confirmBody": "यह हमेशा के लिए हट जाएगा और वापस नहीं लाया जा सकेगा।",
+        "deleteConfirmTitle": "“{name}” अभी हटाएं?",
+        "emptyConfirmTitle": "ट्रैश खाली करें?",
         "emptyTrash": "ट्रैश खाली करें",
         "emptying": "खाली किया जा रहा है…",
         "itemsAutoDeleted": {
@@ -3370,7 +3377,8 @@
     "pause": "रोकें",
     "resume": "फिर शुरू करें",
     "delete": "हटाएं",
-    "deleteConfirm": "हटाएं?",
+    "deleteBody": "यह चलना बंद हो जाएगा और इसे पूर्ववत नहीं किया जा सकता।",
+    "deleteTitle": "“{name}” हटाएं?",
     "emptyTitle": "कुछ भी शेड्यूल नहीं है",
     "emptyBody": "Stella से कहें कि वह आपको याद दिलाए, किसी चीज़ पर नज़र रखे या नियमित रूप से कुछ करे।",
     "signedOutTitle": "अपना शेड्यूल देखने के लिए साइन इन करें",

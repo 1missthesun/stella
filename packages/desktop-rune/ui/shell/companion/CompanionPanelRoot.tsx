@@ -17,7 +17,7 @@ import { useRealtimeVoiceOffered } from "@/shared/lib/realtime-voice-visibility"
 import { useT } from "@/shared/i18n";
 import { useCompanionBubbles } from "@/shell/companion/use-companion-bubbles";
 import { IconButton, Icons, WorkingDots, type IconData } from "../../kit";
-import { fontSize, look, mixOklch, radius, useTokens } from "../../theme";
+import { fontSize, look, mixOklch, radius, useTokens, fixed } from "../../theme";
 import { useWindowKeys } from "../window-keys";
 import { useAuxWindow } from "../aux-window";
 import { useDictationToggleBridge } from "@/shell/root-chrome/use-dictation-toggle-bridge";
@@ -249,8 +249,8 @@ export function CompanionPanelRoot() {
                 maxW={STACK_WIDTH * 0.88}
                 py={7 + 1}
                 px={12 + 1}
-                radius={18}
-                border={bubble.role === "user" ? "#00000000" : tokens.c.border}
+                radius={radius["3xl"]}
+                border={bubble.role === "user" ? fixed.clear : tokens.c.border}
                 fill={bubble.role === "user" ? tokens.c.chatUserBubbleFill : tokens.c.surfaceInset}
                 shadows={tokens.shadow.sm}
                 cursor="pointer"

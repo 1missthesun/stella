@@ -7,7 +7,7 @@ import { kindForPath } from "@/features/workspace-display/path-to-viewer";
 import { openLocalPathOrExplain } from "@/features/chat/lib/open-local-path";
 import { DisplayTabIcon } from "../../features/workspace-display/icons";
 import { EmptyState, Icon, Icons } from "../../kit";
-import { derive, look, mixOklch, useTokens, type Tokens } from "../../theme";
+import { derive, look, mixOklch, useTokens, type Tokens, fontSize, radius } from "../../theme";
 import { PreviewProblem } from "./preview-states";
 import { listDriveFolder } from "@/features/cloud/drive-folder";
 import { cloudDriveEntry } from "@/features/workspace-display/derive-conversation-files";
@@ -17,8 +17,8 @@ const FOLDER_ROW_H = 36;
 const FOLDER_OVERSCAN = 20;
 const FOLDER_HYSTERESIS = 6;
 const FOLDER_VIRTUALIZE_THRESHOLD = 100;
-const FOLDER_NAME_LOOK = look(12, 400);
-const FOLDER_SIZE_LOOK = look(11, 400);
+const FOLDER_NAME_LOOK = look(fontSize.sm, 400);
+const FOLDER_SIZE_LOOK = look(fontSize.xs, 400);
 
 const folderLook = (t: Tokens) =>
   derive(t, "folder-tab", (k) => ({
@@ -47,7 +47,7 @@ type FolderEntry = DisplayFolderListing["entries"][number];
 function Subtitle({ children }: { children: string }) {
   const t = useTokens();
   return (
-    <text {...look(12, 400, { lh: 1.4 })} pt={2} color={t.c.textWeak} nowrap truncate>
+    <text {...look(fontSize.sm, 400, { lh: 1.4 })} pt={2} color={t.c.textWeak} nowrap truncate>
       {children}
     </text>
   );
@@ -63,8 +63,8 @@ const FolderRow = memo(function FolderRow({ entry, onOpen, onDelete }: { entry: 
     [onDelete, onPress, remove],
   );
   return (
-    <row align="center" w="full" h={FOLDER_ROW_H} shrink={false} radius={8} hover={l.rowHover} hoverGroup onContextMenu={onContextMenu}>
-      <row role="button" label={entry.name} title={entry.path} focusable align="center" gap={10} grow={1} minW={0} h="full" px={8} radius={8} focusRing={{ width: 2, offset: 0, color: t.c.ring, radius: 8 }} onPress={onPress}>
+    <row align="center" w="full" h={FOLDER_ROW_H} shrink={false} radius={radius.md} hover={l.rowHover} hoverGroup onContextMenu={onContextMenu}>
+      <row role="button" label={entry.name} title={entry.path} focusable align="center" gap={10} grow={1} minW={0} h="full" px={8} radius={radius.md} focusRing={{ width: 2, offset: 0, color: t.c.ring, radius: radius.md }} onPress={onPress}>
         <row shrink={false}>
           {entry.kind === "directory" ? <Icon icon={Icons.stella.Folder} size={18} color={t.c.textWeak} /> : <DisplayTabIcon kind={kindForPath(entry.path) ?? "download"} size={18} color={t.c.textWeak} />}
         </row>
@@ -76,7 +76,7 @@ const FolderRow = memo(function FolderRow({ entry, onOpen, onDelete }: { entry: 
         </text>
       </row>
       {onDelete ? (
-        <box role="button" label={`Delete ${entry.name}`} title="Delete" focusable w={24} h={24} mr={6} shrink={false} center radius={6} hoverOpacity={[0, 1]} hover={l.backHover} focusRing={{ width: 2, offset: 0, color: t.c.ring, radius: 6 }} onPress={remove}>
+        <box role="button" label={`Delete ${entry.name}`} title="Delete" focusable w={24} h={24} mr={6} shrink={false} center radius={radius.sm} hoverOpacity={[0, 1]} hover={l.backHover} focusRing={{ width: 2, offset: 0, color: t.c.ring, radius: radius.sm }} onPress={remove}>
           <Icon icon={Icons.stella.Trash2} size={14} strokeWidth={1.8} color={t.c.textWeak} />
         </box>
       ) : null}
@@ -181,7 +181,7 @@ export const FolderTabContent = ({ folderPath, drive }: { folderPath: string; dr
   const header = (
     <row id="folder-tab-header" shrink={false} align="center" gap={10} minW={0}>
       {trail.length > 1 ? (
-        <box id="folder-tab-back" role="button" label={t("shell.display.folder.back")} title={t("shell.display.folder.back")} focusable w={28} h={28} shrink={false} radius={8} align="center" justify="center" hover={l.backHover} hoverColor={tk.c.textStrong} focusRing={{ width: 2, offset: 0, color: tk.c.ring, radius: 8 }} onPress={goUp}>
+        <box id="folder-tab-back" role="button" label={t("shell.display.folder.back")} title={t("shell.display.folder.back")} focusable w={28} h={28} shrink={false} radius={radius.md} align="center" justify="center" hover={l.backHover} hoverColor={tk.c.textStrong} focusRing={{ width: 2, offset: 0, color: tk.c.ring, radius: radius.md }} onPress={goUp}>
           <Icon icon={Icons.stella.ChevronLeft} size={16} color={tk.c.textWeak} />
         </box>
       ) : (
@@ -190,7 +190,7 @@ export const FolderTabContent = ({ folderPath, drive }: { folderPath: string; dr
         </row>
       )}
       <col minW={0}>
-        <text role="heading" {...look(15, 600, { em: -0.01 })} color={tk.c.textStrong} nowrap truncate title={current}>
+        <text role="heading" {...look(fontSize.lg, 600, { em: -0.01 })} color={tk.c.textStrong} nowrap truncate title={current}>
           {nameOf(current)}
         </text>
         <Subtitle>{state.status === "ready" && state.listing.deviceName ? t("shell.display.folder.onDevice", { device: state.listing.deviceName }) : inDrive ? `Stella Drive / ${current}` : current}</Subtitle>

@@ -2967,6 +2967,8 @@
       "addAccount": "إضافة حساب آخر",
       "setPrimary": "تعيين كأساسي",
       "primary": "أساسي",
+      "removeAccountBody": "سيتوقف Stella عن استخدام هذا الحساب مع {connector}.",
+      "removeAccountTitle": "إزالة {account}؟",
       "removeAccount": "إزالة"
     },
     "display": {
@@ -3045,6 +3047,8 @@
         "publicLink": "رابط اللوحة العام",
         "publishFailed": "تعذّر نشر هذه اللوحة. حاول مرة أخرى.",
         "publishing": "جارٍ نشر اللوحة…",
+        "revokeConfirmBody": "سيتوقف الرابط عن العمل لكل من لديه.",
+        "revokeConfirmTitle": "إلغاء هذه المشاركة؟",
         "revoke": "ألغِ المشاركة",
         "share": "مشاركة",
         "shared": "شُوركت في {date}",
@@ -3164,6 +3168,9 @@
         "deleteNow": "احذف الآن",
         "deleting": "جارٍ الحذف…",
         "empty": "لا شيء هنا حاليًا.",
+        "confirmBody": "سيُحذف نهائيًا ولا يمكن استعادته.",
+        "deleteConfirmTitle": "حذف «{name}» الآن؟",
+        "emptyConfirmTitle": "إفراغ سلة المهملات؟",
         "emptyTrash": "أفرغ المهملات",
         "emptying": "جارٍ الإفراغ…",
         "itemsAutoDeleted": {
@@ -3442,7 +3449,8 @@
     "pause": "إيقاف مؤقت",
     "resume": "استئناف",
     "delete": "حذف",
-    "deleteConfirm": "حذف؟",
+    "deleteBody": "سيتوقف عن العمل ولا يمكن التراجع عن ذلك.",
+    "deleteTitle": "حذف «{name}»؟",
     "emptyTitle": "لا شيء مجدول",
     "emptyBody": "اطلب من Stella أن تذكّرك أو تراقب شيئًا أو تنفّذ شيئًا بانتظام.",
     "signedOutTitle": "سجّل الدخول لرؤية جدولك",

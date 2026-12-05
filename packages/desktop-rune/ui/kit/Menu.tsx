@@ -351,11 +351,15 @@ export type PopoverProps = {
   id: string;
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  trigger: (t: MenuTrigger) => ReactNode;
+  /** Draws the control that opens it; leave it out with `anchorTo`. */
+  trigger?: (t: MenuTrigger) => ReactNode;
+  /** Hang the popover from an element that already exists (a menu row) instead of a trigger of its own. */
+  anchorTo?: string;
   side?: Side;
   align?: Align;
   sideOffset?: number;
   width?: number;
+  maxH?: number;
   padded?: boolean;
   /** The panel's inner padding when neither default fits (overrides `padded`). */
   pad?: number;
@@ -365,8 +369,8 @@ export type PopoverProps = {
 };
 
 /** desktop-ui's `Popover`: an anchored overlay-surface panel (200–320pt, or `width`), `padded` = `Popover.Body`. */
-export function Popover({ id, open, onOpenChange, trigger, side = "bottom", align = "center", sideOffset = 4, width, padded = true, pad, label, children }: PopoverProps) {
-  const triggerId = `${id}-trigger`;
+export function Popover({ id, open, onOpenChange, trigger, anchorTo, side = "bottom", align = "center", sideOffset = 4, width, maxH, padded = true, pad, label, children }: PopoverProps) {
+  const triggerId = anchorTo ?? `${id}-trigger`;
   const onOpenChangeRef = useRef(onOpenChange);
   onOpenChangeRef.current = onOpenChange;
   const openRef = useRef(open);
@@ -378,11 +382,11 @@ export function Popover({ id, open, onOpenChange, trigger, side = "bottom", alig
   useMenuTriggerPress(triggerId, openPopover);
   return (
     <>
-      {trigger({ id: triggerId, open, toggle })}
+      {trigger?.({ id: triggerId, open, toggle })}
       {open ? (
         <MenuClose.Provider value={close}>
           <AppModeScope>
-            <PopoverGlass id={id} triggerId={triggerId} side={side} align={align} sideOffset={sideOffset} width={width} padded={padded} pad={pad} label={label} close={close}>
+            <PopoverGlass id={id} triggerId={triggerId} side={side} align={align} sideOffset={sideOffset} width={width} maxH={maxH} padded={padded} pad={pad} label={label} close={close}>
               {children}
             </PopoverGlass>
           </AppModeScope>
@@ -392,7 +396,7 @@ export function Popover({ id, open, onOpenChange, trigger, side = "bottom", alig
   );
 }
 
-function PopoverGlass({ id, triggerId, side, align, sideOffset, width, padded, pad, label, close, children }: { id: string; triggerId: string; side: Side; align: Align; sideOffset: number; width?: number; padded: boolean; pad?: number; label?: string; close: () => void; children: ReactNode }) {
+function PopoverGlass({ id, triggerId, side, align, sideOffset, width, maxH, padded, pad, label, close, children }: { id: string; triggerId: string; side: Side; align: Align; sideOffset: number; width?: number; maxH?: number; padded: boolean; pad?: number; label?: string; close: () => void; children: ReactNode }) {
   const g = menuGlass(useTokens());
   return (
     <Surface slot="popover" as="col"
@@ -406,6 +410,7 @@ function PopoverGlass({ id, triggerId, side, align, sideOffset, width, padded, p
       w={width}
       minW={width ?? 200}
       maxW={width ?? 320}
+      maxH={maxH}
       radius={POPOVER_GLASS_RADIUS}
       border={g.border}
       fx={g.morph}

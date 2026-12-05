@@ -2923,6 +2923,8 @@
       "addAccount": "Lägg till ett konto till",
       "setPrimary": "Ange som primärt",
       "primary": "Primärt",
+      "removeAccountBody": "Stella slutar använda det här kontot för {connector}.",
+      "removeAccountTitle": "Ta bort {account}?",
       "removeAccount": "Ta bort"
     },
     "display": {
@@ -2993,6 +2995,8 @@
         "publicLink": "Publik canvaslänk",
         "publishFailed": "Det gick inte att publicera den här canvasen. Försök igen.",
         "publishing": "Publicerar canvas…",
+        "revokeConfirmBody": "Länken slutar fungera för alla som har den.",
+        "revokeConfirmTitle": "Återkalla delningen?",
         "revoke": "Återkalla delning",
         "share": "Dela",
         "shared": "Delad {date}",
@@ -3104,6 +3108,9 @@
         "deleteNow": "Radera nu",
         "deleting": "Raderar…",
         "empty": "Inget här just nu.",
+        "confirmBody": "Det raderas för gott och kan inte återställas.",
+        "deleteConfirmTitle": "Ta bort ”{name}” nu?",
+        "emptyConfirmTitle": "Tömma papperskorgen?",
         "emptyTrash": "Töm papperskorgen",
         "emptying": "Tömmer…",
         "itemsAutoDeleted": {
@@ -3370,7 +3377,8 @@
     "pause": "Pausa",
     "resume": "Återuppta",
     "delete": "Ta bort",
-    "deleteConfirm": "Ta bort?",
+    "deleteBody": "Den slutar köras och det går inte att ångra.",
+    "deleteTitle": "Ta bort ”{name}”?",
     "emptyTitle": "Inget schemalagt",
     "emptyBody": "Be Stella att påminna dig, hålla koll på något eller göra något regelbundet.",
     "signedOutTitle": "Logga in för att se ditt schema",

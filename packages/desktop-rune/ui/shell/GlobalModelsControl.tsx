@@ -23,11 +23,10 @@ import { useModelDestination } from "@/features/execution-placement/use-model-de
 import { getDeviceIdOrNull } from "@/platform/desktop/device";
 import { useUiState } from "@/context/ui-state";
 import { useT } from "@/shared/i18n";
-import { PopoverHeader, Button, IconButton, Switch, type IconData } from "../kit";
+import { BrandIcon, PopoverHeader, Button, IconButton, Switch, type IconData } from "../kit";
 import { useMenuTriggerPress } from "../kit/menu-switch";
 import { fontSize, look, useTokens } from "../theme";
 import { lazyScreen, useLazyReady } from "../kit/lazy";
-import { BrandIcon } from "../kit/compat";
 import { Panel } from "./topbar/chrome";
 import { ExecutionTargetFooter } from "./GlobalExecutionTargetControl";
 import { useViewport } from "../kit/viewport";

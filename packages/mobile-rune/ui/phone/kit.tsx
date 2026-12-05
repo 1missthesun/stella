@@ -463,6 +463,8 @@ const WORD_SIZES = {
   md: { text: rt(fontSize.xl, 600, -0.3), gap: 22 },
 } as const;
 const WORD_DOT = 5;
+/** Spread words never sit closer than this; past it the row scrolls sideways. */
+const WORD_SPREAD_MIN_GAP = 10;
 
 /**
  * The phone's word picker: the choices as words, the chosen one at full strength with a small
@@ -477,6 +479,7 @@ export function WordPicker<T extends string>({
   value,
   onChange,
   spread = false,
+  bleed = 0,
   size = "md",
   role = "radiogroup",
 }: {
@@ -486,14 +489,34 @@ export function WordPicker<T extends string>({
   value: T | null;
   onChange: (next: T) => void;
   spread?: boolean;
+  /** Spread only: how far the sideways scroll reaches past the row into its container's padding. */
+  bleed?: number;
   size?: "sm" | "md";
   /** `tablist` when the words switch what's shown below (a filter); `radiogroup` when they pick a value. */
   role?: "radiogroup" | "tablist";
 }) {
   const c = useRn();
   const s = WORD_SIZES[size];
-  return (
-    <row id={id} role={role} label={label} w={spread ? "full" : undefined} justify={spread ? "between" : undefined} gap={spread ? 0 : s.gap} align="center" shrink={false}>
+  // Spread: the words share the row's width while they fit; when they don't (long words in German
+  // on a narrow phone) they keep their spacing and the row scrolls sideways instead of running off.
+  // Once they overflow they go back to the normal word gap, so the last word clearly peeks out.
+  const [spreadW, setSpreadW] = useState(0);
+  const [measured, setMeasured] = useState<{ w: number; gap: number } | null>(null);
+  const gaps = Math.max(0, options.length - 1);
+  const overflows = spread && spreadW > 0 && measured != null && measured.w - gaps * (measured.gap - WORD_SPREAD_MIN_GAP) > spreadW + 0.5;
+  const gap = spread && !overflows ? WORD_SPREAD_MIN_GAP : s.gap;
+  const words = (
+    <row
+      id={id}
+      role={role}
+      label={label}
+      minW={spread && spreadW > 0 ? spreadW : undefined}
+      justify={spread ? "between" : undefined}
+      gap={gap}
+      align="center"
+      shrink={false}
+      onSize={spread ? (r) => setMeasured((m) => (m && m.gap === gap && Math.abs(m.w - r.w) < 0.5 ? m : { w: r.w, gap })) : undefined}
+    >
       {options.map((o) => {
         const on = o.value === value;
         return (
@@ -523,6 +546,15 @@ export function WordPicker<T extends string>({
         );
       })}
     </row>
+  );
+  if (!spread) return words;
+  return (
+    <col w="full" shrink={false} onSize={(r) => setSpreadW((w) => (Math.abs(w - r.w) < 0.5 ? w : r.w))}>
+      <row id={`${id}-scroll`} w={spreadW > 0 ? spreadW + 2 * bleed : "full"} mx={-bleed} pl={bleed} scrollX shrink={false}>
+        {words}
+        {bleed > 0 ? <box w={bleed} shrink={false} /> : null}
+      </row>
+    </col>
   );
 }
 // ── Fields ──────────────────────────────────────────────────────────────────────────────────────

@@ -78,10 +78,13 @@ export function rowEnter(index: number, baseMs: number): Loop {
   };
 }
 
+/** A card's inner padding. */
+export const CARD_PAD = 18;
+
 export function Card({ children, gap = 14 }: { children: ReactNode; gap?: number }) {
   const c = useOnboardingColors();
   return (
-    <col w="full" fill={c.surface} border={c.border} borderWidth={0.5} radius={radius["4xl"]} pad={18} gap={gap} shadows={[{ x: 0, y: 10, blur: 24, color: alpha("#000000", 0.07) }]} layout={SPRING_LAYOUT}>
+    <col w="full" fill={c.surface} border={c.border} borderWidth={0.5} radius={radius["4xl"]} pad={CARD_PAD} gap={gap} shadows={[{ x: 0, y: 10, blur: 24, color: alpha("#000000", 0.07) }]} layout={SPRING_LAYOUT}>
       {children}
     </col>
   );

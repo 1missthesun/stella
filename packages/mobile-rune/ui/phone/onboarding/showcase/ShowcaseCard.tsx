@@ -4,7 +4,7 @@ import { Icon, Icons } from "../../../../../desktop-rune/ui/kit";
 import { alpha } from "../../../../../desktop-rune/ui/theme";
 import { glyph } from "../../icons";
 import { Button, haptic, WordPicker } from "../../kit";
-import { Actions, Card, CARD_TEXT, SettledCard, useOnboardingColors } from "../card";
+import { Actions, Card, CARD_PAD, CARD_TEXT, SettledCard, useOnboardingColors } from "../card";
 import { useAppVisible } from "../use-app-visible";
 import { AUTO_ADVANCE_HOLD_MS, CHAPTERS, chapterKey, chapterStartAt, type ChapterSpec } from "./chapters";
 import { MiniAssistantBubble, MiniComposer, MiniConfirm, MiniReceipt, MiniUserBubble, MiniWorking, SOFT } from "./MiniChat";
@@ -133,6 +133,7 @@ export function ShowcaseCard({ active, answered, onScreen, onContinue }: { activ
         role="tablist"
         size="sm"
         spread
+        bleed={CARD_PAD}
         label={t("mobile.onboarding.showcase.tablist")}
         options={CHAPTERS.map((spec) => ({ value: spec.id, label: t(chapterKey(spec.id, "word")) }))}
         value={CHAPTERS[chapterIndex]?.id ?? null}

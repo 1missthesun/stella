@@ -5,6 +5,7 @@ import { readBackendAccountEpoch, readBackendAccountSubject } from "@/platform/b
 import { useBackendAccountEpoch, useBackendView } from "@/platform/backend/use-backend-view";
 import { forgetArtifactFileEntry, useFileEntries } from "@/features/workspace-display/files-index";
 import { openDisplayPayloadTab } from "@/features/workspace-display/open-payload";
+import { openInList } from "@/shell/workspace-stage/viewer-siblings";
 import { deleteFromDrive, driveFilePath, driveFolderPath } from "@/features/cloud/drive-trash";
 import { removeCanvasHtmlItem } from "@/shell/display/canvas-tab/canvas-items";
 import { removeGeneratedMediaItem } from "@/shell/display/payload-to-tab-spec";
@@ -91,12 +92,19 @@ const forget = (row: FileRow) => {
   else forgetArtifactFileEntry(entry.id);
 };
 
+/** The files as the list shows them now (its folder, filter, search and order): a file opened from it has the others as its neighbours in the viewer. */
+let shownRows: readonly FileRow[] = [];
+
 const open = (row: FileRow) => {
   if (row.view) {
     openIndexedView(row.view).catch(() => showToast(translateNow("app.apps.viewOpenFailed")));
     return;
   }
-  if (row.payload) openDisplayPayloadTab(row.payload);
+  if (!row.payload) return;
+  const files = shownRows.flatMap((shown) => (shown.payload ? [{ payload: shown.payload, title: shown.title, createdAt: shown.createdAt, row: shown }] : []));
+  const index = files.findIndex((file) => file.row.key === row.key);
+  if (index === -1) openDisplayPayloadTab(row.payload);
+  else openInList(files, index);
 };
 
 const fileMenuFor = (row: FileRow, driveWritable: boolean, onDeleteDrive: (row: FileRow) => void) =>
@@ -501,6 +509,15 @@ export function FilesPage({ active, bottom }: { active: boolean; bottom: number 
     if (sortOrder === "name") return filtered.sort((a, b) => a.title.localeCompare(b.title, undefined, { sensitivity: "base" }));
     return filtered.sort((a, b) => b.createdAt - a.createdAt);
   }, [activeType, folder, landing, needle, rows, sortOrder, sourceFilter]);
+  useEffect(() => {
+    shownRows = shown;
+  }, [shown]);
+  useEffect(
+    () => () => {
+      shownRows = [];
+    },
+    [],
+  );
 
   const folders = useMemo(
     () =>

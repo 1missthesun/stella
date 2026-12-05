@@ -15,6 +15,36 @@ pub fn rune_key(n: u32, p: &Props) -> String {
     p.id.clone().unwrap_or_else(|| format!("n{n}"))
 }
 
+/// The phone's scroll handoff (`mobile/handoff.rs`) reads these off the elements under a finger.
+/// Each names its own element's Rune key, since a hit reads the nearest value of a type at or
+/// above it: only the element whose key it names carries it itself.
+///
+/// `scrollHandoff`: element `node` hears the drags handed to it on its `drag` handler.
+pub struct HandoffTarget {
+    pub key: String,
+    pub node: u32,
+}
+
+/// A scroll viewport, with where it last reported it was scrolled to: `[x, y, max_x, max_y]`
+/// as `f32` bits (NaN until its first report).
+pub struct ScrollAt {
+    pub key: String,
+    pub x: bool,
+    pub y: bool,
+    pub at: std::sync::Arc<[std::sync::atomic::AtomicU32; 4]>,
+}
+
+impl ScrollAt {
+    pub fn get(&self) -> [f32; 4] {
+        std::array::from_fn(|i| f32::from_bits(self.at[i].load(std::sync::atomic::Ordering::Relaxed)))
+    }
+}
+
+/// An element that takes its own drags (`onDrag`): a finger on it stays Rune's.
+pub struct OwnDrag {
+    pub key: String,
+}
+
 thread_local! {
     /// Building an element painted over a webview: its painting descendants mark where they draw.
     static OVER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -638,14 +668,19 @@ pub fn handlers(mut e: El, n: u32, p: &Props, is_input: bool) -> El {
                     crate::windows::stage_close_drag(d.phase, d.dx, d.dy, d.cancelled())
                 })
             }
-            "drag" => e.on_drag(move |_s: &mut Win, d: &mut rune::Drag, tx: &mut Tx| {
-                let phase = match d.phase {
-                    rune::Phase::Down => "start",
-                    rune::Phase::Move => "move",
-                    rune::Phase::Up => "end",
-                };
-                element_event(n, "drag", json!({ "phase": phase, "dx": d.dx, "dy": d.dy, "x": d.x, "y": d.y }), Some(tx))
-            }),
+            "drag" if p.scroll_handoff => e.data(HandoffTarget { key: rune_key(n, p), node: n }),
+            "drag" => {
+                #[cfg(any(target_os = "ios", target_os = "android"))]
+                let e = e.data(OwnDrag { key: rune_key(n, p) });
+                e.on_drag(move |_s: &mut Win, d: &mut rune::Drag, tx: &mut Tx| {
+                    let phase = match d.phase {
+                        rune::Phase::Down => "start",
+                        rune::Phase::Move => "move",
+                        rune::Phase::Up => "end",
+                    };
+                    element_event(n, "drag", json!({ "phase": phase, "dx": d.dx, "dy": d.dy, "x": d.x, "y": d.y }), Some(tx))
+                })
+            }
             _ => e,
         };
     }
@@ -662,7 +697,17 @@ pub fn handlers(mut e: El, n: u32, p: &Props, is_input: bool) -> El {
         let key = rune_key(n, p);
         let last = std::cell::Cell::new([f32::NAN; 4]);
         let follow = p.stick_bottom;
+        #[cfg(any(target_os = "ios", target_os = "android"))]
+        let at = {
+            let at: std::sync::Arc<[std::sync::atomic::AtomicU32; 4]> = std::sync::Arc::new(std::array::from_fn(|_| std::sync::atomic::AtomicU32::new(f32::NAN.to_bits())));
+            e = e.data(ScrollAt { key: key.clone(), x: p.scroll_x, y: p.scroll_y, at: at.clone() });
+            at
+        };
         e = e.on_scroll_offset(move |pos: rune::ScrollPos| {
+            #[cfg(any(target_os = "ios", target_os = "android"))]
+            for (cell, v) in at.iter().zip([pos.offset[0], pos.offset[1], pos.max[0], pos.max[1]]) {
+                cell.store(v.to_bits(), std::sync::atomic::Ordering::Relaxed);
+            }
             crate::scroll_indicator::scrolled(&key, &pos, follow);
             let now = [pos.offset[0], pos.offset[1], pos.max[0], pos.max[1]];
             if now == last.get() {

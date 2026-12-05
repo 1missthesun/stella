@@ -46,10 +46,19 @@ const FLICK_SPEED = 420;
 const VELOCITY_WINDOW_MS = 100;
 const STALE_MS = 40;
 
-/** The kinds a sideways drag pages: they neither scroll nor take touches of their own (a page, a View, a PDF). */
+/** The kinds a sideways drag pages that don't scroll: their drags (or the ones the picture or player hands over) are the pager's. */
 const PAGEABLE: ReadonlySet<DisplayTab["kind"]> = new Set(["image", "video", "audio", "model3d", "download"]);
+/**
+ * The kinds that scroll in the engine: their scroll views keep the drags they use and hand the
+ * pager the rest (`scrollHandoff`): sideways where they can't scroll that way (a zoomed PDF pans to
+ * its edge first), down while at their top. Office files draw in a web view, whose touches are its
+ * page's, so the handoff only reaches them where Stella draws them itself (a CSV's table).
+ * A page or a View takes its own touches and doesn't page.
+ */
+const HANDS_OFF: ReadonlySet<DisplayTab["kind"]> = new Set(["pdf", "markdown", "text", "office-document", "office-spreadsheet", "office-slides"]);
 
-export const pagesSideways = (kind: DisplayTab["kind"] | undefined): boolean => Boolean(kind && PAGEABLE.has(kind));
+export const pagesSideways = (kind: DisplayTab["kind"] | undefined): boolean => Boolean(kind && (PAGEABLE.has(kind) || HANDS_OFF.has(kind)));
+const handsOff = (kind: DisplayTab["kind"] | undefined): boolean => Boolean(kind && HANDS_OFF.has(kind));
 
 /** UIScrollView's rubber band: the further past the end, the less it follows. */
 const rubberBand = (d: number, w: number): number => {
@@ -305,7 +314,7 @@ function usePhoneViewerPager({
   const pull = dismissing ? 1 : height > 0 ? Math.min(1, Math.max(0, pullY) / (height * 0.5)) : 0;
   /** While the page is pulled, springs back from a pull or goes: what is under the viewer must stay drawn. */
   const uncovered = pullY !== 0 || dismissing || pullReturning;
-  return { pager: pageable ? pager : null, currentId, index, previous, next, offset, pullY, pull, dismissing, uncovered, live, settling, page, onFrame, pageable };
+  return { pager: pageable ? pager : null, handoff: pageable && handsOff(kind), currentId, index, previous, next, offset, pullY, pull, dismissing, uncovered, live, settling, page, onFrame, pageable };
 }
 
 /** The page beside, drawn from its file the way its body will draw it. */
@@ -374,7 +383,7 @@ export function PhoneViewerPager({
   onPulled: (pulled: { away: boolean; uncovered: boolean }) => void;
 }) {
   const state = usePhoneViewerPager({ shownId, kind, siblings, onPaged, onDismiss });
-  const { currentId, index, previous, next, offset, pullY, pull, dismissing, uncovered, live, settling, page, pager, pageable, onFrame } = state;
+  const { currentId, index, previous, next, offset, pullY, pull, dismissing, uncovered, live, settling, page, pager, handoff, pageable, onFrame } = state;
   const away = pullY > 0 || dismissing;
   useEffect(() => onPulled({ away, uncovered }), [away, uncovered, onPulled]);
   const entryById = useMemo(() => new Map(siblings.map((entry, i) => [entry.id, { entry, i }] as const)), [siblings]);
@@ -384,8 +393,9 @@ export function PhoneViewerPager({
     if (entry && !bodyById.has(entry.id)) ids.push(entry.id);
   }
   return (
-    // A sideways drag here (or handed over by the picture or player inside) pages between files; a pull down closes.
-    <col id="file-viewer-docked-body" grow={1} minW={0} minH={0} w="full" h="full" clip={0} onSize={onFrame} onDrag={pager?.drag}>
+    // A sideways drag here (or handed over by the picture or player inside, or by a document's
+    // scroll views where they don't scroll) pages between files; a pull down closes.
+    <col id="file-viewer-docked-body" grow={1} minW={0} minH={0} w="full" h="full" clip={0} onSize={onFrame} onDrag={pager?.drag} scrollHandoff={handoff}>
       <box
         absolute={{ left: 0, top: 0, right: 0, bottom: 0 }}
         fill={background}

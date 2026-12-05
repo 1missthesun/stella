@@ -70,6 +70,8 @@ mod a11y;
 mod commands;
 #[path = "mobile/control.rs"]
 mod control;
+#[path = "mobile/handoff.rs"]
+mod handoff;
 #[path = "mobile/input.rs"]
 mod input;
 #[path = "mobile/native.rs"]

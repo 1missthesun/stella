@@ -394,7 +394,8 @@ pub extern "C" fn sme_touch(h: *mut Host, id: u64, phase: u32, x: f32, y: f32, t
             2 => TouchPhase::Ended,
             _ => TouchPhase::Cancelled,
         };
-        h.host.runtime_mut().touch(id, phase, x, y, time);
+        // Through the scroll handoff, which gives the file viewer's pager what its documents don't scroll.
+        crate::handoff::touch(h.host.runtime_mut(), id, phase, x, y, time);
     }
 }
 

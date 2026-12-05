@@ -748,6 +748,10 @@ pub struct Props {
     /// `"open"` on an `edgeDrag` element, `"close"` on a `drag` one: the finger drives the
     /// phone's drawer stage in the engine, and TS hears only where it settles.
     pub stage_drag: Option<String>,
+    /// On the phone, with `drag`: Rune never gives this element a drag itself; the touches the
+    /// scroll views inside it don't use (sideways where they can't scroll that way, down while
+    /// they're at their top) are handed to it (`mobile/handoff.rs`). The file viewer's pager.
+    pub scroll_handoff: bool,
     pub enter: Option<PresenceP>,
     pub exit: Option<PresenceP>,
     #[serde(rename = "loop")]

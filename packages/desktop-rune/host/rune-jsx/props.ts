@@ -218,6 +218,12 @@ export type BoxProps = {
   stage?: { x?: [number, number][]; y?: [number, number][]; scale?: [number, number][]; opacity?: [number, number][]; rotate?: [number, number][]; radius?: [number, number][]; /** `backdropBlur`'s sigma (points). */ blur?: [number, number][]; /** Scales the fill's alpha. */ tint?: [number, number][]; signed?: boolean; hideAbove?: number };
   /** `"open"` with `edgeDrag`, `"close"` with `onDrag`: the finger drives the phone's drawer stage in the engine instead of the handler, which hears nothing. */
   stageDrag?: "open" | "close";
+  /**
+   * With `onDrag`, on the phone: the engine never gives this element a drag itself; it hears the
+   * drags the scroll views inside it don't use (sideways where they can't scroll that way, down
+   * while they're at their top). The file viewer's pager. No effect on desktops.
+   */
+  scrollHandoff?: boolean;
   enter?: Presence; exit?: Presence;
   loop?: Loop;
   /** Changes inside land at once (search results). */

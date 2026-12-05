@@ -152,6 +152,15 @@ type CapabilityCacheEntry = {
 const capabilityCache = new Map<string, CapabilityCacheEntry>();
 const inFlightExchanges = new Map<string, Promise<CapabilityCacheEntry>>();
 
+/**
+ * Drops every cached grant, so the next managed request gets one for the account as it is now. A
+ * grant carries the plan it was minted on and stays valid for up to an hour, so after an upgrade
+ * the gateway would keep routing on the old plan.
+ */
+export const forgetGatewaySessionCapabilities = (): void => {
+  capabilityCache.clear();
+};
+
 export const decodeJwtPayload = (
   token: string,
 ): Record<string, unknown> | null => {

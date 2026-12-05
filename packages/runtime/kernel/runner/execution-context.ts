@@ -14,6 +14,7 @@ import { getImageGenerationPreferences } from "@stella/node-shared/preferences/l
 import { hasAccessibleLocalLlmApiKey } from "../storage/local-llm-credential-access.js";
 import { DEVICES_PATH, type DeviceDestination } from "@stella/contracts/turn-plane/placement";
 import { EMOTES_PATH, emoteAccessOf, readEmoteList, type EmoteAccess, type EmoteList } from "@stella/contracts/emotes";
+import { forgetGatewaySessionCapabilities } from "../gateway-session.js";
 
 const MAX_CATALOG_BYTES = 128 * 1024;
 const FALLBACK_READ_TIMEOUT_MS = 1_000;
@@ -21,7 +22,12 @@ const FALLBACK_READ_TIMEOUT_MS = 1_000;
 type HeldView<T> = { client: BackendClient; value?: T; failed: boolean; stop(): void };
 const heldViews = new Map<string, HeldView<unknown>>();
 
-const holdView = <K extends ViewName>(client: BackendClient, view: K, args: ViewArgs<K>): HeldView<ViewResult<K>> => {
+const holdView = <K extends ViewName>(
+  client: BackendClient,
+  view: K,
+  args: ViewArgs<K>,
+  onChange?: (value: ViewResult<K>, before: ViewResult<K> | undefined) => void,
+): HeldView<ViewResult<K>> => {
   const existing = heldViews.get(view) as HeldView<ViewResult<K>> | undefined;
   if (existing?.client === client) return existing;
   existing?.stop();
@@ -31,8 +37,10 @@ const holdView = <K extends ViewName>(client: BackendClient, view: K, args: View
     view,
     args,
     (value) => {
+      const before = held.value;
       held.value = value;
       held.failed = false;
+      onChange?.(value, before);
     },
     () => {
       held.failed = true;
@@ -78,7 +86,10 @@ const readMediaPlan = async (
   client: BackendClient | null,
 ): Promise<MediaAccess["stella"] | null> => {
   if (!client) return null;
-  const held = holdView(client, "billing.status", {});
+  // A new plan (an upgrade, a downgrade) needs a new gateway grant before the next request.
+  const held = holdView(client, "billing.status", {}, (now, before) => {
+    if (before && before.plan !== now.plan) forgetGatewaySessionCapabilities();
+  });
   if (held.value) {
     if (!held.value.authenticated) return null;
     return held.value.isAnonymous ? "sign_in" : mediaAccessForAudience(held.value.plan);

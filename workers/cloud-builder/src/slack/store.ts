@@ -367,6 +367,30 @@ export const cacheMessage = async (
   await d1(env).batch(statements);
 };
 
+// Slack edits and deletions reach the cached copy, so a later turn's context never quotes text its author
+// changed or took back. Only rows already cached are touched.
+export const reviseCachedMessage = async (
+  env: Cloudflare.Env,
+  teamId: string,
+  channelId: string,
+  ts: string,
+  revised: { text: string; files: Array<{ name: string }> } | null,
+): Promise<void> => {
+  const db = d1(env);
+  await (revised
+    ? db
+        .prepare("UPDATE slack_messages SET text = ?, files_json = ? WHERE team_id = ? AND channel_id = ? AND ts = ?")
+        .bind(
+          revised.text.slice(0, 8_000),
+          revised.files.length ? JSON.stringify(revised.files.slice(0, 10)) : null,
+          teamId,
+          channelId,
+          ts,
+        )
+    : db.prepare("DELETE FROM slack_messages WHERE team_id = ? AND channel_id = ? AND ts = ?").bind(teamId, channelId, ts)
+  ).run();
+};
+
 const toCached = (row: {
   ts: string;
   thread_ts: string | null;

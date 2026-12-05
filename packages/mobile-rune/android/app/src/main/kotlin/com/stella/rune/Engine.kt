@@ -76,6 +76,23 @@ object Engine {
   @JvmStatic external fun nativeWebEvent(node: Int, json: ByteArray)
   /** Whether a touch at window point (x, y) is for web view `node`'s page, not what Rune draws over it. */
   @JvmStatic external fun nativeWebHit(host: Long, node: Int, x: Float, y: Float): Boolean
+  /**
+   * `<video>` node [node]'s next picture (Videos.kt's frame thread): a decoded YUV 4:2:0 image's
+   * planes as the decoder laid them out (direct buffers), its visible rect, the track's rotation
+   * (degrees clockwise) and colour.
+   */
+  @JvmStatic external fun nativeVideoFrame(
+    node: Int,
+    y: java.nio.ByteBuffer, yRow: Int,
+    u: java.nio.ByteBuffer, uRow: Int, uPixel: Int,
+    v: java.nio.ByteBuffer, vRow: Int, vPixel: Int,
+    left: Int, top: Int, width: Int, height: Int,
+    rotation: Int, bt601: Boolean, fullRange: Boolean,
+  )
+  /** `<video>` node [node]'s still (its first frame, before a decoder runs): RGBA rows of [stride] bytes in a direct buffer. */
+  @JvmStatic external fun nativeVideoStill(node: Int, rgba: java.nio.ByteBuffer, width: Int, height: Int, stride: Int)
+  /** `<video>` node [node]'s player went (or its clip moved to another node): its picture goes. */
+  @JvmStatic external fun nativeVideoClear(node: Int)
   @JvmStatic external fun nativeTraceStart()
   @JvmStatic external fun nativeTraceStop(): ByteArray
   @JvmStatic external fun nativeAccount(host: Long): ByteArray

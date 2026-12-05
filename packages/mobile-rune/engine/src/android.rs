@@ -415,3 +415,70 @@ pub extern "system" fn Java_com_stella_rune_Engine_nativeAccount<'l>(env: JNIEnv
 
 // winit's NativeActivity glue (linked in through Rune) names an `android_main` entry, which Rune
 // itself defines (rune/src/platform/android.rs); the app has its own Activity, so it never runs.
+
+/// A direct buffer's memory, or None.
+fn direct(env: &JNIEnv, b: &JByteBuffer) -> Option<(*const u8, usize)> {
+    let (Ok(ptr), Ok(len)) = (env.get_direct_buffer_address(b), env.get_direct_buffer_capacity(b)) else { return None };
+    (!ptr.is_null()).then_some((ptr as *const u8, len))
+}
+
+/// `<video>` node `node`'s next picture (Videos.kt, on its frame thread): a decoded YUV 4:2:0
+/// image's planes as the decoder laid them out, its visible rect, the track's rotation and colour.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub extern "system" fn Java_com_stella_rune_Engine_nativeVideoFrame(
+    env: JNIEnv,
+    _class: JClass,
+    node: jint,
+    y: JByteBuffer,
+    y_row: jint,
+    u: JByteBuffer,
+    u_row: jint,
+    u_pixel: jint,
+    v: JByteBuffer,
+    v_row: jint,
+    v_pixel: jint,
+    left: jint,
+    top: jint,
+    width: jint,
+    height: jint,
+    rotation: jint,
+    bt601: jboolean,
+    full: jboolean,
+) {
+    let (Some(yb), Some(ub), Some(vb)) = (direct(&env, &y), direct(&env, &u), direct(&env, &v)) else { return };
+    let plane = |(ptr, len): (*const u8, usize), row: jint, pixel: jint| crate::video::Plane { ptr, len, row: row.max(0) as usize, pixel: pixel.max(1) as usize };
+    let n = |v: jint| v.max(0) as usize;
+    let r = crate::video::frame(
+        node as u32,
+        &plane(yb, y_row, 1),
+        &plane(ub, u_row, u_pixel),
+        &plane(vb, v_row, v_pixel),
+        n(left),
+        n(top),
+        n(width),
+        n(height),
+        rotation,
+        crate::video::Yuv { bt601: bt601 != 0, full: full != 0 },
+    );
+    if let Err(e) = r {
+        eprintln!("stella-engine: video frame: {e}");
+    }
+}
+
+/// `<video>` node `node`'s still (its first frame, before a player runs): RGBA rows of `stride` bytes.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_stella_rune_Engine_nativeVideoStill(env: JNIEnv, _class: JClass, node: jint, rgba: JByteBuffer, width: jint, height: jint, stride: jint) {
+    let Some((ptr, len)) = direct(&env, &rgba) else { return };
+    // SAFETY: the direct buffer is live for this call and `len` long.
+    let bytes = unsafe { std::slice::from_raw_parts(ptr, len) };
+    if let Err(e) = crate::video::still(node as u32, bytes, width.max(0) as usize, height.max(0) as usize, stride.max(0) as usize) {
+        eprintln!("stella-engine: video still: {e}");
+    }
+}
+
+/// `<video>` node `node`'s player is gone (or the clip moved to another node): its picture goes.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_stella_rune_Engine_nativeVideoClear(_env: JNIEnv, _class: JClass, node: jint) {
+    crate::video::clear(node as u32);
+}

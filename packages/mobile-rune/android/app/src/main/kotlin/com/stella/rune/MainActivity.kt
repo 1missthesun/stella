@@ -235,6 +235,8 @@ object App : Engine.Callbacks {
     if (on == visible) return
     visible = on
     visibilityEpoch += 1
+    // A video doesn't play on behind the app (sound does: Playback.kt).
+    if (!on) Videos.appLeft()
     js?.deliver(JSONObject().put("t", "app.visible").put("visible", on).toString())
     Ota.setOnScreen(on)
   }
@@ -307,7 +309,7 @@ object App : Engine.Callbacks {
    * unsupported, so its caller moves on instead of waiting.
    */
   fun command(m: JSONObject) {
-    if (Push.handle(m) || Mic.handle(m) || VoicePeer.handle(m) || WebSession.handle(m) || Pickers.handle(m) || Menus.handle(m) || Scanner.handle(m) || VideoPoster.handle(m) || PdfPages.handle(m) || FileThumbs.handle(m) || Playback.handle(m)) return
+    if (Push.handle(m) || Mic.handle(m) || VoicePeer.handle(m) || WebSession.handle(m) || Pickers.handle(m) || Menus.handle(m) || Scanner.handle(m) || VideoPoster.handle(m) || PdfPages.handle(m) || FileThumbs.handle(m) || Playback.handle(m) || Videos.handle(m)) return
     val a = activity
     val cmd = m.optString("cmd").ifEmpty { m.optString("t") }
     when (cmd) {

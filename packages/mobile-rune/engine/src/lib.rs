@@ -85,6 +85,9 @@ mod pump;
 mod stage;
 #[path = "mobile/trace.rs"]
 mod trace;
+#[cfg(target_os = "android")]
+#[path = "mobile/video.rs"]
+mod video;
 #[path = "mobile/view_frames.rs"]
 mod view_frames;
 #[path = "mobile/windows.rs"]

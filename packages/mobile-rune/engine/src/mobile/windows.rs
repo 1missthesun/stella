@@ -404,6 +404,8 @@ fn drain() {
         crate::stage::forget(*n);
         #[cfg(any(target_os = "ios", target_os = "android"))]
         crate::webview::forget(*n);
+        #[cfg(target_os = "android")]
+        crate::video::forget(*n);
         forget_selection(*n);
     }
     for v in cmds {

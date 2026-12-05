@@ -85,8 +85,14 @@ object Playback {
     return true
   }
 
-  /** Dictation or a live call is starting. */
+  /** Dictation or a live call is starting: sound and video pause. */
   fun pauseAll() {
+    pauseAudio()
+    Videos.pauseAll()
+  }
+
+  /** A video with sound is starting (Videos.kt): every clip here pauses. */
+  fun pauseAudio() {
     for (item in items.values) if (item.player.playWhenReady) {
       item.player.pause()
       event("pause", item)
@@ -209,7 +215,7 @@ object Playback {
   }
 
   /** A recording or a live call owns the audio: a clip never plays over it. */
-  private fun blocked() = Mic.isRecording || VoicePeer.isActive
+  internal fun blocked() = Mic.isRecording || VoicePeer.isActive
 
   private fun play(item: Item) {
     if (blocked()) {
@@ -223,6 +229,7 @@ object Playback {
       other.player.pause()
       event("pause", other)
     }
+    Videos.pauseAudible()
     val p = item.player
     if (p.playbackState == Player.STATE_ENDED) p.seekTo(0)
     if (p.playbackState == Player.STATE_IDLE) p.prepare()

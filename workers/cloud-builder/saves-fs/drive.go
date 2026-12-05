@@ -396,10 +396,12 @@ func (d *driveFS) serveConn(conn net.Conn) {
 					if old != nil && old != link {
 						old.fail()
 					}
-					// A new turn sees the Drive as it is now.
+					// A new turn sees the Drive as it is now, and has read none of it yet: a rewrite of a file only an earlier
+					// turn read is saved beside it (its staged edits keep their own bases in the journal).
 					d.mu.Lock()
 					d.lists = map[string]*driveListing{}
 					d.urls = map[string]located{}
+					d.read = map[string]int64{}
 					d.retireRemovedDirsLocked()
 					d.mu.Unlock()
 					link.send(map[string]any{"t": "attached"})

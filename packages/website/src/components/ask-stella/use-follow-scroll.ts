@@ -42,7 +42,7 @@ export type FollowScroll = {
 export function useFollowScroll(scroller: RefObject<HTMLElement | null>, content: RefObject<HTMLElement | null>): FollowScroll {
   const follow = useRef(true);
   const [showJump, setShowJump] = useState(false);
-  const api = useRef<{ glide: () => void; snap: () => void } | null>(null);
+  const api = useRef<{ glide: () => void; snap: () => void; noteSend: () => void } | null>(null);
 
   useEffect(() => {
     const el = scroller.current;
@@ -107,7 +107,12 @@ export function useFollowScroll(scroller: RefObject<HTMLElement | null>, content
       if (end - el.scrollTop > reach) setTop(end - reach);
       if (!frame) frame = requestAnimationFrame(step);
     };
-    api.current = { glide, snap };
+    const noteSend = () => {
+      // desktop-rune `shouldFollowSend`: near the end, or following the end (it may trail a reply still gliding in).
+      const distance = max() - el.scrollTop;
+      if (distance <= NEAR_END_PX || (follow.current && distance <= 300)) follow.current = true;
+    };
+    api.current = { glide, snap, noteSend };
 
     // Growth at the end, or the viewport resizing: once per frame, right before paint.
     const ro = new ResizeObserver(() => {
@@ -189,13 +194,7 @@ export function useFollowScroll(scroller: RefObject<HTMLElement | null>, content
     setShowJump(false);
     api.current?.glide();
   }, []);
-  const noteSend = useCallback(() => {
-    const el = scroller.current;
-    if (!el) return;
-    // desktop-rune `shouldFollowSend`: near the end, or following the end (it may trail a reply still gliding in).
-    const distance = el.scrollHeight - el.clientHeight - el.scrollTop;
-    if (distance <= NEAR_END_PX || (follow.current && distance <= 300)) follow.current = true;
-  }, [scroller]);
+  const noteSend = useCallback(() => api.current?.noteSend(), []);
   const snapToEnd = useCallback(() => {
     follow.current = true;
     api.current?.snap();

@@ -126,7 +126,7 @@ export function NativeWakeWordRow({ micEnabled }: { micEnabled: boolean }) {
     void window.desktop?.system?.setWakeWordAction?.(next).catch(() => setWakeWordAction(previous));
   }, [wakeWordAction]);
 
-  // With voice conversations off, the wake word keeps working by dictating.
+  // With voice conversations off, a wake word set to start one turns off.
   useEffect(() => {
     if (voiceVisible) return;
     let cancelled = false;
@@ -137,7 +137,7 @@ export function NativeWakeWordRow({ micEnabled }: { micEnabled: boolean }) {
         if (cancelled || !enabled) return;
         const action = await window.desktop?.system?.getWakeWordAction?.();
         if (cancelled || action === "dictate") return;
-        await window.desktop?.system?.setWakeWordAction?.("dictate");
+        await window.desktop?.system?.setWakeWordEnabled?.(false);
       })
       .catch(() => undefined);
     return () => {

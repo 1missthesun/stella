@@ -45,7 +45,7 @@ const phraseAtEnd = new RegExp(
   "iu",
 );
 /** "Hey Stella" at the start, after any hesitation ("Um, hey, Stella."). */
-const leadingWake = new RegExp(String.raw`^${SEPARATOR}*(?:(?:um+|uh+|erm?|hmm+|oh|ah|hey|hi|okay|ok)${SEPARATOR}+)*stella(?![\p{L}\p{N}])${SEPARATOR}*`, "iu");
+const leadingWake = new RegExp(String.raw`^${SEPARATOR}*(?:(?:um+|uh+|erm?|hmm+|oh|ah|hey|hi|okay|ok)${SEPARATOR}+)*stella(?![\p{L}\p{N}]|['’]\p{L})${SEPARATOR}*`, "iu");
 
 /** The transcript so far ends with the closing phrase as its own sentence. */
 export function endsWithClosingPhrase(text: string): boolean {

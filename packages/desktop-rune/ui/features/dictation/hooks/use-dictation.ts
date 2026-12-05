@@ -181,6 +181,8 @@ export const useDictation = ({
   const [sendPending, setSendPending] = useState(false);
   const warmedRef = useRef(false);
   const awaitingKeyRef = useRef(false);
+  /** Whether the last start was hands-free, so a start that waited on a transcription key resumes the same way. */
+  const startHandsFreeRef = useRef(false);
   const pendingStartRef = useRef<{ stopRequested: boolean } | null>(null);
   const armedRef = useRef<string | null>(null);
 
@@ -322,6 +324,9 @@ export const useDictation = ({
           })
         : null;
       if (handsFree) handsFreeRef.current.set(session, handsFree);
+      startHandsFreeRef.current = handsFree !== null;
+      // A hands-free send goes only with words: a failed or empty transcript must not send a leftover draft.
+      let handsFreeHeard = false;
       setError(null);
       setElapsedMs(0);
       setShowControls(source === "button" || handsFree !== null);
@@ -373,12 +378,18 @@ export const useDictation = ({
               sessionRef.current = null;
               setShowControls(false);
               setShowRecordingBar(false);
-              fireCommitIfPending();
+              if (handsFree && !handsFreeHeard) {
+                sendAfterCommitRef.current = false;
+                setSendPending(false);
+              } else {
+                fireCommitIfPending();
+              }
             }
           },
           onFinalTranscript: (transcript) => {
             const text = handsFree ? handsFreeMessage(transcript) : transcript;
             if (text) {
+              handsFreeHeard = true;
               setMessageRef.current((current) =>
                 joinTranscriptOntoBase(current, text),
               );
@@ -404,7 +415,7 @@ export const useDictation = ({
     const onKeySaved = () => {
       if (!awaitingKeyRef.current) return;
       awaitingKeyRef.current = false;
-      void start("button", crypto.randomUUID());
+      void start("button", crypto.randomUUID(), { handsFree: startHandsFreeRef.current });
     };
     window.addEventListener(DICTATION_KEY_SAVED_EVENT, onKeySaved);
     return () => window.removeEventListener(DICTATION_KEY_SAVED_EVENT, onKeySaved);

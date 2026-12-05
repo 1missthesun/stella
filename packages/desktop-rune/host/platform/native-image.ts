@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { jpegSize, pngSize } from "./encoded-image-size";
+import { icoSize, icoToPng } from "./ico-image";
 
 type Photon = typeof import("@silvia-odwyer/photon-node");
 type PhotonImage = InstanceType<Photon["PhotonImage"]>;
@@ -23,7 +24,7 @@ export class NativeImage {
 
   constructor(private bytes: Uint8Array | null, private readonly rgba?: { pixels: Uint8Array; width: number; height: number }, private readonly scaleFactor = 1) {
     if (rgba) this.size = { width: rgba.width, height: rgba.height };
-    else if (bytes) this.size = pngSize(bytes) ?? jpegSize(bytes);
+    else if (bytes) this.size = pngSize(bytes) ?? jpegSize(bytes) ?? icoSize(bytes);
   }
 
   private photonImage(): PhotonImage | null {
@@ -48,6 +49,12 @@ export class NativeImage {
   toPNG(_options?: unknown): Buffer {
     if (this.isEmpty()) return Buffer.alloc(0);
     if (this.bytes && pngSize(this.bytes)) return Buffer.from(this.bytes);
+    // An .ico (the Windows tray icon) becomes PNG without photon, once.
+    const fromIco = this.bytes ? icoToPng(this.bytes) : null;
+    if (fromIco) {
+      this.bytes = fromIco;
+      return Buffer.from(fromIco);
+    }
     const img = this.photonImage()!;
     try { return Buffer.from(img.get_bytes()); } finally { img.free(); }
   }

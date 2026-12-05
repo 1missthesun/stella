@@ -129,6 +129,7 @@
 
 .sub {
   max-width: 48ch;
+  text-wrap: balance;
   margin: clamp(16px, 2.6svh, 30px) 0 0;
   font-size: clamp(18px, 1.75vw, 28px);
   font-weight: 520;
@@ -193,12 +194,15 @@
 }
 
 @media (max-width: 700px) {
+  /* Phones: the mascot sits beside the title, so the hero is just its copy and the app preview comes up onto the first screen. */
   .hero {
     --title: 14.6vw;
-    --h: max(92svh, 640px);
+    --hero-top: 92px;
+    --h: auto;
     --cta-gap: clamp(22px, 3.4svh, 34px);
     display: flex;
     flex-direction: column;
+    padding-bottom: 36px;
   }
 
   .copy {
@@ -213,16 +217,15 @@
     font-size: 18px;
   }
 
+  .copy {
+    z-index: 2;
+  }
+
   .mascot {
-    position: relative;
-    inset: auto;
-    order: 1;
-    flex: 1 1 0;
-    min-height: 0;
-    width: auto;
-    max-width: 64vw;
-    margin: 14px auto 24px;
-    align-self: center;
+    top: calc(var(--hero-top) + var(--title) * 0.62);
+    right: 8px;
+    width: 29vw;
+    z-index: 0;
   }
 
   .cta {

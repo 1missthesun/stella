@@ -100,7 +100,7 @@ export function Opening() {
           <span className={o.titleLine}>personal</span>
           <span className={o.titleLine}>assistant.</span>
         </h1>
-        <p className={o.sub}>The best way to use your ChatGPT, Claude or Gemini plan. On your computer, in your browser and from your phone.</p>
+        <p className={o.sub}>The best way to use your ChatGPT, Claude or Gemini plan. On any device.</p>
         <div className={o.cta}>
           <DownloadButton />
           <HeroAlso href="/pricing">See pricing</HeroAlso>

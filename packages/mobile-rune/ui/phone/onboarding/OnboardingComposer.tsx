@@ -1,4 +1,3 @@
-import { useState } from "react";
 import { useT } from "@/shared/i18n";
 import { Icon } from "../../../../desktop-rune/ui/kit";
 import { useTokens, radius } from "../../../../desktop-rune/ui/theme";
@@ -9,17 +8,17 @@ import { onboardingGlyph } from "./glyphs";
 const FIELD = rt(17, 400, -0.1);
 
 /** "Or just ask me something": whatever is sent here ends the onboarding as the chat's first message. */
-export function OnboardingComposer({ disabled, onSend }: { disabled: boolean; onSend: (text: string) => void }) {
+/** `text` is held by the screen, so a draft survives the composer stepping aside for a card's field. */
+export function OnboardingComposer({ disabled, text, onText, onSend }: { disabled: boolean; text: string; onText: (text: string) => void; onSend: (text: string) => void }) {
   const t = useT();
   const tokens = useTokens();
   const m = phoneGlass(tokens);
   const off = disabledPrimary(tokens);
-  const [text, setText] = useState("");
   const ready = text.trim().length > 0 && !disabled;
   const send = () => {
     const value = text.trim();
     if (!value || disabled) return;
-    setText("");
+    onText("");
     onSend(value);
   };
 
@@ -38,7 +37,7 @@ export function OnboardingComposer({ disabled, onSend }: { disabled: boolean; on
         {...FIELD}
         color={tokens.c.textStrong}
         caretColor={tokens.c.primary}
-        onInput={setText}
+        onInput={onText}
         onSubmit={send}
       />
       <box

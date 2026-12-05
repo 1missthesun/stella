@@ -21,6 +21,7 @@ import { HelloCard } from "./cards/HelloCard";
 import { ReadyCard } from "./cards/ReadyCard";
 import { ThemeCard } from "./cards/ThemeCard";
 
+import { CardFieldFocus } from "./card";
 import { OnboardingComposer } from "./OnboardingComposer";
 import { ShowcaseCard } from "./showcase/ShowcaseCard";
 import { phoneOnboarding, type OnboardingStep } from "./state";
@@ -130,6 +131,9 @@ export function OnboardingScreen() {
   // The composer floats over the conversation, as in packages/mobile, so a card runs on under it
   // instead of stopping at a hard edge above it; the content clears it at the end.
   const [composerH, setComposerH] = useState(0);
+  // While a card's own field has focus the composer steps aside (see CardFieldFocus); its draft stays here.
+  const [cardField, setCardField] = useState(false);
+  const [draft, setDraft] = useState("");
   const followEndRef = useRef(false);
   const pendingEntryScrollRef = useRef<string | null>(null);
 
@@ -151,6 +155,12 @@ export function OnboardingScreen() {
       followEndRef.current = true;
     }
   }
+
+  const onCardField = useCallback((focused: boolean) => {
+    // The field scrolls itself into view; following the end would pull it away.
+    if (focused) followEndRef.current = false;
+    setCardField(focused);
+  }, []);
 
   const onContentSize = useCallback(() => {
     if (followEndRef.current) requestAnimationFrame(() => void rune().scroll.to(SCROLL_ID, "end", { animate: true }).catch(() => undefined));
@@ -196,44 +206,48 @@ export function OnboardingScreen() {
 
   return (
     <ViewportContext.Provider value={viewport}>
-      <col id="phone-onboarding" w="full" h="full" grow={1} minH={0}>
-        <row w="full" align="center" pt={6} pb={8} px={16}>
-          <box grow={1} basis={0} />
-          <ProgressTrack value={progress} label={t("mobile.onboarding.progressLabel", { current: String(index + 1), total: String(steps.length) })} />
-          <row grow={1} basis={0} justify="end">
-            <SkipPill label={t("mobile.onboarding.skipLabel")} text={t("mobile.onboarding.skip")} disabled={finishing} onPress={() => finish()} />
+      <CardFieldFocus.Provider value={onCardField}>
+        <col id="phone-onboarding" w="full" h="full" grow={1} minH={0}>
+          <row w="full" align="center" pt={6} pb={8} px={16}>
+            <box grow={1} basis={0} />
+            <ProgressTrack value={progress} label={t("mobile.onboarding.progressLabel", { current: String(index + 1), total: String(steps.length) })} />
+            <row grow={1} basis={0} justify="end">
+              <SkipPill label={t("mobile.onboarding.skipLabel")} text={t("mobile.onboarding.skip")} disabled={finishing} onPress={() => finish()} />
+            </row>
           </row>
-        </row>
 
-        <col id={SCROLL_ID} w="full" grow={1} minH={0} scrollY onScroll={viewport.setScroll} onSize={(size) => viewport.setHeight(size.h)}>
-          <col w="full" gap={14} px={12} pt={8} pb={composerH + 24} onLayout={viewport.setContent} onSize={onContentSize}>
-            <col w="full" onLayout={(r) => onEntryLayout(HERO_ID, r)}>
-              <Hero />
-            </col>
-            {entries.map((entry) => (
-              <col key={entry.id} w="full" onLayout={(r) => onEntryLayout(entry.id, r)}>
-                {entry.kind === "user" ? (
-                  <UserBubble text={entry.text} fresh={entry.fresh} />
-                ) : (
-                  <col w="full" gap={10}>
-                    <AssistantBubble text={proseFor(entry.step)} step={entry.step} fresh={entry.fresh} />
-                    <col w="full" loop={entry.fresh ? CARD_ENTER : undefined}>
-                      {cardFor(entry.step, entry.fresh)}
-                    </col>
-                  </col>
-                )}
+          <col id={SCROLL_ID} w="full" grow={1} minH={0} scrollY onScroll={viewport.setScroll} onSize={(size) => viewport.setHeight(size.h)}>
+            <col w="full" gap={14} px={12} pt={8} pb={(cardField ? 0 : composerH) + 24} onLayout={viewport.setContent} onSize={onContentSize}>
+              <col w="full" onLayout={(r) => onEntryLayout(HERO_ID, r)}>
+                <Hero />
               </col>
-            ))}
-            <col w="full" mt={-4}>
-              <InlineWorkingIndicator active={typing} exitImmediately={handoff} />
+              {entries.map((entry) => (
+                <col key={entry.id} w="full" onLayout={(r) => onEntryLayout(entry.id, r)}>
+                  {entry.kind === "user" ? (
+                    <UserBubble text={entry.text} fresh={entry.fresh} />
+                  ) : (
+                    <col w="full" gap={10}>
+                      <AssistantBubble text={proseFor(entry.step)} step={entry.step} fresh={entry.fresh} />
+                      <col w="full" loop={entry.fresh ? CARD_ENTER : undefined}>
+                        {cardFor(entry.step, entry.fresh)}
+                      </col>
+                    </col>
+                  )}
+                </col>
+              ))}
+              <col w="full" mt={-4}>
+                <InlineWorkingIndicator active={typing} exitImmediately={handoff} />
+              </col>
             </col>
           </col>
-        </col>
 
-        <col absolute={{ left: 0, right: 0, bottom: 0 }} px={12} pt={8} pb={8} onSize={(size) => setComposerH(size.h)}>
-          <OnboardingComposer disabled={finishing} onSend={finish} />
+          {cardField ? null : (
+            <col absolute={{ left: 0, right: 0, bottom: 0 }} px={12} pt={8} pb={8} onSize={(size) => setComposerH(size.h)}>
+              <OnboardingComposer disabled={finishing} text={draft} onText={setDraft} onSend={finish} />
+            </col>
+          )}
         </col>
-      </col>
+      </CardFieldFocus.Provider>
     </ViewportContext.Provider>
   );
 }

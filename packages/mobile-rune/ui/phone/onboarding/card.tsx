@@ -1,4 +1,4 @@
-import { useMemo, type ReactNode } from "react";
+import { createContext, useContext, useMemo, type ReactNode } from "react";
 import { Icon, type IconData } from "../../../../desktop-rune/ui/kit";
 import { alpha, fontSize, radius, useTokens } from "../../../../desktop-rune/ui/theme";
 import type { Loop } from "../../../../desktop-rune/host/rune-jsx/props";
@@ -51,6 +51,14 @@ export const CARD_TEXT = {
 } as const;
 
 export const SPRING_LAYOUT = 0.42;
+
+/**
+ * A card's text field tells the onboarding screen it has focus: while it does, the floating "ask
+ * me something" composer steps aside, so the keyboard, the field and the card's actions get the
+ * screen to themselves.
+ */
+export const CardFieldFocus = createContext<(focused: boolean) => void>(() => undefined);
+export const useCardFieldFocus = () => useContext(CardFieldFocus);
 
 
 /** A card's later rows: each fades up a little after the one before, as packages/mobile's rowEntering. */

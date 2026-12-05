@@ -11,6 +11,8 @@ mac_repo="${STELLA_IOS_MAC_REPO:-$repo_root}"
 mac_path="$HOME/.bun/bin:$system_path"
 sim_profile_source="$skill_dir/scripts/ios-sim-profile.json"
 max_booted="${STELLA_IOS_MAX_BOOTED:-4}"
+# The Rune phone app's development build (packages/mobile-rune/scripts/build-ios.sh on rune/mobile-p2p).
+rune_bundle_id="${STELLA_IOS_BUNDLE_ID:-com.stella.rune.dev}"
 
 usage() {
   cat <<'EOF'
@@ -24,7 +26,8 @@ Commands:
   devices
   boot [udid] [--except <categories>] [--stock]
                       slims the device with simslim (ios-sim-profile.json) before booting it
-  sign-in [--plan pro|plus|max|free] [--email <name>@test.stella.local]
+  sign-in [--plan pro|plus|max|free] [--email <name>@test.stella.local] [--bundle <id>]
+                      mints a dev test account and relaunches the Rune app (com.stella.rune.dev) signed in with STELLA_OTT
   info
   app-status [bundle-id]
   uninstall [bundle-id]
@@ -34,7 +37,8 @@ Commands:
   click <screen-x> <screen-y>
   type <text>
   key <key-name>
-  open-url <url>
+  open-url <stella-rune://… | stella://…>
+                      only while the app is closed: on a running app iOS asks "Open in …?" and blocks input
   launch [bundle-id]
   logs
   shutdown
@@ -300,13 +304,33 @@ REMOTE
     printf 'udid=%s\nstarted_by_helper=%s\nslim=%s\n' "$boot_udid" "$boot_started" "$boot_slim"
     ;;
   sign-in)
-    minted="$(node "$skill_dir/scripts/mobile-test-session.mjs" "$@")"
-    url="$(printf '%s' "$minted" | node -e 'process.stdout.write(JSON.parse(require("fs").readFileSync(0, "utf8")).url)')"
-    [[ "$url" == stella-mobile://dev-test-session\?ott=* ]] || {
-      printf 'Unexpected sign-in link.\n' >&2
+    bundle_id="$rune_bundle_id"
+    mint_args=()
+    while [[ $# -gt 0 ]]; do
+      if [[ "$1" == --bundle ]]; then
+        bundle_id="${2:-}"
+        shift 2 || shift
+      else
+        mint_args+=("$1")
+        shift
+      fi
+    done
+    [[ "$bundle_id" =~ ^[A-Za-z0-9.-]+$ ]] || {
+      printf 'Invalid bundle identifier\n' >&2
       exit 2
     }
-    open_url "$url"
+    minted="$(node "$skill_dir/scripts/mobile-test-session.mjs" ${mint_args[@]+"${mint_args[@]}"})"
+    ott="$(printf '%s' "$minted" | node -e 'process.stdout.write(JSON.parse(require("fs").readFileSync(0, "utf8")).ott ?? "")')"
+    [[ -n "$ott" ]] || {
+      printf 'No one-time token minted.\n' >&2
+      exit 2
+    }
+    # The app reads STELLA_OTT from its launch environment (js/boot-dom.ts) and drops it after signing in.
+    run_zsh "$bundle_id" "$(target_udid)" "$ott" <<'REMOTE'
+set -eu
+/usr/bin/xcrun simctl terminate "$2" "$1" >/dev/null 2>&1 || true
+SIMCTL_CHILD_STELLA_OTT="$3" /usr/bin/xcrun simctl launch "$2" "$1" >/dev/null
+REMOTE
     printf '%s' "$minted" | node -e 'const p = JSON.parse(require("fs").readFileSync(0, "utf8")); process.stdout.write(`email=${p.email}\nowner_id=${p.ownerId}\nplan=${p.plan}\n`)'
     ;;
   info)
@@ -318,7 +342,7 @@ REMOTE
     fi
     ;;
   app-status)
-    bundle_id="${1:-com.stella.mobile}"
+    bundle_id="${1:-$rune_bundle_id}"
     [[ "$bundle_id" =~ ^[A-Za-z0-9.-]+$ ]] || {
       printf 'Invalid bundle identifier\n' >&2
       exit 2
@@ -341,7 +365,7 @@ fi
 REMOTE
     ;;
   uninstall)
-    bundle_id="${1:-com.stella.mobile}"
+    bundle_id="${1:-$rune_bundle_id}"
     [[ "$bundle_id" =~ ^[A-Za-z0-9.-]+$ ]] || {
       printf 'Invalid bundle identifier\n' >&2
       exit 2
@@ -478,14 +502,14 @@ REMOTE
     ;;
   open-url)
     url="${1:-}"
-    [[ "$url" == stella-mobile://* ]] || {
+    [[ "$url" == stella-rune://* || "$url" == stella://* ]] || {
       printf 'Refusing unsupported URL scheme: %s\n' "$url" >&2
       exit 2
     }
     open_url "$url"
     ;;
   launch)
-    bundle_id="${1:-com.stella.mobile}"
+    bundle_id="${1:-$rune_bundle_id}"
     [[ "$bundle_id" =~ ^[A-Za-z0-9.-]+$ ]] || {
       printf 'Invalid bundle identifier\n' >&2
       exit 2

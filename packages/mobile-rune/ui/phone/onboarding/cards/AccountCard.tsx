@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { isEngineConnectionUsable, type EngineConnection, type EngineProvider } from "@stella/contracts/backend/engines";
 import { useT } from "@/shared/i18n";
 import { backendClient } from "@/platform/backend/backend-client";
@@ -11,7 +11,7 @@ import { APPLE_LOGO, errorText, Field, notifySuccess, Spinner, tapLight, Button 
 import { glyph } from "../../icons";
 import { rt } from "../../kit";
 import { onboardingGlyph } from "../glyphs";
-import { Actions, Card, CardLabel, CARD_TEXT, SettledCard, SPRING_LAYOUT, useOnboardingColors } from "../card";
+import { Actions, Card, CardLabel, CARD_TEXT, SettledCard, SPRING_LAYOUT, useCardFieldFocus, useOnboardingColors } from "../card";
 
 type EngineSpec = { provider: EngineProvider; icon: () => IconData; name: string; descKey: string; pasteHintKey: string; placeholderKey: string; againKey: string };
 
@@ -39,8 +39,6 @@ const ENGINES: EngineSpec[] = [
 const LINK = rt(13, 600, -0.1);
 const FIELD = rt(14, 400);
 const PASTE_H = 44;
-/** The onboarding composer floats over the scroll's last ~70 pt: a focused field scrolls in above it. */
-const COMPOSER_CLEARANCE = 84;
 
 const openAuthorizePage = (url: string) => void rune().shell.openExternal(url, { inApp: true });
 
@@ -129,6 +127,20 @@ function EngineRow({ spec, connection, disabled }: { spec: EngineSpec; connectio
   const link = useEngineLink(spec.provider);
   const connected = connection !== null;
   const waiting = link.attempt !== null && !connected;
+  const reportFocus = useCardFieldFocus();
+  const focusedRef = useRef(false);
+  // The field goes away (connected, cancelled) or the row does while it has focus: hand the composer back.
+  useEffect(() => {
+    if (waiting || !focusedRef.current) return;
+    focusedRef.current = false;
+    reportFocus(false);
+  }, [waiting, reportFocus]);
+  useEffect(
+    () => () => {
+      if (focusedRef.current) reportFocus(false);
+    },
+    [reportFocus],
+  );
 
   return (
     <col w="full" gap={10} layout={SPRING_LAYOUT}>
@@ -160,30 +172,29 @@ function EngineRow({ spec, connection, disabled }: { spec: EngineSpec; connectio
       </row>
 
       {waiting ? (
-        <col w="full" gap={8} enter={{ opacity: 0, dur: 0.22, bounce: 0 }}>
+        <col id={`phone-onboarding-paste-area-${spec.provider}`} w="full" gap={8} enter={{ opacity: 0, dur: 0.22, bounce: 0 }}>
           <text {...CARD_TEXT.rowDesc} color={c.textMuted}>
             {t(spec.pasteHintKey)}
           </text>
-          <col w="full">
-            <box id={`phone-onboarding-paste-anchor-${spec.provider}`} absolute={{ left: 0, right: 0, top: 0 }} h={PASTE_H + COMPOSER_CLEARANCE} inert />
-            <Field
-              id={`phone-onboarding-paste-${spec.provider}`}
-              h={PASTE_H}
-              px={14}
-              text={FIELD}
-              fill={c.background}
-              value={link.pasted}
-              placeholder={t(spec.placeholderKey)}
-              error={!!link.error}
-              onChange={link.setPasted}
-              onFocus={(focused) => {
-                // The keyboard shrinks the scroll after focus lands; bring the field back above it and the composer.
-                if (focused) setTimeout(() => void rune().scroll.intoView(`phone-onboarding-paste-anchor-${spec.provider}`).catch(() => undefined), 350);
-              }}
-              onSubmit={() => void link.finish()}
-              trailing={<TextLink label={t("mobile.engineAccounts.pasteFromClipboard")} onPress={() => void link.paste()} strong />}
-            />
-          </col>
+          <Field
+            id={`phone-onboarding-paste-${spec.provider}`}
+            h={PASTE_H}
+            px={14}
+            text={FIELD}
+            fill={c.background}
+            value={link.pasted}
+            placeholder={t(spec.placeholderKey)}
+            error={!!link.error}
+            onChange={link.setPasted}
+            onFocus={(focused) => {
+              focusedRef.current = focused;
+              reportFocus(focused);
+              // The keyboard shrinks the scroll after focus lands; bring the field and its actions back above it.
+              if (focused) setTimeout(() => void rune().scroll.intoView(`phone-onboarding-paste-area-${spec.provider}`).catch(() => undefined), 350);
+            }}
+            onSubmit={() => void link.finish()}
+            trailing={<TextLink label={t("mobile.engineAccounts.pasteFromClipboard")} onPress={() => void link.paste()} strong />}
+          />
           {link.error ? (
             <text role="alert" {...CARD_TEXT.rowDesc} color={c.danger}>
               {link.error}

@@ -15,7 +15,6 @@ if (launchServer.kind === "self-hosted") {
   overrides.VITE_STELLA_BACKEND_URL = launchServer.origin;
   overrides.VITE_STELLA_SELF_HOSTED = "1";
   overrides.VITE_CANVAS_SHARE_BASE_URL = (urls?.canvasShare ?? launchServer.origin).replace(/\/+$/, "");
-  if (urls?.appsHost) overrides.VITE_STELLA_APPS_HOST = urls.appsHost;
   if (urls?.appsAuthHost) overrides.VITE_STELLA_APPS_AUTH_HOST = urls.appsAuthHost;
 }
 

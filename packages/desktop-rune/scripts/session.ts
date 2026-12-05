@@ -1130,7 +1130,7 @@ async function startRun() {
   // BUN_OPTIONS reaches the host and its Bun children (e.g. `--preload <probe.ts>` to profile a launch);
   // STELLA_RUNE_UI_MODE=production runs the UI as installed Stella does (perf.ts sets it).
   // STELLA_RUNTIME_AOT=0 / STELLA_RUNTIME_BYTECODE=0 / STELLA_RUNTIME_FROM_SOURCE=1 pick how the runtime worker runs;
-  // STELLA_RUNE_HOST_EXE=0 keeps the host on Bun, STELLA_AOT_HOST=0/1 builds the executable without/with the host (default: with, except on Windows),
+  // STELLA_RUNE_HOST_EXE=0 keeps the host on Bun, STELLA_AOT_HOST=0 builds the executable without the host and keeps the host on Bun,
   // STELLA_AOT_HOST_EXCLUDE leaves boot files out of the executable.
   // STELLA_MEETING_MIC_TARGET / STELLA_MEETING_SYSTEM_TARGET point the Meetings recorder at named sources (a proof's pipe source).
   // STELLA_DICTATION_MODEL_URL serves Linux/Windows local dictation's model from elsewhere (a local server in a proof);

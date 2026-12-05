@@ -378,9 +378,9 @@ fn shared_exe(root: &str) -> Option<std::path::PathBuf> {
     if std::env::var_os("STELLA_RUNE_HOST_EXE").is_some_and(|v| v == "0") {
         return None;
     }
-    // Windows keeps the host on Bun unless asked (build-worker-aot.mjs): a host part an opted-in run
-    // built stays unused once the opt-in is gone.
-    if cfg!(windows) && !std::env::var_os("STELLA_AOT_HOST").is_some_and(|v| v == "1") {
+    // STELLA_AOT_HOST=0 (build-worker-aot.mjs builds the worker alone) keeps the host on Bun even
+    // when the current build still holds a host part from before the opt-out, and only while it is set.
+    if std::env::var_os("STELLA_AOT_HOST").is_some_and(|v| v == "0") {
         return None;
     }
     let dir = std::path::Path::new(root).join("../desktop/dist/runtime-aot");

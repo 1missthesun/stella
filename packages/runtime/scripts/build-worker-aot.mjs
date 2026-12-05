@@ -436,11 +436,8 @@ export const buildRuntimeWorkerAot = async ({ force = false, log = () => {}, bun
     // The host part: the boot bundles the host boots from now, when there are any. A host part
     // that failed to build (its inputs replaced mid-build, say) is skipped for that set of files
     // only, and this build makes the worker alone: the worker never pays for the host's failure.
-    // Off by default on Windows: there the host boots and hot-swaps slower from the executable
-    // (cold start +139 ms, swap +187 ms on the `test` machine) for -63 MB, so it stays on Bun
-    // unless STELLA_AOT_HOST=1. Linux and macOS start faster from it.
-    const hostPart = process.env.STELLA_AOT_HOST ?? (process.platform === "win32" ? "0" : "1");
-    let hostFiles = hostPart === "0" ? null : currentHostBootFiles(repoRoot);
+    // STELLA_AOT_HOST=0 builds the worker alone (the engine then keeps the host on Bun).
+    let hostFiles = process.env.STELLA_AOT_HOST === "0" ? null : currentHostBootFiles(repoRoot);
     const buildId = (files) =>
       files ? createHash("sha256").update(JSON.stringify({ stamp, hostFiles: files, compilerVersion })).digest("hex") : stamp;
     const hostFailedMarker = (files) => path.join(outDir, `failed-hostpart-${buildId(files).slice(0, 16)}`);

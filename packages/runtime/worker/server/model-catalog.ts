@@ -63,14 +63,20 @@ export const make = (hostBus: HostBus.Interface): Interface => {
   let warmTimer: WorkerTimerHandle | null = null;
 
   const ensureSubscription = async () => {
-    const loaded = await (modulePromise ??= import(
-      "../../kernel/model-runtime.js"
-    ));
+    // Both modules load before subscribing so each catalog change is sent to the app in the
+    // same tick it is published: the boot catalog then always reaches the app before the
+    // runner reports ready, and successive changes go out in publish order.
+    const [loaded, { modelRunLevels }] = await Promise.all([
+      (modulePromise ??= import("../../kernel/model-runtime.js")),
+      loadRunLevels(),
+    ]);
     if (!disposed) {
       unsubscribe ??= loaded.modelRuntime.onCatalogChanged((snapshot) => {
-        void toCatalogWireWithLevels(snapshot).then((wire) => {
-          if (!disposed) hostBus.notify(NOTIFICATION_NAMES.MODEL_CATALOG_UPDATED, wire);
-        });
+        if (disposed) return;
+        hostBus.notify(
+          NOTIFICATION_NAMES.MODEL_CATALOG_UPDATED,
+          toCatalogWire(snapshot, modelRunLevels),
+        );
       });
     }
     return loaded.modelRuntime;

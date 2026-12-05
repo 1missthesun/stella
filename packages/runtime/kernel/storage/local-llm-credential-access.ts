@@ -6,6 +6,7 @@ import {
 
 export type LocalLlmOAuthApiKeyAccessOptions = {
   forceRefresh?: boolean;
+  refusedFingerprint?: string;
 };
 
 export type LocalLlmCredentialAccessBroker = {

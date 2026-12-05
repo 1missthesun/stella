@@ -65,7 +65,7 @@ export const make = async (args: {
           operation: "get",
           kind: "oauth-api-key",
           provider,
-          ...(options?.forceRefresh ? { forceRefresh: true } : {}),
+          ...(options?.forceRefresh ? { forceRefresh: true, refusedFingerprint: options.refusedFingerprint } : {}),
         });
         return value.ok && "value" in value ? value.value : null;
       },

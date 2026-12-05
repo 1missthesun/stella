@@ -46,7 +46,11 @@ export const readProtectedValue = (scope: string, value: string): ProtectedValue
   try {
     return { ok: true, value: safeStorage.decryptString(Buffer.from(encoded, "base64url")) };
   } catch {
-    return { ok: false, reason: "undecryptable" };
+    // A temporarily locked/missing OS keyring is not evidence that the ciphertext is corrupt.
+    try {
+      if (safeStorage.isEncryptionAvailable()) return { ok: false, reason: "undecryptable" };
+    } catch {}
+    return { ok: false, reason: "unavailable" };
   }
 };
 

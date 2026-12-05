@@ -1293,8 +1293,9 @@ export const createSystemApi = (options) => {
                             void shell.openExternal(notice.url);
                         }
                         else if (notice.type === "registration") {
-                            beginChatGptRegistration(dir, notice.clientId);
-                            chatGptProfilesChanged();
+                            void beginChatGptRegistration(dir, notice.clientId).then(() => chatGptProfilesChanged(), (error) => {
+                                console.warn("[chatgpt] Couldn't save the pending registration.", error);
+                            });
                         }
                     });
                     try {
@@ -1305,11 +1306,11 @@ export const createSystemApi = (options) => {
                                 : undefined;
                         const registration = await callRuntimeAppService("signInChatGpt", {
                             loginId,
-                            hostId: getChatGptHostId(dir),
+                            hostId: await getChatGptHostId(dir),
                             ...(saved ? { saved } : {}),
                             reconsent: payload?.enablePlanUsage === true,
                         });
-                        const savedProfile = saveChatGptRegistration(dir, registration);
+                        const savedProfile = await saveChatGptRegistration(dir, registration);
                         chatGptProfilesChanged();
                         void options.engineAccountAccess.shareChatGptRegistration({
                             clientId: registration.clientId,
@@ -1337,9 +1338,9 @@ export const createSystemApi = (options) => {
                 return { canceled: true };
             },
             /** @type {(profileId: string) => { ok: true } | Promise<{ ok: true }>} */
-            setActiveChatGptProfile: (profileId) => {
+            setActiveChatGptProfile: async (profileId) => {
                 const payload = { profileId };
-                setActiveChatGptProfile(chatGptAppDir(), asTrimmedString(payload?.profileId));
+                await setActiveChatGptProfile(chatGptAppDir(), asTrimmedString(payload?.profileId));
                 chatGptProfilesChanged();
                 return { ok: /** @type {const} */ (true) };
             },

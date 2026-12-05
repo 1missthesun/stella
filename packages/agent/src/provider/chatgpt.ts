@@ -1,3 +1,4 @@
+import { raceAbort } from "./credential-abort.ts";
 import {
   createAssistantMessageEventStream,
   type Api,
@@ -9,7 +10,7 @@ import {
 import { openAIResponsesApi } from "@earendil-works/pi-ai/api/openai-responses.lazy";
 import { createProvider, type Provider } from "@earendil-works/pi-ai/models";
 import { OPENAI_MODELS } from "@earendil-works/pi-ai/providers/openai.models";
-import { CHATGPT_PLAN_ERROR_MARK } from "@stella/contracts/chatgpt-siwc";
+import { chatGptRefusedSignIn, CHATGPT_PLAN_ERROR_MARK } from "@stella/contracts/chatgpt-siwc";
 import { siblingModel } from "@stella/contracts/provider-live-models";
 
 export const CHATGPT_PROVIDER_ID = "chatgpt";
@@ -67,23 +68,6 @@ const withPlanWebSearch = (payload: unknown): unknown => {
   return { ...body, input, tools: [...(Array.isArray(tools) ? tools : []), { type: "web_search" }] };
 };
 
-// ChatGPT refusing the sign-in a request carried (an expired or replaced access token), in OpenAI's words or Stella's.
-const SIGN_IN_REFUSED = [
-  "(401)",
-  "token_expired",
-  "token_revoked",
-  "invalid_api_key",
-  "api key",
-  "unauthorized",
-  "hardened_oauth",
-  "chatpass",
-  "subscription_sharing_invalid_user",
-];
-const refusedSignIn = (message: string | undefined): boolean => {
-  const text = (message ?? "").toLowerCase();
-  return SIGN_IN_REFUSED.some((phrase) => text.includes(phrase));
-};
-
 const failed = (model: Model<Api>, error: unknown): AssistantMessage => ({
   role: "assistant",
   content: [],
@@ -109,43 +93,58 @@ type RenewKey = (refused: string) => Promise<string | null | undefined>;
  * Runs a request, and when ChatGPT refuses its sign-in before answering anything, renews the sign-in and asks once
  * more: an access token lasts an hour, and one that ran out (or was replaced) shouldn't fail the turn.
  */
-const withRenewal = <O extends { apiKey?: string }>(
+const withRenewal = <O extends { apiKey?: string; signal?: AbortSignal }>(
   model: Model<Api>,
   run: (options: O | undefined) => AssistantMessageEventStream,
   options: O | undefined,
   renewKey: RenewKey | undefined,
+  signInProblem: (() => string | undefined) | undefined,
 ): AssistantMessageEventStream => {
   if (!renewKey || !options?.apiKey) return run(options);
   const given = options.apiKey;
   const out = createAssistantMessageEventStream();
+  let held: AssistantMessageEvent | undefined;
+  const flushStart = () => {
+    if (held) out.push(held);
+    held = undefined;
+  };
   void (async () => {
     const first = run(options);
-    const held: AssistantMessageEvent[] = [];
     let passing = false;
     for await (const event of first) {
       if (!passing && event.type === "start") {
-        held.push(event);
+        held = event;
         continue;
       }
-      if (!passing && event.type === "error" && event.reason === "error" && refusedSignIn(event.error.errorMessage)) {
-        const key = (await renewKey(given).catch(() => null))?.trim();
+      if (!passing && event.type === "error" && event.reason === "error" && chatGptRefusedSignIn(event.error.errorMessage ?? "")) {
+        options.signal?.throwIfAborted();
+        const key = (await raceAbort(renewKey(given).catch(() => null), options.signal))?.trim();
         if (key && key !== given) {
+          held = undefined;
           console.info("[chatgpt] ChatGPT refused the sign-in; renewed it and asking again.");
           const second = run({ ...options, apiKey: key });
           for await (const retried of second) out.push(retried);
           out.end(await second.result());
           return;
         }
+        if (!key) {
+          const problem = signInProblem?.();
+          if (problem) event.error.errorMessage = problem;
+        }
       }
-      if (!passing) {
-        passing = true;
-        for (const early of held) out.push(early);
-      }
+      flushStart();
+      passing = true;
       out.push(event);
     }
-    if (!passing) for (const early of held) out.push(early);
+    flushStart();
     out.end(await first.result());
-  })().catch((error: unknown) => out.end(failed(model, error)));
+  })().catch((error: unknown) => {
+    flushStart();
+    const reason = options.signal?.aborted ? "aborted" : "error";
+    const message: AssistantMessage = { ...failed(model, error), stopReason: reason };
+    out.push({ type: "error", reason, error: message });
+    out.end(message);
+  });
   return out;
 };
 // A failed turn names where it ran, so the app can say "ChatGPT" and record the cause.
@@ -164,8 +163,10 @@ const marked = (model: Model<Api>, inner: AssistantMessageEventStream): Assistan
       out.push(event.type === "error" ? { ...event, error: markedError(event.error) } : event);
     }
     out.end(markedError(await inner.result()));
-  })().catch(async (error: unknown) => {
-    out.end(markedError(await inner.result().catch((): AssistantMessage => failed(model, error))));
+  })().catch((error: unknown) => {
+    const message = markedError(failed(model, error));
+    out.push({ type: "error", reason: "error", error: message });
+    out.end(message);
   });
   return out;
 };
@@ -233,13 +234,13 @@ export function chatGptProvider(options: {
           signedOut(model, streamOptions) ??
           marked(
             model,
-            withRenewal(model, (o) => responses.stream(asOpenAI(model), context, sent(o)), streamOptions, renewKey),
+            withRenewal(model, (o) => responses.stream(asOpenAI(model), context, sent(o)), streamOptions, renewKey, options.signInProblem),
           ),
         streamSimple: (model, context, streamOptions) =>
           signedOut(model, streamOptions) ??
           marked(
             model,
-            withRenewal(model, (o) => responses.streamSimple(asOpenAI(model), context, sent(o)), streamOptions, renewKey),
+            withRenewal(model, (o) => responses.streamSimple(asOpenAI(model), context, sent(o)), streamOptions, renewKey, options.signInProblem),
           ),
       },
     },

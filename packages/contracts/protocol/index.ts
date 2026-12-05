@@ -206,6 +206,7 @@ export type HostLlmCredentialsRequest =
       kind: "api-key" | "oauth-api-key";
       provider: string;
       forceRefresh?: boolean;
+      refusedFingerprint?: string;
     }
   | {
       operation: "claude-config";

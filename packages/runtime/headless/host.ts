@@ -99,6 +99,7 @@ export const createHeadlessHostHandlers = (
       kind?: "api-key" | "oauth-api-key";
       provider?: string;
       forceRefresh?: boolean;
+      refusedFingerprint?: string;
     }) => {
       const logins = auth.credentialsDataDir ?? paths.stellaDataDirPath;
       // Read only when saved: reading a missing profiles file writes a fresh one.
@@ -131,6 +132,7 @@ export const createHeadlessHostHandlers = (
               ? savedChatGpt()
                 ? await getChatGptAccessToken(logins, {
                     forceRefresh: request.forceRefresh === true,
+                    refusedFingerprint: request.refusedFingerprint,
                   })
                 : null
               : await getLocalLlmOAuthApiKey(

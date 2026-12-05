@@ -1,5 +1,5 @@
 import { CAPABILITIES, type Capability } from '@stella/contracts/capabilities'
-import { CHATGPT_PLAN_ERROR_MARK } from '@stella/contracts/chatgpt-siwc'
+import { CHATGPT_PLAN_ERROR_MARK, chatGptRefusedSignIn } from '@stella/contracts/chatgpt-siwc'
 import { engineFailureMarkOf } from '@stella/contracts/engine-failure-marks'
 import {
   stellaUsageLimitOf,
@@ -102,18 +102,6 @@ const chatGptPlanUnavailableCodes = [
   'subscription_sharing_route_not_supported',
   'chatpass_v2_scope_not_authorized',
   'chatpass_v2_invalid_authorization_context',
-] as const
-
-const chatGptSignInRefusedMatchers = [
-  'subscription_sharing_invalid_user',
-  'no api key for provider',
-  'incorrect api key',
-  'invalid_api_key',
-  'token_expired',
-  'token_revoked',
-  // OpenAI names the plan's access token an API key when it refuses one.
-  'api key',
-  'chatgpt sign-in on this computer has ended',
 ] as const
 
 // OpenAI's "The model `x` does not exist or you do not have access to it."
@@ -512,8 +500,8 @@ export const classifyStellaProviderError = (
     }
     if (
       statusCode === 401 ||
-      includesAny(normalized, chatGptSignInRefusedMatchers) ||
-      includesAny(normalized, authMatchers)
+      normalized.includes('chatgpt sign-in on this computer has ended') ||
+      (statusCode === null && chatGptRefusedSignIn(normalized))
     ) {
       return { kind: 'chatgpt-auth', message }
     }
@@ -807,7 +795,6 @@ const CLASSIFIER_PHRASES: readonly string[] = [
   ...signInRequiredMatchers,
   ...chatGptUsageLimitCodes,
   ...chatGptPlanUnavailableCodes,
-  ...chatGptSignInRefusedMatchers,
   ...modelMissingMatchers,
   ...claudeUsageLimitMatchers,
   ...providerUsageLimitMatchers,
@@ -872,10 +859,9 @@ export const turnErrorCause = (
   // Only Stella's own marks and fixed phrases name a cause.
   const mark = engineFailureMarkOf(normalized)?.reason
   const known = TURN_ERROR_CAUSE_CODES.find((candidate) => normalized.includes(candidate))
-  // A ChatGPT stream's error event carries no status, only OpenAI's error code,
-  // which the client appends in parentheses: a fixed machine id, not text.
+  // A code outside the allowlist may be arbitrary provider text. Count its shape, not its contents.
   const chatGptCode =
-    source === 'chatgpt' ? CHATGPT_STREAM_ERROR_CODE.exec(normalized)?.[1] : undefined
+    source === 'chatgpt' && CHATGPT_STREAM_ERROR_CODE.test(normalized) ? 'stream_error_code' : undefined
   const code = !normalized
     ? 'no_text'
     : known ??

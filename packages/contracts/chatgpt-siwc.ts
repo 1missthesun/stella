@@ -79,6 +79,12 @@ export const chatGptAuthorizeUrl = (args: {
   return `${args.authorizationEndpoint ?? CHATGPT_SIWC.authorizeUrl}?${formEncode(params)}`;
 };
 
+/** Identifies a refused generation to the credential broker without sending the bearer in its request. */
+export const chatGptAccessFingerprint = async (access: string): Promise<string> => {
+  const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(access));
+  return Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, "0")).join("");
+};
+
 export class ChatGptError extends Error {
   constructor(
     readonly code: string,
@@ -100,6 +106,19 @@ export const CHATGPT_USAGE_LIMIT_CODE = "subscription_sharing_usage_limit_exceed
  */
 export const CHATGPT_PLAN_ERROR_MARK = "[chatgpt/plan]";
 
+/** Only a refused credential justifies replay. Rate limits and permissions can also mention an "API key". */
+export const chatGptRefusedSignIn = (message: string): boolean => {
+  const text = message.toLowerCase();
+  const status = /(?:\bapi error \(([45]\d\d)\)|^([45]\d\d)\b)/.exec(text);
+  if (status) return (status[1] ?? status[2]) === "401";
+  // Some statusless OpenAI refusals only name an API key. Do not turn a quota, policy or transport failure into a login prompt.
+  if (text.includes("api key") && !/(?:quota|rate[ _-]?limit|usage[ _-]?limit|billing|credit|permission|scope|forbidden|unsupported|not supported|model_not_found|network|timed? ?out|connection|too many requests|overload)/.test(text)) return true;
+  return /\b(?:invalid_api_key|token_expired|token_revoked|unauthorized|unauthenticated|subscription_sharing_invalid_user)\b/.test(text) ||
+    /\b(?:incorrect|invalid|expired|revoked|missing|no) api key\b|\bapi key (?:provided )?(?:(?:is|was|has been) )?(?:invalid|incorrect|expired|revoked|not valid)\b/.test(text) ||
+    /\b(?:invalid token|token (?:has |is )?expired|expired token|did not provide an api key|didn't provide an api key)\b/.test(text) ||
+    /\b(?:hardened_oauth|chatpass)_[a-z0-9_]*(?:invalid_token|token_expired|token_revoked|invalid_api_key)\b/.test(text);
+};
+
 /** A turn on a ChatGPT pick when this computer's ChatGPT sign-in ended (ChatGPT refused to renew it). */
 export const CHATGPT_SIGN_IN_ENDED_ERROR = `Your ChatGPT sign-in on this computer has ended. Sign in to ChatGPT again in Settings › AI plans, or choose another model. ${CHATGPT_PLAN_ERROR_MARK}`;
 
@@ -109,6 +128,7 @@ export const CHATGPT_USAGE_UNAVAILABLE_CODE = "subscription_sharing_usage_unavai
 
 export const CHATGPT_UNUSABLE_REFRESH_CODES: ReadonlySet<string> = new Set([
   "invalid_grant",
+  "invalid_id_token",
   "invalid_refresh_token",
   "token_expired",
   "refresh_token_expired",
@@ -298,6 +318,7 @@ export const chatGptTokenSet = (
   const expiresIn = Number(json.expires_in);
   if (
     typeof scope !== "string" ||
+    (json.id_token !== undefined && (typeof json.id_token !== "string" || !json.id_token)) ||
     typeof json.access_token !== "string" ||
     !json.access_token ||
     typeof json.refresh_token !== "string" ||

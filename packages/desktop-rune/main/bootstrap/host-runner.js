@@ -209,7 +209,7 @@ export const createHostRunnerHandlers = (context, options) => ({
         const value = request.kind === "api-key"
             ? getLocalLlmCredential(stellaDataDir, request.provider)
             : request.provider === "chatgpt"
-                ? await getChatGptAccessToken(stellaDataDir, { forceRefresh })
+                ? await getChatGptAccessToken(stellaDataDir, { forceRefresh, refusedFingerprint: request.refusedFingerprint })
                 : await getLocalLlmOAuthApiKey(stellaDataDir, request.provider, {
                     forceRefresh,
                     resolve: resolveLlmOAuthApiKeyInRuntime,

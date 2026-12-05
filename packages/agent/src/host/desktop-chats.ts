@@ -27,7 +27,7 @@ import {
   type AgentMessageSender,
 } from "@stella/contracts/agent-directory";
 import { DEFAULT_CODEX_MODEL } from "@stella/contracts/agent-engine";
-import { CHATGPT_RENEWAL_FAILED_ERROR, CHATGPT_SIGN_IN_ENDED_ERROR } from "@stella/contracts/chatgpt-siwc";
+import { chatGptAccessFingerprint, CHATGPT_RENEWAL_FAILED_ERROR, CHATGPT_SIGN_IN_ENDED_ERROR } from "@stella/contracts/chatgpt-siwc";
 import { fitChatGptModel } from "@stella/contracts/engine-model-catalog";
 import type { LocalAgentPause } from "@stella/contracts/agent-pause";
 import type { TurnHold } from "@stella/contracts/turn-hold";
@@ -913,8 +913,12 @@ export function desktopChats(options: DesktopChatsOptions) {
     ),
     [CLAUDE_CODE_PROVIDER_ID, ANTIGRAVITY_CLI_PROVIDER_ID],
   );
+  const renewChatGptKey = async (refused: string) =>
+    await options.credentials?.oauthToken(CHATGPT_PROVIDER_ID, {
+      forceRefresh: true, refusedFingerprint: await chatGptAccessFingerprint(refused),
+    });
   const byok = byokModels(models, options.resolveDirectModel, {
-    renewKey: async () => await options.credentials?.oauthToken(CHATGPT_PROVIDER_ID, { forceRefresh: true }),
+    renewKey: renewChatGptKey,
     signInProblem: () => {
       const signIn = options.chatGptSignIn?.();
       return signIn === "ended"
@@ -1416,9 +1420,7 @@ export function desktopChats(options: DesktopChatsOptions) {
           // ChatGPT refused the token (it ran out or was replaced): renew it, as the turn will, and read the list with
           // the new one, so the model is still fitted to the plan.
           if ((error as { status?: unknown } | undefined)?.status !== 401) throw error;
-          const renewed = (
-            await options.credentials?.oauthToken(CHATGPT_PROVIDER_ID, { forceRefresh: true }).catch(() => null)
-          )?.trim();
+          const renewed = (await renewChatGptKey(token).catch(() => null))?.trim();
           if (!renewed || renewed === token) throw error;
           return await listWith(renewed);
         })

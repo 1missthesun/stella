@@ -4,8 +4,8 @@
 // per device while signed out) in the server's own storage, so another account or server asks
 // again, and asked again whenever the disclosure's text changes. Kept per destination too: the
 // computer sheet promises "not Stella's cloud", so agreeing to it never covers anything that goes
-// through the cloud (Voice, dictation, read-aloud, View AI). The cloud sheet names both routes, so
-// it covers a paired computer's chat as well.
+// through the cloud (Voice, dictation, read-aloud, View AI). Stella's cloud sheet names both routes,
+// so it covers a paired computer's chat as well; a self-hosted server's sheet names only that server.
 
 import { useSyncExternalStore } from "react";
 import { AI_DATA_SHARING } from "@stella/contracts/legal-text";
@@ -49,9 +49,13 @@ const has = (key: string): boolean => {
   }
 };
 
+// What agreeing to `granted`'s sheet covers.
+const covers = (granted: AiConsentRoute, route: AiConsentRoute): boolean =>
+  granted === route || (granted === "cloud" && !isSelfHostedLaunch);
+
 const stored = (route: AiConsentRoute): boolean => {
   const account = accountKey();
-  if (has(storageKey("cloud", account))) return true;
+  if (has(storageKey("cloud", account)) && covers("cloud", route)) return true;
   return route === "computer" && (has(storageKey("computer", account)) || has(legacyKey(account)));
 };
 
@@ -93,12 +97,10 @@ export const requestAiConsent = (options: { route?: AiConsentRoute } = {}): Prom
   if (stored(route)) return Promise.resolve(true);
   const account = accountKey();
   if (asking?.account === account) {
-    // One sheet answers both: a cloud request widens a computer one (its agreement covers both).
-    if (route === "cloud" && asking.route !== "cloud") {
-      asking = { ...asking, route };
-      emit();
-    }
-    return asking.promise;
+    if (covers(asking.route, route)) return asking.promise;
+    // The sheet on screen doesn't cover this request: it gets its own once that one is agreed to, never
+    // a swap of the wording under a tap already on its way.
+    return asking.promise.then((agreed) => (agreed ? requestAiConsent(options) : false));
   }
   if (asking) settle(false);
   let resolve!: (agreed: boolean) => void;

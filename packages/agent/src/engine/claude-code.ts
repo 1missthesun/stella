@@ -1138,7 +1138,12 @@ export function createClaudeCodeEngine(options: ClaudeCodeEngineOptions) {
     session: Session,
     request: TurnRequest,
     relaunched = false,
-    /** The generation's own signal: a Stop that lands while the turn is prepared reaches the turn before dispatch. */
+    /**
+     * The generation's own signal, checked just before dispatch: a Stop that lands while the turn is prepared keeps its
+     * prompt from being sent. It is only that one generation's: the turn outlives it (a round that ends in tool calls
+     * ends its generation, and with it the generation's durable task invocation, whose signal then aborts), so once the
+     * prompt is sent, Stop reaches the turn through whichever round is consuming it (consumeRound).
+     */
     signal?: AbortSignal,
   ): Promise<Turn> => {
     const binding = session.binding;
@@ -1329,7 +1334,6 @@ export function createClaudeCodeEngine(options: ClaudeCodeEngineOptions) {
       finish(turn, { ok: false, error: new Error("Stopped.") });
       return turn;
     }
-    signal?.addEventListener("abort", () => abortTurn(turn, "Stopped."), { once: true });
     void options.transport
       .runTurn({
         session: binding.session,
@@ -1552,6 +1556,9 @@ export function createClaudeCodeEngine(options: ClaudeCodeEngineOptions) {
     try {
       for (;;) {
         if (signal?.aborted) {
+          // A Stop that landed after a turn was dispatched but before this round listened (between startTurn and here)
+          // still stops it.
+          abortTurn(turn, "Stopped.");
           fail("aborted", "Stopped.");
           return;
         }

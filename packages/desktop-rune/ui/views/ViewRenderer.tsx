@@ -2,7 +2,7 @@
 // kit, so views look like the rest of Stella and follow its theme. Handlers in the tree are ids;
 // every event goes back to the view's program through `dispatch`. The same file renders on the
 // web through the DOM host.
-import { Component, createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ErrorInfo, type ReactNode } from "react";
+import { Component, createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ErrorInfo, type ReactElement, type ReactNode } from "react";
 import type { ViewChild, ViewNode } from "@stella/views/protocol";
 import { VIEW_CENTRE_PROP, centreViewContent, viewGrow } from "@stella/views/layout";
 import { viewHrefUrl } from "@stella/views/links";
@@ -328,15 +328,38 @@ export function iconNamed(name: unknown): IconData | null {
 const optionList = (options: unknown): { value: string; label: string }[] =>
   Array.isArray(options) ? options.map((o) => (typeof o === "string" ? { value: o, label: o } : { value: String((o as { value: unknown }).value), label: String((o as { label?: unknown }).label ?? (o as { value: unknown }).value) })) : [];
 
+/**
+ * The element each keyed child node was last drawn with, under which parent path. A list whose one row
+ * changed hands React the very elements it had for the others, so it passes over them at once instead of
+ * comparing their props: a 2,000-row View redraws for the row it changed (session.ts keeps unchanged
+ * nodes the same objects across renders).
+ */
+const childElements = new WeakMap<ViewNode, { parent: string; el: ReactElement }>();
+
 function Children({ nodes, path }: { nodes: ViewChild[] | undefined; path: string }) {
   if (!nodes || nodes.length === 0) return null;
-  return (
-    <>
-      {nodes.map((child, i) => (
-        <ViewNodeView key={typeof child === "string" ? `s${i}` : child.k !== undefined ? `k${String(child.k)}` : `${child.t}${i}`} node={child} path={`${path}.${child && typeof child !== "string" && child.k !== undefined ? `k${String(child.k)}` : i}`} />
-      ))}
-    </>
-  );
+  const out = new Array<ReactElement>(nodes.length);
+  for (let i = 0; i < nodes.length; i++) {
+    const child = nodes[i]!;
+    if (typeof child === "string") {
+      out[i] = <ViewNodeView key={`s${i}`} node={child} path={`${path}.${i}`} />;
+      continue;
+    }
+    if (child.k === undefined) {
+      out[i] = <ViewNodeView key={`${child.t}${i}`} node={child} path={`${path}.${i}`} />;
+      continue;
+    }
+    const kept = childElements.get(child);
+    if (kept && kept.parent === path) {
+      out[i] = kept.el;
+      continue;
+    }
+    const k = `k${String(child.k)}`;
+    const el = <ViewNodeView key={k} node={child} path={`${path}.${k}`} />;
+    childElements.set(child, { parent: path, el });
+    out[i] = el;
+  }
+  return <>{out}</>;
 }
 
 export const ViewNodeView = memo(function ViewNodeView({ node, path }: { node: ViewChild; path: string }) {

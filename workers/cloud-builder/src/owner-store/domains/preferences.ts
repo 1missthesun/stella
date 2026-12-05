@@ -15,7 +15,6 @@ import { boolean, empty, literal, object, optional } from "../args.js";
 import { RpcError } from "../errors.js";
 import { enforceOwnerRateLimit } from "../rate-limit.js";
 import type { OwnerContext, OwnerDbReader, OwnerDomain } from "../registry.js";
-import { wakeMemoryUpkeep } from "./memory-upkeep.js";
 
 const LOCALE_KEY = "locale";
 const PREFERRED_BROWSER_KEY = "preferred_browser";
@@ -34,6 +33,24 @@ const emotesAvailableFor = (env: Cloudflare.Env, ownerId: string): boolean => {
   if (typeof allowlist !== "string" || allowlist.trim() === "") return false;
   const ids = allowlist.split(",").map((id) => id.trim()).filter(Boolean);
   return ids.includes("*") || ids.includes(ownerId);
+};
+
+/** Run when the account's upkeep choice turns on (memory-upkeep.ts registers its wake here, keeping imports one way). */
+export const backgroundUpkeepTurnedOnHooks: ((ctx: OwnerContext) => void)[] = [];
+
+/**
+ * The account's upkeep choice: the one stored, else "on" for an account whose memory was tidied before the question
+ * existed (it already had upkeep on), else undecided.
+ */
+export const accountBackgroundUpkeep = (db: OwnerDbReader, stored: string | null | undefined) => {
+  const choice = backgroundUpkeepChoiceOf(stored);
+  if (choice) return choice;
+  try {
+    const ran = db.one<{ ran_at: number | null }>("SELECT ran_at FROM memory_upkeep WHERE id = 1")?.ran_at;
+    return typeof ran === "number" ? "on" : null;
+  } catch {
+    return null;
+  }
 };
 
 const SUPPORT_GRANT_MS = 24 * 60 * 60 * 1000;
@@ -92,7 +109,7 @@ const readPreferences = (db: OwnerDbReader, emotesAvailable = false): Preference
     supportAccessUntil:
       Number.isSafeInteger(untilRaw) && untilRaw > Date.now() ? untilRaw : null,
     supportAccessLog,
-    backgroundUpkeep: backgroundUpkeepChoiceOf(values.get(BACKGROUND_UPKEEP_PREFERENCE_KEY)),
+    backgroundUpkeep: accountBackgroundUpkeep(db, values.get(BACKGROUND_UPKEEP_PREFERENCE_KEY)),
   };
 };
 
@@ -189,12 +206,17 @@ const setPreferences = (
     emotesEnabled = args.emotesEnabled;
     changed = true;
   }
-  if (args.backgroundUpkeep !== undefined && args.backgroundUpkeep !== current.backgroundUpkeep) {
+  const upkeepDecided = current.backgroundUpkeep === "on" || current.backgroundUpkeep === "off";
+  if (
+    args.backgroundUpkeep !== undefined &&
+    args.backgroundUpkeep !== current.backgroundUpkeep &&
+    !(args.backgroundUpkeepIfUndecided === true && upkeepDecided)
+  ) {
     write(BACKGROUND_UPKEEP_PREFERENCE_KEY, args.backgroundUpkeep);
     backgroundUpkeep = args.backgroundUpkeep;
     changed = true;
     // A memory tidy held for the question (or turned off) runs now rather than after the next memory change.
-    if (args.backgroundUpkeep === "on") wakeMemoryUpkeep(ctx);
+    if (args.backgroundUpkeep === "on") for (const hook of backgroundUpkeepTurnedOnHooks) hook(ctx);
   }
   if (!changed) return current;
   return {
@@ -227,6 +249,7 @@ export const preferencesDomain = {
         telemetryEnabled: optional(boolean()),
         emotesEnabled: optional(boolean()),
         backgroundUpkeep: optional(literal("on", "off")),
+        backgroundUpkeepIfUndecided: optional(boolean()),
       }),
       handler: (ctx: OwnerContext, args: PreferenceCalls["preferences.set"]["args"]) =>
         setPreferences(ctx, args),

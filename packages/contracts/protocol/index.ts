@@ -157,7 +157,7 @@ export const NOTIFICATION_NAMES = {
   SCHEDULE_UPDATED: "schedule.updated",
   MODEL_CATALOG_UPDATED: "modelCatalog.updated",
   ONE_SHOT_DELTA: "oneShot.delta",
-  /** A cleanup is waiting for the user's answer to the upkeep question (contracts/upkeep.ts). */
+  /** This computer's upkeep choice changed in the runtime: a cleanup waits for the question, or an earlier answer carried over. */
   UPKEEP_CHOICE_CHANGED: "upkeep.choiceChanged",
 } as const;
 

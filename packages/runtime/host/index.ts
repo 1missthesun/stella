@@ -2545,7 +2545,7 @@ export class StellaRuntimeHost {
     return await this.requestWorker(
       METHOD_NAMES.INTERNAL_WORKER_UPKEEP_RESUME,
       undefined,
-      { ensureWorker: false, recordActivity: false },
+      { ensureWorker: true, recordActivity: false },
     );
   }
   ensureScheduler() {

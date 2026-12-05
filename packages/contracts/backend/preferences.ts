@@ -81,6 +81,8 @@ export type PreferenceCalls = {
       telemetryEnabled?: boolean;
       emotesEnabled?: boolean;
       backgroundUpkeep?: BackgroundUpkeepAnswer;
+      /** Write `backgroundUpkeep` only while the account hasn't decided (a computer's signed-out answer carried over). */
+      backgroundUpkeepIfUndecided?: boolean;
     };
     result: Preferences;
   };

@@ -12,12 +12,12 @@ const BODY = look(fontSize.md, font.sansWeight, { lh: 1.5 });
  * "ask" until then). Turn on starts the held run; Not now (or Escape) keeps both off. Settings › Privacy changes it.
  */
 export function UpkeepOptInDialog() {
-  const { choice, answer } = useUpkeepChoice();
+  const { choice, loading, answer } = useUpkeepChoice();
   const [busy, setBusy] = useState<"on" | "off" | null>(null);
   const [answered, setAnswered] = useState(false);
   const t = useT();
   const tokens = useTokens();
-  if (choice !== "ask" || answered) return null;
+  if (loading || choice !== "ask" || answered) return null;
   const decide = async (next: "on" | "off") => {
     if (busy) return;
     setBusy(next);

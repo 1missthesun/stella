@@ -60,8 +60,8 @@ export type CleanupHost = {
   choice(): BackgroundUpkeepChoice | null;
   /** Writes the choice only while nothing is decided; returns the choice now stored. */
   setChoiceWhenUndecided(choice: BackgroundUpkeepChoice): BackgroundUpkeepChoice | null;
-  /** The question is waiting: tell the app, which asks the user. */
-  asked(): void;
+  /** The choice changed here (a question is waiting, or an earlier computer's answer was carried over): tell the app. */
+  changed(): void;
   /** Why Stella isn't on the user's own plan here (no upkeep then), or undefined. */
   ownPlanProblem(): Promise<string | undefined>;
   /** What this computer's own records say of its tasks, these among them, by thread id. */
@@ -113,7 +113,7 @@ const countAndMaybeClean = async (host: CleanupHost, task: { description: string
   state.tasks += 1;
   if (!state.asked) {
     // Cleanups ran here before Stella asked about them: this computer already had them on.
-    if (state.ranAt !== null) host.setChoiceWhenUndecided("on");
+    if (state.ranAt !== null && host.setChoiceWhenUndecided("on") === "on") host.changed();
     state.asked = true;
   }
   const due =
@@ -145,18 +145,32 @@ const clean = async (host: CleanupHost, state: CleanupState): Promise<void> => {
     host.log("upkeep.cleanup_nothing", { tasks: state.tasks });
     return;
   }
-  // The first cleanup that would start before the user decided waits for their answer instead, asked once.
-  if (choice === null && host.setChoiceWhenUndecided("ask") !== "on") {
-    writeState(host.dataDir, { ...state, heldFor: host.conversationId });
-    host.asked();
-    host.log("upkeep.cleanup_held", { tasks: state.tasks, folders: folders.length, taskProcesses: leftovers.length });
+  // The choice may have changed while this looked around: read it again right before starting. The first cleanup
+  // that would start before the user decided waits for their answer instead, asked once.
+  let current = host.choice();
+  if (current === null) {
+    current = host.setChoiceWhenUndecided("ask");
+    if (current === "ask") host.changed();
+  }
+  if (current !== "on") {
+    if (current === "ask") {
+      writeState(host.dataDir, { ...state, heldFor: host.conversationId });
+      host.log("upkeep.cleanup_held", { tasks: state.tasks, folders: folders.length, taskProcesses: leftovers.length });
+    } else if (state.heldFor) writeState(host.dataDir, { ...state, heldFor: null });
     return;
   }
   writeState(host.dataDir, cleaned);
-  const { threadId } = await host.start({
-    description: COMPUTER_CLEANUP_DESCRIPTION,
-    prompt: cleanupBrief({ dataDir: host.dataDir, tasks: state.tasks, folders, leftovers, statuses }),
-  });
+  let threadId: string;
+  try {
+    ({ threadId } = await host.start({
+      description: COMPUTER_CLEANUP_DESCRIPTION,
+      prompt: cleanupBrief({ dataDir: host.dataDir, tasks: state.tasks, folders, leftovers, statuses }),
+    }));
+  } catch (error) {
+    // Not started: what was counted (and any held cleanup) stays, so the next task start or answer tries again.
+    writeState(host.dataDir, state);
+    throw error;
+  }
   host.log("upkeep.cleanup_started", { threadId, tasks: state.tasks, folders: folders.length, taskProcesses: leftovers.length });
 };
 

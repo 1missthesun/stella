@@ -18,6 +18,7 @@ import { agentChangeHooks } from "./agent-events.js";
 import { readMainConversationId } from "./conversations.js";
 import { resolveCurrentDeviceId } from "./devices.js";
 import { chatGptPlanModels } from "./engines.js";
+import { accountBackgroundUpkeep, backgroundUpkeepTurnedOnHooks } from "./preferences.js";
 
 export const MEMORY_UPKEEP_JOB = "home.memoryUpkeep";
 const JOB_ID = "home.memoryUpkeep";
@@ -194,12 +195,14 @@ export const wakeMemoryUpkeep = (ctx: Pick<OwnerContext, "db" | "jobs" | "now">)
  * The account's choice (contracts/upkeep.ts). The first tidy that would start for an account that hasn't decided waits
  * as "ask" for the user's answer; an account whose memory was tidied before the question existed counts as on.
  */
-const upkeepChoice = (ctx: Pick<OwnerContext, "db" | "now">, ranBefore: boolean): BackgroundUpkeepChoice => {
-  const stored = backgroundUpkeepChoiceOf(
+const upkeepChoice = (ctx: Pick<OwnerContext, "db" | "now">): BackgroundUpkeepChoice => {
+  const known = accountBackgroundUpkeep(
+    ctx.db,
     ctx.db.one<{ value: string }>("SELECT value FROM preferences WHERE key = ?", BACKGROUND_UPKEEP_PREFERENCE_KEY)?.value,
   );
-  if (stored) return stored;
-  const choice = ranBefore ? "on" : "ask";
+  if (known === "ask") return known;
+  // Undecided asks; an account that had upkeep before the question keeps it on, written down now.
+  const choice = known ?? "ask";
   ctx.db.run(
     `INSERT INTO preferences (key, value, updated_at) VALUES (?, ?, ?)
      ON CONFLICT (key) DO NOTHING`,
@@ -211,6 +214,8 @@ const upkeepChoice = (ctx: Pick<OwnerContext, "db" | "now">, ranBefore: boolean)
     ctx.db.one<{ value: string }>("SELECT value FROM preferences WHERE key = ?", BACKGROUND_UPKEEP_PREFERENCE_KEY)?.value,
   ) ?? choice;
 };
+
+backgroundUpkeepTurnedOnHooks.push(wakeMemoryUpkeep);
 
 const baselineOf = (files: readonly MemoryFileInfo[]): Baseline =>
   Object.fromEntries(files.map((file) => [file.path, { sha: file.sha, size: file.size }]));
@@ -315,7 +320,7 @@ export const runMemoryUpkeepCheck = async (
     return;
   }
   // Held, not dropped: the baseline stays, so turning it on (preferences.set wakes this check) tidies these changes.
-  const choice = upkeepChoice(ctx, row.ran_at !== null);
+  const choice = upkeepChoice(ctx);
   if (choice !== "on") {
     writeRow(ctx, row);
     log("memory_upkeep_skipped", { owner, changed, reason: choice === "ask" ? "waiting_for_choice" : "turned_off" });

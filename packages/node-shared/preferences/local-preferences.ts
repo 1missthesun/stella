@@ -116,6 +116,8 @@ export type LocalPreferences = {
   userAskNotifications: boolean;
   /** Computer cleanup and Memory upkeep on this computer (contracts/upkeep.ts); null until decided. */
   backgroundUpkeep: BackgroundUpkeepChoice | null;
+  /** The account whose answer `backgroundUpkeep` is (its owner subject), or null for one made signed out. */
+  backgroundUpkeepOwner: string | null;
 };
 
 export type LocalModelPreferencesSnapshot = Pick<
@@ -193,6 +195,7 @@ const DEFAULT_PREFERENCES: LocalPreferences = {
   promptPresetSelections: {},
   userAskNotifications: true,
   backgroundUpkeep: null,
+  backgroundUpkeepOwner: null,
 };
 
 /** "Chat only" under the old four-level settings (a ceiling of 1) carries over as off. */
@@ -356,6 +359,8 @@ const normalizeCurrentPreferences = (
   ),
   userAskNotifications: normalizeUserAskNotifications(parsed),
   backgroundUpkeep: backgroundUpkeepChoiceOf(parsed.backgroundUpkeep),
+  backgroundUpkeepOwner:
+    typeof parsed.backgroundUpkeepOwner === "string" && parsed.backgroundUpkeepOwner ? parsed.backgroundUpkeepOwner : null,
 });
 
 const normalizeStoredPreferences = (
@@ -1048,19 +1053,24 @@ export const setCompanionEnabled = (
 export const getBackgroundUpkeep = (stellaDataDir: string): BackgroundUpkeepChoice | null =>
   loadLocalPreferences(stellaDataDir).backgroundUpkeep;
 
+export const getBackgroundUpkeepOwner = (stellaDataDir: string): string | null =>
+  loadLocalPreferences(stellaDataDir).backgroundUpkeepOwner;
+
 /**
  * Sets this computer's upkeep choice and returns the one now stored. `whenUndecided` writes only while nothing
- * is decided yet ("ask" counts as undecided), so an answer is never overwritten by a question.
+ * is decided yet ("ask" counts as undecided), so an answer is never overwritten by a question. `owner` (an account's
+ * owner subject, or null signed out) says whose answer it is; left out, the owner stays.
  */
 export const setBackgroundUpkeep = (
   stellaDataDir: string,
-  choice: BackgroundUpkeepChoice,
-  options: { whenUndecided?: boolean } = {},
+  choice: BackgroundUpkeepChoice | null,
+  options: { whenUndecided?: boolean; owner?: string | null } = {},
 ): BackgroundUpkeepChoice | null =>
   updateLocalPreferences(stellaDataDir, (current) => {
-    if (current.backgroundUpkeep === choice) return null;
+    const owner = options.owner === undefined ? current.backgroundUpkeepOwner : options.owner;
+    if (current.backgroundUpkeep === choice && current.backgroundUpkeepOwner === owner) return null;
     if (options.whenUndecided && (current.backgroundUpkeep === "on" || current.backgroundUpkeep === "off")) return null;
-    return { backgroundUpkeep: choice };
+    return { backgroundUpkeep: choice, backgroundUpkeepOwner: owner };
   }).backgroundUpkeep;
 
 export const getUserAskNotifications = (stellaDataDir: string): boolean =>

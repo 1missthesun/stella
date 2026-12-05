@@ -314,14 +314,14 @@ export class CliAssistantAssembler {
 
   readonly #compaction = createClaudeCodeCompactionDetector();
 
-  observe(event: ClaudeStreamJsonEvent): void {
+  observe(event: ClaudeStreamJsonEvent, pickedModel = this.fallbackModel): void {
     if (
       event.type === "system" &&
       event.subtype === "init" &&
       typeof event.model === "string" &&
       event.model
     ) {
-      this.emit({ type: "models", alias: this.fallbackModel, resolved: event.model });
+      this.emit({ type: "models", alias: pickedModel, resolved: event.model });
     }
     if (event.type === "result") {
       const usage = asRecord(event.modelUsage);
@@ -826,6 +826,7 @@ export const runOrchestratorTurn = async (args: {
             }
           : {}),
         claudeToolHost: mcpHost,
+        onModelFallback: (text) => lane.emit({ type: "status", state: "model-fallback", text }),
         cancellation: turnCancellation,
         ...(inbox ? { inbox } : {}),
         ...(keeperClientPromise
@@ -837,7 +838,7 @@ export const runOrchestratorTurn = async (args: {
             }
           : {}),
         ...(spec.quiet ? { quiet: true } : {}),
-        onStreamEvent: (event) => {
+        onStreamEvent: (event, model) => {
           correlator.observeStreamEvent(event);
           if (event.type === "assistant") {
             correlator.observeAssistantMessage(event);
@@ -857,7 +858,7 @@ export const runOrchestratorTurn = async (args: {
               }
             }
           }
-          assembler.observe(event);
+          assembler.observe(event, model);
         },
       });
     } catch (runError) {

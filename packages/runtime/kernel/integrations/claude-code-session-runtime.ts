@@ -6,6 +6,7 @@ import { signalOwnChild } from "@stella/node-shared/shared/process-identity.js";
 import { ensurePrivateDirSync } from "@stella/node-shared/shared/private-fs.js";
 import {
   claudeUsageLimitOf,
+  CLAUDE_MODEL_LIMIT_CONTINUE,
   claudeModelFamilyOf,
   claudeModelLimitFamilyOf,
   claudeModelLimitStandInText,
@@ -438,8 +439,9 @@ type ClaudeCodeSession = {
   activeMcpTurn?: ClaudeCodeToolMcpActiveTurn;
   activeNativeToolUseCorrelator?: ClaudeNativeToolUseCorrelator;
   modelOverride?: string;
-  /** The model Claude Code ran this session's own pick on, from its last start without a stand-in. */
-  resolvedModel?: { alias: string; model: string };
+  /** A usage-limit override is reselected for the current login on each launch, including after a hold. */
+  modelLimitOverride?: boolean;
+  modelBeforeLimit?: string;
   /** Claude Code's latest refused-request limit (`rate_limit_event`) in the step that is running. */
   rejectedRateLimit?: { type?: string; resetsAt?: number };
   /** The model-limit stand-in this session last told the user about. */
@@ -688,6 +690,7 @@ export class ClaudeCodeMalformedResultError extends Error {
   code: string;
 
   kind: "result_error" | "empty_result";
+  promptReplayed?: boolean;
 
   mcpCalls: McpCallRecord[];
   constructor(
@@ -2265,6 +2268,7 @@ class ClaudeCodeSessionRuntime {
    * resets, instead of pausing while the plan's other models have room.
    */
   modelLimits = new ClaudeModelLimits();
+  resolvedFamilies = new Map<string, ClaudeModelFamily>();
   wakeUsageLimitHolds(select: (sessionKey: string) => boolean = () => true): number {
     let woken = 0;
     for (const [sessionKey, wake] of [...this.usageLimitWakers]) {
@@ -2492,6 +2496,8 @@ class ClaudeCodeSessionRuntime {
         );
     const prompt = buildInitialPrompt(session, request);
     session.modelOverride = undefined;
+    session.modelLimitOverride = false;
+    session.modelBeforeLimit = undefined;
     session.fableOverloadFailures = 0;
     session.allowEmptyNativeFinal = false;
     session.consumedSteeringTexts = [];
@@ -2699,6 +2705,11 @@ class ClaudeCodeSessionRuntime {
           if (failedAttemptMcpCalls.length > 0) {
             currentPrompt = buildSideEffectReconciliationPrompt(failedAttemptMcpCalls);
             currentPromptImages = [];
+          } else if (session.resumeReady && !request.forkSession && error instanceof ClaudeCodeMalformedResultError && error.promptReplayed) {
+            currentPrompt = CLAUDE_MODEL_LIMIT_CONTINUE;
+            currentPromptImages = [];
+            // If the saved session is missing after all, reseed with the real request, not just “continue”.
+            request = { ...request, resumeFallbackPrompt: request.resumeFallbackPrompt ?? prompt };
           }
           if (backgroundStopped) currentPrompt = `${USAGE_LIMIT_BACKGROUND_NOTE}\n\n${currentPrompt}`;
           continue;
@@ -2958,12 +2969,11 @@ class ClaudeCodeSessionRuntime {
     }
   }
   /** The model family a turn's own pick runs on: its alias, else the model that alias last ran. */
-  requestedModelFamily(session: ClaudeCodeSession, request: ClaudeCodeTurnRequest): ClaudeModelFamily | undefined {
+  requestedModelFamily(login: string, request: ClaudeCodeTurnRequest): ClaudeModelFamily | undefined {
     const alias = parseClaudeCodeModel(request.modelId) ?? "default";
     const direct = claudeModelFamilyOf(alias);
     if (direct) return direct;
-    if (session.resolvedModel?.alias === alias) return claudeModelFamilyOf(session.resolvedModel.model);
-    return request.stellaAppDir ? claudeModelFamilyOf(readClaudeCodeResolvedModels(request.stellaAppDir)[alias]) : undefined;
+    return this.resolvedFamilies.get(JSON.stringify([login, alias]));
   }
   noteModelLimitStandIn(
     session: ClaudeCodeSession,
@@ -2986,10 +2996,15 @@ class ClaudeCodeSessionRuntime {
   }
   /** Starts a turn on the stand-in while its own model's weekly limit is reached on this Claude login. */
   applyModelLimitStandIn(session: ClaudeCodeSession, request: ClaudeCodeTurnRequest, loginKey: string) {
-    if (session.modelOverride) return;
-    const family = this.requestedModelFamily(session, request);
+    if (session.modelLimitOverride) {
+      session.modelOverride = session.modelBeforeLimit;
+      session.modelLimitOverride = false;
+    }
+    const family = claudeModelFamilyOf(session.modelOverride) ?? this.requestedModelFamily(loginKey, request);
     const found = family ? this.modelLimits.standIn(loginKey, family) : undefined;
     if (!family || !found) return;
+    session.modelBeforeLimit = session.modelOverride;
+    session.modelLimitOverride = true;
     session.modelOverride = found.standIn;
     this.noteModelLimitStandIn(session, request, family, found);
   }
@@ -3010,14 +3025,12 @@ class ClaudeCodeSessionRuntime {
     if (limit.monthly) return false;
     const family = claudeModelLimitFamilyOf(rejected?.type, error);
     if (!family) return false;
-    const ran = claudeModelFamilyOf(session.modelOverride) ?? this.requestedModelFamily(session, request);
+    const login = session.claudeLoginEmail ?? session.claudeLoginConfigDir ?? "";
+    const ran = claudeModelFamilyOf(session.modelOverride) ?? this.requestedModelFamily(login, request);
     if (ran !== undefined && ran !== family) return false;
     const resetsAt = rejected?.resetsAt ?? limit.resetsAt ?? serverNow() + USAGE_LIMIT_UNKNOWN_RESET_HOLD_MS;
-    const found = this.modelLimits.note(session.claudeLoginEmail ?? session.claudeLoginConfigDir ?? "", family, resetsAt);
-    if (!found) return false;
-    session.modelOverride = found.standIn;
-    this.noteModelLimitStandIn(session, request, family, found);
-    return true;
+    if (!ran) this.resolvedFamilies.set(JSON.stringify([login, parseClaudeCodeModel(request.modelId) ?? "default"]), family);
+    return this.modelLimits.note(login, family, resetsAt) !== undefined;
   }
   applyFableOverloadPolicy(
     session: ClaudeCodeSession,
@@ -3392,6 +3405,7 @@ class ClaudeCodeSessionRuntime {
     ) {
       if (
         session.process.launchConfig === launchConfig &&
+        session.claudeLoginEmail === claudeConfig.email &&
         session.process.claudeConfigDir === claudeConfigDir &&
         (cliIdentity === null ||
           session.process.cliIdentity === cliIdentity ||
@@ -3668,7 +3682,8 @@ class ClaudeCodeSessionRuntime {
         typeof parsedLine.model === "string" &&
         !session.modelOverride
       ) {
-        session.resolvedModel = { alias: parseClaudeCodeModel(request.modelId) ?? "default", model: parsedLine.model };
+        const family = claudeModelFamilyOf(parsedLine.model);
+        if (family) this.resolvedFamilies.set(JSON.stringify([claudeConfig.email ?? claudeConfigDir ?? "", parseClaudeCodeModel(request.modelId) ?? "default"]), family);
       }
       if (
         parsedLine.type === "system" &&
@@ -3831,6 +3846,7 @@ class ClaudeCodeSessionRuntime {
           completed.resolve(stepResult);
         } catch (error) {
           if (error instanceof ClaudeCodeMalformedResultError) {
+            error.promptReplayed = completed.promptReplayed;
             mergeMcpCalls(error.mcpCalls, completed.mcpCalls);
           }
           completed.reject(error);

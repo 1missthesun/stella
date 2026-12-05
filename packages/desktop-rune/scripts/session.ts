@@ -6,7 +6,7 @@
 // Lifecycle
 //   bun scripts/session.ts start [--account signed-in|plus|pro|max|signed-out|lent|stand-in] [--ai stand-in|real] [--stand-in <script.json>]
 //       [--email <test account>] [--engine pinned|build|<path>]
-//       [--headless] [--show] [--installed] [--first-run] [--keep-data] [--claude-login host] [--audible] [--speakers] [--default-size] [--real-desktop] [--name <run>]
+//       [--headless] [--show] [--installed] [--first-run] [--keep-data] [--claude-login host|fixture] [--audible] [--speakers] [--default-size] [--real-desktop] [--name <run>]
 //       [--open-url <stella://…>]   start it the way the system does for a link
 //   bun scripts/session.ts restart          stop, then start again on the same data, home and account (a real app restart)
 //   bun scripts/session.ts info             the run record, health and open windows
@@ -50,6 +50,7 @@
 // --keep-data restarts a run stopped with `stop --keep-data` on its own data, user-data and home. A plain `stop`
 // deletes the run folder; `start` also deletes other runs whose processes are gone and that sat untouched for 2 hours
 // (24 hours after `stop --keep-data`), so runs an agent never stopped can't pile up.
+// --claude-login fixture uses a synthetic login and ANTHROPIC_BASE_URL (a loopback proof server), never a borrowed token.
 // --claude-login host lends the run this computer's Claude Code login (access token only, in the run's own
 // CLAUDE_CONFIG_DIR, deleted on stop) and picks Claude Code on Haiku, so a run gets real replies.
 // --installed lets app-source updates move this checkout, as in an installed app (prove those from a clone).
@@ -1208,7 +1209,10 @@ async function startRun() {
   if (!keepData || !existsSync(keyFile)) writeFileSync(keyFile, randomBytes(32).toString("base64url"), { mode: 0o600 });
   const firstRun = has("--first-run");
   const claudeLogin = flag("--claude-login");
-  if (claudeLogin && claudeLogin !== "host") fail("--claude-login takes host.");
+  if (claudeLogin && claudeLogin !== "host" && claudeLogin !== "fixture") fail("--claude-login takes host or fixture.");
+  const fixtureUrl = claudeLogin === "fixture" ? URL.parse(process.env.ANTHROPIC_BASE_URL ?? "") : null;
+  if (claudeLogin === "fixture" && (!fixtureUrl || !["http:", "https:"].includes(fixtureUrl.protocol) ||
+    !["127.0.0.1", "localhost", "[::1]"].includes(fixtureUrl.hostname))) fail("--claude-login fixture needs a loopback ANTHROPIC_BASE_URL.");
   const claudeConfigDir = path.join(RUN_DIR, "provider-homes", "claude");
   if (!keepData) {
     writeFileSync(path.join(dataDir, "ui-state.json"), JSON.stringify(firstRun ? {} : { "stella-onboarding-complete": "true" }));
@@ -1225,11 +1229,12 @@ async function startRun() {
   let muted = !has("--audible");
   const speakers = has("--speakers");
   if (!MAC && !WIN && !speakers && flag("--mic") === "real" && !muted) fail("--mic real with --audible needs --speakers on Linux: the run's sink would take the microphone's place.");
-  if (claudeLogin) borrowClaudeLogin({ claudeConfigDir, oauthToken: process.env.STELLA_VERIFY_CLAUDE_OAUTH_TOKEN });
+  if (claudeLogin) borrowClaudeLogin({ claudeConfigDir, oauthToken: fixtureUrl ? "stella-local-fixture" : process.env.STELLA_VERIFY_CLAUDE_OAUTH_TOKEN });
   const minted = accountMode === "signed-out" || accountMode === "lent" || standInMode ? null : await mint(accountMode);
   const ctlPort = await freePort();
 
   const env: Record<string, string> = {};
+  if (fixtureUrl) env.ANTHROPIC_BASE_URL = fixtureUrl.href;
   for (const key of ["PATH", "LANG", "LC_ALL", "TZ", "XDG_RUNTIME_DIR", "TMPDIR", "XMODIFIERS", "DBUS_SESSION_BUS_ADDRESS"]) if (process.env[key]) env[key] = process.env[key]!;
   env.MIMALLOC_PURGE_DELAY = "0";
   // BUN_OPTIONS reaches the host and its Bun children (e.g. `--preload <probe.ts>` to profile a launch);
@@ -1240,12 +1245,10 @@ async function startRun() {
   // STELLA_MEETING_MIC_TARGET / STELLA_MEETING_SYSTEM_TARGET point the Meetings recorder at named sources (a proof's pipe source).
   // STELLA_DICTATION_MODEL_URL serves Linux/Windows local dictation's model from elsewhere (a local server in a proof);
   // STELLA_WAKE_MODEL_BASE_URL does the same for the wake word's two models.
-  // ANTHROPIC_BASE_URL points the copy's Claude Code at a stand-in Anthropic API (a proof's local server that answers
-  // or refuses like Anthropic: usage limits, plan errors); pair it with --claude-login host on a placeholder login.
   // PULSE_SOURCE points Pulse clients' microphone (the media page's browser microphone, which dictation falls back
   // to) at one source, e.g. a virtual one a proof plays speech into. PULSE_SINK and PIPEWIRE_NODE are the run's own
   // (its null sink, below), never taken from this shell.
-  for (const [key, value] of Object.entries(process.env)) if (/^(BUN_OPTIONS$|ANTHROPIC_BASE_URL$|WAYLAND_DEBUG$|GDK_DEBUG$|GDK_GL$|WEBKIT_|PULSE_SOURCE$|MIMALLOC_|STELLA_LOW_MEMORY_WINDOWS$|BUN_JSC_|GST_|RUNE_|STELLA_CHAT_FIXTURE_|STELLA_RUNE_(VOICE_HOST|CHROMIUM|UI_MODE|UI_MODULES|SWAP_FX|SWAP_FX_DEBUG|SWAP_HOLD_MS|TRACE|TRACE_WATCH|BOOT_TRACE|RELEASE_GPU_AFTER_S)$|STELLA_RUNTIME_(AOT|BYTECODE|FROM_SOURCE)$|STELLA_AOT_HOST(_EXCLUDE)?$|STELLA_RUNE_HOST_EXE$|STELLA_DICTATION_(MODEL_URL|DEBUG_WAV)$|STELLA_WAKE_MODEL_BASE_URL$|STELLA_MEETING_(MIC|SYSTEM)_TARGET$|STELLA_ANTIGRAVITY_CLI_(BIN|HOME)$)/.test(key) && value) env[key] = value;
+  for (const [key, value] of Object.entries(process.env)) if (/^(BUN_OPTIONS$|WAYLAND_DEBUG$|GDK_DEBUG$|GDK_GL$|WEBKIT_|PULSE_SOURCE$|MIMALLOC_|STELLA_LOW_MEMORY_WINDOWS$|BUN_JSC_|GST_|RUNE_|STELLA_CHAT_FIXTURE_|STELLA_RUNE_(VOICE_HOST|CHROMIUM|UI_MODE|UI_MODULES|SWAP_FX|SWAP_FX_DEBUG|SWAP_HOLD_MS|TRACE|TRACE_WATCH|BOOT_TRACE|RELEASE_GPU_AFTER_S)$|STELLA_RUNTIME_(AOT|BYTECODE|FROM_SOURCE)$|STELLA_AOT_HOST(_EXCLUDE)?$|STELLA_RUNE_HOST_EXE$|STELLA_DICTATION_(MODEL_URL|DEBUG_WAV)$|STELLA_WAKE_MODEL_BASE_URL$|STELLA_MEETING_(MIC|SYSTEM)_TARGET$|STELLA_ANTIGRAVITY_CLI_(BIN|HOME)$)/.test(key) && value) env[key] = value;
   const launcherChannel = (() => { try { return process.env.STELLA_LAUNCHER === "1" && fstatSync(3).isSocket(); } catch { return false; } })();
   if (launcherChannel) env.STELLA_LAUNCHER = "1";
   if (has("--installed")) env.STELLA_APP_SOURCE_INSTALLED = "1";

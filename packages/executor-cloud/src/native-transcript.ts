@@ -157,6 +157,7 @@ export const createNativeTranscript = (args: {
   const toolNames = new Map<string, string>();
   const assistants = new Map<string, OpenAssistant>();
   let promptEchoed = false;
+  let execution = args.execution;
   let assistantCount = 0;
 
   const assistant = (event: Block) => {
@@ -169,8 +170,8 @@ export const createNativeTranscript = (args: {
         role: "assistant",
         content: [] as Block[],
         api: "claude-code",
-        provider: args.execution.provider,
-        model: args.execution.model,
+        provider: execution.provider,
+        model: execution.model,
         ...(typeof message.model === "string" && message.model ? { responseModel: message.model } : {}),
         responseId: id,
         usage: usageOf(message.usage),
@@ -242,6 +243,10 @@ export const createNativeTranscript = (args: {
   const promptMessage = { role: "user", content: [{ type: "text", text: args.prompt }], timestamp: Date.now() } as AgentMessage;
 
   return {
+    beginAttempt(next: Execution) {
+      execution = next;
+      promptEchoed = false;
+    },
     /**
      * The turn so far as it will be recorded, its prompt first, without a last answer that may still grow: one that
      * ends in a tool call waits on that tool and is kept.
@@ -278,8 +283,8 @@ export const createNativeTranscript = (args: {
           role: "assistant",
           content: [{ type: "text", text: result.finalText || result.error || "" }],
           api: "claude-code",
-          provider: args.execution.provider,
-          model: args.execution.model,
+          provider: execution.provider,
+          model: execution.model,
           usage: {
             input: result.usage.inputTokens,
             output: result.usage.outputTokens,

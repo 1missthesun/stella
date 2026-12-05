@@ -143,7 +143,7 @@ const parseCliEvent = (value: unknown): CloudOrchestratorEvent | null => {
         ? { type: "text_delta", text: value.text }
         : null;
     case "status":
-      return (value.state === "running" || value.state === "compacting") &&
+      return (value.state === "running" || value.state === "compacting" || value.state === "model-fallback") &&
         typeof value.text === "string"
         ? { type: "status", state: value.state, text: value.text }
         : null;

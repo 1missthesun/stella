@@ -616,6 +616,10 @@ export const runAgentTurn = (
                 ? { recoveryHistory: input.history ?? [] }
                 : {}),
               claudeToolHost: claudeToolMcpHost,
+              onModelFallback: (text) => {
+                const request: CloudTraceRequest = { turnId: input.turnId, trace: { line: text, lineAt: Date.now(), times: [] } };
+                void postJson(CLOUD_ACTIVITY_PATH, request).catch(() => undefined);
+              },
               onStreamEvent: (() => {
                 const progress = cloudAgentProgressFromStream(emitEvent);
                 // What this task is doing (its line and actions), read off Claude's own stream.

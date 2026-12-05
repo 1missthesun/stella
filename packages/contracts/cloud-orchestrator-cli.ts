@@ -249,7 +249,7 @@ export type CloudCliAssistantMessage = {
 
 export type CloudOrchestratorEvent =
   | { type: "text_delta"; text: string }
-  | { type: "status"; state: "running" | "compacting"; text: string }
+  | { type: "status"; state: "running" | "compacting" | "model-fallback"; text: string }
   | { type: "compaction"; id: string; summary: string; preservedMessages?: number }
   | { type: "assistant_message"; message: CloudCliAssistantMessage }
   | { type: "models"; alias?: string; resolved?: string; windows?: Record<string, number> }

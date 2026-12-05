@@ -6,42 +6,50 @@
       "darwin-arm64": {
         "url": "https://dl.stella.sh/runtimes/bun/1.4.6-canary.1/bun-darwin-aarch64.zip",
         "sha256": "70876f382f09c1e37c56c3af517956a9b1e31262f08fa45f5a243bab197f8461",
-        "member": "bun-darwin-aarch64/bun"
+        "member": "bun-darwin-aarch64/bun",
+        "memberSha256": "2699d753304cbe65daf728e84ba4352caee536c353f149102ff2f79089ac6151"
       },
       "darwin-x64": {
         "url": "https://dl.stella.sh/runtimes/bun/1.4.6-canary.1/bun-darwin-x64.zip",
         "sha256": "173e50d516b8b8c2ea040c126117258cf2eb3d8c0d9b1c98cd02181ece7ab1de",
-        "member": "bun-darwin-x64/bun"
+        "member": "bun-darwin-x64/bun",
+        "memberSha256": "d5ba1ed0aab04121c42202efb982d4d02d95a89ce008f312cc9eb9aaf698de6c"
       },
       "linux-x64": {
         "url": "https://dl.stella.sh/runtimes/bun/1.4.6-canary.1/bun-linux-x64.zip",
         "sha256": "b577331df6125f0c18fee339cafb5acf877b6e82c599f9a1b51fd5c46217d608",
-        "member": "bun-linux-x64/bun"
+        "member": "bun-linux-x64/bun",
+        "memberSha256": "b813d051a32ddfc78b2828ea56383e00b5302beb068167ef8c6c56fb7980de77"
       },
       "linux-x64-baseline": {
         "url": "https://dl.stella.sh/runtimes/bun/1.4.6-canary.1/bun-linux-x64-baseline.zip",
         "sha256": "ab1e27f56a2e4a24a9320ec0bf316c020cabef072dcac8c6bcf8d389c6a4fd95",
-        "member": "bun-linux-x64-baseline/bun"
+        "member": "bun-linux-x64-baseline/bun",
+        "memberSha256": "b813d051a32ddfc78b2828ea56383e00b5302beb068167ef8c6c56fb7980de77"
       },
       "linux-arm64": {
         "url": "https://dl.stella.sh/runtimes/bun/1.4.6-canary.1/bun-linux-aarch64.zip",
         "sha256": "68e2666982f28702d445157f031a7fcaebca568ddb35ce7418732461baf070e9",
-        "member": "bun-linux-aarch64/bun"
+        "member": "bun-linux-aarch64/bun",
+        "memberSha256": "01907dd2348305064a23489b669847bb6cb4b2f5be708938bf70d1457217d1ca"
       },
       "win-x64": {
-        "url": "https://dl.stella.sh/runtimes/bun/1.4.6-canary.1/bun-windows-x64.zip",
-        "sha256": "703418a663ed38f559ef9477729cb5ab5e41bac313b1ec3681a735534c077de0",
-        "member": "bun-windows-x64/bun.exe"
+        "url": "https://dl.stella.sh/runtimes/bun/1.4.6-canary.1-signed/bun-windows-x64.zip",
+        "sha256": "5010f4bb4ff6aba78aafbe85e84b9b20ac0aa310f36d0824efbab2387a15abe9",
+        "member": "bun-windows-x64/bun.exe",
+        "memberSha256": "a47d85d0f70de7c1a184d2cc1408a647c14d693459c29f8f28b9c9d458e6453d"
       },
       "win-x64-baseline": {
-        "url": "https://dl.stella.sh/runtimes/bun/1.4.6-canary.1/bun-windows-x64-baseline.zip",
-        "sha256": "f9752c62772642000e3959057b0fe025923c542e760a5d1a4fdb1c288fa13781",
-        "member": "bun-windows-x64-baseline/bun.exe"
+        "url": "https://dl.stella.sh/runtimes/bun/1.4.6-canary.1-signed/bun-windows-x64-baseline.zip",
+        "sha256": "a739df7b6a3277edad408ff07153240ac5f6d97d203a8c55669310afe7773d34",
+        "member": "bun-windows-x64-baseline/bun.exe",
+        "memberSha256": "55aa6b131e887f49c53e6a187715848533b171505f4e8fedf8671ee7c46ba917"
       },
       "win-arm64": {
-        "url": "https://dl.stella.sh/runtimes/bun/1.4.6-canary.1/bun-windows-aarch64.zip",
-        "sha256": "2ef0f53285bafbc4137e2b1c7a61cf3c0055d0d1dfa4a30ed4ec2fed42a6926f",
-        "member": "bun-windows-aarch64/bun.exe"
+        "url": "https://dl.stella.sh/runtimes/bun/1.4.6-canary.1-signed/bun-windows-aarch64.zip",
+        "sha256": "ec5e462182030474e420c021cbe56df5ca63862edd1347f4738334f82d93c17d",
+        "member": "bun-windows-aarch64/bun.exe",
+        "memberSha256": "6a2b03cae5f9b6891fd5cec84d91cbb644af07a1ec4fa31afe6a58b83fb8355b"
       }
     }
   },

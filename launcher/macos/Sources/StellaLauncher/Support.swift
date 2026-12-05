@@ -99,6 +99,8 @@ enum Pins {
         let url: String
         let sha256: String
         let member: String?
+        /// The sha256 of `member` once unpacked (Bun's pins): the installed one is checked against it.
+        var memberSha256: String? = nil
     }
 
     static var platformKey: String {
@@ -114,11 +116,13 @@ enum Pins {
         "darwin-arm64": Asset(
             url: "https://dl.stella.sh/runtimes/bun/1.4.6-canary.1/bun-darwin-aarch64.zip",
             sha256: "70876f382f09c1e37c56c3af517956a9b1e31262f08fa45f5a243bab197f8461",
-            member: "bun-darwin-aarch64/bun"),
+            member: "bun-darwin-aarch64/bun",
+            memberSha256: "2699d753304cbe65daf728e84ba4352caee536c353f149102ff2f79089ac6151"),
         "darwin-x64": Asset(
             url: "https://dl.stella.sh/runtimes/bun/1.4.6-canary.1/bun-darwin-x64.zip",
             sha256: "173e50d516b8b8c2ea040c126117258cf2eb3d8c0d9b1c98cd02181ece7ab1de",
-            member: "bun-darwin-x64/bun"),
+            member: "bun-darwin-x64/bun",
+            memberSha256: "d5ba1ed0aab04121c42202efb982d4d02d95a89ce008f312cc9eb9aaf698de6c"),
     ]
 
     static let gitVersion = "2.53.0"

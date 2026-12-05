@@ -1042,7 +1042,7 @@ function WorkspaceSettings({
   const removeSelected = async () => {
     const repo = target.repo;
     if (!repo) return;
-    const message = `Remove ${repo.fullName} from ${workspace.teamName}? Its environment, secrets and rules are deleted, and new agents can't work in it.`;
+    const message = `Remove ${repo.fullName} from ${workspace.teamName}? Its environment, secrets, rules and previews are deleted, and new agents can't work in it.`;
     if (!window.confirm(message)) return;
     setSaving(true);
     setSaveError(null);
@@ -1251,7 +1251,7 @@ function WorkspaceSettings({
                   label={`Rules for ${target.repo.fullName}`}
                 />
               </Row>
-              <Row label="Remove" hint="Deletes its environment, secrets and rules here. Nothing changes on GitHub.">
+              <Row label="Remove" hint="Deletes its environment, secrets, rules and previews here. Nothing changes on GitHub.">
                 <button type="button" className={s.dangerLink} onClick={() => void removeSelected()} disabled={saving}>
                   Remove {target.repo.fullName}
                 </button>

@@ -29,6 +29,7 @@ import {
   installRoot,
   installedWithSize,
   isLockHeld,
+  isMeteredConnection,
   pathIdentity,
   stampPath,
   verifyInstalledFile,
@@ -243,7 +244,14 @@ export class PhononModel {
     if (this.hasTarget() || this.running || this.backgroundTimer || this.retryTimer || this.disposed) return;
     this.backgroundTimer = setTimeout(() => {
       this.backgroundTimer = null;
-      if (!this.hasTarget() && !this.running && !this.disposed) this.run();
+      if (this.hasTarget() || this.running || this.disposed) return;
+      void isMeteredConnection().then((metered) => {
+        if (metered) {
+          note("model-prefetch-deferred-metered");
+          return;
+        }
+        if (!this.hasTarget() && !this.running && !this.disposed) this.run();
+      });
     }, BACKGROUND_DELAY_MS);
     this.backgroundTimer.unref?.();
   }
@@ -404,7 +412,18 @@ export class PhononModel {
           this.retryTimer = null;
           if (this.disposed || this.running) return;
           if (this.adoptInstalledTarget()) return;
-          this.run();
+          if (this.waiters.length > 0) {
+            this.run();
+            return;
+          }
+          void isMeteredConnection().then((metered) => {
+            if (metered) {
+              note("model-prefetch-deferred-metered");
+              return;
+            }
+            if (this.disposed || this.running || this.adoptInstalledTarget()) return;
+            this.run();
+          });
         }, delay);
         this.retryTimer.unref?.();
         throw error;

@@ -24,6 +24,7 @@ import path from "node:path";
 import { getFileLogger } from "@stella/node-shared/observability/file-logger";
 import { engine } from "../../host/platform/engine.ts";
 import { PhononModel, type ModelState } from "./local-dictation-model.js";
+import { isMeteredConnection } from "./model-download.js";
 
 const IDLE_UNLOAD_MS = 3 * 60_000;
 const FINISH_TIMEOUT_MS = 120_000;
@@ -230,10 +231,16 @@ export class LocalDictation {
     if (!engineHasLocalDictation() || !engine()) return;
     const state = this.model.current();
     if (state.phase !== "ready") {
-      void this.model.ensure().catch(() => undefined);
+      void isMeteredConnection().then((metered) => {
+        if (!metered) void this.model.ensure().catch(() => undefined);
+      });
       return;
     }
-    if (!this.model.isTargetPath(state.path)) this.model.triggerBackgroundUpgrade();
+    if (!this.model.isTargetPath(state.path)) {
+      void isMeteredConnection().then((metered) => {
+        if (!metered) this.model.triggerBackgroundUpgrade();
+      });
+    }
     // Never call `dictation.load` while a live session or transcription owns the engine: replacing
     // a v1 model with v2 mid-recording would discard the active session in dictation.rs!
     if (this.sessions.size > 0 || this.busy > 0) return;

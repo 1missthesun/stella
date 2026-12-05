@@ -7,6 +7,7 @@ import { getCompanionEnabled } from "@stella/node-shared/preferences/local-prefe
 import { noticeLinuxRealtimeLimitOnce } from "../linux-realtime-limit.js";
 import { removeEngineTimingLinesOnce } from "../observability/launcher-log-cleanup.js";
 import { engineHasWakeWord } from "../services/engine-wake-word.js";
+import { isMeteredConnection } from "../services/model-download.js";
 import { prefetchWakeModels } from "../services/wake-word-model.js";
 const CLI_UPDATERS_START_DELAY_MS = 1_500;
 const REALTIME_LIMIT_NOTICE_DELAY_MS = 2_000;
@@ -43,10 +44,24 @@ const scheduleVoiceModelsPrefetch = (context) => {
     }
     scheduleManagedAfterPaint(context, VOICE_MODELS_PREFETCH_DELAY_MS, () => {
         void (async () => {
+            if (await isMeteredConnection()) {
+                getMainLogger()?.process("voice-models.prefetch-deferred-metered");
+                return;
+            }
+            if (context.state.isQuitting || context.state.processRuntime.isShuttingDown()) {
+                return;
+            }
             // Wake word models (22.4 MB, all three desktop OSes) go first so they finish quickly
             // even on slow links, then local dictation (173 MB, Windows/Linux) follows immediately.
             if (engineHasWakeWord()) {
                 await prefetchWakeModels();
+            }
+            if (context.state.isQuitting || context.state.processRuntime.isShuttingDown()) {
+                return;
+            }
+            if (await isMeteredConnection()) {
+                getMainLogger()?.process("voice-models.prefetch-deferred-metered");
+                return;
             }
             if (context.state.isQuitting || context.state.processRuntime.isShuttingDown()) {
                 return;

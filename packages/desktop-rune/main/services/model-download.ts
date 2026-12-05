@@ -13,6 +13,7 @@
 //   re-reading and re-hashing tens or hundreds of megabytes.
 // - Cross-process download lock safe across host-generation handovers in the same process.
 
+import { type ChildProcess, spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { type BigIntStats, existsSync, promises as fs, statSync } from "node:fs";
 import os from "node:os";
@@ -842,4 +843,125 @@ async function downloadSingle(ctx: {
     if (stallTimer) clearTimeout(stallTimer);
     signal.removeEventListener("abort", forwardAbort);
   }
+}
+
+const runCommand = (
+  command: string,
+  args: readonly string[],
+  timeoutMs: number,
+): Promise<{ stdout: string; code: number | null; notFound: boolean }> =>
+  new Promise((resolve) => {
+    let settled = false;
+    let stdout = "";
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const finish = (result: { stdout: string; code: number | null; notFound: boolean }) => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      resolve(result);
+    };
+    let child: ChildProcess;
+    try {
+      child = spawn(command, args, { stdio: ["ignore", "pipe", "ignore"], windowsHide: true });
+    } catch (error) {
+      finish({ stdout: "", code: null, notFound: (error as NodeJS.ErrnoException)?.code === "ENOENT" });
+      return;
+    }
+    timer = setTimeout(() => {
+      try {
+        child.kill();
+      } catch {
+        // Ignore kill failures on already-exited child.
+      }
+      finish({ stdout, code: null, notFound: false });
+    }, timeoutMs);
+    timer.unref?.();
+    child.stdout?.setEncoding("utf8");
+    child.stdout?.on("data", (chunk: string) => {
+      if (stdout.length < 16_384) stdout += chunk;
+    });
+    child.on("error", (error: NodeJS.ErrnoException) => {
+      finish({ stdout: "", code: null, notFound: error?.code === "ENOENT" });
+    });
+    child.on("close", (code) => {
+      finish({ stdout, code, notFound: false });
+    });
+  });
+
+/**
+ * Checks the OS metered-connection flag (Windows ConnectionCost, Linux NetworkManager Metered,
+ * macOS primary interface EXPENSIVE / CONSTRAINED flags for Personal Hotspot / Low Data Mode).
+ *
+ * Used only to hold off speculative background model prefetch — explicit user actions (clicking
+ * Dictate or enabling Wake Word) still download normally. Fails open (`false`) on error/timeout.
+ */
+export async function isMeteredConnection(): Promise<boolean> {
+  const override = process.env.STELLA_METERED_NETWORK?.trim();
+  if (override === "1" || override === "true") return true;
+  if (override === "0" || override === "false") return false;
+
+  if (process.platform === "win32") {
+    const ps = [
+      "$ErrorActionPreference='SilentlyContinue'",
+      "$null=[Windows.Networking.Connectivity.NetworkInformation,Windows.Networking.Connectivity,ContentType=WindowsRuntime]",
+      "$p=[Windows.Networking.Connectivity.NetworkInformation]::GetInternetConnectionProfile()",
+      "if($null -eq $p){'unknown';exit 0}",
+      "$c=$p.GetConnectionCost()",
+      "if($c.OverDataLimit -or $c.Roaming -or $c.NetworkCostType -eq 'Fixed' -or $c.NetworkCostType -eq 'Variable'){'metered'}else{'unmetered'}",
+    ].join("; ");
+    const res = await runCommand(
+      "powershell.exe",
+      ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", ps],
+      3_000,
+    );
+    return res.code === 0 && res.stdout.trim().toLowerCase() === "metered";
+  }
+
+  if (process.platform === "linux") {
+    // NetworkManager NMMetered enum: 0=UNKNOWN, 1=YES, 2=NO, 3=GUESS_YES, 4=GUESS_NO.
+    const bus = await runCommand(
+      "busctl",
+      ["get-property", "org.freedesktop.NetworkManager", "/org/freedesktop/NetworkManager", "org.freedesktop.NetworkManager", "Metered"],
+      2_000,
+    );
+    if (bus.code === 0) {
+      const m = bus.stdout.match(/\bu\s+(\d+)\b/);
+      const val = m ? Number.parseInt(m[1], 10) : 0;
+      return val === 1 || val === 3;
+    }
+    if (bus.notFound) {
+      const gdbus = await runCommand(
+        "gdbus",
+        ["call", "--system", "--dest", "org.freedesktop.NetworkManager", "--object-path", "/org/freedesktop/NetworkManager", "--method", "org.freedesktop.DBus.Properties.Get", "org.freedesktop.NetworkManager", "Metered"],
+        2_000,
+      );
+      if (gdbus.code === 0) {
+        const m = gdbus.stdout.match(/uint32\s+(\d+)/);
+        const val = m ? Number.parseInt(m[1], 10) : 0;
+        return val === 1 || val === 3;
+      }
+    }
+    return false;
+  }
+
+  if (process.platform === "darwin") {
+    const rt4 = await runCommand("/sbin/route", ["-n", "get", "default"], 2_000);
+    let iface = rt4.code === 0 ? rt4.stdout.match(/^\s*interface:\s*([a-zA-Z0-9._-]+)\s*$/m)?.[1] : undefined;
+    if (!iface) {
+      const rt6 = await runCommand("/sbin/route", ["-n", "get", "-inet6", "default"], 2_000);
+      if (rt6.code === 0) iface = rt6.stdout.match(/^\s*interface:\s*([a-zA-Z0-9._-]+)\s*$/m)?.[1];
+    }
+    if (!iface) return false;
+    const ifc = await runCommand("/sbin/ifconfig", ["-v", iface], 2_000);
+    if (ifc.code !== 0) return false;
+    // IFEF_EXPENSIVE (Personal Hotspot / Cellular) and IFXF_CONSTRAINED (Low Data Mode).
+    for (const line of ifc.stdout.split("\n")) {
+      if (/\b(?:eflags|xflags)=/.test(line) && /\b(?:EXPENSIVE|CONSTRAINED)\b/.test(line)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  return false;
 }

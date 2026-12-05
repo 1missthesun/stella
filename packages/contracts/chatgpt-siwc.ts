@@ -119,6 +119,25 @@ export const chatGptRefusedSignIn = (message: string): boolean => {
     /\b(?:hardened_oauth|chatpass)_[a-z0-9_]*(?:invalid_token|token_expired|token_revoked|invalid_api_key)\b/.test(text);
 };
 
+/**
+ * ChatGPT's answer to an access token that has run out: a bare 400 with no type or code (seen live), not a 401. Only
+ * this exact empty shape counts, so a real malformed request (which names its problem) isn't mistaken for it.
+ */
+export const chatGptBareBadRequest = (message: string): boolean =>
+  /\bapi error \(400\): \{"message":"bad request","type":null,"code":null(?:,"param":null)?\}/.test(message.toLowerCase());
+
+/** When an access token says it runs out (its `exp`), in milliseconds, or undefined when it doesn't say. */
+export const chatGptAccessExpiry = (access: string): number | undefined => {
+  try {
+    const payload = access.split(".")[1] ?? "";
+    const padded = payload.replaceAll("-", "+").replaceAll("_", "/");
+    const claims = JSON.parse(atob(padded + "=".repeat((4 - (padded.length % 4)) % 4))) as { exp?: unknown };
+    return typeof claims.exp === "number" && Number.isFinite(claims.exp) ? claims.exp * 1000 : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
 /** A turn on a ChatGPT pick when this computer's ChatGPT sign-in ended (ChatGPT refused to renew it). */
 export const CHATGPT_SIGN_IN_ENDED_ERROR = `Your ChatGPT sign-in on this computer has ended. Sign in to ChatGPT again in Settings › AI plans, or choose another model. ${CHATGPT_PLAN_ERROR_MARK}`;
 

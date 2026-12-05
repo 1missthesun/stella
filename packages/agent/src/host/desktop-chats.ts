@@ -1419,7 +1419,10 @@ export function desktopChats(options: DesktopChatsOptions) {
         .catch(async (error: unknown) => {
           // ChatGPT refused the token (it ran out or was replaced): renew it, as the turn will, and read the list with
           // the new one, so the model is still fitted to the plan.
-          if ((error as { status?: unknown } | undefined)?.status !== 401) throw error;
+          // A token that ran out gets a bare 400 rather than a 401.
+          const { status, code, message } = (error ?? {}) as { status?: unknown; code?: unknown; message?: unknown };
+          const ranOut = status === 400 && code === "api_error" && message === "Bad Request";
+          if (status !== 401 && !ranOut) throw error;
           const renewed = (await renewChatGptKey(token).catch(() => null))?.trim();
           if (!renewed || renewed === token) throw error;
           return await listWith(renewed);

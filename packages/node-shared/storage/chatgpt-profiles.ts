@@ -3,6 +3,7 @@ import path from "path";
 import {
   CHATGPT_UNUSABLE_REFRESH_CODES,
   ChatGptError,
+  chatGptAccessExpiry,
   chatGptAccessFingerprint,
   createChatGptHostId,
   hasChatGptPlanUsage,
@@ -340,9 +341,11 @@ const saveRenewed = async (
 };
 
 const needsRenewal = (secrets: ProfileSecrets, now: number) => {
-  const usable = secrets.expiresAt - EXPIRY_MARGIN_MS > now;
+  // The token's own expiry wins over the one saved with it, should they disagree.
+  const expiresAt = Math.min(secrets.expiresAt, chatGptAccessExpiry(secrets.access) ?? Number.POSITIVE_INFINITY);
+  const usable = expiresAt - EXPIRY_MARGIN_MS > now;
   const due =
-    secrets.expiresAt - REFRESH_WINDOW_MS <= now &&
+    expiresAt - REFRESH_WINDOW_MS <= now &&
     (secrets.earliestRefreshAt === undefined || secrets.earliestRefreshAt <= now || !usable);
   return { usable, due };
 };

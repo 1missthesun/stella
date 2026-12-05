@@ -10,7 +10,7 @@ import {
 import { openAIResponsesApi } from "@earendil-works/pi-ai/api/openai-responses.lazy";
 import { createProvider, type Provider } from "@earendil-works/pi-ai/models";
 import { OPENAI_MODELS } from "@earendil-works/pi-ai/providers/openai.models";
-import { chatGptRefusedSignIn, CHATGPT_PLAN_ERROR_MARK } from "@stella/contracts/chatgpt-siwc";
+import { chatGptBareBadRequest, chatGptRefusedSignIn, CHATGPT_PLAN_ERROR_MARK } from "@stella/contracts/chatgpt-siwc";
 import { siblingModel } from "@stella/contracts/provider-live-models";
 
 export const CHATGPT_PROVIDER_ID = "chatgpt";
@@ -87,6 +87,9 @@ const failed = (model: Model<Api>, error: unknown): AssistantMessage => ({
   timestamp: Date.now(),
 });
 
+// ChatGPT refused the token, or answered a token that ran out (a bare 400).
+const refusedOrRanOut = (message: string): boolean => chatGptRefusedSignIn(message) || chatGptBareBadRequest(message);
+
 type RenewKey = (refused: string) => Promise<string | null | undefined>;
 
 /**
@@ -116,7 +119,7 @@ const withRenewal = <O extends { apiKey?: string; signal?: AbortSignal }>(
         held = event;
         continue;
       }
-      if (!passing && event.type === "error" && event.reason === "error" && chatGptRefusedSignIn(event.error.errorMessage ?? "")) {
+      if (!passing && event.type === "error" && event.reason === "error" && refusedOrRanOut(event.error.errorMessage ?? "")) {
         options.signal?.throwIfAborted();
         const key = (await raceAbort(renewKey(given).catch(() => null), options.signal))?.trim();
         if (key && key !== given) {

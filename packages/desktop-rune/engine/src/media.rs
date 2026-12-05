@@ -881,12 +881,13 @@ pub fn probe(rid: Option<u64>, v: &serde_json::Value) {
 fn probe_clip(path: &str, poster: Option<(u32, u32, std::path::PathBuf)>) -> Result<serde_json::Value, String> {
     let source = rune::MediaSource::File(path.into());
     let info = source.probe()?;
-    let size = info.size.map(|(w, h)| serde_json::json!({ "width": w, "height": h }));
-    let mut out = serde_json::json!({ "duration": info.duration, "size": size, "poster": null });
-    if let (Some((width, height, file)), Some((sw, sh))) = (poster, info.size) {
+    let duration = info.duration.unwrap_or(0.0);
+    let size = info.natural_size.map(|(w, h)| serde_json::json!({ "width": w, "height": h }));
+    let mut out = serde_json::json!({ "duration": duration, "size": size, "poster": null });
+    if let (Some((width, height, file)), Some((sw, sh))) = (poster, info.natural_size) {
         let cover = (width as f64 / sw as f64).max(height as f64 / sh as f64).min(1.0);
         let longest = (sw.max(sh) as f64 * cover).ceil() as u32;
-        let strip = rune::Thumbnails::request(source).at((info.duration / 4.0).min(0.6)).max_size(longest.max(1)).start();
+        let strip = rune::Thumbnails::request(source).at((duration / 4.0).min(0.6)).max_size(longest.max(1)).start();
         strip.wait();
         let frame = strip.frame(0).ok_or("no frame")?;
         if let Some(e) = frame.error() {

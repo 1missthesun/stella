@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import { BASE_POSITIONS, FALLBACK_BACKGROUND, buildGradientPalette, parseThemeColor, resolveThemeColors, type GradientColor, type Theme } from "@stella/theme";
-import type { Radial } from "../../rune";
-import { hex } from "../../theme/color";
+import type { Radial } from "../rune";
+import { hex, radius } from "../theme";
 
 const ORB_BLOB_ALPHA = 0.92;
 const ORB_BLOB_EXTENT = 0.62;
@@ -61,12 +61,11 @@ function orbPaint(theme: Theme, isDark: boolean, size: number): OrbPaint {
 }
 
 /** desktop-ui's theme swatch: the theme's background under its gradient blobs, as a circle inset 2px inside its button. */
-export function ThemeOrb({ theme, isDark, size = 20, inset = 3 }: { theme: Theme; isDark: boolean; size?: number; inset?: number; className?: string }) {
+export function ThemeOrb({ theme, isDark, size = 20, inset = 3 }: { theme: Theme; isDark: boolean; size?: number; inset?: number }) {
   const paint = useMemo(() => orbPaint(theme, isDark, size), [theme, isDark, size]);
   const abs = useMemo(() => ({ left: inset, top: inset }), [inset]);
-  const r = size / 2;
   return (
-    <box absolute={abs} w={size} h={size} radius={r} clip={r} fill={paint.bg} inert>
+    <box absolute={abs} w={size} h={size} radius={radius.full} clip={size / 2} fill={paint.bg} inert>
       {paint.radials.map((radial, i) => (
         <box key={i} absolute={ZERO_ABS} w={size} h={size} radial={radial} />
       ))}

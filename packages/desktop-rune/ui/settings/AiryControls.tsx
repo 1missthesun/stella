@@ -1,8 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { useT } from "@/shared/i18n";
 import { mixOklch, useTokens } from "../theme";
-import { Press, T, tx } from "../kit/compat";
-import { Segmented } from "../kit";
+import { Segmented, focusRingFor } from "../kit";
 import { forgetCardPlace, noteCardPlace, usePulsingCard } from "./settings-card-targets";
 import { useSettings } from "./settings.styles";
 import { SearchTargetGlow } from "./parts";
@@ -64,10 +63,12 @@ export function AiryDotItem({
   const s = useSettings();
   const look = bar ? s.settingsBarItem : theme ? { ...s.airyWordPickerOption, ...s.themePickerWordPickerOption } : s.airyWordPickerOption;
   const activeLook = bar ? s.settingsBarItemActive : s.airyWordPickerOptionActive;
+  const focusRing = focusRingFor(useTokens());
   return (
-    <Press
+    <col
       id={id}
-      vertical
+      focusable={!disabled}
+      focusRing={focusRing}
       role={role}
       checked={role === "radio" ? active : undefined}
       selected={role === "tab" ? active : undefined}
@@ -78,12 +79,12 @@ export function AiryDotItem({
       pb={0}
       align="center"
       gap={0}
-      onPress={onPress}
+      onPress={disabled ? undefined : onPress}
       {...tabProps}
     >
-      <T {...tx(look, active ? activeLook : null)}>{label}</T>
+      <text {...look} {...(active ? activeLook : null)} pt={0} pb={0} px={0} hoverColor={undefined} motion={undefined}>{label}</text>
       <box {...s.airyWordPickerDot} absolute={undefined} mt={(look.pb ?? 10) - 5} opacity={active ? 1 : 0} scale={active ? 1 : 0} motion={{ dur: 0.14 }} />
-    </Press>
+    </col>
   );
 }
 
@@ -118,9 +119,9 @@ export function SettingsTabHeader({ titleKey, cardKey }: { titleKey: string; car
       }}
     >
       {cardKey && pulse?.key === cardKey ? <SearchTargetGlow lit={lit} fill={mixOklch(tokens.c.interactive, 12, "transparent")} ring={mixOklch(tokens.c.interactive, 7, "transparent")} spread={8} /> : null}
-      <T role="heading" w="full" {...s.settingsPageTitle} mb={0}>
+      <text role="heading" w="full" {...s.settingsPageTitle} mb={0}>
         {t(titleKey)}
-      </T>
+      </text>
     </col>
   );
 }

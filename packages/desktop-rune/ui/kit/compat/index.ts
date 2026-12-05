@@ -13,4 +13,3 @@ export { Form, Press, domEvent, useFormSubmit, type DomEvent, type PressProps } 
 export { APP_TEXT, APP_TRACKING, BODY_TEXT, TextScope, useTextBase, type TextBase } from "./scope";
 export { Br, Flow, Ink, T, tx, useInk, type TProps, type TextStyle } from "./text";
 export { ToastProvider, dismissToast, showToast, type ToastOptions } from "./toast";
-export * from "./theme-orb";

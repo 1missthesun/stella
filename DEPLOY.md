@@ -849,6 +849,13 @@ after the app-source publish; stella.sh after the website deploy.
    official self-extractor. After changing the PortableGit pin, run
    `env -u CLOUDFLARE_API_TOKEN node scripts/publish-portable-git.mjs --upload`
    (needs 7-Zip, `7zz`, off Windows) and paste the `kGitArchives` it prints.
+   The Linux launcher uses the machine's git when it is at least
+   `GIT_MINIMUM` (2.40: the updater's `merge-tree --write-tree --merge-base`),
+   else Stella's own git 2.53 (Ubuntu 22.04 ships 2.34, Debian 12 2.39), which
+   `launcher/linux/git-runtime/build.sh all --upload` builds in Ubuntu 22.04
+   (static zlib/OpenSSL/curl, RUNTIME_PREFIX, glibc floor checked) and puts on
+   R2 as immutable `git-runtime/objects/<sha256>.tar.gz`; paste the
+   `GIT_ASSETS` it prints. Upload before the launcher that names them builds.
    Two steps now do this on their own: the launcher workflow's `publish` job
    runs `mirror-runtimes.mjs --launcher-only` (the launchers' pins and
    `launcher.json`'s Bun, through the R2 S3 secrets) before it uploads, and

@@ -10,13 +10,7 @@ import { wakePromptOf } from "./agent-wake-prompt.js";
 import { EMAIL_CARD_TYPE } from "./email-card.js";
 import { REMINDER_CARD_TYPE } from "./reminders.js";
 import { WELCOME_CARD_TYPE } from "./welcome-message.js";
-import {
-  splitMessageReplyRefs,
-  toReplyPreview,
-  type MessageReaction,
-  type RawReplyRef,
-  type ReplyRef,
-} from "./reply-refs.js";
+import { splitMessageReplyRefs, type ReplyRef } from "./reply-refs.js";
 import { SAFEGUARD_CARD_TYPE } from "./safeguard-block.js";
 import { SCHEDULE_NOTICE_CARD_TYPE } from "./schedule-notice.js";
 
@@ -41,29 +35,6 @@ const reactionsOf = (
   if (!reactions) {
     reactions = splitMessageReplyRefs(record.payload).reactions;
     recordReactions.set(record, reactions);
-  }
-  return reactions;
-};
-
-export const journalUserReactions = (
-  records: readonly JournalRecord[],
-): Map<number, MessageReaction> => {
-  const userSeqs = new Set<number>();
-  const reactions = new Map<number, MessageReaction>();
-  for (const record of records) {
-    if (record.kind !== "message" || record.hidden) continue;
-    if (record.role === "user") {
-      userSeqs.add(record.seq);
-      continue;
-    }
-    if (record.role !== "assistant") continue;
-    for (const reaction of reactionsOf(record)) {
-      if (!userSeqs.has(reaction.sequence)) continue;
-      reactions.set(reaction.sequence, {
-        emoji: reaction.emoji,
-        at: journalMessageTimestamp(record),
-      });
-    }
   }
   return reactions;
 };
@@ -199,56 +170,6 @@ export const journalTerminalNotice = (
       messageText(record.payload) === notice,
   );
   return alreadyReplied ? null : { ...terminal, notice };
-};
-
-export const resolveJournalReplyRefs = (args: {
-  raw: readonly RawReplyRef[];
-  recordsBySeq: Pick<ReadonlyMap<number, JournalRecord>, "get">;
-  turnUserRecord: JournalMessageRecord | undefined;
-  agentTitles?: Pick<ReadonlyMap<string, string>, "get">;
-  messageId: (record: JournalMessageRecord) => string;
-}): ReplyRef[] => {
-  const refs: ReplyRef[] = [];
-  const seen = new Set<string>();
-  const push = (ref: ReplyRef) => {
-    const key = ref.kind === "message" ? `m:${ref.id}` : `a:${ref.threadId}`;
-    if (seen.has(key)) return;
-    seen.add(key);
-    refs.push(ref);
-  };
-  for (const ref of args.raw) {
-    if (ref.kind === "agent") {
-      push({
-        kind: "agent",
-        threadId: ref.threadId,
-        title: args.agentTitles?.get(ref.threadId) ?? "",
-      });
-      continue;
-    }
-    const record = args.recordsBySeq.get(ref.sequence);
-    if (!record || record.kind !== "message" || record.hidden) continue;
-    if (record.role !== "user" && record.role !== "assistant") continue;
-    if (args.turnUserRecord && record.seq === args.turnUserRecord.seq) continue;
-    const text = messageText(record.payload);
-    push({
-      kind: "message",
-      sequence: ref.sequence,
-      id: args.messageId(record),
-      role: record.role,
-      preview: toReplyPreview(
-        record.role === "assistant" ? splitMessageReplyRefs(record.payload).text : text,
-      ),
-    });
-  }
-  const turnAgent = args.turnUserRecord ? journalTurnAgent(args.turnUserRecord) : null;
-  if (turnAgent) {
-    push({
-      kind: "agent",
-      threadId: turnAgent.threadId,
-      title: args.agentTitles?.get(turnAgent.threadId) ?? turnAgent.title ?? "",
-    });
-  }
-  return refs;
 };
 
 type TurnAgent = { threadId: string; title?: string } | null;

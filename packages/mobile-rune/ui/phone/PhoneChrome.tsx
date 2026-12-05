@@ -46,6 +46,8 @@ const SHEET_RAISE = 40;
 /** Above tab pages (40), top bar (41) and the full-bleed viewer of files and views (44/45/46), below dialogs (50) and drawer veil (60). */
 const BOTTOM_BAR_RAISE = 48;
 const TAPER_TAIL = 24;
+/** How far above the bar's foot the top taper stops being solid (its row's buttons and status end there). */
+const TAPER_UNDER_ROW = 10;
 /** How far under the top bar's buttons its tap shield reaches over the chat. */
 const TOPBAR_SHIELD_BELOW = 6;
 /** The floating chevron that a drawer's button becomes: over the page's veil (PhoneRoot) and its chrome. */
@@ -123,16 +125,20 @@ function TopBar({ width, insets, tab, shown, st }: { width: number; insets: Phon
   );
 }
 
-/** The app's background behind the top bar: solid through the status bar, then fading out over the
- * bar and just under it, so the chat shows through behind the floating buttons and Stella's status
- * (packages/mobile ChatPane's top taper). */
+/** The app's background behind the top bar: solid through the status bar and the bar's row down to
+ * the foot of Stella's status, then easing out over the bar's last points and just under it. What
+ * scrolls up (the day's time stamp, a reply's first lines) fades away before it reaches the status
+ * instead of reading through it, and the chat still shows behind the buttons' lower edge. */
 function TopTaper({ insets, tab, st }: { insets: PhoneInsets; tab: PhoneTab; st: Stage }) {
   const bg = useTokens().c.background;
   const h = insets.top + PHONE_TOPBAR_H + TAPER_TAIL;
-  const solid = insets.top / h;
+  const solid = insets.top + PHONE_TOPBAR_H - TAPER_UNDER_ROW;
+  const fade = h - solid;
+  // Eased (1 - smoothstep) rather than linear, so the fade has no visible edge where it starts.
+  const at = (f: number): [number, string] => [(solid + fade * f) / h, alpha(bg, 1 - f * f * (3 - 2 * f))];
   const covered = usePhoneViewerCovers();
   const follow = useMemo(() => stageFollow(st, 0, h), [st.travel, st.size.h, h]);
-  return <box id="phone-top-taper" fixed absolute={{ left: 0, top: 0, right: 0 }} h={h} {...follow} raise={SHEET_RAISE - 1} motion={INSTANT} hidden={tab !== "chat" || covered} inert gradient={{ angle: 180, stops: [[0, bg], [solid, bg], [1, alpha(bg, 0)]] }} />;
+  return <box id="phone-top-taper" fixed absolute={{ left: 0, top: 0, right: 0 }} h={h} {...follow} raise={SHEET_RAISE - 1} motion={INSTANT} hidden={tab !== "chat" || covered} inert gradient={{ angle: 180, stops: [[0, bg], at(0), at(1 / 3), at(2 / 3), at(1)] }} />;
 }
 
 function BottomBar({ insets, tab, st }: { insets: PhoneInsets; tab: PhoneTab; st: Stage }) {

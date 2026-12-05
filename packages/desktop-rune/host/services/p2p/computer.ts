@@ -148,6 +148,7 @@ export function serveDevices(transport: P2pTransport, deps: ComputerDeps) {
     path: string;
     fh: FileHandle;
     size: number;
+    mtimeMs: number;
     refs: number;
     closing: boolean;
     closed: boolean;
@@ -189,10 +190,12 @@ export function serveDevices(transport: P2pTransport, deps: ComputerDeps) {
     else inboxRealCache.delete(device);
   };
 
-  const acquireReadHandle = async (device: string, path: string, expectedGen: string): Promise<CachedReadHandle> => {
+  /** `fresh`: a read from the start opens the file again, so its size and change time are the file's now. */
+  const acquireReadHandle = async (device: string, path: string, expectedGen: string, fresh = false): Promise<CachedReadHandle> => {
     const cacheKey = `${device}\0${path}`;
     const existing = readHandles.get(cacheKey);
-    if (existing && !existing.closing && grantGenOf(device) === expectedGen) {
+    if (existing && fresh) closeReadHandle(existing);
+    else if (existing && !existing.closing && grantGenOf(device) === expectedGen) {
       // Touch LRU order & refresh idle timer.
       readHandles.delete(cacheKey);
       readHandles.set(cacheKey, existing);
@@ -204,8 +207,9 @@ export function serveDevices(transport: P2pTransport, deps: ComputerDeps) {
     }
     const fh = await open(path, "r");
     let size: number;
+    let mtimeMs: number;
     try {
-      size = (await fh.stat()).size;
+      ({ size, mtimeMs } = await fh.stat());
     } catch (error) {
       await fh.close().catch(() => undefined);
       throw error;
@@ -225,6 +229,7 @@ export function serveDevices(transport: P2pTransport, deps: ComputerDeps) {
       path,
       fh,
       size,
+      mtimeMs,
       refs: 1,
       closing: false,
       closed: false,
@@ -716,7 +721,7 @@ export function serveDevices(transport: P2pTransport, deps: ComputerDeps) {
         const { path, mimeType, version } = await resolveRead(device, body, readGen);
         const length = Math.max(0, Math.min(P2P_FILE_CHUNK, Math.floor(body.length) || P2P_FILE_CHUNK));
         const offset = Math.max(0, Math.floor(body.offset) || 0);
-        const handle = await acquireReadHandle(device, path, readGen);
+        const handle = await acquireReadHandle(device, path, readGen, offset === 0);
         let done = false;
         try {
           const toRead = Math.min(length, Math.max(0, handle.size - offset));
@@ -730,6 +735,7 @@ export function serveDevices(transport: P2pTransport, deps: ComputerDeps) {
             done,
             mimeType: mimeType ?? attachmentContentType({ name: path }),
             ...(version ? { version } : {}),
+            mtimeMs: handle.mtimeMs,
           };
         } finally {
           releaseReadHandle(handle, done);

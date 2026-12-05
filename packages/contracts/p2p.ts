@@ -96,7 +96,8 @@ export type P2pHello = {
 };
 
 /** `version`: the Drive version a `drive` read came from (absent only from computers from before it was echoed, whose Drive reads devices refuse). */
-export type P2pFileChunk = { data: string; size: number; offset: number; done: boolean; mimeType?: string; version?: string };
+/** `mtimeMs`: when the file was last changed, with `size` its revision (computers from before it was sent leave it out). */
+export type P2pFileChunk = { data: string; size: number; offset: number; done: boolean; mimeType?: string; version?: string; mtimeMs?: number };
 export type P2pFilePut = { path: string } | { received: number };
 /** `file.open`'s answer: a ticket for this device only, the file's size, type and (Drive) version. */
 export type P2pFileTicket = { ticket: string; size: number; mimeType?: string; version?: string };

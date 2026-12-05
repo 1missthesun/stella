@@ -5,7 +5,7 @@
 
 import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { mkdir, open, rename, rm, stat, type FileHandle } from "node:fs/promises";
+import { mkdir, open, readdir, rename, rm, stat, type FileHandle } from "node:fs/promises";
 import { basename, join } from "node:path";
 import type { PiChatEventsPayload, PiChatRequest, PiJournalRequest } from "@stella/contracts/pi-chat";
 import { P2P_FILE_CHUNK, parseRemoteConversationId, peerTag, type P2pApi, type P2pDevice, type P2pFileChunk, type P2pPairing, type P2pPairResult, type P2pPeers, type P2pShortCode, type P2pStatus } from "@stella/contracts/p2p";
@@ -138,22 +138,51 @@ const readLocalChunk = async (path: string, offset: number, length: number) => {
 const driveTickets = new Map<string, { ticket: BulkTicket; at: number }>();
 const DRIVE_TICKET_REUSE_MS = 60_000;
 
-/** Local copies of files on paired computers, by computer and path. */
+/** Local copies of files on paired computers, by computer, path and the file's revision there (size and change time). */
 const copies = new Map<string, Promise<string | null>>();
+/** The newest copy made of each computer's path, shown while that computer is offline. */
+const lastCopies = new Map<string, Promise<string | null>>();
 
-const localCopy = (link: ComputerLink, conversationId: string, path: string): Promise<string | null> => {
+const localCopy = async (link: ComputerLink, conversationId: string, path: string): Promise<string | null> => {
   const target = link.resolve(conversationId);
-  if (!target) return Promise.resolve(null);
-  const key = `${target.computer.id}\0${path}`;
-  const known = copies.get(key);
-  if (known) return known;
-  if (!link.online(target.computer.id)) return Promise.resolve(null);
+  if (!target) return null;
   const computerId = target.computer.id;
+  const pathKey = `${computerId}\0${path}`;
+  if (!link.online(computerId)) return (await lastCopies.get(pathKey)) ?? null;
+  // The file can change at the same path, so a copy is reused only for the revision the computer has now.
+  let probe: P2pFileChunk;
+  try {
+    probe = await engineTransport.command<P2pFileChunk>("request", {
+      id: computerId,
+      body: { m: "file.read", path, offset: 0, length: 1 },
+      timeoutMs: 60_000,
+    });
+  } catch {
+    return null;
+  }
+  const revision = `${probe.size}\0${probe.mtimeMs ?? ""}`;
+  const sameRevision = (chunk: P2pFileChunk) => chunk.size === probe.size && chunk.mtimeMs === probe.mtimeMs;
+  const key = `${pathKey}\0${revision}`;
+  const known = copies.get(key);
+  if (known) return await known;
   const work = (async () => {
     const dir = join(p2pDataDir(), "cache", peerTag(computerId));
     await mkdir(dir, { recursive: true, mode: 0o700 });
-    const name = `${createHash("sha256").update(path).digest("hex").slice(0, 12)}-${basename(path).replace(/[^\w.-]+/g, "_").slice(-80)}`;
+    const pathTag = createHash("sha256").update(path).digest("hex").slice(0, 12);
+    const name = `${pathTag}-${createHash("sha256").update(revision).digest("hex").slice(0, 8)}-${basename(path).replace(/[^\w.-]+/g, "_").slice(-80)}`;
     const copy = join(dir, name);
+    // A newer revision's copy replaces the older ones of the same path, so edits don't pile up on disk.
+    const finished = async () => {
+      for (const entry of await readdir(dir).catch(() => [] as string[])) {
+        if (entry !== name && entry.startsWith(`${pathTag}-`) && !entry.endsWith(".part") && !entry.endsWith(".bulk")) {
+          await rm(join(dir, entry), { force: true }).catch(() => undefined);
+        }
+      }
+      for (const other of copies.keys()) {
+        if (other !== key && other.startsWith(`${pathKey}\0`)) copies.delete(other);
+      }
+      return copy;
+    };
     if (await stat(copy).then((s) => s.isFile(), () => false)) return copy;
     const partial = `${copy}.${process.pid}.${randomUUID()}.part`;
     // Raw over `stella/bulk/1` when the link is direct and both sides speak it; else (or when that
@@ -171,7 +200,7 @@ const localCopy = (link: ComputerLink, conversationId: string, path: string): Pr
           await bulkToFile(computerId, ticket, bulkPartial);
           await rename(bulkPartial, copy);
           bulkCarried(computerId, "copy");
-          return copy;
+          return await finished();
         } catch (error) {
           bulkMissed(computerId, "copy", { code: "fetch-failed", detail: `bulk.fetch failed (${error instanceof Error ? error.message : String(error)}); copying in chunks from the start` });
           await rm(bulkPartial, { force: true }).catch(() => undefined);
@@ -187,6 +216,7 @@ const localCopy = (link: ComputerLink, conversationId: string, path: string): Pr
       });
     try {
       const first = await readChunk(0, P2P_FILE_CHUNK);
+      if (!sameRevision(first)) throw new Error("That file changed on the computer while it was being read.");
       const firstBytes = Buffer.from(first.data, "base64");
       const totalSize = first.size;
       if (firstBytes.length > 0) await writeAllAt(file, firstBytes, 0);
@@ -202,7 +232,7 @@ const localCopy = (link: ComputerLink, conversationId: string, path: string): Pr
             const reqLen = Math.min(P2P_FILE_CHUNK, totalSize - reqOffset);
             nextOffset += reqLen;
             const chunk = await readChunk(reqOffset, reqLen);
-            if (chunk.size !== totalSize) throw new Error("That file changed on the computer while it was being read.");
+            if (!sameRevision(chunk)) throw new Error("That file changed on the computer while it was being read.");
             const bytes = Buffer.from(chunk.data, "base64");
             if (bytes.length === 0) throw new Error("Download stalled.");
             const toWrite = bytes.subarray(0, reqLen);
@@ -226,7 +256,7 @@ const localCopy = (link: ComputerLink, conversationId: string, path: string): Pr
           while (offset < totalSize) {
             const reqLen = Math.min(P2P_FILE_CHUNK, totalSize - offset);
             const chunk = await readChunk(offset, reqLen);
-            if (chunk.size !== totalSize) throw new Error("That file changed on the computer while it was being read.");
+            if (!sameRevision(chunk)) throw new Error("That file changed on the computer while it was being read.");
             const bytes = Buffer.from(chunk.data, "base64");
             if (bytes.length === 0) throw new Error("Download stalled.");
             const toWrite = bytes.subarray(0, reqLen);
@@ -245,13 +275,15 @@ const localCopy = (link: ComputerLink, conversationId: string, path: string): Pr
     }
     await file.close();
     await rename(partial, copy);
-    return copy;
+    return await finished();
   })().catch(() => {
     copies.delete(key);
     return null;
   });
   copies.set(key, work);
-  return work;
+  const copied = await work;
+  if (copied !== null) lastCopies.set(pathKey, work);
+  return copied;
 };
 
 /** Starts the link: this computer serves the devices paired to it and reaches the computers it paired to. */
@@ -410,6 +442,7 @@ export function stopP2p(): void {
   nearbyEndedListeners.clear();
   localListeners.clear();
   copies.clear();
+  lastCopies.clear();
   driveTickets.clear();
   store = null;
   chats = null;

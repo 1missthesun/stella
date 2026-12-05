@@ -213,11 +213,12 @@ const exclusive = async <T>(ctx: OwnerContext, run: () => Promise<T>): Promise<T
 /**
  * Writes a link's copy at `visibility` and records it on the row in the order that never leaves the
  * row more private than the copy, even if the write stops halfway: going public, the row first (put
- * back if the copy can't be written); going private, the copy first.
+ * back only if the copy is seen not public after a failed write); going private, the copy first.
  */
 const putAtVisibility = async (
   ctx: OwnerContext,
   slug: string,
+  key: string,
   previous: ShareVisibility,
   visibility: ShareVisibility,
   put: () => Promise<void>,
@@ -227,12 +228,37 @@ const putAtVisibility = async (
   try {
     await put();
   } catch (error) {
-    if (opening) ctx.db.run("UPDATE shares SET visibility = ? WHERE slug = ?", previous, slug);
+    // A failed put may still have landed: the row goes back only once the copy is seen not public.
+    if (opening) {
+      const head = await bucketOf(ctx.env).head(key).catch(() => undefined);
+      if (head !== undefined && head?.customMetadata?.visibility !== "public") {
+        ctx.db.run("UPDATE shares SET visibility = ? WHERE slug = ?", previous, slug);
+      }
+    }
     throw error;
   }
   if (!opening && visibility !== previous) {
     ctx.db.run("UPDATE shares SET visibility = ? WHERE slug = ?", visibility, slug);
   }
+};
+
+/**
+ * A link whose time is up (or that a Drive deletion ended) is never brought back: its copy and row
+ * go, and a save makes a new link. Called inside `exclusive`, with the row a writer found.
+ */
+const liveOrDropped = async (ctx: OwnerContext, row: ShareRow | null): Promise<ShareRow | null> => {
+  if (!row || row.expires_at > ctx.now) return row;
+  try {
+    await deleteShareObjects(bucketOf(ctx.env), row);
+  } catch (error) {
+    console.error(JSON.stringify({
+      event: "share_end_copy_failed",
+      message: error instanceof Error ? error.message : String(error),
+    }));
+    throw unavailable();
+  }
+  dropRow(ctx, row.slug);
+  return null;
 };
 
 const validateDocument = (html: string, rawTitle: string | undefined) => {
@@ -408,25 +434,27 @@ const publish = async (
     "Too many shares. Please wait a moment.",
   );
 
-  const slug = generateSlug();
-  const key = keyForSlug(slug);
-  const expiresAt = ctx.now + SHARE_TTL_MS;
-  ctx.db.run(
-    "INSERT INTO shares (slug, title, r2_key, created_at, expires_at, visibility) VALUES (?, ?, ?, ?, ?, 'public')",
-    slug,
-    title,
-    key,
-    ctx.now,
-    expiresAt,
-  );
-  ctx.jobs.schedule(EXPIRE_JOB, expiresAt, { slug }, { id: expireJobId(slug) });
-  try {
-    await putObject(ctx, key, bytes, { expiresAt, visibility: "public" });
-  } catch (error) {
-    await forgetFailedPut(ctx, slug, key, error);
-    throw unavailable();
-  }
-  return { url: buildCanvasShareUrl(base, slug), slug, expiresAt };
+  return await exclusive(ctx, async () => {
+    const slug = generateSlug();
+    const key = keyForSlug(slug);
+    const expiresAt = ctx.now + SHARE_TTL_MS;
+    ctx.db.run(
+      "INSERT INTO shares (slug, title, r2_key, created_at, expires_at, visibility) VALUES (?, ?, ?, ?, ?, 'public')",
+      slug,
+      title,
+      key,
+      ctx.now,
+      expiresAt,
+    );
+    ctx.jobs.schedule(EXPIRE_JOB, expiresAt, { slug }, { id: expireJobId(slug) });
+    try {
+      await putObject(ctx, key, bytes, { expiresAt, visibility: "public" });
+    } catch (error) {
+      await forgetFailedPut(ctx, slug, key, error);
+      throw unavailable();
+    }
+    return { url: buildCanvasShareUrl(base, slug), slug, expiresAt };
+  });
 };
 
 const forgetFailedPut = async (
@@ -477,7 +505,7 @@ const save = async (ctx: OwnerContext, args: SaveArgs): Promise<SavedCanvasShare
   );
   return await exclusive(ctx, async () => {
     const expiresAt = ctx.now + SHARE_TTL_MS;
-    const existing = rowForPage(ctx.db, identity);
+    const existing = await liveOrDropped(ctx, rowForPage(ctx.db, identity));
 
     if (existing) {
       const visibility = args.visibility ?? visibilityOf(existing);
@@ -489,7 +517,7 @@ const save = async (ctx: OwnerContext, args: SaveArgs): Promise<SavedCanvasShare
       );
       ctx.jobs.schedule(EXPIRE_JOB, expiresAt, { slug: existing.slug }, { id: expireJobId(existing.slug) });
       try {
-        await putAtVisibility(ctx, existing.slug, visibilityOf(existing), visibility, () =>
+        await putAtVisibility(ctx, existing.slug, existing.r2_key, visibilityOf(existing), visibility, () =>
           putObject(ctx, existing.r2_key, bytes, { expiresAt, visibility }),
         );
         if (existing.asset_count > 0) {
@@ -584,7 +612,7 @@ const setVisibility = async (
     const view = row.view_id !== null ? readIndexedViewRow(ctx.db, row.view_id) : null;
     const body = view ? viewPayloadBytes(view) : await object.arrayBuffer();
     try {
-      await putAtVisibility(ctx, row.slug, visibilityOf(row), args.visibility, () =>
+      await putAtVisibility(ctx, row.slug, row.r2_key, visibilityOf(row), args.visibility, () =>
         putObject(ctx, row.r2_key, body, {
           expiresAt: row.expires_at,
           visibility: args.visibility,
@@ -670,7 +698,7 @@ const shareFile = async (
     if (!source) throw new RpcError("NOT_FOUND", "That file is not in your drive.");
     if (!stillInDrive(ctx, path)) throw fileGone();
 
-    const stale = ctx.db.one<ShareRow>("SELECT * FROM shares WHERE file_path = ?", path);
+    const stale = await liveOrDropped(ctx, ctx.db.one<ShareRow>("SELECT * FROM shares WHERE file_path = ?", path));
     const slug = stale?.slug ?? generateSlug();
     const key = fileKeyForSlug(slug);
     const expiresAt = ctx.now + SHARE_TTL_MS;
@@ -850,7 +878,7 @@ const saveDriveDocument = async (
 
   return await exclusive(ctx, async () => {
     const expiresAt = ctx.now + SHARE_TTL_MS;
-    const existing = rowForPage(ctx.db, identity);
+    const existing = await liveOrDropped(ctx, rowForPage(ctx.db, identity));
     const visibility = args.visibility ?? (existing ? visibilityOf(existing) : "private");
     const slug = existing?.slug ?? generateSlug();
     const key = existing?.r2_key ?? keyForSlug(slug);
@@ -895,9 +923,12 @@ const saveDriveDocument = async (
           kept.add(assetKey);
         }
       };
-      await Promise.all(Array.from({ length: ASSET_COPY_CONCURRENCY }, copy));
+      // Every copier settles before the turn ends, so none writes on after a failure.
+    const copied = await Promise.allSettled(Array.from({ length: ASSET_COPY_CONCURRENCY }, copy));
+    const failed = copied.find((result) => result.status === "rejected");
+    if (failed) throw failed.reason;
       const put = () => putObject(ctx, key, html, { expiresAt, visibility, assets: kept.size > 0 });
-      if (existing) await putAtVisibility(ctx, slug, visibilityOf(existing), visibility, put);
+      if (existing) await putAtVisibility(ctx, slug, key, visibilityOf(existing), visibility, put);
       else await put();
       await deleteAssets(bucket, slug, kept);
     } catch (error) {
@@ -990,7 +1021,10 @@ const saveView = async (
     const title = view.title.slice(0, SHARE_MAX_TITLE_CHARS) || null;
     const bytes = viewPayloadBytes(view);
     const expiresAt = ctx.now + SHARE_TTL_MS;
-    const existing = ctx.db.one<ShareRow>("SELECT * FROM shares WHERE view_id = ?", args.viewId);
+    const existing = await liveOrDropped(
+      ctx,
+      ctx.db.one<ShareRow>("SELECT * FROM shares WHERE view_id = ?", args.viewId),
+    );
     const visibility = args.visibility ?? (existing ? visibilityOf(existing) : "private");
     const slug = existing?.slug ?? generateSlug();
     const key = existing?.r2_key ?? keyForSlug(slug);
@@ -1012,7 +1046,7 @@ const saveView = async (
     ctx.jobs.schedule(EXPIRE_JOB, expiresAt, { slug }, { id: expireJobId(slug) });
     const put = () => putObject(ctx, key, bytes, { expiresAt, visibility, view: true });
     try {
-      if (existing) await putAtVisibility(ctx, slug, visibilityOf(existing), visibility, put);
+      if (existing) await putAtVisibility(ctx, slug, key, visibilityOf(existing), visibility, put);
       else await put();
     } catch (error) {
       if (existing) {
@@ -1107,7 +1141,8 @@ const expire = async (ctx: OwnerContext, payload: unknown): Promise<void> => {
   if (typeof slug !== "string") return;
   await exclusive(ctx, async () => {
     const row = ctx.db.one<ShareRow>("SELECT * FROM shares WHERE slug = ?", slug);
-    if (!row) return;
+    // Saved again while this job waited its turn: the new expiry has its own job.
+    if (!row || row.expires_at > ctx.now) return;
     await deleteShareObjects(bucketOf(ctx.env), row);
     ctx.db.run("DELETE FROM shares WHERE slug = ?", slug);
   });
@@ -1151,9 +1186,10 @@ export const removeEndedShareCopies = async (ctx: OwnerContext, rows: readonly S
   await exclusive(ctx, () =>
     Promise.all(
       rows.map(async (ended) => {
-        // A write that was already running when these ended may have moved the row; drop what's there now.
+        // A write that was already running when these ended may have changed the row (never renewed
+        // it: an ended link stays ended); remove what's there now.
         const row = ctx.db.one<ShareRow>("SELECT * FROM shares WHERE slug = ?", ended.slug);
-        if (!row || row.expires_at > ctx.now) return;
+        if (!row) return;
         try {
           await deleteShareObjects(bucket, row);
           dropRow(ctx, row.slug);

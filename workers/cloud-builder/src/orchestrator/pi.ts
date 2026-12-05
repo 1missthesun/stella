@@ -780,28 +780,34 @@ export abstract class OrchestratorPi extends OrchestratorCloudAgents {
       },
       message: async (args, authority, parentTurnId) => {
         const prior = await this.requireCloudAgentControlReceipt(args.threadId, "any");
+        const messageId = await scopedId(authority, parentTurnId, "message", args.key);
+        const hosted = await this.ctx.storage.get<PiThreadRecord>(piThreadKey(prior.threadId));
+        if (
+          !hosted ||
+          hosted.ownerId !== authority.ownerId ||
+          hosted.ownerGeneration !== authority.ownerGeneration
+        ) {
+          // An agent in its own container. The owner store runs its attempts (its helpers' reports wake it there too,
+          // so this conversation's receipt can be attempts behind) and its command outbox delivers the message: into
+          // the running attempt, or as the next attempt on the thread's own model, kept owed while the container is
+          // starting or finishing.
+          await this.piOwnerCaller(authority).ownerInternal("agentThreads.chatMessage", {
+            ownerGeneration: authority.ownerGeneration,
+            conversationId: authority.conversationId,
+            messageId,
+            threadId: prior.threadId,
+            text: args.message,
+          });
+          return;
+        }
         if (isCloudAgentControlActive(prior.status)) {
-          const steer = {
+          const steered = await this.steerPiThread({
             ownerId: authority.ownerId,
             ownerGeneration: authority.ownerGeneration,
             threadId: prior.threadId,
-            messageId: await scopedId(authority, parentTurnId, "message", args.key),
+            messageId,
             text: args.message,
-          };
-          const steered = await this.steerPiThread(steer);
-          if (!steered.accepted && steered.reason === "unknown") {
-            // An agent in its own container. The owner's command outbox delivers the message and keeps it owed until
-            // the agent's attempt admits it into its model (or offers it to the next attempt), and holds it while the
-            // container is starting or finishing.
-            await this.piOwnerCaller(authority).ownerInternal("agentThreads.chatMessage", {
-              ownerGeneration: authority.ownerGeneration,
-              conversationId: authority.conversationId,
-              messageId: steer.messageId,
-              threadId: prior.threadId,
-              text: args.message,
-            });
-            return;
-          }
+          });
           if (steered.accepted) {
             await this.rememberCloudAgentControlReceipt({
               ...prior,
@@ -812,18 +818,21 @@ export abstract class OrchestratorPi extends OrchestratorCloudAgents {
             return;
           }
         }
+        // A thread hosted here continues on its own model; Stella's model is never a stand-in for it.
+        if (!prior.execution) {
+          throw new Error(`${prior.threadId} can't be continued yet: its model isn't known here. Try again shortly.`);
+        }
         const turnId = await scopedId(authority, parentTurnId, "turn", args.key);
         await dispatch(authority, parentTurnId, {
           threadId: prior.threadId,
           attemptGeneration: prior.attemptGeneration + 1,
           turnId,
           clientMsgId: turnId,
-          description: prior.description ?? "Continued task",
+          description: prior.description ?? hosted.description,
           prompt: args.message,
-          execution: prior.execution ?? authority.execution,
+          execution: prior.execution,
         });
-      },
-      stop: async (args, authority, parentTurnId) => {
+      },      stop: async (args, authority, parentTurnId) => {
         const control = await this.requireCloudAgentControlReceipt(args.threadId, "any");
         if (!isCloudAgentControlActive(control.status) || !control.turnId) return;
         const stopped = await this.stopPiThread({

@@ -2507,7 +2507,12 @@ export class PiConversationRuntime {
     const key = threadCallKey(attempt.threadId, attempt.attemptGeneration);
     const state = await harness.snapshot(StellaAgentsDoc, root.id, context);
     if (state?.calls[`host:${key}`] || state?.calls[`user:${key}`]) return;
-    if (state?.agents[attempt.threadId]) {
+    const known = state?.agents[attempt.threadId];
+    if (known?.remote) {
+      // Messaging it would come straight back here as another attempt of the same thread.
+      throw new Error(`${attempt.threadId} runs in its own container, not as an agent thread here.`);
+    }
+    if (known) {
       await agents.markCatchUp(attempt.threadId, context);
       await agents.messageAgent(
         { key, threadId: attempt.threadId, message: prompt, fromOrchestrator: true },

@@ -152,7 +152,19 @@ export const advanceCloudAgentControlReceipt = (
   ) {
     receipt = { ...receipt, executorDeviceId: existing.executorDeviceId };
   }
-  if (receipt.attemptGeneration > existing.attemptGeneration) return receipt;
+  if (receipt.attemptGeneration > existing.attemptGeneration) {
+    // A later attempt's receipt can come without the thread's own fields (a wake's report carries only its lifecycle):
+    // the thread keeps its model and description.
+    return {
+      ...receipt,
+      ...(receipt.execution === undefined && existing.execution !== undefined
+        ? { execution: existing.execution }
+        : {}),
+      ...(receipt.description === undefined && existing.description !== undefined
+        ? { description: existing.description }
+        : {}),
+    };
+  }
   const existingTerminal = !isCloudAgentControlActive(existing.status);
   const receiptTerminal = !isCloudAgentControlActive(receipt.status);
   const merged = (

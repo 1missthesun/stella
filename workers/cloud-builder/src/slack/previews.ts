@@ -253,13 +253,25 @@ const shellQuote = (value: string): string => `'${value.replace(/'/gu, `'\\''`)}
 const writeFile = (path: string, content: string, mode: string, owner: string): string =>
   `printf '%s' ${shellQuote(btoa(content))} | base64 -d > ${shellQuote(path)} && chown ${owner} ${shellQuote(path)} && chmod ${mode} ${shellQuote(path)}`;
 
-const teamForConversation = async (env: Cloudflare.Env, conversationId: string): Promise<string | null> =>
-  (
-    await d1(env)
-      .prepare("SELECT team_id FROM slack_threads WHERE conversation_id = ? LIMIT 1")
-      .bind(conversationId)
-      .first<{ team_id: string }>()
-  )?.team_id ?? null;
+const conversationBinding = async (
+  env: Cloudflare.Env,
+  conversationId: string,
+): Promise<{ team_id: string; owner_id: string } | null> =>
+  await d1(env)
+    .prepare("SELECT team_id, owner_id FROM slack_threads WHERE conversation_id = ? LIMIT 1")
+    .bind(conversationId)
+    .first<{ team_id: string; owner_id: string }>();
+
+// A publish capability lives 12 hours in its container, so it may outlast the account that issued it. Publishing
+// and screenshots are paid by the workspace's connected account: they need that to still be the account the
+// conversation runs on, or another account connected since would pay for the old one's container.
+const payingOwner = async (env: Cloudflare.Env, claims: PublishClaims): Promise<string | null> => {
+  const [install, bound] = await Promise.all([loadInstallation(env, claims.team), conversationBinding(env, claims.conv)]);
+  if (!install?.ownerId || bound?.team_id !== claims.team || bound.owner_id !== install.ownerId) return null;
+  return install.ownerId;
+};
+
+const NOT_CONNECTED = "This workspace isn't connected to the Stella account this conversation runs on anymore.";
 
 export const prepareSlackPreviews = async (
   env: Partial<Cloudflare.Env>,
@@ -270,7 +282,7 @@ export const prepareSlackPreviews = async (
 ): Promise<void> => {
   if (!isSlackConversationId(conversationId)) return;
   try {
-    const teamId = await teamForConversation(env as Cloudflare.Env, conversationId);
+    const teamId = (await conversationBinding(env as Cloudflare.Env, conversationId))?.team_id;
     if (!teamId) return;
     const capability = await signToken<PublishClaims>(
       env as Cloudflare.Env,
@@ -508,10 +520,8 @@ const publish = async (request: Request, env: Cloudflare.Env): Promise<Response>
     ? await verifyToken<PublishClaims>(env, PUBLISH, header.slice(7).trim())
     : null;
   if (!claims) return Response.json({ error: "Unauthorized" }, { status: 401 });
-  const install = await loadInstallation(env, claims.team);
-  if (!install?.ownerId || (await teamForConversation(env, claims.conv)) !== claims.team) {
-    return Response.json({ error: "This workspace no longer has Stella installed." }, { status: 403 });
-  }
+  const ownerId = await payingOwner(env, claims);
+  if (!ownerId) return Response.json({ error: NOT_CONNECTED }, { status: 403 });
   if (!sitesHost(env) && !sharedOrigin(env)) return Response.json({ error: "Previews aren't set up on this deployment." }, { status: 503 });
   const length = Number(request.headers.get("content-length") ?? "0");
   if (length > MAX_UPLOAD_BYTES) {
@@ -542,7 +552,7 @@ const publish = async (request: Request, env: Cloudflare.Env): Promise<Response>
     (url.searchParams.get("repo") ?? "").slice(0, 200) ||
     ((await resolveConversationRepo(env, claims.conv).catch(() => null))?.repo?.fullName ?? "");
   const settings = await loadPreviewSettings(env, claims.team, repo || null);
-  const [used, quota] = await Promise.all([usage(env, claims.team), quotaFor(env, install.ownerId)]);
+  const [used, quota] = await Promise.all([usage(env, claims.team), quotaFor(env, ownerId)]);
   if (!upload && used.live >= MAX_LIVE_PREVIEWS) {
     return Response.json(
       { error: `This workspace has ${used.live} live previews, the most it can hold. Older ones free up as they expire.` },
@@ -732,12 +742,12 @@ const capture = async (request: Request, env: Cloudflare.Env): Promise<Response>
   const views = Array.isArray(body?.views) && body.views.length ? body.views : DEFAULT_VIEWS;
   const fullPage = body?.fullPage === true;
   const recording = body?.recording && typeof body.recording === "object" ? body.recording : null;
-  const install = await loadInstallation(env, claims.team);
-  if (!install?.ownerId) return Response.json({ error: "This workspace no longer has Stella installed." }, { status: 403 });
+  const ownerId = await payingOwner(env, claims);
+  if (!ownerId) return Response.json({ error: NOT_CONNECTED }, { status: 403 });
   const gateway = env.BROWSER_GATEWAY;
   let upstream: Response;
   try {
-    const metered = await meteredCapture(env, install.ownerId, "browser-site-capture", () =>
+    const metered = await meteredCapture(env, ownerId, "browser-site-capture", () =>
       gateway.fetch("https://browser-gateway/internal/sites/capture", {
         method: "POST",
         headers: { "content-type": "application/json" },

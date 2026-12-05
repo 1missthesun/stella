@@ -1,5 +1,4 @@
-import { Dialog, DialogBody, DialogContent, DialogDescription, DialogHeader, DialogTitle, T } from "../kit/compat";
-import { Button, Checkbox } from "../kit";
+import { Button, Checkbox, Dialog, DialogDescription, DialogHeader, DialogTitle } from "../kit";
 import { useProviderConnectedDialog } from "./ProviderConnectedDialog.styles";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { PROVIDER_CREDENTIALS } from "@/global/settings/lib/llm-providers";
@@ -124,70 +123,66 @@ export function ProviderConnectedDialog() {
     if (!stage)
         return null;
     const { providerLabel, surfaces } = stage;
-    return (<Dialog open onOpenChange={(open) => (open ? null : onClose())}>
-      <DialogContent fit {...s.providerConnectedDialog}>
-        <DialogHeader {...s.providerConnectedDialog_dialogHeader}>
-          <col w="full">
-            <DialogTitle {...s.providerConnectedDialog_dialogTitle}>
+    return (<Dialog id="provider-connected" open onOpenChange={(open) => (open ? null : onClose())} fit label={t("settings.providerConnected.title", { provider: providerLabel })}>
+        <DialogHeader>
+            <DialogTitle>
               {t("settings.providerConnected.title", { provider: providerLabel })}
             </DialogTitle>
-            <DialogDescription {...s.providerConnectedDialog_dialogDescription}>
+        </DialogHeader>
+            <DialogDescription>
               {t("settings.providerConnected.description", {
                   provider: providerLabel,
               })}
             </DialogDescription>
-          </col>
-        </DialogHeader>
-        <DialogBody {...s.providerConnectedDialog_dialogBody} {...s.providerConnectedDialogBody}>
+        <col w="full" {...s.providerConnectedDialog_dialogBody} {...s.providerConnectedDialogBody}>
           {surfaces.assistant ? (<row {...s.providerConnectedRow}>
               <Checkbox id="provider-connected-assistant" checked={assistant} onCheckedChange={setAssistant} label={t("settings.providerConnected.assistant.label")} hideLabel />
-              <row>
-                <T {...s.providerConnectedRowLabel}>
+              <col {...s.providerConnectedRow_span}>
+                <text {...s.providerConnectedRowLabel}>
                   {t("settings.providerConnected.assistant.label")}
-                </T>
-                <T {...s.providerConnectedRowDesc}>
+                </text>
+                <text {...s.providerConnectedRowDesc}>
                   {t("settings.providerConnected.assistant.description", {
                     provider: providerLabel,
                 })}
-                </T>
-              </row>
+                </text>
+              </col>
             </row>) : null}
           {surfaces.image ? (<row {...s.providerConnectedRow}>
               <Checkbox id="provider-connected-image" checked={image} onCheckedChange={setImage} label={t("settings.providerConnected.image.label")} hideLabel />
-              <row>
-                <T {...s.providerConnectedRowLabel}>
+              <col {...s.providerConnectedRow_span}>
+                <text {...s.providerConnectedRowLabel}>
                   {t("settings.providerConnected.image.label")}
-                </T>
-                <T {...s.providerConnectedRowDesc}>
+                </text>
+                <text {...s.providerConnectedRowDesc}>
                   {t("settings.providerConnected.image.description", {
                     provider: providerLabel,
                 })}
-                </T>
-              </row>
+                </text>
+              </col>
             </row>) : null}
           {surfaces.voice ? (<row {...s.providerConnectedRow}>
               <Checkbox id="provider-connected-voice" checked={voice} onCheckedChange={setVoice} label={t("settings.providerConnected.voice.label")} hideLabel />
-              <row>
-                <T {...s.providerConnectedRowLabel}>
+              <col {...s.providerConnectedRow_span}>
+                <text {...s.providerConnectedRowLabel}>
                   {t("settings.providerConnected.voice.label")}
-                </T>
-                <T {...s.providerConnectedRowDesc}>
+                </text>
+                <text {...s.providerConnectedRowDesc}>
                   {t("settings.providerConnected.voice.description", {
                     provider: providerLabel,
                 })}
-                </T>
-              </row>
+                </text>
+              </col>
             </row>) : null}
-          {error ? (<T w="full" {...s.providerConnectedError} role="alert">
+          {error ? (<text w="full" {...s.providerConnectedError} role="alert">
               {error}
-            </T>) : null}
+            </text>) : null}
           <row {...s.providerConnectedActions}>
             <Button size="lg" onPress={onClose} disabled={busy}>{t("settings.providerConnected.skip")}</Button>
             <Button variant="primary" size="lg" onPress={() => void onApply()} disabled={busy || !anyChecked}>{busy
                 ? t("settings.providerConnected.applying")
                 : t("settings.providerConnected.apply")}</Button>
           </row>
-        </DialogBody>
-      </DialogContent>
+        </col>
     </Dialog>);
 }

@@ -503,13 +503,11 @@ function FloatingThumbBar({
   const attachment = useViewerChatAttachment(item);
   const [sharing, setSharing] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [opening, setOpening] = useState(false);
   const [armed, setArmed] = useState(false);
 
   useEffect(() => {
     setSharing(false);
     setSaving(false);
-    setOpening(false);
     setArmed(false);
   }, [item.id]);
 
@@ -526,7 +524,9 @@ function FloatingThumbBar({
   // Share and Shared links live here, in the pill's menu, rather than floating over the page.
   const viewShare = Boolean(shareService && viewFile);
   const sharedLinks = Boolean(shareService && item.kind === "canvas");
-  const canOpenBrowser = item.payload?.kind === "url" || (Boolean(drivePath) && item.kind === "canvas");
+  // Only a web page opens in the browser: a Drive file would need a public link, and making one (or
+  // refreshing an old one with this version) is what Share link does, never Open.
+  const canOpenBrowser = item.payload?.kind === "url";
   const remove = actions?.remove;
 
   const closeMenu = useCallback(() => onSetMenuOpen(false), [onSetMenuOpen]);
@@ -579,18 +579,8 @@ function FloatingThumbBar({
 
   const openInBrowser = useCallback(() => {
     closeMenu();
-    if (opening) return;
-    if (item.payload?.kind === "url" && path) {
-      openExternalUrl(path);
-      return;
-    }
-    if (!drivePath) return;
-    setOpening(true);
-    void (driveOwner ? publicPeerDriveLink(drivePath, driveOwner) : publicDriveLink(drivePath))
-      .then((url) => openExternalUrl(url))
-      .catch((err) => onStatus(errorText(err, "Couldn't open")))
-      .finally(() => setOpening(false));
-  }, [closeMenu, driveOwner, drivePath, item.payload?.kind, onStatus, opening, path]);
+    if (item.payload?.kind === "url" && path) openExternalUrl(path);
+  }, [closeMenu, item.payload?.kind, path]);
 
   const copyBody = useCallback(async () => {
     closeMenu();
@@ -690,7 +680,6 @@ function FloatingThumbBar({
             saving={saving}
             onSave={save}
             canOpenBrowser={canOpenBrowser}
-            opening={opening}
             onOpenBrowser={openInBrowser}
             copyPathLabel={path && !viewFile ? (item.payload?.kind === "url" ? "Copy link" : "Copy path") : null}
             onCopyPath={() => void copyPath()}
@@ -793,7 +782,6 @@ function FilenameOptionsMenu({
   saving,
   onSave,
   canOpenBrowser,
-  opening,
   onOpenBrowser,
   copyPathLabel,
   onCopyPath,
@@ -818,7 +806,6 @@ function FilenameOptionsMenu({
   saving: boolean;
   onSave: () => void;
   canOpenBrowser: boolean;
-  opening: boolean;
   onOpenBrowser: () => void;
   copyPathLabel: string | null;
   onCopyPath: () => void;
@@ -921,10 +908,8 @@ function FilenameOptionsMenu({
       {canOpenBrowser ? (
         <OptionsMenuRow
           id="phone-viewer-menu-open"
-          icon={opening ? Icons.stella.LoaderCircle : Icons.stella.ExternalLink}
+          icon={Icons.stella.ExternalLink}
           label="Open in browser"
-          disabled={opening}
-          spin={opening}
           onPress={onOpenBrowser}
         />
       ) : null}

@@ -3500,7 +3500,13 @@
         },
         "everyDays": {
           "other": "Setiap {count} hari"
-        }
+        },
+        "everyHourAt": "Setiap jam pada menit {minute}",
+        "everyOnDays": "{every}, {days}",
+        "between": "{every} dari {from} sampai {to}",
+        "betweenOnDays": "{every} dari {from} sampai {to}, {days}",
+        "monthly": "Setiap bulan pada tanggal {days} pukul {time}",
+        "yearly": "Setiap tahun pada {dates} pukul {time}"
       },
       "group": {
         "count": {

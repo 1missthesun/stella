@@ -296,19 +296,98 @@ const timingOfInterval = (everyMs: number): ScheduleTiming => {
   return { kind: "interval", unit: "minutes", count: Math.max(1, Math.round(everyMs / MINUTE_MS)) };
 };
 
-const timingOfCron = (expr: string, tz: string | undefined, nextRunAtMs: number | undefined): ScheduleTiming => {
-  const parts = expr.trim().split(/\s+/);
-  const fields = parts.length === 6 ? parts.slice(1) : parts;
-  const raw: ScheduleTiming = { kind: "raw", text: summarizeCron(expr, tz, nextRunAtMs) };
-  if (fields.length !== 5) return raw;
-  const [minute, hour, dom, mon, dow] = fields;
-  const clock = parseClockTimeFromCron(minute, hour);
-  if (!clock || !isAllOrStar(dom) || !isAllOrStar(mon)) return raw;
-  const parsed = parseWeekdays(dow);
-  if (!parsed) return raw;
-  const local = toLocalClock(clock, tz, nextRunAtMs);
-  const days = shiftWeekdays(parsed, local.dayDelta);
-  const time = formatClock(local.h, local.m);
+type Clock = { h: number; m: number };
+
+const MONTH_NAMES = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
+const DAY_NAMES = ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"];
+
+/** A cron field's values: `*`, a number or name, a range, a list, and `/step` on `*` or a range. Null when it's anything else. */
+const expandCronField = (
+  field: string,
+  min: number,
+  max: number,
+  names?: readonly string[],
+  nameBase = 0,
+): number[] | null => {
+  const value = (token: string): number | null => {
+    const upper = token.toUpperCase();
+    const named = names ? names.indexOf(upper) : -1;
+    if (named >= 0) return named + nameBase;
+    if (!/^\d+$/.test(token)) return null;
+    const n = Number(token);
+    return n >= min && n <= max ? n : null;
+  };
+  const out = new Set<number>();
+  for (const part of field.split(",")) {
+    const match = part.match(/^([^/]+)(?:\/(\d+))?$/);
+    if (!match) return null;
+    const step = match[2] === undefined ? 1 : Number(match[2]);
+    if (!Number.isInteger(step) || step < 1) return null;
+    let start: number | null;
+    let end: number | null;
+    if (match[1] === "*" || match[1] === "?") {
+      start = min;
+      end = max;
+    } else {
+      const [a, b, extra] = match[1]!.split("-");
+      if (extra !== undefined) return null;
+      start = value(a!);
+      end = b === undefined ? (match[2] === undefined ? start : max) : value(b);
+    }
+    if (start === null || end === null || end < start) return null;
+    for (let n = start; n <= end; n += step) out.add(n);
+  }
+  return out.size > 0 ? [...out].sort((x, y) => x - y) : null;
+};
+
+/**
+ * The step a field repeats at when its runs are evenly spaced through the field's span: `*` (1), `*\/N` or a list
+ * like `0,30` or `0,15,30,45`, where N divides the span. Null for anything else.
+ */
+const evenStep = (field: string, span: number): number | null => {
+  if (isAllOrStar(field)) return 1;
+  const match = field.match(/^\*\/(\d+)$/);
+  if (match) {
+    const step = Number(match[1]);
+    return step >= 1 && step < span && span % step === 0 ? step : null;
+  }
+  if (!/^\d+(?:,\d+)+$/.test(field)) return null;
+  const values = field.split(",").map(Number);
+  const step = span / values.length;
+  return Number.isInteger(step) && values.every((value, index) => value === index * step) ? step : null;
+};
+
+const MAX_LISTED_TIMES = 4;
+const MAX_LISTED_DATES = 4;
+
+/** How many minutes the viewer's clock is ahead of the schedule's zone around its next run (0 with no zone). */
+const zoneOffsetMinutes = (tz: string | undefined, atMs: number): number => {
+  const zone = tz?.trim();
+  if (!zone) return 0;
+  const there = wallClockInZone(atMs, zone);
+  if (!there) return 0;
+  const here = localWallClock(atMs);
+  return (here.dayIndex - there.dayIndex) * 1440 + (here.h * 60 + here.m) - (there.h * 60 + there.m);
+};
+
+/** Clocks moved by `offset` minutes, and the one day shift they all share (null when they land on different days). */
+const shiftClocks = (clocks: Clock[], offset: number): { clocks: Clock[]; dayDelta: number } | null => {
+  let dayDelta: number | null = null;
+  const shifted = clocks.map(({ h, m }) => {
+    const total = h * 60 + m + offset;
+    const delta = Math.floor(total / 1440);
+    if (dayDelta === null) dayDelta = delta;
+    else if (dayDelta !== delta) dayDelta = Number.NaN;
+    const within = total - delta * 1440;
+    return { h: Math.floor(within / 60), m: within % 60 };
+  });
+  if (dayDelta === null || Number.isNaN(dayDelta)) return null;
+  return { clocks: shifted, dayDelta };
+};
+
+const timeList = (clocks: Clock[]): string => clocks.map(({ h, m }) => formatClock(h, m)).join(", ");
+
+const weekdayTiming = (days: Set<number>, time: string): ScheduleTiming => {
   if (days.size === 7) return { kind: "daily", time };
   if (days.size === 5 && [1, 2, 3, 4, 5].every((day) => days.has(day))) return { kind: "weekdays", time };
   if (days.size === 2 && days.has(0) && days.has(6)) return { kind: "weekends", time };
@@ -316,13 +395,112 @@ const timingOfCron = (expr: string, tz: string | undefined, nextRunAtMs: number 
   return { kind: "days", days: ALL_DAYS.filter((day) => days.has(day)), time };
 };
 
+const timingOfCron = (
+  expr: string,
+  tz: string | undefined,
+  nextRunAtMs: number | undefined,
+  nowMs: number,
+): ScheduleTiming => {
+  const raw: ScheduleTiming = { kind: "raw", text: expr.trim() };
+  const parts = expr.trim().split(/\s+/);
+  // A six-field expression leads with seconds; only a whole-minute one reads like a five-field one.
+  if (parts.length === 6 && parts[0] !== "0") return raw;
+  const fields = parts.length === 6 ? parts.slice(1) : parts;
+  if (fields.length !== 5) return raw;
+  const [minute, hour, dom, mon, dow] = fields as [string, string, string, string, string];
+  const anyDom = isAllOrStar(dom);
+  const anyMon = isAllOrStar(mon);
+  const anyDow = isAllOrStar(dow);
+  // With both a day of the month and a weekday, cron runs on either one: too unusual to put in words.
+  if (!anyDom && !anyDow) return raw;
+  const weekdays = anyDow ? new Set<number>(ALL_DAYS) : (() => {
+    const list = expandCronField(dow, 0, 7, DAY_NAMES);
+    return list ? new Set(list.map((day) => day % 7)) : null;
+  })();
+  if (!weekdays) return raw;
+  const offset = zoneOffsetMinutes(tz, nextRunAtMs !== undefined && Number.isFinite(nextRunAtMs) ? nextRunAtMs : nowMs);
+  const scopedDays = (dayDelta: number): number[] | undefined =>
+    weekdays.size === 7 ? undefined : ALL_DAYS.filter((day) => shiftWeekdays(weekdays, dayDelta).has(day));
+
+  // Repeating through the day: every N minutes, every N hours, every hour at :MM, or any of those between two hours.
+  const minuteStep = evenStep(minute, 60);
+  const hourStep = evenStep(hour, 24);
+  const fixedMinute = /^\d+$/.test(minute) && Number(minute) <= 59 ? Number(minute) : null;
+  if (anyDom && anyMon) {
+    if (minuteStep !== null && hourStep === 1) {
+      if (weekdays.size === 7) return { kind: "interval", unit: "minutes", count: minuteStep };
+      return { kind: "repeat", every: { unit: "minutes", count: minuteStep }, days: scopedDays(0) ?? [] };
+    }
+    if (fixedMinute !== null && hourStep !== null) {
+      if (fixedMinute === 0) {
+        if (weekdays.size === 7) return { kind: "interval", unit: "hours", count: hourStep };
+        return { kind: "repeat", every: { unit: "hours", count: hourStep }, days: scopedDays(0) ?? [] };
+      }
+      if (hourStep === 1 && weekdays.size === 7) {
+        return { kind: "hourlyAt", minute: (((fixedMinute + offset) % 60) + 60) % 60 };
+      }
+      return raw;
+    }
+    const rangeMatch = hour.match(/^(\d+)-(\d+)(?:\/(\d+))?$/);
+    if (rangeMatch && (minuteStep !== null || fixedMinute !== null)) {
+      const hours = expandCronField(hour, 0, 23);
+      if (!hours || hours.length < 2) return raw;
+      const step = rangeMatch[3] === undefined ? 1 : Number(rangeMatch[3]);
+      const firstMinute = fixedMinute ?? 0;
+      const lastMinute = fixedMinute ?? 60 - (minuteStep ?? 1);
+      const every = minuteStep !== null
+        ? ({ unit: "minutes", count: minuteStep } as const)
+        : ({ unit: "hours", count: step } as const);
+      if (minuteStep !== null && step !== 1) return raw;
+      const ends = shiftClocks([{ h: hours[0]!, m: firstMinute }, { h: hours[hours.length - 1]!, m: lastMinute }], offset);
+      const window = ends ?? { clocks: [{ h: hours[0]!, m: firstMinute }, { h: hours[hours.length - 1]!, m: lastMinute }], dayDelta: 0 };
+      const days = scopedDays(window.dayDelta);
+      return {
+        kind: "repeat",
+        every,
+        from: formatClock(window.clocks[0]!.h, window.clocks[0]!.m),
+        to: formatClock(window.clocks[1]!.h, window.clocks[1]!.m),
+        ...(days ? { days } : {}),
+      };
+    }
+  }
+
+  // At set times of day: one time or a short list of them.
+  const minutes = expandCronField(minute, 0, 59);
+  const hours = expandCronField(hour, 0, 23);
+  if (!minutes || !hours || minutes.length * hours.length > MAX_LISTED_TIMES) return raw;
+  const zoneClocks = hours.flatMap((h) => minutes.map((m) => ({ h, m })));
+  const shifted = shiftClocks(zoneClocks, offset);
+
+  if (anyDom && anyMon) {
+    const local = shifted ?? { clocks: zoneClocks, dayDelta: 0 };
+    return weekdayTiming(shiftWeekdays(weekdays, local.dayDelta), timeList(local.clocks));
+  }
+  if (!anyDow) return raw;
+
+  // Monthly or yearly on set dates, moved with the clock when it lands on another day, unless that would cross a month's end.
+  if (!shifted) return raw;
+  const zoneDates = expandCronField(dom, 1, 31);
+  if (!zoneDates || zoneDates.length > MAX_LISTED_DATES) return raw;
+  const dates = zoneDates.map((day) => day + shifted.dayDelta);
+  if (shifted.dayDelta !== 0 && dates.some((day) => day < 1 || day > 28)) return raw;
+  const time = timeList(shifted.clocks);
+  if (anyMon) return { kind: "monthly", days: dates, time };
+  const months = expandCronField(mon, 1, 12, MONTH_NAMES, 1);
+  if (!months || months.length * dates.length > MAX_LISTED_DATES) return raw;
+  return {
+    kind: "yearly",
+    dates: months.flatMap((month) => dates.map((day) => ({ month: month - 1, day }))),
+    time,
+  };
+};
 export const describeScheduleTiming = (
   schedule: LocalCronSchedule,
   options: { nextRunAtMs?: number; zone?: string; nowMs: number },
 ): ScheduleTiming => {
   if (schedule.kind === "at") return timingOfOnce(schedule.atMs, options.nowMs);
   if (schedule.kind === "every") return timingOfInterval(schedule.everyMs);
-  return timingOfCron(schedule.expr, schedule.tz || options.zone, options.nextRunAtMs);
+  return timingOfCron(schedule.expr, schedule.tz || options.zone, options.nextRunAtMs, options.nowMs);
 };
 
 /** A schedule's or an event watch's timing: an event watch reads as its trigger, never as its placeholder clock. */

@@ -3544,7 +3544,13 @@
           "one": "Tous les jours",
           "many": "Tous les {count} jours",
           "other": "Tous les {count} jours"
-        }
+        },
+        "everyHourAt": "Toutes les heures à la minute {minute}",
+        "everyOnDays": "{every}, {days}",
+        "between": "{every} de {from} à {to}",
+        "betweenOnDays": "{every} de {from} à {to}, {days}",
+        "monthly": "Chaque mois le {days} à {time}",
+        "yearly": "Chaque année le {dates} à {time}"
       },
       "group": {
         "count": {

@@ -15,6 +15,12 @@ export type ScheduleTiming =
   | { kind: "weekly"; day: number; time: string }
   | { kind: "days"; days: number[]; time: string }
   | { kind: "interval"; unit: "minutes" | "hours" | "days"; count: number }
+  | { kind: "hourlyAt"; minute: number }
+  /** Every N minutes or hours, optionally only between two times of day and on some weekdays. */
+  | { kind: "repeat"; every: { unit: "minutes" | "hours"; count: number }; from?: string; to?: string; days?: number[] }
+  | { kind: "monthly"; days: number[]; time: string }
+  /** month is 0–11. */
+  | { kind: "yearly"; dates: Array<{ month: number; day: number }>; time: string }
   | { kind: "raw"; text: string }
   | { kind: "event"; on: ScheduleEventSource };
 
@@ -150,8 +156,50 @@ const monthDay = (locale: string, atMs: number): string => {
   }
 };
 
+const ordinalDay = (locale: string, day: number): string => {
+  if (!/^en\b/i.test(locale)) return String(day);
+  try {
+    const rule = new Intl.PluralRules(locale, { type: "ordinal" }).select(day);
+    const suffix = rule === "one" ? "st" : rule === "two" ? "nd" : rule === "few" ? "rd" : "th";
+    return `${day}${suffix}`;
+  } catch {
+    return String(day);
+  }
+};
+
+const joinList = (locale: string, items: string[]): string => {
+  try {
+    return new Intl.ListFormat(locale, { style: "long", type: "conjunction" }).format(items);
+  } catch {
+    return items.join(", ");
+  }
+};
+
+/** A set of weekdays in short names: a run of three or more reads as a range (Mon–Fri), anything else as a list. */
+const weekdaySpan = (locale: string, days: readonly number[]): string => {
+  const set = new Set(days);
+  const starts = [0, 1, 2, 3, 4, 5, 6].filter((day) => set.has(day) && !set.has((day + 6) % 7));
+  if (starts.length === 1 && set.size >= 3 && set.size < 7) {
+    const start = starts[0]!;
+    return `${weekdayName(locale, start, "short")}–${weekdayName(locale, (start + set.size - 1) % 7, "short")}`;
+  }
+  return [0, 1, 2, 3, 4, 5, 6].filter((day) => set.has(day)).map((day) => weekdayName(locale, day, "short")).join(", ");
+};
+
+const monthDate = (locale: string, month: number, day: number): string => {
+  try {
+    return new Intl.DateTimeFormat(locale, { month: "long", day: "numeric", timeZone: "UTC" }).format(
+      new Date(Date.UTC(2024, month, day, 12)),
+    );
+  } catch {
+    return `${["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][month] ?? ""} ${day}`;
+  }
+};
+
 const KEY = "schedule.notice.when";
 
+const intervalKey = (unit: "minutes" | "hours" | "days"): string =>
+  `${KEY}.${unit === "minutes" ? "everyMinutes" : unit === "hours" ? "everyHours" : "everyDays"}`;
 export const scheduleTimingText = (
   timing: ScheduleTiming,
   i18n: { t: Translate; tPlural: TranslatePlural; locale: string },
@@ -175,15 +223,31 @@ export const scheduleTimingText = (
     case "weekly":
       return t(`${KEY}.weekly`, { day: weekdayName(locale, timing.day, "long"), time: timing.time });
     case "days":
-      return t(`${KEY}.onDays`, {
-        days: timing.days.map((day) => weekdayName(locale, day, "short")).join(", "),
+      return t(`${KEY}.onDays`, { days: weekdaySpan(locale, timing.days), time: timing.time });
+    case "interval":
+      return tPlural(intervalKey(timing.unit), timing.count);
+    case "hourlyAt":
+      return t(`${KEY}.everyHourAt`, { minute: String(timing.minute).padStart(2, "0") });
+    case "repeat": {
+      const every = tPlural(intervalKey(timing.every.unit), timing.every.count);
+      const days = timing.days && timing.days.length > 0 && timing.days.length < 7 ? weekdaySpan(locale, timing.days) : null;
+      if (timing.from && timing.to) {
+        return days
+          ? t(`${KEY}.betweenOnDays`, { every, from: timing.from, to: timing.to, days })
+          : t(`${KEY}.between`, { every, from: timing.from, to: timing.to });
+      }
+      return days ? t(`${KEY}.everyOnDays`, { every, days }) : every;
+    }
+    case "monthly":
+      return t(`${KEY}.monthly`, {
+        days: joinList(locale, timing.days.map((day) => ordinalDay(locale, day))),
         time: timing.time,
       });
-    case "interval":
-      return tPlural(
-        `${KEY}.${timing.unit === "minutes" ? "everyMinutes" : timing.unit === "hours" ? "everyHours" : "everyDays"}`,
-        timing.count,
-      );
+    case "yearly":
+      return t(`${KEY}.yearly`, {
+        dates: joinList(locale, timing.dates.map(({ month, day }) => monthDate(locale, month, day))),
+        time: timing.time,
+      });
     case "raw":
       return timing.text;
     case "event":

@@ -3500,7 +3500,13 @@
         },
         "everyDays": {
           "other": "{count}日ごと"
-        }
+        },
+        "everyHourAt": "毎時{minute}分",
+        "everyOnDays": "{every}、{days}",
+        "between": "{from}〜{to}の間、{every}",
+        "betweenOnDays": "{days}の{from}〜{to}の間、{every}",
+        "monthly": "毎月{days}日 {time}",
+        "yearly": "毎年{dates} {time}"
       },
       "group": {
         "count": {

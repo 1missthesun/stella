@@ -3523,7 +3523,13 @@
         "everyDays": {
           "one": "हर दिन",
           "other": "हर {count} दिन"
-        }
+        },
+        "everyHourAt": "हर घंटे के {minute}वें मिनट पर",
+        "everyOnDays": "{every}, {days}",
+        "between": "{every}, {from} से {to} तक",
+        "betweenOnDays": "{every}, {from} से {to} तक, {days}",
+        "monthly": "हर महीने की {days} तारीख को {time} बजे",
+        "yearly": "हर साल {dates} को {time} बजे"
       },
       "group": {
         "count": {

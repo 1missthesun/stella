@@ -3500,7 +3500,13 @@
         },
         "everyDays": {
           "other": "Mỗi {count} ngày"
-        }
+        },
+        "everyHourAt": "Mỗi giờ vào phút {minute}",
+        "everyOnDays": "{every}, {days}",
+        "between": "{every} từ {from} đến {to}",
+        "betweenOnDays": "{every} từ {from} đến {to}, {days}",
+        "monthly": "Hằng tháng vào ngày {days} lúc {time}",
+        "yearly": "Hằng năm vào {dates} lúc {time}"
       },
       "group": {
         "count": {

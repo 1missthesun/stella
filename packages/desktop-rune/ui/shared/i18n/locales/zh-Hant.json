@@ -3500,7 +3500,13 @@
         },
         "everyDays": {
           "other": "每 {count} 天"
-        }
+        },
+        "everyHourAt": "每小時第 {minute} 分鐘",
+        "everyOnDays": "{every}，{days}",
+        "between": "{from}–{to}，{every}",
+        "betweenOnDays": "{days} {from}–{to}，{every}",
+        "monthly": "每月 {days} 日 {time}",
+        "yearly": "每年 {dates} {time}"
       },
       "group": {
         "count": {

@@ -3523,7 +3523,13 @@
         "everyDays": {
           "one": "Varje dag",
           "other": "Var {count}:e dag"
-        }
+        },
+        "everyHourAt": "Varje timme vid minut {minute}",
+        "everyOnDays": "{every}, {days}",
+        "between": "{every} från {from} till {to}",
+        "betweenOnDays": "{every} från {from} till {to}, {days}",
+        "monthly": "Varje månad på dag {days} kl. {time}",
+        "yearly": "Varje år den {dates} kl. {time}"
       },
       "group": {
         "count": {

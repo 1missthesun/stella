@@ -253,6 +253,10 @@ const RETIRED_MEDIA_MODELS: readonly MediaModel[] = [
   },
 ];
 
+/** Every model of a kind a stored job may name, retired ones included. */
+export const storedMediaModelIds = (kind: MediaModelKind): string[] =>
+  [...MEDIA_MODELS, ...RETIRED_MEDIA_MODELS].filter((model) => model.kind === kind).map((model) => model.id);
+
 /** The model a stored job was made with, retired ones included; new requests use `mediaModel`. */
 export const storedMediaModel = (id: string): MediaModel | null =>
   mediaModel(id) ?? RETIRED_MEDIA_MODELS.find((model) => model.id === id) ?? null;

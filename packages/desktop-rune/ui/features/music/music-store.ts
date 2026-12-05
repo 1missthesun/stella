@@ -67,7 +67,7 @@ const GENRE_KEY = "stella.music.genre";
 const STEER_KEY = "stella.music.steer";
 const LIBRARY_KEY = "stella.music.library";
 const LIBRARY_MAX = 500;
-/** How many of the account's latest media jobs are read to fill the library from other devices. */
+/** How many of the account's latest songs are read to fill the library from other devices. */
 const LIBRARY_SYNC_LIMIT = 100;
 const MAKE_ATTEMPTS = 3;
 
@@ -173,8 +173,18 @@ export const syncMusicLibrary = (): void => {
   if (!signedIn() || syncing) return;
   const scope = libraryScope;
   syncing = true;
-  void backendClient
-    .read("media.jobs", { since: 0, status: "succeeded", limit: LIBRARY_SYNC_LIMIT }, { timeoutMs: 20_000 })
+  const read = (kind?: "music") =>
+    backendClient.read(
+      "media.jobs",
+      { since: 0, status: "succeeded", ...(kind ? { kind } : {}), limit: LIBRARY_SYNC_LIMIT },
+      { timeoutMs: 20_000 },
+    );
+  // Older servers don't take `kind`; they get the latest jobs of every kind.
+  void read("music")
+    .catch((error: unknown) => {
+      if (error instanceof BackendRequestError && error.code === "BAD_REQUEST") return read();
+      throw error;
+    })
     .then((jobs) => {
       if (scope !== libraryScope) return;
       const songs = jobs.flatMap((job): MusicSong[] => {

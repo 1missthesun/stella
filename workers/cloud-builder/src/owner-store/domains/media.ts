@@ -8,7 +8,7 @@ import type {
 } from "@stella/contracts/backend/media";
 import { buildCapabilityDenial, hasCapability, toCapabilityAudience } from "@stella/contracts/capabilities";
 import { TARIFF_VERSION, type CostOutcome } from "@stella/contracts/billing-tariffs";
-import { MEDIA_MODELS, mediaModel, primaryOutputFiles, storedMediaModel, type MediaModel, type MediaModelKind } from "@stella/contracts/media-models";
+import { MEDIA_MODELS, mediaModel, primaryOutputFiles, storedMediaModel, storedMediaModelIds, type MediaModel, type MediaModelKind } from "@stella/contracts/media-models";
 import { sha256Hex } from "../../hash.js";
 import { constantTimeEqual, mintWebhookToken } from "../../media/fal.js";
 import { bluemetalOutcome } from "../../media/bluemetal.js";
@@ -1309,24 +1309,28 @@ export const mediaDomain = {
       parse: object({
         since: number({ min: 0 }),
         status: optional(statusArg),
+        kind: optional(literal("image", "video", "music", "speech", "transcription", "3d")),
         limit: optional(number({ int: true, min: 1, max: MAX_LIST_LIMIT })),
       }),
       read: (ctx, args) => {
         const limit = args.limit ?? DEFAULT_LIST_LIMIT;
-        const rows = args.status
-          ? ctx.db.all<JobRow>(
-              `SELECT * FROM media_jobs WHERE updated_at >= ? AND status IN (?, ?)
-               ORDER BY updated_at DESC LIMIT ?`,
-              args.since,
-              args.status,
-              args.status === "queued" ? "submitting" : args.status,
-              limit,
-            )
-          : ctx.db.all<JobRow>(
-              "SELECT * FROM media_jobs WHERE updated_at >= ? ORDER BY updated_at DESC LIMIT ?",
-              args.since,
-              limit,
-            );
+        const where = ["updated_at >= ?"];
+        const params: Array<string | number> = [args.since];
+        if (args.status) {
+          where.push("status IN (?, ?)");
+          params.push(args.status, args.status === "queued" ? "submitting" : args.status);
+        }
+        if (args.kind) {
+          const models = storedMediaModelIds(args.kind);
+          if (models.length === 0) return [];
+          where.push(`model IN (${models.map(() => "?").join(", ")})`);
+          params.push(...models);
+        }
+        const rows = ctx.db.all<JobRow>(
+          `SELECT * FROM media_jobs WHERE ${where.join(" AND ")} ORDER BY updated_at DESC LIMIT ?`,
+          ...params,
+          limit,
+        );
         return rows.map((row) => toJob(row));
       },
     },

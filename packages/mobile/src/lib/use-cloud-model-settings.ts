@@ -46,18 +46,8 @@ import { currentServerFeatures } from "./server-features";
 
 export type ModelEngine = Exclude<CloudExecutionSelection["engine"], "provider">;
 
-/** A write the picker owes its store, in the order the user made them. */
-type ModelWrite =
-  | { kind: "pick"; execution: CloudExecutionSelection }
-  | { kind: "initial"; execution: CloudExecutionSelection }
-  | { kind: "effort"; reasoningEffort: CloudExecutionSelection["reasoningEffort"] };
-
-const mergeModelWrite = (queued: ModelWrite | null, next: ModelWrite): ModelWrite =>
-  next.kind === "effort" && queued && queued.kind !== "effort"
-    ? { ...queued, execution: { ...queued.execution, reasoningEffort: next.reasoningEffort } }
-    : next.kind === "initial" && queued
-      ? queued
-      : next;
+/** A write the picker owes its store: a pick, or an automatic one that only an account without a pick takes. */
+type ModelWrite = { kind: "pick" | "initial"; execution: CloudExecutionSelection };
 
 export const MODEL_ENGINE_OPTIONS: ReadonlyArray<{ id: ModelEngine; label: string }> = [
   { id: "stella", label: "Stella" },
@@ -326,11 +316,12 @@ export function useCloudModelSettings(active: boolean, computer: ModelComputer |
       current?.scope === scope
         ? {
             ...current,
-            execution: next.kind === "effort" ? { ...current.execution, reasoningEffort: next.reasoningEffort } : next.execution,
+            execution: next.execution,
           }
         : current,
     );
-    desired.current = mergeModelWrite(desired.current, next);
+    // A pick replaces whatever is still queued; an automatic one never replaces a pick.
+    desired.current = next.kind === "initial" && desired.current ? desired.current : next;
     if (writePending.current) return;
     writePending.current = true;
     let saved = loaded.execution;
@@ -356,28 +347,14 @@ export function useCloudModelSettings(active: boolean, computer: ModelComputer |
             saved = target.execution;
             continue;
           }
-          if (target.kind === "initial") {
-            try {
-              const result = await send((client) => client.call("engines.setExecutionIfUnpicked", { execution: target.execution }));
-              if (!result) break;
-              saved = result.applied ? target.execution : (result.selection ?? saved);
-            } catch (error) {
-              if (!isUnsupportedEngineCall(error)) throw error;
-              await send((client) => client.call("engines.setExecution", { execution: target.execution }));
-              saved = target.execution;
-            }
-            show(saved);
-            continue;
-          }
           try {
-            const result = await send((client) => client.call("engines.setReasoningEffort", { reasoningEffort: target.reasoningEffort }));
+            const result = await send((client) => client.call("engines.setExecutionIfUnpicked", { execution: target.execution }));
             if (!result) break;
-            saved = result.selection;
+            saved = result.applied ? target.execution : (result.selection ?? saved);
           } catch (error) {
             if (!isUnsupportedEngineCall(error)) throw error;
-            const execution = { ...saved, reasoningEffort: target.reasoningEffort };
-            await send((client) => client.call("engines.setExecution", { execution }));
-            saved = execution;
+            await send((client) => client.call("engines.setExecution", { execution: target.execution }));
+            saved = target.execution;
           }
           show(saved);
         }
@@ -502,9 +479,13 @@ export function useCloudModelSettings(active: boolean, computer: ModelComputer |
 
   const selectEffort = useCallback(
     (next: CloudExecutionSelection["reasoningEffort"]) => {
-      if (execution) write({ kind: "effort", reasoningEffort: next });
+      // The effort goes onto the pick as the account has it now, so a model picked elsewhere since this screen
+      // last read it isn't put back.
+      const live = liveEngines && !writePending.current ? (liveEngines.selection ?? liveEngines.execution) : null;
+      const base = live ?? execution;
+      if (base) write({ kind: "pick", execution: { ...base, reasoningEffort: next } });
     },
-    [execution, write],
+    [execution, liveEngines, write],
   );
 
   const onComputer = Boolean(computer);

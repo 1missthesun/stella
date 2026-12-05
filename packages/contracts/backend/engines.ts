@@ -1,5 +1,4 @@
 import type {
-  AgentModelReasoningEffort,
   CloudExecutionSelection,
   LegacyCloudExecutionSelection,
 } from "../agent-engine.js";
@@ -186,14 +185,6 @@ export type EngineCalls = {
   "engines.setExecutionIfUnpicked": {
     args: { execution: CloudExecutionSelection };
     result: EngineSelectionWrite;
-  };
-  /**
-   * Changes only the effort of the pick the store holds when it runs. CONFLICT when that pick can't
-   * be read or take an effort: callers keep it, never replace it with a whole pick of their own.
-   */
-  "engines.setReasoningEffort": {
-    args: { reasoningEffort: AgentModelReasoningEffort };
-    result: { selection: CloudExecutionSelection };
   };
   /** The models an engine offers: the account's ChatGPT plan, or (from a computer's own store) that computer's ChatGPT or Claude Code. */
   "engines.listModels": {

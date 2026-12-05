@@ -259,7 +259,7 @@ export type LocalModelPreferences = {
   memoryChoice: boolean | null;
   /** Goes up with every write that changes these preferences, whoever makes it. */
   modelRevision: number;
-  /** When `modelRevision` last went up. */
+  /** When the model choice last changed (voice, memory, image and concurrency settings aside). */
   modelChangedAt: number;
 };
 

@@ -93,13 +93,6 @@ export const localEngineSource = (root: string): LocalEngineSource => ({
   setExecution(execution) {
     return selectionOf(updateLocalModelPreferences(root, (current) => localPatchForCloudExecution(current, execution)));
   },
-  setReasoningEffort(reasoningEffort) {
-    const saved = updateLocalModelPreferences(root, (current) => {
-      const held = selectionOf(current);
-      return held ? localPatchForCloudExecution(current, { ...held, reasoningEffort }) : {};
-    });
-    return selectionOf(saved);
-  },
   engineModels: (provider) => (provider === "anthropic" ? claudeCodeModels(root) : chatGptModels(root)),
   providerModels,
 });

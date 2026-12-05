@@ -6,7 +6,6 @@
 // fires when the chat or the computer's model changes.
 import { useSyncExternalStore } from "react";
 import type { CloudExecutionSelection } from "@stella/contracts/agent-engine";
-import { isUnsupportedEngineCall } from "@stella/contracts/backend/engines";
 import type { BackendClient } from "@stella/contracts/backend/client";
 import type { LocalModelPreferences } from "@stella/contracts/desktop/desktop-types";
 import { cloudExecutionFromLocal, localPatchForCloudExecution, sameCloudExecution } from "@/features/cloud/cloud-model-selection-mirror";
@@ -169,26 +168,6 @@ export const useModelMutationPending = (): string | null =>
     () => null,
   );
 
-const sameModel = (left: CloudExecutionSelection, right: CloudExecutionSelection): boolean =>
-  left.engine === right.engine && left.provider === right.provider && left.model === right.model;
-
-/** An effort change goes onto the model the computer holds when it arrives; returns the choice it holds then. */
-const sendToComputer = async (
-  client: BackendClient,
-  execution: CloudExecutionSelection,
-  current: CloudExecutionSelection,
-): Promise<CloudExecutionSelection> => {
-  if (sameModel(execution, current)) {
-    try {
-      return (await client.call("engines.setReasoningEffort", { reasoningEffort: execution.reasoningEffort })).selection;
-    } catch (error) {
-      if (!isUnsupportedEngineCall(error)) throw error;
-    }
-  }
-  await client.call("engines.setExecution", { execution });
-  return execution;
-};
-
 const withComputerModel = (device: LocalModelPreferences, selection: CloudExecutionSelection): LocalModelPreferences => ({
   ...device,
   ...localPatchForCloudExecution(device, selection),
@@ -249,10 +228,10 @@ export const modelPreferences = {
     if (!sameCloudExecution(execution, target.selection)) {
       if (!target.client) throw new Error("The other computer isn't reachable.");
       if (!isModelScopeCurrent(intent)) return null;
-      const held = await sendToComputer(target.client, execution, target.selection);
+      await target.client.call("engines.setExecution", { execution });
       if (!isModelScopeCurrent(intent)) return null;
-      noteChatComputerSelection(target.conversationId, held);
-      const merged = withComputerModel(saved, held);
+      noteChatComputerSelection(target.conversationId, execution);
+      const merged = withComputerModel(saved, execution);
       writeCachedModelPreferences(merged, intent);
       return merged;
     }

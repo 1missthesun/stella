@@ -67,7 +67,7 @@ export type LocalPreferences = {
   codexModelExplicit: boolean;
   /** Goes up with every write that changes the model preferences, so a reader knows which write it saw. */
   modelRevision: number;
-  /** When `modelRevision` last went up. */
+  /** When the model choice last changed (voice, memory, image and concurrency settings aside). */
   modelChangedAt: number;
   /** Which CHATGPT_REPLACED_MODELS upgrade these preferences have had. */
   chatGptModelGeneration: number;
@@ -792,9 +792,16 @@ const writeModelPreferences = (
             ? patch.memoryChoice
             : null,
     };
-    const changed =
-      JSON.stringify(modelPreferencesOf({ ...prefs, ...next })) !== JSON.stringify(modelPreferencesOf(prefs));
-    return changed ? { ...next, modelRevision: prefs.modelRevision + 1, modelChangedAt: Date.now() } : next;
+    const before = modelPreferencesOf(prefs);
+    const after = modelPreferencesOf({ ...prefs, ...next });
+    if (JSON.stringify(after) === JSON.stringify(before)) return next;
+    // modelChangedAt dates the model choice itself (what the account's pick is compared with), not voice or memory.
+    const choiceOf = ({ imageGeneration, realtimeVoice, memoryEnabled, memoryChoice, maxAgentConcurrency, ...choice }: LocalModelPreferencesSnapshot) => JSON.stringify(choice);
+    return {
+      ...next,
+      modelRevision: prefs.modelRevision + 1,
+      modelChangedAt: choiceOf(after) === choiceOf(before) ? prefs.modelChangedAt : Date.now(),
+    };
   });
   return { applied, preferences: modelPreferencesOf(written) };
 };

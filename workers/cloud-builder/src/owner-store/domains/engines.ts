@@ -1770,20 +1770,6 @@ const setExecutionIfUnpicked = (
   return { applied: !picked, selection: selectionUnreadable ? null : selection, selectedAt };
 };
 
-const setReasoningEffort = (
-  ctx: OwnerContext,
-  args: EngineCalls["engines.setReasoningEffort"]["args"],
-): EngineCalls["engines.setReasoningEffort"]["result"] => {
-  limitModelChanges(ctx);
-  const current = readSelection(ctx.db);
-  if (current.selectionUnreadable) {
-    throw new RpcError("CONFLICT", "This model was picked in a newer version of Stella. Pick a model here to change its effort.");
-  }
-  const selection = parseExecution({ ...current.selection, reasoningEffort: args.reasoningEffort });
-  writeSelection(ctx, selection);
-  return { selection };
-};
-
 /**
  * One resolution per owner at a time: a ChatGPT refresh can rotate and
  * invalidate its input token, so concurrent callers share it.
@@ -2067,14 +2053,6 @@ export const enginesDomain = {
       scope: "owner",
       parse: object({ execution: parseExecution }),
       handler: setExecutionIfUnpicked,
-    },
-    "engines.setReasoningEffort": {
-      scope: "owner",
-      parse: object({
-        reasoningEffort: (value: unknown, path?: string) =>
-          normalizeExecutionEffort(literal(...REASONING_EFFORTS)(value, path)),
-      }),
-      handler: setReasoningEffort,
     },
     "engines.listModels": {
       scope: "owner",

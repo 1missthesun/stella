@@ -292,11 +292,18 @@ const renderLocalEvent = (on: ComputerEventSource, event: WatchEvent & { truncat
   ].join('\n')
 }
 
-/** A job as lists and apps get it: an event source's header values stay on this computer. */
+/**
+ * A job as lists and apps get it: an event source's header values stay on this computer, and a cron names the zone
+ * it runs in (its own, else the one this computer was in when its next run was planned), so a phone or a chat card
+ * in another zone reads its times in the right clock.
+ */
 const shownCronJob = (job: LocalCronJobRecord): LocalCronJobRecord => {
   const copy = cloneCronJob(job)
   if (copy.payload.kind === 'watch' && copy.payload.on) {
     copy.payload.on = publicEventSource(copy.payload.on)
+  } else if (copy.schedule.kind === 'cron') {
+    const zone = copy.schedule.tz?.trim() || copy.zone || deviceTimeZone()
+    if (zone) copy.zone = zone
   }
   return copy
 }

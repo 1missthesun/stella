@@ -780,13 +780,17 @@ const toScheduleRow = (row: ListedRow, ownerZone?: string, computerOnly = false,
   };
 };
 
+/**
+ * The zone a cron schedule runs in: its own, else the owner's, else UTC, which the worker's clock is in when
+ * `buildCron` names no zone. Every cron row and card names one, so no viewer has to guess.
+ */
 const zoneField = (scheduleJson: string, ownerZone?: string): { zone?: string } => {
   if (!scheduleJson.includes('"cron"')) return {};
   try {
     const parsed = JSON.parse(scheduleJson) as { kind?: unknown; tz?: unknown };
     if (parsed.kind !== "cron") return {};
     const zone = typeof parsed.tz === "string" && parsed.tz.trim() ? parsed.tz.trim() : ownerZone;
-    return zone ? { zone } : {};
+    return { zone: zone || "UTC" };
   } catch {
     return {};
   }

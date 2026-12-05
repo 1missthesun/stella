@@ -13,15 +13,62 @@ import WebKit
 /// What Rune paints over the page (a button laid on it, a popover opened from one) is cut out of
 /// the view (`webCuts`), so it shows and takes its touches there. Engine messages: web /
 /// webPlace / webHide / webCuts / webGone (engine/src/mobile/native.rs, webview.rs), webLoad / webEval (engine/src/mobile/commands.rs).
+///
+/// The app's JS has no `navigator.userActivation` for a page, so each message carries `activated`:
+/// whether the user's own tap or typing in this page made it, as a browser's transient activation
+/// (`PageView.activated`). Only the page's main frame is heard: an iframe it embeds is not the page.
 final class NativeWebViews: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
   static let shared = NativeWebViews()
 
   weak var container: UIView?
 
+  /// Lets the page's tap watch recognize beside WebKit's recognizers (its own object, so no
+  /// delegate method lands on the WKWebView subclass, which WebKit may answer itself).
+  private final class Beside: NSObject, UIGestureRecognizerDelegate {
+    static let shared = Beside()
+    func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
+  }
+
   /// Takes only the touches that land on the page itself: where Rune draws over it (a button
   /// laid on the page shows through its transparent background), the touch is Rune's.
   private final class PageView: WKWebView {
     var n: UInt32 = 0
+    /// When the user last tapped the page (`CACurrentMediaTime`), 0 for never.
+    private var lastTap: CFTimeInterval = 0
+    /// How long a tap keeps the page activated, as WebKit's transient activation.
+    private static let activation: CFTimeInterval = 5
+
+    override init(frame: CGRect, configuration: WKWebViewConfiguration) {
+      super.init(frame: frame, configuration: configuration)
+      // Sees every tap that ends on the page without taking it from WebKit: it neither cancels
+      // nor delays the page's touches, and recognizes beside WebKit's own recognizers. A scroll,
+      // a pinch or a long hold fails it, as they give a page no activation in a browser.
+      let tap = UITapGestureRecognizer(target: self, action: #selector(stellaTapped(_:)))
+      tap.cancelsTouchesInView = false
+      tap.delaysTouchesBegan = false
+      tap.delaysTouchesEnded = false
+      tap.delegate = Beside.shared
+      addGestureRecognizer(tap)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    @objc private func stellaTapped(_ g: UITapGestureRecognizer) {
+      if g.state == .ended { lastTap = CACurrentMediaTime() }
+    }
+
+    /// Whether what the page posts now comes from the user: a tap on it in the last few seconds,
+    /// or the keyboard is up for a field in it (typing reaches WebKit's own text view, and only
+    /// the user's tap raises the keyboard for a page).
+    var activated: Bool {
+      if lastTap > 0 && CACurrentMediaTime() - lastTap <= Self.activation { return true }
+      return KeyboardWatch.shared.liveValue > 0 && Self.holdsFirstResponder(self)
+    }
+
+    private static func holdsFirstResponder(_ v: UIView) -> Bool {
+      v.isFirstResponder || v.subviews.contains(where: holdsFirstResponder)
+    }
 
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
       guard let hit = super.hitTest(point, with: event) else { return nil }
@@ -276,11 +323,12 @@ final class NativeWebViews: NSObject, WKNavigationDelegate, WKUIDelegate, WKScri
     updateFeather(page)
   }
 
-  /// What the page posted through `window.__stellaBridge`.
+  /// What the page posted through `window.__stellaBridge`. WebKit gives the handler to every
+  /// frame; only the page's own (main) frame is heard.
   func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-    guard let view = message.webView as? PageView, let body = message.body as? String,
+    guard message.frameInfo.isMainFrame, let view = message.webView as? PageView, let body = message.body as? String,
           let data = body.data(using: .utf8),
-          var v = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return }
+          let v = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return }
     if let payload = v["data"] as? [String: Any], let kind = payload["type"] as? String, let page = pages[view.n] {
       if kind == "stella:web-insets" {
         let top = CGFloat((payload["top"] as? NSNumber)?.doubleValue ?? 0)
@@ -295,8 +343,8 @@ final class NativeWebViews: NSObject, WKNavigationDelegate, WKUIDelegate, WKScri
         return
       }
     }
-    v["e"] = "message"
-    event(view.n, v)
+    // Only what the page may say: its fields can't stand for the event's own (its node, its kind).
+    event(view.n, ["e": "message", "data": v["data"] ?? NSNull(), "targetOrigin": v["targetOrigin"] as? String ?? "*", "activated": view.activated])
   }
 
   func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {

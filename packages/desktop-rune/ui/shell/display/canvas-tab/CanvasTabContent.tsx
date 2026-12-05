@@ -404,7 +404,10 @@ function CanvasHeroFrameDocument({ item, reloadSeq = 0, location, frame, error, 
   const { onFrameLoad } = useCanvasActions({ actions, identity });
   const onLink = useCanvasLinks(location);
   const [navigationReset, setNavigationReset] = useState(0);
-  const onMessage = useCallback((data: { type?: unknown; [key: string]: unknown }, host: CanvasFrameHost) => onLink(data, host), [onLink]);
+  const onMessage = useCallback(
+    (data: { type?: unknown; [key: string]: unknown }, host: CanvasFrameHost, activated: boolean | undefined) => onLink(data, host, activated),
+    [onLink],
+  );
   if (error) {
     return (
       <col grow={1} center pad={24} title={item.filePath}>

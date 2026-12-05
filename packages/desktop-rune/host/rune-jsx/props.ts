@@ -456,7 +456,15 @@ export type ListProps = BoxProps & {
   onVisibleRows?: (r: { first: number; last: number; end: number }) => void;
 };
 
-export type WebviewMessage = { data: unknown; targetOrigin: string };
+export type WebviewMessage = {
+  data: unknown;
+  targetOrigin: string;
+  /**
+   * Whether the user's own tap or key in the page made it (within a few seconds, as a browser's
+   * transient activation), where the platform's web view can tell: the phone's. Absent elsewhere.
+   */
+  activated?: boolean;
+};
 export type WebviewRequest = { rid: number; scheme: string; url: string; method: string; headers: Record<string, string>; body: string | null };
 
 export type WebviewProps = BoxProps & {

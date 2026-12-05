@@ -8,8 +8,10 @@ import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.webkit.JavascriptInterface
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceRequest
@@ -17,6 +19,8 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.webkit.WebChromeClient
 import android.widget.FrameLayout
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.webkit.ScriptHandler
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
@@ -34,6 +38,10 @@ import org.json.JSONObject
  * What Rune paints over the page (a button laid on it) is cut out of the view (`webCuts`), so it
  * shows and takes its touches there. Engine messages: web / webPlace / webHide / webCuts / webGone
  * (engine/src/mobile/native.rs, webview.rs), webLoad / webEval (engine/src/mobile/commands.rs).
+ *
+ * The app's JS has no `navigator.userActivation` for a page, so each message carries `activated`:
+ * whether the user's own tap or key in this page made it, as a browser's transient activation
+ * (`PageView.activated`). Only the page's main frame is heard: an iframe it embeds is not the page.
  */
 @SuppressLint("StaticFieldLeak", "SetJavaScriptEnabled")
 object NativeWebViews {
@@ -53,17 +61,58 @@ object NativeWebViews {
   }
 })();"""
 
+  /** How long a tap or key keeps a page activated, as Chromium's transient activation. */
+  private const val ACTIVATION_MS = 5_000L
+
   /** Takes only the touches that land on the page itself: where Rune draws over it, the touch is Rune's. */
   private class PageView(context: android.content.Context, val n: Int) : WebView(context) {
+    private val slop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
+    private var downX = 0f
+    private var downY = 0f
+    /** Whether the touch going on can still end as a tap (one finger, not moved past the slop). */
+    private var tapping = false
+    /** When the user last tapped the page or pressed a key in it (uptime ms), 0 for never. */
+    private var lastInput = 0L
+
     override fun dispatchTouchEvent(e: MotionEvent): Boolean {
-      if (e.actionMasked == MotionEvent.ACTION_DOWN) {
-        val h = App.host
-        val d = resources.displayMetrics.density
-        val host = parent as? View
-        // The view beneath (Rune's) takes it instead.
-        if (h != 0L && host != null && !Engine.nativeWebHit(h, n, (host.left + e.x) / d, (host.top + e.y) / d)) return false
+      when (e.actionMasked) {
+        MotionEvent.ACTION_DOWN -> {
+          val h = App.host
+          val d = resources.displayMetrics.density
+          val host = parent as? View
+          // The view beneath (Rune's) takes it instead.
+          if (h != 0L && host != null && !Engine.nativeWebHit(h, n, (host.left + e.x) / d, (host.top + e.y) / d)) return false
+          downX = e.x
+          downY = e.y
+          tapping = true
+        }
+        MotionEvent.ACTION_MOVE -> if (tapping && (Math.abs(e.x - downX) > slop || Math.abs(e.y - downY) > slop)) tapping = false
+        MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_CANCEL -> tapping = false
       }
-      return super.dispatchTouchEvent(e)
+      val handled = super.dispatchTouchEvent(e)
+      // A real finger lifted from a tap (a scroll or pinch isn't one), as a browser counts it.
+      if (e.actionMasked == MotionEvent.ACTION_UP && tapping) {
+        tapping = false
+        lastInput = SystemClock.uptimeMillis()
+      }
+      return handled
+    }
+
+    override fun dispatchKeyEvent(e: KeyEvent): Boolean {
+      if (e.action == KeyEvent.ACTION_DOWN && !KeyEvent.isModifierKey(e.keyCode) && e.keyCode != KeyEvent.KEYCODE_ESCAPE && e.keyCode != KeyEvent.KEYCODE_BACK) {
+        lastInput = SystemClock.uptimeMillis()
+      }
+      return super.dispatchKeyEvent(e)
+    }
+
+    /**
+     * Whether what the page posts now comes from the user: a tap or key in it in the last
+     * [ACTIVATION_MS], or the keyboard is up for a field in it (typing reaches the page through the
+     * keyboard, not as key events this view sees, and only the user's tap raises it for a page).
+     */
+    fun activated(): Boolean {
+      if (lastInput != 0L && SystemClock.uptimeMillis() - lastInput <= ACTIVATION_MS) return true
+      return hasFocus() && ViewCompat.getRootWindowInsets(this)?.isVisible(WindowInsetsCompat.Type.ime()) == true
     }
   }
 
@@ -198,7 +247,11 @@ object NativeWebViews {
     page.view?.let { view ->
       view.stopLoading()
       view.webViewClient = WebViewClient()
-      view.removeJavascriptInterface("StellaWebHost")
+      if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+        WebViewCompat.removeWebMessageListener(view, "StellaWebHost")
+      } else {
+        view.removeJavascriptInterface("StellaWebHost")
+      }
       page.frame.removeView(view)
       view.destroy()
     }
@@ -347,7 +400,17 @@ object NativeWebViews {
     view.settings.allowFileAccess = true
     view.isVerticalScrollBarEnabled = false
     view.isHorizontalScrollBarEnabled = false
-    view.addJavascriptInterface(Host(n), "StellaWebHost")
+    // The page's `StellaWebHost.postMessage(json)`. A message listener says which frame posted, so
+    // only the page's own (main) frame is heard; a WebView too old for one gets the plain interface,
+    // which every frame shares.
+    if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+      WebViewCompat.addWebMessageListener(view, "StellaWebHost", setOf("*")) { _, msg, _, isMainFrame, _ ->
+        val body = msg.data
+        if (isMainFrame && body != null) message(n, body)
+      }
+    } else {
+      view.addJavascriptInterface(Host(n), "StellaWebHost")
+    }
     view.webViewClient = Client(n)
     view.webChromeClient = object : WebChromeClient() {
       override fun onReceivedTitle(v: WebView, title: String?) {
@@ -357,7 +420,7 @@ object NativeWebViews {
     return view
   }
 
-  /** What the page posted through `window.__stellaBridge` (on a WebView thread). */
+  /** What the page posted through `window.__stellaBridge` (on a WebView thread), where no message listener is had. */
   private class Host(val n: Int) {
     @JavascriptInterface
     fun postMessage(body: String) {
@@ -376,8 +439,11 @@ object NativeWebViews {
       }
       "stella:web-insets-bg" -> return
     }
-    v.put("e", "message")
-    event(n, v)
+    // Only what the page may say: its fields can't stand for the event's own (its node, its kind).
+    val out = JSONObject().put("e", "message").put("data", v.opt("data") ?: JSONObject.NULL).put("targetOrigin", v.optString("targetOrigin", "*"))
+    // A view whose renderer ended has no user input behind it: not activated.
+    out.put("activated", page.view?.activated() == true)
+    event(n, out)
   }
 
   /**

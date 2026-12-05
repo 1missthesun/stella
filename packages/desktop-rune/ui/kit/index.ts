@@ -11,9 +11,10 @@ export { Avatar, EmptyState, Keybind, MANROPE_CH, ManualCopyField, CoveredSurfac
 export { Markdown, markdownStyle, codeAction as markdownCodeAction, useCodeActions, CHAT_TEXT, CHAT_TEXT_COMPACT, type ChatText } from "./Markdown";
 export { markdownHasTable, tableWidthStyle } from "./markdown-table-width";
 export { TABLE_ACTIONS, useTableActions } from "./table-actions";
+export { MarkInk, useMarkInk } from "./mark-ink";
 export { Switch, SwitchTrack, type SwitchProps } from "./Switch";
 export { TimeInput, type TimeInputProps } from "./TimeInput";
-export { FIELD_H, FIELD_TEXT, TextField, fieldLook, type TextFieldProps } from "./TextField";
+export { FIELD_H, FIELD_RADIUS, FIELD_TEXT, TextField, fieldEdge, fieldFocusRing, fieldLook, type TextFieldProps } from "./TextField";
 export { ToastItem, ToastRegion, dismissToast, showToast, type ToastOptions } from "./Toast";
 export { showContextMenu, type ContextMenuItem } from "./contextMenu";
 export { Icon, Icons, Spinning, withStroke, type IconData } from "./icons";

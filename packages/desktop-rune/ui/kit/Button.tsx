@@ -6,6 +6,7 @@ import type { FxLayer } from "../../host/rune-jsx/props";
 import type { BoxProps } from "../rune";
 import { chromeGlass } from "./chrome-glass";
 import { Icon, Icons, type IconData } from "./icons";
+import { MarkInk } from "./mark-ink";
 
 /**
  * Stella's one text button: a full pill. `secondary` (quiet neutral fill) is the default; `primary`
@@ -46,17 +47,25 @@ export type ButtonProps = {
   children?: ReactNode;
 };
 
-/** Heights 24 / 28 / 32; text 12 / 13 / 13 at 600; icons 14. */
+/** Heights 28 / 32 / 36; text 13 / 13 / 14 at 600; icons 14 / 16 / 16. */
 export const BUTTON_SIZES = {
-  sm: { h: 24, px: 10, gap: 4, text: look(fontSize.sm, 600, { em: -0.005 }), icon: 14 },
-  md: { h: 28, px: 12, gap: 6, text: look(fontSize.base, 600, { em: -0.01 }), icon: 14 },
-  lg: { h: 32, px: 14, gap: 6, text: look(fontSize.base, 600, { em: -0.01 }), icon: 14 },
+  sm: { h: 28, px: 12, gap: 6, text: look(fontSize.base, 600, { em: -0.01 }), icon: 14 },
+  md: { h: 32, px: 14, gap: 6, text: look(fontSize.base, 600, { em: -0.01 }), icon: 16 },
+  lg: { h: 36, px: 16, gap: 8, text: look(fontSize.md, 600, { em: -0.01 }), icon: 16 },
 } as const;
 
 /** One variant's colours: `fill`/`hover`/`press` the pill, `text` its label and icons, `hoverText` the label while hovered. */
 export type ButtonLook = { fill?: string; hover?: string; press?: string; text: string; hoverText?: string; shadows?: Shadow[]; pressScale?: number };
 
 export const DISABLED_OPACITY = 0.45;
+
+/**
+ * A filled control (primary, destructive) while disabled in light mode: a neutral grey fill with grey
+ * ink, since 45% of a saturated fill reads as pale blue or pink on white. Dark mode keeps the 45% look.
+ */
+export function disabledFilledLook(t: Tokens) {
+  return derive(t, "kit-disabled-filled", (t) => ({ fill: mix(t.c.foreground, 8, t.c.card), text: mix(t.c.foreground, 38, t.c.card) }));
+}
 
 export function buttonLook(t: Tokens, variant: ButtonVariant): ButtonLook {
   return derive(t, `kit-button:${variant}`, (t) => {
@@ -87,7 +96,9 @@ export function ButtonSpinner({ size, color }: { size: number; color: string }) 
 export function Button({ id, variant = "secondary", size = "md", disabled = false, busy = false, icon, leading, iconRight, title, label, expanded, selected, w, maxW, autoFocus, noWindowDrag, slot = "button", about, onPress, onHover, children }: ButtonProps) {
   const t = useTokens();
   const s = BUTTON_SIZES[size];
-  const l = buttonLook(t, variant);
+  const filled = variant === "primary" || variant === "destructive";
+  const greyed = disabled && filled && !t.dark;
+  const l = greyed ? { ...buttonLook(t, variant), ...disabledFilledLook(t) } : buttonLook(t, variant);
   const inert = disabled || busy;
   const hasText = children != null && children !== false;
   return (
@@ -119,11 +130,11 @@ export function Button({ id, variant = "secondary", size = "md", disabled = fals
       press={inert ? undefined : l.press}
       hoverColor={inert ? undefined : l.hoverText}
       pressScale={inert ? undefined : l.pressScale}
-      opacity={disabled ? DISABLED_OPACITY : undefined}
+      opacity={disabled && !greyed ? DISABLED_OPACITY : undefined}
       motion={MOTION_150}
       onPress={inert ? undefined : onPress}
     >
-      {busy && (icon || leading || !hasText) ? <ButtonSpinner size={s.icon} color={l.text} /> : icon ? <Icon icon={icon} size={s.icon} color={l.text} /> : leading ?? null}
+      {busy && (icon || leading || !hasText) ? <ButtonSpinner size={s.icon} color={l.text} /> : icon ? <Icon icon={icon} size={s.icon} color={l.text} /> : leading ? <MarkInk.Provider value={filled ? l.text : null}>{leading}</MarkInk.Provider> : null}
       {hasText ? (
         <text {...s.text} color={l.text} opacity={busy && !icon && !leading ? 0 : undefined} truncate nowrap shrink={maxW !== undefined} minW={maxW !== undefined ? 0 : undefined}>
           {children}
@@ -148,7 +159,7 @@ export type IconButtonVariant = "ghost" | "subtle" | "glass" | "primary";
 export type IconButtonSize = "sm" | "md" | "lg" | "xl";
 
 export const ICON_BUTTON_SIZES = {
-  sm: { d: 24, icon: 14 },
+  sm: { d: 28, icon: 16 },
   md: { d: 28, icon: 16 },
   lg: { d: 32, icon: 18 },
   xl: { d: 44, icon: 20 },
@@ -204,7 +215,7 @@ export function iconButtonLook(t: Tokens, variant: IconButtonVariant): IconLook 
       case "primary":
         return { fill: c.interactive, hover: mix(c.foreground, 10, c.interactive), press: mix(c.foreground, 16, c.interactive), activeFill: c.interactive, icon: c.interactiveForeground, activeIcon: c.interactiveForeground, pressScale: 0.94 };
       default:
-        return { hover: c.ghostHover, press: c.ghostPress, activeFill: c.ghostHover, icon: c.textWeak, hoverIcon: c.textStrong, activeIcon: c.textStrong, pressScale: 0.94 };
+        return { hover: c.ghostHover, press: c.ghostPress, activeFill: c.ghostHover, icon: c.textMuted, hoverIcon: c.textStrong, activeIcon: c.textStrong, pressScale: 0.94 };
     }
   });
 }
@@ -214,7 +225,10 @@ export function IconButton({ id, icon, label, variant = "ghost", size = "md", di
   const s = ICON_BUTTON_SIZES[size];
   const d = size === "xl" && diameter ? Math.max(diameter, s.d) : s.d;
   const iconSize = size === "xl" && diameter ? Math.round(d * 0.45) : s.icon;
-  const l = iconButtonLook(t, variant);
+  const greyed = disabled && variant === "primary" && !t.dark;
+  const grey = greyed ? disabledFilledLook(t) : null;
+  const base = iconButtonLook(t, variant);
+  const l = grey ? { ...base, fill: grey.fill, activeFill: grey.fill, icon: grey.text, activeIcon: grey.text } : base;
   const inert = disabled || busy;
   const tint = color ?? (active ? l.activeIcon : l.icon);
   const glass = variant === "glass" && l.fx;
@@ -249,7 +263,7 @@ export function IconButton({ id, icon, label, variant = "ghost", size = "md", di
       press={inert ? undefined : l.press}
       hoverColor={inert || color ? undefined : l.hoverIcon}
       pressScale={inert ? undefined : l.pressScale}
-      opacity={disabled ? DISABLED_OPACITY : undefined}
+      opacity={disabled && !greyed && !glass ? DISABLED_OPACITY : undefined}
       motion={MOTION_150}
       onPress={inert ? undefined : onPress}
       onHover={onHover}
@@ -257,7 +271,7 @@ export function IconButton({ id, icon, label, variant = "ghost", size = "md", di
       onContextMenu={onContextMenu}
       onDrag={inert ? undefined : onDrag}
     >
-      {busy ? <ButtonSpinner size={iconSize} color={tint} /> : <Icon icon={icon} size={iconSize} color={tint} />}
+      {busy ? <ButtonSpinner size={iconSize} color={tint} /> : <Icon icon={icon} size={iconSize} color={tint} opacity={disabled && glass ? DISABLED_OPACITY : undefined} />}
       {dot ? <box absolute={{ top: Math.round(d * 0.14), right: Math.round(d * 0.14) }} w={dotSize} h={dotSize} radius={radius.full} fill={dot} shadows={[{ spread: 1.5, color: t.c.background }]} inert /> : null}
     </Root>
   );

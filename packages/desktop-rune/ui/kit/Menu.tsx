@@ -3,9 +3,11 @@ import { createContext, isValidElement, useCallback, useContext, useRef, useStat
 import { DismissLayer } from "./dismiss-layer";
 import { OverlayFloor, useOverlayRaise } from "./overlay-floor";
 import { MenuSwitchTargets, useMenuAnchor, useMenuTriggerPress } from "./menu-switch";
-import { AppModeScope, derive, font, fontSize, layer, look, mix, radius, type Tokens, useTokens } from "../theme";
+import { AppModeScope, derive, font, fontSize, layer, look, mix, type Tokens, useTokens } from "../theme";
 import { MENU_GLASS_RADIUS, menuGlass, POPOVER_GLASS_RADIUS } from "./menu-glass";
 import { Icon, Icons, type IconData } from "./icons";
+import { DISABLED_OPACITY } from "./Button";
+import { FIELD_RADIUS, fieldFocusRing, fieldLook } from "./TextField";
 
 type Side = "top" | "bottom" | "left" | "right";
 type Align = "start" | "center" | "end";
@@ -149,7 +151,7 @@ function itemLook(t: Tokens, destructive: boolean): ItemLook {
       hiIcon: mix(c.textStrong, 25, c.destructive),
     };
   }
-  return { text: c.textBase, icon: c.textWeak, hi: menuGlass(t).pill, hiText: c.textStrong, hiIcon: c.textStrong };
+  return { text: c.textBase, icon: c.textMuted, hi: menuGlass(t).pill, hiText: c.textStrong, hiIcon: c.textStrong };
 }
 
 /** Concentric with the menu: its corner less the 7 pt padding. */
@@ -286,14 +288,14 @@ export type SelectProps<T extends string = string> = {
   trigger?: { h?: number; fill?: string; px?: number; pl?: number; pr?: number; hover?: string; color?: string; hoverColor?: string; border?: string; size?: number; weight?: number; tracking?: number };
 };
 
-/** Stella's one select: boxed like a text field (8 corner, 32 tall or 28 at `sm`), the chevron at the right, opening a radio menu at least as wide as itself. */
-export function Select<T extends string = string>({ id, value, onValueChange, options, open: openProp, onOpenChange, disabled = false, placeholder, label, hideLabel, size = "md", w = "full", minW, maxW, radius: triggerRadius = radius.md, trigger: triggerStyle }: SelectProps<T>) {
+/** Stella's one select: boxed like a text field (10 corner, 32 tall or 28 at `sm`), the chevron at the right, opening a radio menu at least as wide as itself. */
+export function Select<T extends string = string>({ id, value, onValueChange, options, open: openProp, onOpenChange, disabled = false, placeholder, label, hideLabel, size = "md", w = "full", minW, maxW, radius: triggerRadius = FIELD_RADIUS, trigger: triggerStyle }: SelectProps<T>) {
   const t = useTokens();
   const c = t.c;
+  const f = fieldLook(t);
   const sel = derive(t, "select", (t) => ({
-    hover: mix(t.c.foreground, 7, t.c.background),
-    open: mix(t.c.foreground, 9, t.c.background),
-    focusRing: { width: 2, offset: 2, color: t.c.ring },
+    hover: mix(t.c.foreground, 4, t.c.background),
+    focusRing: fieldFocusRing(t),
   }));
   // Uncontrolled unless the caller passes `open`: then it owns the state and hears every change.
   const [ownOpen, setOwnOpen] = useState(false);
@@ -326,6 +328,7 @@ export function Select<T extends string = string>({ id, value, onValueChange, op
             disabled={disabled}
             focusable={!disabled}
             focusRing={sel.focusRing}
+            focusBorder={triggerStyle?.border ? undefined : f.focusEdge}
             w={w === "fit" ? "fit" : "full"}
             minW={w === "fit" ? minW : undefined}
             maxW={w === "fit" ? maxW : undefined}
@@ -337,18 +340,20 @@ export function Select<T extends string = string>({ id, value, onValueChange, op
             align="center"
             justify="between"
             radius={triggerRadius}
-            border={triggerStyle?.border ?? c.border}
-            fill={trig.open ? sel.open : (triggerStyle?.fill ?? c.background)}
+            border={triggerStyle?.border ?? (trig.open ? f.focusEdge : f.edge)}
+            shadows={trig.open && !triggerStyle?.border ? f.focusHalo : undefined}
+            hoverBorder={disabled || trig.open || triggerStyle?.border ? undefined : f.hoverEdge}
+            fill={triggerStyle?.fill ?? f.fill}
             hoverColor={disabled ? undefined : triggerStyle?.hoverColor}
             hover={disabled ? undefined : (triggerStyle?.hover ?? sel.hover)}
-            opacity={disabled ? 0.5 : undefined}
+            opacity={disabled ? DISABLED_OPACITY : undefined}
             motion={MOTION_120}
             onPress={disabled ? undefined : trig.toggle}
           >
             <text {...SELECT_TEXT[size]} {...(triggerStyle?.size !== undefined ? { size: triggerStyle.size, lineHeight: Math.round(triggerStyle.size * 1.5) } : null)} {...(triggerStyle?.weight !== undefined ? { weight: triggerStyle.weight } : null)} {...(triggerStyle?.tracking !== undefined ? { tracking: triggerStyle.tracking } : null)} color={triggerStyle?.color ?? (selected ? c.textStrong : c.textWeaker)} grow={1} shrink={w !== "fit"} truncate={w !== "fit"} nowrap>
               {selected?.label ?? placeholder ?? ""}
             </text>
-            <Icon icon={Icons.stella.ChevronDown} size={14} color={c.textWeak} />
+            <Icon icon={Icons.stella.ChevronDown} size={14} color={c.textMuted} />
           </row>
         )}
       >

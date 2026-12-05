@@ -1,5 +1,5 @@
-import { derive, font, fontSize, look, radius, useTokens } from "../theme";
-import { DISABLED_OPACITY } from "./Button";
+import { derive, font, fontSize, look, mix, radius, useTokens, type Shadow, type Tokens } from "../theme";
+import { DISABLED_OPACITY, focusRingFor } from "./Button";
 
 export type SwitchProps = {
   id: string;
@@ -12,13 +12,32 @@ export type SwitchProps = {
 };
 
 const SWITCH_KEYS = ["Space", "Enter"];
-const MOTION_150 = { dur: 0.15 } as const;
-const THUMB_ON = { left: 13, top: 1 } as const;
-const THUMB_OFF = { left: 0, top: 0 } as const;
 const LABEL_TEXT = look(fontSize.sm, font.sansWeight, { lh: 1.67 });
 const DESC_TEXT = look(fontSize.sm, font.sansWeight);
 
-/** desktop-ui's `Switch` (`[data-component="switch"]`): label, description and a 28×16 track with a sliding thumb, in one row; disabled only stops it. */
+/** iOS's switch, at desktop size: a 40×24 pill track and a round white knob that slides 16 across. */
+export const SWITCH_SIZE = { w: 40, h: 24, inset: 2 } as const;
+const KNOB = SWITCH_SIZE.h - SWITCH_SIZE.inset * 2;
+const TRAVEL = SWITCH_SIZE.w - SWITCH_SIZE.h;
+const KNOB_ABS = { left: SWITCH_SIZE.inset, top: SWITCH_SIZE.inset } as const;
+const TRACK_MOTION = { dur: 0.22, bounce: 0.1 } as const;
+const KNOB_MOTION = { dur: 0.25, bounce: 0.15 } as const;
+
+/** The phone's switch colours (packages/mobile-rune phone kit Toggle): accent when on, a quiet grey track when off, a white knob in every theme. */
+export function switchLook(t: Tokens) {
+  return derive(t, "kit-switch", (t) => ({
+    on: t.c.interactive,
+    off: t.dark ? mix(t.c.foreground, 22, t.c.background) : mix(t.c.foreground, 11, t.c.background),
+    offHover: t.dark ? mix(t.c.foreground, 28, t.c.background) : mix(t.c.foreground, 16, t.c.background),
+    knob: "#ffffff",
+    knobShadows: [
+      { x: 0, y: 2, blur: 6, color: t.dark ? "#00000059" : "#00000026" },
+      { x: 0, y: 1, blur: 1, color: t.dark ? "#00000033" : "#0000000f" },
+    ] as Shadow[],
+  }));
+}
+
+/** Stella's one switch: label, description and the iOS-style track, in one row; disabled only stops it. */
 export function Switch({ id, checked, onCheckedChange, label, hideLabel, description, disabled = false }: SwitchProps) {
   const t = useTokens();
   const c = t.c;
@@ -40,11 +59,10 @@ export function Switch({ id, checked, onCheckedChange, label, hideLabel, descrip
   );
 }
 
-/** The switch itself, a 28×16 track with a sliding thumb, for a caller that lays out its own label. */
+/** The switch itself, a 40×24 pill track with a sliding round knob, for a caller that lays out its own label. */
 export function SwitchTrack({ id, label, checked, disabled = false, onToggle }: { id: string; label?: string; checked: boolean; disabled?: boolean; onToggle?: () => void }) {
   const t = useTokens();
-  const c = t.c;
-  const focusRing = derive(t, "focus-ring:2:2", (tk) => ({ width: 2, offset: 2, color: tk.c.ring }));
+  const l = switchLook(t);
   const toggle = disabled ? undefined : onToggle;
   return (
     <box
@@ -56,28 +74,17 @@ export function SwitchTrack({ id, label, checked, disabled = false, onToggle }: 
       focusable={!disabled}
       keys={SWITCH_KEYS}
       onKey={toggle}
-      focusRing={focusRing}
-      w={28}
-      h={16}
-      radius={radius.sm}
-      fill={checked ? c.primary : c.muted}
-      border={checked ? c.primary : c.border}
-      hoverBorder={disabled || checked ? undefined : c.ring}
-      motion={MOTION_150}
+      focusRing={focusRingFor(t)}
+      w={SWITCH_SIZE.w}
+      h={SWITCH_SIZE.h}
+      shrink={false}
+      radius={radius.full}
+      fill={checked ? l.on : l.off}
+      hover={disabled || checked ? undefined : l.offHover}
+      motion={TRACK_MOTION}
       onPress={toggle}
     >
-      <box
-        id={`${id}-thumb`}
-        absolute={checked ? THUMB_ON : THUMB_OFF}
-        w={checked ? 14 : 16}
-        h={checked ? 14 : 16}
-        radius={radius.xs}
-        fill={checked ? c.primaryForeground : c.background}
-        border={checked ? undefined : c.border}
-        shadows={t.shadow.subtle}
-        layout={0.15}
-        motion={MOTION_150}
-      />
+      <box id={`${id}-thumb`} absolute={KNOB_ABS} w={KNOB} h={KNOB} radius={radius.full} fill={l.knob} shadows={l.knobShadows} x={checked ? TRAVEL : 0} motion={KNOB_MOTION} inert />
     </box>
   );
 }

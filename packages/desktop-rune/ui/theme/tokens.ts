@@ -67,6 +67,8 @@ export type Tokens = {
     overlay: Shadow[];
     overlayDrop: Shadow[];
     focusRing: Shadow[];
+    /** A focused text field's soft accent halo (its 1pt accent edge is the field's own border). */
+    fieldFocus: Shadow[];
   };
   gradient: { overlay: Gradient; glass: Gradient; panel: Gradient; assistantBubble: Gradient };
   /** Every desktop-ui CSS custom property that is a colour, by its CSS name (`--text-strong`). */
@@ -120,6 +122,7 @@ const LIGHT_SHADOWS_BASE = {
 function shadows(dark: boolean, background: string, ringColor: string): Tokens["shadow"] {
   const base = dark ? DARK_SHADOWS_BASE : LIGHT_SHADOWS_BASE;
   const focus = [ring(2, background), ring(4, ringColor)];
+  const fieldFocus = [ring(3, mix(ringColor, dark ? 30 : 20, "transparent"))];
   return {
     subtle: base.subtle,
     sm: base.sm,
@@ -131,6 +134,7 @@ function shadows(dark: boolean, background: string, ringColor: string): Tokens["
     overlay: base.overlay,
     overlayDrop: base.overlayDrop,
     focusRing: focus,
+    fieldFocus,
   };
 }
 
@@ -144,7 +148,8 @@ const camelToVar = (k: string) => {
   return hit;
 };
 
-const SCRIM_HEX = hex("rgba(0,0,0,0.35)");
+/** Behind dialogs and Settings: lighter in light mode, where a dark veil reads as a grey slab. */
+const SCRIM_HEX = { dark: hex("rgba(0,0,0,0.35)"), light: hex("rgba(0,0,0,0.18)") };
 const TOKENS_CACHE_MAX = 48;
 const tokensCache = new Map<string, Tokens>();
 
@@ -182,6 +187,7 @@ function cloneTokens(src: Tokens): Tokens {
       overlay: cloneShadowList(src.shadow.overlay),
       overlayDrop: cloneShadowList(src.shadow.overlayDrop),
       focusRing: cloneShadowList(src.shadow.focusRing),
+      fieldFocus: cloneShadowList(src.shadow.fieldFocus),
     },
     gradient: {
       overlay: cloneGradient(src.gradient.overlay),
@@ -213,6 +219,11 @@ export function buildTokens(input: { themeId: string; colors: ThemeColors; dark:
     const key = k as keyof ThemeTokens;
     t[key] = hex(raw[key]);
   }
+  if (!dark) {
+    // Light mode: the secondary fill shows on white (≈7–8% ink, not 5%).
+    t.buttonSecondaryBase = mix(t.textStrong, 7.5, t.card);
+    t.buttonSecondaryHover = mix(t.textStrong, 11, t.card);
+  }
   const chart = (dark ? STATIC.dark : STATIC.light).chart;
   const behindCard = over(t.card, t.background);
   const c: ColorTokens = {
@@ -226,7 +237,8 @@ export function buildTokens(input: { themeId: string; colors: ThemeColors; dark:
     interactiveForeground: t.primaryForeground,
     destructiveForeground: t.primaryForeground,
     danger: t.destructive,
-    textMuted: t.textWeak,
+    /** Secondary ink for icons: stronger than `textWeak`, short of `textBase`. */
+    textMuted: mix(t.textStrong, 76, t.background),
     surfaceBase: t.background,
     selectFillRaised: t.selectFill,
     selectText: t.textStrong,
@@ -244,7 +256,7 @@ export function buildTokens(input: { themeId: string; colors: ThemeColors; dark:
     primaryHover: mix(t.foreground, 10, t.primary),
     primaryPress: mix(t.foreground, 16, t.primary),
     menuHighlight: mix(t.foreground, 7, "transparent"),
-    scrim: SCRIM_HEX,
+    scrim: dark ? SCRIM_HEX.dark : SCRIM_HEX.light,
   };
   const vars: Record<string, string> = {};
   for (const [name, key] of THEME_CSS_VARS) vars[name] = t[key];

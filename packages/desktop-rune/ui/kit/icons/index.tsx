@@ -19,6 +19,21 @@ export function withStroke(icon: IconData, width: number): IconData {
   return hit;
 }
 
+const ROOT_STROKE = /^<g[^>]*?stroke-width="([^"]*)"/;
+const heavierCache = new Map<string, IconData>();
+
+/** Stroke icons draw a touch heavier than their art (×1.1) where the caller doesn't set its own width. */
+export const DEFAULT_STROKE_SCALE = 1.1;
+function heavier(icon: IconData): IconData {
+  let hit = heavierCache.get(icon.name);
+  if (!hit) {
+    const w = Number(ROOT_STROKE.exec(icon.body)?.[1]);
+    hit = Number.isFinite(w) && w > 0 ? withStroke(icon, Math.round(w * DEFAULT_STROKE_SCALE * 100) / 100) : icon;
+    heavierCache.set(icon.name, hit);
+  }
+  return hit;
+}
+
 export type IconProps = {
   icon: IconData;
   size?: number;
@@ -64,7 +79,7 @@ export function Spinning({ spin, size, children }: { spin?: number; size: number
 
 /** A catalog icon drawn by the engine, tinted with `color` (currentColor) unless it names its own colours. */
 export function Icon({ icon, size = 16, color, strokeWidth, spin, id, title, opacity, hoverColor }: IconProps) {
-  const data = strokeWidth === undefined ? icon : withStroke(icon, strokeWidth);
+  const data = strokeWidth === undefined ? heavier(icon) : withStroke(icon, strokeWidth);
   return (
     <Spinning spin={spin} size={size}>
       <icon id={id} svg={data.body} name={data.name} view={data.view} size={size} color={color ?? icon.color} hoverColor={hoverColor} title={title} opacity={opacity} />

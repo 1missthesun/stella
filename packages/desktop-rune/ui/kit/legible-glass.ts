@@ -29,6 +29,8 @@ function standardLegibleGlass(t: Tokens, shadows: Material["shadows"], veil: num
   const tint = t.c.background;
   if (t.material.solid) return { fill: tint, border: solidEdge(t), shadows };
   return {
+    // Light mode: a hairline edge just outside the glass, so white glass over a white page keeps its outline (dark glass has its rim).
+    shadows: t.dark ? undefined : [{ x: 0, y: 0, blur: 0, spread: 1, color: mix(t.c.foreground, 9, "transparent") }],
     fx: {
       glass: {
         bevel: 10,

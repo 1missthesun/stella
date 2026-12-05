@@ -8,7 +8,7 @@ import { useT } from "@/shared/i18n";
 import { deviceFileMissingMessage } from "@stella/contracts/device-files";
 import { SHARE_MAX_HTML_BYTES } from "@stella/contracts/backend/shares";
 import { DisplayFileSourceContext, type DisplayFileSource } from "@/shared/hooks/display-file-source";
-import { Button, ConfirmDialog, Icon, IconButton, Icons, Popover } from "../../../kit";
+import { Button, ConfirmDialog, FIELD_RADIUS, Icon, IconButton, Icons, Popover, fieldFocusRing } from "../../../kit";
 import { derive, fontSize, look, mixOklch, radius, useTokens, type Tokens } from "../../../theme";
 import type { ViewerShareTarget } from "../../workspace-stage/viewer-share";
 
@@ -101,7 +101,7 @@ function State({ error = false, children }: { error?: boolean; children: ReactNo
   const l = shareLook(t);
   return (
     <row align="center" gap={8} py={4} px={2}>
-      {error ? null : <Icon icon={Icons.stella.LoaderCircle} size={15} strokeWidth={2} color={t.c.textWeak} spin={0.8} />}
+      {error ? null : <Icon icon={Icons.stella.LoaderCircle} size={15} strokeWidth={2} color={t.c.textMuted} spin={0.8} />}
       <text {...TEXT_POPOVER} color={error ? l.error : t.c.textWeak}>
         {children}
       </text>
@@ -221,7 +221,7 @@ function LinkDetails({
         {t(isPublic ? "shell.display.canvasShare.publicHint" : "shell.display.canvasShare.privateHint")}
       </text>
       <row align="center" gap={6}>
-        <input id="canvas-share-url" grow={1} minW={0} h={30} px={11} radius={radius.md} border={l.fieldBorder} fill={l.fieldFill} {...TEXT} color={tk.c.textBase} value={link.url} readOnly selectOnFocus spellcheck={false} label={linkLabel} focusRing={{ width: 2, offset: 0, color: tk.c.ring, radius: radius.md }} />
+        <input id="canvas-share-url" grow={1} minW={0} h={30} px={11} radius={FIELD_RADIUS} border={l.fieldBorder} focusBorder={tk.c.interactive} fill={l.fieldFill} {...TEXT} color={tk.c.textBase} value={link.url} readOnly selectOnFocus spellcheck={false} label={linkLabel} focusRing={{ ...fieldFocusRing(tk), radius: FIELD_RADIUS }} />
         <IconButton id="canvas-share-copy" icon={copied === link.url ? Icons.stella.Check : Icons.stella.Copy} label={t("shell.display.canvasShare.copyLink")} size="md" onPress={() => void copy(link.url)} />
       </row>
       <row wrap align="center" gap={6}>

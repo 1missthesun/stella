@@ -11,7 +11,7 @@ import { copyText } from "@/platform/context-menu";
 import { normalizedHttpUrl } from "@/features/chat/lib/stella-web-links";
 import agentCursor from "../../../public/stella-agent-cursor.png";
 import { contextMenu } from "../../chat/context-menu";
-import { Button, EmptyState, Icon, IconButton, Icons, MANROPE_CH, Notice, type IconData } from "../../kit";
+import { Button, EmptyState, FIELD_RADIUS, Icon, IconButton, Icons, MANROPE_CH, Notice, type IconData } from "../../kit";
 import { fontSize, look, mixOklch, useTokens, radius } from "../../theme";
 
 const MANUAL_OWNER_ID = "stella:manual";
@@ -104,7 +104,7 @@ function StatusBlock({ role, icon, boxedIcon = false, title, body, children }: {
           <Icon icon={icon} size={21} strokeWidth={1.75} color={tk.c.textBase} />
         </box>
       ) : (
-        <Icon icon={icon} size={22} strokeWidth={1.75} color={tk.c.textWeak} />
+        <Icon icon={icon} size={22} strokeWidth={1.75} color={tk.c.textMuted} />
       )}
       <text {...look(fontSize.base, 600, { em: -0.01 })} color={tk.c.textStrong} textAlign="center" balance>
         {title}
@@ -468,10 +468,10 @@ export function BrowserSection() {
                 h={27}
                 ml={3}
                 px={9}
-                radius={radius.md}
-                border={addressFocused ? mixOklch(tk.c.primary, 38, tk.c.borderWeak) : tk.c.borderWeak}
+                radius={FIELD_RADIUS}
+                border={addressFocused ? tk.c.interactive : tk.c.borderWeak}
                 fill={addressFocused ? tk.c.background : mixOklch(tk.c.foreground, 3.5, "transparent")}
-                shadows={addressFocused ? [{ x: 0, y: 0, blur: 0, spread: 2, color: tk.c.ring }] : undefined}
+                shadows={addressFocused ? tk.shadow.fieldFocus : undefined}
                 motion={{ dur: 0.12 }}
               >
                 <Icon icon={Icons.stella.Globe} size={13} strokeWidth={1.7} color={addressFocused ? tk.c.textBase : tk.c.textWeak} />

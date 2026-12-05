@@ -2,7 +2,7 @@ import { useId, useState } from "react";
 import { font, fontSize, layer, look, mix, radius, useTokens } from "../theme";
 import { DISABLED_OPACITY } from "./Button";
 import { Icon, Icons } from "./icons";
-import { FIELD_H, fieldLook } from "./TextField";
+import { FIELD_H, FIELD_RADIUS, fieldEdge, fieldLook } from "./TextField";
 import { useOverlayRaise } from "./overlay-floor";
 
 type Segment = "hour" | "minute" | "period";
@@ -29,10 +29,12 @@ export type TimeInputProps = {
 };
 
 /**
- * Stella's time field: the boxed field's look (32 tall, 8 corner, 13 text) holding `hh : mm AM`
+ * Stella's time field: the boxed field's look (32 tall, 10 corner, 13 text) holding `hh : mm AM`
  * segments edited with arrows and digits, and a clock button that opens hour / minute / AM-PM
  * columns. Its segments stay left to right in an RTL page.
  */
+const FIELD_MOTION = { dur: 0.12 } as const;
+
 export function TimeInput({ id, value, onValueChange, label, disabled }: TimeInputProps) {
   const t = useTokens();
   const c = t.c;
@@ -115,7 +117,7 @@ export function TimeInput({ id, value, onValueChange, label, disabled }: TimeInp
   );
 
   return (
-    <row id={base} dir="ltr" w={120} shrink={false} h={FIELD_H} pl={12} pr={4} align="center" radius={radius.md} fill={f.fill} border={f.edge} hoverBorder={disabled ? undefined : f.hoverEdge} opacity={disabled ? DISABLED_OPACITY : undefined} label={label}>
+    <row id={base} dir="ltr" w={120} shrink={false} h={FIELD_H} pl={12} pr={4} align="center" radius={FIELD_RADIUS} fill={f.fill} {...fieldEdge(t, { focused: focus !== null && !disabled, disabled })} motion={FIELD_MOTION} opacity={disabled ? DISABLED_OPACITY : undefined} label={label}>
       <row grow={1} shrink minW={0} align="center">
         {segment("hour", h12 === null ? "--" : pad(h12))}
         <text {...SEGMENT_TEXT} color={c.textStrong} px={1}>
@@ -126,7 +128,7 @@ export function TimeInput({ id, value, onValueChange, label, disabled }: TimeInp
         {segment("period", period ?? "--")}
       </row>
       <box id={`${base}-picker`} role="button" w={24} h={24} center radius={radius.full} hover={disabled ? undefined : t.c.ghostHover} onPress={disabled ? undefined : () => setOpen(!open)} label={label}>
-        <Icon icon={Icons.stella.Clock} size={14} color={c.textWeak} />
+        <Icon icon={Icons.stella.Clock} size={14} color={c.textMuted} />
       </box>
       {open ? (
         <row anchor={{ to: `${base}-picker`, side: "bottom", align: "end", gap: 4 }} raise={pickerRaise} modal={{ clickOutside: true }} onDismiss={() => setOpen(false)} fill={c.popover} border={c.border} radius={radius.md} shadows={t.shadow.lg} pad={5} gap={2} h={220}>

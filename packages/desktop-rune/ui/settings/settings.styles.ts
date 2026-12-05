@@ -9,7 +9,7 @@ export const useSettings = sheet((c, t) => ({
   settingsRailGroup: { gap: 2 },
   settingsRailGroupLabel: { ...look(fontSize.sm, 600, { em: -0.005 }), pb: 8, px: 6, color: c.textWeaker },
   settingsRailItem: { ...look(fontSize.lg, 600, { em: -0.015 }), py: 8, px: 6, align: "center", gap: 10, w: "full", radius: radius.md, color: c.textWeak, textAlign: "start", nowrap: true, motion: { dur: 0.14 }, hoverColor: c.textBase },
-  settingsRailItemIcon: { opacity: 0.72, hoverOpacity: [0.72, 0.92] },
+  settingsRailItemIcon: { opacity: 0.86, hoverOpacity: [0.86, 1] },
   settingsRailItemActive: { color: c.textStrong },
   settingsRailItemLabel: { shrink: true, minW: 0, truncate: true },
   settingsRailDot: { w: 6, h: 6, radius: radius.full, fill: c.primary },

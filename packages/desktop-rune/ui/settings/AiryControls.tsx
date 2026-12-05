@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { useT } from "@/shared/i18n";
 import { mixOklch, useTokens } from "../theme";
-import { Segmented, focusRingFor } from "../kit";
+import { Segmented, focusRingFor, type IconData } from "../kit";
 import { forgetCardPlace, noteCardPlace, usePulsingCard } from "./settings-card-targets";
 import { useSettings } from "./settings.styles";
 import { SearchTargetGlow } from "./parts";
@@ -9,6 +9,7 @@ import { SearchTargetGlow } from "./parts";
 export interface AiryWordOption<T extends string> {
   value: T;
   label: string;
+  icon?: IconData;
 }
 
 /** A few words picked in place (Reduce motion System / On / Off, the Theme menu's words): the kit Segmented, small. `theme` stretches it across the Theme menu. */

@@ -1,4 +1,4 @@
-import { Button, Popover, focusRingFor } from "../kit";
+import { Button, Icons, Popover, focusRingFor, type IconData } from "../kit";
 import { font, fontSize, look, mixOklch, radius, sheet, useTokens } from "../theme";
 import { ThemeOrb } from "./ThemeOrb";
 import {
@@ -26,10 +26,10 @@ const useThemePicker = sheet((c) => ({
   orbActive: { opacity: 1, border: c.selectBorder, shadows: [{ x: 0, y: 0, blur: 0, spread: 2, color: c.selectFill }] },
 }));
 
-const COLOR_SCHEMES: { id: ColorScheme; label: string }[] = [
-  { id: "light", label: "Light" },
-  { id: "dark", label: "Dark" },
-  { id: "system", label: "System" },
+const COLOR_SCHEMES: { id: ColorScheme; label: string; icon: IconData }[] = [
+  { id: "light", label: "Light", icon: Icons.stella.Sun },
+  { id: "dark", label: "Dark", icon: Icons.stella.Moon },
+  { id: "system", label: "System", icon: Icons.stella.Monitor },
 ];
 
 interface ThemePickerProps {
@@ -110,7 +110,7 @@ export function ThemePicker({
       }}>
       <col {...s.section} {...s.sectionBordered}>
         <text {...s.label} mt={0} w="full">Appearance</text>
-        <AiryWordPicker theme value={colorMode} ariaLabel="Appearance" onChange={setColorMode} options={COLOR_SCHEMES.map((scheme) => ({ value: scheme.id, label: scheme.label }))} />
+        <AiryWordPicker theme value={colorMode} ariaLabel="Appearance" onChange={setColorMode} options={COLOR_SCHEMES.map((scheme) => ({ value: scheme.id, label: scheme.label, icon: scheme.icon }))} />
       </col>
 
       <col {...s.section} {...s.sectionBordered} {...(flat ? s.sectionDisabled : null)} role="group" label="Gradient controls" disabled={flat || undefined}>

@@ -9,6 +9,7 @@ import { Icon, Icons, type IconData } from "./icons";
 import type { Frame, Loop } from "../rune";
 import { MotifArt, type EmptyStateMotif } from "./empty-state/MotifArt";
 import { StellaCharacter } from "./StellaCharacter";
+import { useMarkInk } from "./mark-ink";
 
 export type TabItem<T extends string = string> = { value: T; label: string; icon?: IconData; disabled?: boolean };
 
@@ -168,9 +169,27 @@ export function CoveredSurface({ covered, children }: { covered: boolean; childr
   return <Covered.Provider value={outer || covered}>{children}</Covered.Provider>;
 }
 
-/** Stella's star mark: the small cut at 20pt and under, the full one with its core light above. */
+const monoMarks = new Map<string, IconData>();
+
+/** The mark in one ink: its body in `currentColor` with the eyes cut through (even-odd), the gradient and core light dropped. */
+function monoMark(icon: IconData): IconData {
+  let hit = monoMarks.get(icon.name);
+  if (!hit) {
+    const g = /^<g[^>]*>/.exec(icon.body)?.[0] ?? "<g>";
+    const paths = [...icon.body.matchAll(/<path d="([^"]*)" fill="([^"]*)"/g)].map((m) => ({ d: m[1]!, fill: m[2]! }));
+    const body = paths.find((p) => p.fill === "url(#R0-ink)");
+    const eyes = paths.filter((p) => p.fill === "#fff");
+    hit = body ? { name: `${icon.name}@mono`, view: icon.view, body: `${g}<path d="${[body.d, ...eyes.map((e) => e.d)].join(" ")}" fill="currentColor" fill-rule="evenodd"></path></g>` } : icon;
+    monoMarks.set(icon.name, hit);
+  }
+  return hit;
+}
+
+/** Stella's star mark: the small cut at 20pt and under, the full one with its core light above. On a filled control (a primary pill) it draws in that control's ink. */
 export function StellaMark({ id, size = 16, label }: { id?: string; size?: number; label?: string }) {
-  return <Icon id={id} icon={size <= 20 ? Icons.mark.stellaSmall : Icons.mark.stella} size={size} title={label} />;
+  const ink = useMarkInk();
+  const icon = size <= 20 ? Icons.mark.stellaSmall : Icons.mark.stella;
+  return ink ? <Icon id={id} icon={monoMark(icon)} size={size} color={ink} title={label} /> : <Icon id={id} icon={icon} size={size} title={label} />;
 }
 
 /** Manrope's `ch` (the width of "0") per pixel of font size, for desktop-ui's `ch` max-widths. */

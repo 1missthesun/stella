@@ -55,7 +55,7 @@ export function Segmented<T extends string = string>({ id, value, onValueChange,
   const inner = s.h - INSET * 2;
   const stretch = w !== undefined;
   return (
-    <row id={id} role={role} label={label} focusGroup h={s.h} w={w ?? "fit"} pad={INSET} gap={0} align="center" shrink={false} radius={radius.full} fill={l.track} opacity={disabled ? DISABLED_OPACITY : undefined}>
+    <row id={id} role={role} label={label} focusGroup h={s.h} w={w ?? "fit"} pad={INSET} gap={0} align="center" shrink={false} radius={radius.full} fill={l.track}>
       {items.map((it) => {
         const on = it.value === value;
         const off = disabled || !!it.disabled;
@@ -81,7 +81,7 @@ export function Segmented<T extends string = string>({ id, value, onValueChange,
             radius={radius.full}
             hoverGroup
             hoverColor={off || on ? undefined : l.hoverText}
-            opacity={it.disabled && !disabled ? DISABLED_OPACITY : undefined}
+            opacity={off ? DISABLED_OPACITY : undefined}
             onPress={off || on ? undefined : () => onValueChange?.(it.value)}
           >
             {on ? (

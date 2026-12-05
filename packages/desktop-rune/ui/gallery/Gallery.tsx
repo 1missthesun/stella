@@ -89,7 +89,7 @@ function ButtonsPage() {
   return (
     <col gap={28} w="full">
       {BUTTON_VARIANTS.map((v) => (
-        <Section key={v} title={`Button · ${v}`} note={v === "danger" ? "secondary at rest, red on hover" : v === "destructive" ? "only the confirm button of a confirmation dialog" : v === "primary" ? "at most one per surface" : undefined}>
+        <Section key={v} title={`Button · ${v}`} note={v === "danger" ? "secondary at rest, red on hover" : v === "destructive" ? "only the confirm button of a confirmation dialog; disabled is grey in light mode" : v === "primary" ? "at most one per surface; disabled is grey in light mode" : undefined}>
           <Row>
             {BUTTON_SIZES.map((s) => (
               <Button key={s} id={`b-${v}-${s}`} variant={v} size={s}>
@@ -108,9 +108,21 @@ function ButtonsPage() {
             <Button id={`b-${v}-b`} variant={v} busy icon={Icons.stella.Download}>
               Busy
             </Button>
+            <Button id={`b-${v}-mark`} variant={v} leading={<StellaMark size={16} />}>
+              Stella
+            </Button>
           </Row>
         </Section>
       ))}
+      <Section title="Sizes" note="sm 28 / 13, md 32 / 13, lg 36 / 14; a Stella mark on a filled pill draws in its ink">
+        <Row>
+          <Button id="b-size-sm" size="sm" icon={Icons.stella.Plus}>Small</Button>
+          <Button id="b-size-md" icon={Icons.stella.Plus}>Medium</Button>
+          <Button id="b-size-lg" size="lg" icon={Icons.stella.Plus}>Large</Button>
+          <Button id="b-mark-primary" variant="primary" leading={<StellaMark size={16} />}>Stella</Button>
+          <Button id="b-mark-secondary" leading={<StellaMark size={16} />}>Stella</Button>
+        </Row>
+      </Section>
       <Section title="Busy holds the width" note="press to toggle">
         <Row>
           <Button id="b-busy-toggle" variant="primary" busy={busy} onPress={() => setBusy(true)}>
@@ -186,7 +198,7 @@ function IconButtonsPage() {
   return (
     <col gap={28} w="full">
       {ICON_VARIANTS.map((v) => (
-        <Section key={v} title={`IconButton · ${v}`} note={v === "glass" ? "chrome over content" : v === "primary" ? "send and play only" : v === "subtle" ? "a resting faint fill" : "bare until hover (default)"}>
+        <Section key={v} title={`IconButton · ${v}`} note={v === "glass" ? "chrome over content" : v === "primary" ? "send and play only; disabled is grey in light mode" : v === "subtle" ? "a resting faint fill" : "bare until hover (default); sm and md 28, lg 32, xl 44"}>
           <box radius={radius.xl} pad={v === "glass" ? 16 : 0} gradient={v === "glass" ? { angle: 120, stops: [[0, t.c.chart1], [0.5, t.c.chart4], [1, t.c.chart2]] } : undefined}>
             <Row gap={10}>
               {ICON_SIZES.map((s) => (
@@ -222,7 +234,7 @@ function SegmentedPage() {
       <Section title="Segmented · md" note="28 tall, 13/600">
         <Row>
           <Segmented id="seg-md" label="Shelf" value={shelf} onValueChange={setShelf} items={[{ value: "apps", label: "Apps" }, { value: "views", label: "Views" }]} />
-          <Segmented id="seg-icons" label="Theme" value={theme} onValueChange={setTheme} items={[{ value: "light", label: "Light", icon: Icons.stella.Lightbulb }, { value: "dark", label: "Dark", icon: Icons.stella.Star }, { value: "system", label: "System", icon: Icons.stella.Monitor }]} />
+          <Segmented id="seg-icons" label="Theme" value={theme} onValueChange={setTheme} items={[{ value: "light", label: "Light", icon: Icons.stella.Sun }, { value: "dark", label: "Dark", icon: Icons.stella.Moon }, { value: "system", label: "System", icon: Icons.stella.Monitor }]} />
         </Row>
       </Section>
       <Section title="Segmented · full width" note="segments share the width">
@@ -230,7 +242,7 @@ function SegmentedPage() {
           <Segmented id="seg-full" w="full" label="Models" value={mode} onValueChange={setMode} items={[{ value: "assistant", label: "Assistant" }, { value: "image", label: "Image" }]} />
         </col>
       </Section>
-      <Section title="Disabled">
+      <Section title="Disabled" note="the track stays; the segments fade">
         <Row>
           <Segmented id="seg-dis" disabled value="a" items={[{ value: "a", label: "One" }, { value: "b", label: "Two" }]} />
           <Segmented id="seg-dis-item" value="a" onValueChange={NOOP} items={[{ value: "a", label: "One" }, { value: "b", label: "Two", disabled: true }, { value: "c", label: "Three" }]} />
@@ -249,10 +261,10 @@ function FieldsPage() {
   const models = [{ value: "opus", label: "Claude Opus 5.5" }, { value: "gpt", label: "GPT 6.1" }, { value: "gemini", label: "Gemini 4" }];
   return (
     <col gap={28} w="full">
-      <Section title="TextField · boxed" note="32 tall, 8 corner, 13 text">
+      <Section title="TextField · boxed" note="32 tall, 10 corner, 13 text; focused: accent edge and a soft halo; error: red-tinted edge and red text">
         <row gap={20} w="full" align="start" wrap>
           <col w={280}>
-            <TextField id="tf-1" label="Name" placeholder="Your name" />
+            <TextField id="tf-1" label="Name (focused)" placeholder="Your name" autoFocus />
           </col>
           <col w={280}>
             <TextField id="tf-2" label="Email" value="you@stella.sh" description="We'll send a sign-in link." />
@@ -286,7 +298,7 @@ function FieldsPage() {
           <TextField id="tf-bare" variant="bare" value={bare} onValueChange={setBare} label="Rename" />
         </row>
       </Section>
-      <Section title="Select" note="boxed like TextField; md 32, sm 28">
+      <Section title="Select" note="boxed like TextField (10 corner); md 32, sm 28; open: accent edge and halo">
         <Row gap={20}>
           <col w={260}>
             <Select id="sel" label="Model" value={sel} onValueChange={setSel} options={models} />
@@ -309,7 +321,7 @@ function TogglesPage() {
   const [c2, setC2] = useState(false);
   return (
     <col gap={28} w="full">
-      <Section title="Switch">
+      <Section title="Switch" note="40×24 pill track, round white knob">
         <Row gap={28}>
           <Switch id="sw-1" checked={a} onCheckedChange={setA} label="Off" />
           <Switch id="sw-2" checked={b} onCheckedChange={setB} label="On" />
@@ -579,6 +591,7 @@ function AllPage() {
               </Button>
             ))}
             <Button id={`all-b-${v}-d`} variant={v} disabled>Disabled</Button>
+            {v === "primary" || v === "secondary" ? <Button id={`all-b-${v}-mark`} variant={v} leading={<StellaMark size={16} />}>Stella</Button> : null}
           </Row>
         ))}
       </Section>
@@ -588,6 +601,7 @@ function AllPage() {
             {ICON_SIZES.map((s) => (
               <IconButton key={s} id={`all-ib-${v}-${s}`} variant={v} size={s} icon={v === "primary" ? Icons.stella.ArrowUp : Icons.stella.MoreHorizontal} label={`${v} ${s}`} />
             ))}
+            <IconButton id={`all-ib-${v}-dis`} variant={v} size="lg" icon={v === "primary" ? Icons.stella.ArrowUp : Icons.stella.MoreHorizontal} label={`${v} disabled`} disabled />
           </Row>
         ))}
       </Section>
@@ -595,11 +609,13 @@ function AllPage() {
         <Row gap={16}>
           <Segmented id="all-seg" size="sm" value={seg} onValueChange={setSeg} items={[{ value: "system", label: "System" }, { value: "on", label: "On" }, { value: "off", label: "Off" }]} />
           <Segmented id="all-seg-md" value="apps" onValueChange={NOOP} items={[{ value: "apps", label: "Apps" }, { value: "views", label: "Views" }]} />
+          <Segmented id="all-seg-theme" size="sm" value="light" onValueChange={NOOP} items={[{ value: "light", label: "Light", icon: Icons.stella.Sun }, { value: "dark", label: "Dark", icon: Icons.stella.Moon }, { value: "system", label: "System", icon: Icons.stella.Monitor }]} />
           <Select id="all-sel" size="sm" w="fit" minW={120} label="Language" hideLabel value={sel} onValueChange={setSel} options={[{ value: "en", label: "English" }, { value: "pt", label: "Português" }]} />
           <col w={220}>
             <TextField id="all-tf" icon={Icons.stella.Search} placeholder="Search" label="Search" hideLabel />
           </col>
           <Switch id="all-sw" checked={sw} onCheckedChange={setSw} label="Switch" hideLabel />
+          <Switch id="all-sw-off" checked={false} onCheckedChange={NOOP} label="Switch off" hideLabel />
           <Checkbox id="all-cb" checked={cb} onCheckedChange={setCb} label="Checkbox" />
         </Row>
       </Section>

@@ -3,6 +3,7 @@ import { CODE_WAKE_PATH, type AgentBackgroundWork } from "@stella/executor-cloud
 import { issueCodeWakeCapability } from "./code-wake-capability.js";
 import type { SerializedAgentToolResult } from "@stella/executor-cloud/attached-tool-protocol";
 import {
+  ATTACHED_TOOL_MAX_LINKED_PATHS,
   ATTACHED_TOOL_PROTOCOL_VERSION,
   attachedToolFingerprint,
   attachedToolPathsForDirectory,
@@ -638,7 +639,9 @@ export const openPiComputeLease = async (
         const response = await attachment.control({
           sandboxId: record.sandboxId,
           control: "quiesce",
-          linkedPaths: [...linkedPaths],
+          // The links only name files to show on the report; past the frame's limit the workspace would refuse the
+          // whole quiesce, and with it the turn's Drive write-back, so a report with more links shows the first ones.
+          linkedPaths: linkedPaths.slice(0, ATTACHED_TOOL_MAX_LINKED_PATHS),
           ...identity,
         });
         if (response.status === "unsettled") unsettled = true;

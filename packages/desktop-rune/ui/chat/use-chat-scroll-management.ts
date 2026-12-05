@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { createChatScrollFlags, type ChatScrollFlagStore } from "@/features/chat/chat-scroll-flags";
 import { AT_BOTTOM_TOLERANCE_PX, NEAR_END_PX } from "@/shell/chat-follow-target";
 import {
@@ -20,8 +20,6 @@ const GESTURE_IDLE_MS = 160;
 const PROGRAMMATIC_MS = 700;
 /** Within this of the end, a reader's own scroll counts as being back at the latest message. */
 const AT_END_PX = 2;
-
-let nextListId = 0;
 
 /**
  * Each chat's follow gate, by its `paginationKey`, outliving the hook. A live UI swap re-runs this module
@@ -139,7 +137,11 @@ export function useChatScrollManagement({
   paginationKey = null,
   surface = "full",
 }: ChatScrollManagementOptions = {}) {
-  const [scrollId] = useState(() => `chat-scroll-${++nextListId}`);
+  // The engine puts each scroll box back where the reader had it across a hot swap by its place in the
+  // tree and its id, React's `useId` counting as the same id from mount to mount (engine swap_view.rs).
+  // A module-level counter gave the remounted list a new id, so after an update the chat was never put
+  // back: a reader higher up landed at the end, or the restore could go to another list that took the old id.
+  const scrollId = `chat-scroll-${useId()}`;
   const metricsRef = useRef<Metrics | null>(null);
   const paginationGateRef = useRef(new ChatHistoryPaginationGate());
   const newerPaginationGateRef = useRef(new ChatHistoryPaginationGate("end"));

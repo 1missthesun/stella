@@ -1,5 +1,5 @@
 import { TAU, clamp, profileMax, spanAt, type Point } from "./geometry";
-import { stellaMark } from "@/theme/brand";
+import { stellaMark } from "../../theme/brand";
 import { N, C, BLEED, SHAPES } from "./shapes";
 import type { EyePoseName } from "./eyes";
 

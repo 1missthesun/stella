@@ -1,5 +1,5 @@
-import { stellaMark } from "@/theme/brand";
-import { fixed } from "@/theme/fixed";
+import { stellaMark } from "../../theme/brand";
+import { fixed } from "../../theme/fixed";
 import {
   clamp,
   toPath,

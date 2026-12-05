@@ -71,6 +71,9 @@ type Session = {
   /** The person stopped talking (finish called): a newer dictation no longer replaces it. */
   closed: boolean;
   failure: Error | null;
+  /** When start() was called, and when the engine had the session with its held audio (0 until then). */
+  startedAt: number;
+  readyAt: number;
   opened: Promise<void>;
   /** Lets the next session take the engine. */
   release: () => void;
@@ -108,8 +111,16 @@ const dbfs = (value: number): number => (value > 0 ? Math.round(20 * Math.log10(
 
 /** How long and how loud the audio was, and how many characters came back: tells "the model heard
  * nothing" from "the microphone delivered nothing" (a muted or echo-cancelled input) without the words. */
-const logResult = (audio: Session["audio"], chars: number, finishMs: number): void => {
+const logResult = (
+  audio: Session["audio"],
+  chars: number,
+  finishMs: number,
+  timing: { waitMs: number; readyMs: number },
+): void => {
   const fields = {
+    // waitMs: how long the key-up waited for the model and session to be ready (0 when it already was);
+    // readyMs: from the press until the engine had the session and the audio held meanwhile.
+    ...timing,
     audioS: Math.round((audio.samples / 16_000) * 100) / 100,
     peakDbfs: dbfs(audio.peak),
     rmsDbfs: dbfs(audio.samples > 0 ? Math.sqrt(audio.sumSquares / audio.samples) : 0),
@@ -249,6 +260,8 @@ export class LocalDictation {
       live: false,
       closed: false,
       failure: null,
+      startedAt: Date.now(),
+      readyAt: 0,
       opened: Promise.resolve(),
       release,
     };
@@ -284,6 +297,7 @@ export class LocalDictation {
       throw new LocalDictationError("Dictation ended before it was transcribed.", "missing-session");
     }
     session.closed = true;
+    const keyUp = Date.now();
     try {
       await withTimeout(session.opened, SETUP_WAIT_MS, "Dictation on this computer took too long to get ready.");
       if (session.failure) throw session.failure;
@@ -291,9 +305,13 @@ export class LocalDictation {
       const api = engine();
       if (!api) throw notRunning();
       const finishing = Date.now();
+      const waitMs = finishing - keyUp;
       const result = await withTimeout(api.dictation.finish(session.gen), FINISH_TIMEOUT_MS, "Dictation on this computer took too long.");
       const text = (result.text ?? "").trim();
-      logResult(session.audio, text.length, Date.now() - finishing);
+      logResult(session.audio, text.length, Date.now() - finishing, {
+        waitMs,
+        readyMs: session.readyAt > 0 ? session.readyAt - session.startedAt : -1,
+      });
       if (session.debugPcm) void writeDebugWav(session.debugPcm, session.gen);
       return { text, words: words(result.words) };
     } catch (error) {
@@ -397,7 +415,10 @@ export class LocalDictation {
       session.heldBytes = Math.max(0, session.heldBytes - Math.floor((chunk.length * 3) / 4));
       await api.dictation.pushAcked(session.gen, chunk);
     }
-    if (current()) session.live = true;
+    if (current()) {
+      session.live = true;
+      session.readyAt = Date.now();
+    }
   }
 
   /** Loads `file` into the engine. If `file` is the target v2 model and fails hash validation or
@@ -405,7 +426,10 @@ export class LocalDictation {
    * to v1 seamlessly so dictation stays working. */
   private async loadForUse(file: string): Promise<void> {
     if (this.model.isTargetPath(file)) {
+      const checking = Date.now();
       const hashOk = await this.model.verifyTargetOnDisk();
+      const verifyMs = Date.now() - checking;
+      if (verifyMs > 0) getFileLogger()?.process("local-dictation.model-verified", { verifyMs, ok: hashOk });
       if (!hashOk) {
         await this.model.invalidateTarget("sha256 mismatch before load");
         const fallback = await this.model.ensure();

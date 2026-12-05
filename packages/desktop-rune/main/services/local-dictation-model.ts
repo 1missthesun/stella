@@ -6,12 +6,18 @@
 // from what an earlier one left (an HTTP Range request onto `<file>.partial`), is checked against its
 // size and SHA-256, and becomes the model only by a rename, so a half-written model never loads.
 //
+// The SHA-256 is checked once, when the file arrives (or when a model of unknown origin is first
+// used), and recorded beside it (`<file>.verified`: the hash and the identity of the file that had it:
+// volume, file id, size, modified and changed times). Later launches trust that record while the same
+// file is there unchanged, so the first dictation after a launch never re-reads 173 MB before it can
+// start (a fraction of a second to over a second on a laptop, plus 173 MB of file cache).
+//
 // When upgrading from v1 (`PHONON_MODEL_V1`) to v2 (`PHONON_MODEL`), an existing v1 file stays ready
 // and usable for dictation the entire time v2 downloads in the background. v1 is only removed after
 // v2 is SHA-256 verified on disk AND successfully loaded by the engine.
 
 import { createHash, randomUUID } from "node:crypto";
-import { createReadStream, existsSync, promises as fs, statSync } from "node:fs";
+import { type BigIntStats, createReadStream, existsSync, promises as fs, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { getFileLogger } from "@stella/node-shared/observability/file-logger";
@@ -123,16 +129,91 @@ const hashFile = (file: string, hash: ReturnType<typeof createHash>): Promise<vo
     stream.on("end", () => resolve());
   });
 
-const verifySpecHash = async (file: string, spec: PhononModelSpec): Promise<boolean> => {
+type VerifiedStamp = { sha256: string; identity: string };
+
+const stampPath = (file: string): string => `${file}.verified`;
+
+/** Which file this is, and whether it changed: replacing, rewriting or restoring it changes one of these. */
+const identityOf = (st: BigIntStats): string => [st.dev, st.ino, st.size, st.mtimeNs, st.ctimeNs].join(":");
+
+const pathIdentity = async (file: string): Promise<string | null> => {
   try {
-    const st = await fs.stat(file);
-    if (st.size !== spec.bytes) return false;
-    const hash = createHash("sha256");
-    await hashFile(file, hash);
-    return hash.digest("hex") === spec.sha256;
+    return identityOf(await fs.stat(file, { bigint: true }));
   } catch {
-    return false;
+    return null;
   }
+};
+
+/** `identity` is a file that hashed to `spec`: one launch records it, so later ones needn't read it again. */
+const writeStamp = async (file: string, spec: PhononModelSpec, identity: string): Promise<void> => {
+  const staged = `${stampPath(file)}.${process.pid}.${randomUUID().slice(0, 8)}`;
+  try {
+    const stamp: VerifiedStamp = { sha256: spec.sha256, identity };
+    await fs.writeFile(staged, JSON.stringify(stamp));
+    // One try: a scanner holding the record only means the next launch hashes the file again.
+    await fs.rename(staged, stampPath(file));
+  } catch {
+    await fs.rm(staged, { force: true }).catch(() => undefined);
+  }
+};
+
+/** The file now at `file` is the very one whose hash was recorded: its identity, if so. */
+const stampedIdentity = async (file: string, spec: PhononModelSpec): Promise<string | null> => {
+  try {
+    const [identity, raw] = await Promise.all([pathIdentity(file), fs.readFile(stampPath(file), "utf8")]);
+    const stamp = JSON.parse(raw) as Partial<VerifiedStamp>;
+    return identity !== null && stamp.sha256 === spec.sha256 && stamp.identity === identity ? identity : null;
+  } catch {
+    return null;
+  }
+};
+
+/** `ok`: the file at `file` (`identity`) has `spec`'s hash. `identity` is null when there was no file, or it
+ * changed while it was read (the result says nothing then). */
+type Check = { ok: boolean; identity: string | null };
+
+/** Hashes one open file, and counts the result only if that same file, unchanged, is still at `file`. */
+const hashCheck = async (file: string, spec: PhononModelSpec): Promise<Check> => {
+  let handle: Awaited<ReturnType<typeof fs.open>>;
+  try {
+    handle = await fs.open(file, "r");
+  } catch {
+    return { ok: false, identity: null };
+  }
+  try {
+    const before = identityOf(await handle.stat({ bigint: true }));
+    const hash = createHash("sha256");
+    const buffer = Buffer.allocUnsafe(1 << 20);
+    let total = 0;
+    for (;;) {
+      const { bytesRead } = await handle.read(buffer, 0, buffer.length, total);
+      if (bytesRead <= 0) break;
+      hash.update(buffer.subarray(0, bytesRead));
+      total += bytesRead;
+    }
+    const after = identityOf(await handle.stat({ bigint: true }));
+    if (after !== before || (await pathIdentity(file)) !== before) return { ok: false, identity: null };
+    return { ok: total === spec.bytes && hash.digest("hex") === spec.sha256, identity: before };
+  } catch {
+    return { ok: false, identity: null };
+  } finally {
+    await handle.close().catch(() => undefined);
+  }
+};
+
+/** Verified without reading the file when its record matches; otherwise hashed, and recorded if it matches. */
+const verifyInstalled = async (file: string, spec: PhononModelSpec): Promise<Check> => {
+  const stamped = await stampedIdentity(file, spec);
+  if (stamped) return { ok: true, identity: stamped };
+  // A file replaced while it was read (another Stella installing it) is read again.
+  let check: Check = { ok: false, identity: null };
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    check = await hashCheck(file, spec);
+    if (check.identity !== null || !existsSync(file)) break;
+  }
+  if (check.ok && check.identity) await writeStamp(file, spec, check.identity);
+  else if (check.identity) await fs.rm(stampPath(file), { force: true }).catch(() => undefined);
+  return check;
 };
 
 /** Windows: an antivirus scanning the file it just saw written holds it for a moment, and the rename fails until it lets go. */
@@ -162,7 +243,10 @@ export class PhononModel {
   private readonly superseded: readonly PhononModelSpec[];
   private readonly fallback: PhononModelSpec | null;
   private state: ModelState;
-  private verifiedTarget = false;
+  /** The target file this process has seen pass its check (by identity), and the one it last judged. */
+  private verifiedIdentity: string | null = null;
+  private checkedIdentity: string | null = null;
+  private verifying: Promise<Check> | null = null;
   private lastReceivedBytes = 0;
   private running: Promise<string> | null = null;
   private waiters: Array<{ resolve: (file: string) => void; reject: (error: Error) => void; failures: number }> = [];
@@ -207,21 +291,39 @@ export class PhononModel {
     return this.superseded.some((spec) => existsSync(modelPath(spec)));
   }
 
-  /** Cryptographically verifies the on-disk target model (cached once verified in this process). */
+  /** Verifies the on-disk target model: by its record from an earlier hash when the file is unchanged,
+   * else by hashing it (cached once verified in this process). */
   async verifyTargetOnDisk(): Promise<boolean> {
     const file = modelPath(this.target);
-    if (this.verifiedTarget && installedSpec(this.target) === file) return true;
-    const ok = await verifySpecHash(file, this.target);
-    this.verifiedTarget = ok;
-    return ok;
+    const now = await pathIdentity(file);
+    if (now !== null && now === this.verifiedIdentity) {
+      this.checkedIdentity = now;
+      return true;
+    }
+    // A hover, the press and the upgrade check can all ask at once: they share one check.
+    const verifying = (this.verifying ??= verifyInstalled(file, this.target).finally(() => {
+      if (this.verifying === verifying) this.verifying = null;
+    }));
+    const check = await verifying;
+    this.checkedIdentity = check.identity;
+    if (check.ok) this.verifiedIdentity = check.identity;
+    else if (check.identity === this.verifiedIdentity) this.verifiedIdentity = null;
+    return check.ok;
   }
 
   /** Rejects a corrupted or unloadable target model file, falls back to v1 if present, and schedules re-download. */
   async invalidateTarget(reason: string): Promise<void> {
-    this.verifiedTarget = false;
     const target = modelPath(this.target);
-    note("model-target-invalidated", { path: target, reason }, true);
-    await fs.rm(target, { force: true }).catch(() => undefined);
+    const judged = this.checkedIdentity;
+    this.verifiedIdentity = null;
+    this.checkedIdentity = null;
+    // Only the file that was judged goes: another Stella may have put a good one in its place since.
+    const replaced = judged !== null && (await pathIdentity(target)) !== judged;
+    note("model-target-invalidated", { path: target, reason, replaced }, true);
+    if (!replaced) {
+      await fs.rm(target, { force: true }).catch(() => undefined);
+      await fs.rm(stampPath(target), { force: true }).catch(() => undefined);
+    }
     const fallbackPath = this.installedFallback();
     if (fallbackPath) {
       this.set({ phase: "ready", path: fallbackPath });
@@ -242,7 +344,7 @@ export class PhononModel {
   current(): ModelState {
     if (this.state.phase === "ready") {
       if (!existsSync(this.state.path)) {
-        this.verifiedTarget = false;
+        this.verifiedIdentity = null;
         const best = this.installedBest();
         if (best) {
           this.state = { phase: "ready", path: best };
@@ -329,6 +431,7 @@ export class PhononModel {
         await fs.rm(oldFile, { force: true }).catch(() => undefined);
         if (!existsSync(oldFile)) removed += 1;
       }
+      if (!existsSync(oldFile)) await fs.rm(stampPath(oldFile), { force: true }).catch(() => undefined);
       await fs.rm(`${oldFile}.partial`, { force: true }).catch(() => undefined);
     }
     if (removed > 0) note("model-superseded-removed", { removed, kept: fileNameOf(this.target) });
@@ -388,7 +491,6 @@ export class PhononModel {
     this.running = this.download()
       .then((file) => {
         this.failures = 0;
-        this.verifiedTarget = true;
         note(isUpgrade ? "model-upgrade-ready" : "model-ready", { path: file, ms: Date.now() - started });
         this.set({ phase: "ready", path: file });
         this.settleWaiters(file);
@@ -457,9 +559,10 @@ export class PhononModel {
     const release = await this.lock(`${target}.lock`);
     try {
       if (installedSpec(this.target)) {
-        if (await verifySpecHash(target, this.target)) return target;
+        if ((await verifyInstalled(target, this.target)).ok) return target;
         // On-disk target matched size but failed SHA-256: delete corrupt copy and re-download cleanly.
         await fs.rm(target, { force: true });
+        await fs.rm(stampPath(target), { force: true }).catch(() => undefined);
       } else {
         await fs.rm(target, { force: true });
       }
@@ -579,7 +682,15 @@ export class PhononModel {
         await fs.rm(partial, { force: true });
         throw new ModelDownloadError(`The dictation model download was corrupted (sha256 ${actual.slice(0, 12)}…).`);
       }
+      await fs.rm(stampPath(target), { force: true }).catch(() => undefined);
+      const hashed = await fs.stat(partial, { bigint: true });
       await renameWithRetry(partial, target);
+      // The record names the file just hashed: same volume, file id, size and contents' time (a rename
+      // changes only its change time).
+      const placed = await fs.stat(target, { bigint: true }).catch(() => null);
+      if (placed && placed.dev === hashed.dev && placed.ino === hashed.ino && placed.size === hashed.size && placed.mtimeNs === hashed.mtimeNs) {
+        await writeStamp(target, spec, identityOf(placed));
+      }
       return target;
     } catch (error) {
       const reason = abort.signal.aborted ? abort.signal.reason : error;

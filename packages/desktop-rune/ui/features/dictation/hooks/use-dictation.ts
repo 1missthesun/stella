@@ -565,7 +565,13 @@ export const useDictation = ({
   const prewarm = useCallback((intent: { microphone?: boolean } = {}) => {
     const route = cachedDictationRoute();
     if (route === "streaming") prewarmDictationSocket();
-    else prewarmDictation();
+    else if (route === null && intent.microphone) {
+      // Not known yet (just launched, or the plan changed): the model loads as soon as it is.
+      void resolveDictationRoute().then((resolved) => {
+        // Still this computer's model once known (the plan may have resolved to paid meanwhile).
+        if (resolved === "on-device" && cachedDictationRoute() === "on-device") warmOnDeviceDictation();
+      }, () => undefined);
+    } else prewarmDictation();
     if (route === "on-device" && intent.microphone) warmOnDeviceDictation();
     if (!disabledRef.current && route !== null && route !== "needs-key") {
       warmDictationAudio(intent);

@@ -397,7 +397,7 @@ export const runAgentTurn = (
         Effect.sync(() => cloudCatalogToolHost(input.conversationId)),
         (host) => Effect.promise(() => host.shutdown().catch(() => undefined)),
       );
-      const { claudeToolSet, cloudToolMetadata, codeToolNames, codePrompt } =
+      const { claudeToolSet, cloudToolMetadata, codeToolNames, codeAgentTools, codePrompt } =
         resolveCloudAgentToolCatalog(catalogHost);
       const context: ToolContext = cloudAgentToolContext({
         threadId: input.threadId,
@@ -405,6 +405,7 @@ export const runAgentTurn = (
         workspaceStateDir,
         toolHome,
         allowedToolNames: [...codeToolNames],
+        codeAgentTools,
       });
       const turnInputs: string[] = [input.prompt];
       // This turn's inputs and messages to other agents, in order, for finding unanswered teammates.

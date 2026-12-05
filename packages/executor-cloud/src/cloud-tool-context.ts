@@ -1,3 +1,4 @@
+import type { CodeAgentToolSpec } from "@stella/contracts/worker-code-mode";
 import type { ToolContext } from "@stella/runtime/kernel/tools/types.js";
 import { CLOUD_TOOL_PROCESS_IDENTITY } from "./cloud-process-isolation.js";
 
@@ -8,10 +9,12 @@ export const cloudAgentToolContext = (args: {
   toolHome: string;
   requestId?: string;
   allowedToolNames?: readonly string[];
+  codeAgentTools?: readonly CodeAgentToolSpec[];
 }): ToolContext => ({
   ...(args.allowedToolNames
     ? { allowedToolNames: [...args.allowedToolNames] }
     : {}),
+  ...(args.codeAgentTools?.length ? { codeAgentTools: args.codeAgentTools } : {}),
   executionHost: "sandbox",
   conversationId: args.threadId,
   deviceId: "cloud",

@@ -720,7 +720,8 @@ export type PiAgentToolRequest =
     }>;
 
 export type PiAgentToolResponse =
-  | Readonly<{ ok: true; tools: readonly PiRemoteToolSpec[] }>
+  /** `agentTools`: the agent tools the worker's cells reach, with schemas (absent from conversations before Dec 2026). */
+  | Readonly<{ ok: true; tools: readonly PiRemoteToolSpec[]; agentTools?: readonly PiRemoteToolSpec[] }>
   | Readonly<{ ok: true; text: string; isError: boolean }>
   | Readonly<{ ok: false; error: string }>;
 

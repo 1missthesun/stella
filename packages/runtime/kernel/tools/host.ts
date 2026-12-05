@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import path from "node:path";
 import { AGENT_IDS, getAgentDefinition } from "@stella/contracts/agent-runtime";
 import { CHAT_SHOWN_TOOLS } from "@stella/contracts/code-nested-tools";
+import { CODE_AGENT_TOOLS } from "@stella/contracts/worker-code-mode";
 
 import type { Api, Model } from "@earendil-works/pi-ai";
 import {
@@ -493,6 +494,7 @@ export const createToolHost = ({
         searchTools: async (query, context, limit) =>
           searchToolCatalog(
             [
+              ...(context.codeAgentTools ?? []),
               ...collectReplSearchableTools(toolCatalog.values(), context),
               ...(await listConnectorTools()),
             ],
@@ -536,6 +538,8 @@ export const createToolHost = ({
           const parentOwned = Boolean(context.parentAgentId);
           const catalogCandidate = toolCatalog.get(name);
           const tool =
+            // A code-mode worker's agent tools run through its agent harness, which listed them for this call.
+            context.codeAgentTools?.find((entry) => entry.name === name) ??
             (catalogCandidate &&
             isReplToolReachable(
               catalogCandidate,
@@ -555,6 +559,9 @@ export const createToolHost = ({
             );
             throw new Error(
               directCodeToolMessage(name, reachable) ??
+                (context.codeAgentTools && CODE_AGENT_TOOLS.includes(name)
+                  ? `tools.${name} isn't available to you here; your agent tools are ${context.codeAgentTools.map((entry) => `tools.${entry.name}`).join(", ") || "none"}.`
+                  : undefined) ??
                 `Tool "${name}" is unknown or not available to describe in this context.`,
             );
           }

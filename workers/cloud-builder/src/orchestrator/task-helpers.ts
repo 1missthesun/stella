@@ -182,7 +182,8 @@ const spawn = async (host: TaskHelperHost, input: TaskHelperToolRequest): Promis
           }),
     },
   });
-  await host.rememberReceipt(receipt);
+  // The helper is running: a receipt that fails to save must not hide its id, or the task would start it again.
+  await host.rememberReceipt(receipt).catch(() => undefined);
   return {
     ok: true,
     text: `Started ${receipt.threadId} (cloud, on a machine of its own). Its report comes to you as a new message after your turn ends.`,

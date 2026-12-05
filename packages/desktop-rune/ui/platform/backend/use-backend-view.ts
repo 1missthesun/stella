@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import type {
   ViewArgs,
   ViewName,
@@ -45,21 +45,25 @@ export function useBackendView<K extends ViewName>(
   );
   // A view another part of the window already watches is known now: show it on the first frame rather than
   // a loading one, as the watch would hand it over at once anyway.
-  const [state, setState] = useState<BackendViewState<ViewResult<K>>>(() => {
+  const known = (): BackendViewState<ViewResult<K>> => {
     if (stableArgs === "skip") return LOADING;
-    const known = backendClient.peek(view, stableArgs);
-    return known ? { status: "ready", value: known.value, error: undefined, valueFor: argsJson ?? undefined } : LOADING;
-  });
-  const subscribedEpoch = useRef(epoch);
+    const held = backendClient.peek(view, stableArgs);
+    return held ? { status: "ready", value: held.value, error: undefined, valueFor: argsJson ?? undefined } : LOADING;
+  };
+  // Held with the account it was read for: a render after the account changes never shows the last one's value.
+  const [held, setHeld] = useState<{ epoch: number; state: BackendViewState<ViewResult<K>> }>(() => ({ epoch, state: known() }));
   const keepPreviousValue = options.keepPreviousValue === true;
 
   useEffect(() => {
-    const sameAccount = subscribedEpoch.current === epoch;
-    subscribedEpoch.current = epoch;
+    const update = (next: (previous: BackendViewState<ViewResult<K>> | undefined) => BackendViewState<ViewResult<K>>) =>
+      setHeld((h) => {
+        const state = next(h.epoch === epoch ? h.state : undefined);
+        return h.epoch === epoch && state === h.state ? h : { epoch, state };
+      });
     // A known value comes from the watch below before anything draws, so it isn't put back to loading first.
     if (stableArgs === "skip" || !backendClient.peek(view, stableArgs)) {
-      setState((previous) =>
-        keepPreviousValue && sameAccount && stableArgs !== "skip"
+      update((previous) =>
+        keepPreviousValue && previous && stableArgs !== "skip"
           ? { status: "loading", value: previous.value, error: undefined, ...(previous.valueFor !== undefined ? { valueFor: previous.valueFor } : {}) }
           : LOADING,
       );
@@ -70,20 +74,22 @@ export function useBackendView<K extends ViewName>(
       view,
       stableArgs,
       (value) =>
-        setState((previous) =>
-          previous.status === "ready" && previous.value === value && previous.valueFor === valueFor
+        update((previous) =>
+          previous && previous.status === "ready" && previous.value === value && previous.valueFor === valueFor
             ? previous
             : { status: "ready", value, error: undefined, valueFor },
         ),
       (error) =>
-        setState((previous) => ({
+        update((previous) => ({
           status: "error",
-          value: previous.value,
+          value: previous?.value,
           error,
-          ...(previous.valueFor !== undefined ? { valueFor: previous.valueFor } : {}),
+          ...(previous?.valueFor !== undefined ? { valueFor: previous.valueFor } : {}),
         })),
     );
   }, [view, stableArgs, epoch, keepPreviousValue]);
+
+  const state = held.epoch === epoch ? held.state : known();
 
   const fixture = useViewFixture(view);
   if (fixture !== undefined && stableArgs !== "skip") {

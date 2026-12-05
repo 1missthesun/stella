@@ -628,12 +628,15 @@ const __sv_main = (() => {
    */
   const SNAP_BUDGET = 4096;
   let snapLeft = 0;
+  // Whether a function in the value is held by identity (captures) or makes it unsnappable (items: a row
+  // can call an item's function, whose result identity says nothing about).
+  let snapFns = false;
   const SNAP_NO = { $$snap: "no" };
   const SNAP_DATE = { $$snap: "date" };
   const SNAP_MAP = { $$snap: "map" };
   const SNAP_SET = { $$snap: "set" };
   function snapIn(value) {
-    if (value === null || typeof value !== "object") return typeof value === "function" ? { $$fn: value } : value;
+    if (value === null || typeof value !== "object") return typeof value !== "function" ? value : snapFns ? { $$fn: value } : SNAP_NO;
     if (--snapLeft < 0) return SNAP_NO;
     if (Array.isArray(value)) {
       const out = [value];
@@ -671,8 +674,9 @@ const __sv_main = (() => {
     }
     return SNAP_NO;
   }
-  function snapOf(value) {
+  function snapOf(value, fns) {
     snapLeft = SNAP_BUDGET;
+    snapFns = fns === true;
     const out = snapIn(value);
     return snapLeft < 0 ? SNAP_NO : out;
   }
@@ -771,13 +775,23 @@ const __sv_main = (() => {
   }
 
   function keepCaps(vals) {
-    const kept = vals === null ? [null, null] : [vals, snapOf(vals)];
+    // Each capture on its own: the list itself is new at every evaluation.
+    let snaps = null;
+    if (vals !== null) {
+      snaps = new Array(vals.length);
+      for (let i = 0; i < vals.length; i++) snaps[i] = snapOf(vals[i], true);
+    }
+    const kept = [vals, snaps];
     return () => kept;
   }
   /** Whether captures `vals` are the very values `was` held, unchanged since (`snap`). */
   function sameCaps(was, snap, vals) {
-    for (let i = 0; i < vals.length; i++) if (was[i] !== vals[i] && !(vals[i] !== vals[i] && was[i] !== was[i])) return false;
-    return sameSnap(snap, vals);
+    for (let i = 0; i < vals.length; i++) {
+      const v = vals[i];
+      if (was[i] !== v && !(v !== v && was[i] !== was[i])) return false;
+      if (v !== null && (typeof v === "object" || typeof v === "function") && !sameSnap(snap[i], v)) return false;
+    }
+    return true;
   }
 
   /** A row the callback just made: its entry, tagged on the element when it can be skipped later. */
@@ -787,7 +801,7 @@ const __sv_main = (() => {
       snap !== SNAP_NO &&
       el !== null && typeof el === "object" && el.$$v === 1 && el !== item && el.$$e === renderEpoch && el.key !== null && el.type && el.type.$$host !== undefined && el.$$rowE === undefined;
     // Without a snapshot it is never skipped, and holds nothing of the item (an item can hold its row's element).
-    const e = { snap, item: snap === SNAP_NO ? undefined : item, i, holder: occ.holder, owner: occ.owner, ok: false, hit: 0, seen: 0, made: renderEpoch, ref: null, prev: pe === undefined ? null : pe, parent: null };
+    const e = { snap, item: snap === SNAP_NO ? undefined : item, i, holder: occ.holder, owner: occ.owner, ok: false, hit: 0, seen: 0, made: renderEpoch, ref: null, prev: pe === undefined ? null : pe, parent: null, lazyEpoch: -1, lazyFns: null };
     if (pe !== undefined) (occ.replaced || (occ.replaced = [])).push(pe);
     (occ.made || (occ.made = [])).push(e);
     if (taggable) el.$$rowE = e;
@@ -958,18 +972,25 @@ const __sv_main = (() => {
     for (let i = 0; i < hs.length; i += 3) if (hs[i + 2] === id) j = i;
     if (j < 0) return undefined;
     return (v) => {
-      const el = remakeRow(e);
-      const fns = [];
-      let same = false;
-      rowLenient = true;
-      try {
-        same = el !== null && typeof el === "object" && el.$$v === 1 && sameRow(e.ref.rowEl, el, fns) && fns.length === (hs.length / 3) * 4;
-      } finally {
-        rowLenient = false;
-      }
-      if (!same) {
-        post({ t: "log", level: "warn", text: "A list row changed without rendering again; its " + hs[j + 1] + " didn't run." });
-        return undefined;
+      // Made again once per render: later events before the next render share its handlers (and what they
+      // close over), as they would had the row rendered.
+      let fns = e.lazyEpoch === renderEpoch ? e.lazyFns : null;
+      if (fns === null) {
+        const el = remakeRow(e);
+        fns = [];
+        let same = false;
+        rowLenient = true;
+        try {
+          same = el !== null && typeof el === "object" && el.$$v === 1 && sameRow(e.ref.rowEl, el, fns) && fns.length === (hs.length / 3) * 4;
+        } finally {
+          rowLenient = false;
+        }
+        if (!same) {
+          post({ t: "log", level: "warn", text: "A list row changed without rendering again; its " + hs[j + 1] + " didn't run." });
+          return undefined;
+        }
+        e.lazyFns = fns;
+        e.lazyEpoch = renderEpoch;
       }
       const k = (j / 3) * 4;
       return wrapHandler(fns[k + 1], fns[k + 2], fns[k], fns[k + 3])(v);

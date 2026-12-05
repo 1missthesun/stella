@@ -988,7 +988,9 @@ export const pullWorldProjection = async (args: {
     if (!held || (view !== undefined && held.view !== view)) {
       return await restoreWorldExport(args.root, args.access);
     }
-    let marker = held;
+    // A save whose answer was lost is settled first: if it landed, its listing is the last sync, so what it sent is
+    // never taken for the workspace's own change over what others saved since.
+    let marker = await resolvePendingPush(args.root, args.access, held);
     const base = await establishedBase(args.root);
     for (;;) {
       const changes = await getChanges(args.access, marker.revision);

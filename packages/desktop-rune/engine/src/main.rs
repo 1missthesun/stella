@@ -467,9 +467,11 @@ fn process_alive(pid: u32) -> bool {
 /// `local-dictation`: `dictation.*` local Phonon-2.5 speech-to-text engine on Windows and Linux (dictation.rs).
 /// `local-dictation-v2`: supports `.sphn` v2 streaming-layer models (<=100 MB RAM, <0.05 s cold load).
 /// `wake-word`: `wake.start`/`wake.stop` listen for "Hey Stella" on the default microphone (wake.rs).
-/// `open-on-content`: the main window opens hidden until the host shows it, on Linux too (`hidden_until_content`). Space-separated.
+/// `open-on-content`: the main window opens hidden until the host shows it, on Linux too (`hidden_until_content`).
+/// `warm-gpu-cache`: `stella-engine --warm-gpu-cache` warms the GPU driver's per-executable cache headless on
+/// Windows and Linux (the update preparer runs it on a staged engine). Space-separated.
 #[cfg(not(target_os = "macos"))]
-const ENGINE_FEATURES: &str = "layer-pages mic-prepare webview-sync-safe audio-stream local-dictation local-dictation-v2 wake-word fx-prewarm open-on-content";
+const ENGINE_FEATURES: &str = "layer-pages mic-prepare webview-sync-safe audio-stream local-dictation local-dictation-v2 wake-word fx-prewarm open-on-content warm-gpu-cache";
 #[cfg(target_os = "macos")]
 const ENGINE_FEATURES: &str = "layer-pages mic-prepare webview-sync-safe audio-stream wake-word fx-prewarm open-on-content";
 
@@ -620,15 +622,19 @@ fn hidden_until_content(mut options: rune::WindowOptions, p: &props::Props) -> r
 }
 
 fn main() {
-    // Headless background pre-warm for staged Windows updates: warms Windows Defender binary
-    // scan and populates the D3D12 per-exe shader cache DB without opening a window or Bun host.
-    #[cfg(windows)]
+    // Headless background pre-warm for staged updates, without a Bun host: on Windows it warms
+    // Windows Defender's binary scan and the D3D12 per-exe shader cache DB (a window never shown);
+    // on Linux the driver's per-executable shader cache (NVIDIA's), with no window or display.
+    #[cfg(any(windows, target_os = "linux"))]
     if std::env::args().nth(1).as_deref() == Some("--warm-gpu-cache") {
-        mod dxbc {
-            include!("dxbc/wgpu_dxbc_table.rs");
+        #[cfg(windows)]
+        {
+            mod dxbc {
+                include!("dxbc/wgpu_dxbc_table.rs");
+            }
+            rune::render::add_precompiled_dxbc(dxbc::SPANS, include_bytes!("dxbc/wgpu_dxbc.bin"));
         }
-        rune::render::add_precompiled_dxbc(dxbc::SPANS, include_bytes!("dxbc/wgpu_dxbc.bin"));
-        let ok = rune::warm_gpu_cache().is_ok();
+        let ok = rune::warm_gpu_cache_with(fx::Comp::warm_cache).is_ok();
         std::process::exit(if ok { 0 } else { 1 });
     }
     // The web host: the same binary, run as a child that owns every web frame on Linux, so a page,
@@ -767,6 +773,11 @@ fn main() {
         options
     };
     let app = windows::decorate_main(app, &p).window_options(options);
+    // Wayland: the main window held for its first content is made at launch anyway, unmapped, once
+    // the GPU warmed above is ready, so the host's first show only draws. A quiet relaunch that
+    // stays hidden waits for its show instead of holding a surface it may not need for hours.
+    #[cfg(target_os = "linux")]
+    let app = if windows::quiet_relaunch() == Some("hidden") { app } else { app.prepare_hidden_window() };
     #[cfg(target_os = "linux")]
     let app = {
         let desktop = desktop_fonts::wait(&desktop_fonts, std::time::Duration::from_millis(250));

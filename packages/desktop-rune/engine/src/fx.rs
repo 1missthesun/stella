@@ -872,6 +872,16 @@ impl Comp {
         comp
     }
 
+    /// What `--warm-gpu-cache` compiles beside Rune's pipelines, for each format a window draws
+    /// into: the effects renderer with the frosted glass, which a window showing glass from its
+    /// first frame otherwise builds in that frame (`gpu_ahead`).
+    #[cfg(any(windows, target_os = "linux"))]
+    pub fn warm_cache(device: &wgpu::Device, format: wgpu::TextureFormat) {
+        let mut fx = FxRenderer::new(device, format, FxOptions { dither: true });
+        fx.add_format(device, wgpu::TextureFormat::Rgba16Float);
+        fx.warm(&[Comp::frosted_glass()]);
+    }
+
     /// Frosted Liquid Glass that reads its backdrop's brightness, as the app's bars and pills
     /// draw it: the effect to prewarm.
     pub fn frosted_glass() -> (Fx, FxSlot) {

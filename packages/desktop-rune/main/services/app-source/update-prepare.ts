@@ -1,4 +1,4 @@
-import { promises as fs } from "node:fs";
+import { existsSync, promises as fs } from "node:fs";
 import path from "node:path";
 import { removeScratchDir } from "@stella/node-shared/app-source/dir-links.js";
 import { git, gitRaw } from "@stella/node-shared/app-source/git.js";
@@ -91,13 +91,82 @@ async function runBoundedChild(
   }
 }
 
+/** What the staged engine's prewarm needs on this platform, or null where it has none. */
+function enginePrewarmTarget(): {
+  key: string;
+  member: string;
+  supports: (engineMain: string) => boolean;
+  binarySupports: (bin: string) => Promise<boolean>;
+  warms: () => boolean;
+} | null {
+  if (process.platform === "win32") {
+    return {
+      key: process.arch === "arm64" ? "win-arm64" : "win-x64",
+      member: "stella-engine.exe",
+      supports: (engineMain) => engineMain.includes("--warm-gpu-cache"),
+      binarySupports: async () => true,
+      warms: () => true,
+    };
+  }
+  if (process.platform === "linux") {
+    return {
+      key: process.arch === "arm64" ? "linux-arm64" : "linux-x64",
+      member: "stella-engine",
+      // Older engines took the flag on Windows only: on Linux they would start a whole Stella.
+      supports: (engineMain) => /const ENGINE_FEATURES: &str = "[^"]*\bwarm-gpu-cache\b/.test(engineMain),
+      // The pinned binary may predate the source: only one built with the Linux flag check holds
+      // its text (older Linux builds compiled none of it).
+      binarySupports: (bin) => fileContains(bin, Buffer.from("--warm-gpu-cache")),
+      // NVIDIA's shader cache is per executable; Mesa's is not, so there the warm run gains nothing.
+      warms: () => existsSync("/proc/driver/nvidia/version"),
+    };
+  }
+  return null;
+}
+
+/** Whether `file`'s bytes contain `needle`, read in chunks. */
+async function fileContains(file: string, needle: Buffer): Promise<boolean> {
+  const handle = await fs.open(file, "r").catch(() => null);
+  if (!handle) return false;
+  try {
+    const chunk = Buffer.alloc(4 << 20);
+    let carry = Buffer.alloc(0);
+    for (;;) {
+      const { bytesRead } = await handle.read(chunk, 0, chunk.length, null);
+      if (bytesRead === 0) return false;
+      const seen = Buffer.concat([carry, chunk.subarray(0, bytesRead)]);
+      if (seen.includes(needle)) return true;
+      carry = seen.subarray(Math.max(0, seen.length - needle.length + 1));
+    }
+  } finally {
+    await handle.close();
+  }
+}
+
+/** Unpacks `member` of a zip: Windows' tar.exe, or as the Linux launcher does (`extract_zip`): unzip, bsdtar, then Python's zipfile. */
+async function extractZip(archive: string, dir: string, member: string, signal: AbortSignal): Promise<boolean> {
+  if (process.platform === "win32") return (await runBoundedChild(["tar.exe", "-xf", archive, "-C", dir, member], signal)) === 0;
+  for (const cmd of [
+    ["unzip", "-q", "-o", archive, member, "-d", dir],
+    ["bsdtar", "-xf", archive, "-C", dir, member],
+    ["python3", "-I", "-m", "zipfile", "-e", archive, dir],
+  ]) {
+    if (signal.aborted) return false;
+    const code = await runBoundedChild(cmd, signal).catch(() => -1);
+    if (code === 0) return true;
+  }
+  return false;
+}
+
 /**
- * Background update pre-warming on Windows (non-blocking, fired after an upstream release is
- * marked prepared): when a trusted upstream release pins a new `stella-engine` that supports
- * `--warm-gpu-cache`, download + sha256-verify + extract `stella-engine.exe` into
- * `<launcherRoot>/runtimes/stella-engine-<v>` while the old window stays open, then run
- * `stella-engine.exe --warm-gpu-cache` at low priority so Windows Defender and D3D12's per-exe
- * shader cache DB finish before switching.
+ * Background update pre-warming on Windows and Linux (non-blocking, fired after an upstream release
+ * is marked prepared): when a trusted upstream release pins a new `stella-engine` that supports
+ * `--warm-gpu-cache` here, download + sha256-verify + extract it into
+ * `<launcherRoot>/runtimes/stella-engine-<v>` (where the launcher runs it from, and takes it as
+ * installed) while the old window stays open, then run `stella-engine --warm-gpu-cache` at low
+ * priority so Windows Defender and D3D12's per-exe shader cache DB, or NVIDIA's per-executable
+ * cache on Linux, are done before switching: the first launch after the update draws its first
+ * frame as fast as later ones.
  */
 async function prewarmStagedEngine(
   cwd: string,
@@ -106,7 +175,8 @@ async function prewarmStagedEngine(
   log: Log,
   parentSignal: AbortSignal,
 ): Promise<void> {
-  if (process.platform !== "win32" || parentSignal.aborted) return;
+  const target = enginePrewarmTarget();
+  if (!target || parentSignal.aborted) return;
   if (!ref.startsWith("refs/remotes/stella-upstream/")) return;
   const launcherRoot = process.env.STELLA_LAUNCHER_DATA_DIR?.trim();
   if (!launcherRoot) return;
@@ -117,8 +187,8 @@ async function prewarmStagedEngine(
       git(cwd, ["show", `${commit}:packages/desktop/launcher.json`], { signal }),
       git(cwd, ["show", `${commit}:packages/desktop-rune/engine/src/main.rs`], { signal }).catch(() => ""),
     ]);
-    // Only prewarm engines whose source explicitly implements headless --warm-gpu-cache.
-    if (!engineMain.includes("--warm-gpu-cache")) return;
+    // Only prewarm engines whose source implements headless --warm-gpu-cache on this platform.
+    if (!target.supports(engineMain)) return;
     const manifest = JSON.parse(manifestText) as {
       stellaEngine?: {
         version?: string;
@@ -128,14 +198,13 @@ async function prewarmStagedEngine(
     const eng = manifest.stellaEngine;
     const version = eng?.version?.trim() ?? "";
     if (!RELEASE_VERSION_RE.test(version) || warmedEngineVersions.has(version)) return;
-    const key = process.arch === "arm64" ? "win-arm64" : "win-x64";
-    const asset = eng?.assets?.[key];
-    const member = asset?.member?.trim() || "stella-engine.exe";
-    if (!asset?.url || !asset?.sha256 || !isTrustedReleaseUrl(asset.url) || member !== "stella-engine.exe") return;
+    const asset = eng?.assets?.[target.key];
+    const member = asset?.member?.trim() || target.member;
+    if (!asset?.url || !asset?.sha256 || !isTrustedReleaseUrl(asset.url) || member !== target.member) return;
 
     const runtimes = path.join(launcherRoot, "runtimes");
     const targetDir = path.join(runtimes, `stella-engine-${version}`);
-    const targetBin = path.join(targetDir, "stella-engine.exe");
+    const targetBin = path.join(targetDir, target.member);
     let downloaded = false;
 
     const exists = await fs.access(targetBin).then(() => true, () => false);
@@ -155,12 +224,12 @@ async function prewarmStagedEngine(
         await fs.writeFile(dlFile, buf);
         await fs.rm(stageDir, { recursive: true, force: true }).catch(() => {});
         await fs.mkdir(stageDir, { recursive: true });
-        const tarCode = await runBoundedChild(["tar.exe", "-xf", dlFile, "-C", stageDir, member], signal);
-        if (tarCode !== 0 || signal.aborted) return;
+        if (!(await extractZip(dlFile, stageDir, member, signal)) || signal.aborted) return;
         const extracted = path.join(stageDir, member);
         const st = await fs.lstat(extracted).catch(() => null);
         if (!st || !st.isFile() || st.isSymbolicLink()) return;
         await fs.mkdir(targetDir, { recursive: true });
+        if (process.platform !== "win32") await fs.chmod(extracted, 0o755);
         try {
           await fs.rename(extracted, targetBin);
           downloaded = true;
@@ -174,7 +243,10 @@ async function prewarmStagedEngine(
       }
     }
 
-    if (signal.aborted) return;
+    if (signal.aborted || !target.warms() || !(await target.binarySupports(targetBin))) {
+      if (downloaded) log("app-source.engine-staged", { version, ms: Date.now() - started });
+      return;
+    }
     const exitCode = await runBoundedChild([targetBin, "--warm-gpu-cache"], signal, true);
     if (exitCode === 0) warmedEngineVersions.add(version);
     log("app-source.engine-prewarmed", {

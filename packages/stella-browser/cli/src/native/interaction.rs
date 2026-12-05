@@ -981,8 +981,9 @@ const READ_VALUE_JS: &str = r#"function() {
 // Replaces the focused field's value the way a person does: select what is
 // there, then type over it key by key at human pace (or one Backspace to empty
 // it), so pages that watch keystroke rhythm see a person typing, not one
-// instant insert. Returns false when the field kept a different value, for the
-// caller's fallback.
+// instant insert. Typing stops with an error as soon as the field loses focus.
+// Returns false when the field kept a different value, for the caller's
+// fallback.
 async fn replace_by_typing(
     client: &CdpClient,
     session_id: &str,
@@ -1010,9 +1011,9 @@ async fn replace_by_typing(
         _ => return Ok(false),
     }
     if value.is_empty() {
-        erase_selection(client, session_id).await?;
+        erase_selection(client, session_id, Some(object_id)).await?;
     } else {
-        human::type_text(client, session_id, value, None).await?;
+        human::type_into(client, session_id, object_id, value).await?;
     }
     // Frameworks that reformat on input (masks, async state) may settle a
     // moment later; give them a brief chance before falling back.
@@ -1058,8 +1059,20 @@ const SELECT_CONTENTS_JS: &str = r#"function() {
     selection.addRange(range);
 }"#;
 
-async fn erase_selection(client: &CdpClient, session_id: &str) -> Result<(), String> {
+async fn erase_selection(
+    client: &CdpClient,
+    session_id: &str,
+    target: Option<&str>,
+) -> Result<(), String> {
     human::before_key(session_id).await;
+    if let Some(object_id) = target {
+        if !human::still_focused(client, session_id, object_id).await? {
+            return Err(
+                "Clearing stopped: the field lost focus before it was emptied. Check the page before retrying."
+                    .to_string(),
+            );
+        }
+    }
     for kind in ["rawKeyDown", "keyUp"] {
         client
             .send_command(
@@ -1091,7 +1104,7 @@ pub async fn type_text(
         let state = call_on(client, input_session, &point.object_id, FOCUS_STATE_JS).await?;
         if !state["value"].as_str().unwrap_or("").is_empty() {
             call_on(client, input_session, &point.object_id, SELECT_CONTENTS_JS).await?;
-            erase_selection(client, input_session).await?;
+            erase_selection(client, input_session, None).await?;
         }
     } else if !was_focused {
         call_on(client, input_session, &point.object_id, CARET_TO_END_JS).await?;

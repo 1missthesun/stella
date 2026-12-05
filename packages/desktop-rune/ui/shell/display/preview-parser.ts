@@ -3,6 +3,7 @@ import {
   rowsForDelimitedPreview,
 } from "./parse-delimited-rows";
 import type { DiffLine } from "./parse-diff-preview";
+import { splitMarkdownDocument, type MarkdownDocument } from "./markdown-document";
 
 export const DIFF_PREVIEW_MAX_BYTES = 2 * 1024 * 1024;
 export const DIFF_PREVIEW_MAX_LINES = 10_000;
@@ -31,6 +32,8 @@ export type PreviewResult = {
   rows: string[][];
   lines: (DiffLine | { kind: "header"; text: string })[];
   text?: string;
+  /** A Markdown file's chunks and anchors, as the viewer draws it. */
+  document?: MarkdownDocument;
   limited: boolean;
 };
 
@@ -65,10 +68,12 @@ export function parsePreview(request: PreviewRequest): PreviewResult {
     let text = utf8Decoder.decode(request.bytes);
     const lastNewline = request.truncated ? text.lastIndexOf("\n") : -1;
     if (lastNewline > 0) text = text.slice(0, lastNewline);
+    const empty = text.trim().length === 0;
     return {
       rows: [],
       lines: [],
-      text: text.trim().length > 0 ? text : "",
+      text: empty ? "" : text,
+      ...(empty ? {} : { document: splitMarkdownDocument(text) }),
       limited: request.truncated,
     };
   }

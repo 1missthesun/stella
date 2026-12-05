@@ -13,9 +13,11 @@ import { isPlainTextPath } from "@/features/workspace-display/path-to-viewer";
 import { useRegisterViewerNav, useViewerDetailReporter } from "@/shell/workspace-stage/viewer-item-context";
 import { usePreviewParser } from "./use-preview-parser";
 import { useRetainedSurfaceActive } from "../../kit";
-import { Button, CHAT_TEXT, Icons, markdownHasTable, Notice } from "../../kit";
+import { Button, CHAT_TEXT, Icons, Notice } from "../../kit";
 import { alpha, font, look, mixOklch, derive, useTokens, type Tokens, fontSize, radius } from "../../theme";
-import { Markdown } from "../../chat/Markdown";
+import { Markdown, markdownBlockGap } from "../../chat/Markdown";
+import { rune } from "../../chat/engine";
+import { anchorChunk, type MarkdownDocument } from "./markdown-document";
 import { lazyScreen } from "../../kit/lazy";
 import { useViewport } from "../../kit/viewport";
 
@@ -403,10 +405,59 @@ export const PdfTabContent = ({ filePath, title }: { filePath: string; title?: s
 
 const DOCUMENT_TEXT = { ...CHAT_TEXT, lineHeight: 1.7 };
 /**
- * A document is drawn formatted up to this length; past it, as plain text. The engine lays Markdown out
- * natively and the source pass skips text without links, so documents go far beyond a chat reply's bound.
+ * A document's chunk is drawn formatted up to this length; past it (one block too long to split, such as a
+ * huge code block or table), as plain text.
  */
 const DOCUMENT_PLAIN_TEXT_FROM = 200_000;
+
+/** A short, stable key for a file path, for element ids (a path's slashes would read as key paths). */
+const pathKey = (filePath: string): string => {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < filePath.length; i++) h = Math.imul(h ^ filePath.charCodeAt(i), 0x01000193);
+  return (h >>> 0).toString(36);
+};
+
+/**
+ * A Markdown document as a column of chunks (`markdown-document.ts`): the engine builds only the chunks
+ * near the viewport, so a document of any length draws formatted, and its in-page links jump to their
+ * anchors.
+ */
+const MarkdownDocumentBody = memo(function MarkdownDocumentBody({ filePath, document, scrollId }: { filePath: string; document: MarkdownDocument; scrollId: string }) {
+  const tk = useTokens();
+  const [textW, setTextW] = useState(0);
+  const anyTable = useMemo(() => document.chunks.some((chunk) => chunk.hasTable), [document]);
+  const rowKey = useMemo(() => `mdoc-${pathKey(filePath)}`, [filePath]);
+  const estimate = useMemo(() => {
+    const chars = document.chunks.reduce((sum, chunk) => sum + chunk.size, 0) / Math.max(1, document.chunks.length);
+    return Math.max(80, Math.round((chars / 90) * DOCUMENT_TEXT.size * DOCUMENT_TEXT.lineHeight));
+  }, [document]);
+  const onAnchor = useCallback(
+    (fragment: string) => {
+      const index = anchorChunk(document, fragment);
+      if (index !== null) void rune().scroll.toKey(scrollId, `${rowKey}-${index}`, 0);
+    },
+    [document, rowKey, scrollId],
+  );
+  return (
+    <col w="full" maxW={760} selectionGroup onSize={anyTable ? (size) => setTextW(size.w) : undefined}>
+      <list w="full" estimate={estimate} overscan={[2, 4]} growth={false}>
+        {document.chunks.map((chunk, index) => (
+          <col key={index} id={`${rowKey}-${index}`} w="full" pt={index === 0 ? 0 : markdownBlockGap(tk, DOCUMENT_TEXT, document.chunks[index - 1]!.last, chunk.first)}>
+            <Markdown
+              text={chunk.text}
+              cacheKey={`document:${filePath}:${index}`}
+              chat={DOCUMENT_TEXT}
+              plainTextFrom={DOCUMENT_PLAIN_TEXT_FROM}
+              textWidth={chunk.hasTable && textW > 0 ? textW : undefined}
+              onAnchor={onAnchor}
+              joinSelection
+            />
+          </col>
+        ))}
+      </list>
+    </col>
+  );
+});
 
 export const MarkdownTabContent = (props: { filePath: string; title?: string }) => {
   const [attempt, setAttempt] = useState(0);
@@ -421,8 +472,8 @@ function MarkdownView({ filePath, title, onRetry }: { filePath: string; title?: 
   const request = useMemo(() => (bytes ? { kind: "markdown" as const, bytes, truncated } : null), [bytes, truncated]);
   const parsed = usePreviewParser(request);
   const markdown = parsed?.result?.text ?? "";
-  const hasTable = useMemo(() => markdownHasTable(markdown), [markdown]);
-  const [textW, setTextW] = useState(0);
+  const document = parsed?.result?.document;
+  const scrollId = useMemo(() => `display-markdown-viewer-${pathKey(filePath)}`, [filePath]);
   const { actionStatus, handleSave, handleCopy } = useFilePreviewActions({
     sourcePath: filePath,
     ...(parsed?.result && !parsed.result.limited ? { copyText: markdown } : {}),
@@ -442,21 +493,19 @@ function MarkdownView({ filePath, title, onRetry }: { filePath: string; title?: 
           ]}
           status={actionStatus}
         />
-        <col id="display-markdown-viewer" grow={1} minH={0} scrollY pt={18} px={20} pb={24}>
+        <col id={scrollId} grow={1} minH={0} scrollY pt={18} px={20} pb={24}>
           {error || parsed?.error ? (
             <PreviewProblem error={error || parsed?.error} missing={missing} onRetry={missing ? undefined : onRetry} />
           ) : loading || (request && !parsed) ? (
             <Loading label={t("shell.display.filePreview.loading")} />
-          ) : markdown.trim().length === 0 ? (
+          ) : markdown.trim().length === 0 || (!plainText && !document) ? (
             <PreviewEmpty title={t("shell.display.preview.emptyTitle")} />
           ) : plainText ? (
             <text size={fontSize.sm} lineHeight={19.2} family={font.mono} color={tk.c.textBase} selectable>
               {markdown}
             </text>
           ) : (
-            <col w="full" maxW={760} onSize={hasTable ? (size) => setTextW(size.w) : undefined}>
-              <Markdown text={markdown} cacheKey={`document:${filePath}`} chat={DOCUMENT_TEXT} plainTextFrom={DOCUMENT_PLAIN_TEXT_FROM} textWidth={hasTable && textW > 0 ? textW : undefined} />
-            </col>
+            <MarkdownDocumentBody filePath={filePath} document={document!} scrollId={scrollId} />
           )}
         </col>
         {parsed?.result?.limited ? <LimitNotice /> : null}

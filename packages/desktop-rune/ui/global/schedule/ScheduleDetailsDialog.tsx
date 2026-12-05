@@ -6,16 +6,17 @@ import type {
   ScheduleToolAffectedRef,
 } from "@stella/contracts/scheduling";
 import {
+  describeScheduleTiming,
   formatNextRun,
-  summarizeSchedule,
 } from "@stella/contracts/schedule-format";
+import { scheduleTimingText } from "@stella/contracts/schedule-notice";
 import {
   describeEventSource,
   describeWebhookVerify,
   type ScheduleEventSource,
 } from "@stella/contracts/schedule-triggers";
 import { copyTextToClipboard } from "@/shared/lib/clipboard";
-import { useT, useTPlural } from "@/shared/i18n";
+import { useI18n, useT, useTPlural } from "@/shared/i18n";
 import { Button, Button as KitButton, ConfirmDialog, Dialog, DialogBody, DialogCloseButton, DialogDescription, DialogHeader, DialogTitle, Icons } from "../../kit";
 
 const MINUTE_MS = 60_000;
@@ -54,8 +55,9 @@ type DialogRow = {
 };
 
 type Translate = ReturnType<typeof useT>;
+type TimingI18n = Parameters<typeof scheduleTimingText>[1];
 
-const cronToRow = (record: LocalCronJobRecord, t: Translate): DialogRow => {
+const cronToRow = (record: LocalCronJobRecord, t: Translate, i18n: TimingI18n): DialogRow => {
   const on = record.payload.kind === "watch" ? record.payload.on : undefined;
   return {
     kind: "cron",
@@ -65,11 +67,13 @@ const cronToRow = (record: LocalCronJobRecord, t: Translate): DialogRow => {
     nextRunAtMs: record.nextRunAtMs,
     recurrence: on
       ? describeEventSource(on)
-      : summarizeSchedule(
-          record.schedule,
-          undefined,
-          record.nextRunAtMs,
-          record.zone,
+      : scheduleTimingText(
+          describeScheduleTiming(record.schedule, {
+            nowMs: Date.now(),
+            nextRunAtMs: record.nextRunAtMs,
+            ...(record.zone ? { zone: record.zone } : {}),
+          }),
+          i18n,
         ),
     ...(on ? { on } : {}),
     conversationId: record.conversationId,
@@ -79,6 +83,7 @@ const cronToRow = (record: LocalCronJobRecord, t: Translate): DialogRow => {
 const heartbeatToRow = (
   record: LocalHeartbeatConfigRecord,
   t: Translate,
+  i18n: TimingI18n,
 ): DialogRow => ({
   kind: "heartbeat",
   id: record.id,
@@ -89,7 +94,10 @@ const heartbeatToRow = (
   })(),
   enabled: record.enabled,
   nextRunAtMs: record.nextRunAtMs,
-  recurrence: summarizeSchedule(null, record.intervalMs),
+  recurrence:
+    record.intervalMs > 0
+      ? scheduleTimingText(describeScheduleTiming({ kind: "every", everyMs: record.intervalMs }, { nowMs: Date.now() }), i18n)
+      : "",
   conversationId: record.conversationId,
 });
 
@@ -97,7 +105,7 @@ function useResolvedRows(
   affectedRefs: ReadonlyArray<ScheduleToolAffectedRef>,
   open: boolean,
 ): { rows: DialogRow[]; refreshTick: number; bumpRefresh: () => void } {
-  const t = useT();
+  const { t, tPlural, locale } = useI18n();
   const [rows, setRows] = useState<DialogRow[]>([]);
   const [refreshTick, setRefreshTick] = useState(0);
 
@@ -123,11 +131,11 @@ function useResolvedRows(
         for (const ref of affectedRefs) {
           if (ref.kind === "cron") {
             const found = cronById.get(ref.id);
-            if (found) next.push(cronToRow(found, t));
+            if (found) next.push(cronToRow(found, t, { t, tPlural, locale }));
             continue;
           }
           const found = heartbeatById.get(ref.id);
-          if (found) next.push(heartbeatToRow(found, t));
+          if (found) next.push(heartbeatToRow(found, t, { t, tPlural, locale }));
         }
         setRows(next);
       } catch {
@@ -143,7 +151,7 @@ function useResolvedRows(
       cancelled = true;
       unsubscribe();
     };
-  }, [open, affectedRefs, refreshTick, t]);
+  }, [open, affectedRefs, refreshTick, t, tPlural, locale]);
 
   const bumpRefresh = useCallback(() => setRefreshTick((tick) => tick + 1), []);
   return { rows, refreshTick, bumpRefresh };

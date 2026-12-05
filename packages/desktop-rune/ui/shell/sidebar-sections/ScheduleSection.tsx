@@ -1,6 +1,7 @@
 import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { getCronTriggerKind, isAgentFollowUp, type LocalCronJobRecord, type LocalCronJobUpdatePatch, type LocalCronPayload } from "@stella/contracts/scheduling";
-import { formatNextRun, summarizeRunError, summarizeSchedule } from "@stella/contracts/schedule-format";
+import { describeScheduleTiming, formatNextRun, summarizeRunError } from "@stella/contracts/schedule-format";
+import { scheduleTimingText } from "@stella/contracts/schedule-notice";
 import { describeEventSource } from "@stella/contracts/schedule-triggers";
 import { cronJobOfScheduleRow, scheduleUpdateArgsOf } from "@stella/contracts/schedule-records";
 import { backendClient } from "@/platform/backend/backend-client";
@@ -86,26 +87,32 @@ const nextScheduleTickDelayMs = (jobs: readonly LocalCronJobRecord[], nowMs: num
   return Math.min(minDelay, MAX_CLOCK_DELAY_MS);
 };
 
-// Bounded TZ/DST-safe cache for summarizeSchedule (avoids constructing Intl.DateTimeFormat per row per render).
-let cachedSummaryTzKey = "";
+// Bounded TZ/DST-safe cache for a schedule's timing in words (avoids constructing Intl formatters per row per render).
+let cachedSummaryKey = "";
 const summaryCache = new Map<string, string>();
 const SUMMARY_CACHE_MAX = 2000;
 
-const cachedSummarizeSchedule = (job: LocalCronJobRecord, tzKey: string): string => {
-  if (tzKey !== cachedSummaryTzKey) {
-    cachedSummaryTzKey = tzKey;
+type TimingI18n = Parameters<typeof scheduleTimingText>[1];
+
+const cachedScheduleTiming = (job: LocalCronJobRecord, tzKey: string, nowMs: number, i18n: TimingI18n): string => {
+  const scope = `${tzKey}|${i18n.locale}`;
+  if (scope !== cachedSummaryKey) {
+    cachedSummaryKey = scope;
     summaryCache.clear();
   }
   const s = job.schedule;
   const key =
     s.kind === "at"
-      ? `a:${s.atMs}`
+      ? `a:${s.atMs}|${new Date(nowMs).toDateString()}`
       : s.kind === "every"
         ? `e:${s.everyMs}`
         : `c:${s.expr}|${s.tz ?? ""}|${job.zone ?? ""}|${job.nextRunAtMs}`;
   const hit = summaryCache.get(key);
   if (hit !== undefined) return hit;
-  const value = summarizeSchedule(s, undefined, job.nextRunAtMs, job.zone);
+  const value = scheduleTimingText(
+    describeScheduleTiming(s, { nowMs, nextRunAtMs: job.nextRunAtMs, ...(job.zone ? { zone: job.zone } : {}) }),
+    i18n,
+  );
   if (summaryCache.size >= SUMMARY_CACHE_MAX) summaryCache.clear();
   summaryCache.set(key, value);
   return value;
@@ -506,7 +513,7 @@ const ScheduleItem = memo(function ScheduleItem({
   onEditDone: () => void;
   onMeasure?: (id: string, height: number) => void;
 }) {
-  const t = useT();
+  const { t, tPlural, locale } = useI18n();
   const tk = useTokens();
   const l = scheduleLook(tk);
   const frame = useContext(ScrollFrameContext);
@@ -534,8 +541,9 @@ const ScheduleItem = memo(function ScheduleItem({
   const [error, setError] = useState<string | null>(null);
   const kind = getCronTriggerKind(job.payload);
   const on = job.payload.kind === "watch" ? job.payload.on : undefined;
-  const cadence = on ? describeEventSource(on) : cachedSummarizeSchedule(job, tzKey);
-  const nextRun = job.enabled && job.waitingSinceMs === undefined ? formatNextRun(job.nextRunAtMs, nowMs) : "";
+  const cadence = on ? describeEventSource(on) : cachedScheduleTiming(job, tzKey, nowMs, { t, tPlural, locale });
+  // A one-time schedule's timing already says when it runs.
+  const nextRun = job.enabled && job.waitingSinceMs === undefined && job.schedule.kind !== "at" ? formatNextRun(job.nextRunAtMs, nowMs) : "";
   const local = job.id.startsWith("cron:");
   const where =
     local || (job.payload.kind === "watch" && job.payload.scriptPath)

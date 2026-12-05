@@ -344,9 +344,12 @@ export abstract class OrchestratorLocalTurn extends OrchestratorJournalWrites {
       ) {
         throw new Error("history.read requires integer fromSeq and toSeq.");
       }
+      // A negative end counts back from the newest record: -1 is the newest.
+      const head = this.journal.meta().next_seq - 1;
+      const at = (seq: number) => (seq < 0 ? Math.max(0, head + 1 + seq) : seq);
       const range = await this.archive.readRange(
-        Math.max(0, body.fromSeq as number),
-        body.toSeq as number,
+        Math.max(0, at(body.fromSeq as number)),
+        at(body.toSeq as number),
         BACKFILL_BATCH_RECORDS,
       );
       return forModel ? this.journal.withoutRemoved(range) : range;

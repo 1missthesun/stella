@@ -22,7 +22,6 @@ const HARNESS_TOOL_NAMES = new Set([
   "spawn_agent",
   "send_message",
   "stop_agent",
-  "agent_status",
   "exec_command",
   "apply_patch",
   "Write",

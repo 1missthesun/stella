@@ -261,7 +261,7 @@ export const createRunnerContext = ({
         controlRequestId: sanitized.slice(0, 128),
       }))(),
       AGENT_MESSAGE_TIMEOUT_MS,
-      () => cloudTimeout("Stella's cloud did not answer, so the stop may not have reached the agent. Check agent_status, then try again."),
+      () => cloudTimeout("Stella's cloud did not answer, so the stop may not have reached the agent. Read history.threads() for it, then try again."),
     );
   };
 
@@ -410,10 +410,15 @@ export const createRunnerContext = ({
     },
     agentHistoryQuery: async (args, toolContext) => {
       const query = context.state?.agentHistoryQuery;
-      if (!query || !toolContext.agentId) {
+      const orchestrator = toolContext.agentType === AGENT_IDS.ORCHESTRATOR;
+      if (!query || (!toolContext.agentId && !orchestrator)) {
         throw new Error("Your history is unavailable in this session.");
       }
-      return await query({ conversationId: toolContext.conversationId, threadId: toolContext.agentId, args });
+      return await query({
+        conversationId: toolContext.conversationId,
+        ...(toolContext.agentId && !orchestrator ? { threadId: toolContext.agentId } : {}),
+        args,
+      });
     },
     getCloudBackendAuth: () => {
       const baseUrl = context.state?.backendUrl?.trim();

@@ -317,6 +317,11 @@ export function agentLogSync(options: {
             kick(api.conversationId);
             return undefined;
           },
+          // A step's tool calls reach the cloud while they run, so another device reading the thread sees a call in
+          // flight (and one running too long) as a call with no result yet.
+          afterResponse: (_message, api) => {
+            kick(api.conversationId);
+          },
           afterTools: (_assistant, _results, api) => {
             kick(api.conversationId);
           },

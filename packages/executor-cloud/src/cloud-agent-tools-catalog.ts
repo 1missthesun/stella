@@ -89,7 +89,7 @@ export const resolveCloudAgentToolCatalog = (toolHost: Pick<ToolHost, "getToolCa
     .map(forCloud)
     // The cloud's context handoff, reached like the rest as `tools.handoff({ notes })`.
     .concat(cloudAgentHandoffTool)
-    // Helpers of its own (`tools.spawn_agent(...)`, `tools.agent_status(...)`, `tools.stop_agent(...)`), as on a computer.
+    // Helpers of its own (`tools.spawn_agent(...)`, `tools.stop_agent(...)`), as on a computer.
     .concat(cloudAgentHelperTools);
   const code = byName.get("code");
   if (!code) throw new Error("The cloud tool catalog has no code tool.");

@@ -82,7 +82,7 @@ export class OrchestratorSession extends DurableObject<Env> {
     await (await this.loadImplementation()).startPiThread(input);
   }
 
-  /** A helper tool call (spawn_agent, agent_status, stop_agent) of a task in this conversation running in a container. */
+  /** A helper tool call (spawn_agent, stop_agent, history beyond its thread) of a task in this conversation running in a container. */
   async taskHelperTool(input: TaskHelperToolRequest): Promise<TaskHelperToolResult> {
     return await (await this.loadImplementation()).taskHelperTool(input);
   }

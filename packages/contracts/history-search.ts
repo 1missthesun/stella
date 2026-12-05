@@ -368,11 +368,35 @@ export const answerOwnHistoryWith = (engine: OwnHistoryEngine, args: Record<stri
   throw new Error('history query op must be "search", "read" or "sql".');
 };
 
+/** How many of the newest records a history.read range counted from the end needs (0 when it counts from the start). */
+export const historyReadFromEnd = (args: Record<string, unknown>): number => {
+  if (args.op !== "read") return 0;
+  const back = (value: unknown) => (typeof value === "number" && Number.isSafeInteger(value) && value < 0 ? -value : 0);
+  return Math.min(HISTORY_READ_FROM_END_MAX, Math.max(back(args.fromSeq), back(args.toSeq)));
+};
+
+export const HISTORY_READ_FROM_END_MAX = 100_000;
+
+/**
+ * history.read's range with a negative end counted back from the newest record (-1 is the newest, -20 the twentieth
+ * newest), given the newest records' seqs, newest first. A count past the oldest record starts at the oldest.
+ */
+export const historyReadRange = <T extends Record<string, unknown>>(args: T, newest: readonly number[]): T => {
+  const at = (value: unknown) =>
+    typeof value === "number" && value < 0 ? (newest[-value - 1] ?? newest.at(-1) ?? 0) : value;
+  return args.op === "read" ? { ...args, fromSeq: at(args.fromSeq), toSeq: at(args.toSeq) } : args;
+};
+
 export const answerOwnHistory = (rows: readonly OwnHistoryRow[], args: Record<string, unknown>): unknown =>
   answerOwnHistoryWith(
     {
       search: (text, options) => searchHistoryRecords(ownHistoryRecords(rows), text, options),
       read: (fromSeq, toSeq) => {
+        const back = historyReadFromEnd({ op: "read", fromSeq, toSeq });
+        if (back > 0) {
+          const newest = rows.slice(-back).map((row) => row.seq).reverse();
+          ({ fromSeq, toSeq } = historyReadRange({ op: "read", fromSeq, toSeq }, newest));
+        }
         const inRange = rows.filter((row) => row.seq >= fromSeq && row.seq <= toSeq);
         return { records: inRange.slice(0, OWN_READ_RECORDS_MAX), complete: inRange.length <= OWN_READ_RECORDS_MAX };
       },
@@ -486,12 +510,13 @@ export const historyReadView = (result: unknown, options: HistoryReadOptions = {
   );
   const records = kept.map(({ entry }) => ({ ...entry, text: clipped(entry.text, options.maxChars) }));
   if (Array.isArray(result)) return records;
-  const rest = result as { complete?: unknown; missingBelowSeq?: unknown };
+  const rest = result as { complete?: unknown; missingBelowSeq?: unknown; copy?: unknown };
   const omitted = read.length - kept.length;
   return {
     records,
     ...(omitted > 0 ? { omitted } : {}),
     ...(rest.complete === false ? { complete: false } : {}),
     ...(typeof rest.missingBelowSeq === "number" ? { missingBelowSeq: rest.missingBelowSeq } : {}),
+    ...(typeof rest.copy === "string" ? { copy: rest.copy } : {}),
   };
 };

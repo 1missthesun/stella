@@ -45,6 +45,14 @@ export type AgentLogCalls = {
     args: { threadId: string; conversationId: string; holder: string; records: AgentLogRecordDraft[]; cwd?: string };
     result: { seqs: number[]; throughSeq: number };
   };
+  /**
+   * A history query (`history.search` / `history.read` args: `op`, `text`, `options`, `fromSeq`, `toSeq`) over one
+   * thread's log as last synced. `syncedAt` is when its newest record arrived; `holder` who writes it.
+   */
+  "agentLogs.history": {
+    args: { threadId: string; query: Record<string, unknown> };
+    result: { result: unknown; holder?: string; syncedAt?: number };
+  };
   "agentLogs.read": {
     args: { threadId: string; afterSeq: number; limit?: number };
     result: {

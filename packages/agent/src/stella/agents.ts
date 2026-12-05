@@ -1,19 +1,17 @@
 import { modelUnavailableText } from "@stella/contracts/gateway/model-unavailable";
 import { WORKER_MODEL_TOOLS } from "@stella/contracts/worker-code-mode";
+import { historyReadFromEnd, historyReadRange } from "@stella/contracts/history-search";
 import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
 import type { AssistantMessage, ModelThinkingLevel, TextContent } from "@earendil-works/pi-ai";
 import { bool, obj, oneOf, opt, str } from "@earendil-works/pi-schema";
 import { AgentDoc, AssistantEntry, configure, defineDoc, defineExtension, defineTask, defineTool, GenerationTask, hook, InboxDoc, LiveDoc, ToolTask, type ConversationHandle, type ConversationId, type EntryId, type Harness, type Tx, type LiveState, type ModelRef, type TaskRuntime, type ToolExecutionApi, type ToolRegistration, type RunFailureReason, type SettledSubmissionRecord, type SubmissionId } from "@earendil-works/pi-durable";
 import {
   AGENT_MESSAGE_MAX_CHARS,
-  agentDirectoryEntry,
-  OFFLINE_RUNNING_STATUS_NOTE,
-  buildAgentDirectoryResult,
+  buildThreadListing,
   formatAgentMessage,
   isFramedAgentMessage,
-  AGENT_MESSAGE_STARTER_RELATION,
-  sessionDirectoryEntry,
   STELLA_MESSAGE_TARGET,
+  type ThreadListing,
   type AgentDirectoryAgentRow,
   type AgentDirectorySessionRow,
   type AgentMessageSender,
@@ -74,9 +72,7 @@ import {
 import { isDeviceOfflineError } from "@stella/contracts/device-offline";
 import {
   LONG_TOOL_CALL_MS,
-  LONG_TOOL_CALL_OUTPUT_CHARS,
   longToolCall,
-  longToolCallText,
   longToolCallWakeText,
   unheldToolCall,
   waitsForUser,
@@ -570,6 +566,13 @@ export type AgentDirectoryHost = {
   ): Promise<AgentMoveResult>;
   /** The cloud's final answer for the outside move sent under `key` (see `agentThreads.settleMove`). */
   settleMove?(args: { key: string; threadId: string }, context: Context): Promise<AgentMoveSettlement>;
+  /** A history query over a thread's log in Stella's cloud, as last synced (`agentLogs.history`). */
+  history?(
+    args: { threadId: string; query: Record<string, unknown> },
+    context: Context,
+  ): Promise<{ result: unknown; holder?: string; syncedAt?: number }>;
+  /** A history query over a chat's journal in Stella's cloud: this chat's Stella, or another session. */
+  sessionHistory?(args: { conversationId: string; query: Record<string, unknown> }, context: Context): Promise<unknown>;
 };
 
 const slug = (text: string): string =>
@@ -661,8 +664,6 @@ const messageText = (message: { content?: unknown } | undefined): string =>
       ? (message.content as Array<{ type?: string; text?: string }>).map((part) => (part.type === "text" ? (part.text ?? "") : "")).join("")
       : "";
 
-
-const LATEST_PREVIEW_CHARS = 300;
 
 const currentToolCall = async (
   store: { commit<T>(change: (tx: Tx) => Promise<T>, context: Context): Promise<T> },
@@ -1099,9 +1100,15 @@ const deliveredResult = (delivery: { threadId: string; outcome?: AgentMessageDel
   ],
 });
 
-const statusResult = (view: Record<string, unknown>) => ({
-  output: [{ type: "text" as const, text: JSON.stringify(view) }],
-});
+/** What a thread listing reads a store through: the asking agent's conversation, its docs and its entries. */
+type ThreadStore = Pick<ToolExecutionApi, "snapshot" | "conversationId"> & {
+  commit<T>(change: (tx: Tx) => Promise<T>, context: Context): Promise<T>;
+};
+
+type ListedAgentRow = AgentDirectoryAgentRow & { runningTools?: string[]; heldMessages?: number };
+
+/** Entry kinds a history read returns (`historyEntryEffect`): a read counted from the end counts these. */
+const HISTORY_ENTRY_KINDS: ReadonlySet<string> = new Set(["pi.user", "pi.assistant", "pi.tool-result"]);
 
 type DirectoryLedger = {
   agents: readonly AgentDirectoryAgentRow[];
@@ -1109,13 +1116,6 @@ type DirectoryLedger = {
 };
 
 const DIRECTORY_THREAD_IDS_MAX = 200;
-
-const relationOf = (row: { threadId: string; parentThreadId?: string }, self: { threadId?: string }, parentThreadId?: string) =>
-  (self.threadId ? row.parentThreadId === self.threadId : !row.parentThreadId)
-    ? "you started it"
-    : row.threadId === parentThreadId
-      ? AGENT_MESSAGE_STARTER_RELATION
-      : "teammate";
 
 const MOVE_RETRY_BASE_MS = 2_000;
 const MOVE_WAIT_POLL_MS = 1_000;
@@ -2443,7 +2443,7 @@ export function stellaAgents(host: StellaAgentsHost) {
 
   /**
    * A task's tool call that runs past `LONG_TOOL_CALL_MS` (other than one waiting on the user) wakes whoever started the
-   * task, once per call, with what `agent_status` shows for it: the starter decides whether to stop and resume it. The
+   * task, once per call, with what `history.threads()` shows for it: the starter decides whether to stop and resume it. The
    * timer lives in memory with the call (a restart interrupts the call anyway); the told mark on the task makes it once.
    */
   let boundHarness: Harness | undefined;
@@ -2669,7 +2669,7 @@ export function stellaAgents(host: StellaAgentsHost) {
     description:
       'Message an agent or session by thread_id, or "stella". It reads the message before its next step, busy or not. To an agent you started it is an instruction: it steers it, or resumes it if finished or stopped, and its next report comes back to you. To anyone else it is a note from you that they can answer. Delivery is not completion. A message to an agent whose computer is reconnecting waits for it; one whose computer is offline is refused after a few seconds and nothing is queued: run the work somewhere else, or tell the user it has to wait until that computer is back on. With destination, an agent you started whose computer is offline or unavailable continues there instead, with its history: its conversation moves, but its working folder\'s files, unpushed work and running processes are not transferred, so check the old computer before redoing that work. With model, an agent you started runs on that model or engine from now on, keeping its conversation; a run on its way is interrupted and continues with this message.',
     parameters: obj({
-      thread_id: str({ description: 'A thread_id from agent_status, or "stella".' }),
+      thread_id: str({ description: 'A thread_id from history.threads(), or "stella".' }),
       message: str({ description: "The message. To your own agent, only what is new." }),
       destination: opt(
         str({ description: 'Optional: "cloud" or a device_id. The agent continues there with its conversation and this message as its instruction; its files and processes are not transferred.' }),
@@ -2738,7 +2738,7 @@ export function stellaAgents(host: StellaAgentsHost) {
         const state = await tx.doc(StellaAgentsDoc, api.conversationId);
         if (state.calls[String(api.taskId)]) return;
         const agent = state.agents[threadId];
-        if (!agent) throw new Error(`No agent ${threadId} here. agent_status lists the ones you started.`);
+        if (!agent) throw new Error(`No agent ${threadId} here. history.threads() lists the ones you started.`);
         const reporter = await tx.createTask(
           Reporter,
           { threadId, conversationId: agent.conversationId, message: framed, stops: stopsOf(agent) },
@@ -2772,7 +2772,7 @@ export function stellaAgents(host: StellaAgentsHost) {
     if (target.kind === "here") throw new Error('destination is "cloud" or a device_id.');
     const callKey = String(api.taskId);
     const known = (await api.snapshot(StellaAgentsDoc, api.conversationId, context))?.agents[threadId];
-    if (!known) throw new Error(`${threadId} is not an agent you started, so you can't move it. agent_status lists the ones you started.`);
+    if (!known) throw new Error(`${threadId} is not an agent you started, so you can't move it. history.threads() lists the ones you started.`);
     if (!known.remote && !known.away) {
       throw new Error(
         `${threadId} runs on ${describePlacement(host.rootPlacement)} with you, so it can't be offline, and nothing moved. To have it carry on somewhere else, ask it with send_message to move itself with switch_to${model ? "; to change only its model here, send model without destination" : ""}.`,
@@ -2874,7 +2874,7 @@ export function stellaAgents(host: StellaAgentsHost) {
       const after = (await api.snapshot(StellaAgentsDoc, api.conversationId, context))?.agents[threadId];
       if (after?.relocating) {
         throw new Error(
-          `An earlier move of ${threadId} is still waiting for Stella's cloud to answer, so nothing moved. Check agent_status, then try again.`,
+          `An earlier move of ${threadId} is still waiting for Stella's cloud to answer, so nothing moved. Read history.threads() for it, then try again.`,
         );
       }
       return { output: [{ type: "text" as const, text: `${threadId} was already moved by this call.` }] };
@@ -2945,39 +2945,6 @@ export function stellaAgents(host: StellaAgentsHost) {
     return await standing;
   };
 
-  const agentDetails = async (
-    api: ToolExecutionApi,
-    threadId: string,
-    agent: AgentRecord,
-    context: Context,
-  ): Promise<Record<string, unknown>> => {
-    if (agent.remote) return {};
-    if (agent.away) return heldCount(agent) ? { held_messages: heldCount(agent) } : {};
-    const conversationId = agent.conversationId as ConversationId;
-    const live = await api.snapshot(LiveDoc, conversationId, context);
-    const running = live?.tools?.filter((tool) => tool.status === "running").map((tool) => tool.name) ?? [];
-    const recent = await api.commit(
-      async (tx) => (await tx.scanEntries({ conversationId, order: "descending" }, 20)).items,
-      context,
-    );
-    const message = recent.find((entry) => entry.kind === "pi.assistant")?.model?.[0] as AssistantMessage | undefined;
-    const text = textOf(message);
-    const call = message?.content.find((part) => part.type === "toolCall");
-    const long = longToolCall(await currentToolCall(api, live, context).catch(() => undefined));
-    return {
-      ...(running.length ? { running_tools: running } : {}),
-      ...(long
-        ? {
-            long_call: longToolCallText(long),
-            ...(long.output ? { long_call_output_tail: long.output.slice(-LONG_TOOL_CALL_OUTPUT_CHARS) } : {}),
-          }
-        : {}),
-      ...(text ? { latest_message_preview: text.length > LATEST_PREVIEW_CHARS ? `${text.slice(0, LATEST_PREVIEW_CHARS)}…` : text } : {}),
-      ...(call && call.type === "toolCall" ? { latest_tool_call: call.name } : {}),
-      ...(heldCount(agent) ? { held_messages: heldCount(agent) } : {}),
-    };
-  };
-
   const chainOf = async (api: Pick<ToolExecutionApi, "snapshot" | "conversationId">, context: Context) => {
     const self = await roleOf(api, api.conversationId, context);
     if (self.agentType === "orchestrator") return { self, root: api.conversationId as ConversationId | undefined, top: self };
@@ -3032,20 +2999,22 @@ export function stellaAgents(host: StellaAgentsHost) {
   };
 
   const directoryRow = async (
-    api: ToolExecutionApi,
+    api: ThreadStore,
     agent: TreeAgent,
     conversationId: string,
     context: Context,
     ledger?: DirectoryLedger,
     seen?: Map<string, Promise<DeviceStanding | undefined>>,
-  ): Promise<AgentDirectoryAgentRow> => {
+  ): Promise<ListedAgentRow> => {
     const { record } = agent;
     const placed = describePlacement(placementOf(record.placement) ?? host.rootPlacement);
+    const held = heldCount(record);
     const row = {
       threadId: agent.threadId,
       conversationId,
       ...(agent.parentThreadId ? { parentThreadId: agent.parentThreadId } : {}),
       description: record.description,
+      ...(held ? { heldMessages: held } : {}),
     };
     if (record.remote || record.away) {
       const there = ledger?.agents.find((entry) => entry.threadId === agent.threadId);
@@ -3059,6 +3028,7 @@ export function stellaAgents(host: StellaAgentsHost) {
           ...(there.offline ? { offline: there.offline } : {}),
           ...(there.awaitingConsent ? { awaitingConsent: true as const } : {}),
           ...(there.pausedBy ? { pausedBy: there.pausedBy } : {}),
+          ...(there.longCall ? { longCall: there.longCall } : {}),
         };
       }
       const computer = await computerOf(record, context, seen);
@@ -3081,8 +3051,10 @@ export function stellaAgents(host: StellaAgentsHost) {
     const { live, recent, latest, standing } = await localView(api, record, context);
     const at = (recent[0]?.model?.[0] as { timestamp?: number } | undefined)?.timestamp;
     const shown = deviceAgentStatus(standing);
+    const runningTools = live?.tools?.filter((tool) => tool.status === "running").map((tool) => tool.name) ?? [];
     return {
       ...located,
+      ...(runningTools.length ? { runningTools } : {}),
       status: shown.agentStatus,
       ...(shown.waitingFor !== undefined
         ? { waitingFor: shown.waitingFor, ...(record.waiting?.wakers ? { wakers: record.waiting.wakers } : {}) }
@@ -3139,7 +3111,7 @@ export function stellaAgents(host: StellaAgentsHost) {
    * too, whether or not the cloud can be reached next time.
    */
   const settleFromLedger = async (
-    api: ToolExecutionApi,
+    api: ThreadStore,
     tree: readonly TreeAgent[],
     ledger: DirectoryLedger | undefined,
     context: Context,
@@ -3167,20 +3139,21 @@ export function stellaAgents(host: StellaAgentsHost) {
     }, context);
   };
 
-  const directoryStatus = async (api: ToolExecutionApi, context: Context) => {
+  /** Everyone the caller (`api.conversationId`) can reach, with each one's live condition now. */
+  const threadsListing = async (api: ThreadStore, context: Context): Promise<ThreadListing> => {
     const { self, root, parentThreadId } = await chainOf(api, context);
     const conversationId = (await host.directory?.conversationId(context).catch(() => undefined)) ?? STELLA_MESSAGE_TARGET;
     const tree = root === undefined ? [] : await agentTree(api, root, context);
     const elsewhere = await listElsewhere(tree, context);
     const ledger: DirectoryLedger | undefined = elsewhere;
     await settleFromLedger(api, tree, ledger, context).catch(() => undefined);
-    const rows: AgentDirectoryAgentRow[] = [];
+    const rows: ListedAgentRow[] = [];
     const seen = new Map<string, Promise<DeviceStanding | undefined>>();
     for (const agent of tree) {
       rows.push(await directoryRow(api, agent, conversationId, context, ledger, seen));
     }
     const known = new Set(rows.map((row) => row.threadId));
-    const listing = buildAgentDirectoryResult({
+    return buildThreadListing({
       caller: {
         conversationId,
         ...(self.threadId ? { threadId: self.threadId } : {}),
@@ -3190,7 +3163,84 @@ export function stellaAgents(host: StellaAgentsHost) {
       sessions: elsewhere?.sessions ?? [],
       ...(elsewhere?.unavailable ? { unavailable: elsewhere.unavailable } : {}),
     });
-    return { output: [{ type: "text" as const, text: listing }] };
+  };
+
+  /**
+   * `history` beyond the caller's own thread: `op: "threads"` lists everyone it can reach, and a query with `thread` reads
+   * that thread. A thread whose conversation is in this store is read here (`own` answers for a conversation of it); one
+   * running elsewhere, on another computer or in the cloud, is read from its log in Stella's cloud as last synced; another
+   * session from its chat in the cloud. `caller` is the asking agent's thread_id, or undefined for this chat's Stella.
+   */
+  const threadHistory = async (
+    harness: Harness,
+    caller: string | undefined,
+    args: Record<string, unknown>,
+    own: (conversationId: ConversationId, args: Record<string, unknown>) => Promise<unknown>,
+    context: Context,
+  ): Promise<unknown> => {
+    const root = (await harness.root(context)).id;
+    const tree = await agentTree(harness, root, context, { here: true });
+    const callerConversation =
+      caller === undefined ? root : (tree.find((agent) => agent.threadId === caller && agent.record.conversationId >= 0)?.record.conversationId as ConversationId | undefined);
+    if (callerConversation === undefined) throw new Error("Your history is unavailable here.");
+    const api: ThreadStore = {
+      conversationId: callerConversation,
+      snapshot: harness.snapshot.bind(harness) as ThreadStore["snapshot"],
+      commit: (change, ctx) => harness.commit(change, ctx),
+    };
+    if (args.op === "threads") return await threadsListing(api, context);
+    const { thread, ...query } = args;
+    const wanted = typeof thread === "string" ? thread.trim() : "";
+    const conversationId = (await host.directory?.conversationId(context).catch(() => undefined)) ?? STELLA_MESSAGE_TARGET;
+    const directory = host.directory;
+    if (!wanted || wanted === caller || (caller === undefined && (wanted === conversationId || wanted.toLowerCase() === STELLA_MESSAGE_TARGET))) {
+      // Stella's own history is its chat's journal in the cloud; a chat with none (signed out) reads its store here.
+      if (caller === undefined && directory?.sessionHistory) return await directory.sessionHistory({ conversationId, query }, context);
+      return await own(callerConversation, await fromEnd(harness, callerConversation, query, context));
+    }
+    const local = tree.find((agent) => agent.threadId === wanted);
+    if (local && !runsElsewhere(local.record) && local.record.conversationId >= 0) {
+      return await own(local.record.conversationId as ConversationId, await fromEnd(harness, local.record.conversationId as ConversationId, query, context));
+    }
+    const session = wanted.toLowerCase() === STELLA_MESSAGE_TARGET ? conversationId : wanted;
+    if (directory?.sessionHistory && (session === conversationId || (await directory.list(context).catch(() => undefined))?.sessions.some((row) => row.conversationId === session))) {
+      return await directory.sessionHistory({ conversationId: session, query }, context);
+    }
+    const listed = await directory?.list(context, { threadIds: [wanted] }).catch(() => undefined);
+    const row = listed?.agents.find((agent) => agent.threadId === wanted);
+    if (!row || !directory?.history) {
+      throw new Error(
+        listed?.unavailable ??
+          `No thread ${wanted} you can reach. history.threads() lists them; an older one's thread_id is in your own history.`,
+      );
+    }
+    const answer = await directory.history({ threadId: wanted, query }, context);
+    if (query.op !== "read" || !answer.result || typeof answer.result !== "object" || Array.isArray(answer.result)) return answer.result;
+    const synced = answer.syncedAt !== undefined ? ` at ${new Date(answer.syncedAt).toISOString()}` : "";
+    return {
+      ...(answer.result as Record<string, unknown>),
+      copy: row.offline
+        ? `${row.where} is offline, so this is the thread as it last synced${synced}.`
+        : `Synced from ${row.where}${synced}; it syncs as the thread works.`,
+    };
+  };
+
+  /** A read counted from the end (negative seqs), turned into this conversation's own seqs. */
+  const fromEnd = async (harness: Harness, conversationId: ConversationId, query: Record<string, unknown>, context: Context) => {
+    const back = historyReadFromEnd(query);
+    if (back === 0) return query;
+    const newest: number[] = [];
+    let cursor: Awaited<ReturnType<Tx["scanEntries"]>>["next"];
+    while (newest.length < back) {
+      const page = await harness.commit(
+        async (tx) => await tx.scanEntries({ conversationId, order: "descending" }, 500, cursor),
+        context,
+      );
+      for (const entry of page.items) if (HISTORY_ENTRY_KINDS.has(entry.kind)) newest.push(Number(entry.id));
+      cursor = page.next;
+      if (cursor === undefined) break;
+    }
+    return historyReadRange(query, newest.slice(0, back));
   };
 
   const messageOther = async (
@@ -3255,7 +3305,7 @@ export function stellaAgents(host: StellaAgentsHost) {
       context.abortSignal,
     );
     if (delivery) return deliveredResult(delivery);
-    throw new Error(`No agent or Stella session has thread_id ${threadId}. agent_status without a thread_id lists who you can reach.`);
+    throw new Error(`No agent or Stella session has thread_id ${threadId}. history.threads() lists who you can reach.`);
   };
 
   const messageThroughLedger = async (
@@ -3309,7 +3359,7 @@ export function stellaAgents(host: StellaAgentsHost) {
         return undefined;
       }, context);
     const record = (await api.snapshot(StellaAgentsDoc, home, context))?.agents[threadId];
-    if (!record) throw new Error(`No agent ${threadId} here. agent_status lists the ones you started.`);
+    if (!record) throw new Error(`No agent ${threadId} here. history.threads() lists the ones you started.`);
     const remote = remoteHostOf(record);
     const earlier = await api.commit(async (tx) => {
       const agent = (await tx.doc(StellaAgentsDoc, home)).agents[threadId];
@@ -3376,7 +3426,7 @@ export function stellaAgents(host: StellaAgentsHost) {
     const deliveryKey = `moved:${key}`;
     const before = await api.snapshot(StellaAgentsDoc, home, context);
     if (before?.calls[callKey]) return deliveredResult({ threadId });
-    if (!before?.agents[threadId]) throw new Error(`No agent ${threadId} here. agent_status lists the ones you started.`);
+    if (!before?.agents[threadId]) throw new Error(`No agent ${threadId} here. history.threads() lists the ones you started.`);
     await reconcileAway(api, home, threadId, deliveryKey, context);
     // The held messages it carries are reserved for this delivery in one commit, with its text fixed: a replay of this
     // call sends the same text under the same id, and no other delivery sends them too.
@@ -3399,84 +3449,9 @@ export function stellaAgents(host: StellaAgentsHost) {
       return undefined;
     }, context);
     if (done) return deliveredResult({ threadId });
-    if (!pending) throw new Error(`No agent ${threadId} here. agent_status lists the ones you started.`);
+    if (!pending) throw new Error(`No agent ${threadId} here. history.threads() lists the ones you started.`);
     return deliveredResult(await deliverAway(api, home, threadId, deliveryKey, pending, context));
   };
-
-  const agentStatus = defineTool({
-    name: "agent_status",
-    description:
-      "Read-only; for when the user asks how work is going or you need a failure's detail. Without thread_id: everyone you can reach, one line each (thread_id · status · where, when not this computer · last active — name): your agents, teammates, other Stella sessions and cloud sessions; the newest are listed, and older ones stay resumable by a thread_id from history. With thread_id: its status, where it runs, who started it, a short preview of its latest message (not its result) and its latest tool call. A running agent on one call past every time limit says so (status and `long_call`, with that call's latest output): it may be stuck, and stop_agent ends it. An agent's full report arrives on its own, as a new message after your turn ends. reachable: false means neither send_message nor stop_agent can reach it from here.",
-    parameters: obj({
-      thread_id: opt(str({ description: "Optional: the agent to inspect." })),
-    }),
-    replay: "safe",
-    execute: async (args, api, context) => {
-      const threadId = args.thread_id?.trim();
-      if (!threadId) return await directoryStatus(api, context);
-      const { self, root, parentThreadId } = await chainOf(api, context);
-      const conversation = await host.directory?.conversationId(context).catch(() => undefined);
-      const conversationId = conversation ?? STELLA_MESSAGE_TARGET;
-      if (root !== undefined && (threadId.toLowerCase() === STELLA_MESSAGE_TARGET || threadId === conversation)) {
-        const running = (await api.snapshot(LiveDoc, root, context))?.run !== undefined;
-        return statusResult({
-          thread_id: conversationId,
-          description: "Stella for this conversation",
-          status: running ? "running" : "idle",
-          relation: "stella",
-        });
-      }
-      const ownState = await api.snapshot(StellaAgentsDoc, api.conversationId, context);
-      const tree = root === undefined ? [] : await agentTree(api, root, context);
-      const own = ownState?.agents[threadId];
-      const found: TreeAgent | undefined =
-        tree.find((agent) => agent.threadId === threadId) ??
-        (own
-          ? {
-              threadId,
-              record: own,
-              parentConversationId: api.conversationId,
-              ...(self.threadId ? { parentThreadId: self.threadId } : {}),
-              given: Object.values(ownState?.calls ?? {}).filter((call) => call.threadId === threadId).length,
-              reports: true,
-            }
-          : undefined);
-      if (found) {
-        const listed =
-          found.record.remote || found.record.away
-          ? await host.directory?.list(context, { threadIds: [threadId] }).catch(() => undefined)
-          : undefined;
-        const ledger: DirectoryLedger | undefined = listed;
-        await settleFromLedger(api, [found], ledger, context).catch(() => undefined);
-        const row = await directoryRow(api, found, conversationId, context, ledger);
-        const reachable = !found.record.remote || remoteHostOf(found.record) !== undefined || host.directory !== undefined;
-        const entry = agentDirectoryEntry(row);
-        const mine = found.parentConversationId === api.conversationId;
-        return statusResult({
-          ...entry,
-          relation: mine ? "you started it" : relationOf(row, self, parentThreadId),
-          ...(mine && entry.status === "running"
-            ? row.offline ? { note: OFFLINE_RUNNING_STATUS_NOTE } : {}
-            : {}),
-          ...(reachable ? {} : { reachable: false }),
-          ...(await agentDetails(api, threadId, found.record, context)),
-        });
-      }
-      const elsewhere = await host.directory?.list(context).catch(() => undefined);
-      const session = elsewhere?.sessions.find((row) => row.conversationId === threadId);
-      if (session) {
-        return statusResult(sessionDirectoryEntry(session));
-      }
-      const agent = elsewhere?.agents.find((row) => row.threadId === threadId);
-      if (agent) {
-        return statusResult({
-          ...agentDirectoryEntry(agent),
-          relation: relationOf(agent, self, parentThreadId),
-        });
-      }
-      throw new Error(`Thread not found: ${threadId}. agent_status without a thread_id lists who you can reach.`);
-    },
-  });
 
   const stopSubtree = async (
     store: Pick<ToolExecutionApi, "snapshot" | "conversation"> & { commit<T>(change: (tx: Tx) => Promise<T>, context: Context): Promise<T> },
@@ -3710,7 +3685,7 @@ export function stellaAgents(host: StellaAgentsHost) {
       if (stopped) return { output: [{ type: "text", text: agentStopText(stopped) }] };
       throw new Error(
         stella
-          ? `No agent ${threadId} here. agent_status without a thread_id lists who you can reach.`
+          ? `No agent ${threadId} here. history.threads() lists who you can reach.`
           : `${threadId} is not an agent you started. You can stop only agents you started, at any depth.`,
       );
     },
@@ -4851,7 +4826,6 @@ export function stellaAgents(host: StellaAgentsHost) {
     tools: [
       spawnAgent,
       sendMessage,
-      agentStatus,
       stopAgent,
       ...(switchTo ? [switchTo] : []),
     ],
@@ -4869,6 +4843,7 @@ export function stellaAgents(host: StellaAgentsHost) {
     },
     startAgent,
     agentRecords,
+    threadHistory,
     messageAgent,
     stopAgentByThread,
     agentStanding,

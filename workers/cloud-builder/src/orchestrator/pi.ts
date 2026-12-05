@@ -1,5 +1,6 @@
 import { doneResultJson, finishedAgainResultJson } from "@stella/contracts/agent-messaging";
 import { Effect } from "effect";
+import { releasingStub } from "../rpc-release.js";
 import { AGENT_STOPPED_REASON } from "@stella/contracts/agent-status";
 import { UNLISTED_SCHEDULES_WAKER, waitingResultJson } from "@stella/contracts/agent-waiting";
 import {
@@ -381,6 +382,13 @@ export abstract class OrchestratorPi extends OrchestratorCloudAgents {
           simulateSafeguardBlocks:
             (this.env as { STELLA_TEST_ACCOUNTS?: string })
               .STELLA_TEST_ACCOUNTS === "1",
+          sessionHistory: async (conversationId, query) => {
+            const ownerId = this.journal.ownerId();
+            if (!ownerId) throw new Error("history is unavailable in this session.");
+            const request = { ...query, forModel: true };
+            if (conversationId === this.conversationId()) return await this.runHistoryOp(request);
+            return await releasingStub(this.env.ORCHESTRATOR_SESSIONS.getByName(conversationId)).queryHistory(ownerId, request);
+          },
           archivedEntries: {
             read: (piConversationId, options) =>
               this.archive.readPiEntries(piConversationId, options),
@@ -892,6 +900,11 @@ export abstract class OrchestratorPi extends OrchestratorCloudAgents {
           await this.ownerGate(input.ownerId)
             .devices()
             .catch(() => undefined),
+        sessionHistory: async (conversationId, query) => {
+          const request = { ...query, forModel: true };
+          if (conversationId === this.conversationId()) return await this.runHistoryOp(request);
+          return await releasingStub(this.env.ORCHESTRATOR_SESSIONS.getByName(conversationId)).queryHistory(input.ownerId, request);
+        },
         dispatch: {
           env: this.env,
           admitAgentStart: async (admit) => await this.ownerGate(input.ownerId).admitAgentStart(admit),

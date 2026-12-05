@@ -578,6 +578,34 @@ export const createStellaHostRunner = (
             .call("agentThreads.directory", { conversationId, ...(threadIds?.length ? { threadIds } : {}) }),
           "Stella's cloud did not list your agents and sessions within 20s.",
         ),
+      history: async (args) =>
+        await withinAgentControlTimeout(
+          context.backend.require().call("agentLogs.history", args),
+          "Stella's cloud did not answer within 20s with that thread's history.",
+        ),
+      sessionHistory: async (conversationId, query) => {
+        const baseUrl = context.state.backendUrl?.trim();
+        const authToken = (context.state.authToken ?? "").trim();
+        if (!baseUrl || !authToken) throw new Error("Sign in to Stella to read another chat's history.");
+        const response = await fetch(
+          `${baseUrl.replace(/\/+$/, "")}/conversations/${encodeURIComponent(conversationId)}/history/query`,
+          {
+            method: "POST",
+            headers: { authorization: `Bearer ${authToken}`, "content-type": "application/json" },
+            body: JSON.stringify({ ...query, forModel: true }),
+            signal: AbortSignal.timeout(30_000),
+          },
+        );
+        const body = (await response.json().catch(() => null)) as unknown;
+        if (!response.ok) {
+          throw new Error(
+            body && typeof body === "object" && "error" in body
+              ? String((body as { error: unknown }).error)
+              : `history request failed (${response.status}).`,
+          );
+        }
+        return body;
+      },
       message: async (args) =>
         readAgentMessageDelivery(
           await withinAgentControlTimeout(
@@ -586,7 +614,7 @@ export const createStellaHostRunner = (
                 ...args,
                 ownerGeneration: await context.cloudOwnerGeneration(),
               }))(),
-            "Stella's cloud did not answer within 20s, so the message may not have been delivered. Check agent_status before sending it again.",
+            "Stella's cloud did not answer within 20s, so the message may not have been delivered. Read its thread (history) before sending it again.",
           ),
         ),
       stop: async (args) =>
@@ -597,7 +625,7 @@ export const createStellaHostRunner = (
                 ...args,
                 ownerGeneration: await context.cloudOwnerGeneration(),
               }))(),
-            "Stella's cloud did not answer within 20s, so the stop may not have reached the agent. Check agent_status, then try again.",
+            "Stella's cloud did not answer within 20s, so the stop may not have reached the agent. Read history.threads() for it, then try again.",
           ),
         ),
       note: async (args) => {
@@ -623,7 +651,7 @@ export const createStellaHostRunner = (
               ownerGeneration: await context.cloudOwnerGeneration(),
             });
           })(),
-          "Stella's cloud did not answer within 20s, so the move may not have happened. Check agent_status before trying again.",
+          "Stella's cloud did not answer within 20s, so the move may not have happened. Read history.threads() for it before trying again.",
         ),
       handoff: async (args) => {
         const execution =

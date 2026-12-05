@@ -70,7 +70,7 @@ import {
 } from "@stella/agent/provider/stella";
 import { StellaAgentDoc } from "@stella/agent/stella/agent-doc";
 import { nextMessageExtension } from "./next-message.js";
-import { ownHistoryQuery } from "@stella/agent/stella/own-history";
+import { conversationHistoryQuery } from "@stella/agent/stella/own-history";
 import {
   AGENT_MOVE_CLOUD,
   deviceRefusal,
@@ -155,7 +155,7 @@ import {
   type CloudBrowserAuthority,
   type CloudBrowserClient,
 } from "./cloud-browser.js";
-import type { CloudCodeSourceAgentTool, CloudHistoryClient } from "./cloud-code-tool.js";
+import type { CloudCodeSourceAgentTool } from "./cloud-code-tool.js";
 import {
   fetchWithManagedCancellation,
   type ModelGatewayControl,
@@ -412,6 +412,8 @@ export type PiRuntimeOptions = {
   env: PiRuntimeEnv;
   gatewayOrigin: string;
   journalStart(): Promise<JournalStart>;
+  /** A chat's journal of this owner answering a history query, as the model sees it: this chat's or another session's. */
+  sessionHistory?: (conversationId: string, query: Record<string, unknown>) => Promise<unknown>;
   archivedEntries?: {
     read(
       piConversationId: number,
@@ -627,7 +629,7 @@ type Opened = {
   root: Conversation;
   rootSession: string;
   refreshTools(): void;
-  agents: Pick<OpenStellaHarness, "startAgent" | "messageAgent" | "stopAgent" | "agentStanding" | "markCatchUp" | "recheckWaiting">;
+  agents: Pick<OpenStellaHarness, "startAgent" | "messageAgent" | "stopAgent" | "agentStanding" | "markCatchUp" | "recheckWaiting" | "threadHistory">;
 };
 
 const toolSpec = (tool: CloudCodeSourceAgentTool): StellaToolSpec => ({
@@ -1052,32 +1054,6 @@ export class PiConversationRuntime {
     return (await this.#options.storage.get<string[]>(keeperWakersKey(threadId))) ?? [];
   }
 
-  #ownHistory(threadId: string): CloudHistoryClient {
-    const query = async (args: Record<string, unknown>) => {
-      const { harness, root } = await this.open();
-      const archive = this.#options.archivedEntries;
-      return await ownHistoryQuery(
-        harness,
-        root.id,
-        threadId,
-        args,
-        BACKGROUND_CONTEXT,
-        undefined,
-        archive
-          ? async (conversationId) =>
-              (await archive.read(conversationId)).entries.map((entry) => entry.record as EntryRecord)
-          : undefined,
-      );
-    };
-    return {
-      search: (text, options) => query({ op: "search", text, options }),
-      read: (fromSeq, toSeq) => query({ op: "read", fromSeq, toSeq }),
-      sql: () => {
-        throw new Error("history.sql is not available for your thread here; use history.search and history.read.");
-      },
-    };
-  }
-
   #runOf(threadId: string | undefined): ActiveRun | undefined {
     if (!threadId) return undefined;
     for (const runs of this.#runs.values()) {
@@ -1397,8 +1373,18 @@ export class PiConversationRuntime {
   }
 
   #directory(threads: NonNullable<PiRuntimeOptions["agentDirectory"]>): AgentDirectoryHost {
+    const sessionHistory = this.#options.sessionHistory;
     return {
       conversationId: async () => (await this.#agentState()).authority.conversationId,
+      history: async (args) =>
+        await this.#ownerCall<AgentLogCalls["agentLogs.history"]["result"]>(
+          (await this.#agentState()).authority,
+          "agentLogs.cloudHistory",
+          args,
+        ),
+      ...(sessionHistory
+        ? { sessionHistory: async ({ conversationId, query }) => await sessionHistory(conversationId, query) }
+        : {}),
       list: async (_context, options) => {
         const threadIds = options?.threadIds?.length ? options.threadIds : undefined;
         return {
@@ -2137,29 +2123,40 @@ export class PiConversationRuntime {
     }
   }
 
-  /** A worker's history, read by its code keeper (`history.search` / `history.read` in a cell). */
+  /**
+   * `history` of a thread of this chat (an agent's `threadId`, or none for Stella): its own thread, any thread it
+   * reaches (`{ thread }`), or the list of them (`op: "threads"`).
+   */
+  async threadHistory(threadId: string | undefined, args: Record<string, unknown>): Promise<unknown> {
+    const { harness, agents } = await this.open();
+    const archive = this.#options.archivedEntries;
+    return await agents.threadHistory(
+      threadId,
+      args,
+      async (conversationId, query) =>
+        await conversationHistoryQuery(
+          harness,
+          conversationId,
+          query,
+          BACKGROUND_CONTEXT,
+          undefined,
+          archive
+            ? async (archived) => (await archive.read(archived)).entries.map((entry) => entry.record as EntryRecord)
+            : undefined,
+        ),
+      BACKGROUND_CONTEXT,
+    );
+  }
+
+  /** A worker's history, read by its code keeper (`history.*` in a cell). */
   async #serveOwnHistory(threadId: string, payload: Record<string, unknown>): Promise<Response> {
     const headers = { "cache-control": "no-store" };
     const args =
       payload.args && typeof payload.args === "object" && !Array.isArray(payload.args)
         ? (payload.args as Record<string, unknown>)
         : {};
-    const { harness, root } = await this.open();
-    const archive = this.#options.archivedEntries;
     try {
-      const result = await ownHistoryQuery(
-        harness,
-        root.id,
-        threadId,
-        args,
-        BACKGROUND_CONTEXT,
-        undefined,
-        archive
-          ? async (conversationId) =>
-              (await archive.read(conversationId)).entries.map((entry) => entry.record as EntryRecord)
-          : undefined,
-      );
-      return Response.json({ ok: true, result }, { headers });
+      return Response.json({ ok: true, result: await this.threadHistory(threadId, args) }, { headers });
     } catch (error) {
       return Response.json({ ok: false, error: error instanceof Error ? error.message : String(error) }, { headers });
     }
@@ -2301,7 +2298,7 @@ export class PiConversationRuntime {
       const storage = await openDurableObjectSqliteStorage(this.#options.storage);
       const handoffAt = parseHandoffTokens(this.#options.env.STELLA_HANDOFF_AT_TOKENS);
       let rootId: ConversationId | undefined;
-      const { harness, turnLimits, refreshTools, startAgent, messageAgent, stopAgent, agentStanding, markCatchUp, recheckWaiting } = await openStellaHarness(
+      const { harness, turnLimits, refreshTools, startAgent, messageAgent, stopAgent, agentStanding, markCatchUp, recheckWaiting, threadHistory } = await openStellaHarness(
         {
           storage,
           models: this.#models,
@@ -2350,7 +2347,7 @@ export class PiConversationRuntime {
         root,
         rootSession,
         refreshTools,
-        agents: { startAgent, messageAgent, stopAgent, agentStanding, markCatchUp, recheckWaiting },
+        agents: { startAgent, messageAgent, stopAgent, agentStanding, markCatchUp, recheckWaiting, threadHistory },
       };
     })().catch((error: unknown) => {
       this.#opening = undefined;

@@ -64,7 +64,7 @@ export const agentStopMissText = (missed: readonly AgentStopMiss[]): string =>
                       : "its stop got no answer, so it may still be running"
             }${miss.detail ? `: ${miss.detail}` : ""})`,
         )
-        .join("; ")}. Check agent_status, then stop it again.`;
+        .join("; ")}. Read history.threads() for it, then stop it again.`;
 
 /** What Stella's cloud says of a move id: carried out (`where` it runs now), or never and now never will be. */
 export type AgentMoveSettlement = { outcome: "moved"; where: string } | { outcome: "refused"; reason: string };

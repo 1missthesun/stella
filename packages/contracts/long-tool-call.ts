@@ -45,7 +45,7 @@ export const LONG_TOOL_CALL_OUTPUT_CHARS = 400;
 
 /**
  * What a task's starter is sent, once, when one of the task's tool calls runs past `LONG_TOOL_CALL_MS`: the same facts
- * `agent_status` shows for `long_call`, framed as an automatic notice from that task.
+ * `history.threads()` shows for `long_call`, framed as an automatic notice from that task.
  */
 export const longToolCallWakeText = (
   args: { threadId: string; description: string; call: CurrentToolCall; output?: string },

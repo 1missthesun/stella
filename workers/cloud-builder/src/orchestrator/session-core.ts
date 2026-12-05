@@ -509,4 +509,6 @@ export abstract class OrchestratorSessionCore extends DurableObject<Env> {
   ): Promise<import("../pi-runtime.js").PiConversationRuntime>;
   protected abstract piGatewayOrigin(): string;
   protected abstract reconcileRunningAgentsSoon(): void;
+  /** A history query over this chat's journal (`history.*`), one at a time. */
+  protected abstract runHistoryOp(request: unknown): Promise<unknown>;
 }

@@ -2,6 +2,7 @@ import { sha256BytesHex } from "../hash.js";
 import { serveAgentMoveRequest } from "./agent-move.js";
 import { serveAgentMessageRequest } from "./agent-message.js";
 import { serveAgentHelpersRequest } from "./agent-helpers.js";
+import { CLOUD_THREAD_HISTORY, type CloudAgentHelpersResponse } from "@stella/executor-cloud/cloud-agent-helpers-protocol";
 import { serveAgentViewRequest } from "./agent-view.js";
 import { serveAgentActivityRequest } from "./agent-activity.js";
 import { serveAgentCodeConnectRequest } from "./agent-connect.js";
@@ -1169,6 +1170,20 @@ const handleBrokerLocalRequest = async (
       );
     }
     if (target.kind === "thread-history") {
+      const query = isRecord(body.args) ? body.args : {};
+      // Beyond its own thread (`history.threads()`, `{ thread }`), a task's history is answered by its chat's Stella.
+      if (query.op === "threads" || (typeof query.thread === "string" && query.thread.trim())) {
+        const answered = (await (
+          await serveAgentHelpersRequest(host.env, turn, {
+            name: CLOUD_THREAD_HISTORY,
+            callId: `history:${crypto.randomUUID()}`,
+            args: query,
+          })
+        ).json()) as CloudAgentHelpersResponse;
+        return Response.json(answered.ok ? { ok: true, result: JSON.parse(answered.text) as unknown } : answered, {
+          headers: { "cache-control": "no-store" },
+        });
+      }
       return serveThreadHistoryRequest(host.ctx.storage.sql, body);
     }
     if (target.kind === "drive") {

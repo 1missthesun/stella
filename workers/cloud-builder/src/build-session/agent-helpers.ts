@@ -9,7 +9,7 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
 /**
- * A task's `spawn_agent`, `agent_status` or `stop_agent`, from a cell through its turn broker. Its conversation's Stella
+ * A task's `spawn_agent` or `stop_agent`, or its `history` beyond its own thread, from a cell through its turn broker. Its conversation's Stella
  * in the cloud carries it out with this task as the caller (its thread, turn and depth), so helpers report back here.
  */
 export const serveAgentHelpersRequest = async (
@@ -51,7 +51,7 @@ export const serveAgentHelpersRequest = async (
       ok: false,
       error:
         name === "spawn_agent"
-          ? "Stella's cloud couldn't be reached, so the agent may or may not have started. Check agent_status before starting it again."
+          ? "Stella's cloud couldn't be reached, so the agent may or may not have started. Look for it in history.threads() before starting it again."
           : "Stella's cloud couldn't be reached. Try again.",
     });
   }

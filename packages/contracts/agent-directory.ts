@@ -1,7 +1,7 @@
 import { serverNow } from "./server-clock.js";
 import { agentStatusOf, isLiveAgentStatus, type AgentStatus } from "./agent-status.js";
 import { USAGE_LIMIT_PAUSED_STATUS } from "./claude-usage-limit.js";
-import { longToolCallText, type CurrentToolCall } from "./long-tool-call.js";
+import { longToolCallText, toolCallMinutes, type CurrentToolCall } from "./long-tool-call.js";
 
 export const STELLA_MESSAGE_TARGET = "stella";
 
@@ -94,9 +94,6 @@ const offlineText = (row: AgentDirectoryAgentRow, now: number): string | undefin
       : `${row.where} is offline${lastSeen(row.offline.lastSeenAt, now)}; messages to it are refused until ${row.where} reconnects`
     : undefined;
 
-export const OFFLINE_RUNNING_STATUS_NOTE =
-  "Its computer is offline, so its report comes only once that computer is back. Decide now whether to wait for it (end your turn waiting), carry it on elsewhere (send_message with destination), or stop it and redo the work: stop it first, then start the new one.";
-
 const awaitingConsentText = (row: AgentDirectoryAgentRow): string | undefined =>
   row.awaitingConsent && !row.offline && row.pausedBy === undefined
     ? `not started yet: ${row.where} is waiting for the user to allow work from other devices on its screen, and the agent starts once they do (it waits up to a week for that)`
@@ -172,7 +169,7 @@ export const renderAgentRoster = (
           ...(hidden > 0 ? [`- ${hidden} more not shown`] : []),
         ];
   return [
-    `Your agents as of ${new Date(now).toISOString().slice(0, 16).replace("T", " ")} UTC. This list is refreshed when your context is compacted; agent_status without a thread_id gives a live one, and send_message reaches any thread_id here.`,
+    `Your agents as of ${new Date(now).toISOString().slice(0, 16).replace("T", " ")} UTC. This list is refreshed when your context is compacted; history.threads() gives a live one, and send_message reaches any thread_id here.`,
     ...section("Active", roster.active, roster.hiddenActive),
     ...section("Recent", roster.inactive, 0),
     ...(roster.hiddenInactive > 0
@@ -181,79 +178,121 @@ export const renderAgentRoster = (
   ].join("\n");
 };
 
-export const agentDirectoryEntry = (row: AgentDirectoryAgentRow, now = serverNow()) => {
-  const offline = offlineText(row, now);
-  const waiting = awaitingConsentText(row);
+/** One thread as `history.threads()` lists it: its live condition now, read when asked, never a stored copy. */
+export type ThreadListRow = {
+  thread_id: string;
+  name: string;
+  relation: string;
+  status: AgentDirectoryStatus | "idle";
+  waiting_for?: string;
+  wakes_on?: string[];
+  where: string;
+  computer_offline?: { last_seen?: string };
+  awaiting_consent?: true;
+  paused?: "usage limit" | "Claude sign-in";
+  long_call?: { tool: string; since: string; minutes: number };
+  running_tools?: string[];
+  held_messages?: number;
+  last_active: string;
+  started_by?: string;
+  note?: string;
+};
+
+export type ThreadListing = { threads: ThreadListRow[]; older?: number; unavailable?: string };
+
+const iso = (ms: number) => new Date(ms).toISOString();
+
+const noteOf = (row: AgentDirectoryAgentRow, now: number): string | undefined =>
+  offlineText(row, now) ??
+  awaitingConsentText(row) ??
+  (row.pausedBy === "usage-limit" && isLive(row.status)
+    ? USAGE_LIMIT_PAUSED_STATUS
+    : row.pausedBy === "claude-sign-in" && isLive(row.status)
+      ? claudeSignInStatus(row)
+      : undefined);
+
+export const threadListRow = (
+  row: AgentDirectoryAgentRow & { runningTools?: string[]; heldMessages?: number },
+  relation: string,
+  now = serverNow(),
+): ThreadListRow => {
+  const note = noteOf(row, now);
   return {
     thread_id: row.threadId,
-    description: row.description,
-    status: statusText(row, now),
+    name: row.description,
+    relation,
+    status: row.status,
+    ...(row.status === "waiting" && row.waitingFor ? { waiting_for: row.waitingFor } : {}),
+    ...(row.status === "waiting" && row.wakers ? { wakes_on: row.wakers } : {}),
     where: row.where,
-    last_active: formatAge(row.updatedAt, now),
-    started_by: row.parentThreadId ?? STELLA_MESSAGE_TARGET,
-    ...(offline ? { offline } : {}),
-    ...(waiting ? { waiting } : {}),
+    ...(row.offline ? { computer_offline: row.offline.lastSeenAt !== undefined ? { last_seen: iso(row.offline.lastSeenAt) } : {} } : {}),
+    ...(row.awaitingConsent && !row.offline && row.pausedBy === undefined ? { awaiting_consent: true as const } : {}),
+    ...(row.pausedBy && isLive(row.status) ? { paused: row.pausedBy === "usage-limit" ? ("usage limit" as const) : ("Claude sign-in" as const) } : {}),
+    ...(row.status === "running" && row.longCall
+      ? { long_call: { tool: row.longCall.tool, since: iso(row.longCall.since), minutes: toolCallMinutes(row.longCall, now) } }
+      : {}),
+    ...(row.runningTools?.length ? { running_tools: row.runningTools } : {}),
+    ...(row.heldMessages ? { held_messages: row.heldMessages } : {}),
+    last_active: iso(row.updatedAt),
+    ...(row.parentThreadId ? { started_by: row.parentThreadId } : {}),
+    ...(note ? { note } : {}),
   };
 };
 
-export const sessionDirectoryEntry = (row: AgentDirectorySessionRow, now = serverNow()) => ({
+const sessionListRow = (row: AgentDirectorySessionRow): ThreadListRow => ({
   thread_id: row.conversationId,
-  description: row.title.trim() || "Untitled chat",
+  name: row.title.trim() || "Untitled chat",
+  relation: "another session",
   status: row.active ? "running" : "idle",
   where: row.where,
-  last_active: formatAge(row.updatedAt, now),
-  relation: "another session",
+  last_active: iso(row.updatedAt),
 });
 
 const DIRECTORY_SESSION_STALE_MS = 7 * 24 * 60 * 60_000;
 
-export const buildAgentDirectoryResult = (input: {
+/**
+ * Everyone the caller can reach, as plain rows: its own helpers, teammates (and, for a task, Stella and the one that
+ * started it), and other sessions. Agents at work first, then the most recent others; the rest are `older`.
+ */
+export const buildThreadListing = (input: {
   caller: AgentDirectoryCaller;
-  agents: AgentDirectoryAgentRow[];
+  agents: Array<AgentDirectoryAgentRow & { runningTools?: string[]; heldMessages?: number }>;
   sessions: AgentDirectorySessionRow[];
   now?: number;
   unavailable?: string;
-}): string => {
+}): ThreadListing => {
   const now = input.now ?? serverNow();
   const { caller } = input;
   const roster = selectAgentRoster(
-    input.agents.filter(
-      (row) =>
-        row.conversationId === caller.conversationId &&
-        row.threadId !== caller.threadId,
-    ),
+    input.agents.filter((row) => row.conversationId === caller.conversationId && row.threadId !== caller.threadId),
   );
-  const kept = [...roster.active, ...roster.inactive];
-  const isOwn = (row: AgentDirectoryAgentRow) =>
-    caller.threadId
-      ? row.parentThreadId === caller.threadId
-      : !row.parentThreadId;
-  const subagents = kept
-    .filter(isOwn)
-    .map((row) => rosterLine(row, now, { starter: false }));
-  const teammates = kept
-    .filter((row) => !isOwn(row))
-    .map((row) =>
-      rosterLine(row, now, { startedYou: row.threadId === caller.parentThreadId }),
-    );
+  const isOwn = (row: AgentDirectoryAgentRow) => (caller.threadId ? row.parentThreadId === caller.threadId : !row.parentThreadId);
+  const relationOf = (row: AgentDirectoryAgentRow) =>
+    isOwn(row) ? "you started it" : row.threadId === caller.parentThreadId ? AGENT_MESSAGE_STARTER_RELATION : "teammate";
+  const agents = [...roster.active, ...roster.inactive].map((row) => threadListRow(row, relationOf(row), now));
   const sessions = input.sessions
     .filter((row) => row.conversationId !== caller.conversationId && (row.active || now - row.updatedAt < DIRECTORY_SESSION_STALE_MS))
     .sort((a, b) => Number(b.active) - Number(a.active) || b.updatedAt - a.updatedAt)
     .slice(0, DIRECTORY_SESSION_LIMIT)
-    .map((row) => sessionLine(row, now));
-  const section = (title: string, lines: string[]) =>
-    lines.length === 0 ? [] : [`${title}:`, ...lines];
-  const lines = [
-    ...(caller.threadId ? [`stella: ${caller.conversationId}`] : []),
-    ...section("subagents", subagents),
-    ...section("teammates", teammates),
-    ...section("sessions", sessions),
-    ...(roster.hiddenActive > 0 ? [`(${roster.hiddenActive} more at work, not listed)`] : []),
-    ...(input.unavailable ? [input.unavailable] : []),
-  ];
-  return subagents.length + teammates.length + sessions.length === 0
-    ? [...lines, "No other agents or sessions."].join("\n")
-    : lines.join("\n");
+    .map(sessionListRow);
+  const stella: ThreadListRow[] = caller.threadId
+    ? [
+        {
+          thread_id: caller.conversationId,
+          name: "Stella",
+          relation: caller.parentThreadId ? "Stella" : AGENT_MESSAGE_STARTER_RELATION,
+          status: "idle",
+          where: "cloud",
+          last_active: iso(now),
+        },
+      ]
+    : [];
+  const older = roster.hiddenActive + roster.hiddenInactive;
+  return {
+    threads: [...stella, ...agents, ...sessions],
+    ...(older > 0 ? { older } : {}),
+    ...(input.unavailable ? { unavailable: input.unavailable } : {}),
+  };
 };
 export type AgentMessageSender = {
   threadId: string;

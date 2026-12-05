@@ -1,6 +1,7 @@
 import type { CloudExecutionSelection } from "@stella/contracts/agent-engine";
 import { MAX_AGENT_DEPTH } from "@stella/contracts/agent-depth";
-import { agentDirectoryEntry, buildAgentDirectoryResult } from "@stella/contracts/agent-directory";
+import { buildThreadListing, STELLA_MESSAGE_TARGET } from "@stella/contracts/agent-directory";
+import type { AgentLogCalls } from "@stella/contracts/backend/agent-logs";
 import { AGENT_PROMPT_MAX_CHARS, agentStopText } from "@stella/contracts/backend/agent-threads";
 import { findDeviceDestination, type DevicesResponse } from "@stella/contracts/turn-plane/placement";
 import {
@@ -22,7 +23,7 @@ import { resolveCloudSpawnExecution } from "../cloud-spawn-model.js";
 import { spawnDeviceAgent } from "../device-agent-tools.js";
 
 /**
- * A helper tool call (`spawn_agent`, `agent_status`, `stop_agent`) of a task running in Stella's cloud, which its
+ * A helper tool call (`spawn_agent`, `stop_agent`, or a `history` query beyond its own thread) of a task running in Stella's cloud, which its
  * BuildSession forwards here from the task's turn broker: its conversation's Stella in the cloud owns the dispatch
  * receipts and the pi threads its helpers may run as.
  */
@@ -54,6 +55,8 @@ export type TaskHelperHost = Readonly<{
   devices: () => Promise<DevicesResponse | undefined>;
   dispatch: CloudAgentDispatchDependencies;
   rememberReceipt: (receipt: CloudAgentControlReceipt) => Promise<unknown>;
+  /** A chat's journal of this owner answering a history query, as the model sees it: this chat's or another session's. */
+  sessionHistory: (conversationId: string, query: Record<string, unknown>) => Promise<unknown>;
 }>;
 
 const text = (value: unknown): string => (typeof value === "string" ? value.trim() : "");
@@ -190,30 +193,52 @@ const spawn = async (host: TaskHelperHost, input: TaskHelperToolRequest): Promis
   };
 };
 
-const status = async (host: TaskHelperHost, input: TaskHelperToolRequest): Promise<TaskHelperToolResult> => {
-  const threadId = text(input.args.thread_id);
-  const directory = await readAgentDirectory(host.owner, input.conversationId, threadId ? [threadId] : undefined);
-  if (!threadId) {
-    return {
-      ok: true,
-      text: buildAgentDirectoryResult({
-        caller: {
-          conversationId: input.conversationId,
-          threadId: input.task.threadId,
-          ...(input.task.parentThreadId ? { parentThreadId: input.task.parentThreadId } : {}),
-        },
-        agents: directory.agents,
-        sessions: directory.sessions,
-      }),
-    };
+/**
+ * `history` of a task beyond its own thread: everyone it reaches with their live condition (`op: "threads"`), or one
+ * of their threads (`thread`), read from its log in Stella's cloud as last synced, or from a chat's journal.
+ */
+const threadHistory = async (host: TaskHelperHost, input: TaskHelperToolRequest): Promise<TaskHelperToolResult> => {
+  const { thread, ...query } = input.args;
+  const caller = {
+    conversationId: input.conversationId,
+    threadId: input.task.threadId,
+    ...(input.task.parentThreadId ? { parentThreadId: input.task.parentThreadId } : {}),
+  };
+  if (query.op === "threads") {
+    const directory = await readAgentDirectory(host.owner, input.conversationId);
+    return { ok: true, text: JSON.stringify(buildThreadListing({ caller, agents: directory.agents, sessions: directory.sessions })) };
   }
-  const row = directory.agents.find((agent) => agent.threadId === threadId);
-  if (!row) return { ok: false, error: `No agent ${threadId} here. agent_status without a thread_id lists who you can reach.` };
+  const wanted = text(thread);
+  if (!wanted) return { ok: false, error: "thread is required: the thread_id to read." };
+  const directory = await readAgentDirectory(host.owner, input.conversationId, [wanted]);
+  if (
+    wanted === input.conversationId ||
+    wanted.toLowerCase() === STELLA_MESSAGE_TARGET ||
+    directory.sessions.some((row) => row.conversationId === wanted)
+  ) {
+    const session = wanted.toLowerCase() === STELLA_MESSAGE_TARGET ? input.conversationId : wanted;
+    return { ok: true, text: JSON.stringify(await host.sessionHistory(session, query)) };
+  }
+  const row = directory.agents.find((agent) => agent.threadId === wanted);
+  if (!row) {
+    return { ok: false, error: `No thread ${wanted} you can reach. history.threads() lists them; an older one's thread_id is in your own history.` };
+  }
+  const answer = (await host.owner.ownerInternal("agentLogs.cloudHistory", {
+    threadId: wanted,
+    query,
+  })) as AgentLogCalls["agentLogs.history"]["result"];
+  const result = answer.result;
+  if (query.op !== "read" || !result || typeof result !== "object" || Array.isArray(result)) {
+    return { ok: true, text: JSON.stringify(result) };
+  }
+  const synced = answer.syncedAt !== undefined ? ` at ${new Date(answer.syncedAt).toISOString()}` : "";
   return {
     ok: true,
     text: JSON.stringify({
-      ...agentDirectoryEntry(row),
-      ...(row.threadId === input.task.threadId ? { relation: "you" } : row.parentThreadId === input.task.threadId ? { relation: "started by you" } : {}),
+      ...(result as Record<string, unknown>),
+      copy: row.offline
+        ? `${row.where} is offline, so this is the thread as it last synced${synced}.`
+        : `Synced from ${row.where}${synced}; it syncs as the thread works.`,
     }),
   };
 };
@@ -248,8 +273,8 @@ export const runTaskHelperTool = async (
     switch (input.name) {
       case "spawn_agent":
         return await spawn(host, input);
-      case "agent_status":
-        return await status(host, input);
+      case "thread_history":
+        return await threadHistory(host, input);
       case "stop_agent":
         return await stop(host, input);
     }

@@ -136,7 +136,7 @@ export const silentRunReport = (args: {
         : "It wrote no message at all.",
     args.stillWorking
       ? "It is still working on a newer message; its next report follows."
-      : "Check its work (agent_status, or message it) before relying on this.",
+      : "Check its work before relying on this: read its thread (history with its thread_id) or message it.",
   ].join("\n\n");
 };
 

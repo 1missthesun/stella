@@ -6,6 +6,7 @@ import {
   createRegistry,
   Harness,
   type Agent,
+  type ConversationId,
   type Extension,
   type HarnessOptions,
   type HarnessSettings,
@@ -123,6 +124,16 @@ export type OpenStellaHarness = {
   >;
   recheckWaiting(threadId: string, context: Context): Promise<"told" | "live" | "unknown" | "not_waiting">;
   agentRecords(context: Context): Promise<StellaAgentRecord[]>;
+  /**
+   * A `history` query of `caller` (an agent's thread_id, or undefined for Stella) beyond its own thread: `op: "threads"`,
+   * or any query with `thread`. `own` answers a query over one conversation of this store.
+   */
+  threadHistory(
+    caller: string | undefined,
+    args: Record<string, unknown>,
+    own: (conversationId: ConversationId, args: Record<string, unknown>) => Promise<unknown>,
+    context: Context,
+  ): Promise<unknown>;
   messageAgent(
     args: {
       key: string;
@@ -262,6 +273,7 @@ export async function openStellaHarness(options: StellaHarnessOptions, context: 
     turnLimits,
     startAgent: (args, startContext) => agents.startAgent(harness, args, startContext),
     agentRecords: (recordsContext) => agents.agentRecords(harness, recordsContext),
+    threadHistory: (caller, args, own, historyContext) => agents.threadHistory(harness, caller, args, own, historyContext),
     messageAgent: (args, messageContext) => agents.messageAgent(harness, args, messageContext),
     stopAgent: (threadId, stopContext, stopKey) => agents.stopAgentByThread(harness, threadId, stopContext, stopKey),
     agentStanding: (threadId, standingContext) => agents.agentStanding(harness, threadId, standingContext),

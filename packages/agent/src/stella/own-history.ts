@@ -111,6 +111,19 @@ const threadRows = async (
   }
 };
 
+/** A history query over one conversation of this store: an index answers it when given, else its rows are read. */
+export const conversationHistoryQuery = async (
+  harness: Harness,
+  conversationId: ConversationId,
+  args: Record<string, unknown>,
+  context: Context,
+  index?: OwnHistoryIndex,
+  archived?: ArchivedEntries,
+): Promise<unknown> => {
+  if (index && !archived) return await index(conversationId, entriesAfterIn(harness, conversationId, context), args, harness);
+  return answerOwnHistory(await threadRows(harness, conversationId, context, archived), args);
+};
+
 export const ownHistoryQuery = async (
   harness: Harness,
   root: ConversationId,

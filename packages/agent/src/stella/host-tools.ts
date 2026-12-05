@@ -42,7 +42,6 @@ export const STELLA_HARNESS_TOOL_NAMES: ReadonlySet<string> = new Set([
   "spawn_agent",
   "send_message",
   "stop_agent",
-  "agent_status",
   "Bash",
   "exec_command",
   "write_stdin",

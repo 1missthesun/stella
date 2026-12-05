@@ -742,6 +742,16 @@ export const piChatsFor = (
           if (!runner?.getStellaSiteAuth()) throw new Error("Not signed in to Stella.");
           return await runner.agentThreads.directory(conversationId, threadIds);
         },
+        history: async (args) => {
+          const runner = session.runnerCell.get();
+          if (!runner?.getStellaSiteAuth()) throw new Error("Sign in to Stella to read threads running elsewhere.");
+          return await runner.agentThreads.history(args);
+        },
+        sessionHistory: async (conversationId, query) => {
+          const runner = session.runnerCell.get();
+          if (!runner?.getStellaSiteAuth()) throw new Error("Sign in to Stella to read another chat's history.");
+          return await runner.agentThreads.sessionHistory(conversationId, query);
+        },
         message: async (args) => {
           const runner = session.runnerCell.get();
           if (!runner?.getStellaSiteAuth()) throw new Error("Sign in to Stella to message agents and sessions in the cloud.");
@@ -1496,7 +1506,7 @@ export const piStopAgent = async (session: OpenSession, hostBus: HostBus.Interfa
 export const piAgentHistory = async (
   session: OpenSession,
   hostBus: HostBus.Interface,
-  request: { conversationId: string; threadId: string; args: Record<string, unknown> },
+  request: { conversationId: string; threadId?: string; args: Record<string, unknown> },
 ): Promise<unknown> =>
   await (await piChatsFor(session, hostBus)).agentHistory(request.conversationId, request.threadId, request.args);
 

@@ -169,7 +169,7 @@ import {
   watchConversationEvents,
   type ConversationEvents,
 } from "../stella/conversation-events.ts";
-import { ownHistoryQuery } from "../stella/own-history.ts";
+import { conversationHistoryQuery } from "../stella/own-history.ts";
 import type { ClaudeCodeEngine, ClaudeCodeStatus } from "../engine/claude-code.ts";
 import { ANTIGRAVITY_CLI_ENGINE_EXTENSION, ANTIGRAVITY_CLI_PROVIDER_ID, CLAUDE_CODE_PROVIDER_ID, engineExtensionChange, onAntigravityCli, onClaudeCode, onCliEngine } from "../engine/selection.ts";
 import { agentLogDeviceHolder, type AgentLogCalls } from "@stella/contracts/backend/agent-logs";
@@ -272,7 +272,7 @@ export const claudeSignInNoteText = (
       `Claude Code on ${where} can't answer since ${new Date(since).toISOString()}: it reports "Not logged in" because ordinary Keychain lookups on that Mac no longer find its Claude login${held.email ? ` (${held.email})` : ""}, although the login is still saved in the login keychain. Usually the login keychain was taken off the Mac's Keychain search list (a command changed it). The sign-in has not ended and nothing was signed out, so don't tell the user to sign in again. Waiting there:`,
       ...held.tasks.map((task) => `- ${task.description} (thread_id: ${task.threadId})`),
       ...(held.reply ? ["- your own reply in this chat"] : []),
-      `They continue by themselves, with their context, once the Keychain finds the login again; they give up after 12 hours. Until then agent_status shows them as waiting for a Claude sign-in, and messages to them wait too.`,
+      `They continue by themselves, with their context, once the Keychain finds the login again; they give up after 12 hours. Until then history.threads() shows them as waiting for a Claude sign-in, and messages to them wait too.`,
       "Only the user can put the login keychain back on the search list (tasks are not allowed to change Keychain settings): in Terminal on that Mac, `security list-keychains -d user` shows the list, and `security list-keychains -d user -s ~/Library/Keychains/login.keychain-db` (plus any other keychains they keep there) restores it. Tell them when they're next around. A task that can't wait can be carried on elsewhere with send_message's destination (the cloud or another computer), or stopped.",
     ].join("\n");
   }
@@ -281,7 +281,7 @@ export const claudeSignInNoteText = (
     `Claude Code on ${where} can't answer since ${new Date(since).toISOString()}: its Claude sign-in${held.email ? ` (${held.email})` : ""} there has ended or was refused, so work there that runs on Claude waits for a sign-in instead of failing. Waiting there:`,
     ...held.tasks.map((task) => `- ${task.description} (thread_id: ${task.threadId})`),
     ...(held.reply ? ["- your own reply in this chat"] : []),
-    `They continue by themselves, with their context, as soon as someone signs in to Claude on ${computer.name} (Settings › AI plans there), or when the login answers again (that computer tries it every few minutes, in case Anthropic refused it by mistake); they give up after 12 hours. Until then agent_status shows them as waiting for a Claude sign-in, and messages to them wait too.`,
+    `They continue by themselves, with their context, as soon as someone signs in to Claude on ${computer.name} (Settings › AI plans there), or when the login answers again (that computer tries it every few minutes, in case Anthropic refused it by mistake); they give up after 12 hours. Until then history.threads() shows them as waiting for a Claude sign-in, and messages to them wait too.`,
     "Only the user can sign in, so tell them when they're next around if it matters to them. A task that can't wait can be carried on elsewhere with send_message's destination (the cloud or another computer), or stopped.",
   ].join("\n");
 };
@@ -358,6 +358,10 @@ export type DesktopChatsOptions = {
     settleMove?(
       args: Omit<AgentThreadCalls["agentThreads.settleMove"]["args"], "ownerGeneration">,
     ): Promise<AgentThreadCalls["agentThreads.settleMove"]["result"]>;
+    /** A thread's log in Stella's cloud, as last synced, answering a history query. */
+    history?(args: AgentLogCalls["agentLogs.history"]["args"]): Promise<AgentLogCalls["agentLogs.history"]["result"]>;
+    /** A chat's journal in Stella's cloud answering a history query, as the model sees it. */
+    sessionHistory?(conversationId: string, query: Record<string, unknown>): Promise<unknown>;
   };
   agentStarted?(agent: {
     conversationId: string;
@@ -446,6 +450,7 @@ type Chat = {
   refreshTools(): void;
   startAgent: OpenStellaHarness["startAgent"];
   agentRecords: OpenStellaHarness["agentRecords"];
+  threadHistory: OpenStellaHarness["threadHistory"];
   messageAgent: OpenStellaHarness["messageAgent"];
   stopAgent: OpenStellaHarness["stopAgent"];
   agentStanding: OpenStellaHarness["agentStanding"];
@@ -1818,6 +1823,10 @@ export function desktopChats(options: DesktopChatsOptions) {
           };
         }
       },
+      ...(cloud?.history ? { history: async ({ threadId, query }) => await cloud.history!({ threadId, query }) } : {}),
+      ...(cloud?.sessionHistory
+        ? { sessionHistory: async ({ conversationId: session, query }) => await cloud.sessionHistory!(session, query) }
+        : {}),
       message: async ({ key, to, text, from, remoteStella, model }) => {
         const id = createHash("sha256").update(`${options.deviceId ?? ""}\0${conversationId}\0${key}`).digest("hex").slice(0, 48);
         const framed = formatAgentMessage(from, text);
@@ -1866,7 +1875,7 @@ export function desktopChats(options: DesktopChatsOptions) {
         return await within(
           cloud.stop({ conversationId, threadId, controlRequestId: `pi-stop:${id}`, ...(requesterThreadId ? { requesterThreadId } : {}) }),
           AGENT_MESSAGE_TIMEOUT_MS,
-          "Stella's cloud did not answer, so the stop may not have reached the agent. Check agent_status.",
+          "Stella's cloud did not answer, so the stop may not have reached the agent. Read history.threads() for it.",
         );
       },
       ...(cloud?.settleMove
@@ -1893,7 +1902,7 @@ export function desktopChats(options: DesktopChatsOptions) {
                   ...(model ? { model } : {}),
                 }),
                 AGENT_MOVE_TIMEOUT_MS,
-                "Stella's cloud did not answer, so the move may not have happened. Check agent_status before trying again.",
+                "Stella's cloud did not answer, so the move may not have happened. Read history.threads() for it before trying again.",
               );
             },
           }
@@ -2171,6 +2180,7 @@ export function desktopChats(options: DesktopChatsOptions) {
           turnLimits,
           startAgent,
           agentRecords,
+          threadHistory,
           messageAgent,
           stopAgent,
           agentStanding,
@@ -2694,6 +2704,7 @@ export function desktopChats(options: DesktopChatsOptions) {
           refreshTools,
           startAgent,
           agentRecords,
+          threadHistory,
           messageAgent,
           stopAgent,
           agentStanding,
@@ -3848,15 +3859,15 @@ export function desktopChats(options: DesktopChatsOptions) {
     }
   };
 
-  const agentHistory = async (conversationId: string, threadId: string, args: Record<string, unknown>): Promise<unknown> => {
+  /** `history` of an agent (`threadId`) or of Stella (none): its own thread, another thread it reaches, or the list of them. */
+  const agentHistory = async (conversationId: string, threadId: string | undefined, args: Record<string, unknown>): Promise<unknown> => {
     const chat = await ready(conversationId);
-    return await ownHistoryQuery(
-      chat.harness,
-      chat.root.id,
+    const index = historyIndex.forStore(fileName(conversationId));
+    return await chat.threadHistory(
       threadId,
       args,
+      async (agentConversationId, query) => await conversationHistoryQuery(chat.harness, agentConversationId, query, context, index),
       context,
-      historyIndex.forStore(fileName(conversationId)),
     );
   };
 

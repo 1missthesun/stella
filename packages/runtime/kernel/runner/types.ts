@@ -225,7 +225,8 @@ export type BackgroundExitTarget = {
 
 export type AgentHistoryQuery = (request: {
   conversationId: string;
-  threadId: string;
+  /** The asking agent; none for the chat's Stella. */
+  threadId?: string;
   args: Record<string, unknown>;
 }) => Promise<unknown>;
 
@@ -368,6 +369,12 @@ export type RunnerPublicApi = {
       conversationId: string,
       threadIds?: string[],
     ) => Promise<AgentThreadCalls["agentThreads.directory"]["result"]>;
+    /** A thread's log in Stella's cloud, as last synced, answering a history query. */
+    history: (
+      args: import("@stella/contracts/backend/agent-logs").AgentLogCalls["agentLogs.history"]["args"],
+    ) => Promise<import("@stella/contracts/backend/agent-logs").AgentLogCalls["agentLogs.history"]["result"]>;
+    /** A chat's journal in Stella's cloud answering a history query, as the model sees it. */
+    sessionHistory: (conversationId: string, query: Record<string, unknown>) => Promise<unknown>;
     message: (
       args: Omit<AgentThreadCalls["agentThreads.message"]["args"], "ownerGeneration">,
     ) => Promise<AgentThreadCalls["agentThreads.message"]["result"]>;

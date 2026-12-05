@@ -30,7 +30,7 @@ export const silentEndReport = (lastMessage: string | undefined): string => {
   return [
     `${SILENT_END_MARK} It stopped with nothing running and sent no message, even after being reminded once.`,
     last ? `Its last words in its own thread were:\n\n${last}` : "It wrote nothing at all.",
-    "Check its work (agent_status, or message it) before relying on this.",
+    "Check its work before relying on this: read its thread (history with its thread_id) or message it.",
   ].join("\n\n");
 };
 

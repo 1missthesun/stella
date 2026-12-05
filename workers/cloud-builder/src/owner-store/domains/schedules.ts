@@ -1479,7 +1479,7 @@ const targetThreadOf = (ctx: OwnerContext, kind: ScheduleKind, threadId: string 
   if (kind === "reminder") bad("A reminder goes to the user as written; a task or watch can target an agent thread.");
   const thread = scheduleTargetThread(ctx.db, wanted);
   if (!thread) {
-    bad(`No agent has the thread_id ${wanted}. agent_status lists the agents you can reach.`);
+    bad(`No agent has the thread_id ${wanted}. history.threads() lists the agents you can reach.`);
   }
   return thread!.thread_id;
 };

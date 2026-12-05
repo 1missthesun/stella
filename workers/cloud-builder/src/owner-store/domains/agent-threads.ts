@@ -51,6 +51,7 @@ import {
   type AgentMessageSender,
 } from "@stella/contracts/agent-directory";
 import { DEVICE_OFFLINE_REASON, deviceOfflineText } from "@stella/contracts/device-offline";
+import { longToolCall, type CurrentToolCall } from "@stella/contracts/long-tool-call";
 import { deviceEngineSignIns, deviceModelRefusal } from "@stella/contracts/execution-context";
 import {
   DEVICE_PRESENCE_RECONNECT_GRACE_MS,
@@ -2003,6 +2004,33 @@ const threadDeviceId = (row: ThreadRow): string | null => {
 
 type DirectoryResult = AgentThreadCalls["agentThreads.directory"]["result"];
 
+/**
+ * A running thread's call that has had no result for longer than any time limit allows, read from its synced log: its
+ * newest record is a tool-calling step with no result after it. Wherever the thread runs, the log is its transcript.
+ */
+const openCallOf = (db: OwnerDbReader, threadId: string, now: number): { longCall?: CurrentToolCall } => {
+  const newest = db.one<{ role: string; payload_json: string; created_at: number; segment: string | null }>(
+    `SELECT role, payload_json, created_at, segment FROM agent_log_records
+      WHERE thread_id = ? AND role <> 'checkpoint' ORDER BY seq DESC LIMIT 1`,
+    threadId,
+  );
+  if (!newest || newest.role !== "assistant" || newest.segment !== null) return {};
+  try {
+    const message = JSON.parse(newest.payload_json) as { content?: unknown; timestamp?: unknown };
+    const call = (Array.isArray(message.content) ? message.content : []).find(
+      (part): part is { type: "toolCall"; name: string } =>
+        !!part && typeof part === "object" && (part as { type?: unknown }).type === "toolCall" &&
+        typeof (part as { name?: unknown }).name === "string",
+    );
+    if (!call) return {};
+    const since = typeof message.timestamp === "number" ? message.timestamp : newest.created_at;
+    const longCall = longToolCall({ tool: call.name, since }, now);
+    return longCall ? { longCall } : {};
+  } catch {
+    return {};
+  }
+};
+
 const agentDirectory = async (
   ctx: OwnerContext,
   args: { conversationId: string; threadIds?: string[] },
@@ -2074,6 +2102,7 @@ const agentDirectory = async (
           ? { pausedBy: "claude-sign-in" as const }
           : {}),
       ...(waitingFor !== undefined ? { waitingFor, ...(wakers ? { wakers } : {}) } : {}),
+      ...(live && status !== "waiting" ? openCallOf(ctx.db, row.thread_id, ctx.now) : {}),
     };
   });
   const sessions = (isSlackConversationId(args.conversationId)
@@ -2561,7 +2590,7 @@ const deliverAgentMessage = async (
   ) {
     throw new RpcError(
       "NOT_FOUND",
-      `No agent or Stella session has the thread_id ${to}. agent_status without a thread_id lists who you can reach.`,
+      `No agent or Stella session has the thread_id ${to}. history.threads() lists who you can reach.`,
       { reason: "message_target_not_found" },
     );
   }
@@ -3323,7 +3352,7 @@ const messageOnComputer = async (ctx: OwnerContext, input: ControlInput, deviceI
     case "not_found":
       throw new RpcError(
         "NOT_FOUND",
-        `${thread.thread_id} is no longer on ${await deviceName(ctx, deviceId)}. agent_status without a thread_id lists who you can reach.`,
+        `${thread.thread_id} is no longer on ${await deviceName(ctx, deviceId)}. history.threads() lists who you can reach.`,
         { reason: "message_target_not_found" },
       );
     case "refused":
@@ -3668,7 +3697,7 @@ const commandResult = async (
 const harnessAgentGone = (threadId: string): RpcError =>
   new RpcError(
     "NOT_FOUND",
-    `${threadId} is no longer held by its conversation's Stella in the cloud. agent_status without a thread_id lists who you can reach.`,
+    `${threadId} is no longer held by its conversation's Stella in the cloud. history.threads() lists who you can reach.`,
     { reason: "message_target_not_found" },
   );
 
@@ -4572,7 +4601,7 @@ const stopAgent = async (ctx: OwnerContext, args: StopArgs): Promise<StopResult>
   if (!thread || (thread.owner_generation !== null && thread.owner_generation !== args.ownerGeneration)) {
     throw new RpcError(
       "NOT_FOUND",
-      `No agent has the thread_id ${requested}. agent_status without a thread_id lists who you can reach.`,
+      `No agent has the thread_id ${requested}. history.threads() lists who you can reach.`,
       { reason: "stop_target_not_found" },
     );
   }

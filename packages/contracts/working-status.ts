@@ -94,14 +94,6 @@ const TOOL_STATUS_BY_NAME: Record<string, readonly string[]> = {
   ],
   spawn_agent: AGENT_WORK_VARIATIONS,
   send_message: AGENT_WORK_VARIATIONS,
-  agent_status: [
-    "Checking on it",
-    "Seeing how it's going",
-    "Peeking at progress",
-    "Checking in",
-    "Taking a look",
-    "Getting a status read",
-  ],
   stop_agent: [
     "Stopping",
     "Calling a halt",

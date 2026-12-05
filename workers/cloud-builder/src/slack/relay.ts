@@ -68,7 +68,6 @@ const NOTE_REPLY_MIN_CHARS = 500;
 const AGENT_TOOLS = new Set([
   "spawn_agent",
   "send_message",
-  "agent_status",
   "stop_agent",
 ]);
 

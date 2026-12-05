@@ -718,20 +718,28 @@ const nodeReplWorkerMain = async (
       return callTool("$describe", { ...options, name });
     },
   );
+  const threadOf = (options: unknown) => {
+    const thread = (options as { thread?: unknown } | null | undefined)?.thread;
+    return typeof thread === "string" && thread.trim() ? { thread: thread.trim() } : {};
+  };
   const history = Object.freeze({
-    search: (text: string, options: Record<string, unknown> = {}) =>
-      callTool("$history", { op: "search", text, options }),
+    search: (text: string, options: Record<string, unknown> = {}) => {
+      const { thread: _thread, ...rest } = options ?? {};
+      return callTool("$history", { op: "search", text, options: rest, ...threadOf(options) });
+    },
     sql: (query: string, params: unknown[] = []) =>
       callTool("$history", { op: "sql", query, params }),
+    threads: () => callTool("$history", { op: "threads" }),
     read: (
       fromSeq: number,
       toSeq: number,
-      options: { raw?: boolean; kinds?: unknown; roles?: unknown; maxChars?: unknown } = {},
+      options: { raw?: boolean; kinds?: unknown; roles?: unknown; maxChars?: unknown; thread?: unknown } = {},
     ) =>
       callTool("$history", {
         op: "read",
         fromSeq,
         toSeq,
+        ...threadOf(options),
         ...(options?.raw === true ? { raw: true } : {}),
         ...(options?.kinds !== undefined ? { kinds: options.kinds } : {}),
         ...(options?.roles !== undefined ? { roles: options.roles } : {}),

@@ -143,6 +143,8 @@ export type CloudHistoryClient = Readonly<{
   search(text: string, options: unknown): Promise<unknown>;
   sql(query: string, params: readonly SqlStorageValue[]): unknown;
   read(fromSeq: number, toSeq: number): Promise<unknown>;
+  /** A query beyond this chat: `op: "threads"`, or a search or read with `thread`. */
+  thread?(args: Record<string, unknown>): Promise<unknown>;
 }>;
 
 export type CloudCodeExecute = (
@@ -473,12 +475,28 @@ const historyIntrinsic =
     if (!client) {
       throw new Error("history is unavailable in this session.");
     }
+    const threadOf = (options: unknown): string | undefined => {
+      const thread = asRecord(options).thread;
+      return typeof thread === "string" && thread.trim() ? thread.trim() : undefined;
+    };
+    const elsewhere = async (query: Record<string, unknown>) => {
+      if (!client.thread) throw new Error("Other threads' history is unavailable in this session.");
+      return await client.thread(query);
+    };
     switch (request.method) {
-      case "search":
+      case "threads":
+        return await elsewhere({ op: "threads" });
+      case "search": {
         if (typeof args[0] !== "string" || !args[0].trim()) {
           throw new Error("history.search requires the text to look for.");
         }
+        const thread = threadOf(args[1]);
+        if (thread) {
+          const { thread: _thread, ...options } = asRecord(args[1]);
+          return await elsewhere({ op: "search", text: args[0], options, thread });
+        }
         return await client.search(args[0], args[1] ?? {});
+      }
       case "sql":
         if (typeof args[0] !== "string" || !args[0].trim()) {
           throw new Error("history.sql requires a non-empty query string.");
@@ -494,7 +512,10 @@ const historyIntrinsic =
         {
           const options = asRecord(args[2]);
           const view = options.raw === true ? undefined : historyReadOptions(options);
-          const rows = await client.read(args[0] as number, args[1] as number);
+          const thread = threadOf(options);
+          const rows = thread
+            ? await elsewhere({ op: "read", fromSeq: args[0], toSeq: args[1], thread })
+            : await client.read(args[0] as number, args[1] as number);
           return view ? historyReadView(rows, view) : rows;
         }
       default:

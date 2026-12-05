@@ -288,7 +288,13 @@ export const createToolHost = ({
       args: Record<string, unknown>,
       context: ToolContext,
     ): Promise<unknown> => {
-      if (context.agentType && context.agentType !== AGENT_IDS.ORCHESTRATOR) {
+      // A task's own thread, and every thread beyond Stella's own chat (`history.threads()`, `{ thread }`), are read
+      // through the agent harness, which knows who the caller reaches and where each thread runs.
+      if (
+        (context.agentType && context.agentType !== AGENT_IDS.ORCHESTRATOR) ||
+        args.op === "threads" ||
+        (typeof args.thread === "string" && args.thread.trim())
+      ) {
         if (!agentHistoryQuery)
           throw new Error("Your history is unavailable in this session.");
         return await agentHistoryQuery(args, context);

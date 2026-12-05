@@ -44,17 +44,6 @@ export const cloudSpawnAgentTool: ToolMetadata = {
   },
 };
 
-export const cloudAgentStatusTool: ToolMetadata = {
-  name: "agent_status",
-  description:
-    "Read-only; for when you need to know how your helpers' work is going or a failure's detail. Without thread_id: everyone you can reach, one line each (thread_id · status · where · last active — name): the agents you started, your teammates and other sessions. With thread_id: its status, where it runs and who started it. An agent's full report arrives on its own, as a new message after your turn ends.",
-  parameters: {
-    type: "object",
-    properties: { thread_id: { type: "string", description: "Optional: the agent to inspect." } },
-    additionalProperties: false,
-  },
-};
-
 export const cloudStopAgentTool: ToolMetadata = {
   name: "stop_agent",
   description:
@@ -67,7 +56,7 @@ export const cloudStopAgentTool: ToolMetadata = {
   },
 };
 
-export const cloudAgentHelperTools: readonly ToolMetadata[] = [cloudSpawnAgentTool, cloudAgentStatusTool, cloudStopAgentTool];
+export const cloudAgentHelperTools: readonly ToolMetadata[] = [cloudSpawnAgentTool, cloudStopAgentTool];
 
 /** Runs one helper tool call of this task's cell through its turn broker; its conversation's Stella carries it out. */
 export const runCloudAgentHelper = async (
@@ -84,7 +73,7 @@ export const runCloudAgentHelper = async (
     return {
       error:
         name === "spawn_agent"
-          ? `Stella's cloud didn't answer (${response?.status ?? "no response"}), so the agent may or may not have started. Check agent_status before starting it again.`
+          ? `Stella's cloud didn't answer (${response?.status ?? "no response"}), so the agent may or may not have started. Look for it in history.threads() before starting it again.`
           : `Stella's cloud didn't answer (${response?.status ?? "no response"}). Try again.`,
     };
   }

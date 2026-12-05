@@ -13,7 +13,8 @@ import {
   type AgentLogCheckpointPayload,
   type AgentLogRecord,
 } from "@stella/contracts/backend/agent-logs";
-import { array, literal, number, object, optional, string } from "../args.js";
+import { answerOwnHistory, historyReadFromEnd, historyReadRange, withoutThinking, type OwnHistoryRow } from "@stella/contracts/history-search";
+import { array, json, literal, number, object, optional, string } from "../args.js";
 import { RpcError } from "../errors.js";
 import { enforceOwnerRateLimit } from "../rate-limit.js";
 import type { OwnerContext, OwnerDb, OwnerDbReader, OwnerDomain, OwnerJobs } from "../registry.js";
@@ -606,6 +607,81 @@ const read = async (ctx: OwnerContext, args: ReadArgs): Promise<AgentLogCalls["a
   };
 };
 
+/** Records a history query reads at most, so one search of a very long thread stays bounded. */
+const HISTORY_RECORDS_MAX = 20_000;
+
+const historyRow = (record: AgentLogRecord): OwnHistoryRow | undefined => {
+  if (record.role === "checkpoint") return undefined;
+  let payload: unknown;
+  try {
+    payload = JSON.parse(record.payloadJson);
+  } catch {
+    return undefined;
+  }
+  if (!payload || typeof payload !== "object") return undefined;
+  const at = (payload as { timestamp?: unknown }).timestamp;
+  return {
+    seq: record.seq,
+    kind: "message",
+    turnId: `log:${record.seq}`,
+    createdAtMs: typeof at === "number" && Number.isFinite(at) ? at : record.createdAt,
+    role: record.role,
+    payload: withoutThinking(payload),
+  };
+};
+
+/** A history query over one thread's log as last synced, whichever computer or cloud host writes it. */
+const threadHistory = async (
+  ctx: OwnerContext,
+  args: AgentLogCalls["agentLogs.history"]["args"],
+): Promise<AgentLogCalls["agentLogs.history"]["result"]> => {
+  const held = readHolder(ctx.db, args.threadId);
+  const back = historyReadFromEnd(args.query);
+  const newest = back
+    ? ctx.db
+        .all<{ seq: number }>(
+          "SELECT seq FROM agent_log_records WHERE thread_id = ? AND role <> 'checkpoint' ORDER BY seq DESC LIMIT ?",
+          args.threadId,
+          back,
+        )
+        .map((row) => row.seq)
+    : [];
+  const query = historyReadRange(args.query, newest);
+  // A read loads only its range; a search loads the thread, newest records first when it is very long.
+  const reading = query.op === "read" && typeof query.fromSeq === "number" && typeof query.toSeq === "number";
+  const total = ctx.db.one<{ n: number }>("SELECT COUNT(*) AS n FROM agent_log_records WHERE thread_id = ?", args.threadId)?.n ?? 0;
+  let after = reading
+    ? Math.max(0, (query.fromSeq as number) - 1)
+    : total > HISTORY_RECORDS_MAX
+      ? (ctx.db.one<{ seq: number }>(
+          "SELECT seq FROM agent_log_records WHERE thread_id = ? ORDER BY seq DESC LIMIT 1 OFFSET ?",
+          args.threadId,
+          HISTORY_RECORDS_MAX,
+        )?.seq ?? 0)
+      : 0;
+  const rows: OwnHistoryRow[] = [];
+  for (;;) {
+    const page = await read(ctx, { threadId: args.threadId, afterSeq: after });
+    for (const record of page.records) {
+      if (reading && record.seq > (query.toSeq as number)) break;
+      const row = historyRow(record);
+      if (row) rows.push(row);
+    }
+    const last = page.records.at(-1)?.seq;
+    if (page.complete || last === undefined || (reading && last >= (query.toSeq as number))) break;
+    after = last;
+  }
+  const syncedAt = ctx.db.one<{ at: number | null }>(
+    "SELECT MAX(created_at) AS at FROM agent_log_records WHERE thread_id = ?",
+    args.threadId,
+  )?.at;
+  return {
+    result: answerOwnHistory(rows, query),
+    ...(held ? { holder: held.holder } : {}),
+    ...(typeof syncedAt === "number" ? { syncedAt } : {}),
+  };
+};
+
 export const deleteConversationAgentLogs = (db: OwnerDb, jobs: OwnerJobs, conversationId: string): void => {
   const threads = db
     .all<{ thread_id: string }>("SELECT thread_id FROM agent_log_holders WHERE conversation_id = ?", conversationId)
@@ -666,6 +742,18 @@ export const AGENT_LOGS_CWD_HOLDER_MIGRATION = {
   statements: ["ALTER TABLE agent_log_holders ADD COLUMN cwd_holder TEXT"],
 };
 
+const historyParser = object({
+  threadId: threadIdArg,
+  query: json({ maxBytes: 16 * 1024 }),
+});
+
+const parseHistory = (raw: unknown): AgentLogCalls["agentLogs.history"]["args"] => {
+  const args = historyParser(raw);
+  const query = args.query;
+  if (!query || typeof query !== "object" || Array.isArray(query)) throw new RpcError("BAD_REQUEST", "query must be an object.");
+  return { threadId: args.threadId, query: query as Record<string, unknown> };
+};
+
 export const agentLogsDomain = {
   name: "agent-logs",
   migrations: [
@@ -711,10 +799,16 @@ export const agentLogsDomain = {
       parse: readParser,
       handler: read,
     },
+    "agentLogs.history": {
+      scope: "owner",
+      parse: parseHistory,
+      handler: threadHistory,
+    },
   },
   internal: {
     "agentLogs.cloudAppend": cloudAppend,
     "agentLogs.cloudRead": (ctx, raw) => read(ctx, readParser(raw)),
+    "agentLogs.cloudHistory": (ctx, raw) => threadHistory(ctx, parseHistory(raw)),
   },
   purge: async (ctx) => {
     ctx.db.run("DELETE FROM agent_log_records");

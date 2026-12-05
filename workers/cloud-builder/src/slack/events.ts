@@ -27,6 +27,7 @@ import {
   type CachedSlackMessage,
   loadInstallation,
   loadThread,
+  reviseCachedMessage,
   revokeInstallation,
   saveThread,
   saveUser,
@@ -70,6 +71,8 @@ type SlackEvent = {
   channel?: string;
   channel_type?: string;
   files?: SlackFile[];
+  deleted_ts?: string;
+  message?: SlackEvent;
   tab?: string;
   tokens?: { bot?: string[] };
 };
@@ -330,6 +333,25 @@ const handleMessage = async (
   event: SlackEvent,
 ): Promise<void> => {
   const { subtype } = event;
+  if (subtype === "message_changed" || subtype === "message_deleted") {
+    const edited = subtype === "message_changed" ? event.message : undefined;
+    const target = edited?.ts ?? event.deleted_ts;
+    // Stella's own replies are never cached, and she edits them as she streams.
+    if (event.channel && target && edited?.user !== install.botUserId) {
+      await reviseCachedMessage(
+        env,
+        install.teamId,
+        event.channel,
+        target,
+        edited ? { text: edited.text ?? "", files: toCached(edited, false).files } : null,
+      ).catch((error: unknown) =>
+        log("slack_cache_revise_failed", {
+          message: error instanceof Error ? error.message : String(error),
+        }),
+      );
+    }
+    return;
+  }
   if (subtype && subtype !== "file_share" && subtype !== "thread_broadcast")
     return;
   const channelId = event.channel;

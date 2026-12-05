@@ -109,7 +109,8 @@ export const openInList = (files: readonly ListedFile[], index: number): void =>
   }
   // Set before it opens, so the viewer's first frame already has its neighbours.
   const expected = viewerIdFor(opening.payload);
-  setBrowse(expected && ids.has(expected) && items.length > 1 ? { items, ids } : null);
+  // A list of one (a search that found one file) is kept too: it gives the viewer no neighbours.
+  setBrowse(expected && ids.has(expected) ? { items, ids } : null);
   const opened = openDisplayPayloadTab(opening.payload);
   // The ids are worked out the way the viewer makes them; should one ever differ, the viewer keeps its own neighbours.
   if (browse && opened !== expected) setBrowse(null);

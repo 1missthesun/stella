@@ -16,7 +16,7 @@ import {
 import {
   DEVICE_PRESENCE_CLOSE,
   DEVICE_PRESENCE_PROTOCOL_VERSION,
-  DEVICE_PRESENCE_RECONNECT_GRACE_MS,
+  DEVICE_PRESENCE_RESTART_GRACE_MS,
   DEVICE_PRESENCE_STALE_AFTER_MS,
   type AgentStopDeviceReceipt,
   type DevicePresenceDeviceFrame,
@@ -44,6 +44,7 @@ import {
   verifyDevicePresenceProof,
   parseAvailability,
   type PresenceRow,
+  presenceGraceEndsAt,
   presenceState,
 } from "./presence.js";
 import { log, trustedOwnerCaller } from "./support.js";
@@ -70,7 +71,7 @@ export abstract class OwnerGateDeviceSockets extends OwnerGateBase {
       .exec<PresenceRow>(
         `SELECT device_id, presence_session_id, connection_id, connected, ready,
                 chat_slots, agent_slots, capabilities, antigravity_models, protocol_version, last_seen_at,
-                updated_at
+                updated_at, restarting_until
            FROM device_presence`,
       )
       .toArray()) {
@@ -82,11 +83,10 @@ export abstract class OwnerGateDeviceSockets extends OwnerGateBase {
 
   /** Earliest reconnect-grace deadline across recently disconnected devices, or null if none. */
   protected earliestReconnectGrace(now: number): number | null {
-    const cutoff = now - DEVICE_PRESENCE_RECONNECT_GRACE_MS;
     let earliest: number | null = null;
     for (const entry of this.loadPresenceCache().values()) {
-      if (entry.connected || entry.droppedAt === undefined || entry.droppedAt <= cutoff) continue;
-      const at = entry.droppedAt + DEVICE_PRESENCE_RECONNECT_GRACE_MS;
+      const at = presenceGraceEndsAt(entry);
+      if (at === undefined || at <= now) continue;
       if (earliest === null || at < earliest) earliest = at;
     }
     return earliest;
@@ -593,8 +593,8 @@ export abstract class OwnerGateDeviceSockets extends OwnerGateBase {
       `INSERT INTO device_presence (
          device_id, presence_session_id, connection_id, connected, ready,
          chat_slots, agent_slots, capabilities, antigravity_models,
-         protocol_version, last_seen_at, updated_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         protocol_version, last_seen_at, updated_at, restarting_until
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
        ON CONFLICT(device_id) DO UPDATE SET
          presence_session_id = excluded.presence_session_id,
          connection_id = excluded.connection_id,
@@ -606,7 +606,8 @@ export abstract class OwnerGateDeviceSockets extends OwnerGateBase {
          antigravity_models = excluded.antigravity_models,
          protocol_version = excluded.protocol_version,
          last_seen_at = excluded.last_seen_at,
-         updated_at = excluded.updated_at`,
+         updated_at = excluded.updated_at,
+         restarting_until = NULL`,
       attachment.deviceId,
       attachment.presenceSessionId ?? "",
       attachment.connectionId,
@@ -649,20 +650,33 @@ export abstract class OwnerGateDeviceSockets extends OwnerGateBase {
     socket: WebSocket,
     attachment: PresenceAttachment,
     now: number,
+    how: { restarting?: boolean; code?: number } = {},
   ): Promise<void> {
     const seen = Math.min(now, this.lastSeenAt(socket, attachment));
+    // A computer that said it is restarting (an update) stays online as updating for a bounded time, not 20 s.
+    const restartingUntil = how.restarting ? now + DEVICE_PRESENCE_RESTART_GRACE_MS : null;
     const updated = this.ctx.storage.sql
       .exec<{ connection_id: string }>(
         `UPDATE device_presence
-           SET connected = 0, ready = 0, updated_at = ?, last_seen_at = MAX(last_seen_at, ?)
+           SET connected = 0, ready = 0, updated_at = ?, last_seen_at = MAX(last_seen_at, ?), restarting_until = ?
          WHERE connected = 1 AND device_id = ? AND connection_id = ?
          RETURNING connection_id`,
         now,
         seen,
+        restartingUntil,
         attachment.deviceId,
         attachment.connectionId,
       )
       .toArray();
+    log("info", "device_presence_dropped", {
+      deviceId: attachment.deviceId,
+      connectionId: attachment.connectionId,
+      ...(how.code !== undefined ? { code: how.code } : {}),
+      restarting: how.restarting === true,
+      ...(restartingUntil !== null ? { graceMs: DEVICE_PRESENCE_RESTART_GRACE_MS } : {}),
+      sinceSeenMs: now - seen,
+      current: updated.length > 0,
+    });
     if (updated.length === 0) return;
     if (this.presenceCache !== null) {
       const cached = this.presenceCache.get(attachment.deviceId);
@@ -673,6 +687,7 @@ export abstract class OwnerGateDeviceSockets extends OwnerGateBase {
           ready: false,
           lastSeenAt: Math.max(cached.lastSeenAt, seen),
           droppedAt: now,
+          ...(restartingUntil !== null ? { restartingUntil } : {}),
         });
       }
     }
@@ -688,8 +703,8 @@ export abstract class OwnerGateDeviceSockets extends OwnerGateBase {
     this.graceSweptAt = now;
     let ended = false;
     for (const entry of this.loadPresenceCache().values()) {
-      if (entry.connected || entry.droppedAt === undefined) continue;
-      const endedAt = entry.droppedAt + DEVICE_PRESENCE_RECONNECT_GRACE_MS;
+      const endedAt = presenceGraceEndsAt(entry);
+      if (endedAt === undefined) continue;
       if (endedAt > since && endedAt <= now) {
         ended = true;
         break;

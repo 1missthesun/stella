@@ -1717,6 +1717,7 @@ export abstract class OrchestratorPi extends OrchestratorCloudAgents {
     if (current?.epoch !== prior?.epoch || (current && prior && !samePiBrainHost(current, prior))) {
       return fenced(current, "moved_while_checking");
     }
+    if (from?.reconnecting) return fenced(prior, "holder_reconnecting");
     const away = from !== undefined && (from.gone === true || from.refusal !== undefined);
     if (!piBrainFailoverAllowed(prior, prior?.host === "device" ? { away } : undefined, this.current === null)) {
       return fenced(prior, prior?.host === "cloud" ? "cloud_picked" : "holder_picked");
@@ -1749,15 +1750,15 @@ export abstract class OrchestratorPi extends OrchestratorCloudAgents {
     const prior = (await this.ctx.storage.get<PiBrainRecord>(PI_BRAIN_KEY)) ?? null;
     if (prior?.epoch !== seen?.epoch || (prior && seen && !samePiBrainHost(prior, seen))) return prior;
     if (prior?.host !== "device" && this.current !== null) return prior;
-    // The computer it would leave came back (a new connection) while the caller looked for another: it stays there,
-    // and the caller decides again from that.
-    if (from && from.gone !== true && from.refusal === undefined) {
+    // The computer it would leave came back (a new connection) while the caller looked for another, or is only
+    // reconnecting (restarting for an update) within its grace: it stays there, and the caller decides again from that.
+    if (from && from.gone !== true && (from.refusal === undefined || from.reconnecting)) {
       log("info", "pi_brain_failover_fenced", {
         conversationId: this.conversationId(),
         claimant: claimant.deviceId,
         seenEpoch: seen?.epoch ?? null,
         epoch: prior?.epoch ?? null,
-        reason: "holder_back",
+        reason: from.reconnecting ? "holder_reconnecting" : "holder_back",
       });
       return prior;
     }
@@ -1861,16 +1862,22 @@ export abstract class OrchestratorPi extends OrchestratorCloudAgents {
     return await this.failOverPiBrainFrom(ownerId, record ?? null, fallbackHost(fallback));
   }
 
+  /** Where the chat's computer stands. `reconnecting`: its connection dropped moments ago (or it is restarting for an
+   * update) and it is still within its grace, so it is not away yet: the chat stays and work for it waits; whoever
+   * asks decides again once the grace is over (it is then offline, `gone`). */
   protected async piBrainHolderState(
     ownerId: string,
     deviceId: string,
-  ): Promise<{ refusal?: string; seenAt?: number; gone?: true; connectionId?: string }> {
+  ): Promise<{ refusal?: string; seenAt?: number; gone?: true; connectionId?: string; reconnecting?: "updating" | "dropped" }> {
     const listed = await this.ownerGate(ownerId)
       .devices()
       .catch(() => undefined);
     if (!listed) return { refusal: "the devices list could not be read" };
     const device = listed.devices.find((entry) => entry.deviceId === deviceId);
     if (!device) return { refusal: "not connected", gone: true };
+    if (device.online && device.reconnecting && device.remoteExecution === "enabled") {
+      return { reconnecting: device.updating ? "updating" : "dropped", seenAt: Date.now() };
+    }
     const { deviceRefusal } = await import("@stella/agent/stella/execution");
     const refusal = deviceRefusal(device, device.label?.trim() || deviceId);
     if (!device.online) return { refusal: refusal ?? "offline", gone: true };

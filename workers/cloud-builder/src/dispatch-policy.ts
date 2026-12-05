@@ -150,6 +150,8 @@ export type DevicePresenceState = {
   lastSeenAt: number;
   /** When its connection was marked gone (only while not connected). */
   droppedAt?: number;
+  /** It closed saying it was restarting: it counts as online (updating) until then (only while not connected). */
+  restartingUntil?: number;
 };
 
 export type DeviceRegistration = {

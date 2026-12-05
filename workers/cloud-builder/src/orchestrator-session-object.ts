@@ -232,6 +232,7 @@ export class OrchestratorSessionObject extends OrchestratorTurnStart {
         target: target.kind,
         ...(target.kind === "device" ? { deviceId: target.deviceId, epoch: target.epoch } : {}),
         takenOver: claim.takenOver,
+        ...(holder.reconnecting ? { holderReconnecting: holder.reconnecting } : {}),
       });
       return json(target);
     }

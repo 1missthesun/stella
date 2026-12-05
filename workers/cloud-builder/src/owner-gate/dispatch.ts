@@ -57,7 +57,7 @@ import {
   PRESENCE_STALE_BUCKET_MS,
   PRESENCE_STALE_WATCH_INTERVAL_MS,
 } from "./constants.js";
-import { presenceStanding, type PresenceAttachment } from "./presence.js";
+import { presenceGraceEndsAt, presenceStanding, type PresenceAttachment } from "./presence.js";
 import {
   OwnerGateSnapshotError,
   log,
@@ -446,7 +446,8 @@ export abstract class OwnerGateDispatch extends OwnerGateDeviceSockets {
       if (!online || ceiling <= now) return null;
       return { until: Math.min(ceiling, now + DISPATCH_OFFER_WINDOW_MS), busy: true };
     }
-    const until = row.created_at + DISPATCH_RECONNECT_GRACE_MS;
+    // A computer that said it is restarting for an update gets until its restart grace ends.
+    const until = Math.max(row.created_at + DISPATCH_RECONNECT_GRACE_MS, presenceGraceEndsAt(presence) ?? 0);
     if (until <= now) return null;
     return { until, busy: false };
   }

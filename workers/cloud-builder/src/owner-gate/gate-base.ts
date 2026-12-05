@@ -495,6 +495,18 @@ export abstract class OwnerGateBase extends DurableObject<OwnerGateEnv> {
         "INSERT INTO gate_schema_state (id, version) VALUES (1, 3) ON CONFLICT (id) DO UPDATE SET version = excluded.version",
       );
     }
+    if (currentVersion < 4) {
+      // Until when a computer that closed its presence saying it was restarting still counts as online (updating).
+      const presenceColumns = sql
+        .exec<{ name: string }>("PRAGMA table_info(device_presence)")
+        .toArray();
+      if (!presenceColumns.some((column) => column.name === "restarting_until")) {
+        sql.exec("ALTER TABLE device_presence ADD COLUMN restarting_until INTEGER");
+      }
+      sql.exec(
+        "INSERT INTO gate_schema_state (id, version) VALUES (1, 4) ON CONFLICT (id) DO UPDATE SET version = excluded.version",
+      );
+    }
     this.schemaReady = true;
     const schemaMs = Math.round(performance.now() - startedAt);
     if (schemaMs >= 50) {

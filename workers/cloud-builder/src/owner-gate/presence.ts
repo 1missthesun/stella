@@ -2,6 +2,7 @@ import { antigravityReportedOf } from "@stella/contracts/engine-model-catalog";
 import {
   DEVICE_PRESENCE_PROOF_PREFIX,
   DEVICE_PRESENCE_RECONNECT_GRACE_MS,
+  DEVICE_PRESENCE_RESTART_GRACE_MS,
   type DeviceAvailability,
   type DeviceDestination,
   knownExecutionCapabilities,
@@ -131,6 +132,7 @@ export type PresenceRow = {
   protocol_version: number;
   last_seen_at: number;
   updated_at?: number;
+  restarting_until?: number | null;
 };
 
 export const presenceState = (row: PresenceRow): DevicePresenceState => ({
@@ -148,7 +150,31 @@ export const presenceState = (row: PresenceRow): DevicePresenceState => ({
   ...(row.connected !== 1 && typeof row.updated_at === "number"
     ? { droppedAt: row.updated_at }
     : {}),
+  ...(row.connected !== 1 && typeof row.restarting_until === "number"
+    ? { restartingUntil: Math.min(row.restarting_until, (row.updated_at ?? 0) + DEVICE_PRESENCE_RESTART_GRACE_MS) }
+    : {}),
 });
+
+/**
+ * When a dropped computer stops counting as online: DEVICE_PRESENCE_RECONNECT_GRACE_MS after the drop, or later when it
+ * closed saying it was restarting (`restartingUntil`, bounded by DEVICE_PRESENCE_RESTART_GRACE_MS). Undefined while
+ * connected or never seen to drop.
+ */
+export const presenceGraceEndsAt = (
+  presence: Pick<DevicePresenceState, "connected" | "droppedAt" | "restartingUntil"> | undefined,
+): number | undefined => {
+  if (!presence || presence.connected || presence.droppedAt === undefined) return undefined;
+  return Math.max(presence.droppedAt + DEVICE_PRESENCE_RECONNECT_GRACE_MS, presence.restartingUntil ?? 0);
+};
+
+/** Dropped, still within its grace, and it said it was restarting (an update): shown as updating, not offline. */
+export const presenceUpdating = (
+  presence: Pick<DevicePresenceState, "connected" | "droppedAt" | "restartingUntil"> | undefined,
+  now: number,
+): boolean =>
+  presenceStanding(presence, now) === "reconnecting" &&
+  presence?.restartingUntil !== undefined &&
+  presence.restartingUntil > now;
 
 export type PresenceStanding = "online" | "reconnecting" | "offline";
 
@@ -156,18 +182,17 @@ export type PresenceStanding = "online" | "reconnecting" | "offline";
  * The one rule for whether a computer counts as there, shared by the device list, the gate and every refusal.
  * Connected is online: a socket that goes silent is dropped by the gate's alarm, which marks it disconnected.
  * A dropped connection stays online as `reconnecting` for DEVICE_PRESENCE_RECONNECT_GRACE_MS, since a computer
- * redials within seconds after a blip or restart; past that it is offline.
+ * redials within seconds after a blip or restart, or until `restartingUntil` when it said it was restarting for an
+ * update (`presenceGraceEndsAt`); past that it is offline.
  */
 export const presenceStanding = (
-  presence: Pick<DevicePresenceState, "connected" | "droppedAt"> | undefined,
+  presence: Pick<DevicePresenceState, "connected" | "droppedAt" | "restartingUntil"> | undefined,
   now: number,
 ): PresenceStanding => {
   if (!presence) return "offline";
   if (presence.connected) return "online";
-  return presence.droppedAt !== undefined &&
-    presence.droppedAt + DEVICE_PRESENCE_RECONNECT_GRACE_MS > now
-    ? "reconnecting"
-    : "offline";
+  const endsAt = presenceGraceEndsAt(presence);
+  return endsAt !== undefined && endsAt > now ? "reconnecting" : "offline";
 };
 
 export const deviceDestination = (
@@ -191,6 +216,7 @@ export const deviceDestination = (
     ...(device.selectedAt ? { selectedAt: device.selectedAt } : {}),
     online,
     ...(standing === "reconnecting" ? { reconnecting: true as const } : {}),
+    ...(standing === "reconnecting" && presenceUpdating(presence, now) ? { updating: true as const } : {}),
     ...(presence
       ? {
           ...(connected ? { presenceConnectionId: presence.connectionId } : {}),

@@ -151,6 +151,7 @@ import {
   DISPATCH_ACCEPTED_LEASE_MS,
   DISPATCH_OFFER_WINDOW_MS,
   DISPATCH_RECONNECT_GRACE_MS,
+  DEVICE_PRESENCE_RESTART_CLOSE_CODE,
   DISPATCH_PAYLOAD_TTL_MS,
   type DispatchError,
   type DispatchState,
@@ -256,6 +257,7 @@ import {
   type PresenceAttachment,
   presenceTag,
   deviceDestination,
+  presenceGraceEndsAt,
 } from "./owner-gate/presence.js";
 import {
   withTimeout,
@@ -2608,7 +2610,11 @@ export class OwnerGate extends OwnerGateCloudDispatch {
     }
     const attachment = this.attachment(socket);
     if (attachment?.phase === "connected") {
-      await this.markDisconnected(socket, attachment, now);
+      // The computer said it is restarting (an update): it stays online as updating, bounded, rather than offline.
+      await this.markDisconnected(socket, attachment, now, {
+        code,
+        restarting: code === DEVICE_PRESENCE_RESTART_CLOSE_CODE,
+      });
     }
     if (attachment) {
       this.deviceRequestRelay().onDeviceGone(attachment.deviceId, socket);
@@ -2921,11 +2927,9 @@ export class OwnerGate extends OwnerGateCloudDispatch {
         fallbackReason = failingOver
           ? `${FAILOVER_REASON_PREFIX}selected-device-unavailable`
           : decision.reason;
-        offerDeadlineAt =
-          now +
-          (awaitsReconnect
-            ? DISPATCH_RECONNECT_GRACE_MS
-            : DISPATCH_OFFER_WINDOW_MS);
+        offerDeadlineAt = awaitsReconnect
+          ? Math.max(now + DISPATCH_RECONNECT_GRACE_MS, presenceGraceEndsAt(candidates[0]) ?? 0)
+          : now + DISPATCH_OFFER_WINDOW_MS;
       } else if (decision.onNoEligibleComputer === "cloud") {
         state = "cloud_committed";
         placement = "cloud";

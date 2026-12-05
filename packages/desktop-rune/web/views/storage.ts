@@ -45,6 +45,19 @@ const read = async (key: string): Promise<Record<string, unknown>> => {
   return isMap(value) ? value : {};
 };
 
+/** A read that failed is tried again on a fresh connection (a browser can drop IndexedDB's connection). */
+async function readAgain(key: string): Promise<Record<string, unknown>> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await read(key);
+    } catch (error) {
+      if (attempt >= 2) throw error;
+      opened = null;
+      await new Promise((resolve) => setTimeout(resolve, 150 * (attempt + 1)));
+    }
+  }
+}
+
 async function write(key: string, values: unknown, store = STORE): Promise<void> {
   const database = await db();
   return new Promise((resolve, reject) => {
@@ -77,12 +90,28 @@ export function browserStorage(viewKey: string): ViewStorage {
   let values: Record<string, unknown> | null = null;
   let loading: Promise<Record<string, unknown>> | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
+  // Once a read failed the view started without its saved data, so what it changes is never
+  // written over the record (that would drop every key it couldn't see) until the page reloads.
+  let unreadable: string | null = null;
+  const problems = new Set<(message: string) => void>();
   const load = (): Promise<Record<string, unknown>> => {
     if (values) return Promise.resolve(values);
-    loading ??= read(viewKey)
-      .catch(() => ({}))
-      .then((read) => (values ??= read));
+    loading ??= readAgain(viewKey).then(
+      (read) => (values ??= read),
+      (error: unknown) => {
+        loading = null;
+        if (!unreadable) {
+          unreadable = "its saved data couldn't be read in this browser; reload the page to try again";
+          for (const listener of problems) listener(`This view's saved data couldn't be read in this browser (${error instanceof Error ? error.message : String(error)}). Changes aren't kept until the page is reloaded.`);
+        }
+        throw error;
+      },
+    );
     return loading;
+  };
+  const loadToChange = async (): Promise<Record<string, unknown>> => {
+    if (unreadable) throw new Error(unreadable);
+    return await load();
   };
   const flush = () => {
     if (timer) return;
@@ -95,17 +124,17 @@ export function browserStorage(viewKey: string): ViewStorage {
   return {
     load: async () => ({ ...(await load()) }),
     set: async (key, value) => {
-      (await load())[key] = value;
+      (await loadToChange())[key] = value;
       flush();
       changed(key, value);
     },
     remove: async (key) => {
-      delete (await load())[key];
+      delete (await loadToChange())[key];
       flush();
       changed(key, null);
     },
     clear: async () => {
-      const keys = Object.keys(await load());
+      const keys = Object.keys(await loadToChange());
       values = {};
       flush();
       for (const key of keys) changed(key, null);
@@ -124,6 +153,12 @@ export function browserStorage(viewKey: string): ViewStorage {
       set.add(heard);
       return () => {
         set.delete(heard);
+      };
+    },
+    onProblem: (listener) => {
+      problems.add(listener);
+      return () => {
+        problems.delete(listener);
       };
     },
   };

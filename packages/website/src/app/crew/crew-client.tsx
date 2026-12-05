@@ -572,6 +572,26 @@ const draftFrom = (w: SlackWorkspace): Draft => ({
   targets: Object.fromEntries(targetsOf(w).map((target) => [target.key, targetDraftFrom(target)])),
 });
 
+// A fresh workspace from the server replaces every field the person hasn't changed since `before`, so a
+// stale copy of something changed elsewhere (notes Stella saved from Slack) isn't sent back as an edit.
+const carryEdits = <T extends object>(before: T, current: T, fresh: T): T => {
+  const out = { ...fresh };
+  for (const key of Object.keys(fresh) as Array<keyof T>) {
+    if (JSON.stringify(current[key]) !== JSON.stringify(before[key])) out[key] = current[key];
+  }
+  return out;
+};
+
+const carryDraft = (before: Draft, current: Draft, fresh: Draft): Draft => {
+  const targets: Record<string, TargetDraft> = {};
+  for (const [key, freshTarget] of Object.entries(fresh.targets)) {
+    const mine = current.targets[key];
+    const base = before.targets[key];
+    targets[key] = !mine ? freshTarget : base ? carryEdits(base, mine, freshTarget) : mine;
+  }
+  return { ...carryEdits({ ...before, targets: {} }, { ...current, targets: {} }, { ...fresh, targets: {} }), targets };
+};
+
 const environmentDiff = (
   e: SlackWorkspaceEnvironment | null,
   d: TargetDraft,
@@ -955,15 +975,11 @@ function WorkspaceSettings({
 
   const rebase = useCallback(
     (next: SlackWorkspace) => {
+      const before = draftFrom(workspace);
       onUpdated(next);
-      setDraft((current) => {
-        const fresh = draftFrom(next);
-        const kept: Record<string, TargetDraft> = {};
-        for (const key of Object.keys(fresh.targets)) kept[key] = current.targets[key] ?? fresh.targets[key]!;
-        return { ...current, targets: kept };
-      });
+      setDraft((current) => carryDraft(before, current, draftFrom(next)));
     },
-    [onUpdated],
+    [onUpdated, workspace],
   );
 
   const models = options.models[draft.engine] ?? [];
@@ -988,6 +1004,7 @@ function WorkspaceSettings({
     if (!dirty || invalid || saving) return;
     setSaving(true);
     setSaveError(null);
+    const before = draftFrom(workspace);
     let latest: SlackWorkspace | null = null;
     const saved = new Set<string>();
     try {
@@ -1008,16 +1025,16 @@ function WorkspaceSettings({
         onUpdated(next);
         setDraft((current) => {
           const fresh = draftFrom(next);
+          const merged = carryDraft(before, current, fresh);
           if (saved.has(NO_REPO)) {
             for (const field of ["engine", "model", "effort", "slackCommands", "rules", "memory"] as const) {
-              (current as Record<string, unknown>)[field] = fresh[field];
+              (merged as Record<string, unknown>)[field] = fresh[field];
             }
           }
-          const nextTargets: Record<string, TargetDraft> = {};
           for (const key of Object.keys(fresh.targets)) {
-            nextTargets[key] = saved.has(key) ? fresh.targets[key]! : (current.targets[key] ?? fresh.targets[key]!);
+            if (saved.has(key)) merged.targets[key] = fresh.targets[key]!;
           }
-          return { ...current, targets: nextTargets };
+          return merged;
         });
       }
       setSaving(false);

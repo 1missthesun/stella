@@ -3506,7 +3506,8 @@
         "between": "{from}–{to}，{every}",
         "betweenOnDays": "{days} {from}–{to}，{every}",
         "monthly": "每月 {days} 日 {time}",
-        "yearly": "每年 {dates} {time}"
+        "yearly": "每年 {dates} {time}",
+        "inZone": "{when}（{zone}）"
       },
       "group": {
         "count": {

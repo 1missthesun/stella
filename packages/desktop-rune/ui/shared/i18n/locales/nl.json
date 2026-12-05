@@ -3529,7 +3529,8 @@
         "between": "{every} van {from} tot {to}",
         "betweenOnDays": "{every} van {from} tot {to}, {days}",
         "monthly": "Elke maand op dag {days} om {time}",
-        "yearly": "Elk jaar op {dates} om {time}"
+        "yearly": "Elk jaar op {dates} om {time}",
+        "inZone": "{when} ({zone})"
       },
       "group": {
         "count": {

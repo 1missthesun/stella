@@ -3529,7 +3529,8 @@
         "between": "{every} klo {from}–{to}",
         "betweenOnDays": "{every} klo {from}–{to}, {days}",
         "monthly": "Joka kuukausi päivänä {days} klo {time}",
-        "yearly": "Joka vuosi {dates} klo {time}"
+        "yearly": "Joka vuosi {dates} klo {time}",
+        "inZone": "{when} ({zone})"
       },
       "group": {
         "count": {

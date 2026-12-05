@@ -3506,7 +3506,8 @@
         "between": "{from}〜{to}の間、{every}",
         "betweenOnDays": "{days}の{from}〜{to}の間、{every}",
         "monthly": "毎月{days}日 {time}",
-        "yearly": "毎年{dates} {time}"
+        "yearly": "毎年{dates} {time}",
+        "inZone": "{when}（{zone}）"
       },
       "group": {
         "count": {

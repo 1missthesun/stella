@@ -3529,7 +3529,8 @@
         "between": "{every}, {from}–{to} arası",
         "betweenOnDays": "{every}, {from}–{to} arası, {days}",
         "monthly": "Her ayın {days}. günü saat {time}",
-        "yearly": "Her yıl {dates} saat {time}"
+        "yearly": "Her yıl {dates} saat {time}",
+        "inZone": "{when} ({zone})"
       },
       "group": {
         "count": {

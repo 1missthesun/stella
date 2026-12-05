@@ -3550,7 +3550,8 @@
         "between": "{every} de la {from} la {to}",
         "betweenOnDays": "{every} de la {from} la {to}, {days}",
         "monthly": "În fiecare lună, în ziua {days}, la {time}",
-        "yearly": "În fiecare an, pe {dates}, la {time}"
+        "yearly": "În fiecare an, pe {dates}, la {time}",
+        "inZone": "{when} ({zone})"
       },
       "group": {
         "count": {

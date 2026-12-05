@@ -3571,7 +3571,8 @@
         "between": "{every} od {from} do {to}",
         "betweenOnDays": "{every} od {from} do {to}, {days}",
         "monthly": "Každý měsíc v den {days} v {time}",
-        "yearly": "Každý rok {dates} v {time}"
+        "yearly": "Každý rok {dates} v {time}",
+        "inZone": "{when} ({zone})"
       },
       "group": {
         "count": {

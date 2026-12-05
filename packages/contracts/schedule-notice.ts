@@ -7,7 +7,13 @@ import {
   type ScheduleEventSource,
 } from "./schedule-triggers.js";
 
-export type ScheduleTiming =
+/**
+ * A schedule's timing, in the viewer's clock unless `zone` is set: a cron schedule whose runs can't all be said in the
+ * viewer's clock (its zone moves its clocks on other dates) is said in its own zone, named.
+ */
+export type ScheduleTiming = ScheduleTimingWords & { zone?: string };
+
+type ScheduleTimingWords =
   | { kind: "today" | "tomorrow"; time: string }
   | { kind: "weekday"; day: number; time: string }
   | { kind: "date"; atMs: number; time: string }
@@ -186,14 +192,34 @@ const weekdaySpan = (locale: string, days: readonly number[]): string => {
   return [0, 1, 2, 3, 4, 5, 6].filter((day) => set.has(day)).map((day) => weekdayName(locale, day, "short")).join(", ");
 };
 
+/** The most days each month (0–11) has, February's 29th included (2024 is a leap year). */
+const MONTH_MAX_DAYS = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31] as const;
+
 const monthDate = (locale: string, month: number, day: number): string => {
+  const fallback = `${["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][month] ?? ""} ${day}`;
+  // A date its month never has stays as written, not rolled into the next month (February 31 is not March 2).
+  if (!Number.isInteger(day) || day < 1 || day > (MONTH_MAX_DAYS[month] ?? 0)) return fallback;
   try {
     return new Intl.DateTimeFormat(locale, { month: "long", day: "numeric", timeZone: "UTC" }).format(
       new Date(Date.UTC(2024, month, day, 12)),
     );
   } catch {
-    return `${["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][month] ?? ""} ${day}`;
+    return fallback;
   }
+};
+
+const UTC_NAMES = new Set(["UTC", "ETC/UTC", "ETC/UCT", "UCT", "GMT", "ETC/GMT", "ETC/GMT0", "GMT0", "ETC/ZULU", "ZULU", "Z", "ETC/UNIVERSAL", "UNIVERSAL"]);
+
+/** A zone's everyday name in the app's language (Eastern Time, heure : Royaume-Uni); UTC as UTC; else its id. */
+const zoneName = (locale: string, zone: string): string => {
+  if (UTC_NAMES.has(zone.toUpperCase())) return "UTC";
+  try {
+    const name = new Intl.DateTimeFormat(locale, { timeZone: zone, timeZoneName: "longGeneric" })
+      .formatToParts(new Date())
+      .find((part) => part.type === "timeZoneName")?.value;
+    if (name) return name;
+  } catch {}
+  return zone.split("/").pop()?.replace(/_/g, " ") || zone;
 };
 
 const KEY = "schedule.notice.when";
@@ -201,6 +227,14 @@ const KEY = "schedule.notice.when";
 const intervalKey = (unit: "minutes" | "hours" | "days"): string =>
   `${KEY}.${unit === "minutes" ? "everyMinutes" : unit === "hours" ? "everyHours" : "everyDays"}`;
 export const scheduleTimingText = (
+  timing: ScheduleTiming,
+  i18n: { t: Translate; tPlural: TranslatePlural; locale: string },
+): string => {
+  const words = timingWords(timing, i18n);
+  return timing.zone ? i18n.t(`${KEY}.inZone`, { when: words, zone: zoneName(i18n.locale, timing.zone) }) : words;
+};
+
+const timingWords = (
   timing: ScheduleTiming,
   i18n: { t: Translate; tPlural: TranslatePlural; locale: string },
 ): string => {

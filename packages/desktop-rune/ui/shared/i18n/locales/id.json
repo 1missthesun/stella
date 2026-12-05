@@ -3506,7 +3506,8 @@
         "between": "{every} dari {from} sampai {to}",
         "betweenOnDays": "{every} dari {from} sampai {to}, {days}",
         "monthly": "Setiap bulan pada tanggal {days} pukul {time}",
-        "yearly": "Setiap tahun pada {dates} pukul {time}"
+        "yearly": "Setiap tahun pada {dates} pukul {time}",
+        "inZone": "{when} ({zone})"
       },
       "group": {
         "count": {

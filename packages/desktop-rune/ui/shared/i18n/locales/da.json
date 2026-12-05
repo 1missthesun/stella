@@ -3529,7 +3529,8 @@
         "between": "{every} fra {from} til {to}",
         "betweenOnDays": "{every} fra {from} til {to}, {days}",
         "monthly": "Hver måned på dag {days} kl. {time}",
-        "yearly": "Hvert år den {dates} kl. {time}"
+        "yearly": "Hvert år den {dates} kl. {time}",
+        "inZone": "{when} ({zone})"
       },
       "group": {
         "count": {

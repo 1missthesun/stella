@@ -3769,6 +3769,8 @@ export class NodeReplKernelRegistry {
   private readonly runningCellByOwner = new Map<string, string>();
   private readonly nativeUseEpochs = new Map<string, number>();
   private readonly sessionIdsByAgent = new Map<string, Set<string>>();
+  /** The task each kernel owner belongs to (kept apart from `sessionIdsByAgent`, which a run's end clears). */
+  private readonly agentOfOwner = new Map<string, string>();
   /** Per owner whose runtime closed by itself (idle) or with its task: told with the next runtime's first cell. */
   private readonly closedNotices = new Map<string, string>();
   private cancelCellCleanup?: () => void;
@@ -4314,6 +4316,7 @@ export class NodeReplKernelRegistry {
       const ids = this.sessionIdsByAgent.get(context.agentId) ?? new Set();
       ids.add(id);
       this.sessionIdsByAgent.set(context.agentId, ids);
+      this.agentOfOwner.set(id, context.agentId);
     }
     const deviceControl =
       context.agentType !== AGENT_IDS.ORCHESTRATOR &&
@@ -4728,6 +4731,11 @@ export class NodeReplKernelRegistry {
    */
   async endAgent(agentId: string): Promise<number> {
     const owners = new Set(this.sessionIdsByAgent.get(agentId) ?? []);
+    for (const [owner, agent] of this.agentOfOwner) {
+      if (agent !== agentId) continue;
+      owners.add(owner);
+      this.agentOfOwner.delete(owner);
+    }
     this.sessionIdsByAgent.delete(agentId);
     const targets: Array<[string, NodeReplKernel]> = [];
     for (const [id, kernel] of this.kernels) if (owners.has(id)) targets.push([id, kernel]);

@@ -64,16 +64,16 @@ const grantWindowsDir = async (dirPath: string) => {
   noteWindowsGrant(grant.resolved, exitCode);
 };
 
-const scheduleWindowsDirGrant = (dirPath: string, existed: boolean) => {
+const scheduleWindowsDirGrant = (dirPath: string) => {
   const grant = windowsDirGrant(dirPath);
   if (!grant) return;
   pendingWindowsDirs.add(grant.resolved);
-  const timer = setTimeout(() => {
+  queueMicrotask(() => {
     const child = spawn("icacls", grant.args, { stdio: "ignore", windowsHide: true });
+    child.unref?.();
     child.on("close", (code) => noteWindowsGrant(grant.resolved, code));
     child.on("error", () => noteWindowsGrant(grant.resolved, null));
-  }, existed ? 2500 : 250);
-  timer.unref?.();
+  });
 };
 
 const isWindowsDirAccessibleSync = (dirPath: string): boolean => {
@@ -94,12 +94,11 @@ const grantWindowsDirSyncNow = (dirPath: string) => {
 };
 
 export const ensurePrivateDir = async (dirPath: string) => {
-  const existed = IS_WINDOWS ? fs.existsSync(dirPath) : false;
-  await fsPromises.mkdir(dirPath, { recursive: true, mode: PRIVATE_DIR_MODE });
+    await fsPromises.mkdir(dirPath, { recursive: true, mode: PRIVATE_DIR_MODE });
   await restrictMode(dirPath, PRIVATE_DIR_MODE);
   if (IS_WINDOWS) {
     if (isWindowsDirAccessibleSync(dirPath)) {
-      scheduleWindowsDirGrant(dirPath, existed);
+      scheduleWindowsDirGrant(dirPath);
     } else {
       await grantWindowsDir(dirPath);
     }
@@ -107,12 +106,11 @@ export const ensurePrivateDir = async (dirPath: string) => {
 };
 
 export const ensurePrivateDirSync = (dirPath: string) => {
-  const existed = IS_WINDOWS ? fs.existsSync(dirPath) : false;
-  fs.mkdirSync(dirPath, { recursive: true, mode: PRIVATE_DIR_MODE });
+    fs.mkdirSync(dirPath, { recursive: true, mode: PRIVATE_DIR_MODE });
   restrictModeSync(dirPath, PRIVATE_DIR_MODE);
   if (IS_WINDOWS) {
     if (isWindowsDirAccessibleSync(dirPath)) {
-      scheduleWindowsDirGrant(dirPath, existed);
+      scheduleWindowsDirGrant(dirPath);
     } else {
       grantWindowsDirSyncNow(dirPath);
     }

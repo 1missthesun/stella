@@ -4,6 +4,7 @@ import { useT } from "@/shared/i18n";
 import { Icon, Icons, useRetainedSurfaceActive } from "../../../kit";
 import { alpha, look, radius, useTokens } from "../../../theme";
 import { systemFontFamily } from "../../../theme/system-font";
+import { usePlayableAudio } from "./playable-audio";
 
 const PLAYING_POLL_MS = 33;
 const IDLE_POLL_MS = 250;
@@ -381,6 +382,11 @@ export function AudioPlayer({ id, src, onError, title, autoplay, loop, muted: st
   const [hover, setHover] = useState(false);
   const [scrubbing, setScrubbing] = useState(false);
   const trackW = useRef(0);
+  // Null while the copy Linux plays is being made (playable-audio.ts): play pressed meanwhile starts it once it is here.
+  const playable = usePlayableAudio(src);
+  const [playWhenReady, setPlayWhenReady] = useState(false);
+  const press = playable === null ? () => setPlayWhenReady((was) => !was) : toggle;
+  const playing = clock.playing || (playable === null && playWhenReady);
   const progress = clock.duration > 0 ? Math.min(1, clock.current / clock.duration) : 0;
   const remaining = Math.max(0, clock.duration - clock.current);
   const lifted = hover || scrubbing;
@@ -395,13 +401,15 @@ export function AudioPlayer({ id, src, onError, title, autoplay, loop, muted: st
       radius={16}
       fill={alpha(tk.c.foreground, 0.04)}
       keys={PLAYER_KEYS}
-      onKey={({ key }: KeyEvent) => playerKey(key, { clock, toggle, seekTo, seekBy, volume })}
+      onKey={({ key }: KeyEvent) => playerKey(key, { clock, toggle: press, seekTo, seekBy, volume })}
     >
-      <audio id={id} src={src} {...(referrer ? { referrer } : {})} absolute={{ left: 0, top: 0 }} w={1} h={1} inert muted={volume.muted} volume={volume.volume} {...(autoplay ? { autoplay: true } : {})} {...(loop ? { loopMedia: true } : {})} />
+      {playable !== null ? (
+        <audio key={playable} id={id} src={playable} {...(referrer ? { referrer } : {})} absolute={{ left: 0, top: 0 }} w={1} h={1} inert muted={volume.muted} volume={volume.volume} {...(autoplay || playWhenReady ? { autoplay: true } : {})} {...(loop ? { loopMedia: true } : {})} />
+      ) : null}
       <box
         role="button"
         focusable
-        label={clock.playing ? t("shell.audioPlayer.pause") : t("shell.audioPlayer.play")}
+        label={playing ? t("shell.audioPlayer.pause") : t("shell.audioPlayer.play")}
         shrink={false}
         w={42}
         h={42}
@@ -411,9 +419,9 @@ export function AudioPlayer({ id, src, onError, title, autoplay, loop, muted: st
         hoverFill={alpha(tk.c.foreground, 0.14)}
         pressScale={0.93}
         motion={EASE}
-        onPress={toggle}
+        onPress={press}
       >
-        {clock.playing ? <Icon icon={Icons.stella.Pause} size={17} color={tk.c.textStrong} /> : <icon svg={PLAY_FILLED} view={24} size={17} color={tk.c.textStrong} />}
+        {playing ? <Icon icon={Icons.stella.Pause} size={17} color={tk.c.textStrong} /> : <icon svg={PLAY_FILLED} view={24} size={17} color={tk.c.textStrong} />}
       </box>
       <col grow={1} minW={0} gap={9}>
         {title ? (

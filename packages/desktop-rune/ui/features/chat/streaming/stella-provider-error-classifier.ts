@@ -246,6 +246,7 @@ const contextLimitMatchers = [
 const timeoutMatchers = [
   'timed out',
   'timeout',
+  'etimedout',
   'deadline exceeded',
   'did not produce activity',
 ] as const
@@ -263,7 +264,24 @@ const networkMatchers = [
   'premature close',
   'econnrefused',
   'econnreset',
+  'econnaborted',
+  'enetunreach',
+  'enetdown',
+  'ehostunreach',
+  // A failed DNS lookup, in Node's and Bun's codes and the operating systems' words.
   'enotfound',
+  'eai_again',
+  'eai_fail',
+  'eai_noname',
+  'getaddrinfo',
+  'temporary failure in name resolution',
+  'name or service not known',
+  'nodename nor servname provided',
+  'no such host is known',
+  'could not resolve host',
+  "couldn't resolve host",
+  // The Anthropic and OpenAI SDKs' words for a request that got no answer.
+  'connection error',
   // Bun's fetch, which Stella's runtime runs on.
   'unable to connect. is the computer able to access the url',
   'the socket connection was closed unexpectedly',
@@ -521,6 +539,20 @@ export const classifyStellaProviderError = (
   if (includesAny(normalized, rateLimitMatchers) || statusCode === 429) {
     return { kind: 'rate-limit', message }
   }
+  // A request that got no answer (a failed DNS lookup, a refused or dropped
+  // connection, a timeout) is named by that, ahead of the loose words below
+  // ("api key", "forbidden", "unknown model", …) its text can also carry. A
+  // 4xx status means a server did answer, so those keep the order below.
+  const answeredWithRefusal =
+    statusCode !== null && statusCode >= 400 && statusCode < 500 && statusCode !== 408
+  if (!answeredWithRefusal) {
+    if (includesAny(normalized, timeoutMatchers) || statusCode === 504) {
+      return { kind: 'timeout', message }
+    }
+    if (includesAny(normalized, networkMatchers)) {
+      return { kind: 'network', message }
+    }
+  }
   if (includesAny(normalized, authMatchers)) {
     return { kind: 'account-auth', message }
   }
@@ -607,6 +639,16 @@ const TURN_ERROR_CAUSE_CODES = [
   'subscription_sharing_user_unavailable',
   'chatpass_v2_scope_not_authorized',
   'chatpass_v2_invalid_authorization_context',
+  // A request that got no answer, ahead of the codes and words its text can
+  // also carry ('api key', 'not configured', …): no answer is the cause.
+  'econnreset',
+  'econnrefused',
+  'econnaborted',
+  'enetunreach',
+  'ehostunreach',
+  'enotfound',
+  'etimedout',
+  'eai_again',
   'token_expired',
   'token_revoked',
   'no api key for provider',
@@ -648,11 +690,6 @@ const TURN_ERROR_CAUSE_CODES = [
   'not_found_error',
   'server_error',
   'api_error',
-  'econnreset',
-  'econnrefused',
-  'enotfound',
-  'etimedout',
-  'eai_again',
   'enametoolong',
   'e2big',
   'enoent',
@@ -835,3 +872,18 @@ export const turnErrorCause = (
       'unknown'
   return `${source}:${status ?? 'none'}:${causeToken(code)}`
 }
+
+/**
+ * The cause of a turn a Claude plan held instead of answering, counted from the
+ * engine's own status rather than a failure's text: paused by the plan's usage
+ * limit, or waiting for Claude Code to be signed in (or for its keychain).
+ */
+export const heldTurnCause = (
+  state: 'usage-limit' | 'login-required',
+  detail?: 'keychain',
+): string =>
+  state === 'usage-limit'
+    ? 'claude_code:none:usage_limit_paused'
+    : detail === 'keychain'
+      ? 'claude_code:none:keychain_unreachable'
+      : 'claude_code:none:login_required'

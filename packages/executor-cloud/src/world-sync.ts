@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { lstat, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { Readable } from "node:stream";
 import { setTimeout as delay } from "node:timers/promises";
@@ -18,6 +18,7 @@ import {
   validateRelativePath,
   WORLD_ENTRY_LIMIT,
   WORLD_FILE_LIMIT_BYTES,
+  type WorldApplyResult,
   type WorldIndex,
   type WorldIndexEntry,
   type WorldLocalIdentity,
@@ -632,20 +633,52 @@ const fetchBlobInto = async (
   }
 };
 
+/**
+ * An index entry for a path a pull left as the workspace holds it: the save's entry, with an identity no file has, so
+ * the next listing reads the file again and the save sends what the workspace holds.
+ */
+const keptEntry = (entry: WorldIndexEntry): WorldIndexEntry =>
+  entry.kind === "file" ? { ...entry, ino: -1, ctimeMs: -1 } : entry;
+
+const parseApplyResult = (value: unknown): WorldApplyResult => {
+  const row = value as { applied?: unknown; kept?: unknown; identities?: unknown } | null;
+  if (!row || !Array.isArray(row.kept) || !row.identities || typeof row.identities !== "object") {
+    throw new Error("World apply result is invalid.");
+  }
+  const identities: WorldApplyResult["identities"] = {};
+  for (const [entryPath, raw] of Object.entries(row.identities as Record<string, unknown>)) {
+    const identity = localIdentity((raw ?? {}) as Record<string, unknown>);
+    if (identity.ino !== undefined && identity.ctimeMs !== undefined) {
+      identities[validateRelativePath(entryPath)] = { ino: identity.ino, ctimeMs: identity.ctimeMs };
+    }
+  }
+  return {
+    applied: Number(row.applied) || 0,
+    kept: row.kept.filter((entry): entry is string => typeof entry === "string").map(validateRelativePath),
+    identities,
+  };
+};
+
+/**
+ * Applies a delta pull. Each change carries what the path held at the last sync, and the tree helper changes the path
+ * only while it still holds that, so a file a running tool (or one whose save failed) changed since is never
+ * replaced or deleted; it stays for the next save to send, over the pulled version.
+ */
 const applyChanges = async (
   root: string,
   access: WorldSyncAccess,
   received: WorldChanges,
   base: WorldIndex,
-): Promise<void> => {
+): Promise<string[]> => {
   const operations: WorldTreeOperation[] = [];
   const next: WorldIndex = { ...base };
   for (const deleted of received.deleted
     .filter((entry) => isSyncedPath(entry))
     .sort((left, right) => right.length - left.length)) {
-    if (!next[deleted]) continue;
+    const expect = base[deleted];
+    if (!expect) continue;
     delete next[deleted];
-    operations.push({ op: "delete", path: deleted });
+    operations.push({ op: "delete", path: deleted, expect });
   }
   const entries = received.entries.filter(
     ({ path: entryPath, ...entry }) =>
@@ -655,10 +688,11 @@ const applyChanges = async (
     .filter((entry) => entry.kind === "dir")
     .sort((left, right) => left.path.length - right.path.length);
   for (const entry of directories) {
-    operations.push({ op: "dir", path: entry.path, mode: entry.mode & 0o7777 });
+    operations.push({ op: "dir", path: entry.path, mode: entry.mode & 0o7777, expect: base[entry.path] ?? null });
   }
   for (const entry of entries) {
     if (entry.kind === "dir") continue;
+    const expect = base[entry.path] ?? null;
     if (entry.kind === "file" && entry.sha256) {
       operations.push({
         op: "file",
@@ -667,6 +701,7 @@ const applyChanges = async (
         mtime: entry.mtime,
         size: entry.size,
         sha256: entry.sha256,
+        expect,
       });
     } else if (entry.kind === "symlink" && entry.target !== undefined) {
       operations.push({
@@ -674,6 +709,7 @@ const applyChanges = async (
         path: entry.path,
         target: entry.target,
         mtime: entry.mtime,
+        expect,
       });
     } else {
       throw new Error(`World change is incomplete: ${entry.path}`);
@@ -682,8 +718,9 @@ const applyChanges = async (
   for (const entry of [...directories].reverse()) {
     operations.push({ op: "times", path: entry.path, mtime: entry.mtime });
   }
+  let result: WorldApplyResult = { applied: 0, kept: [], identities: {} };
   if (operations.length > 0) {
-    await withWorldTree(root, async (tree) => {
+    result = await withWorldTree(root, async (tree) => {
       await sendToWorldTree(tree, "Q", Buffer.from(JSON.stringify({ op: "apply" })));
       for (const operation of operations) {
         await sendDataToWorldTree(tree, `${JSON.stringify(operation)}\n`);
@@ -692,21 +729,19 @@ const applyChanges = async (
         }
       }
       await sendToWorldTree(tree, "Z");
-      await worldTreeResult(tree);
+      return parseApplyResult(await worldTreeResult(tree));
     });
   }
+  const kept = new Set(result.kept);
   for (const { path: entryPath, ...entry } of entries) {
-    next[entryPath] = entry;
     // A file this pull installed is the one its sum names: its identity now, so a rewrite before the next scan that
     // keeps its size and time is still seen (world-tree.ts WorldLocalIdentity).
-    if (entry.kind !== "file") continue;
-    const installed = await lstat(path.join(root, entryPath)).catch(() => null);
-    if (installed?.isFile() && installed.size === entry.size && Math.trunc(installed.mtimeMs) === entry.mtime) {
-      next[entryPath] = { ...entry, ino: installed.ino, ctimeMs: installed.ctimeMs };
-    }
+    const identity = result.identities[entryPath];
+    next[entryPath] = kept.has(entryPath) ? keptEntry(entry) : { ...entry, ...(identity ?? {}) };
   }
   for (const key of Object.keys(base)) delete base[key];
   Object.assign(base, next);
+  return result.kept;
 };
 
 /** A tar entry's size field: octal, or base-256 when its first byte has the high bit (the store's files past 8 GiB). */
@@ -757,9 +792,11 @@ class TarEndWatch {
 }
 
 /**
- * Replaces the workspace with the whole save. The marker and the listing of the tree being replaced go before the tree
- * is touched: a restore cut off partway leaves neither, so no save, tool call or base takes the partial tree for the
- * old one (its next save would delete every file the restore had not reached yet), and the next pull restores again.
+ * Replaces the workspace with the whole save, for a workspace with no sync of this save to merge around (its last
+ * restore never finished, or it holds another task's save or a spare's bare core). The marker and the listing of the
+ * tree being replaced go before the tree is touched: a restore cut off partway leaves neither, so no save, tool call or
+ * base takes the partial tree for the old one (its next save would delete every file the restore had not reached
+ * yet), and the next pull restores again.
  */
 const restoreWorldExport = async (
   root: string,
@@ -795,6 +832,56 @@ const restoreWorldExport = async (
   });
   const marker = { manifestId, revision, ...(view !== undefined ? { view } : {}) };
   await baseFromExport(root, await restoredNodeModules(root));
+  await writeWorldMarker(root, marker);
+  return marker;
+};
+
+/**
+ * Brings a workspace that fell behind the world's change log up to the whole save without emptying it: the tree helper
+ * reads the archive to its end before touching the tree, then changes only the paths that still hold what the last
+ * sync left there (`base`). Files a running tool, or a save that failed, changed since stay as they are and go out
+ * with the next save. An archive cut off partway changes nothing, and the marker and listing stay for the next pull.
+ */
+const resyncWorldExport = async (
+  root: string,
+  access: WorldSyncAccess,
+  base: WorldIndex,
+): Promise<WorldMarker> => {
+  const response = await fetch(routeUrl(access, "export"), {
+    headers: headers(access),
+  });
+  if (!response.ok || !response.body) {
+    throw new Error(`World export failed with HTTP ${response.status}.`);
+  }
+  const manifestId = response.headers.get("x-stella-world-manifest") ?? "";
+  const revision = parseRevision(
+    Number(response.headers.get("x-stella-world-revision")),
+  );
+  if (!manifestId) throw new Error("World export manifest is invalid.");
+  const view = worldCapabilityView(access.capability);
+  const merged = (await withWorldTree(root, async (tree) => {
+    await sendToWorldTree(tree, "Q", Buffer.from(JSON.stringify({ op: "merge", base })));
+    for await (const chunk of response.body as unknown as AsyncIterable<Uint8Array>) {
+      await sendDataToWorldTree(tree, chunk);
+    }
+    await sendToWorldTree(tree, "Z");
+    return await worldTreeResult(tree);
+  })) as { index?: unknown; kept?: unknown } | null;
+  if (!merged || !Array.isArray(merged.kept)) throw new Error("World merge result is invalid.");
+  const index = parseIndexEntries(merged.index);
+  const kept = merged.kept.filter((entry): entry is string => typeof entry === "string");
+  for (const entryPath of kept) {
+    const entry = index[entryPath];
+    if (entry) index[entryPath] = keptEntry(entry);
+  }
+  if (kept.length > 0) {
+    console.error(JSON.stringify({ event: "world_resync_kept_local", count: kept.length, paths: kept.slice(0, 20) }));
+  }
+  const state = statePaths(root);
+  // The save's own listing replaces both: a lost save either landed (and is in it) or is sent again from the tree.
+  await Promise.all([state.pendingPush, state.deferredIndex].map((file) => rm(file, { force: true })));
+  await writeIndex(root, index);
+  const marker = { manifestId, revision, ...(view !== undefined ? { view } : {}) };
   await writeWorldMarker(root, marker);
   return marker;
 };
@@ -905,9 +992,13 @@ export const pullWorldProjection = async (args: {
     const base = await establishedBase(args.root);
     for (;;) {
       const changes = await getChanges(args.access, marker.revision);
-      if (changes.resync) return await restoreWorldExport(args.root, args.access);
+      // Behind the change log's floor: the whole save, merged around what the workspace changed since its last sync.
+      if (changes.resync) return await resyncWorldExport(args.root, args.access, base);
       if (changes.revision <= marker.revision) return marker;
-      await applyChanges(args.root, args.access, changes, base);
+      const kept = await applyChanges(args.root, args.access, changes, base);
+      if (kept.length > 0) {
+        console.error(JSON.stringify({ event: "world_pull_kept_local", count: kept.length, paths: kept.slice(0, 20) }));
+      }
       marker = { ...marker, revision: changes.revision };
       await writeIndex(args.root, base);
       await writeWorldMarker(args.root, marker);

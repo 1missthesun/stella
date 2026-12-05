@@ -23,6 +23,7 @@ import {
   createComputerAgentCloudRecords,
 } from "./runner/computer-agent-cloud-records.js";
 import { createClaudeSessionSync } from "./runner/claude-session-sync.js";
+import { resolveJwtOwnerScope } from "@stella/node-shared/shared/jwt-owner-scope.js";
 import {
   claudeSessionSyncSink,
   setClaudeSessionSyncSink,
@@ -258,8 +259,8 @@ export const createStellaHostRunner = (
     leaseSuperseded: (conversationId, epoch) =>
       context.brainLeases.superseded(conversationId, epoch),
     getAuthToken: () => context.state.authToken?.trim() || null,
-    getBackend: () => {
-      const client = context.backend.client();
+    getBackend: (ownerScope) => {
+      const client = context.backend.fencedClient(ownerScope, resolveJwtOwnerScope);
       if (!client) return null;
       return {
         append: async (args) => await client.call("claudeSessions.append", args),

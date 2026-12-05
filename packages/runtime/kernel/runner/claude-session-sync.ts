@@ -21,6 +21,7 @@ import {
   type ClaudeSessionSyncTag,
 } from "@stella/contracts/backend/claude-sessions";
 import { createRuntimeLogger } from "../debug.js";
+import { ACCOUNT_FENCE_REASON } from "./backend-session.js";
 import {
   claudeCliCanResume,
   claudeCliVersion,
@@ -175,11 +176,23 @@ class ClaudeSessionSyncRepo {
     return statement;
   }
 
-  noteCheckpoint(
-    checkpoint: ClaudeSessionCheckpoint,
-    ownerScope: string,
-    now: number,
-  ): void {
+  /** An account other than `ownerScope` that already owns this thread's sessions on this computer, if any. */
+  otherThreadOwner(threadId: string, ownerScope: string): string | null {
+    const row = this.statement(
+        `SELECT owner_scope AS ownerScope FROM claude_session_sync_sessions
+          WHERE thread_id = ? AND owner_scope <> ?
+          LIMIT 1`,
+      )
+      .get(threadId, ownerScope) as { ownerScope: string } | undefined;
+    return row?.ownerScope ?? null;
+  }
+
+  /**
+   * Records a checkpoint under the account whose turn wrote it. A thread belongs to the account that first
+   * checkpointed it on this computer, for good: another account's checkpoint of it is refused (false), never relabeled.
+   */
+  noteCheckpoint(checkpoint: ClaudeSessionCheckpoint, now: number): boolean {
+    if (this.otherThreadOwner(checkpoint.threadId, checkpoint.ownerScope) !== null) return false;
     this.statement(
         `INSERT INTO claude_session_sync_sessions (
            thread_id, session_id, conversation_id, engine, config_dir, cwd,
@@ -205,7 +218,8 @@ class ClaudeSessionSyncRepo {
              WHEN claude_session_sync_sessions.attempts = 0
              THEN MIN(claude_session_sync_sessions.next_attempt_at, excluded.next_attempt_at)
              ELSE claude_session_sync_sessions.next_attempt_at END,
-           updated_at = excluded.updated_at`,
+           updated_at = excluded.updated_at
+         WHERE claude_session_sync_sessions.owner_scope = excluded.owner_scope`,
       )
       .run(
         checkpoint.threadId,
@@ -214,7 +228,7 @@ class ClaudeSessionSyncRepo {
         checkpoint.engine,
         checkpoint.configDir,
         checkpoint.cwd,
-        ownerScope,
+        checkpoint.ownerScope,
         checkpoint.journalCursor ?? null,
         checkpoint.journalSeq ?? null,
         checkpoint.leaseEpoch ?? null,
@@ -222,17 +236,16 @@ class ClaudeSessionSyncRepo {
         now,
         now,
       );
+    return true;
   }
 
-  /** Many checkpoints in one transaction: one WAL commit for every task's latest line. */
-  noteCheckpoints(
-    batch: ReadonlyArray<{ checkpoint: ClaudeSessionCheckpoint; ownerScope: string }>,
-    now: number,
-  ): void {
+  /** Many checkpoints in one transaction: one WAL commit for every task's latest line. Returns the refused ones. */
+  noteCheckpoints(batch: ReadonlyArray<ClaudeSessionCheckpoint>, now: number): ClaudeSessionCheckpoint[] {
     this.db.exec("BEGIN IMMEDIATE");
     try {
-      for (const { checkpoint, ownerScope } of batch) this.noteCheckpoint(checkpoint, ownerScope, now);
+      const refused = batch.filter((checkpoint) => !this.noteCheckpoint(checkpoint, now));
       this.db.exec("COMMIT");
+      return refused;
     } catch (error) {
       try {
         this.db.exec("ROLLBACK");
@@ -426,7 +439,8 @@ class ClaudeSessionSyncRepo {
            attempts = 0,
            last_error = NULL,
            next_attempt_at = excluded.next_attempt_at,
-           updated_at = excluded.updated_at`,
+           updated_at = excluded.updated_at
+         WHERE claude_session_sync_sessions.owner_scope = excluded.owner_scope`,
       )
       .run(
         manifest.threadId,
@@ -535,6 +549,9 @@ const isDivergence = (error: unknown): boolean =>
   (error instanceof BackendRequestError &&
     error.reason === CLAUDE_SESSION_CONFLICT_REASON);
 
+const isAccountFenced = (error: unknown): boolean =>
+  error instanceof BackendRequestError && error.reason === ACCOUNT_FENCE_REASON;
+
 const isStaleLease = (error: unknown): boolean =>
   error instanceof BackendRequestError &&
   error.reason === CLAUDE_SESSION_STALE_LEASE_REASON;
@@ -577,7 +594,11 @@ export const createClaudeSessionSync = (options: {
   deviceId: string;
   db: SqliteDatabase;
   getAuthToken: () => string | null;
-  getBackend: () => ClaudeSessionSyncBackend | null;
+  /**
+   * A backend that sends every request as `ownerScope` and nothing else: once another account (or none) is signed in,
+   * its requests fail with `ACCOUNT_FENCE_REASON` before they leave this computer.
+   */
+  getBackend: (ownerScope: string) => ClaudeSessionSyncBackend | null;
   leaseSuperseded?: (conversationId: string, epoch: number) => boolean;
 }): ClaudeSessionSync => {
   const logger = createRuntimeLogger("claude-session-sync");
@@ -762,7 +783,7 @@ export const createClaudeSessionSync = (options: {
     writeCheckpoints();
     while (!stopped) {
       const scope = ownerScope();
-      const backend = options.getBackend();
+      const backend = scope ? options.getBackend(scope) : null;
       if (!scope || !backend) {
         if (repo.countPending() > 0) scheduleDrain(NO_AUTH_RETRY_MS);
         return;
@@ -795,6 +816,11 @@ export const createClaudeSessionSync = (options: {
         repo.markSynced(row, Date.now());
       } catch (error) {
         if (stopped) return;
+        // The account changed mid-session: the row stays this account's, untouched, until it is signed in here again.
+        if (isAccountFenced(error) || ownerScope() !== scope) {
+          scheduleDrain(NO_AUTH_RETRY_MS);
+          return;
+        }
         const message = errorMessage(error);
         if (isStaleLease(error)) {
           repo.markLeaseLost(row, message, Date.now());
@@ -859,7 +885,7 @@ export const createClaudeSessionSync = (options: {
   // A Claude Code task checkpoints on every line it streams. Written one by one, that was a
   // stella.sqlite commit per line per task on the runtime's thread, growing with the number of
   // tasks; collected here, each session's latest checkpoint lands in one commit a second.
-  const unwritten = new Map<string, { checkpoint: ClaudeSessionCheckpoint; ownerScope: string }>();
+  const unwritten = new Map<string, ClaudeSessionCheckpoint>();
   let cancelWrite: (() => void) | null = null;
   const writeCheckpoints = (): void => {
     cancelWrite?.();
@@ -868,17 +894,23 @@ export const createClaudeSessionSync = (options: {
     const batch = [...unwritten.values()];
     unwritten.clear();
     try {
-      repo.noteCheckpoints(batch, Date.now());
+      for (const refused of repo.noteCheckpoints(batch, Date.now())) {
+        logger.warn("claude-session-sync.other-account-thread", {
+          threadId: refused.threadId,
+          sessionId: refused.sessionId,
+        });
+      }
     } catch (error) {
       logger.warn("claude-session-sync.note-failed", { error: errorMessage(error), sessions: batch.length });
     }
   };
 
   const noteCheckpoint = (checkpoint: ClaudeSessionCheckpoint, recheck = false): void => {
-    if (stopped || !isClaudeSessionId(checkpoint.sessionId)) return;
-    const scope = ownerScope();
-    if (!scope) return;
-    unwritten.set(`${checkpoint.threadId}\u0000${checkpoint.sessionId}`, { checkpoint, ownerScope: scope });
+    if (stopped || !checkpoint.ownerScope || !isClaudeSessionId(checkpoint.sessionId)) return;
+    unwritten.set(
+      `${checkpoint.ownerScope}\u0000${checkpoint.threadId}\u0000${checkpoint.sessionId}`,
+      checkpoint,
+    );
     if (checkpoint.final || recheck) writeCheckpoints();
     else cancelWrite ??= forkDelayedCall(CHECKPOINT_WRITE_MS, writeCheckpoints);
     scheduleDrain(checkpoint.final || recheck ? 0 : STEP_BATCH_MS);
@@ -952,9 +984,12 @@ export const createClaudeSessionSync = (options: {
 
   const restore: ClaudeSessionSync["restore"] = async (args) => {
     const scope = ownerScope();
-    const backend = options.getBackend();
+    const backend = scope ? options.getBackend(scope) : null;
     if (!scope || !backend) {
       throw new Error("Sign in to Stella to restore a Claude Code session.");
+    }
+    if (repo.otherThreadOwner(args.threadId, scope) !== null) {
+      throw new Error("This Claude Code session belongs to another Stella account on this computer.");
     }
     const manifest = await withTimeout(backend.latest({ threadId: args.threadId }));
     if (!manifest) return null;
@@ -1186,7 +1221,8 @@ export const createClaudeSessionSync = (options: {
   };
 
   const flushForShutdown = async (): Promise<void> => {
-    if (stopped || !ownerScope() || !options.getBackend() || pendingCount() === 0) return;
+    const scope = ownerScope();
+    if (stopped || !scope || !options.getBackend(scope) || pendingCount() === 0) return;
     const flushed = await flush(SHUTDOWN_FLUSH_MS);
     if (!flushed) {
       logger.warn("claude-session-sync.shutdown-flush-incomplete", { pending: pendingCount() });
@@ -1194,6 +1230,7 @@ export const createClaudeSessionSync = (options: {
   };
 
   return {
+    accountScope: ownerScope,
     noteCheckpoint: (checkpoint) => noteCheckpoint(checkpoint),
     takeRestored,
     restoreForResume,

@@ -11,7 +11,7 @@ const PROMPT = "Make the send button and my message bubbles teal instead of blue
  * Claude Opus through Claude Code; the change was one commit to ui/theme/tokens.ts and
  * ui/chat/ComposerPrimitives.tsx in that copy's own source.
  */
-export function SelfChangeProof() {
+export function SelfChangeProof({ clip = true }: { clip?: boolean } = {}) {
   return (
     <section className={s.proof} data-tone="light" data-bg="#ffffff" aria-labelledby="self-proof-title">
       <h2 id="self-proof-title" className={s.title}>
@@ -37,7 +37,7 @@ export function SelfChangeProof() {
           <figcaption>After: teal, about 80 seconds later, with Undo on the card.</figcaption>
         </figure>
       </div>
-      <TaskClips clips={[TASK_CLIPS.self]} className={s.clip} />
+      {clip ? <TaskClips clips={[TASK_CLIPS.self]} className={s.clip} /> : null}
       <dl className={s.facts}>
         <div>
           <dt>What changed</dt>

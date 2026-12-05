@@ -7,7 +7,8 @@ import {
   stellaReleases,
   type StellaReleaseNote,
 } from "@stella/contracts/stella-releases";
-import { ANSWER_GROUPS, ANSWER_PAGES, FAQ, PAID_LINE, PRICE_LINE, TRIAL_LINE, answerTitle, plainText, type AnswerPage } from "@/lib/answers";
+import { ANSWER_GROUPS, ANSWER_PAGES, FAQ, PAID_LINE, PRICE_LINE, TRIAL_LINE, answerTitle, plainText, type AnswerPage, type CompareVisual } from "@/lib/answers";
+import { clipPath } from "@/lib/task-clips";
 import {
   LEGAL_TITLES,
   PRIVACY_POLICY,
@@ -298,10 +299,37 @@ function renderFaq(): string {
   )}\n${faqBody()}\n`;
 }
 
+const SELF_CHANGE_MD = `Asked in Stella: “Make the send button and my message bubbles teal instead of blue.” About 80 seconds later the send button and message bubbles were teal, with Undo on the card under Stella’s report. Stella changed its own code (two interface files) while the app kept running; Undo restores it. A theme only picks from colours an app already has, a made file or app sits beside Stella, and a skill teaches it a task: here the app itself was rewritten. Recorded on Stella build d310fcbaa with Claude Opus through Claude Code.\n\nBefore: ${abs("/proof/self-change/before.jpg")} · After: ${abs("/proof/self-change/after.jpg")}`;
+
+function compareVisualMarkdown(v: CompareVisual, them: string, sub: string): string {
+  const title = "title" in v && v.title ? v.title.replace(/\.$/, "") : "";
+  switch (v.kind) {
+    case "where":
+      return [`${sub} ${title}`, "", `Stella — ${v.stella.title}:`, ...v.stella.items.map((i) => `- ${i}`), "", `${them} — ${v.them.title}:`, ...v.them.items.map((i) => `- ${i}`)].join("\n");
+    case "platforms":
+      return [`${sub} ${title}`, "", `| | Stella | ${them} |`, "| --- | --- | --- |", ...v.rows.map((r) => `| ${r.name} | ${r.stella ?? "No"} | ${r.them === null ? "No" : typeof r.them === "object" ? r.them.note : r.them} |`)].join("\n");
+    case "setup":
+      return [`${sub} ${title}`, "", "Stella:", ...v.stella.map((s, i) => `${i + 1}. ${s}`), "", `${them}:`, ...v.them.map((s, i) => `${i + 1}. ${s}`)].join("\n");
+    case "surfaces":
+      return [`${sub} ${title}`, "", ...v.items.map((i) => `- **${i.name}** (${i.status}): ${i.body}`)].join("\n");
+    case "cost":
+      return [`${sub} ${title}`, "", ...v.bars.map((b) => `- ${b.label}: ${b.month === 0 ? "$0 extra" : `${b.month} a month, ${b.year.toLocaleString("en-US")} a year`}`), "", v.note].join("\n");
+    case "plan-matrix":
+      return planMatrixMarkdown(v.apps, v.title?.replace(/\.$/, "")).replace(/^## /, `${sub} `);
+    case "self-change":
+      return [`${sub} One real change`, "", SELF_CHANGE_MD].join("\n");
+  }
+}
+
 function answerBody(page: AnswerPage, level: "##" | "#"): string {
   const sub = level === "#" ? "##" : "###";
   const lines = [page.answer, ""];
   const c = page.compare;
+  if (c?.proof) {
+    lines.push(`${c.proof.caption} Video: ${abs(clipPath(c.proof, "clip.mp4"))}`, "");
+  }
+  if (c?.visual) lines.push(compareVisualMarkdown(c.visual, c.them, sub), "");
+  if (c?.run) lines.push(runResultMarkdown(c.run, sub), "");
   if (c) {
     lines.push(`${sub} Side by side`, "", `| | Stella | ${c.them} |`, "| --- | --- | --- |");
     for (const row of c.rows) lines.push(`| ${row.label} | ${row.stella} | ${row.them} |`);
@@ -313,11 +341,11 @@ function answerBody(page: AnswerPage, level: "##" | "#"): string {
       `${sub} Pick Stella if`,
       ...c.stellaBetter.map((item) => `- ${item}`),
       "",
-      `${c.checked} Sources: ${c.sources.map((source) => `[${source.label}](${source.href})`).join(", ")}.`,
+      `${c.proof ? `The recording is from Stella, made by FromYou LLC, the company behind Stella. We didn’t run the same task in ${c.them}; its column comes from its own pages. ` : ""}${c.checked} Sources: ${c.sources.map((source) => `[${source.label}](${source.href})`).join(", ")}.`,
       "",
     );
   }
-  if (page.planMatrix) {
+  if (page.planMatrix && page.kind !== "compare") {
     lines.push(planMatrixMarkdown().replace(/^## /, `${sub} `), "");
   }
   if (page.steps?.length) {

@@ -67,6 +67,17 @@
 
 .table thead th[data-us] {
   width: 24%;
+}
+
+.table[data-few] thead th:first-child {
+  width: 20%;
+}
+
+.table[data-few] thead th[data-us] {
+  width: 40%;
+}
+
+.table thead th[data-us] {
   color: #703cff;
 }
 

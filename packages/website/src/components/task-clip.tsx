@@ -7,6 +7,14 @@ import c from "./task-clip.module.css";
 
 const noop = () => () => {};
 
+const narrowQuery = "(max-width: 640px)";
+const watchNarrow = (cb: () => void) => {
+  const mq = window.matchMedia(narrowQuery);
+  mq.addEventListener("change", cb);
+  return () => mq.removeEventListener("change", cb);
+};
+const isNarrow = () => window.matchMedia(narrowQuery).matches;
+
 const quiet = () =>
   window.matchMedia("(prefers-reduced-motion: reduce)").matches ||
   Boolean((navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData);
@@ -22,6 +30,7 @@ export function TaskClips({ clips, className }: { clips: TaskClip[]; className?:
   const [index, setIndex] = useState(0);
   const [visible, setVisible] = useState(false);
   const quietMode = useSyncExternalStore(noop, quiet, () => false);
+  const narrow = useSyncExternalStore(watchNarrow, isNarrow, () => false);
   const [blocked, setBlocked] = useState(false);
   const [started, setStarted] = useState(false);
   const waiting = (quietMode || blocked) && !started;
@@ -58,7 +67,7 @@ export function TaskClips({ clips, className }: { clips: TaskClip[]; className?:
           key={clip.id}
           ref={video}
           className={c.video}
-          poster={clipPath(clip, "poster.jpg")}
+          poster={clipPath(clip, clip.poster ? (narrow && clip.phone ? clip.poster.replace(/\.jpg$/, "-phone.jpg") : clip.poster) : "poster.jpg")}
           muted
           playsInline
           loop={clips.length === 1}

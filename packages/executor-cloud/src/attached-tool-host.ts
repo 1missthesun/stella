@@ -40,6 +40,7 @@ import {
   PI_AGENT_TOOL_PATH,
   type PiAgentToolRequest,
   type PiAgentToolResponse,
+  type PiRemoteToolSpec,
   type SerializedAgentToolResult,
   type SerializedAuthorizedImage,
 } from "./attached-tool-protocol.js";
@@ -698,7 +699,11 @@ export const runAttachedToolHost = (
         }
         return body;
       };
-      type OpenKeeper = { client: CodeKeeperClient; allowedToolNames: string[] };
+      type OpenKeeper = {
+        client: CodeKeeperClient;
+        allowedToolNames: string[];
+        codeAgentTools: readonly PiRemoteToolSpec[];
+      };
       let keeper: Promise<OpenKeeper> | undefined;
       let keeperOpened: OpenKeeper | undefined;
       const openKeeper = (): Promise<OpenKeeper> =>
@@ -714,6 +719,10 @@ export const runAttachedToolHost = (
           });
           const remoteTools =
             listed?.ok && "tools" in listed ? [...listed.tools] : [];
+          const codeAgentTools =
+            listed?.ok && "tools" in listed && Array.isArray(listed.agentTools)
+              ? listed.agentTools.filter((tool) => CODE_AGENT_TOOLS.includes(tool.name))
+              : [];
           const client = await attachCodeKeeper({
             threadId: input.threadId,
             conversationId: input.conversationId!,
@@ -753,6 +762,7 @@ export const runAttachedToolHost = (
                 ...remoteTools.map((tool) => tool.name),
               ]),
             ],
+            codeAgentTools,
           };
           return keeperOpened;
         })().catch((error: unknown) => {
@@ -851,7 +861,7 @@ export const runAttachedToolHost = (
         if (!codeMode) {
           return { error: "code runs only for a task's workspace." };
         }
-        const { client, allowedToolNames } = await openKeeper();
+        const { client, allowedToolNames, codeAgentTools } = await openKeeper();
         // Quiesce interrupts it, which aborts the keeper's call (the cell carries on as a background job).
         const fiber = Effect.runFork(
           Effect.tryPromise({
@@ -860,7 +870,12 @@ export const runAttachedToolHost = (
                 toolCallId,
                 ATTACHED_CODE_TOOL_NAME,
                 params,
-                { ...context, allowedToolNames, requestId: toolCallId },
+                {
+                  ...context,
+                  allowedToolNames,
+                  ...(codeAgentTools.length > 0 ? { codeAgentTools } : {}),
+                  requestId: toolCallId,
+                },
                 signal,
               ),
             catch: asError,

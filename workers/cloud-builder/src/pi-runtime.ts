@@ -174,7 +174,7 @@ import { serveAgentActivityRequest } from "./build-session/agent-activity.js";
 import { serveAgentBrowserRequest } from "./build-session/agent-browser.js";
 import { serveAgentCodeConnectRequest } from "./build-session/agent-connect.js";
 import { serveAgentViewRequest } from "./build-session/agent-view.js";
-import { codeAgentToolBridge } from "@stella/contracts/worker-code-mode";
+import { CODE_AGENT_TOOLS, codeAgentToolBridge } from "@stella/contracts/worker-code-mode";
 import type { AgentBackgroundWork } from "@stella/executor-cloud/code-wake-protocol";
 import {
   ATTACHED_CODE_TOOL_NAME,
@@ -2159,6 +2159,30 @@ export class PiConversationRuntime {
   }
 
   /**
+   * The agent tools a worker's cells reach (`tools.spawn_agent`, ...), as its agent resolves them now, with their
+   * schemas: the keeper's `tools.$describe` and `tools.$search` know them only from this list.
+   */
+  async #codeAgentTools(threadId: string): Promise<PiRemoteToolSpec[]> {
+    const active = this.#runOf(threadId);
+    if (!active) return [];
+    try {
+      const { harness } = await this.open();
+      const conversation = await harness.conversation(active.run.agentConversationId as ConversationId, BACKGROUND_CONTEXT);
+      const agent = await conversation?.agent(BACKGROUND_CONTEXT);
+      return (agent?.callable ?? [])
+        .filter((tool) => CODE_AGENT_TOOLS.includes(tool.name))
+        .map((tool) => ({
+          name: tool.name,
+          description: tool.description,
+          parameters: JSON.parse(JSON.stringify(tool.parameters ?? {})) as Record<string, unknown>,
+        }));
+    } catch (error) {
+      this.#options.report(error);
+      return [];
+    }
+  }
+
+  /**
    * A worker's code keeper reaching this conversation: its agent tools (`tools.send_message(...)` in a cell), run as
    * nested calls of the code call that cell belongs to, and the conversation's own tools (schedules, media), which
    * the keeper offers as `tools.<name>`.
@@ -2176,7 +2200,7 @@ export class PiConversationRuntime {
           description: tool.description,
           parameters: tool.parameters as unknown as Record<string, unknown>,
         }));
-      return answer({ ok: true, tools: listed });
+      return answer({ ok: true, tools: listed, agentTools: await this.#codeAgentTools(held.threadId) });
     }
     const name = typeof payload.name === "string" ? payload.name : "";
     const callId = typeof payload.callId === "string" ? payload.callId : "";

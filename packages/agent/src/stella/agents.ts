@@ -543,6 +543,13 @@ export type StellaAgentsHost = {
   };
 };
 
+export type ThreadHistoryOptions = {
+  /** A thread this store hosts in a conversation of its own, apart from its record here (a cloud agent thread). */
+  hosted?: (threadId: string) => ConversationId | undefined;
+  /** Only agents' threads: no chat's own journal and no other session (Memory is off). */
+  agentsOnly?: boolean;
+};
+
 export type AgentDirectoryHost = {
   conversationId(context: Context): Promise<string>;
   usageLimitPaused?(threadId: string): boolean;
@@ -3177,43 +3184,57 @@ export function stellaAgents(host: StellaAgentsHost) {
     args: Record<string, unknown>,
     own: (conversationId: ConversationId, args: Record<string, unknown>) => Promise<unknown>,
     context: Context,
+    options: ThreadHistoryOptions = {},
   ): Promise<unknown> => {
+    const { hosted, agentsOnly } = options;
+    const memoryOff = "Memory is off, so history reads only the threads of your tasks (history.threads() lists them).";
     const root = (await harness.root(context)).id;
     const tree = await agentTree(harness, root, context, { here: true });
-    const callerConversation =
-      caller === undefined ? root : (tree.find((agent) => agent.threadId === caller && agent.record.conversationId >= 0)?.record.conversationId as ConversationId | undefined);
+    // A thread this store hosts for another chat's spawn (a cloud agent thread) keeps its conversation apart from the
+    // record of it here, which reads as running elsewhere.
+    const here = (threadId: string): ConversationId | undefined =>
+      hosted?.(threadId) ??
+      (tree.find((agent) => agent.threadId === threadId && !runsElsewhere(agent.record) && agent.record.conversationId >= 0)
+        ?.record.conversationId as ConversationId | undefined);
+    const callerConversation = caller === undefined ? root : here(caller);
     if (callerConversation === undefined) throw new Error("Your history is unavailable here.");
     const api: ThreadStore = {
       conversationId: callerConversation,
       snapshot: harness.snapshot.bind(harness) as ThreadStore["snapshot"],
       commit: (change, ctx) => harness.commit(change, ctx),
     };
-    if (args.op === "threads") return await threadsListing(api, context);
+    if (args.op === "threads") {
+      const listing = await threadsListing(api, context);
+      return agentsOnly ? { ...listing, threads: listing.threads.filter((row) => row.relation !== "another session") } : listing;
+    }
     const { thread, ...query } = args;
     const wanted = typeof thread === "string" ? thread.trim() : "";
     const conversationId = (await host.directory?.conversationId(context).catch(() => undefined)) ?? STELLA_MESSAGE_TARGET;
     const directory = host.directory;
     if (!wanted || wanted === caller || (caller === undefined && (wanted === conversationId || wanted.toLowerCase() === STELLA_MESSAGE_TARGET))) {
       // Stella's own history is its chat's journal in the cloud; a chat with none (signed out) reads its store here.
+      if (caller === undefined && agentsOnly) throw new Error(memoryOff);
       if (caller === undefined && directory?.sessionHistory) return await directory.sessionHistory({ conversationId, query }, context);
       return await own(callerConversation, await fromEnd(harness, callerConversation, query, context));
     }
-    const local = tree.find((agent) => agent.threadId === wanted);
-    if (local && !runsElsewhere(local.record) && local.record.conversationId >= 0) {
-      return await own(local.record.conversationId as ConversationId, await fromEnd(harness, local.record.conversationId as ConversationId, query, context));
-    }
+    const local = here(wanted);
+    if (local !== undefined) return await own(local, await fromEnd(harness, local, query, context));
     const session = wanted.toLowerCase() === STELLA_MESSAGE_TARGET ? conversationId : wanted;
-    if (session === conversationId && directory?.sessionHistory) return await directory.sessionHistory({ conversationId: session, query }, context);
+    if (session === conversationId && directory?.sessionHistory) {
+      if (agentsOnly) throw new Error(memoryOff);
+      return await directory.sessionHistory({ conversationId: session, query }, context);
+    }
     // One round trip: whether the caller reaches the thread (and where it runs) is asked alongside its log, which is
     // dropped unless it does.
     const [listed, logged] = await Promise.all([
-      directory?.list(context, { threadIds: [wanted] }).catch(() => undefined),
+      directory?.list(context, { threadIds: [wanted] }),
       directory?.history?.({ threadId: wanted, query }, context).then(
         (answer) => ({ answer }),
         (error: unknown) => ({ error }),
       ),
     ]);
     if (directory?.sessionHistory && listed?.sessions.some((row) => row.conversationId === session)) {
+      if (agentsOnly) throw new Error(memoryOff);
       return await directory.sessionHistory({ conversationId: session, query }, context);
     }
     const row = listed?.agents.find((agent) => agent.threadId === wanted);
@@ -3229,6 +3250,7 @@ export function stellaAgents(host: StellaAgentsHost) {
     const synced = answer.syncedAt !== undefined ? ` at ${new Date(answer.syncedAt).toISOString()}` : "";
     return {
       ...(answer.result as Record<string, unknown>),
+      status: row.waitingFor !== undefined ? "waiting" : row.status,
       copy: row.offline
         ? `${row.where} is offline, so this is the thread as it last synced${synced}.`
         : `Synced from ${row.where}${synced}; it syncs as the thread works.`,

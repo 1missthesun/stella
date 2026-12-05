@@ -303,9 +303,23 @@ export abstract class OrchestratorTools extends OrchestratorPi {
       executionScope: `${turn.ownerGeneration}:${turn.conversationId}:${turn.turnId}`,
       connect: createCloudConnectClient(connectors),
       ...(memory ? { memory } : {}),
-      ...(memoryEnabled ? { history: this.historyClient() } : {}),
+      history: memoryEnabled ? this.historyClient() : this.tasksHistoryClient(),
     });
     return { catalog: [codeTool, ...orchestratorTools] };
+  }
+
+  /** With Memory off: only the threads of this chat's tasks, never this chat's journal or another session. */
+  private tasksHistoryClient() {
+    const off = () => {
+      throw new Error("Memory is off, so history reads only the threads of your tasks (history.threads() lists them).");
+    };
+    return {
+      thread: async (args: Record<string, unknown>) =>
+        await (await this.openPiRuntime(this.piGatewayOrigin())).threadHistory(undefined, args, { agentsOnly: true }),
+      search: async () => off(),
+      sql: () => off(),
+      read: async () => off(),
+    };
   }
 
   private historyClient() {

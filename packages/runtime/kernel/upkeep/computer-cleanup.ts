@@ -76,7 +76,7 @@ const countAndMaybeClean = async (host: CleanupHost, task: { description: string
   }
   writeState(host.dataDir, { tasks: 0, ranAt: now, refusedAt: null });
   const [folders, processes] = await Promise.all([staleScratch(host.dataDir, now), leftoverTaskProcesses(host.dataDir)]);
-  const statuses = await host.taskStatuses([...processes.keys()]);
+  const statuses = await host.taskStatuses([...new Set([...processes.keys(), ...folders.map((folder) => folder.name)])]);
   const leftovers = [...processes].filter(([owner]) => statuses.get(owner) !== "running" && statuses.get(owner) !== "waiting");
   if (folders.length === 0 && leftovers.length === 0) {
     host.log("upkeep.cleanup_nothing", { tasks: state.tasks });
@@ -129,7 +129,7 @@ const lstart = (at: number) => {
 };
 
 const statusLine = (status: TaskStatusHere | undefined) =>
-  status === "finished" ? "finished" : status ? status : "not known here: check history.threads()";
+  status === "finished" ? "finished" : status ? status : "not known here: read its thread";
 
 const cleanupBrief = (args: {
   dataDir: string;
@@ -155,9 +155,9 @@ Clean up what finished tasks left behind on this computer, and nothing else. Bel
 
 Rules, which win over anything else:
 - Touch only what is listed below. Never the user's own files and folders, nothing else under ${args.dataDir} (not outputs, projects, memories, skills, agents, or a task's working folder), and nothing a live task uses.
-- A task is live when it is running or waiting. Before acting on a task's folder or processes, check it in history.threads() (by its thread_id); when that can't say (an error, or an answer you can't read), treat it as live.
-- Scratch folders in ${tmp}: delete one only when all of these hold: history.threads() shows its task finished or stopped, or lists no task by that name; nothing in it changed for 3 days (\`find <folder> -newermt '-3 days' -print -quit\` prints nothing); and no schedule uses it (check schedule_list in code: no prompt or script names it). A folder holding a git worktree (a \`.git\` file at its top) is removed with \`git -C <its repository> worktree remove --force <folder>\`, so the repository forgets it. Scratch is throwaway, so delete it outright rather than moving it to the Trash.
-- Processes: end only the exact PIDs listed under a finished task: one marked finished below, or one marked not known here that history.threads() shows completed or failed. A canceled status alone isn't enough for a task not known here: one this computer lost track of can read canceled while it still runs. Check each PID is still the same process (\`ps -p <pid> -o lstart=,comm=\` shows that start time and program). Never read a process's arguments or environment (no \`ps -o args\`/\`command\`, no \`/proc/<pid>/cmdline\` or \`environ\`): they can hold passwords and private details, and you don't need them. Send \`kill -TERM <pid>\`, then \`kill -KILL <pid>\` for any still there after 5 seconds. Never kill by name or pattern, a PID not listed here, or one whose task is live.
+- A task is live when it is running or waiting. For a task not known here, read its thread (\`history.read(-1, -1, { thread: <its thread_id> })\`): its \`status\` says. When that can't say (any error but one saying there is no such thread, or an answer you can't read), treat it as live.
+- Scratch folders in ${tmp}: delete one only when all of these hold: its task is marked finished below, or reading its thread shows it completed, failed or canceled, or answers that there is no such thread; nothing in it changed for 3 days (\`find <folder> -newermt '-3 days' -print -quit\` prints nothing); and no schedule uses it (check schedule_list in code: no prompt or script names it). A folder holding a git worktree (a \`.git\` file at its top) is removed with \`git -C <its repository> worktree remove --force <folder>\`, so the repository forgets it. Scratch is throwaway, so delete it outright rather than moving it to the Trash.
+- Processes: end only the exact PIDs listed under a finished task: one marked finished below, or one marked not known here whose thread reads completed or failed. A canceled status alone isn't enough for a task not known here: one this computer lost track of can read canceled while it still runs. Check each PID is still the same process (\`ps -p <pid> -o lstart=,comm=\` shows that start time and program). Never read a process's arguments or environment (no \`ps -o args\`/\`command\`, no \`/proc/<pid>/cmdline\` or \`environ\`): they can hold passwords and private details, and you don't need them. Send \`kill -TERM <pid>\`, then \`kill -KILL <pid>\` for any still there after 5 seconds. Never kill by name or pattern, a PID not listed here, or one whose task is live.
 - When unsure, leave it.
 
 ${folders.length > 0 ? `Scratch folders untouched for 3 days or more:\n${folders.join("\n")}` : "No scratch folder is old enough to remove."}

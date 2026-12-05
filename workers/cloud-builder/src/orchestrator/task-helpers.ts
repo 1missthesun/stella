@@ -239,6 +239,7 @@ const threadHistory = async (host: TaskHelperHost, input: TaskHelperToolRequest)
     ok: true,
     text: JSON.stringify({
       ...(result as Record<string, unknown>),
+      status: row.waitingFor !== undefined ? "waiting" : row.status,
       copy: row.offline
         ? `${row.where} is offline, so this is the thread as it last synced${synced}.`
         : `Synced from ${row.where}${synced}; it syncs as the thread works.`,

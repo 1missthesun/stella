@@ -948,11 +948,8 @@ export class PiConversationRuntime {
         this.#binding?.sources.executionContext ?? (await this.#agentState()).executionContext,
       locale: async () => (this.#binding ? this.#binding.sources.locale : (await this.#agentState()).locale),
       account: async () => "signed_in",
-      codeHistory: async (agentType) => {
-        if (agentType !== "orchestrator") return true;
-        const sources = await turn();
-        return sources.history ?? sources.memory.enabled;
-      },
+      // With Memory off, Stella's history reads only its tasks' threads.
+      codeHistory: async () => true,
       // A worker's workspace in the cloud: its world, its drive and its saves.
       workerGuidance: async () => generalAgentWorldGuidance(),
     };
@@ -2127,7 +2124,11 @@ export class PiConversationRuntime {
    * `history` of a thread of this chat (an agent's `threadId`, or none for Stella): its own thread, any thread it
    * reaches (`{ thread }`), or the list of them (`op: "threads"`).
    */
-  async threadHistory(threadId: string | undefined, args: Record<string, unknown>): Promise<unknown> {
+  async threadHistory(
+    threadId: string | undefined,
+    args: Record<string, unknown>,
+    options: { agentsOnly?: boolean } = {},
+  ): Promise<unknown> {
     const { harness, agents } = await this.open();
     const archive = this.#options.archivedEntries;
     return await agents.threadHistory(
@@ -2145,6 +2146,10 @@ export class PiConversationRuntime {
             : undefined,
         ),
       BACKGROUND_CONTEXT,
+      {
+        hosted: (hostedThreadId) => this.#threadAgents.get(hostedThreadId)?.conversationId as ConversationId | undefined,
+        ...(options.agentsOnly ? { agentsOnly: true } : {}),
+      },
     );
   }
 

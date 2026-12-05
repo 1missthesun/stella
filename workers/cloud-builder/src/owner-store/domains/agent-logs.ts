@@ -13,7 +13,14 @@ import {
   type AgentLogCheckpointPayload,
   type AgentLogRecord,
 } from "@stella/contracts/backend/agent-logs";
-import { answerOwnHistory, historyReadFromEnd, historyReadRange, withoutThinking, type OwnHistoryRow } from "@stella/contracts/history-search";
+import {
+  answerOwnHistory,
+  historyReadFromEnd,
+  historyReadRange,
+  OWN_READ_RECORDS_MAX,
+  withoutThinking,
+  type OwnHistoryRow,
+} from "@stella/contracts/history-search";
 import { array, json, literal, number, object, optional, string } from "../args.js";
 import { RpcError } from "../errors.js";
 import { enforceOwnerRateLimit } from "../rate-limit.js";
@@ -554,11 +561,16 @@ const asRecord = (row: RecordRow): AgentLogRecord => ({
 
 type ReadArgs = AgentLogCalls["agentLogs.read"]["args"];
 
-const read = async (ctx: OwnerContext, args: ReadArgs): Promise<AgentLogCalls["agentLogs.read"]["result"]> => {
+const read = async (
+  ctx: OwnerContext,
+  args: ReadArgs,
+  /** Read from `afterSeq` as given, even before the thread's newest checkpoint (history reads the whole log). */
+  exact = false,
+): Promise<AgentLogCalls["agentLogs.read"]["result"]> => {
   const held = readHolder(ctx.db, args.threadId);
   let after = args.afterSeq;
   let checkpoint: AgentLogCalls["agentLogs.read"]["result"]["checkpoint"];
-  if (after < 0) {
+  if (after < 0 && !exact) {
     const newest = ctx.db.one<{ payload_json: string }>(
       "SELECT payload_json FROM agent_log_records WHERE thread_id = ? AND role = 'checkpoint' ORDER BY seq DESC LIMIT 1",
       args.threadId,
@@ -607,8 +619,8 @@ const read = async (ctx: OwnerContext, args: ReadArgs): Promise<AgentLogCalls["a
   };
 };
 
-/** Records a history query reads at most, so one search of a very long thread stays bounded. */
-const HISTORY_RECORDS_MAX = 20_000;
+/** Records a search reads at most (the newest), so one search of a very long thread stays bounded. */
+const HISTORY_RECORDS_MAX = 5_000;
 
 const historyRow = (record: AgentLogRecord): OwnHistoryRow | undefined => {
   if (record.role === "checkpoint") return undefined;
@@ -635,6 +647,12 @@ const threadHistory = async (
   ctx: OwnerContext,
   args: AgentLogCalls["agentLogs.history"]["args"],
 ): Promise<AgentLogCalls["agentLogs.history"]["result"]> => {
+  if (args.query.op !== "read" && args.query.op !== "search") {
+    throw new RpcError("BAD_REQUEST", 'A thread elsewhere answers history.search and history.read.');
+  }
+  if (args.query.op === "search" && (typeof args.query.text !== "string" || !args.query.text.trim())) {
+    throw new RpcError("BAD_REQUEST", "history.search requires the text to look for.");
+  }
   const held = readHolder(ctx.db, args.threadId);
   const back = historyReadFromEnd(args.query);
   const newest = back
@@ -650,25 +668,29 @@ const threadHistory = async (
   // A read loads only its range; a search loads the thread, newest records first when it is very long.
   const reading = query.op === "read" && typeof query.fromSeq === "number" && typeof query.toSeq === "number";
   const total = ctx.db.one<{ n: number }>("SELECT COUNT(*) AS n FROM agent_log_records WHERE thread_id = ?", args.threadId)?.n ?? 0;
+  // Log seqs start at 0, and `read` answers seqs after `after`.
   let after = reading
-    ? Math.max(0, (query.fromSeq as number) - 1)
+    ? Math.max(-1, (query.fromSeq as number) - 1)
     : total > HISTORY_RECORDS_MAX
       ? (ctx.db.one<{ seq: number }>(
           "SELECT seq FROM agent_log_records WHERE thread_id = ? ORDER BY seq DESC LIMIT 1 OFFSET ?",
           args.threadId,
           HISTORY_RECORDS_MAX,
-        )?.seq ?? 0)
-      : 0;
+        )?.seq ?? -1)
+      : -1;
   const rows: OwnHistoryRow[] = [];
   for (;;) {
-    const page = await read(ctx, { threadId: args.threadId, afterSeq: after });
+    const page = await read(ctx, { threadId: args.threadId, afterSeq: after }, true);
     for (const record of page.records) {
       if (reading && record.seq > (query.toSeq as number)) break;
+      // A search matches what was said, never tool results, so they aren't parsed or kept.
+      if (!reading && record.role === "toolResult") continue;
       const row = historyRow(record);
       if (row) rows.push(row);
     }
     const last = page.records.at(-1)?.seq;
-    if (page.complete || last === undefined || (reading && last >= (query.toSeq as number))) break;
+    // A read answers at most OWN_READ_RECORDS_MAX records, so one more is enough to say it isn't complete.
+    if (page.complete || last === undefined || (reading && (last >= (query.toSeq as number) || rows.length > OWN_READ_RECORDS_MAX))) break;
     after = last;
   }
   const syncedAt = ctx.db.one<{ at: number | null }>(

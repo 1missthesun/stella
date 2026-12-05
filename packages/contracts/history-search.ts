@@ -510,13 +510,14 @@ export const historyReadView = (result: unknown, options: HistoryReadOptions = {
   );
   const records = kept.map(({ entry }) => ({ ...entry, text: clipped(entry.text, options.maxChars) }));
   if (Array.isArray(result)) return records;
-  const rest = result as { complete?: unknown; missingBelowSeq?: unknown; copy?: unknown };
+  const rest = result as { complete?: unknown; missingBelowSeq?: unknown; status?: unknown; copy?: unknown };
   const omitted = read.length - kept.length;
   return {
     records,
     ...(omitted > 0 ? { omitted } : {}),
     ...(rest.complete === false ? { complete: false } : {}),
     ...(typeof rest.missingBelowSeq === "number" ? { missingBelowSeq: rest.missingBelowSeq } : {}),
+    ...(typeof rest.status === "string" ? { status: rest.status } : {}),
     ...(typeof rest.copy === "string" ? { copy: rest.copy } : {}),
   };
 };

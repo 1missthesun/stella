@@ -25,6 +25,7 @@ import {
   type PlacedAgentRun,
   type StellaAgentRecord,
   type StellaAgentsHost,
+  type ThreadHistoryOptions,
 } from "./stella/agents.ts";
 import { STELLA_CODING_EXTENSION, StellaCoding, StellaCodingFiles } from "./stella/coding.ts";
 import type { StellaContextSources } from "./stella/context.ts";
@@ -133,6 +134,7 @@ export type OpenStellaHarness = {
     args: Record<string, unknown>,
     own: (conversationId: ConversationId, args: Record<string, unknown>) => Promise<unknown>,
     context: Context,
+    options?: ThreadHistoryOptions,
   ): Promise<unknown>;
   messageAgent(
     args: {
@@ -273,7 +275,7 @@ export async function openStellaHarness(options: StellaHarnessOptions, context: 
     turnLimits,
     startAgent: (args, startContext) => agents.startAgent(harness, args, startContext),
     agentRecords: (recordsContext) => agents.agentRecords(harness, recordsContext),
-    threadHistory: (caller, args, own, historyContext) => agents.threadHistory(harness, caller, args, own, historyContext),
+    threadHistory: (caller, args, own, historyContext, options) => agents.threadHistory(harness, caller, args, own, historyContext, options),
     messageAgent: (args, messageContext) => agents.messageAgent(harness, args, messageContext),
     stopAgent: (threadId, stopContext, stopKey) => agents.stopAgentByThread(harness, threadId, stopContext, stopKey),
     agentStanding: (threadId, standingContext) => agents.agentStanding(harness, threadId, standingContext),

@@ -183,17 +183,18 @@ export type ThreadListRow = {
   thread_id: string;
   name: string;
   relation: string;
-  status: AgentDirectoryStatus | "idle";
+  /** Unknown (omitted) only for Stella's own row when its chat isn't listed. */
+  status?: AgentDirectoryStatus | "idle";
   waiting_for?: string;
   wakes_on?: string[];
-  where: string;
+  where?: string;
   computer_offline?: { last_seen?: string };
   awaiting_consent?: true;
   paused?: "usage limit" | "Claude sign-in";
   long_call?: { tool: string; since: string; minutes: number };
   running_tools?: string[];
   held_messages?: number;
-  last_active: string;
+  last_active?: string;
   started_by?: string;
   note?: string;
 };
@@ -275,15 +276,15 @@ export const buildThreadListing = (input: {
     .sort((a, b) => Number(b.active) - Number(a.active) || b.updatedAt - a.updatedAt)
     .slice(0, DIRECTORY_SESSION_LIMIT)
     .map(sessionListRow);
+  // A task's own chat: its state as the chat's session row has it, or no state when that isn't listed.
+  const chat = input.sessions.find((row) => row.conversationId === caller.conversationId);
   const stella: ThreadListRow[] = caller.threadId
     ? [
         {
+          ...(chat ? sessionListRow(chat) : {}),
           thread_id: caller.conversationId,
           name: "Stella",
           relation: caller.parentThreadId ? "Stella" : AGENT_MESSAGE_STARTER_RELATION,
-          status: "idle",
-          where: "cloud",
-          last_active: iso(now),
         },
       ]
     : [];

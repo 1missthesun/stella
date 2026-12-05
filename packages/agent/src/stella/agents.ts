@@ -3203,18 +3203,28 @@ export function stellaAgents(host: StellaAgentsHost) {
       return await own(local.record.conversationId as ConversationId, await fromEnd(harness, local.record.conversationId as ConversationId, query, context));
     }
     const session = wanted.toLowerCase() === STELLA_MESSAGE_TARGET ? conversationId : wanted;
-    if (directory?.sessionHistory && (session === conversationId || (await directory.list(context).catch(() => undefined))?.sessions.some((row) => row.conversationId === session))) {
+    if (session === conversationId && directory?.sessionHistory) return await directory.sessionHistory({ conversationId: session, query }, context);
+    // One round trip: whether the caller reaches the thread (and where it runs) is asked alongside its log, which is
+    // dropped unless it does.
+    const [listed, logged] = await Promise.all([
+      directory?.list(context, { threadIds: [wanted] }).catch(() => undefined),
+      directory?.history?.({ threadId: wanted, query }, context).then(
+        (answer) => ({ answer }),
+        (error: unknown) => ({ error }),
+      ),
+    ]);
+    if (directory?.sessionHistory && listed?.sessions.some((row) => row.conversationId === session)) {
       return await directory.sessionHistory({ conversationId: session, query }, context);
     }
-    const listed = await directory?.list(context, { threadIds: [wanted] }).catch(() => undefined);
     const row = listed?.agents.find((agent) => agent.threadId === wanted);
-    if (!row || !directory?.history) {
+    if (!row || !logged) {
       throw new Error(
         listed?.unavailable ??
           `No thread ${wanted} you can reach. history.threads() lists them; an older one's thread_id is in your own history.`,
       );
     }
-    const answer = await directory.history({ threadId: wanted, query }, context);
+    if ("error" in logged) throw logged.error;
+    const answer = logged.answer;
     if (query.op !== "read" || !answer.result || typeof answer.result !== "object" || Array.isArray(answer.result)) return answer.result;
     const synced = answer.syncedAt !== undefined ? ` at ${new Date(answer.syncedAt).toISOString()}` : "";
     return {

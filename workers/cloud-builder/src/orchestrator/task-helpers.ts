@@ -210,23 +210,26 @@ const threadHistory = async (host: TaskHelperHost, input: TaskHelperToolRequest)
   }
   const wanted = text(thread);
   if (!wanted) return { ok: false, error: "thread is required: the thread_id to read." };
-  const directory = await readAgentDirectory(host.owner, input.conversationId, [wanted]);
-  if (
-    wanted === input.conversationId ||
-    wanted.toLowerCase() === STELLA_MESSAGE_TARGET ||
-    directory.sessions.some((row) => row.conversationId === wanted)
-  ) {
-    const session = wanted.toLowerCase() === STELLA_MESSAGE_TARGET ? input.conversationId : wanted;
-    return { ok: true, text: JSON.stringify(await host.sessionHistory(session, query)) };
+  if (wanted === input.conversationId || wanted.toLowerCase() === STELLA_MESSAGE_TARGET) {
+    return { ok: true, text: JSON.stringify(await host.sessionHistory(input.conversationId, query)) };
+  }
+  // Whether the task reaches the thread is asked alongside its log, which is dropped unless it does.
+  const [directory, logged] = await Promise.all([
+    readAgentDirectory(host.owner, input.conversationId, [wanted]),
+    (host.owner.ownerInternal("agentLogs.cloudHistory", { threadId: wanted, query }) as Promise<AgentLogCalls["agentLogs.history"]["result"]>).then(
+      (answer) => ({ answer }),
+      (error: unknown) => ({ error }),
+    ),
+  ]);
+  if (directory.sessions.some((row) => row.conversationId === wanted)) {
+    return { ok: true, text: JSON.stringify(await host.sessionHistory(wanted, query)) };
   }
   const row = directory.agents.find((agent) => agent.threadId === wanted);
   if (!row) {
     return { ok: false, error: `No thread ${wanted} you can reach. history.threads() lists them; an older one's thread_id is in your own history.` };
   }
-  const answer = (await host.owner.ownerInternal("agentLogs.cloudHistory", {
-    threadId: wanted,
-    query,
-  })) as AgentLogCalls["agentLogs.history"]["result"];
+  if ("error" in logged) throw logged.error;
+  const answer = logged.answer;
   const result = answer.result;
   if (query.op !== "read" || !result || typeof result !== "object" || Array.isArray(result)) {
     return { ok: true, text: JSON.stringify(result) };

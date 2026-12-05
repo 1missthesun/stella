@@ -1,10 +1,11 @@
 import {
-  MEMORY_LIST_MAX_FILES,
   MEMORY_SYNC_MAX_BYTES,
+  MEMORY_SYNC_MAX_FILES,
   createMemoryClient,
   isSyncedMemoryPath,
   memorySha,
   memorySyncTooLargeMessage,
+  memorySyncTooManyMessage,
   prepareMemorySync,
   type MemoryClient,
   type MemoryFileInfo,
@@ -157,6 +158,15 @@ const createWorldMemoryStore = (
       if (expectSha !== undefined && currentSha !== expectSha) {
         return { ok: false, actualSha: currentSha };
       }
+      if (current === null && relative.startsWith(`${MEMORIES_DIR}/`)) {
+        const { files, cutShort } = await listWorldMemoryFiles(store);
+        const held = files.filter(
+          (file) => file.path.startsWith(`${MEMORIES_DIR}/`) && isSyncedMemoryPath(file.path),
+        ).length;
+        if (cutShort || held >= MEMORY_SYNC_MAX_FILES) {
+          throw new MemorySyncFileError(memorySyncTooManyMessage(relative));
+        }
+      }
       if (currentSha === sha) return { ok: true };
       await store.putBlob(
         new ReadableStream<Uint8Array>({
@@ -198,13 +208,17 @@ const createWorldMemoryStore = (
   list: async () => (await listWorldMemoryFiles(await world())).files,
 });
 
+const MEMORY_LIST_MAX_ENTRIES = Math.max(10_000, MEMORY_SYNC_MAX_FILES * 2);
+
 const listWorldMemoryFiles = async (
   store: MemoryWorld,
 ): Promise<{ files: MemoryFileInfo[]; cutShort: boolean }> => {
   const [personality, nested] = await Promise.all([
     store.stat(worldStellaPath(PERSONALITY_FILE)),
     store.list(worldStellaPath(MEMORIES_DIR), {
-      limit: MEMORY_LIST_MAX_FILES * 4,
+      // Folders and files sync skips are listed too, so the listing takes the most a page holds, room for them
+      // beside the most files that sync.
+      limit: MEMORY_LIST_MAX_ENTRIES,
     }),
   ]);
   return {

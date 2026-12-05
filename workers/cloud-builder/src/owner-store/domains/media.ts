@@ -1316,8 +1316,8 @@ export const mediaDomain = {
         if (args.kind) {
           const models = storedMediaModelIds(args.kind);
           if (models.length === 0) return [];
-          where.push(`model IN (${models.map(() => "?").join(", ")})`);
-          params.push(...models);
+          where.push("model IN (SELECT value FROM json_each(?))");
+          params.push(JSON.stringify(models));
         }
         const rows = ctx.db.all<JobRow>(
           `SELECT * FROM media_jobs WHERE ${where.join(" AND ")} ORDER BY updated_at DESC LIMIT ?`,

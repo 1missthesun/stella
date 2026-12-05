@@ -36,11 +36,10 @@ fn main() {
     }
     let secs = speech.len() as f64 / 16000.0;
     let ms = t.elapsed().as_secs_f64() * 1000.0;
-    println!("speech {:.0} s: {:.3} ms CPU per s of audio, {} stage-2 calls ({:.0}/h), {} wakes", secs, ms / secs, detector.verifications, detector.verifications as f64 * 3600.0 / secs, wakes);
+    println!("speech {:.0} s: {:.3} ms CPU per s of audio, {} stage-2 calls ({:.0}/h), {} wakes, stage 1 rested {:.1}% of steps", secs, ms / secs, detector.verifications, detector.verifications as f64 * 3600.0 / secs, wakes, rested(&detector, 0, 0));
 
-    // A quiet room: a real microphone's noise floor, never digital silence.
-    detector.reset();
-    let before = detector.verifications;
+    // A quiet room: a real microphone's noise floor, never digital silence. Once with stage 1
+    // resting in room noise (as Stella runs it), once without, in this same process.
     let mut seed = 0x2545_f491_4f6c_dd1du64;
     let noise: Vec<f32> = (0..16000 * 300)
         .map(|_| {
@@ -50,12 +49,24 @@ fn main() {
             ((seed >> 40) as f32 / (1u64 << 24) as f32 * 2.0 - 1.0) * 0.001 * 3f32.sqrt()
         })
         .collect();
-    let t = Instant::now();
-    for chunk in noise.chunks(STEP_SAMPLES) {
-        detector.push(chunk);
+    let mut always = Detector::new(&stage1, &stage2, DetectorConfig { rest_in_room_noise: false, ..DetectorConfig::default() }).expect("models");
+    for (name, detector) in [("quiet room", &mut detector), ("quiet room, stage 1 never resting", &mut always)] {
+        detector.reset();
+        let (before, run0, rest0) = (detector.verifications, detector.steps_run, detector.steps_rested);
+        let t = Instant::now();
+        let mut settled = (Instant::now(), 0);
+        for (i, chunk) in noise.chunks(STEP_SAMPLES).enumerate() {
+            if i == 16000 * 5 / STEP_SAMPLES {
+                settled = (Instant::now(), detector.verifications);
+            }
+            detector.push(chunk);
+        }
+        let ms = t.elapsed().as_secs_f64() * 1000.0;
+        // After the first 5 s the noise floor is known; this is what a quiet room costs from then on.
+        println!("{name} 300 s: {:.3} ms CPU per s of audio ({:.3} after the first 5 s), {} stage-2 calls, stage 1 rested {:.1}% of steps", ms / 300.0, settled.0.elapsed().as_secs_f64() * 1000.0 / 295.0, detector.verifications - before, rested(detector, run0, rest0));
+        let _ = settled.1;
     }
-    let ms = t.elapsed().as_secs_f64() * 1000.0;
-    println!("quiet room 300 s: {:.3} ms CPU per s of audio, {} stage-2 calls", ms / 300.0, detector.verifications - before);
+    drop(always);
 
     // One stage-2 call, by itself: a "Hey Stella" (or something close) costs this once.
     let mut times = Vec::new();
@@ -78,14 +89,14 @@ fn main() {
         println!("{}: {}", path.rsplit(['/', '\\']).next().unwrap_or(path), woke.map_or("no wake".into(), |s| format!("wake {s:.3}")));
     }
     let window = vec![0.01f32; 48000];
-    let mut verifier = Detector::new(&stage1, &stage2, DetectorConfig { gate: 0.0, threshold: 2.0 }).expect("models");
+    let mut verifier = Detector::new(&stage1, &stage2, DetectorConfig { gate: 0.0, threshold: 2.0, rest_in_room_noise: false }).expect("models");
     // gate 0 asks stage 2 every 5 steps: time 20 calls over 100 steps, minus stage 1's share.
     let t2 = Instant::now();
     for _ in 0..100 {
         verifier.push(&window[..STEP_SAMPLES]);
     }
     let with = t2.elapsed().as_secs_f64() * 1000.0;
-    let mut stage1_only = Detector::new(&stage1, &stage2, DetectorConfig { gate: 2.0, threshold: 2.0 }).expect("models");
+    let mut stage1_only = Detector::new(&stage1, &stage2, DetectorConfig { gate: 2.0, threshold: 2.0, rest_in_room_noise: false }).expect("models");
     let t3 = Instant::now();
     for _ in 0..100 {
         stage1_only.push(&window[..STEP_SAMPLES]);
@@ -93,6 +104,12 @@ fn main() {
     let without = t3.elapsed().as_secs_f64() * 1000.0;
     let _ = times;
     println!("stage 2: {:.1} ms per call ({} calls)", (with - without) / verifier.verifications.max(1) as f64, verifier.verifications);
+}
+
+/// Share of 80 ms steps since (run0, rest0) where stage 1 rested in room noise.
+fn rested(detector: &Detector, run0: u64, rest0: u64) -> f64 {
+    let (run, rest) = (detector.steps_run - run0, detector.steps_rested - rest0);
+    rest as f64 * 100.0 / (run + rest).max(1) as f64
 }
 
 /// Resident memory of this process now, in MB.

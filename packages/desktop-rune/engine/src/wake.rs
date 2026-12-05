@@ -42,6 +42,10 @@ mod imp {
     const MAX_PENDING: usize = 96_000;
 
     static CURRENT: Mutex<Option<(u64, Sender<()>)>> = Mutex::new(None);
+    /// Held by the one worker that may load models and hold an input: a replacement waits for its
+    /// predecessor (told to stop as it was replaced) to let go of the device, so quick off/on or
+    /// pause/resume never stacks loads or opens two inputs.
+    static WORKER: Mutex<()> = Mutex::new(());
 
     pub fn command(cmd: &str, v: &Value) {
         let Some(generation) = v["gen"].as_u64() else { return };
@@ -74,6 +78,11 @@ mod imp {
             let _ = previous.send(());
         }
         let spawned = std::thread::Builder::new().name("stella-wake".into()).spawn(move || {
+            let _worker = WORKER.lock().unwrap_or_else(|e| e.into_inner());
+            // Stopped (or replaced) while waiting its turn: nothing to load.
+            if stopped.try_recv().is_ok() || CURRENT.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_none_or(|(g, _)| *g != generation) {
+                return emit(generation, json!({ "kind": "ended" }));
+            }
             let detector = std::fs::read(&stage1)
                 .and_then(|one| std::fs::read(&stage2).map(|two| (one, two)))
                 .map_err(|e| format!("The wake word model could not be read: {e}"))
@@ -189,13 +198,17 @@ mod imp {
         emit(generation, json!({ "kind": "listening", "device": "test microphone", "isa": detector.isa() }));
         let started = Instant::now();
         let mut fed = 0usize;
+        let silence = vec![0.0f32; 16_000];
         while let Err(RecvTimeoutError::Timeout) = stopped.recv_timeout(TICK) {
-            let due = ((started.elapsed().as_secs_f64() * stella_wake::SAMPLE_RATE as f64) as usize).min(samples.len());
-            if due > fed {
-                if let Some(wake) = detector.push(&samples[fed..due]) {
+            // Like a microphone, time goes on after the file ends: silence, so a phrase that ends
+            // the file still gets the steps after it that stage 2 waits for.
+            let due = (started.elapsed().as_secs_f64() * stella_wake::SAMPLE_RATE as f64) as usize;
+            while due > fed {
+                let part = if fed < samples.len() { &samples[fed..due.min(samples.len())] } else { &silence[..(due - fed).min(silence.len())] };
+                fed += part.len();
+                if let Some(wake) = detector.push(part) {
                     emit(generation, json!({ "kind": "wake", "score": wake.score }));
                 }
-                fed = due;
             }
         }
         emit(generation, json!({ "kind": "ended" }));

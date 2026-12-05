@@ -186,6 +186,7 @@ final class SetupReport {
         "Asia/Seoul", "ROK",
         "Asia/Shanghai", "Asia/Chongqing", "Asia/Chungking", "Asia/Harbin", "Asia/Urumqi", "Asia/Kashgar", "PRC",
         "America/Montreal", "America/Toronto", "America/Blanc-Sablon", "America/Nipigon", "America/Thunder_Bay",
+        "Canada/Eastern", "Atlantic/Jan_Mayen",
     ]
 
     private static var optInRegion: Bool {
@@ -200,8 +201,9 @@ final class SetupReport {
     /// left telemetry/counts-off (ANONYMOUS_COUNTS_OFF_FILE: the opt-in question unanswered, or signed out on
     /// the user's own AI after its first reply). While neither that nor telemetry/counts-allowed is there (a new
     /// install before Stella's first start, or a Stella from before counts-off) counts are on, as nothing is
-    /// chosen yet, except in a place that asks first: held there, counted and kept, sent once Stella leaves
-    /// counts-allowed (the user said yes), dropped once it leaves counts-off. Unsure while preferences.json is
+    /// chosen yet. In a place that asks first without the user's yes on record (preferences.json telemetryOptIn
+    /// "granted") they are held: counted and kept, sent once the yes is there, dropped once Stella leaves
+    /// counts-off. Unsure while preferences.json is
     /// there but can't be read or parsed (being written, held by another program): nothing is sent or made
     /// then, and what waits is kept.
     private var countsState: CountsState {
@@ -209,26 +211,28 @@ final class SetupReport {
         var marker = stat()
         if stat(dataDir.appendingPathComponent("telemetry/counts-off").path, &marker) == 0 { return .off }
         if errno != ENOENT && errno != ENOTDIR { return .unsure }
-        var held = false
-        if stat(dataDir.appendingPathComponent("telemetry/counts-allowed").path, &marker) != 0 {
-            if errno != ENOENT && errno != ENOTDIR { return .unsure }
-            held = true
-        }
-        let state = preferencesCountsState
-        return state == .on && held && Self.optInRegion ? .hold : state
+        if stat(dataDir.appendingPathComponent("telemetry/counts-allowed").path, &marker) != 0,
+           errno != ENOENT && errno != ENOTDIR { return .unsure }
+        let (state, granted) = preferencesCountsState
+        // Without the user's yes on record, a place that asks first holds: Stella hasn't decided yet (it hasn't
+        // started here, or it is a Stella from before counts-off), or the Mac moved there since it decided.
+        return state == .on && !granted && Self.optInRegion ? .hold : state
     }
 
-    private var preferencesCountsState: CountsState {
+    /// The preferences' say, and whether the user's yes to the opt-in question is on record.
+    private var preferencesCountsState: (CountsState, Bool) {
         var missing = false
         guard let data = Self.readBytes(dataDir.appendingPathComponent("preferences.json").path, missing: &missing) else {
-            return missing ? .on : .unsure
+            return (missing ? .on : .unsure, false)
         }
-        guard let prefs = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return .unsure }
+        guard let prefs = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return (.unsure, false) }
         // Waiting for the user's yes where telemetry needs one first (the app asks).
-        if let optIn = prefs["telemetryOptIn"] as? String, optIn != "granted" { return .off }
-        if let on = prefs["anonymousCountsEnabled"] as? Bool { return on ? .on : .off }
-        if let on = prefs["telemetryEnabled"] as? Bool { return on ? .on : .off }
-        return .on
+        let optIn = prefs["telemetryOptIn"] as? String
+        if let optIn, optIn != "granted" { return (.off, false) }
+        let granted = optIn == "granted"
+        if let on = prefs["anonymousCountsEnabled"] as? Bool { return (on ? .on : .off, granted) }
+        if let on = prefs["telemetryEnabled"] as? Bool { return (on ? .on : .off, granted) }
+        return (.on, granted)
     }
 
     var enabled: Bool { countsState == .on }

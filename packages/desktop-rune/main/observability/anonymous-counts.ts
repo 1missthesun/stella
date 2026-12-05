@@ -643,11 +643,36 @@ export class AnonymousCounts {
     return this.options.eligibility.eligible() ? "on" : "off";
   }
 
-  /** The launchers' marker follows: there while counts may go, gone once they may not (kept while unsure). */
+  /**
+   * The launchers' marker follows: allowed while new counts may be made, off once they may not (from the first
+   * answer of an install signed out on its own AI), kept while unsure.
+   */
   private syncLauncherMarker(): void {
     if (!this.available()) return this.options.eligibility.syncLauncherMarker(false);
-    if (this.active()) this.options.eligibility.syncLauncherMarker(true);
+    if (this.active()) this.options.eligibility.syncLauncherMarker(this.options.eligibility.mayCount());
     else if (this.consent() === "off") this.options.eligibility.syncLauncherMarker(false);
+  }
+
+  /** New counts may be made now (not once an install signed out on its own AI has had its first answer). */
+  private mayCount(): boolean {
+    return this.options.eligibility.mayCount();
+  }
+
+  /**
+   * A closing cutoff (see TelemetryEligibility) closes once nothing counted before it waits to be sent: then the
+   * counts read as off and the generation turns over, as for any turn-off.
+   */
+  private async closeCutoffIfSent(): Promise<void> {
+    if (this.stopped || this.options.eligibility.cutoff() !== "closing") return;
+    if (this.consent() === "unknown") return;
+    if (this.active()) {
+      const state = await this.serial(() => this.load()).catch(() => null);
+      if (!state || state.queue.length > 0 || this.unspooled.length > 0 || !this.spoolDrained) return;
+    }
+    this.options.eligibility.finishCutoff();
+    this.options.onCouldSendChanged?.();
+    this.syncLauncherMarker();
+    if (this.activeGeneration() === null) await this.discardIfOff();
   }
 
   /** A first start before setup is done, noted on this computer only (see NEW_INSTALL_FILE). */
@@ -690,13 +715,13 @@ export class AnonymousCounts {
       getTelemetryOptInHeld(this.options.stellaDataDirPath) &&
       getTelemetryWanted(this.options.stellaDataDirPath) &&
       this.available() &&
-      this.options.eligibility.eligible()
+      this.mayCount()
     );
   }
 
   /** Counts may be written down and sent now (setting on, this install eligible, generation known). */
   allowed(): boolean {
-    return !this.stopped && this.active();
+    return !this.stopped && this.active() && this.mayCount();
   }
 
   /** The model choice changed (any writer): signed out after the first reply, a switch to the user's own AI stops counts at once. */
@@ -785,40 +810,28 @@ export class AnonymousCounts {
 
   async record(request: AnonymousCountRequest): Promise<void> {
     if (this.stopped) return;
-    const firstReply = request?.type === "first_reply" && !this.options.eligibility.firstReplySeen();
+    // This install's first answer: the last count of an install signed out on its own AI. Nothing new is counted
+    // from here; what was counted up to it (its plan, first message, failed turns, this answer) is still sent.
+    const firstReply = request?.type === "first_reply" && this.options.eligibility.cutoff() === "open";
+    const mayCount = this.mayCount();
+    if (firstReply) {
+      this.options.eligibility.beginCutoff();
+      this.options.onCouldSendChanged?.();
+    }
     this.syncLauncherMarker();
     const gen = this.activeGeneration();
-    if (gen === null) {
-      if (firstReply) this.firstReplySeen();
-      return void this.discardIfOff();
+    if (gen === null || (!mayCount && !firstReply)) {
+      if (gen === null) await this.discardIfOff();
+      return void this.closeCutoffIfSent();
     }
     const queued = await this.note(async () => [
       ...this.firstRunIntents(),
       ...this.planIntents(),
       ...this.signedInIntents(),
       ...(await this.requestIntents(request)),
-    ], gen);
-    if (!firstReply) {
-      if (queued) void this.flush();
-      return;
-    }
-    // The first answer is the last count of an install signed out on its own AI: what waits (its plan, first
-    // message, first reply) goes now, and only then do the counts stop.
-    await this.flushNow();
-    this.firstReplySeen();
-    this.syncLauncherMarker();
-    if (this.activeGeneration() === null) await this.discardIfOff();
-  }
-
-  /** Sends what waits, waiting for a send already on its way to finish first. */
-  private async flushNow(): Promise<void> {
-    for (let i = 0; i < 40 && this.sending && !this.stopped; i++) await new Promise((r) => setTimeout(r, 250));
-    await this.flush().catch(() => undefined);
-  }
-
-  private firstReplySeen(): void {
-    this.options.eligibility.noteFirstReply();
-    this.options.onCouldSendChanged?.();
+    ], gen, firstReply);
+    if (queued) void this.flush();
+    else void this.closeCutoffIfSent();
   }
 
   /** The account changed: count a new install's first sign-in as it happens. */
@@ -863,9 +876,15 @@ export class AnonymousCounts {
    * their own, flushed to disk) and then merges the spool into the counts
    * state. Resolves whether anything new was queued to send.
    */
-  private async note(make: () => Intent[] | Promise<Intent[]>, expectedGen: string): Promise<boolean> {
+  private async note(
+    make: () => Intent[] | Promise<Intent[]>,
+    expectedGen: string,
+    /** The first answer's own count, made as the cutoff begins. */
+    atCutoff = false,
+  ): Promise<boolean> {
     if (this.stopped) return false;
-    const intents = await make();
+    // Past an own-AI install's first answer nothing new is made; what waits in the spool is still merged.
+    const intents = atCutoff || this.mayCount() ? await make() : [];
     if (this.stopped) return false;
     if (intents.length > 0) {
       await this.spool(intents, expectedGen);
@@ -1014,7 +1033,10 @@ export class AnonymousCounts {
     if (this.pendingGen) await this.writeGeneration();
     this.syncLauncherMarker();
     const gen = this.activeGeneration();
-    if (gen === null) return await this.discardIfOff();
+    if (gen === null) {
+      await this.discardIfOff();
+      return await this.closeCutoffIfSent();
+    }
     this.offSeen = false;
     this.spoolDrained = false;
     await this.note(async () => {
@@ -1227,6 +1249,7 @@ export class AnonymousCounts {
     } finally {
       this.sending = false;
       if (again) this.scheduleRetry();
+      else void this.closeCutoffIfSent();
     }
   }
 

@@ -17,6 +17,7 @@ import { searchDomain } from "./domains/search.js";
 import { mediaDomain } from "./domains/media.js";
 import { voiceDomain } from "./domains/voice.js";
 import { abuseDomain } from "./domains/abuse.js";
+import { freeComputerDomain } from "./domains/free-computer.js";
 import { integrationsDomain } from "./domains/integrations.js";
 import { enginesDomain } from "./domains/engines.js";
 import { providersDomain } from "./domains/providers.js";
@@ -87,6 +88,7 @@ export const ownerDomains: OwnerDomain[] = [
   viewIndexDomain,
   activityDomain,
   presenceDomain,
+  freeComputerDomain,
 ];
 
 type ViewMeta = Pick<ViewDef<ViewName>, "key" | "tables" | "clock">;
@@ -105,7 +107,7 @@ const DEFAULT_VIEW_META: Partial<Record<ViewName, ViewMeta>> = {
   },
   "billing.status": {
     clock: true,
-    tables: ["billing_account", "billing_grants", "billing_credit_purchases", "billing_receipts", "billing_cost_ledger", "owner_state"],
+    tables: ["billing_account", "billing_grants", "billing_credit_purchases", "billing_receipts", "billing_cost_ledger", "owner_state", "free_computer"],
   },
   "browser.pending": { key: "interactionId", tables: ["browser_interactions"] },
   "connect.pending": { key: "requestId", clock: true, tables: ["connect_requests"] },

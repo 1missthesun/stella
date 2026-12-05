@@ -1,5 +1,5 @@
 import type { CloudExecutionSelection } from "../agent-engine.js";
-import type { StellaUsageLimitReason } from "../stella-usage-limit.js";
+import type { StellaUsageLimitCause, StellaUsageLimitReason } from "../stella-usage-limit.js";
 
 export const GATEWAY_CAPABILITY_AUDIENCE = "stella-model-gateway" as const;
 
@@ -48,6 +48,8 @@ export type GatewayCapabilityClaims = {
   credential?: GatewayNativeCredentialProvider;
   ledgerScope?: "owner-relay-v2";
   usageLimit?: StellaUsageLimitReason;
+  /** Why `usageLimit` applies, when its wording should say so (the gateway's refusal message). */
+  usageCause?: StellaUsageLimitCause;
   /**
    * Near a paid limit: until this time (ms), conversations the gateway hasn't
    * seen on the plan's model start on the lighter one.

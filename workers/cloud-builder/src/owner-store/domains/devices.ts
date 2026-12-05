@@ -16,6 +16,9 @@ import {
 import { deviceDestination, presenceState, type PresenceRow } from "../../owner-gate/presence.js";
 import { array, boolean, empty, literal, nullable, number, object, optional, string } from "../args.js";
 import { RpcError } from "../errors.js";
+import { freeComputerStanding } from "./billing.js";
+import { deviceKeyHashOfRegisteredKey, settleFreeComputer } from "./free-computer.js";
+import { log } from "../../build-session/shared/keys.js";
 import { enforceOwnerRateLimit } from "../rate-limit.js";
 import type { OwnerCaller, OwnerContext, OwnerDbReader, OwnerDomain } from "../registry.js";
 
@@ -264,11 +267,37 @@ const identity = async (
   };
 };
 
+/**
+ * A desktop signing in to a Free account finds out at once (in the cloud too,
+ * before its first message) when its computer's free allowance went to
+ * another account. Only the device key is known here, so this never gives the
+ * allowance; the session mint does.
+ */
+const settleRegisteredComputer = async (ctx: OwnerContext, devicePublicKey: string): Promise<void> => {
+  try {
+    const hash = await deviceKeyHashOfRegisteredKey(devicePublicKey);
+    if (!hash) return;
+    await settleFreeComputer(ctx, {
+      deviceKeyHash: hash,
+      standing: freeComputerStanding(ctx),
+      final: false,
+      source: "register",
+    });
+  } catch (error) {
+    log("error", "free_computer_settle_failed", {
+      ownerId: ctx.ownerId,
+      source: "register",
+      message: error instanceof Error ? error.message.slice(0, 200) : String(error).slice(0, 200),
+    });
+  }
+};
+
 const register = async (
   ctx: OwnerContext,
   args: DeviceCalls["devices.register"]["args"],
 ): Promise<DeviceCalls["devices.register"]["result"]> => {
   const snapshot = await ctx.host.snapshot();
+  await settleRegisteredComputer(ctx, args.devicePublicKey);
   const capabilities = JSON.stringify(knownExecutionCapabilities(args.capabilities ?? []).sort());
   const existing = ctx.db.one<DeviceRow>("SELECT * FROM devices WHERE device_id = ?", args.deviceId);
   if (!existing) {

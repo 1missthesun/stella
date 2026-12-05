@@ -10,7 +10,7 @@ import {
   type GatewayCapabilityIssuer,
   type GatewayJwks,
 } from "./capability.js";
-import { isStellaUsageLimitReason } from "../stella-usage-limit.js";
+import { isStellaUsageLimitCause, isStellaUsageLimitReason } from "../stella-usage-limit.js";
 import { normalizeBillingPlan } from "../billing-plans.js";
 
 const LEGACY_MANAGED_MODEL_AUDIENCES = new Set(["go", "go_fallback", "pro_fallback"]);
@@ -212,6 +212,9 @@ export const validateCapabilityClaims = (
     return false;
   }
   if (value.usageLimit !== undefined && !isStellaUsageLimitReason(value.usageLimit)) {
+    return false;
+  }
+  if (value.usageCause !== undefined && !isStellaUsageLimitCause(value.usageCause)) {
     return false;
   }
   if (value.lighterUntil !== undefined && !isFiniteNumber(value.lighterUntil)) {

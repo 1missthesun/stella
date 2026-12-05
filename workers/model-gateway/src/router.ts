@@ -1,8 +1,10 @@
 import {
   STELLA_USAGE_LIMIT_CODE,
-  STELLA_USAGE_LIMIT_MESSAGES,
+  stellaUsageLimitMessage,
+  type StellaUsageLimitCause,
   type StellaUsageLimitReason,
 } from "@stella/contracts/stella-usage-limit";
+import { isAnonTrialMachine } from "@stella/contracts/anon-trial";
 import { billingControl, billingGatewayConfig } from "./billing-control.js";
 import {
   GATEWAY_DECISIONS_PATH,
@@ -199,6 +201,7 @@ const handleSessionCapability = async (
     );
   }
   const minimumMicroCents = parseMinimumGrantHint(body.minimumMicroCents);
+  const machine = isAnonTrialMachine(body.machine) ? body.machine : undefined;
   const ownerId = verified.token.ownerId;
   const deviceProof = await verifyDeviceKeyProof({
     proof: deviceKey,
@@ -257,6 +260,7 @@ const handleSessionCapability = async (
             deviceKey,
             ipHash,
             networkClass,
+            ...(machine ? { machine } : {}),
             ...(minimumMicroCents !== undefined ? { minimumMicroCents } : {}),
             ...(rawTurnstileToken !== undefined
               ? { turnstileToken: rawTurnstileToken }
@@ -272,6 +276,7 @@ const handleSessionCapability = async (
           ipHash,
           networkClass,
           deviceKeyHash: deviceProof.deviceKeyHash,
+          ...(machine ? { machine } : {}),
           ...(minimumMicroCents !== undefined ? { minimumMicroCents } : {}),
           ...(rawTurnstileToken !== undefined
             ? { turnstileToken: rawTurnstileToken }
@@ -407,6 +412,7 @@ const handleRelay = async (
   let turn: { turnId: string; conversationId: string } | undefined;
   let cancellationKey: string | undefined;
   let usageLimit: StellaUsageLimitReason | undefined;
+  let usageCause: StellaUsageLimitCause | undefined;
   try {
     const auth = await authenticateCapability(request, env, {
       now: deps.now(),
@@ -414,6 +420,7 @@ const handleRelay = async (
     });
     timing.mark("authenticated");
     usageLimit = auth.claims.usageLimit;
+    usageCause = auth.claims.usageCause;
     ledgerScope = auth.claims.ledgerScope ?? "capability";
     if (auth.claims.turn) {
       turn = {
@@ -533,7 +540,7 @@ const handleRelay = async (
       throw new GatewayError(
         402,
         STELLA_USAGE_LIMIT_CODE,
-        STELLA_USAGE_LIMIT_MESSAGES[usageLimit],
+        stellaUsageLimitMessage(usageLimit, usageCause),
         { retryable: false, quota: { scope: "owner" } },
       );
     }

@@ -98,6 +98,8 @@ export const gatewayModelResolutionRevision = async (
 export type GatewaySessionCapabilityRequest = {
   turnstileToken?: string;
   deviceKey: GatewayDeviceKeyProof;
+  /** The computer's hashed OS machine id (`isAnonTrialMachine`): Free's one allowance per computer survives reinstalls by it. */
+  machine?: string;
   /** Grant at least this much when the allowance allows (a request's `requiredMicroCents`). */
   minimumMicroCents?: number;
 };

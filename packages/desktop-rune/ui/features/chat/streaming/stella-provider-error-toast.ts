@@ -24,6 +24,7 @@ import { getProviderDisplayName } from "@stella/contracts/provider-display"
 import {
   STELLA_USAGE_LIMIT_DESCRIPTIONS,
   STELLA_USAGE_LIMIT_TITLES,
+  stellaFreeAllowanceOnOtherAccount,
 } from '@stella/contracts/stella-usage-limit'
 import {
   presentComposerNotice,
@@ -325,7 +326,9 @@ export const resolveStellaProviderErrorToast = (
     }
     case 'free-allowance-exhausted':
       if (connectPlanOfferEnabled()) {
-        const copy = connectPlanCopy('allowance')
+        const copy = connectPlanCopy('allowance', {
+          onOtherAccount: stellaFreeAllowanceOnOtherAccount(classification.message),
+        })
         return {
           title: copy.title,
           description: copy.description,

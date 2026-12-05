@@ -123,6 +123,8 @@ export type SessionCapabilityRequest = {
   networkClass?: NetworkClass;
   turnstileToken?: string;
   deviceKeyHash: string;
+  /** The client's hashed OS machine id, when it sent one (see GatewaySessionCapabilityRequest). */
+  machine?: string;
   /** The client's hint: one of its requests needs at least this much held. */
   minimumMicroCents?: number;
 };

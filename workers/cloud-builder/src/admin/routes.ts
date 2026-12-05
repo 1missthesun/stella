@@ -73,8 +73,9 @@ const lookup = async (url: URL, env: AdminEnv): Promise<Response> => {
   const owner = await ownerGate(env, ownerId);
   if (owner.response) return owner.response;
   const { snapshot } = owner;
-  const [billing, risk] = await Promise.all([
+  const [billing, freeComputer, risk] = await Promise.all([
     owner.gate.billingAccess(),
+    owner.gate.freeComputer(),
     db(env)
       .prepare("SELECT score, status, updated_at AS updatedAt FROM owner_risk WHERE owner_id = ?")
       .bind(ownerId)
@@ -87,6 +88,7 @@ const lookup = async (url: URL, env: AdminEnv): Promise<Response> => {
     plan: billing.plan,
     enforcement: snapshot.enforcement ?? { status: "ok" },
     billing,
+    freeComputer,
     risk: risk ?? null,
   });
 };
@@ -268,6 +270,20 @@ const billingCredit = async (request: Request, env: AdminEnv): Promise<Response>
   const { granted } = await owner.gate.grantBillingCredit({ grantId, amountCents, note });
   console.log(JSON.stringify({ event: "admin_billing_credit", ownerId, grantId, amountCents, granted, note }));
   return json({ granted, access: await owner.gate.billingAccess() });
+};
+
+/** Gives an account its own free allowance when its computer's went to another account (free-computer.ts). */
+const billingFreeComputer = async (request: Request, env: AdminEnv): Promise<Response> => {
+  const body = await readBody(request);
+  const ownerId = ownerIdOf(body?.ownerId);
+  if (!ownerId) return fail(400, "Missing ownerId.");
+  const note = typeof body?.note === "string" ? body.note.trim().slice(0, 200) : "";
+  if (!note) return fail(400, "Missing note.");
+  const owner = await ownerGate(env, ownerId);
+  if (owner.response) return owner.response;
+  await owner.gate.grantFreeComputer(note);
+  console.log(JSON.stringify({ event: "admin_free_computer_granted", ownerId, note }));
+  return json({ freeComputer: await owner.gate.freeComputer(), access: await owner.gate.billingAccess() });
 };
 
 const ownerCosts = async (url: URL, env: AdminEnv): Promise<Response> => {
@@ -576,6 +592,7 @@ const ROUTES: Record<string, { method: "GET" | "POST"; run: (request: Request, u
   "/api/admin/owners/enforcement": { method: "POST", run: (request, _url, env) => enforcement(request, env) },
   "/api/admin/billing/plan": { method: "POST", run: (request, _url, env) => billingPlan(request, env) },
   "/api/admin/billing/credit": { method: "POST", run: (request, _url, env) => billingCredit(request, env) },
+  "/api/admin/billing/free-computer": { method: "POST", run: (request, _url, env) => billingFreeComputer(request, env) },
   "/api/admin/delete": { method: "POST", run: (request, _url, env) => remove(request, env) },
   "/api/admin/test-accounts/session": { method: "POST", run: (request, _url, env) => testAccountSession(request, env) },
   "/api/admin/selfhost/owner": {

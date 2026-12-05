@@ -99,7 +99,9 @@ import {
   type SpendReservation,
   turnAllowance,
   type UsageBatchResult,
+  freeComputerStanding,
 } from "./owner-store/domains/billing.js";
+import { grantFreeComputer, readFreeComputer, settleFreeComputer } from "./owner-store/domains/free-computer.js";
 import {
   exportCostDaily,
   ownerCostReport,
@@ -850,6 +852,23 @@ export class OwnerGate extends OwnerGateCloudDispatch {
     );
     if (!admission.ok) return admission;
     const { ownerGeneration, identityLevel } = admission.body;
+    if (!paying) {
+      // Free's allowance is the computer's: settled before the grant is sized from it.
+      await this.billingWrite((ctx) =>
+        settleFreeComputer(ctx, {
+          deviceKeyHash: request.deviceKeyHash,
+          ...(request.machine ? { machine: request.machine } : {}),
+          standing: freeComputerStanding(ctx),
+          final: true,
+          source: "session",
+        }),
+      ).catch((error: unknown) => {
+        log("error", "free_computer_settle_failed", {
+          ownerId: this.ownerId(),
+          message: error instanceof Error ? error.message.slice(0, 200) : String(error).slice(0, 200),
+        });
+      });
+    }
     const jti = crypto.randomUUID();
     const expiresAt =
       (Math.floor(now / 1000) +
@@ -884,6 +903,7 @@ export class OwnerGate extends OwnerGateCloudDispatch {
         audience: grant.audience,
         budgetMicroCents: grant.budgetMicroCents,
         ...(grant.usageLimit ? { usageLimit: grant.usageLimit.reason } : {}),
+        ...(grant.usageLimit?.cause ? { usageCause: grant.usageLimit.cause } : {}),
         ...(grant.lighterModelUntil !== null ? { lighterUntil: grant.lighterModelUntil } : {}),
       },
       await capabilitySigningKey(this.env),
@@ -1084,6 +1104,15 @@ export class OwnerGate extends OwnerGateCloudDispatch {
     complimentary?: boolean;
   }): Promise<void> {
     await this.billingWrite((ctx) => setAdminPlan(ctx, input));
+  }
+
+  async freeComputer(): Promise<ReturnType<typeof readFreeComputer>> {
+    return readFreeComputer(this.ownerStore().context(null).db);
+  }
+
+  /** Support: gives this account its own free allowance even though its computer's went to another account. */
+  async grantFreeComputer(actor: string): Promise<void> {
+    await this.billingWrite((ctx) => grantFreeComputer(ctx, actor));
   }
 
   async grantBillingCredit(input: { grantId: string; amountCents: number; note: string }): Promise<{ granted: boolean }> {

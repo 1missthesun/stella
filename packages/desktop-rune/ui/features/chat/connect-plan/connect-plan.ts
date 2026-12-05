@@ -1,4 +1,5 @@
 import { CONNECT_PLAN_OFFER_ENABLED } from "@stella/contracts/connect-plan-offer";
+import { stellaFreeAllowanceOnOtherAccount } from "@stella/contracts/stella-usage-limit";
 import { openModelPickerAt } from "@/global/billing/byok-action";
 import { planUsageDialog } from "@/global/billing/plan-usage-dialog-store";
 import { isWebsiteHost } from "@/platform/capabilities";
@@ -16,10 +17,21 @@ export const connectPlanOfferEnabled = (): boolean => CONNECT_PLAN_OFFER_ENABLED
 
 export const connectPlanChatGptOnly = (): boolean => isWebsiteHost();
 
+/**
+ * `onOtherAccount`: the free usage ran out because another account already
+ * used this computer's (Free's allowance is one per computer), which the copy says.
+ */
 export const connectPlanCopy = (
   reason: ConnectPlanReason,
+  options?: { onOtherAccount?: boolean },
 ): { title: string; description: string } => {
   const chatGptOnly = connectPlanChatGptOnly();
+  if (reason === "allowance" && options?.onOtherAccount) {
+    return {
+      title: translateNow(`${K}.outComputerTitle`),
+      description: translateNow(`${K}.outComputerBody`),
+    };
+  }
   if (reason === "allowance-near") {
     return {
       title: translateNow(`${K}.nearTitle`),
@@ -100,6 +112,10 @@ export const presentAllowanceConnectPlan = (
 ): boolean => {
   if (!CONNECT_PLAN_OFFER_ENABLED) return false;
   if (classifyStellaProviderError(reason).kind !== "free-allowance-exhausted") return false;
+  if (stellaFreeAllowanceOnOtherAccount(reason)) {
+    openConnectPlan({ conversationId, reason: "allowance", ...connectPlanCopy("allowance", { onOtherAccount: true }) });
+    return true;
+  }
   openConnectPlan({ conversationId, reason: "allowance" });
   return true;
 };

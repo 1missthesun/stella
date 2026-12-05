@@ -363,6 +363,8 @@ function UsageSection({
   const out = oneTime ? null : outLimitCopy(status, t);
   const resumesAt = out?.resetsAt ?? null;
   const offerConnect = oneTime && connectPlanOfferEnabled();
+  // Free's allowance is one per computer, and another account already used this one's.
+  const onOtherAccount = oneTime && status.usageLimit?.cause === "computer";
   const rollingLabel = t("billing.v3.usage.rolling", { hours: def.budget.rollingWindowHours });
 
   return (
@@ -406,9 +408,11 @@ function UsageSection({
       {blocked ? (
         <row {...s.billingCallout} role="status">
           <col {...s.billingCalloutText}>
-            <text {...s.billingCalloutTitle}>{oneTime ? t("billing.v3.usage.freeOutTitle") : (out?.title ?? t("billing.v3.usage.outTitle"))}</text>
+            <text {...s.billingCalloutTitle}>{onOtherAccount ? connectPlanCopy("allowance", { onOtherAccount }).title : oneTime ? t("billing.v3.usage.freeOutTitle") : (out?.title ?? t("billing.v3.usage.outTitle"))}</text>
             <text {...s.billingCalloutBody}>
-              {oneTime
+              {onOtherAccount
+                ? connectPlanCopy("allowance", { onOtherAccount }).description
+                : oneTime
                 ? connectPlanOfferEnabled()
                   ? connectPlanCopy("allowance").description
                   : t("billing.v3.usage.freeOutBody")

@@ -15,6 +15,7 @@ import {
 } from "@stella/contracts/gateway/capability";
 import type { GatewayUsageEvent } from "@stella/contracts/gateway/usage";
 import {
+  STELLA_FREE_ALLOWANCE_COMPUTER_MESSAGE,
   STELLA_USAGE_LIMIT_MESSAGES,
   type StellaUsageLimit,
 } from "@stella/contracts/stella-usage-limit";
@@ -47,6 +48,7 @@ const isStripeError = (error: unknown): error is Error & { status: number } =>
   error.name === "StripeError" &&
   typeof (error as { status?: unknown }).status === "number";
 import { costExportJobs, purgeCostExport, scheduleCostExport } from "./billing-costs.js";
+import { freeAllowanceWithheld, type FreeComputerStanding } from "./free-computer.js";
 import { log } from "../../build-session/shared/keys.js";
 import { empty, literal, number, object, optional, string } from "../args.js";
 import { RpcError } from "../errors.js";
@@ -416,7 +418,11 @@ type UsageSnapshot = {
 const includedLifetimeUsed = (row: AccountRow): number =>
   Math.max(0, row.total_used - Math.max(0, row.credit_consumed));
 
-const usageSnapshot = (config: BillingConfig, row: AccountRow, now: number): UsageSnapshot => {
+/**
+ * `withheld`: this computer's free allowance went to another account
+ * (free-computer.ts), so Free's one-time window starts used up.
+ */
+const usageSnapshot = (config: BillingConfig, row: AccountRow, now: number, withheld = false): UsageSnapshot => {
   const current = plan(row);
   const planConfig = config.plans[current];
   const share = current === "free" && identityLevel(row) === 1 ? config.freeEmailAllowanceShare : 1;
@@ -448,7 +454,13 @@ const usageSnapshot = (config: BillingConfig, row: AccountRow, now: number): Usa
     lifetime:
       planConfig.lifetimeLimitUsd === undefined
         ? null
-        : window(includedLifetimeUsed(row), limit(planConfig.lifetimeLimitUsd), now + LIFETIME_RETRY_AFTER_MS),
+        : window(
+            withheld
+              ? Math.max(includedLifetimeUsed(row), limit(planConfig.lifetimeLimitUsd))
+              : includedLifetimeUsed(row),
+            limit(planConfig.lifetimeLimitUsd),
+            now + LIFETIME_RETRY_AFTER_MS,
+          ),
     normalized: {
       rolling_used: rollingUsed,
       rolling_started_at: rollingStart,
@@ -512,10 +524,11 @@ const accessFor = (
   now: number,
   reserved: number,
   floorMicroCents = 0,
+  withheld = false,
 ): BillingAccess => {
   const current = config.enabled ? plan(row) : "max";
   const unlimited = row.usage_mode === "unlimited" || !config.enabled;
-  const snapshot = usageSnapshot(config, row, now);
+  const snapshot = usageSnapshot(config, row, now, withheld);
   const credit = Math.max(0, row.credit_balance);
   const remaining = includedHeadroom(snapshot) + credit;
   const base = {
@@ -551,9 +564,12 @@ const accessFor = (
   const retryAfterMs = Math.max(1_000, blocking.window.resetAt - now);
   const label = config.plans[current].label;
   const freeAllowance = current === "free";
-  const message = freeAllowance
-    ? STELLA_USAGE_LIMIT_MESSAGES.free_allowance
-    : `You've reached your ${label} plan's usage limit for now. Add credit or upgrade to keep going, or wait until it resets.`;
+  const onOtherAccount = freeAllowance && blocking.lifetime && withheld;
+  const message = onOtherAccount
+    ? STELLA_FREE_ALLOWANCE_COMPUTER_MESSAGE
+    : freeAllowance
+      ? STELLA_USAGE_LIMIT_MESSAGES.free_allowance
+      : `You've reached your ${label} plan's usage limit for now. Add credit or upgrade to keep going, or wait until it resets.`;
   return {
     ...base,
     allowed: false,
@@ -562,7 +578,7 @@ const accessFor = (
     retryAfterMs,
     message,
     usageLimit: freeAllowance
-      ? { reason: "free_allowance", message }
+      ? { reason: "free_allowance", message, ...(onOtherAccount ? { cause: "computer" as const } : {}) }
       : { reason: "plan_limit", message, retryAfterMs },
   };
 };
@@ -606,6 +622,13 @@ export const recordBillingIdentity = (
 export const billingPaying = (ctx: { db: OwnerDbReader; now: number }): boolean =>
   isPaying(readAccount(ctx.db, ctx.now));
 
+/** What free-computer.ts needs to settle this account's free allowance with its computer. */
+export const freeComputerStanding = (ctx: { db: OwnerDbReader; env: Cloudflare.Env; now: number }): FreeComputerStanding => {
+  const row = readAccount(ctx.db, ctx.now);
+  const eligible = !billingOff(ctx.env) && plan(row) === "free" && !isPaying(row) && row.usage_mode !== "unlimited";
+  return { eligible, started: includedLifetimeUsed(row) > 0 };
+};
+
 const billingOff = (env: Cloudflare.Env): boolean => {
   try {
     return !billingConfig(env).enabled;
@@ -625,7 +648,14 @@ export const billingPlan = (ctx: {
 };
 
 export const billingAccess = (ctx: { db: OwnerDbReader; env: Cloudflare.Env; now: number }): BillingAccess =>
-  accessFor(billingConfig(ctx.env), readAccount(ctx.db, ctx.now), ctx.now, reservedGrants(ctx.db, ctx.now));
+  accessFor(
+    billingConfig(ctx.env),
+    readAccount(ctx.db, ctx.now),
+    ctx.now,
+    reservedGrants(ctx.db, ctx.now),
+    0,
+    freeAllowanceWithheld(ctx.db),
+  );
 
 /**
  * Access to Stella's models. What can't pay for one smallest model request
@@ -640,6 +670,7 @@ const modelAccess = (ctx: { db: OwnerDbReader; env: Cloudflare.Env; now: number 
     ctx.now,
     reservedGrants(ctx.db, ctx.now),
     MIN_MODEL_REQUEST_MICRO_CENTS,
+    freeAllowanceWithheld(ctx.db),
   );
 
 const subscribedPlan = (row: AccountRow): BillingPlan =>
@@ -825,7 +856,7 @@ export const cancelSpend = (ctx: OwnerContext, id: string): void => {
 const charge = (ctx: OwnerContext, costMicroCents: number): number => {
   const cost = Math.max(0, Math.floor(costMicroCents));
   const row = ensureAccount(ctx.db, ctx.now);
-  const snapshot = usageSnapshot(billingConfig(ctx.env), row, ctx.now);
+  const snapshot = usageSnapshot(billingConfig(ctx.env), row, ctx.now, freeAllowanceWithheld(ctx.db));
   const fromCredit =
     row.usage_mode === "unlimited"
       ? 0
@@ -2482,8 +2513,9 @@ const status = (ctx: {
 }): BillingStatus => {
   const config = billingConfig(ctx.env);
   const row = readAccount(ctx.db, ctx.now);
-  const snapshot = usageSnapshot(config, row, ctx.now);
-  const access = accessFor(config, row, ctx.now, reservedGrants(ctx.db, ctx.now), MIN_MODEL_REQUEST_MICRO_CENTS);
+  const withheld = freeAllowanceWithheld(ctx.db);
+  const snapshot = usageSnapshot(config, row, ctx.now, withheld);
+  const access = accessFor(config, row, ctx.now, reservedGrants(ctx.db, ctx.now), MIN_MODEL_REQUEST_MICRO_CENTS, withheld);
   return {
     authenticated: true,
     isAnonymous: false,
@@ -2501,7 +2533,7 @@ const status = (ctx: {
       weeklyLimitUsd: usd(snapshot.weekly.limit),
       monthlyUsedUsd: usd(snapshot.monthly.used),
       monthlyLimitUsd: usd(snapshot.monthly.limit),
-      lifetimeUsedUsd: usd(includedLifetimeUsed(row)),
+      lifetimeUsedUsd: usd(snapshot.lifetime?.used ?? includedLifetimeUsed(row)),
       lifetimeLimitUsd: snapshot.lifetime ? usd(snapshot.lifetime.limit) : null,
       rollingResetsAt: snapshot.rolling.resetAt,
       weeklyResetsAt: snapshot.weekly.resetAt,

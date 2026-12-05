@@ -4,6 +4,7 @@ import {
   type GatewaySessionCapabilityResponse,
 } from "@stella/contracts/gateway/api";
 import { isDpopAlgorithm, verifyDeviceKeyProof } from "@stella/contracts/gateway/dpop";
+import { isAnonTrialMachine } from "@stella/contracts/anon-trial";
 import type { BillingControlResult } from "@stella/contracts/gateway/usage";
 import { bearerCredential } from "../../../shared/bearer.js";
 import { parseNetworkClass } from "../../../shared/network-class.js";
@@ -97,6 +98,7 @@ export async function handlePreviewSessionCapabilityRoute(
       ipHash,
       networkClass,
       deviceKeyHash: deviceProof.deviceKeyHash,
+      ...(isAnonTrialMachine(body.machine) ? { machine: body.machine } : {}),
       ...(turnstileToken !== undefined ? { turnstileToken } : {}),
       ...(minimumMicroCents !== undefined ? { minimumMicroCents } : {}),
     });

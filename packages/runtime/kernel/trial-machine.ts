@@ -42,8 +42,9 @@ const rawMachineId = async (): Promise<string> => {
 let cached: Promise<string | undefined> | undefined;
 
 /**
- * This computer's id for the signed-out trial, so a reinstall (a new device
- * key) carries on the computer's one allowance instead of starting another.
+ * This computer's id for its free allowances (the signed-out trial and Free's
+ * one per computer), so a reinstall (a new device key) carries on the
+ * computer's allowance instead of starting another.
  * Only a hash of the OS's machine id leaves the computer.
  */
 export const trialMachineId = (): Promise<string | undefined> =>

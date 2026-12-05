@@ -381,8 +381,11 @@ const exchangeOnce = async (args: {
     gatewayOrigin: new URL(args.gatewayOrigin).origin,
     now: args.now(),
   });
+  // Free's allowance is one per computer; the hashed machine id keeps it so across reinstalls.
+  const machine = await trialMachineId();
   const body: GatewaySessionCapabilityRequest = {
     deviceKey,
+    ...(machine ? { machine } : {}),
     ...(args.minimumMicroCents !== undefined
       ? { minimumMicroCents: args.minimumMicroCents }
       : {}),

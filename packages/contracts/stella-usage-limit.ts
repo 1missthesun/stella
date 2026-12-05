@@ -5,11 +5,41 @@ export const STELLA_USAGE_LIMIT_CODE = "usage_limit" as const;
 
 export type StellaUsageLimitReason = "free_allowance" | "plan_limit";
 
+/**
+ * Why a Free account has no free usage left beyond having used it: `computer`,
+ * its computer's one free allowance already went to another account.
+ */
+export type StellaUsageLimitCause = "computer";
+
 export type StellaUsageLimit = {
   reason: StellaUsageLimitReason;
   message: string;
   retryAfterMs?: number;
+  cause?: StellaUsageLimitCause;
 };
+
+export const isStellaUsageLimitCause = (value: unknown): value is StellaUsageLimitCause => value === "computer";
+
+/**
+ * A Free account whose computer's free allowance another account already used.
+ * Says "free Stella allowance" so desktops and phones from before it recognise
+ * it as the free allowance (and offer plans); newer ones tell it apart by
+ * `FREE_ALLOWANCE_COMPUTER_WORDING`.
+ */
+export const STELLA_FREE_ALLOWANCE_COMPUTER_MESSAGE =
+  "Another account already used the free Stella allowance on your computer. Choose a Stella plan to keep going, or connect your ChatGPT, Claude or Gemini plan.";
+
+const FREE_ALLOWANCE_COMPUTER_WORDING = "free stella allowance on your computer";
+
+/** The message for a Stella plan limit, by reason and cause. */
+export const stellaUsageLimitMessage = (reason: StellaUsageLimitReason, cause?: StellaUsageLimitCause): string =>
+  reason === "free_allowance" && cause === "computer"
+    ? STELLA_FREE_ALLOWANCE_COMPUTER_MESSAGE
+    : STELLA_USAGE_LIMIT_MESSAGES[reason];
+
+/** Whether a Stella free-allowance notice says the computer's allowance went to another account. */
+export const stellaFreeAllowanceOnOtherAccount = (text: string | null | undefined): boolean =>
+  (text ?? "").toLowerCase().includes(FREE_ALLOWANCE_COMPUTER_WORDING);
 
 export const STELLA_USAGE_LIMIT_TITLES: Record<StellaUsageLimitReason, string> = {
   free_allowance: "You've used your free usage",
@@ -97,7 +127,10 @@ export const stellaUsageLimitText = (text: string | null | undefined): string | 
   const reason = stellaUsageLimitOf(text);
   if (!reason) return null;
   if (reason === "free_allowance" && CONNECT_PLAN_OFFER_ENABLED) {
-    return markStellaUsageLimit(reason, CONNECT_PLAN_FREE_ALLOWANCE_MESSAGE);
+    return markStellaUsageLimit(
+      reason,
+      stellaFreeAllowanceOnOtherAccount(text) ? STELLA_FREE_ALLOWANCE_COMPUTER_MESSAGE : CONNECT_PLAN_FREE_ALLOWANCE_MESSAGE,
+    );
   }
   const quoted = /"message"\s*:\s*"((?:[^"\\]|\\.)*)"/.exec(text ?? "")?.[1];
   if (quoted) {

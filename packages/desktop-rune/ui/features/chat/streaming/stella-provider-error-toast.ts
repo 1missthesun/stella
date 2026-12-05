@@ -12,7 +12,7 @@ import {
 } from '@/global/billing/capabilities'
 import { i18nFallback } from '@/shared/i18n/I18nProvider'
 import { translateNow } from '@/shared/i18n/active-translator'
-import { showToast, type ToastOptions } from '@/ui/toast'
+import { showToast, type ToastOptions } from '@/kit/compat'
 import { modelUnavailableNamesModel } from '@stella/contracts/gateway/model-unavailable'
 import { STELLA_SEND_MESSAGE_EVENT, type StellaSendMessageDetail } from '@/shared/lib/stella-send-message'
 import { planUsageDialog } from '@/global/billing/plan-usage-dialog-store'

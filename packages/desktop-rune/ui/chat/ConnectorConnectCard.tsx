@@ -2,7 +2,7 @@ import { useCallback, useState, type ReactNode } from "react";
 import { respondToConnectorConnect, useConnectorConnectRequest } from "@/features/chat/connector-connect-store";
 import { useCloudConnectRequestActions, useCurrentConversationConnectRequest } from "@/features/cloud/use-cloud-connector-connect";
 import { openExternalUrl } from "@/platform/desktop/open-external";
-import { showToast } from "@/ui/toast";
+import { showToast } from "@/kit/compat";
 import { useT } from "@/shared/i18n";
 import { APP_TRACKING, Button } from "../kit/compat";
 import { Icon, Icons } from "../kit";

@@ -43,7 +43,7 @@ import {
 const PICKER_WARM_DELAY_MS = 1500;
 
 const AgentModelPicker = lazyScreen(
-  () => import("../global/settings/AgentModelPicker"),
+  () => import("@/settings/AgentModelPicker"),
   (module) => module.AgentModelPicker,
 );
 

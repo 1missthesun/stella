@@ -34,7 +34,7 @@ import { ViewsAccountBridge } from "../views/ViewsAccountBridge";
 import { ViewShots } from "../views/ViewShots";
 import { RemoteExecutionConsentLayer } from "../global/execution/RemoteExecutionConsentLayer";
 import { DeviceWorkOfferLayer } from "../global/execution/DeviceWorkOfferLayer";
-import { SavedValuesDeviceLayer } from "../features/saved-values/SavedValuesDeviceLayer";
+import { SavedValuesDeviceLayer } from "@/global/saved-values/SavedValuesDeviceLayer";
 
 /** The window's toasts, starting below the notification toast. */
 function ToastProvider({ children }: { children: ReactNode }) {

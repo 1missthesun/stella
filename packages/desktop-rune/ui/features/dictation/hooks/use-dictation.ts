@@ -31,9 +31,9 @@ import {
 import {
   DICTATION_KEY_SAVED_EVENT,
   requestDictationKey,
-} from "@/features/dictation/components/DictationKeyDialog";
+} from "@/chat/DictationKeyDialog";
 import { isMicrophoneEnabled } from "@/features/voice/services/shared-microphone";
-import { showToast } from "@/ui/toast";
+import { showToast } from "@/kit/compat";
 import { SIGN_IN_TOAST_ACTION } from "@/shared/lib/auth-cta";
 import { presentComposerNotice } from "@/features/chat/composer-notice-store";
 import { useT } from "@/shared/i18n";

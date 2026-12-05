@@ -51,13 +51,13 @@ import { SignOutDialog } from "../../global/auth/SignOutDialog";
 import { TelemetryOptInDialog } from "../../global/telemetry/TelemetryOptInDialog";
 import { AccountSwitchGuard } from "../../global/local-mode/AccountSwitchGuard";
 import { FullShellDialogs } from "../../shell/full-shell-dialogs";
-import { SettingsDialogHost } from "../../shell/SettingsDialogHost";
+import { SettingsDialogHost } from "@/settings/SettingsDialogHost";
 import { WhatsNewDialogHost } from "../../features/whats-new/WhatsNewDialog";
 import { FeedbackDialogHost } from "../../shell/FeedbackDialogHost";
 import { PlanUsageDialogHost } from "../../shell/PlanUsageDialogHost";
 import { ContextMenuHost } from "../../platform/context-menu/ContextMenuHost";
-import { ProviderConnectedDialog } from "../../global/settings/ProviderConnectedDialog";
-import { DictationKeyDialog } from "../../features/dictation/components/DictationKeyDialog";
+import { ProviderConnectedDialog } from "@/settings/ProviderConnectedDialog";
+import { DictationKeyDialog } from "@/chat/DictationKeyDialog";
 import { SubscriptionUpgradeDialog } from "../../global/billing/SubscriptionUpgradeDialog";
 import { noteSignInFrom } from "@/global/auth/sign-in-from";
 

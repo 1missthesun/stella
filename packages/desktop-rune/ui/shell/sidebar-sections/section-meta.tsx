@@ -1,5 +1,5 @@
-import { AppWindowMac, AudioLines, Clock, Download, Folder, Globe, House, Lock, Mail, Music } from "@/ui/icons";
-import type { IconComponent } from "@/ui/icons";
+import { AppWindowMac, AudioLines, Clock, Download, Folder, Globe, House, Lock, Mail, Music } from "@/kit/compat/icons";
+import type { IconComponent } from "@/kit/compat/icons";
 import type { SidebarSection } from "@/features/workspace-display/sidebar-sections";
 
 export type SidebarSectionMeta = {

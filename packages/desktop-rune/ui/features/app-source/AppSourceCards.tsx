@@ -5,7 +5,7 @@ import type {
   AppSourceFailure,
   AppSourceWaiting,
 } from "@stella/contracts/desktop/app-source";
-import { showToast } from "@/ui/toast";
+import { showToast } from "@/kit/compat";
 import { useLocale, useT, useTPlural } from "@/shared/i18n";
 import {
   agentChange,
@@ -14,7 +14,7 @@ import {
   useAppSourceState,
   usePendingAppSourceAction,
 } from "./app-source-store";
-import { UpdateCard } from "./UpdateCard";
+import { UpdateCard } from "@/chat/app-source/UpdateCard";
 
 export const useNow = () => {
   const [now, setNow] = useState(() => Date.now());

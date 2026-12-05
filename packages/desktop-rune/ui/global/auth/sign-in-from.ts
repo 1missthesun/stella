@@ -18,7 +18,7 @@ export const takeSignInFrom = (): SignInFrom => {
 /** Shows the sign-in dialog (the route's `?dialog=auth`), noting where it was asked for. */
 export const openSignInDialogFrom = (where: SignInFrom): void => {
   noteSignInFrom(where);
-  void import("@/router").then(({ router }) => {
+  void import("@/app/route-store").then(({ router }) => {
     void router.navigate({
       to: ".",
       search: (prev: { dialog?: "auth" | "connect" }) => ({

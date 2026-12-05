@@ -3,7 +3,7 @@ import type { ChatContext, ChatContextFile } from "@/shared/types/desktop";
 import { platformCapabilities } from "@/platform/capabilities";
 import { browserAttachmentUploads } from "@/features/cloud/browser-chat-attachments";
 import { attachmentContentType } from "@stella/contracts/attachment-content-type";
-import { showToast } from "@/ui/toast";
+import { showToast } from "@/kit/compat";
 import { translateNow } from "@/shared/i18n";
 
 type AttachedScreenshot = {

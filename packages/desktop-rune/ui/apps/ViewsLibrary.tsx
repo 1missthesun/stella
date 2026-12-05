@@ -7,7 +7,7 @@ import type { IndexedView } from "@stella/contracts/backend/view-index";
 import { backendClient } from "@/platform/backend/backend-client";
 import { contextMenu } from "@/platform/context-menu";
 import { translateNow, useT } from "@/shared/i18n";
-import { showToast } from "@/ui/toast";
+import { showToast } from "@/kit/compat";
 import { Icon, IconButton, Icons, type IconData } from "../kit";
 import { Press, T, tx } from "../kit/compat";
 import { useAppsSection } from "../global/shared/apps-section.styles";

@@ -9,7 +9,7 @@ import { useAuthSessionState } from "@/global/auth/hooks/use-auth-session-state"
 import { backendClient } from "@/platform/backend/backend-client";
 import { useBackendView, useLocalOwnerMode, type BackendViewState } from "@/platform/backend/use-backend-view";
 import { translateNow } from "@/shared/i18n";
-import { showToast } from "@/ui/toast";
+import { showToast } from "@/kit/compat";
 
 const moving = new Map<string, ViewKind>();
 const listeners = new Set<() => void>();

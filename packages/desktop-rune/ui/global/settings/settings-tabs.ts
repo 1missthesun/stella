@@ -7,7 +7,7 @@ import {
   Sparkles,
   User,
   type IconComponent,
-} from "@/ui/icons";
+} from "@/kit/compat/icons";
 
 export const SETTINGS_TAB_KEYS = [
   "general",

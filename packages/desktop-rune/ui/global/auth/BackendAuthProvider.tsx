@@ -22,7 +22,7 @@ import {
 } from "@/global/auth/services/auth-session";
 import { SIGN_IN_TOAST_ACTION } from "@/shared/lib/auth-cta";
 import { isSelfHostedServer } from "@/platform/backend/server-discovery";
-import { showToast } from "@/ui/toast";
+import { showToast } from "@/kit/compat";
 
 export type AuthBootstrapStatus =
   | "loading_session"

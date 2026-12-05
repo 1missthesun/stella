@@ -15,8 +15,8 @@ import { normalizeReasoningEffortLevel, reasoningEffortRunsAt } from "@stella/co
 import { useAntigravity } from "@/features/antigravity/use-antigravity";
 import { buildRecentModelRows, createKnownModelIdPredicate, readRecentModels, recordRecentModel } from "@/global/settings/lib/recent-models";
 import { modelBlockedAt, planOfModel, useModelDestination } from "@/features/execution-placement/use-model-destination";
-import { enginePlaceBadge } from "@/features/execution-placement/EnginePlace";
-import { showToast } from "@/ui/toast";
+import { enginePlaceBadge } from "@/global/execution-placement/EnginePlace";
+import { showToast } from "@/kit/compat";
 import { useT } from "@/shared/i18n";
 import { APP_TRACKING, BODY_TEXT, BrandIcon, Popover, PopoverContent, PopoverTrigger } from "../kit/compat";
 import { Icon, Icons } from "../kit";

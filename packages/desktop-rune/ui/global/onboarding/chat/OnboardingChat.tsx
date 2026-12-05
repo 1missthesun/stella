@@ -14,8 +14,8 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { InlineWorkingIndicator } from "@/app/chat/InlineWorkingIndicator";
-import { Markdown } from "@/app/chat/Markdown";
+import { InlineWorkingIndicator } from "@/chat/InlineWorkingIndicator";
+import { Markdown } from "@/chat/Markdown";
 import type { StellaCharacterState } from "@/ui/stella-character/StellaCharacter";
 import { StellaCharacter, type StellaMarkHandle } from "../../../kit/StellaCharacter";
 import { LOCALE_NATIVE_LABELS, useI18n, useT } from "@/shared/i18n";

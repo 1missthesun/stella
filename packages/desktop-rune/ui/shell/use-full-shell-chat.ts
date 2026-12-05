@@ -23,7 +23,7 @@ import { useThreadActivity } from "@/features/chat/hooks/use-thread-activity";
 import { buildActivityTasks } from "@/features/chat/lib/event-transforms";
 import { useCapturedChatContext } from "./use-captured-chat-context";
 import { useTurnHandoff } from "./use-turn-handoff";
-import { useChatScrollManagement } from "./use-chat-scroll-management";
+import { useChatScrollManagement } from "@/chat/use-chat-scroll-management";
 import { useAgentInputRouting } from "./use-agent-input-routing";
 import { useStellaSendMessageBridge } from "./use-stella-send-message-bridge";
 import { useChatStore } from "@/context/chat-store-context";
@@ -34,7 +34,7 @@ import {
   removeWaitingMessage,
   useWaitingMessages,
 } from "@/features/cloud/paused-account";
-import { showToast } from "@/ui/toast";
+import { showToast } from "@/kit/compat";
 import { useTPlural } from "@/shared/i18n";
 import { platformCapabilities } from "@/platform/capabilities";
 import {
@@ -90,7 +90,7 @@ import { closeOpenItems } from "@/features/workspace-display/open-payload";
 import { fileViewer } from "@/features/workspace-display/file-viewer-store";
 import { sidebarSections } from "@/features/workspace-display/sidebar-sections";
 import { displayTabs } from "@/features/workspace-display/tab-store";
-import { router } from "@/router";
+import { router } from "@/app/route-store";
 import {
   composerTabMemory,
   type TabComposerMemory,

@@ -1,6 +1,6 @@
 import { useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 import { copyTextToClipboard } from "@/shared/lib/clipboard";
-import { showToast } from "@/ui/toast";
+import { showToast } from "@/kit/compat";
 import { useCanvasShare, useDocumentLink, useSharedCanvasLinks, useViewLink, type CanvasLinkVisibility, type SharedCanvasLink } from "@/features/canvas-share/canvas-share-context";
 import { useCanvasShareDocument } from "./canvas-share-document";
 import type { CanvasHtmlItem } from "@/shell/display/canvas-tab/canvas-items";

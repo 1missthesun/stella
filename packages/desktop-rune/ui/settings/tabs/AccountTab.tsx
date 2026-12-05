@@ -11,7 +11,7 @@ import { clearCachedToken } from "@/global/auth/services/auth-token";
 import { waitForAccountReset } from "@/platform/backend/account-reset";
 import { forgetHandoffs } from "@/platform/backend/window-handoff";
 import { uiState } from "@/platform/ui-state";
-import type { LegalDocument } from "@/global/legal/legal-text";
+import type { LegalDocument } from "@stella/contracts/legal-text";
 import { useT } from "@/shared/i18n";
 import { getSettingsErrorMessage } from "@/global/settings/tabs/shared";
 import { CloudBoundary } from "@/features/cloud/CloudBoundary";

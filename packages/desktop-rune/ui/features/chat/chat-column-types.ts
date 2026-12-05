@@ -1,6 +1,6 @@
 import type { VoiceSendTarget } from "@/features/dictation/services/voice-sends";
 import type { SpokenEstimate } from "@stella/contracts/dictation-estimate";
-import type { ChatListBinding } from "@/shell/use-chat-scroll-management";
+import type { ChatListBinding } from "@/chat/use-chat-scroll-management";
 import type { Dispatch, ReactNode, SetStateAction } from "react";
 import type {
   EventRecord,

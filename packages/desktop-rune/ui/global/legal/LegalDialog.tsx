@@ -4,7 +4,7 @@ import {
   TERMS_OF_SERVICE,
   PRIVACY_POLICY,
   type LegalDocument,
-} from "@/global/legal/legal-text";
+} from "@stella/contracts/legal-text";
 import { useT } from "@/shared/i18n";
 
 const CONTENT: Record<LegalDocument, string> = {

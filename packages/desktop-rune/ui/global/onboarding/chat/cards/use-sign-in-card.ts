@@ -14,7 +14,7 @@ import { useClaudeLogin } from "@/features/claude/use-claude-login";
 import { useClaudeInstallThenSignIn } from "@/features/claude/use-claude-cli-install";
 import { useEngineConnect } from "@/features/cloud/use-engine-connect";
 import { useAntigravity } from "@/features/antigravity/use-antigravity";
-import { announceChatGptPlanUse, announceChatGptPlanUseOff } from "@/features/chatgpt/ChatGptBrand";
+import { announceChatGptPlanUse, announceChatGptPlanUseOff } from "@/global/chatgpt/ChatGptBrand";
 import { useChatGptProfiles } from "@/features/chatgpt/use-chatgpt-profiles";
 import {
   geminiAssistantModel,

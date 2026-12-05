@@ -12,7 +12,7 @@ import {
   openUrlInStellaBrowser,
 } from "@/features/chat/lib/stella-web-links";
 import { sidebarSections } from "@/features/workspace-display/sidebar-sections";
-import { showToast } from "@/ui/toast";
+import { showToast } from "@/kit/compat";
 import { revealInFolder, revealLabel } from "@/shared/lib/reveal-in-folder";
 export { revealLabel };
 
@@ -21,7 +21,7 @@ import {
   type MenuAction,
   type MenuContext,
   type MenuSection,
-} from "./context-menu";
+} from "@/chat/context-menu";
 
 const nameOf = (path: string): string => path.split(/[\\/]/).pop() || path;
 

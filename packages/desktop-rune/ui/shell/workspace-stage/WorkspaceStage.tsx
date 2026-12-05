@@ -36,7 +36,7 @@ import { look, mixOklch, useTokens, derive, type Tokens } from "../../theme";
 import { useHostWindows, HostWindow } from "../../host/HostWindows";
 import { TopInsetContext } from "../top-inset";
 import { useWindowKeys } from "../window-keys";
-import { addContextMenu } from "../../platform/context-menu/context-menu";
+import { addContextMenu } from "@/chat/context-menu";
 import { SIDEBAR_SECTION_META } from "@/shell/sidebar-sections/section-meta";
 import { SidebarSectionBody } from "../sidebar-sections/SidebarSectionBody";
 import { DeferredDisplayContent } from "../sidebar-sections/DeferredDisplayContent";

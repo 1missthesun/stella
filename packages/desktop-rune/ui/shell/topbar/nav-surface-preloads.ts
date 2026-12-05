@@ -28,7 +28,7 @@ export const preloadBillingScreen = () =>
 
 export const preloadModelsPicker = () =>
   runOnce("models-picker", async () => {
-    const mod = await import("@/global/settings/AgentModelPicker");
+    const mod = await import("@/settings/AgentModelPicker");
     mod.warmAgentModelPickerCache();
     const { preloadModelCatalogCache } = await import(
       "@/global/settings/hooks/use-model-catalog"
@@ -37,7 +37,7 @@ export const preloadModelsPicker = () =>
   });
 
 export const preloadSettingsScreen = () => {
-  runOnce("settings", () => import("@/global/settings/SettingsView"));
+  runOnce("settings", () => import("@/settings/SettingsView"));
 };
 
 export const preloadNavSurfaceRoute = (appId: string) => {

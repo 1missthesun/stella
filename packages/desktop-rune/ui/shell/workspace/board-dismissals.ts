@@ -11,7 +11,7 @@ import { useSyncExternalStore } from "react";
 import { BOARD_LIMITS, type BoardItem } from "@stella/contracts/backend/activity";
 import { backendClient } from "@/platform/backend/backend-client";
 import { uiState } from "@/platform/ui-state";
-import { showToast } from "@/ui/toast";
+import { showToast } from "@/kit/compat";
 
 const TASKS_KEY = "stella.activity.dismissedTasks";
 const MAX_CONVERSATIONS = 16;

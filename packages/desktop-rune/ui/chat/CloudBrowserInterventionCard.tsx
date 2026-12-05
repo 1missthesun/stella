@@ -1,6 +1,6 @@
 import { useCallback, useState } from "react";
 import type { CloudBrowserDeviceCodeDetail, CloudBrowserInteractionDetail, CloudBrowserInteractionSummary } from "@stella/contracts/cloud-browser";
-import { showToast } from "@/ui/toast";
+import { showToast } from "@/kit/compat";
 import { copyTextToClipboard } from "@/shared/lib/clipboard";
 import { openExternalUrl } from "@/platform/desktop/open-external";
 import { sidebarSections } from "@/features/workspace-display/sidebar-sections";

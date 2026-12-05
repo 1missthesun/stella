@@ -8,7 +8,7 @@ import {
   type ComposerNoticeAction,
   type ComposerNoticeKind,
 } from "@/features/chat/composer-notice-store";
-import { ClaudeSignInNotice } from "@/features/claude/ClaudeSignInNotice";
+import { ClaudeSignInNotice } from "@/global/claude/ClaudeSignInNotice";
 import { useConnectPlanHeadsUp } from "@/features/chat/connect-plan/use-connect-plan-heads-up";
 import { useConnectPlan } from "@/features/chat/connect-plan/use-connect-plan";
 import { useConnectPlanPill } from "@/features/chat/connect-plan/use-connect-plan-pill";
@@ -19,10 +19,10 @@ import { openExternalUrl } from "@/platform/desktop/open-external";
 import { platformCapabilities } from "@/platform/capabilities";
 import { useAuthState } from "@/global/auth/BackendAuthProvider";
 import { useClaudeLoginHeadsUp } from "@/features/claude/use-claude-login-heads-up";
-import { AntigravitySignInPrompt } from "@/features/antigravity/AntigravitySignInPrompt";
-import { ClaudeLoginPrompt } from "@/features/claude/ClaudeLoginPrompt";
-import { ClaudeCliInstallStatus } from "@/features/claude/ClaudeCliInstallStatus";
-import { EngineConnectPrompt } from "@/features/cloud/EngineConnectPrompt";
+import { AntigravitySignInPrompt } from "@/global/antigravity/AntigravitySignInPrompt";
+import { ClaudeLoginPrompt } from "@/global/claude/ClaudeLoginPrompt";
+import { ClaudeCliInstallStatus } from "@/global/claude/ClaudeCliInstallStatus";
+import { EngineConnectPrompt } from "@/global/cloud/EngineConnectPrompt";
 import { APP_TRACKING, BrandIcon, Button } from "../kit/compat";
 import { Icon, Icons, type IconData } from "../kit";
 import { derive, mixOklch, radius, useTokens } from "../theme";

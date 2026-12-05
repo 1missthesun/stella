@@ -2,7 +2,7 @@ import { useCallback } from "react";
 import { confirmedDriveEntry, type ConversationFileEntry } from "@/features/workspace-display/derive-conversation-files";
 import { resolveDrivePathKind } from "./drive-folder";
 import { openDisplayPayloadTab } from "@/features/workspace-display/open-payload";
-import { showToast } from "@/ui/toast";
+import { showToast } from "@/kit/compat";
 
 export type ConversationFileOpenKind =
   | "local"

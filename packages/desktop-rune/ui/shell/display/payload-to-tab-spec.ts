@@ -6,7 +6,7 @@ import { prefetchDisplayFileBytes } from "@/shared/hooks/use-display-file-data";
 import { MARKDOWN_PREVIEW_MAX_BYTES } from "./preview-parser";
 import { DELIMITED_PREVIEW_MAX_BYTES } from "./parse-delimited-rows";
 
-import { CloudAppViewer } from "@/features/cloud/CloudAppViewer";
+import { CloudAppViewer } from "@/apps/CloudAppViewer";
 import { cloudAppTitles } from "@/features/cloud/cloud-app-title-store";
 import { cloudAppIdFromLocation } from "@/features/cloud/open-cloud-app-panel";
 import { createElement } from "react";

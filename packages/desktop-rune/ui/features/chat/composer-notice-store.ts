@@ -1,5 +1,5 @@
 import { useCallback, useSyncExternalStore } from "react";
-import { showToast, type ToastOptions } from "@/ui/toast";
+import { showToast, type ToastOptions } from "@/kit/compat";
 import type { ConnectPlanNoticeState } from "@/features/chat/connect-plan/connect-plan-types";
 
 export type ComposerNoticeKind = "sign-in" | "upgrade" | "limit" | "provider" | "setup";

@@ -1,6 +1,6 @@
 import { useCallback } from "react";
 import { openSignOutDialog } from "@/global/auth/SignOutDialog";
-import { SettingsScreen, type SettingsTab } from "@/global/settings/SettingsView";
+import { SettingsScreen, type SettingsTab } from "@/settings/SettingsView";
 import { useNavigate, useSearch } from "../route-store";
 
 /** desktop-ui's `SettingsApp`: the settings screen, its tab in the route's search. */

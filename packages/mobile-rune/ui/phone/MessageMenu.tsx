@@ -3,7 +3,7 @@ import type { BoxProps } from "rune-jsx/props";
 import { toggleManualReadAloud, useManualReadAloudStatus } from "@/features/voice/services/read-aloud/manual-read-aloud";
 import { useT } from "@/shared/i18n";
 import { Icon } from "../../../desktop-rune/ui/kit";
-import { alpha, layer, useTokens } from "../../../desktop-rune/ui/theme";
+import { alpha, layer, useTokens, radius } from "../../../desktop-rune/ui/theme";
 import { rune } from "../../../desktop-rune/ui/chat/engine";
 import type { HeldMessage } from "../../../desktop-rune/ui/chat/held-bubble";
 import { glyph, type GlyphName } from "./icons";
@@ -268,8 +268,8 @@ export function MessageMenu({ rect, message, bubble, children, onClose }: { rect
         w={MENU_WIDTH}
         h={menuHeight}
         py={MENU_PADDING - HAIRLINE}
-        radius={22}
-        clip={22}
+        radius={radius["4xl"]}
+        clip={radius["4xl"]}
         fill={c.surface}
         border={c.border}
         borderWidth={HAIRLINE}

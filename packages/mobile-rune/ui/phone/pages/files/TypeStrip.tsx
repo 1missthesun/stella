@@ -7,7 +7,8 @@ export type TypeOption<T extends string> = { value: T; label: string };
 
 export function TypeStrip<T extends string>({ id = "phone-files-type", options, value, onChange }: { id?: string; options: readonly TypeOption<T>[]; value: T; onChange: (next: T) => void }) {
   return (
-    <row id={`${id}s`} scrollX mx={-GUTTER} px={GUTTER} py={4} shrink={false}>
+    <row id={`${id}s`} scrollX mx={-GUTTER} px={GUTTER} pt={2} pb={14} shrink={false}>
+      <row shrink={false}>
       <Segmented
         id={id}
         label="File type"
@@ -21,6 +22,8 @@ export function TypeStrip<T extends string>({ id = "phone-files-type", options, 
           onChange(next);
         }}
       />
+      </row>
+      <box w={GUTTER} shrink={false} />
     </row>
   );
 }

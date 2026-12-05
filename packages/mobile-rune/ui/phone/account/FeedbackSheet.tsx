@@ -12,8 +12,8 @@ import type { PhoneInsets } from "../insets";
 // It submits through the desktop's feedback flow (`feedback.submit`).
 
 const F = {
-  title: rt(18, 600, -0.4),
-  close: rt(16, 600),
+  title: rt(17, 600, -0.4),
+  close: rt(17, 600),
   description: rt(14, 400, 0, 20),
   input: rt(15, 400, 0, 21),
   count: rt(12, 400),
@@ -116,6 +116,7 @@ function FeedbackForm({ insets, onClose }: { insets: PhoneInsets; onClose: () =>
           <box w="full">
             <input
               id="phone-feedback-input"
+              w="full"
               label={t("shell.sidebar.feedback.fieldLabel")}
             value={text}
             onInput={(v) => setText(v.slice(0, FEEDBACK_MAX_CHARS))}

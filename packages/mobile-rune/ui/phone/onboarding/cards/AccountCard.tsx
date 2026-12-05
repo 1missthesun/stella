@@ -6,7 +6,7 @@ import { useCloudEngines } from "@/features/cloud/cloud-engines-api";
 import { nativeSignIn, type NativeSignInResult } from "../../../../../desktop-rune/ui/global/auth/native-sign-in";
 import { rune } from "../../../../../desktop-rune/ui/chat/engine";
 import { Icon, Icons, type IconData } from "../../../../../desktop-rune/ui/kit";
-import { alpha } from "../../../../../desktop-rune/ui/theme";
+import { alpha, radius } from "../../../../../desktop-rune/ui/theme";
 import { APPLE_LOGO, errorText, notifySuccess, Spinner, tapLight, Button } from "../../kit";
 import { glyph } from "../../icons";
 import { rt } from "../../kit";
@@ -129,7 +129,7 @@ function EngineRow({ spec, connection, disabled }: { spec: EngineSpec; connectio
   return (
     <col w="full" gap={10} layout={SPRING_LAYOUT}>
       <row w="full" align="center" gap={12}>
-        <box w={34} h={34} radius={11} center shrink={false} fill={connected ? alpha(c.ok, 0.14) : c.muted}>
+        <box w={34} h={34} radius={radius.lg} center shrink={false} fill={connected ? alpha(c.ok, 0.14) : c.muted}>
           <Icon icon={connected ? glyph("check") : spec.icon()} size={15} color={connected ? c.ok : c.text} />
         </box>
         <col grow={1} minW={0} gap={1}>
@@ -143,32 +143,15 @@ function EngineRow({ spec, connection, disabled }: { spec: EngineSpec; connectio
         {connected || waiting ? null : link.busy ? (
           <Spinner color={c.textMuted} size={18} />
         ) : (
-          <box
+          <Button
             id={`phone-onboarding-connect-${spec.provider}`}
-            role="button"
-            label={t("mobile.onboarding.account.connectLabel", { name: spec.name })}
-            focusable={!disabled}
-            h={32}
-            px={14}
-            radius={16}
-            center
-            border={c.border}
-            borderWidth={0.5}
-            opacity={disabled ? 0.5 : 1}
-            pressScale={0.93}
-            onPress={
-              disabled
-                ? undefined
-                : () => {
-                    tapLight();
-                    void link.start();
-                  }
-            }
-          >
-            <text {...LINK} color={c.text}>
-              {t("mobile.onboarding.account.connect")}
-            </text>
-          </box>
+            size="sm"
+            variant="secondary"
+            accessibilityLabel={t("mobile.onboarding.account.connectLabel", { name: spec.name })}
+            label={t("mobile.onboarding.account.connect")}
+            disabled={disabled}
+            onPress={() => void link.start()}
+          />
         )}
       </row>
 
@@ -290,7 +273,7 @@ export function AccountCard({ active, answered, signedIn, email, onAnswer }: { a
     <Card>
       {signedIn ? (
         <row w="full" align="center" gap={12} enter={{ opacity: 0, dur: 0.24, bounce: 0 }}>
-          <box w={34} h={34} radius={11} center shrink={false} fill={alpha(c.ok, 0.14)}>
+          <box w={34} h={34} radius={radius.lg} center shrink={false} fill={alpha(c.ok, 0.14)}>
             <Icon icon={glyph("check")} size={13} color={c.ok} />
           </box>
           <col grow={1} minW={0} gap={1}>

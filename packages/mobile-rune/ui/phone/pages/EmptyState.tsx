@@ -1,5 +1,4 @@
 import type { Frame, Loop } from "../../../../desktop-rune/host/rune-jsx/props";
-import { Icon } from "../../../../desktop-rune/ui/kit";
 import { StellaCharacter } from "../../../../desktop-rune/ui/kit/StellaCharacter";
 import { alpha, hex, useTokens } from "../../../../desktop-rune/ui/theme";
 import { glyph } from "../icons";

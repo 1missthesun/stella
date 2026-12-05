@@ -11,6 +11,7 @@ import { Dimmed, errorText, LineField, Note, Spinner, tapLight } from "../kit";
 import { ProviderConnect } from "./ProviderConnect";
 import { ProviderMark } from "./ProviderMark";
 import type { Brain, ModelOption, ModelSettings } from "./use-model-settings";
+import { radius } from "../../../../desktop-rune/ui/theme";
 
 // packages/mobile's chat-settings/ProviderPages: every brain (Ready, then Add a provider), and one
 // brain's page: its sign-in or key, then its models.
@@ -181,7 +182,7 @@ function AccountProviderPage({ settings, provider, brainId }: { settings: ModelS
     <col w="full">
       {connection ? (
         <row align="center" gap={8} mb={14}>
-          <box w={6} h={6} radius={3} fill={connected ? c.ok : c.warning} shrink={false} />
+          <box w={6} h={6} radius={radius.full} fill={connected ? c.ok : c.warning} shrink={false} />
           <Note>{connected ? connection.label : connection.status === "invalid" ? `${provider.label} no longer accepts this key.` : "This sign-in ended. Connect again."}</Note>
         </row>
       ) : null}

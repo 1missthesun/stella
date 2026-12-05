@@ -5,6 +5,7 @@ import { useLocale, useT, useTPlural } from "@/shared/i18n";
 import { Icon } from "../../../../../desktop-rune/ui/kit";
 import { glyph } from "../../icons";
 import { Btn, formatWhen, HAIR, RichText, Spinner, T, tapLight, useEmailColors } from "./parts";
+import { radius } from "../../../../../desktop-rune/ui/theme";
 
 export type PendingKind = "working" | "sent";
 
@@ -69,7 +70,7 @@ export const EmailItem = memo(function EmailItem({
     <col id={`phone-email-item-${item.id}`} role="listitem" py={15} borderSides={last ? undefined : [0, 0, HAIR, 0]} border={last ? undefined : c.borderWeak}>
       <col role={hasMore ? "button" : undefined} label={item.title} expanded={hasMore ? open : undefined} focusable={hasMore} onPress={hasMore ? toggle : undefined}>
         <row align="center" gap={8}>
-          {item.urgent ? <box w={6} h={6} radius={3} fill={c.accent} shrink={false} /> : null}
+          {item.urgent ? <box w={6} h={6} radius={radius.full} fill={c.accent} shrink={false} /> : null}
           <text {...(secondary ? T.itemTitleMuted : T.itemTitle)} grow={1} minW={0} color={secondary ? c.textBase : c.textStrong}>
             {item.title}
           </text>
@@ -93,7 +94,7 @@ export const EmailItem = memo(function EmailItem({
         <col mt={12} gap={12}>
           {item.detail ? <RichText text={item.detail} /> : null}
           {item.draft ? (
-            <col radius={11} border={c.borderWeak} borderWidth={HAIR} fill={c.subtleFill} clip={11}>
+            <col radius={radius.lg} border={c.borderWeak} borderWidth={HAIR} fill={c.subtleFill} clip={11}>
               <row align="center" justify="between" gap={8} px={13} py={9} borderSides={[0, 0, HAIR, 0]} border={c.borderWeak}>
                 <row align="center" gap={6} shrink={false}>
                   <Icon icon={glyph("reply")} size={12} color={c.textMuted} />
@@ -179,7 +180,7 @@ export const EmailItem = memo(function EmailItem({
           </row>
 
           {telling ? (
-            <col id={tellId(item.id)} mt={12} radius={11} border={c.border} borderWidth={HAIR} fill={c.subtleFill}>
+            <col id={tellId(item.id)} mt={12} radius={radius.lg} border={c.border} borderWidth={HAIR} fill={c.subtleFill}>
               <input
                 id={`${tellId(item.id)}-input`}
                 multiline

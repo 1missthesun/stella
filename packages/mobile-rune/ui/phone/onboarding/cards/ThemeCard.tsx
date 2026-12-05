@@ -2,7 +2,6 @@ import { useMemo, useRef } from "react";
 import { useTheme, useThemeControl } from "@/context/theme-context";
 import { useT } from "@/shared/i18n";
 import { isHiddenOverlay, resolveThemeColors } from "../../../../../theme";
-import { alpha } from "../../../../../desktop-rune/ui/theme";
 import { glyph } from "../../icons";
 import { rt, Button, Segmented } from "../../kit";
 import { tapLight } from "../../kit";
@@ -18,7 +17,6 @@ const APPEARANCE: { value: ColorMode; labelKey: string }[] = [
 ];
 
 const SWATCH = 44;
-const SEGMENT_TEXT = rt(13.5, 600, -0.1);
 const THEME_NAME = rt(13, 500, -0.1);
 
 function ThemeSwatch({ theme, isDark, size }: { theme: ThemeEntry; isDark: boolean; size: number }) {

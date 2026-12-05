@@ -1,13 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useT } from "@/shared/i18n";
 import { Icon, Icons } from "../../../../../desktop-rune/ui/kit";
 import { alpha } from "../../../../../desktop-rune/ui/theme";
-import type { Loop } from "../../../../../desktop-rune/host/rune-jsx/props";
 import { glyph } from "../../icons";
-import { rt, Button, haptic, Segmented } from "../../kit";
+import { Button, haptic, Segmented } from "../../kit";
 import { Actions, Card, CARD_TEXT, SettledCard, useOnboardingColors } from "../card";
 import { useAppVisible } from "../use-app-visible";
-import { AUTO_ADVANCE_HOLD_MS, CHAPTERS, chapterDuration, chapterKey, chapterStartAt, type ChapterSpec } from "./chapters";
+import { AUTO_ADVANCE_HOLD_MS, CHAPTERS, chapterKey, chapterStartAt, type ChapterSpec } from "./chapters";
 import { MiniAssistantBubble, MiniComposer, MiniConfirm, MiniReceipt, MiniUserBubble, MiniWorking, SOFT } from "./MiniChat";
 import { ChapterScene } from "./scenes";
 import { useChoreography } from "./use-choreography";
@@ -24,7 +23,6 @@ export function ShowcaseCard({ active, answered, onScreen, onContinue }: { activ
   const [chapterIndex, setChapterIndex] = useState(0);
   const [playNonce, setPlayNonce] = useState(0);
   const [phase, setPhase] = useState<Phase>("poster");
-  const [played, setPlayed] = useState<ReadonlySet<string>>(() => new Set());
   const advanceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const playing = active && onScreen && appVisible && phase === "playing";
@@ -37,8 +35,6 @@ export function ShowcaseCard({ active, answered, onScreen, onContinue }: { activ
 
   const handleDone = useCallback(
     (index: number) => {
-      const chapter = CHAPTERS[index]!;
-      setPlayed((previous) => (previous.has(chapter.id) ? previous : new Set(previous).add(chapter.id)));
       setPhase("ended");
       if (index >= CHAPTERS.length - 1) return;
       clearAdvance();

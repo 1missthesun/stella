@@ -186,6 +186,9 @@ export function Dot({ size = 8 }: { size?: number }) {
 // ── Buttons ─────────────────────────────────────────────────────────────────────────────────────
 
 /** `apple`: Sign in with Apple's own button, black (white in dark), Apple's rule and the only one. */
+/** "Continue with Apple": Apple's own colours, black (white in dark mode). The only non-token colours in the phone's buttons. */
+export const appleColors = (dark: boolean) => (dark ? { fill: "#ffffff", press: "#e6e6e6", text: "#000000" } : { fill: "#000000", press: "#222222", text: "#ffffff" });
+
 export type ButtonVariant = "primary" | "secondary" | "ghost" | "apple";
 export type ButtonSize = "sm" | "md" | "lg";
 
@@ -201,7 +204,7 @@ const BUTTON_SIZES = {
 function buttonColors(t: Tokens, variant: ButtonVariant) {
   const c = rnColors(t);
   if (variant === "primary") return { fill: c.accent, press: mix(c.accent, 86, t.dark ? "#ffffff" : "#000000"), text: c.accentForeground };
-  if (variant === "apple") return t.dark ? { fill: "#ffffff", press: "#e6e6e6", text: "#000000" } : { fill: "#000000", press: "#222222", text: "#ffffff" };
+  if (variant === "apple") return appleColors(t.dark);
   if (variant === "secondary") return { fill: c.pill, press: alpha(c.text, t.dark ? 0.18 : 0.12), text: c.text };
   return { fill: undefined, press: c.pill, text: c.text };
 }
@@ -639,7 +642,7 @@ export function Toggle({ id, value, label, onChange, disabled = false }: { id?: 
 }
 
 /** A setting's row: its label, an optional quiet line under it, and a control at the end (a Toggle, a Button). */
-export function SettingsRow({ label, sub, subLines = 3, labelLines, children }: { label: string; sub?: string; subLines?: number; labelLines?: number; children?: ReactNode }) {
+export function SettingsRow({ label, sub, subLines, labelLines, children }: { label: string; sub?: string; subLines?: number; labelLines?: number; children?: ReactNode }) {
   const c = useRn();
   return (
     <row minH={54} py={6} align="center" gap={12}>

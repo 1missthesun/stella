@@ -5,10 +5,11 @@ import { useBackendValue } from "@/platform/backend/use-backend-view";
 import { useT } from "@/shared/i18n";
 import { Icon } from "../../../../desktop-rune/ui/kit";
 import { glyph } from "../icons";
-import { Button, ChoiceRow, Dot, rt, SectionLabel, TEXT, useRn, Segmented } from "../kit";
+import { Button, ChoiceRow, rt, SectionLabel, TEXT, useRn, Segmented } from "../kit";
 import { Note, openMenu, Spinner, Switcher, tapLight, type MenuChoice } from "../kit";
 import { ProviderMark } from "./ProviderMark";
 import { REASONING_OPTIONS, type Brain, type ModelSettings } from "./use-model-settings";
+import { radius } from "../../../../desktop-rune/ui/theme";
 
 // packages/mobile's chat-settings/BrainSection: the model switcher (the built-in brains, then
 // Other for the providers page), the current brain's first models with a dot on the chosen one,
@@ -179,7 +180,7 @@ export function EngineAccountRow({ provider, onPress }: { provider: EngineProvid
           onPress();
         }}
       >
-        <box w={32} h={32} radius={16} center fill={c.surfaceInset} shrink={false}>
+        <box w={32} h={32} radius={radius.full} center fill={c.surfaceInset} shrink={false}>
           {row ? (
             <text {...AVATAR_TEXT} color={c.text} maxLines={1}>
               {accountInitials(row)}

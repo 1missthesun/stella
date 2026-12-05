@@ -8,7 +8,7 @@ import { kindForPath } from "@/features/workspace-display/path-to-viewer";
 import { deleteFromDriveForever, restoreToDrive } from "@/features/cloud/drive-trash";
 import { DisplayTabIcon } from "../../../../../desktop-rune/ui/features/workspace-display/icons";
 import { Icon, Icons } from "../../../../../desktop-rune/ui/kit";
-import { alpha, useTokens } from "../../../../../desktop-rune/ui/theme";
+import { alpha, radius } from "../../../../../desktop-rune/ui/theme";
 import { phoneSheet } from "../../ask";
 import { glyph } from "../../icons";
 import { Button, DISABLED, GUTTER, PRESS, rt, TEXT, useRn } from "../../kit";
@@ -16,8 +16,6 @@ import { EmptyState } from "../EmptyState";
 
 const SPINNER = `<circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-opacity="0.22" stroke-width="2.4"/><path d="M12 3a9 9 0 0 1 9 9" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>`;
 const META_LOOK = rt(13, 400, 0, 18);
-const ACTION_LOOK = rt(14, 600, -0.1, 18);
-const EMPTY_BTN_LOOK = rt(14.5, 600, -0.15, 19);
 
 export const formatTrashSize = (bytes: number): string => {
   if (bytes < 1024) return `${bytes} B`;
@@ -71,7 +69,6 @@ const TrashRow = memo(function TrashRow({
   onDeleteForever: (entry: DriveTrashEntry) => Promise<void>;
 }) {
   const c = useRn();
-  const tk = useTokens();
   const t = useT();
   const tPlural = useTPlural();
   const [busy, setBusy] = useState(false);
@@ -176,7 +173,7 @@ const TrashRow = memo(function TrashRow({
           focusable={!rowDisabled}
           w={34}
           h={34}
-          radius={17}
+          radius={radius.full}
           fill={c.pill}
           center
           opacity={rowDisabled ? DISABLED : 1}
@@ -200,7 +197,6 @@ export function RecentlyDeletedView({
   bottom: number;
 }) {
   const c = useRn();
-  const tk = useTokens();
   const t = useT();
   const tPlural = useTPlural();
   const accountEpoch = useBackendAccountEpoch();

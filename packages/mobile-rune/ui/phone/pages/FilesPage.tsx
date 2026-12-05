@@ -14,7 +14,7 @@ import { Icon } from "../../../../desktop-rune/ui/kit";
 import { openIndexedView } from "../../../../desktop-rune/ui/apps/open-indexed-view";
 import { setViewKind, useIndexedViews, viewKindOf } from "../../../../desktop-rune/ui/apps/view-kind";
 import { contextMenu } from "../../../../desktop-rune/ui/chat/context-menu";
-import { alpha, useTokens, radius } from "../../../../desktop-rune/ui/theme";
+import { alpha, radius } from "../../../../desktop-rune/ui/theme";
 import { useViewIcon } from "../../../../desktop-rune/ui/views/ViewRenderer";
 import { phoneMenu, type SheetAction } from "../ask";
 import { glyph } from "../icons";
@@ -48,12 +48,11 @@ type ListItem =
   | { kind: "row"; key: string; row: FileRow; detail: string };
 
 const SECTION = TEXT.listSection;
-const TILE_TITLE = rt(16, 600, -0.3, 21);
-const TILE_DETAIL = rt(13.5, 500, 0, 18);
+const TILE_TITLE = rt(17, 600, -0.3, 21);
+const TILE_DETAIL = rt(14, 500, 0, 18);
 const EMPTY_FILTERED = rt(15, 500, 0, 21);
 const TRASH_LINK_TITLE = rt(15, 600, -0.2, 20);
 const TRASH_LINK_COUNT = rt(14, 500, 0, 18);
-const FOLDER_DELETE_LABEL = rt(14, 600, -0.1, 18);
 
 const safeId = (key: string): string => key.replace(/[^\w.-]+/gu, "_").slice(-80);
 
@@ -236,7 +235,7 @@ const FileListRow = memo(function FileListRow({
           focusable
           w={34}
           h={34}
-          radius={17}
+          radius={radius.full}
           center
           shrink={false}
           {...PRESS}
@@ -331,7 +330,6 @@ const SPINNER = `<circle cx="12" cy="12" r="9" fill="none" stroke="currentColor"
 
 export function FilesPage({ active, bottom }: { active: boolean; bottom: number }) {
   const c = useRn();
-  const tk = useTokens();
   const t = useT();
   const tPlural = useTPlural();
   const session = useCloudConversationSession();

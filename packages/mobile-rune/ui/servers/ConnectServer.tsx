@@ -10,7 +10,7 @@ import { useT } from "@/shared/i18n";
 import { I18nProviderBase } from "@/shared/i18n/I18nProvider";
 import { openExternalUrl } from "@/platform/desktop/open-external";
 import { Form, TextField } from "../../../desktop-rune/ui/kit/compat";
-import { Icon, Icons } from "../../../desktop-rune/ui/kit";
+import { Icon } from "../../../desktop-rune/ui/kit";
 import { alpha, font, look, radius, sheet, ThemeProvider, useTokens } from "../../../desktop-rune/ui/theme";
 import { BackButton, Button, DISABLED, PrimaryButton } from "../phone/kit";
 import { onEngineEvent } from "../../../desktop-rune/host/bridge";
@@ -27,7 +27,6 @@ const CONTROL_H = 54;
 const CONTROL_RADIUS = radius.full;
 /** Cards and notices keep a soft corner. */
 const CARD_RADIUS = radius["2xl"];
-const BUTTON = 44;
 
 const SCAN_ICON =
   '<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8.5V6.5A2.5 2.5 0 0 1 6.5 4h2M15.5 4h2A2.5 2.5 0 0 1 20 6.5v2M20 15.5v2a2.5 2.5 0 0 1-2.5 2.5h-2M8.5 20h-2A2.5 2.5 0 0 1 4 17.5v-2M7.5 12h9"/></g>';

@@ -4,6 +4,7 @@ import { I18nProviderBase } from "@/shared/i18n/I18nProvider";
 import { Form, TextField } from "../../../../desktop-rune/ui/kit/compat";
 import { font, look, ThemeProvider, useTokens } from "../../../../desktop-rune/ui/theme";
 import { usePhoneInsets } from "../insets";
+import { PrimaryButton } from "../kit";
 import { answerViewLocation, IP_LOCATION_SERVICES, PLACE_SEARCH_SERVICE, searchPlace, useViewLocationAsk, type ViewLocationAsk } from "./view-location";
 
 const SIDE = 28;
@@ -58,10 +59,8 @@ function ViewLocationScreen({ ask }: { ask: ViewLocationAsk }) {
         <text {...body} color={c.foreground} selectable>
           {t("mobile.viewLocation.estimate", { services: IP_LOCATION_SERVICES.join(" / ") })}
         </text>
-        <box id="phone-view-location-estimate" role="button" label={t("mobile.viewLocation.useEstimate")} w="full" h={52} radius={14} fill={c.primary} center pressScale={0.98} mt={6} onPress={() => answerViewLocation({ kind: "estimate" })}>
-          <text {...look(16, 600)} color={c.primaryForeground}>
-            {t("mobile.viewLocation.useEstimate")}
-          </text>
+        <box w="full" mt={6}>
+          <PrimaryButton id="phone-view-location-estimate" label={t("mobile.viewLocation.useEstimate")} onPress={() => answerViewLocation({ kind: "estimate" })} />
         </box>
         <text {...body} color={c.foreground} mt={18} selectable>
           {t("mobile.viewLocation.place", { service: PLACE_SEARCH_SERVICE })}
@@ -80,18 +79,10 @@ function ViewLocationScreen({ ask }: { ask: ViewLocationAsk }) {
             {error}
           </text>
         ) : null}
-        <box id="phone-view-location-place-use" role="button" label={t("mobile.viewLocation.usePlace")} w="full" h={48} radius={14} border={c.border} center pressScale={0.98} disabled={busy || !place.trim()} onPress={() => void submitPlace()}>
-          <text {...look(15, 600)} color={c.textStrong}>
-            {t("mobile.viewLocation.usePlace")}
-          </text>
-        </box>
+        <PrimaryButton id="phone-view-location-place-use" variant="secondary" label={t("mobile.viewLocation.usePlace")} busy={busy} disabled={busy || !place.trim()} onPress={() => void submitPlace()} />
       </col>
       <col w="full" px={SIDE} pt={8} pb={12} shrink={false}>
-        <box id="phone-view-location-decline" role="button" label={t("mobile.viewLocation.decline")} w="full" h={44} center onPress={decline}>
-          <text {...look(15, 500)} color={c.mutedForeground}>
-            {t("mobile.viewLocation.decline")}
-          </text>
-        </box>
+        <PrimaryButton id="phone-view-location-decline" variant="ghost" label={t("mobile.viewLocation.decline")} onPress={decline} />
       </col>
     </col>
   );

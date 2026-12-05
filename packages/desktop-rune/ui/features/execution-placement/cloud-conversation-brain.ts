@@ -6,6 +6,7 @@ import {
   piBrainReturnsTo,
   type PiBrainClear,
   type PiBrainHost,
+  type PiBrainMover,
   type PiBrainRecord,
   type PiBrainResponse,
 } from "@stella/contracts/turn-plane/pi-brain";
@@ -136,7 +137,7 @@ export function useCloudConversationBrain(
   });
 
   const post = useCallback(
-    async (id: string, body: PiBrainHost | PiBrainClear): Promise<void> => {
+    async (id: string, body: (PiBrainHost & { by?: PiBrainMover }) | PiBrainClear): Promise<void> => {
       const origin = httpOriginRef.current;
       if (!origin) return;
       generation.current += 1;
@@ -227,8 +228,8 @@ export function useCloudConversationBrain(
         target.mode === "automatic"
           ? { clear: true }
           : target.mode === "cloud"
-            ? { host: "cloud" }
-            : { host: "device", deviceId: target.deviceId, ...(label?.trim() ? { label: label.trim() } : {}) },
+            ? { host: "cloud", by: "user" }
+            : { host: "device", deviceId: target.deviceId, ...(label?.trim() ? { label: label.trim() } : {}), by: "user" },
       );
     },
     [post],

@@ -535,10 +535,10 @@ export abstract class OrchestratorPi extends OrchestratorCloudAgents {
             await this.piOwnerCaller(authority).ownerInternal("devices.setBrainHome", { deviceId: host.deviceId });
             if (this.current) {
               await this.putTurnState({ [BRAIN_HANDOFF_KEY]: handoff });
-              await this.setPiBrain(host, "stella");
+              await this.setPiBrain(host, "stella", { host: "cloud" });
               return;
             }
-            await this.setPiBrain(host, "stella");
+            await this.setPiBrain(host, "stella", { host: "cloud" });
             await this.placeOnPiBrain({ ...handoff, handoff: true });
           },
           agentDirectory: {
@@ -1671,9 +1671,9 @@ export abstract class OrchestratorPi extends OrchestratorCloudAgents {
     this.hub.broadcastBrain(null);
   }
 
-  protected async setPiBrain(host: PiBrainHost, movedBy?: PiBrainMover): Promise<PiBrainRecord> {
+  protected async setPiBrain(host: PiBrainHost, movedBy?: PiBrainMover, from?: PiBrainHost): Promise<PiBrainRecord> {
     const prior = await this.ctx.storage.get<PiBrainRecord>(PI_BRAIN_KEY);
-    const record = await this.storePiBrain(movePiBrain(prior, host, Date.now(), movedBy));
+    const record = await this.storePiBrain(movePiBrain(prior, host, Date.now(), movedBy, from));
     this.notePiBrainLease("moved", record);
     return record;
   }

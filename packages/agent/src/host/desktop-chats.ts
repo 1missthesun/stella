@@ -647,14 +647,27 @@ export function desktopChats(options: DesktopChatsOptions) {
     string,
     { record: PiBrainRecord | null; host: PiBrainRecord | null; away?: PiChatBrainAway; at: number; failed?: true; gone?: true }
   >();
+  /** The cloud's record of where each chat's turns run, as read for Stella's context: at most every 15 seconds while it
+   * names another place (or none was known), so a settled chat pays no read per turn. */
+  const arrivalReads = new Map<string, { record: PiBrainRecord | null; at: number }>();
   /** Where this chat's turns ran before this computer took them, and why (`piBrainArrival`): for Stella's own context. */
   const placementArrival = async (conversationId: string): Promise<string | undefined> => {
     if (!options.deviceId) return undefined;
     const here = { host: "device" as const, deviceId: options.deviceId };
-    let record = brains.get(conversationId)?.record ?? null;
-    // A record about another place is from before this computer took the turns: read where they are now.
-    if (record && !samePiBrainHost(record, here)) {
-      record = (await options.brain?.(conversationId)?.read().catch(() => undefined)) ?? record;
+    const cached = brains.get(conversationId);
+    const read = arrivalReads.get(conversationId);
+    // The newest of what placement last read and what this last read (a placed run skips placement's read).
+    let record = cached && !cached.failed ? cached.record : null;
+    if (read && (!record || (read.record?.epoch ?? -1) > record.epoch)) record = read.record;
+    const brain = options.brain?.(conversationId);
+    if (brain && (!record || !samePiBrainHost(record, here)) && (!read || steadyNow() - read.at > 15_000)) {
+      try {
+        // null is the cloud's answer too: the chat has no place of its own (Automatic).
+        record = await brain.read();
+        arrivalReads.set(conversationId, { record, at: steadyNow() });
+      } catch {
+        // Unreadable now: what was known stands.
+      }
     }
     if (!record) return undefined;
     const devices = (await sharedExecutionContext())?.devices ?? [];

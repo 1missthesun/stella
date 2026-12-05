@@ -101,6 +101,8 @@ export const movePiBrain = (
   host: PiBrainHost,
   now: number,
   movedBy?: PiBrainMover,
+  /** Where the move was made from when that isn't the stored holder (a cloud turn of a chat held elsewhere). */
+  from?: PiBrainHost,
 ): PiBrainRecord => ({
   ...hostOnly(host),
   epoch: (prior?.epoch ?? 0) + 1,
@@ -108,7 +110,11 @@ export const movePiBrain = (
   ...(host.host === "device" ? { leaseExpiresAt: now + PI_BRAIN_LEASE_MS } : {}),
   acquired: "moved",
   ...(movedBy ? { movedBy } : {}),
-  ...(prior ? { previous: { ...hostOnly(prior), epoch: prior.epoch } } : {}),
+  ...(from
+    ? { previous: { ...hostOnly(from), epoch: prior?.epoch ?? 0 } }
+    : prior
+      ? { previous: { ...hostOnly(prior), epoch: prior.epoch } }
+      : {}),
 });
 
 export const claimFreePiBrain = (
@@ -312,19 +318,20 @@ export const piBrainArrival = (
   nameOf: (deviceId: string) => string | undefined,
 ): string | undefined => {
   if (!record) return undefined;
-  // The place running the turn while the record still names another: it takes the turns over as this turn claims
-  // them (the record says so a moment later), back home when the chat was only away from it.
+  const named0 = (host: PiBrainHost): string =>
+    host.host === "cloud" ? "Stella's cloud" : nameOf(host.deviceId)?.trim() || host.label?.trim() || host.deviceId;
+  // This place runs the turn but the cloud hasn't recorded it taking the turns yet (it does as the turn claims them):
+  // say only what is known, and the reason follows once it is recorded.
   if (!samePiBrainHost(record, here)) {
-    const now = Date.now();
-    record =
-      here.host === "device" && record.failedOver?.deviceId === here.deviceId
-        ? homePiBrain(record, here, now)
-        : takeOverPiBrain(record, here, now);
+    // Moved away from here (this place finishing the turn that moved them): nothing arrived here.
+    if (record.previous && samePiBrainHost(record.previous, here)) return undefined;
+    let last = named0(record);
+    if (record.host === "device" && last === named0(here)) last = `${last} (device_id ${record.deviceId})`;
+    return `Your turns run here now; before, they ran on ${last}. Files on ${last} and anything you had running there stayed there.`;
   }
   const previous = record.previous;
   if (!previous || samePiBrainHost(previous, record)) return undefined;
-  const named = (host: PiBrainHost): string =>
-    host.host === "cloud" ? "Stella's cloud" : nameOf(host.deviceId)?.trim() || host.label?.trim() || host.deviceId;
+  const named = named0;
   let from = named(previous);
   let now = named(record);
   if (from === now && previous.host === "device" && record.host === "device") {
@@ -337,6 +344,9 @@ export const piBrainArrival = (
     case "takeover": {
       const away = record.failedOver?.deviceId;
       const home = away === undefined ? undefined : previous.host === "device" && previous.deviceId === away ? from : named({ host: "device", deviceId: away });
+      if (previous.host === "cloud") {
+        return `Your turns moved here, to ${now}, from Stella's cloud${at} by themselves: the cloud ran them only while no computer could, and ${now} can now. ${left}`;
+      }
       return `Your turns moved here, to ${now}, from ${from}${at} by themselves, because ${from} was offline or not answering. ${left}${
         home ? ` They go back to ${home} once it is online again.` : ""
       }`;

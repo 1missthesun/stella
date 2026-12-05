@@ -347,6 +347,8 @@ export const webEngine: Engine = {
     const ensure = () => (loading ??= import("./views/wasm-vm").then((m) => (loaded = m.createEngineViews(emit))));
     return {
       start: async (o: Parameters<ReturnType<typeof createEngineViews>["start"]>[0]) => (await ensure()).start(o),
+      // The WASM VM keeps no runtimes by key: hosts send whole programs (the desktop engine's `views.prelude`).
+      prelude: async (_o: { key: string; text: string; probe?: string; cacheDir?: string }): Promise<null> => Promise.reject(new Error("unknown command views.prelude")),
       deliver: (id: string, messages: unknown[]) => loaded?.deliver(id, messages),
       stop: (id: string) => loaded?.stop(id),
       pause: async (id: string) => (loaded ? loaded.pause(id) : false),

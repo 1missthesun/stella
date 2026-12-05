@@ -10,6 +10,8 @@ import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, sep } from "node:path";
 import { ViewSession, type ViewCanvasListener, type ViewCapabilities, type ViewRelease, type ViewRun, type ViewSnapshot, type ViewStorage, type ViewVm } from "@stella/views/session";
 import type { ViewMessage, ViewPost, ViewTheme } from "@stella/views/protocol";
+import { VIEW_HEADS, VIEW_HEAD_PROBE, setViewCompileStore } from "@stella/views/compile";
+import { createViewCompileStore } from "./compile-store";
 import { VIEW_HOST_FEATURES } from "@stella/views/protocol";
 import { latestConversationViews, supersedesConversationView, viewOwnedBy, type ConversationView, type ViewToolEvent } from "@stella/views/conversation";
 import {
@@ -86,8 +88,62 @@ export { isViewPath };
 
 const dataDir = () => process.env.STELLA_DATA_DIR?.trim() || join(homedir(), ".stella");
 
-function engineVm(engine: Engine, on: On): ViewVm {
+/** Waits this long after the views host starts before registering the runtimes, off the app's first frames. */
+const PRELUDE_PREWARM_MS = 400;
+
+/**
+ * The runtimes (`VIEW_HEADS`) this engine has, registered once each (`views.prelude`): a start then carries only the
+ * view's own program. Registering also has the engine compile the runtime ahead of any view, or read it from the
+ * disk cache (with the programs it compiled) under `<data>/cache/views`. An engine without the command (an older
+ * one) answers "unknown command" and gets whole programs.
+ */
+function enginePreludes(engine: Engine) {
+  let supported = true;
+  const registered = new Map<string, Promise<boolean>>();
+  const cacheDir = join(dataDir(), "cache", "views");
+  return {
+    register(key: string, text: () => string): Promise<boolean> {
+      if (!supported) return Promise.resolve(false);
+      let done = registered.get(key);
+      if (!done) {
+        done = engine.views.prelude({ key, text: text(), probe: VIEW_HEAD_PROBE, cacheDir }).then(
+          () => true,
+          (error: unknown) => {
+            if (/unknown command/u.test(error instanceof Error ? error.message : String(error))) supported = false;
+            registered.delete(key);
+            return false;
+          },
+        );
+        registered.set(key, done);
+      }
+      return done;
+    },
+    forget(key: string) {
+      registered.delete(key);
+    },
+  };
+}
+
+function engineVm(engine: Engine, on: On, preludes: ReturnType<typeof enginePreludes>): ViewVm {
   let seq = 0;
+  /** Starts `program` after its registered runtime when it can, else whole; a runtime the engine lost is registered again. */
+  const startRun = async (id: string, program: string, input: unknown, limits: Parameters<ViewVm["start"]>[3]) => {
+    const base = { id, input, sliceMs: limits.sliceMs, heapBytes: limits.heapBytes, preludeBytes: limits.preludeBytes, maxProgramBytes: limits.maxProgramBytes };
+    const head = limits.head;
+    if (head && head.length > 0 && head.length < program.length) {
+      for (let attempt = 0; attempt < 2; attempt++) {
+        if (!(await preludes.register(head.key, () => program.slice(0, head.length)))) break;
+        try {
+          await engine.views.start({ ...base, prelude: head.key, program: program.slice(head.length) });
+          return;
+        } catch (error) {
+          if (!/unknown prelude/u.test(error instanceof Error ? error.message : String(error))) throw error;
+          preludes.forget(head.key);
+        }
+      }
+    }
+    await engine.views.start({ ...base, program });
+  };
   return {
     async start(program, input, events, limits) {
       const id = `view-${++seq}-${Date.now().toString(36)}`;
@@ -101,7 +157,7 @@ function engineVm(engine: Engine, on: On): ViewVm {
         }
       });
       try {
-        await engine.views.start({ id, program, input, sliceMs: limits.sliceMs, heapBytes: limits.heapBytes, preludeBytes: limits.preludeBytes, maxProgramBytes: limits.maxProgramBytes });
+        await startRun(id, program, input, limits);
       } catch (error) {
         off();
         throw error;
@@ -757,7 +813,14 @@ export function createViewsHost(engine: Engine, on: On) {
     void entry.storage.move(sync.storage(viewId, async () => readLegacy(filePath)));
     watchLive(entry);
   };
-  const vm = engineVm(engine, on);
+  // Compiled views kept between runs: the first open of a view after a restart skips Sucrase (the engine keeps the bytecode).
+  setViewCompileStore(createViewCompileStore(join(dataDir(), "cache", "views")));
+  const preludes = enginePreludes(engine);
+  const prewarm = nativeSetTimeout(() => {
+    for (const head of VIEW_HEADS) void preludes.register(head.key, () => head.text);
+  }, PRELUDE_PREWARM_MS);
+  (prewarm as { unref?: () => void }).unref?.();
+  const vm = engineVm(engine, on, preludes);
   /**
    * The engine's runs for one entry: a start the engine doesn't answer in time is logged and put in
    * the view's status, so the `view` tool reports it rather than a bare timeout.
@@ -1421,6 +1484,7 @@ export function createViewsHost(engine: Engine, on: On) {
     }),
     /** Tears down all view sessions, watchers, frame clock and helpers for a clean host swap. */
     dispose() {
+      nativeClearTimeout(prewarm);
       try { outputsWatcher?.(); } catch {}
       shots.dispose();
       // Its helpers go with it (a live host swap): the next views host starts its own for the Apps still open.

@@ -251,7 +251,10 @@ export function engineApi(request: <T = void>(cmd: string, args?: Record<string,
     location: (timeoutMs?: number) => request<{ latitude: number; longitude: number; accuracy: number; source: string }>("location.get", timeoutMs ? { timeoutMs } : {}),
     /** Stella Views' programs, each a PsychoScript live run on its own engine thread (engine/src/views.rs); `views` events carry their posts. */
     views: {
-      start: (o: { id: string; program: string; input: unknown; sliceMs?: number; heapBytes?: number; preludeBytes?: number; maxProgramBytes?: number }) => request<{ gen: number }>("views.start", o),
+      /** `prelude`: the key of a runtime `prelude()` registered, which `program` (then only the view's own code) comes after. */
+      start: (o: { id: string; prelude?: string; program: string; input: unknown; sliceMs?: number; heapBytes?: number; preludeBytes?: number; maxProgramBytes?: number }) => request<{ gen: number }>("views.start", o),
+      /** Registers a runtime by key (once per engine), compiled in the background or read from `cacheDir`; engines before it answer "unknown command". */
+      prelude: (o: { key: string; text: string; probe?: string; cacheDir?: string }) => request<null>("views.prelude", o),
       deliver: (id: string, messages: unknown[]) => command({ cmd: "views.deliver", id, messages }),
       stop: (id: string) => command({ cmd: "views.stop", id }),
       pause: (id: string) => request<boolean>("views.pause", { id }),

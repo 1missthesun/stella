@@ -1499,8 +1499,6 @@ function themeColor(kind, color) {
 
   /** The kit element with its web spellings as the kit's own (cached per element, so memoized trees stay cached). */
   function kitElement(node) {
-    const props = node.props ? kitSpellings(node.type.$$host, node.props) : node.props;
-    if (props === node.props) return node;
     const hit = node.$$spelled;
     if (hit !== undefined) return hit;
     const given = node.props;

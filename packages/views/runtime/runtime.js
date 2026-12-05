@@ -64,23 +64,6 @@ const __sv_main = (() => {
     return { $$v: 1, type, props: all, key, $$e: renderEpoch };
   }
 
-  /**
-   * `h` for the view's own JSX (`__h`): Sucrase hands every element a props object literal of its own, so an
-   * element without a key takes it as its props rather than a copy. `createElement` (`h`) still copies what it's given.
-   */
-  function jsx(type, props) {
-    if (props && "key" in props) return h.apply(null, arguments);
-    const count = arguments.length - 2;
-    const all = props || {};
-    if (count === 1) all.children = arguments[2];
-    else if (count > 1) {
-      const children = new Array(count);
-      for (let i = 0; i < count; i++) children[i] = arguments[i + 2];
-      all.children = children;
-    }
-    return { $$v: 1, type, props: all, key: null };
-  }
-
   const isElement = (value) => value !== null && typeof value === "object" && value.$$v === 1;
   /** Whether an array holds an element (`some(isElement)` without a callback per value). */
   const hasElement = (values) => {

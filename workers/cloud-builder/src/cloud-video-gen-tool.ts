@@ -7,8 +7,8 @@ import {
   type CloudMediaArtifact,
   type CloudMediaFailure,
   type CloudMediaToolContext,
-  downloadArtifact,
   generatedDrivePath,
+  openArtifact,
   runCloudMediaJob,
   saveGeneratedFiles,
   savedFilesText,
@@ -17,7 +17,6 @@ import type { ReplayableAgentTool } from "./tool-replay.js";
 
 export const CLOUD_VIDEO_GEN_TOOL_NAME = "video_gen";
 
-const MAX_VIDEO_BYTES = 80 * 1024 * 1024;
 const INLINE_LIMIT_BYTES = 8 * 1024 * 1024;
 const DOWNLOAD_TIMEOUT_MS = 120_000;
 const JOB_TIMEOUT_MS = 12 * 60_000;
@@ -237,15 +236,15 @@ export const createCloudVideoGenTool = (context: CloudMediaToolContext): Replaya
       hasOutputs: (output) => extractVideoUrl(output) !== null,
       materialize: async (job, reattached) => {
         const url = extractVideoUrl(job.output)!;
-        const bytes = await downloadArtifact({
+        const opened = await openArtifact({
           fetchImpl,
           url,
-          maxBytes: MAX_VIDEO_BYTES,
+          inlineLimitBytes: INLINE_LIMIT_BYTES,
           timeoutMs: DOWNLOAD_TIMEOUT_MS,
           noun: NOUN,
           ...(signal ? { signal } : {}),
         });
-        const sniffed = sniffVideo(bytes);
+        const sniffed = sniffVideo(opened.head);
         if (!sniffed) throw new Error("Video artifact was partial or had an unsupported format.");
         const saved = await saveGeneratedFiles({
           context,
@@ -257,7 +256,7 @@ export const createCloudVideoGenTool = (context: CloudMediaToolContext): Replaya
               path: generatedDrivePath(context.driveRoot ? `${context.driveRoot}/${DRIVE_OUTPUT_PREFIX}` : DRIVE_OUTPUT_PREFIX, job.jobId, 0, sniffed.extension, job.createdAt ?? now()),
               name: generatedImageFileName({ prompt, index: 0, count: 1, extension: sniffed.extension }),
               contentType: sniffed.mimeType,
-              bytes,
+              ...(opened.bytes ? { bytes: opened.bytes } : { stored: { url, sizeBytes: opened.sizeBytes } }),
             },
           ],
           inlineLimitBytes: INLINE_LIMIT_BYTES,

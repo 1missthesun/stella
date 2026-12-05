@@ -433,6 +433,16 @@ export const readWorldMarker = async (root: string): Promise<WorldMarker> => {
   };
 };
 
+/** The marker, or null when there is none: the workspace's last restore never finished (see restoreWorldExport). */
+const heldWorldMarker = async (root: string): Promise<WorldMarker | null> => {
+  try {
+    return await readWorldMarker(root);
+  } catch (error) {
+    if (isErrno(error, "ENOENT")) return null;
+    throw asError(error);
+  }
+};
+
 const writeWorldMarker = async (
   root: string,
   marker: WorldMarker,
@@ -684,7 +694,12 @@ const applyChanges = async (
   Object.assign(base, next);
 };
 
-const extractWorldExport = async (
+/**
+ * Replaces the workspace with the whole save. The marker and the listing of the tree being replaced go before the tree
+ * is touched: a restore cut off partway leaves neither, so no save, tool call or base takes the partial tree for the
+ * old one (its next save would delete every file the restore had not reached yet), and the next pull restores again.
+ */
+const restoreWorldExport = async (
   root: string,
   access: WorldSyncAccess,
 ): Promise<WorldMarker> => {
@@ -700,6 +715,11 @@ const extractWorldExport = async (
   );
   if (!manifestId) throw new Error("World export manifest is invalid.");
   const view = worldCapabilityView(access.capability);
+  const state = statePaths(root);
+  await rm(state.marker, { force: true });
+  await Promise.all(
+    [state.index, state.pendingPush, state.deferredIndex].map((file) => rm(file, { force: true })),
+  );
   await withWorldTree(root, async (tree) => {
     await sendToWorldTree(tree, "Q", Buffer.from(JSON.stringify({ op: "extract" })));
     for await (const chunk of response.body as unknown as AsyncIterable<Uint8Array>) {
@@ -708,7 +728,10 @@ const extractWorldExport = async (
     await sendToWorldTree(tree, "Z");
     await worldTreeResult(tree);
   });
-  return { manifestId, revision, ...(view !== undefined ? { view } : {}) };
+  const marker = { manifestId, revision, ...(view !== undefined ? { view } : {}) };
+  await baseFromExport(root, await restoredNodeModules(root));
+  await writeWorldMarker(root, marker);
+  return marker;
 };
 
 const restoredNodeModules = async (root: string): Promise<WorldIndex> =>
@@ -797,7 +820,7 @@ export const worldHoldsView = async (root: string, capability: string): Promise<
 
 export const ensureWorldBaseIndex = async (root: string): Promise<void> => {
   await withWorldSyncLock(root, async () => {
-    await establishedBase(root);
+    if (await heldWorldMarker(root)) await establishedBase(root);
   });
 };
 
@@ -806,22 +829,18 @@ export const pullWorldProjection = async (args: {
   access: WorldSyncAccess;
 }): Promise<WorldMarker> =>
   await timed("pull", () => withWorldSyncLock(args.root, async () => {
-    let marker = await readWorldMarker(args.root);
+    const held = await heldWorldMarker(args.root);
     const view = worldCapabilityView(args.access.capability);
-    // A workspace that holds another task's save (or a spare's bare core) starts over from this task's own.
-    const otherView = view !== undefined && marker.view !== view;
+    // A workspace whose last restore never finished, or that holds another task's save (or a spare's bare core),
+    // starts over from this task's own.
+    if (!held || (view !== undefined && held.view !== view)) {
+      return await restoreWorldExport(args.root, args.access);
+    }
+    let marker = held;
     const base = await establishedBase(args.root);
-    for (let first = true; ; first = false) {
-      const changes =
-        first && otherView
-          ? { revision: marker.revision, entries: [], deleted: [], resync: true }
-          : await getChanges(args.access, marker.revision);
-      if (changes.resync) {
-        marker = await extractWorldExport(args.root, args.access);
-        await baseFromExport(args.root, await restoredNodeModules(args.root));
-        await writeWorldMarker(args.root, marker);
-        return marker;
-      }
+    for (;;) {
+      const changes = await getChanges(args.access, marker.revision);
+      if (changes.resync) return await restoreWorldExport(args.root, args.access);
       if (changes.revision <= marker.revision) return marker;
       await applyChanges(args.root, args.access, changes, base);
       marker = { ...marker, revision: changes.revision };
@@ -1357,7 +1376,12 @@ export const pushWorldProjection = async (args: {
 }): Promise<WorldPushResult> =>
   await timed("push", () => withWorldSyncLock(args.root, async () => {
     const view = worldCapabilityView(args.access.capability);
-    const current = await readWorldMarker(args.root);
+    const current = await heldWorldMarker(args.root);
+    if (!current) {
+      throw new Error(
+        "This workspace's last restore did not finish, so nothing was saved from it.",
+      );
+    }
     if (view !== undefined && current.view !== view) {
       throw new Error(
         "This workspace holds another task's files, so nothing was saved from it.",

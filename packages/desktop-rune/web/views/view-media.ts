@@ -3,7 +3,7 @@
 // the page holds (a blob: URL plays it in <Audio>); `stella.transcribe()` goes through the chat's dictation routes
 // (it needs someone signed in to Stella).
 import { RECORDING, createViewRecorders, wavHeader, type RecordingMic, type RecordingSink } from "@stella/views/recording";
-import { VIEW_FILE_LIMITS, base64Size, base64ToBytes, fileContentOf } from "@stella/views/picked-files";
+import { TRANSCRIBE_DOWNLOAD_BYTES, VIEW_FILE_LIMITS, audioSourceOf, base64Size, base64ToBytes, fileContentOf, type ViewDriveClient } from "@stella/views/picked-files";
 import type { ViewCapabilities } from "@stella/views/session";
 import type { BrowserFileStore } from "./view-files";
 
@@ -40,27 +40,31 @@ function browserMic(): RecordingMic | null {
       // ScriptProcessor needs no module file (an AudioWorklet would), and every browser has it.
       node = context.createScriptProcessor(4096, 1, 1);
       const ratio = context.sampleRate / RECORDING.rate;
+      // Samples an output sample still needs from the next block, and where the next output sample starts in them.
+      let carry = new Float32Array(0);
       let position = 0;
       node.onaudioprocess = (event) => {
         const input = event.inputBuffer.getChannelData(0);
-        const count = Math.floor((input.length - position) / ratio);
-        if (count <= 0) {
-          position -= input.length;
-          return;
-        }
+        const samples = new Float32Array(carry.length + input.length);
+        samples.set(carry, 0);
+        samples.set(input, carry.length);
+        const count = Math.max(0, Math.floor((samples.length - position) / ratio));
         const out = new Int16Array(count);
         for (let i = 0; i < count; i++) {
           // Averages the samples each output sample covers (a simple low-pass before taking fewer of them).
           const from = position + i * ratio;
           const a = Math.floor(from);
-          const b = Math.min(input.length, Math.max(a + 1, Math.floor(from + ratio)));
+          const b = Math.min(samples.length, Math.max(a + 1, Math.floor(from + ratio)));
           let sum = 0;
-          for (let j = a; j < b; j++) sum += input[j]!;
+          for (let j = a; j < b; j++) sum += samples[j]!;
           const v = sum / (b - a);
           out[i] = Math.max(-32768, Math.min(32767, Math.round(v * 32767)));
         }
-        position = position + count * ratio - input.length;
-        audio(new Uint8Array(out.buffer));
+        const next = position + count * ratio;
+        const kept = Math.min(samples.length, Math.floor(next));
+        carry = samples.slice(kept);
+        position = next - kept;
+        if (count) audio(new Uint8Array(out.buffer));
       };
       source.connect(node);
       // A ScriptProcessor runs only while connected to the output; it writes silence there.
@@ -75,7 +79,7 @@ function browserMic(): RecordingMic | null {
 }
 
 /** A recording kept in the page: a WAV File the view's `$file` handle names, and a blob: URL that plays it. */
-function memorySink(store: BrowserFileStore, viewId: string): RecordingSink {
+function memorySink(store: BrowserFileStore, viewId: string, urls: (url: string) => string): RecordingSink {
   const parts: Uint8Array[] = [];
   return {
     write(chunk) {
@@ -85,7 +89,7 @@ function memorySink(store: BrowserFileStore, viewId: string): RecordingSink {
       const file = new File([wavHeader(bytes) as Uint8Array<ArrayBuffer>, ...(parts as Uint8Array<ArrayBuffer>[])], name, { type: "audio/wav", lastModified: Date.now() });
       parts.length = 0;
       const id = store.held.hold(viewId, file);
-      return { id, name, type: "audio/wav", size: file.size, duration: seconds, src: URL.createObjectURL(file) };
+      return { id, name, type: "audio/wav", size: file.size, duration: seconds, src: urls(URL.createObjectURL(file)) };
     },
     discard() {
       parts.length = 0;
@@ -94,14 +98,26 @@ function memorySink(store: BrowserFileStore, viewId: string): RecordingSink {
 }
 
 /** 16 kHz mono WAV of what a view handed `transcribe`, decoded by the browser when it isn't one already. */
-async function wavFor(raw: unknown, store: BrowserFileStore, viewId: string): Promise<ArrayBuffer> {
-  const content = fileContentOf(raw, "audio");
+async function wavFor(raw: unknown, store: BrowserFileStore, viewId: string, drive: ViewDriveClient | null): Promise<ArrayBuffer> {
+  const linked = audioSourceOf(raw);
+  const content = linked ? null : fileContentOf(raw, "audio");
   let blob: Blob;
-  if (content.kind === "held") blob = store.held.get(viewId, content.id);
-  else if (content.kind === "bytes") {
-    if (base64Size(content.base64) > VIEW_FILE_LIMITS.readBytes) throw new Error(`Bytes from a view can be up to ${VIEW_FILE_LIMITS.readBytes / 1024 / 1024} MB: pass a recording or a picked file instead`);
-    blob = new Blob([base64ToBytes(content.base64) as Uint8Array<ArrayBuffer>]);
-  } else throw new Error("transcribe takes a recording, a picked file or audio bytes");
+  if (linked) {
+    let url = linked.kind === "url" ? linked.url.href : "";
+    if (linked.kind === "drive") {
+      if (!drive) throw new Error("transcribe reads kept files only while you're signed in to Stella");
+      url = (await drive.call("drive.fileUrl", { path: linked.path })).url;
+    }
+    const response = await fetch(url, { credentials: "omit" }).catch(() => null);
+    if (!response?.ok) throw new Error("transcribe couldn't read that audio here");
+    if (Number(response.headers.get("content-length") ?? 0) > TRANSCRIBE_DOWNLOAD_BYTES) throw new Error("That audio is too long to transcribe");
+    blob = await response.blob();
+  } else if (content!.kind === "held") blob = store.held.get(viewId, content!.id);
+  else if (content!.kind === "bytes") {
+    if (base64Size(content!.base64) > VIEW_FILE_LIMITS.readBytes) throw new Error(`Bytes from a view can be up to ${VIEW_FILE_LIMITS.readBytes / 1024 / 1024} MB: pass a recording or a picked file instead`);
+    blob = new Blob([base64ToBytes(content!.base64) as Uint8Array<ArrayBuffer>]);
+  } else throw new Error("transcribe takes a recording, a picked file, audio bytes, a kept file's src or an https link");
+  if (blob.size > TRANSCRIBE_DOWNLOAD_BYTES) throw new Error("That audio is too long to transcribe");
   const bytes = await blob.arrayBuffer();
   const head = new Uint8Array(bytes, 0, Math.min(44, bytes.byteLength));
   const tag = (o: number) => String.fromCharCode(...head.subarray(o, o + 4));
@@ -114,6 +130,7 @@ async function wavFor(raw: unknown, store: BrowserFileStore, viewId: string): Pr
   if (!Offline) throw new Error("This browser can't read that audio");
   const decoded = await new Offline(1, 1, 44_100).decodeAudioData(bytes.slice(0)).catch(() => null);
   if (!decoded) throw new Error("That audio couldn't be read");
+  if (decoded.duration > RECORDING.maxSeconds) throw new Error("That audio is too long to transcribe");
   const length = Math.ceil(decoded.duration * RECORDING.rate);
   const offline = new Offline(1, Math.max(1, length), RECORDING.rate);
   const source = offline.createBufferSource();
@@ -129,11 +146,17 @@ async function wavFor(raw: unknown, store: BrowserFileStore, viewId: string): Pr
   return out.buffer;
 }
 
-export function browserMediaCapabilities(store: BrowserFileStore): { capabilities: ViewCapabilities; closeView(viewId: string): void } {
+export function browserMediaCapabilities(store: BrowserFileStore, drive: () => ViewDriveClient | null = () => null): { capabilities: ViewCapabilities; closeView(viewId: string): void; stopView(viewId: string): void } {
+  // The blob: URLs each view's recordings play from, let go when the view closes.
+  const urlsByView = new Map<string, string[]>();
   const recorders = createViewRecorders({
     mic: () => browserMic(),
     unavailable: "This browser has no microphone a view can use",
-    sink: (viewId) => memorySink(store, viewId),
+    sink: (viewId) =>
+      memorySink(store, viewId, (url) => {
+        urlsByView.set(viewId, [...(urlsByView.get(viewId) ?? []), url]);
+        return url;
+      }),
   });
   const transcribed = new Map<string, number[]>();
   return {
@@ -144,11 +167,16 @@ export function browserMediaCapabilities(store: BrowserFileStore): { capabilitie
         const recent = (transcribed.get(context.viewId) ?? []).filter((t) => at - t < 60_000);
         if (recent.length >= TRANSCRIBE_PER_MINUTE) throw new Error(`transcribe is limited to ${TRANSCRIBE_PER_MINUTE} calls a minute per view`);
         transcribed.set(context.viewId, [...recent, at]);
-        const wav = await wavFor(audio, store, context.viewId);
+        const wav = await wavFor(audio, store, context.viewId, drive());
         const { viewTranscript } = await import("../../ui/views/view-transcribe");
         return await viewTranscript(wav);
       },
     },
-    closeView: recorders.closeView,
+    stopView: recorders.stopView,
+    closeView(viewId) {
+      recorders.closeView(viewId);
+      for (const url of urlsByView.get(viewId) ?? []) URL.revokeObjectURL(url);
+      urlsByView.delete(viewId);
+    },
   };
 }

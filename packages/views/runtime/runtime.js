@@ -2227,12 +2227,26 @@ const __sv_main = (() => {
   };
   const hidden = (target, name, value) => Object.defineProperty(target, name, { value, enumerable: false });
 
+  /**
+   * The handle of each file this view was handed, by its `src` (a recording) and `path`: a copy of the file object
+   * (`{ ...audio, text }`) loses the hidden handle, and still names the same file through these.
+   */
+  const fileIds = new Map();
+  const rememberFile = (key, id) => {
+    if (typeof key !== "string" || !key) return;
+    fileIds.delete(key);
+    fileIds.set(key, id);
+    if (fileIds.size > 2000) fileIds.delete(fileIds.keys().next().value);
+  };
+
   /** A picked file as the view sees it: its facts as plain data (so it can go into useStorage), plus `bytes()` and `base64()`. */
   function pickedFile(reply) {
     if (!reply || typeof reply !== "object") return null;
     const file = {};
     for (const k in reply) if (k !== "id") file[k] = reply[k];
     const id = reply.id;
+    rememberFile(reply.src, id);
+    rememberFile(reply.path, id);
     const read = () => call("file.read", [id]);
     hidden(file, "$file", id);
     hidden(file, "base64", read);
@@ -2245,6 +2259,9 @@ const __sv_main = (() => {
     if (content instanceof Uint8Array) return { $bytes: toBase64(content) };
     if (content && typeof content === "object" && !Array.isArray(content)) {
       if (typeof content.$file === "string") return { $file: content.$file };
+      // A copy of a file this view was handed (`{ ...audio, text }`): the same file.
+      const known = (typeof content.src === "string" && fileIds.get(content.src)) || (typeof content.path === "string" && fileIds.get(content.path));
+      if (known) return { $file: known };
       // A picked file kept in useStorage has lost its handle: what it still carries.
       if (typeof content.name === "string" && typeof content.size === "number") {
         if (typeof content.dataUrl === "string") return content.dataUrl;
@@ -2414,7 +2431,13 @@ const __sv_main = (() => {
 
   /** `stella.transcribe(audio)`: the words in a recording or an audio file, with timed segments. */
   function transcribe(audio, options) {
-    return call("transcribe", [fileContent(audio), options && typeof options === "object" ? options : {}]);
+    return call("transcribe", [audioContent(audio), options && typeof options === "object" ? options : {}]);
+  }
+  /** What `transcribe` sends: bytes for an ArrayBuffer, the `src` of a kept file or link, else as `fileContent`. */
+  function audioContent(audio) {
+    if (typeof ArrayBuffer === "function" && audio instanceof ArrayBuffer) return { $bytes: toBase64(new Uint8Array(audio)) };
+    if (audio && typeof audio === "object" && !(audio instanceof Uint8Array) && typeof audio.$file !== "string" && typeof audio.dataUrl !== "string" && typeof audio.src === "string" && /^(stella:\/\/drive\/|https?:\/\/)/i.test(audio.src)) return audio.src;
+    return fileContent(audio);
   }
 
   const stella = {

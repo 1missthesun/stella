@@ -47,7 +47,7 @@ import { isLoopbackHost } from "@stella/views/network";
 import { VIEW_ASK_SYSTEM, askImageFromBytes, runViewAsk, viewAskPlan, type AskImage } from "@stella/views/ask";
 import { disposeImageWorker, viewFileCapabilities, viewFileStore, type ViewFileStore } from "./view-files";
 import { viewFolderCapabilities } from "./view-folders";
-import { viewMediaCapabilities } from "./view-media";
+import { viewMediaCapabilities, viewScratchDir } from "./view-media";
 import { watchDir } from "./dir-watch";
 import { createViewShots, type DrawnViewShot, type ViewShotJob } from "./view-shots";
 import { driveImagePath, type ViewDriveClient } from "@stella/views/picked-files";
@@ -806,9 +806,10 @@ export function createViewsHost(engine: Engine, on: On) {
     entry.helperHold = helpers.hold(entry.filePath);
   };
   const files = viewFileStore();
-  const media = viewMediaCapabilities(files);
+  const media = viewMediaCapabilities(files, { dataDir, drive: () => (backend && "call" in backend ? (backend as unknown as ViewDriveClient) : null) });
   const folders = viewFolderCapabilities(engine, files, {
     dataDir,
+    scratchDir: viewScratchDir(dataDir, "held"),
     // A view's folders are kept for its own file; a preview of an older version, or a reply's block, holds none.
     keyOf: (viewId) => {
       const entry = entriesBySessionId.get(viewId);
@@ -1222,6 +1223,8 @@ export function createViewsHost(engine: Engine, on: On) {
       const nowMs = Date.now();
       if (!isStill) entry.fullCloseAt = Math.max(entry.fullCloseAt, nowMs + keepAliveMs);
       if (entry.refs > 0) return;
+      // Nothing shows it: a recording it runs stops now, not when the view closes later.
+      media.stopView(entry.session.id);
       const delayMs = Math.max(0, Math.max(nowMs + keepAliveMs, entry.fullCloseAt) - nowMs);
       entry.closeTimer = setTimeout(() => close(entry.filePath), delayMs);
       entry.closeTimer.unref?.();

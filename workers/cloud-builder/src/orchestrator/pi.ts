@@ -30,6 +30,7 @@ import {
   type PiBrainFailoverBasis,
   type PiBrainHome,
   type PiBrainHost,
+  type PiBrainMover,
   type PiBrainRecord,
 } from "@stella/contracts/turn-plane/pi-brain";
 import { guardedModelFetch } from "../guarded-model-fetch.js";
@@ -534,10 +535,10 @@ export abstract class OrchestratorPi extends OrchestratorCloudAgents {
             await this.piOwnerCaller(authority).ownerInternal("devices.setBrainHome", { deviceId: host.deviceId });
             if (this.current) {
               await this.putTurnState({ [BRAIN_HANDOFF_KEY]: handoff });
-              await this.setPiBrain(host);
+              await this.setPiBrain(host, "stella");
               return;
             }
-            await this.setPiBrain(host);
+            await this.setPiBrain(host, "stella");
             await this.placeOnPiBrain({ ...handoff, handoff: true });
           },
           agentDirectory: {
@@ -1670,9 +1671,9 @@ export abstract class OrchestratorPi extends OrchestratorCloudAgents {
     this.hub.broadcastBrain(null);
   }
 
-  protected async setPiBrain(host: PiBrainHost): Promise<PiBrainRecord> {
+  protected async setPiBrain(host: PiBrainHost, movedBy?: PiBrainMover): Promise<PiBrainRecord> {
     const prior = await this.ctx.storage.get<PiBrainRecord>(PI_BRAIN_KEY);
-    const record = await this.storePiBrain(movePiBrain(prior, host, Date.now()));
+    const record = await this.storePiBrain(movePiBrain(prior, host, Date.now(), movedBy));
     this.notePiBrainLease("moved", record);
     return record;
   }

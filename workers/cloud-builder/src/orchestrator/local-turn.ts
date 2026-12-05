@@ -4,6 +4,7 @@ import {
   isPiBrainClear,
   parsePiBrainFailoverBasis,
   parsePiBrainHost,
+  parsePiBrainMover,
   PI_BRAIN_ELSEWHERE_CODE,
   piBrainHostName,
   samePiBrainHost,
@@ -264,7 +265,7 @@ export abstract class OrchestratorLocalTurn extends OrchestratorJournalWrites {
       (body as { failover?: unknown } | null)?.failover === true;
     const record = failover
       ? await this.failOverPiBrainTo(owner.ownerId, host, parsePiBrainFailoverBasis(body))
-      : await this.setPiBrain(host);
+      : await this.setPiBrain(host, parsePiBrainMover((body as { by?: unknown } | null)?.by));
     return json({ record } satisfies PiBrainResponse);
   }
 

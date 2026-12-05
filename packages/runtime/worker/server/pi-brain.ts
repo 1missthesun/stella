@@ -37,7 +37,7 @@ export const brainFor = (
         body: JSON.stringify(
           options?.failover
             ? { ...host, failover: true, ...(options.seenEpoch !== undefined ? { seenEpoch: options.seenEpoch } : {}) }
-            : host,
+            : { ...host, ...(options?.by ? { by: options.by } : {}) },
         ),
       });
       if (!record) throw new Error("The cloud did not record where Stella runs.");

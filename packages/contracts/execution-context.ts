@@ -94,6 +94,8 @@ export type ExecutionContextSnapshot = {
   media?: MediaAccess;
   email?: EmailAccess;
   emotes?: EmoteAccess;
+  /** For a chat's own turns: where they ran before this place and why they moved (`piBrainArrival`). */
+  placement?: string;
 };
 
 const MAX_DEVICES = 100;
@@ -306,10 +308,14 @@ export const renderExecutionDevices = (
 
 export const renderExecutionDestination = (
   snapshot: ExecutionContextSnapshot,
+  reader: "orchestrator" | "agent" = "agent",
 ): string =>
-  snapshot.destination.kind === "cloud"
-    ? "Current execution destination: Cloud."
-    : `Current execution destination: ${snapshot.destination.label || snapshot.destination.deviceId} [device_id: ${snapshot.destination.deviceId}].`;
+  [
+    snapshot.destination.kind === "cloud"
+      ? "Current execution destination: Cloud."
+      : `Current execution destination: ${snapshot.destination.label || snapshot.destination.deviceId} [device_id: ${snapshot.destination.deviceId}].`,
+    ...(reader === "orchestrator" && snapshot.placement ? [snapshot.placement] : []),
+  ].join("\n");
 
 const OWN_KEY_NAMES: Record<NonNullable<MediaAccess["ownImageKey"]>["provider"], string> = {
   openai: "OpenAI",

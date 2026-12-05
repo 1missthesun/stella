@@ -11,9 +11,16 @@ export type PiBrainRecord = PiBrainHost & {
   updatedAt: number;
   leaseExpiresAt?: number;
   acquired?: "claimed" | "moved" | "home" | "takeover";
+  /** Who moved it (`acquired: "moved"`): the user with the app's picker, or Stella herself with switch_to. */
+  movedBy?: PiBrainMover;
   previous?: PiBrainHost & { epoch: number };
   failedOver?: PiBrainFailedOver;
 };
+
+export type PiBrainMover = "user" | "stella";
+
+export const parsePiBrainMover = (value: unknown): PiBrainMover | undefined =>
+  value === "user" || value === "stella" ? value : undefined;
 
 /** The computer a chat was moved off without the user choosing it (failover or takeover while it was away), kept through
  * further fallbacks until the chat goes back to it or the user picks another place. `presenceConnectionId` is the
@@ -63,6 +70,7 @@ export const parsePiBrainRecord = (value: unknown): PiBrainRecord | null => {
     record.acquired === "takeover"
       ? { acquired: record.acquired }
       : {}),
+    ...(parsePiBrainMover(record.movedBy) ? { movedBy: parsePiBrainMover(record.movedBy)! } : {}),
     ...(previous ? { previous } : {}),
     ...parseFailedOver(record.failedOver),
   };
@@ -88,12 +96,18 @@ const hostOnly = (host: PiBrainHost): PiBrainHost =>
     ? { host: "cloud" }
     : { host: "device", deviceId: host.deviceId, ...(host.label ? { label: host.label } : {}) };
 
-export const movePiBrain = (prior: PiBrainRecord | null | undefined, host: PiBrainHost, now: number): PiBrainRecord => ({
+export const movePiBrain = (
+  prior: PiBrainRecord | null | undefined,
+  host: PiBrainHost,
+  now: number,
+  movedBy?: PiBrainMover,
+): PiBrainRecord => ({
   ...hostOnly(host),
   epoch: (prior?.epoch ?? 0) + 1,
   updatedAt: now,
   ...(host.host === "device" ? { leaseExpiresAt: now + PI_BRAIN_LEASE_MS } : {}),
   acquired: "moved",
+  ...(movedBy ? { movedBy } : {}),
   ...(prior ? { previous: { ...hostOnly(prior), epoch: prior.epoch } } : {}),
 });
 
@@ -283,4 +297,59 @@ export const parsePiBrainHost = (value: unknown): PiBrainHost | undefined => {
 };
 
 export const piBrainHandoffPrompt = (from: string, brief: string): string =>
-  `[You moved this chat here from ${from} with switch_to, and you run here now: do not move again for this brief. This is your brief, not a new message from the user.]\n\n${brief}`;
+  `[You moved this chat here from ${from} with switch_to, and you run here now: do not move again for this brief. Files on ${from} and anything you had running there stayed there. This is your brief, not a new message from the user.]\n\n${brief}`;
+
+const utcMinute = (at: number): string => `${new Date(at).toISOString().slice(0, 16).replace("T", " ")} UTC`;
+
+/**
+ * Where this chat's turns ran before the place they run now, and why they moved, for the orchestrator's own context:
+ * real state that stays true until the next move. `here` is the place running the turn; `nameOf` names a device by
+ * its id from the connected devices list. Nothing when the record isn't about `here` or holds no earlier place.
+ */
+export const piBrainArrival = (
+  record: PiBrainRecord | null | undefined,
+  here: PiBrainHost,
+  nameOf: (deviceId: string) => string | undefined,
+): string | undefined => {
+  if (!record) return undefined;
+  // The place running the turn while the record still names another: it takes the turns over as this turn claims
+  // them (the record says so a moment later), back home when the chat was only away from it.
+  if (!samePiBrainHost(record, here)) {
+    const now = Date.now();
+    record =
+      here.host === "device" && record.failedOver?.deviceId === here.deviceId
+        ? homePiBrain(record, here, now)
+        : takeOverPiBrain(record, here, now);
+  }
+  const previous = record.previous;
+  if (!previous || samePiBrainHost(previous, record)) return undefined;
+  const named = (host: PiBrainHost): string =>
+    host.host === "cloud" ? "Stella's cloud" : nameOf(host.deviceId)?.trim() || host.label?.trim() || host.deviceId;
+  let from = named(previous);
+  let now = named(record);
+  if (from === now && previous.host === "device" && record.host === "device") {
+    from = `${from} (device_id ${previous.deviceId})`;
+    now = `${now} (device_id ${record.deviceId})`;
+  }
+  const at = record.updatedAt > 0 ? ` at ${utcMinute(record.updatedAt)}` : "";
+  const left = `Files on ${from} and anything you had running there stayed there.`;
+  switch (record.acquired) {
+    case "takeover": {
+      const away = record.failedOver?.deviceId;
+      const home = away === undefined ? undefined : previous.host === "device" && previous.deviceId === away ? from : named({ host: "device", deviceId: away });
+      return `Your turns moved here, to ${now}, from ${from}${at} by themselves, because ${from} was offline or not answering. ${left}${
+        home ? ` They go back to ${home} once it is online again.` : ""
+      }`;
+    }
+    case "home":
+      return `Your turns came back here, to ${now}, from ${from}${at}, now that ${now} is online again. ${left}`;
+    case "moved":
+      return record.movedBy === "user"
+        ? `The user moved your turns here, to ${now}, from ${from}${at} with the app's picker. ${left}`
+        : record.movedBy === "stella"
+          ? `You moved your turns here, to ${now}, from ${from}${at} with switch_to. ${left}`
+          : `Your turns moved here, to ${now}, from ${from}${at}. ${left}`;
+    default:
+      return undefined;
+  }
+};

@@ -10,6 +10,7 @@ import {
   type StellaUsageLimitReason,
 } from "@stella/contracts/stella-usage-limit";
 import type { DevicesResponse } from "@stella/contracts/turn-plane/placement";
+import { piBrainArrival, type PiBrainRecord } from "@stella/contracts/turn-plane/pi-brain";
 import { claudeUsageLimitOf } from "@stella/contracts/claude-usage-limit";
 import {
   isSafeguardBlockText,
@@ -63,6 +64,7 @@ import {
   CHAT_WATCHDOG_MS,
   PI_JOURNAL_IMPORT_BATCH,
   PI_MIRRORED_KEY,
+  PI_BRAIN_KEY,
   CHECKPOINT_TURN_SCAN,
   CHAT_TURN_HEARTBEAT_MS,
   CHAT_TURN_PHASE_KEY,
@@ -1010,12 +1012,24 @@ export abstract class OrchestratorRunTurn extends OrchestratorCliTurn {
     const skillCatalog = slack
       ? slackSkillCatalog(home.skillCatalog)
       : home.skillCatalog;
-    const executionContext = cloudExecutionContext(
+    const placed = cloudExecutionContext(
       turn,
       slack ? null : destinations,
       emailAccounts,
       emotes,
     );
+    // Where this chat's turns ran before the cloud took them, and why: said with the next message after a move.
+    // Only once the record names the cloud: it also runs turns (wakes, sends from the phone) for a chat held elsewhere.
+    const brain = slack ? null : ((await this.ctx.storage.get<PiBrainRecord>(PI_BRAIN_KEY)) ?? null);
+    const placement =
+      brain?.host !== "cloud"
+      ? undefined
+      : piBrainArrival(
+          brain,
+          { host: "cloud" },
+          (deviceId) => destinations?.devices.find((device) => device.deviceId === deviceId)?.label,
+        );
+    const executionContext = placement ? { ...placed, placement } : placed;
     const locale = await this.resolveTurnLocale(turn);
     const sources: import("../pi-runtime.js").PiTurnSources =
       slackPrompt !== null

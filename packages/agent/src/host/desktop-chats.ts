@@ -146,9 +146,11 @@ import { desktopExecution, type DesktopBrain, type DesktopDevices, type DesktopE
 import type { DeviceDestination } from "@stella/contracts/turn-plane/placement";
 import {
   PI_BRAIN_ELSEWHERE_CODE,
+  piBrainArrival,
   piBrainPreferredDevice,
   piBrainReturnsTo,
   rankFallbackDevices,
+  samePiBrainHost,
   type PiBrainRecord,
 } from "@stella/contracts/turn-plane/pi-brain";
 import type { LiveProviderModel } from "@stella/contracts/provider-live-models";
@@ -645,6 +647,19 @@ export function desktopChats(options: DesktopChatsOptions) {
     string,
     { record: PiBrainRecord | null; host: PiBrainRecord | null; away?: PiChatBrainAway; at: number; failed?: true; gone?: true }
   >();
+  /** Where this chat's turns ran before this computer took them, and why (`piBrainArrival`): for Stella's own context. */
+  const placementArrival = async (conversationId: string): Promise<string | undefined> => {
+    if (!options.deviceId) return undefined;
+    const here = { host: "device" as const, deviceId: options.deviceId };
+    let record = brains.get(conversationId)?.record ?? null;
+    // A record about another place is from before this computer took the turns: read where they are now.
+    if (record && !samePiBrainHost(record, here)) {
+      record = (await options.brain?.(conversationId)?.read().catch(() => undefined)) ?? record;
+    }
+    if (!record) return undefined;
+    const devices = (await sharedExecutionContext())?.devices ?? [];
+    return piBrainArrival(record, here, (deviceId) => devices.find((device) => device.deviceId === deviceId)?.label);
+  };
   const otherHost = (record: PiBrainRecord | null) =>
     record && !(record.host === "device" && record.deviceId === options.deviceId) ? record : null;
   const placementOfHost = (host: PiBrainRecord | null, away?: PiChatBrainAway): PiChatBrainResult => {
@@ -2077,6 +2092,7 @@ export function desktopChats(options: DesktopChatsOptions) {
               ...(options.memoryEnabled ? { memoryEnabled: options.memoryEnabled } : {}),
               destination,
               ...(options.executionContext ? { executionContext: sharedExecutionContext } : {}),
+              placement: async () => await placementArrival(conversationId),
               locale: async () =>
                 opened && (await opened.harness.snapshot(LocaleDoc, opened.root.id, context))?.locale,
               cloudStored: !conversationId.startsWith("local_"),

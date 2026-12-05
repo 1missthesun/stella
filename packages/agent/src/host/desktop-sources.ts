@@ -157,6 +157,8 @@ export type DesktopSourcesOptions = {
   locale?: () => Promise<string | undefined>;
   cloudStored?: boolean;
   executionContext?: () => Promise<ExecutionContextSnapshot | undefined>;
+  /** Where this chat's turns ran before this computer and why, after a move (`piBrainArrival`). */
+  placement?: () => Promise<string | undefined>;
   signedIn?: () => boolean;
 };
 
@@ -180,6 +182,7 @@ export function desktopContextSources(options: DesktopSourcesOptions): StellaCon
         ? undefined
         : await readOptional(path.join(options.stellaHome, "memories", "rules.md")),
     skillsCatalog: async () => renderSkillCatalogBlock(options.stellaHome),
+    ...(options.placement ? { placement: options.placement } : {}),
     executionContext: async () => {
       const loaded = await options.executionContext?.();
       return createExecutionContextSnapshot({

@@ -247,7 +247,10 @@ export function stellaPromptExtension(sources: StellaContextSources, imageBudget
     }),
     section("execution-destination", async (input, context) => {
       const snapshot = await executionContext(input, context);
-      return snapshot && renderExecutionDestination(snapshot);
+      if (!snapshot) return undefined;
+      if ((await role(input, context)).agentType !== "orchestrator") return renderExecutionDestination(snapshot);
+      const placement = snapshot.placement ?? (await sources.placement?.(context).catch(() => undefined));
+      return renderExecutionDestination(placement ? { ...snapshot, placement } : snapshot, "orchestrator");
     }),
     section(
       "account",

@@ -1978,6 +1978,9 @@ struct Recovery {
     bool canRepair = false;
     // False when nothing about the install is wrong (another Stella holds the profile): Try again only.
     bool offerRecovery = true;
+    // With offerRecovery false: Try again, with Undo beside it (a download that needs the connection
+    // while the last working version is all here).
+    bool undoBesideRetry = false;
     Choice automation = Choice::None;
     double automationDelay = 0;
     wstring capturePath;
@@ -2145,7 +2148,8 @@ struct RecoveryDialog {
             SetForegroundWindow(hwnd);
         } else if (msg == TDN_TIMER && !self->clicked && r.automation != Choice::None && wParam > r.automationDelay * 1000) {
             self->clicked = true;
-            int id = !r.offerRecovery && r.automation != Choice::Quit ? kRetry
+            int id = r.undoBesideRetry && r.hasKnownGood && r.automation == Choice::Return ? kReturn
+                     : !r.offerRecovery && r.automation != Choice::Quit ? kRetry
                      : r.automation == Choice::Return ? (r.hasKnownGood ? kReturn : kReinstall)
                      : r.automation == Choice::Retry ? kRetry
                      : r.automation == Choice::Repair && r.canRepair ? kRepair
@@ -2168,6 +2172,7 @@ struct RecoveryDialog {
             buttons.push_back({r.hasKnownGood ? kReturn : kReinstall, r.hasKnownGood ? L"Undo last change" : L"Reinstall"});
         }
         buttons.push_back({kRetry, L"Try again"});
+        if (r.undoBesideRetry && r.hasKnownGood) buttons.push_back({kReturn, L"Undo last change"});
         buttons.push_back({kQuit, L"Quit"});
         wstring title = wide(r.title.empty() ? string("Stella couldn't start") : r.title);
         TASKDIALOGCONFIG config;
@@ -2803,6 +2808,7 @@ public:
             canRepair_ = r.canRepair;
             hasKnownGood_ = r.hasKnownGood;
             offerRecovery_ = r.offerRecovery;
+            undoBesideRetry_ = r.undoBesideRetry && r.hasKnownGood;
             command_ = Choice::None;
         });
         setVisible(true);
@@ -2885,7 +2891,7 @@ private:
     std::condition_variable cond_;
     string phase_ = "idle", status_, reason_, version_, title_;
     bool canRepair_ = false;
-    bool offerRecovery_ = true;
+    bool offerRecovery_ = true, undoBesideRetry_ = false;
     double progress_ = 0, progressTo_ = 0;
     vector<string> output_;
     vector<OutsideChanges::File> changes_;
@@ -3544,7 +3550,7 @@ private:
             st.version = version_.c_str();
             st.progress = starting ? progress_ : 0;
             st.progress_to = starting ? progressTo_ : 0;
-            st.offer_recovery = failed ? (offerRecovery_ ? 1 : 0) : 1;
+            st.offer_recovery = failed ? (offerRecovery_ ? 1 : undoBesideRetry_ ? 2 : 0) : 1;
             st.can_repair = canRepair_ && failed && offerRecovery_;
             st.has_known_good = hasKnownGood_;
             st.output = output.data();
@@ -7038,6 +7044,24 @@ static void healReturnedVersion() {
 }
 
 // The stella-engine version a commit's launcher.json pins, or "".
+static string pinnedEngine(const string &rev);
+
+// The last working version would start without the connection: it isn't the version here, and the
+// stella-engine it pins is already downloaded.
+static bool knownGoodStartsOffline() {
+    if (!gGit || !hasKnownGood()) return false;
+    try {
+        if (gGit->run({"rev-parse", string(kKnownGoodRef) + "^{tree}"}, P.app()) == gGit->run({"rev-parse", "HEAD^{tree}"}, P.app()))
+            return false;
+    } catch (const LauncherError &) {
+        return false;
+    }
+    const string version = pinnedEngine(kKnownGoodRef);
+    if (version.empty() || !exists(P.runtimes() + L"\\stella-engine-" + wide(version) + L"\\stella-engine.exe")) return false;
+    LOG("recovery: the last working version is all here; offering Undo beside Try again");
+    return true;
+}
+
 static string pinnedEngine(const string &rev) {
     string version;
     try {
@@ -7256,13 +7280,14 @@ static void refreshInstallInfo() {
 static bool gRepairUsed = false, gRepaired = false;
 
 static Choice recover(const string &reason, const vector<string> &output, const string &title = string(),
-                      bool offerRecovery = true) {
+                      bool offerRecovery = true, bool undoBesideRetry = false) {
     gRecoveryCount++;
     Recovery recovery;
     recovery.reason = reason;
     recovery.output = output;
     recovery.title = title;
     recovery.offerRecovery = offerRecovery;
+    recovery.undoBesideRetry = undoBesideRetry;
     if (offerRecovery && !gRepairUsed && gGit && exists(P.app() + L"\\.git")) {
         CmdResult head = gGit->raw({"rev-parse", "--verify", "--quiet", "HEAD"}, P.app());
         recovery.canRepair = head.code == 0;
@@ -7280,11 +7305,13 @@ static Choice recover(const string &reason, const vector<string> &output, const 
     }
     if (!O.captureDir.empty()) recovery.capturePath = O.captureDir + L"\\recovery-" + std::to_wstring(gRecoveryCount) + L".png";
     refreshInstallInfo();
-    recovery.hasKnownGood = offerRecovery && hasKnownGood();
+    recovery.hasKnownGood = (offerRecovery || undoBesideRetry) && hasKnownGood();
     Choice choice = gUi->failed(recovery);
     if (forcedExit) LOG("launcher: self-test failed: %s", reason.c_str());
     // Nothing to go back from: whatever the window (or the plain dialog) offered, it is Try again or Quit.
-    if (!offerRecovery && choice != Choice::Quit && choice != Choice::None) choice = Choice::Retry;
+    if (!offerRecovery && choice != Choice::Quit && choice != Choice::None &&
+        !(undoBesideRetry && recovery.hasKnownGood && choice == Choice::Return))
+        choice = Choice::Retry;
     return choice;
 }
 
@@ -8982,8 +9009,10 @@ static int run() {
         quietCheck = false;
         if (retryDownload) {
             output.insert(output.begin(), reason);
+            // What needs the connection is the version being started; the last working version may be
+            // all here, its stella-engine included: Undo beside Try again starts it now.
             next = recover("Check your connection, then try again. Stella keeps what it already downloaded.",
-                           output, "Couldn't finish downloading Stella", false);
+                           output, "Couldn't finish downloading Stella", false, knownGoodStartsOffline());
         } else if (retryBundle) {
             output.insert(output.begin(), reason);
             next = recover("The download is missing or didn't pass its check. Try again to get a fresh copy.",

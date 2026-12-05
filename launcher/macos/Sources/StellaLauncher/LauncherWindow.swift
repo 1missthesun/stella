@@ -24,6 +24,9 @@ struct LauncherViewState {
     var progressTo = 0.0
     var title = ""
     var offerRecovery = true
+    /// With offerRecovery false: Try again, with Undo beside it (a download that needs the connection
+    /// while the last working version is all here).
+    var undoBesideRetry = false
     /// Repair is offered once per launcher run; after it, Undo is the button.
     var canRepair = false
     var reason = ""
@@ -429,7 +432,7 @@ final class LauncherView: NSView {
                 st.version = strings.add(state.version)
                 st.progress = state.phase == .starting ? state.progress : 0
                 st.progress_to = state.phase == .starting ? state.progressTo : 0
-                st.offer_recovery = state.offerRecovery ? 1 : 0
+                st.offer_recovery = state.offerRecovery ? 1 : state.undoBesideRetry ? 2 : 0
                 st.can_repair = state.canRepair ? 1 : 0
                 st.has_known_good = state.hasKnownGood ? 1 : 0
                 st.output = outputs.baseAddress

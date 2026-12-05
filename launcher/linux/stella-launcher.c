@@ -3117,7 +3117,7 @@ static void ui_fail(const char *reason, const StrList *output, const char *title
     free(U.title);
     U.title = xstrdup(title ? title : "");
     U.can_repair = can_repair;
-    U.offer_recovery = !g_unmet && !g_net_failure;
+    U.offer_recovery = g_unmet || g_net_failure == 1 ? 0 : g_net_failure == 2 ? 2 : 1;
     free(U.status);
     U.status = xstrdup("");
     free(U.reason);
@@ -8800,6 +8800,25 @@ out:
 }
 
 /* The stella-engine version a commit's launcher.json pins, or NULL. */
+/* The last working version would start without the connection: it isn't the version here, and the
+ * stella-engine it pins is already downloaded. */
+static int known_good_starts_offline(void) {
+    char *known, *head, *version = NULL;
+    int ok = 0;
+    if (!g_git || !has_known_good()) return 0;
+    known = GIT("rev-parse", KNOWN_GOOD_REF "^{tree}");
+    head = GIT("rev-parse", "HEAD^{tree}");
+    if (known && head && strcmp(known, head) != 0 && (version = pinned_engine(KNOWN_GOOD_REF))) {
+        char *bin = xasprintf("%s/stella-engine-%s/stella-engine", P.runtimes, version);
+        ok = is_executable(bin);
+        free(bin);
+    }
+    free(known);
+    free(head);
+    free(version);
+    return ok;
+}
+
 static char *pinned_engine(const char *rev) {
     char *spec = xasprintf("%s:packages/desktop/launcher.json", rev), *text = GIT("show", spec), *version = NULL;
     mj_value *json = text ? mj_parse(text, strlen(text)) : NULL;
@@ -9177,7 +9196,10 @@ static int launcher_run(void) {
                                        : "Check your connection, then try again. Stella keeps what it already downloaded.");
             free(title);
             title = xstrdup("Couldn't finish downloading Stella");
-            g_net_failure = 1;
+            /* What needs the connection is the version being started; the last working version may be
+             * all here, its stella-engine included: Undo beside Try again starts it now. */
+            g_net_failure = known_good_starts_offline() ? 2 : 1;
+            if (g_net_failure == 2) LOG("recovery: the last working version is all here; offering Undo beside Try again");
             command = recover(reason, &output, title);
             g_net_failure = 0;
             continue;

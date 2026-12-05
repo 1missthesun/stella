@@ -1709,11 +1709,16 @@ final class Launcher {
         lastFailure = (reason, output)
         let facts = installFacts()
         let canRepair = kind == .start && !repairUsed && facts.version != ""
+        // What needs the connection is the version being started; the last working version may be
+        // all here, its stella-engine included: Undo beside Try again starts it now.
+        let undoBesideRetry = kind == .setupDownload && knownGoodStartsOffline()
+        if undoBesideRetry { log("recovery: the last working version is all here; offering Undo beside Try again") }
         ui.update(show: .front) {
             $0.phase = .failed
             $0.title = kind == .download ? "Couldn’t download Stella"
                 : kind == .setupDownload ? "Couldn’t finish downloading Stella" : title
             $0.offerRecovery = kind == .start
+            $0.undoBesideRetry = undoBesideRetry
             $0.canRepair = canRepair
             $0.reason = reason
             $0.output = output
@@ -1854,6 +1859,21 @@ final class Launcher {
         } catch {
             log("engine-version: couldn't move to the published version: \(error)")
         }
+    }
+
+    /// The last working version would start without the connection: it isn't the version here, and
+    /// the stella-engine it pins is already downloaded.
+    private func knownGoodStartsOffline() -> Bool {
+        guard let git, hasKnownGood(),
+              let known = try? git.run(["rev-parse", "\(Launcher.knownGoodRef)^{tree}"], cwd: paths.app),
+              let head = try? git.run(["rev-parse", "HEAD^{tree}"], cwd: paths.app), known != head,
+              let version = pinnedEngine(git, Launcher.knownGoodRef) else { return false }
+        // The folder is made before the download lands: the engine itself has to be in it (a plain
+        // binary, or the signed app the macOS build comes as).
+        let fm = FileManager.default, dir = paths.runtimes.appendingPathComponent("stella-engine-\(version)")
+        if fm.isExecutableFile(atPath: dir.appendingPathComponent("stella-engine").path) { return true }
+        let apps = (try? fm.contentsOfDirectory(atPath: dir.path)) ?? []
+        return apps.contains { fm.isExecutableFile(atPath: dir.appendingPathComponent("\($0)/Contents/MacOS/stella-engine").path) }
     }
 
     private func pinnedEngine(_ git: GitTool, _ rev: String) -> String? {

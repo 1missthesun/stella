@@ -104,7 +104,7 @@ typedef struct {
     const char *title;
     const char *version;
     double progress, progress_to; /* the current step runs from progress to progress_to (0..1) */
-    int offer_recovery;           /* a start failure: Repair / Undo; else Try again */
+    int offer_recovery;           /* 1: a start failure: Repair / Undo; 0: Try again; 2: Try again, Undo beside it */
     int can_repair;
     int has_known_good;
     const char *const *output;

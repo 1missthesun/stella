@@ -1122,7 +1122,7 @@ static void draw_mark(Lui *ui, const LuiPainter *p, float x, float y, float size
 /* ---- screens ---- */
 
 static int primary_action(const Lui *ui) {
-    if (!ui->offer_recovery) return LUI_ACT_START;
+    if (ui->offer_recovery != 1) return LUI_ACT_START;
     if (ui->can_repair) return LUI_ACT_REPAIR;
     return ui->has_known_good ? LUI_ACT_RETURN : LUI_ACT_REINSTALL;
 }
@@ -1193,7 +1193,10 @@ static void paint_home(Lui *ui, const LuiPainter *p, float alpha, float dx, int 
             status_line(ui, p, y, "Shutting down\xE2\x80\xA6", NULL, LUI_FONT_TEXT_500, ui->pal.muted, pa);
             break;
         case LUI_FAILED: {
-            int start_failure = ui->offer_recovery != 0, show_recover = start_failure && ui->can_repair;
+            int start_failure = ui->offer_recovery == 1;
+            /* Undo as a link beside the button: Repair is the button, or Try again is (a download that
+             * needs the connection while the last working version is all here). */
+            int show_recover = (start_failure && ui->can_repair) || ui->offer_recovery == 2;
             const char *label = !start_failure ? "Try again" : ui->can_repair ? "Repair" : undo_label(ui);
             LuiTextStyle ls = style(LUI_FONT_TEXT_500, 12);
             float gap = 16, w1 = 0, w2, x;

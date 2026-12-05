@@ -4,14 +4,15 @@ import Foundation
 /// Stella from another app waits in the App Group (ios/Shared/ShareHandoff.swift) until a composer
 /// has taken it (`ui/phone/ShareInbox.tsx`). Two steps, so a share is never lost on the way:
 /// `share.take` answers the oldest waiting share as `{id, text, paths, failed, total, noSpace}`
-/// (null when none waits), its files copied into the picked files' staging (Pickers.stagingRoot,
-/// where the add button's picks wait until sent; images made small enough to send as picked
-/// photos are, `PickedImages`), and leaves it in the App Group; `share.ack {shareId}` deletes it once the
-/// composer has it whole. A take that's never acknowledged (no composer after all, the app ended,
-/// a file that couldn't be copied) is answered again the next time, into the same staging folder,
-/// copying only what the last one didn't. `share.discard {shareId}` deletes a share the user gave
-/// up on, with its staged copies. `phone.share` tells TS one arrived: the extension opening the
-/// app (`stella-rune://share`), or the app coming to the front.
+/// (`{id, unreadable}` when its manifest can't be read; null when none waits), its files copied
+/// into the picked files' staging (Pickers.stagingRoot, where the add button's picks wait until
+/// sent; images made small enough to send as picked photos are, `PickedImages`), and leaves it in
+/// the App Group; `share.ack {shareId}` deletes it once the composer has it whole. A take that's
+/// never acknowledged (no composer after all, the app ended, a file that couldn't be copied) is
+/// answered again the next time, into the same staging folder, copying only what the last one
+/// didn't. `share.discard {shareId}` deletes a share the user gave up on, with its staged copies;
+/// nothing else deletes a share. `phone.share` tells TS one arrived: the extension opening the app
+/// (`stella-rune://share`), or the app coming to the front.
 /// Without an App Group (the com.stella.rune TestFlight build, which has no share extension)
 /// nothing ever waits.
 final class ShareInbox {
@@ -66,10 +67,10 @@ final class ShareInbox {
       guard let data = try? Data(contentsOf: share.appendingPathComponent(ShareHandoff.manifestName)),
             let manifest = try? JSONDecoder().decode(ShareHandoff.Manifest.self, from: data)
       else {
-        // The extension moves a share into place only once its manifest is written: one without
-        // a readable manifest can never be taken.
-        try? fm.removeItem(at: share)
-        continue
+        // The extension moves a share into place only once its manifest is written, so one that
+        // can't be read now (a read error, a damaged file) still holds what was shared: it's
+        // answered as stuck and stays until the user retries or discards it.
+        return ["id": id, "unreadable": true]
       }
       // Its own staging folder, kept across takes: each file is staged once, whole (built aside
       // and renamed into place), so a take after one that failed part-way (the phone out of space)

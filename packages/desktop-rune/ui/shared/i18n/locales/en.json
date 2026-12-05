@@ -1949,8 +1949,11 @@
       "discard": "Discard",
       "failedOne": "Couldn't add the shared file",
       "failedSome": "Couldn't add {count} of {total} shared files",
+      "fullMany": "Too many attachments to add {count} shared files",
+      "fullOne": "Too many attachments to add the shared file",
       "noSpace": "Not enough space for what you shared",
-      "retry": "Retry"
+      "retry": "Retry",
+      "unreadable": "Couldn't open what you shared"
     },
     "reportResponse": {
       "action": "Report response",

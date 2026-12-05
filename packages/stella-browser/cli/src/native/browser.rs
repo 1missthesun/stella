@@ -1726,7 +1726,14 @@ impl BrowserManager {
                 })),
                 Some(session_id),
             )
-            .await?;
+            .await
+            .map_err(|error| {
+                if error.contains("Not allowed") {
+                    "Chrome refused to hand these files to the page: the Stella Browser extension needs \"Allow access to file URLs\" turned on (chrome://extensions → Stella Browser → Details). Nothing was uploaded. Ask the user to turn it on, then retry.".to_string()
+                } else {
+                    error
+                }
+            })?;
 
         Ok(())
     }

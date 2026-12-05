@@ -19,7 +19,9 @@ import { ViewerItemContext, useRegisterViewerActions } from "@/shell/workspace-s
 import { Button, EmptyState, Icon, Icons, useImageZoom, withStroke, ZOOM_GLIDE, ZOOM_MAX, useRetainedSurfaceActive } from "../../../kit";
 import { look, useTokens } from "../../../theme";
 import { onPhone, useViewerInsets } from "../../phone";
-import { AudioPlayer, VideoPlayer } from "./MediaControls";
+import { AudioPlayer, AudioPlayerFace, VideoPlayer, VideoPlayFace } from "./MediaControls";
+import { useViewerPager } from "../../workspace-stage/viewer-pager";
+import { useDriveStripThumbnail, useStripThumbnail } from "../../workspace-stage/strip-thumbnails";
 
 const filenameOf = (filePath: string): string => filePath.split(/[\\/]/).pop() ?? filePath;
 
@@ -204,6 +206,20 @@ const SIZED_IMAGE_TYPES = /^image\/(png|jpe?g|gif|webp)$/iu;
  */
 type Arrival = { url: string; attempt: number; state: "arriving" | "here" | "failed" | "unreadable" };
 
+/**
+ * Pictures whose bytes the engine already holds (shown here before, or brought over by the pager's
+ * preview of the page beside): their frame draws the picture from its first frame instead of a
+ * moment of the loading spinner, so a page swiped in lands on what was already sliding in.
+ */
+const arrivedImages = new Set<string>();
+const MAX_ARRIVED = 64;
+const noteArrived = (url: string) => {
+  arrivedImages.delete(url);
+  arrivedImages.add(url);
+  if (arrivedImages.size > MAX_ARRIVED) arrivedImages.delete(arrivedImages.values().next().value!);
+};
+const arrivalOf = (url: string): Arrival => ({ url, attempt: 0, state: arrivedImages.has(url) ? "here" : "arriving" });
+
 /** The desktop's picture (master): click to zoom around the point, click again to fit, drag to pan. */
 function DesktopImageFrame({ url, path, label, onSwipe }: { url: string; path: string; label: string; onSwipe: (direction: "next" | "previous") => void }) {
   const t = useT();
@@ -252,14 +268,16 @@ function DesktopImageFrame({ url, path, label, onSwipe }: { url: string; path: s
 function PhoneImageFrame({ url, mimeType, path, label, onSwipe }: { url: string; mimeType: string; path: string; label: string; onSwipe: (direction: "next" | "previous") => void }) {
   const t = useT();
   const zoom = useImageZoom(path);
-  const [arrival, setArrival] = useState<Arrival>({ url, attempt: 0, state: "arriving" });
-  const shown: Arrival = arrival.url === url ? arrival : { url, attempt: 0, state: "arriving" };
+  const pager = useViewerPager();
+  const [arrival, setArrival] = useState<Arrival>(() => arrivalOf(url));
+  const shown: Arrival = arrival.url === url ? arrival : arrivalOf(url);
   const onBytes = useCallback(
     (e: { w: number; h: number }) =>
       setArrival((was) => {
         const attempt = was.url === url ? was.attempt : 0;
         // A PNG, JPEG, GIF or WebP whose header gives no size isn't one the engine can draw either.
         const unreadable = !(e.w > 0 && e.h > 0) && SIZED_IMAGE_TYPES.test(mimeType);
+        if (!unreadable) noteArrived(url);
         return { url, attempt, state: unreadable ? "unreadable" : "here" };
       }),
     [mimeType, url],
@@ -289,9 +307,19 @@ function PhoneImageFrame({ url, mimeType, path, label, onSwipe }: { url: string;
       cursor={zoomed ? "grab" : "default"}
       onSize={onFrame}
       onDoublePress={handleDoublePress}
-      onMagnify={zoom.onMagnify}
+      onMagnify={(m) => {
+        if (m.phase === "start") pager?.cancel();
+        zoom.onMagnify(m);
+      }}
       onDrag={(d) => {
-        if (zoom.onDrag(d) || d.phase !== "end" || Math.abs(d.dx) < 80 || Math.abs(d.dx) < Math.abs(d.dy)) return;
+        const took = zoom.onDrag(d);
+        if (pager) {
+          // At its fit the picture rides the pager from the first point the finger moves; zoomed
+          // in, it pans until its edge meets the frame's, and the drag on past the edge pages.
+          pager.drag(took ? { ...d, dx: zoom.overflowX(), dy: 0 } : d);
+          return;
+        }
+        if (took || d.phase !== "end" || Math.abs(d.dx) < 80 || Math.abs(d.dx) < Math.abs(d.dy)) return;
         onSwipe(d.dx < 0 ? "next" : "previous");
       }}
     >
@@ -387,6 +415,9 @@ function VideoView({ filePath }: { filePath: string }) {
           onFullSize={() => fileViewer.expand()}
           onMore={saveAs}
           onError={onError}
+          // On the phone the poster holds the frame until the clip loads: a video paged in or opened
+          // never shows as an empty stage under its play button.
+          underlay={phoneViewer ? <VideoPoster filePath={filePath} /> : undefined}
         />
       )}
     </col>
@@ -459,6 +490,109 @@ function TextView({ text }: { text: string }) {
       <text {...look(13, 400, { lh: 1.55 })} color={tk.c.textBase} selectable>
         {text}
       </text>
+    </col>
+  );
+}
+
+/**
+ * A picture paging in: laid out as `ImageView` and `PhoneImageFrame` lay it out at its fit, drawn
+ * as soon as its bytes are here (which also lets the real frame skip its loading spinner).
+ */
+function ImagePagePreview({ filePath }: { filePath: string }) {
+  const insets = useViewerInsets();
+  const { files } = useDisplayFileBlobs([filePath], "Media preview requires the Electron host runtime.");
+  const active = files[0];
+  const url = active?.url ?? null;
+  const [loaded, setLoaded] = useState<string | null>(() => (url && arrivedImages.has(url) ? url : null));
+  const [frameBucket, setFrameBucket] = useState(INITIAL_RASTER_PT);
+  const here = url !== null && (loaded === url || arrivedImages.has(url));
+  return (
+    <col grow={1} minH={0} w="full" align="center" pt={insets.safeTop + 6} pb={insets.mediaBottom}>
+      <box
+        grow={1}
+        minH={0}
+        w="full"
+        clip={0}
+        center
+        onSize={(s) => {
+          if (s.w > 0 && s.h > 0) setFrameBucket(Math.ceil(Math.max(s.w, s.h) / RASTER_BUCKET_PT) * RASTER_BUCKET_PT);
+        }}
+      >
+        {url ? (
+          <image
+            key={url}
+            src={url}
+            w={0}
+            h={0}
+            onLoad={(e: { w: number; h: number }) => {
+              if (!(e.w > 0 && e.h > 0)) return;
+              noteArrived(url);
+              setLoaded(url);
+            }}
+          />
+        ) : null}
+        {url && here ? <image src={url} fit="contain" maxRasterPt={frameBucket} w="full" h="full" maxW="full" maxH="full" selfAlign="center" radius={0} /> : null}
+      </box>
+    </col>
+  );
+}
+
+/** A video's poster frame (the Files tab's and filmstrip's thumbnail), fitted as the player fits the clip. */
+function VideoPoster({ filePath }: { filePath: string }) {
+  const drivePath = useContext(DisplayFileSourceContext)?.drivePath ?? null;
+  const local = useStripThumbnail("video", filePath, !drivePath);
+  const drive = useDriveStripThumbnail("video", drivePath ?? "", Boolean(drivePath));
+  const poster = drivePath ? drive : local;
+  return poster ? <image src={poster} fit="contain" w="full" h="full" /> : null;
+}
+
+/** A video paging in: its poster where `VideoView` puts the picture, under the play button it shows when stopped. */
+function VideoPagePreview({ filePath }: { filePath: string }) {
+  const insets = useViewerInsets();
+  // Asks for the stream's address now, so the player that takes over has it at once.
+  useMediaStream(filePath, "video");
+  return (
+    <col grow={1} minH={0} w="full" pt={insets.safeTop + 6} pb={insets.mediaBottom}>
+      <box grow={1} minH={0} w="full" center>
+        <VideoPoster filePath={filePath} />
+        <box absolute={{ left: 0, right: 0, top: 0, bottom: 40 }} center>
+          <VideoPlayFace />
+        </box>
+      </box>
+    </col>
+  );
+}
+
+function AudioPagePreview({ filePath }: { filePath: string }) {
+  useMediaStream(filePath, "audio file");
+  return (
+    <col w="full" py={4} px={2}>
+      <AudioPlayerFace />
+    </col>
+  );
+}
+
+/**
+ * What the phone viewer's pager shows of a media item beside the current one while a finger drags
+ * it in: laid out as `MediaTabContent` lays out the item, with nothing to press, play or register.
+ */
+export function MediaPagePreview({ asset }: { asset: MediaAsset }) {
+  const edgeToEdge = asset.kind === "image";
+  return (
+    <col grow={1} minH={0} w="full" inert>
+      <col grow={1} minH={0} pt={edgeToEdge ? 0 : 4} pr={edgeToEdge ? 0 : 10} pb={edgeToEdge ? 0 : 8} pl={edgeToEdge ? 0 : 10} align="center" justify="center">
+        {asset.kind === "image" ? (
+          asset.filePaths[0] ? <ImagePagePreview filePath={asset.filePaths[0]} /> : null
+        ) : asset.kind === "video" ? (
+          <VideoPagePreview filePath={asset.filePath} />
+        ) : asset.kind === "audio" ? (
+          <AudioPagePreview filePath={asset.filePath} />
+        ) : asset.kind === "text" ? (
+          <TextView text={asset.text} />
+        ) : (
+          <DownloadView filePath={asset.filePath} label={asset.kind === "model3d" ? (asset.label ?? "3D model") : asset.label} variant={asset.kind} />
+        )}
+      </col>
     </col>
   );
 }

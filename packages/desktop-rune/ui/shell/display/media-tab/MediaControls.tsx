@@ -1,10 +1,11 @@
 import type { NowPlaying } from "@/shell/media-session";
-import { memo, useCallback, useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import type { Insets, KeyEvent, SurfacePointer } from "../../../../host/rune-jsx/props";
 import { useT } from "@/shared/i18n";
 import { Icon, Icons, useRetainedSurfaceActive } from "../../../kit";
 import { alpha, look, radius, useTokens } from "../../../theme";
 import { systemFontFamily } from "../../../theme/system-font";
+import { useViewerPager } from "../../workspace-stage/viewer-pager";
 
 const PLAYING_POLL_MS = 33;
 const IDLE_POLL_MS = 250;
@@ -321,13 +322,14 @@ function ScrubArea({ inset, onScrub }: { inset: Insets; onScrub: (x: number, pha
 /** A mute button that grows a volume slider while the pointer is over it, as Chromium's does. */
 const VolumeControl = memo(function VolumeControl({ id, volume, color, track, size = 40, iconSize = 21 }: { id: string; volume: Volume; color: string; track: string; size?: number; iconSize?: number }) {
   const t = useT();
+  const pageDrag = useViewerPager()?.drag;
   const [hover, setHover] = useState(false);
   const [dragging, setDragging] = useState(false);
   const open = hover || dragging;
   const SLIDER_W = 56;
   return (
     <row align="center" onHover={setHover} shrink={false}>
-      <box role="button" id={`${id}-mute`} label={volume.muted ? t("shell.audioPlayer.unmute") : t("shell.audioPlayer.mute")} focusable shrink={false} w={size} h={size} center radius={radius.full} onPress={volume.toggleMute}>
+      <box role="button" id={`${id}-mute`} label={volume.muted ? t("shell.audioPlayer.unmute") : t("shell.audioPlayer.mute")} focusable shrink={false} w={size} h={size} center radius={radius.full} onPress={volume.toggleMute} onDrag={pageDrag}>
         <icon svg={volume.level === 0 ? CHROME_MUTED : CHROME_VOLUME} view={24} size={iconSize} color={color} />
       </box>
       <col w={open ? SLIDER_W + 14 : 0} h={size} clip={0} motion={EASE} inert={!open} justify="center">
@@ -382,6 +384,8 @@ export function AudioPlayer({ id, src, onError, title, autoplay, loop, muted: st
     onError,
   );
   const volume = useVolume(startMuted);
+  // In the phone viewer a sideways drag anywhere on the card but its timeline turns the page.
+  const pageDrag = useViewerPager()?.drag;
   const [hover, setHover] = useState(false);
   const [scrubbing, setScrubbing] = useState(false);
   const trackW = useRef(0);
@@ -398,6 +402,7 @@ export function AudioPlayer({ id, src, onError, title, autoplay, loop, muted: st
       py={16}
       radius={16}
       fill={alpha(tk.c.foreground, 0.04)}
+      onDrag={pageDrag}
       keys={PLAYER_KEYS}
       onKey={({ key }: KeyEvent) => playerKey(key, { clock, toggle, seekTo, seekBy, volume })}
     >
@@ -416,6 +421,7 @@ export function AudioPlayer({ id, src, onError, title, autoplay, loop, muted: st
         pressScale={0.93}
         motion={EASE}
         onPress={toggle}
+        onDrag={pageDrag}
       >
         {clock.playing ? <Icon icon={Icons.stella.Pause} size={17} color={tk.c.textStrong} /> : <icon svg={PLAY_FILLED} view={24} size={17} color={tk.c.textStrong} />}
       </box>
@@ -472,6 +478,51 @@ export function AudioPlayer({ id, src, onError, title, autoplay, loop, muted: st
   );
 }
 
+/**
+ * The phone viewer's stand-in for a sound that is about to page in: `AudioPlayer` as it first
+ * draws (stopped, at 0:00), with nothing to load or press, so the real player lands on it exactly.
+ */
+export function AudioPlayerFace({ title }: { title?: string }) {
+  const tk = useTokens();
+  return (
+    <row w="full" align="center" gap={16} pl={18} pr={10} py={16} radius={16} fill={alpha(tk.c.foreground, 0.04)} inert>
+      <box shrink={false} w={42} h={42} radius={radius.full} center fill={alpha(tk.c.foreground, 0.09)}>
+        <icon svg={PLAY_FILLED} view={24} size={17} color={tk.c.textStrong} />
+      </box>
+      <col grow={1} minW={0} gap={9}>
+        {title ? (
+          <text {...look(13, 500)} color={tk.c.textStrong} truncate>
+            {title}
+          </text>
+        ) : null}
+        <box w="full" h={4} center>
+          <box w="full" h={4} radius={radius.full} fill={alpha(tk.c.foreground, 0.14)} />
+        </box>
+        <row justify="between">
+          <text {...look(11, 400, { em: 0.01 })} features="'tnum' 1" color={tk.c.textWeak}>
+            {formatTime(0)}
+          </text>
+          <text {...look(11, 400, { em: 0.01 })} features="'tnum' 1" color={tk.c.textWeak}>
+            -{formatTime(0)}
+          </text>
+        </row>
+      </col>
+      <box shrink={false} w={34} h={34} center radius={radius.full}>
+        <icon svg={CHROME_VOLUME} view={24} size={19} color={tk.c.textStrong} />
+      </box>
+    </row>
+  );
+}
+
+/** `VideoPlayer`'s big play button as it rests on a stopped clip, for the phone viewer's page beside. */
+export function VideoPlayFace() {
+  return (
+    <box w={CENTER_PLAY} h={CENTER_PLAY} center radius={radius.full} fill="rgba(0,0,0,0.55)" inert>
+      <icon svg={PLAY_FILLED} view={24} size={26} color="#ffffff" x={1.5} />
+    </box>
+  );
+}
+
 const CHROME_LABEL = look(13.2, 400, { family: systemFontFamily() });
 const CHROME_THUMB_RADIUS = 6;
 const CENTER_PLAY = 56;
@@ -495,8 +546,9 @@ function timelineSegments({ current, duration, playing, buffered }: Clock, width
 }
 
 const ChromeButton = memo(function ChromeButton({ id, svg, size, label, onPress }: { id?: string; svg: string; size: number; label: string; onPress: () => void }) {
+  const pageDrag = useViewerPager()?.drag;
   return (
-    <box id={id} role="button" label={label} focusable shrink={false} w={40} h={40} center radius={radius.full} onPress={onPress}>
+    <box id={id} role="button" label={label} focusable shrink={false} w={40} h={40} center radius={radius.full} onPress={onPress} onDrag={pageDrag}>
       <icon svg={svg} view={24} size={size} color="#ffffff" />
     </box>
   );
@@ -523,6 +575,8 @@ export type VideoPlayerProps = {
   frame?: Record<string, unknown>;
   /** `"none"`: loaded with no Referer (a View's media; see the element's `referrer`). */
   referrer?: "none";
+  /** Drawn under the picture until the clip has loaded (a poster), so a player that just mounted is never an empty frame. */
+  underlay?: ReactNode;
 };
 
 /**
@@ -531,7 +585,7 @@ export type VideoPlayerProps = {
  * button while paused. Press the picture to play or pause, double-press for full size. Keys:
  * Space/K play and pause, ←/→ 5 s, J/L 10 s, ↑/↓ volume, M mute, F full size, 0–9 jump.
  */
-export function VideoPlayer({ id, src, onFullSize, fullSized, onMore, onError, autoplay, loop = true, muted: startMuted = false, fit = "contain", controls = true, frame, referrer }: VideoPlayerProps) {
+export function VideoPlayer({ id, src, onFullSize, fullSized, onMore, onError, autoplay, loop = true, muted: startMuted = false, fit = "contain", controls = true, frame, referrer, underlay }: VideoPlayerProps) {
   const t = useT();
   const surfaceActive = useRetainedSurfaceActive();
   const [hover, setHover] = useState(false);
@@ -550,6 +604,10 @@ export function VideoPlayer({ id, src, onFullSize, fullSized, onMore, onError, a
     onError,
   );
   const volume = useVolume(startMuted);
+  // In the phone viewer a sideways drag anywhere on the player but its timeline and volume bar
+  // turns the page: the picture, its play button and the bar's buttons all hand it over.
+  const pager = useViewerPager();
+  const pageDrag = controls ? pager?.drag : undefined;
   const idleTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const wake = useCallback(() => {
     setAwake(true);
@@ -623,9 +681,15 @@ export function VideoPlayer({ id, src, onFullSize, fullSized, onMore, onError, a
               setHover(inside);
               if (inside) wake();
             },
+            ...(pageDrag ? { onDrag: pageDrag } : {}),
           }
         : { inert: true })}
     >
+      {underlay && !(clock.duration > 0) ? (
+        <box absolute={{ left: 0, top: 0, right: 0, bottom: 0 }} inert>
+          {underlay}
+        </box>
+      ) : null}
       <video
         id={id}
         src={src}
@@ -637,7 +701,7 @@ export function VideoPlayer({ id, src, onFullSize, fullSized, onMore, onError, a
         {...(autoplay ? { autoplay: true } : {})}
         w="full"
         h="full"
-        {...(controls ? { onPress: press, ...(onFullSize ? { onDoublePress: onFullSize } : {}) } : {})}
+        {...(controls ? { onPress: press, ...(onFullSize ? { onDoublePress: onFullSize } : {}), ...(pageDrag ? { onDrag: pageDrag } : {}) } : {})}
       />
       {centrePlay ? (
         <box
@@ -655,6 +719,7 @@ export function VideoPlayer({ id, src, onFullSize, fullSized, onMore, onError, a
           enter="fade"
           exit="fade"
           onPress={press}
+          onDrag={pageDrag}
         >
           <icon svg={PLAY_FILLED} view={24} size={26} color="#ffffff" x={1.5} />
         </box>

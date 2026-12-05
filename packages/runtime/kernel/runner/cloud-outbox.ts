@@ -1,3 +1,4 @@
+import { backoff } from "@stella/contracts/backoff";
 import { savedWaitMs, steadyNow } from "@stella/contracts/server-clock";
 import { forkDelayedCall } from "./cloud-effect-runtime.js";
 
@@ -5,10 +6,15 @@ import { forkDelayedCall } from "./cloud-effect-runtime.js";
  * The drain loop the desktop-to-cloud queues share (agent records, Claude session sync, the transcript and journal
  * outboxes). A queue keeps its own stored rows and decides what each answer means (`deliveryVerdict`, `backoff`); this
  * runs its passes: one at a time, the next at the soonest time anyone asked for, none while there is no account to
- * send as (it looks again after `signedOutWaitMs` while anything is queued), and none after `stop`.
+ * send as (it looks again after `signedOutWaitMs` while anything is queued), and none after `stop`. A pass that throws
+ * (storage busy, a bug) is logged through `onError`, tried again after a bounded backoff, and rejects the `drain` call
+ * that asked for it.
  */
+const FAILED_PASS_RETRY_MS = 1_000;
+const FAILED_PASS_RETRY_MAX_MS = 60_000;
+
 export type OutboxDrain = {
-  /** A pass now, or right after the one running, so what was saved before the call is part of it. */
+  /** A pass now, or right after the one running, so what was saved before the call is part of it; rejects if it threw. */
   drain: () => Promise<void>;
   /** A pass in `delayMs`, unless one is already due sooner. */
   schedule: (delayMs: number) => void;
@@ -32,18 +38,24 @@ export const createOutboxDrain = <Account>(options: {
   let again: Promise<void> | null = null;
   let cancelTimer: (() => void) | null = null;
   let timerAt = Number.POSITIVE_INFINITY;
+  let timerWaitMs = 0;
+  let failures = 0;
 
   const schedule = (delayMs: number): void => {
     if (stopped) return;
     const wait = Math.max(0, delayMs);
     const at = steadyNow() + wait;
-    if (cancelTimer && timerAt <= at) return;
+    // An immediate wake always replaces a delayed timer: after a suspend the steady clock says it is overdue while the
+    // timer itself can still have most of its delay left.
+    if (cancelTimer && timerAt <= at && !(wait === 0 && timerWaitMs > 0)) return;
     cancelTimer?.();
     timerAt = at;
+    timerWaitMs = wait;
     cancelTimer = forkDelayedCall(wait, () => {
       cancelTimer = null;
       timerAt = Number.POSITIVE_INFINITY;
-      void drain();
+      // Nobody waits on a timer's pass: a failure is already logged and retried.
+      drain().catch(() => undefined);
     });
   };
 
@@ -55,12 +67,18 @@ export const createOutboxDrain = <Account>(options: {
       return;
     }
     const nextMs = await options.pass(account);
+    failures = 0;
     if (nextMs !== null) schedule(nextMs);
   };
 
   const run = (): Promise<void> => {
     const current: Promise<void> = pass()
-      .catch(options.onError)
+      .catch((error: unknown) => {
+        options.onError(error);
+        failures += 1;
+        schedule(backoff(failures, FAILED_PASS_RETRY_MS, FAILED_PASS_RETRY_MAX_MS));
+        throw error;
+      })
       .finally(() => {
         if (running === current) running = null;
       });
@@ -71,10 +89,12 @@ export const createOutboxDrain = <Account>(options: {
   const drain = (): Promise<void> => {
     if (stopped) return Promise.resolve();
     if (!running) return run();
-    again ??= running.then(() => {
+    const next = (): Promise<void> | undefined => {
       again = null;
       return stopped ? undefined : (running ?? run());
-    });
+    };
+    // Its own pass, whether the one it waited behind failed or not.
+    again ??= running.then(next, next);
     return again;
   };
 

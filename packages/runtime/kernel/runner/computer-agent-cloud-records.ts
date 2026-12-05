@@ -84,8 +84,7 @@ export type ComputerAgentCloudRecords = {
     done?: true;
     /** The task had already finished, and this attempt added nothing: no report, no wait. */
     finished?: true;
-    /** Left out, the outbox fills in the generation the agent's start was recorded under. */
-    ownerGeneration?: string;
+    ownerGeneration: string;
     fallback?: UnrecordedReport;
   }) => Promise<void>;
   get: (agentId: string) => Promise<AgentToolSnapshot | null>;
@@ -512,7 +511,9 @@ export const createComputerAgentCloudRecords = (
           options.store.deleteSentComputerAgentCloudOutbox(entry.id, entry.payloadJson);
           continue;
         }
-        if (entry.kind !== "start" && verdict === "gone") {
+        // Only the RPC's own NOT_FOUND (the thread isn't there for this account): a bare 404 status can come from the way
+        // there and is retried.
+        if (entry.kind !== "start" && asRecord(error)?.code === "NOT_FOUND") {
           unrecorded(entry);
           options.store.deleteComputerAgentCloudOutbox(entry.id);
           continue;
@@ -546,20 +547,18 @@ export const createComputerAgentCloudRecords = (
     onError: (error) => console.warn("[computer-agent-cloud-records] drain failed", errorMessage(error)),
   });
 
-  const enqueue = async (request: {
+  const enqueue = async (args: {
     kind: "start" | "terminal" | "cancel";
     threadId: string;
     attemptGeneration: number;
-    ownerGeneration: string | undefined;
+    ownerGeneration: string;
     payload: unknown;
   }): Promise<void> => {
-    // Not given: the generation the thread's start was recorded under, the only one its later records can go out as.
-    const ownerGeneration =
-      request.ownerGeneration ?? options.store.getComputerAgentCloudThreadAuthority(request.threadId)?.ownerGeneration;
-    const args = { ...request, ownerGeneration: ownerGeneration ?? "" };
-    const authority = ownerGeneration
-      ? authorityForThread(args.threadId, ownerGeneration, args.kind !== "cancel")
-      : null;
+    const authority = authorityForThread(
+      args.threadId,
+      args.ownerGeneration,
+      args.kind !== "cancel",
+    );
     const ownerScope = currentOwnerScope() ?? lastKnownOwnerScope;
     if (!authority && args.kind === "terminal" && (args.payload as ComputerAgentTerminalPayload).fallback) {
       unrecorded({

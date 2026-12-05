@@ -1141,7 +1141,8 @@ export const createClaudeSessionSync = (options: {
   const flush: ClaudeSessionSync["flush"] = async (timeoutMs = 60_000) => {
     const deadline = performance.now() + timeoutMs;
     for (;;) {
-      await outbox.drain();
+      // A failed pass is logged and retried by the drain; flush only reports whether everything went.
+      await outbox.drain().catch(() => undefined);
       if (pendingCount() === 0) return true;
       if (performance.now() >= deadline) return false;
       await new Promise<void>((resolve) => {

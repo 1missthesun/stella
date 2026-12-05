@@ -4,6 +4,7 @@ import type {
 } from "@stella/contracts/backend/agent-reports";
 import type { AgentReportEnvelope } from "@stella/contracts/agent-wake-prompt";
 import { backoff } from "@stella/contracts/backoff";
+import { isConversationGone } from "@stella/contracts/conversation-gone";
 import { deliveryVerdict } from "@stella/contracts/delivery-verdict";
 import { boundParentAgentReport } from "./agent-report-bounds.js";
 import { forkDelayedCall } from "./cloud-effect-runtime.js";
@@ -163,7 +164,9 @@ export const createAgentReportInbox = (options: AgentReportInboxOptions) => {
       ).then(
         () => true,
         (error: unknown) => {
-          if (deliveryVerdict(error) !== "gone") throw error;
+          // Only the chat's own "gone" answer counts: a bare 404 here can come from elsewhere on the way (the gateway's
+          // capability lookup), and dropping on it would lose a report for a live chat.
+          if (!isConversationGone(error)) throw error;
           // The server says its chat isn't there for this account: no delivery can ever succeed, so it is dropped
           // (acknowledged, so the backend lets it go too).
           if (!attempts.has(report.reportId)) console.warn("[agent-report-inbox] report's conversation is gone for this account; dropping it", report.reportId);

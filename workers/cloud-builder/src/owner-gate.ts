@@ -2253,22 +2253,10 @@ export class OwnerGate extends OwnerGateCloudDispatch {
         : undefined;
     const devices = this.devicesFromSnapshot(snapshot, now);
     let memoryEnabled: boolean | undefined;
-    let driveEmpty: boolean | undefined;
     try {
-      const db = store.context(null, now).db;
-      try {
-        memoryEnabled = readMemoryPolicy(db, snapshot.ownerGeneration).memoryEnabled;
-      } catch {
-        memoryEnabled = undefined;
-      }
-      try {
-        driveEmpty = db.one<{ present: number }>("SELECT 1 AS present FROM drive_files LIMIT 1") === null;
-      } catch {
-        driveEmpty = undefined;
-      }
+      memoryEnabled = readMemoryPolicy(store.context(null, now).db, snapshot.ownerGeneration).memoryEnabled;
     } catch {
       memoryEnabled = undefined;
-      driveEmpty = undefined;
     }
     let agentLogEmpty: boolean | undefined;
     if (agentLogResp?.ok && agentLogResp.value) {
@@ -2297,7 +2285,6 @@ export class OwnerGate extends OwnerGateCloudDispatch {
         ...(generalSkills ? { generalSkills } : {}),
         ...(memoryEnabled !== undefined ? { memoryEnabled } : {}),
         ...(worldMemoryEmpty ? { worldMemoryEmpty: true } : {}),
-        ...(driveEmpty ? { driveEmpty: true } : {}),
         ...(agentLogEmpty ? { agentLogEmpty: true } : {}),
         ...(emptyHistoryTurnState ? { emptyHistoryTurnState } : {}),
       },

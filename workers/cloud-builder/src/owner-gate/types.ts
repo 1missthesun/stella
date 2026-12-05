@@ -287,7 +287,6 @@ export type PreclaimedAgentStart = {
   generalSkills?: CloudSkillCatalogSnapshot;
   memoryEnabled?: boolean;
   worldMemoryEmpty?: boolean;
-  driveEmpty?: boolean;
   agentLogEmpty?: boolean;
   emptyHistoryTurnState?: ResolvedTurnState;
 };

@@ -268,6 +268,7 @@ const importFiles = async (
   const attachments: string[] = [];
   const skipped: string[] = [];
   const day = new Date(Number(ts) * 1000).toISOString().slice(0, 10);
+  const used = new Set<string>();
   for (const [index, file] of files.entries()) {
     const name = safeFileName(file.name ?? file.title ?? file.id);
     const url = file.url_private_download ?? file.url_private;
@@ -284,7 +285,11 @@ const importFiles = async (
       skipped.push(name);
       continue;
     }
-    const path = `${install.homeFolder}/files/${day}/${ts.replace(".", "-")}-${name}`;
+    // Two files with one name in one message would land on the same path and the second would replace
+    // the first, so a repeated name also carries its Slack file id.
+    const stem = `${ts.replace(".", "-")}-${used.has(name.toLowerCase()) ? `${safeFileName(file.id)}-` : ""}${name}`;
+    used.add(name.toLowerCase());
+    const path = `${install.homeFolder}/files/${day}/${stem}`;
     try {
       const result = (await ownerInternal(
         env,

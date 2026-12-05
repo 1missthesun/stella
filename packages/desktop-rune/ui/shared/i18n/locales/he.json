@@ -3527,7 +3527,8 @@
         "between": "{every} מ-{from} עד {to}",
         "betweenOnDays": "{every} מ-{from} עד {to}, {days}",
         "monthly": "בכל חודש ביום {days} בשעה {time}",
-        "yearly": "בכל שנה ב-{dates} בשעה {time}"
+        "yearly": "בכל שנה ב-{dates} בשעה {time}",
+        "inZone": "{when} ({zone})"
       },
       "group": {
         "count": {

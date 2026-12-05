@@ -3590,7 +3590,8 @@
         "between": "{every} من {from} إلى {to}",
         "betweenOnDays": "{every} من {from} إلى {to}، {days}",
         "monthly": "كل شهر في اليوم {days} الساعة {time}",
-        "yearly": "كل عام في {dates} الساعة {time}"
+        "yearly": "كل عام في {dates} الساعة {time}",
+        "inZone": "{when} ({zone})"
       },
       "group": {
         "count": {

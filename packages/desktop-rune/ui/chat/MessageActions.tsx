@@ -2,7 +2,7 @@ import { memo, useCallback, useContext, useEffect, useRef, useState } from "reac
 import { toggleManualReadAloud, useManualReadAloudStatus } from "@/features/voice/services/read-aloud/manual-read-aloud";
 import { copyTextToClipboard } from "@/shared/lib/clipboard";
 import { useT } from "@/shared/i18n";
-import { DropdownMenu, IconButton, Icons, MenuItem, MenuLabel, type IconData } from "../kit";
+import { DropdownMenu, ICON_BUTTON_SIZES, IconButton, Icons, MenuItem, MenuLabel, type IconData } from "../kit";
 import { useTokens } from "../theme";
 import { ChatColumnWidthContext } from "./row-visibility";
 
@@ -170,7 +170,7 @@ export const MessageActions = memo(function MessageActions({ text, messageKey, s
     </>
   );
   return (
-    <col w={24} selfAlign="stretch" shrink={false} onSize={handleRailSize}>
+    <col w={ICON_BUTTON_SIZES.sm.d} selfAlign="stretch" shrink={false} onSize={handleRailSize}>
       {direction === "col" ? (
         <col absolute={absPos} gap={2} align="center" raise={1}>
           {buttons}

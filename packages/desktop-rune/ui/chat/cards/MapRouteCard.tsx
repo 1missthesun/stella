@@ -1,8 +1,8 @@
 import { useMemo, useState } from "react";
 import { appleMapsUrl, mapsEmbedUrl, type MapRouteArtifact as MapArtifact } from "@stella/contracts/map-artifact";
-import { useT, useTPlural } from "@/shared/i18n";
+import { useI18n, type useT, type useTPlural } from "@/shared/i18n";
 import { useSelfHostedServer } from "@/platform/backend/server-discovery";
-import { Icon, Icons } from "../../kit";
+import { Button, Icon, Icons } from "../../kit";
 import { APP_TRACKING, derive, mixOklch, radius, useTokens, fontSize } from "../../theme";
 import { rune } from "../engine";
 
@@ -16,20 +16,45 @@ const MODE_LABEL_KEYS = {
   transit: "app.chat.mapCard.modeTransit",
 } as const;
 
-const formatDistance = (meters: number) => {
-  if (!Number.isFinite(meters) || meters <= 0) return "";
-  if (meters < 1000) return `${Math.round(meters)} m`;
-  const km = meters / 1000;
-  return `${km >= 100 ? Math.round(km) : km.toFixed(1)} km`;
+/** Where road distances are in miles. */
+const MILE_REGIONS = new Set(["US", "GB", "LR", "MM"]);
+
+const usesMiles = (locale: string) => {
+  try {
+    const region = new Intl.Locale(locale).maximize().region;
+    return region !== undefined && MILE_REGIONS.has(region);
+  } catch {
+    return false;
+  }
 };
 
-const formatDuration = (seconds: number) => {
+const unitText = (locale: string, value: number, unit: "meter" | "kilometer" | "foot" | "mile" | "hour" | "minute", digits = 0) => {
+  try {
+    return new Intl.NumberFormat(locale, { style: "unit", unit, unitDisplay: "short", maximumFractionDigits: digits }).format(value);
+  } catch {
+    return `${value.toFixed(digits)} ${unit}`;
+  }
+};
+
+const formatDistance = (meters: number, locale: string) => {
+  if (!Number.isFinite(meters) || meters <= 0) return "";
+  if (usesMiles(locale)) {
+    const miles = meters / 1609.344;
+    if (miles < 0.1) return unitText(locale, Math.round(meters * 3.28084), "foot");
+    return unitText(locale, miles, "mile", miles >= 100 ? 0 : 1);
+  }
+  if (meters < 1000) return unitText(locale, Math.round(meters), "meter");
+  const km = meters / 1000;
+  return unitText(locale, km, "kilometer", km >= 100 ? 0 : 1);
+};
+
+const formatDuration = (seconds: number, locale: string) => {
   if (!Number.isFinite(seconds) || seconds <= 0) return "";
   const minutes = Math.round(seconds / 60);
-  if (minutes < 60) return `${Math.max(minutes, 1)} min`;
+  if (minutes < 60) return unitText(locale, Math.max(minutes, 1), "minute");
   const hours = Math.floor(minutes / 60);
   const rest = minutes % 60;
-  return rest > 0 ? `${hours} hr ${rest} min` : `${hours} hr`;
+  return rest > 0 ? `${unitText(locale, hours, "hour")} ${unitText(locale, rest, "minute")}` : unitText(locale, hours, "hour");
 };
 
 const cardTitle = (map: MapArtifact, tPlural: TranslatePlural) => {
@@ -43,14 +68,13 @@ const cardTitle = (map: MapArtifact, tPlural: TranslatePlural) => {
   return tPlural("app.chat.mapCard.placesCount", map.markers.length);
 };
 
-const cardSummary = (map: MapArtifact, t: Translate, tPlural: TranslatePlural) => {
-  if (map.route) return [t(MODE_LABEL_KEYS[map.route.mode]), formatDistance(map.route.distanceMeters), formatDuration(map.route.durationSeconds)].filter(Boolean).join(" · ");
+const cardSummary = (map: MapArtifact, t: Translate, tPlural: TranslatePlural, locale: string) => {
+  if (map.route) return [t(MODE_LABEL_KEYS[map.route.mode]), formatDistance(map.route.distanceMeters, locale), formatDuration(map.route.durationSeconds, locale)].filter(Boolean).join(" · ");
   return tPlural("app.chat.mapCard.placesCount", map.markers.length);
 };
 
 const MapCard = ({ map }: { map: MapArtifact }) => {
-  const t = useT();
-  const tPlural = useTPlural();
+  const { t, tPlural, locale } = useI18n();
   const tokens = useTokens();
   const [frameFailed, setFrameFailed] = useState(false);
   const selfHosted = useSelfHostedServer();
@@ -58,8 +82,8 @@ const MapCard = ({ map }: { map: MapArtifact }) => {
   const embedUrl = useMemo(() => mapsEmbedUrl(map, { mode, siteBaseUrl: import.meta.env.VITE_STELLA_WEB_URL?.trim() || undefined }), [map, mode]);
   const handoffUrl = useMemo(() => appleMapsUrl(map), [map]);
   const title = cardTitle(map, tPlural);
-  const summary = cardSummary(map, t, tPlural);
-  const look = derive(tokens, "map-route-card", (k) => ({ frame: mixOklch(k.c.foreground, 6, "transparent"), hover: mixOklch(k.c.foreground, 5, "transparent") }));
+  const summary = cardSummary(map, t, tPlural, locale);
+  const look = derive(tokens, "map-route-card", (k) => ({ frame: mixOklch(k.c.foreground, 6, "transparent") }));
   const offline = (children: React.ReactNode) => (
     <row absolute={{ left: 0, top: 0, right: 0, bottom: 0 }} center gap={6} role="status">
       {children}
@@ -98,30 +122,9 @@ const MapCard = ({ map }: { map: MapArtifact }) => {
             {summary}
           </text>
         </row>
-        <row
-          role="link"
-          focusable
-          title={t("app.chat.mapCard.appleMapsTitle")}
-          shrink={false}
-          align="center"
-          gap={5}
-          py={4 + 1}
-          px={10 + 1}
-          radius={radius.full}
-          border={tokens.c.border}
-          hoverBorder={tokens.c.borderStrong}
-          hoverFill={look.hover}
-          hoverGroup
-          focusRing={{ color: tokens.c.ring, width: 2, offset: 0 }}
-          onPress={() => void rune().shell.openExternal(handoffUrl)}
-        >
-          <text size={fontSize.sm} weight={500} tracking={APP_TRACKING} color={tokens.c.textWeak} hoverColor={tokens.c.textStrong}>
-            {t("app.chat.mapCard.appleMapsLabel")}
-          </text>
-          <box hoverColor={tokens.c.textStrong}>
-            <Icon icon={Icons.stella.ExternalLink} size={13} color={tokens.c.textMuted} />
-          </box>
-        </row>
+        <Button size="sm" iconRight={Icons.stella.ExternalLink} title={t("app.chat.mapCard.appleMapsTitle")} onPress={() => void rune().shell.openExternal(handoffUrl)}>
+          {t("app.chat.mapCard.appleMapsLabel")}
+        </Button>
       </row>
     </col>
   );

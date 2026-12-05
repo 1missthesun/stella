@@ -7,7 +7,7 @@ import { settingsPlace } from "@/global/settings/settings-place";
 import { answerUserAsk, declineUserAsk, recordUserAskAnswer, useUserAskRemainingMs } from "@/features/user-ask/user-ask-store";
 import { formatRemaining } from "@/features/user-ask/format-remaining";
 import { Button, Checkbox, Icon, Icons, Select, TextField } from "../../kit";
-import { APP_TRACKING, derive, fontSize, mix, mixOklch, radius, useTokens } from "../../theme";
+import { APP_TRACKING, derive, fontSize, mixOklch, radius, useTokens } from "../../theme";
 import { floatingCard } from "../surfaces";
 
 const NARROW_W = 600;
@@ -19,8 +19,6 @@ export const useUserAskLook = () => {
     optionHover: mixOklch(k.c.foreground, 5, "transparent"),
     divider: mixOklch(k.c.foreground, 9, "transparent"),
     navHover: mixOklch(k.c.foreground, 7, "transparent"),
-    skipHover: mixOklch(k.c.foreground, 6, "transparent"),
-    submitHover: mix(k.c.foreground, 10, k.c.interactive),
   }));
 };
 

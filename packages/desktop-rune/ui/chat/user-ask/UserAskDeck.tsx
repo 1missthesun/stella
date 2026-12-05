@@ -16,7 +16,7 @@ import {
 } from "@stella/contracts/user-ask-deck";
 import { useT } from "@/shared/i18n";
 import { answerUserAsk, recordUserAskAnswer } from "@/features/user-ask/user-ask-store";
-import { Icon, IconButton, Icons, withStroke } from "../../kit";
+import { Button, Icon, IconButton, Icons, withStroke } from "../../kit";
 import { fontSize, useTokens, radius } from "../../theme";
 import { AskTextArea, UserAskError, UserAskFrame, UserAskTiming, useUserAskLook } from "./UserAskCard";
 
@@ -125,23 +125,8 @@ function DeckQuestion({ entry, draft, busy, onPick, onType, onConfirmText, onTex
             }}
           />
           {typed ? (
-            <box
-              role="button"
-              label={t("userAsk.question.confirm")}
-              focusable={!busy}
-              w={32}
-              h={32}
-              mb={3}
-              center
-              radius={radius.full}
-              fill={tokens.c.interactive}
-              opacity={busy ? 0.6 : 1}
-              cursor={busy ? undefined : "pointer"}
-              focusRing={{ width: 2, offset: 2, color: tokens.c.ring }}
-              enter={{ opacity: 0, scale: 0.85, dur: 0.14, bounce: 0 }}
-              onPress={busy ? undefined : onConfirmText}
-            >
-              <Icon icon={withStroke(Icons.stella.Check, 2.5)} size={16} color={tokens.c.interactiveForeground} />
+            <box mb={3} shrink={false} enter={{ opacity: 0, scale: 0.85, dur: 0.14, bounce: 0 }}>
+              <IconButton variant="primary" size="lg" icon={withStroke(Icons.stella.Check, 2.5)} label={t("userAsk.question.confirm")} busy={busy} onPress={onConfirmText} />
             </box>
           ) : null}
         </row>
@@ -153,7 +138,6 @@ function DeckQuestion({ entry, draft, busy, onPick, onType, onConfirmText, onTex
 export function UserAskDeck({ asks }: { asks: readonly UserAsk[] }) {
   const t = useT();
   const tokens = useTokens();
-  const look = useUserAskLook();
   const entries = useMemo(() => userAskDeckEntries(asks), [asks]);
   const [drafts, setDrafts] = useState<UserAskDrafts>({});
   const [currentKey, setCurrentKey] = useState<string | null>(null);
@@ -250,52 +234,19 @@ export function UserAskDeck({ asks }: { asks: readonly UserAsk[] }) {
           </row>
         ) : null}
         <row grow={1} w={0} minW={0} align="center" justify="end" gap={8}>
-          <row
-            role="button"
+          <Button
+            variant={draft.skipped ? "secondary" : "ghost"}
+            icon={draft.skipped ? Icons.stella.Check : undefined}
             selected={draft.skipped === true}
-            label={draft.skipped ? t("userAsk.question.skipped") : t("userAsk.question.skip")}
-            focusable={!busy}
             disabled={busy}
-            align="center"
-            gap={5}
-            h={34}
-            px={14 + 1}
-            radius={radius.full}
-            border={draft.skipped ? tokens.c.border : undefined}
-            hoverFill={busy ? undefined : look.skipHover}
-            hoverGroup
-            opacity={busy ? 0.6 : 1}
-            cursor={busy ? undefined : "pointer"}
-            focusRing={{ width: 2, offset: 2, color: tokens.c.ring }}
-            onPress={busy ? undefined : () => commit(skipUserAskQuestion(draft))}
+            onPress={() => commit(skipUserAskQuestion(draft))}
           >
-            {draft.skipped ? <Icon icon={Icons.stella.Check} size={14} color={tokens.c.textStrong} /> : null}
-            <text size={fontSize.md} weight={500} color={draft.skipped ? tokens.c.textStrong : tokens.c.textWeak} hoverColor={tokens.c.textStrong} nowrap>
-              {draft.skipped ? t("userAsk.question.skipped") : t("userAsk.question.skip")}
-            </text>
-          </row>
+            {draft.skipped ? t("userAsk.question.skipped") : t("userAsk.question.skip")}
+          </Button>
           {total > 1 && complete ? (
-            <box
-              role="button"
-              label={t("userAsk.question.submit")}
-              focusable={!busy}
-              disabled={busy}
-              h={34}
-              px={14 + 1}
-              center
-              radius={radius.full}
-              fill={tokens.c.interactive}
-              border={tokens.c.interactive}
-              hoverFill={busy ? undefined : look.submitHover}
-              opacity={busy ? 0.6 : 1}
-              cursor={busy ? undefined : "pointer"}
-              focusRing={{ width: 2, offset: 2, color: tokens.c.ring }}
-              onPress={busy ? undefined : () => void submit(drafts)}
-            >
-              <text size={fontSize.md} weight={500} color={tokens.c.interactiveForeground} nowrap>
-                {busy ? t("userAsk.question.sending") : t("userAsk.question.submit")}
-              </text>
-            </box>
+            <Button variant="primary" busy={busy} label={busy ? t("userAsk.question.sending") : t("userAsk.question.submit")} onPress={() => void submit(drafts)}>
+              {t("userAsk.question.submit")}
+            </Button>
           ) : null}
         </row>
       </row>

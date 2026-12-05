@@ -104,7 +104,7 @@ export const SCHEDULE_ADD_TOOL_DESCRIPTOR: ScheduleToolDescriptor = {
   label: "Add schedule",
   workingText: "Adding schedule",
   description:
-    "Create a reminder (message, delivered as written with no AI), a task (an agent runs prompt at each fire and reports back, or an existing agent thread is messaged with it) or a watch (an AI-free check script on a repeating schedule, in the cloud or with runsOn 'computer' here; only a finding or failure wakes AI). A watch can run on events instead of a clock: give it on (a webhook, new mail, a command, a file, a stream, an MCP server) and it wakes within about a second of the event, with nothing running in between; its script, optional then, sees each event and stays silent unless it returns a finding. Limits: repeats at least 15 minutes apart (watches 5), at most 300 schedules (one-time ones that already ran don't count), a daily budget of scheduled runs, and at most 12 wakes an hour per event watch (events past that arrive together in the next wake). A cloud watch script is run once before saving and the first result is returned. On a computer signed out of Stella, or one keeping chats only on itself (cloud sync off), every schedule lives only on that computer (a watch then needs runsOn 'computer'). On a plan without cloud runs (Free), tasks and a watch's findings run only on the user's computer: if it is off or asleep when one is due, the user is told and it runs once the computer is back. An agent that schedules a task or watch gets it on its own thread by default: at fire time it resumes with its whole context, and its report goes where its reports always go, without waking Stella first.",
+    "Create a reminder (message, delivered as written with no AI: to the user from Stella, back to the calling agent's own thread from an agent), a task (an agent runs prompt at each fire and reports back, or an existing agent thread is messaged with it) or a watch (an AI-free check script on a repeating schedule, in the cloud or with runsOn 'computer' here; only a finding or failure wakes AI). A watch can run on events instead of a clock: give it on (a webhook, new mail, a command, a file, a stream, an MCP server) and it wakes within about a second of the event, with nothing running in between; its script, optional then, sees each event and stays silent unless it returns a finding. Limits: repeats at least 15 minutes apart (watches 5), at most 300 schedules (one-time ones that already ran don't count), a daily budget of scheduled runs, and at most 12 wakes an hour per event watch (events past that arrive together in the next wake). A cloud watch script is run once before saving and the first result is returned. On a computer signed out of Stella, or one keeping chats only on itself (cloud sync off), every schedule lives only on that computer (a watch then needs runsOn 'computer'). On a plan without cloud runs (Free), tasks and a watch's findings run only on the user's computer: if it is off or asleep when one is due, the user is told and it runs once the computer is back. An agent that schedules anything gets it on its own thread by default: at fire time it resumes with its whole context, and its report goes where its reports always go, without waking Stella first or showing the user anything.",
   parameters: {
     type: "object",
     properties: {
@@ -123,7 +123,7 @@ export const SCHEDULE_ADD_TOOL_DESCRIPTOR: ScheduleToolDescriptor = {
       message: {
         type: "string",
         description:
-          "kind='reminder': what you will say when it fires, written now in your own voice and complete. Delivered as is, with no AI.",
+          "kind='reminder': what you will say when it fires, written now in your own voice and complete. Delivered as is, with no AI: to the user from Stella, or to your own thread from an agent (deliverTo 'user' for a reminder the user asked an agent for).",
       },
       prompt: {
         type: "string",
@@ -148,9 +148,9 @@ export const SCHEDULE_ADD_TOOL_DESCRIPTOR: ScheduleToolDescriptor = {
       },
       deliverTo: {
         type: "string",
-        enum: ["orchestrator", "agent", "thread"],
+        enum: ["user", "orchestrator", "agent", "thread"],
         description:
-          "kind='task': 'agent' (default for Stella) starts a new agent on prompt; 'orchestrator' only when it needs Stella's judgment at fire time; 'thread' messages an existing agent thread (threadId) with prompt, which resumes it with its own context. kind='watch': who handles a finding; 'orchestrator' (default for Stella) wakes Stella to tell, ask or act as prompt says, 'agent' starts an agent on prompt right away, for an action the user already approved (\"book it when it opens\"), 'thread' hands the finding to an existing agent thread. A webhook watch that wakes an agent or a thread needs verify. An agent calling this gets 'thread' on its own thread by default; pass 'orchestrator' or 'agent' to wake Stella or start a fresh agent instead.",
+          "kind='reminder': 'user' (default for Stella) shows it to the user in their chat, with Done and Snooze and a phone push; 'thread' (default for an agent) messages an agent thread (threadId, else your own) with it instead, and the user sees nothing. An agent passes 'user' only for a reminder the user asked it for, never to wake itself. kind='task': 'agent' (default for Stella) starts a new agent on prompt; 'orchestrator' only when it needs Stella's judgment at fire time; 'thread' messages an existing agent thread (threadId) with prompt, which resumes it with its own context. kind='watch': who handles a finding; 'orchestrator' (default for Stella) wakes Stella to tell, ask or act as prompt says, 'agent' starts an agent on prompt right away, for an action the user already approved (\"book it when it opens\"), 'thread' hands the finding to an existing agent thread. A webhook watch that wakes an agent or a thread needs verify. An agent calling this gets 'thread' on its own thread by default; pass 'orchestrator' or 'agent' to wake Stella or start a fresh agent instead.",
       },
       threadId: {
         type: "string",
@@ -293,6 +293,9 @@ export const resolveScheduleTarget = (
 ): ScheduleTarget | undefined => {
   const deliverTo = typeof args.deliverTo === "string" ? args.deliverTo.trim() : "";
   const threadId = typeof args.threadId === "string" ? args.threadId.trim() : "";
+  if (deliverTo === "user") {
+    throw new Error("deliverTo 'user' is for a reminder. A task or watch goes to Stella ('orchestrator'), a new agent ('agent') or an agent thread ('thread').");
+  }
   if (deliverTo && deliverTo !== "orchestrator" && deliverTo !== "agent" && deliverTo !== "thread") {
     throw new Error("deliverTo must be 'orchestrator', 'agent' or 'thread'.");
   }
@@ -309,6 +312,45 @@ export const resolveScheduleTarget = (
   }
   return mode === "add" && caller.threadId ? threadTarget(caller.threadId) : undefined;
 };
+
+export type ReminderTarget = { kind: "user" } | { kind: "thread"; threadId: string; implicit: boolean };
+
+/**
+ * Who a reminder reaches. From Stella it is the user's own reminder in their chat; from an agent it comes back to
+ * the agent's own thread unless the agent says it is for the user, so an agent's note to itself never shows up in
+ * the user's chat as a reminder.
+ */
+export const resolveReminderTarget = (
+  args: Record<string, unknown>,
+  caller: { threadId?: string },
+): ReminderTarget => {
+  const deliverTo = typeof args.deliverTo === "string" ? args.deliverTo.trim() : "";
+  const threadId = typeof args.threadId === "string" ? args.threadId.trim() : "";
+  if (deliverTo === "orchestrator" || deliverTo === "agent") {
+    throw new Error(
+      "A reminder goes to the user (deliverTo 'user') or to an agent thread (deliverTo 'thread'). To wake Stella or start an agent at that time, add a task.",
+    );
+  }
+  if (deliverTo && deliverTo !== "user" && deliverTo !== "thread") {
+    throw new Error("A reminder's deliverTo is 'user' or 'thread'.");
+  }
+  if (deliverTo === "user") {
+    if (threadId) throw new Error("threadId goes with deliverTo 'thread', not 'user'.");
+    return { kind: "user" };
+  }
+  if (threadId) return { ...(threadTarget(threadId) as { kind: "thread"; threadId: string }), implicit: false };
+  if (deliverTo === "thread") {
+    if (!caller.threadId) {
+      throw new Error("deliverTo 'thread' needs threadId: the thread_id of the agent to message when it fires.");
+    }
+    return { kind: "thread", threadId: caller.threadId, implicit: false };
+  }
+  return caller.threadId ? { kind: "thread", threadId: caller.threadId, implicit: true } : { kind: "user" };
+};
+
+/** What schedule_add adds when an agent's reminder went back to its own thread because it named no one. */
+export const REMINDER_TO_SELF_NOTE =
+  " A reminder from an agent comes back to its own thread as a scheduled message, so the user sees nothing; it reaches the user only with deliverTo 'user', for a reminder they asked you for.";
 
 export const scheduleTargetLabel = (threadId: string | undefined, self?: string): string =>
   threadId ? (threadId === self ? " It messages your own thread when it fires." : ` It messages agent ${threadId} when it fires.`) : "";

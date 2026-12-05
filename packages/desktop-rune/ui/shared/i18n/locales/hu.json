@@ -3350,6 +3350,7 @@
   "schedule": {
     "upcoming": "Közelgő",
     "pausedHeading": "Szüneteltetett",
+    "agentFollowUps": "Ügynökök követő feladatai",
     "kind": {
       "reminder": "Emlékeztető",
       "task": "Feladat",

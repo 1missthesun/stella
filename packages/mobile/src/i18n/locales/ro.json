@@ -1128,6 +1128,7 @@
     }
   },
   "schedule": {
+    "agentFollowUps": "Urmăriri ale agenților",
     "waiting": "Așteaptă computerul tău",
     "edit": {
       "title": "Editează"

@@ -1126,6 +1126,7 @@
     }
   },
   "schedule": {
+    "agentFollowUps": "Agenttien jatkotoimet",
     "waiting": "Odottaa tietokonettasi",
     "edit": {
       "title": "Muokkaa"

@@ -1124,6 +1124,7 @@
     }
   },
   "schedule": {
+    "agentFollowUps": "代理的後續跟進",
     "waiting": "正在等待你的電腦",
     "edit": {
       "title": "編輯"

@@ -3350,6 +3350,7 @@
   "schedule": {
     "upcoming": "Binnenkort",
     "pausedHeading": "Gepauzeerd",
+    "agentFollowUps": "Vervolgacties van agents",
     "kind": {
       "reminder": "Herinnering",
       "task": "Taak",

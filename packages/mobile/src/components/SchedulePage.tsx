@@ -9,6 +9,7 @@ import {
   ActivityIndicator,
   Alert,
   Platform,
+  Pressable,
   StyleSheet,
   View,
 } from "react-native";
@@ -151,11 +152,17 @@ export function SchedulePage() {
     [locale, nowMs, t, tPlural],
   );
 
+  // An agent's own follow-ups (a task's timer to retry or check back on its work) sit apart, folded until opened.
+  const [agentsOpen, setAgentsOpen] = useState(false);
   const items = useMemo<ListItem[]>(() => {
-    const active = schedules
+    const own = schedules.filter((schedule) => !schedule.agentFollowUp);
+    const agents = schedules
+      .filter((schedule) => schedule.agentFollowUp)
+      .sort((a, b) => (a.enabled === b.enabled ? a.nextRunAtMs - b.nextRunAtMs : a.enabled ? -1 : 1));
+    const active = own
       .filter((schedule) => schedule.enabled)
       .sort((a, b) => a.nextRunAtMs - b.nextRunAtMs);
-    const paused = schedules.filter((schedule) => !schedule.enabled);
+    const paused = own.filter((schedule) => !schedule.enabled);
     const out: ListItem[] = [];
     let previous: string | null = null;
     for (const schedule of active) {
@@ -202,8 +209,26 @@ export function SchedulePage() {
         });
       }
     }
+    if (agents.length > 0) {
+      out.push({
+        kind: "agents",
+        key: "section:agents",
+        label: `${t("schedule.agentFollowUps")} · ${agents.length}`,
+        first: out.length === 0,
+      });
+      if (agentsOpen) {
+        for (const schedule of agents) {
+          out.push({
+            kind: "schedule",
+            key: `${schedule.kind}:${schedule.id}`,
+            schedule,
+            when: whenOf(schedule),
+          });
+        }
+      }
+    }
     return out;
-  }, [nowMs, schedules, t, whenOf]);
+  }, [agentsOpen, nowMs, schedules, t, whenOf]);
 
   useEffect(() => {
     if (!focus) {
@@ -211,6 +236,10 @@ export function SchedulePage() {
       return;
     }
     if (focusedRef.current === focus) return;
+    if (!agentsOpen && schedules.some((schedule) => schedule.agentFollowUp && schedule.id === focus)) {
+      setAgentsOpen(true);
+      return;
+    }
     const index = items.findIndex(
       (item) => item.kind === "schedule" && item.schedule.id === focus,
     );
@@ -222,7 +251,7 @@ export function SchedulePage() {
     setTimeout(() => {
       void listRef.current?.scrollToIndex({ index, animated: true, viewPosition: 0.4 });
     }, 50);
-  }, [focus, items, router]);
+  }, [agentsOpen, focus, items, router, schedules]);
 
   useEffect(() => {
     if (!highlightKey) return;
@@ -376,6 +405,23 @@ export function SchedulePage() {
             >
               {item.label}
             </Text>
+          ) : item.kind === "agents" ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityState={{ expanded: agentsOpen }}
+              onPress={() => {
+                tapLight();
+                setAgentsOpen((open) => !open);
+              }}
+            >
+              <Text
+                style={[rowStyles.section, item.first && rowStyles.sectionFirst]}
+                numberOfLines={1}
+                maxFontSizeMultiplier={CONTENT_MAX_FONT_SCALE}
+              >
+                {`${item.label}  ${agentsOpen ? "−" : "+"}`}
+              </Text>
+            </Pressable>
           ) : (
             <ScheduleRow
               schedule={item.schedule}
@@ -392,7 +438,7 @@ export function SchedulePage() {
             />
           )
         }
-        extraData={`${busyKey ?? ""}|${highlightKey ?? ""}`}
+        extraData={`${busyKey ?? ""}|${highlightKey ?? ""}|${agentsOpen ? 1 : 0}`}
         showsVerticalScrollIndicator={false}
         estimatedItemSize={64}
         recycleItems
@@ -407,6 +453,7 @@ const EMPTY: MobileSchedule[] = [];
 
 type ListItem =
   | { kind: "section"; key: string; label: string; first: boolean }
+  | { kind: "agents"; key: string; label: string; first: boolean }
   | {
       kind: "schedule";
       key: string;

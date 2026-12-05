@@ -3350,6 +3350,7 @@
   "schedule": {
     "upcoming": "Tulossa",
     "pausedHeading": "Keskeytetyt",
+    "agentFollowUps": "Agenttien jatkotoimet",
     "kind": {
       "reminder": "Muistutus",
       "task": "Tehtävä",

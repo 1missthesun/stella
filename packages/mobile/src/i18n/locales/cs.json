@@ -1130,6 +1130,7 @@
     }
   },
   "schedule": {
+    "agentFollowUps": "Navazující úkoly agentů",
     "waiting": "Čeká na váš počítač",
     "edit": {
       "title": "Upravit"

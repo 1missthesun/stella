@@ -109,6 +109,8 @@ export type LocalCronJobRecord = {
   runsOn?: 'computer' | 'either'
   waitingSinceMs?: number
   failureToldAtMs?: number
+  /** The agent thread that made it, when an agent did rather than Stella. */
+  createdByThreadId?: string
   /** The firing in progress, kept until it reaches a final outcome so a retry or restart repeats it, never doubles it. */
   occurrence?: LocalCronOccurrence
   /** The last occurrence key handed out; keys only grow, so two firings never share one. */
@@ -269,3 +271,15 @@ export const isSpentOneShot = (job: LocalCronJobRecord): boolean =>
     job.lastRunAtMs !== undefined &&
     !(job.payload.kind === 'watch' && job.payload.on)) ||
     (job.payload.kind === 'watch' && job.payload.once === true && job.lastStatus === 'done'))
+
+/**
+ * An agent's own follow-up: a task or watch an agent made that wakes an agent thread (its own, or a teammate's).
+ * It is part of that agent's work, not something the user asked to be reminded of, so the user's chat gets no
+ * notice of it and the schedule list keeps it apart from the user's own schedules.
+ */
+export const isAgentFollowUp = (
+  job: Pick<LocalCronJobRecord, 'payload' | 'createdByThreadId'>,
+): boolean =>
+  Boolean(job.createdByThreadId) &&
+  (job.payload.kind === 'task' || job.payload.kind === 'watch') &&
+  Boolean(job.payload.threadId)

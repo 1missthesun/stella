@@ -3368,6 +3368,7 @@
   "schedule": {
     "upcoming": "Urmează",
     "pausedHeading": "Puse pe pauză",
+    "agentFollowUps": "Urmăriri ale agenților",
     "kind": {
       "reminder": "Memento",
       "task": "Sarcină",

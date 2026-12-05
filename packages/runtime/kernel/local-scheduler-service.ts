@@ -74,7 +74,8 @@ import type {
   LocalWatchCheck,
   ScheduledConversationEvent,
 } from '@stella/contracts/scheduling'
-import { isSpentOneShot } from '@stella/contracts/scheduling'
+import {
+  isAgentFollowUp, isSpentOneShot } from '@stella/contracts/scheduling'
 
 const DEFAULT_HEARTBEAT_PROMPT =
   'Read the heartbeat checklist if provided. Follow it strictly. Do not infer or repeat old tasks from prior chats. If nothing needs attention, reply with just <no-reply/>: that sends nothing.'
@@ -1169,6 +1170,9 @@ export class LocalSchedulerService {
       ...(typeof input.deleteAfterRun === 'boolean'
         ? { deleteAfterRun: input.deleteAfterRun }
         : {}),
+      ...(normalizeThreadId(input.createdByThreadId)
+        ? { createdByThreadId: normalizeThreadId(input.createdByThreadId) }
+        : {}),
       nextRunAtMs: now,
       createdAt: now,
       updatedAt: now,
@@ -1902,18 +1906,18 @@ export class LocalSchedulerService {
       job.lastError = truncatePreview(message)
       const runner = this.options.runnerTarget.getRunner()
       const on = eventSourceOf(job)
-      if (!failing && runner?.tellStella && on) {
+      if (!failing && runner && (runner.tellStella || runner.messageAgent) && on) {
         const told = Date.now()
-        void runner
-          .tellStella({
-            conversationId: job.conversationId,
-            noteId: scheduleNoteId(job.id, 'failed', told),
-            text: [
+        void this.tellOwner(
+          job,
+          runner,
+          scheduleNoteId(job.id, 'failed', told),
+          [
               `[Watch "${job.name?.trim() || job.id}" on ${os.hostname().trim() || 'a computer'} can't hear its source] (${job.id})`,
               `Its ${EVENT_SOURCE_WORDS[on.source]} is failing: ${message.trim()}`,
               'It keeps trying by itself and picks up when the source is back. Nobody else was told.',
             ].join('\n'),
-          })
+        )
           .catch((error: unknown) => {
             console.warn('[local-scheduler] telling Stella of a failing event source failed', job.id, error)
           })
@@ -3152,17 +3156,15 @@ export class LocalSchedulerService {
   ): Promise<
     | { status: 'none' }
     | { status: 'delivered'; outcome: string }
-    | { status: 'fallback'; note: string }
+    | { status: 'fallback'; note: string; reason: string }
   > {
     const payload = active.payload
     const threadId =
       payload.kind === 'task' || payload.kind === 'watch' ? payload.threadId : undefined
     if (!threadId) return { status: 'none' }
     if (!runner.messageAgent) {
-      return {
-        status: 'fallback',
-        note: scheduledThreadFallbackNote(threadId, 'this computer cannot reach right now'),
-      }
+      const reason = 'this computer cannot reach right now'
+      return { status: 'fallback', note: scheduledThreadFallbackNote(threadId, reason), reason }
     }
     // A call that fails without an answer may still have reached the task, so it is not a reason to wake Stella
     // instead: it propagates and the same message (same id, which the task recognises) is tried again.
@@ -3172,13 +3174,8 @@ export class LocalSchedulerService {
       text: scheduledThreadMessage({ scheduleId: active.id, name: active.name }, fire),
     })
     if (outcome === 'not_found' || outcome === 'refused') {
-      return {
-        status: 'fallback',
-        note: scheduledThreadFallbackNote(
-          threadId,
-          outcome === 'not_found' ? 'no longer exists on this computer' : 'did not accept the message',
-        ),
-      }
+      const reason = outcome === 'not_found' ? 'no longer exists on this computer' : 'did not accept the message'
+      return { status: 'fallback', note: scheduledThreadFallbackNote(threadId, reason), reason }
     }
     return { status: 'delivered', outcome }
   }
@@ -3230,6 +3227,58 @@ export class LocalSchedulerService {
     }
   }
 
+  /**
+   * Tells whoever handles a schedule's trouble: an agent's own follow-up goes to the agent that made it, and to
+   * Stella only when that agent can't be reached; everything else goes to Stella.
+   */
+  private async tellOwner(
+    job: LocalCronJobRecord,
+    runner: NonNullable<LocalSchedulerRunner>,
+    noteId: string,
+    text: string,
+  ): Promise<void> {
+    const creator = isAgentFollowUp(job) ? job.createdByThreadId : undefined
+    if (creator && runner.messageAgent) {
+      try {
+        const outcome = await runner.messageAgent({ threadId: creator, messageId: noteId, text })
+        if (outcome !== 'not_found' && outcome !== 'refused') return
+      } catch (error) {
+        console.warn('[local-scheduler] telling the agent of its follow-up failed', job.id, error)
+      }
+    }
+    if (!runner.tellStella) throw new Error('Stella cannot be told from here.')
+    await runner.tellStella({ conversationId: job.conversationId, noteId, text })
+  }
+
+  /** An agent's own follow-up whose agent thread can't take it: it is paused, never run as a turn in the user's chat. */
+  private settleUndeliveredFollowUp(
+    active: LocalCronJobRecord,
+    runner: NonNullable<LocalSchedulerRunner>,
+    startedAt: number,
+    occurrence: LocalCronOccurrence,
+    reason: string,
+    what: string,
+  ): 'done' {
+    const finishedAt = Date.now()
+    const threadId =
+      active.payload.kind === 'task' || active.payload.kind === 'watch' ? active.payload.threadId : undefined
+    const error = `It was set to wake agent ${threadId}, which ${reason}.`
+    active.pendingEscalation = undefined
+    active.runningAtMs = undefined
+    active.lastRunAtMs = finishedAt
+    active.lastDurationMs = finishedAt - startedAt
+    active.updatedAt = finishedAt
+    active.lastStatus = 'error'
+    active.lastError = error
+    active.lastOutputPreview = undefined
+    this.advanceCronAfterRun(active, finishedAt, true)
+    active.enabled = false
+    this.tellRunFailed(active, runner, error, occurrence, what)
+    this.persistState()
+    this.emitChange({ syncSources: true })
+    return 'done'
+  }
+
   private tellRunFailed(
     active: LocalCronJobRecord,
     runner: NonNullable<LocalSchedulerRunner>,
@@ -3237,7 +3286,7 @@ export class LocalSchedulerService {
     occurrence: LocalCronOccurrence,
     what: string,
   ): void {
-    if (!runner.tellStella || active.failureToldAtMs !== undefined) return
+    if ((!runner.tellStella && !runner.messageAgent) || active.failureToldAtMs !== undefined) return
     const told = Date.now()
     active.failureToldAtMs = told
     const name = active.name?.trim() || active.id
@@ -3255,12 +3304,7 @@ export class LocalSchedulerService {
       '',
       active.payload.kind === 'task' ? `Its instructions:\n${what}` : what,
     ].join('\n')
-    void runner
-      .tellStella({
-        conversationId: active.conversationId,
-        noteId: scheduleNoteId(active.id, 'failed', occurrence.key),
-        text,
-      })
+    void this.tellOwner(active, runner, scheduleNoteId(active.id, 'failed', occurrence.key), text)
       .catch((sendError: unknown) => {
         console.warn('[local-scheduler] telling Stella of a failed run failed', active.id, sendError)
         if (active.failureToldAtMs === told) {
@@ -3286,6 +3330,10 @@ export class LocalSchedulerService {
     if (delivered.status === 'delivered') {
       this.finishThreadDelivery(active, startedAt, delivered.outcome)
       return 'done'
+    }
+
+    if (delivered.status === 'fallback' && isAgentFollowUp(active)) {
+      return this.settleUndeliveredFollowUp(active, runner, startedAt, occurrence, delivered.reason, taskPrompt)
     }
 
     const runResult = await this.runForStella(
@@ -3514,6 +3562,16 @@ export class LocalSchedulerService {
       this.persistState()
       this.emitChange({ syncSources: disabledNow })
       return 'done'
+    }
+    if (delivered.status === 'fallback' && isAgentFollowUp(active)) {
+      return this.settleUndeliveredFollowUp(
+        active,
+        runner,
+        startedAt,
+        occurrence,
+        delivered.reason,
+        watch.instructions ?? escalation.summary,
+      )
     }
     const fallbackNote =
       delivered.status === 'fallback' ? `${delivered.note}\n\n` : ''

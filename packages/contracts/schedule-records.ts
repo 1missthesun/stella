@@ -82,6 +82,7 @@ export const cronJobOfScheduleRow = (row: ScheduleRow): LocalCronJobRecord => ({
       ? { runsOn: "computer" as const }
       : {}),
   ...(row.waitingSince !== undefined ? { waitingSinceMs: row.waitingSince } : {}),
+  ...(row.createdByThreadId ? { createdByThreadId: row.createdByThreadId } : {}),
   createdAt: row.createdAt,
   updatedAt: row.updatedAt,
 });

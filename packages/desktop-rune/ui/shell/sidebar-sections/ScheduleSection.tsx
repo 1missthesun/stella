@@ -1,5 +1,5 @@
 import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { getCronTriggerKind, type LocalCronJobRecord, type LocalCronJobUpdatePatch, type LocalCronPayload } from "@stella/contracts/scheduling";
+import { getCronTriggerKind, isAgentFollowUp, type LocalCronJobRecord, type LocalCronJobUpdatePatch, type LocalCronPayload } from "@stella/contracts/scheduling";
 import { formatNextRun, summarizeRunError, summarizeSchedule } from "@stella/contracts/schedule-format";
 import { describeEventSource } from "@stella/contracts/schedule-triggers";
 import { cronJobOfScheduleRow, scheduleUpdateArgsOf } from "@stella/contracts/schedule-records";
@@ -16,6 +16,7 @@ import { Form, Input, Select } from "../../kit/compat";
 import { derive, fontSize, look, mixOklch, useTokens, type Tokens } from "../../theme";
 import type { Loop } from "../../../host/rune-jsx/props";
 import { useTopInset } from "../top-inset";
+import { useViewState } from "@/platform/view-state/view-state";
 import { UpdatesHeading } from "./UpdatesSection";
 
 type Translate = ReturnType<typeof useT>;
@@ -32,6 +33,7 @@ const EST_ROW_H = 52;
 const EST_FAILED_ROW_H = 74;
 const EST_HEADING_FIRST_H = 26;
 const EST_HEADING_H = 36;
+const NO_JOBS: LocalCronJobRecord[] = [];
 const MINUTE_MS = 60_000;
 const HOUR_MS = 60 * MINUTE_MS;
 const MAX_CLOCK_DELAY_MS = 30 * MINUTE_MS;
@@ -677,7 +679,40 @@ const ScheduleItem = memo(function ScheduleItem({
 
 type VirtualEntry =
   | { kind: "heading"; key: string; label: string; first: boolean }
+  | { kind: "agents"; key: string; first: boolean }
   | { kind: "job"; key: string; job: LocalCronJobRecord };
+
+/**
+ * The heading of the agents' own follow-ups (a task's timer to retry or check back on its work), which are kept
+ * apart from the user's schedules and folded away until opened.
+ */
+function AgentFollowUpsHeading({ count, open, first, onToggle }: { count: number; open: boolean; first: boolean; onToggle: () => void }) {
+  const t = useT();
+  const tk = useTokens();
+  return (
+    <row
+      id="schedule-agent-follow-ups"
+      role="button"
+      label={t("schedule.agentFollowUps")}
+      expanded={open}
+      focusable
+      cursor="pointer"
+      align="center"
+      gap={4}
+      mt={first ? 0 : 10}
+      mb={4}
+      mx={4}
+      radius={4}
+      focusRing={{ width: 2, offset: 1, color: tk.c.ring, radius: 4 }}
+      onPress={onToggle}
+    >
+      <text {...look(fontSize.xs, 500, { em: 0.02 })} color={tk.c.textWeak} nowrap truncate>
+        {`${t("schedule.agentFollowUps")} · ${count}`}
+      </text>
+      <Icon icon={open ? Icons.stella.ChevronDown : Icons.stella.ChevronRight} size={12} strokeWidth={2} color={tk.c.textWeak} />
+    </row>
+  );
+}
 
 const findOffsetIndex = (offsets: readonly number[], target: number): number => {
   let lo = 0;
@@ -712,15 +747,23 @@ export function ScheduleSection({ active, compact = false }: { active: boolean; 
     return { nowMs: now, tzKey: currentTimeZoneKey(now) };
   });
 
-  const { running, paused } = useMemo(() => {
+  const [agentsOpen, setAgentsOpen] = useViewState("schedule.agent-follow-ups.open", false);
+  const { running, paused, agentJobs } = useMemo(() => {
     const list = (jobs ?? []).filter((job) => !(job.schedule.kind === "at" && !(job.payload.kind === "watch" && job.payload.on) && !job.enabled && job.lastRunAtMs !== undefined && job.lastRunAtMs >= job.schedule.atMs && job.lastStatus !== "error" && !job.lastError));
+    const own = list.filter((job) => !isAgentFollowUp(job));
     return {
-      running: list.filter((job) => job.enabled).sort((a, b) => a.nextRunAtMs - b.nextRunAtMs),
-      paused: list.filter((job) => !job.enabled).sort((a, b) => b.updatedAt - a.updatedAt),
+      running: own.filter((job) => job.enabled).sort((a, b) => a.nextRunAtMs - b.nextRunAtMs),
+      paused: own.filter((job) => !job.enabled).sort((a, b) => b.updatedAt - a.updatedAt),
+      // An agent's own follow-ups: next due first, paused ones after.
+      agentJobs: list
+        .filter(isAgentFollowUp)
+        .sort((a, b) => (a.enabled === b.enabled ? (a.enabled ? a.nextRunAtMs - b.nextRunAtMs : b.updatedAt - a.updatedAt) : a.enabled ? -1 : 1)),
     };
   }, [jobs]);
+  const shownAgentJobs = agentsOpen ? agentJobs : NO_JOBS;
+  const toggleAgents = useCallback(() => setAgentsOpen((open) => !open), [setAgentsOpen]);
 
-  const totalJobs = running.length + paused.length;
+  const totalJobs = running.length + paused.length + shownAgentJobs.length;
   const windowed = totalJobs > WINDOW_THRESHOLD;
 
   const virtualEntries = useMemo<VirtualEntry[]>(() => {
@@ -734,8 +777,12 @@ export function ScheduleSection({ active, compact = false }: { active: boolean; 
       out.push({ kind: "heading", key: "heading-paused", label: t("schedule.pausedHeading"), first: running.length === 0 });
       for (const job of paused) out.push({ kind: "job", key: job.id, job });
     }
+    if (agentJobs.length > 0) {
+      out.push({ kind: "agents", key: "heading-agents", first: out.length === 0 });
+      for (const job of shownAgentJobs) out.push({ kind: "job", key: job.id, job });
+    }
     return out;
-  }, [windowed, running, paused, t]);
+  }, [windowed, running, paused, agentJobs, shownAgentJobs, t]);
 
   const { offsets, totalHeight } = useMemo(() => {
     if (!windowed || virtualEntries.length === 0) return { offsets: [] as number[], totalHeight: 0 };
@@ -748,7 +795,7 @@ export function ScheduleSection({ active, compact = false }: { active: boolean; 
       pos[i] = y;
       const entry = virtualEntries[i]!;
       const h =
-        entry.kind === "heading"
+        entry.kind !== "job"
           ? (entry.first ? EST_HEADING_FIRST_H : EST_HEADING_H)
           : (heights.get(entry.key) ?? (entry.job.lastError ? EST_FAILED_ROW_H : EST_ROW_H));
       y += h + ROW_GAP;
@@ -788,6 +835,11 @@ export function ScheduleSection({ active, compact = false }: { active: boolean; 
     if (!active || !focus?.scheduleId) return;
     const token = `${focus.scheduleId}:${focus.at}`;
     if (handledFocusRef.current === token) return;
+    // A deep link to an agent's follow-up opens their group first; this runs again once it is open.
+    if (!agentsOpen && agentJobs.some((job) => job.id === focus.scheduleId)) {
+      setAgentsOpen(true);
+      return;
+    }
     if (windowed) {
       const idx = virtualEntries.findIndex((entry) => entry.kind === "job" && entry.key === focus.scheduleId);
       if (idx < 0) return;
@@ -802,11 +854,11 @@ export function ScheduleSection({ active, compact = false }: { active: boolean; 
       return;
     }
     if (jobs === undefined) return;
-    const exists = running.some((j) => j.id === focus.scheduleId) || paused.some((j) => j.id === focus.scheduleId);
+    const exists = running.some((j) => j.id === focus.scheduleId) || paused.some((j) => j.id === focus.scheduleId) || shownAgentJobs.some((j) => j.id === focus.scheduleId);
     if (!exists) return;
     handledFocusRef.current = token;
     setActiveFlash({ scheduleId: focus.scheduleId, at: focus.at });
-  }, [active, windowed, focus, jobs, running, paused, virtualEntries, compact, syncWindow]);
+  }, [active, windowed, focus, jobs, running, paused, agentsOpen, agentJobs, shownAgentJobs, setAgentsOpen, virtualEntries, compact, syncWindow]);
 
   useEffect(() => {
     if (!activeFlash) return;
@@ -926,7 +978,7 @@ export function ScheduleSection({ active, compact = false }: { active: boolean; 
   const emptySize = compact ? "compact" : "regular";
   if (!hasConnectedAccount && !desktop) return <EmptyState id="schedule-signed-out" motif="schedule" size={emptySize} title={t("schedule.signedOutTitle")} body={t("schedule.signedOutBody")} />;
   if (jobs === undefined) return null;
-  if (running.length === 0 && paused.length === 0) return <EmptyState id="schedule-empty" motif="schedule" size={emptySize} title={t("schedule.emptyTitle")} body={t("schedule.emptyBody")} />;
+  if (running.length === 0 && paused.length === 0 && agentJobs.length === 0) return <EmptyState id="schedule-empty" motif="schedule" size={emptySize} title={t("schedule.emptyTitle")} body={t("schedule.emptyBody")} />;
 
   const renderList = (list: LocalCronJobRecord[], id: string) => (
     <col id={id} role="list" gap={ROW_GAP}>
@@ -956,7 +1008,7 @@ export function ScheduleSection({ active, compact = false }: { active: boolean; 
     const topSpacer = offsets[start] ?? 0;
     const lastEntry = virtualEntries[end];
     const lastH =
-      lastEntry?.kind === "heading"
+      lastEntry && lastEntry.kind !== "job"
         ? (lastEntry.first ? EST_HEADING_FIRST_H : EST_HEADING_H)
         : lastEntry
           ? (heightsRef.current.get(lastEntry.key) ?? (lastEntry.job.lastError ? EST_FAILED_ROW_H : EST_ROW_H))
@@ -972,6 +1024,8 @@ export function ScheduleSection({ active, compact = false }: { active: boolean; 
             <UpdatesHeading key={entry.key} first={entry.first}>
               {entry.label}
             </UpdatesHeading>
+          ) : entry.kind === "agents" ? (
+            <AgentFollowUpsHeading key={entry.key} count={agentJobs.length} open={agentsOpen} first={entry.first} onToggle={toggleAgents} />
           ) : (
             <ScheduleItem
               key={entry.key}
@@ -1032,6 +1086,12 @@ export function ScheduleSection({ active, compact = false }: { active: boolean; 
                 <>
                   <UpdatesHeading first={running.length === 0}>{t("schedule.pausedHeading")}</UpdatesHeading>
                   {renderList(paused, "schedule-paused")}
+                </>
+              ) : null}
+              {agentJobs.length > 0 ? (
+                <>
+                  <AgentFollowUpsHeading count={agentJobs.length} open={agentsOpen} first={running.length === 0 && paused.length === 0} onToggle={toggleAgents} />
+                  {agentsOpen ? renderList(agentJobs, "schedule-agent-jobs") : null}
                 </>
               ) : null}
             </>

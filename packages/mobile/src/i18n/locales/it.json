@@ -1128,6 +1128,7 @@
     }
   },
   "schedule": {
+    "agentFollowUps": "Follow-up degli agenti",
     "waiting": "In attesa del tuo computer",
     "edit": {
       "title": "Modifica"

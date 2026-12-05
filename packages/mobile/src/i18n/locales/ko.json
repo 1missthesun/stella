@@ -1124,6 +1124,7 @@
     }
   },
   "schedule": {
+    "agentFollowUps": "에이전트 후속 작업",
     "waiting": "컴퓨터를 기다리는 중",
     "edit": {
       "title": "편집"

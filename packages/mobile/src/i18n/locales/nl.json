@@ -1126,6 +1126,7 @@
     }
   },
   "schedule": {
+    "agentFollowUps": "Vervolgacties van agents",
     "waiting": "Wacht op je computer",
     "edit": {
       "title": "Bewerken"

@@ -1126,6 +1126,7 @@
     }
   },
   "schedule": {
+    "agentFollowUps": "Agenters oppfølginger",
     "waiting": "Venter på datamaskinen din",
     "edit": {
       "title": "Rediger"

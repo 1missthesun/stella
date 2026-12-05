@@ -3350,6 +3350,7 @@
   "schedule": {
     "upcoming": "Yaklaşan",
     "pausedHeading": "Duraklatılanlar",
+    "agentFollowUps": "Ajan takipleri",
     "kind": {
       "reminder": "Hatırlatıcı",
       "task": "Görev",

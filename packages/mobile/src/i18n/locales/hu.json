@@ -1126,6 +1126,7 @@
     }
   },
   "schedule": {
+    "agentFollowUps": "Ügynökök követő feladatai",
     "waiting": "Várakozás a számítógépedre",
     "edit": {
       "title": "Szerkesztés"

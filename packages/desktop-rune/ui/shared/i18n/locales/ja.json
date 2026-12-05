@@ -3330,6 +3330,7 @@
   "schedule": {
     "upcoming": "今後の予定",
     "pausedHeading": "一時停止中",
+    "agentFollowUps": "エージェントのフォローアップ",
     "kind": {
       "reminder": "リマインダー",
       "task": "タスク",

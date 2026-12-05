@@ -3350,6 +3350,7 @@
   "schedule": {
     "upcoming": "Kommende",
     "pausedHeading": "Sat på pause",
+    "agentFollowUps": "Agenters opfølgninger",
     "kind": {
       "reminder": "Påmindelse",
       "task": "Opgave",

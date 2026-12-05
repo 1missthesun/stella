@@ -1128,6 +1128,7 @@
     }
   },
   "schedule": {
+    "agentFollowUps": "מעקבים של סוכנים",
     "waiting": "ממתין למחשב שלך",
     "edit": {
       "title": "עריכה"

@@ -19,8 +19,10 @@ import {
   formatScheduleList,
   scheduleListArgsOf,
   shownNextRun,
+  resolveReminderTarget,
   resolveScheduleTarget,
   scheduleTargetLabel,
+  REMINDER_TO_SELF_NOTE,
   type ScheduleListRow,
   type ScheduleTarget,
 } from "./defs/schedule-manage-def.js";
@@ -199,10 +201,11 @@ const buildPayloadForAdd = (
     if (!message) {
       throw new Error('kind="reminder" requires message.');
     }
-    if (asTrimmedString(args.threadId) || args.deliverTo === "thread") {
-      throw new Error("A reminder goes to the user as written. To wake an agent thread, add a task with deliverTo 'thread'.");
-    }
-    return { kind: "notify", text: message };
+    const to = resolveReminderTarget(args, { threadId: callerThreadId(context) });
+    // A reminder to an agent thread is its message, delivered there as written: a task on that thread.
+    return to.kind === "user"
+      ? { kind: "notify", text: message }
+      : { kind: "task", prompt: message, route: "agent", threadId: to.threadId };
   }
   const target = resolveScheduleTarget(args, { threadId: callerThreadId(context) }, "add");
   if (kind === "task") {
@@ -382,6 +385,8 @@ export const handleScheduleAdd = async (
 ): Promise<ToolResult> => {
   const api = requireScheduleApi(scheduleApi);
   const payload = buildPayloadForAdd(args, context);
+  const reminderToSelf =
+    asTrimmedString(args.kind) === "reminder" && payload.kind === "task" && !asTrimmedString(args.deliverTo) && !asTrimmedString(args.threadId);
   const onEvents = payload.kind === "watch" && payload.on !== undefined;
   if (!onEvents && (args.schedule === undefined || args.schedule === null)) {
     throw new Error(
@@ -407,7 +412,7 @@ export const handleScheduleAdd = async (
     ...testEventOf(args, payload),
   });
   return {
-    result: `Added ${getCronTriggerKind(record.payload)} "${record.name}" (${record.id}), ${whenNote(record)}.${eventSourceNote(eventSourceOfRecord(record), record.secret, secretGivenIn(payload))}${targetNote(record, context)}${watchCheckNote(record)}${sampleCheckNote(record.sampleFound)}${whereNote(record, payload)}`,
+    result: `Added ${getCronTriggerKind(record.payload)} "${record.name}" (${record.id}), ${whenNote(record)}.${eventSourceNote(eventSourceOfRecord(record), record.secret, secretGivenIn(payload))}${targetNote(record, context)}${watchCheckNote(record)}${sampleCheckNote(record.sampleFound)}${whereNote(record, payload)}${reminderToSelf ? REMINDER_TO_SELF_NOTE : ""}`,
     details: cronDetails("added", record),
   };
 };

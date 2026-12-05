@@ -67,9 +67,15 @@ export type ScheduleRow = {
   /** A watch whose check runs on its computer (`targetDeviceId`, else the main one) while that is connected, and in the cloud while it is not. */
   runsOn?: "either";
   waitingSince?: number;
+  /** The agent thread that made it, when an agent did rather than Stella. */
+  createdByThreadId?: string;
   createdAt: number;
   updatedAt: number;
 };
+
+/** An agent's own follow-up (see `isAgentFollowUp`): made by an agent and waking an agent thread. */
+export const isAgentFollowUpRow = (row: Pick<ScheduleRow, "kind" | "targetThreadId" | "createdByThreadId">): boolean =>
+  row.kind !== "reminder" && Boolean(row.targetThreadId) && Boolean(row.createdByThreadId);
 
 export type ScheduleToolResult = {
   ok: boolean;

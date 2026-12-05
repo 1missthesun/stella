@@ -3350,6 +3350,7 @@
   "schedule": {
     "upcoming": "Επερχόμενα",
     "pausedHeading": "Σε παύση",
+    "agentFollowUps": "Συνέχειες πρακτόρων",
     "kind": {
       "reminder": "Υπενθύμιση",
       "task": "Εργασία",

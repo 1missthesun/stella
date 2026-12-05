@@ -3386,6 +3386,7 @@
   "schedule": {
     "upcoming": "Nadchodzące",
     "pausedHeading": "Wstrzymane",
+    "agentFollowUps": "Działania następcze agentów",
     "kind": {
       "reminder": "Przypomnienie",
       "task": "Zadanie",

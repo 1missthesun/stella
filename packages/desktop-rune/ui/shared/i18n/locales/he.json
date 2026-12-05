@@ -3368,6 +3368,7 @@
   "schedule": {
     "upcoming": "בקרוב",
     "pausedHeading": "מושהים",
+    "agentFollowUps": "מעקבים של סוכנים",
     "kind": {
       "reminder": "תזכורת",
       "task": "משימה",

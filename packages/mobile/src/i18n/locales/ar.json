@@ -1134,6 +1134,7 @@
     }
   },
   "schedule": {
+    "agentFollowUps": "متابعات الوكلاء",
     "waiting": "بانتظار جهاز الكمبيوتر",
     "edit": {
       "title": "تعديل"

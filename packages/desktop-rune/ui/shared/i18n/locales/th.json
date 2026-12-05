@@ -3330,6 +3330,7 @@
   "schedule": {
     "upcoming": "ที่จะมาถึง",
     "pausedHeading": "หยุดชั่วคราว",
+    "agentFollowUps": "การติดตามผลของเอเจนต์",
     "kind": {
       "reminder": "การเตือน",
       "task": "งาน",

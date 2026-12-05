@@ -11,8 +11,10 @@ import {
   sampleCheckNote,
   eventSourceWhen,
   formatScheduleList,
+  resolveReminderTarget,
   resolveScheduleTarget,
   scheduleListArgsOf,
+  REMINDER_TO_SELF_NOTE,
   scheduleTargetLabel,
   shownNextRun,
   type ScheduleListRow,
@@ -322,11 +324,17 @@ export const createCloudScheduleTools = (
         const target =
           kind === "task" || kind === "watch" ? resolveScheduleTarget(args, self, "add") : undefined;
         const targetFields = target?.kind === "thread" ? { targetThreadId: target.threadId } : {};
+        // A reminder to an agent thread (an agent's own, by default) is its message delivered there: a task on that thread.
+        let storedKind = kind;
+        let reminderToSelf = false;
         if (kind === "reminder") {
           prompt = asTrimmedString(args.message);
           if (!prompt) throw new Error('kind="reminder" requires message.');
-          if (asTrimmedString(args.threadId) || args.deliverTo === "thread") {
-            throw new Error("A reminder goes to the user as written. To wake an agent thread, add a task with deliverTo 'thread'.");
+          const to = resolveReminderTarget(args, self);
+          if (to.kind === "thread") {
+            storedKind = "task";
+            reminderToSelf = to.implicit;
+            watch = { route: "agent", targetThreadId: to.threadId };
           }
         } else if (kind === "task") {
           prompt = asTrimmedString(args.prompt);
@@ -371,7 +379,7 @@ export const createCloudScheduleTools = (
         const payload = await post(
           "create",
           {
-            kind,
+            kind: storedKind,
             prompt,
             description,
             ...(about ? { about } : {}),
@@ -379,7 +387,7 @@ export const createCloudScheduleTools = (
               asTrimmedString(args.conversationId) || context.conversationId,
             ...(schedule ? { schedule } : {}),
             ...watch,
-            ...(kind !== "reminder" && context.threadId ? { createdByThreadId: context.threadId } : {}),
+            ...(storedKind !== "reminder" && context.threadId ? { createdByThreadId: context.threadId } : {}),
           },
           toolCallId,
           signal,
@@ -393,7 +401,7 @@ export const createCloudScheduleTools = (
             ? (receiptRow as unknown as ScheduleRow)
             : undefined);
         return result(
-          `Added ${kind} "${name}" (${jobId}), ${schedule ? describeSchedule(schedule) : record?.on ? eventSourceWhen(record.on) : "on events"}${nextFireNote(record)}.${eventSourceNote(record?.on, typeof payload.secret === "string" ? payload.secret : undefined, on?.source === "webhook" && Boolean(on.verify?.secret))}${scheduleTargetLabel(record?.targetThreadId, context.threadId)}${schedule ? firstCheckNote(payload) : sampleNote(payload, args.testEvent)}${record?.runsOn === "either" ? EITHER_NOTE : ""}${computerOnlyNote(record)}`,
+          `Added ${storedKind} "${name}" (${jobId}), ${schedule ? describeSchedule(schedule) : record?.on ? eventSourceWhen(record.on) : "on events"}${nextFireNote(record)}.${eventSourceNote(record?.on, typeof payload.secret === "string" ? payload.secret : undefined, on?.source === "webhook" && Boolean(on.verify?.secret))}${scheduleTargetLabel(record?.targetThreadId, context.threadId)}${schedule ? firstCheckNote(payload) : sampleNote(payload, args.testEvent)}${record?.runsOn === "either" ? EITHER_NOTE : ""}${computerOnlyNote(record)}${reminderToSelf ? REMINDER_TO_SELF_NOTE : ""}`,
           {
             action: "added",
             jobId,

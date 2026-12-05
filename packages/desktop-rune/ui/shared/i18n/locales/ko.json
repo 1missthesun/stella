@@ -3330,6 +3330,7 @@
   "schedule": {
     "upcoming": "예정",
     "pausedHeading": "일시 중지됨",
+    "agentFollowUps": "에이전트 후속 작업",
     "kind": {
       "reminder": "리마인더",
       "task": "작업",

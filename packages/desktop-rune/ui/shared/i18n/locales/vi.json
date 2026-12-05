@@ -3330,6 +3330,7 @@
   "schedule": {
     "upcoming": "Sắp tới",
     "pausedHeading": "Đã tạm dừng",
+    "agentFollowUps": "Việc theo dõi của tác tử",
     "kind": {
       "reminder": "Lời nhắc",
       "task": "Tác vụ",

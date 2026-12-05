@@ -1126,6 +1126,7 @@
     }
   },
   "schedule": {
+    "agentFollowUps": "Ajan takipleri",
     "waiting": "Bilgisayarın bekleniyor",
     "edit": {
       "title": "Düzenle"

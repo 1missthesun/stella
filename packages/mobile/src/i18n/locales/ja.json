@@ -1124,6 +1124,7 @@
     }
   },
   "schedule": {
+    "agentFollowUps": "エージェントのフォローアップ",
     "waiting": "コンピューターを待っています",
     "edit": {
       "title": "編集"

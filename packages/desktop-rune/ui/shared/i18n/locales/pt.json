@@ -3368,6 +3368,7 @@
   "schedule": {
     "upcoming": "Próximos",
     "pausedHeading": "Pausados",
+    "agentFollowUps": "Acompanhamentos de agentes",
     "kind": {
       "reminder": "Lembrete",
       "task": "Tarefa",

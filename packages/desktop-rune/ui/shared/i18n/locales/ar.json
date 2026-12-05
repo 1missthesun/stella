@@ -3422,6 +3422,7 @@
   "schedule": {
     "upcoming": "القادمة",
     "pausedHeading": "متوقفة مؤقتًا",
+    "agentFollowUps": "متابعات الوكلاء",
     "kind": {
       "reminder": "تذكير",
       "task": "مهمة",

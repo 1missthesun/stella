@@ -3330,6 +3330,7 @@
   "schedule": {
     "upcoming": "Mendatang",
     "pausedHeading": "Dijeda",
+    "agentFollowUps": "Tindak lanjut agen",
     "kind": {
       "reminder": "Pengingat",
       "task": "Tugas",

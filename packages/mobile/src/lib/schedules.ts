@@ -1,5 +1,5 @@
 import { useCallback, useMemo } from "react";
-import type { ScheduleKind, ScheduleRow } from "@stella/contracts/backend/schedules";
+import { isAgentFollowUpRow, type ScheduleKind, type ScheduleRow } from "@stella/contracts/backend/schedules";
 import { describeEventSource, type ScheduleEventSource } from "@stella/contracts/schedule-triggers";
 import { getBackendClient, useBackendView } from "./backend";
 import {
@@ -24,6 +24,8 @@ export type MobileSchedule = {
   lastStatus?: string;
   lastError?: string;
   waitingSinceMs?: number;
+  /** An agent's own follow-up, kept apart from the user's schedules. */
+  agentFollowUp?: boolean;
   running: boolean;
 };
 
@@ -42,7 +44,7 @@ export type CloudScheduleRow = Pick<
   | "lastError"
   | "waitingSince"
 > &
-  Partial<Pick<ScheduleRow, "kind">>;
+  Partial<Pick<ScheduleRow, "kind" | "targetThreadId" | "createdByThreadId">>;
 
 export type MobileScheduleAction = "pause" | "resume" | "remove";
 
@@ -60,6 +62,7 @@ export const toMobileSchedule = (row: CloudScheduleRow): MobileSchedule => ({
   ...(row.targetDeviceId ? { targetDeviceId: row.targetDeviceId } : {}),
   ...(row.lastError ? { lastError: row.lastError } : {}),
   ...(row.waitingSince !== undefined ? { waitingSinceMs: row.waitingSince } : {}),
+  ...(row.kind && isAgentFollowUpRow({ ...row, kind: row.kind }) ? { agentFollowUp: true } : {}),
   running: false,
 });
 

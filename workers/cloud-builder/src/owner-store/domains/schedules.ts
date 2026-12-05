@@ -8,6 +8,7 @@ import {
   SCHEDULES_MAX,
   WATCH_SCRIPT_MAX_CHARS,
   WATCH_STATE_MAX_BYTES,
+  isAgentFollowUpRow,
   type ScheduleCalls,
   type ScheduleCheckAnswer,
   type ScheduleCheckRequest,
@@ -771,6 +772,7 @@ const toScheduleRow = (row: ListedRow, ownerZone?: string, computerOnly = false,
     ...(computerOnly ? { computerOnly: true as const } : {}),
     ...(row.runs_on === "either" ? { runsOn: "either" as const } : {}),
     ...(row.waiting_since !== null ? { waitingSince: row.waiting_since } : {}),
+    ...(row.created_by_thread_id ? { createdByThreadId: row.created_by_thread_id } : {}),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -922,9 +924,23 @@ const noticeCardOf = (row: Row, action: ScheduleNoticeAction, zone?: string): Sc
   };
 };
 
+/** An agent's own follow-up: made by an agent and waking an agent thread, so it is that agent's business, not the user's. */
+const agentFollowUp = (row: Pick<Row, "kind" | "target_thread_id" | "created_by_thread_id">): boolean =>
+  isAgentFollowUpRow({
+    kind: toScheduleKind(row.kind),
+    ...(row.target_thread_id ? { targetThreadId: row.target_thread_id } : {}),
+    ...(row.created_by_thread_id ? { createdByThreadId: row.created_by_thread_id } : {}),
+  });
+
+/** Why an agent's own follow-up could not reach its agent thread, as its run error. */
+const undeliveredFollowUp = (row: Pick<Row, "target_thread_id">, reason: string): string =>
+  `It was set to wake agent ${row.target_thread_id}, which ${reason}`;
+
 const queueNotice = (ctx: OwnerContext, row: Row, action: ScheduleNoticeAction): void => {
   const conversationId = row.conversation_id;
   if (!conversationId || conversationId.startsWith("local_")) return;
+  // The user's chat shows the schedules made for them; an agent's own follow-ups stay with that agent.
+  if (agentFollowUp(row)) return;
   const stamp = ctx.now.toString(36);
   ctx.jobs.schedule(
     SCHEDULE_NOTICE_JOB,
@@ -971,7 +987,7 @@ type ListedRow = Omit<Row, "script" | "state_json" | "pending_finding">;
 const LISTED_COLUMNS = [
   "schedule_id", "kind", "route", "target_thread_id", "once", "last_check_at", "last_finding", "conversation_id",
   "target_device_id", "prompt", "schedule_json", "trigger_json", "next_run_at", "last_run_at", "status", "description",
-  "about", "last_error", "last_error_at", "waiting_since", "runs_on", "created_at", "updated_at",
+  "about", "last_error", "last_error_at", "waiting_since", "runs_on", "created_by_thread_id", "created_at", "updated_at",
 ].join(", ");
 
 const listRows = (ctx: { db: OwnerDbReader; env: Cloudflare.Env; now: number }): ScheduleRow[] => {
@@ -3270,7 +3286,9 @@ const tellFailed = async (ctx: OwnerContext, payload: unknown): Promise<void> =>
   const instructions = `${what}:\n${row.prompt}`;
   const from = `schedule:${row.schedule_id}`;
   const conversationId = row.conversation_id;
-  if (conversationId && !conversationId.startsWith("local_")) {
+  // An agent's own follow-up that failed is that agent's to handle; Stella hears of it only when the agent can't.
+  const stellaToo = !(reachable && agentFollowUp(row));
+  if (stellaToo && conversationId && !conversationId.startsWith("local_")) {
     const live = ctx.db.one<{ conversation_id: string }>(
       "SELECT conversation_id FROM conversations WHERE conversation_id = ? AND deleted_at IS NULL",
       conversationId,
@@ -3303,7 +3321,7 @@ const tellFailed = async (ctx: OwnerContext, payload: unknown): Promise<void> =>
       text: [
         `[Your ${label.toLowerCase()} "${name}" didn't run] (${row.schedule_id})`,
         ...facts,
-        "You set it up, so it's yours to handle; Stella was told too.",
+        stellaToo ? "You set it up, so it's yours to handle; Stella was told too." : "You set it up, so it's yours to handle.",
         "",
         instructions,
       ].join("\n"),
@@ -3457,6 +3475,11 @@ const runFire = async (
       finishFire(ctx, scheduleId, fireId, sent.kind === "retry" ? { error: sent.error, retry: { sameFire: true } } : {});
       return;
     }
+    // An agent's own follow-up never becomes a turn in the user's chat: it fails, and its maker (else Stella) is told.
+    if (agentFollowUp(row)) {
+      finishFire(ctx, scheduleId, fireId, { error: undeliveredFollowUp(row, sent.reason), pause: true });
+      return;
+    }
     fallback = `${sent.note}\n\n`;
   }
   const placement = await placementOf(ctx, row);
@@ -3559,6 +3582,7 @@ const waitForComputer = async (
   );
   if (!waited || row.waiting_since !== null) return;
   queueNotice(ctx, waited, "waiting");
+  if (agentFollowUp(row)) return;
   const tokens = livePushTokens(ctx);
   if (tokens.length === 0) return;
   const computer = device?.label?.trim() || "your computer";
@@ -3755,7 +3779,7 @@ const whereStellaRuns = async (
 type ThreadSend =
   | { kind: "delivered" }
   | { kind: "retry"; error: string }
-  | { kind: "fallback"; note: string };
+  | { kind: "fallback"; note: string; reason: string };
 
 const sendToThread = async (
   ctx: OwnerContext,
@@ -3786,13 +3810,8 @@ const sendToThread = async (
     log("info", "schedule_thread_undelivered", { scheduleId: row.schedule_id, fireId, threadId, message });
     if (error instanceof RpcError && error.retryable) return { kind: "retry", error: message.slice(0, MAX_ERROR_CHARS) };
     if (!(error instanceof RpcError)) return { kind: "retry", error: message.slice(0, MAX_ERROR_CHARS) };
-    return {
-      kind: "fallback",
-      note: scheduledThreadFallbackNote(
-        threadId,
-        error.code === "NOT_FOUND" ? "no longer exists" : `could not take it (${message})`,
-      ),
-    };
+    const reason = error.code === "NOT_FOUND" ? "no longer exists" : `could not take it (${message})`;
+    return { kind: "fallback", note: scheduledThreadFallbackNote(threadId, reason), reason };
   }
 };
 
@@ -4263,7 +4282,14 @@ const fireWatch = async (
       finishFire(ctx, scheduleId, fireId, { error: sent.error, retry: { sameFire: true } });
       return;
     }
-    if (sent.kind === "fallback") fallback = `${sent.note}\n\n`;
+    if (sent.kind === "fallback") {
+      if (agentFollowUp(row)) {
+        ctx.db.run("UPDATE schedules SET pending_finding = NULL WHERE schedule_id = ?", scheduleId);
+        finishFire(ctx, scheduleId, fireId, { error: undeliveredFollowUp(row, sent.reason), pause: true });
+        return;
+      }
+      fallback = `${sent.note}\n\n`;
+    }
   }
   let tracked = false;
   if (!row.target_thread_id || fallback) {

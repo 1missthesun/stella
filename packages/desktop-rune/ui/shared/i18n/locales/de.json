@@ -3350,6 +3350,7 @@
   "schedule": {
     "upcoming": "Demnächst",
     "pausedHeading": "Pausiert",
+    "agentFollowUps": "Nachfassungen von Agenten",
     "kind": {
       "reminder": "Erinnerung",
       "task": "Aufgabe",

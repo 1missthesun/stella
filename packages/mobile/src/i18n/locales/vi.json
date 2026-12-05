@@ -1124,6 +1124,7 @@
     }
   },
   "schedule": {
+    "agentFollowUps": "Việc theo dõi của tác tử",
     "waiting": "Đang chờ máy tính của bạn",
     "edit": {
       "title": "Chỉnh sửa"

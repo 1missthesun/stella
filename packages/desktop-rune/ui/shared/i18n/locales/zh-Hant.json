@@ -3330,6 +3330,7 @@
   "schedule": {
     "upcoming": "即將到來",
     "pausedHeading": "已暫停",
+    "agentFollowUps": "代理的後續跟進",
     "kind": {
       "reminder": "提醒",
       "task": "任務",

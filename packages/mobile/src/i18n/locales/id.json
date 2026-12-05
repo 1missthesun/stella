@@ -1124,6 +1124,7 @@
     }
   },
   "schedule": {
+    "agentFollowUps": "Tindak lanjut agen",
     "waiting": "Menunggu komputer Anda",
     "edit": {
       "title": "Edit"

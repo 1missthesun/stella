@@ -3350,6 +3350,7 @@
   "schedule": {
     "upcoming": "आने वाले",
     "pausedHeading": "रुके हुए",
+    "agentFollowUps": "एजेंट फ़ॉलो-अप",
     "kind": {
       "reminder": "रिमाइंडर",
       "task": "कार्य",

@@ -277,6 +277,21 @@ export const claudeSignInNoteText = (
   ].join("\n");
 };
 
+/**
+ * How an attempt of a task ended, as its cloud record keeps it:
+ * - waiting: it waits for its wakers;
+ * - finished: its report was already in and this attempt adds nothing (no report, no wait);
+ * - ended: a helper's attempt ended (completed with its last answer, failed or canceled);
+ * - reported: its report reached its starter;
+ * - stopped: it was stopped.
+ */
+export type AgentRecord = { conversationId: string; threadId: string; attempt: number } & (
+  | { kind: "waiting"; text: string; waitingFor: string; wakers?: string[] }
+  | { kind: "finished" }
+  | { kind: "ended"; outcome: AgentAttemptOutcome; text?: string }
+  | { kind: "reported"; status: AgentAttemptOutcome; report: string }
+  | { kind: "stopped" }
+);
 export type DesktopChatsOptions = {
   dataDir: string;
   placementSettled?(): Promise<void>;
@@ -351,35 +366,8 @@ export type DesktopChatsOptions = {
     finished?: boolean;
     report?: string;
   }): void;
-  agentWaiting?(agent: {
-    conversationId: string;
-    threadId: string;
-    parentThreadId?: string;
-    attempt: number;
-    text: string;
-    waitingFor: string;
-    wakers?: string[];
-  }): void;
-  subagentEnded?(agent: {
-    conversationId: string;
-    threadId: string;
-    parentThreadId: string;
-    attempt: number;
-    outcome: AgentAttemptOutcome;
-    text?: string;
-  }): void;
-  /** A task that had already sent its finished report ended a later turn with nothing new: it stays finished, with no report. */
-  agentFinished?(agent: { conversationId: string; threadId: string; attempt: number }): void;
-  agentReported?(agent: {
-    conversationId: string;
-    threadId: string;
-    description: string;
-    status: AgentAttemptOutcome;
-    failed: boolean;
-    report: string;
-    attempt: number;
-  }): void;
-  agentStopped?(agent: { conversationId: string; threadId: string; description: string; attempt: number }): void;
+  /** How an attempt of a task in a cloud-kept chat ended, for its cloud record. */
+  agentRecord?(record: AgentRecord): void;
   endAgentShells?(threadId: string): Promise<number>;
   endedCommands?(threadId: string): Promise<string | undefined>;
   runningCommands?(threadId: string): Promise<{ id: string; command: string }[]>;
@@ -2073,7 +2061,7 @@ export function desktopChats(options: DesktopChatsOptions) {
               ...(conversationId.startsWith("local_") ? {} : { board: desktopBoardSource(options.siteAuth, conversationId) }),
             }),
             agents: (() => {
-              const { agentStarted, agentReported, agentStopped, subagentEnded, agentRunEnded, agentWaiting, agentFinished } = options;
+              const { agentStarted, agentRunEnded, agentRecord } = options;
               const attempts = async (threadId: string) => {
                 if (!opened) return 1;
                 const state = await opened.harness.snapshot(StellaAgentsDoc, opened.root.id, context);
@@ -2147,7 +2135,7 @@ export function desktopChats(options: DesktopChatsOptions) {
                     attempt: run.attempt,
                   });
                 },
-                ...(subagentEnded || agentRunEnded || agentWaiting || agentFinished
+                ...(agentRunEnded || agentRecord
                   ? {
                       endAgentRun: async (run, _context, end) => {
                         const outcome = agentRunOutcome(end);
@@ -2163,16 +2151,16 @@ export function desktopChats(options: DesktopChatsOptions) {
                           finished: end?.finished === true,
                           ...(end?.answer ? { report: end.answer } : {}),
                         });
-                        if (end?.waitingFor !== undefined && agentWaiting && opened) {
+                        if (end?.waitingFor !== undefined && agentRecord && opened) {
                           const state =
                             run.parentConversationId === opened.root.id
                               ? await opened.harness.snapshot(StellaAgentsDoc, opened.root.id, context)
                               : undefined;
                           if (state?.agents[run.threadId]?.origin === undefined) {
-                            agentWaiting({
+                            agentRecord({
+                              kind: "waiting",
                               conversationId,
                               threadId: run.threadId,
-                              ...(run.parentThreadId ? { parentThreadId: run.parentThreadId } : {}),
                               attempt: run.attempt,
                               text: end.answer ?? "",
                               waitingFor: end.waitingFor,
@@ -2187,18 +2175,12 @@ export function desktopChats(options: DesktopChatsOptions) {
                               ? await opened.harness.snapshot(StellaAgentsDoc, opened.root.id, context)
                               : undefined;
                           if (state?.agents[run.threadId]?.origin === undefined) {
-                            agentFinished?.({ conversationId, threadId: run.threadId, attempt: run.attempt });
+                            agentRecord?.({ kind: "finished", conversationId, threadId: run.threadId, attempt: run.attempt });
                           }
                           return;
                         }
-                        if (!run.parentThreadId || !outcome || end?.waiting || !subagentEnded) return;
-                        subagentEnded({
-                          conversationId,
-                          threadId: run.threadId,
-                          parentThreadId: run.parentThreadId,
-                          attempt: run.attempt,
-                          ...outcome,
-                        });
+                        if (!run.parentThreadId || !outcome || end?.waiting || !agentRecord) return;
+                        agentRecord({ kind: "ended", conversationId, threadId: run.threadId, attempt: run.attempt, ...outcome });
                       },
                     }
                   : {}),
@@ -2239,20 +2221,16 @@ export function desktopChats(options: DesktopChatsOptions) {
                     context,
                   );
                 },
-                ...(agentReported
+                ...(agentRecord
                   ? {
-                      agentReported: (agent) => {
-                        agentReported({ conversationId, ...agent });
+                      agentReported: ({ threadId, status, report, attempt }) => {
+                        agentRecord({ kind: "reported", conversationId, threadId, attempt, status, report });
                       },
-                    }
-                  : {}),
-                ...(agentStopped
-                  ? {
-                      agentStopped: async (agent) => {
-                        if (opened && (await opened.harness.snapshot(StellaAgentsDoc, opened.root.id, context))?.agents[agent.threadId]?.origin !== undefined) {
+                      agentStopped: async ({ threadId }) => {
+                        if (opened && (await opened.harness.snapshot(StellaAgentsDoc, opened.root.id, context))?.agents[threadId]?.origin !== undefined) {
                           return;
                         }
-                        agentStopped({ conversationId, ...agent, attempt: await attempts(agent.threadId) });
+                        agentRecord({ kind: "stopped", conversationId, threadId, attempt: await attempts(threadId) });
                       },
                     }
                   : {}),
@@ -2365,11 +2343,11 @@ export function desktopChats(options: DesktopChatsOptions) {
                 ...accountRefs.map((ref) => ensureModel(ref).catch((error: unknown) => options.report(error))),
               ]).then(() => undefined);
         void modelsReady.then(() => harness.resume());
-        if (options.agentFinished && !conversationId.startsWith("local_")) {
-          const { agentFinished } = options;
+        if (options.agentRecord && !conversationId.startsWith("local_")) {
+          const { agentRecord } = options;
           void settleFinishedWaits(context)
             .then((settled) => {
-              for (const agent of settled) agentFinished({ conversationId, threadId: agent.threadId, attempt: agent.attempt });
+              for (const agent of settled) agentRecord({ kind: "finished", conversationId, threadId: agent.threadId, attempt: agent.attempt });
             })
             .catch((error: unknown) => options.report(error));
         }

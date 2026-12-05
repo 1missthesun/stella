@@ -50,7 +50,7 @@ import {
   type AgentInputSender,
   type AgentStanding,
 } from "@stella/contracts/agent-rules";
-import { helperStoppedText, helperWaker, isTeammateWaker, isUnlistedWaker, starterMessageSender, teammateWaker, unansweredTeammates, UNLISTED_WORK_WAKER } from "@stella/contracts/agent-waiting";
+import { helperStoppedText, helperWaker, isUnlistedWaker, quietEndVerdict, starterMessageSender, teammateWaker, unansweredTeammates, UNLISTED_WORK_WAKER } from "@stella/contracts/agent-waiting";
 import { AGENT_REPORT_MAX_CHARS, parseAgentReportId } from "@stella/contracts/backend/agent-reports";
 import {
   DONE_ACCEPTED_TEXT,
@@ -1573,11 +1573,6 @@ export function stellaAgents(host: StellaAgentsHost) {
             // Another input of the same run already reported this answer; if that was its finished report, this one adds nothing.
             if (agent.reported.includes(settled.answer)) return agent.finished === true ? finishedAgain() : idle();
             agent.reported.push(settled.answer);
-            const nudged = reporter.input.nudge === true || isIdleStopNudge(message);
-            const live = wakersAtEnd === undefined ? undefined : wakersAtEnd.length > 0;
-            // A teammate it messaged may answer, but owes it nothing: that possible reply wakes it, yet never stands in
-            // for the one reminder a quiet end gets (its result would otherwise reach nobody).
-            const ownLive = wakersAtEnd === undefined ? undefined : wakersAtEnd.some((waker) => !isTeammateWaker(waker));
             const said = turn as Awaited<ReturnType<typeof turnToStarter>> | undefined;
             const owes = said !== undefined && (said.tookStarter || agent.owesStarter === true);
             // Its report was in, but this run started something that wakes it (a command, monitor or schedule): that is a
@@ -1593,36 +1588,44 @@ export function stellaAgents(host: StellaAgentsHost) {
               { placed: true, except: Number(reporter.id) },
             );
             if (said && !said.sent && owes && coming) agent.owesStarter = true;
-            const quiet = said !== undefined && !said.sent && !coming && !reporter.input.fromUser;
-            const remind = quiet && !nudged && !finished && (owes || ownLive === false);
             const waitingOnYou = coming
               ? []
               : await takeWaitingOnYou(tx, agentConversationId, standingAtEnd?.elsewhereWaitingOnYou ?? [], said?.messaged ?? []);
+            // A helper waiting on its reply keeps it open: it isn't finished, and the wait is reminded again from where it is seen.
+            const owedHelpers =
+              (standingAtEnd?.elsewhereWaitingOnYou.length ?? 0) > 0 || (await helpersWaitingOnStarter(tx, agentConversationId)).length > 0;
+            const verdict = quietEndVerdict({
+              quiet: said !== undefined && !said.sent && !coming && !reporter.input.fromUser,
+              owesStarter: owes,
+              nudged: reporter.input.nudge === true || isIdleStopNudge(message),
+              backstop: reporter.input.backstop === true,
+              finished,
+              wakers: wakersAtEnd,
+              owedHelpers,
+            });
+            const remind = verdict.kind === "remind";
             if (remind || waitingOnYou.length > 0) {
               await nextTurn(tx, runtime.conversationId, {
                 threadId,
                 conversationId: reporter.input.conversationId,
                 message: [waitingOnYou.length > 0 ? helperWaitsOnYouText(waitingOnYou) : "", remind ? IDLE_STOP_NUDGE : ""].filter(Boolean).join("\n\n"),
                 wake: true,
-                ...(remind ? { nudge: true as const, after: settled.answer, ...(owes ? {} : { backstop: true as const }) } : {}),
+                ...(remind ? { nudge: true as const, after: settled.answer, ...(verdict.backstop ? { backstop: true as const } : {}) } : {}),
                 ...(waitingOnYou.length > 0 ? { owed: waitingOnYou.map((helper) => helper.threadId) } : {}),
               });
               return idle([INPUT_ON_ITS_WAY_WAKER]);
             }
-            // A helper waiting on its reply keeps it open: it isn't finished, and the wait is reminded again from where it is seen.
-            const owedHelpers =
-              (standingAtEnd?.elsewhereWaitingOnYou.length ?? 0) > 0 || (await helpersWaitingOnStarter(tx, agentConversationId)).length > 0;
-            if (quiet && nudged && !finished && !owedHelpers && reporter.input.backstop === true && live === false) {
+            if (verdict.kind === "silent-end") {
               const result = withNote(silentEndReport(said?.lastWords));
               end = { answer: result, finished: true };
               delete agent.waiting;
               agent.finished = true;
               return next(completedReport({ threadId, description, result, toParentAgent }), "completed");
             }
-            // Reminded after its starter's message, it had nothing to send, and nothing of its own is live: it is done.
-            const doneNow = quiet && nudged && !owedHelpers && reporter.input.backstop !== true && live === false;
-            if (doneNow) agent.finished = true;
-            if ((finished || doneNow) && !owedHelpers) return finishedAgain();
+            if (verdict.kind === "finished") {
+              agent.finished = true;
+              return finishedAgain();
+            }
             return idle();
           }, context);
         } finally {
@@ -4299,32 +4302,37 @@ export function stellaAgents(host: StellaAgentsHost) {
       ) {
         await markFinished(false);
       }
-      // Its report is already in and nothing from its starter came since (a teammate's note woke it): a quiet end owes nothing.
-      const finished = !tookStarter && (await harness.snapshot(StellaAgentsDoc, root.id, context))?.agents[threadId]?.finished === true;
-      // A teammate's possible reply wakes it but is owed nothing, so it doesn't stand in for the reminder.
-      const ownLive = wakers === undefined ? undefined : wakers.some((waker) => !isTeammateWaker(waker));
-      const remind = !turn.sent && !nudged && !finished && (turn.tookStarter || ownLive === false);
+      const owedHelpers =
+        (standing?.elsewhereWaitingOnYou.length ?? 0) > 0 ||
+        (await harness.commit((tx) => helpersWaitingOnStarter(tx, agent.id), context)).length > 0;
+      const verdict = quietEndVerdict({
+        quiet: !turn.sent,
+        owesStarter: turn.tookStarter,
+        nudged,
+        backstop,
+        // Its report is already in and nothing from its starter came since (a teammate's note woke it): a quiet end owes nothing.
+        finished: !tookStarter && (await harness.snapshot(StellaAgentsDoc, root.id, context))?.agents[threadId]?.finished === true,
+        wakers,
+        owedHelpers,
+      });
+      const remind = verdict.kind === "remind";
       if (remind || waitingOnYou.length > 0) {
         if (remind) {
           nudged = true;
-          backstop = !turn.tookStarter;
+          backstop = verdict.backstop;
         }
         content = [waitingOnYou.length > 0 ? helperWaitsOnYouText(waitingOnYou) : "", remind ? IDLE_STOP_NUDGE : ""].filter(Boolean).join("\n\n");
         requestId = remind ? `placed:${args.runKey}:nudge` : `placed:${args.runKey}:waiting-on-you:${retry}`;
         continue;
       }
-      const owedHelpers =
-        (standing?.elsewhereWaitingOnYou.length ?? 0) > 0 ||
-        (await harness.commit((tx) => helpersWaitingOnStarter(tx, agent.id), context)).length > 0;
-      if (!turn.sent && nudged && backstop && !finished && !owedHelpers && wakers?.length === 0) {
+      if (verdict.kind === "silent-end") {
         await markFinished(true);
         return { threadId, status: "ok", finalText: silentEndReport(turn.lastWords) };
       }
-      // Reminded after its starter's message, it had nothing to send, and nothing of its own is live: it is done.
-      const doneNow = !turn.sent && nudged && !backstop && !owedHelpers && wakers?.length === 0;
-      if (doneNow) await markFinished(true);
-      // A finished task's run that sends nothing new (its report is in) stays finished: never waiting.
-      if ((finished || doneNow) && !owedHelpers) return { threadId, status: "ok", finalText: "", finished: true };
+      if (verdict.kind === "finished") {
+        if (verdict.newly) await markFinished(true);
+        return { threadId, status: "ok", finalText: "", finished: true };
+      }
       return { threadId, status: "ok", finalText: "", waitingFor: idleWaitingFor(wakers) };
     }
   };

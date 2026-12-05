@@ -175,3 +175,49 @@ export const teammatesGoneText = (teammates: ReadonlyArray<{ threadId: string; d
     `If you still need ${one ? "its" : "their"} answer, message ${one ? "it" : "them"} again (that starts ${one ? "its" : "their"} next run). Otherwise carry on without it, or send what you have with send_message (done: true for a finished report).`,
   ].join(" ");
 };
+
+/** What a task's run knows when a turn of it ends: everything `quietEndVerdict` decides from. */
+export type QuietEndFacts = {
+  /** The turn sent its starter nothing, nothing more is on its way to it, and the user didn't write to it directly. */
+  quiet: boolean;
+  /** Its starter's message reached it and is still unanswered: a reply is owed. */
+  owesStarter: boolean;
+  /** It was already reminded once in this run. */
+  nudged: boolean;
+  /** That reminder was the backstop one: it owed its starter nothing when it got it. */
+  backstop: boolean;
+  /** Its report is already in and nothing since asks for another (a follow-up it started clears this first). */
+  finished: boolean;
+  /** What can still wake it; undefined when that could not be read. */
+  wakers: readonly string[] | undefined;
+  /** A helper it started waits on its reply. */
+  owedHelpers: boolean;
+};
+
+/**
+ * - remind: one reminder (`backstop` when it owed its starter nothing);
+ * - silent-end: reminded as a backstop, it still sent nothing and nothing can wake it: report that it ended without one;
+ * - finished: it stays finished, or is done now (reminded after its starter's message, nothing to send, nothing live);
+ * - wait: it waits for its wakers.
+ */
+export type QuietEndVerdict = { kind: "remind"; backstop: boolean } | { kind: "silent-end" } | { kind: "finished"; newly: boolean } | { kind: "wait" };
+
+/**
+ * What a turn that ended leads to, decided once for a task on its own computer, a task placed on another and a task in
+ * the cloud; each only gathers the facts and carries the verdict out.
+ * - A finished task stays finished: never waiting, never reminded.
+ * - A teammate it messaged may answer but owes it nothing, so that possible reply never stands in for the one reminder.
+ * - A helper waiting on its reply keeps it open.
+ */
+export const quietEndVerdict = (facts: QuietEndFacts): QuietEndVerdict => {
+  const live = facts.wakers === undefined ? undefined : facts.wakers.length > 0;
+  const ownLive = facts.wakers === undefined ? undefined : facts.wakers.some((waker) => !isTeammateWaker(waker));
+  if (facts.quiet && !facts.nudged && !facts.finished && (facts.owesStarter || ownLive === false)) {
+    return { kind: "remind", backstop: !facts.owesStarter };
+  }
+  if (facts.owedHelpers) return { kind: "wait" };
+  if (facts.quiet && facts.nudged && live === false) {
+    return facts.backstop && !facts.finished ? { kind: "silent-end" } : { kind: "finished", newly: !facts.finished };
+  }
+  return facts.finished ? { kind: "finished", newly: false } : { kind: "wait" };
+};

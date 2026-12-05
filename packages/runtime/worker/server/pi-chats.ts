@@ -32,6 +32,7 @@ import {
   type PlacementLocalExecutionKind,
 } from "../../kernel/runner/execution-placement-local-ownership.js";
 import type { PiReportDelivery, RunnerPublicApi } from "../../kernel/runner/types.js";
+import type { AgentRecord } from "@stella/agent/host/desktop-chats";
 import type { LocalCronJobRecord } from "@stella/contracts/scheduling";
 import { forkDelayed, sleepMs } from "../effect-runtime.js";
 import { scheduleWaker, UNLISTED_SCHEDULES_WAKER } from "@stella/contracts/agent-waiting";
@@ -272,6 +273,52 @@ const deviceAgentThreadsFor = (
 const HANDOFF_COMMAND_MAX_CHARS = 300;
 const handoffAtTokens = parseHandoffTokens(process.env.STELLA_HANDOFF_AT_TOKENS);
 
+/** The cloud record of how a task's attempt ended. */
+const computerAgentEnd = (record: AgentRecord) => {
+  switch (record.kind) {
+    case "waiting":
+      return {
+        status: "completed" as const,
+        waitingFor: record.waitingFor,
+        ...(record.wakers ? { wakers: record.wakers.map((waker) => waker.slice(0, 300)) } : {}),
+        ...(record.text.trim() ? { result: record.text.slice(0, AGENT_REPORT_MAX_CHARS) } : {}),
+      };
+    // The task had already finished, and this attempt adds nothing (no report, no wait). A backend from before this
+    // refuses `finished`, so the end is retried until it is live rather than filed as a report.
+    case "finished":
+      return { status: "completed" as const, finished: true as const };
+    case "ended":
+      return record.outcome === "completed"
+        ? { status: "completed" as const, ...(record.text ? { result: record.text.slice(0, AGENT_REPORT_MAX_CHARS) } : {}), done: true as const }
+        : record.outcome === "failed"
+          ? { status: "error" as const, error: (record.text || "The agent failed.").slice(0, 10_000) }
+          : { status: "canceled" as const, error: (record.text || AGENT_STOPPED_REASON).slice(0, 10_000) };
+    case "reported": {
+      const body = /\n(?:result|error): ([\s\S]*?)(?=\n(?:agent_state|routing|presentation): |$)/.exec(record.report)?.[1]?.trim();
+      const status = record.status === "failed" ? ("error" as const) : record.status;
+      return {
+        status,
+        ...(body ? (status === "completed" ? { result: body } : { error: body }) : {}),
+        ...(status === "completed" ? { done: true as const } : {}),
+        fallback: { conversationId: record.conversationId, report: record.report },
+      };
+    }
+    case "stopped":
+      return { status: "canceled" as const, error: AGENT_STOPPED_REASON };
+  }
+};
+
+/** This device's cloud owner generation; `patient` looks it up again (backing off) until its cloud sign-in is ready. */
+const ownerGenerationOf = async (runner: RunnerPublicApi, patient: boolean): Promise<string> => {
+  for (let tries = 0; ; tries += 1) {
+    try {
+      return await runner.cloudJournal.ownerGeneration();
+    } catch (error) {
+      if (!patient || tries >= 12) throw error;
+      await sleepMs(Math.min(2_000 * 2 ** tries, 60_000));
+    }
+  }
+};
 const chatsBySession = new WeakMap<OpenSession, Promise<DesktopChats>>();
 const loadedBySession = new WeakMap<OpenSession, DesktopChats>();
 
@@ -836,103 +883,20 @@ export const piChatsFor = (
           });
         })().catch((error) => console.warn("[pi-chat] computer thread start failed", error));
       },
-      agentWaiting: (agent) => {
-        if (agent.conversationId.startsWith("local_")) return;
+      agentRecord: (record) => {
+        if (record.conversationId.startsWith("local_")) return;
         void (async () => {
           const runner = session.runnerCell.get();
           if (!runner) return;
           await runner.computerAgents.complete({
-            agentId: agent.threadId,
-            attemptGeneration: agent.attempt,
-            ownerGeneration: await runner.cloudJournal.ownerGeneration(),
-            status: "completed",
-            waitingFor: agent.waitingFor,
-            ...(agent.wakers ? { wakers: agent.wakers.map((waker) => waker.slice(0, 300)) } : {}),
-            ...(agent.text.trim() ? { result: agent.text.slice(0, AGENT_REPORT_MAX_CHARS) } : {}),
+            agentId: record.threadId,
+            attemptGeneration: record.attempt,
+            // A finished end can be settled as a chat opens, before this device's cloud sign-in is ready.
+            ownerGeneration: await ownerGenerationOf(runner, record.kind === "finished"),
+            ...computerAgentEnd(record),
           });
-        })().catch((error) => console.warn("[pi-chat] computer thread waiting record failed", error));
-      },
-      agentFinished: (agent) => {
-        if (agent.conversationId.startsWith("local_")) return;
-        void (async () => {
-          const runner = session.runnerCell.get();
-          if (!runner) return;
-          // The task had already finished, and this attempt adds nothing (no report, no wait). A backend from
-          // before this refuses `finished`, so the end is retried until it is live rather than filed as a report.
-          // Stale waits are settled as a chat opens, which can be before this device's cloud sign-in is ready:
-          // the owner is looked up again (backing off) until it is, and the queued end then retries on its own.
-          let ownerGeneration: string | undefined;
-          for (let tries = 0; ownerGeneration === undefined; tries += 1) {
-            try {
-              ownerGeneration = await runner.cloudJournal.ownerGeneration();
-            } catch (error) {
-              if (tries >= 12) throw error;
-              await sleepMs(Math.min(2_000 * 2 ** tries, 60_000));
-            }
-          }
-          await runner.computerAgents.complete({
-            agentId: agent.threadId,
-            attemptGeneration: agent.attempt,
-            ownerGeneration,
-            status: "completed",
-            finished: true,
-          });
-        })().catch((error) => console.warn("[pi-chat] computer thread finished record failed", error));
-      },
-      subagentEnded: (agent) => {
-        if (agent.conversationId.startsWith("local_")) return;
-        void (async () => {
-          const runner = session.runnerCell.get();
-          if (!runner) return;
-          await runner.computerAgents.complete({
-            agentId: agent.threadId,
-            attemptGeneration: agent.attempt,
-            ownerGeneration: await runner.cloudJournal.ownerGeneration(),
-            ...(agent.outcome === "completed"
-              ? {
-                  status: "completed" as const,
-                  ...(agent.text ? { result: agent.text.slice(0, AGENT_REPORT_MAX_CHARS) } : {}),
-                  done: true as const,
-                }
-              : agent.outcome === "failed"
-                ? { status: "error" as const, error: (agent.text || "The agent failed.").slice(0, 10_000) }
-                : { status: "canceled" as const, error: (agent.text || AGENT_STOPPED_REASON).slice(0, 10_000) }),
-          });
-        })().catch((error) => console.warn("[pi-chat] computer thread completion failed", error));
-      },
-      agentReported: (agent) => {
-        if (agent.conversationId.startsWith("local_")) return;
-        const body = /\n(?:result|error): ([\s\S]*?)(?=\n(?:agent_state|routing|presentation): |$)/.exec(agent.report)?.[1]?.trim();
-        void (async () => {
-          const runner = session.runnerCell.get();
-          if (!runner) return;
-          const status = agent.status === "failed" ? "error" : agent.status;
-          await runner.computerAgents.complete({
-            agentId: agent.threadId,
-            attemptGeneration: agent.attempt,
-            status,
-            ownerGeneration: await runner.cloudJournal.ownerGeneration(),
-            ...(body ? (status === "completed" ? { result: body } : { error: body }) : {}),
-            ...(status === "completed" ? { done: true as const } : {}),
-            fallback: { conversationId: agent.conversationId, report: agent.report },
-          });
-        })().catch((error) => console.warn("[pi-chat] computer thread completion failed", error));
-      },
-      agentStopped: (agent) => {
-        if (agent.conversationId.startsWith("local_")) return;
-        void (async () => {
-          const runner = session.runnerCell.get();
-          if (!runner) return;
-          await runner.computerAgents.complete({
-            agentId: agent.threadId,
-            attemptGeneration: agent.attempt,
-            status: "canceled",
-            error: AGENT_STOPPED_REASON,
-            ownerGeneration: await runner.cloudJournal.ownerGeneration(),
-          });
-        })().catch((error) => console.warn("[pi-chat] computer thread stop failed", error));
-      },
-      localLog: (conversationId) =>
+        })().catch((error) => console.warn(`[pi-chat] computer thread ${record.kind} record failed`, error));
+      },      localLog: (conversationId) =>
         conversationId.startsWith("local_") ? piLocalLog(session, conversationId) : undefined,
       emit: (payload) => {
         hostBus.notify(NOTIFICATION_NAMES.PI_CHAT_EVENTS, payload);

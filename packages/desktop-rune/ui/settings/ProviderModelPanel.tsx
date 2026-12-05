@@ -1,6 +1,7 @@
 import { useViewport } from "../kit/viewport";
 import { BrandIcon, Button, ConfirmDialog, DropdownMenu, Icon, IconButton, Icons, MenuRadioItem, TextField, focusRingFor, withStroke } from "../kit";
 import { useTokens } from "../theme";
+import { useDismissLayer } from "../kit/dismiss-layer";
 import { useProviderModelPicker } from "./ProviderModelPicker.styles";
 import { useAgentModelPicker } from "./AgentModelPicker.styles";
 import { InAgentModelPicker } from "./model-picker-scope";
@@ -257,6 +258,7 @@ export function ProviderModelPanel({ value, defaultLabel, currentLabel, groups, 
             .filter((key) => key !== STELLA_PROVIDER_KEY)
         : []), [disableNonStellaProviders, tabs]);
     const [query, setQuery] = useState("");
+    const dismissLayer = useDismissLayer();
     const deferredQuery = useDeferredValue(query);
     const [expandedSearchSections, setExpandedSearchSections] = useState<Set<string>>(() => new Set());
     const [prevDeferredQuery, setPrevDeferredQuery] = useState(deferredQuery);
@@ -541,8 +543,17 @@ export function ProviderModelPanel({ value, defaultLabel, currentLabel, groups, 
     const inlineProviderActions = searchVisible && hideSelectedTitle && hideProviderLabel && tabs.length === 1;
     const renderSearchBar = () => (<row w="full" grow={1} shrink minW={0} opacity={disabled ? 0.45 : undefined}>
         <TextField id={searchInputId} icon={Icons.stella.Search} value={query} onValueChange={setQuery} onEscape={() => {
-            setQuery("");
-            onRequestSearchClose?.();
+            // The field claims Escape, so the popover or dialog around it never sees the key:
+            // a query clears first, then Escape closes the search (where it can be closed) or
+            // the overlay the picker sits in.
+            if (onRequestSearchClose) {
+                setQuery("");
+                onRequestSearchClose();
+            }
+            else if (query.length > 0)
+                setQuery("");
+            else
+                dismissLayer?.();
         }} placeholder={t("settings.modelPicker.searchPlaceholder")} label={t("settings.modelPicker.searchAriaLabel")} hideLabel readOnly={disabled} trailing={onRequestSearchClose ? (<IconButton icon={Icons.stella.X} size="sm" label={t("settings.modelPicker.closeSearch")} onPress={() => {
                 setQuery("");
                 onRequestSearchClose();

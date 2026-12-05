@@ -460,9 +460,14 @@ class MainActivity : ComponentActivity() {
     Pickers.register(this)
     Push.registerActivity(this)
     Mic.registerActivity(this)
-    window.setDecorFitsSystemWindows(false)
-    window.statusBarColor = Color.TRANSPARENT
-    window.navigationBarColor = Color.TRANSPARENT
+    // Edge to edge: the engine draws under the status and navigation bars and the cutout, and
+    // lays out by the insets below. Android 15+ does this for every app targeting it; before 15
+    // the window opts in here, and the theme (values/themes.xml) makes the bars transparent. No
+    // bar colours from code: Android 15 deprecates those calls and they do nothing there.
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+      @Suppress("DEPRECATION")
+      window.setDecorFitsSystemWindows(false)
+    }
     App.dark = isDark(resources.configuration)
     // The engine and the JS start with the process; a recreated activity finds them running.
     val firstBoot = App.boot(this, intent)

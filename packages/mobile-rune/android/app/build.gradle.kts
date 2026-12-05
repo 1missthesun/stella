@@ -27,6 +27,8 @@ val uploadStoreFile = setting("stella.upload.storeFile", "STELLA_UPLOAD_STORE_FI
 val uploadStorePassword = setting("stella.upload.storePassword", "STELLA_UPLOAD_STORE_PASSWORD")
 val uploadKeyAlias = setting("stella.upload.keyAlias", "STELLA_UPLOAD_KEY_ALIAS")
 val uploadKeyPassword = setting("stella.upload.keyPassword", "STELLA_UPLOAD_KEY_PASSWORD") ?: uploadStorePassword
+/** `-Pstella.minifyDebug=true` (build-android.sh --minify): R8 on the development build too. */
+val minifyDebug = setting("stella.minifyDebug", "STELLA_MINIFY_DEBUG") == "true"
 val releaseProblems = buildList {
   if (uploadStoreFile == null || uploadStorePassword == null || uploadKeyAlias == null) add("no upload key: set STELLA_UPLOAD_STORE_FILE, STELLA_UPLOAD_STORE_PASSWORD and STELLA_UPLOAD_KEY_ALIAS (and STELLA_UPLOAD_KEY_PASSWORD when it differs)")
   else if (!File(uploadStoreFile).isFile) add("the upload keystore $uploadStoreFile isn't there")
@@ -90,9 +92,24 @@ android {
     debug {
       isDebuggable = true
       buildConfigField("boolean", "STELLA_DEV", "true")
+      // `build-android.sh --minify`: the development app through R8 with the release rules, to
+      // prove a change to what JNI, V8 or a WebView reaches by name before a release does. Not
+      // debuggable, since R8 neither renames nor optimises a debuggable build (so no run-as:
+      // drive it with stella-rune://debug/… links and read logcat).
+      if (minifyDebug) {
+        isDebuggable = false
+        isMinifyEnabled = true
+        proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+      }
     }
     release {
-      isMinifyEnabled = false
+      // R8 shrinks, optimises and renames the app's and its libraries' code, and the resource
+      // shrinker drops what nothing uses. proguard-rules.pro keeps what the engine (JNI), V8 and
+      // WebView pages reach by name. The mapping rides in the bundle for Play's stack traces;
+      // build-android.sh keeps a copy beside the AAB.
+      isMinifyEnabled = true
+      isShrinkResources = true
+      proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
       // Never the debug key: Play refuses an update signed with anything but the upload key.
       signingConfig = signingConfigs.findByName("upload")
       buildConfigField("boolean", "STELLA_DEV", "false")

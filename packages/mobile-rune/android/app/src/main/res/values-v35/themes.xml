@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <!-- Android 15+ lays every app targeting it out edge to edge with transparent bars: no bar colours. -->
+  <style name="Theme.Stella" parent="Theme.Stella.Base" />
+</resources>

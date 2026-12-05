@@ -2,11 +2,14 @@
 # Builds Stella Rune for Android: the engine shared library (Rust, per ABI), the JS bundle (Bun)
 # and the Kotlin app (Gradle).
 #   scripts/build-android.sh [--abi x86_64|arm64-v8a|all] [--dist] [--skip-engine] [--skip-js]
-#                            [--install] [--launch] [--probe]
+#                            [--install] [--launch] [--probe] [--minify]
 #   scripts/build-android.sh --release [--version-code N] [--version-name X.Y.Z]
 # Without --release: a development APK (`com.stella.rune.dev`, debug, dev backend; --dist for the
 # prod backend and the optimised engine). --install/--launch go to the one device adb sees (ANDROID_SERIAL picks one of
-# several); --probe launches the first-light probe screen (STELLA_PHONE_UI=probe).
+# several); --probe launches the first-light probe screen (STELLA_PHONE_UI=probe). --minify runs the
+# development APK through R8 with the release's rules (app/proguard-rules.pro), to check what JNI,
+# V8 or a WebView reaches by name with the debug driver and dev sign-in still there (not debuggable,
+# so no run-as: drive it with `adb shell am start -d 'stella-rune://debug/<action>?…'`, read logcat).
 #
 # --release is the Play build: an Android App Bundle (AAB) as `com.fromyou.stella`, the listing the
 # React Native app has, with both ABIs, the `dist` engine and a fresh prod JS bundle (no skips, no
@@ -20,14 +23,15 @@
 # build, within Play's 2100000000 limit until 2099. Play keeps every code it has seen: once a
 # Rune build is uploaded, any later build of the old app needs a higher code too.
 # It then checks the bundle: package, version code, signer, and 16 KB page alignment of every
-# native library in the APKs Play would make from it.
+# native library in the APKs Play would make from it. The build is shrunk and obfuscated by R8: the
+# mapping (to retrace stack traces) is inside the bundle for Play and copied beside it.
 set -euo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
 repo="$(cd "$here/../.." && pwd)"
 source "$here/scripts/android-env.sh"
 unset RUSTUP_TOOLCHAIN
 abis=(x86_64 arm64-v8a); profile=release; skip_engine=0; skip_js=0; install=0; launch=0; ui=""
-release=0; version_code=""; version_name="1.1.0"
+release=0; version_code=""; version_name="1.1.0"; minify=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --abi) [[ "$2" == all ]] && abis=(x86_64 arm64-v8a) || abis=("$2"); shift ;;
@@ -37,6 +41,7 @@ while [[ $# -gt 0 ]]; do
     --install) install=1 ;;
     --launch) install=1; launch=1 ;;
     --probe) ui=probe ;;
+    --minify) minify=1 ;;
     --release) release=1 ;;
     --version-code) version_code="$2"; shift ;;
     --version-name) version_name="$2"; shift ;;
@@ -45,8 +50,8 @@ while [[ $# -gt 0 ]]; do
   shift
 done
 if [[ $release == 1 ]]; then
-  if [[ $skip_engine == 1 || $skip_js == 1 || $install == 1 || ${#abis[@]} != 2 ]]; then
-    echo "--release builds everything for every ABI: drop --skip-engine, --skip-js, --abi and --install" >&2; exit 2
+  if [[ $skip_engine == 1 || $skip_js == 1 || $install == 1 || $minify == 1 || ${#abis[@]} != 2 ]]; then
+    echo "--release builds everything for every ABI: drop --skip-engine, --skip-js, --abi, --install and --minify" >&2; exit 2
   fi
   if [[ -n "${STELLA_MOBILE_BACKEND:-}" ]]; then
     echo "--release always uses the prod backend: unset STELLA_MOBILE_BACKEND" >&2; exit 2
@@ -130,14 +135,17 @@ if [[ $release == 1 ]]; then
   mkdir -p "$out/out"
   aab="$out/out/stella-$version_name-$version_code.aab"
   cp "$aab_built" "$aab"
+  mapping="$here/android/app/build/outputs/mapping/release/mapping.txt"
+  [[ -s "$mapping" ]] || { echo "R8 wrote no mapping at $mapping" >&2; exit 1; }
+  cp "$mapping" "${aab%.aab}-mapping.txt"
   "$here/scripts/check-android-bundle.sh" "$aab" com.fromyou.stella "$version_code"
-  echo "built $aab ($(du -h "$aab" | cut -f1); version $version_name ($version_code))"
+  echo "built $aab ($(du -h "$aab" | cut -f1); version $version_name ($version_code)); R8 mapping ${aab%.aab}-mapping.txt"
   echo "native ABI $(sed -n 's/.*"abi":"\([^"]*\)".*/\1/p' "$out/assets/ota-base.json") (publish OTAs for this binary with --native-ref $(git -C "$here" rev-parse HEAD))"
   exit 0
 fi
 
 # Development APKs are always the debug variant (the release one needs the upload key).
-(cd "$here/android" && ./gradlew -q assembleDebug)
+(cd "$here/android" && ./gradlew -q assembleDebug -Pstella.minifyDebug=$([[ $minify == 1 ]] && echo true || echo false))
 apk="$here/android/app/build/outputs/apk/debug/app-debug.apk"
 echo "built $apk ($(du -h "$apk" | cut -f1); js $(du -h "$out/assets/app.js" | cut -f1); ota $(cat "$out/assets/ota-base.json"))"
 

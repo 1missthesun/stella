@@ -1,12 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-  <style name="Theme.Stella" parent="android:Theme.DeviceDefault.DayNight">
+  <style name="Theme.Stella.Base" parent="android:Theme.DeviceDefault.DayNight">
     <item name="android:windowNoTitle">true</item>
     <item name="android:windowActionBar">false</item>
     <item name="android:windowBackground">@android:color/black</item>
-    <item name="android:statusBarColor">@android:color/transparent</item>
-    <item name="android:navigationBarColor">@android:color/transparent</item>
     <item name="android:windowLayoutInDisplayCutoutMode">always</item>
     <item name="android:enforceNavigationBarContrast">false</item>
+  </style>
+  <!-- Android 11–14: the app draws edge to edge (MainActivity opts the window in), so the bars it
+       draws under are transparent. Android 15+ (values-v35) draws every app's bars this way. -->
+  <style name="Theme.Stella" parent="Theme.Stella.Base">
+    <item name="android:statusBarColor">@android:color/transparent</item>
+    <item name="android:navigationBarColor">@android:color/transparent</item>
   </style>
 </resources>

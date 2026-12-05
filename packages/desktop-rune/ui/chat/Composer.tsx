@@ -1,6 +1,6 @@
 import { lookMaterial, Surface, useLook } from "../looks/seams";
 import { chromeGlass, COMPOSER_GLASS_ID, composerGroupGlass } from "../shell/glass";
-import { memo, useCallback, useEffect, useId, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
+import { memo, useCallback, useEffect, useId, useMemo, useRef, useState, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
 import type { ChatContext } from "@/shared/types/desktop";
 import { useComposerModelPinned } from "@/features/chat/composer-model-pin-store";
 import { useOptimisticStop } from "@/features/chat/hooks/use-optimistic-stop";
@@ -137,6 +137,8 @@ type ComposerProps = {
   onSendVoice?: (spoken: SpokenEstimate) => VoiceSendTarget | null;
   onStop: () => void;
   isDragOver?: boolean;
+  /** Set to what takes text dropped on the chat: a paste at the caret, or a pasted-text attachment when long. */
+  dropTextRef?: MutableRefObject<((text: string) => void) | null>;
   replyPeek?: AssistantReplyPeekProps | null;
   suggestionsActive?: boolean;
 };
@@ -406,6 +408,7 @@ function ComposerImpl({
   onSendVoice,
   onStop,
   isDragOver = false,
+  dropTextRef,
   replyPeek,
   suggestionsActive = true,
 }: ComposerProps) {
@@ -604,6 +607,28 @@ function ComposerImpl({
     [setChatContext],
   );
 
+  const inputDisabled = !conversationId && !platformCapabilities.website;
+  const onDropText = useCallback(
+    (text: string) => {
+      if (inputDisabled) return;
+      if (shouldAttachPastedText(text)) attachPastedText(text, setChatContext);
+      else void rune().input.paste(inputId, text).then((r) => {
+        if (!r) return;
+        caretRef.current = r.end;
+        refreshModelMentionTrigger(r.value, r.end);
+      });
+      focusInput();
+    },
+    [focusInput, inputDisabled, inputId, refreshModelMentionTrigger, setChatContext],
+  );
+  useEffect(() => {
+    if (!dropTextRef) return;
+    dropTextRef.current = onDropText;
+    return () => {
+      if (dropTextRef.current === onDropText) dropTextRef.current = null;
+    };
+  }, [dropTextRef, onDropText]);
+
   const isExpandedRef = useRef(isExpanded);
   isExpandedRef.current = isExpanded;
   const onFieldSize = useCallback(
@@ -631,7 +656,7 @@ function ComposerImpl({
         id={inputId}
         value={message}
         placeholder={placeholder}
-        disabled={!conversationId && !platformCapabilities.website}
+        disabled={inputDisabled}
         minH={isExpanded ? FIELD_MIN_H : 28}
         minLines={isExpanded ? wrap.minLines : undefined}
         pt={isExpanded ? FIELD_PAD_TOP : 3.5}

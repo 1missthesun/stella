@@ -150,7 +150,7 @@ function eventName(prop: string): string {
 const ARGS: Record<string, (e: ElementEvent) => unknown[]> = {
   press: () => [], doublePress: (e) => [{ x: Number(e.x ?? NaN), y: Number(e.y ?? NaN) }], dismiss: () => [], ready: () => [],
   hover: (e) => [e.inside], focus: (e) => [e.focused, e.visible], focusWithin: (e) => [e.within],
-  input: (e) => [e.value], submit: (e) => [e.value], link: (e) => [e.href], dropFiles: (e) => [e.paths],
+  input: (e) => [e.value], submit: (e) => [e.value], link: (e) => [e.href], dropFiles: (e) => [e.paths], dropText: (e) => [e.text],
   dropHover: (e) => [e.over], atBottom: (e) => [e.atBottom], farFromBottom: (e) => [e.far], title: (e) => [e.title], error: (e) => [e.error],
   layout: (e) => [{ x: e.x, y: e.y, w: e.w, h: e.h }], size: (e) => [{ w: e.w, h: e.h }],
   // An image's source landed (`tellLoaded`), or a `<webview>`'s page load started or finished.
@@ -664,7 +664,7 @@ function serialize(inst: Instance, reactProps: Record<string, any>): string {
 /** Event priorities as React DOM assigns them: user actions commit before the handler returns,
  *  pointer motion and scrolling batch per task, and everything the engine reports by itself
  *  (layout, scroll position, page state) waits for the next default render. */
-const DISCRETE = new Set(["press", "doublePress", "dismiss", "input", "submit", "key", "keyRaw", "paste", "link", "linkContextMenu", "contextMenu", "dropFiles", "focus", "focusWithin", "selection"]);
+const DISCRETE = new Set(["press", "doublePress", "dismiss", "input", "submit", "key", "keyRaw", "paste", "link", "linkContextMenu", "contextMenu", "dropFiles", "dropText", "focus", "focusWithin", "selection"]);
 const CONTINUOUS = new Set(["hover", "scroll", "wheel", "pointer", "dropHover", "drag", "edgeDrag", "magnify"]);
 
 let pressKeys = false;
@@ -777,6 +777,9 @@ function callHandler(fn: (...args: unknown[]) => void, e: ElementEvent) {
       return;
     case "dropFiles":
       fn(e.paths);
+      return;
+    case "dropText":
+      fn(e.text);
       return;
     case "dropHover":
       fn(e.over);

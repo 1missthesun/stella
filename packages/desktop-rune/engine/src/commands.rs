@@ -525,6 +525,20 @@ pub fn run(st: &mut Win, tx: &mut Tx, rid: Option<u64>, v: Value) {
                     _ => tx.select_all_text(key),
                 }
             }
+            // Text dropped on a field (or the area around it) goes in as a paste: over the selection, one undo step, reported as typed.
+            "input.paste" => {
+                let Some(n) = target(&v) else { return Ok(Value::Null) };
+                if engine::read(|e| e.tree.get(n).is_some_and(|node| node.props.read_only)) {
+                    return Ok(Value::Null);
+                }
+                let window = window_node(st);
+                let state = st.inputs.get_mut(&n).ok_or("no such input")?;
+                let value = state.paste(s(&v, "text"));
+                crate::swap_view::typed(window, n, &value);
+                engine::element_event(n, "input", json!({ "value": value }), None);
+                let (a, b) = crate::view::selection16(&state.edit);
+                return Ok(json!({ "value": state.edit.text, "start": a, "end": b }));
+            }
             "input.set" | "input.select" | "input.get" => {
                 let Some(n) = target(&v) else {
                     return if cmd == "input.get" { Err("no target".into()) } else { Ok(Value::Null) };

@@ -164,7 +164,7 @@ fn send_keyed(v: serde_json::Value, key: Option<crate::to_host::Key>) {
 /// acknowledge it (input-to-photon metrics).
 /// The events whose commit carries their `seq` back (host/reconciler.ts DISCRETE).
 const ACKED_EVENTS: &[&str] = &[
-    "press", "doublePress", "dismiss", "input", "submit", "key", "keyRaw", "paste", "link", "linkContextMenu", "contextMenu", "dropFiles", "focus",
+    "press", "doublePress", "dismiss", "input", "submit", "key", "keyRaw", "paste", "link", "linkContextMenu", "contextMenu", "dropFiles", "dropText", "focus",
     "focusWithin", "selection",
 ];
 

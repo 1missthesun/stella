@@ -307,6 +307,8 @@ export function engineApi(request: <T = void>(cmd: string, args?: Record<string,
       get: (target: string) => request<{ value: string; start: number; end: number }>("input.get", { target }),
       set: (target: string, value: string, sel?: { start: number; end: number }) => request("input.set", { target, value, ...sel }),
       select: (target: string, start: number, end: number) => request("input.select", { target, start, end }),
+      /** Pastes `text` over the field's selection as one undo step, reported through its `onInput`. */
+      paste: (target: string, text: string) => request<{ value: string; start: number; end: number } | null>("input.paste", { target, text }),
     },
     media: {
       play: (target: string) => request("media.play", { target }),

@@ -501,6 +501,7 @@ pub fn handlers(mut e: El, n: u32, p: &Props, is_input: bool) -> El {
                 let paths: Vec<String> = paths.iter().map(|p| p.to_string_lossy().into_owned()).collect();
                 element_event(n, "dropFiles", json!({ "paths": paths }), Some(tx))
             }),
+            "dropText" => e.on_drop_text(move |_s: &mut Win, text: &str, tx: &mut Tx| element_event(n, "dropText", json!({ "text": text }), Some(tx))),
             "dropHover" => e.on_drop_hover(move |_s: &mut Win, over: bool, tx: &mut Tx| element_event(n, "dropHover", json!({ "over": over }), Some(tx))),
             "link" => e.on_link(move |_s: &mut Win, href: &str, tx: &mut Tx| element_event(n, "link", json!({ "href": href }), Some(tx))),
             // A right-click on a text's link run takes the press from the menus around it (as `<markdown>` does).

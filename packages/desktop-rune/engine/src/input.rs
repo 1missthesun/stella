@@ -58,6 +58,12 @@ impl InputState {
         self.sent.clear();
     }
 
+    /// Pastes `text` over the selection as one undo step and returns the value to report.
+    pub fn paste(&mut self, text: &str) -> String {
+        self.edit.paste(text);
+        self.report()
+    }
+
     /// Puts back text a hot swap took, reported as typed so the UI's echo of it changes nothing.
     pub fn restore(&mut self, v: &str) {
         self.set(v, None);

@@ -314,6 +314,16 @@ export const webEngine: Engine = {
       if (sel) f.setSelectionRange(sel.start, sel.end);
     },
     select: async (id, start, end) => { fieldOf(id)?.setSelectionRange(start, end); },
+    paste: async (id, text) => {
+      const f = fieldOf(id);
+      if (!f || f.readOnly) return null;
+      f.focus({ preventScroll: true });
+      if (!document.execCommand("insertText", false, text)) {
+        f.setRangeText(text, f.selectionStart ?? f.value.length, f.selectionEnd ?? f.value.length, "end");
+        f.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+      return { value: f.value, start: f.selectionStart ?? 0, end: f.selectionEnd ?? 0 };
+    },
   },
   media: {
     play: async (id) => { await mediaOf(id)?.play(); },

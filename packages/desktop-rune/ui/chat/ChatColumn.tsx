@@ -373,7 +373,9 @@ export const ChatColumn = memo(function ChatColumn({ conversation, composer, scr
   // The composer stack's room at the list's end glides with it (see TimelineEndClearanceContext);
   // only the fixed part stays as viewport padding.
   const endClearance = composerStackH + COMPOSER_BOTTOM + (composerGround ? COMPOSER_GROUND_RISE : -COMPOSER_OVERLAP);
-  const { isDragOver, dropHandlers } = useFileDrop({ setChatContext: composer.setChatContext });
+  const composerDropTextRef = useRef<((text: string) => void) | null>(null);
+  const onDropText = useCallback((text: string) => composerDropTextRef.current?.(text), []);
+  const { isDragOver, dropHandlers } = useFileDrop({ setChatContext: composer.setChatContext, onDropText });
 
   const replyComposerRef = useRef(composer);
   replyComposerRef.current = composer;
@@ -402,6 +404,7 @@ export const ChatColumn = memo(function ChatColumn({ conversation, composer, scr
         onSendVoice={composer.onSendVoice}
         onStop={composer.onStop}
         isDragOver={isDragOver}
+        dropTextRef={composerDropTextRef}
         replyPeek={replyPeek}
       />
     );

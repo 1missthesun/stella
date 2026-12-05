@@ -283,6 +283,8 @@ export type BoxProps = {
   onKey?: (e: KeyEvent) => void;
   onDismiss?: () => void;
   onDropFiles?: (paths: string[]) => void;
+  /** Plain text dropped from another app; on an element that also takes files, a drag carrying files drops as files. */
+  onDropText?: (text: string) => void;
   onDropHover?: (over: boolean) => void;
   onDrag?: (d: Drag) => void;
   /** A swipe from an `edgeDrag` zone: `edge` is the edge it moves away from. */

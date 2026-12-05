@@ -196,6 +196,13 @@ const GREETING_ITEM: Shown = { kind: "assistant", id: "greeting", key: "greeting
 const KEYBOARD_KEY = "ask-stella:keyboard";
 /** More than this much of the layout viewport hidden means the keyboard is up (not just a toolbar). */
 const KEYBOARD_MIN = 120;
+/** How long a tap's keyboard guess holds before the sheet follows only what the viewport reports. */
+const KEYBOARD_GUESS_MS = 1_000;
+/** A touch that moved further than this was a drag or a scroll, not a tap. */
+const TAP_SLOP = 10;
+/** iPhone, iPod, or an iPad asking for the desktop site (which reports itself as a Mac with touch). */
+const isIOS = (): boolean =>
+  /iP(hone|od|ad)/u.test(navigator.userAgent) || (/Macintosh/u.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
 
 /**
  * On a phone the chat is a full-screen sheet over an opaque backing (ask-stella.module.css), so the page
@@ -205,12 +212,13 @@ const KEYBOARD_MIN = 120;
  * - The sheet follows the visual viewport (`--ask-vv-top`, `--ask-vv-height`), at most once a frame and
  *   only when it moved.
  * - iOS Safari reports the keyboard only once it has finished sliding in, and on focus pans the whole sheet
- *   up to show the field; the sheet then snapped back when the size arrived (the jump). So the field is
- *   focused here, from the tap, while it sits far above the screen for one frame (as React Aria's
- *   usePreventScroll does): Safari finds nothing to reveal and doesn't pan. In the same moment the sheet
- *   takes the keyboard's height (the last one measured on this device, or a guess), so the composer is
- *   already above the keyboard and the real size only nudges it. On blur the sheet takes the full height
- *   again while the keyboard slides away.
+ *   up to show the field; the sheet then snapped back when the size arrived (the jump). So on iOS a plain
+ *   tap on the empty field focuses it from here while it sits far above the screen for one frame (as React
+ *   Aria's usePreventScroll does): Safari finds nothing to reveal and doesn't pan. In the same moment the
+ *   sheet takes the keyboard's height (the last one measured on this device, or a guess) for a moment, so
+ *   the composer is already above the keyboard and the real size only nudges it. On blur the sheet takes
+ *   the full height again while the keyboard slides away. A field with text keeps Safari's own tap, so the
+ *   caret lands where it was tapped.
  */
 function usePhoneSheet() {
   const panel = useRef<HTMLDivElement>(null);
@@ -223,6 +231,11 @@ function usePhoneSheet() {
     let top = -1;
     let height = -1;
     let typing = false;
+    /** Until when a tap's keyboard guess stands in for a keyboard the viewport hasn't reported yet. */
+    let guessUntil = 0;
+    let guessTimer = 0;
+    let touch: { x: number; y: number; multi: boolean } | null = null;
+    const ios = isIOS();
     let locked: { y: number; body: string; html: string } | null = null;
 
     const lock = () => {
@@ -280,9 +293,11 @@ function usePhoneSheet() {
           // Storage blocked: the guess serves next time too.
         }
       }
-      // Typing before the keyboard is reported: the guessed height. Not typing: the full height, even while
-      // the keyboard is still sliding away.
-      const nextHeight = typing ? (keyboard ? vv.height : full - keyboardGuess(full)) : keyboard ? full : vv.height;
+      if (keyboard) guessUntil = 0;
+      // Just tapped, keyboard not reported yet: the guessed height. Not typing: the full height, even while the
+      // keyboard is still sliding away. Otherwise what the viewport says.
+      const guessing = typing && !keyboard && performance.now() < guessUntil;
+      const nextHeight = keyboard ? (typing ? vv.height : full) : guessing ? full - keyboardGuess(full) : vv.height;
       write(Math.round(vv.offsetTop), Math.round(nextHeight));
     };
     const schedule = () => {
@@ -298,25 +313,40 @@ function usePhoneSheet() {
         field.style.transform = before;
       });
     };
-    // A tap that would bring the keyboard up focuses the field from here, before Safari's own focus.
+    const onTouchStart = (event: TouchEvent) => {
+      const first = event.touches[0];
+      if (event.touches.length > 1) {
+        if (touch) touch.multi = true;
+      } else if (first) touch = { x: first.clientX, y: first.clientY, multi: false };
+    };
+    // On iOS a still, one-finger tap on the empty field focuses it from here, before Safari's own focus.
     const onTouchEnd = (event: TouchEvent) => {
       const field = event.target;
-      if (!phone.matches || !isField(field) || field === document.activeElement || field.disabled) return;
+      const start = touch;
+      const end = event.changedTouches[0];
+      if (event.touches.length === 0) touch = null;
+      if (!ios || !phone.matches || !isField(field) || field === document.activeElement || field.disabled) return;
+      if (field.value || !start || start.multi || !end) return;
+      if (Math.hypot(end.clientX - start.x, end.clientY - start.y) > TAP_SLOP) return;
       event.preventDefault();
       typing = true;
+      guessUntil = performance.now() + KEYBOARD_GUESS_MS;
+      window.clearTimeout(guessTimer);
+      // If no keyboard is ever reported (a hardware keyboard), the sheet goes back to the viewport's height.
+      guessTimer = window.setTimeout(schedule, KEYBOARD_GUESS_MS + 50);
       apply();
       hideForFocus(field);
       field.focus({ preventScroll: true });
     };
     const onFocusIn = (event: FocusEvent) => {
       if (!isField(event.target)) return;
-      if (!typing && phone.matches) hideForFocus(event.target);
       typing = true;
       apply();
     };
     const onFocusOut = (event: FocusEvent) => {
       if (!isField(event.target)) return;
       typing = false;
+      guessUntil = 0;
       apply();
     };
     const clear = () => {
@@ -339,14 +369,17 @@ function usePhoneSheet() {
     sync();
     vv?.addEventListener("resize", schedule);
     vv?.addEventListener("scroll", schedule);
+    root.addEventListener("touchstart", onTouchStart, { passive: true });
     root.addEventListener("touchend", onTouchEnd, { passive: false });
     root.addEventListener("focusin", onFocusIn);
     root.addEventListener("focusout", onFocusOut);
     phone.addEventListener("change", sync);
     return () => {
       cancelAnimationFrame(frame);
+      window.clearTimeout(guessTimer);
       vv?.removeEventListener("resize", schedule);
       vv?.removeEventListener("scroll", schedule);
+      root.removeEventListener("touchstart", onTouchStart);
       root.removeEventListener("touchend", onTouchEnd);
       root.removeEventListener("focusin", onFocusIn);
       root.removeEventListener("focusout", onFocusOut);

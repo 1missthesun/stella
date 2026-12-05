@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "
 import path from "node:path";
 import { antigravityReportedOf } from "@stella/contracts/engine-model-catalog";
 import { forkTimeoutFiber } from "../cli/effect-runtime.js";
+import { antigravityCommand, isAntigravityStandIn } from "./stand-in/antigravity-cli-launch.js";
 
 /**
  * Whether this computer is signed in to Google Antigravity, as Google's CLI
@@ -66,7 +67,8 @@ export const callAntigravityAcp = async (
     const replies: AcpReply[] = [];
     let stderr = "";
     let settled = false;
-    const child = spawn(executable, antigravityAcpArgs(home), {
+    const command = antigravityCommand(executable, antigravityAcpArgs(home));
+    const child = spawn(command.command, command.args, {
       cwd: home,
       env: { ...env, ...antigravityCliEnv(home) },
       stdio: ["pipe", "pipe", "pipe"],
@@ -236,7 +238,9 @@ export const claimAntigravityRemovalNotice = (home: string, model: string): bool
 /** Where `agy` before 1.5.16, and later ones off macOS, keep a sign-in: the only trace of one made before Stella kept a record. */
 export const antigravityTokenFile = (home: string): string => path.join(home, ANTIGRAVITY_APP_DATA_DIR, "antigravity-oauth-token");
 
-export const knownAntigravitySignIn = (home: string): boolean => readRecord(home)?.signedIn ?? existsSync(antigravityTokenFile(home));
+/** In a draft copy whose AI is the stand-in, its `agy` is always signed in (it never asks Google). */
+export const knownAntigravitySignIn = (home: string): boolean =>
+  isAntigravityStandIn() || (readRecord(home)?.signedIn ?? existsSync(antigravityTokenFile(home)));
 
 export const noteAntigravitySignIn = (home: string, signedIn: boolean): void => {
   const last = readRecord(home);

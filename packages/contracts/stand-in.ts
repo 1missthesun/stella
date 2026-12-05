@@ -17,7 +17,7 @@
  * first rule whose `when` matches it (case-insensitive substring, or /regex/flags) and whose `system` (optional, same
  * form) matches the system prompt gives the reply: step N is the Nth answer since the trigger, so a step with tools is
  * followed by the next step once their results are in. Past the last step, or with no rule matching, the reply is
- * text only (`fallback`, or a line naming the trigger), which ends the turn. In text and string args,
+ * text only (`fallback`, else "Done." past a rule's steps or a line naming the trigger), which ends the turn. In text and string args,
  * {{trigger}} is the trigger and {{result}} the latest tool result's text.
  */
 
@@ -119,7 +119,8 @@ export const standInAnswer = (args: {
   const rule = index >= 0 ? rules[index]! : null;
   const step = rule?.steps[args.stepIndex];
   if (rule && step) return { step: fill(step, vars) as StandInStep, rule: index };
-  if (rule && args.stepIndex > 0) return { step: { text: "" }, rule: index };
+  // Past a rule's last step (it ended on tools): a closing line, since an empty answer reads as a failed one.
+  if (rule && args.stepIndex > 0) return { step: { text: String(fill(args.script?.fallback ?? "Done.", vars)) }, rule: index };
   const fallback = args.script?.fallback ?? `Stand-in reply: no scripted rule matched "${args.trigger.replace(/\s+/g, " ").slice(0, 120)}".`;
   return { step: { text: String(fill(fallback, vars)) }, rule: null };
 };

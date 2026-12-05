@@ -135,6 +135,7 @@ import {
   type StellaCredentialAccess,
 } from "../provider/byok.ts";
 import { effectiveContextModels } from "../provider/effective-context.ts";
+import { STAND_IN_GATEWAY_ORIGIN, standInActive, standInGatewayAccess, standInModels } from "../provider/stand-in.ts";
 import type { Api, Model } from "@earendil-works/pi-ai";
 import { isAccountProviderId } from "@stella/contracts/backend/providers";
 import { accountProviderOfRegistryId, accountRegistryId } from "../provider/account-byok-ids.ts";
@@ -887,12 +888,16 @@ export function desktopChats(options: DesktopChatsOptions) {
   };
   const elsewhere = (placement: Extract<PiChatBrainResult, { here: false }>) =>
     `Stella for this chat runs ${placement.target.mode === "cloud" ? "in the cloud" : `on ${placement.label ?? placement.target.deviceId}`} now, so this computer does not answer it.`;
-  const models = effectiveContextModels(
-    createModels(
-      options.credentials
-        ? { credentials: stellaCredentialStore(options.credentials), authContext: storeOnlyAuthContext }
-        : {},
+  // In a stand-in copy every model but the CLI engines' answers from its script (provider/stand-in.ts).
+  const models = standInModels(
+    effectiveContextModels(
+      createModels(
+        options.credentials
+          ? { credentials: stellaCredentialStore(options.credentials), authContext: storeOnlyAuthContext }
+          : {},
+      ),
     ),
+    [CLAUDE_CODE_PROVIDER_ID, ANTIGRAVITY_CLI_PROVIDER_ID],
   );
   const byok = byokModels(models, options.resolveDirectModel);
   const usageLimitPauses = new Map<string, UsageLimitPauses>();
@@ -1258,6 +1263,8 @@ export function desktopChats(options: DesktopChatsOptions) {
 
   const ensureGateway = () =>
     (gateway ??= (async () => {
+      // A stand-in copy needs no account, catalog or gateway: its models answer from its script.
+      if (standInActive()) return { access: standInGatewayAccess(), gatewayOrigin: STAND_IN_GATEWAY_ORIGIN };
       const site = options.siteAuth() ?? options.trialSite?.() ?? null;
       if (!site) {
         throw new Error(

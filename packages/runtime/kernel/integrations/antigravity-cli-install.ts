@@ -11,6 +11,7 @@ import { claudeCliCommandEnv, runCliCommand } from "./claude-cli-command.js";
 import { antigravityHomeFor, askAntigravityCli } from "./antigravity-cli-status.js";
 import { CLI_REPAIR_TIMEOUT_MS, cliRealPath, createCliKeeper, type CliInstall, type CliRepairOutcome } from "./cli-keeper.js";
 import { updateCli, type CliUpdateOutcome } from "./cli-update.js";
+import { isAntigravityStandIn, standInAntigravityLaunch } from "./stand-in/antigravity-cli-launch.js";
 
 const INSTALLER_SH = "https://antigravity.google/cli/install.sh";
 const INSTALLER_PS1 = "https://antigravity.google/cli/install.ps1";
@@ -32,7 +33,7 @@ const installDirectory = (env: NodeJS.ProcessEnv): string =>
 const installedAt = (env: NodeJS.ProcessEnv): string => path.join(installDirectory(env), PROGRAM);
 
 export const findAntigravityCli = (env: NodeJS.ProcessEnv = process.env): string | undefined =>
-  findExternalCliPath("agy", { env }) ?? undefined;
+  isAntigravityStandIn() ? standInAntigravityLaunch().executable : (findExternalCliPath("agy", { env }) ?? undefined);
 
 const olderThan = (version: string, minimum: string): boolean => {
   const left = version.split(".").map(Number);
@@ -202,7 +203,7 @@ export const antigravityCliExecutable = async (): Promise<string | undefined> =>
     () => undefined,
   );
 
-export const antigravityCliKeeper = createCliKeeper<AntigravityCliInstallMethod>({
+const realAntigravityCliKeeper = createCliKeeper<AntigravityCliInstallMethod>({
   label: "Google Antigravity",
   log: "antigravity-cli",
   stateDirectory: "antigravity-cli",
@@ -218,6 +219,22 @@ export const antigravityCliKeeper = createCliKeeper<AntigravityCliInstallMethod>
   unusable,
 });
 
+/**
+ * Google's CLI as Stella keeps it, or in a draft copy whose AI is the stand-in, the stand-in `agy`
+ * (stand-in/antigravity-cli.ts): installed, current and never repaired.
+ */
+export const antigravityCliKeeper: typeof realAntigravityCliKeeper = {
+  ...realAntigravityCliKeeper,
+  select: async (options) => (isAntigravityStandIn() ? standInAntigravityLaunch() : await realAntigravityCliKeeper.select(options)),
+  inspect: async (env) => {
+    if (!isAntigravityStandIn()) return await realAntigravityCliKeeper.inspect(env);
+    const launch = standInAntigravityLaunch();
+    return { install: { launcher: launch.executable, method: "other", executable: launch.executable }, check: { ok: true, version: launch.version } };
+  },
+  repair: async (install, options) =>
+    isAntigravityStandIn() ? { status: "skipped", reason: "The stand-in is never repaired." } : await realAntigravityCliKeeper.repair(install, options),
+};
+
 const isOn = (value: string | undefined): boolean =>
   value !== undefined && !["", "0", "false", "no", "off"].includes(value.trim().toLowerCase());
 
@@ -225,6 +242,7 @@ export const updateAntigravityCli = async (
   options: { signedIn: boolean; env?: NodeJS.ProcessEnv },
 ): Promise<CliUpdateOutcome<AntigravityCliInstallMethod>> => {
   const env = options.env ?? process.env;
+  if (isAntigravityStandIn()) return { status: "current", version: standInAntigravityLaunch().version, output: "" };
   if (!options.signedIn && (await currentInstall(env)).executable === null) return { status: "not_installed" };
   const outcome = await updateCli(antigravityCliKeeper, {
     env,

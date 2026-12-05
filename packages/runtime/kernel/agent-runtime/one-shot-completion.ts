@@ -17,6 +17,7 @@ import {
   scheduleClaudeCodeSessionCloseWhenIdle,
 } from "../integrations/claude-code-session-runtime.js";
 import { createRuntimeLogger } from "../debug.js";
+import { isStandInActive } from "@stella/contracts/stand-in";
 import type {
   RuntimeOneShotCompletionRequest,
   RuntimeOneShotCompletionResult,
@@ -99,6 +100,18 @@ export const runOneShotCompletion = async (args: {
   const userText = request.userText.trim();
   if (!userText) {
     return { text: "" };
+  }
+  // A stand-in copy: no route, key or engine; the script answers (agent/provider/stand-in.ts).
+  if (isStandInActive(process.env)) {
+    const { standInCompletion } = await import("@stella/agent/provider/stand-in");
+    const { readAssistantText } = await import("../llm-completion.js");
+    const reply = await standInCompletion({
+      label: `one-shot:${request.agentType}`,
+      ...(request.systemPrompt ? { systemPrompt: request.systemPrompt } : {}),
+      userText,
+      ...(onDelta ? { onDelta } : {}),
+    });
+    return { text: readAssistantText(reply) };
   }
 
   const explicitModel = request.model?.trim() || undefined;

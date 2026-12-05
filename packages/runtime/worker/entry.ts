@@ -1,5 +1,6 @@
 import "@stella/node-shared/shared/http-proxy.js";
 import { installLentAiFetch } from "../kernel/lent-ai.js";
+import { installStandInGuard } from "../kernel/stand-in-guard.js";
 import path from "node:path";
 import {
   getFileLogger,
@@ -42,6 +43,8 @@ import { WORKER_EXIT } from "./exit-codes.js";
 
 // A draft copy: its gateway calls go to the Stella that started it (kernel/lent-ai.ts).
 installLentAiFetch();
+// A stand-in copy: an AI call that reaches for the network fails loudly (kernel/stand-in-guard.ts).
+installStandInGuard();
 
 type ParsedArgs = {
   listenUrl: string;

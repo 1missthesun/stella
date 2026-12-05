@@ -4,11 +4,13 @@
 // account, on the engine build users run. Never touches the user's ~/.stella or account.
 //
 // Lifecycle
-//   bun scripts/session.ts start [--account signed-in|plus|pro|max|signed-out|lent] [--email <test account>] [--engine pinned|build|<path>]
+//   bun scripts/session.ts start [--account signed-in|plus|pro|max|signed-out|lent|stand-in] [--ai stand-in|real] [--stand-in <script.json>]
+//       [--email <test account>] [--engine pinned|build|<path>]
 //       [--headless] [--show] [--installed] [--first-run] [--keep-data] [--claude-login host] [--audible] [--speakers] [--default-size] [--real-desktop] [--name <run>]
 //       [--open-url <stella://…>]   start it the way the system does for a link
 //   bun scripts/session.ts restart          stop, then start again on the same data, home and account (a real app restart)
 //   bun scripts/session.ts info             the run record, health and open windows
+//   bun scripts/session.ts stand-in <script.json>   a stand-in copy's script: checked, then copied over its stand-in.json (read on every model call)
 //   bun scripts/session.ts stop [--keep-data]   stop it and delete the run folder (its logs go to the evidence folder first)
 //   bun scripts/session.ts windows-account  Windows, once per computer: make the account copies run as (one UAC approval)
 // A run lives only as long as whoever started it (its owner): a Stella task's run ends when that task is stopped or that
@@ -54,12 +56,18 @@
 // --account lent: no test account; the copy is signed out and its AI is lent by the running Stella whose agent starts it
 // (packages/contracts/lent-ai.ts; STELLA_LENT_AI_FILE in that agent's shell): its plan or Starter AI, its model keys, its
 // Claude Code and Antigravity logins, its model choices (seeded into the copy's preferences) and its backend.
+// --ai stand-in (--account stand-in): no test account and no AI at all: every model the copy calls answers from a script
+// (packages/contracts/stand-in.ts), so its turns run through its real harness and spend nothing. The copy is signed out
+// (STELLA_DRAFT_COPY=1, STELLA_DRAFT_AI=stand-in); its script is <data>/stand-in.json (`standIn` in the run record),
+// seeded with a fallback-only one, or --stand-in <file>'s; `stand-in <file>` replaces it while the copy runs.
+// --ai real: the lent AI below (--account lent), starting each engine on its provider's smallest model (the copy's
+// preference, which it can change).
 // Draft copies: run from a draft of an installed Stella (a worktree of its app, e.g. $STELLA_DRAFTS_DIR/<name>), start
-// runs the draft as a Stella of its own on lent AI (always --account lent; never --installed): STELLA_DRAFT_COPY=1 keeps
+// runs the draft as a Stella of its own on the stand-in (default) or lent AI (--ai real) (never --installed): STELLA_DRAFT_COPY=1 keeps
 // its app-source off the shared git data, which the jail hands in read-only with the installed packages, and the UI runs
 // in production mode. On Linux without bwrap it runs unjailed (warned); a bwrap that fails refuses; without pactl, muted
 // and silent. It never takes --real-desktop, and its run is d<hash>, apart from developer test-account runs (c<hash>).
-// A lent copy sets STELLA_DRAFT_COPY too (auth-service.ts refuses any session), keeps only a lent run's data
+// A lent or stand-in copy sets STELLA_DRAFT_COPY too (auth-service.ts refuses any session), keeps only such a run's data
 // (--keep-data), and when the lender's Claude Code is on its default login, its home holds your ~/.claude and ~/.claude.json.
 // --audible plays sound; test copies are muted otherwise (STELLA_RUNE_MUTE_AUDIO). On Linux every run's sound,
 // audible or not, goes to the run's own null sink (`sink` in the run record; record `<sink>.monitor`), never a real
@@ -102,6 +110,7 @@ import { chmodSync, closeSync, constants as fsConstants, cpSync, existsSync, fst
 import os from "node:os";
 import path from "node:path";
 import { LENT_AI_CREDENTIALS_PATH, LENT_AI_FILE_ENV, LENT_AI_TOKEN_HEADER, parseLentAiEndpoint } from "../../contracts/lent-ai";
+import { DRAFT_AI_ENV, DRAFT_COPY_ENV, parseStandInScript, STAND_IN_SCRIPT_PARTS } from "../../contracts/stand-in";
 import { launcherRoot, pinnedBunVersion, stellaBun } from "../host/services/stella-bun";
 import { borrowClaudeLogin, ensureSway, installedAppSharingGit, isolatedXdgEnv, realUserHome, removeBorrowedClaudeLogin } from "./isolation.mjs";
 import { carrying, descendants, installedStellaPaths, mentions, type Proc, processTable, protectedFrom, same } from "./process-table";
@@ -117,7 +126,7 @@ const has = (name: string) => args.includes(name);
 const MAC = process.platform === "darwin";
 const WIN = process.platform === "win32";
 /** One run per checkout unless named: two agents in two checkouts never share (and wipe) a run folder. A draft's run
- * (always on lent AI, never signed in) is named apart from developer test-account runs: d<hash>, not c<hash>. */
+ * (never signed in, on the stand-in or lent AI) is named apart from developer test-account runs: d<hash>, not c<hash>. */
 const defaultRunName = () => `${isDraftCheckout() ? "d" : "c"}${createHash("sha256").update(REPO).digest("hex").slice(0, 7)}`;
 /** A draft: a linked worktree of the installed Stella's own git data, where its tasks change Stella (start runs it as a
  * draft copy). A function so the run name can use it before the helpers below exist. */
@@ -147,7 +156,7 @@ type Run = {
   display?: string; slot?: string; unseen?: boolean; homeJail?: string; homeShared?: string[]; winJail?: { job: string; spec: string; account: string; granted: string[] }; runMark?: string; muted?: boolean; engine?: EngineChoice;
   /** Linux: the null sink all of the run's sound plays into, and its pactl module. */ sink?: { name: string; module: number };
   pids: Record<string, number>; /** each pid's birth (ms), so a reused id is never taken for it */ born?: Record<string, number>;
-  /** whom the run lives for (see warden()) */ owner?: Owner; account?: { email?: string; plan?: string; mode?: "lent" }; headless: boolean; startedAt: string; startArgs?: string[];
+  /** whom the run lives for (see warden()) */ owner?: Owner; account?: { email?: string; plan?: string; mode?: "lent" | "stand-in" }; /** a stand-in copy's script */ standIn?: string; headless: boolean; startedAt: string; startArgs?: string[];
 };
 
 const fail = (message: string): never => {
@@ -998,8 +1007,23 @@ const inheritedBackend = (): string | undefined => {
 /** What a lent copy takes from the lending Stella's preferences: its model, engine and reasoning choices. */
 const LENT_PREFERENCES = ["defaultModels", "modelOverrides", "reasoningEfforts", "agentRuntimeEngine", "useNativeClaudeCodeRuntime", "codexModel", "codexModelExplicit", "modelRevision", "chatGptModelGeneration", "codexReasoningEffort", "codexServiceTier", "claudeCodeModel", "claudeCodeReasoningEffort", "maxAgentConcurrency", "imageGeneration", "realtimeVoice"];
 
+/** Each provider's smallest model, which a copy on the real AI starts on (a preference it can change). */
+const SMALLEST: [RegExp, string][] = [[/^stella(?:\/.*)?$/i, "stella/light"], [/^claude-code(?:\/.*)?$/i, "claude-code/haiku"], [/^(?:chatgpt|codex|codex-cli)\//i, "chatgpt/gpt-6-luna"], [/^antigravity\//i, "antigravity/gemini-4-hydrogen"]];
+const smallestModels = (prefs: Record<string, unknown>): Record<string, unknown> => {
+  const smallest = (pick: unknown) => {
+    if (typeof pick !== "string") return pick;
+    const effort = /:(?:low|medium|high|xhigh|max)$/i.exec(pick)?.[0] ?? "";
+    return SMALLEST.find(([provider]) => provider.test(pick.slice(0, pick.length - effort.length)))?.[1] ?? pick;
+  };
+  const picks = (value: unknown) => Object.fromEntries(Object.entries((value && typeof value === "object" ? value : {}) as Record<string, unknown>).map(([key, pick]) => [key, smallest(pick)]));
+  const overrides = picks(prefs.modelOverrides);
+  // On Stella's own loop with no pick, the conversation runs on Stella's default: its smallest instead.
+  if ((prefs.agentRuntimeEngine ?? "default") === "default") for (const key of ["orchestrator", "general"]) overrides[key] ??= "stella/light";
+  return { ...prefs, modelOverrides: overrides, defaultModels: picks(prefs.defaultModels), claudeCodeModel: "haiku", codexModel: "gpt-6-luna" };
+};
+
 /**
- * --account lent (always for a draft copy): the copy is never signed in; the Stella whose agent runs this lends it its
+ * --account lent (--ai real): the copy is never signed in; the Stella whose agent runs this lends it its
  * AI (contracts/lent-ai.ts) through the endpoint file its agents' shells name in STELLA_LENT_AI_FILE, which the copy
  * reads by that same path. Its Claude Code login folder and Antigravity home are shared by their own paths too.
  */
@@ -1024,7 +1048,7 @@ const lentAi = async () => {
     : [];
   const agy = path.join(lenderDataDir, "antigravity-cli", "default");
   const lenderPrefs = (() => { try { return JSON.parse(readFileSync(path.join(lenderDataDir, "preferences.json"), "utf8")) as Record<string, unknown>; } catch { return {}; } })();
-  const preferences = Object.fromEntries(LENT_PREFERENCES.filter((key) => lenderPrefs[key] !== undefined).map((key) => [key, lenderPrefs[key]]));
+  const preferences = smallestModels(Object.fromEntries(LENT_PREFERENCES.filter((key) => lenderPrefs[key] !== undefined).map((key) => [key, lenderPrefs[key]])));
   return { file, claudeConfigDir, claudeHome, antigravityHome: existsSync(agy) ? canonicalPath(agy) : undefined, preferences, claudeAnswered: !!claude };
 };
 
@@ -1033,24 +1057,63 @@ function start() {
   return withRunLock(startRun);
 }
 
+/** A stand-in copy's first script: no rules, so every model call answers with a line naming what it answered. */
+const STARTER_STAND_IN = `${JSON.stringify({
+  about: "This copy's AI: a scripted stand-in that spends nothing (format: packages/contracts/stand-in.ts). Replace it with `session.ts stand-in <file>` or edit it here; it is read on every model call.",
+  rules: [],
+}, null, 1)}\n`;
+
+/** A stand-in script's text, once it reads as one (a rule it can't read is skipped, as in the copy). */
+const readStandInScript = (file: string): string => {
+  let text = "";
+  try { text = readFileSync(file, "utf8"); } catch (error) { fail(`${file} can't be read (${(error as Error).message}).`); }
+  const script = parseStandInScript(text);
+  if (!script) fail(`${file} isn't a stand-in script: JSON with "rules" (see packages/contracts/stand-in.ts).`);
+  if (!script!.rules.length && script!.fallback === undefined) console.error(`session: ${file} has no rules and no fallback; every reply will name its trigger.`);
+  return text;
+};
+
+/** `stand-in <file>`: the running stand-in copy's script, replaced (the copy reads it on its next model call). */
+async function standInCommand(file: string | undefined) {
+  if (!file) fail("usage: session.ts stand-in <script.json>");
+  const run = readRun();
+  if (run.account?.mode !== "stand-in" || !run.standIn) fail(`run ${runName} isn't on the stand-in AI (start it with --ai stand-in).`);
+  const text = readStandInScript(file!);
+  writeFileSync(`${run.standIn}.next`, text);
+  renameSync(`${run.standIn}.next`, run.standIn!);
+  const script = parseStandInScript(text)!;
+  console.log(JSON.stringify({ standIn: run.standIn, rules: script.rules.length, fallback: script.fallback !== undefined }));
+}
+
 async function startRun() {
   // A draft: a worktree of the installed Stella (where its tasks change Stella). It runs as a draft copy: app-source
-  // inert (STELLA_DRAFT_COPY), the shared git data and the installed packages read-only, never signed in, AI lent.
+  // inert (STELLA_DRAFT_COPY), the shared git data and the installed packages read-only, never signed in, on the stand-in AI or the lent one.
   const installedApp = installedAppSharingGit(REPO);
   const linkedWorktree = !!installedApp && canonicalPath(git("rev-parse", "--absolute-git-dir")) !== canonicalPath(git("rev-parse", "--path-format=absolute", "--git-common-dir"));
   if (installedApp && (!linkedWorktree || canonicalPath(installedApp) === canonicalPath(REPO))) fail(`INSTALLED_APP_CHECKOUT: this is the installed Stella's own checkout (${installedApp}); a test copy here would rewrite its update refs. Run from a draft (a worktree of it), the stella-v2 clone, or a separate clone.`);
   const draft = !!installedApp;
   const accountFlag = flag("--account");
-  if (draft && accountFlag !== undefined && accountFlag !== "lent") fail(`--account ${accountFlag}: a draft copy is never signed in; it uses the AI of the Stella whose task starts it (--account lent).`);
-  const accountMode = accountFlag ?? (draft ? "lent" : "pro");
-  if (!["signed-in", "plus", "pro", "max", "signed-out", "lent"].includes(accountMode)) fail(`--account takes signed-in, plus, pro, max, signed-out or lent, not ${accountMode}.`);
+  const aiFlag = flag("--ai");
+  if (aiFlag !== undefined && aiFlag !== "stand-in" && aiFlag !== "real") fail(`--ai takes stand-in or real, not ${aiFlag}.`);
+  // --ai picks the AI of a copy that is never signed in: the scripted stand-in, or the real one lent by this task's Stella.
+  const aiAccount = aiFlag === "real" ? "lent" : aiFlag;
+  if (aiAccount && accountFlag !== undefined && accountFlag !== aiAccount) fail(`--ai ${aiFlag} with --account ${accountFlag}: a copy on --ai is never signed in; leave --account out.`);
+  if (draft && accountFlag !== undefined && accountFlag !== "lent" && accountFlag !== "stand-in") fail(`--account ${accountFlag}: a draft copy is never signed in; it runs on the stand-in AI (default) or the real one of the Stella whose task starts it (--ai real).`);
+  const accountMode = aiAccount ?? accountFlag ?? (draft ? "stand-in" : "pro");
+  if (!["signed-in", "plus", "pro", "max", "signed-out", "lent", "stand-in"].includes(accountMode)) fail(`--account takes signed-in, plus, pro, max, signed-out, lent or stand-in, not ${accountMode}.`);
+  const standInMode = accountMode === "stand-in";
+  const givenScript = flag("--stand-in");
+  if (givenScript !== undefined && !standInMode) fail("--stand-in: the script is for a copy on the stand-in AI (--ai stand-in).");
+  const givenScriptText = givenScript === undefined ? undefined : readStandInScript(givenScript);
   if (draft && has("--installed")) fail("--installed: a draft copy never moves the installed Stella's git data.");
   if (draft && process.env.STELLA_VERIFY_HOME_JAIL === "0") fail("STELLA_VERIFY_HOME_JAIL=0: a draft copy always runs in the home jail where this computer has one.");
   // Nothing that lets the copy's programs start outside the jail: your session bus and runtime folder (systemd, portals).
   if (draft && has("--real-desktop")) fail("--real-desktop: a draft copy never gets your session bus or runtime folder; programs it asked them to start would run outside the home jail.");
   if (accountMode === "lent" && flag("--claude-login")) fail("--claude-login: a copy on lent AI uses the lending Stella's own Claude Code login.");
+  if (standInMode && flag("--claude-login")) fail("--claude-login: a copy on the stand-in AI holds no real login; every engine answers from its script.");
   // In a lent copy the backend is the lender's (its gateway answers only its own): the one this shell inherited from it.
-  const backendUrl = process.env.STELLA_BACKEND_URL?.trim() || (accountMode === "lent" ? inheritedBackend() : undefined);
+  // A stand-in copy calls no AI on it; signed out, it still reaches one for the rest (the inherited one, else the dev one).
+  const backendUrl = process.env.STELLA_BACKEND_URL?.trim() || (accountMode === "lent" || standInMode ? inheritedBackend() : undefined) || (standInMode ? DEV_BACKEND : undefined);
   if (draft && !backendUrl) fail("no backend address (VITE_STELLA_BACKEND_URL or STELLA_BACKEND_URL): run this from a task of the Stella whose AI the copy should use.");
   const lent = accountMode === "lent" ? await lentAi() : undefined;
   const BUN = stellaBunOrExit();
@@ -1069,7 +1132,7 @@ async function startRun() {
   const previous: Run | null = existsSync(POINTER) ? readRun() : existsSync(lastRun) ? JSON.parse(readFileSync(lastRun, "utf8")) : null;
   const keepData = has("--keep-data") && existsSync(path.join(RUN_DIR, "data"));
   // A copy on lent AI is never signed in: it keeps only a store that was a lent copy's, never a test account's session.
-  if (keepData && accountMode === "lent" && previous?.account?.mode !== "lent") fail(`--keep-data: run ${runName}'s data isn't a lent copy's (it may hold a signed-in session); start it without --keep-data, or use another --name.`);
+  if (keepData && (accountMode === "lent" || standInMode) && previous?.account?.mode !== "lent" && previous?.account?.mode !== "stand-in") fail(`--keep-data: run ${runName}'s data isn't a copy's that was never signed in (it may hold a signed-in session); start it without --keep-data, or use another --name.`);
   if (!keepData) removeRunDir();
   try { markRunDir(RUN_DIR); } catch (error) { fail((error as Error).message); }
   const sweptRuns = sweepDeadRuns(RUN_DIR);
@@ -1115,13 +1178,16 @@ async function startRun() {
     const prefs = { ...(lent?.preferences ?? {}), ...(firstRun ? {} : { onboardingCompleted: true }), ...(claudeLogin ? { agentRuntimeEngine: "claude_code_local", claudeCodeModel: "haiku" } : {}) };
     writeFileSync(path.join(dataDir, "preferences.json"), JSON.stringify(prefs));
   }
+  // The stand-in's script: the one given, else the kept one, else a fallback-only starter.
+  const standInScript = standInMode ? path.join(dataDir, ...STAND_IN_SCRIPT_PARTS) : undefined;
+  if (standInScript && (givenScriptText !== undefined || !existsSync(standInScript))) writeFileSync(standInScript, givenScriptText ?? STARTER_STAND_IN);
   const headless = has("--headless");
   const engineChoice = headless ? undefined : await resolveEngine();
   let muted = !has("--audible");
   const speakers = has("--speakers");
   if (!MAC && !WIN && !speakers && flag("--mic") === "real" && !muted) fail("--mic real with --audible needs --speakers on Linux: the run's sink would take the microphone's place.");
   if (claudeLogin) borrowClaudeLogin({ claudeConfigDir, oauthToken: process.env.STELLA_VERIFY_CLAUDE_OAUTH_TOKEN });
-  const minted = accountMode === "signed-out" || accountMode === "lent" ? null : await mint(accountMode);
+  const minted = accountMode === "signed-out" || accountMode === "lent" || standInMode ? null : await mint(accountMode);
   const ctlPort = await freePort();
 
   const env: Record<string, string> = {};
@@ -1208,8 +1274,9 @@ async function startRun() {
     ...(process.env.STELLA_WEB_URL?.trim() ? { VITE_STELLA_WEB_URL: process.env.STELLA_WEB_URL.trim() } : {}),
     ...(minted ? { STELLA_DEV_HARNESS_SESSION_TOKEN: minted.sessionToken } : {}),
   });
-  // A copy on lent AI (every draft copy) never signs in: auth-service.ts refuses a stored session and any sign-in.
-  if (lent) env.STELLA_DRAFT_COPY = "1";
+  // A copy on the stand-in or lent AI (every draft copy) never signs in: auth-service.ts refuses a stored session and any sign-in.
+  if (lent || standInMode) env[DRAFT_COPY_ENV] = "1";
+  if (lent || standInMode) env[DRAFT_AI_ENV] = standInMode ? "stand-in" : "real";
   // As installed Stella runs it.
   if (draft) env.STELLA_RUNE_UI_MODE ??= "production";
   if (lent) {
@@ -1446,8 +1513,9 @@ async function startRun() {
   }
   closeSync(log);
   const born = (() => { try { const table = processTable(); return Object.fromEntries(Object.entries(pids).map(([name, pid]) => [name, table.get(pid)?.born ?? 0])); } catch { return {}; } })();
-  const startArgs = args.filter((a, i) => !["--keep-data"].includes(a) && args[i - 1] !== "--email" && a !== "--email");
-  const run: Run = { runDir: RUN_DIR, dataDir, userDataDir, homeDir, evidenceDir, ctlPort, display, slot, unseen: unseen || undefined, homeJail: jail.status, ...(jail.shared?.length ? { homeShared: jail.shared } : {}), ...(winJail() ? { winJail: winJail() } : {}), runMark, muted, engine: engineChoice, sink, pids, born, ...(owner ? { owner } : {}), headless, account: minted ? { email: minted.email, plan: minted.plan } : lent ? { mode: "lent" } : undefined, startedAt: new Date().toISOString(), startArgs };
+  // A restart keeps the script the copy has now (`stand-in <file>` may have replaced the one given at start).
+  const startArgs = args.filter((a, i) => !["--keep-data"].includes(a) && args[i - 1] !== "--email" && a !== "--email" && args[i - 1] !== "--stand-in" && a !== "--stand-in");
+  const run: Run = { runDir: RUN_DIR, dataDir, userDataDir, homeDir, evidenceDir, ctlPort, display, slot, unseen: unseen || undefined, homeJail: jail.status, ...(jail.shared?.length ? { homeShared: jail.shared } : {}), ...(winJail() ? { winJail: winJail() } : {}), runMark, muted, engine: engineChoice, sink, pids, born, ...(owner ? { owner } : {}), headless, account: minted ? { email: minted.email, plan: minted.plan } : lent ? { mode: "lent" } : standInMode ? { mode: "stand-in" } : undefined, startedAt: new Date().toISOString(), startArgs, ...(standInScript ? { standIn: standInScript } : {}) };
   writeFileSync(POINTER, JSON.stringify(run, null, 1));
   updateGen(runMark, (gen) => ({ state: "running", pids: { ...pids }, born: { ...gen.born, ...Object.fromEntries(Object.entries(born).filter(([, b]) => b > 0)) } }));
   sinkRecorded = true;
@@ -2141,12 +2209,13 @@ const commands: Record<string, () => Promise<unknown>> = {
   type: typeText, key: () => key(positional), input: () => input(positional), eval: () => evaluate(rest.filter((a, i) => a !== "--name" && rest[i - 1] !== "--name").join(" ")),
   shot: () => shot(positional ?? path.join(readRun().evidenceDir, `shot-${Date.now()}.png`)), dir: async () => console.log(RUN_DIR),
   desktop: () => desktopCommand(positional),
+  "stand-in": () => standInCommand(positional),
   "windows-account": windowsAccount,
   warden,
 };
 const run = command ? commands[command] : undefined;
 if (!run) {
-  console.error("usage: session.ts start|restart|info|stop|elements|tap|type|key|wait|settle|input|shot|record|eval|desktop|dir|windows-account (see the header of scripts/session.ts)");
+  console.error("usage: session.ts start|restart|info|stop|stand-in|elements|tap|type|key|wait|settle|input|shot|record|eval|desktop|dir|windows-account (see the header of scripts/session.ts)");
   process.exit(2);
 }
 await run();

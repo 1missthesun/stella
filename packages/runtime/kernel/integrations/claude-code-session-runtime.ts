@@ -64,6 +64,7 @@ import {
   stellaToolNameFromClaudeCode,
 } from "@stella/contracts/claude-code-tool-names";
 import { getClaudeCodeConfig } from "../storage/local-llm-credential-access.js";
+import { isStandInActive, STAND_IN_LOG_PREFIX } from "@stella/contracts/stand-in";
 import { prepareClaudeHostLogin, CLAUDE_HOST_LOGIN_FD, type ClaudeHostLogin } from "./claude-code-host-login.js";
 import {
   claudeCliHasOption,
@@ -3746,10 +3747,24 @@ class ClaudeCodeSessionRuntime {
       refreshPendingIdleTimers(true);
       consumeStdout(false);
     });
+    const standIn = isStandInActive(process.env);
     child.stderr.on("data", (chunk) => {
       refreshPendingIdleTimers(true);
+      let text = chunk.toString("utf8");
+      if (standIn) {
+        // The stand-in CLI's answer lines (stand-in/claude-cli.ts) go to Stella's log, not into what Claude Code said.
+        text = text
+          .split(/(?<=\n)/)
+          .filter((line: string) => {
+            if (!line.startsWith(STAND_IN_LOG_PREFIX)) return true;
+            console.warn(line.trimEnd());
+            return false;
+          })
+          .join("");
+        if (!text) return;
+      }
       if (processState.stderrText.length >= MAX_STDERR_CAPTURE) return;
-      processState.stderrText += chunk.toString("utf8");
+      processState.stderrText += text;
       if (processState.stderrText.length > MAX_STDERR_CAPTURE) {
         processState.stderrText = processState.stderrText.slice(
           0,

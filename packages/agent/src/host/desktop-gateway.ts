@@ -25,6 +25,7 @@ import {
 import type { DeviceSigner } from "@stella/node-shared/home/device";
 import { fetchWithDeadline, fetchWithInactivity, REQUEST_BUDGET_MS } from "@stella/contracts/request-deadline";
 import type { StellaAgentType, StellaGatewayAccess, StellaModelSpec } from "../provider/stella.ts";
+import { standInActive, standInStellaSpecs } from "../provider/stand-in.ts";
 
 export type DesktopGatewayOptions = {
   gatewayOrigin: string;
@@ -202,6 +203,8 @@ export async function resolveStellaModels(
   alias: string,
   agentTypes: readonly StellaAgentType[],
 ): Promise<StellaModelSpec[]> {
+  // A stand-in copy's models resolve nowhere: they answer from its script (provider/stand-in.ts).
+  if (standInActive()) return standInStellaSpecs(alias, agentTypes);
   return Promise.all(
     agentTypes.map(async (agentType) => {
       const response = await fetchWithDeadline(

@@ -43,6 +43,8 @@ import {
   createAntigravityProfile,
 } from "./antigravity-profile.js";
 import { antigravityForkConfig, forkAntigravitySession, removeAntigravityFork } from "./antigravity-session-fork.js";
+import { antigravityCommand, isAntigravityStandIn } from "./stand-in/antigravity-cli-launch.js";
+import { STAND_IN_LOG_PREFIX } from "@stella/contracts/stand-in";
 
 const MCP_TOOL_PREFIX = `mcp_${ANTIGRAVITY_MCP_SERVER_NAME}_`;
 const NATIVE_PREFIX = "agy_";
@@ -569,9 +571,15 @@ export const createAntigravityCliRuntime = (config: AntigravityCliConfig) => {
     if (fork) await antigravityForkConfig(home, fork);
     const mcp = await startMcp(key, request.tools, () => current);
     const allowedTools = allowedToolsOf(request);
+    const command = antigravityCommand(launch.executable, [
+      ...antigravityAcpArgs(cliHome),
+      "--agent",
+      agent,
+      ...(request.ref.role === "worker" ? ["--dangerously-skip-permissions"] : []),
+    ]);
     const child = spawn(
-      launch.executable,
-      [...antigravityAcpArgs(cliHome), "--agent", agent, ...(request.ref.role === "worker" ? ["--dangerously-skip-permissions"] : [])],
+      command.command,
+      command.args,
       {
         cwd: request.cwd,
         env: {
@@ -656,8 +664,16 @@ export const createAntigravityCliRuntime = (config: AntigravityCliConfig) => {
       }
     });
     child.stderr?.setEncoding("utf8");
+    // The stand-in's answer lines go to Stella's log, so a run shows every reply came from it.
+    const standIn = isAntigravityStandIn();
+    let standInLines = "";
     child.stderr?.on("data", (data: string) => {
       proc.stderr = `${proc.stderr}${data}`.slice(-4_000);
+      if (!standIn) return;
+      standInLines += data;
+      const lines = standInLines.split("\n");
+      standInLines = lines.pop() ?? "";
+      for (const line of lines) if (line.startsWith(STAND_IN_LOG_PREFIX)) console.log(line);
     });
     const signInRecord = antigravitySignInRecordFile(home);
     const closeOnSignOut = () => {

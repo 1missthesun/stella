@@ -3,10 +3,17 @@
  * open closes it and opens that one (as a macOS menu bar does) instead of only closing the first.
  *
  * `anchors`: ids every mounted menu/popover/panel drops from (counted: two may share one).
- * `presses`: what pressing the control with that id does (latest handler, via a holder).
+ * `presses`: what pressing the control with that id does (latest handler, via a holder). Two
+ * registrations of one id stack: the newest answers, and when it goes the one before it is back.
  */
 export const menuAnchors = new Map<string, number>();
-export const menuTriggerPresses = new Map<string, { current: () => void }>();
+const menuTriggerPresses = new Map<string, Array<{ current: () => void }>>();
+
+/** What pressing the trigger `id` does, if a menu registered it. */
+export function menuTriggerPress(id: string): { current: () => void } | undefined {
+  const stack = menuTriggerPresses.get(id);
+  return stack?.[stack.length - 1];
+}
 
 export function addMenuAnchor(id: string): () => void {
   menuAnchors.set(id, (menuAnchors.get(id) ?? 0) + 1);
@@ -20,9 +27,13 @@ export function addMenuAnchor(id: string): () => void {
 }
 
 export function addMenuTriggerPress(id: string, holder: { current: () => void }): () => void {
-  menuTriggerPresses.set(id, holder);
+  const stack = menuTriggerPresses.get(id) ?? [];
+  stack.push(holder);
+  menuTriggerPresses.set(id, stack);
   return () => {
-    if (menuTriggerPresses.get(id) === holder) menuTriggerPresses.delete(id);
+    const at = stack.lastIndexOf(holder);
+    if (at >= 0) stack.splice(at, 1);
+    if (!stack.length && menuTriggerPresses.get(id) === stack) menuTriggerPresses.delete(id);
   };
 }
 

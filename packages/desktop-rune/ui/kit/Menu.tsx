@@ -64,11 +64,13 @@ export type DropdownMenuProps = {
   livePages?: boolean;
   /** Unified replace-morph (`morphUnified: true`): standalone single button transforms in place into the menu. */
   replace?: boolean;
+  /** The layer it draws at (a `layer` value) instead of `layer.menu`, or above the overlay it sits in. */
+  layer?: number;
   children: ReactNode;
 };
 
 /** desktop-ui's `DropdownMenu` (Radix): a trigger and an anchored, modal menu that closes on choice, Escape or outside click. Radix lays menu content left to right unless a DirectionProvider says otherwise, and desktop-ui has none. */
-export function DropdownMenu({ id, open, onOpenChange, trigger, side = "bottom", align = "start", sideOffset = 4, minW = 180, maxW, maxH, matchTriggerWidth, returnFocus, anchorTo, livePages, replace, children }: DropdownMenuProps) {
+export function DropdownMenu({ id, open, onOpenChange, trigger, side = "bottom", align = "start", sideOffset = 4, minW = 180, maxW, maxH, matchTriggerWidth, returnFocus, anchorTo, livePages, replace, layer: base, children }: DropdownMenuProps) {
   const triggerId = `${id}-trigger`;
   const onOpenChangeRef = useRef(onOpenChange);
   onOpenChangeRef.current = onOpenChange;
@@ -84,7 +86,7 @@ export function DropdownMenu({ id, open, onOpenChange, trigger, side = "bottom",
       {trigger({ id: triggerId, open, toggle })}
       {open ? (
         <MenuClose.Provider value={close}>
-          <MenuPanel id={id} triggerId={anchorTo ?? triggerId} side={side} align={align} sideOffset={sideOffset} minW={minW} maxW={maxW} maxH={maxH} matchTriggerWidth={matchTriggerWidth} returnFocus={returnFocus} livePages={livePages} replace={replace} close={close}>
+          <MenuPanel id={id} triggerId={anchorTo ?? triggerId} side={side} align={align} sideOffset={sideOffset} minW={minW} maxW={maxW} maxH={maxH} matchTriggerWidth={matchTriggerWidth} returnFocus={returnFocus} livePages={livePages} replace={replace} layer={base} close={close}>
             {children}
           </MenuPanel>
         </MenuClose.Provider>
@@ -103,10 +105,10 @@ function MenuPanel(props: MenuPanelProps) {
   );
 }
 
-function MenuPanelGlass({ id, triggerId, side, align, sideOffset, minW, maxW, maxH, matchTriggerWidth, returnFocus, livePages, replace, close, children }: MenuPanelProps) {
+function MenuPanelGlass({ id, triggerId, side, align, sideOffset, minW, maxW, maxH, matchTriggerWidth, returnFocus, livePages, replace, layer: base = layer.menu, close, children }: MenuPanelProps) {
   const t = useTokens();
   const entry = useMenuEntryFocus();
-  const raise = useOverlayRaise(layer.menu);
+  const raise = useOverlayRaise(base);
   return (
     <Surface slot="menu" as="col"
       id={`${id}-content`}
@@ -237,11 +239,12 @@ export function MenuCheckboxItem({ checked, onCheckedChange, ...rest }: ItemBase
 
 export function MenuRadioItem({ checked, onSelect, ...rest }: ItemBase & { checked: boolean; onSelect: () => void }) {
   const t = useTokens();
-  const lead = checked ? (
+  // The dot's place is kept on every row, so the labels line up whichever one is picked.
+  const lead = (
     <box w={16} h={16} center>
-      <box w={6} h={6} radius={3} fill={t.c.textBase} />
+      {checked ? <box w={6} h={6} radius={3} fill={t.c.textBase} /> : null}
     </box>
-  ) : undefined;
+  );
   return <ItemRow {...rest} role="menuitemradio" checked={checked} lead={lead} onSelect={onSelect} />;
 }
 
@@ -266,6 +269,7 @@ export type SelectProps<T extends string = string> = {
   value: T;
   onValueChange?: (value: T) => void;
   options: ReadonlyArray<SelectOption<T>>;
+  /** Leave out to let the select keep its own open state; pass it (with `onOpenChange`) to control it. */
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
   disabled?: boolean;
@@ -283,7 +287,7 @@ export type SelectProps<T extends string = string> = {
 };
 
 /** Stella's one select: boxed like a text field (8 corner, 32 tall or 28 at `sm`), the chevron at the right, opening a radio menu at least as wide as itself. */
-export function Select<T extends string = string>({ id, value, onValueChange, options, open = false, onOpenChange, disabled = false, placeholder, label, hideLabel, size = "md", w = "full", minW, maxW, radius: triggerRadius = radius.md, trigger: triggerStyle }: SelectProps<T>) {
+export function Select<T extends string = string>({ id, value, onValueChange, options, open: openProp, onOpenChange, disabled = false, placeholder, label, hideLabel, size = "md", w = "full", minW, maxW, radius: triggerRadius = radius.md, trigger: triggerStyle }: SelectProps<T>) {
   const t = useTokens();
   const c = t.c;
   const sel = derive(t, "select", (t) => ({
@@ -291,6 +295,13 @@ export function Select<T extends string = string>({ id, value, onValueChange, op
     open: mix(t.c.foreground, 9, t.c.background),
     focusRing: { width: 2, offset: 2, color: t.c.ring },
   }));
+  // Uncontrolled unless the caller passes `open`: then it owns the state and hears every change.
+  const [ownOpen, setOwnOpen] = useState(false);
+  const open = openProp ?? ownOpen;
+  const setOpen = (next: boolean) => {
+    if (openProp === undefined) setOwnOpen(next);
+    onOpenChange?.(next);
+  };
   const selected = options.find((o) => o.value === value);
   return (
     <col w={w} minW={minW} maxW={maxW} gap={4}>
@@ -302,7 +313,7 @@ export function Select<T extends string = string>({ id, value, onValueChange, op
       <DropdownMenu
         id={id}
         open={open && !disabled}
-        onOpenChange={(next) => onOpenChange?.(next)}
+        onOpenChange={setOpen}
         matchTriggerWidth
         maxW={360}
         maxH={320}
@@ -383,14 +394,16 @@ export function Popover({ id, open, onOpenChange, trigger, anchorTo, side = "bot
   const openPopover = useCallback(() => onOpenChangeRef.current(true), []);
   const toggle = useCallback(() => onOpenChangeRef.current(!openRef.current), []);
   useMenuAnchor(triggerId);
-  useMenuTriggerPress(triggerId, openPopover);
+  // A popover hung from someone else's element (`anchorTo`, no trigger of its own) only takes its
+  // place from it: presses on that element stay with whoever draws it (a dropdown, a button).
+  useMenuTriggerPress(trigger ? triggerId : undefined, trigger ? openPopover : undefined);
   return (
     <>
       {trigger?.({ id: triggerId, open, toggle })}
       {open ? (
         <MenuClose.Provider value={close}>
           <AppModeScope>
-            <PopoverGlass id={id} triggerId={triggerId} side={side} align={align} sideOffset={sideOffset} width={width} maxH={maxH} padded={padded} pad={pad} label={label} close={close}>
+            <PopoverGlass id={id} triggerId={triggerId} ownTrigger={!!trigger} side={side} align={align} sideOffset={sideOffset} width={width} maxH={maxH} padded={padded} pad={pad} label={label} close={close}>
               {children}
             </PopoverGlass>
           </AppModeScope>
@@ -400,7 +413,7 @@ export function Popover({ id, open, onOpenChange, trigger, anchorTo, side = "bot
   );
 }
 
-function PopoverGlass({ id, triggerId, side, align, sideOffset, width, maxH, padded, pad, label, close, children }: { id: string; triggerId: string; side: Side; align: Align; sideOffset: number; width?: number; maxH?: number; padded: boolean; pad?: number; label?: string; close: () => void; children: ReactNode }) {
+function PopoverGlass({ id, triggerId, ownTrigger, side, align, sideOffset, width, maxH, padded, pad, label, close, children }: { id: string; triggerId: string; ownTrigger: boolean; side: Side; align: Align; sideOffset: number; width?: number; maxH?: number; padded: boolean; pad?: number; label?: string; close: () => void; children: ReactNode }) {
   const g = menuGlass(useTokens());
   const raise = useOverlayRaise(layer.popover);
   return (
@@ -424,7 +437,8 @@ function PopoverGlass({ id, triggerId, side, align, sideOffset, width, maxH, pad
       shadows={g.shadows}
       pad={pad ?? (padded ? 12 + 1 : 1)}
     >
-      <MenuSwitchTargets self={triggerId} close={close} />
+      {/* Hung from another menu's trigger, a press on that trigger switches to its menu. */}
+      <MenuSwitchTargets self={ownTrigger ? triggerId : id} close={close} />
       <OverlayFloor.Provider value={raise}>
         <DismissLayer.Provider value={close}>{children}</DismissLayer.Provider>
       </OverlayFloor.Provider>

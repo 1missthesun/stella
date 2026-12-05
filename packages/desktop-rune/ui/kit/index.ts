@@ -4,7 +4,7 @@ export { ConfirmDialog, type ConfirmDialogProps } from "./ConfirmDialog";
 export { Checkbox, type CheckboxProps } from "./Checkbox";
 export { Notice, type NoticeAction, type NoticeProps } from "./Notice";
 export { Segmented, type SegmentedItem, type SegmentedProps, type SegmentedSize } from "./Segmented";
-export { Dialog, DialogBody, DialogCloseButton, DialogDescription, DialogHeader, DialogTitle, ImageLightbox, Scrim, type DialogProps, type DialogSize } from "./Dialog";
+export { Dialog, DialogBody, DialogCloseButton, DialogDescription, DialogHeader, DialogTitle, ImageLightbox, Lightbox, Scrim, type DialogProps, type DialogSize } from "./Dialog";
 export { DropdownMenu, MenuCheckboxItem, MenuItem, MenuLabel, MenuRadioItem, MenuSeparator, Popover, PopoverHeader, Select, menuSurface, useMenuClose, type MenuTrigger, type SelectOption } from "./Menu";
 export { type EmptyStateMotif } from "./empty-state/MotifArt";
 export { Avatar, EmptyState, Keybind, MANROPE_CH, ManualCopyField, CoveredSurface, RetainedSurface, StellaMark, Tabs, WorkingDots, useRetainedSurfaceActive, useSurfaceCovered, type EmptyStateAction, type TabItem } from "./Misc";

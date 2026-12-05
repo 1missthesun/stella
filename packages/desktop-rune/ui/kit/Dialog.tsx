@@ -1,7 +1,7 @@
 import { Surface } from "../looks/seams";
 import { useCallback, useRef, type ReactNode } from "react";
 import { fixed, font, fontSize, layer, look, radius, useTokens } from "../theme";
-import { OverlayFloor, useOverlayRaise } from "./overlay-floor";
+import { OverlayFloor, useModalRaise } from "./overlay-floor";
 import { useT } from "../i18n";
 import { IconButton } from "./Button";
 import { Icon, Icons } from "./icons";
@@ -51,7 +51,7 @@ export function Dialog({ id, open, onOpenChange, size = "md", fit = false, label
   const onOpenChangeRef = useRef(onOpenChange);
   onOpenChangeRef.current = onOpenChange;
   const close = useCallback(() => onOpenChangeRef.current(false), []);
-  const raise = useOverlayRaise(layer.dialog);
+  const raise = useModalRaise(layer.dialog, open);
   if (!open) return null;
   const s = SIZES[size];
   return (
@@ -144,7 +144,7 @@ export function ImageLightbox({ id, open, onOpenChange, src, alt, referrer }: Im
   const onOpenChangeRef = useRef(onOpenChange);
   onOpenChangeRef.current = onOpenChange;
   const close = useCallback(() => onOpenChangeRef.current(false), []);
-  const raise = useOverlayRaise(layer.lightbox);
+  const raise = useModalRaise(layer.lightbox, open);
   if (!open) return null;
   return (
     <>
@@ -190,3 +190,23 @@ export function ImageLightbox({ id, open, onOpenChange, src, alt, referrer }: Im
   );
 }
 
+export type LightboxProps = { id: string; label: string; onClose: () => void; fill?: string; children: ReactNode };
+
+/**
+ * A window-covering view above dialogs (a fullscreen table, say): Escape closes it, and the menus
+ * and popovers opened inside it draw above it.
+ */
+export function Lightbox({ id, label, onClose, fill, children }: LightboxProps) {
+  const t = useTokens();
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  const close = useCallback(() => onCloseRef.current(), []);
+  const raise = useModalRaise(layer.lightbox, true);
+  return (
+    <col id={id} role="dialog" label={label} fixed inset={0} raise={raise} fill={fill ?? t.c.background} modal={MODAL_NO_OUTSIDE} onDismiss={close}>
+      <OverlayFloor.Provider value={raise}>
+        <DismissLayer.Provider value={close}>{children}</DismissLayer.Provider>
+      </OverlayFloor.Provider>
+    </col>
+  );
+}

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { addMenuAnchor, addMenuTriggerPress, lastTriggerRects, menuTriggerPresses, switchableTriggers } from "./menu-switch-registry";
+import { addMenuAnchor, addMenuTriggerPress, lastTriggerRects, menuTriggerPress, switchableTriggers } from "./menu-switch-registry";
 
 /** Marks `id` as the element a menu, popover or panel drops from (call it whether or not it is open). */
 export function useMenuAnchor(id: string | undefined) {
@@ -138,7 +138,7 @@ export function MenuSwitchTargets({ self, close }: { self: string | readonly str
               noWindowDrag
               pressOnDown
               onPress={() => {
-                const press = menuTriggerPresses.get(r.id);
+                const press = menuTriggerPress(r.id);
                 closeRef.current();
                 press?.current();
               }}

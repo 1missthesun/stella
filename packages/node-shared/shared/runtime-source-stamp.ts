@@ -7,13 +7,23 @@ import { readdirSync, statSync } from "node:fs";
 import path from "node:path";
 
 /** Part of every stamp: bump it to make every build stale. */
-const RUNTIME_SOURCE_STAMP_FORMAT = 2;
+const RUNTIME_SOURCE_STAMP_FORMAT = 3;
 
+/**
+ * Every workspace package the worker bundles (its build graph from packages/runtime/worker/entry.ts);
+ * installed packages count through bun.lock. A package the worker starts importing goes here too.
+ */
 const STAMP_ROOTS = [
   "packages/runtime",
   "packages/agent",
   "packages/contracts",
   "packages/node-shared",
+  "packages/mcp-server",
+  "packages/provider-anthropic",
+  "packages/provider-google-genai",
+  "packages/provider-http",
+  "packages/provider-openai",
+  "packages/views",
 ];
 
 const STAMP_EXTRA_FILES = [

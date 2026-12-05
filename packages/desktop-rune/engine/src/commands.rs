@@ -246,6 +246,9 @@ pub fn quit(code: i32) {
         let _ = c.kill();
         let _ = c.wait();
         crate::release_shared_exe_hold(pid);
+        if code == 0 {
+            crate::release_shared_exe_try();
+        }
     }
     std::process::exit(code);
 }

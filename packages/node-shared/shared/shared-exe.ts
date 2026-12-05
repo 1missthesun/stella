@@ -123,6 +123,23 @@ export const hostPartCurrent = (stellaRoot: string, build: { host?: RuntimeAotHo
 
 const HELD = /^\.held-(worker-[0-9a-f]{16}(?:\.exe)?)-(\d+)$/;
 
+/** Whether the engine that wrote a `.host-try-` marker (its pid) still runs; unreadable counts as running. */
+const engineLives = (marker: string): boolean => {
+  let pid: number;
+  try {
+    pid = Number(readFileSync(marker, "utf8").trim());
+  } catch {
+    return true;
+  }
+  if (!Number.isInteger(pid) || pid <= 0) return true;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
+};
+
 /**
  * Whether process `pid` runs `file`, by its image (a crashed host's pid may be reused): Linux reads
  * /proc, macOS and Windows ask `ps` and `tasklist` (markers are few and read only by builds and
@@ -172,10 +189,12 @@ export const heldRuntimeAotExecutables = (dir: string): Set<string> => {
   }
   for (const name of names) {
     // An engine is starting a host from it (engine/src/main.rs `shared_exe`): the host's own hold
-    // comes once it runs. A marker a host never cleared turns into `failed-host-` at the next start.
+    // comes once it runs. The marker holds the file only while that engine (its pid, the marker's
+    // text) lives: one a dead engine left turns into `failed-host-` at the next start from that
+    // file, and goes with the file when a newer build replaced it first (build-worker-aot.mjs `prune`).
     const trying = /^\.host-try-(worker-[0-9a-f]{16})$/.exec(name);
     if (trying) {
-      held.add(trying[1]!).add(`${trying[1]}.exe`);
+      if (engineLives(path.join(dir, name))) held.add(trying[1]!).add(`${trying[1]}.exe`);
       continue;
     }
     const match = HELD.exec(name);

@@ -57,6 +57,7 @@ const repoRoot = path.resolve(import.meta.dirname, "..", "..", "..");
 const outDir = runtimeAotDir(repoRoot);
 const lockPath = path.join(outDir, ".build.lock");
 const LOCK_STALE_MS = 15 * 60_000;
+const LOCK_UNREAD_GRACE_MS = 10_000;
 const COMPILE_TIMEOUT_MS = 12 * 60_000;
 const SOURCE_FILE = /\.(?:[cm]?[jt]sx?)$/;
 
@@ -152,7 +153,9 @@ const takeLock = () => {
         // Half-written or unreadable: judge it by age.
       }
       const age = Date.now() - (holder?.at ?? statSync(lockPath).mtimeMs);
-      if (holder?.pid && pidAlive(holder.pid) && age < LOCK_STALE_MS) return false;
+      // No pid yet is a lock its owner is still writing (or one a crash left half-written): busy
+      // for a short grace, so a contender never takes a lock its owner holds.
+      if (holder?.pid ? pidAlive(holder.pid) && age < LOCK_STALE_MS : age < LOCK_UNREAD_GRACE_MS) return false;
       rmSync(lockPath, { force: true });
     }
   }
@@ -358,6 +361,8 @@ const prune = (currentFile) => {
       (name.startsWith(".build-") && !name.endsWith(`-${process.pid}`)) ||
       // A stale mark goes with its executable: every file but the current one and the held ones goes here.
       (name.startsWith(".host-stale-") && !isKept(name.slice(".host-stale-".length))) ||
+      // So does a start marker a dead engine left on a file a newer build replaced.
+      (name.startsWith(".host-try-") && !isKept(name.slice(".host-try-".length))) ||
       (name.startsWith("failed-hostpart-")
         ? ageMs(name) > 7 * 24 * 3600_000
         : name.startsWith("failed-") && !currentFile.includes(name.slice("failed-".length)));
@@ -486,7 +491,12 @@ export const buildRuntimeWorkerAot = async ({ force = false, log = () => {}, bun
       return { built: false, reason: "failed" };
     }
     log(`first launch ${warmup.ms}ms`);
-    // Boot bundles replaced while building are simply not what the host boots from next.
+    // Boot bundles replaced while building (a UI or host save, a new boot file): this host part is
+    // already not what the host boots from. Publish nothing; the host asks again for the new ones.
+    const bootNow = hostFiles ? currentHostBootFiles(repoRoot) : null;
+    if (hostFiles && (!bootNow || JSON.stringify(Object.entries(bootNow).sort()) !== JSON.stringify(Object.entries(hostFiles).sort()))) {
+      return { built: false, reason: "boot-bundles-changed-during-build" };
+    }
     writeAtomic(
       path.join(outDir, "current.json"),
       `${JSON.stringify(

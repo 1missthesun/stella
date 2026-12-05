@@ -265,6 +265,11 @@ fn shared_exe(root: &str) -> Option<std::path::PathBuf> {
     if std::env::var_os("STELLA_RUNE_HOST_EXE").is_some_and(|v| v == "0") {
         return None;
     }
+    // Windows keeps the host on Bun unless asked (build-worker-aot.mjs): a host part an opted-in run
+    // built stays unused once the opt-in is gone.
+    if cfg!(windows) && !std::env::var_os("STELLA_AOT_HOST").is_some_and(|v| v == "1") {
+        return None;
+    }
     let dir = std::path::Path::new(root).join("../desktop/dist/runtime-aot");
     let record: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(dir.join("current.json")).ok()?).ok()?;
     let file = record.get("file")?.as_str()?;
@@ -390,6 +395,22 @@ pub fn release_shared_exe_hold(pid: u32) {
     if let Some(exe) = HOST_EXE.get() {
         if let (Some(dir), Some(name)) = (exe.parent(), exe.file_name()) {
             let _ = std::fs::remove_file(dir.join(format!(".held-{}-{pid}", name.to_string_lossy())));
+        }
+    }
+}
+
+/// A clean quit before the host rendered (a second launch that handed its request to the running
+/// Stella, whose host quits at once and is ended here before its exit handler runs) is no failed
+/// start: this engine's start marker (`.host-try-<file>`, holding its pid) goes, so the next start
+/// doesn't take the file for one that never starts.
+pub fn release_shared_exe_try() {
+    if let Some(exe) = HOST_EXE.get() {
+        let plain = exe.file_name().map(|n| n.to_string_lossy().trim_end_matches(".exe").to_owned()).unwrap_or_default();
+        if let Some(dir) = exe.parent() {
+            let marker = dir.join(format!(".host-try-{plain}"));
+            if std::fs::read_to_string(&marker).is_ok_and(|pid| pid.trim() == std::process::id().to_string()) {
+                let _ = std::fs::remove_file(marker);
+            }
         }
     }
 }

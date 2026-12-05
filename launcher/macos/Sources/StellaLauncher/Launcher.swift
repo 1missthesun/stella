@@ -999,7 +999,9 @@ final class Launcher {
             }
             setup.flush()
             hydrationLock.lock()
-            if failure == nil, let owed = knownGoodOwed { markKnownGood(owed) }
+            // Also when only the packages failed: the checkout is in place and signed by then (a
+            // hydration that fails before signing takes its .git away again).
+            if let owed = knownGoodOwed { markKnownGood(owed) }
             knownGoodOwed = nil
             hydrationFinished = true
             hydrationLock.unlock()
@@ -1394,7 +1396,7 @@ final class Launcher {
     private func supervise(electronApp: URL) -> Outcome {
         guard signer != nil else { return .failed("The launcher is not set up.", []) }
         // A first install's app bundle has no checkout yet (bundleStage).
-        let spawnedHead = (try? git?.run(["rev-parse", "HEAD"], cwd: paths.app)) ?? ""
+        let spawnedHead = bundleStage ? "" : (try? git?.run(["rev-parse", "HEAD"], cwd: paths.app)) ?? ""
         // Its commit, marked known-good once it has run stable.
         let spawnedBundle = bundleStage ? state.current.bundleCommit : nil
         if setup.active(.install) {

@@ -1538,6 +1538,20 @@ int sk_return_to_known_good(const SkHost *h, int automatic) {
             /* Back to that commit itself, not a new one with its tree: later updates then arrive as
              * they would have, with nothing of the version that broke reverted inside them.
              * SK_RETURNED_FROM_REF keeps what was left, so a failed start doesn't take it again. */
+            /* A version gone back from before, that this one doesn't hold (an Undo, then another change
+             * undone too), stays reachable under its own name. */
+            {
+                char *before = NULL, *kept_ref;
+                if (sk_ref_commit(h, SK_RETURNED_FROM_REF, &before) == 0 && before && strcmp(before, head) != 0 &&
+                    sk_is_ancestor(h, before, head) == 0) {
+                    kept_ref = sk_fmt("%s-%s", SK_RETURNED_FROM_REF, before);
+                    if ((made = SK_GIT(h, "update-ref", kept_ref, before))) sk_logf(h, "recovery: kept %.12s under %s", before, kept_ref);
+                    free(made);
+                    made = NULL;
+                    free(kept_ref);
+                }
+                free(before);
+            }
             if (!(made = SK_GIT(h, "update-ref", SK_RETURNED_FROM_REF, head))) goto out;
             free(made);
             made = NULL;

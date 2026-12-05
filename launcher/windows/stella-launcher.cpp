@@ -8128,7 +8128,6 @@ static bool markBundleKnownGood(const string &commit) {
 
 static void hydrateMain() {
     ULONGLONG started = GetTickCount64();
-    bool hydrated = false;
     // Behind the open window: never ahead of it for the CPU.
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
     tChildPriority = BELOW_NORMAL_PRIORITY_CLASS;
@@ -8141,7 +8140,6 @@ static void hydrateMain() {
             gHydrateStep = "done";
         }
         hydrationWrite("done");
-        hydrated = true;
         LOG("hydrate: done in %.1fs", (GetTickCount64() - started) / 1000.0);
         setupEnd(SetupHydrate, "done");
     } catch (const LauncherError &e) {
@@ -8161,7 +8159,9 @@ static void hydrateMain() {
     }
     setupCountsFlush();
     std::lock_guard<std::mutex> lock(gKnownGoodOwedLock);
-    if (hydrated && !gKnownGoodOwed.empty()) markKnownGood(gKnownGoodOwed);
+    // Also when only the packages failed: the checkout is in place and signed by then (a hydration
+    // that fails before signing takes its .git away again).
+    if (!gKnownGoodOwed.empty()) markKnownGood(gKnownGoodOwed);
     gKnownGoodOwed.clear();
     gHydrateFinished = true;
 }

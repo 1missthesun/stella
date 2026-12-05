@@ -7721,7 +7721,9 @@ static void *hydrate_main(void *arg) {
     }
     setup_counts_flush();
     pthread_mutex_lock(&g_known_good_owed_lock);
-    if (g_known_good_owed && rc == 0) mark_known_good(g_known_good_owed);
+    /* Also when only the packages failed: the checkout is in place and signed by then (a hydration
+     * that fails before signing takes its .git away again). */
+    if (g_known_good_owed) mark_known_good(g_known_good_owed);
     free(g_known_good_owed);
     g_known_good_owed = NULL;
     g_hydrate_finished = 1;

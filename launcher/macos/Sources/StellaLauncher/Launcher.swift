@@ -1395,7 +1395,24 @@ final class Launcher {
         case failed(String, [String])
     }
 
+    /// A start that isn't a first install's is the `start` stage until Stella is ready (launcher/common/setup_report.h):
+    /// one that ends before is counted, unless it ended as meant (an update's restart, a launch Stella handed on).
     private func supervise(electronApp: URL) -> Outcome {
+        let ended = superviseRun(electronApp: electronApp)
+        if setup.active(.start) {
+            switch ended {
+            case .quit, .relaunch, .crashed:
+                setup.end(.start, nil)
+            case .quitBeforeReady:
+                setup.end(.start, "failed", failure: "Stella quit before it finished starting.", startup: setupStartup)
+            case let .failed(reason, _):
+                setup.end(.start, "failed", failure: reason, startup: setupStartup)
+            }
+        }
+        return ended
+    }
+
+    private func superviseRun(electronApp: URL) -> Outcome {
         guard signer != nil else { return .failed("The launcher is not set up.", []) }
         // A first install's app bundle has no checkout yet (bundleStage).
         let spawnedHead = bundleStage ? "" : (try? git?.run(["rev-parse", "HEAD"], cwd: paths.app)) ?? ""
@@ -1416,6 +1433,9 @@ final class Launcher {
             setupStartup = SetupStartup(appRelease: nil, engineVersion: engine?.version)
         }
         setupStartup?.head = spawnedHead
+        let countsStart = !setup.active(.install)
+        let startVersion = SetupReport.startVersion(commit: spawnedHead.isEmpty ? spawnedBundle ?? "" : spawnedHead,
+                                                    engine: engine?.version)
         let child = engine == nil ? "Electron" : "stella-engine"
         let process: ElectronProcess
         do {
@@ -1442,9 +1462,14 @@ final class Launcher {
             }
         } catch {
             setupStartup?.termination = "spawn-failed"
+            if countsStart { setup.beginStart(version: startVersion) }
             return .failed("Stella could not be started: \(error)", [])
         }
         setupStartup?.spawned()
+        if countsStart {
+            setup.beginStart(version: startVersion)
+            process.after(SetupReport.startTouchSeconds, "start-touch")
+        }
         current = process
         defer {
             current = nil
@@ -1471,7 +1496,10 @@ final class Launcher {
                 switch message["op"] as? String {
                 case "startup":
                     if readyAt == nil, pending == nil, announcedExit == nil {
+                        let was = setupStartup?.phase
                         setupStartup?.advance(message["phase"] as? String)
+                        // How far a start got, for one whose launcher is stopped meanwhile.
+                        if setupStartup?.phase != was { setup.touch(.start) }
                     }
                 case "ready":
                     guard readyAt == nil else { break }
@@ -1490,6 +1518,7 @@ final class Launcher {
                         setup.end(.install, "done")
                         setup.flushLater()
                     }
+                    setup.startReady(version: startVersion)
                     if bundleStage { startHydration() }
                     hold.hide(after: 0.25)
                     ui.update(show: .hide) {
@@ -1537,6 +1566,11 @@ final class Launcher {
                 }
             case let .timer(name):
                 switch name {
+                case "start-touch" where readyAt == nil:
+                    // A waiting start's stage file says every few seconds that it still waits, so one whose
+                    // launcher is stopped meanwhile is counted with about how long it waited.
+                    setup.touch(.start)
+                    process.after(SetupReport.startTouchSeconds, "start-touch")
                 case "ready-timeout" where readyAt == nil && pending == nil:
                     log("supervisor: no ready within \(Int(options.readyTimeout))s")
                     setupStartup?.termination = "timeout"
@@ -1599,6 +1633,13 @@ final class Launcher {
                 if shutdownRequested {
                     if !(announcedExit == 0 || (announcedExit == nil && signal == 0 && code == 0)) {
                         log("supervisor: \(child) didn't quit cleanly when shut down (\(detail)); quitting anyway")
+                    }
+                    if setup.active(.start) {
+                        // Shut down before it was ready: abandoned, with how its exit went.
+                        if announcedExit != nil { setupStartup?.advance("host-connected") }
+                        setupStartup?.termination = SetupStartup.exitBucket(code: announcedExit ?? (signal == 0 ? code : -1),
+                                                                             signal: announcedExit != nil ? 0 : signal)
+                        setup.end(.start, "abandoned", startup: setupStartup)
                     }
                     return .quit
                 }

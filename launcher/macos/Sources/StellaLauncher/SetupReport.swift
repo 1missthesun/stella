@@ -92,7 +92,7 @@ struct SetupStartup {
 /// and Windows launchers do the same (launcher/common/setup_report.h has the shared names).
 final class SetupReport {
     enum Stage: String, CaseIterable {
-        case install, hydrate
+        case install, hydrate, start
     }
 
     private struct Run {
@@ -135,7 +135,9 @@ final class SetupReport {
         self.selfHosted = selfHosted
     }
 
-    static let steps: Set<String> = ["bootstrap", "bundle", "bun", "engine", "git", "source", "sign", "packages", "start"]
+    static let steps: Set<String> = [
+        "bootstrap", "bundle", "bun", "engine", "git", "source", "sign", "packages", "start", "after_update", "ordinary",
+    ]
     static func stepName(_ step: String?) -> String { step.flatMap { steps.contains($0) ? $0 : nil } ?? "other" }
 
     /// A class for a failure's message: SETUP_FAILURE_CAUSES, as setup_failure_cause in C.
@@ -476,7 +478,10 @@ final class SetupReport {
         flushLater()
     }
 
-    private static func isStarted(_ line: String) -> Bool { line.contains("\"outcome\":\"started\"") }
+    /// An install's `started` or a `start` stage's count: older workers refuse both, so they go in batches of their own.
+    private static func isStarted(_ line: String) -> Bool {
+        line.contains("\"outcome\":\"started\"") || line.contains("\"stage\":\"start\"")
+    }
 
     /// The step the running stage is on: hydration's own steps run in the install stage for an
     /// Electron first install, which hydrates before the window.
@@ -497,24 +502,66 @@ final class SetupReport {
     }
 
     /// failure: the error's message for "failed". The ending goes in the queue under the id the stage file
-    /// names, and the stage file goes, under the queue's lock.
-    func end(_ stage: Stage, _ outcome: String, failure: String? = nil, startup: SetupStartup? = nil) {
+    /// names, and the stage file goes, under the queue's lock. outcome nil: the stage ends without a count
+    /// (a start that reached ready, or ended as meant).
+    func end(_ stage: Stage, _ outcome: String?, failure: String? = nil, startup: SetupStartup? = nil) {
         lock.lock()
         guard let run = runs.removeValue(forKey: stage) else {
             lock.unlock()
             return
         }
         if stage == .install && outcome == "failed" { installFailed = true }
-        let line = !countsState.noted ? nil : countLine(run.eventId, stage.rawValue, outcome,
-                                                         step: outcome == "done" ? nil : run.step,
+        let line = !countsState.noted ? nil : outcome.map { outcome in countLine(run.eventId, stage.rawValue, outcome,
+                                                         step: outcome == "done" && stage != .start ? nil : run.step,
                                                          cause: outcome == "failed" ? Self.cause(failure ?? "") : nil,
-                                                         ms: Self.nowMs() - run.startedMs, startup: startup)
+                                                         ms: Self.nowMs() - run.startedMs, startup: startup) }
         withQueueLock {
             if let line { addLocked(line, gen: run.gen) }
             Self.writeDurable(stageFile(stage).path, "")
         }
         lock.unlock()
         flushLater()
+    }
+
+    /// The running stage's file again, with now as its last sign of life.
+    func touch(_ stage: Stage) {
+        lock.lock()
+        defer { lock.unlock() }
+        if let run = runs[stage] { save(stage, run) }
+    }
+
+    // ---- A start that doesn't reach the window (launcher/common/setup_report.h has the rules) ----
+
+    static let startTouchSeconds: TimeInterval = 5
+    private var startReadyFile: URL { root.appendingPathComponent("start-ready") }
+
+    /// The version a start runs: its commit (or app bundle's) and its engine.
+    static func startVersion(commit: String, engine: String?) -> String {
+        "\(commit.prefix(80)) \((engine ?? "electron").prefix(40))"
+    }
+
+    /// The start's kind (SETUP_START_KINDS); nil when no start has reached ready since start-ready was kept.
+    private func startKind(_ version: String) -> String? {
+        guard let text = try? String(contentsOf: startReadyFile, encoding: .utf8) else { return nil }
+        let ready = text.trimmingCharacters(in: .newlines)
+        if ready.isEmpty { return nil }
+        return ready == version ? "ordinary" : "after_update"
+    }
+
+    func beginStart(version: String) { begin(.start, step: startKind(version) ?? "other") }
+
+    /// Stella is ready: the start ends (counted only as the first start of a version after an update), and its
+    /// version is the one the next start compares with.
+    func startReady(version: String) {
+        lock.lock()
+        let afterUpdate = runs[.start]?.step == "after_update"
+        lock.unlock()
+        end(.start, afterUpdate ? "done" : nil)
+        if startKind(version) != "ordinary" {
+            do { try (version + "\n").write(to: startReadyFile, atomically: true, encoding: .utf8) } catch {
+                log("counts: could not save which version reached ready")
+            }
+        }
     }
 
     /// At start: a stage file left by an earlier launcher is a stage it never finished, unless its ending
@@ -687,12 +734,15 @@ final class SetupReport {
     private func countLine(_ eventId: String, _ stage: String, _ outcome: String, step: String?, cause: String?, ms: Int64,
                            startup: SetupStartup? = nil, attempt: Int? = nil) -> String {
         let seconds = min(max((ms + 500) / 1000, 0), 7 * 24 * 3600)
+        // A start whose kind isn't known goes without one.
+        let step = stage == Stage.start.rawValue && step == "other" ? nil : step
         var event = "{\"type\":\"setup_outcome\",\"stage\":\"\(stage)\",\"outcome\":\"\(outcome)\""
         if let step { event += ",\"step\":\"\(step)\"" }
         if let cause { event += ",\"cause\":\"\(cause)\"" }
         event += ",\"seconds\":\(seconds)"
         if let attempt { event += ",\"attempt\":\(attempt)" }
         if stage == "install", outcome == "failed" { event += SetupStartup.json(startup) }
+        if stage == Stage.start.rawValue, outcome != "done", let startup { event += SetupStartup.json(startup) }
         event += "}"
         log("counts: setup \(stage) \(outcome)\(step.map { " at \($0)" } ?? "")\(cause.map { " \($0)" } ?? "") after \(seconds)s\(attempt.map { " (attempt \($0))" } ?? "")")
         return "{\"eventId\":\"\(eventId)\",\"occurredAtMs\":\(Self.nowMs()),\"event\":\(event)}"

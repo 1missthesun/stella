@@ -5198,7 +5198,7 @@ static void handle_sign(Electron *e, const mj_value *msg, int ahead) {
 static void hydrate_start(void);
 static int hydration_running(void);
 static void mark_bundle_known_good(const char *commit);
-enum { SETUP_INSTALL, SETUP_HYDRATE, SETUP_STAGES };
+enum { SETUP_INSTALL, SETUP_HYDRATE, SETUP_START, SETUP_STAGES };
 static int g_install_failed;
 static SetupStartup g_setup_startup;
 /* Provenance only for a bundle this run took from the default published channel. */
@@ -5207,6 +5207,10 @@ static int setup_active(int stage);
 static void setup_end(int stage, const char *outcome, const char *failure);
 static void setup_counts_flush_later(void);
 static int quit_during_setup_test(void);
+static void setup_start_begin(const char *version);
+static void setup_start_ready(const char *version);
+static void setup_start_unready(const Outcome *result, int shutdown_requested);
+static void setup_stage_touch(int stage);
 
 static Outcome supervise(const char *electron_bin) {
     Outcome result;
@@ -5221,6 +5225,10 @@ static Outcome supervise(const char *electron_bin) {
     /* Someone shut Stella down (the window's Shut down, or a quit signal to this launcher): that
      * ends the run however the exit goes, never a crash, a failed start or a rollback. */
     int shutdown_requested = 0;
+    /* Any start that isn't a first install's is the `start` stage until Stella is ready. */
+    int counts_start;
+    char start_version[SETUP_START_VERSION_MAX];
+    double start_touched = 0;
 
     memset(&result, 0, sizeof(result));
     const char *child = g_engine_bin && !strcmp(electron_bin, g_engine_bin) ? "stella-engine" : "Electron";
@@ -5247,17 +5255,26 @@ static Outcome supervise(const char *electron_bin) {
         setup_startup_begin(&g_setup_startup, NULL, rune ? (g_engine_version ? g_engine_version : "other") : NULL);
     }
     setup_startup_head(&g_setup_startup, spawned_head);
+    counts_start = !setup_active(SETUP_INSTALL);
+    setup_start_version(start_version, *spawned_head ? spawned_head : spawned_bundle ? spawned_bundle : "",
+                        g_engine_bin && !strcmp(electron_bin, g_engine_bin)
+                            ? (g_engine_version ? g_engine_version : "rune") : NULL);
     e = electron_spawn(electron_bin, &err);
     if (!e) {
         g_setup_startup.termination = "spawn-failed";
         result.kind = OUT_FAILED;
         result.reason = xasprintf("Stella could not be started: %s", err);
+        if (counts_start) {
+            setup_start_begin(start_version);
+            setup_start_unready(&result, 0);
+        }
         free(err);
         free(spawned_head);
         free(spawned_bundle);
         return result;
     }
     if (g_setup_startup.phase) g_setup_startup.phase = "spawned";
+    if (counts_start) setup_start_begin(start_version);
     /* Cleared before g_current is set: a quit signal from here on is this run's. */
     g_shutdown = 0;
     g_atomic_int_set(&g_focus, 0);
@@ -5301,8 +5318,15 @@ static Outcome supervise(const char *electron_bin) {
                     if (!msg) LOG("channel: ignored malformed line %.200s", e->chan_buf);
                     op = mj_get_string(msg, "op");
                     if (op && !strcmp(op, "startup")) {
-                        if (!ready_at && !pending_reason && !announced)
+                        if (!ready_at && !pending_reason && !announced) {
+                            const char *was = g_setup_startup.phase;
                             setup_startup_progress(&g_setup_startup, mj_get_string(msg, "phase"));
+                            /* How far a start got, for one whose launcher is stopped meanwhile. */
+                            if (g_setup_startup.phase != was) {
+                                setup_stage_touch(SETUP_START);
+                                start_touched = now_seconds();
+                            }
+                        }
                     } else if (op && !strcmp(op, "ready")) {
                         if (pending_reason || announced) {
                             /* Already given up on (the ready timeout, a reported failure) or on its
@@ -5317,6 +5341,7 @@ static Outcome supervise(const char *electron_bin) {
                                 setup_end(SETUP_INSTALL, "done", NULL);
                                 setup_counts_flush_later();
                             }
+                            setup_start_ready(start_version);
                             if (g_bundle_stage) hydrate_start();
                             timers[T_STABLE] = ready_at + O.stable_seconds;
                             ui_set(PHASE_RUNNING, NULL);
@@ -5460,6 +5485,12 @@ static Outcome supervise(const char *electron_bin) {
                 break;
             }
         }
+        /* A start's stage file says every few seconds that it still waits, so one whose launcher is
+         * stopped meanwhile is counted with about how long it waited. */
+        if (!ready_at && counts_start && now - start_touched >= SETUP_START_TOUCH_SECONDS) {
+            if (start_touched) setup_stage_touch(SETUP_START);
+            start_touched = now;
+        }
         if (e->kill_at && now > e->kill_at && !e->reaped) {
             if (e->engine) engine_hard_stop(e);
             else kill(e->pid, SIGKILL);
@@ -5545,6 +5576,8 @@ static Outcome supervise(const char *electron_bin) {
         result.since_ready = now_seconds() - ready_at;
     }
 done:
+    /* Ended before it was ready (a ready that came after it was given up on included). */
+    if (setup_active(SETUP_START)) setup_start_unready(&result, shutdown_requested);
     free(spawned_head);
     free(spawned_bundle);
     return result;
@@ -6622,7 +6655,7 @@ static char *prepare(int rune) { return prepare_with(rune, 0); }
  * unpublished launchers as Stella does, and are never sent for a self-hosted
  * server. */
 
-static const char *const kSetupStageNames[SETUP_STAGES] = {"install", "hydrate"};
+static const char *const kSetupStageNames[SETUP_STAGES] = {"install", "hydrate", "start"};
 static pthread_mutex_t setup_lock = PTHREAD_MUTEX_INITIALIZER;
 /* One sender at a time; the queue's own lock is setup_queue_lock(). Order: setup_lock, then the queue. */
 static pthread_mutex_t setup_send_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -7278,6 +7311,8 @@ static char *setup_count_line(const char *event_id, const char *stage, const cha
     char *line, *fields = NULL, numbered[32] = "", wire[32] = "";
     long long seconds = ms < 0 ? 0 : (ms + 500) / 1000;
     if (seconds > 7 * 24 * 3600) seconds = 7 * 24 * 3600;
+    /* A start whose kind isn't known goes without one. */
+    if (step && !strcmp(stage, kSetupStageNames[SETUP_START]) && !strcmp(step, "other")) step = NULL;
     if (attempt > 0) {
         snprintf(wire, sizeof wire, SETUP_ATTEMPT_MARK "%d", attempt);
         snprintf(numbered, sizeof numbered, " (attempt %d)", attempt);
@@ -7364,10 +7399,11 @@ static void setup_step(const char *step) {
 }
 
 /* failure: the error's message for "failed", else NULL. The ending goes in the queue
- * under the id the stage file names, and the stage file goes, under the queue's lock. */
+ * under the id the stage file names, and the stage file goes, under the queue's lock.
+ * outcome NULL: the stage ends without a count (a start that reached ready, or ended as meant). */
 static void setup_end(int stage, const char *outcome, const char *failure) {
     char *file, *line = NULL;
-    int fd, failed = !strcmp(outcome, "failed");
+    int fd, failed = outcome && !strcmp(outcome, "failed");
     pthread_mutex_lock(&setup_lock);
     if (!g_setup[stage].active) {
         pthread_mutex_unlock(&setup_lock);
@@ -7375,11 +7411,12 @@ static void setup_end(int stage, const char *outcome, const char *failure) {
     }
     g_setup[stage].active = 0;
     if (stage == SETUP_INSTALL && failed) g_install_failed = 1;
-    if (setup_counts_noted(setup_counts_state()))
+    if (outcome && setup_counts_noted(setup_counts_state()))
         line = setup_count_line(g_setup[stage].event_id, kSetupStageNames[stage], outcome,
-                                strcmp(outcome, "done") ? g_setup[stage].step : NULL,
+                                strcmp(outcome, "done") || stage == SETUP_START ? g_setup[stage].step : NULL,
                                 failure ? setup_failure_cause(failure) : NULL, wall_ms() - g_setup[stage].started_ms,
-                                stage == SETUP_INSTALL && failed ? &g_setup_startup : NULL, 0);
+                                (stage == SETUP_INSTALL && failed) || (stage == SETUP_START && strcmp(outcome, "done"))
+                                    ? &g_setup_startup : NULL, 0);
     file = setup_stage_file(stage);
     fd = setup_queue_lock();
     if (line) setup_queue_add_locked(line, g_setup[stage].gen);
@@ -7397,6 +7434,55 @@ static int setup_active(int stage) {
     active = g_setup[stage].active;
     pthread_mutex_unlock(&setup_lock);
     return active;
+}
+
+/* The running stage's file again, with now as its last sign of life. */
+static void setup_stage_touch(int stage) {
+    pthread_mutex_lock(&setup_lock);
+    if (g_setup[stage].active) setup_stage_save(stage);
+    pthread_mutex_unlock(&setup_lock);
+}
+
+/* ---- A start that doesn't reach the window (setup_report.h) ---- */
+
+static char *setup_start_ready_file(void) { return xasprintf("%s/" SETUP_START_READY_FILE, P.root); }
+
+static void setup_start_begin(const char *version) {
+    char *file = setup_start_ready_file(), *ready = read_file(file, NULL);
+    setup_begin(SETUP_START, setup_start_kind(ready, version));
+    free(ready);
+    free(file);
+}
+
+/* Stella is ready: the start ends (counted only as the first start of a version after an update),
+ * and its version is the one the next start compares with. */
+static void setup_start_ready(const char *version) {
+    char *file = setup_start_ready_file(), *ready = read_file(file, NULL), *line;
+    int after_update;
+    pthread_mutex_lock(&setup_lock);
+    after_update = g_setup[SETUP_START].active && !strcmp(g_setup[SETUP_START].step, "after_update");
+    pthread_mutex_unlock(&setup_lock);
+    setup_end(SETUP_START, after_update ? "done" : NULL, NULL);
+    const char *kind = setup_start_kind(ready, version);
+    if (!kind || strcmp(kind, "ordinary")) {
+        line = xasprintf("%s\n", version);
+        if (write_file_atomic(file, line, strlen(line), 0644) != 0) LOG("counts: could not save which version reached ready");
+        free(line);
+    }
+    free(ready);
+    free(file);
+}
+
+/* A start that ended before Stella was ready: an update's restart and a launch Stella handed to the
+ * one already running are meant (not counted), a Shut down before ready is abandoned, anything else
+ * failed (its startup says how). */
+static void setup_start_unready(const Outcome *result, int shutdown_requested) {
+    if (result->kind == OUT_RELAUNCH || (result->kind == OUT_QUIT && !shutdown_requested && !result->reason))
+        setup_end(SETUP_START, NULL, NULL);
+    else if (shutdown_requested)
+        setup_end(SETUP_START, "abandoned", NULL);
+    else
+        setup_end(SETUP_START, "failed", result->reason ? result->reason : "other");
 }
 
 /* Self-tests: Stella quits as soon as it is ready, hydration or not

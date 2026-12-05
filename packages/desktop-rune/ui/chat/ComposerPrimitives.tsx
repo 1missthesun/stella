@@ -5,7 +5,7 @@ import type { InputKeyEvent } from "../../host/rune-jsx/props";
 import { Icon, Icons, withStroke, type IconData } from "../kit";
 import { APP_TRACKING } from "../kit/compat";
 import { chromeGlass, GlassSheen } from "../shell/glass";
-import { alpha, derive, fontSize, mix, mixOklch, useTokens } from "../theme";
+import { alpha, derive, fontSize, mix, mixOklch, readablePlaceholder, useTokens } from "../theme";
 import { onPhone } from "../shell/phone";
 
 const BUTTON = 32;
@@ -291,7 +291,7 @@ export function ComposerTextarea({ tone = "default", disabled, color, text, ...p
       lineHeight={text?.lineHeight ?? fontSize.md * 1.5}
       tracking={text?.tracking ?? APP_TRACKING}
       color={color ?? (tone === "orb" ? tokens.c.foreground : tokens.c.textStrong)}
-      placeholderColor={tokens.c.textWeaker}
+      placeholderColor={onPhone() ? readablePlaceholder(tokens) : tokens.c.textWeaker}
       caretColor={tokens.c.textStrong}
       w="full"
       minW={0}

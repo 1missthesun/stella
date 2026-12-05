@@ -17,6 +17,7 @@ import { EmptyState } from "./EmptyState";
 import { MusicLibraryList, MusicSection } from "../../../../desktop-rune/ui/shell/sidebar-sections/MusicSection";
 import { EmailPage } from "./email/EmailPage";
 import { emailTarget as emailTargetStore, useEmailTarget } from "./email/email-target";
+import { alpha, useTokens } from "../../../../desktop-rune/ui/theme";
 
 // packages/mobile's Apps tab (AppsPage): Email and Music at the top, then the account's apps (views kept as
 // apps), every row in Email's big type with nothing between them, or the
@@ -135,6 +136,12 @@ function AppsList({ views, active, bottom, onEmail, onMusic }: { views: readonly
   );
 }
 
+/** Music's scroll ends above the tab bar: what continues below (the Library row) fades into the page there instead of being cut through. */
+function ScrollFoot() {
+  const bg = useTokens().c.background;
+  return <box absolute={{ left: 0, right: 0, bottom: 0 }} h={24} inert gradient={{ angle: 180, stops: [[0, alpha(bg, 0)], [1, bg]] }} />;
+}
+
 export function AppsPage({ active, bottom }: { active: boolean; bottom: number }) {
   const t = useT();
   const views = useIndexedViews();
@@ -194,6 +201,7 @@ export function AppsPage({ active, bottom }: { active: boolean; bottom: number }
         <col id="phone-music-page" absolute={{ left: 0, top: 0, right: 0, bottom: 0 }} hidden={!showMusic} x={showMusic ? 0 : 40} opacity={showMusic ? 1 : 0} motion={{ dur: 0.3, bounce: 0 }} pb={bottom}>
           <col w="full" grow={1} minH={0} hidden={showMusicLibrary}>
             <MusicSection active={active && showMusic && !showMusicLibrary} onOpenLibrary={() => setMusicLibrary(true)} />
+            <ScrollFoot />
           </col>
           <col id="phone-music-library" absolute={{ left: 0, top: 0, right: 0, bottom: 0 }} hidden={!showMusicLibrary} x={showMusicLibrary ? 0 : 40} opacity={showMusicLibrary ? 1 : 0} motion={{ dur: 0.3, bounce: 0 }}>
             <col w="full" grow={1} minH={0} scrollY px={GUTTER - 12} pt={8} pb={32}>

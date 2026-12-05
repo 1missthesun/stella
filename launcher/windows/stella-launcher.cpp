@@ -7040,22 +7040,70 @@ static int setupReadText(const wstring &path, string &out) {
     return ok ? SetupIdFound : SetupIdUnknown;
 }
 
-enum { SetupCountsOff = 0, SetupCountsOn = 1, SetupCountsUnsure = -1 };
+enum { SetupCountsOff = 0, SetupCountsOn = 1, SetupCountsUnsure = -1, SetupCountsHold = 2 };
+
+// Counted and written down now: on, or held until Stella decides (sent only once it is on).
+static bool setupCountsNoted(int state) { return state == SetupCountsOn || state == SetupCountsHold; }
+
+// Where optional telemetry needs a yes first (opt-in): the EU and EEA, the UK, South Korea,
+// China and Québec, as the app decides it (packages/node-shared/preferences/
+// telemetry-opt-in-region.ts) from this computer's country or region setting, locale and
+// time zone. Windows names its zones its own way: the zones only those places use are here.
+static bool setupOptInRegion() {
+    static const wchar_t *const countries[] = {
+        L"AT", L"BE", L"BG", L"HR", L"CY", L"CZ", L"DK", L"EE", L"FI", L"FR", L"DE", L"GR", L"HU", L"IE", L"IT",
+        L"LV", L"LT", L"LU", L"MT", L"NL", L"PL", L"PT", L"RO", L"SK", L"SI", L"ES", L"SE", L"IS", L"LI", L"NO",
+        L"GB", L"GG", L"JE", L"IM", L"GI", L"KR", L"CN", nullptr};
+    static const wchar_t *const zones[] = {
+        L"W. Europe Standard Time", L"Central Europe Standard Time", L"Central European Standard Time",
+        L"Romance Standard Time", L"GMT Standard Time", L"GTB Standard Time", L"FLE Standard Time",
+        L"Korea Standard Time", L"China Standard Time", nullptr};
+    auto in = [](const wchar_t *const *list, const wchar_t *value) {
+        for (; *list; list++) if (!_wcsicmp(*list, value)) return true;
+        return false;
+    };
+    wchar_t geo[16] = L"", locale[LOCALE_NAME_MAX_LENGTH] = L"";
+    if (GetUserDefaultGeoName(geo, 16) > 0 && in(countries, geo)) return true;
+    DYNAMIC_TIME_ZONE_INFORMATION tz{};
+    if (GetDynamicTimeZoneInformation(&tz) != TIME_ZONE_ID_INVALID && in(zones, tz.TimeZoneKeyName)) return true;
+    if (GetUserDefaultLocaleName(locale, LOCALE_NAME_MAX_LENGTH) > 0) {
+        const wchar_t *dash = wcschr(locale, L'-');
+        if (dash && wcslen(dash + 1) >= 2) {
+            wchar_t region[3] = {(wchar_t)towupper(dash[1]), (wchar_t)towupper(dash[2]), 0};
+            if (in(countries, region)) return true;
+            if (!_wcsnicmp(locale, L"fr-", 3) && !wcscmp(region, L"CA")) return true;
+        }
+    }
+    // Ontario and Québec (the app asks every zone they share).
+    return !_wcsicmp(geo, L"CA") && !_wcsicmp(tz.TimeZoneKeyName, L"Eastern Standard Time");
+}
 
 // Off when the user turned Stella's anonymous counts off, for a self-hosted server, and
-// while Stella hasn't left telemetry\counts-allowed (ANONYMOUS_COUNTS_ALLOWED_FILE): it is
-// there only while this computer is signed in to a Stella account or uses Stella's model,
-// so a new install, or one signed out on its own AI, counts and sends nothing.
+// while Stella has left telemetry\counts-off (ANONYMOUS_COUNTS_OFF_FILE: the opt-in question
+// unanswered, or signed out on the user's own AI after its first reply). While neither that
+// nor telemetry\counts-allowed is there (a new install before Stella's first start, or a
+// Stella from before counts-off) counts are on, as nothing is chosen yet, except in a place
+// that asks first (setupOptInRegion): held there, counted and kept, sent once Stella leaves
+// counts-allowed (the user said yes), dropped once it leaves counts-off.
 // Unsure while preferences.json is there but can't be read or parsed (being written,
 // held by an antivirus): nothing is sent or made then, and what waits is kept.
+static int setupCountsPrefsState();
 static int setupCountsState() {
+    int state = setupCountsPrefsState();
+    return state == SetupCountsHold ? (setupOptInRegion() ? SetupCountsHold : SetupCountsOn) : state;
+}
+
+static int setupCountsPrefsState() {
     if (gHasServer && !O.backendOverride) return SetupCountsOff;
     string text;
+    int off = setupReadText(setupDataDir() + L"\\telemetry\\counts-off", text);
+    if (off == SetupIdFound) return SetupCountsOff;
+    if (off != SetupIdMissing) return SetupCountsUnsure;
     int allowed = setupReadText(setupDataDir() + L"\\telemetry\\counts-allowed", text);
-    if (allowed == SetupIdMissing) return SetupCountsOff;
-    if (allowed != SetupIdFound) return SetupCountsUnsure;
+    if (allowed != SetupIdFound && allowed != SetupIdMissing) return SetupCountsUnsure;
+    bool held = allowed == SetupIdMissing;
     int read = setupReadText(setupDataDir() + L"\\preferences.json", text);
-    if (read == SetupIdMissing) return SetupCountsOn;
+    if (read == SetupIdMissing) return held ? SetupCountsHold : SetupCountsOn;
     if (read != SetupIdFound) return SetupCountsUnsure;
     mj_value *prefs = mj_parse(text.data(), text.size());
     int state = SetupCountsOn;
@@ -7070,7 +7118,7 @@ static int setupCountsState() {
         if (v && v->type == MJ_STRING && strcmp(v->string, "granted")) state = SetupCountsOff;
     }
     mj_free(prefs);
-    return state;
+    return state == SetupCountsOn && held ? SetupCountsHold : state;
 }
 
 // The counts generation now (setup_queue.h): true with gen set, or false while it can't be
@@ -7091,7 +7139,7 @@ static bool setupCountsGen(string &gen) {
 // (what it counts then is never sent: it can't be shown to be from after a turn-off).
 static string setupStageGen() {
     // Started while counts may not go (off, or not sure): never counted, whatever comes later.
-    if (setupCountsState() != SetupCountsOn) return SETUP_GEN_UNKNOWN;
+    if (!setupCountsNoted(setupCountsState())) return SETUP_GEN_UNKNOWN;
     string gen;
     for (int tries = 0; tries < 4; tries++) {
         if (setupCountsGen(gen)) return gen;
@@ -7483,11 +7531,11 @@ static void setupBegin(int stage, const char *step) {
         } else {
             // The install id Stella will count under, from the start, and which start this is.
             int state = setupCountsState(), attempt = 0;
-            if (state == SetupCountsOn) attempt = setupClaimAttempt(setupInstallId());
+            if (setupCountsNoted(state)) attempt = setupClaimAttempt(setupInstallId());
             // Counted as it starts, so an install that never says how it ended still shows:
             // the stage file holds the line until it is queued, all under the queue's lock.
             string line;
-            if (state == SetupCountsOn)
+            if (setupCountsNoted(state))
                 line = setupCountLine(uuidV4(), kSetupStageNames[SetupInstall], "started", string(), nullptr, 0, nullptr, attempt);
             SetupQueueLock queue;
             if (!line.empty()) {
@@ -7525,7 +7573,7 @@ static void setupEnd(int stage, const char *outcome, const string &failure = str
         bool failed = !strcmp(outcome, "failed");
         if (stage == SetupInstall && failed) gInstallFailed = true;
         string line;
-        if (setupCountsState() == SetupCountsOn)
+        if (setupCountsNoted(setupCountsState()))
             line = setupCountLine(gSetup[stage].eventId, kSetupStageNames[stage], outcome,
                                   strcmp(outcome, "done") ? gSetup[stage].step : string(),
                                   failed ? setup_failure_cause(failure.c_str()) : nullptr, wallMs() - gSetup[stage].startedMs,
@@ -7548,7 +7596,7 @@ static void setupNoteAbandoned() {
             string text;
             if (!readFile(setupStageFile(stage), text)) continue;
             mj_value *json = mj_parse(text.data(), text.size());
-            if (json && state == SetupCountsOn) {
+            if (json && setupCountsNoted(state)) {
                 const char *pending = mj_get_string(json, "pending"), *ended = mj_get_string(json, "eventId");
                 const mj_value *named = mj_get(json, "gen");
                 double started = 0, at = 0;

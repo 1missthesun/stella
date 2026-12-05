@@ -6,8 +6,8 @@ import { wakeTelemetryAccountSync } from "@/features/cloud/TelemetryPreferenceBr
 import { backendClient } from "@/platform/backend/backend-client";
 
 /**
- * Where optional telemetry needs a yes first (main/observability/telemetry-opt-in.ts), asked once it could go:
- * after signing in, or after the first message to Stella's model. Nothing optional is sent until the answer.
+ * Where optional telemetry needs a yes first (main/observability/telemetry-opt-in.ts), asked while it could go
+ * (see main/observability/telemetry-eligibility.ts): from the first start on a new install. Nothing optional is sent until the answer.
  */
 export function TelemetryOptInDialog() {
   const s = useLocalMode();

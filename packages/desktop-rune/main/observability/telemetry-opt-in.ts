@@ -3,7 +3,7 @@ import { telemetryOptInRequiredHere } from "@stella/node-shared/preferences/tele
 
 /**
  * On a computer in an opt-in place, optional telemetry waits for a yes ("pending": both switches read off) until
- * the user answers the question Stella asks once telemetry could go (signed in, or using Stella's model). Written
+ * the user answers the question Stella asks while telemetry could go (see telemetry-eligibility.ts). Written
  * down for the launchers; Stella itself holds telemetry there even when it can't be (local-preferences.ts). Not
  * asked when both switches are already off, and asked once: an answer stays.
  */

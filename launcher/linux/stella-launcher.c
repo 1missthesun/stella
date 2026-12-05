@@ -6654,26 +6654,107 @@ static char *setup_data_dir(void) {
 
 static char *setup_read_small(const char *path, size_t *len, int *missing);
 
-enum { SETUP_COUNTS_OFF = 0, SETUP_COUNTS_ON = 1, SETUP_COUNTS_UNSURE = -1 };
+enum { SETUP_COUNTS_OFF = 0, SETUP_COUNTS_ON = 1, SETUP_COUNTS_UNSURE = -1, SETUP_COUNTS_HOLD = 2 };
+
+/* Where optional telemetry needs a yes first (opt-in): the EU and EEA, the UK, South Korea, China
+ * and Québec, read from this computer's time zone and locale as the app does
+ * (packages/node-shared/preferences/telemetry-opt-in-region.ts; keep the lists the same). */
+static const char *const kOptInCountries[] = {
+    "AT", "BE", "BG", "HR", "CY", "CZ", "DK", "EE", "FI", "FR", "DE", "GR", "HU", "IE", "IT", "LV", "LT", "LU", "MT",
+    "NL", "PL", "PT", "RO", "SK", "SI", "ES", "SE", "IS", "LI", "NO", "GB", "GG", "JE", "IM", "GI", "KR", "CN", NULL};
+static const char *const kOptInTimeZones[] = {
+    "Europe/Amsterdam", "Europe/Athens", "Europe/Berlin", "Europe/Bratislava", "Europe/Brussels", "Europe/Bucharest",
+    "Europe/Budapest", "Europe/Busingen", "Europe/Copenhagen", "Europe/Dublin", "Europe/Helsinki", "Europe/Lisbon",
+    "Europe/Ljubljana", "Europe/Luxembourg", "Europe/Madrid", "Europe/Malta", "Europe/Mariehamn", "Europe/Nicosia",
+    "Europe/Oslo", "Europe/Paris", "Europe/Prague", "Europe/Riga", "Europe/Rome", "Europe/Sofia", "Europe/Stockholm",
+    "Europe/Tallinn", "Europe/Vaduz", "Europe/Vienna", "Europe/Vilnius", "Europe/Warsaw", "Europe/Zagreb",
+    "Europe/London", "Europe/Belfast", "Europe/Guernsey", "Europe/Isle_of_Man", "Europe/Jersey", "Europe/Gibraltar",
+    "Asia/Nicosia", "Asia/Famagusta", "Atlantic/Azores", "Atlantic/Canary", "Atlantic/Madeira", "Atlantic/Reykjavik",
+    "Africa/Ceuta", "Arctic/Longyearbyen", "America/Cayenne", "America/Guadeloupe", "America/Martinique",
+    "America/Marigot", "Indian/Reunion", "Indian/Mayotte",
+    "Eire", "GB", "GB-Eire", "Iceland", "Poland", "Portugal", "CET", "EET", "MET", "WET",
+    "Asia/Seoul", "ROK",
+    "Asia/Shanghai", "Asia/Chongqing", "Asia/Chungking", "Asia/Harbin", "Asia/Urumqi", "Asia/Kashgar", "PRC",
+    "America/Montreal", "America/Toronto", "America/Blanc-Sablon", "America/Nipigon", "America/Thunder_Bay", NULL};
+
+static int setup_in_list(const char *const *list, const char *value) {
+    for (; *list; list++) if (!strcmp(*list, value)) return 1;
+    return 0;
+}
+
+static int setup_opt_in_region(void) {
+    char zone[256] = "", link[512], lang[3] = "", region[3] = "";
+    const char *tz = getenv("TZ"), *loc = NULL, *names[] = {"LC_ALL", "LC_MESSAGES", "LANG"};
+    size_t i;
+    if (tz && *tz == ':') tz++;
+    if (tz && *tz) snprintf(zone, sizeof zone, "%s", tz);
+    else {
+        ssize_t n = readlink("/etc/localtime", link, sizeof link - 1);
+        if (n > 0) {
+            const char *at;
+            link[n] = 0;
+            at = strstr(link, "zoneinfo/");
+            if (at) snprintf(zone, sizeof zone, "%s", at + 9);
+        }
+        if (!*zone) {
+            char *text = read_file("/etc/timezone", NULL);
+            if (text) { snprintf(zone, sizeof zone, "%s", g_strstrip(text)); free(text); }
+        }
+    }
+    if (strstr(zone, "posix/") == zone) memmove(zone, zone + 6, strlen(zone + 6) + 1);
+    if (*zone && setup_in_list(kOptInTimeZones, zone)) return 1;
+    for (i = 0; i < sizeof names / sizeof *names; i++) {
+        const char *v = getenv(names[i]);
+        if (v && *v && strcmp(v, "C") && strcmp(v, "POSIX") && strncmp(v, "C.", 2)) { loc = v; break; }
+    }
+    if (!loc) return 0;
+    /* ll_RR[.codeset][@modifier] or ll-RR */
+    if (isalpha((unsigned char)loc[0]) && isalpha((unsigned char)loc[1])) {
+        lang[0] = (char)tolower((unsigned char)loc[0]); lang[1] = (char)tolower((unsigned char)loc[1]);
+        if ((loc[2] == '_' || loc[2] == '-') && isalpha((unsigned char)loc[3]) && isalpha((unsigned char)loc[4])) {
+            region[0] = (char)toupper((unsigned char)loc[3]); region[1] = (char)toupper((unsigned char)loc[4]);
+        }
+    }
+    if (*region && setup_in_list(kOptInCountries, region)) return 1;
+    return !strcmp(lang, "fr") && !strcmp(region, "CA");
+}
+
+/* Counted and written down now: on, or held until Stella decides (sent only once it is on). */
+static int setup_counts_noted(int state) { return state == SETUP_COUNTS_ON || state == SETUP_COUNTS_HOLD; }
 
 /* Off when the user turned Stella's anonymous counts off, for a self-hosted server, and
- * while Stella hasn't left telemetry/counts-allowed (ANONYMOUS_COUNTS_ALLOWED_FILE): it is
- * there only while this computer is signed in to a Stella account or uses Stella's model,
- * so a new install, or one signed out on its own AI, counts and sends nothing.
+ * while Stella has left telemetry/counts-off (ANONYMOUS_COUNTS_OFF_FILE: the opt-in question
+ * unanswered, or signed out on the user's own AI after its first reply). While neither that
+ * nor telemetry/counts-allowed is there (a new install before Stella's first start, or a Stella
+ * from before counts-off) counts are on, as nothing is chosen yet, except in a place that asks
+ * first (setup_opt_in_region): held there, counted and kept, sent once Stella leaves
+ * counts-allowed (the user said yes), dropped once it leaves counts-off.
  * Unsure while preferences.json is there but can't be read or parsed (being written,
  * held by another program): nothing is sent or made then, and what waits is kept. */
 static int setup_counts_state(void) {
     char *dir, *path, *text;
     size_t len = 0;
-    int missing = 0, state = SETUP_COUNTS_ON;
-    struct stat allowed;
+    int missing = 0, state = SETUP_COUNTS_ON, held = 0;
+    struct stat marker;
     if (g_server && !O.backend) return SETUP_COUNTS_OFF;
     dir = setup_data_dir();
-    path = xasprintf("%s/telemetry/counts-allowed", dir);
-    if (stat(path, &allowed) != 0) {
-        state = errno == ENOENT || errno == ENOTDIR ? SETUP_COUNTS_OFF : SETUP_COUNTS_UNSURE;
+    path = xasprintf("%s/telemetry/counts-off", dir);
+    if (stat(path, &marker) == 0) {
         free(path); free(dir);
-        return state;
+        return SETUP_COUNTS_OFF;
+    }
+    if (errno != ENOENT && errno != ENOTDIR) {
+        free(path); free(dir);
+        return SETUP_COUNTS_UNSURE;
+    }
+    free(path);
+    path = xasprintf("%s/telemetry/counts-allowed", dir);
+    if (stat(path, &marker) != 0) {
+        if (errno != ENOENT && errno != ENOTDIR) {
+            free(path); free(dir);
+            return SETUP_COUNTS_UNSURE;
+        }
+        held = 1;
     }
     free(path);
     path = xasprintf("%s/preferences.json", dir);
@@ -6696,7 +6777,9 @@ static int setup_counts_state(void) {
         mj_free(prefs);
     }
     free(text); free(path); free(dir);
-    return state;
+    /* Stella hasn't decided yet (it hasn't started on this computer, or it is a Stella from before
+     * counts-off): counted and sent at once, as nothing is chosen yet, except where a yes is needed first. */
+    return state == SETUP_COUNTS_ON && held && setup_opt_in_region() ? SETUP_COUNTS_HOLD : state;
 }
 
 /* What a read of an id file found (setup_report.h has the rules). */
@@ -6752,7 +6835,7 @@ static int setup_counts_gen(char *out) {
 static void setup_stage_gen(char *out) {
     int tries;
     /* Started while counts may not go (off, or not sure): never counted, whatever comes later. */
-    if (setup_counts_state() != SETUP_COUNTS_ON) {
+    if (!setup_counts_noted(setup_counts_state())) {
         snprintf(out, SETUP_GEN_MAX + 1, "%s", SETUP_GEN_UNKNOWN);
         return;
     }
@@ -7086,8 +7169,10 @@ static long long setup_counts_round(void) {
     text = kept;
     if (!*text || state != SETUP_COUNTS_ON || !known) {
         setup_queue_unlock(fd);
-        if (*text) LOG("counts: can't read whether anonymous counts are on%s; setup events wait",
-                       known ? "" : " (or since when)");
+        if (*text && state == SETUP_COUNTS_HOLD && known)
+            LOG("counts: Stella hasn't decided whether anonymous counts may go yet; setup events wait");
+        else if (*text) LOG("counts: can't read whether anonymous counts are on%s; setup events wait",
+                            known ? "" : " (or since when)");
         next = *text ? setup_queue_backoff(s, 0) : -1;
         free(text);
         goto out;
@@ -7239,14 +7324,14 @@ static void setup_begin(int stage, const char *step) {
             /* The install id Stella will count under, from the start, and which start this is. */
             int state = setup_counts_state(), attempt = 0, fd;
             char *line = NULL;
-            if (state == SETUP_COUNTS_ON) {
+            if (setup_counts_noted(state)) {
                 char *id = setup_install_id();
                 attempt = setup_claim_attempt(id);
                 free(id);
             }
             /* Counted as it starts, so an install that never says how it ended still shows:
              * the stage file holds the line until it is queued, all under the queue's lock. */
-            if (state == SETUP_COUNTS_ON) {
+            if (setup_counts_noted(state)) {
                 char started_id[37];
                 setup_new_event_id(started_id);
                 line = setup_count_line(started_id, kSetupStageNames[SETUP_INSTALL], "started", NULL, NULL, 0, NULL, attempt);
@@ -7290,7 +7375,7 @@ static void setup_end(int stage, const char *outcome, const char *failure) {
     }
     g_setup[stage].active = 0;
     if (stage == SETUP_INSTALL && failed) g_install_failed = 1;
-    if (setup_counts_state() == SETUP_COUNTS_ON)
+    if (setup_counts_noted(setup_counts_state()))
         line = setup_count_line(g_setup[stage].event_id, kSetupStageNames[stage], outcome,
                                 strcmp(outcome, "done") ? g_setup[stage].step : NULL,
                                 failure ? setup_failure_cause(failure) : NULL, wall_ms() - g_setup[stage].started_ms,
@@ -7360,7 +7445,7 @@ static void setup_note_abandoned(void) {
     for (stage = 0; stage < SETUP_STAGES; stage++) {
         char *file = setup_stage_file(stage), *text = read_file(file, NULL);
         mj_value *json = text ? mj_parse(text, strlen(text)) : NULL;
-        if (json && state == SETUP_COUNTS_ON) {
+        if (json && setup_counts_noted(state)) {
             const char *pending = mj_get_string(json, "pending"), *ended = mj_get_string(json, "eventId");
             const mj_value *named = mj_get(json, "gen");
             char event_id[37], *queued, gen[SETUP_GEN_MAX + 1];

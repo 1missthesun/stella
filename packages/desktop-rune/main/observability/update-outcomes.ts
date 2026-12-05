@@ -77,7 +77,7 @@ type UpdateOutcomesOptions = {
    */
   settled: () => boolean;
   /**
-   * Counts may go now (AnonymousCounts.allowed: setting on, signed in or using Stella's model). While they may
+   * Counts may go now (AnonymousCounts.allowed: setting on and this install eligible, see telemetry-eligibility.ts). While they may
    * not, nothing is tracked: what happens then is never sent later, and tracking starts afresh from what runs.
    */
   allowed: () => boolean;

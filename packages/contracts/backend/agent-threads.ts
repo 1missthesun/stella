@@ -180,7 +180,8 @@ export type AgentTaskMessageResult = { text: string; starter: boolean };
  * What can still wake a task whose turn ends with no report: its helpers and the teammates it messaged that are still
  * at work, and schedules aimed at it. `startedWork`: the asking turn started one of its helpers or schedules.
  */
-export type AgentTaskWakersResult = { wakers: string[]; startedWork?: true };
+/** `owedHelpers`: a helper it started ended waiting on its reply. */
+export type AgentTaskWakersResult = { wakers: string[]; startedWork?: true; owedHelpers?: true };
 
 export type AgentThreadPlacement = "cloud" | "computer";
 

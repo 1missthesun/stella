@@ -107,7 +107,7 @@ import { parseCloudExecutionSelection } from "../../turn-start-request.js";
 import { normalizeDrivePath } from "./drive.js";
 import { type AgentChangeApplied, agentChangeHooks, appendAgentEvent, endedKind, recordAgentChange, startedKind } from "./agent-events.js";
 import { agentInvariants } from "./agent-invariants.js";
-import { boundReportText, deriveAgentReport, endedWaiting, fileEarlierAttemptReport, fileLateOutcome, HELD_WHILE_STOPPED, liveDescendants, queueAgentNote, queueStellaNote, reportCommandSettled, resultTextOf, waitOf } from "./agent-reports.js";
+import { boundReportText, deriveAgentReport, endedWaiting, fileEarlierAttemptReport, fileLateOutcome, HELD_WHILE_STOPPED, liveDescendants, queueAgentNote, queueStellaNote, reportCommandSettled, resultTextOf, waitOf, waitOnStarter } from "./agent-reports.js";
 import {
   WAITING_FOR_MAX_CHARS,
   helperStoppedText,
@@ -2328,7 +2328,8 @@ type TaskWakersArgs = { ownerGeneration: string; threadId: string; teammates?: s
  * (contracts/agent-waiting): a helper of its own at work or itself waiting on something live, a teammate it
  * messaged that hasn't answered and is still at work, and an enabled task or watch schedule aimed at it.
  * `startedWork`: this turn (`turnId`) started one of those helpers or schedules, a follow-up it promised, so a
- * task whose report was already in waits for it rather than ending finished again. Read-only.
+ * task whose report was already in waits for it rather than ending finished again. `owedHelpers`: a helper of its own
+ * waits on its reply. Read-only.
  */
 const taskWakers = (ctx: OwnerContext, args: TaskWakersArgs): AgentTaskWakersResult => {
   const thread = readThread(ctx.db, args.threadId);
@@ -2370,7 +2371,11 @@ const taskWakers = (ctx: OwnerContext, args: TaskWakersArgs): AgentTaskWakersRes
     wakers.push(scheduleWaker(schedule.description, schedule.next_run_at));
     if (since !== undefined && schedule.created_at >= since) startedWork = true;
   }
-  return { wakers: wakers.slice(0, WAKERS_MAX), ...(startedWork ? { startedWork: true } : {}) };
+  // A helper of its own that ended waiting on its reply keeps it open, as on a computer: it is neither done nor silent.
+  const owedHelpers = children.some(
+    (helper) => helper.parent_thread_id === thread.thread_id && (helper.status === "completed" || helper.status === "running") && waitOnStarter(helper) !== undefined,
+  );
+  return { wakers: wakers.slice(0, WAKERS_MAX), ...(startedWork ? { startedWork: true } : {}), ...(owedHelpers ? { owedHelpers: true } : {}) };
 };
 
 const notSwitchable = (what: string): RpcError =>

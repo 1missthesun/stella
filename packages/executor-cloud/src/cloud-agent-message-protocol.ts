@@ -22,5 +22,7 @@ export type CloudAgentMessageResponse =
       wakers?: string[];
       /** With wakers: the asking turn started one of the helpers or schedules among them. */
       startedWork?: true;
+      /** With wakers: a helper it started ended waiting on its reply. */
+      owedHelpers?: true;
     }
   | { ok: false; error: string };

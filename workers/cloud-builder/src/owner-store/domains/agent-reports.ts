@@ -532,7 +532,7 @@ export const waitOf = (row: ThreadRow): RecordedWait | undefined => {
   }
 };
 
-const waitOnStarter = (row: ThreadRow): RecordedWait | undefined => {
+export const waitOnStarter = (row: ThreadRow): RecordedWait | undefined => {
   const wait = waitOf(row);
   return wait && helperWait(wait).onStarter ? wait : undefined;
 };

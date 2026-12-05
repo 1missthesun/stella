@@ -66,7 +66,7 @@ import {
   CLOUD_AGENT_MESSAGE_TOOL,
   createCloudAgentMessenger,
 } from "./cloud-agent-message.js";
-import { WAKERS_MAX, quietEndVerdict, starterMessageSender, unansweredTeammates } from "@stella/contracts/agent-waiting";
+import { WAKERS_MAX, isTeammateWaker, quietEndVerdict, starterMessageSender, unansweredTeammates } from "@stella/contracts/agent-waiting";
 import {
   finishedBefore,
   IDLE_STOP_NUDGE,
@@ -426,6 +426,9 @@ export const runAgentTurn = (
       let nudged = false;
       let backstop = false;
       let wakers: string[] = [];
+      // The last waker lookup failed: what can wake it is unknown, so it is never done or a silent end on that.
+      let wakersUnknown = false;
+      let owedHelpers = false;
       let finishedAgain = false;
       const handoff = createCloudAgentHandoff({
         model: nativeExecution.model,
@@ -661,14 +664,26 @@ export const runAgentTurn = (
                   // Reminded once already: what can still wake it now decides between waiting and a silent end.
                   // Its background work (code jobs, background commands) wakes it when it ends, as on a computer.
                   const ownWork = async () => backgroundWakers(await keeperStatus());
+                  const lookup = async () => {
+                    const standing = await messenger.wakers(teammates());
+                    const working = await ownWork();
+                    wakers = [...(standing.wakers ?? []), ...working];
+                    wakersUnknown = standing.wakers === undefined;
+                    owedHelpers = standing.owedHelpers;
+                    return { standing, working };
+                  };
                   if (nudged) {
-                    if (!live) wakers = [...(await messenger.wakers(teammates())).wakers, ...(await ownWork())];
+                    if (!live) await lookup();
                     return undefined;
                   }
                   if (live && !starterMessageSender(turnInputs)) return undefined;
-                  const standing = await messenger.wakers(teammates());
-                  const working = await ownWork();
-                  wakers = [...standing.wakers, ...working];
+                  const { standing, working } = await lookup();
+                  // Its finished report was in, or it was reminded and still sent nothing; a reminded turn that waited on
+                  // its own helpers or schedules didn't finish, so those still live mean it is waiting, not done.
+                  const prior =
+                    !live && !standing.startedWork && working.length === 0 && input.resultFields?.includes("finished") === true
+                      ? finishedBefore([...turnLog].reverse().concat(earlierHistory()))
+                      : undefined;
                   const verdict = quietEndVerdict({
                     quiet: true,
                     owesStarter: starterMessageSender(turnInputs) !== undefined,
@@ -678,13 +693,10 @@ export const runAgentTurn = (
                     // note woke it). Unless this run started a helper or a schedule aimed at itself, or has background work
                     // of its own: that is a promised follow-up it waits for.
                     finished:
-                      !live &&
-                      !standing.startedWork &&
-                      working.length === 0 &&
-                      input.resultFields?.includes("finished") === true &&
-                      finishedBefore([...turnLog].reverse().concat(earlierHistory())),
-                    wakers,
-                    owedHelpers: false,
+                      prior === "report" ||
+                      (prior === "reminded" && standing.wakers !== undefined && !standing.wakers.some((waker) => !isTeammateWaker(waker))),
+                    wakers: wakersUnknown ? undefined : wakers,
+                    owedHelpers,
                   });
                   if (verdict.kind === "finished") {
                     finishedAgain = true;
@@ -693,7 +705,8 @@ export const runAgentTurn = (
                   if (verdict.kind !== "remind") return undefined;
                   nudged = true;
                   backstop = verdict.backstop;
-                  return IDLE_STOP_NUDGE;                },
+                  return IDLE_STOP_NUDGE;
+                },
               },
               beforePrompt: awaitWorkspacePreparation,
               handoff: {
@@ -951,6 +964,8 @@ export const runAgentTurn = (
               canFinish: input.resultFields?.includes("finished") === true,
               sentToStarter: messenger.sentToStarter(),
               wakers,
+              wakersUnknown,
+              owedHelpers,
               lastWords: lastAssistantText(produced) || execution.finalText,
             });
       if (forceBuilderFallback || shutdownFailures.length > 0) {
@@ -1054,6 +1069,10 @@ export const explicitEnding = (turn: {
   canFinish?: boolean;
   sentToStarter: boolean;
   wakers?: readonly string[];
+  /** The last lookup of what can wake it failed. */
+  wakersUnknown?: boolean;
+  /** A helper of its own waits on its reply. */
+  owedHelpers?: boolean;
   lastWords: string;
 }): { finalText: string; waitingFor?: string; wakers?: string[]; finished?: true } => {
   if (turn.report !== undefined) return { finalText: turn.report };
@@ -1066,11 +1085,12 @@ export const explicitEnding = (turn: {
     nudged: turn.nudged,
     backstop: turn.backstop ?? true,
     finished: false,
-    wakers: turn.wakers ?? [],
-    owedHelpers: false,
+    wakers: turn.wakersUnknown ? undefined : (turn.wakers ?? []),
+    owedHelpers: turn.owedHelpers === true,
   });
   if (verdict.kind === "finished" && turn.canFinish) return { finalText: "", finished: true };
-  if (verdict.kind === "silent-end" || verdict.kind === "finished") return { finalText: silentEndReport(turn.lastWords) };  const wakers = [...(turn.sentToStarter ? [STARTER_REPLY_WAKER] : []), ...(turn.wakers ?? [])];
+  if (verdict.kind === "silent-end" || verdict.kind === "finished") return { finalText: silentEndReport(turn.lastWords) };
+  const wakers = [...(turn.sentToStarter ? [STARTER_REPLY_WAKER] : []), ...(turn.wakers ?? [])];
   return { finalText: turn.lastWords, waitingFor: idleWaitingFor(wakers), wakers };
 };
 

@@ -71,9 +71,10 @@ export default function HowIndex() {
             <HeroMascot />
             <HowTitle text="Stuck? Here’s how." />
             <p className={h.sub}>Find your problem. Ask Stella, and it gets done on your computer.</p>
-            <HeroCta />
+            <HeroCta also={{ href: "#guides", label: "See the guides" }} />
           </header>
 
+          <span id="guides" />
           <HowFinder
             total={publishedProblemPages().length}
             niches={niches.map((niche) => ({ slug: niche.slug, name: niche.name }))}

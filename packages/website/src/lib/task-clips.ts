@@ -39,8 +39,8 @@ export const TASK_CLIPS = {
 export const CLIP_SETS: Record<"home" | "guide" | "compare" | "model", TaskClip[]> = {
   home: [TASK_CLIPS.files, TASK_CLIPS.plan, TASK_CLIPS.self],
   guide: [TASK_CLIPS.files, TASK_CLIPS.plan, TASK_CLIPS.self],
-  compare: [TASK_CLIPS.plan, TASK_CLIPS.files, TASK_CLIPS.self],
-  model: [TASK_CLIPS.plan, TASK_CLIPS.files, TASK_CLIPS.self],
+  compare: [TASK_CLIPS.files, TASK_CLIPS.self, TASK_CLIPS.plan],
+  model: [TASK_CLIPS.files, TASK_CLIPS.self, TASK_CLIPS.plan],
 };
 
 /**
@@ -148,6 +148,9 @@ const GUIDE_RUNS: Record<string, keyof typeof RUN_CLIPS> = {
 };
 
 export const guideRun = (guide: string): keyof typeof RUN_CLIPS | undefined => GUIDE_RUNS[guide];
+
+/** The guide has a recording of its own job (not the shared set). */
+export const hasGuideClip = (guide: string): boolean => Boolean(GUIDE_RUNS[guide] || GUIDE_CLIPS[guide]);
 
 export const guideClips = (guide: string): TaskClip[] => {
   const run = GUIDE_RUNS[guide];

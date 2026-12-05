@@ -81,7 +81,7 @@ export function DownloadOptions() {
     {
       id: "windows",
       name: "Windows",
-      detail: "Signed by FromYou, LLC. Open the .exe when it downloads.",
+      detail: "Signed by FromYou, LLC. Open the .exe; the first launch takes about 10 to 15 seconds.",
       platforms: ["windows"],
       desktop: true,
       action: <DesktopLink href="/download/windows" label="Download" />,
@@ -143,20 +143,14 @@ export function DownloadOptions() {
   return (
     <>
       <section id="get" className={`${pg.hero} ${pg.center} ${d.hero} ${d.deviceView}`} data-tone="light" data-bg="#ffffff" data-download-platform={layoutPlatform}>
-        <p className={pg.eyebrow}>Download</p>
         <h1 className={pg.title}>Get Stella.</h1>
-        <p className={pg.lede}>The best way to use ChatGPT, Claude or Gemini on your computer. Free with the plan you already pay for, or try Stella&rsquo;s own model first.</p>
+        <p className={pg.lede}>The best way to use your ChatGPT, Claude or Gemini plan.</p>
         <div className={pg.cta}>
           {!phone && <div className={d.desktopAction}><DownloadButton /></div>}
           <div className={d.iosOnly}><PhoneStoreLink platform="ios" /></div>
           <div className={d.androidOnly}><PhoneStoreLink platform="android" /></div>
           <div className={d.phoneAction}><SendToComputer /></div>
         </div>
-        <p className={pg.reassure}>
-          {platform === "windows"
-            ? "Open the .exe when it downloads. The first launch reaches the app in about 10 to 15 seconds while setup finishes in the background."
-            : "No credit card needed."}
-        </p>
       </section>
 
       <section className={`${d.list} ${d.deviceView}`} data-tone="light" data-bg="#ffffff" aria-labelledby="all-downloads" data-download-platform={layoutPlatform}>
@@ -191,9 +185,6 @@ export function DownloadOptions() {
             </li>
           ))}
         </ul>
-        <p className={d.after}>
-          The first launch finishes setting Stella up in the background. After that it opens straight away.
-        </p>
       </section>
     </>
   );

@@ -14,33 +14,6 @@
   padding: clamp(112px, 17svh, 190px) var(--l-margin) 0;
 }
 
-.back {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  margin: 0 0 clamp(18px, 3svh, 30px);
-  font-size: 16px;
-  font-weight: 560;
-  letter-spacing: -0.015em;
-  color: var(--h-muted);
-  transition: color 160ms ease;
-  animation: rise 1100ms cubic-bezier(0.2, 1, 0.3, 1) both;
-}
-
-.back:hover {
-  color: var(--h-ink);
-}
-
-.back svg {
-  width: 16px;
-  height: 16px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 2;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
 .page .title {
   max-width: 13ch;
   margin: 0;
@@ -93,11 +66,28 @@
   }
 }
 
+/* A hub's plan note, after its first guides so the guides lead on every screen. */
+.hubPlan {
+  max-width: 720px;
+  padding: clamp(64px, 9svh, 110px) var(--l-margin) 0;
+}
+
+.hubPlan .models {
+  margin: 0;
+}
+
 .heroMascot {
   display: none;
 }
 
-/* A real recording of Stella at work: under the button, or beside the title on wide screens. */
+/* The page's own job, right under the button (beside the title on wide screens): its real
+   recording, or its chat. */
+.hero .heroDemo {
+  max-width: 720px;
+  margin-top: clamp(32px, 5svh, 48px);
+  animation: rise 1100ms cubic-bezier(0.2, 1, 0.3, 1) 300ms both;
+}
+
 .hero .heroClip {
   max-width: 720px;
   margin-top: clamp(32px, 5svh, 48px);
@@ -115,7 +105,8 @@
     padding-right: calc(var(--l-margin) + var(--clip-w) + 40px);
   }
 
-  .hero .heroClip {
+  .hero .heroClip,
+  .hero .heroDemo {
     position: absolute;
     right: var(--l-margin);
     top: calc(clamp(112px, 17svh, 190px) + 36px);
@@ -484,7 +475,12 @@
 
 @media (max-width: 700px) {
   .hero {
-    padding-top: clamp(92px, 14.5svh, 130px);
+    padding-top: clamp(96px, 13svh, 116px);
+  }
+
+  .hero .heroDemo,
+  .hero .heroClip {
+    margin-top: 28px;
   }
 
   .page .title,
@@ -524,7 +520,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .back,
   .page .title,
   .page .sub,
   .stage {

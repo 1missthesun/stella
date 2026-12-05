@@ -388,8 +388,8 @@ export function useCloudChatBridge({
   );
   const [projectMessages] = useState(createJournalMessageProjection);
   const canonicalMessages = useMemo(
-    () => projectMessages(completeRecords),
-    [completeRecords, projectMessages],
+    () => projectMessages(conversation.state.records, conversation.state.hasOlder),
+    [conversation.state.hasOlder, conversation.state.records, projectMessages],
   );
   const journalConversationId = conversation.state.conversationId;
   useEffect(() => {

@@ -141,154 +141,23 @@ const readActivityEvent = (
   };
 };
 
-type ActivityProjectionState = {
-  prevInput: readonly JournalRecord[];
-  len: number;
-  first: JournalRecord | undefined;
-  last: JournalRecord | undefined;
-  threadIds: Map<string, string>;
-  filesCardTurns: Set<string>;
-  activities: EventRecord[];
-  files: EventRecord[];
-};
-
-const ACTIVITY_LRU_LIMIT = 8;
-const activityExactCache = new WeakMap<
+const projections = new WeakMap<
   readonly JournalRecord[],
-  {
-    len: number;
-    first: JournalRecord | undefined;
-    last: JournalRecord | undefined;
-    activities: EventRecord[];
-    files: EventRecord[];
-  }
+  { activities: EventRecord[]; files: EventRecord[] }
 >();
-const activityLru: ActivityProjectionState[] = [];
 
-const sharesActivityPrefix = (
-  records: readonly JournalRecord[],
-  state: ActivityProjectionState,
-): boolean => {
-  if (state.len === 0 || records.length <= state.len) return false;
-  if (records[0] !== state.first || records[state.len - 1] !== state.last) {
-    return false;
-  }
-  for (let i = 1; i < state.len - 1; i += 1) {
-    if (records[i] !== state.prevInput[i]) return false;
-  }
-  return true;
-};
-
+/**
+ * The window's activity (agent lifecycle, tool results, files) and file events. Each event is kept per record, so a
+ * new window costs a walk over its records, not a re-parse.
+ */
 const projectActivityAndFiles = (
   records: readonly JournalRecord[],
 ): { activities: EventRecord[]; files: EventRecord[] } => {
-  const len = records.length;
-  const first = records[0];
-  const last = len > 0 ? records[len - 1] : undefined;
-  const exact = activityExactCache.get(records);
-  if (exact && exact.len === len && exact.first === first && exact.last === last) {
-    return exact;
-  }
-
-  for (let idx = activityLru.length - 1; idx >= 0; idx -= 1) {
-    const state = activityLru[idx]!;
-    if (!sharesActivityPrefix(records, state)) continue;
-
-    // Check if any newly appended record changes threadIds for a turn that already emitted a files card.
-    let invalidatesPriorFilesCard = false;
-    for (let i = state.len; i < len; i += 1) {
-      const record = records[i]!;
-      let nextThreadId: string | null = null;
-      if (
-        record.kind === "card" &&
-        record.card.type === "agent-lifecycle" &&
-        record.card.event.type === "agent-started" &&
-        !state.threadIds.has(record.turnId)
-      ) {
-        nextThreadId = record.card.event.payload.agentId;
-      } else if (record.kind === "message") {
-        nextThreadId = agentThreadIdFromWakePrompt(record);
-      }
-      if (
-        nextThreadId !== null &&
-        state.filesCardTurns.has(record.turnId) &&
-        state.threadIds.get(record.turnId) !== nextThreadId
-      ) {
-        invalidatesPriorFilesCard = true;
-        break;
-      }
-    }
-
-    if (!invalidatesPriorFilesCard) {
-      // First pass on delta: update threadIds for new turns
-      for (let i = state.len; i < len; i += 1) {
-        const record = records[i]!;
-        if (
-          record.kind === "card" &&
-          record.card.type === "agent-lifecycle" &&
-          record.card.event.type === "agent-started" &&
-          !state.threadIds.has(record.turnId)
-        ) {
-          state.threadIds.set(record.turnId, record.card.event.payload.agentId);
-        } else if (record.kind === "message") {
-          const threadId = agentThreadIdFromWakePrompt(record);
-          if (threadId) state.threadIds.set(record.turnId, threadId);
-        }
-      }
-
-      let nextActivities = state.activities;
-      let nextFiles = state.files;
-      let copiedActivities = false;
-      let copiedFiles = false;
-      for (let i = state.len; i < len; i += 1) {
-        const record = records[i]!;
-        if (record.kind === "card" && record.card.type === "files") {
-          state.filesCardTurns.add(record.turnId);
-        }
-        const event = activityEventOf(record, state.threadIds);
-        if (!event) continue;
-        if (!copiedActivities) {
-          nextActivities = state.activities.slice();
-          copiedActivities = true;
-        }
-        nextActivities.push(event);
-        if (event.type === "cloud_files" && eventContributesFiles(event)) {
-          if (!copiedFiles) {
-            nextFiles = state.files.slice();
-            copiedFiles = true;
-          }
-          nextFiles.push(event);
-        }
-      }
-
-      state.prevInput = records;
-      state.len = len;
-      state.last = last;
-      state.activities = nextActivities;
-      state.files = nextFiles;
-      if (idx !== activityLru.length - 1) {
-        activityLru.splice(idx, 1);
-        activityLru.push(state);
-      }
-      const entry = {
-        len,
-        first,
-        last,
-        activities: nextActivities,
-        files: nextFiles,
-      };
-      activityExactCache.set(records, entry);
-      return entry;
-    }
-
-    // Prior files card invalidated — remove stale entry and fall through to full build
-    activityLru.splice(idx, 1);
-    break;
-  }
-
+  const cached = projections.get(records);
+  if (cached) return cached;
+  // A turn's files belong to the agent the turn runs for: its first start card, or the agent whose wake prompt it is.
   const threadIds = new Map<string, string>();
-  for (let i = 0; i < len; i += 1) {
-    const record = records[i]!;
+  for (const record of records) {
     if (record.kind === "card") {
       if (
         record.card.type === "agent-lifecycle" &&
@@ -303,37 +172,17 @@ const projectActivityAndFiles = (
     const threadId = agentThreadIdFromWakePrompt(record);
     if (threadId) threadIds.set(record.turnId, threadId);
   }
-  const filesCardTurns = new Set<string>();
   const activities: EventRecord[] = [];
   const files: EventRecord[] = [];
-  for (let i = 0; i < len; i += 1) {
-    const record = records[i]!;
-    if (record.kind === "card" && record.card.type === "files") {
-      filesCardTurns.add(record.turnId);
-    }
+  for (const record of records) {
     const event = activityEventOf(record, threadIds);
     if (!event) continue;
     activities.push(event);
-    if (event.type === "cloud_files" && eventContributesFiles(event)) {
-      files.push(event);
-    }
+    if (event.type === "cloud_files" && eventContributesFiles(event)) files.push(event);
   }
-  const entry = { len, first, last, activities, files };
-  activityExactCache.set(records, entry);
-  if (len > 0) {
-    activityLru.push({
-      prevInput: records,
-      len,
-      first,
-      last,
-      threadIds,
-      filesCardTurns,
-      activities,
-      files,
-    });
-    if (activityLru.length > ACTIVITY_LRU_LIMIT) activityLru.shift();
-  }
-  return entry;
+  const projection = { activities, files };
+  projections.set(records, projection);
+  return projection;
 };
 
 export const journalRecordsToCloudActivityEvents = (

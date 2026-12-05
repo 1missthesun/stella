@@ -1240,10 +1240,12 @@ async function startRun() {
   // STELLA_MEETING_MIC_TARGET / STELLA_MEETING_SYSTEM_TARGET point the Meetings recorder at named sources (a proof's pipe source).
   // STELLA_DICTATION_MODEL_URL serves Linux/Windows local dictation's model from elsewhere (a local server in a proof);
   // STELLA_WAKE_MODEL_BASE_URL does the same for the wake word's two models.
+  // ANTHROPIC_BASE_URL points the copy's Claude Code at a stand-in Anthropic API (a proof's local server that answers
+  // or refuses like Anthropic: usage limits, plan errors); pair it with --claude-login host on a placeholder login.
   // PULSE_SOURCE points Pulse clients' microphone (the media page's browser microphone, which dictation falls back
   // to) at one source, e.g. a virtual one a proof plays speech into. PULSE_SINK and PIPEWIRE_NODE are the run's own
   // (its null sink, below), never taken from this shell.
-  for (const [key, value] of Object.entries(process.env)) if (/^(BUN_OPTIONS$|WAYLAND_DEBUG$|GDK_DEBUG$|GDK_GL$|WEBKIT_|PULSE_SOURCE$|MIMALLOC_|STELLA_LOW_MEMORY_WINDOWS$|BUN_JSC_|GST_|RUNE_|STELLA_CHAT_FIXTURE_|STELLA_RUNE_(VOICE_HOST|CHROMIUM|UI_MODE|UI_MODULES|SWAP_FX|SWAP_FX_DEBUG|SWAP_HOLD_MS|TRACE|TRACE_WATCH|BOOT_TRACE|RELEASE_GPU_AFTER_S)$|STELLA_RUNTIME_(AOT|BYTECODE|FROM_SOURCE)$|STELLA_AOT_HOST(_EXCLUDE)?$|STELLA_RUNE_HOST_EXE$|STELLA_DICTATION_(MODEL_URL|DEBUG_WAV)$|STELLA_WAKE_MODEL_BASE_URL$|STELLA_MEETING_(MIC|SYSTEM)_TARGET$|STELLA_ANTIGRAVITY_CLI_(BIN|HOME)$)/.test(key) && value) env[key] = value;
+  for (const [key, value] of Object.entries(process.env)) if (/^(BUN_OPTIONS$|ANTHROPIC_BASE_URL$|WAYLAND_DEBUG$|GDK_DEBUG$|GDK_GL$|WEBKIT_|PULSE_SOURCE$|MIMALLOC_|STELLA_LOW_MEMORY_WINDOWS$|BUN_JSC_|GST_|RUNE_|STELLA_CHAT_FIXTURE_|STELLA_RUNE_(VOICE_HOST|CHROMIUM|UI_MODE|UI_MODULES|SWAP_FX|SWAP_FX_DEBUG|SWAP_HOLD_MS|TRACE|TRACE_WATCH|BOOT_TRACE|RELEASE_GPU_AFTER_S)$|STELLA_RUNTIME_(AOT|BYTECODE|FROM_SOURCE)$|STELLA_AOT_HOST(_EXCLUDE)?$|STELLA_RUNE_HOST_EXE$|STELLA_DICTATION_(MODEL_URL|DEBUG_WAV)$|STELLA_WAKE_MODEL_BASE_URL$|STELLA_MEETING_(MIC|SYSTEM)_TARGET$|STELLA_ANTIGRAVITY_CLI_(BIN|HOME)$)/.test(key) && value) env[key] = value;
   const launcherChannel = (() => { try { return process.env.STELLA_LAUNCHER === "1" && fstatSync(3).isSocket(); } catch { return false; } })();
   if (launcherChannel) env.STELLA_LAUNCHER = "1";
   if (has("--installed")) env.STELLA_APP_SOURCE_INSTALLED = "1";

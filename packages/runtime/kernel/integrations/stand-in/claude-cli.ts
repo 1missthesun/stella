@@ -157,7 +157,7 @@ const systemPrompt = (() => {
   return valueOf("--system-prompt") ?? "";
 })();
 const modelArg = valueOf("--model")?.trim();
-const model = !modelArg ? "claude-stand-in" : modelArg.startsWith("claude-") ? modelArg : `claude-${modelArg}-stand-in`;
+const model = !modelArg || modelArg === "default" ? "claude-stand-in" : modelArg.startsWith("claude-") ? modelArg : `claude-${modelArg}-stand-in`;
 const nativeTools = (valueOf("--tools") ?? "")
   .split(",")
   .map((name) => name.trim())

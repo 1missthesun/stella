@@ -6,6 +6,11 @@ import { signalOwnChild } from "@stella/node-shared/shared/process-identity.js";
 import { ensurePrivateDirSync } from "@stella/node-shared/shared/private-fs.js";
 import {
   claudeUsageLimitOf,
+  claudeModelFamilyOf,
+  claudeModelLimitFamilyOf,
+  claudeModelLimitStandInText,
+  CLAUDE_MODEL_LIMIT_STAND_INS,
+  type ClaudeModelFamily,
   formatClaudeUsageLimitReset,
   USAGE_LIMIT_BACKGROUND_NOTE,
   type ClaudeUsageLimit,
@@ -432,6 +437,12 @@ type ClaudeCodeSession = {
   activeMcpTurn?: ClaudeCodeToolMcpActiveTurn;
   activeNativeToolUseCorrelator?: ClaudeNativeToolUseCorrelator;
   modelOverride?: string;
+  /** The model Claude Code ran this session's own pick on, from its last start without a stand-in. */
+  resolvedModel?: { alias: string; model: string };
+  /** Claude Code's latest refused-request limit (`rate_limit_event`) in the step that is running. */
+  rejectedRateLimit?: { type?: string; resetsAt?: number };
+  /** The model-limit stand-in this session last told the user about. */
+  modelLimitNotice?: string;
   fableOverloadFailures?: number;
   allowEmptyNativeFinal?: boolean;
   consumedSteeringTexts?: string[];
@@ -2248,6 +2259,12 @@ class ClaudeCodeSessionRuntime {
   idleCloseTimers = new Map<string, ReturnType<typeof setTimeout>>();
   idleTimers = new Map<string, () => void>();
   usageLimitWakers = new Map<string, () => void>();
+  /**
+   * Per Claude login, the model families whose own weekly limit is reached, until when. Turns on such a family run on
+   * a stand-in (`CLAUDE_MODEL_LIMIT_STAND_INS`) until the limit resets, instead of pausing while the plan's other
+   * models have room.
+   */
+  modelLimits = new Map<string, Map<ClaudeModelFamily, number>>();
   wakeUsageLimitHolds(select: (sessionKey: string) => boolean = () => true): number {
     let woken = 0;
     for (const [sessionKey, wake] of [...this.usageLimitWakers]) {
@@ -2675,6 +2692,17 @@ class ClaudeCodeSessionRuntime {
           recoverable && recoverable.mcpCalls.length > 0,
         );
         const limit = claudeCodeSubscriptionLimitOf(error);
+        if (limit && this.moveOffLimitedModel(session, request, error, limit)) {
+          const backgroundStopped = session.backgroundShellStarted === true;
+          this.resetStreamingProcess(request.sessionKey, session, backgroundStopped ? { told: true } : {});
+          if (recoverable) mergeMcpCalls(failedAttemptMcpCalls, recoverable.mcpCalls);
+          if (failedAttemptMcpCalls.length > 0) {
+            currentPrompt = buildSideEffectReconciliationPrompt(failedAttemptMcpCalls);
+            currentPromptImages = [];
+          }
+          if (backgroundStopped) currentPrompt = `${USAGE_LIMIT_BACKGROUND_NOTE}\n\n${currentPrompt}`;
+          continue;
+        }
         if (limit) {
           if (!request.holdOnUsageLimit) {
             throw withClaudeSubscriptionLimitReported(limit);
@@ -2929,6 +2957,89 @@ class ClaudeCodeSessionRuntime {
       });
     }
   }
+  /** The model family a turn's own pick runs on: its alias, else the model that alias last ran. */
+  requestedModelFamily(session: ClaudeCodeSession, request: ClaudeCodeTurnRequest): ClaudeModelFamily | undefined {
+    const alias = parseClaudeCodeModel(request.modelId) ?? "default";
+    const direct = claudeModelFamilyOf(alias);
+    if (direct) return direct;
+    if (session.resolvedModel?.alias === alias) return claudeModelFamilyOf(session.resolvedModel.model);
+    return request.stellaAppDir ? claudeModelFamilyOf(readClaudeCodeResolvedModels(request.stellaAppDir)[alias]) : undefined;
+  }
+  /** The stand-in for a family whose own weekly limit is reached on this login, while it is; undefined otherwise. */
+  modelLimitStandIn(loginKey: string, family: ClaudeModelFamily): { standIn: string; resetsAt: number } | undefined {
+    const limits = this.modelLimits.get(loginKey);
+    const until = limits?.get(family);
+    if (!limits || until === undefined) return undefined;
+    const now = serverNow();
+    if (until <= now) {
+      limits.delete(family);
+      return undefined;
+    }
+    for (const standIn of CLAUDE_MODEL_LIMIT_STAND_INS[family] ?? []) {
+      const standInFamily = claudeModelFamilyOf(standIn);
+      const standInUntil = standInFamily ? limits.get(standInFamily) : undefined;
+      if (standInUntil === undefined || standInUntil <= now) return { standIn, resetsAt: until };
+    }
+    return undefined;
+  }
+  noteModelLimitStandIn(
+    session: ClaudeCodeSession,
+    request: ClaudeCodeTurnRequest,
+    family: ClaudeModelFamily,
+    found: { standIn: string; resetsAt: number },
+  ) {
+    const key = `${family}:${found.standIn}:${found.resetsAt}`;
+    if (session.modelLimitNotice === key) return;
+    session.modelLimitNotice = key;
+    console.info("[claude-code] A model's own weekly limit is reached; its turns run on another model until it resets", {
+      limited: family,
+      standIn: found.standIn,
+      resetsAt: new Date(found.resetsAt).toISOString(),
+    });
+    request.onStatusChange?.({
+      state: "model-fallback",
+      text: claudeModelLimitStandInText({ limited: family, standIn: found.standIn, resetsAt: found.resetsAt }),
+    });
+  }
+  /** Starts a turn on the stand-in while its own model's weekly limit is reached on this Claude login. */
+  applyModelLimitStandIn(session: ClaudeCodeSession, request: ClaudeCodeTurnRequest, loginKey: string) {
+    if (session.modelOverride) return;
+    const family = this.requestedModelFamily(session, request);
+    const found = family ? this.modelLimitStandIn(loginKey, family) : undefined;
+    if (!family || !found) return;
+    session.modelOverride = found.standIn;
+    this.noteModelLimitStandIn(session, request, family, found);
+  }
+  /**
+   * A refused request whose limit covers only the model that ran (Opus's or Fable's own weekly limit): the turn
+   * continues, and later turns on this login run until the limit resets, on the next model down that has room. Claude
+   * Code itself never switches models on a usage limit. False when the limit covers every model or no stand-in has
+   * room, so the turn pauses as before.
+   */
+  moveOffLimitedModel(
+    session: ClaudeCodeSession,
+    request: ClaudeCodeTurnRequest,
+    error: unknown,
+    limit: ClaudeUsageLimit,
+  ): boolean {
+    const rejected = session.rejectedRateLimit;
+    session.rejectedRateLimit = undefined;
+    if (limit.monthly) return false;
+    const family = claudeModelLimitFamilyOf(rejected?.type, error);
+    if (!family) return false;
+    const ran = claudeModelFamilyOf(session.modelOverride) ?? this.requestedModelFamily(session, request);
+    if (ran !== undefined && ran !== family) return false;
+    const resetsAt = rejected?.resetsAt ?? limit.resetsAt ?? serverNow() + USAGE_LIMIT_UNKNOWN_RESET_HOLD_MS;
+    const loginKey = session.claudeLoginEmail ?? session.claudeLoginConfigDir ?? "";
+    const limits = this.modelLimits.get(loginKey) ?? new Map<ClaudeModelFamily, number>();
+    limits.set(family, resetsAt);
+    this.modelLimits.set(loginKey, limits);
+    const found = this.modelLimitStandIn(loginKey, family);
+    if (!found) return false;
+    session.modelOverride = found.standIn;
+    this.noteModelLimitStandIn(session, request, family, found);
+    return true;
+  }
   applyFableOverloadPolicy(
     session: ClaudeCodeSession,
     request: ClaudeCodeTurnRequest,
@@ -2974,6 +3085,7 @@ class ClaudeCodeSessionRuntime {
     observedMcpCalls: McpCallRecord[] = [],
   ) {
     this.leaveQuietNudgeBehind(request.sessionKey, session);
+    session.rejectedRateLimit = undefined;
     return await this.executeStepWithMode(
       session,
       request,
@@ -3190,6 +3302,9 @@ class ClaudeCodeSessionRuntime {
     }
     if (modelName) {
       args.push("--model", modelName);
+    } else if (useResume) {
+      // A resumed session otherwise keeps the model it last ran on: a usage-limit stand-in's, or an earlier pick's.
+      args.push("--model", "default");
     }
     if (useResume) {
       args.push("--resume", session.sessionId);
@@ -3269,14 +3384,15 @@ class ClaudeCodeSessionRuntime {
     useResume: boolean,
   ): Promise<ClaudeCodeProcessState> {
     const mcpHost = await this.ensureMcpHost(session, request);
+    const claudeConfig = await getClaudeCodeConfig();
+    const claudeConfigDir = claudeConfig.configDir ?? null;
+    this.applyModelLimitStandIn(session, request, claudeConfig.email ?? claudeConfigDir ?? "");
     const launchConfig = this.buildProcessLaunchConfig(
       session,
       request,
       effectiveSystemPrompt,
       mcpHost,
     );
-    const claudeConfig = await getClaudeCodeConfig();
-    const claudeConfigDir = claudeConfig.configDir ?? null;
     const live =
       session.process !== undefined &&
       !session.process.closed &&
@@ -3565,17 +3681,37 @@ class ClaudeCodeSessionRuntime {
             : [],
         });
       }
+      if (parsedLine.type === "rate_limit_event") {
+        const info = asObject(parsedLine.rate_limit_info);
+        if (info?.status === "rejected") {
+          session.rejectedRateLimit = {
+            ...(typeof info.rateLimitType === "string" ? { type: info.rateLimitType } : {}),
+            ...(typeof info.resetsAt === "number" && Number.isFinite(info.resetsAt) ? { resetsAt: info.resetsAt * 1000 } : {}),
+          };
+        }
+      }
+      if (
+        parsedLine.type === "system" &&
+        parsedLine.subtype === "init" &&
+        typeof parsedLine.model === "string" &&
+        !session.modelOverride
+      ) {
+        session.resolvedModel = { alias: parseClaudeCodeModel(request.modelId) ?? "default", model: parsedLine.model };
+      }
       if (
         parsedLine.type === "system" &&
         parsedLine.subtype === "init" &&
         typeof parsedLine.model === "string" &&
         request.stellaAppDir
       ) {
-        void recordClaudeCodeResolvedModel(
-          request.stellaAppDir,
-          parseClaudeCodeModel(request.modelId) ?? "default",
-          parsedLine.model,
-        );
+        // A stand-in's model isn't what the pick resolves to.
+        if (!session.modelOverride) {
+          void recordClaudeCodeResolvedModel(
+            request.stellaAppDir,
+            parseClaudeCodeModel(request.modelId) ?? "default",
+            parsedLine.model,
+          );
+        }
         // Claude Code compacts at the smaller of the model's window and the one it was given.
         const modelWindow = readClaudeCodeContextWindows(request.stellaAppDir)[parsedLine.model];
         if (session.gauge && modelWindow) {

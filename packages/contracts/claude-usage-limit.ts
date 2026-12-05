@@ -364,3 +364,68 @@ export const USAGE_LIMIT_BACKGROUND_NOTE =
   "Background shell commands you had started were stopped while the work was paused; check what they were doing and rerun any you still need.";
 
 export const CLAUDE_USAGE_LIMIT_RESUME_PROMPT = `A Claude usage limit paused this work, and it is continuing now. Continue the work it interrupted, picking up where you left off. ${USAGE_LIMIT_BACKGROUND_NOTE}`;
+
+/** A Claude model family: Claude's plans give some of them a weekly limit of their own. */
+export type ClaudeModelFamily = "fable" | "opus" | "sonnet" | "haiku";
+
+/** The family of a Claude Code model alias or model id ("best" runs Opus); undefined for "default" and other picks it can't tell. */
+export const claudeModelFamilyOf = (model: string | undefined): ClaudeModelFamily | undefined => {
+  const id = (model ?? "").trim().toLowerCase();
+  if (id === "best" || id === "best[1m]") return "opus";
+  return /(?:^|[-/])(fable|opus|sonnet|haiku)(?:$|[-[@:.])/.exec(id)?.[1] as ClaudeModelFamily | undefined;
+};
+
+/**
+ * Claude Code's `rate_limit_event.rateLimitType` for each weekly limit that covers one model family only. Fable's
+ * limit is the share of the weekly limit Fable may use on Max, Ultra and Team premium seats
+ * (`seven_day_overage_included`); Opus and Sonnet have their own weekly limits on some plans.
+ */
+const MODEL_LIMIT_TYPES: Readonly<Record<string, ClaudeModelFamily>> = {
+  seven_day_overage_included: "fable",
+  seven_day_opus: "opus",
+  seven_day_sonnet: "sonnet",
+};
+
+/** Claude Code's wording for those limits: "You've hit your Opus limit · resets Dec 8, 12:22pm (America/Phoenix)". */
+const MODEL_LIMIT_TEXT = /\bhit your (fable|opus|sonnet) limit\b/i;
+
+/**
+ * The model family a usage limit covers alone, from Claude Code's structured limit type when it sent one, else from
+ * its message; undefined for limits that cover every model (the 5-hour and weekly limits, usage credits, spend caps).
+ */
+export const claudeModelLimitFamilyOf = (rateLimitType: string | undefined, error: unknown): ClaudeModelFamily | undefined => {
+  if (rateLimitType) return Object.hasOwn(MODEL_LIMIT_TYPES, rateLimitType) ? MODEL_LIMIT_TYPES[rateLimitType] : undefined;
+  const message = error instanceof Error ? error.message : String(error ?? "");
+  return MODEL_LIMIT_TEXT.exec(message)?.[1]?.toLowerCase() as ClaudeModelFamily | undefined;
+};
+
+/**
+ * What a turn moves to when only its own model's weekly limit is reached, best first. Every paid Claude plan has Opus
+ * and Sonnet, so these stay on the user's plan. Sonnet's own limit has no stand-in: the next model down is a big step,
+ * and the one up uses the shared limit faster.
+ */
+export const CLAUDE_MODEL_LIMIT_STAND_INS: Readonly<Partial<Record<ClaudeModelFamily, readonly string[]>>> = {
+  fable: ["opus", "sonnet"],
+  opus: ["sonnet"],
+};
+
+const FAMILY_NAMES: Readonly<Record<ClaudeModelFamily, string>> = { fable: "Fable", opus: "Opus", sonnet: "Sonnet", haiku: "Haiku" };
+
+export const claudeModelFamilyName = (family: ClaudeModelFamily): string => FAMILY_NAMES[family];
+
+/** The notice for a turn that moved to another model because only its own model's weekly limit is reached. */
+export const claudeModelLimitStandInText = (args: {
+  limited: ClaudeModelFamily;
+  standIn: string;
+  resetsAt?: number;
+  now?: number;
+}): string => {
+  const from = claudeModelFamilyName(args.limited);
+  const standInFamily = claudeModelFamilyOf(args.standIn);
+  const to = standInFamily ? claudeModelFamilyName(standInFamily) : args.standIn;
+  const back =
+    args.resetsAt !== undefined && Number.isFinite(args.resetsAt)
+      ? `until it resets ${formatClaudeUsageLimitReset(args.resetsAt, args.now)}, then goes back to ${from}`
+      : `until it resets, then goes back to ${from}`;
+  return `Your Claude plan's ${from} limit is reached, so Stella is using ${to} ${back}.`;
+};

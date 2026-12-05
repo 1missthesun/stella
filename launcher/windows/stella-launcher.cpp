@@ -5256,49 +5256,61 @@ static vector<string> changedFiles() {
 }
 
 // The shared sequences (source_keeper.h) run through this launcher: git, the install key, files and its log.
-// No exception leaves a hook into C: each hook's whole body is guarded, and what stopped it becomes the
-// step's error, a fixed text when even that can't be kept (no memory left).
-static thread_local string tSkError;
-static thread_local const char *tSkFixedError; // in place of tSkError when it couldn't be kept
+// One SharedHost per shared step, on the caller's stack, holds the step's error: no thread_local object
+// with a destructor (mingw-w64's emulated TLS can free a thread's storage before such an object's
+// destructor runs, which corrupted the heap when the launcher exited). No exception leaves a hook into C:
+// each hook's whole body is guarded, and what stopped it becomes the step's error, a fixed text when even
+// that can't be kept (no memory left).
+struct SharedHost {
+    SkHost h;
+    string app, root, published, error;
+    const char *fixedError = nullptr; // in place of error when it couldn't be kept
+    SharedHost();
+    SharedHost(const SharedHost &) = delete;
+    SharedHost &operator=(const SharedHost &) = delete;
+};
 
-static void skError(const char *message) noexcept {
+static SharedHost &sharedOf(const SkHost *h) { return *(SharedHost *)h->ctx; }
+
+static void skError(const SkHost *h, const char *message) noexcept {
+    SharedHost &s = sharedOf(h);
     try {
-        tSkError = message;
-        tSkFixedError = nullptr;
+        s.error = message;
+        s.fixedError = nullptr;
     } catch (...) {
-        tSkFixedError = "out of memory";
+        s.fixedError = "out of memory";
     }
 }
 
 // In a hook's catch (...): what it caught, as the step's error.
-static void skCaught() noexcept {
+static void skCaught(const SkHost *h) noexcept {
     try {
         throw;
     } catch (const LauncherError &e) {
-        skError(e.message.c_str());
+        skError(h, e.message.c_str());
     } catch (const std::bad_alloc &) {
-        tSkFixedError = "out of memory";
+        sharedOf(h).fixedError = "out of memory";
     } catch (const std::exception &e) {
-        skError(e.what());
+        skError(h, e.what());
     } catch (...) {
-        tSkFixedError = "the launcher stopped the step";
+        sharedOf(h).fixedError = "the launcher stopped the step";
     }
 }
 
-template <typename R, typename Body> static R guarded(R failed, Body body) noexcept {
+template <typename R, typename Body> static R guarded(const SkHost *h, R failed, Body body) noexcept {
     try {
         return body();
     } catch (...) {
-        skCaught();
+        skCaught(h);
         return failed;
     }
 }
 
-template <typename Body> static void guardedVoid(Body body) noexcept {
+template <typename Body> static void guardedVoid(const SkHost *h, Body body) noexcept {
     try {
         body();
     } catch (...) {
-        skCaught();
+        skCaught(h);
     }
 }
 
@@ -5313,11 +5325,14 @@ static char *cCopy(const char *data, size_t size) {
 
 static char *cCopy(const string &s) { return cCopy(s.data(), s.size()); }
 
-static void hostFail(const SkHost *, const char *message) { skError(message); }
-static const char *hostError(const SkHost *) { return tSkFixedError ? tSkFixedError : tSkError.c_str(); }
+static void hostFail(const SkHost *h, const char *message) { skError(h, message); }
+static const char *hostError(const SkHost *h) {
+    const SharedHost &s = sharedOf(h);
+    return s.fixedError ? s.fixedError : s.error.c_str();
+}
 
-static int hostGit(const SkHost *, const char *const *args, const char *const *env, SkRun *out) {
-    return guarded(-1, [&] {
+static int hostGit(const SkHost *h, const char *const *args, const char *const *env, SkRun *out) {
+    return guarded(h, -1, [&] {
         vector<string> argv;
         vector<std::pair<wstring, wstring>> extra;
         for (size_t i = 0; args[i]; i++) argv.push_back(args[i]);
@@ -5338,27 +5353,27 @@ static int hostGit(const SkHost *, const char *const *args, const char *const *e
     });
 }
 
-static char *hostSign(const SkHost *, const char *tree) {
-    return guarded<char *>(nullptr, [&] {
+static char *hostSign(const SkHost *h, const char *tree) {
+    return guarded<char *>(h, nullptr, [&] {
         if (!gSigner) fail("Stella's signing key couldn't be read or made.");
         return cCopy(gSigner->signature(tree));
     });
 }
 
-static int hostVerify(const SkHost *, const char *tree, const char *note) {
-    return guarded(0, [&] { return gSigner && gSigner->verify(tree, note) ? 1 : 0; });
+static int hostVerify(const SkHost *h, const char *tree, const char *note) {
+    return guarded(h, 0, [&] { return gSigner && gSigner->verify(tree, note) ? 1 : 0; });
 }
 
-static void hostLog(const SkHost *, const char *line) {
-    guardedVoid([&] { LOG("%s", line); });
+static void hostLog(const SkHost *h, const char *line) {
+    guardedVoid(h, [&] { LOG("%s", line); });
 }
 
-static void hostProgress(const SkHost *, const char *status, double from, double to) {
-    guardedVoid([&] { progress(status, from, to); });
+static void hostProgress(const SkHost *h, const char *status, double from, double to) {
+    guardedVoid(h, [&] { progress(status, from, to); });
 }
 
-static char *hostRead(const SkHost *, const char *path, size_t *len) {
-    return guarded<char *>(nullptr, [&]() -> char * {
+static char *hostRead(const SkHost *h, const char *path, size_t *len) {
+    return guarded<char *>(h, nullptr, [&]() -> char * {
         string text;
         if (!readFile(wide(path), text)) return nullptr;
         *len = text.size();
@@ -5366,43 +5381,43 @@ static char *hostRead(const SkHost *, const char *path, size_t *len) {
     });
 }
 
-static int hostWrite(const SkHost *, const char *path, const char *data, size_t len) {
-    return guarded(-1, [&] {
+static int hostWrite(const SkHost *h, const char *path, const char *data, size_t len) {
+    return guarded(h, -1, [&] {
         if (writeFileAtomic(wide(path), string(data, len))) return 0;
-        skError(format("%lu", GetLastError()).c_str());
+        skError(h, format("%lu", GetLastError()).c_str());
         return -1;
     });
 }
 
 // MoveFileEx and DeleteFile semantics stay this launcher's own: a read-only file goes too.
-static int hostRemove(const SkHost *, const char *path) {
-    return guarded(-1, [&] {
+static int hostRemove(const SkHost *h, const char *path) {
+    return guarded(h, -1, [&] {
         wstring file = wide(path);
         SetFileAttributesW(file.c_str(), FILE_ATTRIBUTE_NORMAL);
         if (DeleteFileW(file.c_str())) return 0;
         DWORD error = GetLastError();
         if (error == ERROR_FILE_NOT_FOUND) return 1;
-        skError(format("%lu", error).c_str());
+        skError(h, format("%lu", error).c_str());
         return -1;
     });
 }
 
-static int hostRemoveDir(const SkHost *, const char *path) {
-    return guarded(-1, [&] { return RemoveDirectoryW(wide(path).c_str()) ? 0 : -1; });
+static int hostRemoveDir(const SkHost *h, const char *path) {
+    return guarded(h, -1, [&] { return RemoveDirectoryW(wide(path).c_str()) ? 0 : -1; });
 }
 
-static int hostFileKind(const SkHost *, const char *path) {
-    return guarded((int)SK_FILE_NONE, [&] {
+static int hostFileKind(const SkHost *h, const char *path) {
+    return guarded(h, (int)SK_FILE_NONE, [&] {
         DWORD attributes = GetFileAttributesW(wide(path).c_str());
         if (attributes == INVALID_FILE_ATTRIBUTES) return (int)SK_FILE_NONE;
         return (int)(attributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT) ? SK_FILE_OTHER : SK_FILE_REGULAR);
     });
 }
 
-static int hostCopy(const SkHost *, const char *from, const char *to) {
-    return guarded(-1, [&] {
+static int hostCopy(const SkHost *h, const char *from, const char *to) {
+    return guarded(h, -1, [&] {
         if (CopyFileW(wide(from).c_str(), wide(to).c_str(), FALSE)) return 0;
-        skError(format("%lu", GetLastError()).c_str());
+        skError(h, format("%lu", GetLastError()).c_str());
         return -1;
     });
 }
@@ -5413,13 +5428,13 @@ static string fetchPublished();
 static void noteReturnedFrom(const string &head);
 static void forgetDeps();
 
-static char *hostFetchPublished(const SkHost *) {
-    return guarded<char *>(nullptr, [&] { return cCopy(fetchPublished()); });
+static char *hostFetchPublished(const SkHost *h) {
+    return guarded<char *>(h, nullptr, [&] { return cCopy(fetchPublished()); });
 }
 
 // A ref read from the git dir itself; a standard one that lacks it has none.
-static int hostRefFast(const SkHost *, const char *ref, char **commit) {
-    return guarded(0, [&] {
+static int hostRefFast(const SkHost *h, const char *ref, char **commit) {
+    return guarded(h, 0, [&] {
         string fast = readGitRefFast(P.app(), ref);
         if (!fast.empty()) {
             *commit = cCopy(fast);
@@ -5429,63 +5444,58 @@ static int hostRefFast(const SkHost *, const char *ref, char **commit) {
     });
 }
 
-static void hostNoteReturnedFrom(const SkHost *, const char *head) {
-    guardedVoid([&] { noteReturnedFrom(head); });
+static void hostNoteReturnedFrom(const SkHost *h, const char *head) {
+    guardedVoid(h, [&] { noteReturnedFrom(head); });
 }
 
-static void hostForgetDeps(const SkHost *) {
-    guardedVoid([&] { forgetDeps(); });
+static void hostForgetDeps(const SkHost *h) {
+    guardedVoid(h, [&] { forgetDeps(); });
 }
 
-static char *hostIsoNow(const SkHost *) {
-    return guarded<char *>(nullptr, [&] { return cCopy(isoNow()); });
+static char *hostIsoNow(const SkHost *h) {
+    return guarded<char *>(h, nullptr, [&] { return cCopy(isoNow()); });
 }
 
 static bool hasKnownGood();
 static bool returnToKnownGood(bool automatic);
 
-static int hostHasKnownGood(const SkHost *) {
-    return guarded(0, [&] { return hasKnownGood() ? 1 : 0; });
+static int hostHasKnownGood(const SkHost *h) {
+    return guarded(h, 0, [&] { return hasKnownGood() ? 1 : 0; });
 }
 
-static int hostGoBack(const SkHost *, int automatic) {
-    return guarded(-1, [&] { return returnToKnownGood(automatic) ? 0 : 1; });
+static int hostGoBack(const SkHost *h, int automatic) {
+    return guarded(h, -1, [&] { return returnToKnownGood(automatic) ? 0 : 1; });
 }
 
-static void hostRestoring(const SkHost *, const char *status, double from, double to) {
-    guardedVoid([&] { gUi->starting(status, from, to, false); });
+static void hostRestoring(const SkHost *h, const char *status, double from, double to) {
+    guardedVoid(h, [&] { gUi->starting(status, from, to, false); });
 }
 
-static char *hostCommonDir(const SkHost *) {
-    return guarded<char *>(nullptr, [&]() -> char * {
+static char *hostCommonDir(const SkHost *h) {
+    return guarded<char *>(h, nullptr, [&]() -> char * {
         wstring dir = resolveGitCommonDirFast(P.app());
         return dir.empty() ? nullptr : cCopy(utf8(dir));
     });
 }
 
-static const SkHost *host() {
-    static thread_local string app;
-    static thread_local SkHost h = {nullptr, SK_HOST_WINDOWS, nullptr, '\\', 0, hostGit, hostSign, hostVerify, hostLog,
-                                    hostProgress, hostFail, hostError, hostRead, hostWrite, hostRemove, hostRemoveDir,
-                                    hostFileKind, hostCopy, hostNowMs, hostCommonDir, nullptr,
-                                    hostFetchPublished, hostRefFast, hostNoteReturnedFrom, hostForgetDeps, hostIsoNow,
-                                    nullptr, hostHasKnownGood, hostGoBack, hostRestoring, nullptr};
-    static const string published = string("refs/remotes/") + kUpstreamRemoteName + "/" + kUpstreamBranch;
-    static thread_local string root;
-    h.published_ref = published.c_str();
-    app = utf8(P.app());
-    root = utf8(P.root);
+SharedHost::SharedHost()
+    : h{this, SK_HOST_WINDOWS, nullptr, '\\', 0, hostGit, hostSign, hostVerify, hostLog, hostProgress, hostFail, hostError,
+        hostRead, hostWrite, hostRemove, hostRemoveDir, hostFileKind, hostCopy, hostNowMs, hostCommonDir, nullptr,
+        hostFetchPublished, hostRefFast, hostNoteReturnedFrom, hostForgetDeps, hostIsoNow, nullptr, hostHasKnownGood,
+        hostGoBack, hostRestoring, nullptr},
+      app(utf8(P.app())), root(utf8(P.root)),
+      published(string("refs/remotes/") + kUpstreamRemoteName + "/" + kUpstreamBranch) {
     h.app = app.c_str();
     h.root = root.c_str();
+    h.published_ref = published.c_str();
     h.pid = (long)GetCurrentProcessId();
-    return &h;
 }
 
 // A shared step that failed, as this launcher's exception.
-[[noreturn]] static void failShared() { fail(hostError(nullptr)); }
+[[noreturn]] static void failShared(const SharedHost &host) { fail(hostError(&host.h)); }
 
-static string takeShared(char *made) {
-    if (!made) failShared();
+static string takeShared(const SharedHost &host, char *made) {
+    if (!made) failShared(host);
     string out = made;
     free(made);
     return out;
@@ -5493,8 +5503,9 @@ static string takeShared(char *made) {
 
 // A note that couldn't be looked up isn't taken for a missing one.
 static bool commitSigned(const string &commit, const string &tree) {
-    int is = sk_commit_signed(host(), commit.c_str(), tree.c_str());
-    if (is < 0) failShared();
+    SharedHost host;
+    int is = sk_commit_signed(&host.h, commit.c_str(), tree.c_str());
+    if (is < 0) failShared(host);
     return is == 1;
 }
 
@@ -5595,9 +5606,15 @@ static void acceptOutsideChanges(const OutsideChanges &seen) {
     LOG("outside: accepted %zu file(s) as %s", seen.files.size(), short12(head).c_str());
 }
 
-static string signHead(const string &expected) { return takeShared(sk_sign_head(host(), expected.c_str())); }
+static string signHead(const string &expected) {
+    SharedHost host;
+    return takeShared(host, sk_sign_head(&host.h, expected.c_str()));
+}
 
-static string signCommit(const string &commit) { return takeShared(sk_sign_commit(host(), commit.c_str())); }
+static string signCommit(const string &commit) {
+    SharedHost host;
+    return takeShared(host, sk_sign_commit(&host.h, commit.c_str()));
+}
 
 // A path git printed (forward slashes, maybe relative to the checkout) as a Windows path.
 static wstring gitPathHere(const string &printed) {
@@ -5639,10 +5656,14 @@ static void excludeMergeTemps() {
 }
 
 // A move of the checkout cut short is settled before the outside-changes check (source_keeper.h).
-static void settleInterruptedMove() { sk_settle_interrupted_move(host()); }
+static void settleInterruptedMove() {
+    SharedHost host;
+    sk_settle_interrupted_move(&host.h);
+}
 
 static void advanceHead(const string &to) {
-    if (sk_advance_head(host(), to.c_str()) != 0) failShared();
+    SharedHost host;
+    if (sk_advance_head(&host.h, to.c_str()) != 0) failShared(host);
 }
 
 // The cache says which bun.lock node_modules was installed for. It goes,
@@ -6680,8 +6701,9 @@ static bool returnToKnownGood(bool automatic) {
         reinstall();
         return true;
     }
-    int rc = sk_return_to_known_good(host(), automatic);
-    if (rc < 0) failShared();
+    SharedHost host;
+    int rc = sk_return_to_known_good(&host.h, automatic);
+    if (rc < 0) failShared(host);
     return rc == 0;
 }
 
@@ -6711,7 +6733,8 @@ static string fetchPublished() {
 // Stella didn't start: onto a newer published version when there is one (source_keeper.h).
 static bool pullForwardAfterFailure() {
     if (!gGit || !exists(P.app() + L"\\.git")) return false;
-    return sk_pull_forward_after_failure(host()) == 1;
+    SharedHost host;
+    return sk_pull_forward_after_failure(&host.h) == 1;
 }
 
 // What an old launcher's return commit took out comes back once a newer version is published
@@ -6722,8 +6745,9 @@ static void healReturnedVersion() {
         std::lock_guard<std::recursive_mutex> lock(gStateLock);
         if (!currentHead.empty() && S.healedCheckedHead == currentHead) return;
     }
-    int rc = sk_heal_returned_version(host());
-    if (rc < 0) failShared();
+    SharedHost host;
+    int rc = sk_heal_returned_version(&host.h);
+    if (rc < 0) failShared(host);
     if (rc == 1 && !currentHead.empty()) {
         std::lock_guard<std::recursive_mutex> lock(gStateLock);
         S.healedCheckedHead = currentHead;
@@ -6741,7 +6765,8 @@ static bool knownGoodStartsOffline() {
     } catch (const LauncherError &) {
         return false;
     }
-    char *pinned = sk_pinned_engine(host(), kKnownGoodRef);
+    SharedHost host;
+    char *pinned = sk_pinned_engine(&host.h, kKnownGoodRef);
     const string version = pinned ? pinned : "";
     free(pinned);
     if (version.empty() || !exists(P.runtimes() + L"\\stella-engine-" + wide(version) + L"\\stella-engine.exe")) return false;
@@ -6753,14 +6778,16 @@ static bool knownGoodStartsOffline() {
 // (source_keeper.h).
 static void takePublishedEngineVersion() {
     if (!gGit || !O.engine.empty() || !O.engineBin.empty() || !exists(P.app() + L"\\.git")) return;
-    sk_take_published_engine_version(host());
+    SharedHost host;
+    sk_take_published_engine_version(&host.h);
 }
 
 // A start that failed heals without asking (source_keeper.h). True when something changed and
 // Stella should start again.
 static bool recoverStartFailure(const string &ran) {
     if (!gGit || !exists(P.app() + L"\\.git")) return false;
-    return sk_recover_start_failure(host(), ran.empty() ? nullptr : ran.c_str()) == 1;
+    SharedHost host;
+    return sk_recover_start_failure(&host.h, ran.empty() ? nullptr : ran.c_str()) == 1;
 }
 
 static const char *kBrokenUpdateCheck = "packages/desktop/electron/services/app-source/update-gate.ts";
